@@ -1,0 +1,69 @@
+# savedocs dengan nilai Link bukan `str | int` (`model/document.py:get_invalid_links`: `assert isinstance(docname,
+# str | int), f"Unexpected value for field {df.fieldname}: {docname}"` -> AssertionError 500, temuan review DOC-7)
+# dan DocType beda huruf (`get_doc(dict)` -> `import_controller` -> ImportError, DOC-2). FR-DOC-6, FR-DESK-3.
+name: desk/savedocs_link_types
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: Link float
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-linkt1, __islocal: 1, title: e2e-difftest-link, user: 1.5 }
+        action: Save
+    expect_same: [status, body]
+
+  - name: Link list dan dict bersarang (repr Python)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-linkt2, __islocal: 1, title: e2e-difftest-link, user: [1, "it's", null, true, 2.5, { k: [1e16] }] }
+        action: Save
+    expect_same: [status, body]
+
+  - name: Link dict
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-linkt3, __islocal: 1, title: e2e-difftest-link, user: { a: 1 } }
+        action: Save
+    expect_same: [status, body]
+
+  - name: Link bool dan int tetap dicari (LinkValidationError)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-linkt4, __islocal: 1, title: e2e-difftest-link, user: true }
+        action: Save
+    expect_same: [status, body]
+
+  - name: Link list kosong dilewati (falsy)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-linkt5, __islocal: 1, title: e2e-difftest-link, user: [] }
+        action: Save
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: doctype huruf kecil (ImportError, tidak tersimpan)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: kt simple, name: new-kt-simple-linkt6, __islocal: 1, title: e2e-difftest-link }
+        action: Save
+    expect_same: [status, body]

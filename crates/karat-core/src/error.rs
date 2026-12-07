@@ -147,6 +147,8 @@ exc_types! {
     /// `modules/utils.py:load_doctype_module` (`Module import failed for ...`), DocType tak dikenal di REST v1.
     ImportError => ("builtins", Some(E::Exception), None),
     ModuleNotFoundError => ("builtins", Some(E::ImportError), None),
+    /// `assert` gagal, mis. `Document.get_invalid_links`: nilai Link bukan `str | int` (temuan review DOC-7).
+    AssertionError => ("builtins", Some(E::Exception), None),
     /// D-4: fitur yang belum didukung Karat (501 dari override Karat, bukan dari Python).
     NotImplementedError => ("builtins", Some(E::Exception), Some(501)),
     /// `ZoneInfo(<zona tidak dikenal>)` di `utils/data.py:now_datetime`.

@@ -110,6 +110,43 @@ pub fn cstr(v: &Value) -> String {
     }
 }
 
+/// `repr(x)` Python untuk nilai hasil `json.loads` (`None`, `True`, int, float, str, list, dict). None bila ada
+/// string dengan karakter non-ASCII: `repr` meng-escape karakter yang tidak `isprintable()` menurut kategori Unicode,
+/// yang tidak di-port (pemanggil menjawab D-4).
+pub fn py_repr_json(j: &Json) -> Option<String> {
+    Some(match j {
+        Json::Null => "None".to_owned(),
+        Json::Bool(true) => "True".to_owned(),
+        Json::Bool(false) => "False".to_owned(),
+        Json::Number(n) => match (n.as_i64(), n.as_u64(), n.as_f64()) {
+            (Some(i), _, _) => i.to_string(),
+            (None, Some(u), _) => u.to_string(),
+            (None, None, Some(f)) => py_float_repr(f),
+            _ => return None,
+        },
+        Json::String(s) if s.is_ascii() => karat_core::pystr::repr_str(s),
+        Json::String(_) => return None,
+        Json::Array(items) => {
+            let parts = items.iter().map(py_repr_json).collect::<Option<Vec<_>>>()?;
+            format!("[{}]", parts.join(", "))
+        }
+        Json::Object(map) => {
+            let mut parts = Vec::with_capacity(map.len());
+            for (k, v) in map {
+                if !k.is_ascii() {
+                    return None;
+                }
+                parts.push(format!(
+                    "{}: {}",
+                    karat_core::pystr::repr_str(k),
+                    py_repr_json(v)?
+                ));
+            }
+            format!("{{{}}}", parts.join(", "))
+        }
+    })
+}
+
 /// Teks `str` Python bila nilainya `str`.
 pub fn as_str(v: &Value) -> Option<&str> {
     match v {
@@ -168,5 +205,17 @@ mod tests {
         assert_eq!(cstr(&Value::Float(1e16)), "1e+16");
         assert_eq!(cstr(&Value::Json(json!(true))), "True");
         assert_eq!(cstr(&Value::Int(7)), "7");
+    }
+
+    /// DOC-7: `str(list/dict)` Python untuk pesan AssertionError (dicek di oracle).
+    #[test]
+    fn repr_json_seperti_python() {
+        assert_eq!(
+            py_repr_json(&json!([1, "it's", null, true, 2.5, {"k": [1e16]}])).as_deref(),
+            Some("[1, \"it's\", None, True, 2.5, {'k': [1e+16]}]")
+        );
+        assert_eq!(py_repr_json(&json!({"a": 1})).as_deref(), Some("{'a': 1}"));
+        assert_eq!(py_repr_json(&json!(["\n"])).as_deref(), Some("['\\n']"));
+        assert_eq!(py_repr_json(&json!(["é"])), None, "non-ASCII: D-4");
     }
 }

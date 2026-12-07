@@ -168,6 +168,32 @@ fn same_datetime(a: Option<PyDatetime>, b: Option<PyDatetime>) -> bool {
     }
 }
 
+/// `assert isinstance(docname, str | int), f"Unexpected value for field {df.fieldname}: {docname}"`
+/// (`get_invalid_links`, temuan review DOC-7). `bool` lolos (subkelas `int`).
+fn check_link_value_type(fieldname: &str, docname: &Value) -> FrappeResult<()> {
+    let shown = match docname {
+        Value::Str(_) | Value::Int(_) => return Ok(()),
+        Value::Json(Json::Bool(_) | Json::String(_)) => return Ok(()),
+        Value::Json(Json::Number(n)) if !n.is_f64() => return Ok(()),
+        Value::Float(f) => karat_core::json::py_float_repr(*f),
+        Value::Json(j) => match pyval::py_repr_json(j) {
+            Some(r) => r,
+            None => {
+                // STUB S-DOC-04: repr Python string non-ASCII (escape `isprintable`) untuk pesan AssertionError.
+                return Err(FrappeError::not_implemented(format!(
+                    "pesan AssertionError Link {fieldname} dengan teks non-ASCII"
+                )));
+            }
+        },
+        // Nilai tanggal/waktu hanya datang dari DB, tidak pernah dari klien.
+        Value::Date(_) | Value::Datetime(_) | Value::Time(_) | Value::Null => pyval::cstr(docname),
+    };
+    Err(FrappeError::new(
+        ExcType::AssertionError,
+        format!("Unexpected value for field {fieldname}: {shown}"),
+    ))
+}
+
 /// `Document._validate_links()` (`get_invalid_links`): nilai Link diganti `name` dari DB (kanonisasi huruf),
 /// yang tidak ada -> `LinkValidationError "Could not find {Label}: {value}"`.
 async fn validate_links(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
@@ -177,13 +203,17 @@ async fn validate_links(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let meta = st.metas.parent.clone();
     let mut invalid: Vec<String> = Vec::new();
     let mut cancelled: Vec<String> = Vec::new();
-    for df in &meta.fields {
-        let fieldtype = df.fieldtype();
+    // `meta._link_fields_to_validate` = `get_link_fields() + get_dynamic_link_fields()`: semua Link dulu.
+    let is_link_df =
+        |df: &&karat_core::MetaRow| df.fieldtype() == "Link" && df.options() != Some("[Select]");
+    let link_fields = meta.fields.iter().filter(is_link_df).chain(
+        meta.fields
+            .iter()
+            .filter(|df| df.fieldtype() == "Dynamic Link"),
+    );
+    for df in link_fields {
         let options = df.options().unwrap_or_default();
-        let is_link = fieldtype == "Link" && options != "[Select]";
-        if !is_link && fieldtype != "Dynamic Link" {
-            continue;
-        }
+        let is_link = df.fieldtype() == "Link";
         let Some(fieldname) = df.fieldname() else {
             continue;
         };
@@ -191,6 +221,7 @@ async fn validate_links(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
         if !pyval::truthy(&docname) {
             continue;
         }
+        check_link_value_type(fieldname, &docname)?;
         let target = if is_link {
             if options.is_empty() {
                 return Err(ctx.throw(
