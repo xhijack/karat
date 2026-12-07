@@ -1030,3 +1030,22 @@ pub async fn get_notification_logs(
   `maxPayload` 1000000. `POST 40/<site>,` lalu long-poll berisi `40/<site>,{"sid":...}` (dengan kemungkinan
   `2` di depannya, §6.13). Empat kasus `44`.
 - E2E: `desk-slice.spec.ts` dengan `TARGET=karat` menjadi bukti akhir bahwa console bersih.
+
+## 8. Catatan implementasi tahap S6 (7 Desember 2026)
+
+- **Koreksi §3.2 / §5.2.** `getpage` untuk Page yang tidak ada hanya 404 bila user punya read DocType Page
+  (Administrator). Guest mendapat **403** `PermissionError` dengan `_server_messages` "User Guest does not have
+  doctype access via role permission for document Page" dan `_error_message` "No permission for Page" [O]:
+  `app.py:handle_exception` dibungkus `permissions.py:handle_does_not_exist_error`, yang mengganti
+  `DoesNotExistError(doctype=...)` dengan PermissionError lewat `check_doctype_permission`. Ini berlaku umum di
+  siklus request (bukan khusus getpage) dan butuh mesin permission (M2). Karat M1 menjawab D-4 untuk user selain
+  Administrator pada cabang ini (S-MISC-03); skenario `read/getpage_guest_not_found` bermilestone M2.
+- **`getpage` lebih nyata dari usulan §5.2.** Hanya render Jinja page `desktop` yang berasal dari rekaman
+  (S-MISC-02, per file template, dengan guard sha256 source + konteks `get_context` + bahasa). Dokumen, `roles`,
+  cek role, `desktop.js`, `desktop.css`, urutan `os.listdir`, `_dynamic_page`, page klasik lain (HTML tanpa
+  Jinja), page `Frappe UI`, dan hook `page_js` (`setup-wizard`) dihitung nyata; ke-15 Page snapshot sama byte demi
+  byte dengan oracle (`read/getpage_desktop`, `read/getpage_variants`).
+- **Namespace root** diterima seperti Node (`40{"sid":...}`), bukan ditolak seperti sketsa §3.6.
+- `/socket.io` di Karat tidak pernah melewati siklus Frappe; identitas memakai request sintetis
+  `GET /api/method/frappe.realtime.get_user_info` lewat `AppState.session` (resume, `validate_auth`, rollback,
+  `Session.update` setelahnya), sehingga aturan sesi sama dengan HTTP tanpa loopback dan tanpa secret Redis.

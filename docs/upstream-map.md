@@ -23,7 +23,8 @@ Path relatif ke `reference/frappe/frappe/` kecuali disebut lain.
 | Sidebar v16 | `desk/doctype/workspace_sidebar/`, `desk/doctype/workspace_sidebar_item/`, `desk/doctype/sidebar*/` | tambahan, tidak ada di lampiran A |
 | User settings | `model/utils/user_settings.py` | ada. Port di `karat-meta::user_settings` (hash in-process, S-META-02), method di `karat-desk::user_settings` |
 | Job dan scheduler | `utils/background_jobs.py`, `utils/scheduler.py` | ada |
-| Realtime | `realtime/__init__.py` (`publish_realtime`), dan `realtime/` di root repo (server Node) | **beda dari lampiran A**: `realtime.py` sekarang paket `realtime/` |
+| Realtime | `realtime/__init__.py` (`publish_realtime`), dan `realtime/` di root repo (server Node) | **beda dari lampiran A**: `realtime.py` sekarang paket `realtime/`. Tahap S6 (`karat-realtime`): koneksi dari `realtime/index.js`, `realtime/middlewares/authenticate.js`, `realtime/handlers.js` (room awal), `realtime/utils.js::get_hostname`, `frappe/realtime/auth.py::_validate_origin`; event dan publish masih stub (S-RT-01) |
+| Endpoint pendukung Desk (`karat-desk::misc`) | `core/doctype/session_default_settings/session_default_settings.py::get_session_default_values`, `desk/desk_page.py::getpage`/`get`, `core/doctype/page/page.py::Page` (`is_permitted`, `load_assets`, `as_dict`, `get_island_name`), `core/doctype/custom_role/custom_role.py::get_custom_allowed_roles`, `desk/page/desktop/desktop.py::get_context`, `desk/doctype/notification_log/notification_log.py::get_notification_logs`, `utils/__init__.py::add_user_info`, `defaults.py::get_user_default` | ada (tahap S6). Render Jinja page `desktop` rekaman oracle (S-MISC-02) |
 | Angka dan tanggal | `utils/data.py` (`flt`, `cint`, `rounded`) | ada |
 | Migrasi | `migrate.py`, `model/sync.py`, `modules/import_file.py`, `modules/patch_handler.py` | ada |
 | Instalasi, backup, CLI | `installer.py`, `utils/backups.py`, `commands/` | ada |

@@ -8,8 +8,8 @@ menjawab "panggil apa, di mana". Detail ada di rustdoc masing-masing modul.
 
 - Crate fitur mengekspor `pub fn register(reg: &mut karat_http::Registry)`. Crate yang punya route di luar
   siklus Frappe (aset statis, socket.io) juga mengekspor `pub fn routes() -> axum::Router<karat_http::AppState>`.
-  Kerangka kosong sudah ada di `karat-auth`, `karat-meta`, `karat-desk` (+`routes`), `karat-realtime` (+`routes`),
-  dan `karat-sdk`.
+  Kerangka kosong sudah ada di `karat-auth`, `karat-meta`, `karat-desk` (+`routes`), dan `karat-sdk`. `karat-realtime`
+  memakai objek `Realtime` (route + shutdown), lihat "Realtime dan endpoint pendukung Desk".
 - `karat-cli` (`crates/karat-cli/src/main.rs:registry`, `extra_routes`) memanggil semuanya, lalu
   `karat_http::app(state, extra_routes)` dan `karat_http::serve(listeners, router, shutdown)`.
 - `karat-http` tidak boleh bergantung pada `karat-sdk` atau crate fitur (siklus). Data hooks yang dibutuhkan
@@ -284,6 +284,38 @@ hitungan = `limit` atau timeout). Ketiganya method default (`GET POST PUT DELETE
 lewat `karat_meta::user_settings::get_user_settings` (cabang lain selalu gagal diam-diam di upstream). Stub
 S-QUERY-01..03, deviasi DEV-12. Skenario `scenarios/read/reportview_{get,filters,options,errors}.yaml`,
 `read/get_list`, `read/get_count`, `desk/list_view`.
+
+## Realtime dan endpoint pendukung Desk (tahap S6)
+
+### `karat-realtime` (D12 SPEC, [misc-realtime.md](misc-realtime.md) §2.5-2.7, §5.1)
+
+| API | Upstream |
+| --- | --- |
+| `Realtime::new(RealtimeConfig) -> Result<Realtime, RealtimeError>` | `realtime/index.js` (socket.io 4.8.4): engine.io v4 polling + websocket di `/socket.io`, `pingInterval` 25000, `pingTimeout` 20000, `maxPayload` 1000000, `connectTimeout` 45000 (`RealtimeConfig::default()`); namespace dinamis `/{site}` dengan middleware, namespace root `/` diterima tanpa middleware |
+| `Realtime::routes() -> Router<AppState>` | route `/socket.io`, `/socket.io/`, `/socket.io/{*rest}` (di luar siklus Frappe: tanpa transaksi, CSRF, cookie, 404 site). Site handshake = resolusi HTTP (`X-Frappe-Site-Name` lalu Host), ditempel di `http::Extensions` request handshake |
+| `Realtime::close()` | shutdown NFR-3: menutup semua socket sebelum server HTTP berhenti (`karat-cli` memanggilnya setelah sinyal) |
+| `Realtime::io() -> &SocketIo` | pegangan socketioxide untuk M4 (`io.of("/<site>").to(room).emit(...)`) |
+| `auth::{validate_namespace, validate_origin, read_credentials, get_hostname, cookie_value}`, `ConnectReject`, `Credential` | `realtime/middlewares/authenticate.js:authenticate_with_frappe` (teks penolakan persis), `realtime/utils.js:get_hostname`, `frappe/realtime/auth.py:_validate_origin` (Origin hanya bila ada, DEV-13) |
+| `Identity { site, user, user_type }` (extension socket) | `socket.user`, `socket.user_type`; diisi request sintetis `GET /api/method/frappe.realtime.get_user_info` (Cookie `sid` atau `Authorization`) lewat `AppState.session` (`resume`, `validate_auth`, rollback, `finish`), tanpa loopback HTTP. Sid tak dikenal = Guest |
+
+Setelah CONNECT socket bergabung ke `user:<user>`, `website`, dan `all` (System User), seperti
+`realtime/handlers.js:frappe_handlers`. Event client diabaikan dan server tidak emit (S-RT-01). Komposisi di
+`karat-cli` (`main.rs:serve`): `Realtime::new` -> `extra_routes(&realtime)` -> shutdown menunggu sinyal lalu
+`realtime.close()`. Uji: `crates/karat-realtime/tests/socketio.rs` (tanpa DB: handshake, CONNECT, penolakan, room,
+event, websocket lewat TCP), `tests/socketio_db.rs` (`KARAT_TEST_SITES`, sesi `karat-auth` nyata), Playwright
+`e2e/tests/desk-realtime.spec.ts` (project `desk`).
+
+### `karat_desk::misc` (FR-DESK-1, misc-realtime.md §2.1-2.3)
+
+| Method | Upstream | Catatan |
+| --- | --- | --- |
+| `session_defaults::METHOD` | `session_default_settings.py:get_session_default_values` | `message` string `json.dumps` Python (`py_json_dumps`); baris `Session Default` hanya untuk Administrator `en` (S-MISC-01) |
+| `desk_page::METHOD` (`allow_guest`, `name: str`) | `desk/desk_page.py:getpage`/`get`, `page.py:is_permitted`/`load_assets`/`as_dict`/`get_island_name`, `custom_role.py:get_custom_allowed_roles` | body `docs` lewat `ctx.set_response("docs", ...)` dan `Ok(None)`; tidak diizinkan: `ctx.response["403"] = 1` + `PermissionError`; Jinja `desktop` dari rekaman ber-guard (S-MISC-02, `scripts/record-page-desktop.sh`), cabang lain S-MISC-03 |
+| `notification_log::METHOD` (`limit: int = 20`, `read: int \| None`) | `notification_log.py:get_notification_logs`, `utils/__init__.py:add_user_info` | `frappe.get_list` lewat `karat_db::query::DatabaseQuery` (`*` = `permitted_fields`, DEV-14), `user_info` selalu objek |
+
+Uji: `crates/karat-desk/tests/misc_db.rs` (`KARAT_TEST_SITES`, log dan Session Default dalam transaksi yang
+di-rollback). Skenario `read/{getpage_variants,misc_guest,notification_logs_variants,session_default_values_variants}`
+dan `read/getpage_guest_not_found` (M2).
 
 ## `karat_core::Ctx`
 

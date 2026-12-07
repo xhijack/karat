@@ -264,6 +264,10 @@ Tanpa kunjungan `/desk` sesi belum punya token CSRF, sehingga POST lolos tanpa h
 | `read/reportview_options` | `start`/`page_length`/`limit`, offset tanpa limit, `order_by` absen/kosong/multi kolom/alias, `distinct` dan `group_by` dengan `_comment_count`, `fields` `*`/kosong, body JSON, `filters=""`, GET |
 | `read/reportview_errors` | `DataError` field/filter, filter bersarang 404, `KeyError`/`AttributeError`/`ValueError` Python, `PermissionError` ORDER BY, fungsi SQL dan injeksi ORDER BY 417, `TypeError` limit dan kwarg asing, `JSONDecodeError`, DocType tidak ada, PATCH 403 |
 | `read/get_list_settings`, `read/session_default_values`, `read/notification_logs`, `read/getpage_desktop` | Satu langkah masing-masing |
+| `read/getpage_variants` | `getpage` 14 Page snapshot lain (klasik dengan js/css/HTML, `Frappe UI`, type kosong, hook `page_js` `setup-wizard`), nama beda huruf besar, Page tidak ada 404, nama kosong, tanpa `name` 500 `TypeError` (tahap S6) |
+| `read/misc_guest` | Guest: `get_session_default_values`/`get_notification_logs` 403, `getpage` ber-role 403 `{"403":1}`, `getpage notifications` (tanpa Has Role) 200 |
+| `read/notification_logs_variants`, `read/session_default_values_variants` | Tanpa argumen, `read`, `limit=0`, tipe salah 417, POST; argumen asing dibuang |
+| `read/getpage_guest_not_found` (M2) | Page tidak ada sebagai Guest: 403 dari `permissions.py:handle_does_not_exist_error` (butuh mesin permission) |
 | `read/as_user_limited`, `read/as_user_perm` (M2) | Login harness sebagai user uji lain; User Permission membatasi list ke seed-1, `getdoc` seed-2 403 |
 | `read/lifecycle_*` | Siklus request `app.py` (method HTTP, method tak dikenal, `form_dict`, body error); ditulis tahap S1 |
 | `write/insert_simple_mandatory` (M3) | Contoh SPEC lampiran C lewat `/api/resource` |

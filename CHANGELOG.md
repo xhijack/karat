@@ -83,6 +83,16 @@
   boot (selisih hanya urutan list `set()`). Stub `S-BOOT-01..16`, `S-BOOT-18..26`; `S-WWW-12` dihapus.
   karat-difftest: akar `boot`/`shell` dan `db_check.columns`. Skenario `www/desk_boot`; `auth/csrf` kini lulus
   terhadap Karat.
+- Realtime dan endpoint pendukung Desk (FR-DESK-1, D12 SPEC, tahap S6): `karat-realtime` memasang `/socket.io`
+  (socketioxide 0.19.1: engine.io v4 polling + upgrade websocket, handshake seperti socket.io 4.8.4 oracle) dengan
+  namespace dinamis `/<site>`, middleware CONNECT port `realtime/middlewares/authenticate.js` (teks penolakan
+  persis, Origin gaya `frappe/realtime/auth.py`), identitas dari lapisan sesi `karat-auth`, room `user:`/`website`/
+  `all`; event client diterima tanpa emit (S-RT-01). Method nyata `get_session_default_values` (string JSON),
+  `frappe.desk.desk_page.getpage` (Page + `roles` + cek role + aset file page, `Frappe UI`, hook `page_js`; Jinja
+  `desktop` dari rekaman ber-guard) dan `get_notification_logs` (`frappe.get_list` + `add_user_info`). Stub
+  `S-RT-01..02`, `S-MISC-01..03`, deviasi DEV-13, DEV-14. Skenario `read/getpage_variants`, `read/misc_guest`,
+  `read/notification_logs_variants`, `read/session_default_values_variants`, `read/getpage_guest_not_found` (M2);
+  `desk/after_desk_load`, `desk/login` langkah 3 kini lulus terhadap Karat. Playwright `desk-realtime.spec.ts`.
 ### Infrastruktur
 - CI lokal menggantikan GitHub Actions (ADR 0001): `scripts/ci.sh`, `make ci`, `make ci-full`, hook
   `pre-push` lewat `make hooks`. `.github/workflows/ci.yml` dihapus.
