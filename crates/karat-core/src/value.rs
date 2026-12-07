@@ -4,8 +4,8 @@
 //! lewat `frappe.utils.response.json_handler`: `str(obj)` untuk date/datetime/time, dan
 //! `frappe.utils.data.format_timedelta` untuk `timedelta` (kolom MariaDB `time`). `Decimal` jadi `float`.
 
-use chrono::{NaiveDate, NaiveDateTime, TimeDelta, Timelike};
 use serde_json::Value as Json;
+use time::{Date, Duration, PrimitiveDateTime};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -13,10 +13,10 @@ pub enum Value {
     Int(i64),
     Float(f64),
     Str(String),
-    Date(NaiveDate),
-    Datetime(NaiveDateTime),
+    Date(Date),
+    Datetime(PrimitiveDateTime),
     /// Kolom `time` MariaDB dibaca Python sebagai `timedelta`: bisa negatif atau lebih dari 24 jam.
-    Time(TimeDelta),
+    Time(Duration),
     Json(Json),
 }
 
@@ -32,7 +32,7 @@ impl Value {
             Value::Int(i) => Json::from(*i),
             Value::Float(f) => serde_json::Number::from_f64(*f).map_or(Json::Null, Json::Number),
             Value::Str(s) => Json::String(s.clone()),
-            Value::Date(d) => Json::String(d.format("%Y-%m-%d").to_string()),
+            Value::Date(d) => Json::String(py_str_date(d)),
             Value::Datetime(dt) => Json::String(py_str_datetime(dt)),
             Value::Time(td) => Json::String(format_timedelta(*td)),
             Value::Json(j) => j.clone(),
@@ -79,18 +79,29 @@ impl From<f64> for Value {
     }
 }
 
+/// `str(date)` Python: `YYYY-MM-DD`.
+pub fn py_str_date(d: &Date) -> String {
+    format!("{:04}-{:02}-{:02}", d.year(), u8::from(d.month()), d.day())
+}
+
 /// `str(datetime)` Python: mikrodetik hanya ditulis bila tidak nol.
-pub fn py_str_datetime(dt: &NaiveDateTime) -> String {
-    if dt.nanosecond() / 1000 == 0 {
-        dt.format("%Y-%m-%d %H:%M:%S").to_string()
-    } else {
-        dt.format("%Y-%m-%d %H:%M:%S%.6f").to_string()
+pub fn py_str_datetime(dt: &PrimitiveDateTime) -> String {
+    let base = format!(
+        "{} {:02}:{:02}:{:02}",
+        py_str_date(&dt.date()),
+        dt.hour(),
+        dt.minute(),
+        dt.second()
+    );
+    match dt.microsecond() {
+        0 => base,
+        us => format!("{base}.{us:06}"),
     }
 }
 
 /// Port `frappe.utils.data.format_timedelta`: jam tanpa nol di depan, detik pecahan hanya bila ada.
-pub fn format_timedelta(td: TimeDelta) -> String {
-    let micros = td.num_microseconds().unwrap_or(0);
+pub fn format_timedelta(td: Duration) -> String {
+    let micros = i64::try_from(td.whole_microseconds()).unwrap_or(i64::MAX);
     // Python: total_seconds() lalu divmod; untuk nilai negatif divmod membulatkan ke bawah.
     let total = micros as f64 / 1_000_000.0;
     let hours = (total / 3600.0).floor();
@@ -115,24 +126,21 @@ mod tests {
 
     #[test]
     fn datetime_seperti_str_python() {
-        let dt = NaiveDate::from_ymd_opt(2026, 12, 7)
-            .and_then(|d| d.and_hms_micro_opt(9, 5, 3, 0))
-            .unwrap();
+        let d = Date::from_calendar_date(2026, time::Month::December, 7).unwrap();
+        let dt = d.with_hms_micro(9, 5, 3, 0).unwrap();
         assert_eq!(py_str_datetime(&dt), "2026-12-07 09:05:03");
-        let dt = NaiveDate::from_ymd_opt(2026, 12, 7)
-            .and_then(|d| d.and_hms_micro_opt(9, 5, 3, 120))
-            .unwrap();
+        let dt = d.with_hms_micro(9, 5, 3, 120).unwrap();
         assert_eq!(py_str_datetime(&dt), "2026-12-07 09:05:03.000120");
     }
 
     #[test]
     fn timedelta_seperti_format_timedelta() {
         assert_eq!(
-            format_timedelta(TimeDelta::seconds(9 * 3600 + 5 * 60)),
+            format_timedelta(Duration::seconds(9 * 3600 + 5 * 60)),
             "9:05:00"
         );
-        assert_eq!(format_timedelta(TimeDelta::seconds(26 * 3600)), "26:00:00");
-        assert_eq!(format_timedelta(TimeDelta::milliseconds(5500)), "0:00:5.5");
+        assert_eq!(format_timedelta(Duration::seconds(26 * 3600)), "26:00:00");
+        assert_eq!(format_timedelta(Duration::milliseconds(5500)), "0:00:5.5");
     }
 
     #[test]

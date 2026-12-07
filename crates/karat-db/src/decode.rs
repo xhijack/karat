@@ -3,12 +3,12 @@
 //! TIME -> timedelta, teks/JSON/BLOB -> str. Kolom JSON MariaDB adalah LONGTEXT, jadi tetap string.
 
 use crate::DbError;
-use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
 use indexmap::IndexMap;
 use karat_core::Value;
 use sqlx::mysql::MySqlRow;
 use sqlx::mysql::types::MySqlTime;
 use sqlx::{Column, Row as _, TypeInfo, ValueRef};
+use time::{Date, Duration, PrimitiveDateTime};
 
 pub type Row = IndexMap<String, Value>;
 
@@ -53,8 +53,10 @@ fn decode_cell(row: &MySqlRow, i: usize, ty: &str) -> Result<Value, sqlx::Error>
         }
         "FLOAT" => Value::Float(f64::from(row.try_get_unchecked::<f32, _>(i)?)),
         "DOUBLE" => Value::Float(row.try_get_unchecked(i)?),
-        "DATE" => Value::Date(row.try_get_unchecked::<NaiveDate, _>(i)?),
-        "DATETIME" | "TIMESTAMP" => Value::Datetime(row.try_get_unchecked::<NaiveDateTime, _>(i)?),
+        "DATE" => Value::Date(row.try_get_unchecked::<Date, _>(i)?),
+        "DATETIME" | "TIMESTAMP" => {
+            Value::Datetime(row.try_get_unchecked::<PrimitiveDateTime, _>(i)?)
+        }
         "TIME" => {
             let t: MySqlTime = row.try_get_unchecked(i)?;
             Value::Time(mysql_time_to_delta(&t))
@@ -68,7 +70,7 @@ fn decode_cell(row: &MySqlRow, i: usize, ty: &str) -> Result<Value, sqlx::Error>
     })
 }
 
-fn mysql_time_to_delta(t: &MySqlTime) -> TimeDelta {
+fn mysql_time_to_delta(t: &MySqlTime) -> Duration {
     let micros = i64::from(t.hours()) * 3_600_000_000
         + i64::from(t.minutes()) * 60_000_000
         + i64::from(t.seconds()) * 1_000_000
@@ -78,5 +80,5 @@ fn mysql_time_to_delta(t: &MySqlTime) -> TimeDelta {
     } else {
         micros
     };
-    TimeDelta::microseconds(micros)
+    Duration::microseconds(micros)
 }
