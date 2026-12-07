@@ -93,6 +93,18 @@
   `S-RT-01..02`, `S-MISC-01..03`, deviasi DEV-13, DEV-14. Skenario `read/getpage_variants`, `read/misc_guest`,
   `read/notification_logs_variants`, `read/session_default_values_variants`, `read/getpage_guest_not_found` (M2);
   `desk/after_desk_load`, `desk/login` langkah 3 kini lulus terhadap Karat. Playwright `desk-realtime.spec.ts`.
+- Dokumen dan form Desk (FR-DESK-3, dasar FR-DOC-1/3/6/7/9/10, tahap S8): crate `karat-doc` dengan serializer
+  umum `get_valid_dict`/`as_dict` (urutan `valid_fields`, koersi per fieldtype, `no_nulls` untuk `getdoc`, null
+  dipertahankan untuk `savedocs`, child table, Single), `load_from_db`, `Document.insert`/`_save` (template
+  `new_doc`, `set_user_and_timestamp` zona sistem 6 digit mikrodetik, `check_if_latest` `FOR UPDATE`,
+  `_validate_links` dengan kanonisasi, autoname hash persis, mandatory/Select/panjang/non-negative/set-once,
+  D-8, `db_insert`/`db_update` sea-query dengan ulang tabrakan hash), Version (`get_diff` semantik Python,
+  `format_value`/`fmt_money`/`format_date`, `as_json_compact`), `flt`/`cint`/`rounded`. Method
+  `frappe.desk.form.load.getdoc` (docinfo 23 key dari query nyata, `_link_titles`, `name=new` -> `[]`) dan
+  `frappe.desk.form.save.savedocs` (action Save, `localname`, pesan "Saved"). `get_list_settings` memakai
+  serializer umum (`S-DESK-01` dihapus). Stub `S-DOC-01..11`, deviasi DEV-15. Skenario `desk/savedocs_values`,
+  `desk/savedocs_errors`, `read/getdoc_variants`; `desk/savedocs`, `read/getdoc` lulus terhadap Karat termasuk
+  `db_check` `tabKT Simple` dan `tabVersion`, dan Playwright `desk-slice` lulus terhadap Karat.
 ### Infrastruktur
 - CI lokal menggantikan GitHub Actions (ADR 0001): `scripts/ci.sh`, `make ci`, `make ci-full`, hook
   `pre-push` lewat `make hooks`. `.github/workflows/ci.yml` dihapus.

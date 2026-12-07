@@ -249,6 +249,8 @@ Tanpa kunjungan `/desk` sesi belum punya token CSRF, sehingga POST lolos tanpa h
 | `desk/list_view` | `getdoctype`, `get_list_settings`, `get_list` List Filter, `QUERY reportview.get`, `QUERY user_settings.save` ×2, `get_count` (HAR #115-#129) |
 | `desk/form_new` | `getdoctype`, `getdoc name=new` |
 | `desk/savedocs` | Insert, `getdoc`, update qty 3→5, `getdoc` dengan Version; `db_check` `tabKT Simple` dan `tabVersion` setelah insert dan update |
+| `desk/savedocs_values` | Koersi dan default (qty string, rate float, `status` `""`, owner/docstatus/`__newname` klien diabaikan, Link huruf kecil dikanonisasi), dua update dengan Version Int/Currency/Date/Link/Select/Text Editor, rate presisi tinggi (respons in-memory vs DB `decimal(21,9)`), `db_check` dibatasi `name`/`docname` (tahap S8) |
+| `desk/savedocs_errors` | Mandatory, Select, Link, panjang Data dan Int, `modified` basi atau hilang, `owner`/`creation` set-once, dokumen tidak ada 404, action tak dikenal `KeyError`, `__islocal` tanpa name, tanpa doctype/action, GET 403; tanpa tulisan (tahap S8) |
 | `desk/after_desk_load` | `get_session_default_values`, `getpage desktop`, `get_notification_logs` |
 | `read/ping` | Guest, cookie Guest |
 | `auth/login_variants` | `/api/v1/method/login` tanpa `cmd` tidak login, GET login, `administrator` huruf kecil, `cmd=login` di path lain, email Administrator 401, `pwd` kosong, batas 512 code point, sesi lama tetap hidup setelah login gagal (tahap S2) |
@@ -257,6 +259,7 @@ Tanpa kunjungan `/desk` sesi belum punya token CSRF, sehingga POST lolos tanpa h
 | `auth/csrf` | POST tanpa token sebelum `/desk` lolos; token dari HTML `/desk`; header/form/JSON; GET dan QUERY lolos; POST/PUT/DELETE/PATCH ditolak 400; Origin/Referer host sama tidak cukup; login ulang dengan token `None`. Baru bisa lulus terhadap Karat setelah `/desk` ada (tahap www/boot) |
 | `read/getdoctype` | KT Simple dengan dan tanpa `with_parent`, DocType tidak ada (404) |
 | `read/getdoc` | Seed, `name=new`, dokumen tidak ada |
+| `read/getdoc_variants` | Single KT Single (`idx` string), nama beda huruf, `name`/`doctype` kosong atau hilang, POST (tahap S8) |
 | `read/reportview_get` | Body list view dengan filter seed, hasil kosong |
 | `read/get_count` | Seed dengan `limit` 1001 dan `limit` = jumlah (Cache-Control `private`) |
 | `read/get_list` | List Filter seperti Desk, KT Simple tak terkompresi |

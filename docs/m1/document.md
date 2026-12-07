@@ -1036,3 +1036,27 @@ Dibuat lewat HTTP (commit) selama riset ini, semua KT Simple berjudul `research-
 Trace lewat `bench console` (`if6dqehotk`, dua update `grg0st7bd1`) di-rollback dan sudah dicek tidak ada di DB.
 Upaya mandatory, Select, Link, konflik, GET, tanpa CSRF gagal dan tidak menulis apa pun. Dokumen `jqm4puca6d`
 (`research-lifecycle-1`) bukan dari riset ini.
+
+## Catatan implementasi tahap S8 (7 Desember 2026)
+
+- Port di `karat-doc` (lifecycle, serializer, naming, validasi, Version, format, angka) dan `karat-desk::form`
+  (`getdoc`, `get_docinfo`, `savedocs`); antarmuka di [interfaces.md](interfaces.md) bagian "Dokumen".
+- **docinfo lebih nyata dari usulan §5.2.** Semua list dihitung dari query (File, Version, ToDo, DocShare, View
+  Log, Milestone, Document Follow, Tag Link, Email Account, User, `tabPermission Type`). Hanya Comment
+  (hook `has_permission` Comment + `markdown()`), Communication (lampiran per komunikasi), hook
+  `additional_timeline_content`, dan hook `has_permission` DocType yang dijawab D-4, itu pun hanya bila ada
+  barisnya (S-DOC-10).
+- **Efek samping simpan dipagari, bukan diabaikan diam-diam.** Satu query UNION per simpan memeriksa
+  Notification, Webhook, Server Script, Automation Flow, Assignment Rule, Milestone Tracker, Workflow, Flow
+  Trigger, dan User Type non-standar untuk DocType itu; bila ada, simpan dijawab D-4 (S-DOC-08). Hook
+  `doc_events["*"]` frappe dianggap no-op seperti yang terlihat di trace §4.
+- **Controller.** Karat tidak menjalankan controller Python; hanya DocType dengan controller kosong (modul
+  `Karat Fixtures`, DocType kustom) yang diterima `getdoc`/`savedocs`, plus insert internal Version (S-DOC-01).
+- **Nilai klien.** `json.loads` dipetakan ke `Value` tanpa normalisasi (`Int`, `Float`, `Str`, bool sebagai
+  `Value::Json(Bool)`), sehingga perbandingan diff Version dan koersi `get_valid_dict` mengikuti semantik Python
+  (`"7" != 5`, `0 == 0.0`, `True` lolos `isinstance(int)`).
+- Template `new_doc` (`create_new.py`) dibangun setiap insert; `_set_defaults` mengisi hanya key yang `None`,
+  termasuk `__unsaved` (dihapus lagi di akhir insert).
+- Skenario baru `desk/savedocs_values`, `desk/savedocs_errors`, `read/getdoc_variants` (lulus self-check dan
+  terhadap Karat). Data riset tahap ini di oracle: KT Simple `e2e-difftest-values*` dari self-check difftest;
+  percobaan curl error tidak menulis apa pun.

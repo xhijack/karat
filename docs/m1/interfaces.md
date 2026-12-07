@@ -230,7 +230,7 @@ yang hanya menerima `Ctx` (pipeline memasukkannya ke `ctx.ext` di setiap request
 
 `frappe.desk.form.load.getdoctype` (`form_load.rs`, `with_parent: int | bool = False` lewat
 `Param::with_default(.., ParamType::IntOrBool)`), `frappe.desk.listview.get_list_settings` (`listview.rs`,
-`document_as_dict` sempit S-DESK-01), `frappe.model.utils.user_settings.get/save` (`user_settings.rs`).
+serializer umum `karat_doc::as_dict` sejak S8), `frappe.model.utils.user_settings.get/save` (`user_settings.rs`).
 
 Registry (`karat-http`): `ParamType::IntOrBool` (pydantic `int | bool` lax, dicek ke oracle) dan
 `Param::with_default` (default bukan `None`: `None` ditolak, pesan tanpa `| None`).
@@ -316,6 +316,47 @@ event, websocket lewat TCP), `tests/socketio_db.rs` (`KARAT_TEST_SITES`, sesi `k
 Uji: `crates/karat-desk/tests/misc_db.rs` (`KARAT_TEST_SITES`, log dan Session Default dalam transaksi yang
 di-rollback). Skenario `read/{getpage_variants,misc_guest,notification_logs_variants,session_default_values_variants}`
 dan `read/getpage_guest_not_found` (M2).
+
+## Dokumen: `getdoc` dan `savedocs` (tahap S8)
+
+### `karat-doc` (FR-DOC-1/3/6/7/9/10, [document.md](document.md))
+
+Dokumen dinamis = `karat_core::Document`: `fields` meniru `Document.__dict__` (valid column dalam urutan sisip,
+nilai klien apa adanya lewat `pyval::from_json`: int, float, str, `Value::Json(Bool)` untuk bool, list/dict
+JSON; plus key privat `__islocal`, `__unsaved`, `__onload`, `localname`, `__temporary_name`), `children` per
+fieldname Table.
+
+| API | Upstream |
+| --- | --- |
+| `serialize::get_valid_dict(&doc, &meta, ValidDict { sanitize, convert_dates_to_str, ignore_nulls, ignore_virtual })` | `Document.get_valid_dict`: urutan `meta.valid_fields()`, koersi Check/Int/Float/Currency/Percent/Read Only/tanggal kosong/unique, `not_nullable` |
+| `as_dict(&doc, &Metas, AsDict { no_nulls })` | `Document.as_dict` (`__json__` = `no_nulls=True` untuk `getdoc`; `savedocs` memakai null): valid dict, `doctype`, child table, `_user_tags`/`__islocal`/`__onload`/`_liked_by`/`__run_link_triggers`/`__unsaved` bila truthy |
+| `Metas::load(ctx, dt)` | `frappe.get_meta(dt)` + meta setiap child table (`meta_of(dt)`) |
+| `get_doc(ctx, dt, name, for_update) -> Option<Loaded { doc, metas }>` | `frappe.get_doc(dt, name)` / `load_from_db`: `SELECT *` (+ `FOR UPDATE`), Single dari `tabSingles` (teks, `_fix_numeric_types`, template `new_doc` bila kosong), child `ORDER BY idx` |
+| `DocState::{from_dict, from_values, new_doc}` | `frappe.get_doc(dict)` (`init_from_dict` tanpa `RESERVED_KEYWORDS`, `init_child_tables`, `init_valid_columns`) dan `frappe.new_doc(dt)`. Atribut non-`__dict__`: `action` (`_action`), `doc_before_save`, `original_modified`, flag `ignore_*`, `name_set`, `in_insert` |
+| `save::{save, insert}(ctx, &mut DocState)` | `Document._save` / `Document.insert` langkah demi langkah: `_set_defaults`, `set_user_and_timestamp` (`ctx.now()` 6 digit mikrodetik), `check_if_latest` (`FOR UPDATE`, `TimestampMismatchError`), `_validate_links` (kanonisasi nama), `set_new_name`, `_validate`, `db_insert`/`db_update` (sea-query), `save_version` |
+| `naming::{set_new_name, make_hash, hash_name, timestamp_prefix, random_string, validate_name}` | `model/naming.py` (`make_autoname("hash")` = 3 karakter waktu + 7 acak base32hex) |
+| `validate::{validate_mandatory, validate_selects, validate_length, validate_set_only_once, sanitize_content, get_datetime, strip_html, has_html_tags, ...}` | `Document._validate` dan pembantunya; D-8 di `sanitize_content` |
+| `version::{get_diff, diff_docs, save_version}` | `version.py:get_diff` (semantik `!=` Python, nilai truthy di-`get_formatted`), `Version.set_diff` (`as_json_compact`), `set_impersonator` |
+| `format::{FormatSettings::load, fmt_money, format_date, format_value, get_formatted, NumberFormat}` | `utils/formatters.py:format_value`, `utils/data.py:fmt_money`/`format_date`, `locale.py:get_number_format`, `meta.py:get_field_precision` |
+| `num::{flt, flt_prec, cint, rounded, RoundingMethod, py_round}` | `utils/data.py:flt`/`cint`/`rounded` (tiga metode pembulatan) |
+| `defaults::{get_defaults_for, get_defaults, get_default, get_global_default, new_doc_template, now_str}` | `defaults.py`, `frappe.db.get_default`, `model/create_new.py`, `utils/data.py:now` |
+| `controller::is_plain(meta, Use)`, `guard::check_save` | controller kosong (S-DOC-01) dan pagar fail-closed efek samping simpan (S-DOC-08) |
+
+Stub S-DOC-01..11. Uji: unit test per modul (naming, flt/cint/rounded, `fmt_money`, `get_diff` dengan nilai
+Version oracle, koersi `get_valid_dict`), DB nyata `KARAT_TEST_SITES=$PWD/var/sites-<nama> cargo test -p
+karat-doc --test doc_db` (di-rollback).
+
+### Method (`karat-desk::form`, FR-DESK-3)
+
+| Method | Upstream | Catatan |
+| --- | --- | --- |
+| `frappe.desk.form.load.getdoc` (`doctype: str`, `name: str \| int`) | `desk/form/load.py:getdoc`, `run_onload`, `set_link_titles` | tidak ada -> `{"message": []}`; respons `docs` (`as_dict(no_nulls=True)`), `docinfo`, `_link_titles` |
+| `frappe.desk.form.save.savedocs` (POST/PUT, `doc: str`, `action: str`) | `desk/form/save.py:savedocs`, `set_local_name`, `send_updated_docs` | hanya `Save`; respons `docs` (`as_dict()` + `localname`), `docinfo` sesudah simpan, `_server_messages` "Saved" |
+| `form::docinfo::get_docinfo(ctx, &doc, &meta)` | `load.py:get_docinfo`, `add_comments`, `get_attachments`, `get_versions`, `get_assignments`, `share._get_users`, `get_milestones`, `is_document_followed`, `get_tags`, `get_document_email`, `update_user_info` | 23 key, query nyata; Comment/Communication/hook berisi -> D-4 (S-DOC-10) |
+| `form::load::{run_onload, push_doc, check_read}` | `run_onload`, `frappe.response.docs.append`, bypass permission (S-DOC-02) | |
+
+`get_list_settings` kini memakai `karat_doc::as_dict` (S-DESK-01 dihapus). Skenario `desk/savedocs`,
+`desk/savedocs_values`, `desk/savedocs_errors`, `desk/form_new`, `read/getdoc`, `read/getdoc_variants`.
 
 ## `karat_core::Ctx`
 
