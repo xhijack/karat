@@ -352,7 +352,10 @@ impl Runner {
                 Some(Ok(w)) => Some(w),
                 None => None,
             };
-            match self.dump(i, table, where_clause.as_deref()).await {
+            match self
+                .dump(i, table, where_clause.as_deref(), check.columns())
+                .await
+            {
                 Ok(v) => dumps.push(v),
                 Err(e) => {
                     lines.push(format!("db_check {table} di {}: {e}", side.target.label));
@@ -382,6 +385,7 @@ impl Runner {
         side: usize,
         table: &str,
         where_clause: Option<&str>,
+        columns: Option<&[String]>,
     ) -> Result<Value, DbError> {
         let opts = if side == 0 {
             &self.cfg.a_db
@@ -402,7 +406,7 @@ impl Runner {
         let Some(conn) = slot.as_mut() else {
             return Err(DbError::NoTable(table.to_owned()));
         };
-        let r = db::dump_table(conn, table, where_clause).await;
+        let r = db::dump_table(conn, table, where_clause, columns).await;
         if r.is_err() {
             // Koneksi mungkin rusak; buka ulang di pemakaian berikutnya.
             *slot = None;

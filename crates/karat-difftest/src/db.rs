@@ -23,6 +23,8 @@ pub enum DbError {
     NoTable(String),
     #[error("nama tabel tidak valid `{0}`")]
     BadTable(String),
+    #[error("tabel `{0}` tidak punya kolom `{1}`")]
+    NoColumn(String, String),
 }
 
 /// Opsi koneksi dari URL `mysql://user:pass@host:port/db`.
@@ -79,25 +81,40 @@ fn quote_ident(name: &str) -> Result<String, DbError> {
     Ok(format!("`{name}`"))
 }
 
-/// Dump `table` sebagai array objek `{kolom: teks|null}` dengan urutan kolom tabel.
+/// Dump `table` sebagai array objek `{kolom: teks|null}` dengan urutan kolom tabel, atau hanya
+/// kolom `columns` (urutan tabel) bila diisi.
 pub async fn dump_table(
     conn: &mut MySqlConnection,
     table: &str,
     where_clause: Option<&str>,
+    columns: Option<&[String]>,
 ) -> Result<Value, DbError> {
-    let cols: Vec<String> = sqlx::query_scalar(
+    let all_cols: Vec<String> = sqlx::query_scalar(
         "SELECT COLUMN_NAME FROM information_schema.COLUMNS \
          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
     )
     .bind(table)
     .fetch_all(&mut *conn)
     .await?;
-    if cols.is_empty() {
+    if all_cols.is_empty() {
         return Err(DbError::NoTable(table.to_owned()));
     }
+    let cols: Vec<String> = match columns {
+        None => all_cols.clone(),
+        Some(wanted) => {
+            if let Some(missing) = wanted.iter().find(|c| !all_cols.contains(c)) {
+                return Err(DbError::NoColumn(table.to_owned(), missing.clone()));
+            }
+            all_cols
+                .iter()
+                .filter(|c| wanted.contains(c))
+                .cloned()
+                .collect()
+        }
+    };
     let mut order: Vec<String> = ["creation", "name"]
         .iter()
-        .filter(|c| cols.iter().any(|x| x == *c))
+        .filter(|c| all_cols.iter().any(|x| x == *c))
         .map(|c| quote_ident(c))
         .collect::<Result<_, _>>()?;
     if order.is_empty() {
@@ -106,7 +123,12 @@ pub async fn dump_table(
             .map(|c| quote_ident(c))
             .collect::<Result<_, _>>()?;
     }
-    let mut sql = format!("SELECT * FROM {}", quote_ident(table)?);
+    let select = cols
+        .iter()
+        .map(|c| quote_ident(c))
+        .collect::<Result<Vec<_>, _>>()?
+        .join(", ");
+    let mut sql = format!("SELECT {select} FROM {}", quote_ident(table)?);
     if let Some(w) = where_clause {
         sql.push_str(" WHERE ");
         sql.push_str(w);

@@ -1,5 +1,6 @@
 //! Path `expect_same`/`capture`: `status`, `headers.<nama>`, `cookies[.<nama>]`, `raw`,
-//! `body[.<path JSON>]`.
+//! `body[.<path JSON>]`, serta untuk HTML `/desk`: `boot[.<path JSON>]` (objek `frappe.boot`
+//! ternormalisasi) dan `shell` (HTML dengan boot diganti `<BOOT>`), lihat `normalize::desk_boot`.
 //!
 //! Segmen JSON: `.key`, `[0]`, `["key.dengan.titik"]`, plus `$keys` (daftar key berurutan)
 //! dan `$len` (panjang array/objek/string).
@@ -13,6 +14,8 @@ pub enum Root {
     Cookies,
     Body,
     Raw,
+    Boot,
+    Shell,
 }
 
 impl Root {
@@ -24,6 +27,8 @@ impl Root {
             Root::Cookies => "cookies",
             Root::Body => "body",
             Root::Raw => "raw",
+            Root::Boot => "boot",
+            Root::Shell => "shell",
         }
     }
 }
@@ -45,7 +50,7 @@ pub struct ExpectPath {
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum PathError {
-    #[error("akar tidak dikenal `{0}` (status, headers, cookies, body, raw)")]
+    #[error("akar tidak dikenal `{0}` (status, headers, cookies, body, raw, boot, shell)")]
     Root(String),
     #[error("segmen kosong")]
     Empty,
@@ -68,11 +73,13 @@ impl ExpectPath {
             "cookies" => Root::Cookies,
             "body" => Root::Body,
             "raw" => Root::Raw,
+            "boot" => Root::Boot,
+            "shell" => Root::Shell,
             other => return Err(PathError::Root(other.to_owned())),
         };
         let segs = parse_segs(&text[end..])?;
         match root {
-            Root::Status | Root::Raw if !segs.is_empty() => {
+            Root::Status | Root::Raw | Root::Shell if !segs.is_empty() => {
                 return Err(PathError::NoChildren(root.key()));
             }
             Root::Headers if !matches!(segs.first(), Some(Seg::Key(_))) => {
@@ -225,6 +232,14 @@ mod tests {
             Err(PathError::NoChildren("status"))
         );
         assert_eq!(ExpectPath::parse("headers"), Err(PathError::HeaderName));
+        assert_eq!(
+            ExpectPath::parse("shell.x"),
+            Err(PathError::NoChildren("shell"))
+        );
+        assert_eq!(
+            ExpectPath::parse("boot.user.can_read").unwrap().root,
+            Root::Boot
+        );
     }
 
     #[test]

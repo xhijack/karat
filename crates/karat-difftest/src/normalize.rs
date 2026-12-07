@@ -240,11 +240,46 @@ pub fn build_doc(
     expand_embedded(&mut body_v);
     let mut doc = Map::new();
     doc.insert("body".into(), body_v);
+    if !is_json && let Some((boot, shell)) = desk_boot(&raw) {
+        doc.insert("boot".into(), boot);
+        doc.insert("shell".into(), Value::String(shell));
+    }
     doc.insert("cookies".into(), cookies);
     doc.insert("headers".into(), Value::Object(hmap));
     doc.insert("raw".into(), Value::String(raw));
     doc.insert("status".into(), Value::from(status));
     Ok(Value::Object(doc))
+}
+
+/// Awal dan akhir JSON boot di HTML `/desk` (`www/desk.html:66-67`).
+const BOOT_START: &str = "frappe.boot = ";
+const BOOT_END: &str = ";\n\t\t\tfrappe._messages";
+
+/// Boot Desk dari HTML `/desk` (docs/m1/boot.md §5.4): JSON antara `frappe.boot = ` dan
+/// `;\n\t\t\tfrappe._messages`, lalu varian cache dibuang (`from_cache`, `change_log`,
+/// `user.recent`: oracle meng-cache boot per user dan agen lain yang login membersihkannya, jadi
+/// varian yang diterima tidak deterministik) dan `metadata_version` (hash acak per instans)
+/// menjadi `<METADATA_VERSION>` bila berupa string. Tipe nilai lain tidak dinormalisasi.
+///
+/// Mengembalikan `(boot, shell)`; `shell` adalah HTML dengan JSON boot diganti `<BOOT>`. `None` bila
+/// halaman bukan shell Desk atau JSON tidak bisa di-parse (perbedaannya tetap terlihat di `raw`).
+pub fn desk_boot(raw: &str) -> Option<(Value, String)> {
+    let start = raw.find(BOOT_START)? + BOOT_START.len();
+    let len = raw[start..].find(BOOT_END)?;
+    let text = &raw[start..start + len];
+    let mut boot: Value = serde_json::from_str(text).ok()?;
+    if let Value::Object(b) = &mut boot {
+        b.shift_remove("from_cache");
+        b.shift_remove("change_log");
+        if let Some(Value::Object(user)) = b.get_mut("user") {
+            user.shift_remove("recent");
+        }
+        if let Some(v @ Value::String(_)) = b.get_mut("metadata_version") {
+            *v = Value::String("<METADATA_VERSION>".into());
+        }
+    }
+    let shell = format!("{}<BOOT>{}", &raw[..start], &raw[start + len..]);
+    Some((boot, shell))
 }
 
 fn mask_sid_cookie(s: &str) -> String {
@@ -506,6 +541,34 @@ mod tests {
     }
 
     const CT: (&str, &str) = ("Content-Type", "application/json");
+
+    #[test]
+    fn desk_boot_dinormalisasi() {
+        let html = "<script>\n\t\t\tfrappe.boot = {\"user\":{\"name\":\"Administrator\",\"recent\":\"null\"},\"sitename\":\"oracle.localhost\",\"change_log\":[],\"metadata_version\":\"886cdfd5975a32d7b129ecb526db587a5c5cb0fe0f5eeea082124908\",\"from_cache\":1,\"x\":0.0};\n\t\t\tfrappe._messages = frappe.boot[\"__messages\"];</script>";
+        let (boot, shell) = desk_boot(html).unwrap();
+        assert_eq!(
+            boot,
+            json!({"user": {"name": "Administrator"}, "sitename": "oracle.localhost",
+                   "metadata_version": "<METADATA_VERSION>", "x": 0.0})
+        );
+        assert_eq!(
+            shell,
+            "<script>\n\t\t\tfrappe.boot = <BOOT>;\n\t\t\tfrappe._messages = frappe.boot[\"__messages\"];</script>"
+        );
+        assert!(desk_boot("<html>tanpa boot</html>").is_none());
+        // Dokumen HTML /desk punya akar boot dan shell; host sisi tersamarkan di sitename.
+        let (da, db) = full(
+            (200, &[("Content-Type", "text/html; charset=utf-8")], html),
+            (
+                200,
+                &[("Content-Type", "text/html; charset=utf-8")],
+                &html.replace("oracle.localhost", "karat.localhost"),
+            ),
+        );
+        assert_eq!(da["boot"], db["boot"]);
+        assert_eq!(da["boot"]["sitename"], json!("<HOST>"));
+        assert_eq!(da["shell"], db["shell"]);
+    }
 
     #[test]
     fn hash_like_rules() {

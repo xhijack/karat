@@ -156,6 +156,10 @@ pub struct DbCheckSpec {
     /// Klausa `WHERE` (SQL apa adanya, boleh memakai `${var}` per sisi).
     #[serde(default, rename = "where")]
     pub where_clause: Option<String>,
+    /// Hanya kolom ini (mis. kolom yang memang ditulis langkah ini, tanpa `last_ip`/`last_active` yang
+    /// berbeda antar deployment). Kosong = semua kolom.
+    #[serde(default)]
+    pub columns: Option<Vec<String>>,
 }
 
 impl DbCheck {
@@ -169,6 +173,12 @@ impl DbCheck {
         match self {
             DbCheck::Table(_) => None,
             DbCheck::Spec(s) => s.where_clause.as_deref(),
+        }
+    }
+    pub fn columns(&self) -> Option<&[String]> {
+        match self {
+            DbCheck::Table(_) => None,
+            DbCheck::Spec(s) => s.columns.as_deref(),
         }
     }
 }
