@@ -1,0 +1,134 @@
+# `frappe/desk/reportview.py:get_form_params` (`cint` start/page_length, `utils/data.py:cint` = `int(s)` lalu
+# `int(float(s))`) dan nilai filter integer 2^63..2^64-1 yang ditulis pypika sebagai literal (temuan review QRY-3,
+# QRY-5). Nilai di atas 2^64-1 (oracle: MariaDB 1064 `ProgrammingError`) dijawab D-4 (S-QUERY-02), tidak diuji di
+# sini. Semua dibatasi ke seed.
+name: read/reportview_big_ints
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  X-Frappe-Doctype: KT%20Simple
+steps:
+  - name: page_length dengan underscore (int('0_1') = 1)
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`']
+        filters: [[KT Simple, name, like, kt-simple-seed-%]]
+        page_length: '0_1'
+    expect_same: [status, body, raw]
+
+  - name: start dengan underscore
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`']
+        filters: [[KT Simple, name, like, kt-simple-seed-%]]
+        start: '0_2'
+        page_length: 20
+    expect_same: [status, body, raw]
+
+  - name: page_length digit Arab-Indic
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`']
+        filters: [[KT Simple, name, like, kt-simple-seed-%]]
+        page_length: '١'
+    expect_same: [status, body, raw]
+
+  - name: page_length 2^64-1 (MariaDB menerima)
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`']
+        filters: [[KT Simple, name, like, kt-simple-seed-%]]
+        page_length: '18446744073709551615'
+    expect_same: [status, body, raw]
+
+  - name: start 2^63 dengan page_length 1
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`']
+        filters: [[KT Simple, name, like, kt-simple-seed-%]]
+        start: '9223372036854775808'
+        page_length: 1
+    expect_same: [status, body, raw]
+
+  - name: filter qty < 2^63
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`', '`tabKT Simple`.`qty`']
+        filters: [[KT Simple, name, like, kt-simple-seed-%], [KT Simple, qty, '<', 9223372036854775808]]
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: filter qty in [2^63]
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`', '`tabKT Simple`.`qty`']
+        filters: [[KT Simple, name, like, kt-simple-seed-%], [KT Simple, qty, in, [9223372036854775808]]]
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: filter qty = 2^64-1
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`', '`tabKT Simple`.`qty`']
+        filters: [[KT Simple, name, like, kt-simple-seed-%], [KT Simple, qty, '=', 18446744073709551615]]
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: filter qty != 2^64-1
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`', '`tabKT Simple`.`qty`']
+        filters: [[KT Simple, name, like, kt-simple-seed-%], [KT Simple, qty, '!=', 18446744073709551615]]
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: get_list limit_page_length 2^64-1
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: [name]
+        filters: [[KT Simple, name, like, kt-simple-seed-%]]
+        order_by: name asc
+        limit_page_length: '18446744073709551615'
+    expect_same: [status, body, raw]

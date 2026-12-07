@@ -90,7 +90,12 @@ fn parse_json(data: &mut Data) -> FrappeResult<()> {
     data.insert("save_user_settings".into(), save);
     for key in ["start", "page_length"] {
         if let Some(Json::String(s)) = data.get(key) {
-            let v = Json::from(karat_core::pystr::cint_str(s));
+            // `cint(...)` Python tanpa batas: nilai di luar i64 dibawa sebagai teks desimal ke
+            // `DatabaseQuery.execute` supaya tidak disaturasi (QRY-3).
+            let v = match karat_core::pystr::cint_str_big(s) {
+                karat_core::pystr::PyInt::Small(i) => Json::from(i),
+                karat_core::pystr::PyInt::Big(t) => Json::String(t),
+            };
             data.insert(key.into(), v);
         }
     }

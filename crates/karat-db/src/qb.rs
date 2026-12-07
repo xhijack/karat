@@ -38,11 +38,15 @@ fn to_value(v: sea_query::Value) -> Result<Value> {
         Q::TinyUnsigned(i) => i.map_or(Value::Null, |i| Value::Int(i64::from(i))),
         Q::SmallUnsigned(i) => i.map_or(Value::Null, |i| Value::Int(i64::from(i))),
         Q::Unsigned(i) => i.map_or(Value::Null, |i| Value::Int(i64::from(i))),
+        // Bilangan bulat 2^63..2^64-1 dari filter (`Json::Number` u64): pypika menulisnya sebagai literal integer
+        // dan MariaDB membandingkannya secara numerik, jadi diikat sebagai `BIGINT UNSIGNED` lewat
+        // `Value::Json(Number)` ([`crate::bind_value`], QRY-5).
         Q::BigUnsigned(i) => match i {
             None => Value::Null,
-            Some(u) => Value::Int(i64::try_from(u).map_err(|_| {
-                DbError::UnsupportedBind(format!("BIGINT UNSIGNED {u} di luar i64"))
-            })?),
+            Some(u) => match i64::try_from(u) {
+                Ok(i) => Value::Int(i),
+                Err(_) => Value::Json(serde_json::Value::from(u)),
+            },
         },
         Q::Float(f) => f.map_or(Value::Null, |f| Value::Float(f64::from(f))),
         Q::Double(f) => f.map_or(Value::Null, Value::Float),
@@ -73,6 +77,25 @@ mod tests {
             "SELECT * FROM `tabDocField` WHERE `parent` = ? AND `parenttype` = ? ORDER BY `idx` ASC"
         );
         assert_eq!(params, [Value::from("KT Simple"), Value::from("DocType")]);
+    }
+
+    /// QRY-5: nilai 2^63..2^64-1 tidak lagi ditolak `UnsupportedBind`.
+    #[test]
+    fn big_unsigned_di_luar_i64() {
+        let stmt = Query::select()
+            .column("qty")
+            .from(Alias::new("tabKT Simple"))
+            .and_where(Expr::col("qty").lt(9_223_372_036_854_775_808u64))
+            .and_where(Expr::col("qty").ne(5u64))
+            .to_owned();
+        let (_, params) = build(&stmt).unwrap();
+        assert_eq!(
+            params,
+            [
+                Value::Json(serde_json::json!(9_223_372_036_854_775_808u64)),
+                Value::Int(5)
+            ]
+        );
     }
 
     #[test]

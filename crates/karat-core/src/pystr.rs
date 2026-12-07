@@ -109,6 +109,97 @@ pub fn cint_str(s: &str) -> i64 {
         .unwrap_or(0)
 }
 
+/// Hasil `cint(x)` sebagai bilangan bulat Python tanpa batas: muat di i64, atau teks desimal kanonis (tanda `-`
+/// bila negatif, tanpa nol di depan) untuk nilai di luar i64. Dipakai di tempat nilai di luar i64 terlihat dari
+/// luar, mis. `LIMIT`/`OFFSET` yang ditulis pypika apa adanya ke SQL (QRY-3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PyInt {
+    Small(i64),
+    Big(String),
+}
+
+impl PyInt {
+    /// Nilai positif lebih besar dari `u64::MAX` (literal yang ditolak MariaDB sebagai `BIGINT UNSIGNED`).
+    pub fn exceeds_u64(&self) -> bool {
+        match self {
+            PyInt::Small(_) => false,
+            PyInt::Big(s) => !s.starts_with('-') && s.parse::<u64>().is_err(),
+        }
+    }
+
+    /// i64 dengan saturasi (perilaku [`cint`]).
+    pub fn saturating_i64(&self) -> i64 {
+        match self {
+            PyInt::Small(i) => *i,
+            PyInt::Big(s) if s.starts_with('-') => i64::MIN,
+            PyInt::Big(_) => i64::MAX,
+        }
+    }
+}
+
+/// `cint(x)` untuk nilai JSON tanpa saturasi ([`PyInt`]).
+pub fn cint_big(v: &serde_json::Value) -> PyInt {
+    use serde_json::Value as J;
+    match v {
+        J::Bool(b) => PyInt::Small(i64::from(*b)),
+        J::Number(n) => match (n.as_i64(), n.as_u64(), n.as_f64()) {
+            (Some(i), _, _) => PyInt::Small(i),
+            (None, Some(u), _) => PyInt::Big(u.to_string()),
+            (None, None, Some(f)) => py_int_from_float(f).unwrap_or(PyInt::Small(0)),
+            _ => PyInt::Small(0),
+        },
+        J::String(s) => cint_str_big(s),
+        _ => PyInt::Small(0),
+    }
+}
+
+/// `cint(s)` untuk teks tanpa saturasi: `int(s)` (digit sebanyak apa pun), lalu `int(float(s))`, gagal -> 0.
+pub fn cint_str_big(s: &str) -> PyInt {
+    if let Some(digits) = py_int_digits(s) {
+        return match digits.parse::<i64>() {
+            Ok(i) => PyInt::Small(i),
+            Err(_) => PyInt::Big(digits),
+        };
+    }
+    py_float_str(s)
+        .and_then(py_int_from_float)
+        .unwrap_or(PyInt::Small(0))
+}
+
+/// `int(f)` Python untuk float hingga: nilai bulat persis (`int(1e20)` = `100000000000000000000`); None untuk
+/// `inf`/`nan` (`OverflowError`/`ValueError`, ditelan `cint`).
+fn py_int_from_float(f: f64) -> Option<PyInt> {
+    if !f.is_finite() {
+        return None;
+    }
+    let t = f.trunc();
+    if (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&t) {
+        return Some(PyInt::Small(t as i64));
+    }
+    // `{:.0}` mencetak nilai desimal persis f64 (sudah bulat di rentang ini).
+    Some(PyInt::Big(format!("{t:.0}")))
+}
+
+/// Teks desimal kanonis `int(s)` (basis 10) tanpa batas ukuran, atau None bila `int(s)` gagal.
+fn py_int_digits(s: &str) -> Option<String> {
+    let ascii = to_ascii_decimal(s)?;
+    let cleaned = strip_digit_underscores(ascii.trim())?;
+    let (neg, digits) = match cleaned.as_bytes().first() {
+        Some(b'-') => (true, &cleaned[1..]),
+        Some(b'+') => (false, &cleaned[1..]),
+        _ => (false, cleaned.as_str()),
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let body = digits.trim_start_matches('0');
+    Some(match (body.is_empty(), neg) {
+        (true, _) => "0".to_owned(),
+        (false, true) => format!("-{body}"),
+        (false, false) => body.to_owned(),
+    })
+}
+
 /// Digit `0` setiap blok digit desimal Unicode non-ASCII (kategori Nd, `unicodedata.decimal`), Unicode 16.0
 /// seperti Python 3.14 di oracle. Setiap blok berisi sepuluh code point berurutan bernilai 0-9 (dicek terhadap
 /// oracle: 75 blok, 750 code point).
@@ -231,6 +322,51 @@ mod tests {
         assert_eq!(cint_str("inf"), 0);
         assert_eq!(cint_str("\u{ff11}\u{ff10}"), 10);
         assert_eq!(cint(&serde_json::json!(true)), 1);
+    }
+
+    /// QRY-3: `cint` tanpa saturasi untuk LIMIT/OFFSET (nilai `int()` Python dicek di oracle).
+    #[test]
+    fn cint_big_seperti_python() {
+        use serde_json::json;
+        assert_eq!(cint_str_big("0_1"), PyInt::Small(1));
+        assert_eq!(cint_str_big("\u{661}"), PyInt::Small(1));
+        assert_eq!(cint_str_big(" 007 "), PyInt::Small(7));
+        assert_eq!(cint_str_big("-0"), PyInt::Small(0));
+        let big = cint_str_big("99999999999999999999");
+        assert_eq!(big, PyInt::Big("99999999999999999999".into()));
+        assert!(big.exceeds_u64());
+        assert_eq!(big.saturating_i64(), i64::MAX);
+        let u = cint_str_big("18446744073709551615");
+        assert!(!u.exceeds_u64());
+        assert_eq!(u.saturating_i64(), i64::MAX);
+        assert!(cint_str_big("18446744073709551616").exceeds_u64());
+        assert_eq!(
+            cint_str_big("+000_123456789012345678901"),
+            PyInt::Big("123456789012345678901".into())
+        );
+        let neg = cint_str_big("-99999999999999999999");
+        assert!(!neg.exceeds_u64());
+        assert_eq!(neg.saturating_i64(), i64::MIN);
+        assert_eq!(
+            cint_str_big("1e20"),
+            PyInt::Big("100000000000000000000".into())
+        );
+        assert_eq!(
+            cint_str_big("1e19"),
+            PyInt::Big("10000000000000000000".into())
+        );
+        assert_eq!(cint_str_big("1e400"), PyInt::Small(0), "int(inf) gagal");
+        assert_eq!(cint_str_big("nan"), PyInt::Small(0));
+        assert_eq!(cint_str_big("x"), PyInt::Small(0));
+        assert_eq!(cint_big(&json!(18446744073709551615u64)), u);
+        assert_eq!(
+            cint_big(&json!(1e20)),
+            PyInt::Big("100000000000000000000".into())
+        );
+        assert_eq!(cint_big(&json!(2.9)), PyInt::Small(2));
+        assert_eq!(cint_big(&json!(true)), PyInt::Small(1));
+        // cint lama tetap: saturasi.
+        assert_eq!(cint_str("99999999999999999999"), i64::MAX);
     }
 
     /// Hasil `int()`/`float()` Python 3.14 oracle untuk teks non-ASCII (DOC-3).

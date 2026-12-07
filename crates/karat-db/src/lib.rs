@@ -111,6 +111,13 @@ pub fn bind_value<'q>(
         Value::Date(d) => q.bind(*d),
         Value::Datetime(dt) => q.bind(*dt),
         Value::Time(td) => q.bind(karat_core::value::format_timedelta(*td)),
+        // Literal integer 2^63..2^64-1 (filter pypika): parameter `BIGINT UNSIGNED`, dibandingkan numerik oleh
+        // MariaDB seperti literal di SQL oracle (QRY-5).
+        Value::Json(serde_json::Value::Number(n))
+            if n.as_i64().is_none() && n.as_u64().is_some() =>
+        {
+            q.bind(n.as_u64())
+        }
         Value::Json(j) => q.bind(j.to_string()),
     }
 }

@@ -185,6 +185,18 @@ impl DatabaseQuery<'_> {
             parent_doctype: args.get("parent_doctype"),
         };
         let mut query = get_query(&q)?;
+        // pypika menulis LIMIT/OFFSET apa adanya; bilangan Python di atas 2^64-1 ditolak MariaDB saat query
+        // dijalankan (1064 `MySQLdb.ProgrammingError` dengan `near '<nilai>...'` dan `_debug_messages` berisi
+        // teks SQL, QRY-3).
+        if karat_core::pystr::cint_big(&limit).exceeds_u64()
+            || karat_core::pystr::cint_big(&offset).exceeds_u64()
+        {
+            // STUB S-QUERY-02: error sintaks MariaDB untuk LIMIT/OFFSET di luar BIGINT UNSIGNED (kelas MySQLdb
+            // dan `_debug_messages`, M2-D8/M2-D12).
+            return Err(QueryError::unsupported(
+                "LIMIT/OFFSET di atas 18446744073709551615 (MariaDB 1064)",
+            ));
+        }
 
         // `with_comment_count`: tidak untuk `as_list`, dan baris `distinct` tanpa `name` sendiri bisa mewakili
         // beberapa dokumen.
