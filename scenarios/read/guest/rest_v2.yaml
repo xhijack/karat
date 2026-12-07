@@ -1,0 +1,55 @@
+# Guest di /api/v2: list (403 dengan pesan tertaut exc id), meta (only_for("All") -> PermissionError tanpa pesan),
+# count, baca, copy, discovery (only_for Desk User), method tidak di-whitelist untuk Guest, ping/login tanpa cek,
+# get_time_zone allow_guest.
+name: read/guest/rest_v2
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: list 403
+    request: { method: GET, path: /api/v2/document/KT%20Simple }
+    expect_same: [status, raw]
+
+  - name: meta 403 tanpa pesan
+    request: { method: GET, path: /api/v2/doctype/KT%20Simple/meta }
+    expect_same: [status, raw]
+
+  - name: count 403
+    request: { method: GET, path: /api/v2/doctype/KT%20Simple/count }
+    expect_same: [status, raw]
+
+  - name: baca 403
+    request: { method: GET, path: /api/v2/document/KT%20Simple/kt-simple-seed-1 }
+    expect_same: [status, raw]
+
+  - name: copy dokumen tidak ada 403
+    request: { method: GET, path: /api/v2/document/KT%20Simple/nope-x/copy }
+    expect_same: [status, raw]
+
+  - name: discovery 403 tanpa pesan
+    request: { method: GET, path: /api/v2/discovery }
+    expect_same: [status, raw]
+
+  - name: discovery method 403
+    request: { method: GET, path: /api/v2/discovery/method/frappe.ping }
+    expect_same: [status, raw]
+
+  - name: method tidak di-whitelist untuk Guest
+    request: { method: GET, path: /api/v2/method/frappe.client.get_list, query: { doctype: KT Simple } }
+    expect_same: [status, raw]
+
+  - name: ping PATCH
+    request: { method: PATCH, path: /api/v2/method/ping }
+    expect_same: [status, raw]
+
+  - name: login DELETE
+    request: { method: DELETE, path: /api/v2/method/login }
+    expect_same: [status, raw]
+
+  - name: get_time_zone
+    request: { method: GET, path: /api/v2/method/frappe.client.get_time_zone }
+    expect_same: [status, raw]
+
+  - name: DocType tak dikenal method 404
+    request: { method: GET, path: /api/v2/method/Nope%20DT/x }
+    expect_same: [status, raw]

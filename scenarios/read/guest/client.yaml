@@ -1,0 +1,26 @@
+# Guest dan frappe.client: method tanpa allow_guest 403 "not whitelisted" (frappe/__init__.py:is_whitelisted),
+# get_time_zone allow_guest, method tidak ada (Failed to get method).
+name: read/guest/client
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: get_list
+    request: { method: GET, path: /api/method/frappe.client.get_list, query: { doctype: KT Simple } }
+    expect_same: [status, raw]
+
+  - name: get_value
+    request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Public, fieldname: title, filters: ktpub-1 } }
+    expect_same: [status, raw]
+
+  - name: get_count
+    request: { method: GET, path: /api/method/frappe.client.get_count, query: { doctype: KT Public } }
+    expect_same: [status, raw]
+
+  - name: get_time_zone
+    request: { method: GET, path: /api/method/frappe.client.get_time_zone }
+    expect_same: [status, raw]
+
+  - name: is_document_amended
+    request: { method: GET, path: /api/method/frappe.client.is_document_amended, query: { doctype: KT Submittable, docname: KTS-00007 } }
+    expect_same: [status, raw]

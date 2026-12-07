@@ -1,0 +1,26 @@
+# Guest di Desk reportview dan form (desk/reportview.py, desk/form/load.py) dibanding REST untuk KT Public dan
+# DocType tanpa hak: reportview.get/get_count tidak di-whitelist untuk Guest, getdoc.
+name: read/guest/reportview
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: reportview get
+    request: { method: GET, path: /api/method/frappe.desk.reportview.get, query: { doctype: KT Public } }
+    expect_same: [status, raw]
+
+  - name: reportview get_count
+    request: { method: GET, path: /api/method/frappe.desk.reportview.get_count, query: { doctype: KT Public } }
+    expect_same: [status, raw]
+
+  - name: getdoc
+    request: { method: GET, path: /api/method/frappe.desk.form.load.getdoc, query: { doctype: KT Public, name: ktpub-1 } }
+    expect_same: [status, raw]
+
+  - name: v1 list KT Parent 403
+    request: { method: GET, path: /api/resource/KT%20Parent }
+    expect_same: [status, raw]
+
+  - name: v2 list KT Child 403
+    request: { method: GET, path: /api/v2/document/KT%20Child }
+    expect_same: [status, raw]
