@@ -1,0 +1,116 @@
+# Kolom agregat sidebar Desk (`desk/reportview.py:setup_group_by`, FR-DB-2, FR-DESK-4): `group_by` +
+# `aggregate_function` (`count`/`sum`/`avg`, tidak peka huruf) + `aggregate_on_doctype` + `aggregate_on_field`
+# menambah field `{FUNC: "`tabX`.`f`", "as": "_aggregate_column"}`; fungsi lain 417 `Invalid aggregate function`,
+# kolom tidak ada `DataError` (`frappe.db.has_column`), tanpa `group_by` argumennya tidak dibuang (`TypeError`
+# `DatabaseQuery.execute`), dan `reportview.get_count` tanpa `fields` (`AttributeError` `None.append`).
+name: read/agg/aggregate_function
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: count per status
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: ["`tabKT Simple`.`status`"]
+        filters: [[name, like, kt-m2-%]]
+        group_by: "`tabKT Simple`.`status`"
+        order_by: _aggregate_column desc, `tabKT Simple`.`status` asc
+        aggregate_function: count
+        aggregate_on_doctype: KT Simple
+        aggregate_on_field: name
+    expect_same: [status, body]
+
+  - name: sum huruf besar per user
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [user]
+        filters: [[name, like, kt-m2-%]]
+        group_by: user
+        order_by: user asc
+        aggregate_function: SUM
+        aggregate_on_doctype: KT Simple
+        aggregate_on_field: qty
+    expect_same: [status, body]
+
+  - name: avg rate per status
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [status]
+        filters: [[name, like, kt-m2-%]]
+        group_by: status
+        order_by: status asc
+        aggregate_function: Avg
+        aggregate_on_doctype: KT Simple
+        aggregate_on_field: rate
+    expect_same: [status, body]
+
+  - name: fungsi agregat lain ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [status]
+        group_by: status
+        aggregate_function: max
+        aggregate_on_doctype: KT Simple
+        aggregate_on_field: qty
+    expect_same: [status, body]
+
+  - name: kolom agregat tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [status]
+        group_by: status
+        aggregate_function: sum
+        aggregate_on_doctype: KT Simple
+        aggregate_on_field: nope
+    expect_same: [status, body]
+
+  - name: tanpa group_by argumen agregat sampai ke DatabaseQuery.execute
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [name]
+        filters: [[name, like, kt-simple-seed-%]]
+        order_by: name asc
+        aggregate_function: count
+        aggregate_on_doctype: KT Simple
+        aggregate_on_field: name
+    expect_same: [status, body]
+
+  - name: get_count tanpa fields gagal menambah kolom agregat
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        filters: [[name, like, kt-m2-%]]
+        group_by: status
+        aggregate_function: count
+        aggregate_on_doctype: KT Simple
+        aggregate_on_field: name
+    expect_same: [status, body]

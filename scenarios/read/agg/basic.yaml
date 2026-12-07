@@ -1,0 +1,107 @@
+# Agregat tanpa `group_by` (`database/query.py:SQLFunctionParser.parse_function`, pypika `AggregateFunction`,
+# FR-DB-2) lewat `frappe.desk.reportview.get_list`: COUNT/SUM/AVG/MAX/MIN dengan dan tanpa alias (nama kolom =
+# teks SQL, `database/database.py:Database.sql`), tipe hasil (COUNT int, SUM/AVG DECIMAL -> float, MAX/MIN
+# mengikuti kolom), agregat atas hasil kosong (NULL), `COUNT` kolom ber-NULL, dan agregat bersama kolom biasa
+# (MariaDB tanpa ONLY_FULL_GROUP_BY). Data `kt-simple-seed-%` dan `kt-m2-%`.
+name: read/agg/basic
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: agregat tanpa alias memakai teks SQL sebagai key
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields:
+          - { COUNT: "*" }
+          - { COUNT: name }
+          - { SUM: qty }
+          - { AVG: qty }
+          - { MAX: rate }
+          - { MIN: posting_date }
+        filters: [[name, like, kt-m2-%]]
+    expect_same: [status, body]
+
+  - name: agregat atas hasil kosong
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields:
+          - { COUNT: "*", as: c }
+          - { SUM: qty, as: s }
+          - { AVG: rate, as: a }
+          - { MAX: title, as: mx }
+        filters: [[name, "=", tidak-ada]]
+    expect_same: [status, body]
+
+  - name: COUNT kolom ber-NULL dan COUNT bintang
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields:
+          - { COUNT: posting_date, as: ada_tanggal }
+          - { COUNT: status, as: ada_status }
+          - { COUNT: "*", as: semua }
+          - { COUNT: "`tabKT Simple`.`user`", as: ada_user }
+        filters: [[name, like, kt-m2-%]]
+    expect_same: [status, body]
+
+  - name: agregat bersama kolom biasa tanpa group_by
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [name, { COUNT: "*", as: n }, { MAX: qty, as: q }]
+        filters: [[name, like, kt-simple-seed-%]]
+        order_by: ""
+    expect_same: [status, body]
+
+  - name: agregat di dalam operator dan fungsi
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields:
+          - { DIV: [{ SUM: rate }, { COUNT: "*" }], as: rata }
+          - { ADD: [{ MAX: qty }, 1] }
+          - { IFNULL: [{ SUM: qty }, 0], as: aman }
+          - { ABS: [{ MIN: qty }], as: abs_min }
+        filters: [[name, like, kt-m2-%]]
+    expect_same: [status, body]
+
+  - name: argumen fungsi berupa dict tunggal ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [{ ABS: { MIN: qty }, as: abs_min }]
+        filters: [[name, like, kt-m2-%]]
+    expect_same: [status, body]
+
+  - name: reportview.get dengan agregat memakai keys dan values
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [{ COUNT: "*" }, { SUM: qty, as: total }]
+        filters: [[name, like, kt-simple-seed-%]]
+    expect_same: [status, body]

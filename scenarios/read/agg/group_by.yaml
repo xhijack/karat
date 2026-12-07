@@ -1,0 +1,103 @@
+# `group_by` (`database/query.py:Engine.apply_group_by`, `_validate_group_by`, `_validate_and_parse_field_for_clause`,
+# FR-DB-5) lewat `frappe.desk.reportview.get_list`: satu dan beberapa kolom, backtick tabel utama, alias field dan
+# alias fungsi, ORDER BY alias agregat, spasi dan koma kosong di daftar, `group_by` dengan `distinct`, dan kolom
+# tanpa agregat (MariaDB tanpa ONLY_FULL_GROUP_BY memberi satu baris per grup). Data `kt-m2-%`.
+name: read/agg/group_by
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: satu kolom dengan COUNT dan ORDER BY alias fungsi
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [status, { COUNT: "*", as: n }, { SUM: qty, as: total }]
+        filters: [[name, like, kt-m2-%]]
+        group_by: status
+        order_by: n desc, status asc
+    expect_same: [status, body]
+
+  - name: beberapa kolom dengan backtick dan koma kosong
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [status, user, { COUNT: name, as: n }]
+        filters: [[name, like, kt-m2-%]]
+        group_by: " status , ,`tabKT Simple`.`user`"
+        order_by: status asc, user asc
+    expect_same: [status, body]
+
+  - name: group_by alias field
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: ["status as st", { COUNT: "*", as: n }]
+        filters: [[name, like, kt-m2-%]]
+        group_by: st
+        order_by: st asc
+    expect_same: [status, body]
+
+  - name: group_by alias fungsi
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [{ YEAR: posting_date, as: tahun }, { COUNT: "*", as: n }]
+        filters: [[name, like, kt-m2-%]]
+        group_by: tahun
+        order_by: tahun asc
+    expect_same: [status, body]
+
+  - name: kolom tanpa agregat memberi satu baris per grup
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [status]
+        filters: [[name, like, kt-m2-%]]
+        group_by: status
+        order_by: status desc
+        as_list: 1
+    expect_same: [status, body]
+
+  - name: distinct bersama group_by
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [status, { COUNT: "*", as: n }]
+        filters: [[name, like, kt-m2-%]]
+        group_by: status
+        distinct: 1
+        order_by: status asc
+    expect_same: [status, body]
+
+  - name: group_by tanpa agregat dengan reportview.get
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: ["`tabKT Simple`.`status`", { COUNT: "*", as: n }]
+        filters: [[name, like, kt-m2-%]]
+        group_by: "`tabKT Simple`.`status`"
+        order_by: "`tabKT Simple`.`status` asc"
+    expect_same: [status, body]

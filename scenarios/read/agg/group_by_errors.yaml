@@ -1,0 +1,103 @@
+# Error `group_by` (`database/query.py:Engine._validate_group_by`, `_validate_and_parse_field_for_clause`, FR-DB-5)
+# lewat `frappe.desk.reportview.get_list`: bukan str (`TypeError` 500 `Group By must be a string`), arah di
+# GROUP BY dan ekspresi (417 `Invalid field format in Group By`), backtick tanpa tabel (417), digit diteruskan
+# sebagai identifier lalu ditolak MariaDB 1054 `'GROUP BY'` (tiruan allowlist FR-DB-4), kolom tidak diizinkan
+# (403 `check_filter_field_permission`), dan kolom tabel lain tanpa join (pypika tanpa namespace: MariaDB mencari
+# kolom itu di tabel utama).
+name: read/agg/group_by_errors
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: group_by list TypeError
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [status], group_by: [status] }
+    expect_same: [status, body]
+
+  - name: group_by dengan arah ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [status], group_by: status desc }
+    expect_same: [status, body]
+
+  - name: group_by ekspresi fungsi ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [status], group_by: "year(creation)" }
+    expect_same: [status, body]
+
+  - name: group_by injeksi ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [status], group_by: "status; select 1" }
+    expect_same: [status, body]
+
+  - name: group_by backtick tanpa tabel ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [status], group_by: "`status`" }
+    expect_same: [status, body]
+
+  - name: group_by digit sampai ke MariaDB
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [status], group_by: "1" }
+    expect_same: [status, body]
+
+  - name: group_by kolom tidak dikenal 403
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [status], group_by: nope }
+    expect_same: [status, body]
+
+  - name: group_by kolom tabel lain tanpa join
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [{ COUNT: "*", as: n }]
+        filters: [[name, like, kt-simple-seed-%]]
+        group_by: "`tabUser`.`name`"
+        order_by: n asc
+    expect_same: [status, body]
+
+  - name: group_by kolom tabel lain yang tidak ada di tabel utama
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [{ COUNT: "*", as: n }]
+        group_by: "`tabUser`.`full_name`"
+    expect_same: [status, body]
+
+  - name: group_by tabel lain field tidak dikenal 403
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [{ COUNT: "*", as: n }]
+        group_by: "`tabUser`.`nope`"
+    expect_same: [status, body]

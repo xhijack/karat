@@ -1,0 +1,112 @@
+# Agregat dan `group_by` atas join link/child (`database/query.py:DynamicTableField`, `LinkTableField`,
+# `ChildTableField`, `Engine._validate_and_parse_field_for_clause`, FR-DB-2, FR-DB-5) dan pemeriksaan
+# `_name_field_injected` (child query tanpa `name` bersama `distinct`/`group_by`/agregat: 417 `Child table fields
+# need 'name'`). KT Parent `KTP-%` dengan anak `items` (KT Child) dan link `simple` (KT Simple).
+name: read/agg/child_and_link
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: group_by field link dengan COUNT
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Parent
+        fields: ["simple.title as judul", { COUNT: "*", as: n }]
+        group_by: simple.title
+        order_by: judul asc
+    expect_same: [status, body]
+
+  - name: SUM kolom child lewat join field child
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Parent
+        fields: [name, items.item, { SUM: "`tabKT Child`.`qty`", as: total }, { COUNT: "*", as: n }]
+        group_by: name
+        order_by: name asc
+    expect_same: [status, body]
+
+  - name: SUM kolom child tanpa join dicari di tabel utama
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Parent
+        fields: [name, { SUM: "`tabKT Child`.`qty`", as: total }]
+        group_by: name
+    expect_same: [status, body]
+
+  - name: argumen fungsi bertitik ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Parent
+        fields: [name, { COUNT: items.name, as: n }]
+    expect_same: [status, body]
+
+  - name: COUNT field child bertitik tanpa alias
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Parent
+        fields: [items.qty, { COUNT: name }]
+        group_by: items.qty
+        order_by: items.qty asc
+    expect_same: [status, body]
+
+  - name: child query dengan agregat tanpa name 417
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Parent
+        fields: [{ COUNT: "*", as: n }, { items: [item] }]
+    expect_same: [status, body]
+
+  - name: child query dengan group_by tanpa name 417
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Parent
+        fields: [simple, { items: [item] }]
+        group_by: simple
+    expect_same: [status, body]
+
+  - name: child query dengan distinct tanpa name 417
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Parent
+        fields: [simple, { items: [item] }]
+        distinct: 1
+    expect_same: [status, body]
+
+  - name: child query dengan agregat dan name tetap jalan
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Parent
+        fields: [name, { COUNT: "*", as: n }, { items: [item, qty] }]
+        group_by: name
+        order_by: name asc
+        limit_page_length: 3
+    expect_same: [status, body]

@@ -1,0 +1,83 @@
+# `frappe.desk.reportview.get_count` (`desk/reportview.py:get_count`, FR-DB-1, FR-DB-5): `SELECT COUNT(*) FROM
+# (<query fields name>) AS sq0`, jadi `group_by` menghitung grup dan `distinct` menghitung nama unik; `limit`
+# membatasi hitungan (Cache-Control bila tercapai); field agregat diganti `name`; argumen `run` ganda (`TypeError`
+# `execute(**args, run=0)`).
+name: read/agg/get_count
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: hitung grup dengan group_by
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        filters: [[name, like, kt-m2-%]]
+        group_by: status
+    expect_same: [status, body]
+
+  - name: hitung grup field link
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Parent
+        group_by: simple
+    expect_same: [status, body]
+
+  - name: hitung grup field child lewat join
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Parent
+        group_by: items.qty
+    expect_same: [status, body]
+
+  - name: distinct teks false lewat sbool
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        filters: [[name, like, kt-simple-seed-%]]
+        distinct: "false"
+    expect_same: [status, body]
+
+  - name: field agregat diganti name
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [{ COUNT: "*", as: n }]
+        filters: [[name, like, kt-simple-seed-%]]
+    expect_same: [status, body]
+
+  - name: limit tercapai memberi Cache-Control
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        filters: [[name, like, kt-m2-%]]
+        group_by: status
+        limit: 2
+    expect_same: [status, body, headers.cache-control]
+
+  - name: argumen run ganda TypeError
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, run: 1 }
+    expect_same: [status, body]
