@@ -61,7 +61,9 @@ pub fn app(state: AppState, extra: Vec<Router<AppState>>) -> Router {
         .with_state(state)
 }
 
-/// NFR-4: satu span per request. `site`, `user`, dan `queries` diisi pipeline.
+/// NFR-4: satu span per request. `site` diisi lapisan yang menyelesaikan site (lapisan nginx, route
+/// `/socket.io`, pipeline), `user` oleh pipeline setelah autentikasi, `queries` dari [`karat_db::QueryCounter`]
+/// yang dipasang di sini (semua query request, termasuk yang di luar transaksi request).
 async fn trace_request(req: Request, next: Next) -> Response {
     let span = tracing::info_span!(
         "request",
@@ -73,13 +75,44 @@ async fn trace_request(req: Request, next: Next) -> Response {
         status = Empty,
         duration_ms = Empty,
     );
+    let counter = karat_db::QueryCounter::new();
     let started = Instant::now();
-    let res = next.run(req).instrument(span.clone()).await;
+    let res = counter
+        .clone()
+        .scope(next.run(req))
+        .instrument(span.clone())
+        .await;
     let elapsed = started.elapsed();
+    span.record("queries", counter.get());
     span.record("status", res.status().as_u16());
     span.record("duration_ms", elapsed.as_secs_f64() * 1000.0);
     tracing::info!(parent: &span, "request");
     res
+}
+
+/// Pekerjaan setelah respons (`request.after_response` upstream, mis. `Session.update`) di task sendiri dengan
+/// span NFR-4 sendiri (`after_response`: site, user, jumlah query, durasi). Respons sudah terkirim, jadi query
+/// ini tidak bisa masuk span request.
+pub fn spawn_after_response(site: &str, user: &str, task: karat_core::BoxFuture<'static, ()>) {
+    let span = tracing::info_span!(
+        "after_response",
+        site = %site,
+        user = %user,
+        queries = 0u64,
+        duration_ms = Empty,
+    );
+    let counter = karat_db::QueryCounter::new();
+    tokio::spawn(
+        async move {
+            let started = Instant::now();
+            counter.clone().scope(task).await;
+            let span = tracing::Span::current();
+            span.record("queries", counter.get());
+            span.record("duration_ms", started.elapsed().as_secs_f64() * 1000.0);
+            tracing::info!("after_response");
+        }
+        .instrument(span),
+    );
 }
 
 /// Layani `router` di semua `listeners` sampai `shutdown` selesai, lalu tunggu request yang sedang berjalan

@@ -81,7 +81,7 @@ uji sendiri (contoh `crates/karat-http/tests/common/mod.rs:TestSession`, `tests/
 | `resume(&self, ctx) -> BoxFuture<FrappeResult<()>>` | `auth.py:HTTPRequest.__init__`: request_ip, `LoginManager` (login atau resume), `set_lang`, `validate_csrf_token`, `init_cookies` | setelah `form_dict` jadi, kecuali OPTIONS |
 | `validate_auth(&self, ctx)` | `auth.py:validate_auth` (header `Authorization`) | setelah `resume`, semua method |
 | `on_error(&self, ctx, &err)` | `handle_exception`: `AuthenticationError` (kelas persis) -> `login_manager.clear_cookies()` | setiap exception non-Werkzeug, sebelum body error dibangun |
-| `finish(&self, ctx) -> Option<BoxFuture<'static, ()>>` | `sync_database`: `request.after_response.add(session.update)` | jalur sukses setelah commit/rollback; future di-`tokio::spawn` setelah respons dibangun (bawa `Arc<Site>`/pool sendiri) |
+| `finish(&self, ctx) -> Option<BoxFuture<'static, ()>>` | `sync_database`: `request.after_response.add(session.update)` | jalur sukses setelah commit/rollback; future dijalankan `karat_http::spawn_after_response(site, user, task)` setelah respons dibangun (task sendiri dengan span NFR-4 `after_response`; bawa `Arc<Site>`/pool sendiri) |
 
 Kontrak untuk login: `resume` mengenali `ctx.request.path == "/api/method/login"` atau
 `ctx.form_dict["cmd"] == "login"`, lalu mengisi `ctx.response` (`message`, `home_page`, `full_name`) dan
@@ -399,13 +399,22 @@ Pengganti `frappe.local`, dibuat pipeline per request.
 
 - Query di jalur request: `karat_db::sql(&mut ctx.db, "select ... where name = ?", &[Value::from(x)])` dan
   `karat_db::execute(...)`. Transaksi dibuka lazy pada query pertama; setiap statement dihitung untuk span NFR-4
-  dan statement >= 200 ms dicatat.
+  dan statement >= 200 ms dicatat (`karat_core::tx::log_slow_query`, WARN `query lambat`).
+- Span NFR-4 (DOC-8): `karat_http::app` membuka span `request` (method, path, site, user, queries, status,
+  duration_ms) dan memasang `karat_db::QueryCounter` sebagai task-local. Semua helper query (`sql`, `execute`,
+  `sql_conn`, `execute_conn`) menambah penghitung yang aktif, jadi query di luar transaksi request (cache dingin
+  `get_detached`) ikut terhitung. `site` diisi lapisan nginx untuk setiap request (juga `/assets`, file publik,
+  `/socket.io`), `user` oleh pipeline setelah autentikasi; request yang dijawab sebelum siklus Frappe tidak punya
+  `user` (nginx dan Node oracle tidak mengautentikasi di sana). Pekerjaan yang dipindah ke task lain memasang ulang
+  penghitung (`QueryCounter::current()` lalu `scope`). Pekerjaan setelah respons memakai span `after_response`
+  (`karat_http::spawn_after_response`), CONNECT Socket.IO span `socketio_connect` (site, user, queries,
+  duration_ms), karena keduanya berjalan di luar span request.
 - Akhir request (D-13, `app.py:sync_database`): commit bila method POST/PUT/DELETE/PATCH atau `ctx.flags.commit`,
   selain itu rollback; error selalu rollback.
 - Commit di tengah request (G8: CSRF di `/desk`, `Session.update`): `ctx.db.commit_and_chain().await?`.
   `rollback_and_chain()` juga ada. Query berikutnya membuka transaksi baru.
-- Di luar transaksi request (setelah respons): `karat_db::sql_conn(&mut conn, ...)` dengan `site.pool.acquire()`
-  atau transaksi sendiri. **Satu request memegang paling banyak satu koneksi pool** (RF2-1): selama transaksi
+- Di luar transaksi request (setelah respons): `karat_db::sql_conn(&mut conn, ...)`/`execute_conn` dengan
+  `site.pool.acquire()` atau transaksi sendiri (tetap dihitung dan dicatat bila lambat). **Satu request memegang paling banyak satu koneksi pool** (RF2-1): selama transaksi
   request terbuka, jangan mengambil koneksi kedua (`acquire`, `begin`, `Tx::new`), karena request yang berjalan
   bersamaan saling menunggu sampai pool habis (pool `DEFAULT_MAX_CONNECTIONS` = 16 per site, `ACQUIRE_TIMEOUT`
   30 detik; `AppConfig::db_max_connections`).

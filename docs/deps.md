@@ -14,7 +14,7 @@ Setiap dependency baru wajib punya baris di sini. Timbang terhadap NFR-6 (waktu 
 | anyhow | karat-cli, bin karat-difftest | Error di binary saja (NFR-5) |
 | thiserror | karat-core, karat-db, karat-http, karat-auth, karat-difftest (lib), karat-meta, karat-desk, karat-realtime, karat-sdk | Error bertipe di library (NFR-5) |
 | tracing | karat-core, karat-db, karat-http, karat-cli, karat-auth, karat-desk, karat-realtime, karat-sdk | Span per request, log query lambat > 200 ms (NFR-4) |
-| tracing-subscriber | karat-cli | Log JSON (NFR-4) |
+| tracing-subscriber | karat-cli, karat-http (dev), karat-realtime (dev) | Log JSON (NFR-4). Dev: uji span NFR-4 menangkap log JSON yang sama dengan `karat serve` (`tests/observe.rs`, `db_pipeline.rs`, `socketio_db.rs`) |
 | time | karat-core, karat-db, karat-http, karat-difftest, karat-auth, karat-meta, karat-doc, karat-desk, karat-realtime (dev) | Date, Datetime, Time (Duration) presisi mikrodetik. `chrono` ditolak: unmaintained (RUSTSEC-2026-0543), dan sqlx tidak mendukung jiff |
 | indexmap | karat-core, karat-db, karat-difftest, karat-desk, karat-meta, karat-doc | Urutan field dokumen dan kolom hasil query tetap stabil. karat-difftest: fitur `serde` untuk map skenario YAML berurutan. karat-desk: konteks template berurutan (urutan dict Python) untuk minijinja |
 | sqlx (mysql, runtime-tokio, time) | karat-core, karat-db, karat-http, karat-difftest, karat-auth, karat-doc | Akses MariaDB tanpa macro compile-time (D5). `karat-core::Tx` membungkus transaksi request (D-13). karat-difftest: dump tabel `db_check` lewat protokol teks. karat-doc: klasifikasi error MariaDB 1062 `PRIMARY` (`is_primary_key_violation`) |

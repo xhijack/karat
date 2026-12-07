@@ -111,6 +111,7 @@ async fn sesi_login_dikenali_saat_connect() {
     let Some(sites) = std::env::var("KARAT_TEST_SITES").ok().map(PathBuf::from) else {
         return;
     };
+    let logs = logs();
     let mut reg = Registry::new();
     karat_auth::register(&mut reg);
     reg.web(WebMatch::Any, web_any);
@@ -174,6 +175,24 @@ async fn sesi_login_dikenali_saat_connect() {
         "{all:?}"
     );
 
+    // NFR-4 (temuan review DOC-8): CONNECT diproses di task socketioxide, jadi lookup identitas punya span
+    // sendiri dengan site, user, dan jumlah query; request HTTP `/socket.io` membawa site dari lapisan nginx.
+    let connects = spans(&logs, "socketio_connect");
+    assert_eq!(connects.len(), 2, "{connects:?}");
+    assert_eq!(connects[0]["site"], HOST);
+    assert_eq!(connects[0]["user"], "Administrator");
+    assert_eq!(connects[1]["user"], "Guest");
+    for c in &connects {
+        assert!(c["queries"].as_u64().unwrap() >= 1, "{c}");
+        assert!(c["duration_ms"].is_number(), "{c}");
+    }
+    let polls: Vec<serde_json::Value> = spans(&logs, "request")
+        .into_iter()
+        .filter(|s| s["path"] == "/socket.io/")
+        .collect();
+    assert!(!polls.is_empty());
+    assert!(polls.iter().all(|s| s["site"] == HOST), "{polls:?}");
+
     let (status, _, _) = send(
         &router,
         "POST",
@@ -191,4 +210,40 @@ fn web_any<'a>(
     ctx: &'a mut Ctx,
 ) -> BoxFuture<'a, Result<axum::response::Response, karat_core::FrappeError>> {
     Box::pin(async move { Err(ctx.not_implemented("halaman web uji")) })
+}
+
+/// Log JSON (format `karat serve`) dari binary uji ini, lewat subscriber global (satu uji di binary ini).
+#[derive(Clone, Default)]
+struct Logs(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Logs {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn logs() -> Logs {
+    let cap = Logs::default();
+    let writer = cap.clone();
+    let sub = tracing_subscriber::fmt()
+        .json()
+        .with_max_level(tracing::Level::INFO)
+        .with_writer(move || writer.clone())
+        .finish();
+    tracing::subscriber::set_global_default(sub).unwrap();
+    cap
+}
+
+/// Field span setiap baris log ber-`message` itu.
+fn spans(logs: &Logs, message: &str) -> Vec<serde_json::Value> {
+    let text = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    text.lines()
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+        .filter(|l| l["fields"]["message"] == message)
+        .map(|l| l["span"].clone())
+        .collect()
 }

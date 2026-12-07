@@ -11,6 +11,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod common;
+
 use axum::body::Body;
 use axum::http::Request;
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeResult, Value};
@@ -60,6 +62,37 @@ fn insert<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     })
 }
 
+/// Satu query di transaksi request dan satu statement lambat lewat koneksi lepas (seperti cache dingin dan
+/// `Session.update`): keduanya masuk span NFR-4.
+fn detached<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        karat_db::sql(&mut ctx.db, "select 1 as x", &[]).await?;
+        let mut conn = ctx.site.pool.acquire().await.unwrap();
+        karat_db::execute_conn(&mut conn, "do sleep(0.21)", &[]).await?;
+        Ok(Some(serde_json::json!(ctx.db.query_count())))
+    })
+}
+
+/// Lapisan sesi uji dengan pekerjaan setelah respons (`request.after_response`, seperti `Session.update`): satu
+/// statement lambat lewat koneksi lepas.
+struct SlowAfterResponse;
+
+impl SessionLayer for SlowAfterResponse {
+    fn resume<'a>(&'a self, _ctx: &'a mut Ctx) -> BoxFuture<'a, FrappeResult<()>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn finish(&self, ctx: &mut Ctx) -> Option<BoxFuture<'static, ()>> {
+        let site = ctx.site.clone();
+        Some(Box::pin(async move {
+            let mut conn = site.pool.acquire().await.unwrap();
+            karat_db::sql_conn(&mut conn, "select sleep(0.21) as s", &[])
+                .await
+                .unwrap();
+        }))
+    }
+}
+
 /// Renderer website uji (`WebMatch::Any` wajib, `RegistryError::MissingWebRenderer`): halaman web D-4.
 fn web_any<'a>(
     ctx: &'a mut Ctx,
@@ -68,9 +101,18 @@ fn web_any<'a>(
 }
 
 async fn setup() -> Option<(AppState, axum::Router)> {
+    setup_with(Arc::new(GuestOnly)).await
+}
+
+async fn setup_with(layer: Arc<dyn SessionLayer>) -> Option<(AppState, axum::Router)> {
     let sites = std::env::var("KARAT_TEST_SITES").ok()?;
     let mut reg = Registry::new();
-    reg.session_layer(Arc::new(GuestOnly));
+    reg.session_layer(layer);
+    reg.method(
+        MethodSpec::new("frappe.karat_test.detached", detached)
+            .kwargs()
+            .allow_guest(),
+    );
     reg.web(WebMatch::Any, web_any);
     reg.method(
         MethodSpec::new("frappe.karat_test.insert", insert)
@@ -167,5 +209,89 @@ async fn commit_and_chain_di_tengah_get() {
     assert!(
         !exists(&state, &format!("{id}-2")).await,
         "tulisan sesudahnya ikut rollback GET"
+    );
+}
+
+/// NFR-4 (temuan review DOC-8): query di luar transaksi request (koneksi lepas, cache dingin) dihitung di span
+/// request dan dicatat bila lambat; pekerjaan setelah respons punya span `after_response` sendiri.
+#[tokio::test]
+async fn query_di_luar_transaksi_dihitung_dan_dicatat_lambat() {
+    let logs = common::LogCapture::global();
+    let Some((_state, router)) = setup_with(Arc::new(SlowAfterResponse)).await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let get = |uri: &str| {
+        Request::builder()
+            .method("GET")
+            .uri(uri)
+            .header("host", SITE)
+            .body(Body::empty())
+            .unwrap()
+    };
+    // Request pertama: System Settings dibaca lewat koneksi sendiri sebelum `Ctx` ada (cache dingin).
+    let res = router
+        .clone()
+        .oneshot(get("/api/method/frappe.karat_test.detached?n=1"))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let res = router
+        .clone()
+        .oneshot(get("/api/method/frappe.karat_test.detached?n=2"))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body = axum::body::to_bytes(res.into_body(), 1 << 16)
+        .await
+        .unwrap();
+    let in_tx: u64 = serde_json::from_slice::<serde_json::Value>(&body).unwrap()["message"]
+        .as_u64()
+        .unwrap();
+
+    // Tunggu pekerjaan setelah respons kedua request.
+    let mut after = Vec::new();
+    for _ in 0..100 {
+        after = logs.spans("after_response", |_| true);
+        if after.len() == 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let requests = logs.spans("request", |s| {
+        s["path"] == "/api/method/frappe.karat_test.detached"
+    });
+    assert_eq!(requests.len(), 2, "{:?}", logs.lines());
+    let first = requests[0]["queries"].as_u64().unwrap();
+    let second = requests[1]["queries"].as_u64().unwrap();
+    assert_eq!(requests[1]["site"], SITE);
+    assert_eq!(requests[1]["user"], "Guest");
+    // Transaksi request + `do sleep` di koneksi lepas.
+    assert_eq!(second, in_tx + 1, "{requests:?}");
+    // Cache dingin System Settings di request pertama ikut terhitung.
+    assert!(first > second, "{requests:?}");
+
+    assert_eq!(after.len(), 2, "{:?}", logs.lines());
+    for span in &after {
+        assert_eq!(span["site"], SITE);
+        assert_eq!(span["user"], "Guest");
+        assert_eq!(span["queries"], 1);
+        assert!(span["duration_ms"].as_f64().unwrap() >= 200.0, "{span}");
+    }
+    let slow: Vec<serde_json::Value> = logs
+        .lines()
+        .into_iter()
+        .filter(|l| l["fields"]["message"] == "query lambat")
+        .collect();
+    let in_span = |name: &str, sql: &str| {
+        slow.iter()
+            .filter(|l| l["span"]["name"] == name && l["fields"]["sql"] == sql)
+            .count()
+    };
+    assert_eq!(in_span("request", "do sleep(0.21)"), 2, "{slow:?}");
+    assert_eq!(
+        in_span("after_response", "select sleep(0.21) as s"),
+        2,
+        "{slow:?}"
     );
 }

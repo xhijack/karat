@@ -69,9 +69,15 @@ impl From<FrappeError> for Failure {
 /// (`frappe.conf`), sementara task tetap menyelesaikan request seperti worker gunicorn `gthread` (SEC-5).
 pub async fn handle(State(state): State<AppState>, req: Request) -> Response {
     let span = tracing::Span::current();
+    // Task baru tidak mewarisi task-local: penghitung query span request (NFR-4) dipasang ulang.
+    let counter = karat_db::QueryCounter::current().unwrap_or_default();
     let proxy_read = state.timeouts.proxy_read;
     let (body_read_tx, body_read_rx) = tokio::sync::oneshot::channel();
-    let mut task = tokio::spawn(cycle(state, req, body_read_tx).instrument(span));
+    let mut task = tokio::spawn(
+        counter
+            .scope(cycle(state, req, body_read_tx))
+            .instrument(span),
+    );
     let finished = |joined: Result<Response, tokio::task::JoinError>| match joined {
         Ok(res) => res,
         Err(e) => {
@@ -145,6 +151,8 @@ async fn cycle(
     ctx.ext.insert(state.paths.clone());
 
     let result = run(&state, &mut ctx, body, body_read).await;
+    // NFR-4: user setelah autentikasi (juga untuk jalur keluar karena commit gagal di bawah).
+    span.record("user", ctx.user.as_str());
     let (mut res, after) = match result {
         Ok(outcome) => match sync_database(&state, &mut ctx).await {
             Ok(after) => {
@@ -173,10 +181,8 @@ async fn cycle(
 
     let oauth = oauth_resource_metadata(&site, res.status()).await;
     process_response(Some(&ctx), &mut res, oauth, state.clock.now_utc());
-    span.record("user", ctx.user.as_str());
-    span.record("queries", ctx.db.query_count());
     if let Some(task) = after {
-        tokio::spawn(task);
+        crate::spawn_after_response(&site_name, &ctx.user, task);
     }
     res
 }

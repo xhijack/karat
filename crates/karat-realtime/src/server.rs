@@ -21,8 +21,10 @@ use karat_http::site::{is_valid_site_name, site_name_from_headers};
 use socketioxide::SocketIo;
 use socketioxide::extract::{MaybeExtension, MaybeHttpExtension, SocketRef};
 use socketioxide::handler::ConnectHandler;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tower::ServiceExt;
+use tracing::Instrument;
+use tracing::field::Empty;
 
 /// Path engine.io (`path` default client socket.io dan server Node).
 pub const REQ_PATH: &str = "/socket.io";
@@ -168,11 +170,45 @@ async fn authenticate(
     let headers = &s.req_parts().headers;
     auth::validate_origin(headers)?;
     let cred = auth::read_credentials(headers)?;
-    let ident = lookup_identity(&env.state, &site, &cred)
+    let ident = traced_lookup(&env.state, &site, &cred)
         .await
         .map_err(|e| ConnectReject::Unauthorized(e.to_string()))?;
     s.extensions.insert(ident);
     Ok(())
+}
+
+/// NFR-4: CONNECT Socket.IO diproses di task socketioxide, di luar span request HTTP yang membawanya (dan lewat
+/// websocket tidak ada request HTTP sama sekali), jadi lookup identitas mendapat span sendiri
+/// (`socketio_connect`: site, user, jumlah query, durasi).
+async fn traced_lookup(
+    state: &AppState,
+    site: &str,
+    cred: &Credential,
+) -> Result<Identity, LookupError> {
+    let span = tracing::info_span!(
+        "socketio_connect",
+        site = %site,
+        user = Empty,
+        queries = 0u64,
+        duration_ms = Empty,
+    );
+    let counter = karat_db::QueryCounter::new();
+    let started = Instant::now();
+    let res = counter
+        .clone()
+        .scope(lookup_identity(state, site, cred))
+        .instrument(span.clone())
+        .await;
+    if let Ok(ident) = &res {
+        span.record("user", ident.user.as_str());
+    }
+    span.record("queries", counter.get());
+    span.record("duration_ms", started.elapsed().as_secs_f64() * 1000.0);
+    match &res {
+        Ok(_) => tracing::info!(parent: &span, "socketio_connect"),
+        Err(e) => tracing::info!(parent: &span, error = %e, "socketio_connect"),
+    }
+    res
 }
 
 /// `frappe.realtime.get_user_info` tanpa loopback: request sintetis melewati lapisan sesi. Sid tidak dikenal atau
@@ -210,7 +246,7 @@ async fn lookup_identity(
     rolled_back.map_err(|e| LookupError::Db(e.into()))?;
     // `request.after_response.add(session.update)`: sesi diperpanjang seperti request HTTP biasa.
     if let Some(task) = session.finish(&mut ctx) {
-        tokio::spawn(task);
+        karat_http::spawn_after_response(site_name, &ctx.user, task);
     }
     Ok(Identity {
         site: site_name.to_owned(),

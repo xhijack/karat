@@ -299,3 +299,58 @@ pub fn req(method: &str, uri: &str) -> axum::http::request::Builder {
         .uri(uri)
         .header("host", "test.localhost:8021")
 }
+
+/// Log JSON (`tracing_subscriber::fmt().json()`, format `karat serve`) dari semua uji di binary ini. Dipasang
+/// sebagai subscriber global sekali per binary: subscriber per thread (`set_default`) tidak andal bila uji lain
+/// di binary yang sama mendaftarkan callsite lebih dulu tanpa subscriber (cache `Interest` callsite `tracing`).
+/// Uji memilah baris menurut `path` span atau nama span miliknya sendiri.
+#[derive(Clone, Default)]
+pub struct LogCapture(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogCapture {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+static LOGS: std::sync::OnceLock<LogCapture> = std::sync::OnceLock::new();
+
+impl LogCapture {
+    /// Penangkap global (subscriber JSON level INFO dipasang pada panggilan pertama).
+    pub fn global() -> Self {
+        LOGS.get_or_init(|| {
+            let cap = Self::default();
+            let writer = cap.clone();
+            let sub = tracing_subscriber::fmt()
+                .json()
+                .with_max_level(tracing::Level::INFO)
+                .with_writer(move || writer.clone())
+                .finish();
+            tracing::subscriber::set_global_default(sub).unwrap();
+            cap
+        })
+        .clone()
+    }
+
+    /// Semua baris log sebagai JSON.
+    pub fn lines(&self) -> Vec<Json> {
+        let text = String::from_utf8(self.0.lock().unwrap().clone()).unwrap();
+        text.lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    /// Field span baris log ber-`message` itu (mis. `request`) yang span-nya memenuhi `pred`.
+    pub fn spans(&self, message: &str, pred: impl Fn(&Json) -> bool) -> Vec<Json> {
+        self.lines()
+            .into_iter()
+            .filter(|l| l["fields"]["message"] == message)
+            .map(|l| l["span"].clone())
+            .filter(|s| pred(s))
+            .collect()
+    }
+}

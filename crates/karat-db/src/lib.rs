@@ -5,6 +5,7 @@
 //! ([`karat_core::Tx`], D-13), cache Single DocType per site (System Settings, OAuth Settings), dan global
 //! `installed_apps`. Mesin query list (`frappe.qb.get_query`, `DatabaseQuery.execute`) ada di [`query`].
 
+mod counter;
 mod decode;
 pub mod globals;
 pub mod qb;
@@ -12,6 +13,7 @@ pub mod query;
 pub mod singles;
 mod sites;
 
+pub use counter::QueryCounter;
 pub use decode::{Row, decode_row};
 pub use karat_core::Tx;
 pub use sites::{ACQUIRE_TIMEOUT, DEFAULT_MAX_CONNECTIONS, Sites, site_exists};
@@ -128,12 +130,13 @@ fn build<'q>(query: &str, params: &'q [Value]) -> Result<Query<'q, MySql, MySqlA
 }
 
 /// `frappe.db.sql(query, values, as_dict=True)` di dalam transaksi request: placeholder `?`, hasil berupa baris
-/// dinamis. Dihitung untuk span NFR-4.
+/// dinamis. Dihitung untuk span NFR-4 ([`Tx::record_query`] dan [`QueryCounter`]).
 pub async fn sql(tx: &mut Tx, query: &str, params: &[Value]) -> Result<Vec<Row>> {
     let started = Instant::now();
     let q = build(query, params)?;
     let rows = q.fetch_all(tx.conn().await?).await;
     tx.record_query(query, started.elapsed(), false);
+    counter::note_query();
     rows?.iter().map(decode_row).collect()
 }
 
@@ -143,17 +146,22 @@ pub async fn execute(tx: &mut Tx, query: &str, params: &[Value]) -> Result<u64> 
     let q = build(query, params)?;
     let res = q.execute(tx.conn().await?).await;
     tx.record_query(query, started.elapsed(), true);
+    counter::note_query();
     Ok(res?.rows_affected())
 }
 
-/// [`sql`] pada koneksi lepas (di luar transaksi request, mis. pekerjaan setelah respons).
+/// [`sql`] pada koneksi lepas (di luar transaksi request, mis. pekerjaan setelah respons). Tetap dihitung
+/// [`QueryCounter`] yang aktif dan dicatat bila lambat (NFR-4, DOC-8).
 pub async fn sql_conn(
     conn: &mut MySqlConnection,
     query: &str,
     params: &[Value],
 ) -> Result<Vec<Row>> {
-    let rows = build(query, params)?.fetch_all(conn).await?;
-    rows.iter().map(decode_row).collect()
+    let q = build(query, params)?;
+    let started = Instant::now();
+    let rows = q.fetch_all(conn).await;
+    detached_query(query, started);
+    rows?.iter().map(decode_row).collect()
 }
 
 /// [`execute`] pada koneksi lepas.
@@ -162,7 +170,17 @@ pub async fn execute_conn(
     query: &str,
     params: &[Value],
 ) -> Result<u64> {
-    Ok(build(query, params)?.execute(conn).await?.rows_affected())
+    let q = build(query, params)?;
+    let started = Instant::now();
+    let res = q.execute(conn).await;
+    detached_query(query, started);
+    Ok(res?.rows_affected())
+}
+
+/// Statement di luar [`Tx`]: hitung di span yang aktif dan catat bila di atas ambang NFR-4.
+fn detached_query(query: &str, started: Instant) {
+    karat_core::tx::log_slow_query(query, started.elapsed());
+    counter::note_query();
 }
 
 /// Kutip identifier MariaDB dengan backtick. Pemanggil tetap wajib mencocokkan nama ke meta (FR-DB-4).

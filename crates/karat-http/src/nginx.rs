@@ -207,6 +207,11 @@ fn is_files_markup(uri: &str) -> bool {
 pub async fn front(State(state): State<AppState>, req: Request, next: Next) -> Response {
     // Body tidak `Sync`: pisahkan supaya hanya bagian kepala yang dipinjam melewati await.
     let (parts, body) = req.into_parts();
+    // NFR-4: site request (resolusi sama dengan siklus Frappe) di span, juga untuk respons yang dijawab lapisan
+    // ini. `user` tetap kosong di sini: nginx oracle tidak mengautentikasi.
+    let authority = parts.uri.authority().map(|a| a.as_str());
+    let site = site_name_from_headers(&parts.headers, authority, &state.server_name);
+    tracing::Span::current().record("site", site.as_str());
     let raw = parts.uri.path().to_owned();
     let Some(uri) = normalize_uri(&raw) else {
         return error_page(StatusCode::BAD_REQUEST);
@@ -236,7 +241,7 @@ pub async fn front(State(state): State<AppState>, req: Request, next: Next) -> R
     }
 
     // try_files /<site>/public/$uri @webserver
-    if let Some(path) = site_public_path(&state, &parts, &uri)
+    if let Some(path) = site_public_path(&state, &site, &uri)
         && let Some(stamp) = static_files::stat_file(&path).await
     {
         let mut res = static_files::serve(&parts.method, &parts.headers, &path, &uri, stamp).await;
@@ -252,27 +257,18 @@ pub async fn front(State(state): State<AppState>, req: Request, next: Next) -> R
 }
 
 /// `<sites>/<site>/public<uri>` untuk site request ini (resolusi sama dengan siklus Frappe), atau None.
-fn site_public_path(state: &AppState, parts: &Parts, uri: &str) -> Option<PathBuf> {
+fn site_public_path(state: &AppState, site: &str, uri: &str) -> Option<PathBuf> {
     if uri.ends_with('/') {
         return None;
     }
-    let authority = parts.uri.authority().map(|a| a.as_str());
-    let site = site_name_from_headers(&parts.headers, authority, &state.server_name);
-    if !is_valid_site_name(&site) || !state.sites.exists(&site) {
+    if !is_valid_site_name(site) || !state.sites.exists(site) {
         return None;
     }
     let rel = uri.trim_start_matches('/');
     if rel.is_empty() {
         return None;
     }
-    Some(
-        state
-            .sites
-            .sites_path()
-            .join(&site)
-            .join("public")
-            .join(rel),
-    )
+    Some(state.sites.sites_path().join(site).join("public").join(rel))
 }
 
 /// `location /assets { try_files $uri =404; }` dengan root `sites/`: `/assets/<rel>` -> `KARAT_ASSETS/<rel>`.

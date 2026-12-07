@@ -26,3 +26,4 @@ karat-auth = { path = "../karat-auth" }
 serde_json.workspace = true
 time = { workspace = true, features = ["macros"] }
 tokio = { workspace = true, features = ["io-util"] }
+tracing-subscriber.workspace = true

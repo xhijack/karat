@@ -47,13 +47,7 @@ impl Tx {
     pub fn record_query(&mut self, sql: &str, elapsed: Duration, is_write: bool) {
         self.queries += 1;
         self.writes |= is_write;
-        if elapsed >= SLOW_QUERY {
-            tracing::warn!(
-                elapsed_ms = elapsed.as_secs_f64() * 1000.0,
-                sql = %truncate(sql, 500),
-                "query lambat"
-            );
-        }
+        log_slow_query(sql, elapsed);
     }
 
     /// Jumlah query sejak request dimulai (NFR-4).
@@ -92,6 +86,19 @@ impl Tx {
     /// Pool site, untuk pekerjaan di luar transaksi request (mis. setelah respons terkirim).
     pub fn pool(&self) -> &MySqlPool {
         &self.pool
+    }
+}
+
+/// NFR-4: catat statement yang makan waktu `elapsed` >= [`SLOW_QUERY`] (WARN `query lambat`, SQL dipotong 500
+/// karakter; nilai bind tidak pernah ikut). Dipakai [`Tx::record_query`] dan query di luar transaksi request
+/// (`karat_db::sql_conn`/`execute_conn`).
+pub fn log_slow_query(sql: &str, elapsed: Duration) {
+    if elapsed >= SLOW_QUERY {
+        tracing::warn!(
+            elapsed_ms = elapsed.as_secs_f64() * 1000.0,
+            sql = %truncate(sql, 500),
+            "query lambat"
+        );
     }
 }
 
