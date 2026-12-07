@@ -1,0 +1,128 @@
+# frappe.model.utils.user_settings.get/save (meta §2.6, §3.3, §3.4; tahap S4). Key DocType unik per run
+# (`e2e-difftest-us-<run_id>`; `save` tidak memvalidasi DocType), jadi kedua sisi mulai dari setelan kosong
+# tanpa bergantung pada isi Redis oracle. Format tersimpan = `json.dumps` Python (", ", ": ", ensure_ascii),
+# merge dangkal yang menjaga urutan key, respons save = input yang di-parse (orjson).
+name: read/user_settings
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: get awal "{}"
+    request:
+      method: GET
+      path: /api/method/frappe.model.utils.user_settings.get
+      query: { doctype: "e2e-difftest-us-${run_id}" }
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+
+  - name: QUERY save last_view (tanpa CSRF)
+    request:
+      method: QUERY
+      path: /api/method/frappe.model.utils.user_settings.save
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: "e2e-difftest-us-${run_id}"
+        user_settings: { updated_on: "Mon Dec 07 2026 09:21:15 GMT+0700", last_view: List }
+    expect_same: [status, headers.content-type, body, raw]
+
+  - name: QUERY save List (merge dangkal)
+    request:
+      method: QUERY
+      path: /api/method/frappe.model.utils.user_settings.save
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: "e2e-difftest-us-${run_id}"
+        user_settings:
+          updated_on: "Mon Dec 07 2026 09:21:16 GMT+0700"
+          List: { filters: [[KT Simple, status, "=", Open, false]], sort_by: creation, sort_order: desc }
+    expect_same: [status, body, raw]
+
+  - name: get setelah merge (urutan key dan format json.dumps)
+    request:
+      method: GET
+      path: /api/method/frappe.model.utils.user_settings.get
+      query: { doctype: "e2e-difftest-us-${run_id}" }
+    expect_same: [status, body, raw]
+
+  - name: save nilai non-ASCII, angka, null
+    request:
+      method: QUERY
+      path: /api/method/frappe.model.utils.user_settings.save
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: "e2e-difftest-us-${run_id}"
+        user_settings: { label: "Kopi ☕ é", page_length: 20, ratio: 1.5, big: 1e16, none: null, ok: true }
+    expect_same: [status, body, raw]
+
+  - name: get setelah non-ASCII (ensure_ascii, float repr)
+    request:
+      method: GET
+      path: /api/method/frappe.model.utils.user_settings.get
+      query: { doctype: "e2e-difftest-us-${run_id}" }
+    expect_same: [status, body, raw]
+
+  - name: save string kosong menjadi {}
+    request:
+      method: QUERY
+      path: /api/method/frappe.model.utils.user_settings.save
+      headers: { Origin: "${origin}" }
+      form: { doctype: "e2e-difftest-us-${run_id}", user_settings: "" }
+    expect_same: [status, body, raw]
+
+  - name: save list pasangan (dict.update)
+    request:
+      method: POST
+      path: /api/method/frappe.model.utils.user_settings.save
+      headers: { Origin: "${origin}" }
+      form: { doctype: "e2e-difftest-us-${run_id}", user_settings: '[["pair", 1], "xy"]' }
+    expect_same: [status, body, raw]
+
+  - name: get setelah list pasangan
+    request:
+      method: GET
+      path: /api/method/frappe.model.utils.user_settings.get
+      query: { doctype: "e2e-difftest-us-${run_id}" }
+    expect_same: [status, body, raw]
+
+  - name: save angka (TypeError 500)
+    request:
+      method: QUERY
+      path: /api/method/frappe.model.utils.user_settings.save
+      form: { doctype: "e2e-difftest-us-${run_id}", user_settings: "5" }
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: save string JSON (ValueError 500)
+    request:
+      method: QUERY
+      path: /api/method/frappe.model.utils.user_settings.save
+      form: { doctype: "e2e-difftest-us-${run_id}", user_settings: '"abc"' }
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: save elemen bukan urutan (TypeError dengan catatan Python 3.14)
+    request:
+      method: QUERY
+      path: /api/method/frappe.model.utils.user_settings.save
+      form: { doctype: "e2e-difftest-us-${run_id}", user_settings: "[1]" }
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: save bukan JSON (JSONDecodeError 500)
+    request:
+      method: QUERY
+      path: /api/method/frappe.model.utils.user_settings.save
+      form: { doctype: "e2e-difftest-us-${run_id}", user_settings: abc }
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: save tanpa user_settings (TypeError argumen wajib)
+    request:
+      method: QUERY
+      path: /api/method/frappe.model.utils.user_settings.save
+      form: { doctype: "e2e-difftest-us-${run_id}" }
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: get akhir
+    request:
+      method: GET
+      path: /api/method/frappe.model.utils.user_settings.get
+      query: { doctype: "e2e-difftest-us-${run_id}" }
+    expect_same: [status, body, raw]

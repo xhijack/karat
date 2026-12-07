@@ -1,0 +1,108 @@
+# frappe.desk.form.load.getdoctype di luar KT Simple (meta §2.3, §2.5, §3.5; tahap S4). Page + Has Role
+# dipakai boot (`boot.docs`). Child table dengan with_parent memuat parent dulu (`parent_dt`). Nama DocType
+# dicari dengan kolasi DB (tidak peka huruf). user_settings DocType ini tidak pernah disimpan Desk, jadi "{}"
+# di kedua sisi.
+name: read/getdoctype_variants
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: Page (FormMeta dengan __js dari page.js, child Has Role)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: Page, with_parent: "1", _: "1" }
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+
+  - name: KT Child with_parent=1 memuat KT Parent dan parent_dt
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: KT Child, with_parent: "1" }
+    expect_same: [status, body, raw]
+
+  - name: KT Child with_parent=0
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: KT Child, with_parent: "0" }
+    expect_same: [status, body, raw]
+
+  - name: KT Parent (child table di bundle)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: KT Parent }
+    expect_same: [status, body, raw]
+
+  - name: with_parent=true (bool pydantic)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: KT Child, with_parent: "true" }
+    expect_same: [status, body.parent_dt, raw]
+
+  - name: nama huruf kecil (kolasi DB)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: kt simple }
+    expect_same: [status, body, raw]
+
+  - name: User (links, dashboard, added, __js dan __list_js)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: User, with_parent: "1" }
+    expect_same: [status, raw]
+
+  - name: DocType (special doctype, form_grid_templates)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: DocType, with_parent: "1" }
+    expect_same: [status, raw]
+
+  - name: DocShare (Custom Field di fields)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: DocShare }
+    expect_same: [status, raw]
+
+  - name: Web Page (hook doctype_js)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: Web Page }
+    expect_same: [status, raw]
+
+  - name: with_parent tidak valid (FrappeTypeError 417)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: KT Simple, with_parent: abc }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: with_parent kosong (FrappeTypeError 417)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: Page, with_parent: "" }
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: doctype hilang (TypeError 500)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { with_parent: "1" }
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: nama dengan spasi depan 404
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: " KT Simple" }
+    expect_same: [status, body, raw]

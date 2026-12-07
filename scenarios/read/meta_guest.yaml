@@ -1,0 +1,34 @@
+# Endpoint meta tanpa login (meta §3.5): whitelist non-Guest -> 403 PermissionError "Method Not Allowed",
+# WWW-Authenticate, cookie Guest. Tahap S4.
+name: read/meta_guest
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: getdoctype Guest 403
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: KT Simple, with_parent: "1" }
+    expect_same: [status, headers.content-type, headers.www-authenticate, body, raw]
+
+  - name: get_list_settings Guest 403
+    request:
+      method: GET
+      path: /api/method/frappe.desk.listview.get_list_settings
+      query: { doctype: KT Simple }
+    expect_same: [status, body, raw]
+
+  - name: user_settings.save Guest 403
+    request:
+      method: QUERY
+      path: /api/method/frappe.model.utils.user_settings.save
+      form: { doctype: KT Simple, user_settings: "{}" }
+    expect_same: [status, body, raw]
+
+  - name: user_settings.get Guest 403
+    request:
+      method: GET
+      path: /api/method/frappe.model.utils.user_settings.get
+      query: { doctype: KT Simple }
+    expect_same: [status, body, raw]
