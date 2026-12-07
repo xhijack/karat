@@ -49,7 +49,9 @@ pub async fn http_request(ctx: &mut Ctx) -> FrappeResult<()> {
 }
 
 /// `HTTPRequest.set_request_ip`: `X-Forwarded-For` entri pertama, header `Remote-Addr`, alamat peer TCP,
-/// lalu `"127.0.0.1"`. Proxy di depan Karat wajib menimpa `X-Forwarded-For` (sama seperti Frappe).
+/// lalu `"127.0.0.1"`. Seperti nginx oracle, lapisan `karat_http::nginx::front` selalu menimpa `X-Forwarded-For`
+/// dengan `$remote_addr` sebelum siklus Frappe (peer, atau alamat terakhir header bila peer `127.0.0.1`), jadi
+/// nilai dari klien tidak dipercaya (temuan review SEC-3).
 pub fn set_request_ip(ctx: &mut Ctx) {
     let ip = if let Some(xff) = ctx
         .request

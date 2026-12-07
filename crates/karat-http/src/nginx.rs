@@ -11,6 +11,7 @@
 //! | `location ~ ^/files/.*.(htm\|html\|svg\|xml)`: `Content-disposition: attachment` | idem, tanpa rewrite |
 //! | `try_files /<site>/public/$uri @webserver` | file publik site (`<sites>/<site>/public/...`), selain itu siklus Frappe |
 //! | `include snippets/security_headers.conf` (`add_header ... always`) | [`security_headers`] di semua respons |
+//! | `set_real_ip_from 127.0.0.1; real_ip_header X-Forwarded-For;` + `proxy_set_header X-Forwarded-For $remote_addr` (`@webserver`) / `$proxy_add_x_forwarded_for` (`/socket.io`) | [`remote_addr`], header ditimpa sebelum siklus Frappe |
 //!
 //! URI dinormalisasi seperti `ngx_http_parse_complex_uri` (decode `%XX`, `merge_slashes`, `.`/`..`) hanya
 //! untuk pemilihan location dan path file; siklus Frappe menerima URI mentah, sama seperti `proxy_pass` tanpa
@@ -20,11 +21,12 @@ use crate::site::{is_valid_site_name, site_name_from_headers};
 use crate::state::AppState;
 use crate::static_files;
 use axum::body::Body;
-use axum::extract::{Request, State};
+use axum::extract::{ConnectInfo, Request, State};
 use axum::http::request::Parts;
-use axum::http::{HeaderName, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::Response;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
 /// `snippets/security_headers.conf` oracle, urutan sesuai file.
@@ -222,7 +224,11 @@ pub async fn front(State(state): State<AppState>, req: Request, next: Next) -> R
     if uri.starts_with("/assets") {
         return assets(&state, &parts, &uri).await;
     }
+    let remote = remote_addr(peer_ip(&parts), &parts.headers);
     if uri.starts_with("/socket.io") {
+        // `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for`.
+        let mut parts = parts;
+        set_forwarded_for(&mut parts.headers, remote, true);
         return next.run(Request::from_parts(parts, body)).await;
     }
 
@@ -253,7 +259,80 @@ pub async fn front(State(state): State<AppState>, req: Request, next: Next) -> R
         }
         return res;
     }
+    // `@webserver`: `proxy_set_header X-Forwarded-For $remote_addr`. Frappe (`auth.py:set_request_ip`) memercayai
+    // header ini, jadi nilai dari klien tidak boleh sampai ke siklus Frappe (temuan review SEC-3).
+    let mut parts = parts;
+    set_forwarded_for(&mut parts.headers, remote, false);
     next.run(Request::from_parts(parts, body)).await
+}
+
+/// Alamat peer TCP koneksi (`ConnectInfo` dari [`crate::serve`]).
+fn peer_ip(parts: &Parts) -> Option<IpAddr> {
+    parts
+        .extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|c| c.0.ip())
+}
+
+/// `$remote_addr` nginx oracle: alamat peer TCP; bila peer `127.0.0.1` (`set_real_ip_from 127.0.0.1`), modul realip
+/// (`real_ip_header X-Forwarded-For; real_ip_recursive off;`, `ngx_http_get_forwarded_addr_internal`) memakai
+/// alamat terakhir `X-Forwarded-For` (token setelah spasi/koma terakhir, `addr` atau `addr:port`); token yang
+/// bukan alamat membuat `$remote_addr` tetap alamat peer. None bila peer tidak diketahui (uji in-process).
+pub fn remote_addr(peer: Option<IpAddr>, headers: &HeaderMap) -> Option<IpAddr> {
+    let peer = peer?;
+    if peer != IpAddr::V4(Ipv4Addr::LOCALHOST) {
+        return Some(peer);
+    }
+    let joined = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let last = joined
+        .trim_end_matches([' ', ','])
+        .rsplit([' ', ','])
+        .next()
+        .unwrap_or("");
+    Some(parse_addr_port(last).unwrap_or(peer))
+}
+
+/// `ngx_parse_addr_port`: `1.2.3.4`, `1.2.3.4:80`, `::1`, `[::1]:80`, `[::1]`.
+fn parse_addr_port(s: &str) -> Option<IpAddr> {
+    if let Ok(ip) = s.parse::<IpAddr>() {
+        return Some(ip);
+    }
+    if let Ok(sa) = s.parse::<SocketAddr>() {
+        return Some(sa.ip());
+    }
+    s.strip_prefix('[')?.strip_suffix(']')?.parse().ok()
+}
+
+/// Tulis `X-Forwarded-For` untuk upstream: `$remote_addr`, atau (`append`, `$proxy_add_x_forwarded_for`) nilai
+/// klien ditambah `, $remote_addr`. Tanpa alamat peer (uji in-process) header klien dibuang, termasuk
+/// `Remote-Addr`, supaya tidak pernah dipercaya `set_request_ip`.
+fn set_forwarded_for(headers: &mut HeaderMap, remote: Option<IpAddr>, append: bool) {
+    let xff = HeaderName::from_static("x-forwarded-for");
+    let Some(remote) = remote else {
+        headers.remove(&xff);
+        headers.remove("remote-addr");
+        return;
+    };
+    let client = headers
+        .get_all(&xff)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let value = if append && !client.is_empty() {
+        format!("{client}, {remote}")
+    } else {
+        remote.to_string()
+    };
+    headers.remove(&xff);
+    if let Ok(v) = HeaderValue::from_str(&value) {
+        headers.insert(xff, v);
+    }
 }
 
 /// `<sites>/<site>/public<uri>` untuk site request ini (resolusi sama dengan siklus Frappe), atau None.
@@ -287,6 +366,71 @@ async fn assets(state: &AppState, parts: &Parts, uri: &str) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn xff(values: &[&str]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for v in values {
+            h.append("x-forwarded-for", HeaderValue::from_str(v).unwrap());
+        }
+        h
+    }
+
+    /// SEC-3: `$remote_addr` nginx oracle. Peer selain `127.0.0.1` tidak bisa dipalsukan lewat header.
+    #[test]
+    fn remote_addr_seperti_realip_nginx() {
+        let docker: IpAddr = "10.0.2.1".parse().unwrap();
+        let lo = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        assert_eq!(remote_addr(Some(docker), &xff(&["6.6.6.6"])), Some(docker));
+        assert_eq!(remote_addr(Some(docker), &xff(&[])), Some(docker));
+        // set_real_ip_from 127.0.0.1, real_ip_recursive off: alamat terakhir.
+        assert_eq!(
+            remote_addr(Some(lo), &xff(&["6.6.6.6, 1.2.3.4"])),
+            Some(ip("1.2.3.4"))
+        );
+        assert_eq!(
+            remote_addr(Some(lo), &xff(&["1.2.3.4 ,, "])),
+            Some(ip("1.2.3.4"))
+        );
+        assert_eq!(
+            remote_addr(Some(lo), &xff(&["5.6.7.8:443"])),
+            Some(ip("5.6.7.8"))
+        );
+        assert_eq!(
+            remote_addr(Some(lo), &xff(&["[2001:db8::1]:80"])),
+            Some(ip("2001:db8::1"))
+        );
+        assert_eq!(
+            remote_addr(Some(lo), &xff(&["a", "2001:db8::2"])),
+            Some(ip("2001:db8::2"))
+        );
+        assert_eq!(remote_addr(Some(lo), &xff(&["bukan-ip"])), Some(lo));
+        assert_eq!(remote_addr(Some(lo), &xff(&[])), Some(lo));
+        // Hanya 127.0.0.1 yang dipercaya, bukan ::1.
+        let v6lo: IpAddr = "::1".parse().unwrap();
+        assert_eq!(remote_addr(Some(v6lo), &xff(&["1.2.3.4"])), Some(v6lo));
+        assert_eq!(remote_addr(None, &xff(&["1.2.3.4"])), None);
+    }
+
+    #[test]
+    fn x_forwarded_for_ditimpa_atau_ditambah() {
+        let ip: IpAddr = "10.0.2.1".parse().unwrap();
+        let mut h = xff(&["6.6.6.6", "7.7.7.7"]);
+        h.insert("remote-addr", HeaderValue::from_static("8.8.8.8"));
+        let mut a = h.clone();
+        set_forwarded_for(&mut a, Some(ip), false);
+        assert_eq!(a.get_all("x-forwarded-for").iter().count(), 1);
+        assert_eq!(a.get("x-forwarded-for").unwrap(), "10.0.2.1");
+        let mut b = h.clone();
+        set_forwarded_for(&mut b, Some(ip), true);
+        assert_eq!(
+            b.get("x-forwarded-for").unwrap(),
+            "6.6.6.6, 7.7.7.7, 10.0.2.1"
+        );
+        let mut c = h;
+        set_forwarded_for(&mut c, None, false);
+        assert!(c.get("x-forwarded-for").is_none() && c.get("remote-addr").is_none());
+    }
 
     #[test]
     fn halaman_error_nginx_panjang_sama_oracle() {

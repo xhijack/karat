@@ -144,6 +144,13 @@ crate fitur dan siklus Frappe; lima header keamanan nginx ditambahkan ke semua r
 tetap menerima path `/socket.io`. Crate lain tidak perlu memanggilnya; `static_files::serve` boleh dipakai
 ulang untuk file lain yang harus dilayani gaya nginx (mis. `/files` M4).
 
+`X-Forwarded-For` dari klien tidak pernah sampai ke siklus Frappe (temuan review SEC-3): lapisan ini menimpanya
+dengan `nginx::remote_addr(peer, headers)` seperti `proxy_set_header X-Forwarded-For $remote_addr` oracle, dan
+`/socket.io` mendapat `$proxy_add_x_forwarded_for`. `$remote_addr` = alamat peer TCP; hanya peer `127.0.0.1`
+(`set_real_ip_from 127.0.0.1`, `real_ip_recursive off`) yang dipercaya meneruskan alamat terakhir header. Proxy
+lain di depan Karat harus terhubung dari `127.0.0.1` dan menambahkan alamat klien di akhir `X-Forwarded-For`.
+Pengecualian kolom IP dari `db_check` tetap berlaku (M2-D17).
+
 ### `karat_http::ServerPaths`
 
 `ServerPaths::of(ctx) -> Option<Arc<ServerPaths>>` memberi `apps: AppFiles`, `assets`, `sites` untuk handler

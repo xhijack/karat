@@ -136,3 +136,59 @@ async fn file_publik_site() {
     assert_eq!(res.header("content-disposition"), Some("attachment"));
     assert_eq!(res.header("content-type"), Some("image/svg+xml"));
 }
+
+/// SEC-3: nginx oracle (`@webserver`) menimpa `X-Forwarded-For` dengan `$remote_addr` sebelum Frappe, jadi
+/// `auth.py:set_request_ip` tidak pernah melihat nilai klien. Lapisan Karat menimpanya untuk semua request yang
+/// diteruskan ke siklus Frappe; `/socket.io` mendapat `$proxy_add_x_forwarded_for`.
+#[tokio::test]
+async fn x_forwarded_for_dari_klien_tidak_diteruskan() {
+    use axum::extract::{ConnectInfo, Request};
+    use axum::middleware;
+    use std::net::SocketAddr;
+
+    let (state, _r) = setup("xff").await;
+    let echo = |req: Request| async move {
+        let h = |n: &str| {
+            req.headers()
+                .get_all(n)
+                .iter()
+                .map(|v| v.to_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+                .join("|")
+        };
+        format!("xff={} remote={}", h("x-forwarded-for"), h("remote-addr"))
+    };
+    let router = axum::Router::new()
+        .fallback(echo)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            karat_http::nginx::front,
+        ))
+        .with_state(state);
+    let call = |path: &'static str, peer: &'static str| {
+        let router = router.clone();
+        async move {
+            let mut rq = req("GET", path)
+                .header("x-forwarded-for", "6.6.6.6")
+                .header("remote-addr", "7.7.7.7")
+                .body(Body::empty())
+                .unwrap();
+            let peer: SocketAddr = peer.parse().unwrap();
+            rq.extensions_mut().insert(ConnectInfo(peer));
+            send(&router, rq).await.body
+        }
+    };
+    assert_eq!(
+        call("/api/method/login", "10.0.2.1:5000").await,
+        "xff=10.0.2.1 remote=7.7.7.7"
+    );
+    // set_real_ip_from 127.0.0.1: proxy lokal tepercaya meneruskan alamat terakhir X-Forwarded-For.
+    assert_eq!(
+        call("/api/method/login", "127.0.0.1:5000").await,
+        "xff=6.6.6.6 remote=7.7.7.7"
+    );
+    assert_eq!(
+        call("/socket.io/?EIO=4", "10.0.2.1:5000").await,
+        "xff=6.6.6.6, 10.0.2.1 remote=7.7.7.7"
+    );
+}
