@@ -7,7 +7,8 @@
 #      KARAT_BIND=127.0.0.1:8021,[::1]:8021 (karat.localhost resolve ke ::1 di server ini, D-10)
 #      serta KARAT_SITES/KARAT_ASSETS/KARAT_APPS. Karat di-restart setiap DB dipulihkan (D-1, G7).
 #   3. Tunggu ping, lalu Playwright TARGET=karat: project `reach` (Chromium menjangkau
-#      karat.localhost, G6) dan `desk` (alur slice).
+#      karat.localhost, G6), `www` (/login dan asetnya tanpa error, helper login sampai /desk), dan `desk`
+#      (alur slice).
 #   4. Matikan Karat.
 #
 # Env (default untuk CI):
@@ -56,6 +57,6 @@ for addr in 127.0.0.1 '[::1]'; do
 done
 rc=0
 (cd e2e && TARGET=karat KARAT_URL="http://karat.localhost:$port" \
-  npx playwright test --project=reach --project=desk "$@") || rc=$?
+  npx playwright test --project=reach --project=www --project=desk "$@") || rc=$?
 stop_karat
 exit "$rc"

@@ -1,0 +1,10 @@
+# /website_script.js dengan sesi Administrator: isi dan header sama dengan Guest, cookie sesi tidak dikirim
+# karena Cache-Control public (www §3.5).
+name: www/website_script_admin
+as: Administrator
+steps:
+  - name: Administrator
+    request:
+      method: GET
+      path: /website_script.js
+    expect_same: [status, raw, headers.content-type, headers.cache-control, headers.set-cookie, headers.x-page-name]

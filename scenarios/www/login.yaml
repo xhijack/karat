@@ -1,0 +1,44 @@
+# GET /login sebagai Guest (www §2.5, §3.1; www/login.py:get_context, website/page_renderers/template_page.py:
+# TemplatePage.render, website/utils.py:build_response dan get_boot_data). HTML dibandingkan byte demi byte:
+# boot web (orjson, sitename disamarkan <HOST>), meta tag berurutan, footer web_block, token CSRF "None",
+# header Link (batas 1000 byte), X-Page-Name, X-From-Cache, cookie Guest. "/" untuk Guest merender halaman
+# yang sama (path_resolver.py:resolve_path -> get_home_page() == "login").
+name: www/login
+headers:
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+steps:
+  - name: GET /login Guest
+    request:
+      method: GET
+      path: /login
+    expect_same:
+      - status
+      - raw
+      - headers.content-type
+      - headers.x-page-name
+      - headers.x-from-cache
+      - headers.link
+      - headers.cache-control
+      - headers.set-cookie
+      - headers.x-frame-options
+      - headers.referrer-policy
+      - cookies
+
+  - name: GET / Guest = halaman login
+    request:
+      method: GET
+      path: /
+    expect_same: [status, raw, headers.content-type, headers.x-page-name, headers.link, headers.cache-control]
+
+  - name: redirect-to diabaikan untuk Guest
+    request:
+      method: GET
+      path: /login
+      query: { redirect-to: /desk/kt-simple }
+    expect_same: [status, raw, headers.location, headers.x-page-name]
+
+  - name: HEAD /login
+    request:
+      method: HEAD
+      path: /login
+    expect_same: [status, headers.content-type, headers.x-page-name, headers.link, headers.cache-control]

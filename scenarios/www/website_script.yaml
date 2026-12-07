@@ -1,0 +1,17 @@
+# GET /website_script.js (www §2.7, §3.5; www/website_script.py:get_context, not_modified_recently): template
+# www/website_script.js, Content-Type text/javascript, Cache-Control public bila Website Settings, Website
+# Script, dan Website Theme tidak diubah dalam 10 menit (zona System Settings), sehingga tanpa Set-Cookie
+# (app.py:process_response). Body sama untuk Guest dan user login.
+name: www/website_script
+steps:
+  - name: Guest
+    request:
+      method: GET
+      path: /website_script.js
+    expect_same: [status, raw, headers.content-type, headers.cache-control, headers.set-cookie, headers.x-page-name, headers.x-from-cache, headers.link]
+
+  - name: HEAD
+    request:
+      method: HEAD
+      path: /website_script.js
+    expect_same: [status, headers.content-type, headers.cache-control, headers.set-cookie]

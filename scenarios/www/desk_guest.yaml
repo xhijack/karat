@@ -1,0 +1,37 @@
+# /desk dan /desk/* tanpa sesi (www §2.4 butir 1, §3.2; www/desk.py:get_context -> frappe.redirect,
+# website/page_renderers/redirect_page.py): 301 body kosong, Location /login?redirect-to=<quote_plus(path
+# ter-decode)> tanpa query, X-Page-Name desk untuk semua /desk/*, cookie Guest.
+name: www/desk_guest
+headers:
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+steps:
+  - name: /desk
+    request:
+      method: GET
+      path: /desk
+    expect_same: [status, raw, headers.location, headers.content-type, headers.x-page-name, headers.x-from-cache, headers.link, headers.cache-control, headers.set-cookie, cookies]
+
+  - name: /desk/kt-simple dengan query
+    request:
+      method: GET
+      path: /desk/kt-simple
+      query: { x: "1" }
+    expect_same: [status, raw, headers.location, headers.x-page-name]
+
+  - name: path ter-encode di-decode lalu quote_plus
+    request:
+      method: GET
+      path: /desk/karat-fixtures/kt-simple/abc%20d
+    expect_same: [status, headers.location, headers.x-page-name]
+
+  - name: "%2F di path"
+    request:
+      method: GET
+      path: /desk/a%2Fb
+    expect_same: [status, headers.location]
+
+  - name: POST /desk Guest juga redirect
+    request:
+      method: POST
+      path: /desk/kt-simple/new
+    expect_same: [status, raw, headers.location, headers.x-page-name]

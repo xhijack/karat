@@ -15,6 +15,7 @@ export default defineConfig({
   use: { baseURL: targets[target], trace: "retain-on-failure" },
   projects: [
     { name: "reach", testMatch: /reach\.spec\.ts/ },
+    { name: "www", testMatch: /www-.*\.spec\.ts/ },
     { name: "desk", testMatch: /desk-.*\.spec\.ts/ },
     { name: "record-har", testMatch: /record-har\.spec\.ts/ },
   ],

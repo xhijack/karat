@@ -1,0 +1,50 @@
+# Redirect sebelum renderer halaman (www §2.1, §2.2):
+# - nginx oracle (conf.d/frappe.conf, location /): rewrite ^(.+)/$, ^(.+)/index\.html$, ^(.+)\.html$ permanent
+#   -> 301 halaman nginx, Location relatif + query; berlaku juga untuk /api dan POST;
+# - hook website_redirects (hooks.py; path_resolver.py:resolve_redirect): /app/(.*) -> /desk/\1 dengan query
+#   diteruskan, /apps dan /app -> /desk, X-Page-Name = path asal.
+name: www/redirects
+steps:
+  - name: nginx slash akhir /desk/
+    request:
+      method: GET
+      path: /desk/
+      query: { a: b }
+    expect_same: [status, raw, headers.location, headers.content-type, headers.set-cookie, headers.x-frame-options]
+
+  - name: nginx .html
+    request:
+      method: GET
+      path: /login.html
+    expect_same: [status, raw, headers.location]
+
+  - name: nginx index.html
+    request:
+      method: GET
+      path: /x/index.html
+    expect_same: [status, raw, headers.location]
+
+  - name: nginx slash akhir di /api, POST
+    request:
+      method: POST
+      path: /api/method/ping/
+    expect_same: [status, raw, headers.location]
+
+  - name: hook /app
+    request:
+      method: GET
+      path: /app
+    expect_same: [status, raw, headers.location, headers.content-type, headers.x-page-name, headers.cache-control, headers.set-cookie]
+
+  - name: hook /app/kt-simple meneruskan query
+    request:
+      method: GET
+      path: /app/kt-simple
+      query: { x: "1", y: "2" }
+    expect_same: [status, raw, headers.location, headers.x-page-name]
+
+  - name: hook /apps
+    request:
+      method: GET
+      path: /apps
+    expect_same: [status, headers.location, headers.x-page-name]

@@ -1,0 +1,35 @@
+# GET /login saat sudah login (www §2.5 butir 2, §3.4; www/login.py:get_context, sanitize_redirect,
+# website/serve.py:handle_exception -> RedirectPage): 301 body kosong, Location /desk (get_default_path() None),
+# redirect-to relatif menjadi URL absolut dengan Host request (disamarkan <HOST>), netloc asing -> /desk.
+# Location melewati werkzeug iri_to_uri.
+name: www/login_redirect
+as: Administrator
+headers:
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+steps:
+  - name: /login -> /desk
+    request:
+      method: GET
+      path: /login
+    expect_same: [status, raw, headers.location, headers.content-type, headers.x-page-name, headers.x-from-cache, headers.link, headers.cache-control]
+
+  - name: redirect-to relatif menjadi URL absolut
+    request:
+      method: GET
+      path: /login
+      query: { redirect-to: /desk/kt-simple }
+    expect_same: [status, raw, headers.location, headers.x-page-name]
+
+  - name: redirect-to domain asing diganti /desk
+    request:
+      method: GET
+      path: /login
+      query: { redirect-to: "https://evil.example.com/steal?x=1" }
+    expect_same: [status, headers.location]
+
+  - name: redirect-to dengan spasi dan non-ASCII di-quote iri_to_uri
+    request:
+      method: GET
+      path: /login
+      query: { redirect-to: "/desk/kt simple/é?q=a b" }
+    expect_same: [status, headers.location]

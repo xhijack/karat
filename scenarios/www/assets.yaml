@@ -1,0 +1,78 @@
+# Aset statis /assets/** (www §2.13, §3.6, §7.5): di oracle dilayani nginx (location /assets, try_files $uri
+# =404), di Karat oleh karat_http::nginx/static_files dari KARAT_ASSETS (salinan dengan mtime sama).
+# MIME mime.types nginx, ETag "<mtime hex>-<size hex>", Last-Modified, Accept-Ranges, tanpa Cache-Control dan
+# cookie, 304 If-None-Match/If-Modified-Since (exact), Range 206/416 (audio preload Desk), 404/405 halaman
+# nginx, header keamanan nginx. Tanpa Accept-Encoding (gzip nginx tidak ditiru, DEV-10).
+name: www/assets
+steps:
+  - name: svg
+    request:
+      method: GET
+      path: /assets/frappe/images/frappe-favicon.svg
+      query: { v: "1796609268.0" }
+    expect_same: [status, raw, headers.content-type, headers.content-length, headers.etag, headers.last-modified, headers.accept-ranges, headers.cache-control, headers.set-cookie, headers.x-frame-options, headers.strict-transport-security, headers.x-content-type-options, headers.x-xss-protection, headers.referrer-policy]
+
+  - name: bundle js (HEAD)
+    request:
+      method: HEAD
+      path: /assets/frappe/dist/js/desk.bundle.IXLOD7NR.js
+    expect_same: [status, headers.content-type, headers.content-length, headers.etag, headers.last-modified, headers.accept-ranges]
+
+  - name: css (HEAD)
+    request:
+      method: HEAD
+      path: /assets/frappe/dist/css/website.bundle.KMSTKB73.css
+    expect_same: [status, headers.content-type, headers.content-length, headers.etag]
+
+  - name: mp3 Range bytes=0- (audio preload)
+    request:
+      method: GET
+      path: /assets/frappe/sounds/email.mp3
+      headers: { Range: "bytes=0-" }
+    expect_same: [status, headers.content-type, headers.content-length, headers.content-range, headers.etag, headers.accept-ranges]
+
+  - name: Range sebagian dan sufiks
+    request:
+      method: GET
+      path: /assets/frappe/sounds/email.mp3
+      headers: { Range: "bytes=-100" }
+    expect_same: [status, headers.content-length, headers.content-range]
+
+  - name: Range tidak terpenuhi
+    request:
+      method: GET
+      path: /assets/frappe/sounds/email.mp3
+      headers: { Range: "bytes=9743-" }
+    expect_same: [status, raw, headers.content-type, headers.content-range]
+
+  - name: If-None-Match 304
+    request:
+      method: GET
+      path: /assets/frappe/sounds/email.mp3
+      headers: { If-None-Match: '"6b161152-260f"' }
+    expect_same: [status, raw, headers.etag, headers.last-modified, headers.content-type, headers.accept-ranges]
+
+  - name: If-Modified-Since lebih baru tetap 200 (exact)
+    request:
+      method: HEAD
+      path: /assets/frappe/sounds/email.mp3
+      headers: { If-Modified-Since: "Mon, 07 Dec 2026 01:52:19 GMT" }
+    expect_same: [status]
+
+  - name: file tidak ada 404
+    request:
+      method: GET
+      path: /assets/frappe/nope.js
+    expect_same: [status, raw, headers.content-type, headers.set-cookie]
+
+  - name: direktori 404
+    request:
+      method: GET
+      path: /assets/frappe/
+    expect_same: [status, raw]
+
+  - name: POST 405
+    request:
+      method: POST
+      path: /assets/frappe/sounds/email.mp3
+    expect_same: [status, raw, headers.content-type]

@@ -40,7 +40,7 @@ e2e/node_modules: e2e/package.json
 	touch $@
 
 e2e: e2e/node_modules ## Playwright Desk terhadap server yang sudah jalan (TARGET=oracle|karat)
-	cd e2e && npx playwright test --project=reach --project=desk
+	cd e2e && npx playwright test --project=reach --project=www --project=desk
 
 e2e-karat: e2e/node_modules ## Pulihkan karat_dev, nyalakan Karat :8021, Playwright TARGET=karat
 	scripts/e2e-karat.sh
