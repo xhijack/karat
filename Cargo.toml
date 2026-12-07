@@ -25,7 +25,12 @@ base64 = "0.23"
 clap = { version = "4", features = ["derive", "env"] }
 getrandom = { version = "0.4", features = ["std"] }
 http = "1"
+httpdate = "1"
+# D-10 SPEC, www.md §7.2: Jinja upstream dirender apa adanya. `preserve_order` untuk urutan dict Python.
+minijinja = { version = "3.1", features = ["json", "preserve_order", "serde"] }
+minijinja-contrib = { version = "3.1", features = ["pycompat"] }
 jiff = { version = "1", default-features = false, features = ["std", "tzdb-zoneinfo", "tzdb-bundle-always"] }
+regex = "1"
 serde = { version = "1", features = ["derive"] }
 # D-11: urutan sisip key (dict Python) dan parse float yang presisi seperti orjson.loads.
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }

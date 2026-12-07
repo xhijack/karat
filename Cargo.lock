@@ -907,6 +907,7 @@ dependencies = [
  "axum",
  "clap",
  "karat-auth",
+ "karat-core",
  "karat-desk",
  "karat-http",
  "karat-meta",
@@ -951,7 +952,19 @@ name = "karat-desk"
 version = "0.0.0"
 dependencies = [
  "axum",
+ "indexmap",
+ "karat-auth",
+ "karat-core",
+ "karat-db",
  "karat-http",
+ "karat-sdk",
+ "minijinja",
+ "minijinja-contrib",
+ "regex",
+ "serde_json",
+ "thiserror",
+ "time",
+ "tracing",
 ]
 
 [[package]]
@@ -986,6 +999,7 @@ name = "karat-http"
 version = "0.0.0"
 dependencies = [
  "axum",
+ "httpdate",
  "karat-core",
  "karat-db",
  "serde_json",
@@ -1028,7 +1042,12 @@ dependencies = [
 name = "karat-sdk"
 version = "0.0.0"
 dependencies = [
+ "karat-core",
+ "karat-db",
  "karat-http",
+ "serde_json",
+ "thiserror",
+ "tracing",
 ]
 
 [[package]]
@@ -1119,6 +1138,25 @@ name = "mime"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
+
+[[package]]
+name = "minijinja"
+version = "3.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "509eeb2603a84eccabb4d75f6ec8ba23b46bbf441aaeb863d6b83a5887fd51e4"
+dependencies = [
+ "indexmap",
+ "serde",
+]
+
+[[package]]
+name = "minijinja-contrib"
+version = "3.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "64b62a39daf92d02b89f7888ab57f08d15d22dab862e5c95353253f91e9344f0"
+dependencies = [
+ "minijinja",
+]
 
 [[package]]
 name = "mio"
