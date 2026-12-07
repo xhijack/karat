@@ -55,8 +55,8 @@ fn registry() -> Registry {
 }
 
 /// Route di luar siklus request Frappe (aset, socket.io).
-fn extra_routes() -> Vec<axum::Router<AppState>> {
-    vec![karat_desk::routes(), karat_realtime::routes()]
+fn extra_routes(realtime: &karat_realtime::Realtime) -> Vec<axum::Router<AppState>> {
+    vec![karat_desk::routes(), realtime.routes()]
 }
 
 /// NFR-3: berhenti menerima koneksi pada SIGINT atau SIGTERM (docker stop, systemd),
@@ -152,8 +152,16 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
             tracing::info!(%addr, "karat serve");
         }
     }
-    let router = karat_http::app(state, extra_routes());
-    karat_http::serve(listeners, router, shutdown_signal()?).await?;
+    // Socket.IO (D12 SPEC) di proses yang sama; koneksinya ditutup lebih dulu saat shutdown supaya long-poll
+    // dan websocket tidak menahan graceful shutdown (NFR-3).
+    let realtime = karat_realtime::Realtime::new(karat_realtime::RealtimeConfig::default())?;
+    let router = karat_http::app(state, extra_routes(&realtime));
+    let signal = shutdown_signal()?;
+    let shutdown = async move {
+        signal.await;
+        realtime.close().await;
+    };
+    karat_http::serve(listeners, router, shutdown).await?;
     Ok(())
 }
 

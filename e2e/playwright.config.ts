@@ -12,6 +12,9 @@ const target = process.env.TARGET ?? "oracle";
 export default defineConfig({
   testDir: "tests",
   timeout: 60_000,
+  // Serial: beberapa spec login sebagai Administrator; login paralel user yang sama bisa 500 di oracle maupun
+  // Karat (MariaDB 1020 di update_user_metadata, docs/m1/handoff-wave1.md S2, gaps J1).
+  workers: 1,
   use: { baseURL: targets[target], trace: "retain-on-failure" },
   projects: [
     { name: "reach", testMatch: /reach\.spec\.ts/ },

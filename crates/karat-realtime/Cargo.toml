@@ -11,4 +11,18 @@ workspace = true
 
 [dependencies]
 axum.workspace = true
+http.workspace = true
+karat-core = { path = "../karat-core" }
+karat-db = { path = "../karat-db" }
 karat-http = { path = "../karat-http" }
+socketioxide.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tower = { workspace = true, features = ["util"] }
+tracing.workspace = true
+
+[dev-dependencies]
+karat-auth = { path = "../karat-auth" }
+serde_json.workspace = true
+time = { workspace = true, features = ["macros"] }
+tokio = { workspace = true, features = ["io-util"] }

@@ -35,6 +35,9 @@ regex = "1"
 # boleh hidup melewati `.await` di future `Send`. Tanpa dependency transitif.
 sea-query = { version = "1", default-features = false, features = ["backend-mysql", "thread-safe"] }
 serde = { version = "1", features = ["derive"] }
+# D12 SPEC: server Socket.IO v5 / engine.io v4 untuk client Desk tanpa modifikasi. `extensions` untuk identitas
+# per socket; tanpa `v4` (itu protokol lama engine.io v3).
+socketioxide = { version = "0.19.1", features = ["extensions"] }
 # D-11: urutan sisip key (dict Python) dan parse float yang presisi seperti orjson.loads.
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 serde_yaml_ng = "0.10"
