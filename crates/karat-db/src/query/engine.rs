@@ -1,12 +1,14 @@
 //! `database/query.py:Engine.get_query` untuk SELECT satu tabel.
 
-use super::ast::{Criterion, Dir, Select, Selected, TableRef, Term};
+use super::ast::{Criterion, Dir, Join, JoinKind, Select, Selected, TableRef, Term};
 use super::env::QueryEnv;
 use super::fields::{self, ClauseField, SelectItem};
 use super::filters::{self, FilterCtx};
 use super::mysqldb::{self, TableColumns};
 use super::perm;
-use super::plan::{DocPlan, DocPlanRequest, PermPlan, PlanRequest};
+use super::plan::{
+    CondPlan, CondRequest, DocPlan, DocPlanRequest, PermPlan, PermTable, PlanRequest,
+};
 use super::py;
 use super::{OPTIONAL_FIELDS, QueryError, QueryMode, QueryResult, bold};
 use crate::{DbError, qb};
@@ -126,7 +128,6 @@ impl SelectQuery {
 
 /// Permission yang diterapkan pada satu pemanggilan (`apply_permissions`).
 struct Applied {
-    #[allow(dead_code)]
     plan: PermPlan,
     /// `_get_cached_permitted_fields(doctype, parent_doctype, get_permission_type(doctype))`
     /// (`apply_field_permissions`).
@@ -266,14 +267,64 @@ pub async fn get_query(q: &GetQuery<'_>, env: &mut dyn QueryEnv) -> QueryResult<
         Some(Json::String(s)) if s == DEFAULT_ORDER_BY => e.apply_default_order_by()?,
         Some(o) => e.apply_order_by(o)?,
     }
-    // `add_permission_conditions`: Administrator tidak mendapat kondisi tambahan (role penuh, tanpa User
-    // Permission). Hook `permission_query_conditions` dicek pemanggil (karat-desk reportview).
+    add_permission_conditions(&mut e, env).await?;
     let columns = table_columns(env, &e.sel).await?;
     Ok(SelectQuery {
         ast: e.sel,
         columns,
         selects_own_name,
     })
+}
+
+/// `Engine.add_permission_conditions`: kondisi permission sebagai satu kriteria yang di-AND setelah
+/// `filters`/`or_filters`. Child dengan parent bukan Single: `JOIN tab<parent> ON child.parent = parent.name`
+/// dan kondisi atas tabel parent; parent Single: tanpa join dan kondisi (`has_permission` sudah memeriksa).
+async fn add_permission_conditions(e: &mut Engine<'_>, env: &mut dyn QueryEnv) -> QueryResult<()> {
+    let Some(plan) = e.applied.as_ref().map(|a| a.plan.clone()) else {
+        return Ok(());
+    };
+    let table = match plan.permission_table {
+        PermTable::SingleParent => return Ok(()),
+        PermTable::Own => e.table.clone(),
+        PermTable::JoinParent => {
+            let parent = TableRef::doctype(&plan.permission_doctype);
+            e.sel.joins.push(Join {
+                kind: JoinKind::Inner,
+                table: parent.clone(),
+                on: Term::col(&e.table, "parent").eq(Term::col(&parent, "name")),
+            });
+            parent
+        }
+    };
+    // `get_queried_tables` tanpa tabel utama (argumen Server Script Permission Query).
+    let main = crate::table_name(e.q.doctype);
+    let other_tables: Vec<String> = e
+        .sel
+        .known_tables()
+        .iter()
+        .map(|t| t.sql_name())
+        .filter(|t| *t != main)
+        .collect();
+    let table_name = table.sql_name();
+    let cond = perm_of(env)?
+        .conditions(CondRequest {
+            doctype: &plan.permission_doctype,
+            table: &table_name,
+            aliased: false,
+            reference_doctype: plan.reference_doctype.as_deref(),
+            ignore_user_permissions: plan.ignore_user_permissions,
+            other_tables: &other_tables,
+        })
+        .await?;
+    match cond {
+        CondPlan::Unrestricted => {}
+        CondPlan::Restricted(c) => {
+            let crit = perm::perm_criterion(&c, &e.sel.known_tables());
+            e.sel.wheres.push(crit);
+        }
+        CondPlan::Denied => return Err(insufficient_permission(&plan.permission_doctype)),
+    }
+    Ok(())
 }
 
 /// Kolom setiap tabel di FROM/JOIN (`frappe.db.get_table_columns`); tabel yang tidak ada dilewati.
@@ -725,5 +776,288 @@ mod tests {
             "SELECT COUNT(*) FROM (SELECT `name` FROM `tabKT Simple` WHERE `name` LIKE ? LIMIT ?) AS `sq0`"
         );
         assert_eq!(v, vec![V::from("kt-simple-seed-%"), V::Int(1001)]);
+    }
+
+    use super::super::env::FixedPermission;
+    use super::super::plan::{MaskedField, PermCond, PlanType};
+    use std::collections::HashMap;
+
+    /// Meta KT Parent (Link `simple` ke KT Simple, Table `items`) dan child KT Child.
+    fn kt_parent_child() -> (DocMeta, DocMeta) {
+        use indexmap::IndexMap;
+        let row = |pairs: &[(&str, V)]| {
+            let mut v = IndexMap::new();
+            for (k, val) in pairs {
+                v.insert((*k).to_owned(), val.clone());
+            }
+            karat_core::MetaRow::new("DocField", v)
+        };
+        let mut parent = DocMeta::new("KT Parent");
+        for (f, ft, opt) in [
+            ("title", "Data", ""),
+            ("simple", "Link", "KT Simple"),
+            ("total", "Int", ""),
+            ("items", "Table", "KT Child"),
+        ] {
+            parent.fields.push(row(&[
+                ("fieldname", V::from(f)),
+                ("fieldtype", V::from(ft)),
+                ("options", V::from(opt)),
+                ("permlevel", V::Int(0)),
+            ]));
+        }
+        let mut child = DocMeta::new("KT Child");
+        child.set_attr("istable", V::Int(1));
+        for (f, ft) in [("item", "Data"), ("qty", "Int")] {
+            child.fields.push(row(&[
+                ("fieldname", V::from(f)),
+                ("fieldtype", V::from(ft)),
+                ("permlevel", V::Int(0)),
+            ]));
+        }
+        (parent, child)
+    }
+
+    fn doc_plan(doctype: &str, parenttype: Option<&str>, permitted: &[&str]) -> Arc<DocPlan> {
+        Arc::new(DocPlan {
+            doctype: doctype.into(),
+            parenttype: parenttype.map(str::to_owned),
+            ptype: PlanType::Read,
+            has_permissions: true,
+            permitted: permitted.iter().map(|s| (*s).to_owned()).collect(),
+            filterable: permitted.iter().map(|s| (*s).to_owned()).collect(),
+            permlevel_access: vec![Some(0)],
+            readable: true,
+            masked: Vec::<MaskedField>::new(),
+        })
+    }
+
+    /// `FixedPermission` user_perm: field yang diizinkan dan kondisi untuk tabel `table`.
+    fn user_perm(
+        doctype: &str,
+        parent: Option<&str>,
+        permitted: &[&str],
+        table: &str,
+        cond: CondPlan,
+    ) -> FixedPermission {
+        let mut docs = HashMap::new();
+        docs.insert(
+            (
+                doctype.to_owned(),
+                parent.map(str::to_owned),
+                Some(PlanType::Read),
+            ),
+            doc_plan(doctype, parent, permitted),
+        );
+        docs.insert(
+            (doctype.to_owned(), None, None),
+            doc_plan(doctype, None, permitted),
+        );
+        let perm_dt = parent.unwrap_or(doctype);
+        let mut conds = HashMap::new();
+        conds.insert((perm_dt.to_owned(), table.to_owned()), cond);
+        FixedPermission {
+            user: "user_perm@example.com".into(),
+            plan: PermPlan {
+                user: "user_perm@example.com".into(),
+                doctype: doctype.into(),
+                parent_doctype: parent.map(str::to_owned),
+                has_select: true,
+                permission_doctype: perm_dt.into(),
+                permission_table: if parent.is_some() {
+                    PermTable::JoinParent
+                } else {
+                    PermTable::Own
+                },
+                ptype: PlanType::Read,
+                ignore_user_permissions: false,
+                reference_doctype: None,
+            },
+            docs,
+            conds,
+        }
+    }
+
+    fn up(table: &str, column: &str, docs: &[&str]) -> PermCond {
+        PermCond::UserPerm {
+            table: table.into(),
+            column: column.into(),
+            docs: docs.iter().map(|d| (*d).to_owned()).collect(),
+            strict: false,
+        }
+    }
+
+    /// perm.md 4: user_perm KT Simple, UP non-strict pada `name`.
+    #[tokio::test]
+    async fn kondisi_user_permission_tabel_utama() {
+        let fixed = user_perm(
+            "KT Simple",
+            None,
+            &["name", "title", "secret_note"],
+            "tabKT Simple",
+            CondPlan::Restricted(up("tabKT Simple", "name", &["kt-simple-seed-1"])),
+        );
+        let mut env = env().fixed(fixed);
+        let f = json!(["name", "title", "secret_note"]);
+        assert_eq!(
+            sql(&args(&f), &mut env).await,
+            (
+                "SELECT `name`, `title`, `secret_note` FROM `tabKT Simple` WHERE IFNULL(`name`, ?) = ? OR `name` IN (?) ORDER BY `creation` DESC".into(),
+                vec![V::from(""), V::from(""), V::from("kt-simple-seed-1")]
+            )
+        );
+    }
+
+    /// perm.md 4: filter + or_filters + UP dua dokumen: kondisi permission di-AND terakhir, berkurung.
+    #[tokio::test]
+    async fn kondisi_setelah_filters_dan_or_filters() {
+        let (parent, child) = kt_parent_child();
+        let fixed = user_perm(
+            "KT Parent",
+            None,
+            &["name", "title", "simple", "total"],
+            "tabKT Parent",
+            CondPlan::Restricted(up(
+                "tabKT Parent",
+                "simple",
+                &["kt-simple-seed-1", "kt-simple-seed-3"],
+            )),
+        );
+        let mut env = TestEnv::new(vec![parent, child]).fixed(fixed);
+        let f = json!(["name"]);
+        let filters = json!({"title": "a"});
+        let ors = json!([["title", "=", "b"], ["total", "=", 1]]);
+        let mut q = GetQuery::new("KT Parent", &f);
+        q.filters = Some(&filters);
+        q.or_filters = Some(&ors);
+        q.mode = QueryMode::Qb;
+        assert_eq!(
+            sql(&q, &mut env).await.0,
+            "SELECT `name` FROM `tabKT Parent` WHERE `title` = ? AND (`title` = ? OR `total` = ?) \
+             AND (IFNULL(`simple`, ?) = ? OR `simple` IN (?, ?)) ORDER BY `creation` DESC"
+        );
+    }
+
+    /// perm.md 4: KT Child dengan `parent_doctype`: `JOIN tab<parent>`, kondisi atas parent, kolom ber-namespace.
+    #[tokio::test]
+    async fn child_join_parent_dan_kondisi_parent() {
+        let (parent, child) = kt_parent_child();
+        let fixed = user_perm(
+            "KT Child",
+            Some("KT Parent"),
+            &["name", "item"],
+            "tabKT Parent",
+            CondPlan::Restricted(up("tabKT Parent", "simple", &["kt-simple-seed-1"])),
+        );
+        let mut env = TestEnv::new(vec![parent, child]).fixed(fixed);
+        let f = json!(["name", "item"]);
+        let p = json!("KT Parent");
+        let mut q = GetQuery::new("KT Child", &f);
+        q.parent_doctype = Some(&p);
+        assert_eq!(
+            sql(&q, &mut env).await.0,
+            "SELECT `tabKT Child`.`name`, `tabKT Child`.`item` FROM `tabKT Child` \
+             JOIN `tabKT Parent` ON `tabKT Child`.`parent` = `tabKT Parent`.`name` \
+             WHERE IFNULL(`tabKT Parent`.`simple`, ?) = ? OR `tabKT Parent`.`simple` IN (?) \
+             ORDER BY `tabKT Child`.`creation` DESC"
+        );
+    }
+
+    /// perm.md 4 simulasi S1: owner constraint lalu share; hook sebagai kondisi Rust; tanpa role -> share saja;
+    /// tanpa role dan tanpa share -> 403 untuk `permission_doctype`.
+    #[tokio::test]
+    async fn owner_share_hook_dan_denied() {
+        let owner_or_share = PermCond::Any(vec![
+            PermCond::All(vec![PermCond::OwnerEq {
+                table: "tabKT Simple".into(),
+                user: "user_limited@example.com".into(),
+            }]),
+            PermCond::NameIn {
+                table: "tabKT Simple".into(),
+                names: vec!["kt-simple-seed-2".into()],
+            },
+        ]);
+        let fixed = user_perm(
+            "KT Simple",
+            None,
+            &["name"],
+            "tabKT Simple",
+            CondPlan::Restricted(owner_or_share),
+        );
+        let mut env = TestEnv::new(vec![kt_simple()]).fixed(fixed);
+        let f = json!(["name"]);
+        let filters = json!([["name", "like", "kt-%"]]);
+        let empty = json!("");
+        let mut q = args(&f);
+        q.filters = Some(&filters);
+        q.order_by = Some(&empty);
+        assert_eq!(
+            sql(&q, &mut env).await,
+            (
+                "SELECT `name` FROM `tabKT Simple` WHERE `name` LIKE ? AND (`owner` = ? OR `name` IN (?))"
+                    .into(),
+                vec![
+                    V::from("kt-%"),
+                    V::from("user_limited@example.com"),
+                    V::from("kt-simple-seed-2")
+                ]
+            )
+        );
+
+        let hook = sea_query::Condition::all().add(sea_query::ExprTrait::eq(
+            sea_query::Expr::col((Alias::new("tabKT Simple"), Alias::new("owner"))),
+            "user_limited@example.com",
+        ));
+        let fixed = user_perm(
+            "KT Simple",
+            None,
+            &["name"],
+            "tabKT Simple",
+            CondPlan::Restricted(PermCond::Expr(hook)),
+        );
+        let mut env = TestEnv::new(vec![kt_simple()]).fixed(fixed);
+        assert_eq!(
+            sql(&q, &mut env).await.0,
+            "SELECT `name` FROM `tabKT Simple` WHERE `name` LIKE ? AND `tabKT Simple`.`owner` = ?"
+        );
+
+        let fixed = user_perm(
+            "KT Simple",
+            None,
+            &["name"],
+            "tabKT Simple",
+            CondPlan::Denied,
+        );
+        let mut env = TestEnv::new(vec![kt_simple()]).fixed(fixed);
+        let e = karat_core::FrappeError::from(get_query(&q, &mut env).await.unwrap_err());
+        assert_eq!(e.exc, ExcType::PermissionError);
+        assert_eq!(
+            e.message,
+            "Insufficient Permission for <strong>KT Simple</strong>"
+        );
+    }
+
+    /// Hook untuk tabel ber-alias: `alias.name IN (SELECT name FROM tab<dt> WHERE ...)` tanpa namespace di dalam.
+    #[tokio::test]
+    async fn name_in_select_untuk_tabel_alias() {
+        let t = TableRef::aliased("User", "tab_User_1");
+        let c = PermCond::NameInSelect {
+            table: "tab_User_1".into(),
+            doctype: "User".into(),
+            cond: Box::new(PermCond::NameIn {
+                table: "tabUser".into(),
+                names: vec!["a".into()],
+            }),
+        };
+        let crit = perm::perm_criterion(&c, &[&t]);
+        let r = super::super::ast::Render { ns: true };
+        let mut stmt = Query::select();
+        stmt.column(Asterisk)
+            .from(Alias::new("tabKT Simple"))
+            .cond_where(r.cond(&crit));
+        assert_eq!(
+            qb::build(&stmt).unwrap().0,
+            "SELECT * FROM `tabKT Simple` WHERE `tab_User_1`.`name` IN (SELECT `name` FROM `tabUser` WHERE `name` IN (?))"
+        );
     }
 }

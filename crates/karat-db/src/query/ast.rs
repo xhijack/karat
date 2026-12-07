@@ -535,7 +535,7 @@ impl Render {
                 .fold(Condition::any(), |acc, c| acc.add(self.cond(c))),
             Criterion::InSelect { l, doctype, cond } => {
                 // Subquery `SELECT name FROM tab<doctype> WHERE ...`: tabel tunggal, tanpa namespace.
-                let inner = Render { ns: true };
+                let inner = Render { ns: false };
                 let sub = Query::select()
                     .column(Alias::new("name"))
                     .from(Alias::new(crate::table_name(doctype)))

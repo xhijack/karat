@@ -9,6 +9,8 @@
 //!   target ([`LinkAliases`]).
 
 use super::ast::{Criterion, Join, JoinKind, Select, TableRef, Term};
+use super::env::QueryEnv;
+use super::plan::{CondPlan, CondRequest};
 use super::py::is_alnum;
 use super::{QueryError, QueryResult};
 use karat_core::DocMeta;
@@ -198,24 +200,68 @@ pub fn join_child(
     table
 }
 
-/// `LinkTableField.apply_join` tanpa kondisi permission: `None` bila alias sudah di-join, selain itu kondisi
-/// `ON` dasar yang akan ditambah kondisi permission oleh mesin lalu diserahkan ke [`push_link_join`].
-pub fn link_join_on(q: &Select, target: &TableRef, main_doctype: &str, link: &str) -> Option<Term> {
-    (!q.is_joined(target)).then(|| Term::col(&TableRef::doctype(main_doctype), link))
+/// Argumen permission `Engine` yang dipakai join link (`apply_permissions`).
+#[derive(Debug, Clone, Copy)]
+pub struct LinkPerm<'a> {
+    pub reference_doctype: Option<&'a str>,
+    pub ignore_user_permissions: bool,
 }
 
-/// Pasang join link `target` dengan kondisi `ON` (`clause &= permission`).
-pub fn push_link_join(q: &mut Select, target: TableRef, link_col: Term, perm: Option<Criterion>) {
-    let base = Term::col(&target, "name").eq(link_col);
-    let on = match perm {
-        Some(c) => Criterion::All(vec![base, c]),
-        None => base,
-    };
+/// `LinkTableField.apply_join`: alias `tab_<doctype>_<n>`; bila belum di-join, `LEFT JOIN ... ON alias.name =
+/// utama.<link>` ditambah kondisi permission target (`clause &= get_permission_conditions(doctype, alias)`)
+/// saat `perm` berisi. `CondPlan::Denied` -> `Insufficient Permission for <strong>target</strong>`.
+pub async fn join_link(
+    q: &mut Select,
+    aliases: &mut LinkAliases,
+    env: &mut dyn QueryEnv,
+    perm: Option<LinkPerm<'_>>,
+    target: &str,
+    link_fieldname: &str,
+) -> QueryResult<TableRef> {
+    let alias = aliases.alias(target, link_fieldname);
+    let table = TableRef::aliased(target, &alias);
+    if q.is_joined(&table) {
+        return Ok(table);
+    }
+    let base = Term::col(&table, "name").eq(Term::col(&q.from, link_fieldname));
+    let mut on = base;
+    if let Some(p) = perm {
+        let other_tables: Vec<String> = q
+            .known_tables()
+            .iter()
+            .filter(|t| **t != &q.from)
+            .map(|t| t.sql_name())
+            .collect();
+        let provider = env.perm().ok_or_else(|| {
+            QueryError::unsupported("join link dengan permission tanpa penyedia permission")
+        })?;
+        let cond = provider
+            .conditions(CondRequest {
+                doctype: target,
+                table: &alias,
+                aliased: true,
+                reference_doctype: p.reference_doctype,
+                ignore_user_permissions: p.ignore_user_permissions,
+                other_tables: &other_tables,
+            })
+            .await?;
+        match cond {
+            CondPlan::Unrestricted => {}
+            CondPlan::Restricted(c) => {
+                let mut tables = q.known_tables();
+                tables.push(&table);
+                let crit = super::perm::perm_criterion(&c, &tables);
+                on = Criterion::All(vec![on, crit]);
+            }
+            CondPlan::Denied => return Err(super::engine::insufficient_permission(target)),
+        }
+    }
     q.joins.push(Join {
         kind: JoinKind::Left,
-        table: target,
+        table: table.clone(),
         on,
     });
+    Ok(table)
 }
 
 #[cfg(test)]
@@ -280,6 +326,61 @@ mod tests {
         assert_eq!(a.alias("User", "modified_by"), "tab_User_2");
         assert_eq!(a.alias("User", "owner"), "tab_User_1");
         assert_eq!(a.alias("KT Simple", "simple"), "tab_KT Simple_1");
+    }
+
+    /// Join link dengan kondisi permission target di `ON` (perm.md 4, user_limited `user.full_name`).
+    #[tokio::test]
+    async fn join_link_dengan_kondisi_on() {
+        use super::super::env::FixedPermission;
+        use super::super::plan::{PermCond, PermPlan, PermTable, PlanType};
+        let mut conds = HashMap::new();
+        conds.insert(
+            ("User".to_owned(), "tab_User_1".to_owned()),
+            CondPlan::Restricted(PermCond::Any(vec![PermCond::NameIn {
+                table: "tab_User_1".into(),
+                names: vec!["user_limited@example.com".into()],
+            }])),
+        );
+        let fixed = FixedPermission {
+            user: "user_limited@example.com".into(),
+            plan: PermPlan {
+                user: "user_limited@example.com".into(),
+                doctype: "KT Simple".into(),
+                parent_doctype: None,
+                has_select: true,
+                permission_doctype: "KT Simple".into(),
+                permission_table: PermTable::Own,
+                ptype: PlanType::Read,
+                ignore_user_permissions: false,
+                reference_doctype: None,
+            },
+            docs: HashMap::new(),
+            conds,
+        };
+        let mut env = super::super::testenv::TestEnv::new(vec![]).fixed(fixed);
+        let mut q = Select::new("KT Simple");
+        let mut aliases = LinkAliases::default();
+        let perm = Some(LinkPerm {
+            reference_doctype: None,
+            ignore_user_permissions: false,
+        });
+        let t = join_link(&mut q, &mut aliases, &mut env, perm, "User", "user")
+            .await
+            .unwrap();
+        // Join kedua lewat field yang sama memakai alias yang sama tanpa join baru.
+        let t2 = join_link(&mut q, &mut aliases, &mut env, perm, "User", "user")
+            .await
+            .unwrap();
+        assert_eq!(t, t2);
+        q.select.push(super::super::ast::Selected {
+            term: Term::col(&t, "full_name"),
+            alias: None,
+        });
+        assert_eq!(
+            qb::build(&q.statement()).unwrap().0,
+            "SELECT `tab_User_1`.`full_name` FROM `tabKT Simple` LEFT JOIN `tabUser` AS `tab_User_1` ON \
+             `tab_User_1`.`name` = `tabKT Simple`.`user` AND `tab_User_1`.`name` IN (?)"
+        );
     }
 
     /// `is_joined`: join child pertama menang, jadi `tabKT Child.item` lalu `items.qty` tanpa `parentfield`.

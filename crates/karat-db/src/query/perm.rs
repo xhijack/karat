@@ -11,7 +11,8 @@
 //! menganggap setiap role yang disebut DocPerm ada di `tabRole` (Administrator memegang semuanya). Dipakai
 //! `karat_meta::query_env::AdminQueryEnv` sampai `karat-perm` (M2 S8/S9) menggantikannya.
 
-use super::plan::{DocPlan, PlanType};
+use super::ast::{Criterion, TableRef, Term};
+use super::plan::{DocPlan, PermCond, PlanType};
 use super::{DEFAULT_FIELDS, MODEL_CORE_DOCTYPES, OPTIONAL_FIELDS, QueryError, QueryResult, bold};
 use karat_core::meta::permlevel_of;
 use karat_core::meta::{
@@ -169,6 +170,65 @@ pub(crate) fn check_field(
         ),
         "Permission Error",
     ))
+}
+
+/// Tabel `PermCond` (nama tabel atau alias SQL) sebagai [`TableRef`] query.
+fn table_of(name: &str, tables: &[&TableRef]) -> TableRef {
+    tables
+        .iter()
+        .find(|t| t.sql_name() == name)
+        .map(|t| (*t).clone())
+        .unwrap_or_else(|| TableRef::doctype(name.strip_prefix("tab").unwrap_or(name)))
+}
+
+/// `PermCond` (jawaban `get_permission_conditions`) sebagai kriteria AST (`Engine.get_permission_conditions`,
+/// `get_user_permission_conditions`, `requires_owner_constraint`, share).
+pub(crate) fn perm_criterion(c: &PermCond, tables: &[&TableRef]) -> Criterion {
+    let text = |v: &str| Term::val(v.to_owned());
+    match c {
+        PermCond::All(v) => Criterion::All(v.iter().map(|c| perm_criterion(c, tables)).collect()),
+        PermCond::Any(v) => Criterion::Any(v.iter().map(|c| perm_criterion(c, tables)).collect()),
+        PermCond::OwnerEq { table, user } => {
+            Term::col(&table_of(table, tables), "owner").eq(text(user))
+        }
+        PermCond::UserPerm {
+            table,
+            column,
+            docs,
+            strict,
+        } => {
+            let col = Term::col(&table_of(table, tables), column);
+            let isin = Criterion::In {
+                l: col.clone(),
+                values: docs.iter().map(|d| text(d)).collect(),
+                negated: false,
+            };
+            if *strict {
+                isin
+            } else {
+                // `functions.IfNull(table[field_name], "") == ""` | `table[field_name].isin(docs)`.
+                Criterion::Any(vec![col.if_null(text("")).eq(text("")), isin])
+            }
+        }
+        PermCond::NameIn { table, names } => Criterion::In {
+            l: Term::col(&table_of(table, tables), "name"),
+            values: names.iter().map(|n| text(n)).collect(),
+            negated: false,
+        },
+        PermCond::NameInSelect {
+            table,
+            doctype,
+            cond,
+        } => {
+            let base = TableRef::doctype(doctype);
+            Criterion::InSelect {
+                l: Term::col(&table_of(table, tables), "name"),
+                doctype: doctype.clone(),
+                cond: Box::new(perm_criterion(cond, &[&base])),
+            }
+        }
+        PermCond::Expr(c) => Criterion::Raw(c.clone()),
+    }
 }
 
 #[cfg(test)]

@@ -358,7 +358,10 @@ async fn tiruan_1054_sama_dengan_server() {
         "tabKT Simple".into(),
         Arc::new(columns(&mut env.tx, "KT Simple").await),
     );
-    cols.insert("tab_User_1".into(), Arc::new(columns(&mut env.tx, "User").await));
+    cols.insert(
+        "tab_User_1".into(),
+        Arc::new(columns(&mut env.tx, "User").await),
+    );
 
     // Bandingkan tiruan dengan error server untuk SQL yang sama.
     async fn same(env: &mut DbEnv, q: &Select, cols: &TableColumns, label: &str) {
@@ -400,7 +403,13 @@ async fn tiruan_1054_sama_dengan_server() {
     q.wheres.push(col("nopeW").eq(Term::val(1)));
     q.order_by.push((col("nopeO"), Dir::Desc));
     q.group_by.push(col("nopeG"));
-    same(&mut env, &q, &cols, "SELECT dua kolom + WHERE + ORDER + GROUP").await;
+    same(
+        &mut env,
+        &q,
+        &cols,
+        "SELECT dua kolom + WHERE + ORDER + GROUP",
+    )
+    .await;
     q.select.truncate(1);
     same(&mut env, &q, &cols, "WHERE + ORDER + GROUP").await;
     q.wheres = vec![
@@ -411,8 +420,17 @@ async fn tiruan_1054_sama_dengan_server() {
     same(&mut env, &q, &cols, "WHERE kedua dan ketiga").await;
     q.wheres.clear();
     same(&mut env, &q, &cols, "ORDER BY sebelum GROUP BY").await;
-    q.order_by = vec![(Term::bare("n"), Dir::Asc), (Term::bare("TITLE"), Dir::Desc)];
-    same(&mut env, &q, &cols, "alias dan kolom beda huruf di ORDER BY").await;
+    q.order_by = vec![
+        (Term::bare("n"), Dir::Asc),
+        (Term::bare("TITLE"), Dir::Desc),
+    ];
+    same(
+        &mut env,
+        &q,
+        &cols,
+        "alias dan kolom beda huruf di ORDER BY",
+    )
+    .await;
     q.group_by = vec![Term::bare("nopeBare")];
     same(&mut env, &q, &cols, "GROUP BY tanpa tabel").await;
     q.group_by.clear();
