@@ -453,8 +453,9 @@ fn get_doc_permissions<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Method
     Box::pin(async move {
         let doctype = args.str("doctype").unwrap_or_default().to_owned();
         let docname = args.get("docname").cloned().unwrap_or(Json::Null);
-        let doc = match rest::get_doc(ctx, &doctype, rest::DocTarget::Name(docname)).await {
-            Ok(l) => l.doc,
+        // `frappe.get_lazy_doc(doctype, docname)`: tanpa child (child virtual tidak dimuat).
+        let doc = match rest::get_lazy_doc(ctx, &doctype, &docname).await {
+            Ok(d) => d,
             Err(mut e) if e.exc.is_a(ExcType::DoesNotExistError) => {
                 ctx.absorb_pending_message(&mut e);
                 return Ok(Some(json!({ "permissions": {} })));

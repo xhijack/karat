@@ -103,6 +103,48 @@ pub async fn get_doc(ctx: &mut Ctx, doctype: &str, target: DocTarget) -> FrappeR
     }
 }
 
+/// `frappe.get_lazy_doc(doctype, name)`: `get_controller` lalu baris dokumen tanpa child (`LazyDocument` memuat
+/// child saat atributnya diakses), jadi child table virtual (mis. `User.active_sessions`) tidak tersentuh. Single
+/// memakai [`get_doc`].
+pub async fn get_lazy_doc(
+    ctx: &mut Ctx,
+    doctype: &str,
+    name: &Json,
+) -> FrappeResult<karat_core::Document> {
+    let meta = match karat_meta::get_meta(ctx, doctype).await {
+        Ok(m) => m,
+        Err(e) => {
+            let e: FrappeError = e.into();
+            if e.exc.is_a(ExcType::DoesNotExistError) {
+                return Err(import_error(ctx, doctype).await?);
+            }
+            return Err(e);
+        }
+    };
+    if meta.issingle() || meta.is_virtual() || doctype == "DocType" {
+        return Ok(get_doc(ctx, doctype, DocTarget::Name(name.clone()))
+            .await?
+            .doc);
+    }
+    karat_doc::controller::check_requested_name(ctx, doctype, &meta).await?;
+    let value = match name {
+        Json::String(s) => Value::from(s.as_str()),
+        Json::Number(n) if n.as_i64().is_some() => Value::Int(n.as_i64().unwrap_or_default()),
+        _ => return Err(not_found(doctype, name)),
+    };
+    let sql = format!(
+        "SELECT * FROM {} WHERE `name` = ?",
+        karat_db::quote_ident(&karat_db::table_name(&meta.name))
+    );
+    let rows = karat_db::sql(&mut ctx.db, &sql, std::slice::from_ref(&value)).await?;
+    let Some(row) = rows.into_iter().next() else {
+        return Err(not_found(doctype, name));
+    };
+    let mut doc = karat_core::Document::new(meta.name.clone());
+    doc.fields = row;
+    Ok(doc)
+}
+
 /// `ImportError` dari `load_doctype_module(doctype, "Core")` untuk DocType yang tidak ada.
 async fn import_error(ctx: &mut Ctx, doctype: &str) -> FrappeResult<FrappeError> {
     let Some(package) = karat_meta::modules::doctype_package(ctx, "Core", doctype).await? else {
@@ -199,4 +241,52 @@ pub fn is_whitelisted_doc_method(ctx: &mut Ctx, loaded: &Loaded, method: &str) -
 pub fn register(reg: &mut karat_http::Registry) {
     v1::register(reg);
     v2::register(reg);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn sbool_seperti_python() {
+        assert_eq!(sbool(&json!("true")), json!(true));
+        assert_eq!(sbool(&json!("TRUE")), json!(true));
+        assert_eq!(sbool(&json!("1")), json!(true));
+        assert_eq!(sbool(&json!("False")), json!(false));
+        assert_eq!(sbool(&json!("0")), json!(false));
+        assert_eq!(sbool(&json!("ya")), json!("ya"));
+        assert_eq!(sbool(&json!(0)), json!(0));
+        assert_eq!(sbool(&json!(null)), json!(null));
+    }
+
+    #[test]
+    fn target_dan_pesan_not_found() {
+        assert_eq!(
+            DocTarget::from_json(json!({"a": 1})),
+            DocTarget::Filters(json!({"a": 1}))
+        );
+        assert_eq!(
+            DocTarget::from_json(json!("x")),
+            DocTarget::Name(json!("x"))
+        );
+        assert_eq!(DocTarget::from_json(json!(5)), DocTarget::Name(json!(5)));
+        let e = not_found("KT Simple", &json!({"title": "zzz", "qty": 1}));
+        assert_eq!(e.message, "KT Simple {'title': 'zzz', 'qty': 1} not found");
+        assert_eq!(e.doctype.as_deref(), Some("KT Simple"));
+        assert_eq!(
+            not_found("KT Simple", &json!(null)).message,
+            "KT Simple None not found"
+        );
+        assert_eq!(
+            not_found("KT Simple", &json!(123)).message,
+            "KT Simple 123 not found"
+        );
+        assert!(
+            document_methods::NOT_WHITELISTED
+                .iter()
+                .any(|(n, _)| *n == "get_title")
+        );
+        assert!(document_methods::WHITELISTED.contains(&"submit"));
+    }
 }
