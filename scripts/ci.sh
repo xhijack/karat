@@ -29,6 +29,8 @@ logdir="target/ci/$stamp"
 mkdir -p "$logdir"
 
 stage_rust() {
+  # Test integrasi DB memakai site dev bila ada (make karat-env); tanpa itu test tersebut dilewati.
+  [ -d var/sites ] && export KARAT_SITES="$PWD/var/sites"
   cargo fmt --check
   cargo clippy --workspace --all-targets -- -D warnings
   cargo test --workspace

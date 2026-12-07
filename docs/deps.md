@@ -16,4 +16,8 @@ Setiap dependency baru wajib punya baris di sini. Timbang terhadap NFR-6 (waktu 
 | tracing | karat-http, karat-cli | Span per request (NFR-4) |
 | tracing-subscriber | karat-cli | Log JSON (NFR-4) |
 
-Direncanakan (belum ditambah): sqlx, sea-query, redis, minijinja, socketioxide, ammonia, pbkdf2, argon2, fernet, indexmap, chrono.
+| chrono | karat-core, karat-db | Date, Datetime, Time (TimeDelta) dengan presisi mikrodetik seperti oracle |
+| indexmap | karat-core, karat-db | Urutan field dokumen dan kolom hasil query tetap stabil |
+| sqlx (mysql, runtime-tokio, chrono) | karat-core, karat-db | Akses MariaDB tanpa macro compile-time (D5) |
+
+Direncanakan (belum ditambah): sea-query, redis, minijinja, socketioxide, ammonia, pbkdf2, argon2, fernet.

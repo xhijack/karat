@@ -1,0 +1,3 @@
+# Aturan SPEC: unwrap()/expect() dilarang di luar test. Di dalam #[cfg(test)] boleh.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
