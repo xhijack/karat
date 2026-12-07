@@ -67,6 +67,14 @@ pub async fn load_meta(ctx: &mut Ctx, doctype: &str) -> Result<DocMeta, MetaErro
     }
 
     process(ctx, &mut meta).await?;
+    if meta.is_special() {
+        // `Meta._valid_columns`: special doctype yang tabelnya ada memakai `get_table_columns(self.name)` (QRY-1).
+        // Tabel tidak ada (hanya saat install) memberi daftar kosong: rumus field tetap dipakai.
+        let cols = schema::table_columns(ctx, &meta.name).await?;
+        if !cols.is_empty() {
+            meta.table_columns = Some(cols);
+        }
+    }
     Ok(meta)
 }
 

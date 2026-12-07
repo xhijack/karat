@@ -1,0 +1,107 @@
+# Temuan review M1 QRY-1: `model/meta.py:Meta._valid_columns` untuk special doctype (DocType, DocField, DocPerm,
+# Module Def, DocType Action/Link/State) memakai kolom tabel dalam urutan ordinal tanpa `_comments`, bukan rumus
+# field meta. `model/__init__.py:get_permitted_fields` mengembalikan `valid_columns` apa adanya untuk
+# CORE_DOCTYPES, jadi `fields=["*"]` (urutan dan jumlah key), ORDER BY, dan GROUP BY kolom legacy
+# (`_last_update`, `colour`, `match`) ikut aturan ini. Karat M1 memberi 77 key untuk DocType (oracle 89) dan
+# 403 untuk kolom legacy.
+name: read/valid_columns_special
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: DocType fields * urutan kolom tabel
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: DocType
+        fields: '["*"]'
+        filters: '{"name": "KT Simple"}'
+    expect_same: [status, body, raw]
+
+  - name: DocType order_by kolom legacy _last_update
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: DocType
+        fields: '["name"]'
+        filters: '{"name": "KT Simple"}'
+        order_by: _last_update desc
+    expect_same: [status, body, raw]
+
+  - name: DocType get_count group_by kolom legacy colour
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query:
+        doctype: DocType
+        filters: '{"name": "KT Simple"}'
+        group_by: colour
+    expect_same: [status, body, raw]
+
+  - name: DocType filter kolom legacy ditolak validate_filters reportview (bukan field meta)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: DocType
+        fields: '["name", "smallicon", "_user_tags"]'
+        filters: '{"name": "KT Simple", "smallicon": ["is", "not set"]}'
+    expect_same: [status, body, raw]
+
+  - name: Module Def fields * dengan _user_tags _assign _liked_by
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: Module Def
+        fields: '["*"]'
+        filters: '{"name": "Core"}'
+    expect_same: [status, body, raw]
+
+  - name: DocPerm fields * dengan kolom legacy match
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: DocPerm
+        fields: '["*"]'
+        filters: '{"parent": "KT Simple"}'
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: DocField fields * 76 kolom
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: DocField
+        fields: '["*"]'
+        filters: '{"parent": "KT Simple", "fieldname": "title"}'
+    expect_same: [status, body, raw]
+
+  - name: DocType Link fields * urutan kolom tabel
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: DocType Link
+        fields: '["*"]'
+        filters: '{"parent": "User"}'
+        order_by: name asc
+        page_length: 2
+    expect_same: [status, body, raw]
+
+  - name: DocType Action fields * urutan kolom tabel
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: DocType Action
+        fields: '["*"]'
+        order_by: name asc
+        page_length: 2
+    expect_same: [status, body, raw]
