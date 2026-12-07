@@ -61,7 +61,20 @@ pub fn build_json(ctx: &mut Ctx) -> Response {
     res
 }
 
+/// STUB S-MISC-05: `_()` untuk pesan respons (`msgprint`/`throw`, judul, label dan opsi) = identitas; katalog
+/// `.mo` app dan `tabTranslation` tidak dibaca, jadi bahasa selain `en` mendapat teks bahasa Inggris (SPEC: sampai
+/// M7 Desk jalan dalam bahasa Inggris). Dicatat WARN supaya selisihnya terlihat (temuan review DOC-5).
+fn warn_untranslated(ctx: &Ctx) {
+    if !ctx.message_log.is_empty() && ctx.lang != "en" {
+        tracing::warn!(
+            lang = %ctx.lang,
+            "terjemahan pesan respons belum ada (S-MISC-05), teks bahasa Inggris"
+        );
+    }
+}
+
 fn make_logs_v1(ctx: &mut Ctx) {
+    warn_untranslated(ctx);
     let allowed = is_traceback_allowed(ctx);
     if !ctx.error_log.is_empty() && allowed {
         let exc: Vec<Json> = ctx.error_log.iter().cloned().map(Json::String).collect();
@@ -87,6 +100,7 @@ fn make_logs_v1(ctx: &mut Ctx) {
 }
 
 fn make_logs_v2(ctx: &mut Ctx) {
+    warn_untranslated(ctx);
     if !ctx.message_log.is_empty() {
         let msgs: Vec<Json> = ctx.message_log.iter().map(|m| m.to_json()).collect();
         ctx.response.insert("messages".into(), Json::Array(msgs));
