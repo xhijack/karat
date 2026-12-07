@@ -197,7 +197,7 @@ pub type ApiHandler = for<'a> fn(&'a mut Ctx, ApiArgs) -> BoxFuture<'a, MethodRe
 | S8 (selesai) | `karat_perm::{roles, rights, role, user_perm, share, check, errors, fields, query, cache, hooks, boot, bridge}`, `karat_sdk::perm_hooks::{HasPermissionHook, QueryConditionHook, register_has_permission, register_query_conditions}` | Lihat bagian 9 |
 | S10 (**selesai**, alat uji saja) | CLI `karat-difftest --property N [--seed HEX] [--property-spec F] [--property-only]` dan `karat-difftest gen [--check]`; `karat_difftest::property::{load_catalog, case_strategy, drive, Judge, LiveJudge, Report, failure_signature}`, `karat_difftest::generator::{Matrix, diff_tree, write_tree, validate_generated}`, `runner::Runner::{open_session, run_session_step, close_session}`, `scenario::PROPERTY_DIR`; CI `KARAT_PROPERTY_SELF_CASES` (200) dan `KARAT_PROPERTY_CASES` (1.000) di `scripts/ci.sh` | `docs/difftest.md` bagian "Property test (M2-D15)" dan "Generator matriks" |
 | S9 (**selesai**) | Integrasi permission jalur baca: `PermEnv` di reportview/Notification Log, getdoc/docinfo, `PermBridge::masked_fields`, kanban form meta, `get_current_user_permissions`, `karat_doc::load::not_found` | Lihat bagian 15 |
-| S11 | router `karat_http::api::route`, `api_handle`, `ParamType::Union(&[Atom])`, `MethodSpec::call`, `MethodCaller` registry | api.md 7.2–7.3 |
+| S11 (**selesai**) | `karat_http::api::{route::match_api, Dispatcher, rpc_v2}`, `ParamType::Union(&[Atom])`, `MethodSpec::{call_bind, type_error, param}`, `werkzeug::method_not_allowed`, `karat_desk::{client, rest}`, `karat_doc::copy` | Lihat bagian 16 |
 | S12 (**selesai**) | `karat_auth::{authz::validate_auth, b64, crypto, hooks}`, `AuthEvents` di `karat-doc/src/activity_log.rs` | Lihat bagian 12 |
 | S13 (**selesai**) | `karat_meta::{clear_doctype_cache, metadata_version}`, cache `bootinfo` | Lihat bagian 13 |
 
@@ -636,6 +636,64 @@ Semua jalur baca Desk memakai `karat-perm` untuk session user; Administrator jug
   `--test pool_db`, `karat-meta --test meta_db/cache_redis/meta_cache_added` (`KARAT_TEST_SITES`). Skenario
   `scenarios/read/perm/` (29 file; 2 di antaranya milestone M5 karena docinfo Comment S-DOC-10 dan child virtual User
   S-DOC-01) dan `scenarios/read/meta/getdoctype_user_*` (3 file).
+
+## 16. Router `/api`, REST v1/v2, `frappe.client` baca (tahap S11, FR-API-1..5, M2-D9, M2-D11, M2-D20)
+
+```rust
+// karat_http::api::route (werkzeug 3.1.9 routing/rules.py + matcher.py, api/v1.py dan api/v2.py:url_rules)
+pub enum Matched { Hit { endpoint: Endpoint, args: Vec<(&'static str, String)> }, MethodNotAllowed(Vec<&'static str>), NotFound }
+pub fn match_api(path: &str, method: &str) -> Matched;          // path sudah ter-percent-decode (RequestHead.path)
+// karat_http::api
+pub struct Dispatcher;                                          // MethodCaller atas registry, dipasang pipeline di ctx.ext
+pub async fn rpc_v2(ctx: &mut Ctx, method: &str) -> MethodResult;   // api/v2.py:handle_rpc_call untuk path lengkap
+// karat_http::registry
+pub enum ParamType { .., Union(&'static [Atom]) }               // pydantic smart union lax; teks "a | b"
+pub enum Atom { Str, Int, Bool, None, List, ListOf(&'static [Atom]), DictStrAny }
+impl MethodSpec {
+    pub fn call_bind(&self, args: Vec<Json>, kwargs: &Map<String, Json>) -> Result<Args, FrappeError>; // frappe.call
+    pub fn type_error(&self, p: &Param, value_type: &str) -> FrappeError;  // raise_type_error dengan nama tipe bebas
+    pub fn param(&self, name: &str) -> Option<&Param>;
+}
+pub enum RegistryError { .., MissingApiEndpoint(Endpoint) }      // endpoint baca tanpa handler = kesalahan komposisi
+// karat_http::werkzeug
+pub fn method_not_allowed(valid_methods: &[&str]) -> Response;  // 405 HTML + Allow (DEV-18)
+// karat_desk::client (frappe/client.py)
+pub const GET_LIST_PARAMS: [Param; 12]; pub fn get_list_spec() -> MethodSpec;
+pub async fn get_list_impl(ctx, &Args) -> FrappeResult<Json>;
+pub async fn frappe_get_list(ctx, doctype, kwargs: Map) -> FrappeResult<QueryOutput>; // frappe.get_list ber-permission (PermEnv)
+pub fn get_safe_filters(&Json) -> Json; pub fn frappe_dict_type_error(err, parsed: &[&str], kwargs) -> FrappeError;
+// karat_desk::rest
+pub enum DocTarget { Single, Name(Json), Filters(Json) }
+pub async fn get_doc(ctx, doctype, DocTarget) -> FrappeResult<Loaded>;   // get_controller (ImportError) + load_from_db
+pub fn not_found(doctype, name: &Json) -> FrappeError; pub fn sbool(&Json) -> Json;
+pub fn is_whitelisted_doc_method(ctx, &Loaded, method) -> FrappeResult<()>;  // Document.is_whitelisted (S-HTTP-17)
+rest::expand::attach_expanded_links(ctx, doctype, docs: &mut Json, fields: &[Json]);
+rest::v1::execute_doc_method(ctx, doctype, name, Option<String>);
+// karat_doc::copy
+pub fn copy_doc(&Document) -> Document; pub async fn get_doc_by_filters(ctx, doctype, &Json) -> FrappeResult<Option<Loaded>>;
+```
+
+- Pipeline: `pipeline.rs:api_handle` memakai `match_api`: `NotFound` -> `DoesNotExistError` tanpa pesan, `MethodNotAllowed`
+  -> `werkzeug::method_not_allowed` (cookie dan `Cache-Control` tetap dari `process_response`). `V1Rpc` = jalur M1
+  (`handler.handle`), `V2Rpc` = `rpc_v2`, `V2Ping`/`V2Login` statis; endpoint lain lewat `Registry::api_handler`.
+  Tanpa handler: rute tulis S-HTTP-16, `run_doc_method` S-HTTP-17, mcp S-HTTP-19, upload_file S-HTTP-20, sisanya
+  `RegistryError::MissingApiEndpoint` (500).
+- `handle_exception` kini async: `HTTPException` werkzeug dari endpoint (`FrappeError::http_not_found`) dijawab HTML
+  404; error lain dibungkus `bridge::handle_does_not_exist_error` (PermBridge didaftarkan S9). v2
+  `_link_error_with_message_log` menautkan pesan pertama dengan `exc_id` sama, termasuk `None == None`.
+- Pemanggilan internal Python yang melewati wrapper validasi memakai `karat_http::call_method(ctx,
+  "frappe.client.get_list", vec![doctype], kwargs)` (validasi tipe dulu, lalu `got multiple values`). Nilai dari
+  `frappe.parse_json` yang berupa dict bernama tipe `frappe.types.frappedict._dict` di pesan pydantic
+  (`frappe_dict_type_error`).
+- Handler REST terdaftar di `karat_desk::rest::{v1,v2}::register`: v1 `V1List`, `V1Read`, `V1DocMethod`; v2 `V2List`,
+  `V2Read`, `V2Copy`, `V2Meta`, `V2Count`, `V2DoctypeRpc`, `V2Logout`, `V2DocMethod`, `V2Discovery*`.
+- `frappe.client.get_list`, `/api/resource`, `attach_expanded_links` memakai `karat_perm::PermEnv`; v2 list memakai
+  `karat_db::query::get_query` mode `Qb` + `Access::Perm` lalu `exec::run`. `frappe.client.get`/REST read:
+  `karat_perm::check_permission(read)` lalu `apply_fieldlevel_read_permissions`.
+- Uji: `cargo test -p karat-http --lib api::` (router), `registry` (union, `call_bind`), `--test router`;
+  `cargo test -p karat-desk --lib client rest`; `cargo test -p karat-doc --lib copy`. Skenario `read/rest_v1` (10),
+  `read/rest_v2` (12), `read/client` (8), `read/paging` (4), `read/guest` (5), `read/meta/v2_*` (2) terhadap Karat
+  pribadi `KARAT_DB=karat_m2s11` port 18111.
 
 ## Uji dan lingkungan
 
