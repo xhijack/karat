@@ -33,7 +33,7 @@ MODEL_CORE_DOCTYPES, is_query_core_doctype}`) diekspor ulang dari sini; kode bar
 
 ## 2. Helper meta murni: `karat_core::DocMeta` (FR-META-1, docs/m2/meta.md 2.3)
 
-Tanpa DB. Diuji terhadap `frappe.model.meta.Meta` oracle untuk 30 DocType
+Tanpa DB. Diuji terhadap `frappe.model.meta.Meta` oracle untuk 35 DocType
 (`crates/karat-meta/tests/meta_helpers_oracle.rs`, `KARAT_TEST_SITES`).
 
 ```rust
@@ -201,5 +201,6 @@ pub type ApiHandler = for<'a> fn(&'a mut Ctx, ApiArgs) -> BoxFuture<'a, MethodRe
 - Golden S1 (bench console, baca saja; cara menjalankan di kepala tiap skrip): `crates/karat-core/tests/data/
   gen_model_constants.py`, `crates/karat-meta/tests/data/gen_meta_helpers.py` (menjadikan `client_cache.set_value`,
   `cache.set_value`, `cache.hset` no-op), `crates/karat-meta/tests/data/gen_cast_cases.py`. Fixture meta helper
-  bergantung DB snapshot: bangkitkan ulang setelah fixture v2 (S2) bila DocType acuan berubah.
+  bergantung DB snapshot: dibangkitkan ulang di S2 untuk snapshot v2 (Custom DocPerm KT Series, lima DocType KT baru);
+  bangkitkan ulang setiap kali snapshot berubah.
 - Skenario QRY-1: `scenarios/read/valid_columns_special.yaml` (Administrator, milestone M2).

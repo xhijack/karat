@@ -6046,8 +6046,1061 @@
    ],
    "is_nested_set": false,
    "permissions": [
-    "rd33fg5ekk",
-    "rd3jfa8g2b"
+    "t6jmlib31n",
+    "t6jo83rihn"
+   ],
+   "permissions_parent": null,
+   "permlevel_access": {
+    "Administrator|read|": [
+     0
+    ],
+    "Administrator|select|": [],
+    "Administrator|write|": [
+     0
+    ],
+    "Administrator|mask|": [],
+    "Administrator|create|": [
+     0
+    ],
+    "user_limited@example.com|read|": [
+     0
+    ],
+    "user_limited@example.com|select|": [],
+    "user_limited@example.com|write|": [],
+    "user_limited@example.com|mask|": [],
+    "user_limited@example.com|create|": [],
+    "user_perm@example.com|read|": [
+     0
+    ],
+    "user_perm@example.com|select|": [],
+    "user_perm@example.com|write|": [],
+    "user_perm@example.com|mask|": [],
+    "user_perm@example.com|create|": [],
+    "Guest|read|": [],
+    "Guest|select|": [],
+    "Guest|write|": [],
+    "Guest|mask|": [],
+    "Guest|create|": []
+   },
+   "default_df": {
+    "doctype": {
+     "fieldname": "doctype",
+     "fieldtype": "Data"
+    },
+    "name": {
+     "fieldname": "name",
+     "fieldtype": "Data"
+    },
+    "owner": {
+     "fieldname": "owner",
+     "fieldtype": "Link",
+     "options": "User"
+    },
+    "creation": {
+     "fieldname": "creation",
+     "fieldtype": "Datetime"
+    },
+    "modified": {
+     "fieldname": "modified",
+     "fieldtype": "Datetime"
+    },
+    "modified_by": {
+     "fieldname": "modified_by",
+     "fieldtype": "Link",
+     "options": "User"
+    },
+    "docstatus": {
+     "fieldname": "docstatus",
+     "fieldtype": "Int"
+    },
+    "idx": {
+     "fieldname": "idx",
+     "fieldtype": "Int"
+    },
+    "parent": {
+     "fieldname": "parent",
+     "fieldtype": "Data"
+    },
+    "parentfield": {
+     "fieldname": "parentfield",
+     "fieldtype": "Data"
+    },
+    "parenttype": {
+     "fieldname": "parenttype",
+     "fieldtype": "Data"
+    },
+    "_user_tags": null,
+    "title": null
+   }
+  },
+  {
+   "doctype": "KT Types",
+   "name": "KT Types",
+   "parent_dt": null,
+   "field_names": [
+    "title",
+    "kind",
+    "flag",
+    "count",
+    "ratio",
+    "pct",
+    "amount",
+    "duration",
+    "rating",
+    "column_break_numbers",
+    "posting_date",
+    "posting_dt",
+    "end_dt",
+    "start_time",
+    "section_links",
+    "ref_simple",
+    "ref_doctype",
+    "ref_name",
+    "tree_node",
+    "column_break_links",
+    "email",
+    "phone",
+    "color",
+    "icon",
+    "autocomplete",
+    "read_only_text",
+    "section_text",
+    "summary",
+    "body",
+    "text",
+    "code",
+    "json_data",
+    "html_editor",
+    "markdown",
+    "text_editor",
+    "section_media",
+    "attach",
+    "attach_image",
+    "image_view",
+    "signature",
+    "barcode",
+    "geolocation",
+    "password",
+    "section_display",
+    "heading",
+    "html_block",
+    "button",
+    "gallery",
+    "vue",
+    "fold",
+    "section_tags",
+    "tags",
+    "hidden_amount",
+    "masked_note"
+   ],
+   "valid_columns": [
+    "name",
+    "owner",
+    "creation",
+    "modified",
+    "modified_by",
+    "docstatus",
+    "idx",
+    "title",
+    "kind",
+    "flag",
+    "count",
+    "ratio",
+    "pct",
+    "amount",
+    "duration",
+    "rating",
+    "posting_date",
+    "posting_dt",
+    "end_dt",
+    "start_time",
+    "ref_simple",
+    "ref_doctype",
+    "ref_name",
+    "tree_node",
+    "email",
+    "phone",
+    "color",
+    "icon",
+    "autocomplete",
+    "read_only_text",
+    "summary",
+    "body",
+    "text",
+    "code",
+    "json_data",
+    "html_editor",
+    "markdown",
+    "text_editor",
+    "attach",
+    "attach_image",
+    "signature",
+    "barcode",
+    "geolocation",
+    "password",
+    "hidden_amount",
+    "masked_note"
+   ],
+   "valid_fields": [
+    "name",
+    "owner",
+    "creation",
+    "modified",
+    "modified_by",
+    "docstatus",
+    "idx",
+    "title",
+    "kind",
+    "flag",
+    "count",
+    "ratio",
+    "pct",
+    "amount",
+    "duration",
+    "rating",
+    "posting_date",
+    "posting_dt",
+    "end_dt",
+    "start_time",
+    "ref_simple",
+    "ref_doctype",
+    "ref_name",
+    "tree_node",
+    "email",
+    "phone",
+    "color",
+    "icon",
+    "autocomplete",
+    "read_only_text",
+    "summary",
+    "body",
+    "text",
+    "code",
+    "json_data",
+    "html_editor",
+    "markdown",
+    "text_editor",
+    "attach",
+    "attach_image",
+    "signature",
+    "barcode",
+    "geolocation",
+    "password",
+    "hidden_amount",
+    "masked_note"
+   ],
+   "table_fields": [
+    "tags"
+   ],
+   "table_fields_computed": [
+    "tags"
+   ],
+   "link_fields": [
+    "ref_simple",
+    "ref_doctype",
+    "tree_node"
+   ],
+   "dynamic_link_fields": [
+    "ref_name"
+   ],
+   "data_fields": [
+    "title",
+    "email",
+    "masked_note"
+   ],
+   "phone_fields": [
+    "phone"
+   ],
+   "select_fields": [
+    "kind"
+   ],
+   "image_fields": [
+    "attach_image"
+   ],
+   "code_fields": [
+    "code"
+   ],
+   "custom_fields": [],
+   "search_fields": [
+    "title",
+    "kind",
+    "name"
+   ],
+   "select_fieldnames": [
+    "title",
+    "kind",
+    "name"
+   ],
+   "select_fieldnames_no_virtual": [
+    "title",
+    "kind",
+    "name"
+   ],
+   "title_field": "title",
+   "list_fields": [
+    "name",
+    "title",
+    "kind",
+    "posting_dt"
+   ],
+   "global_search_fields": [],
+   "high_permlevel_fields": [
+    "hidden_amount"
+   ],
+   "fieldnames_with_value": [
+    "title",
+    "kind",
+    "flag",
+    "count",
+    "ratio",
+    "pct",
+    "amount",
+    "duration",
+    "rating",
+    "posting_date",
+    "posting_dt",
+    "end_dt",
+    "start_time",
+    "ref_simple",
+    "ref_doctype",
+    "ref_name",
+    "tree_node",
+    "email",
+    "phone",
+    "color",
+    "icon",
+    "autocomplete",
+    "read_only_text",
+    "summary",
+    "body",
+    "text",
+    "code",
+    "json_data",
+    "html_editor",
+    "markdown",
+    "text_editor",
+    "attach",
+    "attach_image",
+    "signature",
+    "barcode",
+    "geolocation",
+    "password",
+    "hidden_amount",
+    "masked_note"
+   ],
+   "fieldnames_with_value_virtual": [
+    "title",
+    "kind",
+    "flag",
+    "count",
+    "ratio",
+    "pct",
+    "amount",
+    "duration",
+    "rating",
+    "posting_date",
+    "posting_dt",
+    "end_dt",
+    "start_time",
+    "ref_simple",
+    "ref_doctype",
+    "ref_name",
+    "tree_node",
+    "email",
+    "phone",
+    "color",
+    "icon",
+    "autocomplete",
+    "read_only_text",
+    "summary",
+    "body",
+    "text",
+    "code",
+    "json_data",
+    "html_editor",
+    "markdown",
+    "text_editor",
+    "attach",
+    "attach_image",
+    "signature",
+    "barcode",
+    "geolocation",
+    "password",
+    "hidden_amount",
+    "masked_note"
+   ],
+   "set_only_once_fields": [
+    "creation",
+    "owner"
+   ],
+   "fields_to_fetch": [],
+   "fields_to_fetch_by_link": {},
+   "labels": {
+    "title": "Title",
+    "kind": "Kind",
+    "flag": "Flag",
+    "count": "Count",
+    "ratio": "Ratio",
+    "pct": "Pct",
+    "amount": "Amount",
+    "duration": "Duration",
+    "rating": "Rating",
+    "column_break_numbers": null,
+    "posting_date": "Posting Date",
+    "posting_dt": "Posting Datetime",
+    "end_dt": "End Datetime",
+    "start_time": "Start Time",
+    "section_links": "Links",
+    "ref_simple": "Ref Simple",
+    "ref_doctype": "Ref DocType",
+    "ref_name": "Ref Name",
+    "tree_node": "Tree Node",
+    "column_break_links": null,
+    "email": "Email",
+    "phone": "Phone",
+    "color": "Color",
+    "icon": "Icon",
+    "autocomplete": "Autocomplete",
+    "read_only_text": "Read Only Text",
+    "section_text": "Text",
+    "summary": "Summary",
+    "body": "Body",
+    "text": "Text",
+    "code": "Code",
+    "json_data": "JSON Data",
+    "html_editor": "HTML Editor",
+    "markdown": "Markdown",
+    "text_editor": "Text Editor",
+    "section_media": "Media",
+    "attach": "Attach",
+    "attach_image": "Attach Image",
+    "image_view": "Image View",
+    "signature": "Signature",
+    "barcode": "Barcode",
+    "geolocation": "Geolocation",
+    "password": "Password",
+    "section_display": "Display",
+    "heading": "Heading",
+    "html_block": "HTML Block",
+    "button": "Button",
+    "gallery": "Gallery",
+    "vue": "Vue",
+    "fold": null,
+    "section_tags": "Tags",
+    "tags": "Tags",
+    "hidden_amount": "Hidden Amount",
+    "masked_note": "Masked Note",
+    "name": "ID",
+    "creation": "Created On",
+    "docstatus": "Document Status",
+    "idx": "Index",
+    "modified": "Last Updated On",
+    "modified_by": "Last Updated By",
+    "owner": "Created By",
+    "_user_tags": "Tags",
+    "_liked_by": "Liked By",
+    "_assign": "Assigned To",
+    "zzz": "No Label",
+    "parent": "No Label"
+   },
+   "naming_series_options": [],
+   "is_nested_set": false,
+   "permissions": [
+    "t5nkgaak94",
+    "t5nf0fgmlu",
+    "t5n8a01ums"
+   ],
+   "permissions_parent": null,
+   "permlevel_access": {
+    "Administrator|read|": [
+     0,
+     2
+    ],
+    "Administrator|select|": [],
+    "Administrator|write|": [
+     0,
+     2
+    ],
+    "Administrator|mask|": [
+     0
+    ],
+    "Administrator|create|": [
+     0
+    ],
+    "user_limited@example.com|read|": [
+     0
+    ],
+    "user_limited@example.com|select|": [],
+    "user_limited@example.com|write|": [],
+    "user_limited@example.com|mask|": [],
+    "user_limited@example.com|create|": [],
+    "user_perm@example.com|read|": [
+     0
+    ],
+    "user_perm@example.com|select|": [],
+    "user_perm@example.com|write|": [],
+    "user_perm@example.com|mask|": [],
+    "user_perm@example.com|create|": [],
+    "Guest|read|": [],
+    "Guest|select|": [],
+    "Guest|write|": [],
+    "Guest|mask|": [],
+    "Guest|create|": []
+   },
+   "default_df": {
+    "doctype": {
+     "fieldname": "doctype",
+     "fieldtype": "Data"
+    },
+    "name": {
+     "fieldname": "name",
+     "fieldtype": "Data"
+    },
+    "owner": {
+     "fieldname": "owner",
+     "fieldtype": "Link",
+     "options": "User"
+    },
+    "creation": {
+     "fieldname": "creation",
+     "fieldtype": "Datetime"
+    },
+    "modified": {
+     "fieldname": "modified",
+     "fieldtype": "Datetime"
+    },
+    "modified_by": {
+     "fieldname": "modified_by",
+     "fieldtype": "Link",
+     "options": "User"
+    },
+    "docstatus": {
+     "fieldname": "docstatus",
+     "fieldtype": "Int"
+    },
+    "idx": {
+     "fieldname": "idx",
+     "fieldtype": "Int"
+    },
+    "parent": {
+     "fieldname": "parent",
+     "fieldtype": "Data"
+    },
+    "parentfield": {
+     "fieldname": "parentfield",
+     "fieldtype": "Data"
+    },
+    "parenttype": {
+     "fieldname": "parenttype",
+     "fieldtype": "Data"
+    },
+    "_user_tags": null,
+    "title": null
+   }
+  },
+  {
+   "doctype": "KT Types Tag",
+   "name": "KT Types Tag",
+   "parent_dt": "KT Types",
+   "field_names": [
+    "simple"
+   ],
+   "valid_columns": [
+    "name",
+    "owner",
+    "creation",
+    "modified",
+    "modified_by",
+    "docstatus",
+    "idx",
+    "simple",
+    "parent",
+    "parentfield",
+    "parenttype"
+   ],
+   "valid_fields": [
+    "name",
+    "owner",
+    "creation",
+    "modified",
+    "modified_by",
+    "docstatus",
+    "idx",
+    "simple",
+    "parent",
+    "parentfield",
+    "parenttype"
+   ],
+   "table_fields": [],
+   "table_fields_computed": [],
+   "link_fields": [
+    "simple"
+   ],
+   "dynamic_link_fields": [],
+   "data_fields": [],
+   "phone_fields": [],
+   "select_fields": [],
+   "image_fields": [],
+   "code_fields": [],
+   "custom_fields": [],
+   "search_fields": [
+    "name"
+   ],
+   "select_fieldnames": [
+    "name"
+   ],
+   "select_fieldnames_no_virtual": [
+    "name"
+   ],
+   "title_field": "name",
+   "list_fields": [
+    "name",
+    "simple"
+   ],
+   "global_search_fields": [],
+   "high_permlevel_fields": [],
+   "fieldnames_with_value": [
+    "simple"
+   ],
+   "fieldnames_with_value_virtual": [
+    "simple"
+   ],
+   "set_only_once_fields": [
+    "creation",
+    "owner"
+   ],
+   "fields_to_fetch": [],
+   "fields_to_fetch_by_link": {},
+   "labels": {
+    "simple": "KT Simple",
+    "name": "ID",
+    "creation": "Created On",
+    "docstatus": "Document Status",
+    "idx": "Index",
+    "modified": "Last Updated On",
+    "modified_by": "Last Updated By",
+    "owner": "Created By",
+    "_user_tags": "Tags",
+    "_liked_by": "Liked By",
+    "_assign": "Assigned To",
+    "zzz": "No Label",
+    "parent": "No Label"
+   },
+   "naming_series_options": [],
+   "is_nested_set": false,
+   "permissions": [],
+   "permissions_parent": [
+    "t5nkgaak94",
+    "t5nf0fgmlu",
+    "t5n8a01ums"
+   ],
+   "permlevel_access": {
+    "Administrator|read|": [],
+    "Administrator|read|KT Types": [
+     0,
+     2
+    ],
+    "Administrator|select|": [],
+    "Administrator|select|KT Types": [],
+    "Administrator|write|": [],
+    "Administrator|write|KT Types": [
+     0,
+     2
+    ],
+    "Administrator|mask|": [],
+    "Administrator|mask|KT Types": [
+     0
+    ],
+    "Administrator|create|": [],
+    "Administrator|create|KT Types": [
+     0
+    ],
+    "user_limited@example.com|read|": [],
+    "user_limited@example.com|read|KT Types": [
+     0
+    ],
+    "user_limited@example.com|select|": [],
+    "user_limited@example.com|select|KT Types": [],
+    "user_limited@example.com|write|": [],
+    "user_limited@example.com|write|KT Types": [],
+    "user_limited@example.com|mask|": [],
+    "user_limited@example.com|mask|KT Types": [],
+    "user_limited@example.com|create|": [],
+    "user_limited@example.com|create|KT Types": [],
+    "user_perm@example.com|read|": [],
+    "user_perm@example.com|read|KT Types": [
+     0
+    ],
+    "user_perm@example.com|select|": [],
+    "user_perm@example.com|select|KT Types": [],
+    "user_perm@example.com|write|": [],
+    "user_perm@example.com|write|KT Types": [],
+    "user_perm@example.com|mask|": [],
+    "user_perm@example.com|mask|KT Types": [],
+    "user_perm@example.com|create|": [],
+    "user_perm@example.com|create|KT Types": [],
+    "Guest|read|": [],
+    "Guest|read|KT Types": [],
+    "Guest|select|": [],
+    "Guest|select|KT Types": [],
+    "Guest|write|": [],
+    "Guest|write|KT Types": [],
+    "Guest|mask|": [],
+    "Guest|mask|KT Types": [],
+    "Guest|create|": [],
+    "Guest|create|KT Types": []
+   },
+   "default_df": {
+    "doctype": {
+     "fieldname": "doctype",
+     "fieldtype": "Data"
+    },
+    "name": {
+     "fieldname": "name",
+     "fieldtype": "Data"
+    },
+    "owner": {
+     "fieldname": "owner",
+     "fieldtype": "Link",
+     "options": "User"
+    },
+    "creation": {
+     "fieldname": "creation",
+     "fieldtype": "Datetime"
+    },
+    "modified": {
+     "fieldname": "modified",
+     "fieldtype": "Datetime"
+    },
+    "modified_by": {
+     "fieldname": "modified_by",
+     "fieldtype": "Link",
+     "options": "User"
+    },
+    "docstatus": {
+     "fieldname": "docstatus",
+     "fieldtype": "Int"
+    },
+    "idx": {
+     "fieldname": "idx",
+     "fieldtype": "Int"
+    },
+    "parent": {
+     "fieldname": "parent",
+     "fieldtype": "Data"
+    },
+    "parentfield": {
+     "fieldname": "parentfield",
+     "fieldtype": "Data"
+    },
+    "parenttype": {
+     "fieldname": "parenttype",
+     "fieldtype": "Data"
+    },
+    "_user_tags": null,
+    "title": null
+   }
+  },
+  {
+   "doctype": "KT Tree",
+   "name": "KT Tree",
+   "parent_dt": null,
+   "field_names": [
+    "node_name",
+    "lft",
+    "rgt",
+    "is_group",
+    "old_parent",
+    "parent_kt_tree"
+   ],
+   "valid_columns": [
+    "name",
+    "owner",
+    "creation",
+    "modified",
+    "modified_by",
+    "docstatus",
+    "idx",
+    "node_name",
+    "lft",
+    "rgt",
+    "is_group",
+    "old_parent",
+    "parent_kt_tree"
+   ],
+   "valid_fields": [
+    "name",
+    "owner",
+    "creation",
+    "modified",
+    "modified_by",
+    "docstatus",
+    "idx",
+    "node_name",
+    "lft",
+    "rgt",
+    "is_group",
+    "old_parent",
+    "parent_kt_tree"
+   ],
+   "table_fields": [],
+   "table_fields_computed": [],
+   "link_fields": [
+    "old_parent",
+    "parent_kt_tree"
+   ],
+   "dynamic_link_fields": [],
+   "data_fields": [
+    "node_name"
+   ],
+   "phone_fields": [],
+   "select_fields": [],
+   "image_fields": [],
+   "code_fields": [],
+   "custom_fields": [],
+   "search_fields": [
+    "name"
+   ],
+   "select_fieldnames": [
+    "name"
+   ],
+   "select_fieldnames_no_virtual": [
+    "name"
+   ],
+   "title_field": "name",
+   "list_fields": [
+    "name",
+    "node_name",
+    "is_group"
+   ],
+   "global_search_fields": [],
+   "high_permlevel_fields": [],
+   "fieldnames_with_value": [
+    "node_name",
+    "lft",
+    "rgt",
+    "is_group",
+    "old_parent",
+    "parent_kt_tree"
+   ],
+   "fieldnames_with_value_virtual": [
+    "node_name",
+    "lft",
+    "rgt",
+    "is_group",
+    "old_parent",
+    "parent_kt_tree"
+   ],
+   "set_only_once_fields": [
+    "creation",
+    "owner"
+   ],
+   "fields_to_fetch": [],
+   "fields_to_fetch_by_link": {},
+   "labels": {
+    "node_name": "Node Name",
+    "lft": "Left",
+    "rgt": "Right",
+    "is_group": "Is Group",
+    "old_parent": "Old Parent",
+    "parent_kt_tree": "Parent KT Tree",
+    "name": "ID",
+    "creation": "Created On",
+    "docstatus": "Document Status",
+    "idx": "Index",
+    "modified": "Last Updated On",
+    "modified_by": "Last Updated By",
+    "owner": "Created By",
+    "_user_tags": "Tags",
+    "_liked_by": "Liked By",
+    "_assign": "Assigned To",
+    "zzz": "No Label",
+    "parent": "No Label"
+   },
+   "naming_series_options": [],
+   "is_nested_set": true,
+   "permissions": [
+    "t5q8p5j78e",
+    "t5q1a1l0ss"
+   ],
+   "permissions_parent": null,
+   "permlevel_access": {
+    "Administrator|read|": [
+     0
+    ],
+    "Administrator|select|": [],
+    "Administrator|write|": [
+     0
+    ],
+    "Administrator|mask|": [],
+    "Administrator|create|": [
+     0
+    ],
+    "user_limited@example.com|read|": [
+     0
+    ],
+    "user_limited@example.com|select|": [],
+    "user_limited@example.com|write|": [],
+    "user_limited@example.com|mask|": [],
+    "user_limited@example.com|create|": [],
+    "user_perm@example.com|read|": [
+     0
+    ],
+    "user_perm@example.com|select|": [],
+    "user_perm@example.com|write|": [],
+    "user_perm@example.com|mask|": [],
+    "user_perm@example.com|create|": [],
+    "Guest|read|": [],
+    "Guest|select|": [],
+    "Guest|write|": [],
+    "Guest|mask|": [],
+    "Guest|create|": []
+   },
+   "default_df": {
+    "doctype": {
+     "fieldname": "doctype",
+     "fieldtype": "Data"
+    },
+    "name": {
+     "fieldname": "name",
+     "fieldtype": "Data"
+    },
+    "owner": {
+     "fieldname": "owner",
+     "fieldtype": "Link",
+     "options": "User"
+    },
+    "creation": {
+     "fieldname": "creation",
+     "fieldtype": "Datetime"
+    },
+    "modified": {
+     "fieldname": "modified",
+     "fieldtype": "Datetime"
+    },
+    "modified_by": {
+     "fieldname": "modified_by",
+     "fieldtype": "Link",
+     "options": "User"
+    },
+    "docstatus": {
+     "fieldname": "docstatus",
+     "fieldtype": "Int"
+    },
+    "idx": {
+     "fieldname": "idx",
+     "fieldtype": "Int"
+    },
+    "parent": {
+     "fieldname": "parent",
+     "fieldtype": "Data"
+    },
+    "parentfield": {
+     "fieldname": "parentfield",
+     "fieldtype": "Data"
+    },
+    "parenttype": {
+     "fieldname": "parenttype",
+     "fieldtype": "Data"
+    },
+    "_user_tags": null,
+    "title": null
+   }
+  },
+  {
+   "doctype": "KT Owned",
+   "name": "KT Owned",
+   "parent_dt": null,
+   "field_names": [
+    "title",
+    "qty"
+   ],
+   "valid_columns": [
+    "name",
+    "owner",
+    "creation",
+    "modified",
+    "modified_by",
+    "docstatus",
+    "idx",
+    "title",
+    "qty"
+   ],
+   "valid_fields": [
+    "name",
+    "owner",
+    "creation",
+    "modified",
+    "modified_by",
+    "docstatus",
+    "idx",
+    "title",
+    "qty"
+   ],
+   "table_fields": [],
+   "table_fields_computed": [],
+   "link_fields": [],
+   "dynamic_link_fields": [],
+   "data_fields": [
+    "title"
+   ],
+   "phone_fields": [],
+   "select_fields": [],
+   "image_fields": [],
+   "code_fields": [],
+   "custom_fields": [],
+   "search_fields": [
+    "name"
+   ],
+   "select_fieldnames": [
+    "name"
+   ],
+   "select_fieldnames_no_virtual": [
+    "name"
+   ],
+   "title_field": "title",
+   "list_fields": [
+    "name",
+    "title",
+    "qty"
+   ],
+   "global_search_fields": [],
+   "high_permlevel_fields": [],
+   "fieldnames_with_value": [
+    "title",
+    "qty"
+   ],
+   "fieldnames_with_value_virtual": [
+    "title",
+    "qty"
+   ],
+   "set_only_once_fields": [
+    "creation",
+    "owner"
+   ],
+   "fields_to_fetch": [],
+   "fields_to_fetch_by_link": {},
+   "labels": {
+    "title": "Title",
+    "qty": "Qty",
+    "name": "ID",
+    "creation": "Created On",
+    "docstatus": "Document Status",
+    "idx": "Index",
+    "modified": "Last Updated On",
+    "modified_by": "Last Updated By",
+    "owner": "Created By",
+    "_user_tags": "Tags",
+    "_liked_by": "Liked By",
+    "_assign": "Assigned To",
+    "zzz": "No Label",
+    "parent": "No Label"
+   },
+   "naming_series_options": [],
+   "is_nested_set": false,
+   "permissions": [
+    "t5k2pnkeuk",
+    "t5ktlhlq3p"
    ],
    "permissions_parent": null,
    "permlevel_access": {
@@ -6085,6 +7138,186 @@
      0
     ],
     "Guest|read|": [],
+    "Guest|select|": [],
+    "Guest|write|": [],
+    "Guest|mask|": [],
+    "Guest|create|": []
+   },
+   "default_df": {
+    "doctype": {
+     "fieldname": "doctype",
+     "fieldtype": "Data"
+    },
+    "name": {
+     "fieldname": "name",
+     "fieldtype": "Data"
+    },
+    "owner": {
+     "fieldname": "owner",
+     "fieldtype": "Link",
+     "options": "User"
+    },
+    "creation": {
+     "fieldname": "creation",
+     "fieldtype": "Datetime"
+    },
+    "modified": {
+     "fieldname": "modified",
+     "fieldtype": "Datetime"
+    },
+    "modified_by": {
+     "fieldname": "modified_by",
+     "fieldtype": "Link",
+     "options": "User"
+    },
+    "docstatus": {
+     "fieldname": "docstatus",
+     "fieldtype": "Int"
+    },
+    "idx": {
+     "fieldname": "idx",
+     "fieldtype": "Int"
+    },
+    "parent": {
+     "fieldname": "parent",
+     "fieldtype": "Data"
+    },
+    "parentfield": {
+     "fieldname": "parentfield",
+     "fieldtype": "Data"
+    },
+    "parenttype": {
+     "fieldname": "parenttype",
+     "fieldtype": "Data"
+    },
+    "_user_tags": null,
+    "title": null
+   }
+  },
+  {
+   "doctype": "KT Public",
+   "name": "KT Public",
+   "parent_dt": null,
+   "field_names": [
+    "title",
+    "body"
+   ],
+   "valid_columns": [
+    "name",
+    "owner",
+    "creation",
+    "modified",
+    "modified_by",
+    "docstatus",
+    "idx",
+    "title",
+    "body"
+   ],
+   "valid_fields": [
+    "name",
+    "owner",
+    "creation",
+    "modified",
+    "modified_by",
+    "docstatus",
+    "idx",
+    "title",
+    "body"
+   ],
+   "table_fields": [],
+   "table_fields_computed": [],
+   "link_fields": [],
+   "dynamic_link_fields": [],
+   "data_fields": [
+    "title"
+   ],
+   "phone_fields": [],
+   "select_fields": [],
+   "image_fields": [],
+   "code_fields": [],
+   "custom_fields": [],
+   "search_fields": [
+    "name"
+   ],
+   "select_fieldnames": [
+    "name"
+   ],
+   "select_fieldnames_no_virtual": [
+    "name"
+   ],
+   "title_field": "title",
+   "list_fields": [
+    "name",
+    "title"
+   ],
+   "global_search_fields": [],
+   "high_permlevel_fields": [],
+   "fieldnames_with_value": [
+    "title",
+    "body"
+   ],
+   "fieldnames_with_value_virtual": [
+    "title",
+    "body"
+   ],
+   "set_only_once_fields": [
+    "creation",
+    "owner"
+   ],
+   "fields_to_fetch": [],
+   "fields_to_fetch_by_link": {},
+   "labels": {
+    "title": "Title",
+    "body": "Body",
+    "name": "ID",
+    "creation": "Created On",
+    "docstatus": "Document Status",
+    "idx": "Index",
+    "modified": "Last Updated On",
+    "modified_by": "Last Updated By",
+    "owner": "Created By",
+    "_user_tags": "Tags",
+    "_liked_by": "Liked By",
+    "_assign": "Assigned To",
+    "zzz": "No Label",
+    "parent": "No Label"
+   },
+   "naming_series_options": [],
+   "is_nested_set": false,
+   "permissions": [
+    "t5s0di8660",
+    "t5s87ekqmo"
+   ],
+   "permissions_parent": null,
+   "permlevel_access": {
+    "Administrator|read|": [
+     0
+    ],
+    "Administrator|select|": [],
+    "Administrator|write|": [
+     0
+    ],
+    "Administrator|mask|": [],
+    "Administrator|create|": [
+     0
+    ],
+    "user_limited@example.com|read|": [
+     0
+    ],
+    "user_limited@example.com|select|": [],
+    "user_limited@example.com|write|": [],
+    "user_limited@example.com|mask|": [],
+    "user_limited@example.com|create|": [],
+    "user_perm@example.com|read|": [
+     0
+    ],
+    "user_perm@example.com|select|": [],
+    "user_perm@example.com|write|": [],
+    "user_perm@example.com|mask|": [],
+    "user_perm@example.com|create|": [],
+    "Guest|read|": [
+     0
+    ],
     "Guest|select|": [],
     "Guest|write|": [],
     "Guest|mask|": [],
