@@ -14,15 +14,23 @@
 //!
 //! Satu override: `templates/web.html` (macro yang berisi `{% block %}` di-inline, ditolak minijinja).
 //! State per render (`frappe.local.preload_assets`) disimpan sebagai extension `State`, bukan global.
+//!
+//! Lingkungan di-cache per site per proses ([`WwwEnv::for_ctx`]) dan dibangun ulang bila salah satu berubah
+//! (S-WWW-13 dihapus): mtime `assets.json`/`assets-rtl.json` (upstream: `client_cache` `assets_json` yang
+//! dibersihkan `bench build`/`clear_cache`), mtime file template yang pernah dimuat (Jinja2 `auto_reload`, cache
+//! template diperiksa `uptodate()` setiap `get_template`), urutan app terpasang (`_get_jloader`), atau epoch
+//! `Www`/`All` DB ini (pesan invalidasi lintas proses dan sambung ulang bus pub/sub, M2-D4).
 
 use super::assets::{AssetManifest, RTL_LANGUAGES};
 use super::page::PreloadAssets;
+use karat_core::cache::{CacheKind, EpochMap};
 use karat_core::{AppFiles, Ctx, FrappeError};
 use minijinja::value::{Kwargs, Object, Rest, Serde, Value};
 use minijinja::{AutoEscape, Environment, Error, ErrorKind, State, UndefinedBehavior};
 use serde_json::Value as Json;
-use std::path::PathBuf;
-use std::sync::{Arc, RwLock};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 /// Override Karat untuk `templates/web.html` (docs/m1/www.md §5.4).
 const WEB_HTML: &str = include_str!("../../templates/web.html");
@@ -101,6 +109,10 @@ pub fn unsupported(feature: impl std::fmt::Display) -> Error {
 pub struct WwwEnv {
     env: Environment<'static>,
     pub manifest: Arc<AssetManifest>,
+    /// Urutan app loader ([`template_apps`]).
+    apps: Vec<String>,
+    /// Template yang sudah dimuat loader.
+    sources: Arc<SourceFiles>,
 }
 
 impl std::fmt::Debug for WwwEnv {
@@ -119,8 +131,55 @@ pub fn template_apps(installed: &[String]) -> Vec<String> {
     apps
 }
 
-/// `jinja2.loaders.split_template_path` lalu baca dari paket app. Path dengan `..` tidak ditemukan.
-fn read_template(files: &AppFiles, app: &str, rel: &str) -> Result<Option<String>, Error> {
+/// mtime file (None bila tidak ada atau tidak terbaca).
+pub(crate) fn mtime(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// File sumber yang sudah dimuat lingkungan beserta mtime-nya saat dimuat (padanan `uptodate()` Jinja2).
+#[derive(Debug, Default)]
+pub struct SourceFiles(Mutex<Vec<(PathBuf, Option<SystemTime>)>>);
+
+impl SourceFiles {
+    fn record(&self, path: PathBuf, modified: Option<SystemTime>) {
+        let mut g = match self.0.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        if !g.iter().any(|(p, _)| *p == path) {
+            g.push((path, modified));
+        }
+    }
+
+    /// Semua file yang tercatat masih punya mtime yang sama.
+    pub fn is_fresh(&self) -> bool {
+        let g = match self.0.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        g.iter().all(|(path, m)| mtime(path) == *m)
+    }
+
+    pub fn len(&self) -> usize {
+        match self.0.lock() {
+            Ok(g) => g.len(),
+            Err(p) => p.into_inner().len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// `jinja2.loaders.split_template_path` lalu baca dari paket app. Path dengan `..` tidak ditemukan. File yang
+/// ditemukan dicatat di `sources`.
+fn read_template(
+    files: &AppFiles,
+    sources: &SourceFiles,
+    app: &str,
+    rel: &str,
+) -> Result<Option<String>, Error> {
     if rel.split('/').any(|p| p == "..") {
         return Ok(None);
     }
@@ -131,23 +190,38 @@ fn read_template(files: &AppFiles, app: &str, rel: &str) -> Result<Option<String
     if rel.is_empty() {
         return Ok(None);
     }
-    match files.read_to_string(app, &rel.join("/")) {
-        Ok(found) => Ok(found),
+    let rel = rel.join("/");
+    // mtime diambil sebelum membaca: perubahan di antara keduanya membuat lingkungan dibangun ulang lagi.
+    let path = files.app_path(app, &rel).ok();
+    let modified = path.as_deref().and_then(mtime);
+    match files.read_to_string(app, &rel) {
+        Ok(Some(src)) => {
+            if let Some(path) = path {
+                sources.record(path, modified);
+            }
+            Ok(Some(src))
+        }
+        Ok(None) => Ok(None),
         Err(karat_core::apps::AppFilesError::Escape(_)) => Ok(None),
         Err(e) => Err(Error::new(ErrorKind::TemplateNotFound, e.to_string())),
     }
 }
 
 /// Loader `ChoiceLoader([PrefixLoader, PackageLoader...])`.
-fn load(files: &AppFiles, apps: &[String], name: &str) -> Result<Option<String>, Error> {
+fn load(
+    files: &AppFiles,
+    sources: &SourceFiles,
+    apps: &[String],
+    name: &str,
+) -> Result<Option<String>, Error> {
     if let Some((prefix, rest)) = name.split_once('/')
         && apps.iter().any(|a| a == prefix)
-        && let Some(src) = read_template(files, prefix, rest)?
+        && let Some(src) = read_template(files, sources, prefix, rest)?
     {
         return Ok(Some(src));
     }
     for app in apps {
-        if let Some(src) = read_template(files, app, name)? {
+        if let Some(src) = read_template(files, sources, app, name)? {
             return Ok(Some(src));
         }
     }
@@ -230,7 +304,10 @@ impl WwwEnv {
         minijinja_contrib::add_to_environment(&mut env);
         env.add_template("templates/web.html", WEB_HTML)?;
         env.add_template("frappe/templates/web.html", WEB_HTML)?;
-        env.set_loader(move |name| load(&files, &apps, name));
+        let sources = Arc::new(SourceFiles::default());
+        let loader_sources = sources.clone();
+        let loader_apps = apps.clone();
+        env.set_loader(move |name| load(&files, &loader_sources, &loader_apps, name));
 
         let m = manifest.clone();
         env.add_function(
@@ -383,11 +460,27 @@ impl WwwEnv {
         });
         env.add_global("dev_server", Value::from(0));
 
-        let www = Self { env, manifest };
+        let www = Self {
+            env,
+            manifest,
+            apps,
+            sources,
+        };
         for name in M1_TEMPLATES {
             www.env.get_template(name)?;
         }
         Ok(www)
+    }
+
+    /// Sumber lingkungan ini belum berubah: `assets.json`/`assets-rtl.json` dan semua template yang sudah dimuat
+    /// masih ber-mtime sama, dan urutan app loader masih `apps`.
+    pub fn is_fresh(&self, apps: &[String]) -> bool {
+        self.apps == apps && self.manifest.is_fresh() && self.sources.is_fresh()
+    }
+
+    /// Template yang sudah dimuat loader beserta mtime-nya.
+    pub fn sources(&self) -> &SourceFiles {
+        &self.sources
     }
 
     /// Render template `name` dengan konteks `ctx`; kembalikan HTML dan `preload_assets`.
@@ -408,19 +501,22 @@ impl WwwEnv {
         Ok(tmpl.render(minijinja::context! { __karat_lang => lang })?)
     }
 
-    /// Lingkungan untuk site request ini (dibuat sekali per site, D-1).
-    // STUB S-WWW-13: template, assets.json, dan assets-rtl.json dimuat sekali per site per proses.
+    /// Lingkungan untuk site request ini: dari cache per site per proses selama sumbernya tidak berubah
+    /// ([`WwwEnv::is_fresh`]) dan epoch `Www`/`All` tidak naik; selain itu dibangun ulang.
     pub async fn for_ctx(ctx: &mut Ctx) -> Result<Arc<WwwEnv>, FrappeError> {
         let slot = ctx.site.ext.get_or_default::<WwwSlot>();
-        if let Ok(guard) = slot.0.read()
-            && let Some(env) = guard.as_ref()
-        {
-            return Ok(env.clone());
-        }
+        let epochs = ctx.site.epochs.clone();
         let Some(paths) = karat_http::ServerPaths::of(ctx) else {
             return Err(FrappeError::internal("ServerPaths tidak ada di ctx.ext"));
         };
         let installed = karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?;
+        let apps = template_apps(&installed);
+        if let Some(env) = slot.0.get(&epochs, WWW_ENV)
+            && env.is_fresh(&apps)
+        {
+            return Ok(env);
+        }
+        let stamp = epochs.stamp(CacheKind::Www);
         let built = build(paths.apps.clone(), paths.assets.clone(), &installed);
         let env = match built {
             Ok(env) => Arc::new(env),
@@ -429,10 +525,8 @@ impl WwwEnv {
                 return Err(e.into_frappe(ctx));
             }
         };
-        match slot.0.write() {
-            Ok(mut g) => *g = Some(env.clone()),
-            Err(p) => *p.into_inner() = Some(env.clone()),
-        }
+        slot.0
+            .insert(&epochs, stamp, WWW_ENV.to_owned(), env.clone());
         Ok(env)
     }
 }
@@ -443,9 +537,17 @@ pub fn build(apps: AppFiles, assets: PathBuf, installed: &[String]) -> Result<Ww
     WwwEnv::new(apps, template_apps(installed), manifest)
 }
 
-/// Lingkungan per site (`Site::ext`).
-#[derive(Default)]
-struct WwwSlot(RwLock<Option<Arc<WwwEnv>>>);
+/// Key tunggal lingkungan di [`WwwSlot`].
+const WWW_ENV: &str = "www_env";
+
+/// Lingkungan per site (`Site::ext`), L1 ber-epoch [`CacheKind::Www`].
+struct WwwSlot(EpochMap<Arc<WwwEnv>>);
+
+impl Default for WwwSlot {
+    fn default() -> Self {
+        Self(EpochMap::new(CacheKind::Www))
+    }
+}
 
 /// `jinja_globals.resolve_class(*classes)`.
 fn resolve_class(args: Rest<Value>) -> Value {
@@ -534,6 +636,43 @@ mod tests {
         assert_eq!(resolve_class(Rest(vec![v])).to_string(), "a c x");
         assert_eq!(resolve_class(Rest(vec![Value::from(())])).to_string(), "");
         assert_eq!(resolve_class(Rest(vec![Value::from("k")])).to_string(), "k");
+    }
+
+    /// Template yang sudah dimuat dicatat beserta mtime-nya; mtime berubah atau file hilang = tidak segar
+    /// (padanan `uptodate()` Jinja2 `auto_reload`).
+    #[test]
+    fn sumber_template_dicatat_dan_diperiksa() {
+        let root = std::env::temp_dir().join(format!("karat-www-src-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("app_x/app_x/templates");
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.html");
+        std::fs::write(&f, "A").unwrap();
+        let files = AppFiles::new(&root);
+        let sources = SourceFiles::default();
+        let apps = vec!["app_x".to_owned()];
+        assert_eq!(
+            load(&files, &sources, &apps, "templates/a.html").unwrap(),
+            Some("A".into())
+        );
+        assert_eq!(
+            load(&files, &sources, &apps, "app_x/templates/a.html").unwrap(),
+            Some("A".into())
+        );
+        assert_eq!(
+            load(&files, &sources, &apps, "templates/nope.html").unwrap(),
+            None
+        );
+        assert_eq!(sources.len(), 1, "path sama dicatat sekali");
+        assert!(sources.is_fresh());
+        std::fs::File::options()
+            .write(true)
+            .open(&f)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000))
+            .unwrap();
+        assert!(!sources.is_fresh());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

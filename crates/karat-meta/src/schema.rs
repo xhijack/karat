@@ -5,21 +5,37 @@
 //! - `frappe.db.get_table_columns(doctype)` (cache `table_columns::tab<X>`).
 //! - `frappe.db.estimate_count(doctype)` (`database/database.py:estimate_count`, cache 60 menit).
 //!
-//! STUB S-META-01: cache tanpa invalidasi lintas proses; Karat di-restart setelah DB dipulihkan (G7).
+//! L1 per proses ber-epoch [`CacheKind::Meta`] seperti [`crate::cache`] (FR-META-3): upstream menghapus
+//! `table_columns::tab<dt>` dan `estimate_count::tab<dt>` lewat pola `*{dt}*` di `clear_doctype_cache`, dan
+//! `db_tables` lewat `clear_global_cache`; Karat membuang semuanya saat epoch `Meta` naik (lebih sering dari
+//! upstream, hanya berarti dimuat ulang). `estimate_count` tetap per proses dengan TTL 3600 detik (infra.md 2.2).
 
+use karat_core::cache::{CacheKind, EpochMap};
 use karat_core::{Ctx, Value};
-use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, RwLock};
+use std::collections::HashSet;
+use std::sync::Arc;
 use time::OffsetDateTime;
 
 /// TTL `estimate_count::tab<X>` (`expires_in_sec=60 * 60`).
 const ESTIMATE_TTL_SECS: i64 = 60 * 60;
 
-#[derive(Default)]
+/// Key tunggal daftar tabel (`db_tables`).
+const DB_TABLES: &str = "db_tables";
+
 struct SchemaCache {
-    tables: RwLock<Option<Arc<HashSet<String>>>>,
-    columns: RwLock<HashMap<String, Arc<Vec<String>>>>,
-    estimates: RwLock<HashMap<String, (i64, OffsetDateTime)>>,
+    tables: EpochMap<Arc<HashSet<String>>>,
+    columns: EpochMap<Arc<Vec<String>>>,
+    estimates: EpochMap<(i64, OffsetDateTime)>,
+}
+
+impl Default for SchemaCache {
+    fn default() -> Self {
+        Self {
+            tables: EpochMap::new(CacheKind::Meta),
+            columns: EpochMap::new(CacheKind::Meta),
+            estimates: EpochMap::new(CacheKind::Meta),
+        }
+    }
 }
 
 fn cache(ctx: &Ctx) -> Arc<SchemaCache> {
@@ -30,11 +46,11 @@ fn cache(ctx: &Ctx) -> Arc<SchemaCache> {
 pub async fn table_exists(ctx: &mut Ctx, doctype: &str) -> Result<bool, karat_db::DbError> {
     let table = karat_db::table_name(doctype);
     let c = cache(ctx);
-    if let Ok(guard) = c.tables.read()
-        && let Some(t) = guard.as_ref()
-    {
+    let epochs = ctx.site.epochs.clone();
+    if let Some(t) = c.tables.get(&epochs, DB_TABLES) {
         return Ok(t.contains(&table));
     }
+    let stamp = epochs.stamp(CacheKind::Meta);
     let rows = karat_db::sql(
         &mut ctx.db,
         "SELECT `table_name` FROM `information_schema`.`tables` WHERE `table_schema` = DATABASE()",
@@ -46,11 +62,8 @@ pub async fn table_exists(ctx: &mut Ctx, doctype: &str) -> Result<bool, karat_db
         .filter_map(|r| r.into_iter().next().and_then(|(_, v)| text(v)))
         .collect();
     let exists = set.contains(&table);
-    let set = Arc::new(set);
-    match c.tables.write() {
-        Ok(mut g) => *g = Some(set),
-        Err(p) => *p.into_inner() = Some(set),
-    }
+    c.tables
+        .insert(&epochs, stamp, DB_TABLES.to_owned(), Arc::new(set));
     Ok(exists)
 }
 
@@ -62,11 +75,11 @@ pub async fn table_columns(
 ) -> Result<Arc<Vec<String>>, karat_db::DbError> {
     let table = karat_db::table_name(doctype);
     let c = cache(ctx);
-    if let Ok(guard) = c.columns.read()
-        && let Some(cols) = guard.get(&table)
-    {
-        return Ok(cols.clone());
+    let epochs = ctx.site.epochs.clone();
+    if let Some(cols) = c.columns.get(&epochs, &table) {
+        return Ok(cols);
     }
+    let stamp = epochs.stamp(CacheKind::Meta);
     let rows = karat_db::sql(
         &mut ctx.db,
         "SELECT `column_name` FROM `information_schema`.`columns` \
@@ -80,14 +93,7 @@ pub async fn table_columns(
         .collect();
     let cols = Arc::new(cols);
     if !cols.is_empty() {
-        match c.columns.write() {
-            Ok(mut g) => {
-                g.insert(table, cols.clone());
-            }
-            Err(p) => {
-                p.into_inner().insert(table, cols.clone());
-            }
-        }
+        c.columns.insert(&epochs, stamp, table, cols.clone());
     }
     Ok(cols)
 }
@@ -97,12 +103,13 @@ pub async fn estimate_count(ctx: &mut Ctx, doctype: &str) -> Result<i64, karat_d
     let table = karat_db::table_name(doctype);
     let now = ctx.clock.now_utc();
     let c = cache(ctx);
-    if let Ok(guard) = c.estimates.read()
-        && let Some((count, at)) = guard.get(&table)
-        && (now - *at).whole_seconds() < ESTIMATE_TTL_SECS
+    let epochs = ctx.site.epochs.clone();
+    if let Some((count, at)) = c.estimates.get(&epochs, &table)
+        && (now - at).whole_seconds() < ESTIMATE_TTL_SECS
     {
-        return Ok(*count);
+        return Ok(count);
     }
+    let stamp = epochs.stamp(CacheKind::Meta);
     let rows = karat_db::sql(
         &mut ctx.db,
         "select table_rows from information_schema.tables where table_name = ? and table_schema = DATABASE()",
@@ -113,14 +120,7 @@ pub async fn estimate_count(ctx: &mut Ctx, doctype: &str) -> Result<i64, karat_d
         .first()
         .and_then(|r| r.values().next())
         .map_or(0, |v| karat_core::meta::value_cint(Some(v)));
-    match c.estimates.write() {
-        Ok(mut g) => {
-            g.insert(table, (count, now));
-        }
-        Err(p) => {
-            p.into_inner().insert(table, (count, now));
-        }
-    }
+    c.estimates.insert(&epochs, stamp, table, (count, now));
     Ok(count)
 }
 

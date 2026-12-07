@@ -2,14 +2,15 @@
 //!
 //! - `frappe/utils/__init__.py:get_assets_json`: `assets/assets.json` lalu `.update(assets/assets-rtl.json)`
 //!   (urutan key: semua key `assets.json`, lalu key `rtl_*` yang baru). Upstream menyimpannya di
-//!   `client_cache` sampai cache dibersihkan; Karat memuatnya sekali per site per proses (S-HTTP-14).
+//!   `client_cache` (kunci `assets_json` shared) sampai `bench build`/`clear_cache` menghapusnya; Karat memuatnya
+//!   bersama lingkungan www dan memuat ulang bila mtime salah satu file berubah ([`AssetManifest::is_fresh`]).
 //! - `get_build_version`: `str(os.path.getmtime("sites/assets/assets.json"))`, dibaca setiap panggilan.
 //! - `jinja_globals.bundled_asset` + `website/utils.py:abs_url`.
 
 use karat_core::json::py_float_repr;
 use serde_json::{Map, Value as Json};
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// `jinja_globals.is_rtl`: bahasa kanan-ke-kiri.
 pub const RTL_LANGUAGES: [&str; 4] = ["ar", "he", "fa", "ps"];
@@ -18,7 +19,12 @@ pub const RTL_LANGUAGES: [&str; 4] = ["ar", "he", "fa", "ps"];
 pub struct AssetManifest {
     dir: PathBuf,
     map: Map<String, Json>,
+    /// mtime `assets.json` dan `assets-rtl.json` saat dimuat (None = tidak ada).
+    mtimes: [Option<SystemTime>; 2],
 }
+
+/// File peta bundle, urutan [`AssetManifest::mtimes`].
+const MANIFEST_FILES: [&str; 2] = ["assets.json", "assets-rtl.json"];
 
 #[derive(Debug, thiserror::Error)]
 pub enum AssetsError {
@@ -34,7 +40,8 @@ pub enum AssetsError {
 impl AssetManifest {
     /// Muat `<assets>/assets.json` dan `<assets>/assets-rtl.json` (yang kedua boleh tidak ada).
     pub fn load(dir: &Path) -> Result<Self, AssetsError> {
-        // STUB S-WWW-13: dibaca sekali per site per proses (cache di `WwwEnv`), tanpa invalidasi saat build.
+        // mtime diambil sebelum membaca: file yang berubah di antara keduanya membuat peta dimuat ulang lagi.
+        let mtimes = MANIFEST_FILES.map(|f| super::env::mtime(&dir.join(f)));
         let main = dir.join("assets.json");
         let mut map = read_map(&main)?.unwrap_or_default();
         let rtl = dir.join("assets-rtl.json");
@@ -46,6 +53,7 @@ impl AssetManifest {
         Ok(Self {
             dir: dir.to_owned(),
             map,
+            mtimes,
         })
     }
 
@@ -54,7 +62,17 @@ impl AssetManifest {
         Self {
             dir: dir.to_owned(),
             map,
+            mtimes: MANIFEST_FILES.map(|f| super::env::mtime(&dir.join(f))),
         }
+    }
+
+    /// `assets.json` dan `assets-rtl.json` masih ber-mtime sama dengan saat dimuat (file yang muncul atau hilang
+    /// juga dihitung berubah).
+    pub fn is_fresh(&self) -> bool {
+        MANIFEST_FILES
+            .iter()
+            .zip(&self.mtimes)
+            .all(|(f, m)| super::env::mtime(&self.dir.join(f)) == *m)
     }
 
     /// `frappe.boot.assets_json`.
@@ -191,6 +209,34 @@ mod tests {
         assert_eq!(abs_url("tel:123"), "tel:123");
         assert_eq!(abs_url("a/b"), "/a/b");
         assert_eq!(abs_url(""), "None");
+    }
+
+    /// Peta dimuat ulang bila mtime `assets.json` berubah atau `assets-rtl.json` muncul (S-WWW-13 dihapus).
+    #[test]
+    fn segar_selama_mtime_sama() {
+        let dir = std::env::temp_dir().join(format!("karat-assets-fresh-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("assets.json");
+        std::fs::write(&f, r#"{"a.bundle.js": "/assets/x/a.bundle.1.js"}"#).unwrap();
+        let set_mtime = |secs: u64| {
+            std::fs::File::options()
+                .write(true)
+                .open(&f)
+                .unwrap()
+                .set_modified(UNIX_EPOCH + std::time::Duration::from_secs(secs))
+                .unwrap();
+        };
+        set_mtime(1_796_609_268);
+        let m = AssetManifest::load(&dir).unwrap();
+        assert!(m.is_fresh());
+        set_mtime(1_796_609_269);
+        assert!(!m.is_fresh());
+        let m = AssetManifest::load(&dir).unwrap();
+        assert!(m.is_fresh());
+        std::fs::write(dir.join("assets-rtl.json"), "{}").unwrap();
+        assert!(!m.is_fresh(), "file rtl baru");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
