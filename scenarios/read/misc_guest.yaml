@@ -1,0 +1,30 @@
+# Endpoint pendukung Desk tanpa sesi (misc §2.1-2.3, §3): get_session_default_values dan get_notification_logs
+# @whitelist() -> 403 PermissionError; getpage allow_guest: page ber-role ditolak 403 dengan key "403": 1
+# (desk_page.py:get), page tanpa Has Role (notifications) boleh dibaca Guest.
+name: read/misc_guest
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: get_session_default_values Guest 403
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values
+      query: { _: "1796610073921" }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: get_notification_logs Guest 403
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs
+      query: { limit: "20", _: "1796610073922" }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: getpage desktop Guest 403
+    request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: desktop, _: "1796610073923" } }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: getpage backups Guest 403
+    request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: backups, _: "1796610073924" } }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: getpage notifications Guest 200 (tanpa Has Role)
+    request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: notifications, _: "1796610073925" } }
+    expect_same: [status, headers.content-type, body, raw]

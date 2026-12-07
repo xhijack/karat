@@ -1,0 +1,52 @@
+# get_notification_logs (misc §2.3, §3.3; notification_log.py:get_notification_logs): limit default 20, read
+# opsional, validasi tipe argumen int (417 FrappeTypeError), POST. Hasil oracle kosong (tabNotification Log
+# kosong); Administrator tetap difilter for_user.
+name: read/notification_logs_variants
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: tanpa argumen
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+  - name: limit 1 read 0
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs
+      query: { limit: "1", read: "0" }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: limit 20 read 1
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs
+      query: { limit: "20", read: "1" }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: limit 0 (tanpa batas)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs
+      query: { limit: "0" }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: limit bukan int 417
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs
+      query: { limit: abc }
+    expect_same: [status, headers.content-type, body]
+  - name: read bukan int 417
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs
+      query: { read: abc }
+    expect_same: [status, headers.content-type, body]
+  - name: POST form
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs
+      headers: { Origin: "${origin}" }
+      form: { limit: "5" }
+    expect_same: [status, headers.content-type, body, raw]

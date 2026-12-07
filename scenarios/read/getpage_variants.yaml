@@ -1,0 +1,65 @@
+# frappe.desk.desk_page.getpage untuk semua Page di snapshot (misc §2.2, §3.2; desk_page.py:get,
+# page.py:is_permitted/load_assets/as_dict): page klasik (js, css, template HTML tanpa Jinja, hook page_js
+# setup-wizard), page "Frappe UI" (island turunan), type "" (report-print, workspace-restore), nama beda huruf
+# besar, page tidak ada (404), nama kosong, dan argumen name hilang (500 TypeError).
+name: read/getpage_variants
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: backups (html tanpa jinja, js, css, Has Role System Manager)
+    request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: backups, _: "1796610073901" } }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: component-explorer
+    request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: component-explorer, _: "1796610073902" } }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: dashboard-view
+    request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: dashboard-view, _: "1796610073903" } }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: notifications (Frappe UI)
+    request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: notifications, _: "1796610073904" } }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: permission-manager
+    request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: permission-manager, _: "1796610073905" } }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: print
+    request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: print, _: "1796610073906" } }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: print-format-builder
+    request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: print-format-builder, _: "1796610073907" } }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: print-format-builder-beta
+    request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: print-format-builder-beta, _: "1796610073908" } }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: profile (Frappe UI)
+    request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: profile, _: "1796610073909" } }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: report-print (type kosong)
+    request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: report-print, _: "1796610073910" } }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: search (Frappe UI)
+    request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: search, _: "1796610073911" } }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: setup-wizard (hook page_js)
+    request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: setup-wizard, _: "1796610073912" } }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: workflow-builder
+    request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: workflow-builder, _: "1796610073913" } }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: workspace-restore (type kosong)
+    request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: workspace-restore, _: "1796610073914" } }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: DESKTOP huruf besar (collation DB)
+    request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: DESKTOP, _: "1796610073915" } }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: page tidak ada (404 DoesNotExistError)
+    request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: nonexistent-page, _: "1796610073916" } }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: nama kosong (404)
+    request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: "", _: "1796610073917" } }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: tanpa argumen name (500 TypeError)
+    request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { _: "1796610073918" } }
+    expect_same: [status, headers.content-type, body]

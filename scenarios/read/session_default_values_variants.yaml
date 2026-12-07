@@ -1,0 +1,21 @@
+# get_session_default_values (misc §2.1; session_default_settings.py): message selalu string JSON, argumen asing
+# dibuang (get_newargs), POST tanpa CSRF sebelum /desk lolos (@whitelist tanpa methods).
+name: read/session_default_values_variants
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: argumen asing dibuang
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values
+      query: { foo: bar, _: "1796610073931" }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: POST
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values
+      headers: { Origin: "${origin}" }
+    expect_same: [status, headers.content-type, body, raw]
