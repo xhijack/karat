@@ -3,9 +3,12 @@
 //! Aturan (SPEC "Normalisasi" + `docs/m1/gaps.md` §6, rinci di `docs/difftest.md`):
 //!
 //! 1. Body JSON di-parse; `_server_messages`/`_debug_messages` (string JSON berisi string
-//!    JSON) di-parse dua lapis.
-//! 2. Masker: `exc` → `<EXC>`, `__frappe_exc_id` → `<EXC_ID>`, nilai rahasia sisi (sid,
-//!    token CSRF) → `<SID>`/`<CSRF>`, origin dan host sisi → `<ORIGIN>`/`<HOST>`.
+//!    JSON) di-parse dua lapis. Header `Allow` diurutkan per token (himpunan) dan akar virtual
+//!    `error_shape` (ADR 0002) dihitung dari body sebelum masker.
+//! 2. Masker: `exc` dan `errors[*].exception` (v2) → `<EXC>`, `__frappe_exc_id` → `<EXC_ID>`,
+//!    `Execution time: <angka> ms` di `_debug_messages`/`debug[*].message` → `Execution time: <MS>`,
+//!    nilai rahasia sisi (sid, token CSRF) → `<SID>`/`<CSRF>`, origin dan host sisi →
+//!    `<ORIGIN>`/`<HOST>`.
 //! 3. Token: timestamp `YYYY-MM-DD HH:MM:SS[.f]` → `<TSn>` (bernomor per nilai, bentuknya
 //!    ikut di placeholder), HTTP-date → `<HTTPDATE>`, nama hash Frappe (10 karakter
 //!    `[0-9a-v]`, atau hex 56) → `<Hn>`. Nomor dibagikan menurut urutan kemunculan per sisi
@@ -34,7 +37,13 @@ struct Patterns {
     token: Regex,
     exc_raw: Regex,
     exc_id_raw: Regex,
+    exec_time: Regex,
 }
+
+/// `database/database.py: Database.sql`: `frappe.log(f"Execution time: {ms:.3f} ms")` (`debug=1`).
+/// Hanya format persis upstream (tiga desimal) yang disamarkan; format lain tetap terlihat.
+const EXEC_TIME_RE: &str = r"Execution time: \d+\.\d{3} ms";
+const EXEC_TIME_PH: &str = "Execution time: <MS>";
 
 const TOKEN_RE: &str = r"(?P<ts>\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?)|(?P<http>(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2}[ -](?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[ -]\d{4} \d{2}:\d{2}:\d{2} GMT)|(?P<word>[0-9A-Za-z_]+)";
 
@@ -47,6 +56,7 @@ fn patterns() -> Result<&'static Patterns, NormalizeError> {
         token: Regex::new(TOKEN_RE)?,
         exc_raw: Regex::new(r#""exc"\s*:\s*"(?:[^"\\]|\\.)*""#)?,
         exc_id_raw: Regex::new(r#"(__frappe_exc_id(?:\\)*"\s*:\s*(?:\\)*")[0-9a-f]+"#)?,
+        exec_time: Regex::new(EXEC_TIME_RE)?,
     };
     Ok(P.get_or_init(|| p))
 }
@@ -192,11 +202,14 @@ impl SideNorm {
     }
 }
 
-/// Dokumen respons: `{body, cookies, headers, raw, status}`.
+/// Dokumen respons: `{body, cookies, error_shape, headers, raw, status}` (plus `boot`/`shell`
+/// untuk HTML `/desk`).
 ///
 /// `headers` berisi nama huruf kecil → array nilai sesuai urutan; `set-cookie` diurutkan
-/// (dibandingkan sebagai multiset: urutan cookie hapus Frappe berasal dari `set()`).
-/// `cookies` adalah isi jar setelah respons diterapkan.
+/// (dibandingkan sebagai multiset: urutan cookie hapus Frappe berasal dari `set()`), dan token
+/// tiap nilai `allow` diurutkan (himpunan: werkzeug `MethodNotAllowed.valid_methods` berasal dari
+/// `set` Python, DEV-18). `cookies` adalah isi jar setelah respons diterapkan. `error_shape`: lihat
+/// [`error_shape`].
 pub fn build_doc(
     status: u16,
     headers: &[(String, String)],
@@ -226,6 +239,13 @@ pub fn build_doc(
             mask_sid_cookie(&masked)
         });
     }
+    if let Some(Value::Array(allow)) = hmap.get_mut("allow") {
+        for v in allow.iter_mut() {
+            if let Value::String(s) = v {
+                *s = sorted_tokens(s);
+            }
+        }
+    }
     let raw = String::from_utf8_lossy(body).into_owned();
     let is_json = hmap
         .get("content-type")
@@ -238,6 +258,7 @@ pub fn build_doc(
         Value::String(raw.clone())
     };
     expand_embedded(&mut body_v);
+    let shape = error_shape(status, &body_v);
     let mut doc = Map::new();
     doc.insert("body".into(), body_v);
     if !is_json && let Some((boot, shell)) = desk_boot(&raw) {
@@ -245,10 +266,119 @@ pub fn build_doc(
         doc.insert("shell".into(), Value::String(shell));
     }
     doc.insert("cookies".into(), cookies);
+    doc.insert("error_shape".into(), shape);
     doc.insert("headers".into(), Value::Object(hmap));
     doc.insert("raw".into(), Value::String(raw));
     doc.insert("status".into(), Value::from(status));
     Ok(Value::Object(doc))
+}
+
+/// Token dipisah `, ` lalu diurutkan (`Allow: GET, POST, HEAD` → `GET, HEAD, POST`). Pemisah lain
+/// tidak dipecah, jadi format pemisah yang berbeda tetap terlihat; duplikat tetap ada (multiset).
+fn sorted_tokens(s: &str) -> String {
+    let mut parts: Vec<&str> = s.split(", ").collect();
+    parts.sort_unstable();
+    parts.join(", ")
+}
+
+/// Key body yang jumlah entrinya masuk `error_shape.count`.
+const SHAPE_COUNTS: &[&str] = &[
+    "_server_messages",
+    "messages",
+    "errors",
+    "_debug_messages",
+    "debug",
+];
+
+/// Akar virtual `error_shape` (ADR 0002 keputusan 3): bagian respons error yang wajib sama walau
+/// teks pesannya boleh berbeda (Tier B).
+///
+/// ```text
+/// {"status": 417,
+///  "exc_type": "ValidationError",              body.exc_type (v1) atau body.errors[0].type (v2)
+///  "exception": "frappe.exceptions.ValidationError",  kelas di body.exception (v1, baris terakhir
+///                                               traceback) atau body.errors[0].exception (v2)
+///  "keys": [...],                               body.$keys (urutan key body)
+///  "error_keys": [...],                         body.errors[0].$keys (v2)
+///  "count": {"_server_messages": 1, "messages": 0, "errors": 0, "_debug_messages": 0, "debug": 0}}
+/// ```
+///
+/// Nilai yang tidak ada menjadi `null`; jumlah key yang tidak ada adalah 0, dan `null` bila nilainya
+/// bukan array (mis. `_server_messages` yang bukan string JSON). Dihitung dari body sebelum masker,
+/// karena kelas v2 diambil dari traceback yang lalu disamarkan `<EXC>`.
+pub fn error_shape(status: u16, body: &Value) -> Value {
+    let obj = body.as_object();
+    let first_error = obj.and_then(|o| o.get("errors")).and_then(|e| e.get(0));
+    let exc_type = obj
+        .and_then(|o| o.get("exc_type"))
+        .or_else(|| first_error.and_then(|e| e.get("type")))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let exception = match obj.and_then(|o| o.get("exception")) {
+        Some(v) => v.as_str().and_then(class_of),
+        None => first_error
+            .and_then(|e| e.get("exception"))
+            .and_then(Value::as_str)
+            .and_then(|t| class_of(exception_line(t))),
+    };
+    let keys_of = |v: Option<&Value>| {
+        v.and_then(Value::as_object).map_or(Value::Null, |o| {
+            Value::Array(o.keys().cloned().map(Value::String).collect())
+        })
+    };
+    let mut count = Map::new();
+    for k in SHAPE_COUNTS {
+        let n = match obj.and_then(|o| o.get(*k)) {
+            None => Value::from(0),
+            Some(Value::Array(a)) => Value::from(a.len()),
+            Some(_) => Value::Null,
+        };
+        count.insert((*k).to_owned(), n);
+    }
+    let mut shape = Map::new();
+    shape.insert("status".into(), Value::from(status));
+    shape.insert("exc_type".into(), exc_type);
+    shape.insert(
+        "exception".into(),
+        exception.map_or(Value::Null, Value::String),
+    );
+    shape.insert("keys".into(), keys_of(Some(body)));
+    shape.insert("error_keys".into(), keys_of(first_error));
+    shape.insert("count".into(), Value::Object(count));
+    Value::Object(shape)
+}
+
+/// Baris exception dari traceback Python (`traceback.format_exception`): baris pertama yang tidak
+/// menjorok setelah header `Traceback (most recent call last):` terakhir (exception berantai memakai
+/// blok terakhir). Teks tanpa header (Karat, DEV-1: `Kelas: pesan`) memakai baris pertamanya.
+fn exception_line(text: &str) -> &str {
+    let lines: Vec<&str> = text.lines().collect();
+    match lines
+        .iter()
+        .rposition(|l| l.starts_with("Traceback (most recent call last):"))
+    {
+        Some(i) => lines[i + 1..]
+            .iter()
+            .find(|l| !l.is_empty() && !l.starts_with(char::is_whitespace))
+            .copied()
+            .unwrap_or_default(),
+        None => lines.first().copied().unwrap_or_default(),
+    }
+}
+
+/// Kelas di awal baris exception Python (`traceback.format_exception_only`: `modul.Kelas: pesan`,
+/// atau `modul.Kelas` saja bila pesannya kosong). `None` bila awal baris bukan nama bertitik.
+fn class_of(line: &str) -> Option<String> {
+    let head = line.split_once(": ").map_or(line, |(h, _)| h);
+    let head = head.strip_suffix(':').unwrap_or(head);
+    let ok = head
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && head
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.');
+    ok.then(|| head.to_owned())
 }
 
 /// Awal dan akhir JSON boot di HTML `/desk` (`www/desk.html:66-67`).
@@ -333,18 +463,143 @@ fn wrap_not_string(v: Value) -> Value {
 /// Masker tahap 2 (lihat dokumentasi modul).
 pub fn mask(doc: &mut Value, side: &SideNorm) -> Result<(), NormalizeError> {
     let p = patterns()?;
-    if let Some(Value::Object(body)) = doc.get_mut("body")
-        && let Some(exc) = body.get_mut("exc")
-    {
-        *exc = Value::String("<EXC>".into());
+    let mut v2_exception = false;
+    if let Some(Value::Object(body)) = doc.get_mut("body") {
+        if let Some(exc) = body.get_mut("exc") {
+            *exc = Value::String("<EXC>".into());
+        }
+        // v2 (`utils/response.py: report_error`): `errors[0].exception` = traceback penuh (DEV-1).
+        if let Some(Value::Array(errors)) = body.get_mut("errors") {
+            for e in errors.iter_mut().filter_map(Value::as_object_mut) {
+                if let Some(x) = e.get_mut("exception") {
+                    *x = Value::String("<EXC>".into());
+                    v2_exception = true;
+                }
+            }
+        }
+        if let Some(Value::Array(items)) = body.get_mut("_debug_messages") {
+            for it in items.iter_mut() {
+                mask_exec_time(it, p);
+            }
+        }
+        if let Some(Value::Array(items)) = body.get_mut("debug") {
+            for it in items.iter_mut().filter_map(Value::as_object_mut) {
+                if let Some(m) = it.get_mut("message") {
+                    mask_exec_time(m, p);
+                }
+            }
+        }
     }
     if let Some(Value::String(raw)) = doc.get_mut("raw") {
         let r = p.exc_raw.replace_all(raw, r#""exc":"<EXC>""#);
-        let r = p.exc_id_raw.replace_all(&r, "${1}<EXC_ID>").into_owned();
+        let r = p.exc_id_raw.replace_all(&r, "${1}<EXC_ID>");
+        let mut r = p.exec_time.replace_all(&r, EXEC_TIME_PH).into_owned();
+        if v2_exception {
+            r = replace_raw_strings(&r, is_v2_exception, "\"<EXC>\"");
+        }
         *raw = r;
     }
     mask_value(doc, side);
     Ok(())
+}
+
+fn mask_exec_time(v: &mut Value, p: &Patterns) {
+    if let Value::String(s) = v
+        && p.exec_time.is_match(s)
+    {
+        *s = p.exec_time.replace_all(s, EXEC_TIME_PH).into_owned();
+    }
+}
+
+/// Segmen path saat memindai teks JSON mentah.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RawSeg<'a> {
+    Key(&'a str),
+    Index,
+}
+
+fn is_v2_exception(path: &[RawSeg<'_>]) -> bool {
+    matches!(
+        path,
+        [
+            RawSeg::Key("errors"),
+            RawSeg::Index,
+            RawSeg::Key("exception")
+        ]
+    )
+}
+
+enum Frame<'a> {
+    Obj {
+        key: Option<&'a str>,
+        want_key: bool,
+    },
+    Arr,
+}
+
+/// Ganti setiap nilai string di teks JSON `raw` yang path-nya memenuhi `hit` dengan `with`, tanpa
+/// menyentuh byte lain (urutan key, spasi, escape tetap). Pemindai minimal: hanya struktur dan
+/// string; key dibandingkan sebagai teks mentah (tanpa membuka escape).
+fn replace_raw_strings(raw: &str, hit: impl Fn(&[RawSeg<'_>]) -> bool, with: &str) -> String {
+    let b = raw.as_bytes();
+    let mut stack: Vec<Frame<'_>> = Vec::new();
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'{' => stack.push(Frame::Obj {
+                key: None,
+                want_key: true,
+            }),
+            b'[' => stack.push(Frame::Arr),
+            b'}' | b']' => {
+                stack.pop();
+            }
+            b',' => {
+                if let Some(Frame::Obj { want_key, .. }) = stack.last_mut() {
+                    *want_key = true;
+                }
+            }
+            b'"' => {
+                let mut j = i + 1;
+                while j < b.len() && b[j] != b'"' {
+                    j += if b[j] == b'\\' { 2 } else { 1 };
+                }
+                let end = (j + 1).min(b.len());
+                match stack.last_mut() {
+                    Some(Frame::Obj { key, want_key }) if *want_key => {
+                        *key = raw.get(i + 1..j.min(b.len()));
+                        *want_key = false;
+                    }
+                    _ => {
+                        let path: Vec<RawSeg<'_>> = stack
+                            .iter()
+                            .map(|f| match f {
+                                Frame::Obj { key, .. } => RawSeg::Key(key.unwrap_or_default()),
+                                Frame::Arr => RawSeg::Index,
+                            })
+                            .collect();
+                        if hit(&path) {
+                            spans.push((i, end));
+                        }
+                    }
+                }
+                i = end;
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut last = 0;
+    for (s, e) in spans {
+        out.push_str(&raw[last..s]);
+        out.push_str(with);
+        last = e;
+    }
+    out.push_str(&raw[last..]);
+    out
 }
 
 fn mask_value(v: &mut Value, side: &SideNorm) {
@@ -489,11 +744,30 @@ fn rewrite(v: &mut Value, p: &Patterns, shared: &HashSet<String>, side: &mut Sid
     }
 }
 
-/// Urutkan array di path `unordered` (dibandingkan sebagai multiset).
+/// Urutkan array di path `unordered` (dibandingkan sebagai multiset). `[*]` menjangkau semua
+/// elemen/nilai di tingkat itu.
 pub fn sort_unordered(doc: &mut Value, path: &crate::path::ExpectPath) {
-    if let Some(Value::Array(a)) = path.get_mut(doc) {
-        a.sort_by_cached_key(Value::to_string);
+    for v in path.get_all_mut(doc) {
+        if let Value::Array(a) = v {
+            a.sort_by_cached_key(Value::to_string);
+        }
     }
+}
+
+/// `unordered_keys`: urutkan key setiap objek di path, sehingga urutan key-nya tidak ikut
+/// dibandingkan (key berasal dari `set` Python, M2-D11). Tidak rekursif: objek di bawahnya tetap
+/// dibandingkan berurutan kecuali disebut sendiri. Mengembalikan jumlah kecocokan yang berupa array
+/// (hampir pasti `[*]` terlupa, mis. `body.data` untuk `body.data[*]`).
+pub fn sort_keys_at(doc: &mut Value, path: &crate::path::ExpectPath) -> usize {
+    let mut arrays = 0;
+    for v in path.get_all_mut(doc) {
+        match v {
+            Value::Object(o) => o.sort_keys(),
+            Value::Array(_) => arrays += 1,
+            _ => {}
+        }
+    }
+    arrays
 }
 
 /// Semua placeholder `<Hn>`/`<TSn…>` di teks (untuk legenda).
@@ -784,6 +1058,218 @@ mod tests {
         assert_eq!(da["body"], json!({"name": "<H1>", "msg": "Saved <H1>"}));
         assert_eq!(da["body"], db["body"]);
         assert_eq!(da["raw"], db["raw"]);
+    }
+
+    #[test]
+    fn allow_header_is_compared_as_set() {
+        // werkzeug `MethodNotAllowed`: urutan `Allow` dari `set` Python (DEV-18).
+        let a: &[(&str, &str)] = &[
+            ("Content-Type", "text/html; charset=utf-8"),
+            ("Allow", "GET, POST, HEAD, QUERY"),
+        ];
+        let b: &[(&str, &str)] = &[
+            ("Content-Type", "text/html; charset=utf-8"),
+            ("allow", "QUERY, HEAD, GET, POST"),
+        ];
+        let (da, db) = full((405, a, ""), (405, b, ""));
+        assert_eq!(da["headers"]["allow"], json!(["GET, HEAD, POST, QUERY"]));
+        assert_eq!(da["headers"], db["headers"]);
+        // Isi berbeda dan pemisah berbeda tetap terlihat.
+        let c: &[(&str, &str)] = &[("Allow", "GET,HEAD,POST,QUERY")];
+        let (_, dc) = full((405, a, ""), (405, c, ""));
+        assert_ne!(da["headers"]["allow"], dc["headers"]["allow"]);
+        let d: &[(&str, &str)] = &[("Allow", "GET, HEAD, POST")];
+        let (_, dd) = full((405, a, ""), (405, d, ""));
+        assert_ne!(da["headers"]["allow"], dd["headers"]["allow"]);
+    }
+
+    /// Body v2 417 seperti oracle (docs/m2/api.md 5.x, `/api/v2/method/frappe.nope.x`).
+    const V2_417: &str = r#"{"errors":[{"type":"ValidationError","exception":"Traceback (most recent call last):\n  File \"apps/frappe/frappe/app.py\", line 120, in application\n    response = frappe.api.handle(request)\n               ^^^^^^^^^^^^^^^^^^^^^^^^^^\nfrappe.exceptions.ValidationError: Failed to get method frappe.nope.x with No module named 'frappe.nope'\n","message":"Failed to get method frappe.nope.x with No module named 'frappe.nope'","as_table":false,"title":"Message","indicator":"red"}],"messages":[{"message":"x","__frappe_exc_id":"e9845d9a6bcc12d76c376e9533a27ecc9cfaffcc228e11d756e86fc6"}]}"#;
+
+    #[test]
+    fn v2_errors_exception_is_masked_in_body_and_raw() {
+        // Karat (DEV-1) mengirim `Kelas: pesan`, bukan traceback.
+        let karat = V2_417.replace(
+            r#""exception":"Traceback (most recent call last):\n  File \"apps/frappe/frappe/app.py\", line 120, in application\n    response = frappe.api.handle(request)\n               ^^^^^^^^^^^^^^^^^^^^^^^^^^\nfrappe.exceptions.ValidationError: Failed to get method frappe.nope.x with No module named 'frappe.nope'\n""#,
+            r#""exception":"frappe.exceptions.ValidationError: Failed to get method frappe.nope.x with No module named 'frappe.nope'""#,
+        );
+        assert_ne!(karat, V2_417);
+        let (da, db) = full((417, &[CT], V2_417), (417, &[CT], &karat));
+        assert_eq!(da["body"]["errors"][0]["exception"], "<EXC>");
+        assert_eq!(da["body"], db["body"]);
+        assert_eq!(da["raw"], db["raw"]);
+        assert!(
+            da["raw"].as_str().unwrap().starts_with(
+                r#"{"errors":[{"type":"ValidationError","exception":"<EXC>","message":"#
+            )
+        );
+        // Keberadaan tetap dibandingkan: tanpa `exception` (Guest, 404) berbeda.
+        let guest = r#"{"errors":[{"type":"ValidationError","message":"m"}]}"#;
+        let with =
+            r#"{"errors":[{"type":"ValidationError","exception":"Traceback","message":"m"}]}"#;
+        let (dg, dw) = full((417, &[CT], guest), (417, &[CT], with));
+        assert_ne!(dg["body"], dw["body"]);
+        assert_ne!(dg["error_shape"], dw["error_shape"]);
+        // v1 `exception` (baris terakhir, Tier A) dan `exception` di luar `errors[*]` tidak disamarkan.
+        let v1 = r#"{"exception":"frappe.exceptions.ValidationError: x","exc_type":"ValidationError","data":{"errors":[{"exception":"lain"}]}}"#;
+        let (d1, _) = full((417, &[CT], v1), (417, &[CT], v1));
+        assert_eq!(
+            d1["body"]["exception"],
+            "frappe.exceptions.ValidationError: x"
+        );
+        assert_eq!(d1["raw"], v1);
+    }
+
+    #[test]
+    fn raw_scanner_tracks_structure_and_escapes() {
+        let raw = r#"{"a":"{\"errors\":[","errors" : [ {"exception":"x\"}]","y":"exception"}, 3, {"k":[1],"exception":"z"} ],"exception":"top"}"#;
+        let out = replace_raw_strings(raw, is_v2_exception, "\"<EXC>\"");
+        assert_eq!(
+            out,
+            r#"{"a":"{\"errors\":[","errors" : [ {"exception":"<EXC>","y":"exception"}, 3, {"k":[1],"exception":"<EXC>"} ],"exception":"top"}"#
+        );
+        // Teks bukan JSON / terpotong tidak panik.
+        let _ = replace_raw_strings(
+            r#"{"errors":[{"exception":"tanpa akhir\"#,
+            is_v2_exception,
+            "X",
+        );
+        let _ = replace_raw_strings("\"é\\", is_v2_exception, "X");
+    }
+
+    #[test]
+    fn execution_time_is_masked_in_debug_logs() {
+        // v1 `_debug_messages` (string JSON berisi array string) dan v2 `debug[*].message`.
+        let v1a = r#"{"message":[],"_debug_messages":"[\"SELECT `name` FROM `tabKT Simple` LIMIT 20\",\"Execution time: 0.218 ms\"]"}"#;
+        let v1b = v1a.replace("0.218", "12.300");
+        let (da, db) = full((200, &[CT], v1a), (200, &[CT], &v1b));
+        assert_eq!(da["body"], db["body"]);
+        assert_eq!(da["raw"], db["raw"]);
+        assert_eq!(da["body"]["_debug_messages"][1], "Execution time: <MS>");
+        let v2a = r#"{"data":[],"debug":[{"message":"SELECT 1"},{"message":"Execution time: 0.232 ms"}]}"#;
+        let v2b = v2a.replace("0.232", "1234.000");
+        let (da, db) = full((200, &[CT], v2a), (200, &[CT], &v2b));
+        assert_eq!(da["body"], db["body"]);
+        assert_eq!(da["body"]["debug"][1]["message"], "Execution time: <MS>");
+        assert_eq!(da["error_shape"]["count"]["debug"], 2);
+        // Format selain `{:.3f}` upstream tetap terlihat; teks lain di body tidak disentuh.
+        let v2c = v2a.replace("0.232", "0.2");
+        let (_, dc) = full((200, &[CT], v2a), (200, &[CT], &v2c));
+        assert_eq!(dc["body"]["debug"][1]["message"], "Execution time: 0.2 ms");
+        let other = r#"{"message":"Execution time: 0.232 ms"}"#;
+        let (dm, _) = full((200, &[CT], other), (200, &[CT], other));
+        assert_eq!(dm["body"]["message"], "Execution time: 0.232 ms");
+    }
+
+    #[test]
+    fn error_shape_v1_v2_and_non_json() {
+        let v1 = r#"{"exception":"frappe.exceptions.MandatoryError: [KT Simple, hq5ojahlv2]: title","exc_type":"MandatoryError","exc":"[]","_server_messages":"[\"{\\\"message\\\":\\\"x\\\"}\"]"}"#;
+        let d = build_doc(417, &hdrs(&[CT]), v1.as_bytes(), json!({})).unwrap();
+        assert_eq!(
+            d["error_shape"],
+            json!({"status": 417, "exc_type": "MandatoryError",
+                   "exception": "frappe.exceptions.MandatoryError",
+                   "keys": ["exception", "exc_type", "exc", "_server_messages"],
+                   "error_keys": null,
+                   "count": {"_server_messages": 1, "messages": 0, "errors": 0,
+                             "_debug_messages": 0, "debug": 0}})
+        );
+        let d = build_doc(417, &hdrs(&[CT]), V2_417.as_bytes(), json!({})).unwrap();
+        let s = &d["error_shape"];
+        assert_eq!(s["exc_type"], "ValidationError");
+        assert_eq!(s["exception"], "frappe.exceptions.ValidationError");
+        assert_eq!(s["keys"], json!(["errors", "messages"]));
+        assert_eq!(
+            s["error_keys"],
+            json!([
+                "type",
+                "exception",
+                "message",
+                "as_table",
+                "title",
+                "indicator"
+            ])
+        );
+        assert_eq!(s["count"]["errors"], 1);
+        assert_eq!(s["count"]["messages"], 1);
+        // HTML 405 werkzeug: hanya status.
+        let d = build_doc(
+            405,
+            &hdrs(&[("Content-Type", "text/html; charset=utf-8")]),
+            b"<!doctype html>",
+            json!({}),
+        )
+        .unwrap();
+        assert_eq!(d["error_shape"]["status"], 405);
+        assert_eq!(d["error_shape"]["keys"], Value::Null);
+        assert_eq!(d["error_shape"]["count"]["errors"], 0);
+        // `_server_messages` yang bukan string JSON: jumlah null (beda tipe terlihat).
+        let d = build_doc(
+            200,
+            &hdrs(&[CT]),
+            br#"{"_server_messages":[{"m":1}]}"#,
+            json!({}),
+        )
+        .unwrap();
+        assert_eq!(d["error_shape"]["count"]["_server_messages"], Value::Null);
+    }
+
+    #[test]
+    fn exception_class_from_line_and_traceback() {
+        assert_eq!(
+            class_of("json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)"),
+            Some("json.decoder.JSONDecodeError".into())
+        );
+        assert_eq!(class_of("KeyError: '~'"), Some("KeyError".into()));
+        assert_eq!(
+            class_of("frappe.exceptions.PermissionError"),
+            Some("frappe.exceptions.PermissionError".into())
+        );
+        assert_eq!(
+            class_of(r#"MySQLdb.OperationalError: (1054, "Unknown column 'x' in 'SELECT'")"#),
+            Some("MySQLdb.OperationalError".into())
+        );
+        assert_eq!(class_of("Syntax error in query: x"), None);
+        assert_eq!(class_of(""), None);
+        // Berantai: blok traceback terakhir; pesan multi-baris tidak mengganggu.
+        let tb = "Traceback (most recent call last):\n  File \"a.py\", line 1, in f\n    x()\nKeyError: 'a'\n\nDuring handling of the above exception, another exception occurred:\n\nTraceback (most recent call last):\n  File \"b.py\", line 2, in g\n    raise ImportError(m)\nImportError: Module import failed for Nope Doc\nError: No module named 'x'\n";
+        assert_eq!(
+            exception_line(tb),
+            "ImportError: Module import failed for Nope Doc"
+        );
+        assert_eq!(
+            exception_line("frappe.exceptions.ValidationError: a\nb"),
+            "frappe.exceptions.ValidationError: a"
+        );
+        assert_eq!(exception_line(""), "");
+    }
+
+    #[test]
+    fn unordered_keys_and_wildcard_unordered() {
+        use crate::path::ExpectPath;
+        let mut a = json!({"body": {"data": [{"b": 1, "a": {"y": 1, "x": 2}}, {"d": 1, "c": 2}], "z": [3, 1]}});
+        let mut b = json!({"body": {"data": [{"a": {"y": 1, "x": 2}, "b": 1}, {"c": 2, "d": 1}], "z": [1, 3]}});
+        let p = ExpectPath::parse("body.data[*]").unwrap();
+        assert_eq!(sort_keys_at(&mut a, &p), 0);
+        assert_eq!(sort_keys_at(&mut b, &p), 0);
+        assert_eq!(a["body"]["data"], b["body"]["data"]);
+        // Tidak rekursif: objek bersarang tetap urutan asli.
+        let keys: Vec<_> = a["body"]["data"][0]["a"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect();
+        assert_eq!(keys, ["y", "x"]);
+        // Path ke array tanpa [*] dilaporkan.
+        assert_eq!(
+            sort_keys_at(&mut a, &ExpectPath::parse("body.data").unwrap()),
+            1
+        );
+        sort_unordered(&mut a, &ExpectPath::parse("body.z").unwrap());
+        assert_eq!(a["body"]["z"], json!([1, 3]));
+        let mut c = json!({"body": {"rows": [{"t": [2, 1]}, {"t": ["b", "a"]}]}});
+        sort_unordered(&mut c, &ExpectPath::parse("body.rows[*].t").unwrap());
+        assert_eq!(c["body"]["rows"], json!([{"t": [1, 2]}, {"t": ["a", "b"]}]));
     }
 
     #[test]
