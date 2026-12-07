@@ -155,10 +155,14 @@ fn is_alias_tail(rest: &str) -> bool {
     t.starts_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '`' | '"' | '\''))
 }
 
-/// Satu kolom `ident` atau `ident.ident` (backtick dibuang), beserta sisa teks.
+/// Satu kolom `ident`, `ident.ident`, atau `ident.*` (backtick dibuang), beserta sisa teks.
 fn take_column(s: &str) -> Option<(String, &str)> {
     let (first, rest) = take_ident(s)?;
     if let Some(after_dot) = rest.strip_prefix('.') {
+        if let Some(rest) = after_dot.strip_prefix('*') {
+            // `sql_metadata`: `` `tabX`.* `` -> `tabX.*` (oracle 8 Des 2026).
+            return Some((format!("{first}.*"), rest));
+        }
         let (second, rest) = take_ident(after_dot)?;
         Some((format!("{first}.{second}"), rest))
     } else {
@@ -1004,6 +1008,10 @@ mod tests {
             assert_eq!(extract_fieldname(input).unwrap(), want, "{input}");
         }
         assert!(extract_fieldname("title + 1").is_err());
+        assert_eq!(
+            extract_fieldname("`tabKT Simple`.*").unwrap(),
+            "tabKT Simple.*"
+        );
         assert!(extract_fieldname("max(*)").is_err());
         assert!(extract_fieldname("ifnull(sum(qty), 0)").is_err());
     }

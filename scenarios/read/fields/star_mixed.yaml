@@ -1,0 +1,79 @@
+# `*` bersama field lain di reportview (`desk/reportview.py:validate_fields`: `update_wildcard_field_param` hanya
+# untuk `"*"`/`["*"]`; selain itu `extract_fieldnames("*")` = `*` bukan field standar dan tidak ada di meta, jadi
+# `DataError` `Field not permitted in query: *` sebelum mesin query), FR-DB-2: `*` sebelum/sesudah field, `*`
+# dengan field link, `` `tabX`.* `` (`sql_metadata` memberi `tabX.*`), `*` dengan `pluck`, dan `reportview.get`.
+name: read/fields/star_mixed
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: bintang lalu alias ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: ["*", "title as judul"]
+        filters: [[name, like, kt-simple-seed-%]]
+    expect_same: [status, body]
+
+  - name: field sebelum bintang ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [name, title, "*"]
+        filters: [[name, "=", kt-simple-seed-2]]
+    expect_same: [status, body]
+
+  - name: bintang dengan field link ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Parent
+        fields: ["*", simple.title]
+    expect_same: [status, body]
+
+  - name: bintang tabel ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: ["`tabKT Simple`.*", name] }
+    expect_same: [status, body]
+
+  - name: bintang tabel tanpa backtick ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [name, "tabKT_Simple.*"] }
+    expect_same: [status, body]
+
+  - name: bintang dengan pluck ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [name, "*"]
+        pluck: name
+    expect_same: [status, body]
+
+  - name: bintang ganda di reportview.get ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: ["*", "*"]
+    expect_same: [status, body]
