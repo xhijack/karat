@@ -78,9 +78,10 @@ pub async fn validate_auth(ctx: &mut Ctx) -> FrappeResult<()> {
 }
 
 /// `auth.py:validate_oauth`: hanya `Bearer`. `frappe.db.get_value("OAuth Bearer Token", token, "scopes")` yang
-/// None (token tidak ada) membuat `.split` gagal `AttributeError` yang ditelan.
+/// None (token tidak ada) membuat `.split` gagal `AttributeError` yang ditelan. `str.lower()` pada teks latin-1
+/// hanya menghasilkan `"bearer"` dari huruf ASCII, jadi perbandingan ASCII tanpa huruf besar-kecil setara.
 async fn validate_oauth(ctx: &mut Ctx, auth_type: &[u8], token: &[u8]) -> FrappeResult<()> {
-    if !auth_type.eq_ignore_ascii_case(b"bearer") || auth_type.len() != 6 {
+    if !auth_type.eq_ignore_ascii_case(b"bearer") {
         return Ok(());
     }
     let rows = karat_db::sql(

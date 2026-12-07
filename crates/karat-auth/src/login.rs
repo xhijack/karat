@@ -700,4 +700,122 @@ mod tests {
         on_error(&mut ctx, &auth);
         assert!(!ctx.cookies.is_empty());
     }
+
+    #[test]
+    fn ip_prefiks_teks() {
+        let list = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        // `request_ip.startswith(ip)`: prefiks teks, bukan CIDR.
+        assert!(ip_allowed("10.0.2.15", &list(&["10.0.2.1"])));
+        assert!(ip_allowed("192.168.1.5", &list(&["10.9.9.9", "192.168."])));
+        assert!(!ip_allowed("127.0.0.1", &list(&["10.9.9.9", "192.168."])));
+        // Entri kosong (mis. koma di akhir) meloloskan semua.
+        assert!(ip_allowed("127.0.0.1", &list(&["10.9.9.9", ""])));
+    }
+
+    #[tokio::test]
+    async fn validate_ip_address_tiga_cabang() {
+        let blank = UserInfo {
+            name: "u@example.com".into(),
+            enabled: true,
+            user_type: Some("System User".into()),
+            first_name: None,
+            last_name: None,
+            user_image: None,
+            language: None,
+            restrict_ip: None,
+            bypass_restrict_ip_check_if_2fa_enabled: false,
+            login_before: 0,
+            login_after: 0,
+            default_app: None,
+            default_workspace: None,
+        };
+        let mut info = UserInfo {
+            restrict_ip: Some(" 10.9.9.9 ".into()),
+            ..blank.clone()
+        };
+        // Tanpa restrict_ip atau tanpa User: lolos.
+        let Some(mut ctx) = ctx_for(RequestHead::for_test("GET", "/api/method/ping", &[])) else {
+            return;
+        };
+        assert!(validate_ip_address(&mut ctx, None).is_ok());
+        assert!(validate_ip_address(&mut ctx, Some(&blank)).is_ok());
+        // request_ip kosong menjadi 127.0.0.1 (check_request_ip), lalu ditolak dengan pesan berisi IP.
+        let err = validate_ip_address(&mut ctx, Some(&info)).err();
+        assert_eq!(
+            err.as_ref().map(|e| e.exc),
+            Some(ExcType::AuthenticationError)
+        );
+        assert_eq!(ctx.request_ip.as_deref(), Some("127.0.0.1"));
+        assert_eq!(
+            ctx.message_log.last().map(|m| m.message.clone()),
+            Some(Json::String(
+                "Access not allowed from this IP Address: 127.0.0.1".to_owned()
+            ))
+        );
+        // Jalur realtime dilewati.
+        let Some(mut rt) = ctx_for(RequestHead::for_test(
+            "GET",
+            "/api/method/frappe.realtime.get_user_info",
+            &[],
+        )) else {
+            return;
+        };
+        assert!(validate_ip_address(&mut rt, Some(&info)).is_ok());
+        // Bypass User hanya berlaku bila 2FA aktif dan bypass sistem mati.
+        info.bypass_restrict_ip_check_if_2fa_enabled = true;
+        let Some(mut c2) = ctx_for(RequestHead::for_test("GET", "/", &[])) else {
+            return;
+        };
+        assert!(validate_ip_address(&mut c2, Some(&info)).is_err());
+    }
+
+    /// `frappe.clear_cache(user=u)`: field `u` di hash `user_cache_keys`, kunci `user:u*`, dan defaults; field user
+    /// lain tetap.
+    #[tokio::test]
+    async fn clear_user_cache_hanya_kunci_user() {
+        let Some(mut ctx) = ctx_for(RequestHead::for_test("GET", "/", &[])) else {
+            return;
+        };
+        let cache = ctx.site.cache.clone();
+        let u = "u@example.com";
+        for hash in ["bootinfo", "home_page", "has_role:Page"] {
+            cache.hset(hash, u, &Json::from(1)).await.ok();
+            cache
+                .hset(hash, "lain@example.com", &Json::from(2))
+                .await
+                .ok();
+        }
+        for key in [
+            "user:u@example.com:recent",
+            "defaults::u@example.com",
+            "defaults::__global",
+        ] {
+            cache.set(key, &Json::from(1), None).await.ok();
+        }
+        let res = session::clear_user_cache(&mut ctx, u).await;
+        assert!(res.is_ok(), "{res:?}");
+        for hash in ["bootinfo", "home_page", "has_role:Page"] {
+            assert_eq!(
+                cache.hget::<Json>(hash, u).await.ok().flatten(),
+                None,
+                "{hash}"
+            );
+            assert_eq!(
+                cache
+                    .hget::<Json>(hash, "lain@example.com")
+                    .await
+                    .ok()
+                    .flatten(),
+                Some(Json::from(2)),
+                "{hash}"
+            );
+        }
+        for key in [
+            "user:u@example.com:recent",
+            "defaults::u@example.com",
+            "defaults::__global",
+        ] {
+            assert_eq!(cache.get::<Json>(key).await.ok().flatten(), None, "{key}");
+        }
+    }
 }

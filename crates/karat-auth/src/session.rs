@@ -1020,4 +1020,17 @@ mod tests {
             "update `tabUser` set `last_ip` = ?, `last_active` = ? where `name` = ?"
         );
     }
+
+    #[test]
+    fn offset_sesi_yang_dihapus() {
+        // simultaneous_sessions 2, sesi sendiri, keep_current: sisakan satu sesi lain terbaru.
+        assert_eq!(sessions_to_clear_offset(2, true, true, false), 1);
+        // 0 berarti `or 1`.
+        assert_eq!(sessions_to_clear_offset(0, true, true, false), 0);
+        assert_eq!(sessions_to_clear_offset(0, true, false, false), 1);
+        // User lain (Administrator membersihkan sesi user) atau force: semua.
+        assert_eq!(sessions_to_clear_offset(5, false, true, false), 0);
+        assert_eq!(sessions_to_clear_offset(5, true, true, true), 0);
+        assert_eq!(sessions_to_clear_offset(3, true, false, false), 3);
+    }
 }
