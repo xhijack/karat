@@ -78,6 +78,9 @@ impl From<DbError> for FrappeError {
             DbError::NonFiniteFloat(_) => {
                 FrappeError::new(ExcType::ProgrammingError, err.to_string())
             }
+            // Deadlock dan lock wait timeout seperti `Database.sql` (`From<sqlx::Error>`).
+            DbError::Sqlx(e) => e.into(),
+            // STUB S-HTTP-16: error MariaDB lain belum dipetakan ke kelas MySQLdb.
             other => FrappeError::internal(other),
         }
     }

@@ -407,7 +407,9 @@ Pengganti `frappe.local`, dibuat pipeline per request.
   tanpa transaksi request (sebelum `Ctx` dibuat, setelah transaksi ditutup, realtime), `invalidate` (wajib dipanggil
   setelah menyimpan Single), `prime` (uji). `karat_db::globals::installed_apps(&ctx.site, &mut ctx.db)`,
   `get_global(&mut ctx.db, key)`.
-- `DbError` -> `FrappeError` lewat `From` (500 `Exception`, dicatat).
+- `DbError` -> `FrappeError` lewat `From` (dicatat): deadlock 1213/1020 -> `QueryDeadlockError`, lock wait timeout
+  1205 -> `QueryTimeoutError` (pesan `(errno, 'pesan')`, `FrappeError::from_db_error`, juga untuk `sqlx::Error`
+  langsung), float tak hingga -> `MySQLdb.ProgrammingError`, selain itu 500 `Exception` (STUB S-HTTP-16).
 
 ## Error: `karat_core::{ExcType, FrappeError}`
 

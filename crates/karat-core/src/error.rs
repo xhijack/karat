@@ -289,9 +289,36 @@ impl fmt::Display for FrappeError {
 
 impl std::error::Error for FrappeError {}
 
+impl FrappeError {
+    /// Error MariaDB yang upstream ubah menjadi exception Frappe di `database/database.py:Database.sql`:
+    /// `is_deadlocked` (1213 `ER_LOCK_DEADLOCK`, 1020 `ER_CHECKREAD`) -> `QueryDeadlockError(e)`, `is_timedout`
+    /// (1205 `ER_LOCK_WAIT_TIMEOUT`) -> `QueryTimeoutError(e)`. Pesannya `str(e)` MySQLdb: `(errno, 'pesan')`.
+    /// None untuk error lain.
+    pub fn from_db_error(err: &sqlx::Error) -> Option<Self> {
+        let sqlx::Error::Database(db) = err else {
+            return None;
+        };
+        let my = db.try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>()?;
+        let exc = match my.number() {
+            1213 | 1020 => ExcType::QueryDeadlockError,
+            1205 => ExcType::QueryTimeoutError,
+            _ => return None,
+        };
+        Some(Self::new(
+            exc,
+            format!(
+                "({}, {})",
+                my.number(),
+                crate::pystr::repr_str(my.message())
+            ),
+        ))
+    }
+}
+
 impl From<sqlx::Error> for FrappeError {
     fn from(err: sqlx::Error) -> Self {
-        FrappeError::internal(err)
+        // STUB S-HTTP-16: error MariaDB selain deadlock/lock wait timeout belum dipetakan ke kelas MySQLdb.
+        FrappeError::from_db_error(&err).unwrap_or_else(|| FrappeError::internal(err))
     }
 }
 
