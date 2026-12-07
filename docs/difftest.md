@@ -105,6 +105,7 @@ steps:
     db_check:
       - tabKT Simple
       - { table: tabVersion, where: "docname = '${docname}'" }
+      - { table: tabUser, where: "name = 'Administrator'", columns: [name, last_known_versions] }
     deviation: DEV-7           # perbedaan di langkah ini disengaja (docs/deviations.md)
 ```
 
@@ -123,6 +124,8 @@ charset=UTF-8` untuk `form`. Cookie jar dikirim otomatis bila langkah tidak menu
 | `cookies`, `cookies.<nama>` | Isi jar setelah respons diterapkan (urutan sesuai browser) |
 | `body`, `body.<path>` | Body JSON (bila `Content-Type` memuat `json`), selain itu string. Segmen `.key`, `[0]`, `["key.titik"]`, `$keys` (daftar key berurutan), `$len` |
 | `raw` | Teks body utuh setelah normalisasi: menangkap urutan key, spasi, escape, dan format angka byte per byte |
+| `boot`, `boot.<path>` | Hanya untuk HTML shell `/desk`: objek `frappe.boot` ternormalisasi (lihat "Boot Desk"). Segmen sama dengan `body` |
+| `shell` | Hanya untuk HTML shell `/desk`: `raw` dengan JSON boot diganti `<BOOT>` (bagian HTML di luar boot, termasuk `frappe.csrf_token`) |
 
 Path yang tidak ada di kedua sisi dianggap sama. Bila `raw` dan path `body` sama-sama berbeda, selisih `raw`
 diringkas menjadi satu baris.
@@ -170,11 +173,32 @@ Tiga tahap, sama untuk respons dan dump tabel:
      Pada self-check, dokumen yang dibuat sisi A dan B sama-sama terlihat di list kedua sisi, sehingga tetap
      literal dan sama.
 
+### Boot Desk
+
+Body HTML yang memuat `frappe.boot = …;\n\t\t\tfrappe._messages` (`www/desk.html`) mendapat dua akar
+tambahan (`normalize.rs:desk_boot`, docs/m1/boot.md §5.4):
+
+- `boot`: JSON di antara kedua penanda, di-parse apa adanya (urutan key dan tipe tetap dibandingkan, D-11),
+  lalu `from_cache`, `change_log`, dan `user.recent` dibuang dan `metadata_version` (string) menjadi
+  `<METADATA_VERSION>`. Ketiga key pertama adalah varian cache `bootinfo` oracle (`sessions.py:get`): agen lain
+  yang login sebagai Administrator membersihkan cache itu, jadi varian yang diterima tidak deterministik.
+  `metadata_version` adalah hash acak per instans. `sitename` menjadi `<HOST>` lewat masker host biasa.
+- `shell`: `raw` dengan JSON boot diganti `<BOOT>`, supaya HTML di luar boot (dan token CSRF tersamar lewat
+  `capture` ber-`secret`) tetap dibandingkan byte demi byte tanpa terganggu urutan list boot.
+
+Masker dan token (tahap 2 dan 3) berlaku juga untuk kedua akar ini. List boot yang upstream bentuk dari
+`set()` (17 list `user.can_*`), dari `ORDER BY creation` dengan nilai kembar (`single_types`), atau dari
+`os.listdir` (`desktop_icon_urls.*.*`) dibandingkan sebagai himpunan lewat `unordered` di skenario.
+
 **Cek pergeseran timestamp.** Setelah path sama, timestamp mentah kedua sisi dipasangkan menurut posisinya
 dan harus berselisih ≤ `ts_tolerance` (default 300 detik). Ini menangkap zona waktu yang salah (gaps G2,
 geser 7 jam) walau keduanya sudah menjadi `<TSn>`. Path `unordered` tidak dicek.
 
 ## db_check
+
+`{table, where, columns}`: `columns` (opsional) membatasi dump ke kolom yang disebut (urutan tabel), untuk
+kolom yang memang ditulis langkah itu ketika kolom lain berbeda antar deployment (mis. `tabUser.last_ip`,
+`last_active`). Kolom yang tidak ada di tabel adalah error.
 
 Dump lewat protokol teks MariaDB, jadi nilainya persis teks server (`decimal(21,9)` → `1000.500000000`,
 `datetime(6)` lengkap). Kolom menurut urutan tabel, baris `ORDER BY creation, name` bila kolomnya ada
@@ -242,6 +266,7 @@ Tanpa kunjungan `/desk` sesi belum punya token CSRF, sehingga POST lolos tanpa h
 | `write/insert_simple_mandatory` (M3) | Contoh SPEC lampiran C lewat `/api/resource` |
 | `www/login`, `www/login_redirect` | `/login` Guest (HTML `raw` byte demi byte, `Link`, cookie Guest), `/` Guest, HEAD; sudah login: 301 `/desk`, `redirect-to` relatif/asing/non-ASCII (tahap S3) |
 | `www/desk_guest` | `/desk` dan `/desk/*` tanpa sesi: 301 `/login?redirect-to=` (`quote_plus` path ter-decode), POST |
+| `www/desk_boot` | `/desk` Administrator (tahap S5): boot segar lalu boot dari cache oracle, `/desk/kt-simple`, form baru; header shell, cookie, `boot` lengkap (urutan key, tipe), `db_check` `tabUser.last_known_versions` (gaps C6), `shell` (DEV-9 Flow launcher) |
 | `www/website_script`, `www/website_script_admin` | `/website_script.js` Guest dan Administrator: `Cache-Control: public`, tanpa cookie |
 | `www/redirects` | Rewrite nginx (slash akhir, `.html`, `index.html`, juga `/api` POST) dan hook `website_redirects` (`/app*`, `/apps`) |
 | `www/assets` | `/assets/**`: MIME, `ETag`, `Last-Modified`, Range 206/416, 304, 404, 405, header keamanan nginx |
@@ -257,8 +282,8 @@ Aturan untuk penulis skenario:
 
 ## Batasan yang diketahui
 
-- `/desk` dengan sesi (shell + boot) belum punya skenario selain `auth/csrf` langkah 2; boot butuh normalisasi
-  tambahan (`metadata_version`, `from_cache`, `change_log`, `user.recent`, list dari `set()` lewat `unordered`)
-  yang ditulis bersama tahap boot. `/login`, redirect, `/website_script.js`, dan aset sudah (`scenarios/www/`).
+- Boot `/desk` hanya diuji untuk Administrator (`www/desk_boot`): stub S-BOOT-01..16 hanya lolos guard untuk
+  Administrator di keadaan snapshot. Key yang upstream ambil dari cache `bootinfo` (mis. `server_date` basi
+  melewati tengah malam) hanya terlihat bila cache oracle basi.
 - Format teks angka di luar beda int/float hanya terlihat di `raw`.
 - `_server_messages` hanya di-parse di tingkat atas body.

@@ -1,0 +1,54 @@
+# Shell /desk dan boot Desk untuk Administrator (FR-DESK-1, FR-DESK-2; docs/m1/boot.md, www §2.4):
+# www/desk.py:get_context, sessions.py:get, boot.py:get_bootinfo, www/desk.html.
+#
+# `boot` = objek frappe.boot dari HTML, dinormalisasi karat-difftest (docs/difftest.md "Boot Desk"):
+# from_cache, change_log, dan user.recent dibuang (varian cache oracle), metadata_version disamarkan,
+# sitename menjadi <HOST>. Urutan key dan tipe nilai tetap dibandingkan persis. List yang upstream bentuk
+# dari set() (17 list user.can_*), ORDER BY creation dengan nilai kembar (single_types), dan os.listdir
+# (desktop_icon_urls) dibandingkan sebagai himpunan (boot.md §2.4, J13).
+#
+# Langkah pertama setelah login adalah boot segar: last_known_versions NULL di snapshot ditulis
+# json.dumps(get_versions()) lalu ikut ter-commit oleh pembuatan token CSRF (gaps C6,
+# utils/change_log.py:get_change_log, sessions.py:get_csrf_token).
+name: www/desk_boot
+as: Administrator
+headers:
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+steps:
+  - name: /desk pertama setelah login (boot segar, token CSRF dibuat)
+    request:
+      method: GET
+      path: /desk
+    capture:
+      csrf: { path: raw, regex: 'frappe.csrf_token = "([0-9a-f]{56})"', secret: CSRF }
+    expect_same: [status, headers.content-type, headers.x-page-name, headers.x-from-cache, headers.link, headers.cache-control, headers.set-cookie, cookies, boot.$keys, boot.user.$keys, boot.sysdefaults.$keys, boot.docs.$len, boot]
+    unordered: &sets [boot.user.can_select, boot.user.can_create, boot.user.can_write, boot.user.can_read, boot.user.can_submit, boot.user.can_cancel, boot.user.can_delete, boot.user.can_get_report, boot.user.allow_modules, boot.user.all_read, boot.user.can_search, boot.user.in_create, boot.user.can_export, boot.user.can_import, boot.user.can_print, boot.user.can_email, boot.user.permitted_modules, boot.single_types, boot.desktop_icon_urls.frappe.subtle, boot.desktop_icon_urls.frappe.solid]
+    db_check:
+      - { table: tabUser, where: "name = 'Administrator'", columns: [name, last_known_versions, modified] }
+
+  - name: /desk kedua (oracle dari cache bootinfo)
+    request:
+      method: GET
+      path: /desk
+    expect_same: [status, headers.set-cookie, boot]
+    unordered: *sets
+
+  - name: /desk/kt-simple memakai boot yang sama
+    request:
+      method: GET
+      path: /desk/kt-simple
+    expect_same: [status, headers.x-page-name, headers.link, boot]
+    unordered: *sets
+
+  - name: /desk/karat-fixtures/kt-simple/new-kt-simple-1
+    request:
+      method: GET
+      path: /desk/karat-fixtures/kt-simple/new-kt-simple-1
+    expect_same: [status, headers.x-page-name, boot.$keys, boot.user.roles, boot.canonical_shell, boot.home_shell]
+
+  - name: shell HTML selain boot (oracle menyisipkan Flow launcher, DEV-9)
+    request:
+      method: GET
+      path: /desk
+    expect_same: [shell]
+    deviation: DEV-9
