@@ -13,6 +13,7 @@
 pub mod defaults;
 pub mod doc;
 mod keys;
+pub mod momentjs;
 pub mod query;
 pub mod snapshot;
 pub mod user;
@@ -313,11 +314,10 @@ async fn get_bootinfo(
     // STUB S-BOOT-14
     b.insert("lang".into(), Json::String(ctx.lang.clone()));
     b.insert("__messages".into(), snapshot::value(snap, "__messages"));
-    // add_timezone_info.
-    // STUB S-BOOT-15
+    // add_timezone_info: `momentjs.update(sysdefaults.time_zone, {"zones": {}, "rules": {}, "links": {}})`.
     b.insert(
         "timezone_info".into(),
-        snapshot::value(snap, "timezone_info"),
+        momentjs::timezone_info(sys_time_zone.as_ref())?,
     );
     load_conf_settings(ctx, b);
     // load_print: Print Settings (get_singles_dict mentah) + print_css.

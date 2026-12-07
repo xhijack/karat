@@ -1,4 +1,4 @@
-//! STUB S-BOOT-01..16: key boot yang belum di-port, diisi nilai rekaman oracle (`data/boot-administrator.json`,
+//! STUB S-BOOT-01..14, S-BOOT-16: key boot yang belum di-port, diisi nilai rekaman oracle (`data/boot-administrator.json`,
 //! dibuat `scripts/record-boot.sh`) dengan guard (boot.md §5.2).
 //!
 //! Guard: user `Administrator`, `versions`, `lang`, `sysdefaults.time_zone` sama dengan saat rekam, dan sha256
@@ -15,8 +15,10 @@ use std::sync::OnceLock;
 const SNAPSHOT_JSON: &str = include_str!("../../data/boot-administrator.json");
 const GUARD_SQL: &str = include_str!("../../data/boot-guard.sql");
 
-/// Key stub dalam urutan rekam, dengan ID stub masing-masing (docs/stubs.md).
-pub const STUB_KEYS: [(&str, &str); 16] = [
+/// Key stub dalam urutan rekam, dengan ID stub masing-masing (docs/stubs.md). Rekaman juga memuat
+/// `timezone_info` (S-BOOT-15 dihapus di M2): nilainya kini dihitung `boot::momentjs` dan rekamannya hanya dipakai
+/// uji pembanding.
+pub const STUB_KEYS: [(&str, &str); 15] = [
     // STUB S-BOOT-01
     ("page_info", "S-BOOT-01"),
     // STUB S-BOOT-02
@@ -45,8 +47,6 @@ pub const STUB_KEYS: [(&str, &str); 16] = [
     ("code_only_module_heirs", "S-BOOT-13"),
     // STUB S-BOOT-14
     ("__messages", "S-BOOT-14"),
-    // STUB S-BOOT-15
-    ("timezone_info", "S-BOOT-15"),
     // STUB S-BOOT-16
     ("print_css", "S-BOOT-16"),
 ];
@@ -200,8 +200,13 @@ mod tests {
         for (k, _) in STUB_KEYS {
             assert!(snap.keys.contains_key(k), "{k}");
         }
-        // Urutan key rekaman = urutan STUB_KEYS.
-        let order: Vec<&str> = snap.keys.keys().map(String::as_str).collect();
+        // Urutan key rekaman = urutan STUB_KEYS (ditambah `timezone_info` pembanding momentjs).
+        let order: Vec<&str> = snap
+            .keys
+            .keys()
+            .map(String::as_str)
+            .filter(|k| *k != "timezone_info")
+            .collect();
         let expected: Vec<&str> = STUB_KEYS.iter().map(|(k, _)| *k).collect();
         assert_eq!(order, expected);
     }
