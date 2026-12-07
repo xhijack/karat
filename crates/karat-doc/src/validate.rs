@@ -428,20 +428,27 @@ pub enum PyDatetime {
     Aware(PrimitiveDateTime, i32),
 }
 
-/// `get_datetime(value)` untuk nilai truthy: datetime/date dari DB, atau teks `datetime.fromisoformat` (Python
-/// 3.11+: `YYYY-MM-DD`, pemisah satu karakter, `HH[:MM[:SS[.f…]]]`, zona `Z`/`±HH:MM`). Teks lain butuh
-/// `dateutil.parser` (D-4).
+/// `get_datetime(value)` (`utils/data.py`) untuk nilai truthy (pemanggil memeriksa `if value`, jadi cabang
+/// `None -> now_datetime()` tidak terjangkau): datetime/date dari DB, list -> `datetime.datetime(list)`
+/// (`TypeError`), nilai bukan str lain (int, float, bool, dict) -> `is_invalid_date_string` -> None (DOC-6), atau
+/// teks `datetime.fromisoformat` (Python 3.11+: `YYYY-MM-DD`, pemisah satu karakter, `HH[:MM[:SS[.f…]]]`, zona
+/// `Z`/`±HH:MM`). Teks lain butuh `dateutil.parser` (D-4).
 pub fn get_datetime(value: &Value) -> FrappeResult<Option<PyDatetime>> {
     Ok(match value {
         Value::Datetime(dt) => Some(PyDatetime::Naive(*dt)),
         Value::Date(d) => Some(PyDatetime::Naive(d.midnight())),
+        Value::Json(Json::Array(_)) => {
+            return Err(FrappeError::new(
+                ExcType::TypeError,
+                "'list' object cannot be interpreted as an integer",
+            ));
+        }
+        Value::Time(_) => {
+            // STUB S-DOC-04: timedelta (kolom Time dari DB) dikembalikan apa adanya oleh upstream.
+            return Err(FrappeError::not_implemented("get_datetime untuk timedelta"));
+        }
         other => match pyval::as_str(other) {
-            None => {
-                // STUB S-DOC-04: get_datetime untuk tipe lain.
-                return Err(FrappeError::not_implemented(
-                    "get_datetime untuk nilai bukan teks",
-                ));
-            }
+            None => None,
             Some(s)
                 if s.is_empty() || s.starts_with("0001-01-01") || s.starts_with("0000-00-00") =>
             {
@@ -603,5 +610,29 @@ mod tests {
             Some(PyDatetime::Aware(datetime!(2026-12-07 05:05:16.831), 0))
         );
         assert_eq!(parse_iso_datetime("07-12-2026"), None);
+    }
+
+    /// DOC-6: `is_invalid_date_string` (bukan str -> None) dan `datetime.datetime(list)` (TypeError), seperti
+    /// `utils/data.py:get_datetime` di oracle (savedocs `modified=5` -> TimestampMismatchError,
+    /// `creation=true` -> CannotChangeConstantError, `modified=[1]` -> TypeError).
+    #[test]
+    fn get_datetime_nilai_bukan_teks() {
+        use serde_json::json;
+        for v in [
+            Value::Int(5),
+            Value::Float(1.5),
+            Value::Json(json!(true)),
+            Value::Json(json!({"a": 1})),
+            Value::Json(json!(18446744073709551615u64)),
+        ] {
+            assert_eq!(get_datetime(&v).unwrap(), None, "{v:?}");
+        }
+        let e = get_datetime(&Value::Json(json!([1]))).unwrap_err();
+        assert_eq!(e.exc, ExcType::TypeError);
+        assert_eq!(
+            e.exception_line(),
+            "TypeError: 'list' object cannot be interpreted as an integer"
+        );
+        assert_eq!(get_datetime(&Value::from("")).unwrap(), None);
     }
 }

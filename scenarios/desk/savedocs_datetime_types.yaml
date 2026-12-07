@@ -1,0 +1,64 @@
+# `utils/data.py:get_datetime` untuk nilai bukan teks dari klien (temuan review DOC-6): `is_invalid_date_string`
+# memberi None untuk int/float/bool/dict, sehingga `Document.check_if_latest` melempar TimestampMismatchError dan
+# `validate_set_only_once` (creation) CannotChangeConstantError; list menjadi `datetime.datetime(list)` ->
+# TypeError 500. Dokumen dibuat dulu lewat savedocs (FR-DOC-6, FR-DESK-3).
+name: desk/savedocs_datetime_types
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: insert dokumen
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-dttypes1, __islocal: 1, title: e2e-difftest-dttypes }
+        action: Save
+    expect_same: [status]
+    capture:
+      docname: "body.docs[0].name"
+      modified: "body.docs[0].modified"
+      creation: "body.docs[0].creation"
+
+  - name: modified int (TimestampMismatchError)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: "${docname}", title: e2e-difftest-dttypes, owner: Administrator, creation: "${creation}", modified: 5 }
+        action: Save
+    expect_same: [status, body]
+
+  - name: modified float dan dict
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: "${docname}", title: e2e-difftest-dttypes, owner: Administrator, creation: "${creation}", modified: { a: 1 } }
+        action: Save
+    expect_same: [status, body]
+
+  - name: modified list (TypeError 500)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: "${docname}", title: e2e-difftest-dttypes, owner: Administrator, creation: "${creation}", modified: [1] }
+        action: Save
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: creation bool (CannotChangeConstantError Created On)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: "${docname}", title: e2e-difftest-dttypes, owner: Administrator, creation: true, modified: "${modified}" }
+        action: Save
+    expect_same: [status, body]
