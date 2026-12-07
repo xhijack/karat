@@ -73,7 +73,8 @@ pub async fn handle(State(state): State<AppState>, req: Request) -> Response {
     let counter = karat_db::QueryCounter::current().unwrap_or_default();
     let proxy_read = state.timeouts.proxy_read;
     let (body_read_tx, body_read_rx) = tokio::sync::oneshot::channel();
-    let mut task = tokio::spawn(
+    // Terdaftar di `tasks`: shutdown menunggu siklus ini selesai walau klien sudah pergi (NFR-3, RF2-4).
+    let mut task = crate::tasks::spawn(
         counter
             .scope(cycle(state, req, body_read_tx))
             .instrument(span),

@@ -19,6 +19,7 @@ pub mod session;
 pub mod site;
 pub mod state;
 pub mod static_files;
+pub mod tasks;
 pub mod werkzeug;
 
 pub use registry::{
@@ -102,7 +103,8 @@ pub fn spawn_after_response(site: &str, user: &str, task: karat_core::BoxFuture<
         duration_ms = Empty,
     );
     let counter = karat_db::QueryCounter::new();
-    tokio::spawn(
+    // Ditunggu `serve` sebelum proses berhenti (NFR-3, RF2-4).
+    tasks::spawn(
         async move {
             let started = Instant::now();
             counter.clone().scope(task).await;
@@ -161,6 +163,14 @@ where
         if let Err(e) = t.await {
             return Err(std::io::Error::other(e));
         }
+    }
+    // Siklus request yang klien-nya sudah pergi dan pekerjaan after-response (`Session.update`) tetap diselesaikan,
+    // seperti graceful shutdown gunicorn (RF2-4).
+    if !tasks::drain(tasks::DRAIN_TIMEOUT).await {
+        tracing::warn!(
+            pending = tasks::pending(),
+            "task request/after-response belum selesai setelah batas waktu shutdown"
+        );
     }
     Ok(())
 }

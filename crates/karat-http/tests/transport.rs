@@ -159,3 +159,62 @@ async fn keep_alive_menganggur_ditutup() {
     assert!(text.starts_with("HTTP/1.1 200 "), "{text}");
     assert!(text.ends_with(r#"{"message":"pong"}"#), "{text}");
 }
+
+/// RF2-4 (NFR-3): shutdown menunggu siklus request yang klien-nya sudah pergi dan pekerjaan after-response
+/// (`Session.update`), seperti graceful shutdown gunicorn atas `ClosingIterator` request. Dulu `serve` kembali
+/// segera setelah koneksi selesai dan runtime membatalkan task itu.
+#[tokio::test]
+async fn shutdown_menunggu_task_request_dan_after_response() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let (_state, router) = common::setup_with("transport-drain", SITE_CONFIG, SHORT).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(karat_http::serve_with(
+        vec![listener],
+        router,
+        SHORT.header_read,
+        async move {
+            let _ = stop_rx.await;
+        },
+    ));
+
+    // Klien mengirim request lambat lalu pergi sebelum respons.
+    let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+    s.write_all(
+        format!(
+            "GET /api/method/frappe.test.slow?ms=600&tag=drain HTTP/1.1\r\nHost: {SITE}\r\n\r\n"
+        )
+        .as_bytes(),
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    drop(s);
+
+    // Pekerjaan after-response yang masih berjalan saat sinyal berhenti datang.
+    let after_done = Arc::new(AtomicBool::new(false));
+    let flag = after_done.clone();
+    karat_http::spawn_after_response(
+        SITE,
+        "Administrator",
+        Box::pin(async move {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            flag.store(true, Ordering::SeqCst);
+        }),
+    );
+
+    let _ = stop_tx.send(());
+    server.await.unwrap().unwrap();
+    assert!(
+        after_done.load(Ordering::SeqCst),
+        "serve harus menunggu after-response"
+    );
+    assert!(
+        common::slow_done("drain", Duration::ZERO).await
+            || common::slow_done("drain", Duration::from_millis(1)).await,
+        "serve harus menunggu siklus request yang klien-nya sudah pergi"
+    );
+}

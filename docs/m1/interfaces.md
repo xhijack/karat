@@ -81,7 +81,7 @@ uji sendiri (contoh `crates/karat-http/tests/common/mod.rs:TestSession`, `tests/
 | `resume(&self, ctx) -> BoxFuture<FrappeResult<()>>` | `auth.py:HTTPRequest.__init__`: request_ip, `LoginManager` (login atau resume), `set_lang`, `validate_csrf_token`, `init_cookies` | setelah `form_dict` jadi, kecuali OPTIONS |
 | `validate_auth(&self, ctx)` | `auth.py:validate_auth` (header `Authorization`) | setelah `resume`, semua method |
 | `on_error(&self, ctx, &err)` | `handle_exception`: `AuthenticationError` (kelas persis) -> `login_manager.clear_cookies()` | setiap exception non-Werkzeug, sebelum body error dibangun |
-| `finish(&self, ctx) -> Option<BoxFuture<'static, ()>>` | `sync_database`: `request.after_response.add(session.update)` | jalur sukses setelah commit/rollback; future dijalankan `karat_http::spawn_after_response(site, user, task)` setelah respons dibangun (task sendiri dengan span NFR-4 `after_response`; bawa `Arc<Site>`/pool sendiri) |
+| `finish(&self, ctx) -> Option<BoxFuture<'static, ()>>` | `sync_database`: `request.after_response.add(session.update)` | jalur sukses setelah commit/rollback; future dijalankan `karat_http::spawn_after_response(site, user, task)` setelah respons dibangun (task sendiri dengan span NFR-4 `after_response`; bawa `Arc<Site>`/pool sendiri). Task itu dan siklus request terdaftar di `karat_http::tasks`; `serve` menunggunya sebelum kembali (NFR-3, `tasks::DRAIN_TIMEOUT` 30 detik = `graceful_timeout` gunicorn, RF2-4). Pekerjaan latar lain yang harus selesai sebelum proses berhenti memakai `karat_http::tasks::spawn` |
 
 Kontrak untuk login: `resume` mengenali `ctx.request.path == "/api/method/login"` atau
 `ctx.form_dict["cmd"] == "login"`, lalu mengisi `ctx.response` (`message`, `home_page`, `full_name`) dan
