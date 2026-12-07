@@ -176,6 +176,8 @@ exc_types! {
     MySqlDataError as "DataError" => ("MySQLdb", Some(E::DatabaseError), None),
     /// `MySQLdb.InternalError`.
     InternalError => ("MySQLdb", Some(E::DatabaseError), None),
+    /// `MySQLdb.NotSupportedError`, mis. 1235 `ER_NOT_SUPPORTED_YET`.
+    NotSupportedError => ("MySQLdb", Some(E::DatabaseError), None),
 
     // werkzeug: `HTTPException` dijawab halaman HTML werkzeug (`e.get_response`), bukan body JSON Frappe.
     HTTPException => ("werkzeug.exceptions", Some(E::Exception), None),
@@ -346,35 +348,86 @@ impl fmt::Display for FrappeError {
 
 impl std::error::Error for FrappeError {}
 
+impl ExcType {
+    /// Kelas exception mysqlclient 2.2.7 untuk nomor error server (`MySQLdb/_mysql.c:_mysql_Exception`, dengan
+    /// `#ifdef` yang aktif di build oracle; diverifikasi lewat `SIGNAL ... MYSQL_ERRNO` ke MariaDB 11.8 di
+    /// container oracle, M2-D8). `WARN_NULL_TO_NOTNULL` (1263) tidak terdefinisi di header build itu, jadi
+    /// jatuh ke `OperationalError`.
+    pub fn from_mysql_errno(errno: u16) -> ExcType {
+        match errno {
+            // CR_COMMANDS_OUT_OF_SYNC, ER_DB_CREATE_EXISTS, ER_SYNTAX_ERROR, ER_PARSE_ERROR, ER_NO_SUCH_TABLE,
+            // ER_WRONG_DB_NAME, ER_WRONG_TABLE_NAME, ER_FIELD_SPECIFIED_TWICE, ER_INVALID_GROUP_FUNC_USE,
+            // ER_UNSUPPORTED_EXTENSION, ER_TABLE_MUST_HAVE_COLUMNS, ER_CANT_DO_THIS_DURING_AN_TRANSACTION.
+            2014 | 1007 | 1149 | 1064 | 1146 | 1102 | 1103 | 1110 | 1111 | 1112 | 1113 | 1179 => {
+                ExcType::ProgrammingError
+            }
+            // WARN_DATA_TRUNCATED, ER_WARN_DATA_OUT_OF_RANGE, ER_NO_DEFAULT, ER_PRIMARY_CANT_HAVE_NULL,
+            // ER_DATA_TOO_LONG, ER_DATETIME_FUNCTION_OVERFLOW.
+            1265 | 1264 | 1230 | 1171 | 1406 | 1441 => ExcType::MySqlDataError,
+            // ER_DUP_ENTRY, ER_DUP_UNIQUE, ER_NO_REFERENCED_ROW(_2), ER_ROW_IS_REFERENCED(_2),
+            // ER_CANNOT_ADD_FOREIGN, ER_NO_DEFAULT_FOR_FIELD, ER_BAD_NULL_ERROR.
+            1062 | 1169 | 1216 | 1452 | 1217 | 1451 | 1215 | 1364 | 1048 => ExcType::IntegrityError,
+            // ER_WARNING_NOT_COMPLETE_ROLLBACK, ER_NOT_SUPPORTED_YET, ER_FEATURE_DISABLED,
+            // ER_UNKNOWN_STORAGE_ENGINE.
+            1196 | 1235 | 1289 | 1286 => ExcType::NotSupportedError,
+            n if n < 1000 => ExcType::InternalError,
+            _ => ExcType::OperationalError,
+        }
+    }
+}
+
 impl FrappeError {
-    /// Error MariaDB yang upstream ubah menjadi exception Frappe di `database/database.py:Database.sql`:
+    /// `MySQLdb.<Kelas>((errno, pesan))`: `str(e)` = `(errno, 'pesan')` dengan `repr` Python untuk pesan.
+    pub fn mysqldb(errno: u16, message: &str) -> Self {
+        Self::new(
+            ExcType::from_mysql_errno(errno),
+            format!("({errno}, {})", crate::pystr::repr_str(message)),
+        )
+    }
+
+    /// Error server MariaDB sebagai exception yang dilihat klien oracle (`database/database.py:Database.sql`):
     /// `is_deadlocked` (1213 `ER_LOCK_DEADLOCK`, 1020 `ER_CHECKREAD`) -> `QueryDeadlockError(e)`, `is_timedout`
-    /// (1205 `ER_LOCK_WAIT_TIMEOUT`) -> `QueryTimeoutError(e)`. Pesannya `str(e)` MySQLdb: `(errno, 'pesan')`.
-    /// None untuk error lain.
+    /// (1205 `ER_LOCK_WAIT_TIMEOUT`) -> `QueryTimeoutError(e)`, `is_read_only_mode_error` (1792) ->
+    /// `frappe.throw(..., InReadOnlyMode)`; selain itu kelas mysqlclient apa adanya
+    /// ([`ExcType::from_mysql_errno`], M2-D8). None untuk error sqlx yang bukan error server.
     pub fn from_db_error(err: &sqlx::Error) -> Option<Self> {
         let sqlx::Error::Database(db) = err else {
             return None;
         };
         let my = db.try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>()?;
-        let exc = match my.number() {
-            1213 | 1020 => ExcType::QueryDeadlockError,
-            1205 => ExcType::QueryTimeoutError,
-            _ => return None,
-        };
-        Some(Self::new(
-            exc,
-            format!(
-                "({}, {})",
-                my.number(),
-                crate::pystr::repr_str(my.message())
-            ),
-        ))
+        let text = format!(
+            "({}, {})",
+            my.number(),
+            crate::pystr::repr_str(my.message())
+        );
+        Some(match my.number() {
+            1213 | 1020 => Self::new(ExcType::QueryDeadlockError, text),
+            1205 => Self::new(ExcType::QueryTimeoutError, text),
+            // Karat tidak membuka transaksi baca-saja (`in_read_only_transaction` selalu False).
+            1792 => {
+                let message = "Site is running in read only mode for maintenance or site update, this action can not be performed right now. Please try again later.";
+                let built = crate::messages::MsgPrint::new(message)
+                    .raise(ExcType::InReadOnlyMode)
+                    .indicator("red")
+                    .title("In Read Only Mode")
+                    .build();
+                Self {
+                    exc: ExcType::InReadOnlyMode,
+                    message: message.to_owned(),
+                    exc_id: built.exc_id.clone(),
+                    status_override: None,
+                    pending_message: Some(Box::new(built)),
+                    doctype: None,
+                }
+            }
+            n => Self::mysqldb(n, my.message()),
+        })
     }
 }
 
 impl From<sqlx::Error> for FrappeError {
     fn from(err: sqlx::Error) -> Self {
-        // STUB S-HTTP-16: error MariaDB selain deadlock/lock wait timeout belum dipetakan ke kelas MySQLdb.
+        // Error server dipetakan ke kelas MySQLdb; kegagalan koneksi/IO/decode tetap 500 `Exception`.
         FrappeError::from_db_error(&err).unwrap_or_else(|| FrappeError::internal(err))
     }
 }
@@ -525,5 +578,65 @@ mod tests {
         assert_eq!(e.exc.name(), "NotImplementedError");
         assert_eq!(e.message, "Karat M1: API v2");
         assert!(e.pending_message.is_some());
+    }
+
+    /// Pemetaan errno -> kelas MySQLdb, data dari oracle (`SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = n` lewat
+    /// MySQLdb 2.2.7 di container oracle ke DB pribadi): kelas dan `str(e)`.
+    #[test]
+    fn errno_mysqldb_seperti_oracle() {
+        let cases: &[(u16, &str)] = &[
+            (1, "InternalError"),
+            (999, "InternalError"),
+            (1000, "OperationalError"),
+            (1007, "ProgrammingError"),
+            (1048, "IntegrityError"),
+            (1052, "OperationalError"),
+            (1054, "OperationalError"),
+            (1062, "IntegrityError"),
+            (1064, "ProgrammingError"),
+            (1102, "ProgrammingError"),
+            (1113, "ProgrammingError"),
+            (1146, "ProgrammingError"),
+            (1149, "ProgrammingError"),
+            (1169, "IntegrityError"),
+            (1171, "DataError"),
+            (1179, "ProgrammingError"),
+            (1196, "NotSupportedError"),
+            (1205, "OperationalError"),
+            (1215, "IntegrityError"),
+            (1230, "DataError"),
+            (1235, "NotSupportedError"),
+            (1263, "OperationalError"),
+            (1264, "DataError"),
+            (1265, "DataError"),
+            (1286, "NotSupportedError"),
+            (1289, "NotSupportedError"),
+            (1292, "OperationalError"),
+            (1364, "IntegrityError"),
+            (1366, "OperationalError"),
+            (1406, "DataError"),
+            (1441, "DataError"),
+            (1451, "IntegrityError"),
+            (1452, "IntegrityError"),
+            (1969, "OperationalError"),
+            (4025, "OperationalError"),
+        ];
+        for (n, class) in cases {
+            let t = ExcType::from_mysql_errno(*n);
+            assert_eq!(t.name(), *class, "errno {n}");
+            assert_eq!(t.qualified_name(), format!("MySQLdb.{class}"), "errno {n}");
+            assert!(t.is_a(ExcType::DatabaseError));
+            assert_eq!(t.http_status_code(), 500);
+        }
+        let e = FrappeError::mysqldb(1054, "msg it's");
+        assert_eq!(
+            e.exception_line(),
+            "MySQLdb.OperationalError: (1054, \"msg it's\")"
+        );
+        assert!(e.pending_message.is_none());
+        assert_eq!(
+            FrappeError::mysqldb(1292, "x").exception_line(),
+            "MySQLdb.OperationalError: (1292, 'x')"
+        );
     }
 }

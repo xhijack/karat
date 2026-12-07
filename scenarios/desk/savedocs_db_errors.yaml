@@ -1,0 +1,32 @@
+# Error MariaDB saat savedocs menulis dokumen (M2-D8, temuan review M1 DOC-8): exception mysqlclient diteruskan
+# `database/database.py:Database.sql` apa adanya (500, `exc_type` kelas MySQLdb, `exception` `MySQLdb.<Kelas>:
+# (errno, 'pesan')`), kelasnya dari `MySQLdb/_mysql.c:_mysql_Exception`: 1264 (`ER_WARN_DATA_OUT_OF_RANGE`) ->
+# `DataError`, 1292 -> `OperationalError`. Pesan 1292 memuat nama database (beda di kedua sisi), jadi langkah itu
+# hanya membandingkan status, `exc_type`, dan awal baris `exception` lewat panjang key. Tidak ada yang tertulis.
+name: desk/savedocs_db_errors
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: Currency di luar jangkauan kolom (DataError 1264)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-dberr1, __islocal: 1, __unsaved: 1, title: e2e-difftest-dberr, rate: "1e30" }
+        action: Save
+    expect_same: [status, body]
+
+  - name: tanggal tidak sah (OperationalError 1292, pesan memuat nama DB)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-dberr2, __islocal: 1, __unsaved: 1, title: e2e-difftest-dberr, posting_date: abc }
+        action: Save
+    expect_same: [status, body.exc_type, body.$keys]

@@ -31,7 +31,11 @@ Temuan review M1 yang dibawa ke M2 (`target/review-m1-carry-m2.json`), bukan dip
 - **QRY-1** (`Meta.get_valid_columns` special doctype memakai kolom tabel): tahap S1. Selesai: `DocMeta::valid_columns`
   dengan `DocMeta::table_columns` yang diisi loader, skenario `scenarios/read/valid_columns_special.yaml`.
 - **QRY-4** dan **DOC-8** (kelas error MySQLdb, teks error MariaDB): tahap S5 (M2-D8). Kelas `ExcType` MySQLdb sudah
-  disediakan S1; pemetaan `DbError` ke kelas itu dan allowlist kolom milik S5.
+  disediakan S1; pemetaan `DbError` ke kelas itu dan allowlist kolom milik S5. Selesai: errno -> kelas di
+  `ExcType::from_mysql_errno` (diverifikasi ke mysqlclient oracle, juga untuk `sqlx::Error` langsung), skenario
+  `scenarios/read/query_mysqldb_errors.yaml` dan `scenarios/desk/savedocs_db_errors.yaml`. Stub **S-HTTP-16 lama**
+  (pemetaan kelas error MySQLdb, batch perbaikan M1 RF2-3) ditutup dan barisnya dihapus; nomor S-HTTP-16 kini bebas
+  untuk rute tulis S11 sesuai alokasi plan.md bagian 4.
 
 ## Keputusan
 

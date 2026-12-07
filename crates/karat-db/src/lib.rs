@@ -84,9 +84,10 @@ impl From<DbError> for FrappeError {
             DbError::NonFiniteFloat(_) => {
                 FrappeError::new(ExcType::ProgrammingError, err.to_string())
             }
-            // Deadlock dan lock wait timeout seperti `Database.sql` (`From<sqlx::Error>`).
+            // Error server MariaDB menjadi kelas MySQLdb, deadlock dan lock wait timeout seperti `Database.sql`
+            // (`From<sqlx::Error>`, M2-D8).
             DbError::Sqlx(e) => e.into(),
-            // STUB S-HTTP-16: error MariaDB lain belum dipetakan ke kelas MySQLdb.
+            // Kegagalan sisi Karat (config, decode, bind) tidak punya padanan di oracle.
             other => FrappeError::internal(other),
         }
     }

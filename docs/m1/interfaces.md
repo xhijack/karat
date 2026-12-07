@@ -433,7 +433,8 @@ Pengganti `frappe.local`, dibuat pipeline per request.
   `get_global(&mut ctx.db, key)`.
 - `DbError` -> `FrappeError` lewat `From` (dicatat): deadlock 1213/1020 -> `QueryDeadlockError`, lock wait timeout
   1205 -> `QueryTimeoutError` (pesan `(errno, 'pesan')`, `FrappeError::from_db_error`, juga untuk `sqlx::Error`
-  langsung), float tak hingga -> `MySQLdb.ProgrammingError`, selain itu 500 `Exception` (STUB S-HTTP-16).
+  langsung), float tak hingga -> `MySQLdb.ProgrammingError`, error server lain -> kelas MySQLdb
+  (`ExcType::from_mysql_errno`, M2 S5/M2-D8; stub S-HTTP-16 lama ditutup), kegagalan koneksi/IO -> 500 `Exception`.
 
 ## Error: `karat_core::{ExcType, FrappeError}`
 
