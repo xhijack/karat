@@ -198,7 +198,7 @@ mod tests {
     fn name_dari_argumen() {
         assert_eq!(name_arg(Some(&json!("x"))), Some("x".into()));
         assert_eq!(name_arg(Some(&json!(""))), None);
-        assert_eq!(name_arg(Some(&json!(5))), Some("5".into()));
+        assert_eq!(name_arg(Some(&json!(5))), Some(Value::Int(5)));
         assert_eq!(name_arg(Some(&json!(0))), None);
         assert_eq!(name_arg(None), None);
     }

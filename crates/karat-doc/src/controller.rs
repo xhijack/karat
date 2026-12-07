@@ -33,3 +33,52 @@ pub fn is_plain(meta: &DocMeta, use_: Use) -> bool {
     }
     use_ == Use::InternalInsert && meta.name == "Version"
 }
+
+/// `get_controller(doctype)` (`model/document.py:import_controller`) untuk nama DocType persis seperti yang diminta
+/// klien, setelah meta-nya ditemukan (`frappe.db.get_value("DocType", doctype, ...)` memakai kolasi MariaDB, jadi
+/// beda huruf atau spasi di akhir tetap cocok). Untuk DocType non-kustom, upstream memuat modul
+/// `<app>.<module>.doctype.<scrub(doctype)>` lalu kelas `doctype.replace(" ", "").replace("-", "")`; nama yang
+/// berbeda dari nama kanonis gagal di salah satunya (temuan review DOC-2):
+///
+/// - `scrub` berbeda (mis. spasi di akhir): `ImportError` `load_doctype_module`, `Module import failed for ...` +
+///   `Error: No module named '<paket>'`.
+/// - `scrub` sama (beda huruf): kelas tidak ada -> `ImportError(doctype)`.
+///
+/// DocType kustom memakai `Document` tanpa import dan nama apa adanya (D-4, STUB S-DOC-01).
+pub async fn check_requested_name(
+    ctx: &mut karat_core::Ctx,
+    requested: &str,
+    meta: &DocMeta,
+) -> karat_core::FrappeResult<()> {
+    use karat_core::{ExcType, FrappeError};
+    use karat_meta::modules::{doctype_package, scrub};
+    if requested == meta.name {
+        return Ok(());
+    }
+    if meta.custom() {
+        // STUB S-DOC-01: DocType kustom diminta dengan nama beda huruf/spasi (upstream memakai nama itu apa adanya).
+        return Err(FrappeError::not_implemented(format!(
+            "DocType kustom {} diminta sebagai {requested:?}",
+            meta.name
+        )));
+    }
+    if scrub(requested) != scrub(&meta.name) {
+        let module = meta.module().unwrap_or("Core").to_owned();
+        let Some(package) = doctype_package(ctx, &module, requested).await? else {
+            return Err(FrappeError::not_implemented(format!(
+                "modul DocType {requested:?} di luar pipeline request"
+            )));
+        };
+        return Err(FrappeError::new(
+            ExcType::ImportError,
+            format!(
+                "Module import failed for {requested}, the DocType you're trying to open might be deleted.\nError: No module named '{package}'"
+            ),
+        ));
+    }
+    let classname = |d: &str| d.replace([' ', '-'], "");
+    if classname(requested) != classname(&meta.name) {
+        return Err(FrappeError::new(ExcType::ImportError, requested));
+    }
+    Ok(())
+}

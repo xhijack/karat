@@ -1,0 +1,45 @@
+# `frappe.get_doc(doctype, name)` memanggil `model/document.py:get_controller` -> `import_controller` dengan nama
+# DocType persis dari klien: kolasi MariaDB menemukan baris DocType walau beda huruf atau spasi di akhir, tetapi
+# modul (`load_doctype_module`, `scrub`) atau kelas (`doctype.replace(" ", "")`) tidak ditemukan -> ImportError 500
+# (temuan review DOC-2). FR-DESK-3.
+name: read/getdoc_doctype_case
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: huruf kecil (kelas ktsimple tidak ada)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: kt simple, name: kt-simple-seed-1 }
+    expect_same: [status, body.exception, body.exc_type, body._server_messages, body.docs]
+
+  - name: huruf besar semua, dokumen tidak ada (ImportError lebih dulu)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT SIMPLE, name: tidak-ada }
+    expect_same: [status, body.exception, body.exc_type, body._server_messages]
+
+  - name: spasi di akhir (modul kt_simple_ tidak ada)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: "KT Simple ", name: kt-simple-seed-1 }
+    expect_same: [status, body.exception, body.exc_type, body._server_messages]
+
+  - name: doctype huruf kecil untuk DocType inti
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: doctype, name: tidak-ada }
+    expect_same: [status, body.exception, body.exc_type, body._server_messages]
+
+  - name: nama kanonis tetap jalan
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Simple, name: kt-simple-seed-1 }
+    expect_same: [status, body.docs]

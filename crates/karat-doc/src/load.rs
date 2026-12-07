@@ -41,6 +41,8 @@ pub async fn get_doc_by(
 ) -> FrappeResult<Option<Loaded>> {
     let metas = Metas::load(ctx, doctype).await?;
     let meta = metas.parent.clone();
+    // `get_doc(doctype, name)` memanggil `get_controller(doctype)` sebelum `load_from_db` (DOC-2).
+    crate::controller::check_requested_name(ctx, doctype, &meta).await?;
     if doctype == "DocType" || meta.is_virtual() {
         // STUB S-DOC-01: DocType (bootstrap khusus) dan DocType virtual (`controller.load_from_db`).
         return Err(FrappeError::not_implemented(format!(

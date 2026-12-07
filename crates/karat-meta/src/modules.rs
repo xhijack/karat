@@ -52,6 +52,27 @@ pub fn module_app(
     found.ok_or_else(|| MetaError::ModuleNotFound(module.to_owned()))
 }
 
+/// Nama paket Python direktori DocType `<app>.<scrub(module)>.doctype.<scrub(doctype)>` (`get_module_name` tanpa
+/// komponen terakhir), untuk pesan `ModuleNotFoundError` `load_doctype_module`. App dari `KARAT_APPS` (D-3) dan
+/// `installed_apps` site; di luar pipeline request (tanpa `ServerPaths`) None.
+pub async fn doctype_package(
+    ctx: &mut karat_core::Ctx,
+    module: &str,
+    doctype: &str,
+) -> Result<Option<String>, MetaError> {
+    let Some(paths) = karat_http::ServerPaths::of(ctx) else {
+        return Ok(None);
+    };
+    let installed = karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?;
+    let app = module_app(&paths.apps, &installed, module)?;
+    Ok(Some(format!(
+        "{}.{}.doctype.{}",
+        scrub(&app),
+        scrub(module),
+        scrub(doctype)
+    )))
+}
+
 /// Lokasi modul DocType: app dan path relatif ke paket app (`<scrub(module)>/doctype/<scrub(name)>`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DoctypeDir {

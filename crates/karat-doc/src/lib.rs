@@ -185,6 +185,8 @@ impl DocState {
     ) -> FrappeResult<Self> {
         let metas = Metas::load(ctx, doctype).await?;
         let meta = metas.parent.clone();
+        // `get_doc` memanggil `get_controller(doctype)` sebelum `Document(**d)` (DOC-2).
+        controller::check_requested_name(ctx, doctype, &meta).await?;
         let mut doc = Document::new(meta.name.clone());
         // `Document.__init__`: `self.name = None` sebelum `update(d)`.
         doc.set("name", Value::Null);
