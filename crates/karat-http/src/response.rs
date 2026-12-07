@@ -265,3 +265,78 @@ pub fn options_response() -> Response {
     );
     res
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use karat_core::{MsgPrint, RequestHead};
+    use std::sync::Arc;
+
+    fn ctx(path: &str) -> Ctx {
+        // Pool lazy tidak pernah tersambung dalam uji ini.
+        let opts = sqlx::mysql::MySqlConnectOptions::new()
+            .host("127.0.0.1")
+            .port(1);
+        let pool = sqlx::mysql::MySqlPoolOptions::new().connect_lazy_with(opts);
+        let site = Arc::new(karat_core::Site::with_memory_cache(
+            "test.localhost",
+            karat_core::SiteConfig::default(),
+            pool,
+        ));
+        Ctx::new(
+            site,
+            RequestHead::for_test("GET", path, &[]),
+            Arc::new(karat_core::SystemClock),
+            Arc::new(karat_core::SingleDoc::new("System Settings")),
+        )
+    }
+
+    async fn body(res: Response) -> Json {
+        let bytes = http_body_util::BodyExt::collect(res.into_body())
+            .await
+            .unwrap()
+            .to_bytes();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    /// `_link_error_with_message_log`: exception tanpa `__frappe_exc_id` menautkan pesan pertama tanpa id
+    /// (`None == None`, docs/m2/api.md 2.4); pesan ber-id tetap di `messages`.
+    #[tokio::test]
+    async fn v2_link_none_sama_dengan_none() {
+        let mut c = ctx("/api/v2/document/Nope");
+        c.message_log.push(
+            MsgPrint::new("thrown")
+                .raise(ExcType::ValidationError)
+                .build(),
+        );
+        c.message_log
+            .push(MsgPrint::new("does not have doctype access").build());
+        let err = FrappeError::new(ExcType::PermissionError, "");
+        let b = body(report_error(&mut c, &err, 403)).await;
+        assert_eq!(b["errors"][0]["type"], "PermissionError");
+        assert_eq!(b["errors"][0]["message"], "does not have doctype access");
+        assert_eq!(b["messages"].as_array().map(Vec::len), Some(1));
+        assert_eq!(b["messages"][0]["message"], "thrown");
+    }
+
+    /// Error dari `frappe.throw` menautkan pesannya sendiri (id sama) dan membuang `raise_exception`.
+    #[tokio::test]
+    async fn v2_link_exc_id() {
+        let mut c = ctx("/api/v2/method/nope");
+        let inner = c.throw(ExcType::AppNotInstalledError, "App nope is not installed");
+        let outer = c.throw(
+            ExcType::ValidationError,
+            format!("Failed to get method nope with {}", inner.message),
+        );
+        let b = body(report_error(&mut c, &outer, 417)).await;
+        assert_eq!(
+            b["errors"][0]["message"],
+            "Failed to get method nope with App nope is not installed"
+        );
+        assert!(b["errors"][0].get("raise_exception").is_none());
+        assert!(b["errors"][0].get("__frappe_exc_id").is_none());
+        assert_eq!(b["messages"][0]["message"], "App nope is not installed");
+        assert_eq!(b["messages"][0]["raise_exception"], 1);
+    }
+}
