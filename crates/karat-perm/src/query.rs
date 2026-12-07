@@ -17,6 +17,7 @@ use karat_db::query::plan::{
     PlanRequest, PlanType,
 };
 use karat_db::query::{QueryEnv, QueryError, QueryPermission, QueryResult};
+use karat_meta::query_env::CtxEnv;
 use std::collections::HashMap;
 use std::sync::Arc;
 use time::{PrimitiveDateTime, Weekday};
@@ -340,36 +341,20 @@ impl QueryPermission for PermEnv<'_> {
     }
 }
 
-/// `frappe.get_meta(doctype)`: tidak ada -> `None`.
-async fn meta_of(ctx: &mut Ctx, doctype: &str) -> QueryResult<Option<Arc<DocMeta>>> {
-    match karat_meta::get_meta(ctx, doctype).await {
-        Ok(m) => Ok(Some(m)),
-        Err(karat_meta::MetaError::NotFound { doctype: dt, .. }) if dt == "DocType" => Ok(None),
-        Err(e) => Err(q(FrappeError::from(e))),
-    }
-}
-
-/// `frappe.db.get_table_columns(doctype)`: kosong -> `None` (tabel tidak ada).
-async fn columns_of(ctx: &mut Ctx, doctype: &str) -> QueryResult<Option<Arc<Vec<String>>>> {
-    let cols = karat_meta::schema::table_columns(ctx, doctype)
-        .await
-        .map_err(|e| q(FrappeError::from(e)))?;
-    Ok((!cols.is_empty()).then_some(cols))
-}
-
 impl QueryEnv for PermEnv<'_> {
+    // Meta dan kolom tabel sama dengan lingkungan tanpa permission (`karat_meta::query_env::CtxEnv`).
     fn meta<'a>(
         &'a mut self,
         doctype: &'a str,
     ) -> BoxFuture<'a, QueryResult<Option<Arc<DocMeta>>>> {
-        Box::pin(meta_of(self.ctx, doctype))
+        Box::pin(async move { CtxEnv::new(self.ctx).meta(doctype).await })
     }
 
     fn table_columns<'a>(
         &'a mut self,
         doctype: &'a str,
     ) -> BoxFuture<'a, QueryResult<Option<Arc<Vec<String>>>>> {
-        Box::pin(columns_of(self.ctx, doctype))
+        Box::pin(async move { CtxEnv::new(self.ctx).table_columns(doctype).await })
     }
 
     fn tx(&mut self) -> &mut Tx {
