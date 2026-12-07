@@ -1,0 +1,79 @@
+# DIHASILKAN: karat-difftest gen; jangan diedit (sumber: crates/karat-difftest/matrix/read-filter.yaml)
+name: read/filter/eq_currency
+as: Administrator
+milestone: M2
+description: "Matriks filter `=` × Currency (KT Simple.rate) lewat reportview.get (db_query_compat, filter 4 elemen), frappe.client.get_list, dan /api/resource (qb); dibatasi `name like kt-m2-%`."
+headers: {Accept: application/json}
+steps:
+  - name: reportview.get 0
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      form: {doctype: KT Simple, fields: [name, rate], filters: [[KT Simple, name, like, "kt-m2-%"], [KT Simple, rate, "=", 0]], order_by: "`tabKT Simple`.`name` asc", start: 0, page_length: 100}
+    expect_same: [status, body, raw]
+  - name: frappe.client.get_list 0
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: {doctype: KT Simple, fields: [name, rate], filters: [[name, like, "kt-m2-%"], [rate, "=", 0]], order_by: name asc, limit_page_length: 100}
+    expect_same: [status, body, raw]
+  - name: /api/resource 0
+    request:
+      method: GET
+      path: /api/resource/KT Simple
+      query: {fields: [name, rate], filters: [[name, like, "kt-m2-%"], [rate, "=", 0]], order_by: name asc, limit_page_length: 100}
+    expect_same: [status, body, raw]
+  - name: reportview.get 1e-9
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      form: {doctype: KT Simple, fields: [name, rate], filters: [[KT Simple, name, like, "kt-m2-%"], [KT Simple, rate, "=", 1e-9]], order_by: "`tabKT Simple`.`name` asc", start: 0, page_length: 100}
+    expect_same: [status, body, raw]
+  - name: frappe.client.get_list 1e-9
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: {doctype: KT Simple, fields: [name, rate], filters: [[name, like, "kt-m2-%"], [rate, "=", 1e-9]], order_by: name asc, limit_page_length: 100}
+    expect_same: [status, body, raw]
+  - name: /api/resource 1e-9
+    request:
+      method: GET
+      path: /api/resource/KT Simple
+      query: {fields: [name, rate], filters: [[name, like, "kt-m2-%"], [rate, "=", 1e-9]], order_by: name asc, limit_page_length: 100}
+    expect_same: [status, body, raw]
+  - name: reportview.get 1234567.123456789
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      form: {doctype: KT Simple, fields: [name, rate], filters: [[KT Simple, name, like, "kt-m2-%"], [KT Simple, rate, "=", 1234567.123456789]], order_by: "`tabKT Simple`.`name` asc", start: 0, page_length: 100}
+    expect_same: [status, body, raw]
+  - name: frappe.client.get_list 1234567.123456789
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: {doctype: KT Simple, fields: [name, rate], filters: [[name, like, "kt-m2-%"], [rate, "=", 1234567.123456789]], order_by: name asc, limit_page_length: 100}
+    expect_same: [status, body, raw]
+  - name: /api/resource 1234567.123456789
+    request:
+      method: GET
+      path: /api/resource/KT Simple
+      query: {fields: [name, rate], filters: [[name, like, "kt-m2-%"], [rate, "=", 1234567.123456789]], order_by: name asc, limit_page_length: 100}
+    expect_same: [status, body, raw]
+  - name: reportview.get -1
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      form: {doctype: KT Simple, fields: [name, rate], filters: [[KT Simple, name, like, "kt-m2-%"], [KT Simple, rate, "=", -1]], order_by: "`tabKT Simple`.`name` asc", start: 0, page_length: 100}
+    expect_same: [status, body, raw]
+  - name: frappe.client.get_list -1
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: {doctype: KT Simple, fields: [name, rate], filters: [[name, like, "kt-m2-%"], [rate, "=", -1]], order_by: name asc, limit_page_length: 100}
+    expect_same: [status, body, raw]
+  - name: /api/resource -1
+    request:
+      method: GET
+      path: /api/resource/KT Simple
+      query: {fields: [name, rate], filters: [[name, like, "kt-m2-%"], [rate, "=", -1]], order_by: name asc, limit_page_length: 100}
+    expect_same: [status, body, raw]

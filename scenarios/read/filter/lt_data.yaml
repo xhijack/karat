@@ -1,0 +1,43 @@
+# DIHASILKAN: karat-difftest gen; jangan diedit (sumber: crates/karat-difftest/matrix/read-filter.yaml)
+name: read/filter/lt_data
+as: Administrator
+milestone: M2
+description: "Matriks filter `<` × Data (KT Simple.title) lewat reportview.get (db_query_compat, filter 4 elemen), frappe.client.get_list, dan /api/resource (qb); dibatasi `name like kt-m2-%`."
+headers: {Accept: application/json}
+steps:
+  - name: "reportview.get \"B\""
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      form: {doctype: KT Simple, fields: [name, title], filters: [[KT Simple, name, like, "kt-m2-%"], [KT Simple, title, "<", B]], order_by: "`tabKT Simple`.`name` asc", start: 0, page_length: 100}
+    expect_same: [status, body, raw]
+  - name: "frappe.client.get_list \"B\""
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: {doctype: KT Simple, fields: [name, title], filters: [[name, like, "kt-m2-%"], [title, "<", B]], order_by: name asc, limit_page_length: 100}
+    expect_same: [status, body, raw]
+  - name: "/api/resource \"B\""
+    request:
+      method: GET
+      path: /api/resource/KT Simple
+      query: {fields: [name, title], filters: [[name, like, "kt-m2-%"], [title, "<", B]], order_by: name asc, limit_page_length: 100}
+    expect_same: [status, body, raw]
+  - name: "reportview.get \"alpha\""
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      form: {doctype: KT Simple, fields: [name, title], filters: [[KT Simple, name, like, "kt-m2-%"], [KT Simple, title, "<", alpha]], order_by: "`tabKT Simple`.`name` asc", start: 0, page_length: 100}
+    expect_same: [status, body, raw]
+  - name: "frappe.client.get_list \"alpha\""
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: {doctype: KT Simple, fields: [name, title], filters: [[name, like, "kt-m2-%"], [title, "<", alpha]], order_by: name asc, limit_page_length: 100}
+    expect_same: [status, body, raw]
+  - name: "/api/resource \"alpha\""
+    request:
+      method: GET
+      path: /api/resource/KT Simple
+      query: {fields: [name, title], filters: [[name, like, "kt-m2-%"], [title, "<", alpha]], order_by: name asc, limit_page_length: 100}
+    expect_same: [status, body, raw]

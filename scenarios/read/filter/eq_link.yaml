@@ -1,0 +1,61 @@
+# DIHASILKAN: karat-difftest gen; jangan diedit (sumber: crates/karat-difftest/matrix/read-filter.yaml)
+name: read/filter/eq_link
+as: Administrator
+milestone: M2
+description: "Matriks filter `=` × Link User (KT Simple.user) lewat reportview.get (db_query_compat, filter 4 elemen), frappe.client.get_list, dan /api/resource (qb); dibatasi `name like kt-m2-%`."
+headers: {Accept: application/json}
+steps:
+  - name: "reportview.get \"Administrator\""
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      form: {doctype: KT Simple, fields: [name, user], filters: [[KT Simple, name, like, "kt-m2-%"], [KT Simple, user, "=", Administrator]], order_by: "`tabKT Simple`.`name` asc", start: 0, page_length: 100}
+    expect_same: [status, body, raw]
+  - name: "frappe.client.get_list \"Administrator\""
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: {doctype: KT Simple, fields: [name, user], filters: [[name, like, "kt-m2-%"], [user, "=", Administrator]], order_by: name asc, limit_page_length: 100}
+    expect_same: [status, body, raw]
+  - name: "/api/resource \"Administrator\""
+    request:
+      method: GET
+      path: /api/resource/KT Simple
+      query: {fields: [name, user], filters: [[name, like, "kt-m2-%"], [user, "=", Administrator]], order_by: name asc, limit_page_length: 100}
+    expect_same: [status, body, raw]
+  - name: "reportview.get \"user_limited@example.com\""
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      form: {doctype: KT Simple, fields: [name, user], filters: [[KT Simple, name, like, "kt-m2-%"], [KT Simple, user, "=", user_limited@example.com]], order_by: "`tabKT Simple`.`name` asc", start: 0, page_length: 100}
+    expect_same: [status, body, raw]
+  - name: "frappe.client.get_list \"user_limited@example.com\""
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: {doctype: KT Simple, fields: [name, user], filters: [[name, like, "kt-m2-%"], [user, "=", user_limited@example.com]], order_by: name asc, limit_page_length: 100}
+    expect_same: [status, body, raw]
+  - name: "/api/resource \"user_limited@example.com\""
+    request:
+      method: GET
+      path: /api/resource/KT Simple
+      query: {fields: [name, user], filters: [[name, like, "kt-m2-%"], [user, "=", user_limited@example.com]], order_by: name asc, limit_page_length: 100}
+    expect_same: [status, body, raw]
+  - name: "reportview.get \"\""
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      form: {doctype: KT Simple, fields: [name, user], filters: [[KT Simple, name, like, "kt-m2-%"], [KT Simple, user, "=", ""]], order_by: "`tabKT Simple`.`name` asc", start: 0, page_length: 100}
+    expect_same: [status, body, raw]
+  - name: "frappe.client.get_list \"\""
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: {doctype: KT Simple, fields: [name, user], filters: [[name, like, "kt-m2-%"], [user, "=", ""]], order_by: name asc, limit_page_length: 100}
+    expect_same: [status, body, raw]
+  - name: "/api/resource \"\""
+    request:
+      method: GET
+      path: /api/resource/KT Simple
+      query: {fields: [name, user], filters: [[name, like, "kt-m2-%"], [user, "=", ""]], order_by: name asc, limit_page_length: 100}
+    expect_same: [status, body, raw]

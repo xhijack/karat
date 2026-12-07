@@ -1,0 +1,25 @@
+# DIHASILKAN: karat-difftest gen; jangan diedit (sumber: crates/karat-difftest/matrix/read-filter.yaml)
+name: read/filter/descendants_of_tree_perm
+as: user_perm@example.com
+milestone: M2
+description: "Matriks filter `descendants of` × Link KT Tree (nested set) (KT Types.tree_node) lewat reportview.get (db_query_compat, filter 4 elemen), frappe.client.get_list, dan /api/resource (qb); dibatasi `name like ktt-%`."
+headers: {Accept: application/json}
+steps:
+  - name: "reportview.get \"tree-root\""
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      form: {doctype: KT Types, fields: [name, tree_node], filters: [[KT Types, name, like, "ktt-%"], [KT Types, tree_node, descendants of, tree-root]], order_by: "`tabKT Types`.`name` asc", start: 0, page_length: 100}
+    expect_same: [status, body, raw]
+  - name: "frappe.client.get_list \"tree-root\""
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: {doctype: KT Types, fields: [name, tree_node], filters: [[name, like, "ktt-%"], [tree_node, descendants of, tree-root]], order_by: name asc, limit_page_length: 100}
+    expect_same: [status, body, raw]
+  - name: "/api/resource \"tree-root\""
+    request:
+      method: GET
+      path: /api/resource/KT Types
+      query: {fields: [name, tree_node], filters: [[name, like, "ktt-%"], [tree_node, descendants of, tree-root]], order_by: name asc, limit_page_length: 100}
+    expect_same: [status, body, raw]

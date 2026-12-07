@@ -1,0 +1,43 @@
+# DIHASILKAN: karat-difftest gen; jangan diedit (sumber: crates/karat-difftest/matrix/read-filter.yaml)
+name: read/filter/like_texteditor
+as: Administrator
+milestone: M2
+description: "Matriks filter `like` × Text Editor (KT Simple.notes) lewat reportview.get (db_query_compat, filter 4 elemen), frappe.client.get_list, dan /api/resource (qb); dibatasi `name like kt-m2-%`."
+headers: {Accept: application/json}
+steps:
+  - name: "reportview.get \"%tebal%\""
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      form: {doctype: KT Simple, fields: [name, notes], filters: [[KT Simple, name, like, "kt-m2-%"], [KT Simple, notes, like, "%tebal%"]], order_by: "`tabKT Simple`.`name` asc", start: 0, page_length: 100}
+    expect_same: [status, body, raw]
+  - name: "frappe.client.get_list \"%tebal%\""
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: {doctype: KT Simple, fields: [name, notes], filters: [[name, like, "kt-m2-%"], [notes, like, "%tebal%"]], order_by: name asc, limit_page_length: 100}
+    expect_same: [status, body, raw]
+  - name: "/api/resource \"%tebal%\""
+    request:
+      method: GET
+      path: /api/resource/KT Simple
+      query: {fields: [name, notes], filters: [[name, like, "kt-m2-%"], [notes, like, "%tebal%"]], order_by: name asc, limit_page_length: 100}
+    expect_same: [status, body, raw]
+  - name: "reportview.get \"<p>%\""
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      form: {doctype: KT Simple, fields: [name, notes], filters: [[KT Simple, name, like, "kt-m2-%"], [KT Simple, notes, like, "<p>%"]], order_by: "`tabKT Simple`.`name` asc", start: 0, page_length: 100}
+    expect_same: [status, body, raw]
+  - name: "frappe.client.get_list \"<p>%\""
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: {doctype: KT Simple, fields: [name, notes], filters: [[name, like, "kt-m2-%"], [notes, like, "<p>%"]], order_by: name asc, limit_page_length: 100}
+    expect_same: [status, body, raw]
+  - name: "/api/resource \"<p>%\""
+    request:
+      method: GET
+      path: /api/resource/KT Simple
+      query: {fields: [name, notes], filters: [[name, like, "kt-m2-%"], [notes, like, "<p>%"]], order_by: name asc, limit_page_length: 100}
+    expect_same: [status, body, raw]

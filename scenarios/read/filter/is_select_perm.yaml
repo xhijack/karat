@@ -1,0 +1,43 @@
+# DIHASILKAN: karat-difftest gen; jangan diedit (sumber: crates/karat-difftest/matrix/read-filter.yaml)
+name: read/filter/is_select_perm
+as: user_perm@example.com
+milestone: M2
+description: "Matriks filter `is` × Select (KT Simple.status) lewat reportview.get (db_query_compat, filter 4 elemen), frappe.client.get_list, dan /api/resource (qb); dibatasi `name like kt-m2-%`."
+headers: {Accept: application/json}
+steps:
+  - name: "reportview.get \"set\""
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      form: {doctype: KT Simple, fields: [name, status], filters: [[KT Simple, name, like, "kt-m2-%"], [KT Simple, status, is, set]], order_by: "`tabKT Simple`.`name` asc", start: 0, page_length: 100}
+    expect_same: [status, body, raw]
+  - name: "frappe.client.get_list \"set\""
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: {doctype: KT Simple, fields: [name, status], filters: [[name, like, "kt-m2-%"], [status, is, set]], order_by: name asc, limit_page_length: 100}
+    expect_same: [status, body, raw]
+  - name: "/api/resource \"set\""
+    request:
+      method: GET
+      path: /api/resource/KT Simple
+      query: {fields: [name, status], filters: [[name, like, "kt-m2-%"], [status, is, set]], order_by: name asc, limit_page_length: 100}
+    expect_same: [status, body, raw]
+  - name: "reportview.get \"not set\""
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      form: {doctype: KT Simple, fields: [name, status], filters: [[KT Simple, name, like, "kt-m2-%"], [KT Simple, status, is, not set]], order_by: "`tabKT Simple`.`name` asc", start: 0, page_length: 100}
+    expect_same: [status, body, raw]
+  - name: "frappe.client.get_list \"not set\""
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: {doctype: KT Simple, fields: [name, status], filters: [[name, like, "kt-m2-%"], [status, is, not set]], order_by: name asc, limit_page_length: 100}
+    expect_same: [status, body, raw]
+  - name: "/api/resource \"not set\""
+    request:
+      method: GET
+      path: /api/resource/KT Simple
+      query: {fields: [name, status], filters: [[name, like, "kt-m2-%"], [status, is, not set]], order_by: name asc, limit_page_length: 100}
+    expect_same: [status, body, raw]
