@@ -96,30 +96,15 @@ pub(super) fn load_conf_settings(ctx: &Ctx, b: &mut Map<String, Json>) {
 pub const UNSEEN_NOTES_KEY: &str = "unseen_notes::";
 
 /// `note.py:get_unseen_notes()`: `frappe.cache.get_value(f"unseen_notes::{frappe.session.user}") or []`. Kunci itu
-/// diisi hook `on_login` `note._get_unseen_notes` dengan user sesi saat hook berjalan (bug upstream: login menulis
-/// kunci `Guest`, logout menulis kunci user yang keluar; docs/m2/infra.md 2.5).
-pub(super) async fn unseen_notes(ctx: &mut Ctx, user: &str) -> FrappeResult<Json> {
+/// diisi hook `on_login`/`on_logout` `note._get_unseen_notes` (`karat_auth::hooks::unseen_notes`) dengan user sesi
+/// saat hook berjalan (bug upstream yang ditiru: login menulis kunci `Guest`, logout menulis kunci user yang keluar;
+/// docs/m2/infra.md 2.5), jadi kunci yang tidak ada = `[]` walau ada Note yang berlaku, seperti upstream.
+pub(super) async fn unseen_notes(ctx: &Ctx, user: &str) -> FrappeResult<Json> {
     let v: Option<Json> = ctx
         .site
         .cache
         .get(&format!("{UNSEEN_NOTES_KEY}{user}"))
         .await?;
-    if v.is_none() {
-        // STUB S-BOOT-23: penulis kunci (hook `on_login`, S-AUTH-02) belum ada; selama itu kunci yang tidak ada
-        // hanya sah bila tidak ada Note `notify_on_login` yang masih berlaku (fail-closed).
-        let now = Value::Datetime(ctx.now()?);
-        let live = pluck(
-            ctx,
-            "SELECT `name` FROM `tabNote` WHERE `notify_on_login` = 1 AND `expire_notification_on` > ? LIMIT 1",
-            &[now],
-        )
-        .await?;
-        if !live.is_empty() {
-            return Err(ctx.not_implemented(
-                "boot notes: unseen_notes belum diisi hook on_login (Note notify_on_login ada)",
-            ));
-        }
-    }
     Ok(v.filter(karat_core::pystr::truthy)
         .unwrap_or_else(|| json!([])))
 }

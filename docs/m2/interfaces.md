@@ -470,7 +470,7 @@ www::env::{WwwEnv::is_fresh(&apps), WwwEnv::sources(), SourceFiles}; www::assets
 | `metadata_version` | Redis | `metadata_version` (JSON string) | `reset_metadata_version` (dipanggil `clear_doctype_cache`) |
 | `_user_settings` | Redis | hash `_user_settings`, field `<dt>::<user>`, nilai JSON string `json.dumps` | sinkron `__UserSettings` M5 (S-META-02) |
 | `bootinfo` | Redis | hash `bootinfo`, field user, nilai = keluaran `get_bootinfo()` (objek JSON) | `clear_user_cache` saat login (S12: `karat_auth::session::USER_CACHE_KEYS`) |
-| `unseen_notes::<user>` | Redis (baca di boot) | string JSON list | penulis hook `on_login` (S12, S-BOOT-23) |
+| `unseen_notes::<user>` | Redis (baca di boot, `boot/keys.rs:unseen_notes`) | string JSON list | ditulis hook `on_login`/`on_logout` `karat_auth::hooks::unseen_notes` (S12); kunci tidak ada = `[]` |
 | `insert_queue_for_<dt>` | Redis | list, teks `py_json_dumps` | `save_to_db` M5 (S-MISC-04) |
 
 - Kontrak boot dari cache (infra.md 2.4): disimpan tepat setelah `get_bootinfo()` (sebelum `messages`/`change_log`);
