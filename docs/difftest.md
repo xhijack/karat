@@ -240,6 +240,11 @@ Tanpa kunjungan `/desk` sesi belum punya token CSRF, sehingga POST lolos tanpa h
 | `read/as_user_limited`, `read/as_user_perm` (M2) | Login harness sebagai user uji lain; User Permission membatasi list ke seed-1, `getdoc` seed-2 403 |
 | `read/lifecycle_*` | Siklus request `app.py` (method HTTP, method tak dikenal, `form_dict`, body error); ditulis tahap S1 |
 | `write/insert_simple_mandatory` (M3) | Contoh SPEC lampiran C lewat `/api/resource` |
+| `www/login`, `www/login_redirect` | `/login` Guest (HTML `raw` byte demi byte, `Link`, cookie Guest), `/` Guest, HEAD; sudah login: 301 `/desk`, `redirect-to` relatif/asing/non-ASCII (tahap S3) |
+| `www/desk_guest` | `/desk` dan `/desk/*` tanpa sesi: 301 `/login?redirect-to=` (`quote_plus` path ter-decode), POST |
+| `www/website_script`, `www/website_script_admin` | `/website_script.js` Guest dan Administrator: `Cache-Control: public`, tanpa cookie |
+| `www/redirects` | Rewrite nginx (slash akhir, `.html`, `index.html`, juga `/api` POST) dan hook `website_redirects` (`/app*`, `/apps`) |
+| `www/assets` | `/assets/**`: MIME, `ETag`, `Last-Modified`, Range 206/416, 304, 404, 405, header keamanan nginx |
 
 Aturan untuk penulis skenario:
 
@@ -252,8 +257,8 @@ Aturan untuk penulis skenario:
 
 ## Batasan yang diketahui
 
-- Halaman HTML (`/login`, `/desk` dan boot) belum punya skenario; boot butuh normalisasi tambahan
-  (`metadata_version`, `from_cache`, `change_log`, `user.recent`, list dari `set()` lewat `unordered`) yang
-  ditulis bersama tahap boot.
+- `/desk` dengan sesi (shell + boot) belum punya skenario selain `auth/csrf` langkah 2; boot butuh normalisasi
+  tambahan (`metadata_version`, `from_cache`, `change_log`, `user.recent`, list dari `set()` lewat `unordered`)
+  yang ditulis bersama tahap boot. `/login`, redirect, `/website_script.js`, dan aset sudah (`scenarios/www/`).
 - Format teks angka di luar beda int/float hanya terlihat di `raw`.
 - `_server_messages` hanya di-parse di tingkat atas body.

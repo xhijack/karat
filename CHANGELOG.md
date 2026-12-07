@@ -33,6 +33,22 @@
   CSRF (`validate_csrf_token`, `get_or_create_csrf_token` untuk `/desk`); logout nyata
   (`frappe.handler.logout`); `frappe.auth.get_logged_user`; `get_language`. Stub `S-AUTH-01..10`, deviasi
   DEV-7, DEV-8. Skenario `scenarios/auth/` (login, sesi kedaluwarsa, logout Guest, CSRF).
+- Hooks app sebagai manifest statis (D-12, gaps G3, tahap S3): `karat-sdk::hooks` berisi port `hooks.py`
+  frappe dan karat_fixtures, digabung seperti `frappe/__init__.py:_load_app_hooks`/`append_hook`, diuji sama
+  persis (nilai, tipe, urutan key) dengan dump `frappe.get_hooks()` oracle. `override_whitelisted_methods`
+  dipasang ke `Registry`.
+- Lapisan nginx dan aset statis (FR-API-6 bagian `/assets`, www §2.13, tahap S3): `karat_http::nginx`
+  (`/assets/**` dari `KARAT_ASSETS`, rewrite slash akhir/`.html`/`index.html` 301, `/protected/` 404, file
+  publik site, `Content-disposition` `/files/*.html|svg|xml`, lima header keamanan) dan
+  `karat_http::static_files` (MIME `mime.types`, `ETag`, `Last-Modified`, 304 exact, 412, Range 206/416 dan
+  multipart, HEAD, 405). Deviasi DEV-10 (gzip, `Server`, reason phrase).
+- Halaman web (FR-DESK-1, tahap S3): `karat_desk::www` merender template upstream dari `KARAT_APPS` dengan
+  minijinja (override `templates/web.html`), `/login` (Guest: HTML identik byte demi byte dengan oracle, boot
+  web, `Link` preload; sudah login: 301 `sanitize_redirect`), `/` Guest, `/website_script.js` (heuristik
+  `Cache-Control: public` 10 menit), `/desk` dan `/desk/*` (Guest: 301 ke `/login?redirect-to=`; user:
+  shell `www/desk.html` + CSRF dengan commit, boot menunggu tahap boot), redirect `website_redirects`
+  `/app*` dan `route_redirects`. Stub `S-WWW-01..13`, deviasi DEV-9 (Flow launcher, D-9). Skenario
+  `scenarios/www/` (7 skenario, 34 langkah) dan project Playwright `www`.
 
 ### Infrastruktur
 - CI lokal menggantikan GitHub Actions (ADR 0001): `scripts/ci.sh`, `make ci`, `make ci-full`, hook

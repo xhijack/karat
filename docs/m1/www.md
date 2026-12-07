@@ -537,11 +537,11 @@ Perilaku nginx untuk `/assets` [O]:
 | file ada | 200, `Content-Length`, `Last-Modified` (mtime), `ETag: "<mtime hex>-<size hex>"`, `Accept-Ranges: bytes`, 5 header keamanan. **Tanpa `Cache-Control`/`Expires`**, tanpa cookie |
 | MIME (`/etc/nginx/mime.types`) | `.js` `application/javascript`; `.css` `text/css`; `.svg` `image/svg+xml`; `.woff2` `font/woff2`; `.woff` `font/woff`; `.mp3` `audio/mpeg`; `.json` `application/json`; `.png` `image/png`; `.map` dan tak dikenal `application/octet-stream` |
 | `Accept-Encoding: gzip` | gzip on-the-fly bila tipe ada di `gzip_types` dan ≥256 byte: `Content-Encoding: gzip`, chunked, `ETag` jadi weak `W/"…"`, `Vary: Accept-Encoding`. woff2 dan mp3 tidak dikompres. `Vary` juga muncul tanpa permintaan gzip untuk tipe yang bisa dikompres. Tidak ada brotli |
-| `If-None-Match` cocok / `If-Modified-Since` ≥ mtime | 304 |
-| `Range: bytes=0-` | 206, `Content-Range: bytes 0-9742/9743` |
+| `If-None-Match` cocok / `If-Modified-Since` **sama persis** dengan mtime (`if_modified_since exact`; tanggal lebih baru tetap 200, dicek ulang S3) | 304 |
+| `Range: bytes=0-` | 206, `Content-Range: bytes 0-9742/9743`. Beberapa rentang -> `multipart/byteranges` (boundary penghitung per proses), tidak terpenuhi -> 416 + `Content-Range: bytes */<len>` [O, S3] |
 | file tidak ada, direktori (`/assets/frappe`, `/assets/frappe/`) | 404 `text/html` body HTML nginx 146 byte |
 | `HEAD` | 200 tanpa body |
-| `POST` | 405 Not Allowed |
+| `POST` (dan method lain selain GET/HEAD) | 405 Not Allowed bila file ada; 404 bila tidak (try_files lebih dulu) [O, S3] |
 | `..` | dinormalisasi nginx sebelum location, sehingga tidak bisa keluar dari root (`/assets/../x` jatuh ke Frappe → 404) |
 | query string (`?v=`) | diabaikan |
 
@@ -1134,3 +1134,29 @@ Hasil:
 - `syntax`: `dict(a, **b)` ok, `self.block()` ok, `from` sebelum `extends` ok, `.format()` ok,
   `for … if` ok, `ignore missing` ok, `none` dan bool dicetak `None`/`True` seperti Python, float `0.1`
   dan `1.0` ok.
+
+## Lampiran B: koreksi dan hasil implementasi (tahap S3, 7 Des 2026)
+
+Implementasi: `crates/karat-http/src/{nginx,static_files}.rs`, `crates/karat-desk/src/www/`,
+`crates/karat-sdk/src/hooks/`. Antarmuka di [interfaces.md](interfaces.md).
+
+- Keputusan §5.4 dijalankan: minijinja 3.1 + template upstream dari `KARAT_APPS` (D-3) + override
+  `crates/karat-desk/templates/web.html`. `/login` Guest identik byte demi byte dengan oracle (selain
+  `sitename`), termasuk boot web, meta tag, footer konstanta, dan `Link`; shell `/desk` identik setelah boot,
+  CSRF, dan Flow launcher dinormalkan (`crates/karat-desk/tests/www_render.rs`, difftest `scenarios/www/`).
+- `/` untuk Guest merender halaman login dengan `X-Page-Name: login` (`resolve_path` -> `get_home_page()`)
+  [O]. Untuk user login: D-4 (`S-WWW-08`).
+- `Location` semua respons halaman melewati `werkzeug.urls.iri_to_uri` (`Response.get_wsgi_headers`):
+  `redirect-to` dengan spasi/non-ASCII di-quote, hostname diturunkan ke huruf kecil [S, O].
+- Rewrite nginx `location /` juga berlaku untuk `/api/...` dan POST (`POST /api/method/ping/` -> 301) [O].
+  Bila URI mentah memuat `%`, capture di `Location` di-escape (spasi, `"`, `#`, `%`, kontrol, byte >= 0x7F);
+  tanpa `%` disalin apa adanya [O].
+- `/assets/../x`: nginx menormalkan untuk pemilihan location tetapi meneruskan URI mentah ke Frappe (404
+  `X-Page-Name: 404`) [O]. Karat meneruskan path mentah ke siklus Frappe (D-4 `S-WWW-01`).
+- Nomor deviasi akhir: Flow launcher = DEV-9; gzip/`Server`/reason phrase nginx = DEV-10 (usulan DEV-8
+  "header keamanan dan ETag" tidak perlu: keduanya ditiru). Usulan DEV-7 (bahasa Guest selalu `en`) tidak
+  dipakai: bahasa dinegosiasikan nyata oleh `karat-auth` (S2), teks template tetap Inggris sebagai stub
+  `S-WWW-03`.
+- Footer `web_block` = `S-WWW-02`; social login/LDAP/hook signup = `S-WWW-11`; Website Route Meta =
+  `S-WWW-10`; path website lain = `S-WWW-01` (D-4, bukan 404 seperti usulan §5.2, karena D-4 mengikat).
+- Hooks (§7.4) memakai manifest Rust `karat-sdk::hooks` (D-12), bukan JSON dump; dump oracle hanya fixture uji.

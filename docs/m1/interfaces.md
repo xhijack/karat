@@ -112,6 +112,55 @@ sebelum CSRF dan memakai sesi baru; login gagal tidak mengirim cookie; `Authenti
 koneksi pool sendiri (keputusan ambang diambil saat respons dibangun). Uji DB: `crates/karat-auth/tests/auth_db.rs`
 (`KARAT_TEST_SITES`), termasuk handler web uji yang memanggil `get_or_create_csrf_token`.
 
+## Halaman web, aset, dan hooks (tahap S3)
+
+### `karat_sdk::hooks` (D-12)
+
+- `hooks::get_hooks(&installed_apps) -> Result<Arc<Hooks>, HooksError>` = `frappe.get_hooks()`;
+  `hooks::app_hooks(app)` = `frappe.get_hooks(app_name=app)`; `hooks::site_hooks(&site).await` memakai
+  `installed_apps` site (error `SiteHooksError` -> `FrappeError` lewat `?`).
+- `Hooks::list(hook) -> &[Json]` (default `[]`), `strs(hook)`, `dict(hook)`, `get(hook)`, `as_map()`. Nilai
+  sudah digabung seperti upstream: skalar menjadi list, dict digabung per key (mis.
+  `hooks.dict("doc_events")["*"]["on_update"]` adalah list).
+- App yang terpasang tetapi tidak punya manifest ditolak (`HooksError::UnknownApp`). Menambah app = menulis
+  `src/hooks/<app>.rs` lalu bangkitkan ulang fixture (`tests/data/gen_hooks_fixture.py`).
+- `karat_sdk::register` mendaftarkan `override_whitelisted_methods` ke `Registry`.
+
+### Lapisan nginx (`karat_http::nginx`, `karat_http::static_files`)
+
+Middleware di luar router (`karat_http::app`): `/assets/**` dari `KARAT_ASSETS` (perilaku nginx oracle),
+`/protected/*` 404, rewrite 301 slash akhir/`.html`, file publik `<sites>/<site>/public/<uri>`, lalu route
+crate fitur dan siklus Frappe; lima header keamanan nginx ditambahkan ke semua respons. Route dari `routes()`
+tetap menerima path `/socket.io`. Crate lain tidak perlu memanggilnya; `static_files::serve` boleh dipakai
+ulang untuk file lain yang harus dilayani gaya nginx (mis. `/files` M4).
+
+### `karat_http::ServerPaths`
+
+`ServerPaths::of(ctx) -> Option<Arc<ServerPaths>>` memberi `apps: AppFiles`, `assets`, `sites` untuk handler
+yang hanya menerima `Ctx` (pipeline memasukkannya ke `ctx.ext` di setiap request).
+
+### `karat_desk::www`
+
+- `www::register` memasang renderer website `WebMatch::Any` (`website.serve.get_response`): `/login`, `/`
+  (Guest), `/website_script.js`, `/desk`, `/desk/*`, redirect `website_redirects`/`route_redirects`; path lain
+  D-4 (`S-WWW-01`).
+- **Untuk tahap boot**: `www::desk::render(ctx, "desk")` sudah menangani Guest (301) dan Website User (403), lalu
+  memanggil `www::desk::session_boot(ctx)` (sekarang D-4, `S-WWW-12`). Isi fungsi itu dengan
+  `frappe.sessions.get()` (boot JSON `serde_json::Value`, urutan key upstream). `www::desk::render_with_boot(ctx,
+  page_name, boot)` membuat/membaca token CSRF (`karat_auth::get_or_create_csrf_token`, commit), menyusun
+  konteks `desk.py` (hooks `app_include_*`, `sounds`, `desk_theme` dari `boot.desk_theme`), merender
+  `www/desk.html`, dan mengisi header `Link`/`X-Page-Name`. Boot diserialisasi `orjson_dumps` apa adanya
+  (`BootJson`, tanpa escape `</script>`, www §6.13).
+- Render murni tanpa DB (uji): `www::env::build(AppFiles, assets_dir, &installed) -> WwwEnv`,
+  `www::desk::{desk_context, render_desk}`, `www::template_context(&RenderVars, &Map)`,
+  `WwwEnv::render(name, ctx) -> (html, PreloadAssets)`. Contoh: `crates/karat-desk/tests/www_render.rs`.
+- Data website untuk tahap lain: `www::settings::{website_context, get_boot_data, get_apps, get_default_path,
+  website_setting, system_setting}`; `www::assets::AssetManifest` (`assets_json` untuk `boot.assets_json`,
+  `build_version()`), tersedia lewat `WwwEnv::for_ctx(ctx).await?.manifest`.
+- Hasil halaman: `www::Page { status, page_name, mimetype, body, link, location }` -> `into_response()`
+  (`build_response`: `X-Page-Name`, `X-From-Cache: False`, `Link` kecuali 404, `Location` lewat `iri_to_uri`).
+  `Cache-Control` dan cookie ditambahkan `process_response` (`ctx.response_headers` untuk `public`).
+
 ## `karat_core::Ctx`
 
 Pengganti `frappe.local`, dibuat pipeline per request.
