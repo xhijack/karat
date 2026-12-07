@@ -1,4 +1,4 @@
-# Gate 1: laporan M1 (draft)
+# Gate 1: laporan M1
 
 Draft laporan Gate 1 (SPEC "M1: slice tipis sampai Desk"), ditulis tahap S9 pada 7 Desember 2026. Jam kerja (bagian
 11) dan run CI penutupan diisi orchestrator. Angka di bawah diambil dari repo pada commit penutupan M1 dan dari
@@ -275,3 +275,15 @@ Catatan untuk bagian 9: H = 5,7 jam dinding agen. Kolom "Revisi (minggu)" di bag
 (M1 = 2–3 minggu tim manusia) dan tidak boleh dibaca sebagai jadwal agen. Dengan laju agen M1, M2 = 1,5–2 H berarti
 sekitar 9–12 jam dinding. Laju ini dibatasi oracle bersama (difftest dan e2e harus serial), disk root server dev,
 dan waktu review manusia, bukan oleh penulisan kode.
+
+## 12. Keputusan Gate 1
+
+Diputuskan 7 Desember 2026.
+
+| # | Keputusan | Oleh | Isi |
+| --- | --- | --- | --- |
+| 1 | Lanjut ke M2 | User ("push nanti aja yang penting selesai dulu developmentnya") | Ya. Push ke remote ditunda sampai user memintanya; DoD "CI untuk commit yang di-push" dibaca sebagai `ci full` lulus untuk HEAD lokal sampai saat itu |
+| 2 | `get_desktop_page`/workspace | Default orchestrator (bisa diubah user) | Tetap M4 sesuai SPEC (FR-DESK-6). Ikon desktop tetap dicatat sebagai batas yang diketahui |
+| 3 | Kesetaraan teks error Python | Default orchestrator | Draft ADR 0002 ditulis di awal M2; sampai diterima, aturan rekomendasi bagian 10 berlaku sementara |
+| 4 | Strategi controller Python | Default orchestrator | Draft ADR ditulis sebelum M3 dimulai |
+| 5 | Harness gelombang 1 | Default orchestrator | `--milestone` dipertahankan; `Authorization` dikerjakan nyata di M2 (FR-AUTH-3); argon2 tetap DEV-7 (SPEC FR-AUTH-5 mewajibkan verifikasi argon2) |
