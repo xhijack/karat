@@ -1,0 +1,20 @@
+import { defineConfig } from "@playwright/test";
+
+// Target dipilih lewat env: TARGET=oracle (default) atau TARGET=karat.
+// E2E selalu dijalankan juga terhadap oracle; gagal di oracle berarti tesnya yang salah.
+const targets: Record<string, string> = {
+  // Harus nama site, bukan 127.0.0.1: socket.io menolak bila Host != Origin (lihat oracle/compose.yaml).
+  oracle: process.env.ORACLE_URL ?? "http://oracle.localhost:8020",
+  karat: process.env.KARAT_URL ?? "http://127.0.0.1:8021",
+};
+const target = process.env.TARGET ?? "oracle";
+
+export default defineConfig({
+  testDir: "tests",
+  timeout: 60_000,
+  use: { baseURL: targets[target], trace: "retain-on-failure" },
+  projects: [
+    { name: "desk", testMatch: /desk-.*\.spec\.ts/ },
+    { name: "record-har", testMatch: /record-har\.spec\.ts/ },
+  ],
+});

@@ -1,0 +1,12 @@
+{
+  "name": "karat-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "record-har": "playwright test --project=record-har"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1"
+  }
+}

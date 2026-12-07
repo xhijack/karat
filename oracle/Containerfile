@@ -1,0 +1,13 @@
+# Oracle = Frappe asli pada tag yang dipatok + app karat_fixtures.
+# Base image dibangun dari reference/frappe_docker (lihat oracle/build.sh).
+ARG BASE_IMAGE=karat-oracle-base
+FROM ${BASE_IMAGE}
+
+USER frappe
+WORKDIR /home/frappe/frappe-bench
+COPY --chown=frappe:0 apps/karat_fixtures apps/karat_fixtures
+RUN set -e; \
+  env/bin/pip install --no-cache-dir -e apps/karat_fixtures; \
+  sed -i -e '$a\' sites/apps.txt; \
+  grep -qx karat_fixtures sites/apps.txt || echo karat_fixtures >> sites/apps.txt; \
+  chmod -R g=u apps/karat_fixtures

@@ -1,0 +1,12 @@
+[package]
+name = "karat-core"
+description = "Value, Document, DocMeta, tipe error dan pemetaannya ke HTTP, config site, Ctx"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

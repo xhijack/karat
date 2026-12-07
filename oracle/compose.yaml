@@ -1,0 +1,90 @@
+# Oracle Karat: Frappe asli pada tag di UPSTREAM.md, site oracle.localhost.
+# Buka lewat http://oracle.localhost:8020 (bukan 127.0.0.1): nginx menulis ulang Origin
+# socket.io ke nama site, dan realtime/middlewares/authenticate.js menolak bila Host beda.
+# webserver_host/port membuat server socket.io memanggil backend langsung (realtime/utils.js).
+# Jangan dijalankan bersama Karat pada database/Redis yang sama (SPEC: Larangan berbagi state).
+name: karat-oracle
+
+x-frappe: &frappe
+  image: ${ORACLE_IMAGE:?jalankan lewat oracle/up.sh}
+  pull_policy: never
+  volumes:
+    - sites:/home/frappe/frappe-bench/sites
+  depends_on:
+    configurator:
+      condition: service_completed_successfully
+
+services:
+  db:
+    image: mariadb:11.8
+    command: [--character-set-server=utf8mb4, --collation-server=utf8mb4_unicode_ci, --skip-character-set-client-handshake]
+    environment:
+      MARIADB_ROOT_PASSWORD: ${ORACLE_DB_ROOT_PASSWORD:-karat-oracle}
+    healthcheck:
+      test: [CMD, healthcheck.sh, --connect, --innodb_initialized]
+      interval: 5s
+      retries: 30
+    ports:
+      - 127.0.0.1:${ORACLE_DB_PORT:-3320}:3306
+    volumes:
+      - db:/var/lib/mysql
+
+  redis-cache:
+    image: redis:7.2
+  redis-queue:
+    image: redis:7.2
+
+  configurator:
+    image: ${ORACLE_IMAGE}
+    pull_policy: never
+    entrypoint: [bash, -c]
+    command:
+      - >
+        ls -1 apps > sites/apps.txt;
+        bench set-config -g db_host db;
+        bench set-config -gp db_port 3306;
+        bench set-config -g redis_cache redis://redis-cache:6379;
+        bench set-config -g redis_queue redis://redis-queue:6379;
+        bench set-config -g redis_socketio redis://redis-queue:6379;
+        bench set-config -gp socketio_port 9000;
+        bench set-config -g webserver_host backend;
+        bench set-config -gp webserver_port 8000;
+    volumes:
+      - sites:/home/frappe/frappe-bench/sites
+    depends_on:
+      db: { condition: service_healthy }
+      redis-cache: { condition: service_started }
+      redis-queue: { condition: service_started }
+
+  backend:
+    <<: *frappe
+  websocket:
+    <<: *frappe
+    command: [node, /home/frappe/frappe-bench/apps/frappe/socketio.js]
+  queue:
+    <<: *frappe
+    command: bench worker --queue long,default,short
+  scheduler:
+    <<: *frappe
+    command: bench schedule
+  frontend:
+    <<: *frappe
+    command: [nginx-entrypoint.sh]
+    environment:
+      BACKEND: backend:8000
+      SOCKETIO: websocket:9000
+      FRAPPE_SITE_NAME_HEADER: oracle.localhost
+      UPSTREAM_REAL_IP_ADDRESS: 127.0.0.1
+      UPSTREAM_REAL_IP_HEADER: X-Forwarded-For
+      UPSTREAM_REAL_IP_RECURSIVE: "off"
+      PROXY_READ_TIMEOUT: "120"
+      CLIENT_MAX_BODY_SIZE: 50m
+    ports:
+      - 127.0.0.1:${ORACLE_HTTP_PORT:-8020}:8080
+    depends_on:
+      - backend
+      - websocket
+
+volumes:
+  db:
+  sites:

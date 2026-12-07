@@ -1,0 +1,12 @@
+[package]
+name = "karat-meta"
+description = "Memuat dan meng-cache meta efektif, invalidasi lintas proses"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

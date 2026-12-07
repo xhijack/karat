@@ -1,0 +1,7 @@
+name: read/ping
+steps:
+  - name: ping sebagai Guest
+    request:
+      method: GET
+      path: /api/method/ping
+    expect_same: [status, body]

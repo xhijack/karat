@@ -1,0 +1,18 @@
+# Contoh dari SPEC.md lampiran C.
+name: write/insert_simple_mandatory
+as: user_limited@example.com
+steps:
+  - name: insert tanpa field wajib
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: null, qty: 3 }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: insert valid
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "Satu", qty: 3, rate: 1250.5 }
+    expect_same: [status, body.data]
+    db_check: [tabKT Simple, tabVersion]

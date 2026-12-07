@@ -1,0 +1,12 @@
+[package]
+name = "karat-db"
+description = "Pool per site, transaksi, query engine, DDL dan schema sync"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

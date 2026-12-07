@@ -1,0 +1,22 @@
+[package]
+name = "karat-difftest"
+description = "Harness pembanding dengan oracle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml_ng.workspace = true
+thiserror.workspace = true
+walkdir.workspace = true
+
+[[bin]]
+name = "karat-difftest"
+path = "src/main.rs"

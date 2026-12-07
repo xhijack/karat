@@ -1,0 +1,34 @@
+# Base oracle hemat disk: pakai ulang layer image frappe/erpnext v16 yang sudah ada
+# (Python 3.14, Node 24, dependency sistem), lalu ganti app frappe ke tag yang dipatok
+# dan buang erpnext dari bench. Hasil akhirnya bench berisi frappe saja.
+# Resep bersih (frappe_docker images/custom) dipakai dengan ORACLE_BASE=clean, tapi
+# stage builder-nya butuh ~9 GB build cache.
+ARG REUSE_IMAGE=frappe/erpnext:v16.51.1
+FROM ${REUSE_IMAGE}
+ARG FRAPPE_TAG
+USER frappe
+WORKDIR /home/frappe/frappe-bench
+RUN set -eux; \
+  test -n "${FRAPPE_TAG}"; \
+  git -c advice.detachedHead=false clone --quiet --depth 1 --branch "${FRAPPE_TAG}" \
+    https://github.com/frappe/frappe apps/frappe.new; \
+  rm -rf apps/frappe.new/.git; \
+  mv apps/frappe/node_modules apps/frappe.new/node_modules; \
+  rm -rf apps/frappe apps/erpnext; \
+  mv apps/frappe.new apps/frappe; \
+  env/bin/pip uninstall -y erpnext || true; \
+  env/bin/pip install --no-cache-dir -e apps/frappe; \
+  printf 'frappe\n' > sites/apps.txt; \
+  env/bin/python -c "import json; p='sites/apps.json'; d=json.load(open(p)); json.dump({k: v for k, v in d.items() if k == 'frappe'}, open(p, 'w'), indent=1)"; \
+  cd apps/frappe && yarn install --frozen-lockfile --non-interactive && cd ../..; \
+  rm -rf assets; mkdir assets; ln -s /home/frappe/frappe-bench/assets sites/assets; \
+  # studio/frontend mengimpor socketio_port dari common_site_config.json saat build;
+  # image produksi menyimpannya kosong, jadi diisi sementara (configurator mengisinya saat runtime).
+  cp sites/common_site_config.json /tmp/csc.json; \
+  echo '{"socketio_port": 9000}' > sites/common_site_config.json; \
+  bench build --app frappe; \
+  cp /tmp/csc.json sites/common_site_config.json; \
+  rm sites/assets; \
+  rm -rf /home/frappe/.cache/yarn /home/frappe/.cache/pip; \
+  chmod -R g=u apps/frappe assets; \
+  grep -q "__version__ = \"${FRAPPE_TAG#v}\"" apps/frappe/frappe/__init__.py

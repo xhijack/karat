@@ -1,0 +1,22 @@
+# Base oracle dari ruang kerja di luar Docker (ORACLE_BUILD_DIR, mis. disk lain).
+# oracle/build.sh sudah meng-clone frappe pada tag yang dipatok ke <workdir>/frappe dan
+# menjalankan yarn install + bench build di sana lewat `docker run`. Image ini hanya
+# mengganti apps/frappe dan assets/ di image frappe/erpnext v16 yang sudah ada, dan membuang
+# erpnext dari bench. Konteks build = <workdir> (lihat .dockerignore yang ditulis build.sh).
+ARG REUSE_IMAGE=frappe/erpnext:v16.51.1
+FROM ${REUSE_IMAGE}
+ARG FRAPPE_TAG
+USER frappe
+WORKDIR /home/frappe/frappe-bench
+RUN set -eux; \
+  rm -rf apps/frappe apps/erpnext assets; \
+  printf 'frappe\n' > sites/apps.txt; \
+  env/bin/python -c "import json; p='sites/apps.json'; d=json.load(open(p)); json.dump({k: v for k, v in d.items() if k == 'frappe'}, open(p, 'w'), indent=1)"
+COPY --chown=frappe:0 --chmod=775 frappe apps/frappe
+COPY --chown=frappe:0 --chmod=775 assets assets
+RUN set -eux; \
+  env/bin/pip uninstall -y erpnext || true; \
+  env/bin/pip install --no-cache-dir -e apps/frappe; \
+  rm -rf /home/frappe/.cache/pip; \
+  grep -q "__version__ = \"${FRAPPE_TAG#v}\"" apps/frappe/frappe/__init__.py; \
+  test -f assets/assets.json

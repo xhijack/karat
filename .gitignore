@@ -1,0 +1,9 @@
+/target
+/reference
+*.har
+/e2e/node_modules
+/e2e/test-results
+/e2e/playwright-report
+.env
+/e2e/har
+/oracle/local.env

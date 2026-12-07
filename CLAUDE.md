@@ -1,0 +1,111 @@
+# CLAUDE.md — Karat
+
+Karat: implementasi ulang server Frappe Framework v16 dalam Rust. Spec lengkap dan mengikat: [SPEC.md](SPEC.md).
+Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum menulis kode.
+
+## Status
+
+- Milestone berjalan: **M0** (fondasi dan oracle). Jangan mulai M1 sebelum acceptance M0 lulus.
+- Upstream dipatok: lihat [UPSTREAM.md](UPSTREAM.md). Source ada di `reference/frappe` (read-only, di-gitignore).
+
+## Perintah
+
+| Perintah | Fungsi |
+| --- | --- |
+| `make check` | fmt, clippy `-D warnings`, test |
+| `make serve` | `karat serve` di 127.0.0.1:8021 |
+| `make oracle-up` | Build image + jalankan oracle di http://oracle.localhost:8020 (Administrator/admin). Idempoten |
+| `make oracle-down` / `make oracle-reset` | Hentikan oracle / hapus beserta volume |
+| `make e2e` | Playwright Desk, `TARGET=oracle` (default) atau `TARGET=karat` |
+| `make record-har` | Rekam HAR Desk dari oracle, tulis ulang `docs/desk-contract.md` |
+| `make difftest` | Jalankan `scenarios/` |
+| `make upstream TAG=v16.x.y` | Patok ulang upstream (naik tag = tugas tersendiri) |
+
+Buka oracle lewat `oracle.localhost`, bukan `127.0.0.1`: socket.io menolak bila Host beda dari Origin.
+Setelan build per mesin di `oracle/local.env` (contoh: `oracle/local.env.example`). Di server ini
+`ORACLE_BUILD_DIR` menunjuk disk `/mnt/01DBBA1D2B3C1F60` karena disk root sempit; build oracle di
+disk root butuh ~9 GB sementara.
+Port: oracle HTTP 8020, oracle MariaDB 127.0.0.1:3320 (root/karat-oracle), Karat 8021.
+User uji oracle: `user_limited@example.com` dan `user_perm@example.com`, password `Karat#Test1`, role `KT User`.
+`user_perm` dibatasi User Permission ke `KT Simple` = `kt-simple-seed-1`.
+DocType uji (app `oracle/apps/karat_fixtures`): KT Simple, KT Parent + KT Child, KT Submittable, KT Single, KT Series.
+
+## Aturan kerja (dari SPEC.md)
+
+Aturan ini disalin ke `CLAUDE.md` di M0 dan berlaku untuk setiap sesi.
+
+### Urutan sumber kebenaran
+
+1. Perilaku oracle yang sedang berjalan.
+2. Source di `reference/frappe` pada tag yang dipatok.
+3. Dokumen ini.
+4. Dokumentasi resmi Frappe.
+
+Perilaku Frappe tidak boleh ditulis dari ingatan. Buka file upstream-nya dulu, lalu sebut path dan nama fungsinya di pesan commit.
+
+### Alur per fitur
+
+1. Baca kode upstream untuk FR yang dikerjakan.
+2. Tulis skenario difftest. Pastikan gagal terhadap Karat dan lulus terhadap oracle.
+3. Implementasikan sampai lulus.
+4. Tambah unit test untuk logika yang bercabang.
+5. Perbarui `docs/` yang terdampak.
+
+Satu commit mencakup satu FR atau satu kelompok skenario, dan menyebut ID FR di pesannya.
+
+### Yang dilarang
+
+- Mengubah apa pun di `reference/`.
+- Menghapus, melonggarkan, atau men-skip skenario supaya suite hijau.
+- Respons hardcode yang tidak terdaftar di `docs/stubs.md`.
+- `unsafe`, serta `unwrap()` atau `expect()` di luar test.
+- Dependency baru tanpa entri di `docs/deps.md`.
+- Menyalin kode dari ERPNext atau app berlisensi GPL ke repo ini.
+- Mengerjakan milestone berikutnya sebelum acceptance milestone berjalan terpenuhi.
+
+### Gaya port
+
+- Struktur kode boleh idiomatik Rust. Nama konsep tetap mengikuti Frappe: DocType, DocField, `docstatus`, `permlevel`.
+- Bila upstream punya bug yang terlihat dari luar, tiru. Bila memilih berbeda, catat di `docs/deviations.md`.
+- Frappe Framework berlisensi MIT. Sertakan teks lisensi dan copyright-nya di `THIRD_PARTY_NOTICES.md`, disalin dari file `LICENSE` di checkout.
+
+### Kapan harus berhenti dan bertanya
+
+- Pekerjaan menyentuh pertanyaan terbuka Q1–Q5.
+- Keputusan D1–D14 perlu diubah.
+- Oracle dan source upstream tampak bertentangan.
+- Satu FR ternyata butuh lebih dari tiga kali perkiraan.
+
+Dalam kasus itu, tulis draft ADR di `docs/adr/NNNN-judul.md` berisi opsi dan rekomendasi, lalu tunggu jawaban.
+
+### Definition of done per milestone
+
+- [ ] Semua acceptance lulus di CI, bukan hanya di lokal.
+- [ ] `docs/stubs.md`, `docs/deviations.md`, dan `docs/upstream-map.md` mutakhir.
+- [ ] `CHANGELOG.md` mencatat FR yang selesai.
+- [ ] Tidak ada `TODO` tanpa nomor issue.
+- [ ] Laporan singkat dikirim: yang selesai, yang berbeda dari spec, dan pertanyaan.
+
+### Struktur repo
+
+```text
+karat/
+├── CLAUDE.md
+├── SPEC.md                  # ekspor dokumen ini
+├── UPSTREAM.md              # tag dan SHA upstream
+├── Cargo.toml               # workspace
+├── rust-toolchain.toml
+├── Makefile                 # oracle-up, difftest, e2e, bench
+├── crates/
+│   ├── karat-core/  karat-db/  karat-meta/  karat-doc/  karat-perm/
+│   ├── karat-auth/  karat-jobs/  karat-realtime/  karat-http/  karat-desk/
+│   └── karat-sdk/  karat-macros/  karat-cli/  karat-difftest/
+├── oracle/                  # docker compose, app karat_fixtures
+├── fixtures/                # snapshot.sql.gz
+├── scenarios/               # read/, write/, desk/
+├── e2e/                     # Playwright
+├── scripts/
+├── reference/               # checkout upstream, di-gitignore
+└── docs/                    # adr/, upstream-map, desk-contract, stubs, deviations, deps, bench
+```
+

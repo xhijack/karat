@@ -1,0 +1,15 @@
+[package]
+name = "karat-macros"
+description = "Proc macro #[whitelist] dan codegen tipe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+proc-macro = true
+
+[lints]
+workspace = true
+
+[dependencies]
