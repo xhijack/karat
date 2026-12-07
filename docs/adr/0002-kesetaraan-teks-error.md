@@ -83,7 +83,7 @@ Pengamatan:
    - **Tier B, teks boleh berbeda**: K5, K6b, K7. Yang tetap wajib sama: status, `exc_type`, kelas di awal
      `exception` (`json.decoder.JSONDecodeError`, `orjson.JSONDecodeError`, `MySQLdb.ProgrammingError`), urutan key
      body, jumlah entri `_server_messages`/`messages`/`_debug_messages`, dan teks untuk kasus umum yang sudah identik
-     (dokumen kosong, `abc`, karakter tak terduga di awal). Langkah yang berbeda merujuk satu deviasi payung (DEV-17)
+     (dokumen kosong, `abc`, karakter tak terduga di awal). Langkah yang berbeda merujuk satu deviasi payung (DEV-23)
      dan tetap membandingkan bentuk errornya lewat path harness `error_shape`. Teks SQL `debug` dicatat terpisah
      (DEV-19) karena bukan teks error.
    - **Tier C**: traceback (DEV-1, tetap).
@@ -96,25 +96,25 @@ Opsi 4.
    bergantung pada keluaran library non-Frappe yang tidak bisa diturunkan dari masukan dengan aturan kecil; untuk itu
    diperlukan perubahan ADR ini.
 2. **Promosi Tier B ke Tier A** bila (a) Desk atau klien yang didokumentasikan bergantung pada teksnya, (b) user
-   melaporkannya, atau (c) port murah ditemukan. Promosi dicatat di DEV-17 dan di skenario.
+   melaporkannya, atau (c) port murah ditemukan. Promosi dicatat di DEV-23 dan di skenario.
 3. **Harness** (plan.md tahap S4): path virtual `error_shape` = {status, `exc_type`, kelas `exception`, daftar key
    body, jumlah `_server_messages`/`errors`/`messages`/`_debug_messages`}. Langkah Tier B memakai `expect_same`
-   yang memuat `error_shape` dan `deviation: DEV-17`; self-check tetap mewajibkan langkah itu identik di kedua sisi
+   yang memuat `error_shape` dan `deviation: DEV-23`; self-check tetap mewajibkan langkah itu identik di kedua sisi
    oracle. Skenario wajib memuat setidaknya satu kasus umum identik untuk setiap titik Tier B, supaya kelas dan
    posisi dasar tetap teruji.
-4. **Deviasi**: DEV-17 baru merangkum Tier B. DEV-11, DEV-12, DEV-16, dan bagian JSON DEV-15 tetap tercatat (nomor
-   tidak dipakai ulang) dengan rujukan "dicakup DEV-17". Bagian DEV-15 tentang union pydantic `name` dicabut setelah
+4. **Deviasi**: DEV-23 baru merangkum Tier B (semula direncanakan DEV-17, tetapi nomor itu sudah dipakai batas waktu transport SEC-5). DEV-11, DEV-12, DEV-16, dan bagian JSON DEV-15 tetap tercatat (nomor
+   tidak dipakai ulang) dengan rujukan "dicakup DEV-23". Bagian DEV-15 tentang union pydantic `name` dicabut setelah
    `ParamType::Union` ada (Tier A).
 5. **Versi**: teks Tier A dari MariaDB (K6a) bergantung pada versi server oracle (11.8.x). Uji DB pembanding teks
    (plan.md M2-D8) dijalankan ulang setiap naik tag atau naik versi MariaDB.
 6. **Keputusan sementara** (sampai ADR ini diterima atau diubah): Tier A wajib identik; Tier B boleh berbeda hanya
-   dengan `deviation: DEV-17` dan `error_shape` sama. Ini mempertajam aturan sementara `docs/gate1.md` bagian 12 butir
+   dengan `deviation: DEV-23` dan `error_shape` sama. Ini mempertajam aturan sementara `docs/gate1.md` bagian 12 butir
    3 tanpa melonggarkan skenario M1.
 
 ## Akibat
 
-- `docs/deviations.md` mendapat DEV-17 (teks Tier B) dan DEV-19 (teks SQL `debug`); DEV-11/12/15/16 diberi rujukan.
-- `karat-difftest` mendapat path `error_shape` dan validasi rujukan DEV-17 di `--check` (plan.md S4).
+- `docs/deviations.md` mendapat DEV-23 (teks Tier B) dan DEV-19 (teks SQL `debug`); DEV-11/12/15/16 diberi rujukan.
+- `karat-difftest` mendapat path `error_shape` dan validasi rujukan DEV-23 di `--check` (plan.md S4).
 - `karat-core` mendapat satu modul `repr`/nama tipe gaya Python untuk K4; `karat-http` mendapat `ParamType::Union`
   untuk K2; `karat-db` meniru 1054/1146/`TableMissing` (K6a) dan meneruskan kelas MySQLdb untuk K6b.
 - Tidak ada renderer SQL gaya pypika kedua di M2; D-6 (sea-query) tetap utuh.

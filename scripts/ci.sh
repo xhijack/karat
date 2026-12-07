@@ -33,6 +33,9 @@ fi
 
 rev="$(git rev-parse --short HEAD)"
 [ -n "$(git status --porcelain)" ] && rev="$rev-dirty"
+
+# Penjaga disk: pangkas hash build basi bila sisa disk root menipis (scripts/prune-target.sh).
+scripts/prune-target.sh || true
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 logdir="target/ci/$stamp"
 mkdir -p "$logdir"

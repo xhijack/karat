@@ -65,7 +65,7 @@ diubah di sini; D-1 berakhir (M2-D1).
 | M2-D7 | **Jembatan antar crate**: trait `PermBridge` (`check_doctype_permission`, `list_values`) dan `AuthEvents` (`add_authentication_log`) di `karat-http`, dipasang lewat `Registry` (pola `SessionLayer`) oleh `karat-cli`, diletakkan pipeline di `ctx.ext`. `FrappeError` mendapat `doctype: Option<String>` (padanan `DoesNotExistError(doctype=...)`). `handle_does_not_exist_error` di `karat-http/src/pipeline.rs:handle_exception`. Graf crate: `core ← db ← http ← sdk ← meta ← perm ← doc ← desk`; `auth → perm` boleh; `doc → auth` tetap (gaps C19) |
 | M2-D8 | **FR-DB-4**: kolom dicocokkan ke `table_columns` (allowlist) sebelum SQL dikirim; kolom tak dikenal dijawab tiruan error MariaDB 11.8 `MySQLdb.OperationalError: (1054, "Unknown column '<x>' in '<klausa>'")` dengan klausa `SELECT`, `WHERE`, `ORDER BY`, `GROUP BY`, `HAVING`. Uji DB wajib membandingkan teks tiruan dengan teks server untuk setiap klausa, termasuk kolom mana yang dilaporkan bila ada beberapa kolom tak dikenal. Tabel tidak ada: `MySQLdb.ProgrammingError: ('DocType', '<dt>')` (gaps V11). Error MariaDB lain diteruskan sebagai kelas MySQLdb dengan `(errno, repr(pesan))` |
 | M2-D9 | **Cakupan v2 di M2**: routing semua rule `api/v2.py` nyata (statis dulu, `<path>` final, 404 bare untuk metode salah pada rule ber-slash, 405 HTML + `Allow` untuk rule tanpa slash, HEAD otomatis). Nyata: `document/<dt>` GET/QUERY/HEAD, `document/<dt>/<n>` GET/HEAD, `.../copy`, `doctype/<dt>/meta`, `doctype/<dt>/count`, `method/<m>`, `method/<doctype>/<m>` (resolusi modul dan error), `method/ping`, `method/login` (tanpa login), POST `method/logout`. Stub sempit: tulis v1/v2 (S-HTTP-16, M3), `run_method`/`execute_doc_method`/`run_doc_method` (S-HTTP-17: atribut tidak ada 404 HTML dan non-whitelisted 403 nyata, sisanya D-4; M3/M6), discovery (S-HTTP-18: `only_for` nyata, isi D-4; M6), mcp (S-HTTP-19; U4), `method/upload_file` (S-HTTP-20; M4) |
-| M2-D10 | **Teks error**: ADR 0002 (diusulkan). Sampai diterima berlaku aturan sementara ADR 0002 bagian "Keputusan sementara": teks Tier A wajib identik; teks Tier B (decoder `json`/`orjson`, pesan MariaDB yang memuat teks SQL, teks SQL diagnostik) boleh berbeda pada langkah ber-`deviation: DEV-17`, dengan status, `exc_type`, urutan key body, kelas di `exception`, dan jumlah `_server_messages` tetap sama |
+| M2-D10 | **Teks error**: ADR 0002 (diusulkan). Sampai diterima berlaku aturan sementara ADR 0002 bagian "Keputusan sementara": teks Tier A wajib identik; teks Tier B (decoder `json`/`orjson`, pesan MariaDB yang memuat teks SQL, teks SQL diagnostik) boleh berbeda pada langkah ber-`deviation: DEV-23`, dengan status, `exc_type`, urutan key body, kelas di `exception`, dan jumlah `_server_messages` tetap sama |
 | M2-D11 | **Urutan dari `set()` Python**: Karat memakai urutan deterministik (urutan `get_permitted_fields`/meta untuk `*`, urutan rule untuk `Allow`). DEV-14 diperluas untuk v2 `fields=["*"]` dan `attach_expanded_links`; DEV-18 untuk header `Allow`. Harness: opsi `unordered_keys` untuk objek dan `headers.allow` dibandingkan sebagai himpunan (S4). Skenario tidak menghindari `*` diam-diam: memakai `unordered_keys`. v1 dan `frappe.client.get_list` dengan `["*"]` tetap urutan meta yang persis (gaps C5) |
 | M2-D12 | **`debug`**: Karat mengisi `_debug_messages` (v1) dan `debug` (v2) dengan teks SQL Karat sendiri (nilai disisipkan seperti mogrify) lalu `Execution time: <ms> ms`, hanya bila traceback diizinkan. DEV-19. Harness menyamarkan angka `Execution time`; langkah yang membandingkan teks SQL memakai `deviation: DEV-19` |
 | M2-D13 | **Fixture v2** (bila U1 disetujui): satu revisi `karat_fixtures` lewat prosedur 10 langkah infra.md 5.3 di satu jendela eksklusif (S2). Isi: gabungan infra.md 5.3 (`KT Types`, `KT Tree` tanpa controller NestedSet, `KT Owned`, child `KT Types Tag`, seed `kt-m2-*`, `ktt-*`, KT Parent/Child, KT Submittable draft/submitted/cancelled/amended, KT Series, KT Single terisi, KT Tree, KT Owned), perm.md 7.7 (DocShare KT Owned ke `user_limited` dan `everyone`, Custom DocPerm KT Series, UP `applicable_for = KT Parent` dan `is_default`), auth.md 5.4 (API key `user_limited`, Website User, user nonaktif, `encryption_key` tetap via `bench set-config`), meta.md (fieldtype yang hilang dimasukkan ke `KT Types` kecuali `Long Int`; satu field `mask=1`, field permlevel 2), dan `KT Public` (DocPerm Guest read, 3 seed; gaps G3). Seed tidak menyentuh `kt-simple-seed-1..3`, user uji, password, maupun UP yang ada. Workflow, Client Script, Print Format, Kanban Board tidak ditambah (M5/M6) |
@@ -185,7 +185,7 @@ selama gelombangnya; tahap lain yang perlu perubahan di sana meminta lewat orche
   `debug[*].message`; `headers.allow` sebagai himpunan; opsi langkah `unordered_keys: [<path objek>]`; langkah `HEAD`
   (body kosong di kedua sisi); path virtual `error_shape` (ADR 0002: status, `exc_type`, kelas di `exception`, daftar
   key body, jumlah `_server_messages`/`errors`); `$keys` untuk `errors[0]`; penghitung file `read/**` per milestone di
-  laporan; `--check` memeriksa rujukan `deviation` baru (DEV-17..DEV-22).
+  laporan; `--check` memeriksa rujukan `deviation` baru (DEV-18..DEV-23).
 - Uji: unit `normalize.rs`/`diff.rs` untuk setiap opsi baru.
 - Pemilik: `crates/karat-difftest/src/{normalize.rs,diff.rs,path.rs,scenario.rs,report.rs,runner.rs}`,
   `docs/difftest.md` (bagian format dan normalisasi).
@@ -228,7 +228,7 @@ selama gelombangnya; tahap lain yang perlu perubahan di sana meminta lewat orche
 - Skenario: `read/fields/`, `read/agg/`, `read/order/`, `read/child/` (bagian 5).
 - Pemilik: `crates/karat-db/src/query/{fields.rs,functions.rs,labels.rs,child_query.rs,order.rs}`,
   `crates/karat-desk/src/reportview.rs`, `scenarios/read/{fields,agg,order,child}/`.
-- Port/DB: 18106, `karat_m2s06`. Stub: S-QUERY-02 (field), S-QUERY-03 dipersempit. DEV-14 (bagian Engine), DEV-17.
+- Port/DB: 18106, `karat_m2s06`. Stub: S-QUERY-02 (field), S-QUERY-03 dipersempit. DEV-14 (bagian Engine), DEV-23.
   FR: FR-DB-1, FR-DB-2, FR-DB-5.
 
 #### S7 Mesin query: filter, operator, tanggal, nested set, utilitas DB, savepoint (L)
@@ -248,7 +248,7 @@ selama gelombangnya; tahap lain yang perlu perubahan di sana meminta lewat orche
 - Skenario: `read/filter_shape/` (bagian 5).
 - Pemilik: `crates/karat-db/src/query/{filters.rs,dates.rs,nested.rs,dbutil.rs}`, `crates/karat-core/src/tx.rs`,
   `scenarios/read/filter_shape/`.
-- Port/DB: 18107, `karat_m2s07`. Stub: S-QUERY-02 (filter) dihapus bersama S6; baru S-QUERY-05, S-QUERY-06. DEV-17.
+- Port/DB: 18107, `karat_m2s07`. Stub: S-QUERY-02 (filter) dihapus bersama S6; baru S-QUERY-05, S-QUERY-06. DEV-23.
   FR: FR-DB-3, FR-DB-6, FR-DB-7.
 
 #### S8 `karat-perm` inti, hook permission, `PermBridge` (XL)
@@ -493,7 +493,7 @@ inti, yang melemahkan suite (infra.md 5.3). Skenario `scenarios/auth/` (S12, ±1
 | DEV-7 (diperbarui) | S12 | argon2 non-default di-hash ulang pbkdf2 setelah login (`needs_update`) |
 | DEV-14 (diperluas) | S6, S11 | Urutan kolom `fields=["*"]` v2 dan `attach_expanded_links` = urutan meta (upstream `set`) |
 | DEV-15 (sebagian dicabut) | S11 | Bagian `getdoc` `name` list/dict dicabut setelah `ParamType::Union` |
-| DEV-17 | S4 (aturan), S5, S6, S7, S11 | ADR 0002 Tier B: teks pesan dari decoder `json`/`orjson`, pesan MariaDB yang memuat teks SQL (1064 `near ...`), `_debug_messages` "Syntax error in query" |
+| DEV-23 (semula DEV-17; nomor itu dipakai SEC-5) | S4 (aturan), S5, S6, S7, S11 | ADR 0002 Tier B: teks pesan dari decoder `json`/`orjson`, pesan MariaDB yang memuat teks SQL (1064 `near ...`), `_debug_messages` "Syntax error in query" |
 | DEV-18 | S11 | Urutan header `Allow` pada 405 werkzeug |
 | DEV-19 | S5, S11 | Teks SQL `debug` (`_debug_messages` v1, `debug` v2) |
 | DEV-20 | S11 | Karakter URI mentah ditolak hyper (400 tanpa body) |
