@@ -1,0 +1,40 @@
+# Baca list lewat Basic auth (auth.py:validate_auth_via_api_keys cabang basic: base64.b64decode lalu
+# safe_decode().split(":")). Hasil sama dengan token karena user request = user api_key.
+name: read/token/reportview_basic
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: reportview.get KT Types sebagai user_limited (Basic)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Authorization: "Basic a3RsaW1pdGVka2V5MDAxOmt0bGltaXRlZHNlYzAwMQ==" }
+      query:
+        doctype: KT Types
+        fields: '["name", "title"]'
+        filters: '[["name", "in", ["ktt-001", "ktt-002", "ktt-003"]]]'
+        order_by: name asc
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: reportview.get KT Tree sebagai user_perm (Basic, UP tree-a beserta turunan)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Authorization: "Basic a3RwZXJta2V5MDAwMDAxOmt0cGVybXNlYzAwMDAwMQ==" }
+      query:
+        doctype: KT Tree
+        fields: '["name"]'
+        filters: '[["name", "like", "tree-%"]]'
+        order_by: name asc
+    expect_same: [status, raw]
+
+  - name: get_count KT Owned sebagai user_limited (Basic, if_owner + share)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Authorization: "Basic a3RsaW1pdGVka2V5MDAxOmt0bGltaXRlZHNlYzAwMQ==" }
+      query:
+        doctype: KT Owned
+        filters: '[["name", "like", "kto-%"]]'
+    expect_same: [status, raw]

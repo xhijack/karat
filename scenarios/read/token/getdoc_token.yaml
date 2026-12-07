@@ -1,0 +1,30 @@
+# Baca dokumen lewat token API (desk/form/load.py:getdoc, permissions.py:has_permission untuk user token):
+# user_perm boleh kt-simple-seed-1 (User Permission) dan ditolak seed-2; user_limited membaca seed-2.
+name: read/token/getdoc_token
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: getdoc seed-1 sebagai user_perm (token)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { doctype: KT Simple, name: kt-simple-seed-1 }
+    expect_same: [status, body.docs, headers.set-cookie]
+
+  - name: getdoc seed-2 sebagai user_perm ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { doctype: KT Simple, name: kt-simple-seed-2 }
+    expect_same: [status, raw]
+
+  - name: getdoc seed-2 sebagai user_limited (Basic)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers: { Authorization: "Basic a3RsaW1pdGVka2V5MDAxOmt0bGltaXRlZHNlYzAwMQ==" }
+      query: { doctype: KT Simple, name: kt-simple-seed-2 }
+    expect_same: [status, body.docs]

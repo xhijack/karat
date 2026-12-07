@@ -1,0 +1,76 @@
+# Autentikasi API key yang berhasil (auth.py:validate_auth_via_api_keys, validate_api_key_secret;
+# utils/password.py:get_decrypted_password, decrypt; __init__.py:set_user; docs/m2/auth.md 2.10, 2.11):
+# api_secret di __Auth terenkripsi Fernet dengan encryption_key fixture v2. set_user mengganti user request tanpa
+# mengubah cookie (respons membawa cookie Guest dari HTTPRequest). api_key dicocokkan collation MariaDB (tidak peka
+# huruf), api_secret dibandingkan Python (peka huruf). Request tanpa sesi cookie tidak diperiksa CSRF.
+name: auth/api_key_valid
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: token user_limited
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, raw, headers.content-type, headers.set-cookie, cookies]
+
+  - name: Basic user_perm
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Authorization: "Basic a3RwZXJta2V5MDAwMDAxOmt0cGVybXNlYzAwMDAwMQ==" }
+    expect_same: [status, raw, headers.set-cookie, cookies]
+
+  - name: jenis huruf campur Token
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Authorization: "Token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, raw]
+
+  - name: api_key huruf besar tetap cocok (collation)
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Authorization: "Basic S1RMSU1JVEVES0VZMDAxOmt0bGltaXRlZHNlYzAwMQ==" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: Frappe-Authorization-Source User eksplisit
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers:
+        Authorization: "token ktlimitedkey001:ktlimitedsec001"
+        Frappe-Authorization-Source: User
+    expect_same: [status, raw]
+
+  - name: POST token tanpa cookie tidak butuh CSRF
+    request:
+      method: POST
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: token user_limited ke method allow_guest
+    request:
+      method: GET
+      path: /api/method/ping
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: token user_limited bersama cookie Guest lengkap
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers:
+        Authorization: "token ktlimitedkey001:ktlimitedsec001"
+        Cookie: "sid=Guest; system_user=no; full_name=Guest; user_id=Guest; user_lang=en"
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: token user_limited, method POST-only lewat GET 403 sebagai user token
+    request:
+      method: GET
+      path: /api/method/logout
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, raw, headers.set-cookie]

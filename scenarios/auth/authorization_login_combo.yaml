@@ -1,0 +1,52 @@
+# Login dan header Authorization di request yang sama (docs/m2/auth.md 2.1, A20; app.py:application,
+# auth.py:HTTPRequest, validate_auth): login (dan commit sesi) terjadi di HTTPRequest sebelum validate_auth.
+# Token salah: 401 dengan body login + field error, cookie sesi baru di-set lalu enam cookie dihapus, baris sesi
+# tetap tersimpan. Token benar user lain: user tetap user login (login_manager.user bukan Guest).
+name: auth/authorization_login_combo
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: login user_limited dengan token salah
+    request:
+      method: POST
+      path: /api/method/login
+      headers: { Authorization: "token a:b" }
+      json: { usr: user_limited@example.com, pwd: "Karat#Test1" }
+    expect_same: [status, body, headers.www-authenticate, headers.set-cookie, cookies]
+    capture:
+      sid: { path: headers.set-cookie, regex: 'sid=([0-9a-f]{56});', secret: SID }
+
+  - name: sesi dari login gagal-token tetap hidup
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Cookie: "sid=${sid}" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: login user_limited dengan token benar user_perm (user tetap user_limited)
+    request:
+      method: POST
+      path: /api/method/login
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      json: { usr: user_limited@example.com, pwd: "Karat#Test1" }
+    expect_same: [status, raw, headers.set-cookie, cookies]
+
+  - name: sesi login dipakai
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: logout sesi kedua
+    request:
+      method: POST
+      path: /api/method/logout
+    expect_same: [status, raw, headers.set-cookie, cookies]
+
+  - name: logout sesi pertama
+    request:
+      method: POST
+      path: /api/method/logout
+      headers: { Cookie: "sid=${sid}" }
+    expect_same: [status, raw, headers.set-cookie]

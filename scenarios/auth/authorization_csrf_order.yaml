@@ -1,0 +1,46 @@
+# CSRF diperiksa terhadap sesi cookie sebelum header Authorization dibaca (docs/m2/auth.md 2.1, 2.12, A21/A22;
+# auth.py:HTTPRequest.validate_csrf_token lalu app.py:application -> validate_auth). Sesi Administrator yang sudah
+# membuka /desk punya csrf_token: POST dengan token API tanpa header CSRF 400 CSRFTokenError (tanpa traceback,
+# flags.disable_traceback); dengan header CSRF benar, token API salah 401 bertraceback dan hapus cookie.
+name: auth/authorization_csrf_order
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: GET /desk membuat token CSRF
+    request:
+      method: GET
+      path: /desk
+      headers: { Accept: "text/html,application/xhtml+xml" }
+    expect_same: [status]
+    capture:
+      csrf: { path: raw, regex: 'frappe.csrf_token = "([0-9a-f]{56})"', secret: CSRF }
+
+  - name: POST token API salah tanpa CSRF 400
+    request:
+      method: POST
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Authorization: "token a:b" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: POST token API benar tanpa CSRF juga 400
+    request:
+      method: POST
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: POST token API benar dengan CSRF, user tetap Administrator
+    request:
+      method: POST
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", X-Frappe-CSRF-Token: "${csrf}" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: GET token API salah 401 bertraceback (CSRF tidak diperiksa untuk GET)
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Authorization: "token a:b" }
+    expect_same: [status, body, headers.set-cookie, cookies]

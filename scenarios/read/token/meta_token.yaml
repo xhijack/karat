@@ -1,0 +1,29 @@
+# Meta dan identitas lewat token API (desk/form/load.py:getdoctype, auth.py:get_logged_user): user request
+# adalah user api_key, sehingga masked_fields/permlevel mengikuti role KT User.
+name: read/token/meta_token
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: get_logged_user token user_perm
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: getdoctype KT Simple sebagai user_limited (token)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: KT Simple }
+    expect_same: [status, "body.docs[0].name", "body.docs[0].fields", "body.docs[0].permissions"]
+
+  - name: getdoctype DocType tanpa hak baca sebagai user_perm (token) ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { doctype: Activity Log }
+    expect_same: [status, raw]

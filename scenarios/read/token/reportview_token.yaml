@@ -1,0 +1,55 @@
+# Baca list lewat token API tanpa sesi cookie (auth.py:validate_auth_via_api_keys, set_user;
+# desk/reportview.py:get, get_count; permission jalur baca untuk user token). user_limited (KT User) membaca semua
+# seed; user_perm dibatasi User Permission KT Simple ke kt-simple-seed-1 (dan kt-m2-002 is_default ikut UP).
+name: read/token/reportview_token
+milestone: M2
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: reportview.get seed sebagai user_limited (token)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query:
+        doctype: KT Simple
+        fields: '["name", "title", "qty"]'
+        filters: '[["name", "like", "kt-simple-seed-%"]]'
+        order_by: name asc
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: reportview.get seed sebagai user_perm (token, UP membatasi)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query:
+        doctype: KT Simple
+        fields: '["name", "title"]'
+        filters: '[["name", "like", "kt-simple-seed-%"]]'
+        order_by: name asc
+    expect_same: [status, raw]
+
+  - name: get_count kt-m2 sebagai user_perm (token)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query:
+        doctype: KT Simple
+        filters: '[["name", "like", "kt-m2-%"]]'
+    expect_same: [status, raw]
+
+  - name: QUERY reportview.get tanpa CSRF (tanpa sesi cookie)
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form:
+        doctype: KT Simple
+        fields: ["name", "status"]
+        filters: [[KT Simple, name, like, kt-m2-00%]]
+        order_by: name asc
+        page_length: 5
+    expect_same: [status, raw]
