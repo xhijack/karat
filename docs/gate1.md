@@ -1,7 +1,7 @@
 # Gate 1: laporan M1 (draft)
 
-Draft laporan Gate 1 (SPEC "M1: slice tipis sampai Desk"), ditulis tahap S9 pada 7 Desember 2026. Jam kerja diisi
-orchestrator (bagian 11). Angka di bawah diambil dari repo pada commit penutupan M1 dan dari
+Draft laporan Gate 1 (SPEC "M1: slice tipis sampai Desk"), ditulis tahap S9 pada 7 Desember 2026. Jam kerja (bagian
+11) dan run CI penutupan diisi orchestrator. Angka di bawah diambil dari repo pada commit penutupan M1 dan dari
 `target/ci/history.tsv`.
 
 ## 1. Ringkasan
@@ -30,7 +30,7 @@ Checklist acceptance M1 (SPEC):
 | Nol error console dan nol 5xx | Lulus | `watchErrors` di `e2e/tests/helpers.ts`; spec gagal bila ada |
 | Skenario yang sama lulus terhadap oracle | Lulus | Tahap CI `e2e-oracle` |
 | Setiap respons stub terdaftar beserta milestone hapus | Lulus | `docs/stubs.md` 87 baris; setiap ID punya komentar `STUB` di kode dan sebaliknya (dicek dua arah dengan grep di S9) |
-| Laporan Gate 1 | Draft ini | Jam kerja diisi orchestrator |
+| Laporan Gate 1 | Draft ini | Menunggu keputusan (bagian 10) |
 
 Definition of done (CLAUDE.md): `docs/stubs.md`, `docs/deviations.md`, `docs/upstream-map.md` mutakhir (S9:
 koreksi C16, DEV-3 dicabut, tiga stub ber-milestone M1 dihapus); `CHANGELOG.md` memuat tabel FR M1; tidak ada
@@ -135,13 +135,21 @@ Baris `target/ci/history.tsv` (kolom: waktu UTC, commit, tahap, hasil, durasi):
 20261207T092133Z	0820b3e	e2e-oracle	ok	22s
 20261207T092133Z	0820b3e	difftest	ok	151s
 20261207T092133Z	0820b3e	e2e-karat	ok	55s
+20261207T092904Z	a769d1d	rust	ok	19s
+20261207T092904Z	a769d1d	audit	ok	3s
+20261207T092904Z	a769d1d	oracle	ok	8s
+20261207T092904Z	a769d1d	e2e-oracle	ok	22s
+20261207T092904Z	a769d1d	difftest	ok	160s
+20261207T092904Z	a769d1d	e2e-karat	ok	65s
 ```
+
+- `a769d1d` (commit penutupan, termasuk draft ini): `ci full` LULUS di semua tahap.
 
 - `381597e` (akhir gelombang 2, sebelum S9): `ci full` LULUS. Ini run pertama `ci full` yang lengkap; satu-satunya
   baris sebelumnya (`20261207T073848Z 9afcdc7 difftest GAGAL`) adalah run gelombang 1 sebelum boot dan dokumen ada.
 - `0820b3e` (kode S9 lengkap): semua tahap fungsional ok; `audit` gagal karena advisory serde_json
-  RUSTSEC-2026-0649/0650 yang terbit 6 Des 2026. Diperbaiki di `564f002` (serde_json 1.0.157). Run penutupan pada
-  commit terakhir dilaporkan bersama laporan tahap S9.
+  RUSTSEC-2026-0649/0650 yang terbit 6 Des 2026. Diperbaiki di `564f002` (serde_json 1.0.157). Run penutupan
+  `a769d1d` lulus (baris di atas).
 - Difftest `0820b3e`: self-check 53 skenario, 310 langkah PASS. Oracle vs Karat: 53 skenario, 48 lulus, 5 gagal
   di luar gerbang M1 (`read/as_user_limited`, `read/as_user_perm`, `read/getpage_guest_not_found`,
   `read/lifecycle_type_errors` bermilestone M2; `write/insert_simple_mandatory` M3), langkah 301 PASS, 8 FAIL (semua
@@ -236,7 +244,7 @@ sebaiknya diterapkan per milestone dengan H sebagai patokan.
 | Kesetaraan teks error Python (pydantic, CPython, json/orjson) | Deviasi terus bertambah (DEV-11/12/15/16); biaya tinggi untuk jalur yang tidak dipakai Desk | ADR kebijakan: teks identik untuk jalur yang dipakai Desk/REST resmi; selain itu cukup status + `exc_type`, dicatat satu deviasi umum |
 | Tanpa Redis (D-1) | Satu proses saja; restart menghapus sesi cache, `user_settings` yang belum tersinkron, dan antrean deferred insert | Redis milik Karat di awal M2 (prasyarat FR-AUTH-2, FR-META-3) |
 | Permission hanya Administrator | Semua user lain D-4 di jalur list/form | Inti M2; skenario `read/as_user_*` sudah ada dan menunggu |
-| Lingkungan dev (disk root 5–6 GB sisa, oracle bersama agen paralel) | Build gagal atau difftest berbeda karena data agen lain | Pantau disk di `ci.sh`; difftest gerbang hanya dengan pemulihan DB |
+| Lingkungan dev (disk root turun ke 3,6 GB sisa setelah run CI penutupan; 8,5 GB setelah `target/debug/incremental` dihapus; oracle bersama agen paralel) | Build gagal atau difftest berbeda karena data agen lain | Pantau disk di `ci.sh`; difftest gerbang hanya dengan pemulihan DB |
 | Ketergantungan advisory baru | CI bisa merah tanpa perubahan kode (S9: serde_json) | Tetap jalankan `cargo audit` di CI; perbarui lock segera |
 
 Keputusan yang diminta untuk Gate 1:
@@ -250,13 +258,20 @@ Keputusan yang diminta untuk Gate 1:
 
 ## 11. Jam kerja
 
-Diisi orchestrator.
+Semua tahap M1 dikerjakan agen dalam satu hari, 7 Desember 2026 (WIB), dengan beberapa agen paralel per gelombang.
+Jam di bawah adalah **jam dinding** (wall-clock) dari jurnal workflow dan waktu commit, bukan jam-orang. Token adalah
+total token subagen per workflow.
 
-| Tahap | Isi | Jam |
-| --- | --- | --- |
-| Riset dan keputusan | catatan `docs/m1/*.md`, `gaps.md`, D-1..D-14 | |
-| S0–S4 (gelombang 1) | harness, fondasi, auth, www, meta | |
-| S5–S8 (gelombang 2) | boot, realtime + misc, query + reportview, dokumen | |
-| S9 | integrasi, penutupan, laporan ini | |
-| Review manusia | | |
-| **Total M1 (H)** | | |
+| Tahap | Isi | Waktu (WIB) | Jam | Agen | Token subagen |
+| --- | --- | --- | --- | --- | --- |
+| Riset dan keputusan | catatan `docs/m1/*.md`, `gaps.md`, D-1..D-14 (`cb4e3fa`) | 10.48–11.53 | 1,1 | 9 | 3,35 jt |
+| S0–S4 (gelombang 1) | harness, fondasi, auth, www, meta | 11.56–14.37 | 2,7 | 5 | 2,84 jt |
+| S5–S8 (gelombang 2) | boot, realtime + misc, query + reportview, dokumen (`381597e`) | 14.40–15.55 | 1,25 | 4 | 2,81 jt (S5–S9) |
+| S9 | integrasi, penutupan, laporan ini (`a769d1d`) | 15.55–16.34 | 0,65 | 1 | (termasuk di atas) |
+| Review manusia | belum; menunggu keputusan Gate 1 | | 0 | | |
+| **Total M1 (H)** | | 10.48–16.34 | **5,7** | 19 | 9,0 jt |
+
+Catatan untuk bagian 9: H = 5,7 jam dinding agen. Kolom "Revisi (minggu)" di bagian 9 tetap memakai asumsi SPEC
+(M1 = 2–3 minggu tim manusia) dan tidak boleh dibaca sebagai jadwal agen. Dengan laju agen M1, M2 = 1,5–2 H berarti
+sekitar 9–12 jam dinding. Laju ini dibatasi oracle bersama (difftest dan e2e harus serial), disk root server dev,
+dan waktu review manusia, bukan oleh penulisan kode.
