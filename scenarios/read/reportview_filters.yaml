@@ -1,0 +1,237 @@
+# Operator filter reportview (database/query.py:_build_criterion_for_simple_filter, mode db_query_compat):
+# = != like "not like" in "not in" is > < >= <= =< => between, filter dict dan list 3/4 elemen, nilai
+# kosong/None (IFNULL), or_filters lewat get_list, dan get_count berfilter. Setiap langkah dibatasi ke seed
+# (`name like kt-simple-seed-%`) supaya stabil di oracle hidup. Seed: Alpha/1, Beta/2, Gamma/3, status Open,
+# posting_date dan user NULL.
+name: read/reportview_filters
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  X-Frappe-Doctype: KT%20Simple
+steps:
+  - name: sama dengan
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`', '`tabKT Simple`.`title`', '`tabKT Simple`.`qty`']
+        filters: [[KT Simple, name, like, kt-simple-seed-%], [KT Simple, title, "=", Beta]]
+        order_by: '`tabKT Simple`.`creation` desc'
+        start: 0
+        page_length: 20
+        view: List
+        group_by: ""
+        with_comment_count: 1
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+
+  - name: tidak sama dengan (IFNULL)
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`', '`tabKT Simple`.`title`']
+        filters: [[KT Simple, name, like, kt-simple-seed-%], [KT Simple, title, "!=", Beta]]
+        order_by: '`tabKT Simple`.`creation` desc'
+        with_comment_count: 1
+    expect_same: [status, body, raw]
+
+  - name: like dan not like
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`', '`tabKT Simple`.`title`']
+        filters: [[KT Simple, name, like, kt-simple-seed-%], [KT Simple, title, "not like", "A%"], [KT Simple, title, like, "%a"]]
+        order_by: '`tabKT Simple`.`creation` desc'
+    expect_same: [status, body, raw]
+
+  - name: in list dan not in
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`']
+        filters:
+          - [KT Simple, name, in, [kt-simple-seed-1, kt-simple-seed-3, kt-simple-nope]]
+          - [KT Simple, name, "not in", [kt-simple-seed-3]]
+        order_by: '`tabKT Simple`.`creation` desc'
+    expect_same: [status, body, raw]
+
+  - name: in teks berkoma dan not in kosong
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`', '`tabKT Simple`.`status`']
+        filters:
+          - [KT Simple, name, in, "kt-simple-seed-1,kt-simple-seed-2"]
+          - [KT Simple, status, "not in", []]
+        order_by: '`tabKT Simple`.`creation` desc'
+    expect_same: [status, body, raw]
+
+  - name: is set tanpa hasil
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`']
+        filters: [[KT Simple, name, like, kt-simple-seed-%], [KT Simple, user, is, set]]
+    expect_same: [status, body, raw]
+
+  - name: is not set
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`', '`tabKT Simple`.`posting_date`']
+        filters: [[KT Simple, name, like, kt-simple-seed-%], [KT Simple, posting_date, is, not set], [KT Simple, qty, is, Set]]
+        order_by: '`tabKT Simple`.`creation` desc'
+    expect_same: [status, body, raw]
+
+  - name: lebih besar dan lebih kecil
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`', '`tabKT Simple`.`qty`', '`tabKT Simple`.`rate`']
+        filters: [[KT Simple, name, like, kt-simple-seed-%], [KT Simple, qty, ">", 1], [KT Simple, rate, "<", 3000]]
+        order_by: '`tabKT Simple`.`creation` desc'
+    expect_same: [status, body, raw]
+
+  - name: lebih besar sama dengan, alias =< dan =>
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`', '`tabKT Simple`.`qty`']
+        filters:
+          - [KT Simple, name, like, kt-simple-seed-%]
+          - [KT Simple, qty, ">=", 2]
+          - [KT Simple, qty, "<=", 3]
+          - [KT Simple, qty, "=<", 2]
+          - [KT Simple, qty, "=>", "2"]
+        order_by: '`tabKT Simple`.`creation` desc'
+    expect_same: [status, body, raw]
+
+  - name: between angka dan tanggal creation
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`', '`tabKT Simple`.`creation`']
+        filters:
+          - [KT Simple, name, like, kt-simple-seed-%]
+          - [KT Simple, qty, between, [2, 3]]
+          - [KT Simple, creation, between, ["2026-12-07", "2026-12-07"]]
+        order_by: '`tabKT Simple`.`creation` desc'
+    expect_same: [status, body, raw]
+
+  - name: between creation di luar rentang
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`']
+        filters:
+          - [KT Simple, name, like, kt-simple-seed-%]
+          - [KT Simple, creation, between, ["2026-12-08", "2026-12-31 10:00:00"]]
+    expect_same: [status, body, raw]
+
+  - name: filter dict dan list tiga elemen
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`', '`tabKT Simple`.`status`']
+        filters: { status: Open, name: [like, kt-simple-seed-%], title: ["!=", Alpha] }
+        order_by: '`tabKT Simple`.`creation` desc'
+    expect_same: [status, body, raw]
+
+  - name: list tiga elemen
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`']
+        filters: [[name, like, kt-simple-seed-%], [title, "=", Gamma]]
+    expect_same: [status, body, raw]
+
+  - name: nilai kosong dan null (IS NULL)
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`', '`tabKT Simple`.`user`']
+        filters:
+          - [KT Simple, name, like, kt-simple-seed-%]
+          - [KT Simple, user, "=", ""]
+          - [KT Simple, posting_date, "=", null]
+          - [KT Simple, title, "!=", null]
+        order_by: '`tabKT Simple`.`creation` desc'
+    expect_same: [status, body, raw]
+
+  - name: get_list dengan or_filters
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: [name, title]
+        filters: { name: [like, kt-simple-seed-%] }
+        or_filters: [[title, "=", Alpha], [title, "=", Gamma], [qty, ">", 99]]
+        order_by: title desc
+        _: "1"
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+
+  - name: get_count berfilter
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query:
+        doctype: KT Simple
+        filters: [[name, like, kt-simple-seed-%], [qty, ">", 1]]
+        fields: []
+        distinct: "false"
+        limit: "1001"
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+
+  - name: get_count akurat (limit 0) dengan or_filters
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query:
+        doctype: KT Simple
+        filters: [[name, like, kt-simple-seed-%]]
+        or_filters: [[qty, "=", 1], [qty, "=", 3]]
+        limit: "0"
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]

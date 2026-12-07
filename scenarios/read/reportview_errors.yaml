@@ -1,0 +1,201 @@
+# Error reportview yang terlihat dari luar (docs/m1/reportview.md §3.6): validate_fields/validate_filters
+# (DataError 417, DoesNotExistError untuk filter bersarang, KeyError/AttributeError Python), parse_json
+# (JSONDecodeError), mesin query (ValueError `is`, KeyError operator, PermissionError order_by,
+# ValidationError fungsi SQL dan order_by, TypeError limit), kwarg asing DatabaseQuery.execute (TypeError),
+# dan method HTTP PATCH (403).
+name: read/reportview_errors
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  X-Frappe-Doctype: KT%20Simple
+steps:
+  - name: field tidak dikenal
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`', '`tabKT Simple`.`nope`']
+    expect_same: [status, body, raw]
+
+  - name: field filter tiga elemen tidak dikenal
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`']
+        filters: [[nope, "=", x]]
+    expect_same: [status, body, raw]
+
+  - name: field filter empat elemen dan karakter tidak sah
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`']
+        or_filters: { ti-tle: x }
+    expect_same: [status, body, raw]
+
+  - name: filter bersarang ditolak validate_filters
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`']
+        filters: [[title, "=", Alpha], or, [title, "=", Beta]]
+    expect_same: [status, body, raw]
+
+  - name: dict di dalam list filter
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`']
+        filters: [{ status: Open }]
+    expect_same: [status, body, raw]
+
+  - name: backtick tanpa tab di filter
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`']
+        filters: [['`tabKT Simple`.`ti tle`', "=", x]]
+    expect_same: [status, body, raw]
+
+  - name: is dengan nilai salah
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`']
+        filters: [[title, is, foo]]
+    expect_same: [status, body, raw]
+
+  - name: operator tidak dikenal
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`']
+        filters: [[KT Simple, title, Foo, x]]
+    expect_same: [status, body, raw]
+
+  - name: value dict dengan tiga elemen
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`']
+        filters: { title: ["=", x, y] }
+    expect_same: [status, body, raw]
+
+  - name: order_by kolom tidak diizinkan
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`']
+        order_by: nope asc
+    expect_same: [status, body, raw]
+
+  - name: order_by injeksi
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`']
+        order_by: (select 1)
+    expect_same: [status, body, raw]
+
+  - name: fungsi SQL sebagai field
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: [count(name)]
+    expect_same: [status, body, raw]
+
+  - name: page_length negatif
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`']
+        page_length: -1
+    expect_same: [status, body, raw]
+
+  - name: fields bukan JSON
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: abc
+    expect_same: [status, body, raw]
+
+  - name: kwarg asing docstatus
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`']
+        docstatus: 0
+    expect_same: [status, body, raw]
+
+  - name: get_list tidak membuang with_link_titles
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: [name]
+        with_link_titles: "1"
+    expect_same: [status, body, raw]
+
+  - name: DocType tidak ada
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Nope
+        fields: ['`tabKT Nope`.`name`']
+    expect_same: [status, body, raw]
+
+  - name: PATCH ditolak
+    request:
+      method: PATCH
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: KT Simple }
+    expect_same: [status, body, raw]
