@@ -61,6 +61,12 @@ def after_install():
 		).insert(ignore_permissions=True)
 
 	complete_setup()
+
+	# Fixture v2 (docs/m2/plan.md M2-D13). Site lama mendapatkannya lewat patch karat_fixtures.patches.seed_v2;
+	# install_app menandai patch itu selesai, jadi site baru mengisinya di sini.
+	from karat_fixtures.seed import seed_v2
+
+	seed_v2()
 	frappe.db.commit()
 
 

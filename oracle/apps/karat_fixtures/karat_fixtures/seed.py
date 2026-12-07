@@ -1,0 +1,616 @@
+"""Fixture v2: data uji M2 (docs/m2/plan.md M2-D13, docs/m2/infra.md 5.3, perm.md 7.7, auth.md 5.4).
+
+Idempoten. Dipanggil `setup.after_install` (site baru, `bench new-site`) dan patch
+`karat_fixtures.patches.seed_v2` (site lama, `bench migrate`), jadi kedua jalur memberi isi yang sama.
+
+Aturan:
+- `kt-simple-seed-1..3`, password user uji, dan User Permission yang sudah ada tidak disentuh. Nama baru di luar
+  pola `kt-simple-seed-%`.
+- `creation`/`modified`/`owner` setiap dokumen seed ditetapkan (`flags.keep_user_and_timestamp`,
+  model/document.py:Document.set_user_and_timestamp), unik per dokumen induk, sehingga urutan default
+  (`creation desc`) deterministik dan isi tidak bergantung waktu pemasangan.
+- Nilai NULL, string kosong, dan teks berisi `<`/`>` ditulis lewat `frappe.db.set_value` sesudah insert:
+  `Document._sanitize_content` dilewati saat `in_install` tetapi jalan saat patch, jadi tanpa ini kedua jalur
+  menyimpan teks berbeda.
+- Nama berpola tahun (`KT-SER-.YYYY.-`) ditulis eksplisit untuk 2026 beserta penghitung `tabSeries`-nya.
+"""
+
+from datetime import datetime, timedelta
+
+import frappe
+from frappe.utils.password import set_encrypted_password
+
+# Fernet key tetap (urlsafe base64 dari b"karat-fixture-v2-encryption-key!"). Ditulis ke site_config oracle
+# (`bench set-config` di prosedur, atau di sini bila belum ada) supaya api_secret di snapshot bisa didekripsi
+# oleh config yang disalin ke Karat.
+ENCRYPTION_KEY = "a2FyYXQtZml4dHVyZS12Mi1lbmNyeXB0aW9uLWtleSE="
+
+ROLE = "KT User"
+PASSWORD = "Karat#Test1"
+LIMITED = "user_limited@example.com"
+PERM = "user_perm@example.com"
+WEBSITE = "user_website@example.com"
+DISABLED = "user_disabled@example.com"
+
+# api_key, api_secret (seperti user.py:generate_keys: api_key di tabUser, api_secret terenkripsi di __Auth).
+API_KEYS = {
+	LIMITED: ("ktlimitedkey001", "ktlimitedsec001"),
+	PERM: ("ktpermkey000001", "ktpermsec000001"),
+	DISABLED: ("ktdisabledkey01", "ktdisabledsec01"),
+}
+
+BASE = datetime(2026, 12, 1)
+
+
+def ts(group: int, n: int) -> str:
+	"""Timestamp unik: kelompok = jam pada 1 Des 2026, n = detik dan mikrodetik."""
+	return (BASE + timedelta(hours=group, seconds=n, microseconds=n)).strftime("%Y-%m-%d %H:%M:%S.%f")
+
+
+def seed_v2():
+	ensure_encryption_key()
+	seed_users()
+	seed_kt_simple()
+	seed_kt_tree()
+	seed_kt_types()
+	seed_kt_parent()
+	seed_kt_submittable()
+	seed_kt_series()
+	seed_kt_single()
+	seed_kt_owned()
+	seed_kt_public()
+	seed_docshare()
+	seed_custom_docperm()
+	seed_user_permissions()
+	frappe.db.commit()
+
+
+def ensure_encryption_key():
+	"""utils/password.py:get_encryption_key membuat key acak bila belum ada; fixture memakai key tetap."""
+	from frappe.installer import update_site_config
+
+	current = frappe.get_site_config().get("encryption_key")
+	if not current:
+		update_site_config("encryption_key", ENCRYPTION_KEY)
+		frappe.local.conf.encryption_key = ENCRYPTION_KEY
+	elif current != ENCRYPTION_KEY:
+		raise Exception("encryption_key site berbeda dari key fixture karat_fixtures.seed.ENCRYPTION_KEY")
+
+
+def is_raw(value) -> bool:
+	return value is None or value == "" or (isinstance(value, str) and ("<" in value or ">" in value))
+
+
+def insert(values: dict, when: str, owner: str = "Administrator", name: str | None = None, reqd=("title",)):
+	"""Insert dengan timestamp/owner tetap; nilai mentah (NULL, "", HTML) ditulis sesudahnya lewat db."""
+	raw = {k: v for k, v in values.items() if k != "doctype" and not isinstance(v, list) and is_raw(v)}
+	clean = dict(values)
+	for k in raw:
+		clean[k] = "x" if k in reqd else None
+	doc = frappe.get_doc(clean)
+	doc.creation = doc.modified = when
+	doc.owner = doc.modified_by = owner
+	doc.flags.keep_user_and_timestamp = True
+	doc.insert(ignore_permissions=True, set_name=name)
+	if raw:
+		frappe.db.set_value(doc.doctype, doc.name, raw, update_modified=False)
+	return doc
+
+
+def db_set(doctype: str, name: str, values: dict):
+	frappe.db.set_value(doctype, name, values, update_modified=False)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# User: Website User, user nonaktif, API key (auth.md 5.4).
+
+
+def seed_users():
+	users = [
+		(WEBSITE, "User Website", [], 1, ts(0, 1)),
+		(DISABLED, "User Disabled", [ROLE], 0, ts(0, 2)),
+	]
+	for email, first_name, roles, enabled, when in users:
+		if frappe.db.exists("User", email):
+			continue
+		insert(
+			{
+				"doctype": "User",
+				"email": email,
+				"first_name": first_name,
+				"enabled": enabled,
+				"send_welcome_email": 0,
+				"new_password": PASSWORD,
+				"roles": [{"role": r} for r in roles],
+			},
+			when,
+			reqd=(),
+		)
+
+	for user, (api_key, api_secret) in API_KEYS.items():
+		if frappe.db.get_value("User", user, "api_key"):
+			continue
+		# Sama dengan hasil generate_keys + Document._save_passwords, tanpa efek samping User.on_update.
+		db_set("User", user, {"api_key": api_key, "api_secret": "*" * len(api_secret)})
+		set_encrypted_password("User", user, api_secret, "api_secret")
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# KT Simple kt-m2-001..040: variasi nilai operator filter (infra.md 5.3).
+
+KT_SIMPLE_TITLES = [
+	"Alpha",  # sama dengan judul kt-simple-seed-1
+	"alpha",
+	"ALPHA",
+	"Alpha Beta",
+	"Beta",
+	"Gamma",
+	"Delta",
+	"Epsilon",
+	"100% selesai",
+	"50%% ganda",
+	"snake_case_judul",
+	"a_b_c",
+	"back\\slash",
+	"path\\to\\file",
+	"O'Brien",
+	'Say "hi"',
+	"kutip 'tunggal' dan \"ganda\"",
+	"Ünïcödé café",
+	"Ñandú über",
+	"日本語のタイトル",
+	"中文标题",
+	"emoji 😀 roket 🚀",
+	"<b>tebal</b> judul",
+	"  spasi di tepi  ",
+	"L" + "x" * 139,
+	"titik.koma;",
+	"tab\tdi tengah",
+	"Zeta",
+	"zeta",
+	"Eta",
+	"Theta",
+	"Iota",
+	"Kappa",
+	"Lambda",
+	"Mu",
+	"Nu",
+	"Xi",
+	"Omicron",
+	"Pi",
+	"Rho",
+]
+KT_SIMPLE_QTY = [-5, 0, 1, 2147483647, 2, 3, 7, 42, 100]
+KT_SIMPLE_RATE = [0, 0.000000001, 1234567.123456789, -1, 1.5, 99.99, 1000.5]
+KT_SIMPLE_AMOUNT = [0, 10.5, -3, 0.25, 1500, 0.000000001, 999.999, -0.5, 2, 3, 5, 8, 13]
+KT_SIMPLE_STATUS = ["Open", "Closed", "", None]
+KT_SIMPLE_DATE = [None, "1999-12-31", "2024-02-29", "2025-01-01", "2025-12-31", "2099-12-31"]
+KT_SIMPLE_USER = [None, "Administrator", LIMITED, PERM, "Guest"]
+KT_SIMPLE_NOTES = [None, "", "<p>Catatan <b>tebal</b> &amp; <i>miring</i></p>"]
+
+
+def pick(values: list, i: int, shift: int = 0):
+	"""Nilai ke-i dari siklus `values`; setiap blok len(values) baris digeser `shift`.
+
+	Setiap blok tetap memuat semua nilai (cakupan penuh), sedangkan field dengan panjang daftar sama tetapi
+	`shift` berbeda tidak saling menentukan, sehingga kombinasi filter lebih beragam.
+	"""
+	n = len(values)
+	return values[(i + (i // n) * shift) % n]
+
+
+def seed_kt_simple():
+	for i, title in enumerate(KT_SIMPLE_TITLES):
+		name = f"kt-m2-{i + 1:03d}"
+		if frappe.db.exists("KT Simple", name):
+			continue
+		insert(
+			{
+				"doctype": "KT Simple",
+				"title": title,
+				"qty": pick(KT_SIMPLE_QTY, i),
+				"rate": pick(KT_SIMPLE_RATE, i, 1),
+				"amount": pick(KT_SIMPLE_AMOUNT, i, 2),
+				"status": pick(KT_SIMPLE_STATUS, i, 1),
+				"posting_date": pick(KT_SIMPLE_DATE, i, 1),
+				"user": pick(KT_SIMPLE_USER, i, 2),
+				"notes": pick(KT_SIMPLE_NOTES, i, 1),
+				"secret_note": f"rahasia-{i + 1:03d}" if (i * 5) % 11 < 6 else None,
+			},
+			ts(1, i + 1),
+			name=name,
+		)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# KT Tree: 12 node, 3 tingkat. lft/rgt/old_parent ditulis langsung (tanpa controller NestedSet), seperti hasil
+# utils/nestedset.py:update_nsm (old_parent = parent atau "" untuk akar).
+
+KT_TREE = {
+	"tree-root": ["tree-a", "tree-b", "tree-c"],
+	"tree-a": ["tree-a-1", "tree-a-2", "tree-a-3"],
+	"tree-b": ["tree-b-1", "tree-b-2"],
+	"tree-c": ["tree-c-1", "tree-c-2", "tree-c-3"],
+}
+
+
+def seed_kt_tree():
+	order = []  # (node, parent, lft, rgt) urutan DFS
+	counter = [0]
+
+	def walk(node, parent):
+		counter[0] += 1
+		lft = counter[0]
+		slot = len(order)
+		order.append(None)
+		for child in KT_TREE.get(node, []):
+			walk(child, node)
+		counter[0] += 1
+		order[slot] = (node, parent, lft, counter[0])
+
+	walk("tree-root", None)
+	for n, (node, parent, lft, rgt) in enumerate(order, start=1):
+		if frappe.db.exists("KT Tree", node):
+			continue
+		insert(
+			{
+				"doctype": "KT Tree",
+				"node_name": node,
+				"is_group": 1 if node in KT_TREE else 0,
+				"parent_kt_tree": parent,
+			},
+			ts(6, n),
+			reqd=("node_name",),
+		)
+		db_set("KT Tree", node, {"lft": lft, "rgt": rgt, "old_parent": parent or ""})
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# KT Types ktt-001..060: matriks nilai per fieldtype (NULL vs "" vs 0, batas tanggal, Time, Datetime
+# bermikrodetik, Check, Dynamic Link, Table MultiSelect 0-3 baris).
+
+KTT_KIND = [None, "", "Alpha", "Beta", "Gamma"]
+KTT_COUNT = [0, 1, -1, 7, 2147483647, -2147483647, 100]
+KTT_RATIO = [0, 0.5, 0.000000001, -2.25, 3, 123456789.123456789, 0.1, 0.3]
+KTT_PCT = [0, 12.5, 100, -3, 33.333333333, 50, 0.01, 99.99, 1]
+KTT_AMOUNT = [0, 1000.5, -1, 0.000000001, 1234567.123456789, 2.5, 10, 20, 30.75, 123456789012.5, 7]
+KTT_DURATION = [None, 0, 1, 3600, 90061, 86400]
+KTT_RATING = [None, 0, 0.6, 1]
+KTT_DATE = [None, "1999-12-31", "2000-01-01", "2024-02-29", "2025-01-01", "2025-12-31", "2026-12-01", "2099-12-31"]
+KTT_POSTING_DT_SPECIAL = [
+	"2024-02-29 00:00:00",
+	"2025-12-31 23:59:59.999999",
+	"1999-12-31 12:34:56.123456",
+	"2000-01-01 00:00:00.000001",
+	"2099-12-31 23:59:59",
+	"2026-01-01 00:00:00",
+	"1900-01-01 00:00:00",
+	"2026-12-01 00:00:00",
+]
+KTT_END_DT = [None, "2026-12-31 23:59:59", "2024-02-29 12:00:00.000001", "1999-12-31 00:00:00"]
+KTT_TIME = [None, "00:00:00", "23:59:59.999999", "12:30:00", "08:00:00.5", "00:00:01"]
+KTT_REF_SIMPLE = [None, "kt-simple-seed-1", "kt-simple-seed-2", "kt-simple-seed-3", "kt-m2-001", "kt-m2-002", "kt-m2-010"]
+KTT_DYNAMIC = [
+	(None, None),
+	("KT Simple", "kt-simple-seed-1"),
+	("User", LIMITED),
+	("KT Simple", "kt-m2-005"),
+	("DocType", "KT Simple"),
+	("KT Tree", "tree-a-1"),
+]
+KTT_TREE_NODE = [None, "tree-root", "tree-a", "tree-a-1", "tree-b-2", "tree-c", "tree-c-3"]
+KTT_EMAIL = [None, "", "a@example.com", "User.Mixed@Example.com", LIMITED]
+KTT_PHONE = [None, "", "+16502530000", "+62 21 2992 4000"]
+KTT_COLOR = [None, "#ff0000", "#00FF00"]
+KTT_ICON = [None, "folder", "users"]
+KTT_AUTOCOMPLETE = [None, "One", "Two", "Three", "Nilai bebas"]
+KTT_READ_ONLY = [None, "teks hanya baca"]
+KTT_SUMMARY = [None, "", "baris satu\nbaris dua", "ringkasan pendek"]
+KTT_BODY = [None, "", "panjang " * 200]
+KTT_TEXT = [None, "teks biasa", "multi\nbaris\nteks"]
+KTT_CODE = [None, "print('halo')\n", "def f(x):\n    return x * 2\n"]
+KTT_JSON = [None, '{"a": 1, "b": [1, 2, 3]}', "[]", '{"nested": {"k": "v"}}']
+KTT_HTML = [None, '<div class="kt">HTML <b>tebal</b></div>']
+KTT_MARKDOWN = [None, "# Judul\n\n*miring* dan **tebal**"]
+KTT_TEXT_EDITOR = [None, "", "<p>Paragraf <em>miring</em></p>"]
+KTT_ATTACH = [None, "https://example.com/files/doc.pdf"]
+KTT_ATTACH_IMAGE = [None, "https://example.com/files/img.png"]
+KTT_SIGNATURE = [None, "data:image/png;base64,iVBORw0KGgo="]
+KTT_BARCODE = [None, '<svg xmlns="http://www.w3.org/2000/svg"><text>KT-0001</text></svg>']
+KTT_GEO = [
+	None,
+	'{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},'
+	'"geometry":{"type":"Point","coordinates":[106.8456,-6.2088]}}]}',
+]
+KTT_HIDDEN_AMOUNT = [0, 500.25, -10, 77777.5]
+KTT_MASKED = [None, "", "catatan rahasia", "0812-3456-7890"]
+KTT_TAGS = [[], ["kt-simple-seed-1"], ["kt-simple-seed-2", "kt-m2-003"], ["kt-simple-seed-1", "kt-simple-seed-3", "kt-m2-004"]]
+
+
+def ktt_posting_dt(i: int) -> str:
+	if i < len(KTT_POSTING_DT_SPECIAL):
+		return KTT_POSTING_DT_SPECIAL[i]
+	# Unik per baris (sort_field KT Types = posting_dt ASC, urutan default harus deterministik).
+	value = datetime(2025, 1, 1) + timedelta(days=i, hours=i, minutes=i, seconds=i)
+	if i % 3 == 0:
+		value += timedelta(microseconds=i)
+	return value.strftime("%Y-%m-%d %H:%M:%S.%f")
+
+
+def seed_kt_types():
+	for i in range(60):
+		name = f"ktt-{i + 1:03d}"
+		if frappe.db.exists("KT Types", name):
+			continue
+		ref_doctype, ref_name = pick(KTT_DYNAMIC, i, 4)
+		values = {
+			"doctype": "KT Types",
+			"title": f"Types {i + 1:03d}",
+			"kind": pick(KTT_KIND, i),
+			"flag": i % 2,
+			"count": pick(KTT_COUNT, i, 1),
+			"ratio": pick(KTT_RATIO, i, 2),
+			"pct": pick(KTT_PCT, i, 3),
+			"amount": pick(KTT_AMOUNT, i, 4),
+			"duration": pick(KTT_DURATION, i, 1),
+			"rating": pick(KTT_RATING, i, 2),
+			"posting_date": pick(KTT_DATE, i, 3),
+			"posting_dt": ktt_posting_dt(i),
+			"end_dt": pick(KTT_END_DT, i, 1),
+			"start_time": pick(KTT_TIME, i, 2),
+			"ref_simple": pick(KTT_REF_SIMPLE, i, 3),
+			"ref_doctype": ref_doctype,
+			"ref_name": ref_name,
+			"tree_node": pick(KTT_TREE_NODE, i, 2),
+			"email": pick(KTT_EMAIL, i, 1),
+			"phone": pick(KTT_PHONE, i, 3),
+			"color": pick(KTT_COLOR, i, 1),
+			"icon": pick(KTT_ICON, i, 2),
+			"autocomplete": pick(KTT_AUTOCOMPLETE, i, 2),
+			"read_only_text": pick(KTT_READ_ONLY, i, 1),
+			"summary": pick(KTT_SUMMARY, i, 1),
+			"body": pick(KTT_BODY, i, 1),
+			"text": pick(KTT_TEXT, i, 2),
+			"code": pick(KTT_CODE, i, 1),
+			"json_data": pick(KTT_JSON, i, 2),
+			"html_editor": pick(KTT_HTML, i, 1),
+			"markdown": pick(KTT_MARKDOWN, i),
+			"text_editor": pick(KTT_TEXT_EDITOR, i, 2),
+			# URL http(s) di Attach membuat File + Comment "Attachment" (file/utils.py:attach_files_to_document);
+			# cukup beberapa baris.
+			"attach": KTT_ATTACH[1] if i % 10 == 1 else None,
+			"attach_image": KTT_ATTACH_IMAGE[1] if i % 10 == 2 else None,
+			"signature": pick(KTT_SIGNATURE, i, 1),
+			"barcode": pick(KTT_BARCODE, i),
+			"geolocation": pick(KTT_GEO, i, 1),
+			"password": "Rahasia#1" if i % 10 == 0 else None,
+			"hidden_amount": pick(KTT_HIDDEN_AMOUNT, i, 1),
+			"masked_note": pick(KTT_MASKED, i, 2),
+			"tags": [{"simple": s} for s in pick(KTT_TAGS, i, 3)],
+		}
+		# Password tidak boleh lewat db.set_value: Document._save_passwords menulis __Auth.
+		if values["password"] is None:
+			del values["password"]
+		insert(values, ts(2, i + 1), name=name)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# KT Parent KTP-00001..00012 dengan 0-4 KT Child (25 baris).
+
+KTP_SIMPLE = [
+	"kt-simple-seed-1",
+	"kt-simple-seed-2",
+	"kt-simple-seed-3",
+	None,
+	"kt-m2-001",
+	"kt-m2-002",
+	"kt-simple-seed-1",
+	"kt-simple-seed-2",
+	None,
+	"kt-m2-003",
+	"kt-simple-seed-3",
+	"kt-m2-002",
+]
+KTP_CHILDREN = [2, 0, 1, 3, 4, 2, 1, 0, 3, 2, 4, 3]
+KTC_QTY = [0.5, 0.000000001, -2, 3.0, 10, 0]
+KTC_RATE = [100, 0, 2.5, -1]
+
+
+def seed_kt_parent():
+	c = 0
+	for p, (simple, n_children) in enumerate(zip(KTP_SIMPLE, KTP_CHILDREN, strict=True), start=1):
+		title = f"KT Parent {p:02d}"
+		items = []
+		for k in range(n_children):
+			qty = KTC_QTY[c % len(KTC_QTY)]
+			rate = KTC_RATE[c % len(KTC_RATE)]
+			items.append({"item": f"item-{p:02d}-{k + 1}", "qty": qty, "rate": rate, "amount": qty * rate})
+			c += 1
+		if frappe.db.exists("KT Parent", {"title": title}):
+			continue
+		insert(
+			{
+				"doctype": "KT Parent",
+				"title": title,
+				"simple": simple,
+				"items": items,
+				"total": sum(i["amount"] for i in items),
+			},
+			ts(3, p),
+		)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# KT Submittable: draft 3, submitted 3, cancelled 1 (KTS-00007), amended draft 1 (KTS-00007-1).
+
+
+def seed_kt_submittable():
+	if frappe.db.exists("KT Submittable", {"title": "KTS draft 1"}):
+		return
+	plan = [
+		("KTS draft 1", 100, 0),
+		("KTS draft 2", 0, 0),
+		("KTS draft 3", -5.5, 0),
+		("KTS submitted 1", 250.75, 1),
+		("KTS submitted 2", 1000, 1),
+		("KTS submitted 3", 0.000000001, 1),
+		("KTS cancelled", 42, 1),
+	]
+	cancelled = None
+	for n, (title, amount, docstatus) in enumerate(plan, start=1):
+		doc = insert(
+			{"doctype": "KT Submittable", "title": title, "amount": amount, "docstatus": docstatus},
+			ts(4, n),
+		)
+		cancelled = doc
+	cancelled.cancel()
+	db_set("KT Submittable", cancelled.name, {"modified": ts(4, 20)})
+	# Document.save_version menulis Version untuk cancel saat patch tetapi tidak saat in_install; dihapus supaya
+	# kedua jalur sama.
+	frappe.db.delete("Version", {"ref_doctype": "KT Submittable", "docname": cancelled.name})
+	amended = frappe.copy_doc(cancelled)
+	amended.amended_from = cancelled.name
+	amended.title = "KTS amended"
+	amended.docstatus = 0
+	amended.creation = amended.modified = ts(4, 8)
+	amended.owner = amended.modified_by = "Administrator"
+	amended.flags.keep_user_and_timestamp = True
+	amended.insert(ignore_permissions=True)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# KT Series: tiga KT-SER-.YYYY.- (nama tahun 2026 eksplisit) dan dua KT-.#### (penamaan alami).
+
+
+def seed_kt_series():
+	for n in range(1, 4):
+		name = f"KT-SER-2026-{n:05d}"
+		if frappe.db.exists("KT Series", name):
+			continue
+		insert(
+			{"doctype": "KT Series", "naming_series": "KT-SER-.YYYY.-", "title": f"Series tahun {n}"},
+			ts(5, n),
+			name=name,
+		)
+	frappe.db.sql(
+		"INSERT INTO `tabSeries` (`name`, `current`) VALUES ('KT-SER-2026-', 3) "
+		"ON DUPLICATE KEY UPDATE `current` = GREATEST(`current`, 3)"
+	)
+	for n in range(1, 3):
+		if frappe.db.exists("KT Series", {"title": f"Series hash {n}"}):
+			continue
+		insert({"doctype": "KT Series", "naming_series": "KT-.####", "title": f"Series hash {n}"}, ts(5, 10 + n))
+
+
+def seed_kt_single():
+	if frappe.db.get_single_value("KT Single", "company_name"):
+		return
+	doc = frappe.get_single("KT Single")
+	doc.update(
+		{
+			"company_name": "PT Karat Fixture",
+			"max_items": 25,
+			"enabled": 1,
+			"rate": 1234.5,
+			"start_date": "2026-01-01",
+		}
+	)
+	doc.save(ignore_permissions=True)
+	frappe.db.set_single_value("KT Single", "modified", ts(5, 30), update_modified=False)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# KT Owned: 3 dokumen per owner (if_owner); KT Public: 3 dokumen Guest.
+
+KT_OWNED = [("admin", "Administrator"), ("limited", LIMITED), ("perm", PERM)]
+
+
+def seed_kt_owned():
+	n = 0
+	for key, owner in KT_OWNED:
+		for k in range(1, 4):
+			n += 1
+			name = f"kto-{key}-{k}"
+			if frappe.db.exists("KT Owned", name):
+				continue
+			insert(
+				{"doctype": "KT Owned", "title": f"Owned {key} {k}", "qty": n},
+				ts(7, n),
+				owner=owner,
+				name=name,
+			)
+
+
+def seed_kt_public():
+	for n, (title, body) in enumerate(
+		[("Public One", "Dapat dibaca Guest."), ("Public Two", ""), ("Public Three", None)], start=1
+	):
+		name = f"ktpub-{n}"
+		if frappe.db.exists("KT Public", name):
+			continue
+		insert({"doctype": "KT Public", "title": title, "body": body}, ts(8, n), name=name)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Permission (perm.md 7.7): DocShare, Custom DocPerm KT Series, User Permission tambahan user_perm.
+
+
+def seed_docshare():
+	from frappe.share import add_docshare
+
+	if not frappe.db.exists("DocShare", {"share_doctype": "KT Owned", "share_name": "kto-admin-1", "user": LIMITED}):
+		add_docshare("KT Owned", "kto-admin-1", LIMITED, read=1, flags={"ignore_share_permission": True})
+	if not frappe.db.exists("DocShare", {"share_doctype": "KT Owned", "share_name": "kto-admin-2", "everyone": 1}):
+		add_docshare("KT Owned", "kto-admin-2", None, read=1, everyone=1, flags={"ignore_share_permission": True})
+
+
+def seed_custom_docperm():
+	"""KT User hanya read di KT Series lewat Role Permission Manager (permissions.py:update_permission_property)."""
+	from frappe.core.doctype.custom_docperm.custom_docperm import update_custom_docperm
+	from frappe.permissions import setup_custom_perms
+
+	if not setup_custom_perms("KT Series"):
+		return
+	name = frappe.db.get_value("Custom DocPerm", {"parent": "KT Series", "role": ROLE, "permlevel": 0})
+	update_custom_docperm(
+		name,
+		{
+			"write": 0,
+			"create": 0,
+			"delete": 0,
+			"report": 0,
+			"export": 0,
+			"share": 0,
+			"print": 0,
+			"email": 0,
+		},
+	)
+
+
+USER_PERMISSIONS = [
+	# (allow, for_value, applicable_for, apply_to_all_doctypes, is_default, hide_descendants)
+	("KT Simple", "kt-simple-seed-3", "KT Parent", 0, 0, 0),
+	("KT Simple", "kt-m2-002", None, 1, 1, 0),
+	("KT Tree", "tree-a", None, 1, 0, 0),
+	("KT Tree", "tree-c", None, 1, 0, 1),
+]
+
+
+def seed_user_permissions():
+	for n, (allow, for_value, applicable_for, to_all, is_default, hide) in enumerate(USER_PERMISSIONS, start=1):
+		if frappe.db.exists("User Permission", {"user": PERM, "allow": allow, "for_value": for_value}):
+			continue
+		insert(
+			{
+				"doctype": "User Permission",
+				"user": PERM,
+				"allow": allow,
+				"for_value": for_value,
+				"applicable_for": applicable_for,
+				"apply_to_all_doctypes": to_all,
+				"is_default": is_default,
+				"hide_descendants": hide,
+			},
+			ts(9, n),
+			reqd=(),
+		)
