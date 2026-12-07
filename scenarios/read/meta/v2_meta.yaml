@@ -1,0 +1,48 @@
+# GET /api/v2/doctype/<doctype>/meta (api/v2.py:get_meta: frappe.only_for("All") lalu frappe.get_meta, diserialisasi
+# json_handler -> Meta.as_dict(no_nulls=True)): DocType KT (field, permission, child), Single, DocType inti, tidak
+# ada (404 DocType X not found), POST 405, HEAD.
+name: read/meta/v2_meta
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: KT Simple
+    request: { method: GET, path: /api/v2/doctype/KT%20Simple/meta }
+    expect_same: [status, raw]
+
+  - name: KT Parent dengan Table
+    request: { method: GET, path: /api/v2/doctype/KT%20Parent/meta }
+    expect_same: [status, raw]
+
+  - name: KT Child istable
+    request: { method: GET, path: /api/v2/doctype/KT%20Child/meta }
+    expect_same: [status, raw]
+
+  - name: KT Types semua fieldtype
+    request: { method: GET, path: /api/v2/doctype/KT%20Types/meta }
+    expect_same: [status, raw]
+
+  - name: Single
+    request: { method: GET, path: /api/v2/doctype/KT%20Single/meta }
+    expect_same: [status, raw]
+
+  - name: KT Series Custom DocPerm
+    request: { method: GET, path: /api/v2/doctype/KT%20Series/meta }
+    expect_same: [status, raw]
+
+  - name: DocType inti Role
+    request: { method: GET, path: /api/v2/doctype/Role/meta }
+    expect_same: [status, raw]
+
+  - name: tidak ada
+    request: { method: GET, path: /api/v2/doctype/Nope%20Doc/meta }
+    expect_same: [status, raw]
+
+  - name: POST 405
+    request: { method: POST, path: /api/v2/doctype/KT%20Simple/meta, json: {} }
+    expect_same: [status, headers.allow, raw]
+
+  - name: HEAD
+    request: { method: HEAD, path: /api/v2/doctype/KT%20Tree/meta }
+    expect_same: [status, headers.content-type, headers.content-length]

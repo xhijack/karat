@@ -1,0 +1,44 @@
+# Meta v2 untuk user selain Administrator (token API): only_for("All") lolos untuk user login mana pun, juga untuk
+# DocType tanpa hak baca (System Settings); DocType tidak ada: DoesNotExistError ber-doctype "DocType", user tanpa
+# hak baca DocType -> permissions.py:handle_does_not_exist_error menjadi 403 (pesan tertaut None == None); Guest 403
+# tanpa pesan.
+name: read/meta/v2_meta_users
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: user_limited KT Simple
+    request:
+      method: GET
+      path: /api/v2/doctype/KT%20Simple/meta
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, raw]
+
+  - name: user_limited System Settings tanpa hak baca
+    request:
+      method: GET
+      path: /api/v2/doctype/System%20Settings/meta
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, body.data.name, body.data.issingle, body.data.fields.$len]
+
+  - name: user_perm KT Owned
+    request:
+      method: GET
+      path: /api/v2/doctype/KT%20Owned/meta
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+    expect_same: [status, raw]
+
+  - name: user_limited tidak ada
+    request:
+      method: GET
+      path: /api/v2/doctype/Nope%20Doc/meta
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, raw]
+
+  - name: Guest 403
+    request:
+      method: GET
+      path: /api/v2/doctype/KT%20Public/meta
+      headers: { Cookie: "sid=Guest" }
+    expect_same: [status, raw]
