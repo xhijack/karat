@@ -141,6 +141,8 @@ Tahap S9 (integrasi dan penutupan):
   `desk/savedocs_errors`, `read/getdoc_variants`; `desk/savedocs`, `read/getdoc` lulus terhadap Karat termasuk
   `db_check` `tabKT Simple` dan `tabVersion`, dan Playwright `desk-slice` lulus terhadap Karat.
 ### Infrastruktur
+- `serde_json` 1.0.156 -> 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650, terbit 6 Des 2026; tahap CI `audit`
+  gagal sejak advisory DB diperbarui).
 - CI lokal menggantikan GitHub Actions (ADR 0001): `scripts/ci.sh`, `make ci`, `make ci-full`, hook
   `pre-push` lewat `make hooks`. `.github/workflows/ci.yml` dihapus.
 - M1 S0: runner difftest nyata (`karat-difftest`: login per sisi, normalisasi SPEC + gaps §6, `db_check`,
