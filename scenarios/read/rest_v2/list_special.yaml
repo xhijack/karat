@@ -1,0 +1,33 @@
+# DocType khusus di v2 list: child tanpa parent (Administrator: [] lewat plan JoinParent?), Single (MySQLdb
+# ProgrammingError 1146 dari MariaDB; traceback v2 disamarkan), DocType tak dikenal (404 DocType X not found).
+name: read/rest_v2/list_special
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: child table
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Child
+      query: { fields: '["item","qty"]', filters: '[["parent","=","KTP-00004"]]', order_by: idx asc }
+    expect_same: [status, raw]
+
+  - name: Single
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Single
+    expect_same: [status, body, raw]
+
+  - name: DocType tak dikenal
+    request:
+      method: GET
+      path: /api/v2/document/Nope%20Doc
+    expect_same: [status, body, raw]
+
+  - name: DocType inti
+    request:
+      method: GET
+      path: /api/v2/document/Role
+      query: { fields: '["name"]', filters: '[["name","in",["Guest","All"]]]', order_by: name asc }
+    expect_same: [status, raw]

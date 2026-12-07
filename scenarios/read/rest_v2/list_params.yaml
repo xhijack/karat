@@ -1,0 +1,84 @@
+# Parameter v2 list mentah (tanpa reportview.validate_args): as_dict string tetap dict, JSON false -> list of list,
+# group_by + agregat dict, fields ["*"] (urutan set Python: DEV-14, unordered_keys), filters string JSON = nama,
+# JSON rusak (orjson, tanpa pesan), field tak dikenal (Engine, bukan DataError reportview), debug (DEV-19).
+name: read/rest_v2/list_params
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: as_dict 0 tetap dict
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { fields: '["name","qty"]', filters: '[["name","like","kt-m2-00%"]]', order_by: name asc, limit: "2", as_dict: "0" }
+    expect_same: [status, raw]
+
+  - name: as_dict JSON false list of list
+    request:
+      method: QUERY
+      path: /api/v2/document/KT%20Simple
+      json: { fields: [name, qty], filters: [[name, like, "kt-m2-00%"]], order_by: name asc, limit: 2, as_dict: false }
+    expect_same: [status, raw]
+
+  - name: group_by dengan agregat
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query:
+        fields: '["status",{"COUNT":"*","as":"n"},{"SUM":"qty","as":"total"}]'
+        filters: '[["name","like","kt-m2-%"]]'
+        group_by: status
+        order_by: status asc
+    expect_same: [status, raw]
+
+  - name: fields star
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { fields: '["*"]', filters: '{"name":"kt-m2-001"}' }
+    expect_same: [status, body]
+    unordered_keys: ["body.data[*]"]
+
+  - name: filters string JSON nama
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { fields: '["name","title"]', filters: '"kt-m2-003"' }
+    expect_same: [status, raw]
+
+  - name: field tak dikenal
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { fields: '["nope"]' }
+    expect_same: [status, body, raw]
+
+  - name: debug jumlah entri
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { fields: '["name"]', filters: '{"name":"kt-m2-001"}', debug: "1" }
+    expect_same: [status, body.$keys, body.data, body.debug.$len]
+
+  - name: debug teks SQL
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { fields: '["name"]', filters: '{"name":"kt-m2-001"}', debug: "1" }
+    expect_same: [body]
+    deviation: DEV-19
+
+  - name: fields bintang mentah
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { fields: '*' }
+    expect_same: [status, body, raw]
+
+  - name: filters kosong
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { filters: '' }
+    expect_same: [status, body, raw]

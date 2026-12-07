@@ -1,0 +1,79 @@
+# /api/v2/method/<method> (api/v2.py:handle_rpc_call): frappe.get_attr tanpa shorthand globals(), pesan "Failed to
+# get method X with Y" (pesan dalam App ... is not installed tetap di messages), is_whitelisted,
+# is_valid_http_method, frappe.call(**form_dict) -> data; rute statis ping/login (metode apa pun), logout GET jatuh
+# ke <method>, cmd menang (amplop v1).
+name: read/rest_v2/method
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: frappe.client.get_list
+    request:
+      method: GET
+      path: /api/v2/method/frappe.client.get_list
+      query: { doctype: KT Simple, filters: '[["name","like","kt-simple-seed-%"]]', order_by: name asc }
+    expect_same: [status, raw]
+
+  - name: frappe.client.get_value POST
+    request:
+      method: QUERY
+      path: /api/v2/method/frappe.client.get_value
+      json: { doctype: KT Simple, fieldname: [title, qty], filters: { name: kt-m2-003 } }
+    expect_same: [status, raw]
+
+  - name: ping PATCH
+    request: { method: PATCH, path: /api/v2/method/ping }
+    expect_same: [status, raw]
+
+  - name: frappe.ping lewat get_attr
+    request: { method: GET, path: /api/v2/method/frappe.ping }
+    expect_same: [status, raw]
+
+  - name: login GET tidak login
+    request: { method: GET, path: /api/v2/method/login, query: { usr: x, pwd: y } }
+    expect_same: [status, raw]
+
+  - name: logout GET App tidak terpasang
+    request: { method: GET, path: /api/v2/method/logout }
+    expect_same: [status, body, raw]
+
+  - name: tanpa titik App tidak terpasang
+    request: { method: GET, path: /api/v2/method/nope }
+    expect_same: [status, body, raw]
+
+  - name: frappe saja Empty module name
+    request: { method: GET, path: /api/v2/method/frappe }
+    expect_same: [status, body, raw]
+
+  - name: modul tidak ada
+    request: { method: GET, path: /api/v2/method/frappe.nope.x }
+    expect_same: [status, body, raw]
+
+  - name: atribut tidak ada
+    request: { method: GET, path: /api/v2/method/frappe.client.nope }
+    expect_same: [status, body, raw]
+
+  - name: fungsi tidak di-whitelist
+    request: { method: GET, path: /api/v2/method/frappe.client.insert_doc }
+    expect_same: [status, body, raw]
+
+  - name: metode HTTP salah
+    request: { method: GET, path: /api/v2/method/frappe.client.insert, query: { doc: '{}' } }
+    expect_same: [status, body, raw]
+
+  - name: argumen wajib hilang
+    request: { method: GET, path: /api/v2/method/frappe.client.get_list }
+    expect_same: [status, body, raw]
+
+  - name: get_time_zone
+    request: { method: GET, path: /api/v2/method/frappe.client.get_time_zone }
+    expect_same: [status, raw]
+
+  - name: cmd menang amplop v1
+    request: { method: GET, path: /api/v2/method/frappe.client.get_list, query: { cmd: frappe.ping } }
+    expect_same: [status, raw]
+
+  - name: method tak dikenal v1 lewat v2 path cmd
+    request: { method: GET, path: /api/v2/nope, query: { cmd: nope } }
+    expect_same: [status, body, raw]

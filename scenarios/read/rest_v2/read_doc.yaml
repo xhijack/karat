@@ -1,0 +1,40 @@
+# GET /api/v2/document/<doctype>/<name> (api/v2.py:read_doc): as_dict() dengan null, Single (creation null,
+# idx teks), child, tidak ada (404 dengan pesan tertaut ke errors), nama dengan slash, DocType tak dikenal
+# (ImportError), HEAD.
+name: read/rest_v2/read_doc
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: dokumen dengan null
+    request: { method: GET, path: /api/v2/document/KT%20Simple/kt-m2-001 }
+    expect_same: [status, raw]
+
+  - name: dokumen dengan child
+    request: { method: GET, path: /api/v2/document/KT%20Parent/KTP-00005 }
+    expect_same: [status, raw]
+
+  - name: semua fieldtype
+    request: { method: GET, path: /api/v2/document/KT%20Types/ktt-003 }
+    expect_same: [status, raw]
+
+  - name: Single
+    request: { method: GET, path: /api/v2/document/KT%20Single/x }
+    expect_same: [status, raw]
+
+  - name: tidak ada
+    request: { method: GET, path: /api/v2/document/KT%20Simple/nope-x }
+    expect_same: [status, raw]
+
+  - name: nama dengan slash
+    request: { method: GET, path: /api/v2/document/KT%20Simple/copy/x }
+    expect_same: [status, raw]
+
+  - name: DocType tak dikenal
+    request: { method: GET, path: /api/v2/document/Nope%20Doc/x }
+    expect_same: [error_shape]
+
+  - name: HEAD
+    request: { method: HEAD, path: /api/v2/document/KT%20Simple/kt-m2-002 }
+    expect_same: [status, headers.content-type, headers.content-length]

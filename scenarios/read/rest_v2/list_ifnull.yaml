@@ -1,0 +1,35 @@
+# Mode qb v2 tanpa IFNULL (database/query.py Engine tanpa db_query_compat) dibanding v1 compat: != pada kolom
+# NULL, not like, not in; status kt-m2-* berisi Open/Closed/""/NULL.
+name: read/rest_v2/list_ifnull
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: v2 tidak sama tanpa IFNULL
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { fields: '["name","status"]', filters: '[["name","like","kt-m2-0%"],["status","!=","Closed"]]', order_by: name asc, limit: "50" }
+    expect_same: [status, raw]
+
+  - name: v1 tidak sama dengan IFNULL
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query: { fields: '["name","status"]', filters: '[["name","like","kt-m2-0%"],["status","!=","Closed"]]', order_by: name asc, limit: "50" }
+    expect_same: [status, raw]
+
+  - name: v2 not in
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { fields: '["name","status"]', filters: '[["name","like","kt-m2-1%"],["status","not in",["Open"]]]', order_by: name asc }
+    expect_same: [status, raw]
+
+  - name: v2 not like
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { fields: '["name","user"]', filters: '[["name","like","kt-m2-0%"],["user","not like","user_%"]]', order_by: name asc }
+    expect_same: [status, raw]

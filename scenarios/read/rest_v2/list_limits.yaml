@@ -1,0 +1,64 @@
+# Paging v2 (api/v2.py:document_list): start = cint(start), limit = cint(limit) (default hanya bila key absen),
+# query LIMIT limit+1, has_next_page = len(data) > limit, data[:limit] (slice Python): limit kosong/abc/0 -> LIMIT 1
+# dan [], limit -1 -> tanpa LIMIT tanpa baris terakhir, -2 -> TypeError, start negatif -> TypeError.
+name: read/rest_v2/list_limits
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: limit 0
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { filters: '[["name","like","kt-m2-00%"]]', order_by: name asc, limit: "0" }
+    expect_same: [status, raw]
+
+  - name: limit kosong
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { filters: '[["name","like","kt-m2-00%"]]', order_by: name asc, limit: "" }
+    expect_same: [status, raw]
+
+  - name: limit abc
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { filters: '[["name","like","kt-m2-00%"]]', order_by: name asc, limit: abc }
+    expect_same: [status, raw]
+
+  - name: limit -1 semua kecuali terakhir
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { filters: '[["name","like","kt-m2-00%"]]', order_by: name asc, limit: "-1" }
+    expect_same: [status, raw]
+
+  - name: limit -2 TypeError
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { limit: "-2" }
+    expect_same: [status, body, raw]
+
+  - name: start -1 TypeError
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { start: "-1", limit: "1" }
+    expect_same: [status, body, raw]
+
+  - name: start abc menjadi 0
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { filters: '[["name","like","kt-m2-00%"]]', order_by: name asc, start: abc, limit: "2" }
+    expect_same: [status, raw]
+
+  - name: limit default 20
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { filters: '[["name","like","kt-m2-%"]]', order_by: name asc }
+    expect_same: [status, body.data.$len, raw]

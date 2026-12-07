@@ -1,0 +1,62 @@
+# GET|QUERY /api/v2/doctype/<doctype>/count (api/v2.py:count -> desk/reportview.py:get_count membaca seluruh
+# form_dict): tanpa filter, filter dict/list, limit (Cache-Control bila count == limit), QUERY JSON, Single
+# (ProgrammingError TableMissing), DocType tak dikenal, POST 405.
+name: read/rest_v2/count
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: filter dict
+    request:
+      method: GET
+      path: /api/v2/doctype/KT%20Simple/count
+      query: { filters: '{"name":["like","kt-m2-%"]}' }
+    expect_same: [status, headers.cache-control, raw]
+
+  - name: filter list
+    request:
+      method: GET
+      path: /api/v2/doctype/KT%20Simple/count
+      query: { filters: '[["name","like","kt-m2-0%"],["status","=","Open"]]' }
+    expect_same: [status, raw]
+
+  - name: limit tercapai Cache-Control
+    request:
+      method: GET
+      path: /api/v2/doctype/KT%20Simple/count
+      query: { filters: '[["name","like","kt-m2-%"]]', limit: "5" }
+    expect_same: [status, headers.cache-control, raw]
+
+  - name: limit tidak tercapai
+    request:
+      method: GET
+      path: /api/v2/doctype/KT%20Simple/count
+      query: { filters: '[["name","like","kt-simple-seed-%"]]', limit: "10" }
+    expect_same: [status, headers.cache-control, raw]
+
+  - name: QUERY JSON child dengan parent
+    request:
+      method: QUERY
+      path: /api/v2/doctype/KT%20Child/count
+      json: { filters: [[parent, "=", KTP-00005]], parent: KT Parent }
+    expect_same: [status, raw]
+
+  - name: distinct
+    request:
+      method: GET
+      path: /api/v2/doctype/KT%20Tree/count
+      query: { distinct: "true" }
+    expect_same: [status, raw]
+
+  - name: Single
+    request: { method: GET, path: /api/v2/doctype/KT%20Single/count }
+    expect_same: [status, body, raw]
+
+  - name: DocType tak dikenal
+    request: { method: GET, path: /api/v2/doctype/Nope%20Doc/count }
+    expect_same: [status, raw]
+
+  - name: POST 405
+    request: { method: POST, path: /api/v2/doctype/KT%20Simple/count, json: {} }
+    expect_same: [status, headers.allow, raw]

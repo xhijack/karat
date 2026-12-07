@@ -1,0 +1,28 @@
+# /api/v2/method/<doctype>/<method> (api/v2.py:handle_rpc_call dengan doctype -> modules/utils.py:
+# load_doctype_module: get_doctype_module persis huruf, DocType tidak ada = DoesNotExistError tanpa atribut doctype
+# sehingga tetap 404; nama modul controller lalu frappe.get_attr).
+name: read/rest_v2/doctype_method
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: atribut tidak ada di modul controller
+    request: { method: GET, path: /api/v2/method/KT%20Simple/get_title }
+    expect_same: [status, body, raw]
+
+  - name: DocType tidak ada
+    request: { method: GET, path: /api/v2/method/Nope%20DT/x }
+    expect_same: [status, raw]
+
+  - name: beda huruf DocType
+    request: { method: GET, path: /api/v2/method/kt%20simple/x }
+    expect_same: [status, raw]
+
+  - name: DocType inti fungsi tidak di-whitelist
+    request: { method: GET, path: /api/v2/method/User/get_roles }
+    expect_same: [status, body, raw]
+
+  - name: DocType inti atribut tidak ada
+    request: { method: GET, path: /api/v2/method/ToDo/nope }
+    expect_same: [status, body, raw]

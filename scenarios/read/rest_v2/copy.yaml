@@ -1,0 +1,36 @@
+# GET /api/v2/document/<doctype>/<name>/copy (api/v2.py:copy_doc -> frappe/__init__.py:copy_doc,
+# as_dict(no_private_properties=True, no_nulls=True)): field standar dan docstatus dibuang, child mempertahankan
+# parent/parentfield/parenttype/idx; <path:name> menelan /copy, tidak ada 404, metode lain 405.
+name: read/rest_v2/copy
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: copy dokumen sederhana
+    request: { method: GET, path: /api/v2/document/KT%20Simple/kt-m2-001/copy }
+    expect_same: [status, raw]
+
+  - name: copy dengan child
+    request: { method: GET, path: /api/v2/document/KT%20Parent/KTP-00004/copy }
+    expect_same: [status, raw]
+
+  - name: copy submittable dibatalkan
+    request: { method: GET, path: /api/v2/document/KT%20Submittable/KTS-00007/copy }
+    expect_same: [status, raw]
+
+  - name: copy amended
+    request: { method: GET, path: /api/v2/document/KT%20Submittable/KTS-00007-1/copy }
+    expect_same: [status, raw]
+
+  - name: copy tidak ada
+    request: { method: GET, path: /api/v2/document/KT%20Simple/nope-x/copy }
+    expect_same: [status, raw]
+
+  - name: copy bersarang
+    request: { method: GET, path: /api/v2/document/KT%20Simple/a/copy/copy }
+    expect_same: [status, raw]
+
+  - name: QUERY copy 405
+    request: { method: QUERY, path: /api/v2/document/KT%20Simple/kt-m2-001/copy, json: {} }
+    expect_same: [status, headers.allow, raw]
