@@ -41,6 +41,8 @@ fn router(max_connections: u32) -> Option<axum::Router> {
     karat_auth::register(&mut reg);
     karat_meta::register(&mut reg);
     karat_desk::register(&mut reg);
+    // Seperti `karat-cli`: jembatan permission (kanban form meta, `handle_does_not_exist_error`).
+    reg.perm_bridge(std::sync::Arc::new(karat_perm::Bridge));
     let config = AppConfig {
         sites: PathBuf::from(sites),
         assets: repo_root().join("var/assets"),

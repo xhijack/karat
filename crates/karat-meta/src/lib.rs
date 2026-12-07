@@ -88,7 +88,8 @@ pub async fn get_form_meta(ctx: &mut Ctx, doctype: &str) -> Result<Arc<FormMeta>
 /// (field Table/Table MultiSelect, urutan field), `as_dict(no_nulls=True)`. DocType target Link tidak ikut.
 pub async fn get_meta_bundle(ctx: &mut Ctx, doctype: &str) -> Result<Vec<Json>, MetaError> {
     let form = get_form_meta(ctx, doctype).await?;
-    let masked = form::masked_fields(ctx, &form.meta)?;
+    // `FormMeta.as_dict`: `masked_fields` per session user (`Meta.get_masked_fields`, lewat `PermBridge`).
+    let masked = karat_http::bridge::masked_fields(ctx, &form.meta, None).await?;
     let mut bundle = vec![Json::Object(form.to_json(true, &masked))];
     let children: Vec<String> = form
         .meta
@@ -99,8 +100,10 @@ pub async fn get_meta_bundle(ctx: &mut Ctx, doctype: &str) -> Result<Vec<Json>, 
         .collect();
     for child in children {
         let child_form = get_form_meta(ctx, &child).await?;
-        // `as_dict(no_nulls=True, parenttype=doctype)`: parenttype hanya memengaruhi `masked_fields`.
-        let masked = form::masked_fields(ctx, &child_form.meta)?;
+        // `as_dict(no_nulls=True, parenttype=doctype)`: parenttype hanya memengaruhi `masked_fields` (izin mask
+        // dari DocPerm induk).
+        let masked =
+            karat_http::bridge::masked_fields(ctx, &child_form.meta, Some(doctype)).await?;
         bundle.push(Json::Object(child_form.to_json(true, &masked)));
     }
     Ok(bundle)

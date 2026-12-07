@@ -45,6 +45,9 @@ async fn ctx() -> Option<Ctx> {
         ss,
     );
     ctx.set_user("Administrator", Some("System User".into()));
+    // Kanban dan `masked_fields` form meta lewat `PermBridge` (dipasang pipeline di produksi).
+    ctx.ext
+        .insert(Arc::new(karat_perm::Bridge) as Arc<dyn karat_http::PermBridge>);
     ctx.ext.insert(Arc::new(ServerPaths {
         apps: AppFiles::new(apps),
         assets: repo_root().join("var/assets"),

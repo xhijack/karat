@@ -5,7 +5,7 @@
 //!
 //! | Trait | Implementasi (tahap) | Pemakai |
 //! | --- | --- | --- |
-//! | [`PermBridge`] | `karat-perm` (S8), didaftarkan `karat-cli` (S9) | `karat-http` `handle_exception` (`handle_does_not_exist_error`, S11), `karat-meta` kanban (S9) |
+//! | [`PermBridge`] | `karat-perm` (S8), didaftarkan `karat-cli` (S9) | `karat-http` `handle_exception` (`handle_does_not_exist_error`, S11), `karat-meta` kanban dan `masked_fields` form meta (S9) |
 //! | [`AuthEvents`] | `karat-doc/src/activity_log.rs` (S12), didaftarkan `karat-cli` | `karat-auth` (Activity Log login/logout/gagal) |
 //! | [`MethodCaller`] | `karat-http` (S11, di atas registry; pipeline menaruh `Arc<dyn MethodCaller>` di `ctx.ext`) | `karat-desk` REST (`frappe.call` ke `frappe.client.get_list`) |
 //!
@@ -44,6 +44,16 @@ pub trait PermBridge: Send + Sync + 'static {
         fields: &'a [&'a str],
         filters: &'a Json,
     ) -> BoxFuture<'a, FrappeResult<Option<Vec<karat_db::Row>>>>;
+
+    /// `Meta.get_masked_fields(parenttype)` untuk **session user** (`ctx.user`) sebagai daftar fieldname, urutan
+    /// meta: field ber-`mask` yang permlevel-nya di luar `get_permlevel_access("mask", parenttype)`; Administrator
+    /// kosong (`desk/form/meta.py:FormMeta.as_dict`, dipakai `get_meta_bundle` di `karat-meta`, tahap S9).
+    fn masked_fields<'a>(
+        &'a self,
+        ctx: &'a mut Ctx,
+        meta: &'a karat_core::DocMeta,
+        parenttype: Option<&'a str>,
+    ) -> BoxFuture<'a, FrappeResult<Vec<String>>>;
 }
 
 /// Satu entri `core/doctype/activity_log/activity_log.py:add_authentication_log(subject, user, operation,
@@ -221,6 +231,25 @@ pub async fn list_values(
     bridge.list_values(ctx, doctype, fields, filters).await
 }
 
+/// `Meta.get_masked_fields(parenttype)` session user lewat [`PermBridge::masked_fields`]. Tanpa jembatan: `[]` bila
+/// user Administrator atau meta tidak punya field ber-`mask` (hasil upstream untuk user mana pun), selain itu D-4.
+pub async fn masked_fields(
+    ctx: &mut Ctx,
+    meta: &karat_core::DocMeta,
+    parenttype: Option<&str>,
+) -> FrappeResult<Vec<String>> {
+    if let Some(bridge) = perm_bridge(ctx) {
+        return bridge.masked_fields(ctx, meta, parenttype).await;
+    }
+    if ctx.user == "Administrator" || !meta.fields.iter().any(|f| f.truthy("mask")) {
+        return Ok(Vec::new());
+    }
+    Err(FrappeError::not_implemented(format!(
+        "masked_fields {} (PermBridge belum terpasang)",
+        meta.name
+    )))
+}
+
 /// `permissions.py:handle_does_not_exist_error`: bila `err` adalah `DoesNotExistError` ber-`doctype` dan
 /// [`PermBridge`] terpasang, `check_doctype_permission(doctype)`; `PermissionError` darinya menggantikan error asal.
 /// Error lain dari pemeriksaan itu juga menggantikannya (upstream: exception lolos dari `handle_exception`, 500).
@@ -294,6 +323,15 @@ mod tests {
         ) -> BoxFuture<'a, FrappeResult<Option<Vec<karat_db::Row>>>> {
             Box::pin(async { Ok(None) })
         }
+
+        fn masked_fields<'a>(
+            &'a self,
+            _ctx: &'a mut Ctx,
+            _meta: &'a karat_core::DocMeta,
+            _parenttype: Option<&'a str>,
+        ) -> BoxFuture<'a, FrappeResult<Vec<String>>> {
+            Box::pin(async { Ok(vec!["masked_note".to_owned()]) })
+        }
     }
 
     struct NoopEvents;
@@ -332,6 +370,49 @@ mod tests {
                 crate::RegistryError::DuplicateAuthEvents,
                 crate::RegistryError::DuplicateApiEndpoint(Endpoint::V2Meta),
             ]
+        );
+    }
+
+    /// `masked_fields` lewat jembatan; tanpa jembatan hanya jawaban yang sama untuk user mana pun (Administrator, meta
+    /// tanpa field ber-`mask`) yang dijawab, selain itu D-4.
+    #[tokio::test]
+    async fn masked_fields_lewat_jembatan() {
+        let mut meta = karat_core::DocMeta::new("KT Types");
+        let mut c = ctx();
+        c.set_user("user_limited@example.com", Some("System User".into()));
+        assert!(masked_fields(&mut c, &meta, None).await.unwrap().is_empty());
+        meta.fields.push(karat_core::MetaRow::new(
+            "DocField",
+            [
+                (
+                    "fieldname".to_owned(),
+                    karat_core::Value::from("masked_note"),
+                ),
+                ("mask".to_owned(), karat_core::Value::Int(1)),
+            ]
+            .into_iter()
+            .collect(),
+        ));
+        assert_eq!(
+            masked_fields(&mut c, &meta, None).await.unwrap_err().exc,
+            ExcType::NotImplementedError
+        );
+        let mut admin = ctx();
+        admin.set_user("Administrator", Some("System User".into()));
+        assert!(
+            masked_fields(&mut admin, &meta, None)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let mut reg = Registry::new();
+        reg.perm_bridge(Arc::new(OnlyKtSimple));
+        install(&reg, &mut c);
+        assert_eq!(
+            masked_fields(&mut c, &meta, Some("KT Parent"))
+                .await
+                .unwrap(),
+            ["masked_note"]
         );
     }
 

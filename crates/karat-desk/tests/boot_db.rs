@@ -141,6 +141,9 @@ async fn ctx() -> Option<Ctx> {
         ss,
     );
     ctx.set_user("Administrator", Some("System User".into()));
+    // Form meta (`__kanban_column_fields`, `masked_fields`) lewat `PermBridge`, dipasang pipeline di produksi.
+    ctx.ext
+        .insert(Arc::new(karat_perm::Bridge) as Arc<dyn karat_http::PermBridge>);
     ctx.ext.insert(Arc::new(ServerPaths {
         apps: AppFiles::new(root.join("var/apps")),
         assets: root.join("var/assets"),
@@ -317,6 +320,9 @@ async fn boot_redis_tidak_terjangkau() {
         ss,
     );
     ctx.set_user("Administrator", Some("System User".into()));
+    // Form meta (`__kanban_column_fields`, `masked_fields`) lewat `PermBridge`, dipasang pipeline di produksi.
+    ctx.ext
+        .insert(Arc::new(karat_perm::Bridge) as Arc<dyn karat_http::PermBridge>);
     let root = repo_root();
     ctx.ext.insert(Arc::new(ServerPaths {
         apps: AppFiles::new(root.join("var/apps")),

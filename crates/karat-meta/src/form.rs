@@ -108,20 +108,6 @@ impl FormMeta {
     }
 }
 
-/// `Meta.get_masked_fields(parenttype)` sebagai daftar fieldname.
-///
-/// Administrator selalu `[]`. User lain: `[]` bila tidak ada field ber-`mask` (hasil upstream untuk user mana
-/// pun); bila ada, butuh `get_permlevel_access("mask")` (FR-PERM, M2): D-4 (STUB S-META-03).
-pub fn masked_fields(ctx: &Ctx, meta: &DocMeta) -> Result<Vec<String>, MetaError> {
-    if ctx.user == "Administrator" || !meta.fields.iter().any(|f| f.truthy("mask")) {
-        return Ok(Vec::new());
-    }
-    // STUB S-META-03
-    Err(MetaError::Unsupported(
-        "masked_fields untuk user selain Administrator".into(),
-    ))
-}
-
 /// Konteks baca file source app untuk satu `FormMeta`.
 struct Sources {
     apps: AppFiles,
@@ -546,26 +532,28 @@ async fn load_dashboard(
     Ok(())
 }
 
-/// `FormMeta.load_kanban_column_fields()`: `frappe.get_list("Kanban Board", ...)` dengan permission.
-/// Karat M1 hanya jalur Administrator (bypass permission, STUB S-META-04).
+/// `FormMeta.load_kanban_column_fields()`: `frappe.get_list("Kanban Board", fields=["field_name"],
+/// filters={"reference_doctype": name})` dengan permission session user (hook `permission_query_conditions` Kanban
+/// Board) lewat `PermBridge`; `frappe.PermissionError` (`Ok(None)`) membuat key tidak di-set. Form meta di-cache per
+/// proses (DEV-22), jadi nilainya mengikuti user pertama yang membangun cache, seperti `client_cache` upstream.
 async fn load_kanban_column_fields(
     ctx: &mut Ctx,
     meta: &DocMeta,
     assets: &mut IndexMap<&'static str, Asset>,
 ) -> Result<(), MetaError> {
-    if ctx.user != "Administrator" {
-        // STUB S-META-04: bypass permission hanya untuk Administrator.
-        return Err(MetaError::Unsupported(
-            "permission Kanban Board (__kanban_column_fields) untuk user selain Administrator"
-                .into(),
-        ));
-    }
-    let rows = karat_db::sql(
-        &mut ctx.db,
-        "SELECT `field_name` FROM `tabKanban Board` WHERE `reference_doctype` = ? ORDER BY `creation` DESC",
-        &[Value::from(meta.name.as_str())],
-    )
-    .await?;
+    let filters = Json::Object(
+        [(
+            "reference_doctype".to_owned(),
+            Json::String(meta.name.clone()),
+        )]
+        .into_iter()
+        .collect(),
+    );
+    let Some(rows) =
+        karat_http::bridge::list_values(ctx, "Kanban Board", &["field_name"], &filters).await?
+    else {
+        return Ok(());
+    };
     // `list(set(fields))`: urutan set Python tidak deterministik; Karat memakai urutan kemunculan pertama.
     let mut fields: Vec<Json> = Vec::new();
     for r in rows {

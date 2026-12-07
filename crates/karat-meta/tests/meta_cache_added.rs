@@ -29,6 +29,9 @@ async fn ctx() -> Option<Ctx> {
         ss,
     );
     ctx.set_user("Administrator", Some("System User".into()));
+    // Kanban form meta lewat `PermBridge` (dipasang pipeline di produksi).
+    ctx.ext
+        .insert(Arc::new(karat_perm::Bridge) as Arc<dyn karat_http::PermBridge>);
     Some(ctx)
 }
 

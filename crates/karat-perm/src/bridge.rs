@@ -1,10 +1,10 @@
 //! Implementasi `karat_http::PermBridge` (M2-D7): layanan permission untuk crate di bawah `karat-perm`
-//! (`karat-http` `handle_does_not_exist_error`, kanban `karat-meta`). Didaftarkan `karat-cli` dengan
+//! (`karat-http` `handle_does_not_exist_error`, kanban dan `masked_fields` form meta `karat-meta`). Didaftarkan `karat-cli` dengan
 //! `reg.perm_bridge(Arc::new(karat_perm::Bridge))`.
 
 use crate::errors;
 use crate::query::PermEnv;
-use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult};
+use karat_core::{BoxFuture, Ctx, DocMeta, ExcType, FrappeError, FrappeResult};
 use karat_db::query::{DatabaseQuery, ExecuteArgs};
 use karat_http::PermBridge;
 use serde_json::Value as Json;
@@ -31,6 +31,21 @@ impl PermBridge for Bridge {
         filters: &'a Json,
     ) -> BoxFuture<'a, FrappeResult<Option<Vec<karat_db::Row>>>> {
         Box::pin(list_values(ctx, doctype, fields, filters))
+    }
+
+    fn masked_fields<'a>(
+        &'a self,
+        ctx: &'a mut Ctx,
+        meta: &'a DocMeta,
+        parenttype: Option<&'a str>,
+    ) -> BoxFuture<'a, FrappeResult<Vec<String>>> {
+        Box::pin(async move {
+            Ok(crate::fields::masked_fields(ctx, meta, parenttype)
+                .await?
+                .iter()
+                .filter_map(|df| df.fieldname().map(str::to_owned))
+                .collect())
+        })
     }
 }
 
