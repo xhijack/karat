@@ -588,7 +588,23 @@ async fn body_error_dan_traceback() {
 }
 
 #[tokio::test]
-async fn halaman_web_belum_ada_d4() {
+async fn registry_wajib_sesi_dan_renderer_website() {
+    use karat_http::{AppConfig, AppState, Registry, RegistryError};
+    let errors = AppState::new(AppConfig::default(), Registry::new())
+        .err()
+        .unwrap();
+    assert_eq!(
+        errors,
+        vec![
+            RegistryError::MissingWebRenderer,
+            RegistryError::MissingSessionLayer
+        ]
+    );
+}
+
+/// Error D-4 dari renderer website (uji) memakai halaman HTML `S-HTTP-04` atau JSON (`respond_as_json`).
+#[tokio::test]
+async fn halaman_web_error_d4() {
     let r = common::router("web").await;
     let res = send(&r, req("GET", "/login").body(Body::empty()).unwrap()).await;
     assert_eq!(res.status, 501);

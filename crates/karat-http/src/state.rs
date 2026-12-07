@@ -1,7 +1,7 @@
 //! State proses yang dibagi semua request.
 
 use crate::registry::{Registry, RegistryError};
-use crate::session::{GuestSession, SessionLayer};
+use crate::session::SessionLayer;
 use karat_core::{AppFiles, Clock, SystemClock};
 use karat_db::Sites;
 use std::path::PathBuf;
@@ -91,14 +91,19 @@ impl AppState {
         mut registry: Registry,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, Vec<RegistryError>> {
-        let errors = registry.take_errors();
-        if !errors.is_empty() {
-            return Err(errors);
+        let mut errors = registry.take_errors();
+        if !registry.has_web_renderer() {
+            errors.push(RegistryError::MissingWebRenderer);
         }
-        let session = registry
-            .session()
-            .cloned()
-            .unwrap_or_else(|| Arc::new(GuestSession));
+        let session = match (registry.session().cloned(), errors.is_empty()) {
+            (Some(session), true) => session,
+            (session, _) => {
+                if session.is_none() {
+                    errors.push(RegistryError::MissingSessionLayer);
+                }
+                return Err(errors);
+            }
+        };
         let paths = Arc::new(ServerPaths {
             apps: AppFiles::new(config.apps.clone()),
             assets: config.assets.clone(),

@@ -33,6 +33,11 @@ static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const FORM: &str = "application/x-www-form-urlencoded; charset=UTF-8";
 
 /// Pengganti `/desk` untuk uji: `sessions.get_csrf_token()` lalu token di body.
+/// Renderer website uji (`WebMatch::Any` wajib, `RegistryError::MissingWebRenderer`): halaman web D-4.
+fn web_any<'a>(ctx: &'a mut Ctx) -> BoxFuture<'a, Result<axum::response::Response, FrappeError>> {
+    Box::pin(async move { Err(ctx.not_implemented("halaman web uji")) })
+}
+
 fn desk_token<'a>(
     ctx: &'a mut Ctx,
 ) -> BoxFuture<'a, Result<axum::response::Response, FrappeError>> {
@@ -58,6 +63,7 @@ async fn env_with(sites: PathBuf, clock: Arc<FixedClock>) -> Env {
     let mut reg = Registry::new();
     karat_auth::register(&mut reg);
     reg.web(WebMatch::Exact("/desk-token".into()), desk_token);
+    reg.web(WebMatch::Any, web_any);
     let config = AppConfig {
         sites,
         ..AppConfig::default()

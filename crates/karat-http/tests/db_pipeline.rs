@@ -13,12 +13,24 @@
 
 use axum::body::Body;
 use axum::http::Request;
-use karat_core::{BoxFuture, Ctx, ExcType, Value};
-use karat_http::{AppConfig, AppState, Args, MethodResult, MethodSpec, Registry};
+use karat_core::{BoxFuture, Ctx, ExcType, FrappeResult, Value};
+use karat_http::{
+    AppConfig, AppState, Args, MethodResult, MethodSpec, Registry, SessionLayer, WebMatch,
+};
 use std::path::PathBuf;
+use std::sync::Arc;
 use tower::ServiceExt;
 
 const SITE: &str = "karat.localhost";
+
+/// Lapisan sesi uji: semua request Guest, tanpa cookie (aturan transaksi tidak bergantung pada sesi).
+struct GuestOnly;
+
+impl SessionLayer for GuestOnly {
+    fn resume<'a>(&'a self, _ctx: &'a mut Ctx) -> BoxFuture<'a, FrappeResult<()>> {
+        Box::pin(async { Ok(()) })
+    }
+}
 
 fn insert<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
@@ -48,9 +60,18 @@ fn insert<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     })
 }
 
+/// Renderer website uji (`WebMatch::Any` wajib, `RegistryError::MissingWebRenderer`): halaman web D-4.
+fn web_any<'a>(
+    ctx: &'a mut Ctx,
+) -> BoxFuture<'a, Result<axum::response::Response, karat_core::FrappeError>> {
+    Box::pin(async move { Err(ctx.not_implemented("halaman web uji")) })
+}
+
 async fn setup() -> Option<(AppState, axum::Router)> {
     let sites = std::env::var("KARAT_TEST_SITES").ok()?;
     let mut reg = Registry::new();
+    reg.session_layer(Arc::new(GuestOnly));
+    reg.web(WebMatch::Any, web_any);
     reg.method(
         MethodSpec::new("frappe.karat_test.insert", insert)
             .kwargs()

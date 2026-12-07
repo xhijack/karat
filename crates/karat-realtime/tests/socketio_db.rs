@@ -13,7 +13,8 @@
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::Request;
-use karat_http::{AppConfig, AppState, Registry};
+use karat_core::{BoxFuture, Ctx};
+use karat_http::{AppConfig, AppState, Registry, WebMatch};
 use karat_realtime::{Realtime, RealtimeConfig};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -112,6 +113,7 @@ async fn sesi_login_dikenali_saat_connect() {
     };
     let mut reg = Registry::new();
     karat_auth::register(&mut reg);
+    reg.web(WebMatch::Any, web_any);
     let state = AppState::new(
         AppConfig {
             sites,
@@ -182,4 +184,11 @@ async fn sesi_login_dikenali_saat_connect() {
     .await;
     assert_eq!(status, 200);
     rt.close().await;
+}
+
+/// Renderer website uji (`WebMatch::Any` wajib, `RegistryError::MissingWebRenderer`): halaman web D-4.
+fn web_any<'a>(
+    ctx: &'a mut Ctx,
+) -> BoxFuture<'a, Result<axum::response::Response, karat_core::FrappeError>> {
+    Box::pin(async move { Err(ctx.not_implemented("halaman web uji")) })
 }

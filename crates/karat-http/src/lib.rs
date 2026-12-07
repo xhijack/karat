@@ -25,7 +25,7 @@ pub use registry::{
     Args, MethodHandler, MethodResult, MethodSet, MethodSpec, Param, ParamType, Registry,
     RegistryError, WebHandler, WebMatch,
 };
-pub use session::{GuestSession, SessionLayer};
+pub use session::SessionLayer;
 pub use state::{AppConfig, AppState, ServerPaths};
 
 use axum::{

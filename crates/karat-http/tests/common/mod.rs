@@ -9,6 +9,7 @@ use karat_core::clock::FixedClock;
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeResult, MsgPrint, SingleDoc};
 use karat_http::{
     AppConfig, AppState, Args, MethodResult, MethodSpec, Param, ParamType, Registry, SessionLayer,
+    WebMatch,
 };
 use serde_json::{Value as Json, json};
 use std::path::PathBuf;
@@ -128,7 +129,15 @@ pub fn registry() -> Registry {
     reg.method(MethodSpec::new("frappe.test.now", now).allow_guest());
     reg.method(MethodSpec::new("frappe.test.private", nothing));
     reg.session_layer(Arc::new(TestSession));
+    reg.web(WebMatch::Any, web_any);
     reg
+}
+
+/// Renderer website uji (`WebMatch::Any` wajib, `RegistryError::MissingWebRenderer`): halaman web D-4.
+fn web_any<'a>(
+    ctx: &'a mut Ctx,
+) -> BoxFuture<'a, Result<axum::response::Response, karat_core::FrappeError>> {
+    Box::pin(async move { Err(ctx.not_implemented("halaman web uji")) })
 }
 
 fn write(path: PathBuf, text: &str) {

@@ -15,7 +15,7 @@
 
 use crate::form::make_form_dict;
 use crate::pymodule::{self, Lookup};
-use crate::registry::{MethodSpec, WebHandler};
+use crate::registry::{MethodSpec, RegistryError, WebHandler};
 use crate::response::{self, build_json, process_response, report_error, respond_as_json};
 use crate::site::{is_valid_site_name, resolve_site_name};
 use crate::state::AppState;
@@ -256,10 +256,11 @@ async fn run(state: &AppState, ctx: &mut Ctx, body: Body) -> Result<Outcome, Fai
         return Err(ctx.not_implemented(format!("route {path}")).into());
     }
     if matches!(method.as_str(), "GET" | "HEAD" | "POST") {
+        // `website.serve.get_response()`: `AppState::new` menolak registry tanpa renderer `WebMatch::Any`, jadi
+        // selalu ada handler.
         return match state.registry.web_handler(&path) {
             Some(handler) => web(handler, ctx).await,
-            // STUB S-HTTP-07: renderer website (`website.serve.get_response`) dipasang tahap www.
-            None => Err(ctx.not_implemented(format!("halaman web {path}")).into()),
+            None => Err(FrappeError::internal(RegistryError::MissingWebRenderer).into()),
         };
     }
     Err(Failure::Http(werkzeug::not_found(

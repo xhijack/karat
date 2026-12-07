@@ -499,6 +499,13 @@ pub enum RegistryError {
     DuplicateMethod(String),
     #[error("SessionLayer dipasang dua kali")]
     DuplicateSessionLayer,
+    /// Tanpa `SessionLayer` tidak ada sesi, cookie, maupun login; `karat serve` memasang `karat_auth::AuthLayer`.
+    #[error("SessionLayer belum dipasang (karat_auth::register)")]
+    MissingSessionLayer,
+    /// GET/HEAD/POST di luar `/api` selalu masuk renderer website (`app.py:application` ->
+    /// `website.serve.get_response`); `karat serve` memasang `karat_desk::www` sebagai `WebMatch::Any`.
+    #[error("renderer website (WebMatch::Any) belum dipasang (karat_desk::register)")]
+    MissingWebRenderer,
     #[error("route web {0:?} didaftarkan dua kali")]
     DuplicateWebRoute(WebMatch),
 }
@@ -618,6 +625,11 @@ impl Registry {
             .iter()
             .find(|(m, _)| *m == WebMatch::Any)
             .map(|(_, h)| *h)
+    }
+
+    /// Renderer website umum (`WebMatch::Any`) sudah dipasang.
+    pub fn has_web_renderer(&self) -> bool {
+        self.web.iter().any(|(m, _)| *m == WebMatch::Any)
     }
 
     pub fn method_paths(&self) -> Vec<&str> {

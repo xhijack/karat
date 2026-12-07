@@ -8,6 +8,10 @@
 //! | [`SessionLayer::on_error`] | `app.py:handle_exception` (`AuthenticationError` -> `login_manager.clear_cookies()`) | setiap exception, sebelum body error dibangun |
 //! | [`SessionLayer::finish`] | `app.py:sync_database` (`request.after_response.add(session.update)`) | jalur sukses setelah commit/rollback; future dijalankan setelah respons dibangun |
 //!
+//! Lapisan ini wajib: [`crate::AppState::new`] menolak registry tanpa `SessionLayer`
+//! ([`crate::RegistryError::MissingSessionLayer`]). `karat serve` memasang `karat_auth::AuthLayer`; uji memasang
+//! lapisan uji sendiri.
+//!
 //! Cookie ditulis ke `ctx.cookies`; `karat-http` mem-flush-nya di `process_response`, juga pada respons error.
 //! Untuk login (`/api/method/login` atau `cmd=login`), `resume` mengisi `ctx.response` (`message`,
 //! `home_page`, `full_name`); dispatch tidak mengeksekusi apa pun untuk `cmd == "login"`.
@@ -29,24 +33,5 @@ pub trait SessionLayer: Send + Sync + 'static {
     /// Jalur sukses: kembalikan pekerjaan setelah respons (mis. `Session.update` dengan koneksi pool sendiri).
     fn finish(&self, _ctx: &mut Ctx) -> Option<BoxFuture<'static, ()>> {
         None
-    }
-}
-
-/// Lapisan bawaan selama `karat-auth` belum memasang lapisannya: semua request Guest, tanpa cookie, login
-/// dijawab D-4.
-// STUB S-HTTP-01: diganti SessionLayer karat-auth (M1).
-#[derive(Debug, Default)]
-pub struct GuestSession;
-
-impl SessionLayer for GuestSession {
-    fn resume<'a>(&'a self, ctx: &'a mut Ctx) -> BoxFuture<'a, FrappeResult<()>> {
-        Box::pin(async move {
-            let is_login = ctx.request.path == "/api/method/login"
-                || ctx.form_dict.get("cmd").and_then(|v| v.as_str()) == Some("login");
-            if is_login {
-                return Err(ctx.not_implemented("login (karat-auth belum memasang SessionLayer)"));
-            }
-            Ok(())
-        })
     }
 }

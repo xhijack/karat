@@ -10,7 +10,7 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use karat_core::clock::FixedClock;
 use karat_core::{BoxFuture, Ctx, FrappeResult, SingleDoc};
-use karat_http::{AppConfig, AppState, Registry, SessionLayer};
+use karat_http::{AppConfig, AppState, Registry, SessionLayer, WebMatch};
 use karat_realtime::{Realtime, RealtimeConfig};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -66,6 +66,7 @@ async fn setup(name: &str) -> (Router, Realtime) {
     };
     let mut reg = Registry::new();
     reg.session_layer(Arc::new(TestSession));
+    reg.web(WebMatch::Any, web_any);
     let clock = Arc::new(FixedClock::new(
         time::macros::datetime!(2026-12-07 05:01:37.123456 UTC),
     ));
@@ -468,4 +469,11 @@ async fn websocket_lewat_tcp() {
     );
     rt.close().await;
     server.abort();
+}
+
+/// Renderer website uji (`WebMatch::Any` wajib, `RegistryError::MissingWebRenderer`): halaman web D-4.
+fn web_any<'a>(
+    ctx: &'a mut Ctx,
+) -> BoxFuture<'a, Result<axum::response::Response, karat_core::FrappeError>> {
+    Box::pin(async move { Err(ctx.not_implemented("halaman web uji")) })
 }
