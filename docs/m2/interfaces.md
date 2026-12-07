@@ -1,0 +1,205 @@
+# M2: antarmuka publik baru (tahap S1)
+
+Padanan [docs/m1/interfaces.md](../m1/interfaces.md) untuk M2 (gaps G4): "panggil apa, di mana" untuk antarmuka
+yang dipakai lintas tahap. Keputusan di [decisions.md](decisions.md), kepemilikan file dan urutan tahap di
+[plan.md](plan.md). Bagian 1–6 sudah ada di kode (ditulis S1, 7 Desember 2026) dan **dikunci**: tahap paralel (S5
+konsumen mesin query, S8 pembuat jawaban permission, S9/S11/S12 pemakai jembatan) membangun di atasnya tanpa
+mengubah signature. Perubahan yang tak terhindarkan diajukan lewat orchestrator, lalu bagian ini diperbarui.
+Bagian 7 mencatat antarmuka yang **direncanakan** tahap lain (pemiliknya yang menentukan bentuk final); S15
+memfinalkan dokumen ini.
+
+## 1. Konstanta `frappe.model`: `karat_core::model` (FR-META-2)
+
+Satu tempat untuk semua konstanta, nama upstream dalam huruf besar. Isi dan urutan diuji terhadap oracle
+(`crates/karat-core/tests/model_oracle.rs`, fixture `tests/data/model_constants.oracle.json`, pembangkit
+`gen_model_constants.py`).
+
+| Konstanta | Upstream |
+| --- | --- |
+| `DATA_FIELDTYPES` (34), `NO_VALUE_FIELDS` (12), `DISPLAY_FIELDTYPES` (10), `TABLE_FIELDS`, `NUMERIC_FIELDTYPES`, `FLOAT_LIKE_FIELDS`*, `DATETIME_FIELDS`*, `ATTACHMENT_FIELDTYPES`, `DATA_FIELD_OPTIONS` | `model/__init__.py` |
+| `DEFAULT_FIELDS` (dengan `doctype`), `META_DEFAULT_FIELDS` (tanpa), `CHILD_TABLE_FIELDS`, `OPTIONAL_FIELDS` | `model/__init__.py`, `Meta.default_fields` |
+| `CORE_DOCTYPES` (18, `core_doctypes_list`, dipakai `get_permitted_fields` dan `PERMITTED_CORE_DOCTYPES`) | `model/__init__.py` |
+| `QUERY_CORE_DOCTYPES`* (14, `database/query.py:CORE_DOCTYPES`: urutan default `creation DESC`, tanpa mask) | `database/query.py` |
+| `LOG_TYPES`, `STD_FIELDS: [StdField; 10]`, `DEFAULT_FIELD_LABELS: [(&str, &str); 10]` | `model/__init__.py`, `model/meta.py` |
+| `DOCTYPE_TABLE_FIELDS: [(fieldname, child); 5]`, `SPECIAL_DOCTYPES`*, `DOCTYPES_FOR_DOCTYPE`* | `model/document.py`, `Meta.special_doctypes` |
+| `RESERVED_KEYWORDS`* (11: enam nama + `CACHED_PROPERTIES` `Document`) | `model/document.py` |
+
+`*` = himpunan Python (urutan tidak bermakna). Fungsi: `is_table_fieldtype`, `is_data_fieldtype`,
+`is_no_value_fieldtype`, `is_display_fieldtype`, `is_numeric_fieldtype`, `is_float_like`, `is_datetime_fieldtype`,
+`is_attachment_fieldtype`, `is_core_doctype`, `is_query_core_doctype`, `is_reserved_keyword`, `default_field_label`,
+`get_default_df(fieldname) -> Option<DefaultDf { fieldname, fieldtype, options }>` (`model/meta.py:get_default_df`).
+Nama M1 (`karat_core::meta::{DATA_FIELDTYPES, ...}`, `karat_db::query::{DEFAULT_FIELDS, OPTIONAL_FIELDS,
+MODEL_CORE_DOCTYPES, is_query_core_doctype}`) diekspor ulang dari sini; kode baru mengimpor `karat_core::model`.
+
+## 2. Helper meta murni: `karat_core::DocMeta` (FR-META-1, docs/m2/meta.md 2.3)
+
+Tanpa DB. Diuji terhadap `frappe.model.meta.Meta` oracle untuk 30 DocType
+(`crates/karat-meta/tests/meta_helpers_oracle.rs`, `KARAT_TEST_SITES`).
+
+```rust
+impl DocMeta {
+    pub table_columns: Option<Arc<Vec<String>>>;              // field: kolom tabel special doctype (diisi loader)
+    pub fn valid_columns(&self) -> Vec<String>;                // special + tabel ada: kolom tabel tanpa `_comments` (QRY-1)
+    pub fn valid_fields(&self) -> Vec<String>;
+    pub fn link_fields(&self) -> Vec<&MetaRow>;                // Link, options != "[Select]"
+    pub fn dynamic_link_fields / data_fields / phone_fields / image_fields / code_fields / custom_fields(&self) -> Vec<&MetaRow>;
+    pub fn select_fields(&self) -> Vec<&MetaRow>;              // Select, options not in ("[Select]", "Loading...")
+    pub fn search_fields(&self) -> Vec<String>;                // (search_fields or "name"), strip, + name
+    pub fn select_fieldnames(&self, with_virtual: bool) -> Vec<String>; // get_select_fieldnames
+    pub fn title_field(&self) -> String;                       // get_title_field
+    pub fn list_fields(&self) -> Vec<String>;
+    pub fn global_search_fields(&self) -> Vec<FieldRef<'_>>;
+    pub fn high_permlevel_fields(&self) -> Vec<&MetaRow>;      // (permlevel or 0) > 0
+    pub fn fieldnames_with_value(&self, with_virtual: bool) -> Vec<&MetaRow>;
+    pub fn set_only_once_fields(&self) -> Vec<FieldRef<'_>>;   // + creation/owner sintetis
+    pub fn fields_to_fetch(&self, link_fieldname: Option<&str>) -> Vec<&MetaRow>;
+    pub fn label(&self, fieldname: &str) -> Option<String>;    // None = label field NULL; DEFAULT_FIELD_LABELS; "No Label"
+    pub fn naming_series_options(&self) -> Vec<String>;
+    pub fn is_nested_set(&self) -> bool;
+    pub fn permissions_for<'a>(&'a self, parent: Option<&'a DocMeta>) -> &'a [MetaRow]; // get_permissions(parenttype)
+    pub fn permlevel_access(&self, ptype: &str, roles: &[String], parent: Option<&DocMeta>) -> Vec<Option<i64>>;
+    pub fn masked_fields(&self, mask_access: &[Option<i64>]) -> Vec<&MetaRow>; // bagian murni get_masked_fields
+}
+pub enum FieldRef<'a> { Row(&'a MetaRow), Std { fieldname, fieldtype, label: Option<&'static str> } }
+pub fn permlevel_of(row: &MetaRow) -> Option<i64>;            // NULL dipertahankan (meta.md jebakan 8)
+pub fn fetch_from_link_fieldname(df: &MetaRow) -> Option<&str>;
+```
+
+- `parent` selalu meta parent yang sudah dimuat pemanggil (`get_meta(parenttype)`); `roles` dari
+  `frappe.get_roles(user)` (`karat-perm`). Aturan yang bergantung user (Administrator `[]` untuk mask, cache per
+  request) ada di `karat-perm`.
+- `table_fields(include_computed)` untuk DocType `DocType` tetap kosong (barisnya bukan DocField); pakai
+  `table_doctypes(..)`.
+
+## 3. `karat-meta` (FR-META-1)
+
+| Perubahan | Isi |
+| --- | --- |
+| `loader::load_meta` | Special doctype: `DocMeta::table_columns` = `schema::table_columns` (kosong = tabel tidak ada → rumus field) |
+| `loader::apply_property_setters` | Property Setter level DocType untuk `fields`/`permissions`/`actions`/`links`/`states` di-port (`Document.set` → `extend`): falsy mengosongkan tabel, teks → 500 `TypeError: 'str' object does not support item assignment`, nilai lain → 500 `ValueError` tanpa pesan. `RESERVED_KEYWORDS` lengkap |
+| `cast::cast(fieldtype, &Value) -> Result<Value, CastUnsupported>` | Time `None`/`""` → `timedelta(0)`. Date/Datetime/Time non-ISO (dateutil) → `CastUnsupported` (D-4, STUB S-META-09). Diuji 500 kasus oracle (`tests/cast_oracle.rs`) |
+| `get_form_meta` | Cache meta (`get_meta`) disimpan **sebelum** `form::build` (`load_dashboard`): meta biasa tanpa `added`, form meta dengan `added` (gaps V14; REST v2 meta S11) |
+| `MetaError::NotFound` → `FrappeError` | `.doctype = Some("DocType")` (`DoesNotExistError(doctype=...)`) |
+
+## 4. Error: `karat_core::{ExcType, FrappeError}` (FR-API-5)
+
+- `FrappeError.doctype: Option<String>` + `FrappeError::with_doctype(dt)`. Diisi oleh pembuat `DoesNotExistError` yang
+  upstream membawa `doctype` (meta tidak ada: `"DocType"` sudah; `karat-doc::load` dan `getpage` `"Page"`: S9).
+  Struct literal `FrappeError { .. }` di crate lain wajib menulis `doctype`.
+- `FrappeError::http_not_found(description)` = `raise werkzeug.exceptions.NotFound(description)`;
+  `FrappeError::is_http_exception()` = `isinstance(e, HTTPException)`. Pipeline (S11) menjawabnya dengan
+  `werkzeug::not_found(&err.message)` (HTML) walau klien meminta JSON.
+- `ExcType` baru:
+
+| Varian | `exc_type` / baris `exception` | Induk, status |
+| --- | --- | --- |
+| `ImportError`, `ModuleNotFoundError` | builtins | `Exception` / `ImportError`, 500 |
+| `LookupError`, `IndexError` (`KeyError` kini anak `LookupError`) | builtins | 500 |
+| `MySQLError`, `MySqlError` (`"Error"`), `DatabaseError` | `MySQLdb.<Kelas>` | rantai MRO mysqlclient, 500 |
+| `OperationalError`, `ProgrammingError`, `IntegrityError`, `MySqlDataError` (`"DataError"`), `InternalError` | `MySQLdb.<Kelas>` | `DatabaseError`, 500 |
+| `DiscoveryCacheUnavailable` | `frappe.api.discovery.DiscoveryCacheUnavailable` | `ValidationError`, 503 |
+| `HTTPException`, `NotFound` | `werkzeug.exceptions` | `Exception` / `HTTPException`, 404 |
+
+  `IncorrectSitePath` kini anak `NotFound`. `ExcType::from_name("DataError")` tetap kelas Frappe. Pemetaan errno
+  MariaDB ke kelas MySQLdb (`mysqldb.rs`) milik S5 (M2-D8).
+
+## 5. Mesin query: `karat_db::query::{env, plan}` (FR-DB-1, FR-PERM-5, M2-D6)
+
+```rust
+pub trait QueryEnv: Send {                                    // objek trait: &mut dyn QueryEnv
+    fn meta<'a>(&'a mut self, doctype: &'a str) -> BoxFuture<'a, QueryResult<Option<Arc<DocMeta>>>>; // None = tidak ada
+    fn table_columns<'a>(&'a mut self, doctype: &'a str) -> BoxFuture<'a, QueryResult<Option<Arc<Vec<String>>>>>; // None = tabel tidak ada
+    fn tx(&mut self) -> &mut Tx;
+    fn session_user(&self) -> &str;
+    fn now(&self) -> QueryResult<PrimitiveDateTime>;          // now_datetime(), D-2
+    fn today(&self) -> QueryResult<Date>;                      // default: now().date()
+    fn first_day_of_week(&self) -> Weekday;
+    fn perm(&mut self) -> Option<&mut dyn QueryPermission>;    // None = ignore_permissions
+}
+pub trait QueryPermission: Send {
+    fn user(&self) -> &str;                                    // Engine.user
+    fn plan<'a>(&'a mut self, req: PlanRequest<'a>) -> BoxFuture<'a, QueryResult<PermPlan>>;
+    fn doc_plan<'a>(&'a mut self, req: DocPlanRequest<'a>) -> BoxFuture<'a, QueryResult<Arc<DocPlan>>>;
+    fn conditions<'a>(&'a mut self, req: CondRequest<'a>) -> BoxFuture<'a, QueryResult<CondPlan>>;
+}
+```
+
+| Tipe (`plan.rs`) | Isi |
+| --- | --- |
+| `PlanType { Select, Read }` | `get_permission_type`; `as_str()` |
+| `PlanRequest { doctype, parent_doctype, reference_doctype, ignore_user_permissions }` | argumen `Engine.get_query` |
+| `PermPlan { user, doctype, parent_doctype, has_select, permission_doctype, permission_table: PermTable, ptype, ignore_user_permissions, reference_doctype }` | awal `get_query`: `parent_doctype` hanya bila `is_table`; `has_select` false → mesin melempar `Insufficient Permission for <strong>X</strong>` (403, judul `Permission Error`); `ptype` = tipe tabel utama tanpa parent |
+| `PermTable { Own, JoinParent, SingleParent }` | `add_permission_conditions`: INNER JOIN parent non-Single, Single tanpa kondisi |
+| `DocPlanRequest { doctype, parenttype, ptype: Option<PlanType> }` | `ptype` None = `get_permission_type(doctype, parenttype)` |
+| `DocPlan { doctype, parenttype, ptype, has_permissions, permitted, filterable, permlevel_access, readable, masked }` | `is_permitted`, `is_filterable`, `has_permlevel`; `permitted` berurutan (ekspansi `*`, DEV-14) |
+| `MaskedField { fieldname, fieldtype, options }` | `mask_field_value` |
+| `CondRequest { doctype, table, aliased, reference_doctype, ignore_user_permissions, other_tables }` | `get_permission_conditions(doctype, table)`; `table` = nama tabel atau alias SQL |
+| `CondPlan { Unrestricted, Restricted(PermCond), Denied }` | `Denied` → mesin melempar `Insufficient Permission for <doctype>` |
+| `PermCond { All, Any, OwnerEq{table,user}, UserPerm{table,column,docs,strict}, NameIn{table,names}, NameInSelect{table,doctype,cond}, Expr(sea_query::Condition) }` | `NameInSelect` = hook untuk tabel ber-alias; `Expr` = hook Rust (D-6, nilai bind) |
+
+- Pembagian: `karat-meta/src/query_env.rs` (S5) mengimplementasikan `QueryEnv` untuk `Ctx` dengan `perm() = None`;
+  `karat-perm` (S8) mengimplementasikan `QueryEnv` **dan** `QueryPermission` pada satu struct yang memegang `&mut Ctx`
+  (`perm()` = `Some(self)`). Teks error permission tetap di mesin (urutan error upstream: select, field, filter,
+  order/group, kondisi).
+- `get_query` (S5) menjadi `async fn get_query(q: &GetQuery<'_>, env: &mut dyn QueryEnv)`; `Access::User` diganti
+  `Access::{Ignore, Perm}` (`Perm` mewajibkan `env.perm()` berisi; Administrator juga lewat plan).
+- `QueryError::Frappe(FrappeError)` (baru, `From`): exception dari lingkungan diteruskan apa adanya.
+- `FixedPermission { user, plan, docs: HashMap<(dt, Option<parent>, Option<PlanType>), Arc<DocPlan>>, conds:
+  HashMap<(dt, table), CondPlan> }`: implementasi data tetap untuk uji mesin dengan rencana buatan tangan (S5) dan uji
+  pembanding (S8).
+
+## 6. Jembatan antar crate: `karat_http::bridge` (M2-D7)
+
+```rust
+pub trait PermBridge: Send + Sync + 'static {
+    fn check_doctype_permission<'a>(&'a self, ctx: &'a mut Ctx, doctype: &'a str, ptype: &'a str) -> BoxFuture<'a, FrappeResult<()>>;
+    fn list_values<'a>(&'a self, ctx: &'a mut Ctx, doctype: &'a str, fields: &'a [&'a str], filters: &'a Json)
+        -> BoxFuture<'a, FrappeResult<Option<Vec<karat_db::Row>>>>;            // None = PermissionError ditelan
+}
+pub struct AuthLog<'a> { pub subject: &'a str, pub user: &'a str, pub operation: &'a str, pub status: &'a str }
+pub trait AuthEvents: Send + Sync + 'static {
+    fn add_authentication_log<'a>(&'a self, ctx: &'a mut Ctx, log: AuthLog<'a>) -> BoxFuture<'a, FrappeResult<()>>;
+}
+pub trait MethodCaller: Send + Sync + 'static {                 // frappe.call(fn, *args, **kwargs)
+    fn call<'a>(&'a self, ctx: &'a mut Ctx, method: &'a str, args: Vec<Json>, kwargs: Map<String, Json>) -> BoxFuture<'a, MethodResult>;
+}
+pub enum Endpoint { V1Rpc, V1List, V1Create, V1Read, V1Update, V1Delete, V1DocMethod, V2Mcp, V2DiscoveryRoot,
+    V2DiscoverySearch, V2DiscoveryMethods, V2DiscoveryMethod, V2DiscoveryDoctypeMethods, V2DiscoveryDoctypeMethod,
+    V2Login, V2Logout, V2Ping, V2UploadFile, V2Rpc, V2RunDocMethod, V2DoctypeRpc, V2List, V2Create, V2Read, V2Copy,
+    V2Update, V2Delete, V2DocMethod, V2Meta, V2Count }
+pub struct ApiArgs(pub Vec<(&'static str, String)>);           // argumen path rule: get("doctype"), get("name"), get("method")
+pub type ApiHandler = for<'a> fn(&'a mut Ctx, ApiArgs) -> BoxFuture<'a, MethodResult>; // Some(v) -> response["data"]
+```
+
+| Fungsi / slot | Isi |
+| --- | --- |
+| `Registry::perm_bridge(Arc<dyn PermBridge>)`, `auth_events(Arc<dyn AuthEvents>)` | satu per proses (duplikat: `RegistryError::DuplicatePermBridge`/`DuplicateAuthEvents`); `karat-cli` mendaftarkan (S9, S12) |
+| `Registry::api_endpoint(Endpoint, ApiHandler)`, `api_handler(Endpoint) -> Option<ApiHandler>` | handler REST dari crate fitur (S11); duplikat `DuplicateApiEndpoint`; tanpa handler = stub sempit router |
+| `Registry::get_perm_bridge()`, `get_auth_events()` | |
+| `bridge::install(&Registry, &mut Ctx)` | dipanggil pipeline setiap request (sudah dipasang di `pipeline.rs:cycle`) |
+| `bridge::{perm_bridge, auth_events, method_caller}(&Ctx) -> Option<Arc<dyn ..>>` | baca dari `ctx.ext`; uji memasukkan sendiri `ctx.ext.insert(Arc::new(X) as Arc<dyn PermBridge>)` |
+| `call_method(ctx, method, args, kwargs) -> MethodResult` | lewat `MethodCaller` di `ctx.ext` (pipeline S11 memasangnya); tanpa caller: D-4 |
+| `bridge::list_values(ctx, doctype, fields, filters)` | lewat `PermBridge`; tanpa jembatan: D-4 (kanban S-META-04 sampai S9) |
+| `bridge::handle_does_not_exist_error(ctx, err) -> FrappeError` | `permissions.py:handle_does_not_exist_error`: `DoesNotExistError` ber-`doctype` + jembatan → `check_doctype_permission(doctype, "read")`; error darinya menggantikan. S11 memanggilnya di `handle_exception` |
+
+## 7. Direncanakan tahap lain (bentuk final ditentukan pemilik)
+
+| Tahap | Antarmuka | Sketsa dari plan/catatan |
+| --- | --- | --- |
+| S3 | `karat_core::cache::{CacheBackend, SiteCache, CacheEpochs}`, `Site.{cache, epochs}`; `karat_db::cache` (backend Redis fail-open, bus pub/sub) | M2-D3/D-4; infra.md 7.1: `get_json`/`set_json(ttl)`, `hget/hset/hdel/hdel_names`, `delete`, `delete_pattern`, `rpush_raw`, `ping`, `publish`, `user_key(u, k)`; prefix `<db>\|`; epochs `Meta`, `Singles`, `InstalledApps`, `Www`, `All` |
+| S5 | `karat_meta::query_env` (`QueryEnv` untuk `Ctx`), `karat_db::query::{mysqldb, exec}` | `get_query` async, `run(BuiltQuery, RunOpts)`, `pluck`/`as_list`/`debug` |
+| S7 | `karat_db::query::dbutil` (`get_value`, `get_values`, `get_single_value`, `exists`, `count`, ...), `Tx::{savepoint, rollback_to, release_savepoint}` | query.md 7.2 |
+| S8 | `karat_perm::{roles, rights, role, user_perm, share, check, errors, fields, query, cache, boot}`, `karat_sdk::perm_hooks::{HasPermissionHook, QueryConditionHook}` | perm.md 7.2 |
+| S11 | router `karat_http::api::route`, `api_handle`, `ParamType::Union(&[Atom])`, `MethodSpec::call`, `MethodCaller` registry | api.md 7.2–7.3 |
+| S12 | `karat_auth::{authz::validate_auth, b64, crypto, hooks}`, `AuthEvents` di `karat-doc/src/activity_log.rs` | auth.md 7.3–7.5 |
+| S13 | `karat_meta::{clear_doctype_cache, metadata_version}`, cache `bootinfo` | meta.md 7.2, infra.md 2.4 |
+
+## Uji dan lingkungan
+
+- DB pribadi tahap: `KARAT_DB=karat_m2sNN KARAT_SITES_DIR=var/sites-karat_m2sNN scripts/karat-env.sh`, lalu
+  `KARAT_TEST_SITES=$PWD/var/sites-karat_m2sNN cargo test -p <crate>`; `karat serve` di `181NN`.
+- Golden S1 (bench console, baca saja; cara menjalankan di kepala tiap skrip): `crates/karat-core/tests/data/
+  gen_model_constants.py`, `crates/karat-meta/tests/data/gen_meta_helpers.py` (menjadikan `client_cache.set_value`,
+  `cache.set_value`, `cache.hset` no-op), `crates/karat-meta/tests/data/gen_cast_cases.py`. Fixture meta helper
+  bergantung DB snapshot: bangkitkan ulang setelah fixture v2 (S2) bila DocType acuan berubah.
+- Skenario QRY-1: `scenarios/read/valid_columns_special.yaml` (Administrator, milestone M2).

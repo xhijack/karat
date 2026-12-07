@@ -25,7 +25,7 @@ Meta inti (`model/meta.py`):
 | `Meta.process` | 162–178 | Urutan langkah pasca-load |
 | `Meta.as_dict` | 180–181 | Delegasi ke `_serialize` |
 | `Meta.get_masked_fields` | 195–214 | `[]` untuk Administrator |
-| `Meta._valid_columns` | 258–273 | `default_fields` + fieldname bertipe data non-virtual (+ `parent*` untuk child) |
+| `Meta._valid_columns` | 258–273 | Special doctype yang tabelnya ada: kolom tabel (ordinal) tanpa `_comments`; lainnya `default_fields` + fieldname bertipe data non-virtual (+ `parent*` untuk child). Koreksi M2 S1 (temuan review QRY-1) |
 | `Meta.add_custom_fields` | 408–424 | Tambah baris `tabCustom Field` dengan `is_custom_field=1` |
 | `Meta.apply_property_setters` | 426–466 | Terapkan `tabProperty Setter` dengan `cast(property_type, value)` |
 | `Meta.add_custom_links_and_actions` | 468–493 | Tambah baris `custom=1` dan urutkan menurut `{links,actions,states}_order` |
