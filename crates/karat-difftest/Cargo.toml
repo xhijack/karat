@@ -18,6 +18,8 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 indexmap = { workspace = true, features = ["serde"] }
+# M2-D15: mode `--property` (tahap S10).
+proptest.workspace = true
 regex = "1"
 serde.workspace = true
 # preserve_order: urutan key respons dibandingkan persis (D-11).

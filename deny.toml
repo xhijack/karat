@@ -1,5 +1,10 @@
 [licenses]
 allow = ["MIT", "Apache-2.0", "Unicode-3.0", "BSD-3-Clause", "BSD-2-Clause", "ISC", "Zlib"]
+# M2-D5: `redis` 1.8 menarik `xxhash-rust` (BSL-1.0, lisensi permisif setara MIT) secara wajib. Pengecualian
+# sempit per crate, bukan menambah BSL-1.0 ke allow global.
+[[licenses.exceptions]]
+crate = "xxhash-rust"
+allow = ["BSL-1.0"]
 [licenses.private]
 ignore = true
 [bans]

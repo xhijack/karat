@@ -13,8 +13,12 @@ workspace = true
 karat-core = { path = "../karat-core" }
 karat-db = { path = "../karat-db" }
 karat-http = { path = "../karat-http" }
+# M2-D5: Fernet `api_secret` (tahap S12, `crypto.rs`).
+aes.workspace = true
 argon2.workspace = true
 base64.workspace = true
+cbc.workspace = true
+hmac.workspace = true
 pbkdf2.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

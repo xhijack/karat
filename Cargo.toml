@@ -23,6 +23,8 @@ argon2 = "0.6"
 axum = "0.8"
 base64 = "0.23"
 clap = { version = "4", features = ["derive", "env"] }
+# `StreamExt::next` untuk aliran pesan pub/sub redis (bus invalidasi M2-D4). Sudah transitif lewat redis/axum.
+futures-util = { version = "0.3", default-features = false }
 getrandom = { version = "0.4", features = ["std"] }
 http = "1"
 httpdate = "1"
@@ -30,6 +32,16 @@ httpdate = "1"
 minijinja = { version = "3.1", features = ["json", "preserve_order", "serde"] }
 minijinja-contrib = { version = "3.1", features = ["pycompat"] }
 jiff = { version = "1", default-features = false, features = ["std", "tzdb-zoneinfo", "tzdb-bundle-always"] }
+# M2-D5: Fernet (`cryptography.fernet`, dekripsi `api_secret`) di-port di atas RustCrypto: AES-128-CBC + PKCS7
+# dan HMAC-SHA256. Crate `fernet` berlisensi MPL-2.0 (di luar allowlist `deny.toml`).
+aes = "0.9"
+cbc = "0.2"
+hmac = "0.13"
+# M2-D15: property test 1.000 kombinasi filter (`TestRunner` + RNG ChaCha berseed). Tanpa `fork`/`timeout`.
+proptest = { version = "1.12", default-features = false, features = ["std"] }
+# M2-D1/M2-D3: Redis milik Karat (FR-AUTH-2, FR-META-3). Hanya runtime tokio dan connection manager; tanpa fitur
+# default (`script`, `acl`, `streams`, `geospatial`, `num-bigint`).
+redis = { version = "1.8", default-features = false, features = ["tokio-comp", "connection-manager"] }
 regex = "1"
 # D-6: SQL dinamis (nama tabel/kolom dari meta). Hanya backend MySQL; `thread-safe` (Arc, bukan Rc) agar statement
 # boleh hidup melewati `.await` di future `Send`. Tanpa dependency transitif.

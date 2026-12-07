@@ -18,6 +18,10 @@ pub use decode::{Row, decode_row};
 pub use karat_core::Tx;
 pub use sites::{ACQUIRE_TIMEOUT, DEFAULT_MAX_CONNECTIONS, Sites, site_exists};
 
+// M2-D5: dependency Redis diresolusi lebih dulu (Cargo.lock bersama); dipakai modul `cache` di commit berikutnya.
+use futures_util as _;
+use redis as _;
+
 use karat_core::{ExcType, FrappeError, Value};
 use sqlx::mysql::MySqlArguments;
 use sqlx::query::Query;

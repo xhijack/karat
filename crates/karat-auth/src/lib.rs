@@ -22,6 +22,12 @@ pub mod session;
 pub mod user;
 mod util;
 
+// M2-D5: dependency Fernet diresolusi sekali di tahap S3 (Cargo.lock bersama); dipakai `crypto.rs` tahap S12, yang
+// menghapus tiga baris ini.
+use aes as _;
+use cbc as _;
+use hmac as _;
+
 pub use csrf::{csrf_token, get_or_create_csrf_token};
 pub use layer::AuthLayer;
 pub use login::LoginManager;

@@ -10,8 +10,10 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+futures-util.workspace = true
 indexmap.workspace = true
 karat-core = { path = "../karat-core" }
+redis.workspace = true
 regex.workspace = true
 sea-query.workspace = true
 serde_json.workspace = true
