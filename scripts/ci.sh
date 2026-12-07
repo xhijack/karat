@@ -2,11 +2,13 @@
 # CI lokal Karat (ADR 0001): menggantikan GitHub Actions, dijalankan di server dev.
 #
 #   scripts/ci.sh            tahap cepat: rust + audit (dipanggil hook pre-push)
-#   scripts/ci.sh full       tahap cepat + oracle-up + e2e oracle + difftest + e2e Karat
+#   scripts/ci.sh full       tahap cepat + oracle-up (+ Redis Karat) + e2e oracle + difftest + e2e Karat
 #   scripts/ci.sh <tahap>... tahap tertentu: rust audit oracle e2e-oracle difftest difftest-self e2e-karat
 #
 # Tahap difftest dan e2e-karat menyalakan Karat sendiri (scripts/difftest.sh, scripts/e2e-karat.sh)
-# setelah memulihkan database dari snapshot. Karat yang belum lengkap memang gagal di sana.
+# setelah memulihkan database dari snapshot. Karat yang belum lengkap memang gagal di sana. Keduanya
+# mensyaratkan Redis Karat (127.0.0.1:6320, M2-D1) menjawab PING: Karat fail-open, jadi Redis mati tidak
+# terlihat sebagai error.
 #
 # Hasil dinilai untuk commit HEAD, jadi working tree wajib bersih (CI_ALLOW_DIRTY=1 untuk
 # mencoba saat mengembangkan). Log per tahap di target/ci/<waktu>/, ringkasan di
@@ -14,6 +16,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
+# shellcheck source=scripts/harness.sh
+source scripts/harness.sh
 
 stages=("$@")
 [ ${#stages[@]} -eq 0 ] && stages=(rust audit)
@@ -36,6 +40,13 @@ mkdir -p "$logdir"
 stage_rust() {
   # Test integrasi DB memakai site dev bila ada (make karat-env); tanpa itu test tersebut dilewati.
   [ -d var/sites ] && export KARAT_SITES="$PWD/var/sites"
+  # Uji integrasi Redis (prefix acak `karat_test_<pid>_<n>|`, dihapus sesudahnya) memakai Redis Karat. Tanpa
+  # Redis (mis. Docker tidak ada) uji itu dilewati dengan pesan, bukan gagal.
+  if ensure_karat_redis; then
+    export KARAT_TEST_REDIS="$KARAT_REDIS_URL"
+  else
+    echo "PERINGATAN: Redis Karat tidak jalan; uji integrasi Redis dilewati"
+  fi
   cargo fmt --check
   cargo clippy --workspace --all-targets -- -D warnings
   cargo test --workspace
@@ -72,17 +83,24 @@ stage_audit() {
   cargo audit
 }
 
-stage_oracle() { make oracle-up; }
+stage_oracle() {
+  make oracle-up
+  make redis-up
+}
 stage_e2e-oracle() { make e2e TARGET=oracle; }
 # Skenario wajib lulus terhadap oracle (self-check) dan dipakai menilai Karat (oracle vs Karat).
 stage_difftest-self() { scripts/difftest.sh --self-check; }
 stage_difftest() {
   local rc=0
+  ensure_karat_redis
   scripts/difftest.sh --self-check || rc=1
   scripts/difftest.sh --milestone "$MILESTONE" || rc=1
   return "$rc"
 }
-stage_e2e-karat() { scripts/e2e-karat.sh; }
+stage_e2e-karat() {
+  ensure_karat_redis
+  scripts/e2e-karat.sh
+}
 
 failed=0
 for s in "${stages[@]}"; do

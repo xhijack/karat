@@ -1,4 +1,4 @@
-.PHONY: help upstream oracle-up oracle-down oracle-reset check test difftest difftest-self difftest-check e2e e2e-karat record-har serve ci ci-full hooks karat-env
+.PHONY: help upstream oracle-up oracle-down oracle-reset redis-up redis-down check test difftest difftest-self difftest-check e2e e2e-karat record-har serve ci ci-full hooks karat-env
 
 # compose.yaml mewajibkan ORACLE_IMAGE; turunkan dari UPSTREAM.md untuk target selain oracle-up.
 export ORACLE_IMAGE ?= $(shell oracle/image.sh 2>/dev/null)
@@ -17,6 +17,12 @@ oracle-down: ## Hentikan oracle (data tetap)
 
 oracle-reset: ## Hapus oracle beserta volume-nya
 	docker compose -f oracle/compose.yaml down -v
+
+redis-up: ## Nyalakan Redis milik Karat (container karat-redis, 127.0.0.1:6320, M2-D1). Idempoten
+	docker compose -f scripts/redis/compose.yaml up -d --wait
+
+redis-down: ## Hentikan Redis milik Karat (dipakai bersama semua instans Karat di server ini)
+	docker compose -f scripts/redis/compose.yaml down
 
 check: ## fmt, clippy, test
 	cargo fmt --check

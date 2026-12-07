@@ -2,7 +2,8 @@
 # Playwright Desk terhadap Karat (acceptance M1; docs/m1/gaps.md G5, G6). Dipakai `make e2e-karat`
 # dan tahap CI `e2e-karat`:
 #
-#   1. Pulihkan site: `FORCE=1 scripts/karat-env.sh` (DB karat_dev dari snapshot, aset, source app).
+#   1. Pulihkan site: `FORCE=1 scripts/karat-env.sh` (DB karat_dev dari snapshot, aset, source app; kunci
+#      `karat_dev|*` di Redis Karat dikosongkan setelah DB dipulihkan, M2-D2).
 #   2. Build karat-cli, jalankan `target/debug/karat serve` dengan
 #      KARAT_BIND=127.0.0.1:8021,[::1]:8021 (karat.localhost resolve ke ::1 di server ini, D-10)
 #      serta KARAT_SITES/KARAT_ASSETS/KARAT_APPS. Karat di-restart setiap DB dipulihkan (D-1, G7).
@@ -32,6 +33,9 @@ if [ "${E2E_KARAT_FORCE:-1}" = 1 ]; then
 else
   restore_karat_db "$db" "$sites"
 fi
+# Redis Karat wajib jalan dan config Karat wajib menunjuk ke sana (M2-D1).
+check_sites_redis "$sites"
+ensure_karat_redis
 if port_in_use "$port"; then
   echo "port $port sudah dipakai proses lain; hentikan dulu" >&2
   exit 2

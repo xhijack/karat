@@ -2,7 +2,8 @@
 # Harness difftest (SPEC "Cara kerja difftest"; rinci di docs/difftest.md).
 #
 #   scripts/difftest.sh [ARG...]               oracle vs Karat: pulihkan snapshot ke DB oracle (lalu
-#                                              FLUSHALL redis-cache oracle) dan ke DB karat_difftest,
+#                                              FLUSHALL redis-cache oracle) dan ke DB karat_difftest
+#                                              (lalu hapus `karat_difftest|*` di Redis Karat, M2-D2),
 #                                              nyalakan Karat di 127.0.0.1:8022 (site karat.localhost
 #                                              di var/sites-difftest), jalankan skenario, matikan
 #   scripts/difftest.sh --self-check [ARG...]  oracle vs oracle: bukti skenario dan normalisasi lulus
@@ -60,6 +61,10 @@ esac
 # Oracle vs Karat.
 [ -f "$sites/karat.localhost/site_config.json" ] ||
   KARAT_DB="$karat_db" KARAT_SITES_DIR="$sites" scripts/karat-env.sh
+# Redis Karat wajib jalan dan config Karat wajib menunjuk ke sana (M2-D1): Karat fail-open, jadi Redis yang mati
+# atau salah alamat tidak terlihat sebagai error.
+check_sites_redis "$sites"
+ensure_karat_redis
 if port_in_use "$port"; then
   echo "port $port sudah dipakai proses lain; hentikan dulu (difftest tidak boleh memakai server lain)" >&2
   exit 2

@@ -29,6 +29,97 @@ _check_db_name() {
   esac
 }
 
+# --- Redis milik Karat (docs/m2/decisions.md M2-D1, M2-D2) ---------------------------------------------------
+# Satu container `karat-redis` (scripts/redis/compose.yaml, 127.0.0.1:6320) dipakai bersama semua instans Karat di
+# server ini; isolasi lewat prefix `<db_name>|` (utils/redis_wrapper.py:RedisWrapper.make_key). Karena itu Redis
+# ini tidak pernah di-FLUSHALL/FLUSHDB: yang dikosongkan hanya kunci `<db>|*` milik DB yang dipulihkan. Redis lain
+# di server ini (6379, 6380, 11000, 13000, Redis oracle) tidak pernah disentuh harness.
+KARAT_REDIS_URL=redis://127.0.0.1:6320
+karat_redis_compose=(docker compose -f scripts/redis/compose.yaml)
+
+# redis-cli di dalam container karat-redis: tidak mungkin salah alamat ke Redis lain.
+_karat_redis_cli() {
+  "${karat_redis_compose[@]}" exec -T cache redis-cli "$@"
+}
+
+# Benar bila Redis Karat menjawab PING.
+karat_redis_ping() {
+  [ "$(_karat_redis_cli PING 2>/dev/null)" = PONG ]
+}
+
+# ensure_karat_redis: nyalakan container karat-redis bila belum menjawab (idempoten, sama dengan
+# `make redis-up`), lalu wajib PING. Fail-open Karat (Redis mati = cache miss) menyembunyikan Redis yang mati,
+# jadi harness mensyaratkannya (docs/m2/infra.md jebakan 8).
+ensure_karat_redis() {
+  if ! karat_redis_ping; then
+    echo "nyalakan Redis Karat ($KARAT_REDIS_URL)"
+    "${karat_redis_compose[@]}" up -d --wait >/dev/null
+  fi
+  karat_redis_ping || { echo "Redis Karat $KARAT_REDIS_URL tidak menjawab PING" >&2; return 1; }
+}
+
+# _check_karat_redis_url URL: Karat hanya boleh memakai Redis miliknya (M2-D1). Default config upstream
+# (`redis://127.0.0.1:13311`) dan Redis layanan lain ditolak.
+_check_karat_redis_url() {
+  case "$1" in
+    "$KARAT_REDIS_URL" | "$KARAT_REDIS_URL/" | "$KARAT_REDIS_URL/0") ;;
+    *) echo "menolak Redis selain $KARAT_REDIS_URL: '$1'" >&2; return 1 ;;
+  esac
+}
+
+# sites_redis_cache SITES_DIR: nilai `redis_cache` di SITES_DIR/common_site_config.json (kosong bila tidak ada).
+sites_redis_cache() {
+  python3 -I -c 'import json, sys
+try:
+    print(json.load(open(sys.argv[1])).get("redis_cache") or "")
+except FileNotFoundError:
+    print("")' "$1/common_site_config.json"
+}
+
+# check_sites_redis SITES_DIR: `redis_cache` config Karat wajib Redis Karat. Config lama tanpa `redis_cache`
+# (sebelum M2) hanya diperingatkan: Karat lalu memakai default upstream 13311 yang tidak ada (fail-open).
+check_sites_redis() {
+  local url
+  url="$(sites_redis_cache "$1")"
+  if [ -z "$url" ]; then
+    echo "PERINGATAN: $1/common_site_config.json tanpa redis_cache; jalankan ulang scripts/karat-env.sh" >&2
+    return 0
+  fi
+  _check_karat_redis_url "$url"
+}
+
+# Lua: SCAN MATCH + UNLINK di sisi server, jumlah kunci yang dihapus. SCAN boleh di skrip sejak Redis 5
+# (replikasi efek), dan tidak memblokir server seperti KEYS.
+_KARAT_REDIS_FLUSH_LUA='local n = 0
+local cursor = "0"
+repeat
+  local r = redis.call("SCAN", cursor, "MATCH", ARGV[1], "COUNT", 1000)
+  cursor = r[1]
+  for _, k in ipairs(r[2]) do
+    redis.call("UNLINK", k)
+    n = n + 1
+  end
+until cursor == "0"
+return n'
+
+# flush_karat_redis DB [SITES_DIR]: "Redis masing-masing dikosongkan" (SPEC Cara kerja difftest; M2-D2) untuk
+# Redis Karat: hapus `<DB>|*` saja. Wajib setiap kali DB Karat dipulihkan dari snapshot, karena cache sesi
+# mengalahkan DB (sessions.py:get_session_data): tanpa ini cookie lama tetap sah di Karat tetapi tidak di oracle.
+# Nama DB hanya [A-Za-z0-9_], jadi pola tidak memuat karakter glob. Bila SITES_DIR diberikan, `redis_cache`-nya
+# wajib Redis Karat.
+flush_karat_redis() {
+  local db="$1" sites="${2:-}" n
+  # `|| return`: tetap berhenti walau dipanggil di konteks tanpa `set -e` (mis. `if`/`||`).
+  _check_db_name "$db" || return 1
+  [ -z "$sites" ] || check_sites_redis "$sites" || return 1
+  ensure_karat_redis || return 1
+  n="$(_karat_redis_cli EVAL "$_KARAT_REDIS_FLUSH_LUA" 0 "$db|*")"
+  case "$n" in
+    '' | *[!0-9]*) echo "gagal mengosongkan $db|* di Redis Karat: $n" >&2; return 1 ;;
+  esac
+  echo "Redis Karat: $n kunci $db|* dihapus"
+}
+
 # SPEC "Cara kerja difftest" langkah 2: snapshot ke DB oracle, lalu redis-cache oracle dikosongkan
 # (sesi, user_settings, dan cache meta Frappe hidup di sana).
 restore_oracle() {
@@ -43,7 +134,8 @@ restore_oracle() {
 }
 
 # restore_karat_db DB SITES_DIR: hapus DB lalu biarkan scripts/karat-env.sh memulihkannya dari
-# snapshot (tanpa FORCE: aset dan source app di var/ tidak disalin ulang). karat_dev ditolak
+# snapshot (tanpa FORCE: aset dan source app di var/ tidak disalin ulang). karat-env.sh juga mengosongkan
+# `<DB>|*` di Redis Karat setelah DB dipulihkan (flush_karat_redis). karat_dev ditolak
 # kecuali ALLOW_KARAT_DEV=1, karena dipakai bersama saat mengembangkan.
 restore_karat_db() {
   local db="$1" sites="$2"
@@ -71,7 +163,8 @@ port_in_use() {
 }
 
 # start_karat BIND SITES LOG: `karat serve` di background (D-10: BIND boleh daftar dipisah koma).
-# Karat selalu di-restart setelah DB dipulihkan karena sesi dan cache-nya in-process (D-1, G7).
+# Karat selalu di-restart setelah DB dipulihkan: cache L1 (meta, Single, template) per proses (M2-D2, G7);
+# state di Redis Karat sudah dikosongkan per prefix DB oleh flush_karat_redis.
 start_karat() {
   local bind="$1" sites="$2" log="$3"
   KARAT_BIND="$bind" KARAT_SITES="$sites" \

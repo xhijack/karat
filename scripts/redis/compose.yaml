@@ -1,0 +1,33 @@
+# Redis milik Karat (docs/m2/decisions.md M2-D1, keputusan U2): satu server untuk semua instans Karat di server
+# dev ini (karat_dev, karat_difftest, DB pribadi agen). Isolasi lewat prefix kunci upstream `<db_name>|`
+# (utils/redis_wrapper.py:RedisWrapper.make_key), jadi Redis ini TIDAK PERNAH di-FLUSHALL/FLUSHDB; harness hanya
+# menghapus `<db_name>|*` milik DB yang dipulihkan (scripts/harness.sh:flush_karat_redis, M2-D2).
+#
+# Terpisah dari Redis oracle (SPEC "Larangan berbagi state") dan dari Redis layanan lain di server ini (6379,
+# 6380, 11000, 13000). Versi mayor sama dengan oracle (redis:7.2). Seperti cache Redis bench upstream
+# (`config/redis_cache.conf`): tanpa persistensi, LRU di atas batas memori.
+#
+#   make redis-up     docker compose -f scripts/redis/compose.yaml up -d --wait
+#   make redis-down   docker compose -f scripts/redis/compose.yaml down
+name: karat-redis
+services:
+  cache:
+    image: redis:7.2
+    command:
+      - redis-server
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - allkeys-lru
+    ports:
+      - "127.0.0.1:6320:6379"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10

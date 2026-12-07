@@ -4,18 +4,25 @@
 #   var/apps/     source app frappe dan karat_fixtures dari container oracle (template www/, templates/,
 #                 JS/CSS DocType, page.js, hooks.py). Dibaca Karat di runtime (docs/m1/decisions.md D-3).
 #                 reference/ tidak pernah dipakai di runtime.
-#   var/sites/    common_site_config.json + <site>/site_config.json
-#   DB karat_dev  di MariaDB oracle (127.0.0.1:3320), dipulihkan dari fixtures/snapshot.sql.gz
+#   var/sites/    common_site_config.json (+ `redis_cache` Redis Karat) + <site>/site_config.json
+#                 (+ `encryption_key` oracle bila ada, untuk mendekripsi `__Auth` snapshot; M2-D19)
+#   DB karat_dev  di MariaDB oracle (127.0.0.1:3320), dipulihkan dari fixtures/snapshot.sql.gz; setiap kali
+#                 dipulihkan, kunci `<DB>|*` di Redis Karat dikosongkan (M2-D2)
 #
 # Karat tidak boleh berbagi database atau Redis dengan oracle (SPEC "Larangan berbagi state"), jadi
-# hanya server MariaDB-nya yang dipakai bersama; database-nya terpisah.
+# hanya server MariaDB-nya yang dipakai bersama; database-nya terpisah. Redis-nya container `karat-redis`
+# (127.0.0.1:6320, scripts/redis/compose.yaml, M2-D1), dinyalakan bila belum jalan.
 #
 #   scripts/karat-env.sh          buat yang belum ada
 #   FORCE=1 scripts/karat-env.sh  pulihkan ulang DB dan salin ulang aset serta source app
 #   KARAT_DB=karat_x KARAT_SITES_DIR=var/sites-x scripts/karat-env.sh
 #                                 site kedua dengan DB sendiri (mis. untuk difftest atau uji paralel)
+#   KARAT_REDIS_CACHE             `redis_cache` yang ditulis (default dan satu-satunya yang diterima:
+#                                 redis://127.0.0.1:6320; Redis lain di server ini ditolak)
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# shellcheck source=scripts/harness.sh
+source scripts/harness.sh
 
 SITE="${KARAT_SITE:-karat.localhost}"
 DB="${KARAT_DB:-karat_dev}"
@@ -26,10 +33,20 @@ compose=(docker compose -f oracle/compose.yaml -p karat-oracle)
 export ORACLE_IMAGE="${ORACLE_IMAGE:-$(oracle/image.sh)}"
 tag="$(oracle/image.sh tag)"
 
+REDIS_CACHE="${KARAT_REDIS_CACHE:-$KARAT_REDIS_URL}"
+
 case "$DB" in *[!a-z0-9_]*) echo "KARAT_DB hanya boleh [a-z0-9_]" >&2; exit 2 ;; esac
+_check_karat_redis_url "$REDIS_CACHE" || exit 2
 
 "${compose[@]}" ps --status running --services | grep -qx backend ||
   { echo "oracle belum jalan: make oracle-up" >&2; exit 1; }
+ensure_karat_redis
+
+# Penanda var/apps: tag upstream + hash lapis fixture oracle (label image `karat.fixture-hash`, oracle/build.sh),
+# supaya perubahan app karat_fixtures (fixture v2 dan seterusnya) ikut tersalin tanpa FORCE=1.
+fixture_hash="$(docker inspect -f '{{index .Config.Labels "karat.fixture-hash"}}' \
+  "$("${compose[@]}" ps -q backend)" 2>/dev/null || true)"
+apps_tag="$tag${fixture_hash:++$fixture_hash}"
 
 # 1. Aset Desk. Symlink assets/frappe -> apps/frappe/frappe/public diikuti (tar -h).
 if [ "$FORCE" = 1 ] || [ "$(cat var/assets/.tag 2>/dev/null)" != "$tag" ]; then
@@ -42,13 +59,13 @@ if [ "$FORCE" = 1 ] || [ "$(cat var/assets/.tag 2>/dev/null)" != "$tag" ]; then
 fi
 
 # 2. Source app (tanpa node_modules, .git, cache Python, dan dist yang sudah ada di var/assets).
-if [ "$FORCE" = 1 ] || [ "$(cat var/apps/.tag 2>/dev/null)" != "$tag" ]; then
-  echo "salin source app $tag -> var/apps"
+if [ "$FORCE" = 1 ] || [ "$(cat var/apps/.tag 2>/dev/null)" != "$apps_tag" ]; then
+  echo "salin source app $apps_tag -> var/apps"
   rm -rf var/apps.tmp && mkdir -p var/apps.tmp
   "${compose[@]}" exec -T backend tar -cf - -C /home/frappe/frappe-bench/apps \
     --exclude='node_modules' --exclude='.git' --exclude='__pycache__' \
     --exclude='./frappe/frappe/public/dist' frappe karat_fixtures | tar -xf - -C var/apps.tmp
-  echo "$tag" >var/apps.tmp/.tag
+  echo "$apps_tag" >var/apps.tmp/.tag
   rm -rf var/apps && mv var/apps.tmp var/apps
 fi
 
@@ -62,16 +79,31 @@ if [ "$FORCE" = 1 ] || [ "$exists" = 0 ]; then
     CREATE USER IF NOT EXISTS '$DB'@'%' IDENTIFIED BY '$DB_PASS';
     GRANT ALL PRIVILEGES ON \`$DB\`.* TO '$DB'@'%'; FLUSH PRIVILEGES;"
   gunzip -c fixtures/snapshot.sql.gz | "${db_root[@]}" "$DB"
+  # Sesi, bootinfo, user_settings, dan state lain DB ini di Redis Karat berasal dari isi DB sebelumnya.
+  flush_karat_redis "$DB"
 fi
+
+# `encryption_key` site oracle (fixture v2: `bench set-config encryption_key`): `__Auth` di snapshot dienkripsi
+# dengan kunci itu (utils/password.py:get_encryption_key). Karat hanya membacanya, tidak pernah membuatnya (M2-D19).
+encryption_key="$("${compose[@]}" exec -T backend cat /home/frappe/frappe-bench/sites/oracle.localhost/site_config.json |
+  python3 -I -c 'import json, sys; print(json.load(sys.stdin).get("encryption_key") or "")')"
+case "$encryption_key" in
+  *[!A-Za-z0-9_=+/-]*) echo "encryption_key oracle tidak berbentuk base64" >&2; exit 1 ;;
+esac
+encryption_line=
+[ -z "$encryption_key" ] || encryption_line=",
+ \"encryption_key\": \"$encryption_key\""
 
 # 4. Config site, bentuknya mengikuti sites/ di oracle. `socketio_port` (common) dan `developer_mode` (site)
 #    disalin dari oracle: boot Desk mengirim key itu hanya bila ada di frappe.conf (boot.py:load_conf_settings).
 mkdir -p "$SITES_DIR/$SITE"
+#    `redis_cache` wajib eksplisit (M2-D1): default upstream redis://127.0.0.1:13311 tidak dipakai diam-diam.
 cat >"$SITES_DIR/common_site_config.json" <<EOF
 {
  "db_host": "127.0.0.1",
  "db_port": 3320,
  "default_site": "$SITE",
+ "redis_cache": "$REDIS_CACHE",
  "socketio_port": 9000
 }
 EOF
@@ -81,8 +113,8 @@ cat >"$SITES_DIR/$SITE/site_config.json" <<EOF
  "db_password": "$DB_PASS",
  "db_type": "mariadb",
  "db_user": "$DB",
- "developer_mode": 0
+ "developer_mode": 0$encryption_line
 }
 EOF
 echo "$SITE" >"$SITES_DIR/currentsite.txt"
-echo "siap: KARAT_SITES=$SITES_DIR KARAT_ASSETS=var/assets KARAT_APPS=var/apps, site $SITE (DB $DB)"
+echo "siap: KARAT_SITES=$SITES_DIR KARAT_ASSETS=var/assets KARAT_APPS=var/apps, site $SITE (DB $DB, Redis $REDIS_CACHE)"

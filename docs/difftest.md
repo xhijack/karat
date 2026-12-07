@@ -38,12 +38,19 @@ Env `scripts/difftest.sh`:
 
 - `DIFFTEST_RESTORE`: `all` (default oracle vs Karat) memulihkan `fixtures/snapshot.sql.gz` ke DB site
   oracle (DROP + CREATE + impor, ~30 detik) lalu `redis-cli FLUSHALL` di `redis-cache` oracle, dan memulihkan
-  DB Karat lewat `scripts/karat-env.sh` (DB di-drop dulu, aset tidak disalin ulang). `karat`: hanya DB
-  Karat. `0`: tanpa pemulihan (default self-check).
+  DB Karat lewat `scripts/karat-env.sh` (DB di-drop dulu, aset tidak disalin ulang) lalu menghapus kunci
+  `<DB Karat>|*` di Redis Karat. `karat`: hanya DB Karat. `0`: tanpa pemulihan (default self-check).
 - `DIFFTEST_PORT` (8022), `DIFFTEST_DB` (`karat_difftest`), `DIFFTEST_SITES_DIR` (`var/sites-difftest`).
 - `KARAT_NO_BUILD=1`: pakai `target/debug/karat` yang ada.
 
-Karat selalu dinyalakan ulang setelah DB dipulihkan, karena sesi dan cache Karat M1 in-process (D-1, G7).
+Redis Karat (M2-D1, M2-D2): container `karat-redis` di `127.0.0.1:6320` (`make redis-up`), satu untuk semua
+instans Karat di server ini (dev, difftest, DB pribadi agen); kunci tiap DB berprefix `<db_name>|`. "Redis
+masing-masing dikosongkan" (SPEC) untuk sisi Karat berarti `flush_karat_redis` (`scripts/harness.sh`): hanya
+`<DB>|*` milik DB yang dipulihkan yang dihapus, tidak pernah `FLUSHALL`. Wajib, karena sesi di cache mengalahkan DB
+(`sessions.py:get_session_data`). Harness mensyaratkan Redis Karat menjawab PING dan `redis_cache` di config Karat
+menunjuk ke sana (Karat fail-open, jadi Redis yang mati tidak terlihat sebagai error).
+
+Karat selalu dinyalakan ulang setelah DB dipulihkan, karena cache L1 (meta, Single, template) per proses (G7).
 Script menolak jalan bila port sudah dipakai proses lain, supaya tidak membandingkan server yang salah.
 Bila Karat tidak menjawab ping, skenario tetap dijalankan (laporan menunjukkan semuanya merah) dan exit
 code 1. Log server: `target/difftest/karat-serve.log`, `target/e2e-karat/karat-serve.log`.
