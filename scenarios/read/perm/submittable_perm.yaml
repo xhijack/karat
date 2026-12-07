@@ -1,0 +1,58 @@
+# DocType submittable (KT Submittable: KT User read/write/create/delete/submit/cancel/amend): docinfo.permissions
+# per docstatus, frappe.client.has_permission submit/cancel/amend, list dengan filter docstatus.
+name: read/perm/submittable_perm
+as: user_limited@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: getdoc draft
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Submittable, name: KTS-00001 }
+    expect_same: [status, body.docs, body.docinfo.permissions]
+
+  - name: getdoc cancelled
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Submittable, name: KTS-00007 }
+    expect_same: [status, body.docs, body.docinfo.permissions]
+
+  - name: has_permission cancel submitted
+    request:
+      method: GET
+      path: /api/method/frappe.client.has_permission
+      query: { doctype: KT Submittable, docname: KTS-00004, perm_type: cancel }
+    expect_same: [status, raw]
+
+  - name: has_permission amend cancelled
+    request:
+      method: GET
+      path: /api/method/frappe.client.has_permission
+      query: { doctype: KT Submittable, docname: KTS-00007, perm_type: amend }
+    expect_same: [status, raw]
+
+  - name: get_doc_permissions submitted
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_doc_permissions
+      query: { doctype: KT Submittable, docname: KTS-00004 }
+    expect_same: [status, raw]
+
+  - name: reportview docstatus 1
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query: { doctype: KT Submittable, fields: '["name", "docstatus"]', filters: '[["docstatus", "=", 1]]', order_by: name asc }
+    expect_same: [status, raw]
+
+  - name: is_document_amended
+    request:
+      method: GET
+      path: /api/method/frappe.client.is_document_amended
+      query: { doctype: KT Submittable, docname: KTS-00007 }
+    expect_same: [status, raw]

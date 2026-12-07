@@ -1,0 +1,118 @@
+# frappe.client baca sebagai user_perm (frappe/client.py): get_list/get_count lewat Engine dengan User
+# Permission, get_value (frappe.has_permission doctype lalu get_list; seed-2 -> {} dan as_dict=0 tanpa key
+# message), get (Document.check_permission + apply_fieldlevel_read_permissions, as_dict dengan null),
+# has_permission (permissions.py:has_permission; dokumen tidak ada 404), get_doc_permissions (get_lazy_doc tidak
+# ada -> {} dengan pesan "not found" bocor, perm.md jebakan 5).
+name: read/perm/up_client
+as: user_perm@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: get_list KT Simple dibatasi User Permission
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query:
+        doctype: KT Simple
+        fields: '["name", "title", "secret_note"]'
+        filters: '[["name", "like", "kt-%"]]'
+        order_by: name asc
+    expect_same: [status, raw]
+
+  - name: get_count KT Simple
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_count
+      query: { doctype: KT Simple, filters: '[["name", "like", "kt-%"]]' }
+    expect_same: [status, raw]
+
+  - name: get_value seed-1
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_value
+      query: { doctype: KT Simple, filters: '{"name": "kt-simple-seed-1"}', fieldname: '["title", "qty"]' }
+    expect_same: [status, raw]
+
+  - name: get_value seed-2 -> {}
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_value
+      query: { doctype: KT Simple, filters: '{"name": "kt-simple-seed-2"}', fieldname: title }
+    expect_same: [status, raw]
+
+  - name: get_value seed-2 as_dict=0 -> body {}
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_value
+      query: { doctype: KT Simple, filters: '{"name": "kt-simple-seed-2"}', fieldname: title, as_dict: "0" }
+    expect_same: [status, raw]
+
+  - name: get seed-1 dengan null
+    request:
+      method: GET
+      path: /api/method/frappe.client.get
+      query: { doctype: KT Simple, name: kt-simple-seed-1 }
+    expect_same: [status, raw]
+
+  - name: get seed-2 403
+    request:
+      method: GET
+      path: /api/method/frappe.client.get
+      query: { doctype: KT Simple, name: kt-simple-seed-2 }
+    expect_same: [status, body]
+
+  - name: has_permission write seed-1
+    request:
+      method: GET
+      path: /api/method/frappe.client.has_permission
+      query: { doctype: KT Simple, docname: kt-simple-seed-1, perm_type: write }
+    expect_same: [status, raw]
+
+  - name: has_permission write seed-2 false
+    request:
+      method: GET
+      path: /api/method/frappe.client.has_permission
+      query: { doctype: KT Simple, docname: kt-simple-seed-2, perm_type: write }
+    expect_same: [status, raw]
+
+  - name: has_permission dokumen tidak ada 404
+    request:
+      method: GET
+      path: /api/method/frappe.client.has_permission
+      query: { doctype: KT Simple, docname: nope-x, perm_type: write }
+    expect_same: [status, raw]
+
+  - name: get_doc_permissions seed-1
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_doc_permissions
+      query: { doctype: KT Simple, docname: kt-simple-seed-1 }
+    expect_same: [status, raw]
+
+  - name: get_doc_permissions seed-2 {}
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_doc_permissions
+      query: { doctype: KT Simple, docname: kt-simple-seed-2 }
+    expect_same: [status, raw]
+
+  - name: get_doc_permissions dokumen tidak ada (pesan bocor)
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_doc_permissions
+      query: { doctype: KT Simple, docname: nope-x }
+    expect_same: [status, raw]
+
+  - name: get_list KT Child dengan parent KT Parent
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query:
+        doctype: KT Child
+        parent: KT Parent
+        fields: '["parent", "qty"]'
+        order_by: parent asc, idx asc
+    expect_same: [status, raw]

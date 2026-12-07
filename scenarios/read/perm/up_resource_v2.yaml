@@ -1,0 +1,52 @@
+# REST v2 sebagai user_perm (api/v2.py): document_list (Engine mode qb, has_next_page), read_doc dengan null,
+# seed-2 403 format errors (traceback disamarkan DEV-1), doctype/<dt>/count lewat reportview.get_count.
+name: read/perm/up_resource_v2
+as: user_perm@example.com
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: list KT Simple
+    request:
+      method: GET
+      path: /api/v2/document/KT Simple
+      query: { fields: '["name", "title"]', filters: '[["name", "like", "kt-%"]]', order_by: name asc }
+    expect_same: [status, raw]
+
+  - name: list KT Simple start dan limit (has_next_page)
+    request:
+      method: GET
+      path: /api/v2/document/KT Simple
+      query: { fields: '["name"]', filters: '[["name", "like", "kt-%"]]', order_by: name asc, limit: "1" }
+    expect_same: [status, raw]
+
+  - name: read seed-1 dengan null
+    request:
+      method: GET
+      path: /api/v2/document/KT Simple/kt-simple-seed-1
+    expect_same: [status, raw]
+
+  - name: read seed-2 403
+    request:
+      method: GET
+      path: /api/v2/document/KT Simple/kt-simple-seed-2
+    expect_same: [status, body]
+
+  - name: count KT Simple
+    request:
+      method: GET
+      path: /api/v2/doctype/KT Simple/count
+    expect_same: [status, raw]
+
+  - name: count KT Tree
+    request:
+      method: GET
+      path: /api/v2/doctype/KT Tree/count
+    expect_same: [status, raw]
+
+  - name: list KT Tree
+    request:
+      method: GET
+      path: /api/v2/document/KT Tree
+      query: { fields: '["name", "lft"]', order_by: lft asc }
+    expect_same: [status, raw]

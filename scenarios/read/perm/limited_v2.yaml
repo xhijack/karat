@@ -1,0 +1,63 @@
+# REST v1/v2 sebagai user_limited: v2 doctype meta (frappe.only_for("All")), list dan read seed, count Error Log
+# 403 (reportview.get_count), DocType tak dikenal 403 DocType (handle_does_not_exist_error), KT Owned if_owner.
+name: read/perm/limited_v2
+as: user_limited@example.com
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: v2 meta KT Simple
+    request:
+      method: GET
+      path: /api/v2/doctype/KT Simple/meta
+    expect_same: [status, "body.data.name", "body.data.fields", "body.data.permissions"]
+
+  - name: v2 list seed
+    request:
+      method: GET
+      path: /api/v2/document/KT Simple
+      query: { fields: '["name", "secret_note"]', filters: '[["name", "like", "kt-simple-seed-%"]]', order_by: name asc }
+    expect_same: [status, raw]
+
+  - name: v2 read seed-2
+    request:
+      method: GET
+      path: /api/v2/document/KT Simple/kt-simple-seed-2
+    expect_same: [status, raw]
+
+  - name: v2 count Error Log 403
+    request:
+      method: GET
+      path: /api/v2/doctype/Error Log/count
+    expect_same: [status, body]
+
+  - name: v2 list KT Owned
+    request:
+      method: GET
+      path: /api/v2/document/KT Owned
+      query: { fields: '["name", "owner"]', order_by: name asc }
+    expect_same: [status, raw]
+
+  - name: v2 read KT Owned orang lain 403
+    request:
+      method: GET
+      path: /api/v2/document/KT Owned/kto-perm-1
+    expect_same: [status, body]
+
+  - name: v1 list DocType tak dikenal 403 DocType
+    request:
+      method: GET
+      path: /api/resource/Nope DT
+    expect_same: [status, raw]
+
+  - name: v1 list Error Log 403
+    request:
+      method: GET
+      path: /api/resource/Error Log
+    expect_same: [status, body]
+
+  - name: v1 read KT Owned sendiri
+    request:
+      method: GET
+      path: /api/resource/KT Owned/kto-limited-2
+    expect_same: [status, raw]

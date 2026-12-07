@@ -1,0 +1,48 @@
+# Guest pada REST (perm.md 3): /api/resource list 403 Insufficient Permission, read 403 doctype access tanpa
+# traceback dengan _error_message, v2 list/read/count 403 format errors, v2 meta only_for("All") 403 tanpa pesan.
+name: read/perm/guest_rest
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: v1 list KT Simple 403
+    request:
+      method: GET
+      path: /api/resource/KT Simple
+    expect_same: [status, headers.www-authenticate, raw]
+
+  - name: v1 read KT Simple 403
+    request:
+      method: GET
+      path: /api/resource/KT Simple/kt-simple-seed-1
+    expect_same: [status, headers.www-authenticate, raw]
+
+  - name: v2 list KT Simple 403
+    request:
+      method: GET
+      path: /api/v2/document/KT Simple
+    expect_same: [status, raw]
+
+  - name: v2 read KT Simple 403
+    request:
+      method: GET
+      path: /api/v2/document/KT Simple/kt-simple-seed-1
+    expect_same: [status, raw]
+
+  - name: v2 count KT Simple 403
+    request:
+      method: GET
+      path: /api/v2/doctype/KT Simple/count
+    expect_same: [status, raw]
+
+  - name: v2 meta KT Simple 403 tanpa pesan
+    request:
+      method: GET
+      path: /api/v2/doctype/KT Simple/meta
+    expect_same: [status, raw]
+
+  - name: v1 list KT Owned 403
+    request:
+      method: GET
+      path: /api/resource/KT Owned
+    expect_same: [status, raw]

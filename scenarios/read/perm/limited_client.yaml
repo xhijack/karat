@@ -1,0 +1,105 @@
+# frappe.client sebagai user_limited: has_permission User sendiri (DocShare) true, Administrator false (hook
+# has_permission User), Submit -> perm_type.lower(), get_doc_permissions User sendiri {} (share tidak dihitung),
+# get_value Error Log 403 (frappe.throw "No permission for Error Log"), get_single_value/get KT Single (read).
+name: read/perm/limited_client
+as: user_limited@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: has_permission User sendiri read
+    request:
+      method: GET
+      path: /api/method/frappe.client.has_permission
+      query: { doctype: User, docname: user_limited@example.com, perm_type: read }
+    expect_same: [status, raw]
+
+  - name: has_permission User Administrator read
+    request:
+      method: GET
+      path: /api/method/frappe.client.has_permission
+      query: { doctype: User, docname: Administrator, perm_type: read }
+    expect_same: [status, raw]
+
+  - name: has_permission Submit KT Submittable
+    request:
+      method: GET
+      path: /api/method/frappe.client.has_permission
+      query: { doctype: KT Submittable, docname: KTS-00001, perm_type: Submit }
+    expect_same: [status, raw]
+
+  - name: has_permission submit KT Simple (tidak submittable)
+    request:
+      method: GET
+      path: /api/method/frappe.client.has_permission
+      query: { doctype: KT Simple, docname: kt-simple-seed-1, perm_type: submit }
+    expect_same: [status, raw]
+
+  - name: has_permission Error Log dokumen tidak ada 403
+    request:
+      method: GET
+      path: /api/method/frappe.client.has_permission
+      query: { doctype: Error Log, docname: nope-x, perm_type: read }
+    expect_same: [status, raw]
+
+  - name: get_doc_permissions User sendiri {}
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_doc_permissions
+      query: { doctype: User, docname: user_limited@example.com }
+    expect_same: [status, raw]
+
+  - name: get_doc_permissions KT Owned milik sendiri (if_owner)
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_doc_permissions
+      query: { doctype: KT Owned, docname: kto-limited-1 }
+    expect_same: [status, raw]
+
+  - name: get_value Error Log 403
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_value
+      query: { doctype: Error Log, filters: '{"name": "x"}', fieldname: name }
+    expect_same: [status, body]
+
+  - name: get_single_value KT Single
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_single_value
+      query: { doctype: KT Single, field: company_name }
+    expect_same: [status, raw]
+
+  - name: get_value KT Single
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_value
+      query: { doctype: KT Single, fieldname: '["company_name", "max_items"]' }
+    expect_same: [status, raw]
+
+  - name: get KT Single
+    request:
+      method: GET
+      path: /api/method/frappe.client.get
+      query: { doctype: KT Single, name: KT Single }
+    expect_same: [status, raw]
+
+  - name: get_list KT Owned (if_owner OR share)
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Owned, fields: '["name", "owner"]', order_by: name asc }
+    expect_same: [status, raw]
+
+  - name: get_list User (select saja, field dibuang)
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query:
+        doctype: User
+        fields: '["name", "email", "full_name"]'
+        filters: '[["name", "like", "user_%"]]'
+        order_by: name asc
+    expect_same: [status, raw]

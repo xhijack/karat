@@ -1,0 +1,53 @@
+# Website User lewat REST dan frappe.client: hanya dokumen share everyone (Engine share OR), User sendiri lewat
+# DocShare (has_permission), DocType lain 403.
+name: read/perm/website_rest
+as: user_website@example.com
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: v1 list KT Owned
+    request:
+      method: GET
+      path: /api/resource/KT Owned
+      query: { fields: '["name", "title"]' }
+    expect_same: [status, raw]
+
+  - name: v2 list KT Owned
+    request:
+      method: GET
+      path: /api/v2/document/KT Owned
+      query: { fields: '["name"]' }
+    expect_same: [status, raw]
+
+  - name: v1 read kto-admin-2 (share everyone)
+    request:
+      method: GET
+      path: /api/resource/KT Owned/kto-admin-2
+    expect_same: [status, raw]
+
+  - name: v1 read kto-admin-1 403
+    request:
+      method: GET
+      path: /api/resource/KT Owned/kto-admin-1
+    expect_same: [status, body]
+
+  - name: has_permission User sendiri
+    request:
+      method: GET
+      path: /api/method/frappe.client.has_permission
+      query: { doctype: User, docname: user_website@example.com, perm_type: read }
+    expect_same: [status, raw]
+
+  - name: get_list KT Simple 403
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Simple }
+    expect_same: [status, body]
+
+  - name: v2 meta KT Owned (only_for All)
+    request:
+      method: GET
+      path: /api/v2/doctype/KT Owned/meta
+    expect_same: [status, "body.data.name", "body.data.permissions"]

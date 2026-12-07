@@ -1,0 +1,69 @@
+# Permission tingkat field di frappe.client dan REST (user_limited, KT Types): field permlevel 2 dibuang
+# (Engine.apply_field_permissions diam-diam; get/read: Document.apply_fieldlevel_read_permissions sehingga
+# Currency bocor 0.0), field mask=1 di-mask (query_builder/utils.py:execute_query, Document.mask_fields), filter
+# field permlevel tinggi 403.
+name: read/perm/fieldlevel_rest
+as: user_limited@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: frappe.client.get_list hidden_amount dibuang, masked_note di-mask
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query:
+        doctype: KT Types
+        fields: '["name", "hidden_amount", "masked_note", "amount"]'
+        filters: '[["name", "in", ["ktt-004", "ktt-005", "ktt-007"]]]'
+        order_by: name asc
+    expect_same: [status, raw]
+
+  - name: frappe.client.get ktt-004
+    request:
+      method: GET
+      path: /api/method/frappe.client.get
+      query: { doctype: KT Types, name: ktt-004 }
+    expect_same: [status, raw]
+
+  - name: v1 read ktt-005
+    request:
+      method: GET
+      path: /api/resource/KT Types/ktt-005
+    expect_same: [status, raw]
+
+  - name: v2 read ktt-006
+    request:
+      method: GET
+      path: /api/v2/document/KT Types/ktt-006
+    expect_same: [status, raw]
+
+  - name: v1 list masked_note
+    request:
+      method: GET
+      path: /api/resource/KT Types
+      query: { fields: '["name", "masked_note", "hidden_amount"]', filters: '[["name", "in", ["ktt-004", "ktt-006"]]]', order_by: name asc }
+    expect_same: [status, raw]
+
+  - name: v2 list masked_note
+    request:
+      method: GET
+      path: /api/v2/document/KT Types
+      query: { fields: '["name", "masked_note"]', filters: '[["name", "in", ["ktt-004", "ktt-005"]]]', order_by: name asc }
+    expect_same: [status, raw]
+
+  - name: frappe.client.get_list filter hidden_amount 403
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Types, fields: '["name"]', filters: '[["hidden_amount", ">", 0]]' }
+    expect_same: [status, body]
+
+  - name: frappe.client.get_value hidden_amount
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_value
+      query: { doctype: KT Types, filters: '{"name": "ktt-004"}', fieldname: '["title", "hidden_amount"]' }
+    expect_same: [status, body]
