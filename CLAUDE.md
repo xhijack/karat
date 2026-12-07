@@ -5,7 +5,8 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
 
 ## Status
 
-- Milestone berjalan: **M0** (fondasi dan oracle). Jangan mulai M1 sebelum acceptance M0 lulus.
+- Milestone berjalan: **M1** (slice tipis sampai Desk, Gate 1). M0 selesai 7 Desember 2026.
+- Keputusan dan kontrak M1: [docs/m1/decisions.md](docs/m1/decisions.md). Catatan riset per area: `docs/m1/*.md`.
 - Upstream dipatok: lihat [UPSTREAM.md](UPSTREAM.md). Source ada di `reference/frappe` (read-only, di-gitignore).
 
 ## Perintah
@@ -16,6 +17,7 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
 | `make ci` / `make ci-full` | CI lokal (ADR 0001): tahap cepat / plus oracle dan e2e. Wajib bersih untuk HEAD |
 | `make hooks` | Pasang hook `pre-push` yang menjalankan `make ci` |
 | `make serve` | `karat serve` di 127.0.0.1:8021 |
+| `make karat-env` | Siapkan `var/`: aset, source app, DB `karat_dev` dari snapshot, config site `karat.localhost` |
 | `make oracle-up` | Build image + jalankan oracle di http://oracle.localhost:8020 (Administrator/admin). Idempoten |
 | `make oracle-down` / `make oracle-reset` | Hentikan oracle / hapus beserta volume |
 | `make e2e` | Playwright Desk, `TARGET=oracle` (default) atau `TARGET=karat` |

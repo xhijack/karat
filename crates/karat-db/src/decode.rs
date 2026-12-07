@@ -1,4 +1,4 @@
-//! Dekode baris MariaDB ke [`Value`], meniru konversi pymysql di oracle:
+//! Dekode baris MariaDB ke [`Value`], meniru konversi mysqlclient (MySQLdb + MariaDBDatabase.CONVERSION_MAP) di oracle:
 //! integer -> int, DECIMAL -> `Decimal` (lalu `float` saat JSON), DATE -> date, DATETIME -> datetime,
 //! TIME -> timedelta, teks/JSON/BLOB -> str. Kolom JSON MariaDB adalah LONGTEXT, jadi tetap string.
 
