@@ -219,7 +219,10 @@ pub enum LoadError {
     },
 }
 
-/// Muat semua `*.yaml`/`*.yml` di bawah `root`, terurut menurut path.
+/// Subdirektori `root` berisi spesifikasi property test (`property/filters.yaml`, M2-D15), bukan skenario.
+pub const PROPERTY_DIR: &str = "property";
+
+/// Muat semua `*.yaml`/`*.yml` di bawah `root` (kecuali [`PROPERTY_DIR`]), terurut menurut path.
 pub fn load_all(root: &Path) -> Result<Vec<Loaded>, LoadError> {
     let mut files: Vec<PathBuf> = walkdir::WalkDir::new(root)
         .into_iter()
@@ -227,6 +230,10 @@ pub fn load_all(root: &Path) -> Result<Vec<Loaded>, LoadError> {
         .into_iter()
         .map(|e| e.into_path())
         .filter(|p| matches!(p.extension().and_then(|e| e.to_str()), Some("yaml" | "yml")))
+        .filter(|p| {
+            !p.strip_prefix(root)
+                .is_ok_and(|r| r.starts_with(PROPERTY_DIR))
+        })
         .collect();
     files.sort();
     files

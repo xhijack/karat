@@ -98,6 +98,14 @@ impl Side {
         }
     }
 
+    /// Normalisasi baru (placeholder mulai dari 1 lagi) dengan cookie jar yang sama; `sid` tetap rahasia.
+    fn reset_norm(&mut self) {
+        self.norm = SideNorm::new(&self.target.host, &self.target.origin);
+        if let Some(sid) = self.jar.get("sid") {
+            self.norm.add_secret(sid, "<SID>");
+        }
+    }
+
     /// Terapkan `Set-Cookie` respons ke jar; nilai `sid` menjadi rahasia `<SID>`.
     fn absorb_cookies(&mut self, resp: &HttpResponse) {
         for (k, v) in &resp.headers {
@@ -112,6 +120,20 @@ impl Side {
                 }
             }
         }
+    }
+}
+
+/// Sesi tetap untuk mode `--property` (M2-D15, tahap S10): login sekali per user di kedua sisi, lalu
+/// langkah demi langkah dengan cookie yang sama. Normalisasi direset per langkah, jadi setiap langkah
+/// setara skenario satu langkah (kasus gagal dicetak sebagai skenario siap tempel).
+pub struct Session {
+    loaded: Loaded,
+    sides: [Side; 2],
+}
+
+impl Session {
+    pub fn scenario(&self) -> &Scenario {
+        &self.loaded.scenario
     }
 }
 
@@ -170,6 +192,46 @@ impl Runner {
             }
         }
         report
+    }
+
+    /// Buka [`Session`] untuk user skenario `loaded` (langkahnya diabaikan): login di kedua sisi.
+    pub async fn open_session(&mut self, loaded: Loaded) -> Result<Session, String> {
+        let sc = &loaded.scenario;
+        let mut sides = [
+            Side::new(&self.cfg.a, sc, &self.cfg.run_id),
+            Side::new(&self.cfg.b, sc, &self.cfg.run_id),
+        ];
+        if sc.user() != "Guest" {
+            for side in &mut sides {
+                login(side, sc.user(), self.cfg.timeout)
+                    .await
+                    .map_err(|e| format!("login {} di {}: {e}", sc.user(), side.target.label))?;
+            }
+        }
+        Ok(Session { loaded, sides })
+    }
+
+    /// Jalankan satu langkah di sesi (`index` hanya untuk nama file `--dump`).
+    pub async fn run_session_step(
+        &mut self,
+        session: &mut Session,
+        index: usize,
+        step: &Step,
+    ) -> StepReport {
+        for side in &mut session.sides {
+            side.reset_norm();
+        }
+        self.run_step(&session.loaded, index, step, &mut session.sides)
+            .await
+    }
+
+    /// Logout kedua sisi (hasilnya diabaikan).
+    pub async fn close_session(&mut self, mut session: Session) {
+        if session.loaded.scenario.user() != "Guest" {
+            for side in &mut session.sides {
+                teardown_logout(side, self.cfg.timeout).await;
+            }
+        }
     }
 
     async fn run_step(
