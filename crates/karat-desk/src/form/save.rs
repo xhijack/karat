@@ -6,24 +6,6 @@ use karat_doc::{AsDict, DocState, pyval};
 use karat_http::{Args, MethodResult, MethodSpec, Param, ParamType, Registry};
 use serde_json::Value as Json;
 
-/// Nama tipe Python untuk pesan `AttributeError` (`'NoneType' object has no attribute 'startswith'`).
-fn py_type_name(v: &Value) -> &'static str {
-    match v {
-        Value::Null => "NoneType",
-        Value::Int(_) => "int",
-        Value::Float(_) => "float",
-        Value::Str(_) => "str",
-        Value::Date(_) => "datetime.date",
-        Value::Datetime(_) => "datetime.datetime",
-        Value::Time(_) => "datetime.timedelta",
-        Value::Json(Json::Bool(_)) => "bool",
-        Value::Json(Json::Array(_)) => "list",
-        Value::Json(Json::Object(_)) => "dict",
-        Value::Json(Json::String(_)) => "str",
-        Value::Json(_) => "int",
-    }
-}
-
 /// `@frappe.whitelist(methods=["POST", "PUT"]) def savedocs(doc: str, action: str)`.
 fn savedocs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
@@ -51,7 +33,7 @@ fn savedocs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
                     ExcType::AttributeError,
                     format!(
                         "'{}' object has no attribute 'startswith'",
-                        py_type_name(&name)
+                        pyval::py_type_name(&name)
                     ),
                 ));
             };
@@ -84,13 +66,17 @@ fn savedocs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
             }
         };
         st.doc.set("docstatus", Value::Int(docstatus));
+        st.shadow_path = Some(karat_doc::shadow::path_of(&st));
         karat_doc::save::save(ctx, &mut st).await?;
 
+        karat_doc::shadow::reach(&st, "onload")?;
         load::run_onload(&mut st.doc);
-        // send_updated_docs: docinfo sesudah simpan, lalu as_dict() dengan null.
+        // send_updated_docs: docinfo sesudah simpan (masuk respons lebih dulu), lalu
+        // apply_fieldlevel_read_permissions dan as_dict() dengan null.
         let meta = st.metas.parent.clone();
         let info = docinfo::get_docinfo(ctx, &st.doc, &meta).await?;
         ctx.set_response("docinfo", info);
+        karat_doc::shadow::reach(&st, "as_dict")?;
         let mut d = karat_doc::as_dict(&st.doc, &st.metas, AsDict::default())?;
         if let Some(localname) = st.doc.get("localname") {
             d.insert("localname".into(), localname.to_json());
@@ -119,8 +105,11 @@ mod tests {
 
     #[test]
     fn nama_tipe_python() {
-        assert_eq!(py_type_name(&Value::Null), "NoneType");
-        assert_eq!(py_type_name(&Value::Int(1)), "int");
-        assert_eq!(py_type_name(&Value::Json(serde_json::json!(true))), "bool");
+        assert_eq!(pyval::py_type_name(&Value::Null), "NoneType");
+        assert_eq!(pyval::py_type_name(&Value::Int(1)), "int");
+        assert_eq!(
+            pyval::py_type_name(&Value::Json(serde_json::json!(true))),
+            "bool"
+        );
     }
 }

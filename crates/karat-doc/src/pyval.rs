@@ -23,6 +23,26 @@ pub fn from_json(j: &Json) -> Value {
     }
 }
 
+/// `type(x).__name__` Python untuk nilai dokumen (pesan `TypeError`/`AttributeError`).
+pub fn py_type_name(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "NoneType",
+        Value::Int(_) => "int",
+        Value::Float(_) => "float",
+        Value::Str(_) => "str",
+        Value::Date(_) => "datetime.date",
+        Value::Datetime(_) => "datetime.datetime",
+        Value::Time(_) => "datetime.timedelta",
+        Value::Json(Json::Bool(_)) => "bool",
+        Value::Json(Json::Array(_)) => "list",
+        Value::Json(Json::Object(_)) => "dict",
+        Value::Json(Json::String(_)) => "str",
+        Value::Json(Json::Null) => "NoneType",
+        Value::Json(Json::Number(n)) if n.is_f64() => "float",
+        Value::Json(Json::Number(_)) => "int",
+    }
+}
+
 /// `bool(x)`.
 pub fn truthy(v: &Value) -> bool {
     karat_core::meta::value_truthy(Some(v))

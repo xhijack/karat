@@ -23,6 +23,7 @@ pub mod num;
 pub mod pyval;
 pub mod save;
 pub mod serialize;
+pub mod shadow;
 pub mod validate;
 pub mod version;
 
@@ -115,6 +116,10 @@ pub struct DocState {
     pub name_set: bool,
     /// `flags.in_insert`.
     pub in_insert: bool,
+    /// Dokumen dibangun dari dict klien (`savedocs`): key klien bisa menutupi method `Document` ([`shadow`]).
+    pub from_client: bool,
+    /// Jalur `save()` yang dipakai [`shadow::reach`] (diisi `savedocs` sebelum `save`).
+    pub shadow_path: Option<shadow::Path>,
 }
 
 impl DocState {
@@ -140,6 +145,8 @@ impl DocState {
             ignore_version: false,
             name_set: false,
             in_insert: false,
+            from_client: false,
+            shadow_path: None,
         }
     }
 
@@ -163,7 +170,11 @@ impl DocState {
             .iter()
             .map(|(k, v)| (k.clone(), pyval::from_json(v)))
             .collect();
-        Self::from_values(ctx, &doctype, values).await
+        let mut st = Self::from_values(ctx, &doctype, values).await?;
+        st.from_client = true;
+        // `Document.__init__` memanggil init_child_tables, init_valid_columns, get, ... (DOC-9).
+        shadow::reach(&st, "get_all_children")?;
+        Ok(st)
     }
 
     /// `Document(**values)` dengan nilai yang sudah berupa objek Python ([`Value`]).

@@ -1,0 +1,133 @@
+# Key klien yang menutupi method `Document` (`model/document.py:Document.update` memasukkan key ke `__dict__`):
+# `TypeError: '<tipe>' object is not callable` 500 saat method itu pertama kali dipanggil di jalur savedocs, bukan
+# disimpan (temuan review DOC-9, bug upstream yang ditiru). Urutan: error validasi yang lebih awal menang.
+name: desk/savedocs_shadow_keys
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: insert is_new int
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-shadow1, __islocal: 1, title: e2e-difftest-shadow, is_new: 1 }
+        action: Save
+    expect_same: [status, body]
+
+  - name: insert get_valid_dict None dan get list
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-shadow2, __islocal: 1, title: e2e-difftest-shadow, get_valid_dict: null, save_version: [1] }
+        action: Save
+    expect_same: [status, body]
+
+  - name: insert run_method str tanpa title (dipanggil sebelum validasi mandatory)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-shadow3, __islocal: 1, run_method: x }
+        action: Save
+    expect_same: [status, body]
+
+  - name: insert _validate_selects tanpa title (MandatoryError lebih dulu)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-shadow4, __islocal: 1, _validate_selects: 1 }
+        action: Save
+    expect_same: [status, body]
+
+  - name: insert as_dict bool setelah tersimpan, rollback
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-shadow5, __islocal: 1, title: e2e-difftest-shadow, as_dict: true }
+        action: Save
+    expect_same: [status, body]
+
+  - name: insert db_update dan check_if_locked tidak dipanggil di insert
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-shadow6, __islocal: 1, title: e2e-difftest-shadow, db_update: 1, check_if_locked: 1, submit: 1 }
+        action: Save
+    expect_same: [status, "body.docs[0].title", "body.docs[0].doctype", body._server_messages]
+    capture:
+      docname: "body.docs[0].name"
+      modified: "body.docs[0].modified"
+      creation: "body.docs[0].creation"
+
+  - name: update check_if_locked dict
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: "${docname}", title: e2e-difftest-shadow, owner: Administrator, creation: "${creation}", modified: "${modified}", check_if_locked: { a: 1 } }
+        action: Save
+    expect_same: [status, body]
+
+  - name: update validate_set_only_once float
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: "${docname}", title: e2e-difftest-shadow, owner: Administrator, creation: "${creation}", modified: "${modified}", validate_set_only_once: 1.5 }
+        action: Save
+    expect_same: [status, body]
+
+  - name: update modified basi dengan set (TimestampMismatchError lebih dulu)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: "${docname}", title: e2e-difftest-shadow, owner: Administrator, creation: "${creation}", modified: "2000-01-01 00:00:00", set: 1 }
+        action: Save
+    expect_same: [status, body]
+
+  - name: update insert dan db_insert tidak dipanggil di update
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: "${docname}", title: e2e-difftest-shadow-2, owner: Administrator, creation: "${creation}", modified: "${modified}", insert: 1, db_insert: 1 }
+        action: Save
+    expect_same: [status, "body.docs[0].title", body._server_messages]
+
+  - name: update nama event run_method (onload None, after_insert dan autoname tidak dipanggil)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: "${docname}", title: e2e-difftest-shadow, owner: Administrator, creation: "${creation}", modified: "${modified}", after_insert: 1, autoname: 1, onload: null }
+        action: Save
+    expect_same: [status, body]
+
+  - name: insert nama event validate
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-shadow7, __islocal: 1, title: e2e-difftest-shadow, validate: 0 }
+        action: Save
+    expect_same: [status, body]

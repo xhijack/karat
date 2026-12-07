@@ -3,6 +3,7 @@
 //! supaya M3 tinggal mengisi.
 
 use crate::controller::Use;
+use crate::shadow;
 use crate::validate::{self, PyDatetime};
 use crate::{DocState, db, defaults, guard, load, naming, num, pyval, version};
 use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, Value};
@@ -67,6 +68,7 @@ fn set_docstatus(st: &mut DocState) {
 
 /// `Document.check_docstatus_transition(to_docstatus)`. Hanya transisi ke `save` yang didukung M1.
 fn check_docstatus_transition(st: &mut DocState, to: i64) -> FrappeResult<()> {
+    shadow::reach(st, "check_docstatus_transition")?;
     let current = docstatus(st);
     let action = match (to, current) {
         (0, 0) => "save",
@@ -275,6 +277,7 @@ async fn validate_links(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
 /// `Document.run_before_save_methods()` tanpa controller: `reset_seen`, event controller (no-op), lalu
 /// `set_title_field`.
 async fn run_before_save_methods(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
+    shadow::reach(st, "set_title_field")?;
     let meta = st.metas.parent.clone();
     if meta.truthy("track_seen") && !meta.issingle() && !st.is_new() {
         // reset_seen: `frappe.db.set_value(doctype, name, "_seen", json.dumps([user]), update_modified=False)`.
@@ -307,23 +310,34 @@ async fn run_before_save_methods(ctx: &mut Ctx, st: &mut DocState) -> FrappeResu
 
 /// `Document._validate()`.
 fn run_validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
+    // `shadow::reach` sebelum setiap langkah yang bisa gagal: key klien yang menutupi method dijawab TypeError di
+    // posisi panggilan upstream (DOC-9).
+    shadow::reach(st, "_get_missing_mandatory_fields")?;
     validate::validate_mandatory(ctx, st)?;
+    shadow::reach(st, "_validate_data_fields")?;
     validate::validate_data_fields(st)?;
+    shadow::reach(st, "_validate_selects")?;
     validate::validate_selects(ctx, st)?;
+    shadow::reach(st, "_validate_non_negative")?;
     validate::validate_non_negative(ctx, st)?;
     validate::fix_rating_value(st);
+    shadow::reach(st, "_validate_code_fields")?;
     validate::validate_code_fields(st)?;
     // _sync_autoname_field: autoname `field:` ditolak lebih dulu oleh naming (S-DOC-03).
     // _extract_images_from_text_editor: `<img src="data:...">` punya tag HTML, ditolak sanitasi D-8.
+    shadow::reach(st, "_sanitize_content")?;
     validate::sanitize_content(st)?;
+    shadow::reach(st, "_save_passwords")?;
     validate::save_passwords(st)?;
     // validate_workflow: Workflow aktif ditolak guard (S-DOC-08).
+    shadow::reach(st, "_validate_length")?;
     validate::validate_length(ctx, st)?;
     if st.is_new() {
         for f in OPTIONAL_FIELDS {
             st.doc.set(f, Value::Null);
         }
     } else {
+        shadow::reach(st, "validate_set_only_once")?;
         validate::validate_set_only_once(ctx, st)?;
     }
     Ok(())
@@ -332,8 +346,11 @@ fn run_validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
 /// `Document.run_post_save_methods()`: `on_update`/`on_change` (no-op tanpa controller), `clear_cache` (Karat
 /// tidak meng-cache dokumen), `notify_update` (STUB S-DOC-09), `update_global_search` (guard), `save_version`.
 async fn run_post_save_methods(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
+    shadow::reach(st, "save_version")?;
     // STUB S-DOC-09: notify_update -> publish_realtime doc_update/list_update setelah commit tidak dikirim.
-    version::save_version(ctx, st).await
+    version::save_version(ctx, st).await?;
+    // run_method("on_change") setelah save_version.
+    shadow::reach(st, "on_change")
 }
 
 /// `frappe.get_cached_value("User", user, "follow_created_documents")`.
@@ -357,15 +374,24 @@ pub async fn insert(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     } else {
         Use::Save
     };
+    shadow::reach(st, "insert")?;
     guard::check_save(ctx, &st.metas.parent.clone(), use_).await?;
     st.doc.set("__islocal", Value::Json(Json::Bool(true)));
+    shadow::reach(st, "_set_defaults")?;
     set_defaults(ctx, st).await?;
+    shadow::reach(st, "set_user_and_timestamp")?;
     set_user_and_timestamp(ctx, st)?;
+    shadow::reach(st, "set_docstatus")?;
     set_docstatus(st);
+    shadow::reach(st, "has_permission")?;
     check_permission(ctx, st, "create")?;
+    shadow::reach(st, "load_doc_before_save")?;
     check_if_latest(ctx, st).await?;
+    shadow::reach(st, "get_invalid_links")?;
     validate_links(ctx, st).await?;
     // run_method("before_insert"): controller kosong.
+    // set_new_name memanggil run_method("before_naming") dan run_method("autoname").
+    shadow::reach(st, "autoname")?;
     if !st.name_set {
         let meta = st.metas.parent.clone();
         naming::set_new_name(ctx, &mut st.doc, &meta).await?;
@@ -385,6 +411,7 @@ pub async fn insert(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
             meta.name
         )));
     }
+    shadow::reach(st, "db_insert")?;
     db::db_insert(ctx, &mut st.doc, &meta).await?;
     // run_method("after_insert"): controller kosong; hook `flow.triggers.dispatch` dijaga guard.
     st.in_insert = true;
@@ -403,19 +430,26 @@ pub async fn insert(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
 /// `Document.save()` / `_save()`.
 pub async fn save(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     st.ignore_version = false;
+    shadow::reach(st, "_save")?;
     let has_name = st.doc.get("name").is_some_and(pyval::truthy);
     if st.is_new() || !has_name {
         return insert(ctx, st).await;
     }
     guard::check_save(ctx, &st.metas.parent.clone(), Use::Save).await?;
     // check_if_locked: Karat tidak punya lock antrean dokumen (submit di background, M5).
+    shadow::reach(st, "_set_defaults")?;
     set_defaults(ctx, st).await?;
     // _restore_masked_fields_from_db: Administrator.
+    shadow::reach(st, "has_permission")?;
     check_permission(ctx, st, "write")?;
+    shadow::reach(st, "set_user_and_timestamp")?;
     set_user_and_timestamp(ctx, st)?;
+    shadow::reach(st, "set_docstatus")?;
     set_docstatus(st);
+    shadow::reach(st, "load_doc_before_save")?;
     check_if_latest(ctx, st).await?;
     // set_parent_in_children, set_name_in_children: tanpa child. validate_higher_perm_levels: Administrator.
+    shadow::reach(st, "get_invalid_links")?;
     validate_links(ctx, st).await?;
     run_before_save_methods(ctx, st).await?;
     if st.action.as_deref() != Some("cancel") {
@@ -430,6 +464,7 @@ pub async fn save(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
             meta.name
         )));
     }
+    shadow::reach(st, "db_update")?;
     db::db_update(ctx, &st.doc, &meta).await?;
     // update_children: tanpa child. reset_computed_child_tables: tanpa child virtual.
     run_post_save_methods(ctx, st).await?;
