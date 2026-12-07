@@ -260,6 +260,9 @@ Tanpa kunjungan `/desk` sesi belum punya token CSRF, sehingga POST lolos tanpa h
 | `read/reportview_get` | Body list view dengan filter seed, hasil kosong |
 | `read/get_count` | Seed dengan `limit` 1001 dan `limit` = jumlah (Cache-Control `private`) |
 | `read/get_list` | List Filter seperti Desk, KT Simple tak terkompresi |
+| `read/reportview_filters` | Operator filter `= != like "not like" in "not in" is > < >= <= =< => between` (IFNULL compat, `None`, `in` berkoma, `not in []`, between `creation` diperluas ke akhir hari), dict dan list 3/4 elemen, `or_filters`, `get_count` berfilter (tahap S7) |
+| `read/reportview_options` | `start`/`page_length`/`limit`, offset tanpa limit, `order_by` absen/kosong/multi kolom/alias, `distinct` dan `group_by` dengan `_comment_count`, `fields` `*`/kosong, body JSON, `filters=""`, GET |
+| `read/reportview_errors` | `DataError` field/filter, filter bersarang 404, `KeyError`/`AttributeError`/`ValueError` Python, `PermissionError` ORDER BY, fungsi SQL dan injeksi ORDER BY 417, `TypeError` limit dan kwarg asing, `JSONDecodeError`, DocType tidak ada, PATCH 403 |
 | `read/get_list_settings`, `read/session_default_values`, `read/notification_logs`, `read/getpage_desktop` | Satu langkah masing-masing |
 | `read/as_user_limited`, `read/as_user_perm` (M2) | Login harness sebagai user uji lain; User Permission membatasi list ke seed-1, `getdoc` seed-2 403 |
 | `read/lifecycle_*` | Siklus request `app.py` (method HTTP, method tak dikenal, `form_dict`, body error); ditulis tahap S1 |

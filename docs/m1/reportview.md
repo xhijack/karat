@@ -817,6 +817,14 @@ tidak menghemat pekerjaan, dan akan menyembunyikan data bila suatu saat ada List
 
 ## 7. Usulan desain Rust
 
+**Status (tahap S7, 7 Des 2026):** terimplementasi di `karat_db::query` (mesin, sea-query sesuai D-6, bukan
+renderer sendiri seperti usulan 7.2) dan `karat_desk::reportview`; antarmukanya di
+[interfaces.md](interfaces.md) "Mesin query dan reportview". Bedanya dengan usulan di bawah: filter dibangun
+langsung menjadi `sea_query::Condition` (tanpa AST `Condition` sendiri), bentuk yang belum di-port dijawab D-4
+(S-QUERY-02/03, bukan `ValidationError` 417), permission Administrator menghitung field yang diizinkan dari meta
+(S-QUERY-01), dan `_save_user_settings` di-port sebagai pemanggilan `get_user_settings` (efek cache). Rujukan
+`CONVERSION_MAP` di §1.2 ada di `database/mariadb/mysqlclient.py` (gaps C3).
+
 ### 7.1 Pembagian crate
 
 - `karat-db::list_query`: AST query list, render SQL berparameter, dan eksekusi. Modul ini tidak tahu HTTP. Di M1

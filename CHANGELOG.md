@@ -60,6 +60,17 @@
   sea-query (`karat_db::qb`, D-6). Registry: `ParamType::IntOrBool`, `Param::with_default`. Stub
   `S-META-01..08`, `S-DESK-01`, deviasi DEV-11. Skenario `read/getdoctype_variants`, `read/user_settings`,
   `read/meta_guest`.
+- Mesin query list dan list view Desk (FR-DESK-4 bagian list, dasar FR-DB-1, FR-DB-3, FR-DB-4, FR-DB-5, tahap
+  S7): `karat_db::query` port `database/query.py:Engine.get_query` (mode compat dan qb, gaps C10; field kolom,
+  alias, `` `tabX`.`f` ``; filter list/dict/skalar dengan `= != < > <= =< >= => like not like in not in is
+  between`, IFNULL compat, `_assign` LIKE ber-ESCAPE, `or_filters`; ORDER BY default meta/eksplisit/kosong,
+  GROUP BY kolom, LIMIT/OFFSET, DISTINCT) dan `model/qb_query.py:DatabaseQuery.execute` (argumen lama,
+  `_comment_count`, `frappe.get_all`), SQL sea-query dengan nilai bind. Method `frappe.desk.reportview.get`
+  (`compress`, `user_info`), `get_list`, `get_count` (`SET STATEMENT max_statement_time`, `Cache-Control`
+  private) dengan `get_form_params` persis (`parse_json`, `validate_fields` dengan port bentuk kolom
+  `sql_metadata`, `validate_filters`). Stub `S-QUERY-01..03`, deviasi DEV-12. Skenario
+  `read/reportview_filters`, `read/reportview_options`, `read/reportview_errors`; `desk/list_view`,
+  `read/reportview_get`, `read/get_list`, `read/get_count` lulus terhadap Karat.
 
 - Boot payload dan shell `/desk` (FR-DESK-1, FR-DESK-2, tahap S5): `karat_desk::boot` port `sessions.py:get` dan
   `boot.py:get_bootinfo` (urutan key upstream, encoder `orjson_dumps`): `user` dengan `roles` dan 17 list

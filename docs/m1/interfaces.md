@@ -240,6 +240,51 @@ Type/Web Page byte demi byte dengan fixture oracle, kustomisasi dalam transaksi 
 `tests/serialize_oracle.rs` (tanpa DB). Skenario: `scenarios/read/{getdoctype,getdoctype_variants,
 get_list_settings,user_settings,meta_guest}.yaml`.
 
+## Mesin query dan reportview (tahap S7)
+
+### `karat_db::query` (FR-DB-1, FR-DB-3, FR-DB-5)
+
+Port `database/query.py:Engine.get_query` (SELECT satu tabel) dan `model/qb_query.py:DatabaseQuery.execute`,
+SQL dibangun sea-query (D-6), nilai selalu bind, kolom dicocokkan ke meta (FR-DB-4). Tidak bergantung pada
+`karat-meta`: pemanggil memuat `DocMeta` dan kolom tabel sendiri.
+
+| API | Upstream |
+| --- | --- |
+| `get_query(&GetQuery) -> QueryResult<SelectQuery>` | `frappe.qb.get_query(...)`. `GetQuery { doctype, meta, fields, filters, or_filters, order_by, group_by, limit, offset, distinct, access, mode }`: `order_by: None` = `DefaultOrderBy` (urutan meta), nilai falsy = tanpa ORDER BY; `limit`/`offset` sudah `cint` |
+| `QueryMode::{Compat, Qb}` | `db_query_compat` (gaps C10): Compat = reportview, `get_list`, `get_all` (tanpa arah = ASC, IFNULL, `None` untuk in = `("",)`); Qb = `frappe.qb.get_query` biasa (tanpa arah = DESC) |
+| `Access::{Ignore, User(&str)}` | `ignore_permissions` / `user`. `User("Administrator")` = bypass S-QUERY-01 (field diizinkan dari meta); user lain D-4 |
+| `SelectQuery::{build, select_column, count_statement, selects_own_name}` | teks SQL + bind, `query.select(_comments)`, `frappe.qb.from_(q).select(Count("*"))` (`SELECT COUNT(*) FROM (...) AS sq0`), `query._selects_own_name` |
+| `DatabaseQuery { doctype, meta, columns, session_user }.execute(&mut tx, &ExecuteArgs)` / `.get_query(&args)` | `DatabaseQuery(doctype).execute(**kwargs)` / `run=0`: tukar fields/filters, argumen lama `start`/`page_length`/`limit_start`/`limit_page_length`, `with_comment_count` (`_comments` -> `_comment_count` di akhir baris), `ignore_ddl`. `columns` = `karat_meta::schema::table_columns` (kosong = tabel tidak ada) |
+| `ExecuteArgs::from_kwargs(map)` / `ExecuteArgs::new().set(k, v)` | binding `**kwargs`: key asing -> `TypeError: DatabaseQuery.execute() got an unexpected keyword argument 'x'` |
+| `run_list(&mut tx, doctype, meta, columns, args)` | `frappe.get_all` (`ignore_permissions`, `limit_page_length=0`) |
+| `permitted_fields(meta, doctype)` | `frappe.model.get_permitted_fields(..., permission_type="read", ignore_virtual=True)` untuk Administrator |
+| `QueryError` -> `FrappeError` lewat `?` | `Throw` = `frappe.throw` (dengan `title`), `Raise` = exception Python tanpa msgprint (`ValueError`, `KeyError`, `TypeError`), `Unsupported` = D-4, `UnknownColumn` = kolom di luar meta pada jalur `Ignore` (500) |
+| `DbError::is_statement_timeout()` | `frappe.db.is_statement_timeout` (MariaDB 1969) |
+
+Contoh `frappe.get_all` dari crate lain:
+
+```rust
+let meta = karat_meta::get_meta(ctx, "User").await?;
+let cols = karat_meta::schema::table_columns(ctx, "User").await?;
+let args = ExecuteArgs::new()
+    .set("filters", json!({"name": ["in", ["Administrator"]]}))
+    .set("fields", json!(["name", "full_name"]));
+let rows = karat_db::query::run_list(&mut ctx.db, "User", &meta, &cols, args).await?;
+```
+
+Uji: unit test parser field, filter, ORDER BY, dan SQL hasil di `crates/karat-db/src/query/*.rs`; DB nyata
+`KARAT_TEST_SITES=$PWD/var/sites-<nama> cargo test -p karat-db --test query_db`.
+
+### Method `frappe.desk.reportview.*` (`karat-desk::reportview`, FR-DESK-4)
+
+`get` (`compress` + `user_info`), `get_list` (tanpa `compress`), `get_count` (`SET STATEMENT
+max_statement_time=1 FOR` bila `limit > 0`, timeout 1969 -> body tanpa `message`, `Cache-Control` private bila
+hitungan = `limit` atau timeout). Ketiganya method default (`GET POST PUT DELETE QUERY`), tanpa parameter
+(membaca `ctx.form_dict` seperti `get_form_params`). `_save_user_settings` hanya mengisi cache `_user_settings`
+lewat `karat_meta::user_settings::get_user_settings` (cabang lain selalu gagal diam-diam di upstream). Stub
+S-QUERY-01..03, deviasi DEV-12. Skenario `scenarios/read/reportview_{get,filters,options,errors}.yaml`,
+`read/get_list`, `read/get_count`, `desk/list_view`.
+
 ## `karat_core::Ctx`
 
 Pengganti `frappe.local`, dibuat pipeline per request.
