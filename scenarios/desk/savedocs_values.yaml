@@ -1,0 +1,132 @@
+# savedocs dengan nilai yang menguji koersi, default, kanonisasi Link, dan format Version (document.md §2.2,
+# §2.6-2.10, §6): qty string, rate float tanpa pembulatan, status "" tetap "", owner/docstatus/__newname klien
+# diabaikan, user huruf kecil -> nama DB, lalu dua update yang menghasilkan Version dengan Int, Currency
+# (fmt_money "Rp 1.000,50"), Date (dd-mm-yyyy), Link, Select, dan Text Editor mentah. Tahap S8 (FR-DESK-3, FR-DOC-1/6/7/10).
+name: desk/savedocs_values
+as: Administrator
+vars:
+  title: e2e-difftest-values
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: insert dengan nilai campuran
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 1
+          doctype: KT Simple
+          name: new-kt-simple-difftestvv
+          __islocal: 1
+          __unsaved: 1
+          __newname: diabaikan-hash
+          owner: Guest
+          idx: 0
+          title: "${title}"
+          qty: "3"
+          rate: 12.345678
+          status: ""
+          posting_date: "2026-12-07"
+          user: administrator
+          notes: halo dunia
+          secret_note: rahasia
+        action: Save
+    expect_same: [status, headers.content-type, body, raw]
+    capture:
+      docname: body.docs[0].name
+
+  # db_check baris hasil insert di langkah baca berikutnya (`where` memakai capture langkah sebelumnya).
+  - name: getdoc setelah insert
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers: { X-Frappe-Doctype: KT%20Simple }
+      query: { doctype: KT Simple, name: "${docname}", _: "1796610078301" }
+    expect_same: [status, body, raw]
+    capture:
+      creation: body.docs[0].creation
+      modified: body.docs[0].modified
+    db_check:
+      - { table: tabKT Simple, where: "name = '${docname}'" }
+      - { table: tabVersion, where: "docname = '${docname}'" }
+
+  - name: update banyak field (Version Int, Currency, Date, Link, Select, Text Editor)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          name: "${docname}"
+          owner: Administrator
+          creation: "${creation}"
+          modified: "${modified}"
+          modified_by: Administrator
+          docstatus: 0
+          idx: 0
+          title: "${title}-b"
+          qty: 7
+          rate: 1000.5
+          amount: 42
+          status: Closed
+          posting_date: "2026-12-08"
+          user: Administrator
+          notes: halo dunia baru
+          doctype: KT Simple
+          __last_sync_on: "2026-12-07T05:05:16.831Z"
+          __unsaved: 1
+        action: Save
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${docname}'" }
+      - { table: tabVersion, where: "docname = '${docname}'" }
+
+  - name: getdoc memuat Version pertama
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers: { X-Frappe-Doctype: KT%20Simple }
+      query: { doctype: KT Simple, name: "${docname}", _: "1796610078302" }
+    expect_same: [status, body, raw]
+    capture:
+      modified2: body.docs[0].modified
+
+  - name: update rate presisi tinggi, status ber-spasi, Link dikosongkan
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          name: "${docname}"
+          owner: Administrator
+          creation: "${creation}"
+          modified: "${modified2}"
+          modified_by: Administrator
+          docstatus: 0
+          idx: 0
+          title: "${title}-b"
+          qty: "7"
+          rate: 1.1234567891234
+          amount: 0
+          status: " Open "
+          posting_date: "2026-12-08"
+          doctype: KT Simple
+          __unsaved: 1
+        action: Save
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${docname}'" }
+      - { table: tabVersion, where: "docname = '${docname}'" }
+
+  - name: getdoc mengikuti nilai DB (decimal 21,9) dan dua Version terbaru dulu
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers: { X-Frappe-Doctype: KT%20Simple }
+      query: { doctype: KT Simple, name: "${docname}", _: "1796610078303" }
+    expect_same: [status, body, raw]

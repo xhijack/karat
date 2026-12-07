@@ -1,0 +1,52 @@
+# getdoc di luar jalur utama (document.md §2.3, lifecycle §2.13): Single (nilai tabSingles teks, idx string,
+# creation NULL dibuang), nama beda huruf (kolasi DB, name dari baris DB), argumen kosong/hilang. Tahap S8
+# (FR-DESK-3, FR-DOC-1).
+name: read/getdoc_variants
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: Single KT Single
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Single, name: KT Single, _: "1" }
+    expect_same: [status, headers.content-type, body, raw]
+
+  - name: nama huruf besar memberi nama DB
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Simple, name: KT-SIMPLE-SEED-2, _: "1" }
+    expect_same: [status, body, raw]
+
+  - name: tanpa name (TypeError 500)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Simple }
+    expect_same: [status, body]
+
+  - name: name kosong (Exception 500)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Simple, name: "" }
+    expect_same: [status, body]
+
+  - name: doctype kosong (Exception 500)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: "", name: x }
+    expect_same: [status, body]
+
+  - name: POST juga diterima (whitelist default)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, name: kt-simple-seed-3 }
+    expect_same: [status, body, raw]

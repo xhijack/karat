@@ -1,0 +1,172 @@
+# savedocs yang gagal (document.md §2.5, §2.8, §2.11): validasi 417 dengan exc_type dan _server_messages
+# persis, dokumen tidak ada 404, error Python 500, GET 403. Tidak ada yang tertulis (rollback). Tahap S8
+# (FR-DESK-3, FR-DOC-6, FR-DOC-7).
+name: desk/savedocs_errors
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: title kosong (MandatoryError, nama hash sudah dibuat)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Simple, name: new-kt-simple-errmand1, __islocal: 1, __unsaved: 1, owner: Administrator, status: Open, qty: 1 }
+        action: Save
+    expect_same: [status, headers.content-type, body]
+
+  - name: title spasi saja juga kosong
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-errmand2, __islocal: 1, title: "  " }
+        action: Save
+    expect_same: [status, body]
+
+  - name: Select di luar opsi (pesan diawali spasi)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-errsel1, __islocal: 1, __unsaved: 1, title: e2e-difftest-err, status: Foo }
+        action: Save
+    expect_same: [status, body]
+
+  - name: Link ke User yang tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-errlink1, __islocal: 1, title: e2e-difftest-err, user: nobody@example.com }
+        action: Save
+    expect_same: [status, body]
+
+  - name: Data lebih dari 140 karakter (CharacterLengthExceededError)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          doctype: KT Simple
+          name: new-kt-simple-errlen1
+          __islocal: 1
+          title: e2e-difftest-err-panjang-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+        action: Save
+    expect_same: [status, body]
+
+  - name: Int di atas batas kolom int(11)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-errint1, __islocal: 1, title: e2e-difftest-err, qty: 3000000000 }
+        action: Save
+    expect_same: [status, body]
+
+  - name: update dengan modified basi (TimestampMismatchError)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: kt-simple-seed-1, title: e2e-difftest-err, modified: "2020-01-01 00:00:00", __unsaved: 1 }
+        action: Save
+    expect_same: [status, body]
+
+  - name: update tanpa modified juga basi
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: kt-simple-seed-1, title: e2e-difftest-err }
+        action: Save
+    expect_same: [status, body]
+
+  - name: update tanpa owner (CannotChangeConstantError Created By)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: kt-simple-seed-1, title: e2e-difftest-err, modified: "2026-12-07 07:49:49.081963", creation: "2026-12-07 07:49:49.081963" }
+        action: Save
+    expect_same: [status, body]
+
+  - name: update dengan creation berubah (CannotChangeConstantError Created On)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: kt-simple-seed-1, title: e2e-difftest-err, owner: Administrator, modified: "2026-12-07T07:49:49.081963", creation: "2026-12-07 07:49:50" }
+        action: Save
+    expect_same: [status, body]
+
+  - name: update dokumen yang tidak ada (DoesNotExistError 404)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: e2e-difftest-tidak-ada, title: e2e-difftest-err, modified: "2026-12-07 07:49:49.081963" }
+        action: Save
+    expect_same: [status, body]
+
+  - name: action tidak dikenal (KeyError 500)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-erract1, __islocal: 1, title: e2e-difftest-err }
+        action: Simpan
+    expect_same: [status, body]
+
+  - name: __islocal tanpa name (AttributeError 500)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, __islocal: 1, title: e2e-difftest-err }
+        action: Save
+    expect_same: [status, body]
+
+  - name: tanpa doctype (ValueError 500)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { name: x, title: e2e-difftest-err }
+        action: Save
+    expect_same: [status, body]
+
+  - name: tanpa action (TypeError 500)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-erract2, __islocal: 1, title: e2e-difftest-err }
+    expect_same: [status, body]
+
+  - name: GET ditolak 403
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.save.savedocs
+      query: { doc: "{}", action: Save }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "title like 'e2e-difftest-err%'" }
+      - { table: tabVersion, where: "docname = 'kt-simple-seed-1'" }
