@@ -1,0 +1,46 @@
+# getdoctype sebagai user_limited (desk/form/load.py:getdoctype tanpa cek permission, perm.md 2.12): meta bundle
+# sama dengan Administrator kecuali masked_fields (Meta.get_masked_fields per session user, parenttype induk
+# untuk child) dan __kanban_column_fields (FormMeta.load_kanban_column_fields lewat frappe.get_list dengan
+# permission). DocType tanpa hak baca tetap 200.
+name: read/meta/getdoctype_user_limited
+as: user_limited@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: KT Simple
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: KT Simple }
+    expect_same: [status, body.docs]
+
+  - name: KT Types beserta child KT Types Tag (masked_note di-mask untuk KT User)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: KT Types }
+    expect_same: [status, body.docs]
+
+  - name: KT Parent dengan child KT Child
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: KT Parent }
+    expect_same: [status, body.docs]
+
+  - name: Error Log tanpa hak baca tetap 200
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: Error Log }
+    expect_same: [status, "body.docs[0].name", "body.docs[0].masked_fields", "body.docs[0].permissions"]
+
+  - name: with_parent KT Child -> KT Parent
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: KT Child, with_parent: "1" }
+    expect_same: [status, body.parent_dt, "body.docs[0].name", "body.docs[1].name", "body.docs[1].masked_fields"]

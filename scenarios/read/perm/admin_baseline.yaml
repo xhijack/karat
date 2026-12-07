@@ -1,0 +1,69 @@
+# Pembanding Administrator lewat jalur permission yang sama (FR-PERM-7): allow_everything di docinfo
+# (submit/import dinolkan dari meta), fields * semua field, field permlevel tinggi dan mask tetap terlihat,
+# hook permission_query_conditions tetap dipanggil, User Permission {}.
+name: read/perm/admin_baseline
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: reportview KT Types hidden_amount dan masked_note terlihat
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Types
+        fields: '["name", "hidden_amount", "masked_note"]'
+        filters: '[["name", "in", ["ktt-003", "ktt-004"]]]'
+        order_by: name asc
+    expect_same: [status, raw]
+
+  - name: reportview fields * KT Types
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query: { doctype: KT Types, fields: '["*"]', filters: '[["name", "=", "ktt-004"]]' }
+    expect_same: [status, body.message.keys, body.message.values]
+
+  - name: getdoc KT Submittable permissions
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Submittable, name: KTS-00001 }
+    expect_same: [status, body.docinfo.permissions]
+
+  - name: getdoc KT Owned kto-admin-1 docinfo.shared
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Owned, name: kto-admin-1 }
+    expect_same: [status, body.docs, body.docinfo.permissions, body.docinfo.shared]
+
+  - name: getdoc ktt-004 dengan hidden_amount dan mask
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Types, name: ktt-004 }
+    expect_same: [status, body.docs]
+
+  - name: reportview KT Owned semua
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: KT Owned }
+    expect_same: [status, raw]
+
+  - name: get_current_user_permissions
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.get_current_user_permissions
+    expect_same: [status, raw]
+
+  - name: getdoctype DocType tak dikenal 404
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: Nope DT }
+    expect_same: [status, raw]

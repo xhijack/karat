@@ -1,0 +1,44 @@
+# permissions.py:handle_does_not_exist_error (dibungkus app.py:handle_exception): DoesNotExistError ber-doctype
+# menjadi 403 bila user tidak punya read DocType itu (DocType untuk meta tak dikenal, Page untuk getpage).
+name: read/perm/limited_not_found
+as: user_limited@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: reportview DocType tak dikenal 403 DocType
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query: { doctype: Nope DT, fields: '["name"]' }
+    expect_same: [status, raw]
+
+  - name: reportview get_count DocType tak dikenal 403 DocType
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: Nope DT }
+    expect_same: [status, raw]
+
+  - name: getdoctype DocType tak dikenal 403 DocType
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: Nope DT }
+    expect_same: [status, raw]
+
+  - name: getpage Page tidak ada 403 Page
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desk_page.getpage
+      query: { name: nope-page }
+    expect_same: [status, raw]
+
+  - name: getpage Page yang ada (desktop) 403 tanpa role
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desk_page.getpage
+      query: { name: permission-manager }
+    expect_same: [status, body]

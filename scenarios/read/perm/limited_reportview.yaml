@@ -1,0 +1,81 @@
+# reportview sebagai user_limited (role KT User): semua seed terbaca termasuk secret_note (KT User punya read
+# permlevel 1), fields * = get_permitted_fields (model/__init__.py), DocType tanpa hak -> Engine
+# .check_select_permission 403 "Insufficient Permission", child tanpa parent_doctype -> 403.
+name: read/perm/limited_reportview
+as: user_limited@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: reportview.get seed dengan secret_note
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Simple
+        fields: '["name", "title", "secret_note", "`tabKT Simple`.`qty`"]'
+        filters: '[["name", "like", "kt-simple-seed-%"]]'
+        order_by: name asc
+    expect_same: [status, raw]
+
+  - name: fields * berurutan get_permitted_fields
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Simple
+        fields: '["*"]'
+        filters: '[["name", "like", "kt-simple-seed-%"]]'
+        order_by: name asc
+    expect_same: [status, body.message.keys, body.message.values]
+
+  - name: get_count seed
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: KT Simple, filters: '[["name", "like", "kt-m2-%"]]' }
+    expect_same: [status, raw]
+
+  - name: Error Log 403 Insufficient Permission
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query: { doctype: Error Log, fields: '["name"]' }
+    expect_same: [status, body]
+
+  - name: DocShare 403
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: DocShare }
+    expect_same: [status, body]
+
+  - name: Version 403
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query: { doctype: Version, fields: '["name"]' }
+    expect_same: [status, body]
+
+  - name: KT Child tanpa parent_doctype 403
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query: { doctype: KT Child, fields: '["name"]' }
+    expect_same: [status, body]
+
+  - name: KT Child dengan parent_doctype KT Parent
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: KT Child, parent_doctype: KT Parent }
+    expect_same: [status, raw]
+
+  - name: KT Submittable list
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query: { doctype: KT Submittable, fields: '["name", "docstatus", "amended_from"]', order_by: name asc }
+    expect_same: [status, raw]

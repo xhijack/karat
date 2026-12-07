@@ -274,7 +274,7 @@ pub fn default_password(user: &str) -> Option<String> {
         "Administrator" => {
             Some(std::env::var("ADMIN_PASSWORD").unwrap_or_else(|_| "admin".to_owned()))
         }
-        "user_limited@example.com" | "user_perm@example.com" => Some(
+        "user_limited@example.com" | "user_perm@example.com" | "user_website@example.com" => Some(
             std::env::var("DIFFTEST_USER_PASSWORD").unwrap_or_else(|_| "Karat#Test1".to_owned()),
         ),
         _ => None,

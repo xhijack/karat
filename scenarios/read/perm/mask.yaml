@@ -1,0 +1,46 @@
+# Field mask=1 (KT Types.masked_note, hak mask hanya System Manager): hasil query di-mask
+# (query_builder/utils.py:execute_query -> mask_fields, model/utils/mask.py:mask_field_value), getdoc
+# Document.mask_fields, getdoctype masked_fields (Meta.get_masked_fields per session user).
+name: read/perm/mask
+as: user_limited@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: reportview masked_note di-mask
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Types
+        fields: '["name", "masked_note"]'
+        filters: '[["name", "in", ["ktt-002", "ktt-003", "ktt-004", "ktt-007"]]]'
+        order_by: name asc
+    expect_same: [status, raw]
+
+  - name: reportview get_list masked_note
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Types
+        fields: '["name", "masked_note"]'
+        filters: '[["name", "in", ["ktt-005", "ktt-006"]]]'
+        order_by: name asc
+    expect_same: [status, raw]
+
+  - name: getdoc ktt-003 masked_note
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Types, name: ktt-003 }
+    expect_same: [status, body.docs]
+
+  - name: getdoctype KT Types masked_fields
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: KT Types }
+    expect_same: [status, "body.docs[0].masked_fields", "body.docs[1].masked_fields", "body.docs[0].__kanban_column_fields"]

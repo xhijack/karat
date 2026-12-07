@@ -1,0 +1,78 @@
+# DocType dengan hak select saja (User, Role untuk Desk User): Engine.get_permission_type = select,
+# get_permitted_fields(select) = default + search fields; field lain dibuang diam-diam
+# (Engine.apply_field_permissions), filter field di luar filterable 403 (check_filter_field_permission),
+# hook permission_query_conditions User (core/doctype/user/user.py:get_permission_query_conditions).
+name: read/perm/limited_select_only
+as: user_limited@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: User field non-select dibuang
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: User
+        fields: '["name", "full_name", "email", "user_type", "roles.role"]'
+        filters: '[["email", "like", "%example.com"]]'
+        order_by: name asc
+    expect_same: [status, raw]
+
+  - name: User filter user_type boleh
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: User, filters: '[["user_type", "=", "System User"]]' }
+    expect_same: [status, raw]
+
+  - name: User filter role_profile_name 403
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: User
+        fields: '["name"]'
+        filters: '[["role_profile_name", "=", "x"]]'
+    expect_same: [status, body]
+
+  - name: User order_by field tidak terfilter 403
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query: { doctype: User, fields: '["name"]', order_by: last_login desc }
+    expect_same: [status, body]
+
+  - name: User fields * (select)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: User
+        fields: '["*"]'
+        filters: '[["name", "=", "user_limited@example.com"]]'
+    expect_same: [status, raw]
+
+  - name: Role select
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: Role
+        fields: '["name", "desk_access", "home_page"]'
+        filters: '[["name", "in", ["KT User", "System Manager"]]]'
+        order_by: name asc
+    expect_same: [status, raw]
+
+  - name: Module Def (All select+read)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: Module Def
+        fields: '["name", "app_name"]'
+        filters: '[["name", "in", ["Core", "Karat Fixtures"]]]'
+        order_by: name asc
+    expect_same: [status, raw]

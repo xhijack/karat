@@ -1,0 +1,73 @@
+# getdoc sebagai user_limited: docinfo.permissions = permissions.py:get_doc_permissions (if_owner kosong),
+# Single read-only (KT Single), dokumen Error Log/Version tidak ada -> check_doctype_permission 403 tanpa
+# traceback (flags.disable_traceback), DocType tanpa hak baca.
+name: read/perm/limited_getdoc
+as: user_limited@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: getdoc seed-2
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Simple, name: kt-simple-seed-2 }
+    expect_same: [status, body.docs, body.docinfo.permissions, body.docinfo.shared, body._link_titles]
+
+  - name: getdoc seed-1 docinfo utuh
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Simple, name: kt-simple-seed-1 }
+    expect_same: [status, raw]
+
+  - name: getdoc KT Single (read-only)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Single, name: KT Single }
+    expect_same: [status, body.docs, body.docinfo.permissions]
+
+  - name: getdoc KT Submittable submitted
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Submittable, name: KTS-00004 }
+    expect_same: [status, body.docs, body.docinfo.permissions]
+
+  - name: getdoc Error Log tidak ada 403
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Error Log, name: nope-x }
+    expect_same: [status, raw]
+
+  - name: getdoc Version tidak ada 403
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Version, name: nope-x }
+    expect_same: [status, raw]
+
+  - name: getdoc KT Simple tidak ada -> []
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Simple, name: nope-x }
+    expect_same: [status, raw]
+
+  - name: getdoc User Administrator (select saja) 403
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: User, name: Administrator }
+    expect_same: [status, body]
+
+  - name: getdoc Role (Desk User select) 403
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Role, name: KT User }
+    expect_same: [status, body]

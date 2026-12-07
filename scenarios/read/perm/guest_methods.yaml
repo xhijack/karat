@@ -1,0 +1,40 @@
+# Guest pada method baca non-allow_guest (handler.py:is_whitelisted): 403 "not whitelisted" sebelum permission.
+name: read/perm/guest_methods
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: get_current_user_permissions Guest
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.get_current_user_permissions
+    expect_same: [status, raw]
+
+  - name: reportview.get Guest
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query: { doctype: KT Public, fields: '["name"]' }
+    expect_same: [status, raw]
+
+  - name: getdoc Guest
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Public, name: ktpub-1 }
+    expect_same: [status, raw]
+
+  - name: getdoctype Guest
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: KT Public }
+    expect_same: [status, raw]
+
+  - name: get_session_default_values Guest
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values
+    expect_same: [status, raw]

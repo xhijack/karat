@@ -1,0 +1,24 @@
+# getdoctype sebagai Website User: tetap 200 (tanpa cek permission). masked_fields per user; field mask KT Types
+# tersembunyi juga bagi Website User. __kanban_column_fields tidak dibandingkan: form meta di-cache site-wide
+# (oracle) atau per proses (Karat, DEV-22), sehingga nilainya mengikuti user pertama yang membangun cache.
+name: read/meta/getdoctype_user_website
+as: user_website@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: KT Types masked_fields
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: KT Types }
+    expect_same: [status, "body.docs[0].name", "body.docs[0].masked_fields", "body.docs[1].masked_fields", "body.docs[0].fields"]
+
+  - name: DocType tak dikenal 403 DocType
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: Nope DT }
+    expect_same: [status, raw]

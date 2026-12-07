@@ -1,0 +1,64 @@
+# DocPerm if_owner (KT Owned: KT User hanya if_owner read/write/create/delete): list dibatasi owner
+# (Engine.requires_owner_constraint menggantikan User Permission) OR dokumen yang di-share (share.py:get_shared,
+# termasuk everyone); getdoc dokumen sendiri, dokumen orang lain 403, dokumen yang hanya ter-share
+# (get_doc_permissions tidak menghitung share: read 0, perm.md jebakan 4), docinfo.shared (share.py:_get_users).
+name: read/perm/if_owner
+as: user_limited@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: reportview.get KT Owned
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query: { doctype: KT Owned, fields: '["name", "owner", "title"]', order_by: name asc }
+    expect_same: [status, raw]
+
+  - name: get_count KT Owned
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: KT Owned }
+    expect_same: [status, raw]
+
+  - name: or_filters tetap dibatasi owner/share
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Owned
+        fields: '["name"]'
+        or_filters: '[["name", "=", "kto-perm-1"], ["name", "=", "kto-limited-2"]]'
+        order_by: name asc
+    expect_same: [status, raw]
+
+  - name: getdoc dokumen sendiri (if_owner terisi)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Owned, name: kto-limited-1 }
+    expect_same: [status, body.docs, body.docinfo.permissions, body.docinfo.shared]
+
+  - name: getdoc dokumen yang di-share ke user (read 0 di docinfo)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Owned, name: kto-admin-1 }
+    expect_same: [status, body.docs, body.docinfo.permissions, body.docinfo.shared]
+
+  - name: getdoc dokumen share everyone
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Owned, name: kto-admin-2 }
+    expect_same: [status, body.docs, body.docinfo.permissions, body.docinfo.shared]
+
+  - name: getdoc dokumen orang lain 403
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Owned, name: kto-perm-1 }
+    expect_same: [status, body]

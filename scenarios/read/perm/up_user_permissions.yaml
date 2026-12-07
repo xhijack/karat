@@ -1,0 +1,21 @@
+# user_permission.py:get_current_user_permissions (struktur get_user_permissions: entri asli 0/1, turunan
+# nested set ber-bool, perm.md jebakan 13) dan session_default_settings.get_session_default_values.
+name: read/perm/up_user_permissions
+as: user_perm@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: get_current_user_permissions
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.get_current_user_permissions
+    expect_same: [status, raw]
+
+  - name: get_session_default_values
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values
+    expect_same: [status, raw]

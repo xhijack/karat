@@ -1,0 +1,66 @@
+# Field permlevel 2 (KT Types.hidden_amount, hanya System Manager): reportview.validate_fields membuang field
+# (get_permlevel_access(parenttype=data.doctype)), filter/order/group 403 (Engine.check_filter_field_permission),
+# getdoc membuang nilai (Document.apply_fieldlevel_read_permissions) sehingga Currency tersembunyi bocor 0.0.
+name: read/perm/permlevel_hidden
+as: user_limited@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: reportview hidden_amount dibuang
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Types
+        fields: '["name", "hidden_amount", "amount", "`tabKT Types`.`hidden_amount`"]'
+        filters: '[["name", "in", ["ktt-002", "ktt-003", "ktt-004"]]]'
+        order_by: name asc
+    expect_same: [status, raw]
+
+  - name: reportview fields * tanpa hidden_amount
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Types
+        fields: '["*"]'
+        filters: '[["name", "=", "ktt-004"]]'
+    expect_same: [status, body.message.keys, body.message.values]
+
+  - name: filter hidden_amount 403
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query: { doctype: KT Types, fields: '["name"]', filters: '[["hidden_amount", "=", 1]]' }
+    expect_same: [status, body]
+
+  - name: order_by hidden_amount 403
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query: { doctype: KT Types, fields: '["name"]', order_by: hidden_amount desc }
+    expect_same: [status, body]
+
+  - name: group_by hidden_amount 403
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query: { doctype: KT Types, fields: '["name"]', group_by: hidden_amount }
+    expect_same: [status, body]
+
+  - name: getdoc ktt-004 hidden_amount bocor 0.0
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Types, name: ktt-004 }
+    expect_same: [status, body.docs, body.docinfo.permissions]
+
+  - name: get_count dengan filter hidden_amount 403
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: KT Types, filters: '{"hidden_amount": ["!=", 0]}' }
+    expect_same: [status, body]

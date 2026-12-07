@@ -1,0 +1,29 @@
+# getdoctype sebagai user_perm (User Permission tidak memengaruhi meta): KT Types masked_fields per user, KT Tree.
+name: read/meta/getdoctype_user_perm
+as: user_perm@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: KT Types
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: KT Types }
+    expect_same: [status, body.docs]
+
+  - name: KT Tree
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: KT Tree }
+    expect_same: [status, body.docs]
+
+  - name: KT Simple user_settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: KT Simple }
+    expect_same: [status, "body.docs[0].masked_fields", "body.docs[0].__kanban_column_fields"]

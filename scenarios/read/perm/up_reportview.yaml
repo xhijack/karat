@@ -1,0 +1,85 @@
+# reportview sebagai user_perm (User Permission KT Simple: kt-simple-seed-1 semua DocType, kt-m2-002 is_default,
+# kt-simple-seed-3 hanya KT Parent): permissions.py:get_user_permissions -> database/query.py:Engine
+# .get_user_permission_conditions (IFNULL(name,'')='' OR name IN (...)), digabung AND setelah filters/or_filters.
+name: read/perm/up_reportview
+as: user_perm@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: reportview.get seed dan kt-m2 hanya yang diizinkan
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Simple
+        fields: '["name", "title", "qty", "secret_note"]'
+        filters: '[["name", "like", "kt-%"]]'
+        order_by: name asc
+    expect_same: [status, raw]
+
+  - name: or_filters tetap dibatasi User Permission
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Simple
+        fields: '["name", "title"]'
+        filters: '[["name", "like", "kt-%"]]'
+        or_filters: '[["name", "=", "kt-simple-seed-2"], ["title", "=", "Alpha"]]'
+        order_by: name asc
+    expect_same: [status, raw]
+
+  - name: reportview.get_list
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '["name", "status"]'
+        filters: '{"name": ["like", "kt-%"]}'
+        order_by: name desc
+    expect_same: [status, raw]
+
+  - name: get_count berfilter
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query:
+        doctype: KT Simple
+        filters: '[["name", "like", "kt-%"]]'
+    expect_same: [status, raw]
+
+  - name: get_count distinct dengan limit
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query:
+        doctype: KT Simple
+        filters: '[["name", "like", "kt-%"]]'
+        distinct: "1"
+        limit: "1"
+    expect_same: [status, raw, headers.cache-control]
+
+  - name: fields * (urutan get_permitted_fields)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Simple
+        fields: '["*"]'
+        filters: '[["name", "like", "kt-simple-seed-%"]]'
+        order_by: name asc
+    expect_same: [status, body.message.keys, body.message.values]
+
+  - name: dokumen di luar User Permission tidak terlihat
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Simple
+        fields: '["name"]'
+        filters: '[["name", "in", ["kt-simple-seed-2", "kt-m2-010"]]]'
+    expect_same: [status, raw]

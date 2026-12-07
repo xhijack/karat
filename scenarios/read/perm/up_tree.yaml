@@ -1,0 +1,54 @@
+# User Permission DocType nested set (user_permission.py:get_user_permissions: turunan tree-a ikut, tree-c
+# hide_descendants): list KT Tree dan getdoc node, termasuk penolakan lewat Link old_parent.
+name: read/perm/up_tree
+as: user_perm@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: reportview.get KT Tree
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Tree
+        fields: '["name", "parent_kt_tree", "is_group", "lft", "rgt"]'
+        order_by: lft asc
+    expect_same: [status, raw]
+
+  - name: get_count KT Tree
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: KT Tree }
+    expect_same: [status, raw]
+
+  - name: getdoc tree-a-1 (turunan) diizinkan
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Tree, name: tree-a-1 }
+    expect_same: [status, body.docs, body.docinfo.permissions]
+
+  - name: getdoc tree-a ditolak lewat old_parent tree-root
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Tree, name: tree-a }
+    expect_same: [status, body]
+
+  - name: getdoc tree-c ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Tree, name: tree-c }
+    expect_same: [status, body]
+
+  - name: getdoc tree-b-1 ditolak (nama tidak diizinkan)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Tree, name: tree-b-1 }
+    expect_same: [status, body]

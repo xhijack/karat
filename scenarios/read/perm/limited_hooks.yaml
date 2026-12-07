@@ -1,0 +1,51 @@
+# Hook permission_query_conditions yang di-port (M2-D16): Kanban Board, ToDo, Note, Notification Log, plus
+# owner constraint if_owner (Engine.requires_owner_constraint). Hasil kosong tetapi SQL melewati hook.
+name: read/perm/limited_hooks
+as: user_limited@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: Kanban Board
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query: { doctype: Kanban Board, fields: '["name", "reference_doctype"]' }
+    expect_same: [status, raw]
+
+  - name: ToDo
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query: { doctype: ToDo, fields: '["name", "allocated_to"]' }
+    expect_same: [status, raw]
+
+  - name: Note
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: Note }
+    expect_same: [status, raw]
+
+  - name: Notification Log
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query: { doctype: Notification Log, fields: '["name", "for_user"]' }
+    expect_same: [status, raw]
+
+  - name: get_notification_logs
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs
+      query: { limit: "20" }
+    expect_same: [status, raw]
+
+  - name: get_notification_logs read=0
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs
+      query: { limit: "5", read: "0" }
+    expect_same: [status, raw]

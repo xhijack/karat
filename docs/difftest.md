@@ -91,7 +91,7 @@ Format SPEC lampiran C, diperluas. Field yang tidak dikenal ditolak.
 
 ```yaml
 name: desk/savedocs            # wajib sama dengan path relatif tanpa .yaml
-as: Administrator              # opsional; kosong = Guest. User lain: user_limited@example.com, user_perm@example.com
+as: Administrator              # opsional; kosong = Guest. User lain: user_limited@example.com, user_perm@example.com, user_website@example.com
 milestone: M1                  # opsional, default M1 (lihat "Milestone gerbang")
 description: …                 # opsional
 headers: { Accept: application/json }   # header semua langkah; header langkah menimpa (nama tidak peka huruf)

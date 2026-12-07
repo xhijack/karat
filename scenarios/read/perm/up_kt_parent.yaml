@@ -1,0 +1,61 @@
+# User Permission lewat field Link (permissions.py:get_user_permissions, Engine.get_user_permission_conditions
+# per get_doctype_link_fields): KT Parent.simple dibatasi KT Simple yang diizinkan untuk KT Parent
+# (seed-1, kt-m2-002, dan seed-3 applicable_for KT Parent) atau kosong; child KT Child mengikuti parent.
+name: read/perm/up_kt_parent
+as: user_perm@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: reportview.get KT Parent (kondisi Link simple)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Parent
+        fields: '["name", "simple", "title"]'
+        order_by: name asc
+    expect_same: [status, raw]
+
+  - name: get_count KT Parent
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: KT Parent }
+    expect_same: [status, raw]
+
+  - name: field child dari parent yang diizinkan
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Parent
+        fields: '["name", "`tabKT Child`.`qty`"]'
+        order_by: name asc
+    expect_same: [status, raw]
+
+  - name: KT Child dengan parent_doctype (JOIN tabKT Parent, kondisi permission parent)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Child
+        parent_doctype: KT Parent
+        fields: '["name", "parent", "qty"]'
+        order_by: parent asc, idx asc
+    unordered: [body.message.values]
+    expect_same: [status, body.message.keys, body.message.values]
+
+  - name: reference_doctype KT Parent memakai UP applicable_for KT Parent
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Simple
+        fields: '["name"]'
+        filters: '[["name", "like", "kt-%"]]'
+        reference_doctype: KT Parent
+        order_by: name asc
+    expect_same: [status, raw]

@@ -1,0 +1,73 @@
+# getdoc sebagai user_perm (desk/form/load.py:getdoc): Document.check_permission("read") dengan User Permission
+# (permissions.py:has_user_permission langkah 1 nama dokumen, langkah 2 field Link), docinfo.permissions =
+# get_doc_permissions, dokumen tidak ada -> check_doctype_permission + clear_last_message + [].
+name: read/perm/up_getdoc
+as: user_perm@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: getdoc seed-1 diizinkan (docinfo.permissions)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Simple, name: kt-simple-seed-1 }
+    expect_same: [status, body.docs, body.docinfo.permissions, body.docinfo.shared, body._link_titles]
+
+  - name: getdoc seed-2 ditolak (Not allowed for KT Simple)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Simple, name: kt-simple-seed-2 }
+    expect_same: [status, headers.content-type, body]
+
+  - name: getdoc kt-m2-002 (is_default) diizinkan
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Simple, name: kt-m2-002 }
+    expect_same: [status, body.docs, body.docinfo.permissions]
+
+  - name: getdoc seed-3 ditolak untuk KT Simple (applicable_for KT Parent)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Simple, name: kt-simple-seed-3 }
+    expect_same: [status, body]
+
+  - name: getdoc dokumen tidak ada -> []
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Simple, name: nope-x }
+    expect_same: [status, raw]
+
+  - name: getdoc Error Log tidak ada -> 403 doctype access
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Error Log, name: nope-x }
+    expect_same: [status, raw]
+
+  - name: getdoc KT Parent dengan simple seed-3 diizinkan (Link applicable_for KT Parent)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Parent, name: KTP-00003 }
+    expect_same: [status, body.docs, body.docinfo.permissions, body._link_titles]
+
+  - name: getdoc KT Parent dengan simple seed-2 ditolak (pesan field Link)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Parent, name: KTP-00002 }
+    expect_same: [status, body]
+
+  - name: getdoc KT Parent tanpa simple diizinkan
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Parent, name: KTP-00004 }
+    expect_same: [status, body.docs, body.docinfo.permissions]
