@@ -1050,3 +1050,43 @@ Urutan middleware di `karat-http`, meniru `app.py`:
 - POST tanpa token sebelum dan sesudah `/desk`; POST dengan token; `QUERY` tanpa token.
 - sid tak dikenal: 401 `SessionExpired` dan pasangan set/hapus cookie (dibandingkan sebagai multiset per fase).
 - Bolak-balik DB: sesi dibuat Karat, baris `tabSessions` dibaca oracle (`frappe.sessions` cache-miss) dan sebaliknya.
+
+## 8. Koreksi dan catatan implementasi (tahap S2)
+
+Ditulis saat `karat-auth` diimplementasikan (7 Des 2026). Bila bertentangan dengan bagian di atas, bagian ini
+yang berlaku.
+
+1. **Bentuk fail-closed mengikuti D-4**, bukan 401 "Not supported by Karat (M1)" (§5.2 ditulis sebelum D-4):
+   2FA, `force_user_to_reset_password`, `restrict_ip`, `deny_multiple_sessions`, cabang `home_page` yang belum
+   di-port, Notification User saat login, dan Session Default saat logout menjawab 501
+   `NotImplementedError` `Karat M1: <fitur>`. Daftar lengkap: `S-AUTH-01..10` di `docs/stubs.md`.
+2. **Header `Authorization`** (§5.2 "diabaikan"): header dua bagian (`token a:b`, `Basic x`, `Bearer x`) dijawab
+   D-4 (S-AUTH-07) supaya klien API tidak diam-diam diperlakukan sebagai Guest/sesi cookie; satu bagian tetap
+   diabaikan seperti upstream (lifecycle §3.13).
+3. **`WWW-Authenticate`** (§5.2 "tidak dikirim") sudah dikirim pipeline S1 untuk 401/403 bila OAuth Settings
+   `show_protected_resource_metadata` = 1, sama dengan oracle.
+4. **Login paralel 500 di oracle** (akar gaps J1) [O]: `update_user_metadata` dibungkus
+   `savepoint(QueryDeadlockError)`, dan `database/mariadb/mysqlclient.py:is_deadlocked` juga menganggap
+   `ER_CHECKREAD` (1020, `innodb_snapshot_isolation=1` di MariaDB 11.8) sebagai deadlock. MariaDB me-rollback
+   seluruh transaksi pada 1020/1213, jadi `rollback to savepoint` gagal 1305 dan login berakhir 500
+   `OperationalError: (1305, 'SAVEPOINT ... does not exist')`. Enam login Administrator serentak ke oracle:
+   lima 500, satu 200. Karat meniru urutannya (savepoint, 1020/1213 ditelan, rollback ke savepoint), sehingga
+   balapan yang sama juga 500 di Karat (`exc_type` `Exception`, bukan `OperationalError`, lihat DEV-1/S1).
+   Harness dan uji `crates/karat-auth/tests/auth_db.rs` menjalankan login secara serial.
+5. **`user_lang` Guest selalu `conf.lang or "en"`** (melengkapi §2.5): `set_user_info` berjalan sebelum
+   `HTTPRequest.set_lang`, dan `Session.resume` hanya memanggil `get_user_lang` untuk sid bukan Guest. Jadi
+   `Accept-Language`/`preferred_language` hanya mengubah `frappe.local.lang` untuk sisa request (terjemahan,
+   boot web), bukan cookie. Untuk sesi login, cookie `user_lang` saat resume = `get_user_lang(user)`.
+6. **Sesi user yang sudah dihapus**: `LoginManager.__init__` menangkap `AttributeError` dari `get_user_info`
+   lalu membuat sesi Guest dengan `set_user_info(resume=False)`, jadi body mendapat `message: "No App"`,
+   `home_page: "/login"`, `full_name: "Guest"` (lalu `message` ditimpa hasil method). Karat meniru cabang ini.
+7. **`last_login` vs `last_active`**: `Session.start` mengirim string `now()` (6 digit) ke keduanya; `last_login`
+   bertipe `varchar(140)` sehingga tersimpan sebagai teks itu. `Session.update` mengirim datetime.
+8. **Desain Rust aktual** (berbeda dari §7): modul `session.rs` (sesi, cache, `update`), `login.rs`
+   (`HTTPRequest`, `LoginManager`, cookie, logout), `csrf.rs`, `user.rs` (`tabUser`, `find_by_credentials`,
+   `check_password`), `home.rs`, `lang.rs`, `layer.rs` (`SessionLayer`). Tanpa trait `SessionStore`: M1 hanya
+   punya satu penyimpanan (tabSessions + cache in-process); Redis Karat di M2 menggantikan fungsi
+   `cache_get/cache_set/cache_del`. Antarmuka publik: `docs/m1/interfaces.md` bagian `karat-auth`.
+9. **`Session.update` setelah respons** di-spawn dari `SessionLayer::finish` (keputusan ambang memakai waktu
+   saat respons dibangun). Bila request lain membuat `csrf_token` sejak data request ini dibaca, token itu
+   dipertahankan (DEV-8).

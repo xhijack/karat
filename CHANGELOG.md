@@ -24,6 +24,15 @@
   `throw`/`_server_messages`; `Ctx`; `Clock` dengan zona IANA (`jiff`, D-2); `CookieManager`; `AppFiles` (D-3).
 - `karat serve --bind` berulang + `KARAT_BIND` (default `127.0.0.1:8021` dan `[::1]:8021`, D-10), `--sites`,
   `--assets`, `--apps`; composition root memanggil `register()`/`routes()` crate fitur.
+- `karat-auth` (FR-AUTH-1, FR-AUTH-2, D-7, D-14, tahap S2): `SessionLayer` nyata menggantikan stub
+  S-HTTP-01 di `karat serve`. Login `POST /api/method/login` (JSON, form, `cmd=login` di path mana pun, juga
+  GET) dengan urutan `LoginManager` upstream, `find_by_credentials`, verifikasi passlib, 401 tanpa cookie;
+  sesi `tabSessions` (sid sha256, `sessiondata` `as_json_compact`) + cache in-process, resume cache lalu DB,
+  `session_expired`, `Session.update` setelah respons (ambang 600 detik, `_update_in_cache`); cookie
+  `sid`/`system_user`/`full_name`/`user_id`/`user_image`/`user_lang` dengan dedup dan sliding `Max-Age`;
+  CSRF (`validate_csrf_token`, `get_or_create_csrf_token` untuk `/desk`); logout nyata
+  (`frappe.handler.logout`); `frappe.auth.get_logged_user`; `get_language`. Stub `S-AUTH-01..10`, deviasi
+  DEV-7, DEV-8. Skenario `scenarios/auth/` (login, sesi kedaluwarsa, logout Guest, CSRF).
 
 ### Infrastruktur
 - CI lokal menggantikan GitHub Actions (ADR 0001): `scripts/ci.sh`, `make ci`, `make ci-full`, hook

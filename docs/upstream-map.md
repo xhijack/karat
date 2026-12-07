@@ -14,7 +14,7 @@ Path relatif ke `reference/frappe/frappe/` kecuali disebut lain.
 | Query engine | `database/query.py`, `model/db_query.py` | ada |
 | Database dan skema | `database/database.py`, `database/schema.py`, `database/mariadb/` | ada. Peta fieldtype→kolom: `database/mariadb/database.py::setup_type_map` |
 | Permission | `permissions.py` | ada |
-| Auth dan session | `auth.py`, `sessions.py`, `utils/password.py` | ada |
+| Auth dan session | `auth.py`, `sessions.py`, `utils/password.py` | ada. Juga dipakai `karat-auth`: `core/doctype/user/user.py::User.find_by_credentials`, `translate.py::get_language`/`get_user_lang`, `website/utils.py::get_home_page`, `apps.py::get_default_app`, `handler.py::logout`, deteksi deadlock `database/mariadb/mysqlclient.py::is_deadlocked` (1213 dan 1020) |
 | Boot dan Desk | `boot.py`, `desk/form/load.py` (`getdoctype`, `getdoc`), `desk/form/save.py` (`savedocs`), `desk/reportview.py`, `desk/listview.py`, `desk/search.py`, `desk/desktop.py`, `www/` | ada |
 | Sidebar v16 | `desk/doctype/workspace_sidebar/`, `desk/doctype/workspace_sidebar_item/`, `desk/doctype/sidebar*/` | tambahan, tidak ada di lampiran A |
 | User settings | `model/utils/user_settings.py` | ada |

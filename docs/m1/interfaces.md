@@ -80,6 +80,38 @@ Sesi kedaluwarsa: set `ctx.response["session_expired"] = 1` di `resume` supaya k
 `ctx.user_type == "System User"` menentukan traceback di body error (`is_traceback_allowed`). Objek sesi milik
 `karat-auth` disimpan di `ctx.ext` (`RequestExt::insert/get/get_mut`).
 
+## `karat-auth` (tahap S2)
+
+`karat_auth::register` memasang `AuthLayer` dan method `frappe.handler.logout` (alias `logout`, POST,
+allow_guest) serta `frappe.auth.get_logged_user`. Setelah `resume`, `ctx` berisi:
+
+| Isi | Upstream |
+| --- | --- |
+| `ctx.user`, `ctx.user_type` | `frappe.session.user`, `User.user_type` (Guest: `"Website User"`) |
+| `ctx.lang` | `frappe.local.lang` setelah `HTTPRequest.set_lang` (`get_user_lang` untuk sesi login, `Accept-Language`/`preferred_language` untuk Guest, `_lang` di form_dict) |
+| `ctx.request_ip` | `frappe.local.request_ip` (`X-Forwarded-For` pertama, `Remote-Addr`, peer TCP) |
+| `ctx.ext.get::<karat_auth::Session>()` | `frappe.local.session_obj` + `frappe.session`: `sid` mentah, `local_sid` (`frappe.session.sid`), `user`, `data` (`sessiondata`: `user_type`, `csrf_token`, `session_ip`, ...), `update_in_cache` |
+| `ctx.ext.get::<karat_auth::LoginManager>()` | `frappe.local.login_manager` (ada bila `LoginManager()` selesai) |
+
+Fungsi untuk tahap www/boot:
+
+- `karat_auth::session(ctx) -> Option<&Session>`: mis. `www/desk.py` membaca `session.data["user_type"]`.
+- `karat_auth::csrf_token(ctx) -> Option<String>`: token tanpa membuat baru. Halaman website menulis
+  `frappe.csrf_token = "None"` bila None (`base_template_page.py:add_csrf_token`).
+- `karat_auth::get_or_create_csrf_token(ctx).await -> FrappeResult<String>`: `sessions.get_csrf_token()` untuk
+  `/desk`. Token baru ditulis lewat `Session.update(force=True)`: `UPDATE tabSessions`, `tabUser.last_active`,
+  lalu `ctx.db.commit_and_chain()` (ikut meng-commit tulisan request sebelumnya, mis. `last_known_versions`,
+  sama seperti upstream), lalu cache. Guest: token dibuat tetapi tidak disimpan.
+- `karat_auth::update_session(ctx, force).await -> FrappeResult<bool>`: `session_obj.update(force)`.
+- `karat_auth::session::{hash_sid, expiry_period, expiry_in_seconds, system_expiry_seconds}`,
+  `karat_auth::login::{init_cookies, clear_cookies}`, `karat_auth::lang::get_language`.
+
+Catatan perilaku: login (pemicu path persis `/api/method/login` atau `form_dict.cmd == "login"`) terjadi
+sebelum CSRF dan memakai sesi baru; login gagal tidak mengirim cookie; `AuthenticationError` setelah
+`LoginManager` ada menghapus enam cookie sesi; `Session.update` setelah respons di-spawn dari `finish` dengan
+koneksi pool sendiri (keputusan ambang diambil saat respons dibangun). Uji DB: `crates/karat-auth/tests/auth_db.rs`
+(`KARAT_TEST_SITES`), termasuk handler web uji yang memanggil `get_or_create_csrf_token`.
+
 ## `karat_core::Ctx`
 
 Pengganti `frappe.local`, dibuat pipeline per request.
