@@ -1075,6 +1075,20 @@ dependencies = [
 [[package]]
 name = "karat-doc"
 version = "0.0.0"
+dependencies = [
+ "indexmap",
+ "karat-auth",
+ "karat-core",
+ "karat-db",
+ "karat-meta",
+ "karat-sdk",
+ "regex",
+ "sea-query",
+ "serde_json",
+ "sqlx",
+ "time",
+ "tokio",
+]
 
 [[package]]
 name = "karat-http"

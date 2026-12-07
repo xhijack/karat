@@ -1,0 +1,146 @@
+//! Lifecycle dokumen terhadap MariaDB nyata (FR-DOC-1/3/6/9/10): insert KT Simple (nama hash, timestamp, koersi,
+//! tanpa Version), update (Version dengan diff terformat), konflik `modified`, dan `getdoc`-style load. Semua
+//! tulisan di-rollback.
+//!
+//! Butuh DB pribadi berisi snapshot (`make karat-env`), bukan `karat_dev`:
+//!
+//! ```text
+//! KARAT_DB=karat_s8 KARAT_SITES_DIR=var/sites-s8 scripts/karat-env.sh
+//! KARAT_TEST_SITES=$PWD/var/sites-s8 cargo test -p karat-doc --test doc_db
+//! ```
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use karat_core::{Ctx, ExcType, RequestHead, SystemClock, Value};
+use karat_doc::{AsDict, DocState};
+use serde_json::{Value as Json, json};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+async fn ctx() -> Option<Ctx> {
+    let sites = std::env::var("KARAT_TEST_SITES").ok()?;
+    let sites = karat_db::Sites::new(PathBuf::from(sites));
+    let site = sites.get("karat.localhost").await.unwrap();
+    let ss = karat_db::singles::get(&site, "System Settings")
+        .await
+        .unwrap();
+    let mut ctx = Ctx::new(
+        site,
+        RequestHead::for_test("POST", "/api/method/x", &[]),
+        Arc::new(SystemClock),
+        ss,
+    );
+    ctx.set_user("Administrator", Some("System User".into()));
+    Some(ctx)
+}
+
+fn obj(v: Json) -> serde_json::Map<String, Json> {
+    match v {
+        Json::Object(m) => m,
+        _ => panic!("bukan objek"),
+    }
+}
+
+#[tokio::test]
+async fn insert_update_version_konflik() {
+    let Some(mut ctx) = ctx().await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    // Insert: nilai klien seperti Desk, qty string.
+    let mut st = DocState::from_dict(
+        &mut ctx,
+        obj(
+            json!({"doctype": "KT Simple", "__islocal": 1, "name": "new-kt-simple-x",
+                   "owner": "Guest", "title": "e2e-doc-db", "qty": "3"}),
+        ),
+    )
+    .await
+    .unwrap();
+    st.doc.set("name", Value::Null);
+    karat_doc::save::save(&mut ctx, &mut st).await.unwrap();
+    let name = st.doc.name().unwrap().to_owned();
+    assert_eq!(name.len(), 10);
+    assert!(
+        name.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'v').contains(&b))
+    );
+    let d = karat_doc::as_dict(&st.doc, &st.metas, AsDict::default()).unwrap();
+    assert_eq!(d["owner"], json!("Administrator"));
+    assert_eq!(d["creation"], d["modified"]);
+    assert_eq!(d["creation"].as_str().unwrap().len(), 26);
+    assert_eq!(d["qty"], json!(3));
+    assert_eq!(d["status"], json!("Open"));
+    assert_eq!(d["posting_date"], Json::Null);
+    assert!(!d.contains_key("__islocal"));
+    let versions = karat_db::sql(
+        &mut ctx.db,
+        "SELECT `data` FROM `tabVersion` WHERE `docname` = ?",
+        &[Value::from(name.as_str())],
+    )
+    .await
+    .unwrap();
+    assert!(versions.is_empty(), "insert tidak membuat Version");
+
+    // Muat ulang lalu update qty 5: Version ["qty","3","5"].
+    let loaded = karat_doc::get_doc(&mut ctx, "KT Simple", &name, false)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut payload =
+        karat_doc::as_dict(&loaded.doc, &loaded.metas, AsDict { no_nulls: true }).unwrap();
+    payload.insert("qty".into(), json!(5));
+    payload.insert("__unsaved".into(), json!(1));
+    let modified = payload["modified"].clone();
+    let mut st = DocState::from_dict(&mut ctx, payload.clone())
+        .await
+        .unwrap();
+    karat_doc::save::save(&mut ctx, &mut st).await.unwrap();
+    let versions = karat_db::sql(
+        &mut ctx.db,
+        "SELECT `data`, `ref_doctype` FROM `tabVersion` WHERE `docname` = ?",
+        &[Value::from(name.as_str())],
+    )
+    .await
+    .unwrap();
+    assert_eq!(versions.len(), 1);
+    assert_eq!(
+        versions[0]["data"],
+        Value::from(
+            r#"{"added":[],"changed":[["qty","3","5"]],"data_import":null,"removed":[],"row_changed":[],"updater_reference":null}"#
+        )
+    );
+    assert_eq!(versions[0]["ref_doctype"], Value::from("KT Simple"));
+
+    // Payload lama (modified sebelum update) -> TimestampMismatchError.
+    payload.insert("modified".into(), modified);
+    let mut st = DocState::from_dict(&mut ctx, payload).await.unwrap();
+    let err = karat_doc::save::save(&mut ctx, &mut st).await.unwrap_err();
+    assert_eq!(err.exc, ExcType::TimestampMismatchError);
+    assert_eq!(err.http_status_code(), 417);
+
+    ctx.db.rollback_and_chain().await.unwrap();
+}
+
+#[tokio::test]
+async fn single_dan_tidak_ada() {
+    let Some(mut ctx) = ctx().await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let single = karat_doc::get_doc(&mut ctx, "KT Single", "KT Single", false)
+        .await
+        .unwrap()
+        .unwrap();
+    let d = karat_doc::as_dict(&single.doc, &single.metas, AsDict { no_nulls: true }).unwrap();
+    assert_eq!(d["idx"], json!("0"));
+    assert_eq!(d["docstatus"], json!(0));
+    assert!(!d.contains_key("creation"));
+    assert!(
+        karat_doc::get_doc(&mut ctx, "KT Simple", "tidak-ada", false)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    ctx.db.rollback_and_chain().await.unwrap();
+}
