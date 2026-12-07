@@ -6,7 +6,8 @@
 //! Permission), `utils/user.py:UserPermissions.build_permissions`, dan pertanyaan permission
 //! `database/query.py:Engine` (jawaban data untuk mesin query, M2-D6).
 //!
-//! Graf crate (M2-D7): `core <- db <- http <- sdk <- meta <- perm <- doc <- desk`.
+//! Graf crate (M2-D7): `core <- db <- http <- sdk <- meta <- perm <- doc <- desk`. Crate di bawah memakai
+//! [`bridge::Bridge`] lewat `karat_http::PermBridge`.
 //!
 //! | Modul | Isi | Upstream |
 //! | --- | --- | --- |
@@ -18,18 +19,22 @@
 //! | [`check`] | `has_permission`, `has_child_permission`, `get_doc_permissions`, `has_controller_permissions` | `permissions.py:81–281, 483, 823` |
 //! | [`errors`] | `check_doctype_permission`, `frappe.has_permission(throw)`, `Document.check_permission` | `permissions.py:924`, `__init__.py:613`, `document.py:636` |
 //! | [`fields`] | permlevel, field diizinkan/terfilter, mask, `apply_fieldlevel_read_permissions` | `meta.py`, `model/__init__.py:219`, `document.py:1206`, `mask.py` |
+//! | [`query`] | `PermPlan`/`DocPlan`/`CondPlan` untuk mesin query, [`query::PermEnv`] | `database/query.py:1499–1886` |
 //! | [`hooks`] | port hook frappe User, Notification Log, Kanban Board, ToDo, Note; D-4 untuk path lain | `hooks.py` |
 //! | [`boot`] | `build_permissions` (17 list boot `user.can_*`) | `utils/user.py:95–202` |
+//! | [`bridge`] | implementasi `karat_http::PermBridge` | |
 //!
 //! Cache: per request di `ctx.ext` ([`cache`], M2-D4; Redis `roles`/`user_permissions`/`masked_fields` menyusul
 //! M3 bersama jalur tulis yang menginvalidasinya).
 
 pub mod boot;
+pub mod bridge;
 pub mod cache;
 pub mod check;
 pub mod errors;
 pub mod fields;
 pub mod hooks;
+pub mod query;
 pub mod rights;
 pub mod role;
 pub mod roles;
@@ -38,8 +43,10 @@ pub mod user_perm;
 
 mod sql;
 
+pub use bridge::Bridge;
 pub use check::{HasPerm, Target, get_doc_permissions, has_permission};
 pub use errors::{check_doctype_permission, check_permission, has_permission_or_throw};
+pub use query::PermEnv;
 pub use role::{RolePerms, get_role_permissions};
 pub use roles::get_roles;
 pub use user_perm::{UserPerms, get_user_permissions};

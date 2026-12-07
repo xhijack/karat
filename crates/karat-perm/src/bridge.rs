@@ -1,0 +1,74 @@
+//! Implementasi `karat_http::PermBridge` (M2-D7): layanan permission untuk crate di bawah `karat-perm`
+//! (`karat-http` `handle_does_not_exist_error`, kanban `karat-meta`). Didaftarkan `karat-cli` dengan
+//! `reg.perm_bridge(Arc::new(karat_perm::Bridge))`.
+
+use crate::errors;
+use crate::query::PermEnv;
+use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult};
+use karat_db::query::{DatabaseQuery, ExecuteArgs};
+use karat_http::PermBridge;
+use serde_json::Value as Json;
+
+/// `karat_http::PermBridge` di atas `karat-perm`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Bridge;
+
+impl PermBridge for Bridge {
+    fn check_doctype_permission<'a>(
+        &'a self,
+        ctx: &'a mut Ctx,
+        doctype: &'a str,
+        ptype: &'a str,
+    ) -> BoxFuture<'a, FrappeResult<()>> {
+        Box::pin(errors::check_doctype_permission(ctx, doctype, ptype))
+    }
+
+    fn list_values<'a>(
+        &'a self,
+        ctx: &'a mut Ctx,
+        doctype: &'a str,
+        fields: &'a [&'a str],
+        filters: &'a Json,
+    ) -> BoxFuture<'a, FrappeResult<Option<Vec<karat_db::Row>>>> {
+        Box::pin(list_values(ctx, doctype, fields, filters))
+    }
+}
+
+/// `frappe.get_list(doctype, fields=fields, filters=filters)` ber-permission sebagai session user. `PermissionError`
+/// ditelan (`Ok(None)`); pesan `frappe.throw`-nya tetap di `message_log` seperti upstream
+/// (`desk/form/meta.py:load_kanban_column_fields`).
+pub async fn list_values(
+    ctx: &mut Ctx,
+    doctype: &str,
+    fields: &[&str],
+    filters: &Json,
+) -> FrappeResult<Option<Vec<karat_db::Row>>> {
+    let args = ExecuteArgs::new()
+        .set(
+            "fields",
+            Json::Array(
+                fields
+                    .iter()
+                    .map(|f| Json::String((*f).to_owned()))
+                    .collect(),
+            ),
+        )
+        .set("filters", filters.clone());
+    let result = {
+        let mut env = PermEnv::new(ctx, None);
+        DatabaseQuery { doctype }
+            .execute_dicts(&mut env, &args)
+            .await
+    };
+    match result {
+        Ok(rows) => Ok(Some(rows)),
+        Err(e) => {
+            let mut err = FrappeError::from(e);
+            if err.exc.is_a(ExcType::PermissionError) {
+                ctx.absorb_pending_message(&mut err);
+                return Ok(None);
+            }
+            Err(err)
+        }
+    }
+}
