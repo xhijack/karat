@@ -8,8 +8,9 @@
 //! KARAT_TEST_SITES=$PWD/var/sites-s2 cargo test -p karat-auth --test auth_db
 //! ```
 //!
-//! Tanpa `KARAT_TEST_SITES` uji ini dilewati. Uji menambah baris `tabSessions` dan satu User nonaktif
-//! sementara (`karat-auth-disabled@example.com`, dihapus lagi).
+//! Tanpa `KARAT_TEST_SITES` uji ini dilewati. Uji menambah baris `tabSessions`, satu User nonaktif
+//! sementara (`karat-auth-disabled@example.com`, dihapus lagi), dan mengisi `home_page` Role `Accounts User` dan
+//! `KT User` sementara (dikembalikan ke NULL).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -699,4 +700,59 @@ async fn sid_dari_parameter_dan_guest() {
     )
     .await;
     assert_eq!(res.body, r#"{"message":"pong"}"#);
+}
+
+/// DOC-5: `get_role_home_page` memilih nilai non-`None` pertama menurut urutan default Role (`creation DESC`).
+/// `Accounts User` lebih tua dari `KT User` di snapshot; `""` pada peran terbaru tetap terpilih lalu dianggap
+/// kosong (`if not home_page`), sehingga jatuh ke `desk`.
+#[tokio::test]
+async fn home_page_peran_menurut_creation_desc() {
+    let Some((env, _serial)) = env().await else {
+        return;
+    };
+    let site = env.state.sites.get(SITE).await.unwrap();
+    let mut conn = site.pool.acquire().await.unwrap();
+    let set = "update `tabRole` set `home_page` = ? where `name` = ?";
+    let mut results = Vec::new();
+    for (older, newest) in [("/accounts-older", "/kt-newest"), ("/accounts-older", "")] {
+        karat_db::execute_conn(
+            &mut conn,
+            set,
+            &[Value::from(older), Value::from("Accounts User")],
+        )
+        .await
+        .unwrap();
+        karat_db::execute_conn(
+            &mut conn,
+            set,
+            &[Value::from(newest), Value::from("KT User")],
+        )
+        .await
+        .unwrap();
+        let admin = login(&env, "Administrator", "admin").await;
+        let limited = login(&env, "user_limited@example.com", "Karat#Test1").await;
+        results.push((admin, limited));
+    }
+    karat_db::execute_conn(
+        &mut conn,
+        "update `tabRole` set `home_page` = null where `name` in ('Accounts User', 'KT User')",
+        &[],
+    )
+    .await
+    .unwrap();
+    let home = |r: &Res| r.json()["home_page"].clone();
+    assert_eq!(
+        home(&results[0].0),
+        json!("kt-newest"),
+        "{}",
+        results[0].0.body
+    );
+    assert_eq!(
+        home(&results[0].1),
+        json!("kt-newest"),
+        "{}",
+        results[0].1.body
+    );
+    assert_eq!(home(&results[1].0), json!("desk"), "{}", results[1].0.body);
+    assert_eq!(home(&results[1].1), json!("desk"), "{}", results[1].1.body);
 }

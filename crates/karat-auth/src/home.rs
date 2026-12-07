@@ -91,14 +91,18 @@ async fn get_home_page(ctx: &mut Ctx, info: &UserInfo) -> FrappeResult<String> {
     Ok(home)
 }
 
-/// `get_role_home_page()`: `home_page` non-NULL pertama dari peran user. `""` dianggap kosong oleh pemanggil.
+/// `get_role_home_page()`: `frappe.db.get_values("Role", frappe.get_roles(), "home_page", pluck=True)` lalu nilai
+/// non-`None` pertama. Filter list memakai urutan default meta Role (`ORDER BY creation DESC`, `role.json`
+/// `sort_field`/`sort_order`, `database.py:get_values` -> `query.py:_apply_default_order_by`); nilai `""` tetap
+/// terpilih lalu dianggap kosong oleh pemanggil (`if not home_page`), seperti upstream.
 async fn role_home_page(ctx: &mut Ctx) -> FrappeResult<Option<String>> {
     let user = ctx.user.clone();
     let rows = if user == "Administrator" {
         // get_roles("Administrator") = semua Role.
         karat_db::sql(
             &mut ctx.db,
-            "select `home_page` from `tabRole` where `home_page` is not null limit 1",
+            "select `home_page` from `tabRole` where `home_page` is not null \
+             order by `creation` desc limit 1",
             &[],
         )
         .await?
@@ -110,7 +114,8 @@ async fn role_home_page(ctx: &mut Ctx) -> FrappeResult<Option<String>> {
             "select `home_page` from `tabRole` where `home_page` is not null and (\
              `name` in (select `role` from `tabHas Role` where `parenttype` = 'User' and `parent` = ? \
              and `role` not in ('Guest', 'All', 'Desk User', 'Administrator')) \
-             or `name` in ('All', 'Guest') or (? = 1 and `name` = 'Desk User')) limit 1",
+             or `name` in ('All', 'Guest') or (? = 1 and `name` = 'Desk User')) \
+             order by `creation` desc limit 1",
             &[Value::Str(user), Value::Int(i64::from(system))],
         )
         .await?
