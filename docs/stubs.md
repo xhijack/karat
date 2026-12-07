@@ -6,6 +6,11 @@ Format D-5 ([docs/m1/decisions.md](m1/decisions.md)): satu baris per stub, ID `S
 WWW, BOOT, META, DESK, DOC, QUERY, RT, MISC). Kode diberi komentar `// STUB S-<AREA>-NN`. Fitur yang belum
 didukung menjawab D-4: 501, `exc_type` `NotImplementedError`, pesan `Karat M1: <fitur>`.
 
+Konflik SPEC terbuka ([ADR 0003](adr/0003-stub-m1-melewati-m4.md), draft): acceptance M4 meminta registri ini bebas
+stub M1, tetapi 26 baris M1 ditahan FR yang SPEC tempatkan di M5-M7 (kolom "Dihapus di" M5, M6, M7, atau "saat app
+baru di-port"). Sampai user memutuskan, baris itu tidak dipindah atau dijadwal ulang hanya untuk memenuhi acceptance.
+Komentar `STUB <ID>` per ID dan kolom Lokasi diperiksa `crates/karat-cli/tests/stub_registry.rs`.
+
 | ID | Lokasi kode | Perilaku | Guard | Dihapus di |
 | --- | --- | --- | --- | --- |
 | S-HTTP-02 | `crates/karat-http/src/pymodule.rs`, `crates/karat-http/src/pipeline.rs:get_attr`, `unported` | Method yang tidak ada di registry: struktur modul Python dibaca heuristik dari source app (`KARAT_APPS`) untuk meniru pesan 417/403 oracle. Fungsi whitelisted upstream yang belum di-port: cek Guest dan method HTTP dari teks dekorator, lalu D-4. Nama hasil import, kelas, variabel, submodul, dan modul ber-`import *`: D-4 (oracle bisa 403 dengan nama modul asli, atau 500 `AttributeError`) | Hanya path yang tidak terdaftar | Bertahap sampai M6 (setiap method yang di-port keluar dari jalur ini) |

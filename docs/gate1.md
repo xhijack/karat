@@ -246,6 +246,7 @@ sebaiknya diterapkan per milestone dengan H sebagai patokan.
 | Permission hanya Administrator | Semua user lain D-4 di jalur list/form | Inti M2; skenario `read/as_user_*` sudah ada dan menunggu |
 | Lingkungan dev (disk root turun ke 3,6 GB sisa setelah run CI penutupan; 8,5 GB setelah `target/debug/incremental` dihapus; oracle bersama agen paralel) | Build gagal atau difftest berbeda karena data agen lain | Pantau disk di `ci.sh`; difftest gerbang hanya dengan pemulihan DB |
 | Ketergantungan advisory baru | CI bisa merah tanpa perubahan kode (S9: serde_json) | Tetap jalankan `cargo audit` di CI; perbarui lock segera |
+| Acceptance M4 "`docs/stubs.md` tidak lagi memuat stub dari M1" (ditambahkan setelah Gate 1, temuan review RULE-DOC-6) | 25 stub M1 (26 dengan S-MISC-05) dijadwalkan M5-M7 karena FR penahannya ada di sana menurut SPEC; acceptance M4 pasti gagal bila jadwal diikuti | Putuskan [ADR 0003](adr/0003-stub-m1-melewati-m4.md) sebelum perencanaan M3-M4 (rekomendasi: opsi B, ubah bunyi acceptance) |
 
 Keputusan yang diminta untuk Gate 1:
 
