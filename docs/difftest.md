@@ -255,6 +255,10 @@ Tanpa kunjungan `/desk` sesi belum punya token CSRF, sehingga POST lolos tanpa h
 | `desk/savedocs_values` | Koersi dan default (qty string, rate float, `status` `""`, owner/docstatus/`__newname` klien diabaikan, Link huruf kecil dikanonisasi), dua update dengan Version Int/Currency/Date/Link/Select/Text Editor, rate presisi tinggi (respons in-memory vs DB `decimal(21,9)`), `db_check` dibatasi `name`/`docname` (tahap S8) |
 | `desk/savedocs_numbers` | Teks angka yang diterima `float()`/`int()` Python: digit full-width, Arab-Indik, Devanagari, `_`, spasi Unicode (insert dan update dengan Version); `inf`/`nan`/`-Infinity` ditolak 500 `MySQLdb.ProgrammingError` tanpa tulisan (temuan review DOC-3, DOC-1) |
 | `desk/savedocs_errors` | Mandatory, Select, Link, panjang Data dan Int, `modified` basi atau hilang, `owner`/`creation` set-once, dokumen tidak ada 404, action tak dikenal `KeyError`, `__islocal` tanpa name, tanpa doctype/action, GET 403; tanpa tulisan (tahap S8) |
+| `desk/savedocs_strip` | `str.strip()` Python juga memangkas `\x1c`-`\x1f`: title hanya kontrol `MandatoryError`, Select dipangkas sebelum dicocokkan, `int()` tidak memangkasnya (temuan review DOC-4) |
+| `desk/savedocs_datetime_types` | `get_datetime` nilai bukan teks: `modified` int/dict `TimestampMismatchError`, list `TypeError` 500, `creation` bool `CannotChangeConstantError` (temuan review DOC-6) |
+| `desk/savedocs_link_types` | Link bukan `str \| int` `AssertionError` 500 dengan `str()` Python (float, list/dict bersarang), bool/int tetap dicari, list kosong dilewati; `doctype` huruf kecil `ImportError` (temuan review DOC-7, DOC-2) |
+| `desk/savedocs_shadow_keys` | Key klien yang menutupi method `Document` atau event `run_method` (`is_new`, `get_valid_dict`, `as_dict`, `validate`, `onload`, ...): `TypeError` 500 di posisi panggilan upstream, error validasi lebih awal tetap menang, nama khusus insert/update tidak dipanggil di jalur lain (temuan review DOC-9) |
 | `desk/after_desk_load` | `get_session_default_values`, `getpage desktop`, `get_notification_logs` |
 | `desk/route_history` | `route_history.deferred_insert` seperti Desk (`router_history.js`, 10 detik setelah route list), varian list/JSON/GET, `TypeError`, `orjson.JSONDecodeError`, `AttributeError`, `FrappeTypeError` union pydantic; `db_check` `tabRoute History` (tanpa tulisan DB) (tahap S9) |
 | `read/ping` | Guest, cookie Guest |
@@ -266,12 +270,14 @@ Tanpa kunjungan `/desk` sesi belum punya token CSRF, sehingga POST lolos tanpa h
 | `read/getdoc` | Seed, `name=new`, dokumen tidak ada |
 | `read/getdoc_variants` | Single KT Single (`idx` string), nama beda huruf, `name`/`doctype` kosong atau hilang, POST (tahap S8) |
 | `read/getdoc_name_types` | `name` body JSON melewati validasi pydantic `str \| int`: float pecahan, float di luar int64, list, dict, null 417 `FrappeTypeError`; float bulat dan `false` menjadi int; int negatif (int positif bisa cocok numerik dengan nama hash di DB, diuji `karat-desk/tests/misc_db.rs`) (temuan review DOC-10) |
+| `read/getdoc_doctype_case` | `doctype` beda huruf atau spasi di akhir: `ImportError` `import_controller` (kelas) atau `load_doctype_module` (modul), sebelum dokumen dibaca (temuan review DOC-2) |
 | `read/reportview_get` | Body list view dengan filter seed, hasil kosong |
 | `read/get_count` | Seed dengan `limit` 1001 dan `limit` = jumlah (Cache-Control `private`) |
 | `read/get_list` | List Filter seperti Desk, KT Simple tak terkompresi |
 | `read/reportview_filters` | Operator filter `= != like "not like" in "not in" is > < >= <= =< => between` (IFNULL compat, `None`, `in` berkoma, `not in []`, between `creation` diperluas ke akhir hari), dict dan list 3/4 elemen, `or_filters`, `get_count` berfilter (tahap S7) |
 | `read/reportview_options` | `start`/`page_length`/`limit`, offset tanpa limit, `order_by` absen/kosong/multi kolom/alias, `distinct` dan `group_by` dengan `_comment_count`, `fields` `*`/kosong, body JSON, `filters=""`, GET |
 | `read/reportview_errors` | `DataError` field/filter, filter bersarang 404, `KeyError`/`AttributeError`/`ValueError` Python, `PermissionError` ORDER BY, fungsi SQL dan injeksi ORDER BY 417, `TypeError` limit dan kwarg asing, `JSONDecodeError`, DocType tidak ada, PATCH 403 |
+| `read/reportview_big_ints` | `start`/`page_length` dengan `_`, digit Unicode, 2^63 dan 2^64-1; filter `qty` 2^63..2^64-1 (`<`, `in`, `=`, `!=`) dan `get_list` `limit_page_length` 2^64-1 (temuan review QRY-3, QRY-5) |
 | `read/get_list_settings`, `read/session_default_values`, `read/notification_logs`, `read/getpage_desktop` | Satu langkah masing-masing |
 | `read/getpage_variants` | `getpage` 14 Page snapshot lain (klasik dengan js/css/HTML, `Frappe UI`, type kosong, hook `page_js` `setup-wizard`), nama beda huruf besar, Page tidak ada 404, nama kosong, tanpa `name` 500 `TypeError` (tahap S6) |
 | `read/misc_guest` | Guest: `get_session_default_values`/`get_notification_logs` 403, `getpage` ber-role 403 `{"403":1}`, `getpage notifications` (tanpa Has Role) 200, `route_history.deferred_insert` 403 |
@@ -280,6 +286,7 @@ Tanpa kunjungan `/desk` sesi belum punya token CSRF, sehingga POST lolos tanpa h
 | `read/reportview_parent_doctype` (M2) | Navbar Item dengan `parent_doctype` Navbar Settings: `reportview.get`/`get_list` memberi field child menurut permission parent, `get_count`, dan kontrol tanpa `parent_doctype`. Karat M1 menjawab D-4 (S-QUERY-01, temuan review QRY-2) |
 | `read/as_user_limited`, `read/as_user_perm` (M2) | Login harness sebagai user uji lain; User Permission membatasi list ke seed-1, `getdoc` seed-2 403 |
 | `read/lifecycle_*` | Siklus request `app.py` (method HTTP, method tak dikenal, `form_dict`, body error); ditulis tahap S1 |
+| `read/lifecycle_body_depth` | Body JSON 128, 200, 1024 tingkat diterima `orjson.loads`, 1025 `DataError` (temuan review RF2-6) |
 | `write/insert_simple_mandatory` (M3) | Contoh SPEC lampiran C lewat `/api/resource` |
 | `www/login`, `www/login_redirect` | `/login` Guest (HTML `raw` byte demi byte, `Link`, cookie Guest), `/` Guest, HEAD; sudah login: 301 `/desk`, `redirect-to` relatif/asing/non-ASCII (tahap S3) |
 | `www/desk_guest` | `/desk` dan `/desk/*` tanpa sesi: 301 `/login?redirect-to=` (`quote_plus` path ter-decode), POST |

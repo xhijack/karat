@@ -304,7 +304,9 @@ async fn run(
     // header `X-RateLimit-*` di respons (`app.py:process_response`).
     if ctx.site.config.truthy("rate_limit") {
         // STUB S-HTTP-13: rate limiter belum di-port; diabaikan berarti site dilayani tanpa batas (RULE-DOC-4).
-        return Err(ctx.not_implemented("rate_limit (frappe.rate_limiter)").into());
+        return Err(ctx
+            .not_implemented("rate_limit (frappe.rate_limiter)")
+            .into());
     }
     state.session.validate_auth(ctx).await?;
 

@@ -61,6 +61,46 @@ Tahap S9 (integrasi dan penutupan):
 - RF2-2, SEC-5 (FR-SITE-3): siklus request di task sendiri (klien putus tidak me-rollback), server hyper dengan
   batas waktu header/body/respons seperti nginx oracle (DEV-17).
 - SEC-4 (FR-DESK-1): `route_history.deferred_insert` mengiterasi malas; antrean `deferred_insert` dibatasi byte.
+- Susulan batch 1 (ID dari putaran review yang sama, bukan temuan batch 2 yang bernomor serupa): span NFR-4 untuk
+  semua request dan query di luar transaksi (DOC-8, NFR-4); `home_page` login menurut `creation DESC` Role (DOC-5,
+  FR-AUTH-1); guard S-BOOT-01..16 dihitung ulang setiap boot (DOC-2/BOOT-1, FR-DESK-2); guard S-MISC-02 memeriksa
+  baris Translation (DOC-1, FR-DESK-1); `getdoc` `name` divalidasi `str | int` seperti pydantic (DOC-10, FR-DESK-3).
+
+### M2 (berjalan): perbaikan temuan review M1, batch 2
+
+Sisa 17 temuan (`target/review-m1-remaining.json`); QRY-1, QRY-4, DOC-8 (kelas error MySQLdb) dibawa ke tahap S1/S5.
+
+- RF2-5, RF2-6 (FR-API-3): body form urlencoded dengan UTF-8 rusak diabaikan seperti parser silent Werkzeug; body
+  JSON diterima sampai 1024 tingkat seperti `orjson.loads` (`karat_core::json::loads_depth_limited`, thread
+  ber-stack besar untuk teks dalam). Skenario `read/lifecycle_body_depth`.
+- SEC-3 (FR-AUTH-2): lapisan nginx menimpa `X-Forwarded-For` dengan `$remote_addr` (realip hanya dari
+  `127.0.0.1`), jadi `session_ip`/`last_ip` tidak bisa dipalsukan klien.
+- SEC-6 (FR-API-6): file statis dialirkan per 64 KiB (Range dan GET penuh), memori tetap seperti `sendfile` nginx.
+- RF2-4 (NFR-3): `serve` menunggu siklus request dan pekerjaan after-response (`Session.update`) sebelum keluar,
+  paling lama 30 detik seperti `graceful_timeout` gunicorn (`karat_http::tasks`).
+- RULE-DOC-4 (FR-SITE-3): `rate_limit` di config site dijawab D-4 (S-HTTP-13), bukan dilayani tanpa batas;
+  `SiteConfig::truthy` mengikuti `bool()` Python.
+- QRY-3, QRY-5 (FR-DB-1, FR-DESK-4): `cint` tanpa saturasi untuk LIMIT/OFFSET (di atas 2^64-1 D-4 S-QUERY-02, kelas
+  MySQLdb milik S5); filter integer 2^63..2^64-1 diikat `BIGINT UNSIGNED`. Underscore dan digit Unicode sudah
+  tertutup DOC-3. Skenario `read/reportview_big_ints`.
+- DOC-4 (FR-DOC-6): `str.strip()` Python (`pystr::py_strip`, termasuk `\x1c`-`\x1f`) untuk mandatory, Select,
+  unique, `validate_name`. Skenario `desk/savedocs_strip`.
+- DOC-6 (FR-DOC-6): `get_datetime` nilai bukan teks seperti upstream (None, list `TypeError`), bukan D-4. Skenario
+  `desk/savedocs_datetime_types`.
+- DOC-9 (FR-DOC-1): key klien yang menutupi method `Document` atau event `run_method` dijawab `TypeError` di posisi
+  panggilan upstream (`karat_doc::shadow`, urutan direkam dari oracle). Skenario `desk/savedocs_shadow_keys`.
+- DOC-2 (FR-DESK-3): nama DocType beda huruf/spasi dijawab `ImportError` seperti `import_controller`. Skenario
+  `read/getdoc_doctype_case`. Test `form::load::tests::name_dari_argumen` yang gagal sejak DOC-10 diperbaiki.
+- DOC-7 (FR-DOC-6): nilai Link bukan `str | int` dijawab `AssertionError` dengan `str()` Python; urutan Link lalu
+  Dynamic Link. Skenario `desk/savedocs_link_types`.
+- DOC-5 (disputed, FR-API-5): pesan respons untuk bahasa selain `en` didaftarkan stub S-MISC-05 (M7, SPEC menunda
+  terjemahan) dengan WARN; perilaku tidak berubah.
+- RULE-DOC-7 (disputed, D-5): komentar `STUB` per ID untuk S-BOOT-01..16, Lokasi S-QUERY-01/02 dilengkapi, test
+  `karat-cli/tests/stub_registry.rs` memeriksa registri dan kode dua arah.
+- RULE-DOC-6: draft [ADR 0003](docs/adr/0003-stub-m1-melewati-m4.md) untuk 26 stub M1 yang dijadwalkan melewati
+  acceptance M4 (menunggu keputusan user).
+- RULE-SEC-1: sudah tertutup SEC-4 (antrean `deferred_insert` dibatasi 64 MiB per DocType; dicek ulang: 60 POST 5 MB
+  membuat RSS mendatar di ±220-280 MB, tidak naik linear).
 
 ### M1 (riwayat tahap)
 - Siklus request `frappe/app.py:application` di `karat-http` (FR-SITE-2, FR-SITE-3, FR-SITE-4, FR-API-3,
