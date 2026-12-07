@@ -18,6 +18,7 @@ karat-db = { path = "../karat-db" }
 karat-doc = { path = "../karat-doc" }
 karat-http = { path = "../karat-http" }
 karat-meta = { path = "../karat-meta" }
+karat-perm = { path = "../karat-perm" }
 karat-sdk = { path = "../karat-sdk" }
 minijinja.workspace = true
 minijinja-contrib.workspace = true

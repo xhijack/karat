@@ -14,6 +14,7 @@
 
 pub mod activity_log;
 pub mod controller;
+pub mod copy;
 pub mod db;
 pub mod defaults;
 pub mod format;

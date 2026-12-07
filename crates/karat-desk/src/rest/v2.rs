@@ -1,0 +1,294 @@
+//! `frappe/api/v2.py` jalur baca: `document_list` (mode qb, `has_next_page`), `read_doc`, `copy_doc`, `get_meta`,
+//! `count`, `/method/<doctype>/<method>` (`handle_rpc_call` dengan `load_doctype_module`), `logout`,
+//! `execute_doc_method` (S-HTTP-17), discovery (S-HTTP-18).
+
+use super::{DocTarget, get_doc, is_whitelisted_doc_method};
+use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Value};
+use karat_db::query::exec::{self, RunOpts};
+use karat_db::query::{Access, GetQuery, QueryMode, py};
+use karat_doc::AsDict;
+use karat_http::{ApiArgs, Endpoint, MethodResult, Registry};
+use serde_json::Value as Json;
+
+fn path_arg(args: &ApiArgs, name: &str) -> String {
+    args.get(name).unwrap_or_default().to_owned()
+}
+
+/// `document_list(doctype)`: `frappe.qb.get_query(..., limit=limit + 1, ignore_permissions=False)` tanpa
+/// `db_query_compat` (order tanpa arah = DESC, tanpa `IFNULL`), lalu `query.run(as_dict, debug)`,
+/// `response["has_next_page"] = len(data) > limit`, `data[:limit]`.
+fn document_list<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let doctype = path_arg(&args, "doctype");
+        let form = ctx.form_dict.clone();
+        let null = Json::Null;
+        let fields = karat_core::json::parse_json(form.get("fields").unwrap_or(&null))?;
+        let filters = karat_core::json::parse_json(form.get("filters").unwrap_or(&null))?;
+        let order_by = form.get("order_by").cloned().unwrap_or(Json::Null);
+        let start = form.get("start").map_or(0, karat_core::pystr::cint);
+        let limit = form.get("limit").map_or(20, karat_core::pystr::cint);
+        let group_by = form.get("group_by").cloned().unwrap_or(Json::Null);
+        let debug = form.get("debug").is_some_and(py::truthy);
+        let as_dict = form.get("as_dict").is_none_or(py::truthy);
+
+        let meta = karat_meta::get_meta(ctx, &doctype).await;
+        let q = GetQuery {
+            doctype: &doctype,
+            fields: &fields,
+            filters: Some(&filters).filter(|f| !f.is_null()),
+            or_filters: None,
+            order_by: Some(&order_by),
+            group_by: Some(&group_by).filter(|g| !g.is_null()),
+            limit: limit.saturating_add(1),
+            offset: start,
+            distinct: false,
+            access: Access::Perm,
+            mode: QueryMode::Qb,
+            parent_doctype: None,
+            reference_doctype: None,
+            ignore_user_permissions: false,
+        };
+        let mut log = Vec::new();
+        let res = {
+            let mut env = karat_perm::PermEnv::new(ctx, None);
+            match karat_db::query::get_query(&q, &mut env).await {
+                Ok(query) => {
+                    if let Ok(m) = &meta
+                        && m.is_virtual()
+                    {
+                        // STUB S-QUERY-04: `controller.get_list(query)` (DocType virtual / controller app).
+                        Err(FrappeError::not_implemented(format!(
+                            "v2 document_list DocType virtual {doctype}"
+                        )))
+                    } else {
+                        let opts = RunOpts {
+                            as_dict,
+                            pluck: false,
+                            update: None,
+                            debug,
+                        };
+                        exec::run(&query, &mut env, &opts, &mut log)
+                            .await
+                            .map_err(FrappeError::from)
+                    }
+                }
+                Err(e) => Err(e.into()),
+            }
+        };
+        ctx.debug_log.extend(log);
+        let data = res?.to_json();
+        let Json::Array(rows) = data else {
+            return Ok(Some(data));
+        };
+        let len = i64::try_from(rows.len()).unwrap_or(i64::MAX);
+        ctx.set_response("has_next_page", Json::Bool(len > limit));
+        Ok(Some(Json::Array(py_slice_to(rows, limit))))
+    })
+}
+
+/// `data[:limit]` Python (limit negatif dihitung dari akhir).
+fn py_slice_to(mut rows: Vec<Json>, limit: i64) -> Vec<Json> {
+    let len = i64::try_from(rows.len()).unwrap_or(i64::MAX);
+    let end = if limit < 0 {
+        (len + limit).max(0)
+    } else {
+        limit.min(len)
+    };
+    rows.truncate(usize::try_from(end).unwrap_or(0));
+    rows
+}
+
+/// `read_doc(doctype, name)`: `as_dict()` (null ikut), nilai field Link bertipe `int` menjadi teks.
+fn read_doc<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let doctype = path_arg(&args, "doctype");
+        let name = path_arg(&args, "name");
+        let mut loaded = get_doc(ctx, &doctype, DocTarget::Name(Json::String(name))).await?;
+        karat_perm::check_permission(ctx, &loaded.doc, "read").await?;
+        karat_perm::fields::apply_fieldlevel_read_permissions(ctx, &mut loaded.doc).await?;
+        let mut d = karat_doc::as_dict(&loaded.doc, &loaded.metas, AsDict::default())?;
+        let meta = loaded.meta().clone();
+        for (key, v) in d.iter_mut() {
+            if let Some(df) = meta.get_field(key)
+                && df.fieldtype() == "Link"
+                && let Json::Number(n) = v
+                && (n.is_i64() || n.is_u64())
+            {
+                *v = Json::String(n.to_string());
+            }
+        }
+        Ok(Some(Json::Object(d)))
+    })
+}
+
+/// `copy_doc(doctype, name, ignore_no_copy=True)`: `frappe.copy_doc` lalu `as_dict(no_private_properties=True,
+/// no_nulls=True)`.
+fn copy_doc<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let doctype = path_arg(&args, "doctype");
+        let name = path_arg(&args, "name");
+        let mut loaded = get_doc(ctx, &doctype, DocTarget::Name(Json::String(name))).await?;
+        karat_perm::check_permission(ctx, &loaded.doc, "read").await?;
+        karat_perm::fields::apply_fieldlevel_read_permissions(ctx, &mut loaded.doc).await?;
+        let copy = karat_doc::copy::copy_doc(&loaded.doc);
+        let d = karat_doc::as_dict(&copy, &loaded.metas, AsDict { no_nulls: true })?;
+        Ok(Some(Json::Object(d)))
+    })
+}
+
+/// `get_meta(doctype)`: `frappe.only_for("All")` lalu `frappe.get_meta(doctype)` (`Meta.as_dict(no_nulls=True)`
+/// lewat `json_handler`).
+fn get_meta<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let doctype = path_arg(&args, "doctype");
+        karat_perm::roles::only_for(ctx, &["All"], false).await?;
+        let meta = karat_meta::get_meta(ctx, &doctype).await?;
+        Ok(Some(Json::Object(meta.to_json(true))))
+    })
+}
+
+/// `count(doctype)`: `form_dict.doctype = doctype; return reportview.get_count()`.
+fn count<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let doctype = path_arg(&args, "doctype");
+        ctx.form_dict
+            .insert("doctype".into(), Json::String(doctype));
+        crate::reportview::get_count_from_form(ctx).await
+    })
+}
+
+/// `handle_rpc_call(method, doctype)`: `load_doctype_module(doctype)` -> `module.__name__ + "." + method`, lalu
+/// jalur v2 RPC `karat-http`.
+fn doctype_rpc<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let doctype = path_arg(&args, "doctype");
+        let method = path_arg(&args, "method");
+        let module = load_doctype_module(ctx, &doctype, &method).await?;
+        karat_http::api::rpc_v2(ctx, &format!("{module}.{method}")).await
+    })
+}
+
+/// `modules/utils.py:load_doctype_module(doctype)`: `get_doctype_module` (peta `name -> module` dari `tabDocType`,
+/// kunci persis; tidak ada -> `frappe.throw("DocType {} not found", DoesNotExistError)` tanpa atribut `doctype`),
+/// `get_module_app`, `get_module_name`, lalu impor modul (`ImportError` bila tidak ada file Python). `attr` hanya
+/// untuk pemeriksaan keberadaan modul.
+async fn load_doctype_module(ctx: &mut Ctx, doctype: &str, attr: &str) -> FrappeResult<String> {
+    let rows = karat_db::sql(
+        &mut ctx.db,
+        "SELECT `name`, `module` FROM `tabDocType` WHERE `name` = ?",
+        &[Value::from(doctype)],
+    )
+    .await?;
+    let module = rows
+        .iter()
+        .find(|r| matches!(r.get("name"), Some(Value::Str(n)) if n == doctype))
+        .and_then(|r| match r.get("module") {
+            Some(Value::Str(m)) if !m.is_empty() => Some(m.clone()),
+            _ => None,
+        });
+    let Some(module) = module else {
+        return Err(FrappeError::throw(
+            ExcType::DoesNotExistError,
+            format!("DocType {doctype} not found"),
+        ));
+    };
+    let Some(paths) = karat_http::ServerPaths::of(ctx) else {
+        return Err(FrappeError::not_implemented(
+            "load_doctype_module di luar pipeline request",
+        ));
+    };
+    let installed = karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?;
+    let app = karat_meta::modules::module_app(&paths.apps, &installed, &module)?;
+    let scrub = karat_meta::modules::scrub;
+    let name = format!(
+        "{}.{}.doctype.{}.{}",
+        scrub(&app),
+        scrub(&module),
+        scrub(doctype),
+        scrub(doctype)
+    );
+    if let karat_http::pymodule::Lookup::NoModule { .. } =
+        karat_http::pymodule::lookup(&paths.apps, &name, attr)
+    {
+        let err = karat_http::pymodule::lookup(&paths.apps, &name, attr)
+            .error_text()
+            .unwrap_or_default();
+        return Err(FrappeError::new(
+            ExcType::ImportError,
+            format!(
+                "Module import failed for {doctype}, the DocType you're trying to open might be deleted.\nError: {err}"
+            ),
+        ));
+    }
+    Ok(name)
+}
+
+/// `logout()`: `frappe.local.login_manager.logout()` lalu `frappe.db.commit()`; tanpa `data`.
+fn logout<'a>(ctx: &'a mut Ctx, _args: ApiArgs) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        karat_auth::login::logout(ctx).await?;
+        ctx.db.commit_and_chain().await?;
+        Ok(None)
+    })
+}
+
+/// `execute_doc_method(doctype, name, method)` v2: `get_doc`, `doc.is_whitelisted(method)`; sisanya S-HTTP-17.
+fn doc_method<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let doctype = path_arg(&args, "doctype");
+        let name = path_arg(&args, "name");
+        let method = path_arg(&args, "method");
+        let loaded = get_doc(ctx, &doctype, DocTarget::Name(Json::String(name))).await?;
+        is_whitelisted_doc_method(ctx, &loaded, &method)?;
+        // STUB S-HTTP-17: `check_permission(PERMISSION_MAP[method])`, `run_method`, `response.docs` (M3/M6).
+        Err(FrappeError::not_implemented(format!(
+            "v2 execute_doc_method {doctype}.{method}"
+        )))
+    })
+}
+
+/// Endpoint `api/discovery.py`: `frappe.only_for(SYSTEM_USER_ROLE)` ("Desk User") nyata, isi introspeksi D-4.
+fn discovery<'a>(ctx: &'a mut Ctx, _args: ApiArgs) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        karat_perm::roles::only_for(ctx, &["Desk User"], false).await?;
+        // STUB S-HTTP-18: isi discovery (introspeksi signature/docstring method whitelisted, cache RQ) di M6.
+        Err(FrappeError::not_implemented("/api/v2/discovery"))
+    })
+}
+
+pub fn register(reg: &mut Registry) {
+    reg.api_endpoint(Endpoint::V2List, document_list);
+    reg.api_endpoint(Endpoint::V2Read, read_doc);
+    reg.api_endpoint(Endpoint::V2Copy, copy_doc);
+    reg.api_endpoint(Endpoint::V2Meta, get_meta);
+    reg.api_endpoint(Endpoint::V2Count, count);
+    reg.api_endpoint(Endpoint::V2DoctypeRpc, doctype_rpc);
+    reg.api_endpoint(Endpoint::V2Logout, logout);
+    reg.api_endpoint(Endpoint::V2DocMethod, doc_method);
+    for ep in [
+        Endpoint::V2DiscoveryRoot,
+        Endpoint::V2DiscoverySearch,
+        Endpoint::V2DiscoveryMethods,
+        Endpoint::V2DiscoveryMethod,
+        Endpoint::V2DiscoveryDoctypeMethods,
+        Endpoint::V2DiscoveryDoctypeMethod,
+    ] {
+        reg.api_endpoint(ep, discovery);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn slice_python() {
+        let rows = vec![json!(1), json!(2), json!(3)];
+        assert_eq!(py_slice_to(rows.clone(), 2), vec![json!(1), json!(2)]);
+        assert_eq!(py_slice_to(rows.clone(), 0), Vec::<Json>::new());
+        assert_eq!(py_slice_to(rows.clone(), -1), vec![json!(1), json!(2)]);
+        assert_eq!(py_slice_to(rows.clone(), -5), Vec::<Json>::new());
+        assert_eq!(py_slice_to(rows, 10).len(), 3);
+    }
+}

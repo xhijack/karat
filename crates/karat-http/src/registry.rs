@@ -102,6 +102,119 @@ pub enum ParamType {
     /// dict, dan None ditolak (dicek ke oracle: `1.5`, `1e30`, `[]`, `{}`, `None` ditolak; `100.0` -> 100,
     /// `True` -> 1, `"1"` -> `"1"`).
     StrOrInt,
+    /// Union umum `a | b | ...` (`TypeAdapter(a | b)` pydantic smart union, mode lax). Anggota dicoba strict dulu
+    /// sesuai urutan, lalu lax sesuai urutan; teks tipe di pesan = anggota digabung ` | ` (str Python 3.14 untuk
+    /// `types.UnionType`). Tabel koersi dicek ke pydantic oracle (docs/m2/api.md 2.5).
+    Union(&'static [Atom]),
+}
+
+/// Anggota union pydantic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Atom {
+    /// `str`: hanya string (lax pun tidak menerima angka atau bool).
+    Str,
+    /// `int`: strict hanya int; lax bool -> 0/1, float bulat dalam rentang int64, string angka (`" 1 "`, `"1.0"`).
+    Int,
+    /// `bool`: strict hanya bool; lax int/float 0/1, string `0/1/true/false/yes/no/on/off/t/f/y/n` (tanpa strip).
+    Bool,
+    /// `None`.
+    None,
+    /// `list` tanpa parameter.
+    List,
+    /// `list[a | b]`: setiap elemen divalidasi union dalam.
+    ListOf(&'static [Atom]),
+    /// `dict[str, typing.Any]` (key JSON selalu string).
+    DictStrAny,
+}
+
+impl Atom {
+    fn display(self) -> String {
+        match self {
+            Atom::Str => "str".into(),
+            Atom::Int => "int".into(),
+            Atom::Bool => "bool".into(),
+            Atom::None => "None".into(),
+            Atom::List => "list".into(),
+            Atom::ListOf(inner) => format!("list[{}]", union_display(inner)),
+            Atom::DictStrAny => "dict[str, typing.Any]".into(),
+        }
+    }
+
+    /// Validasi satu anggota; `strict` = pass pertama smart union.
+    fn validate(self, v: &Json, strict: bool) -> Option<Json> {
+        match self {
+            Atom::Str => v.is_string().then(|| v.clone()),
+            Atom::None => v.is_null().then_some(Json::Null),
+            Atom::List => v.is_array().then(|| v.clone()),
+            Atom::ListOf(inner) => {
+                let Json::Array(items) = v else {
+                    return None;
+                };
+                items
+                    .iter()
+                    .map(|it| validate_union(inner, it))
+                    .collect::<Option<Vec<Json>>>()
+                    .map(Json::Array)
+            }
+            Atom::DictStrAny => v.is_object().then(|| v.clone()),
+            Atom::Int => match v {
+                Json::Number(n) if n.is_i64() || n.is_u64() => Some(v.clone()),
+                _ if strict => None,
+                Json::Bool(b) => Some(Json::from(i64::from(*b))),
+                Json::Number(n) => n.as_f64().and_then(float_as_int).map(Json::from),
+                Json::String(s) => lax_int_str(s).map(Json::from),
+                _ => None,
+            },
+            Atom::Bool => match v {
+                Json::Bool(_) => Some(v.clone()),
+                _ if strict => None,
+                Json::Number(n) => match n.as_f64() {
+                    Some(0.0) => Some(Json::Bool(false)),
+                    Some(1.0) => Some(Json::Bool(true)),
+                    _ => None,
+                },
+                Json::String(s) => match s.to_ascii_lowercase().as_str() {
+                    "0" | "false" | "no" | "off" | "f" | "n" => Some(Json::Bool(false)),
+                    "1" | "true" | "yes" | "on" | "t" | "y" => Some(Json::Bool(true)),
+                    _ => None,
+                },
+                _ => None,
+            },
+        }
+    }
+}
+
+/// Teks union seperti `str(a | b)` Python 3.14.
+fn union_display(atoms: &[Atom]) -> String {
+    atoms
+        .iter()
+        .map(|a| a.display())
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
+/// Smart union pydantic: strict per anggota sesuai urutan, lalu lax sesuai urutan.
+fn validate_union(atoms: &[Atom], v: &Json) -> Option<Json> {
+    atoms
+        .iter()
+        .find_map(|a| a.validate(v, true))
+        .or_else(|| atoms.iter().find_map(|a| a.validate(v, false)))
+}
+
+/// `int` lax dari string: spasi tepi dibuang, bilangan bulat atau desimal berpecahan nol (`"1.0"` -> 1).
+fn lax_int_str(s: &str) -> Option<i64> {
+    let t = s.trim();
+    if let Ok(i) = t.parse::<i64>() {
+        return Some(i);
+    }
+    if !t.is_empty()
+        && t.bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'-' | b'+'))
+        && let Ok(f) = t.parse::<f64>()
+    {
+        return float_as_int(f);
+    }
+    None
 }
 
 /// Satu parameter fungsi Python.
@@ -265,10 +378,22 @@ impl MethodSpec {
 
     /// `get_newargs` lalu `transform_parameter_types`, lalu cek argumen wajib (TypeError Python).
     pub fn bind(&self, form_dict: &Map<String, Json>) -> Result<Args, FrappeError> {
+        self.call_bind(Vec::new(), form_dict)
+    }
+
+    /// `frappe.call(fn, *args, **kwargs)` (`frappe/__init__.py:call`): `get_newargs` atas `kwargs`, lalu wrapper
+    /// `validate_argument_types` (`typing_validations.py:transform_parameter_types`: posisional digabung kwargs,
+    /// kwargs menang, divalidasi sesuai urutan signature), lalu binding CPython `fn(*args, **newargs)`: `got
+    /// multiple values for argument` untuk kwarg yang sudah terikat posisional, lalu argumen wajib yang hilang.
+    pub fn call_bind(
+        &self,
+        args: Vec<Json>,
+        kwargs: &Map<String, Json>,
+    ) -> Result<Args, FrappeError> {
         let mut newargs: Map<String, Json> = if self.kwargs {
-            form_dict.clone()
+            kwargs.clone()
         } else {
-            form_dict
+            kwargs
                 .iter()
                 .filter(|(k, _)| self.params.iter().any(|p| p.name == k.as_str()))
                 .map(|(k, v)| (k.clone(), v.clone()))
@@ -278,39 +403,70 @@ impl MethodSpec {
         newargs.shift_remove("ignore_permissions");
         newargs.shift_remove("flags");
 
-        if !newargs.is_empty() {
+        let positional: Vec<&Param> = self.params.iter().filter(|p| !p.keyword_only).collect();
+        if args.len() > positional.len() {
+            return Err(FrappeError::new(
+                ExcType::TypeError,
+                format!(
+                    "{}() takes {} positional argument{} but {} were given",
+                    self.py_name,
+                    positional.len(),
+                    if positional.len() == 1 { "" } else { "s" },
+                    args.len()
+                ),
+            ));
+        }
+        let mut pos_args = args;
+        if !(pos_args.is_empty() && newargs.is_empty()) {
             for p in &self.params {
                 if p.ty == ParamType::Any {
                     continue;
                 }
-                let Some(value) = newargs.get(p.name) else {
+                let in_kwargs = newargs.contains_key(p.name);
+                let pos_idx = positional
+                    .iter()
+                    .position(|q| q.name == p.name)
+                    .filter(|i| *i < pos_args.len());
+                let value = match (in_kwargs, pos_idx) {
+                    (true, _) => newargs.get(p.name),
+                    (false, Some(i)) => pos_args.get(i),
+                    (false, None) => None,
+                };
+                let Some(value) = value else {
                     continue;
                 };
                 match coerce(p, value) {
                     Ok(v) => {
-                        newargs.insert(p.name.to_owned(), v);
+                        if in_kwargs {
+                            newargs.insert(p.name.to_owned(), v);
+                        } else if let Some(i) = pos_idx {
+                            pos_args[i] = v;
+                        }
                     }
-                    Err(()) => {
-                        return Err(FrappeError::new(
-                            ExcType::FrappeTypeError,
-                            format!(
-                                "Argument '{}' in '{}.{}' should be of type '{}' but got '{}' instead.",
-                                p.name,
-                                self.py_module,
-                                self.py_name,
-                                type_display(p),
-                                py_type_name(value)
-                            ),
-                        ));
-                    }
+                    Err(()) => return Err(self.type_error(p, py_type_name(value))),
                 }
             }
+        }
+
+        // Binding CPython: posisional dulu, lalu keyword.
+        let mut bound: Map<String, Json> = Map::new();
+        for (p, v) in positional.iter().zip(pos_args) {
+            bound.insert(p.name.to_owned(), v);
+        }
+        for (k, v) in newargs {
+            if bound.contains_key(&k) {
+                return Err(FrappeError::new(
+                    ExcType::TypeError,
+                    format!("{}() got multiple values for argument '{k}'", self.py_name),
+                ));
+            }
+            bound.insert(k, v);
         }
 
         let missing_pos: Vec<&str> = self
             .params
             .iter()
-            .filter(|p| p.required && !p.keyword_only && !newargs.contains_key(p.name))
+            .filter(|p| p.required && !p.keyword_only && !bound.contains_key(p.name))
             .map(|p| p.name)
             .collect();
         if !missing_pos.is_empty() {
@@ -319,13 +475,34 @@ impl MethodSpec {
         let missing_kw: Vec<&str> = self
             .params
             .iter()
-            .filter(|p| p.required && p.keyword_only && !newargs.contains_key(p.name))
+            .filter(|p| p.required && p.keyword_only && !bound.contains_key(p.name))
             .map(|p| p.name)
             .collect();
         if !missing_kw.is_empty() {
             return Err(missing_error(&self.py_name, "keyword-only", &missing_kw));
         }
-        Ok(Args(newargs))
+        Ok(Args(bound))
+    }
+
+    /// `raise_type_error(func, arg, type, value)`: `FrappeTypeError` dengan nama tipe nilai `value_type`
+    /// (`qualified_name(type(value))`, mis. `frappe.types.frappedict._dict` untuk hasil `frappe.parse_json`).
+    pub fn type_error(&self, p: &Param, value_type: &str) -> FrappeError {
+        FrappeError::new(
+            ExcType::FrappeTypeError,
+            format!(
+                "Argument '{}' in '{}.{}' should be of type '{}' but got '{}' instead.",
+                p.name,
+                self.py_module,
+                self.py_name,
+                type_display(p),
+                value_type
+            ),
+        )
+    }
+
+    /// Parameter bernama `name`.
+    pub fn param(&self, name: &str) -> Option<&Param> {
+        self.params.iter().find(|p| p.name == name)
     }
 }
 
@@ -373,11 +550,16 @@ fn type_display(p: &Param) -> String {
         ParamType::IntOrBool => "int | bool",
         ParamType::StrOrListOfDict => "str | list[dict[str, typing.Any]]",
         ParamType::StrOrInt => "str | int",
+        ParamType::Union(atoms) => return with_none(union_display(atoms), p.default_none),
     };
-    if p.default_none {
+    with_none(base.to_owned(), p.default_none)
+}
+
+fn with_none(base: String, default_none: bool) -> String {
+    if default_none {
         format!("{base} | None")
     } else {
-        base.to_owned()
+        base
     }
 }
 
@@ -459,6 +641,7 @@ fn coerce(p: &Param, v: &Json) -> Result<Json, ()> {
             Json::Number(n) => n.as_f64().and_then(float_as_int).map(Json::from).ok_or(()),
             _ => Err(()),
         },
+        ParamType::Union(atoms) => validate_union(atoms, v).ok_or(()),
     }
 }
 
@@ -536,6 +719,9 @@ pub enum RegistryError {
     DuplicateAuthEvents,
     #[error("endpoint API {0:?} didaftarkan dua kali")]
     DuplicateApiEndpoint(Endpoint),
+    /// Endpoint REST baca tanpa handler (`karat-desk` belum mendaftarkannya).
+    #[error("endpoint API {0:?} belum didaftarkan (karat_desk::register)")]
+    MissingApiEndpoint(Endpoint),
 }
 
 /// Registry method, override, lapisan sesi, dan route halaman web.
@@ -920,6 +1106,105 @@ mod tests {
                 )
             );
         }
+    }
+
+    /// Tabel koersi `TypeAdapter(...).validate_python(v)` pydantic oracle (8 Des 2026, docs/m2/api.md 2.5).
+    #[test]
+    fn union_smart_seperti_pydantic() {
+        const INT_STR: &[Atom] = &[Atom::Int, Atom::Str];
+        const BOOL_INT: &[Atom] = &[Atom::Bool, Atom::Int];
+        const INT_BOOL: &[Atom] = &[Atom::Int, Atom::Bool];
+        const FIELDS: &[Atom] = &[
+            Atom::Str,
+            Atom::ListOf(&[Atom::Str, Atom::DictStrAny]),
+            Atom::None,
+        ];
+        const OR_FILTERS: &[Atom] = &[
+            Atom::Str,
+            Atom::ListOf(&[Atom::List]),
+            Atom::DictStrAny,
+            Atom::None,
+        ];
+        let v = |atoms: &[Atom], x: Json| validate_union(atoms, &x);
+        assert_eq!(v(INT_STR, json!(true)), Some(json!(1)));
+        assert_eq!(v(INT_STR, json!(2.0)), Some(json!(2)));
+        assert_eq!(v(INT_STR, json!(1.5)), None);
+        assert_eq!(v(INT_STR, json!(null)), None);
+        assert_eq!(v(INT_STR, json!("1")), Some(json!("1")));
+        assert_eq!(v(INT_STR, json!(1e30)), None);
+        assert_eq!(v(BOOL_INT, json!(1)), Some(json!(1)));
+        assert_eq!(v(BOOL_INT, json!(1.0)), Some(json!(true)));
+        assert_eq!(v(BOOL_INT, json!(2.0)), Some(json!(2)));
+        assert_eq!(v(BOOL_INT, json!("1")), Some(json!(true)));
+        assert_eq!(v(BOOL_INT, json!("1.0")), Some(json!(1)));
+        assert_eq!(v(BOOL_INT, json!(" 1 ")), Some(json!(1)));
+        assert_eq!(v(BOOL_INT, json!("t")), Some(json!(true)));
+        assert_eq!(v(BOOL_INT, json!("abc")), None);
+        assert_eq!(v(BOOL_INT, json!("")), None);
+        assert_eq!(v(INT_BOOL, json!("1")), Some(json!(1)));
+        assert_eq!(v(INT_BOOL, json!(1.0)), Some(json!(1)));
+        assert_eq!(v(INT_BOOL, json!("off")), Some(json!(false)));
+        assert_eq!(
+            v(FIELDS, json!(["a", {"b": 1}])),
+            Some(json!(["a", {"b": 1}]))
+        );
+        assert_eq!(v(FIELDS, json!([1])), None);
+        assert_eq!(v(FIELDS, json!(["a", ["b"]])), None);
+        assert_eq!(v(FIELDS, json!({"a": 1})), None);
+        assert_eq!(v(OR_FILTERS, json!([["a"]])), Some(json!([["a"]])));
+        assert_eq!(v(OR_FILTERS, json!(["a"])), None);
+        assert_eq!(v(OR_FILTERS, json!({})), Some(json!({})));
+        assert_eq!(
+            union_display(FIELDS),
+            "str | list[str | dict[str, typing.Any]] | None"
+        );
+        assert_eq!(
+            union_display(OR_FILTERS),
+            "str | list[list] | dict[str, typing.Any] | None"
+        );
+    }
+
+    /// `frappe.call(fn, *args, **kwargs)`: tipe divalidasi dulu (kwargs menang), lalu `got multiple values`.
+    #[test]
+    fn call_bind_posisional_dan_kwargs() {
+        let sp = MethodSpec::new("frappe.client.get_list", noop).params(&[
+            Param::required("doctype", ParamType::Str),
+            Param::with_default(
+                "limit_page_length",
+                ParamType::Union(&[Atom::Int, Atom::Str]),
+            ),
+        ]);
+        let a = sp
+            .call_bind(
+                vec![json!("KT Simple")],
+                &form(json!({"limit_page_length": true, "x": 1})),
+            )
+            .unwrap();
+        assert_eq!(
+            Json::Object(a.into_map()),
+            json!({"doctype": "KT Simple", "limit_page_length": 1})
+        );
+        let e = sp
+            .call_bind(
+                vec![json!("KT Simple")],
+                &form(json!({"doctype": "KT Simple"})),
+            )
+            .unwrap_err();
+        assert_eq!(e.exc, ExcType::TypeError);
+        assert_eq!(
+            e.message,
+            "get_list() got multiple values for argument 'doctype'"
+        );
+        // Tipe kwarg yang salah dilaporkan sebelum `got multiple values`.
+        let e = sp
+            .call_bind(vec![json!("KT Simple")], &form(json!({"doctype": 5})))
+            .unwrap_err();
+        assert_eq!(e.exc, ExcType::FrappeTypeError);
+        let e = sp.call_bind(vec![json!(5)], &Map::new()).unwrap_err();
+        assert_eq!(
+            e.message,
+            "Argument 'doctype' in 'frappe.client.get_list' should be of type 'str' but got 'int' instead."
+        );
     }
 
     #[test]

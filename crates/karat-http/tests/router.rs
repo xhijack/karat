@@ -397,16 +397,38 @@ async fn options_api_route_dan_v2() {
     assert_eq!(res.status, 404);
     assert_eq!(res.body, r#"{"exc_type":"DoesNotExistError"}"#);
 
+    // `/api/v2/method/ping` memanggil `frappe.ping` langsung, metode apa pun (api/v2.py:url_rules).
     let res = send(
         &r,
-        req("GET", "/api/v2/method/ping")
+        req("PATCH", "/api/v2/method/ping")
             .body(Body::empty())
             .unwrap(),
     )
     .await;
+    assert_eq!(res.status, 200);
+    assert_eq!(res.body, r#"{"data":"pong"}"#);
+
+    // Rute tanpa slash akhir dengan metode salah: 405 werkzeug dengan `Allow`.
+    let res = send(
+        &r,
+        req("PUT", "/api/resource/KT%20Simple")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(res.status, 405);
+    assert_eq!(res.header("allow"), Some("GET, QUERY, HEAD, POST"));
+    assert_eq!(res.header("content-type"), Some("text/html; charset=utf-8"));
+
+    // Path v2 tak dikenal: DoesNotExistError format v2.
+    let res = send(&r, req("GET", "/api/v2/nope").body(Body::empty()).unwrap()).await;
+    assert_eq!(res.status, 404);
+    assert_eq!(res.body, r#"{"errors":[{"type":"DoesNotExistError"}]}"#);
+
+    // `/api/v2/mcp`: D-4 (S-HTTP-19) dalam format error v2.
+    let res = send(&r, req("POST", "/api/v2/mcp").body(Body::empty()).unwrap()).await;
     assert_eq!(res.status, 501);
     assert_eq!(res.json()["errors"][0]["type"], "NotImplementedError");
-    assert_eq!(res.json()["errors"][0]["message"], "Karat M1: API v2");
     assert!(res.json().get("messages").is_none());
 
     let res = send(&r, req("PUT", "/desk").body(Body::empty()).unwrap()).await;

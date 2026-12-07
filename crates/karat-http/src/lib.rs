@@ -7,10 +7,14 @@
 //! M2 (tahap S1): jembatan antar crate [`bridge`] ([`PermBridge`], [`AuthEvents`], [`MethodCaller`]) dan slot
 //! endpoint REST ([`Registry::api_endpoint`], [`Endpoint`]).
 //!
+//! M2 (tahap S11): router werkzeug `/api` ([`api::route`]), v2 RPC ([`api::rpc_v2`]), `frappe.call` atas registry
+//! ([`api::Dispatcher`] sebagai [`MethodCaller`]), union pydantic ([`ParamType::Union`], [`Atom`]).
+//!
 //! Komposisi (kontrak antar-tahap): crate fitur mengekspor `pub fn register(reg: &mut Registry)` dan, bila
 //! punya route di luar siklus Frappe (aset statis, socket.io), `pub fn routes() -> Router<AppState>`.
 //! `karat-cli` memanggil semuanya lalu [`app`].
 
+pub mod api;
 pub mod bridge;
 pub mod builtin;
 pub mod form;
@@ -30,7 +34,7 @@ pub use bridge::{
     ApiArgs, ApiHandler, AuthEvents, AuthLog, Endpoint, MethodCaller, PermBridge, call_method,
 };
 pub use registry::{
-    Args, MethodHandler, MethodResult, MethodSet, MethodSpec, Param, ParamType, Registry,
+    Args, Atom, MethodHandler, MethodResult, MethodSet, MethodSpec, Param, ParamType, Registry,
     RegistryError, WebHandler, WebMatch,
 };
 pub use session::SessionLayer;

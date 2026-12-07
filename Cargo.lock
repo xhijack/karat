@@ -1176,6 +1176,7 @@ dependencies = [
  "karat-doc",
  "karat-http",
  "karat-meta",
+ "karat-perm",
  "karat-sdk",
  "minijinja",
  "minijinja-contrib",

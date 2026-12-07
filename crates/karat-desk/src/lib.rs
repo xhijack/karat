@@ -7,14 +7,20 @@
 //! Method meta (tahap S4): `frappe.desk.form.load.getdoctype` ([`form_load`]),
 //! `frappe.desk.listview.get_list_settings` ([`listview`]), `frappe.model.utils.user_settings.get/save`
 //! ([`user_settings`]); loader dan cache meta ada di `karat-meta`.
+//!
+//! REST API baca dan `frappe.client` baca (tahap S11 M2): [`client`] (`frappe.client.get_list`, `get_count`, `get`,
+//! `get_value`, `get_single_value`, `has_permission`, `get_doc_permissions`, `get_time_zone`, `is_document_amended`)
+//! dan [`rest`] (handler endpoint `/api/resource` dan `/api/v2`, didaftarkan lewat `Registry::api_endpoint`).
 
 pub mod boot;
+pub mod client;
 pub mod deferred_insert;
 pub mod form;
 pub mod form_load;
 pub mod listview;
 pub mod misc;
 pub mod reportview;
+pub mod rest;
 pub mod user_settings;
 pub mod www;
 
@@ -26,6 +32,8 @@ pub fn register(reg: &mut karat_http::Registry) {
     listview::register(reg);
     misc::register(reg);
     reportview::register(reg);
+    client::register(reg);
+    rest::register(reg);
     user_settings::register(reg);
 }
 

@@ -140,12 +140,13 @@ pub fn report_error(ctx: &mut Ctx, err: &FrappeError, status: u16) -> Response {
             if allow_traceback {
                 error_log.insert("exception".into(), Json::String(err.to_string()));
             }
-            // `_link_error_with_message_log`: pesan dengan `__frappe_exc_id` sama pindah ke error.
-            if let Some(id) = &err.exc_id
-                && let Some(pos) = ctx
-                    .message_log
-                    .iter()
-                    .position(|m| m.exc_id.as_deref() == Some(id.as_str()))
+            // `_link_error_with_message_log`: pesan pertama dengan `__frappe_exc_id` sama pindah ke error.
+            // Exception tanpa `frappe.throw` (`getattr(exc, "__frappe_exc_id", None)` = None) menautkan pesan
+            // pertama yang juga tanpa id (`None == None`, docs/m2/api.md 2.4).
+            if let Some(pos) = ctx
+                .message_log
+                .iter()
+                .position(|m| m.exc_id.as_deref() == err.exc_id.as_deref())
             {
                 let msg = ctx.message_log.remove(pos);
                 if let Json::Object(fields) = msg.to_json() {

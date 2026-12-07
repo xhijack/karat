@@ -13,6 +13,8 @@
 //!
 //! [`SessionLayer::resume`]: crate::session::SessionLayer::resume
 
+use crate::api::route::{self, Matched};
+use crate::bridge::{ApiArgs, Endpoint};
 use crate::form::make_form_dict;
 use crate::pymodule::{self, Lookup};
 use crate::registry::{MethodSpec, RegistryError, WebHandler};
@@ -151,6 +153,7 @@ async fn cycle(
     let mut ctx = Ctx::new(site.clone(), head, state.clock.clone(), system_settings);
     ctx.ext.insert(state.paths.clone());
     crate::bridge::install(&state.registry, &mut ctx);
+    crate::api::Dispatcher::install(&state, &mut ctx);
 
     let result = run(&state, &mut ctx, body, body_read).await;
     // NFR-4: user setelah autentikasi (juga untuk jalur keluar karena commit gagal di bawah).
@@ -175,7 +178,7 @@ async fn cycle(
             (res, None)
         }
         Err(Failure::Frappe(err)) => {
-            let res = handle_exception(&state, &mut ctx, err);
+            let res = handle_exception(&state, &mut ctx, err).await;
             rollback(&mut ctx).await;
             (res, None)
         }
@@ -396,35 +399,77 @@ fn form_cmd(ctx: &Ctx) -> Option<String> {
 }
 
 /// `frappe.api.handle(request)` untuk prefix `/api`, `/api/v1`, `/api/v2` (`API_URL_MAP`, `strict_slashes`
-/// False, `merge_slashes` False).
+/// False, `merge_slashes` False): `bind_to_environ().match()`, `NotFound` -> `DoesNotExistError` tanpa pesan,
+/// `MethodNotAllowed` lolos sebagai halaman werkzeug 405, lalu `data = endpoint(**arguments)` ->
+/// `frappe.response["data"]` bila bukan `None`.
 async fn api_handle(state: &AppState, ctx: &mut Ctx, path: &str) -> Result<Outcome, Failure> {
     // STUB S-HTTP-08: System Settings `log_api_requests` tidak menulis API Request Log.
-    let rest = path.strip_prefix("/api").unwrap_or(path);
-    if rest.starts_with("/v2/") || rest == "/v2" {
-        // STUB S-HTTP-09: REST API v2 (FR-API-2, M2).
-        return Err(ctx.not_implemented("API v2").into());
+    let method = ctx.request.method.clone();
+    let (endpoint, args) = match route::match_api(path, &method) {
+        Matched::Hit { endpoint, args } => (endpoint, ApiArgs(args)),
+        Matched::MethodNotAllowed(allow) => {
+            return Err(Failure::Http(werkzeug::method_not_allowed(&allow)));
+        }
+        // `except NotFound: raise frappe.DoesNotExistError`.
+        Matched::NotFound => return Err(FrappeError::new(ExcType::DoesNotExistError, "").into()),
+    };
+    let data = match endpoint {
+        Endpoint::V1Rpc => {
+            // `api/v1.py:handle_rpc_call`: `method.split("/")[0]`, `form_dict.cmd = method`, `handler.handle()`.
+            let full = args.get("method").unwrap_or_default();
+            let cmd = full.split('/').next().unwrap_or(full).to_owned();
+            ctx.form_dict
+                .insert("cmd".into(), Json::String(cmd.clone()));
+            handler_handle(state, ctx, &cmd).await?;
+            return Ok(Outcome::Json);
+        }
+        Endpoint::V2Rpc => {
+            let m = args.get("method").unwrap_or_default().to_owned();
+            rpc_v2(state, ctx, &m).await?
+        }
+        // `frappe.ping` dipanggil langsung (tanpa cek whitelist dan metode HTTP).
+        Endpoint::V2Ping => Some(Json::String("pong".into())),
+        // `api/v2.py:login`: login terjadi implisit (`auth.py` hanya untuk `/api/method/login`), tidak berbuat apa pun.
+        Endpoint::V2Login => None,
+        ep => match state.registry.api_handler(ep) {
+            Some(handler) => handler(ctx, args).await?,
+            None => return Err(unported_endpoint(ctx, ep).into()),
+        },
+    };
+    if let Some(data) = data {
+        ctx.response.insert("data".into(), data);
     }
-    let rest = rest
-        .strip_prefix("/v1")
-        .filter(|r| r.starts_with('/'))
-        .unwrap_or(rest);
-    if let Some(method) = rest.strip_prefix("/method/")
-        && !method.is_empty()
-        && !method.starts_with('/')
-    {
-        // `api/v1.py:handle_rpc_call`.
-        let cmd = method.split('/').next().unwrap_or(method).to_owned();
-        ctx.form_dict
-            .insert("cmd".into(), Json::String(cmd.clone()));
-        handler_handle(state, ctx, &cmd).await?;
-        return Ok(Outcome::Json);
+    Ok(Outcome::Json)
+}
+
+/// Endpoint REST tanpa handler terdaftar (D-4 sempit, routing tetap nyata).
+fn unported_endpoint(ctx: &mut Ctx, ep: Endpoint) -> FrappeError {
+    match ep {
+        Endpoint::V1Create
+        | Endpoint::V1Update
+        | Endpoint::V1Delete
+        | Endpoint::V2Create
+        | Endpoint::V2Update
+        | Endpoint::V2Delete => {
+            // STUB S-HTTP-16: rute tulis v1 (POST/PUT/DELETE resource) dan v2 (POST/PATCH/PUT/DELETE document), M3.
+            ctx.not_implemented(format!("endpoint tulis {ep:?}"))
+        }
+        Endpoint::V2RunDocMethod => {
+            // STUB S-HTTP-17: `run_doc_method` (dokumen di memori + method controller), M3/M6.
+            ctx.not_implemented("api/v2.py:run_doc_method")
+        }
+        Endpoint::V2Mcp => {
+            // STUB S-HTTP-19: server MCP (`frappe/mcp`), keputusan U4 (M7 dinilai).
+            ctx.not_implemented("/api/v2/mcp")
+        }
+        Endpoint::V2UploadFile => {
+            // STUB S-HTTP-20: `handler.upload_file` lewat v2 (FR-API-7, M4).
+            ctx.not_implemented("/api/v2/method/upload_file")
+        }
+        // Endpoint baca didaftarkan `karat-desk` (`karat serve` selalu memasangnya); registry tanpa crate itu adalah
+        // kesalahan komposisi, seperti renderer website yang hilang.
+        other => FrappeError::internal(RegistryError::MissingApiEndpoint(other)),
     }
-    if rest.starts_with("/resource/") {
-        // STUB S-HTTP-10: REST API v1 resource (FR-API-1, M2/M3).
-        return Err(ctx.not_implemented("/api/resource").into());
-    }
-    // `except NotFound: raise frappe.DoesNotExistError`.
-    Err(FrappeError::new(ExcType::DoesNotExistError, "").into())
 }
 
 /// `frappe/handler.py:handle`.
@@ -443,8 +488,13 @@ async fn handler_handle(state: &AppState, ctx: &mut Ctx, cmd: &str) -> FrappeRes
 async fn execute_cmd(state: &AppState, ctx: &mut Ctx, cmd: &str) -> FrappeResult<Option<Json>> {
     let cmd = state.registry.resolve_override(cmd).to_owned();
     // DEV-4: Server Script tipe API tidak dicari.
-    let spec = get_attr(state, ctx, &cmd).await?;
-    is_whitelisted(ctx, &spec)?;
+    let spec = get_attr(state, ctx, &cmd, Rpc::V1).await?;
+    call_whitelisted(ctx, &spec).await
+}
+
+/// `is_whitelisted(method)`, `is_valid_http_method(method)`, lalu `frappe.call(method, **frappe.form_dict)`.
+async fn call_whitelisted(ctx: &mut Ctx, spec: &MethodSpec) -> FrappeResult<Option<Json>> {
+    is_whitelisted(ctx, spec)?;
     if !spec.methods.allows(&ctx.request.method) {
         return Err(ctx.permission_error());
     }
@@ -452,9 +502,37 @@ async fn execute_cmd(state: &AppState, ctx: &mut Ctx, cmd: &str) -> FrappeResult
     (spec.handler)(ctx, args).await
 }
 
-/// `handler.py:get_attr` + `frappe.get_attr`, dibungkus `Failed to get method for command ...`.
-async fn get_attr(state: &AppState, ctx: &mut Ctx, cmd: &str) -> FrappeResult<Arc<MethodSpec>> {
-    if cmd.contains('.') {
+/// `api/v2.py:handle_rpc_call(method)` setelah path lengkap (lihat [`crate::api::rpc_v2`]).
+pub(crate) async fn rpc_v2(
+    state: &AppState,
+    ctx: &mut Ctx,
+    method: &str,
+) -> FrappeResult<Option<Json>> {
+    let method = state.registry.resolve_override(method).to_owned();
+    // DEV-4: Server Script tipe API (`_api`) tidak dicari.
+    let spec = get_attr(state, ctx, &method, Rpc::V2).await?;
+    call_whitelisted(ctx, &spec).await
+}
+
+/// Versi jalur RPC: menentukan pemuatan fungsi dan teks `Failed to get method ...`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rpc {
+    /// `handler.py:get_attr`: tanpa titik = `globals()` milik `frappe/handler.py`; pesan `Failed to get method for
+    /// command {cmd} with {e}`.
+    V1,
+    /// `frappe.get_attr` langsung (app = segmen pertama, juga tanpa titik); pesan `Failed to get method {method}
+    /// with {e}`.
+    V2,
+}
+
+/// `handler.py:get_attr` (v1) atau `frappe.get_attr` (v2), dibungkus `Failed to get method ...`.
+async fn get_attr(
+    state: &AppState,
+    ctx: &mut Ctx,
+    cmd: &str,
+    rpc: Rpc,
+) -> FrappeResult<Arc<MethodSpec>> {
+    if cmd.contains('.') || rpc == Rpc::V2 {
         let app = cmd.split('.').next().unwrap_or("");
         let installed = karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?;
         if !installed.iter().any(|a| a == app) {
@@ -462,26 +540,29 @@ async fn get_attr(state: &AppState, ctx: &mut Ctx, cmd: &str) -> FrappeResult<Ar
                 ExcType::AppNotInstalledError,
                 format!("App {app} is not installed"),
             );
-            return Err(failed_to_get_method(ctx, cmd, &inner.message));
+            return Err(failed_to_get_method(ctx, cmd, &inner.message, rpc));
         }
     }
-    if let Some(spec) = state.registry.get(cmd) {
+    if let Some(spec) = state.registry.get(cmd)
+        && (rpc == Rpc::V1 || cmd.contains('.'))
+    {
         return Ok(spec.clone());
     }
     let (module, attr) = match cmd.rsplit_once('.') {
         Some((m, a)) => (m, a),
+        None if rpc == Rpc::V2 => ("", cmd),
         None => ("frappe.handler", cmd),
     };
     let found = pymodule::lookup(&state.apps, module, attr);
     let exists = matches!(found, Lookup::Function { .. } | Lookup::Other);
     if !exists {
-        let reason = if cmd.contains('.') {
+        let reason = if cmd.contains('.') || rpc == Rpc::V2 {
             found.error_text().unwrap_or_default()
         } else {
             // `globals()[cmd]` milik `frappe/handler.py` -> KeyError, `str(e) == "'cmd'"`.
             format!("'{cmd}'")
         };
-        return Err(failed_to_get_method(ctx, cmd, &reason));
+        return Err(failed_to_get_method(ctx, cmd, &reason, rpc));
     }
     Err(unported(ctx, cmd, module, attr, found))
 }
@@ -515,11 +596,12 @@ fn session_expired(ctx: &Ctx) -> bool {
         .is_some_and(karat_core::pystr::truthy)
 }
 
-fn failed_to_get_method(ctx: &mut Ctx, cmd: &str, reason: &str) -> FrappeError {
-    ctx.throw(
-        ExcType::ValidationError,
-        format!("Failed to get method for command {cmd} with {reason}"),
-    )
+fn failed_to_get_method(ctx: &mut Ctx, cmd: &str, reason: &str, rpc: Rpc) -> FrappeError {
+    let msg = match rpc {
+        Rpc::V1 => format!("Failed to get method for command {cmd} with {reason}"),
+        Rpc::V2 => format!("Failed to get method {cmd} with {reason}"),
+    };
+    ctx.throw(ExcType::ValidationError, msg)
 }
 
 /// Pesan `is_whitelisted` untuk fungsi yang tidak boleh dipanggil.
@@ -570,8 +652,14 @@ fn has_html_tags(s: &str) -> bool {
         .any(|w| w[0] == b'<' && w[1].is_ascii_alphabetic())
 }
 
-/// `app.py:handle_exception` untuk exception non-Werkzeug.
-fn handle_exception(state: &AppState, ctx: &mut Ctx, mut err: FrappeError) -> Response {
+/// `app.py:application` cabang `except`: `HTTPException` werkzeug dari dalam endpoint (mis. `NotFound("Method x
+/// not found")` dari `Document.is_whitelisted`) dijawab `e.get_response()` (HTML, walau klien meminta JSON);
+/// selain itu `handle_exception(e)` yang dibungkus `permissions.py:handle_does_not_exist_error`.
+async fn handle_exception(state: &AppState, ctx: &mut Ctx, err: FrappeError) -> Response {
+    if err.is_http_exception() {
+        return werkzeug::not_found(&err.message);
+    }
+    let mut err = crate::bridge::handle_does_not_exist_error(ctx, err).await;
     ctx.absorb_pending_message(&mut err);
     let status = err.http_status_code();
     state.session.on_error(ctx, &err);

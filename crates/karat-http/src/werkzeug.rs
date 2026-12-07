@@ -8,6 +8,7 @@ use axum::response::Response;
 
 pub const NOT_FOUND_DESCRIPTION: &str = "The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again.";
 pub const TOO_LARGE_DESCRIPTION: &str = "The data value transmitted exceeds the capacity limit.";
+pub const METHOD_NOT_ALLOWED_DESCRIPTION: &str = "The method is not allowed for the requested URL.";
 pub const INTERNAL_ERROR_DESCRIPTION: &str = "The server encountered an internal error and was unable to complete your request. Either the server is overloaded or there is an error in the application.";
 
 /// `markupsafe.escape`.
@@ -51,6 +52,23 @@ pub fn not_found(description: &str) -> Response {
     response(StatusCode::NOT_FOUND, "Not Found", description)
 }
 
+/// `MethodNotAllowed(valid_methods)`: halaman 405 dengan header `Allow` (`", ".join(valid_methods)`). Urutan
+/// `valid_methods` upstream berasal dari `set` Python (`StateMachineMatcher.match`, `have_match_for`); Karat memakai
+/// urutan rule (DEV-18).
+pub fn method_not_allowed(valid_methods: &[&str]) -> Response {
+    let mut res = response(
+        StatusCode::METHOD_NOT_ALLOWED,
+        "Method Not Allowed",
+        METHOD_NOT_ALLOWED_DESCRIPTION,
+    );
+    if !valid_methods.is_empty()
+        && let Ok(v) = HeaderValue::from_str(&valid_methods.join(", "))
+    {
+        res.headers_mut().insert(header::ALLOW, v);
+    }
+    res
+}
+
 pub fn too_large() -> Response {
     response(
         StatusCode::PAYLOAD_TOO_LARGE,
@@ -79,6 +97,17 @@ mod tests {
             "<!doctype html>\n<html lang=en>\n<title>404 Not Found</title>\n<h1>Not Found</h1>\n<p>unknown.localhost does not exist.</p>\n"
         );
         assert_eq!(b.len(), 120);
+    }
+
+    #[test]
+    fn method_not_allowed_153_byte() {
+        let res = method_not_allowed(&["GET", "HEAD"]);
+        assert_eq!(res.status(), StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(res.headers()[header::ALLOW], "GET, HEAD");
+        assert_eq!(
+            body(405, "Method Not Allowed", METHOD_NOT_ALLOWED_DESCRIPTION).len(),
+            153
+        );
     }
 
     #[test]
