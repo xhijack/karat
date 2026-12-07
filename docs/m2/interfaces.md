@@ -189,7 +189,7 @@ pub type ApiHandler = for<'a> fn(&'a mut Ctx, ApiArgs) -> BoxFuture<'a, MethodRe
 | S3 | **Selesai**: bagian 8 | — |
 | S5 (**selesai**) | `karat_meta::query_env::{CtxEnv, AdminQueryEnv}`, `karat_db::query::{ast, dynamic, mysqldb, exec}` | Lihat bagian 10 |
 | S7 | `karat_db::query::dbutil` (`get_value`, `get_values`, `get_single_value`, `exists`, `count`, ...), `Tx::{savepoint, rollback_to, release_savepoint}` | query.md 7.2 |
-| S8 | `karat_perm::{roles, rights, role, user_perm, share, check, errors, fields, query, cache, boot}`, `karat_sdk::perm_hooks::{HasPermissionHook, QueryConditionHook}` | perm.md 7.2 |
+| S8 (selesai) | `karat_perm::{roles, rights, role, user_perm, share, check, errors, fields, query, cache, hooks, boot, bridge}`, `karat_sdk::perm_hooks::{HasPermissionHook, QueryConditionHook, register_has_permission, register_query_conditions}` | Lihat bagian 9 |
 | S11 | router `karat_http::api::route`, `api_handle`, `ParamType::Union(&[Atom])`, `MethodSpec::call`, `MethodCaller` registry | api.md 7.2–7.3 |
 | S12 | `karat_auth::{authz::validate_auth, b64, crypto, hooks}`, `AuthEvents` di `karat-doc/src/activity_log.rs` | auth.md 7.3–7.5 |
 | S13 | `karat_meta::{clear_doctype_cache, metadata_version}`, cache `bootinfo` | meta.md 7.2, infra.md 2.4 |
@@ -268,6 +268,60 @@ site oracle, mengosongkan `<DB>|*` setiap kali DB dipulihkan, dan memakai penand
 `karat.fixture-hash`. `scripts/ci.sh` tahap rust mengekspor `KARAT_TEST_REDIS` (uji `crates/karat-db/tests/
 cache_redis.rs`, prefix acak `karat_test_<pid>_<n>|`); tahap oracle juga `make redis-up`; tahap difftest/e2e-karat
 mensyaratkan PING.
+
+## 9. Permission: `karat-perm` (tahap S8, FR-PERM-1..7, M2-D16)
+
+Semua fungsi menerima `user` eksplisit bila upstream menerimanya; yang upstream baca dari session (`frappe.get_roles()`
+tanpa argumen, `Meta.get_masked_fields`, `Document.get_permlevel_access`, `get_user_permission_default`) memakai
+`ctx.user`. Cache per request di `ctx.ext` (`karat_perm::cache::clear(ctx)` membuangnya).
+
+```rust
+// check: permissions.py:has_permission (+ dekorator log), get_doc_permissions, has_controller_permissions
+pub struct HasPerm<'a> { doctype, ptype, target: Target<'a>, user: Option<&'a str>, parent_doctype, print_logs, ignore_share }
+HasPerm::new(dt, ptype).doc(&doc) | .name("n") .user("u") .parent(Some("P")) .quiet()   // default print_logs=True
+pub enum Target<'a> { None, Name(&'a str), Doc(&'a Document) }      // Name: dimuat seperti frappe.get_lazy_doc
+pub fn has_permission<'a>(ctx: &'a mut Ctx, req: HasPerm<'a>) -> BoxFuture<'a, FrappeResult<bool>>;
+pub async fn get_doc_permissions(ctx, doc: &Document, user: Option<&str>, ptype: Option<&str>) -> FrappeResult<DocPerms>; // .to_json() = docinfo.permissions
+pub async fn load_doc(ctx, doctype, name) -> FrappeResult<Document>;   // baris + child; tidak ada: DoesNotExistError ber-doctype
+// errors
+pub async fn check_doctype_permission(ctx, doctype, ptype) -> FrappeResult<()>;  // message_log, disable_traceback, error_message
+pub async fn has_permission_or_throw(ctx, req: HasPerm) -> FrappeResult<bool>;    // frappe.has_permission(throw=True)
+pub async fn check_permission(ctx, doc: &Document, ptype) -> FrappeResult<()>;    // Document.check_permission
+// roles / role / rights
+pub async fn get_roles(ctx, user) -> FrappeResult<Arc<Vec<String>>>;  roles::{session_roles, is_system_user, user_type,
+    get_doctype_roles(meta, access_type), only_for(ctx, &[roles], message), check_app_permission(ctx)}
+pub async fn get_role_permissions(ctx, meta: &DocMeta, user, is_owner) -> FrappeResult<Arc<RolePerms>>; // .to_json(): if_owner, has_if_owner_enabled, hak
+role::{allow_everything, only_has_select_perm, compute_role_permissions}; rights::{STD_RIGHTS, doctype_ptype_map, get_rights}
+// user_perm / share
+pub async fn get_user_permissions(ctx, user) -> FrappeResult<Arc<UserPerms>>;  // .to_json() = boot user.user_permissions
+user_perm::{filter_allowed_docs_for_doctype, get_allowed_docs_for_doctype, get_user_default(ctx, key, user, &defaults),
+    not_in_user_permission(ctx, key, &value, user), is_a_user_permission_key, scrub, unscrub}
+share::{get_shared(ctx, dt, user, &rights, share_name, limit), get_shared_doctypes, get_users(ctx, &doc) /* docinfo.shared */}
+// fields
+fields::{permlevel_access(ctx, meta, ptype, parenttype, user), get_permission_type(ctx, dt, parent, user),
+    permitted_fieldnames, permitted_fields(ctx, dt, parenttype, user, Option<PlanType>, ignore_virtual),
+    filterable_fields(ctx, dt, parenttype, Option<PlanType>, user), masked_fields(ctx, meta, parenttype) /* session */,
+    mask_field_value(fieldtype, options, &Value), mask_fields(ctx, &mut doc),
+    apply_fieldlevel_read_permissions(ctx, &mut doc) -> MaskedNames}   // MaskedNames: field ber-mask (serializer jangan cast ke 0)
+// query: jawaban mesin query (bagian 5)
+pub struct PermEnv<'c>;  PermEnv::new(ctx, user: Option<&str>)   // QueryEnv + QueryPermission; perm() = Some(self)
+query::{plan(ctx, user, PlanRequest), doc_plan(ctx, user, DocPlanRequest), conditions(ctx, user, CondRequest),
+    requires_owner_constraint(&RolePerms), user_permission_conditions(..)}
+// boot, bridge, hooks
+boot::{build_permissions(ctx, user, &roles) -> PermLists, PermLists::entries(), active_domains};
+pub struct Bridge;  // impl karat_http::PermBridge; bridge::list_values(ctx, dt, fields, filters) = DatabaseQuery::execute_dicts + PermEnv
+hooks::{hook_paths, call_has_permission, call_query_conditions, permission_query_conditions, PORTED_HAS_PERMISSION, PORTED_QUERY}
+```
+
+- Pemasangan (S9): `reg.perm_bridge(Arc::new(karat_perm::Bridge))` di `karat-cli`; mesin query ber-permission:
+  `let mut env = karat_perm::PermEnv::new(ctx, user); DatabaseQuery { doctype }.execute(&mut env, &args, &mut log)`.
+- `getdoc`/`frappe.client.get`/REST read (S9/S11): `check_permission(ctx, &doc, "read")` lalu
+  `apply_fieldlevel_read_permissions(ctx, &mut doc)`; `docinfo.permissions` = `get_doc_permissions(ctx, &doc, None,
+  None)`; dokumen tidak ada: `check_doctype_permission` + `clear_last_message` + `[]`.
+- `boot/user.rs` (S9): ganti `get_roles`, `build_permissions`, `doctype_ptype_map`, `user_permissions` dengan versi
+  `karat-perm` (salinan M1 di `karat-desk` lalu dihapus; S-BOOT-20).
+- Uji pembanding oracle: `crates/karat-perm/tests/perm_db.rs` (fixture `tests/data/perm.oracle.json`, pembangkit
+  `gen_perm_oracle.py`; bangkitkan ulang bila snapshot berubah).
 
 ## 10. Mesin query fondasi (tahap S5, FR-DB-1, FR-DB-4, FR-PERM-5 mesin)
 
