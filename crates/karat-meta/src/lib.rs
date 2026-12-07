@@ -1,7 +1,155 @@
-//! Memuat dan meng-cache meta efektif, invalidasi lintas proses
+//! Memuat dan meng-cache meta efektif (FR-META-1, FR-META-4).
 //!
-//! Titik komposisi (docs/m1/decisions.md, "Kontrak antar-tahap"): `karat-cli` memanggil [`register`].
-//! Daftarkan `getdoctype`, `get_list_settings`, `user_settings.save` di sini.
+//! Port `frappe/model/meta.py` (`get_meta`, `Meta.process`, `sort_fields`, ...), `frappe/desk/form/meta.py`
+//! (`FormMeta`), `frappe/desk/form/load.py:get_meta_bundle`, dan `frappe/model/utils/user_settings.py`.
+//! Endpoint whitelisted (`getdoctype`, `get_list_settings`, `user_settings.get/save`) ada di `karat-desk`.
+//!
+//! Antarmuka untuk tahap lain:
+//!
+//! - [`get_meta`]: `frappe.get_meta(doctype)` (cache per site, D-1).
+//! - [`get_form_meta`] dan [`get_meta_bundle`]: `FormMeta`/`get_meta_bundle` untuk `getdoctype` dan
+//!   `boot.docs` (meta Page + Has Role).
+//! - [`get_parent_dt`], [`is_table`].
+//! - [`user_settings`]: `get_user_settings`/`update_user_settings` (dipakai juga `save_user_settings` reportview).
 
-/// Daftarkan method, lapisan sesi, dan halaman web crate ini.
+mod cache;
+pub mod cast;
+pub mod dashboard;
+mod error;
+pub mod form;
+pub mod include;
+pub mod loader;
+pub mod modules;
+pub mod schema;
+pub mod sort;
+pub mod user_settings;
+
+pub use error::MetaError;
+pub use form::{Asset, FormMeta};
+
+use karat_core::{Ctx, DocMeta, Site, Value};
+use serde_json::Value as Json;
+use std::sync::Arc;
+
+/// Crate ini tidak mendaftarkan method; endpoint meta ada di `karat-desk` (`karat_desk::register`).
 pub fn register(_reg: &mut karat_http::Registry) {}
+
+/// `frappe.get_meta(doctype, cached=True)`: dari cache per site, atau dimuat lalu disimpan dengan key
+/// `meta.name`.
+pub async fn get_meta(ctx: &mut Ctx, doctype: &str) -> Result<Arc<DocMeta>, MetaError> {
+    if let Some(m) = cache::of(&ctx.site).meta(doctype) {
+        return Ok(m);
+    }
+    get_meta_uncached(ctx, doctype).await
+}
+
+/// `frappe.get_meta(doctype, cached=False)`: selalu dibaca dari DB, hasilnya tetap disimpan ke cache.
+pub async fn get_meta_uncached(ctx: &mut Ctx, doctype: &str) -> Result<Arc<DocMeta>, MetaError> {
+    let meta = Arc::new(loader::load_meta(ctx, doctype).await?);
+    cache::of(&ctx.site).set_meta(meta.clone());
+    Ok(meta)
+}
+
+/// `frappe.desk.form.meta.get_meta(doctype)`: `FormMeta` dari cache `doctype_form_meta::<doctype>`, atau dibangun
+/// dari meta yang baru dibaca DB. Dengan `developer_mode` tidak di-cache dan memakai meta ber-cache.
+pub async fn get_form_meta(ctx: &mut Ctx, doctype: &str) -> Result<Arc<FormMeta>, MetaError> {
+    let cache = cache::of(&ctx.site);
+    if ctx.site.config.truthy("developer_mode") {
+        let meta = get_meta(ctx, doctype).await?;
+        let form = Arc::new(form::build(ctx, (*meta).clone()).await?);
+        // Upstream memutasi dokumen link meta ber-cache (atribut `added`); simpan meta hasil FormMeta.
+        cache.set_meta(form.meta.clone());
+        return Ok(form);
+    }
+    if let Some(f) = cache.form(doctype) {
+        return Ok(f);
+    }
+    let meta = loader::load_meta(ctx, doctype).await?;
+    let form = Arc::new(form::build(ctx, meta).await?);
+    // `FormMeta(doctype, cached=False)` memanggil `frappe.get_meta(doctype, cached=False)`, yang juga mengisi
+    // cache meta; objek child-nya dipakai bersama sehingga atribut `added` dari dashboard ikut terlihat.
+    cache.set_meta(form.meta.clone());
+    cache.set_form(doctype, form.clone());
+    Ok(form)
+}
+
+/// `frappe/desk/form/load.py:get_meta_bundle(doctype)`: form meta DocType lalu form meta setiap child table
+/// (field Table/Table MultiSelect, urutan field), `as_dict(no_nulls=True)`. DocType target Link tidak ikut.
+pub async fn get_meta_bundle(ctx: &mut Ctx, doctype: &str) -> Result<Vec<Json>, MetaError> {
+    let form = get_form_meta(ctx, doctype).await?;
+    let masked = form::masked_fields(ctx, &form.meta)?;
+    let mut bundle = vec![Json::Object(form.to_json(true, &masked))];
+    let children: Vec<String> = form
+        .meta
+        .fields
+        .iter()
+        .filter(|df| karat_core::meta::is_table_fieldtype(df.fieldtype()))
+        .map(|df| df.options().unwrap_or_default().to_owned())
+        .collect();
+    for child in children {
+        let child_form = get_form_meta(ctx, &child).await?;
+        // `as_dict(no_nulls=True, parenttype=doctype)`: parenttype hanya memengaruhi `masked_fields`.
+        let masked = form::masked_fields(ctx, &child_form.meta)?;
+        bundle.push(Json::Object(child_form.to_json(true, &masked)));
+    }
+    Ok(bundle)
+}
+
+/// `frappe.is_table(doctype)`: nama ada di daftar DocType `istable=1` (cache `is_table`, peka huruf).
+pub async fn is_table(ctx: &mut Ctx, doctype: &str) -> Result<bool, MetaError> {
+    let cache = cache::of(&ctx.site);
+    let tables = match cache.is_table() {
+        Some(t) => t,
+        None => {
+            let rows = karat_db::sql(
+                &mut ctx.db,
+                "SELECT `name` FROM `tabDocType` WHERE `istable` = 1",
+                &[],
+            )
+            .await?;
+            let names: Vec<String> = rows
+                .into_iter()
+                .filter_map(|r| match r.get("name") {
+                    Some(Value::Str(s)) => Some(s.clone()),
+                    _ => None,
+                })
+                .collect();
+            let names = Arc::new(names);
+            cache.set_is_table(names.clone());
+            names
+        }
+    };
+    Ok(tables.iter().any(|t| t == doctype))
+}
+
+/// `frappe.model.meta.get_parent_dt(dt)`: parent DocType yang punya field Table ke `dt` (DocField dengan
+/// `creation` terbaru; Custom Field tidak dicari). `""` bila `dt` bukan child table atau tidak dipakai.
+pub async fn get_parent_dt(ctx: &mut Ctx, doctype: &str) -> Result<String, MetaError> {
+    if !is_table(ctx, doctype).await? {
+        return Ok(String::new());
+    }
+    let rows = karat_db::sql(
+        &mut ctx.db,
+        "SELECT `parent` FROM `tabDocField` WHERE `fieldtype` IN (?, ?) AND `options` = ? \
+         ORDER BY `creation` DESC LIMIT 1",
+        &[
+            Value::from("Table"),
+            Value::from("Table MultiSelect"),
+            Value::from(doctype),
+        ],
+    )
+    .await?;
+    Ok(rows
+        .first()
+        .and_then(|r| match r.get("parent") {
+            Some(Value::Str(s)) => Some(s.clone()),
+            _ => None,
+        })
+        .unwrap_or_default())
+}
+
+/// Buang cache meta dan form meta (`clear_doctype_cache`) untuk satu DocType atau semuanya. Belum ada pemanggil
+/// di M1 (tidak ada jalur yang mengubah DocType); invalidasi lintas proses menyusul di M2 (FR-META-3).
+pub fn clear_cache(site: &Site, doctype: Option<&str>) {
+    cache::of(site).clear(doctype);
+}
