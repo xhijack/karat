@@ -1,6 +1,6 @@
 //! Skema skenario YAML: format SPEC.md lampiran C, diperluas (lihat `docs/difftest.md`).
 
-use crate::path::ExpectPath;
+use crate::path::{ExpectPath, Root};
 use crate::template;
 use indexmap::IndexMap;
 use serde::Deserialize;
@@ -68,8 +68,13 @@ pub struct Step {
     /// `body.docs[0].name`, `raw`, `cookies`.
     pub expect_same: Vec<String>,
     /// Path array yang dibandingkan sebagai multiset (urutan upstream tidak deterministik).
+    /// Boleh memakai `[*]`.
     #[serde(default)]
     pub unordered: Vec<String>,
+    /// Path objek yang urutan key-nya tidak dibandingkan (key dari `set` Python: v2
+    /// `fields=["*"]`, `expand`; M2-D11). Boleh memakai `[*]`, mis. `body.data[*]`. Tidak rekursif.
+    #[serde(default)]
+    pub unordered_keys: Vec<String>,
     /// Nilai yang disimpan per sisi untuk langkah berikutnya (`${nama}`).
     #[serde(default)]
     pub capture: IndexMap<String, Capture>,
@@ -183,6 +188,9 @@ impl DbCheck {
     }
 }
 
+/// Awal file skenario hasil generator (`karat-difftest gen`, docs/m2/infra.md 7.4).
+pub const GENERATED_MARK: &str = "# DIHASILKAN";
+
 /// Skenario beserta lokasinya.
 #[derive(Debug, Clone)]
 pub struct Loaded {
@@ -190,6 +198,8 @@ pub struct Loaded {
     /// Path relatif terhadap root tanpa ekstensi, pemisah `/`.
     pub rel: String,
     pub scenario: Scenario,
+    /// File diawali [`GENERATED_MARK`] (dibangkitkan, bukan tulisan tangan; plan M2 U5).
+    pub generated: bool,
 }
 
 /// Kegagalan memuat skenario.
@@ -236,6 +246,7 @@ pub fn load_all(root: &Path) -> Result<Vec<Loaded>, LoadError> {
                 path,
                 rel,
                 scenario,
+                generated: text.starts_with(GENERATED_MARK),
             })
         })
         .collect()
@@ -323,14 +334,17 @@ fn validate_one(l: &Loaded, ctx: &ValidateCtx) -> Vec<String> {
         if st.expect_same.is_empty() {
             errs.push(format!("{at}: expect_same kosong"));
         }
-        for p in st.expect_same.iter().chain(&st.unordered) {
-            if let Err(e) = ExpectPath::parse(p) {
-                errs.push(format!("{at}: path `{p}`: {e}"));
-            }
-        }
+        validate_paths(&at, st, &mut errs);
         for (name, cap) in &st.capture {
-            if let Err(e) = ExpectPath::parse(cap.path()) {
-                errs.push(format!("{at}: capture `{name}`: {e}"));
+            match ExpectPath::parse(cap.path()) {
+                Err(e) => errs.push(format!("{at}: capture `{name}`: {e}")),
+                Ok(p) if p.has_wildcard() => errs.push(format!(
+                    "{at}: capture `{name}`: `[*]` hanya untuk unordered/unordered_keys"
+                )),
+                Ok(p) if is_head(st) && p.root.is_body() => errs.push(format!(
+                    "{at}: capture `{name}`: langkah HEAD tidak punya body"
+                )),
+                Ok(_) => {}
             }
             if let Some(re) = cap.regex()
                 && let Err(e) = regex::Regex::new(re)
@@ -356,22 +370,119 @@ fn validate_one(l: &Loaded, ctx: &ValidateCtx) -> Vec<String> {
                 check_vars(&format!("{at}: db_check where"), w, &defined, &mut errs);
             }
         }
-        if let Some(dev) = &st.deviation {
-            if !is_dev_id(dev) {
-                errs.push(format!(
-                    "{at}: deviation `{dev}` tidak valid (format DEV-<n>)"
-                ));
-            } else if let Some(doc) = &ctx.deviations_doc
-                && !mentions_dev(doc, dev)
-            {
-                errs.push(format!(
-                    "{at}: deviation `{dev}` tidak ada di docs/deviations.md"
-                ));
-            }
-        }
+        validate_deviation(&at, st, ctx, &mut errs);
         defined.extend(st.capture.keys().cloned());
     }
     errs
+}
+
+/// Langkah `HEAD`: tanpa body request, dan respons tanpa body (hanya status dan header yang
+/// bermakna; runner juga memeriksa body kosong di kedua sisi).
+fn is_head(st: &Step) -> bool {
+    st.request.method == "HEAD"
+}
+
+/// Path `expect_same`, `unordered`, dan `unordered_keys` (lihat docs/difftest.md "Path").
+fn validate_paths(at: &str, st: &Step, errs: &mut Vec<String>) {
+    let head = is_head(st);
+    let lists = [
+        ("expect_same", &st.expect_same),
+        ("unordered", &st.unordered),
+        ("unordered_keys", &st.unordered_keys),
+    ];
+    for (list, paths) in lists {
+        for p in paths {
+            let path = match ExpectPath::parse(p) {
+                Ok(path) => path,
+                Err(e) => {
+                    errs.push(format!("{at}: path `{p}`: {e}"));
+                    continue;
+                }
+            };
+            if head && path.root.is_body() {
+                errs.push(format!(
+                    "{at}: {list} `{p}`: langkah HEAD tidak punya body (bandingkan status dan headers)"
+                ));
+            }
+            match list {
+                "expect_same" if path.has_wildcard() => errs.push(format!(
+                    "{at}: expect_same `{p}`: `[*]` hanya untuk unordered/unordered_keys"
+                )),
+                "unordered" | "unordered_keys" if path.is_derived() => {
+                    errs.push(format!("{at}: {list} `{p}`: `$keys`/`$len` tidak berlaku"))
+                }
+                "unordered_keys"
+                    if !matches!(path.root, Root::Body | Root::Boot | Root::Cookies) =>
+                {
+                    errs.push(format!(
+                        "{at}: unordered_keys `{p}`: hanya untuk objek di body, boot, atau cookies"
+                    ));
+                }
+                _ => {}
+            }
+        }
+    }
+    if !st.unordered_keys.is_empty() && st.expect_same.iter().any(|p| p == "raw") {
+        errs.push(format!(
+            "{at}: `raw` membandingkan urutan key byte demi byte; tidak bisa digabung dengan unordered_keys"
+        ));
+    }
+}
+
+/// Rujukan `deviation` (D-5, ADR 0002): baris tabel `| DEV-n |` harus ada dan tidak dicabut.
+/// Baris yang menyebut `` `error_shape` `` (deviasi teks error, mis. Tier B ADR 0002) mewajibkan
+/// path `error_shape` di `expect_same`; sebaliknya `error_shape` pada langkah ber-`deviation`
+/// hanya boleh dengan deviasi seperti itu, karena selisih `error_shape` tidak pernah dimaafkan
+/// deviasi (runner).
+fn validate_deviation(at: &str, st: &Step, ctx: &ValidateCtx, errs: &mut Vec<String>) {
+    let Some(dev) = &st.deviation else { return };
+    if !is_dev_id(dev) {
+        errs.push(format!(
+            "{at}: deviation `{dev}` tidak valid (format DEV-<n>)"
+        ));
+        return;
+    }
+    let Some(doc) = &ctx.deviations_doc else {
+        return;
+    };
+    let Some(row) = dev_row(doc, dev) else {
+        errs.push(format!(
+            "{at}: deviation `{dev}` tidak ada di docs/deviations.md"
+        ));
+        return;
+    };
+    if is_revoked(row) {
+        errs.push(format!(
+            "{at}: deviation `{dev}` sudah dicabut di docs/deviations.md"
+        ));
+    }
+    let needs_shape = row.contains(SHAPE_MARK);
+    let has_full_shape = st.expect_same.iter().any(|p| p == "error_shape");
+    let has_shape = st
+        .expect_same
+        .iter()
+        .any(|p| ExpectPath::parse(p).is_ok_and(|path| path.root == Root::ErrorShape));
+    if needs_shape && !has_full_shape {
+        errs.push(format!(
+            "{at}: deviation `{dev}` mewajibkan `error_shape` di expect_same (ADR 0002)"
+        ));
+    }
+    if has_shape && !needs_shape {
+        let shape_devs = dev_rows(doc)
+            .filter(|(_, r)| r.contains(SHAPE_MARK))
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>()
+            .join(", ");
+        errs.push(format!(
+            "{at}: `error_shape` dengan deviation `{dev}`: baris {dev} tidak menyebut `error_shape` \
+             (deviasi teks error ADR 0002: {})",
+            if shape_devs.is_empty() {
+                "belum ada"
+            } else {
+                shape_devs.as_str()
+            }
+        ));
+    }
 }
 
 fn validate_request(at: &str, r: &Request, defined: &HashSet<String>, errs: &mut Vec<String>) {
@@ -387,6 +498,9 @@ fn validate_request(at: &str, r: &Request, defined: &HashSet<String>, errs: &mut
         .count();
     if bodies > 1 {
         errs.push(format!("{at}: pilih satu dari json, form, body"));
+    }
+    if r.method == "HEAD" && bodies > 0 {
+        errs.push(format!("{at}: langkah HEAD tanpa body request"));
     }
     if let Some(q) = &r.query
         && !q.is_object()
@@ -449,13 +563,47 @@ fn is_dev_id(d: &str) -> bool {
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-fn mentions_dev(doc: &str, dev: &str) -> bool {
-    doc.match_indices(dev).any(|(i, _)| {
-        doc[i + dev.len()..]
-            .chars()
-            .next()
-            .is_none_or(|c| !c.is_ascii_digit())
+/// Penanda di baris deviasi yang mewajibkan path `error_shape` (lihat [`validate_deviation`]).
+pub const SHAPE_MARK: &str = "`error_shape`";
+
+/// Baris tabel `| DEV-n | ... |` di docs/deviations.md: `(id, baris)`.
+fn dev_rows(doc: &str) -> impl Iterator<Item = (&str, &str)> {
+    doc.lines().filter_map(|line| {
+        let rest = line.trim_start().strip_prefix('|')?;
+        let id = rest.split('|').next()?.trim();
+        is_dev_id(id).then_some((id, line))
     })
+}
+
+fn dev_row<'a>(doc: &'a str, dev: &str) -> Option<&'a str> {
+    dev_rows(doc).find(|(id, _)| *id == dev).map(|(_, l)| l)
+}
+
+/// Kolom deviasi diawali `**Dicabut` (mis. DEV-3).
+fn is_revoked(row: &str) -> bool {
+    row.split('|')
+        .nth(2)
+        .is_some_and(|c| c.trim_start().starts_with("**Dicabut"))
+}
+
+/// Rujukan `deviation` per DEV (urut nomor): `skenario#langkah`.
+pub fn deviation_refs(all: &[Loaded]) -> Vec<(String, Vec<String>)> {
+    let mut map: std::collections::BTreeMap<u32, (String, Vec<String>)> = Default::default();
+    for l in all {
+        for (i, st) in l.scenario.steps.iter().enumerate() {
+            if let Some(dev) = &st.deviation {
+                let n = dev
+                    .strip_prefix("DEV-")
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or(u32::MAX);
+                map.entry(n)
+                    .or_insert_with(|| (dev.clone(), Vec::new()))
+                    .1
+                    .push(format!("{}#{}", l.rel, i + 1));
+            }
+        }
+    }
+    map.into_values().collect()
 }
 
 #[cfg(test)]
@@ -468,7 +616,129 @@ mod tests {
             path: PathBuf::from(format!("scenarios/{rel}.yaml")),
             rel: rel.to_owned(),
             scenario: serde_yaml_ng::from_str(yaml).unwrap(),
+            generated: yaml.starts_with(GENERATED_MARK),
         }
+    }
+
+    fn errors_of(rel: &str, yaml: &str, devs: &str) -> String {
+        let ctx = ValidateCtx {
+            deviations_doc: Some(devs.to_owned()),
+        };
+        validate_one(&loaded(rel, yaml), &ctx).join("\n")
+    }
+
+    const DEVS: &str = "| ID | Deviasi | Alasan | Sejak |\n| --- | --- | --- | --- |\n\
+| DEV-3 | **Dicabut di M1.** Semula: x | y | M0 |\n\
+| DEV-9 | Flow launcher | D-9 | M1 |\n\
+| DEV-23 | Teks Tier B ADR 0002; langkah wajib memuat `error_shape` | biaya | M2 |\n";
+
+    #[test]
+    fn deviation_rows_revoked_and_error_shape_rule() {
+        let step = |dev: &str, expect: &str| {
+            format!(
+                "name: read/x\nsteps:\n  - name: a\n    request: {{ method: GET, path: /x }}\n    expect_same: {expect}\n    deviation: {dev}\n"
+            )
+        };
+        // Ada dan tidak dicabut.
+        assert_eq!(errors_of("read/x", &step("DEV-9", "[status]"), DEVS), "");
+        // Hanya disebut di teks, bukan baris tabel.
+        let e = errors_of("read/x", &step("DEV-4", "[status]"), "lihat DEV-4 nanti");
+        assert!(e.contains("`DEV-4` tidak ada"), "{e}");
+        let e = errors_of("read/x", &step("DEV-3", "[status]"), DEVS);
+        assert!(e.contains("sudah dicabut"), "{e}");
+        // Deviasi teks error wajib membawa error_shape, utuh.
+        let e = errors_of("read/x", &step("DEV-23", "[status, body]"), DEVS);
+        assert!(e.contains("mewajibkan `error_shape`"), "{e}");
+        let e = errors_of(
+            "read/x",
+            &step("DEV-23", "[error_shape.status, body]"),
+            DEVS,
+        );
+        assert!(e.contains("mewajibkan `error_shape`"), "{e}");
+        assert_eq!(
+            errors_of("read/x", &step("DEV-23", "[error_shape, body]"), DEVS),
+            ""
+        );
+        // error_shape dengan deviasi lain: tunjuk deviasi yang benar.
+        let e = errors_of("read/x", &step("DEV-9", "[error_shape, body]"), DEVS);
+        assert!(e.contains("deviasi teks error ADR 0002: DEV-23"), "{e}");
+        // Tanpa deviation, error_shape bebas dipakai.
+        let plain = "name: read/x\nsteps:\n  - name: a\n    request: { method: GET, path: /x }\n    expect_same: [error_shape, error_shape.count]\n";
+        assert_eq!(errors_of("read/x", plain, DEVS), "");
+    }
+
+    #[test]
+    fn head_steps_and_path_lists() {
+        let yaml = r#"
+name: read/h
+steps:
+  - name: head
+    request: { method: HEAD, path: /x, json: {a: 1} }
+    expect_same: [status, headers.content-length, body, raw, error_shape]
+    capture: { n: body.name }
+  - name: wildcard
+    request: { method: GET, path: /x }
+    expect_same: ["body.data[*].name", raw]
+    unordered: ["body.data[*].tags", "body.data.$len"]
+    unordered_keys: ["body.data[*]", status, "headers.allow", "body.data[0].$keys"]
+    capture: { m: "body.data[*]" }
+"#;
+        let e = errors_of("read/h", yaml, DEVS);
+        for needle in [
+            "langkah HEAD tanpa body request",
+            "expect_same `body`: langkah HEAD tidak punya body",
+            "expect_same `raw`: langkah HEAD tidak punya body",
+            "capture `n`: langkah HEAD tidak punya body",
+            "expect_same `body.data[*].name`: `[*]` hanya",
+            "unordered `body.data.$len`: `$keys`/`$len` tidak berlaku",
+            "unordered_keys `status`: hanya untuk objek",
+            "unordered_keys `headers.allow`: hanya untuk objek",
+            "unordered_keys `body.data[0].$keys`: `$keys`/`$len`",
+            "`raw` membandingkan urutan key",
+            "capture `m`: `[*]` hanya",
+        ] {
+            assert!(e.contains(needle), "tidak ada `{needle}` di:\n{e}");
+        }
+        assert!(!e.contains("`headers.content-length`"), "{e}");
+        assert!(!e.contains("`error_shape`: langkah HEAD"), "{e}");
+        assert!(!e.contains("unordered `body.data[*].tags`"), "{e}");
+        let ok = r#"
+name: read/h
+steps:
+  - name: head
+    request: { method: HEAD, path: /x }
+    expect_same: [status, headers.content-length]
+  - name: v2 bintang
+    request: { method: GET, path: /api/v2/document/KT Simple }
+    expect_same: [status, body]
+    unordered_keys: ["body.data[*]"]
+"#;
+        assert_eq!(errors_of("read/h", ok, DEVS), "");
+    }
+
+    #[test]
+    fn deviation_refs_and_generated_mark() {
+        let a = loaded(
+            "read/a",
+            "# DIHASILKAN: karat-difftest gen; jangan diedit\nname: read/a\nsteps:\n  - name: a\n    request: { method: GET, path: /x }\n    expect_same: [status]\n    deviation: DEV-10\n  - name: b\n    request: { method: GET, path: /x }\n    expect_same: [status]\n    deviation: DEV-9\n",
+        );
+        assert!(a.generated);
+        let b = loaded(
+            "www/b",
+            "name: www/b\nsteps:\n  - name: a\n    request: { method: GET, path: /x }\n    expect_same: [status]\n    deviation: DEV-9\n",
+        );
+        assert!(!b.generated);
+        let refs = deviation_refs(&[a, b]);
+        assert_eq!(
+            refs,
+            [
+                (
+                    "DEV-9".to_owned(),
+                    vec!["read/a#2".to_owned(), "www/b#1".to_owned()]
+                ),
+                ("DEV-10".to_owned(), vec!["read/a#1".to_owned()]),
+            ]
+        );
     }
 
     #[test]
@@ -603,9 +873,12 @@ steps:
     }
 
     #[test]
-    fn dev_mention_needs_exact_number() {
-        assert!(mentions_dev("| DEV-6 | a |", "DEV-6"));
-        assert!(!mentions_dev("| DEV-61 | a |", "DEV-6"));
+    fn dev_row_needs_exact_number() {
+        assert!(dev_row("| DEV-6 | a |", "DEV-6").is_some());
+        assert!(dev_row("| DEV-61 | a |", "DEV-6").is_none());
+        assert!(dev_row("teks DEV-6 saja", "DEV-6").is_none());
+        assert!(is_revoked("| DEV-3 | **Dicabut di M1.** x | y |"));
+        assert!(!is_revoked("| DEV-9 | Flow, **Dicabut** di tengah | y |"));
         assert_eq!(milestone_rank("M10"), Some(10));
         assert!(is_milestone("M1") && !is_milestone("M") && !is_milestone("1"));
     }

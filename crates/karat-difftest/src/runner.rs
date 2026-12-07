@@ -2,15 +2,18 @@
 //!
 //! Urutan per langkah: render request per sisi (variabel sisi itu), kirim ke sisi A lalu
 //! sisi B (serial, tidak paralel: login paralel Administrator bisa 500 di oracle), terapkan
-//! `Set-Cookie` ke jar, ambil `capture`, masker, normalisasi token bersama, bandingkan setiap
-//! path `expect_same`, lalu `db_check`.
+//! `Set-Cookie` ke jar, ambil `capture`, masker, normalisasi token bersama, urutkan path
+//! `unordered`/`unordered_keys`, bandingkan setiap path `expect_same`, lalu `db_check`.
+//!
+//! `deviation` memaafkan selisih langkah (status `DEV`), kecuali: selisih `error_shape` (ADR 0002),
+//! body pada `HEAD`, kesalahan penulisan langkah, dan semua selisih pada self-check.
 
 use crate::db::{self, DbError};
 use crate::diff::{Labels, diff_opt, drift};
 use crate::encode::{form_body, query_string, request_target};
 use crate::http::{CookieJar, HttpRequest, HttpResponse, Target, send};
 use crate::normalize::{
-    SideNorm, build_doc, mask, normalize_pair, placeholders_in, sort_unordered,
+    SideNorm, build_doc, mask, normalize_pair, placeholders_in, sort_keys_at, sort_unordered,
 };
 use crate::path::{ExpectPath, Root};
 use crate::scenario::{Capture, DbCheck, Loaded, Scenario, Step, default_password};
@@ -33,6 +36,8 @@ pub struct Config {
     pub dump_dir: Option<PathBuf>,
     pub run_id: String,
     pub timeout: Duration,
+    /// Kedua sisi oracle: `deviation` tidak memaafkan selisih (langkah wajib identik).
+    pub self_check: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +64,8 @@ pub struct ScenarioReport {
     pub path: PathBuf,
     pub user: String,
     pub milestone: String,
+    /// File hasil generator (`Loaded::generated`).
+    pub generated: bool,
     pub setup_error: Option<String>,
     pub steps: Vec<StepReport>,
 }
@@ -133,6 +140,7 @@ impl Runner {
             path: l.path.clone(),
             user: sc.user().to_owned(),
             milestone: sc.milestone().to_owned(),
+            generated: l.generated,
             setup_error: None,
             steps: Vec::new(),
         };
@@ -207,6 +215,20 @@ impl Runner {
         }
         let [ra, rb] = [&resps[0], &resps[1]];
         rep.http = Some((ra.status, rb.status));
+        // Selisih yang tidak pernah dimaafkan `deviation` (lihat dokumentasi modul).
+        let mut hard_fail = false;
+        if step.request.method == "HEAD" {
+            for (side, resp) in sides.iter().zip([ra, rb]) {
+                if !resp.body.is_empty() {
+                    hard_fail = true;
+                    rep.lines.push(format!(
+                        "HEAD: body tidak kosong di {} ({} byte)",
+                        side.target.label,
+                        resp.body.len()
+                    ));
+                }
+            }
+        }
 
         // Tahap 1: dokumen mentah + capture.
         let mut parsed = Vec::with_capacity(2);
@@ -261,17 +283,39 @@ impl Runner {
                     sort_unordered(&mut nb, &path);
                     unordered.push(path);
                 }
-                Err(e) => rep.lines.push(format!("unordered `{p}`: {e}")),
+                Err(e) => {
+                    hard_fail = true;
+                    rep.lines.push(format!("unordered `{p}`: {e}"));
+                }
+            }
+        }
+        for p in &step.unordered_keys {
+            match ExpectPath::parse(p) {
+                Ok(path) => {
+                    for (label, doc) in [(labels.a, &mut na), (labels.b, &mut nb)] {
+                        if sort_keys_at(doc, &path) > 0 {
+                            hard_fail = true;
+                            rep.lines.push(format!(
+                                "unordered_keys `{p}`: array di {label}; maksudnya `{p}[*]`?"
+                            ));
+                        }
+                    }
+                }
+                Err(e) => {
+                    hard_fail = true;
+                    rep.lines.push(format!("unordered_keys `{p}`: {e}"));
+                }
             }
         }
         let tol = sc.ts_tolerance.unwrap_or(DEFAULT_TS_TOLERANCE) as f64;
 
         let mut body_failed = false;
-        let mut raw_failed = false;
+        let mut raw_lines = Vec::new();
         for p in &step.expect_same {
             let path = match ExpectPath::parse(p) {
                 Ok(path) => path,
                 Err(e) => {
+                    hard_fail = true;
                     rep.lines.push(format!("path `{p}`: {e}"));
                     continue;
                 }
@@ -279,7 +323,7 @@ impl Runner {
             let (va, vb) = (path.extract(&na), path.extract(&nb));
             let d = diff_opt(p, va.as_ref(), vb.as_ref(), labels);
             if d.is_empty() {
-                let in_unordered = unordered.iter().any(|u| p.starts_with(u.text.as_str()));
+                let in_unordered = unordered.iter().any(|u| u.covers(&path));
                 if !in_unordered
                     && let (Some(x), Some(y)) =
                         (path.extract(&prepared[0]), path.extract(&prepared[1]))
@@ -287,20 +331,21 @@ impl Runner {
                     drift(p, &x, &y, tol, labels, &mut rep.lines);
                 }
             } else if path.root == Root::Raw {
-                raw_failed = true;
-                rep.lines.extend(d);
+                raw_lines = d;
             } else {
                 body_failed |= path.root == Root::Body;
+                // ADR 0002: bentuk error wajib sama walau teksnya dimaafkan deviasi (Tier B).
+                hard_fail |= path.root == Root::ErrorShape;
                 rep.lines.extend(d);
             }
         }
-        if raw_failed && body_failed {
-            // Selisih raw hampir selalu akibat selisih body yang sudah dilaporkan; ringkas.
-            let first_raw = rep.lines.iter().position(|x| x.starts_with("raw:"));
-            if let Some(i) = first_raw {
-                rep.lines.truncate(i);
+        if !raw_lines.is_empty() {
+            if body_failed {
+                // Selisih raw hampir selalu akibat selisih body yang sudah dilaporkan; ringkas.
                 rep.lines
                     .push("raw: berbeda (lihat selisih body di atas)".to_owned());
+            } else {
+                rep.lines.extend(raw_lines);
             }
         }
 
@@ -325,10 +370,11 @@ impl Runner {
             }
             rep.lines.extend(legend);
         }
-        rep.status = match (rep.lines.is_empty(), &step.deviation) {
+        let excused = step.deviation.is_some() && !self.cfg.self_check && !hard_fail;
+        rep.status = match (rep.lines.is_empty(), excused) {
             (true, _) => StepStatus::Pass,
-            (false, Some(_)) => StepStatus::Deviation,
-            (false, None) => StepStatus::Fail,
+            (false, true) => StepStatus::Deviation,
+            (false, false) => StepStatus::Fail,
         };
         rep
     }
@@ -680,6 +726,260 @@ steps:
         assert!(matches!(capture(&doc, &cap), Err(CaptureError::Missing(_))));
     }
 
+    /// Respons tiruan: `(status, header, body)` per `(method, target)`.
+    type Respond =
+        std::sync::Arc<dyn Fn(&str, &str) -> (u16, Vec<(String, String)>, String) + Send + Sync>;
+
+    fn request_complete(buf: &[u8]) -> bool {
+        let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
+            return false;
+        };
+        let head = String::from_utf8_lossy(&buf[..end]).to_ascii_lowercase();
+        let len = head
+            .lines()
+            .find_map(|l| l.strip_prefix("content-length:"))
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .unwrap_or(0);
+        buf.len() >= end + 4 + len
+    }
+
+    /// Server HTTP/1.1 tiruan di port acak (hanya fitur tokio `net`). Mengembalikan URL-nya.
+    async fn fake_server(respond: Respond) -> String {
+        use std::io::ErrorKind::WouldBlock;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((sock, _)) = listener.accept().await {
+                let respond = respond.clone();
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    let mut tmp = [0u8; 4096];
+                    while !request_complete(&buf) && sock.readable().await.is_ok() {
+                        match sock.try_read(&mut tmp) {
+                            Ok(0) => break,
+                            Ok(n) => buf.extend_from_slice(&tmp[..n]),
+                            Err(e) if e.kind() == WouldBlock => {}
+                            Err(_) => break,
+                        }
+                    }
+                    let head = String::from_utf8_lossy(&buf).into_owned();
+                    let mut parts = head.split(' ');
+                    let method = parts.next().unwrap_or_default().to_owned();
+                    let target = parts.next().unwrap_or_default().to_owned();
+                    let (status, headers, body) = respond(&method, &target);
+                    let mut out = format!("HTTP/1.1 {status} X\r\n");
+                    for (k, v) in headers {
+                        out.push_str(&format!("{k}: {v}\r\n"));
+                    }
+                    out.push_str(&format!(
+                        "Content-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    ));
+                    if method != "HEAD" {
+                        out.push_str(&body);
+                    }
+                    let mut data = out.as_bytes();
+                    while !data.is_empty() && sock.writable().await.is_ok() {
+                        match sock.try_write(data) {
+                            Ok(n) => data = &data[n..],
+                            Err(e) if e.kind() == WouldBlock => {}
+                            Err(_) => break,
+                        }
+                    }
+                });
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    fn json_resp(
+        status: u16,
+        body: &str,
+        extra: &[(&str, &str)],
+    ) -> (u16, Vec<(String, String)>, String) {
+        let mut h = vec![("Content-Type".to_owned(), "application/json".to_owned())];
+        h.extend(
+            extra
+                .iter()
+                .map(|(a, b)| ((*a).to_owned(), (*b).to_owned())),
+        );
+        (status, h, body.to_owned())
+    }
+
+    async fn run_pair(a: Respond, b: Respond, yaml: &str, self_check: bool) -> ScenarioReport {
+        let (ua, ub) = (fake_server(a).await, fake_server(b).await);
+        let cfg = Config {
+            a: Target::new("oracle", &ua, "oracle.localhost").unwrap(),
+            b: Target::new("karat", &ub, "karat.localhost").unwrap(),
+            a_db: None,
+            b_db: None,
+            dump_dir: None,
+            run_id: "1".into(),
+            timeout: Duration::from_secs(10),
+            self_check,
+        };
+        let l = Loaded {
+            path: PathBuf::from("scenarios/read/x.yaml"),
+            rel: "read/x".into(),
+            scenario: serde_yaml_ng::from_str(yaml).unwrap(),
+            generated: false,
+        };
+        Runner::new(cfg).run(&l).await
+    }
+
+    /// v1 Tier B (K6b ADR 0002): pesan MariaDB 1064 memuat teks SQL klien.
+    const ORACLE_1064: &str = r#"{"exception":"MySQLdb.ProgrammingError: (1064, \"You have an error in your SQL syntax; near 'REGEX x' at line 1\")","exc_type":"ProgrammingError","exc":"[\"Traceback\"]"}"#;
+    const KARAT_1064: &str = r#"{"exception":"MySQLdb.ProgrammingError: (1064, \"You have an error in your SQL syntax; near 'REGEXP ?' at line 1\")","exc_type":"ProgrammingError","exc":"[\"x\"]"}"#;
+    const KARAT_1054: &str = r#"{"exception":"MySQLdb.OperationalError: (1054, \"Unknown column 'x' in 'WHERE'\")","exc_type":"ProgrammingError","exc":"[\"x\"]"}"#;
+
+    const TIER_B: &str = r#"
+name: read/x
+steps:
+  - name: regex
+    request: { method: GET, path: /api/method/frappe.client.get_list }
+    expect_same: [error_shape, body, raw]
+    deviation: DEV-23
+"#;
+
+    fn fixed(
+        status: u16,
+        body: &'static str,
+        extra: &'static [(&'static str, &'static str)],
+    ) -> Respond {
+        std::sync::Arc::new(move |_: &str, _: &str| json_resp(status, body, extra))
+    }
+
+    #[tokio::test]
+    async fn deviation_excuses_text_but_not_error_shape() {
+        // Teks Tier B berbeda, bentuk sama: DEV.
+        let r = run_pair(
+            fixed(500, ORACLE_1064, &[]),
+            fixed(500, KARAT_1064, &[]),
+            TIER_B,
+            false,
+        )
+        .await;
+        let st = &r.steps[0];
+        assert_eq!(st.status, StepStatus::Deviation, "{:?}", st.lines);
+        assert!(st.lines.iter().any(|l| l.starts_with("body.exception")));
+        assert!(!r.failed());
+        // Kelas di exception berbeda: error_shape berbeda, deviasi tidak memaafkan.
+        let r = run_pair(
+            fixed(500, ORACLE_1064, &[]),
+            fixed(500, KARAT_1054, &[]),
+            TIER_B,
+            false,
+        )
+        .await;
+        let st = &r.steps[0];
+        assert_eq!(st.status, StepStatus::Fail, "{:?}", st.lines);
+        assert!(
+            st.lines
+                .iter()
+                .any(|l| l.contains("error_shape.exception: oracle=\"MySQLdb.ProgrammingError\"")),
+            "{:?}",
+            st.lines
+        );
+        // Status berbeda juga terlihat di error_shape.
+        let r = run_pair(
+            fixed(500, ORACLE_1064, &[]),
+            fixed(417, ORACLE_1064, &[]),
+            TIER_B,
+            false,
+        )
+        .await;
+        assert_eq!(r.steps[0].status, StepStatus::Fail);
+    }
+
+    #[tokio::test]
+    async fn self_check_does_not_excuse_deviation() {
+        let r = run_pair(
+            fixed(500, ORACLE_1064, &[]),
+            fixed(500, KARAT_1064, &[]),
+            TIER_B,
+            true,
+        )
+        .await;
+        assert_eq!(r.steps[0].status, StepStatus::Fail);
+        assert!(r.failed());
+        let same = run_pair(
+            fixed(500, ORACLE_1064, &[]),
+            fixed(500, ORACLE_1064, &[]),
+            TIER_B,
+            true,
+        )
+        .await;
+        assert_eq!(
+            same.steps[0].status,
+            StepStatus::Pass,
+            "{:?}",
+            same.steps[0].lines
+        );
+    }
+
+    #[tokio::test]
+    async fn unordered_keys_allow_and_head_end_to_end() {
+        let yaml = r#"
+name: read/x
+steps:
+  - name: v2 bintang
+    request: { method: GET, path: /api/v2/document/KT Simple }
+    expect_same: [status, body, "body.data[0].$keys"]
+    unordered_keys: ["body.data[*]"]
+  - name: tanpa unordered_keys
+    request: { method: GET, path: /api/v2/document/KT Simple }
+    expect_same: [body]
+  - name: lupa [*]
+    request: { method: GET, path: /api/v2/document/KT Simple }
+    expect_same: [status]
+    unordered_keys: [body.data]
+    deviation: DEV-14
+  - name: 405
+    request: { method: POST, path: /api/v2/doctype/KT Simple/meta }
+    expect_same: [status, headers.allow]
+  - name: head
+    request: { method: HEAD, path: /api/v2/document/KT Simple }
+    expect_same: [status, headers.content-length, headers.content-type]
+"#;
+        let a: Respond = std::sync::Arc::new(|m: &str, _: &str| match m {
+            "POST" => json_resp(405, "", &[("Allow", "GET, HEAD")]),
+            _ => json_resp(
+                200,
+                r#"{"data":[{"name":"kt-simple-seed-1","title":"Alpha","qty":1}]}"#,
+                &[],
+            ),
+        });
+        let b: Respond = std::sync::Arc::new(|m: &str, _: &str| match m {
+            "POST" => json_resp(405, "", &[("Allow", "HEAD, GET")]),
+            _ => json_resp(
+                200,
+                r#"{"data":[{"qty":1,"name":"kt-simple-seed-1","title":"Alpha"}]}"#,
+                &[],
+            ),
+        });
+        let r = run_pair(a, b, yaml, false).await;
+        let st: Vec<_> = r.steps.iter().map(|s| s.status).collect();
+        assert_eq!(
+            st,
+            [
+                StepStatus::Pass,
+                StepStatus::Fail,
+                StepStatus::Fail,
+                StepStatus::Pass,
+                StepStatus::Pass
+            ],
+            "{:#?}",
+            r.steps
+        );
+        assert!(r.steps[1].lines[0].contains("urutan key berbeda"));
+        // Salah tulis path tidak dimaafkan deviasi.
+        assert!(
+            r.steps[2].lines[0].contains("maksudnya `body.data[*]`"),
+            "{:?}",
+            r.steps[2].lines
+        );
+    }
+
     #[test]
     fn failed_report_flags() {
         let mut r = ScenarioReport {
@@ -687,6 +987,7 @@ steps:
             path: PathBuf::new(),
             user: "Guest".into(),
             milestone: "M1".into(),
+            generated: false,
             setup_error: None,
             steps: vec![StepReport {
                 name: "a".into(),

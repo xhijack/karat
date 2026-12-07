@@ -20,8 +20,8 @@ Opsi binary `karat-difftest [ROOT]` (default `scenarios`):
 
 | Opsi | Arti |
 | --- | --- |
-| `--check` | Validasi saja: skema YAML, nama = path, path `expect_same`, variabel terdefinisi, regex, nama tabel, rujukan `DEV-n` ada di `docs/deviations.md`, user dikenal |
-| `--self-check` | Sisi B = oracle (label `oracle#2`), DB sisi B = DB oracle |
+| `--check` | Validasi saja: skema YAML, nama = path, path `expect_same`/`unordered`/`unordered_keys`/`capture`, variabel terdefinisi, regex, nama tabel, user dikenal, aturan langkah `HEAD`, rujukan `deviation` (lihat "Milestone gerbang dan deviasi"). Lalu mencetak penghitung `read/**` per milestone dan daftar langkah per `DEV-n` |
+| `--self-check` | Sisi B = oracle (label `oracle#2`), DB sisi B = DB oracle. `deviation` tidak memaafkan selisih |
 | `--only TEKS` | Hanya skenario yang namanya memuat TEKS (boleh diulang) |
 | `--milestone Mn` | Skenario dengan milestone di atas `Mn` tetap dijalankan dan dilaporkan, tetapi tidak menentukan exit code. Diabaikan pada `--self-check` |
 | `--oracle-url`, `--oracle-host` | Default `http://127.0.0.1:8020`, `oracle.localhost` (env `DIFFTEST_ORACLE_URL`/`_HOST`) |
@@ -98,7 +98,8 @@ steps:
       # json: {...}            # atau body JSON
       # body: "..."            # atau body mentah (Content-Type lewat headers)
     expect_same: [status, headers.content-type, body, raw]
-    unordered: [body.message.roles]     # array yang dibandingkan sebagai multiset
+    unordered: [body.message.roles]     # array yang dibandingkan sebagai multiset ([*] boleh)
+    # unordered_keys: ["body.data[*]"]  # objek yang urutan key-nya tidak dibandingkan (tanpa raw)
     capture:
       docname: body.docs[0].name
       csrf: { path: raw, regex: 'csrf_token = "([^"]+)"', secret: CSRF }
@@ -120,15 +121,36 @@ charset=UTF-8` untuk `form`. Cookie jar dikirim otomatis bila langkah tidak menu
 | Path | Nilai |
 | --- | --- |
 | `status` | Status HTTP (angka) |
-| `headers.<nama>` | Array nilai header (nama huruf kecil). `set-cookie` diurutkan: dibandingkan sebagai multiset, karena urutan cookie hapus Frappe berasal dari `set()` Python |
+| `headers.<nama>` | Array nilai header (nama huruf kecil). `set-cookie` diurutkan: dibandingkan sebagai multiset, karena urutan cookie hapus Frappe berasal dari `set()` Python. Token tiap nilai `allow` (dipisah `, `) diurutkan: himpunan, karena werkzeug membentuk `Allow` 405 dari `set` (M2-D11, DEV-18); pemisah lain tidak dipecah, jadi format yang berbeda tetap terlihat |
 | `cookies`, `cookies.<nama>` | Isi jar setelah respons diterapkan (urutan sesuai browser) |
-| `body`, `body.<path>` | Body JSON (bila `Content-Type` memuat `json`), selain itu string. Segmen `.key`, `[0]`, `["key.titik"]`, `$keys` (daftar key berurutan), `$len` |
+| `body`, `body.<path>` | Body JSON (bila `Content-Type` memuat `json`), selain itu string. Segmen `.key`, `[0]`, `["key.titik"]`, `$keys` (daftar key berurutan, mis. `body.errors[0].$keys` untuk v2), `$len` |
 | `raw` | Teks body utuh setelah normalisasi: menangkap urutan key, spasi, escape, dan format angka byte per byte |
+| `error_shape`, `error_shape.<path>` | Bentuk error ADR 0002, dihitung dari body (lihat "error_shape") |
 | `boot`, `boot.<path>` | Hanya untuk HTML shell `/desk`: objek `frappe.boot` ternormalisasi (lihat "Boot Desk"). Segmen sama dengan `body` |
 | `shell` | Hanya untuk HTML shell `/desk`: `raw` dengan JSON boot diganti `<BOOT>` (bagian HTML di luar boot, termasuk `frappe.csrf_token`) |
 
 Path yang tidak ada di kedua sisi dianggap sama. Bila `raw` dan path `body` sama-sama berbeda, selisih `raw`
 diringkas menjadi satu baris.
+
+Segmen `[*]` (semua elemen array atau semua nilai objek) hanya berlaku di `unordered` dan `unordered_keys`;
+`--check` menolaknya di `expect_same` dan `capture`, begitu juga `$keys`/`$len` di kedua daftar itu.
+
+- `unordered: [<path array>]`: array dibandingkan sebagai multiset (diurutkan menurut teks JSON-nya setelah
+  normalisasi). Cek pergeseran timestamp dilewati di bawah path ini.
+- `unordered_keys: [<path objek>]` (M2-D11): key setiap objek yang cocok diurutkan sebelum dibandingkan, jadi isi
+  dan tipe tetap dibandingkan tetapi urutan key tidak (key dari `set` Python: v2 `fields=["*"]`,
+  `attach_expanded_links`). Tidak rekursif: objek di bawahnya tetap berurutan kecuali disebut sendiri. Hanya untuk
+  akar `body`, `boot`, `cookies`; tidak boleh digabung dengan `raw` (yang membandingkan urutan byte demi byte).
+  Path yang ternyata menunjuk array (mis. `body.data` untuk `body.data[*]`) membuat langkah FAIL. v1 dan
+  `frappe.client.get_list` dengan `["*"]` memakai urutan meta yang persis, jadi tidak memakai opsi ini.
+
+### Langkah HEAD
+
+Respons `HEAD` tidak punya body (werkzeug dan hyper sama-sama tidak mengirimnya; `Content-Length` tetap milik
+respons GET). `--check` menolak body request (`json`, `form`, `body`) dan path berakar `body`, `raw`, `boot`, `shell`
+di `expect_same`, `unordered`, `unordered_keys`, dan `capture` langkah `HEAD`; yang dibandingkan status dan header
+(`headers.content-length`, `headers.content-type`, dst.) serta `error_shape`. Runner memeriksa body kosong di kedua
+sisi; body yang tidak kosong membuat langkah FAIL walau ber-`deviation`.
 
 ## Perbandingan
 
@@ -147,9 +169,17 @@ Tiga tahap, sama untuk respons dan dump tabel:
 
 1. **Parse.** Body JSON di-parse. `_server_messages` dan `_debug_messages` (string JSON berisi array string
    JSON) di-parse dua lapis; bila bentuknya bukan string, nilainya dibungkus `{"<bukan-string>": …}`
-   supaya perbedaan tipe tetap terlihat.
+   supaya perbedaan tipe tetap terlihat. Token header `Allow` diurutkan (lihat "Path"), lalu `error_shape`
+   dihitung dari body yang belum disamarkan.
 2. **Masker.**
    - `exc` tingkat atas → `<EXC>` (isinya diabaikan, keberadaannya tetap dibandingkan; DEV-1).
+   - v2: `errors[*].exception` (traceback penuh, `utils/response.py: report_error`) → `<EXC>` di body dan
+     `raw` (DEV-1). Hanya `exception` langsung di elemen `errors` tingkat atas; `exception` v1 (baris terakhir
+     traceback) tetap dibandingkan.
+   - `Execution time: <angka> ms` (`database/database.py: Database.sql`, `debug=1`, format `{:.3f}`) →
+     `Execution time: <MS>` di `_debug_messages[*]` dan `debug[*].message`, dan di mana pun di `raw` (M2-D12).
+     Format angka selain tiga desimal tidak disamarkan. Teks SQL di sebelahnya tetap dibandingkan; langkah yang
+     teks SQL-nya memang berbeda merujuk DEV-19.
    - `__frappe_exc_id` di mana pun → `<EXC_ID>`, juga di `raw`.
    - Nilai `sid` yang dikirim sisi itu → `<SID>`. `sid=Guest` tetap literal.
    - Capture ber-`secret` (mis. token CSRF) → `<NAMA>`.
@@ -172,6 +202,28 @@ Tiga tahap, sama untuk respons dan dump tabel:
      disamarkan: nama DocField, `creation` seed, dan nilai lain dari snapshot tetap dibandingkan persis.
      Pada self-check, dokumen yang dibuat sisi A dan B sama-sama terlihat di list kedua sisi, sehingga tetap
      literal dan sama.
+
+### error_shape
+
+Akar virtual untuk ADR 0002 keputusan 3: bagian respons error yang wajib sama walau teks pesannya Tier B
+(`normalize.rs: error_shape`). Dihitung untuk setiap respons, sebelum masker:
+
+```text
+{"status": 417,
+ "exc_type": "ValidationError",          body.exc_type (v1) atau body.errors[0].type (v2)
+ "exception": "frappe.exceptions.ValidationError",
+                                         kelas di awal body.exception (v1) atau di baris exception
+                                         traceback body.errors[0].exception (v2, blok traceback terakhir)
+ "keys": ["exception", "exc_type", ...], body.$keys (urutan key body)
+ "error_keys": ["type", "exception", ...],  body.errors[0].$keys (v2)
+ "count": {"_server_messages": 1, "messages": 0, "errors": 0, "_debug_messages": 0, "debug": 0}}
+```
+
+Nilai yang tidak ada menjadi `null` (body bukan JSON: semua kecuali `status` dan `count`). Jumlah key yang tidak
+ada adalah 0, dan `null` bila nilainya bukan array. Kelas diambil dari teks sebelum `: ` bila berbentuk nama
+bertitik (`json.decoder.JSONDecodeError`, `MySQLdb.ProgrammingError`, `KeyError`), selain itu `null`. Langkah
+Tier B menulis `expect_same: [error_shape, body, …]` dengan `deviation: DEV-23`: selisih teks menjadi `DEV`,
+selisih `error_shape` tetap `FAIL`.
 
 ### Boot Desk
 
@@ -264,8 +316,19 @@ image dibangun dengan `DOCKER_BUILDKIT=0 oracle/build.sh` di server ini (lihat k
   Dengan `--milestone M1` (tahap CI `difftest`, variabel `KARAT_MILESTONE`), skenario M2 ke atas tetap
   dijalankan dan kegagalannya dicetak `GAGAL (di luar milestone gerbang…)`, tetapi tidak menggagalkan
   tahap. Self-check selalu mewajibkan semua skenario.
-- Langkah dengan `deviation: DEV-n` yang berbeda dilaporkan `DEV`, tidak `FAIL`. Rujukan wajib ada di
-  `docs/deviations.md` (dicek `--check`). Self-check tetap mewajibkan langkah itu sama.
+- Langkah dengan `deviation: DEV-n` yang berbeda dilaporkan `DEV`, tidak `FAIL`, kecuali selisihnya di
+  `error_shape`, body pada langkah `HEAD`, atau kesalahan penulisan langkah (path, `unordered_keys` yang menunjuk
+  array). Self-check (`--self-check`) tidak memaafkan selisih apa pun: langkah ber-`deviation` wajib identik di
+  kedua sisi oracle.
+- `--check` memeriksa rujukan: harus ada baris tabel `| DEV-n |` di `docs/deviations.md` (sekadar disebut di teks
+  tidak cukup) yang tidak `**Dicabut`. Baris yang menyebut `` `error_shape` `` (deviasi teks error ADR 0002, saat
+  ini DEV-23 Tier B) mewajibkan path `error_shape` utuh di `expect_same`; sebaliknya `error_shape` pada langkah
+  ber-`deviation` hanya boleh dengan deviasi seperti itu. Aturan ini berlaku untuk DEV yang ditambah M2
+  (DEV-18..DEV-23) tanpa perubahan harness: baris deviasi yang menghendakinya cukup menyebut `` `error_shape` ``.
+- `--check` mencetak penghitung `read/**` (acceptance M2: ≥150 file dengan milestone ≤ M2, ≥100 tulisan tangan;
+  plan U5): jumlah file per milestone dan berapa yang dibangkitkan (file berawalan `# DIHASILKAN`), lalu kumulatif
+  ≤ Mn dengan jumlah tulisan tangan. Ringkasan run mencetak baris yang sama ditambah jumlah yang lulus (skenario
+  unik; dengan `--repeat`, lulus berarti lulus di semua putaran). Juga dicetak daftar langkah per `DEV-n`.
 - Skenario tidak boleh dihapus, dilonggarkan, atau di-skip supaya hijau (SPEC "Aturan suite").
 
 ## Suite M1

@@ -7,9 +7,9 @@ use anyhow::{Context, bail};
 use clap::Parser;
 use karat_difftest::db::{options_from_site, options_from_url};
 use karat_difftest::http::Target;
-use karat_difftest::report::{Summary, is_gating, render};
+use karat_difftest::report::{ReadTally, Summary, is_gating, render};
 use karat_difftest::runner::{Config, Runner};
-use karat_difftest::scenario::{ValidateCtx, load_all, milestone_rank, validate};
+use karat_difftest::scenario::{ValidateCtx, deviation_refs, load_all, milestone_rank, validate};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -105,6 +105,10 @@ fn run() -> anyhow::Result<bool> {
     if cli.check {
         let steps: usize = all.iter().map(|l| l.scenario.steps.len()).sum();
         println!("{} skenario valid ({steps} langkah)", all.len());
+        println!("{}", ReadTally::from_loaded(&all).render(false));
+        for (dev, steps) in deviation_refs(&all) {
+            println!("{dev}: {} langkah ({})", steps.len(), steps.join(", "));
+        }
         return Ok(true);
     }
     let selected: Vec<_> = all
@@ -169,6 +173,7 @@ fn run() -> anyhow::Result<bool> {
         dump_dir: cli.dump.clone(),
         run_id,
         timeout: Duration::from_secs(cli.timeout),
+        self_check: cli.self_check,
     };
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
