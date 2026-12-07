@@ -14,10 +14,14 @@
 //! - `json.dumps`/`frappe.as_json`: `ensure_ascii` (`\uXXXX` huruf kecil, pasangan surrogate di atas BMP), float
 //!   `repr()` Python (`1e-05`, `1e+16`), `sort_keys` hanya untuk `frappe.as_json`.
 //!
+//! Decoder: [`orjson_loads`] dan [`parse_json`] (`frappe/utils/data.py:parse_json`), dengan pesan
+//! `orjson.JSONDecodeError` gaya yyjson untuk kesalahan yang umum (DEV-16).
+//!
 //! Input berupa `serde_json::Value`, yang dengan fitur `preserve_order` (aktif workspace-wide) menyimpan urutan
 //! sisip seperti dict Python. `Value` tidak bisa memuat NaN; NaN dari [`crate::Value::Float`] sudah menjadi
 //! `null` di `Value::to_json`, seperti orjson.
 
+use crate::error::{ExcType, FrappeError};
 use serde_json::{Number, Value as Json};
 
 #[derive(Clone, Copy)]
@@ -93,6 +97,88 @@ pub fn as_json(v: &Json) -> String {
 /// `json.dumps(obj)` Python dengan argumen default: `", "`/`": "`, urutan sisip, `ensure_ascii`.
 pub fn py_json_dumps(v: &Json) -> String {
     encode(v, PY_JSON_DUMPS)
+}
+
+/// `orjson.loads(s)` (orjson 3.x, parser yyjson). Error = isi pesan `orjson.JSONDecodeError`:
+/// `<pesan>: line L column C (char P)`. Pesan dan posisi diturunkan dari kategori error serde_json dan dicocokkan
+/// dengan keluaran oracle untuk dokumen kosong, karakter tak terduga, akhir data, isi setelah dokumen, koma akhir,
+/// dan escape tidak valid; kasus lain (angka tak hingga, nol di depan, surrogate tunggal) berbeda (DEV-16).
+pub fn orjson_loads(s: &str) -> Result<Json, String> {
+    if s.is_empty() {
+        return Err(orjson_message(
+            "Input is a zero-length, empty document",
+            s,
+            0,
+        ));
+    }
+    serde_json::from_str::<Json>(s).map_err(|e| orjson_error(s, &e))
+}
+
+/// `frappe.parse_json(val)`: string -> `orjson.loads` (gagal: `orjson.JSONDecodeError` 500), selain itu nilai
+/// apa adanya (dict menjadi `frappe._dict`, tidak terlihat dari luar).
+pub fn parse_json(v: &Json) -> Result<Json, FrappeError> {
+    match v {
+        Json::String(s) => {
+            orjson_loads(s).map_err(|m| FrappeError::new(ExcType::OrjsonJSONDecodeError, m))
+        }
+        other => Ok(other.clone()),
+    }
+}
+
+fn is_json_ws(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\r')
+}
+
+fn orjson_error(s: &str, e: &serde_json::Error) -> String {
+    if s.chars().all(is_json_ws) {
+        return orjson_message("input data is empty", s, 0);
+    }
+    if e.classify() == serde_json::error::Category::Eof {
+        return orjson_message("unexpected end of data", s, s.len());
+    }
+    let full = e.to_string();
+    let msg = full.split(" at line ").next().unwrap_or(&full);
+    let at = byte_offset(s, e.line(), e.column());
+    match msg {
+        "trailing characters" => orjson_message("unexpected content after document", s, at),
+        "trailing comma" => {
+            // serde_json menunjuk kurung penutup; yyjson menunjuk koma.
+            let comma = s[..at].rfind(',').unwrap_or(at);
+            orjson_message("trailing comma is not allowed", s, comma)
+        }
+        "invalid escape" => orjson_message("invalid escaped character in string", s, at),
+        _ => orjson_message("unexpected character", s, at),
+    }
+}
+
+/// Offset byte untuk posisi serde_json (baris dan kolom 1-based; kolom menunjuk karakter yang gagal).
+fn byte_offset(s: &str, line: usize, column: usize) -> usize {
+    let mut start = 0;
+    for _ in 1..line {
+        match s[start..].find('\n') {
+            Some(i) => start += i + 1,
+            None => break,
+        }
+    }
+    let line_end = s[start..].find('\n').map_or(s.len(), |i| start + i);
+    match s[start..line_end]
+        .char_indices()
+        .nth(column.saturating_sub(1))
+    {
+        Some((i, _)) => start + i,
+        None => line_end,
+    }
+}
+
+/// `<pesan>: line L column C (char P)` untuk offset byte `at` (posisi karakter, seperti `json.JSONDecodeError`).
+fn orjson_message(msg: &str, s: &str, at: usize) -> String {
+    let at = at.min(s.len());
+    let before = s.get(..at).unwrap_or(s);
+    let line = before.matches('\n').count() + 1;
+    let col_start = before.rfind('\n').map_or(0, |i| i + 1);
+    let column = before[col_start..].chars().count() + 1;
+    let pos = before.chars().count();
+    format!("{msg}: line {line} column {column} (char {pos})")
 }
 
 fn encode(v: &Json, style: Style) -> String {
@@ -330,6 +416,78 @@ mod tests {
         }
         assert_eq!(orjson_float(f64::NAN), "null");
         assert_eq!(py_float_repr(f64::NEG_INFINITY), "-inf");
+    }
+
+    #[test]
+    fn orjson_loads_pesan_seperti_oracle() {
+        // Keluaran `orjson.loads` di container oracle (orjson 3.x, 7 Des 2026).
+        for (input, expected) in [
+            ("abc", "unexpected character: line 1 column 1 (char 0)"),
+            (
+                "",
+                "Input is a zero-length, empty document: line 1 column 1 (char 0)",
+            ),
+            (" ", "input data is empty: line 1 column 1 (char 0)"),
+            ("[1,", "unexpected end of data: line 1 column 4 (char 3)"),
+            ("{", "unexpected end of data: line 1 column 2 (char 1)"),
+            (
+                "[1]x",
+                "unexpected content after document: line 1 column 4 (char 3)",
+            ),
+            ("\"abc", "unexpected end of data: line 1 column 5 (char 4)"),
+            ("{'a':1}", "unexpected character: line 1 column 2 (char 1)"),
+            ("nul", "unexpected end of data: line 1 column 4 (char 3)"),
+            ("[1 2]", "unexpected character: line 1 column 4 (char 3)"),
+            (
+                "{\"a\" 1}",
+                "unexpected character: line 1 column 6 (char 5)",
+            ),
+            (
+                "{\"a\":1,}",
+                "trailing comma is not allowed: line 1 column 7 (char 6)",
+            ),
+            (
+                "[1,]",
+                "trailing comma is not allowed: line 1 column 3 (char 2)",
+            ),
+            ("\n\nx", "unexpected character: line 3 column 1 (char 2)"),
+            (
+                "\"\\x\"",
+                "invalid escaped character in string: line 1 column 3 (char 2)",
+            ),
+            ("NaN", "unexpected character: line 1 column 1 (char 0)"),
+            ("tru", "unexpected end of data: line 1 column 4 (char 3)"),
+            ("[", "unexpected end of data: line 1 column 2 (char 1)"),
+            ("]", "unexpected character: line 1 column 1 (char 0)"),
+            (
+                "{\"a\":1}}",
+                "unexpected content after document: line 1 column 8 (char 7)",
+            ),
+            (
+                "[{\"route\":\"x\"},",
+                "unexpected end of data: line 1 column 16 (char 15)",
+            ),
+        ] {
+            assert_eq!(
+                orjson_loads(input).unwrap_err(),
+                expected,
+                "input {input:?}"
+            );
+        }
+        assert_eq!(orjson_loads("[{}]").unwrap(), json!([{}]));
+    }
+
+    #[test]
+    fn parse_json_seperti_frappe() {
+        assert_eq!(parse_json(&json!("[1]")).unwrap(), json!([1]));
+        assert_eq!(parse_json(&json!([1])).unwrap(), json!([1]));
+        assert_eq!(parse_json(&Json::Null).unwrap(), Json::Null);
+        let e = parse_json(&json!("abc")).unwrap_err();
+        assert_eq!(e.exc, ExcType::OrjsonJSONDecodeError);
+        assert_eq!(
+            e.exception_line(),
+            "orjson.JSONDecodeError: unexpected character: line 1 column 1 (char 0)"
+        );
     }
 
     #[test]

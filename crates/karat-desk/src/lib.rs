@@ -9,6 +9,7 @@
 //! ([`user_settings`]); loader dan cache meta ada di `karat-meta`.
 
 pub mod boot;
+pub mod deferred_insert;
 pub mod form;
 pub mod form_load;
 pub mod listview;

@@ -9,7 +9,9 @@ use crate::messages::Message;
 use std::fmt;
 
 macro_rules! exc_types {
-    ($( $(#[$doc:meta])* $variant:ident => ($module:literal, $parent:expr, $status:expr) ),* $(,)?) => {
+    (@name $variant:ident) => { stringify!($variant) };
+    (@name $variant:ident $pyname:literal) => { $pyname };
+    ($( $(#[$doc:meta])* $variant:ident $(as $pyname:literal)? => ($module:literal, $parent:expr, $status:expr) ),* $(,)?) => {
         /// Satu kelas exception (`type(e)`).
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         #[allow(clippy::enum_variant_names)]
@@ -21,9 +23,10 @@ macro_rules! exc_types {
             /// Semua kelas yang dikenal, urut seperti `frappe/exceptions.py` lalu builtin.
             pub const ALL: &'static [ExcType] = &[$(ExcType::$variant),*];
 
-            /// `type(e).__name__`, nilai `exc_type`.
+            /// `type(e).__name__`, nilai `exc_type` (default nama varian; `as "..."` bila dua kelas Python
+            /// bernama sama di modul berbeda).
             pub fn name(self) -> &'static str {
-                match self { $(ExcType::$variant => stringify!($variant),)* }
+                match self { $(ExcType::$variant => exc_types!(@name $variant $($pyname)?),)* }
             }
 
             /// `type(e).__module__`.
@@ -139,6 +142,8 @@ exc_types! {
     ZoneInfoNotFoundError => ("zoneinfo", Some(E::KeyError), None),
     /// `json.loads` gagal (mis. `user_settings.save` dengan teks bukan JSON).
     JSONDecodeError => ("json.decoder", Some(E::ValueError), None),
+    /// `orjson.loads` gagal (`utils/data.py:parse_json`); subkelas `json.JSONDecodeError`, `exc_type` sama.
+    OrjsonJSONDecodeError as "JSONDecodeError" => ("orjson", Some(E::JSONDecodeError), None),
 }
 
 impl ExcType {
@@ -335,6 +340,26 @@ mod tests {
         assert_eq!(
             FrappeError::new(ExcType::ValidationError, "baris1\nbaris2").exception_line(),
             "baris2"
+        );
+    }
+
+    #[test]
+    fn orjson_decode_error() {
+        let e = FrappeError::new(
+            ExcType::OrjsonJSONDecodeError,
+            "unexpected character: line 1 column 1 (char 0)",
+        );
+        assert_eq!(e.exc.name(), "JSONDecodeError");
+        assert_eq!(e.http_status_code(), 500);
+        assert!(e.exc.is_a(ExcType::ValueError));
+        assert_eq!(
+            e.exception_line(),
+            "orjson.JSONDecodeError: unexpected character: line 1 column 1 (char 0)"
+        );
+        // from_name memberi kelas `json.decoder` (pertama di ALL).
+        assert_eq!(
+            ExcType::from_name("JSONDecodeError"),
+            Some(ExcType::JSONDecodeError)
         );
     }
 

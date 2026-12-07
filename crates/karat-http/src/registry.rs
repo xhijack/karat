@@ -93,6 +93,9 @@ pub enum ParamType {
     /// `int | bool` (mis. `getdoctype(with_parent: int | bool = False)`): pydantic smart union mode lax, `int`
     /// dicoba dulu (`"1"`, `"1.0"`, `" 1 "` -> 1), lalu `bool` (`"true"`, `"yes"`, `"on"`, ...).
     IntOrBool,
+    /// `str | list[dict[str, Any]]` (mis. `route_history.deferred_insert(routes)`): string apa adanya, atau list
+    /// yang setiap elemennya objek JSON (key JSON selalu string). Selain itu ditolak dengan tipe nilai luar.
+    StrOrListOfDict,
 }
 
 /// Satu parameter fungsi Python.
@@ -362,6 +365,7 @@ fn type_display(p: &Param) -> String {
         ParamType::Dict => "dict",
         ParamType::List => "list",
         ParamType::IntOrBool => "int | bool",
+        ParamType::StrOrListOfDict => "str | list[dict[str, typing.Any]]",
     };
     if p.default_none {
         format!("{base} | None")
@@ -436,6 +440,11 @@ fn coerce(p: &Param, v: &Json) -> Result<Json, ()> {
             _ => Err(()),
         },
         ParamType::IntOrBool => coerce_int_or_bool(v),
+        ParamType::StrOrListOfDict => match v {
+            Json::String(_) => Ok(v.clone()),
+            Json::Array(items) if items.iter().all(Json::is_object) => Ok(v.clone()),
+            _ => Err(()),
+        },
     }
 }
 
@@ -744,6 +753,37 @@ mod tests {
             bind(json!("abc")).unwrap_err().message,
             "Argument 'with_parent' in 'frappe.desk.form.load.getdoctype' should be of type 'int | bool' but got 'str' instead."
         );
+    }
+
+    #[test]
+    fn str_or_list_of_dict() {
+        let sp = MethodSpec::new(
+            "frappe.desk.doctype.route_history.route_history.deferred_insert",
+            noop,
+        )
+        .params(&[Param::required("routes", ParamType::StrOrListOfDict)]);
+        let bind = |v: Json| sp.bind(&form(json!({ "routes": v })));
+        assert!(bind(json!("[]")).is_ok());
+        assert!(bind(json!("")).is_ok());
+        assert!(bind(json!([])).is_ok());
+        assert!(bind(json!([{"route": "x", "extra": 1}])).is_ok());
+        for (bad, got) in [
+            (json!([1]), "list"),
+            (json!([{}, "x"]), "list"),
+            (json!({"a": 1}), "dict"),
+            (json!(null), "NoneType"),
+            (json!(5), "int"),
+        ] {
+            let e = bind(bad).unwrap_err();
+            assert_eq!(e.exc, ExcType::FrappeTypeError);
+            assert_eq!(
+                e.message,
+                format!(
+                    "Argument 'routes' in 'frappe.desk.doctype.route_history.route_history.deferred_insert' \
+                     should be of type 'str | list[dict[str, typing.Any]]' but got '{got}' instead."
+                )
+            );
+        }
     }
 
     #[test]
