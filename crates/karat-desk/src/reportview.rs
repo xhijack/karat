@@ -1,0 +1,834 @@
+//! `frappe/desk/reportview.py`: `get`, `get_list`, `get_count` (FR-DESK-4 bagian list, docs/m1/reportview.md).
+//!
+//! Alur upstream yang di-port: `get_form_params` (`clean_params`, `parse_json`, `setup_group_by`,
+//! `validate_fields`, `validate_filters`), `execute` (`frappe.model.qb_query.DatabaseQuery.execute`, mesin
+//! [`karat_db::query`] mode compat), `compress` + `add_user_info`, dan `_save_user_settings`.
+//!
+//! STUB S-QUERY-01: hanya Administrator (permission dilewati); user lain D-4. STUB S-QUERY-03: cabang reportview
+//! yang belum di-port (DocType virtual, `with_link_titles` dengan data, agregat `setup_group_by`, field
+//! ekspresi SQL yang butuh `sql_metadata`, nama field filter bukan string, hook `permission_query_conditions`).
+
+use axum::http::{HeaderValue, header};
+use karat_core::{BoxFuture, Ctx, DocMeta, ExcType, FrappeError, FrappeResult, Value};
+use karat_db::query::py;
+use karat_db::query::{DatabaseQuery, ExecuteArgs, QueryError};
+use karat_http::{Args, MethodResult, MethodSpec, Registry};
+use karat_meta::user_settings::json_loads;
+use serde_json::{Map, Value as Json};
+use std::sync::Arc;
+
+/// `DISALLOWED_PARAMS`.
+const DISALLOWED_PARAMS: [&str; 7] = [
+    "cmd",
+    "data",
+    "ignore_permissions",
+    "view",
+    "user",
+    "csrf_token",
+    "join",
+];
+
+/// `Cache-Control` `get_count` bila hitungan terpotong di `limit` atau timeout.
+const COUNT_CACHE_CONTROL: &str = "private,max-age=600,stale-while-revalidate=10800";
+
+/// `frappe._dict(form_dict)` setelah `get_form_params`.
+type Data = Map<String, Json>;
+
+/// `data.doctype` sebagai teks (`None` -> `"None"`, seperti `frappe.get_meta(None)` di pesan 404).
+fn doctype_of(data: &Data) -> FrappeResult<String> {
+    match data.get("doctype") {
+        None | Some(Json::Null) => Ok("None".into()),
+        Some(Json::String(s)) => Ok(s.clone()),
+        Some(other) => Err(FrappeError::not_implemented(format!(
+            "reportview dengan doctype bertipe {}",
+            py::type_name(other)
+        ))),
+    }
+}
+
+/// `raise_invalid_field(fieldname)`.
+fn invalid_field(fieldname: &str) -> FrappeError {
+    FrappeError::throw(
+        ExcType::DataError,
+        format!("Field not permitted in query: {fieldname}"),
+    )
+}
+
+/// `json.loads(s)` dengan `JSONDecodeError` gaya Python.
+fn loads(s: &str) -> FrappeResult<Json> {
+    Ok(json_loads(s)?)
+}
+
+/// `parse_json(data)`.
+fn parse_json(data: &mut Data) -> FrappeResult<()> {
+    for key in ["filters", "applied_filters", "or_filters"] {
+        if let Some(Json::String(s)) = data.get(key)
+            && !s.is_empty()
+        {
+            let v = loads(s)?;
+            data.insert(key.into(), v);
+        }
+    }
+    if let Some(Json::String(s)) = data.get("fields")
+        && !s.is_empty()
+    {
+        let v = if s == "*" {
+            Json::Array(vec![Json::String("*".into())])
+        } else {
+            loads(s)?
+        };
+        data.insert("fields".into(), v);
+    }
+    if let Some(Json::String(s)) = data.get("docstatus") {
+        let v = loads(s)?;
+        data.insert("docstatus".into(), v);
+    }
+    let save = match data.get("save_user_settings") {
+        Some(Json::String(s)) => loads(s)?,
+        _ => Json::Bool(true),
+    };
+    data.insert("save_user_settings".into(), save);
+    for key in ["start", "page_length"] {
+        if let Some(Json::String(s)) = data.get(key) {
+            let v = Json::from(karat_core::pystr::cint_str(s));
+            data.insert(key.into(), v);
+        }
+    }
+    Ok(())
+}
+
+/// `is_standard(fieldname)`: bagian kedua `a.b` (tanpa backtick) atau nama itu sendiri ada di
+/// `default_fields`, `optional_fields`, atau `child_table_fields`.
+fn is_standard(fieldname: &str) -> bool {
+    let f = if fieldname.contains('.') {
+        fieldname.split('.').nth(1).unwrap_or("").trim_matches('`')
+    } else {
+        fieldname
+    };
+    karat_db::query::DEFAULT_FIELDS.contains(&f)
+        || karat_db::query::OPTIONAL_FIELDS.contains(&f)
+        || karat_core::meta::CHILD_TABLE_FIELDS.contains(&f)
+}
+
+/// `[\W]` Unicode (`database/schema.py:SPECIAL_CHAR_PATTERN`).
+fn has_special_char(s: &str) -> bool {
+    s.chars().any(|c| !(c.is_alphanumeric() || c == '_'))
+}
+
+/// Satu identifier `sql_metadata`: `` `isi` `` atau kata `\w+`. Mengembalikan (isi, sisa).
+fn take_ident(s: &str) -> Option<(&str, &str)> {
+    if let Some(rest) = s.strip_prefix('`') {
+        let end = rest.find('`')?;
+        return Some((&rest[..end], &rest[end + 1..]));
+    }
+    let end = s
+        .char_indices()
+        .find(|(_, c)| !(c.is_alphanumeric() || *c == '_'))
+        .map_or(s.len(), |(i, _)| i);
+    (end > 0).then(|| (&s[..end], &s[end..]))
+}
+
+/// Alias setelah kolom (`as x`, `` as `x y` ``, `as "x"`, `as 'x'`, atau ` x`): `true` bila sisa teks hanya
+/// alias.
+fn is_alias_tail(rest: &str) -> bool {
+    let t = rest.trim_start();
+    if t.is_empty() {
+        return rest.is_empty();
+    }
+    if !rest.starts_with(char::is_whitespace) {
+        return false;
+    }
+    let t = match t.get(..2) {
+        Some(p) if p.eq_ignore_ascii_case("as") && t[2..].starts_with(char::is_whitespace) => {
+            t[2..].trim_start()
+        }
+        _ => t,
+    };
+    let t = t.trim_end();
+    for q in ['`', '"', '\''] {
+        if let Some(inner) = t.strip_prefix(q) {
+            return inner.strip_suffix(q).is_some_and(|i| !i.contains(q));
+        }
+    }
+    !t.is_empty() && t.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// Satu kolom `ident` atau `ident.ident` (backtick dibuang), beserta sisa teks.
+fn take_column(s: &str) -> Option<(String, &str)> {
+    let (first, rest) = take_ident(s)?;
+    if let Some(after_dot) = rest.strip_prefix('.') {
+        let (second, rest) = take_ident(after_dot)?;
+        Some((format!("{first}.{second}"), rest))
+    } else {
+        Some((first.to_owned(), rest))
+    }
+}
+
+/// Panggilan fungsi sederhana `f(<kolom>[, ...])`/`f(*)`/`f(distinct kolom)` dengan alias opsional:
+/// kolom pertama menurut `sql_metadata`, `*` untuk `count/sum/avg(*)`. `None` bila bentuknya lain.
+fn function_column(field: &str) -> Option<String> {
+    let t = field.trim_start();
+    let (name, rest) = take_ident(t)?;
+    if name.starts_with('`') || !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
+        return None;
+    }
+    let inner_start = rest.trim_start().strip_prefix('(')?;
+    let close = inner_start.find(')')?;
+    let (inner, tail) = (&inner_start[..close], &inner_start[close + 1..]);
+    if inner.contains('(') {
+        return None;
+    }
+    let tail_ok = tail.is_empty() || is_alias_tail(tail) || is_alias_tail(&format!(" {tail}"));
+    if !tail_ok {
+        return None;
+    }
+    let first = inner.split(',').next()?.trim();
+    if first == "*" {
+        let f = field.to_lowercase();
+        let star = ["count(", "sum(", "avg("].iter().any(|p| f.contains(p));
+        return star.then(|| "*".to_owned());
+    }
+    let first = match first.get(..9) {
+        Some(p) if p.eq_ignore_ascii_case("distinct ") => first[9..].trim_start(),
+        _ => first,
+    };
+    let (col, rest) = take_column(first)?;
+    rest.trim().is_empty().then_some(col)
+}
+
+/// `extract_fieldnames(field)[0]` untuk bentuk kolom yang dipakai Desk: tanpa karakter khusus apa adanya,
+/// `` `tabX`.`f` ``/`tabX.f`/`` `f` `` dengan alias opsional menjadi `tabX.f`/`f`, dan fungsi sederhana
+/// `f(kolom)` menjadi kolom (supaya mesin query menolaknya seperti upstream). Diverifikasi terhadap
+/// `sql_metadata` oracle. Ekspresi lain dijawab D-4.
+fn extract_fieldname(field: &str) -> FrappeResult<String> {
+    if !has_special_char(field) || field == "*" {
+        return Ok(field.to_owned());
+    }
+    let parsed = take_column(field)
+        .and_then(|(col, rest)| is_alias_tail(rest).then_some(col))
+        .or_else(|| function_column(field));
+    // STUB S-QUERY-03: `sql_metadata.Parser(...).columns` untuk ekspresi SQL lain.
+    parsed.ok_or_else(|| {
+        FrappeError::not_implemented(format!("field reportview berbentuk ekspresi SQL ({field})"))
+    })
+}
+
+/// `get_parenttype_and_fieldname(field, data)` lalu `get_meta_and_docfield`: meta DocType field dan apakah
+/// field ada.
+async fn meta_and_docfield(
+    ctx: &mut Ctx,
+    field: &str,
+    data_doctype: &str,
+) -> FrappeResult<(Arc<DocMeta>, Option<String>)> {
+    let (parenttype, fieldname) = if field.contains('.') {
+        let parts: Vec<&str> = field.split('.').collect();
+        let (first, second) = (parts[0], parts.get(1).copied().unwrap_or(""));
+        let main = karat_meta::get_meta(ctx, data_doctype).await?;
+        match main.get_field(first) {
+            None if first.starts_with("tab") => (first[3..].to_owned(), second.to_owned()),
+            None => {
+                return Err(FrappeError::new(
+                    ExcType::AttributeError,
+                    "'NoneType' object has no attribute 'options'",
+                ));
+            }
+            Some(df) => (df.options().unwrap_or("None").to_owned(), second.to_owned()),
+        }
+    } else {
+        (data_doctype.to_owned(), field.trim_matches('`').to_owned())
+    };
+    let meta = karat_meta::get_meta(ctx, &parenttype).await?;
+    let has = meta
+        .get_field(&fieldname)
+        .map(|df| df.fieldname().unwrap_or_default().to_owned());
+    Ok((meta, has))
+}
+
+/// `list.remove(x)`: buang elemen pertama yang sama.
+fn remove_first(list: &mut Vec<Json>, item: &Json) {
+    if let Some(i) = list.iter().position(|x| x == item) {
+        list.remove(i);
+    }
+}
+
+/// `validate_fields(data)`.
+async fn validate_fields(ctx: &mut Ctx, data: &mut Data) -> FrappeResult<()> {
+    let doctype = doctype_of(data)?;
+    // `update_wildcard_field_param`.
+    let wildcard = match data.get("fields") {
+        Some(Json::String(s)) => s == "*",
+        Some(Json::Array(a)) => a.len() == 1 && a[0].as_str() == Some("*"),
+        _ => false,
+    };
+    if wildcard {
+        let meta = karat_meta::get_meta(ctx, &doctype).await?;
+        let parent = ["parenttype", "parent_doctype"]
+            .iter()
+            .any(|k| data.get(*k).is_some_and(py::truthy));
+        if parent && meta.istable() {
+            // STUB S-QUERY-03: field child table dengan permission parent.
+            return Err(FrappeError::not_implemented(
+                "reportview fields * untuk child table dengan parenttype",
+            ));
+        }
+        let fields = karat_db::query::permitted_fields(&meta, &doctype);
+        data.insert(
+            "fields".into(),
+            Json::Array(fields.into_iter().map(Json::String).collect()),
+        );
+    }
+
+    let mut fields = match data.get("fields") {
+        Some(Json::Array(a)) => a.clone(),
+        Some(v) if !py::truthy(v) => return Ok(()),
+        Some(other) => {
+            // STUB S-QUERY-03: `list(data.fields)` pada str/dict/angka (upstream iterasi karakter/key).
+            return Err(FrappeError::not_implemented(format!(
+                "reportview fields bertipe {}",
+                py::type_name(other)
+            )));
+        }
+        None => return Ok(()),
+    };
+    let snapshot = fields.clone();
+    for field in &snapshot {
+        let f = match field {
+            Json::Object(_) => continue,
+            Json::String(s) => s.as_str(),
+            other => {
+                return Err(FrappeError::new(
+                    ExcType::TypeError,
+                    format!(
+                        "expected string or bytes-like object, got '{}'",
+                        py::type_name(other)
+                    ),
+                ));
+            }
+        };
+        let fieldname = extract_fieldname(f)?;
+        if fieldname.is_empty() {
+            return Err(invalid_field(&fieldname));
+        }
+        let last = fieldname.rsplit('.').next().unwrap_or("").trim_matches('`');
+        if last == "_comments" {
+            remove_first(&mut fields, field);
+            continue;
+        }
+        if is_standard(&fieldname) {
+            continue;
+        }
+        let (meta, df) = meta_and_docfield(ctx, &fieldname, &doctype).await?;
+        let Some(df_name) = df else {
+            if wildcard {
+                continue;
+            }
+            return Err(invalid_field(&fieldname));
+        };
+        let Some(df) = meta.get_field(&df_name) else {
+            continue;
+        };
+        let level = df.get_int("permlevel");
+        if level > 0 {
+            // `meta.get_permlevel_access(parenttype=data.doctype)` untuk Administrator: permlevel DocPerm yang
+            // memberi read (child table memakai DocPerm parent).
+            let perms_meta = if meta.istable() {
+                karat_meta::get_meta(ctx, &doctype).await?
+            } else {
+                meta.clone()
+            };
+            let has_access = perms_meta
+                .permissions
+                .iter()
+                .any(|p| p.truthy("read") && p.get_int("permlevel") == level);
+            if !has_access {
+                remove_first(&mut fields, field);
+            }
+        }
+    }
+    data.insert("fields".into(), Json::Array(fields));
+    Ok(())
+}
+
+/// Nama field filter sebagai teks.
+fn filter_fieldname(v: &Json) -> FrappeResult<&str> {
+    v.as_str().ok_or_else(|| {
+        // STUB S-QUERY-03: `is_standard`/`get_meta_and_docfield` pada nilai bukan str.
+        FrappeError::not_implemented(format!(
+            "nama field filter reportview bertipe {}",
+            py::type_name(v)
+        ))
+    })
+}
+
+/// `validate_filters(data, filters)`.
+async fn validate_filters(ctx: &mut Ctx, doctype: &str, filters: &Json) -> FrappeResult<()> {
+    let py_err = |e: py::PyErr| FrappeError::from(QueryError::from(e));
+    if let Json::Array(conditions) = filters {
+        for condition in conditions {
+            if py::len(condition).map_err(py_err)? == 3 {
+                let first = py::index(condition, 0).map_err(py_err)?;
+                let fieldname = filter_fieldname(&first)?;
+                if is_standard(fieldname) {
+                    continue;
+                }
+                let (_, df) = meta_and_docfield(ctx, fieldname, doctype).await?;
+                if df.is_none() {
+                    return Err(invalid_field(fieldname));
+                }
+            } else {
+                let second = py::index(condition, 1).map_err(py_err)?;
+                let fieldname = filter_fieldname(&second)?;
+                if is_standard(fieldname) {
+                    continue;
+                }
+                let first = py::index(condition, 0).map_err(py_err)?;
+                let dt = match &first {
+                    Json::String(s) => s.clone(),
+                    Json::Null => "None".into(),
+                    other => {
+                        return Err(FrappeError::not_implemented(format!(
+                            "DocType filter reportview bertipe {}",
+                            py::type_name(other)
+                        )));
+                    }
+                };
+                let meta = karat_meta::get_meta(ctx, &dt).await?;
+                if meta.get_field(fieldname).is_none() {
+                    return Err(invalid_field(fieldname));
+                }
+            }
+        }
+    } else {
+        for key in py::iterate(filters).map_err(py_err)? {
+            let fieldname = filter_fieldname(&key)?;
+            if is_standard(fieldname) {
+                continue;
+            }
+            let (_, df) = meta_and_docfield(ctx, fieldname, doctype).await?;
+            if df.is_none() {
+                return Err(invalid_field(fieldname));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `get_form_params()`: `frappe._dict(form_dict)` -> `clean_params` -> `validate_args`.
+async fn get_form_params(ctx: &mut Ctx) -> FrappeResult<Data> {
+    if ctx.user != "Administrator" {
+        // STUB S-QUERY-01: permission list (role, permlevel, User Permission, share) belum di-port.
+        return Err(FrappeError::not_implemented(
+            "reportview untuk user selain Administrator",
+        ));
+    }
+    let mut data = ctx.form_dict.clone();
+    for p in DISALLOWED_PARAMS {
+        data.shift_remove(p);
+    }
+    parse_json(&mut data)?;
+    // `setup_group_by`.
+    if data.get("group_by").is_some_and(py::truthy)
+        && data.get("aggregate_function").is_some_and(py::truthy)
+    {
+        // STUB S-QUERY-03: kolom agregat `_aggregate_column` (field dict fungsi SQL).
+        return Err(FrappeError::not_implemented(
+            "reportview group_by dengan aggregate_function",
+        ));
+    }
+    validate_fields(ctx, &mut data).await?;
+    let doctype = doctype_of(&data)?;
+    for key in ["filters", "or_filters"] {
+        if let Some(f) = data.get(key).filter(|f| py::truthy(f)).cloned() {
+            validate_filters(ctx, &doctype, &f).await?;
+        }
+    }
+    data.insert("strict".into(), Json::Null);
+    Ok(data)
+}
+
+/// `is_virtual_doctype(doctype)` (`frappe.get_meta(doctype).is_virtual`).
+async fn guard_virtual(ctx: &mut Ctx, doctype: &str) -> FrappeResult<Arc<DocMeta>> {
+    let meta = karat_meta::get_meta(ctx, doctype).await?;
+    if meta.is_virtual() {
+        // STUB S-QUERY-03: `controller.get_list`/`get_count` DocType virtual.
+        return Err(FrappeError::not_implemented(format!(
+            "reportview DocType virtual {doctype}"
+        )));
+    }
+    Ok(meta)
+}
+
+/// Hook `permission_query_conditions` untuk DocType ini (Administrator pun menjalankannya upstream).
+async fn guard_permission_query_hook(ctx: &mut Ctx, doctype: &str) -> FrappeResult<()> {
+    let hooks = karat_sdk::hooks::site_hooks(&ctx.site).await?;
+    if hooks
+        .dict("permission_query_conditions")
+        .is_some_and(|d| d.contains_key(doctype))
+    {
+        // STUB S-QUERY-03: `get_permission_query_conditions` (kode Python per DocType).
+        return Err(FrappeError::not_implemented(format!(
+            "reportview DocType dengan permission_query_conditions ({doctype})"
+        )));
+    }
+    Ok(())
+}
+
+/// `reportview.execute(doctype, **args)`: `DatabaseQuery(doctype).execute(**kwargs)`.
+struct Execute {
+    doctype: String,
+    meta: Arc<DocMeta>,
+    columns: Arc<Vec<String>>,
+    args: ExecuteArgs,
+}
+
+async fn prepare_execute(ctx: &mut Ctx, data: &Data, meta: Arc<DocMeta>) -> FrappeResult<Execute> {
+    let doctype = doctype_of(data)?;
+    let mut kwargs = data.clone();
+    kwargs.shift_remove("doctype");
+    let args = ExecuteArgs::from_kwargs(kwargs)?;
+    guard_permission_query_hook(ctx, &doctype).await?;
+    let columns = karat_meta::schema::table_columns(ctx, &doctype).await?;
+    Ok(Execute {
+        doctype,
+        meta,
+        columns,
+        args,
+    })
+}
+
+/// `DatabaseQuery.execute` lalu `_save_user_settings`.
+async fn execute(
+    ctx: &mut Ctx,
+    data: &Data,
+    meta: Arc<DocMeta>,
+) -> FrappeResult<Vec<karat_db::Row>> {
+    let ex = prepare_execute(ctx, data, meta).await?;
+    let user = ctx.user.clone();
+    let rows = DatabaseQuery {
+        doctype: &ex.doctype,
+        meta: &ex.meta,
+        columns: &ex.columns,
+        session_user: &user,
+    }
+    .execute(&mut ctx.db, &ex.args)
+    .await?;
+    if ex.args.get("save_user_settings").is_some_and(py::truthy) {
+        save_user_settings(ctx, &ex.doctype, &ex.args).await?;
+    }
+    Ok(rows)
+}
+
+/// `DatabaseQuery._save_user_settings` dari `execute`: `user_settings` teks di-`json.loads` di luar `try`;
+/// sisanya selalu gagal diam-diam di upstream (`str.update`/`dict.update("{}")` melempar dan ditelan), jadi
+/// efek nyatanya hanya `get_user_settings(doctype)` yang mengisi cache `_user_settings` saat kosong.
+async fn save_user_settings(ctx: &mut Ctx, doctype: &str, args: &ExecuteArgs) -> FrappeResult<()> {
+    if let Some(Json::String(s)) = args.get("user_settings")
+        && !s.is_empty()
+    {
+        loads(s)?;
+    }
+    if doctype.is_empty() {
+        return Ok(());
+    }
+    if let Err(e) = karat_meta::user_settings::get_user_settings(ctx, doctype, false).await {
+        tracing::debug!(error = %e, "_save_user_settings ditelan seperti upstream");
+    }
+    Ok(())
+}
+
+/// Baris hasil query sebagai dict JSON.
+fn row_json(row: &karat_db::Row) -> Json {
+    Json::Object(row.iter().map(|(k, v)| (k.clone(), v.to_json())).collect())
+}
+
+/// `add_user_info(user, user_info)` untuk satu user: `frappe.get_all("User", {"name": ("in", missing)},
+/// ["full_name", "user_image", "name", "email", "time_zone"])`.
+async fn add_user_info(
+    ctx: &mut Ctx,
+    user: &str,
+    user_info: &mut Map<String, Json>,
+) -> FrappeResult<()> {
+    if user.is_empty() || user_info.contains_key(user) {
+        return Ok(());
+    }
+    let meta = karat_meta::get_meta(ctx, "User").await?;
+    let columns = karat_meta::schema::table_columns(ctx, "User").await?;
+    let args = ExecuteArgs::new()
+        .set("filters", serde_json::json!({"name": ["in", [user]]}))
+        .set(
+            "fields",
+            serde_json::json!(["full_name", "user_image", "name", "email", "time_zone"]),
+        );
+    let rows = karat_db::query::run_list(&mut ctx.db, "User", &meta, &columns, args).await?;
+    for info in rows {
+        let name = info.get("name").cloned().unwrap_or(Value::Null);
+        let key = match &name {
+            Value::Str(s) => s.clone(),
+            other => match other.to_json() {
+                Json::String(s) => s,
+                j => j.to_string(),
+            },
+        };
+        let full_name = match info.get("full_name") {
+            Some(v) if karat_core::meta::value_truthy(Some(v)) => v.to_json(),
+            _ => name.to_json(),
+        };
+        let entry = user_info
+            .entry(key)
+            .or_insert_with(|| Json::Object(Map::new()));
+        if let Json::Object(m) = entry {
+            m.insert("fullname".into(), full_name);
+            m.insert(
+                "image".into(),
+                info.get("user_image").map_or(Json::Null, Value::to_json),
+            );
+            m.insert("name".into(), name.to_json());
+            m.insert(
+                "email".into(),
+                info.get("email").map_or(Json::Null, Value::to_json),
+            );
+            m.insert(
+                "time_zone".into(),
+                info.get("time_zone").map_or(Json::Null, Value::to_json),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// `compress(data)`: `[]` untuk hasil kosong, selain itu `{keys, values, user_info}`.
+async fn compress(ctx: &mut Ctx, rows: Vec<karat_db::Row>) -> FrappeResult<Json> {
+    let Some(first) = rows.first() else {
+        return Ok(Json::Array(Vec::new()));
+    };
+    let keys: Vec<String> = first.keys().cloned().collect();
+    let mut values = Vec::with_capacity(rows.len());
+    let mut user_info = Map::new();
+    for row in &rows {
+        values.push(Json::Array(
+            keys.iter()
+                .map(|k| row.get(k).map_or(Json::Null, Value::to_json))
+                .collect(),
+        ));
+        // Avatar assignment.
+        if let Some(Value::Str(assign)) = row.get("_assign")
+            && !assign.is_empty()
+        {
+            let users = loads(assign)?;
+            let users = match users {
+                Json::Array(items) => items,
+                Json::String(s) => s.chars().map(|c| Json::String(c.to_string())).collect(),
+                other => {
+                    // STUB S-QUERY-03: `_assign` berisi JSON selain list/str.
+                    return Err(FrappeError::not_implemented(format!(
+                        "_assign bertipe {}",
+                        py::type_name(&other)
+                    )));
+                }
+            };
+            for u in users {
+                match u {
+                    Json::String(s) => add_user_info(ctx, &s, &mut user_info).await?,
+                    v if !py::truthy(&v) => {}
+                    other => {
+                        return Err(FrappeError::not_implemented(format!(
+                            "user _assign bertipe {}",
+                            py::type_name(&other)
+                        )));
+                    }
+                }
+            }
+        }
+    }
+    let mut out = Map::new();
+    out.insert(
+        "keys".into(),
+        Json::Array(keys.into_iter().map(Json::String).collect()),
+    );
+    out.insert("values".into(), Json::Array(values));
+    out.insert("user_info".into(), Json::Object(user_info));
+    Ok(Json::Object(out))
+}
+
+/// `@frappe.whitelist() @frappe.read_only() def get()`.
+fn get<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let mut data = get_form_params(ctx).await?;
+        let with_link_titles = data
+            .shift_remove("with_link_titles")
+            .is_some_and(|v| py::sbool(&v));
+        let doctype = doctype_of(&data)?;
+        let meta = guard_virtual(ctx, &doctype).await?;
+        let rows = execute(ctx, &data, meta).await?;
+        let out = compress(ctx, rows).await?;
+        if with_link_titles && out.is_object() {
+            // STUB S-QUERY-03: `send_compressed_link_titles` (`_link_titles`).
+            return Err(FrappeError::not_implemented("reportview with_link_titles"));
+        }
+        Ok(Some(out))
+    })
+}
+
+/// `@frappe.whitelist() @frappe.read_only() def get_list()`: hasil tanpa `compress`.
+fn get_list<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let data = get_form_params(ctx).await?;
+        let doctype = doctype_of(&data)?;
+        let meta = guard_virtual(ctx, &doctype).await?;
+        let rows = execute(ctx, &data, meta).await?;
+        Ok(Some(Json::Array(rows.iter().map(row_json).collect())))
+    })
+}
+
+/// `@frappe.whitelist() @frappe.read_only() def get_count() -> int | None`.
+fn get_count<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let mut data = get_form_params(ctx).await?;
+        let doctype = doctype_of(&data)?;
+        let meta = guard_virtual(ctx, &doctype).await?;
+        let distinct = data.get("distinct").is_some_and(py::sbool);
+        data.insert("distinct".into(), Json::Bool(distinct));
+        let limit = data.get("limit").map_or(0, karat_core::pystr::cint);
+        data.insert("limit".into(), Json::from(limit));
+        data.insert("order_by".into(), Json::Null);
+        data.insert(
+            "fields".into(),
+            Json::Array(vec![Json::String(format!("`tab{doctype}`.name"))]),
+        );
+        if data.contains_key("run") {
+            // STUB S-QUERY-03: `execute(**args, run=0)` dengan `run` ganda (TypeError Python).
+            return Err(FrappeError::not_implemented(
+                "reportview get_count dengan argumen run",
+            ));
+        }
+        let ex = prepare_execute(ctx, &data, meta).await?;
+        let user = ctx.user.clone();
+        let partial = DatabaseQuery {
+            doctype: &ex.doctype,
+            meta: &ex.meta,
+            columns: &ex.columns,
+            session_user: &user,
+        }
+        .get_query(&ex.args)?;
+        let Some(partial) = partial else {
+            // STUB S-QUERY-03: `ignore_ddl` tanpa tabel (`frappe.qb.from_([])`).
+            return Err(FrappeError::not_implemented(
+                "reportview get_count ignore_ddl tanpa tabel",
+            ));
+        };
+        let (count_sql, params) = karat_db::qb::build(&partial.count_statement())?;
+        let count = if limit == 0 {
+            let rows = karat_db::sql(&mut ctx.db, &count_sql, &params).await?;
+            first_int(&rows)
+        } else {
+            // Batas waktu 1 detik: hitungan akurat bisa diminta tanpa `limit` (D-6: prefiks dialek statis).
+            let timed = format!("SET STATEMENT max_statement_time=1 FOR {count_sql}");
+            match karat_db::sql(&mut ctx.db, &timed, &params).await {
+                Ok(rows) => first_int(&rows),
+                Err(e) if e.is_statement_timeout() => None,
+                Err(e) => return Err(e.into()),
+            }
+        };
+        if count.is_none() || count == Some(limit) {
+            ctx.response_headers.insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static(COUNT_CACHE_CONTROL),
+            );
+        }
+        Ok(count.map(Json::from))
+    })
+}
+
+/// `query.run()[0][0]`.
+fn first_int(rows: &[karat_db::Row]) -> Option<i64> {
+    rows.first()
+        .and_then(|r| r.values().next())
+        .map(|v| karat_core::meta::value_cint(Some(v)))
+}
+
+pub fn register(reg: &mut Registry) {
+    reg.method(MethodSpec::new("frappe.desk.reportview.get", get));
+    reg.method(MethodSpec::new("frappe.desk.reportview.get_list", get_list));
+    reg.method(MethodSpec::new(
+        "frappe.desk.reportview.get_count",
+        get_count,
+    ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn extract_fieldname_seperti_sql_metadata() {
+        // Hasil `extract_fieldnames` oracle (bench console, 7 Des 2026).
+        for (input, want) in [
+            ("`tabKT Simple`.`name`", "tabKT Simple.name"),
+            ("`title`", "title"),
+            ("title as t", "title"),
+            ("`tabKT Simple`.`title` as t", "tabKT Simple.title"),
+            ("`tabKT Simple`.title", "tabKT Simple.title"),
+            ("tabKT_Simple.title", "tabKT_Simple.title"),
+            ("title as `t x`", "title"),
+            ("`tabKT Simple`.`title` AS \"t\"", "tabKT Simple.title"),
+            ("*", "*"),
+            ("`ti-tle`", "ti-tle"),
+            ("1", "1"),
+            ("title t", "title"),
+            ("title.x", "title.x"),
+            ("`tabUser`.`name`", "tabUser.name"),
+            ("name", "name"),
+            ("count(name)", "name"),
+            ("sum(qty) as s", "qty"),
+            ("count(*)", "*"),
+            ("count(name) as c", "name"),
+            ("max(title)", "title"),
+            ("count(`tabKT Simple`.`name`)", "tabKT Simple.name"),
+            ("concat(title, name)", "title"),
+            ("COUNT( qty )", "qty"),
+            ("sum(qty)as s", "qty"),
+            ("count(distinct name)", "name"),
+        ] {
+            assert_eq!(extract_fieldname(input).unwrap(), want, "{input}");
+        }
+        // `sql_metadata` memberi `[]` (IndexError upstream) atau ekspresi lain: D-4.
+        assert!(extract_fieldname("max(*)").is_err());
+        assert!(extract_fieldname("name, title").is_err());
+        assert!(extract_fieldname("ifnull(sum(qty), 0)").is_err());
+    }
+
+    #[test]
+    fn standar_dan_parse_json() {
+        assert!(is_standard("tabKT Simple.name"));
+        assert!(is_standard("`tabKT Simple`.`_assign`"));
+        assert!(is_standard("parenttype"));
+        assert!(!is_standard("title"));
+
+        let mut d: Data = serde_json::from_value(json!({
+            "fields": "*",
+            "filters": "[]",
+            "start": "abc",
+            "page_length": "20",
+            "or_filters": ""
+        }))
+        .unwrap();
+        parse_json(&mut d).unwrap();
+        assert_eq!(
+            Json::Object(d),
+            json!({
+                "fields": ["*"],
+                "filters": [],
+                "start": 0,
+                "page_length": 20,
+                "or_filters": "",
+                "save_user_settings": true
+            })
+        );
+        let mut bad: Data = serde_json::from_value(json!({"fields": "name"})).unwrap();
+        let err = parse_json(&mut bad).unwrap_err();
+        assert_eq!(err.exc, ExcType::JSONDecodeError);
+        // Posisi dari serde_json (DEV-12); Python: `line 1 column 1 (char 0)`.
+        assert!(err.message.starts_with("Expecting value: line 1 column "));
+    }
+}
