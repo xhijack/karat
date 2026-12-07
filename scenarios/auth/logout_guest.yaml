@@ -1,0 +1,26 @@
+# Logout tanpa sesi (auth §2.8; handler.py:logout, auth.py:LoginManager.logout, login_as_guest):
+# delete_session("Guest"), clear_cookies, lalu post_login Guest. Body "No App" dengan home_page
+# "/login" (website/utils.py:get_home_page untuk Guest). Logout hanya POST: GET 403 Not permitted.
+name: auth/logout_guest
+headers:
+  Accept: application/json
+steps:
+  - name: POST logout tanpa cookie
+    request:
+      method: POST
+      path: /api/method/logout
+    expect_same: [status, raw, headers.content-type, headers.set-cookie, cookies]
+
+  - name: POST logout dengan cookie Guest lengkap (dedup)
+    request:
+      method: POST
+      path: /api/method/logout
+      headers:
+        Cookie: "sid=Guest; system_user=no; full_name=Guest; user_id=Guest; user_lang=en"
+    expect_same: [status, raw, headers.set-cookie, cookies]
+
+  - name: GET logout ditolak 403 (methods=["POST"])
+    request:
+      method: GET
+      path: /api/method/logout
+    expect_same: [status, raw, headers.content-type, headers.www-authenticate, headers.set-cookie]

@@ -1,0 +1,105 @@
+# CSRF (auth §2.7, T9-T17, T30-T32; auth.py:HTTPRequest.validate_csrf_token, sessions.py:get_csrf_token):
+# sesi baru belum punya token sampai /desk dirender, jadi POST tanpa token lolos; setelah /desk, POST,
+# PUT, DELETE, PATCH wajib membawa token (header X-Frappe-CSRF-Token, atau csrf_token di form bila
+# header kosong); GET dan QUERY tidak diperiksa; Origin/Referer host sama tidak cukup. 400
+# CSRFTokenError tanpa traceback walau Administrator (flags.disable_traceback).
+# Token diambil dari HTML /desk, jadi skenario ini baru bisa lulus terhadap Karat setelah /desk ada.
+name: auth/csrf
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: POST tanpa token sebelum /desk lolos
+    request:
+      method: POST
+      path: /api/method/frappe.auth.get_logged_user
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: GET /desk membuat token
+    request:
+      method: GET
+      path: /desk
+      headers: { Accept: "text/html,application/xhtml+xml", X-Requested-With: "" }
+    expect_same: [status]
+    capture:
+      csrf: { path: raw, regex: 'frappe.csrf_token = "([0-9a-f]{56})"', secret: CSRF }
+
+  - name: POST tanpa token ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.auth.get_logged_user
+    expect_same: [status, raw, headers.content-type, headers.set-cookie]
+
+  - name: POST token salah ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { X-Frappe-CSRF-Token: deadbeef }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: POST token di header lolos
+    request:
+      method: POST
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { X-Frappe-CSRF-Token: "${csrf}" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: POST token di form lolos (header kosong)
+    request:
+      method: POST
+      path: /api/method/frappe.auth.get_logged_user
+      form: { csrf_token: "${csrf}" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: POST token di body JSON lolos
+    request:
+      method: POST
+      path: /api/method/frappe.auth.get_logged_user
+      json: { csrf_token: "${csrf}" }
+    expect_same: [status, raw]
+
+  - name: GET tanpa token lolos
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+    expect_same: [status, raw]
+
+  - name: QUERY tanpa token lolos
+    request:
+      method: QUERY
+      path: /api/method/frappe.auth.get_logged_user
+    expect_same: [status, raw]
+
+  - name: PUT tanpa token ditolak
+    request:
+      method: PUT
+      path: /api/method/frappe.auth.get_logged_user
+    expect_same: [status, raw]
+
+  - name: DELETE tanpa token ditolak
+    request:
+      method: DELETE
+      path: /api/method/frappe.auth.get_logged_user
+    expect_same: [status, raw]
+
+  - name: PATCH tanpa token ditolak sebelum cek method
+    request:
+      method: PATCH
+      path: /api/method/frappe.auth.get_logged_user
+    expect_same: [status, raw]
+
+  - name: Origin dan Referer host sama tidak cukup
+    request:
+      method: POST
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Origin: "${origin}", Referer: "${origin}/desk" }
+    expect_same: [status, raw]
+
+  - name: login ulang dengan token None tidak diperiksa CSRF (sesi baru)
+    request:
+      method: POST
+      path: /api/method/login
+      headers: { X-Frappe-CSRF-Token: None }
+      form: { cmd: login, usr: Administrator, pwd: admin }
+    expect_same: [status, raw, headers.set-cookie]

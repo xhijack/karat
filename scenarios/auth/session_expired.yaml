@@ -1,0 +1,67 @@
+# Sesi tidak dikenal atau kedaluwarsa (auth §2.4 "Resume dari cookie", T18-T19; sessions.py:
+# Session.get_session_record, auth.py:clear_cookies, __init__.py:is_whitelisted): body mendapat
+# "session_expired": 1 (int), cookie Guest di-set lalu enam cookie dihapus (multiset), method allow_guest
+# tetap jalan, method non-guest 401 SessionExpired. Parameter `sid` (query/form) mengalahkan cookie
+# (Session.__init__: form_dict.pop("sid")).
+name: auth/session_expired
+headers:
+  Accept: application/json
+vars:
+  stale: "0123456789abcdef0123456789abcdef0123456789abcdef01234567"
+steps:
+  - name: sid tak dikenal, method allow_guest tetap jalan
+    request:
+      method: GET
+      path: /api/method/ping
+      headers:
+        Cookie: "sid=${stale}; system_user=yes; full_name=Administrator; user_id=Administrator; user_lang=en"
+    expect_same: [status, raw, headers.content-type, headers.set-cookie, cookies]
+
+  - name: sid tak dikenal, method non-guest 401 SessionExpired
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers:
+        Cookie: "sid=${stale}; system_user=yes; full_name=Administrator; user_id=Administrator; user_lang=en"
+    expect_same: [status, raw, headers.content-type, headers.www-authenticate, headers.set-cookie, cookies]
+
+  - name: sid tak dikenal, tanpa cookie lain (user_lang ikut di-set)
+    request:
+      method: POST
+      path: /api/method/ping
+      headers:
+        Cookie: "sid=${stale}"
+    expect_same: [status, raw, headers.set-cookie, cookies]
+
+  - name: parameter sid tak dikenal mengalahkan cookie sid=Guest
+    request:
+      method: GET
+      path: /api/method/ping
+      query: { sid: "${stale}" }
+      headers:
+        Cookie: "sid=Guest"
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: login
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: Administrator, pwd: admin }
+    expect_same: [status, raw, headers.set-cookie]
+    capture:
+      sid: { path: cookies.sid, secret: SID }
+
+  - name: sid sah lewat parameter tanpa cookie sid
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      query: { sid: "${sid}" }
+      headers:
+        Cookie: "user_lang=en"
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: sid sah lewat cookie biasa
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+    expect_same: [status, raw, headers.set-cookie, cookies]

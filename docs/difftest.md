@@ -227,6 +227,10 @@ Tanpa kunjungan `/desk` sesi belum punya token CSRF, sehingga POST lolos tanpa h
 | `desk/savedocs` | Insert, `getdoc`, update qty 3→5, `getdoc` dengan Version; `db_check` `tabKT Simple` dan `tabVersion` setelah insert dan update |
 | `desk/after_desk_load` | `get_session_default_values`, `getpage desktop`, `get_notification_logs` |
 | `read/ping` | Guest, cookie Guest |
+| `auth/login_variants` | `/api/v1/method/login` tanpa `cmd` tidak login, GET login, `administrator` huruf kecil, `cmd=login` di path lain, email Administrator 401, `pwd` kosong, batas 512 code point, sesi lama tetap hidup setelah login gagal (tahap S2) |
+| `auth/session_expired` | sid tak dikenal: `session_expired: 1` + cookie Guest dan enam hapus, 401 `SessionExpired` untuk method non-guest, parameter `sid` mengalahkan cookie, sid sah lewat parameter |
+| `auth/logout_guest` | Logout tanpa sesi (dengan dan tanpa cookie Guest), GET logout 403 |
+| `auth/csrf` | POST tanpa token sebelum `/desk` lolos; token dari HTML `/desk`; header/form/JSON; GET dan QUERY lolos; POST/PUT/DELETE/PATCH ditolak 400; Origin/Referer host sama tidak cukup; login ulang dengan token `None`. Baru bisa lulus terhadap Karat setelah `/desk` ada (tahap www/boot) |
 | `read/getdoctype` | KT Simple dengan dan tanpa `with_parent`, DocType tidak ada (404) |
 | `read/getdoc` | Seed, `name=new`, dokumen tidak ada |
 | `read/reportview_get` | Body list view dengan filter seed, hasil kosong |

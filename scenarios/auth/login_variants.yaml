@@ -1,0 +1,78 @@
+# Variasi pemicu dan kredensial login (auth §2.2, T27-T29, T35; auth.py:LoginManager.__init__,
+# LoginManager.authenticate, core/doctype/user/user.py:User.find_by_credentials):
+# - login bila path persis /api/method/login atau form_dict.cmd == "login", apa pun method HTTP-nya;
+#   /api/v1/method/login tanpa cmd tidak login (handler.py:handle tidak mengeksekusi cmd "login");
+# - "administrator" huruf kecil cocok dengan name = 'Administrator'; email Administrator tidak dipakai;
+# - MAX_PASSWORD_SIZE 512 dihitung per code point (len Python), bukan byte.
+# Password salah hanya pada user_limited (LoginAttemptTracker oracle mengunci setelah 10 kegagalan).
+name: auth/login_variants
+headers:
+  Accept: application/json
+steps:
+  - name: /api/v1/method/login tanpa cmd tidak login (200 {} sebagai Guest)
+    request:
+      method: POST
+      path: /api/v1/method/login
+      json: { usr: Administrator, pwd: admin }
+    expect_same: [status, raw, headers.content-type, headers.set-cookie, cookies]
+
+  - name: GET /api/method/login dengan query string juga login
+    request:
+      method: GET
+      path: /api/method/login
+      query: { usr: Administrator, pwd: admin }
+    expect_same: [status, raw, headers.content-type, headers.cache-control, headers.set-cookie, cookies]
+
+  - name: sesi hasil GET login dipakai request berikutnya
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+    expect_same: [status, raw, headers.set-cookie, cookies]
+
+  - name: usr huruf kecil administrator
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: administrator, pwd: admin }
+    expect_same: [status, raw, headers.set-cookie, cookies]
+
+  - name: cmd=login di path lain (cabang cmd didahulukan sebelum /api)
+    request:
+      method: POST
+      path: /api/method/ping
+      form: { cmd: login, usr: Administrator, pwd: admin }
+    expect_same: [status, raw, headers.set-cookie, cookies]
+
+  - name: email Administrator tidak bisa dipakai login (401)
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: admin@example.com, pwd: admin }
+    expect_same: [status, raw, headers.content-type, headers.www-authenticate, headers.set-cookie, cookies]
+
+  - name: usr tanpa pwd (JSON)
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: Administrator }
+    expect_same: [status, raw, headers.www-authenticate, headers.set-cookie]
+
+  - name: pwd 513 code point ditolak sebelum dicari
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_limited@example.com, pwd: "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: pwd 300 code point (600 byte) tetap diperiksa
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_limited@example.com, pwd: "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: sesi lama tetap hidup setelah login gagal
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+    expect_same: [status, raw, headers.set-cookie, cookies]
