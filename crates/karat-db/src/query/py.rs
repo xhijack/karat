@@ -84,7 +84,7 @@ pub fn str_of(v: &Json) -> String {
 pub enum PyExc {
     TypeError,
     KeyError,
-    /// Tidak ada di `karat_core::ExcType`; dijawab D-4 oleh pemanggil (lihat `QueryError::from(PyErr)`).
+    /// `ExcType::IndexError` (builtins, 500).
     IndexError,
 }
 

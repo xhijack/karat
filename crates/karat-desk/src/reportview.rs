@@ -702,6 +702,8 @@ fn get_count<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
                 "reportview get_count ignore_ddl tanpa tabel",
             ));
         };
+        // Subquery dijalankan MariaDB: kolom tak dikenal ditolak lebih dulu (FR-DB-4, M2-D8).
+        partial.check_columns()?;
         let (count_sql, params) = karat_db::qb::build(&partial.count_statement())?;
         let count = if limit == 0 {
             let rows = karat_db::sql(&mut ctx.db, &count_sql, &params).await?;

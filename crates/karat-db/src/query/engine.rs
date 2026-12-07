@@ -319,13 +319,9 @@ impl Engine<'_> {
                         items.push(f);
                     }
                 }
-                (None, SelectItem::Column { name, .. }) => {
-                    if !perm::is_known_column(&self.meta, name) {
-                        return Err(QueryError::UnknownColumn(name.clone(), "field list"));
-                    }
-                    items.push(f);
-                }
-                (None, SelectItem::Star) => items.push(f),
+                // `ignore_permissions`: kolom diperiksa allowlist `table_columns` saat query dijalankan
+                // (`SelectQuery::check_columns`, FR-DB-4), seperti MariaDB yang menolaknya saat eksekusi.
+                (None, _) => items.push(f),
             }
         }
         if items.is_empty() {
@@ -385,19 +381,8 @@ impl Engine<'_> {
         )? {
             ClauseField::Alias(a) => Ok(Term::bare(&a)),
             ClauseField::Column(c) => {
-                match &self.applied {
-                    Some(a) => perm::check_field(&self.meta, self.q.doctype, &a.filter, &c, true)?,
-                    None if perm::is_known_column(&self.meta, &c) => {}
-                    None => {
-                        return Err(QueryError::UnknownColumn(
-                            c,
-                            if clause == "Order By" {
-                                "order clause"
-                            } else {
-                                "group statement"
-                            },
-                        ));
-                    }
+                if let Some(a) = &self.applied {
+                    perm::check_field(&self.meta, self.q.doctype, &a.filter, &c, true)?;
                 }
                 Ok(Term::col(&self.table, &c))
             }
@@ -650,12 +635,21 @@ mod tests {
             sql(&q, &mut env).await.0,
             "SELECT `name`, `title` FROM `tabKT Simple` WHERE `name` IN (?, ?) ORDER BY `creation` DESC"
         );
+        // Kolom tak dikenal lolos build; allowlist menolaknya sebelum SQL dikirim (tiruan 1054 MariaDB).
         let bad = json!(["nope"]);
-        let q2 = GetQuery { fields: &bad, ..q };
-        assert!(matches!(
-            get_query(&q2, &mut env).await,
-            Err(QueryError::UnknownColumn(..))
-        ));
+        let o = json!("Title desc");
+        let q2 = GetQuery {
+            fields: &bad,
+            order_by: Some(&o),
+            ..q
+        };
+        let built = get_query(&q2, &mut env).await.unwrap();
+        let e = karat_core::FrappeError::from(built.check_columns().unwrap_err());
+        assert_eq!(
+            e.exception_line(),
+            "MySQLdb.OperationalError: (1054, \"Unknown column 'nope' in 'SELECT'\")"
+        );
+        assert!(e.pending_message.is_none());
     }
 
     /// `Access::Perm` tanpa penyedia permission bukan `ignore_permissions` diam-diam.

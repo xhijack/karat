@@ -171,15 +171,6 @@ pub(crate) fn check_field(
     ))
 }
 
-/// Kolom yang dikenal meta (FR-DB-4) untuk jalur `ignore_permissions`: `valid_columns`, field opsional,
-/// `_comments`, dan kolom child bila DocType child table.
-pub(crate) fn is_known_column(meta: &DocMeta, column: &str) -> bool {
-    OPTIONAL_FIELDS.contains(&column)
-        || column == "_comments"
-        || (meta.istable() && CHILD_TABLE_FIELDS.contains(&column))
-        || meta.valid_columns().iter().any(|c| c == column)
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

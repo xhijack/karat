@@ -336,3 +336,113 @@ async fn query_list_terhadap_mariadb() {
 
     env.tx.rollback_and_chain().await.unwrap();
 }
+
+/// M2-D8: teks tiruan 1054 (allowlist `table_columns`) sama dengan teks MariaDB 11.8 bila SQL yang sama dikirim
+/// ke server, untuk setiap klausa dan untuk kolom mana yang dilaporkan bila ada beberapa kolom tak dikenal.
+#[tokio::test]
+async fn tiruan_1054_sama_dengan_server() {
+    use karat_db::query::ast::{Dir, Join, JoinKind, Select, Selected, TableRef, Term};
+    use karat_db::query::mysqldb::{TableColumns, check_columns};
+
+    let Some(tx) = tx().await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let mut env = DbEnv {
+        tx,
+        metas: vec![Arc::new(kt_simple())],
+        admin: false,
+    };
+    let mut cols = TableColumns::new();
+    cols.insert(
+        "tabKT Simple".into(),
+        Arc::new(columns(&mut env.tx, "KT Simple").await),
+    );
+    cols.insert("tab_User_1".into(), Arc::new(columns(&mut env.tx, "User").await));
+
+    // Bandingkan tiruan dengan error server untuk SQL yang sama.
+    async fn same(env: &mut DbEnv, q: &Select, cols: &TableColumns, label: &str) {
+        let mimic = check_columns(q, cols).map_err(karat_core::FrappeError::from);
+        let (sql, params) = karat_db::qb::build(&q.statement()).unwrap();
+        let server = karat_db::sql(&mut env.tx, &sql, &params)
+            .await
+            .map(|_| ())
+            .map_err(karat_core::FrappeError::from);
+        assert_eq!(
+            mimic.as_ref().map_err(|e| e.exception_line()),
+            server.as_ref().map_err(|e| e.exception_line()),
+            "{label}: {sql}"
+        );
+    }
+
+    let main = TableRef::doctype("KT Simple");
+    let user = TableRef::aliased("User", "tab_User_1");
+    let col = |n: &str| Term::col(&main, n);
+    let base = || {
+        let mut q = Select::new("KT Simple");
+        q.select.push(Selected {
+            term: Term::col(&main, "name"),
+            alias: Some("n".into()),
+        });
+        q
+    };
+
+    // Satu klausa per kasus, lalu kombinasi untuk urutan pelaporan.
+    let mut q = base();
+    q.select.push(Selected {
+        term: col("nopeS1"),
+        alias: None,
+    });
+    q.select.push(Selected {
+        term: col("nopeS2"),
+        alias: None,
+    });
+    q.wheres.push(col("nopeW").eq(Term::val(1)));
+    q.order_by.push((col("nopeO"), Dir::Desc));
+    q.group_by.push(col("nopeG"));
+    same(&mut env, &q, &cols, "SELECT dua kolom + WHERE + ORDER + GROUP").await;
+    q.select.truncate(1);
+    same(&mut env, &q, &cols, "WHERE + ORDER + GROUP").await;
+    q.wheres = vec![
+        col("title").if_null(Term::val("")).eq(Term::val("x")),
+        col("nopeW1").eq(Term::val(1)),
+        col("nopeW2").eq(Term::val(2)),
+    ];
+    same(&mut env, &q, &cols, "WHERE kedua dan ketiga").await;
+    q.wheres.clear();
+    same(&mut env, &q, &cols, "ORDER BY sebelum GROUP BY").await;
+    q.order_by = vec![(Term::bare("n"), Dir::Asc), (Term::bare("TITLE"), Dir::Desc)];
+    same(&mut env, &q, &cols, "alias dan kolom beda huruf di ORDER BY").await;
+    q.group_by = vec![Term::bare("nopeBare")];
+    same(&mut env, &q, &cols, "GROUP BY tanpa tabel").await;
+    q.group_by.clear();
+    same(&mut env, &q, &cols, "semua kolom ada").await;
+
+    // Join link ber-alias: kolom dilaporkan `tabel.kolom`, WHERE sebelum ON, ON sebelum ORDER BY.
+    let mut q = base();
+    q.joins.push(Join {
+        kind: JoinKind::Left,
+        table: user.clone(),
+        on: Term::col(&user, "name").eq(col("nopeON")),
+    });
+    q.wheres.push(Term::col(&user, "nopeX").eq(Term::val(1)));
+    q.order_by.push((col("nopeO"), Dir::Asc));
+    same(&mut env, &q, &cols, "join: WHERE + ON + ORDER").await;
+    q.wheres.clear();
+    same(&mut env, &q, &cols, "join: ON + ORDER").await;
+    q.joins[0].on = Term::col(&user, "name").eq(col("user"));
+    same(&mut env, &q, &cols, "join: ORDER").await;
+    q.select.push(Selected {
+        term: Term::col(&user, "nopeSel"),
+        alias: None,
+    });
+    same(&mut env, &q, &cols, "join: SELECT kolom alias").await;
+
+    // Kolom tabel lain tanpa join (`` `tabUser`.`name` `` di filter KT Simple).
+    let mut q = base();
+    q.wheres
+        .push(Term::col(&TableRef::doctype("User"), "name").eq(Term::val("x")));
+    same(&mut env, &q, &cols, "tabel asing di WHERE").await;
+
+    env.tx.rollback_and_chain().await.unwrap();
+}

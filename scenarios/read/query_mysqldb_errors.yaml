@@ -1,0 +1,112 @@
+# Error MariaDB di jalur query sebagai kelas MySQLdb (M2-D8, temuan review M1 QRY-4): upstream
+# `query_builder/utils.py:execute_query` -> `database/database.py:Database.sql` meneruskan exception mysqlclient
+# apa adanya (500, `exc_type` nama kelas, `exception` `MySQLdb.<Kelas>: (errno, 'pesan')`, tanpa
+# `_server_messages`). Karat mencocokkan kolom ke `table_columns` sebelum SQL dikirim dan meniru teks MariaDB
+# 11.8: klausa `SELECT`, `WHERE`, `ORDER BY`, `GROUP BY`, dan urutan pelaporan server (SELECT, WHERE, ON,
+# ORDER BY, GROUP BY, HAVING). `_seen` termasuk `optional_fields` sehingga lolos permission dan
+# `validate_fields`, padahal KT Simple tidak ber-`track_seen`. Tabel tidak ada (`get_table_columns`):
+# `TableMissingError("DocType", dt)` = `MySQLdb.ProgrammingError`.
+name: read/query_mysqldb_errors
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: kolom tidak ada di WHERE
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Simple
+        fields: '["name"]'
+        filters: '[["_seen", "=", "x"]]'
+    expect_same: [status, body]
+
+  - name: kolom tidak ada di SELECT
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Simple
+        fields: '["name", "_seen"]'
+        filters: '[["name", "like", "kt-simple-seed-%"]]'
+    expect_same: [status, body]
+
+  - name: kolom tidak ada di ORDER BY
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Simple
+        fields: '["name"]'
+        order_by: _seen desc
+    expect_same: [status, body]
+
+  - name: SELECT dilaporkan sebelum WHERE dan ORDER BY
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Simple
+        fields: '["name", "_seen"]'
+        filters: '[["_seen", "=", "x"]]'
+        order_by: _seen desc
+    expect_same: [status, body]
+
+  - name: WHERE dilaporkan sebelum ORDER BY
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '["name"]'
+        filters: '{"_seen": ["is", "set"]}'
+        order_by: _seen asc
+    expect_same: [status, body]
+
+  - name: ORDER BY dilaporkan sebelum GROUP BY
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Simple
+        fields: '["name"]'
+        group_by: _seen
+        order_by: _seen desc
+    expect_same: [status, body]
+
+  - name: get_count dengan GROUP BY kolom tidak ada (subquery COUNT)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query:
+        doctype: KT Simple
+        group_by: _seen
+    expect_same: [status, body]
+
+  - name: get_count dengan WHERE kolom tidak ada
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query:
+        doctype: KT Simple
+        filters: '[["_seen", "is", "set"]]'
+    expect_same: [status, body]
+
+  - name: Single tanpa tabel di reportview.get (TableMissingError)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Single
+        fields: '["name"]'
+    expect_same: [status, body]
+
+  - name: Single tanpa tabel di get_count
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query:
+        doctype: KT Single
+    expect_same: [status, body]

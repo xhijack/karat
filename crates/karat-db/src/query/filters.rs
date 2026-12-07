@@ -140,16 +140,12 @@ impl FilterCtx<'_> {
         true
     }
 
-    /// Cek kolom filter: `check_filter_field_permission` (Administrator) atau allowlist meta
-    /// (`ignore_permissions`, FR-DB-4).
+    /// `check_filter_field_permission(self.doctype, f)`. Tanpa permission kolom diperiksa allowlist
+    /// `table_columns` saat query dijalankan (`SelectQuery::check_columns`, FR-DB-4).
     fn check_filter_column(&self, fieldname: &str) -> QueryResult<()> {
         match self.filter_plan {
             Some(p) => perm::check_field(self.meta, self.doctype, p, fieldname, true),
-            None if perm::is_known_column(self.meta, fieldname) => Ok(()),
-            None => Err(QueryError::UnknownColumn(
-                fieldname.to_owned(),
-                "where clause",
-            )),
+            None => Ok(()),
         }
     }
 

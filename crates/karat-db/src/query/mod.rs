@@ -70,10 +70,6 @@ pub enum QueryError {
     /// D-4: bentuk query yang belum di-port Karat M1 (`Karat M1: <fitur>`).
     #[error("Karat M1: {0}")]
     Unsupported(String),
-    /// Kolom yang tidak ada di meta pada jalur tanpa cek permission (`ignore_permissions`). Upstream
-    /// meneruskannya ke MariaDB (error 1054); Karat menolaknya sebelum SQL dibangun (FR-DB-4).
-    #[error("(1054, \"Unknown column '{0}' in '{1}'\")")]
-    UnknownColumn(String, &'static str),
     #[error(transparent)]
     Db(#[from] DbError),
     /// Exception Frappe dari lingkungan query ([`QueryEnv`]: meta tidak ada, error permission dari
@@ -122,8 +118,7 @@ impl From<py::PyErr> for QueryError {
             py::PyExc::TypeError => QueryError::raise(ExcType::TypeError, e.message),
             // `KeyError(1)`: `str(e)` = repr key.
             py::PyExc::KeyError => QueryError::raise(ExcType::KeyError, e.message),
-            // `IndexError` tidak ada di `ExcType` (karat-core); STUB S-QUERY-02.
-            py::PyExc::IndexError => QueryError::unsupported(format!("IndexError: {}", e.message)),
+            py::PyExc::IndexError => QueryError::raise(ExcType::IndexError, e.message),
         }
     }
 }
@@ -152,7 +147,6 @@ impl From<QueryError> for FrappeError {
             }
             QueryError::Raise { exc, message } => FrappeError::new(exc, message),
             QueryError::Unsupported(feature) => FrappeError::not_implemented(feature),
-            e @ QueryError::UnknownColumn(..) => FrappeError::internal(e),
             QueryError::Db(db) => db.into(),
             QueryError::Frappe(f) => f,
         }

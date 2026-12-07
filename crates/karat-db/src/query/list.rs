@@ -153,11 +153,8 @@ impl DatabaseQuery<'_> {
             if args.truthy("ignore_ddl") {
                 return Ok(None);
             }
-            // STUB S-QUERY-02: `TableMissingError` (oracle: 500 `ProgrammingError ('DocType', X)`).
-            return Err(QueryError::unsupported(format!(
-                "get_list tanpa tabel (DocType {})",
-                self.doctype
-            )));
+            // `frappe.db.get_table_columns`: `TableMissingError("DocType", doctype)`.
+            return Err(super::mysqldb::table_missing(self.doctype));
         };
 
         let access = if args.truthy("ignore_permissions") {
@@ -254,6 +251,7 @@ impl DatabaseQuery<'_> {
         let Some(prepared) = self.prepare(env, args).await? else {
             return Ok(Vec::new());
         };
+        prepared.query.check_columns()?;
         let (sql, params) = prepared.query.build()?;
         let mut rows = crate::sql(env.tx(), &sql, &params).await?;
         if prepared.with_comment_count {
