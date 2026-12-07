@@ -31,6 +31,9 @@ minijinja = { version = "3.1", features = ["json", "preserve_order", "serde"] }
 minijinja-contrib = { version = "3.1", features = ["pycompat"] }
 jiff = { version = "1", default-features = false, features = ["std", "tzdb-zoneinfo", "tzdb-bundle-always"] }
 regex = "1"
+# D-6: SQL dinamis (nama tabel/kolom dari meta). Hanya backend MySQL; `thread-safe` (Arc, bukan Rc) agar statement
+# boleh hidup melewati `.await` di future `Send`. Tanpa dependency transitif.
+sea-query = { version = "1", default-features = false, features = ["backend-mysql", "thread-safe"] }
 serde = { version = "1", features = ["derive"] }
 # D-11: urutan sisip key (dict Python) dan parse float yang presisi seperti orjson.loads.
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }

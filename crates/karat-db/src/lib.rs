@@ -7,6 +7,7 @@
 
 mod decode;
 pub mod globals;
+pub mod qb;
 pub mod singles;
 mod sites;
 
@@ -34,9 +35,24 @@ pub enum DbError {
     },
     #[error("site {0} tidak punya db_name di config")]
     NoDbName(String),
+    #[error("nilai bind sea-query tidak didukung: {0}")]
+    UnsupportedBind(String),
 }
 
 pub type Result<T, E = DbError> = std::result::Result<T, E>;
+
+impl DbError {
+    /// `is_missing_column(e) or is_table_missing(e)` (`database/mariadb/database.py`): MariaDB 1054
+    /// (`ER_BAD_FIELD_ERROR`) atau 1146 (`ER_NO_SUCH_TABLE`), yang ditelan `frappe.db.sql(..., ignore_ddl=True)`.
+    pub fn is_missing_table_or_column(&self) -> bool {
+        match self {
+            DbError::Sqlx(sqlx::Error::Database(e)) => e
+                .try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>()
+                .is_some_and(|e| matches!(e.number(), 1054 | 1146)),
+            _ => false,
+        }
+    }
+}
 
 /// Error DB di jalur request menjadi exception non-Frappe 500 (di oracle: `MySQLdb.*Error`).
 impl From<DbError> for FrappeError {
