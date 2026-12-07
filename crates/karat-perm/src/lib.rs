@@ -1,3 +1,53 @@
-//! Evaluasi permission dan kondisi query
+//! Evaluasi permission jalur baca (FR-PERM-1..7, M2-D16, docs/m2/perm.md).
 //!
-//! Kerangka M0. Isi dikerjakan di milestone sesuai SPEC.md.
+//! Port `frappe/permissions.py`, `share.py`, `core/doctype/user_permission/user_permission.py`, bagian permission
+//! `model/meta.py`, `model/__init__.py:get_permitted_fields`, `model/document.py` (`check_permission`,
+//! `apply_fieldlevel_read_permissions`, `mask_fields`), `model/utils/mask.py`, `defaults.py` (default User
+//! Permission), `utils/user.py:UserPermissions.build_permissions`, dan pertanyaan permission
+//! `database/query.py:Engine` (jawaban data untuk mesin query, M2-D6).
+//!
+//! Graf crate (M2-D7): `core <- db <- http <- sdk <- meta <- perm <- doc <- desk`.
+//!
+//! | Modul | Isi | Upstream |
+//! | --- | --- | --- |
+//! | [`roles`] | `get_roles`, role otomatis, `is_system_user`, `get_doctype_roles`, `only_for`, `check_app_permission` | `permissions.py:548`, `920`, `968`; `__init__.py:only_for` |
+//! | [`rights`] | `std_rights`, `get_doctype_ptype_map`, `get_rights` | `permissions.py:784`, `permission_type.py` |
+//! | [`role`] | [`role::RolePerms`], `get_role_permissions`, `only_has_select_perm` | `permissions.py:284`, `__init__.py:601` |
+//! | [`user_perm`] | `get_user_permissions`, `filter_allowed_docs_for_doctype`, `has_user_permission`, `get_user_default`, `not_in_user_permission` | `user_permission.py:95`, `permissions.py:353`, `defaults.py` |
+//! | [`share`] | `get_shared`, `get_shared_doctypes`, `_get_users` | `share.py:170` |
+//! | [`check`] | `has_permission`, `has_child_permission`, `get_doc_permissions`, `has_controller_permissions` | `permissions.py:81–281, 483, 823` |
+//! | [`errors`] | `check_doctype_permission`, `frappe.has_permission(throw)`, `Document.check_permission` | `permissions.py:924`, `__init__.py:613`, `document.py:636` |
+//! | [`fields`] | permlevel, field diizinkan/terfilter, mask, `apply_fieldlevel_read_permissions` | `meta.py`, `model/__init__.py:219`, `document.py:1206`, `mask.py` |
+//! | [`hooks`] | port hook frappe User, Notification Log, Kanban Board, ToDo, Note; D-4 untuk path lain | `hooks.py` |
+//! | [`boot`] | `build_permissions` (17 list boot `user.can_*`) | `utils/user.py:95–202` |
+//!
+//! Cache: per request di `ctx.ext` ([`cache`], M2-D4; Redis `roles`/`user_permissions`/`masked_fields` menyusul
+//! M3 bersama jalur tulis yang menginvalidasinya).
+
+pub mod boot;
+pub mod cache;
+pub mod check;
+pub mod errors;
+pub mod fields;
+pub mod hooks;
+pub mod rights;
+pub mod role;
+pub mod roles;
+pub mod share;
+pub mod user_perm;
+
+mod sql;
+
+pub use check::{HasPerm, Target, get_doc_permissions, has_permission};
+pub use errors::{check_doctype_permission, check_permission, has_permission_or_throw};
+pub use role::{RolePerms, get_role_permissions};
+pub use roles::get_roles;
+pub use user_perm::{UserPerms, get_user_permissions};
+
+/// User Administrator (`frappe.session.user == "Administrator"`).
+pub const ADMINISTRATOR: &str = "Administrator";
+
+/// `frappe.bold(text)`.
+pub(crate) fn bold(text: &str) -> String {
+    format!("<strong>{text}</strong>")
+}

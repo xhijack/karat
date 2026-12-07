@@ -10,3 +10,15 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+indexmap.workspace = true
+karat-core = { path = "../karat-core" }
+karat-db = { path = "../karat-db" }
+karat-http = { path = "../karat-http" }
+karat-meta = { path = "../karat-meta" }
+karat-sdk = { path = "../karat-sdk" }
+sea-query.workspace = true
+serde_json.workspace = true
+time.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
