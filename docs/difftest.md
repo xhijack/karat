@@ -12,7 +12,8 @@ Harness pembanding Karat dengan oracle Frappe (SPEC "Strategi testing", "Cara ke
 | `make difftest-self` | Self-check: kedua sisi = oracle. Wajib hijau untuk setiap skenario |
 | `make difftest` | Oracle vs Karat: pulihkan DB oracle dan DB `karat_difftest`, nyalakan Karat di `127.0.0.1:8022`, bandingkan, matikan |
 | `make e2e-karat` | Pulihkan `karat_dev`, nyalakan Karat di `127.0.0.1:8021` dan `[::1]:8021`, Playwright `TARGET=karat` |
-| `scripts/ci.sh difftest` | Tahap CI: self-check, lalu oracle vs Karat dengan `--milestone M1` |
+| `scripts/ci.sh difftest` | Tahap CI: self-check (+ property 200 kasus), lalu oracle vs Karat dengan `--milestone M1` (+ property 1.000 kasus); jumlah kasus lewat `KARAT_PROPERTY_SELF_CASES`/`KARAT_PROPERTY_CASES` (0 mematikan) |
+| `cargo run -q -p karat-difftest -- gen` | Bangkitkan `scenarios/read/filter/` dari `crates/karat-difftest/matrix/read-filter.yaml`; `gen --check` (tahap CI `rust`) gagal bila file ter-commit berbeda (lihat "Generator matriks") |
 
 Argumen tambahan untuk binary lewat `ARGS`, mis. `make difftest ARGS="--only desk/savedocs --dump target/dt"`.
 
@@ -29,7 +30,11 @@ Opsi binary `karat-difftest [ROOT]` (default `scenarios`):
 | `--karat-url`, `--karat-host` | Default `http://127.0.0.1:8022`, `karat.localhost` |
 | `--karat-db` / `--karat-sites` | URL DB Karat, atau dibaca dari `<sites>/common_site_config.json` + `<sites>/<host>/site_config.json` (default `var/sites-difftest`) |
 | `--dump DIR` | Tulis dokumen respons ternormalisasi per langkah per sisi (`DIR/<skenario>/<NN>-<sisi>.json`) |
-| `--repeat N` | Ulangi suite N kali (uji determinisme) |
+| `--repeat N` | Ulangi suite (dan property test) N kali (uji determinisme) |
+| `--property N` | Property test filter N kasus sah sebelum skenario (lihat "Property test"); 0 = tidak (default) |
+| `--seed HEX` | Seed property test (1–64 digit hex, atau `random`; env `KARAT_PROPTEST_SEED`); default dari spesifikasi |
+| `--property-spec FILE` | Spesifikasi property test (default `<ROOT>/property/filters.yaml`) |
+| `--property-only` | Hanya property test, tanpa skenario |
 
 Exit code: 0 semua skenario yang menentukan lulus, 1 ada yang gagal, 2 skenario tidak valid atau konfigurasi
 salah.
@@ -319,6 +324,64 @@ berjudul `research-`/`e2e-`.
 
 Mengubah fixture berarti mengubah oracle; prosedurnya di `docs/m2/infra.md` 5.3 (jendela eksklusif). Lapis fixture
 image dibangun dengan `DOCKER_BUILDKIT=0 oracle/build.sh` di server ini (lihat koreksi di infra.md 5.3).
+
+## Property test (M2-D15)
+
+Acceptance M2 "1.000 kombinasi filter valid menghasilkan baris yang sama dengan oracle". Kode
+`crates/karat-difftest/src/property.rs`, spesifikasi `scenarios/property/filters.yaml` (bukan skenario: `load_all`
+melewati `scenarios/property/`). `karat-difftest --property N` menjalankannya di proses yang sama tepat sebelum
+skenario, jadi lewat `scripts/difftest.sh` ia berjalan tepat setelah pemulihan DB (data riset/e2e oracle hidup tidak
+ikut karena `restrict`).
+
+- **Katalog** (deterministik): dari DB oracle (`--oracle-db`, wajib) saat mulai. Keluarga tipe tiap field dari
+  `tabDocField`/`tabCustom Field` (field standar seperti `model/__init__.py:default_fields`): teks, angka bulat
+  (Int/Check), angka pecahan (Float/Currency/Percent/Rating/Duration), Date, Datetime, Time, dan pohon (`name` DocType
+  nested set atau Link ke DocType ber-`lft`/`rgt`). Kumpulan nilai `SELECT DISTINCT <f> ... WHERE <restrict> ORDER BY
+  <f> LIMIT 40` (protokol teks), ditambah nilai tepi per keluarga (`""`, `0`, `-1`, `2147483647`, `1e-9`, tanggal
+  batas, `23:59:59.999999`, ...).
+- **Kasus** (`proptest`, `TestRunner` dengan RNG ChaCha dan seed yang selalu dicetak; urutan kasus hanya bergantung
+  seed dan katalog): user (bobot spesifikasi: Administrator 60, `user_limited` 20, `user_perm` 20) × endpoint ×
+  DocType × 0–4 kondisi setelah `restrict` × `or_filters` (30%, 1–2 kondisi) × `fields` (`name` + 1–4) ×
+  `order_by` (selalu diakhiri `name`, jadi deterministik) × `start`/`limit` (termasuk 0 = tanpa batas). Bentuk
+  filter: list 3 elemen, list 4 elemen `[dt, f, op, v]`, atau dict (`{f: v}` untuk `=`, `{f: [op, v]}`; kembali ke list
+  bila field ganda). Operator per keluarga dari `database/operator_map.py:OPERATOR_MAP` (teks: `= != like "not like"
+  in "not in" is < > <= >=`; angka: perbandingan termasuk `=<`/`=>`, `in`, `between`, `is`, aritmetika `+ - * /`;
+  tanggal: perbandingan, `between`, `is`, `in`, `timespan`; Time; pohon: lima operator `NestedSetHierarchy`, `=`,
+  `in`, `is`). Tanpa `regex`/`ilike` (MariaDB menolak, 1064) dan tanpa `*`. Nilai `like` diturunkan dari kumpulan
+  nilai (awalan, potongan, akhiran, `_`) dan pola tepi (`%\%%`, `%\_%`). `in` teks kadang berupa teks berkoma.
+- **Endpoint**: `GET /api/method/frappe.client.get_list`, `QUERY /api/method/frappe.desk.reportview.get` (form seperti
+  Desk, kolom kadang `` `tabDT`.`f` ``), `QUERY /api/resource/<dt>` (body JSON), `GET /api/v2/document/<dt>` (tanpa
+  `or_filters`: kondisinya dirender sebagai grup `or` bersarang `[..., "and", [a, "or", b]]`, semantik sama).
+- **Pembanding**: setiap kasus = satu langkah `expect_same: [status, body, raw]` yang dijalankan runner biasa
+  (normalisasi dan diff sama dengan skenario) lewat sesi tetap per user (login sekali per sisi, normalisasi direset
+  per kasus). Kasus yang di oracle bukan 200 tidak sah: tidak dihitung, ringkasan 10 pertama dicetak, `PERINGATAN`
+  bila > 5% dan gagal bila > 20%. Undian berhenti pada N kasus sah atau 130% N.
+- **Kegagalan**: 20 pertama dicetak (ringkasan + 6 baris selisih); 3 pertama diperkecil (shrinking proptest, paling
+  banyak `max_shrink_iters` langkah, kasus tidak sah dianggap lulus) lalu dicetak sebagai skenario YAML siap tempel
+  (berkepala `# DIHASILKAN`, nama `read/property_<seed>_<n>`; aturan "setiap bug jadi skenario"). Ulang persis dengan
+  `--property N --seed HEX`.
+- **Tanggal**: `timespan` bergantung hari ini (sama di kedua sisi pada saat yang sama); kasusnya dilewati (dihitung
+  "dilewati") bila run dimulai dua menit di sekitar tengah malam Asia/Jakarta.
+- **Gerbang**: `milestone` spesifikasi (M2) dinilai seperti skenario: dengan `--milestone M1` kegagalan oracle vs
+  Karat dicetak `GAGAL (di luar milestone gerbang…)` dan tidak menentukan exit code; self-check selalu menentukan.
+
+Contoh: `DIFFTEST_ORACLE_DB=mysql://root:karat-oracle@127.0.0.1:3320/<db> target/debug/karat-difftest
+--self-check --property 200 --repeat 2 --property-only`. Hasil 8 Des 2026 terhadap oracle hidup: 1.000 kasus (seed
+bawaan dan acak) lulus, tidak sah 0,8–1,3% (v2 nested set di grup `or` 417, aritmetika di `or_filters` 500), ±25 detik.
+
+## Generator matriks
+
+`cargo run -q -p karat-difftest -- gen` (`crates/karat-difftest/src/gen.rs`) membaca
+`crates/karat-difftest/matrix/read-filter.yaml` (target fieldtype → DocType, field, `restrict`, kolom; entri `files`
+→ operator, target, user opsional, nilai) dan menulis `scenarios/read/filter/<op>_<target>[_<user>].yaml` (maksimal
+40 file, plan M2 bagian 5) berkepala `# DIHASILKAN: karat-difftest gen; jangan diedit`. Setiap nilai menjadi tiga
+langkah: `reportview.get` (mode `db_query_compat`, filter 4 elemen gaya Desk), `frappe.client.get_list`, dan `GET
+/api/resource/<dt>` (qb, filter 3 elemen), semuanya `expect_same: [status, body, raw]` dan dibatasi `restrict`. YAML
+ditulis ringkas (blok untuk key, flow JSON untuk nilai) lalu di-parse ulang dan dibandingkan ketat dengan nilai asal;
+hasil juga divalidasi seperti `--check`. `gen` menghapus file `# DIHASILKAN` yang tidak lagi dibangkitkan (file
+tulisan tangan tidak disentuh); `gen --check` hanya membandingkan. Mengubah matriks: edit spesifikasi, jalankan `gen`,
+self-check `--only read/filter/ --repeat 2`, commit spesifikasi dan hasil bersama. `timespan` tidak ada di matriks
+(hasilnya bergantung tanggal; diuji property test).
 
 ## Milestone gerbang dan deviasi
 

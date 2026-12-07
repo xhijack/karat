@@ -24,6 +24,12 @@ stages=("$@")
 [ "${stages[*]}" = full ] && stages=(rust audit oracle e2e-oracle difftest e2e-karat)
 # Milestone berjalan: skenario difftest di atasnya dilaporkan, tetapi tidak menentukan hasil tahap.
 MILESTONE="${KARAT_MILESTONE:-M1}"
+# Property test filter (M2-D15, `karat-difftest --property N`): jumlah kasus sah untuk self-check (oracle vs oracle)
+# dan oracle vs Karat; 0 mematikan. Jalan di proses karat-difftest yang sama tepat setelah pemulihan DB, sebelum
+# skenario. Gerbangnya mengikuti MILESTONE (property = acceptance M2): selama gerbang M1 kegagalan Karat hanya
+# dilaporkan, kegagalan self-check selalu menggagalkan tahap.
+PROPERTY_SELF_CASES="${KARAT_PROPERTY_SELF_CASES:-200}"
+PROPERTY_CASES="${KARAT_PROPERTY_CASES:-1000}"
 
 if [ -n "$(git status --porcelain)" ] && [ "${CI_ALLOW_DIRTY:-0}" != 1 ]; then
   echo "ci: working tree tidak bersih; commit dulu atau CI_ALLOW_DIRTY=1" >&2
@@ -55,6 +61,8 @@ stage_rust() {
   cargo test --workspace
   # Validasi skema skenario saja; perbandingan dengan server ada di tahap difftest.
   cargo run -q -p karat-difftest -- --check scenarios
+  # Skenario matriks scenarios/read/filter/ wajib sama dengan hasil generator (docs/m2/plan.md S10).
+  cargo run -q -p karat-difftest -- gen --check
   cargo build -q -p karat-cli
   # Smoke: karat serve menjawab ping lalu berhenti rapi saat SIGTERM. Site dipilih dari Host
   # (FR-SITE-2), jadi ping memakai site karat.localhost dari var/sites; tanpa var/sites (belum
@@ -92,12 +100,12 @@ stage_oracle() {
 }
 stage_e2e-oracle() { make e2e TARGET=oracle; }
 # Skenario wajib lulus terhadap oracle (self-check) dan dipakai menilai Karat (oracle vs Karat).
-stage_difftest-self() { scripts/difftest.sh --self-check; }
+stage_difftest-self() { scripts/difftest.sh --self-check --property "$PROPERTY_SELF_CASES"; }
 stage_difftest() {
   local rc=0
   ensure_karat_redis
-  scripts/difftest.sh --self-check || rc=1
-  scripts/difftest.sh --milestone "$MILESTONE" || rc=1
+  scripts/difftest.sh --self-check --property "$PROPERTY_SELF_CASES" || rc=1
+  scripts/difftest.sh --milestone "$MILESTONE" --property "$PROPERTY_CASES" || rc=1
   return "$rc"
 }
 stage_e2e-karat() {
