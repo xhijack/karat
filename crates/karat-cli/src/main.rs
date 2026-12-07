@@ -1,7 +1,10 @@
-//! Binary `karat`. M0: hanya `karat serve` yang menjawab `/api/method/ping`.
+//! Binary `karat`. Composition root (docs/m1/decisions.md, "Kontrak antar-tahap"): memanggil `register()` dan
+//! `routes()` setiap crate fitur, lalu menjalankan `karat serve`.
 
 use clap::{Parser, Subcommand};
+use karat_http::{AppConfig, AppState, Registry};
 use std::net::SocketAddr;
+use std::path::PathBuf;
 
 #[derive(Parser)]
 #[command(name = "karat", version, about = "Server Frappe-compatible dalam Rust")]
@@ -13,10 +16,47 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Jalankan server HTTP (dan nanti realtime).
-    Serve {
-        #[arg(long, env = "KARAT_BIND", default_value = "127.0.0.1:8021")]
-        bind: SocketAddr,
-    },
+    Serve(ServeArgs),
+}
+
+#[derive(clap::Args, Debug)]
+struct ServeArgs {
+    /// Alamat bind, boleh diulang. Env `KARAT_BIND` berisi daftar dipisah koma (D-10).
+    #[arg(
+        long = "bind",
+        env = "KARAT_BIND",
+        value_delimiter = ',',
+        default_values_t = [
+            SocketAddr::from(([127, 0, 0, 1], 8021)),
+            SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, 8021)),
+        ]
+    )]
+    bind: Vec<SocketAddr>,
+    /// Direktori sites (`common_site_config.json`, `<site>/site_config.json`).
+    #[arg(long, env = "KARAT_SITES", default_value = "var/sites")]
+    sites: PathBuf,
+    /// Direktori aset Desk hasil bench build.
+    #[arg(long, env = "KARAT_ASSETS", default_value = "var/assets")]
+    assets: PathBuf,
+    /// Direktori source app (D-3).
+    #[arg(long, env = "KARAT_APPS", default_value = "var/apps")]
+    apps: PathBuf,
+}
+
+/// Semua crate fitur mendaftarkan method, lapisan sesi, dan halaman web.
+fn registry() -> Registry {
+    let mut reg = Registry::new();
+    karat_sdk::register(&mut reg);
+    karat_auth::register(&mut reg);
+    karat_meta::register(&mut reg);
+    karat_desk::register(&mut reg);
+    karat_realtime::register(&mut reg);
+    reg
+}
+
+/// Route di luar siklus request Frappe (aset, socket.io).
+fn extra_routes() -> Vec<axum::Router<AppState>> {
+    vec![karat_desk::routes(), karat_realtime::routes()]
 }
 
 /// NFR-3: berhenti menerima koneksi pada SIGINT atau SIGTERM (docker stop, systemd),
@@ -45,6 +85,68 @@ fn shutdown_signal() -> std::io::Result<impl std::future::Future<Output = ()> + 
     })
 }
 
+/// Bind semua alamat. Alamat yang tidak tersedia di host (mis. IPv6 mati) dilewati dengan peringatan selama
+/// minimal satu alamat berhasil; error lain (port terpakai) menggagalkan start.
+async fn bind_all(addrs: &[SocketAddr]) -> anyhow::Result<Vec<tokio::net::TcpListener>> {
+    let mut listeners = Vec::new();
+    let mut unavailable = Vec::new();
+    for addr in addrs {
+        match tokio::net::TcpListener::bind(addr).await {
+            Ok(l) => listeners.push(l),
+            Err(e) if e.kind() == std::io::ErrorKind::AddrNotAvailable => {
+                tracing::warn!(%addr, error = %e, "alamat bind tidak tersedia, dilewati");
+                unavailable.push(*addr);
+            }
+            Err(e) => return Err(anyhow::anyhow!("bind {addr}: {e}")),
+        }
+    }
+    if listeners.is_empty() {
+        anyhow::bail!("tidak ada alamat yang bisa di-bind: {unavailable:?}");
+    }
+    Ok(listeners)
+}
+
+async fn serve(args: ServeArgs) -> anyhow::Result<()> {
+    for (name, dir) in [
+        ("sites", &args.sites),
+        ("assets", &args.assets),
+        ("apps", &args.apps),
+    ] {
+        if !dir.is_dir() {
+            tracing::warn!(dir = %dir.display(), "direktori {name} tidak ada (make karat-env)");
+        }
+    }
+    let listeners = bind_all(&args.bind).await?;
+    let server_name = listeners
+        .first()
+        .and_then(|l| l.local_addr().ok())
+        .map_or_else(|| "127.0.0.1".to_owned(), |a| a.ip().to_string());
+    let config = AppConfig {
+        sites: args.sites,
+        assets: args.assets,
+        apps: args.apps,
+        server_name,
+    };
+    let state = AppState::new(config, registry()).map_err(|errors| {
+        anyhow::anyhow!(
+            "registry tidak valid: {}",
+            errors
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("; ")
+        )
+    })?;
+    for l in &listeners {
+        if let Ok(addr) = l.local_addr() {
+            tracing::info!(%addr, "karat serve");
+        }
+    }
+    let router = karat_http::app(state, extra_routes());
+    karat_http::serve(listeners, router, shutdown_signal()?).await?;
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -55,11 +157,59 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     match Cli::parse().command {
-        Command::Serve { bind } => {
-            let listener = tokio::net::TcpListener::bind(bind).await?;
-            tracing::info!(%bind, "karat serve");
-            karat_http::serve(listener, shutdown_signal()?).await?;
-        }
+        Command::Serve(args) => serve(args).await?,
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> ServeArgs {
+        match Cli::try_parse_from(args) {
+            Ok(Cli {
+                command: Command::Serve(a),
+            }) => a,
+            Err(e) => panic!("{e}"),
+        }
+    }
+
+    #[test]
+    fn bind_default_dual_stack() {
+        // KARAT_BIND dari lingkungan pengembang akan mengubah default; uji ini hanya bermakna tanpa env itu.
+        if std::env::var_os("KARAT_BIND").is_some() {
+            return;
+        }
+        let a = parse(&["karat", "serve"]);
+        assert_eq!(
+            a.bind,
+            [
+                "127.0.0.1:8021".parse::<SocketAddr>().unwrap(),
+                "[::1]:8021".parse().unwrap()
+            ]
+        );
+    }
+
+    #[test]
+    fn bind_berulang_dan_koma() {
+        let a = parse(&[
+            "karat",
+            "serve",
+            "--bind",
+            "127.0.0.1:18100",
+            "--bind",
+            "[::1]:18100,127.0.0.1:18101",
+            "--sites",
+            "x/sites",
+        ]);
+        assert_eq!(a.bind.len(), 3);
+        assert_eq!(a.sites, PathBuf::from("x/sites"));
+    }
+
+    #[test]
+    fn registry_komposisi_valid() {
+        let config = AppConfig::default();
+        assert!(AppState::new(config, registry()).is_ok());
+    }
 }

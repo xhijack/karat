@@ -15,8 +15,14 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+axum.workspace = true
 clap.workspace = true
+karat-auth = { path = "../karat-auth" }
+karat-desk = { path = "../karat-desk" }
 karat-http = { path = "../karat-http" }
+karat-meta = { path = "../karat-meta" }
+karat-realtime = { path = "../karat-realtime" }
+karat-sdk = { path = "../karat-sdk" }
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

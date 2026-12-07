@@ -1,0 +1,507 @@
+//! Satu request, urutan persis `frappe/app.py:application`:
+//!
+//! 1. `init_request`: resolusi site (404 HTML Werkzeug bila tidak dikenal), config, `is_ajax`, maintenance
+//!    mode, batas body, `make_form_dict`, lalu (selain OPTIONS) `HTTPRequest` lewat [`SessionLayer::resume`].
+//! 2. `validate_auth`.
+//! 3. Dispatch: OPTIONS -> kosong; `form_dict.cmd` -> RPC lama; `/api/` -> `api.handle`; `/backups`,
+//!    `/private/files/`, `/.well-known/` -> D-4; GET/HEAD/POST -> halaman web; selain itu `NotFound`.
+//! 4. Exception: `handle_exception` (JSON atau HTML) lalu rollback. `HTTPException` Werkzeug (NotFound) dijawab
+//!    halaman Werkzeug.
+//! 5. Sukses: `sync_database` (commit untuk POST/PUT/DELETE/PATCH atau `flags.commit`, selain itu rollback),
+//!    lalu `SessionLayer::finish` dijadwalkan setelah respons.
+//! 6. `process_response`: Cache-Control default, `WWW-Authenticate`, header kustom, cookie.
+//!
+//! [`SessionLayer::resume`]: crate::session::SessionLayer::resume
+
+use crate::form::make_form_dict;
+use crate::pymodule::{self, Lookup};
+use crate::registry::{MethodSpec, WebHandler};
+use crate::response::{self, build_json, process_response, report_error, respond_as_json};
+use crate::site::{is_valid_site_name, resolve_site_name};
+use crate::state::AppState;
+use crate::werkzeug;
+use axum::body::{Body, to_bytes};
+use axum::extract::{ConnectInfo, Request, State};
+use axum::http::StatusCode;
+use axum::response::Response;
+use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, MsgPrint, RequestHead, Site};
+use serde_json::Value as Json;
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+/// `auth.py:UNSAFE_HTTP_METHODS`.
+pub const UNSAFE_HTTP_METHODS: [&str; 4] = ["POST", "PUT", "DELETE", "PATCH"];
+
+/// Batas body default (`request.max_content_length = cint(conf.max_file_size) or 25 * 1024 * 1024`, G15).
+pub const DEFAULT_MAX_CONTENT_LENGTH: usize = 25 * 1024 * 1024;
+
+/// Hasil dispatch yang sukses.
+enum Outcome {
+    /// `build_response("json")`.
+    Json,
+    /// Respons jadi (OPTIONS, halaman web).
+    Raw(Response),
+}
+
+/// Kegagalan dispatch.
+enum Failure {
+    /// Exception Frappe: `handle_exception`.
+    Frappe(FrappeError),
+    /// `werkzeug.exceptions.HTTPException`: `e.get_response(environ)`.
+    Http(Response),
+}
+
+impl From<FrappeError> for Failure {
+    fn from(e: FrappeError) -> Self {
+        Failure::Frappe(e)
+    }
+}
+
+/// Handler axum untuk semua request yang tidak ditangkap route lain.
+pub async fn handle(State(state): State<AppState>, req: Request) -> Response {
+    let remote = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|c| c.0.ip());
+    let (parts, body) = req.into_parts();
+    let authority = parts.uri.authority().map(|a| a.as_str().to_owned());
+    let head = RequestHead::new(
+        parts.method.as_str(),
+        parts.uri.path(),
+        parts.uri.query(),
+        parts.headers,
+        remote,
+    );
+    let span = tracing::Span::current();
+
+    // init_request: site.
+    let site_name = resolve_site_name(&head, authority.as_deref(), &state.server_name);
+    span.record("site", site_name.as_str());
+    if !is_valid_site_name(&site_name) || !state.sites.exists(&site_name) {
+        // `IncorrectSitePath` (subkelas NotFound). Nama ilegal di upstream berakhir 500 gunicorn (bug);
+        // Karat menjawab 404 yang sama (DEV-6).
+        return site_not_found(&state, &site_name);
+    }
+    let site = match state.sites.get(&site_name).await {
+        Ok(site) => site,
+        Err(e) => {
+            tracing::error!(error = %e, site = %site_name, "gagal memuat site");
+            return finish_plain(werkzeug::internal_error());
+        }
+    };
+    let system_settings = match karat_db::singles::get(&site, "System Settings").await {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::error!(error = %e, site = %site_name, "gagal membaca System Settings");
+            return finish_plain(werkzeug::internal_error());
+        }
+    };
+    let mut ctx = Ctx::new(site.clone(), head, state.clock.clone(), system_settings);
+
+    let result = run(&state, &mut ctx, body).await;
+    let (mut res, after) = match result {
+        Ok(outcome) => match sync_database(&state, &mut ctx).await {
+            Ok(after) => {
+                let res = match outcome {
+                    Outcome::Json => build_json(&mut ctx),
+                    Outcome::Raw(r) => r,
+                };
+                (res, after)
+            }
+            Err(e) => {
+                // Upstream: exception di blok `else` lolos ke gunicorn sebagai 500 polos.
+                tracing::error!(error = %e, "commit/rollback akhir request gagal");
+                return finish_plain(werkzeug::internal_error());
+            }
+        },
+        Err(Failure::Http(res)) => {
+            rollback(&mut ctx).await;
+            (res, None)
+        }
+        Err(Failure::Frappe(err)) => {
+            let res = handle_exception(&state, &mut ctx, err);
+            rollback(&mut ctx).await;
+            (res, None)
+        }
+    };
+
+    let oauth = oauth_resource_metadata(&site, res.status()).await;
+    process_response(Some(&ctx), &mut res, oauth, state.clock.now_utc());
+    span.record("user", ctx.user.as_str());
+    span.record("queries", ctx.db.query_count());
+    if let Some(task) = after {
+        tokio::spawn(task);
+    }
+    res
+}
+
+fn finish_plain(mut res: Response) -> Response {
+    process_response(None, &mut res, false, time::OffsetDateTime::UNIX_EPOCH);
+    res
+}
+
+/// 404 Werkzeug untuk site tidak dikenal. Bila `developer_mode` di common config, daftar site ditambahkan
+/// (`config.py:get_site_config`).
+fn site_not_found(state: &AppState, site: &str) -> Response {
+    let mut desc = format!("{site} does not exist.");
+    if state
+        .sites
+        .common_config()
+        .is_ok_and(|c| c.truthy("developer_mode"))
+    {
+        let sites = list_sites(state.sites.sites_path());
+        desc.push_str("\n\nSites on this bench:\n");
+        desc.push_str(
+            &sites
+                .iter()
+                .map(|s| format!("* {s}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+    }
+    finish_plain(werkzeug::not_found(&desc))
+}
+
+/// `frappe.utils.get_sites()`: direktori (bukan symlink) yang punya `site_config.json`, terurut.
+fn list_sites(sites_path: &std::path::Path) -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(sites_path) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = rd
+        .filter_map(Result::ok)
+        .filter(|e| {
+            let p = e.path();
+            p.is_dir() && !p.is_symlink() && p.join("site_config.json").is_file()
+        })
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect();
+    out.sort();
+    out
+}
+
+/// `is_oauth_metadata_enabled("resource")`, hanya dibaca untuk respons 401/403.
+async fn oauth_resource_metadata(site: &Site, status: StatusCode) -> bool {
+    if status != StatusCode::UNAUTHORIZED && status != StatusCode::FORBIDDEN {
+        return false;
+    }
+    match karat_db::singles::get(site, "OAuth Settings").await {
+        Ok(doc) => doc.truthy("show_protected_resource_metadata"),
+        Err(e) => {
+            tracing::warn!(error = %e, "gagal membaca OAuth Settings");
+            false
+        }
+    }
+}
+
+/// Bagian `try` dari `application`: `init_request` setelah site, `validate_auth`, dispatch.
+async fn run(state: &AppState, ctx: &mut Ctx, body: Body) -> Result<Outcome, Failure> {
+    // conf.maintenance_mode.
+    if ctx.site.config.truthy("maintenance_mode") {
+        // STUB S-HTTP-05: mode baca-saja (allow_reads_during_maintenance) belum ada; semua request ditolak.
+        return Err(FrappeError::new(ExcType::SessionStopped, "Session Stopped").into());
+    }
+
+    // request.max_content_length lalu make_form_dict.
+    let limit = match ctx.site.config.int("max_file_size") {
+        Some(n) if n > 0 => usize::try_from(n).unwrap_or(DEFAULT_MAX_CONTENT_LENGTH),
+        _ => DEFAULT_MAX_CONTENT_LENGTH,
+    };
+    let declared = ctx
+        .request
+        .header("content-length")
+        .and_then(|v| v.trim().parse::<usize>().ok());
+    if declared.is_some_and(|n| n > limit) {
+        return Err(Failure::Http(werkzeug::too_large()));
+    }
+    let bytes = match to_bytes(body, limit).await {
+        Ok(b) => b,
+        Err(_) => return Err(Failure::Http(werkzeug::too_large())),
+    };
+    ctx.form_dict = make_form_dict(
+        ctx.request.header("content-type"),
+        &ctx.request.query,
+        &bytes,
+    )?;
+
+    let method = ctx.request.method.clone();
+    if method != "OPTIONS" {
+        state.session.resume(ctx).await?;
+    }
+    state.session.validate_auth(ctx).await?;
+
+    if method == "OPTIONS" {
+        return Ok(Outcome::Raw(response::options_response()));
+    }
+    if let Some(cmd) = form_cmd(ctx) {
+        handler_handle(state, ctx, &cmd).await?;
+        return Ok(Outcome::Json);
+    }
+    let path = ctx.request.path.clone();
+    if path.starts_with("/api/") {
+        return api_handle(state, ctx, &path).await;
+    }
+    if path.starts_with("/backups") || path.starts_with("/private/files/") {
+        // STUB S-HTTP-06: unduh backup dan file privat (FR-API-6, M4).
+        return Err(ctx.not_implemented(format!("route {path}")).into());
+    }
+    if path == "/.well-known/security.txt" && method == "GET" {
+        // Hanya dilayani lewat https; Karat selalu http.
+        return Err(Failure::Http(werkzeug::not_found(
+            werkzeug::NOT_FOUND_DESCRIPTION,
+        )));
+    }
+    if path.starts_with("/.well-known/") && method == "GET" {
+        // STUB S-HTTP-06.
+        return Err(ctx.not_implemented(format!("route {path}")).into());
+    }
+    if matches!(method.as_str(), "GET" | "HEAD" | "POST") {
+        return match state.registry.web_handler(&path) {
+            Some(handler) => web(handler, ctx).await,
+            // STUB S-HTTP-07: renderer website (`website.serve.get_response`) dipasang tahap www.
+            None => Err(ctx.not_implemented(format!("halaman web {path}")).into()),
+        };
+    }
+    Err(Failure::Http(werkzeug::not_found(
+        werkzeug::NOT_FOUND_DESCRIPTION,
+    )))
+}
+
+async fn web(handler: WebHandler, ctx: &mut Ctx) -> Result<Outcome, Failure> {
+    Ok(Outcome::Raw(handler(ctx).await?))
+}
+
+/// `frappe.form_dict.cmd` bila truthy, sebagai teks.
+fn form_cmd(ctx: &Ctx) -> Option<String> {
+    let v = ctx.form_dict.get("cmd")?;
+    if !karat_core::pystr::truthy(v) {
+        return None;
+    }
+    Some(match v {
+        Json::String(s) => s.clone(),
+        other => other.to_string(),
+    })
+}
+
+/// `frappe.api.handle(request)` untuk prefix `/api`, `/api/v1`, `/api/v2` (`API_URL_MAP`, `strict_slashes`
+/// False, `merge_slashes` False).
+async fn api_handle(state: &AppState, ctx: &mut Ctx, path: &str) -> Result<Outcome, Failure> {
+    // STUB S-HTTP-08: System Settings `log_api_requests` tidak menulis API Request Log.
+    let rest = path.strip_prefix("/api").unwrap_or(path);
+    if rest.starts_with("/v2/") || rest == "/v2" {
+        // STUB S-HTTP-09: REST API v2 (FR-API-2, M2).
+        return Err(ctx.not_implemented("API v2").into());
+    }
+    let rest = rest
+        .strip_prefix("/v1")
+        .filter(|r| r.starts_with('/'))
+        .unwrap_or(rest);
+    if let Some(method) = rest.strip_prefix("/method/")
+        && !method.is_empty()
+        && !method.starts_with('/')
+    {
+        // `api/v1.py:handle_rpc_call`.
+        let cmd = method.split('/').next().unwrap_or(method).to_owned();
+        ctx.form_dict
+            .insert("cmd".into(), Json::String(cmd.clone()));
+        handler_handle(state, ctx, &cmd).await?;
+        return Ok(Outcome::Json);
+    }
+    if rest.starts_with("/resource/") {
+        // STUB S-HTTP-10: REST API v1 resource (FR-API-1, M2/M3).
+        return Err(ctx.not_implemented("/api/resource").into());
+    }
+    // `except NotFound: raise frappe.DoesNotExistError`.
+    Err(FrappeError::new(ExcType::DoesNotExistError, "").into())
+}
+
+/// `frappe/handler.py:handle`.
+async fn handler_handle(state: &AppState, ctx: &mut Ctx, cmd: &str) -> FrappeResult<()> {
+    if cmd == "login" {
+        // Login dikerjakan lapisan sesi (`LoginManager` di `HTTPRequest`).
+        return Ok(());
+    }
+    if let Some(data) = execute_cmd(state, ctx, cmd).await? {
+        ctx.response.insert("message".into(), data);
+    }
+    Ok(())
+}
+
+/// `frappe/handler.py:execute_cmd`.
+async fn execute_cmd(state: &AppState, ctx: &mut Ctx, cmd: &str) -> FrappeResult<Option<Json>> {
+    let cmd = state.registry.resolve_override(cmd).to_owned();
+    // DEV-4: Server Script tipe API tidak dicari.
+    let spec = get_attr(state, ctx, &cmd).await?;
+    is_whitelisted(ctx, &spec)?;
+    if !spec.methods.allows(&ctx.request.method) {
+        return Err(ctx.permission_error());
+    }
+    let args = spec.bind(&ctx.form_dict)?;
+    (spec.handler)(ctx, args).await
+}
+
+/// `handler.py:get_attr` + `frappe.get_attr`, dibungkus `Failed to get method for command ...`.
+async fn get_attr(state: &AppState, ctx: &mut Ctx, cmd: &str) -> FrappeResult<Arc<MethodSpec>> {
+    if cmd.contains('.') {
+        let app = cmd.split('.').next().unwrap_or("");
+        let installed = karat_db::globals::installed_apps(&ctx.site).await?;
+        if !installed.iter().any(|a| a == app) {
+            let inner = ctx.throw(
+                ExcType::AppNotInstalledError,
+                format!("App {app} is not installed"),
+            );
+            return Err(failed_to_get_method(ctx, cmd, &inner.message));
+        }
+    }
+    if let Some(spec) = state.registry.get(cmd) {
+        return Ok(spec.clone());
+    }
+    let (module, attr) = match cmd.rsplit_once('.') {
+        Some((m, a)) => (m, a),
+        None => ("frappe.handler", cmd),
+    };
+    let found = pymodule::lookup(&state.apps, module, attr);
+    let exists = matches!(found, Lookup::Function { .. } | Lookup::Other);
+    if !exists {
+        let reason = if cmd.contains('.') {
+            found.error_text().unwrap_or_default()
+        } else {
+            // `globals()[cmd]` milik `frappe/handler.py` -> KeyError, `str(e) == "'cmd'"`.
+            format!("'{cmd}'")
+        };
+        return Err(failed_to_get_method(ctx, cmd, &reason));
+    }
+    Err(unported(ctx, cmd, module, attr, found))
+}
+
+/// Fungsi ada di source upstream tetapi tidak terdaftar di registry Karat. Pemeriksaan `is_whitelisted` dan
+/// `is_valid_http_method` tetap dijalankan dengan argumen dekoratornya, sehingga 403 sama dengan oracle;
+/// yang lolos dijawab D-4.
+// STUB S-HTTP-02.
+fn unported(ctx: &mut Ctx, cmd: &str, module: &str, attr: &str, found: Lookup) -> FrappeError {
+    match found {
+        Lookup::Function { whitelist: None } => not_whitelisted(ctx, module, attr),
+        Lookup::Function { whitelist: Some(w) } => {
+            if ctx.is_guest() && !w.allow_guest {
+                if session_expired(ctx) {
+                    return FrappeError::new(ExcType::SessionExpired, "");
+                }
+                return not_whitelisted(ctx, module, attr);
+            }
+            if !w.methods.allows(&ctx.request.method) {
+                return ctx.permission_error();
+            }
+            ctx.not_implemented(format!("method {cmd}"))
+        }
+        _ => ctx.not_implemented(format!("method {cmd}")),
+    }
+}
+
+fn session_expired(ctx: &Ctx) -> bool {
+    ctx.response
+        .get("session_expired")
+        .is_some_and(karat_core::pystr::truthy)
+}
+
+fn failed_to_get_method(ctx: &mut Ctx, cmd: &str, reason: &str) -> FrappeError {
+    ctx.throw(
+        ExcType::ValidationError,
+        format!("Failed to get method for command {cmd} with {reason}"),
+    )
+}
+
+/// Pesan `is_whitelisted` untuk fungsi yang tidak boleh dipanggil.
+fn not_whitelisted(ctx: &mut Ctx, module: &str, name: &str) -> FrappeError {
+    let msg = format!(
+        "<p>You are not permitted to access this resource. Login to access</p><div>Function <strong>{module}.{name}</strong> is not whitelisted.</div>"
+    );
+    ctx.throw_with(
+        MsgPrint::new(msg)
+            .raise(ExcType::PermissionError)
+            .indicator("red")
+            .title("Method Not Allowed"),
+    )
+}
+
+/// `frappe/__init__.py:is_whitelisted`.
+fn is_whitelisted(ctx: &mut Ctx, spec: &MethodSpec) -> FrappeResult<()> {
+    let is_guest = ctx.is_guest();
+    if is_guest && !spec.allow_guest {
+        if session_expired(ctx) {
+            return Err(FrappeError::new(ExcType::SessionExpired, ""));
+        }
+        return Err(not_whitelisted(ctx, &spec.py_module, &spec.py_name));
+    }
+    if is_guest && !spec.xss_safe {
+        // `sanitize_html` untuk setiap nilai string form_dict; hanya teks bertag HTML yang berubah.
+        let has_html = ctx.form_dict.values().any(|v| {
+            v.as_str()
+                .is_some_and(|s| serde_json::from_str::<Json>(s).is_err() && has_html_tags(s))
+        });
+        if has_html {
+            // STUB S-HTTP-11: sanitasi HTML argumen Guest (ammonia, M3).
+            return Err(ctx.not_implemented("sanitasi HTML argumen Guest"));
+        }
+    }
+    Ok(())
+}
+
+/// `html_utils.py:HTML_TAG_PATTERN` (`<[a-zA-Z][^>]*>`).
+fn has_html_tags(s: &str) -> bool {
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i + 1 < b.len() {
+        if b[i] == b'<' && b[i + 1].is_ascii_alphabetic() && b[i + 2..].contains(&b'>') {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// `app.py:handle_exception` untuk exception non-Werkzeug.
+fn handle_exception(state: &AppState, ctx: &mut Ctx, mut err: FrappeError) -> Response {
+    ctx.absorb_pending_message(&mut err);
+    let status = err.http_status_code();
+    state.session.on_error(ctx, &err);
+    if status >= 500 {
+        // STUB S-HTTP-12: Error Log/snapshot tidak ditulis; hanya log proses.
+        tracing::error!(exc_type = err.exc.name(), error = %err, path = %ctx.request.path, "exception");
+    }
+    if respond_as_json(ctx) {
+        report_error(ctx, &err, status)
+    } else {
+        response::error_page(status, &err)
+    }
+}
+
+/// `app.py:sync_database` untuk jalur sukses.
+async fn sync_database(
+    state: &AppState,
+    ctx: &mut Ctx,
+) -> Result<Option<karat_core::BoxFuture<'static, ()>>, sqlx::Error> {
+    if UNSAFE_HTTP_METHODS.contains(&ctx.request.method.as_str()) || ctx.flags.commit {
+        ctx.db.commit_and_chain().await?;
+    } else {
+        ctx.db.rollback_and_chain().await?;
+    }
+    Ok(state.session.finish(ctx))
+}
+
+async fn rollback(ctx: &mut Ctx) {
+    if let Err(e) = ctx.db.rollback_and_chain().await {
+        tracing::error!(error = %e, "rollback gagal");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pola_tag_html() {
+        assert!(has_html_tags("a <b>x</b>"));
+        assert!(!has_html_tags("a < b > c"));
+        assert!(!has_html_tags("<1>"));
+        assert!(!has_html_tags("<a"));
+    }
+}

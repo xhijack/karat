@@ -427,9 +427,14 @@ dengan `+` (`1e+16`, bukan `1e16`). Ambang notasi ilmiah sama dengan ryu (desima
 -5 < k <= 16). Ini berbeda dari `repr()` Python untuk angka kecil (`repr(0.00001) == "1e-05"`). Bila orjson gagal
 (mis. int > 64 bit), fallback `json.dumps(obj, default=...)` dengan separator `", "`/`": "` [S].
 
-Encoder lain yang perlu dibedakan: `frappe.as_json` (dipakai boot payload, `tabSessions.sessiondata`, dsb.) =
-`json.dumps(sort_keys=True, indent=1, separators=(",", ": "), ensure_ascii=True)`, float memakai `repr()` Python
-(`1e+16`, `1e-05`), non-ASCII di-escape `\uXXXX`. [O untuk sort/indent/float 1e+16]
+Encoder lain yang perlu dibedakan (koreksi gaps C1/C2, keputusan D-11): boot payload **tidak** memakai
+`frappe.as_json`, melainkan `orjson_dumps` yang sama dengan respons API (`www/desk.html:66`). `frappe.as_json`
+dipakai dalam dua bentuk: kompak terurut `as_json(obj, indent=None, separators=(",", ":"))` untuk
+`tabSessions.sessiondata` dan `Version.data`, serta default `json.dumps(sort_keys=True, indent=1,
+separators=(",", ": "), ensure_ascii=True)`. `json.dumps` default (`", "`/`": "`, `ensure_ascii`, tanpa sort)
+dipakai `user_settings` dan `last_known_versions`. Float di keduanya memakai `repr()` Python (`1e+16`,
+`1e-05`), non-ASCII di-escape `\uXXXX` huruf kecil. Port: `karat-core::json` (lihat
+[interfaces.md](interfaces.md)), diuji terhadap fixture Python oracle. [O]
 
 ### 2.9 Header standar dan cookie (`process_response`)
 
@@ -1143,8 +1148,8 @@ difftest. FR-API-4 perlu keputusan seberapa jauh ini ditiru.
    difftest).
 7. Respons tulis memakai nilai in-memory (float belum dibulatkan ke skala kolom, tanggal string apa adanya).
    Membaca ulang dari DB untuk membangun respons `savedocs` akan menghasilkan beda.
-8. `frappe.as_json` (boot payload) berbeda dari `orjson_dumps`: key diurutkan, indent 1, `ensure_ascii`, float
-   `repr()` (`1e-05`). Jangan pakai satu encoder untuk keduanya.
+8. `frappe.as_json` (`sessiondata`, `Version.data`) berbeda dari `orjson_dumps` (respons API **dan** boot):
+   key diurutkan, `ensure_ascii`, float `repr()` (`1e-05`). Jangan pakai satu encoder untuk keduanya (D-11).
 9. `_server_messages` berlapis dua dan pesan di dalamnya diserialisasi tanpa `json_handler`. `__frappe_exc_id`
    acak 56 hex harus dinormalkan difftest (normalisasi SPEC saat ini hanya menyebut `exc`, `sid`, CSRF).
 10. `exception` memuat `str(e)` yang bisa berisi nama hash acak (`[KT Simple, gttisd4aav]`); difftest perlu
@@ -1314,7 +1319,10 @@ Dependency baru yang perlu entri `docs/deps.md`: `ryu` (sudah transitif lewat se
 - Lapisan per request (satu fungsi `handle_request`, bukan middleware tersebar, agar urutan sama dengan
   `app.py:application`):
   1. resolusi site (404 HTML / 500 sesuai keputusan), buat `Ctx`;
-  2. baca body sampai `max_content_length` (25 MiB default), bangun `FormDict` (2.4);
+  2. baca body sampai `max_content_length` (25 MiB default), bangun `FormDict` (2.4). Batas ini setelan
+     eksplisit (gaps G15): `DefaultBodyLimit` axum (2 MB) tidak dipakai untuk jalur Frappe, dan pipeline
+     menegakkan `cint(conf.max_file_size) or 25 MiB` sendiri (413 HTML Werkzeug). Upload (`upload_file`, M4)
+     memakai `get_max_file_size()`;
   3. bila bukan OPTIONS: `karat_auth::start_request(&mut ctx)` (session, lang, CSRF, cookie awal);
   4. `validate_auth` (M1: stub 401 untuk Authorization dua bagian);
   5. dispatch: OPTIONS -> 200 kosong; `form.cmd` -> RPC; `/api/` -> API; dst.;

@@ -1,0 +1,93 @@
+//! State proses yang dibagi semua request.
+
+use crate::registry::{Registry, RegistryError};
+use crate::session::{GuestSession, SessionLayer};
+use karat_core::{AppFiles, Clock, SystemClock};
+use karat_db::Sites;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+/// Konfigurasi proses `karat serve` (kontrak antar-tahap "Konfigurasi proses").
+#[derive(Debug, Clone)]
+pub struct AppConfig {
+    /// `KARAT_SITES` (default `var/sites`).
+    pub sites: PathBuf,
+    /// `KARAT_ASSETS` (default `var/assets`).
+    pub assets: PathBuf,
+    /// `KARAT_APPS` (default `var/apps`).
+    pub apps: PathBuf,
+    /// `SERVER_NAME` Werkzeug untuk request tanpa Host (alamat bind pertama).
+    pub server_name: String,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            sites: PathBuf::from("var/sites"),
+            assets: PathBuf::from("var/assets"),
+            apps: PathBuf::from("var/apps"),
+            server_name: "127.0.0.1".to_owned(),
+        }
+    }
+}
+
+pub struct AppInner {
+    pub sites: Sites,
+    pub registry: Registry,
+    pub session: Arc<dyn SessionLayer>,
+    pub apps: AppFiles,
+    pub assets: PathBuf,
+    pub clock: Arc<dyn Clock>,
+    pub server_name: String,
+}
+
+/// State axum. Murah di-clone.
+#[derive(Clone)]
+pub struct AppState(Arc<AppInner>);
+
+impl std::fmt::Debug for AppState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AppState")
+            .field("sites", &self.0.sites.sites_path())
+            .field("registry", &self.0.registry)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::ops::Deref for AppState {
+    type Target = AppInner;
+    fn deref(&self) -> &AppInner {
+        &self.0
+    }
+}
+
+impl AppState {
+    /// Bangun state dari registry yang sudah diisi crate fitur. Gagal bila ada pendaftaran ganda.
+    pub fn new(config: AppConfig, registry: Registry) -> Result<Self, Vec<RegistryError>> {
+        Self::with_clock(config, registry, Arc::new(SystemClock))
+    }
+
+    pub fn with_clock(
+        config: AppConfig,
+        mut registry: Registry,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, Vec<RegistryError>> {
+        let errors = registry.take_errors();
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        let session = registry
+            .session()
+            .cloned()
+            .unwrap_or_else(|| Arc::new(GuestSession));
+        Ok(Self(Arc::new(AppInner {
+            sites: Sites::new(config.sites),
+            registry,
+            session,
+            apps: AppFiles::new(config.apps),
+            assets: config.assets,
+            clock,
+            server_name: config.server_name,
+        })))
+    }
+}

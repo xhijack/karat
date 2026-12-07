@@ -11,9 +11,15 @@ workspace = true
 
 [dependencies]
 axum.workspace = true
+karat-core = { path = "../karat-core" }
+karat-db = { path = "../karat-db" }
 serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+time.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+time = { workspace = true, features = ["macros"] }
 tower.workspace = true
