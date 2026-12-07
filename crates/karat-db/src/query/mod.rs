@@ -19,15 +19,22 @@
 //! (`STUB S-QUERY-02`). Permission hanya untuk Administrator (`STUB S-QUERY-01`).
 
 mod engine;
+pub mod env;
 mod fields;
 mod filters;
 mod list;
 mod perm;
+pub mod plan;
 pub mod py;
 
 pub use engine::{Access, GetQuery, SelectQuery, get_query};
+pub use env::{FixedPermission, QueryEnv, QueryPermission};
 pub use list::{DatabaseQuery, ExecuteArgs, run_list};
 pub use perm::permitted_fields;
+pub use plan::{
+    CondPlan, CondRequest, DocPlan, DocPlanRequest, MaskedField, PermCond, PermPlan, PermTable,
+    PlanRequest, PlanType,
+};
 
 use crate::DbError;
 use karat_core::messages::MsgPrint;
@@ -64,6 +71,10 @@ pub enum QueryError {
     UnknownColumn(String, &'static str),
     #[error(transparent)]
     Db(#[from] DbError),
+    /// Exception Frappe dari lingkungan query ([`QueryEnv`]: meta tidak ada, error permission dari
+    /// `karat-perm`, D-4 hook yang belum di-port), diteruskan apa adanya.
+    #[error(transparent)]
+    Frappe(#[from] FrappeError),
 }
 
 pub type QueryResult<T> = Result<T, QueryError>;
@@ -138,6 +149,7 @@ impl From<QueryError> for FrappeError {
             QueryError::Unsupported(feature) => FrappeError::not_implemented(feature),
             e @ QueryError::UnknownColumn(..) => FrappeError::internal(e),
             QueryError::Db(db) => db.into(),
+            QueryError::Frappe(f) => f,
         }
     }
 }
