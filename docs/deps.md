@@ -20,4 +20,8 @@ Setiap dependency baru wajib punya baris di sini. Timbang terhadap NFR-6 (waktu 
 | indexmap | karat-core, karat-db | Urutan field dokumen dan kolom hasil query tetap stabil |
 | sqlx (mysql, runtime-tokio, chrono) | karat-core, karat-db | Akses MariaDB tanpa macro compile-time (D5) |
 
-Direncanakan (belum ditambah): sea-query, redis, minijinja, socketioxide, ammonia, pbkdf2, argon2, fernet.
+| pbkdf2 (hmac, sha2), sha2 | karat-auth | Verifikasi hash `pbkdf2_sha256` passlib dari `__Auth` (D13, FR-AUTH-5) |
+| argon2 | karat-auth | Verifikasi hash `argon2` passlib (format PHC) |
+| base64 | karat-auth | Decode varian "ab64" passlib |
+
+Direncanakan (belum ditambah): sea-query, redis, minijinja, socketioxide, ammonia, fernet.
