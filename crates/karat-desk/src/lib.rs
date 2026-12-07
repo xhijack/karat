@@ -11,6 +11,7 @@
 pub mod boot;
 pub mod form_load;
 pub mod listview;
+pub mod misc;
 pub mod reportview;
 pub mod user_settings;
 pub mod www;
@@ -20,6 +21,7 @@ pub fn register(reg: &mut karat_http::Registry) {
     www::register(reg);
     form_load::register(reg);
     listview::register(reg);
+    misc::register(reg);
     reportview::register(reg);
     user_settings::register(reg);
 }

@@ -1,0 +1,232 @@
+//! Endpoint pendukung Desk (docs/m1/misc-realtime.md §2.1-2.3) dengan baris data yang tidak ada di oracle
+//! (oracle hanya boleh ditulisi KT Simple): `get_notification_logs` dengan log, `get_session_default_values`
+//! dengan Session Default + DefaultValue. Handler dipanggil lewat registry di transaksi uji yang di-rollback.
+//!
+//! ```text
+//! KARAT_DB=karat_s6 KARAT_SITES_DIR=var/sites-s6 scripts/karat-env.sh
+//! KARAT_TEST_SITES=$PWD/var/sites-s6 cargo test -p karat-desk --test misc_db
+//! ```
+//!
+//! Tanpa `KARAT_TEST_SITES` uji dilewati.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use karat_core::{AppFiles, Ctx, RequestHead, SystemClock, Value};
+use karat_desk::misc::{notification_log, session_defaults};
+use karat_http::{Registry, ServerPaths};
+use serde_json::{Map, Value as Json, json};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+const SITE: &str = "karat.localhost";
+
+/// (name, creation, subject, for_user, from_user, read).
+type LogRow<'a> = (&'a str, &'a str, &'a str, &'a str, Option<&'a str>, i64);
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+async fn ctx() -> Option<Ctx> {
+    let sites = std::env::var("KARAT_TEST_SITES").ok()?;
+    let sites = karat_db::Sites::new(PathBuf::from(sites));
+    let site = sites.get(SITE).await.unwrap();
+    let ss = karat_db::singles::get(&site, "System Settings")
+        .await
+        .unwrap();
+    let mut ctx = Ctx::new(
+        site,
+        RequestHead::for_test("GET", "/api/method/x", &[]),
+        Arc::new(SystemClock),
+        ss,
+    );
+    ctx.set_user("Administrator", Some("System User".into()));
+    ctx.ext.insert(Arc::new(ServerPaths {
+        apps: AppFiles::new(repo_root().join("var/apps")),
+        assets: repo_root().join("var/assets"),
+        sites: PathBuf::new(),
+    }));
+    Some(ctx)
+}
+
+async fn call(ctx: &mut Ctx, method: &str, form: Json) -> Json {
+    let mut reg = Registry::new();
+    karat_desk::register(&mut reg);
+    let spec = reg.get(method).unwrap().clone();
+    let Json::Object(form) = form else {
+        panic!("form harus objek")
+    };
+    let args = spec.bind(&form).unwrap();
+    (spec.handler)(ctx, args).await.unwrap().unwrap()
+}
+
+async fn exec(ctx: &mut Ctx, sql: &str, params: &[Value]) {
+    karat_db::execute(&mut ctx.db, sql, params).await.unwrap();
+}
+
+#[tokio::test]
+async fn notification_logs_milik_user_sesi() {
+    let Some(mut ctx) = ctx().await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let insert = "INSERT INTO `tabNotification Log` (`name`, `creation`, `modified`, `modified_by`, `owner`, \
+                  `docstatus`, `idx`, `subject`, `for_user`, `from_user`, `type`, `read`, `document_type`, \
+                  `document_name`) VALUES (?, ?, ?, 'Administrator', 'Administrator', 0, 0, ?, ?, ?, 'Alert', ?, \
+                  'KT Simple', 'kt-simple-seed-1')";
+    let rows: [LogRow; 4] = [
+        (
+            "misc-nl-1",
+            "2026-12-01 10:00:00.000001",
+            "satu",
+            "Administrator",
+            Some("Administrator"),
+            0,
+        ),
+        (
+            "misc-nl-2",
+            "2026-12-02 10:00:00.000002",
+            "dua",
+            "Administrator",
+            None,
+            1,
+        ),
+        (
+            "misc-nl-3",
+            "2026-12-03 10:00:00.000003",
+            "tiga",
+            "Administrator",
+            Some("user_limited@example.com"),
+            0,
+        ),
+        (
+            "misc-nl-4",
+            "2026-12-04 10:00:00.000004",
+            "lain",
+            "user_limited@example.com",
+            Some("Administrator"),
+            0,
+        ),
+    ];
+    for (name, ts, subject, for_user, from_user, read) in rows {
+        exec(
+            &mut ctx,
+            insert,
+            &[
+                Value::from(name),
+                Value::from(ts),
+                Value::from(ts),
+                Value::from(subject),
+                Value::from(for_user),
+                from_user.map_or(Value::Null, Value::from),
+                Value::Int(read),
+            ],
+        )
+        .await;
+    }
+
+    let out = call(&mut ctx, notification_log::METHOD, json!({"limit": "20"})).await;
+    let logs = out["notification_logs"].as_array().unwrap();
+    // Hanya for_user = Administrator, `creation desc`.
+    let names: Vec<&str> = logs.iter().map(|l| l["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["misc-nl-3", "misc-nl-2", "misc-nl-1"]);
+    let first = logs[0].as_object().unwrap();
+    assert_eq!(first["read"], json!(0));
+    assert_eq!(first["docstatus"], json!(0));
+    assert_eq!(first["idx"], json!(0));
+    assert_eq!(first["creation"], json!("2026-12-03 10:00:00.000003"));
+    assert_eq!(logs[1]["from_user"], Json::Null);
+    assert_eq!(logs[1]["description"], Json::Null);
+    // Field opsional tidak ikut ekspansi `*` (database/query.py: permitted fields).
+    for key in ["_user_tags", "_comments", "_assign", "_liked_by", "_seen"] {
+        assert!(!first.contains_key(key), "{key}");
+    }
+    // user_info: objek per from_user (NULL dilewati), entri add_user_info.
+    let info = out["user_info"].as_object().unwrap();
+    let mut users: Vec<&String> = info.keys().collect();
+    users.sort();
+    assert_eq!(users, ["Administrator", "user_limited@example.com"]);
+    let admin: Vec<&String> = info["Administrator"].as_object().unwrap().keys().collect();
+    assert_eq!(admin, ["fullname", "image", "name", "email", "time_zone"]);
+    assert_eq!(info["Administrator"]["fullname"], json!("Administrator"));
+
+    let unread = call(
+        &mut ctx,
+        notification_log::METHOD,
+        json!({"read": "0", "limit": "1"}),
+    )
+    .await;
+    let names: Vec<&str> = unread["notification_logs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["misc-nl-3"]);
+
+    // Tanpa log: user_info tetap objek kosong.
+    exec(
+        &mut ctx,
+        "DELETE FROM `tabNotification Log` WHERE `name` LIKE 'misc-nl-%'",
+        &[],
+    )
+    .await;
+    let empty = call(&mut ctx, notification_log::METHOD, json!({})).await;
+    assert_eq!(empty, json!({"notification_logs": [], "user_info": {}}));
+    ctx.db.rollback_and_chain().await.unwrap();
+}
+
+#[tokio::test]
+async fn session_defaults_dengan_baris() {
+    let Some(mut ctx) = ctx().await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let empty = call(&mut ctx, session_defaults::METHOD, json!({})).await;
+    assert_eq!(empty, json!("[]"));
+
+    let child = "INSERT INTO `tabSession Default` (`name`, `creation`, `modified`, `modified_by`, `owner`, \
+                 `docstatus`, `idx`, `ref_doctype`, `parent`, `parentfield`, `parenttype`) VALUES (?, NOW(6), NOW(6), \
+                 'Administrator', 'Administrator', 0, ?, ?, 'Session Default Settings', 'session_defaults', \
+                 'Session Default Settings')";
+    exec(
+        &mut ctx,
+        child,
+        &[
+            Value::from("misc-sd-2"),
+            Value::Int(2),
+            Value::from("Cost Center"),
+        ],
+    )
+    .await;
+    exec(
+        &mut ctx,
+        child,
+        &[
+            Value::from("misc-sd-1"),
+            Value::Int(1),
+            Value::from("Company"),
+        ],
+    )
+    .await;
+    exec(
+        &mut ctx,
+        "INSERT INTO `tabDefaultValue` (`name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, \
+         `parent`, `parentfield`, `parenttype`, `idx`, `defkey`, `defvalue`) VALUES ('misc-dv-1', NOW(6), NOW(6), \
+         'Administrator', 'Administrator', 0, 'Administrator', 'system_defaults', 'User', 0, 'company', 'Acme')",
+        &[],
+    )
+    .await;
+    let out = call(&mut ctx, session_defaults::METHOD, json!({"_": "1"})).await;
+    // json.dumps(fields): separator Python, urutan idx, default dari get_user_default.
+    assert_eq!(
+        out,
+        json!(
+            "[{\"fieldname\": \"company\", \"fieldtype\": \"Link\", \"options\": \"Company\", \"label\": \"Default Company\", \"default\": \"Acme\"}, \
+             {\"fieldname\": \"cost_center\", \"fieldtype\": \"Link\", \"options\": \"Cost Center\", \"label\": \"Default Cost Center\", \"default\": null}]"
+        )
+    );
+    let parsed: Vec<Map<String, Json>> = serde_json::from_str(out.as_str().unwrap()).unwrap();
+    assert_eq!(parsed.len(), 2);
+    ctx.db.rollback_and_chain().await.unwrap();
+}
