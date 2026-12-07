@@ -14,7 +14,9 @@ getrandom.workspace = true
 http.workspace = true
 indexmap.workspace = true
 jiff.workspace = true
-serde_json.workspace = true
+serde.workspace = true
+# `unbounded_depth`: batas kedalaman orjson (1024) ditegakkan sendiri (`json::loads_depth_limited`, RF2-6).
+serde_json = { workspace = true, features = ["unbounded_depth"] }
 sqlx.workspace = true
 thiserror.workspace = true
 time.workspace = true

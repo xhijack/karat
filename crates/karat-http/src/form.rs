@@ -12,6 +12,7 @@
 //! `dict.update(MultiDict)` memakai nilai **pertama** tiap key, dan key yang sudah ada tetap di posisinya
 //! (urutan sisip dict Python), sama dengan `IndexMap::insert`.
 
+use karat_core::json::DeepError;
 use karat_core::{ExcType, FrappeError};
 use serde_json::{Map, Value as Json};
 use std::collections::HashSet;
@@ -43,8 +44,17 @@ pub fn make_form_dict(
     // request.get_data(as_text=True): UTF-8 dengan errors="replace".
     let data = String::from_utf8_lossy(body);
     let args: Json = if !data.is_empty() && is_json_mimetype(&mt) {
-        serde_json::from_str(&data)
-            .map_err(|_| FrappeError::throw(ExcType::DataError, "Invalid request body"))?
+        // orjson.loads: batas kedalaman yyjson 1024, bukan batas rekursi 128 serde_json (RF2-6).
+        match karat_core::json::loads_depth_limited(&data) {
+            Ok(v) => v,
+            Err(DeepError::Syntax(_) | DeepError::TooDeep { .. }) => {
+                return Err(FrappeError::throw(
+                    ExcType::DataError,
+                    "Invalid request body",
+                ));
+            }
+            Err(DeepError::Thread(e)) => return Err(FrappeError::internal(e)),
+        }
     } else {
         let mut args = Map::new();
         update_first_wins(&mut args, parse_qsl(query));
@@ -52,8 +62,12 @@ pub fn make_form_dict(
             // STUB S-HTTP-03: parser multipart belum ada (upload FR-API-7, M4).
             return Err(FrappeError::not_implemented("multipart/form-data"));
         }
-        if mt == "application/x-www-form-urlencoded" {
-            update_first_wins(&mut args, parse_qsl(&data));
+        // `formparser._parse_urlencoded`: `stream.read().decode()` ketat. UnicodeDecodeError (ValueError) ditelan
+        // `FormDataParser.parse` (`silent=True`), jadi `request.form` kosong dan hanya query yang tersisa (RF2-5).
+        if mt == "application/x-www-form-urlencoded"
+            && let Ok(text) = std::str::from_utf8(body)
+        {
+            update_first_wins(&mut args, parse_qsl(text));
         }
         Json::Object(args)
     };
@@ -172,6 +186,32 @@ mod tests {
             Json::Object(f).to_string(),
             r#"{"b":"1","a":"3","c":"4","d":""}"#
         );
+    }
+
+    /// RF2-5: body form dengan byte UTF-8 rusak diabaikan seluruhnya seperti parser silent Werkzeug; query tetap.
+    /// Oracle: `doctype=KT+Simple&x=\xff` ke `getdoctype` -> 500 `TypeError: getdoctype() missing ... 'doctype'`.
+    #[test]
+    fn form_utf8_rusak_diabaikan() {
+        let f = make_form_dict(FORM, "q=1", b"doctype=KT+Simple&x=\xff").unwrap();
+        assert_eq!(Json::Object(f), json!({"q": "1"}));
+        // %ff (bukan byte mentah) tetap valid.
+        let f = make_form_dict(FORM, "", b"doctype=KT+Simple&x=%ff").unwrap();
+        assert_eq!(Json::Object(f), json!({"doctype": "KT Simple", "x": "%FF"}));
+        // Body JSON memakai get_data(as_text=True) dengan errors="replace".
+        let f = make_form_dict(Some("application/json"), "", b"{\"a\":\"\xff\"}").unwrap();
+        assert_eq!(Json::Object(f), json!({"a": "\u{fffd}"}));
+    }
+
+    /// RF2-6: kedalaman body JSON sampai 1024 diterima seperti `orjson.loads`; 1025 `DataError`.
+    #[test]
+    fn json_dalam_seperti_orjson() {
+        let body = |d: usize| format!("{{\"x\":{}{}}}", "[".repeat(d), "]".repeat(d));
+        let f = make_form_dict(Some("application/json"), "", body(127).as_bytes()).unwrap();
+        assert!(f.contains_key("x"));
+        assert!(make_form_dict(Some("application/json"), "", body(1023).as_bytes()).is_ok());
+        let e = make_form_dict(Some("application/json"), "", body(1024).as_bytes()).unwrap_err();
+        assert_eq!(e.exc, ExcType::DataError);
+        assert_eq!(e.message, "Invalid request body");
     }
 
     #[test]

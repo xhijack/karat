@@ -111,7 +111,138 @@ pub fn orjson_loads(s: &str) -> Result<Json, String> {
             0,
         ));
     }
-    serde_json::from_str::<Json>(s).map_err(|e| orjson_error(s, &e))
+    match loads_depth_limited(s) {
+        Ok(v) => Ok(v),
+        Err(DeepError::Syntax(e)) => Err(orjson_error(s, &e)),
+        // yyjson menunjuk karakter setelah kurung pembuka yang melewati batas (dicek di oracle: `[`×1025 ->
+        // `(char 1025)`).
+        Err(DeepError::TooDeep { at }) => Err(orjson_message(
+            "array and object recursion depth exceeded",
+            s,
+            at + 1,
+        )),
+        Err(DeepError::Thread(e)) => Err(e),
+    }
+}
+
+/// Kedalaman array/objek maksimum yang diterima `orjson.loads` (yyjson di orjson 3.x): dicek di oracle, 1024
+/// tingkat lolos dan tingkat ke-1025 ditolak, untuk array maupun objek.
+pub const ORJSON_MAX_DEPTH: usize = 1024;
+
+/// Kedalaman yang di-parse langsung di thread pemanggil: batas rekursi bawaan serde_json, yang sudah dipakai sejak
+/// M1 di stack worker tokio.
+const INLINE_MAX_DEPTH: usize = 127;
+
+/// Stack thread parser untuk teks yang lebih dalam dari [`INLINE_MAX_DEPTH`]. serde_json merekursi beberapa frame
+/// per tingkat; build debug butuh 2-4 MiB untuk 1024 tingkat (diukur `kedalaman_maksimum_muat_di_stack`), lebih
+/// dari stack worker tokio (2 MiB).
+const DEEP_STACK_BYTES: usize = 32 * 1024 * 1024;
+
+/// Kegagalan [`loads_depth_limited`].
+#[derive(Debug)]
+pub enum DeepError {
+    /// Teks bukan JSON (kesalahan pertama menurut serde_json).
+    Syntax(serde_json::Error),
+    /// Kurung pembuka di offset byte `at` membuka tingkat ke-1025, dan tidak ada kesalahan sintaks sebelumnya.
+    TooDeep { at: usize },
+    /// Thread parser untuk teks dalam gagal dibuat atau panik (error internal).
+    Thread(String),
+}
+
+/// Parse JSON dengan batas kedalaman orjson ([`ORJSON_MAX_DEPTH`]), bukan batas rekursi 128 bawaan serde_json
+/// (RF2-6: body `{"x":[[...]]}` sedalam 128 diterima oracle). Kedalaman diperiksa dulu dengan pemindaian linear.
+/// Teks yang paling dalam 127 tingkat di-parse seperti sebelumnya; teks yang lebih dalam di-parse serde_json tanpa
+/// batas rekursi (fitur `unbounded_depth`) di thread ber-stack besar, setelah kedalamannya terbukti paling banyak
+/// 1024. Bila ada tingkat yang terlalu dalam, awalan sebelum kurung itu di-parse untuk mencari kesalahan sintaks
+/// yang lebih awal (yyjson membaca berurutan dan melaporkan yang pertama).
+pub fn loads_depth_limited(s: &str) -> Result<Json, DeepError> {
+    let scan = scan_depth(s, ORJSON_MAX_DEPTH);
+    let region = match scan.too_deep_at {
+        Some(at) => &s[..at],
+        None => s,
+    };
+    let parsed = if scan.max_depth <= INLINE_MAX_DEPTH {
+        serde_json::from_str::<Json>(region)
+    } else {
+        parse_on_deep_stack(region)?
+    };
+    match (scan.too_deep_at, parsed) {
+        (None, r) => r.map_err(DeepError::Syntax),
+        (Some(_), Err(e)) if e.classify() != serde_json::error::Category::Eof => {
+            Err(DeepError::Syntax(e))
+        }
+        (Some(at), _) => Err(DeepError::TooDeep { at }),
+    }
+}
+
+/// `serde_json::from_str` tanpa batas rekursi di thread dengan stack [`DEEP_STACK_BYTES`]. Hanya untuk teks yang
+/// kedalamannya sudah dibatasi [`scan_depth`].
+fn parse_on_deep_stack(s: &str) -> Result<serde_json::Result<Json>, DeepError> {
+    std::thread::scope(|scope| {
+        let handle = std::thread::Builder::new()
+            .name("karat-json-deep".into())
+            .stack_size(DEEP_STACK_BYTES)
+            .spawn_scoped(scope, || {
+                use serde::Deserialize;
+                let mut de = serde_json::Deserializer::from_str(s);
+                de.disable_recursion_limit();
+                let v = Json::deserialize(&mut de)?;
+                de.end()?;
+                Ok(v)
+            })
+            .map_err(|e| DeepError::Thread(format!("thread parser JSON gagal dibuat: {e}")))?;
+        handle
+            .join()
+            .map_err(|_| DeepError::Thread("thread parser JSON panik".into()))
+    })
+}
+
+/// Hasil [`scan_depth`].
+struct DepthScan {
+    /// Offset byte kurung `[`/`{` pertama yang membuka tingkat ke-`max + 1`.
+    too_deep_at: Option<usize>,
+    /// Kedalaman terdalam sebelum `too_deep_at` (atau di seluruh teks).
+    max_depth: usize,
+}
+
+/// Pemindaian linear kurung di luar string. Untuk awalan yang valid, status string dan kedalaman di sini sama dengan
+/// pembacaan serde_json, jadi serde_json tidak pernah merekursi lebih dalam dari `max_depth`.
+fn scan_depth(s: &str, max: usize) -> DepthScan {
+    let mut depth = 0usize;
+    let mut max_depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (i, b) in s.bytes().enumerate() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_string = true,
+            b'[' | b'{' => {
+                depth += 1;
+                if depth > max {
+                    return DepthScan {
+                        too_deep_at: Some(i),
+                        max_depth,
+                    };
+                }
+                max_depth = max_depth.max(depth);
+            }
+            b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    DepthScan {
+        too_deep_at: None,
+        max_depth,
+    }
 }
 
 /// `frappe.parse_json(val)`: string -> `orjson.loads` (gagal: `orjson.JSONDecodeError` 500), selain itu nilai
@@ -475,6 +606,58 @@ mod tests {
             );
         }
         assert_eq!(orjson_loads("[{}]").unwrap(), json!([{}]));
+    }
+
+    /// RF2-6: batas kedalaman yyjson 1024 (array dan objek), bukan batas rekursi 128 serde_json. Pesan dan posisi
+    /// dari `orjson.loads` oracle.
+    #[test]
+    fn kedalaman_seperti_orjson() {
+        let arrays = |d: usize| format!("{}{}", "[".repeat(d), "]".repeat(d));
+        assert!(orjson_loads(&arrays(128)).is_ok());
+        assert!(orjson_loads(&arrays(1024)).is_ok());
+        assert_eq!(
+            orjson_loads(&arrays(1025)).unwrap_err(),
+            "array and object recursion depth exceeded: line 1 column 1026 (char 1025)"
+        );
+        let objects = |d: usize| format!("{}1{}", "{\"a\":".repeat(d), "}".repeat(d));
+        assert!(orjson_loads(&objects(1024)).is_ok());
+        assert_eq!(
+            orjson_loads(&objects(1025)).unwrap_err(),
+            "array and object recursion depth exceeded: line 1 column 5122 (char 5121)"
+        );
+        // Kurung di dalam string tidak dihitung; kesalahan sintaks sebelum tingkat terlalu dalam dilaporkan lebih dulu.
+        let quoted = format!("[\"{}\\\"{}\"]", "[".repeat(2000), "{".repeat(2000));
+        assert!(orjson_loads(&quoted).is_ok());
+        assert_eq!(
+            orjson_loads(&format!("[1 {}", arrays(1100))).unwrap_err(),
+            "unexpected character: line 1 column 4 (char 3)"
+        );
+        assert!(matches!(
+            loads_depth_limited(&arrays(100_000)),
+            Err(DeepError::TooDeep { at: 1024 })
+        ));
+    }
+
+    /// Teks 1024 tingkat di-parse di thread ber-stack besar, jadi pemanggil di thread kecil (512 KiB, build debug;
+    /// worker tokio 2 MiB) tidak kehabisan stack, termasuk saat `Value` hasilnya di-drop. serde_json tanpa batas
+    /// rekursi sendiri butuh 2-4 MiB di build debug.
+    #[test]
+    fn kedalaman_maksimum_muat_di_stack() {
+        let handle = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let deep = format!(
+                    "{}1{}",
+                    "[{\"a\":".repeat(ORJSON_MAX_DEPTH / 2),
+                    "}]".repeat(ORJSON_MAX_DEPTH / 2)
+                );
+                let v = loads_depth_limited(&deep);
+                let ok = v.is_ok();
+                drop(v);
+                ok
+            })
+            .unwrap();
+        assert!(handle.join().unwrap());
     }
 
     #[test]
