@@ -1,111 +1,187 @@
 //! `frappe/deferred_insert.py:deferred_insert`: catatan yang disisipkan belakangan (Route History, dst.).
 //!
-//! Upstream: `json.dumps(records)` di-`rpush` ke list Redis `insert_queue_for_<doctype>`, lalu job scheduler
-//! `frappe.deferred_insert.save_to_db` (cron 15 menit, `hooks.py:scheduler_events`) memindahkannya ke DB. Request
-//! itu sendiri tidak menulis DB.
-//!
-//! STUB S-MISC-04: Karat M1 tanpa Redis (D-1) dan tanpa scheduler: antrean in-process per site, paling banyak
-//! [`MAX_PER_QUEUE`] entri dan [`MAX_QUEUE_BYTES`] byte per DocType (entri tertua dibuang), hilang saat Karat
-//! restart, dan tidak pernah dipindahkan ke DB (`save_to_db` belum ada). Oracle menjalankan site dengan scheduler
-//! mati, jadi isinya juga tidak pernah sampai ke DB. Batas byte menjaga memori proses web (SEC-4): satu entri bisa
-//! sebesar body request (25 MB); di oracle list Redis dibatasi `maxmemory` Redis, bukan proses web.
+//! `json.dumps(records)` (atau string apa adanya) di-`RPUSH` ke list Redis Karat `<db_name>|insert_queue_for_<doctype>`
+//! tanpa batas panjang, seperti upstream; request itu sendiri tidak menulis DB. Job scheduler
+//! `frappe.deferred_insert.save_to_db` (cron 15 menit, `hooks.py:scheduler_events`) yang memindahkannya ke DB
+//! belum ada (STUB S-MISC-04, M5); oracle menjalankan site dengan scheduler mati, jadi antreannya juga tidak pernah
+//! sampai ke DB. Kunci `insert_queue_for_*` termasuk `persistent_cache_keys` upstream (tidak dihapus
+//! `clear_cache()`), tetapi ikut terhapus pola `*{doctype}*` `clear_doctype_cache` seperti upstream.
 
-use karat_core::Site;
-use std::collections::{HashMap, VecDeque};
-use std::sync::Mutex;
+use karat_core::cache::{CacheError, SiteCache};
+use karat_core::json::py_json_dumps;
+use karat_core::{Ctx, FrappeError, FrappeResult};
+use serde_json::Value as Json;
 
 /// `queue_prefix` upstream.
 pub const QUEUE_PREFIX: &str = "insert_queue_for_";
 
-/// Batas entri per antrean in-process (pengganti list Redis tanpa batas).
-pub const MAX_PER_QUEUE: usize = 10_000;
-
-/// Batas total byte entri per antrean in-process.
-pub const MAX_QUEUE_BYTES: usize = 64 * 1024 * 1024;
-
-/// List Redis `insert_queue_for_<doctype>` satu site: entri `json.dumps(records)` dan total byte-nya.
-#[derive(Default)]
-struct Queue {
-    entries: VecDeque<String>,
-    bytes: usize,
+/// Kunci list (tanpa prefix DB) untuk `doctype`.
+pub fn queue_key(doctype: &str) -> String {
+    format!("{QUEUE_PREFIX}{doctype}")
 }
 
-#[derive(Default)]
-struct Queues(Mutex<HashMap<String, Queue>>);
+/// Hasil [`push`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pushed {
+    /// Masuk antrean Redis.
+    Queued,
+    /// Redis tidak terjangkau dan `records` tidak memuat dict yang bisa di-insert (string, dict, atau list tanpa
+    /// elemen dict): fallback upstream tidak menyimpan apa pun.
+    Skipped,
+    /// Redis tidak terjangkau dan `records` list dengan elemen dict: upstream insert elemen itu langsung ke DB.
+    NeedsInsert,
+}
 
-fn with_queues<R>(site: &Site, f: impl FnOnce(&mut HashMap<String, Queue>) -> R) -> R {
-    let q = site.ext.get_or_default::<Queues>();
-    let mut g = match q.0.lock() {
-        Ok(g) => g,
-        Err(p) => p.into_inner(),
+/// `deferred_insert(doctype, records)`: list/dict -> `json.dumps(records)` (pemisah default `", "`/`": "`,
+/// `ensure_ascii`), string apa adanya; lalu `frappe.cache.rpush(f"{queue_prefix}{doctype}", _records)`.
+///
+/// Redis yang tidak terjangkau (`redis.exceptions.ConnectionError`): upstream jatuh ke `insert_record` per elemen
+/// `records`. Untuk string (per karakter), dict (per key), dan elemen list yang bukan dict, `insert_record` gagal
+/// di `record.update` lalu ditelan (hanya log), jadi tidak ada yang tersimpan; Karat meniru itu. Elemen list
+/// berupa dict di-insert langsung ke DB (`frappe.get_doc(record).insert()`), yang belum di-port: D-4 (STUB
+/// S-MISC-04). Error Redis lain diteruskan (500).
+pub async fn deferred_insert(ctx: &mut Ctx, doctype: &str, records: &Json) -> FrappeResult<()> {
+    match push(&ctx.site.cache, doctype, records)
+        .await
+        .map_err(FrappeError::from)?
+    {
+        Pushed::Queued | Pushed::Skipped => Ok(()),
+        // STUB S-MISC-04: fallback insert_record saat Redis tidak terjangkau.
+        Pushed::NeedsInsert => Err(ctx.not_implemented(format!(
+            "deferred_insert {doctype} saat Redis tidak terjangkau (fallback insert_record ke DB)"
+        ))),
+    }
+}
+
+/// Bagian `deferred_insert` di atas cache site: `RPUSH` teks, atau keputusan fallback saat Redis mati.
+pub async fn push(cache: &SiteCache, doctype: &str, records: &Json) -> Result<Pushed, CacheError> {
+    let text = match records {
+        Json::String(s) => s.clone(),
+        // `json.dumps` untuk list/dict; tipe lain tidak terjadi lewat pemanggil Karat (selalu list atau string).
+        other => py_json_dumps(other),
     };
-    f(&mut g)
-}
-
-/// `deferred_insert(doctype, records)` dengan `records` yang sudah berupa string `json.dumps(...)`:
-/// `frappe.cache.rpush(f"{queue_prefix}{doctype}", records)`.
-pub fn deferred_insert(site: &Site, doctype: &str, records: String) {
-    // STUB S-MISC-04: antrean in-process tanpa save_to_db.
-    let key = format!("{QUEUE_PREFIX}{doctype}");
-    let dropped = with_queues(site, |q| push_bounded(q.entry(key).or_default(), records));
-    if dropped > 0 {
-        tracing::warn!(
-            site = %site.name,
-            doctype,
-            dropped,
-            "antrean deferred_insert in-process penuh, entri tertua dibuang (S-MISC-04)"
-        );
+    match cache.rpush_raw(&queue_key(doctype), &text).await {
+        Ok(_) => Ok(Pushed::Queued),
+        Err(CacheError::Connection(e)) => {
+            tracing::warn!(doctype, error = %e, "Redis Karat tidak terjangkau saat deferred_insert");
+            // `for record in records: insert_record(record, doctype)`: string diiterasi per karakter, dict per
+            // key, list per elemen. Hanya elemen dict yang lolos `record.update(...)`; sisanya gagal dengan
+            // `AttributeError`, dicatat `frappe.logger().error`, lalu dilewati.
+            let skipped: Vec<&str> = match records {
+                Json::String(s) => vec!["str"; s.chars().count()],
+                Json::Object(m) => vec!["str"; m.len()],
+                Json::Array(items) => items
+                    .iter()
+                    .filter(|r| !r.is_object())
+                    .map(py_type_name)
+                    .collect(),
+                _ => Vec::new(),
+            };
+            for t in skipped {
+                tracing::error!(
+                    "Error while inserting deferred {doctype} record: '{t}' object has no attribute 'update'"
+                );
+            }
+            if matches!(records, Json::Array(items) if items.iter().any(Json::is_object)) {
+                Ok(Pushed::NeedsInsert)
+            } else {
+                Ok(Pushed::Skipped)
+            }
+        }
+        Err(e) => Err(e),
     }
 }
 
-/// `rpush` lalu buang entri tertua sampai antrean di bawah [`MAX_PER_QUEUE`] dan [`MAX_QUEUE_BYTES`] (entri yang
-/// baru masuk ikut terbuang bila sendirian sudah melewati batas byte). Jumlah entri yang dibuang.
-fn push_bounded(list: &mut Queue, records: String) -> usize {
-    list.bytes += records.len();
-    list.entries.push_back(records);
-    let mut dropped = 0;
-    while list.entries.len() > MAX_PER_QUEUE || list.bytes > MAX_QUEUE_BYTES {
-        let Some(old) = list.entries.pop_front() else {
-            break;
-        };
-        list.bytes -= old.len();
-        dropped += 1;
+/// Nama tipe Python untuk nilai JSON hasil `json.loads`.
+fn py_type_name(v: &Json) -> &'static str {
+    match v {
+        Json::Null => "NoneType",
+        Json::Bool(_) => "bool",
+        Json::Number(n) if n.is_f64() => "float",
+        Json::Number(_) => "int",
+        Json::String(_) => "str",
+        Json::Array(_) => "list",
+        Json::Object(_) => "dict",
     }
-    dropped
 }
 
 /// Isi antrean `insert_queue_for_<doctype>` (urutan `rpush`), untuk uji dan job `save_to_db` M5.
-pub fn queued(site: &Site, doctype: &str) -> Vec<String> {
-    let key = format!("{QUEUE_PREFIX}{doctype}");
-    with_queues(site, |q| {
-        q.get(&key)
-            .map(|l| l.entries.iter().cloned().collect())
-            .unwrap_or_default()
-    })
+pub async fn queued(cache: &SiteCache, doctype: &str) -> Result<Vec<String>, CacheError> {
+    cache.lrange_raw(&queue_key(doctype), 0, -1).await
 }
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
+    use karat_core::cache::MemoryBackend;
+    use serde_json::json;
+    use std::sync::Arc;
 
-    #[test]
-    fn antrean_dibatasi_jumlah_dan_byte() {
-        let mut q = Queue::default();
-        for i in 0..MAX_PER_QUEUE + 5 {
-            push_bounded(&mut q, i.to_string());
+    #[tokio::test]
+    async fn rpush_teks_json_dumps_tanpa_batas() {
+        let backend = Arc::new(MemoryBackend::default());
+        let cache = SiteCache::new(backend.clone(), "karat_t");
+        let records = json!([{"user": "Administrator", "route": "List/KT Simple/List", "creation": "2026-12-07 16:06:01", "x": "é"}]);
+        assert_eq!(
+            push(&cache, "Route History", &records).await.unwrap(),
+            Pushed::Queued
+        );
+        assert_eq!(
+            push(&cache, "Route History", &json!("[]")).await.unwrap(),
+            Pushed::Queued
+        );
+        for _ in 0..10_005 {
+            push(&cache, "Error Log", &json!("{}")).await.unwrap();
         }
-        assert_eq!(q.entries.len(), MAX_PER_QUEUE);
-        assert_eq!(q.entries.front().map(String::as_str), Some("5"));
-        assert_eq!(q.bytes, q.entries.iter().map(String::len).sum::<usize>());
+        assert_eq!(
+            queued(&cache, "Route History").await.unwrap(),
+            vec![
+                r#"[{"user": "Administrator", "route": "List/KT Simple/List", "creation": "2026-12-07 16:06:01", "x": "\u00e9"}]"#,
+                "[]"
+            ]
+        );
+        assert_eq!(cache.llen(&queue_key("Error Log")).await.unwrap(), 10_005);
+        assert_eq!(
+            backend.all_keys(),
+            vec![
+                "karat_t|insert_queue_for_Error Log",
+                "karat_t|insert_queue_for_Route History"
+            ]
+        );
+    }
 
-        let mut q = Queue::default();
-        let half = "x".repeat(MAX_QUEUE_BYTES / 2);
-        assert_eq!(push_bounded(&mut q, half.clone()), 0);
-        assert_eq!(push_bounded(&mut q, half), 0, "tepat di batas masih muat");
-        assert_eq!(push_bounded(&mut q, "y".into()), 1, "entri tertua dibuang");
-        assert_eq!(q.entries.len(), 2);
-        assert_eq!(q.bytes, MAX_QUEUE_BYTES / 2 + 1);
-        assert_eq!(push_bounded(&mut q, "z".repeat(MAX_QUEUE_BYTES + 1)), 3);
-        assert!(q.entries.is_empty() && q.bytes == 0);
+    #[tokio::test]
+    async fn redis_mati_list_perlu_insert_string_dilewati() {
+        let backend = Arc::new(MemoryBackend::default());
+        backend.set_unreachable(true);
+        let cache = SiteCache::new(backend, "karat_t");
+        assert_eq!(
+            push(&cache, "Route History", &json!("[{}]")).await.unwrap(),
+            Pushed::Skipped
+        );
+        assert_eq!(
+            push(&cache, "Route History", &json!([{}])).await.unwrap(),
+            Pushed::NeedsInsert
+        );
+        // dict diiterasi per key (string): tidak ada yang di-insert.
+        assert_eq!(
+            push(&cache, "Route History", &json!({"route": "x"}))
+                .await
+                .unwrap(),
+            Pushed::Skipped
+        );
+        assert_eq!(
+            push(&cache, "Route History", &json!(["a", 1, [2]]))
+                .await
+                .unwrap(),
+            Pushed::Skipped
+        );
+        assert_eq!(
+            push(&cache, "Route History", &json!(["a", {"route": "x"}]))
+                .await
+                .unwrap(),
+            Pushed::NeedsInsert
+        );
     }
 }

@@ -13,7 +13,7 @@
 //! ```
 
 use crate::deferred_insert::deferred_insert as push_deferred;
-use karat_core::json::{parse_json, py_json_dumps};
+use karat_core::json::parse_json;
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError};
 use karat_http::{Args, MethodResult, MethodSpec, Param, ParamType, Registry};
 use serde_json::{Map, Value as Json};
@@ -97,11 +97,7 @@ fn deferred_insert<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResu
         let routes = args.get("routes").cloned().unwrap_or(Json::Null);
         let records = route_records(&ctx.user, py_iter(parse_json(&routes)?)?)?;
         // `frappe/deferred_insert.py:deferred_insert`: list -> `json.dumps(records)` lalu rpush.
-        push_deferred(
-            &ctx.site,
-            "Route History",
-            py_json_dumps(&Json::Array(records)),
-        );
+        push_deferred(ctx, "Route History", &Json::Array(records)).await?;
         Ok(None)
     })
 }
@@ -118,6 +114,7 @@ pub fn register(reg: &mut Registry) {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use karat_core::json::py_json_dumps;
     use serde_json::json;
 
     fn list(v: Json) -> Vec<Json> {
