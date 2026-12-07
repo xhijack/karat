@@ -1,0 +1,71 @@
+# `sort_field`/`sort_order` dari meta (`database/utils.py:get_doctype_sort_info`, FR-DB-5): KT Types `posting_dt
+# ASC` (unik per baris), Country `country_name ASC`, Custom DocPerm `creation ASC`, DocType inti (`CORE_DOCTYPES`
+# di `database/query.py` selalu `creation DESC`), child table KT Child dengan `parent_doctype`, dan halaman kedua
+# (`start`) di atas urutan meta.
+name: read/order/sort_meta
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: KT Types posting_dt ASC
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Types
+        fields: '["name", "posting_dt"]'
+        page_length: "6"
+    expect_same: [status, body]
+
+  - name: KT Types halaman kedua
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Types
+        fields: '["name"]'
+        start: "6"
+        page_length: "4"
+    expect_same: [status, body]
+
+  - name: Country country_name ASC
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: Country
+        fields: '["name", "code"]'
+        page_length: "5"
+    expect_same: [status, body]
+
+  - name: Custom DocPerm creation ASC
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: Custom DocPerm
+        fields: '["parent", "role", "permlevel", "read"]'
+    expect_same: [status, body]
+
+  - name: DocType inti selalu creation DESC
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: DocType
+        fields: '["name"]'
+        filters: '[["name", "like", "KT %"]]'
+    expect_same: [status, body]
+
+  - name: KT Child dengan parent_doctype memakai urutan child
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Child
+        parent_doctype: KT Parent
+        fields: '["name", "parent", "item"]'
+        page_length: "6"
+    expect_same: [status, body]

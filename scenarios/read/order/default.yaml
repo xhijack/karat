@@ -1,0 +1,76 @@
+# Urutan default `reportview` (`database/query.py:Engine._apply_default_order_by`, `database/utils.py:
+# get_doctype_sort_info`, FR-DB-5): tanpa `order_by` = `DefaultOrderBy` (`sort_field`/`sort_order` meta, KT Simple
+# `creation DESC`), sentinel `KEEP_DEFAULT_ORDERING` eksplisit sama dengan absen, dan nilai falsy (`""`, `null`,
+# `0`) tanpa ORDER BY (urutan indeks yang dipilih MariaDB; dibatasi `name like` sehingga lewat primary key).
+name: read/order/default
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: tanpa order_by memakai creation desc
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '["name", "creation"]'
+        filters: '[["name", "like", "kt-m2-00%"]]'
+    expect_same: [status, body]
+
+  - name: sentinel KEEP_DEFAULT_ORDERING sama dengan absen
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '["name"]'
+        filters: '[["name", "like", "kt-m2-01%"]]'
+        order_by: KEEP_DEFAULT_ORDERING
+    expect_same: [status, body]
+
+  - name: order_by kosong tanpa ORDER BY
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '["name"]'
+        filters: '[["name", "like", "kt-m2-02%"]]'
+        order_by: ""
+    expect_same: [status, body]
+
+  - name: order_by null dan nol tanpa ORDER BY
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [name]
+        filters: [[name, like, kt-simple-seed-%]]
+        order_by: null
+    expect_same: [status, body]
+
+  - name: order_by angka nol tanpa ORDER BY
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [name]
+        filters: [[name, like, kt-simple-seed-%]]
+        order_by: 0
+    expect_same: [status, body]
+
+  - name: reportview.get tanpa order_by pada KT Parent
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Parent
+        fields: '["`tabKT Parent`.`name`", "`tabKT Parent`.`title`"]'
+        page_length: "5"
+    expect_same: [status, body]

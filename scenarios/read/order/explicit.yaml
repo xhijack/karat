@@ -1,0 +1,78 @@
+# `order_by` eksplisit (`database/query.py:Engine.apply_order_by`, `_validate_order_by`, FR-DB-5) lewat reportview
+# (mode compat): beberapa kolom, tanpa arah (compat ASC), arah huruf besar/campur, spasi ganda, koma kosong,
+# backtick tabel utama, alias field, alias fungsi, dan nama alias yang juga kolom (MariaDB memakai alias di ORDER BY).
+name: read/order/explicit
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: beberapa kolom dengan dan tanpa arah
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '["name", "status", "qty"]'
+        filters: '[["name", "like", "kt-m2-%"]]'
+        order_by: status, qty DESC, name
+    expect_same: [status, body]
+
+  - name: arah huruf campur dan spasi ganda
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '["name", "rate"]'
+        filters: '[["name", "like", "kt-m2-%"]]'
+        order_by: "rate   Desc ,, name aSc"
+    expect_same: [status, body]
+
+  - name: backtick tabel utama
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '["name", "posting_date"]'
+        filters: '[["name", "like", "kt-m2-%"]]'
+        order_by: "`tabKT Simple`.`posting_date` desc, `tabKT Simple`.name asc"
+    expect_same: [status, body]
+
+  - name: alias field dan alias fungsi
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: ["name as n", "title as t", { ABS: qty, as: besar }]
+        filters: [[name, like, kt-m2-%]]
+        order_by: besar desc, n asc
+        limit_page_length: 10
+    expect_same: [status, body]
+
+  - name: alias yang juga nama kolom lain
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [name, "qty as rate", "rate as qty"]
+        filters: [[name, like, kt-m2-0%]]
+        order_by: qty asc, name asc
+    expect_same: [status, body]
+
+  - name: reportview.get dengan order_by bertitik backtick
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Simple
+        fields: '["`tabKT Simple`.`name`", "`tabKT Simple`.`qty`"]'
+        filters: '[["name", "like", "kt-simple-seed-%"]]'
+        order_by: "`tabKT Simple`.`qty` desc"
+    expect_same: [status, body]

@@ -1,0 +1,67 @@
+# Alias di ORDER BY dan GROUP BY (`database/query.py:Engine._validate_and_parse_field_for_clause`: nama yang ada di
+# `function_aliases` atau alias field menjadi `Field(alias)` tanpa cek permission, FR-DB-5): alias field link/child,
+# alias agregat dipakai ORDER BY dan GROUP BY, alias yang tidak dipakai SELECT (tetap divalidasi sebagai kolom),
+# alias dengan backtick/kutip yang dibersihkan, dan alias nama sama dengan kolom ambigu (MariaDB 1052).
+name: read/order/aliases
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: alias field link di ORDER BY
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '["name", "user.full_name as pemilik"]'
+        filters: '[["name", "like", "kt-m2-0%"]]'
+        order_by: pemilik desc, name asc
+    expect_same: [status, body]
+
+  - name: alias field child di ORDER BY
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Parent
+        fields: '["name", "items.qty as jumlah"]'
+        order_by: jumlah asc, name asc
+        page_length: "10"
+    expect_same: [status, body]
+
+  - name: alias agregat di GROUP BY dan ORDER BY
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [{ MONTH: posting_date, as: bulan }, { COUNT: "*", as: n }]
+        filters: [[name, like, kt-m2-%]]
+        group_by: bulan
+        order_by: n desc, bulan asc
+    expect_same: [status, body]
+
+  - name: alias backtick dan kutip dibersihkan
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '["name as `nm`", "qty as ''jml''"]'
+        filters: '[["name", "like", "kt-simple-seed-%"]]'
+        order_by: jml desc
+    expect_same: [status, body]
+
+  - name: alias nama kolom ambigu di MariaDB
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '["name", "title as status", "status"]'
+        filters: '[["name", "like", "kt-simple-seed-%"]]'
+        order_by: status asc
+    expect_same: [status, body]

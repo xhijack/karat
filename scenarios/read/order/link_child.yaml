@@ -1,0 +1,75 @@
+# ORDER BY lewat join (`database/query.py:Engine._validate_and_parse_field_for_clause`, `DynamicTableField`,
+# FR-DB-5): field link `user.full_name` (LEFT JOIN alias `tab_User_1`), field child `items.qty`, kolom child ber-
+# backtick setelah join oleh field, field link yang dipakai field dan ORDER BY sekaligus (join pertama dipakai
+# ulang), dan kolom tabel lain tanpa join (pypika tanpa namespace: kolom tabel utama bernama sama).
+name: read/order/link_child
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: order_by field link
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '["name", "user"]'
+        filters: '[["name", "like", "kt-m2-0%"]]'
+        order_by: user.full_name desc, name asc
+    expect_same: [status, body]
+
+  - name: field dan order_by link yang sama memakai satu join
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '["name", "user.full_name as fn"]'
+        filters: '[["name", "like", "kt-m2-0%"]]'
+        order_by: user.full_name asc, name desc
+    expect_same: [status, body]
+
+  - name: order_by field child
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Parent
+        fields: '["name", "items.item"]'
+        order_by: items.qty desc, items.item asc, name asc
+    expect_same: [status, body]
+
+  - name: order_by backtick tabel child setelah join field
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Parent
+        fields: '["name", "`tabKT Child`.`item`"]'
+        order_by: "`tabKT Child`.`qty` asc, `tabKT Child`.`item` desc, name asc"
+        page_length: "8"
+    expect_same: [status, body]
+
+  - name: order_by kolom tabel lain tanpa join
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '["name"]'
+        filters: '[["name", "like", "kt-simple-seed-%"]]'
+        order_by: "`tabUser`.`name` desc"
+    expect_same: [status, body]
+
+  - name: order_by link DocType inti
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: DocType
+        fields: '["name", "module"]'
+        filters: '[["name", "like", "KT %"]]'
+        order_by: module.app_name asc, name asc
+    expect_same: [status, body]
