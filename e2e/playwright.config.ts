@@ -5,7 +5,7 @@ import { defineConfig } from "@playwright/test";
 const targets: Record<string, string> = {
   // Harus nama site, bukan 127.0.0.1: socket.io menolak bila Host != Origin (lihat oracle/compose.yaml).
   oracle: process.env.ORACLE_URL ?? "http://oracle.localhost:8020",
-  karat: process.env.KARAT_URL ?? "http://127.0.0.1:8021",
+  karat: process.env.KARAT_URL ?? "http://karat.localhost:8021", // site karat.localhost dari scripts/karat-env.sh
 };
 const target = process.env.TARGET ?? "oracle";
 

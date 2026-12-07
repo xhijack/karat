@@ -7,3 +7,4 @@
 .env
 /e2e/har
 /oracle/local.env
+/var

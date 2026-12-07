@@ -1,4 +1,4 @@
-.PHONY: help upstream oracle-up oracle-down oracle-reset check test difftest e2e record-har serve ci ci-full hooks
+.PHONY: help upstream oracle-up oracle-down oracle-reset check test difftest e2e record-har serve ci ci-full hooks karat-env
 
 # compose.yaml mewajibkan ORACLE_IMAGE; turunkan dari UPSTREAM.md untuk target selain oracle-up.
 export ORACLE_IMAGE ?= $(shell oracle/image.sh 2>/dev/null)
@@ -48,6 +48,9 @@ ci-full: ## CI lokal lengkap: + oracle-up, e2e oracle dan Karat
 
 hooks: ## Pasang hook pre-push yang menjalankan make ci
 	git config core.hooksPath scripts/git-hooks
+
+karat-env: ## Siapkan var/ untuk Karat: aset Desk, DB karat_dev dari snapshot, config site (FORCE=1 ulang)
+	scripts/karat-env.sh
 
 serve: ## karat serve di 127.0.0.1:8021
 	cargo run -q -p karat-cli -- serve
