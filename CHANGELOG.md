@@ -50,6 +50,16 @@
   `/app*` dan `route_redirects`. Stub `S-WWW-01..13`, deviasi DEV-9 (Flow launcher, D-9). Skenario
   `scenarios/www/` (7 skenario, 34 langkah) dan project Playwright `www`.
 
+- Meta (FR-META-1, FR-META-4, sebagian FR-DESK-3, tahap S4): `karat-core::meta` (`DocMeta`, `MetaRow`,
+  `_serialize`) dan `karat-meta` (loader `Meta.process`: lima child table, Custom Field, Property Setter + `cast`,
+  `sort_fields`, Custom DocPerm, link/action/state custom + `*_order`, `is_large_table`; `FormMeta` dengan
+  `__js`/`__css`/`__list_js`/... dari `KARAT_APPS`, regional, hook `doctype_js`, `render_include`, `__templates`,
+  Client Script, Print Format, Workflow, `form_grid_templates`, `__dashboard`, Kanban; cache per site D-1).
+  `get_meta_bundle` identik byte demi byte dengan oracle untuk 339 DocType. Method `getdoctype`,
+  `get_list_settings`, `user_settings.get/save` (QUERY, `json.dumps` Python, merge dangkal). SQL dinamis lewat
+  sea-query (`karat_db::qb`, D-6). Registry: `ParamType::IntOrBool`, `Param::with_default`. Stub
+  `S-META-01..08`, `S-DESK-01`, deviasi DEV-11. Skenario `read/getdoctype_variants`, `read/user_settings`,
+  `read/meta_guest`.
 ### Infrastruktur
 - CI lokal menggantikan GitHub Actions (ADR 0001): `scripts/ci.sh`, `make ci`, `make ci-full`, hook
   `pre-push` lewat `make hooks`. `.github/workflows/ci.yml` dihapus.

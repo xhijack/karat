@@ -933,3 +933,38 @@ body form/JSON untuk semua method kecuali GET/HEAD; validasi tipe argumen setara
    entri `docs/stubs.md` sampai job sync M5.
 3. Apakah urutan key JSON meta ditiru persis (disarankan; murah dengan `preserve_order`) atau cukup DEV-3?
 4. Perilaku saat bertemu Workflow aktif atau user non-Administrator di M1: error 501 eksplisit atau 5xx biasa?
+
+## 8. Status implementasi (tahap S4) dan koreksi
+
+Implementasi: `karat-core::meta` (tipe `DocMeta`/`MetaRow`, `_serialize`), `karat-meta` (loader, `sort_fields`,
+`cast`, Property Setter, Custom Field, Custom DocPerm, link/action/state custom, `is_large_table`, `FormMeta`,
+cache per site, user settings), method di `karat-desk`. Ringkasan antarmuka: [interfaces.md](interfaces.md).
+
+Verifikasi [oracle]: `get_meta_bundle` untuk **semua 339 DocType** di DB (dump `bench console`, orjson) identik
+byte demi byte dengan `docs` `getdoctype` Karat; respons penuh `getdoctype` (termasuk `parent_dt`, error 404/417/
+500, Guest 403) identik kecuali `__frappe_exc_id` dan `exc` (DEV-1). Jawaban pertanyaan terbuka di atas: (1)
+source app dari `KARAT_APPS` (D-3); (2) user settings in-process (D-1, S-META-02); (3) urutan key ditiru persis
+(D-11); (4) D-4 501 (S-META-03..05).
+
+Koreksi dan tambahan terhadap catatan di atas:
+
+1. **`added` di baris `links`** [oracle]: `add_doctype_links` menulis `link.added = False/True` ke dokumen
+   DocType Link, jadi setiap baris `links` di keluaran `getdoctype` diakhiri `"added": false|true` (bool). Meta
+   ber-cache ikut termutasi karena objeknya dipakai bersama (`FormMeta(cached=False)` mengisi cache meta).
+2. **`__dashboard.fieldname`** muncul di akhir dict bila ada link dengan `link_fieldname` (contoh User). Untuk
+   grup transaksi yang sudah ada, `group["fieldnames"] = {}` ditulis ke salinan `frappe._dict` sehingga hilang;
+   hanya dict `fieldnames` yang sudah ada yang bertambah.
+3. **`__templates`** memakai urutan `os.listdir` (bergantung filesystem). Karat memakai urutan `read_dir`; untuk
+   Audit Trail (satu-satunya DocType frappe dengan dua `.html`) urutannya sama dengan oracle.
+4. **Pesan error `dict.update` Python 3.14** [oracle] untuk `user_settings.save`: elemen bukan urutan ->
+   `TypeError: object is not iterable` dengan catatan `Cannot convert dictionary update sequence element #0 to a
+   sequence` (baris `exception` = catatannya); key tidak hashable -> `cannot use 'list' as a dict key
+   (unhashable type: 'list')`. JSON tidak valid -> `JSONDecodeError` (DEV-11).
+5. **Validasi `with_parent: int | bool`** [oracle]: `"1"`, `"0"`, `"2"`, `"1.0"`, `" 1 "`, `1.0` -> int;
+   `"true"`, `"yes"`, `"on"`, `True` -> bool; `""`, `"abc"`, `"1.5"`, `None`, `1.5` -> 417. Nama DocType dicari
+   dengan kolasi DB: `kt simple` dan `KT Simple ` (spasi akhir) menemukan KT Simple; spasi depan -> 404.
+6. **`get_user_settings` membaca dan menulis cache**, jadi setiap `getdoctype`/`user_settings.get` untuk DocType
+   baru menambah entri `"{}"` di hash `_user_settings` oracle (lalu `__UserSettings` lewat job per jam).
+7. Bypass permission M1 (S-META-04): `__kanban_column_fields` dibaca langsung untuk Administrator; `getdoctype`
+   sendiri tidak punya cek permission selain login.
+

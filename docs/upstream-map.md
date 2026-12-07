@@ -8,7 +8,7 @@ Path relatif ke `reference/frappe/frappe/` kecuali disebut lain.
 | Siklus request, commit dan rollback | `app.py`, `handler.py` | ada |
 | REST API | `api/__init__.py`, `api/v1.py`, `api/v2.py`, `api/utils.py`, `client.py` | ada |
 | Error dan status code | `exceptions.py` | ada |
-| Meta | `model/meta.py`, `model/__init__.py` | ada |
+| Meta | `model/meta.py`, `model/__init__.py` | ada. Port di `karat-core::meta` (tipe, `_serialize`) dan `karat-meta` (`Meta.process`, `sort_fields`, `FormMeta` dari `desk/form/meta.py`, `get_meta_bundle` dari `desk/form/load.py`), tahap S4 |
 | Dokumen | `model/document.py`, `model/base_document.py` | ada. Pemuatan controller: `model/document.py::import_controller` |
 | Naming | `model/naming.py` | ada |
 | Query engine | `database/query.py`, `model/db_query.py` | ada |
@@ -19,7 +19,7 @@ Path relatif ke `reference/frappe/frappe/` kecuali disebut lain.
 | Halaman web dan aset (`karat-desk::www`, `karat-http::nginx`) | `website/serve.py`, `website/path_resolver.py` (`PathResolver.resolve`, `resolve_redirect`, `resolve_path`), `website/page_renderers/{template_page,base_template_page,base_renderer,redirect_page}.py`, `website/utils.py` (`build_response`, `get_boot_data`, `add_preload_for_bundled_assets`, `abs_url`, `get_home_page`), `website/doctype/website_settings/website_settings.py::get_website_settings`, `website/website_components/metatags.py`, `www/{login,desk,website_script}.py` + template, `templates/{base,web}.html`, `utils/jinja.py`, `utils/jinja_globals.py`, `utils/__init__.py::get_assets_json`/`get_build_version`, `apps.py::get_apps`/`get_default_path`, `locale.py`; nginx deployment oracle `/etc/nginx/conf.d/frappe.conf`, `mime.types` | ada (tahap S3). `Location` lewat `werkzeug.urls.iri_to_uri`, `urllib.parse` CPython 3.14 |
 | Hooks app | `hooks.py` (frappe), `oracle/apps/karat_fixtures/karat_fixtures/hooks.py`, `__init__.py::_load_app_hooks`/`append_hook`/`get_hooks` | ada. Manifest statis `karat-sdk::hooks` (D-12) |
 | Sidebar v16 | `desk/doctype/workspace_sidebar/`, `desk/doctype/workspace_sidebar_item/`, `desk/doctype/sidebar*/` | tambahan, tidak ada di lampiran A |
-| User settings | `model/utils/user_settings.py` | ada |
+| User settings | `model/utils/user_settings.py` | ada. Port di `karat-meta::user_settings` (hash in-process, S-META-02), method di `karat-desk::user_settings` |
 | Job dan scheduler | `utils/background_jobs.py`, `utils/scheduler.py` | ada |
 | Realtime | `realtime/__init__.py` (`publish_realtime`), dan `realtime/` di root repo (server Node) | **beda dari lampiran A**: `realtime.py` sekarang paket `realtime/` |
 | Angka dan tanggal | `utils/data.py` (`flt`, `cint`, `rounded`) | ada |

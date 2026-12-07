@@ -161,6 +161,64 @@ yang hanya menerima `Ctx` (pipeline memasukkannya ke `ctx.ext` di setiap request
   (`build_response`: `X-Page-Name`, `X-From-Cache: False`, `Link` kecuali 404, `Location` lewat `iri_to_uri`).
   `Cache-Control` dan cookie ditambahkan `process_response` (`ctx.response_headers` untuk `public`).
 
+## Meta, getdoctype, user settings (tahap S4)
+
+### `karat_core::meta` (tipe)
+
+- `DocMeta { name, attrs, fields, permissions, actions, links, states, extra_attrs, is_large_table }`: meta
+  efektif dalam urutan `__dict__` upstream (kolom `tabDocType` ordinal, lima list child, atribut baru Property
+  Setter, `is_large_table` `None` untuk special doctype). Accessor: `get`, `get_str`, `truthy`, `istable`,
+  `issingle`, `custom`, `module`, `is_submittable`, `get_field` (entri terakhir menang), `has_field`,
+  `table_fields(include_computed)`, `table_doctypes`, `valid_columns` (`_valid_columns`), `valid_fields`
+  (`_valid_fields`, urutan `Document.as_dict`), `to_json(no_nulls)` (`Meta.as_dict` = `_serialize`).
+- `MetaRow { doctype, values }`: satu baris child (DocField, DocPerm, Custom DocPerm, DocType Link/Action/State);
+  `get`, `get_str`, `get_int` (cint), `truthy`, `set`, `fieldname`, `fieldtype`, `options`, `is_custom_field`,
+  `to_json(no_nulls)`.
+- Konstanta `frappe.model`: `TABLE_FIELDS`, `DATA_FIELDTYPES`, `NO_VALUE_FIELDS`, `CHILD_TABLE_FIELDS`,
+  `META_DEFAULT_FIELDS`, `DOCTYPE_TABLE_FIELDS`, `SPECIAL_DOCTYPES`; helper `is_table_fieldtype`,
+  `is_data_fieldtype`, `value_cint`, `value_truthy`, `serializable` (aturan `SerializableTypes`).
+
+### `karat_meta` (loader dan cache)
+
+| Fungsi | Upstream |
+| --- | --- |
+| `get_meta(ctx, dt) -> Arc<DocMeta>` | `frappe.get_meta(dt)` (cache per site, key `meta.name`) |
+| `get_meta_uncached(ctx, dt)` | `frappe.get_meta(dt, cached=False)` (tetap mengisi cache) |
+| `get_form_meta(ctx, dt) -> Arc<FormMeta>` | `frappe.desk.form.meta.get_meta(dt)` (`doctype_form_meta::`, mati di `developer_mode`) |
+| `get_meta_bundle(ctx, dt) -> Vec<Json>` | `desk/form/load.py:get_meta_bundle` (FormMeta `as_dict(no_nulls=True)` + child table) |
+| `get_parent_dt(ctx, dt)`, `is_table(ctx, dt)` | `model/meta.py:get_parent_dt`, `frappe.is_table` |
+| `clear_cache(site, Option<dt>)` | `clear_meta_cache` + form meta (belum ada pemanggil, S-META-01) |
+| `user_settings::{get_user_settings, update_user_settings, save, entries}` | `model/utils/user_settings.py` (hash `_user_settings` in-process, S-META-02) |
+| `form::masked_fields(ctx, meta)` | `Meta.get_masked_fields` sebagai fieldname (Administrator `[]`) |
+| `loader::load_meta`, `sort::sort_fields`, `cast::cast`, `include::{render_include, get_html_format, scrub_html_template}`, `modules::{scrub, module_app, DoctypeDir}`, `schema::{table_exists, table_columns, estimate_count}` | bagian `Meta.process`, `utils/data.py:cast`, `model/utils:render_include`, `modules/utils.py` |
+
+- Semua query lewat transaksi request `ctx.db` (meta yang dimuat di GET ikut di-rollback, tidak ada tulisan).
+  SQL dengan nama tabel dinamis memakai `karat_db::qb::select(&mut ctx.db, &stmt)` (sea-query, D-6).
+- `FormMeta` butuh `ServerPaths` di `ctx.ext` (pipeline mengisinya) untuk source app `KARAT_APPS`; di luar
+  pipeline (uji) masukkan `Arc<ServerPaths>` sendiri (contoh `crates/karat-meta/tests/meta_db.rs`).
+- `FormMeta::to_json(no_nulls, &masked_fields)` dan `FormMeta::from_parts` (uji tanpa DB,
+  `tests/serialize_oracle.rs`). Aset: `Asset::{Str, Null, Bool, Json}` dalam urutan set.
+- Untuk boot: `karat_meta::get_meta_bundle(ctx, "Page").await?` memberi meta Page (`__js` dari `page.js`) dan
+  child Has Role persis oracle; masukkan ke `boot.docs`.
+- Untuk reportview/dokumen: `get_meta(ctx, dt)` lalu `meta.valid_fields()`/`get_field()`/`table_doctypes()`.
+  `save_user_settings` reportview memakai `karat_meta::user_settings::update_user_settings(ctx, dt, &json)`.
+- Error: `MetaError` -> `FrappeError` lewat `?` (DocType tidak ada -> 404 `DoesNotExistError` dengan
+  `_server_messages` `DocType X not found`; cabang belum di-port -> D-4).
+
+### Method (`karat-desk`)
+
+`frappe.desk.form.load.getdoctype` (`form_load.rs`, `with_parent: int | bool = False` lewat
+`Param::with_default(.., ParamType::IntOrBool)`), `frappe.desk.listview.get_list_settings` (`listview.rs`,
+`document_as_dict` sempit S-DESK-01), `frappe.model.utils.user_settings.get/save` (`user_settings.rs`).
+
+Registry (`karat-http`): `ParamType::IntOrBool` (pydantic `int | bool` lax, dicek ke oracle) dan
+`Param::with_default` (default bukan `None`: `None` ditolak, pesan tanpa `| None`).
+
+Uji: `crates/karat-meta/tests/meta_db.rs` (`KARAT_TEST_SITES`, bundle KT Simple/Page/KT Parent/DocShare/User
+Type/Web Page byte demi byte dengan fixture oracle, kustomisasi dalam transaksi yang di-rollback),
+`tests/serialize_oracle.rs` (tanpa DB). Skenario: `scenarios/read/{getdoctype,getdoctype_variants,
+get_list_settings,user_settings,meta_guest}.yaml`.
+
 ## `karat_core::Ctx`
 
 Pengganti `frappe.local`, dibuat pipeline per request.
@@ -240,7 +298,8 @@ NaN -> null). Diuji terhadap fixture Python oracle `crates/karat-core/tests/data
 ## `karat_core::AppFiles` (D-3)
 
 `state.apps` (root `KARAT_APPS`): `app_path(app, rel)` (= `frappe.get_app_path`), `repo_path`,
-`read_to_string(app, rel) -> Result<Option<String>>`, `read`, `exists`, `is_dir`, `apps()`. Path absolut, `..`,
+`read_to_string(app, rel) -> Result<Option<String>>`, `read`, `exists`, `is_dir`, `list_dir` (urutan
+`os.listdir`), `apps()`. Path absolut, `..`,
 dan symlink yang keluar dari root ditolak (`AppFilesError::Escape`).
 
 ## `AppState` dan uji
