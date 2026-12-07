@@ -1,0 +1,22 @@
+# Membuka /desk/kt-simple/new (HAR #159, #163): meta lalu getdoc name=new → {"message": []}.
+name: desk/form_new
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  X-Frappe-Doctype: KT%20Simple
+steps:
+  - name: getdoctype KT Simple
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: KT Simple, with_parent: "1", _: "1796610076749" }
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+
+  - name: getdoc name=new
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Simple, name: new, _: "1796610076750" }
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]

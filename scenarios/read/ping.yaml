@@ -1,7 +1,15 @@
+# Guest tanpa cookie: lima cookie Guest dan amplop {"message": "pong"} (lifecycle §3.1).
 name: read/ping
 steps:
   - name: ping sebagai Guest
     request:
       method: GET
       path: /api/method/ping
-    expect_same: [status, body]
+    expect_same:
+      - status
+      - body
+      - raw
+      - headers.content-type
+      - headers.cache-control
+      - headers.set-cookie
+      - cookies

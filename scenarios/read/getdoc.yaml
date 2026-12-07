@@ -1,0 +1,30 @@
+# frappe.desk.form.load.getdoc (document §2.3-2.4, §3.1-3.2): dokumen seed tanpa null
+# (no_nulls), docinfo 23 key, _link_titles; name=new dan dokumen yang tidak ada → {"message": []}.
+name: read/getdoc
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  X-Frappe-Doctype: KT%20Simple
+steps:
+  - name: kt-simple-seed-1
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Simple, name: kt-simple-seed-1, _: "1" }
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+
+  - name: name=new
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Simple, name: new, _: "1" }
+    expect_same: [status, body, raw]
+
+  - name: dokumen tidak ada
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Simple, name: does-not-exist, _: "1" }
+    expect_same: [status, body, raw]

@@ -1,0 +1,15 @@
+# frappe.desk.listview.get_list_settings (meta §2.7, §3.2): tanpa List View Settings → {}.
+name: read/get_list_settings
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  X-Frappe-Doctype: KT%20Simple
+steps:
+  - name: KT Simple
+    request:
+      method: GET
+      path: /api/method/frappe.desk.listview.get_list_settings
+      query: { doctype: KT Simple, _: "1796610075659" }
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]

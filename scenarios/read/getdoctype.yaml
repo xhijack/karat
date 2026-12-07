@@ -1,0 +1,30 @@
+# frappe.desk.form.load.getdoctype (meta §2.3, §3.1, §3.5).
+name: read/getdoctype
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: KT Simple with_parent=1
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      headers: { X-Frappe-Doctype: KT%20Simple }
+      query: { doctype: KT Simple, with_parent: "1", _: "1796610075657" }
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+
+  - name: KT Simple tanpa with_parent
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: KT Simple }
+    expect_same: [status, body, raw]
+
+  - name: DocType tidak ada 404
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      headers: { X-Frappe-Doctype: KT%20Nope }
+      query: { doctype: KT Nope, with_parent: "1", _: "1" }
+    expect_same: [status, headers.content-type, body, raw]

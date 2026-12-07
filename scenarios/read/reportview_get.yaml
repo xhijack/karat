@@ -1,0 +1,57 @@
+# QUERY frappe.desk.reportview.get dengan body list view Desk, filter dipersempit ke seed
+# supaya nilainya stabil (reportview §3.1), plus hasil kosong (§3.2).
+name: read/reportview_get
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  X-Frappe-Doctype: KT%20Simple
+steps:
+  - name: seed, field list view
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields:
+          - '`tabKT Simple`.`name`'
+          - '`tabKT Simple`.`owner`'
+          - '`tabKT Simple`.`creation`'
+          - '`tabKT Simple`.`modified`'
+          - '`tabKT Simple`.`modified_by`'
+          - '`tabKT Simple`.`_user_tags`'
+          - '`tabKT Simple`.`_assign`'
+          - '`tabKT Simple`.`_liked_by`'
+          - '`tabKT Simple`.`docstatus`'
+          - '`tabKT Simple`.`idx`'
+          - '`tabKT Simple`.`title`'
+          - '`tabKT Simple`.`qty`'
+          - '`tabKT Simple`.`rate`'
+          - '`tabKT Simple`.`status`'
+        filters: [[KT Simple, name, like, kt-simple-seed-%]]
+        order_by: '`tabKT Simple`.`creation` desc'
+        start: 0
+        page_length: 20
+        view: List
+        group_by: ""
+        with_comment_count: 1
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+
+  - name: hasil kosong
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`']
+        filters: [[KT Simple, title, "=", zzz]]
+        order_by: '`tabKT Simple`.`creation` desc'
+        start: 0
+        page_length: 20
+        view: List
+        group_by: ""
+        with_comment_count: 1
+    expect_same: [status, body, raw]

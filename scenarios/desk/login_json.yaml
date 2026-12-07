@@ -1,0 +1,18 @@
+# Login JSON tanpa cookie apa pun (klien API, auth T5 / lifecycle §3.2): lima cookie dikirim,
+# termasuk user_lang.
+name: desk/login_json
+steps:
+  - name: POST login JSON
+    request:
+      method: POST
+      path: /api/method/login
+      headers: { Accept: application/json }
+      json: { usr: Administrator, pwd: admin }
+    expect_same:
+      - status
+      - body
+      - raw
+      - headers.content-type
+      - headers.cache-control
+      - headers.set-cookie
+      - cookies

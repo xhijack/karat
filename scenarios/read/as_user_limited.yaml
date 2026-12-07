@@ -1,0 +1,32 @@
+# Harness login sebagai user role KT User (M2: permission jalur baca). Semua seed terbaca.
+name: read/as_user_limited
+as: user_limited@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: get_session_default_values
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values
+      query: { _: "1" }
+    expect_same: [status, body, raw]
+
+  - name: reportview.get seed
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { X-Frappe-Doctype: KT%20Simple, Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`', '`tabKT Simple`.`title`']
+        filters: [[KT Simple, name, like, kt-simple-seed-%]]
+        order_by: '`tabKT Simple`.`creation` desc'
+        start: 0
+        page_length: 20
+        view: List
+        group_by: ""
+        with_comment_count: 1
+    expect_same: [status, body, raw]

@@ -1,0 +1,66 @@
+# Login gagal (auth T6/T7, lifecycle §3.3): 401 AuthenticationError, WWW-Authenticate,
+# tanpa Set-Cookie dan tanpa _server_messages. Password salah dipakai pada user_limited,
+# bukan Administrator, supaya penghitung LoginAttemptTracker (10 kali, System Settings)
+# tidak pernah mengunci akun yang dipakai semua skenario.
+name: desk/login_failed
+headers:
+  Accept: "application/json, text/javascript, */*; q=0.01"
+  X-Frappe-CMD: login
+  X-Frappe-CSRF-Token: None
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: password salah
+    request:
+      method: POST
+      path: /api/method/login
+      headers: { Origin: "${origin}" }
+      form: { cmd: login, usr: user_limited@example.com, pwd: salah-bukan-password }
+    expect_same:
+      - status
+      - body
+      - raw
+      - headers.content-type
+      - headers.cache-control
+      - headers.www-authenticate
+      - headers.set-cookie
+      - cookies
+
+  - name: user tidak ada
+    request:
+      method: POST
+      path: /api/method/login
+      headers: { Origin: "${origin}" }
+      form: { cmd: login, usr: tidak-ada@example.com, pwd: x }
+    expect_same:
+      - status
+      - body
+      - raw
+      - headers.www-authenticate
+      - headers.set-cookie
+
+  - name: password kosong
+    request:
+      method: POST
+      path: /api/method/login
+      headers: { Origin: "${origin}" }
+      form: { cmd: login, usr: Administrator, pwd: "" }
+    expect_same:
+      - status
+      - body
+      - raw
+      - headers.www-authenticate
+      - headers.set-cookie
+
+  - name: tetap Guest, method Desk ditolak 403
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values
+      headers: { Accept: application/json, X-Frappe-CMD: "" }
+      query: { _: "1796610073854" }
+    expect_same:
+      - status
+      - body
+      - headers.content-type
+      - headers.www-authenticate
+      - headers.set-cookie
+      - cookies

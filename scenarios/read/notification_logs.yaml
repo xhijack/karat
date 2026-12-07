@@ -1,0 +1,14 @@
+# get_notification_logs (misc §2.3, §3.3).
+name: read/notification_logs
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: limit 20
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs
+      query: { limit: "20", _: "1796610073856" }
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]

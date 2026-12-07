@@ -1,6 +1,8 @@
-# Contoh dari SPEC.md lampiran C.
+# Contoh dari SPEC.md lampiran C (FR-API jalur tulis, M3). Judul memakai prefix e2e- karena
+# data uji di oracle hanya boleh KT Simple berjudul research-/e2e- (docs/m1/decisions.md).
 name: write/insert_simple_mandatory
 as: user_limited@example.com
+milestone: M3
 steps:
   - name: insert tanpa field wajib
     request:
@@ -13,6 +15,6 @@ steps:
     request:
       method: POST
       path: /api/resource/KT Simple
-      json: { title: "Satu", qty: 3, rate: 1250.5 }
+      json: { title: "e2e-difftest-satu", qty: 3, rate: 1250.5 }
     expect_same: [status, body.data]
     db_check: [tabKT Simple, tabVersion]

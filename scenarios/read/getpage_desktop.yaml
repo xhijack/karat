@@ -1,0 +1,15 @@
+# frappe.desk.desk_page.getpage name=desktop (misc §2.2, §3.2): Page + roles (Has Role),
+# script/style dan _dynamic_page.
+name: read/getpage_desktop
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: desktop
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desk_page.getpage
+      query: { name: desktop, _: "1796610073855" }
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]

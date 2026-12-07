@@ -1,0 +1,78 @@
+# Simpan dokumen baru, buka lagi, ubah, simpan (acceptance M1). Payload persis dari Desk
+# v16.63.1 (ditangkap Playwright terhadap oracle: insert membawa qty angka, update membawa
+# dokumen hasil getdoc + __last_sync_on + __unsaved). document §2.5-2.10, §3.3-3.4.
+name: desk/savedocs
+as: Administrator
+vars:
+  title: e2e-difftest-savedocs
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: savedocs insert
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Simple
+          name: new-kt-simple-difftestaa
+          __islocal: 1
+          __unsaved: 1
+          owner: Administrator
+          status: Open
+          title: "${title}"
+          qty: 3
+        action: Save
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+    capture:
+      docname: body.docs[0].name
+    db_check: [tabKT Simple, tabVersion]
+
+  - name: getdoc dokumen baru (buka lagi)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers: { X-Frappe-Doctype: KT%20Simple }
+      query: { doctype: KT Simple, name: "${docname}", _: "1796610078259" }
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+    capture:
+      creation: body.docs[0].creation
+      modified: body.docs[0].modified
+
+  - name: savedocs update qty 3 -> 5
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          name: "${docname}"
+          owner: Administrator
+          creation: "${creation}"
+          modified: "${modified}"
+          modified_by: Administrator
+          docstatus: 0
+          idx: 0
+          title: "${title}"
+          qty: 5
+          rate: 0
+          amount: 0
+          status: Open
+          doctype: KT Simple
+          __last_sync_on: "2026-12-07T05:05:16.831Z"
+          __unsaved: 1
+        action: Save
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+    db_check: [tabKT Simple, tabVersion]
+
+  - name: getdoc setelah update memuat Version
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers: { X-Frappe-Doctype: KT%20Simple }
+      query: { doctype: KT Simple, name: "${docname}", _: "1796610078260" }
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]

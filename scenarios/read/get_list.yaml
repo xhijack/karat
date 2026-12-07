@@ -1,0 +1,36 @@
+# frappe.desk.reportview.get_list (reportview §2.11, §3.5): List Filter seperti Desk dan
+# KT Simple tak terkompresi (posting_date null tetap dikirim).
+name: read/get_list
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: List Filter seperti Desk
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { X-Frappe-Doctype: List%20Filter }
+      query:
+        fields: [name, filter_name, for_user, is_standard, filters, columns, sort_field, sort_order, route_signature]
+        filters: { reference_doctype: KT Simple }
+        or_filters: [[for_user, "=", Administrator], [for_user, "=", ""]]
+        order_by: is_standard desc, layout_order asc, filter_name asc
+        limit: "200"
+        doctype: List Filter
+        _: "1796610075660"
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+
+  - name: KT Simple seed
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { X-Frappe-Doctype: KT%20Simple }
+      query:
+        doctype: KT Simple
+        fields: [name, title, qty, rate, creation, posting_date]
+        filters: [[name, like, kt-simple-seed-%]]
+        order_by: name asc
+        _: "1"
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]

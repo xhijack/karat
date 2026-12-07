@@ -1,0 +1,33 @@
+# Harness login sebagai user dengan User Permission KT Simple = kt-simple-seed-1 (M2).
+name: read/as_user_perm
+as: user_perm@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: reportview.get seed hanya seed-1
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { X-Frappe-Doctype: KT%20Simple, Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: ['`tabKT Simple`.`name`', '`tabKT Simple`.`title`']
+        filters: [[KT Simple, name, like, kt-simple-seed-%]]
+        order_by: '`tabKT Simple`.`creation` desc'
+        start: 0
+        page_length: 20
+        view: List
+        group_by: ""
+        with_comment_count: 1
+    expect_same: [status, body, raw]
+
+  - name: getdoc seed-2 ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers: { X-Frappe-Doctype: KT%20Simple }
+      query: { doctype: KT Simple, name: kt-simple-seed-2, _: "1" }
+    expect_same: [status, headers.content-type, body]

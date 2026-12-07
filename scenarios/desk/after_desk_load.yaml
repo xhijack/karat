@@ -1,0 +1,28 @@
+# Panggilan XHR setelah /desk dimuat (HAR #41-#43, misc §2.1-2.3).
+name: desk/after_desk_load
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: get_session_default_values
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values
+      query: { _: "1796610073854" }
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+
+  - name: getpage desktop
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desk_page.getpage
+      query: { name: desktop, _: "1796610073855" }
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+
+  - name: get_notification_logs
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs
+      query: { limit: "20", _: "1796610073856" }
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]

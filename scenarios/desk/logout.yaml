@@ -1,0 +1,36 @@
+# Logout dari menu Desk (desk.js: frappe.call({method: "logout"}) → POST tanpa body; auth §2.8).
+# Respons: sid=Guest lalu enam cookie dihapus (Expires kemarin). Urutan cookie hapus berasal
+# dari set() Python, jadi set-cookie dibandingkan sebagai multiset; isi jar dibandingkan juga.
+name: desk/logout
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: POST logout
+    request:
+      method: POST
+      path: /api/method/logout
+      headers:
+        Origin: "${origin}"
+        Content-Type: "application/x-www-form-urlencoded; charset=UTF-8"
+    expect_same:
+      - status
+      - body
+      - raw
+      - headers.content-type
+      - headers.cache-control
+      - headers.set-cookie
+      - cookies
+
+  - name: setelah logout menjadi Guest
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values
+      query: { _: "1796610073854" }
+    expect_same:
+      - status
+      - body
+      - headers.set-cookie
+      - cookies

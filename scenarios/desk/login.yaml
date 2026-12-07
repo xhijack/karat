@@ -1,0 +1,51 @@
+# Login dari halaman /login seperti Desk (HAR #12, auth §2.2-2.6 dan T8): browser sudah
+# memegang cookie Guest, lalu POST form `cmd=login` dengan token CSRF "None". Karena
+# `user_lang=en` sudah ada di request, respons tidak mengirimnya lagi (dedup cookie).
+name: desk/login
+steps:
+  - name: request pertama sebagai Guest memberi cookie Guest
+    request:
+      method: GET
+      path: /api/method/ping
+    expect_same:
+      - status
+      - body
+      - headers.content-type
+      - headers.cache-control
+      - headers.set-cookie
+      - cookies
+
+  - name: POST login form cmd=login seperti halaman /login
+    request:
+      method: POST
+      path: /api/method/login
+      headers:
+        Accept: "application/json, text/javascript, */*; q=0.01"
+        X-Frappe-CMD: login
+        X-Frappe-CSRF-Token: None
+        X-Requested-With: XMLHttpRequest
+        Origin: "${origin}"
+      form: { cmd: login, usr: Administrator, pwd: admin }
+    expect_same:
+      - status
+      - body
+      - raw
+      - headers.content-type
+      - headers.cache-control
+      - headers.set-cookie
+      - cookies
+
+  - name: sesi baru langsung dipakai Desk
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values
+      headers: { Accept: application/json, X-Frappe-CMD: "", X-Requested-With: XMLHttpRequest }
+      query: { _: "1796610073854" }
+    expect_same:
+      - status
+      - body
+      - raw
+      - headers.content-type
+      - headers.cache-control
+      - headers.set-cookie
+      - cookies

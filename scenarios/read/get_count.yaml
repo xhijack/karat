@@ -1,0 +1,33 @@
+# frappe.desk.reportview.get_count (reportview §2.10, §3.4). Hitungan yang terpotong tepat di
+# limit memberi Cache-Control private (V4 di gaps §3.2).
+name: read/get_count
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  X-Frappe-Doctype: KT%20Simple
+steps:
+  - name: seed, limit 1001
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query:
+        doctype: KT Simple
+        filters: [[name, like, kt-simple-seed-%]]
+        fields: []
+        distinct: "false"
+        limit: "1001"
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+
+  - name: seed, count sama dengan limit
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query:
+        doctype: KT Simple
+        filters: [[name, like, kt-simple-seed-%]]
+        fields: []
+        distinct: "false"
+        limit: "3"
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
