@@ -150,6 +150,7 @@ async fn cycle(
     };
     let mut ctx = Ctx::new(site.clone(), head, state.clock.clone(), system_settings);
     ctx.ext.insert(state.paths.clone());
+    crate::bridge::install(&state.registry, &mut ctx);
 
     let result = run(&state, &mut ctx, body, body_read).await;
     // NFR-4: user setelah autentikasi (juga untuk jalur keluar karena commit gagal di bawah).

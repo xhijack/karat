@@ -6,6 +6,7 @@
 //!
 //! Crate fitur mengekspor `pub fn register(reg: &mut Registry)`; `karat-cli` memanggil semuanya.
 
+use crate::bridge::{ApiHandler, AuthEvents, Endpoint, PermBridge};
 use crate::session::SessionLayer;
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError};
 use serde_json::{Map, Value as Json};
@@ -529,6 +530,12 @@ pub enum RegistryError {
     MissingWebRenderer,
     #[error("route web {0:?} didaftarkan dua kali")]
     DuplicateWebRoute(WebMatch),
+    #[error("PermBridge dipasang dua kali")]
+    DuplicatePermBridge,
+    #[error("AuthEvents dipasang dua kali")]
+    DuplicateAuthEvents,
+    #[error("endpoint API {0:?} didaftarkan dua kali")]
+    DuplicateApiEndpoint(Endpoint),
 }
 
 /// Registry method, override, lapisan sesi, dan route halaman web.
@@ -538,6 +545,9 @@ pub struct Registry {
     overrides: HashMap<String, String>,
     session: Option<Arc<dyn SessionLayer>>,
     web: Vec<(WebMatch, WebHandler)>,
+    perm_bridge: Option<Arc<dyn PermBridge>>,
+    auth_events: Option<Arc<dyn AuthEvents>>,
+    api_endpoints: HashMap<Endpoint, ApiHandler>,
     errors: Vec<RegistryError>,
 }
 
@@ -547,6 +557,9 @@ impl std::fmt::Debug for Registry {
             .field("methods", &self.methods.len())
             .field("web", &self.web.len())
             .field("session", &self.session.is_some())
+            .field("perm_bridge", &self.perm_bridge.is_some())
+            .field("auth_events", &self.auth_events.is_some())
+            .field("api_endpoints", &self.api_endpoints.len())
             .finish()
     }
 }
@@ -597,6 +610,52 @@ impl Registry {
             self.session = Some(layer);
         }
         self
+    }
+
+    /// Pasang jembatan permission (`karat-perm`, M2-D7). Hanya satu.
+    pub fn perm_bridge(&mut self, bridge: Arc<dyn PermBridge>) -> &mut Self {
+        if self.perm_bridge.is_some() {
+            self.errors.push(RegistryError::DuplicatePermBridge);
+        } else {
+            self.perm_bridge = Some(bridge);
+        }
+        self
+    }
+
+    /// Pasang penulis peristiwa autentikasi (Activity Log, `karat-doc`, M2-D7). Hanya satu.
+    pub fn auth_events(&mut self, events: Arc<dyn AuthEvents>) -> &mut Self {
+        if self.auth_events.is_some() {
+            self.errors.push(RegistryError::DuplicateAuthEvents);
+        } else {
+            self.auth_events = Some(events);
+        }
+        self
+    }
+
+    /// Daftarkan handler endpoint REST (`/api/resource`, `/api/v2/...`). Duplikat dicatat.
+    pub fn api_endpoint(&mut self, endpoint: Endpoint, handler: ApiHandler) -> &mut Self {
+        match self.api_endpoints.entry(endpoint) {
+            std::collections::hash_map::Entry::Occupied(_) => self
+                .errors
+                .push(RegistryError::DuplicateApiEndpoint(endpoint)),
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(handler);
+            }
+        }
+        self
+    }
+
+    pub fn get_perm_bridge(&self) -> Option<&Arc<dyn PermBridge>> {
+        self.perm_bridge.as_ref()
+    }
+
+    pub fn get_auth_events(&self) -> Option<&Arc<dyn AuthEvents>> {
+        self.auth_events.as_ref()
+    }
+
+    /// Handler terdaftar untuk endpoint REST; None = belum di-port (router menjawab stub sempit).
+    pub fn api_handler(&self, endpoint: Endpoint) -> Option<ApiHandler> {
+        self.api_endpoints.get(&endpoint).copied()
     }
 
     /// Daftarkan handler halaman web.

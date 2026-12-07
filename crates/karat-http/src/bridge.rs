@@ -1,0 +1,408 @@
+//! Jembatan antar crate yang dipasang lewat [`crate::Registry`] (M2-D7, pola [`crate::SessionLayer`]).
+//!
+//! Graf crate M2: `core <- db <- http <- sdk <- meta <- perm <- doc <- desk`; `auth -> perm` boleh, `doc -> auth`
+//! tetap. Crate di bawah yang butuh layanan crate di atasnya memanggilnya lewat trait di sini:
+//!
+//! | Trait | Implementasi (tahap) | Pemakai |
+//! | --- | --- | --- |
+//! | [`PermBridge`] | `karat-perm` (S8), didaftarkan `karat-cli` (S9) | `karat-http` `handle_exception` (`handle_does_not_exist_error`, S11), `karat-meta` kanban (S9) |
+//! | [`AuthEvents`] | `karat-doc/src/activity_log.rs` (S12), didaftarkan `karat-cli` | `karat-auth` (Activity Log login/logout/gagal) |
+//! | [`MethodCaller`] | `karat-http` (S11, di atas registry; pipeline menaruh `Arc<dyn MethodCaller>` di `ctx.ext`) | `karat-desk` REST (`frappe.call` ke `frappe.client.get_list`) |
+//!
+//! Pipeline memanggil [`install`] di setiap request (setelah `ServerPaths`), sehingga handler yang hanya menerima
+//! `Ctx` membaca jembatan dari `ctx.ext` lewat [`perm_bridge`], [`auth_events`], [`method_caller`]. Uji di luar
+//! pipeline memasukkan sendiri: `ctx.ext.insert(Arc::new(X) as Arc<dyn PermBridge>)`.
+//!
+//! Endpoint REST (`/api/resource`, `/api/v2/...`) didaftarkan crate fitur lewat
+//! [`crate::Registry::api_endpoint`] dengan kunci [`Endpoint`] (tabel rule werkzeug ada di router S11).
+
+use crate::registry::{MethodResult, Registry};
+use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult};
+use serde_json::{Map, Value as Json};
+use std::sync::Arc;
+
+/// Layanan permission untuk crate di bawah `karat-perm`.
+pub trait PermBridge: Send + Sync + 'static {
+    /// `permissions.py:check_doctype_permission(doctype, ptype)`: simpan `message_log`, kosongkan,
+    /// `frappe.has_permission(doctype, ptype, throw=True, ignore_share_permissions=True)`. Lolos: `Ok(())` dan
+    /// `message_log` dipulihkan. Gagal: `ctx.flags.disable_traceback = true`, `message_log` berisi log izin baru,
+    /// `ctx.flags.error_message` diisi, lalu `Err(PermissionError)` tanpa pesan (docs/m2/perm.md 2.11).
+    fn check_doctype_permission<'a>(
+        &'a self,
+        ctx: &'a mut Ctx,
+        doctype: &'a str,
+        ptype: &'a str,
+    ) -> BoxFuture<'a, FrappeResult<()>>;
+
+    /// `frappe.get_list(doctype, fields=fields, filters=filters)` ber-permission sebagai `ctx.user`, urutan
+    /// default meta. `Ok(None)`: `frappe.PermissionError` tertangkap (`desk/form/meta.py:load_kanban_column_fields`
+    /// lalu tidak mengisi asetnya); efek `message_log` dari `frappe.throw` dibiarkan seperti upstream.
+    fn list_values<'a>(
+        &'a self,
+        ctx: &'a mut Ctx,
+        doctype: &'a str,
+        fields: &'a [&'a str],
+        filters: &'a Json,
+    ) -> BoxFuture<'a, FrappeResult<Option<Vec<karat_db::Row>>>>;
+}
+
+/// Satu entri `core/doctype/activity_log/activity_log.py:add_authentication_log(subject, user, operation,
+/// status)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuthLog<'a> {
+    pub subject: &'a str,
+    pub user: &'a str,
+    /// `"Login"` atau `"Logout"`.
+    pub operation: &'a str,
+    /// `"Success"` atau `"Failed"`.
+    pub status: &'a str,
+}
+
+/// Peristiwa autentikasi yang menulis dokumen (butuh `karat-doc`, yang bergantung pada `karat-auth`).
+pub trait AuthEvents: Send + Sync + 'static {
+    /// Insert dokumen Activity Log di transaksi request (`owner` = `ctx.user` saat itu). Aturan commit milik
+    /// pemanggil (docs/m2/auth.md 2.4).
+    fn add_authentication_log<'a>(
+        &'a self,
+        ctx: &'a mut Ctx,
+        log: AuthLog<'a>,
+    ) -> BoxFuture<'a, FrappeResult<()>>;
+}
+
+/// `frappe.call(fn, *args, **kwargs)` atas method terdaftar: `get_newargs`, validasi tipe pydantic, `got multiple
+/// values for argument`, argumen wajib; **tanpa** cek whitelist, Guest, dan metode HTTP (docs/m2/api.md 7.2).
+pub trait MethodCaller: Send + Sync + 'static {
+    fn call<'a>(
+        &'a self,
+        ctx: &'a mut Ctx,
+        method: &'a str,
+        args: Vec<Json>,
+        kwargs: Map<String, Json>,
+    ) -> BoxFuture<'a, MethodResult>;
+}
+
+/// Endpoint rule werkzeug `api/v1.py:url_rules` dan `api/v2.py:url_rules` (prefix `/api` dan `/api/v1` sama).
+/// Router (S11) memetakan path + metode ke varian ini; handler REST didaftarkan dengan
+/// [`crate::Registry::api_endpoint`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Endpoint {
+    /// `/method/<path:method>` (`handle_rpc_call`, jalur M1).
+    V1Rpc,
+    /// `GET|QUERY /resource/<doctype>` (`document_list`).
+    V1List,
+    /// `POST /resource/<doctype>` (`create_doc`).
+    V1Create,
+    /// `GET /resource/<doctype>/<path:name>/` (`read_doc`).
+    V1Read,
+    /// `PUT /resource/<doctype>/<path:name>/` (`update_doc`).
+    V1Update,
+    /// `DELETE /resource/<doctype>/<path:name>/` (`delete_doc`).
+    V1Delete,
+    /// `POST|QUERY /resource/<doctype>/<path:name>/` (`execute_doc_method`, `run_method`).
+    V1DocMethod,
+    /// `/mcp` (`handle_mcp`).
+    V2Mcp,
+    /// `GET /discovery` (`discovery.root`).
+    V2DiscoveryRoot,
+    /// `GET /discovery/search`.
+    V2DiscoverySearch,
+    /// `GET /discovery/method`.
+    V2DiscoveryMethods,
+    /// `GET /discovery/method/<method>`.
+    V2DiscoveryMethod,
+    /// `GET /discovery/doctype/<doctype>`.
+    V2DiscoveryDoctypeMethods,
+    /// `GET /discovery/doctype/<doctype>/method/<method>`.
+    V2DiscoveryDoctypeMethod,
+    /// `/method/login`.
+    V2Login,
+    /// `POST /method/logout`.
+    V2Logout,
+    /// `/method/ping` (`frappe.ping`).
+    V2Ping,
+    /// `POST /method/upload_file`.
+    V2UploadFile,
+    /// `/method/<method>` (`handle_rpc_call`).
+    V2Rpc,
+    /// `GET|POST|QUERY /method/run_doc_method`.
+    V2RunDocMethod,
+    /// `/method/<doctype>/<method>` (`handle_rpc_call` dengan doctype).
+    V2DoctypeRpc,
+    /// `GET|QUERY /document/<doctype>` (`document_list`).
+    V2List,
+    /// `POST /document/<doctype>` (`create_doc`).
+    V2Create,
+    /// `GET /document/<doctype>/<path:name>/` (`read_doc`).
+    V2Read,
+    /// `GET /document/<doctype>/<path:name>/copy` (`copy_doc`).
+    V2Copy,
+    /// `PATCH|PUT /document/<doctype>/<path:name>/` (`update_doc`).
+    V2Update,
+    /// `DELETE /document/<doctype>/<path:name>/` (`delete_doc`).
+    V2Delete,
+    /// `GET|POST|QUERY /document/<doctype>/<path:name>/method/<method>/` (`execute_doc_method`).
+    V2DocMethod,
+    /// `GET /doctype/<doctype>/meta` (`get_meta`).
+    V2Meta,
+    /// `GET|QUERY /doctype/<doctype>/count` (`count`).
+    V2Count,
+}
+
+/// Argumen path rule werkzeug (`doctype`, `name`, `method`), diteruskan ke endpoint sebagai kwargs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ApiArgs(pub Vec<(&'static str, String)>);
+
+impl ApiArgs {
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.0
+            .iter()
+            .find(|(k, _)| *k == name)
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+/// Handler endpoint REST. `Ok(Some(v))` menjadi `frappe.response["data"] = v` (`api/__init__.py:handle`),
+/// `Ok(None)` tanpa `data`. Key respons lain (mis. v2 `has_next_page` sebelum `data`) lewat `ctx.set_response`.
+pub type ApiHandler = for<'a> fn(&'a mut Ctx, ApiArgs) -> BoxFuture<'a, MethodResult>;
+
+/// Taruh jembatan terdaftar di `ctx.ext` (dipanggil pipeline di setiap request).
+pub fn install(reg: &Registry, ctx: &mut Ctx) {
+    if let Some(b) = reg.get_perm_bridge() {
+        ctx.ext.insert(b.clone());
+    }
+    if let Some(a) = reg.get_auth_events() {
+        ctx.ext.insert(a.clone());
+    }
+}
+
+/// [`PermBridge`] request ini. None bila tidak terdaftar (uji, atau sebelum S9 memasang `karat-perm`).
+pub fn perm_bridge(ctx: &Ctx) -> Option<Arc<dyn PermBridge>> {
+    ctx.ext.get::<Arc<dyn PermBridge>>().cloned()
+}
+
+/// [`AuthEvents`] request ini.
+pub fn auth_events(ctx: &Ctx) -> Option<Arc<dyn AuthEvents>> {
+    ctx.ext.get::<Arc<dyn AuthEvents>>().cloned()
+}
+
+/// [`MethodCaller`] request ini (dipasang pipeline, S11).
+pub fn method_caller(ctx: &Ctx) -> Option<Arc<dyn MethodCaller>> {
+    ctx.ext.get::<Arc<dyn MethodCaller>>().cloned()
+}
+
+/// `frappe.call(method, *args, **kwargs)` lewat [`MethodCaller`] di `ctx.ext`. Tanpa caller terpasang: D-4.
+pub async fn call_method(
+    ctx: &mut Ctx,
+    method: &str,
+    args: Vec<Json>,
+    kwargs: Map<String, Json>,
+) -> MethodResult {
+    let Some(caller) = method_caller(ctx) else {
+        return Err(FrappeError::not_implemented(format!(
+            "frappe.call {method} (MethodCaller belum terpasang)"
+        )));
+    };
+    caller.call(ctx, method, args, kwargs).await
+}
+
+/// `frappe.get_list` ber-permission lewat [`PermBridge::list_values`]; tanpa jembatan terpasang: D-4 dengan nama
+/// fitur pemanggil.
+pub async fn list_values(
+    ctx: &mut Ctx,
+    doctype: &str,
+    fields: &[&str],
+    filters: &Json,
+) -> FrappeResult<Option<Vec<karat_db::Row>>> {
+    let Some(bridge) = perm_bridge(ctx) else {
+        return Err(FrappeError::not_implemented(format!(
+            "frappe.get_list {doctype} (PermBridge belum terpasang)"
+        )));
+    };
+    bridge.list_values(ctx, doctype, fields, filters).await
+}
+
+/// `permissions.py:handle_does_not_exist_error`: bila `err` adalah `DoesNotExistError` ber-`doctype` dan
+/// [`PermBridge`] terpasang, `check_doctype_permission(doctype)`; `PermissionError` darinya menggantikan error asal.
+/// Error lain dari pemeriksaan itu juga menggantikannya (upstream: exception lolos dari `handle_exception`, 500).
+/// Dipanggil `handle_exception` (S11) sebelum body error dibangun.
+pub async fn handle_does_not_exist_error(ctx: &mut Ctx, err: FrappeError) -> FrappeError {
+    if !err.exc.is_a(ExcType::DoesNotExistError) {
+        return err;
+    }
+    let Some(doctype) = err.doctype.clone() else {
+        return err;
+    };
+    let Some(bridge) = perm_bridge(ctx) else {
+        return err;
+    };
+    match bridge.check_doctype_permission(ctx, &doctype, "read").await {
+        Ok(()) => err,
+        Err(e) => e,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use karat_core::RequestHead;
+
+    fn ctx() -> Ctx {
+        // Pool lazy tidak pernah tersambung dalam uji ini.
+        let opts = sqlx::mysql::MySqlConnectOptions::new()
+            .host("127.0.0.1")
+            .port(1);
+        let pool = sqlx::mysql::MySqlPoolOptions::new().connect_lazy_with(opts);
+        let site = Arc::new(karat_core::Site {
+            name: "test.localhost".into(),
+            config: karat_core::SiteConfig::default(),
+            pool,
+            ext: karat_core::Extensions::default(),
+        });
+        Ctx::new(
+            site,
+            RequestHead::for_test("GET", "/api/method/x", &[]),
+            Arc::new(karat_core::SystemClock),
+            Arc::new(karat_core::SingleDoc::new("System Settings")),
+        )
+    }
+
+    /// Menolak semua DocType kecuali `KT Simple`, seperti `check_doctype_permission` untuk user terbatas.
+    struct OnlyKtSimple;
+
+    impl PermBridge for OnlyKtSimple {
+        fn check_doctype_permission<'a>(
+            &'a self,
+            ctx: &'a mut Ctx,
+            doctype: &'a str,
+            _ptype: &'a str,
+        ) -> BoxFuture<'a, FrappeResult<()>> {
+            Box::pin(async move {
+                if doctype == "KT Simple" {
+                    return Ok(());
+                }
+                ctx.flags.disable_traceback = true;
+                Err(FrappeError::new(ExcType::PermissionError, ""))
+            })
+        }
+
+        fn list_values<'a>(
+            &'a self,
+            _ctx: &'a mut Ctx,
+            _doctype: &'a str,
+            _fields: &'a [&'a str],
+            _filters: &'a Json,
+        ) -> BoxFuture<'a, FrappeResult<Option<Vec<karat_db::Row>>>> {
+            Box::pin(async { Ok(None) })
+        }
+    }
+
+    struct NoopEvents;
+
+    impl AuthEvents for NoopEvents {
+        fn add_authentication_log<'a>(
+            &'a self,
+            _ctx: &'a mut Ctx,
+            _log: AuthLog<'a>,
+        ) -> BoxFuture<'a, FrappeResult<()>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    fn noop<'a>(_ctx: &'a mut Ctx, _args: ApiArgs) -> BoxFuture<'a, MethodResult> {
+        Box::pin(async { Ok(None) })
+    }
+
+    #[test]
+    fn slot_registry_dan_duplikat() {
+        let mut reg = Registry::new();
+        reg.perm_bridge(Arc::new(OnlyKtSimple))
+            .perm_bridge(Arc::new(OnlyKtSimple))
+            .auth_events(Arc::new(NoopEvents))
+            .auth_events(Arc::new(NoopEvents))
+            .api_endpoint(Endpoint::V2Meta, noop)
+            .api_endpoint(Endpoint::V2Meta, noop);
+        assert!(reg.get_perm_bridge().is_some());
+        assert!(reg.get_auth_events().is_some());
+        assert!(reg.api_handler(Endpoint::V2Meta).is_some());
+        assert!(reg.api_handler(Endpoint::V1List).is_none());
+        assert_eq!(
+            reg.take_errors(),
+            [
+                crate::RegistryError::DuplicatePermBridge,
+                crate::RegistryError::DuplicateAuthEvents,
+                crate::RegistryError::DuplicateApiEndpoint(Endpoint::V2Meta),
+            ]
+        );
+    }
+
+    #[test]
+    fn api_args_get() {
+        let a = ApiArgs(vec![
+            ("doctype", "KT Simple".into()),
+            ("name", "a/b".into()),
+        ]);
+        assert_eq!(a.get("name"), Some("a/b"));
+        assert_eq!(a.get("method"), None);
+    }
+
+    #[tokio::test]
+    async fn install_dan_does_not_exist() {
+        let mut c = ctx();
+        // Tanpa jembatan: error asal, D-4 untuk pemanggil yang wajib.
+        let err = FrappeError::throw(ExcType::DoesNotExistError, "DocType X not found")
+            .with_doctype("DocType");
+        let out = handle_does_not_exist_error(&mut c, err.clone()).await;
+        assert_eq!(out.exc, ExcType::DoesNotExistError);
+        assert_eq!(
+            call_method(&mut c, "frappe.client.get_list", vec![], Map::new())
+                .await
+                .unwrap_err()
+                .exc,
+            ExcType::NotImplementedError
+        );
+        assert_eq!(
+            list_values(&mut c, "Kanban Board", &["field_name"], &Json::Null)
+                .await
+                .unwrap_err()
+                .exc,
+            ExcType::NotImplementedError
+        );
+
+        let mut reg = Registry::new();
+        reg.perm_bridge(Arc::new(OnlyKtSimple))
+            .auth_events(Arc::new(NoopEvents));
+        install(&reg, &mut c);
+        assert!(perm_bridge(&c).is_some());
+        assert!(auth_events(&c).is_some());
+        assert!(method_caller(&c).is_none());
+
+        // DocType tanpa hak: PermissionError menggantikan 404.
+        let out = handle_does_not_exist_error(&mut c, err.clone()).await;
+        assert_eq!(out.exc, ExcType::PermissionError);
+        assert!(c.flags.disable_traceback);
+        // Hak ada: 404 tetap.
+        let ok = FrappeError::new(ExcType::DoesNotExistError, "").with_doctype("KT Simple");
+        assert_eq!(
+            handle_does_not_exist_error(&mut c, ok).await.exc,
+            ExcType::DoesNotExistError
+        );
+        // Tanpa atribut doctype atau bukan DoesNotExistError: tidak disentuh.
+        let plain = FrappeError::new(ExcType::DoesNotExistError, "");
+        assert_eq!(
+            handle_does_not_exist_error(&mut c, plain).await.exc,
+            ExcType::DoesNotExistError
+        );
+        let other = FrappeError::new(ExcType::ValidationError, "").with_doctype("DocType");
+        assert_eq!(
+            handle_does_not_exist_error(&mut c, other).await.exc,
+            ExcType::ValidationError
+        );
+        assert_eq!(
+            list_values(&mut c, "Kanban Board", &["field_name"], &Json::Null)
+                .await
+                .unwrap(),
+            None
+        );
+    }
+}

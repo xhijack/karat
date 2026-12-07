@@ -4,10 +4,14 @@
 //! method registry dengan pengikatan argumen, amplop respons dan body error v1/v2, transaksi per request, titik
 //! pasang sesi ([`SessionLayer`]) dan halaman web ([`Registry::web`]).
 //!
+//! M2 (tahap S1): jembatan antar crate [`bridge`] ([`PermBridge`], [`AuthEvents`], [`MethodCaller`]) dan slot
+//! endpoint REST ([`Registry::api_endpoint`], [`Endpoint`]).
+//!
 //! Komposisi (kontrak antar-tahap): crate fitur mengekspor `pub fn register(reg: &mut Registry)` dan, bila
 //! punya route di luar siklus Frappe (aset statis, socket.io), `pub fn routes() -> Router<AppState>`.
 //! `karat-cli` memanggil semuanya lalu [`app`].
 
+pub mod bridge;
 pub mod builtin;
 pub mod form;
 pub mod nginx;
@@ -22,6 +26,9 @@ pub mod static_files;
 pub mod tasks;
 pub mod werkzeug;
 
+pub use bridge::{
+    ApiArgs, ApiHandler, AuthEvents, AuthLog, Endpoint, MethodCaller, PermBridge, call_method,
+};
 pub use registry::{
     Args, MethodHandler, MethodResult, MethodSet, MethodSpec, Param, ParamType, Registry,
     RegistryError, WebHandler, WebMatch,
