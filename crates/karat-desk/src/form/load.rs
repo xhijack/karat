@@ -7,12 +7,19 @@ use karat_doc::{AsDict, Metas, pyval};
 use karat_http::{Args, MethodResult, MethodSpec, Param, ParamType, Registry};
 use serde_json::{Map, Value as Json};
 
-/// `name: str | int` dari argumen: teks apa adanya, angka sebagai `str(n)`.
-fn name_arg(v: Option<&Json>) -> Option<String> {
+/// `name: str | int` setelah validasi pydantic ([`ParamType::StrOrInt`]); None bila falsy (`not name`). Int tetap
+/// int sampai ke query: upstream mengikatnya sebagai angka (`WHERE name=3`), sehingga MariaDB membandingkan
+/// secara numerik dan nama seperti `3vgnpo020g` cocok (diamati di oracle).
+fn name_arg(v: Option<&Json>) -> Option<Value> {
     match v {
-        Some(Json::String(s)) if !s.is_empty() => Some(s.clone()),
-        Some(Json::Number(n)) if n.as_f64().is_some_and(|f| f != 0.0) => Some(n.to_string()),
-        Some(Json::Bool(true)) => Some("True".to_owned()),
+        Some(Json::String(s)) if !s.is_empty() => Some(Value::Str(s.clone())),
+        Some(Json::Number(n)) => match (n.as_i64(), n.as_u64()) {
+            (Some(0), _) => None,
+            (Some(i), _) => Some(Value::Int(i)),
+            // Di atas i64: tidak bisa diikat sebagai BIGINT bertanda; dibandingkan sebagai teks digit.
+            (None, Some(u)) => Some(Value::Str(u.to_string())),
+            (None, None) => None,
+        },
         _ => None,
     }
 }
@@ -133,7 +140,8 @@ fn getdoc<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
             }
             return Err(e);
         }
-        let Some(mut loaded) = karat_doc::get_doc(ctx, &doctype, &name, false).await? else {
+        let Some(mut loaded) = karat_doc::load::get_doc_by(ctx, &doctype, &name, false).await?
+        else {
             // `except DoesNotExistError: check_doctype_permission; clear_last_message; return []`.
             check_read(ctx, &doctype)?;
             return Ok(Some(Json::Array(Vec::new())));
@@ -176,7 +184,7 @@ pub fn register(reg: &mut Registry) {
     reg.method(
         MethodSpec::new("frappe.desk.form.load.getdoc", getdoc).params(&[
             Param::required("doctype", ParamType::Str),
-            Param::required("name", ParamType::Any),
+            Param::required("name", ParamType::StrOrInt),
         ]),
     );
 }

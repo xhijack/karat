@@ -96,6 +96,11 @@ pub enum ParamType {
     /// `str | list[dict[str, Any]]` (mis. `route_history.deferred_insert(routes)`): string apa adanya, atau list
     /// yang setiap elemennya objek JSON (key JSON selalu string). Selain itu ditolak dengan tipe nilai luar.
     StrOrListOfDict,
+    /// `str | int` (mis. `getdoc(name: str | int)`): pydantic smart union mode lax. String apa adanya, int apa
+    /// adanya, float bulat di dalam rentang int64 dan bool menjadi int; float pecahan, float di luar int64, list,
+    /// dict, dan None ditolak (dicek ke oracle: `1.5`, `1e30`, `[]`, `{}`, `None` ditolak; `100.0` -> 100,
+    /// `True` -> 1, `"1"` -> `"1"`).
+    StrOrInt,
 }
 
 /// Satu parameter fungsi Python.
@@ -366,6 +371,7 @@ fn type_display(p: &Param) -> String {
         ParamType::List => "list",
         ParamType::IntOrBool => "int | bool",
         ParamType::StrOrListOfDict => "str | list[dict[str, typing.Any]]",
+        ParamType::StrOrInt => "str | int",
     };
     if p.default_none {
         format!("{base} | None")
@@ -445,7 +451,22 @@ fn coerce(p: &Param, v: &Json) -> Result<Json, ()> {
             Json::Array(items) if items.iter().all(Json::is_object) => Ok(v.clone()),
             _ => Err(()),
         },
+        ParamType::StrOrInt => match v {
+            Json::String(_) => Ok(v.clone()),
+            Json::Bool(b) => Ok(Json::from(i64::from(*b))),
+            Json::Number(n) if n.is_i64() || n.is_u64() => Ok(v.clone()),
+            Json::Number(n) => n.as_f64().and_then(float_as_int).map(Json::from).ok_or(()),
+            _ => Err(()),
+        },
     }
+}
+
+/// pydantic-core `float_as_int` (lax `int` dari float): hingga, tanpa pecahan, dan di dalam rentang int64
+/// (`i64::MIN < f < i64::MAX`, selain itu `int_parsing_size`).
+fn float_as_int(f: f64) -> Option<i64> {
+    // Batas dibandingkan sebagai f64 seperti pydantic-core; `as` tidak memotong karena f di dalam rentang.
+    let ok = f.is_finite() && f.fract() == 0.0 && (i64::MIN as f64) < f && f < (i64::MAX as f64);
+    ok.then_some(f as i64)
 }
 
 /// `TypeAdapter(int | bool)` lax (dicek ke oracle: `"1"`->1, `"1.0"`->1, `" 1 "`->1, `"true"`/`"yes"`/`"on"`->True,
@@ -765,6 +786,50 @@ mod tests {
             bind(json!("abc")).unwrap_err().message,
             "Argument 'with_parent' in 'frappe.desk.form.load.getdoctype' should be of type 'int | bool' but got 'str' instead."
         );
+    }
+
+    /// DOC-10: `getdoc(doctype: str, name: str | int)`, nilai dicek ke oracle (`TypeAdapter(str | int)`).
+    #[test]
+    fn str_or_int_seperti_pydantic() {
+        let sp = MethodSpec::new("frappe.desk.form.load.getdoc", noop).params(&[
+            Param::required("doctype", ParamType::Str),
+            Param::required("name", ParamType::StrOrInt),
+        ]);
+        let bind = |v: Json| {
+            sp.bind(&form(json!({"doctype": "X", "name": v})))
+                .map(|a| a.get("name").cloned())
+        };
+        assert_eq!(bind(json!("1.5")).unwrap(), Some(json!("1.5")));
+        assert_eq!(bind(json!(3)).unwrap(), Some(json!(3)));
+        assert_eq!(bind(json!(-3)).unwrap(), Some(json!(-3)));
+        assert_eq!(bind(json!(100.0)).unwrap(), Some(json!(100)));
+        assert_eq!(bind(json!(-0.0)).unwrap(), Some(json!(0)));
+        assert_eq!(
+            bind(json!(9.2e18)).unwrap(),
+            Some(json!(9_200_000_000_000_000_000_i64))
+        );
+        assert_eq!(bind(json!(true)).unwrap(), Some(json!(1)));
+        assert_eq!(bind(json!(false)).unwrap(), Some(json!(0)));
+        for (bad, ty) in [
+            (json!(1.5), "float"),
+            (json!(1e30), "float"),
+            (json!(9_223_372_036_854_775_807.0_f64), "float"),
+            (json!(-9_223_372_036_854_775_808.0_f64), "float"),
+            (json!([]), "list"),
+            (json!({"a": 1}), "dict"),
+            (json!(null), "NoneType"),
+        ] {
+            let e = bind(bad).unwrap_err();
+            assert_eq!(e.exc, ExcType::FrappeTypeError);
+            assert_eq!(e.http_status_code(), 417);
+            assert_eq!(
+                e.message,
+                format!(
+                    "Argument 'name' in 'frappe.desk.form.load.getdoc' should be of type 'str | int' but got \
+                     '{ty}' instead."
+                )
+            );
+        }
     }
 
     #[test]

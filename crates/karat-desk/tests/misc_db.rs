@@ -273,3 +273,51 @@ async fn getpage_desktop_dengan_translation() {
     assert_eq!(err.http_status_code(), 501);
     ctx.db.rollback_and_chain().await.unwrap();
 }
+
+/// DOC-10: `getdoc(name: str | int)` mengikat int sebagai angka (`WHERE name=3 ORDER BY creation DESC LIMIT 1`,
+/// `database.py:get_values`), sehingga MariaDB membandingkan nama secara numerik: `3` cocok dengan nama berawalan
+/// `3` lalu huruf, dan baris terbaru dipilih (diamati di oracle: `3` -> `3vgnpo020g`). Float bulat dan bool
+/// menjadi int lebih dulu (pydantic). String `"3"` tetap perbandingan teks.
+#[tokio::test]
+async fn getdoc_name_int_dibandingkan_numerik() {
+    let Some(mut ctx) = ctx().await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let insert = "INSERT INTO `tabKT Simple` (`name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, \
+                  `idx`, `title`) VALUES (?, ?, ?, 'Administrator', 'Administrator', 0, 0, ?)";
+    for (name, ts) in [
+        // `creation` di masa depan: baris uji selalu yang terbaru di antara nama lain yang cocok numerik.
+        ("3misclama1", "2099-01-01 00:00:00.000000"),
+        ("3miscbaru1", "2099-01-02 00:00:00.000000"),
+        ("1miscsatu1", "2099-01-03 00:00:00.000000"),
+    ] {
+        exec(
+            &mut ctx,
+            insert,
+            &[
+                Value::from(name),
+                Value::from(ts),
+                Value::from(ts),
+                Value::from(format!("misc-{name}")),
+            ],
+        )
+        .await;
+    }
+    let mut reg = Registry::new();
+    karat_desk::register(&mut reg);
+    let spec = reg.get("frappe.desk.form.load.getdoc").unwrap().clone();
+    let mut getdoc = async |name: Json| {
+        ctx.response = Map::new();
+        let form = json!({"doctype": "KT Simple", "name": name});
+        let args = spec.bind(form.as_object().unwrap()).unwrap();
+        let out = (spec.handler)(&mut ctx, args).await.unwrap();
+        let docs = ctx.response.get("docs").cloned();
+        (out, docs.map(|d| d[0]["name"].clone()))
+    };
+    assert_eq!(getdoc(json!(3)).await.1, Some(json!("3miscbaru1")));
+    assert_eq!(getdoc(json!(3.0)).await.1, Some(json!("3miscbaru1")));
+    assert_eq!(getdoc(json!(true)).await.1, Some(json!("1miscsatu1")));
+    assert_eq!(getdoc(json!("3")).await, (Some(json!([])), None));
+    ctx.db.rollback_and_chain().await.unwrap();
+}

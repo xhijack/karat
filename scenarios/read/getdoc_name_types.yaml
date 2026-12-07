@@ -1,0 +1,113 @@
+# getdoc(doctype: str, name: str | int) dengan body JSON: validasi pydantic lax union `str | int`
+# (frappe/utils/typing_validations.py:transform_parameter_types, TypeAdapter(str | int)). Float pecahan, float di luar
+# int64, list, dict, dan null ditolak FrappeTypeError 417; float bulat dan bool menjadi int. Temuan review DOC-10
+# (FR-DESK-3); bagian list/dict dulu DEV-15. Int diikat sebagai angka (`WHERE name=-3`), dan MariaDB membandingkan
+# nama secara numerik: int positif bisa cocok dengan nama hash berawalan digit (mis. 3 -> `3vgnpo020g`), jadi
+# langkah di sini memakai int negatif supaya tidak bergantung pada nama acak di DB (kasus cocok diuji
+# `karat-desk/tests/misc_db.rs`).
+name: read/getdoc_name_types
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: float pecahan (FrappeTypeError 417)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers:
+        Content-Type: application/json
+        Origin: "${origin}"
+      body: '{"doctype": "KT Simple", "name": 1.5}'
+    expect_same: [status, headers.content-type, body]
+
+  - name: float bulat menjadi int (tidak ada -> [])
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers:
+        Content-Type: application/json
+        Origin: "${origin}"
+      body: '{"doctype": "KT Simple", "name": -1e2}'
+    expect_same: [status, headers.content-type, body]
+
+  - name: float bulat di luar int64 (417)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers:
+        Content-Type: application/json
+        Origin: "${origin}"
+      body: '{"doctype": "KT Simple", "name": 1e30}'
+    expect_same: [status, headers.content-type, body]
+
+  - name: float nol menjadi 0 (Exception 500)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers:
+        Content-Type: application/json
+        Origin: "${origin}"
+      body: '{"doctype": "KT Simple", "name": 0.0}'
+    expect_same: [status, headers.content-type, body]
+
+  - name: int negatif (tidak ada -> [])
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers:
+        Content-Type: application/json
+        Origin: "${origin}"
+      body: '{"doctype": "KT Simple", "name": -3}'
+    expect_same: [status, headers.content-type, body]
+
+  - name: bool false menjadi 0 (Exception 500)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers:
+        Content-Type: application/json
+        Origin: "${origin}"
+      body: '{"doctype": "KT Simple", "name": false}'
+    expect_same: [status, headers.content-type, body]
+
+  - name: list (FrappeTypeError 417)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers:
+        Content-Type: application/json
+        Origin: "${origin}"
+      body: '{"doctype": "KT Simple", "name": ["kt-simple-seed-1"]}'
+    expect_same: [status, headers.content-type, body]
+
+  - name: dict (FrappeTypeError 417)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers:
+        Content-Type: application/json
+        Origin: "${origin}"
+      body: '{"doctype": "KT Simple", "name": {"a": 1}}'
+    expect_same: [status, headers.content-type, body]
+
+  - name: null (FrappeTypeError NoneType 417)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers:
+        Content-Type: application/json
+        Origin: "${origin}"
+      body: '{"doctype": "KT Simple", "name": null}'
+    expect_same: [status, headers.content-type, body]
+
+  - name: string angka tetap string (seed tidak ada -> [])
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers:
+        Content-Type: application/json
+        Origin: "${origin}"
+      body: '{"doctype": "KT Simple", "name": "1.5"}'
+    expect_same: [status, headers.content-type, body]

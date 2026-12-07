@@ -26,6 +26,19 @@ pub async fn get_doc(
     name: &str,
     for_update: bool,
 ) -> FrappeResult<Option<Loaded>> {
+    get_doc_by(ctx, doctype, &Value::from(name), for_update).await
+}
+
+/// [`get_doc`] dengan `name` apa adanya (`str | int`). `load_from_db` memanggil `frappe.db.get_value(doctype,
+/// name, "*", for_update=...)`: `SELECT * ... WHERE name=<nilai> ORDER BY creation DESC LIMIT 1`
+/// (`database.py:get_values`, `order_by` default menjadi `creation`). Nama int diikat sebagai angka, jadi MariaDB
+/// membandingkan secara numerik seperti oracle (`3` cocok dengan `3vgnpo020g`; baris terbaru dipilih).
+pub async fn get_doc_by(
+    ctx: &mut Ctx,
+    doctype: &str,
+    name: &Value,
+    for_update: bool,
+) -> FrappeResult<Option<Loaded>> {
     let metas = Metas::load(ctx, doctype).await?;
     let meta = metas.parent.clone();
     if doctype == "DocType" || meta.is_virtual() {
@@ -48,17 +61,19 @@ pub async fn get_doc(
         fix_numeric_types(&mut doc, &meta);
     } else {
         let sql = format!(
-            "SELECT * FROM {} WHERE `name` = ?{}",
+            "SELECT * FROM {} WHERE `name` = ? ORDER BY `creation` DESC LIMIT 1{}",
             karat_db::quote_ident(&karat_db::table_name(&meta.name)),
             if for_update { " FOR UPDATE" } else { "" }
         );
-        let rows = karat_db::sql(&mut ctx.db, &sql, &[Value::from(name)]).await?;
+        let rows = karat_db::sql(&mut ctx.db, &sql, std::slice::from_ref(name)).await?;
         let Some(row) = rows.into_iter().next() else {
             return Ok(None);
         };
         doc.fields = row;
     }
-    let parent_name = doc.get("name").map_or_else(|| name.to_owned(), pyval::cstr);
+    let parent_name = doc
+        .get("name")
+        .map_or_else(|| pyval::cstr(name), pyval::cstr);
     for df in meta.table_fields(true) {
         let (Some(fieldname), Some(child_doctype)) = (df.fieldname(), df.options()) else {
             continue;

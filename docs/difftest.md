@@ -265,6 +265,7 @@ Tanpa kunjungan `/desk` sesi belum punya token CSRF, sehingga POST lolos tanpa h
 | `read/getdoctype` | KT Simple dengan dan tanpa `with_parent`, DocType tidak ada (404) |
 | `read/getdoc` | Seed, `name=new`, dokumen tidak ada |
 | `read/getdoc_variants` | Single KT Single (`idx` string), nama beda huruf, `name`/`doctype` kosong atau hilang, POST (tahap S8) |
+| `read/getdoc_name_types` | `name` body JSON melewati validasi pydantic `str \| int`: float pecahan, float di luar int64, list, dict, null 417 `FrappeTypeError`; float bulat dan `false` menjadi int; int negatif (int positif bisa cocok numerik dengan nama hash di DB, diuji `karat-desk/tests/misc_db.rs`) (temuan review DOC-10) |
 | `read/reportview_get` | Body list view dengan filter seed, hasil kosong |
 | `read/get_count` | Seed dengan `limit` 1001 dan `limit` = jumlah (Cache-Control `private`) |
 | `read/get_list` | List Filter seperti Desk, KT Simple tak terkompresi |

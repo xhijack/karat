@@ -243,7 +243,8 @@ yang hanya menerima `Ctx` (pipeline memasukkannya ke `ctx.ext` di setiap request
 serializer umum `karat_doc::as_dict` sejak S8), `frappe.model.utils.user_settings.get/save` (`user_settings.rs`).
 
 Registry (`karat-http`): `ParamType::IntOrBool` (pydantic `int | bool` lax, dicek ke oracle),
-`ParamType::StrOrListOfDict` (`str | list[dict[str, Any]]`, tahap S9), dan `Param::with_default` (default bukan
+`ParamType::StrOrListOfDict` (`str | list[dict[str, Any]]`, tahap S9), `ParamType::StrOrInt` (`str | int` lax:
+float bulat di dalam int64 dan bool menjadi int, `getdoc` `name`, DOC-10), dan `Param::with_default` (default bukan
 `None`: `None` ditolak, pesan tanpa `| None`).
 
 Uji: `crates/karat-meta/tests/meta_db.rs` (`KARAT_TEST_SITES`, bundle KT Simple/Page/KT Parent/DocShare/User
