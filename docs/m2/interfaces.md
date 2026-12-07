@@ -188,6 +188,7 @@ pub type ApiHandler = for<'a> fn(&'a mut Ctx, ApiArgs) -> BoxFuture<'a, MethodRe
 | --- | --- | --- |
 | S3 | **Selesai**: bagian 8 | — |
 | S5 (**selesai**) | `karat_meta::query_env::{CtxEnv, AdminQueryEnv}`, `karat_db::query::{ast, dynamic, mysqldb, exec}` | Lihat bagian 10 |
+| S6 (**selesai**) | `karat_db::query::{child_query, py::suggestion, administrator_doc_plan_for}`, `SelectQuery.child_queries`, `ast::Term::Lit`, `karat_desk::reportview::{clean_params, validate_args, get_count_from_form}` | Lihat bagian 14 |
 | S7 | `karat_db::query::dbutil` (`get_value`, `get_values`, `get_single_value`, `exists`, `count`, ...), `Tx::{savepoint, rollback_to, release_savepoint}` | query.md 7.2 |
 | S8 (selesai) | `karat_perm::{roles, rights, role, user_perm, share, check, errors, fields, query, cache, hooks, boot, bridge}`, `karat_sdk::perm_hooks::{HasPermissionHook, QueryConditionHook, register_has_permission, register_query_conditions}` | Lihat bagian 9 |
 | S10 (**selesai**, alat uji saja) | CLI `karat-difftest --property N [--seed HEX] [--property-spec F] [--property-only]` dan `karat-difftest gen [--check]`; `karat_difftest::property::{load_catalog, case_strategy, drive, Judge, LiveJudge, Report, failure_signature}`, `karat_difftest::generator::{Matrix, diff_tree, write_tree, validate_generated}`, `runner::Runner::{open_session, run_session_step, close_session}`, `scenario::PROPERTY_DIR`; CI `KARAT_PROPERTY_SELF_CASES` (200) dan `KARAT_PROPERTY_CASES` (1.000) di `scripts/ci.sh` | `docs/difftest.md` bagian "Property test (M2-D15)" dan "Generator matriks" |
@@ -491,6 +492,51 @@ www::env::{WwwEnv::is_fresh(&apps), WwwEnv::sources(), SourceFiles}; www::assets
   cargo test -p karat-meta --test cache_redis` dan `-p karat-desk --test boot_db` (config site harus menunjuk Redis
   Karat 6320; tanpa itu uji dilewati). Difftest: `scenarios/read/state/*` dan `www/desk_boot` (langkah 2 = varian
   cache di kedua sisi; normalizer membuang `from_cache`, `change_log`, `user.recent`).
+
+## 14. Mesin query: field, fungsi, label, child query, ORDER/GROUP BY, reportview (tahap S6, FR-DB-1, FR-DB-2, FR-DB-5)
+
+Semua bentuk masuk lewat `get_query`/`DatabaseQuery` (bagian 10); modul baru `pub(crate)` kecuali yang disebut.
+
+```rust
+// karat_db::query
+pub mod child_query {
+    pub struct ChildQuery { pub fieldname, pub fields: Vec<Json>, pub parent_doctype, pub doctype,
+        pub masked: Option<Vec<MaskedField>> }   // masked None = permission tidak diterapkan
+    pub enum ChildSlot { Full(ChildQuery), Half } // Half = field bukan Table (objek setengah jadi upstream)
+}
+impl SelectQuery { pub child_queries: Vec<ChildSlot> }   // check_columns(): error render pypika tertunda lebih dulu
+pub fn administrator_doc_plan_for(meta, doctype, parent: Option<&DocMeta>) -> DocPlan;   // STUB S-QUERY-01 (S9)
+pub mod py { pub fn suggestion<'a>(name: &str, candidates: &[&'a str]) -> Option<&'a str>; } // "Did you mean"
+// ast: Term::Lit(String) (angka/bool/null/satuan EXTRACT dari nilai bertipe, bukan teks klien),
+//      Term::arith_op(), ArithOp::{symbol, left_needs_parens, right_needs_parens} (kurung pypika)
+// internal: fields.rs (parse_fields, apply_field_permissions, apply_fields, check_field_permission),
+//      functions.rs (FnParser: parse_function/parse_operator), labels.rs (label, render, Style, ifnull_to_coalesce),
+//      order.rs (apply_order_by, apply_group_by, apply_default_order_by), child_query::execute (dari exec::run)
+
+// karat_desk::reportview
+pub fn clean_params(data: &mut Map<String, Json>);
+pub async fn validate_args(ctx: &mut Ctx, data: &mut Map<String, Json>) -> FrappeResult<()>; // parse_json,
+    // setup_group_by, validate_fields, validate_filters, strict = None
+pub async fn get_count_from_form(ctx: &mut Ctx) -> MethodResult;  // reportview.get_count dari ctx.form_dict
+```
+
+- Nama kolom ekspresi tanpa alias (`COUNT(*)`, `` `qty`+1 ``, `coalesce(...)`) dipasang sebagai alias SELECT di akhir
+  `get_query` setelah semua join (namespace final), dipotong 255 karakter seperti MariaDB.
+- `exec::run` menjalankan child query (satu query per field Table, `parent in names`, `idx asc`, tanpa
+  permission) setelah query utama bila hasilnya dict dan baris pertama punya `name`, lalu mask anak, lalu mask induk.
+  `name` sisipan dibuang; `_name_field_injected` dengan distinct/group_by/agregat = 417.
+- `*` dengan permission di mesin: `DocPlan.permitted` (urutan meta, DEV-14); `reportview` mengganti `"*"`/`["*"]`
+  dengan list `get_permitted_fields(parenttype=parenttype or parent_doctype)` sebelum mesin, dan menolak `*` yang
+  tidak sendirian (`DataError`). S11 (`frappe.client.get_list`, v1, v2) akan meneruskan `*` ke mesin: skenario
+  memakai `unordered_keys`.
+- Kolom tabel lain di SELECT/ORDER BY/GROUP BY tanpa join ditulis tanpa namespace (pypika `_foreign_table` hanya
+  dari WHERE); allowlist 1054 mencarinya di tabel FROM/JOIN.
+- `DatabaseQuery.execute(**kwargs)` kwarg asing: `TypeError ... got an unexpected keyword argument 'x'. Did you mean
+  'y'?` (CPython 3.14). Pemanggil lain yang meniru binding kwarg Python (S11: `frappe.client.*`, v2) memakai
+  `py::suggestion` dengan daftar parameter berurutan (termasuk `self` untuk method).
+- Uji: `cargo test -p karat-db --lib query::` (fields, functions, labels, order, child_query, py) dan
+  `cargo test -p karat-desk --lib reportview`; skenario `read/{fields,agg,order,child}` (27 file) terhadap Karat
+  pribadi `KARAT_DB=karat_m2s06`, port 18106.
 
 ## Uji dan lingkungan
 
