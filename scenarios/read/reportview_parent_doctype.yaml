@@ -1,0 +1,59 @@
+# reportview untuk child table dengan `parent_doctype` (temuan review M1 QRY-2). Upstream
+# `database/query.py:Engine.get_query` memakai `parent_doctype` bila truthy dan DocType adalah child table:
+# field child diizinkan menurut permission parent (`model/__init__.py:get_permitted_fields(parenttype=...)`,
+# `Meta.get_permissions(parenttype)`, plus `child_table_fields`), dan tabel parent non-Single di-JOIN
+# (`add_permission_conditions`). Navbar Item (child Navbar Settings, Single) dari snapshot, jadi nilainya stabil.
+# Karat M1 dulu membuang `item_label`/`parent` diam-diam (200 dengan kolom hilang); sekarang D-4 (STUB
+# S-QUERY-01) sampai port permission M2 (FR-PERM-5, FR-DB-1).
+name: read/reportview_parent_doctype
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: reportview.get field child dengan parent_doctype
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: Navbar Item
+        parent_doctype: Navbar Settings
+        fields: '["name","item_label","parent","idx"]'
+        order_by: idx asc
+        page_length: "2"
+    expect_same: [status, headers.content-type, body, raw]
+
+  - name: reportview.get_list field child dengan parent_doctype
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: Navbar Item
+        parent_doctype: Navbar Settings
+        fields: '["name","item_label"]'
+        order_by: idx asc
+        limit: "2"
+    expect_same: [status, headers.content-type, body, raw]
+
+  - name: reportview.get_count dengan parent_doctype
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query:
+        doctype: Navbar Item
+        parent_doctype: Navbar Settings
+        filters: '[["Navbar Item","item_label","=","About"]]'
+    expect_same: [status, headers.content-type, body, raw]
+
+  - name: tanpa parent_doctype field child hanya field standar (kontrol, sama di M1)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: Navbar Item
+        fields: '["name","item_label","parent","idx"]'
+        order_by: idx asc
+        page_length: "2"
+    expect_same: [status, headers.content-type, body, raw]

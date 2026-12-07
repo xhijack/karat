@@ -182,6 +182,7 @@ impl DatabaseQuery<'_> {
             distinct,
             access,
             mode: QueryMode::Compat,
+            parent_doctype: args.get("parent_doctype"),
         };
         let mut query = get_query(&q)?;
 

@@ -43,6 +43,8 @@ pub struct GetQuery<'a> {
     pub distinct: bool,
     pub access: Access<'a>,
     pub mode: QueryMode,
+    /// Argumen `parent_doctype` (None = absen). Upstream hanya memakainya bila truthy dan DocType child table.
+    pub parent_doctype: Option<&'a Json>,
 }
 
 /// Query SELECT yang sudah dibangun (`frappe.qb` immutable query).
@@ -90,7 +92,19 @@ pub fn get_query(q: &GetQuery) -> QueryResult<SelectQuery> {
     // `check_select_permission` + `permission_doctype`.
     let permitted = match q.access {
         Access::Ignore => None,
-        Access::User("Administrator") => Some(perm::administrator(q.meta, q.doctype)),
+        Access::User("Administrator") => {
+            // `self.parent_doctype = parent_doctype if parent_doctype and frappe.is_table(self.doctype)`: dengan
+            // permission, field child dihitung dari permission parent (`get_permitted_fields(parenttype=...)`
+            // menambah `child_table_fields`) dan tabel parent di-JOIN (`add_permission_conditions`).
+            if q.meta.istable() && q.parent_doctype.is_some_and(py::truthy) {
+                // STUB S-QUERY-01: child table dengan `parent_doctype` (permission parent) belum di-port.
+                return Err(QueryError::unsupported(format!(
+                    "query child table {} dengan parent_doctype",
+                    q.doctype
+                )));
+            }
+            Some(perm::administrator(q.meta, q.doctype))
+        }
         Access::User(user) => {
             // STUB S-QUERY-01: permission jalur baca (role, permlevel, User Permission, if_owner, share,
             // permission_query_conditions) untuk user selain Administrator belum di-port.
@@ -391,6 +405,7 @@ mod tests {
             distinct: false,
             access: Access::User("Administrator"),
             mode: QueryMode::Compat,
+            parent_doctype: None,
         }
     }
 
@@ -532,6 +547,32 @@ mod tests {
         let mut q = args(&m, &f);
         q.access = Access::User("user_limited@example.com");
         assert!(matches!(get_query(&q), Err(QueryError::Unsupported(_))));
+    }
+
+    /// QRY-2: child table dengan `parent_doctype` truthy dan permission diterapkan dijawab D-4 (upstream memakai
+    /// permission parent dan menambah `child_table_fields`; dulu field child dibuang diam-diam). Tanpa
+    /// permission, atau `parent_doctype` falsy, atau DocType bukan child table, argumen ini diabaikan upstream.
+    #[test]
+    fn child_dengan_parent_doctype_d4() {
+        let mut child = kt_simple();
+        child.set_attr("istable", V::Int(1));
+        let f = json!(["name", "title"]);
+        let parent = json!("Navbar Settings");
+        let mut q = args(&child, &f);
+        q.parent_doctype = Some(&parent);
+        assert!(
+            matches!(get_query(&q), Err(QueryError::Unsupported(m)) if m.contains("parent_doctype"))
+        );
+        let empty = json!("");
+        q.parent_doctype = Some(&empty);
+        assert!(get_query(&q).is_ok());
+        q.parent_doctype = Some(&parent);
+        q.access = Access::Ignore;
+        assert!(get_query(&q).is_ok());
+        let m = kt_simple();
+        let mut q = args(&m, &f);
+        q.parent_doctype = Some(&parent);
+        assert!(get_query(&q).is_ok());
     }
 
     #[test]

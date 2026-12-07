@@ -254,7 +254,7 @@ SQL dibangun sea-query (D-6), nilai selalu bind, kolom dicocokkan ke meta (FR-DB
 
 | API | Upstream |
 | --- | --- |
-| `get_query(&GetQuery) -> QueryResult<SelectQuery>` | `frappe.qb.get_query(...)`. `GetQuery { doctype, meta, fields, filters, or_filters, order_by, group_by, limit, offset, distinct, access, mode }`: `order_by: None` = `DefaultOrderBy` (urutan meta), nilai falsy = tanpa ORDER BY; `limit`/`offset` sudah `cint` |
+| `get_query(&GetQuery) -> QueryResult<SelectQuery>` | `frappe.qb.get_query(...)`. `GetQuery { doctype, meta, fields, filters, or_filters, order_by, group_by, limit, offset, distinct, access, mode, parent_doctype }`: `order_by: None` = `DefaultOrderBy` (urutan meta), nilai falsy = tanpa ORDER BY; `limit`/`offset` sudah `cint`; `parent_doctype` truthy untuk child table dengan permission: D-4 (S-QUERY-01) |
 | `QueryMode::{Compat, Qb}` | `db_query_compat` (gaps C10): Compat = reportview, `get_list`, `get_all` (tanpa arah = ASC, IFNULL, `None` untuk in = `("",)`); Qb = `frappe.qb.get_query` biasa (tanpa arah = DESC) |
 | `Access::{Ignore, User(&str)}` | `ignore_permissions` / `user`. `User("Administrator")` = bypass S-QUERY-01 (field diizinkan dari meta); user lain D-4 |
 | `SelectQuery::{build, select_column, count_statement, selects_own_name}` | teks SQL + bind, `query.select(_comments)`, `frappe.qb.from_(q).select(Count("*"))` (`SELECT COUNT(*) FROM (...) AS sq0`), `query._selects_own_name` |

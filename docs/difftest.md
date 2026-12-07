@@ -276,6 +276,7 @@ Tanpa kunjungan `/desk` sesi belum punya token CSRF, sehingga POST lolos tanpa h
 | `read/misc_guest` | Guest: `get_session_default_values`/`get_notification_logs` 403, `getpage` ber-role 403 `{"403":1}`, `getpage notifications` (tanpa Has Role) 200, `route_history.deferred_insert` 403 |
 | `read/notification_logs_variants`, `read/session_default_values_variants` | Tanpa argumen, `read`, `limit=0`, tipe salah 417, POST; argumen asing dibuang |
 | `read/getpage_guest_not_found` (M2) | Page tidak ada sebagai Guest: 403 dari `permissions.py:handle_does_not_exist_error` (butuh mesin permission) |
+| `read/reportview_parent_doctype` (M2) | Navbar Item dengan `parent_doctype` Navbar Settings: `reportview.get`/`get_list` memberi field child menurut permission parent, `get_count`, dan kontrol tanpa `parent_doctype`. Karat M1 menjawab D-4 (S-QUERY-01, temuan review QRY-2) |
 | `read/as_user_limited`, `read/as_user_perm` (M2) | Login harness sebagai user uji lain; User Permission membatasi list ke seed-1, `getdoc` seed-2 403 |
 | `read/lifecycle_*` | Siklus request `app.py` (method HTTP, method tak dikenal, `form_dict`, body error); ditulis tahap S1 |
 | `write/insert_simple_mandatory` (M3) | Contoh SPEC lampiran C lewat `/api/resource` |
