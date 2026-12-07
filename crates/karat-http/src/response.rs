@@ -204,8 +204,9 @@ pub fn process_response(
     let Some(ctx) = ctx else {
         return;
     };
-    // STUB S-HTTP-13: `allow_cors`, header rate limiter, `X-Frappe-Request-Id` (`monitor`), `enable_frappe_logger`,
-    // dan `read_from_replica` dari config site diabaikan.
+    // STUB S-HTTP-13: `allow_cors`, `X-Frappe-Request-Id` (`monitor`), `enable_frappe_logger`, dan
+    // `read_from_replica` dari config site diabaikan. `rate_limit` (header `X-RateLimit-*` dan 429) tidak pernah
+    // sampai ke sini: `pipeline::run` menjawabnya D-4.
     let status = res.status().as_u16();
     if (status == 401 || status == 403)
         && oauth_resource_metadata

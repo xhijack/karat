@@ -298,6 +298,13 @@ async fn run(
     if method != "OPTIONS" {
         state.session.resume(ctx).await?;
     }
+    // Hook `before_request` frappe (`hooks.py`): `frappe.rate_limiter.apply` memasang `RateLimiter` bila
+    // `conf.rate_limit` truthy, menegakkan kuota waktu request per window di Redis (`TooManyRequestsError` 429), dan
+    // header `X-RateLimit-*` di respons (`app.py:process_response`).
+    if ctx.site.config.truthy("rate_limit") {
+        // STUB S-HTTP-13: rate limiter belum di-port; diabaikan berarti site dilayani tanpa batas (RULE-DOC-4).
+        return Err(ctx.not_implemented("rate_limit (frappe.rate_limiter)").into());
+    }
     state.session.validate_auth(ctx).await?;
 
     if method == "OPTIONS" {

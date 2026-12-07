@@ -52,14 +52,9 @@ impl SiteConfig {
         }
     }
 
+    /// `bool(frappe.conf.get(key))`: `null`, `{}`, dan `[]` falsy seperti Python.
     pub fn truthy(&self, key: &str) -> bool {
-        match self.get(key) {
-            None => false,
-            Some(Json::Bool(b)) => *b,
-            Some(Json::Number(n)) => n.as_f64().is_some_and(|f| f != 0.0),
-            Some(Json::String(s)) => !s.is_empty(),
-            Some(_) => true,
-        }
+        self.get(key).is_some_and(truthy_json)
     }
 
     pub fn db_name(&self) -> Option<&str> {
@@ -229,6 +224,23 @@ mod tests {
             std::fs::write(dir.join(name).join("site_config.json"), body).unwrap();
         }
         dir
+    }
+
+    /// `bool(frappe.conf.x)` Python: `null`, `{}`, `[]`, `""`, `0` falsy (RULE-DOC-4: `rate_limit: {}`).
+    #[test]
+    fn truthy_seperti_python() {
+        let c = SiteConfig(
+            serde_json::from_str(
+                r#"{"n":null,"o":{},"a":[],"s":"","z":0,"t":{"limit":1},"l":[1],"b":true}"#,
+            )
+            .unwrap(),
+        );
+        for k in ["n", "o", "a", "s", "z", "tidak-ada"] {
+            assert!(!c.truthy(k), "{k}");
+        }
+        for k in ["t", "l", "b"] {
+            assert!(c.truthy(k), "{k}");
+        }
     }
 
     #[test]

@@ -656,3 +656,44 @@ async fn now_di_zona_system_settings() {
     .await;
     assert_eq!(res.body, r#"{"message":"2026-12-07 12:01:37.123456"}"#);
 }
+
+/// RULE-DOC-4: `rate_limit` di config site memasang `frappe.rate_limiter.apply` (hook `before_request`) yang
+/// menegakkan 429. Karat belum punya rate limiter, jadi request dijawab D-4 (fail-closed), bukan dilayani tanpa
+/// batas.
+#[tokio::test]
+async fn rate_limit_di_config_dijawab_d4() {
+    let (_s, r) = common::setup(
+        "ratelimit",
+        r#"{"db_name":"karat_nodb","db_password":"x","rate_limit":{"limit":0.000001,"window":60}}"#,
+    )
+    .await;
+    let res = send(
+        &r,
+        req("GET", "/api/method/ping")
+            .header("accept", "application/json")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(res.status, 501, "{}", res.body);
+    assert!(
+        res.body.contains(r#""exc_type":"NotImplementedError""#)
+            && res
+                .body
+                .contains("Karat M1: rate_limit (frappe.rate_limiter)"),
+        "{}",
+        res.body
+    );
+    // Nilai falsy (`{}`) tidak memasang rate limiter, seperti `if rate_limit:` upstream.
+    let (_s, r) = common::setup(
+        "ratelimit-empty",
+        r#"{"db_name":"karat_nodb","db_password":"x","rate_limit":{}}"#,
+    )
+    .await;
+    let res = send(
+        &r,
+        req("GET", "/api/method/ping").body(Body::empty()).unwrap(),
+    )
+    .await;
+    assert_eq!(res.status, 200, "{}", res.body);
+}
