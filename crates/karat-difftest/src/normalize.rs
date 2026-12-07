@@ -89,7 +89,8 @@ pub fn is_hash_like_embedded(w: &str) -> bool {
 
 /// Aturan pengenalan hash untuk satu sisi pada satu langkah.
 struct HashRule<'a> {
-    /// String yang seluruhnya berbentuk hash di dokumen ini.
+    /// String yang seluruhnya berbentuk hash di dokumen ini, ditambah token tanpa angka yang
+    /// dipasangkan dengan hash berangka di sisi lain ([`paired_hashes`]).
     whole: HashSet<String>,
     /// Hash yang sudah dipetakan di langkah sebelumnya.
     known: &'a IndexMap<String, String>,
@@ -634,9 +635,10 @@ pub fn normalize_pair(
     sb: &mut SideNorm,
 ) -> Result<(), NormalizeError> {
     let p = patterns()?;
-    let tokens = |v: &Value, side: &SideNorm| {
+    let (pa, pb) = paired_hashes(a, b, p);
+    let tokens = |v: &Value, side: &SideNorm, paired: HashSet<String>| {
         let mut rule = HashRule {
-            whole: HashSet::new(),
+            whole: paired,
             known: &side.hashes,
         };
         whole_values(v, &mut rule.whole);
@@ -644,14 +646,66 @@ pub fn normalize_pair(
         collect(v, p, &rule, &mut out);
         out
     };
-    let ta = tokens(a, sa);
-    let tb = tokens(b, sb);
+    let ta = tokens(a, sa, pa);
+    let tb = tokens(b, sb, pb);
     let shared: HashSet<String> = ta.keys().filter(|k| tb.contains_key(*k)).cloned().collect();
     assign(&ta, &shared, sa);
     assign(&tb, &shared, sb);
     rewrite(a, p, &shared, sa);
     rewrite(b, p, &shared, sb);
     Ok(())
+}
+
+/// Nama hash tanpa angka di dalam teks. `make_autoname("hash")` (`model/naming.py`:
+/// `_get_timestamp_prefix` + `_generate_random_string`) menghasilkan nama tanpa angka sekitar 1–3%
+/// (lebih sering saat prefiks waktu kebetulan tanpa angka), dan bentuknya tidak bisa dibedakan dari
+/// kata biasa bila nama itu hanya muncul di teks (mis. pesan insert yang gagal). Karena itu kedua sisi
+/// dipasangkan: untuk string di path yang sama dengan jumlah token yang sama, token berbentuk hash
+/// tanpa angka di satu sisi dianggap hash bila di posisi yang sama sisi lain memuat hash berangka.
+/// Dua token tanpa angka tidak dipasangkan (bisa kata biasa yang memang berbeda).
+fn paired_hashes(a: &Value, b: &Value, p: &Patterns) -> (HashSet<String>, HashSet<String>) {
+    let mut out = (HashSet::new(), HashSet::new());
+    pair_walk(a, b, p, &mut out);
+    out
+}
+
+fn pair_walk(a: &Value, b: &Value, p: &Patterns, out: &mut (HashSet<String>, HashSet<String>)) {
+    match (a, b) {
+        (Value::String(x), Value::String(y)) if x != y => {
+            let tx: Vec<&str> = p.token.find_iter(x).map(|m| m.as_str()).collect();
+            let ty: Vec<&str> = p.token.find_iter(y).map(|m| m.as_str()).collect();
+            if tx.len() != ty.len() {
+                return;
+            }
+            for (s, t) in tx.into_iter().zip(ty) {
+                if s == t || !is_hash_like(s) || !is_hash_like(t) {
+                    continue;
+                }
+                match (is_hash_like_embedded(s), is_hash_like_embedded(t)) {
+                    (true, false) => {
+                        out.1.insert(t.to_owned());
+                    }
+                    (false, true) => {
+                        out.0.insert(s.to_owned());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            for (v, w) in x.iter().zip(y) {
+                pair_walk(v, w, p, out);
+            }
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            for (k, v) in x {
+                if let Some(w) = y.get(k) {
+                    pair_walk(v, w, p, out);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 fn scan(s: &str, p: &Patterns, rule: &HashRule<'_>, out: &mut IndexMap<String, Kind>) {
@@ -1270,6 +1324,35 @@ mod tests {
         let mut c = json!({"body": {"rows": [{"t": [2, 1]}, {"t": ["b", "a"]}]}});
         sort_unordered(&mut c, &ExpectPath::parse("body.rows[*].t").unwrap());
         assert_eq!(c["body"]["rows"], json!([{"t": [1, 2]}, {"t": ["a", "b"]}]));
+    }
+
+    #[test]
+    fn digitless_name_in_text_is_paired_with_other_side() {
+        // Self-check desk/savedocs_strip 8 Des 2026: nama insert yang gagal hanya muncul di pesan, dan
+        // satu sisi kebetulan tanpa angka (`model/naming.py: make_autoname("hash")`).
+        let a = r#"{"exception":"frappe.exceptions.MandatoryError: [KT Simple, kpfkal5f34]: title","exc_type":"MandatoryError","n":"d6135g609s"}"#;
+        let b = r#"{"exception":"frappe.exceptions.MandatoryError: [KT Simple, kpgovjliik]: title","exc_type":"MandatoryError","n":"e0snaj39kt"}"#;
+        let (da, db) = full((417, &[CT], a), (417, &[CT], b));
+        assert_eq!(da["body"], db["body"]);
+        assert_eq!(da["raw"], db["raw"]);
+        assert_eq!(
+            db["body"]["exception"],
+            "frappe.exceptions.MandatoryError: [KT Simple, <H1>]: title"
+        );
+        // Kedua sisi tanpa angka: tetap literal (bisa kata biasa), jadi selisih terlihat.
+        let c = a.replace("kpfkal5f34", "navigation");
+        let d = b.replace("kpgovjliik", "revalidate");
+        let (dc, dd) = full((417, &[CT], &c), (417, &[CT], &d));
+        assert_ne!(dc["body"]["exception"], dd["body"]["exception"]);
+        // Jumlah token berbeda: tidak dipasangkan.
+        let e = b.replace("[KT Simple, kpgovjliik]", "[KT Simple, kpgovjliik, x]");
+        let (_, de) = full((417, &[CT], a), (417, &[CT], &e));
+        assert!(
+            de["body"]["exception"]
+                .as_str()
+                .unwrap()
+                .contains("kpgovjliik")
+        );
     }
 
     #[test]

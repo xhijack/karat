@@ -193,8 +193,11 @@ Tiga tahap, sama untuk respons dan dump tabel:
    - Nama hash → `<Hn>`. Dikenali bila sebuah string **seluruhnya** berbentuk hash (10 karakter `[0-9a-v]`
      dengan minimal satu huruf, dari `model/naming.py: make_autoname("hash")`, atau 56 hex dari
      `frappe.generate_hash`), atau bila token di dalam teks berbentuk hash dan memuat angka. Kata biasa
-     seperti `must-revalidate` tidak disamarkan. Hash tanpa angka (~1% nama) tetap dikenali sebagai nilai
-     utuh, lalu kemunculannya di `raw` ikut dipetakan. Angka 10 digit (epoch) bukan hash.
+     seperti `must-revalidate` tidak disamarkan. Hash tanpa angka (~1–3% nama) tetap dikenali sebagai nilai
+     utuh, lalu kemunculannya di `raw` ikut dipetakan. Bila nama tanpa angka hanya muncul di teks (mis.
+     pesan insert yang gagal), kedua sisi dipasangkan: pada string di path yang sama dengan jumlah token yang
+     sama, token berbentuk hash tanpa angka dianggap hash bila di posisi yang sama sisi lain memuat hash
+     berangka. Dua token tanpa angka tidak dipasangkan. Angka 10 digit (epoch) bukan hash.
    - Nomor dibagikan menurut urutan kemunculan **per sisi**, dengan walk ber-key terurut (jadi tidak
      bergantung urutan emisi), dan bertahan selama satu skenario: `<H1>` di langkah 1 dan langkah 3 adalah
      dokumen yang sama.
