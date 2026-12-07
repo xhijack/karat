@@ -1,10 +1,12 @@
 //! Sesi (FR-AUTH-1, FR-AUTH-2, D-14): port `frappe/sessions.py` (`Session`, `delete_session`,
-//! `update_user_metadata`, `get_expiry_*`, `hash_sid`).
+//! `clear_sessions`, `get_sessions_to_clear`, `update_user_metadata`, `get_expiry_*`, `hash_sid`).
 //!
-//! Penyimpanan M1 (D-1, D-14): `tabSessions` dengan format kolom dan `sessiondata` persis upstream, ditambah
-//! cache in-process per site sebagai pengganti hash Redis `session`. Kunci cache dan kolom `sid` sama-sama
-//! `sha256_hex(sid mentah)`; sid `"Guest"` dibagi semua tamu dan tidak pernah disimpan. Karat dan oracle bisa
-//! saling me-resume sesi lewat jalur cache-miss (DB) karena `sessiondata` berformat sama.
+//! Penyimpanan (M2-D1, D-1 berakhir): `tabSessions` dengan format kolom dan `sessiondata` persis upstream, ditambah
+//! hash Redis milik Karat `<db_name>|session` (field `sha256_hex(sid mentah)`, nilai JSON `sessiondata`, tanpa
+//! TTL) seperti `frappe.cache.hset("session", sid_hash, data)`. Nilai Redis tidak kompatibel dengan pickle Frappe
+//! (SPEC "Larangan berbagi state"); kompatibilitas lintas implementasi lewat jalur cache-miss (DB). Redis yang tidak
+//! terjangkau sama dengan cache miss (`RedisWrapper` menelan `ConnectionError`), sehingga sesi tetap dilayani dari
+//! `tabSessions`. sid `"Guest"` dibagi semua tamu dan tidak pernah disimpan.
 //!
 //! Waktu: `frappe.utils.now()` (string `%Y-%m-%d %H:%M:%S.%f`, selalu 6 digit) dipakai `Session.start`;
 //! `Session.update` memakai objek datetime yang menjadi `str(datetime)` (pecahan dibuang bila 0) saat
@@ -15,8 +17,6 @@ use karat_core::json::as_json_compact;
 use karat_core::{Ctx, FrappeError, FrappeResult, GUEST, SingleDoc, Site, Value};
 use serde_json::{Map, Value as Json};
 use sha2::Digest;
-use std::collections::HashMap;
-use std::sync::RwLock;
 use time::PrimitiveDateTime;
 
 /// sid bersama untuk semua tamu.
@@ -204,46 +204,66 @@ pub fn needs_update(
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// Cache in-process (pengganti hash Redis "session", D-1).
+// Hash Redis `session` (M2-D1).
 
-// STUB S-AUTH-10: hash Redis `session` diganti cache in-process per site; `frappe.clear_cache(user)` dan
-// `setup_boot_cache` saat login tidak punya padanan.
-#[derive(Default)]
-struct SessionCache(RwLock<HashMap<String, Map<String, Json>>>);
+/// Nama hash sesi di Redis (`frappe.cache.hset("session", ...)`).
+pub const SESSION_HASH: &str = "session";
 
-/// `frappe.cache.hget("session", sid_hash)`.
-pub fn cache_get(site: &Site, sid_hash: &str) -> Option<Map<String, Json>> {
-    let cache = site.ext.get_or_default::<SessionCache>();
-    match cache.0.read() {
-        Ok(map) => map.get(sid_hash).cloned(),
-        Err(p) => p.into_inner().get(sid_hash).cloned(),
-    }
+/// `frappe.cache.hget("session", sid_hash)`: None bila tidak ada atau Redis tidak terjangkau.
+pub async fn cache_get(site: &Site, sid_hash: &str) -> FrappeResult<Option<Map<String, Json>>> {
+    Ok(site.cache.hget(SESSION_HASH, sid_hash).await?)
 }
 
 /// `frappe.cache.hset("session", sid_hash, data)`.
-pub fn cache_set(site: &Site, sid_hash: &str, data: Map<String, Json>) {
-    let cache = site.ext.get_or_default::<SessionCache>();
-    match cache.0.write() {
-        Ok(mut map) => {
-            map.insert(sid_hash.to_owned(), data);
-        }
-        Err(p) => {
-            p.into_inner().insert(sid_hash.to_owned(), data);
-        }
-    }
+pub async fn cache_set(site: &Site, sid_hash: &str, data: &Map<String, Json>) -> FrappeResult<()> {
+    Ok(site.cache.hset(SESSION_HASH, sid_hash, data).await?)
 }
 
 /// `frappe.cache.hdel("session", sid_hash)`.
-pub fn cache_del(site: &Site, sid_hash: &str) {
-    let cache = site.ext.get_or_default::<SessionCache>();
-    match cache.0.write() {
-        Ok(mut map) => {
-            map.remove(sid_hash);
-        }
-        Err(p) => {
-            p.into_inner().remove(sid_hash);
-        }
-    }
+pub async fn cache_del(site: &Site, sid_hash: &str) -> FrappeResult<()> {
+    Ok(site.cache.hdel(SESSION_HASH, &[sid_hash]).await?)
+}
+
+/// `cache_manager.py:user_cache_keys`: hash yang field-nya per user.
+pub const USER_CACHE_KEYS: [&str; 17] = [
+    "bootinfo",
+    "user_recent",
+    "roles",
+    "user_doc",
+    "lang",
+    "defaults",
+    "user_permissions",
+    "home_page",
+    "linked_with",
+    "desktop_icons",
+    "portal_menu_items",
+    "user_perm_can_read",
+    "has_role:Page",
+    "has_role:Report",
+    "allowed_dashboards",
+    "desk_sidebar_items",
+    "contacts",
+];
+
+/// `frappe.clear_cache(user=user)` (`cache_manager.py:clear_cache` cabang `user` -> `clear_user_cache`): hapus field
+/// `user` dari hash [`USER_CACHE_KEYS`] dalam satu `MULTI` (`hdel_names`), kunci `user:<user>*`, dan
+/// `defaults::<user>`/`defaults::__default`/`defaults::__global` (`clear_defaults_cache`), lalu cache per request
+/// (`frappe.local.role_permissions`, `request_cache`). `clear_notifications(user)` (hash
+/// `notification_count:<grup>`) tidak punya padanan: Karat tidak menyimpan hitungan notifikasi di Redis.
+pub async fn clear_user_cache(ctx: &mut Ctx, user: &str) -> FrappeResult<()> {
+    let cache = ctx.site.cache.clone();
+    cache.hdel_names(&USER_CACHE_KEYS, user).await?;
+    cache.delete_keys(&format!("user:{user}")).await?;
+    let defaults_user = format!("defaults::{user}");
+    cache
+        .delete(&[
+            defaults_user.as_str(),
+            "defaults::__default",
+            "defaults::__global",
+        ])
+        .await?;
+    karat_perm::cache::clear(ctx);
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -335,8 +355,7 @@ async fn insert_session_record(ctx: &mut Ctx, s: &Session) -> FrappeResult<()> {
         ],
     )
     .await?;
-    cache_set(&ctx.site, &s.sid_hash(), s.data.clone());
-    Ok(())
+    cache_set(&ctx.site, &s.sid_hash(), &s.data).await
 }
 
 /// `sessions.py:update_user_metadata` (tanpa `run_notifications`, lihat `login.rs`): satu `UPDATE tabUser`
@@ -487,7 +506,7 @@ async fn get_session_data_from_cache(
     ctx: &mut Ctx,
     sid_hash: &str,
 ) -> FrappeResult<Option<Map<String, Json>>> {
-    let Some(data) = cache_get(&ctx.site, sid_hash) else {
+    let Some(data) = cache_get(&ctx.site, sid_hash).await? else {
         return Ok(None);
     };
     let now = ctx.now()?;
@@ -501,7 +520,7 @@ async fn get_session_data_from_cache(
         None => system_expiry_seconds(&ctx.system_settings)?,
     };
     if time_diff > expiry as f64 || session_ended(&data, ctx) {
-        delete_session_hash(ctx, sid_hash, "Session Expired").await?;
+        expire_session(ctx, sid_hash).await?;
         return Ok(None);
     }
     Ok(Some(data))
@@ -531,6 +550,7 @@ async fn get_session_data_from_db(
     ctx: &mut Ctx,
     sid_hash: &str,
 ) -> FrappeResult<Option<Map<String, Json>>> {
+    // STUB S-AUTH-10: scheduler clear_expired_sessions tidak ada; baris kedaluwarsa dihapus di sini saat dipakai lagi.
     let now = ctx.now()?;
     let expiry = system_expiry_seconds(&ctx.system_settings)?;
     let threshold = now - time::Duration::seconds(expiry);
@@ -541,7 +561,7 @@ async fn get_session_data_from_db(
     )
     .await?;
     let Some(row) = rows.into_iter().next() else {
-        delete_session_hash(ctx, sid_hash, "Session Expired").await?;
+        expire_session(ctx, sid_hash).await?;
         return Ok(None);
     };
     let raw = match row.get("sessiondata") {
@@ -558,20 +578,54 @@ async fn get_session_data_from_db(
     Ok(Some(data))
 }
 
-/// `delete_session(sid=..., user=..., reason=...)`.
-pub async fn delete_session(ctx: &mut Ctx, sid: &str, reason: &str) -> FrappeResult<()> {
-    let sid_hash = hash_sid(sid);
-    delete_session_hash(ctx, &sid_hash, reason).await
+/// `Session._delete_session()` dari `resume()`: `delete_session(sid_hash, reason="Session Expired")`. Saat itu
+/// `frappe.local.session` baru `{"data": {}}` (`Session.__init__`), jadi `frappe.session.user` None: Activity Log
+/// "Session Expired" ditulis tanpa `owner`/`modified_by` (docs/m2/auth.md jebakan 30, dari source).
+async fn expire_session(ctx: &mut Ctx, sid_hash: &str) -> FrappeResult<()> {
+    let user = std::mem::take(&mut ctx.user);
+    let res = delete_session_hash(ctx, sid_hash, None, "Session Expired").await;
+    ctx.user = user;
+    res
 }
 
-/// `delete_session(sid_hash=...)`: hapus baris `tabSessions`, commit, buang cache.
-async fn delete_session_hash(ctx: &mut Ctx, sid_hash: &str, reason: &str) -> FrappeResult<()> {
+/// `delete_session(sid=..., user=..., reason=...)`.
+pub async fn delete_session(
+    ctx: &mut Ctx,
+    sid: &str,
+    user: Option<&str>,
+    reason: &str,
+) -> FrappeResult<()> {
+    let sid_hash = hash_sid(sid);
+    delete_session_hash(ctx, &sid_hash, user, reason).await
+}
+
+/// `delete_session(sid_hash=..., user=..., reason=...)`: cari `user` di `tabSessions` bila tidak diberikan,
+/// `logout_feed` (Activity Log), hapus baris, commit, buang field hash Redis.
+pub async fn delete_session_hash(
+    ctx: &mut Ctx,
+    sid_hash: &str,
+    user: Option<&str>,
+    reason: &str,
+) -> FrappeResult<()> {
     if ctx.flags.read_only || sid_hash.is_empty() {
         return Ok(());
     }
-    // STUB S-AUTH-01: `logout_feed(user, reason)` (Activity Log) belum ditulis, jadi pencarian `user` dari
-    // tabSessions yang hanya dipakai feed itu juga dilewati.
-    tracing::debug!(reason, "hapus sesi");
+    let user = match user.filter(|u| !u.is_empty()) {
+        Some(u) => Some(u.to_owned()),
+        None => karat_db::sql(
+            &mut ctx.db,
+            "select `user` from `tabSessions` where `sid` = ?",
+            &[Value::Str(sid_hash.to_owned())],
+        )
+        .await?
+        .into_iter()
+        .next()
+        .and_then(|r| match r.get("user") {
+            Some(Value::Str(u)) => Some(u.clone()),
+            _ => None,
+        }),
+    };
+    crate::feed::logout_feed(ctx, user.as_deref(), reason).await?;
     karat_db::execute(
         &mut ctx.db,
         "delete from `tabSessions` where `sid` = ?",
@@ -579,8 +633,100 @@ async fn delete_session_hash(ctx: &mut Ctx, sid_hash: &str, reason: &str) -> Fra
     )
     .await?;
     ctx.db.commit_and_chain().await?;
-    cache_del(&ctx.site, sid_hash);
+    cache_del(&ctx.site, sid_hash).await
+}
+
+/// `sessions.py:clear_sessions(user, keep_current, force)`.
+pub async fn clear_sessions(
+    ctx: &mut Ctx,
+    user: &str,
+    keep_current: bool,
+    force: bool,
+) -> FrappeResult<()> {
+    let reason = if force {
+        "Force Logged out by the user"
+    } else {
+        "Logged In From Another Session"
+    };
+    for sid_hash in get_sessions_to_clear(ctx, user, keep_current, force).await? {
+        delete_session_hash(ctx, &sid_hash, None, reason).await?;
+    }
     Ok(())
+}
+
+/// `OFFSET` `get_sessions_to_clear`: `simultaneous_sessions or 1` untuk user sesi sendiri (bukan `force`), dikurangi
+/// satu bila sesi saat ini dikecualikan.
+pub fn sessions_to_clear_offset(
+    simultaneous_sessions: i64,
+    same_user: bool,
+    keep_current: bool,
+    force: bool,
+) -> i64 {
+    let mut offset = 0;
+    if !force && same_user {
+        offset = if simultaneous_sessions == 0 {
+            1
+        } else {
+            simultaneous_sessions
+        };
+    }
+    if keep_current && !force {
+        offset = (offset - 1).max(0);
+    }
+    offset
+}
+
+/// `sessions.py:get_sessions_to_clear(user, keep_current, force)`: sid (hash) sesi lain user, terbaru dulu.
+pub async fn get_sessions_to_clear(
+    ctx: &mut Ctx,
+    user: &str,
+    keep_current: bool,
+    force: bool,
+) -> FrappeResult<Vec<String>> {
+    let same_user = user == ctx.user;
+    let simultaneous = if !force && same_user {
+        karat_db::sql(
+            &mut ctx.db,
+            "select `simultaneous_sessions` from `tabUser` where `name` = ? limit 1",
+            &[Value::from(user)],
+        )
+        .await?
+        .into_iter()
+        .next()
+        .and_then(|r| r.get("simultaneous_sessions").and_then(Value::as_i64))
+        .unwrap_or(0)
+    } else {
+        0
+    };
+    let offset = sessions_to_clear_offset(simultaneous, same_user, keep_current, force);
+    let current = ctx
+        .ext
+        .get::<Session>()
+        .map(|s| hash_sid(&s.local_sid))
+        .unwrap_or_default();
+    let rows = if keep_current {
+        karat_db::sql(
+            &mut ctx.db,
+            "select `sid` from `tabSessions` where `user` = ? and `sid` <> ? \
+             order by `lastupdate` desc limit 100 offset ?",
+            &[Value::from(user), Value::Str(current), Value::Int(offset)],
+        )
+        .await?
+    } else {
+        karat_db::sql(
+            &mut ctx.db,
+            "select `sid` from `tabSessions` where `user` = ? order by `lastupdate` desc limit 100 offset ?",
+            &[Value::from(user), Value::Int(offset)],
+        )
+        .await?
+    };
+    Ok(rows
+        .into_iter()
+        .filter_map(|r| match r.get("sid") {
+            Some(Value::Str(s)) => Some(s.clone()),
+            _ => None,
+        })
+        .collect())
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -643,7 +789,7 @@ pub async fn update(ctx: &mut Ctx, force: bool) -> FrappeResult<bool> {
     )
     .await?;
     ctx.db.commit_and_chain().await?;
-    cache_set(&ctx.site, &sid_hash, data.clone());
+    cache_set(&ctx.site, &sid_hash, &data).await?;
     if let Some(s) = ctx.ext.get_mut::<Session>() {
         s.data = data;
     }
@@ -696,17 +842,18 @@ async fn write_detached(
     ip: Option<String>,
     now: PrimitiveDateTime,
     mut data: Map<String, Json>,
-) -> Result<(), karat_db::DbError> {
+) -> FrappeResult<()> {
     // DEV-8: request lain (mis. /desk) mungkin sudah membuat token CSRF sejak data ini dibaca. Upstream
     // menimpanya (balapan Redis yang sama); Karat mempertahankan token yang sudah tersimpan supaya POST
     // berikutnya tidak ditolak.
     if !data.contains_key("csrf_token")
-        && let Some(cached) = cache_get(site, sid_hash)
+        && sid_hash != GUEST_SID
+        && let Some(cached) = cache_get(site, sid_hash).await?
         && let Some(token) = cached.get("csrf_token")
     {
         data.insert("csrf_token".into(), token.clone());
     }
-    let mut tx = site.pool.begin().await?;
+    let mut tx = site.pool.begin().await.map_err(karat_db::DbError::from)?;
     karat_db::execute_conn(
         &mut tx,
         UPDATE_SESSION_SQL,
@@ -729,11 +876,15 @@ async fn write_detached(
                 tracing::warn!(error = %e, user, "update_user_metadata bentrok, diabaikan");
                 karat_db::execute_conn(&mut tx, ROLLBACK_TO_SAVEPOINT, &[]).await?;
             }
-            Err(e) => return Err(e),
+            Err(e) => return Err(e.into()),
         }
     }
-    tx.commit().await?;
-    cache_set(site, sid_hash, data);
+    tx.commit().await.map_err(karat_db::DbError::from)?;
+    // Sesi token (`set_user`): sid sesi tetap "Guest" sehingga UPDATE tidak mengenai baris apa pun dan upstream
+    // menulis field Redis "Guest" yang tidak pernah dibaca (`get_session_data` menjawab Guest tanpa cache).
+    if sid_hash != GUEST_SID {
+        cache_set(site, sid_hash, &data).await?;
+    }
     Ok(())
 }
 

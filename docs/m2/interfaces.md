@@ -192,7 +192,7 @@ pub type ApiHandler = for<'a> fn(&'a mut Ctx, ApiArgs) -> BoxFuture<'a, MethodRe
 | S8 (selesai) | `karat_perm::{roles, rights, role, user_perm, share, check, errors, fields, query, cache, hooks, boot, bridge}`, `karat_sdk::perm_hooks::{HasPermissionHook, QueryConditionHook, register_has_permission, register_query_conditions}` | Lihat bagian 9 |
 | S10 (**selesai**, alat uji saja) | CLI `karat-difftest --property N [--seed HEX] [--property-spec F] [--property-only]` dan `karat-difftest gen [--check]`; `karat_difftest::property::{load_catalog, case_strategy, drive, Judge, LiveJudge, Report, failure_signature}`, `karat_difftest::generator::{Matrix, diff_tree, write_tree, validate_generated}`, `runner::Runner::{open_session, run_session_step, close_session}`, `scenario::PROPERTY_DIR`; CI `KARAT_PROPERTY_SELF_CASES` (200) dan `KARAT_PROPERTY_CASES` (1.000) di `scripts/ci.sh` | `docs/difftest.md` bagian "Property test (M2-D15)" dan "Generator matriks" |
 | S11 | router `karat_http::api::route`, `api_handle`, `ParamType::Union(&[Atom])`, `MethodSpec::call`, `MethodCaller` registry | api.md 7.2–7.3 |
-| S12 | `karat_auth::{authz::validate_auth, b64, crypto, hooks}`, `AuthEvents` di `karat-doc/src/activity_log.rs` | auth.md 7.3–7.5 |
+| S12 (**selesai**) | `karat_auth::{authz::validate_auth, b64, crypto, hooks}`, `AuthEvents` di `karat-doc/src/activity_log.rs` | Lihat bagian 12 |
 | S13 (**selesai**) | `karat_meta::{clear_doctype_cache, metadata_version}`, cache `bootinfo` | Lihat bagian 13 |
 
 ## 8. Cache Redis milik Karat (tahap S3; M2-D1..M2-D4, FR-AUTH-2/FR-META-3 infrastruktur)
@@ -372,6 +372,69 @@ pub fn exec::mask_field_value(f: &MaskedField, v: &Value) -> Value;
   allowlist otomatis. `Selected.alias` dipakai `check_columns` sebagai alias SELECT (ORDER BY/GROUP BY). Label
   ekspresi tanpa alias (query.md 7.3) dipasang S6 sebagai alias item SELECT. `Engine.name_field_injected` diisi
   bersama `ChildQuery`; pemeriksaan 417 dengan distinct/group_by/agregat (`COUNT/SUM/AVG/MAX/MIN`) sudah ada.
+
+## 12. Auth lengkap dan sesi di Redis (tahap S12, FR-AUTH-1..5, M2-D1, M2-D7, M2-D17..M2-D19)
+
+```rust
+// karat_auth::session (sessions.py) — hash Redis "<db>|session", field sha256(sid), nilai JSON sessiondata, tanpa TTL
+pub const SESSION_HASH: &str = "session";
+pub async fn cache_get(site: &Site, sid_hash: &str) -> FrappeResult<Option<Map<String, Json>>>; // miss bila Redis mati
+pub async fn cache_set(site: &Site, sid_hash: &str, data: &Map<String, Json>) -> FrappeResult<()>;
+pub async fn cache_del(site: &Site, sid_hash: &str) -> FrappeResult<()>;
+pub const USER_CACHE_KEYS: [&str; 17];                               // cache_manager.user_cache_keys
+pub async fn clear_user_cache(ctx: &mut Ctx, user: &str) -> FrappeResult<()>;   // frappe.clear_cache(user=), saat login
+pub async fn delete_session(ctx, sid: &str, user: Option<&str>, reason: &str) -> FrappeResult<()>;
+pub async fn delete_session_hash(ctx, sid_hash: &str, user: Option<&str>, reason: &str) -> FrappeResult<()>; // + logout_feed
+pub async fn clear_sessions(ctx, user: &str, keep_current: bool, force: bool) -> FrappeResult<()>;
+pub fn sessions_to_clear_offset(simultaneous: i64, same_user: bool, keep_current: bool, force: bool) -> i64;
+// karat_auth::authz (auth.py) — SessionLayer::validate_auth memanggil validate_auth
+pub async fn validate_auth(ctx: &mut Ctx) -> FrappeResult<()>;
+pub async fn set_user(ctx: &mut Ctx, user: &str) -> FrappeResult<()>; // frappe.set_user: Session.user = local_sid = user
+pub fn split_header(raw: &[u8]) -> Vec<&[u8]>;  pub fn latin1(bytes: &[u8]) -> String;
+pub enum ApiKeyError { Swallowed, Raise(FrappeError) }             // except (AttributeError, TypeError, ValueError)
+// karat_auth::b64 (base64.b64decode non-strict CPython)
+pub fn py_b64decode(input: &[u8]) -> Result<Vec<u8>, PyB64Error>;  pub fn py_urlsafe_b64decode(input: &[u8]) -> ..;
+pub enum PyB64Error { NonAscii /* ValueError */, Binascii /* binascii.Error */ }
+// karat_auth::crypto (utils/password.py; Fernet port di atas aes/cbc/hmac, DEV-21)
+pub fn fernet_decrypt(token: &str, key: &str) -> Result<String, DecryptError>; // BadKey | InvalidToken | NotUtf8
+pub async fn get_decrypted_password(ctx, doctype, name, fieldname) -> FrappeResult<Result<String, Decrypted>>;
+pub enum Decrypted { None /* tidak ada / InvalidToken, pesan sudah di message_log */, ValueError }
+// karat_auth::feed (activity_log/feed.py, lewat karat_http::AuthEvents)
+pub async fn login_feed(ctx, user: &str); pub async fn logout_feed(ctx, user: Option<&str>, reason: &str);
+pub async fn add_authentication_log(ctx, subject, user, operation, status) -> FrappeResult<()>; // tanpa jembatan: WARN
+pub async fn get_fullname(ctx, user: &str) -> FrappeResult<String>; pub fn bold(&str) -> String;
+// karat_auth::hooks (LoginManager.run_trigger, manifest D-12; path app lain D-4 S-AUTH-14)
+pub async fn run_trigger(ctx, event: &str, lm_user: &str) -> FrappeResult<()>;
+pub async fn validate_auth_via_hooks(ctx) -> FrappeResult<()>;
+pub async fn unseen_notes(ctx) -> FrappeResult<()>;                 // on_login: SET "unseen_notes::<ctx.user>" (JSON list)
+pub async fn clear_session_defaults(ctx); pub async fn clear_default(ctx, key, parent); pub async fn is_setup_complete(ctx);
+pub const UNSEEN_NOTES_KEY: &str = "unseen_notes::";
+// karat_auth::home (website/utils.py, auth.py:set_user_info)
+pub async fn get_home_page(ctx) -> FrappeResult<String>;            // hget/hset "home_page" per ctx.user
+pub async fn system_user_home_page(ctx, &UserInfo) -> ..; pub async fn website_user_home_page(ctx, &UserInfo) -> ..;
+pub async fn get_role_home_page(ctx) -> FrappeResult<Option<String>>; pub fn get_url_to_workspace(name, public) -> String;
+// karat_auth::apps (apps.py, installed_applications.py)
+pub async fn get_apps(ctx) -> FrappeResult<Vec<Json>>; pub async fn get_default_path(ctx) -> FrappeResult<Option<String>>;
+pub async fn get_default_app(ctx); pub async fn get_route(ctx, app); pub fn is_desk_apps(&[Json]) -> bool;
+// karat_auth::login / password / user
+pub fn login::validate_ip_address(ctx, Option<&UserInfo>) -> FrappeResult<()>; pub fn login::ip_allowed(ip, &[String]);
+pub fn password::hash_default(pwd: &str, salt: &[u8; 16]) -> String; pub fn password::needs_update(hash: &str) -> bool;
+pub async fn user::update_password(ctx, user: &str, hash: &str) -> FrappeResult<()>;
+// karat_doc::activity_log
+pub struct ActivityLogEvents;                                       // impl karat_http::AuthEvents
+pub async fn add_authentication_log(ctx: &mut Ctx, log: AuthLog<'_>) -> FrappeResult<()>;
+```
+
+- Komposisi: `karat-cli` mendaftarkan `reg.auth_events(Arc::new(karat_doc::activity_log::ActivityLogEvents))`. Owner
+  Activity Log = `ctx.user` saat dipanggil (kosong = NULL, resume sesi kedaluwarsa). Commit: `LoginManager.fail` dan
+  `delete_session` commit sendiri; Activity Log login sukses ikut transaksi request (login GET di-rollback, D-13).
+- `www` memakai port yang sama: `karat_desk::www::settings::{get_apps, get_default_path}` dan `www::get_home_page`
+  memanggil `karat_auth::{apps, home}`; boot membaca `unseen_notes::<user>` yang ditulis hook `on_login`.
+- Uji: `crates/karat-auth/tests/auth_db.rs` (`KARAT_TEST_SITES`, Redis Karat dari config site; sesi lintas proses,
+  Redis mati, token + `last_active`, `deny_multiple_sessions`, `restrict_ip` tiga titik, `default_workspace`, hash ulang
+  argon2, Activity Log "Session Expired" tanpa owner), unit `b64` (400 kasus rekaman Python
+  `tests/data/b64_cases.oracle.json`), `crypto` (vektor Fernet dan `api_secret` fixture), skenario `scenarios/auth/`
+  dan `scenarios/read/token/` (yang terakhir butuh permission non-Administrator S9).
 
 ## 13. State Redis non-auth dan invalidasi (tahap S13, FR-META-3, FR-AUTH-2 bagian boot, M2-D4)
 

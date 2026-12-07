@@ -12,6 +12,7 @@
 //! Bypass permission M1: hanya Administrator (S-DOC-02, lihat `save::check_permission`). Controller Python tidak dijalankan; DocType yang
 //! controller-nya kosong saja yang diterima ([`controller`]).
 
+pub mod activity_log;
 pub mod controller;
 pub mod db;
 pub mod defaults;

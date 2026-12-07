@@ -7,6 +7,8 @@
 //! - DocType kustom (`custom=1`, bukan tree): memakai kelas `Document` dasar.
 //! - `Version` hanya untuk insert internal dari `save_version` (controller-nya punya `onload` dan helper diff,
 //!   tanpa event simpan).
+//! - `Activity Log` hanya untuk insert internal dari [`crate::activity_log`] (controller `before_insert`/`validate`
+//!   di-port di sana).
 //!
 //! DocType lain dijawab D-4 (STUB S-DOC-01) sampai controller-nya di-port (M3/M6, SDK).
 
@@ -31,7 +33,7 @@ pub fn is_plain(meta: &DocMeta, use_: Use) -> bool {
     if meta.custom() && !meta.truthy("is_tree") {
         return true;
     }
-    use_ == Use::InternalInsert && meta.name == "Version"
+    use_ == Use::InternalInsert && matches!(meta.name.as_str(), "Version" | "Activity Log")
 }
 
 /// `get_controller(doctype)` (`model/document.py:import_controller`) untuk nama DocType persis seperti yang diminta

@@ -128,13 +128,17 @@ pub async fn render(ctx: &mut Ctx, endpoint: &str) -> FrappeResult<Page> {
                     .and_then(|s| s.data.get("user_type"))
                     .and_then(Json::as_str)
                     .map(str::to_owned);
-                if user_type.as_deref() == Some("Website User") {
-                    // STUB S-WWW-08: get_default_path() or get_home_page() untuk Website User.
-                    return Err(ctx.not_implemented("redirect /login untuk Website User"));
-                }
-                settings::get_default_path(ctx)
+                let default_path = settings::get_default_path(ctx)
                     .await?
-                    .unwrap_or_else(|| "/desk".to_owned())
+                    .filter(|p| !p.is_empty());
+                match default_path {
+                    Some(p) => p,
+                    // www/login.py: Website User -> get_home_page(), selain itu "/desk".
+                    None if user_type.as_deref() == Some("Website User") => {
+                        karat_auth::home::get_home_page(ctx).await?
+                    }
+                    None => "/desk".to_owned(),
+                }
             }
         };
         if redirect_to != "login" {

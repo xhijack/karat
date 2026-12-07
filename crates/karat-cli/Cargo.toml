@@ -21,6 +21,7 @@ karat-auth = { path = "../karat-auth" }
 karat-core = { path = "../karat-core" }
 karat-db = { path = "../karat-db" }
 karat-desk = { path = "../karat-desk" }
+karat-doc = { path = "../karat-doc" }
 karat-http = { path = "../karat-http" }
 karat-meta = { path = "../karat-meta" }
 karat-realtime = { path = "../karat-realtime" }

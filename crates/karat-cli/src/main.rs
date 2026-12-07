@@ -48,6 +48,10 @@ fn registry() -> Registry {
     let mut reg = Registry::new();
     karat_sdk::register(&mut reg);
     karat_auth::register(&mut reg);
+    // M2-D7: Activity Log login/logout (karat-auth) ditulis karat-doc lewat jembatan AuthEvents.
+    reg.auth_events(std::sync::Arc::new(
+        karat_doc::activity_log::ActivityLogEvents,
+    ));
     karat_meta::register(&mut reg);
     karat_desk::register(&mut reg);
     karat_realtime::register(&mut reg);
@@ -251,5 +255,11 @@ mod tests {
     fn registry_komposisi_valid() {
         let config = AppConfig::default();
         assert!(AppState::new(config, registry()).is_ok());
+    }
+
+    /// Activity Log login/logout (karat-auth `feed`) hanya ditulis bila jembatan AuthEvents terpasang.
+    #[test]
+    fn registry_memasang_auth_events() {
+        assert!(registry().get_auth_events().is_some());
     }
 }

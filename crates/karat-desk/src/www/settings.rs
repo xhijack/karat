@@ -343,28 +343,14 @@ const NUMBER_FORMATS: [&str; 11] = [
     "#.########",
 ];
 
-/// `frappe.apps.get_apps()` untuk app terpasang: app selain frappe yang punya `add_to_apps_screen` belum
-/// di-port (cek setup wizard dan `has_permission`), jadi D-4. Untuk frappe + karat_fixtures hasilnya `[]`.
+/// `frappe.apps.get_apps()` (port di `karat_auth::apps`, dipakai bersama `home_page` login dan boot).
 pub async fn get_apps(ctx: &mut Ctx) -> FrappeResult<Vec<Json>> {
-    let apps = karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?;
-    for app in apps.iter().filter(|a| a.as_str() != "frappe") {
-        let h = karat_sdk::hooks::app_hooks(app).map_err(FrappeError::internal)?;
-        if !h.list("add_to_apps_screen").is_empty() {
-            // STUB S-WWW-06: apps.py:get_apps untuk app dengan add_to_apps_screen.
-            return Err(ctx.not_implemented(format!("apps.get_apps untuk app {app}")));
-        }
-    }
-    Ok(Vec::new())
+    karat_auth::apps::get_apps(ctx).await
 }
 
-/// `frappe.apps.get_default_path()`: None bila tidak ada app (selain frappe) di layar apps.
+/// `frappe.apps.get_default_path()`.
 pub async fn get_default_path(ctx: &mut Ctx) -> FrappeResult<Option<String>> {
-    let apps = get_apps(ctx).await?;
-    if apps.is_empty() {
-        return Ok(None);
-    }
-    // STUB S-WWW-06 (tidak terjangkau: get_apps sudah D-4 untuk app dengan add_to_apps_screen).
-    Err(ctx.not_implemented("apps.get_default_path"))
+    karat_auth::apps::get_default_path(ctx).await
 }
 
 /// `website/utils.py:get_boot_data` (boot halaman web, www §2.11). Hanya Guest di M1 (`/login`); untuk user

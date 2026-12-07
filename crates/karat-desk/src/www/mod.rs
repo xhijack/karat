@@ -82,31 +82,9 @@ async fn resolve_path(ctx: &mut Ctx, path: &str) -> FrappeResult<String> {
     Ok(path)
 }
 
-/// `website/utils.py:get_home_page` untuk Guest: hook home page app terpasang, lalu Website Settings
-/// `home_page`, lalu `"login"`. User login: D-4 (`S-WWW-08`).
+/// `website/utils.py:get_home_page()` (port di `karat_auth::home`, cache Redis `home_page` per user).
 async fn get_home_page(ctx: &mut Ctx) -> FrappeResult<String> {
-    if !ctx.is_guest() {
-        // STUB S-WWW-08: home page user login (role home page, Portal Settings, default_workspace).
-        return Err(ctx.not_implemented("home page untuk user login"));
-    }
-    let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;
-    for hook in [
-        "get_website_user_home_page",
-        "website_user_home_page",
-        "role_home_page",
-        "home_page",
-    ] {
-        if hooks.get(hook).is_some() {
-            // STUB S-WWW-08: hook home page (tidak ada di frappe maupun karat_fixtures).
-            return Err(ctx.not_implemented(format!("hook {hook}")));
-        }
-    }
-    let ws = settings::website_settings(ctx).await?;
-    let home = ws
-        .get_str("home_page")
-        .filter(|s| !s.is_empty())
-        .unwrap_or("login");
-    Ok(home.trim_matches('/').to_owned())
+    karat_auth::home::get_home_page(ctx).await
 }
 
 /// Nilai request yang dibaca template di luar konteks halaman: namespace `frappe` (`session.user`,

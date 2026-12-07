@@ -12,8 +12,14 @@
 //!   commit transaksi request (`commit_and_chain`), seperti upstream.
 //! - [`update_session`]: `Session.update(force)` di dalam request.
 
+pub mod apps;
+pub mod authz;
+pub mod b64;
+pub mod crypto;
 pub mod csrf;
+pub mod feed;
 pub mod home;
+pub mod hooks;
 pub mod lang;
 pub mod layer;
 pub mod login;
@@ -21,12 +27,6 @@ pub mod password;
 pub mod session;
 pub mod user;
 mod util;
-
-// M2-D5: dependency Fernet diresolusi sekali di tahap S3 (Cargo.lock bersama); dipakai `crypto.rs` tahap S12, yang
-// menghapus tiga baris ini.
-use aes as _;
-use cbc as _;
-use hmac as _;
 
 pub use csrf::{csrf_token, get_or_create_csrf_token};
 pub use layer::AuthLayer;

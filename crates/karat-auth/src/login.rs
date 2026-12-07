@@ -1,4 +1,5 @@
-//! `auth.py:HTTPRequest` dan `LoginManager` (FR-AUTH-1): login, resume sesi, cookie, logout.
+//! `auth.py:HTTPRequest` dan `LoginManager` (FR-AUTH-1): login, resume sesi, cookie, logout, `validate_ip_address`,
+//! `validate_hour`, `clear_active_sessions`, hook login (docs/m2/auth.md 2.2-2.8).
 //!
 //! Urutan per request (`HTTPRequest.__init__`): `set_request_ip`, `CookieManager()` (kosong, sudah ada di
 //! `Ctx`), `LoginManager()` (login bila path persis `/api/method/login` atau `form_dict.cmd == "login"`,
@@ -7,9 +8,9 @@
 
 use crate::session::{self, Session};
 use crate::user::{self, Password, UserInfo};
-use crate::{csrf, home, lang};
+use crate::{csrf, feed, home, hooks, lang};
 use karat_core::cookies::SetCookie;
-use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, GUEST};
+use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, GUEST, Value};
 use serde_json::Value as Json;
 
 /// `auth.py:MAX_PASSWORD_SIZE` (code point, `len()` Python).
@@ -25,6 +26,9 @@ pub const SESSION_COOKIES: [&str; 6] = [
     "user_lang",
     "system_user",
 ];
+
+/// `frappe.STANDARD_USERS`.
+pub const STANDARD_USERS: [&str; 2] = ["Guest", "Administrator"];
 
 /// `frappe.local.login_manager`: ada di `ctx.ext` setelah konstruktor `LoginManager` selesai. Tanpa ini
 /// `handle_exception` tidak menghapus cookie untuk `AuthenticationError`, dan logout gagal.
@@ -80,16 +84,20 @@ async fn login_manager(ctx: &mut Ctx) -> FrappeResult<LoginManager> {
         return Ok(lm);
     }
     lm.resume = true;
-    // make_session(resume=True)
+    // make_session(resume=True): Session.resume -> get_session_record, lalu (frappe.session.user sudah user sesi)
+    // validate_ip_address dan get_user_lang.
     let s = session::resume(ctx).await?;
-    let info = user::get_user_info(ctx, &s.user).await?;
+    let sid = s.sid.clone();
+    let session_user = s.user.clone();
+    install_session(ctx, s, None);
+    let info = user::get_user_info(ctx, &session_user).await?;
+    ctx.user_type = info.as_ref().and_then(|i| i.user_type.clone());
     validate_ip_address(ctx, info.as_ref())?;
-    if s.sid != session::GUEST_SID {
+    if sid != session::GUEST_SID {
         ctx.lang = session::user_lang(ctx, info.as_ref());
     }
-    lm.user = Some(s.user.clone());
-    install_session(ctx, s, None);
-    clear_active_sessions(ctx)?;
+    lm.user = Some(session_user);
+    clear_active_sessions(ctx).await?;
     match info {
         Some(info) => {
             // get_user_info + set_user_info(resume=True)
@@ -136,38 +144,73 @@ fn install_session(ctx: &mut Ctx, s: Session, user_type: Option<String>) {
 
 /// `LoginManager.login`.
 async fn login(ctx: &mut Ctx, lm: &mut LoginManager) -> FrappeResult<()> {
-    // STUB S-AUTH-02: hook `before_login` tidak dijalankan (frappe dan karat_fixtures tidak punya).
+    hooks::run_trigger(ctx, "before_login", "").await?;
     if ctx.system_settings.truthy("disable_user_pass_login") {
         return Err(ctx.throw(
             ExcType::AuthenticationError,
             "Login with username and password is not allowed.",
         ));
     }
-    // get_cached_user_pass(): hanya untuk 2FA (`tmp_id` di Redis), M1 selalu (None, None).
-    let user = authenticate(ctx).await?;
+    let (cached_user, cached_pwd) = get_cached_user_pass(ctx).await?;
+    let user = authenticate(ctx, cached_user, cached_pwd).await?;
     lm.user = Some(user.clone());
-    // frappe.clear_cache(user=...): cache user Redis; M1 tidak punya cache user.
-    if ctx.system_settings.truthy("enable_two_factor_auth") {
-        // STUB S-AUTH-04: 2FA (should_run_2fa, OTP) belum di-port; fail-closed.
+    session::clear_user_cache(ctx, &user).await?;
+    if should_run_2fa(ctx, &user).await? {
+        // STUB S-AUTH-11: 2FA (authenticate_for_2factor, OTP email/SMS/App, confirm_otp_token) belum di-port (M7).
         return Err(ctx.not_implemented("login dengan two factor auth"));
     }
-    if user != GUEST
-        && user != "Administrator"
-        && ctx.system_settings.get_int("force_user_to_reset_password") != 0
-    {
-        // STUB S-AUTH-04: force_user_to_reset_password belum di-port; fail-closed.
+    if force_user_to_reset_password(ctx, &user).await? {
+        // STUB S-AUTH-13: _reset_password(send_email=True, password_expired=True) mengirim email (M6).
         return Err(ctx.not_implemented("login dengan force_user_to_reset_password"));
     }
     ctx.form_dict.shift_remove("pwd");
     post_login(ctx, lm).await
 }
 
-/// `LoginManager.authenticate` (tanpa `user`/`pwd` argumen): dari `form_dict.usr` dan `form_dict.pwd`.
-async fn authenticate(ctx: &mut Ctx) -> FrappeResult<String> {
-    let usr = ctx.form_dict.get("usr").cloned().unwrap_or(Json::Null);
-    let pwd = ctx.form_dict.get("pwd").cloned().unwrap_or(Json::Null);
+/// `twofactor.py:get_cached_user_pass`: `usr`/`pwd` dari cache `<tmp_id>_usr`/`<tmp_id>_pwd` (hanya ditulis alur
+/// 2FA, jadi tanpa 2FA selalu kosong).
+async fn get_cached_user_pass(ctx: &mut Ctx) -> FrappeResult<(Option<Json>, Option<Json>)> {
+    let Some(tmp_id) = ctx
+        .form_dict
+        .get("tmp_id")
+        .filter(|v| karat_core::pystr::truthy(v))
+        .cloned()
+    else {
+        return Ok((None, None));
+    };
+    let Json::String(tmp_id) = tmp_id else {
+        // `tmp_id + "_usr"` untuk nilai bukan str.
+        let msg = match &tmp_id {
+            Json::Array(_) => "can only concatenate list (not \"str\") to list".to_owned(),
+            other => format!(
+                "unsupported operand type(s) for +: '{}' and 'str'",
+                crate::util::py_type_name(other)
+            ),
+        };
+        return Err(FrappeError::new(ExcType::TypeError, msg));
+    };
+    let usr = ctx.site.cache.get::<Json>(&format!("{tmp_id}_usr")).await?;
+    let pwd = ctx.site.cache.get::<Json>(&format!("{tmp_id}_pwd")).await?;
+    Ok((usr, pwd))
+}
+
+/// `LoginManager.authenticate(user, pwd)`: argumen dari cache 2FA, atau `form_dict.usr`/`form_dict.pwd`.
+async fn authenticate(
+    ctx: &mut Ctx,
+    user: Option<Json>,
+    pwd: Option<Json>,
+) -> FrappeResult<String> {
+    let truthy = |v: &Option<Json>| v.as_ref().is_some_and(karat_core::pystr::truthy);
+    let (usr, pwd) = if truthy(&user) && truthy(&pwd) {
+        (user.unwrap_or(Json::Null), pwd.unwrap_or(Json::Null))
+    } else {
+        (
+            ctx.form_dict.get("usr").cloned().unwrap_or(Json::Null),
+            ctx.form_dict.get("pwd").cloned().unwrap_or(Json::Null),
+        )
+    };
     if !(karat_core::pystr::truthy(&usr) && karat_core::pystr::truthy(&pwd)) {
-        return Err(fail(ctx, "Incomplete login details").await);
+        return Err(fail(ctx, "Incomplete login details", &usr).await);
     }
     let pwd_len = match &pwd {
         Json::String(s) => s.chars().count(),
@@ -184,9 +227,9 @@ async fn authenticate(ctx: &mut Ctx) -> FrappeResult<String> {
         }
     };
     if pwd_len > MAX_PASSWORD_SIZE {
-        return Err(fail(ctx, "Password size exceeded the maximum allowed size").await);
+        return Err(fail(ctx, "Password size exceeded the maximum allowed size", &usr).await);
     }
-    let Json::String(usr) = usr else {
+    let Json::String(usr_text) = &usr else {
         return Err(FrappeError::new(
             ExcType::AttributeError,
             format!(
@@ -200,31 +243,119 @@ async fn authenticate(ctx: &mut Ctx) -> FrappeResult<String> {
         other => Password::Other(crate::util::py_type_name(other)),
     };
     // STUB S-AUTH-03: LoginAttemptTracker (per IP dan per user) tidak dihitung dan tidak pernah mengunci.
-    match user::find_by_credentials(ctx, &usr, password).await? {
-        None => Err(fail(ctx, "Invalid login credentials").await),
-        Some(c) if !c.is_authenticated => Err(fail(ctx, "Invalid login credentials").await),
+    match user::find_by_credentials(ctx, usr_text, password).await? {
+        None => Err(fail(ctx, "Invalid login credentials", &usr).await),
+        Some(c) if !c.is_authenticated => {
+            Err(fail(ctx, "Invalid login credentials", &Json::String(c.name)).await)
+        }
         Some(c) if !(c.name == "Administrator" || c.enabled) => {
-            Err(fail(ctx, "User disabled or missing").await)
+            Err(fail(ctx, "User disabled or missing", &Json::String(c.name)).await)
         }
         Some(c) => Ok(c.name),
     }
 }
 
-/// `LoginManager.fail`: `response.message`, log autentikasi gagal, commit, `raise AuthenticationError`
-/// (tanpa `_server_messages`).
-async fn fail(ctx: &mut Ctx, message: &str) -> FrappeError {
+/// `LoginManager.fail(message, user)`: `response.message`, Activity Log `Failed` (user kosong = `"Unknown User"`,
+/// owner = user sesi Guest), commit, `raise AuthenticationError` (tanpa `_server_messages`). `user` bukan string
+/// gagal di `ActivityLog.before_insert` (`strip_html(get_fullname(user))`): `TypeError` tanpa commit.
+async fn fail(ctx: &mut Ctx, message: &str, user: &Json) -> FrappeError {
     ctx.set_response("message", Json::String(message.to_owned()));
-    // STUB S-AUTH-01: add_authentication_log(..., status="Failed") (Activity Log) belum ditulis.
+    let user = if karat_core::pystr::truthy(user) {
+        match user {
+            Json::String(s) => s.clone(),
+            other => {
+                return FrappeError::new(
+                    ExcType::TypeError,
+                    format!(
+                        "expected string or bytes-like object, got '{}'",
+                        crate::util::py_type_name(other)
+                    ),
+                );
+            }
+        }
+    } else {
+        feed::failed_login_user(None).to_owned()
+    };
+    if let Err(e) = feed::add_authentication_log(ctx, message, &user, "Login", "Failed").await {
+        return e;
+    }
     if let Err(e) = ctx.db.commit_and_chain().await {
         return e.into();
     }
     FrappeError::new(ExcType::AuthenticationError, "")
 }
 
+/// `twofactor.py:should_run_2fa(user)` = `two_factor_is_enabled(user)`: System Settings `enable_two_factor_auth`,
+/// pengecualian `bypass_2fa_for_retricted_ip_users` untuk IP yang cocok `restrict_ip`, lalu role user yang
+/// `two_factor_auth` (`two_factor_is_enabled_for_`).
+async fn should_run_2fa(ctx: &mut Ctx, user: &str) -> FrappeResult<bool> {
+    let mut enabled = ctx.system_settings.truthy("enable_two_factor_auth");
+    if enabled
+        && ctx
+            .system_settings
+            .truthy("bypass_2fa_for_retricted_ip_users")
+        && !user.is_empty()
+    {
+        let info = user::get_user_info(ctx, user).await?;
+        if let (Some(list), Some(ip)) = (
+            info.as_ref().and_then(UserInfo::restricted_ip_list),
+            ctx.request_ip.as_deref(),
+        ) && list.iter().any(|p| ip.starts_with(p.as_str()))
+        {
+            enabled = false;
+        }
+    }
+    if user.is_empty() || !enabled {
+        return Ok(enabled);
+    }
+    let rows = karat_db::sql(
+        &mut ctx.db,
+        "select count(*) as n from `tabRole` where `two_factor_auth` = 1 and (`name` = 'All' or `name` in \
+         (select `role` from `tabHas Role` where `parenttype` = 'User' and `parent` = ?))",
+        &[Value::from(user)],
+    )
+    .await?;
+    Ok(rows
+        .first()
+        .and_then(|r| r.get("n"))
+        .and_then(Value::as_i64)
+        .is_some_and(|n| n > 0))
+}
+
+/// `LoginManager.force_user_to_reset_password()`: bukan user standar, System Settings
+/// `force_user_to_reset_password` > 0 dan `date_diff(today(), last_password_reset_date or today())` melewatinya.
+async fn force_user_to_reset_password(ctx: &mut Ctx, user: &str) -> FrappeResult<bool> {
+    if user.is_empty() || STANDARD_USERS.contains(&user) {
+        return Ok(false);
+    }
+    let days = ctx.system_settings.get_int("force_user_to_reset_password");
+    if days == 0 {
+        return Ok(false);
+    }
+    let today = ctx.now()?.date();
+    let rows = karat_db::sql(
+        &mut ctx.db,
+        "select `last_password_reset_date` from `tabUser` where `name` = ? limit 1",
+        &[Value::from(user)],
+    )
+    .await?;
+    let last = match rows
+        .into_iter()
+        .next()
+        .and_then(|r| r.get("last_password_reset_date").cloned())
+    {
+        Some(Value::Date(d)) => d,
+        Some(Value::Datetime(dt)) => dt.date(),
+        _ => today,
+    };
+    Ok((today - last).whole_days() > days)
+}
+
 /// `LoginManager.post_login` (juga untuk `login_as_guest`).
 async fn post_login(ctx: &mut Ctx, lm: &mut LoginManager) -> FrappeResult<()> {
     let user = lm.user.clone().unwrap_or_default();
-    // STUB S-AUTH-02: hook `on_login` (`note._get_unseen_notes`, hanya baca) tidak dijalankan.
+    // on_login berjalan sebelum sesi dibuat: frappe.session.user masih user sesi lama (Guest saat login).
+    hooks::run_trigger(ctx, "on_login", &user).await?;
     let info = user::get_user_info(ctx, &user).await?;
     validate_ip_address(ctx, info.as_ref())?;
     validate_hour(ctx, info.as_ref())?;
@@ -239,7 +370,7 @@ async fn post_login(ctx: &mut Ctx, lm: &mut LoginManager) -> FrappeResult<()> {
         guard_user_notifications(ctx).await?;
     }
     make_session(ctx, lm, &info).await?;
-    // setup_boot_cache(): cache Redis jumlah baris tabel dan domain; tidak ada padanan M1.
+    // STUB S-AUTH-10: setup_boot_cache() (cache Redis jumlah baris tabel dan domain terbatas) tanpa pembaca di Karat.
     set_user_info(ctx, lm, false).await
 }
 
@@ -264,16 +395,46 @@ async fn guard_user_notifications(ctx: &mut Ctx) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `validate_ip_address(user)`: hanya bila User punya `restrict_ip`.
-fn validate_ip_address(ctx: &mut Ctx, info: Option<&UserInfo>) -> FrappeResult<()> {
+/// Bagian murni `validate_ip_address`: `request_ip` diawali salah satu entri (prefiks teks, bukan CIDR; entri
+/// kosong meloloskan semua).
+pub fn ip_allowed(request_ip: &str, ip_list: &[String]) -> bool {
+    ip_list.iter().any(|ip| request_ip.starts_with(ip.as_str()))
+}
+
+/// `auth.py:validate_ip_address(user)`: lewati `/api/method/frappe.realtime.*` dan user tanpa `restrict_ip`;
+/// bypass bila System Settings `bypass_restrict_ip_check_if_2fa_enabled` (walau 2FA mati), atau bila 2FA aktif
+/// dan field User yang sama diisi. Selain itu 401 `AuthenticationError` dengan `_server_messages`.
+pub fn validate_ip_address(ctx: &mut Ctx, info: Option<&UserInfo>) -> FrappeResult<()> {
     if ctx.request.path.starts_with("/api/method/frappe.realtime.") {
         return Ok(());
     }
-    if info.and_then(UserInfo::restricted_ip_list).is_some() {
-        // STUB S-AUTH-04: restrict_ip (dan bypass 2FA-nya) belum di-port; fail-closed.
-        return Err(ctx.not_implemented("restrict_ip"));
+    let Some(info) = info else {
+        return Ok(());
+    };
+    let Some(ip_list) = info.restricted_ip_list() else {
+        return Ok(());
+    };
+    // check_request_ip()
+    let request_ip = ctx
+        .request_ip
+        .get_or_insert_with(|| "127.0.0.1".to_owned())
+        .clone();
+    if ip_allowed(&request_ip, &ip_list) {
+        return Ok(());
     }
-    Ok(())
+    let mut bypass = ctx
+        .system_settings
+        .truthy("bypass_restrict_ip_check_if_2fa_enabled");
+    if ctx.system_settings.truthy("enable_two_factor_auth") && !bypass {
+        bypass = info.bypass_restrict_ip_check_if_2fa_enabled;
+    }
+    if bypass {
+        return Ok(());
+    }
+    Err(ctx.throw(
+        ExcType::AuthenticationError,
+        format!("Access not allowed from this IP Address: {request_ip}"),
+    ))
 }
 
 /// `LoginManager.validate_hour`: `login_before`/`login_after` dibanding jam `now_datetime()` zona sistem.
@@ -293,7 +454,7 @@ fn validate_hour(ctx: &mut Ctx, info: Option<&UserInfo>) -> FrappeResult<()> {
 }
 
 /// `LoginManager.make_session(resume=False)`: `Session(user, full_name, user_type)` -> `validate_user`,
-/// `start()`; lalu `clear_active_sessions`.
+/// `start()`; lalu `clear_active_sessions` dan hook `on_session_creation`.
 async fn make_session(ctx: &mut Ctx, lm: &mut LoginManager, info: &UserInfo) -> FrappeResult<()> {
     // Session.__init__ selalu membuang `sid` dari form_dict.
     let _ = session::pop_sid(ctx);
@@ -308,29 +469,28 @@ async fn make_session(ctx: &mut Ctx, lm: &mut LoginManager, info: &UserInfo) -> 
     let s = session::start(ctx, &user, lm.user_type.as_deref(), lm.full_name.as_deref()).await?;
     lm.user = Some(s.user.clone());
     install_session(ctx, s, lm.user_type.clone());
-    clear_active_sessions(ctx)?;
-    // STUB S-AUTH-02: hook `on_session_creation` (login_feed Activity Log, notify admin, prefilled setup)
-    // tidak dijalankan.
-    Ok(())
+    clear_active_sessions(ctx).await?;
+    let lm_user = lm.user.clone().unwrap_or_default();
+    hooks::run_trigger(ctx, "on_session_creation", &lm_user).await
 }
 
-/// `LoginManager.clear_active_sessions`: hanya bila `deny_multiple_sessions` (config site atau System
-/// Settings).
-fn clear_active_sessions(ctx: &mut Ctx) -> FrappeResult<()> {
+/// `LoginManager.clear_active_sessions`: hanya bila `deny_multiple_sessions` (config site atau System Settings),
+/// `clear_sessions(frappe.session.user, keep_current=True)`.
+async fn clear_active_sessions(ctx: &mut Ctx) -> FrappeResult<()> {
     if ctx.is_guest() {
         return Ok(());
     }
-    if ctx.site.config.int("deny_multiple_sessions").unwrap_or(0) != 0
-        || ctx.system_settings.get_int("deny_multiple_sessions") != 0
+    if ctx.site.config.int("deny_multiple_sessions").unwrap_or(0) == 0
+        && ctx.system_settings.get_int("deny_multiple_sessions") == 0
     {
-        // STUB S-AUTH-04: clear_sessions(keep_current=True) belum di-port; fail-closed.
-        return Err(ctx.not_implemented("deny_multiple_sessions"));
+        return Ok(());
     }
-    Ok(())
+    let user = ctx.user.clone();
+    session::clear_sessions(ctx, &user, true, false).await
 }
 
 /// `LoginManager.set_user_info(resume)`: cookie sesi dan, bila bukan resume, body `message`, `home_page`,
-/// `full_name`.
+/// `full_name` (dan `redirect_to` dari hash `redirect_after_login`).
 async fn set_user_info(ctx: &mut Ctx, lm: &mut LoginManager, resume: bool) -> FrappeResult<()> {
     init_cookies(ctx)?;
     let Some(info) = lm.info.clone() else {
@@ -359,8 +519,19 @@ async fn set_user_info(ctx: &mut Ctx, lm: &mut LoginManager, resume: bool) -> Fr
     if !resume {
         ctx.set_response("full_name", Json::String(full_name.clone()));
     }
-    // STUB S-AUTH-06: `redirect_to` dari cache `redirect_after_login` (hanya alur OAuth) tidak pernah dikirim.
     let user = lm.user.clone().unwrap_or_default();
+    if !resume {
+        // Hash `redirect_after_login` hanya diisi alur OAuth (M7); hget + hdel nyata.
+        let cache = ctx.site.cache.clone();
+        if let Some(redirect_to) = cache
+            .hget::<Json>("redirect_after_login", &user)
+            .await?
+            .filter(karat_core::pystr::truthy)
+        {
+            ctx.set_response("redirect_to", redirect_to);
+            cache.hdel("redirect_after_login", &[&user]).await?;
+        }
+    }
     set_cookie_dedup(ctx, "full_name", &full_name);
     set_cookie_dedup(ctx, "user_id", &user);
     set_cookie_dedup(ctx, "user_image", info.user_image.as_deref().unwrap_or(""));
@@ -439,38 +610,20 @@ pub async fn logout(ctx: &mut Ctx) -> FrappeResult<()> {
 }
 
 async fn logout_inner(ctx: &mut Ctx, lm: &mut LoginManager) -> FrappeResult<()> {
-    clear_session_defaults(ctx).await?;
+    let user = ctx.user.clone();
+    let lm_user = lm.user.clone().unwrap_or_default();
+    hooks::run_trigger(ctx, "on_logout", &lm_user).await?;
+    // `frappe.session.sid`: sid mentah, atau nama user setelah `set_user` (token API).
     let sid = ctx
         .ext
         .get::<Session>()
         .map(|s| s.local_sid.clone())
         .unwrap_or_default();
-    session::delete_session(ctx, &sid, "User Manually Logged Out").await?;
+    session::delete_session(ctx, &sid, Some(&user), "User Manually Logged Out").await?;
     clear_cookies(ctx);
     // login_as_guest() -> login_as("Guest") -> post_login().
     lm.user = Some(GUEST.to_owned());
     post_login(ctx, lm).await
-}
-
-/// Hook `on_logout`: `session_default_settings.clear_session_defaults`. Fixture tidak punya baris Session
-/// Default; bila ada, D-4.
-async fn clear_session_defaults(ctx: &mut Ctx) -> FrappeResult<()> {
-    let rows = karat_db::sql(
-        &mut ctx.db,
-        "select count(*) as n from `tabSession Default` where `parent` = 'Session Default Settings'",
-        &[],
-    )
-    .await?;
-    let n = rows
-        .first()
-        .and_then(|r| r.get("n"))
-        .and_then(karat_core::Value::as_i64)
-        .unwrap_or(0);
-    if n > 0 {
-        // STUB S-AUTH-02: clear_user_default per Session Default belum di-port.
-        return Err(ctx.not_implemented("clear_session_defaults saat logout"));
-    }
-    Ok(())
 }
 
 #[cfg(test)]

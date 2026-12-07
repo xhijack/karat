@@ -6,6 +6,9 @@
 //! (alfabet base64 standar, `+` diganti `.`, tanpa padding). Checksum = PBKDF2-HMAC-SHA256 32 byte.
 //! Hash `argon2` passlib berformat PHC standar, diverifikasi dengan crate `argon2` (DEV-7: oracle tidak punya
 //! backend argon2 dan menjawab 500).
+//!
+//! Hash baru memakai skema default `passlibctx` (`pbkdf2_sha256`, 29000 putaran, salt 16 byte) lewat
+//! [`hash_default`]; `passlibctx.needs_update` di-port di [`needs_update`] (FR-AUTH-5).
 
 use argon2::password_hash::PasswordVerifier;
 use argon2::password_hash::phc::PasswordHash;
@@ -53,6 +56,56 @@ pub fn verify(password: &str, hash: &str) -> Result<bool, HashError> {
     } else {
         Err(HashError::UnknownScheme)
     }
+}
+
+/// `pbkdf2_sha256.default_rounds` passlib 1.7.4.
+pub const PBKDF2_DEFAULT_ROUNDS: u32 = 29000;
+
+/// Encode "ab64" passlib (`ab64_encode`): base64 standar tanpa padding, `+` menjadi `.`.
+fn ab64_encode(b: &[u8]) -> String {
+    STANDARD_NO_PAD.encode(b).replace('+', ".")
+}
+
+/// `passlibctx.hash(pwd)` dengan salt yang diberikan: `$pbkdf2-sha256$29000$<salt ab64>$<checksum ab64>`.
+pub fn hash_default(password: &str, salt: &[u8; 16]) -> String {
+    let mut out = [0u8; 32];
+    pbkdf2::pbkdf2_hmac::<sha2::Sha256>(password.as_bytes(), salt, PBKDF2_DEFAULT_ROUNDS, &mut out);
+    format!(
+        "$pbkdf2-sha256${PBKDF2_DEFAULT_ROUNDS}${}${}",
+        ab64_encode(salt),
+        ab64_encode(&out)
+    )
+}
+
+/// Salt 16 byte acak dari CSPRNG OS (`pbkdf2_sha256.default_salt_size`).
+pub fn new_salt() -> karat_core::FrappeResult<[u8; 16]> {
+    let mut salt = [0u8; 16];
+    getrandom::fill(&mut salt).map_err(karat_core::FrappeError::internal)?;
+    Ok(salt)
+}
+
+/// `passlibctx.needs_update(hash)` (`CryptContext(schemes=["pbkdf2_sha256", "argon2"])` tanpa kebijakan rounds):
+/// `pbkdf2_sha256` tidak pernah; `argon2` (`passlib/handlers/argon2.py:_calc_needs_update`) bila tipe bukan `id`,
+/// versi < 19, `memory_cost` != 512, atau panjang checksum != 16 (`time_cost` dan `parallelism` tidak dicek).
+pub fn needs_update(hash: &str) -> bool {
+    if !hash.starts_with("$argon2") {
+        return false;
+    }
+    let Ok(parsed) = PasswordHash::new(hash) else {
+        return false;
+    };
+    if parsed.algorithm.as_str() != "argon2id" {
+        return true;
+    }
+    // Tanpa `v=`: versi 0x10 (passlib).
+    let version = parsed.version.unwrap_or(0x10);
+    if version < 19 {
+        return true;
+    }
+    if parsed.params.get_decimal("m") != Some(512) {
+        return true;
+    }
+    parsed.hash.as_ref().map(|h| h.len()) != Some(16)
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -107,6 +160,68 @@ mod tests {
             .to_string();
         assert_eq!(verify("admin", &hash), Ok(true));
         assert_eq!(verify("salah", &hash), Ok(false));
+    }
+
+    /// Vektor docs/m1/auth.md 2.3: passlib `pbkdf2_sha256.hash("admin", salt=bytes(range(16)))`.
+    #[test]
+    fn hash_default_seperti_passlib() {
+        let salt: [u8; 16] = core::array::from_fn(|i| i as u8);
+        assert_eq!(
+            hash_default("admin", &salt),
+            "$pbkdf2-sha256$29000$AAECAwQFBgcICQoLDA0ODw$5EJZlrUPCwAmv8JIxB7YNaW2ZjsgVO/AslumxSB26h4"
+        );
+        // ab64: `+` base64 standar menjadi `.` (byte fb ef be = "++++").
+        let salt2: [u8; 16] = core::array::from_fn(|i| [0xfb, 0xef, 0xbe][i % 3]);
+        let h = hash_default("Karat#Test1", &salt2);
+        assert!(h.starts_with("$pbkdf2-sha256$29000$.....................w$"));
+        assert_eq!(verify("Karat#Test1", &h), Ok(true));
+        assert!(!needs_update(&h));
+    }
+
+    #[test]
+    fn needs_update_seperti_passlib() {
+        use argon2::password_hash::PasswordHasher;
+        // pbkdf2: tidak pernah, berapa pun putarannya.
+        assert!(!needs_update(
+            "$pbkdf2-sha256$1000$AAAAAAAAAAAAAAAAAAAAAA$6Uha06VCeUunY2NxfQyx91yAL72bYawHblFyIfgv6PY"
+        ));
+        // argon2 default crate Rust (m=19456): perlu.
+        let rust_default = argon2::Argon2::default()
+            .hash_password(b"admin")
+            .unwrap()
+            .to_string();
+        assert!(needs_update(&rust_default));
+        let params = |m, t, p, len| argon2::Params::new(m, t, p, Some(len)).unwrap();
+        let mk = |alg, m, t, p, len| {
+            argon2::Argon2::new(alg, argon2::Version::V0x13, params(m, t, p, len))
+                .hash_password(b"admin")
+                .unwrap()
+                .to_string()
+        };
+        // Parameter default passlib (id, m=512, t=2, p=2, 16 byte): tidak perlu.
+        assert!(!needs_update(&mk(
+            argon2::Algorithm::Argon2id,
+            512,
+            2,
+            2,
+            16
+        )));
+        // time_cost dan parallelism tidak dicek.
+        assert!(!needs_update(&mk(
+            argon2::Algorithm::Argon2id,
+            512,
+            3,
+            1,
+            16
+        )));
+        assert!(needs_update(&mk(argon2::Algorithm::Argon2i, 512, 2, 2, 16)));
+        assert!(needs_update(&mk(
+            argon2::Algorithm::Argon2id,
+            512,
+            2,
+            2,
+            32
+        )));
     }
 
     #[test]

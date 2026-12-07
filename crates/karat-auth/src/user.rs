@@ -17,6 +17,8 @@ pub struct UserInfo {
     pub user_image: Option<String>,
     pub language: Option<String>,
     pub restrict_ip: Option<String>,
+    /// `bypass_restrict_ip_check_if_2fa_enabled` (Check).
+    pub bypass_restrict_ip_check_if_2fa_enabled: bool,
     pub login_before: i64,
     pub login_after: i64,
     pub default_app: Option<String>,
@@ -61,7 +63,8 @@ pub async fn get_user_info(ctx: &mut Ctx, name: &str) -> FrappeResult<Option<Use
     let rows = karat_db::sql(
         &mut ctx.db,
         "select `name`, `enabled`, `user_type`, `first_name`, `last_name`, `user_image`, `language`, \
-         `restrict_ip`, `login_before`, `login_after`, `default_app`, `default_workspace` \
+         `restrict_ip`, `bypass_restrict_ip_check_if_2fa_enabled`, `login_before`, `login_after`, \
+         `default_app`, `default_workspace` \
          from `tabUser` where `name` = ? limit 1",
         &[Value::Str(name.to_owned())],
     )
@@ -75,6 +78,10 @@ pub async fn get_user_info(ctx: &mut Ctx, name: &str) -> FrappeResult<Option<Use
         user_image: opt_str(&row, "user_image"),
         language: opt_str(&row, "language"),
         restrict_ip: opt_str(&row, "restrict_ip"),
+        bypass_restrict_ip_check_if_2fa_enabled: int(
+            &row,
+            "bypass_restrict_ip_check_if_2fa_enabled",
+        ) != 0,
         login_before: int(&row, "login_before"),
         login_after: int(&row, "login_after"),
         default_app: opt_str(&row, "default_app"),
@@ -145,7 +152,9 @@ pub async fn find_by_credentials(
 }
 
 /// `utils/password.py:check_password(user, pwd, delete_tracker_cache=False)`: `True` bila cocok. Hash yang
-/// tidak dikenali passlib menjadi 500 (`ValueError` di upstream, tidak ditangkap).
+/// tidak dikenali passlib menjadi 500 (`ValueError` di upstream, tidak ditangkap). Hash yang cocok tetapi
+/// `passlibctx.needs_update` di-hash ulang dengan skema default (`pbkdf2_sha256`, 29000 putaran) lewat
+/// `update_password` (DEV-7: hanya argon2 di luar parameter default passlib yang bisa sampai di sini).
 pub async fn check_password(ctx: &mut Ctx, user: &str, pwd: Password<'_>) -> FrappeResult<bool> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -158,11 +167,11 @@ pub async fn check_password(ctx: &mut Ctx, user: &str, pwd: Password<'_>) -> Fra
         ],
     )
     .await?;
-    let Some(hash) = rows
-        .into_iter()
-        .next()
-        .and_then(|r| opt_str(&r, "password"))
-    else {
+    let Some((name, hash)) = rows.into_iter().next().and_then(|r| {
+        let name = opt_str(&r, "name")?;
+        let hash = opt_str(&r, "password")?;
+        Some((name, hash))
+    }) else {
         return Ok(false);
     };
     let pwd = match pwd {
@@ -175,11 +184,39 @@ pub async fn check_password(ctx: &mut Ctx, user: &str, pwd: Password<'_>) -> Fra
         }
     };
     // PBKDF2 29000 putaran: jangan menahan thread runtime.
-    let verified = tokio::task::spawn_blocking(move || password::verify(&pwd, &hash))
-        .await
-        .map_err(FrappeError::internal)?;
-    // STUB S-AUTH-08: `passlibctx.needs_update` (hash ulang) tidak dijalankan; pbkdf2 tidak pernah butuh.
-    verified.map_err(|e| FrappeError::new(ExcType::ValueError, e.to_string()))
+    let hash_for_verify = hash.clone();
+    let pwd_for_verify = pwd.clone();
+    let verified =
+        tokio::task::spawn_blocking(move || password::verify(&pwd_for_verify, &hash_for_verify))
+            .await
+            .map_err(FrappeError::internal)?
+            .map_err(|e| FrappeError::new(ExcType::ValueError, e.to_string()))?;
+    if verified && password::needs_update(&hash) {
+        let salt = password::new_salt()?;
+        let new_hash = tokio::task::spawn_blocking(move || password::hash_default(&pwd, &salt))
+            .await
+            .map_err(FrappeError::internal)?;
+        // update_password(user, pwd): `name` hasil query (`auth.name`), bukan teks masukan.
+        update_password(ctx, &name, &new_hash).await?;
+    }
+    Ok(verified)
+}
+
+/// `utils/password.py:update_password(user, pwd)` dengan hash yang sudah dihitung: upsert `__Auth`
+/// (`doctype`, `name`, `fieldname`) `encrypted = 0`.
+pub async fn update_password(ctx: &mut Ctx, user: &str, hash: &str) -> FrappeResult<()> {
+    karat_db::execute(
+        &mut ctx.db,
+        "insert into `__Auth` (`doctype`, `name`, `fieldname`, `password`, `encrypted`) \
+         values ('User', ?, 'password', ?, 0) on duplicate key update `password` = ?, `encrypted` = 0",
+        &[
+            Value::Str(user.to_owned()),
+            Value::Str(hash.to_owned()),
+            Value::Str(hash.to_owned()),
+        ],
+    )
+    .await?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -196,6 +233,7 @@ mod tests {
             user_image: None,
             language: None,
             restrict_ip: None,
+            bypass_restrict_ip_check_if_2fa_enabled: false,
             login_before: 0,
             login_after: 0,
             default_app: None,
