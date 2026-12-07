@@ -98,15 +98,10 @@ async fn get(ctx: &mut Ctx, name: &str) -> FrappeResult<Map<String, Json>> {
     .await?
     .into_iter()
     .next() else {
-        if ctx.user != "Administrator" {
-            // STUB S-MISC-03: `app.py:handle_exception` dibungkus `permissions.py:handle_does_not_exist_error`:
-            // `DoesNotExistError(doctype="Page")` menjadi PermissionError bila user tidak punya read DocType Page
-            // (`check_doctype_permission`). Butuh mesin permission (FR-PERM, M2); Administrator selalu punya.
-            return Err(ctx.not_implemented(
-                "getpage: Page tidak ada untuk user selain Administrator (handle_does_not_exist_error)",
-            ));
-        }
-        return Err(ctx.throw(ExcType::DoesNotExistError, format!("Page {name} not found")));
+        // `DoesNotExistError(doctype="Page")`: `app.py:handle_exception` dibungkus
+        // `permissions.py:handle_does_not_exist_error`, sehingga user tanpa read DocType Page menerima 403
+        // (`karat_http::bridge::handle_does_not_exist_error` di pipeline).
+        return Err(karat_doc::load::not_found(ctx, "Page", name));
     };
     let page = Page::from_row(row);
     if !is_permitted(ctx, &page.name).await? {
@@ -171,7 +166,7 @@ async fn is_permitted(ctx: &mut Ctx, page_name: &str) -> FrappeResult<bool> {
         return Ok(true);
     }
     let user = ctx.user.clone();
-    let roles = crate::boot::user::get_roles(ctx, &user).await?;
+    let roles = karat_perm::get_roles(ctx, &user).await?;
     Ok(roles.iter().any(|r| allowed.contains(r)))
 }
 

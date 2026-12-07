@@ -11,6 +11,7 @@ use crate::{load, pyval};
 use indexmap::IndexMap;
 use karat_core::meta::is_data_fieldtype;
 use karat_core::{Ctx, DocMeta, Document, FrappeError, FrappeResult, Value};
+use karat_perm::user_perm::UpEntry;
 use serde_json::{Map, Value as Json};
 
 /// `get_defaults_for(parent)`: `SELECT defkey, defvalue FROM tabDefaultValue WHERE parent = %s ORDER BY creation`,
@@ -84,12 +85,17 @@ pub async fn get_default(ctx: &mut Ctx, key: &str) -> FrappeResult<Option<Json>>
     Ok(first_of(defaults.get(key)))
 }
 
-/// `frappe.defaults.get_global_default(key)`: dari `get_defaults()` user sesi (global + user). Bypass
-/// `not_in_user_permission` M1: hanya Administrator yang sampai di jalur ini (STUB S-DOC-02).
+/// `frappe.defaults.get_global_default(key)`: dari `get_defaults()` user sesi (global + user), lalu
+/// `not_in_user_permission(key, value)` (User Permission session user untuk `frappe.unscrub(key)`).
 pub async fn get_global_default(ctx: &mut Ctx, key: &str) -> FrappeResult<Option<Json>> {
     let user = ctx.user.clone();
     let defaults = get_defaults(ctx, &user).await?;
-    Ok(first_of(defaults.get(key)))
+    let value = first_of(defaults.get(key));
+    let probe = value.clone().unwrap_or(Json::Null);
+    if karat_perm::user_perm::not_in_user_permission(ctx, key, &probe, &user).await? {
+        return Ok(None);
+    }
+    Ok(value)
 }
 
 /// Nilai default sebagai teks (None bila tidak ada).
@@ -127,7 +133,8 @@ pub async fn new_doc_template(
     doc.set("docstatus", Value::Int(0));
     load::init_valid_columns(&mut doc, meta);
 
-    // set_user_and_static_default_values. Bypass user permission M1 (Administrator, STUB S-DOC-02).
+    // set_user_and_static_default_values: User Permission dan default session user.
+    let user_permissions = karat_perm::get_user_permissions(ctx, &user).await?;
     let defaults = get_defaults(ctx, &user).await?;
     let title_field = meta.get_str("title_field").unwrap_or_default().to_owned();
     for df in &meta.fields {
@@ -139,15 +146,11 @@ pub async fn new_doc_template(
             continue;
         }
         let options = df.options().unwrap_or_default();
-        // get_user_default_value: hanya Link bukan ke User.
-        let user_default = if fieldtype == "Link" && options != "User" {
-            defaults
-                .get(fieldname)
-                .filter(|v| karat_core::pystr::truthy(v))
-                .cloned()
-        } else {
-            None
-        };
+        // `user_permissions.get(df.options, [])`, lalu `filter_allowed_docs_for_doctype(..., df.parent)`.
+        let up = user_permissions.get(options);
+        let (allowed, default_doc) =
+            karat_perm::user_perm::filter_allowed_docs_for_doctype(up, &meta.name);
+        let user_default = get_user_default_value(df, &defaults, up, &allowed, default_doc);
         if let Some(value) = user_default {
             let Json::String(text) = value else {
                 // STUB S-DOC-02: default user ganda (list) untuk field Link.
@@ -164,7 +167,7 @@ pub async fn new_doc_template(
         if fieldname == title_field {
             continue;
         }
-        if let Some(v) = static_default(ctx, df, &user)? {
+        if let Some(v) = static_default(ctx, df, &user, up, &allowed)? {
             doc.set(fieldname, v);
         }
     }
@@ -222,8 +225,67 @@ pub async fn new_doc_template(
     Ok(out)
 }
 
-/// `get_static_default_value(df, ...)` tanpa user permission.
-fn static_default(ctx: &Ctx, df: &karat_core::MetaRow, user: &str) -> FrappeResult<Option<Value>> {
+/// `create_new.py:user_permissions_exist(df, doctype_user_permissions)`.
+fn user_permissions_exist(df: &karat_core::MetaRow, up: &[UpEntry]) -> bool {
+    df.fieldtype() == "Link" && !df.truthy("ignore_user_permissions") && !up.is_empty()
+}
+
+/// `create_new.py:validate_value_via_user_permissions(df, doctype_user_permissions, allowed_records,
+/// user_default)`: bila ada User Permission untuk target Link dan `allowed_records` tidak kosong, nilai
+/// (`user_default or df.default`) harus ada di `allowed_records` (`value in list`; list default tidak pernah cocok).
+fn validate_value_via_user_permissions(
+    df: &karat_core::MetaRow,
+    up: &[UpEntry],
+    allowed: &[Option<String>],
+    user_default: Option<&Json>,
+) -> bool {
+    if !(user_permissions_exist(df, up) && !allowed.is_empty()) {
+        return true;
+    }
+    let value = match user_default.filter(|v| karat_core::pystr::truthy(v)) {
+        Some(v) => v.clone(),
+        None => df.get("default").map_or(Json::Null, Value::to_json),
+    };
+    match value {
+        Json::String(v) => allowed.iter().any(|a| a.as_deref() == Some(v.as_str())),
+        Json::Null => allowed.iter().any(Option::is_none),
+        _ => false,
+    }
+}
+
+/// `create_new.py:get_user_default_value(df, defaults, doctype_user_permissions, allowed_records, default_doc)`:
+/// hanya Link bukan ke User; `default_doc` User Permission (`is_default` atau entri tunggal) didahulukan kecuali
+/// `ignore_user_permissions`, lalu default user bila diizinkan User Permission.
+fn get_user_default_value(
+    df: &karat_core::MetaRow,
+    defaults: &Map<String, Json>,
+    up: &[UpEntry],
+    allowed: &[Option<String>],
+    default_doc: Option<String>,
+) -> Option<Json> {
+    if df.fieldtype() != "Link" || df.options() == Some("User") {
+        return None;
+    }
+    if !df.truthy("ignore_user_permissions")
+        && let Some(doc) = default_doc.filter(|d| !d.is_empty())
+    {
+        return Some(Json::String(doc));
+    }
+    let user_default = df.fieldname().and_then(|f| defaults.get(f));
+    let allowed_by = validate_value_via_user_permissions(df, up, allowed, user_default);
+    user_default
+        .filter(|v| karat_core::pystr::truthy(v) && allowed_by)
+        .cloned()
+}
+
+/// `get_static_default_value(df, doctype_user_permissions, allowed_records)`.
+fn static_default(
+    ctx: &Ctx,
+    df: &karat_core::MetaRow,
+    user: &str,
+    up: &[UpEntry],
+    allowed: &[Option<String>],
+) -> FrappeResult<Option<Value>> {
     let default = df.get_str("default").unwrap_or_default();
     if !default.is_empty() {
         return Ok(match default {
@@ -232,7 +294,11 @@ fn static_default(ctx: &Ctx, df: &karat_core::MetaRow, user: &str) -> FrappeResu
                 &ctx.now()?.date(),
             ))),
             d if d.starts_with(':') => None,
-            d => Some(Value::from(d)),
+            d => {
+                let is_allowed = validate_value_via_user_permissions(df, up, allowed, None);
+                (df.fieldtype() != "Link" || df.options() == Some("User") || is_allowed)
+                    .then(|| Value::from(d))
+            }
         });
     }
     if df.fieldtype() == "Select"
@@ -259,4 +325,107 @@ async fn link_exists(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeResult<b
     Ok(!karat_db::sql(&mut ctx.db, &sql, &[Value::from(name)])
         .await?
         .is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use karat_core::MetaRow;
+    use karat_perm::user_perm::PyNum;
+    use serde_json::json;
+
+    fn link(options: &str, extra: &[(&str, Value)]) -> MetaRow {
+        let mut v = IndexMap::new();
+        v.insert("fieldname".into(), Value::from("simple"));
+        v.insert("fieldtype".into(), Value::from("Link"));
+        v.insert("options".into(), Value::from(options));
+        for (k, val) in extra {
+            v.insert((*k).into(), val.clone());
+        }
+        MetaRow::new("DocField", v)
+    }
+
+    fn up(doc: &str, applicable_for: Option<&str>, is_default: i64) -> UpEntry {
+        UpEntry {
+            doc: Some(doc.to_owned()),
+            applicable_for: applicable_for.map(str::to_owned),
+            is_default: PyNum::Int(is_default),
+            hide_descendants: PyNum::Int(0),
+        }
+    }
+
+    /// `create_new.py:get_user_default_value`: `default_doc` User Permission menang kecuali
+    /// `ignore_user_permissions`; default user hanya dipakai bila ada di `allowed_records`.
+    #[test]
+    fn default_user_dari_user_permission() {
+        let df = link("KT Simple", &[]);
+        let entries = [up("seed-1", None, 0), up("m2-002", None, 1)];
+        let (allowed, default_doc) =
+            karat_perm::user_perm::filter_allowed_docs_for_doctype(&entries, "KT Parent");
+        let mut defaults = Map::new();
+        defaults.insert("simple".into(), json!("seed-1"));
+        assert_eq!(
+            get_user_default_value(&df, &defaults, &entries, &allowed, default_doc),
+            Some(json!("m2-002"))
+        );
+        // ignore_user_permissions: default user tetap dicek tetapi tanpa batasan.
+        let ignore = link("KT Simple", &[("ignore_user_permissions", Value::Int(1))]);
+        assert_eq!(
+            get_user_default_value(
+                &ignore,
+                &defaults,
+                &entries,
+                &allowed,
+                Some("m2-002".into())
+            ),
+            Some(json!("seed-1"))
+        );
+        // Default user di luar User Permission dibuang.
+        defaults.insert("simple".into(), json!("seed-2"));
+        assert_eq!(
+            get_user_default_value(&df, &defaults, &entries, &allowed, None),
+            None
+        );
+        // Link ke User tidak pernah memakai User Permission.
+        let user = link("User", &[]);
+        assert_eq!(
+            get_user_default_value(&user, &defaults, &entries, &allowed, Some("x".into())),
+            None
+        );
+    }
+
+    /// `validate_value_via_user_permissions`: tanpa User Permission atau `allowed_records` kosong selalu sah; nilai
+    /// list tidak pernah ada di `allowed_records`.
+    #[test]
+    fn validasi_nilai_lewat_user_permission() {
+        let df = link("KT Simple", &[("default", Value::from("seed-3"))]);
+        let entries = [up("seed-1", None, 0), up("seed-3", Some("KT Parent"), 0)];
+        let only_simple = vec![Some("seed-1".to_owned())];
+        assert!(!validate_value_via_user_permissions(
+            &df,
+            &entries,
+            &only_simple,
+            None
+        ));
+        let with_parent = vec![Some("seed-1".to_owned()), Some("seed-3".to_owned())];
+        assert!(validate_value_via_user_permissions(
+            &df,
+            &entries,
+            &with_parent,
+            None
+        ));
+        assert!(!validate_value_via_user_permissions(
+            &df,
+            &entries,
+            &with_parent,
+            Some(&json!(["seed-1"]))
+        ));
+        assert!(validate_value_via_user_permissions(&df, &[], &[], None));
+        assert!(validate_value_via_user_permissions(
+            &df,
+            &entries,
+            &[],
+            Some(&json!("apa-saja"))
+        ));
+    }
 }

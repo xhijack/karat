@@ -1,17 +1,12 @@
 //! `frappe/desk/form/load.py:get_docinfo` (FR-DESK-3): 23 key `docinfo` dalam urutan upstream, dihitung dari
-//! query nyata (document.md §2.4, §4.1). Bagian yang butuh kode Python yang belum di-port (Comment dengan hook
-//! permission dan `markdown()`, Communication beserta lampirannya, hook `additional_timeline_content`, hook
-//! `has_permission`) dijawab D-4 hanya bila tabelnya berisi baris untuk dokumen itu (STUB S-DOC-10).
+//! query nyata (document.md §2.4, §4.1). `permissions` dan `shared` dari `karat-perm` (FR-PERM, M2 S9). Bagian yang
+//! butuh kode Python yang belum di-port (Comment dengan hook permission dan `markdown()`, Communication beserta
+//! lampirannya, hook `additional_timeline_content`) dijawab D-4 hanya bila tabelnya berisi baris untuk dokumen itu
+//! (STUB S-DOC-10).
 
 use karat_core::{Ctx, DocMeta, Document, FrappeError, FrappeResult, Value};
 use karat_doc::pyval;
 use serde_json::{Map, Value as Json};
-
-/// `permissions.py:std_rights`.
-const STD_RIGHTS: [&str; 14] = [
-    "select", "read", "write", "create", "delete", "submit", "cancel", "amend", "print", "email",
-    "report", "import", "export", "share",
-];
 
 fn row_json(row: karat_db::Row) -> Json {
     Json::Object(row.into_iter().map(|(k, v)| (k, v.to_json())).collect())
@@ -69,50 +64,6 @@ async fn communications(
         ],
     )
     .await
-}
-
-/// `permissions.py:get_doc_permissions(doc)` untuk Administrator: `allow_everything` (`std_rights` + hak kustom
-/// `tabPermission Type`), `submit=0` bila tidak submittable, `import=0` bila `allow_import` mati.
-async fn doc_permissions(ctx: &mut Ctx, meta: &DocMeta) -> FrappeResult<Json> {
-    let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;
-    if let Some(hp) = hooks.dict("has_permission")
-        && (hp.contains_key(&meta.name) || hp.contains_key("*"))
-    {
-        // STUB S-DOC-10: has_controller_permissions (hook has_permission Python).
-        return Err(FrappeError::not_implemented(format!(
-            "has_permission controller {}",
-            meta.name
-        )));
-    }
-    if ctx.user != "Administrator" {
-        // STUB S-DOC-02: get_role_permissions/has_user_permission untuk user lain (FR-PERM, M2).
-        return Err(FrappeError::not_implemented(
-            "docinfo.permissions untuk user selain Administrator",
-        ));
-    }
-    let rows = query(
-        ctx,
-        "SELECT `perm_type`, `doc_type` FROM `tabPermission Type` ORDER BY `perm_type` ASC",
-        &[],
-    )
-    .await?;
-    let mut perms = Map::new();
-    for r in STD_RIGHTS {
-        perms.insert(r.to_owned(), Json::from(1));
-    }
-    for r in rows {
-        if r.get("doc_type").map(pyval::cstr).as_deref() == Some(meta.name.as_str()) {
-            let p = r.get("perm_type").map(pyval::cstr).unwrap_or_default();
-            perms.entry(p).or_insert(Json::from(1));
-        }
-    }
-    if !meta.is_submittable() {
-        perms.insert("submit".into(), Json::from(0));
-    }
-    if !meta.truthy("allow_import") {
-        perms.insert("import".into(), Json::from(0));
-    }
-    Ok(Json::Object(perms))
 }
 
 /// `get_document_email(doctype, name)`: `<lokal>+<quote(doctype)>=<quote(name)>@<domain>`.
@@ -253,15 +204,12 @@ pub async fn get_docinfo(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> Frapp
         )
         .await?,
     );
-    let permissions = doc_permissions(ctx, meta).await?;
-    let shared = rows_json(
-        query(
-            ctx,
-            "SELECT * FROM `tabDocShare` WHERE `share_doctype` = ? AND `share_name` = ? ORDER BY `creation` DESC",
-            &[dt.clone(), dn.clone()],
-        )
-        .await?,
-    );
+    // `get_doc_permissions(doc)` (hook `has_permission` lewat `karat-perm`: port frappe atau D-4 S-PERM-01) dan
+    // `share._get_users(doc)` (kosong bila session user tidak boleh membaca dokumen).
+    let permissions = karat_perm::get_doc_permissions(ctx, doc, None, None)
+        .await?
+        .to_json();
+    let shared = rows_json(karat_perm::share::get_users(ctx, doc).await?);
     let views = if meta.truthy("track_views") {
         rows_json(
             query(

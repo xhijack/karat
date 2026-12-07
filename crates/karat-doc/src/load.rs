@@ -18,6 +18,17 @@ impl Loaded {
     }
 }
 
+/// `Document.load_from_db`: `frappe.throw(_("{0} {1} not found"), frappe.DoesNotExistError(doctype=self.doctype))`.
+/// Atribut `doctype` dipakai `permissions.py:handle_does_not_exist_error` (403 bila user tidak punya read DocType
+/// itu).
+pub fn not_found(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeError {
+    ctx.throw(
+        karat_core::ExcType::DoesNotExistError,
+        format!("{doctype} {name} not found"),
+    )
+    .with_doctype(doctype)
+}
+
 /// `frappe.get_doc(doctype, name, for_update=...)`. `None` bila tidak ada (pemanggil melempar
 /// `DoesNotExistError` atau, seperti `getdoc`, menangkapnya).
 pub async fn get_doc(

@@ -12,14 +12,25 @@ use serde_json::Value as Json;
 /// `frappe.model.optional_fields`: dikosongkan untuk dokumen baru (`_validate`).
 const OPTIONAL_FIELDS: [&str; 4] = ["_user_tags", "_assign", "_liked_by", "_seen"];
 
-/// `doc.check_permission(ptype)`: `flags.ignore_permissions` atau bypass M1 Administrator (STUB S-DOC-02).
-fn check_permission(ctx: &Ctx, st: &DocState, ptype: &str) -> FrappeResult<()> {
+/// `doc.check_permission(ptype)` (`Document.check_permission`): dilewati bila `flags.ignore_permissions`; selain
+/// itu `permissions.py:has_permission` nyata (`karat_perm::check_permission`, pesan dan flag upstream).
+async fn check_permission(ctx: &mut Ctx, st: &DocState, ptype: &str) -> FrappeResult<()> {
+    if st.ignore_permissions {
+        return Ok(());
+    }
+    karat_perm::check_permission(ctx, &st.doc, ptype).await
+}
+
+/// `Document.validate_higher_perm_levels()` (dan `_restore_masked_fields_from_db` saat save): Administrator dan
+/// `flags.ignore_permissions` tidak terkena. User lain dijawab D-4 (STUB S-DOC-02) sampai reset nilai field
+/// permlevel tinggi jalur tulis di-port (M3, FR-PERM jalur tulis).
+fn validate_higher_perm_levels(ctx: &Ctx, st: &DocState) -> FrappeResult<()> {
     if st.ignore_permissions || ctx.user == "Administrator" {
         return Ok(());
     }
-    // STUB S-DOC-02: has_permission untuk user selain Administrator (FR-PERM, M2).
+    // STUB S-DOC-02: validate_higher_perm_levels/_restore_masked_fields_from_db untuk user selain Administrator.
     Err(FrappeError::not_implemented(format!(
-        "permission {ptype} {} untuk user selain Administrator",
+        "simpan {} oleh user selain Administrator (validate_higher_perm_levels)",
         st.doc.doctype
     )))
 }
@@ -118,12 +129,7 @@ async fn check_if_latest(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
         let doctype = st.doc.doctype.clone();
         match load::get_doc(ctx, &doctype, &name, true).await? {
             Some(loaded) => st.doc_before_save = Some(loaded.doc),
-            None => {
-                return Err(ctx.throw(
-                    ExcType::DoesNotExistError,
-                    format!("{doctype} {name} not found"),
-                ));
-            }
+            None => return Err(load::not_found(ctx, &doctype, &name)),
         }
     }
     if st.action.is_none() {
@@ -415,7 +421,7 @@ pub async fn insert(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     shadow::reach(st, "set_docstatus")?;
     set_docstatus(st);
     shadow::reach(st, "has_permission")?;
-    check_permission(ctx, st, "create")?;
+    check_permission(ctx, st, "create").await?;
     shadow::reach(st, "load_doc_before_save")?;
     check_if_latest(ctx, st).await?;
     shadow::reach(st, "get_invalid_links")?;
@@ -428,7 +434,8 @@ pub async fn insert(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
         naming::set_new_name(ctx, &mut st.doc, &meta).await?;
         st.name_set = true;
     }
-    // set_parent_in_children: tanpa child (S-DOC-07). validate_higher_perm_levels: Administrator.
+    // set_parent_in_children: tanpa child (S-DOC-07).
+    validate_higher_perm_levels(ctx, st)?;
     st.in_insert = true;
     run_before_save_methods(ctx, st).await?;
     run_validate(ctx, st)?;
@@ -470,16 +477,17 @@ pub async fn save(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     // check_if_locked: Karat tidak punya lock antrean dokumen (submit di background, M5).
     shadow::reach(st, "_set_defaults")?;
     set_defaults(ctx, st).await?;
-    // _restore_masked_fields_from_db: Administrator.
+    // _restore_masked_fields_from_db: lihat validate_higher_perm_levels.
     shadow::reach(st, "has_permission")?;
-    check_permission(ctx, st, "write")?;
+    check_permission(ctx, st, "write").await?;
     shadow::reach(st, "set_user_and_timestamp")?;
     set_user_and_timestamp(ctx, st)?;
     shadow::reach(st, "set_docstatus")?;
     set_docstatus(st);
     shadow::reach(st, "load_doc_before_save")?;
     check_if_latest(ctx, st).await?;
-    // set_parent_in_children, set_name_in_children: tanpa child. validate_higher_perm_levels: Administrator.
+    // set_parent_in_children, set_name_in_children: tanpa child.
+    validate_higher_perm_levels(ctx, st)?;
     shadow::reach(st, "get_invalid_links")?;
     validate_links(ctx, st).await?;
     run_before_save_methods(ctx, st).await?;

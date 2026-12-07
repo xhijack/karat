@@ -30,15 +30,13 @@ fn get_session_default_values<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a
         .await?;
         let mut fields = Vec::with_capacity(rows.len());
         if !rows.is_empty() {
-            let user = ctx.user.clone();
-            if user != "Administrator" || ctx.lang != "en" {
-                // STUB S-MISC-01: `get_user_default` untuk user dengan User Permission
-                // (`defaults.py:not_in_user_permission`, `get_user_permissions`) dan label terjemahan
-                // (`_("Default {0}")` bahasa selain en) belum di-port.
+            if ctx.lang != "en" {
+                // STUB S-MISC-01: label terjemahan `_("Default {0}").format(_(ref_doctype))` untuk bahasa selain en.
                 return Err(ctx.not_implemented(
-                    "get_session_default_values dengan Session Default untuk user selain Administrator atau bahasa selain en",
+                    "get_session_default_values dengan Session Default untuk bahasa selain en",
                 ));
             }
+            let user = ctx.user.clone();
             let user_defaults = defaults::get_defaults(ctx, &user).await?;
             for row in rows {
                 let Some(Value::Str(ref_doctype)) = row.get("ref_doctype").cloned() else {
@@ -47,17 +45,20 @@ fn get_session_default_values<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a
                     return Err(ctx.not_implemented("Session Default tanpa ref_doctype"));
                 };
                 let fieldname = karat_meta::modules::scrub(&ref_doctype);
-                fields.push(field(&ref_doctype, &fieldname, &user_defaults));
+                // `frappe.defaults.get_user_default(fieldname)`: default session user, disaring User Permission
+                // (`defaults.py:not_in_user_permission`, quirk `frappe.unscrub`, perm.md jebakan 12).
+                let default =
+                    karat_perm::user_perm::get_user_default(ctx, &fieldname, &user, &user_defaults)
+                        .await?;
+                fields.push(field(&ref_doctype, &fieldname, default));
             }
         }
         Ok(Some(Json::String(py_json_dumps(&Json::Array(fields)))))
     })
 }
 
-/// Satu entri `fields`: urutan key dict literal upstream. `default` = `frappe.defaults.get_user_default(key)` untuk
-/// Administrator: `get_defaults(user)[key]`, elemen pertama bila list (`is_a_user_permission_key` selalu salah
-/// karena `key == scrub(key)`; `get_user_permissions` Administrator `{}`).
-fn field(ref_doctype: &str, fieldname: &str, user_defaults: &Map<String, Json>) -> Json {
+/// Satu entri `fields`: urutan key dict literal upstream; `default` = `frappe.defaults.get_user_default(key)`.
+fn field(ref_doctype: &str, fieldname: &str, default: Option<Json>) -> Json {
     let mut f = Map::new();
     f.insert("fieldname".into(), Json::String(fieldname.to_owned()));
     f.insert("fieldtype".into(), Json::String("Link".into()));
@@ -66,10 +67,7 @@ fn field(ref_doctype: &str, fieldname: &str, user_defaults: &Map<String, Json>) 
         "label".into(),
         Json::String(format!("Default {ref_doctype}")),
     );
-    f.insert(
-        "default".into(),
-        defaults::first_of(user_defaults.get(fieldname)).unwrap_or(Json::Null),
-    );
+    f.insert("default".into(), default.unwrap_or(Json::Null));
     Json::Object(f)
 }
 
@@ -90,14 +88,12 @@ mod tests {
 
     #[test]
     fn field_seperti_dict_upstream() {
-        let mut d = Map::new();
-        d.insert("company".into(), json!(["Acme", "Beta"]));
-        let f = field("Company", "company", &d);
+        let f = field("Company", "company", Some(json!("Acme")));
         assert_eq!(
             py_json_dumps(&Json::Array(vec![f])),
             r#"[{"fieldname": "company", "fieldtype": "Link", "options": "Company", "label": "Default Company", "default": "Acme"}]"#
         );
-        let f = field("Cost Center", "cost_center", &Map::new());
+        let f = field("Cost Center", "cost_center", None);
         assert_eq!(f["default"], Json::Null);
     }
 }

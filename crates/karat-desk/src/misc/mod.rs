@@ -3,16 +3,19 @@
 //! - [`session_defaults`]: `get_session_default_values` (string JSON, bukan array);
 //! - [`desk_page`]: `frappe.desk.desk_page.getpage` (body `docs`, tanpa `message`);
 //! - [`notification_log`]: `get_notification_logs` (`user_info` selalu objek);
-//! - [`route_history`]: `route_history.deferred_insert` (riwayat route, debounce 10 detik di Desk).
+//! - [`route_history`]: `route_history.deferred_insert` (riwayat route, debounce 10 detik di Desk);
+//! - [`user_permission`]: `get_current_user_permissions` (User Permission session user).
 
 pub mod desk_page;
 pub mod notification_log;
 pub mod route_history;
 pub mod session_defaults;
+pub mod user_permission;
 
 pub fn register(reg: &mut karat_http::Registry) {
     session_defaults::register(reg);
     desk_page::register(reg);
     notification_log::register(reg);
     route_history::register(reg);
+    user_permission::register(reg);
 }

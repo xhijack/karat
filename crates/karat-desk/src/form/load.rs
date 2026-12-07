@@ -5,7 +5,9 @@ use karat_core::{BoxFuture, Ctx, DocMeta, Document, ExcType, FrappeError, Frappe
 use karat_doc::controller::{self, Use};
 use karat_doc::{AsDict, Metas, pyval};
 use karat_http::{Args, MethodResult, MethodSpec, Param, ParamType, Registry};
+use karat_perm::fields::MaskedNames;
 use serde_json::{Map, Value as Json};
+use std::collections::HashSet;
 
 /// `name: str | int` setelah validasi pydantic ([`ParamType::StrOrInt`]); None bila falsy (`not name`). Int tetap
 /// int sampai ke query: upstream mengikatnya sebagai angka (`WHERE name=3`), sehingga MariaDB membandingkan
@@ -22,17 +24,6 @@ fn name_arg(v: Option<&Json>) -> Option<Value> {
         },
         _ => None,
     }
-}
-
-/// `check_doctype_permission(doctype)` / `doc.check_permission("read")`: bypass M1 Administrator (STUB S-DOC-02).
-pub fn check_read(ctx: &Ctx, doctype: &str) -> FrappeResult<()> {
-    if ctx.user == "Administrator" {
-        return Ok(());
-    }
-    // STUB S-DOC-02: permission read untuk user selain Administrator (FR-PERM, M2).
-    Err(FrappeError::not_implemented(format!(
-        "permission read {doctype} untuk user selain Administrator"
-    )))
 }
 
 /// `run_onload(doc)`: `__onload = _dict()` lalu `run_method("onload")` (controller kosong).
@@ -142,11 +133,13 @@ fn getdoc<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
         }
         let Some(mut loaded) = karat_doc::load::get_doc_by(ctx, &doctype, &name, false).await?
         else {
-            // `except DoesNotExistError: check_doctype_permission; clear_last_message; return []`.
-            check_read(ctx, &doctype)?;
+            // `except DoesNotExistError: check_doctype_permission(doctype); frappe.clear_last_message(); return []`.
+            karat_perm::check_doctype_permission(ctx, &doctype, "read").await?;
+            ctx.clear_last_message();
             return Ok(Some(Json::Array(Vec::new())));
         };
-        check_read(ctx, &doctype)?;
+        // `doc.check_permission("read")` (Document.check_permission, _handle_permission_failure).
+        karat_perm::check_permission(ctx, &loaded.doc, "read").await?;
         let meta = loaded.meta().clone();
         if !controller::is_plain(&meta, Use::Load) {
             // STUB S-DOC-01: `onload` controller Python belum di-port.
@@ -155,7 +148,9 @@ fn getdoc<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
             )));
         }
         run_onload(&mut loaded.doc);
-        // apply_fieldlevel_read_permissions: Administrator langsung return.
+        // `doc.apply_fieldlevel_read_permissions()`: field permlevel tinggi dibuang, field ber-mask diganti.
+        let masked =
+            karat_perm::fields::apply_fieldlevel_read_permissions(ctx, &mut loaded.doc).await?;
         if meta.truthy("track_views") || meta.truthy("track_seen") {
             // STUB S-DOC-10: add_viewed (View Log) dan add_seen (`_seen`).
             return Err(FrappeError::not_implemented(format!(
@@ -166,10 +161,39 @@ fn getdoc<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
         ctx.set_response("docinfo", info);
         let titles = link_titles(ctx, &loaded.doc, &loaded.metas).await?;
         ctx.set_response("_link_titles", Json::Object(titles));
-        let d = karat_doc::as_dict(&loaded.doc, &loaded.metas, AsDict { no_nulls: true })?;
+        let mut d = karat_doc::as_dict(&loaded.doc, &loaded.metas, AsDict { no_nulls: true })?;
+        restore_masked(&mut d, &loaded.doc, &masked);
         push_doc(ctx, Json::Object(d));
         Ok(None)
     })
+}
+
+/// `Document.get_valid_dict`: nilai field ber-mask yang truthy (`flags.masked_fieldnames`) dikirim apa adanya,
+/// tanpa koersi fieldtype (placeholder `XXXXXXXX` field numerik tidak menjadi 0). `as_dict` sudah menulis key-nya
+/// di posisi yang benar (nilai hasil koersi tidak pernah None), jadi cukup ditimpa.
+fn restore_masked(d: &mut Map<String, Json>, doc: &Document, masked: &MaskedNames) {
+    let put = |out: &mut Map<String, Json>, row: &Document, names: &HashSet<String>| {
+        for name in names {
+            if let Some(v) = row.get(name).filter(|v| pyval::truthy(v))
+                && let Some(slot) = out.get_mut(name)
+            {
+                *slot = v.to_json();
+            }
+        }
+    };
+    put(d, doc, &masked.parent);
+    for (table_field, names) in &masked.children {
+        let (Some(Json::Array(rows)), Some(children)) =
+            (d.get_mut(table_field), doc.children.get(table_field))
+        else {
+            continue;
+        };
+        for (out, row) in rows.iter_mut().zip(children) {
+            if let Json::Object(out) = out {
+                put(out, row, names);
+            }
+        }
+    }
 }
 
 /// `frappe.response.docs.append(d)`.
@@ -193,6 +217,34 @@ pub fn register(reg: &mut Registry) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// `get_valid_dict`: placeholder mask yang truthy tidak dikoersi fieldtype (Currency tidak menjadi 0.0); nilai
+    /// falsy tetap hasil serializer.
+    #[test]
+    fn nilai_mask_tidak_dikoersi() {
+        let mut doc = Document::new("KT Types");
+        doc.set("amount", Value::from("XXXXXXXX"));
+        doc.set("note", Value::Null);
+        let mut row = Document::new("KT Types Tag");
+        row.set("qty", Value::from("XXXXXXXX"));
+        doc.children.insert("tags".into(), vec![row]);
+        let mut masked = MaskedNames::default();
+        masked.parent.insert("amount".into());
+        masked.parent.insert("note".into());
+        masked
+            .children
+            .insert("tags".into(), HashSet::from(["qty".to_owned()]));
+        let mut d: Map<String, Json> = serde_json::from_value(json!({
+            "name": "ktt-1", "amount": 0.0, "doctype": "KT Types", "tags": [{"qty": 0.0, "doctype": "KT Types Tag"}]
+        }))
+        .unwrap();
+        restore_masked(&mut d, &doc, &masked);
+        assert_eq!(
+            Json::Object(d),
+            json!({"name": "ktt-1", "amount": "XXXXXXXX", "doctype": "KT Types",
+                   "tags": [{"qty": "XXXXXXXX", "doctype": "KT Types Tag"}]})
+        );
+    }
 
     #[test]
     fn name_dari_argumen() {
