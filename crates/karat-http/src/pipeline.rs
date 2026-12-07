@@ -449,17 +449,16 @@ fn is_whitelisted(ctx: &mut Ctx, spec: &MethodSpec) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `html_utils.py:HTML_TAG_PATTERN` (`<[a-zA-Z][^>]*>`).
+/// `html_utils.py:HTML_TAG_PATTERN` (`<[a-zA-Z][^>]*>`): ada `<` diikuti huruf ASCII dengan `>` di suatu tempat
+/// setelahnya. Linear: cukup dibandingkan dengan posisi `>` terakhir (nilai `form_dict` Guest bisa sebesar body).
 fn has_html_tags(s: &str) -> bool {
     let b = s.as_bytes();
-    let mut i = 0;
-    while i + 1 < b.len() {
-        if b[i] == b'<' && b[i + 1].is_ascii_alphabetic() && b[i + 2..].contains(&b'>') {
-            return true;
-        }
-        i += 1;
-    }
-    false
+    let Some(last_gt) = b.iter().rposition(|&c| c == b'>') else {
+        return false;
+    };
+    b.windows(2)
+        .take(last_gt.saturating_sub(1))
+        .any(|w| w[0] == b'<' && w[1].is_ascii_alphabetic())
 }
 
 /// `app.py:handle_exception` untuk exception non-Werkzeug.
@@ -507,5 +506,21 @@ mod tests {
         assert!(!has_html_tags("a < b > c"));
         assert!(!has_html_tags("<1>"));
         assert!(!has_html_tags("<a"));
+        assert!(has_html_tags("<a>"));
+        assert!(!has_html_tags("<>"));
+        assert!(!has_html_tags(">"));
+        assert!(has_html_tags("x<ab>"));
+        assert!(!has_html_tags("<a"));
+        assert!(has_html_tags("<a<<<>"));
+    }
+
+    #[test]
+    fn pola_tag_html_linear() {
+        // SEC-2: `<a` berulang tanpa `>` dulu memindai sisa teks untuk setiap `<`.
+        let s = "<a".repeat(1 << 20);
+        let started = std::time::Instant::now();
+        assert!(!has_html_tags(&s));
+        assert!(has_html_tags(&format!("{s}>")));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
     }
 }
