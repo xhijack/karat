@@ -106,6 +106,26 @@ async fn bind_all(addrs: &[SocketAddr]) -> anyhow::Result<Vec<tokio::net::TcpLis
     Ok(listeners)
 }
 
+/// M2-D1: cache Redis Karat fail-open (Redis mati = cache miss, seperti `RedisWrapper`), jadi Redis yang tidak
+/// terjangkau atau `redis_cache` yang tidak diset (default upstream `redis://127.0.0.1:13311`) tidak terlihat
+/// sebagai error. Catat sekali saat start.
+async fn warn_if_redis_unreachable(sites: &std::path::Path) {
+    let url = match karat_core::config::common_site_config(sites) {
+        Ok(common) => common.str("redis_cache").unwrap_or_default().to_owned(),
+        Err(e) => {
+            tracing::warn!(error = %e, "common_site_config.json tidak terbaca; redis_cache tidak dicek");
+            return;
+        }
+    };
+    if let Err(e) = karat_db::cache::ping_url(&url).await {
+        tracing::warn!(
+            url = %karat_db::cache::redact_url(&url),
+            error = %e,
+            "Redis cache tidak terjangkau saat start; cache dilewati (fail-open) sampai tersambung (make redis-up)"
+        );
+    }
+}
+
 async fn serve(args: ServeArgs) -> anyhow::Result<()> {
     for (name, dir) in [
         ("sites", &args.sites),
@@ -126,6 +146,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         )
         .map_err(|e| anyhow::anyhow!("template www tidak valid: {e}"))?;
     }
+    warn_if_redis_unreachable(&args.sites).await;
     let listeners = bind_all(&args.bind).await?;
     let server_name = listeners
         .first()

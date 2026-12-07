@@ -5,6 +5,7 @@
 //! ([`karat_core::Tx`], D-13), cache Single DocType per site (System Settings, OAuth Settings), dan global
 //! `installed_apps`. Mesin query list (`frappe.qb.get_query`, `DatabaseQuery.execute`) ada di [`query`].
 
+pub mod cache;
 mod counter;
 mod decode;
 pub mod globals;
@@ -16,11 +17,7 @@ mod sites;
 pub use counter::QueryCounter;
 pub use decode::{Row, decode_row};
 pub use karat_core::Tx;
-pub use sites::{ACQUIRE_TIMEOUT, DEFAULT_MAX_CONNECTIONS, Sites, site_exists};
-
-// M2-D5: dependency Redis diresolusi lebih dulu (Cargo.lock bersama); dipakai modul `cache` di commit berikutnya.
-use futures_util as _;
-use redis as _;
+pub use sites::{ACQUIRE_TIMEOUT, CONFIG_TTL, DEFAULT_MAX_CONNECTIONS, Sites, site_exists};
 
 use karat_core::{ExcType, FrappeError, Value};
 use sqlx::mysql::MySqlArguments;

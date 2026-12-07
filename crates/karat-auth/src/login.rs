@@ -484,12 +484,11 @@ mod tests {
             .host("127.0.0.1")
             .port(1);
         let pool = sqlx::mysql::MySqlPoolOptions::new().connect_lazy_with(opts);
-        let site = std::sync::Arc::new(karat_core::Site {
-            name: "test.localhost".into(),
-            config: karat_core::SiteConfig::default(),
+        let site = std::sync::Arc::new(karat_core::Site::with_memory_cache(
+            "test.localhost",
+            karat_core::SiteConfig::default(),
             pool,
-            ext: karat_core::Extensions::default(),
-        });
+        ));
         let clock = std::sync::Arc::new(karat_core::SystemClock);
         let ss = std::sync::Arc::new(karat_core::SingleDoc::new("System Settings"));
         Some(Ctx::new(site, head, clock, ss))

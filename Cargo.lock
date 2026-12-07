@@ -1114,6 +1114,7 @@ dependencies = [
  "clap",
  "karat-auth",
  "karat-core",
+ "karat-db",
  "karat-desk",
  "karat-http",
  "karat-meta",

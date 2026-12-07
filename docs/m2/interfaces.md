@@ -186,13 +186,88 @@ pub type ApiHandler = for<'a> fn(&'a mut Ctx, ApiArgs) -> BoxFuture<'a, MethodRe
 
 | Tahap | Antarmuka | Sketsa dari plan/catatan |
 | --- | --- | --- |
-| S3 | `karat_core::cache::{CacheBackend, SiteCache, CacheEpochs}`, `Site.{cache, epochs}`; `karat_db::cache` (backend Redis fail-open, bus pub/sub) | M2-D3/D-4; infra.md 7.1: `get_json`/`set_json(ttl)`, `hget/hset/hdel/hdel_names`, `delete`, `delete_pattern`, `rpush_raw`, `ping`, `publish`, `user_key(u, k)`; prefix `<db>\|`; epochs `Meta`, `Singles`, `InstalledApps`, `Www`, `All` |
+| S3 | **Selesai**: bagian 8 | — |
 | S5 | `karat_meta::query_env` (`QueryEnv` untuk `Ctx`), `karat_db::query::{mysqldb, exec}` | `get_query` async, `run(BuiltQuery, RunOpts)`, `pluck`/`as_list`/`debug` |
 | S7 | `karat_db::query::dbutil` (`get_value`, `get_values`, `get_single_value`, `exists`, `count`, ...), `Tx::{savepoint, rollback_to, release_savepoint}` | query.md 7.2 |
 | S8 | `karat_perm::{roles, rights, role, user_perm, share, check, errors, fields, query, cache, boot}`, `karat_sdk::perm_hooks::{HasPermissionHook, QueryConditionHook}` | perm.md 7.2 |
 | S11 | router `karat_http::api::route`, `api_handle`, `ParamType::Union(&[Atom])`, `MethodSpec::call`, `MethodCaller` registry | api.md 7.2–7.3 |
 | S12 | `karat_auth::{authz::validate_auth, b64, crypto, hooks}`, `AuthEvents` di `karat-doc/src/activity_log.rs` | auth.md 7.3–7.5 |
 | S13 | `karat_meta::{clear_doctype_cache, metadata_version}`, cache `bootinfo` | meta.md 7.2, infra.md 2.4 |
+
+## 8. Cache Redis milik Karat (tahap S3; M2-D1..M2-D4, FR-AUTH-2/FR-META-3 infrastruktur)
+
+Satu server Redis untuk semua instans Karat di server dev: container `karat-redis` (`scripts/redis/compose.yaml`,
+`127.0.0.1:6320`, `make redis-up`/`redis-down`). Isolasi lewat prefix `<db_name>|`; Redis itu tidak pernah di-FLUSHALL.
+
+### 8.1 `karat_core::cache` (tanpa dependency `redis`)
+
+```rust
+pub trait CacheBackend: Send + Sync + Debug + 'static {       // perintah mentah, kunci lengkap, nilai byte
+    get, set(ttl), delete(&[String]) /* UNLINK */, keys(pattern) /* SCAN MATCH */, exists, hget, hset, hdel,
+    hdel_names /* MULTI/EXEC */, hgetall -> HashEntries, hkeys, rpush, lrange, llen, ping, publish
+}
+pub struct SiteCache;                                         // Clone; Site.cache
+impl SiteCache {
+    pub fn new(backend: Arc<dyn CacheBackend>, db_name: &str) -> Self;
+    pub fn memory(db_name: &str) -> Self;                     // MemoryBackend baru (uji)
+    pub fn make_key(&self, key) -> String;                    // "<db>|<key>"
+    pub fn user_key(user, key) -> String;                     // "user:<u>:<k>" (lalu diberi prefix seperti kunci biasa)
+    // Fail-open (Connection ditelan): get/set(ttl)/hget/hset/hdel/hdel_names/delete/get_keys/delete_keys/
+    // delete_pattern/exists/hkeys/publish_invalidate. Tidak ditelan: hgetall/rpush_raw/lrange_raw/llen.
+    pub async fn get<T: DeserializeOwned>(&self, key) -> CacheResult<Option<T>>;
+    pub async fn set<T: Serialize + ?Sized>(&self, key, &T, ttl: Option<Duration>) -> CacheResult<()>;
+    pub async fn hget<T>(&self, name, field) -> CacheResult<Option<T>>;  pub async fn hset<T>(&self, name, field, &T);
+    pub async fn hdel(&self, name, &[&str]);  pub async fn hdel_names(&self, &[&str], field);
+    pub async fn hgetall<T>(&self, name) -> CacheResult<Vec<(String, T)>>;  pub async fn hkeys(&self, name);
+    pub async fn delete(&self, &[&str]);  pub async fn exists(&self, key) -> CacheResult<bool>;
+    pub async fn get_keys(&self, key) -> CacheResult<Vec<String>>;   // pola "<db>|<key>*" apa adanya
+    pub async fn delete_keys(&self, key) -> CacheResult<u64>;        // RedisWrapper.delete_keys
+    pub async fn delete_pattern(&self, glob) -> CacheResult<u64>;    // "<db>|<glob>", mis. "*KT Simple*"
+    pub async fn rpush_raw(&self, key, &str) -> CacheResult<u64>;    // teks apa adanya (deferred insert)
+    pub async fn lrange_raw(&self, key, start, stop) -> CacheResult<Vec<String>>;  pub async fn llen(&self, key);
+    pub async fn ping(&self) -> bool;                                // RedisWrapper.connected()
+    pub async fn publish_invalidate(&self, &Invalidation) -> CacheResult<()>; // kanal "<db>|karat:invalidate"
+}
+pub enum CacheError { Connection(String), Protocol(String), Serde { key, message } } // From<CacheError> for FrappeError (500)
+pub enum CacheKind { Meta, Singles, InstalledApps, Www, All }  // serde snake_case
+pub struct Invalidation { kind: CacheKind, doctype: Option<String> } // {"kind":"meta","doctype":"KT Simple"}
+pub struct CacheEpochs;                                        // Site.epochs: Arc<CacheEpochs>
+impl CacheEpochs { fn stamp(kind) -> EpochStamp; fn is_current(kind, stamp) -> bool; fn bump(kind); fn current(kind) -> u64 }
+pub struct EpochMap<V: Clone>;                                 // L1 per proses yang kosong saat epoch naik
+impl<V> EpochMap<V> { fn new(kind); fn get(&epochs, key) -> Option<V>; fn insert(&epochs, stamp, key, V) -> bool; fn remove; fn clear }
+pub struct MemoryBackend;                                      // uji: set_unreachable(bool), published(), all_keys()
+pub fn glob_match(pattern: &[u8], s: &[u8]) -> bool;           // util.c:stringmatchlen
+```
+
+- Nilai = JSON kompak `serde_json` (bukan pickle; SPEC "Larangan berbagi state"), urutan key dan int/float
+  dipertahankan. List menyimpan teks apa adanya (`py_json_dumps` untuk `insert_queue_for_*`, jebakan infra 11).
+- **Pola L1** (S13: meta, Single, `installed_apps`, www): ambil `site.epochs.stamp(kind)` **sebelum** memuat dari DB,
+  simpan dengan `EpochMap::insert(&site.epochs, stamp, ..)` (ditolak bila invalidasi tiba selama memuat), baca dengan
+  `EpochMap::get(&site.epochs, ..)`. Setelah mengubah sesuatu yang di-cache: kosongkan L1 lokal lalu
+  `site.cache.publish_invalidate(&Invalidation::doctype(CacheKind::Meta, dt))` (setelah commit, D-13).
+- `Site::new(name, config, pool, cache, epochs)`; `Site::with_memory_cache(name, config, pool)` untuk uji tanpa Redis
+  (struct literal `Site { .. }` tidak dipakai lagi di luar karat-core).
+
+### 8.2 `karat_db::cache` dan `Sites`
+
+| Item | Isi |
+| --- | --- |
+| `RedisBackend::new(url)` | `ConnectionManager` lazy (tanpa retry, sambung 1 detik, balasan 3 detik). Kegagalan koneksi = `CacheError::Connection`, perintah berikutnya gagal seketika selama `RETRY_AFTER` (1 detik); WARN sekali per putus, INFO saat tersambung lagi. URL tidak sah = fail-open + ERROR log |
+| `CacheHub::new(url)` | Backend + `EpochRegistry` (epoch per DB) + bus pub/sub (task latar, berhenti saat hub di-drop). `site_cache(db)`, `epochs(db)`, `stats()` (`connects`, `messages`), `bus_tag()` (`lib-ver` koneksi bus, `lib-name=karat-bus` di `CLIENT LIST`) |
+| Bus | `PSUBSCRIBE *\|karat:invalidate`; pesan menaikkan epoch jenisnya untuk DB itu (isi tak dikenal = `All`); setiap tersambung (pertama dan sesudah putus) dan saat putus: `All` untuk semua DB registri. `PING` keepalive 30 detik |
+| `ping_url(url)` | PING sekali tanpa klien permanen (`karat serve` mencatat WARN saat start bila gagal) |
+| `Sites::get` | Membuat hub per URL `redis_cache` (config site efektif; default upstream `redis://127.0.0.1:13311` bila tidak diset) dan `Site { cache, epochs }`. Config dibaca ulang bila umur > `CONFIG_TTL` (60 detik, `site_cache(ttl=60)`): config sama = `Site` sama; berubah = `Site` baru (pool lama dipakai lagi bila parameter DB sama; `ext` baru). `Sites::cache_hub(url)`, `with_config_ttl(d)` (uji) |
+
+### 8.3 Harness (`scripts/harness.sh`)
+
+`KARAT_REDIS_URL` (`redis://127.0.0.1:6320`), `ensure_karat_redis` (nyalakan bila perlu + PING wajib),
+`karat_redis_ping`, `check_sites_redis SITES_DIR` (`redis_cache` wajib Redis Karat; tidak ada = peringatan),
+`flush_karat_redis DB [SITES_DIR]` (Lua `SCAN MATCH "<DB>|*"` + `UNLINK` lewat `redis-cli` di container; nama DB
+`[A-Za-z0-9_]`). `scripts/karat-env.sh` menulis `redis_cache` (hanya 6320 yang diterima), menyalin `encryption_key`
+site oracle, mengosongkan `<DB>|*` setiap kali DB dipulihkan, dan memakai penanda `var/apps/.tag` = tag +
+`karat.fixture-hash`. `scripts/ci.sh` tahap rust mengekspor `KARAT_TEST_REDIS` (uji `crates/karat-db/tests/
+cache_redis.rs`, prefix acak `karat_test_<pid>_<n>|`); tahap oracle juga `make redis-up`; tahap difftest/e2e-karat
+mensyaratkan PING.
 
 ## Uji dan lingkungan
 

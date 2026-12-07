@@ -1,6 +1,8 @@
-//! Value, Document, DocMeta, konstanta `frappe.model`, tipe error dan pemetaannya ke HTTP, config site, Ctx.
+//! Value, Document, DocMeta, konstanta `frappe.model`, tipe error dan pemetaannya ke HTTP, config site, cache
+//! Redis per site (fasad tanpa dependency `redis`), Ctx.
 
 pub mod apps;
+pub mod cache;
 pub mod clock;
 pub mod config;
 pub mod cookies;
@@ -24,6 +26,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 pub use apps::AppFiles;
+pub use cache::{CacheEpochs, CacheError, CacheKind, SiteCache};
 pub use clock::{Clock, SystemClock};
 pub use config::SiteConfig;
 pub use ctx::{Ctx, GUEST};
