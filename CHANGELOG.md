@@ -12,6 +12,10 @@
 - Oracle hidup (`make oracle-up`, idempoten), `fixtures/snapshot.sql.gz`, `docs/desk-contract.md`
   dari HAR (208 request, 18 endpoint backend, socket.io). Slice Desk M1 lulus terhadap oracle.
 
+### Infrastruktur
+- CI lokal menggantikan GitHub Actions (ADR 0001): `scripts/ci.sh`, `make ci`, `make ci-full`, hook
+  `pre-push` lewat `make hooks`. `.github/workflows/ci.yml` dihapus.
+
 ### Catatan M0 untuk M1
 - Desk v16.63 memanggil `frappe.desk.reportview.get` dan `frappe.model.utils.user_settings.save`
   dengan HTTP method `QUERY`, bukan GET/POST. Router Karat harus menerima method ini.

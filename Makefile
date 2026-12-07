@@ -1,4 +1,4 @@
-.PHONY: help upstream oracle-up oracle-down oracle-reset check test difftest e2e record-har serve
+.PHONY: help upstream oracle-up oracle-down oracle-reset check test difftest e2e record-har serve ci ci-full hooks
 
 # compose.yaml mewajibkan ORACLE_IMAGE; turunkan dari UPSTREAM.md untuk target selain oracle-up.
 export ORACLE_IMAGE ?= $(shell oracle/image.sh 2>/dev/null)
@@ -39,6 +39,15 @@ e2e: e2e/node_modules ## Playwright Desk (TARGET=oracle|karat)
 record-har: e2e/node_modules ## Rekam HAR Desk dari oracle lalu tulis docs/desk-contract.md
 	cd e2e && TARGET=oracle npx playwright test --project=record-har
 	python3 -I scripts/har-to-contract.py e2e/har/desk-flow.har docs/desk-contract.md
+
+ci: ## CI lokal tahap cepat: rust + audit (ADR 0001)
+	scripts/ci.sh
+
+ci-full: ## CI lokal lengkap: + oracle-up, e2e oracle dan Karat
+	scripts/ci.sh full
+
+hooks: ## Pasang hook pre-push yang menjalankan make ci
+	git config core.hooksPath scripts/git-hooks
 
 serve: ## karat serve di 127.0.0.1:8021
 	cargo run -q -p karat-cli -- serve

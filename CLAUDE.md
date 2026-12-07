@@ -13,6 +13,8 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
 | Perintah | Fungsi |
 | --- | --- |
 | `make check` | fmt, clippy `-D warnings`, test |
+| `make ci` / `make ci-full` | CI lokal (ADR 0001): tahap cepat / plus oracle dan e2e. Wajib bersih untuk HEAD |
+| `make hooks` | Pasang hook `pre-push` yang menjalankan `make ci` |
 | `make serve` | `karat serve` di 127.0.0.1:8021 |
 | `make oracle-up` | Build image + jalankan oracle di http://oracle.localhost:8020 (Administrator/admin). Idempoten |
 | `make oracle-down` / `make oracle-reset` | Hentikan oracle / hapus beserta volume |
@@ -80,7 +82,8 @@ Dalam kasus itu, tulis draft ADR di `docs/adr/NNNN-judul.md` berisi opsi dan rek
 
 ### Definition of done per milestone
 
-- [ ] Semua acceptance lulus di CI, bukan hanya di lokal.
+- [ ] Semua acceptance lulus di CI, bukan hanya di lokal. CI = `make ci-full` di server dev untuk commit yang
+      di-push, tercatat di `target/ci/history.tsv` (ADR 0001). Tidak memakai GitHub Actions.
 - [ ] `docs/stubs.md`, `docs/deviations.md`, dan `docs/upstream-map.md` mutakhir.
 - [ ] `CHANGELOG.md` mencatat FR yang selesai.
 - [ ] Tidak ada `TODO` tanpa nomor issue.

@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Pengganti CI GitHub (ADR 0001): push hanya bila tahap cepat CI lokal lulus untuk HEAD.
+# Pasang sekali per clone: make hooks. Lewati dalam keadaan darurat: git push --no-verify.
+set -euo pipefail
+exec "$(git rev-parse --show-toplevel)/scripts/ci.sh"
