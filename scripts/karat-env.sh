@@ -98,7 +98,9 @@ encryption_line=
 #    disalin dari oracle: boot Desk mengirim key itu hanya bila ada di frappe.conf (boot.py:load_conf_settings).
 mkdir -p "$SITES_DIR/$SITE"
 #    `redis_cache` wajib eksplisit (M2-D1): default upstream redis://127.0.0.1:13311 tidak dipakai diam-diam.
-cat >"$SITES_DIR/common_site_config.json" <<EOF
+#    Ditulis lewat file sementara + mv: Karat yang sedang jalan membaca ulang config tiap 60 detik
+#    (config.py:_cached_get_site_config) dan tidak boleh melihat file yang baru setengah ditulis.
+cat >"$SITES_DIR/common_site_config.json.tmp" <<EOF
 {
  "db_host": "127.0.0.1",
  "db_port": 3320,
@@ -107,7 +109,7 @@ cat >"$SITES_DIR/common_site_config.json" <<EOF
  "socketio_port": 9000
 }
 EOF
-cat >"$SITES_DIR/$SITE/site_config.json" <<EOF
+cat >"$SITES_DIR/$SITE/site_config.json.tmp" <<EOF
 {
  "db_name": "$DB",
  "db_password": "$DB_PASS",
@@ -116,5 +118,7 @@ cat >"$SITES_DIR/$SITE/site_config.json" <<EOF
  "developer_mode": 0$encryption_line
 }
 EOF
+mv "$SITES_DIR/common_site_config.json.tmp" "$SITES_DIR/common_site_config.json"
+mv "$SITES_DIR/$SITE/site_config.json.tmp" "$SITES_DIR/$SITE/site_config.json"
 echo "$SITE" >"$SITES_DIR/currentsite.txt"
 echo "siap: KARAT_SITES=$SITES_DIR KARAT_ASSETS=var/assets KARAT_APPS=var/apps, site $SITE (DB $DB, Redis $REDIS_CACHE)"
