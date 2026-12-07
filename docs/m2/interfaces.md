@@ -187,7 +187,7 @@ pub type ApiHandler = for<'a> fn(&'a mut Ctx, ApiArgs) -> BoxFuture<'a, MethodRe
 | Tahap | Antarmuka | Sketsa dari plan/catatan |
 | --- | --- | --- |
 | S3 | **Selesai**: bagian 8 | — |
-| S5 | `karat_meta::query_env` (`QueryEnv` untuk `Ctx`), `karat_db::query::{mysqldb, exec}` | `get_query` async, `run(BuiltQuery, RunOpts)`, `pluck`/`as_list`/`debug` |
+| S5 (**selesai**) | `karat_meta::query_env::{CtxEnv, AdminQueryEnv}`, `karat_db::query::{ast, dynamic, mysqldb, exec}` | Lihat bagian 10 |
 | S7 | `karat_db::query::dbutil` (`get_value`, `get_values`, `get_single_value`, `exists`, `count`, ...), `Tx::{savepoint, rollback_to, release_savepoint}` | query.md 7.2 |
 | S8 | `karat_perm::{roles, rights, role, user_perm, share, check, errors, fields, query, cache, boot}`, `karat_sdk::perm_hooks::{HasPermissionHook, QueryConditionHook}` | perm.md 7.2 |
 | S11 | router `karat_http::api::route`, `api_handle`, `ParamType::Union(&[Atom])`, `MethodSpec::call`, `MethodCaller` registry | api.md 7.2–7.3 |
@@ -268,6 +268,55 @@ site oracle, mengosongkan `<DB>|*` setiap kali DB dipulihkan, dan memakai penand
 `karat.fixture-hash`. `scripts/ci.sh` tahap rust mengekspor `KARAT_TEST_REDIS` (uji `crates/karat-db/tests/
 cache_redis.rs`, prefix acak `karat_test_<pid>_<n>|`); tahap oracle juga `make redis-up`; tahap difftest/e2e-karat
 mensyaratkan PING.
+
+## 10. Mesin query fondasi (tahap S5, FR-DB-1, FR-DB-4, FR-PERM-5 mesin)
+
+```rust
+// karat_db::query
+pub enum Access { Ignore, Perm }                                  // Perm: env.perm() wajib berisi
+pub struct GetQuery<'a> { doctype, fields, filters, or_filters, order_by, group_by, limit, offset, distinct,
+    access, mode, parent_doctype, reference_doctype, ignore_user_permissions }   // GetQuery::new(dt, &fields)
+pub async fn get_query(q: &GetQuery<'_>, env: &mut dyn QueryEnv) -> QueryResult<SelectQuery>;
+impl SelectQuery {
+    pub fn ast(&self) -> &ast::Select; pub fn statement(&self) -> SelectStatement;
+    pub fn check_columns(&self) -> QueryResult<()>;               // allowlist FR-DB-4, tiruan 1054 (M2-D8)
+    pub fn build(&self) / sql(&self) -> Result<(String, Vec<Value>), DbError>;   // sql(): + LIMIT literal QRY-3
+    pub fn count_statement(&self) -> SelectStatement; pub fn select_column(&mut self, col: &str);
+    pub selects_own_name: bool; pub name_field_injected: bool; pub mask_doctype: Option<String>;
+    pub masked: Vec<MaskedField>;
+}
+pub struct DatabaseQuery<'a> { pub doctype: &'a str }
+impl DatabaseQuery<'_> {
+    pub async fn execute(&self, env, args: &ExecuteArgs, log: &mut Vec<String>) -> QueryResult<QueryOutput>;
+    pub async fn execute_dicts(&self, env, args) -> QueryResult<Vec<Row>>;    // pemanggil internal
+    pub async fn get_query(&self, env, args) -> QueryResult<Option<SelectQuery>>;   // run=0, None = ignore_ddl
+}
+pub async fn run_list(env, doctype, args) -> QueryResult<Vec<Row>>;          // frappe.get_all
+// exec
+pub struct RunOpts<'a> { as_dict, pluck, update: Option<&'a Json>, debug }
+pub enum QueryOutput { Dicts(Vec<Row>), Lists(Vec<Vec<Value>>), Pluck(Vec<Value>) }   // to_json()
+pub async fn exec::run(q: &SelectQuery, env, opts: &RunOpts, log: &mut Vec<String>) -> QueryResult<QueryOutput>;
+pub fn exec::mask_field_value(f: &MaskedField, v: &Value) -> Value;
+// ast: TableRef{doctype, alias}, Column, Term{Col, Star, Val, Func{name: &'static str, args}, Arith},
+//      Criterion{Cmp, In, Like{escape}, Between, Null, All, Any, InSelect, Raw}, Join{Left|Inner}, Select, Dir
+// dynamic: parse(field, doctype, meta, allow_tab_notation) -> Option<DynamicField{Child|Link}>, LinkAliases,
+//          join_child(&mut Select, child, parent, parentfield), join_link(&mut Select, &mut LinkAliases, env,
+//          Option<LinkPerm>, target, link_fieldname) -> TableRef   // kondisi permission target di ON
+// mysqldb: Clause, unknown_column(x, clause), table_missing(dt), check_columns(&Select, &TableColumns)
+// administrator_doc_plan(meta, doctype) -> DocPlan                 // STUB S-QUERY-01, dipakai AdminQueryEnv
+```
+
+- `karat_core::ExcType::from_mysql_errno(errno)` dan `FrappeError::mysqldb(errno, msg)`: kelas mysqlclient untuk
+  setiap error server; `From<DbError>`/`From<sqlx::Error>` sudah memakainya (S-HTTP-16 lama ditutup).
+- Lingkungan request: `karat_meta::query_env::CtxEnv::new(ctx)` (tanpa permission) dan
+  `AdminQueryEnv::new(ctx)` (Administrator dari meta; user lain D-4 S-QUERY-01). S8/S9 mengganti `AdminQueryEnv`
+  dengan struct `karat-perm` yang mengimplementasikan `QueryEnv` + `QueryPermission`.
+- Pesan `debug`/`Syntax error in query` dikembalikan lewat `log`; pemanggil memindahkannya ke `ctx.debug_log`
+  (lingkungan memegang `&mut Ctx`, jadi `log` dibuat lokal lalu `ctx.debug_log.extend(log)`).
+- Untuk S6/S7: field/filter/order pada tabel lain dibangun sebagai `Term::col(&TableRef, f)`; namespace dan
+  allowlist otomatis. `Selected.alias` dipakai `check_columns` sebagai alias SELECT (ORDER BY/GROUP BY). Label
+  ekspresi tanpa alias (query.md 7.3) dipasang S6 sebagai alias item SELECT. `Engine.name_field_injected` diisi
+  bersama `ChildQuery`; pemeriksaan 417 dengan distinct/group_by/agregat (`COUNT/SUM/AVG/MAX/MIN`) sudah ada.
 
 ## Uji dan lingkungan
 

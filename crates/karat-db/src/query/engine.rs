@@ -173,6 +173,15 @@ struct Engine<'a> {
     field_aliases: Vec<String>,
     table: TableRef,
     sel: Select,
+    /// `query._name_field_injected` (child query tanpa `name` di fields; diisi bersama `ChildQuery`).
+    name_field_injected: bool,
+}
+
+/// `getattr(f, "is_aggregate", False)` untuk item SELECT (fungsi agregat pypika).
+fn has_aggregate(sel: &Select) -> bool {
+    sel.select.iter().any(|s| {
+        matches!(&s.term, Term::Func { name, .. } if matches!(*name, "COUNT" | "SUM" | "AVG" | "MAX" | "MIN"))
+    })
 }
 
 /// `frappe.get_meta(doctype)` lewat lingkungan; DocType tidak ada -> `DoesNotExistError` seperti
@@ -258,6 +267,7 @@ pub async fn get_query(q: &GetQuery<'_>, env: &mut dyn QueryEnv) -> QueryResult<
         field_aliases: Vec::new(),
         table: TableRef::doctype(q.doctype),
         sel: Select::new(q.doctype),
+        name_field_injected: false,
     };
     let selects_own_name = e.apply_fields()?;
     e.apply_where()?;
@@ -298,6 +308,15 @@ pub async fn get_query(q: &GetQuery<'_>, env: &mut dyn QueryEnv) -> QueryResult<
         Some(o) => e.apply_order_by(o)?,
     }
     add_permission_conditions(&mut e, env).await?;
+    // `_name_field_injected` dengan distinct/group_by/agregat: baris tanpa `name` tidak bisa dipetakan ke child.
+    if e.name_field_injected
+        && (q.distinct || q.group_by.is_some_and(py::truthy) || has_aggregate(&e.sel))
+    {
+        return Err(QueryError::throw(
+            ExcType::ValidationError,
+            "Child table fields need 'name' in `fields` when using distinct or aggregate queries.",
+        ));
+    }
     let columns = table_columns(env, &e.sel).await?;
     let (mask_doctype, masked) = match &e.applied {
         Some(a) => (Some(q.doctype.to_owned()), a.select.masked.clone()),
@@ -307,7 +326,7 @@ pub async fn get_query(q: &GetQuery<'_>, env: &mut dyn QueryEnv) -> QueryResult<
         ast: e.sel,
         columns,
         selects_own_name,
-        name_field_injected: false,
+        name_field_injected: e.name_field_injected,
         mask_doctype,
         masked,
         literal_limit: None,

@@ -129,7 +129,7 @@ impl DatabaseQuery<'_> {
         }
         let meta = require_meta(env, self.doctype).await?;
         if meta.is_virtual() {
-            // STUB S-QUERY-02: DocType virtual memanggil `controller.get_list`.
+            // STUB S-QUERY-04: DocType virtual memanggil `controller.get_list` (`_handle_virtual_doctype`).
             return Err(QueryError::unsupported(format!(
                 "get_list DocType virtual {}",
                 self.doctype
