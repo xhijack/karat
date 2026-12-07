@@ -232,8 +232,9 @@ yang hanya menerima `Ctx` (pipeline memasukkannya ke `ctx.ext` di setiap request
 `Param::with_default(.., ParamType::IntOrBool)`), `frappe.desk.listview.get_list_settings` (`listview.rs`,
 serializer umum `karat_doc::as_dict` sejak S8), `frappe.model.utils.user_settings.get/save` (`user_settings.rs`).
 
-Registry (`karat-http`): `ParamType::IntOrBool` (pydantic `int | bool` lax, dicek ke oracle) dan
-`Param::with_default` (default bukan `None`: `None` ditolak, pesan tanpa `| None`).
+Registry (`karat-http`): `ParamType::IntOrBool` (pydantic `int | bool` lax, dicek ke oracle),
+`ParamType::StrOrListOfDict` (`str | list[dict[str, Any]]`, tahap S9), dan `Param::with_default` (default bukan
+`None`: `None` ditolak, pesan tanpa `| None`).
 
 Uji: `crates/karat-meta/tests/meta_db.rs` (`KARAT_TEST_SITES`, bundle KT Simple/Page/KT Parent/DocShare/User
 Type/Web Page byte demi byte dengan fixture oracle, kustomisasi dalam transaksi yang di-rollback),
@@ -312,10 +313,11 @@ event, websocket lewat TCP), `tests/socketio_db.rs` (`KARAT_TEST_SITES`, sesi `k
 | `session_defaults::METHOD` | `session_default_settings.py:get_session_default_values` | `message` string `json.dumps` Python (`py_json_dumps`); baris `Session Default` hanya untuk Administrator `en` (S-MISC-01) |
 | `desk_page::METHOD` (`allow_guest`, `name: str`) | `desk/desk_page.py:getpage`/`get`, `page.py:is_permitted`/`load_assets`/`as_dict`/`get_island_name`, `custom_role.py:get_custom_allowed_roles` | body `docs` lewat `ctx.set_response("docs", ...)` dan `Ok(None)`; tidak diizinkan: `ctx.response["403"] = 1` + `PermissionError`; Jinja `desktop` dari rekaman ber-guard (S-MISC-02, `scripts/record-page-desktop.sh`), cabang lain S-MISC-03 |
 | `notification_log::METHOD` (`limit: int = 20`, `read: int \| None`) | `notification_log.py:get_notification_logs`, `utils/__init__.py:add_user_info` | `frappe.get_list` lewat `karat_db::query::DatabaseQuery` (`*` = `permitted_fields`, DEV-14), `user_info` selalu objek |
+| `route_history::METHOD` (`routes: str \| list[dict[str, Any]]`, tahap S9) | `desk/doctype/route_history/route_history.py:deferred_insert`, `utils/data.py:parse_json` | respons `{}`; `karat_desk::deferred_insert::{deferred_insert, queued}` = `frappe/deferred_insert.py` (antrean in-process per site, tanpa `save_to_db`, S-MISC-04) |
 
 Uji: `crates/karat-desk/tests/misc_db.rs` (`KARAT_TEST_SITES`, log dan Session Default dalam transaksi yang
-di-rollback). Skenario `read/{getpage_variants,misc_guest,notification_logs_variants,session_default_values_variants}`
-dan `read/getpage_guest_not_found` (M2).
+di-rollback). Skenario `read/{getpage_variants,misc_guest,notification_logs_variants,session_default_values_variants}`,
+`desk/route_history`, dan `read/getpage_guest_not_found` (M2).
 
 ## Dokumen: `getdoc` dan `savedocs` (tahap S8)
 
@@ -401,8 +403,10 @@ Pengganti `frappe.local`, dibuat pipeline per request.
 ## Error: `karat_core::{ExcType, FrappeError}`
 
 - `ExcType` memuat semua kelas `frappe/exceptions.py` (induk dan `http_status_code` persis, status diwarisi) plus
-  builtin yang terlihat dari luar (`TypeError`, `AttributeError`, `KeyError`, `ValueError`, `Exception`) dan
-  `NotImplementedError` 501 (D-4). `name()` = `exc_type`, `qualified_name()` = awal baris `exception`.
+  builtin yang terlihat dari luar (`TypeError`, `AttributeError`, `KeyError`, `ValueError`, `Exception`),
+  `JSONDecodeError` (`json.decoder`) dan `OrjsonJSONDecodeError` (`orjson`, `exc_type` juga `JSONDecodeError`;
+  macro menerima `Varian as "NamaPython"`), dan `NotImplementedError` 501 (D-4). `name()` = `exc_type`,
+  `qualified_name()` = awal baris `exception`.
 - `FrappeError::new(exc, msg)` = `raise exc(msg)` tanpa `_server_messages`; `FrappeError::throw(exc, msg)` =
   `frappe.throw` tanpa akses `Ctx` (pesan dimasukkan saat ditangani); `FrappeError::not_implemented(fitur)`;
   `FrappeError::internal(err)` (500). `?` pada `sqlx::Error` dan `DbError` menghasilkan 500.
@@ -429,6 +433,7 @@ dua. `clean_html` versi M1 (`S-HTTP-15`).
 | `as_json(&Json)` | `frappe.as_json` default (indent 1) |
 | `py_json_dumps(&Json)` | `user_settings`, `last_known_versions` (`", "`/`": "`, `ensure_ascii`) |
 | `orjson_float`, `py_float_repr` | format float tunggal |
+| `orjson_loads(&str)`, `parse_json(&Json)` | `orjson.loads` dan `frappe.parse_json` (`utils/data.py`): gagal -> `ExcType::OrjsonJSONDecodeError` (`exc_type` `JSONDecodeError`, baris `orjson.JSONDecodeError: ...`, pesan gaya yyjson, DEV-16). `json.loads` modul Python (pesan DEV-11) ada di `karat_meta::user_settings::json_loads` |
 
 `Value::to_json()` memberi tipe JSON oracle (Datetime `str()`, Time `format_timedelta` dengan quirk `1e-06`,
 NaN -> null). Diuji terhadap fixture Python oracle `crates/karat-core/tests/data/json_fixtures.json`
