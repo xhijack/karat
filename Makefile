@@ -1,10 +1,10 @@
-.PHONY: help upstream oracle-up oracle-down oracle-reset check test difftest e2e record-har serve ci ci-full hooks karat-env
+.PHONY: help upstream oracle-up oracle-down oracle-reset check test difftest difftest-self difftest-check e2e e2e-karat record-har serve ci ci-full hooks karat-env
 
 # compose.yaml mewajibkan ORACLE_IMAGE; turunkan dari UPSTREAM.md untuk target selain oracle-up.
 export ORACLE_IMAGE ?= $(shell oracle/image.sh 2>/dev/null)
 
 help: ## Daftar target
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
+	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
 
 upstream: ## Clone/patok upstream ke reference/ (TAG=v16.x.y opsional)
 	scripts/fetch-upstream.sh $(TAG)
@@ -26,15 +26,24 @@ check: ## fmt, clippy, test
 test: ## Unit test
 	cargo test --workspace
 
-difftest: ## Jalankan skenario difftest terhadap oracle dan Karat
-	cargo run -q -p karat-difftest -- scenarios
+difftest: ## Difftest oracle vs Karat: pulihkan DB, Karat di :8022, bandingkan (ARGS=--only ...)
+	scripts/difftest.sh $(ARGS)
+
+difftest-self: ## Self-check: semua skenario terhadap oracle di kedua sisi (ARGS=...)
+	scripts/difftest.sh --self-check $(ARGS)
+
+difftest-check: ## Validasi skema skenario tanpa server
+	cargo run -q -p karat-difftest -- --check
 
 e2e/node_modules: e2e/package.json
 	cd e2e && npm install && npx playwright install chromium
 	touch $@
 
-e2e: e2e/node_modules ## Playwright Desk (TARGET=oracle|karat)
-	cd e2e && npx playwright test --project=desk
+e2e: e2e/node_modules ## Playwright Desk terhadap server yang sudah jalan (TARGET=oracle|karat)
+	cd e2e && npx playwright test --project=reach --project=desk
+
+e2e-karat: e2e/node_modules ## Pulihkan karat_dev, nyalakan Karat :8021, Playwright TARGET=karat
+	scripts/e2e-karat.sh
 
 record-har: e2e/node_modules ## Rekam HAR Desk dari oracle lalu tulis docs/desk-contract.md
 	cd e2e && TARGET=oracle npx playwright test --project=record-har
@@ -43,7 +52,7 @@ record-har: e2e/node_modules ## Rekam HAR Desk dari oracle lalu tulis docs/desk-
 ci: ## CI lokal tahap cepat: rust + audit (ADR 0001)
 	scripts/ci.sh
 
-ci-full: ## CI lokal lengkap: + oracle-up, e2e oracle dan Karat
+ci-full: ## CI lokal lengkap: + oracle-up, e2e oracle, difftest, e2e Karat
 	scripts/ci.sh full
 
 hooks: ## Pasang hook pre-push yang menjalankan make ci

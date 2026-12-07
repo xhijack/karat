@@ -22,7 +22,8 @@ test("slice Desk KT Simple", async ({ page }) => {
   await expect(page.locator(".list-row-container, .no-result").first()).toBeVisible();
 
   await page.goto("/desk/kt-simple/new");
-  const title = `E2E ${Date.now()}`;
+  // Data uji di oracle hanya KT Simple berjudul research-/e2e- (docs/m1/decisions.md).
+  const title = `e2e-${Date.now()}`;
   await page.locator('[data-fieldname="title"] input').fill(title);
   await page.locator('[data-fieldname="qty"] input').fill("3");
   const created = await save(page);

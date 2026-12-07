@@ -1,0 +1,255 @@
+# Difftest
+
+Harness pembanding Karat dengan oracle Frappe (SPEC "Strategi testing", "Cara kerja difftest",
+"Normalisasi", "Aturan suite"). Kode: `crates/karat-difftest`. Skenario: `scenarios/`. Harness proses:
+`scripts/difftest.sh`, `scripts/e2e-karat.sh`, fungsi bersama di `scripts/harness.sh`.
+
+## Menjalankan
+
+| Perintah | Isi |
+| --- | --- |
+| `make difftest-check` | Validasi skema semua skenario tanpa server (dipakai tahap CI `rust`) |
+| `make difftest-self` | Self-check: kedua sisi = oracle. Wajib hijau untuk setiap skenario |
+| `make difftest` | Oracle vs Karat: pulihkan DB oracle dan DB `karat_difftest`, nyalakan Karat di `127.0.0.1:8022`, bandingkan, matikan |
+| `make e2e-karat` | Pulihkan `karat_dev`, nyalakan Karat di `127.0.0.1:8021` dan `[::1]:8021`, Playwright `TARGET=karat` |
+| `scripts/ci.sh difftest` | Tahap CI: self-check, lalu oracle vs Karat dengan `--milestone M1` |
+
+Argumen tambahan untuk binary lewat `ARGS`, mis. `make difftest ARGS="--only desk/savedocs --dump target/dt"`.
+
+Opsi binary `karat-difftest [ROOT]` (default `scenarios`):
+
+| Opsi | Arti |
+| --- | --- |
+| `--check` | Validasi saja: skema YAML, nama = path, path `expect_same`, variabel terdefinisi, regex, nama tabel, rujukan `DEV-n` ada di `docs/deviations.md`, user dikenal |
+| `--self-check` | Sisi B = oracle (label `oracle#2`), DB sisi B = DB oracle |
+| `--only TEKS` | Hanya skenario yang namanya memuat TEKS (boleh diulang) |
+| `--milestone Mn` | Skenario dengan milestone di atas `Mn` tetap dijalankan dan dilaporkan, tetapi tidak menentukan exit code. Diabaikan pada `--self-check` |
+| `--oracle-url`, `--oracle-host` | Default `http://127.0.0.1:8020`, `oracle.localhost` (env `DIFFTEST_ORACLE_URL`/`_HOST`) |
+| `--oracle-db` | `mysql://root:…@127.0.0.1:3320/<db site>` (env `DIFFTEST_ORACLE_DB`; script mengisinya) |
+| `--karat-url`, `--karat-host` | Default `http://127.0.0.1:8022`, `karat.localhost` |
+| `--karat-db` / `--karat-sites` | URL DB Karat, atau dibaca dari `<sites>/common_site_config.json` + `<sites>/<host>/site_config.json` (default `var/sites-difftest`) |
+| `--dump DIR` | Tulis dokumen respons ternormalisasi per langkah per sisi (`DIR/<skenario>/<NN>-<sisi>.json`) |
+| `--repeat N` | Ulangi suite N kali (uji determinisme) |
+
+Exit code: 0 semua skenario yang menentukan lulus, 1 ada yang gagal, 2 skenario tidak valid atau konfigurasi
+salah.
+
+Env `scripts/difftest.sh`:
+
+- `DIFFTEST_RESTORE`: `all` (default oracle vs Karat) memulihkan `fixtures/snapshot.sql.gz` ke DB site
+  oracle (DROP + CREATE + impor, ~30 detik) lalu `redis-cli FLUSHALL` di `redis-cache` oracle, dan memulihkan
+  DB Karat lewat `scripts/karat-env.sh` (DB di-drop dulu, aset tidak disalin ulang). `karat`: hanya DB
+  Karat. `0`: tanpa pemulihan (default self-check).
+- `DIFFTEST_PORT` (8022), `DIFFTEST_DB` (`karat_difftest`), `DIFFTEST_SITES_DIR` (`var/sites-difftest`).
+- `KARAT_NO_BUILD=1`: pakai `target/debug/karat` yang ada.
+
+Karat selalu dinyalakan ulang setelah DB dipulihkan, karena sesi dan cache Karat M1 in-process (D-1, G7).
+Script menolak jalan bila port sudah dipakai proses lain, supaya tidak membandingkan server yang salah.
+Bila Karat tidak menjawab ping, skenario tetap dijalankan (laporan menunjukkan semuanya merah) dan exit
+code 1. Log server: `target/difftest/karat-serve.log`, `target/e2e-karat/karat-serve.log`.
+
+`scripts/e2e-karat.sh`: `E2E_KARAT_PORT` (8021), `E2E_KARAT_DB` (`karat_dev`), `E2E_KARAT_SITES_DIR`
+(`var/sites`), `E2E_KARAT_FORCE` (1: `FORCE=1 scripts/karat-env.sh`, 0: hanya DB, untuk menguji harness
+dengan DB pribadi). Memulihkan `karat_dev` hanya boleh dari harness ini; `restore_karat_db` menolak
+`karat_dev` kecuali `ALLOW_KARAT_DEV=1`.
+
+G6 (`karat.localhost` resolve ke `::1`): diperiksa 7 Des 2026 dengan server uji yang hanya bind `127.0.0.1`
+dan yang hanya bind `::1`. Chromium Playwright menjangkau `http://karat.localhost:<port>` pada keduanya
+(Chromium memetakan `*.localhost` ke loopback dan mencoba alamat berikutnya). Project Playwright `reach`
+(`e2e/tests/reach.spec.ts`) memeriksa ini setiap run sebelum project `desk`.
+
+## Alur satu langkah
+
+1. Render request per sisi: `${var}` diganti nilai sisi itu (hasil `capture` sisi itu).
+2. Kirim ke sisi A (oracle), lalu sisi B. Serial, tidak paralel (login paralel Administrator bisa 500 di
+   oracle). Satu koneksi TCP per request, header `Host` eksplisit, tanpa `Accept-Encoding`.
+3. `Set-Cookie` diterapkan ke jar sisi itu seperti browser (cookie ber-`Expires` lampau atau `Max-Age<=0`
+   dihapus). Nilai `sid` dicatat sebagai rahasia `<SID>`.
+4. `capture` diambil dari respons mentah.
+5. Normalisasi (di bawah), lalu setiap path `expect_same` dibandingkan.
+6. `db_check`: tabel di-dump dari kedua DB, dinormalisasi, dibandingkan.
+
+Sebelum langkah pertama, bila `as` diisi, harness login di kedua sisi (`POST /api/method/login` JSON).
+Login setup dicoba ulang dua kali bila 500/502/503/504 atau gagal koneksi. Setelah langkah terakhir,
+harness logout (hasilnya diabaikan) supaya sesi tidak menumpuk.
+
+## Format skenario
+
+Format SPEC lampiran C, diperluas. Field yang tidak dikenal ditolak.
+
+```yaml
+name: desk/savedocs            # wajib sama dengan path relatif tanpa .yaml
+as: Administrator              # opsional; kosong = Guest. User lain: user_limited@example.com, user_perm@example.com
+milestone: M1                  # opsional, default M1 (lihat "Milestone gerbang")
+description: …                 # opsional
+headers: { Accept: application/json }   # header semua langkah; header langkah menimpa (nama tidak peka huruf)
+vars: { title: e2e-difftest-x }         # variabel awal, sama di kedua sisi
+ts_tolerance: 300              # detik, untuk cek pergeseran timestamp (default 300)
+steps:
+  - name: savedocs insert
+    request:
+      method: POST             # GET POST PUT PATCH DELETE QUERY OPTIONS HEAD
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      query: { _: "1" }        # encodeURIComponent (spasi %20), seperti GET Desk
+      form:                    # URLSearchParams (spasi +); objek/array di-JSON.stringify
+        doc: { doctype: KT Simple, title: "${title}", qty: 3 }
+        action: Save
+      # json: {...}            # atau body JSON
+      # body: "..."            # atau body mentah (Content-Type lewat headers)
+    expect_same: [status, headers.content-type, body, raw]
+    unordered: [body.message.roles]     # array yang dibandingkan sebagai multiset
+    capture:
+      docname: body.docs[0].name
+      csrf: { path: raw, regex: 'csrf_token = "([^"]+)"', secret: CSRF }
+    db_check:
+      - tabKT Simple
+      - { table: tabVersion, where: "docname = '${docname}'" }
+    deviation: DEV-7           # perbedaan di langkah ini disengaja (docs/deviations.md)
+```
+
+Variabel bawaan per sisi: `host` (header Host), `origin` (`http://<host>:<port>`, seperti header `Origin`
+browser), `user`, `run_id` (sama di kedua sisi, detik Unix awal run). String yang isinya persis `${x}`
+diganti nilai JSON apa adanya (angka tetap angka); di tempat lain disisipkan sebagai teks. `$${` menulis
+`${`. Content-Type default: `application/json` untuk `json`, `application/x-www-form-urlencoded;
+charset=UTF-8` untuk `form`. Cookie jar dikirim otomatis bila langkah tidak menulis header `Cookie`.
+
+### Path
+
+| Path | Nilai |
+| --- | --- |
+| `status` | Status HTTP (angka) |
+| `headers.<nama>` | Array nilai header (nama huruf kecil). `set-cookie` diurutkan: dibandingkan sebagai multiset, karena urutan cookie hapus Frappe berasal dari `set()` Python |
+| `cookies`, `cookies.<nama>` | Isi jar setelah respons diterapkan (urutan sesuai browser) |
+| `body`, `body.<path>` | Body JSON (bila `Content-Type` memuat `json`), selain itu string. Segmen `.key`, `[0]`, `["key.titik"]`, `$keys` (daftar key berurutan), `$len` |
+| `raw` | Teks body utuh setelah normalisasi: menangkap urutan key, spasi, escape, dan format angka byte per byte |
+
+Path yang tidak ada di kedua sisi dianggap sama. Bila `raw` dan path `body` sama-sama berbeda, selisih `raw`
+diringkas menjadi satu baris.
+
+## Perbandingan
+
+Ketat. Objek harus punya key yang sama dengan **urutan yang sama** (D-11: urutan sisip orjson), angka int
+dan float dibedakan (`0` ≠ `0.0`), angka lain dibandingkan persis. Format teks angka selain itu (mis.
+`1e+16` vs `1e16`, gaps C13) hanya terlihat lewat `raw`. Catatan: `docs/deviations.md` DEV-3 ("urutan key
+JSON tidak dijamin sama", M0) bertentangan dengan D-11; harness mengikuti D-11.
+
+Diff dilaporkan per daun: `body.docs[0].qty: oracle=3 karat="3"`, key yang hanya ada di satu sisi, panjang
+array, urutan key, dan untuk string panjang posisi karakter pertama yang berbeda dengan konteksnya (paling
+banyak 25 baris per path). Placeholder di diff dijelaskan dengan baris `legenda <H1>: oracle="…" karat="…"`.
+
+## Normalisasi
+
+Tiga tahap, sama untuk respons dan dump tabel:
+
+1. **Parse.** Body JSON di-parse. `_server_messages` dan `_debug_messages` (string JSON berisi array string
+   JSON) di-parse dua lapis; bila bentuknya bukan string, nilainya dibungkus `{"<bukan-string>": …}`
+   supaya perbedaan tipe tetap terlihat.
+2. **Masker.**
+   - `exc` tingkat atas → `<EXC>` (isinya diabaikan, keberadaannya tetap dibandingkan; DEV-1).
+   - `__frappe_exc_id` di mana pun → `<EXC_ID>`, juga di `raw`.
+   - Nilai `sid` yang dikirim sisi itu → `<SID>`. `sid=Guest` tetap literal.
+   - Capture ber-`secret` (mis. token CSRF) → `<NAMA>`.
+   - Origin dan host sisi → `<ORIGIN>`, `<HOST>` (mis. `WWW-Authenticate: … http://<HOST>/.well-known/…`).
+3. **Token.**
+   - Timestamp `YYYY-MM-DD HH:MM:SS[.f]` (juga dengan `T`) → `<TSn>`. Bernomor per nilai, sehingga relasi
+     tetap terjaga: insert harus punya `creation == modified` di kedua sisi. Presisi ikut placeholder:
+     `<TSn>` untuk 6 digit mikrodetik (format Frappe), `<TSn:s>` tanpa pecahan, `<TSn:fK>` untuk K digit,
+     `<TSn:TK>` untuk pemisah `T`.
+   - HTTP-date (`Expires` cookie) → `<HTTPDATE>`.
+   - Nama hash → `<Hn>`. Dikenali bila sebuah string **seluruhnya** berbentuk hash (10 karakter `[0-9a-v]`
+     dengan minimal satu huruf, dari `model/naming.py: make_autoname("hash")`, atau 56 hex dari
+     `frappe.generate_hash`), atau bila token di dalam teks berbentuk hash dan memuat angka. Kata biasa
+     seperti `must-revalidate` tidak disamarkan. Hash tanpa angka (~1% nama) tetap dikenali sebagai nilai
+     utuh, lalu kemunculannya di `raw` ikut dipetakan. Angka 10 digit (epoch) bukan hash.
+   - Nomor dibagikan menurut urutan kemunculan **per sisi**, dengan walk ber-key terurut (jadi tidak
+     bergantung urutan emisi), dan bertahan selama satu skenario: `<H1>` di langkah 1 dan langkah 3 adalah
+     dokumen yang sama.
+   - **Nilai bersama tetap literal.** Token yang muncul di kedua sisi pada langkah yang sama tidak
+     disamarkan: nama DocField, `creation` seed, dan nilai lain dari snapshot tetap dibandingkan persis.
+     Pada self-check, dokumen yang dibuat sisi A dan B sama-sama terlihat di list kedua sisi, sehingga tetap
+     literal dan sama.
+
+**Cek pergeseran timestamp.** Setelah path sama, timestamp mentah kedua sisi dipasangkan menurut posisinya
+dan harus berselisih ≤ `ts_tolerance` (default 300 detik). Ini menangkap zona waktu yang salah (gaps G2,
+geser 7 jam) walau keduanya sudah menjadi `<TSn>`. Path `unordered` tidak dicek.
+
+## db_check
+
+Dump lewat protokol teks MariaDB, jadi nilainya persis teks server (`decimal(21,9)` → `1000.500000000`,
+`datetime(6)` lengkap). Kolom menurut urutan tabel, baris `ORDER BY creation, name` bila kolomnya ada
+(urutan insert sama di kedua sisi walau nama hash berbeda), selain itu semua kolom. Hasilnya array objek yang
+dinormalisasi dan dibandingkan seperti body (`db[tabKT Simple][3].qty: …`). Oracle dibaca sebagai root lewat
+`127.0.0.1:3320`. DB Karat dibaca dengan kredensial site.
+
+Tabel penuh hanya sama bila kedua DB baru dipulihkan dari snapshot dan menerima tulisan yang sama, karena
+itu `make difftest` memulihkan keduanya. Pada self-check kedua sisi membaca DB yang sama.
+
+## Self-check
+
+`--self-check` menjalankan setiap langkah dua kali ke oracle (sisi A lalu B) dengan dua sesi terpisah.
+Lulus berarti payload benar terhadap oracle dan normalisasinya menyamakan semua yang memang acak (nama,
+timestamp, sid). `--repeat 2` menguji determinisme antar run. Skenario harus tahan terhadap keadaan oracle:
+self-check biasanya jalan tanpa pemulihan, terhadap oracle hidup yang berisi data riset dan e2e. Langkah baca
+setelah langkah tulis tetap stabil karena sisi A dan B membaca keadaan yang sama (tulisan langkah itu sudah
+terjadi di keduanya).
+
+Hasil 7 Des 2026 terhadap oracle hidup: 26 skenario, 73 langkah (termasuk `read/lifecycle_*` dari tahap
+S1), semua lulus, juga dengan `--repeat 2`.
+
+## Milestone gerbang dan deviasi
+
+- `milestone` skenario (default M1) adalah milestone yang mewajibkan skenario itu lulus terhadap Karat.
+  Dengan `--milestone M1` (tahap CI `difftest`, variabel `KARAT_MILESTONE`), skenario M2 ke atas tetap
+  dijalankan dan kegagalannya dicetak `GAGAL (di luar milestone gerbang…)`, tetapi tidak menggagalkan
+  tahap. Self-check selalu mewajibkan semua skenario.
+- Langkah dengan `deviation: DEV-n` yang berbeda dilaporkan `DEV`, tidak `FAIL`. Rujukan wajib ada di
+  `docs/deviations.md` (dicek `--check`). Self-check tetap mewajibkan langkah itu sama.
+- Skenario tidak boleh dihapus, dilonggarkan, atau di-skip supaya hijau (SPEC "Aturan suite").
+
+## Suite M1
+
+Payload persis seperti Desk v16.63.1: dari HAR (`docs/desk-contract.md`) dan, untuk `savedocs` update yang
+tidak ada di HAR, ditangkap Playwright terhadap oracle 7 Des 2026 (insert membawa `qty` angka; update membawa
+dokumen hasil `getdoc` + `__last_sync_on` + `__unsaved`). Header XHR Desk: `Accept: application/json`,
+`X-Frappe-CMD: ""`, `X-Requested-With: XMLHttpRequest`, `X-Frappe-Doctype` bila ada, `Origin` pada POST/QUERY.
+Tanpa kunjungan `/desk` sesi belum punya token CSRF, sehingga POST lolos tanpa header token
+(`auth.py: HTTPRequest.validate_csrf_token`); alur CSRF diuji bersama boot `/desk` di tahap boot.
+
+| Skenario | Isi |
+| --- | --- |
+| `desk/login` | Request Guest pertama (cookie Guest), `POST login` form `cmd=login` seperti `/login` (dedup `user_lang`), sesi langsung dipakai |
+| `desk/login_json` | Login JSON tanpa cookie (lima cookie termasuk `user_lang`) |
+| `desk/login_failed` | Password salah, user tidak ada, password kosong (401, `WWW-Authenticate`, tanpa cookie), Guest ditolak 403 |
+| `desk/logout` | `POST logout` tanpa body seperti `desk.js`, cookie hapus (multiset) dan jar kosong, lalu 403 |
+| `desk/list_view` | `getdoctype`, `get_list_settings`, `get_list` List Filter, `QUERY reportview.get`, `QUERY user_settings.save` ×2, `get_count` (HAR #115-#129) |
+| `desk/form_new` | `getdoctype`, `getdoc name=new` |
+| `desk/savedocs` | Insert, `getdoc`, update qty 3→5, `getdoc` dengan Version; `db_check` `tabKT Simple` dan `tabVersion` setelah insert dan update |
+| `desk/after_desk_load` | `get_session_default_values`, `getpage desktop`, `get_notification_logs` |
+| `read/ping` | Guest, cookie Guest |
+| `read/getdoctype` | KT Simple dengan dan tanpa `with_parent`, DocType tidak ada (404) |
+| `read/getdoc` | Seed, `name=new`, dokumen tidak ada |
+| `read/reportview_get` | Body list view dengan filter seed, hasil kosong |
+| `read/get_count` | Seed dengan `limit` 1001 dan `limit` = jumlah (Cache-Control `private`) |
+| `read/get_list` | List Filter seperti Desk, KT Simple tak terkompresi |
+| `read/get_list_settings`, `read/session_default_values`, `read/notification_logs`, `read/getpage_desktop` | Satu langkah masing-masing |
+| `read/as_user_limited`, `read/as_user_perm` (M2) | Login harness sebagai user uji lain; User Permission membatasi list ke seed-1, `getdoc` seed-2 403 |
+| `read/lifecycle_*` | Siklus request `app.py` (method HTTP, method tak dikenal, `form_dict`, body error); ditulis tahap S1 |
+| `write/insert_simple_mandatory` (M3) | Contoh SPEC lampiran C lewat `/api/resource` |
+
+Aturan untuk penulis skenario:
+
+- Data uji yang ditulis ke oracle hanya KT Simple berjudul `e2e-…` atau `research-…`.
+- Password salah dipakai pada `user_limited`, bukan Administrator: System Settings oracle mengunci akun
+  setelah 10 kegagalan beruntun (`allow_consecutive_login_attempts`).
+- Langkah tanpa filter (list Desk `filters=[]`, `get_count`) hanya sama oracle vs Karat bila kedua DB baru
+  dipulihkan. Variasi berfilter seed (`read/`) stabil di keadaan apa pun.
+- Setiap bug yang ditemukan menjadi skenario baru sebelum diperbaiki.
+
+## Batasan yang diketahui
+
+- Halaman HTML (`/login`, `/desk` dan boot) belum punya skenario; boot butuh normalisasi tambahan
+  (`metadata_version`, `from_cache`, `change_log`, `user.recent`, list dari `set()` lewat `unordered`) yang
+  ditulis bersama tahap boot.
+- Format teks angka di luar beda int/float hanya terlihat di `raw`.
+- `_server_messages` hanya di-parse di tingkat atas body.

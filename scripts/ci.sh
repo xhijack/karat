@@ -2,8 +2,11 @@
 # CI lokal Karat (ADR 0001): menggantikan GitHub Actions, dijalankan di server dev.
 #
 #   scripts/ci.sh            tahap cepat: rust + audit (dipanggil hook pre-push)
-#   scripts/ci.sh full       tahap cepat + oracle-up + e2e terhadap oracle dan Karat
-#   scripts/ci.sh <tahap>... tahap tertentu: rust audit oracle e2e-oracle e2e-karat
+#   scripts/ci.sh full       tahap cepat + oracle-up + e2e oracle + difftest + e2e Karat
+#   scripts/ci.sh <tahap>... tahap tertentu: rust audit oracle e2e-oracle difftest difftest-self e2e-karat
+#
+# Tahap difftest dan e2e-karat menyalakan Karat sendiri (scripts/difftest.sh, scripts/e2e-karat.sh)
+# setelah memulihkan database dari snapshot. Karat yang belum lengkap memang gagal di sana.
 #
 # Hasil dinilai untuk commit HEAD, jadi working tree wajib bersih (CI_ALLOW_DIRTY=1 untuk
 # mencoba saat mengembangkan). Log per tahap di target/ci/<waktu>/, ringkasan di
@@ -14,7 +17,9 @@ export PATH="$HOME/.cargo/bin:$PATH"
 
 stages=("$@")
 [ ${#stages[@]} -eq 0 ] && stages=(rust audit)
-[ "${stages[*]}" = full ] && stages=(rust audit oracle e2e-oracle e2e-karat)
+[ "${stages[*]}" = full ] && stages=(rust audit oracle e2e-oracle difftest e2e-karat)
+# Milestone berjalan: skenario difftest di atasnya dilaporkan, tetapi tidak menentukan hasil tahap.
+MILESTONE="${KARAT_MILESTONE:-M1}"
 
 if [ -n "$(git status --porcelain)" ] && [ "${CI_ALLOW_DIRTY:-0}" != 1 ]; then
   echo "ci: working tree tidak bersih; commit dulu atau CI_ALLOW_DIRTY=1" >&2
@@ -34,19 +39,30 @@ stage_rust() {
   cargo fmt --check
   cargo clippy --workspace --all-targets -- -D warnings
   cargo test --workspace
-  cargo run -q -p karat-difftest -- scenarios
+  # Validasi skema skenario saja; perbandingan dengan server ada di tahap difftest.
+  cargo run -q -p karat-difftest -- --check scenarios
   cargo build -q -p karat-cli
-  # Smoke: karat serve menjawab ping lalu berhenti rapi saat SIGTERM.
-  local port=18021
+  # Smoke: karat serve menjawab ping lalu berhenti rapi saat SIGTERM. Site dipilih dari Host
+  # (FR-SITE-2), jadi ping memakai site karat.localhost dari var/sites; tanpa var/sites (belum
+  # make karat-env) hanya dicek bahwa server menjawab HTTP.
+  local port=18021 host=karat.localhost
   KARAT_BIND="127.0.0.1:$port" target/debug/karat serve &
   local pid=$!
-  local body
-  body="$(curl -fsS --retry 30 --retry-delay 1 --retry-connrefused --retry-all-errors \
-    "http://127.0.0.1:$port/api/method/ping")" || { kill "$pid"; return 1; }
+  local body expect
+  local curl_retry=(--retry 30 --retry-delay 1 --retry-connrefused --retry-all-errors)
+  if [ -f "var/sites/$host/site_config.json" ]; then
+    expect='{"message":"pong"}'
+    body="$(curl -fsS "${curl_retry[@]}" -H "Host: $host" "http://127.0.0.1:$port/api/method/ping")" ||
+      { kill "$pid"; return 1; }
+  else
+    expect='HTTP 404'
+    body="$(curl -sS "${curl_retry[@]}" -o /dev/null -w 'HTTP %{http_code}' -H "Host: $host" \
+      "http://127.0.0.1:$port/api/method/ping")" || { kill "$pid"; return 1; }
+  fi
   kill -TERM "$pid"
   wait "$pid"
   echo "ping: $body"
-  test "$body" = '{"message":"pong"}'
+  test "$body" = "$expect"
 }
 
 stage_audit() {
@@ -58,7 +74,15 @@ stage_audit() {
 
 stage_oracle() { make oracle-up; }
 stage_e2e-oracle() { make e2e TARGET=oracle; }
-stage_e2e-karat() { make e2e TARGET=karat; }
+# Skenario wajib lulus terhadap oracle (self-check) dan dipakai menilai Karat (oracle vs Karat).
+stage_difftest-self() { scripts/difftest.sh --self-check; }
+stage_difftest() {
+  local rc=0
+  scripts/difftest.sh --self-check || rc=1
+  scripts/difftest.sh --milestone "$MILESTONE" || rc=1
+  return "$rc"
+}
+stage_e2e-karat() { scripts/e2e-karat.sh; }
 
 failed=0
 for s in "${stages[@]}"; do

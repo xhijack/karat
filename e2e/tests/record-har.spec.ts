@@ -15,7 +15,7 @@ test("rekam alur Desk", async ({ browser }) => {
   await page.waitForLoadState("networkidle");
   await page.goto("/desk/kt-simple/new");
   await page.waitForLoadState("networkidle");
-  await page.locator('[data-fieldname="title"] input').fill("HAR");
+  await page.locator('[data-fieldname="title"] input').fill("e2e-har");
   await page.keyboard.press("Control+s");
   await page.waitForResponse((r) => r.url().includes("savedocs"));
   await page.waitForLoadState("networkidle");

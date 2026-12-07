@@ -14,6 +14,7 @@ export default defineConfig({
   timeout: 60_000,
   use: { baseURL: targets[target], trace: "retain-on-failure" },
   projects: [
+    { name: "reach", testMatch: /reach\.spec\.ts/ },
     { name: "desk", testMatch: /desk-.*\.spec\.ts/ },
     { name: "record-har", testMatch: /record-har\.spec\.ts/ },
   ],

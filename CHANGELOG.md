@@ -28,6 +28,10 @@
 ### Infrastruktur
 - CI lokal menggantikan GitHub Actions (ADR 0001): `scripts/ci.sh`, `make ci`, `make ci-full`, hook
   `pre-push` lewat `make hooks`. `.github/workflows/ci.yml` dihapus.
+- M1 S0: runner difftest nyata (`karat-difftest`: login per sisi, normalisasi SPEC + gaps §6, `db_check`,
+  self-check, milestone gerbang), suite `scenarios/desk` dan `scenarios/read` untuk endpoint slice,
+  `scripts/difftest.sh` (pulihkan snapshot, Karat :8022), `scripts/e2e-karat.sh` (Karat :8021 dual-stack,
+  Playwright `reach` + `desk`), tahap CI `difftest` dan `e2e-karat`. Lihat `docs/difftest.md`.
 
 ### Catatan M0 untuk M1
 - Desk v16.63 memanggil `frappe.desk.reportview.get` dan `frappe.model.utils.user_settings.save`
