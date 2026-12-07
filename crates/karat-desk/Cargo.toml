@@ -16,6 +16,7 @@ karat-auth = { path = "../karat-auth" }
 karat-core = { path = "../karat-core" }
 karat-db = { path = "../karat-db" }
 karat-http = { path = "../karat-http" }
+karat-meta = { path = "../karat-meta" }
 karat-sdk = { path = "../karat-sdk" }
 minijinja.workspace = true
 minijinja-contrib.workspace = true

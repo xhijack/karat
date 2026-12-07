@@ -90,6 +90,9 @@ pub enum ParamType {
     Bool,
     Dict,
     List,
+    /// `int | bool` (mis. `getdoctype(with_parent: int | bool = False)`): pydantic smart union mode lax, `int`
+    /// dicoba dulu (`"1"`, `"1.0"`, `" 1 "` -> 1), lalu `bool` (`"true"`, `"yes"`, `"on"`, ...).
+    IntOrBool,
 }
 
 /// Satu parameter fungsi Python.
@@ -101,6 +104,8 @@ pub struct Param {
     pub required: bool,
     /// Parameter setelah `*` (keyword-only).
     pub keyword_only: bool,
+    /// Default `None`: tipe efektif `T | None` (pydantic menerima `None`, pesan error menulis `| None`).
+    pub default_none: bool,
 }
 
 impl Param {
@@ -111,6 +116,7 @@ impl Param {
             ty,
             required: true,
             keyword_only: false,
+            default_none: false,
         }
     }
 
@@ -121,6 +127,19 @@ impl Param {
             ty,
             required: false,
             keyword_only: false,
+            default_none: true,
+        }
+    }
+
+    /// Parameter dengan default bukan `None` yang tipenya sudah termasuk anotasi (mis. `with_parent: int | bool =
+    /// False`): tidak wajib, tetapi `None` ditolak dan pesan error tanpa `| None`.
+    pub const fn with_default(name: &'static str, ty: ParamType) -> Param {
+        Param {
+            name,
+            ty,
+            required: false,
+            keyword_only: false,
+            default_none: false,
         }
     }
 
@@ -342,17 +361,18 @@ fn type_display(p: &Param) -> String {
         ParamType::Bool => "int | bool | float",
         ParamType::Dict => "dict",
         ParamType::List => "list",
+        ParamType::IntOrBool => "int | bool",
     };
-    if p.required {
-        base.to_owned()
-    } else {
+    if p.default_none {
         format!("{base} | None")
+    } else {
+        base.to_owned()
     }
 }
 
 /// Validasi pydantic lax untuk subset tipe; `Err(())` bila nilai tidak bisa dikoersi.
 fn coerce(p: &Param, v: &Json) -> Result<Json, ()> {
-    if v.is_null() && !p.required {
+    if v.is_null() && p.default_none {
         return Ok(Json::Null);
     }
     match p.ty {
@@ -415,6 +435,41 @@ fn coerce(p: &Param, v: &Json) -> Result<Json, ()> {
             Json::Array(_) => Ok(v.clone()),
             _ => Err(()),
         },
+        ParamType::IntOrBool => coerce_int_or_bool(v),
+    }
+}
+
+/// `TypeAdapter(int | bool)` lax (dicek ke oracle: `"1"`->1, `"1.0"`->1, `" 1 "`->1, `"true"`/`"yes"`/`"on"`->True,
+/// `"1.5"`/`""`/`"abc"`/`None` ditolak, `1.0`->1, `True`->True).
+fn coerce_int_or_bool(v: &Json) -> Result<Json, ()> {
+    match v {
+        Json::Bool(_) => Ok(v.clone()),
+        Json::Number(n) if n.is_i64() || n.is_u64() => Ok(v.clone()),
+        Json::Number(n) => match n.as_f64() {
+            Some(f) if f.fract() == 0.0 && f.is_finite() => Ok(Json::from(f as i64)),
+            _ => Err(()),
+        },
+        Json::String(s) => {
+            let t = s.trim();
+            if let Ok(i) = t.parse::<i64>() {
+                return Ok(Json::from(i));
+            }
+            if let Ok(f) = t.parse::<f64>()
+                && f.is_finite()
+                && f.fract() == 0.0
+                && !t.is_empty()
+                && t.bytes()
+                    .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'-' | b'+'))
+            {
+                return Ok(Json::from(f as i64));
+            }
+            match t.to_ascii_lowercase().as_str() {
+                "true" | "yes" | "on" | "t" | "y" => Ok(Json::Bool(true)),
+                "false" | "no" | "off" | "f" | "n" => Ok(Json::Bool(false)),
+                _ => Err(()),
+            }
+        }
+        _ => Err(()),
     }
 }
 
@@ -655,6 +710,40 @@ mod tests {
             .bind(&form(json!({"doctype": "User", "limit": "3"})))
             .unwrap();
         assert_eq!(args.int("limit"), Some(3));
+    }
+
+    #[test]
+    fn int_or_bool_dengan_default() {
+        let sp = MethodSpec::new("frappe.desk.form.load.getdoctype", noop).params(&[
+            Param::required("doctype", ParamType::Str),
+            Param::with_default("with_parent", ParamType::IntOrBool),
+        ]);
+        let bind = |v: Json| {
+            sp.bind(&form(json!({"doctype": "X", "with_parent": v})))
+                .map(|a| a.get("with_parent").cloned())
+        };
+        assert_eq!(bind(json!("1")).unwrap(), Some(json!(1)));
+        assert_eq!(bind(json!("0")).unwrap(), Some(json!(0)));
+        assert_eq!(bind(json!("1.0")).unwrap(), Some(json!(1)));
+        assert_eq!(bind(json!(" 1 ")).unwrap(), Some(json!(1)));
+        assert_eq!(bind(json!("true")).unwrap(), Some(json!(true)));
+        assert_eq!(bind(json!("Yes")).unwrap(), Some(json!(true)));
+        assert_eq!(bind(json!(1.0)).unwrap(), Some(json!(1)));
+        assert_eq!(bind(json!(true)).unwrap(), Some(json!(true)));
+        for bad in [
+            json!("abc"),
+            json!("1.5"),
+            json!(""),
+            json!(null),
+            json!(1.5),
+        ] {
+            let e = bind(bad).unwrap_err();
+            assert_eq!(e.exc, ExcType::FrappeTypeError);
+        }
+        assert_eq!(
+            bind(json!("abc")).unwrap_err().message,
+            "Argument 'with_parent' in 'frappe.desk.form.load.getdoctype' should be of type 'int | bool' but got 'str' instead."
+        );
     }
 
     #[test]
