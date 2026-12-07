@@ -323,9 +323,7 @@ struct BoundRule {
 
 impl BoundRule {
     fn allows(&self, method: &str) -> bool {
-        self.methods
-            .as_ref()
-            .is_none_or(|m| m.contains(&method))
+        self.methods.as_ref().is_none_or(|m| m.contains(&method))
     }
 }
 
