@@ -137,6 +137,8 @@ exc_types! {
     NotImplementedError => ("builtins", Some(E::Exception), Some(501)),
     /// `ZoneInfo(<zona tidak dikenal>)` di `utils/data.py:now_datetime`.
     ZoneInfoNotFoundError => ("zoneinfo", Some(E::KeyError), None),
+    /// `json.loads` gagal (mis. `user_settings.save` dengan teks bukan JSON).
+    JSONDecodeError => ("json.decoder", Some(E::ValueError), None),
 }
 
 impl ExcType {

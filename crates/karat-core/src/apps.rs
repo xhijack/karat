@@ -77,6 +77,33 @@ impl AppFiles {
             .is_some_and(|p| p.is_dir())
     }
 
+    /// `os.listdir(frappe.get_app_path(app, rel))`: nama entri dalam urutan direktori (tidak diurutkan, seperti
+    /// `os.listdir`). `Ok(None)` bila direktori tidak ada.
+    pub fn list_dir(&self, app: &str, rel: &str) -> Result<Option<Vec<String>>, AppFilesError> {
+        let path = self.app_path(app, rel)?;
+        let Some(canon) = self.inside_root(&path)? else {
+            return Ok(None);
+        };
+        if !canon.is_dir() {
+            return Ok(None);
+        }
+        let rd = std::fs::read_dir(&canon).map_err(|source| AppFilesError::Io {
+            path: canon.clone(),
+            source,
+        })?;
+        let mut out = Vec::new();
+        for entry in rd {
+            let entry = entry.map_err(|source| AppFilesError::Io {
+                path: canon.clone(),
+                source,
+            })?;
+            if let Ok(name) = entry.file_name().into_string() {
+                out.push(name);
+            }
+        }
+        Ok(Some(out))
+    }
+
     /// Daftar app yang ada di root (nama direktori), terurut.
     pub fn apps(&self) -> Vec<String> {
         let Ok(rd) = std::fs::read_dir(&self.root) else {
