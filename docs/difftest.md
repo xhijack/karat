@@ -371,6 +371,12 @@ Contoh: `DIFFTEST_ORACLE_DB=mysql://root:karat-oracle@127.0.0.1:3320/<db> target
 --self-check --property 200 --repeat 2 --property-only`. Hasil 8 Des 2026 terhadap oracle hidup: 1.000 kasus (seed
 bawaan dan acak) lulus, tidak sah 0,8–1,3% (v2 nested set di grup `or` 417, aritmetika di `or_filters` 500), ±25 detik.
 
+Terhadap Karat milik tahap (DB pribadi, tanpa memulihkan oracle; restrict membuat data riset/e2e oracle hidup tidak
+ikut): `target/debug/karat-difftest --property 300 --property-only --milestone M2 --karat-url
+http://127.0.0.1:181NN --karat-sites var/sites-karat_m2sNN` dengan `DIFFTEST_ORACLE_DB` seperti di atas. Ringkasan
+"kelompok kegagalan" menunjuk tahap yang belum selesai (mis. `NotImplementedError: Karat M1: method
+frappe.client.get_list` = S11, `reportview untuk user selain Administrator` = S9).
+
 ## Generator matriks
 
 `cargo run -q -p karat-difftest -- gen` (`crates/karat-difftest/src/gen.rs`) membaca
