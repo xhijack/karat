@@ -12,10 +12,9 @@ workspace = true
 [dependencies]
 indexmap.workspace = true
 karat-core = { path = "../karat-core" }
+serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 time.workspace = true
 tokio.workspace = true
-
-[dev-dependencies]
-serde_json.workspace = true
+tracing.workspace = true

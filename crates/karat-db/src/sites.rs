@@ -74,12 +74,19 @@ fn connect_options(site: &str, config: &SiteConfig) -> Result<MySqlConnectOption
     let db_name = config
         .db_name()
         .ok_or_else(|| DbError::NoDbName(site.to_owned()))?;
+    // Sesi seperti mysqlclient di oracle (`database/mariadb/mysqlclient.py:get_connection_settings`):
+    // `SET NAMES utf8mb4` dengan collation default server (oracle: utf8mb4_uca1400_ai_ci), `time_zone` dan
+    // `sql_mode` tidak disentuh (oracle: SYSTEM dan sql_mode global). Default sqlx men-set `time_zone='+00:00'`
+    // dan menambah PIPES_AS_CONCAT/NO_ENGINE_SUBSTITUTION, yang mengubah NOW() dan `||` (lifecycle §6.5).
     let mut opts = MySqlConnectOptions::new()
         .host(config.db_host())
         .port(config.db_port())
         .username(config.db_user().unwrap_or(db_name))
         .database(db_name)
-        .charset("utf8mb4");
+        .charset("utf8mb4")
+        .timezone(None)
+        .pipes_as_concat(false)
+        .no_engine_substitution(false);
     if let Some(pw) = config.db_password() {
         opts = opts.password(pw);
     }
