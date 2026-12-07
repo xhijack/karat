@@ -326,7 +326,39 @@ async fn jinja_template(
             snapshot.context
         )));
     }
+    // `_()` di template (`utils/translations.py:_`) memakai `translate.py:get_all_translations(lang)`, yang ikut
+    // menerapkan baris `tabTranslation` untuk bahasa itu dan bahasa induknya (`get_user_translations`), juga
+    // untuk `en`. Rekaman dibuat tanpa baris seperti itu (temuan review DOC-1).
+    let translations = user_translation_count(ctx, &context.lang).await?;
+    if translations > 0 {
+        return Err(ctx.not_implemented(format!(
+            "getpage desktop: {translations} baris Translation untuk bahasa {} (render Jinja dengan terjemahan \
+             user belum di-port)",
+            context.lang
+        )));
+    }
     Ok(template.js.clone())
+}
+
+/// Jumlah baris `tabTranslation` yang dibaca `get_user_translations` untuk `lang` dan bahasa induknya
+/// (`translate.py:get_parent_language`: bagian sebelum `_` pertama, atau sebelum `-` pertama).
+async fn user_translation_count(ctx: &mut Ctx, lang: &str) -> FrappeResult<i64> {
+    let parent = ['_', '-']
+        .iter()
+        .find_map(|sep| lang.split_once(*sep).map(|(p, _)| p))
+        .unwrap_or(lang)
+        .to_owned();
+    let rows = karat_db::sql(
+        &mut ctx.db,
+        "SELECT COUNT(*) AS `n` FROM `tabTranslation` WHERE `language` IN (?, ?)",
+        &[Value::from(lang), Value::from(parent.as_str())],
+    )
+    .await?;
+    Ok(rows
+        .first()
+        .and_then(|r| r.get("n"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0))
 }
 
 /// Nilai yang menentukan hasil render `desktop.html`/`desktop_icons.html` (`desktop.py:get_context`):

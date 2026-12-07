@@ -1,6 +1,7 @@
 //! Endpoint pendukung Desk (docs/m1/misc-realtime.md §2.1-2.3) dengan baris data yang tidak ada di oracle
 //! (oracle hanya boleh ditulisi KT Simple): `get_notification_logs` dengan log, `get_session_default_values`
-//! dengan Session Default + DefaultValue. Handler dipanggil lewat registry di transaksi uji yang di-rollback.
+//! dengan Session Default + DefaultValue, `getpage desktop` dengan Translation. Handler dipanggil lewat registry
+//! di transaksi uji yang di-rollback.
 //!
 //! ```text
 //! KARAT_DB=karat_s6 KARAT_SITES_DIR=var/sites-s6 scripts/karat-env.sh
@@ -228,5 +229,47 @@ async fn session_defaults_dengan_baris() {
     );
     let parsed: Vec<Map<String, Json>> = serde_json::from_str(out.as_str().unwrap()).unwrap();
     assert_eq!(parsed.len(), 2);
+    ctx.db.rollback_and_chain().await.unwrap();
+}
+
+/// DOC-1: `getpage desktop` (STUB S-MISC-02) menjawab D-4 bila ada baris `tabTranslation` untuk bahasa render
+/// (`_()` di `desktop.html` menerapkan terjemahan user), bukan string rekaman. Terjemahan bahasa lain tidak
+/// memengaruhi render `en`.
+#[tokio::test]
+async fn getpage_desktop_dengan_translation() {
+    let Some(mut ctx) = ctx().await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let mut reg = Registry::new();
+    karat_desk::register(&mut reg);
+    let spec = reg.get("frappe.desk.desk_page.getpage").unwrap().clone();
+    let args = || {
+        spec.bind(json!({"name": "desktop"}).as_object().unwrap())
+            .unwrap()
+    };
+    assert_eq!(ctx.lang, "en");
+    (spec.handler)(&mut ctx, args()).await.unwrap();
+
+    let insert = "INSERT INTO `tabTranslation` (`name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, \
+                  `idx`, `contributed`, `language`, `source_text`, `translated_text`) VALUES (?, NOW(6), NOW(6), \
+                  'Administrator', 'Administrator', 0, 0, 0, ?, 'Search', 'Cari')";
+    exec(
+        &mut ctx,
+        insert,
+        &[Value::from("misc-tr-id"), Value::from("id")],
+    )
+    .await;
+    (spec.handler)(&mut ctx, args()).await.unwrap();
+
+    exec(
+        &mut ctx,
+        insert,
+        &[Value::from("misc-tr-en"), Value::from("en")],
+    )
+    .await;
+    let err = (spec.handler)(&mut ctx, args()).await.unwrap_err();
+    assert_eq!(err.exc, karat_core::ExcType::NotImplementedError);
+    assert_eq!(err.http_status_code(), 501);
     ctx.db.rollback_and_chain().await.unwrap();
 }
