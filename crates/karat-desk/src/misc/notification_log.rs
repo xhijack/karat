@@ -25,7 +25,7 @@ fn get_notification_logs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Meth
             filters.insert("read".into(), read.clone());
         }
         // `frappe.db.get_list` = `frappe.get_list` (dengan permission). Hook `permission_query_conditions`
-        // Notification Log mengembalikan None untuk Administrator; user lain berhenti di STUB S-QUERY-01.
+        // Notification Log mengembalikan None untuk Administrator; user lain berhenti di D-4 mesin query (S-QUERY-01).
         let meta = karat_meta::get_meta(ctx, DOCTYPE).await?;
         let columns = karat_meta::schema::table_columns(ctx, DOCTYPE).await?;
         let user = ctx.user.clone();

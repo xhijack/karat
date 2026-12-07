@@ -9,7 +9,7 @@
 //! - [`save`]: `Document.insert` dan `Document.save` (`_save`) untuk action `Save`.
 //! - [`naming`], [`validate`], [`version`], [`format`], [`num`], [`defaults`], [`db`]: langkah-langkahnya.
 //!
-//! Bypass permission M1: hanya Administrator (STUB S-DOC-02). Controller Python tidak dijalankan; DocType yang
+//! Bypass permission M1: hanya Administrator (S-DOC-02, lihat `save::check_permission`). Controller Python tidak dijalankan; DocType yang
 //! controller-nya kosong saja yang diterima ([`controller`]).
 
 pub mod controller;

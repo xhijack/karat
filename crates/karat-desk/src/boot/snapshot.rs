@@ -17,21 +17,37 @@ const GUARD_SQL: &str = include_str!("../../data/boot-guard.sql");
 
 /// Key stub dalam urutan rekam, dengan ID stub masing-masing (docs/stubs.md).
 pub const STUB_KEYS: [(&str, &str); 16] = [
+    // STUB S-BOOT-01
     ("page_info", "S-BOOT-01"),
+    // STUB S-BOOT-02
     ("allowed_reports", "S-BOOT-02"),
+    // STUB S-BOOT-03
     ("workspaces", "S-BOOT-03"),
+    // STUB S-BOOT-04
     ("dashboards", "S-BOOT-04"),
+    // STUB S-BOOT-05
     ("app_rail_host", "S-BOOT-05"),
+    // STUB S-BOOT-06
     ("dock", "S-BOOT-06"),
+    // STUB S-BOOT-07
     ("module_sidebars", "S-BOOT-07"),
+    // STUB S-BOOT-08
     ("entity_module", "S-BOOT-08"),
+    // STUB S-BOOT-09
     ("canonical_shell", "S-BOOT-09"),
+    // STUB S-BOOT-10
     ("home_shell", "S-BOOT-10"),
+    // STUB S-BOOT-11
     ("app_data", "S-BOOT-11"),
+    // STUB S-BOOT-12
     ("studio_apps", "S-BOOT-12"),
+    // STUB S-BOOT-13
     ("code_only_module_heirs", "S-BOOT-13"),
+    // STUB S-BOOT-14
     ("__messages", "S-BOOT-14"),
+    // STUB S-BOOT-15
     ("timezone_info", "S-BOOT-15"),
+    // STUB S-BOOT-16
     ("print_css", "S-BOOT-16"),
 ];
 

@@ -29,7 +29,7 @@ Checklist acceptance M1 (SPEC):
 | Playwright terhadap Karat dengan bundle Desk asli: login, list, buat, simpan, buka lagi, ubah, simpan | Lulus | Tahap CI `e2e-karat` (bagian 6) |
 | Nol error console dan nol 5xx | Lulus | `watchErrors` di `e2e/tests/helpers.ts`; spec gagal bila ada |
 | Skenario yang sama lulus terhadap oracle | Lulus | Tahap CI `e2e-oracle` |
-| Setiap respons stub terdaftar beserta milestone hapus | Lulus | `docs/stubs.md` 87 baris; setiap ID punya komentar `STUB` di kode dan sebaliknya (dicek dua arah dengan grep di S9) |
+| Setiap respons stub terdaftar beserta milestone hapus | Lulus | `docs/stubs.md` 87 baris; setiap ID punya komentar `STUB` di kode dan sebaliknya (dicek dua arah dengan grep di S9; koreksi temuan review RULE-DOC-7: S-BOOT-02..10 dan S-BOOT-12 saat itu hanya tercakup komentar rentang `S-BOOT-01..10`, dan Lokasi S-QUERY-01/02 tidak lengkap. Sejak 8 Des 2026 aturan per-ID diuji `crates/karat-cli/tests/stub_registry.rs`) |
 | Laporan Gate 1 | Draft ini | Menunggu keputusan (bagian 10) |
 
 Definition of done (CLAUDE.md): `docs/stubs.md`, `docs/deviations.md`, `docs/upstream-map.md` mutakhir (S9:

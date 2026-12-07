@@ -373,6 +373,7 @@ impl Engine<'_> {
             // Kolom dari meta (`sort_field`), tanpa cek permission seperti upstream; tetap harus identifier
             // (FR-DB-4).
             if !fields::is_simple_field(&f)? {
+                // STUB S-QUERY-02: `sort_field` meta yang bukan identifier (ekspresi SQL).
                 return Err(QueryError::unsupported(format!(
                     "sort_field meta bukan identifier ({f})"
                 )));

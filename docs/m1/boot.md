@@ -1241,7 +1241,8 @@ Keputusan desain:
      menyimpan hasil lolos maupun gagal sampai restart).
    - Gagal guard → `BootError::SnapshotGuard` → 500 dengan halaman error ala `SessionBootFailed`.
    - Setiap key snapshot ditandai `StubId("S-BOOT-07")` di kode. Satu test memastikan daftar stub di
-     kode sama dengan `docs/stubs.md`.
+     kode sama dengan `docs/stubs.md`. (Realisasi: `snapshot::STUB_KEYS` dengan komentar `// STUB S-BOOT-NN` per
+     key; test sinkron registri umum `crates/karat-cli/tests/stub_registry.rs`, temuan review RULE-DOC-7.)
 6. **Rekam snapshot**: skrip `scripts/record-boot.sh` (usulan) login ke oracle, `GET /desk` segar
    (login → GET pertama), ekstrak JSON (§5.4 langkah 1), lalu simpan hanya key S-BOOT ke
    `fixtures/boot/administrator.json` beserta metadata guard. Jalankan bersama pembuatan

@@ -34,6 +34,7 @@ pub enum AssetsError {
 impl AssetManifest {
     /// Muat `<assets>/assets.json` dan `<assets>/assets-rtl.json` (yang kedua boleh tidak ada).
     pub fn load(dir: &Path) -> Result<Self, AssetsError> {
+        // STUB S-WWW-13: dibaca sekali per site per proses (cache di `WwwEnv`), tanpa invalidasi saat build.
         let main = dir.join("assets.json");
         let mut map = read_map(&main)?.unwrap_or_default();
         let rtl = dir.join("assets-rtl.json");

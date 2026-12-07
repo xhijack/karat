@@ -225,8 +225,9 @@ async fn get_bootinfo(
     let snap =
         snapshot::check_guard(ctx, &user, &version_map, &st.lang, sys_time_zone.as_ref()).await?;
     // DeskViews.add_to_boot + load_desktop_data.
-    // STUB S-BOOT-01..10: page_info, allowed_reports, workspaces, dashboards, app_rail_host, dock,
-    // module_sidebars, entity_module, canonical_shell, home_shell.
+    // STUB S-BOOT-01, S-BOOT-02, S-BOOT-03, S-BOOT-04, S-BOOT-05, S-BOOT-06, S-BOOT-07, S-BOOT-08, S-BOOT-09,
+    // S-BOOT-10: page_info, allowed_reports, workspaces, dashboards, app_rail_host, dock, module_sidebars,
+    // entity_module, canonical_shell, home_shell.
     for key in [
         "page_info",
         "allowed_reports",
