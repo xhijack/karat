@@ -356,10 +356,12 @@ ikut karena `restrict`).
   (normalisasi dan diff sama dengan skenario) lewat sesi tetap per user (login sekali per sisi, normalisasi direset
   per kasus). Kasus yang di oracle bukan 200 tidak sah: tidak dihitung, ringkasan 10 pertama dicetak, `PERINGATAN`
   bila > 5% dan gagal bila > 20%. Undian berhenti pada N kasus sah atau 130% N.
-- **Kegagalan**: 20 pertama dicetak (ringkasan + 6 baris selisih); 3 pertama diperkecil (shrinking proptest, paling
-  banyak `max_shrink_iters` langkah, kasus tidak sah dianggap lulus) lalu dicetak sebagai skenario YAML siap tempel
-  (berkepala `# DIHASILKAN`, nama `read/property_<seed>_<n>`; aturan "setiap bug jadi skenario"). Ulang persis dengan
-  `--property N --seed HEX`.
+- **Kegagalan**: 20 pertama dicetak (ringkasan + 6 baris selisih). Kegagalan dikelompokkan menurut penyebab
+  (`failure_signature`: status kedua sisi, path selisih pertama tanpa indeks, baris `body.exception`), dan ringkasan
+  akhir mencetak 12 kelompok terbesar dengan contoh kasusnya. Kasus pertama dari 6 kelompok pertama diperkecil
+  (shrinking proptest yang mempertahankan kelompok yang sama, paling banyak `max_shrink_iters` langkah, kasus tidak
+  sah dianggap lulus) lalu dicetak sebagai skenario YAML siap tempel (berkepala `# DIHASILKAN`, nama
+  `read/property_<seed>_<n>`; aturan "setiap bug jadi skenario"). Ulang persis dengan `--property N --seed HEX`.
 - **Tanggal**: `timespan` bergantung hari ini (sama di kedua sisi pada saat yang sama); kasusnya dilewati (dihitung
   "dilewati") bila run dimulai dua menit di sekitar tengah malam Asia/Jakarta.
 - **Gerbang**: `milestone` spesifikasi (M2) dinilai seperti skenario: dengan `--milestone M1` kegagalan oracle vs

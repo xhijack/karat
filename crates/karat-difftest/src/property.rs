@@ -48,8 +48,10 @@ pub const SPEC_FILE: &str = "filters.yaml";
 pub const WARN_INVALID: f64 = 0.05;
 /// Rasio kasus tidak sah yang menggagalkan run (generator salah).
 pub const FAIL_INVALID: f64 = 0.20;
-/// Kegagalan yang diperkecil dan dicetak sebagai skenario; sisanya hanya diringkas.
-pub const SHRINK_FAILURES: usize = 3;
+/// Kelompok kegagalan yang kasus pertamanya diperkecil dan dicetak sebagai skenario; sisanya hanya diringkas.
+pub const SHRINK_FAILURES: usize = 6;
+/// Kelompok kegagalan yang dicetak di ringkasan.
+pub const PRINT_GROUPS: usize = 12;
 /// Kegagalan yang dicetak barisnya; sisanya hanya dihitung.
 pub const PRINT_FAILURES: usize = 20;
 /// Kasus tidak sah yang dicetak ringkasannya (untuk memperbaiki generator).
@@ -1308,8 +1310,28 @@ pub struct Report {
     pub invalid_status: BTreeMap<u16, u32>,
     /// Ringkasan kasus gagal (tanpa batas cetak).
     pub failures: Vec<String>,
-    /// Skenario YAML hasil shrinking.
+    /// Kelompok kegagalan ([`failure_signature`]) → (jumlah, ringkasan kasus pertama).
+    pub groups: IndexMap<String, (u32, String)>,
+    /// Skenario YAML hasil shrinking (satu per kelompok, paling banyak [`SHRINK_FAILURES`]).
     pub shrunk: Vec<String>,
+}
+
+/// Kelompok kegagalan: status kedua sisi, path selisih pertama tanpa indeks, dan baris `exception` bila ada
+/// (mis. `NotImplementedError: Karat M1: operator filter ancestors of`), supaya shrinking dan ringkasan mencakup
+/// penyebab yang berbeda, bukan kegagalan sejenis berulang.
+pub fn failure_signature(http: Option<(u16, u16)>, lines: &[String]) -> String {
+    let first = lines
+        .first()
+        .and_then(|l| l.split(':').next())
+        .and_then(|p| p.split('[').next())
+        .unwrap_or_default();
+    let exc = lines
+        .iter()
+        .map(|l| l.trim())
+        .find(|l| l.starts_with("body.exception") || l.starts_with("body.exc_type"))
+        .unwrap_or_default();
+    let http = http.map_or_else(|| "-".to_owned(), |(a, b)| format!("{a}/{b}"));
+    format!("{http} {first} {exc}").trim_end().to_owned()
 }
 
 impl Report {
@@ -1358,6 +1380,14 @@ impl Report {
                 "\nGAGAL: hanya {} kasus sah dari {} (batas undian tercapai)",
                 self.valid, self.target
             ));
+        }
+        if !self.groups.is_empty() {
+            let mut groups: Vec<_> = self.groups.iter().collect();
+            groups.sort_by_key(|a| std::cmp::Reverse(a.1.0));
+            s.push_str(&format!("\nkelompok kegagalan: {}", groups.len()));
+            for (sig, (count, first)) in groups.iter().take(PRINT_GROUPS) {
+                s.push_str(&format!("\n  {count}× {sig}\n      contoh {first}"));
+            }
         }
         s
     }
@@ -1458,6 +1488,7 @@ pub async fn drive<J: Judge>(
             Outcome::Fail { http, lines } => {
                 rep.valid += 1;
                 rep.failed += 1;
+                let http_pair = http;
                 let http = http.map(|(a, b)| format!(" [{a}/{b}]")).unwrap_or_default();
                 let summary = format!("kasus {n}{http}: {}", case.summary(cat));
                 if rep.failures.len() < PRINT_FAILURES {
@@ -1466,10 +1497,16 @@ pub async fn drive<J: Judge>(
                         out(&format!("        {l}"));
                     }
                 }
+                let sig = failure_signature(http_pair, &lines);
+                let new_group = !rep.groups.contains_key(&sig);
+                rep.groups
+                    .entry(sig.clone())
+                    .or_insert_with(|| (0, summary.clone()))
+                    .0 += 1;
                 rep.failures.push(summary);
-                if rep.shrunk.len() < SHRINK_FAILURES {
+                if new_group && rep.shrunk.len() < SHRINK_FAILURES {
                     let (min, min_lines, steps) =
-                        shrink(&mut tree, n, case.clone(), lines, opts, judge).await?;
+                        shrink(&mut tree, n, (case.clone(), lines), &sig, opts, judge).await?;
                     let first = min_lines.first().cloned().unwrap_or_default();
                     let yaml = failure_yaml(cat, spec, &opts.seed_hex, n, &min, &first)?;
                     out(&format!(
@@ -1487,13 +1524,13 @@ pub async fn drive<J: Judge>(
     Ok(rep)
 }
 
-/// Shrinking gaya proptest (`TestRunner::shrink`): sederhanakan selama kasus tetap gagal, perumit bila lulus.
-/// Kasus yang di oracle tidak sah dianggap lulus (bukan kegagalan yang dicari).
+/// Shrinking gaya proptest (`TestRunner::shrink`): sederhanakan selama kasus tetap gagal dengan kelompok yang
+/// sama (`sig`), perumit bila tidak. Kasus yang di oracle tidak sah dianggap lulus (bukan kegagalan yang dicari).
 async fn shrink<J: Judge, T: ValueTree<Value = Case>>(
     tree: &mut T,
     n: usize,
-    case: Case,
-    lines: Vec<String>,
+    (case, lines): (Case, Vec<String>),
+    sig: &str,
     opts: &Options,
     judge: &mut J,
 ) -> Result<(Case, Vec<String>, u32), PropertyError> {
@@ -1513,7 +1550,9 @@ async fn shrink<J: Judge, T: ValueTree<Value = Case>>(
             None
         } else {
             match judge.judge(n, &c).await? {
-                Outcome::Fail { lines, .. } => Some(lines),
+                Outcome::Fail { http, lines } if failure_signature(http, &lines) == sig => {
+                    Some(lines)
+                }
                 _ => None,
             }
         };
@@ -1887,6 +1926,34 @@ doctypes:
         assert_eq!(rep.invalid, 0);
         assert!(rep.skipped > 0);
         assert_eq!(rep.valid, 100);
+    }
+
+    #[test]
+    fn failure_signature_groups_by_cause() {
+        let l = |xs: &[&str]| xs.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>();
+        let a = failure_signature(
+            Some((200, 501)),
+            &l(&[
+                "status: oracle=200 karat=501",
+                "body.message: hanya di oracle = []",
+                "body.exception: hanya di karat = \"NotImplementedError: Karat M1: operator filter ancestors of\"",
+            ]),
+        );
+        assert_eq!(
+            a,
+            "200/501 status body.exception: hanya di karat = \"NotImplementedError: Karat M1: operator filter ancestors of\""
+        );
+        let v1 = failure_signature(
+            Some((200, 200)),
+            &l(&["body.message[3].rate: oracle=1.5 karat=1.0"]),
+        );
+        let v2 = failure_signature(
+            Some((200, 200)),
+            &l(&["body.message[7].rate: oracle=2 karat=3"]),
+        );
+        assert_eq!(v1, v2);
+        assert_eq!(v1, "200/200 body.message");
+        assert_eq!(failure_signature(None, &[]), "-");
     }
 
     #[test]
