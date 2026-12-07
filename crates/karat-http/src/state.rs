@@ -39,6 +39,25 @@ pub struct AppInner {
     pub assets: PathBuf,
     pub clock: Arc<dyn Clock>,
     pub server_name: String,
+    /// Path proses untuk handler di dalam siklus Frappe (lihat [`ServerPaths`]).
+    pub paths: Arc<ServerPaths>,
+}
+
+/// Direktori proses (`KARAT_APPS`, `KARAT_ASSETS`, `KARAT_SITES`) untuk handler yang hanya menerima `Ctx`
+/// (mis. halaman web). Pipeline memasukkan `Arc<ServerPaths>` ke `ctx.ext` di setiap request; baca dengan
+/// [`ServerPaths::of`].
+#[derive(Debug, Clone)]
+pub struct ServerPaths {
+    pub apps: AppFiles,
+    pub assets: PathBuf,
+    pub sites: PathBuf,
+}
+
+impl ServerPaths {
+    /// Path proses request ini. None hanya bila `Ctx` dibuat di luar pipeline (uji).
+    pub fn of(ctx: &karat_core::Ctx) -> Option<Arc<ServerPaths>> {
+        ctx.ext.get::<Arc<ServerPaths>>().cloned()
+    }
 }
 
 /// State axum. Murah di-clone.
@@ -80,6 +99,11 @@ impl AppState {
             .session()
             .cloned()
             .unwrap_or_else(|| Arc::new(GuestSession));
+        let paths = Arc::new(ServerPaths {
+            apps: AppFiles::new(config.apps.clone()),
+            assets: config.assets.clone(),
+            sites: config.sites.clone(),
+        });
         Ok(Self(Arc::new(AppInner {
             sites: Sites::new(config.sites),
             registry,
@@ -88,6 +112,7 @@ impl AppState {
             assets: config.assets,
             clock,
             server_name: config.server_name,
+            paths,
         })))
     }
 }

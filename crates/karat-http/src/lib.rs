@@ -10,6 +10,7 @@
 
 pub mod builtin;
 pub mod form;
+pub mod nginx;
 pub mod pipeline;
 pub mod pymodule;
 pub mod registry;
@@ -17,6 +18,7 @@ pub mod response;
 pub mod session;
 pub mod site;
 pub mod state;
+pub mod static_files;
 pub mod werkzeug;
 
 pub use registry::{
@@ -24,7 +26,7 @@ pub use registry::{
     RegistryError, WebHandler, WebMatch,
 };
 pub use session::{GuestSession, SessionLayer};
-pub use state::{AppConfig, AppState};
+pub use state::{AppConfig, AppState, ServerPaths};
 
 use axum::{
     Router,
@@ -36,7 +38,8 @@ use std::net::SocketAddr;
 use std::time::Instant;
 use tracing::{Instrument, field::Empty};
 
-/// Router lengkap: route tambahan crate fitur, lalu semua request lain ke [`pipeline::handle`].
+/// Router lengkap: lapisan nginx ([`nginx::front`]: `/assets`, rewrite, file publik site, header keamanan),
+/// route tambahan crate fitur, lalu semua request lain ke [`pipeline::handle`].
 pub fn app(state: AppState, extra: Vec<Router<AppState>>) -> Router {
     let mut router: Router<AppState> = Router::new();
     for r in extra {
@@ -46,6 +49,8 @@ pub fn app(state: AppState, extra: Vec<Router<AppState>>) -> Router {
         .fallback(pipeline::handle)
         // G15: batas eksplisit untuk extractor axum; pipeline menegakkan `max_file_size` per site sendiri.
         .layer(DefaultBodyLimit::max(pipeline::DEFAULT_MAX_CONTENT_LENGTH))
+        .layer(middleware::from_fn_with_state(state.clone(), nginx::front))
+        .layer(middleware::from_fn(nginx::security_headers))
         .layer(middleware::from_fn(trace_request))
         .with_state(state)
 }

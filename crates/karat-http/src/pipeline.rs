@@ -97,6 +97,7 @@ pub async fn handle(State(state): State<AppState>, req: Request) -> Response {
         }
     };
     let mut ctx = Ctx::new(site.clone(), head, state.clock.clone(), system_settings);
+    ctx.ext.insert(state.paths.clone());
 
     let result = run(&state, &mut ctx, body).await;
     let (mut res, after) = match result {

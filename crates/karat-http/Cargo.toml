@@ -13,11 +13,12 @@ workspace = true
 axum.workspace = true
 karat-core = { path = "../karat-core" }
 karat-db = { path = "../karat-db" }
+httpdate.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 time.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["fs"] }
 tracing.workspace = true
 
 [dev-dependencies]

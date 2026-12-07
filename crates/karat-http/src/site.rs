@@ -7,10 +7,20 @@ use karat_core::RequestHead;
 /// Nama site dari request: `X-Frappe-Site-Name` bila tidak kosong, selain itu Host tanpa port. Tanpa Host
 /// (HTTP/1.0), Werkzeug memakai `SERVER_NAME`; di sini `server_name`.
 pub fn resolve_site_name(req: &RequestHead, authority: Option<&str>, server_name: &str) -> String {
-    if let Some(site) = req.header("x-frappe-site-name").filter(|s| !s.is_empty()) {
+    site_name_from_headers(&req.headers, authority, server_name)
+}
+
+/// [`resolve_site_name`] langsung dari header (dipakai lapisan nginx sebelum `RequestHead` dibuat).
+pub fn site_name_from_headers(
+    headers: &axum::http::HeaderMap,
+    authority: Option<&str>,
+    server_name: &str,
+) -> String {
+    let get = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    if let Some(site) = get("x-frappe-site-name").filter(|s| !s.is_empty()) {
         return site.to_owned();
     }
-    let host = req.header("host").or(authority).unwrap_or(server_name);
+    let host = get("host").or(authority).unwrap_or(server_name);
     host.split(':').next().unwrap_or(host).to_owned()
 }
 
