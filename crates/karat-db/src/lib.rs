@@ -3,11 +3,12 @@
 //! M1: registry site (satu pool per site, FR-SITE-3), dekode baris MariaDB ke [`Value`] dengan tipe
 //! yang sama seperti mysqlclient (`MySQLdb`) di oracle, eksekusi SQL berparameter di dalam transaksi request
 //! ([`karat_core::Tx`], D-13), cache Single DocType per site (System Settings, OAuth Settings), dan global
-//! `installed_apps`.
+//! `installed_apps`. Mesin query list (`frappe.qb.get_query`, `DatabaseQuery.execute`) ada di [`query`].
 
 mod decode;
 pub mod globals;
 pub mod qb;
+pub mod query;
 pub mod singles;
 mod sites;
 
@@ -49,6 +50,17 @@ impl DbError {
             DbError::Sqlx(sqlx::Error::Database(e)) => e
                 .try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>()
                 .is_some_and(|e| matches!(e.number(), 1054 | 1146)),
+            _ => false,
+        }
+    }
+
+    /// `frappe.db.is_statement_timeout(e)` (`database/mariadb/database.py`): MariaDB 1969
+    /// (`ER_STATEMENT_TIMEOUT`, `SET STATEMENT max_statement_time=... FOR`).
+    pub fn is_statement_timeout(&self) -> bool {
+        match self {
+            DbError::Sqlx(sqlx::Error::Database(e)) => e
+                .try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>()
+                .is_some_and(|e| e.number() == 1969),
             _ => false,
         }
     }

@@ -1,0 +1,256 @@
+//! Bagian permission mesin query untuk Administrator (STUB S-QUERY-01, bypass permission M1).
+//!
+//! Upstream (`database/query.py`): `check_select_permission`, `apply_field_permissions`,
+//! `_check_field_permission`, `_get_filterable_fields`, dan `frappe/model/__init__.py:get_permitted_fields`
+//! (`Meta.get_permitted_fieldnames`, `Meta.get_permlevel_access`). Untuk Administrator,
+//! `get_role_permissions` memberi semua hak (`allow_everything`), `get_roles` memberi semua Role, dan
+//! `get_user_permissions` kosong, sehingga yang tersisa hanya penyaringan field menurut permlevel DocPerm.
+//! Karat menganggap setiap role yang disebut DocPerm ada di `tabRole` (Administrator memegang semuanya).
+//! User lain dijawab D-4 oleh [`super::engine`].
+
+use super::{DEFAULT_FIELDS, MODEL_CORE_DOCTYPES, OPTIONAL_FIELDS, QueryError, QueryResult, bold};
+use karat_core::meta::{
+    CHILD_TABLE_FIELDS, META_DEFAULT_FIELDS, is_no_value_fieldtype, is_table_fieldtype,
+};
+use karat_core::{DocMeta, ExcType, MetaRow};
+
+/// Field yang boleh dibaca dan difilter Administrator pada satu DocType.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Permitted {
+    /// `get_permitted_fields(doctype, permission_type="read", ignore_virtual=True)`, berurutan.
+    pub fields: Vec<String>,
+    /// `meta.get_permlevel_access("read")`.
+    pub permlevel_access: Vec<i64>,
+}
+
+/// `get_fieldnames_with_value(with_field_meta=True, with_virtual_fields=False)`.
+fn value_fields(meta: &DocMeta) -> impl Iterator<Item = &MetaRow> {
+    meta.fields
+        .iter()
+        .filter(|df| !is_no_value_fieldtype(df.fieldtype()) && !df.truthy("is_virtual"))
+}
+
+/// `meta.get_permlevel_access("read")` untuk Administrator: permlevel DocPerm yang memberi `read`.
+fn permlevel_access(meta: &DocMeta) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec::new();
+    for perm in &meta.permissions {
+        if perm.truthy("read") {
+            let level = perm.get_int("permlevel");
+            if !out.contains(&level) {
+                out.push(level);
+            }
+        }
+    }
+    out
+}
+
+/// `meta.get_permitted_fieldnames(permission_type="read", with_virtual_fields=False)` untuk Administrator.
+fn permitted_fieldnames(meta: &DocMeta, access: &[i64]) -> Vec<String> {
+    if meta.istable() {
+        // `self.istable and not parenttype`.
+        return Vec::new();
+    }
+    if meta.permissions.is_empty() {
+        return value_fields(meta)
+            .filter_map(|df| df.fieldname().map(str::to_owned))
+            .collect();
+    }
+    // `0 not in permlevel_access`: cek dokumen yang di-share tidak relevan untuk Administrator.
+    value_fields(meta)
+        .filter(|df| access.contains(&df.get_int("permlevel")))
+        .filter_map(|df| df.fieldname().map(str::to_owned))
+        .collect()
+}
+
+/// `frappe.model.get_permitted_fields(doctype, user="Administrator", permission_type="read",
+/// ignore_virtual=True)`: dipakai `reportview` untuk `fields="*"` dan oleh mesin query.
+pub fn permitted_fields(meta: &DocMeta, doctype: &str) -> Vec<String> {
+    let valid_columns = meta.valid_columns();
+    if MODEL_CORE_DOCTYPES.contains(&doctype) && doctype != "User" {
+        return valid_columns;
+    }
+    if valid_columns
+        .iter()
+        .all(|c| DEFAULT_FIELDS.contains(&c.as_str()))
+    {
+        return valid_columns;
+    }
+    let access = permlevel_access(meta);
+    let permitted = permitted_fieldnames(meta, &access);
+    let mut result: Vec<String> = META_DEFAULT_FIELDS
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    result.extend(
+        OPTIONAL_FIELDS
+            .iter()
+            .filter(|f| valid_columns.iter().any(|c| c == *f))
+            .map(|f| (*f).to_owned()),
+    );
+    if permitted.is_empty() {
+        return result;
+    }
+    if meta.istable() {
+        result.extend(CHILD_TABLE_FIELDS.iter().map(|s| (*s).to_owned()));
+    }
+    result.extend(permitted);
+    result
+}
+
+/// Hak Administrator atas `doctype`.
+pub(crate) fn administrator(meta: &DocMeta, doctype: &str) -> Permitted {
+    Permitted {
+        fields: permitted_fields(meta, doctype),
+        permlevel_access: permlevel_access(meta),
+    }
+}
+
+/// `_check_field_permission(doctype, fieldname, for_filtering=True)` untuk Administrator
+/// (`_get_filterable_fields` dengan `permission_type="read"` = field yang diizinkan).
+pub(crate) fn check_filter_field(
+    meta: &DocMeta,
+    doctype: &str,
+    permitted: &Permitted,
+    fieldname: &str,
+) -> QueryResult<()> {
+    if OPTIONAL_FIELDS.contains(&fieldname) {
+        return Ok(());
+    }
+    if meta.permissions.is_empty() {
+        return Ok(());
+    }
+    // `user_type` (permlevel 1) selalu boleh difilter pada User.
+    if permitted.fields.iter().any(|f| f == fieldname)
+        || (doctype == "User" && fieldname == "user_type")
+    {
+        return Ok(());
+    }
+    if let Some(df) = meta.get_field(fieldname)
+        && is_table_fieldtype(df.fieldtype())
+        && permitted
+            .permlevel_access
+            .contains(&df.get_int("permlevel"))
+    {
+        return Err(QueryError::throw_titled(
+            ExcType::ValidationError,
+            format!(
+                "{} is a table field. Use one of its fields instead, for example {}.",
+                bold(&format!("{doctype}.{fieldname}")),
+                bold(&format!("{fieldname}.name"))
+            ),
+            "Invalid Field",
+        ));
+    }
+    Err(QueryError::throw_titled(
+        ExcType::PermissionError,
+        format!(
+            "You do not have permission to access field: {}",
+            bold(&format!("{doctype}.{fieldname}"))
+        ),
+        "Permission Error",
+    ))
+}
+
+/// Kolom yang dikenal meta (FR-DB-4) untuk jalur `ignore_permissions`: `valid_columns`, field opsional,
+/// `_comments`, dan kolom child bila DocType child table.
+pub(crate) fn is_known_column(meta: &DocMeta, column: &str) -> bool {
+    OPTIONAL_FIELDS.contains(&column)
+        || column == "_comments"
+        || (meta.istable() && CHILD_TABLE_FIELDS.contains(&column))
+        || meta.valid_columns().iter().any(|c| c == column)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use indexmap::IndexMap;
+    use karat_core::Value;
+
+    fn row(doctype: &str, pairs: &[(&str, Value)]) -> MetaRow {
+        let mut v = IndexMap::new();
+        for (k, val) in pairs {
+            v.insert((*k).to_owned(), val.clone());
+        }
+        MetaRow::new(doctype, v)
+    }
+
+    /// Meta KT Simple seperti oracle: `secret_note` permlevel 1, DocPerm permlevel 0 dan 1.
+    pub(crate) fn kt_simple() -> DocMeta {
+        let mut m = DocMeta::new("KT Simple");
+        m.set_attr("sort_field", Value::from("creation"));
+        m.set_attr("sort_order", Value::from("DESC"));
+        for (f, ft, level) in [
+            ("title", "Data", 0),
+            ("qty", "Int", 0),
+            ("rate", "Currency", 0),
+            ("amount", "Currency", 0),
+            ("status", "Select", 0),
+            ("posting_date", "Date", 0),
+            ("user", "Link", 0),
+            ("column_break_1", "Column Break", 0),
+            ("notes", "Text Editor", 0),
+            ("secret_note", "Data", 1),
+        ] {
+            m.fields.push(row(
+                "DocField",
+                &[
+                    ("fieldname", Value::from(f)),
+                    ("fieldtype", Value::from(ft)),
+                    ("permlevel", Value::Int(level)),
+                ],
+            ));
+        }
+        for level in [0, 1] {
+            m.permissions.push(row(
+                "DocPerm",
+                &[
+                    ("role", Value::from("System Manager")),
+                    ("permlevel", Value::Int(level)),
+                    ("read", Value::Int(1)),
+                ],
+            ));
+        }
+        m
+    }
+
+    #[test]
+    fn field_administrator_kt_simple() {
+        let m = kt_simple();
+        assert_eq!(
+            permitted_fields(&m, "KT Simple"),
+            [
+                "name",
+                "owner",
+                "creation",
+                "modified",
+                "modified_by",
+                "docstatus",
+                "idx",
+                "title",
+                "qty",
+                "rate",
+                "amount",
+                "status",
+                "posting_date",
+                "user",
+                "notes",
+                "secret_note"
+            ]
+        );
+    }
+
+    #[test]
+    fn permlevel_tanpa_akses_disaring() {
+        let mut m = kt_simple();
+        m.permissions.retain(|p| p.get_int("permlevel") == 0);
+        let p = administrator(&m, "KT Simple");
+        assert!(!p.fields.iter().any(|f| f == "secret_note"));
+        let err = check_filter_field(&m, "KT Simple", &p, "secret_note");
+        assert!(matches!(
+            err,
+            Err(QueryError::Throw { exc: ExcType::PermissionError, message, title: Some("Permission Error") })
+                if message == "You do not have permission to access field: <strong>KT Simple.secret_note</strong>"
+        ));
+        assert!(check_filter_field(&m, "KT Simple", &p, "_assign").is_ok());
+    }
+}
