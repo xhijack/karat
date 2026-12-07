@@ -14,6 +14,7 @@
 
 use karat_core::{ExcType, FrappeError};
 use serde_json::{Map, Value as Json};
+use std::collections::HashSet;
 
 /// Mimetype dari `Content-Type`: sebelum `;`, di-trim, huruf kecil.
 pub fn mimetype(content_type: Option<&str>) -> String {
@@ -73,14 +74,16 @@ pub fn make_form_dict(
     }
 }
 
-/// `args.update(multidict)`: nilai pertama tiap key dari `pairs`; key lama tetap di posisinya.
+/// `args.update(multidict)`: nilai pertama tiap key dari `pairs`; key lama tetap di posisinya. Linear terhadap
+/// jumlah pasangan seperti `parse_qsl` + `MultiDict` Werkzeug (SEC-1): body form bisa sampai 25 MB (jutaan key)
+/// dan diproses sebelum sesi, auth, dan CSRF.
 fn update_first_wins(args: &mut Map<String, Json>, pairs: Vec<(String, String)>) {
-    let mut seen: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::with_capacity(pairs.len());
     for (k, v) in pairs {
         if seen.contains(&k) {
             continue;
         }
-        seen.push(k.clone());
+        seen.insert(k.clone());
         args.insert(k, Json::String(v));
     }
 }
@@ -192,6 +195,28 @@ mod tests {
         assert_eq!(e.exc, ExcType::DataError);
         assert_eq!(e.http_status_code(), 417);
         assert!(e.pending_message.is_some());
+    }
+
+    #[test]
+    fn banyak_key_linear() {
+        // SEC-1: `Vec::contains` per pasangan membuat 40.000 key butuh ~8 detik (debug).
+        let n = 200_000;
+        let body: String = (0..n)
+            .map(|i| format!("k{i}=1"))
+            .chain(std::iter::once("k0=2".to_owned()))
+            .collect::<Vec<_>>()
+            .join("&");
+        let started = std::time::Instant::now();
+        let f = make_form_dict(FORM, "k1=q", body.as_bytes()).unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert_eq!(f.len(), n);
+        assert_eq!(f["k0"], "1", "nilai pertama menang");
+        assert_eq!(f["k1"], "1", "form menimpa query");
+        assert_eq!(
+            f.keys().next().map(String::as_str),
+            Some("k1"),
+            "key query tetap di depan"
+        );
     }
 
     #[test]
