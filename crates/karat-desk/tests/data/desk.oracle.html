@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html data-theme-mode="light" data-theme="light" dir=ltr lang="en">
+	<head>
+		<meta charset="UTF-8">
+		<!-- Chrome, Firefox OS and Opera -->
+		<meta name="theme-color" content="#0089FF">
+		<!-- Windows Phone -->
+		<meta name="msapplication-navbutton-color" content="#0089FF">
+		<!-- iOS Safari -->
+		<meta name="apple-mobile-web-app-status-bar-style" content="#0089FF">
+		<meta content="text/html;charset=utf-8" http-equiv="Content-Type">
+		<meta content="utf-8" http-equiv="encoding">
+		<meta name="author" content="">
+		<meta name="viewport" content="width=device-width, initial-scale=1.0,
+			maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, minimal-ui, viewport-fit=cover">
+		<meta name="apple-mobile-web-app-capable" content="yes">
+		<meta name="apple-mobile-web-app-status-bar-style" content="white">
+		<meta name="mobile-web-app-capable" content="yes">
+		<title>Frappe</title>
+		
+		<link rel="shortcut icon"
+			href="/assets/frappe/images/frappe-favicon.svg" type="image/x-icon">
+		<link rel="icon"
+			href="/assets/frappe/images/frappe-favicon.svg" type="image/x-icon">
+		<link type="text/css" rel="stylesheet" href="/assets/frappe/dist/css/desk.bundle.GPRFI6XE.css"><link type="text/css" rel="stylesheet" href="/assets/frappe/dist/css/report.bundle.3KSJT6MS.css">
+	</head>
+	<body>
+		<div class="centered splash">
+	<img src="/assets/frappe/images/frappe-framework-logo.svg"
+		style="width: auto; max-width: 200px;">
+</div>
+		<div class="main-section">
+			<header></header>
+			<div id="body"></div>
+			<footer></footer>
+		</div>
+		<div id="all-symbols" style="display:none"></div>
+		<div id="build-events-overlay"></div>
+
+		<script type="text/javascript">
+			window._version_number = "1796609268.0";
+			// browser support
+			window.app = true;
+			window.dev_server = 0;
+
+			if (!window.frappe) window.frappe = {};
+
+			frappe.boot = __BOOT__;
+			frappe._messages = frappe.boot["__messages"];
+			frappe.csrf_token = "__CSRF__";
+
+
+		</script><script type="text/javascript">fetch(`/assets/frappe/icons/lucide/icons.svg?v=${window._version_number}`, {credentials: "same-origin"}).then((r) => r.text()).then((svg) => {let c = document.getElementById("all-symbols"); c.insertAdjacentHTML("beforeend", svg);});</script><script type="text/javascript">fetch(`/assets/frappe/icons/timeless/icons.svg?v=${window._version_number}`, {credentials: "same-origin"}).then((r) => r.text()).then((svg) => {let c = document.getElementById("all-symbols"); c.insertAdjacentHTML("beforeend", svg);});</script><script type="text/javascript">fetch(`/assets/frappe/icons/espresso/icons.svg?v=${window._version_number}`, {credentials: "same-origin"}).then((r) => r.text()).then((svg) => {let c = document.getElementById("all-symbols"); c.insertAdjacentHTML("beforeend", svg);});</script><script type="text/javascript">fetch(`/assets/frappe/icons/desktop_icons/alphabets.svg?v=${window._version_number}`, {credentials: "same-origin"}).then((r) => r.text()).then((svg) => {let c = document.getElementById("all-symbols"); c.insertAdjacentHTML("beforeend", svg);});</script><script type="text/javascript">fetch(`/assets/frappe/icons/module-icons.svg?v=${window._version_number}`, {credentials: "same-origin"}).then((r) => r.text()).then((svg) => {let c = document.getElementById("all-symbols"); c.insertAdjacentHTML("beforeend", svg);});</script>
+	<script type="text/javascript" src="/assets/frappe/dist/js/libs.bundle.2C7YIMWO.js"></script>
+	
+	<script type="text/javascript" src="/assets/frappe/dist/js/billing.bundle.36I6UHPJ.js"></script>
+	
+	<script type="text/javascript" src="/assets/frappe/dist/js/desk.bundle.IXLOD7NR.js"></script>
+	
+	<script type="text/javascript" src="/assets/frappe/dist/js/list.bundle.QEC7Z6ZA.js"></script>
+	
+	<script type="text/javascript" src="/assets/frappe/dist/js/form.bundle.YPRKEMU4.js"></script>
+	
+	<script type="text/javascript" src="/assets/frappe/dist/js/controls.bundle.OFSVREPW.js"></script>
+	
+	<script type="text/javascript" src="/assets/frappe/dist/js/report.bundle.ZPXD3SHJ.js"></script>
+	
+	<script type="text/javascript" src="/assets/frappe/dist/js/telemetry.bundle.RXBBNH3H.js"></script>
+	
+
+	
+
+		
+		<audio preload="auto" id="sound-email" volume=0.1>
+			<source src="/assets/frappe/sounds/email.mp3"></source>
+		</audio>
+		
+		<audio preload="auto" id="sound-submit" volume=0.1>
+			<source src="/assets/frappe/sounds/submit.mp3"></source>
+		</audio>
+		
+		<audio preload="auto" id="sound-cancel" volume=0.1>
+			<source src="/assets/frappe/sounds/cancel.mp3"></source>
+		</audio>
+		
+		<audio preload="auto" id="sound-delete" volume=0.05>
+			<source src="/assets/frappe/sounds/delete.mp3"></source>
+		</audio>
+		
+		<audio preload="auto" id="sound-click" volume=0.05>
+			<source src="/assets/frappe/sounds/click.mp3"></source>
+		</audio>
+		
+		<audio preload="auto" id="sound-error" volume=0.1>
+			<source src="/assets/frappe/sounds/error.mp3"></source>
+		</audio>
+		
+		<audio preload="auto" id="sound-alert" volume=0.2>
+			<source src="/assets/frappe/sounds/alert.mp3"></source>
+		</audio>
+		
+	</body>
+</html>

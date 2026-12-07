@@ -1,0 +1,476 @@
+//! Konteks dasar halaman web dan boot web:
+//! `website/doctype/website_settings/website_settings.py:get_website_settings` dan
+//! `website/utils.py:get_boot_data` (www §2.6, §2.11; boot.md "boot web").
+//!
+//! Nilai Single dibaca dari cache Single per site (`karat_db::singles`, S-HTTP-14) dan diberi tipe seperti doc
+//! upstream (`get_singles_dict(cast=True)`: Check/Int menjadi int, lainnya string atau None).
+
+use super::assets::AssetManifest;
+use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, SingleDoc, Value};
+use karat_sdk::hooks::Hooks;
+use serde_json::{Map, Value as Json, json};
+use std::sync::Arc;
+
+/// Field Check/Int Website Settings (v16.63.1 `website_settings.json`): di doc upstream bernilai int.
+const WS_INT_FIELDS: [&str; 10] = [
+    "hide_footer_signup",
+    "disable_signup",
+    "enable_google_indexing",
+    "enable_view_tracking",
+    "hide_login",
+    "google_analytics_anonymize_ip",
+    "show_language_picker",
+    "show_account_deletion_link",
+    "auto_account_deletion",
+    "show_footer_on_login",
+];
+
+/// Field Check System Settings yang dibaca halaman web.
+const SS_INT_FIELDS: [&str; 5] = [
+    "disable_user_pass_login",
+    "allow_login_using_mobile_number",
+    "allow_login_using_user_name",
+    "login_with_email_link",
+    "enable_telemetry",
+];
+
+/// Nilai field Single seperti `doc.get(field)` upstream: int untuk Check/Int, string, atau None (Json::Null).
+pub fn typed(doc: &SingleDoc, field: &str, int_fields: &[&str]) -> Json {
+    match doc.get_str(field) {
+        None => {
+            if int_fields.contains(&field) {
+                Json::from(0)
+            } else {
+                Json::Null
+            }
+        }
+        Some(s) if int_fields.contains(&field) => Json::from(karat_core::pystr::cint_str(s)),
+        Some(s) => Json::String(s.to_owned()),
+    }
+}
+
+/// `frappe.get_website_settings(key)`.
+pub fn website_setting(ws: &SingleDoc, key: &str) -> Json {
+    typed(ws, key, &WS_INT_FIELDS)
+}
+
+/// `frappe.get_system_settings(key)`.
+pub fn system_setting(ss: &SingleDoc, key: &str) -> Json {
+    typed(ss, key, &SS_INT_FIELDS)
+}
+
+pub fn truthy(v: &Json) -> bool {
+    karat_core::pystr::truthy(v)
+}
+
+/// `frappe.utils.cint(v, default)`: `int(float(v))`, atau `default` bila gagal.
+pub fn cint_or(v: &Json, default: Option<i64>) -> Option<i64> {
+    match v {
+        Json::Bool(b) => Some(i64::from(*b)),
+        Json::Number(n) => n.as_i64().or_else(|| {
+            n.as_f64()
+                .filter(|f| f.is_finite())
+                .map(|f| f.trunc() as i64)
+        }),
+        Json::String(s) => {
+            let t = s.trim();
+            t.parse::<f64>()
+                .ok()
+                .filter(|f| f.is_finite())
+                .map(|f| f.trunc() as i64)
+                .or(default)
+        }
+        _ => default,
+    }
+}
+
+async fn single(ctx: &Ctx, doctype: &str) -> FrappeResult<Arc<SingleDoc>> {
+    Ok(karat_db::singles::get(&ctx.site, doctype).await?)
+}
+
+/// Website Settings (cache Single per site).
+pub async fn website_settings(ctx: &Ctx) -> FrappeResult<Arc<SingleDoc>> {
+    single(ctx, "Website Settings").await
+}
+
+/// Satu kolom dari satu baris, string.
+async fn first_str(
+    ctx: &mut Ctx,
+    sql: &str,
+    params: &[Value],
+) -> FrappeResult<Option<Option<String>>> {
+    let rows = karat_db::sql(&mut ctx.db, sql, params).await?;
+    Ok(rows.into_iter().next().map(|r| match r.into_iter().next() {
+        Some((_, Value::Str(s))) => Some(s),
+        Some((_, Value::Null)) | None => None,
+        Some((_, other)) => Some(other.to_json().to_string()),
+    }))
+}
+
+/// Website Theme aktif (`website_theme.py:get_active_theme`): doc ringkas `name`, `theme_url`, `js`, `modified`,
+/// atau `{}` bila tidak ada.
+pub async fn active_theme(
+    ctx: &mut Ctx,
+    ws: &SingleDoc,
+) -> FrappeResult<Option<Map<String, Json>>> {
+    let Some(name) = ws.get_str("website_theme").filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let rows = karat_db::sql(
+        &mut ctx.db,
+        "select `name`, `theme_url`, `js`, `modified` from `tabWebsite Theme` where `name` = ?",
+        &[Value::from(name)],
+    )
+    .await?;
+    Ok(rows.into_iter().next().map(|r| {
+        r.into_iter()
+            .map(|(k, v)| (k, v.to_json()))
+            .collect::<Map<String, Json>>()
+    }))
+}
+
+/// `modify_header_footer_items(settings.top_bar_items|footer_items)`: baris `tabTop Bar Item`. Bila ada baris,
+/// D-4: struktur `child_items` dan render navbar/footer belum di-port.
+async fn header_footer_items(ctx: &mut Ctx, parentfield: &str) -> FrappeResult<Vec<Json>> {
+    let rows = karat_db::sql(
+        &mut ctx.db,
+        "select `name` from `tabTop Bar Item` where `parent` = 'Website Settings' and `parenttype` = 'Website Settings' and `parentfield` = ? limit 1",
+        &[Value::from(parentfield)],
+    )
+    .await?;
+    if !rows.is_empty() {
+        // STUB S-WWW-04: Top Bar Item (navbar/footer Website Settings) belum di-port.
+        return Err(ctx.not_implemented(format!("Website Settings {parentfield}")));
+    }
+    Ok(Vec::new())
+}
+
+/// `{k}_values` untuk `navbar_template`/`footer_template`: JSON Website Settings yang key-nya ada di field Web
+/// Template.
+async fn template_values(
+    ctx: &mut Ctx,
+    ws: &SingleDoc,
+    k: &str,
+    template: &str,
+) -> FrappeResult<Json> {
+    let raw = ws
+        .get_str(&format!("{k}_values"))
+        .filter(|s| !s.is_empty())
+        .unwrap_or("{}");
+    let values: Json = serde_json::from_str(raw).map_err(|e| {
+        FrappeError::new(ExcType::ValueError, format!("{k}_values bukan JSON: {e}"))
+    })?;
+    let rows = karat_db::sql(
+        &mut ctx.db,
+        "select `fieldname` from `tabWeb Template Field` where `parent` = ? and `parenttype` = 'Web Template'",
+        &[Value::from(template)],
+    )
+    .await?;
+    let fields: Vec<String> = rows
+        .into_iter()
+        .filter_map(|r| match r.get("fieldname") {
+            Some(Value::Str(s)) => Some(s.clone()),
+            _ => None,
+        })
+        .collect();
+    let mut out = Map::new();
+    if let Json::Object(m) = values {
+        for (key, v) in m {
+            if fields.contains(&key) {
+                out.insert(key, v);
+            }
+        }
+    }
+    Ok(Json::Object(out))
+}
+
+/// `get_website_settings(context=None)`. `boot` diisi bila `with_boot` (website_script.js tidak memakainya).
+pub async fn website_context(
+    ctx: &mut Ctx,
+    hooks: &Hooks,
+    manifest: &AssetManifest,
+    with_boot: bool,
+) -> FrappeResult<Map<String, Json>> {
+    let ws = website_settings(ctx).await?;
+    let mut c = Map::new();
+    c.insert(
+        "top_bar_items".into(),
+        Json::Array(header_footer_items(ctx, "top_bar_items").await?),
+    );
+    c.insert(
+        "footer_items".into(),
+        Json::Array(header_footer_items(ctx, "footer_items").await?),
+    );
+    c.insert(
+        "post_login".into(),
+        json!([{"label": "My Account", "url": "/me"}, {"label": "Log out", "url": "/logout"}]),
+    );
+    for k in [
+        "banner_html",
+        "banner_image",
+        "brand_html",
+        "copyright",
+        "twitter_share_via",
+        "facebook_share",
+        "google_plus_one",
+        "twitter_share",
+        "linked_in_share",
+        "disable_signup",
+        "hide_footer_signup",
+        "head_html",
+        "title_prefix",
+        "navbar_template",
+        "footer_template",
+        "enable_view_tracking",
+        "footer_logo",
+        "call_to_action",
+        "call_to_action_url",
+        "show_language_picker",
+        "footer_powered",
+    ] {
+        let v = website_setting(&ws, k);
+        if truthy(&v) {
+            c.insert(k.into(), v);
+        }
+    }
+    for k in [
+        "facebook_share",
+        "google_plus_one",
+        "twitter_share",
+        "linked_in_share",
+        "disable_signup",
+    ] {
+        let v = c.get(k).cloned().unwrap_or(Json::Null);
+        c.insert(k.into(), Json::from(cint_or(&v, Some(0)).unwrap_or(0)));
+    }
+    let address = website_setting(&ws, "address");
+    if truthy(&address) {
+        c.insert("footer_address".into(), address);
+    }
+    for k in ["navbar_template", "footer_template"] {
+        if let Some(template) = ws.get_str(k).filter(|s| !s.is_empty()) {
+            let values = template_values(ctx, &ws, k, template).await?;
+            c.insert(format!("{k}_values"), values);
+        }
+    }
+    // `url` (get_request_site_address) dan `encoded_title` tidak dipakai template M1, jadi tidak dihitung.
+    c.insert(
+        "web_include_js".into(),
+        Json::Array(hooks.list("web_include_js").to_vec()),
+    );
+    c.insert(
+        "web_include_css".into(),
+        Json::Array(hooks.list("web_include_css").to_vec()),
+    );
+    c.insert(
+        "web_include_icons".into(),
+        Json::Array(hooks.list("web_include_icons").to_vec()),
+    );
+    if hooks.get("website_context").is_some() {
+        // STUB S-WWW-05: hook website_context (tidak ada di frappe maupun karat_fixtures).
+        return Err(ctx.not_implemented("hook website_context"));
+    }
+    let theme = active_theme(ctx, &ws).await?.unwrap_or_default();
+    c.insert("theme".into(), Json::Object(theme));
+    c.insert(
+        "favicon".into(),
+        Json::String("/assets/frappe/images/frappe-favicon.svg".into()),
+    );
+    if let Some(f) = ws
+        .get_str("favicon")
+        .filter(|s| !s.is_empty() && *s != "attach_files:")
+    {
+        c.insert("favicon".into(), Json::String(f.to_owned()));
+    }
+    c.insert("hide_login".into(), website_setting(&ws, "hide_login"));
+    let splash = website_setting(&ws, "splash_image");
+    if truthy(&splash) {
+        c.insert("splash_image".into(), splash);
+    }
+    c.insert("read_only_mode".into(), Json::Bool(ctx.flags.read_only));
+    if with_boot {
+        let boot = get_boot_data(ctx, hooks, manifest).await?;
+        c.insert("boot".into(), boot);
+    }
+    Ok(c)
+}
+
+/// `frappe/locale.py:get_locale_value(key)`: field doc Language untuk `ctx.lang`, lalu `frappe.db.get_default`.
+async fn locale_value(ctx: &mut Ctx, key: &str) -> FrappeResult<Option<String>> {
+    let lang = ctx.lang.clone();
+    // Nama kolom berasal dari daftar tetap di get_boot_data, bukan input pengguna.
+    let sql = format!(
+        "select {} from `tabLanguage` where `name` = ?",
+        karat_db::quote_ident(key)
+    );
+    let found = first_str(ctx, &sql, &[Value::from(lang.as_str())]).await?;
+    let Some(value) = found else {
+        // client_cache.get_doc("Language", lang) -> DoesNotExistError.
+        return Err(FrappeError::new(
+            ExcType::DoesNotExistError,
+            format!("Language {lang} not found"),
+        ));
+    };
+    if let Some(v) = value.filter(|s| !s.is_empty()) {
+        return Ok(Some(v));
+    }
+    get_default(ctx, key).await
+}
+
+/// `frappe.db.get_default(key)` (`parent = '__default'`, nilai pertama).
+async fn get_default(ctx: &mut Ctx, key: &str) -> FrappeResult<Option<String>> {
+    let v = first_str(
+        ctx,
+        "select `defvalue` from `tabDefaultValue` where `parent` = '__default' and `defkey` = ? order by `creation` limit 1",
+        &[Value::from(key)],
+    )
+    .await?;
+    Ok(v.flatten().filter(|s| !s.is_empty()))
+}
+
+/// `frappe/utils/number_format.py:NUMBER_FORMAT_MAP` (kunci yang valid untuk `NumberFormat.from_string`).
+const NUMBER_FORMATS: [&str; 11] = [
+    "#,###.##",
+    "#.###,##",
+    "# ###.##",
+    "# ###,##",
+    "#'###.##",
+    "#, ###.##",
+    "#,##,###.##",
+    "#,###.###",
+    "#.###",
+    "#,###",
+    "#.########",
+];
+
+/// `frappe.apps.get_apps()` untuk app terpasang: app selain frappe yang punya `add_to_apps_screen` belum
+/// di-port (cek setup wizard dan `has_permission`), jadi D-4. Untuk frappe + karat_fixtures hasilnya `[]`.
+pub async fn get_apps(ctx: &mut Ctx) -> FrappeResult<Vec<Json>> {
+    let apps = karat_db::globals::installed_apps(&ctx.site).await?;
+    for app in apps.iter().filter(|a| a.as_str() != "frappe") {
+        let h = karat_sdk::hooks::app_hooks(app).map_err(FrappeError::internal)?;
+        if !h.list("add_to_apps_screen").is_empty() {
+            // STUB S-WWW-06: apps.py:get_apps untuk app dengan add_to_apps_screen.
+            return Err(ctx.not_implemented(format!("apps.get_apps untuk app {app}")));
+        }
+    }
+    Ok(Vec::new())
+}
+
+/// `frappe.apps.get_default_path()`: None bila tidak ada app (selain frappe) di layar apps.
+pub async fn get_default_path(ctx: &mut Ctx) -> FrappeResult<Option<String>> {
+    let apps = get_apps(ctx).await?;
+    if apps.is_empty() {
+        return Ok(None);
+    }
+    // STUB S-WWW-06 (tidak terjangkau: get_apps sudah D-4 untuk app dengan add_to_apps_screen).
+    Err(ctx.not_implemented("apps.get_default_path"))
+}
+
+/// `website/utils.py:get_boot_data` (boot halaman web, www §2.11). Hanya Guest di M1 (`/login`); untuk user
+/// login `is_fc_site` butuh peran, jadi D-4.
+pub async fn get_boot_data(
+    ctx: &mut Ctx,
+    _hooks: &Hooks,
+    manifest: &AssetManifest,
+) -> FrappeResult<Json> {
+    if !ctx.is_guest() {
+        // STUB S-WWW-07: boot web untuk user login (is_fc_site membaca peran System Manager).
+        return Err(ctx.not_implemented("boot halaman web untuk user login"));
+    }
+    let apps = get_apps(ctx).await?;
+    let ss = ctx.system_settings.clone();
+    let float_precision = cint_or(&system_setting(&ss, "float_precision"), Some(0))
+        .filter(|n| *n != 0)
+        .unwrap_or(3);
+    let currency_precision = cint_or(&system_setting(&ss, "currency_precision"), None);
+    let date_format = locale_value(ctx, "date_format")
+        .await?
+        .unwrap_or_else(|| "yyyy-mm-dd".into());
+    let time_format = locale_value(ctx, "time_format")
+        .await?
+        .unwrap_or_else(|| "HH:mm:ss".into());
+    let first_day = locale_value(ctx, "first_day_of_the_week")
+        .await?
+        .unwrap_or_else(|| "Sunday".into());
+    let number_format = locale_value(ctx, "number_format")
+        .await?
+        .unwrap_or_else(|| "#,###.##".into());
+    if !NUMBER_FORMATS.contains(&number_format.as_str()) {
+        // NumberFormat.from_string: NUMBER_FORMAT_MAP[number_format] -> KeyError.
+        return Err(FrappeError::new(
+            ExcType::KeyError,
+            format!("'{number_format}'"),
+        ));
+    }
+    let system_tz = ss.time_zone().to_owned();
+    let user_tz = first_str(
+        ctx,
+        "select `time_zone` from `tabUser` where `name` = ?",
+        &[Value::from(ctx.user.as_str())],
+    )
+    .await?
+    .flatten()
+    .filter(|s| !s.is_empty())
+    .unwrap_or_else(|| system_tz.clone());
+    let lang = if ctx.lang.is_empty() {
+        "en".to_owned()
+    } else {
+        ctx.lang.clone()
+    };
+    // is_desk_apps([]) == True; get_default_path() == None -> "".
+    let is_desk_apps = 1;
+    Ok(json!({
+        "lang": lang,
+        "apps_data": {
+            "apps": apps,
+            "is_desk_apps": is_desk_apps,
+            "default_path": "",
+        },
+        "sysdefaults": {
+            "float_precision": float_precision,
+            "currency_precision": currency_precision,
+            "date_format": date_format,
+            "time_format": time_format,
+            "first_day_of_the_week": first_day,
+            "number_format": number_format,
+            "rounding_method": system_setting(&ss, "rounding_method"),
+            "currency": system_setting(&ss, "currency"),
+        },
+        "time_zone": {
+            "system": system_tz,
+            "user": user_tz,
+        },
+        "assets_json": Json::Object(manifest.as_map().clone()),
+        "sitename": ctx.site.name.clone(),
+        // integrations/frappe_providers/frappecloud_billing.py:is_fc_site: Guest bukan System Manager.
+        "is_fc_site": 0,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cint_or_seperti_frappe() {
+        assert_eq!(cint_or(&json!(""), None), None);
+        assert_eq!(cint_or(&json!("3"), Some(0)), Some(3));
+        assert_eq!(cint_or(&json!("2.9"), None), Some(2));
+        assert_eq!(cint_or(&Json::Null, Some(0)), Some(0));
+        assert_eq!(cint_or(&json!(1), None), Some(1));
+    }
+
+    #[test]
+    fn nilai_single_bertipe() {
+        let mut ws = SingleDoc::new("Website Settings");
+        ws.values.insert("disable_signup".into(), Some("1".into()));
+        ws.values.insert("copyright".into(), Some("".into()));
+        ws.values.insert("app_name".into(), Some("Frappe".into()));
+        assert_eq!(website_setting(&ws, "disable_signup"), json!(1));
+        assert_eq!(website_setting(&ws, "show_language_picker"), json!(0));
+        assert_eq!(website_setting(&ws, "copyright"), json!(""));
+        assert_eq!(website_setting(&ws, "favicon"), Json::Null);
+        assert_eq!(website_setting(&ws, "app_name"), json!("Frappe"));
+    }
+}

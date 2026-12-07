@@ -116,6 +116,16 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
             tracing::warn!(dir = %dir.display(), "direktori {name} tidak ada (make karat-env)");
         }
     }
+    // www §5.4: template upstream yang tidak bisa dikompilasi minijinja harus gagal saat start, bukan saat
+    // request pertama. Tanpa source app/aset (belum make karat-env) hanya peringatan di atas.
+    if args.apps.is_dir() && args.assets.is_dir() {
+        karat_desk::www::env::build(
+            karat_core::AppFiles::new(args.apps.clone()),
+            args.assets.clone(),
+            &karat_sdk::hooks::KNOWN_APPS.map(str::to_owned),
+        )
+        .map_err(|e| anyhow::anyhow!("template www tidak valid: {e}"))?;
+    }
     let listeners = bind_all(&args.bind).await?;
     let server_name = listeners
         .first()

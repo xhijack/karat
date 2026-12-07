@@ -1,0 +1,60 @@
+{% extends base_template_path %}
+{#- Override Karat untuk templates/web.html frappe v16.63.1 (docs/m1/www.md §5.4, §6.2). minijinja menolak
+    {% block %} di dalam {% macro %}, jadi macro main_content() di-inline dan macro sidebar() dibuang.
+    Teks di luar block tidak dirender (template ini meng-extend), jadi komentar ini aman. Keluaran harus
+    identik byte demi byte dengan upstream (uji tests/www_render.rs). Copyright Frappe Technologies, MIT. -#}
+
+{% block content %}
+
+{% block hero %}{% endblock %}
+
+
+
+{% macro container_attributes() -%}
+id="page-{{ name or route | e }}" data-path="{{ pathname | e }}"
+{%- if page_or_generator=="Generator" %}source-type="Generator" data-doctype="{{ doctype }}"{%- endif %}
+{%- if source_content_type %}source-content-type="{{ source_content_type }}"{%- endif %}
+{%- endmacro %}
+
+
+
+{% if show_sidebar %}{{ karat_unsupported("web.html show_sidebar") }}{% else %}
+<div {{ container_attributes() }}>
+	
+<div class="page-content-wrapper">
+	<!-- breadcrumbs -->
+	<div class="page-breadcrumbs">
+		{% block breadcrumbs %}
+			{% include 'templates/includes/breadcrumbs.html' %}
+		{% endblock %}
+	</div>
+
+	{% block page_container %}
+	<main class="{% if not full_width %}container{% endif %}">
+		<div class="page-header-wrapper">
+			<div class="page-header">
+				{% block header %}{% endblock %}
+			</div>
+
+			{% if self.header_actions() %}
+			<div class="page-header-actions-block">
+				{% block header_actions %}{% endblock %}
+			</div>
+			{% endif %}
+		</div>
+
+		<div class="page_content">
+			{%- block page_content -%}{%- endblock -%}
+		</div>
+
+		<div class="page-footer">
+			{%- block page_footer -%}{%- endblock -%}
+		</div>
+	</main>
+	{% endblock %}
+</div>
+
+</div>
+{% endif %}
+
+{% endblock %}

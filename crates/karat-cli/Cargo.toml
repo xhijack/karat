@@ -18,6 +18,7 @@ anyhow.workspace = true
 axum.workspace = true
 clap.workspace = true
 karat-auth = { path = "../karat-auth" }
+karat-core = { path = "../karat-core" }
 karat-desk = { path = "../karat-desk" }
 karat-http = { path = "../karat-http" }
 karat-meta = { path = "../karat-meta" }
