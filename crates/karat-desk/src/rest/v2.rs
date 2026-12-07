@@ -48,29 +48,28 @@ fn document_list<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodRes
             reference_doctype: None,
             ignore_user_permissions: false,
         };
+        if let Ok(m) = &meta
+            && m.is_virtual()
+        {
+            // STUB S-QUERY-04: `controller.get_list(query)` (DocType virtual) setelah `frappe.qb.get_query`.
+            return Err(FrappeError::not_implemented(format!(
+                "v2 document_list DocType virtual {doctype}"
+            )));
+        }
         let mut log = Vec::new();
         let res = {
             let mut env = karat_perm::PermEnv::new(ctx, None);
             match karat_db::query::get_query(&q, &mut env).await {
                 Ok(query) => {
-                    if let Ok(m) = &meta
-                        && m.is_virtual()
-                    {
-                        // STUB S-QUERY-04: `controller.get_list(query)` (DocType virtual / controller app).
-                        Err(FrappeError::not_implemented(format!(
-                            "v2 document_list DocType virtual {doctype}"
-                        )))
-                    } else {
-                        let opts = RunOpts {
-                            as_dict,
-                            pluck: false,
-                            update: None,
-                            debug,
-                        };
-                        exec::run(&query, &mut env, &opts, &mut log)
-                            .await
-                            .map_err(FrappeError::from)
-                    }
+                    let opts = RunOpts {
+                        as_dict,
+                        pluck: false,
+                        update: None,
+                        debug,
+                    };
+                    exec::run(&query, &mut env, &opts, &mut log)
+                        .await
+                        .map_err(FrappeError::from)
                 }
                 Err(e) => Err(e.into()),
             }
