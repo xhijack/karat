@@ -1,5 +1,6 @@
 //! Boot Desk dari DB nyata (FR-DESK-2, docs/m1/boot.md): urutan key boot segar oracle, isi `user` yang dibaca
-//! router dan form Desk (J5, J6), cabang `last_known_versions` (gaps C6), dan guard stub S-BOOT-01..16.
+//! router dan form Desk (J5, J6), cabang `last_known_versions` (gaps C6), guard stub S-BOOT-01..16, dan cache
+//! `bootinfo` di Redis Karat (S13; urutan key varian cache, Redis tidak terjangkau).
 //!
 //! Butuh DB pribadi berisi snapshot dan `var/apps` + `var/assets` (`make karat-env`), bukan `karat_dev`:
 //!
@@ -162,6 +163,12 @@ async fn boot_administrator_seperti_oracle() {
         eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
         return;
     };
+    // Cache bootinfo Redis (S13) dari run sebelumnya dibuang: boot pertama harus segar.
+    ctx.site
+        .cache
+        .hdel(boot::BOOTINFO, &["Administrator"])
+        .await
+        .unwrap();
     // Snapshot: last_known_versions NULL -> boot menulisnya (C6); diulang dari keadaan itu.
     karat_db::execute(
         &mut ctx.db,
@@ -251,10 +258,80 @@ async fn boot_administrator_seperti_oracle() {
         "{lkv}"
     );
     assert!(lkv.contains(r#""branch": "", "color": null, "logo": "/assets/frappe/images/frappe-framework-logo.svg", "version": "16.63.1"}"#));
-    // Boot kedua: versi sama -> [] tanpa tulisan.
+    // Boot kedua dari cache bootinfo (sessions.py:get, infra.md 2.4): urutan key sama dengan boot segar kecuali
+    // `change_log` diganti `from_cache`; di `user` ada `recent` ("null") sebelum key hook.
     let b2 = boot::sessions_get(&mut ctx).await.unwrap();
-    assert_eq!(b2["change_log"], serde_json::json!([]));
+    let keys2: Vec<&str> = b2.as_object().unwrap().keys().map(String::as_str).collect();
+    let expected2: Vec<&str> = expected
+        .iter()
+        .map(|k| if *k == "change_log" { "from_cache" } else { *k })
+        .collect();
+    assert_eq!(keys2, expected2);
+    assert_eq!(b2["from_cache"], serde_json::json!(1));
+    assert_eq!(b2["user"]["recent"], Json::String("null".into()));
+    let user_keys =
+        |b: &Json| -> Vec<String> { b["user"].as_object().unwrap().keys().cloned().collect() };
+    let mut u1 = user_keys(&b);
+    let n = u1.len();
+    u1.insert(n - 2, "recent".into());
+    assert_eq!(user_keys(&b2), u1);
     assert_eq!(b2["metadata_version"], b["metadata_version"]);
+    // Bagian get_bootinfo identik dengan boot segar; key lain dihitung ulang.
+    for k in &expected {
+        if !matches!(*k, "change_log" | "user") {
+            assert_eq!(b2[k], b[k], "{k}");
+        }
+    }
+    ctx.site
+        .cache
+        .hdel(boot::BOOTINFO, &["Administrator"])
+        .await
+        .unwrap();
+    ctx.db.rollback_and_chain().await.unwrap();
+}
+
+/// `sessions.py:get` dengan Redis tidak terjangkau: boot selalu segar, `messages` berisi pesan Redis sebelum
+/// `change_log`, dan `metadata_version` baru setiap boot (get/set ditelan).
+#[tokio::test]
+async fn boot_redis_tidak_terjangkau() {
+    let Some(ctx0) = ctx().await else {
+        return;
+    };
+    let backend = Arc::new(karat_core::cache::MemoryBackend::default());
+    backend.set_unreachable(true);
+    let site = Arc::new(karat_core::Site::new(
+        SITE,
+        ctx0.site.config.clone(),
+        ctx0.site.pool.clone(),
+        karat_core::SiteCache::new(backend, "karat_redis_mati"),
+        Arc::default(),
+    ));
+    drop(ctx0);
+    let ss = karat_db::singles::get_detached(&site, "System Settings")
+        .await
+        .unwrap();
+    let mut ctx = Ctx::new(
+        site,
+        RequestHead::for_test("GET", "/desk", &[]),
+        Arc::new(SystemClock),
+        ss,
+    );
+    ctx.set_user("Administrator", Some("System User".into()));
+    let root = repo_root();
+    ctx.ext.insert(Arc::new(ServerPaths {
+        apps: AppFiles::new(root.join("var/apps")),
+        assets: root.join("var/assets"),
+        sites: PathBuf::new(),
+    }));
+    let b = boot::sessions_get(&mut ctx).await.unwrap();
+    let keys: Vec<&str> = b.as_object().unwrap().keys().map(String::as_str).collect();
+    let i = keys.iter().position(|k| *k == "messages").unwrap();
+    assert_eq!(keys[i + 1], "change_log");
+    assert_eq!(keys[i - 1], "custom_icons");
+    assert_eq!(b["messages"], serde_json::json!([boot::REDIS_DOWN_MESSAGE]));
+    let b2 = boot::sessions_get(&mut ctx).await.unwrap();
+    assert!(b2.get("from_cache").is_none());
+    assert_ne!(b2["metadata_version"], b["metadata_version"]);
     ctx.db.rollback_and_chain().await.unwrap();
 }
 

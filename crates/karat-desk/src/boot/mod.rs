@@ -6,9 +6,13 @@
 //! kompleks yang belum di-port memakai rekaman oracle ber-guard ([`snapshot`], STUB S-BOOT-01..16). Cabang yang
 //! belum di-port dijawab D-4 (STUB S-BOOT-22), bukan nilai diam-diam.
 //!
-//! Karat tidak meng-cache boot (STUB S-BOOT-25): setiap `/desk` membangun boot segar (`change_log` ada,
-//! `from_cache` dan `user.recent` tidak pernah dikirim). Satu-satunya tulisan DB adalah cabang
-//! `update_last_known_versions` (gaps C6), yang ikut ter-commit oleh pembuatan token CSRF di `www/desk.py`.
+//! Cache `bootinfo` per user di hash Redis Karat (`<db_name>|bootinfo`, field user; docs/m2/infra.md 2.4): yang
+//! disimpan tepat hasil `get_bootinfo()`, sebelum `change_log` dan key `sessions.py:get` lainnya, sehingga boot dari
+//! cache = key `get_bootinfo` -> `from_cache` -> key yang selalu dihitung ulang, dan di `user`: key lama ->
+//! `recent` -> `user_permissions` -> `impersonated_by`. Cache dibersihkan `clear_user_cache` saat login (tahap
+//! auth) dan saat kunci DB ini di Redis Karat dikosongkan. Satu-satunya tulisan DB adalah cabang
+//! `update_last_known_versions` boot segar (gaps C6), yang ikut ter-commit oleh pembuatan token CSRF di
+//! `www/desk.py`.
 
 pub mod defaults;
 pub mod doc;
@@ -39,21 +43,45 @@ const HOOK_USER_PERMISSIONS: &str =
     "frappe.core.doctype.user_permission.user_permission.send_user_permissions";
 const HOOK_FLOW: &str = "frappe.flow.boot.boot_session";
 
+/// Hash Redis cache boot (`frappe.cache.hget("bootinfo", user)`).
+pub const BOOTINFO: &str = "bootinfo";
+
+/// Pesan boot bila Redis tidak terjangkau (`sessions.py:get`).
+pub const REDIS_DOWN_MESSAGE: &str =
+    "Redis cache server not running. Please contact Administrator / Tech support";
+
 /// `sessions.py:get()`: boot sesi untuk `frappe.session.user`.
 pub async fn sessions_get(ctx: &mut Ctx) -> FrappeResult<Json> {
     let user = ctx.user.clone();
     let mut st = BootState::new(ctx, &user).await?;
-    let mut b = Map::new();
-    get_bootinfo(ctx, &mut st, &mut b).await?;
-
-    // STUB S-BOOT-25: tanpa cache bootinfo, boot selalu segar (+ change_log karena ada request).
-    let change_log = versions::get_change_log(ctx, &user, st.setup_complete, &st.versions).await?;
-    b.insert("change_log".into(), change_log);
+    let mut b = match cached_bootinfo(ctx, &st).await? {
+        Some(b) => b,
+        None => {
+            let mut b = Map::new();
+            get_bootinfo(ctx, &mut st, &mut b).await?;
+            // `frappe.cache.hset("bootinfo", user, bootinfo)` sebelum key berikut ditambahkan (Redis mati
+            // ditelan).
+            ctx.site.cache.hset(BOOTINFO, &user, &b).await?;
+            if !ctx.site.cache.ping().await {
+                match b.get_mut("messages") {
+                    Some(Json::Array(m)) => m.push(Json::String(REDIS_DOWN_MESSAGE.into())),
+                    _ => {
+                        b.insert("messages".into(), json!([REDIS_DOWN_MESSAGE]));
+                    }
+                }
+            }
+            // "check only when clear cache is done, and don't cache this" (selalu ada request).
+            let change_log =
+                versions::get_change_log(ctx, &user, st.setup_complete, &st.versions).await?;
+            b.insert("change_log".into(), change_log);
+            b
+        }
+    };
     b.insert(
         "metadata_version".into(),
-        Json::String(metadata_version(ctx)?),
+        Json::String(karat_meta::metadata_version(&ctx.site).await?),
     );
-    b.insert("notes".into(), Json::Array(unseen_notes(ctx, &user).await?));
+    b.insert("notes".into(), unseen_notes(ctx, &user).await?);
     b.insert("flow_enabled".into(), Json::Bool(flow_enabled(ctx).await?));
     let unread = pluck(
         ctx,
@@ -149,6 +177,49 @@ pub async fn sessions_get(ctx: &mut Ctx) -> FrappeResult<Json> {
         Json::Bool(show_new_navigation_prompt(ctx, &st).await?),
     );
     Ok(Json::Object(b))
+}
+
+/// Cabang cache `sessions.py:get`: `frappe.cache.hget("bootinfo", user)` kecuali `conf.disable_session_cache`.
+/// Bila ada: `from_cache = 1` di akhir objek dan `user.recent = json.dumps(hget("user_recent", user))` (selalu
+/// `"null"`: v16 tidak pernah mengisi `user_recent`).
+///
+/// Guard stub S-BOOT-01..16 diperiksa ulang untuk keadaan DB sekarang: boot yang di-cache memuat nilai rekaman, dan
+/// nilai itu tidak boleh dikirim untuk keadaan yang berbeda dari rekaman (fail-closed D-4; upstream melayani cache
+/// basi sampai `clear_cache`).
+async fn cached_bootinfo(ctx: &mut Ctx, st: &BootState) -> FrappeResult<Option<Map<String, Json>>> {
+    if ctx.site.config.truthy("disable_session_cache") {
+        return Ok(None);
+    }
+    let Some(mut b) = ctx
+        .site
+        .cache
+        .hget::<Map<String, Json>>(BOOTINFO, &st.user)
+        .await?
+        .filter(|b| !b.is_empty())
+    else {
+        return Ok(None);
+    };
+    let version_map = Json::Object(versions::version_map(&st.versions));
+    let sysdefaults = defaults::get_defaults(ctx, &st.user).await?;
+    snapshot::check_guard(
+        ctx,
+        &st.user,
+        &version_map,
+        &st.lang,
+        sysdefaults.get("time_zone"),
+    )
+    .await?;
+    b.insert("from_cache".into(), Json::from(1));
+    let recent: Option<Json> = ctx.site.cache.hget("user_recent", &st.user).await?;
+    if let Some(Json::Object(u)) = b.get_mut("user") {
+        u.insert(
+            "recent".into(),
+            Json::String(karat_core::json::py_json_dumps(
+                &recent.unwrap_or(Json::Null),
+            )),
+        );
+    }
+    Ok(Some(b))
 }
 
 /// Data yang dipakai berulang selama satu boot.

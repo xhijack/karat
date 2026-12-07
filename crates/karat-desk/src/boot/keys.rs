@@ -6,7 +6,6 @@ use crate::www;
 use karat_core::{Ctx, FrappeResult, Value};
 use query::{pluck, rows_json};
 use serde_json::{Map, Value as Json, json};
-use std::sync::Mutex;
 
 /// `utils/island.py:ISLAND_JS_SUFFIX`.
 const ISLAND_JS_SUFFIX: &str = ".island.js";
@@ -93,39 +92,36 @@ pub(super) fn load_conf_settings(ctx: &Ctx, b: &mut Map<String, Json>) {
     }
 }
 
-/// `metadata_version` (`client_cache`, `cache_manager.py:reset_metadata_version`): hash acak 56 hex yang dibuat
-/// sekali per site per proses (D-1, STUB S-BOOT-24).
-pub(super) fn metadata_version(ctx: &Ctx) -> FrappeResult<String> {
-    // STUB S-BOOT-24
-    #[derive(Default)]
-    struct MetadataVersion(Mutex<Option<String>>);
-    let cell = ctx.site.ext.get_or_default::<MetadataVersion>();
-    let mut guard = match cell.0.lock() {
-        Ok(g) => g,
-        Err(p) => p.into_inner(),
-    };
-    if let Some(v) = guard.as_ref() {
-        return Ok(v.clone());
-    }
-    let v = karat_core::random::generate_hash(56).map_err(karat_core::FrappeError::internal)?;
-    *guard = Some(v.clone());
-    Ok(v)
-}
+/// Kunci Redis catatan yang belum dilihat (`note.py:UNSEEN_NOTES_KEY`).
+pub const UNSEEN_NOTES_KEY: &str = "unseen_notes::";
 
-/// `note.py:get_unseen_notes()`. Upstream membaca cache yang diisi hook `on_login` (`_get_unseen_notes`); Karat
-/// menjalankan query yang sama saat boot (STUB S-BOOT-23).
-pub(super) async fn unseen_notes(ctx: &mut Ctx, user: &str) -> FrappeResult<Vec<Json>> {
-    // STUB S-BOOT-23
-    let now = Value::Datetime(ctx.now()?);
-    let rows = rows_json(
-        ctx,
-        "SELECT `name`, `title`, `content`, `notify_on_every_login` FROM `tabNote` \
-         WHERE `notify_on_login` = 1 AND `expire_notification_on` > ? \
-         AND ? NOT IN (SELECT `nsb`.`user` FROM `tabNote Seen By` `nsb` WHERE `nsb`.`parent` = `tabNote`.`name`)",
-        &[now, Value::from(user)],
-    )
-    .await?;
-    Ok(rows.into_iter().map(Json::Object).collect())
+/// `note.py:get_unseen_notes()`: `frappe.cache.get_value(f"unseen_notes::{frappe.session.user}") or []`. Kunci itu
+/// diisi hook `on_login` `note._get_unseen_notes` dengan user sesi saat hook berjalan (bug upstream: login menulis
+/// kunci `Guest`, logout menulis kunci user yang keluar; docs/m2/infra.md 2.5).
+pub(super) async fn unseen_notes(ctx: &mut Ctx, user: &str) -> FrappeResult<Json> {
+    let v: Option<Json> = ctx
+        .site
+        .cache
+        .get(&format!("{UNSEEN_NOTES_KEY}{user}"))
+        .await?;
+    if v.is_none() {
+        // STUB S-BOOT-23: penulis kunci (hook `on_login`, S-AUTH-02) belum ada; selama itu kunci yang tidak ada
+        // hanya sah bila tidak ada Note `notify_on_login` yang masih berlaku (fail-closed).
+        let now = Value::Datetime(ctx.now()?);
+        let live = pluck(
+            ctx,
+            "SELECT `name` FROM `tabNote` WHERE `notify_on_login` = 1 AND `expire_notification_on` > ? LIMIT 1",
+            &[now],
+        )
+        .await?;
+        if !live.is_empty() {
+            return Err(ctx.not_implemented(
+                "boot notes: unseen_notes belum diisi hook on_login (Note notify_on_login ada)",
+            ));
+        }
+    }
+    Ok(v.filter(karat_core::pystr::truthy)
+        .unwrap_or_else(|| json!([])))
 }
 
 /// `flow/lib/model.py:is_enabled()`.
