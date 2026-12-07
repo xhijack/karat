@@ -47,3 +47,11 @@ tower = "0.5"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 walkdir = "2"
+
+# Disk server dev sempit (dipakai bersama layanan lain): debuginfo penuh membuat target/ mencapai 14 GB.
+# line-tables-only tetap memberi backtrace bernomor baris untuk crate sendiri.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
