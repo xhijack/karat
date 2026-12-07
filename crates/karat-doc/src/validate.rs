@@ -5,6 +5,7 @@
 use crate::serialize::{ValidDict, get_valid_dict};
 use crate::{DocState, num, pyval};
 use karat_core::meta::NO_VALUE_FIELDS;
+use karat_core::pystr::py_strip;
 use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, MsgPrint, Value};
 use regex::Regex;
 use serde_json::Value as Json;
@@ -75,7 +76,8 @@ pub fn validate_mandatory(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
         let value = st.doc.get(fieldname).cloned().unwrap_or(Value::Null);
         let empty_list = matches!(&value, Value::Json(Json::Array(a)) if a.is_empty());
         let text = pyval::cstr(&value);
-        let has_text = !strip_html(&text).trim().is_empty();
+        // `strip_html(value).strip()`: `str.strip()` Python juga memangkas `\x1c`-`\x1f` (DOC-4).
+        let has_text = !py_strip(&strip_html(&text)).is_empty();
         let has_text_or_img = has_text || text.contains("<img");
         let has_content = match fieldtype {
             "Text Editor" => has_text_or_img,
@@ -165,7 +167,7 @@ pub fn validate_selects(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
         if opts.iter().all(|o| o.is_empty()) {
             continue;
         }
-        let stripped = pyval::cstr(&value).trim().to_owned();
+        let stripped = py_strip(&pyval::cstr(&value)).to_owned();
         st.doc.set(fieldname, Value::Str(stripped.clone()));
         if !opts.contains(&stripped.as_str()) {
             let prefix = if st.doc.get("parentfield").is_some_and(pyval::truthy) {

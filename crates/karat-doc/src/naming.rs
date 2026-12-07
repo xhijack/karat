@@ -2,6 +2,7 @@
 //! `_get_timestamp_prefix`, `_generate_random_string`, dan `validate_name` (FR-DOC-3).
 
 use crate::pyval;
+use karat_core::pystr::py_strip;
 use karat_core::{Ctx, DocMeta, Document, ExcType, FrappeError, FrappeResult, Value};
 use time::OffsetDateTime;
 
@@ -162,7 +163,7 @@ pub fn validate_name(doctype: &str, issingle: bool, name: &Value) -> FrappeResul
             "There were some errors setting the name, please contact the administrator",
         ));
     }
-    let trimmed = text.trim().to_owned();
+    let trimmed = py_strip(text).to_owned();
     if !issingle && doctype == trimmed && trimmed != "DocType" {
         return Err(FrappeError::throw(
             ExcType::NameError,

@@ -13,6 +13,7 @@ use crate::pyval;
 use crate::{Metas, num};
 use indexmap::IndexMap;
 use karat_core::meta::is_table_fieldtype;
+use karat_core::pystr::py_strip;
 use karat_core::value::{py_str_date, py_str_datetime};
 use karat_core::{DocMeta, Document, ExcType, FrappeError, FrappeResult, Value};
 use serde_json::{Map, Value as Json};
@@ -112,7 +113,7 @@ pub fn cast_valid(df: &karat_core::MetaRow, value: Value) -> FrappeResult<Value>
             Value::Str(pyval::cstr(&value))
         }
         "Datetime" | "Date" | "Time" if pyval::as_str(&value) == Some("") => Value::Null,
-        _ if unique && pyval::cstr(&value).trim().is_empty() => Value::Null,
+        _ if unique && py_strip(&pyval::cstr(&value)).is_empty() => Value::Null,
         _ => value,
     })
 }

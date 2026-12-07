@@ -1,0 +1,49 @@
+# `str.strip()` Python memangkas `\x1c`-`\x1f` (str.isspace), `str::trim` Rust tidak (temuan review DOC-4):
+# `document.py:_get_missing_mandatory_fields` (`strip_html(value).strip()`) dan `_validate_selects`
+# (`cstr(...).strip()`). `int()`/`float()` tidak memangkasnya (qty tetap 0 di kedua sisi). FR-DOC-6.
+name: desk/savedocs_strip
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: title hanya \x1c kosong (MandatoryError)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-strip1, __islocal: 1, title: "\x1c" }
+        action: Save
+    expect_same: [status, body]
+
+  - name: title \x1d\x1e\x1f dan spasi Unicode kosong
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-strip2, __islocal: 1, title: "\x1d \x1e　\x1f" }
+        action: Save
+    expect_same: [status, body]
+
+  - name: Select dipangkas \x1f sebelum dicocokkan ke opsi
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-strip3, __islocal: 1, title: e2e-difftest-strip, status: "\x1cClosed\x1f", qty: "\x1c12" }
+        action: Save
+    expect_same: [status, "body.docs[0].status", "body.docs[0].qty", "body.docs[0].title", body._server_messages]
+
+  - name: Select di luar opsi setelah dipangkas
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-strip4, __islocal: 1, title: e2e-difftest-strip, status: "\x1fFoo\x1c" }
+        action: Save
+    expect_same: [status, body]

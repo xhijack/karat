@@ -40,6 +40,18 @@ pub fn splitlines(s: &str) -> Vec<&str> {
     out
 }
 
+/// `str.isspace()` Python untuk satu karakter: Unicode `White_Space` (= `char::is_whitespace`) ditambah
+/// `\x1c`-`\x1f` (kelas bidi B/S). Dicek di oracle: 29 code point, selisih dengan Rust hanya empat itu.
+pub fn is_py_space(c: char) -> bool {
+    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
+}
+
+/// `str.strip()` Python tanpa argumen (DOC-4). Berbeda dengan `str::trim` untuk `\x1c`-`\x1f`. Bukan untuk
+/// `int()`/`float()`, yang hanya memangkas spasi ASCII `\t\n\v\f\r ` setelah [`to_ascii_decimal`].
+pub fn py_strip(s: &str) -> &str {
+    s.trim_matches(is_py_space)
+}
+
 /// `repr(s)` untuk `str` Python (kutip tunggal kecuali teks memuat `'` tanpa `"`; escape `\\`, `\n`, `\r`, `\t`,
 /// kontrol ASCII sebagai `\xNN`).
 pub fn repr_str(s: &str) -> String {
@@ -322,6 +334,21 @@ mod tests {
         assert_eq!(cint_str("inf"), 0);
         assert_eq!(cint_str("\u{ff11}\u{ff10}"), 10);
         assert_eq!(cint(&serde_json::json!(true)), 1);
+    }
+
+    /// DOC-4: `str.strip()` memangkas `\x1c`-`\x1f` (oracle: `"\x1cX\x1f".strip() == "X"`), juga spasi Unicode.
+    #[test]
+    fn strip_seperti_python() {
+        assert_eq!(py_strip("\u{1c}"), "");
+        assert_eq!(py_strip("Closed\u{1f}"), "Closed");
+        assert_eq!(py_strip("\u{1d} a b\u{3000}\u{85}"), "a b");
+        assert_eq!(
+            py_strip("\u{200b}x"),
+            "\u{200b}x",
+            "U+200B bukan spasi Python"
+        );
+        assert!(is_py_space('\u{1e}') && !'\u{1e}'.is_whitespace());
+        assert!(!is_py_space('\u{180e}'));
     }
 
     /// QRY-3: `cint` tanpa saturasi untuk LIMIT/OFFSET (nilai `int()` Python dicek di oracle).
