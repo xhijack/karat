@@ -8,6 +8,7 @@
 //! `frappe.desk.listview.get_list_settings` ([`listview`]), `frappe.model.utils.user_settings.get/save`
 //! ([`user_settings`]); loader dan cache meta ada di `karat-meta`.
 
+pub mod boot;
 pub mod form_load;
 pub mod listview;
 pub mod user_settings;

@@ -46,12 +46,14 @@ pub async fn render(ctx: &mut Ctx, page_name: &str) -> FrappeResult<Page> {
     render_with_boot(ctx, page_name, boot).await
 }
 
-/// `frappe.sessions.get()`: boot Desk.
+/// `frappe.sessions.get()`: boot Desk ([`crate::boot::sessions_get`]).
 ///
-/// STUB S-WWW-12: dijawab D-4 sampai tahap boot M1 mengisi fungsi ini (lalu `render` memakai boot nyata).
-/// Upstream membungkus exception boot menjadi `SessionBootFailed`; tahap boot memutuskan pembungkusnya.
+/// STUB S-BOOT-26: upstream membungkus exception apa pun menjadi `SessionBootFailed` (`desk.py:
+/// get_session_boot_failed_error`, halaman "This site needs a migration" bila tabel/kolom hilang). Karat
+/// meneruskan error apa adanya (D-4 501 tetap 501, error DB 500), supaya cabang yang belum di-port terlihat.
 pub async fn session_boot(ctx: &mut Ctx) -> FrappeResult<Json> {
-    Err(ctx.not_implemented("boot sesi Desk (frappe.sessions.get)"))
+    // STUB S-BOOT-26
+    crate::boot::sessions_get(ctx).await
 }
 
 /// Lanjutan `desk.py:get_context` setelah boot: token CSRF (dibuat dan di-commit bila belum ada), konteks,

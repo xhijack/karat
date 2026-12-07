@@ -64,13 +64,15 @@ if [ "$FORCE" = 1 ] || [ "$exists" = 0 ]; then
   gunzip -c fixtures/snapshot.sql.gz | "${db_root[@]}" "$DB"
 fi
 
-# 4. Config site, bentuknya mengikuti sites/ di oracle.
+# 4. Config site, bentuknya mengikuti sites/ di oracle. `socketio_port` (common) dan `developer_mode` (site)
+#    disalin dari oracle: boot Desk mengirim key itu hanya bila ada di frappe.conf (boot.py:load_conf_settings).
 mkdir -p "$SITES_DIR/$SITE"
 cat >"$SITES_DIR/common_site_config.json" <<EOF
 {
  "db_host": "127.0.0.1",
  "db_port": 3320,
- "default_site": "$SITE"
+ "default_site": "$SITE",
+ "socketio_port": 9000
 }
 EOF
 cat >"$SITES_DIR/$SITE/site_config.json" <<EOF
@@ -78,7 +80,8 @@ cat >"$SITES_DIR/$SITE/site_config.json" <<EOF
  "db_name": "$DB",
  "db_password": "$DB_PASS",
  "db_type": "mariadb",
- "db_user": "$DB"
+ "db_user": "$DB",
+ "developer_mode": 0
 }
 EOF
 echo "$SITE" >"$SITES_DIR/currentsite.txt"

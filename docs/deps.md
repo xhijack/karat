@@ -4,7 +4,7 @@ Setiap dependency baru wajib punya baris di sini. Timbang terhadap NFR-6 (waktu 
 
 | Crate | Dipakai di | Alasan |
 | --- | --- | --- |
-| tokio | karat-http, karat-db, karat-cli, karat-difftest, karat-auth, karat-meta (dev) | Runtime async (D4), sinyal SIGINT/SIGTERM (NFR-3). karat-difftest: fitur `time` untuk timeout request. karat-auth: `spawn_blocking` untuk PBKDF2; uji DB memakai fitur `sync` dan `time`. karat-http: fitur `fs` untuk file statis `/assets` (lapisan nginx) |
+| tokio | karat-http, karat-db, karat-cli, karat-difftest, karat-auth, karat-meta (dev), karat-desk (dev) | Runtime async (D4), sinyal SIGINT/SIGTERM (NFR-3). karat-difftest: fitur `time` untuk timeout request. karat-auth: `spawn_blocking` untuk PBKDF2; uji DB memakai fitur `sync` dan `time`. karat-http: fitur `fs` untuk file statis `/assets` (lapisan nginx) |
 | axum | karat-http, karat-cli, karat-desk, karat-realtime, karat-auth (dev) | HTTP server (D4). Crate fitur memakai `axum::Router` untuk `routes()` (kontrak komposisi M1) |
 | tower | karat-http (dev), karat-auth (dev) | `ServiceExt::oneshot` untuk test router |
 | serde, serde_json | karat-core, karat-db, karat-http, karat-difftest, karat-auth, karat-meta | JSON API. Fitur `preserve_order` (urutan sisip dict Python, D-11) dan `float_roundtrip` (parse float dibulatkan benar seperti `orjson.loads`) aktif workspace-wide |
@@ -23,7 +23,7 @@ Setiap dependency baru wajib punya baris di sini. Timbang terhadap NFR-6 (waktu 
 | getrandom (std) | karat-core | CSPRNG OS untuk `generate_hash` (`__frappe_exc_id`, sid, token CSRF). Sudah transitif lewat sqlx |
 | http | karat-core | `HeaderMap` di `RequestHead` dan header respons kustom `Ctx` tanpa membuat karat-core bergantung pada axum. Sudah transitif lewat axum |
 
-| pbkdf2 (hmac, sha2), sha2 | karat-auth | Verifikasi hash `pbkdf2_sha256` passlib dari `__Auth` (D13, FR-AUTH-5). `sha2` juga untuk `hash_sid` (`tabSessions.sid` = sha256 hex sid) |
+| pbkdf2 (hmac, sha2), sha2 | karat-auth, karat-desk (sha2) | Verifikasi hash `pbkdf2_sha256` passlib dari `__Auth` (D13, FR-AUTH-5). `sha2` juga untuk `hash_sid` (`tabSessions.sid` = sha256 hex sid). karat-desk: sidik jari guard stub boot S-BOOT-01..16 (sha256 keluaran `boot-guard.sql`, sama dengan `sha256sum` di `scripts/record-boot.sh`) |
 | argon2 | karat-auth | Verifikasi hash `argon2` passlib (format PHC) |
 | base64 | karat-auth | Decode varian "ab64" passlib |
 
