@@ -1,0 +1,82 @@
+# `_user_settings` per user di hash Redis (FR-AUTH-2 bagian state, tahap S13; docs/m2/infra.md 2.6):
+# model/utils/user_settings.py:get_user_settings/update_user_settings menyimpan string json.dumps di hash
+# `_user_settings` dengan field `<doctype>::<frappe.session.user>`. Key DocType unik per run (`save` tidak
+# memvalidasi DocType), jadi kedua sisi mulai dari setelan kosong tanpa bergantung pada isi Redis masing-masing.
+#
+# Skenario ini dan read/state/user_settings_perm memakai DocType yang sama per run: setelan user_limited tidak
+# boleh terlihat oleh user_perm (field per user), dan setelan satu DocType tidak terlihat di DocType lain.
+name: read/state/user_settings_limited
+as: user_limited@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: get awal "{}" (hget None -> __UserSettings kosong)
+    request:
+      method: GET
+      path: /api/method/frappe.model.utils.user_settings.get
+      query: { doctype: "e2e-difftest-state-${run_id}" }
+    expect_same: [status, headers.content-type, body, raw]
+
+  - name: save setelan List user_limited
+    request:
+      method: POST
+      path: /api/method/frappe.model.utils.user_settings.save
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: "e2e-difftest-state-${run_id}"
+        user_settings:
+          updated_on: "Tue Dec 08 2026 10:00:00 GMT+0700"
+          last_view: List
+          List: { filters: [[KT Simple, status, "=", Open, false]], sort_by: modified, sort_order: asc }
+    expect_same: [status, headers.content-type, body, raw]
+
+  - name: get mengembalikan setelan tersimpan (json.dumps)
+    request:
+      method: GET
+      path: /api/method/frappe.model.utils.user_settings.get
+      query: { doctype: "e2e-difftest-state-${run_id}" }
+    expect_same: [status, body, raw]
+
+  - name: DocType lain tetap kosong
+    request:
+      method: GET
+      path: /api/method/frappe.model.utils.user_settings.get
+      query: { doctype: "e2e-difftest-state-${run_id}-b" }
+    expect_same: [status, body, raw]
+
+  - name: save kedua merge dangkal (key lama tetap, urutan sisip)
+    request:
+      method: POST
+      path: /api/method/frappe.model.utils.user_settings.save
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: "e2e-difftest-state-${run_id}"
+        user_settings: { last_view: Report, Report: { fields: [[name, KT Simple]], page_length: 50 } }
+    expect_same: [status, body, raw]
+
+  - name: get setelah merge
+    request:
+      method: GET
+      path: /api/method/frappe.model.utils.user_settings.get
+      query: { doctype: "e2e-difftest-state-${run_id}" }
+    expect_same: [status, body, raw]
+
+  - name: save null menimpa nilai (dict.update)
+    request:
+      method: POST
+      path: /api/method/frappe.model.utils.user_settings.save
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: "e2e-difftest-state-${run_id}"
+        user_settings: { Report: null }
+    expect_same: [status, body, raw]
+
+  - name: get akhir
+    request:
+      method: GET
+      path: /api/method/frappe.model.utils.user_settings.get
+      query: { doctype: "e2e-difftest-state-${run_id}" }
+    expect_same: [status, body, raw]

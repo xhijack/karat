@@ -1,0 +1,49 @@
+# `_user_settings` per user di hash Redis (tahap S13; lihat read/state/user_settings_limited). Berjalan setelah
+# skenario user_limited dengan DocType yang sama per run: field hash `<doctype>::<user>` membuat user_perm tetap
+# mulai dari "{}", lalu setelannya sendiri tidak bercampur dengan milik user_limited.
+name: read/state/user_settings_perm
+as: user_perm@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: get awal "{}" walau user_limited sudah menyimpan DocType yang sama
+    request:
+      method: GET
+      path: /api/method/frappe.model.utils.user_settings.get
+      query: { doctype: "e2e-difftest-state-${run_id}" }
+    expect_same: [status, headers.content-type, body, raw]
+
+  - name: save setelan Kanban user_perm
+    request:
+      method: POST
+      path: /api/method/frappe.model.utils.user_settings.save
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: "e2e-difftest-state-${run_id}"
+        user_settings: { last_view: Kanban, Kanban: { last_kanban_board: "Papan ☕" }, page_length: 20 }
+    expect_same: [status, headers.content-type, body, raw]
+
+  - name: get hanya berisi setelan user_perm (ensure_ascii)
+    request:
+      method: GET
+      path: /api/method/frappe.model.utils.user_settings.get
+      query: { doctype: "e2e-difftest-state-${run_id}" }
+    expect_same: [status, body, raw]
+
+  - name: save string kosong menjadi {} dan tidak mengubah setelan
+    request:
+      method: POST
+      path: /api/method/frappe.model.utils.user_settings.save
+      headers: { Origin: "${origin}" }
+      form: { doctype: "e2e-difftest-state-${run_id}", user_settings: "" }
+    expect_same: [status, body, raw]
+
+  - name: get akhir
+    request:
+      method: GET
+      path: /api/method/frappe.model.utils.user_settings.get
+      query: { doctype: "e2e-difftest-state-${run_id}" }
+    expect_same: [status, body, raw]
