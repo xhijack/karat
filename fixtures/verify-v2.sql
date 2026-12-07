@@ -2,9 +2,10 @@
 --
 --   docker compose -p karat-oracle exec -T db mariadb -uroot -pkarat-oracle -N -B <db site> < fixtures/verify-v2.sql
 --
--- Setiap baris: cek, harapan, hasil, ok|BEDA (dibandingkan biner). Baris terakhir menghitung BEDA (harus 0). Cek
--- "v1" membuktikan data snapshot v1 tidak berubah (sidik MD5 dihitung dari snapshot v1); cek lain memeriksa isi seed
--- oracle/apps/karat_fixtures/karat_fixtures/seed.py.
+-- Setiap baris: cek, harapan, hasil, ok|BEDA (dibandingkan biner); 53 cek, baris terakhir menghitung BEDA (harus 0).
+-- Cek "v1" membuktikan data snapshot v1 tidak berubah (sidik MD5 dihitung dari snapshot v1); cek lain memeriksa isi
+-- seed oracle/apps/karat_fixtures/karat_fixtures/seed.py. Tahan terhadap login dan data riset/e2e di oracle hidup
+-- (KT Simple berjudul `research-`/`e2e-`), jadi juga berlaku untuk DB yang dipulihkan dari snapshot v2.
 WITH v AS (
   -- Data v1 yang tidak boleh disentuh.
   SELECT 'v1 kt-simple-seed-1..3' AS cek, '42874b8954a188a4bce76bf470e556f0' AS harapan,
@@ -20,9 +21,9 @@ WITH v AS (
     (SELECT MD5(GROUP_CONCAT(CONCAT_WS('|', name, fieldname, password, encrypted) ORDER BY name SEPARATOR '\n'))
      FROM __Auth WHERE doctype = 'User' AND fieldname = 'password'
        AND name IN ('Administrator', 'user_limited@example.com', 'user_perm@example.com'))
-  UNION ALL SELECT 'v1 baris User', '044d6eab09ea01ecc8a358c23b0725e6',
-    (SELECT MD5(GROUP_CONCAT(CONCAT_WS('|', name, enabled, user_type, first_name, creation, modified,
-      IFNULL(last_login, 'NULL')) ORDER BY name SEPARATOR '\n'))
+  UNION ALL SELECT 'v1 baris User', '872f53d4fcbcd8ceb37989ba4c4a761e',
+    (SELECT MD5(GROUP_CONCAT(CONCAT_WS('|', name, enabled, user_type, first_name, creation, modified)
+      ORDER BY name SEPARATOR '\n'))
      FROM tabUser WHERE name IN ('Administrator', 'Guest', 'user_limited@example.com', 'user_perm@example.com'))
   UNION ALL SELECT 'v1 Has Role user', '14765c2eef9c8b35957340facaa35ec4',
     (SELECT MD5(GROUP_CONCAT(CONCAT_WS('|', parent, role) ORDER BY parent, role SEPARATOR '\n'))
@@ -30,7 +31,8 @@ WITH v AS (
        AND parent IN ('Administrator', 'Guest', 'user_limited@example.com', 'user_perm@example.com'))
 
   -- Jumlah baris per DocType uji.
-  UNION ALL SELECT 'KT Simple total', '43', (SELECT COUNT(*) FROM `tabKT Simple`)
+  UNION ALL SELECT 'KT Simple seed v1 + v2', '43',
+    (SELECT COUNT(*) FROM `tabKT Simple` WHERE name LIKE 'kt-simple-seed-%' OR name LIKE 'kt-m2-%')
   UNION ALL SELECT 'KT Simple kt-m2-%', '40', (SELECT COUNT(*) FROM `tabKT Simple` WHERE name LIKE 'kt-m2-%')
   UNION ALL SELECT 'KT Types', '60', (SELECT COUNT(*) FROM `tabKT Types`)
   UNION ALL SELECT 'KT Types Tag', '90', (SELECT COUNT(*) FROM `tabKT Types Tag`)

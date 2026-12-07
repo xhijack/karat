@@ -229,8 +229,9 @@ semua; oracle vs Karat lulus untuk semua skenario M1 (skenario M2/M3 `read/as_us
 `fixtures/snapshot.sql.gz` = DB site oracle setelah app `karat_fixtures` terpasang. Snapshot v2 (8 Des 2026, docs/m2/plan.md
 M2-D13, tahap S2) menambah DocType dan seed M2 lewat `oracle/apps/karat_fixtures/karat_fixtures/seed.py:seed_v2`
 (dipanggil `after_install` untuk site baru dan patch `karat_fixtures.patches.seed_v2` untuk `bench migrate`; kedua jalur
-memberi isi sama). Isi diverifikasi `fixtures/verify-v2.sql` (54 cek, termasuk sidik data v1 yang tidak boleh berubah).
-Semua DocType uji tanpa logika controller (`pass`).
+memberi isi sama). Isi diverifikasi `fixtures/verify-v2.sql` (53 cek, termasuk sidik data v1 yang tidak boleh
+berubah; berlaku untuk oracle hidup dan DB yang dipulihkan dari snapshot). Semua DocType uji tanpa logika controller
+(`pass`).
 
 | DocType / data | Baris | Isi dan gunanya |
 | --- | --- | --- |
