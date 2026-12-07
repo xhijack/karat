@@ -49,7 +49,13 @@ impl From<crate::sort::BadFieldOrder> for MetaError {
 impl From<MetaError> for FrappeError {
     fn from(e: MetaError) -> Self {
         match e {
-            MetaError::NotFound { .. } | MetaError::ModuleNotFound(_) => {
+            // `Document.load_from_db`: `DoesNotExistError(doctype=self.doctype)`; untuk meta: `"DocType"`
+            // (dipakai `handle_does_not_exist_error`).
+            MetaError::NotFound { ref doctype, .. } => {
+                let doctype = doctype.clone();
+                FrappeError::throw(ExcType::DoesNotExistError, e.to_string()).with_doctype(doctype)
+            }
+            MetaError::ModuleNotFound(_) => {
                 FrappeError::throw(ExcType::DoesNotExistError, e.to_string())
             }
             MetaError::ModuleImport { .. } => FrappeError::internal(e),

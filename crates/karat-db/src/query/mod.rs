@@ -131,6 +131,7 @@ impl From<QueryError> for FrappeError {
                     exc_id: built.exc_id.clone(),
                     status_override: None,
                     pending_message: Some(Box::new(built)),
+                    doctype: None,
                 }
             }
             QueryError::Raise { exc, message } => FrappeError::new(exc, message),

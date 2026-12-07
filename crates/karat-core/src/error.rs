@@ -97,7 +97,7 @@ exc_types! {
     UniqueValidationError => ("frappe.exceptions", Some(E::ValidationError), None),
     AppNotInstalledError => ("frappe.exceptions", Some(E::ValidationError), None),
     /// Subkelas `werkzeug.exceptions.NotFound`: dijawab halaman HTML Werkzeug 404, bukan body JSON.
-    IncorrectSitePath => ("frappe.exceptions", None, Some(404)),
+    IncorrectSitePath => ("frappe.exceptions", Some(E::NotFound), Some(404)),
     ImplicitCommitError => ("frappe.exceptions", Some(E::ValidationError), None),
     RetryBackgroundJobError => ("frappe.exceptions", Some(E::Exception), None),
     DocumentLockedError => ("frappe.exceptions", Some(E::ValidationError), None),
@@ -128,14 +128,25 @@ exc_types! {
     LinkExpired => ("frappe.exceptions", Some(E::ValidationError), Some(410)),
     CommandFailedError => ("frappe.exceptions", Some(E::Exception), None),
 
+    // Kelas Frappe di luar `frappe/exceptions.py`.
+    /// `api/discovery.py:DiscoveryCacheUnavailable(frappe.ValidationError)`, `http_status_code = 503`.
+    DiscoveryCacheUnavailable => ("frappe.api.discovery", Some(E::ValidationError), Some(503)),
+
     // Builtin Python yang terlihat dari luar.
     /// Akar. Dipakai juga untuk error internal Karat (DB, IO) yang di oracle menjadi exception non-Frappe 500.
     Exception => ("builtins", None, None),
     TypeError => ("builtins", Some(E::Exception), None),
     AttributeError => ("builtins", Some(E::Exception), None),
-    KeyError => ("builtins", Some(E::Exception), None),
+    /// Induk `KeyError` dan `IndexError`.
+    LookupError => ("builtins", Some(E::Exception), None),
+    KeyError => ("builtins", Some(E::LookupError), None),
+    /// Mis. `filters[0]` pada list kosong di mesin query (`query.py`, docs/m2/query.md).
+    IndexError => ("builtins", Some(E::LookupError), None),
     ValueError => ("builtins", Some(E::Exception), None),
     FileNotFoundError => ("builtins", Some(E::Exception), None),
+    /// `modules/utils.py:load_doctype_module` (`Module import failed for ...`), DocType tak dikenal di REST v1.
+    ImportError => ("builtins", Some(E::Exception), None),
+    ModuleNotFoundError => ("builtins", Some(E::ImportError), None),
     /// D-4: fitur yang belum didukung Karat (501 dari override Karat, bukan dari Python).
     NotImplementedError => ("builtins", Some(E::Exception), Some(501)),
     /// `ZoneInfo(<zona tidak dikenal>)` di `utils/data.py:now_datetime`.
@@ -145,9 +156,29 @@ exc_types! {
     /// `orjson.loads` gagal (`utils/data.py:parse_json`); subkelas `json.JSONDecodeError`, `exc_type` sama.
     OrjsonJSONDecodeError as "JSONDecodeError" => ("orjson", Some(E::JSONDecodeError), None),
 
-    // mysqlclient (`MySQLdb._exceptions`, ditampilkan traceback sebagai `MySQLdb.<Kelas>`).
-    /// `MySQLdb.ProgrammingError`, mis. `converters.py:Float2Str` untuk `inf`/`nan`.
-    ProgrammingError => ("MySQLdb", Some(E::Exception), None),
+    // mysqlclient: `__module__` semua kelas = `MySQLdb` [oracle], MRO `<Kelas> -> DatabaseError -> Error ->
+    // MySQLError -> Exception`. Pesan `str(e)` = `(errno, 'pesan')`; pemetaan errno ada di `karat-db` (M2-D8).
+    MySQLError => ("MySQLdb", Some(E::Exception), None),
+    /// `MySQLdb.Error`.
+    MySqlError as "Error" => ("MySQLdb", Some(E::MySQLError), None),
+    /// `MySQLdb.DatabaseError`.
+    DatabaseError => ("MySQLdb", Some(E::MySqlError), None),
+    /// `MySQLdb.OperationalError`, mis. 1054 `Unknown column`, 1969 statement timeout.
+    OperationalError => ("MySQLdb", Some(E::DatabaseError), None),
+    /// `MySQLdb.ProgrammingError`, mis. 1064 sintaks, 1146 tabel tidak ada, `TableMissingError('DocType', X)`,
+    /// `converters.py:Float2Str` untuk `inf`/`nan`.
+    ProgrammingError => ("MySQLdb", Some(E::DatabaseError), None),
+    /// `MySQLdb.IntegrityError`, mis. 1062 duplikat.
+    IntegrityError => ("MySQLdb", Some(E::DatabaseError), None),
+    /// `MySQLdb.DataError` (bukan `frappe.exceptions.DataError`; `exc_type` sama, `from_name` memberi kelas Frappe).
+    MySqlDataError as "DataError" => ("MySQLdb", Some(E::DatabaseError), None),
+    /// `MySQLdb.InternalError`.
+    InternalError => ("MySQLdb", Some(E::DatabaseError), None),
+
+    // werkzeug: `HTTPException` dijawab halaman HTML werkzeug (`e.get_response`), bukan body JSON Frappe.
+    HTTPException => ("werkzeug.exceptions", Some(E::Exception), None),
+    /// `werkzeug.exceptions.NotFound(description)`, mis. `Document.is_whitelisted`: `Method x not found`.
+    NotFound => ("werkzeug.exceptions", Some(E::HTTPException), Some(404)),
 }
 
 impl ExcType {
@@ -215,6 +246,10 @@ pub struct FrappeError {
     pub status_override: Option<u16>,
     /// Pesan `msgprint` yang belum masuk `message_log` (lihat [`FrappeError::throw`]).
     pub pending_message: Option<Box<Message>>,
+    /// Atribut `doctype` exception (`DoesNotExistError(doctype=...)`, `exceptions.py`): diisi
+    /// `Document.load_from_db` (termasuk meta DocType tak dikenal: `"DocType"`), `getpage` (`"Page"`). Dipakai
+    /// `permissions.py:handle_does_not_exist_error` (404 menjadi 403 untuk user tanpa hak DocType itu).
+    pub doctype: Option<String>,
 }
 
 impl FrappeError {
@@ -226,6 +261,7 @@ impl FrappeError {
             exc_id: None,
             status_override: None,
             pending_message: None,
+            doctype: None,
         }
     }
 
@@ -240,7 +276,26 @@ impl FrappeError {
             exc_id: msg.exc_id.clone(),
             status_override: None,
             pending_message: Some(Box::new(msg)),
+            doctype: None,
         }
+    }
+
+    /// Isi atribut `doctype` exception (`DoesNotExistError(doctype=...)`).
+    pub fn with_doctype(mut self, doctype: impl Into<String>) -> Self {
+        self.doctype = Some(doctype.into());
+        self
+    }
+
+    /// `raise werkzeug.exceptions.NotFound(description)` dari dalam endpoint: pipeline menjawab halaman HTML
+    /// werkzeug 404 dengan deskripsi ini walau klien meminta JSON (docs/m2/api.md 2.9).
+    pub fn http_not_found(description: impl Into<String>) -> Self {
+        Self::new(ExcType::NotFound, description)
+    }
+
+    /// `isinstance(e, werkzeug.exceptions.HTTPException)`: dijawab `e.get_response()` (HTML), bukan
+    /// `report_error`.
+    pub fn is_http_exception(&self) -> bool {
+        self.exc.is_a(ExcType::HTTPException)
     }
 
     /// D-4: fitur yang belum didukung Karat. 501, `exc_type` `NotImplementedError`, pesan `Karat M1: <fitur>`.
@@ -391,6 +446,73 @@ mod tests {
         assert_eq!(
             ExcType::from_name("JSONDecodeError"),
             Some(ExcType::JSONDecodeError)
+        );
+    }
+
+    #[test]
+    fn kelas_m2_mysqldb_werkzeug_builtin() {
+        // MySQLdb: `exc_type` nama kelas, baris exception `MySQLdb.<Kelas>`, 500, MRO lewat DatabaseError.
+        let e = FrappeError::new(
+            ExcType::OperationalError,
+            "(1054, \"Unknown column 'x' in 'SELECT'\")",
+        );
+        assert_eq!(e.exc.name(), "OperationalError");
+        assert_eq!(e.http_status_code(), 500);
+        assert_eq!(
+            e.exception_line(),
+            "MySQLdb.OperationalError: (1054, \"Unknown column 'x' in 'SELECT'\")"
+        );
+        for t in [
+            ExcType::OperationalError,
+            ExcType::ProgrammingError,
+            ExcType::IntegrityError,
+            ExcType::MySqlDataError,
+            ExcType::InternalError,
+        ] {
+            assert!(t.is_a(ExcType::DatabaseError));
+            assert!(t.is_a(ExcType::MySqlError));
+            assert!(t.is_a(ExcType::MySQLError));
+            assert_eq!(t.module(), "MySQLdb");
+        }
+        assert_eq!(ExcType::MySqlError.name(), "Error");
+        assert_eq!(ExcType::MySqlDataError.name(), "DataError");
+        assert_eq!(
+            ExcType::MySqlDataError.qualified_name(),
+            "MySQLdb.DataError"
+        );
+        // `from_name("DataError")` tetap kelas Frappe (pertama di ALL).
+        assert_eq!(ExcType::from_name("DataError"), Some(ExcType::DataError));
+        assert!(!ExcType::MySqlDataError.is_a(ExcType::ValidationError));
+
+        assert_eq!(ExcType::ImportError.qualified_name(), "ImportError");
+        assert!(ExcType::ModuleNotFoundError.is_a(ExcType::ImportError));
+        assert!(ExcType::IndexError.is_a(ExcType::LookupError));
+        assert!(ExcType::KeyError.is_a(ExcType::LookupError));
+        assert_eq!(ExcType::IndexError.http_status_code(), 500);
+
+        assert_eq!(ExcType::DiscoveryCacheUnavailable.http_status_code(), 503);
+        assert!(ExcType::DiscoveryCacheUnavailable.is_a(ExcType::ValidationError));
+        assert_eq!(
+            ExcType::DiscoveryCacheUnavailable.qualified_name(),
+            "frappe.api.discovery.DiscoveryCacheUnavailable"
+        );
+
+        let nf = FrappeError::http_not_found("Method x not found");
+        assert!(nf.is_http_exception());
+        assert_eq!(nf.http_status_code(), 404);
+        assert!(FrappeError::new(ExcType::IncorrectSitePath, "").is_http_exception());
+        assert!(!FrappeError::new(ExcType::DoesNotExistError, "").is_http_exception());
+    }
+
+    #[test]
+    fn doctype_does_not_exist() {
+        let e = FrappeError::throw(ExcType::DoesNotExistError, "DocType X not found")
+            .with_doctype("DocType");
+        assert_eq!(e.doctype.as_deref(), Some("DocType"));
+        assert!(
+            FrappeError::new(ExcType::DoesNotExistError, "")
+                .doctype
+                .is_none()
         );
     }
 
