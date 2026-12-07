@@ -22,7 +22,8 @@ if [ -n "$(git status --porcelain)" ] && [ "${CI_ALLOW_DIRTY:-0}" != 1 ]; then
   exit 2
 fi
 
-rev="$(git rev-parse --short HEAD)$( [ -n "$(git status --porcelain)" ] && echo -dirty)"
+rev="$(git rev-parse --short HEAD)"
+[ -n "$(git status --porcelain)" ] && rev="$rev-dirty"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 logdir="target/ci/$stamp"
 mkdir -p "$logdir"
