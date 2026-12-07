@@ -1,8 +1,9 @@
 //! `database/query.py:Engine.get_query` untuk SELECT satu tabel.
 
-use super::ast::{Criterion, Dir, Join, JoinKind, Select, Selected, TableRef, Term};
+use super::ast::{Criterion, Join, JoinKind, Select, Selected, TableRef, Term};
+use super::child_query::ChildSlot;
+use super::dynamic::LinkAliases;
 use super::env::QueryEnv;
-use super::fields::{self, ClauseField, SelectItem};
 use super::filters::{self, FilterCtx};
 use super::mysqldb::{self, TableColumns};
 use super::perm;
@@ -10,7 +11,8 @@ use super::plan::{
     CondPlan, CondRequest, DocPlan, DocPlanRequest, PermPlan, PermTable, PlanRequest,
 };
 use super::py;
-use super::{OPTIONAL_FIELDS, QueryError, QueryMode, QueryResult, bold};
+use super::{QueryError, QueryMode, QueryResult, bold};
+use super::{fields, labels, order};
 use crate::{DbError, qb};
 use karat_core::{DocMeta, ExcType, Value};
 use sea_query::{Alias, Asterisk, Expr, Func, Query, SelectStatement};
@@ -96,6 +98,11 @@ pub struct SelectQuery {
     /// LIMIT/OFFSET di luar `BIGINT UNSIGNED` sebagai literal teks (pypika menulisnya apa adanya; MariaDB
     /// menolaknya dengan 1064, QRY-3).
     literal_limit: Option<(String, Option<String>)>,
+    /// `query._child_queries` (`{table_field: [fields]}`), dijalankan setelah query utama (`exec::run`).
+    pub child_queries: Vec<ChildSlot>,
+    /// Error Python saat pypika merender SQL (`query.get_sql()` di `execute_query`), mis. `EXTRACT` dengan
+    /// argumen bukan field: dilempar sebelum SQL dikirim.
+    deferred: Option<(ExcType, String)>,
 }
 
 impl SelectQuery {
@@ -136,8 +143,12 @@ impl SelectQuery {
         self.ast.statement()
     }
 
-    /// Allowlist kolom sebelum SQL dikirim: tiruan error 1054 MariaDB (FR-DB-4, M2-D8).
+    /// Allowlist kolom sebelum SQL dikirim: tiruan error 1054 MariaDB (FR-DB-4, M2-D8). Error render pypika
+    /// (SQL belum terbentuk) didahulukan.
     pub fn check_columns(&self) -> QueryResult<()> {
+        if let Some((exc, message)) = &self.deferred {
+            return Err(QueryError::raise(*exc, message.clone()));
+        }
         mysqldb::check_columns(&self.ast, &self.columns)
     }
 
@@ -157,31 +168,36 @@ impl SelectQuery {
 }
 
 /// Permission yang diterapkan pada satu pemanggilan (`apply_permissions`).
-struct Applied {
-    plan: PermPlan,
+pub(crate) struct Applied {
+    pub(crate) plan: PermPlan,
     /// `_get_cached_permitted_fields(doctype, parent_doctype, get_permission_type(doctype))`
     /// (`apply_field_permissions`).
-    select: Arc<DocPlan>,
+    pub(crate) select: Arc<DocPlan>,
     /// `doc_plan(doctype)` tanpa parent: `check_filter_field_permission(self.doctype, f)`.
-    filter: Arc<DocPlan>,
+    pub(crate) filter: Arc<DocPlan>,
 }
 
-struct Engine<'a> {
-    q: &'a GetQuery<'a>,
-    meta: Arc<DocMeta>,
-    applied: Option<Applied>,
-    field_aliases: Vec<String>,
-    table: TableRef,
-    sel: Select,
+pub(crate) struct Engine<'a> {
+    pub(crate) q: &'a GetQuery<'a>,
+    pub(crate) meta: Arc<DocMeta>,
+    pub(crate) applied: Option<Applied>,
+    pub(crate) field_aliases: Vec<String>,
+    pub(crate) table: TableRef,
+    pub(crate) sel: Select,
     /// `query._name_field_injected` (child query tanpa `name` di fields; diisi bersama `ChildQuery`).
-    name_field_injected: bool,
-}
-
-/// `getattr(f, "is_aggregate", False)` untuk item SELECT (fungsi agregat pypika).
-fn has_aggregate(sel: &Select) -> bool {
-    sel.select.iter().any(|s| {
-        matches!(&s.term, Term::Func { name, .. } if matches!(*name, "COUNT" | "SUM" | "AVG" | "MAX" | "MIN"))
-    })
+    pub(crate) name_field_injected: bool,
+    /// `Engine.link_table_aliases`/`link_table_counts`: alias join link dipakai bersama field, filter, dan klausa.
+    pub(crate) link_aliases: LinkAliases,
+    /// `Engine.function_aliases` (alias `as` fungsi/operator, dipakai ORDER BY/GROUP BY).
+    pub(crate) function_aliases: Vec<String>,
+    /// `query._child_queries`.
+    pub(crate) child_queries: Vec<ChildSlot>,
+    /// Tabel yang sudah `tabel.*` (`QueryBuilder._select_star_tables`).
+    pub(crate) star_tables: Vec<TableRef>,
+    /// `any(getattr(f, "is_aggregate", False) for f in self.fields)`.
+    pub(crate) aggregate: bool,
+    /// Error render pypika pertama dari field SELECT.
+    pub(crate) deferred: Option<(ExcType, String)>,
 }
 
 /// `frappe.get_meta(doctype)` lewat lingkungan; DocType tidak ada -> `DoesNotExistError` seperti
@@ -212,7 +228,7 @@ pub(crate) fn insufficient_permission(doctype: &str) -> QueryError {
 }
 
 /// `env.perm()` wajib ada untuk [`Access::Perm`].
-fn perm_of(env: &mut dyn QueryEnv) -> QueryResult<&mut dyn super::QueryPermission> {
+pub(crate) fn perm_of(env: &mut dyn QueryEnv) -> QueryResult<&mut dyn super::QueryPermission> {
     env.perm().ok_or_else(|| {
         QueryError::unsupported("mesin query dengan permission tanpa penyedia permission")
     })
@@ -268,8 +284,14 @@ pub async fn get_query(q: &GetQuery<'_>, env: &mut dyn QueryEnv) -> QueryResult<
         table: TableRef::doctype(q.doctype),
         sel: Select::new(q.doctype),
         name_field_injected: false,
+        link_aliases: LinkAliases::default(),
+        function_aliases: Vec::new(),
+        child_queries: Vec::new(),
+        star_tables: Vec::new(),
+        aggregate: false,
+        deferred: None,
     };
-    let selects_own_name = e.apply_fields()?;
+    let selects_own_name = fields::apply_fields(&mut e, env).await?;
     e.apply_where()?;
 
     if q.limit != 0 {
@@ -299,23 +321,28 @@ pub async fn get_query(q: &GetQuery<'_>, env: &mut dyn QueryEnv) -> QueryResult<
         e.sel.distinct = true;
     }
     if let Some(g) = q.group_by.filter(|g| py::truthy(g)) {
-        e.apply_group_by(g)?;
+        order::apply_group_by(&mut e, env, g).await?;
     }
     match q.order_by {
-        None => e.apply_default_order_by()?,
+        None => order::apply_default_order_by(&mut e),
         Some(o) if !py::truthy(o) => {}
-        Some(Json::String(s)) if s == DEFAULT_ORDER_BY => e.apply_default_order_by()?,
-        Some(o) => e.apply_order_by(o)?,
+        Some(Json::String(s)) if s == DEFAULT_ORDER_BY => order::apply_default_order_by(&mut e),
+        Some(o) => order::apply_order_by(&mut e, env, o).await?,
     }
     add_permission_conditions(&mut e, env).await?;
     // `_name_field_injected` dengan distinct/group_by/agregat: baris tanpa `name` tidak bisa dipetakan ke child.
-    if e.name_field_injected
-        && (q.distinct || q.group_by.is_some_and(py::truthy) || has_aggregate(&e.sel))
-    {
+    if e.name_field_injected && (q.distinct || q.group_by.is_some_and(py::truthy) || e.aggregate) {
         return Err(QueryError::throw(
             ExcType::ValidationError,
             "Child table fields need 'name' in `fields` when using distinct or aggregate queries.",
         ));
+    }
+    // Nama kolom ekspresi tanpa alias = teks SQL pypika (namespace final setelah semua join).
+    let ns = e.sel.with_namespace();
+    for s in &mut e.sel.select {
+        if s.alias.is_none() && !matches!(s.term, Term::Col(_) | Term::Star(_)) {
+            s.alias = Some(labels::label(&s.term, ns));
+        }
     }
     let columns = table_columns(env, &e.sel).await?;
     let (mask_doctype, masked) = match &e.applied {
@@ -330,6 +357,8 @@ pub async fn get_query(q: &GetQuery<'_>, env: &mut dyn QueryEnv) -> QueryResult<
         mask_doctype,
         masked,
         literal_limit: None,
+        child_queries: e.child_queries,
+        deferred: e.deferred,
     })
 }
 
@@ -406,60 +435,6 @@ impl Engine<'_> {
         }
     }
 
-    /// `apply_fields(fields)`: hasilnya `_selects_own_name`.
-    fn apply_fields(&mut self) -> QueryResult<bool> {
-        let parsed = fields::parse_fields(self.q.fields, self.q.doctype, &self.meta)?;
-        for f in &parsed {
-            if let SelectItem::Column { alias: Some(a), .. } = f {
-                self.field_aliases.push(a.clone());
-            }
-        }
-        let mut items = Vec::new();
-        for f in parsed {
-            match (&self.applied, &f) {
-                (Some(_), SelectItem::Star) => {
-                    // STUB S-QUERY-01: `*` dengan permission diekspansi dari `set` Python (urutan acak).
-                    return Err(QueryError::unsupported("fields * dengan permission"));
-                }
-                (Some(a), SelectItem::Column { name, .. }) => {
-                    // `apply_field_permissions`: field yang tidak diizinkan dibuang diam-diam.
-                    if OPTIONAL_FIELDS.contains(&name.as_str()) || a.select.is_permitted(name) {
-                        items.push(f);
-                    }
-                }
-                // `ignore_permissions`: kolom diperiksa allowlist `table_columns` saat query dijalankan
-                // (`SelectQuery::check_columns`, FR-DB-4), seperti MariaDB yang menolaknya saat eksekusi.
-                (None, _) => items.push(f),
-            }
-        }
-        if items.is_empty() {
-            items.push(SelectItem::Column {
-                name: "name".into(),
-                alias: None,
-            });
-        }
-        let mut selects_own_name = false;
-        for item in items {
-            match item {
-                SelectItem::Star => {
-                    selects_own_name = true;
-                    self.sel.select.push(Selected {
-                        term: Term::Star(Some(self.table.clone())),
-                        alias: None,
-                    });
-                }
-                SelectItem::Column { name, alias } => {
-                    selects_own_name |= name == "name";
-                    self.sel.select.push(Selected {
-                        term: Term::col(&self.table, &name),
-                        alias,
-                    });
-                }
-            }
-        }
-        Ok(selects_own_name)
-    }
-
     /// `apply_filters(filters)` lalu `apply_or_filters(or_filters)`.
     fn apply_where(&mut self) -> QueryResult<()> {
         let cx = self.filter_ctx();
@@ -474,121 +449,6 @@ impl Engine<'_> {
         self.sel.wheres.extend(and);
         if !ors.is_empty() {
             self.sel.wheres.push(Criterion::Any(ors));
-        }
-        Ok(())
-    }
-
-    /// Kolom klausa ORDER BY/GROUP BY: alias tanpa cek, kolom dicek seperti filter.
-    fn clause_expr(&self, field_name: &str, clause: &str) -> QueryResult<Term> {
-        match fields::parse_clause_field(
-            field_name,
-            clause,
-            self.q.doctype,
-            &self.meta,
-            &self.field_aliases,
-        )? {
-            ClauseField::Alias(a) => Ok(Term::bare(&a)),
-            ClauseField::Column(c) => {
-                if let Some(a) = &self.applied {
-                    perm::check_field(&self.meta, self.q.doctype, &a.filter, &c, true)?;
-                }
-                Ok(Term::col(&self.table, &c))
-            }
-        }
-    }
-
-    /// `apply_group_by(group_by)`.
-    fn apply_group_by(&mut self, group_by: &Json) -> QueryResult<()> {
-        let Json::String(g) = group_by else {
-            return Err(QueryError::throw(
-                ExcType::TypeError,
-                "Group By must be a string",
-            ));
-        };
-        let mut exprs = Vec::new();
-        for part in g.split(',') {
-            let f = part.trim();
-            if f.is_empty() {
-                continue;
-            }
-            exprs.push(self.clause_expr(f, "Group By")?);
-        }
-        self.sel.group_by.extend(exprs);
-        Ok(())
-    }
-
-    fn direction(&self, dir: Option<&str>) -> Dir {
-        match self.q.mode {
-            QueryMode::Compat if dir == Some("desc") => Dir::Desc,
-            QueryMode::Compat => Dir::Asc,
-            QueryMode::Qb if dir == Some("asc") => Dir::Asc,
-            QueryMode::Qb => Dir::Desc,
-        }
-    }
-
-    /// `apply_order_by(order_by)` untuk string eksplisit.
-    fn apply_order_by(&mut self, order_by: &Json) -> QueryResult<()> {
-        let Json::String(o) = order_by else {
-            return Err(QueryError::throw(
-                ExcType::TypeError,
-                "Order By must be a string",
-            ));
-        };
-        let mut parsed = Vec::new();
-        for (field, dir) in fields::split_order_declarations(o) {
-            let order = self.direction(dir.as_deref());
-            parsed.push((self.clause_expr(&field, "Order By")?, order));
-        }
-        self.sel.order_by.extend(parsed);
-        Ok(())
-    }
-
-    /// `_apply_default_order_by()`: `get_doctype_sort_info` (CORE_DOCTYPES -> `creation DESC`).
-    fn apply_default_order_by(&mut self) -> QueryResult<()> {
-        let (sort_field, sort_order) = if super::is_query_core_doctype(self.q.doctype) {
-            ("creation".to_owned(), "DESC".to_owned())
-        } else {
-            (
-                self.meta
-                    .get_str("sort_field")
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("creation")
-                    .to_owned(),
-                self.meta
-                    .get_str("sort_order")
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("DESC")
-                    .to_owned(),
-            )
-        };
-        let mut specs: Vec<(String, String)> = Vec::new();
-        if sort_field.contains(',') {
-            for spec in sort_field.split(',') {
-                let mut parts = spec.split_whitespace();
-                if let Some(f) = parts.next() {
-                    let rest: Vec<&str> = parts.collect();
-                    let order = if rest.is_empty() {
-                        sort_order.to_lowercase()
-                    } else {
-                        rest.join(" ").to_lowercase()
-                    };
-                    specs.push((f.to_owned(), order));
-                }
-            }
-        } else {
-            specs.push((sort_field, sort_order.to_lowercase()));
-        }
-        for (f, order) in specs {
-            // Kolom dari meta (`sort_field`), tanpa cek permission seperti upstream; tetap harus identifier
-            // (FR-DB-4).
-            if !fields::is_simple_field(&f)? {
-                // STUB S-QUERY-02: `sort_field` meta yang bukan identifier (ekspresi SQL).
-                return Err(QueryError::unsupported(format!(
-                    "sort_field meta bukan identifier ({f})"
-                )));
-            }
-            let dir = self.direction(Some(order.as_str()));
-            self.sel.order_by.push((Term::col(&self.table, &f), dir));
         }
         Ok(())
     }

@@ -1,0 +1,128 @@
+# Field dict fungsi SQL (`database/query.py:SQLFunctionParser.parse_function`, `FUNCTION_MAPPING`, FR-DB-2)
+# lewat `frappe.desk.reportview.get_list` (field dict dilewati `validate_fields`, mesin compat dengan
+# permission Administrator). Agregat COUNT/SUM/AVG/MAX/MIN, fungsi baris ABS/LOCATE/IFNULL/CONCAT/NULLIF/
+# MONTHNAME/QUARTER/MONTH/YEAR/TIMESTAMP, `EXTRACT` dengan satuan literal, alias `as`/`AS`, dan tipe hasil
+# (COUNT int, SUM/AVG DECIMAL -> float, MAX/MIN mengikuti kolom). Data seed `kt-simple-seed-%`, `kt-m2-%`.
+name: read/fields/functions
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: agregat dengan alias satu baris
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields:
+          - { COUNT: "*", as: c }
+          - { SUM: qty, as: s }
+          - { AVG: rate, as: a }
+          - { MAX: qty, as: mx }
+          - { MIN: creation, as: mn }
+          - { SUM: rate, AS: sr }
+        filters: [[name, like, kt-simple-seed-%]]
+    expect_same: [status, body]
+
+  - name: fungsi baris dengan alias
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields:
+          - name
+          - { ABS: qty, as: abs_qty }
+          - { LOCATE: ["'a'", title], as: pos }
+          - { IFNULL: [posting_date, "'kosong'"], as: tgl }
+          - { CONCAT: [title, "' / '", status, "' / '", name], as: gabung }
+          - { NULLIF: [qty, 2], as: bukan_dua }
+          - { MONTHNAME: creation, as: bulan }
+          - { QUARTER: creation, as: kuartal }
+          - { MONTH: creation, as: m }
+          - { YEAR: creation, as: y }
+          - { TIMESTAMP: creation, as: ts }
+          - { TIMESTAMP: [posting_date, "'10:30:00'"], as: ts2 }
+        filters: [[name, like, kt-simple-seed-%]]
+        order_by: name asc
+    expect_same: [status, body]
+
+  - name: fungsi pada data kt-m2 dengan NULL dan nilai negatif
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields:
+          - name
+          - { ABS: qty, as: a }
+          - { IFNULL: [status, "'-'"], as: st }
+          - { IFNULL: [posting_date, "'1900-01-01'"], as: pd }
+          - { NULLIF: [status, "''"], as: n }
+          - { CONCAT: [name, "':'", status], as: c }
+        filters: [[name, like, kt-m2-0%]]
+        order_by: name asc
+        limit: 12
+    expect_same: [status, body]
+
+  - name: EXTRACT dengan satuan literal dan agregat di dalam fungsi
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields:
+          - { EXTRACT: ["'YEAR'", creation], as: y }
+          - { EXTRACT: ["'MONTH'", posting_date], as: m }
+          - { IFNULL: [{ MAX: qty }, 0], as: mq }
+          - { COUNT: name, as: n }
+        filters: [[name, like, kt-simple-seed-%]]
+    expect_same: [status, body]
+
+  - name: argumen angka, digit, dan bool
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields:
+          - { COUNT: 1, as: c1 }
+          - { COUNT: "1", as: c2 }
+          - { COUNT: true, as: c3 }
+          - { SUM: 1.5, as: s }
+          - { ABS: -7, as: a }
+          - { COUNT: ["'*'"], as: c4 }
+        filters: [[name, like, kt-simple-seed-%]]
+    expect_same: [status, body]
+
+  - name: alias fungsi di ORDER BY dan GROUP BY
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [{ IFNULL: [status, "'(kosong)'"], as: st }, { COUNT: "*", as: n }]
+        filters: [[name, like, kt-m2-%]]
+        group_by: st
+        order_by: n desc, st asc
+    expect_same: [status, body]
+
+  - name: reportview.get memakai alias sebagai keys
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [name, { CONCAT: [title, "'!'"], as: t }, { MONTH: creation, as: m }]
+        filters: [[name, like, kt-simple-seed-%]]
+        order_by: name desc
+    expect_same: [status, body]

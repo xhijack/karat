@@ -4,7 +4,8 @@
 //! `database/operator_map.py`: `func_in`, `func_not_in`, `func_between`, `func_is`).
 
 use super::ast::{CmpOp, Criterion, TableRef, Term};
-use super::fields::{self, Dynamic};
+use super::dynamic;
+use super::fields;
 use super::perm;
 use super::plan::DocPlan;
 use super::py;
@@ -190,15 +191,15 @@ impl FilterCtx<'_> {
             ));
         }
         if f.contains('.') {
-            return match fields::dynamic_parse(f, self.doctype, self.meta, false)? {
-                Dynamic::None => Err(QueryError::throw_titled(
+            return match dynamic::parse(f, self.doctype, self.meta, false)? {
+                None => Err(QueryError::throw_titled(
                     ExcType::ValidationError,
                     format!(
                         "Invalid filter field format: {f}. Use 'fieldname' or 'link_fieldname.target_fieldname'."
                     ),
                     "Invalid Filter",
                 )),
-                Dynamic::Child | Dynamic::Link => Err(QueryError::unsupported(format!(
+                Some(_) => Err(QueryError::unsupported(format!(
                     "filter field link/child table ({f})"
                 ))),
             };

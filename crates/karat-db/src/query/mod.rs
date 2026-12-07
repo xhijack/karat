@@ -19,14 +19,18 @@
 //! (`STUB S-QUERY-02`). Permission hanya untuk Administrator (`STUB S-QUERY-01`).
 
 pub mod ast;
+pub mod child_query;
 pub mod dynamic;
 mod engine;
 pub mod env;
 pub mod exec;
 mod fields;
 mod filters;
+mod functions;
+mod labels;
 mod list;
 pub mod mysqldb;
+mod order;
 mod perm;
 pub mod plan;
 pub mod py;
@@ -37,7 +41,7 @@ pub use engine::{Access, DEFAULT_ORDER_BY, GetQuery, SelectQuery, get_query};
 pub use env::{FixedPermission, QueryEnv, QueryPermission};
 pub use exec::{QueryOutput, RunOpts};
 pub use list::{DatabaseQuery, ExecuteArgs, run_list};
-pub use perm::{administrator_doc_plan, permitted_fields};
+pub use perm::{administrator_doc_plan, administrator_doc_plan_for, permitted_fields};
 pub use plan::{
     CondPlan, CondRequest, DocPlan, DocPlanRequest, MaskedField, PermCond, PermPlan, PermTable,
     PlanRequest, PlanType,

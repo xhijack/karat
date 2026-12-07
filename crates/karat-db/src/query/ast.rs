@@ -60,6 +60,41 @@ pub enum ArithOp {
     Div,
 }
 
+impl ArithOp {
+    /// `Arithmetic.value`.
+    pub fn symbol(self) -> &'static str {
+        match self {
+            ArithOp::Add => "+",
+            ArithOp::Sub => "-",
+            ArithOp::Mul => "*",
+            ArithOp::Div => "/",
+        }
+    }
+
+    fn is_add_order(self) -> bool {
+        matches!(self, ArithOp::Add | ArithOp::Sub)
+    }
+
+    /// `ArithmeticExpression.left_needs_parens(curr_op, left_op)` (pypika `terms.py`).
+    pub fn left_needs_parens(self, left: Option<ArithOp>) -> bool {
+        match left {
+            None => false,
+            Some(_) if self.is_add_order() => false,
+            Some(l) => l.is_add_order(),
+        }
+    }
+
+    /// `ArithmeticExpression.right_needs_parens(curr_op, right_op)`.
+    pub fn right_needs_parens(self, right: Option<ArithOp>) -> bool {
+        match right {
+            None => false,
+            Some(_) if self == ArithOp::Add => false,
+            Some(_) if self == ArithOp::Div => true,
+            Some(r) => r.is_add_order(),
+        }
+    }
+}
+
 /// Ekspresi (`pypika.terms.Term`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Term {
@@ -78,6 +113,11 @@ pub enum Term {
         l: Box<Term>,
         r: Box<Term>,
     },
+    /// Literal SQL yang dibentuk mesin dari nilai bertipe, bukan teks klien (D-6): angka Python (`str(1.5)`,
+    /// `1e+20`), `true`/`false`, `null`, dan satuan `EXTRACT` yang sudah divalidasi `^\w+$`. pypika menulis
+    /// angka apa adanya (`ParameterizedValueWrapper` hanya mem-bind str), jadi tipe hasil MariaDB (DECIMAL untuk
+    /// `1.5`) sama dengan oracle.
+    Lit(String),
 }
 
 impl Term {
@@ -99,6 +139,14 @@ impl Term {
 
     pub fn val(v: impl Into<sea_query::Value>) -> Self {
         Term::Val(v.into())
+    }
+
+    /// `getattr(side, "operator", None)`: operator aritmetika tingkat atas.
+    pub fn arith_op(&self) -> Option<ArithOp> {
+        match self {
+            Term::Arith { op, .. } => Some(*op),
+            _ => None,
+        }
     }
 
     /// `IFNULL(term, fallback)` (`functions.IfNull`).
@@ -135,7 +183,7 @@ impl Term {
     pub fn columns<'a>(&'a self, out: &mut Vec<&'a Column>) {
         match self {
             Term::Col(c) => out.push(c),
-            Term::Star(_) | Term::Val(_) => {}
+            Term::Star(_) | Term::Val(_) | Term::Lit(_) => {}
             Term::Func { args, .. } => args.iter().for_each(|a| a.columns(out)),
             Term::Arith { l, r, .. } => {
                 l.columns(out);
@@ -148,7 +196,7 @@ impl Term {
     fn tables<'a>(&'a self, out: &mut Vec<&'a TableRef>) {
         match self {
             Term::Star(Some(t)) => out.push(t),
-            Term::Star(None) | Term::Val(_) => {}
+            Term::Star(None) | Term::Val(_) | Term::Lit(_) => {}
             Term::Col(c) => out.extend(c.table.as_ref()),
             Term::Func { args, .. } => args.iter().for_each(|a| a.tables(out)),
             Term::Arith { l, r, .. } => {
@@ -348,18 +396,12 @@ impl Select {
         if !self.joins.is_empty() {
             return true;
         }
+        // `_foreign_table` hanya diset `QueryBuilder.where` (`_validate_table`); `select`, `groupby`, dan
+        // `orderby` tidak memeriksanya, jadi kolom tabel asing di sana ditulis tanpa namespace (diamati di oracle:
+        // `group_by="`tabUser`.`name`"` -> `GROUP BY `name``).
         let mut refs = Vec::new();
-        for s in &self.select {
-            s.term.tables(&mut refs);
-        }
         for w in &self.wheres {
             w.tables(&mut refs);
-        }
-        for g in &self.group_by {
-            g.tables(&mut refs);
-        }
-        for (o, _) in &self.order_by {
-            o.tables(&mut refs);
         }
         refs.iter().any(|t| **t != self.from)
     }
@@ -440,7 +482,15 @@ impl Render {
             Term::Star(Some(tbl)) if self.ns => Expr::col((Alias::new(tbl.sql_name()), Asterisk)),
             Term::Star(_) => Expr::col(Asterisk),
             Term::Val(v) => Expr::val(v.clone()),
+            Term::Lit(text) => Expr::cust(text.clone()),
             Term::Func { name, args } => {
+                if let ("EXTRACT", [Term::Lit(unit), field]) = (*name, args.as_slice()) {
+                    // `pypika.functions.Extract`: `EXTRACT(<satuan> FROM <field>)`; satuan sudah `^\w+$`.
+                    return Expr::cust_with_expr(
+                        format!("EXTRACT({unit} FROM ?)"),
+                        self.term(field),
+                    );
+                }
                 let args: Vec<Expr> = args.iter().map(|a| self.term(a)).collect();
                 if *name == "IFNULL" && args.len() == 2 {
                     let mut it = args.into_iter();
@@ -452,13 +502,17 @@ impl Render {
                 Expr::from(Func::cust(Alias::new(*name)).args(args))
             }
             Term::Arith { op, l, r } => {
-                let (l, r) = (self.term(l), self.term(r));
-                match op {
-                    ArithOp::Add => l.add(r),
-                    ArithOp::Sub => l.sub(r),
-                    ArithOp::Mul => l.mul(r),
-                    ArithOp::Div => l.div(r),
-                }
+                // Kurung persis `pypika.terms.ArithmeticExpression.get_sql` (teks pypika yang dievaluasi
+                // MariaDB, termasuk presisi DECIMAL `a*b/c` tanpa kurung).
+                let lp = op.left_needs_parens(l.arith_op());
+                let rp = op.right_needs_parens(r.arith_op());
+                let template = format!(
+                    "{}{}{}",
+                    if lp { "(?)" } else { "?" },
+                    op.symbol(),
+                    if rp { "(?)" } else { "?" }
+                );
+                Expr::cust_with_exprs(template, [self.term(l), self.term(r)])
             }
         }
     }

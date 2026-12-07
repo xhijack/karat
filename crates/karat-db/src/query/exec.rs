@@ -136,6 +136,10 @@ pub async fn run(
     } else {
         QueryOutput::Lists(table.rows)
     };
+    if !q.child_queries.is_empty() && !out.is_empty() {
+        // `execute_child_queries` + `mask_child_query_fields` sebelum `mask_fields` (tahap S6).
+        super::child_query::execute(q, env, &mut out, log).await?;
+    }
     if !out.is_empty() {
         mask(q, &mut out);
     }

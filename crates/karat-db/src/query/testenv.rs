@@ -2,7 +2,7 @@
 //! [`FixedPermission`] atau jawaban Administrator, transaksi pada pool lazy yang tidak pernah tersambung.
 
 use super::env::{FixedPermission, QueryEnv, QueryPermission};
-use super::perm::administrator_doc_plan;
+use super::perm::administrator_doc_plan_for;
 use super::plan::{
     CondPlan, CondRequest, DocPlan, DocPlanRequest, PermPlan, PermTable, PlanRequest, PlanType,
 };
@@ -150,7 +150,8 @@ impl QueryPermission for TestEnv {
                 .get(req.doctype)
                 .cloned()
                 .ok_or_else(|| QueryError::unsupported(format!("meta uji {}", req.doctype)))?;
-            let mut plan = administrator_doc_plan(&meta, req.doctype);
+            let parent = req.parenttype.and_then(|p| self.metas.get(p).cloned());
+            let mut plan = administrator_doc_plan_for(&meta, req.doctype, parent.as_deref());
             plan.parenttype = req.parenttype.map(str::to_owned);
             Ok(Arc::new(plan))
         })

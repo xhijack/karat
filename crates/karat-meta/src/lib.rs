@@ -6,9 +6,7 @@
 //!
 //! Antarmuka untuk tahap lain:
 //!
-//! - [`get_meta`]: `frappe.get_meta(doctype)` (L1 per proses ber-epoch, FR-META-3).
-//! - [`clear_doctype_cache`]: `frappe.clear_cache(doctype=...)`, membersihkan semua proses lewat Redis pub/sub;
-//!   [`metadata_version`]/[`reset_metadata_version`] di Redis Karat.
+//! - [`get_meta`]: `frappe.get_meta(doctype)` (cache per site, D-1).
 //! - [`get_form_meta`] dan [`get_meta_bundle`]: `FormMeta`/`get_meta_bundle` untuk `getdoctype` dan
 //!   `boot.docs` (meta Page + Has Role).
 //! - [`get_parent_dt`], [`is_table`].
@@ -27,7 +25,6 @@ pub mod schema;
 pub mod sort;
 pub mod user_settings;
 
-pub use cache::{METADATA_VERSION, clear_doctype_cache, metadata_version, reset_metadata_version};
 pub use error::MetaError;
 pub use form::{Asset, FormMeta};
 
@@ -41,7 +38,7 @@ pub fn register(_reg: &mut karat_http::Registry) {}
 /// `frappe.get_meta(doctype, cached=True)`: dari cache per site, atau dimuat lalu disimpan dengan key
 /// `meta.name`.
 pub async fn get_meta(ctx: &mut Ctx, doctype: &str) -> Result<Arc<DocMeta>, MetaError> {
-    if let Some(m) = cache::of(&ctx.site).meta(&ctx.site.epochs, doctype) {
+    if let Some(m) = cache::of(&ctx.site).meta(doctype) {
         return Ok(m);
     }
     get_meta_uncached(ctx, doctype).await
@@ -49,9 +46,8 @@ pub async fn get_meta(ctx: &mut Ctx, doctype: &str) -> Result<Arc<DocMeta>, Meta
 
 /// `frappe.get_meta(doctype, cached=False)`: selalu dibaca dari DB, hasilnya tetap disimpan ke cache.
 pub async fn get_meta_uncached(ctx: &mut Ctx, doctype: &str) -> Result<Arc<DocMeta>, MetaError> {
-    let stamp = cache::MetaCache::stamp(&ctx.site.epochs);
     let meta = Arc::new(loader::load_meta(ctx, doctype).await?);
-    cache::of(&ctx.site).set_meta(&ctx.site.epochs, stamp, meta.clone());
+    cache::of(&ctx.site).set_meta(meta.clone());
     Ok(meta)
 }
 
@@ -59,28 +55,25 @@ pub async fn get_meta_uncached(ctx: &mut Ctx, doctype: &str) -> Result<Arc<DocMe
 /// dari meta yang baru dibaca DB. Dengan `developer_mode` tidak di-cache dan memakai meta ber-cache.
 pub async fn get_form_meta(ctx: &mut Ctx, doctype: &str) -> Result<Arc<FormMeta>, MetaError> {
     let cache = cache::of(&ctx.site);
-    let epochs = ctx.site.epochs.clone();
     if ctx.site.config.truthy("developer_mode") {
-        let stamp = cache::MetaCache::stamp(&epochs);
         let meta = get_meta(ctx, doctype).await?;
         let form = Arc::new(form::build(ctx, (*meta).clone()).await?);
         // Upstream memutasi dokumen link meta ber-cache (atribut `added`); simpan meta hasil FormMeta.
-        cache.set_meta(&epochs, stamp, form.meta.clone());
+        cache.set_meta(form.meta.clone());
         return Ok(form);
     }
-    if let Some(f) = cache.form(&epochs, doctype) {
+    if let Some(f) = cache.form(doctype) {
         return Ok(f);
     }
-    let stamp = cache::MetaCache::stamp(&epochs);
     let meta = loader::load_meta(ctx, doctype).await?;
     // `FormMeta(doctype, cached=False)` memanggil `frappe.get_meta(doctype, cached=False)`, yang menyimpan meta
     // ke cache (L2 Redis, pickle) **sebelum** `load_dashboard` memutasi baris `links` (`added`). Perilaku tunak
     // oracle: meta biasa (REST v2 `doctype/<dt>/meta`, `get_meta` konsumen lain) tanpa `added`, form meta dengan
     // `added` (docs/m2/meta.md 2.5, gaps V14). L1 proses pembangun upstream sempat memegang objek yang sama
     // (dengan `added`) paling lama 600 detik; Karat tidak meniru jendela itu.
-    cache.set_meta(&epochs, stamp, Arc::new(meta.clone()));
+    cache.set_meta(Arc::new(meta.clone()));
     let form = Arc::new(form::build(ctx, meta).await?);
-    cache.set_form(&epochs, stamp, doctype, form.clone());
+    cache.set_form(doctype, form.clone());
     Ok(form)
 }
 
@@ -109,11 +102,9 @@ pub async fn get_meta_bundle(ctx: &mut Ctx, doctype: &str) -> Result<Vec<Json>, 
 /// `frappe.is_table(doctype)`: nama ada di daftar DocType `istable=1` (cache `is_table`, peka huruf).
 pub async fn is_table(ctx: &mut Ctx, doctype: &str) -> Result<bool, MetaError> {
     let cache = cache::of(&ctx.site);
-    let epochs = ctx.site.epochs.clone();
-    let tables = match cache.is_table(&epochs) {
+    let tables = match cache.is_table() {
         Some(t) => t,
         None => {
-            let stamp = cache::MetaCache::stamp(&epochs);
             let rows = karat_db::sql(
                 &mut ctx.db,
                 "SELECT `name` FROM `tabDocType` WHERE `istable` = 1",
@@ -128,7 +119,7 @@ pub async fn is_table(ctx: &mut Ctx, doctype: &str) -> Result<bool, MetaError> {
                 })
                 .collect();
             let names = Arc::new(names);
-            cache.set_is_table(&epochs, stamp, names.clone());
+            cache.set_is_table(names.clone());
             names
         }
     };
@@ -161,8 +152,8 @@ pub async fn get_parent_dt(ctx: &mut Ctx, doctype: &str) -> Result<String, MetaE
         .unwrap_or_default())
 }
 
-/// Buang L1 meta dan form meta proses ini saja untuk satu DocType atau semuanya (tanpa Redis, tanpa publish).
-/// Perubahan DocType memakai [`clear_doctype_cache`], yang juga membersihkan proses lain (FR-META-3).
+/// Buang cache meta dan form meta (`clear_doctype_cache`) untuk satu DocType atau semuanya. Belum ada pemanggil
+/// di M1 (tidak ada jalur yang mengubah DocType); invalidasi lintas proses menyusul di M2 (FR-META-3).
 pub fn clear_cache(site: &Site, doctype: Option<&str>) {
     cache::of(site).clear(doctype);
 }

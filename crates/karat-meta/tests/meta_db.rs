@@ -152,11 +152,8 @@ async fn user_settings_merge_in_process() {
     let Some(mut ctx) = ctx().await else {
         return;
     };
-    use karat_meta::user_settings::{HASH, get_user_settings, save};
+    use karat_meta::user_settings::{get_user_settings, save};
     let dt = "karat-meta-uji-user-settings";
-    // Hash `_user_settings` ada di Redis Karat (S13): buang sisa run sebelumnya.
-    let field = format!("{dt}::Administrator");
-    ctx.site.cache.hdel(HASH, &[&field]).await.unwrap();
     assert_eq!(get_user_settings(&mut ctx, dt, false).await.unwrap(), "{}");
     let r = save(&mut ctx, dt, r#"{"updated_on": "x", "last_view": "List"}"#)
         .await
@@ -176,9 +173,11 @@ async fn user_settings_merge_in_process() {
         get_user_settings(&mut ctx, dt, false).await.unwrap(),
         r#"{"updated_on": "y", "last_view": "List", "List": {"filters": []}}"#
     );
-    let all = karat_meta::user_settings::entries(&ctx.site).await.unwrap();
-    assert!(all.iter().any(|(k, _)| k == &field));
-    ctx.site.cache.hdel(HASH, &[&field]).await.unwrap();
+    let all = karat_meta::user_settings::entries(&ctx.site);
+    assert!(
+        all.iter()
+            .any(|(k, _)| k == &format!("{dt}::Administrator"))
+    );
     ctx.db.rollback_and_chain().await.unwrap();
 }
 

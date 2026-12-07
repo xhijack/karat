@@ -1,0 +1,75 @@
+# Operator aritmetika di field (`database/query.py:SQLFunctionParser.parse_operator`, `OPERATOR_MAPPING`,
+# FR-DB-2): ADD/SUB/MUL/DIV dengan operand kolom, angka, literal str, fungsi, dan operator bersarang. Teks SQL
+# mengikuti kurung pypika `ArithmeticExpression.left_needs_parens/right_needs_parens` (label tanpa alias dan
+# presisi DECIMAL `a*b/c`), angka ditulis literal (DECIMAL untuk `1.5`, bukan DOUBLE).
+name: read/fields/arith
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: kurung pypika pada label
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields:
+          - name
+          - { MUL: [{ ADD: [qty, 1] }, 2] }
+          - { SUB: [qty, { SUB: [rate, 1] }] }
+          - { DIV: [qty, { MUL: [rate, 2] }] }
+          - { ADD: [qty, { ADD: [rate, 1] }] }
+          - { MUL: [qty, { DIV: [rate, 3] }] }
+          - { DIV: [{ DIV: [rate, 3] }, qty] }
+          - { SUB: [{ SUB: [rate, qty] }, 1] }
+          - { MUL: [{ MUL: [qty, 3] }, { ADD: [qty, 1] }] }
+        filters: [[name, like, kt-simple-seed-%]]
+        order_by: name asc
+    expect_same: [status, body]
+
+  - name: alias operator dan NULLIF pembagi
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields:
+          - name
+          - { DIV: [rate, { NULLIF: [qty, 0] }], as: per_unit }
+          - { MUL: [qty, 1.5], as: kali }
+          - { DIV: [qty, 3], as: bagi }
+          - { DIV: [1, { NULLIF: [{ LOCATE: ["'m'", title] }, 0] }], as: inv }
+          - { ADD: ["'5'", qty], as: str_tambah }
+        filters: [[name, like, kt-m2-00%]]
+        order_by: name asc
+    expect_same: [status, body]
+
+  - name: operator di ORDER BY lewat alias dan agregat di dalam operator
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [status, { ADD: [{ SUM: qty }, 1], as: total }, { DIV: [{ COUNT: "*" }, 2] }]
+        filters: [[name, like, kt-m2-0%]]
+        group_by: status
+        order_by: total desc, status asc
+    expect_same: [status, body]
+
+  - name: as_list dengan ekspresi
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [name, { ADD: [qty, 10] }, { MUL: [rate, 2], as: r2 }]
+        filters: [[name, like, kt-simple-seed-%]]
+        order_by: name asc
+        as_list: 1
+    expect_same: [status, body]

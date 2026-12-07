@@ -27,10 +27,11 @@ fn value_fields(meta: &DocMeta) -> impl Iterator<Item = &MetaRow> {
         .filter(|df| !is_no_value_fieldtype(df.fieldtype()) && !df.truthy("is_virtual"))
 }
 
-/// `meta.get_permlevel_access("read")` untuk Administrator: permlevel DocPerm yang memberi `read`.
-fn permlevel_access(meta: &DocMeta) -> Vec<i64> {
+/// `meta.get_permlevel_access("read", parenttype)` untuk Administrator: permlevel DocPerm yang memberi `read`
+/// (`perms` = `meta.get_permissions(parenttype)`: DocPerm parent untuk child table).
+fn permlevel_access(perms: &[MetaRow]) -> Vec<i64> {
     let mut out: Vec<i64> = Vec::new();
-    for perm in &meta.permissions {
+    for perm in perms {
         if perm.truthy("read") {
             let level = perm.get_int("permlevel");
             if !out.contains(&level) {
@@ -41,13 +42,14 @@ fn permlevel_access(meta: &DocMeta) -> Vec<i64> {
     out
 }
 
-/// `meta.get_permitted_fieldnames(permission_type="read", with_virtual_fields=False)` untuk Administrator.
-fn permitted_fieldnames(meta: &DocMeta, access: &[i64]) -> Vec<String> {
-    if meta.istable() {
+/// `meta.get_permitted_fieldnames(parenttype, permission_type="read", with_virtual_fields=False)` untuk
+/// Administrator.
+fn permitted_fieldnames(meta: &DocMeta, parent: Option<&DocMeta>, access: &[i64]) -> Vec<String> {
+    if meta.istable() && parent.is_none() {
         // `self.istable and not parenttype`.
         return Vec::new();
     }
-    if meta.permissions.is_empty() {
+    if meta.permissions_for(parent).is_empty() {
         return value_fields(meta)
             .filter_map(|df| df.fieldname().map(str::to_owned))
             .collect();
@@ -62,6 +64,12 @@ fn permitted_fieldnames(meta: &DocMeta, access: &[i64]) -> Vec<String> {
 /// `frappe.model.get_permitted_fields(doctype, user="Administrator", permission_type="read",
 /// ignore_virtual=True)`: dipakai `reportview` untuk `fields="*"` dan oleh mesin query.
 pub fn permitted_fields(meta: &DocMeta, doctype: &str) -> Vec<String> {
+    permitted_fields_for(meta, doctype, None)
+}
+
+/// [`permitted_fields`] dengan `parenttype` (child table memakai DocPerm parent, ditambah
+/// `child_table_fields`).
+fn permitted_fields_for(meta: &DocMeta, doctype: &str, parent: Option<&DocMeta>) -> Vec<String> {
     let valid_columns = meta.valid_columns();
     if MODEL_CORE_DOCTYPES.contains(&doctype) && doctype != "User" {
         return valid_columns;
@@ -72,8 +80,8 @@ pub fn permitted_fields(meta: &DocMeta, doctype: &str) -> Vec<String> {
     {
         return valid_columns;
     }
-    let access = permlevel_access(meta);
-    let permitted = permitted_fieldnames(meta, &access);
+    let access = permlevel_access(meta.permissions_for(parent));
+    let permitted = permitted_fieldnames(meta, parent, &access);
     let mut result: Vec<String> = META_DEFAULT_FIELDS
         .iter()
         .map(|s| (*s).to_owned())
@@ -98,19 +106,30 @@ pub fn permitted_fields(meta: &DocMeta, doctype: &str) -> Vec<String> {
 /// [`permitted_fields`], filterable = permitted (+ `user_type` untuk User, `_get_filterable_fields`), permlevel
 /// DocPerm ber-`read`, tanpa mask.
 pub fn administrator_doc_plan(meta: &DocMeta, doctype: &str) -> DocPlan {
-    let permitted = permitted_fields(meta, doctype);
+    administrator_doc_plan_for(meta, doctype, None)
+}
+
+/// [`administrator_doc_plan`] untuk child table dengan `parenttype` (`parent` = meta parent): DocPerm parent.
+pub fn administrator_doc_plan_for(
+    meta: &DocMeta,
+    doctype: &str,
+    parent: Option<&DocMeta>,
+) -> DocPlan {
+    let parent = parent.filter(|_| meta.istable());
+    let permitted = permitted_fields_for(meta, doctype, parent);
     let mut filterable = permitted.clone();
     if doctype == "User" && !filterable.iter().any(|f| f == "user_type") {
         filterable.push("user_type".into());
     }
+    let perms = meta.permissions_for(parent);
     DocPlan {
         doctype: doctype.to_owned(),
-        parenttype: None,
+        parenttype: parent.map(|p| p.name.clone()),
         ptype: PlanType::Read,
-        has_permissions: !meta.permissions.is_empty(),
+        has_permissions: !perms.is_empty(),
         permitted,
         filterable,
-        permlevel_access: permlevel_access(meta).into_iter().map(Some).collect(),
+        permlevel_access: permlevel_access(perms).into_iter().map(Some).collect(),
         readable: true,
         masked: Vec::new(),
     }

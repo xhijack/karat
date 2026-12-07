@@ -1,17 +1,35 @@
-//! Parsing field `SELECT`, `ORDER BY`, dan `GROUP BY` (`database/query.py`: `parse_fields`,
-//! `_validate_select_field`, `_parse_single_field_item`, `parse_string_field`, `DynamicTableField.parse`,
-//! `_validate_and_parse_field_for_clause`, `_validate_order_by`, `_validate_group_by`).
+//! Field `SELECT` (`database/query.py`: `Engine.apply_fields`, `parse_fields`, `_parse_single_field_item`,
+//! `parse_string_field`, `apply_field_permissions`, `_check_field_permission`, `_validate_select_field`,
+//! `DynamicTableField.parse`), FR-DB-1, FR-DB-2.
+//!
+//! - Bentuk: falsy, str berkoma (`COMMA_PATTERN`), list (item `None` dilewati, str berkoma dipecah), `*`, digit,
+//!   `f as a` (alias dibersihkan dari `` ` " ' ``), `` `tabX`.`f` ``/`tabX.f`, `link.f`/`table.f`/`tabChild.f`
+//!   (join, [`super::dynamic`]), dict fungsi/operator ([`super::functions`]) dan dict child query
+//!   ([`super::child_query`]).
+//! - `apply_field_permissions` (hanya bila permission diterapkan): field tidak diizinkan dibuang diam-diam, `*`
+//!   diekspansi dari `DocPlan.permitted` (urutan meta; upstream `set`, DEV-14), child/link menurut plan tabelnya,
+//!   child query disaring ke field anak yang diizinkan. Semua terbuang -> `SELECT name`.
+//! - pypika `_select_field`: setelah `tabel.*` dipilih, field tabel itu yang lain tidak ditambahkan dan yang sudah
+//!   ada dibuang.
 //!
 //! Pola regex upstream di-port ke crate `regex`; backreference (`(`?)(\w+)\2`) ditulis sebagai alternasi
 //! yang setara karena kedua ujung pola berjangkar.
 
-use super::py::{self, is_alnum};
-use super::{QueryError, QueryResult};
-use karat_core::meta::is_table_fieldtype;
+use super::ast::{Selected, TableRef, Term};
+use super::child_query::{ChildQuery, ChildSlot};
+use super::dynamic::{self, DynamicField, LinkPerm};
+use super::engine::{Engine, perm_of, require_meta};
+use super::env::QueryEnv;
+use super::functions::{self, FieldExpr, FnParser};
+use super::perm;
+use super::plan::{DocPlan, DocPlanRequest, PlanType};
+use super::py;
+use super::{OPTIONAL_FIELDS, QueryError, QueryResult};
+use karat_core::meta::{is_table_fieldtype, permlevel_of};
 use karat_core::{DocMeta, ExcType};
 use regex::Regex;
 use serde_json::Value as Json;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 /// `ALLOWED_FIELD_PATTERN`.
 static ALLOWED_FIELD: LazyLock<Option<Regex>> = LazyLock::new(|| {
@@ -29,10 +47,6 @@ static FIELD_PARSE: LazyLock<Option<Regex>> = LazyLock::new(|| {
 /// `BACKTICK_FIELD_PARSE_REGEX` = ``^`tab([\w\s-]+)`\.(`?)(\w+)\2$``.
 static BACKTICK_FIELD: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"^`tab([\w\s-]+)`\.(?:`(\w+)`|(\w+))$").ok());
-
-/// `CHILD_TABLE_FIELD_PATTERN` = `^[`"]?tab([\w\s]+)[`"]?\.([`"]?)(\w+)\2$`.
-static CHILD_TABLE_FIELD: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r#"^[`"]?tab([\w\s]+)[`"]?\.(?:`(\w+)`|"(\w+)"|(\w+))$"#).ok());
 
 /// `FUNCTION_CALL_PATTERN` (ASCII).
 static FUNCTION_CALL: LazyLock<Option<Regex>> =
@@ -54,13 +68,23 @@ pub(crate) fn is_simple_field(s: &str) -> QueryResult<bool> {
     Ok(re(&SIMPLE_FIELD)?.is_match(s))
 }
 
-/// Satu item `SELECT`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum SelectItem {
-    /// `*` (`table.star`).
+/// Satu item `fields` hasil `parse_fields`.
+#[derive(Debug, Clone)]
+pub(crate) enum FieldItem {
+    /// `self.table.star`.
     Star,
-    /// Kolom tabel utama, dengan alias opsional.
-    Column { name: String, alias: Option<String> },
+    /// `Field` dari `parse_string_field`: tabel utama (`table` None) atau `DocType(X)` dari `tabX.f`.
+    Column {
+        table: Option<String>,
+        name: String,
+        alias: Option<String>,
+    },
+    /// `ChildTableField`/`LinkTableField`.
+    Dynamic(DynamicField),
+    /// Dict fungsi SQL/operator.
+    Expr(FieldExpr),
+    /// Dict child query `{table_field: [fields]}` (`ChildQuery`); field bukan Table = objek setengah jadi.
+    Child(ChildSlot),
 }
 
 /// `COMMA_PATTERN.split(s)` (`,\s*(?![^()]*\))`): koma di luar kurung, beserta spasi sesudahnya.
@@ -94,78 +118,18 @@ pub(crate) fn split_commas(s: &str) -> Vec<String> {
     parts
 }
 
+/// `f.strip() for f in COMMA_PATTERN.split(s) if f.strip()`.
+fn split_stripped(s: &str) -> impl Iterator<Item = Json> {
+    split_commas(s)
+        .into_iter()
+        .map(|f| karat_core::pystr::py_strip(&f).to_owned())
+        .filter(|f| !f.is_empty())
+        .map(Json::String)
+}
+
 /// `<class 'int'>` untuk pesan `Invalid field type`.
 fn py_class(v: &Json) -> String {
     format!("<class '{}'>", py::type_name(v))
-}
-
-/// `Engine.parse_fields(fields)`.
-pub(crate) fn parse_fields(
-    fields: &Json,
-    doctype: &str,
-    meta: &DocMeta,
-) -> QueryResult<Vec<SelectItem>> {
-    if !py::truthy(fields) {
-        return Ok(Vec::new());
-    }
-    let mut initial: Vec<Json> = Vec::new();
-    match fields {
-        Json::String(s) => {
-            initial.extend(
-                split_commas(s)
-                    .into_iter()
-                    .map(|f| f.trim().to_owned())
-                    .filter(|f| !f.is_empty())
-                    .map(Json::String),
-            );
-        }
-        Json::Array(items) => {
-            for item in items {
-                match item {
-                    Json::Null => {}
-                    Json::String(s) if s.contains(',') => initial.extend(
-                        split_commas(s)
-                            .into_iter()
-                            .map(|f| f.trim().to_owned())
-                            .filter(|f| !f.is_empty())
-                            .map(Json::String),
-                    ),
-                    other => initial.push(other.clone()),
-                }
-            }
-        }
-        _ => {
-            return Err(QueryError::throw(
-                ExcType::ValidationError,
-                "Fields must be a string, list, tuple, pypika Field, or pypika Function",
-            ));
-        }
-    }
-
-    let mut out = Vec::new();
-    for item in &initial {
-        match item {
-            Json::String(s) => {
-                let sanitized = validate_select_field(s.trim())?;
-                if !sanitized.is_empty() {
-                    out.push(parse_single_field_item(sanitized, doctype, meta)?);
-                }
-            }
-            // STUB S-QUERY-02: field dict (fungsi SQL `{"COUNT": "*"}`, operator, child query).
-            Json::Object(_) => {
-                return Err(QueryError::unsupported(
-                    "field dict (fungsi SQL, operator, child query) di mesin query",
-                ));
-            }
-            other => {
-                return Err(QueryError::throw(
-                    ExcType::ValidationError,
-                    format!("Invalid field type: {}", py_class(other)),
-                ));
-            }
-        }
-    }
-    Ok(out)
 }
 
 /// `_validate_select_field(field)`.
@@ -192,90 +156,19 @@ pub(crate) fn validate_select_field(field: &str) -> QueryResult<&str> {
     ))
 }
 
-/// Hasil `DynamicTableField.parse`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Dynamic {
-    /// Bukan akses link/child: diproses parser standar.
-    None,
-    /// `ChildTableField` (`tabChild.field` atau `table_field.field`).
-    Child,
-    /// `LinkTableField` (`link_field.field`).
-    Link,
-}
-
-/// `DynamicTableField.parse(field, doctype, allow_tab_notation)`: hanya jenisnya, karena join link/child
-/// dijawab D-4 di M1.
-pub(crate) fn dynamic_parse(
-    field: &str,
-    doctype: &str,
-    meta: &DocMeta,
-    allow_tab_notation: bool,
-) -> QueryResult<Dynamic> {
-    if !field.contains('.') {
-        return Ok(Dynamic::None);
-    }
-    let mut field = field.to_owned();
-    if field.to_lowercase().contains(" as ") {
-        let parts: Vec<&str> = re(&AS_SPLIT)?.split(&field).collect();
-        if parts.len() > 1 {
-            field = parts[0].trim().to_owned();
-        }
-    }
-    if allow_tab_notation && let Some(caps) = re(&CHILD_TABLE_FIELD)?.captures(&field) {
-        let child = caps.get(1).map_or("", |m| m.as_str());
-        return Ok(if child == doctype {
-            Dynamic::None
-        } else {
-            Dynamic::Child
-        });
-    }
-    let Some((parent_field, target)) = field.split_once('.') else {
-        return Ok(Dynamic::None);
-    };
-    if !is_alnum(&parent_field.replace('_', "")) || !is_alnum(&target.replace('_', "")) {
-        return Ok(Dynamic::None);
-    }
-    let Some(linked) = meta.get_field(parent_field) else {
-        return Ok(Dynamic::None);
-    };
-    let ft = linked.fieldtype();
-    Ok(if ft == "Link" {
-        Dynamic::Link
-    } else if is_table_fieldtype(ft) {
-        Dynamic::Child
-    } else {
-        Dynamic::None
-    })
-}
-
-/// `_parse_single_field_item(field)` untuk string yang sudah divalidasi.
-fn parse_single_field_item(field: &str, doctype: &str, meta: &DocMeta) -> QueryResult<SelectItem> {
-    match dynamic_parse(field, doctype, meta, true)? {
-        Dynamic::None => parse_string_field(field, doctype),
-        // STUB S-QUERY-02: join child table / link di SELECT.
-        Dynamic::Child => Err(QueryError::unsupported(format!(
-            "field child table di SELECT ({field})"
-        ))),
-        Dynamic::Link => Err(QueryError::unsupported(format!(
-            "field link_field.field di SELECT ({field})"
-        ))),
-    }
-}
-
 /// `Engine.parse_string_field(field)`.
-pub(crate) fn parse_string_field(field: &str, doctype: &str) -> QueryResult<SelectItem> {
+pub(crate) fn parse_string_field(field: &str, doctype: &str) -> QueryResult<FieldItem> {
     if field == "*" {
-        return Ok(SelectItem::Star);
+        return Ok(FieldItem::Star);
     }
     let mut alias = None;
     let mut field_part = field.to_owned();
     if field.to_lowercase().contains(" as ") {
         let parts: Vec<&str> = re(&AS_SPLIT)?.split(field).collect();
         if parts.len() > 1 {
-            field_part = parts[0].trim().to_owned();
+            field_part = karat_core::pystr::py_strip(parts[0]).to_owned();
             alias = Some(
-                parts[1]
-                    .trim()
+                karat_core::pystr::py_strip(parts[1])
                     .trim_matches(|c| c == '`' || c == '"' || c == '\'')
                     .to_owned(),
             );
@@ -293,16 +186,16 @@ pub(crate) fn parse_string_field(field: &str, doctype: &str) -> QueryResult<Sele
         .or_else(|| caps.get(4))
         .map_or("", |m| m.as_str())
         .to_owned();
-    if let Some(table) = table {
-        let table_doctype = table.strip_prefix("tab").unwrap_or(table);
-        if table_doctype != doctype {
-            // STUB S-QUERY-02: pypika menulis kolom tabel lain tanpa namespace (query satu tabel).
-            return Err(QueryError::unsupported(format!(
-                "field tabel lain di SELECT ({field})"
-            )));
-        }
-    }
-    Ok(SelectItem::Column { name, alias })
+    // `DocType(doctype_name)[field]`: tabel bernama doctype utama = tabel utama (pypika `Table.__eq__`).
+    let table = table
+        .map(|t| t.strip_prefix("tab").unwrap_or(t))
+        .filter(|t| *t != doctype)
+        .map(str::to_owned);
+    Ok(FieldItem::Column {
+        table,
+        name,
+        alias: alias.filter(|a| !a.is_empty()),
+    })
 }
 
 /// `_parse_backtick_field_notation(field)`: `` `tabDocType`.`field` `` -> (doctype, field).
@@ -318,86 +211,474 @@ pub(crate) fn parse_backtick_field(field: &str) -> QueryResult<Option<(String, S
     }))
 }
 
-/// Hasil `_validate_and_parse_field_for_clause`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ClauseField {
-    /// Alias field (`Field(alias)`), tanpa cek permission.
-    Alias(String),
-    /// Kolom tabel utama yang perlu dicek permission-nya (`check_filter_field_permission`).
-    Column(String),
+/// Konteks parse field satu `Engine.get_query`: DocType utama, lingkungan, dan rencana permission.
+pub(crate) struct FieldCx<'a> {
+    pub doctype: &'a str,
+    pub table: &'a TableRef,
+    pub meta: &'a Arc<DocMeta>,
+    /// `doc_plan(doctype)` tanpa parent bila permission diterapkan (None = `ignore_permissions`).
+    pub filter_plan: Option<Arc<DocPlan>>,
+    pub env: &'a mut dyn QueryEnv,
+    /// `Engine.function_aliases` (alias `as` fungsi/operator).
+    pub function_aliases: Vec<String>,
 }
 
-/// `_validate_and_parse_field_for_clause(field_name, clause_name)` tanpa cek permission (dilakukan pemanggil
-/// untuk [`ClauseField::Column`]).
-pub(crate) fn parse_clause_field(
-    field_name: &str,
-    clause: &str,
+impl FieldCx<'_> {
+    /// `Engine._check_field_permission(doctype, fieldname, parent_doctype, for_filtering)`.
+    pub(crate) async fn check_permission(
+        &mut self,
+        doctype: &str,
+        parent: Option<&str>,
+        fieldname: &str,
+        for_filtering: bool,
+    ) -> QueryResult<()> {
+        let Some(main_plan) = self.filter_plan.clone() else {
+            return Ok(());
+        };
+        check_field_permission(
+            self.env,
+            (self.doctype, self.meta, &main_plan),
+            doctype,
+            parent,
+            fieldname,
+            for_filtering,
+        )
+        .await
+    }
+}
+
+/// `Engine._check_field_permission` dengan permission diterapkan; `main` = (doctype utama, meta, plan
+/// `doc_plan(doctype)`), dipakai ulang tanpa bertanya lagi bila `doctype` = utama tanpa parent.
+pub(crate) async fn check_field_permission(
+    env: &mut dyn QueryEnv,
+    main: (&str, &Arc<DocMeta>, &Arc<DocPlan>),
     doctype: &str,
-    meta: &DocMeta,
-    aliases: &[String],
-) -> QueryResult<ClauseField> {
-    if py::is_digit(field_name) {
-        // STUB S-QUERY-02: pypika menulis angka sebagai identifier `1`, bukan posisi kolom.
-        return Err(QueryError::unsupported(format!(
-            "{clause} dengan nomor kolom ({field_name})"
-        )));
+    parent: Option<&str>,
+    fieldname: &str,
+    for_filtering: bool,
+) -> QueryResult<()> {
+    if OPTIONAL_FIELDS.contains(&fieldname) {
+        return Ok(());
     }
-    if aliases.iter().any(|a| a == field_name) {
-        return Ok(ClauseField::Alias(field_name.to_owned()));
+    let (main_doctype, main_meta, main_plan) = main;
+    if doctype == main_doctype && parent.is_none() {
+        return perm::check_field(main_meta, doctype, main_plan, fieldname, for_filtering);
     }
-    if field_name.contains('`') {
-        if let Some((table_doctype, name)) = parse_backtick_field(field_name)? {
-            if table_doctype != doctype {
-                // STUB S-QUERY-02: pypika menulis kolom tabel lain tanpa namespace; permission dicek pada
-                // DocType tabel itu.
-                return Err(QueryError::unsupported(format!(
-                    "{clause} dengan kolom tabel lain ({field_name})"
-                )));
-            }
-            return Ok(ClauseField::Column(name));
-        }
-        return Err(QueryError::throw(
-            ExcType::ValidationError,
-            format!("{clause} has invalid backtick notation: {field_name}"),
-        ));
-    }
-    match dynamic_parse(field_name, doctype, meta, false)? {
-        Dynamic::None => {}
-        Dynamic::Child | Dynamic::Link => {
-            return Err(QueryError::unsupported(format!(
-                "{clause} dengan field link/child table ({field_name})"
-            )));
-        }
-    }
-    if !is_simple_field(field_name)? {
-        return Err(QueryError::throw(
-            ExcType::ValidationError,
-            format!(
-                "Invalid field format in {clause}: {field_name}. Use 'field', 'link_field.field', or 'child_table.field'."
-            ),
-        ));
-    }
-    Ok(ClauseField::Column(field_name.to_owned()))
+    // `frappe.get_meta(doctype)` lebih dulu (DocType tidak ada -> DoesNotExistError).
+    let meta = require_meta(env, doctype).await?;
+    let plan = perm_of(env)?
+        .doc_plan(DocPlanRequest {
+            doctype,
+            parenttype: parent,
+            ptype: None,
+        })
+        .await?;
+    perm::check_field(&meta, doctype, &plan, fieldname, for_filtering)
 }
 
-/// Satu deklarasi `ORDER BY` hasil `_validate_order_by`: field dan arah (`None` = tanpa arah).
-pub(crate) fn split_order_declarations(order_by: &str) -> Vec<(String, Option<String>)> {
-    let mut out = Vec::new();
-    for declaration in order_by.split(',') {
-        let d = declaration.trim();
-        if d.is_empty() {
-            continue;
+/// `str.isupper()` Python: ada huruf ber-case dan semuanya huruf besar.
+fn py_isupper(s: &str) -> bool {
+    let mut cased = false;
+    for c in s.chars() {
+        if c.is_lowercase() {
+            return false;
         }
-        let parts: Vec<&str> = d.split_whitespace().collect();
-        let last = parts.last().map(|p| p.to_lowercase());
-        match last {
-            Some(dir) if parts.len() > 1 && (dir == "asc" || dir == "desc") => {
-                out.push((parts[..parts.len() - 1].join(" "), Some(dir)));
-            }
-            _ => out.push((d.to_owned(), None)),
+        if c.is_uppercase() {
+            cased = true;
         }
     }
-    out
+    cased
+}
+
+/// `Engine.parse_fields(fields)`.
+pub(crate) async fn parse_fields(
+    cx: &mut FieldCx<'_>,
+    fields: &Json,
+) -> QueryResult<Vec<FieldItem>> {
+    if !py::truthy(fields) {
+        return Ok(Vec::new());
+    }
+    let mut initial: Vec<Json> = Vec::new();
+    match fields {
+        Json::String(s) => initial.extend(split_stripped(s)),
+        Json::Array(items) => {
+            for item in items {
+                match item {
+                    Json::Null => {}
+                    Json::String(s) if s.contains(',') => initial.extend(split_stripped(s)),
+                    other => initial.push(other.clone()),
+                }
+            }
+        }
+        _ => {
+            return Err(QueryError::throw(
+                ExcType::ValidationError,
+                "Fields must be a string, list, tuple, pypika Field, or pypika Function",
+            ));
+        }
+    }
+
+    let mut out = Vec::new();
+    for item in &initial {
+        match item {
+            Json::String(s) => {
+                let sanitized = validate_select_field(karat_core::pystr::py_strip(s))?;
+                if !sanitized.is_empty() {
+                    out.push(parse_single_field_item(sanitized, cx)?);
+                }
+            }
+            Json::Object(d) => {
+                let mut parser = FnParser { cx };
+                if functions::is_function_dict(d) {
+                    let (e, alias) = parser.parse_function(d).await?;
+                    out.push(FieldItem::Expr(functions::field_expr(e, alias)));
+                } else if functions::is_operator_dict(d) {
+                    let (e, alias) = parser.parse_operator(d).await?;
+                    out.push(FieldItem::Expr(functions::field_expr(e, alias)));
+                } else {
+                    // Child query `{fieldname: [child_fields]}`.
+                    for (child_field, child_fields) in d {
+                        if py_isupper(child_field) {
+                            return Err(QueryError::throw(
+                                ExcType::ValidationError,
+                                format!("Unsupported function or operator: {child_field}"),
+                            ));
+                        }
+                        let Json::Array(list) = child_fields else {
+                            return Err(QueryError::throw(
+                                ExcType::ValidationError,
+                                format!(
+                                    "Child query fields for '{child_field}' must be a list or tuple."
+                                ),
+                            ));
+                        };
+                        out.push(FieldItem::Child(child_query(cx, child_field, list)?));
+                    }
+                }
+            }
+            other => {
+                return Err(QueryError::throw(
+                    ExcType::ValidationError,
+                    format!("Invalid field type: {}", py_class(other)),
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// `ChildQuery(fieldname, fields, parent_doctype)`: field tidak ada -> `AttributeError` (`field.fieldtype`),
+/// field bukan Table -> objek tanpa atribut.
+fn child_query(cx: &FieldCx<'_>, fieldname: &str, fields: &[Json]) -> QueryResult<ChildSlot> {
+    let Some(df) = cx.meta.get_field(fieldname) else {
+        return Err(QueryError::raise(
+            ExcType::AttributeError,
+            "'NoneType' object has no attribute 'fieldtype'",
+        ));
+    };
+    if !is_table_fieldtype(df.fieldtype()) {
+        return Ok(ChildSlot::Half);
+    }
+    Ok(ChildSlot::Full(ChildQuery {
+        fieldname: fieldname.to_owned(),
+        fields: fields.to_vec(),
+        parent_doctype: cx.doctype.to_owned(),
+        doctype: df.options().unwrap_or_default().to_owned(),
+        masked: None,
+    }))
+}
+
+/// `_parse_single_field_item(field)` untuk string yang sudah divalidasi.
+fn parse_single_field_item(field: &str, cx: &FieldCx<'_>) -> QueryResult<FieldItem> {
+    match dynamic::parse(field, cx.doctype, cx.meta, true)? {
+        Some(d) => Ok(FieldItem::Dynamic(d)),
+        None => parse_string_field(field, cx.doctype),
+    }
+}
+
+/// `apply_field_permissions()`.
+async fn apply_field_permissions(
+    e: &mut Engine<'_>,
+    env: &mut dyn QueryEnv,
+    fields: Vec<FieldItem>,
+) -> QueryResult<Vec<FieldItem>> {
+    let Some(applied) = e.applied.as_ref() else {
+        return Ok(fields);
+    };
+    let ptype = applied.plan.ptype;
+    let select = applied.select.clone();
+    let main = applied.filter.clone();
+    let doctype = e.q.doctype;
+    let mut allowed = Vec::new();
+    for field in fields {
+        match field {
+            FieldItem::Dynamic(DynamicField::Child {
+                doctype: ref child,
+                fieldname: ref f,
+                parent_fieldname: ref pf,
+                ..
+            }) => {
+                if ptype == PlanType::Select {
+                    continue;
+                }
+                if let Some(pf) = pf
+                    && !main.has_permlevel(e.meta.get_field(pf).and_then(permlevel_of_opt))
+                {
+                    continue;
+                }
+                let plan = perm_of(env)?
+                    .doc_plan(DocPlanRequest {
+                        doctype: child,
+                        parenttype: Some(doctype),
+                        ptype: None,
+                    })
+                    .await?;
+                if plan.is_permitted(f) {
+                    allowed.push(field);
+                }
+            }
+            FieldItem::Dynamic(DynamicField::Link {
+                doctype: ref target,
+                fieldname: ref f,
+                link_fieldname: ref lf,
+                ..
+            }) => {
+                if !select.is_permitted(lf) {
+                    continue;
+                }
+                let plan = perm_of(env)?
+                    .doc_plan(DocPlanRequest {
+                        doctype: target,
+                        parenttype: None,
+                        ptype: None,
+                    })
+                    .await?;
+                if plan.readable && plan.is_permitted(f) {
+                    allowed.push(field);
+                }
+            }
+            FieldItem::Child(ChildSlot::Full(mut cq)) => {
+                if ptype == PlanType::Select {
+                    continue;
+                }
+                let level = e.meta.get_field(&cq.fieldname).and_then(permlevel_of_opt);
+                if !main.has_permlevel(level) {
+                    continue;
+                }
+                let plan = perm_of(env)?
+                    .doc_plan(DocPlanRequest {
+                        doctype: &cq.doctype,
+                        parenttype: Some(doctype),
+                        ptype: None,
+                    })
+                    .await?;
+                let mut kept = Vec::new();
+                for f in &cq.fields {
+                    match f {
+                        Json::String(s) => {
+                            if plan.is_permitted(s) {
+                                kept.push(f.clone());
+                            }
+                        }
+                        Json::Array(_) | Json::Object(_) => {
+                            return Err(QueryError::raise(
+                                ExcType::TypeError,
+                                format!("unhashable type: '{}'", py::type_name(f)),
+                            ));
+                        }
+                        _ => {}
+                    }
+                }
+                cq.fields = kept;
+                if !cq.fields.is_empty() {
+                    // `mask_child_query_fields`: `get_masked_fields(parenttype)` user sesi (CORE_DOCTYPES tanpa mask).
+                    cq.masked = Some(plan.masked.clone());
+                    allowed.push(FieldItem::Child(ChildSlot::Full(cq)));
+                }
+            }
+            FieldItem::Child(ChildSlot::Half) => {
+                if ptype == PlanType::Select {
+                    continue;
+                }
+                return Err(QueryError::raise(
+                    ExcType::AttributeError,
+                    "'ChildQuery' object has no attribute 'fieldname'",
+                ));
+            }
+            FieldItem::Star => {
+                // `self.parse_fields(list(permitted_fields_set))`: tiap nama sekali, urutan plan (DEV-14).
+                let mut seen: Vec<&str> = Vec::new();
+                for f in &select.permitted {
+                    if seen.contains(&f.as_str()) {
+                        continue;
+                    }
+                    seen.push(f);
+                    allowed.push(FieldItem::Column {
+                        table: None,
+                        name: f.clone(),
+                        alias: None,
+                    });
+                }
+            }
+            FieldItem::Column { ref name, .. } => {
+                if OPTIONAL_FIELDS.contains(&name.as_str()) || select.is_permitted(name) {
+                    allowed.push(field);
+                }
+            }
+            FieldItem::Expr(_) => allowed.push(field),
+        }
+    }
+    Ok(allowed)
+}
+
+/// `df.permlevel` (NULL dipertahankan).
+fn permlevel_of_opt(df: &karat_core::MetaRow) -> Option<i64> {
+    permlevel_of(df)
+}
+
+/// pypika `_select_field`: kolom tabel yang sudah `tabel.*` tidak ditambah; `tabel.*` membuang kolom tabel itu.
+fn select_field(e: &mut Engine<'_>, table: &TableRef, term: Term, alias: Option<String>) {
+    if e.star_tables.contains(table) {
+        return;
+    }
+    if let Term::Star(Some(t)) = &term {
+        e.sel.select.retain(|s| match &s.term {
+            Term::Col(c) => c.table.as_ref() != Some(t),
+            Term::Star(Some(st)) => st != t,
+            _ => true,
+        });
+        e.star_tables.push(t.clone());
+    }
+    e.sel.select.push(Selected { term, alias });
+}
+
+/// `Engine.apply_fields(fields)`: hasilnya `_selects_own_name`.
+pub(crate) async fn apply_fields(e: &mut Engine<'_>, env: &mut dyn QueryEnv) -> QueryResult<bool> {
+    let parsed = {
+        let mut cx = FieldCx {
+            doctype: e.q.doctype,
+            table: &e.table,
+            meta: &e.meta,
+            filter_plan: e.applied.as_ref().map(|a| a.filter.clone()),
+            env,
+            function_aliases: Vec::new(),
+        };
+        let parsed = parse_fields(&mut cx, e.q.fields).await?;
+        e.function_aliases.extend(cx.function_aliases);
+        parsed
+    };
+    for f in &parsed {
+        let alias = match f {
+            FieldItem::Column { alias, .. } => alias.as_deref(),
+            FieldItem::Dynamic(d) => d.alias(),
+            _ => None,
+        };
+        if let Some(a) = alias.filter(|a| !a.is_empty()) {
+            e.field_aliases.push(a.to_owned());
+        }
+    }
+    let mut fields = apply_field_permissions(e, env, parsed).await?;
+    if fields.is_empty() {
+        fields.push(FieldItem::Column {
+            table: None,
+            name: "name".into(),
+            alias: None,
+        });
+    }
+    e.aggregate = fields
+        .iter()
+        .any(|f| matches!(f, FieldItem::Expr(x) if x.aggregate == Some(true)));
+
+    let mut has_select_field = false;
+    let mut has_child_queries = false;
+    let mut has_name_field = false;
+    let mut selects_own_name = false;
+    let main = e.table.clone();
+    for field in fields {
+        match field {
+            FieldItem::Dynamic(d) => {
+                let table = match &d {
+                    DynamicField::Child {
+                        doctype,
+                        parent_doctype,
+                        parent_fieldname,
+                        ..
+                    } => dynamic::join_child(
+                        &mut e.sel,
+                        doctype,
+                        parent_doctype,
+                        parent_fieldname.as_deref(),
+                    ),
+                    DynamicField::Link {
+                        doctype,
+                        link_fieldname,
+                        ..
+                    } => {
+                        let perm = e.applied.as_ref().map(|a| LinkPerm {
+                            reference_doctype: a.plan.reference_doctype.as_deref(),
+                            ignore_user_permissions: a.plan.ignore_user_permissions,
+                        });
+                        dynamic::join_link(
+                            &mut e.sel,
+                            &mut e.link_aliases,
+                            env,
+                            perm,
+                            doctype,
+                            link_fieldname,
+                        )
+                        .await?
+                    }
+                };
+                let alias = d.alias().filter(|a| !a.is_empty()).map(str::to_owned);
+                let term = Term::col(&table, d.fieldname());
+                select_field(e, &table, term, alias);
+                has_select_field = true;
+            }
+            FieldItem::Child(slot) => {
+                e.child_queries.push(slot);
+                has_child_queries = true;
+            }
+            FieldItem::Star => {
+                select_field(e, &main, Term::Star(Some(main.clone())), None);
+                has_select_field = true;
+                has_name_field = true;
+                selects_own_name = true;
+            }
+            FieldItem::Column { table, name, alias } => {
+                let table = table.map_or_else(|| main.clone(), |t| TableRef::doctype(&t));
+                let is_source_name = name == "name";
+                if is_source_name && alias.as_deref().is_none_or(|a| a == "name") {
+                    has_name_field = true;
+                }
+                if is_source_name && table == main {
+                    selects_own_name = true;
+                }
+                select_field(e, &table, Term::col(&table, &name), alias);
+                has_select_field = true;
+            }
+            FieldItem::Expr(x) => {
+                if e.deferred.is_none() {
+                    e.deferred = x.deferred.clone();
+                }
+                // Tanpa alias: nama kolom = label teks SQL, dipasang akhir `get_query` (engine.rs).
+                e.sel.select.push(Selected {
+                    term: x.term,
+                    alias: x.alias,
+                });
+                has_select_field = true;
+            }
+        }
+    }
+    if !has_select_field {
+        select_field(e, &main, Term::col(&main, "name"), None);
+        has_name_field = true;
+        selects_own_name = true;
+    }
+    if has_child_queries && !has_name_field {
+        select_field(e, &main, Term::col(&main, "name"), None);
+        e.name_field_injected = true;
+    }
+    Ok(selects_own_name)
 }
 
 #[cfg(test)]
@@ -408,20 +689,49 @@ mod tests {
 
     fn meta() -> DocMeta {
         let mut m = DocMeta::new("KT Simple");
-        for (f, ft) in [("title", "Data"), ("user", "Link"), ("items", "Table")] {
+        for (f, ft, opt) in [
+            ("title", "Data", ""),
+            ("user", "Link", "User"),
+            ("items", "Table", "KT Child"),
+        ] {
             let mut v = indexmap::IndexMap::new();
             v.insert("fieldname".to_owned(), Value::from(f));
             v.insert("fieldtype".to_owned(), Value::from(ft));
+            v.insert("options".to_owned(), Value::from(opt));
             m.fields.push(MetaRow::new("DocField", v));
         }
         m
     }
 
-    fn col(name: &str, alias: Option<&str>) -> SelectItem {
-        SelectItem::Column {
-            name: name.into(),
-            alias: alias.map(str::to_owned),
-        }
+    fn col(name: &str, alias: Option<&str>) -> (Option<String>, String, Option<String>) {
+        (None, name.into(), alias.map(str::to_owned))
+    }
+
+    async fn parse(f: Json) -> QueryResult<Vec<FieldItem>> {
+        let m = Arc::new(meta());
+        let table = TableRef::doctype("KT Simple");
+        let mut env = super::super::testenv::TestEnv::new(vec![meta()]).ignore();
+        let mut cx = FieldCx {
+            doctype: "KT Simple",
+            table: &table,
+            meta: &m,
+            filter_plan: None,
+            env: &mut env,
+            function_aliases: Vec::new(),
+        };
+        parse_fields(&mut cx, &f).await
+    }
+
+    fn columns(items: &[FieldItem]) -> Vec<(Option<String>, String, Option<String>)> {
+        items
+            .iter()
+            .filter_map(|i| match i {
+                FieldItem::Column { table, name, alias } => {
+                    Some((table.clone(), name.clone(), alias.clone()))
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     #[test]
@@ -431,103 +741,126 @@ mod tests {
         assert_eq!(split_commas("a,"), ["a", ""]);
     }
 
-    #[test]
-    fn field_har_dan_alias() {
-        let m = meta();
+    #[tokio::test]
+    async fn field_har_dan_alias() {
         let f = json!([
             "`tabKT Simple`.`name`",
             "title",
             "`title` as t",
             "`tabKT Simple`.`title` AS 't x'",
             "`tabKT Simple`.title as y",
+            null,
             "*"
         ]);
+        let items = parse(f).await.unwrap();
         assert_eq!(
-            parse_fields(&f, "KT Simple", &m).unwrap(),
+            columns(&items),
             [
                 col("name", None),
                 col("title", None),
                 col("title", Some("t")),
                 col("title", Some("t x")),
                 col("title", Some("y")),
-                SelectItem::Star,
             ]
         );
+        assert!(matches!(items.last(), Some(FieldItem::Star)));
         assert_eq!(
-            parse_fields(&json!("name, title"), "KT Simple", &m).unwrap(),
+            columns(&parse(json!("name, title")).await.unwrap()),
             [col("name", None), col("title", None)]
         );
-        assert!(
-            parse_fields(&json!(null), "KT Simple", &m)
-                .unwrap()
-                .is_empty()
+        assert!(parse(json!(null)).await.unwrap().is_empty());
+        // `` `tabKT-X`.f ``: bukan pola child (tanda hubung), jadi Field tabel lain.
+        assert_eq!(
+            columns(&parse(json!(["`tabKT-X`.f"])).await.unwrap()),
+            [(Some("KT-X".into()), "f".into(), None)]
         );
     }
 
-    #[test]
-    fn field_ditolak_seperti_upstream() {
-        let m = meta();
-        let err = |f: Json| match parse_fields(&f, "KT Simple", &m) {
+    #[tokio::test]
+    async fn field_ditolak_seperti_upstream() {
+        let err = |r: QueryResult<Vec<FieldItem>>| match r {
             Err(QueryError::Throw { exc, message, .. }) => (exc, message),
+            Err(QueryError::Raise { exc, message }) => (exc, message),
             other => panic!("{other:?}"),
         };
         assert_eq!(
-            err(json!(["count(name)"])),
+            err(parse(json!(["count(name)"])).await),
             (
                 ExcType::ValidationError,
                 "SQL functions are not allowed as strings in SELECT: count(name). Use dict syntax like {'COUNT': '*'} instead.".into()
             )
         );
-        assert_eq!(err(json!(["a b c"])).0, ExcType::PermissionError);
-        // Nama tabel berspasi tanpa backtick tidak cocok ALLOWED_FIELD_PATTERN.
         assert_eq!(
-            err(json!(["tabKT Simple.title"])).0,
+            err(parse(json!(["a b c"])).await).0,
             ExcType::PermissionError
         );
-        assert_eq!(err(json!(["title.x"])).1, "Could not parse field: title.x");
         assert_eq!(
-            err(json!([5])).1,
-            "Invalid field type: <class 'int'>".to_owned()
+            err(parse(json!(["name", ""])).await).0,
+            ExcType::PermissionError
+        );
+        assert_eq!(
+            err(parse(json!(["tabKT Simple.title"])).await).0,
+            ExcType::PermissionError
+        );
+        assert_eq!(
+            err(parse(json!(["title.x"])).await).1,
+            "Could not parse field: title.x"
+        );
+        assert_eq!(
+            err(parse(json!([5])).await).1,
+            "Invalid field type: <class 'int'>"
+        );
+        assert_eq!(
+            err(parse(json!([[1]])).await).1,
+            "Invalid field type: <class 'list'>"
+        );
+        assert_eq!(
+            err(parse(json!(5)).await).1,
+            "Fields must be a string, list, tuple, pypika Field, or pypika Function"
+        );
+        assert_eq!(
+            err(parse(json!([{"FOO": ["x"]}])).await).1,
+            "Unsupported function or operator: FOO"
+        );
+        assert_eq!(
+            err(parse(json!([{"count": "*"}])).await).1,
+            "Child query fields for 'count' must be a list or tuple."
+        );
+        assert_eq!(
+            err(parse(json!([{"nope": ["x"]}])).await),
+            (
+                ExcType::AttributeError,
+                "'NoneType' object has no attribute 'fieldtype'".into()
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn dynamic_dan_child_query() {
+        let items = parse(json!(["user.full_name as fn", "`tabKT Child`.`qty`", {"items": ["qty"]}, {"title": ["x"]}]))
+            .await
+            .unwrap();
+        assert!(
+            matches!(&items[0], FieldItem::Dynamic(DynamicField::Link { alias: Some(a), .. }) if a == "fn")
         );
         assert!(matches!(
-            parse_fields(&json!(["`tabUser`.`name`"]), "KT Simple", &m),
-            Err(QueryError::Unsupported(_))
+            &items[1],
+            FieldItem::Dynamic(DynamicField::Child {
+                parent_fieldname: None,
+                ..
+            })
         ));
-        assert!(matches!(
-            parse_fields(&json!(["user.full_name"]), "KT Simple", &m),
-            Err(QueryError::Unsupported(_))
-        ));
-        assert!(matches!(
-            parse_fields(&json!([{"COUNT": "*"}]), "KT Simple", &m),
-            Err(QueryError::Unsupported(_))
-        ));
+        assert!(
+            matches!(&items[2], FieldItem::Child(ChildSlot::Full(cq)) if cq.doctype == "KT Child")
+        );
+        assert!(matches!(&items[3], FieldItem::Child(ChildSlot::Half)));
     }
 
     #[test]
-    fn klausa_order() {
-        let m = meta();
-        assert_eq!(
-            split_order_declarations("`tabKT Simple`.`creation` desc, title,qty ASC"),
-            [
-                ("`tabKT Simple`.`creation`".into(), Some("desc".into())),
-                ("title".into(), None),
-                ("qty".into(), Some("asc".into())),
-            ]
-        );
-        let p = |f: &str| parse_clause_field(f, "Order By", "KT Simple", &m, &["t".into()]);
-        assert_eq!(
-            p("`tabKT Simple`.`creation`").unwrap(),
-            ClauseField::Column("creation".into())
-        );
-        assert_eq!(p("t").unwrap(), ClauseField::Alias("t".into()));
-        assert!(matches!(
-            p("(select 1)"),
-            Err(QueryError::Throw { message, .. })
-                if message == "Invalid field format in Order By: (select 1). Use 'field', 'link_field.field', or 'child_table.field'."
-        ));
-        assert!(matches!(
-            p("`tabKT Simple`.`a b`"),
-            Err(QueryError::Throw { message, .. }) if message == "Order By has invalid backtick notation: `tabKT Simple`.`a b`"
-        ));
+    fn isupper_python() {
+        assert!(py_isupper("COUNT"));
+        assert!(py_isupper("ADD_1"));
+        assert!(!py_isupper("_1"));
+        assert!(!py_isupper("Items"));
     }
 }

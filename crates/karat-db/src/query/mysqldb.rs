@@ -79,6 +79,15 @@ impl Checker<'_> {
     /// Satu rujukan kolom; `Err` = tiruan 1054.
     fn check(&self, c: &Column, clause: Clause) -> Result<(), QueryError> {
         match &c.table {
+            // Tanpa namespace kolom tabel asing tertulis `` `kolom` `` saja (SELECT/ORDER BY/GROUP BY pypika tidak
+            // menandai `_foreign_table`): MariaDB mencarinya di tabel FROM/JOIN seperti `Field(nama)`.
+            Some(t) if !self.ns && t.alias.is_none() && !self.known.contains(&t) => self.check(
+                &Column {
+                    table: None,
+                    name: c.name.clone(),
+                },
+                clause,
+            ),
             Some(t) => {
                 let reported = if self.ns || t.alias.is_some() {
                     format!("{}.{}", t.sql_name(), c.name)

@@ -1,0 +1,54 @@
+# Argumen posisional ke konstruktor pypika (`SQLFunctionParser.parse_function` memanggil `func_class(*args)`,
+# FR-DB-2): argumen kedua fungsi satu-argumen menjadi **alias** kolom. Alias str dipakai apa adanya, alias bukan
+# str ditulis `str(x)` pypika (`Field` -> `"rate"`, angka -> `5`, fungsi -> `MAX("rate")`), `None` berarti tanpa
+# alias. `TIMESTAMP(term, time=None, alias)` membuang `time` None. `Count("*")` dari literal `'*'` = `COUNT(*)`.
+# Alias `as` dict mengalahkan alias posisional. Diamati di oracle 8 Des 2026.
+name: read/fields/positional_alias
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: alias posisional str, field, angka, fungsi, None
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields:
+          - { SUM: [qty, "'x'"] }
+          - { SUM: [qty, rate] }
+          - { MAX: [qty, 5] }
+          - { MIN: [qty, { MAX: rate }] }
+          - { AVG: [qty, null] }
+          - { COUNT: ["'*'"] }
+          - { YEAR: [creation, "'thn'"] }
+        filters: [[name, like, kt-simple-seed-%]]
+    expect_same: [status, body]
+
+  - name: alias dict mengalahkan alias posisional
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [{ SUM: [qty, "'x'"], as: total }, { TIMESTAMP: [posting_date, null, "'ts'"] }]
+        filters: [[name, like, kt-m2-00%]]
+        group_by: name
+        order_by: name asc
+        limit: 3
+    expect_same: [status, body]
+
+  - name: alias posisional bool dan float
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [{ ABS: [qty, true] }, { MONTH: [creation, 1.5] }]
+        filters: [[name, "=", kt-simple-seed-2]]
+    expect_same: [status, body]

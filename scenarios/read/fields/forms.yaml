@@ -1,0 +1,111 @@
+# Bentuk field SELECT (`database/query.py:Engine.parse_fields`, `_validate_select_field`, `parse_string_field`,
+# FR-DB-2) lewat `frappe.desk.reportview.get_list`: string berkoma di dalam list (`COMMA_PATTERN`), alias
+# `as`/`AS`/backtick/kutip tunggal (`'T:x'`), `` `tabX`.`f` ``, alias ganda menjadi satu key (`_dict(zip(...))`:
+# posisi pertama, nilai terakhir), ORDER BY alias yang juga nama kolom (MariaDB 1052), dan `fields` bukan list setelah `parse_json` (str:
+# `validate_fields` mengiterasi karakter; dict: `DatabaseQuery.execute` menukarnya menjadi filters; angka:
+# `TypeError`).
+name: read/fields/forms
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: string berkoma dan alias
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: ["name, title as t", "`qty` AS `q x`", "rate as 'R:1'", "`tabKT Simple`.`status` as st"]
+        filters: [[name, like, kt-simple-seed-%]]
+        order_by: name asc
+    expect_same: [status, body]
+
+  - name: alias sama dengan nama kolom lain menjadi satu key
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [name, "title as name", qty]
+        filters: [[name, like, kt-simple-seed-%]]
+        order_by: qty desc
+    expect_same: [status, body]
+
+  - name: fields string JSON diiterasi per karakter
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '"name"'
+    expect_same: [status, body]
+
+  - name: fields dict ditukar menjadi filters
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '{"name": "kt-simple-seed-2"}'
+    expect_same: [status, body]
+
+  - name: fields angka TypeError
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: 5 }
+    expect_same: [status, body]
+
+  - name: item None ditolak validate_fields
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '[null, "name"]'
+        filters: '[["name", "like", "kt-simple-seed-%"]]'
+    expect_same: [status, body]
+
+  - name: digit sebagai field ditolak validate_fields
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '["name", "1"]'
+    expect_same: [status, body]
+
+  - name: field link tidak dikenal dan field data bertitik
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '["name", "user.nope"]'
+    expect_same: [status, body]
+
+  - name: field data bertitik mencari DocType None
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '["name", "title.x"]'
+    expect_same: [status, body]
+
+  - name: ORDER BY nama alias yang juga kolom ambigu di MariaDB
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '["name", "title as name", "qty"]'
+        filters: '[["name", "like", "kt-simple-seed-%"]]'
+        order_by: name asc
+        as_list: "1"
+    expect_same: [status, body]

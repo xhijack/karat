@@ -11,7 +11,7 @@ use crate::MetaError;
 use karat_core::{BoxFuture, Ctx, DocMeta, FrappeError, Tx};
 use karat_db::query::{
     CondPlan, CondRequest, DocPlan, DocPlanRequest, PermPlan, PermTable, PlanRequest, PlanType,
-    QueryEnv, QueryError, QueryPermission, QueryResult, administrator_doc_plan,
+    QueryEnv, QueryError, QueryPermission, QueryResult, administrator_doc_plan_for,
 };
 use std::sync::Arc;
 use time::{PrimitiveDateTime, Weekday};
@@ -161,21 +161,23 @@ impl QueryPermission for AdminQueryEnv<'_> {
                 Some(m) => m.istable(),
                 None => false,
             };
-            if istable && req.parent_doctype.is_some() {
-                // STUB S-QUERY-01: child table dengan `parent_doctype` (permission parent, JOIN parent) belum
-                // di-port untuk jalur Administrator.
-                return Err(QueryError::unsupported(format!(
-                    "query child table {} dengan parent_doctype",
-                    req.doctype
-                )));
-            }
+            // `parent_doctype if parent_doctype and frappe.is_table(doctype)`: permission dari parent, JOIN tabel
+            // parent kecuali parent Single (`Engine.add_permission_conditions`).
+            let parent = req.parent_doctype.filter(|_| istable);
+            let permission_table = match parent {
+                None => PermTable::Own,
+                Some(p) => match meta_of(self.ctx, p).await? {
+                    Some(m) if m.issingle() => PermTable::SingleParent,
+                    _ => PermTable::JoinParent,
+                },
+            };
             Ok(PermPlan {
                 user: self.ctx.user.clone(),
                 doctype: req.doctype.to_owned(),
-                parent_doctype: None,
+                parent_doctype: parent.map(str::to_owned),
                 has_select: true,
-                permission_doctype: req.doctype.to_owned(),
-                permission_table: PermTable::Own,
+                permission_doctype: parent.unwrap_or(req.doctype).to_owned(),
+                permission_table,
                 ptype: PlanType::Read,
                 ignore_user_permissions: req.ignore_user_permissions,
                 reference_doctype: req.reference_doctype.map(str::to_owned),
@@ -197,7 +199,12 @@ impl QueryPermission for AdminQueryEnv<'_> {
                     .with_doctype("DocType"),
                 ));
             };
-            let mut plan = administrator_doc_plan(&meta, req.doctype);
+            // Child table dengan `parenttype`: field menurut DocPerm parent (`get_permitted_fields(parenttype=)`).
+            let parent = match req.parenttype {
+                Some(p) if meta.istable() => meta_of(self.ctx, p).await?,
+                _ => None,
+            };
+            let mut plan = administrator_doc_plan_for(&meta, req.doctype, parent.as_deref());
             plan.parenttype = req.parenttype.map(str::to_owned);
             Ok(Arc::new(plan))
         })

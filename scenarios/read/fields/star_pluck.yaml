@@ -1,0 +1,72 @@
+# `fields=["*"]` reportview (`update_wildcard_field_param` -> `get_permitted_fields`, urutan meta; KT Types punya
+# field permlevel 2 dan mask yang terbaca Administrator), kolom ganda, `pluck` pada ekspresi (kolom pertama,
+# `database/database.py:Database.sql`), `distinct` dengan ekspresi, dan `as_dict` 0 lewat `as_list` (FR-DB-1,
+# FR-DB-2).
+name: read/fields/star_pluck
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: bintang memakai field yang diizinkan berurutan meta
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Types
+        fields: '["*"]'
+        filters: '[["name", "in", ["ktt-001", "ktt-002"]]]'
+        order_by: name asc
+    expect_same: [status, body]
+
+  - name: kolom sama dua kali menjadi satu key
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '["name", "title", "name", "`tabKT Simple`.`title`"]'
+        filters: '[["name", "like", "kt-simple-seed-%"]]'
+        order_by: name asc
+    expect_same: [status, body]
+
+  - name: pluck pada ekspresi memberi kolom pertama
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [{ CONCAT: [title, "'#'", qty] }, name]
+        filters: [[name, like, kt-simple-seed-%]]
+        order_by: name desc
+        pluck: name
+    expect_same: [status, body]
+
+  - name: distinct dengan ekspresi
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [{ IFNULL: [status, "'?'"], as: st }]
+        filters: [[name, like, kt-m2-%]]
+        distinct: 1
+        order_by: st asc
+    expect_same: [status, body]
+
+  - name: as_list dengan fungsi tanpa alias
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [status, { COUNT: "*" }, { SUM: qty }]
+        filters: [[name, like, kt-m2-0%]]
+        group_by: status
+        order_by: status asc
+        as_list: 1
+    expect_same: [status, body]

@@ -1,0 +1,243 @@
+# Error field dict fungsi/operator (`database/query.py:SQLFunctionParser`, `_parse_single_field_item`, FR-DB-2):
+# pesan 417 `ValidationError` persis upstream (alias, argumen, `*`, fungsi tak dikenal, child query bukan list),
+# `TypeError` konstruktor kelas pypika/frappe (jumlah argumen; nama kelas di pesan), 403 permission field
+# argumen (`_check_function_field_permission`, termasuk `EXTRACT` yang argumen pertamanya nama field: gaps C6),
+# dan error render pypika yang muncul saat query dijalankan (`EXTRACT` dengan argumen bukan field).
+name: read/fields/function_errors
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: fungsi dalam string ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: ["count(name)"] }
+    expect_same: [status, body]
+
+  - name: alias tidak sah
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [{ COUNT: "*", as: "a b" }] }
+    expect_same: [status, body]
+
+  - name: alias bukan string
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [{ COUNT: "*", as: 5 }] }
+    expect_same: [status, body]
+
+  - name: alias kosong setelah strip
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [{ COUNT: "*", as: "  " }] }
+    expect_same: [status, body]
+
+  - name: bintang hanya untuk COUNT
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [{ SUM: "*" }] }
+    expect_same: [status, body]
+
+  - name: fungsi tak dikenal
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [{ FOO: title }] }
+    expect_same: [status, body]
+
+  - name: dua fungsi dalam satu dict
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [{ COUNT: "*", SUM: qty }] }
+    expect_same: [status, body]
+
+  - name: fungsi huruf kecil menjadi child query bukan list
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [{ count: "*" }] }
+    expect_same: [status, body]
+
+  - name: argumen dict
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [{ SUM: { a: 1 } }] }
+    expect_same: [status, body]
+
+  - name: argumen list bersarang
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [{ CONCAT: [title, [qty]] }] }
+    expect_same: [status, body]
+
+  - name: dict bersarang bukan fungsi
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [{ CONCAT: [title, { x: 1 }] }] }
+    expect_same: [status, body]
+
+  - name: argumen string kosong
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [{ SUM: "  " }] }
+    expect_same: [status, body]
+
+  - name: format argumen tidak sah
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [{ CONCAT: [title, "name as x"] }] }
+    expect_same: [status, body]
+
+  - name: backtick argumen tanpa tabel
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [{ SUM: "`qty`" }] }
+    expect_same: [status, body]
+
+  - name: operator dengan satu operand
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [{ ADD: [qty] }] }
+    expect_same: [status, body]
+
+  - name: operator dengan operand string
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [{ DIV: qty, as: d }] }
+    expect_same: [status, body]
+
+  - name: bintang di operator
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [{ MUL: ["*", 2] }] }
+    expect_same: [status, body]
+
+  - name: fungsi tanpa argumen
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [{ COUNT: null }] }
+    expect_same: [status, body]
+
+  - name: argumen terlalu banyak TypeError konstruktor
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [{ SUM: [qty, rate, idx] }] }
+    expect_same: [status, body]
+
+  - name: argumen kurang TypeError konstruktor
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [{ LOCATE: ["'a'"] }] }
+    expect_same: [status, body]
+
+  - name: dua argumen wajib hilang
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [{ IFNULL: [] }] }
+    expect_same: [status, body]
+
+  - name: TIMESTAMP kelebihan argumen
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [{ TIMESTAMP: [creation, "'10:00'", "'x'", 1] }] }
+    expect_same: [status, body]
+
+  - name: field argumen tidak diizinkan 403
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [{ SUM: nope }] }
+    expect_same: [status, body]
+
+  - name: EXTRACT satuan tanpa kutip diperiksa sebagai field 403
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [{ EXTRACT: [YEAR, creation] }] }
+    expect_same: [status, body]
+
+  - name: EXTRACT satuan angka gagal saat dirender
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [{ EXTRACT: [2026, creation] }] }
+    expect_same: [status, body]
+
+  - name: EXTRACT field literal gagal saat dirender
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [{ EXTRACT: ["'YEAR'", "'x'"] }] }
+    expect_same: [status, body]
+
+  - name: EXTRACT satuan fungsi gagal saat dirender
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [name, { CONCAT: [title, { EXTRACT: [{ SUM: qty }, creation] }] }] }
+    expect_same: [status, body]
+
+  - name: CONCAT tanpa argumen ditolak MariaDB
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [{ CONCAT: null, as: x }], filters: [[name, "=", kt-simple-seed-1]] }
+    expect_same: [status, body]
+
+  - name: tipe field bukan str atau dict
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: [name, [title]] }
+    expect_same: [status, body]

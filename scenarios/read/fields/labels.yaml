@@ -1,0 +1,110 @@
+# Nama kolom ekspresi tanpa alias (FR-DB-2, docs/m2/query.md 2.7): MariaDB menamai kolom dengan teks ekspresi
+# yang dikirim pypika (`Function.get_function_sql` tanpa spasi), setelah `database/database.py:IFNULL_PATTERN`
+# mengganti `ifnull(` menjadi `coalesce(` dan mysqlclient menyisipkan nilai str (`'it\'s'`). Angka ditulis
+# `str(x)` Python (`1e+20`, `true`, `null`), kolom ber-namespace bila query punya join, dan nama otomatis dipotong
+# 255 karakter oleh MariaDB. Key ganda (`COUNT(1)` dua kali) menjadi satu key (`_dict(zip(...))`).
+name: read/fields/labels
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: label fungsi dan agregat
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields:
+          - { SUM: qty }
+          - { IFNULL: [posting_date, "'x'"] }
+          - { CONCAT: [title, "' - '", status] }
+          - { COUNT: "`tabKT Simple`.`name`" }
+          - { MONTHNAME: creation }
+          - { COUNT: "*" }
+          - { MAX: qty }
+        filters: [[name, "=", kt-simple-seed-1]]
+        group_by: name
+    expect_same: [status, body]
+
+  - name: label literal str dengan escape mysqlclient
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields:
+          - { CONCAT: [title, "'it's'"] }
+          - { CONCAT: [title, "\"a\\b\"", "'\"q\"'"] }
+          - { CONCAT: ["'αβγ'", title] }
+          - { IFNULL: [{ IFNULL: [posting_date, status] }, "'z'"] }
+        filters: [[name, like, kt-simple-seed-%]]
+        order_by: name asc
+    expect_same: [status, body]
+
+  - name: label angka, bool, dan null
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields:
+          - { ADD: [qty, 1.5] }
+          - { ADD: [qty, 1e20] }
+          - { ADD: [qty, 0.1] }
+          - { SUB: [qty, -1] }
+          - { ADD: [qty, true] }
+          - { COUNT: true }
+          - { COUNT: 1 }
+          - { COUNT: "1" }
+          - { COUNT: 1.5 }
+          - { IFNULL: [title, null] }
+          - { SUM: [null] }
+          - { ADD: [qty, null] }
+        filters: [[name, "=", kt-simple-seed-2]]
+        group_by: name
+    expect_same: [status, body]
+
+  - name: label ber-namespace saat ada join link
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Parent
+        fields: [name, simple.title, { COUNT: name }, { CONCAT: [title, "'/'", total] }]
+        filters: [[name, in, [KTP-00001, KTP-00003]]]
+        group_by: name
+        order_by: name asc
+    expect_same: [status, body]
+
+  - name: label panjang dipotong 255 karakter
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields:
+          - CONCAT: [title, title, title, title, title, title, title, title, title, title, title, title, title,
+                     title, title, title, title, title, title, title, title, title, title, title, title, title,
+                     title, title, title, title, title, title, title, title, title, title, title, title, title,
+                     title, title, title, title, title, title]
+        filters: [[name, "=", kt-simple-seed-3]]
+    expect_same: [status, body]
+
+  - name: reportview.get keys memakai label
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: [status, { COUNT: "*" }, { SUM: rate }]
+        filters: [[name, like, kt-simple-seed-%]]
+        group_by: status
+    expect_same: [status, body]
