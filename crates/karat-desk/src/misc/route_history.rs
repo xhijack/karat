@@ -34,13 +34,31 @@ fn py_type(v: &Json) -> &'static str {
     }
 }
 
+/// Karakter `str` Python satu per satu, malas (tanpa menyalin seluruh teks menjadi list).
+struct PyStrIter {
+    s: String,
+    pos: usize,
+}
+
+impl Iterator for PyStrIter {
+    type Item = Json;
+
+    fn next(&mut self) -> Option<Json> {
+        let c = self.s.get(self.pos..)?.chars().next()?;
+        self.pos += c.len_utf8();
+        Some(Json::String(c.to_string()))
+    }
+}
+
 /// `for route in parsed`: list per elemen, dict (`frappe._dict`) per key, str per karakter; skalar lain
-/// `TypeError: 'X' object is not iterable`.
-fn py_iter(parsed: Json) -> Result<Vec<Json>, FrappeError> {
+/// `TypeError: 'X' object is not iterable`. Malas seperti iterasi Python (SEC-4): list comprehension upstream
+/// berhenti di elemen pertama yang bukan dict, jadi string 2 juta karakter tidak boleh lebih dulu diubah menjadi
+/// 2 juta nilai JSON (~100 byte per karakter).
+fn py_iter(parsed: Json) -> Result<Box<dyn Iterator<Item = Json> + Send>, FrappeError> {
     match parsed {
-        Json::Array(items) => Ok(items),
-        Json::Object(m) => Ok(m.into_iter().map(|(k, _)| Json::String(k)).collect()),
-        Json::String(s) => Ok(s.chars().map(|c| Json::String(c.to_string())).collect()),
+        Json::Array(items) => Ok(Box::new(items.into_iter())),
+        Json::Object(m) => Ok(Box::new(m.into_iter().map(|(k, _)| Json::String(k)))),
+        Json::String(s) => Ok(Box::new(PyStrIter { s, pos: 0 })),
         other => Err(FrappeError::new(
             ExcType::TypeError,
             format!("'{}' object is not iterable", py_type(&other)),
@@ -49,10 +67,9 @@ fn py_iter(parsed: Json) -> Result<Vec<Json>, FrappeError> {
 }
 
 /// Isi list `routes` upstream (urutan key dict literal: user, route, creation). `route.get(...)` pada elemen
-/// bukan dict -> `AttributeError`.
-fn route_records(user: &str, items: Vec<Json>) -> Result<Vec<Json>, FrappeError> {
+/// bukan dict -> `AttributeError` (berhenti di elemen itu).
+fn route_records(user: &str, items: impl Iterator<Item = Json>) -> Result<Vec<Json>, FrappeError> {
     items
-        .into_iter()
         .map(|item| match item {
             Json::Object(m) => {
                 let mut r = Map::new();
@@ -78,8 +95,7 @@ fn route_records(user: &str, items: Vec<Json>) -> Result<Vec<Json>, FrappeError>
 fn deferred_insert<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let routes = args.get("routes").cloned().unwrap_or(Json::Null);
-        let items = py_iter(parse_json(&routes)?)?;
-        let records = route_records(&ctx.user, items)?;
+        let records = route_records(&ctx.user, py_iter(parse_json(&routes)?)?)?;
         // `frappe/deferred_insert.py:deferred_insert`: list -> `json.dumps(records)` lalu rpush.
         push_deferred(
             &ctx.site,
@@ -104,19 +120,29 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn list(v: Json) -> Vec<Json> {
+        py_iter(v).unwrap().collect()
+    }
+
     #[test]
     fn iterasi_seperti_python() {
-        assert_eq!(py_iter(json!([1, 2])).unwrap(), vec![json!(1), json!(2)]);
-        assert_eq!(py_iter(json!({"a": 1})).unwrap(), vec![json!("a")]);
-        assert_eq!(py_iter(json!("ab")).unwrap(), vec![json!("a"), json!("b")]);
-        assert!(py_iter(json!("")).unwrap().is_empty());
+        assert_eq!(list(json!([1, 2])), vec![json!(1), json!(2)]);
+        assert_eq!(list(json!({"a": 1})), vec![json!("a")]);
+        assert_eq!(list(json!("ab")), vec![json!("a"), json!("b")]);
+        assert_eq!(
+            list(json!("é\u{1F600}")),
+            vec![json!("é"), json!("\u{1F600}")]
+        );
+        assert!(list(json!("")).is_empty());
         for (v, t) in [
             (json!(null), "NoneType"),
             (json!(1), "int"),
             (json!(true), "bool"),
             (json!(1.5), "float"),
         ] {
-            let e = py_iter(v).unwrap_err();
+            let Err(e) = py_iter(v) else {
+                panic!("{t} harus TypeError");
+            };
             assert_eq!(e.exc, ExcType::TypeError);
             assert_eq!(e.message, format!("'{t}' object is not iterable"));
         }
@@ -129,15 +155,37 @@ mod tests {
             vec![
                 json!({"creation": "2026-12-07 16:06:01", "route": "List/KT Simple/List", "x": 1}),
                 json!({}),
-            ],
+            ]
+            .into_iter(),
         )
         .unwrap();
         assert_eq!(
             py_json_dumps(&Json::Array(r)),
             r#"[{"user": "Administrator", "route": "List/KT Simple/List", "creation": "2026-12-07 16:06:01"}, {"user": "Administrator", "route": null, "creation": null}]"#
         );
-        let e = route_records("Administrator", vec![json!({}), json!(null)]).unwrap_err();
+        let e =
+            route_records("Administrator", vec![json!({}), json!(null)].into_iter()).unwrap_err();
         assert_eq!(e.exc, ExcType::AttributeError);
         assert_eq!(e.message, "'NoneType' object has no attribute 'get'");
+    }
+
+    /// SEC-4: string panjang gagal di karakter pertama tanpa dimaterialisasi per karakter.
+    #[test]
+    fn string_panjang_berhenti_di_karakter_pertama() {
+        struct Counted<I>(I, usize);
+        impl<I: Iterator> Iterator for Counted<I> {
+            type Item = I::Item;
+            fn next(&mut self) -> Option<I::Item> {
+                self.1 += 1;
+                self.0.next()
+            }
+        }
+        let mut it = Counted(py_iter(json!("a".repeat(1 << 20))).unwrap(), 0);
+        let e = route_records("Administrator", &mut it).unwrap_err();
+        assert_eq!(e.message, "'str' object has no attribute 'get'");
+        assert_eq!(it.1, 1, "hanya elemen pertama yang diambil");
+        let e =
+            route_records("Administrator", py_iter(json!({"a": 1, "b": 2})).unwrap()).unwrap_err();
+        assert_eq!(e.message, "'str' object has no attribute 'get'");
     }
 }
