@@ -224,6 +224,39 @@ semua; oracle vs Karat lulus untuk semua skenario M1 (skenario M2/M3 `read/as_us
 `read/lifecycle_type_errors`, `write/insert_simple_mandatory` dilaporkan di luar gerbang). Angka per run ada di
 `docs/gate1.md` dan `target/ci/history.tsv`.
 
+## Data fixture (snapshot v2)
+
+`fixtures/snapshot.sql.gz` = DB site oracle setelah app `karat_fixtures` terpasang. Snapshot v2 (8 Des 2026, docs/m2/plan.md
+M2-D13, tahap S2) menambah DocType dan seed M2 lewat `oracle/apps/karat_fixtures/karat_fixtures/seed.py:seed_v2`
+(dipanggil `after_install` untuk site baru dan patch `karat_fixtures.patches.seed_v2` untuk `bench migrate`; kedua jalur
+memberi isi sama). Isi diverifikasi `fixtures/verify-v2.sql` (54 cek, termasuk sidik data v1 yang tidak boleh berubah).
+Semua DocType uji tanpa logika controller (`pass`).
+
+| DocType / data | Baris | Isi dan gunanya |
+| --- | --- | --- |
+| KT Simple `kt-simple-seed-1..3` | 3 | Tidak berubah dari v1 (Alpha/Beta/Gamma, qty 1/2/3). Skenario M1 membatasi diri ke `kt-simple-seed-%` |
+| KT Simple `kt-m2-001..040` | 40 | Filter operator: qty -5..2147483647, rate 0/1e-9/1234567.123456789/-1, status `Open`/`Closed`/`""`/NULL (10 masing-masing), `posting_date` NULL dan tanggal batas (1999-12-31, 2024-02-29, 2099-12-31), `user` NULL/Administrator/kedua user uji/Guest, `notes` NULL/`""`/HTML, `secret_note` (permlevel 1) 22 terisi; judul dengan `%`, `_`, `\`, kutip, beda huruf (`Alpha`/`alpha`/`ALPHA`), aksen, CJK, emoji, `<b>`, spasi tepi, tab, 140 karakter |
+| KT Types `ktt-001..060` + KT Types Tag (90) | 60 | Semua fieldtype DocField kecuali Long Int; NULL vs `""` vs 0 per fieldtype; Datetime/Time bermikrodetik dan tengah malam; Dynamic Link (KT Simple, User, DocType, KT Tree); Table MultiSelect 0-3 baris; `hidden_amount` permlevel 2 (hanya System Manager); `masked_note` `mask=1` (System Manager punya hak `mask`); Password terisi di 6 baris; Attach URL di 12 baris (membuat File + Comment `Attachment`). `sort_field = posting_dt ASC` (unik per baris), `title_field`, `show_title_field_in_link`, `search_fields = title,kind`, autoname Prompt. KT User: read/report/export permlevel 0 |
+| KT Tree `tree-root`, `tree-a..c`, `tree-x-n` | 12 | `is_tree` 3 tingkat (1 akar, 3 grup, 8 daun), `lft/rgt/old_parent` ditulis langsung tanpa controller NestedSet; KT User read/report |
+| KT Parent `KTP-00001..00012` + KT Child | 12 + 25 | `simple` = seed-1/seed-2/seed-3/`kt-m2-001..003`/NULL, 0-4 baris anak (qty 0.5, 1e-9, -2, 3, 10, 0) |
+| KT Submittable `KTS-00001..00007`, `KTS-00007-1` | 8 | Draft 3, submitted 3, cancelled 1 (`KTS-00007`), amended draft 1 |
+| KT Series | 5 | `KT-SER-2026-00001..3` (`KT-SER-.YYYY.-`), `KT-0001..2` (`KT-.####`); Custom DocPerm: KT User hanya `read` |
+| KT Single | 1 | Semua field terisi (`PT Karat Fixture`, 25, 1, 1234.5, 2026-01-01) |
+| KT Owned `kto-{admin,limited,perm}-1..3` | 9 | KT User hanya `if_owner` read/write/create/delete; `kto-admin-1` di-share read ke `user_limited`, `kto-admin-2` ke `everyone` |
+| KT Public `ktpub-1..3` | 3 | DocPerm Guest read (jalur positif Guest) |
+| User | +2 | `user_website@example.com` (Website User, tanpa role) dan `user_disabled@example.com` (KT User, `enabled = 0`), password `Karat#Test1` |
+| API key | 3 | `api_key`/`api_secret`: `user_limited` `ktlimitedkey001`/`ktlimitedsec001`, `user_perm` `ktpermkey000001`/`ktpermsec000001`, `user_disabled` `ktdisabledkey01`/`ktdisabledsec01`. Secret terenkripsi Fernet dengan `encryption_key` tetap `a2FyYXQtZml4dHVyZS12Mi1lbmNyeXB0aW9uLWtleSE=` di `site_config.json` oracle |
+| User Permission `user_perm` | +4 | KT Simple `kt-simple-seed-3` `applicable_for = KT Parent`; KT Simple `kt-m2-002` `is_default`; KT Tree `tree-a` (dengan turunan) dan `tree-c` (`hide_descendants`). UP v1 (KT Simple `kt-simple-seed-1`, semua DocType) tetap |
+
+`creation` setiap dokumen seed unik dan tetap (1 Des 2026, satu jam per DocType), jadi urutan default
+(`creation desc`) deterministik. Penghitung `tabSeries`: `KTS-` 7, `KT-` 2, `KT-SER-2026-` 3, dan `""` 12 (dipakai
+autoname `format:KTP-{#####}`, perilaku upstream `model/naming.py:_format_autoname`). Pembatas skenario M2:
+`kt-simple-seed-%`, `kt-m2-%`, `ktt-%`, dan nama DocType KT lainnya; data riset/e2e di oracle hidup hanya KT Simple
+berjudul `research-`/`e2e-`.
+
+Mengubah fixture berarti mengubah oracle; prosedurnya di `docs/m2/infra.md` 5.3 (jendela eksklusif). Lapis fixture
+image dibangun dengan `DOCKER_BUILDKIT=0 oracle/build.sh` di server ini (lihat koreksi di infra.md 5.3).
+
 ## Milestone gerbang dan deviasi
 
 - `milestone` skenario (default M1) adalah milestone yang mewajibkan skenario itu lulus terhadap Karat.

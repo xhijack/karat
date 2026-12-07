@@ -36,8 +36,16 @@ Setelan build per mesin di `oracle/local.env` (contoh: `oracle/local.env.example
 disk root butuh ~9 GB sementara.
 Port: oracle HTTP 8020, oracle MariaDB 127.0.0.1:3320 (root/karat-oracle), Karat 8021.
 User uji oracle: `user_limited@example.com` dan `user_perm@example.com`, password `Karat#Test1`, role `KT User`.
-`user_perm` dibatasi User Permission ke `KT Simple` = `kt-simple-seed-1`.
-DocType uji (app `oracle/apps/karat_fixtures`): KT Simple, KT Parent + KT Child, KT Submittable, KT Single, KT Series.
+`user_perm` dibatasi User Permission ke `KT Simple` = `kt-simple-seed-1` (semua DocType), ditambah fixture v2:
+`kt-simple-seed-3` hanya untuk KT Parent, `kt-m2-002` (`is_default`), KT Tree `tree-a` dan `tree-c` (`hide_descendants`).
+Fixture v2 juga punya `user_website@example.com` (Website User) dan `user_disabled@example.com` (KT User, nonaktif),
+password sama. API key (`Authorization: token <key>:<secret>`): `user_limited` `ktlimitedkey001:ktlimitedsec001`,
+`user_perm` `ktpermkey000001:ktpermsec000001`, `user_disabled` `ktdisabledkey01:ktdisabledsec01`; `encryption_key` oracle
+tetap (`a2FyYXQtZml4dHVyZS12Mi1lbmNyeXB0aW9uLWtleSE=`).
+DocType uji (app `oracle/apps/karat_fixtures`, tanpa logika controller): KT Simple, KT Parent + KT Child, KT Submittable,
+KT Single, KT Series (Custom DocPerm), dan sejak fixture v2 KT Types + KT Types Tag (semua fieldtype, permlevel 2, mask),
+KT Tree (nested set), KT Owned (`if_owner`, DocShare), KT Public (Guest read). Isi snapshot: `docs/difftest.md` bagian
+"Data fixture".
 
 ## Aturan kerja (dari SPEC.md)
 

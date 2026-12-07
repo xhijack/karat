@@ -539,6 +539,29 @@ gelombang riset M2 (agen riset sekarang memakai oracle) dan sebelum gelombang im
 perlu diingat: setiap commit yang mengubah `oracle/apps` membuat `make oracle-up` berikutnya (tahap CI `oracle`)
 membuat ulang container oracle, jadi perubahan fixture selalu harus lewat prosedur ini.
 
+**Koreksi setelah pelaksanaan (S2, 8 Des 2026):**
+
+- Langkah 3: di server ini (Docker 29, image store containerd) BuildKit membongkar ulang seluruh layer base
+  (±7 GB) karena `build.sh` selalu menjalankan `docker builder prune -af`; penjaga disk `build.sh` menghentikan build
+  saat sisa root < 3 GB. Lapis fixture dibangun dengan builder lama, yang memakai snapshot base yang sudah terbongkar
+  (sekitar 2 menit, disk root tidak berkurang): `DOCKER_BUILDKIT=0 oracle/build.sh`, lalu `make oracle-up` (label
+  `karat.fixture-hash` sudah cocok, jadi tidak membangun lagi; tahap CI `oracle` juga tidak membangun ulang).
+- Sebelum langkah 4: `bench --site oracle.localhost set-config encryption_key <key tetap>`
+  (`karat_fixtures.seed.ENCRYPTION_KEY`). `seed_v2` menulis key yang sama bila belum ada dan gagal bila berbeda, jadi
+  `new-site` dari nol juga memakai key tetap.
+- Langkah 4: patch seed memicu job latar (`create_contact` untuk user baru, indeks pencarian); tunggu antrean kosong
+  (`bench --site oracle.localhost show-pending-jobs`, Contact = 4) sebelum snapshot.
+- Langkah 5: `fixtures/verify-v2.sql` memuat sendiri nilai harapan (baris `JUMLAH BEDA` harus 0), termasuk sidik MD5 data
+  v1 (seed KT Simple, UP v1, password, baris User, Has Role) yang dihitung dari snapshot v1.
+- Isi akhir berbeda dari usulan di atas pada: API key juga untuk `user_disabled` (uji token user nonaktif), UP KT Tree
+  (perm.md 7.7 opsional) ikut, KT Types memuat semua fieldtype DocField kecuali Long Int (bukan hanya yang hilang),
+  `end_dt` tambahan karena `posting_dt` (sort_field) dibuat unik, Version untuk cancel `KTS-00007` dihapus (jalur
+  `in_install` tidak menulisnya). Efek samping upstream yang ikut tersimpan: File + Comment `Attachment` untuk URL di
+  field Attach, Comment `Shared`, DocShare user ke dirinya sendiri, Contact, Notification Settings, DefaultValue
+  `time_zone` user baru, `tabSeries` kunci `""` dari autoname `format:KTP-{#####}`. Tabel lengkap: `docs/difftest.md`
+  bagian "Data fixture".
+- Langkah 7: guard `record-page-desktop.sh` tidak berubah (rekaman ulang identik).
+
 **Rencana B** (tanpa restart oracle, bila jendela tidak tersedia lama): pulihkan DB oracle, seed dokumen DocType KT
 yang sudah ada lewat REST sebagai Administrator, snapshot ulang. Menutup KT Simple/Parent/Child/Submittable/Series/
 Single, UP, DocShare, Custom DocPerm; **tidak** menutup Check/Time/Datetime/Float di DocType induk, nested set,
