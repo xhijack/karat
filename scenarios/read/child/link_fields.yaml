@@ -1,0 +1,83 @@
+# Field link di SELECT (`database/query.py:LinkTableField`, `Engine.link_table_aliases`, FR-DB-2): `link.f` menjadi
+# LEFT JOIN `tab<target>` AS `tab_<target>_<n>` ON `alias`.`name` = `link`, alias field, NULL bila link kosong, satu
+# join per pasangan (DocType, field link) dipakai ulang, beberapa field link ke DocType berbeda dan ke DocType sama
+# (alias bernomor), link DocType inti, field link tidak dikenal (403) dan field standar `owner` (bukan DocField: 417).
+name: read/child/link_fields
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: field link dengan dan tanpa alias
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '["name", "user", "user.full_name", "user.email as surel"]'
+        filters: '[["name", "like", "kt-m2-00%"]]'
+        order_by: name asc
+    expect_same: [status, body]
+
+  - name: beberapa field link KT Types
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Types
+        fields: '["name", "ref_simple.title", "ref_doctype.module", "tree_node.lft", "ref_simple.qty as q"]'
+        filters: '[["name", "in", ["ktt-001", "ktt-002", "ktt-003", "ktt-010"]]]'
+        order_by: name asc
+    expect_same: [status, body]
+
+  - name: field link child lewat KT Parent
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Parent
+        fields: '["name", "simple", "simple.title", "simple.status"]'
+        order_by: name asc
+        page_length: "6"
+    expect_same: [status, body]
+
+  - name: reportview.get field link memakai nama kolom target
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Simple
+        fields: '["`tabKT Simple`.`name`", "user.full_name"]'
+        filters: '[["name", "like", "kt-simple-seed-%"]]'
+        order_by: "`tabKT Simple`.`name` asc"
+    expect_same: [status, body]
+
+  - name: link DocType inti
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: DocType
+        fields: '["name", "module.app_name", "module.module_name as mn"]'
+        filters: '[["name", "like", "KT %"]]'
+        order_by: name asc
+    expect_same: [status, body]
+
+  - name: field link tidak dikenal ditolak validate_fields
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '["name", "user.nope"]'
+    expect_same: [status, body]
+
+  - name: field standar owner bertitik
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '["name", "owner.full_name"]'
+    expect_same: [status, body]

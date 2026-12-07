@@ -1,0 +1,95 @@
+# Error child query (`database/query.py:Engine.parse_fields`, `ChildQuery.__init__`, `apply_field_permissions`,
+# `query_builder/utils.py:execute_child_queries`, FR-DB-2): key huruf besar dianggap fungsi tak dikenal (417), nilai
+# bukan list (417), field tidak ada (`AttributeError` `fieldtype`), field bukan Table (objek setengah jadi:
+# `AttributeError` saat permission diterapkan), item field anak berupa list/dict (`TypeError` unhashable), dan
+# `as_list`/`pluck` (child query hanya dijalankan untuk hasil dict ber-`name`).
+name: read/child/child_query_errors
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: key huruf besar
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Parent, fields: [name, { ITEMS: [item] }] }
+    expect_same: [status, body]
+
+  - name: nilai bukan list
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Parent, fields: [name, { items: item }] }
+    expect_same: [status, body]
+
+  - name: field tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Parent, fields: [name, { nope: [item] }] }
+    expect_same: [status, body]
+
+  - name: field bukan Table
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Parent, fields: [name, { title: [item] }] }
+    expect_same: [status, body]
+
+  - name: item field anak berupa list
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Parent, fields: [name, { items: [[item]] }] }
+    expect_same: [status, body]
+
+  - name: item field anak berupa dict
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Parent, fields: [name, { items: [{ COUNT: "*" }] }] }
+    expect_same: [status, body]
+
+  - name: as_list tidak menjalankan child query
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Parent
+        fields: [name, { items: [item] }]
+        filters: [[name, "=", KTP-00001]]
+        as_list: 1
+    expect_same: [status, body]
+
+  - name: pluck tidak menjalankan child query
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Parent
+        fields: [name, { items: [item] }]
+        filters: [[name, "=", KTP-00001]]
+        pluck: name
+    expect_same: [status, body]
+
+  - name: child query tanpa name dengan pluck
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Parent
+        fields: [title, { items: [item] }]
+        filters: [[name, "=", KTP-00001]]
+        pluck: title
+    expect_same: [status, body]

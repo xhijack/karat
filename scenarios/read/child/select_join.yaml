@@ -1,0 +1,76 @@
+# Field child di SELECT (`database/query.py:DynamicTableField.parse`, `ChildTableField`, FR-DB-2): `table.f`
+# (LEFT JOIN `tabKT Child` ON parent/parenttype/parentfield), alias, `` `tabKT Child`.`f` `` dan `tabKT Child.f`
+# (tab-notation tanpa parentfield; nama berspasi ditolak `desk/reportview.py:validate_fields` lewat
+# `sql_metadata`), join pertama dipakai ulang, kolom tabel utama ber-namespace, satu baris per anak
+# (induk tanpa anak tetap muncul dengan NULL), dan DocType inti (DocType `fields.fieldname`).
+name: read/child/select_join
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: field child bertitik dengan alias
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Parent
+        fields: '["name", "items.item", "items.qty as q"]'
+        filters: '[["name", "in", ["KTP-00001", "KTP-00002", "KTP-00003"]]]'
+        order_by: name asc, items.idx asc
+    expect_same: [status, body]
+
+  - name: backtick tabel child dengan dan tanpa backtick kolom
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Parent
+        fields: '["name", "`tabKT Child`.`item`", "`tabKT Child`.qty", "`tabKT Child`.idx as urut"]'
+        filters: '[["name", "in", ["KTP-00004", "KTP-00005"]]]'
+        order_by: name asc, urut asc
+    expect_same: [status, body]
+
+  - name: join pertama dipakai ulang oleh field berikutnya
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Parent
+        fields: '["`tabKT Child`.`item`", "items.qty", "name"]'
+        filters: '[["name", "=", "KTP-00004"]]'
+        order_by: items.idx asc
+    expect_same: [status, body]
+
+  - name: reportview.get field child memakai keys bertitik
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Parent
+        fields: '["`tabKT Parent`.`name`", "`tabKT Child`.`item`", "`tabKT Child`.`qty`"]'
+        filters: '[["name", "in", ["KTP-00001", "KTP-00002"]]]'
+        order_by: "`tabKT Parent`.`name` asc, `tabKT Child`.`idx` asc"
+    expect_same: [status, body]
+
+  - name: DocType inti fields.fieldname
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: DocType
+        fields: '["name", "fields.fieldname", "fields.fieldtype"]'
+        filters: '[["name", "=", "KT Parent"]]'
+        order_by: fields.idx asc
+    expect_same: [status, body]
+
+  - name: tab-notation berspasi ditolak validate_fields
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Parent
+        fields: '["tabKT Parent.name", "`tabKT Parent`.`title`"]'
+        filters: '[["name", "=", "KTP-00001"]]'
+    expect_same: [status, body]

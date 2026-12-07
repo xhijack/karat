@@ -1,0 +1,111 @@
+# Child table langsung dengan `parent_doctype` (`database/query.py:Engine.get_query`: permission dari parent,
+# `add_permission_conditions` JOIN `tab<parent>`; `desk/reportview.py:update_wildcard_field_param` dengan
+# `parenttype or parent_doctype` -> `model/__init__.py:get_permitted_fields(parenttype=)` memakai DocPerm parent
+# plus `child_table_fields`, FR-DB-1). Juga `parenttype` sebagai sumber parent untuk `*`, parent tidak ada (404),
+# dan child table tanpa parent.
+name: read/child/parent_doctype
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: field child dengan parent_doctype memakai JOIN parent
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Child
+        parent_doctype: KT Parent
+        fields: '["name", "parent", "item", "qty"]'
+        filters: '[["parent", "in", ["KTP-00001", "KTP-00003"]]]'
+        order_by: parent asc, idx asc
+    expect_same: [status, body]
+
+  - name: bintang dengan parent_doctype
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Child
+        parent_doctype: KT Parent
+        fields: '["*"]'
+        filters: '[["parent", "=", "KTP-00001"]]'
+        order_by: idx asc
+    expect_same: [status, body]
+
+  - name: bintang dengan parenttype
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Child
+        parenttype: KT Parent
+        fields: '["*"]'
+        filters: '[["parent", "=", "KTP-00003"]]'
+    expect_same: [status, body]
+
+  - name: bintang reportview.get dengan parent_doctype
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Child
+        parent_doctype: KT Parent
+        fields: '["*"]'
+        filters: '[["parent", "=", "KTP-00004"]]'
+        order_by: idx asc
+    expect_same: [status, body]
+
+  - name: child table tanpa parent
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Child
+        fields: '["name", "item"]'
+        filters: '[["parent", "=", "KTP-00001"]]'
+        order_by: idx asc
+    expect_same: [status, body]
+
+  - name: bintang child table tanpa parent
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Child
+        fields: '["*"]'
+        filters: '[["parent", "=", "KTP-00001"]]'
+        order_by: idx asc
+    expect_same: [status, body]
+
+  - name: parent_doctype tidak ada
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Child
+        parent_doctype: KT Nope
+        fields: '["*"]'
+    expect_same: [status, body]
+
+  - name: parent_doctype pada DocType bukan child diabaikan
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        parent_doctype: KT Parent
+        fields: '["name"]'
+        filters: '[["name", "like", "kt-simple-seed-%"]]'
+        order_by: name asc
+    expect_same: [status, body]
+
+  - name: get_count child dengan parent_doctype
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query:
+        doctype: KT Child
+        parent_doctype: KT Parent
+    expect_same: [status, body]

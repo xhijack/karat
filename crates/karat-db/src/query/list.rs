@@ -55,15 +55,22 @@ impl ExecuteArgs {
     }
 
     /// Binding `**kwargs` ke signature: key yang tidak dikenal -> `TypeError` seperti CPython (key pertama
-    /// dalam urutan dict).
+    /// dalam urutan dict), dengan saran `Did you mean '...'?` CPython 3.14 (`Python/ceval.c`, kandidat semua
+    /// parameter yang bisa dipakai sebagai keyword termasuk `self`).
     pub fn from_kwargs(kwargs: Map<String, Json>) -> QueryResult<Self> {
         if let Some(k) = kwargs
             .keys()
             .find(|k| !EXECUTE_PARAMS.contains(&k.as_str()))
         {
+            let candidates: Vec<&str> = std::iter::once("self")
+                .chain(EXECUTE_PARAMS.iter().copied())
+                .collect();
+            let hint = py::suggestion(k, &candidates)
+                .map(|s| format!(". Did you mean '{s}'?"))
+                .unwrap_or_default();
             return Err(QueryError::raise(
                 ExcType::TypeError,
-                format!("DatabaseQuery.execute() got an unexpected keyword argument '{k}'"),
+                format!("DatabaseQuery.execute() got an unexpected keyword argument '{k}'{hint}"),
             ));
         }
         Ok(Self(kwargs))

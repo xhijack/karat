@@ -25,6 +25,17 @@ async fn meta_of(ctx: &mut Ctx, doctype: &str) -> QueryResult<Option<Arc<DocMeta
     }
 }
 
+/// `frappe.get_meta(doctype)` untuk DocType yang tidak ada: `DoesNotExistError` 404 `DocType X not found`.
+fn doctype_not_found(doctype: &str) -> QueryError {
+    QueryError::Frappe(
+        FrappeError::throw(
+            karat_core::ExcType::DoesNotExistError,
+            format!("DocType {doctype} not found"),
+        )
+        .with_doctype("DocType"),
+    )
+}
+
 /// `frappe.db.get_table_columns(doctype)`: kosong -> `None` (tabel tidak ada).
 async fn columns_of(ctx: &mut Ctx, doctype: &str) -> QueryResult<Option<Arc<Vec<String>>>> {
     let cols = crate::schema::table_columns(ctx, doctype).await?;
@@ -180,11 +191,13 @@ impl QueryPermission for AdminQueryEnv<'_> {
             // `parent_doctype if parent_doctype and frappe.is_table(doctype)`: permission dari parent, JOIN tabel
             // parent kecuali parent Single (`Engine.add_permission_conditions`).
             let parent = req.parent_doctype.filter(|_| istable);
+            // `has_child_permission`: `frappe.get_meta(parent_doctype)` (tidak ada -> 404).
             let permission_table = match parent {
                 None => PermTable::Own,
                 Some(p) => match meta_of(self.ctx, p).await? {
                     Some(m) if m.issingle() => PermTable::SingleParent,
-                    _ => PermTable::JoinParent,
+                    Some(_) => PermTable::JoinParent,
+                    None => return Err(doctype_not_found(p)),
                 },
             };
             Ok(PermPlan {
@@ -207,13 +220,7 @@ impl QueryPermission for AdminQueryEnv<'_> {
     ) -> BoxFuture<'a, QueryResult<Arc<DocPlan>>> {
         Box::pin(async move {
             let Some(meta) = meta_of(self.ctx, req.doctype).await? else {
-                return Err(QueryError::Frappe(
-                    FrappeError::throw(
-                        karat_core::ExcType::DoesNotExistError,
-                        format!("DocType {} not found", req.doctype),
-                    )
-                    .with_doctype("DocType"),
-                ));
+                return Err(doctype_not_found(req.doctype));
             };
             // Child table dengan `parenttype`: field menurut DocPerm parent (`get_permitted_fields(parenttype=)`).
             let parent = match req.parenttype {

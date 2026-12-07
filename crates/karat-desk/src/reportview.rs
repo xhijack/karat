@@ -134,8 +134,10 @@ fn take_ident(s: &str) -> Option<(&str, &str)> {
     (end > 0).then(|| (&s[..end], &s[end..]))
 }
 
-/// Alias setelah kolom (`as x`, `` as `x y` ``, `as "x"`, `as 'x'`, atau ` x`): `true` bila sisa teks hanya
-/// alias.
+/// Alias setelah kolom (`as x`, `` as `x y` ``, `as "x"`, `as 'x'`, atau ` x`): `true` bila sisa teks dibaca
+/// `sql_metadata` sebagai alias. Token setelah spasi yang diawali huruf/angka/`_`/backtick/kutip dianggap alias dan
+/// sisanya diabaikan (oracle 8 Des 2026: `tabKT Parent.name` -> `tabKT`, `title x.y` -> `title`, `a b c` -> `a`);
+/// operator (`title + 1`) bukan alias.
 fn is_alias_tail(rest: &str) -> bool {
     let t = rest.trim_start();
     if t.is_empty() {
@@ -150,13 +152,7 @@ fn is_alias_tail(rest: &str) -> bool {
         }
         _ => t,
     };
-    let t = t.trim_end();
-    for q in ['`', '"', '\''] {
-        if let Some(inner) = t.strip_prefix(q) {
-            return inner.strip_suffix(q).is_some_and(|i| !i.contains(q));
-        }
-    }
-    !t.is_empty() && t.chars().all(|c| c.is_alphanumeric() || c == '_')
+    t.starts_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '`' | '"' | '\''))
 }
 
 /// Satu kolom `ident` atau `ident.ident` (backtick dibuang), beserta sisa teks.
@@ -306,16 +302,38 @@ async fn validate_fields(ctx: &mut Ctx, data: &mut Data) -> FrappeResult<()> {
     };
     if wildcard {
         let meta = karat_meta::get_meta(ctx, &doctype).await?;
+        // `get_permitted_fields(doctype, parenttype=data.parenttype or data.parent_doctype)`: DocPerm parent
+        // (`Meta.get_permissions(parenttype)` -> `frappe.get_meta(parenttype)`) hanya untuk child table yang tidak
+        // berhenti lebih dulu (DocType inti selain User, DocType yang kolomnya semua `default_fields`).
         let parent = ["parenttype", "parent_doctype"]
             .iter()
-            .any(|k| data.get(*k).is_some_and(py::truthy));
-        if parent && meta.istable() {
-            // STUB S-QUERY-03: field child table dengan permission parent.
-            return Err(FrappeError::not_implemented(
-                "reportview fields * untuk child table dengan parenttype",
-            ));
-        }
-        let fields = karat_db::query::permitted_fields(&meta, &doctype);
+            .find_map(|k| data.get(*k).filter(|v| py::truthy(v)).cloned());
+        let early = {
+            let core = karat_db::query::MODEL_CORE_DOCTYPES.contains(&doctype.as_str())
+                && doctype != "User";
+            let only_default = meta
+                .valid_columns()
+                .iter()
+                .all(|c| karat_db::query::DEFAULT_FIELDS.contains(&c.as_str()));
+            core || only_default
+        };
+        let parent_meta = match parent {
+            Some(Json::String(p)) if meta.istable() && !early => {
+                Some(karat_meta::get_meta(ctx, &p).await?)
+            }
+            Some(other) if meta.istable() && !early && !other.is_string() => {
+                // STUB S-QUERY-03: `parenttype` bukan str (`frappe.get_meta(<nilai>)`).
+                return Err(FrappeError::not_implemented(format!(
+                    "reportview fields * dengan parenttype bertipe {}",
+                    py::type_name(&other)
+                )));
+            }
+            _ => None,
+        };
+        // STUB S-QUERY-01: field yang diizinkan untuk Administrator (`karat-perm` menggantikan di tahap S9).
+        let fields =
+            karat_db::query::administrator_doc_plan_for(&meta, &doctype, parent_meta.as_deref())
+                .permitted;
         data.insert(
             "fields".into(),
             Json::Array(fields.into_iter().map(Json::String).collect()),
@@ -526,7 +544,7 @@ async fn setup_group_by(ctx: &mut Ctx, data: &mut Data) -> FrappeResult<()> {
     };
     let columns = karat_meta::schema::table_columns(ctx, &on_doctype).await?;
     if columns.is_empty() {
-        return Err(QueryError::from(karat_db::query::mysqldb::table_missing(&on_doctype)).into());
+        return Err(karat_db::query::mysqldb::table_missing(&on_doctype).into());
     }
     let on_field = data.get("aggregate_on_field");
     let has = matches!(on_field, Some(Json::String(f)) if columns.iter().any(|c| c == f));
@@ -973,6 +991,19 @@ mod tests {
         ] {
             assert_eq!(extract_fieldname(input).unwrap(), want, "{input}");
         }
+        // Token setelah spasi dibaca sebagai alias, sisanya diabaikan (sql_metadata oracle 8 Des 2026).
+        for (input, want) in [
+            ("tabKT Parent.name", "tabKT"),
+            ("title x.y", "title"),
+            ("a b c", "a"),
+            ("title as x.y", "title"),
+            ("user.full_name fn", "user.full_name"),
+            ("`tabKT Child`.qty x", "tabKT Child.qty"),
+            ("tabKT Child . qty", "tabKT"),
+        ] {
+            assert_eq!(extract_fieldname(input).unwrap(), want, "{input}");
+        }
+        assert!(extract_fieldname("title + 1").is_err());
         assert!(extract_fieldname("max(*)").is_err());
         assert!(extract_fieldname("ifnull(sum(qty), 0)").is_err());
     }

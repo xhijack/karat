@@ -481,9 +481,13 @@ async fn apply_field_permissions(
                             }
                         }
                         Json::Array(_) | Json::Object(_) => {
+                            // `f in child_permitted_fields` (set) di CPython 3.14.
+                            let t = py::type_name(f);
                             return Err(QueryError::raise(
                                 ExcType::TypeError,
-                                format!("unhashable type: '{}'", py::type_name(f)),
+                                format!(
+                                    "cannot use '{t}' as a set element (unhashable type: '{t}')"
+                                ),
                             ));
                         }
                         _ => {}

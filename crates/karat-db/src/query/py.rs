@@ -161,6 +161,104 @@ pub fn is_alnum(s: &str) -> bool {
     !s.is_empty() && s.chars().all(char::is_alphanumeric)
 }
 
+/// `Python/suggestions.c`: biaya pindah dan beda huruf besar/kecil.
+const MOVE_COST: usize = 2;
+const CASE_COST: usize = 1;
+const MAX_STRING_SIZE: usize = 40;
+const MAX_CANDIDATE_ITEMS: usize = 750;
+
+/// `substitution_cost(a, b)` (byte UTF-8).
+fn substitution_cost(a: u8, b: u8) -> usize {
+    if a & 31 != b & 31 {
+        return MOVE_COST;
+    }
+    if a == b {
+        return 0;
+    }
+    if a.eq_ignore_ascii_case(&b) {
+        CASE_COST
+    } else {
+        MOVE_COST
+    }
+}
+
+/// `levenshtein_distance(a, b, max_cost)` CPython: afiks bersama dibuang, hasil > `max_cost` berarti gagal.
+fn levenshtein(a: &[u8], b: &[u8], max_cost: usize) -> usize {
+    let (mut a, mut b) = (a, b);
+    while let (Some(x), Some(y)) = (a.first(), b.first()) {
+        if x != y {
+            break;
+        }
+        a = &a[1..];
+        b = &b[1..];
+    }
+    while let (Some(x), Some(y)) = (a.last(), b.last()) {
+        if x != y {
+            break;
+        }
+        a = &a[..a.len() - 1];
+        b = &b[..b.len() - 1];
+    }
+    if a.is_empty() || b.is_empty() {
+        return (a.len() + b.len()) * MOVE_COST;
+    }
+    if a.len() > MAX_STRING_SIZE || b.len() > MAX_STRING_SIZE {
+        return max_cost + 1;
+    }
+    if b.len() < a.len() {
+        std::mem::swap(&mut a, &mut b);
+    }
+    if (b.len() - a.len()) * MOVE_COST > max_cost {
+        return max_cost + 1;
+    }
+    let mut buffer: Vec<usize> = (1..=a.len()).map(|i| i * MOVE_COST).collect();
+    let mut result = 0;
+    for (b_index, &code) in b.iter().enumerate() {
+        let mut distance = b_index * MOVE_COST;
+        result = distance;
+        let mut minimum = usize::MAX;
+        for (index, slot) in buffer.iter_mut().enumerate() {
+            let substitute = distance + substitution_cost(code, a[index]);
+            distance = *slot;
+            let insert_delete = result.min(distance) + MOVE_COST;
+            result = insert_delete.min(substitute);
+            *slot = result;
+            minimum = minimum.min(result);
+        }
+        if minimum > max_cost {
+            return max_cost + 1;
+        }
+    }
+    result
+}
+
+/// `_Py_CalculateSuggestions(dir, name)`: kandidat terdekat untuk pesan `Did you mean '...'?` (CPython 3.14:
+/// `got an unexpected keyword argument`, `AttributeError`). Kandidat sama dengan `name` dilewati; yang pertama
+/// menang bila jaraknya sama.
+pub fn suggestion<'a>(name: &str, candidates: &[&'a str]) -> Option<&'a str> {
+    if candidates.len() >= MAX_CANDIDATE_ITEMS {
+        return None;
+    }
+    let mut best: Option<(&'a str, usize)> = None;
+    for &item in candidates {
+        if item == name {
+            continue;
+        }
+        let mut max_distance = (name.len() + item.len() + 3) * MOVE_COST / 6;
+        if let Some((_, d)) = best {
+            max_distance = max_distance.min(d.saturating_sub(1));
+        }
+        let distance = levenshtein(name.as_bytes(), item.as_bytes(), max_distance);
+        if distance > max_distance {
+            continue;
+        }
+        if best.is_none_or(|(_, d)| distance < d) {
+            best = Some((item, distance));
+        }
+    }
+    best.map(|(s, _)| s)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,6 +285,49 @@ mod tests {
         assert!(is_filter_value(&json!(1)));
         assert!(!is_filter_value(&json!(1.5)));
         assert!(!is_filter_value(&json!(null)));
+    }
+
+    /// Pembanding CPython 3.14.8 oracle (`execute(None, **{k: 1})` dengan signature `DatabaseQuery.execute`).
+    #[test]
+    fn saran_seperti_cpython() {
+        let params = [
+            "self",
+            "fields",
+            "filters",
+            "or_filters",
+            "group_by",
+            "order_by",
+            "limit",
+            "limit_start",
+            "as_list",
+            "debug",
+            "ignore_permissions",
+            "user",
+            "pluck",
+            "parent_doctype",
+        ];
+        for (name, want) in [
+            ("parenttype", Some("parent_doctype")),
+            ("docstatus", None),
+            ("foo", None),
+            ("Fields", Some("fields")),
+            ("filter", Some("filters")),
+            ("orderby", Some("order_by")),
+            ("limitstart", Some("limit_start")),
+            ("self_", Some("self")),
+            ("slf", Some("self")),
+            ("as_dict", Some("as_list")),
+            ("ignore_permission", Some("ignore_permissions")),
+            ("userx", Some("user")),
+            ("debu", Some("debug")),
+            ("fields_", Some("fields")),
+            ("PLUCK", None),
+            ("or-filters", Some("or_filters")),
+            ("x", None),
+        ] {
+            assert_eq!(suggestion(name, &params), want, "{name}");
+        }
+        assert_eq!(suggestion(&"a".repeat(45), &params), None);
     }
 
     #[test]

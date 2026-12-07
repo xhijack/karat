@@ -1,0 +1,65 @@
+# Table MultiSelect KT Types `tags` (child KT Types Tag, link `simple` ke KT Simple) sebagai child biasa
+# (`database/query.py:DynamicTableField.parse` menerima `is_table_fieldtype` termasuk Table MultiSelect, FR-DB-2):
+# field bertitik, backtick tabel child, link di dalam child lewat child query, child query dengan `name` disisipkan,
+# dan Dynamic Link (`ref_name`, bukan Link: bertitik tidak di-join).
+name: read/child/multiselect
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: field bertitik Table MultiSelect
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Types
+        fields: '["name", "tags.simple"]'
+        filters: '[["name", "in", ["ktt-001", "ktt-002", "ktt-003", "ktt-004"]]]'
+        order_by: name asc, tags.idx asc
+    expect_same: [status, body]
+
+  - name: backtick tabel KT Types Tag
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Types
+        fields: '["name", "`tabKT Types Tag`.`simple` as s", "`tabKT Types Tag`.`parentfield`"]'
+        filters: '[["name", "in", ["ktt-003", "ktt-004"]]]'
+        order_by: name asc, s asc
+    expect_same: [status, body]
+
+  - name: child query Table MultiSelect tanpa name
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Types
+        fields: [title, { tags: [simple, idx] }]
+        filters: [[name, in, [ktt-003, ktt-004, ktt-005]]]
+        order_by: name asc
+    expect_same: [status, body]
+
+  - name: Dynamic Link bertitik tidak di-join
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Types
+        fields: '["name", "ref_name.title"]'
+        filters: '[["name", "=", "ktt-002"]]'
+    expect_same: [status, body]
+
+  - name: field link dan child bersama
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Types
+        fields: '["name", "ref_simple.title", "tags.simple"]'
+        filters: '[["name", "in", ["ktt-002", "ktt-003"]]]'
+        order_by: name asc, tags.idx asc
+    expect_same: [status, body]

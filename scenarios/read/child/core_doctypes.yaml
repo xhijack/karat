@@ -1,0 +1,75 @@
+# Child table DocType inti (`database/query.py:CORE_DOCTYPES`, `model/__init__.py:get_permitted_fields` memberi
+# `valid_columns` untuk DocType inti selain User, FR-DB-1, FR-DB-2): DocField langsung dengan dan tanpa
+# `parent_doctype` (field dari `valid_columns`, bukan DocPerm parent), `*` DocField, DocPerm lewat DocType
+# `permissions.role`, dan field DocType inti yang tidak dikenal (`DataError` dari `validate_fields`).
+name: read/child/core_doctypes
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: DocField tanpa parent
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: DocField
+        fields: '["parent", "fieldname", "fieldtype", "idx"]'
+        filters: '[["parent", "=", "KT Parent"]]'
+        order_by: idx asc
+    expect_same: [status, body]
+
+  - name: DocField dengan parent_doctype DocType
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: DocField
+        parent_doctype: DocType
+        fields: '["fieldname", "options"]'
+        filters: '[["parent", "=", "KT Parent"]]'
+        order_by: idx asc
+    expect_same: [status, body]
+
+  - name: bintang DocField dengan parent_doctype
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: DocField
+        parent_doctype: DocType
+        fields: '["*"]'
+        filters: '[["parent", "=", "KT Child"], ["fieldname", "=", "qty"]]'
+    expect_same: [status, body]
+
+  - name: bintang DocField dengan parent tidak ada tetap jalan
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: DocField
+        parent_doctype: KT Nope
+        fields: '["*"]'
+        filters: '[["parent", "=", "KT Child"], ["fieldname", "=", "item"]]'
+    expect_same: [status, body]
+
+  - name: DocPerm lewat field child DocType
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: DocType
+        fields: '["name", "permissions.role", "permissions.permlevel"]'
+        filters: '[["name", "in", ["KT Types", "KT Owned"]]]'
+        order_by: name asc, permissions.idx asc
+    expect_same: [status, body]
+
+  - name: field child DocType inti tidak dikenal
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: DocType
+        fields: '["name", "fields.nope"]'
+    expect_same: [status, body]

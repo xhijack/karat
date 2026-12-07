@@ -1,0 +1,115 @@
+# Child query `{table_field: [fields]}` (`database/query.py:ChildQuery`, `query_builder/utils.py:
+# execute_child_queries`, FR-DB-2): satu query per field Table setelah query utama (`parent in names`, urutan
+# `idx asc`), list anak per baris (kosong untuk induk tanpa anak), `name` disisipkan lalu dibuang bila tidak
+# diminta, `parent`/`parentfield` hanya bila diminta, dua child query pada DocType inti, Table MultiSelect, dan
+# field anak yang tidak diizinkan dibuang (`apply_field_permissions`).
+name: read/child/child_query
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: child query dengan name
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Parent
+        fields: [name, title, { items: [item, qty, idx] }]
+        filters: [[name, in, [KTP-00001, KTP-00002, KTP-00003, KTP-00004]]]
+        order_by: name asc
+    expect_same: [status, body]
+
+  - name: name disisipkan lalu dibuang
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Parent
+        fields: [title, { items: [item] }]
+        filters: [[name, in, [KTP-00003, KTP-00004]]]
+        order_by: title asc
+    expect_same: [status, body]
+
+  - name: parent dan parentfield diminta
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Parent
+        fields: [name, { items: [item, parent, parentfield, parenttype] }]
+        filters: [[name, "=", KTP-00005]]
+    expect_same: [status, body]
+
+  - name: field anak tidak dikenal dibuang dan list kosong
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Parent
+        fields: [name, { items: [nope, qty] }]
+        filters: [[name, "=", KTP-00001]]
+    expect_same: [status, body]
+
+  - name: child query dengan list field kosong diabaikan
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Parent
+        fields: [name, { items: [] }]
+        filters: [[name, "=", KTP-00001]]
+    expect_same: [status, body]
+
+  - name: dua child query pada DocType inti
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: DocType
+        fields: [name, { fields: [fieldname, fieldtype] }, { permissions: [role, permlevel, read] }]
+        filters: [[name, in, [KT Parent, KT Child]]]
+        order_by: name asc
+    expect_same: [status, body]
+
+  - name: Table MultiSelect sebagai child query
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Types
+        fields: [name, { tags: [simple] }]
+        filters: [[name, in, [ktt-001, ktt-002, ktt-003, ktt-004]]]
+        order_by: name asc
+    expect_same: [status, body]
+
+  - name: hasil utama kosong tanpa child query
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Parent
+        fields: [name, { items: [item] }]
+        filters: [[name, "=", tidak-ada]]
+    expect_same: [status, body]
+
+  - name: reportview.get dengan child query
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Parent
+        fields: [name, { items: [item] }]
+        filters: [[name, in, [KTP-00001, KTP-00002]]]
+        order_by: name asc
+    expect_same: [status, body]
