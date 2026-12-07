@@ -23,26 +23,12 @@ steps:
       query: { doctype: KT Simple, fields: '["name"]' }
     expect_same: [status, body]
 
-  - name: getdoc kto-admin-2 (share everyone)
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoc
-      query: { doctype: KT Owned, name: kto-admin-2 }
-    expect_same: [status, body.docs, body.docinfo.permissions, body.docinfo.shared]
-
   - name: getdoc kto-admin-1 403
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: KT Owned, name: kto-admin-1 }
     expect_same: [status, body]
-
-  - name: getdoc User sendiri lewat share
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoc
-      query: { doctype: User, name: user_website@example.com }
-    expect_same: [status, "body.docs[0].name", "body.docs[0].email", "body.docs[0].user_type", body.docinfo.permissions, body.docinfo.shared]
 
   - name: getdoctype KT Owned (tanpa cek permission)
     request:

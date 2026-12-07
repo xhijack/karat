@@ -31,11 +31,11 @@ steps:
         order_by: name asc
     expect_same: [status, raw]
 
-  - name: getdoc ktt-003 masked_note
+  - name: getdoc ktt-005 masked_note
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
-      query: { doctype: KT Types, name: ktt-003 }
+      query: { doctype: KT Types, name: ktt-005 }
     expect_same: [status, body.docs]
 
   - name: getdoctype KT Types masked_fields

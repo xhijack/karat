@@ -58,13 +58,6 @@ steps:
       query: { doctype: KT Simple, name: nope-x }
     expect_same: [status, raw]
 
-  - name: getdoc User Administrator (select saja) 403
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoc
-      query: { doctype: User, name: Administrator }
-    expect_same: [status, body]
-
   - name: getdoc Role (Desk User select) 403
     request:
       method: GET

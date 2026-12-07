@@ -34,11 +34,11 @@ steps:
       query: { doctype: KT Submittable, name: KTS-00001 }
     expect_same: [status, body.docinfo.permissions]
 
-  - name: getdoc KT Owned kto-admin-1 docinfo.shared
+  - name: getdoc KT Owned milik user lain (allow_everything, tanpa if_owner)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
-      query: { doctype: KT Owned, name: kto-admin-1 }
+      query: { doctype: KT Owned, name: kto-limited-1 }
     expect_same: [status, body.docs, body.docinfo.permissions, body.docinfo.shared]
 
   - name: getdoc ktt-004 dengan hidden_amount dan mask

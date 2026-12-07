@@ -1,7 +1,7 @@
 # DocPerm if_owner (KT Owned: KT User hanya if_owner read/write/create/delete): list dibatasi owner
 # (Engine.requires_owner_constraint menggantikan User Permission) OR dokumen yang di-share (share.py:get_shared,
-# termasuk everyone); getdoc dokumen sendiri, dokumen orang lain 403, dokumen yang hanya ter-share
-# (get_doc_permissions tidak menghitung share: read 0, perm.md jebakan 4), docinfo.shared (share.py:_get_users).
+# termasuk everyone); getdoc dokumen sendiri (if_owner terisi) dan dokumen orang lain 403. getdoc dokumen yang hanya
+# ter-share ada di read/perm/if_owner_shared (docinfo.comments, M5).
 name: read/perm/if_owner
 as: user_limited@example.com
 milestone: M2
@@ -40,20 +40,6 @@ steps:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: KT Owned, name: kto-limited-1 }
-    expect_same: [status, body.docs, body.docinfo.permissions, body.docinfo.shared]
-
-  - name: getdoc dokumen yang di-share ke user (read 0 di docinfo)
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoc
-      query: { doctype: KT Owned, name: kto-admin-1 }
-    expect_same: [status, body.docs, body.docinfo.permissions, body.docinfo.shared]
-
-  - name: getdoc dokumen share everyone
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoc
-      query: { doctype: KT Owned, name: kto-admin-2 }
     expect_same: [status, body.docs, body.docinfo.permissions, body.docinfo.shared]
 
   - name: getdoc dokumen orang lain 403

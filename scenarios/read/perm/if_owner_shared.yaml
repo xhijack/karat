@@ -1,0 +1,32 @@
+# getdoc dokumen yang terbaca hanya lewat DocShare (share.py:get_shared): docinfo.permissions dari
+# permissions.py:get_doc_permissions tidak menghitung share (read 0, perm.md jebakan 4), docinfo.shared
+# (share.py:_get_users). Dokumen yang di-share punya Comment "Shared", sehingga docinfo.comments Karat masih D-4
+# (STUB S-DOC-10, M5); getdoc User memuat child table virtual active_sessions (STUB S-DOC-01, M3).
+name: read/perm/if_owner_shared
+as: user_limited@example.com
+milestone: M5
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: getdoc dokumen yang di-share ke user (read 0 di docinfo)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Owned, name: kto-admin-1 }
+    expect_same: [status, body.docs, body.docinfo.permissions, body.docinfo.shared]
+
+  - name: getdoc dokumen share everyone
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Owned, name: kto-admin-2 }
+    expect_same: [status, body.docs, body.docinfo.permissions, body.docinfo.shared]
+
+  - name: getdoc User Administrator (select saja) 403
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: User, name: Administrator }
+    expect_same: [status, body]
