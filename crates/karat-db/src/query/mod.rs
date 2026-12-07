@@ -142,59 +142,13 @@ impl From<QueryError> for FrappeError {
     }
 }
 
-/// `frappe.model.default_fields`.
-pub const DEFAULT_FIELDS: [&str; 8] = [
-    "doctype",
-    "name",
-    "owner",
-    "creation",
-    "modified",
-    "modified_by",
-    "docstatus",
-    "idx",
-];
-
-/// `frappe.model.optional_fields`.
-pub const OPTIONAL_FIELDS: [&str; 4] = ["_user_tags", "_assign", "_liked_by", "_seen"];
-
+// Konstanta `frappe.model` ada di `karat_core::model` (M2 S1, FR-META-2); nama M1 diekspor ulang.
 /// `frappe.model.core_doctypes_list` (`get_permitted_fields`).
-pub const MODEL_CORE_DOCTYPES: [&str; 18] = [
-    "DefaultValue",
-    "DocType",
-    "DocField",
-    "DocPerm",
-    "DocType Action",
-    "DocType Link",
-    "User",
-    "Role",
-    "Has Role",
-    "Page",
-    "Module Def",
-    "Print Format",
-    "Report",
-    "Customize Form",
-    "Customize Form Field",
-    "Property Setter",
-    "Custom Field",
-    "Client Script",
-];
-
+pub use karat_core::model::CORE_DOCTYPES as MODEL_CORE_DOCTYPES;
 /// `database/query.py:CORE_DOCTYPES` (`DOCTYPES_FOR_DOCTYPE` + daftar tambahan): urutan default selalu
 /// `creation DESC` dan meta tidak dibaca untuk konversi tanggal.
-pub fn is_query_core_doctype(doctype: &str) -> bool {
-    karat_core::meta::DOCTYPES_FOR_DOCTYPE.contains(&doctype)
-        || matches!(
-            doctype,
-            "Custom Field"
-                | "Property Setter"
-                | "Module Def"
-                | "__Auth"
-                | "__global_search"
-                | "Singles"
-                | "Sessions"
-                | "Series"
-        )
-}
+pub use karat_core::model::is_query_core_doctype;
+pub use karat_core::model::{DEFAULT_FIELDS, OPTIONAL_FIELDS};
 
 /// `frappe.bold(x)`.
 pub(crate) fn bold(x: &str) -> String {

@@ -1,0 +1,298 @@
+{
+ "DEFAULT_FIELD_LABELS": {
+  "_assign": "Assigned To",
+  "_liked_by": "Liked By",
+  "_user_tags": "Tags",
+  "creation": "Created On",
+  "docstatus": "Document Status",
+  "idx": "Index",
+  "modified": "Last Updated On",
+  "modified_by": "Last Updated By",
+  "name": "ID",
+  "owner": "Created By"
+ },
+ "DOCTYPE_TABLE_FIELDS": [
+  [
+   "fields",
+   "DocField"
+  ],
+  [
+   "permissions",
+   "DocPerm"
+  ],
+  [
+   "actions",
+   "DocType Action"
+  ],
+  [
+   "links",
+   "DocType Link"
+  ],
+  [
+   "states",
+   "DocType State"
+  ]
+ ],
+ "attachment_fieldtypes": [
+  "Attach",
+  "Attach Image"
+ ],
+ "child_table_fields": [
+  "parent",
+  "parentfield",
+  "parenttype"
+ ],
+ "core_doctypes_list": [
+  "DefaultValue",
+  "DocType",
+  "DocField",
+  "DocPerm",
+  "DocType Action",
+  "DocType Link",
+  "User",
+  "Role",
+  "Has Role",
+  "Page",
+  "Module Def",
+  "Print Format",
+  "Report",
+  "Customize Form",
+  "Customize Form Field",
+  "Property Setter",
+  "Custom Field",
+  "Client Script"
+ ],
+ "data_field_options": [
+  "Email",
+  "Name",
+  "Phone",
+  "URL",
+  "Barcode",
+  "IBAN"
+ ],
+ "data_fieldtypes": [
+  "Currency",
+  "Int",
+  "Long Int",
+  "Float",
+  "Percent",
+  "Check",
+  "Small Text",
+  "Long Text",
+  "Code",
+  "Text Editor",
+  "Markdown Editor",
+  "HTML Editor",
+  "Date",
+  "Datetime",
+  "Time",
+  "Text",
+  "Data",
+  "Link",
+  "Dynamic Link",
+  "Password",
+  "Select",
+  "Rating",
+  "Read Only",
+  "Attach",
+  "Attach Image",
+  "Signature",
+  "Color",
+  "Barcode",
+  "Geolocation",
+  "Duration",
+  "Icon",
+  "Phone",
+  "Autocomplete",
+  "JSON"
+ ],
+ "default_fields": [
+  "doctype",
+  "name",
+  "owner",
+  "creation",
+  "modified",
+  "modified_by",
+  "docstatus",
+  "idx"
+ ],
+ "display_fieldtypes": [
+  "Section Break",
+  "Column Break",
+  "Tab Break",
+  "Attachment Gallery",
+  "HTML",
+  "Button",
+  "Image",
+  "Fold",
+  "Heading",
+  "Vue Component"
+ ],
+ "log_types": [
+  "Version",
+  "Error Log",
+  "Scheduled Job Log",
+  "Event Sync Log",
+  "Event Update Log",
+  "Access Log",
+  "View Log",
+  "Activity Log",
+  "Energy Point Log",
+  "Notification Log",
+  "Email Queue",
+  "DocShare",
+  "Document Follow",
+  "Console Log"
+ ],
+ "meta_default_fields": [
+  "name",
+  "owner",
+  "creation",
+  "modified",
+  "modified_by",
+  "docstatus",
+  "idx"
+ ],
+ "no_value_fields": [
+  "Section Break",
+  "Column Break",
+  "Tab Break",
+  "Attachment Gallery",
+  "HTML",
+  "Table",
+  "Table MultiSelect",
+  "Button",
+  "Image",
+  "Fold",
+  "Heading",
+  "Vue Component"
+ ],
+ "numeric_fieldtypes": [
+  "Currency",
+  "Int",
+  "Long Int",
+  "Float",
+  "Percent",
+  "Check"
+ ],
+ "optional_fields": [
+  "_user_tags",
+  "_assign",
+  "_liked_by",
+  "_seen"
+ ],
+ "set:DOCTYPES_FOR_DOCTYPE": [
+  "DocField",
+  "DocPerm",
+  "DocType",
+  "DocType Action",
+  "DocType Link",
+  "DocType State"
+ ],
+ "set:RESERVED_KEYWORDS": [
+  "_action",
+  "_doc_before_save",
+  "_non_computed_table_fieldnames",
+  "_parent_doc",
+  "_table_fieldnames",
+  "_weakref",
+  "doctype",
+  "dont_update_if_missing",
+  "flags",
+  "meta",
+  "permitted_fieldnames"
+ ],
+ "set:datetime_fields": [
+  "Date",
+  "Datetime",
+  "Time"
+ ],
+ "set:float_like_fields": [
+  "Currency",
+  "Float",
+  "Percent"
+ ],
+ "set:query_CORE_DOCTYPES": [
+  "Custom Field",
+  "DocField",
+  "DocPerm",
+  "DocType",
+  "DocType Action",
+  "DocType Link",
+  "DocType State",
+  "Module Def",
+  "Property Setter",
+  "Series",
+  "Sessions",
+  "Singles",
+  "__Auth",
+  "__global_search"
+ ],
+ "set:special_doctypes": [
+  "DocField",
+  "DocPerm",
+  "DocType",
+  "DocType Action",
+  "DocType Link",
+  "DocType State",
+  "Module Def"
+ ],
+ "std_fields": [
+  {
+   "fieldname": "name",
+   "fieldtype": "Link",
+   "label": "ID"
+  },
+  {
+   "fieldname": "owner",
+   "fieldtype": "Link",
+   "label": "Created By",
+   "options": "User"
+  },
+  {
+   "fieldname": "idx",
+   "fieldtype": "Int",
+   "label": "Index"
+  },
+  {
+   "fieldname": "creation",
+   "fieldtype": "Datetime",
+   "label": "Created On"
+  },
+  {
+   "fieldname": "modified",
+   "fieldtype": "Datetime",
+   "label": "Last Updated On"
+  },
+  {
+   "fieldname": "modified_by",
+   "fieldtype": "Link",
+   "label": "Last Updated By",
+   "options": "User"
+  },
+  {
+   "fieldname": "_user_tags",
+   "fieldtype": "Data",
+   "label": "Tags"
+  },
+  {
+   "fieldname": "_liked_by",
+   "fieldtype": "Data",
+   "label": "Liked By"
+  },
+  {
+   "fieldname": "_assign",
+   "fieldtype": "Text",
+   "label": "Assigned To"
+  },
+  {
+   "fieldname": "docstatus",
+   "fieldtype": "Int",
+   "label": "Document Status"
+  }
+ ],
+ "table_fields": [
+  "Table",
+  "Table MultiSelect"
+ ]
+}

@@ -4,33 +4,17 @@
 //! Query engine umum (filter bebas, permission) milik tahap reportview; boot hanya memakai query tetap dengan
 //! nama tabel dan kolom literal, jadi teks SQL statis dengan parameter bind (D-6).
 
+// `database/query.py:CORE_DOCTYPES` (urutan default `creation DESC` tanpa membaca meta,
+// `database/utils.py:get_doctype_sort_info`) = `karat_core::model::QUERY_CORE_DOCTYPES`.
+use karat_core::model::is_query_core_doctype;
 use karat_core::{Ctx, FrappeResult, Value};
 use serde_json::{Map, Value as Json};
-
-/// `database/query.py:CORE_DOCTYPES` yang memakai urutan default `creation DESC` tanpa membaca meta
-/// (`database/utils.py:get_doctype_sort_info`).
-const CORE_DOCTYPES: [&str; 14] = [
-    "DocType",
-    "DocField",
-    "DocPerm",
-    "DocType Action",
-    "DocType Link",
-    "DocType State",
-    "Custom Field",
-    "Property Setter",
-    "Module Def",
-    "__Auth",
-    "__global_search",
-    "Singles",
-    "Sessions",
-    "Series",
-];
 
 /// Klausa `ORDER BY` default `frappe.get_all` (`qb_query.DatabaseQuery`, `db_query_compat=True`):
 /// `database/query.py:_apply_default_order_by` dengan `sort_field`/`sort_order` meta (default `creation DESC`).
 /// Mode compat: arah `desc` menjadi DESC, selain itu ASC.
 pub async fn default_order(ctx: &mut Ctx, doctype: &str) -> FrappeResult<String> {
-    let (field, order) = if CORE_DOCTYPES.contains(&doctype) {
+    let (field, order) = if is_query_core_doctype(doctype) {
         ("creation".to_owned(), "DESC".to_owned())
     } else {
         let meta = karat_meta::get_meta(ctx, doctype).await?;

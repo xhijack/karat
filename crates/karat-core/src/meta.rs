@@ -9,123 +9,23 @@
 //!   `added`) di akhir.
 //! - [`DocMeta`]: `doctype`, kolom `tabDocType` (urutan ordinal, `name` pertama), lima list child, atribut
 //!   tambahan dari Property Setter level DocType, lalu `is_large_table`.
+//!
+//! Helper murni `Meta.get_*` (docs/m2/meta.md 2.3) ada sebagai method [`DocMeta`] tanpa DB: yang butuh user
+//! (roles) menerima data dari pemanggil (`karat-perm`), yang butuh meta parent menerima `Option<&DocMeta>`.
 
+use crate::model::default_field_label;
 use crate::value::Value;
 use indexmap::IndexMap;
 use serde_json::{Map, Value as Json};
+use std::sync::Arc;
 
-/// `frappe.model.table_fields`.
-pub const TABLE_FIELDS: [&str; 2] = ["Table", "Table MultiSelect"];
-
-/// `frappe.model.data_fieldtypes`: fieldtype yang punya kolom DB.
-pub const DATA_FIELDTYPES: [&str; 34] = [
-    "Currency",
-    "Int",
-    "Long Int",
-    "Float",
-    "Percent",
-    "Check",
-    "Small Text",
-    "Long Text",
-    "Code",
-    "Text Editor",
-    "Markdown Editor",
-    "HTML Editor",
-    "Date",
-    "Datetime",
-    "Time",
-    "Text",
-    "Data",
-    "Link",
-    "Dynamic Link",
-    "Password",
-    "Select",
-    "Rating",
-    "Read Only",
-    "Attach",
-    "Attach Image",
-    "Signature",
-    "Color",
-    "Barcode",
-    "Geolocation",
-    "Duration",
-    "Icon",
-    "Phone",
-    "Autocomplete",
-    "JSON",
-];
-
-/// `frappe.model.no_value_fields`.
-pub const NO_VALUE_FIELDS: [&str; 12] = [
-    "Section Break",
-    "Column Break",
-    "Tab Break",
-    "Attachment Gallery",
-    "HTML",
-    "Table",
-    "Table MultiSelect",
-    "Button",
-    "Image",
-    "Fold",
-    "Heading",
-    "Vue Component",
-];
-
-/// `frappe.model.child_table_fields`.
-pub const CHILD_TABLE_FIELDS: [&str; 3] = ["parent", "parentfield", "parenttype"];
-
-/// `Meta.default_fields` = `frappe.model.default_fields` tanpa `doctype`.
-pub const META_DEFAULT_FIELDS: [&str; 7] = [
-    "name",
-    "owner",
-    "creation",
-    "modified",
-    "modified_by",
-    "docstatus",
-    "idx",
-];
-
-/// `model/document.py:DOCTYPE_TABLE_FIELDS`: child table DocType (fieldname, doctype child), urutan upstream.
-pub const DOCTYPE_TABLE_FIELDS: [(&str, &str); 5] = [
-    ("fields", "DocField"),
-    ("permissions", "DocPerm"),
-    ("actions", "DocType Action"),
-    ("links", "DocType Link"),
-    ("states", "DocType State"),
-];
-
-/// `Meta.special_doctypes`: diproses minimal (tanpa property setter, sort, Custom DocPerm, `is_large_table`).
-pub const SPECIAL_DOCTYPES: [&str; 7] = [
-    "DocField",
-    "DocPerm",
-    "DocType",
-    "Module Def",
-    "DocType Action",
-    "DocType Link",
-    "DocType State",
-];
-
-/// `model/document.py:DOCTYPES_FOR_DOCTYPE`: DocType dan kelima child-nya.
-pub const DOCTYPES_FOR_DOCTYPE: [&str; 6] = [
-    "DocType",
-    "DocField",
-    "DocPerm",
-    "DocType Action",
-    "DocType Link",
-    "DocType State",
-];
-
-pub fn is_table_fieldtype(fieldtype: &str) -> bool {
-    TABLE_FIELDS.contains(&fieldtype)
-}
-
-pub fn is_data_fieldtype(fieldtype: &str) -> bool {
-    DATA_FIELDTYPES.contains(&fieldtype)
-}
-
-pub fn is_no_value_fieldtype(fieldtype: &str) -> bool {
-    NO_VALUE_FIELDS.contains(&fieldtype)
-}
+// Konstanta `frappe.model` dipindah ke [`crate::model`] (M2, FR-META-2); diekspor ulang di sini supaya impor M1
+// `karat_core::meta::X` tetap jalan. Kode baru mengimpor dari `karat_core::model`.
+pub use crate::model::{
+    CHILD_TABLE_FIELDS, DATA_FIELDTYPES, DOCTYPE_TABLE_FIELDS, DOCTYPES_FOR_DOCTYPE,
+    META_DEFAULT_FIELDS, NO_VALUE_FIELDS, SPECIAL_DOCTYPES, TABLE_FIELDS, is_data_fieldtype,
+    is_no_value_fieldtype, is_table_fieldtype,
+};
 
 /// `model/meta.py:_serialize`: nilai atribut dipertahankan bila `None` (hanya saat `no_nulls=False`) atau
 /// `isinstance(value, str | int | float | datetime)`. `bool` termasuk `int`. `date` dan `timedelta` bukan
@@ -265,6 +165,69 @@ pub struct DocMeta {
     pub extra_attrs: IndexMap<String, Value>,
     /// `None` untuk special doctypes (key tidak ada di JSON).
     pub is_large_table: Option<bool>,
+    /// `get_table_columns(self.name)` (urutan ordinal) untuk special doctype yang tabelnya ada; diisi loader,
+    /// dipakai [`DocMeta::valid_columns`]. `None` untuk DocType lain (dan special doctype tanpa tabel, hanya
+    /// saat install). Tidak diserialisasi.
+    pub table_columns: Option<Arc<Vec<String>>>,
+}
+
+/// Field hasil helper meta yang bisa berupa baris DocField atau `frappe._dict` sintetis upstream
+/// (`Meta.standard_set_once_fields`, field `name` di `get_global_search_fields`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FieldRef<'a> {
+    Row(&'a MetaRow),
+    Std {
+        fieldname: &'static str,
+        fieldtype: &'static str,
+        label: Option<&'static str>,
+    },
+}
+
+impl<'a> FieldRef<'a> {
+    pub fn fieldname(&self) -> Option<&'a str> {
+        match self {
+            FieldRef::Row(r) => r.fieldname(),
+            FieldRef::Std { fieldname, .. } => Some(fieldname),
+        }
+    }
+
+    pub fn fieldtype(&self) -> &'a str {
+        match self {
+            FieldRef::Row(r) => r.fieldtype(),
+            FieldRef::Std { fieldtype, .. } => fieldtype,
+        }
+    }
+
+    /// `df.get("label")`.
+    pub fn label(&self) -> Option<&'a str> {
+        match self {
+            FieldRef::Row(r) => r.get_str("label"),
+            FieldRef::Std { label, .. } => *label,
+        }
+    }
+}
+
+/// `df.permlevel` / `perm.permlevel` sebagai nilai Python untuk keanggotaan himpunan: kolom `permlevel` bertipe
+/// int di DB, NULL dipertahankan sebagai `None` (docs/m2/meta.md jebakan 8: jangan dinormalkan ke 0). Nilai
+/// non-int lain diperlakukan seperti NULL.
+pub fn permlevel_of(row: &MetaRow) -> Option<i64> {
+    match row.get("permlevel") {
+        Some(Value::Int(i)) => Some(*i),
+        Some(Value::Float(f)) if f.is_finite() && f.fract() == 0.0 => Some(*f as i64),
+        Some(Value::Json(Json::Bool(b))) => Some(i64::from(*b)),
+        Some(Value::Json(Json::Number(n))) => n.as_i64(),
+        _ => None,
+    }
+}
+
+/// `model/meta.py:_get_fetch_from_link_fieldname(df)`: bagian sebelum titik pertama `fetch_from`, bila field
+/// bernilai dan `fetch_from` memuat titik.
+pub fn fetch_from_link_fieldname(df: &MetaRow) -> Option<&str> {
+    if is_no_value_fieldtype(df.fieldtype()) {
+        return None;
+    }
+    let fetch_from = df.get_str("fetch_from").filter(|s| !s.is_empty())?;
+    fetch_from.split_once('.').map(|(link, _)| link)
 }
 
 impl DocMeta {
@@ -280,6 +243,7 @@ impl DocMeta {
             states: Vec::new(),
             extra_attrs: IndexMap::new(),
             is_large_table: None,
+            table_columns: None,
         }
     }
 
@@ -406,9 +370,16 @@ impl DocMeta {
             .collect()
     }
 
-    /// `meta._valid_columns` untuk DocType bukan special: `default_fields` + fieldname bertipe data yang tidak
-    /// virtual (+ `parent*` untuk child). Special doctypes memakai kolom tabel (dihitung loader).
+    /// `model/meta.py:Meta._valid_columns` (`get_valid_columns`). Special doctype yang tabelnya ada
+    /// ([`DocMeta::table_columns`] diisi loader): kolom tabel dalam urutan ordinal tanpa `_comments` (DocType 89
+    /// kolom termasuk `_last_update`, `colour`, `_user_tags`; temuan review M1 QRY-1). Selain itu
+    /// `default_fields` + fieldname bertipe data yang tidak virtual (+ `parent*` untuk child).
     pub fn valid_columns(&self) -> Vec<String> {
+        if self.is_special()
+            && let Some(cols) = &self.table_columns
+        {
+            return cols.iter().filter(|c| *c != "_comments").cloned().collect();
+        }
         let mut out: Vec<String> = META_DEFAULT_FIELDS
             .iter()
             .map(|s| (*s).to_owned())
@@ -442,6 +413,282 @@ impl DocMeta {
             out.extend(CHILD_TABLE_FIELDS.iter().map(|s| (*s).to_owned()));
         }
         out
+    }
+
+    /// `self.get("fields", {"fieldtype": ft})`.
+    fn fields_of_type<'a>(&'a self, fieldtype: &'a str) -> impl Iterator<Item = &'a MetaRow> + 'a {
+        self.fields
+            .iter()
+            .filter(move |f| f.fieldtype() == fieldtype)
+    }
+
+    /// `Meta.get_link_fields`: `fieldtype == "Link"` dan `options != "[Select]"` (options None lolos).
+    pub fn link_fields(&self) -> Vec<&MetaRow> {
+        self.fields_of_type("Link")
+            .filter(|f| f.options() != Some("[Select]"))
+            .collect()
+    }
+
+    /// `Meta.get_dynamic_link_fields`.
+    pub fn dynamic_link_fields(&self) -> Vec<&MetaRow> {
+        self.fields_of_type("Dynamic Link").collect()
+    }
+
+    /// `Meta.get_data_fields`.
+    pub fn data_fields(&self) -> Vec<&MetaRow> {
+        self.fields_of_type("Data").collect()
+    }
+
+    /// `Meta.get_phone_fields`.
+    pub fn phone_fields(&self) -> Vec<&MetaRow> {
+        self.fields_of_type("Phone").collect()
+    }
+
+    /// `Meta.get_select_fields`: `Select` dengan `options not in ("[Select]", "Loading...")` (None lolos).
+    pub fn select_fields(&self) -> Vec<&MetaRow> {
+        self.fields_of_type("Select")
+            .filter(|f| !matches!(f.options(), Some("[Select]" | "Loading...")))
+            .collect()
+    }
+
+    /// `Meta.get_image_fields` (`Attach Image`).
+    pub fn image_fields(&self) -> Vec<&MetaRow> {
+        self.fields_of_type("Attach Image").collect()
+    }
+
+    /// `Meta.get_code_fields`.
+    pub fn code_fields(&self) -> Vec<&MetaRow> {
+        self.fields_of_type("Code").collect()
+    }
+
+    /// `Meta.get_custom_fields`: baris dari Custom Field.
+    pub fn custom_fields(&self) -> Vec<&MetaRow> {
+        self.fields.iter().filter(|f| f.is_custom_field()).collect()
+    }
+
+    /// `Meta.get_search_fields`: `(search_fields or "name").split(",")` lalu `strip()`, `name` ditambahkan bila
+    /// belum ada. Duplikat dan nama tak dikenal tidak dibuang.
+    pub fn search_fields(&self) -> Vec<String> {
+        let raw = self
+            .get_str("search_fields")
+            .filter(|s| !s.is_empty())
+            .unwrap_or("name");
+        let mut out: Vec<String> = raw.split(',').map(|s| s.trim().to_owned()).collect();
+        if !out.iter().any(|f| f == "name") {
+            out.push("name".to_owned());
+        }
+        out
+    }
+
+    /// `Meta.get_select_fieldnames(with_virtual_fields)`: search fields, ditambah `title_field` bila
+    /// `show_title_field_in_link`; title field ber-permlevel (atau virtual saat `with_virtual = false`) justru
+    /// dibuang dari daftar.
+    pub fn select_fieldnames(&self, with_virtual: bool) -> Vec<String> {
+        let mut fieldnames = self.search_fields();
+        let title = if self.truthy("show_title_field_in_link") {
+            self.get_str("title_field")
+                .filter(|s| !s.is_empty())
+                .and_then(|t| self.get_field(t))
+        } else {
+            None
+        };
+        let Some(title) = title else {
+            return fieldnames;
+        };
+        let title_name = title.fieldname().unwrap_or_default();
+        if title.truthy("permlevel") || (title.truthy("is_virtual") && !with_virtual) {
+            fieldnames.retain(|f| f != title_name);
+            return fieldnames;
+        }
+        if !fieldnames.iter().any(|f| f == title_name) {
+            fieldnames.push(title_name.to_owned());
+        }
+        fieldnames
+    }
+
+    /// `Meta.get_title_field`: `title_field` truthy, lalu `"title"` bila field itu ada, lalu `"name"`.
+    pub fn title_field(&self) -> String {
+        if let Some(t) = self.get_str("title_field").filter(|s| !s.is_empty()) {
+            return t.to_owned();
+        }
+        if self.has_field("title") {
+            return "title".to_owned();
+        }
+        "name".to_owned()
+    }
+
+    /// `Meta.get_list_fields`: `name` + field `in_list_view` bertipe data, + atribut `title_field` (bukan
+    /// `get_title_field`) di akhir bila belum ada.
+    pub fn list_fields(&self) -> Vec<String> {
+        let mut out = vec!["name".to_owned()];
+        out.extend(
+            self.fields
+                .iter()
+                .filter(|d| d.truthy("in_list_view") && is_data_fieldtype(d.fieldtype()))
+                .filter_map(|d| d.fieldname().map(str::to_owned)),
+        );
+        if let Some(t) = self.get_str("title_field").filter(|s| !s.is_empty())
+            && !out.iter().any(|f| f == t)
+        {
+            out.push(t.to_owned());
+        }
+        out
+    }
+
+    /// `Meta.get_global_search_fields`: `in_global_search == 1` dan bukan no-value, + field sintetis
+    /// `{fieldname: name, fieldtype: Data, label: Name}` bila `show_name_in_global_search`.
+    pub fn global_search_fields(&self) -> Vec<FieldRef<'_>> {
+        let mut out: Vec<FieldRef<'_>> = self
+            .fields
+            .iter()
+            .filter(|d| d.get_int("in_global_search") == 1 && !is_no_value_fieldtype(d.fieldtype()))
+            .map(FieldRef::Row)
+            .collect();
+        if self.truthy("show_name_in_global_search") {
+            out.push(FieldRef::Std {
+                fieldname: "name",
+                fieldtype: "Data",
+                label: Some("Name"),
+            });
+        }
+        out
+    }
+
+    /// `Meta.get_high_permlevel_fields`: `(df.permlevel or 0) > 0`, termasuk break dan Table.
+    pub fn high_permlevel_fields(&self) -> Vec<&MetaRow> {
+        self.fields
+            .iter()
+            .filter(|d| d.get_int("permlevel") > 0)
+            .collect()
+    }
+
+    /// `Meta.get_fieldnames_with_value(with_field_meta=True, with_virtual_fields)`: field yang bukan
+    /// `NO_VALUE_FIELDS` (fieldtype tak dikenal ikut); field virtual dibuang kecuali `with_virtual`.
+    pub fn fieldnames_with_value(&self, with_virtual: bool) -> Vec<&MetaRow> {
+        self.fields
+            .iter()
+            .filter(|d| {
+                !is_no_value_fieldtype(d.fieldtype()) && (with_virtual || !d.truthy("is_virtual"))
+            })
+            .collect()
+    }
+
+    /// `Meta.get_set_only_once_fields`: `set_only_once == 1`, lalu `creation` (Datetime) dan `owner` (Data) dari
+    /// `standard_set_once_fields` bila fieldname itu belum ada.
+    pub fn set_only_once_fields(&self) -> Vec<FieldRef<'_>> {
+        let mut out: Vec<FieldRef<'_>> = self
+            .fields
+            .iter()
+            .filter(|d| d.get_int("set_only_once") == 1)
+            .map(FieldRef::Row)
+            .collect();
+        for (fieldname, fieldtype) in [("creation", "Datetime"), ("owner", "Data")] {
+            if !out.iter().any(|f| f.fieldname() == Some(fieldname)) {
+                out.push(FieldRef::Std {
+                    fieldname,
+                    fieldtype,
+                    label: None,
+                });
+            }
+        }
+        out
+    }
+
+    /// `Meta.get_fields_to_fetch(link_fieldname)`: field ber-`fetch_from` `"<link>.<x>"` untuk satu field link,
+    /// atau (None) untuk semua field Link meta ini ([`DocMeta::link_fields`]).
+    pub fn fields_to_fetch(&self, link_fieldname: Option<&str>) -> Vec<&MetaRow> {
+        match link_fieldname {
+            Some(link) => self
+                .fields
+                .iter()
+                .filter(|d| fetch_from_link_fieldname(d) == Some(link))
+                .collect(),
+            None => {
+                let links: Vec<&str> = self
+                    .link_fields()
+                    .into_iter()
+                    .filter_map(MetaRow::fieldname)
+                    .collect();
+                self.fields
+                    .iter()
+                    .filter(|d| fetch_from_link_fieldname(d).is_some_and(|l| links.contains(&l)))
+                    .collect()
+            }
+        }
+    }
+
+    /// `Meta.get_label(fieldname)`: label field apa adanya (`None` bila label field NULL), lalu
+    /// `DEFAULT_FIELD_LABELS`, lalu `"No Label"`.
+    pub fn label(&self, fieldname: &str) -> Option<String> {
+        if let Some(df) = self.get_field(fieldname) {
+            return df.get_str("label").map(str::to_owned);
+        }
+        Some(
+            default_field_label(fieldname)
+                .unwrap_or("No Label")
+                .to_owned(),
+        )
+    }
+
+    /// `Meta.get_naming_series_options`: `options` field `naming_series` dipecah `\n` (`""` -> `[""]`), atau `[]`.
+    pub fn naming_series_options(&self) -> Vec<String> {
+        match self.get_field("naming_series") {
+            Some(df) => df
+                .options()
+                .unwrap_or("")
+                .split('\n')
+                .map(str::to_owned)
+                .collect(),
+            None => Vec::new(),
+        }
+    }
+
+    /// `Meta.is_nested_set`: punya field `lft` dan `rgt`.
+    pub fn is_nested_set(&self) -> bool {
+        self.has_field("lft") && self.has_field("rgt")
+    }
+
+    /// `Meta.get_permissions(parenttype)`: child table dengan parenttype memakai permission meta parent
+    /// (pemanggil memberi `parent` = `get_meta(parenttype)`), selain itu permission sendiri.
+    pub fn permissions_for<'a>(&'a self, parent: Option<&'a DocMeta>) -> &'a [MetaRow] {
+        match parent {
+            Some(p) if self.istable() => &p.permissions,
+            _ => &self.permissions,
+        }
+    }
+
+    /// `Meta.get_permlevel_access(permission_type, parenttype, user)` tanpa DB: permlevel unik (urutan
+    /// kemunculan) dari baris [`DocMeta::permissions_for`] yang `role`-nya ada di `roles` (`frappe.get_roles(user)`,
+    /// diberi pemanggil) dan `perm.get(ptype)` truthy. Baris `if_owner` ikut. NULL dipertahankan sebagai `None`.
+    pub fn permlevel_access(
+        &self,
+        ptype: &str,
+        roles: &[String],
+        parent: Option<&DocMeta>,
+    ) -> Vec<Option<i64>> {
+        let mut out: Vec<Option<i64>> = Vec::new();
+        for perm in self.permissions_for(parent) {
+            let role_ok = perm
+                .get_str("role")
+                .is_some_and(|r| roles.iter().any(|x| x == r));
+            if role_ok && perm.truthy(ptype) {
+                let level = permlevel_of(perm);
+                if !out.contains(&level) {
+                    out.push(level);
+                }
+            }
+        }
+        out
+    }
+
+    /// Bagian murni `Meta.get_masked_fields(parenttype)`: field ber-`mask` yang permlevel-nya tidak ada di
+    /// `mask_access` (= [`DocMeta::permlevel_access`] `"mask"` untuk session user). Aturan Administrator (`[]`) dan
+    /// cache per user ada di pemanggil (`karat-perm`).
+    pub fn masked_fields(&self, mask_access: &[Option<i64>]) -> Vec<&MetaRow> {
+        self.fields
+            .iter()
+            .filter(|df| df.truthy("mask") && !mask_access.contains(&permlevel_of(df)))
+            .collect()
     }
 
     /// Bagian pertama `_serialize(meta, no_nulls)`: atribut dalam urutan `__dict__` sampai `is_large_table`.
@@ -617,5 +864,235 @@ mod tests {
             ]
         );
         assert!(m.valid_fields().contains(&"v".to_owned()));
+    }
+
+    fn df(kv: &[(&str, Value)]) -> MetaRow {
+        row("DocField", kv)
+    }
+
+    fn s(v: &str) -> Value {
+        Value::from(v)
+    }
+
+    #[test]
+    fn valid_columns_special_dari_kolom_tabel() {
+        let mut m = DocMeta::new("Module Def");
+        m.fields.push(df(&[
+            ("fieldname", s("module_name")),
+            ("fieldtype", s("Data")),
+        ]));
+        let cols = ["name", "creation", "module_name", "_user_tags", "_comments"];
+        m.table_columns = Some(Arc::new(cols.iter().map(|c| (*c).to_owned()).collect()));
+        assert_eq!(
+            m.valid_columns(),
+            ["name", "creation", "module_name", "_user_tags"]
+        );
+        // `valid_fields` tetap rumus field.
+        assert_eq!(m.valid_fields().len(), 8);
+        // Bukan special: kolom tabel diabaikan.
+        m.name = "KT Simple".into();
+        assert_eq!(m.valid_columns().len(), 8);
+    }
+
+    #[test]
+    fn helper_filter_field() {
+        let mut m = DocMeta::new("X");
+        m.attrs.insert("search_fields".into(), s("title, status"));
+        m.attrs.insert("title_field".into(), s("title"));
+        m.attrs
+            .insert("show_title_field_in_link".into(), Value::Int(1));
+        m.fields = vec![
+            df(&[
+                ("fieldname", s("title")),
+                ("fieldtype", s("Data")),
+                ("in_list_view", Value::Int(1)),
+                ("in_global_search", Value::Int(1)),
+            ]),
+            df(&[
+                ("fieldname", s("status")),
+                ("fieldtype", s("Select")),
+                ("options", s("A\nB")),
+                ("permlevel", Value::Int(1)),
+            ]),
+            df(&[
+                ("fieldname", s("sel")),
+                ("fieldtype", s("Select")),
+                ("options", s("[Select]")),
+            ]),
+            df(&[("fieldname", s("user")), ("fieldtype", s("Link"))]),
+            df(&[
+                ("fieldname", s("any")),
+                ("fieldtype", s("Link")),
+                ("options", s("[Select]")),
+            ]),
+            df(&[
+                ("fieldname", s("user_name")),
+                ("fieldtype", s("Data")),
+                ("fetch_from", s("user.full_name")),
+                ("set_only_once", Value::Int(1)),
+            ]),
+            df(&[
+                ("fieldname", s("sb")),
+                ("fieldtype", s("Section Break")),
+                ("in_global_search", Value::Int(1)),
+                ("fetch_from", s("user.x")),
+                ("permlevel", Value::Int(2)),
+            ]),
+            df(&[
+                ("fieldname", s("naming_series")),
+                ("fieldtype", s("Select")),
+                ("options", s("A-.##\nB-.##")),
+            ]),
+            df(&[
+                ("fieldname", s("v")),
+                ("fieldtype", s("Data")),
+                ("is_virtual", Value::Int(1)),
+            ]),
+            df(&[("fieldname", s("odd")), ("fieldtype", s("Fancy Type"))]),
+        ];
+        let names = |rows: Vec<&MetaRow>| -> Vec<String> {
+            rows.iter()
+                .filter_map(|r| r.fieldname().map(str::to_owned))
+                .collect()
+        };
+        assert_eq!(names(m.link_fields()), ["user"]);
+        assert_eq!(names(m.select_fields()), ["status", "naming_series"]);
+        assert_eq!(m.search_fields(), ["title", "status", "name"]);
+        // title permlevel 0: ditambahkan bila belum ada (sudah ada).
+        assert_eq!(m.select_fieldnames(true), ["title", "status", "name"]);
+        assert_eq!(m.title_field(), "title");
+        assert_eq!(m.list_fields(), ["name", "title"]);
+        let gs: Vec<_> = m
+            .global_search_fields()
+            .iter()
+            .filter_map(FieldRef::fieldname)
+            .collect();
+        assert_eq!(gs, ["title"]);
+        assert_eq!(names(m.high_permlevel_fields()), ["status", "sb"]);
+        // Fieldtype tak dikenal ikut "bernilai"; virtual dibuang kecuali diminta.
+        assert!(names(m.fieldnames_with_value(false)).contains(&"odd".to_owned()));
+        assert!(!names(m.fieldnames_with_value(false)).contains(&"v".to_owned()));
+        assert!(names(m.fieldnames_with_value(true)).contains(&"v".to_owned()));
+        let once: Vec<_> = m
+            .set_only_once_fields()
+            .iter()
+            .filter_map(FieldRef::fieldname)
+            .collect();
+        assert_eq!(once, ["user_name", "creation", "owner"]);
+        assert_eq!(names(m.fields_to_fetch(None)), ["user_name"]);
+        assert_eq!(names(m.fields_to_fetch(Some("user"))), ["user_name"]);
+        assert_eq!(m.label("title"), None);
+        assert_eq!(m.label("modified_by").as_deref(), Some("Last Updated By"));
+        assert_eq!(m.label("zzz").as_deref(), Some("No Label"));
+        assert_eq!(m.naming_series_options(), ["A-.##", "B-.##"]);
+        assert!(!m.is_nested_set());
+    }
+
+    #[test]
+    fn select_fieldnames_title_permlevel_dibuang() {
+        let mut m = DocMeta::new("X");
+        m.attrs.insert("search_fields".into(), s("title"));
+        m.attrs.insert("title_field".into(), s("title"));
+        m.attrs
+            .insert("show_title_field_in_link".into(), Value::Int(1));
+        m.fields = vec![df(&[
+            ("fieldname", s("title")),
+            ("fieldtype", s("Data")),
+            ("permlevel", Value::Int(1)),
+        ])];
+        assert_eq!(m.select_fieldnames(true), ["name"]);
+        // Tanpa search_fields: `name` saja; title_field tanpa field -> tidak ditambah.
+        let mut m = DocMeta::new("Y");
+        m.attrs.insert("title_field".into(), s("subject"));
+        m.attrs
+            .insert("show_title_field_in_link".into(), Value::Int(1));
+        assert_eq!(m.select_fieldnames(true), ["name"]);
+        assert_eq!(m.title_field(), "subject");
+        assert_eq!(m.list_fields(), ["name", "subject"]);
+    }
+
+    #[test]
+    fn permlevel_access_dan_mask() {
+        let perm = |role: &str, level: Value, read: i64, mask: i64| {
+            row(
+                "DocPerm",
+                &[
+                    ("role", s(role)),
+                    ("permlevel", level),
+                    ("read", Value::Int(read)),
+                    ("mask", Value::Int(mask)),
+                ],
+            )
+        };
+        let mut parent = DocMeta::new("P");
+        parent.permissions = vec![
+            perm("KT User", Value::Int(0), 1, 0),
+            perm("KT User", Value::Int(1), 1, 0),
+            perm("KT User", Value::Int(0), 1, 1),
+            perm("Other", Value::Int(2), 1, 1),
+            perm("KT User", Value::Null, 1, 0),
+        ];
+        let roles = vec!["KT User".to_owned(), "All".to_owned()];
+        assert_eq!(
+            parent.permlevel_access("read", &roles, None),
+            [Some(0), Some(1), None]
+        );
+        assert_eq!(parent.permlevel_access("mask", &roles, None), [Some(0)]);
+        assert!(parent.permlevel_access("write", &roles, None).is_empty());
+
+        // Child: tanpa parent memakai permission sendiri (kosong), dengan parent memakai milik parent.
+        let mut child = DocMeta::new("C");
+        child.attrs.insert("istable".into(), Value::Int(1));
+        assert!(child.permlevel_access("read", &roles, None).is_empty());
+        assert_eq!(
+            child.permlevel_access("read", &roles, Some(&parent)),
+            [Some(0), Some(1), None]
+        );
+        // `get_permissions(parenttype)` untuk non-child mengabaikan parent.
+        assert_eq!(parent.permissions_for(Some(&child)).len(), 5);
+
+        parent.fields = vec![
+            df(&[
+                ("fieldname", s("a")),
+                ("permlevel", Value::Int(0)),
+                ("mask", Value::Int(1)),
+            ]),
+            df(&[
+                ("fieldname", s("b")),
+                ("permlevel", Value::Int(1)),
+                ("mask", Value::Int(1)),
+            ]),
+            df(&[
+                ("fieldname", s("c")),
+                ("permlevel", Value::Int(1)),
+                ("mask", Value::Int(0)),
+            ]),
+            df(&[
+                ("fieldname", s("d")),
+                ("permlevel", Value::Null),
+                ("mask", Value::Int(1)),
+            ]),
+        ];
+        let access = parent.permlevel_access("mask", &roles, None);
+        let masked: Vec<_> = parent
+            .masked_fields(&access)
+            .iter()
+            .filter_map(|r| r.fieldname())
+            .collect();
+        // `None not in {0}`: field ber-permlevel NULL ikut di-mask.
+        assert_eq!(masked, ["b", "d"]);
+    }
+
+    #[test]
+    fn fetch_from_link() {
+        let d = df(&[
+            ("fieldtype", s("Data")),
+            ("fetch_from", s("customer.customer_name")),
+        ]);
+        assert_eq!(fetch_from_link_fieldname(&d), Some("customer"));
+        let d = df(&[("fieldtype", s("Data")), ("fetch_from", s("customer"))]);
+        assert_eq!(fetch_from_link_fieldname(&d), None);
+        let d = df(&[("fieldtype", s("HTML")), ("fetch_from", s("a.b"))]);
+        assert_eq!(fetch_from_link_fieldname(&d), None);
     }
 }

@@ -1,4 +1,4 @@
-//! Value, Document, DocMeta, tipe error dan pemetaannya ke HTTP, config site, Ctx.
+//! Value, Document, DocMeta, konstanta `frappe.model`, tipe error dan pemetaannya ke HTTP, config site, Ctx.
 
 pub mod apps;
 pub mod clock;
@@ -11,6 +11,7 @@ pub mod extensions;
 pub mod json;
 pub mod messages;
 pub mod meta;
+pub mod model;
 pub mod pystr;
 pub mod random;
 pub mod request;
@@ -30,7 +31,7 @@ pub use document::Document;
 pub use error::{ExcType, FrappeError, FrappeResult};
 pub use extensions::Extensions;
 pub use messages::{Message, MsgPrint};
-pub use meta::{DocMeta, MetaRow};
+pub use meta::{DocMeta, FieldRef, MetaRow};
 pub use request::RequestHead;
 pub use settings::SingleDoc;
 pub use site::Site;
