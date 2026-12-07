@@ -10,9 +10,22 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+karat-core = { path = "../karat-core" }
+karat-db = { path = "../karat-db" }
 karat-http = { path = "../karat-http" }
 argon2.workspace = true
 base64.workspace = true
 pbkdf2.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
+sqlx.workspace = true
 thiserror.workspace = true
+time.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+time = { workspace = true, features = ["macros"] }
+tower.workspace = true

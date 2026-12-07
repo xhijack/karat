@@ -4,26 +4,26 @@ Setiap dependency baru wajib punya baris di sini. Timbang terhadap NFR-6 (waktu 
 
 | Crate | Dipakai di | Alasan |
 | --- | --- | --- |
-| tokio | karat-http, karat-db, karat-cli, karat-difftest | Runtime async (D4), sinyal SIGINT/SIGTERM (NFR-3). karat-difftest: fitur `time` untuk timeout request |
-| axum | karat-http, karat-cli, karat-desk, karat-realtime | HTTP server (D4). Crate fitur memakai `axum::Router` untuk `routes()` (kontrak komposisi M1) |
-| tower | karat-http (dev) | `ServiceExt::oneshot` untuk test router |
-| serde, serde_json | karat-core, karat-db, karat-http, karat-difftest | JSON API. Fitur `preserve_order` (urutan sisip dict Python, D-11) dan `float_roundtrip` (parse float dibulatkan benar seperti `orjson.loads`) aktif workspace-wide |
+| tokio | karat-http, karat-db, karat-cli, karat-difftest, karat-auth | Runtime async (D4), sinyal SIGINT/SIGTERM (NFR-3). karat-difftest: fitur `time` untuk timeout request. karat-auth: `spawn_blocking` untuk PBKDF2; uji DB memakai fitur `sync` dan `time` |
+| axum | karat-http, karat-cli, karat-desk, karat-realtime, karat-auth (dev) | HTTP server (D4). Crate fitur memakai `axum::Router` untuk `routes()` (kontrak komposisi M1) |
+| tower | karat-http (dev), karat-auth (dev) | `ServiceExt::oneshot` untuk test router |
+| serde, serde_json | karat-core, karat-db, karat-http, karat-difftest, karat-auth | JSON API. Fitur `preserve_order` (urutan sisip dict Python, D-11) dan `float_roundtrip` (parse float dibulatkan benar seperti `orjson.loads`) aktif workspace-wide |
 | serde_yaml_ng | karat-difftest | Format skenario YAML. `serde_yaml` sudah tidak dirawat |
 | walkdir | karat-difftest | Menelusuri `scenarios/` |
 | clap | karat-cli, karat-difftest | CLI (FR-CLI) |
 | anyhow | karat-cli, bin karat-difftest | Error di binary saja (NFR-5) |
 | thiserror | karat-core, karat-db, karat-http, karat-auth, karat-difftest (lib) | Error bertipe di library (NFR-5) |
-| tracing | karat-core, karat-db, karat-http, karat-cli | Span per request, log query lambat > 200 ms (NFR-4) |
+| tracing | karat-core, karat-db, karat-http, karat-cli, karat-auth | Span per request, log query lambat > 200 ms (NFR-4) |
 | tracing-subscriber | karat-cli | Log JSON (NFR-4) |
 
-| time | karat-core, karat-db, karat-http, karat-difftest | Date, Datetime, Time (Duration) presisi mikrodetik. `chrono` ditolak: unmaintained (RUSTSEC-2026-0543), dan sqlx tidak mendukung jiff |
+| time | karat-core, karat-db, karat-http, karat-difftest, karat-auth | Date, Datetime, Time (Duration) presisi mikrodetik. `chrono` ditolak: unmaintained (RUSTSEC-2026-0543), dan sqlx tidak mendukung jiff |
 | indexmap | karat-core, karat-db, karat-difftest | Urutan field dokumen dan kolom hasil query tetap stabil. karat-difftest: fitur `serde` untuk map skenario YAML berurutan |
-| sqlx (mysql, runtime-tokio, time) | karat-core, karat-db, karat-http, karat-difftest | Akses MariaDB tanpa macro compile-time (D5). `karat-core::Tx` membungkus transaksi request (D-13). karat-difftest: dump tabel `db_check` lewat protokol teks |
+| sqlx (mysql, runtime-tokio, time) | karat-core, karat-db, karat-http, karat-difftest, karat-auth | Akses MariaDB tanpa macro compile-time (D5). `karat-core::Tx` membungkus transaksi request (D-13). karat-difftest: dump tabel `db_check` lewat protokol teks |
 | jiff (std, tzdb-zoneinfo, tzdb-bundle-always) | karat-core | Konversi zona IANA untuk `Ctx::now()` (D-2). Hanya di modul `clock`; nilai tetap bertipe `time`. Database zona dari `/usr/share/zoneinfo` (sama dengan Python `zoneinfo`), cadangan bundel bila sistem tidak punya. Lisensi Unlicense OR MIT |
 | getrandom (std) | karat-core | CSPRNG OS untuk `generate_hash` (`__frappe_exc_id`, sid, token CSRF). Sudah transitif lewat sqlx |
 | http | karat-core | `HeaderMap` di `RequestHead` dan header respons kustom `Ctx` tanpa membuat karat-core bergantung pada axum. Sudah transitif lewat axum |
 
-| pbkdf2 (hmac, sha2), sha2 | karat-auth | Verifikasi hash `pbkdf2_sha256` passlib dari `__Auth` (D13, FR-AUTH-5) |
+| pbkdf2 (hmac, sha2), sha2 | karat-auth | Verifikasi hash `pbkdf2_sha256` passlib dari `__Auth` (D13, FR-AUTH-5). `sha2` juga untuk `hash_sid` (`tabSessions.sid` = sha256 hex sid) |
 | argon2 | karat-auth | Verifikasi hash `argon2` passlib (format PHC) |
 | base64 | karat-auth | Decode varian "ab64" passlib |
 

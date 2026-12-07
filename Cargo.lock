@@ -883,11 +883,20 @@ name = "karat-auth"
 version = "0.0.0"
 dependencies = [
  "argon2",
+ "axum",
  "base64 0.23.1",
+ "karat-core",
+ "karat-db",
  "karat-http",
  "pbkdf2",
+ "serde_json",
  "sha2",
+ "sqlx",
  "thiserror",
+ "time",
+ "tokio",
+ "tower",
+ "tracing",
 ]
 
 [[package]]

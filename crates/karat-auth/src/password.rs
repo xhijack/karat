@@ -4,7 +4,8 @@
 //! (`frappe/utils/password.py`). Format `pbkdf2_sha256` passlib BUKAN PHC standar:
 //! `$pbkdf2-sha256$<rounds>$<salt>$<checksum>` dengan base64 varian "ab64" passlib
 //! (alfabet base64 standar, `+` diganti `.`, tanpa padding). Checksum = PBKDF2-HMAC-SHA256 32 byte.
-//! Hash `argon2` passlib berformat PHC standar, diverifikasi dengan crate `argon2`.
+//! Hash `argon2` passlib berformat PHC standar, diverifikasi dengan crate `argon2` (DEV-7: oracle tidak punya
+//! backend argon2 dan menjawab 500).
 
 use argon2::password_hash::PasswordVerifier;
 use argon2::password_hash::phc::PasswordHash;
@@ -70,6 +71,31 @@ mod tests {
     fn pbkdf2_passlib() {
         assert_eq!(verify("admin", PBKDF2_ADMIN.trim()), Ok(true));
         assert_eq!(verify("admin2", PBKDF2_ADMIN.trim()), Ok(false));
+    }
+
+    /// Vektor sintetis dari passlib 1.7.4 di container oracle dengan salt tetap (docs/m1/auth.md §2.3): `.` di
+    /// salt (ab64), UTF-8, dan rounds bukan default.
+    #[test]
+    fn pbkdf2_vektor_passlib() {
+        let v = [
+            (
+                "admin",
+                "$pbkdf2-sha256$29000$AAECAwQFBgcICQoLDA0ODw$5EJZlrUPCwAmv8JIxB7YNaW2ZjsgVO/AslumxSB26h4",
+            ),
+            (
+                "Karat#Test1",
+                "$pbkdf2-sha256$29000$.//..//..//..//..//..w$N1mA7OnMLuNjl4an5vGoDcFNYGqm2h8XH604nrzKySI",
+            ),
+            (
+                "pässwörd",
+                "$pbkdf2-sha256$1000$AAAAAAAAAAAAAAAAAAAAAA$6Uha06VCeUunY2NxfQyx91yAL72bYawHblFyIfgv6PY",
+            ),
+        ];
+        for (pwd, hash) in v {
+            assert_eq!(verify(pwd, hash), Ok(true), "{pwd}");
+            assert_eq!(verify("wrong", hash), Ok(false), "{pwd}");
+            assert_eq!(verify(&pwd.to_uppercase(), hash), Ok(false), "{pwd}");
+        }
     }
 
     #[test]
