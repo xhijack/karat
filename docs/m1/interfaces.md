@@ -144,11 +144,10 @@ yang hanya menerima `Ctx` (pipeline memasukkannya ke `ctx.ext` di setiap request
 - `www::register` memasang renderer website `WebMatch::Any` (`website.serve.get_response`): `/login`, `/`
   (Guest), `/website_script.js`, `/desk`, `/desk/*`, redirect `website_redirects`/`route_redirects`; path lain
   D-4 (`S-WWW-01`).
-- **Untuk tahap boot**: `www::desk::render(ctx, "desk")` sudah menangani Guest (301) dan Website User (403), lalu
-  memanggil `www::desk::session_boot(ctx)` (sekarang D-4, `S-WWW-12`). Isi fungsi itu dengan
-  `frappe.sessions.get()` (boot JSON `serde_json::Value`, urutan key upstream). `www::desk::render_with_boot(ctx,
-  page_name, boot)` membuat/membaca token CSRF (`karat_auth::get_or_create_csrf_token`, commit), menyusun
-  konteks `desk.py` (hooks `app_include_*`, `sounds`, `desk_theme` dari `boot.desk_theme`), merender
+- `www::desk::render(ctx, "desk")` menangani Guest (301) dan Website User (403), lalu memanggil
+  `www::desk::session_boot(ctx)` = `karat_desk::boot::sessions_get` (tahap S5, lihat "Boot Desk" di bawah).
+  `www::desk::render_with_boot(ctx, page_name, boot)` membuat/membaca token CSRF
+  (`karat_auth::get_or_create_csrf_token`, commit), menyusun konteks `desk.py` (hooks `app_include_*`, `sounds`, `desk_theme` dari `boot.desk_theme`), merender
   `www/desk.html`, dan mengisi header `Link`/`X-Page-Name`. Boot diserialisasi `orjson_dumps` apa adanya
   (`BootJson`, tanpa escape `</script>`, www §6.13).
 - Render murni tanpa DB (uji): `www::env::build(AppFiles, assets_dir, &installed) -> WwwEnv`,
@@ -160,6 +159,28 @@ yang hanya menerima `Ctx` (pipeline memasukkannya ke `ctx.ext` di setiap request
 - Hasil halaman: `www::Page { status, page_name, mimetype, body, link, location }` -> `into_response()`
   (`build_response`: `X-Page-Name`, `X-From-Cache: False`, `Link` kecuali 404, `Location` lewat `iri_to_uri`).
   `Cache-Control` dan cookie ditambahkan `process_response` (`ctx.response_headers` untuk `public`).
+
+## Boot Desk (tahap S5)
+
+`karat_desk::boot` (FR-DESK-2, [boot.md](boot.md)): port `sessions.py:get` dan `boot.py:get_bootinfo`.
+
+| Fungsi | Upstream |
+| --- | --- |
+| `boot::sessions_get(ctx) -> FrappeResult<Json>` | `frappe.sessions.get()`: boot segar untuk `ctx.user`, urutan key upstream, `ctx.lang` = `get_user_lang` (`set_user_lang`). Satu-satunya tulisan: `last_known_versions` NULL (gaps C6) di transaksi request, ter-commit oleh pembuatan CSRF |
+| `boot::user::{get_roles, build_permissions, load_user, user_info, active_domains, doctype_ptype_map}` | `permissions.py:get_roles`, `utils/user.py:UserPermissions.build_permissions`/`load_user`, `add_user_info`, `domain_settings.py:get_active_domains`, `permission_type.py:get_doctype_ptype_map`. `PermLists` = 17 list `can_*` (isi boot, bukan penegakan permission) |
+| `boot::defaults::{get_defaults_for, get_defaults, get_default, listify}` | `defaults.py:get_defaults_for`/`get_defaults`, `frappe.db.get_default` (tanpa cache, M1) |
+| `boot::doc::{get_doc_as_dict, singles_dict, cast_valid}` | `get_cached_doc(...).as_dict(no_nulls=True)` sempit (Single + child table, S-BOOT-21), `frappe.db.get_singles_dict` mentah |
+| `boot::query::{default_order, single_value, cast_fieldtype, pluck, rows_json}` | urutan default `frappe.get_all` (`_apply_default_order_by`, compat), `frappe.db.get_single_value` |
+| `boot::versions::{get_versions, version_map, get_change_log}` | `utils/change_log.py` (`branch` selalu `""`, versi beda D-4: S-BOOT-19) |
+| `boot::snapshot::{check_guard, guard_fingerprint, snapshot}` | stub S-BOOT-01..16: rekaman `crates/karat-desk/data/boot-administrator.json` + guard sha256 `data/boot-guard.sql`; rekam ulang dengan `scripts/record-boot.sh` lalu rebuild |
+
+- Stub boot S-BOOT-01..16, 18..26 di `docs/stubs.md`. Boot untuk user selain Administrator atau keadaan DB lain dari
+  snapshot dijawab D-4 oleh guard.
+- Uji DB: `KARAT_TEST_SITES=$PWD/var/sites-<nama> cargo test -p karat-desk --test boot_db` (urutan key boot oracle,
+  `user`, C6, guard). Skenario `scenarios/www/desk_boot.yaml`; difftest punya akar `boot`/`shell` dan
+  `db_check.columns` ([docs/difftest.md](../difftest.md)).
+- `scripts/karat-env.sh` menulis `socketio_port: 9000` (common) dan `developer_mode: 0` (site) seperti config
+  oracle, karena boot mengirim kedua key itu hanya bila ada di `frappe.conf`.
 
 ## Meta, getdoctype, user settings (tahap S4)
 

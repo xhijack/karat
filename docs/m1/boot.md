@@ -1300,3 +1300,36 @@ Keputusan desain:
 - Rekaman permanen untuk stub dibuat ulang oleh skrip implementasi (§7 butir 6), bukan disalin dari
   scratchpad.
 - Daftar 85 query `get_bootinfo` (cache hangat): `/tmp/claude-1001/-home-erpnext/29f46c08-90ff-4805-979d-54bdb854c2a3/scratchpad/m1-boot/queries-warm.txt`.
+
+## Lampiran C. Koreksi dan hasil implementasi (tahap S5, 7 Des 2026)
+
+Implementasi: `crates/karat-desk/src/boot/` (antarmuka di [interfaces.md](interfaces.md) "Boot Desk"), dipanggil
+`www::desk::session_boot`.
+
+- Hasil: `GET /desk`, `/desk/kt-simple`, dan form baru untuk Administrator memberi boot yang identik dengan oracle
+  setelah normalisasi §5.4, termasuk urutan key, tipe nilai, dan panjang JSON (162.730 byte untuk kedua sisi
+  pada boot pertama); selisih hanya urutan 15 list dari `set()` Python. HTML di luar boot identik kecuali Flow
+  launcher (DEV-9). Sekitar 84 query per `/desk` (build debug, ~110 ms).
+- Penomoran stub final di `docs/stubs.md`: S-BOOT-01..16 rekaman ber-guard (§5.2), S-BOOT-18 `has_app_updates`,
+  S-BOOT-19..26 untuk cabang lain. S-BOOT-17 (cadangan meta `Page`) tidak dipakai: `karat_meta::get_meta_bundle`
+  memberi meta `Page` + `Has Role` nyata.
+- Guard (§5.2, §7 butir 5) dihitung sebagai sha256 keluaran `crates/karat-desk/data/boot-guard.sql` (teks seperti
+  `mariadb -N -B -r`), bukan TTL; hasilnya di-cache per site per proses. Gagal guard menjawab D-4 (501), bukan
+  500, sesuai D-4. Rekaman ada di `crates/karat-desk/data/boot-administrator.json` (di-include saat kompilasi,
+  bukan dibaca dari config), dibuat `scripts/record-boot.sh` dari boot segar oracle; sidik jari DB oracle hidup
+  sama dengan `fixtures/snapshot.sql.gz` saat direkam.
+- §5.1 butir 9 dikoreksi oleh gaps C6: cabang `last_known_versions` NULL nyata (`py_json_dumps(get_versions())`,
+  ter-commit oleh pembuatan CSRF). Versi yang berbeda dijawab D-4 (S-BOOT-19), bukan `[]` + WARN.
+- `get_versions.branch` selalu `""`: oracle menjalankan `git -C ../apps/<app>` yang gagal (tanpa `.git`); Karat
+  tidak menjalankan git karena `var/apps` berada di dalam repo Karat (git akan menjawab cabang repo Karat).
+- J11 (Notification Settings belum ada) dan cabang kondisional lain dijawab D-4 (S-BOOT-22), bukan error 500.
+- `notes` dihitung saat boot dari query `_get_unseen_notes` (S-BOOT-23); `metadata_version` dibuat sekali per site
+  per proses (S-BOOT-24, D-1).
+- Config: boot mengirim `developer_mode` dan `socketio_port` hanya bila ada di `frappe.conf`; oracle punya
+  keduanya (`site_config.json` dan `common_site_config.json`), jadi `scripts/karat-env.sh` kini menulis nilai yang
+  sama untuk site Karat.
+- `sysdefaults` adalah `get_defaults()` user sesi (berisi `user` dan `owner` di akhir), dengan `setup_complete`
+  bool di posisi key `DefaultValue` semula; `user.defaults` dari panggilan terpisah tetap `"0"` (J2).
+- Urutan default `frappe.get_all` mengikuti `database/utils.py:get_doctype_sort_info` (`creation DESC` untuk
+  `CORE_DOCTYPES`, selain itu `sort_field`/`sort_order` meta, mode compat). `order_by="creation"` eksplisit di
+  `get_all` adalah ASC (compat), sedangkan `frappe.qb ... .orderby("creation")` juga ASC.

@@ -60,6 +60,18 @@
   sea-query (`karat_db::qb`, D-6). Registry: `ParamType::IntOrBool`, `Param::with_default`. Stub
   `S-META-01..08`, `S-DESK-01`, deviasi DEV-11. Skenario `read/getdoctype_variants`, `read/user_settings`,
   `read/meta_guest`.
+
+- Boot payload dan shell `/desk` (FR-DESK-1, FR-DESK-2, tahap S5): `karat_desk::boot` port `sessions.py:get` dan
+  `boot.py:get_bootinfo` (urutan key upstream, encoder `orjson_dumps`): `user` dengan `roles` dan 17 list
+  `build_permissions`, `defaults`/`sysdefaults` (`get_defaults_for`, `is_setup_complete`), `user_info`, `docs`
+  (Print Settings, meta Page + Has Role, Country, Currency), `navbar_settings`/`notification_settings`
+  (`as_dict(no_nulls)`), config, hooks, `assets_json`/`ui_islands`, `versions`, cabang `last_known_versions`
+  NULL (gaps C6, ter-commit bersama CSRF), dan key kondisional lain dihitung dari DB. Key DeskViews/sidebar/
+  dock/workspace, `__messages`, `timezone_info`, `print_css` dari rekaman oracle ber-guard
+  (`scripts/record-boot.sh`, S-BOOT-01..16). `/desk` Administrator identik dengan oracle setelah normalisasi
+  boot (selisih hanya urutan list `set()`). Stub `S-BOOT-01..16`, `S-BOOT-18..26`; `S-WWW-12` dihapus.
+  karat-difftest: akar `boot`/`shell` dan `db_check.columns`. Skenario `www/desk_boot`; `auth/csrf` kini lulus
+  terhadap Karat.
 ### Infrastruktur
 - CI lokal menggantikan GitHub Actions (ADR 0001): `scripts/ci.sh`, `make ci`, `make ci-full`, hook
   `pre-push` lewat `make hooks`. `.github/workflows/ci.yml` dihapus.
