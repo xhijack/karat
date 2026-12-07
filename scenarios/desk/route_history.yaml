@@ -1,0 +1,168 @@
+# Riwayat route Desk (router_history.js:save_routes): 10 detik setelah route yang "berguna" (mis. list
+# KT Simple), Desk mengirim POST deferred_insert. Tidak terlihat di slice Playwright (4-5 detik), tetapi muncul
+# saat user diam di list atau form (uji manual S9). Upstream:
+# desk/doctype/route_history/route_history.py:deferred_insert -> frappe/deferred_insert.py:deferred_insert
+# (rpush ke Redis `insert_queue_for_Route History`, tanpa tulisan DB; job save_to_db tidak jalan karena scheduler
+# oracle mati). Payload persis dari Desk (Playwright terhadap oracle 7 Des 2026). Data uji hanya route, tidak
+# ada dokumen yang dibuat. Tanpa /desk sesi belum punya token CSRF, jadi POST lolos tanpa header token.
+name: desk/route_history
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: payload Desk
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
+      headers: { Origin: "${origin}" }
+      form:
+        routes: '[{"creation":"2026-12-07 16:06:01","route":"List/KT Simple/List"}]'
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+    db_check: [tabRoute History]
+
+  - name: dict kosong di list
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
+      headers: { Origin: "${origin}" }
+      form:
+        routes: '[{}]'
+    expect_same: [status, body, raw]
+
+  - name: body JSON list dict (key asing ikut, tidak divalidasi)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
+      headers: { Origin: "${origin}" }
+      json: { routes: [{ route: "List/KT Simple/List", creation: "2026-12-07 16:06:01", extra: 1 }] }
+    expect_same: [status, body, raw]
+
+  - name: GET juga diterima (whitelist tanpa methods)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
+      query: { routes: "[]" }
+    expect_same: [status, body, raw]
+
+  - name: string JSON ""
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
+      headers: { Origin: "${origin}" }
+      form: { routes: '""' }
+    expect_same: [status, body, raw]
+    db_check: [tabRoute History]
+
+  - name: tanpa routes (TypeError 500)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
+      headers: { Origin: "${origin}" }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: bukan JSON (orjson.JSONDecodeError 500)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
+      headers: { Origin: "${origin}" }
+      form: { routes: abc }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: string kosong (orjson dokumen kosong)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
+      headers: { Origin: "${origin}" }
+      form: { routes: "" }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: JSON terpotong (akhir data)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
+      headers: { Origin: "${origin}" }
+      form: { routes: '[{"route":"x"},' }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: dict (iterasi key, AttributeError str)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
+      headers: { Origin: "${origin}" }
+      form: { routes: '{"a":1}' }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: elemen int (AttributeError)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
+      headers: { Origin: "${origin}" }
+      form: { routes: "[1]" }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: elemen null
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
+      headers: { Origin: "${origin}" }
+      form: { routes: "[null]" }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: string JSON bukan kosong (iterasi karakter)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
+      headers: { Origin: "${origin}" }
+      form: { routes: '"ab"' }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: null tidak bisa diiterasi (TypeError)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
+      headers: { Origin: "${origin}" }
+      form: { routes: "null" }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: int tidak bisa diiterasi
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
+      headers: { Origin: "${origin}" }
+      form: { routes: "1" }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: bool tidak bisa diiterasi
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
+      headers: { Origin: "${origin}" }
+      form: { routes: "true" }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: body JSON list int (FrappeTypeError 417 union pydantic)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
+      headers: { Origin: "${origin}" }
+      json: { routes: [1] }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: body JSON null (FrappeTypeError NoneType)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
+      headers: { Origin: "${origin}" }
+      json: { routes: null }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: body JSON dict (FrappeTypeError dict)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
+      headers: { Origin: "${origin}" }
+      json: { routes: { a: 1 } }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+    db_check: [tabRoute History]

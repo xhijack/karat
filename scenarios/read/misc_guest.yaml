@@ -28,3 +28,10 @@ steps:
   - name: getpage notifications Guest 200 (tanpa Has Role)
     request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: notifications, _: "1796610073925" } }
     expect_same: [status, headers.content-type, body, raw]
+  - name: route_history deferred_insert Guest 403 (tahap S9)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
+      headers: { Origin: "${origin}" }
+      form: { routes: "[]" }
+    expect_same: [status, headers.content-type, body, raw]
