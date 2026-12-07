@@ -218,7 +218,7 @@ async fn query_list_terhadap_mariadb() {
 
     // Body list view Desk (HAR) dipersempit ke seed.
     let rows = dq
-        .execute(
+        .execute_dicts(
             &mut env,
             &args(json!({
                 "fields": ["`tabKT Simple`.`name`", "`tabKT Simple`.`title`", "`tabKT Simple`.`rate`"],
@@ -243,7 +243,7 @@ async fn query_list_terhadap_mariadb() {
 
     // IFNULL compat, between creation (Datetime diperluas ke akhir hari), is not set.
     let rows = dq
-        .execute(
+        .execute_dicts(
             &mut env,
             &args(json!({
                 "fields": ["name"],
@@ -274,7 +274,7 @@ async fn query_list_terhadap_mariadb() {
     .await
     .unwrap();
     let rows = dq
-        .execute(
+        .execute_dicts(
             &mut env,
             &args(json!({
                 "fields": ["name", "_assign"],
@@ -287,7 +287,7 @@ async fn query_list_terhadap_mariadb() {
     assert_eq!(names(&rows), ["kt-simple-seed-1"]);
     assert_eq!(rows[0]["_comment_count"], Value::Int(2));
     let rows = dq
-        .execute(
+        .execute_dicts(
             &mut env,
             &args(json!({
                 "fields": ["name"],

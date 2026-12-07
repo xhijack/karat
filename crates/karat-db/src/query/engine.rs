@@ -87,9 +87,39 @@ pub struct SelectQuery {
     columns: TableColumns,
     /// `query._selects_own_name`: kolom `name` tabel utama (atau `*`) ikut di-SELECT.
     pub selects_own_name: bool,
+    /// `query._name_field_injected`: `name` disisipkan untuk child query lalu dibuang dari hasil.
+    pub name_field_injected: bool,
+    /// `query._doctype` (hanya bila permission diterapkan): DocType untuk `mask_fields`.
+    pub mask_doctype: Option<String>,
+    /// `meta.get_masked_fields(parenttype)` untuk user sesi (dari `DocPlan.masked`).
+    pub masked: Vec<super::plan::MaskedField>,
+    /// LIMIT/OFFSET di luar `BIGINT UNSIGNED` sebagai literal teks (pypika menulisnya apa adanya; MariaDB
+    /// menolaknya dengan 1064, QRY-3).
+    literal_limit: Option<(String, Option<String>)>,
 }
 
 impl SelectQuery {
+    /// LIMIT dan OFFSET ditulis sebagai literal desimal (`LIMIT <l> [OFFSET <o>]`) menggantikan bind, untuk
+    /// bilangan Python di atas 2^64-1 yang upstream teruskan ke MariaDB (pypika `LIMIT n OFFSET m`).
+    pub fn set_literal_limit(&mut self, limit: String, offset: Option<String>) {
+        self.ast.limit = None;
+        self.ast.offset = None;
+        self.literal_limit = Some((limit, offset));
+    }
+
+    /// Teks SQL dan parameter bind untuk eksekusi (termasuk LIMIT literal).
+    pub fn sql(&self) -> Result<(String, Vec<Value>), DbError> {
+        let (mut sql, params) = self.build()?;
+        if let Some((l, o)) = &self.literal_limit {
+            // D-6: hanya digit hasil `cint` Python, bukan teks klien.
+            sql.push_str(&format!(" LIMIT {l}"));
+            if let Some(o) = o {
+                sql.push_str(&format!(" OFFSET {o}"));
+            }
+        }
+        Ok((sql, params))
+    }
+
     /// `query.select(DocType(dt)._comments)`: kolom tambahan di akhir SELECT.
     pub fn select_column(&mut self, column: &str) {
         let term = Term::col(&self.ast.from, column);
@@ -269,10 +299,18 @@ pub async fn get_query(q: &GetQuery<'_>, env: &mut dyn QueryEnv) -> QueryResult<
     }
     add_permission_conditions(&mut e, env).await?;
     let columns = table_columns(env, &e.sel).await?;
+    let (mask_doctype, masked) = match &e.applied {
+        Some(a) => (Some(q.doctype.to_owned()), a.select.masked.clone()),
+        None => (None, Vec::new()),
+    };
     Ok(SelectQuery {
         ast: e.sel,
         columns,
         selects_own_name,
+        name_field_injected: false,
+        mask_doctype,
+        masked,
+        literal_limit: None,
     })
 }
 

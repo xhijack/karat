@@ -1,0 +1,139 @@
+# Opsi hasil `model/qb_query.py:DatabaseQuery.execute` lewat `frappe.desk.reportview.get_list`/`get` (FR-DB-1,
+# docs/m2/query.md 2.6): `pluck` = kolom pertama (`database/database.py:Database.sql`, bukan kolom bernama;
+# `fields` kosong -> `[pluck]`), `as_list` -> list per baris, `update` digabung `dict.update` (teks JSON dari query
+# string -> ValueError Python, hasil kosong tanpa error), `compress` pada baris bukan dict (`reportview.get`),
+# `debug` (`_debug_messages` berisi teks SQL, DEV-19: hanya status, isi `message`, dan urutan key yang
+# dibandingkan), dan LIMIT/OFFSET di atas 2^64-1 (MariaDB 1064 `ProgrammingError`, temuan review QRY-3;
+# `_debug_messages` memuat teks SQL, DEV-19).
+name: read/query_exec_options
+milestone: M2
+as: Administrator
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: pluck memberi kolom pertama, bukan kolom bernama
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '["title", "name"]'
+        filters: '[["name", "like", "kt-simple-seed-%"]]'
+        order_by: name asc
+        pluck: name
+    expect_same: [status, body]
+
+  - name: pluck tanpa fields memakai field pluck
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        filters: '[["name", "like", "kt-simple-seed-%"]]'
+        order_by: name desc
+        pluck: qty
+    expect_same: [status, body]
+
+  - name: as_list list per baris
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '["name", "title", "rate", "posting_date"]'
+        filters: '[["name", "like", "kt-simple-seed-%"]]'
+        order_by: name asc
+        as_list: "1"
+    expect_same: [status, body]
+
+  - name: update teks dari query string ditolak dict.update
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '["name"]'
+        filters: '[["name", "like", "kt-simple-seed-%"]]'
+        update: '{"x": 1}'
+    expect_same: [status, body]
+
+  - name: update tanpa baris hasil tidak dijalankan
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '["name"]'
+        filters: '[["name", "=", "tidak-ada"]]'
+        update: '{"x": 1}'
+    expect_same: [status, body]
+
+  - name: update dict dari body JSON digabung ke setiap baris
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: KT Simple
+        fields: '["name", "title"]'
+        filters: '[["name", "like", "kt-simple-seed-%"]]'
+        order_by: name asc
+        update: { title: diganti, extra: 7 }
+    expect_same: [status, body]
+
+  - name: reportview.get dengan pluck gagal di compress
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Simple
+        fields: '["name"]'
+        filters: '[["name", "like", "kt-simple-seed-%"]]'
+        pluck: name
+    expect_same: [status, body]
+
+  - name: reportview.get dengan as_list gagal di compress
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Simple
+        fields: '["name"]'
+        filters: '[["name", "like", "kt-simple-seed-%"]]'
+        as_list: "1"
+    expect_same: [status, body]
+
+  - name: debug mengisi _debug_messages (teks SQL DEV-19)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '["name", "title"]'
+        filters: '[["name", "=", "kt-simple-seed-1"]]'
+        debug: "1"
+    expect_same: [status, body.message, body.$keys]
+
+  - name: page_length di atas 2^64-1 ditolak MariaDB 1064
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Simple
+        fields: '["name"]'
+        filters: '[["name", "like", "kt-simple-seed-%"]]'
+        page_length: "18446744073709551616"
+    expect_same: [status, body.exc_type, body.exception, body.$keys]
+
+  - name: start di atas 2^64-1 dengan page_length kecil
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: KT Simple
+        fields: '["name"]'
+        filters: '[["name", "like", "kt-simple-seed-%"]]'
+        start: "99999999999999999999"
+        page_length: "5"
+    expect_same: [status, body.exc_type, body.exception, body.$keys]

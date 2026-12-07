@@ -1,0 +1,485 @@
+//! Eksekusi query hasil mesin (FR-DB-1): `query_builder/utils.py:execute_query` -> `database/database.py:
+//! Database.sql` (`as_dict`, `pluck`, `update`, `debug`), `mask_fields`, dan pembuangan `name` yang disisipkan
+//! (`_name_field_injected`).
+//!
+//! - Allowlist kolom FR-DB-4 diperiksa sebelum SQL dikirim ([`SelectQuery::check_columns`]).
+//! - `debug` (M2-D12, DEV-19): `_debug_messages` berisi teks SQL Karat sendiri dengan nilai disisipkan seperti
+//!   `cursor.mogrify`, lalu `Execution time: <ms> ms`. Error sintaks MariaDB (1064) mencatat `Syntax error in
+//!   query:\n<SQL> <nilai>` seperti `Database.sql` (teks SQL Karat, DEV-19).
+//! - Pesan masuk ke `log` milik pemanggil (padanan `frappe.local.debug_log`), karena lingkungan query tidak
+//!   memegang `Ctx`.
+
+use super::engine::SelectQuery;
+use super::env::QueryEnv;
+use super::plan::MaskedField;
+use super::py;
+use super::{QueryError, QueryResult};
+use crate::Row;
+use karat_core::{ExcType, Value};
+use serde_json::Value as Json;
+use std::time::Instant;
+
+/// Argumen `query.run(...)` / `frappe.db.sql(...)`.
+#[derive(Debug, Clone, Copy)]
+pub struct RunOpts<'a> {
+    /// `as_dict` (default `True`); False = tuple (list JSON).
+    pub as_dict: bool,
+    /// `pluck`: nilai kolom pertama setiap baris (`[r[0] for r in result]`), bukan kolom bernama.
+    pub pluck: bool,
+    /// `update`: digabung ke setiap baris dict (`r.update(update)`), hanya bila truthy.
+    pub update: Option<&'a Json>,
+    /// `debug`: kebenaran Python (string `"0"` juga truthy).
+    pub debug: bool,
+}
+
+impl Default for RunOpts<'_> {
+    fn default() -> Self {
+        Self {
+            as_dict: true,
+            pluck: false,
+            update: None,
+            debug: false,
+        }
+    }
+}
+
+/// Hasil `frappe.db.sql`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum QueryOutput {
+    /// `as_dict=True`: `_dict(zip(description, row))`.
+    Dicts(Vec<Row>),
+    /// `as_dict=False`: tuple per baris.
+    Lists(Vec<Vec<Value>>),
+    /// `pluck`.
+    Pluck(Vec<Value>),
+}
+
+impl QueryOutput {
+    pub fn is_empty(&self) -> bool {
+        match self {
+            QueryOutput::Dicts(r) => r.is_empty(),
+            QueryOutput::Lists(r) => r.is_empty(),
+            QueryOutput::Pluck(r) => r.is_empty(),
+        }
+    }
+
+    /// Nilai JSON respons (list dict, list list, atau list skalar).
+    pub fn to_json(&self) -> Json {
+        match self {
+            QueryOutput::Dicts(rows) => Json::Array(
+                rows.iter()
+                    .map(|r| {
+                        Json::Object(r.iter().map(|(k, v)| (k.clone(), v.to_json())).collect())
+                    })
+                    .collect(),
+            ),
+            QueryOutput::Lists(rows) => Json::Array(
+                rows.iter()
+                    .map(|r| Json::Array(r.iter().map(Value::to_json).collect()))
+                    .collect(),
+            ),
+            QueryOutput::Pluck(vals) => Json::Array(vals.iter().map(Value::to_json).collect()),
+        }
+    }
+}
+
+/// `query.run(**opts)`: allowlist kolom, eksekusi, bentuk hasil, masking, buang `name` sisipan.
+pub async fn run(
+    q: &SelectQuery,
+    env: &mut dyn QueryEnv,
+    opts: &RunOpts<'_>,
+    log: &mut Vec<String>,
+) -> QueryResult<QueryOutput> {
+    q.check_columns()?;
+    let (sql, params) = q.sql()?;
+    let started = Instant::now();
+    let table = match crate::decode::sql_table(env.tx(), &sql, &params).await {
+        Ok(t) => t,
+        Err(e) => {
+            if errno(&e) == Some(1064) {
+                // `Database.sql`: `is_syntax_error` -> `frappe.log(f"Syntax error in query:\n{query} {values or ''}")`.
+                let values = if params.is_empty() {
+                    String::new()
+                } else {
+                    params_repr(&params)
+                };
+                log.push(format!("Syntax error in query:\n{sql} {values}"));
+            }
+            return Err(e.into());
+        }
+    };
+    if opts.debug {
+        // `log_query(..., debug)` lalu `Execution time: {ms:.3f} ms`.
+        log.push(mogrify(&sql, &params));
+        log.push(format!(
+            "Execution time: {:.3} ms",
+            started.elapsed().as_secs_f64() * 1000.0
+        ));
+    }
+
+    let mut out = if opts.pluck {
+        QueryOutput::Pluck(
+            table
+                .rows
+                .into_iter()
+                .filter_map(|r| r.into_iter().next())
+                .collect(),
+        )
+    } else if opts.as_dict {
+        let mut rows = table.into_dicts();
+        if let Some(u) = opts.update.filter(|u| py::truthy(u)) {
+            for r in &mut rows {
+                dict_update(r, u)?;
+            }
+        }
+        QueryOutput::Dicts(rows)
+    } else {
+        QueryOutput::Lists(table.rows)
+    };
+    if !out.is_empty() {
+        mask(q, &mut out);
+    }
+    if q.name_field_injected && !opts.pluck {
+        match &mut out {
+            QueryOutput::Dicts(rows) => rows.iter_mut().for_each(|r| {
+                r.shift_remove("name");
+            }),
+            QueryOutput::Lists(rows) => rows.iter_mut().for_each(|r| {
+                r.pop();
+            }),
+            QueryOutput::Pluck(_) => {}
+        }
+    }
+    Ok(out)
+}
+
+/// Nomor error server MariaDB.
+fn errno(e: &crate::DbError) -> Option<u16> {
+    match e {
+        crate::DbError::Sqlx(sqlx::Error::Database(d)) => d
+            .try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>()
+            .map(|m| m.number()),
+        _ => None,
+    }
+}
+
+/// `json.loads` -> nilai baris (`update`).
+fn json_value(v: &Json) -> Value {
+    match v {
+        Json::Null => Value::Null,
+        Json::String(s) => Value::Str(s.clone()),
+        Json::Number(n) if n.is_i64() => n.as_i64().map_or(Value::Json(v.clone()), Value::Int),
+        Json::Number(n) if n.is_f64() => n.as_f64().map_or(Value::Json(v.clone()), Value::Float),
+        other => Value::Json(other.clone()),
+    }
+}
+
+fn py_err(exc: ExcType, message: String) -> QueryError {
+    QueryError::raise(exc, message)
+}
+
+/// `dict.update(other)` untuk nilai `json.loads`: dict digabung; iterable lain harus berisi pasangan.
+fn dict_update(row: &mut Row, other: &Json) -> QueryResult<()> {
+    let items: Vec<Json> = match other {
+        Json::Object(m) => {
+            for (k, v) in m {
+                row.insert(k.clone(), json_value(v));
+            }
+            return Ok(());
+        }
+        Json::Array(a) => a.clone(),
+        Json::String(s) => s.chars().map(|c| Json::String(c.to_string())).collect(),
+        other => {
+            return Err(py_err(
+                ExcType::TypeError,
+                format!("'{}' object is not iterable", py::type_name(other)),
+            ));
+        }
+    };
+    for (i, item) in items.iter().enumerate() {
+        let pair: Vec<Json> = match item {
+            Json::Array(p) => p.clone(),
+            Json::String(s) => s.chars().map(|c| Json::String(c.to_string())).collect(),
+            Json::Object(m) => m.keys().map(|k| Json::String(k.clone())).collect(),
+            _ => {
+                return Err(py_err(
+                    ExcType::TypeError,
+                    format!("cannot convert dictionary update sequence element #{i} to a sequence"),
+                ));
+            }
+        };
+        if pair.len() != 2 {
+            return Err(py_err(
+                ExcType::ValueError,
+                format!(
+                    "dictionary update sequence element #{i} has length {}; 2 is required",
+                    pair.len()
+                ),
+            ));
+        }
+        match &pair[0] {
+            Json::String(k) => {
+                row.insert(k.clone(), json_value(&pair[1]));
+            }
+            Json::Array(_) | Json::Object(_) => {
+                return Err(py_err(
+                    ExcType::TypeError,
+                    format!("unhashable type: '{}'", py::type_name(&pair[0])),
+                ));
+            }
+            other => {
+                // Key bukan str (int, None, bool) tidak punya padanan key JSON yang setara.
+                return Err(QueryError::unsupported(format!(
+                    "update dengan key {}",
+                    py::repr(other)
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `model/utils/mask.py:mask_field_value(field, val)`.
+pub fn mask_field_value(field: &MaskedField, val: &Value) -> Value {
+    if !karat_core::meta::value_truthy(Some(val)) {
+        return val.clone();
+    }
+    let options = field.options.as_deref();
+    let masked = match (field.fieldtype.as_str(), options, val) {
+        ("Data", Some("Phone"), Value::Str(s)) => {
+            let n = s.chars().count();
+            if n > 3 {
+                format!("{}XXXXXX", s.chars().take(3).collect::<String>())
+            } else {
+                "X".repeat(n)
+            }
+        }
+        ("Data", Some("Email"), Value::Str(s)) => match s.split('@').nth(1) {
+            Some(domain) => format!("XXXXXX@{domain}"),
+            None => "XXXXXX".into(),
+        },
+        ("Date", ..) => "XX-XX-XXXX".into(),
+        ("Time", ..) => "XX:XX".into(),
+        ("Datetime", ..) => "XX-XX-XXXX XX:XX".into(),
+        _ => "XXXXXXXX".into(),
+    };
+    Value::Str(masked)
+}
+
+/// `query_builder/utils.py:mask_fields` (hanya bila permission diterapkan; `CORE_DOCTYPES` dikecualikan).
+fn mask(q: &SelectQuery, out: &mut QueryOutput) {
+    let Some(doctype) = q.mask_doctype.as_deref() else {
+        return;
+    };
+    if super::is_query_core_doctype(doctype) || q.masked.is_empty() {
+        return;
+    }
+    let fields = &q.ast().select;
+    match out {
+        QueryOutput::Pluck(vals) => {
+            // `mask_pluck_results`: field pertama merujuk field ber-mask (langsung atau di dalam ekspresi).
+            let Some(first) = fields.first() else {
+                return;
+            };
+            let mut cols = Vec::new();
+            first.term.columns(&mut cols);
+            let hit = cols
+                .iter()
+                .find_map(|c| q.masked.iter().find(|m| m.fieldname == c.name));
+            if let Some(m) = hit {
+                for v in vals.iter_mut() {
+                    *v = mask_field_value(m, v);
+                }
+            }
+        }
+        QueryOutput::Lists(rows) => {
+            // `mask_list_results` dengan `field_index_map` (alias, lalu nama kolom).
+            let mut index = Vec::new();
+            for (i, f) in fields.iter().enumerate() {
+                let name = match (&f.alias, &f.term) {
+                    (Some(a), _) => Some(a.as_str()),
+                    (None, super::ast::Term::Col(c)) => Some(c.name.as_str()),
+                    _ => None,
+                };
+                if let Some(n) = name
+                    && let Some(m) = q.masked.iter().find(|m| m.fieldname == n)
+                {
+                    index.push((i, m));
+                }
+            }
+            for row in rows.iter_mut() {
+                for (i, m) in &index {
+                    if let Some(v) = row.get_mut(*i) {
+                        *v = mask_field_value(m, v);
+                    }
+                }
+            }
+        }
+        QueryOutput::Dicts(rows) => {
+            for row in rows.iter_mut() {
+                for m in &q.masked {
+                    if let Some(v) = row.get_mut(&m.fieldname) {
+                        *v = mask_field_value(m, v);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `connection.literal(v)` mysqlclient untuk teks `debug`.
+fn literal(v: &Value) -> String {
+    match v {
+        Value::Null => "NULL".into(),
+        Value::Int(i) => i.to_string(),
+        Value::Float(f) => {
+            // `converters.py:Float2Str`: `repr(o)`, ditambah `e0` bila tanpa eksponen.
+            let s = karat_core::json::py_float_repr(*f);
+            if s.contains('e') { s } else { format!("{s}e0") }
+        }
+        Value::Str(s) => escape_string(s),
+        Value::Json(Json::Number(n)) => n.to_string(),
+        other => match other.to_json() {
+            Json::String(s) => escape_string(&s),
+            j => escape_string(&j.to_string()),
+        },
+    }
+}
+
+/// `_mysql.escape_string` lalu kutip tunggal.
+fn escape_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('\'');
+    for c in s.chars() {
+        match c {
+            '\0' => out.push_str("\\0"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\\' => out.push_str("\\\\"),
+            '\'' => out.push_str("\\'"),
+            '"' => out.push_str("\\\""),
+            '\u{1a}' => out.push_str("\\Z"),
+            c => out.push(c),
+        }
+    }
+    out.push('\'');
+    out
+}
+
+/// `cursor.mogrify(query, values)` untuk placeholder `?` sea-query (di luar identifier ber-backtick).
+pub fn mogrify(sql: &str, params: &[Value]) -> String {
+    let mut out = String::with_capacity(sql.len());
+    let mut it = params.iter();
+    let mut in_ident = false;
+    let mut in_str = false;
+    for c in sql.chars() {
+        match c {
+            '`' if !in_str => in_ident = !in_ident,
+            '\'' if !in_ident => in_str = !in_str,
+            '?' if !in_ident && !in_str => {
+                if let Some(v) = it.next() {
+                    out.push_str(&literal(v));
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// `repr(values)` daftar parameter (pesan `Syntax error in query`, DEV-19).
+fn params_repr(params: &[Value]) -> String {
+    let parts: Vec<String> = params.iter().map(|v| py::repr(&v.to_json())).collect();
+    format!("[{}]", parts.join(", "))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn mogrify_seperti_mysqlclient() {
+        assert_eq!(
+            mogrify(
+                "SELECT `a?` FROM `tabX` WHERE `t` LIKE ? ESCAPE '!' AND `q` = ? AND `r` = ? AND `n` IS ?",
+                &[
+                    Value::from("it's \"x\"\n"),
+                    Value::Int(3),
+                    Value::Float(1000.5),
+                    Value::Null
+                ]
+            ),
+            "SELECT `a?` FROM `tabX` WHERE `t` LIKE 'it\\'s \\\"x\\\"\\n' ESCAPE '!' AND `q` = 3 AND `r` = 1000.5e0 AND `n` IS NULL"
+        );
+    }
+
+    #[test]
+    fn update_seperti_dict_update() {
+        let mut r = Row::new();
+        r.insert("name".into(), Value::from("a"));
+        dict_update(&mut r, &json!({"x": 1, "name": "b"})).unwrap();
+        assert_eq!(r["name"], Value::from("b"));
+        assert_eq!(r["x"], Value::Int(1));
+        dict_update(&mut r, &json!([["y", 2.5], "zz"])).unwrap();
+        assert_eq!(r["y"], Value::Float(2.5));
+        assert_eq!(r["z"], Value::from("z"));
+        let msg = |u: Json| match dict_update(&mut Row::new(), &u) {
+            Err(QueryError::Raise { exc, message }) => format!("{}: {message}", exc.name()),
+            other => format!("{other:?}"),
+        };
+        assert_eq!(
+            msg(json!("{\"x\":1}")),
+            "ValueError: dictionary update sequence element #0 has length 1; 2 is required"
+        );
+        assert_eq!(msg(json!(5)), "TypeError: 'int' object is not iterable");
+        assert_eq!(
+            msg(json!([5])),
+            "TypeError: cannot convert dictionary update sequence element #0 to a sequence"
+        );
+        assert_eq!(
+            msg(json!([["a", 1, 2]])),
+            "ValueError: dictionary update sequence element #0 has length 3; 2 is required"
+        );
+        assert_eq!(
+            msg(json!([[["a"], 1]])),
+            "TypeError: unhashable type: 'list'"
+        );
+    }
+
+    #[test]
+    fn mask_nilai() {
+        let f = |ft: &str, opt: Option<&str>| MaskedField {
+            fieldname: "f".into(),
+            fieldtype: ft.into(),
+            options: opt.map(str::to_owned),
+        };
+        assert_eq!(
+            mask_field_value(&f("Data", Some("Phone")), &Value::from("08123")),
+            Value::from("081XXXXXX")
+        );
+        assert_eq!(
+            mask_field_value(&f("Data", Some("Phone")), &Value::from("081")),
+            Value::from("XXX")
+        );
+        assert_eq!(
+            mask_field_value(&f("Data", Some("Email")), &Value::from("a@b.c@d")),
+            Value::from("XXXXXX@b.c")
+        );
+        assert_eq!(
+            mask_field_value(&f("Data", None), &Value::from("")),
+            Value::from("")
+        );
+        assert_eq!(
+            mask_field_value(&f("Int", None), &Value::Int(5)),
+            Value::from("XXXXXXXX")
+        );
+        assert_eq!(
+            mask_field_value(&f("Datetime", None), &Value::from("x")),
+            Value::from("XX-XX-XXXX XX:XX")
+        );
+    }
+}

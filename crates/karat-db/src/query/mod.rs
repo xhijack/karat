@@ -22,6 +22,7 @@ pub mod ast;
 pub mod dynamic;
 mod engine;
 pub mod env;
+pub mod exec;
 mod fields;
 mod filters;
 mod list;
@@ -34,6 +35,7 @@ mod testenv;
 
 pub use engine::{Access, DEFAULT_ORDER_BY, GetQuery, SelectQuery, get_query};
 pub use env::{FixedPermission, QueryEnv, QueryPermission};
+pub use exec::{QueryOutput, RunOpts};
 pub use list::{DatabaseQuery, ExecuteArgs, run_list};
 pub use perm::{administrator_doc_plan, permitted_fields};
 pub use plan::{

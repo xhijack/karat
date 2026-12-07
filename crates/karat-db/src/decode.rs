@@ -12,6 +12,67 @@ use time::{Date, Duration, PrimitiveDateTime};
 
 pub type Row = IndexMap<String, Value>;
 
+/// Hasil query posisional (`cursor.description` + tuple baris): nama kolom ganda tetap terpisah, berbeda dari
+/// [`Row`] (`_dict(zip(...))`, nama ganda menjadi satu key).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Table {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<Value>>,
+}
+
+impl Table {
+    /// `fetch_as_dict`: `_dict(zip(keys, row))`; key ganda di posisi pertama dengan nilai terakhir.
+    pub fn into_dicts(self) -> Vec<Row> {
+        let Table { columns, rows } = self;
+        rows.into_iter()
+            .map(|r| columns.iter().cloned().zip(r).collect())
+            .collect()
+    }
+}
+
+/// [`crate::sql`] dengan hasil posisional ([`Table`]): `frappe.db.sql(..., as_dict=False)`.
+pub async fn sql_table(
+    tx: &mut crate::Tx,
+    query: &str,
+    params: &[Value],
+) -> Result<Table, DbError> {
+    let started = std::time::Instant::now();
+    let q = crate::build(query, params)?;
+    let rows = q.fetch_all(tx.conn().await?).await;
+    tx.record_query(query, started.elapsed(), false);
+    crate::counter::note_query();
+    let rows = rows?;
+    let columns = rows
+        .first()
+        .map(|r| r.columns().iter().map(|c| c.name().to_owned()).collect())
+        .unwrap_or_default();
+    let rows = rows
+        .iter()
+        .map(decode_row_values)
+        .collect::<Result<_, _>>()?;
+    Ok(Table { columns, rows })
+}
+
+/// Nilai satu baris dalam urutan kolom.
+fn decode_row_values(row: &MySqlRow) -> Result<Vec<Value>, DbError> {
+    let mut out = Vec::with_capacity(row.columns().len());
+    for (i, col) in row.columns().iter().enumerate() {
+        let ty = col.type_info().name().to_owned();
+        let err = |source| DbError::Decode {
+            column: col.name().to_owned(),
+            ty: ty.clone(),
+            source,
+        };
+        let raw = row.try_get_raw(i).map_err(err)?;
+        out.push(if raw.is_null() {
+            Value::Null
+        } else {
+            decode_cell(row, i, &ty).map_err(err)?
+        });
+    }
+    Ok(out)
+}
+
 pub fn decode_row(row: &MySqlRow) -> Result<Row, DbError> {
     let mut out = IndexMap::with_capacity(row.columns().len());
     for (i, col) in row.columns().iter().enumerate() {

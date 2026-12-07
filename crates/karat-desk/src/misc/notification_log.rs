@@ -40,7 +40,7 @@ fn get_notification_logs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Meth
             .set("limit", limit)
             .set("order_by", json!("creation desc"));
         let rows = query
-            .execute(&mut karat_meta::query_env::AdminQueryEnv::new(ctx), &exec)
+            .execute_dicts(&mut karat_meta::query_env::AdminQueryEnv::new(ctx), &exec)
             .await?;
 
         // `users = [*set(log.from_user ...)]`: urutan set Python tidak stabil; Karat memakai urutan kemunculan

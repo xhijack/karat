@@ -2,6 +2,7 @@
 
 use super::engine::{Access, GetQuery, SelectQuery, get_query, require_meta};
 use super::env::QueryEnv;
+use super::exec::{self, QueryOutput, RunOpts};
 use super::py;
 use super::{QueryError, QueryMode, QueryResult};
 use crate::Row;
@@ -117,12 +118,14 @@ impl DatabaseQuery<'_> {
         if fields_look_like_filters || filters_look_like_fields {
             std::mem::swap(&mut fields, &mut filters);
         }
-        if args.truthy("pluck") {
-            // STUB S-QUERY-02: `pluck` (hasil list nilai).
-            return Err(QueryError::unsupported("argumen pluck pada get_list"));
-        }
+        // `fields = [pluck or "name"]`.
         if !py::truthy(&fields) {
-            fields = Json::Array(vec![Json::String("name".into())]);
+            let first = args
+                .get("pluck")
+                .filter(|p| py::truthy(p))
+                .cloned()
+                .unwrap_or_else(|| Json::String("name".into()));
+            fields = Json::Array(vec![first]);
         }
         let meta = require_meta(env, self.doctype).await?;
         if meta.is_virtual() {
@@ -190,16 +193,23 @@ impl DatabaseQuery<'_> {
         };
         let mut query = get_query(&q, env).await?;
         // pypika menulis LIMIT/OFFSET apa adanya; bilangan Python di atas 2^64-1 ditolak MariaDB saat query
-        // dijalankan (1064 `MySQLdb.ProgrammingError` dengan `near '<nilai>...'` dan `_debug_messages` berisi
-        // teks SQL, QRY-3).
-        if karat_core::pystr::cint_big(&limit).exceeds_u64()
-            || karat_core::pystr::cint_big(&offset).exceeds_u64()
-        {
-            // STUB S-QUERY-02: error sintaks MariaDB untuk LIMIT/OFFSET di luar BIGINT UNSIGNED (kelas MySQLdb
-            // dan `_debug_messages`, M2-D8/M2-D12).
-            return Err(QueryError::unsupported(
-                "LIMIT/OFFSET di atas 18446744073709551615 (MariaDB 1064)",
-            ));
+        // dijalankan (1064 `MySQLdb.ProgrammingError` `near '<nilai>...'`, QRY-3). Karat mengirim literal yang
+        // sama supaya pesan server sama; `_debug_messages` memuat teks SQL Karat (DEV-19).
+        let big_limit = karat_core::pystr::cint_big(&limit);
+        let big_offset = karat_core::pystr::cint_big(&offset);
+        if big_limit.exceeds_u64() || big_offset.exceeds_u64() {
+            let text = |p: &karat_core::pystr::PyInt| match p {
+                karat_core::pystr::PyInt::Small(i) => i.to_string(),
+                karat_core::pystr::PyInt::Big(s) => s.clone(),
+            };
+            let offset_text = (q.offset != 0).then(|| text(&big_offset));
+            let limit_text = if q.limit != 0 {
+                text(&big_limit)
+            } else {
+                // `MAX_LIMIT` bila hanya OFFSET.
+                u64::MAX.to_string()
+            };
+            query.set_literal_limit(limit_text, offset_text);
         }
 
         // `with_comment_count`: tidak untuk `as_list`, dan baris `distinct` tanpa `name` sendiri bisa mewakili
@@ -230,34 +240,49 @@ impl DatabaseQuery<'_> {
         Ok(self.prepare(env, args).await?.map(|p| p.query))
     }
 
-    /// `execute(...)`: baris dict (urutan kolom SELECT, nama ganda satu key di posisi pertama).
+    /// `execute(...)`: `query.run(debug, as_dict=not as_list, update)` atau `pluck`, lalu
+    /// `_add_comment_count`. Pesan `debug`/error sintaks masuk `log` (`frappe.local.debug_log`).
     pub async fn execute(
         &self,
         env: &mut dyn QueryEnv,
         args: &ExecuteArgs,
-    ) -> QueryResult<Vec<Row>> {
+        log: &mut Vec<String>,
+    ) -> QueryResult<QueryOutput> {
         if args.get("run").is_some_and(|r| !py::truthy(r)) {
             // STUB S-QUERY-02: `run=False` mengembalikan objek query pypika ke klien HTTP.
             return Err(QueryError::unsupported("argumen run=0 pada get_list"));
         }
-        for key in ["as_list", "debug", "update"] {
-            if args.truthy(key) {
-                // STUB S-QUERY-02: `as_list` (list of list), `debug` (EXPLAIN ke msgprint), `update`.
-                return Err(QueryError::unsupported(format!(
-                    "argumen {key} pada get_list"
-                )));
-            }
-        }
         let Some(prepared) = self.prepare(env, args).await? else {
-            return Ok(Vec::new());
+            return Ok(QueryOutput::Dicts(Vec::new()));
         };
-        prepared.query.check_columns()?;
-        let (sql, params) = prepared.query.build()?;
-        let mut rows = crate::sql(env.tx(), &sql, &params).await?;
-        if prepared.with_comment_count {
-            add_comment_count(&mut rows);
+        let opts = RunOpts {
+            as_dict: !args.truthy("as_list"),
+            pluck: args.truthy("pluck"),
+            update: args.get("update"),
+            debug: args.truthy("debug"),
+        };
+        let mut out = exec::run(&prepared.query, env, &opts, log).await?;
+        if prepared.with_comment_count
+            && let QueryOutput::Dicts(rows) = &mut out
+        {
+            add_comment_count(rows);
         }
-        Ok(rows)
+        Ok(out)
+    }
+
+    /// [`Self::execute`] dengan hasil dict (pemanggil internal tanpa `pluck`/`as_list`).
+    pub async fn execute_dicts(
+        &self,
+        env: &mut dyn QueryEnv,
+        args: &ExecuteArgs,
+    ) -> QueryResult<Vec<Row>> {
+        let mut log = Vec::new();
+        match self.execute(env, args, &mut log).await? {
+            QueryOutput::Dicts(rows) => Ok(rows),
+            _ => Err(QueryError::unsupported(
+                "hasil get_list bukan dict (pluck/as_list) untuk pemanggil internal",
+            )),
+        }
     }
 }
 
@@ -288,7 +313,7 @@ pub async fn run_list(
     if args.get("limit_page_length").is_none() {
         args = args.set("limit_page_length", Json::from(0));
     }
-    DatabaseQuery { doctype }.execute(env, &args).await
+    DatabaseQuery { doctype }.execute_dicts(env, &args).await
 }
 
 #[cfg(test)]

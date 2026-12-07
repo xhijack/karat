@@ -11,7 +11,7 @@
 use axum::http::{HeaderValue, header};
 use karat_core::{BoxFuture, Ctx, DocMeta, ExcType, FrappeError, FrappeResult, Value};
 use karat_db::query::py;
-use karat_db::query::{DatabaseQuery, ExecuteArgs, QueryError};
+use karat_db::query::{DatabaseQuery, ExecuteArgs, QueryError, QueryOutput};
 use karat_http::{Args, MethodResult, MethodSpec, Registry};
 use karat_meta::query_env::{AdminQueryEnv, CtxEnv};
 use karat_meta::user_settings::json_loads;
@@ -495,14 +495,17 @@ async fn prepare_execute(ctx: &mut Ctx, data: &Data) -> FrappeResult<Execute> {
 }
 
 /// `DatabaseQuery.execute` lalu `_save_user_settings`.
-async fn execute(ctx: &mut Ctx, data: &Data) -> FrappeResult<Vec<karat_db::Row>> {
+async fn execute(ctx: &mut Ctx, data: &Data) -> FrappeResult<QueryOutput> {
     let ex = prepare_execute(ctx, data).await?;
     // STUB S-QUERY-01: permission jalur baca dari meta (Administrator).
-    let rows = DatabaseQuery {
+    let mut log = Vec::new();
+    let res = DatabaseQuery {
         doctype: &ex.doctype,
     }
-    .execute(&mut AdminQueryEnv::new(ctx), &ex.args)
-    .await?;
+    .execute(&mut AdminQueryEnv::new(ctx), &ex.args, &mut log)
+    .await;
+    ctx.debug_log.extend(log);
+    let rows = res?;
     if ex.args.get("save_user_settings").is_some_and(py::truthy) {
         save_user_settings(ctx, &ex.doctype, &ex.args).await?;
     }
@@ -525,11 +528,6 @@ async fn save_user_settings(ctx: &mut Ctx, doctype: &str, args: &ExecuteArgs) ->
         tracing::debug!(error = %e, "_save_user_settings ditelan seperti upstream");
     }
     Ok(())
-}
-
-/// Baris hasil query sebagai dict JSON.
-fn row_json(row: &karat_db::Row) -> Json {
-    Json::Object(row.iter().map(|(k, v)| (k.clone(), v.to_json())).collect())
 }
 
 /// `add_user_info(user, user_info)` untuk satu user: `frappe.get_all("User", {"name": ("in", missing)},
@@ -585,8 +583,48 @@ async fn add_user_info(
     Ok(())
 }
 
-/// `compress(data)`: `[]` untuk hasil kosong, selain itu `{keys, values, user_info}`.
-async fn compress(ctx: &mut Ctx, rows: Vec<karat_db::Row>) -> FrappeResult<Json> {
+/// `compress(data)`: `[]` untuk hasil kosong, selain itu `{keys, values, user_info}`. Baris bukan dict (`pluck`,
+/// `as_list`) gagal seperti Python: `list(data[0])` lalu `row.get(key)`.
+async fn compress(ctx: &mut Ctx, out: QueryOutput) -> FrappeResult<Json> {
+    let rows = match out {
+        QueryOutput::Dicts(rows) => rows,
+        other if other.is_empty() => return Ok(Json::Array(Vec::new())),
+        QueryOutput::Lists(_) => {
+            return Err(FrappeError::new(
+                ExcType::AttributeError,
+                // `Database.sql(as_dict=False)` tanpa `as_list`: tuple MySQLdb.
+                "'tuple' object has no attribute 'get'",
+            ));
+        }
+        QueryOutput::Pluck(vals) => {
+            return Err(match vals.first() {
+                Some(Value::Str(_)) => FrappeError::new(
+                    ExcType::AttributeError,
+                    "'str' object has no attribute 'get'",
+                ),
+                Some(
+                    v @ (Value::Null
+                    | Value::Int(_)
+                    | Value::Date(_)
+                    | Value::Datetime(_)
+                    | Value::Time(_)),
+                ) => {
+                    let ty = match v {
+                        Value::Null => "NoneType",
+                        Value::Int(_) => "int",
+                        Value::Date(_) => "datetime.date",
+                        Value::Datetime(_) => "datetime.datetime",
+                        _ => "datetime.timedelta",
+                    };
+                    FrappeError::new(ExcType::TypeError, format!("'{ty}' object is not iterable"))
+                }
+                // STUB S-QUERY-03: `list(Decimal|float)` (tipe mysqlclient tidak dibedakan Karat).
+                _ => FrappeError::not_implemented(
+                    "reportview.get pluck dengan nilai pertama bukan teks",
+                ),
+            });
+        }
+    };
     let Some(first) = rows.first() else {
         return Ok(Json::Array(Vec::new()));
     };
@@ -664,8 +702,8 @@ fn get_list<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
         let data = get_form_params(ctx).await?;
         let doctype = doctype_of(&data)?;
         guard_virtual(ctx, &doctype).await?;
-        let rows = execute(ctx, &data).await?;
-        Ok(Some(Json::Array(rows.iter().map(row_json).collect())))
+        let out = execute(ctx, &data).await?;
+        Ok(Some(out.to_json()))
     })
 }
 
