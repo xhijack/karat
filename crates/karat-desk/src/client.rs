@@ -73,6 +73,28 @@ fn arg<'a>(args: &'a Args, name: &str, default: &'a Json) -> &'a Json {
     args.get(name).unwrap_or(default)
 }
 
+/// Error pydantic untuk argumen yang sudah melewati `frappe.parse_json` (dict menjadi `frappe._dict`): nama tipe
+/// nilai di pesan `FrappeTypeError` adalah `frappe.types.frappedict._dict`, bukan `dict`.
+pub fn frappe_dict_type_error(
+    mut err: FrappeError,
+    parsed: &[&str],
+    kwargs: &Map<String, Json>,
+) -> FrappeError {
+    if err.exc != ExcType::FrappeTypeError {
+        return err;
+    }
+    for p in parsed {
+        if kwargs.get(*p).is_some_and(Json::is_object)
+            && err.message.starts_with(&format!("Argument '{p}' in "))
+            && let Some(head) = err.message.strip_suffix("but got 'dict' instead.")
+        {
+            err.message = format!("{head}but got '{FRAPPE_DICT}' instead.");
+            break;
+        }
+    }
+    err
+}
+
 /// `get_safe_filters(filters)` (`utils/__init__.py`): string JSON yang bukan angka -> nilai hasil parse; angka dan
 /// teks bukan JSON tetap string; nilai bukan string apa adanya.
 pub fn get_safe_filters(filters: &Json) -> Json {

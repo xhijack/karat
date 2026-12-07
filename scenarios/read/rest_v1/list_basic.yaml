@@ -1,0 +1,89 @@
+# GET|QUERY|HEAD /api/resource/<doctype> (api/v1.py:document_list -> frappe.client.get_list): fields/filters/order_by
+# lewat query string dan body (QUERY JSON, QUERY form), as_dict lewat sbool (0/false/1/teks lain), HEAD tanpa body,
+# prefix /api/v1 sama dengan /api.
+name: read/rest_v1/list_basic
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: fields filters order_by limit_page_length
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query:
+        fields: '["name","qty","rate"]'
+        filters: '[["name","like","kt-simple-seed-%"]]'
+        order_by: name asc
+        limit_page_length: "2"
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+
+  - name: prefix /api/v1
+    request:
+      method: GET
+      path: /api/v1/resource/KT%20Simple
+      query:
+        fields: '["name","title"]'
+        filters: '[["name","like","kt-m2-00%"]]'
+        order_by: name desc
+    expect_same: [status, raw]
+
+  - name: as_dict=0 daftar list
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query:
+        fields: '["name","qty","status"]'
+        filters: '{"name":["like","kt-m2-00%"]}'
+        order_by: name asc
+        as_dict: "0"
+    expect_same: [status, raw]
+
+  - name: as_dict=false dan True
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query:
+        fields: '["name"]'
+        filters: '[["name","in",["kt-m2-001","kt-m2-002"]]]'
+        order_by: name asc
+        as_dict: "False"
+    expect_same: [status, raw]
+
+  - name: as_dict teks lain ditolak pydantic
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query: { as_dict: abc, limit: "1" }
+    expect_same: [status, body, raw]
+
+  - name: QUERY dengan body JSON
+    request:
+      method: QUERY
+      path: /api/resource/KT%20Simple
+      json:
+        fields: [name, title, qty]
+        filters: { name: [like, "kt-m2-01%"] }
+        order_by: qty desc, name asc
+        limit_page_length: 4
+    expect_same: [status, raw]
+
+  - name: QUERY dengan body form
+    request:
+      method: QUERY
+      path: /api/resource/KT%20Simple
+      form:
+        fields: '["name","rate"]'
+        filters: '[["name","like","kt-m2-02%"]]'
+        order_by: rate asc, name asc
+        limit_page_length: "3"
+    expect_same: [status, raw]
+
+  - name: HEAD tanpa body
+    request:
+      method: HEAD
+      path: /api/resource/KT%20Simple
+      query:
+        fields: '["name"]'
+        filters: '[["name","like","kt-simple-seed-%"]]'
+    expect_same: [status, headers.content-type, headers.content-length]

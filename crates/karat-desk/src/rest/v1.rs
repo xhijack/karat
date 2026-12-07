@@ -43,9 +43,10 @@ fn document_list<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodRes
             ctx,
             "frappe.client.get_list",
             vec![Json::String(doctype)],
-            kwargs,
+            kwargs.clone(),
         )
         .await
+        .map_err(|e| crate::client::frappe_dict_type_error(e, &["fields", "expand"], &kwargs))
     })
 }
 

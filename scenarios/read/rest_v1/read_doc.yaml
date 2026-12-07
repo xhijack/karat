@@ -1,0 +1,61 @@
+# GET /api/resource/<doctype>/<name> (api/v1.py:read_doc): __json__ = as_dict(no_nulls=True), Single mengabaikan
+# nama (idx teks), nama dengan "/" ditelan <path:name>, tidak ada (404 DoesNotExistError), DocType tak dikenal
+# (ImportError dari get_controller), child table ikut, expand_links (as_dict dengan null, Link diganti dokumen
+# tertaut, sbool).
+name: read/rest_v1/read_doc
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: dokumen tanpa null
+    request: { method: GET, path: /api/resource/KT%20Simple/kt-m2-001 }
+    expect_same: [status, raw]
+
+  - name: dokumen dengan child
+    request: { method: GET, path: /api/resource/KT%20Parent/KTP-00004 }
+    expect_same: [status, raw]
+
+  - name: Single nama apa pun
+    request: { method: GET, path: /api/resource/KT%20Single/abc }
+    expect_same: [status, raw]
+
+  - name: nama dengan slash
+    request: { method: GET, path: /api/resource/KT%20Simple/a/b }
+    expect_same: [status, body, raw]
+
+  - name: tidak ada
+    request: { method: GET, path: /api/resource/KT%20Simple/nope-x }
+    expect_same: [status, body, raw]
+
+  - name: DocType tak dikenal ImportError
+    request: { method: GET, path: /api/resource/Nope%20Doc/x }
+    expect_same: [status, body, raw]
+
+  - name: expand_links
+    request:
+      method: GET
+      path: /api/resource/KT%20Parent/KTP-00001
+      query: { expand_links: "true" }
+    expect_same: [status, raw]
+
+  - name: expand_links link kosong dan null ikut
+    request:
+      method: GET
+      path: /api/resource/KT%20Parent/KTP-00004
+      query: { expand_links: "1" }
+    expect_same: [status, raw]
+
+  - name: expand_links false
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple/kt-m2-002
+      query: { expand_links: "false" }
+    expect_same: [status, raw]
+
+  - name: expand_links teks lain truthy
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple/kt-m2-001
+      query: { expand_links: "ya" }
+    expect_same: [status, raw]

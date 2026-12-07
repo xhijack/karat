@@ -1,0 +1,75 @@
+# Routing werkzeug /api/resource (api/__init__.py:API_URL_MAP, routing/matcher.py:StateMachineMatcher): metode salah
+# pada rule tanpa slash akhir = 405 HTML + Allow (dibandingkan sebagai himpunan, DEV-18), pada rule ber-slash = 404
+# bare; execute_doc_method tanpa run_method (KeyError), run_method atribut tidak ada (404 HTML werkzeug),
+# method Document tidak di-whitelist (403), atribut teks (AttributeError); path tak dikenal.
+name: read/rest_v1/routing
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: PUT list 405
+    request: { method: PUT, path: /api/resource/Nope%20Doc }
+    expect_same: [status, headers.content-type, headers.allow, raw]
+
+  - name: DELETE list 405
+    request: { method: DELETE, path: /api/resource/KT%20Simple }
+    expect_same: [status, headers.allow, raw]
+
+  - name: PATCH dokumen 404 bare
+    request: { method: PATCH, path: /api/resource/KT%20Simple/kt-m2-001 }
+    expect_same: [status, raw]
+
+  - name: QUERY dokumen tanpa run_method
+    request:
+      method: QUERY
+      path: /api/resource/KT%20Simple/kt-m2-001
+      json: {}
+    expect_same: [status, body, raw]
+
+  - name: run_method tidak ada
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple/kt-m2-001
+      query: { run_method: nope }
+    expect_same: [status, headers.content-type, raw]
+
+  - name: run_method field kosong
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple/kt-m2-001
+      query: { run_method: notes }
+    expect_same: [status, raw]
+
+  - name: run_method method Document tidak di-whitelist
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple/kt-m2-001
+      query: { run_method: get_title }
+    expect_same: [status, body, raw]
+
+  - name: run_method field teks
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple/kt-m2-001
+      query: { run_method: title }
+    expect_same: [status, body, raw]
+
+  - name: run_method dokumen tidak ada
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple/nope-x
+      query: { run_method: nope }
+    expect_same: [status, body, raw]
+
+  - name: resource tanpa doctype
+    request: { method: GET, path: /api/resource }
+    expect_same: [status, raw]
+
+  - name: path api tak dikenal
+    request: { method: GET, path: /api/nope/x }
+    expect_same: [status, raw]
+
+  - name: slash akhir dialihkan nginx
+    request: { method: GET, path: /api/resource/KT%20Simple/, query: { limit: "1" } }
+    expect_same: [status, headers.location]

@@ -1,0 +1,40 @@
+# DocType khusus di /api/resource: child table tanpa/dengan parent, Single (ProgrammingError sebelum cek
+# permission), DocType tak dikenal (DoesNotExistError ber-doctype DocType), DocType inti.
+name: read/rest_v1/list_special
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: child tanpa parent
+    request:
+      method: GET
+      path: /api/resource/KT%20Child
+      query: { fields: '["name","item"]', filters: '[["item","like","item-01-%"]]', order_by: item asc }
+    expect_same: [status, raw]
+
+  - name: child dengan parent
+    request:
+      method: GET
+      path: /api/resource/KT%20Child
+      query: { fields: '["item","qty","parent"]', filters: '[["parent","=","KTP-00004"]]', order_by: idx asc, parent: KT Parent }
+    expect_same: [status, raw]
+
+  - name: Single ProgrammingError
+    request:
+      method: GET
+      path: /api/resource/KT%20Single
+    expect_same: [status, body, raw]
+
+  - name: DocType tak dikenal
+    request:
+      method: GET
+      path: /api/resource/Nope%20Doc
+    expect_same: [status, body, raw]
+
+  - name: DocType inti
+    request:
+      method: GET
+      path: /api/resource/Role
+      query: { fields: '["name","desk_access"]', filters: '[["name","in",["System Manager","Guest","All"]]]', order_by: name asc }
+    expect_same: [status, raw]

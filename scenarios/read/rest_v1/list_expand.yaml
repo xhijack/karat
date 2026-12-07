@@ -1,0 +1,65 @@
+# expand di /api/resource (frappe.client.get_list -> utils/data.py:attach_expanded_links): nilai Link diganti
+# record frappe.get_list(link_doctype, fields=["*"]) (urutan key dari set Python: DEV-14, unordered_keys),
+# expand hanya untuk field yang ada di fields (kecuali fields kosong atau "*"), link kosong tetap, JSON rusak 500.
+name: read/rest_v1/list_expand
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: expand field yang diminta
+    request:
+      method: GET
+      path: /api/resource/KT%20Parent
+      query:
+        fields: '["name","simple"]'
+        filters: '[["name","in",["KTP-00001","KTP-00004","KTP-00005"]]]'
+        order_by: name asc
+        expand: '["simple"]'
+    expect_same: [status, body]
+    unordered_keys: ["body.data[*].simple"]
+
+  - name: expand field di luar fields diabaikan
+    request:
+      method: GET
+      path: /api/resource/KT%20Parent
+      query:
+        fields: '["name","title"]'
+        filters: '[["name","=","KTP-00002"]]'
+        expand: '["simple"]'
+    expect_same: [status, raw]
+
+  - name: tanpa fields expand tetap dicoba
+    request:
+      method: GET
+      path: /api/resource/KT%20Parent
+      query:
+        filters: '[["name","=","KTP-00002"]]'
+        expand: '["simple"]'
+    expect_same: [status, raw]
+
+  - name: fields star dan expand
+    request:
+      method: GET
+      path: /api/resource/KT%20Parent
+      query:
+        fields: '["*"]'
+        filters: '[["name","=","KTP-00003"]]'
+        expand: '["simple","title"]'
+    expect_same: [status, body]
+    unordered_keys: ["body.data[*].simple"]
+
+  - name: expand JSON rusak
+    request:
+      method: GET
+      path: /api/resource/KT%20Parent
+      query: { expand: 'simple' }
+    expect_same: [error_shape, body]
+    deviation: DEV-23
+
+  - name: expand dict ditolak pydantic frappe._dict
+    request:
+      method: QUERY
+      path: /api/resource/KT%20Parent
+      json: { expand: { simple: 1 } }
+    expect_same: [status, body, raw]

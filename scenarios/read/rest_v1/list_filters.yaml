@@ -1,0 +1,101 @@
+# Bentuk filters /api/resource lewat frappe.client.get_list (reportview.validate_args: parse_json json.loads,
+# validate_filters list 3 = [field, op, value], list 4 = [doctype, field, op, value], selain list diiterasi):
+# dict, list, or_filters, filters kosong (WHERE name=''), string JSON (iterasi karakter), JSON rusak, operator tak
+# dikenal (KeyError), filter field child.
+name: read/rest_v1/list_filters
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: dict
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query: { fields: '["name","status"]', filters: '{"name":["like","kt-m2-00%"],"status":"Open"}', order_by: name asc }
+    expect_same: [status, raw]
+
+  - name: list tiga dan empat elemen
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query:
+        fields: '["name","qty"]'
+        filters: '[["KT Simple","name","like","kt-m2-0%"],["qty",">",3]]'
+        order_by: name asc
+    expect_same: [status, raw]
+
+  - name: or_filters list
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query:
+        fields: '["name","qty","status"]'
+        filters: '[["name","like","kt-m2-0%"]]'
+        or_filters: '[["qty","<",0],["status","=","Closed"]]'
+        order_by: name asc
+    expect_same: [status, raw]
+
+  - name: or_filters dict
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query:
+        fields: '["name","title"]'
+        filters: '[["name","like","kt-m2-%"]]'
+        or_filters: '{"title":"Alpha","name":"kt-m2-003"}'
+        order_by: name asc
+    expect_same: [status, raw]
+
+  - name: or_filters list berisi string ditolak pydantic
+    request:
+      method: QUERY
+      path: /api/resource/KT%20Simple
+      json: { or_filters: [name] }
+    expect_same: [status, body, raw]
+
+  - name: filters kosong WHERE name kosong
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query: { filters: '' }
+    expect_same: [status, raw]
+
+  - name: filters string JSON diiterasi per karakter
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query: { filters: '"kt-simple-seed-2"' }
+    expect_same: [status, body, raw]
+
+  - name: filters angka JSON ditolak pydantic
+    request:
+      method: QUERY
+      path: /api/resource/KT%20Simple
+      json: { filters: 5 }
+    expect_same: [status, body, raw]
+
+  - name: operator tak dikenal KeyError
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query: { filters: '[["name","~~","x"]]' }
+    expect_same: [status, body, raw]
+
+  - name: filter field child table
+    request:
+      method: GET
+      path: /api/resource/KT%20Parent
+      query:
+        fields: '["name"]'
+        filters: '[["KT Child","item","like","item-01-%"]]'
+        order_by: name asc
+    expect_same: [status, raw]
+
+  - name: filters JSON rusak
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query: { filters: '[["name","=",' }
+    expect_same: [error_shape, body]
+    deviation: DEV-23

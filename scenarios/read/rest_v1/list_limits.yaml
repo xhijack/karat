@@ -1,0 +1,93 @@
+# Batas baris /api/resource (api/v1.py:document_list: form_dict.setdefault("limit_page_length", limit or
+# limit_page_length or 20); qb_query.DatabaseQuery.execute: limit_start/limit_page_length hanya bila truthy, cint):
+# limit_page_length menang atas limit, "0" dan "abc" query string = tanpa LIMIT, JSON 0 falsy = 20, limit_start,
+# negatif = TypeError.
+name: read/rest_v1/list_limits
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: limit saja
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query: { filters: '[["name","like","kt-m2-0%"]]', order_by: name asc, limit: "3" }
+    expect_same: [status, raw]
+
+  - name: limit_page_length menang atas limit
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query: { filters: '[["name","like","kt-m2-0%"]]', order_by: name asc, limit: "1", limit_page_length: "3" }
+    expect_same: [status, raw]
+
+  - name: limit=0 teks berarti tanpa LIMIT
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query: { filters: '[["name","like","kt-m2-0%"]]', order_by: name asc, limit: "0" }
+    expect_same: [status, raw]
+
+  - name: limit=abc tanpa LIMIT
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query: { filters: '[["name","like","kt-m2-0%"]]', order_by: name asc, limit: abc }
+    expect_same: [status, raw]
+
+  - name: JSON limit 0 falsy menjadi 20
+    request:
+      method: QUERY
+      path: /api/resource/KT%20Simple
+      json: { filters: [[name, like, "kt-m2-%"]], order_by: name asc, limit: 0 }
+    expect_same: [status, body.data.$len, raw]
+
+  - name: JSON limit_page_length 0 semua baris
+    request:
+      method: QUERY
+      path: /api/resource/KT%20Simple
+      json: { filters: [[name, like, "kt-m2-%"]], order_by: name asc, limit_page_length: 0, limit: 2 }
+    expect_same: [status, body.data.$len, raw]
+
+  - name: limit_start
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query: { filters: '[["name","like","kt-m2-0%"]]', order_by: name asc, limit_start: "4", limit: "3" }
+    expect_same: [status, raw]
+
+  - name: limit_start teks tanpa angka
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query: { filters: '[["name","like","kt-m2-0%"]]', order_by: name asc, limit_start: abc, limit: "2" }
+    expect_same: [status, raw]
+
+  - name: limit negatif TypeError
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query: { limit: "-1" }
+    expect_same: [status, body, raw]
+
+  - name: limit_start negatif TypeError
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query: { limit_start: "-2", limit: "1" }
+    expect_same: [status, body, raw]
+
+  - name: limit_page_length float JSON ditolak pydantic
+    request:
+      method: QUERY
+      path: /api/resource/KT%20Simple
+      json: { limit_page_length: 1.5 }
+    expect_same: [status, body, raw]
+
+  - name: limit_page_length null JSON ditolak pydantic
+    request:
+      method: QUERY
+      path: /api/resource/KT%20Simple
+      json: { limit_page_length: null }
+    expect_same: [status, body, raw]
