@@ -2,12 +2,13 @@
 //! `Document.as_dict(no_nulls=True)` (`model/document.py:load_from_db`, `load_children_from_db`,
 //! `_fix_numeric_types`, `get_valid_dict`, `as_dict`), dan `frappe.db.get_singles_dict` mentah.
 //!
-//! Dipakai untuk `navbar_settings` (Single + child), `notification_settings`, dan doc `Country` di `docs`. Serializer
-//! dokumen umum (`getdoc`, field virtual) milik tahap dokumen; di sini field virtual dan `not_nullable` tanpa nilai
-//! dijawab D-4 (STUB S-BOOT-21).
+//! Dipakai untuk `navbar_settings` (Single + child), `notification_settings`, dan doc `Country` di `docs`, lewat
+//! serializer dokumen umum `karat-doc` (tahap S9 menggantikan serializer sempit S-BOOT-21). [`cast_valid`] dipakai
+//! `misc::desk_page` untuk baris Page yang dibaca langsung.
 
-use karat_core::meta::{value_cint, value_truthy};
-use karat_core::{Ctx, DocMeta, FrappeResult, Value};
+use karat_core::meta::value_cint;
+use karat_core::{Ctx, FrappeResult, Value};
+use karat_doc::AsDict;
 use serde_json::{Map, Value as Json};
 
 /// `frappe.db.get_singles_dict(doctype)` tanpa cast: `(field, value)` dari `tabSingles` dalam urutan baris (indeks
@@ -31,137 +32,22 @@ pub async fn singles_dict(ctx: &mut Ctx, doctype: &str) -> FrappeResult<Map<Stri
     Ok(out)
 }
 
-/// Dokumen sebagai `as_dict(no_nulls=True)`, atau `None` bila tidak ada (`DoesNotExistError` upstream).
+/// Dokumen sebagai `as_dict(no_nulls=True)`, atau `None` bila tidak ada (`DoesNotExistError` upstream): serializer
+/// dokumen umum `karat_doc::get_doc` + `karat_doc::as_dict` (Single dari `tabSingles` atau template `new_doc`,
+/// child table urut `idx`, `_fix_numeric_types`, properti privat). Field virtual: D-4 (S-DOC-07).
 pub async fn get_doc_as_dict(
     ctx: &mut Ctx,
     doctype: &str,
     name: &str,
 ) -> FrappeResult<Option<Map<String, Json>>> {
-    let meta = karat_meta::get_meta(ctx, doctype).await?;
-    let values: karat_db::Row = if meta.issingle() {
-        // load_from_db: get_singles_dict lalu init_from_dict, init_valid_columns, _fix_numeric_types.
-        let mut row = karat_db::Row::new();
-        for (k, v) in singles_dict(ctx, doctype).await? {
-            row.insert(
-                k,
-                match v {
-                    Json::String(s) => Value::Str(s),
-                    _ => Value::Null,
-                },
-            );
-        }
-        if row.is_empty() {
-            // frappe.new_doc(doctype, as_dict=True): default field belum di-port.
-            // STUB S-BOOT-21
-            return Err(ctx.not_implemented(format!("doc Single {doctype} tanpa baris tabSingles")));
-        }
-        fix_single_numeric_types(&meta, &mut row);
-        row
-    } else {
-        let sql = format!(
-            "SELECT * FROM {} WHERE `name` = ?",
-            karat_db::quote_ident(&karat_db::table_name(doctype))
-        );
-        match karat_db::sql(&mut ctx.db, &sql, &[Value::from(name)])
-            .await?
-            .into_iter()
-            .next()
-        {
-            Some(row) => row,
-            None => return Ok(None),
-        }
-    };
-    let mut d = valid_dict(ctx, &meta, &values)?;
-    d.insert("doctype".into(), Json::String(doctype.to_owned()));
-    let parent_name = match values.get("name") {
-        Some(Value::Str(s)) => s.clone(),
-        _ => name.to_owned(),
-    };
-    for (fieldname, child_doctype) in meta.table_doctypes(true) {
-        let child_meta = karat_meta::get_meta(ctx, &child_doctype).await?;
-        let sql = format!(
-            "SELECT * FROM {} WHERE `parent` = ? AND `parenttype` = ? AND `parentfield` = ? ORDER BY `idx` ASC",
-            karat_db::quote_ident(&karat_db::table_name(&child_doctype))
-        );
-        let rows = karat_db::sql(
-            &mut ctx.db,
-            &sql,
-            &[
-                Value::from(parent_name.as_str()),
-                Value::from(doctype),
-                Value::from(fieldname.as_str()),
-            ],
-        )
-        .await?;
-        let mut children = Vec::with_capacity(rows.len());
-        for row in rows {
-            let mut c = valid_dict(ctx, &child_meta, &row)?;
-            c.insert("doctype".into(), Json::String(child_doctype.clone()));
-            private_properties(&mut c, &row);
-            children.push(Json::Object(c));
-        }
-        d.insert(fieldname, Json::Array(children));
+    match karat_doc::get_doc(ctx, doctype, name, false).await? {
+        Some(loaded) => Ok(Some(karat_doc::as_dict(
+            &loaded.doc,
+            &loaded.metas,
+            AsDict { no_nulls: true },
+        )?)),
+        None => Ok(None),
     }
-    private_properties(&mut d, &values);
-    Ok(Some(d))
-}
-
-/// `_fix_numeric_types` untuk nilai Single yang masih teks: Check selalu `cint`, Int `cint` dan Float/Currency/
-/// Percent `flt` bila tidak None. `docstatus` menjadi int (setter `DocStatus`); `idx` tetap teks.
-fn fix_single_numeric_types(meta: &DocMeta, row: &mut karat_db::Row) {
-    for df in &meta.fields {
-        let Some(fieldname) = df.fieldname() else {
-            continue;
-        };
-        let current = row.get(fieldname).cloned().unwrap_or(Value::Null);
-        let fixed = match df.fieldtype() {
-            "Check" => Some(Value::Int(value_cint(Some(&current)))),
-            "Int" if !current.is_null() => Some(Value::Int(value_cint(Some(&current)))),
-            "Float" | "Currency" | "Percent" if !current.is_null() => {
-                Some(Value::Float(karat_meta::cast::flt(current.as_str())))
-            }
-            _ => None,
-        };
-        if let Some(v) = fixed {
-            row.insert(fieldname.to_owned(), v);
-        }
-    }
-    let docstatus = row.get("docstatus").cloned().unwrap_or(Value::Null);
-    row.insert("docstatus".into(), Value::Int(value_cint(Some(&docstatus))));
-}
-
-/// `get_valid_dict(ignore_nulls=True)`.
-fn valid_dict(
-    ctx: &mut Ctx,
-    meta: &DocMeta,
-    values: &karat_db::Row,
-) -> FrappeResult<Map<String, Json>> {
-    let mut d = Map::new();
-    for fieldname in meta.valid_fields() {
-        let mut value = values.get(&fieldname).cloned().unwrap_or(Value::Null);
-        if let Some(df) = meta.get_field(&fieldname) {
-            if df.truthy("is_virtual") {
-                // STUB S-BOOT-21: field virtual (properti kelas atau `options` ekspresi).
-                return Err(ctx.not_implemented(format!(
-                    "as_dict {} dengan field virtual {fieldname}",
-                    meta.name
-                )));
-            }
-            value = cast_valid(df.fieldtype(), df.truthy("unique"), value);
-            if value.is_null() && df.truthy("not_nullable") {
-                // STUB S-BOOT-21: default `not_nullable` (`get_not_null_defaults`).
-                return Err(ctx.not_implemented(format!(
-                    "as_dict {} dengan field not_nullable kosong {fieldname}",
-                    meta.name
-                )));
-            }
-        }
-        if value.is_null() {
-            continue;
-        }
-        d.insert(fieldname, value.to_json());
-    }
-    Ok(d)
 }
 
 /// Cast per fieldtype di `get_valid_dict`.
@@ -186,17 +72,6 @@ pub fn cast_valid(fieldtype: &str, unique: bool, value: Value) -> Value {
     }
 }
 
-/// Properti privat `as_dict` yang terisi (`_user_tags`, `_liked_by`; `__islocal` dkk. tidak ada pada dokumen DB).
-fn private_properties(d: &mut Map<String, Json>, values: &karat_db::Row) {
-    for key in ["_user_tags", "_liked_by"] {
-        if let Some(v) = values.get(key)
-            && value_truthy(Some(v))
-        {
-            d.insert(key.to_owned(), v.to_json());
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,29 +88,5 @@ mod tests {
             cast_valid("Data", false, Value::from("x")),
             Value::from("x")
         );
-    }
-
-    #[test]
-    fn single_numeric_types() {
-        use indexmap::IndexMap;
-        use karat_core::MetaRow;
-        let df = |n: &str, t: &str| {
-            let mut v = IndexMap::new();
-            v.insert("fieldname".into(), Value::from(n));
-            v.insert("fieldtype".into(), Value::from(t));
-            MetaRow::new("DocField", v)
-        };
-        let mut meta = DocMeta::new("Navbar Settings");
-        meta.fields = vec![df("flag", "Check"), df("width", "Int"), df("w2", "Int")];
-        let mut row = karat_db::Row::new();
-        row.insert("docstatus".into(), Value::from("0"));
-        row.insert("idx".into(), Value::from("0"));
-        row.insert("width".into(), Value::from("12"));
-        fix_single_numeric_types(&meta, &mut row);
-        assert_eq!(row["flag"], Value::Int(0));
-        assert_eq!(row["width"], Value::Int(12));
-        assert!(!row.contains_key("w2"));
-        assert_eq!(row["docstatus"], Value::Int(0));
-        assert_eq!(row["idx"], Value::from("0"));
     }
 }
