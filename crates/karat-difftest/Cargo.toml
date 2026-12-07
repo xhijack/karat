@@ -11,10 +11,22 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+bytes = "1"
+clap.workspace = true
+http = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+indexmap = { workspace = true, features = ["serde"] }
+regex = "1"
 serde.workspace = true
-serde_json.workspace = true
+# preserve_order: urutan key respons dibandingkan persis (D-11).
+serde_json = { workspace = true, features = ["preserve_order"] }
 serde_yaml_ng.workspace = true
+sqlx.workspace = true
 thiserror.workspace = true
+time.workspace = true
+tokio = { workspace = true, features = ["time"] }
 walkdir.workspace = true
 
 [[bin]]

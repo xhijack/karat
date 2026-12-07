@@ -1,0 +1,613 @@
+//! Skema skenario YAML: format SPEC.md lampiran C, diperluas (lihat `docs/difftest.md`).
+
+use crate::path::ExpectPath;
+use crate::template;
+use indexmap::IndexMap;
+use serde::Deserialize;
+use serde_json::Value;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+/// Milestone bila skenario tidak menyebutnya.
+pub const DEFAULT_MILESTONE: &str = "M1";
+
+/// Variabel bawaan yang selalu tersedia di template `${...}` (nilainya per sisi).
+pub const BUILTIN_VARS: &[&str] = &["host", "origin", "user", "run_id"];
+
+/// Method HTTP yang boleh dipakai langkah. `QUERY` dipakai Desk (lifecycle §2.6).
+pub const METHODS: &[&str] = &[
+    "GET", "POST", "PUT", "PATCH", "DELETE", "QUERY", "OPTIONS", "HEAD",
+];
+
+/// Satu file skenario.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scenario {
+    /// Sama dengan path relatif terhadap direktori skenario, tanpa ekstensi.
+    pub name: String,
+    /// User yang login di kedua sisi sebelum langkah pertama. Kosong berarti Guest.
+    #[serde(rename = "as", default)]
+    pub as_user: Option<String>,
+    /// Milestone yang mewajibkan skenario ini lulus terhadap Karat (default M1).
+    #[serde(default)]
+    pub milestone: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Header untuk semua langkah; header langkah menimpa.
+    #[serde(default)]
+    pub headers: IndexMap<String, String>,
+    /// Variabel awal, sama di kedua sisi.
+    #[serde(default)]
+    pub vars: IndexMap<String, Value>,
+    /// Selisih maksimum (detik) antar timestamp yang dinormalisasi (default 300).
+    #[serde(default)]
+    pub ts_tolerance: Option<u64>,
+    pub steps: Vec<Step>,
+}
+
+impl Scenario {
+    pub fn milestone(&self) -> &str {
+        self.milestone.as_deref().unwrap_or(DEFAULT_MILESTONE)
+    }
+
+    /// User efektif: `as` atau `Guest`.
+    pub fn user(&self) -> &str {
+        self.as_user
+            .as_deref()
+            .filter(|u| !u.is_empty())
+            .unwrap_or("Guest")
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Step {
+    pub name: String,
+    pub request: Request,
+    /// Path yang dibandingkan setelah normalisasi, mis. `status`, `headers.set-cookie`,
+    /// `body.docs[0].name`, `raw`, `cookies`.
+    pub expect_same: Vec<String>,
+    /// Path array yang dibandingkan sebagai multiset (urutan upstream tidak deterministik).
+    #[serde(default)]
+    pub unordered: Vec<String>,
+    /// Nilai yang disimpan per sisi untuk langkah berikutnya (`${nama}`).
+    #[serde(default)]
+    pub capture: IndexMap<String, Capture>,
+    /// Tabel yang di-dump dari kedua database lalu dibandingkan.
+    #[serde(default)]
+    pub db_check: Vec<DbCheck>,
+    /// Rujukan ke docs/deviations.md bila perbedaan disengaja.
+    #[serde(default)]
+    pub deviation: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    pub method: String,
+    pub path: String,
+    #[serde(default)]
+    pub headers: IndexMap<String, String>,
+    /// Query string, di-encode seperti `encodeURIComponent` (spasi `%20`).
+    #[serde(default)]
+    pub query: Option<Value>,
+    /// Body JSON (`Content-Type: application/json`).
+    #[serde(default)]
+    pub json: Option<Value>,
+    /// Body form seperti `URLSearchParams` (spasi `+`). Nilai objek/array di-`JSON.stringify`.
+    #[serde(default)]
+    pub form: Option<Value>,
+    /// Body mentah; `Content-Type` diberikan lewat `headers`.
+    #[serde(default)]
+    pub body: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum Capture {
+    Path(String),
+    Spec(CaptureSpec),
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CaptureSpec {
+    pub path: String,
+    /// Regex atas nilai (string). Grup 1 bila ada, selain itu seluruh kecocokan.
+    #[serde(default)]
+    pub regex: Option<String>,
+    /// Nilai rahasia: setiap kemunculannya di respons diganti `<NAMA>`.
+    #[serde(default)]
+    pub secret: Option<String>,
+}
+
+impl Capture {
+    pub fn path(&self) -> &str {
+        match self {
+            Capture::Path(p) => p,
+            Capture::Spec(s) => &s.path,
+        }
+    }
+    pub fn regex(&self) -> Option<&str> {
+        match self {
+            Capture::Path(_) => None,
+            Capture::Spec(s) => s.regex.as_deref(),
+        }
+    }
+    pub fn secret(&self) -> Option<&str> {
+        match self {
+            Capture::Path(_) => None,
+            Capture::Spec(s) => s.secret.as_deref(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum DbCheck {
+    Table(String),
+    Spec(DbCheckSpec),
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DbCheckSpec {
+    pub table: String,
+    /// Klausa `WHERE` (SQL apa adanya, boleh memakai `${var}` per sisi).
+    #[serde(default, rename = "where")]
+    pub where_clause: Option<String>,
+}
+
+impl DbCheck {
+    pub fn table(&self) -> &str {
+        match self {
+            DbCheck::Table(t) => t,
+            DbCheck::Spec(s) => &s.table,
+        }
+    }
+    pub fn where_clause(&self) -> Option<&str> {
+        match self {
+            DbCheck::Table(_) => None,
+            DbCheck::Spec(s) => s.where_clause.as_deref(),
+        }
+    }
+}
+
+/// Skenario beserta lokasinya.
+#[derive(Debug, Clone)]
+pub struct Loaded {
+    pub path: PathBuf,
+    /// Path relatif terhadap root tanpa ekstensi, pemisah `/`.
+    pub rel: String,
+    pub scenario: Scenario,
+}
+
+/// Kegagalan memuat skenario.
+#[derive(Debug, thiserror::Error)]
+pub enum LoadError {
+    #[error("gagal menelusuri direktori skenario: {0}")]
+    Walk(#[from] walkdir::Error),
+    #[error("gagal membaca {path}: {source}")]
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("skenario tidak valid {path}: {source}")]
+    Yaml {
+        path: PathBuf,
+        source: serde_yaml_ng::Error,
+    },
+}
+
+/// Muat semua `*.yaml`/`*.yml` di bawah `root`, terurut menurut path.
+pub fn load_all(root: &Path) -> Result<Vec<Loaded>, LoadError> {
+    let mut files: Vec<PathBuf> = walkdir::WalkDir::new(root)
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .map(|e| e.into_path())
+        .filter(|p| matches!(p.extension().and_then(|e| e.to_str()), Some("yaml" | "yml")))
+        .collect();
+    files.sort();
+    files
+        .into_iter()
+        .map(|path| {
+            let text = std::fs::read_to_string(&path).map_err(|source| LoadError::Io {
+                path: path.clone(),
+                source,
+            })?;
+            let scenario: Scenario =
+                serde_yaml_ng::from_str(&text).map_err(|source| LoadError::Yaml {
+                    path: path.clone(),
+                    source,
+                })?;
+            let rel = rel_name(root, &path);
+            Ok(Loaded {
+                path,
+                rel,
+                scenario,
+            })
+        })
+        .collect()
+}
+
+fn rel_name(root: &Path, path: &Path) -> String {
+    let rel = path.strip_prefix(root).unwrap_or(path).with_extension("");
+    rel.components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Password bawaan user uji (CLAUDE.md). `ADMIN_PASSWORD` dan `DIFFTEST_USER_PASSWORD`
+/// menimpa.
+pub fn default_password(user: &str) -> Option<String> {
+    match user {
+        "Administrator" => {
+            Some(std::env::var("ADMIN_PASSWORD").unwrap_or_else(|_| "admin".to_owned()))
+        }
+        "user_limited@example.com" | "user_perm@example.com" => Some(
+            std::env::var("DIFFTEST_USER_PASSWORD").unwrap_or_else(|_| "Karat#Test1".to_owned()),
+        ),
+        _ => None,
+    }
+}
+
+/// Konteks validasi `--check`.
+#[derive(Debug, Default)]
+pub struct ValidateCtx {
+    /// Isi `docs/deviations.md`; `None` berarti rujukan `deviation` tidak bisa dicek.
+    pub deviations_doc: Option<String>,
+}
+
+/// Periksa semua skenario; kembalikan daftar masalah (kosong berarti valid).
+pub fn validate(all: &[Loaded], ctx: &ValidateCtx) -> Vec<String> {
+    let mut errors = Vec::new();
+    for l in all {
+        for e in validate_one(l, ctx) {
+            errors.push(format!("{}: {e}", l.path.display()));
+        }
+    }
+    errors
+}
+
+fn validate_one(l: &Loaded, ctx: &ValidateCtx) -> Vec<String> {
+    let sc = &l.scenario;
+    let mut errs = Vec::new();
+    if sc.name != l.rel {
+        errs.push(format!(
+            "name `{}` harus sama dengan path relatif `{}`",
+            sc.name, l.rel
+        ));
+    }
+    if !is_milestone(sc.milestone()) {
+        errs.push(format!(
+            "milestone `{}` tidak valid (format M<n>)",
+            sc.milestone()
+        ));
+    }
+    if sc.user() != "Guest" && default_password(sc.user()).is_none() {
+        errs.push(format!(
+            "user `{}` tidak dikenal (password tidak diketahui)",
+            sc.user()
+        ));
+    }
+    if sc.ts_tolerance == Some(0) {
+        errs.push("ts_tolerance harus > 0".to_owned());
+    }
+    if sc.steps.is_empty() {
+        errs.push("skenario tanpa langkah".to_owned());
+    }
+    let mut defined: HashSet<String> = BUILTIN_VARS.iter().map(|s| (*s).to_owned()).collect();
+    defined.extend(sc.vars.keys().cloned());
+    for (name, value) in &sc.headers {
+        check_vars(&format!("headers.{name}"), value, &defined, &mut errs);
+    }
+    let mut step_names = HashSet::new();
+    for (i, st) in sc.steps.iter().enumerate() {
+        let at = format!("langkah {} `{}`", i + 1, st.name);
+        if !step_names.insert(st.name.as_str()) {
+            errs.push(format!("{at}: nama langkah ganda"));
+        }
+        validate_request(&at, &st.request, &defined, &mut errs);
+        if st.expect_same.is_empty() {
+            errs.push(format!("{at}: expect_same kosong"));
+        }
+        for p in st.expect_same.iter().chain(&st.unordered) {
+            if let Err(e) = ExpectPath::parse(p) {
+                errs.push(format!("{at}: path `{p}`: {e}"));
+            }
+        }
+        for (name, cap) in &st.capture {
+            if let Err(e) = ExpectPath::parse(cap.path()) {
+                errs.push(format!("{at}: capture `{name}`: {e}"));
+            }
+            if let Some(re) = cap.regex()
+                && let Err(e) = regex::Regex::new(re)
+            {
+                errs.push(format!("{at}: capture `{name}`: regex: {e}"));
+            }
+            if let Some(s) = cap.secret()
+                && (s.is_empty() || !s.bytes().all(|b| b.is_ascii_uppercase() || b == b'_'))
+            {
+                errs.push(format!(
+                    "{at}: capture `{name}`: secret harus huruf besar, mis. CSRF"
+                ));
+            }
+        }
+        for db in &st.db_check {
+            if !is_table_name(db.table()) {
+                errs.push(format!(
+                    "{at}: db_check: nama tabel `{}` tidak valid",
+                    db.table()
+                ));
+            }
+            if let Some(w) = db.where_clause() {
+                check_vars(&format!("{at}: db_check where"), w, &defined, &mut errs);
+            }
+        }
+        if let Some(dev) = &st.deviation {
+            if !is_dev_id(dev) {
+                errs.push(format!(
+                    "{at}: deviation `{dev}` tidak valid (format DEV-<n>)"
+                ));
+            } else if let Some(doc) = &ctx.deviations_doc
+                && !mentions_dev(doc, dev)
+            {
+                errs.push(format!(
+                    "{at}: deviation `{dev}` tidak ada di docs/deviations.md"
+                ));
+            }
+        }
+        defined.extend(st.capture.keys().cloned());
+    }
+    errs
+}
+
+fn validate_request(at: &str, r: &Request, defined: &HashSet<String>, errs: &mut Vec<String>) {
+    if !METHODS.contains(&r.method.as_str()) {
+        errs.push(format!("{at}: method `{}` tidak dikenal", r.method));
+    }
+    if !r.path.starts_with('/') {
+        errs.push(format!("{at}: path harus diawali `/`"));
+    }
+    let bodies = [r.json.is_some(), r.form.is_some(), r.body.is_some()]
+        .iter()
+        .filter(|b| **b)
+        .count();
+    if bodies > 1 {
+        errs.push(format!("{at}: pilih satu dari json, form, body"));
+    }
+    if let Some(q) = &r.query
+        && !q.is_object()
+    {
+        errs.push(format!("{at}: query harus mapping"));
+    }
+    if let Some(f) = &r.form
+        && !f.is_object()
+    {
+        errs.push(format!("{at}: form harus mapping"));
+    }
+    check_vars(&format!("{at}: path"), &r.path, defined, errs);
+    for (name, value) in &r.headers {
+        check_vars(&format!("{at}: headers.{name}"), value, defined, errs);
+    }
+    for (label, v) in [("query", &r.query), ("json", &r.json), ("form", &r.form)] {
+        if let Some(v) = v {
+            let mut names = Vec::new();
+            template::vars_in_value(v, &mut names);
+            for n in names {
+                if !defined.contains(&n) {
+                    errs.push(format!(
+                        "{at}: {label}: variabel `${{{n}}}` belum didefinisikan"
+                    ));
+                }
+            }
+        }
+    }
+    if let Some(b) = &r.body {
+        check_vars(&format!("{at}: body"), b, defined, errs);
+    }
+}
+
+fn check_vars(at: &str, s: &str, defined: &HashSet<String>, errs: &mut Vec<String>) {
+    for n in template::vars_in(s) {
+        if !defined.contains(&n) {
+            errs.push(format!("{at}: variabel `${{{n}}}` belum didefinisikan"));
+        }
+    }
+}
+
+fn is_milestone(m: &str) -> bool {
+    m.strip_prefix('M')
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Urutan milestone untuk perbandingan (`M10` > `M9`).
+pub fn milestone_rank(m: &str) -> Option<u32> {
+    m.strip_prefix('M')?.parse().ok()
+}
+
+fn is_table_name(t: &str) -> bool {
+    !t.is_empty()
+        && t.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b' ' || b == b'_')
+}
+
+fn is_dev_id(d: &str) -> bool {
+    d.strip_prefix("DEV-")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn mentions_dev(doc: &str, dev: &str) -> bool {
+    doc.match_indices(dev).any(|(i, _)| {
+        doc[i + dev.len()..]
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_ascii_digit())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    fn loaded(rel: &str, yaml: &str) -> Loaded {
+        Loaded {
+            path: PathBuf::from(format!("scenarios/{rel}.yaml")),
+            rel: rel.to_owned(),
+            scenario: serde_yaml_ng::from_str(yaml).unwrap(),
+        }
+    }
+
+    #[test]
+    fn parses_spec_appendix_c() {
+        let sc: Scenario = serde_yaml_ng::from_str(
+            r#"
+name: write/insert_simple_mandatory
+as: user_limited@example.com
+steps:
+  - name: insert tanpa field wajib
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: null, qty: 3 }
+    expect_same: [status, body.exc_type, body._server_messages]
+  - name: insert valid
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "Satu", qty: 3, rate: 1250.5 }
+    expect_same: [status, body.data]
+    db_check: [tabKT Simple, tabVersion]
+"#,
+        )
+        .unwrap();
+        assert_eq!(sc.as_user.as_deref(), Some("user_limited@example.com"));
+        assert_eq!(sc.steps.len(), 2);
+        let tables: Vec<_> = sc.steps[1].db_check.iter().map(DbCheck::table).collect();
+        assert_eq!(tables, ["tabKT Simple", "tabVersion"]);
+        assert_eq!(sc.milestone(), "M1");
+    }
+
+    #[test]
+    fn extended_schema_parses() {
+        let sc: Scenario = serde_yaml_ng::from_str(
+            r#"
+name: desk/x
+as: Administrator
+milestone: M3
+headers: { Accept: application/json }
+vars: { title: e2e-x }
+steps:
+  - name: a
+    request:
+      method: POST
+      path: /api/method/x
+      form: { doc: { title: "${title}" }, action: Save }
+    expect_same: [status]
+    capture:
+      docname: body.docs[0].name
+      csrf: { path: raw, regex: 'csrf_token = "([^"]+)"', secret: CSRF }
+    db_check:
+      - tabKT Simple
+      - { table: tabVersion, where: "docname = '${docname}'" }
+"#,
+        )
+        .unwrap();
+        let st = &sc.steps[0];
+        assert_eq!(st.capture["docname"].path(), "body.docs[0].name");
+        assert_eq!(st.capture["csrf"].secret(), Some("CSRF"));
+        assert_eq!(
+            st.db_check[1].where_clause(),
+            Some("docname = '${docname}'")
+        );
+    }
+
+    #[test]
+    fn unknown_field_rejected() {
+        let r: Result<Scenario, _> = serde_yaml_ng::from_str("name: x\nskip: true\nsteps: []\n");
+        assert!(r.is_err());
+    }
+
+    #[test]
+    fn validate_reports_problems() {
+        let l = loaded(
+            "desk/salah",
+            r#"
+name: desk/lain
+as: someone@example.com
+milestone: X1
+steps:
+  - name: a
+    request: { method: FETCH, path: api, json: {}, form: {} }
+    expect_same: [bodyx]
+    db_check: ["tab`x"]
+    deviation: DEV-99
+  - name: a
+    request: { method: GET, path: "/x?n=${belum}" }
+    expect_same: [status]
+"#,
+        );
+        let ctx = ValidateCtx {
+            deviations_doc: Some("| DEV-1 | x |".to_owned()),
+        };
+        let errs = validate_one(&l, &ctx);
+        let all = errs.join("\n");
+        for needle in [
+            "harus sama dengan path relatif",
+            "milestone `X1`",
+            "user `someone@example.com`",
+            "method `FETCH`",
+            "path harus diawali",
+            "pilih satu dari json, form, body",
+            "path `bodyx`",
+            "nama tabel",
+            "DEV-99",
+            "nama langkah ganda",
+            "`${belum}`",
+        ] {
+            assert!(all.contains(needle), "tidak ada `{needle}` di:\n{all}");
+        }
+    }
+
+    #[test]
+    fn captures_define_vars_for_later_steps() {
+        let l = loaded(
+            "desk/ok",
+            r#"
+name: desk/ok
+as: Administrator
+steps:
+  - name: a
+    request: { method: GET, path: /a }
+    expect_same: [status]
+    capture: { docname: body.name }
+  - name: b
+    request: { method: GET, path: "/b/${docname}", headers: { Origin: "${origin}" } }
+    expect_same: [status]
+"#,
+        );
+        assert!(validate_one(&l, &ValidateCtx::default()).is_empty());
+    }
+
+    #[test]
+    fn dev_mention_needs_exact_number() {
+        assert!(mentions_dev("| DEV-6 | a |", "DEV-6"));
+        assert!(!mentions_dev("| DEV-61 | a |", "DEV-6"));
+        assert_eq!(milestone_rank("M10"), Some(10));
+        assert!(is_milestone("M1") && !is_milestone("M") && !is_milestone("1"));
+    }
+
+    #[test]
+    fn rel_name_uses_forward_slashes() {
+        assert_eq!(
+            rel_name(
+                Path::new("scenarios"),
+                Path::new("scenarios/desk/login.yaml")
+            ),
+            "desk/login"
+        );
+    }
+}

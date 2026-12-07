@@ -1,35 +1,191 @@
-//! `karat-difftest <dir>`: jalankan skenario. M0: semua dilaporkan pending.
+//! `karat-difftest`: jalankan skenario difftest terhadap oracle dan Karat.
+//!
+//! Biasanya dipanggil lewat `scripts/difftest.sh` (memulihkan DB dan menyalakan Karat) atau
+//! `make difftest`/`make difftest-self`. Lihat `docs/difftest.md`.
 
-use karat_difftest::{Outcome, load_all};
+use anyhow::{Context, bail};
+use clap::Parser;
+use karat_difftest::db::{options_from_site, options_from_url};
+use karat_difftest::http::Target;
+use karat_difftest::report::{Summary, is_gating, render};
+use karat_difftest::runner::{Config, Runner};
+use karat_difftest::scenario::{ValidateCtx, load_all, milestone_rank, validate};
 use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::Duration;
 
-fn main() -> anyhow::Result<()> {
-    let root = std::env::args_os()
-        .nth(1)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("scenarios"));
-    let scenarios = load_all(&root)?;
-    let (mut pending, mut pass, mut fail) = (0, 0, 0);
-    for (path, sc) in &scenarios {
-        let outcome = Outcome::Pending;
-        match outcome {
-            Outcome::Pending => pending += 1,
-            Outcome::Pass => pass += 1,
-            Outcome::Fail => fail += 1,
+#[derive(Parser, Debug)]
+#[command(
+    name = "karat-difftest",
+    about = "Differential test Karat terhadap oracle Frappe"
+)]
+struct Cli {
+    /// Direktori skenario.
+    #[arg(default_value = "scenarios")]
+    root: PathBuf,
+    /// Hanya validasi skema skenario (tanpa server, tanpa database).
+    #[arg(long)]
+    check: bool,
+    /// Kedua sisi = oracle: membuktikan skenario dan normalisasi lulus dan deterministik.
+    #[arg(long)]
+    self_check: bool,
+    /// Hanya skenario yang namanya memuat teks ini (boleh diulang).
+    #[arg(long = "only", value_name = "TEKS")]
+    only: Vec<String>,
+    /// Skenario dengan milestone di atas ini tetap dijalankan dan dilaporkan, tetapi tidak
+    /// menentukan exit code. Diabaikan pada --self-check (semua wajib lulus terhadap oracle).
+    #[arg(long, value_name = "Mn")]
+    milestone: Option<String>,
+    #[arg(
+        long,
+        env = "DIFFTEST_ORACLE_URL",
+        default_value = "http://127.0.0.1:8020"
+    )]
+    oracle_url: String,
+    #[arg(long, env = "DIFFTEST_ORACLE_HOST", default_value = "oracle.localhost")]
+    oracle_host: String,
+    /// `mysql://root:…@127.0.0.1:3320/<db site oracle>`; wajib untuk db_check.
+    #[arg(long, env = "DIFFTEST_ORACLE_DB")]
+    oracle_db: Option<String>,
+    #[arg(
+        long,
+        env = "DIFFTEST_KARAT_URL",
+        default_value = "http://127.0.0.1:8022"
+    )]
+    karat_url: String,
+    #[arg(long, env = "DIFFTEST_KARAT_HOST", default_value = "karat.localhost")]
+    karat_host: String,
+    /// URL database Karat; bila kosong dibaca dari config site di --karat-sites.
+    #[arg(long, env = "DIFFTEST_KARAT_DB")]
+    karat_db: Option<String>,
+    #[arg(
+        long,
+        env = "DIFFTEST_KARAT_SITES",
+        default_value = "var/sites-difftest"
+    )]
+    karat_sites: PathBuf,
+    /// Dokumen deviasi untuk memeriksa rujukan `deviation`.
+    #[arg(long, default_value = "docs/deviations.md")]
+    deviations: PathBuf,
+    /// Tulis respons ternormalisasi per langkah ke direktori ini.
+    #[arg(long, value_name = "DIR")]
+    dump: Option<PathBuf>,
+    /// Ulangi seluruh suite N kali (uji determinisme).
+    #[arg(long, default_value_t = 1)]
+    repeat: u32,
+    /// Batas waktu per request (detik).
+    #[arg(long, default_value_t = 60)]
+    timeout: u64,
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(1),
+        Err(e) => {
+            eprintln!("karat-difftest: {e:#}");
+            ExitCode::from(2)
         }
-        println!(
-            "PENDING {} ({}, {} langkah)",
-            sc.name,
-            path.display(),
-            sc.steps.len()
-        );
     }
-    println!(
-        "\n{} skenario: {pass} lulus, {fail} gagal, {pending} pending",
-        scenarios.len()
+}
+
+fn run() -> anyhow::Result<bool> {
+    let cli = Cli::parse();
+    let all = load_all(&cli.root)?;
+    let ctx = ValidateCtx {
+        deviations_doc: std::fs::read_to_string(&cli.deviations).ok(),
+    };
+    let problems = validate(&all, &ctx);
+    if !problems.is_empty() {
+        for p in &problems {
+            eprintln!("{p}");
+        }
+        bail!("{} masalah di skenario", problems.len());
+    }
+    if cli.check {
+        let steps: usize = all.iter().map(|l| l.scenario.steps.len()).sum();
+        println!("{} skenario valid ({steps} langkah)", all.len());
+        return Ok(true);
+    }
+    let selected: Vec<_> = all
+        .iter()
+        .filter(|l| cli.only.is_empty() || cli.only.iter().any(|o| l.scenario.name.contains(o)))
+        .collect();
+    if selected.is_empty() {
+        bail!("tidak ada skenario yang cocok");
+    }
+    let gate = match (&cli.milestone, cli.self_check) {
+        (_, true) | (None, _) => None,
+        (Some(m), false) => {
+            Some(milestone_rank(m).with_context(|| format!("--milestone `{m}` tidak valid"))?)
+        }
+    };
+
+    let oracle = Target::new("oracle", &cli.oracle_url, &cli.oracle_host)?;
+    let oracle_db = cli.oracle_db.as_deref().map(options_from_url).transpose()?;
+    let (karat, karat_db) = if cli.self_check {
+        (
+            Target::new("oracle#2", &cli.oracle_url, &cli.oracle_host)?,
+            oracle_db.clone(),
+        )
+    } else {
+        let t = Target::new("karat", &cli.karat_url, &cli.karat_host)?;
+        let db = match &cli.karat_db {
+            Some(url) => Some(options_from_url(url)?),
+            None => options_from_site(&cli.karat_sites, &cli.karat_host).ok(),
+        };
+        (t, db)
+    };
+    let run_id = format!(
+        "{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
     );
-    if fail > 0 {
-        std::process::exit(1);
+    println!(
+        "difftest {}: {} ({}) vs {} ({}), {} skenario, run {run_id}",
+        if cli.self_check {
+            "self-check"
+        } else {
+            "oracle vs Karat"
+        },
+        oracle.addr,
+        oracle.host,
+        karat.addr,
+        karat.host,
+        selected.len()
+    );
+    if let Some(m) = &cli.milestone
+        && gate.is_some()
+    {
+        println!("milestone gerbang: {m} (skenario di atasnya tidak menentukan exit code)");
     }
-    Ok(())
+    let cfg = Config {
+        a: oracle,
+        b: karat,
+        a_db: oracle_db,
+        b_db: karat_db,
+        dump_dir: cli.dump.clone(),
+        run_id,
+        timeout: Duration::from_secs(cli.timeout),
+    };
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let mut runner = Runner::new(cfg);
+    let mut summary = Summary::default();
+    for round in 0..cli.repeat.max(1) {
+        if cli.repeat > 1 {
+            println!("\n### putaran {}/{}", round + 1, cli.repeat);
+        }
+        for l in &selected {
+            let report = rt.block_on(runner.run(l));
+            let gating = is_gating(&report.milestone, gate);
+            print!("{}", render(&report, gating));
+            summary.add(&report, gating);
+        }
+    }
+    println!("\n{}", summary.render());
+    Ok(summary.ok())
 }

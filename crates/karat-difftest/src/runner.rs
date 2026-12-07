@@ -1,0 +1,699 @@
+//! Menjalankan satu skenario di kedua sisi dan membandingkan hasilnya per langkah.
+//!
+//! Urutan per langkah: render request per sisi (variabel sisi itu), kirim ke sisi A lalu
+//! sisi B (serial, tidak paralel: login paralel Administrator bisa 500 di oracle), terapkan
+//! `Set-Cookie` ke jar, ambil `capture`, masker, normalisasi token bersama, bandingkan setiap
+//! path `expect_same`, lalu `db_check`.
+
+use crate::db::{self, DbError};
+use crate::diff::{Labels, diff_opt, drift};
+use crate::encode::{form_body, query_string, request_target};
+use crate::http::{CookieJar, HttpRequest, HttpResponse, Target, send};
+use crate::normalize::{
+    SideNorm, build_doc, mask, normalize_pair, placeholders_in, sort_unordered,
+};
+use crate::path::{ExpectPath, Root};
+use crate::scenario::{Capture, DbCheck, Loaded, Scenario, Step, default_password};
+use crate::template::{Vars, render_str, render_value, value_text};
+use indexmap::IndexMap;
+use serde_json::{Value, json};
+use sqlx::mysql::{MySqlConnectOptions, MySqlConnection};
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// Toleransi pergeseran timestamp bawaan (detik).
+pub const DEFAULT_TS_TOLERANCE: u64 = 300;
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub a: Target,
+    pub b: Target,
+    pub a_db: Option<MySqlConnectOptions>,
+    pub b_db: Option<MySqlConnectOptions>,
+    pub dump_dir: Option<PathBuf>,
+    pub run_id: String,
+    pub timeout: Duration,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepStatus {
+    Pass,
+    Fail,
+    /// Berbeda, tetapi langkah merujuk deviasi terdaftar.
+    Deviation,
+}
+
+#[derive(Debug, Clone)]
+pub struct StepReport {
+    pub name: String,
+    pub status: StepStatus,
+    /// Status HTTP sisi A dan B bila keduanya menjawab.
+    pub http: Option<(u16, u16)>,
+    pub deviation: Option<String>,
+    pub lines: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ScenarioReport {
+    pub name: String,
+    pub path: PathBuf,
+    pub user: String,
+    pub milestone: String,
+    pub setup_error: Option<String>,
+    pub steps: Vec<StepReport>,
+}
+
+impl ScenarioReport {
+    pub fn failed(&self) -> bool {
+        self.setup_error.is_some() || self.steps.iter().any(|s| s.status == StepStatus::Fail)
+    }
+}
+
+struct Side {
+    target: Target,
+    jar: CookieJar,
+    vars: Vars,
+    norm: SideNorm,
+}
+
+impl Side {
+    fn new(target: &Target, sc: &Scenario, run_id: &str) -> Self {
+        let mut vars: Vars = sc.vars.clone();
+        vars.insert("host".into(), json!(target.host));
+        vars.insert("origin".into(), json!(target.origin));
+        vars.insert("user".into(), json!(sc.user()));
+        vars.insert("run_id".into(), json!(run_id));
+        Self {
+            target: target.clone(),
+            jar: CookieJar::default(),
+            vars,
+            norm: SideNorm::new(&target.host, &target.origin),
+        }
+    }
+
+    /// Terapkan `Set-Cookie` respons ke jar; nilai `sid` menjadi rahasia `<SID>`.
+    fn absorb_cookies(&mut self, resp: &HttpResponse) {
+        for (k, v) in &resp.headers {
+            if k.eq_ignore_ascii_case("set-cookie") {
+                self.jar.apply(v);
+                if let Some(sid) = v
+                    .strip_prefix("sid=")
+                    .and_then(|r| r.split(';').next())
+                    .filter(|s| !s.is_empty())
+                {
+                    self.norm.add_secret(sid, "<SID>");
+                }
+            }
+        }
+    }
+}
+
+/// Pelaksana skenario; menyimpan koneksi DB untuk `db_check` selama satu run.
+pub struct Runner {
+    cfg: Config,
+    conns: [Option<MySqlConnection>; 2],
+}
+
+impl Runner {
+    pub fn new(cfg: Config) -> Self {
+        Self {
+            cfg,
+            conns: [None, None],
+        }
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.cfg
+    }
+
+    pub async fn run(&mut self, l: &Loaded) -> ScenarioReport {
+        let sc = &l.scenario;
+        let mut report = ScenarioReport {
+            name: sc.name.clone(),
+            path: l.path.clone(),
+            user: sc.user().to_owned(),
+            milestone: sc.milestone().to_owned(),
+            setup_error: None,
+            steps: Vec::new(),
+        };
+        let mut sides = [
+            Side::new(&self.cfg.a, sc, &self.cfg.run_id),
+            Side::new(&self.cfg.b, sc, &self.cfg.run_id),
+        ];
+        if sc.user() != "Guest" {
+            let mut errs = Vec::new();
+            for side in &mut sides {
+                if let Err(e) = login(side, sc.user(), self.cfg.timeout).await {
+                    errs.push(format!("login {} di {}: {e}", sc.user(), side.target.label));
+                }
+            }
+            if !errs.is_empty() {
+                report.setup_error = Some(errs.join("; "));
+                return report;
+            }
+        }
+        for (i, step) in sc.steps.iter().enumerate() {
+            let r = self.run_step(l, i, step, &mut sides).await;
+            report.steps.push(r);
+        }
+        if sc.user() != "Guest" {
+            for side in &mut sides {
+                teardown_logout(side, self.cfg.timeout).await;
+            }
+        }
+        report
+    }
+
+    async fn run_step(
+        &mut self,
+        l: &Loaded,
+        index: usize,
+        step: &Step,
+        sides: &mut [Side; 2],
+    ) -> StepReport {
+        let sc = &l.scenario;
+        let labels_owned = [self.cfg.a.label.clone(), self.cfg.b.label.clone()];
+        let labels = Labels {
+            a: &labels_owned[0],
+            b: &labels_owned[1],
+        };
+        let mut rep = StepReport {
+            name: step.name.clone(),
+            status: StepStatus::Fail,
+            http: None,
+            deviation: step.deviation.clone(),
+            lines: Vec::new(),
+        };
+
+        let mut resps = Vec::with_capacity(2);
+        for side in sides.iter() {
+            let req = match build_request(sc, step, side) {
+                Ok(r) => r,
+                Err(e) => {
+                    rep.lines.push(format!(
+                        "{}: request tidak bisa dibuat: {e}",
+                        side.target.label
+                    ));
+                    return rep;
+                }
+            };
+            match send(&side.target, &req, self.cfg.timeout).await {
+                Ok(r) => resps.push(r),
+                Err(e) => {
+                    rep.lines.push(format!("{}: {e}", side.target.label));
+                    return rep;
+                }
+            }
+        }
+        let [ra, rb] = [&resps[0], &resps[1]];
+        rep.http = Some((ra.status, rb.status));
+
+        // Tahap 1: dokumen mentah + capture.
+        let mut parsed = Vec::with_capacity(2);
+        for (side, resp) in sides.iter_mut().zip([ra, rb]) {
+            side.absorb_cookies(resp);
+            match build_doc(resp.status, &resp.headers, &resp.body, side.jar.snapshot()) {
+                Ok(d) => parsed.push(d),
+                Err(e) => {
+                    rep.lines.push(e.to_string());
+                    return rep;
+                }
+            }
+        }
+        for (name, cap) in &step.capture {
+            for (side, doc) in sides.iter_mut().zip(&parsed) {
+                match capture(doc, cap) {
+                    Ok(v) => {
+                        if let Some(ph) = cap.secret() {
+                            side.norm.add_secret(&value_text(&v), &format!("<{ph}>"));
+                        }
+                        side.vars.insert(name.clone(), v);
+                    }
+                    Err(e) => rep
+                        .lines
+                        .push(format!("capture `{name}` di {}: {e}", side.target.label)),
+                }
+            }
+        }
+
+        // Tahap 2 dan 3: masker lalu token.
+        let mut prepared = parsed;
+        for (side, doc) in sides.iter().zip(prepared.iter_mut()) {
+            if let Err(e) = mask(doc, &side.norm) {
+                rep.lines.push(e.to_string());
+                return rep;
+            }
+        }
+        let mut na = prepared[0].clone();
+        let mut nb = prepared[1].clone();
+        {
+            let [sa, sb] = sides_mut(sides);
+            if let Err(e) = normalize_pair(&mut na, &mut nb, &mut sa.norm, &mut sb.norm) {
+                rep.lines.push(e.to_string());
+                return rep;
+            }
+        }
+        let mut unordered = Vec::new();
+        for p in &step.unordered {
+            match ExpectPath::parse(p) {
+                Ok(path) => {
+                    sort_unordered(&mut na, &path);
+                    sort_unordered(&mut nb, &path);
+                    unordered.push(path);
+                }
+                Err(e) => rep.lines.push(format!("unordered `{p}`: {e}")),
+            }
+        }
+        let tol = sc.ts_tolerance.unwrap_or(DEFAULT_TS_TOLERANCE) as f64;
+
+        let mut body_failed = false;
+        let mut raw_failed = false;
+        for p in &step.expect_same {
+            let path = match ExpectPath::parse(p) {
+                Ok(path) => path,
+                Err(e) => {
+                    rep.lines.push(format!("path `{p}`: {e}"));
+                    continue;
+                }
+            };
+            let (va, vb) = (path.extract(&na), path.extract(&nb));
+            let d = diff_opt(p, va.as_ref(), vb.as_ref(), labels);
+            if d.is_empty() {
+                let in_unordered = unordered.iter().any(|u| p.starts_with(u.text.as_str()));
+                if !in_unordered
+                    && let (Some(x), Some(y)) =
+                        (path.extract(&prepared[0]), path.extract(&prepared[1]))
+                {
+                    drift(p, &x, &y, tol, labels, &mut rep.lines);
+                }
+            } else if path.root == Root::Raw {
+                raw_failed = true;
+                rep.lines.extend(d);
+            } else {
+                body_failed |= path.root == Root::Body;
+                rep.lines.extend(d);
+            }
+        }
+        if raw_failed && body_failed {
+            // Selisih raw hampir selalu akibat selisih body yang sudah dilaporkan; ringkas.
+            let first_raw = rep.lines.iter().position(|x| x.starts_with("raw:"));
+            if let Some(i) = first_raw {
+                rep.lines.truncate(i);
+                rep.lines
+                    .push("raw: berbeda (lihat selisih body di atas)".to_owned());
+            }
+        }
+
+        for check in &step.db_check {
+            self.db_check(check, sides, tol, labels, &mut rep.lines)
+                .await;
+        }
+
+        if let Some(dir) = &self.cfg.dump_dir {
+            dump_step(dir, l, index, &labels_owned, &na, &nb);
+        }
+
+        if !rep.lines.is_empty() {
+            let mut legend = Vec::new();
+            for ph in placeholders_in(&rep.lines.join("\n")) {
+                let ra = sides[0].norm.raw_of(&ph).unwrap_or("-");
+                let rb = sides[1].norm.raw_of(&ph).unwrap_or("-");
+                legend.push(format!(
+                    "legenda {ph}: {}={ra:?} {}={rb:?}",
+                    labels.a, labels.b
+                ));
+            }
+            rep.lines.extend(legend);
+        }
+        rep.status = match (rep.lines.is_empty(), &step.deviation) {
+            (true, _) => StepStatus::Pass,
+            (false, Some(_)) => StepStatus::Deviation,
+            (false, None) => StepStatus::Fail,
+        };
+        rep
+    }
+
+    async fn db_check(
+        &mut self,
+        check: &DbCheck,
+        sides: &mut [Side; 2],
+        tol: f64,
+        labels: Labels<'_>,
+        lines: &mut Vec<String>,
+    ) {
+        let table = check.table();
+        let mut dumps = Vec::with_capacity(2);
+        for (i, side) in sides.iter().enumerate() {
+            let where_clause = match check.where_clause().map(|w| render_str(w, &side.vars)) {
+                Some(Err(e)) => {
+                    lines.push(format!("db_check {table} di {}: {e}", side.target.label));
+                    return;
+                }
+                Some(Ok(w)) => Some(w),
+                None => None,
+            };
+            match self.dump(i, table, where_clause.as_deref()).await {
+                Ok(v) => dumps.push(v),
+                Err(e) => {
+                    lines.push(format!("db_check {table} di {}: {e}", side.target.label));
+                    return;
+                }
+            }
+        }
+        let raw_a = dumps[0].clone();
+        let raw_b = dumps[1].clone();
+        let (mut da, mut db) = (dumps.remove(0), dumps.remove(0));
+        let [sa, sb] = sides_mut(sides);
+        if let Err(e) = normalize_pair(&mut da, &mut db, &mut sa.norm, &mut sb.norm) {
+            lines.push(e.to_string());
+            return;
+        }
+        let path = format!("db[{table}]");
+        let d = diff_opt(&path, Some(&da), Some(&db), labels);
+        if d.is_empty() {
+            drift(&path, &raw_a, &raw_b, tol, labels, lines);
+        } else {
+            lines.extend(d);
+        }
+    }
+
+    async fn dump(
+        &mut self,
+        side: usize,
+        table: &str,
+        where_clause: Option<&str>,
+    ) -> Result<Value, DbError> {
+        let opts = if side == 0 {
+            &self.cfg.a_db
+        } else {
+            &self.cfg.b_db
+        };
+        let Some(opts) = opts.clone() else {
+            return Err(DbError::SiteConfig {
+                path: "-".into(),
+                msg: "database sisi ini tidak dikonfigurasi (--oracle-db / --karat-db / --karat-sites)"
+                    .into(),
+            });
+        };
+        let slot = &mut self.conns[side];
+        if slot.is_none() {
+            *slot = Some(db::connect(&opts).await?);
+        }
+        let Some(conn) = slot.as_mut() else {
+            return Err(DbError::NoTable(table.to_owned()));
+        };
+        let r = db::dump_table(conn, table, where_clause).await;
+        if r.is_err() {
+            // Koneksi mungkin rusak; buka ulang di pemakaian berikutnya.
+            *slot = None;
+        }
+        r
+    }
+}
+
+fn sides_mut(sides: &mut [Side; 2]) -> [&mut Side; 2] {
+    let [a, b] = sides;
+    [a, b]
+}
+
+/// Header langkah (skenario lalu langkah; nama tidak peka huruf).
+fn merged_headers(
+    sc: &Scenario,
+    step: &Step,
+    vars: &Vars,
+) -> Result<IndexMap<String, (String, String)>, String> {
+    let mut out: IndexMap<String, (String, String)> = IndexMap::new();
+    for (k, v) in sc.headers.iter().chain(&step.request.headers) {
+        let v = render_str(v, vars).map_err(|e| e.to_string())?;
+        out.insert(k.to_ascii_lowercase(), (k.clone(), v));
+    }
+    Ok(out)
+}
+
+fn build_request(sc: &Scenario, step: &Step, side: &Side) -> Result<HttpRequest, String> {
+    let r = &step.request;
+    let vars = &side.vars;
+    let mut target = render_str(&r.path, vars).map_err(|e| e.to_string())?;
+    if let Some(q) = &r.query {
+        let q = render_value(q, vars).map_err(|e| e.to_string())?;
+        if let Value::Object(m) = q {
+            let qs = query_string(&m);
+            if !qs.is_empty() {
+                target.push(if target.contains('?') { '&' } else { '?' });
+                target.push_str(&qs);
+            }
+        }
+    }
+    let mut headers = merged_headers(sc, step, vars)?;
+    let (body, default_ct) = if let Some(j) = &r.json {
+        let v = render_value(j, vars).map_err(|e| e.to_string())?;
+        (v.to_string().into_bytes(), Some("application/json"))
+    } else if let Some(f) = &r.form {
+        let v = render_value(f, vars).map_err(|e| e.to_string())?;
+        let body = v.as_object().map(form_body).unwrap_or_default();
+        (
+            body.into_bytes(),
+            Some("application/x-www-form-urlencoded; charset=UTF-8"),
+        )
+    } else if let Some(b) = &r.body {
+        (
+            render_str(b, vars).map_err(|e| e.to_string())?.into_bytes(),
+            None,
+        )
+    } else {
+        (Vec::new(), None)
+    };
+    if let Some(ct) = default_ct
+        && !headers.contains_key("content-type")
+    {
+        headers.insert(
+            "content-type".into(),
+            ("Content-Type".into(), ct.to_owned()),
+        );
+    }
+    if !headers.contains_key("cookie")
+        && let Some(c) = side.jar.header()
+    {
+        headers.insert("cookie".into(), ("Cookie".into(), c));
+    }
+    Ok(HttpRequest {
+        method: r.method.clone(),
+        target: request_target(&target),
+        headers: headers.into_values().collect(),
+        body,
+    })
+}
+
+#[derive(Debug, thiserror::Error)]
+enum CaptureError {
+    #[error("{0}")]
+    Path(#[from] crate::path::PathError),
+    #[error("path `{0}` tidak ada")]
+    Missing(String),
+    #[error("regex: {0}")]
+    Regex(#[from] regex::Error),
+    #[error("regex `{0}` tidak cocok")]
+    NoMatch(String),
+}
+
+fn capture(doc: &Value, cap: &Capture) -> Result<Value, CaptureError> {
+    let path = ExpectPath::parse(cap.path())?;
+    let v = path
+        .extract(doc)
+        .ok_or_else(|| CaptureError::Missing(cap.path().to_owned()))?;
+    let Some(re) = cap.regex() else {
+        return Ok(v);
+    };
+    let text = match &v {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    let re = regex::Regex::new(re)?;
+    let c = re
+        .captures(&text)
+        .ok_or_else(|| CaptureError::NoMatch(re.as_str().to_owned()))?;
+    let m = c.get(1).or_else(|| c.get(0));
+    Ok(Value::String(
+        m.map(|m| m.as_str().to_owned()).unwrap_or_default(),
+    ))
+}
+
+/// Login setup (tidak dibandingkan). Dicoba ulang bila 5xx atau gagal koneksi (gaps J1).
+async fn login(side: &mut Side, user: &str, timeout: Duration) -> Result<(), String> {
+    let pwd = default_password(user).ok_or_else(|| format!("password `{user}` tidak diketahui"))?;
+    let req = HttpRequest {
+        method: "POST".into(),
+        target: "/api/method/login".into(),
+        headers: vec![
+            ("Accept".into(), "application/json".into()),
+            ("Content-Type".into(), "application/json".into()),
+        ],
+        body: json!({"usr": user, "pwd": pwd}).to_string().into_bytes(),
+    };
+    let mut last = String::new();
+    for attempt in 0..3 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        match send(&side.target, &req, timeout).await {
+            Ok(resp) if resp.status == 200 => {
+                side.absorb_cookies(&resp);
+                return Ok(());
+            }
+            // 501 (D-4, belum didukung) tidak akan berubah bila diulang.
+            Ok(resp) if matches!(resp.status, 500 | 502..=504) => {
+                last = format!("status {}", resp.status);
+            }
+            Ok(resp) => {
+                let body: String = String::from_utf8_lossy(&resp.body)
+                    .chars()
+                    .take(200)
+                    .collect();
+                return Err(format!("status {}: {body}", resp.status));
+            }
+            Err(e) => last = e.to_string(),
+        }
+    }
+    Err(last)
+}
+
+/// Logout di akhir skenario supaya sesi tidak menumpuk. Hasilnya diabaikan.
+async fn teardown_logout(side: &mut Side, timeout: Duration) {
+    let Some(cookie) = side.jar.header() else {
+        return;
+    };
+    if side.jar.get("sid").is_none_or(|s| s == "Guest") {
+        return;
+    }
+    let req = HttpRequest {
+        method: "POST".into(),
+        target: "/api/method/logout".into(),
+        headers: vec![
+            ("Accept".into(), "application/json".into()),
+            ("Cookie".into(), cookie),
+        ],
+        body: Vec::new(),
+    };
+    let _ = send(&side.target, &req, timeout).await;
+}
+
+fn dump_step(
+    dir: &std::path::Path,
+    l: &Loaded,
+    index: usize,
+    labels: &[String; 2],
+    a: &Value,
+    b: &Value,
+) {
+    let sdir = dir.join(l.scenario.name.replace('/', "__"));
+    if let Err(e) = std::fs::create_dir_all(&sdir) {
+        eprintln!("peringatan: tidak bisa membuat {}: {e}", sdir.display());
+        return;
+    }
+    for (label, v) in labels.iter().zip([a, b]) {
+        let label = label.replace(['/', '#'], "_");
+        let file = sdir.join(format!("{:02}-{label}.json", index + 1));
+        let text = serde_json::to_string_pretty(v).unwrap_or_default();
+        if let Err(e) = std::fs::write(&file, text) {
+            eprintln!("peringatan: tidak bisa menulis {}: {e}", file.display());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    fn scenario(yaml: &str) -> Scenario {
+        serde_yaml_ng::from_str(yaml).unwrap()
+    }
+
+    #[test]
+    fn request_is_built_like_desk() {
+        let sc = scenario(
+            r#"
+name: desk/x
+as: Administrator
+headers: { Accept: application/json, X-Requested-With: XMLHttpRequest }
+steps:
+  - name: a
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}", accept: "application/json, text/javascript" }
+      form: { doctype: KT Simple, fields: ["`tabKT Simple`.`name`"], start: 0 }
+    expect_same: [status]
+  - name: b
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Simple, name: "${docname}", _: "1" }
+    expect_same: [status]
+"#,
+        );
+        let t = Target::new("oracle", "http://127.0.0.1:8020", "oracle.localhost").unwrap();
+        let mut side = Side::new(&t, &sc, "r1");
+        side.jar.apply("sid=abc; Path=/");
+        let req = build_request(&sc, &sc.steps[0], &side).unwrap();
+        assert_eq!(req.method, "QUERY");
+        assert_eq!(
+            String::from_utf8(req.body).unwrap(),
+            "doctype=KT+Simple&fields=%5B%22%60tabKT+Simple%60.%60name%60%22%5D&start=0"
+        );
+        let h: Vec<(String, String)> = req.headers;
+        assert_eq!(
+            h[0],
+            ("accept".into(), "application/json, text/javascript".into())
+        );
+        assert!(h.contains(&("Origin".into(), "http://oracle.localhost:8020".into())));
+        assert!(h.contains(&(
+            "Content-Type".into(),
+            "application/x-www-form-urlencoded; charset=UTF-8".into()
+        )));
+        assert!(h.contains(&("Cookie".into(), "sid=abc".into())));
+
+        assert!(build_request(&sc, &sc.steps[1], &side).is_err());
+        side.vars.insert("docname".into(), json!("d6135g609s"));
+        let req = build_request(&sc, &sc.steps[1], &side).unwrap();
+        assert_eq!(
+            req.target,
+            "/api/method/frappe.desk.form.load.getdoc?doctype=KT%20Simple&name=d6135g609s&_=1"
+        );
+    }
+
+    #[test]
+    fn capture_with_regex_and_missing_path() {
+        let doc = json!({"raw": "<script>frappe.csrf_token = \"abc123\";</script>", "body": {"docs": [{"name": "x"}]}});
+        let cap: Capture = serde_yaml_ng::from_str(
+            r#"{ path: raw, regex: 'csrf_token = "([^"]+)"', secret: CSRF }"#,
+        )
+        .unwrap();
+        assert_eq!(capture(&doc, &cap).unwrap(), json!("abc123"));
+        let cap = Capture::Path("body.docs[0].name".into());
+        assert_eq!(capture(&doc, &cap).unwrap(), json!("x"));
+        let cap = Capture::Path("body.docs[1].name".into());
+        assert!(matches!(capture(&doc, &cap), Err(CaptureError::Missing(_))));
+    }
+
+    #[test]
+    fn failed_report_flags() {
+        let mut r = ScenarioReport {
+            name: "x".into(),
+            path: PathBuf::new(),
+            user: "Guest".into(),
+            milestone: "M1".into(),
+            setup_error: None,
+            steps: vec![StepReport {
+                name: "a".into(),
+                status: StepStatus::Deviation,
+                http: None,
+                deviation: Some("DEV-1".into()),
+                lines: vec!["x".into()],
+            }],
+        };
+        assert!(!r.failed());
+        r.steps[0].status = StepStatus::Fail;
+        assert!(r.failed());
+    }
+}
