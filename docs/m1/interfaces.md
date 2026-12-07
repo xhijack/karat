@@ -12,6 +12,13 @@ menjawab "panggil apa, di mana". Detail ada di rustdoc masing-masing modul.
   memakai objek `Realtime` (route + shutdown), lihat "Realtime dan endpoint pendukung Desk".
 - `karat-cli` (`crates/karat-cli/src/main.rs:registry`, `extra_routes`) memanggil semuanya, lalu
   `karat_http::app(state, extra_routes)` dan `karat_http::serve(listeners, router, shutdown)`.
+- `serve` melayani HTTP/1.1 (dengan upgrade websocket) lewat `hyper` + `TokioTimer`, bukan `axum::serve`, supaya
+  `header_read_timeout` aktif (SEC-5). `serve_with(listeners, router, header_read_timeout, shutdown)` untuk uji.
+  `AppConfig::timeouts` (`karat_http::Timeouts`: `header_read` 60 detik, `client_body` 60 detik antar potongan
+  body, `proxy_read` 120 detik sampai respons) meniru nginx oracle; selisihnya DEV-17.
+- `pipeline::handle` menjalankan siklus request di task sendiri (RF2-2): klien yang memutus koneksi tidak
+  membatalkan request (`sync_database` tetap commit, seperti WSGI). Handler tidak perlu menangani pembatalan di
+  tengah, tetapi pekerjaan setelah respons tetap lewat `SessionLayer::finish`.
 - `karat-http` tidak boleh bergantung pada `karat-sdk` atau crate fitur (siklus). Data hooks yang dibutuhkan
   HTTP masuk lewat `Registry` (mis. `override_whitelisted_method`).
 - Route dari `routes()` tidak melewati siklus Frappe (tanpa site, sesi, cookie). Pakai `axum::routing::any`

@@ -104,8 +104,42 @@ fn now<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
     })
 }
 
+/// Tag request `frappe.test.slow` yang sudah selesai sampai akhir handler.
+pub static SLOW_DONE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// `frappe.test.slow?ms=..&tag=..`: tidur `ms` milidetik lalu mencatat `tag` di [`SLOW_DONE`].
+fn slow<'a>(_ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let ms = args
+            .str("ms")
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+        let tag = args.str("tag").unwrap_or("").to_owned();
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+        SLOW_DONE.lock().unwrap().push(tag.clone());
+        Ok(Some(json!(tag)))
+    })
+}
+
+/// `tag` sudah dicatat [`slow`] dalam `within`.
+pub async fn slow_done(tag: &str, within: std::time::Duration) -> bool {
+    let started = std::time::Instant::now();
+    while started.elapsed() < within {
+        if SLOW_DONE.lock().unwrap().iter().any(|t| t == tag) {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    false
+}
+
 pub fn registry() -> Registry {
     let mut reg = Registry::new();
+    reg.method(
+        MethodSpec::new("frappe.test.slow", slow)
+            .kwargs()
+            .allow_guest(),
+    );
     reg.method(
         MethodSpec::new("frappe.test.echo", echo)
             .kwargs()
@@ -148,6 +182,15 @@ fn write(path: PathBuf, text: &str) {
 /// Sites + apps sementara. DB tidak bisa dihubungi (port 1); cache System Settings, OAuth Settings, dan
 /// `installed_apps` diisi lebih dulu, sehingga request tanpa query tidak menyentuh DB.
 pub async fn setup(name: &str, site_config: &str) -> (AppState, Router) {
+    setup_with(name, site_config, karat_http::Timeouts::default()).await
+}
+
+/// [`setup`] dengan batas waktu transport sendiri.
+pub async fn setup_with(
+    name: &str,
+    site_config: &str,
+    timeouts: karat_http::Timeouts,
+) -> (AppState, Router) {
     let dir = std::env::temp_dir().join(format!("karat-router-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     write(
@@ -176,6 +219,7 @@ pub async fn setup(name: &str, site_config: &str) -> (AppState, Router) {
         assets: dir.join("assets"),
         apps: dir.join("apps"),
         server_name: "127.0.0.1".into(),
+        timeouts,
         ..AppConfig::default()
     };
     let clock = Arc::new(FixedClock::new(

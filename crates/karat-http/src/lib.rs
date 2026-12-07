@@ -26,16 +26,22 @@ pub use registry::{
     RegistryError, WebHandler, WebMatch,
 };
 pub use session::SessionLayer;
-pub use state::{AppConfig, AppState, ServerPaths};
+pub use state::{AppConfig, AppState, ServerPaths, Timeouts};
 
 use axum::{
     Router,
-    extract::{DefaultBodyLimit, Request},
+    body::Body,
+    extract::{ConnectInfo, DefaultBodyLimit, Request},
     middleware::{self, Next},
     response::Response,
 };
+use hyper_util::rt::{TokioIo, TokioTimer};
 use std::net::SocketAddr;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
+use tokio::task::JoinSet;
+use tower::ServiceExt;
 use tracing::{Instrument, field::Empty};
 
 /// Router lengkap: lapisan nginx ([`nginx::front`]: `/assets`, rewrite, file publik site, header keamanan),
@@ -77,37 +83,141 @@ async fn trace_request(req: Request, next: Next) -> Response {
 }
 
 /// Layani `router` di semua `listeners` sampai `shutdown` selesai, lalu tunggu request yang sedang berjalan
-/// (NFR-3).
+/// (NFR-3). Batas waktu baca header bawaan [`Timeouts`] (nginx oracle `client_header_timeout`).
 pub async fn serve<F>(
-    listeners: Vec<tokio::net::TcpListener>,
+    listeners: Vec<TcpListener>,
     router: Router,
     shutdown: F,
 ) -> std::io::Result<()>
 where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
-    let (tx, rx) = tokio::sync::watch::channel(false);
+    serve_with(listeners, router, Timeouts::default().header_read, shutdown).await
+}
+
+/// [`serve`] dengan batas waktu baca header sendiri (uji).
+///
+/// Pengganti `axum::serve` (SEC-5): axum membuat `hyper_util` `Builder` tanpa `Timer`, sehingga
+/// `header_read_timeout` bawaan hyper tidak pernah aktif dan klien yang mengirim header sepotong-sepotong menahan
+/// koneksi tanpa batas. Di oracle nginx menutup koneksi itu setelah 60 detik tanpa respons. Di sini setiap
+/// koneksi HTTP/1.1 (fitur HTTP axum yang dipakai: http1 dan upgrade websocket) dilayani `hyper` dengan
+/// `TokioTimer` dan `header_read_timeout`; hyper memulai timer itu juga saat menunggu request berikutnya di
+/// koneksi keep-alive (DEV-17). Batas body dan respons ada di [`pipeline`].
+pub async fn serve_with<F>(
+    listeners: Vec<TcpListener>,
+    router: Router,
+    header_read_timeout: Duration,
+    shutdown: F,
+) -> std::io::Result<()>
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    let (tx, rx) = watch::channel(false);
     let mut tasks = Vec::new();
     for listener in listeners {
-        let mut rx = rx.clone();
-        let svc = router
-            .clone()
-            .into_make_service_with_connect_info::<SocketAddr>();
-        tasks.push(tokio::spawn(async move {
-            axum::serve(listener, svc)
-                .with_graceful_shutdown(async move {
-                    let _ = rx.wait_for(|stop| *stop).await;
-                })
-                .await
-        }));
+        tasks.push(tokio::spawn(accept_loop(
+            listener,
+            router.clone(),
+            header_read_timeout,
+            rx.clone(),
+        )));
     }
     shutdown.await;
     let _ = tx.send(true);
     for t in tasks {
-        match t.await {
-            Ok(res) => res?,
-            Err(e) => return Err(std::io::Error::other(e)),
+        if let Err(e) = t.await {
+            return Err(std::io::Error::other(e));
         }
     }
     Ok(())
+}
+
+/// Terima koneksi sampai sinyal berhenti, lalu tunggu semua koneksi selesai (graceful shutdown seperti
+/// `axum::serve`).
+async fn accept_loop(
+    listener: TcpListener,
+    router: Router,
+    header_read_timeout: Duration,
+    stop: watch::Receiver<bool>,
+) {
+    let mut conns = JoinSet::new();
+    let mut stop_wait = stop.clone();
+    loop {
+        tokio::select! {
+            () = stopped(&mut stop_wait) => break,
+            Some(_) = conns.join_next(), if !conns.is_empty() => {}
+            accepted = listener.accept() => match accepted {
+                Ok((stream, remote)) => {
+                    conns.spawn(serve_connection(
+                        stream,
+                        remote,
+                        router.clone(),
+                        header_read_timeout,
+                        stop.clone(),
+                    ));
+                }
+                Err(e) if is_connection_error(&e) => {}
+                Err(e) => {
+                    // Seperti `axum::serve`: mis. EMFILE; beri jeda supaya tidak berputar penuh.
+                    tracing::error!(error = %e, "accept gagal");
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            },
+        }
+    }
+    drop(listener);
+    while conns.join_next().await.is_some() {}
+}
+
+/// Selesai saat sinyal berhenti dikirim (atau pengirimnya hilang). Guard `watch::Ref` dilepas di dalam, supaya
+/// future pemanggil tetap `Send`.
+async fn stopped(rx: &mut watch::Receiver<bool>) {
+    let _ = rx.wait_for(|s| *s).await.map(|_| ());
+}
+
+fn is_connection_error(e: &std::io::Error) -> bool {
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::ConnectionRefused
+            | std::io::ErrorKind::ConnectionAborted
+            | std::io::ErrorKind::ConnectionReset
+    )
+}
+
+/// Satu koneksi HTTP/1.1 dengan `ConnectInfo<SocketAddr>` (dibaca pipeline untuk `request_ip`) dan upgrade
+/// websocket (`/socket.io`).
+async fn serve_connection(
+    stream: TcpStream,
+    remote: SocketAddr,
+    router: Router,
+    header_read_timeout: Duration,
+    mut stop: watch::Receiver<bool>,
+) {
+    let svc = hyper::service::service_fn(move |mut req: hyper::Request<hyper::body::Incoming>| {
+        req.extensions_mut().insert(ConnectInfo(remote));
+        router.clone().oneshot(req.map(Body::new))
+    });
+    let mut builder = hyper::server::conn::http1::Builder::new();
+    builder
+        .timer(TokioTimer::new())
+        .header_read_timeout(header_read_timeout);
+    let conn = builder
+        .serve_connection(TokioIo::new(stream), svc)
+        .with_upgrades();
+    tokio::pin!(conn);
+    let mut stopping = false;
+    loop {
+        tokio::select! {
+            res = conn.as_mut() => {
+                if let Err(e) = res {
+                    tracing::debug!(error = %e, %remote, "koneksi berakhir dengan error");
+                }
+                break;
+            }
+            () = stopped(&mut stop), if !stopping => {
+                stopping = true;
+                conn.as_mut().graceful_shutdown();
+            }
+        }
+    }
 }

@@ -20,14 +20,17 @@ use crate::response::{self, build_json, process_response, report_error, respond_
 use crate::site::{is_valid_site_name, resolve_site_name};
 use crate::state::AppState;
 use crate::werkzeug;
-use axum::body::{Body, to_bytes};
+use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
+use http_body_util::BodyExt;
 use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, MsgPrint, RequestHead, Site};
 use serde_json::Value as Json;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
+use tracing::Instrument;
 
 /// `auth.py:UNSAFE_HTTP_METHODS`.
 pub const UNSAFE_HTTP_METHODS: [&str; 4] = ["POST", "PUT", "DELETE", "PATCH"];
@@ -58,7 +61,48 @@ impl From<FrappeError> for Failure {
 }
 
 /// Handler axum untuk semua request yang tidak ditangkap route lain.
+///
+/// Siklus request berjalan di task sendiri (RF2-2): upstream adalah aplikasi WSGI (`app.py:application` di bawah
+/// gunicorn) yang selalu menyelesaikan request, termasuk `sync_database` (commit), walau klien sudah memutus
+/// koneksi. Bila hyper men-drop future handler ini karena klien pergi, task tetap berjalan sampai selesai.
+/// Setelah body diterima, respons yang belum siap dalam `proxy_read_timeout` dijawab 504 halaman nginx
+/// (`frappe.conf`), sementara task tetap menyelesaikan request seperti worker gunicorn `gthread` (SEC-5).
 pub async fn handle(State(state): State<AppState>, req: Request) -> Response {
+    let span = tracing::Span::current();
+    let proxy_read = state.timeouts.proxy_read;
+    let (body_read_tx, body_read_rx) = tokio::sync::oneshot::channel();
+    let mut task = tokio::spawn(cycle(state, req, body_read_tx).instrument(span));
+    let finished = |joined: Result<Response, tokio::task::JoinError>| match joined {
+        Ok(res) => res,
+        Err(e) => {
+            tracing::error!(error = %e, "task request gagal");
+            finish_plain(werkzeug::internal_error())
+        }
+    };
+    // `proxy_read_timeout` dihitung setelah nginx selesai menerima body (dikirim utuh ke gunicorn).
+    tokio::select! {
+        joined = &mut task => return finished(joined),
+        _ = body_read_rx => {}
+    }
+    match tokio::time::timeout(proxy_read, &mut task).await {
+        Ok(joined) => finished(joined),
+        Err(_) => {
+            tracing::warn!(
+                timeout_s = proxy_read.as_secs(),
+                "respons melewati proxy_read_timeout, dijawab 504; request tetap berjalan"
+            );
+            crate::nginx::error_page(StatusCode::GATEWAY_TIMEOUT)
+        }
+    }
+}
+
+/// Satu siklus `application`: site, `run`, `sync_database`, respons. `body_read` dikirim setelah body request
+/// selesai dibaca (atau dibuang bila request berhenti lebih dulu).
+async fn cycle(
+    state: AppState,
+    req: Request,
+    body_read: tokio::sync::oneshot::Sender<()>,
+) -> Response {
     let remote = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
@@ -100,7 +144,7 @@ pub async fn handle(State(state): State<AppState>, req: Request) -> Response {
     let mut ctx = Ctx::new(site.clone(), head, state.clock.clone(), system_settings);
     ctx.ext.insert(state.paths.clone());
 
-    let result = run(&state, &mut ctx, body).await;
+    let result = run(&state, &mut ctx, body, body_read).await;
     let (mut res, after) = match result {
         Ok(outcome) => match sync_database(&state, &mut ctx).await {
             Ok(after) => {
@@ -197,7 +241,12 @@ async fn oauth_resource_metadata(site: &Site, status: StatusCode) -> bool {
 }
 
 /// Bagian `try` dari `application`: `init_request` setelah site, `validate_auth`, dispatch.
-async fn run(state: &AppState, ctx: &mut Ctx, body: Body) -> Result<Outcome, Failure> {
+async fn run(
+    state: &AppState,
+    ctx: &mut Ctx,
+    body: Body,
+    body_read: tokio::sync::oneshot::Sender<()>,
+) -> Result<Outcome, Failure> {
     // conf.maintenance_mode.
     if ctx.site.config.truthy("maintenance_mode") {
         // STUB S-HTTP-05: mode baca-saja (allow_reads_during_maintenance) belum ada; semua request ditolak.
@@ -216,10 +265,22 @@ async fn run(state: &AppState, ctx: &mut Ctx, body: Body) -> Result<Outcome, Fai
     if declared.is_some_and(|n| n > limit) {
         return Err(Failure::Http(werkzeug::too_large()));
     }
-    let bytes = match to_bytes(body, limit).await {
+    let bytes = match read_body(body, limit, state.timeouts.client_body).await {
         Ok(b) => b,
-        Err(_) => return Err(Failure::Http(werkzeug::too_large())),
+        Err(BodyError::Timeout) => {
+            // nginx `client_body_timeout`: request diakhiri (oracle menutup koneksi tanpa respons, DEV-17).
+            let mut res = crate::nginx::error_page(StatusCode::REQUEST_TIMEOUT);
+            res.headers_mut().insert(
+                axum::http::header::CONNECTION,
+                axum::http::HeaderValue::from_static("close"),
+            );
+            return Err(Failure::Http(res));
+        }
+        Err(BodyError::TooLarge | BodyError::Read) => {
+            return Err(Failure::Http(werkzeug::too_large()));
+        }
     };
+    let _ = body_read.send(());
     ctx.form_dict = make_form_dict(
         ctx.request.header("content-type"),
         &ctx.request.query,
@@ -268,6 +329,37 @@ async fn run(state: &AppState, ctx: &mut Ctx, body: Body) -> Result<Outcome, Fai
     Err(Failure::Http(werkzeug::not_found(
         werkzeug::NOT_FOUND_DESCRIPTION,
     )))
+}
+
+/// Kegagalan membaca body request.
+enum BodyError {
+    /// Melewati `max_content_length`.
+    TooLarge,
+    /// Tidak ada data selama `client_body_timeout`.
+    Timeout,
+    /// Koneksi terputus atau encoding body rusak.
+    Read,
+}
+
+/// `request.get_data()` dengan batas ukuran (`to_bytes` + `Limited`) dan batas jeda antar potongan seperti nginx
+/// `client_body_timeout` ("between two successive read operations"), bukan batas total.
+async fn read_body(mut body: Body, limit: usize, idle: Duration) -> Result<Bytes, BodyError> {
+    let mut buf: Vec<u8> = Vec::new();
+    loop {
+        let frame = match tokio::time::timeout(idle, body.frame()).await {
+            Err(_) => return Err(BodyError::Timeout),
+            Ok(None) => break,
+            Ok(Some(Err(_))) => return Err(BodyError::Read),
+            Ok(Some(Ok(frame))) => frame,
+        };
+        if let Ok(data) = frame.into_data() {
+            if buf.len().saturating_add(data.len()) > limit {
+                return Err(BodyError::TooLarge);
+            }
+            buf.extend_from_slice(&data);
+        }
+    }
+    Ok(Bytes::from(buf))
 }
 
 async fn web(handler: WebHandler, ctx: &mut Ctx) -> Result<Outcome, Failure> {

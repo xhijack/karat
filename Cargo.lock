@@ -1097,7 +1097,10 @@ name = "karat-http"
 version = "0.0.0"
 dependencies = [
  "axum",
+ "http-body-util",
  "httpdate",
+ "hyper",
+ "hyper-util",
  "karat-core",
  "karat-db",
  "serde_json",

@@ -6,6 +6,31 @@ use karat_core::{AppFiles, Clock, SystemClock};
 use karat_db::Sites;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
+
+/// Batas waktu transport yang di oracle ditegakkan nginx (`/etc/nginx/conf.d/frappe.conf` dan default nginx
+/// 1.26) dan gunicorn (SEC-5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Timeouts {
+    /// `client_header_timeout` (default nginx 60 detik): header request harus lengkap dalam waktu ini; selain
+    /// itu koneksi ditutup tanpa respons. Juga dipakai hyper untuk koneksi keep-alive yang menganggur (DEV-17).
+    pub header_read: Duration,
+    /// `client_body_timeout` (default nginx 60 detik): jeda maksimum antara dua potongan body.
+    pub client_body: Duration,
+    /// `proxy_read_timeout 120` (`frappe.conf`): setelah body diterima, respons harus mulai dalam waktu ini;
+    /// selain itu 504 halaman nginx. Request tetap berjalan sampai selesai, seperti worker gunicorn `gthread`.
+    pub proxy_read: Duration,
+}
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        Self {
+            header_read: Duration::from_secs(60),
+            client_body: Duration::from_secs(60),
+            proxy_read: Duration::from_secs(120),
+        }
+    }
+}
 
 /// Konfigurasi proses `karat serve` (kontrak antar-tahap "Konfigurasi proses").
 #[derive(Debug, Clone)]
@@ -20,6 +45,8 @@ pub struct AppConfig {
     pub server_name: String,
     /// Ukuran pool MariaDB per site ([`karat_db::DEFAULT_MAX_CONNECTIONS`]).
     pub db_max_connections: u32,
+    /// Batas waktu body dan respons ([`crate::pipeline`]); batas header dipakai [`crate::serve`].
+    pub timeouts: Timeouts,
 }
 
 impl Default for AppConfig {
@@ -30,6 +57,7 @@ impl Default for AppConfig {
             apps: PathBuf::from("var/apps"),
             server_name: "127.0.0.1".to_owned(),
             db_max_connections: karat_db::DEFAULT_MAX_CONNECTIONS,
+            timeouts: Timeouts::default(),
         }
     }
 }
@@ -44,6 +72,7 @@ pub struct AppInner {
     pub server_name: String,
     /// Path proses untuk handler di dalam siklus Frappe (lihat [`ServerPaths`]).
     pub paths: Arc<ServerPaths>,
+    pub timeouts: Timeouts,
 }
 
 /// Direktori proses (`KARAT_APPS`, `KARAT_ASSETS`, `KARAT_SITES`) untuk handler yang hanya menerima `Ctx`
@@ -121,6 +150,7 @@ impl AppState {
             clock,
             server_name: config.server_name,
             paths,
+            timeouts: config.timeouts,
         })))
     }
 }

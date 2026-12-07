@@ -49,8 +49,10 @@ pub fn error_body(status: StatusCode) -> String {
         400 => "Bad Request",
         404 => "Not Found",
         405 => "Not Allowed",
+        408 => "Request Time-out",
         412 => "Precondition Failed",
         416 => "Requested Range Not Satisfiable",
+        504 => "Gateway Time-out",
         _ => status.canonical_reason().unwrap_or(""),
     };
     let code = status.as_u16();
