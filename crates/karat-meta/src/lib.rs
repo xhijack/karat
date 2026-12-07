@@ -65,10 +65,13 @@ pub async fn get_form_meta(ctx: &mut Ctx, doctype: &str) -> Result<Arc<FormMeta>
         return Ok(f);
     }
     let meta = loader::load_meta(ctx, doctype).await?;
+    // `FormMeta(doctype, cached=False)` memanggil `frappe.get_meta(doctype, cached=False)`, yang menyimpan meta
+    // ke cache (L2 Redis, pickle) **sebelum** `load_dashboard` memutasi baris `links` (`added`). Perilaku tunak
+    // oracle: meta biasa (REST v2 `doctype/<dt>/meta`, `get_meta` konsumen lain) tanpa `added`, form meta dengan
+    // `added` (docs/m2/meta.md 2.5, gaps V14). L1 proses pembangun upstream sempat memegang objek yang sama
+    // (dengan `added`) paling lama 600 detik; Karat tidak meniru jendela itu.
+    cache.set_meta(Arc::new(meta.clone()));
     let form = Arc::new(form::build(ctx, meta).await?);
-    // `FormMeta(doctype, cached=False)` memanggil `frappe.get_meta(doctype, cached=False)`, yang juga mengisi
-    // cache meta; objek child-nya dipakai bersama sehingga atribut `added` dari dashboard ikut terlihat.
-    cache.set_meta(form.meta.clone());
     cache.set_form(doctype, form.clone());
     Ok(form)
 }

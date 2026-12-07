@@ -1,0 +1,4002 @@
+[
+{
+"fieldtype": "Currency",
+"value": null,
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Currency",
+"value": "",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Currency",
+"value": "0",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Currency",
+"value": "1",
+"out": {
+"t": "float",
+"v": 1.0
+}
+},
+{
+"fieldtype": "Currency",
+"value": "-3",
+"out": {
+"t": "float",
+"v": -3.0
+}
+},
+{
+"fieldtype": "Currency",
+"value": "5.7",
+"out": {
+"t": "float",
+"v": 5.7
+}
+},
+{
+"fieldtype": "Currency",
+"value": " 12 ",
+"out": {
+"t": "float",
+"v": 12.0
+}
+},
+{
+"fieldtype": "Currency",
+"value": "1,000.5",
+"out": {
+"t": "float",
+"v": 1000.5
+}
+},
+{
+"fieldtype": "Currency",
+"value": "1e3",
+"out": {
+"t": "float",
+"v": 1000.0
+}
+},
+{
+"fieldtype": "Currency",
+"value": "true",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Currency",
+"value": "True",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Currency",
+"value": "false",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Currency",
+"value": "abc",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Currency",
+"value": "[1]",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Currency",
+"value": "2026-12-07",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Currency",
+"value": "2026-12-07 01:02:03.5",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Currency",
+"value": "2026-12-07 01:02",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Currency",
+"value": "1:30:00",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Currency",
+"value": "23:59:59.000001",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Currency",
+"value": "0:0:0",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Float",
+"value": null,
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Float",
+"value": "",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Float",
+"value": "0",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Float",
+"value": "1",
+"out": {
+"t": "float",
+"v": 1.0
+}
+},
+{
+"fieldtype": "Float",
+"value": "-3",
+"out": {
+"t": "float",
+"v": -3.0
+}
+},
+{
+"fieldtype": "Float",
+"value": "5.7",
+"out": {
+"t": "float",
+"v": 5.7
+}
+},
+{
+"fieldtype": "Float",
+"value": " 12 ",
+"out": {
+"t": "float",
+"v": 12.0
+}
+},
+{
+"fieldtype": "Float",
+"value": "1,000.5",
+"out": {
+"t": "float",
+"v": 1000.5
+}
+},
+{
+"fieldtype": "Float",
+"value": "1e3",
+"out": {
+"t": "float",
+"v": 1000.0
+}
+},
+{
+"fieldtype": "Float",
+"value": "true",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Float",
+"value": "True",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Float",
+"value": "false",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Float",
+"value": "abc",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Float",
+"value": "[1]",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Float",
+"value": "2026-12-07",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Float",
+"value": "2026-12-07 01:02:03.5",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Float",
+"value": "2026-12-07 01:02",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Float",
+"value": "1:30:00",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Float",
+"value": "23:59:59.000001",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Float",
+"value": "0:0:0",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Percent",
+"value": null,
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Percent",
+"value": "",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Percent",
+"value": "0",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Percent",
+"value": "1",
+"out": {
+"t": "float",
+"v": 1.0
+}
+},
+{
+"fieldtype": "Percent",
+"value": "-3",
+"out": {
+"t": "float",
+"v": -3.0
+}
+},
+{
+"fieldtype": "Percent",
+"value": "5.7",
+"out": {
+"t": "float",
+"v": 5.7
+}
+},
+{
+"fieldtype": "Percent",
+"value": " 12 ",
+"out": {
+"t": "float",
+"v": 12.0
+}
+},
+{
+"fieldtype": "Percent",
+"value": "1,000.5",
+"out": {
+"t": "float",
+"v": 1000.5
+}
+},
+{
+"fieldtype": "Percent",
+"value": "1e3",
+"out": {
+"t": "float",
+"v": 1000.0
+}
+},
+{
+"fieldtype": "Percent",
+"value": "true",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Percent",
+"value": "True",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Percent",
+"value": "false",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Percent",
+"value": "abc",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Percent",
+"value": "[1]",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Percent",
+"value": "2026-12-07",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Percent",
+"value": "2026-12-07 01:02:03.5",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Percent",
+"value": "2026-12-07 01:02",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Percent",
+"value": "1:30:00",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Percent",
+"value": "23:59:59.000001",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Percent",
+"value": "0:0:0",
+"out": {
+"t": "float",
+"v": 0.0
+}
+},
+{
+"fieldtype": "Int",
+"value": null,
+"out": {
+"t": "int",
+"v": 0
+}
+},
+{
+"fieldtype": "Int",
+"value": "",
+"out": {
+"t": "int",
+"v": 0
+}
+},
+{
+"fieldtype": "Int",
+"value": "0",
+"out": {
+"t": "int",
+"v": 0
+}
+},
+{
+"fieldtype": "Int",
+"value": "1",
+"out": {
+"t": "int",
+"v": 1
+}
+},
+{
+"fieldtype": "Int",
+"value": "-3",
+"out": {
+"t": "int",
+"v": -3
+}
+},
+{
+"fieldtype": "Int",
+"value": "5.7",
+"out": {
+"t": "int",
+"v": 5
+}
+},
+{
+"fieldtype": "Int",
+"value": " 12 ",
+"out": {
+"t": "int",
+"v": 12
+}
+},
+{
+"fieldtype": "Int",
+"value": "1,000.5",
+"out": {
+"t": "int",
+"v": 0
+}
+},
+{
+"fieldtype": "Int",
+"value": "1e3",
+"out": {
+"t": "int",
+"v": 1000
+}
+},
+{
+"fieldtype": "Int",
+"value": "true",
+"out": {
+"t": "int",
+"v": 1
+}
+},
+{
+"fieldtype": "Int",
+"value": "True",
+"out": {
+"t": "int",
+"v": 1
+}
+},
+{
+"fieldtype": "Int",
+"value": "false",
+"out": {
+"t": "int",
+"v": 0
+}
+},
+{
+"fieldtype": "Int",
+"value": "abc",
+"out": {
+"t": "int",
+"v": 0
+}
+},
+{
+"fieldtype": "Int",
+"value": "[1]",
+"out": {
+"t": "int",
+"v": 0
+}
+},
+{
+"fieldtype": "Int",
+"value": "2026-12-07",
+"out": {
+"t": "int",
+"v": 0
+}
+},
+{
+"fieldtype": "Int",
+"value": "2026-12-07 01:02:03.5",
+"out": {
+"t": "int",
+"v": 0
+}
+},
+{
+"fieldtype": "Int",
+"value": "2026-12-07 01:02",
+"out": {
+"t": "int",
+"v": 0
+}
+},
+{
+"fieldtype": "Int",
+"value": "1:30:00",
+"out": {
+"t": "int",
+"v": 0
+}
+},
+{
+"fieldtype": "Int",
+"value": "23:59:59.000001",
+"out": {
+"t": "int",
+"v": 0
+}
+},
+{
+"fieldtype": "Int",
+"value": "0:0:0",
+"out": {
+"t": "int",
+"v": 0
+}
+},
+{
+"fieldtype": "Check",
+"value": null,
+"out": {
+"t": "int",
+"v": 0
+}
+},
+{
+"fieldtype": "Check",
+"value": "",
+"out": {
+"t": "int",
+"v": 0
+}
+},
+{
+"fieldtype": "Check",
+"value": "0",
+"out": {
+"t": "int",
+"v": 0
+}
+},
+{
+"fieldtype": "Check",
+"value": "1",
+"out": {
+"t": "int",
+"v": 1
+}
+},
+{
+"fieldtype": "Check",
+"value": "-3",
+"out": {
+"t": "int",
+"v": -3
+}
+},
+{
+"fieldtype": "Check",
+"value": "5.7",
+"out": {
+"t": "int",
+"v": 5
+}
+},
+{
+"fieldtype": "Check",
+"value": " 12 ",
+"out": {
+"t": "int",
+"v": 12
+}
+},
+{
+"fieldtype": "Check",
+"value": "1,000.5",
+"out": {
+"t": "int",
+"v": 0
+}
+},
+{
+"fieldtype": "Check",
+"value": "1e3",
+"out": {
+"t": "int",
+"v": 1000
+}
+},
+{
+"fieldtype": "Check",
+"value": "true",
+"out": {
+"t": "int",
+"v": 1
+}
+},
+{
+"fieldtype": "Check",
+"value": "True",
+"out": {
+"t": "int",
+"v": 1
+}
+},
+{
+"fieldtype": "Check",
+"value": "false",
+"out": {
+"t": "int",
+"v": 0
+}
+},
+{
+"fieldtype": "Check",
+"value": "abc",
+"out": {
+"t": "int",
+"v": 0
+}
+},
+{
+"fieldtype": "Check",
+"value": "[1]",
+"out": {
+"t": "int",
+"v": 0
+}
+},
+{
+"fieldtype": "Check",
+"value": "2026-12-07",
+"out": {
+"t": "int",
+"v": 0
+}
+},
+{
+"fieldtype": "Check",
+"value": "2026-12-07 01:02:03.5",
+"out": {
+"t": "int",
+"v": 0
+}
+},
+{
+"fieldtype": "Check",
+"value": "2026-12-07 01:02",
+"out": {
+"t": "int",
+"v": 0
+}
+},
+{
+"fieldtype": "Check",
+"value": "1:30:00",
+"out": {
+"t": "int",
+"v": 0
+}
+},
+{
+"fieldtype": "Check",
+"value": "23:59:59.000001",
+"out": {
+"t": "int",
+"v": 0
+}
+},
+{
+"fieldtype": "Check",
+"value": "0:0:0",
+"out": {
+"t": "int",
+"v": 0
+}
+},
+{
+"fieldtype": "Data",
+"value": null,
+"out": {
+"t": "str",
+"v": ""
+}
+},
+{
+"fieldtype": "Data",
+"value": "",
+"out": {
+"t": "str",
+"v": ""
+}
+},
+{
+"fieldtype": "Data",
+"value": "0",
+"out": {
+"t": "str",
+"v": "0"
+}
+},
+{
+"fieldtype": "Data",
+"value": "1",
+"out": {
+"t": "str",
+"v": "1"
+}
+},
+{
+"fieldtype": "Data",
+"value": "-3",
+"out": {
+"t": "str",
+"v": "-3"
+}
+},
+{
+"fieldtype": "Data",
+"value": "5.7",
+"out": {
+"t": "str",
+"v": "5.7"
+}
+},
+{
+"fieldtype": "Data",
+"value": " 12 ",
+"out": {
+"t": "str",
+"v": " 12 "
+}
+},
+{
+"fieldtype": "Data",
+"value": "1,000.5",
+"out": {
+"t": "str",
+"v": "1,000.5"
+}
+},
+{
+"fieldtype": "Data",
+"value": "1e3",
+"out": {
+"t": "str",
+"v": "1e3"
+}
+},
+{
+"fieldtype": "Data",
+"value": "true",
+"out": {
+"t": "str",
+"v": "true"
+}
+},
+{
+"fieldtype": "Data",
+"value": "True",
+"out": {
+"t": "str",
+"v": "True"
+}
+},
+{
+"fieldtype": "Data",
+"value": "false",
+"out": {
+"t": "str",
+"v": "false"
+}
+},
+{
+"fieldtype": "Data",
+"value": "abc",
+"out": {
+"t": "str",
+"v": "abc"
+}
+},
+{
+"fieldtype": "Data",
+"value": "[1]",
+"out": {
+"t": "str",
+"v": "[1]"
+}
+},
+{
+"fieldtype": "Data",
+"value": "2026-12-07",
+"out": {
+"t": "str",
+"v": "2026-12-07"
+}
+},
+{
+"fieldtype": "Data",
+"value": "2026-12-07 01:02:03.5",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02:03.5"
+}
+},
+{
+"fieldtype": "Data",
+"value": "2026-12-07 01:02",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02"
+}
+},
+{
+"fieldtype": "Data",
+"value": "1:30:00",
+"out": {
+"t": "str",
+"v": "1:30:00"
+}
+},
+{
+"fieldtype": "Data",
+"value": "23:59:59.000001",
+"out": {
+"t": "str",
+"v": "23:59:59.000001"
+}
+},
+{
+"fieldtype": "Data",
+"value": "0:0:0",
+"out": {
+"t": "str",
+"v": "0:0:0"
+}
+},
+{
+"fieldtype": "Text",
+"value": null,
+"out": {
+"t": "str",
+"v": ""
+}
+},
+{
+"fieldtype": "Text",
+"value": "",
+"out": {
+"t": "str",
+"v": ""
+}
+},
+{
+"fieldtype": "Text",
+"value": "0",
+"out": {
+"t": "str",
+"v": "0"
+}
+},
+{
+"fieldtype": "Text",
+"value": "1",
+"out": {
+"t": "str",
+"v": "1"
+}
+},
+{
+"fieldtype": "Text",
+"value": "-3",
+"out": {
+"t": "str",
+"v": "-3"
+}
+},
+{
+"fieldtype": "Text",
+"value": "5.7",
+"out": {
+"t": "str",
+"v": "5.7"
+}
+},
+{
+"fieldtype": "Text",
+"value": " 12 ",
+"out": {
+"t": "str",
+"v": " 12 "
+}
+},
+{
+"fieldtype": "Text",
+"value": "1,000.5",
+"out": {
+"t": "str",
+"v": "1,000.5"
+}
+},
+{
+"fieldtype": "Text",
+"value": "1e3",
+"out": {
+"t": "str",
+"v": "1e3"
+}
+},
+{
+"fieldtype": "Text",
+"value": "true",
+"out": {
+"t": "str",
+"v": "true"
+}
+},
+{
+"fieldtype": "Text",
+"value": "True",
+"out": {
+"t": "str",
+"v": "True"
+}
+},
+{
+"fieldtype": "Text",
+"value": "false",
+"out": {
+"t": "str",
+"v": "false"
+}
+},
+{
+"fieldtype": "Text",
+"value": "abc",
+"out": {
+"t": "str",
+"v": "abc"
+}
+},
+{
+"fieldtype": "Text",
+"value": "[1]",
+"out": {
+"t": "str",
+"v": "[1]"
+}
+},
+{
+"fieldtype": "Text",
+"value": "2026-12-07",
+"out": {
+"t": "str",
+"v": "2026-12-07"
+}
+},
+{
+"fieldtype": "Text",
+"value": "2026-12-07 01:02:03.5",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02:03.5"
+}
+},
+{
+"fieldtype": "Text",
+"value": "2026-12-07 01:02",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02"
+}
+},
+{
+"fieldtype": "Text",
+"value": "1:30:00",
+"out": {
+"t": "str",
+"v": "1:30:00"
+}
+},
+{
+"fieldtype": "Text",
+"value": "23:59:59.000001",
+"out": {
+"t": "str",
+"v": "23:59:59.000001"
+}
+},
+{
+"fieldtype": "Text",
+"value": "0:0:0",
+"out": {
+"t": "str",
+"v": "0:0:0"
+}
+},
+{
+"fieldtype": "Small Text",
+"value": null,
+"out": {
+"t": "str",
+"v": ""
+}
+},
+{
+"fieldtype": "Small Text",
+"value": "",
+"out": {
+"t": "str",
+"v": ""
+}
+},
+{
+"fieldtype": "Small Text",
+"value": "0",
+"out": {
+"t": "str",
+"v": "0"
+}
+},
+{
+"fieldtype": "Small Text",
+"value": "1",
+"out": {
+"t": "str",
+"v": "1"
+}
+},
+{
+"fieldtype": "Small Text",
+"value": "-3",
+"out": {
+"t": "str",
+"v": "-3"
+}
+},
+{
+"fieldtype": "Small Text",
+"value": "5.7",
+"out": {
+"t": "str",
+"v": "5.7"
+}
+},
+{
+"fieldtype": "Small Text",
+"value": " 12 ",
+"out": {
+"t": "str",
+"v": " 12 "
+}
+},
+{
+"fieldtype": "Small Text",
+"value": "1,000.5",
+"out": {
+"t": "str",
+"v": "1,000.5"
+}
+},
+{
+"fieldtype": "Small Text",
+"value": "1e3",
+"out": {
+"t": "str",
+"v": "1e3"
+}
+},
+{
+"fieldtype": "Small Text",
+"value": "true",
+"out": {
+"t": "str",
+"v": "true"
+}
+},
+{
+"fieldtype": "Small Text",
+"value": "True",
+"out": {
+"t": "str",
+"v": "True"
+}
+},
+{
+"fieldtype": "Small Text",
+"value": "false",
+"out": {
+"t": "str",
+"v": "false"
+}
+},
+{
+"fieldtype": "Small Text",
+"value": "abc",
+"out": {
+"t": "str",
+"v": "abc"
+}
+},
+{
+"fieldtype": "Small Text",
+"value": "[1]",
+"out": {
+"t": "str",
+"v": "[1]"
+}
+},
+{
+"fieldtype": "Small Text",
+"value": "2026-12-07",
+"out": {
+"t": "str",
+"v": "2026-12-07"
+}
+},
+{
+"fieldtype": "Small Text",
+"value": "2026-12-07 01:02:03.5",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02:03.5"
+}
+},
+{
+"fieldtype": "Small Text",
+"value": "2026-12-07 01:02",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02"
+}
+},
+{
+"fieldtype": "Small Text",
+"value": "1:30:00",
+"out": {
+"t": "str",
+"v": "1:30:00"
+}
+},
+{
+"fieldtype": "Small Text",
+"value": "23:59:59.000001",
+"out": {
+"t": "str",
+"v": "23:59:59.000001"
+}
+},
+{
+"fieldtype": "Small Text",
+"value": "0:0:0",
+"out": {
+"t": "str",
+"v": "0:0:0"
+}
+},
+{
+"fieldtype": "Long Text",
+"value": null,
+"out": {
+"t": "str",
+"v": ""
+}
+},
+{
+"fieldtype": "Long Text",
+"value": "",
+"out": {
+"t": "str",
+"v": ""
+}
+},
+{
+"fieldtype": "Long Text",
+"value": "0",
+"out": {
+"t": "str",
+"v": "0"
+}
+},
+{
+"fieldtype": "Long Text",
+"value": "1",
+"out": {
+"t": "str",
+"v": "1"
+}
+},
+{
+"fieldtype": "Long Text",
+"value": "-3",
+"out": {
+"t": "str",
+"v": "-3"
+}
+},
+{
+"fieldtype": "Long Text",
+"value": "5.7",
+"out": {
+"t": "str",
+"v": "5.7"
+}
+},
+{
+"fieldtype": "Long Text",
+"value": " 12 ",
+"out": {
+"t": "str",
+"v": " 12 "
+}
+},
+{
+"fieldtype": "Long Text",
+"value": "1,000.5",
+"out": {
+"t": "str",
+"v": "1,000.5"
+}
+},
+{
+"fieldtype": "Long Text",
+"value": "1e3",
+"out": {
+"t": "str",
+"v": "1e3"
+}
+},
+{
+"fieldtype": "Long Text",
+"value": "true",
+"out": {
+"t": "str",
+"v": "true"
+}
+},
+{
+"fieldtype": "Long Text",
+"value": "True",
+"out": {
+"t": "str",
+"v": "True"
+}
+},
+{
+"fieldtype": "Long Text",
+"value": "false",
+"out": {
+"t": "str",
+"v": "false"
+}
+},
+{
+"fieldtype": "Long Text",
+"value": "abc",
+"out": {
+"t": "str",
+"v": "abc"
+}
+},
+{
+"fieldtype": "Long Text",
+"value": "[1]",
+"out": {
+"t": "str",
+"v": "[1]"
+}
+},
+{
+"fieldtype": "Long Text",
+"value": "2026-12-07",
+"out": {
+"t": "str",
+"v": "2026-12-07"
+}
+},
+{
+"fieldtype": "Long Text",
+"value": "2026-12-07 01:02:03.5",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02:03.5"
+}
+},
+{
+"fieldtype": "Long Text",
+"value": "2026-12-07 01:02",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02"
+}
+},
+{
+"fieldtype": "Long Text",
+"value": "1:30:00",
+"out": {
+"t": "str",
+"v": "1:30:00"
+}
+},
+{
+"fieldtype": "Long Text",
+"value": "23:59:59.000001",
+"out": {
+"t": "str",
+"v": "23:59:59.000001"
+}
+},
+{
+"fieldtype": "Long Text",
+"value": "0:0:0",
+"out": {
+"t": "str",
+"v": "0:0:0"
+}
+},
+{
+"fieldtype": "Text Editor",
+"value": null,
+"out": {
+"t": "str",
+"v": ""
+}
+},
+{
+"fieldtype": "Text Editor",
+"value": "",
+"out": {
+"t": "str",
+"v": ""
+}
+},
+{
+"fieldtype": "Text Editor",
+"value": "0",
+"out": {
+"t": "str",
+"v": "0"
+}
+},
+{
+"fieldtype": "Text Editor",
+"value": "1",
+"out": {
+"t": "str",
+"v": "1"
+}
+},
+{
+"fieldtype": "Text Editor",
+"value": "-3",
+"out": {
+"t": "str",
+"v": "-3"
+}
+},
+{
+"fieldtype": "Text Editor",
+"value": "5.7",
+"out": {
+"t": "str",
+"v": "5.7"
+}
+},
+{
+"fieldtype": "Text Editor",
+"value": " 12 ",
+"out": {
+"t": "str",
+"v": " 12 "
+}
+},
+{
+"fieldtype": "Text Editor",
+"value": "1,000.5",
+"out": {
+"t": "str",
+"v": "1,000.5"
+}
+},
+{
+"fieldtype": "Text Editor",
+"value": "1e3",
+"out": {
+"t": "str",
+"v": "1e3"
+}
+},
+{
+"fieldtype": "Text Editor",
+"value": "true",
+"out": {
+"t": "str",
+"v": "true"
+}
+},
+{
+"fieldtype": "Text Editor",
+"value": "True",
+"out": {
+"t": "str",
+"v": "True"
+}
+},
+{
+"fieldtype": "Text Editor",
+"value": "false",
+"out": {
+"t": "str",
+"v": "false"
+}
+},
+{
+"fieldtype": "Text Editor",
+"value": "abc",
+"out": {
+"t": "str",
+"v": "abc"
+}
+},
+{
+"fieldtype": "Text Editor",
+"value": "[1]",
+"out": {
+"t": "str",
+"v": "[1]"
+}
+},
+{
+"fieldtype": "Text Editor",
+"value": "2026-12-07",
+"out": {
+"t": "str",
+"v": "2026-12-07"
+}
+},
+{
+"fieldtype": "Text Editor",
+"value": "2026-12-07 01:02:03.5",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02:03.5"
+}
+},
+{
+"fieldtype": "Text Editor",
+"value": "2026-12-07 01:02",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02"
+}
+},
+{
+"fieldtype": "Text Editor",
+"value": "1:30:00",
+"out": {
+"t": "str",
+"v": "1:30:00"
+}
+},
+{
+"fieldtype": "Text Editor",
+"value": "23:59:59.000001",
+"out": {
+"t": "str",
+"v": "23:59:59.000001"
+}
+},
+{
+"fieldtype": "Text Editor",
+"value": "0:0:0",
+"out": {
+"t": "str",
+"v": "0:0:0"
+}
+},
+{
+"fieldtype": "Select",
+"value": null,
+"out": {
+"t": "str",
+"v": ""
+}
+},
+{
+"fieldtype": "Select",
+"value": "",
+"out": {
+"t": "str",
+"v": ""
+}
+},
+{
+"fieldtype": "Select",
+"value": "0",
+"out": {
+"t": "str",
+"v": "0"
+}
+},
+{
+"fieldtype": "Select",
+"value": "1",
+"out": {
+"t": "str",
+"v": "1"
+}
+},
+{
+"fieldtype": "Select",
+"value": "-3",
+"out": {
+"t": "str",
+"v": "-3"
+}
+},
+{
+"fieldtype": "Select",
+"value": "5.7",
+"out": {
+"t": "str",
+"v": "5.7"
+}
+},
+{
+"fieldtype": "Select",
+"value": " 12 ",
+"out": {
+"t": "str",
+"v": " 12 "
+}
+},
+{
+"fieldtype": "Select",
+"value": "1,000.5",
+"out": {
+"t": "str",
+"v": "1,000.5"
+}
+},
+{
+"fieldtype": "Select",
+"value": "1e3",
+"out": {
+"t": "str",
+"v": "1e3"
+}
+},
+{
+"fieldtype": "Select",
+"value": "true",
+"out": {
+"t": "str",
+"v": "true"
+}
+},
+{
+"fieldtype": "Select",
+"value": "True",
+"out": {
+"t": "str",
+"v": "True"
+}
+},
+{
+"fieldtype": "Select",
+"value": "false",
+"out": {
+"t": "str",
+"v": "false"
+}
+},
+{
+"fieldtype": "Select",
+"value": "abc",
+"out": {
+"t": "str",
+"v": "abc"
+}
+},
+{
+"fieldtype": "Select",
+"value": "[1]",
+"out": {
+"t": "str",
+"v": "[1]"
+}
+},
+{
+"fieldtype": "Select",
+"value": "2026-12-07",
+"out": {
+"t": "str",
+"v": "2026-12-07"
+}
+},
+{
+"fieldtype": "Select",
+"value": "2026-12-07 01:02:03.5",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02:03.5"
+}
+},
+{
+"fieldtype": "Select",
+"value": "2026-12-07 01:02",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02"
+}
+},
+{
+"fieldtype": "Select",
+"value": "1:30:00",
+"out": {
+"t": "str",
+"v": "1:30:00"
+}
+},
+{
+"fieldtype": "Select",
+"value": "23:59:59.000001",
+"out": {
+"t": "str",
+"v": "23:59:59.000001"
+}
+},
+{
+"fieldtype": "Select",
+"value": "0:0:0",
+"out": {
+"t": "str",
+"v": "0:0:0"
+}
+},
+{
+"fieldtype": "Link",
+"value": null,
+"out": {
+"t": "str",
+"v": ""
+}
+},
+{
+"fieldtype": "Link",
+"value": "",
+"out": {
+"t": "str",
+"v": ""
+}
+},
+{
+"fieldtype": "Link",
+"value": "0",
+"out": {
+"t": "str",
+"v": "0"
+}
+},
+{
+"fieldtype": "Link",
+"value": "1",
+"out": {
+"t": "str",
+"v": "1"
+}
+},
+{
+"fieldtype": "Link",
+"value": "-3",
+"out": {
+"t": "str",
+"v": "-3"
+}
+},
+{
+"fieldtype": "Link",
+"value": "5.7",
+"out": {
+"t": "str",
+"v": "5.7"
+}
+},
+{
+"fieldtype": "Link",
+"value": " 12 ",
+"out": {
+"t": "str",
+"v": " 12 "
+}
+},
+{
+"fieldtype": "Link",
+"value": "1,000.5",
+"out": {
+"t": "str",
+"v": "1,000.5"
+}
+},
+{
+"fieldtype": "Link",
+"value": "1e3",
+"out": {
+"t": "str",
+"v": "1e3"
+}
+},
+{
+"fieldtype": "Link",
+"value": "true",
+"out": {
+"t": "str",
+"v": "true"
+}
+},
+{
+"fieldtype": "Link",
+"value": "True",
+"out": {
+"t": "str",
+"v": "True"
+}
+},
+{
+"fieldtype": "Link",
+"value": "false",
+"out": {
+"t": "str",
+"v": "false"
+}
+},
+{
+"fieldtype": "Link",
+"value": "abc",
+"out": {
+"t": "str",
+"v": "abc"
+}
+},
+{
+"fieldtype": "Link",
+"value": "[1]",
+"out": {
+"t": "str",
+"v": "[1]"
+}
+},
+{
+"fieldtype": "Link",
+"value": "2026-12-07",
+"out": {
+"t": "str",
+"v": "2026-12-07"
+}
+},
+{
+"fieldtype": "Link",
+"value": "2026-12-07 01:02:03.5",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02:03.5"
+}
+},
+{
+"fieldtype": "Link",
+"value": "2026-12-07 01:02",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02"
+}
+},
+{
+"fieldtype": "Link",
+"value": "1:30:00",
+"out": {
+"t": "str",
+"v": "1:30:00"
+}
+},
+{
+"fieldtype": "Link",
+"value": "23:59:59.000001",
+"out": {
+"t": "str",
+"v": "23:59:59.000001"
+}
+},
+{
+"fieldtype": "Link",
+"value": "0:0:0",
+"out": {
+"t": "str",
+"v": "0:0:0"
+}
+},
+{
+"fieldtype": "Dynamic Link",
+"value": null,
+"out": {
+"t": "str",
+"v": ""
+}
+},
+{
+"fieldtype": "Dynamic Link",
+"value": "",
+"out": {
+"t": "str",
+"v": ""
+}
+},
+{
+"fieldtype": "Dynamic Link",
+"value": "0",
+"out": {
+"t": "str",
+"v": "0"
+}
+},
+{
+"fieldtype": "Dynamic Link",
+"value": "1",
+"out": {
+"t": "str",
+"v": "1"
+}
+},
+{
+"fieldtype": "Dynamic Link",
+"value": "-3",
+"out": {
+"t": "str",
+"v": "-3"
+}
+},
+{
+"fieldtype": "Dynamic Link",
+"value": "5.7",
+"out": {
+"t": "str",
+"v": "5.7"
+}
+},
+{
+"fieldtype": "Dynamic Link",
+"value": " 12 ",
+"out": {
+"t": "str",
+"v": " 12 "
+}
+},
+{
+"fieldtype": "Dynamic Link",
+"value": "1,000.5",
+"out": {
+"t": "str",
+"v": "1,000.5"
+}
+},
+{
+"fieldtype": "Dynamic Link",
+"value": "1e3",
+"out": {
+"t": "str",
+"v": "1e3"
+}
+},
+{
+"fieldtype": "Dynamic Link",
+"value": "true",
+"out": {
+"t": "str",
+"v": "true"
+}
+},
+{
+"fieldtype": "Dynamic Link",
+"value": "True",
+"out": {
+"t": "str",
+"v": "True"
+}
+},
+{
+"fieldtype": "Dynamic Link",
+"value": "false",
+"out": {
+"t": "str",
+"v": "false"
+}
+},
+{
+"fieldtype": "Dynamic Link",
+"value": "abc",
+"out": {
+"t": "str",
+"v": "abc"
+}
+},
+{
+"fieldtype": "Dynamic Link",
+"value": "[1]",
+"out": {
+"t": "str",
+"v": "[1]"
+}
+},
+{
+"fieldtype": "Dynamic Link",
+"value": "2026-12-07",
+"out": {
+"t": "str",
+"v": "2026-12-07"
+}
+},
+{
+"fieldtype": "Dynamic Link",
+"value": "2026-12-07 01:02:03.5",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02:03.5"
+}
+},
+{
+"fieldtype": "Dynamic Link",
+"value": "2026-12-07 01:02",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02"
+}
+},
+{
+"fieldtype": "Dynamic Link",
+"value": "1:30:00",
+"out": {
+"t": "str",
+"v": "1:30:00"
+}
+},
+{
+"fieldtype": "Dynamic Link",
+"value": "23:59:59.000001",
+"out": {
+"t": "str",
+"v": "23:59:59.000001"
+}
+},
+{
+"fieldtype": "Dynamic Link",
+"value": "0:0:0",
+"out": {
+"t": "str",
+"v": "0:0:0"
+}
+},
+{
+"fieldtype": "Date",
+"value": null,
+"out": {
+"t": "date",
+"v": "0001-01-01"
+}
+},
+{
+"fieldtype": "Date",
+"value": "",
+"out": {
+"t": "date",
+"v": "0001-01-01"
+}
+},
+{
+"fieldtype": "Date",
+"value": "0",
+"out": {
+"t": "error",
+"v": "ValidationError"
+}
+},
+{
+"fieldtype": "Date",
+"value": "1",
+"out": {
+"t": "date",
+"v": "2026-12-01"
+}
+},
+{
+"fieldtype": "Date",
+"value": "-3",
+"out": {
+"t": "date",
+"v": "2026-12-03"
+}
+},
+{
+"fieldtype": "Date",
+"value": "5.7",
+"out": {
+"t": "date",
+"v": "2026-12-05"
+}
+},
+{
+"fieldtype": "Date",
+"value": " 12 ",
+"out": {
+"t": "date",
+"v": "2026-12-12"
+}
+},
+{
+"fieldtype": "Date",
+"value": "1,000.5",
+"out": {
+"t": "error",
+"v": "ValidationError"
+}
+},
+{
+"fieldtype": "Date",
+"value": "1e3",
+"out": {
+"t": "error",
+"v": "ValidationError"
+}
+},
+{
+"fieldtype": "Date",
+"value": "true",
+"out": {
+"t": "error",
+"v": "ValidationError"
+}
+},
+{
+"fieldtype": "Date",
+"value": "True",
+"out": {
+"t": "error",
+"v": "ValidationError"
+}
+},
+{
+"fieldtype": "Date",
+"value": "false",
+"out": {
+"t": "error",
+"v": "ValidationError"
+}
+},
+{
+"fieldtype": "Date",
+"value": "abc",
+"out": {
+"t": "error",
+"v": "ValidationError"
+}
+},
+{
+"fieldtype": "Date",
+"value": "[1]",
+"out": {
+"t": "error",
+"v": "ValidationError"
+}
+},
+{
+"fieldtype": "Date",
+"value": "2026-12-07",
+"out": {
+"t": "date",
+"v": "2026-12-07"
+}
+},
+{
+"fieldtype": "Date",
+"value": "2026-12-07 01:02:03.5",
+"out": {
+"t": "date",
+"v": "2026-12-07"
+}
+},
+{
+"fieldtype": "Date",
+"value": "2026-12-07 01:02",
+"out": {
+"t": "date",
+"v": "2026-12-07"
+}
+},
+{
+"fieldtype": "Date",
+"value": "1:30:00",
+"out": {
+"t": "date",
+"v": "2026-12-07"
+}
+},
+{
+"fieldtype": "Date",
+"value": "23:59:59.000001",
+"out": {
+"t": "date",
+"v": "2026-12-07"
+}
+},
+{
+"fieldtype": "Date",
+"value": "0:0:0",
+"out": {
+"t": "date",
+"v": "2026-12-07"
+}
+},
+{
+"fieldtype": "Datetime",
+"value": null,
+"out": {
+"t": "datetime",
+"v": "0001-01-01 00:00:00"
+}
+},
+{
+"fieldtype": "Datetime",
+"value": "",
+"out": {
+"t": "datetime",
+"v": "0001-01-01 00:00:00"
+}
+},
+{
+"fieldtype": "Datetime",
+"value": "0",
+"out": {
+"t": "error",
+"v": "ParserError"
+}
+},
+{
+"fieldtype": "Datetime",
+"value": "1",
+"out": {
+"t": "datetime",
+"v": "2026-12-01 00:00:00"
+}
+},
+{
+"fieldtype": "Datetime",
+"value": "-3",
+"out": {
+"t": "datetime",
+"v": "2026-12-03 00:00:00"
+}
+},
+{
+"fieldtype": "Datetime",
+"value": "5.7",
+"out": {
+"t": "datetime",
+"v": "2026-12-05 00:00:00"
+}
+},
+{
+"fieldtype": "Datetime",
+"value": " 12 ",
+"out": {
+"t": "datetime",
+"v": "2026-12-12 00:00:00"
+}
+},
+{
+"fieldtype": "Datetime",
+"value": "1,000.5",
+"out": {
+"t": "error",
+"v": "ParserError"
+}
+},
+{
+"fieldtype": "Datetime",
+"value": "1e3",
+"out": {
+"t": "error",
+"v": "ParserError"
+}
+},
+{
+"fieldtype": "Datetime",
+"value": "true",
+"out": {
+"t": "error",
+"v": "ParserError"
+}
+},
+{
+"fieldtype": "Datetime",
+"value": "True",
+"out": {
+"t": "error",
+"v": "ParserError"
+}
+},
+{
+"fieldtype": "Datetime",
+"value": "false",
+"out": {
+"t": "error",
+"v": "ParserError"
+}
+},
+{
+"fieldtype": "Datetime",
+"value": "abc",
+"out": {
+"t": "error",
+"v": "ParserError"
+}
+},
+{
+"fieldtype": "Datetime",
+"value": "[1]",
+"out": {
+"t": "error",
+"v": "ParserError"
+}
+},
+{
+"fieldtype": "Datetime",
+"value": "2026-12-07",
+"out": {
+"t": "datetime",
+"v": "2026-12-07 00:00:00"
+}
+},
+{
+"fieldtype": "Datetime",
+"value": "2026-12-07 01:02:03.5",
+"out": {
+"t": "datetime",
+"v": "2026-12-07 01:02:03.500000"
+}
+},
+{
+"fieldtype": "Datetime",
+"value": "2026-12-07 01:02",
+"out": {
+"t": "datetime",
+"v": "2026-12-07 01:02:00"
+}
+},
+{
+"fieldtype": "Datetime",
+"value": "1:30:00",
+"out": {
+"t": "datetime",
+"v": "2026-12-07 01:30:00"
+}
+},
+{
+"fieldtype": "Datetime",
+"value": "23:59:59.000001",
+"out": {
+"t": "datetime",
+"v": "2026-12-07 23:59:59.000001"
+}
+},
+{
+"fieldtype": "Datetime",
+"value": "0:0:0",
+"out": {
+"t": "datetime",
+"v": "2026-12-07 00:00:00"
+}
+},
+{
+"fieldtype": "Time",
+"value": null,
+"out": {
+"t": "timedelta",
+"v": 0
+}
+},
+{
+"fieldtype": "Time",
+"value": "",
+"out": {
+"t": "timedelta",
+"v": 0
+}
+},
+{
+"fieldtype": "Time",
+"value": "0",
+"out": {
+"t": "none",
+"v": null
+}
+},
+{
+"fieldtype": "Time",
+"value": "1",
+"out": {
+"t": "timedelta",
+"v": 0
+}
+},
+{
+"fieldtype": "Time",
+"value": "-3",
+"out": {
+"t": "timedelta",
+"v": 0
+}
+},
+{
+"fieldtype": "Time",
+"value": "5.7",
+"out": {
+"t": "timedelta",
+"v": 0
+}
+},
+{
+"fieldtype": "Time",
+"value": " 12 ",
+"out": {
+"t": "timedelta",
+"v": 0
+}
+},
+{
+"fieldtype": "Time",
+"value": "1,000.5",
+"out": {
+"t": "none",
+"v": null
+}
+},
+{
+"fieldtype": "Time",
+"value": "1e3",
+"out": {
+"t": "none",
+"v": null
+}
+},
+{
+"fieldtype": "Time",
+"value": "true",
+"out": {
+"t": "none",
+"v": null
+}
+},
+{
+"fieldtype": "Time",
+"value": "True",
+"out": {
+"t": "none",
+"v": null
+}
+},
+{
+"fieldtype": "Time",
+"value": "false",
+"out": {
+"t": "none",
+"v": null
+}
+},
+{
+"fieldtype": "Time",
+"value": "abc",
+"out": {
+"t": "none",
+"v": null
+}
+},
+{
+"fieldtype": "Time",
+"value": "[1]",
+"out": {
+"t": "none",
+"v": null
+}
+},
+{
+"fieldtype": "Time",
+"value": "2026-12-07",
+"out": {
+"t": "timedelta",
+"v": 0
+}
+},
+{
+"fieldtype": "Time",
+"value": "2026-12-07 01:02:03.5",
+"out": {
+"t": "timedelta",
+"v": 3723500000
+}
+},
+{
+"fieldtype": "Time",
+"value": "2026-12-07 01:02",
+"out": {
+"t": "timedelta",
+"v": 3720000000
+}
+},
+{
+"fieldtype": "Time",
+"value": "1:30:00",
+"out": {
+"t": "timedelta",
+"v": 5400000000
+}
+},
+{
+"fieldtype": "Time",
+"value": "23:59:59.000001",
+"out": {
+"t": "timedelta",
+"v": 86399000001
+}
+},
+{
+"fieldtype": "Time",
+"value": "0:0:0",
+"out": {
+"t": "timedelta",
+"v": 0
+}
+},
+{
+"fieldtype": "Code",
+"value": null,
+"out": {
+"t": "none",
+"v": null
+}
+},
+{
+"fieldtype": "Code",
+"value": "",
+"out": {
+"t": "str",
+"v": ""
+}
+},
+{
+"fieldtype": "Code",
+"value": "0",
+"out": {
+"t": "str",
+"v": "0"
+}
+},
+{
+"fieldtype": "Code",
+"value": "1",
+"out": {
+"t": "str",
+"v": "1"
+}
+},
+{
+"fieldtype": "Code",
+"value": "-3",
+"out": {
+"t": "str",
+"v": "-3"
+}
+},
+{
+"fieldtype": "Code",
+"value": "5.7",
+"out": {
+"t": "str",
+"v": "5.7"
+}
+},
+{
+"fieldtype": "Code",
+"value": " 12 ",
+"out": {
+"t": "str",
+"v": " 12 "
+}
+},
+{
+"fieldtype": "Code",
+"value": "1,000.5",
+"out": {
+"t": "str",
+"v": "1,000.5"
+}
+},
+{
+"fieldtype": "Code",
+"value": "1e3",
+"out": {
+"t": "str",
+"v": "1e3"
+}
+},
+{
+"fieldtype": "Code",
+"value": "true",
+"out": {
+"t": "str",
+"v": "true"
+}
+},
+{
+"fieldtype": "Code",
+"value": "True",
+"out": {
+"t": "str",
+"v": "True"
+}
+},
+{
+"fieldtype": "Code",
+"value": "false",
+"out": {
+"t": "str",
+"v": "false"
+}
+},
+{
+"fieldtype": "Code",
+"value": "abc",
+"out": {
+"t": "str",
+"v": "abc"
+}
+},
+{
+"fieldtype": "Code",
+"value": "[1]",
+"out": {
+"t": "str",
+"v": "[1]"
+}
+},
+{
+"fieldtype": "Code",
+"value": "2026-12-07",
+"out": {
+"t": "str",
+"v": "2026-12-07"
+}
+},
+{
+"fieldtype": "Code",
+"value": "2026-12-07 01:02:03.5",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02:03.5"
+}
+},
+{
+"fieldtype": "Code",
+"value": "2026-12-07 01:02",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02"
+}
+},
+{
+"fieldtype": "Code",
+"value": "1:30:00",
+"out": {
+"t": "str",
+"v": "1:30:00"
+}
+},
+{
+"fieldtype": "Code",
+"value": "23:59:59.000001",
+"out": {
+"t": "str",
+"v": "23:59:59.000001"
+}
+},
+{
+"fieldtype": "Code",
+"value": "0:0:0",
+"out": {
+"t": "str",
+"v": "0:0:0"
+}
+},
+{
+"fieldtype": "JSON",
+"value": null,
+"out": {
+"t": "none",
+"v": null
+}
+},
+{
+"fieldtype": "JSON",
+"value": "",
+"out": {
+"t": "str",
+"v": ""
+}
+},
+{
+"fieldtype": "JSON",
+"value": "0",
+"out": {
+"t": "str",
+"v": "0"
+}
+},
+{
+"fieldtype": "JSON",
+"value": "1",
+"out": {
+"t": "str",
+"v": "1"
+}
+},
+{
+"fieldtype": "JSON",
+"value": "-3",
+"out": {
+"t": "str",
+"v": "-3"
+}
+},
+{
+"fieldtype": "JSON",
+"value": "5.7",
+"out": {
+"t": "str",
+"v": "5.7"
+}
+},
+{
+"fieldtype": "JSON",
+"value": " 12 ",
+"out": {
+"t": "str",
+"v": " 12 "
+}
+},
+{
+"fieldtype": "JSON",
+"value": "1,000.5",
+"out": {
+"t": "str",
+"v": "1,000.5"
+}
+},
+{
+"fieldtype": "JSON",
+"value": "1e3",
+"out": {
+"t": "str",
+"v": "1e3"
+}
+},
+{
+"fieldtype": "JSON",
+"value": "true",
+"out": {
+"t": "str",
+"v": "true"
+}
+},
+{
+"fieldtype": "JSON",
+"value": "True",
+"out": {
+"t": "str",
+"v": "True"
+}
+},
+{
+"fieldtype": "JSON",
+"value": "false",
+"out": {
+"t": "str",
+"v": "false"
+}
+},
+{
+"fieldtype": "JSON",
+"value": "abc",
+"out": {
+"t": "str",
+"v": "abc"
+}
+},
+{
+"fieldtype": "JSON",
+"value": "[1]",
+"out": {
+"t": "str",
+"v": "[1]"
+}
+},
+{
+"fieldtype": "JSON",
+"value": "2026-12-07",
+"out": {
+"t": "str",
+"v": "2026-12-07"
+}
+},
+{
+"fieldtype": "JSON",
+"value": "2026-12-07 01:02:03.5",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02:03.5"
+}
+},
+{
+"fieldtype": "JSON",
+"value": "2026-12-07 01:02",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02"
+}
+},
+{
+"fieldtype": "JSON",
+"value": "1:30:00",
+"out": {
+"t": "str",
+"v": "1:30:00"
+}
+},
+{
+"fieldtype": "JSON",
+"value": "23:59:59.000001",
+"out": {
+"t": "str",
+"v": "23:59:59.000001"
+}
+},
+{
+"fieldtype": "JSON",
+"value": "0:0:0",
+"out": {
+"t": "str",
+"v": "0:0:0"
+}
+},
+{
+"fieldtype": "Rating",
+"value": null,
+"out": {
+"t": "none",
+"v": null
+}
+},
+{
+"fieldtype": "Rating",
+"value": "",
+"out": {
+"t": "str",
+"v": ""
+}
+},
+{
+"fieldtype": "Rating",
+"value": "0",
+"out": {
+"t": "str",
+"v": "0"
+}
+},
+{
+"fieldtype": "Rating",
+"value": "1",
+"out": {
+"t": "str",
+"v": "1"
+}
+},
+{
+"fieldtype": "Rating",
+"value": "-3",
+"out": {
+"t": "str",
+"v": "-3"
+}
+},
+{
+"fieldtype": "Rating",
+"value": "5.7",
+"out": {
+"t": "str",
+"v": "5.7"
+}
+},
+{
+"fieldtype": "Rating",
+"value": " 12 ",
+"out": {
+"t": "str",
+"v": " 12 "
+}
+},
+{
+"fieldtype": "Rating",
+"value": "1,000.5",
+"out": {
+"t": "str",
+"v": "1,000.5"
+}
+},
+{
+"fieldtype": "Rating",
+"value": "1e3",
+"out": {
+"t": "str",
+"v": "1e3"
+}
+},
+{
+"fieldtype": "Rating",
+"value": "true",
+"out": {
+"t": "str",
+"v": "true"
+}
+},
+{
+"fieldtype": "Rating",
+"value": "True",
+"out": {
+"t": "str",
+"v": "True"
+}
+},
+{
+"fieldtype": "Rating",
+"value": "false",
+"out": {
+"t": "str",
+"v": "false"
+}
+},
+{
+"fieldtype": "Rating",
+"value": "abc",
+"out": {
+"t": "str",
+"v": "abc"
+}
+},
+{
+"fieldtype": "Rating",
+"value": "[1]",
+"out": {
+"t": "str",
+"v": "[1]"
+}
+},
+{
+"fieldtype": "Rating",
+"value": "2026-12-07",
+"out": {
+"t": "str",
+"v": "2026-12-07"
+}
+},
+{
+"fieldtype": "Rating",
+"value": "2026-12-07 01:02:03.5",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02:03.5"
+}
+},
+{
+"fieldtype": "Rating",
+"value": "2026-12-07 01:02",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02"
+}
+},
+{
+"fieldtype": "Rating",
+"value": "1:30:00",
+"out": {
+"t": "str",
+"v": "1:30:00"
+}
+},
+{
+"fieldtype": "Rating",
+"value": "23:59:59.000001",
+"out": {
+"t": "str",
+"v": "23:59:59.000001"
+}
+},
+{
+"fieldtype": "Rating",
+"value": "0:0:0",
+"out": {
+"t": "str",
+"v": "0:0:0"
+}
+},
+{
+"fieldtype": "Duration",
+"value": null,
+"out": {
+"t": "none",
+"v": null
+}
+},
+{
+"fieldtype": "Duration",
+"value": "",
+"out": {
+"t": "str",
+"v": ""
+}
+},
+{
+"fieldtype": "Duration",
+"value": "0",
+"out": {
+"t": "str",
+"v": "0"
+}
+},
+{
+"fieldtype": "Duration",
+"value": "1",
+"out": {
+"t": "str",
+"v": "1"
+}
+},
+{
+"fieldtype": "Duration",
+"value": "-3",
+"out": {
+"t": "str",
+"v": "-3"
+}
+},
+{
+"fieldtype": "Duration",
+"value": "5.7",
+"out": {
+"t": "str",
+"v": "5.7"
+}
+},
+{
+"fieldtype": "Duration",
+"value": " 12 ",
+"out": {
+"t": "str",
+"v": " 12 "
+}
+},
+{
+"fieldtype": "Duration",
+"value": "1,000.5",
+"out": {
+"t": "str",
+"v": "1,000.5"
+}
+},
+{
+"fieldtype": "Duration",
+"value": "1e3",
+"out": {
+"t": "str",
+"v": "1e3"
+}
+},
+{
+"fieldtype": "Duration",
+"value": "true",
+"out": {
+"t": "str",
+"v": "true"
+}
+},
+{
+"fieldtype": "Duration",
+"value": "True",
+"out": {
+"t": "str",
+"v": "True"
+}
+},
+{
+"fieldtype": "Duration",
+"value": "false",
+"out": {
+"t": "str",
+"v": "false"
+}
+},
+{
+"fieldtype": "Duration",
+"value": "abc",
+"out": {
+"t": "str",
+"v": "abc"
+}
+},
+{
+"fieldtype": "Duration",
+"value": "[1]",
+"out": {
+"t": "str",
+"v": "[1]"
+}
+},
+{
+"fieldtype": "Duration",
+"value": "2026-12-07",
+"out": {
+"t": "str",
+"v": "2026-12-07"
+}
+},
+{
+"fieldtype": "Duration",
+"value": "2026-12-07 01:02:03.5",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02:03.5"
+}
+},
+{
+"fieldtype": "Duration",
+"value": "2026-12-07 01:02",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02"
+}
+},
+{
+"fieldtype": "Duration",
+"value": "1:30:00",
+"out": {
+"t": "str",
+"v": "1:30:00"
+}
+},
+{
+"fieldtype": "Duration",
+"value": "23:59:59.000001",
+"out": {
+"t": "str",
+"v": "23:59:59.000001"
+}
+},
+{
+"fieldtype": "Duration",
+"value": "0:0:0",
+"out": {
+"t": "str",
+"v": "0:0:0"
+}
+},
+{
+"fieldtype": "Long Int",
+"value": null,
+"out": {
+"t": "none",
+"v": null
+}
+},
+{
+"fieldtype": "Long Int",
+"value": "",
+"out": {
+"t": "str",
+"v": ""
+}
+},
+{
+"fieldtype": "Long Int",
+"value": "0",
+"out": {
+"t": "str",
+"v": "0"
+}
+},
+{
+"fieldtype": "Long Int",
+"value": "1",
+"out": {
+"t": "str",
+"v": "1"
+}
+},
+{
+"fieldtype": "Long Int",
+"value": "-3",
+"out": {
+"t": "str",
+"v": "-3"
+}
+},
+{
+"fieldtype": "Long Int",
+"value": "5.7",
+"out": {
+"t": "str",
+"v": "5.7"
+}
+},
+{
+"fieldtype": "Long Int",
+"value": " 12 ",
+"out": {
+"t": "str",
+"v": " 12 "
+}
+},
+{
+"fieldtype": "Long Int",
+"value": "1,000.5",
+"out": {
+"t": "str",
+"v": "1,000.5"
+}
+},
+{
+"fieldtype": "Long Int",
+"value": "1e3",
+"out": {
+"t": "str",
+"v": "1e3"
+}
+},
+{
+"fieldtype": "Long Int",
+"value": "true",
+"out": {
+"t": "str",
+"v": "true"
+}
+},
+{
+"fieldtype": "Long Int",
+"value": "True",
+"out": {
+"t": "str",
+"v": "True"
+}
+},
+{
+"fieldtype": "Long Int",
+"value": "false",
+"out": {
+"t": "str",
+"v": "false"
+}
+},
+{
+"fieldtype": "Long Int",
+"value": "abc",
+"out": {
+"t": "str",
+"v": "abc"
+}
+},
+{
+"fieldtype": "Long Int",
+"value": "[1]",
+"out": {
+"t": "str",
+"v": "[1]"
+}
+},
+{
+"fieldtype": "Long Int",
+"value": "2026-12-07",
+"out": {
+"t": "str",
+"v": "2026-12-07"
+}
+},
+{
+"fieldtype": "Long Int",
+"value": "2026-12-07 01:02:03.5",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02:03.5"
+}
+},
+{
+"fieldtype": "Long Int",
+"value": "2026-12-07 01:02",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02"
+}
+},
+{
+"fieldtype": "Long Int",
+"value": "1:30:00",
+"out": {
+"t": "str",
+"v": "1:30:00"
+}
+},
+{
+"fieldtype": "Long Int",
+"value": "23:59:59.000001",
+"out": {
+"t": "str",
+"v": "23:59:59.000001"
+}
+},
+{
+"fieldtype": "Long Int",
+"value": "0:0:0",
+"out": {
+"t": "str",
+"v": "0:0:0"
+}
+},
+{
+"fieldtype": "Password",
+"value": null,
+"out": {
+"t": "none",
+"v": null
+}
+},
+{
+"fieldtype": "Password",
+"value": "",
+"out": {
+"t": "str",
+"v": ""
+}
+},
+{
+"fieldtype": "Password",
+"value": "0",
+"out": {
+"t": "str",
+"v": "0"
+}
+},
+{
+"fieldtype": "Password",
+"value": "1",
+"out": {
+"t": "str",
+"v": "1"
+}
+},
+{
+"fieldtype": "Password",
+"value": "-3",
+"out": {
+"t": "str",
+"v": "-3"
+}
+},
+{
+"fieldtype": "Password",
+"value": "5.7",
+"out": {
+"t": "str",
+"v": "5.7"
+}
+},
+{
+"fieldtype": "Password",
+"value": " 12 ",
+"out": {
+"t": "str",
+"v": " 12 "
+}
+},
+{
+"fieldtype": "Password",
+"value": "1,000.5",
+"out": {
+"t": "str",
+"v": "1,000.5"
+}
+},
+{
+"fieldtype": "Password",
+"value": "1e3",
+"out": {
+"t": "str",
+"v": "1e3"
+}
+},
+{
+"fieldtype": "Password",
+"value": "true",
+"out": {
+"t": "str",
+"v": "true"
+}
+},
+{
+"fieldtype": "Password",
+"value": "True",
+"out": {
+"t": "str",
+"v": "True"
+}
+},
+{
+"fieldtype": "Password",
+"value": "false",
+"out": {
+"t": "str",
+"v": "false"
+}
+},
+{
+"fieldtype": "Password",
+"value": "abc",
+"out": {
+"t": "str",
+"v": "abc"
+}
+},
+{
+"fieldtype": "Password",
+"value": "[1]",
+"out": {
+"t": "str",
+"v": "[1]"
+}
+},
+{
+"fieldtype": "Password",
+"value": "2026-12-07",
+"out": {
+"t": "str",
+"v": "2026-12-07"
+}
+},
+{
+"fieldtype": "Password",
+"value": "2026-12-07 01:02:03.5",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02:03.5"
+}
+},
+{
+"fieldtype": "Password",
+"value": "2026-12-07 01:02",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02"
+}
+},
+{
+"fieldtype": "Password",
+"value": "1:30:00",
+"out": {
+"t": "str",
+"v": "1:30:00"
+}
+},
+{
+"fieldtype": "Password",
+"value": "23:59:59.000001",
+"out": {
+"t": "str",
+"v": "23:59:59.000001"
+}
+},
+{
+"fieldtype": "Password",
+"value": "0:0:0",
+"out": {
+"t": "str",
+"v": "0:0:0"
+}
+},
+{
+"fieldtype": "Read Only",
+"value": null,
+"out": {
+"t": "none",
+"v": null
+}
+},
+{
+"fieldtype": "Read Only",
+"value": "",
+"out": {
+"t": "str",
+"v": ""
+}
+},
+{
+"fieldtype": "Read Only",
+"value": "0",
+"out": {
+"t": "str",
+"v": "0"
+}
+},
+{
+"fieldtype": "Read Only",
+"value": "1",
+"out": {
+"t": "str",
+"v": "1"
+}
+},
+{
+"fieldtype": "Read Only",
+"value": "-3",
+"out": {
+"t": "str",
+"v": "-3"
+}
+},
+{
+"fieldtype": "Read Only",
+"value": "5.7",
+"out": {
+"t": "str",
+"v": "5.7"
+}
+},
+{
+"fieldtype": "Read Only",
+"value": " 12 ",
+"out": {
+"t": "str",
+"v": " 12 "
+}
+},
+{
+"fieldtype": "Read Only",
+"value": "1,000.5",
+"out": {
+"t": "str",
+"v": "1,000.5"
+}
+},
+{
+"fieldtype": "Read Only",
+"value": "1e3",
+"out": {
+"t": "str",
+"v": "1e3"
+}
+},
+{
+"fieldtype": "Read Only",
+"value": "true",
+"out": {
+"t": "str",
+"v": "true"
+}
+},
+{
+"fieldtype": "Read Only",
+"value": "True",
+"out": {
+"t": "str",
+"v": "True"
+}
+},
+{
+"fieldtype": "Read Only",
+"value": "false",
+"out": {
+"t": "str",
+"v": "false"
+}
+},
+{
+"fieldtype": "Read Only",
+"value": "abc",
+"out": {
+"t": "str",
+"v": "abc"
+}
+},
+{
+"fieldtype": "Read Only",
+"value": "[1]",
+"out": {
+"t": "str",
+"v": "[1]"
+}
+},
+{
+"fieldtype": "Read Only",
+"value": "2026-12-07",
+"out": {
+"t": "str",
+"v": "2026-12-07"
+}
+},
+{
+"fieldtype": "Read Only",
+"value": "2026-12-07 01:02:03.5",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02:03.5"
+}
+},
+{
+"fieldtype": "Read Only",
+"value": "2026-12-07 01:02",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02"
+}
+},
+{
+"fieldtype": "Read Only",
+"value": "1:30:00",
+"out": {
+"t": "str",
+"v": "1:30:00"
+}
+},
+{
+"fieldtype": "Read Only",
+"value": "23:59:59.000001",
+"out": {
+"t": "str",
+"v": "23:59:59.000001"
+}
+},
+{
+"fieldtype": "Read Only",
+"value": "0:0:0",
+"out": {
+"t": "str",
+"v": "0:0:0"
+}
+},
+{
+"fieldtype": "Table",
+"value": null,
+"out": {
+"t": "none",
+"v": null
+}
+},
+{
+"fieldtype": "Table",
+"value": "",
+"out": {
+"t": "str",
+"v": ""
+}
+},
+{
+"fieldtype": "Table",
+"value": "0",
+"out": {
+"t": "str",
+"v": "0"
+}
+},
+{
+"fieldtype": "Table",
+"value": "1",
+"out": {
+"t": "str",
+"v": "1"
+}
+},
+{
+"fieldtype": "Table",
+"value": "-3",
+"out": {
+"t": "str",
+"v": "-3"
+}
+},
+{
+"fieldtype": "Table",
+"value": "5.7",
+"out": {
+"t": "str",
+"v": "5.7"
+}
+},
+{
+"fieldtype": "Table",
+"value": " 12 ",
+"out": {
+"t": "str",
+"v": " 12 "
+}
+},
+{
+"fieldtype": "Table",
+"value": "1,000.5",
+"out": {
+"t": "str",
+"v": "1,000.5"
+}
+},
+{
+"fieldtype": "Table",
+"value": "1e3",
+"out": {
+"t": "str",
+"v": "1e3"
+}
+},
+{
+"fieldtype": "Table",
+"value": "true",
+"out": {
+"t": "str",
+"v": "true"
+}
+},
+{
+"fieldtype": "Table",
+"value": "True",
+"out": {
+"t": "str",
+"v": "True"
+}
+},
+{
+"fieldtype": "Table",
+"value": "false",
+"out": {
+"t": "str",
+"v": "false"
+}
+},
+{
+"fieldtype": "Table",
+"value": "abc",
+"out": {
+"t": "str",
+"v": "abc"
+}
+},
+{
+"fieldtype": "Table",
+"value": "[1]",
+"out": {
+"t": "str",
+"v": "[1]"
+}
+},
+{
+"fieldtype": "Table",
+"value": "2026-12-07",
+"out": {
+"t": "str",
+"v": "2026-12-07"
+}
+},
+{
+"fieldtype": "Table",
+"value": "2026-12-07 01:02:03.5",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02:03.5"
+}
+},
+{
+"fieldtype": "Table",
+"value": "2026-12-07 01:02",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02"
+}
+},
+{
+"fieldtype": "Table",
+"value": "1:30:00",
+"out": {
+"t": "str",
+"v": "1:30:00"
+}
+},
+{
+"fieldtype": "Table",
+"value": "23:59:59.000001",
+"out": {
+"t": "str",
+"v": "23:59:59.000001"
+}
+},
+{
+"fieldtype": "Table",
+"value": "0:0:0",
+"out": {
+"t": "str",
+"v": "0:0:0"
+}
+},
+{
+"fieldtype": "",
+"value": null,
+"out": {
+"t": "none",
+"v": null
+}
+},
+{
+"fieldtype": "",
+"value": "",
+"out": {
+"t": "str",
+"v": ""
+}
+},
+{
+"fieldtype": "",
+"value": "0",
+"out": {
+"t": "str",
+"v": "0"
+}
+},
+{
+"fieldtype": "",
+"value": "1",
+"out": {
+"t": "str",
+"v": "1"
+}
+},
+{
+"fieldtype": "",
+"value": "-3",
+"out": {
+"t": "str",
+"v": "-3"
+}
+},
+{
+"fieldtype": "",
+"value": "5.7",
+"out": {
+"t": "str",
+"v": "5.7"
+}
+},
+{
+"fieldtype": "",
+"value": " 12 ",
+"out": {
+"t": "str",
+"v": " 12 "
+}
+},
+{
+"fieldtype": "",
+"value": "1,000.5",
+"out": {
+"t": "str",
+"v": "1,000.5"
+}
+},
+{
+"fieldtype": "",
+"value": "1e3",
+"out": {
+"t": "str",
+"v": "1e3"
+}
+},
+{
+"fieldtype": "",
+"value": "true",
+"out": {
+"t": "str",
+"v": "true"
+}
+},
+{
+"fieldtype": "",
+"value": "True",
+"out": {
+"t": "str",
+"v": "True"
+}
+},
+{
+"fieldtype": "",
+"value": "false",
+"out": {
+"t": "str",
+"v": "false"
+}
+},
+{
+"fieldtype": "",
+"value": "abc",
+"out": {
+"t": "str",
+"v": "abc"
+}
+},
+{
+"fieldtype": "",
+"value": "[1]",
+"out": {
+"t": "str",
+"v": "[1]"
+}
+},
+{
+"fieldtype": "",
+"value": "2026-12-07",
+"out": {
+"t": "str",
+"v": "2026-12-07"
+}
+},
+{
+"fieldtype": "",
+"value": "2026-12-07 01:02:03.5",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02:03.5"
+}
+},
+{
+"fieldtype": "",
+"value": "2026-12-07 01:02",
+"out": {
+"t": "str",
+"v": "2026-12-07 01:02"
+}
+},
+{
+"fieldtype": "",
+"value": "1:30:00",
+"out": {
+"t": "str",
+"v": "1:30:00"
+}
+},
+{
+"fieldtype": "",
+"value": "23:59:59.000001",
+"out": {
+"t": "str",
+"v": "23:59:59.000001"
+}
+},
+{
+"fieldtype": "",
+"value": "0:0:0",
+"out": {
+"t": "str",
+"v": "0:0:0"
+}
+}
+]

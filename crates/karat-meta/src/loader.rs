@@ -7,8 +7,9 @@ use crate::error::MetaError;
 use crate::schema;
 use crate::sort::sort_fields;
 use indexmap::IndexMap;
-use karat_core::meta::{DOCTYPE_TABLE_FIELDS, value_truthy};
-use karat_core::{Ctx, DocMeta, MetaRow, Value};
+use karat_core::meta::value_truthy;
+use karat_core::model::{DOCTYPE_TABLE_FIELDS, is_reserved_keyword};
+use karat_core::{Ctx, DocMeta, ExcType, MetaRow, Value};
 use karat_db::Row;
 use sea_query::{Alias, Asterisk, Expr, ExprTrait, Order, Query};
 
@@ -194,16 +195,17 @@ async fn apply_property_setters(ctx: &mut Ctx, meta: &mut DocMeta) -> Result<(),
         if is_reserved(property) {
             continue;
         }
+        // STUB S-META-09: tanggal/waktu non-ISO (dateutil) dijawab D-4.
         let value = cast(
             text("property_type").unwrap_or(""),
             ps.get("value").unwrap_or(&Value::Null),
-        );
+        )
+        .map_err(|e| MetaError::Unsupported(e.to_string()))?;
         match text("doctype_or_field") {
             Some("DocType") => {
                 if DOCTYPE_TABLE_FIELDS.iter().any(|(f, _)| *f == property) {
-                    return Err(MetaError::Unsupported(format!(
-                        "Property Setter DocType untuk child table {property}"
-                    )));
+                    set_table_property(meta, property, &value)?;
+                    continue;
                 }
                 meta.set_attr(property, value);
             }
@@ -230,17 +232,34 @@ async fn apply_property_setters(ctx: &mut Ctx, meta: &mut DocMeta) -> Result<(),
     Ok(())
 }
 
-/// `RESERVED_KEYWORDS` yang relevan untuk `Document.set`.
+/// `key in RESERVED_KEYWORDS` (`model/document.py`: enam nama tetap + `CACHED_PROPERTIES` kelas `Document`):
+/// `Document.set` mengabaikannya.
 fn is_reserved(key: &str) -> bool {
-    matches!(
-        key,
-        "doctype"
-            | "flags"
-            | "_parent_doc"
-            | "_doc_before_save"
-            | "_action"
-            | "dont_update_if_missing"
-    )
+    is_reserved_keyword(key)
+}
+
+/// `Document.set(key, value)` untuk key tabel Meta (`fields`, `permissions`, `actions`, `links`, `states`) dari
+/// Property Setter level DocType: list dikosongkan, lalu nilai truthy di-`extend` (`model/document.py:set`,
+/// `extend`, `append`, `_init_child`). Nilai Property Setter selalu hasil `cast`: teks non-kosong gagal di
+/// `value["doctype"] = doctype` (`TypeError`), nilai lain yang truthy (int, float, tanggal) gagal di
+/// `iter(value)` (`raise ValueError` tanpa pesan). Keduanya membuat meta gagal dimuat (500), seperti upstream.
+fn set_table_property(meta: &mut DocMeta, property: &str, value: &Value) -> Result<(), MetaError> {
+    if let Some(list) = meta.child_list_mut(property) {
+        list.clear();
+    }
+    if !value_truthy(Some(value)) {
+        return Ok(());
+    }
+    Err(match value {
+        Value::Str(_) | Value::Json(serde_json::Value::String(_)) => MetaError::Py {
+            exc: ExcType::TypeError,
+            message: "'str' object does not support item assignment".into(),
+        },
+        _ => MetaError::Py {
+            exc: ExcType::ValueError,
+            message: String::new(),
+        },
+    })
 }
 
 /// `Meta.set_custom_permissions`: `permissions` diganti seluruhnya oleh `Custom DocPerm` bila ada.
@@ -395,6 +414,7 @@ async fn check_if_large_table(ctx: &mut Ctx, meta: &mut DocMeta) -> Result<(), M
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
 
     fn row(name: &str, idx: i64) -> MetaRow {
@@ -446,6 +466,54 @@ mod tests {
         assert_eq!(list[0].get_str("parenttype"), Some("DocType"));
         let json = list[0].to_json(true);
         assert!(!json.contains_key("in_filter"));
+    }
+
+    #[test]
+    fn property_setter_tabel_doctype() {
+        let mut meta = DocMeta::new("X");
+        meta.links.push(row("l1", 1));
+        // Nilai falsy: tabel dikosongkan.
+        set_table_property(&mut meta, "links", &Value::from("")).unwrap();
+        assert!(meta.links.is_empty());
+        meta.links.push(row("l1", 1));
+        set_table_property(&mut meta, "links", &Value::Int(0)).unwrap();
+        assert!(meta.links.is_empty());
+        set_table_property(&mut meta, "links", &Value::Time(time::Duration::ZERO)).unwrap();
+        // Teks: TypeError di `value["doctype"] = doctype`.
+        let err = set_table_property(&mut meta, "fields", &Value::from("[]")).unwrap_err();
+        let MetaError::Py { exc, message } = err else {
+            panic!("bukan MetaError::Py");
+        };
+        assert_eq!(exc, ExcType::TypeError);
+        assert_eq!(message, "'str' object does not support item assignment");
+        // Bukan iterable: `raise ValueError` tanpa pesan.
+        for v in [Value::Int(1), Value::Float(2.5)] {
+            let MetaError::Py { exc, message } =
+                set_table_property(&mut meta, "permissions", &v).unwrap_err()
+            else {
+                panic!("bukan MetaError::Py");
+            };
+            assert_eq!((exc, message.as_str()), (ExcType::ValueError, ""));
+        }
+        let fe: karat_core::FrappeError = set_table_property(&mut meta, "states", &Value::Int(1))
+            .unwrap_err()
+            .into();
+        assert_eq!(fe.exception_line(), "ValueError");
+        assert_eq!(fe.http_status_code(), 500);
+    }
+
+    #[test]
+    fn reserved_lengkap() {
+        for k in [
+            "meta",
+            "permitted_fieldnames",
+            "_weakref",
+            "doctype",
+            "flags",
+        ] {
+            assert!(is_reserved(k), "{k}");
+        }
+        assert!(!is_reserved("label"));
     }
 
     #[test]
