@@ -14,10 +14,15 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use indexmap::IndexMap;
-use karat_core::{DocMeta, MetaRow, Tx, Value};
-use karat_db::query::{DatabaseQuery, ExecuteArgs, run_list};
+use karat_core::{BoxFuture, DocMeta, MetaRow, Tx, Value};
+use karat_db::query::{
+    CondPlan, CondRequest, DatabaseQuery, DocPlan, DocPlanRequest, ExecuteArgs, PermPlan,
+    PermTable, PlanRequest, PlanType, QueryEnv, QueryPermission, QueryResult,
+    administrator_doc_plan, run_list,
+};
 use serde_json::{Value as Json, json};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 const SITE: &str = "karat.localhost";
 
@@ -74,18 +79,113 @@ async fn tx() -> Option<Tx> {
     Some(Tx::new(site.pool.clone()))
 }
 
-async fn columns(tx: &mut Tx) -> Vec<String> {
+async fn columns(tx: &mut Tx, doctype: &str) -> Vec<String> {
     karat_db::sql(
         tx,
         "SELECT `column_name` FROM `information_schema`.`columns` \
-         WHERE `table_schema` = DATABASE() AND `table_name` = 'tabKT Simple' ORDER BY `ordinal_position`",
-        &[],
+         WHERE `table_schema` = DATABASE() AND `table_name` = ? ORDER BY `ordinal_position`",
+        &[Value::from(format!("tab{doctype}"))],
     )
     .await
     .unwrap()
     .into_iter()
-    .filter_map(|r| r.into_values().next().and_then(|v| v.as_str().map(str::to_owned)))
+    .filter_map(|r| {
+        r.into_values()
+            .next()
+            .and_then(|v| v.as_str().map(str::to_owned))
+    })
     .collect()
+}
+
+/// Lingkungan uji: meta buatan tangan, kolom dari `information_schema`, permission Administrator
+/// (`administrator_doc_plan`) bila `admin`.
+struct DbEnv {
+    tx: Tx,
+    metas: Vec<Arc<DocMeta>>,
+    admin: bool,
+}
+
+impl QueryEnv for DbEnv {
+    fn meta<'a>(
+        &'a mut self,
+        doctype: &'a str,
+    ) -> BoxFuture<'a, QueryResult<Option<Arc<DocMeta>>>> {
+        Box::pin(async move { Ok(self.metas.iter().find(|m| m.name == doctype).cloned()) })
+    }
+
+    fn table_columns<'a>(
+        &'a mut self,
+        doctype: &'a str,
+    ) -> BoxFuture<'a, QueryResult<Option<Arc<Vec<String>>>>> {
+        Box::pin(async move {
+            let cols = columns(&mut self.tx, doctype).await;
+            Ok((!cols.is_empty()).then(|| Arc::new(cols)))
+        })
+    }
+
+    fn tx(&mut self) -> &mut Tx {
+        &mut self.tx
+    }
+
+    fn session_user(&self) -> &str {
+        "Administrator"
+    }
+
+    fn now(&self) -> QueryResult<time::PrimitiveDateTime> {
+        Ok(time::PrimitiveDateTime::new(
+            time::Date::from_calendar_date(2026, time::Month::December, 7).unwrap(),
+            time::Time::MIDNIGHT,
+        ))
+    }
+
+    fn first_day_of_week(&self) -> time::Weekday {
+        time::Weekday::Sunday
+    }
+
+    fn perm(&mut self) -> Option<&mut dyn QueryPermission> {
+        if self.admin { Some(self) } else { None }
+    }
+}
+
+impl QueryPermission for DbEnv {
+    fn user(&self) -> &str {
+        "Administrator"
+    }
+
+    fn plan<'a>(&'a mut self, req: PlanRequest<'a>) -> BoxFuture<'a, QueryResult<PermPlan>> {
+        Box::pin(async move {
+            Ok(PermPlan {
+                user: "Administrator".into(),
+                doctype: req.doctype.into(),
+                parent_doctype: None,
+                has_select: true,
+                permission_doctype: req.doctype.into(),
+                permission_table: PermTable::Own,
+                ptype: PlanType::Read,
+                ignore_user_permissions: false,
+                reference_doctype: None,
+            })
+        })
+    }
+
+    fn doc_plan<'a>(
+        &'a mut self,
+        req: DocPlanRequest<'a>,
+    ) -> BoxFuture<'a, QueryResult<Arc<DocPlan>>> {
+        Box::pin(async move {
+            let meta = self
+                .metas
+                .iter()
+                .find(|m| m.name == req.doctype)
+                .unwrap()
+                .clone();
+            Ok(Arc::new(administrator_doc_plan(&meta, req.doctype)))
+        })
+    }
+
+    fn conditions<'a>(&'a mut self, _req: CondRequest<'a>) -> BoxFuture<'a, QueryResult<CondPlan>> {
+        Box::pin(async move { Ok(CondPlan::Unrestricted) })
+    }
 }
 
 fn names(rows: &[karat_db::Row]) -> Vec<String> {
@@ -103,23 +203,23 @@ fn args(pairs: Json) -> ExecuteArgs {
 
 #[tokio::test]
 async fn query_list_terhadap_mariadb() {
-    let Some(mut tx) = tx().await else {
+    let Some(tx) = tx().await else {
         eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
         return;
     };
-    let meta = kt_simple();
-    let cols = columns(&mut tx).await;
+    let mut env = DbEnv {
+        tx,
+        metas: vec![Arc::new(kt_simple())],
+        admin: true,
+    };
     let dq = DatabaseQuery {
         doctype: "KT Simple",
-        meta: &meta,
-        columns: &cols,
-        session_user: "Administrator",
     };
 
     // Body list view Desk (HAR) dipersempit ke seed.
     let rows = dq
         .execute(
-            &mut tx,
+            &mut env,
             &args(json!({
                 "fields": ["`tabKT Simple`.`name`", "`tabKT Simple`.`title`", "`tabKT Simple`.`rate`"],
                 "filters": [["KT Simple", "name", "like", "kt-simple-seed-%"]],
@@ -144,7 +244,7 @@ async fn query_list_terhadap_mariadb() {
     // IFNULL compat, between creation (Datetime diperluas ke akhir hari), is not set.
     let rows = dq
         .execute(
-            &mut tx,
+            &mut env,
             &args(json!({
                 "fields": ["name"],
                 "filters": [
@@ -163,7 +263,7 @@ async fn query_list_terhadap_mariadb() {
 
     // `_assign`/`_comments` diisi di transaksi uji: LIKE ber-ESCAPE dan `_comment_count`.
     karat_db::execute(
-        &mut tx,
+        &mut env.tx,
         "UPDATE `tabKT Simple` SET `_assign` = ?, `_comments` = ? WHERE `name` = ?",
         &[
             Value::from("[\"Administrator\"]"),
@@ -175,7 +275,7 @@ async fn query_list_terhadap_mariadb() {
     .unwrap();
     let rows = dq
         .execute(
-            &mut tx,
+            &mut env,
             &args(json!({
                 "fields": ["name", "_assign"],
                 "filters": {"_assign": "Administrator"},
@@ -188,7 +288,7 @@ async fn query_list_terhadap_mariadb() {
     assert_eq!(rows[0]["_comment_count"], Value::Int(2));
     let rows = dq
         .execute(
-            &mut tx,
+            &mut env,
             &args(json!({
                 "fields": ["name"],
                 "filters": [["name", "like", "kt-simple-seed-%"], ["_assign", "not in", ["Administrator"]]],
@@ -200,25 +300,28 @@ async fn query_list_terhadap_mariadb() {
 
     // `get_count`: subquery COUNT(*) dengan prefiks batas waktu MariaDB.
     let partial = dq
-        .get_query(&args(json!({
-            "fields": ["`tabKT Simple`.name"],
-            "filters": [["name", "like", "kt-simple-seed-%"]],
-            "order_by": null,
-            "limit": 1001,
-        })))
+        .get_query(
+            &mut env,
+            &args(json!({
+                "fields": ["`tabKT Simple`.name"],
+                "filters": [["name", "like", "kt-simple-seed-%"]],
+                "order_by": null,
+                "limit": 1001,
+            })),
+        )
+        .await
         .unwrap()
         .unwrap();
     let (sql, params) = karat_db::qb::build(&partial.count_statement()).unwrap();
     let timed = format!("SET STATEMENT max_statement_time=1 FOR {sql}");
-    let rows = karat_db::sql(&mut tx, &timed, &params).await.unwrap();
+    let rows = karat_db::sql(&mut env.tx, &timed, &params).await.unwrap();
     assert_eq!(rows[0].values().next(), Some(&Value::Int(3)));
 
     // `frappe.get_all` tanpa permission (dipakai `add_user_info`).
+    env.admin = false;
     let rows = run_list(
-        &mut tx,
+        &mut env,
         "KT Simple",
-        &meta,
-        &cols,
         ExecuteArgs::new()
             .set(
                 "filters",
@@ -231,5 +334,5 @@ async fn query_list_terhadap_mariadb() {
     assert_eq!(names(&rows), ["kt-simple-seed-2"]);
     assert_eq!(rows[0]["qty"], Value::Int(2));
 
-    tx.rollback_and_chain().await.unwrap();
+    env.tx.rollback_and_chain().await.unwrap();
 }

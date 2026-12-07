@@ -1,27 +1,23 @@
-//! Bagian permission mesin query untuk Administrator (STUB S-QUERY-01, bypass permission M1).
+//! Bagian permission mesin query yang dihitung dari meta saja.
 //!
-//! Upstream (`database/query.py`): `check_select_permission`, `apply_field_permissions`,
-//! `_check_field_permission`, `_get_filterable_fields`, dan `frappe/model/__init__.py:get_permitted_fields`
-//! (`Meta.get_permitted_fieldnames`, `Meta.get_permlevel_access`). Untuk Administrator,
-//! `get_role_permissions` memberi semua hak (`allow_everything`), `get_roles` memberi semua Role, dan
-//! `get_user_permissions` kosong, sehingga yang tersisa hanya penyaringan field menurut permlevel DocPerm.
-//! Karat menganggap setiap role yang disebut DocPerm ada di `tabRole` (Administrator memegang semuanya).
-//! User lain dijawab D-4 oleh [`super::engine`].
+//! Upstream (`database/query.py`): `_check_field_permission`, `_get_filterable_fields`, dan
+//! `frappe/model/__init__.py:get_permitted_fields` (`Meta.get_permitted_fieldnames`, `Meta.get_permlevel_access`).
+//! Jawaban permission datang sebagai [`DocPlan`] dari [`super::QueryPermission`] (M2-D6); modul ini memeriksa
+//! field terhadap plan itu dengan teks error upstream.
+//!
+//! [`administrator_doc_plan`] adalah jawaban untuk Administrator (STUB S-QUERY-01, bypass permission M1):
+//! `get_role_permissions` memberi semua hak (`allow_everything`), `get_roles` semua Role, dan
+//! `get_user_permissions` kosong, sehingga yang tersisa hanya penyaringan field menurut permlevel DocPerm. Karat
+//! menganggap setiap role yang disebut DocPerm ada di `tabRole` (Administrator memegang semuanya). Dipakai
+//! `karat_meta::query_env::AdminQueryEnv` sampai `karat-perm` (M2 S8/S9) menggantikannya.
 
+use super::plan::{DocPlan, PlanType};
 use super::{DEFAULT_FIELDS, MODEL_CORE_DOCTYPES, OPTIONAL_FIELDS, QueryError, QueryResult, bold};
+use karat_core::meta::permlevel_of;
 use karat_core::meta::{
     CHILD_TABLE_FIELDS, META_DEFAULT_FIELDS, is_no_value_fieldtype, is_table_fieldtype,
 };
 use karat_core::{DocMeta, ExcType, MetaRow};
-
-/// Field yang boleh dibaca dan difilter Administrator pada satu DocType.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Permitted {
-    /// `get_permitted_fields(doctype, permission_type="read", ignore_virtual=True)`, berurutan.
-    pub fields: Vec<String>,
-    /// `meta.get_permlevel_access("read")`.
-    pub permlevel_access: Vec<i64>,
-}
 
 /// `get_fieldnames_with_value(with_field_meta=True, with_virtual_fields=False)`.
 fn value_fields(meta: &DocMeta) -> impl Iterator<Item = &MetaRow> {
@@ -97,39 +93,63 @@ pub fn permitted_fields(meta: &DocMeta, doctype: &str) -> Vec<String> {
     result
 }
 
-/// Hak Administrator atas `doctype`.
-pub(crate) fn administrator(meta: &DocMeta, doctype: &str) -> Permitted {
-    Permitted {
-        fields: permitted_fields(meta, doctype),
-        permlevel_access: permlevel_access(meta),
+/// [`DocPlan`] Administrator untuk `doctype` (STUB S-QUERY-01): `ptype` read, field yang diizinkan =
+/// [`permitted_fields`], filterable = permitted (+ `user_type` untuk User, `_get_filterable_fields`), permlevel
+/// DocPerm ber-`read`, tanpa mask.
+pub fn administrator_doc_plan(meta: &DocMeta, doctype: &str) -> DocPlan {
+    let permitted = permitted_fields(meta, doctype);
+    let mut filterable = permitted.clone();
+    if doctype == "User" && !filterable.iter().any(|f| f == "user_type") {
+        filterable.push("user_type".into());
+    }
+    DocPlan {
+        doctype: doctype.to_owned(),
+        parenttype: None,
+        ptype: PlanType::Read,
+        has_permissions: !meta.permissions.is_empty(),
+        permitted,
+        filterable,
+        permlevel_access: permlevel_access(meta).into_iter().map(Some).collect(),
+        readable: true,
+        masked: Vec::new(),
     }
 }
 
-/// `_check_field_permission(doctype, fieldname, for_filtering=True)` untuk Administrator
-/// (`_get_filterable_fields` dengan `permission_type="read"` = field yang diizinkan).
-pub(crate) fn check_filter_field(
+/// `Engine._check_field_permission(doctype, fieldname, parent_doctype, for_filtering)` terhadap jawaban
+/// `doc_plan(doctype, parent_doctype)`: `for_filtering` memakai `filterable`, selain itu `permitted`.
+pub(crate) fn check_field(
     meta: &DocMeta,
     doctype: &str,
-    permitted: &Permitted,
+    plan: &DocPlan,
     fieldname: &str,
+    for_filtering: bool,
 ) -> QueryResult<()> {
     if OPTIONAL_FIELDS.contains(&fieldname) {
         return Ok(());
     }
-    if meta.permissions.is_empty() {
+    if !plan.has_permissions {
         return Ok(());
     }
-    // `user_type` (permlevel 1) selalu boleh difilter pada User.
-    if permitted.fields.iter().any(|f| f == fieldname)
-        || (doctype == "User" && fieldname == "user_type")
-    {
+    if plan.parenttype.is_some() && plan.ptype == PlanType::Select {
+        return Err(QueryError::throw(
+            ExcType::PermissionError,
+            format!(
+                "You do not have permission to access child table field: {}",
+                bold(&format!("{doctype}.{fieldname}"))
+            ),
+        ));
+    }
+    let allowed = if for_filtering {
+        plan.is_filterable(fieldname)
+    } else {
+        plan.is_permitted(fieldname)
+    };
+    if allowed {
         return Ok(());
     }
     if let Some(df) = meta.get_field(fieldname)
         && is_table_fieldtype(df.fieldtype())
-        && permitted
-            .permlevel_access
-            .contains(&df.get_int("permlevel"))
+        && plan.has_permlevel(permlevel_of(df))
     {
         return Err(QueryError::throw_titled(
             ExcType::ValidationError,
@@ -243,14 +263,14 @@ pub(crate) mod tests {
     fn permlevel_tanpa_akses_disaring() {
         let mut m = kt_simple();
         m.permissions.retain(|p| p.get_int("permlevel") == 0);
-        let p = administrator(&m, "KT Simple");
-        assert!(!p.fields.iter().any(|f| f == "secret_note"));
-        let err = check_filter_field(&m, "KT Simple", &p, "secret_note");
+        let p = administrator_doc_plan(&m, "KT Simple");
+        assert!(!p.is_permitted("secret_note"));
+        let err = check_field(&m, "KT Simple", &p, "secret_note", true);
         assert!(matches!(
             err,
             Err(QueryError::Throw { exc: ExcType::PermissionError, message, title: Some("Permission Error") })
                 if message == "You do not have permission to access field: <strong>KT Simple.secret_note</strong>"
         ));
-        assert!(check_filter_field(&m, "KT Simple", &p, "_assign").is_ok());
+        assert!(check_field(&m, "KT Simple", &p, "_assign", true).is_ok());
     }
 }

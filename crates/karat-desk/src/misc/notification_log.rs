@@ -27,14 +27,7 @@ fn get_notification_logs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Meth
         // `frappe.db.get_list` = `frappe.get_list` (dengan permission). Hook `permission_query_conditions`
         // Notification Log mengembalikan None untuk Administrator; user lain berhenti di D-4 mesin query (S-QUERY-01).
         let meta = karat_meta::get_meta(ctx, DOCTYPE).await?;
-        let columns = karat_meta::schema::table_columns(ctx, DOCTYPE).await?;
-        let user = ctx.user.clone();
-        let query = DatabaseQuery {
-            doctype: DOCTYPE,
-            meta: &meta,
-            columns: &columns,
-            session_user: &user,
-        };
+        let query = DatabaseQuery { doctype: DOCTYPE };
         // `fields=["*"]` diekspansi menjadi field yang diizinkan (`database/query.py`: `list(permitted_fields_set)`,
         // urutan set Python). Karat memakai urutan `get_permitted_fields` (DEV-14), sama dengan reportview.
         let fields: Vec<Json> = permitted_fields(&meta, DOCTYPE)
@@ -46,7 +39,9 @@ fn get_notification_logs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Meth
             .set("filters", Json::Object(filters))
             .set("limit", limit)
             .set("order_by", json!("creation desc"));
-        let rows = query.execute(&mut ctx.db, &exec).await?;
+        let rows = query
+            .execute(&mut karat_meta::query_env::AdminQueryEnv::new(ctx), &exec)
+            .await?;
 
         // `users = [*set(log.from_user ...)]`: urutan set Python tidak stabil; Karat memakai urutan kemunculan
         // (DEV-14).

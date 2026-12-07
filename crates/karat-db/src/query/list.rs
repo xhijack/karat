@@ -1,10 +1,11 @@
 //! `frappe/model/qb_query.py:DatabaseQuery.execute` (`frappe.get_list`, `frappe.get_all`, reportview).
 
-use super::engine::{Access, GetQuery, SelectQuery, get_query};
+use super::engine::{Access, GetQuery, SelectQuery, get_query, require_meta};
+use super::env::QueryEnv;
 use super::py;
 use super::{QueryError, QueryMode, QueryResult};
-use crate::{Row, Tx};
-use karat_core::{DocMeta, ExcType, Value};
+use crate::Row;
+use karat_core::{ExcType, Value};
 use serde_json::{Map, Value as Json};
 
 /// Nama parameter `DatabaseQuery.execute` dalam urutan signature (`self` tidak termasuk).
@@ -83,16 +84,11 @@ impl ExecuteArgs {
     }
 }
 
-/// `DatabaseQuery(doctype)` dengan meta dan kolom tabel yang sudah dimuat pemanggil.
+/// `DatabaseQuery(doctype)`: meta, kolom tabel, user sesi, dan permission diambil dari [`QueryEnv`].
 #[derive(Debug, Clone, Copy)]
 pub struct DatabaseQuery<'a> {
     /// Nama DocType seperti diminta (tabel `tab<doctype>`).
     pub doctype: &'a str,
-    pub meta: &'a DocMeta,
-    /// `frappe.db.get_table_columns(doctype)` (kosong = tabel tidak ada).
-    pub columns: &'a [String],
-    /// `frappe.session.user` (dipakai bila argumen `user` kosong).
-    pub session_user: &'a str,
 }
 
 /// Hasil persiapan `execute` sampai `frappe.qb.get_query`.
@@ -104,7 +100,11 @@ struct Prepared {
 impl DatabaseQuery<'_> {
     /// Bagian `execute` sampai `query = frappe.qb.get_query(**kwargs)`; `Ok(None)` = tabel tidak ada dan
     /// `ignore_ddl` (hasil `[]`).
-    fn prepare(&self, args: &ExecuteArgs) -> QueryResult<Option<Prepared>> {
+    async fn prepare(
+        &self,
+        env: &mut dyn QueryEnv,
+        args: &ExecuteArgs,
+    ) -> QueryResult<Option<Prepared>> {
         let null = Json::Null;
         let mut fields = args.get("fields").unwrap_or(&null).clone();
         let mut filters = args.get("filters").unwrap_or(&null).clone();
@@ -124,7 +124,8 @@ impl DatabaseQuery<'_> {
         if !py::truthy(&fields) {
             fields = Json::Array(vec![Json::String("name".into())]);
         }
-        if self.meta.is_virtual() {
+        let meta = require_meta(env, self.doctype).await?;
+        if meta.is_virtual() {
             // STUB S-QUERY-02: DocType virtual memanggil `controller.get_list`.
             return Err(QueryError::unsupported(format!(
                 "get_list DocType virtual {}",
@@ -148,7 +149,7 @@ impl DatabaseQuery<'_> {
             limit = args.get("page_length").cloned().unwrap_or(Json::Null);
         }
 
-        if self.columns.is_empty() {
+        let Some(columns) = env.table_columns(self.doctype).await? else {
             if args.truthy("ignore_ddl") {
                 return Ok(None);
             }
@@ -157,21 +158,25 @@ impl DatabaseQuery<'_> {
                 "get_list tanpa tabel (DocType {})",
                 self.doctype
             )));
-        }
-
-        let user = match args.get("user") {
-            Some(Json::String(u)) if !u.is_empty() => u.as_str(),
-            _ => self.session_user,
         };
+
         let access = if args.truthy("ignore_permissions") {
             Access::Ignore
         } else {
-            Access::User(user)
+            if let Some(Json::String(u)) = args.get("user")
+                && !u.is_empty()
+                && env.perm().is_some_and(|p| p.user() != u)
+            {
+                // Penyedia permission dibuat pemanggil untuk satu user; `user` lain belum didukung.
+                return Err(QueryError::unsupported(format!(
+                    "argumen user {u} berbeda dari user penyedia permission"
+                )));
+            }
+            Access::Perm
         };
         let distinct = args.truthy("distinct");
         let q = GetQuery {
             doctype: self.doctype,
-            meta: self.meta,
             fields: &fields,
             filters: Some(&filters).filter(|f| !f.is_null()),
             or_filters: args.get("or_filters").filter(|f| !f.is_null()),
@@ -183,8 +188,10 @@ impl DatabaseQuery<'_> {
             access,
             mode: QueryMode::Compat,
             parent_doctype: args.get("parent_doctype"),
+            reference_doctype: args.get("reference_doctype").and_then(Json::as_str),
+            ignore_user_permissions: args.truthy("ignore_user_permissions"),
         };
-        let mut query = get_query(&q)?;
+        let mut query = get_query(&q, env).await?;
         // pypika menulis LIMIT/OFFSET apa adanya; bilangan Python di atas 2^64-1 ditolak MariaDB saat query
         // dijalankan (1064 `MySQLdb.ProgrammingError` dengan `near '<nilai>...'` dan `_debug_messages` berisi
         // teks SQL, QRY-3).
@@ -206,7 +213,7 @@ impl DatabaseQuery<'_> {
             && (!distinct || query.selects_own_name);
         if with_comment_count
             && !args.truthy("group_by")
-            && self.columns.iter().any(|c| c == "_comments")
+            && columns.iter().any(|c| c == "_comments")
         {
             query.select_column("_comments");
         }
@@ -218,12 +225,20 @@ impl DatabaseQuery<'_> {
 
     /// `execute(..., run=0)`: query tanpa dijalankan (`reportview.get_count`). `Ok(None)` bila tabel tidak
     /// ada dan `ignore_ddl`.
-    pub fn get_query(&self, args: &ExecuteArgs) -> QueryResult<Option<SelectQuery>> {
-        Ok(self.prepare(args)?.map(|p| p.query))
+    pub async fn get_query(
+        &self,
+        env: &mut dyn QueryEnv,
+        args: &ExecuteArgs,
+    ) -> QueryResult<Option<SelectQuery>> {
+        Ok(self.prepare(env, args).await?.map(|p| p.query))
     }
 
     /// `execute(...)`: baris dict (urutan kolom SELECT, nama ganda satu key di posisi pertama).
-    pub async fn execute(&self, tx: &mut Tx, args: &ExecuteArgs) -> QueryResult<Vec<Row>> {
+    pub async fn execute(
+        &self,
+        env: &mut dyn QueryEnv,
+        args: &ExecuteArgs,
+    ) -> QueryResult<Vec<Row>> {
         if args.get("run").is_some_and(|r| !py::truthy(r)) {
             // STUB S-QUERY-02: `run=False` mengembalikan objek query pypika ke klien HTTP.
             return Err(QueryError::unsupported("argumen run=0 pada get_list"));
@@ -236,11 +251,11 @@ impl DatabaseQuery<'_> {
                 )));
             }
         }
-        let Some(prepared) = self.prepare(args)? else {
+        let Some(prepared) = self.prepare(env, args).await? else {
             return Ok(Vec::new());
         };
         let (sql, params) = prepared.query.build()?;
-        let mut rows = crate::sql(tx, &sql, &params).await?;
+        let mut rows = crate::sql(env.tx(), &sql, &params).await?;
         if prepared.with_comment_count {
             add_comment_count(&mut rows);
         }
@@ -267,24 +282,15 @@ pub fn add_comment_count(rows: &mut [Row]) {
 
 /// `frappe.get_all(doctype, filters, fields, ...)` tanpa permission: `limit_page_length=0` bila tidak diisi.
 pub async fn run_list(
-    tx: &mut Tx,
+    env: &mut dyn QueryEnv,
     doctype: &str,
-    meta: &DocMeta,
-    columns: &[String],
     args: ExecuteArgs,
 ) -> QueryResult<Vec<Row>> {
     let mut args = args.set("ignore_permissions", Json::Bool(true));
     if args.get("limit_page_length").is_none() {
         args = args.set("limit_page_length", Json::from(0));
     }
-    DatabaseQuery {
-        doctype,
-        meta,
-        columns,
-        session_user: "Administrator",
-    }
-    .execute(tx, &args)
-    .await
+    DatabaseQuery { doctype }.execute(env, &args).await
 }
 
 #[cfg(test)]
@@ -294,30 +300,12 @@ mod tests {
     use indexmap::IndexMap;
     use serde_json::json;
 
-    fn columns() -> Vec<String> {
-        [
-            "name",
-            "creation",
-            "title",
-            "status",
-            "_comments",
-            "_assign",
-        ]
-        .iter()
-        .map(|s| (*s).to_owned())
-        .collect()
-    }
-
-    fn built(args: ExecuteArgs) -> String {
-        let m = kt_simple();
-        let cols = columns();
+    async fn built(args: ExecuteArgs) -> String {
+        let mut env = super::super::testenv::TestEnv::new(vec![kt_simple()]);
         let dq = DatabaseQuery {
             doctype: "KT Simple",
-            meta: &m,
-            columns: &cols,
-            session_user: "Administrator",
         };
-        let p = dq.prepare(&args).unwrap().unwrap();
+        let p = dq.prepare(&mut env, &args).await.unwrap().unwrap();
         p.query.build().unwrap().0
     }
 
@@ -334,8 +322,8 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn argumen_lama_dan_comment_count() {
+    #[tokio::test]
+    async fn argumen_lama_dan_comment_count() {
         let a = ExecuteArgs::new()
             .set("fields", json!(["name", "title"]))
             .set("start", json!(2))
@@ -343,7 +331,7 @@ mod tests {
             .set("order_by", json!("`tabKT Simple`.`creation` desc"))
             .set("with_comment_count", json!("1"));
         assert_eq!(
-            built(a),
+            built(a).await,
             "SELECT `name`, `title`, `_comments` FROM `tabKT Simple` ORDER BY `creation` DESC LIMIT ? OFFSET ?"
         );
         // `limit` eksplisit menang atas `page_length`; distinct tanpa name: tanpa _comments.
@@ -354,13 +342,13 @@ mod tests {
             .set("distinct", json!("false"))
             .set("with_comment_count", json!(1));
         assert_eq!(
-            built(a),
+            built(a).await,
             "SELECT DISTINCT `status` FROM `tabKT Simple` ORDER BY `creation` DESC LIMIT ?"
         );
         // Field dan filter tertukar.
         let a = ExecuteArgs::new().set("fields", json!({"status": "Open"}));
         assert_eq!(
-            built(a),
+            built(a).await,
             "SELECT `name` FROM `tabKT Simple` WHERE `status` = ? ORDER BY `creation` DESC"
         );
     }

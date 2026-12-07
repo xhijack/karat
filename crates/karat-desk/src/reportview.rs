@@ -13,6 +13,7 @@ use karat_core::{BoxFuture, Ctx, DocMeta, ExcType, FrappeError, FrappeResult, Va
 use karat_db::query::py;
 use karat_db::query::{DatabaseQuery, ExecuteArgs, QueryError};
 use karat_http::{Args, MethodResult, MethodSpec, Registry};
+use karat_meta::query_env::{AdminQueryEnv, CtxEnv};
 use karat_meta::user_settings::json_loads;
 use serde_json::{Map, Value as Json};
 use std::sync::Arc;
@@ -481,41 +482,26 @@ async fn guard_permission_query_hook(ctx: &mut Ctx, doctype: &str) -> FrappeResu
 /// `reportview.execute(doctype, **args)`: `DatabaseQuery(doctype).execute(**kwargs)`.
 struct Execute {
     doctype: String,
-    meta: Arc<DocMeta>,
-    columns: Arc<Vec<String>>,
     args: ExecuteArgs,
 }
 
-async fn prepare_execute(ctx: &mut Ctx, data: &Data, meta: Arc<DocMeta>) -> FrappeResult<Execute> {
+async fn prepare_execute(ctx: &mut Ctx, data: &Data) -> FrappeResult<Execute> {
     let doctype = doctype_of(data)?;
     let mut kwargs = data.clone();
     kwargs.shift_remove("doctype");
     let args = ExecuteArgs::from_kwargs(kwargs)?;
     guard_permission_query_hook(ctx, &doctype).await?;
-    let columns = karat_meta::schema::table_columns(ctx, &doctype).await?;
-    Ok(Execute {
-        doctype,
-        meta,
-        columns,
-        args,
-    })
+    Ok(Execute { doctype, args })
 }
 
 /// `DatabaseQuery.execute` lalu `_save_user_settings`.
-async fn execute(
-    ctx: &mut Ctx,
-    data: &Data,
-    meta: Arc<DocMeta>,
-) -> FrappeResult<Vec<karat_db::Row>> {
-    let ex = prepare_execute(ctx, data, meta).await?;
-    let user = ctx.user.clone();
+async fn execute(ctx: &mut Ctx, data: &Data) -> FrappeResult<Vec<karat_db::Row>> {
+    let ex = prepare_execute(ctx, data).await?;
+    // STUB S-QUERY-01: permission jalur baca dari meta (Administrator).
     let rows = DatabaseQuery {
         doctype: &ex.doctype,
-        meta: &ex.meta,
-        columns: &ex.columns,
-        session_user: &user,
     }
-    .execute(&mut ctx.db, &ex.args)
+    .execute(&mut AdminQueryEnv::new(ctx), &ex.args)
     .await?;
     if ex.args.get("save_user_settings").is_some_and(py::truthy) {
         save_user_settings(ctx, &ex.doctype, &ex.args).await?;
@@ -556,15 +542,13 @@ async fn add_user_info(
     if user.is_empty() || user_info.contains_key(user) {
         return Ok(());
     }
-    let meta = karat_meta::get_meta(ctx, "User").await?;
-    let columns = karat_meta::schema::table_columns(ctx, "User").await?;
     let args = ExecuteArgs::new()
         .set("filters", serde_json::json!({"name": ["in", [user]]}))
         .set(
             "fields",
             serde_json::json!(["full_name", "user_image", "name", "email", "time_zone"]),
         );
-    let rows = karat_db::query::run_list(&mut ctx.db, "User", &meta, &columns, args).await?;
+    let rows = karat_db::query::run_list(&mut CtxEnv::new(ctx), "User", args).await?;
     for info in rows {
         let name = info.get("name").cloned().unwrap_or(Value::Null);
         let key = match &name {
@@ -663,8 +647,8 @@ fn get<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
             .shift_remove("with_link_titles")
             .is_some_and(|v| py::sbool(&v));
         let doctype = doctype_of(&data)?;
-        let meta = guard_virtual(ctx, &doctype).await?;
-        let rows = execute(ctx, &data, meta).await?;
+        guard_virtual(ctx, &doctype).await?;
+        let rows = execute(ctx, &data).await?;
         let out = compress(ctx, rows).await?;
         if with_link_titles && out.is_object() {
             // STUB S-QUERY-03: `send_compressed_link_titles` (`_link_titles`).
@@ -679,8 +663,8 @@ fn get_list<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let data = get_form_params(ctx).await?;
         let doctype = doctype_of(&data)?;
-        let meta = guard_virtual(ctx, &doctype).await?;
-        let rows = execute(ctx, &data, meta).await?;
+        guard_virtual(ctx, &doctype).await?;
+        let rows = execute(ctx, &data).await?;
         Ok(Some(Json::Array(rows.iter().map(row_json).collect())))
     })
 }
@@ -690,7 +674,7 @@ fn get_count<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let mut data = get_form_params(ctx).await?;
         let doctype = doctype_of(&data)?;
-        let meta = guard_virtual(ctx, &doctype).await?;
+        guard_virtual(ctx, &doctype).await?;
         let distinct = data.get("distinct").is_some_and(py::sbool);
         data.insert("distinct".into(), Json::Bool(distinct));
         let limit = data.get("limit").map_or(0, karat_core::pystr::cint);
@@ -706,15 +690,12 @@ fn get_count<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
                 "reportview get_count dengan argumen run",
             ));
         }
-        let ex = prepare_execute(ctx, &data, meta).await?;
-        let user = ctx.user.clone();
+        let ex = prepare_execute(ctx, &data).await?;
         let partial = DatabaseQuery {
             doctype: &ex.doctype,
-            meta: &ex.meta,
-            columns: &ex.columns,
-            session_user: &user,
         }
-        .get_query(&ex.args)?;
+        .get_query(&mut AdminQueryEnv::new(ctx), &ex.args)
+        .await?;
         let Some(partial) = partial else {
             // STUB S-QUERY-03: `ignore_ddl` tanpa tabel (`frappe.qb.from_([])`).
             return Err(FrappeError::not_implemented(

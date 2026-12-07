@@ -20,6 +20,7 @@ pub mod form;
 pub mod include;
 pub mod loader;
 pub mod modules;
+pub mod query_env;
 pub mod schema;
 pub mod sort;
 pub mod user_settings;

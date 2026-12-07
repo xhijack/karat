@@ -3,22 +3,25 @@
 //! `_get_is_set_empty_value`, `_is_field_nullable`, `_get_ifnull_fallback`, `_should_apply_ifnull`;
 //! `database/operator_map.py`: `func_in`, `func_not_in`, `func_between`, `func_is`).
 
+use super::ast::{CmpOp, Criterion, TableRef, Term};
 use super::fields::{self, Dynamic};
-use super::perm::{self, Permitted};
+use super::perm;
+use super::plan::DocPlan;
 use super::py;
 use super::{DEFAULT_FIELDS, OPTIONAL_FIELDS, QueryError, QueryMode, QueryResult};
 use karat_core::meta::CHILD_TABLE_FIELDS;
 use karat_core::{DocMeta, ExcType};
-use sea_query::{BinOper, Condition, Expr, ExprTrait, Func, LikeExpr};
 use serde_json::Value as Json;
 
 /// Konteks filter satu query.
 pub(crate) struct FilterCtx<'a> {
     pub doctype: &'a str,
+    /// Tabel utama (`self.table`).
+    pub table: &'a TableRef,
     pub meta: &'a DocMeta,
     pub mode: QueryMode,
-    /// `Some` bila permission diterapkan (Administrator), `None` untuk `ignore_permissions`.
-    pub permitted: Option<&'a Permitted>,
+    /// `doc_plan(doctype)` bila permission diterapkan, `None` untuk `ignore_permissions`.
+    pub filter_plan: Option<&'a DocPlan>,
 }
 
 /// Kunci `OPERATOR_MAP` (`database/operator_map.py`).
@@ -140,8 +143,8 @@ impl FilterCtx<'_> {
     /// Cek kolom filter: `check_filter_field_permission` (Administrator) atau allowlist meta
     /// (`ignore_permissions`, FR-DB-4).
     fn check_filter_column(&self, fieldname: &str) -> QueryResult<()> {
-        match self.permitted {
-            Some(p) => perm::check_filter_field(self.meta, self.doctype, p, fieldname),
+        match self.filter_plan {
+            Some(p) => perm::check_field(self.meta, self.doctype, p, fieldname, true),
             None if perm::is_known_column(self.meta, fieldname) => Ok(()),
             None => Err(QueryError::UnknownColumn(
                 fieldname.to_owned(),
@@ -276,17 +279,17 @@ fn bind(v: &Json) -> QueryResult<sea_query::Value> {
     })
 }
 
-/// Kriteria satu sisi kiri (`col` atau `IFNULL(col, fallback)`).
-fn lhs(column: &str, ifnull: Option<&Json>) -> QueryResult<Expr> {
-    let col = Expr::col(sea_query::Alias::new(column));
+/// Sisi kiri kriteria (`col` atau `IFNULL(col, fallback)`) pada tabel utama.
+fn lhs(cx: &FilterCtx, column: &str, ifnull: Option<&Json>) -> QueryResult<Term> {
+    let col = Term::col(cx.table, column);
     Ok(match ifnull {
-        Some(fb) => Expr::from(Func::if_null(col, Expr::val(bind(fb)?))),
+        Some(fb) => col.if_null(Term::Val(bind(fb)?)),
         None => col,
     })
 }
 
-fn single(e: Expr) -> Condition {
-    Condition::all().add(e)
+fn val(v: &Json) -> QueryResult<Term> {
+    Ok(Term::Val(bind(v)?))
 }
 
 /// Elemen list untuk `in`/`not in`: `str` dipecah koma, list apa adanya, selain itu tidak bisa diiterasi.
@@ -302,7 +305,7 @@ fn in_values(v: &Json) -> QueryResult<Vec<Json>> {
 }
 
 /// `func_in`: `None` menjadi `""`; bila ada `""`, tambah `OR col IS NULL`.
-fn func_in(left: Expr, value: &Json) -> QueryResult<Condition> {
+fn func_in(left: Term, value: &Json) -> QueryResult<Criterion> {
     let values: Vec<Json> = in_values(value)?
         .into_iter()
         .map(|v| {
@@ -314,17 +317,21 @@ fn func_in(left: Expr, value: &Json) -> QueryResult<Condition> {
         })
         .collect();
     let has_empty = values.iter().any(|v| v.as_str() == Some(""));
-    let binds = values.iter().map(bind).collect::<QueryResult<Vec<_>>>()?;
-    let isin = left.clone().is_in(binds.into_iter().map(Expr::val));
+    let binds = values.iter().map(val).collect::<QueryResult<Vec<_>>>()?;
+    let isin = Criterion::In {
+        l: left.clone(),
+        values: binds,
+        negated: false,
+    };
     Ok(if has_empty {
-        Condition::any().add(isin).add(left.is_null())
+        Criterion::Any(vec![isin, left.is_null()])
     } else {
-        single(isin)
+        isin
     })
 }
 
 /// `func_not_in`.
-fn func_not_in(left: Expr, value: &Json) -> QueryResult<Condition> {
+fn func_not_in(left: Term, value: &Json) -> QueryResult<Criterion> {
     let values = match value {
         Json::String(_) | Json::Array(_) => in_values(value)?,
         other => {
@@ -335,31 +342,33 @@ fn func_not_in(left: Expr, value: &Json) -> QueryResult<Condition> {
             )));
         }
     };
-    let binds = values.iter().map(bind).collect::<QueryResult<Vec<_>>>()?;
-    Ok(single(left.is_not_in(binds.into_iter().map(Expr::val))))
+    let binds = values.iter().map(val).collect::<QueryResult<Vec<_>>>()?;
+    Ok(Criterion::In {
+        l: left,
+        values: binds,
+        negated: true,
+    })
 }
 
 /// `func_is(key, value, empty_value)`.
-fn func_is(left: Expr, value: &Json, empty: &Empty) -> QueryResult<Condition> {
+fn func_is(left: Term, value: &Json, empty: &Empty) -> QueryResult<Criterion> {
     let v = match value {
         Json::Null => String::new(),
         other => py::str_of(other),
     };
-    let empty_expr = |e: &Empty| match e {
-        Empty::Zero => Expr::val(0i64),
-        Empty::Str(s) => Expr::val(*s),
-        Empty::Null => Expr::val(sea_query::Value::String(None)),
+    let empty_term = |e: &Empty| match e {
+        Empty::Zero => Term::val(0i64),
+        Empty::Str(s) => Term::val(*s),
+        Empty::Null => Term::Val(sea_query::Value::String(None)),
     };
     match v.to_lowercase().as_str() {
-        "set" => Ok(single(match empty {
+        "set" => Ok(match empty {
             Empty::Null => left.is_not_null(),
-            e => left.ne(empty_expr(e)),
-        })),
+            e => left.ne(empty_term(e)),
+        }),
         "not set" => Ok(match empty {
-            Empty::Null => single(left.is_null()),
-            e => Condition::any()
-                .add(left.clone().is_null())
-                .add(left.eq(empty_expr(e))),
+            Empty::Null => left.is_null(),
+            e => Criterion::Any(vec![left.clone().is_null(), left.eq(empty_term(e))]),
         }),
         _ => Err(QueryError::raise(
             ExcType::ValueError,
@@ -420,7 +429,7 @@ fn between_bound(v: &Json, end_of_day: bool) -> QueryResult<Json> {
 pub(crate) fn apply_filters(
     cx: &FilterCtx,
     filters: &Json,
-    out: &mut Vec<Condition>,
+    out: &mut Vec<Criterion>,
 ) -> QueryResult<()> {
     match filters {
         Json::Null => Ok(()),
@@ -495,7 +504,7 @@ pub(crate) fn apply_filters(
 fn apply_dict_filters(
     cx: &FilterCtx,
     items: impl Iterator<Item = (String, Json)>,
-    out: &mut Vec<Condition>,
+    out: &mut Vec<Criterion>,
 ) -> QueryResult<()> {
     for (field, value) in items {
         let (op, value) = match value {
@@ -529,7 +538,7 @@ fn apply_list_filter(
     cx: &FilterCtx,
     raw: &Json,
     list: &[Json],
-    out: &mut Vec<Condition>,
+    out: &mut Vec<Criterion>,
 ) -> QueryResult<()> {
     let eq = Json::String("=".into());
     let c = match list {
@@ -558,7 +567,7 @@ fn build_criterion_json_op(
     value: &Json,
     op: &Json,
     doctype: Option<&Json>,
-) -> QueryResult<Option<Condition>> {
+) -> QueryResult<Option<Criterion>> {
     let Json::String(op) = op else {
         return Err(QueryError::raise(
             ExcType::AttributeError,
@@ -575,7 +584,7 @@ fn build_criterion(
     value: &Json,
     operator: &str,
     doctype: Option<&Json>,
-) -> QueryResult<Option<Condition>> {
+) -> QueryResult<Option<Criterion>> {
     let column = cx.prepare_filter_field(field, doctype)?;
     let mut value = convert_to_value(value);
     let mut op = operator.to_owned();
@@ -590,23 +599,23 @@ fn build_criterion(
         if !members.is_empty() {
             let is_in = lower(&op) == "in";
             let member_op = if is_in { "=" } else { "!=" };
-            let mut cond = if is_in {
-                Condition::any()
-            } else {
-                Condition::all()
-            };
+            let mut parts = Vec::new();
             for m in &members {
                 if let Some(c) = build_criterion(cx, field, m, member_op, doctype)? {
-                    cond = cond.add(c);
+                    parts.push(c);
                 }
             }
             let empties: Vec<Json> = values.iter().filter(|v| !py::truthy(v)).cloned().collect();
             if !empties.is_empty()
                 && let Some(c) = build_criterion(cx, field, &Json::Array(empties), &op, doctype)?
             {
-                cond = cond.add(c);
+                parts.push(c);
             }
-            return Ok(Some(cond));
+            return Ok(Some(if is_in {
+                Criterion::Any(parts)
+            } else {
+                Criterion::All(parts)
+            }));
         }
     }
 
@@ -677,7 +686,7 @@ fn build_criterion(
 
     if op_lower == "is" {
         let empty = cx.is_set_empty_value(&column);
-        return func_is(lhs(&column, None)?, &value, &empty).map(Some);
+        return func_is(lhs(cx, &column, None)?, &value, &empty).map(Some);
     }
 
     if !OPERATOR_MAP.contains(&op_lower.as_str()) {
@@ -696,12 +705,12 @@ fn build_criterion(
     let filter_field_name = field_str.rsplit('.').next().unwrap_or(field_str);
 
     if value.is_null() {
-        let left = lhs(&column, None)?;
+        let left = lhs(cx, &column, None)?;
         return Ok(Some(if op_lower == "!=" {
             let fb = cx.ifnull_fallback(filter_field_name);
-            single(left.ne(Expr::val(bind(&fb)?)))
+            left.ne(val(&fb)?)
         } else {
-            single(left.is_null())
+            left.is_null()
         }));
     }
 
@@ -710,16 +719,13 @@ fn build_criterion(
         let fb = cx.ifnull_fallback(filter_field_name);
         if fallback_eq(&fb, &value) {
             if op == "=" {
-                let left = lhs(&column, None)?;
-                return Ok(Some(
-                    Condition::any()
-                        .add(left.clone().is_null())
-                        .add(left.eq(Expr::val(bind(&value)?))),
-                ));
+                let left = lhs(cx, &column, None)?;
+                return Ok(Some(Criterion::Any(vec![
+                    left.clone().is_null(),
+                    left.eq(val(&value)?),
+                ])));
             } else if op == "!=" {
-                return Ok(Some(single(
-                    lhs(&column, None)?.ne(Expr::val(bind(&value)?)),
-                )));
+                return Ok(Some(lhs(cx, &column, None)?.ne(val(&value)?)));
             }
         }
         if op_lower == "not in"
@@ -735,39 +741,29 @@ fn build_criterion(
         }
         ifnull = Some(fb);
     }
-    let left = lhs(&column, ifnull.as_ref())?;
+    let left = lhs(cx, &column, ifnull.as_ref())?;
 
     let cond = match op_lower.as_str() {
-        "=" => single(left.eq(Expr::val(bind(&value)?))),
-        "!=" => single(left.ne(Expr::val(bind(&value)?))),
-        "<" => single(left.lt(Expr::val(bind(&value)?))),
-        ">" => single(left.gt(Expr::val(bind(&value)?))),
-        "<=" | "=<" => single(left.lte(Expr::val(bind(&value)?))),
-        ">=" | "=>" => single(left.gte(Expr::val(bind(&value)?))),
+        "=" => Criterion::cmp(left, CmpOp::Eq, val(&value)?),
+        "!=" => Criterion::cmp(left, CmpOp::Ne, val(&value)?),
+        "<" => Criterion::cmp(left, CmpOp::Lt, val(&value)?),
+        ">" => Criterion::cmp(left, CmpOp::Gt, val(&value)?),
+        "<=" | "=<" => Criterion::cmp(left, CmpOp::Le, val(&value)?),
+        ">=" | "=>" => Criterion::cmp(left, CmpOp::Ge, val(&value)?),
         "in" => func_in(left, &value)?,
         "not in" => func_not_in(left, &value)?,
-        "like" | "not like" => {
-            let not = op_lower == "not like";
-            let e = match (&value, escape_like) {
-                (Json::String(p), true) => {
-                    let like = LikeExpr::new(p.clone()).escape('!');
-                    if not {
-                        left.not_like(like)
-                    } else {
-                        left.like(like)
-                    }
-                }
-                _ => left.binary(
-                    if not { BinOper::NotLike } else { BinOper::Like },
-                    Expr::val(bind(&value)?),
-                ),
-            };
-            single(e)
-        }
+        "like" | "not like" => Criterion::Like {
+            l: left,
+            pattern: val(&value)?,
+            negated: op_lower == "not like",
+            escape: (escape_like && value.is_string()).then_some('!'),
+        },
         "between" => match &value {
-            Json::Array(pair) if pair.len() == 2 => {
-                single(left.between(Expr::val(bind(&pair[0])?), Expr::val(bind(&pair[1])?)))
-            }
+            Json::Array(pair) if pair.len() == 2 => Criterion::Between {
+                l: left,
+                lo: val(&pair[0])?,
+                hi: val(&pair[1])?,
+            },
             other => {
                 // STUB S-QUERY-02: `key[slice(*value)]` untuk nilai selain pasangan.
                 return Err(QueryError::unsupported(format!(
@@ -794,51 +790,51 @@ fn fallback_eq(fallback: &Json, value: &Json) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::ast::{Select, Selected};
     use super::super::perm::tests::kt_simple;
     use super::*;
     use crate::qb;
-    use sea_query::{Alias, Query};
     use serde_json::json;
 
     /// SQL `WHERE` hasil filter terhadap meta KT Simple (Administrator, compat).
     fn sql(filters: Json, or_filters: Json) -> (String, Vec<karat_core::Value>) {
         let m = kt_simple();
-        let p = perm::administrator(&m, "KT Simple");
+        let p = perm::administrator_doc_plan(&m, "KT Simple");
+        let t = TableRef::doctype("KT Simple");
         let cx = FilterCtx {
             doctype: "KT Simple",
+            table: &t,
             meta: &m,
             mode: QueryMode::Compat,
-            permitted: Some(&p),
+            filter_plan: Some(&p),
         };
         let mut and = Vec::new();
         apply_filters(&cx, &filters, &mut and).unwrap();
         let mut ors = Vec::new();
         apply_filters(&cx, &or_filters, &mut ors).unwrap();
-        let mut q = Query::select();
-        q.column(Alias::new("name"))
-            .from(Alias::new("tabKT Simple"));
-        for c in and {
-            q.cond_where(c);
-        }
+        let mut q = Select::new("KT Simple");
+        q.select.push(Selected {
+            term: Term::col(&t, "name"),
+            alias: None,
+        });
+        q.wheres = and;
         if !ors.is_empty() {
-            let mut any = Condition::any();
-            for c in ors {
-                any = any.add(c);
-            }
-            q.cond_where(any);
+            q.wheres.push(Criterion::Any(ors));
         }
-        let (s, v) = qb::build(&q).unwrap();
+        let (s, v) = qb::build(&q.statement()).unwrap();
         (s.replace("SELECT `name` FROM `tabKT Simple` WHERE ", ""), v)
     }
 
     fn err(filters: Json) -> QueryError {
         let m = kt_simple();
-        let p = perm::administrator(&m, "KT Simple");
+        let p = perm::administrator_doc_plan(&m, "KT Simple");
+        let t = TableRef::doctype("KT Simple");
         let cx = FilterCtx {
             doctype: "KT Simple",
+            table: &t,
             meta: &m,
             mode: QueryMode::Compat,
-            permitted: Some(&p),
+            filter_plan: Some(&p),
         };
         let mut out = Vec::new();
         match apply_filters(&cx, &filters, &mut out) {

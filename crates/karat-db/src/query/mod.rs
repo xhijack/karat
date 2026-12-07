@@ -18,19 +18,24 @@
 //! (join child/link, filter bersarang, fungsi SQL dict, `timespan`, nested set, `regex`, ...) dijawab D-4
 //! (`STUB S-QUERY-02`). Permission hanya untuk Administrator (`STUB S-QUERY-01`).
 
+pub mod ast;
+pub mod dynamic;
 mod engine;
 pub mod env;
 mod fields;
 mod filters;
 mod list;
+pub mod mysqldb;
 mod perm;
 pub mod plan;
 pub mod py;
+#[cfg(test)]
+mod testenv;
 
-pub use engine::{Access, GetQuery, SelectQuery, get_query};
+pub use engine::{Access, DEFAULT_ORDER_BY, GetQuery, SelectQuery, get_query};
 pub use env::{FixedPermission, QueryEnv, QueryPermission};
 pub use list::{DatabaseQuery, ExecuteArgs, run_list};
-pub use perm::permitted_fields;
+pub use perm::{administrator_doc_plan, permitted_fields};
 pub use plan::{
     CondPlan, CondRequest, DocPlan, DocPlanRequest, MaskedField, PermCond, PermPlan, PermTable,
     PlanRequest, PlanType,
