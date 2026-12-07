@@ -1,0 +1,59 @@
+# Spesifikasi property test filter (M2-D15, docs/m2/plan.md S10): `karat-difftest --property N [--seed HEX]`.
+# Dibaca crates/karat-difftest/src/property.rs; bukan skenario (load_all melewati scenarios/property/).
+#
+# Tipe field dan kumpulan nilai dibaca dari DB oracle saat mulai (tabDocField + SELECT DISTINCT yang dibatasi
+# `restrict`), jadi file ini hanya memilih user, endpoint, DocType, field, dan bobot. Operator per keluarga tipe,
+# nilai tepi, bentuk filter, or_filters, paging: lihat docs/difftest.md bagian "Property test".
+#
+# Data: fixture v2 (docs/difftest.md "Data fixture"). `restrict` selalu menjadi filter pertama supaya data
+# riset/e2e di oracle hidup tidak ikut. Language dan Country adalah data inti snapshot (tanpa pembatas).
+# Field yang ditolak untuk KT User sebagai filter (permlevel 2 `hidden_amount`) hanya ada di `fields`.
+seed: "6b61726174"
+max_shrink_iters: 128
+milestone: M2
+headers:
+  Accept: application/json
+users:
+  Administrator: 60
+  user_limited@example.com: 20
+  user_perm@example.com: 20
+endpoints:
+  client_get_list: 30
+  reportview_get: 25
+  resource_query: 20
+  v2_document: 25
+doctypes:
+  - doctype: KT Simple
+    weight: 30
+    restrict: [name, like, "kt-%"]
+    filter: [name, title, qty, rate, amount, status, posting_date, user, notes, secret_note, creation, modified, owner, docstatus, idx]
+    fields: [title, qty, rate, amount, status, posting_date, user, notes, secret_note, creation, owner, docstatus, idx]
+    order: [title, qty, rate, amount, status, posting_date, user, creation, idx]
+  - doctype: KT Types
+    weight: 30
+    restrict: [name, like, "ktt-%"]
+    filter: [name, title, kind, flag, count, ratio, pct, amount, duration, rating, posting_date, posting_dt, end_dt, start_time, ref_simple, ref_doctype, ref_name, tree_node, email, phone, color, icon, autocomplete, summary, text, attach]
+    fields: [title, kind, flag, count, ratio, pct, amount, duration, rating, posting_date, posting_dt, end_dt, start_time, ref_simple, ref_doctype, ref_name, tree_node, email, phone, color, icon, autocomplete, masked_note, hidden_amount]
+    order: [title, kind, count, ratio, amount, duration, rating, posting_date, posting_dt, end_dt, start_time, tree_node]
+  - doctype: KT Tree
+    weight: 10
+    restrict: [name, like, "tree-%"]
+    filter: [name, node_name, lft, rgt, is_group, parent_kt_tree, old_parent]
+    fields: [node_name, lft, rgt, is_group, parent_kt_tree, old_parent]
+    order: [lft, rgt, node_name, parent_kt_tree]
+  - doctype: KT Parent
+    weight: 15
+    restrict: [name, like, "KTP-%"]
+    filter: [name, title, simple, total, creation]
+    fields: [title, simple, total, simple.title, simple.qty]
+    order: [title, simple, total, creation]
+  - doctype: Language
+    weight: 8
+    filter: [name, enabled, language_code, language_name, based_on, date_format, time_format, number_format, first_day_of_the_week]
+    fields: [enabled, language_code, language_name, based_on, date_format, time_format, number_format, first_day_of_the_week]
+    order: [language_code, language_name, enabled, date_format]
+  - doctype: Country
+    weight: 7
+    filter: [name, country_name, code, date_format, time_format, time_zones]
+    fields: [country_name, code, date_format, time_format, time_zones]
+    order: [country_name, code, date_format, time_format]

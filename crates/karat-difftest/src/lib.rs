@@ -7,17 +7,16 @@
 pub mod db;
 pub mod diff;
 pub mod encode;
+#[path = "gen.rs"]
+pub mod generator;
 pub mod http;
 pub mod normalize;
 pub mod path;
+pub mod property;
 pub mod report;
 pub mod runner;
 pub mod scenario;
 pub mod template;
 pub mod timeutil;
-
-// M2-D15: dependency diresolusi sekali di tahap S3 (Cargo.lock bersama); dipakai `property.rs` tahap S10, yang
-// menghapus baris ini.
-use proptest as _;
 
 pub use scenario::{LoadError, Loaded, Scenario, Step, load_all};
