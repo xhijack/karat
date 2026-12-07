@@ -1,0 +1,56 @@
+# frappe.client.get (frappe/client.py:get): nama, filter (frappe.db.get_value(..., "*") ORDER BY creation DESC
+# LIMIT 1), filters={} = dokumen terbaru, tanpa nama (Single dimuat; DocType biasa "None not found"), tidak ada
+# (pesan repr dict Python), nama int, as_dict() dengan null dan child.
+name: read/client/get
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: nama
+    request: { method: GET, path: /api/method/frappe.client.get, query: { doctype: KT Simple, name: kt-m2-004 } }
+    expect_same: [status, raw]
+
+  - name: nama dengan child
+    request: { method: GET, path: /api/method/frappe.client.get, query: { doctype: KT Parent, name: KTP-00009 } }
+    expect_same: [status, raw]
+
+  - name: filter dict
+    request: { method: GET, path: /api/method/frappe.client.get, query: { doctype: KT Parent, filters: '{"simple":"kt-m2-002"}' } }
+    expect_same: [status, raw]
+
+  - name: filter kosong dokumen terbaru
+    request: { method: GET, path: /api/method/frappe.client.get, query: { doctype: KT Parent, filters: '{}' } }
+    expect_same: [status, raw]
+
+  - name: Single tanpa nama
+    request: { method: GET, path: /api/method/frappe.client.get, query: { doctype: KT Single } }
+    expect_same: [status, raw]
+
+  - name: DocType biasa tanpa nama
+    request: { method: GET, path: /api/method/frappe.client.get, query: { doctype: KT Simple } }
+    expect_same: [status, raw]
+
+  - name: tidak ada nama
+    request: { method: GET, path: /api/method/frappe.client.get, query: { doctype: KT Simple, name: nope-x } }
+    expect_same: [status, raw]
+
+  - name: tidak ada filter repr dict
+    request: { method: GET, path: /api/method/frappe.client.get, query: { doctype: KT Simple, filters: '{"title":"zzz","qty":1}' } }
+    expect_same: [status, raw]
+
+  - name: nama int JSON
+    request: { method: QUERY, path: /api/method/frappe.client.get, json: { doctype: KT Simple, name: 123 } }
+    expect_same: [status, raw]
+
+  - name: nama float JSON ditolak
+    request: { method: QUERY, path: /api/method/frappe.client.get, json: { doctype: KT Simple, name: 1.5 } }
+    expect_same: [status, body, raw]
+
+  - name: DocType tak dikenal ImportError
+    request: { method: GET, path: /api/method/frappe.client.get, query: { doctype: Nope Doc, name: x } }
+    expect_same: [status, body, raw]
+
+  - name: semua fieldtype
+    request: { method: GET, path: /api/method/frappe.client.get, query: { doctype: KT Types, name: ktt-002 } }
+    expect_same: [status, raw]

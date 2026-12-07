@@ -1,0 +1,73 @@
+# frappe.client.get_count (frappe/client.py:get_count -> desk/reportview.py:get_count membaca seluruh form_dict):
+# filters lewat utils/__init__.py:get_safe_filters (angka tetap teks), filters bukan JSON (json.loads reportview),
+# cache=1 (TypeError DatabaseQuery.execute, bug upstream), limit (Cache-Control), debug tanpa _debug_messages,
+# Single (ProgrammingError).
+name: read/client/get_count
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: filter dict
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_count
+      query: { doctype: KT Simple, filters: '{"name":["like","kt-m2-1%"]}' }
+    expect_same: [status, raw]
+
+  - name: filter list
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_count
+      query: { doctype: KT Parent, filters: '[["simple","is","not set"]]' }
+    expect_same: [status, raw]
+
+  - name: filter angka tetap teks
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_count
+      query: { doctype: KT Parent, filters: '12' }
+    expect_same: [status, body, raw]
+
+  - name: filter bukan JSON
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_count
+      query: { doctype: KT Simple, filters: kt-simple-seed-1 }
+    expect_same: [error_shape, body]
+    deviation: DEV-23
+
+  - name: cache=1 TypeError
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_count
+      query: { doctype: KT Simple, cache: "1" }
+    expect_same: [status, body, raw]
+
+  - name: limit tercapai
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_count
+      query: { doctype: KT Simple, filters: '[["name","like","kt-m2-%"]]', limit: "4" }
+    expect_same: [status, headers.cache-control, raw]
+
+  - name: debug tanpa pesan debug
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_count
+      query: { doctype: KT Tree, debug: "1" }
+    expect_same: [status, raw]
+
+  - name: Single
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_count
+      query: { doctype: KT Single }
+    expect_same: [status, body, raw]
+
+  - name: debug teks ditolak pydantic
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_count
+      query: { doctype: KT Simple, debug: abc }
+    expect_same: [status, body, raw]

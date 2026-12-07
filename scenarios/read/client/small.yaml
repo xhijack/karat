@@ -1,0 +1,44 @@
+# Method baca kecil frappe/client.py: has_permission (perm_type.lower()), get_doc_permissions (dokumen tidak ada ->
+# {} dengan pesan not found tetap di _server_messages), get_time_zone, is_document_amended (utils/caching.py:
+# http_cache: Cache-Control hanya GET; kolom amended_from tidak ada -> None), validate_link tidak ada di v16.
+name: read/client/small
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: has_permission huruf besar
+    request: { method: GET, path: /api/method/frappe.client.has_permission, query: { doctype: KT Simple, docname: kt-m2-001, perm_type: WRITE } }
+    expect_same: [status, raw]
+
+  - name: has_permission dokumen tidak ada
+    request: { method: GET, path: /api/method/frappe.client.has_permission, query: { doctype: KT Simple, docname: nope-x } }
+    expect_same: [status, raw]
+
+  - name: get_doc_permissions
+    request: { method: GET, path: /api/method/frappe.client.get_doc_permissions, query: { doctype: KT Submittable, docname: KTS-00001 } }
+    expect_same: [status, raw]
+
+  - name: get_doc_permissions tidak ada
+    request: { method: GET, path: /api/method/frappe.client.get_doc_permissions, query: { doctype: KT Simple, docname: nope-x } }
+    expect_same: [status, raw]
+
+  - name: get_time_zone
+    request: { method: GET, path: /api/method/frappe.client.get_time_zone }
+    expect_same: [status, raw]
+
+  - name: is_document_amended true
+    request: { method: GET, path: /api/method/frappe.client.is_document_amended, query: { doctype: KT Submittable, docname: KTS-00007 } }
+    expect_same: [status, headers.cache-control, raw]
+
+  - name: is_document_amended false QUERY tanpa cache
+    request: { method: QUERY, path: /api/method/frappe.client.is_document_amended, json: { doctype: KT Submittable, docname: KTS-00001 } }
+    expect_same: [status, headers.cache-control, raw]
+
+  - name: is_document_amended tanpa kolom amended_from
+    request: { method: GET, path: /api/method/frappe.client.is_document_amended, query: { doctype: KT Simple, docname: x } }
+    expect_same: [status, headers.cache-control, raw]
+
+  - name: validate_link tidak ada di v16
+    request: { method: GET, path: /api/method/frappe.client.validate_link, query: { doctype: KT Simple, docname: x } }
+    expect_same: [status, body, raw]

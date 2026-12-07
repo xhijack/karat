@@ -1,0 +1,108 @@
+# frappe.client.get_list lewat /api/method (frappe/client.py:get_list): validasi pydantic per anotasi union
+# (utils/typing_validations.py), parent untuk child table, limit_start/limit_page_length (true diterima sebagai 1,
+# float/None ditolak), as_dict JSON false, doctype bukan str, argumen wajib hilang, expand string (iterasi karakter,
+# tidak pernah expand).
+name: read/client/get_list
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: dasar
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Simple, fields: '["name","qty"]', filters: '[["name","like","kt-m2-00%"]]', order_by: name asc, limit_page_length: "3" }
+    expect_same: [status, raw]
+
+  - name: tanpa order_by dan fields
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Parent, limit_page_length: "3" }
+    expect_same: [status, raw]
+
+  - name: child dengan parent
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Child, parent: KT Parent, fields: '["item","parent"]', filters: '{"parent":"KTP-00001"}', order_by: idx asc }
+    expect_same: [status, raw]
+
+  - name: limit_start abc
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Simple, filters: '[["name","like","kt-m2-00%"]]', order_by: name asc, limit_start: abc, limit_page_length: "2" }
+    expect_same: [status, raw]
+
+  - name: limit_page_length true JSON
+    request:
+      method: QUERY
+      path: /api/method/frappe.client.get_list
+      json: { doctype: KT Simple, filters: [[name, like, "kt-m2-00%"]], order_by: name asc, limit_page_length: true }
+    expect_same: [status, raw]
+
+  - name: limit_page_length null JSON ditolak
+    request:
+      method: QUERY
+      path: /api/method/frappe.client.get_list
+      json: { doctype: KT Simple, limit_page_length: null }
+    expect_same: [status, body, raw]
+
+  - name: as_dict JSON false
+    request:
+      method: QUERY
+      path: /api/method/frappe.client.get_list
+      json: { doctype: KT Simple, fields: [name, status], filters: [[name, like, "kt-m2-00%"]], order_by: name asc, as_dict: false, limit_page_length: 3 }
+    expect_same: [status, raw]
+
+  - name: as_dict teks x ditolak
+    request:
+      method: QUERY
+      path: /api/method/frappe.client.get_list
+      json: { doctype: KT Simple, as_dict: x }
+    expect_same: [status, body, raw]
+
+  - name: doctype int ditolak
+    request:
+      method: QUERY
+      path: /api/method/frappe.client.get_list
+      json: { doctype: 5 }
+    expect_same: [status, body, raw]
+
+  - name: tanpa doctype
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { fields: '["name"]' }
+    expect_same: [status, body, raw]
+
+  - name: fields dict JSON ditolak
+    request:
+      method: QUERY
+      path: /api/method/frappe.client.get_list
+      json: { doctype: KT Simple, fields: { a: 1 } }
+    expect_same: [status, body, raw]
+
+  - name: group_by list angka ditolak
+    request:
+      method: QUERY
+      path: /api/method/frappe.client.get_list
+      json: { doctype: KT Simple, group_by: [1] }
+    expect_same: [status, body, raw]
+
+  - name: expand string tidak pernah expand
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Parent, fields: '["name","simple"]', filters: '[["name","=","KTP-00001"]]', expand: '["simple"]' }
+    expect_same: [status, raw]
+
+  - name: expand list JSON
+    request:
+      method: QUERY
+      path: /api/method/frappe.client.get_list
+      json: { doctype: KT Parent, fields: [name, simple], filters: [[name, in, [KTP-00002, KTP-00009]]], order_by: name asc, expand: [simple] }
+    expect_same: [status, body]
+    unordered_keys: ["body.message[*].simple"]

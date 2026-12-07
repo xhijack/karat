@@ -1,0 +1,96 @@
+# frappe.client baca untuk user_limited dan user_perm (token API): has_permission tanpa log (frappe.has_permission
+# throw=False), get_value/get_single_value "No permission for X" (frappe.throw), child tanpa parent 403, User
+# Permission user_perm membatasi get_list/get_value/get, get_doc_permissions if_owner.
+name: read/client/as_users
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: user_limited get_value System Settings
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_value
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: System Settings, fieldname: country }
+    expect_same: [status, body, raw]
+
+  - name: user_limited get_single_value System Settings
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_single_value
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: System Settings, field: country }
+    expect_same: [status, body, raw]
+
+  - name: user_limited child tanpa parent
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_value
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: KT Child, fieldname: item }
+    expect_same: [status, body, raw]
+
+  - name: user_limited child dengan parent
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_value
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: KT Child, parent: KT Parent, fieldname: item, filters: '{"parent":"KTP-00003"}' }
+    expect_same: [status, raw]
+
+  - name: user_limited has_permission System Settings
+    request:
+      method: GET
+      path: /api/method/frappe.client.has_permission
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: System Settings, docname: System Settings }
+    expect_same: [status, raw]
+
+  - name: user_perm get_list dibatasi User Permission
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { doctype: KT Simple, fields: '["name","title"]', filters: '[["name","like","kt-simple-seed-%"]]', order_by: name asc }
+    expect_same: [status, raw]
+
+  - name: user_perm get_value dokumen terlarang
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_value
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { doctype: KT Simple, fieldname: title, filters: kt-simple-seed-2 }
+    expect_same: [status, raw]
+
+  - name: user_perm get dokumen terlarang
+    request:
+      method: GET
+      path: /api/method/frappe.client.get
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { doctype: KT Simple, name: kt-simple-seed-2 }
+    expect_same: [status, body, raw]
+
+  - name: user_perm get_doc_permissions
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_doc_permissions
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { doctype: KT Simple, docname: kt-simple-seed-1 }
+    expect_same: [status, raw]
+
+  - name: user_limited get_doc_permissions KT Owned bukan pemilik
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_doc_permissions
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: KT Owned, docname: kto-perm-1 }
+    expect_same: [status, raw]
+
+  - name: user_limited get_doc_permissions KT Owned milik sendiri
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_doc_permissions
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: KT Owned, docname: kto-limited-1 }
+    expect_same: [status, raw]

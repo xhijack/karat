@@ -1,0 +1,44 @@
+# frappe.client.get_single_value (frappe/client.py:get_single_value -> database/database.py:get_single_value):
+# cast per fieldtype meta atau get_default_df, Date NULL -> 0001-01-01, field tidak ada (417), DocType bukan Single
+# (tidak ada baris tabSingles -> "" untuk Data).
+name: read/client/get_single_value
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: Data
+    request: { method: GET, path: /api/method/frappe.client.get_single_value, query: { doctype: KT Single, field: company_name } }
+    expect_same: [status, raw]
+
+  - name: Int
+    request: { method: GET, path: /api/method/frappe.client.get_single_value, query: { doctype: KT Single, field: max_items } }
+    expect_same: [status, raw]
+
+  - name: Currency
+    request: { method: GET, path: /api/method/frappe.client.get_single_value, query: { doctype: KT Single, field: rate } }
+    expect_same: [status, raw]
+
+  - name: Date
+    request: { method: GET, path: /api/method/frappe.client.get_single_value, query: { doctype: KT Single, field: start_date } }
+    expect_same: [status, raw]
+
+  - name: modified default df
+    request: { method: GET, path: /api/method/frappe.client.get_single_value, query: { doctype: KT Single, field: modified } }
+    expect_same: [status, raw]
+
+  - name: field tidak ada
+    request: { method: GET, path: /api/method/frappe.client.get_single_value, query: { doctype: KT Single, field: nope } }
+    expect_same: [status, body, raw]
+
+  - name: DocType bukan Single
+    request: { method: GET, path: /api/method/frappe.client.get_single_value, query: { doctype: KT Simple, field: title } }
+    expect_same: [status, raw]
+
+  - name: System Settings
+    request: { method: GET, path: /api/method/frappe.client.get_single_value, query: { doctype: System Settings, field: time_zone } }
+    expect_same: [status, raw]
+
+  - name: field tanpa argumen
+    request: { method: GET, path: /api/method/frappe.client.get_single_value, query: { doctype: KT Single } }
+    expect_same: [status, body, raw]

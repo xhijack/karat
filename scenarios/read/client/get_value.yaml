@@ -1,0 +1,74 @@
+# frappe.client.get_value (frappe/client.py:get_value): fieldname teks/list/JSON (parse_json gagal -> [fieldname]),
+# as_dict 0 (satu field skalar, banyak field list), string JSON "title" (json.loads reportview gagal, DEV-23), filter dict/nama/tanpa
+# filter, tidak ada ({} atau tanpa message), Single (get_values_from_single: urutan baris tabSingles alfabetis,
+# cast), fieldname dict (frappe._dict ditolak pydantic get_list), field tak dikenal, child tanpa parent.
+name: read/client/get_value
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: fieldname teks filter nama
+    request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Simple, fieldname: title, filters: kt-m2-002 } }
+    expect_same: [status, raw]
+
+  - name: fieldname list filter dict
+    request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Simple, fieldname: '["title","qty","rate"]', filters: '{"name":"kt-m2-005"}' } }
+    expect_same: [status, raw]
+
+  - name: as_dict 0 satu field
+    request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Simple, fieldname: qty, filters: kt-m2-007, as_dict: "0" } }
+    expect_same: [status, raw]
+
+  - name: as_dict 0 banyak field
+    request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Simple, fieldname: '["qty","status"]', filters: kt-m2-007, as_dict: "0" } }
+    expect_same: [status, raw]
+
+  - name: fieldname string JSON gagal json.loads reportview
+    request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Simple, fieldname: '"title"', filters: kt-m2-007, as_dict: "0" } }
+    expect_same: [error_shape, body]
+    deviation: DEV-23
+
+  - name: tidak ada as_dict
+    request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Simple, fieldname: title, filters: nope } }
+    expect_same: [status, raw]
+
+  - name: tidak ada as_dict 0 tanpa message
+    request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Simple, fieldname: name, filters: nope, as_dict: "0" } }
+    expect_same: [status, raw]
+
+  - name: tanpa filter
+    request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Parent, fieldname: '["name","title"]' } }
+    expect_same: [status, raw]
+
+  - name: Single urutan alfabetis
+    request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Single, fieldname: '["max_items","rate","enabled","company_name"]' } }
+    expect_same: [status, raw]
+
+  - name: Single as_dict 0
+    request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Single, fieldname: '["rate","max_items"]', as_dict: "0" } }
+    expect_same: [status, raw]
+
+  - name: Single filter dict
+    request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Single, fieldname: rate, filters: '{"enabled":1}' } }
+    expect_same: [status, raw]
+
+  - name: fieldname dict frappe._dict
+    request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Simple, fieldname: '{"a":1}' } }
+    expect_same: [status, body, raw]
+
+  - name: field tak dikenal
+    request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Simple, fieldname: nope, filters: kt-m2-001 } }
+    expect_same: [status, body, raw]
+
+  - name: filter angka tetap nama
+    request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Simple, fieldname: name, filters: '123' } }
+    expect_same: [status, raw]
+
+  - name: child dengan parent
+    request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Child, parent: KT Parent, fieldname: '["item","qty"]', filters: '{"parent":"KTP-00006","idx":2}' } }
+    expect_same: [status, raw]
+
+  - name: fieldname angka ditolak pydantic
+    request: { method: QUERY, path: /api/method/frappe.client.get_value, json: { doctype: KT Simple, fieldname: 5 } }
+    expect_same: [status, body, raw]
