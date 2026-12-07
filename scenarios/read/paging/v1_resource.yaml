@@ -1,0 +1,49 @@
+# Paging /api/resource: limit_start + limit_page_length (api/v1.py:document_list, qb_query.DatabaseQuery.execute
+# limit_start/limit_page_length/start/page_length), alias start/page_length dibuang get_newargs frappe.client.get_list.
+name: read/paging/v1_resource
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: halaman 1
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query: { fields: '["name"]', filters: '[["name","like","kt-m2-0%"]]', order_by: name asc, limit_start: "0", limit_page_length: "4" }
+    expect_same: [status, raw]
+
+  - name: halaman 2
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query: { fields: '["name"]', filters: '[["name","like","kt-m2-0%"]]', order_by: name asc, limit_start: "4", limit_page_length: "4" }
+    expect_same: [status, raw]
+
+  - name: halaman terakhir parsial
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query: { fields: '["name"]', filters: '[["name","like","kt-m2-0%"]]', order_by: name asc, limit_start: "8", limit_page_length: "4" }
+    expect_same: [status, raw]
+
+  - name: di luar akhir
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query: { fields: '["name"]', filters: '[["name","like","kt-m2-0%"]]', order_by: name asc, limit_start: "20", limit_page_length: "4" }
+    expect_same: [status, raw]
+
+  - name: start dan page_length dibuang
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query: { fields: '["name"]', filters: '[["name","like","kt-m2-0%"]]', order_by: name asc, start: "3", page_length: "2", limit: "3" }
+    expect_same: [status, raw]
+
+  - name: JSON limit_start angka
+    request:
+      method: QUERY
+      path: /api/resource/KT%20Simple
+      json: { fields: [name], filters: [[name, like, "kt-m2-0%"]], order_by: name asc, limit_start: 2, limit_page_length: 2 }
+    expect_same: [status, raw]

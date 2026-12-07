@@ -1,0 +1,42 @@
+# Paging frappe.client.get_list (limit_start int | str | None, limit_page_length int | str) dan
+# frappe.client.get_value (limit_page_length=1).
+name: read/paging/client
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: limit_start teks
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Simple, filters: '[["name","like","kt-m2-0%"]]', order_by: name desc, limit_start: "2", limit_page_length: "3" }
+    expect_same: [status, raw]
+
+  - name: limit_page_length 0 semua
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Simple, filters: '[["name","like","kt-m2-0%"]]', order_by: name asc, limit_page_length: "0" }
+    expect_same: [status, body.message.$len, raw]
+
+  - name: default 20
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Simple, filters: '[["name","like","kt-m2-%"]]', order_by: name asc }
+    expect_same: [status, body.message.$len, raw]
+
+  - name: JSON limit_start float ditolak
+    request:
+      method: QUERY
+      path: /api/method/frappe.client.get_list
+      json: { doctype: KT Simple, limit_start: 1.5 }
+    expect_same: [status, body, raw]
+
+  - name: get_value satu baris dengan urutan default kosong
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_value
+      query: { doctype: KT Simple, fieldname: name, filters: '{"name":["like","kt-m2-03%"]}' }
+    expect_same: [status, raw]

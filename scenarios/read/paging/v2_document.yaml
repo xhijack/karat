@@ -1,0 +1,42 @@
+# Paging /api/v2/document: start/limit, has_next_page = len(data) > limit (LIMIT limit+1), halaman terakhir dan
+# halaman kosong, alias v1 (limit_start/limit_page_length) diabaikan v2.
+name: read/paging/v2_document
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: halaman 1
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { filters: '[["name","like","kt-m2-0%"]]', order_by: name asc, start: "0", limit: "4" }
+    expect_same: [status, raw]
+
+  - name: halaman 3 parsial tanpa halaman berikutnya
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { filters: '[["name","like","kt-m2-0%"]]', order_by: name asc, start: "8", limit: "4" }
+    expect_same: [status, raw]
+
+  - name: tepat batas
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { filters: '[["name","like","kt-m2-0%"]]', order_by: name asc, start: "5", limit: "4" }
+    expect_same: [status, raw]
+
+  - name: halaman kosong
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { filters: '[["name","like","kt-m2-0%"]]', order_by: name asc, start: "40", limit: "4" }
+    expect_same: [status, raw]
+
+  - name: alias v1 diabaikan
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { filters: '[["name","like","kt-m2-0%"]]', order_by: name asc, limit_start: "3", limit_page_length: "2", limit: "3" }
+    expect_same: [status, raw]
