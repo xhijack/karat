@@ -59,12 +59,15 @@ pub fn register(reg: &mut Registry) {
 - Halaman web (cabang `website.serve.get_response`, GET/HEAD/POST di luar `/api`):
   `reg.web(WebMatch::Exact("/login".into()), handler)`, `WebMatch::Prefix("/desk/".into())`, `WebMatch::Any`
   (renderer umum). `WebHandler = fn(&mut Ctx) -> BoxFuture<Result<axum::response::Response, FrappeError>>`.
-  Tanpa handler: D-4 (`S-HTTP-07`). Error dari handler web mengikuti `handle_exception` (JSON bila
+  Renderer `WebMatch::Any` wajib (`RegistryError::MissingWebRenderer`; `karat serve` memasang `karat_desk::www`,
+  uji memasang renderer uji). Error dari handler web mengikuti `handle_exception` (JSON bila
   `respond_as_json`, selain itu halaman HTML stub `S-HTTP-04`).
 
 ## `SessionLayer` (dipasang `karat-auth`)
 
-`reg.session_layer(Arc::new(MyLayer))`, satu per proses. Tanpa itu `GuestSession` (`S-HTTP-01`) dipakai.
+`reg.session_layer(Arc::new(MyLayer))`, satu per proses dan wajib: `AppState::new` menolak registry tanpa lapisan
+sesi (`RegistryError::MissingSessionLayer`). `GuestSession` (S-HTTP-01) dihapus di tahap S9; uji memasang lapisan
+uji sendiri (contoh `crates/karat-http/tests/common/mod.rs:TestSession`, `tests/db_pipeline.rs:GuestOnly`).
 
 | Hook | Upstream | Kapan |
 | --- | --- | --- |
@@ -169,12 +172,12 @@ yang hanya menerima `Ctx` (pipeline memasukkannya ke `ctx.ext` di setiap request
 | `boot::sessions_get(ctx) -> FrappeResult<Json>` | `frappe.sessions.get()`: boot segar untuk `ctx.user`, urutan key upstream, `ctx.lang` = `get_user_lang` (`set_user_lang`). Satu-satunya tulisan: `last_known_versions` NULL (gaps C6) di transaksi request, ter-commit oleh pembuatan CSRF |
 | `boot::user::{get_roles, build_permissions, load_user, user_info, active_domains, doctype_ptype_map}` | `permissions.py:get_roles`, `utils/user.py:UserPermissions.build_permissions`/`load_user`, `add_user_info`, `domain_settings.py:get_active_domains`, `permission_type.py:get_doctype_ptype_map`. `PermLists` = 17 list `can_*` (isi boot, bukan penegakan permission) |
 | `boot::defaults::{get_defaults_for, get_defaults, get_default, listify}` | `defaults.py:get_defaults_for`/`get_defaults`, `frappe.db.get_default` (tanpa cache, M1) |
-| `boot::doc::{get_doc_as_dict, singles_dict, cast_valid}` | `get_cached_doc(...).as_dict(no_nulls=True)` sempit (Single + child table, S-BOOT-21), `frappe.db.get_singles_dict` mentah |
+| `boot::doc::{get_doc_as_dict, singles_dict, cast_valid}` | `get_cached_doc(...).as_dict(no_nulls=True)` lewat `karat_doc::get_doc` + `karat_doc::as_dict` (sejak S9; S-BOOT-21 dihapus), `frappe.db.get_singles_dict` mentah |
 | `boot::query::{default_order, single_value, cast_fieldtype, pluck, rows_json}` | urutan default `frappe.get_all` (`_apply_default_order_by`, compat), `frappe.db.get_single_value` |
 | `boot::versions::{get_versions, version_map, get_change_log}` | `utils/change_log.py` (`branch` selalu `""`, versi beda D-4: S-BOOT-19) |
 | `boot::snapshot::{check_guard, guard_fingerprint, snapshot}` | stub S-BOOT-01..16: rekaman `crates/karat-desk/data/boot-administrator.json` + guard sha256 `data/boot-guard.sql`; rekam ulang dengan `scripts/record-boot.sh` lalu rebuild |
 
-- Stub boot S-BOOT-01..16, 18..26 di `docs/stubs.md`. Boot untuk user selain Administrator atau keadaan DB lain dari
+- Stub boot S-BOOT-01..16, 18..20, 22..26 di `docs/stubs.md`. Boot untuk user selain Administrator atau keadaan DB lain dari
   snapshot dijawab D-4 oleh guard.
 - Uji DB: `KARAT_TEST_SITES=$PWD/var/sites-<nama> cargo test -p karat-desk --test boot_db` (urutan key boot oracle,
   `user`, C6, guard). Skenario `scenarios/www/desk_boot.yaml`; difftest punya akar `boot`/`shell` dan

@@ -55,6 +55,7 @@ impl Sites {
         if let Some(site) = sites.get(name) {
             return Ok(site.clone());
         }
+        // STUB S-HTTP-14: config site dibaca sekali per proses (upstream: TTL 60 detik).
         let config = config::site_config(&self.sites_path, Some(name))?;
         let pool = MySqlPoolOptions::new()
             .max_connections(self.max_connections)

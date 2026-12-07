@@ -15,6 +15,7 @@ struct SinglesCache(RwLock<HashMap<String, Arc<SingleDoc>>>);
 
 /// Isi Single `doctype` dari cache site, dimuat dari `tabSingles` bila belum ada.
 pub async fn get(site: &Site, doctype: &str) -> Result<Arc<SingleDoc>> {
+    // STUB S-HTTP-14: cache seumur proses tanpa invalidasi lintas proses (upstream: Redis).
     let cache = site.ext.get_or_default::<SinglesCache>();
     if let Ok(map) = cache.0.read()
         && let Some(doc) = map.get(doctype)

@@ -10,6 +10,7 @@ struct InstalledAppsCache(RwLock<Option<Arc<Vec<String>>>>);
 /// `frappe.get_installed_apps()`: `json.loads(db.get_global("installed_apps") or "[]")`. Di-cache per site
 /// (upstream: cache Redis, dibersihkan saat install/uninstall app; Karat M1 tidak memasang app).
 pub async fn installed_apps(site: &Site) -> Result<Arc<Vec<String>>> {
+    // STUB S-HTTP-14: cache seumur proses (upstream: Redis, dibersihkan saat install/uninstall app).
     let cache = site.ext.get_or_default::<InstalledAppsCache>();
     if let Ok(guard) = cache.0.read()
         && let Some(apps) = guard.as_ref()

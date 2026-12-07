@@ -234,6 +234,7 @@ fn map_strings(v: Json, depth: u8) -> Json {
 /// dipertahankan, dan `<`, `>`, `&` lainnya di-escape. nh3 membuang tag lain (mis. `<script>` beserta isinya);
 /// versi ini meng-escape-nya. Selisih itu dicatat sebagai deviasi sampai port `ammonia` (M3).
 pub fn clean_html(s: &str) -> String {
+    // STUB S-HTTP-15: tag di luar daftar izin di-escape, bukan dibuang (nh3/ammonia M3).
     if !s.contains(['<', '>', '&']) {
         return s.to_owned();
     }
