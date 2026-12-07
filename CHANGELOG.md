@@ -47,6 +47,21 @@ Tahap S9 (integrasi dan penutupan):
 - Registri stub dan kode sinkron dua arah (komentar `STUB` untuk S-HTTP-13/14/15); DEV-3 dicabut (D-11);
   `docs/upstream-map.md` dikoreksi (C16); `docs/deps.md` dirapikan.
 
+### M2 (berjalan): perbaikan temuan review M1, batch 1
+
+- RF2-1 (FR-SITE-3): cache Single dan `installed_apps` yang dingin dibaca lewat transaksi request; satu request
+  tidak lagi memegang dua koneksi pool (16 request bersamaan setelah restart dulu macet 30 detik lalu 500).
+- SEC-2, SEC-1 (FR-API-5, FR-API-3): `clean_html`, `has_html_tags`, dan `make_form_dict` linear (DoS CPU Guest).
+- DOC-3, DOC-1 (FR-DOC-10): `flt`/`cint` menerima digit dan spasi Unicode seperti `float()`/`int()` Python;
+  float tak hingga/NaN ditolak 500 `MySQLdb.ProgrammingError` seperti `Float2Str`. Skenario `desk/savedocs_numbers`.
+- QRY-2 (FR-DB-1, FR-PERM-5): child table dengan `parent_doctype` dijawab D-4 (S-QUERY-01), bukan kolom dibuang
+  diam-diam. Skenario M2 `read/reportview_parent_doctype`.
+- RF2-3 (FR-API-5): deadlock dan lock wait timeout menjadi `QueryDeadlockError`/`QueryTimeoutError`; error DB lain
+  stub S-HTTP-16.
+- RF2-2, SEC-5 (FR-SITE-3): siklus request di task sendiri (klien putus tidak me-rollback), server hyper dengan
+  batas waktu header/body/respons seperti nginx oracle (DEV-17).
+- SEC-4 (FR-DESK-1): `route_history.deferred_insert` mengiterasi malas; antrean `deferred_insert` dibatasi byte.
+
 ### M1 (riwayat tahap)
 - Siklus request `frappe/app.py:application` di `karat-http` (FR-SITE-2, FR-SITE-3, FR-SITE-4, FR-API-3,
   FR-API-4, FR-API-5): resolusi site (`X-Frappe-Site-Name` lalu Host, 404 HTML Werkzeug), `form_dict` persis
