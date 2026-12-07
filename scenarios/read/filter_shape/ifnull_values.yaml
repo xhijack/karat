@@ -1,0 +1,101 @@
+# IFNULL mode compat dan nilai None (database/query.py:_should_apply_ifnull, _is_field_nullable,
+# _get_ifnull_fallback, cabang `_value is None`): `= ""` mencakup NULL, `!=` mencakup NULL (IFNULL), Date `<`
+# dengan fallback 0001-01-01, `>` pada Date tanpa IFNULL, None `=` (IS NULL) dan `!=` (fallback), field
+# ber-backtick (meta tidak ketemu: fallback ''), dan `_assign`/`_liked_by` (=, !=, in, not in, like; semua seed
+# kosong, jalur SQL tetap teruji).
+name: read/filter_shape/ifnull_values
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  X-Frappe-Doctype: KT%20Simple
+steps:
+  - name: sama dengan kosong mencakup NULL
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name, status], filters: [[name, like, kt-m2-0%], [status, "=", ""]], order_by: name asc }
+    expect_same: [status, body, raw]
+
+  - name: tidak sama dengan mencakup NULL
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name, status, user], filters: [[name, like, kt-m2-0%], [status, "!=", Open], [user, "!=", ""]], order_by: name asc }
+    expect_same: [status, body, raw]
+
+  - name: Date lebih kecil dan lebih besar
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name, posting_date], or_filters: [[posting_date, "<", "2000-01-01"], [posting_date, ">", "2099-01-01"], [posting_date, "<=", "0001-01-01"]], filters: [[name, like, kt-m2-%]], order_by: name asc }
+    expect_same: [status, body, raw]
+
+  - name: None sama dengan dan tidak sama dengan
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name, posting_date, secret_note], filters: [[name, like, kt-m2-0%], [posting_date, "=", null], [secret_note, "!=", null]], order_by: name asc }
+    expect_same: [status, body, raw]
+
+  - name: None untuk in dan not in
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name, user], filters: [[name, like, kt-m2-00%], [user, not in, null], [status, in, null]], order_by: name asc }
+    expect_same: [status, body, raw]
+
+  - name: field ber-backtick memakai fallback teks
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name, qty], filters: [[name, like, kt-m2-0%], ["`tabKT Simple`.`_assign`", "!=", x], ["`tabKT Simple`.name", "!=", kt-m2-002], ["`tabKT Simple`.`modified`", ">", "2026-11-30"]], order_by: name asc }
+    expect_same: [status, body, raw]
+
+  - name: field ber-backtick bukan standar ditolak validate_filters
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [["`tabKT Simple`.`qty`", "!=", 0]] }
+    expect_same: [status, body, raw]
+
+  - name: Text Editor dan Data permlevel 1
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[name, like, kt-m2-0%], [notes, not like, "%b%"], [secret_note, not in, [rahasia-001]]], order_by: name asc }
+    expect_same: [status, body, raw]
+
+  - name: assign sama dengan dan in
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], or_filters: [[_assign, "=", "a_b%c!"], [_assign, in, "Administrator,,x@y.z"], [_liked_by, like, "%x%"]], filters: [[name, like, kt-m2-00%]], order_by: name asc }
+    expect_same: [status, body, raw]
+
+  - name: assign tidak sama dengan dan not in
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[name, like, kt-m2-00%], [_assign, "!=", Administrator], [_liked_by, not in, [null, Administrator]], [_assign, "=", ""]], order_by: name asc }
+    expect_same: [status, body, raw]
+
+  - name: assign dengan nilai bukan teks
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[name, like, kt-m2-00%], [_liked_by, "!=", 5], [_assign, IN, [Administrator]]], order_by: name asc }
+    expect_same: [status, body, raw]

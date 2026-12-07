@@ -1,0 +1,131 @@
+# Filter bersarang dan bentuk filter di luar validate_filters reportview, lewat GET /api/v2/document/<dt> (mode qb,
+# tanpa validate_args; api/v2.py:document_list -> database/query.py:Engine.apply_filters, _parse_nested_filters,
+# _condition_to_criterion): and/or kiri ke kanan tanpa presedensi, grup tunggal, bersarang dua tingkat, kondisi 2
+# dan 4 elemen, or_filters bersarang (AND), list nama (name IN), filter tunggal, skalar; error bersarang dengan dua
+# pesan (asli lalu "Error parsing nested filters: <repr Python>") dan kelas exception asli.
+name: read/filter_shape/nested_v2
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: or sederhana
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query:
+        fields: '["name","qty"]'
+        filters: '[["name","=","kt-m2-001"],"or",["name","=","kt-m2-002"]]'
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: kiri ke kanan tanpa presedensi
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query:
+        fields: '["name","qty","status"]'
+        filters: '[["name","like","kt-m2-0%"],"and",[["qty","=",-5],"and",["status","=","Open"],"or",["name","=","kt-m2-002"]]]'
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: grup tunggal dan kondisi dua dan empat elemen
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query:
+        fields: '["name"]'
+        filters: '[[["KT Simple","name","like","kt-m2-01%"],"AND",["status","Closed"]]]'
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: dict lalu grup bersarang bukan struktur bersarang (TypeError)
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query:
+        fields: '["name","status","qty"]'
+        filters: '[{"name": ["like", "kt-m2-0%"]}, [["status","=","Open"],"and",["qty",">",1]]]'
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: list nama
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query:
+        fields: '["name"]'
+        filters: '["kt-m2-001","kt-m2-003","nope"]'
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: filter tunggal tiga elemen
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query:
+        fields: '["name"]'
+        filters: '["name","like","kt-m2-00%"]'
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: filter skalar teks
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query:
+        fields: '["name"]'
+        filters: '"kt-m2-001"'
+    expect_same: [status, body, raw]
+
+  - name: child otomatis tanpa DocType
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Parent
+      query:
+        fields: '["name"]'
+        filters: '{"item": ["like", "item-0%-1"]}'
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: error awal bukan list
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { filters: '["or",["qty","=",1]]' }
+    expect_same: [status, body, raw]
+
+  - name: error operator logika
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { filters: '[["title","=","it''s"],"xor",["qty","=",1.0],"or",[null,true]]' }
+    expect_same: [status, body, raw]
+
+  - name: error kondisi hilang dan bukan list
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { filters: '[["qty","=",1],"or",{"qty":2}]' }
+    expect_same: [status, body, raw]
+
+  - name: error format kondisi sederhana
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { filters: '[["qty","=",1,2,3,4],"or",["qty","=",2]]' }
+    expect_same: [status, body, raw]
+
+  - name: error Python dibungkus dengan kelas asli
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { filters: '[["qty","in",5],"or",["qty","=",2]]' }
+    expect_same: [status, body, raw]
+
+  - name: error field dibungkus
+    request:
+      method: GET
+      path: /api/v2/document/KT%20Simple
+      query: { filters: '[["ti tle","=",1],"or",["qty","=",2]]' }
+    expect_same: [status, body, raw]

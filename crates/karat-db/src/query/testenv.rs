@@ -23,6 +23,10 @@ pub(crate) struct TestEnv {
     pub metas: HashMap<String, Arc<DocMeta>>,
     pub columns: HashMap<String, Arc<Vec<String>>>,
     pub perm: Option<TestPerm>,
+    /// Pesan [`QueryEnv::log_message`] (padanan `message_log`).
+    pub messages: Vec<karat_core::Message>,
+    /// "Hari ini" (`getdate()`), default 7 Des 2026.
+    pub today: Date,
     tx: Tx,
 }
 
@@ -54,6 +58,8 @@ impl TestEnv {
             metas: map,
             columns,
             perm: Some(TestPerm::Admin),
+            messages: Vec::new(),
+            today: Date::from_calendar_date(2026, Month::December, 7).unwrap_or(Date::MIN),
             tx: Tx::new(pool),
         }
     }
@@ -93,9 +99,11 @@ impl QueryEnv for TestEnv {
     }
 
     fn now(&self) -> QueryResult<PrimitiveDateTime> {
-        let d = Date::from_calendar_date(2026, Month::December, 7)
-            .map_err(|e| QueryError::unsupported(e.to_string()))?;
-        Ok(PrimitiveDateTime::new(d, Time::MIDNIGHT))
+        Ok(PrimitiveDateTime::new(self.today, Time::MIDNIGHT))
+    }
+
+    fn log_message(&mut self, msg: karat_core::Message) {
+        self.messages.push(msg);
     }
 
     fn first_day_of_week(&self) -> Weekday {

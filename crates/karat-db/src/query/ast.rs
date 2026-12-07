@@ -259,6 +259,24 @@ pub enum Criterion {
     },
     /// Kondisi hook Rust tepercaya (D-6: teks statis + bind). Tidak diperiksa allowlist.
     Raw(Condition),
+    /// Ekspresi sebagai kondisi (`query.where(term)`): filter aritmetika `qty + 1` (`database/operator_map.py`
+    /// `OPERATOR_MAP["+"]` = `operator.add`), benar bila hasilnya bukan 0.
+    Expr(Term),
+    /// `BasicCriterion(Matching.regex/ilike)` pypika (`operator_map.py:func_regex`, `ilike`): `REGEX`/`ILIKE`
+    /// tidak dikenal MariaDB, jadi query ditolak 1064 seperti oracle (teks pesan: DEV-23).
+    Matching {
+        l: Term,
+        op: &'static str,
+        r: Term,
+    },
+    /// Nilai list/dict Python yang ditulis pypika apa adanya (`` `qty`=[1,2] ``, `` IN ([1,2],3) ``): SQL tidak
+    /// sah, MariaDB menolaknya 1064 (teks pesan: DEV-23). `template` hanya berisi tanda baca dan kata kunci statis
+    /// serta `?`; `?` pertama = `l`, sisanya `values` berurutan (D-6: tidak ada teks klien di SQL).
+    Malformed {
+        l: Term,
+        template: String,
+        values: Vec<Term>,
+    },
 }
 
 impl Criterion {
@@ -286,9 +304,19 @@ impl Criterion {
                 lo.columns(out);
                 hi.columns(out);
             }
-            Criterion::Null { l, .. } | Criterion::InSelect { l, .. } => l.columns(out),
+            Criterion::Null { l, .. } | Criterion::InSelect { l, .. } | Criterion::Expr(l) => {
+                l.columns(out)
+            }
             Criterion::All(v) | Criterion::Any(v) => v.iter().for_each(|c| c.columns(out)),
             Criterion::Raw(_) => {}
+            Criterion::Matching { l, r, .. } => {
+                l.columns(out);
+                r.columns(out);
+            }
+            Criterion::Malformed { l, values, .. } => {
+                l.columns(out);
+                values.iter().for_each(|v| v.columns(out));
+            }
         }
     }
 
@@ -311,9 +339,19 @@ impl Criterion {
                 lo.tables(out);
                 hi.tables(out);
             }
-            Criterion::Null { l, .. } | Criterion::InSelect { l, .. } => l.tables(out),
+            Criterion::Null { l, .. } | Criterion::InSelect { l, .. } | Criterion::Expr(l) => {
+                l.tables(out)
+            }
             Criterion::All(v) | Criterion::Any(v) => v.iter().for_each(|c| c.tables(out)),
             Criterion::Raw(_) => {}
+            Criterion::Matching { l, r, .. } => {
+                l.tables(out);
+                r.tables(out);
+            }
+            Criterion::Malformed { l, values, .. } => {
+                l.tables(out);
+                values.iter().for_each(|v| v.tables(out));
+            }
         }
     }
 }
@@ -598,6 +636,18 @@ impl Render {
                 Self::single(self.term(l).in_subquery(sub))
             }
             Criterion::Raw(c) => c.clone(),
+            Criterion::Expr(t) => Self::single(self.term(t)),
+            Criterion::Matching { l, op, r } => {
+                Self::single(self.term(l).binary(BinOper::Custom(op), self.term(r)))
+            }
+            Criterion::Malformed {
+                l,
+                template,
+                values,
+            } => Self::single(Expr::cust_with_exprs(
+                template.clone(),
+                std::iter::once(self.term(l)).chain(values.iter().map(|v| self.term(v))),
+            )),
         }
     }
 }

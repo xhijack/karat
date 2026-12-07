@@ -1,0 +1,136 @@
+# Bentuk filter (database/query.py:Engine.apply_filters, apply_dict_filters, apply_list_filters, mode compat lewat
+# frappe.desk.reportview.get_list): dict skalar, dict berpasangan operator, list 3/4/5 elemen, nilai bool -> 1,
+# dict -> frappe.as_json, angka teks, float, filters kosong dengan or_filters, get_count berfilter. Dibatasi data
+# fixture v2 `kt-m2-%` dan seed (docs/difftest.md "Data fixture").
+name: read/filter_shape/forms
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  X-Frappe-Doctype: KT%20Simple
+steps:
+  - name: dict skalar dan dict operator
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: [name, status, qty]
+        filters: { name: [like, kt-m2-0%], status: Open, qty: [">", 1] }
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: list tiga, empat, dan lima elemen
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: [name, status, qty]
+        filters:
+          - [name, like, kt-m2-0%]
+          - [KT Simple, qty, "<", 3]
+          - [KT Simple, status, "=", Closed, diabaikan]
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: nilai bool menjadi 1
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: [name, qty]
+        filters: [[name, like, kt-m2-%], [qty, "=", true]]
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: nilai dict menjadi teks JSON
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: [name]
+        filters: { name: [like, kt-m2-%], title: { a: 1 } }
+    expect_same: [status, body, raw]
+
+  - name: angka teks, float, dan bilangan besar
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: [name, qty, rate]
+        or_filters: [[qty, "=", "42"], [rate, "=", 1.5], [qty, "=", 2147483647], [rate, "=", 1234567.123456789]]
+        filters: [[name, like, kt-m2-0%]]
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: filters kosong dengan or_filters
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: [name, title]
+        filters: []
+        or_filters: [[name, "=", kt-m2-001], [name, "=", kt-m2-002]]
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: dict kosong dan or_filters dict
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: [name, status, qty]
+        filters: { name: [like, kt-m2-%] }
+        or_filters: { status: Closed, qty: 42 }
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: teks unicode, kutip, dan persen
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: [name, title]
+        or_filters: [[title, "=", "O'Brien"], [title, like, "%über%"], [title, like, "100\\%%"], [title, "=", "日本語のタイトル"]]
+        filters: [[name, like, kt-m2-%]]
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: get_count berfilter
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        filters: [[name, like, kt-m2-%], [status, "in", [Open, Closed]]]
+    expect_same: [status, body, raw]
+
+  - name: get_count dengan or_filters dan distinct
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        filters: { name: [like, kt-m2-%] }
+        or_filters: [[qty, ">", 99], [qty, "<", 0]]
+        distinct: 1
+    expect_same: [status, body, raw]

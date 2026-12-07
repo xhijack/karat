@@ -1,0 +1,97 @@
+# Filter pada field link dan child table (database/query.py:_validate_and_prepare_filter_field,
+# DynamicTableField.parse, LinkTableField.apply_join, ChildTableField.apply_join): `link.field` (LEFT JOIN alias
+# tab_<DT>_<n>), `table_field.field` dan `[ChildDocType, field, op, value]` (LEFT JOIN child dengan parentfield),
+# DocType lain bukan child dan backtick tabel lain (kolom tanpa join, 1054 dari MariaDB), IFNULL compat pada field
+# link memakai DocType utama. KT Parent/KT Child dan KT Simple.user fixture v2.
+name: read/filter_shape/link_child
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  X-Frappe-Doctype: KT%20Parent
+steps:
+  - name: filter link ke KT Simple
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Parent, fields: [name, simple], filters: [[simple.status, "=", Open], [simple.qty, ">=", 1]], order_by: name asc }
+    expect_same: [status, body, raw]
+
+  - name: filter link dengan IFNULL compat
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Parent, fields: [name, simple], filters: [[simple.title, "!=", Alpha]], order_by: name asc }
+    expect_same: [status, body, raw]
+
+  - name: filter field child lewat field Table
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Parent, fields: [name], filters: [[items.qty, ">", 1]], order_by: name asc }
+    expect_same: [status, body, raw]
+
+  - name: filter child empat elemen
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Parent, fields: [name, total], filters: [[KT Child, item, like, "item-0%"], [KT Child, qty, "<", 0]], order_by: name asc }
+    expect_same: [status, body, raw]
+
+  - name: child dan link bersama
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Parent
+        fields: [name]
+        filters: [[items.item, like, "%-1"], [simple.title, in, [Alpha, Beta]], [simple.user, is, not set]]
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: get_count dengan join child
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Parent, filters: [[items.qty, "=", 0]] }
+    expect_same: [status, body, raw]
+
+  - name: link User dari KT Simple
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}", X-Frappe-Doctype: KT%20Simple }
+      form: { doctype: KT Simple, fields: [name, user], filters: [[name, like, kt-m2-%], [user.full_name, like, "%user%"], [user.enabled, "=", 1]], order_by: name asc }
+    expect_same: [status, body, raw]
+
+  - name: DocType lain bukan child gagal 1054
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Parent, fields: [name], filters: [[KT Simple, title, "=", Alpha]] }
+    expect_same: [status, body, raw]
+
+  - name: backtick tabel lain gagal 1054
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}", X-Frappe-Doctype: KT%20Simple }
+      form: { doctype: KT Simple, fields: [name], filters: [["`tabUser`.`name`", "=", Administrator]] }
+    expect_same: [status, body, raw]
+
+  - name: backtick child tanpa join gagal 1054
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Parent, fields: [name], filters: [["`tabKT Child`.`name`", like, "t%"]] }
+    expect_same: [status, body, raw]

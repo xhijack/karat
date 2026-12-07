@@ -390,6 +390,10 @@ impl QueryEnv for PermEnv<'_> {
     fn perm(&mut self) -> Option<&mut dyn QueryPermission> {
         Some(self)
     }
+
+    fn log_message(&mut self, msg: karat_core::Message) {
+        karat_meta::query_env::log_message(self.ctx, msg);
+    }
 }
 
 #[cfg(test)]

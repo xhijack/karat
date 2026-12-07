@@ -17,7 +17,7 @@
 
 use super::QueryResult;
 use super::plan::{CondPlan, CondRequest, DocPlan, DocPlanRequest, PermPlan, PlanRequest};
-use karat_core::{BoxFuture, DocMeta, Tx};
+use karat_core::{BoxFuture, DocMeta, Message, Tx};
 use std::collections::HashMap;
 use std::sync::Arc;
 use time::{Date, PrimitiveDateTime, Weekday};
@@ -56,6 +56,12 @@ pub trait QueryEnv: Send {
 
     /// Penyedia permission. `None` = `ignore_permissions=True` (`frappe.get_all`, pemanggil internal).
     fn perm(&mut self) -> Option<&mut dyn QueryPermission>;
+
+    /// `frappe.msgprint` yang terjadi di tengah pembangunan query lalu errornya dibungkus (tahap S7): pesan
+    /// `frappe.throw` di dalam filter bersarang masuk `message_log` request sebelum pesan pembungkus `Error
+    /// parsing nested filters` (`database/query.py:Engine.apply_filters`). Lingkungan request memasukkannya ke
+    /// `ctx.message_log` (kecuali `flags.mute_messages`); default membuang (uji tanpa `Ctx`).
+    fn log_message(&mut self, _msg: Message) {}
 }
 
 /// Pertanyaan permission mesin query (`karat-perm`). Semua jawaban data ([`crate::query::plan`]); `Err` hanya untuk

@@ -1,0 +1,198 @@
+# Operator OPERATOR_MAP dan nilainya (database/operator_map.py: func_in, func_not_in, func_between, func_is, like,
+# operator.add/sub/mul/truediv; database/query.py:_build_criterion_for_simple_filter, mode compat lewat
+# frappe.desk.reportview.get_list): pembanding, alias =< dan =>, operator huruf besar, in/not in (list, teks
+# berkoma, kosong, None di dalam list), like/not like (tidak peka huruf, escape), is set/not set per fieldtype,
+# between (pasangan, satu elemen = BETWEEN NULL AND a, tiga elemen), aritmetika sebagai kondisi.
+name: read/filter_shape/operators
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  X-Frappe-Doctype: KT%20Simple
+steps:
+  - name: pembanding dan alias
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: [name, qty, rate]
+        filters:
+          - [name, like, kt-m2-%]
+          - [qty, ">=", 0]
+          - [qty, "=<", 42]
+          - [rate, "=>", 1]
+          - [rate, "!=", 99.99]
+          - [qty, "<", 100]
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: operator huruf besar
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: [name, title, status]
+        filters: [[name, like, kt-m2-%], [status, IN, [Open]], [title, Like, "%a%"], [title, NOT IN, [Delta]]]
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: in list, teks berkoma, dan string kosong
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: [name, status]
+        filters: [[name, in, "kt-m2-001,kt-m2-003,kt-m2-004,kt-m2-nope"], [status, in, [Open, "", null]]]
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: in kosong
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: [name, status]
+        filters: [[name, like, kt-m2-00%], [status, in, []]]
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: not in dengan None dan kosong
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: [name, status, user]
+        filters: [[name, like, kt-m2-01%], [status, not in, [Closed, null]], [user, not in, []]]
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: like dan not like
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: [name, title]
+        or_filters: [[title, like, "alpha%"], [title, like, "%\\_%"], [title, like, "back\\\\%"]]
+        filters: [[name, like, kt-m2-%], [title, not like, "%beta%"]]
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: like dengan angka
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: [name, qty]
+        filters: [[name, like, kt-m2-%], [qty, like, 42]]
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: is set dan not set
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: [name, status, posting_date, user, qty]
+        filters:
+          - [name, like, kt-m2-0%]
+          - [status, is, set]
+          - [posting_date, is, Not Set]
+          - [user, IS, set]
+          - [qty, is, set]
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: is pada field standar dan Currency
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: [name, rate]
+        filters: [[name, like, kt-m2-%], [rate, is, not set], [owner, is, set], [creation, is, set], [docstatus, is, not set]]
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: is per fieldtype KT Types
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}", X-Frappe-Doctype: KT%20Types }
+      form:
+        doctype: KT Types
+        fields: [name]
+        filters:
+          - [name, like, ktt-0%]
+          - [start_time, is, set]
+          - [posting_dt, is, set]
+          - [duration, is, set]
+          - [rating, is, not set]
+          - [flag, is, set]
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: between pasangan, satu elemen, dan tiga elemen
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: [name, qty, rate]
+        or_filters: [[qty, between, [0, 2]], [rate, between, [1.5]], [qty, between, [99, 100, 1]]]
+        filters: [[name, like, kt-m2-%]]
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: between pada Date dan teks
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: [name, title, posting_date]
+        filters: [[name, like, kt-m2-%], [posting_date, between, ["2024-01-01", "2025-06-30"]], [title, between, [A, F]]]
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: aritmetika sebagai kondisi
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: [name, qty]
+        filters: [[name, like, kt-m2-0%], [qty, "+", 5], [qty, "*", 2], [qty, "-", 42], [qty, "/", 1]]
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: get_count dengan operator in dan between
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        filters: [[name, like, kt-m2-%], [user, in, [Guest, Administrator]], [qty, between, [-5, 7]]]
+    expect_same: [status, body, raw]

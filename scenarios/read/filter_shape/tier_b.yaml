@@ -1,0 +1,91 @@
+# Filter yang pypika tulis apa adanya sehingga MariaDB menolaknya 1064 (database/operator_map.py:func_regex, ilike;
+# nilai list untuk operator skalar, list bersarang di `in`): status, exc_type, kelas MySQLdb.ProgrammingError,
+# urutan key, dan jumlah `_debug_messages` ("Syntax error in query") sama dengan oracle; teks `near '...'` memuat
+# SQL masing-masing (Tier B ADR 0002, DEV-23). Setiap titik punya langkah kasus umum yang identik.
+name: read/filter_shape/tier_b
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  X-Frappe-Doctype: KT%20Simple
+steps:
+  - name: regex ditolak MariaDB
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[title, regex, "^A"]] }
+    expect_same: [error_shape, body]
+    deviation: DEV-23
+
+  - name: ilike ditolak MariaDB
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[name, like, kt-m2-%], [title, ilike, "a%"]] }
+    expect_same: [error_shape, body]
+    deviation: DEV-23
+
+  - name: kasus umum like teks
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[name, like, kt-m2-%], [title, like, "a%"]], order_by: name asc }
+    expect_same: [status, body, raw]
+
+  - name: list untuk operator sama dengan
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[qty, "=", [1, 2]]] }
+    expect_same: [error_shape, body]
+    deviation: DEV-23
+
+  - name: list teks untuk like
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[title, like, [a, b]]] }
+    expect_same: [error_shape, body]
+    deviation: DEV-23
+
+  - name: list bersarang di in
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[qty, in, [[1, 2], 3]]] }
+    expect_same: [error_shape, body]
+    deviation: DEV-23
+
+  - name: list untuk aritmetika
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[qty, "+", [1]]] }
+    expect_same: [error_shape, body]
+    deviation: DEV-23
+
+  - name: kasus umum list kosong pada operator skalar
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name, qty], filters: [[name, like, kt-m2-00%], [qty, ">", []]], order_by: name asc }
+    expect_same: [status, body, raw]
+
+  - name: get_count regex
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, filters: [[title, regex, x]] }
+    expect_same: [error_shape, body]
+    deviation: DEV-23

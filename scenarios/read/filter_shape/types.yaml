@@ -1,0 +1,68 @@
+# Filter per fieldtype KT Types (fixture v2, NULL vs "" vs 0 per fieldtype) dalam mode compat: fallback IFNULL
+# (database/query.py:_get_ifnull_fallback: Time '00:00:00', Date/Datetime '0001-01-01', numerik 0, lainnya ''),
+# field nullable (Duration, Rating) vs NOT NULL (Check, Int, Float, Currency, Percent), Dynamic Link, Select, field
+# Table MultiSelect sebagai filter (417 "is a table field") dan field child-nya lewat titik.
+name: read/filter_shape/types
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  X-Frappe-Doctype: KT%20Types
+steps:
+  - name: Time dan Datetime dengan fallback
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Types, fields: [name, start_time, posting_dt], filters: [[name, like, ktt-0%], [start_time, "<", "08:00:00"], [posting_dt, "<", "2026-01-01"]], order_by: name asc }
+    expect_same: [status, body, raw]
+
+  - name: Duration dan Rating nullable
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Types, fields: [name, duration, rating], filters: [[name, like, ktt-0%], [duration, "!=", 3600], [rating, "<", 0.5]], order_by: name asc }
+    expect_same: [status, body, raw]
+
+  - name: Check dan Float tidak nullable
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Types, fields: [name, flag, ratio, pct], filters: [[name, like, ktt-0%], [flag, "!=", 1], [ratio, ">=", 0], [pct, "not in", [50]]], order_by: name asc }
+    expect_same: [status, body, raw]
+
+  - name: Select dan Dynamic Link
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Types, fields: [name, kind, ref_doctype, ref_name], filters: [[name, like, ktt-%], [kind, in, [Alpha, ""]], [ref_doctype, "!=", User], [ref_name, like, "%1"]], order_by: name asc }
+    expect_same: [status, body, raw]
+
+  - name: field Table MultiSelect sebagai filter ditolak
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Types, fields: [name], filters: [[tags, "=", x]] }
+    expect_same: [status, body, raw]
+
+  - name: field child Table MultiSelect lewat titik
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Types, fields: [name], filters: [[name, like, ktt-0%], [tags.simple, like, kt-m2-00%]], order_by: name asc }
+    expect_same: [status, body, raw]
+
+  - name: get_count per fieldtype
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Types, filters: [[name, like, ktt-%], [start_time, is, not set]], or_filters: [[duration, ">", 1], [rating, "=", 0]] }
+    expect_same: [status, body, raw]

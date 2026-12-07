@@ -14,12 +14,15 @@
 //!
 //! Cakupan M1 (docs/m1/reportview.md §5): field kolom (polos, `` `tabX`.`f` ``, alias), filter list/dict/skalar
 //! dengan operator `= != < > <= =< >= => like not like in not in is between`, `or_filters`, `order_by`
-//! (default meta, eksplisit, kosong), `group_by` kolom, `limit`/`offset`, `distinct`. Bentuk lain upstream
-//! (join child/link, filter bersarang, fungsi SQL dict, `timespan`, nested set, `regex`, ...) dijawab D-4
-//! (`STUB S-QUERY-02`). Permission hanya untuk Administrator (`STUB S-QUERY-01`).
+//! (default meta, eksplisit, kosong), `group_by` kolom, `limit`/`offset`, `distinct`. Sejak M2 filter lengkap
+//! (tahap S7, `filters.rs`, `dates.rs`, `nested.rs`): semua bentuk `apply_filters` termasuk bersarang, semua
+//! operator `OPERATOR_MAP`, nested set, `timespan`/`previous`/`next`, link/child di filter; utilitas `frappe.db`
+//! ada di `dbutil.rs`. Sisa D-4: `run=0` JSON (`STUB S-QUERY-02`). Permission hanya untuk Administrator
+//! (`STUB S-QUERY-01`).
 
 pub mod ast;
 pub mod child_query;
+pub mod dates;
 pub mod dynamic;
 mod engine;
 pub mod env;
@@ -30,6 +33,7 @@ mod functions;
 mod labels;
 mod list;
 pub mod mysqldb;
+pub mod nested;
 mod order;
 mod perm;
 pub mod plan;

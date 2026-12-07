@@ -8,7 +8,7 @@
 //!   (M2 S8/S9) menyediakan `QueryPermission` nyata.
 
 use crate::MetaError;
-use karat_core::{BoxFuture, Ctx, DocMeta, FrappeError, Tx};
+use karat_core::{BoxFuture, Ctx, DocMeta, FrappeError, Message, Tx};
 use karat_db::query::{
     CondPlan, CondRequest, DocPlan, DocPlanRequest, PermPlan, PermTable, PlanRequest, PlanType,
     QueryEnv, QueryError, QueryPermission, QueryResult, administrator_doc_plan_for,
@@ -45,6 +45,14 @@ fn first_day(ctx: &Ctx) -> Weekday {
         "Friday" => Weekday::Friday,
         "Saturday" => Weekday::Saturday,
         _ => Weekday::Sunday,
+    }
+}
+
+/// `frappe.msgprint` yang terjadi di tengah pembangunan query ([`QueryEnv::log_message`], filter bersarang
+/// `database/query.py:Engine.apply_filters`): `message_log` request, kecuali `flags.mute_messages`.
+pub fn log_message(ctx: &mut Ctx, msg: Message) {
+    if !ctx.flags.mute_messages {
+        ctx.message_log.push(msg);
     }
 }
 
@@ -93,6 +101,10 @@ impl QueryEnv for CtxEnv<'_> {
     fn perm(&mut self) -> Option<&mut dyn QueryPermission> {
         None
     }
+
+    fn log_message(&mut self, msg: Message) {
+        log_message(self.ctx, msg);
+    }
 }
 
 /// [`QueryEnv`] request dengan jawaban permission Administrator (STUB S-QUERY-01).
@@ -139,6 +151,10 @@ impl QueryEnv for AdminQueryEnv<'_> {
 
     fn perm(&mut self) -> Option<&mut dyn QueryPermission> {
         Some(self)
+    }
+
+    fn log_message(&mut self, msg: Message) {
+        log_message(self.ctx, msg);
     }
 }
 

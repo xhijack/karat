@@ -1,6 +1,6 @@
 //! `database/query.py:Engine.get_query` untuk SELECT satu tabel.
 
-use super::ast::{Criterion, Join, JoinKind, Select, Selected, TableRef, Term};
+use super::ast::{Join, JoinKind, Select, Selected, TableRef, Term};
 use super::child_query::ChildSlot;
 use super::dynamic::LinkAliases;
 use super::env::QueryEnv;
@@ -292,7 +292,7 @@ pub async fn get_query(q: &GetQuery<'_>, env: &mut dyn QueryEnv) -> QueryResult<
         deferred: None,
     };
     let selects_own_name = fields::apply_fields(&mut e, env).await?;
-    e.apply_where()?;
+    e.apply_where(env).await?;
 
     if q.limit != 0 {
         if q.limit < 0 {
@@ -425,32 +425,31 @@ async fn table_columns(env: &mut dyn QueryEnv, sel: &Select) -> QueryResult<Tabl
 }
 
 impl Engine<'_> {
-    fn filter_ctx(&self) -> FilterCtx<'_> {
-        FilterCtx {
+    /// `apply_filters(filters)` lalu `apply_or_filters(or_filters)` (filters.rs, tahap S7).
+    async fn apply_where(&mut self, env: &mut dyn QueryEnv) -> QueryResult<()> {
+        let parent = self
+            .applied
+            .as_ref()
+            .and_then(|a| a.plan.parent_doctype.clone());
+        let cx = FilterCtx {
             doctype: self.q.doctype,
             table: &self.table,
             meta: &self.meta,
             mode: self.q.mode,
-            filter_plan: self.applied.as_ref().map(|a| &*a.filter),
-        }
-    }
-
-    /// `apply_filters(filters)` lalu `apply_or_filters(or_filters)`.
-    fn apply_where(&mut self) -> QueryResult<()> {
-        let cx = self.filter_ctx();
-        let mut and = Vec::new();
-        if let Some(f) = self.q.filters {
-            filters::apply_filters(&cx, f, &mut and)?;
-        }
-        let mut ors = Vec::new();
-        if let Some(f) = self.q.or_filters {
-            filters::apply_filters(&cx, f, &mut ors)?;
-        }
-        self.sel.wheres.extend(and);
-        if !ors.is_empty() {
-            self.sel.wheres.push(Criterion::Any(ors));
-        }
-        Ok(())
+            apply_permissions: self.applied.is_some(),
+            parent_doctype: parent.as_deref(),
+            reference_doctype: self.q.reference_doctype,
+            ignore_user_permissions: self.q.ignore_user_permissions,
+        };
+        filters::apply_where(
+            &cx,
+            &mut self.sel,
+            &mut self.link_aliases,
+            env,
+            self.q.filters,
+            self.q.or_filters,
+        )
+        .await
     }
 }
 

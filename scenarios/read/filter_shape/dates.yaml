@@ -1,0 +1,124 @@
+# Filter tanggal (model/db_query.py:get_date_range, get_between_date_filter; utils/data.py:get_timespan_date_range,
+# convert_type_for_between_filters; database/query.py:_apply_datetime_field_filter_conversion): timespan relatif
+# hari ini (zona System Settings, kedua sisi menghitung hari yang sama), previous/next, timespan tak dikenal (IS
+# NULL), between teks (hari ini), between pasangan pada creation/Datetime diperluas ke awal/akhir hari, pada Date apa
+# adanya, batas "" (hari ini) dan "0001-01-01" (NULL). Hasil bergeser setiap hari tetapi sama di kedua sisi.
+name: read/filter_shape/dates
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  X-Frappe-Doctype: KT%20Simple
+steps:
+  - name: timespan pada creation
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, filters: [[name, like, kt-%], [creation, timespan, last 30 days]] }
+    expect_same: [status, body, raw]
+
+  - name: timespan tahun ini dan Timespan kapital
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, filters: [[name, like, kt-%]], or_filters: [[creation, Timespan, this year], [modified, timespan, next 6 months]] }
+    expect_same: [status, body, raw]
+
+  - name: timespan pada Date
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: [name, posting_date]
+        or_filters: [[posting_date, timespan, last year], [posting_date, timespan, this week], [posting_date, timespan, next year]]
+        filters: [[name, like, kt-m2-%]]
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: timespan tidak dikenal menjadi IS NULL
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name, posting_date], filters: [[name, like, kt-m2-00%], [posting_date, timespan, Today]], order_by: name asc }
+    expect_same: [status, body, raw]
+
+  - name: previous dan next
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields: [name, posting_date]
+        or_filters: [[posting_date, previous, 1 year], [posting_date, next, 6 months], [creation, previous, 1 month]]
+        filters: [[name, like, kt-m2-0%]]
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: between teks memakai hari ini
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[name, like, kt-%], [creation, between, "2026-12-01"]], order_by: name asc }
+    expect_same: [status, body, raw]
+
+  - name: between teks pada Int dan Date
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], or_filters: [[qty, between, x], [posting_date, between, x]], filters: [[name, like, kt-m2-%]], order_by: name asc }
+    expect_same: [status, body, raw]
+
+  - name: between creation diperluas ke akhir hari
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[name, like, kt-%], [creation, between, ["2026-11-30", "2026-12-01"]]], order_by: name asc }
+    expect_same: [status, body, raw]
+
+  - name: between creation dengan jam dan T
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[name, like, kt-%], [creation, between, ["2026-12-01T05:00:00", "2026-12-01 01:00:05"]]], order_by: name asc }
+    expect_same: [status, body, raw]
+
+  - name: between batas kosong dan tanggal nol
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], or_filters: [[creation, between, ["", "2026-12-01"]], [modified, between, ["0001-01-01", "2026-12-01"]]], filters: [[name, like, kt-%]], order_by: name asc }
+    expect_same: [status, body, raw]
+
+  - name: between Datetime KT Types dan Date apa adanya
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}", X-Frappe-Doctype: KT%20Types }
+      form:
+        doctype: KT Types
+        fields: [name, posting_date, posting_dt]
+        or_filters: [[posting_dt, between, ["2024-02-29", "2024-02-29"]], [posting_date, between, ["2025-01-01 10:00:00", "2025-01-01"]]]
+        filters: [[name, like, ktt-%]]
+        order_by: name asc
+    expect_same: [status, body, raw]
+
+  - name: between creation ber-backtick tidak diperluas
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[name, like, kt-%], ["`tabKT Simple`.`creation`", between, ["2026-12-01", "2026-12-01"]]], order_by: name asc }
+    expect_same: [status, body, raw]

@@ -1,0 +1,215 @@
+# Error Python dari pembangunan filter (database/query.py:_build_criterion_for_simple_filter, apply_dict_filters,
+# _validate_and_prepare_filter_field; database/operator_map.py; model/db_query.py:get_date_range): operator tak
+# dikenal (KeyError), operator bukan str (AttributeError), in/not in dengan nilai bukan iterable (TypeError,
+# AttributeError 'nodes_'), between (TypeError slice), is (ValueError), previous/next (KeyError, TypeError tidak
+# hashable), dict berpasangan salah panjang (ValueError), error field (417 backtick, titik, notasi tab), DocType
+# filter bukan str atau tidak sah (frappe.get_meta lalu query_builder/builder.py:Base.validate_doctype), dan nested
+# set pada field tanpa options (frappe.qb.DocType(None)).
+name: read/filter_shape/operator_errors
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  X-Frappe-Doctype: KT%20Simple
+steps:
+  - name: operator tidak dikenal
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[qty, "~", 1]] }
+    expect_same: [status, body, raw]
+
+  - name: operator dict bukan str
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: { qty: [5, 1] } }
+    expect_same: [status, body, raw]
+
+  - name: operator list bukan str
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[qty, ["="], 1]] }
+    expect_same: [status, body, raw]
+
+  - name: pasangan dict tiga elemen
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: { qty: ["=", 1, 2] } }
+    expect_same: [status, body, raw]
+
+  - name: pasangan dict satu elemen
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], or_filters: { qty: ["="] } }
+    expect_same: [status, body, raw]
+
+  - name: in dengan angka
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[qty, in, 5]] }
+    expect_same: [status, body, raw]
+
+  - name: in dengan float
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[qty, in, 1.5]] }
+    expect_same: [status, body, raw]
+
+  - name: not in dengan angka
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[qty, not in, 5]] }
+    expect_same: [status, body, raw]
+
+  - name: not in dengan bool
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[qty, not in, true]] }
+    expect_same: [status, body, raw]
+
+  - name: between empat elemen
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[qty, between, [1, 2, 3, 4]]] }
+    expect_same: [status, body, raw]
+
+  - name: between angka
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[qty, between, 5]] }
+    expect_same: [status, body, raw]
+
+  - name: is dengan nilai lain
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[title, is, [set]]] }
+    expect_same: [status, body, raw]
+
+  - name: previous dengan periode tidak dikenal
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[creation, previous, 2 weeks]] }
+    expect_same: [status, body, raw]
+
+  - name: next dengan angka
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[creation, next, 5]] }
+    expect_same: [status, body, raw]
+
+  - name: next dengan list
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[creation, next, [1 week]]] }
+    expect_same: [status, body, raw]
+
+  - name: backtick tanpa tabel
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [["`qty`", "=", 1]] }
+    expect_same: [status, body, raw]
+
+  - name: tiga segmen titik
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[user.full_name.x, "=", 1]] }
+    expect_same: [status, body, raw]
+
+  - name: notasi tab di filter ditolak
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[tabKT Simple.qty, "=", 1]] }
+    expect_same: [status, body, raw]
+
+  - name: error filter mendahului error nilai
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[qty, in, [1]], [user.full_name.x, in, 5]] }
+    expect_same: [status, body, raw]
+
+  - name: DocType filter bukan str memuat meta lebih dulu
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[5, name, "=", x]] }
+    expect_same: [status, body, raw]
+
+  - name: DocType filter bool dan list
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], or_filters: [[true, name, "=", x]] }
+    expect_same: [status, body, raw]
+
+  - name: DocType filter list tidak hashable
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[[a], name, "=", x]] }
+    expect_same: [status, body, raw]
+
+  - name: nama DocType tidak sah pada field opsional (qb.DocType)
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[KT.Simple, _assign, "=", x]] }
+    expect_same: [status, body, raw]
+
+  - name: DocType angka pada field opsional (qb.DocType)
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[1.5, _assign, "=", x]] }
+    expect_same: [status, body, raw]
+
+  - name: nested set pada field tanpa options
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: [name], filters: [[title, descendants of, x]] }
+    expect_same: [status, body, raw]
