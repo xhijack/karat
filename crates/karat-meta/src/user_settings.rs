@@ -1,67 +1,63 @@
 //! `frappe/model/utils/user_settings.py`: setelan view per user per DocType (`get_user_settings`,
 //! `update_user_settings`, endpoint `get`/`save`).
 //!
-//! Upstream menyimpan string `json.dumps(...)` di hash Redis `_user_settings` (field `<doctype>::<user>`) dan
-//! menyinkronkannya ke `__UserSettings` lewat job `hourly_maintenance`. Karat M1 (D-1): hash yang sama in-process
-//! per site; miss dibaca dari `__UserSettings`. STUB S-META-02: belum ada `sync_user_settings` (M5, FR-JOB), jadi
-//! setelan yang belum tersinkron hilang saat Karat restart.
+//! Hash Redis `_user_settings` milik Karat (prefix `<db_name>|`, M2-D1), field `<doctype>::<user>`, nilai string
+//! `json.dumps(...)` (disimpan sebagai JSON string, bukan pickle; SPEC "Larangan berbagi state"). Miss dibaca dari
+//! `__UserSettings`. Upstream menyinkronkan hash ke `__UserSettings` lewat job `hourly_maintenance`
+//! (`sync_user_settings`); STUB S-META-02: job itu belum ada (M5, FR-JOB), jadi setelan yang belum tersinkron hilang
+//! saat kunci `<db_name>|_user_settings` di Redis Karat dikosongkan (harness setelah DB dipulihkan).
 
 use crate::error::MetaError;
+use karat_core::cache::CacheError;
 use karat_core::json::py_json_dumps;
-use karat_core::{Ctx, ExcType, Value};
+use karat_core::{Ctx, ExcType, FrappeError, Site, Value};
 use serde_json::{Map, Value as Json};
-use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
 
-/// Hash `_user_settings` satu site: field -> string JSON (`None` = `hset(..., None)`).
-#[derive(Default)]
-struct UserSettingsCache(RwLock<HashMap<String, Option<String>>>);
-
-fn cache(ctx: &Ctx) -> Arc<UserSettingsCache> {
-    ctx.site.ext.get_or_default::<UserSettingsCache>()
-}
+/// Nama hash Redis (`frappe.cache.hget("_user_settings", ...)`).
+pub const HASH: &str = "_user_settings";
 
 fn key(ctx: &Ctx, doctype: &str) -> String {
     format!("{doctype}::{}", ctx.user)
 }
 
-fn hget(ctx: &Ctx, doctype: &str) -> Option<String> {
-    let c = cache(ctx);
-    let k = key(ctx, doctype);
-    let found = match c.0.read() {
-        Ok(g) => g.get(&k).cloned(),
-        Err(p) => p.into_inner().get(&k).cloned(),
-    };
-    found.flatten()
+fn cache_err(e: CacheError) -> MetaError {
+    MetaError::Frappe(FrappeError::from(e))
 }
 
-fn hset(ctx: &Ctx, doctype: &str, value: String) {
-    // STUB S-META-02: hanya cache in-process, tanpa sinkron ke `__UserSettings`.
-    let c = cache(ctx);
-    let k = key(ctx, doctype);
-    match c.0.write() {
-        Ok(mut g) => {
-            g.insert(k, Some(value));
-        }
-        Err(p) => {
-            p.into_inner().insert(k, Some(value));
-        }
-    }
+/// `frappe.cache.hget("_user_settings", f"{doctype}::{user}")`: None bila tidak ada, bernilai `None`
+/// (`hset(..., None)` dari `update_user_settings_data`), atau Redis tidak terjangkau.
+async fn hget(ctx: &Ctx, doctype: &str) -> Result<Option<String>, MetaError> {
+    let found: Option<Option<String>> = ctx
+        .site
+        .cache
+        .hget(HASH, &key(ctx, doctype))
+        .await
+        .map_err(cache_err)?;
+    Ok(found.flatten())
 }
 
-/// Semua entri hash per site (`hgetall`), untuk job sinkron M5 dan uji.
-pub fn entries(site: &karat_core::Site) -> Vec<(String, String)> {
-    let c = site.ext.get_or_default::<UserSettingsCache>();
-    let g = match c.0.read() {
-        Ok(g) => g,
-        Err(p) => p.into_inner(),
-    };
-    let mut out: Vec<(String, String)> = g
-        .iter()
-        .filter_map(|(k, v)| v.as_ref().map(|v| (k.clone(), v.clone())))
+/// `frappe.cache.hset("_user_settings", f"{doctype}::{user}", value)`.
+async fn hset(ctx: &Ctx, doctype: &str, value: String) -> Result<(), MetaError> {
+    // STUB S-META-02: hanya hash Redis, tanpa sinkron ke `__UserSettings` (job M5).
+    ctx.site
+        .cache
+        .hset(HASH, &key(ctx, doctype), &Some(value))
+        .await
+        .map_err(cache_err)
+}
+
+/// Semua entri hash per site (`hgetall`, terurut field), untuk job sinkron M5 dan uji. Seperti upstream, Redis
+/// yang tidak terjangkau tidak ditelan.
+pub async fn entries(site: &Site) -> Result<Vec<(String, String)>, CacheError> {
+    let mut out: Vec<(String, String)> = site
+        .cache
+        .hgetall::<Option<String>>(HASH)
+        .await?
+        .into_iter()
+        .filter_map(|(k, v)| v.map(|v| (k, v)))
         .collect();
     out.sort();
-    out
+    Ok(out)
 }
 
 /// `json.loads(s)` dengan error `JSONDecodeError`.
@@ -104,7 +100,7 @@ pub async fn get_user_settings(
     doctype: &str,
     for_update: bool,
 ) -> Result<String, MetaError> {
-    if let Some(v) = hget(ctx, doctype) {
+    if let Some(v) = hget(ctx, doctype).await? {
         return Ok(if v.is_empty() { "{}".into() } else { v });
     }
     let rows = karat_db::sql(
@@ -126,7 +122,7 @@ pub async fn get_user_settings(
         // `update_user_settings(doctype, user_settings, True)`: cache diisi `json.dumps(json.loads(raw))`,
         // tetapi yang dikembalikan panggilan ini adalah string mentah dari DB.
         let parsed = json_loads(&raw)?;
-        hset(ctx, doctype, py_json_dumps(&parsed));
+        hset(ctx, doctype, py_json_dumps(&parsed)).await?;
     }
     Ok(raw)
 }
@@ -151,7 +147,7 @@ pub async fn update_user_settings(
         }
     };
     dict_update(&mut current, user_settings)?;
-    hset(ctx, doctype, py_json_dumps(&Json::Object(current)));
+    hset(ctx, doctype, py_json_dumps(&Json::Object(current))).await?;
     Ok(())
 }
 
