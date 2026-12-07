@@ -5,7 +5,10 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
 
 ## Status
 
-- Milestone berjalan: **M1** (slice tipis sampai Desk, Gate 1). M0 selesai 7 Desember 2026.
+- Milestone berjalan: **M1** (slice tipis sampai Desk). Acceptance teknis lulus di `scripts/ci.sh full` 7 Desember
+  2026; menunggu keputusan **Gate 1** ([docs/gate1.md](docs/gate1.md)). Jangan mulai M2 sebelum Gate 1 diputuskan.
+  M0 selesai 7 Desember 2026.
+- Stub M1: [docs/stubs.md](docs/stubs.md) (87 baris, milestone hapus per baris). Deviasi: [docs/deviations.md](docs/deviations.md).
 - Keputusan dan kontrak M1: [docs/m1/decisions.md](docs/m1/decisions.md). Catatan riset per area: `docs/m1/*.md`.
 - Upstream dipatok: lihat [UPSTREAM.md](UPSTREAM.md). Source ada di `reference/frappe` (read-only, di-gitignore).
 
@@ -22,7 +25,9 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
 | `make oracle-down` / `make oracle-reset` | Hentikan oracle / hapus beserta volume |
 | `make e2e` | Playwright Desk, `TARGET=oracle` (default) atau `TARGET=karat` |
 | `make record-har` | Rekam HAR Desk dari oracle, tulis ulang `docs/desk-contract.md` |
-| `make difftest` | Jalankan `scenarios/` |
+| `make difftest` | Oracle vs Karat: pulihkan DB, Karat di :8022, jalankan `scenarios/` (`ARGS=--only ...`) |
+| `make difftest-self` / `make difftest-check` | Self-check skenario terhadap oracle / validasi skema tanpa server |
+| `make e2e-karat` | Pulihkan `karat_dev`, nyalakan Karat :8021, Playwright `TARGET=karat` |
 | `make upstream TAG=v16.x.y` | Patok ulang upstream (naik tag = tugas tersendiri) |
 
 Buka oracle lewat `oracle.localhost`, bukan `127.0.0.1`: socket.io menolak bila Host beda dari Origin.

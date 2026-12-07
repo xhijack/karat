@@ -12,7 +12,42 @@
 - Oracle hidup (`make oracle-up`, idempoten), `fixtures/snapshot.sql.gz`, `docs/desk-contract.md`
   dari HAR (208 request, 18 endpoint backend, socket.io). Slice Desk M1 lulus terhadap oracle.
 
-### M1 (berjalan)
+### M1 (selesai teknis, menunggu keputusan Gate 1)
+
+Acceptance M1 lulus di CI lokal (`scripts/ci.sh full`, ADR 0001): Playwright `desk-slice` terhadap Karat dan
+oracle dengan nol error console dan nol 5xx, difftest `--milestone M1` dan self-check hijau. Laporan:
+[docs/gate1.md](docs/gate1.md).
+
+FR yang selesai untuk slice M1 (penuh atau sebatas slice; sisanya terdaftar sebagai stub per milestone):
+
+| FR | Status M1 |
+| --- | --- |
+| FR-SITE-1, FR-SITE-2, FR-SITE-3, FR-SITE-4 | Selesai (config TTL 60 detik: S-HTTP-14) |
+| FR-API-3, FR-API-4, FR-API-5 | Selesai untuk v1; v2 dan modul Python yang tidak di-port D-4 (S-HTTP-02, S-HTTP-09) |
+| FR-API-6 | Bagian `/assets/**` dan file publik site; `/private/files` M4 (S-HTTP-06) |
+| FR-AUTH-1, FR-AUTH-4, FR-AUTH-5 | Login, cookie, CSRF, verifikasi pbkdf2/argon2 (DEV-7); hook login dan Activity Log stub (S-AUTH-01..10) |
+| FR-AUTH-2 | `tabSessions` + cache in-process (D-1, D-14); Redis di M2 |
+| FR-META-1, FR-META-4 | Loader meta dan `getdoctype` identik dengan oracle (339 DocType); cache tanpa invalidasi lintas proses (S-META-01) |
+| FR-DB-1, FR-DB-3, FR-DB-4, FR-DB-5 | Dasar mesin query satu tabel (compat/qb); join, child, operator lanjutan M2 (S-QUERY-02) |
+| FR-DOC-1, FR-DOC-3, FR-DOC-7, FR-DOC-9, FR-DOC-10 | `get_doc`/`insert`/`save` dokumen tanpa controller, validasi dasar, autoname hash, Version, `flt`/`cint`/`rounded`; submit/cancel/delete dan autoname lain M3 (S-DOC-01..11) |
+| FR-DESK-1, FR-DESK-2 | `/login`, `/desk`, boot (key DeskViews/sidebar/dock dari rekaman ber-guard S-BOOT-01..16) |
+| FR-DESK-3 | `getdoctype`, `getdoc`, `savedocs` aksi Save; Submit/Cancel/Update M3 (S-DOC-11) |
+| FR-DESK-4 | `reportview.get/get_list/get_count`, `get_list_settings`, `user_settings`; group-by sidebar dan Report Builder M4 |
+| FR-RT-1 | `/socket.io` namespace per site dan autentikasi cookie; event M4 (S-RT-01) |
+| FR-CLI-1 | `karat serve` (bind ganda, graceful shutdown); `worker`/`schedule` M5 |
+
+Tahap S9 (integrasi dan penutupan):
+- `frappe.desk.doctype.route_history.route_history.deferred_insert` (FR-DESK-1): Desk memanggilnya 10 detik setelah
+  route list (`router_history.js`), jadi user yang diam di list atau form sebelumnya mendapat 501 dan error console.
+  Port `route_history.py:deferred_insert` + `deferred_insert.py` (antrean in-process tanpa `save_to_db`, S-MISC-04),
+  `karat_core::json::{orjson_loads, parse_json}` (`utils/data.py:parse_json`, DEV-16), `ExcType::OrjsonJSONDecodeError`,
+  `ParamType::StrOrListOfDict`. Skenario `desk/route_history`.
+- Stub ber-milestone M1 dihapus: S-HTTP-01 (`GuestSession`; `SessionLayer` kini wajib), S-HTTP-07 (fallback D-4
+  halaman web; renderer `WebMatch::Any` kini wajib), S-BOOT-21 (boot memakai serializer `karat-doc`).
+- Registri stub dan kode sinkron dua arah (komentar `STUB` untuk S-HTTP-13/14/15); DEV-3 dicabut (D-11);
+  `docs/upstream-map.md` dikoreksi (C16); `docs/deps.md` dirapikan.
+
+### M1 (riwayat tahap)
 - Siklus request `frappe/app.py:application` di `karat-http` (FR-SITE-2, FR-SITE-3, FR-SITE-4, FR-API-3,
   FR-API-4, FR-API-5): resolusi site (`X-Frappe-Site-Name` lalu Host, 404 HTML Werkzeug), `form_dict` persis
   `make_form_dict`, cabang `cmd`, method registry (MethodSet dengan QUERY, `allow_guest`, binding argumen
