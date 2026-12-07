@@ -1,0 +1,43 @@
+# `app.py:make_form_dict` dan cabang `cmd` (lifecycle §2.4, §2.5, §3.11). Error body terjadi sebelum
+# HTTPRequest, jadi tanpa cookie.
+name: read/lifecycle_form_dict
+headers:
+  Accept: application/json
+steps:
+  - name: body JSON rusak (DataError 417)
+    request:
+      method: QUERY
+      path: /api/method/frappe.client.get_count
+      query: { doctype: User }
+      headers:
+        Content-Type: application/json
+      body: "{bad"
+    expect_same: [status, headers.content-type, headers.set-cookie, body]
+
+  - name: body JSON skalar (Invalid request arguments)
+    request:
+      method: POST
+      path: /api/method/ping
+      json: 5
+    expect_same: [status, headers.content-type, body]
+
+  - name: body JSON array menjadi form_dict.data
+    request:
+      method: POST
+      path: /api/method/ping
+      json: [1, 2]
+    expect_same: [status, raw]
+
+  - name: cmd di form membajak path /api/method
+    request:
+      method: POST
+      path: /api/method/frappe.client.get_count
+      form: { cmd: ping }
+    expect_same: [status, headers.content-type, raw]
+
+  - name: cmd di query path non-API menjadi RPC JSON
+    request:
+      method: GET
+      path: /desk
+      query: { cmd: ping }
+    expect_same: [status, headers.content-type, raw]

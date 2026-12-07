@@ -12,6 +12,19 @@
 - Oracle hidup (`make oracle-up`, idempoten), `fixtures/snapshot.sql.gz`, `docs/desk-contract.md`
   dari HAR (208 request, 18 endpoint backend, socket.io). Slice Desk M1 lulus terhadap oracle.
 
+### M1 (berjalan)
+- Siklus request `frappe/app.py:application` di `karat-http` (FR-SITE-2, FR-SITE-3, FR-SITE-4, FR-API-3,
+  FR-API-4, FR-API-5): resolusi site (`X-Frappe-Site-Name` lalu Host, 404 HTML Werkzeug), `form_dict` persis
+  `make_form_dict`, cabang `cmd`, method registry (MethodSet dengan QUERY, `allow_guest`, binding argumen
+  `get_newargs` + validasi tipe), amplop respons, body error v1/v2, `Cache-Control` default, flush cookie,
+  OPTIONS, batas body 25 MiB, transaksi per request dengan `commit_and_chain` (D-13), titik pasang
+  `SessionLayer` dan halaman web. Stub `S-HTTP-01..15`, deviasi DEV-6.
+- `karat-core`: encoder `orjson_dumps`/`as_json_compact`/`as_json`/`py_json_dumps` (D-11) dan
+  `format_timedelta` diuji terhadap fixture Python oracle; `ExcType` dari `frappe/exceptions.py`; `msgprint`/
+  `throw`/`_server_messages`; `Ctx`; `Clock` dengan zona IANA (`jiff`, D-2); `CookieManager`; `AppFiles` (D-3).
+- `karat serve --bind` berulang + `KARAT_BIND` (default `127.0.0.1:8021` dan `[::1]:8021`, D-10), `--sites`,
+  `--assets`, `--apps`; composition root memanggil `register()`/`routes()` crate fitur.
+
 ### Infrastruktur
 - CI lokal menggantikan GitHub Actions (ADR 0001): `scripts/ci.sh`, `make ci`, `make ci-full`, hook
   `pre-push` lewat `make hooks`. `.github/workflows/ci.yml` dihapus.

@@ -1,0 +1,47 @@
+# Siklus request `frappe/app.py:application` untuk method HTTP pada /api/method/ping (lifecycle §2.6, §3.15).
+# Cookie Guest dibandingkan di read/ping; di sini amplop, status, dan header standar saja.
+name: read/lifecycle_methods
+steps:
+  - name: POST ping (Guest tanpa csrf_token, lolos)
+    request:
+      method: POST
+      path: /api/method/ping
+    expect_same: [status, raw, headers.content-type, headers.cache-control]
+
+  - name: QUERY ping (method aman, default whitelist memuat QUERY)
+    request:
+      method: QUERY
+      path: /api/method/ping
+    expect_same: [status, raw, headers.content-type, headers.cache-control]
+
+  - name: OPTIONS kosong tanpa HTTPRequest
+    request:
+      method: OPTIONS
+      path: /api/method/ping
+    expect_same: [status, raw, headers.content-type, headers.cache-control, headers.set-cookie]
+
+  - name: HEAD tidak termasuk method whitelisted (403)
+    request:
+      method: HEAD
+      path: /api/method/ping
+    expect_same: [status, headers.content-type]
+
+  - name: PATCH tidak termasuk method default (403 Not permitted)
+    request:
+      method: PATCH
+      path: /api/method/ping
+      headers:
+        Accept: application/json
+    expect_same: [status, headers.content-type, body.exc_type, body._server_messages]
+
+  - name: segmen setelah nama method dibuang (handle_rpc_call)
+    request:
+      method: GET
+      path: /api/method/ping/extra
+    expect_same: [status, raw]
+
+  - name: prefix /api/v1
+    request:
+      method: GET
+      path: /api/v1/method/ping
+    expect_same: [status, raw]

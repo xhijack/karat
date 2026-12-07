@@ -1,0 +1,54 @@
+# Method yang tidak terdaftar (FR-API-4): pesan `handler.py:execute_cmd` "Failed to get method for command
+# {cmd} with {str(e)}" (417), app tidak terpasang (dua pesan), fungsi tidak whitelisted (403 Method Not
+# Allowed), method HTTP tidak diizinkan dekorator (403 Not permitted). Lifecycle §2.5, §3.4.
+name: read/lifecycle_unknown_method
+headers:
+  Accept: application/json
+steps:
+  - name: modul tidak ada
+    request:
+      method: GET
+      path: /api/method/frappe.nope.x
+    expect_same: [status, headers.content-type, body]
+
+  - name: modul induk tidak ada
+    request:
+      method: GET
+      path: /api/method/frappe.nope.deep.x
+    expect_same: [status, headers.content-type, body]
+
+  - name: atribut tidak ada
+    request:
+      method: GET
+      path: /api/method/frappe.client.nope
+    expect_same: [status, headers.content-type, body]
+
+  - name: app tidak terpasang
+    request:
+      method: GET
+      path: /api/method/foo.bar.baz
+    expect_same: [status, headers.content-type, body]
+
+  - name: tanpa titik, bukan globals handler.py
+    request:
+      method: GET
+      path: /api/method/foo
+    expect_same: [status, headers.content-type, body]
+
+  - name: fungsi ada tetapi tidak whitelisted
+    request:
+      method: GET
+      path: /api/method/karat_fixtures.setup.after_install
+    expect_same: [status, headers.content-type, body]
+
+  - name: whitelisted hanya POST, dipanggil GET
+    request:
+      method: GET
+      path: /api/method/frappe.handler.logout
+    expect_same: [status, headers.content-type, body]
+
+  - name: route /api tidak dikenal
+    request:
+      method: GET
+      path: /api/nonexistent
+    expect_same: [status, headers.content-type, raw]

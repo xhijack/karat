@@ -1,0 +1,20 @@
+# Pengikatan argumen `get_newargs` + validasi tipe pydantic (lifecycle §3.10). `frappe.client.get_count`
+# baru di-port di M2 (FR-API-1), jadi skenario ini wajib lulus mulai M2.
+name: read/lifecycle_type_errors
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: argumen wajib hilang (TypeError 500)
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_count
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: tipe argumen salah (FrappeTypeError 417)
+    request:
+      method: QUERY
+      path: /api/method/frappe.client.get_count
+      json: { doctype: [a] }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]

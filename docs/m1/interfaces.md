@@ -1,0 +1,174 @@
+# M1: antarmuka publik siklus request (tahap S1)
+
+Ringkasan antarmuka yang dibuat tahap S1 untuk tahap berikutnya (auth, www, meta, boot, reportview, dokumen,
+realtime). Perilaku acuan ada di [lifecycle.md](lifecycle.md) dan [decisions.md](decisions.md); dokumen ini
+menjawab "panggil apa, di mana". Detail ada di rustdoc masing-masing modul.
+
+## Komposisi
+
+- Crate fitur mengekspor `pub fn register(reg: &mut karat_http::Registry)`. Crate yang punya route di luar
+  siklus Frappe (aset statis, socket.io) juga mengekspor `pub fn routes() -> axum::Router<karat_http::AppState>`.
+  Kerangka kosong sudah ada di `karat-auth`, `karat-meta`, `karat-desk` (+`routes`), `karat-realtime` (+`routes`),
+  dan `karat-sdk`.
+- `karat-cli` (`crates/karat-cli/src/main.rs:registry`, `extra_routes`) memanggil semuanya, lalu
+  `karat_http::app(state, extra_routes)` dan `karat_http::serve(listeners, router, shutdown)`.
+- `karat-http` tidak boleh bergantung pada `karat-sdk` atau crate fitur (siklus). Data hooks yang dibutuhkan
+  HTTP masuk lewat `Registry` (mis. `override_whitelisted_method`).
+- Route dari `routes()` tidak melewati siklus Frappe (tanpa site, sesi, cookie). Pakai `axum::routing::any`
+  bila method lain (POST, QUERY) tidak boleh menjadi 405 axum.
+
+`karat serve [--bind ADDR]... [--sites DIR] [--assets DIR] [--apps DIR]`, env `KARAT_BIND` (dipisah koma),
+`KARAT_SITES`, `KARAT_ASSETS`, `KARAT_APPS`. Default bind `127.0.0.1:8021` dan `[::1]:8021` (D-10); alamat yang
+tidak tersedia di host dilewati dengan peringatan selama minimal satu berhasil.
+
+## `karat_http::Registry` dan method
+
+```rust
+fn get_count<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let doctype = args.str("doctype").unwrap_or_default().to_owned();
+        Ok(Some(json!(3)))            // {"message": 3}; Ok(None) -> tanpa "message"
+    })
+}
+
+pub fn register(reg: &mut Registry) {
+    reg.method(
+        MethodSpec::new("frappe.desk.reportview.get_count", get_count)
+            .methods(&["GET"])          // default GET, POST, PUT, DELETE, QUERY; GET menambah QUERY
+            .params(&[
+                Param::required("doctype", ParamType::Str),
+                Param::optional("filters", ParamType::Any),  // default None
+            ]),
+            // .kwargs()       fungsi punya **kwargs: semua key form_dict diteruskan
+            // .allow_guest()  .xss_safe()  .py_module("frappe.utils.data") untuk pesan error
+    );
+    reg.alias("logout", "frappe.handler.logout"); // nama di globals() handler.py
+}
+```
+
+- Urutan dispatch per method (`handler.py:execute_cmd`): override, cek app terpasang (`installed_apps`),
+  lookup registry, `is_whitelisted` (Guest vs `allow_guest`, 401 `SessionExpired` bila
+  `ctx.response["session_expired"]`), method HTTP (`403 Not permitted`), `MethodSpec::bind` (`get_newargs`
+  membuang key asing, `ignore_permissions`, `flags`; validasi tipe pydantic lax -> 417 `FrappeTypeError`; argumen
+  wajib hilang -> 500 `TypeError` dengan pesan CPython), lalu handler.
+- `Args`: `get`, `str`, `int`, `truthy`, `into_map`. Nilai sudah dikoersi sesuai `ParamType` (`"3"` -> 3 untuk
+  `Int`). `ParamType` baru cukup ditambah di `registry.rs:coerce` dan `type_display`.
+- Path yang tidak terdaftar: pesan 417/403 oracle ditiru dari source app (`pymodule.rs`); fungsi whitelisted
+  upstream yang belum di-port dijawab D-4 501 (`S-HTTP-02`). Mendaftarkan method otomatis mengeluarkannya dari
+  jalur stub ini.
+- Halaman web (cabang `website.serve.get_response`, GET/HEAD/POST di luar `/api`):
+  `reg.web(WebMatch::Exact("/login".into()), handler)`, `WebMatch::Prefix("/desk/".into())`, `WebMatch::Any`
+  (renderer umum). `WebHandler = fn(&mut Ctx) -> BoxFuture<Result<axum::response::Response, FrappeError>>`.
+  Tanpa handler: D-4 (`S-HTTP-07`). Error dari handler web mengikuti `handle_exception` (JSON bila
+  `respond_as_json`, selain itu halaman HTML stub `S-HTTP-04`).
+
+## `SessionLayer` (dipasang `karat-auth`)
+
+`reg.session_layer(Arc::new(MyLayer))`, satu per proses. Tanpa itu `GuestSession` (`S-HTTP-01`) dipakai.
+
+| Hook | Upstream | Kapan |
+| --- | --- | --- |
+| `resume(&self, ctx) -> BoxFuture<FrappeResult<()>>` | `auth.py:HTTPRequest.__init__`: request_ip, `LoginManager` (login atau resume), `set_lang`, `validate_csrf_token`, `init_cookies` | setelah `form_dict` jadi, kecuali OPTIONS |
+| `validate_auth(&self, ctx)` | `auth.py:validate_auth` (header `Authorization`) | setelah `resume`, semua method |
+| `on_error(&self, ctx, &err)` | `handle_exception`: `AuthenticationError` (kelas persis) -> `login_manager.clear_cookies()` | setiap exception non-Werkzeug, sebelum body error dibangun |
+| `finish(&self, ctx) -> Option<BoxFuture<'static, ()>>` | `sync_database`: `request.after_response.add(session.update)` | jalur sukses setelah commit/rollback; future di-`tokio::spawn` setelah respons dibangun (bawa `Arc<Site>`/pool sendiri) |
+
+Kontrak untuk login: `resume` mengenali `ctx.request.path == "/api/method/login"` atau
+`ctx.form_dict["cmd"] == "login"`, lalu mengisi `ctx.response` (`message`, `home_page`, `full_name`) dan
+`ctx.set_user(user, Some(user_type))`. Dispatch tidak mengeksekusi apa pun untuk `cmd == "login"`.
+Sesi kedaluwarsa: set `ctx.response["session_expired"] = 1` di `resume` supaya key itu muncul sebelum `message`.
+`ctx.user_type == "System User"` menentukan traceback di body error (`is_traceback_allowed`). Objek sesi milik
+`karat-auth` disimpan di `ctx.ext` (`RequestExt::insert/get/get_mut`).
+
+## `karat_core::Ctx`
+
+Pengganti `frappe.local`, dibuat pipeline per request.
+
+| Field / method | Isi |
+| --- | --- |
+| `site: Arc<Site>` | nama, config, pool, `ext` (state per site) |
+| `request: RequestHead` | `method` (huruf besar, termasuk `QUERY`), `path` terdekode, `query` mentah, `headers`, `scheme`, `remote_addr`; `header(name)`, `cookie(name)`, `is_ajax()`, `netloc()` |
+| `form_dict: serde_json::Map` | `make_form_dict` persis (JSON eksklusif; query lalu form, form menang, nilai pertama; `_` dibuang). `/api/method/x` menambah `cmd` |
+| `user`, `user_type`, `set_user`, `is_guest`, `is_system_user` | sesi; default `Guest` |
+| `lang` | `conf.lang or "en"` |
+| `db: Tx` | transaksi request (lihat bawah) |
+| `now() -> FrappeResult<PrimitiveDateTime>` | `frappe.utils.now_datetime()`: naive di zona System Settings `time_zone` (default `Asia/Kolkata`), presisi mikrodetik (D-2) |
+| `clock: Arc<dyn Clock>` | satu-satunya sumber waktu; `clock.now_utc()` untuk UTC (mis. tanggal cookie) |
+| `system_settings: Arc<SingleDoc>` | System Settings (cache per site): `get_str`, `get_int` (cint), `truthy`, `time_zone()` |
+| `msgprint(MsgPrint)`, `throw(exc, msg)`, `throw_with(MsgPrint)`, `not_implemented(fitur)`, `permission_error()` | `frappe.msgprint`/`frappe.throw`/D-4. Pakai `return Err(ctx.throw(ExcType::X, "..."))` |
+| `clear_messages()`, `clear_last_message()` | `frappe.clear_messages`, `clear_last_message` |
+| `response: Map`, `set_response(k, v)` | `frappe.response`. Dimulai `{"docs": []}`; mengisi `docs` menaruhnya di posisi pertama, `docs` kosong dibuang |
+| `http_status_code: Option<u16>` | status sukses selain 200 |
+| `response_headers: HeaderMap` | menimpa header respons, termasuk `Cache-Control` default (mis. `@http_cache`) |
+| `flags: RequestFlags` | `commit`, `disable_traceback` (CSRF), `mute_messages`, `error_message`, `read_only` |
+| `cookies: CookieManager` | `set_cookie(&request, key, value, SetCookie { expires, max_age, secure, httponly, deduplicate })`, `delete_cookie(key)`. Di-flush di `process_response`, juga pada respons error, kecuali `Cache-Control` memuat `public` |
+| `error_log`, `debug_log`, `message_log` | `exc`, `_debug_messages`, `_server_messages` |
+| `ext: RequestExt` | state per request bertipe milik crate lain |
+
+## Transaksi: `karat_core::Tx` + `karat_db`
+
+- Query di jalur request: `karat_db::sql(&mut ctx.db, "select ... where name = ?", &[Value::from(x)])` dan
+  `karat_db::execute(...)`. Transaksi dibuka lazy pada query pertama; setiap statement dihitung untuk span NFR-4
+  dan statement >= 200 ms dicatat.
+- Akhir request (D-13, `app.py:sync_database`): commit bila method POST/PUT/DELETE/PATCH atau `ctx.flags.commit`,
+  selain itu rollback; error selalu rollback.
+- Commit di tengah request (G8: CSRF di `/desk`, `Session.update`): `ctx.db.commit_and_chain().await?`.
+  `rollback_and_chain()` juga ada. Query berikutnya membuka transaksi baru.
+- Di luar transaksi request (setelah respons, cache): `karat_db::sql_conn(&mut conn, ...)` dengan
+  `site.pool.acquire()`.
+- `karat_db::singles::get(&site, "System Settings")` (cache per site), `invalidate` (wajib dipanggil setelah
+  menyimpan Single), `prime` (uji). `karat_db::globals::installed_apps(&site)`, `get_global(&site, key)`.
+- `DbError` -> `FrappeError` lewat `From` (500 `Exception`, dicatat).
+
+## Error: `karat_core::{ExcType, FrappeError}`
+
+- `ExcType` memuat semua kelas `frappe/exceptions.py` (induk dan `http_status_code` persis, status diwarisi) plus
+  builtin yang terlihat dari luar (`TypeError`, `AttributeError`, `KeyError`, `ValueError`, `Exception`) dan
+  `NotImplementedError` 501 (D-4). `name()` = `exc_type`, `qualified_name()` = awal baris `exception`.
+- `FrappeError::new(exc, msg)` = `raise exc(msg)` tanpa `_server_messages`; `FrappeError::throw(exc, msg)` =
+  `frappe.throw` tanpa akses `Ctx` (pesan dimasukkan saat ditangani); `FrappeError::not_implemented(fitur)`;
+  `FrappeError::internal(err)` (500). `?` pada `sqlx::Error` dan `DbError` menghasilkan 500.
+- Body error v1 (`report_error`): `exception` (hanya System User, `allow_error_traceback`, bukan
+  `disable_traceback`, status != 404), `exc_type`, `exc` (DEV-1: berisi baris exception), `_server_messages`.
+  v2 (`/api/v2`): `{"errors":[{type, exception?, message...}]}`.
+- JSON vs HTML: `respond_as_json = (Accept ada dan (XHR atau "application/json" di Accept)) atau (path /api/ dan
+  Accept tidak diawali "text")`.
+
+## Pesan: `karat_core::messages`
+
+`MsgPrint::new("Saved").indicator("green").alert()`, `.title(..)`, `.as_table()`, `.as_list()`, `.raise(exc)`,
+`.primary_action(json)`, `.minimizable()`, `.wide()`, `.allow_dangerous_html()`. Urutan key entri
+`message_log`: `message`, `as_table`/`as_list`, `title`, `indicator`, `is_minimizable`, `alert`,
+`raise_exception`, `__frappe_exc_id`, `primary_action`, `wide`. `server_messages(&log)` membuat string berlapis
+dua. `clean_html` versi M1 (`S-HTTP-15`).
+
+## JSON: `karat_core::json` (D-11)
+
+| Fungsi | Untuk |
+| --- | --- |
+| `orjson_dumps(&Json)` | respons API, boot, `_server_messages` (kompak, urutan sisip, `1e+16`, UTF-8 mentah) |
+| `as_json_compact(&Json)` | `tabSessions.sessiondata`, `Version.data` (key terurut, `ensure_ascii`, float `repr`) |
+| `as_json(&Json)` | `frappe.as_json` default (indent 1) |
+| `py_json_dumps(&Json)` | `user_settings`, `last_known_versions` (`", "`/`": "`, `ensure_ascii`) |
+| `orjson_float`, `py_float_repr` | format float tunggal |
+
+`Value::to_json()` memberi tipe JSON oracle (Datetime `str()`, Time `format_timedelta` dengan quirk `1e-06`,
+NaN -> null). Diuji terhadap fixture Python oracle `crates/karat-core/tests/data/json_fixtures.json`
+(pembangkit: `gen_json_fixtures.py` di direktori yang sama).
+
+## `karat_core::AppFiles` (D-3)
+
+`state.apps` (root `KARAT_APPS`): `app_path(app, rel)` (= `frappe.get_app_path`), `repo_path`,
+`read_to_string(app, rel) -> Result<Option<String>>`, `read`, `exists`, `is_dir`, `apps()`. Path absolut, `..`,
+dan symlink yang keluar dari root ditolak (`AppFilesError::Escape`).
+
+## `AppState` dan uji
+
+- `AppState::new(AppConfig, Registry)` / `with_clock(.., Arc<dyn Clock>)`; field publik lewat `Deref`:
+  `sites`, `registry`, `session`, `apps`, `assets`, `clock`, `server_name`.
+- Uji router tanpa DB: `crates/karat-http/tests/common/mod.rs` (direktori sites sementara dengan DB yang tidak
+  bisa dihubungi, `karat_db::singles::prime`, `globals::prime_installed_apps`, `FixedClock`, `SessionLayer`
+  uji). Uji yang butuh DB: `KARAT_TEST_SITES=$PWD/var/sites-<nama>` (lihat `tests/db_pipeline.rs`), jangan
+  `karat_dev`.
+- Bantuan lain: `karat_core::random::generate_hash(len)` (CSPRNG, untuk sid/CSRF), `cookies::{quote, unquote,
+  http_date}`, `pystr::{truthy, cint, splitlines}`, `RequestHead::for_test`.
