@@ -155,6 +155,9 @@ pub trait PermBridge: Send + Sync + 'static {
     fn check_doctype_permission<'a>(&'a self, ctx: &'a mut Ctx, doctype: &'a str, ptype: &'a str) -> BoxFuture<'a, FrappeResult<()>>;
     fn list_values<'a>(&'a self, ctx: &'a mut Ctx, doctype: &'a str, fields: &'a [&'a str], filters: &'a Json)
         -> BoxFuture<'a, FrappeResult<Option<Vec<karat_db::Row>>>>;            // None = PermissionError ditelan
+    // Ditambah tahap S9 (perubahan kontrak terkunci, lihat bagian 15): Meta.get_masked_fields(parenttype) session user.
+    fn masked_fields<'a>(&'a self, ctx: &'a mut Ctx, meta: &'a DocMeta, parenttype: Option<&'a str>)
+        -> BoxFuture<'a, FrappeResult<Vec<String>>>;
 }
 pub struct AuthLog<'a> { pub subject: &'a str, pub user: &'a str, pub operation: &'a str, pub status: &'a str }
 pub trait AuthEvents: Send + Sync + 'static {
@@ -179,7 +182,8 @@ pub type ApiHandler = for<'a> fn(&'a mut Ctx, ApiArgs) -> BoxFuture<'a, MethodRe
 | `bridge::install(&Registry, &mut Ctx)` | dipanggil pipeline setiap request (sudah dipasang di `pipeline.rs:cycle`) |
 | `bridge::{perm_bridge, auth_events, method_caller}(&Ctx) -> Option<Arc<dyn ..>>` | baca dari `ctx.ext`; uji memasukkan sendiri `ctx.ext.insert(Arc::new(X) as Arc<dyn PermBridge>)` |
 | `call_method(ctx, method, args, kwargs) -> MethodResult` | lewat `MethodCaller` di `ctx.ext` (pipeline S11 memasangnya); tanpa caller: D-4 |
-| `bridge::list_values(ctx, doctype, fields, filters)` | lewat `PermBridge`; tanpa jembatan: D-4 (kanban S-META-04 sampai S9) |
+| `bridge::list_values(ctx, doctype, fields, filters)` | lewat `PermBridge`; tanpa jembatan: D-4. Dipakai `FormMeta.load_kanban_column_fields` (S9) |
+| `bridge::masked_fields(ctx, meta, parenttype)` (S9) | lewat `PermBridge::masked_fields`; tanpa jembatan: `[]` untuk Administrator atau meta tanpa field ber-`mask`, selain itu D-4. Dipakai `get_meta_bundle` (`FormMeta.as_dict`) |
 | `bridge::handle_does_not_exist_error(ctx, err) -> FrappeError` | `permissions.py:handle_does_not_exist_error`: `DoesNotExistError` ber-`doctype` + jembatan → `check_doctype_permission(doctype, "read")`; error darinya menggantikan. S11 memanggilnya di `handle_exception` |
 
 ## 7. Direncanakan tahap lain (bentuk final ditentukan pemilik)
@@ -192,6 +196,7 @@ pub type ApiHandler = for<'a> fn(&'a mut Ctx, ApiArgs) -> BoxFuture<'a, MethodRe
 | S7 (**selesai**) | `karat_db::query::{dbutil, dates, nested}`, filter `filters.rs`, `QueryEnv::log_message`, `karat_core::cast` (dipindah dari karat-meta), `Tx::{savepoint, rollback_to, release_savepoint, value_cache}` | Lihat bagian 11 |
 | S8 (selesai) | `karat_perm::{roles, rights, role, user_perm, share, check, errors, fields, query, cache, hooks, boot, bridge}`, `karat_sdk::perm_hooks::{HasPermissionHook, QueryConditionHook, register_has_permission, register_query_conditions}` | Lihat bagian 9 |
 | S10 (**selesai**, alat uji saja) | CLI `karat-difftest --property N [--seed HEX] [--property-spec F] [--property-only]` dan `karat-difftest gen [--check]`; `karat_difftest::property::{load_catalog, case_strategy, drive, Judge, LiveJudge, Report, failure_signature}`, `karat_difftest::generator::{Matrix, diff_tree, write_tree, validate_generated}`, `runner::Runner::{open_session, run_session_step, close_session}`, `scenario::PROPERTY_DIR`; CI `KARAT_PROPERTY_SELF_CASES` (200) dan `KARAT_PROPERTY_CASES` (1.000) di `scripts/ci.sh` | `docs/difftest.md` bagian "Property test (M2-D15)" dan "Generator matriks" |
+| S9 (**selesai**) | Integrasi permission jalur baca: `PermEnv` di reportview/Notification Log, getdoc/docinfo, `PermBridge::masked_fields`, kanban form meta, `get_current_user_permissions`, `karat_doc::load::not_found` | Lihat bagian 15 |
 | S11 | router `karat_http::api::route`, `api_handle`, `ParamType::Union(&[Atom])`, `MethodSpec::call`, `MethodCaller` registry | api.md 7.2–7.3 |
 | S12 (**selesai**) | `karat_auth::{authz::validate_auth, b64, crypto, hooks}`, `AuthEvents` di `karat-doc/src/activity_log.rs` | Lihat bagian 12 |
 | S13 (**selesai**) | `karat_meta::{clear_doctype_cache, metadata_version}`, cache `bootinfo` | Lihat bagian 13 |
@@ -596,6 +601,41 @@ pub async fn get_count_from_form(ctx: &mut Ctx) -> MethodResult;  // reportview.
 - Uji: `cargo test -p karat-db --lib query::` (fields, functions, labels, order, child_query, py) dan
   `cargo test -p karat-desk --lib reportview`; skenario `read/{fields,agg,order,child}` (27 file) terhadap Karat
   pribadi `KARAT_DB=karat_m2s06`, port 18106.
+
+## 15. Integrasi permission jalur baca (tahap S9, FR-PERM-1..7, FR-META-4, M2-D6, M2-D7)
+
+Semua jalur baca Desk memakai `karat-perm` untuk session user; Administrator juga lewat jalur yang sama (hook
+`permission_query_conditions` tetap dipanggil). `AdminQueryEnv` (karat-meta) sudah dihapus; `CtxEnv` tetap untuk
+`frappe.get_all`/pemanggil internal tanpa permission.
+
+| Upstream | Karat |
+| --- | --- |
+| `desk/reportview.py` `execute`/`get_count` | `DatabaseQuery{..}.execute/get_query(&mut karat_perm::PermEnv::new(ctx, None), ..)`; `fields *` = `karat_perm::fields::permitted_fields(ctx, dt, parenttype, &ctx.user, None, true)`; `validate_fields` permlevel = `fields::permlevel_access(ctx, &meta_field, "read", Some(data.doctype), user)` |
+| `notification_log.get_notification_logs` | `fields=["*"]` + `PermEnv` (hook Notification Log) |
+| `desk/form/load.py:getdoc` | `karat_perm::check_doctype_permission` + `ctx.clear_last_message()` + `[]` bila tidak ada; `karat_perm::check_permission(ctx, &doc, "read")`; `fields::apply_fieldlevel_read_permissions` -> `MaskedNames` (nilai mask truthy tidak dikoersi saat `as_dict`, `form/load.rs:restore_masked`) |
+| `get_docinfo` `permissions`/`shared` | `karat_perm::get_doc_permissions(ctx, doc, None, None).to_json()`, `karat_perm::share::get_users(ctx, doc)` |
+| `Document.load_from_db` tidak ada | `karat_doc::load::not_found(ctx, doctype, name) -> FrappeError` (`DoesNotExistError` ber-`doctype`, msgprint "X Y not found"); getpage memakai `not_found(ctx, "Page", name)` |
+| `Document.check_permission` (insert/save) | `karat_perm::check_permission` nyata; `validate_higher_perm_levels` non-Administrator D-4 (S-DOC-02, M3) |
+| `create_new.set_user_and_static_default_values`, `defaults.get_global_default` | User Permission session user (`karat_perm::get_user_permissions`, `user_perm::filter_allowed_docs_for_doctype`, `not_in_user_permission`) |
+| `FormMeta.as_dict` `masked_fields` | `karat_http::bridge::masked_fields(ctx, &meta, parenttype)` (child: `Some(doctype induk)`) |
+| `FormMeta.load_kanban_column_fields` | `karat_http::bridge::list_values(ctx, "Kanban Board", &["field_name"], {"reference_doctype": dt})`; `None` -> key tidak di-set |
+| boot `user` | `karat_desk::boot::user::{get_roles, active_domains, doctype_ptype_map, user_permissions}` membungkus `karat_perm::{get_roles, boot::active_domains, rights::doctype_ptype_map, get_user_permissions}`; `load_user` memakai `karat_perm::boot::build_permissions` |
+| `session_default_settings.get_session_default_values` | `karat_perm::user_perm::get_user_default(ctx, key, &ctx.user, &defaults)` |
+| `user_permission.get_current_user_permissions` | `karat_desk::misc::user_permission` (method baru) |
+
+- **Perubahan kontrak terkunci bagian 6**: `PermBridge::masked_fields` (metode wajib, tanpa implementasi bawaan)
+  ditambahkan karena `karat-meta` (`get_meta_bundle`) tidak boleh bergantung pada `karat-perm` (M2-D7) sedangkan
+  `FormMeta.as_dict` upstream menghitung `get_masked_fields` per session user. Implementasi: `karat_perm::Bridge`.
+- Pemasangan: `karat-cli` `reg.perm_bridge(Arc::new(karat_perm::Bridge))`. Uji di luar pipeline yang membangun form
+  meta (`get_form_meta`, `get_meta_bundle`, boot) wajib memasang jembatan:
+  `ctx.ext.insert(Arc::new(karat_perm::Bridge) as Arc<dyn karat_http::PermBridge>)` (karat-meta memakai
+  dev-dependency `karat-perm`; siklus dev-dependency diizinkan Cargo). Router uji seperti `karat serve` memanggil
+  `reg.perm_bridge(..)` juga.
+- Uji: unit `karat-doc` `defaults::tests` (User Permission default), `karat-desk` `form::load::tests`
+  (`restore_masked`), `karat-http` `bridge::tests::masked_fields_lewat_jembatan`; DB `karat-desk --test boot_db`,
+  `--test pool_db`, `karat-meta --test meta_db/cache_redis/meta_cache_added` (`KARAT_TEST_SITES`). Skenario
+  `scenarios/read/perm/` (29 file; 2 di antaranya milestone M5 karena docinfo Comment S-DOC-10 dan child virtual User
+  S-DOC-01) dan `scenarios/read/meta/getdoctype_user_*` (3 file).
 
 ## Uji dan lingkungan
 
