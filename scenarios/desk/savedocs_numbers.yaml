@@ -1,0 +1,147 @@
+# savedocs dengan teks angka yang lolos `float()`/`int()` Python tetapi bukan digit ASCII, dan dengan nilai
+# float tak hingga/NaN (temuan review M1 DOC-3 dan DOC-1, FR-DOC-10).
+#
+# DOC-3: `utils/data.py:flt` dan `cint` memanggil `float(s)`/`int(s)`, yang menormalkan digit desimal Unicode
+# (kategori Nd) dan spasi Unicode lebih dulu (`_PyUnicode_TransformDecimalAndSpaceToASCII`). Oracle menyimpan
+# qty "１２３" sebagai 123 dan rate "١٢.5" sebagai 12.5; Karat M1 menyimpan 0.
+#
+# DOC-1: `flt("inf")` = `float("inf")` lolos validasi, lalu `MySQLdb/converters.py:Float2Str` menolaknya saat
+# query di-escape: 500 `MySQLdb.ProgrammingError: inf can not be used with MySQL`, tidak ada yang tersimpan.
+# Karat M1 menyimpan 0 (dan Version "Rp inf," saat update).
+name: desk/savedocs_numbers
+as: Administrator
+vars:
+  title: e2e-difftest-numbers
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: insert dengan digit full-width, Arab-Indik, underscore, dan spasi Unicode
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          doctype: KT Simple
+          name: new-kt-simple-difftestnum
+          __islocal: 1
+          __unsaved: 1
+          title: "${title}"
+          qty: "１２３"
+          rate: "١٢.5"
+          amount: " １_０ "
+        action: Save
+    expect_same: [status, headers.content-type, body, raw]
+    capture:
+      docname: body.docs[0].name
+
+  - name: getdoc setelah insert
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers: { X-Frappe-Doctype: KT%20Simple }
+      query: { doctype: KT Simple, name: "${docname}", _: "1796610078401" }
+    expect_same: [status, body, raw]
+    capture:
+      creation: body.docs[0].creation
+      modified: body.docs[0].modified
+    db_check:
+      - { table: tabKT Simple, where: "name = '${docname}'" }
+
+  - name: update dengan digit Devanagari dan spasi ideografis
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          name: "${docname}"
+          owner: Administrator
+          creation: "${creation}"
+          modified: "${modified}"
+          modified_by: Administrator
+          docstatus: 0
+          idx: 0
+          title: "${title}"
+          qty: "　४२　"
+          rate: "१.२५"
+          amount: "１e２"
+          status: Open
+          doctype: KT Simple
+          __unsaved: 1
+        action: Save
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${docname}'" }
+      - { table: tabVersion, where: "docname = '${docname}'" }
+
+  - name: getdoc setelah update
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers: { X-Frappe-Doctype: KT%20Simple }
+      query: { doctype: KT Simple, name: "${docname}", _: "1796610078402" }
+    expect_same: [status, body, raw]
+    capture:
+      modified2: body.docs[0].modified
+
+  - name: update rate inf ditolak ProgrammingError, Version tidak ditulis
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          name: "${docname}"
+          owner: Administrator
+          creation: "${creation}"
+          modified: "${modified2}"
+          modified_by: Administrator
+          docstatus: 0
+          idx: 0
+          title: "${title}"
+          qty: 42
+          rate: "inf"
+          amount: 100
+          status: Open
+          doctype: KT Simple
+          __unsaved: 1
+        action: Save
+    expect_same: [status, headers.content-type, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${docname}'" }
+      - { table: tabVersion, where: "docname = '${docname}'" }
+
+  - name: insert rate inf ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-difftestinf, __islocal: 1, title: "${title}-inf", rate: "inf" }
+        action: Save
+    expect_same: [status, headers.content-type, body, raw]
+
+  - name: insert rate nan ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-difftestnan, __islocal: 1, title: "${title}-inf", rate: "nan" }
+        action: Save
+    expect_same: [status, headers.content-type, body, raw]
+
+  - name: insert amount -Infinity ditolak, tidak ada baris tersimpan
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-difftestninf, __islocal: 1, title: "${title}-inf", qty: 1, amount: "-Infinity" }
+        action: Save
+    expect_same: [status, headers.content-type, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "title = '${title}-inf'" }

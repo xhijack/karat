@@ -343,7 +343,7 @@ fieldname Table.
 | `validate::{validate_mandatory, validate_selects, validate_length, validate_set_only_once, sanitize_content, get_datetime, strip_html, has_html_tags, ...}` | `Document._validate` dan pembantunya; D-8 di `sanitize_content` |
 | `version::{get_diff, diff_docs, save_version}` | `version.py:get_diff` (semantik `!=` Python, nilai truthy di-`get_formatted`), `Version.set_diff` (`as_json_compact`), `set_impersonator` |
 | `format::{FormatSettings::load, fmt_money, format_date, format_value, get_formatted, NumberFormat}` | `utils/formatters.py:format_value`, `utils/data.py:fmt_money`/`format_date`, `locale.py:get_number_format`, `meta.py:get_field_precision` |
-| `num::{flt, flt_prec, cint, rounded, RoundingMethod, py_round}` | `utils/data.py:flt`/`cint`/`rounded` (tiga metode pembulatan) |
+| `num::{flt, flt_prec, cint, rounded, rounded_checked, RoundingMethod, py_round}` | `utils/data.py:flt`/`cint`/`rounded` (tiga metode pembulatan). `rounded_checked` = None bila upstream melempar (`math.floor` pada nilai tak hingga/NaN untuk Banker's dan legacy); `flt_prec` lalu memberi 0.0 seperti `flt` |
 | `defaults::{get_defaults_for, get_defaults, get_default, get_global_default, new_doc_template, now_str}` | `defaults.py`, `frappe.db.get_default`, `model/create_new.py`, `utils/data.py:now` |
 | `controller::is_plain(meta, Use)`, `guard::check_save` | controller kosong (S-DOC-01) dan pagar fail-closed efek samping simpan (S-DOC-08) |
 
@@ -464,4 +464,10 @@ dan symlink yang keluar dari root ditolak (`AppFilesError::Escape`).
   uji). Uji yang butuh DB: `KARAT_TEST_SITES=$PWD/var/sites-<nama>` (lihat `tests/db_pipeline.rs`), jangan
   `karat_dev`.
 - Bantuan lain: `karat_core::random::generate_hash(len)` (CSPRNG, untuk sid/CSRF), `cookies::{quote, unquote,
-  http_date}`, `pystr::{truthy, cint, splitlines}`, `RequestHead::for_test`.
+  http_date}`, `pystr::{truthy, cint, cint_str, splitlines}`, `RequestHead::for_test`.
+- `karat_core::pystr::{py_float_str, py_int_str}` = `float(str)`/`int(str)` Python, termasuk digit desimal dan spasi
+  Unicode (`to_ascii_decimal` = `_PyUnicode_TransformDecimalAndSpaceToASCII`, tabel Unicode 16.0 seperti Python
+  3.14 oracle). Dipakai `num::flt`/`cint` dan `pystr::cint_str`.
+- Nilai bind `Value::Float` tak hingga/NaN ditolak `karat_db::sql`/`execute` sebelum query dikirim:
+  `DbError::NonFiniteFloat` -> 500 `MySQLdb.ProgrammingError: inf can not be used with MySQL`
+  (`ExcType::ProgrammingError`, `MySQLdb/converters.py:Float2Str`).

@@ -16,7 +16,7 @@ pub use decode::{Row, decode_row};
 pub use karat_core::Tx;
 pub use sites::{ACQUIRE_TIMEOUT, DEFAULT_MAX_CONNECTIONS, Sites, site_exists};
 
-use karat_core::{FrappeError, Value};
+use karat_core::{ExcType, FrappeError, Value};
 use sqlx::mysql::MySqlArguments;
 use sqlx::query::Query;
 use sqlx::{MySql, MySqlConnection};
@@ -38,6 +38,10 @@ pub enum DbError {
     NoDbName(String),
     #[error("nilai bind sea-query tidak didukung: {0}")]
     UnsupportedBind(String),
+    /// `MySQLdb/converters.py:Float2Str`: `inf`, `-inf`, dan `nan` ditolak sebelum query dikirim
+    /// (`ProgrammingError("%s can not be used with MySQL" % repr(o))`). Isi = `repr(float)`.
+    #[error("{0} can not be used with MySQL")]
+    NonFiniteFloat(&'static str),
 }
 
 pub type Result<T, E = DbError> = std::result::Result<T, E>;
@@ -70,7 +74,22 @@ impl DbError {
 impl From<DbError> for FrappeError {
     fn from(err: DbError) -> Self {
         tracing::error!(error = %err, "error database");
-        FrappeError::internal(err)
+        match err {
+            DbError::NonFiniteFloat(_) => {
+                FrappeError::new(ExcType::ProgrammingError, err.to_string())
+            }
+            other => FrappeError::internal(other),
+        }
+    }
+}
+
+/// `repr(float)` untuk nilai yang ditolak `Float2Str`, None bila nilainya hingga.
+fn non_finite_repr(v: &Value) -> Option<&'static str> {
+    match v {
+        Value::Float(f) if f.is_nan() => Some("nan"),
+        Value::Float(f) if f.is_infinite() && *f > 0.0 => Some("inf"),
+        Value::Float(f) if f.is_infinite() => Some("-inf"),
+        _ => None,
     }
 }
 
@@ -91,20 +110,26 @@ pub fn bind_value<'q>(
     }
 }
 
-fn build<'q>(query: &str, params: &'q [Value]) -> Query<'q, MySql, MySqlArguments> {
+fn build<'q>(query: &str, params: &'q [Value]) -> Result<Query<'q, MySql, MySqlArguments>> {
+    // MySQLdb meng-escape semua parameter sebelum query dikirim; float tak hingga/NaN gagal di sana
+    // (`cursors.py:_mogrify` -> `converters.py:Float2Str`), jadi tidak ada statement yang sampai ke MariaDB.
+    if let Some(repr) = params.iter().find_map(non_finite_repr) {
+        return Err(DbError::NonFiniteFloat(repr));
+    }
     // Teks SQL hanya dirangkai dari identifier yang sudah dicocokkan ke meta; nilai selalu lewat bind (NFR-1).
     let mut q = sqlx::query(sqlx::AssertSqlSafe(query.to_owned()));
     for p in params {
         q = bind_value(q, p);
     }
-    q
+    Ok(q)
 }
 
 /// `frappe.db.sql(query, values, as_dict=True)` di dalam transaksi request: placeholder `?`, hasil berupa baris
 /// dinamis. Dihitung untuk span NFR-4.
 pub async fn sql(tx: &mut Tx, query: &str, params: &[Value]) -> Result<Vec<Row>> {
     let started = Instant::now();
-    let rows = build(query, params).fetch_all(tx.conn().await?).await;
+    let q = build(query, params)?;
+    let rows = q.fetch_all(tx.conn().await?).await;
     tx.record_query(query, started.elapsed(), false);
     rows?.iter().map(decode_row).collect()
 }
@@ -112,7 +137,8 @@ pub async fn sql(tx: &mut Tx, query: &str, params: &[Value]) -> Result<Vec<Row>>
 /// Statement tanpa hasil di dalam transaksi request; jumlah baris terdampak.
 pub async fn execute(tx: &mut Tx, query: &str, params: &[Value]) -> Result<u64> {
     let started = Instant::now();
-    let res = build(query, params).execute(tx.conn().await?).await;
+    let q = build(query, params)?;
+    let res = q.execute(tx.conn().await?).await;
     tx.record_query(query, started.elapsed(), true);
     Ok(res?.rows_affected())
 }
@@ -123,7 +149,7 @@ pub async fn sql_conn(
     query: &str,
     params: &[Value],
 ) -> Result<Vec<Row>> {
-    let rows = build(query, params).fetch_all(conn).await?;
+    let rows = build(query, params)?.fetch_all(conn).await?;
     rows.iter().map(decode_row).collect()
 }
 
@@ -133,7 +159,7 @@ pub async fn execute_conn(
     query: &str,
     params: &[Value],
 ) -> Result<u64> {
-    Ok(build(query, params).execute(conn).await?.rows_affected())
+    Ok(build(query, params)?.execute(conn).await?.rows_affected())
 }
 
 /// Kutip identifier MariaDB dengan backtick. Pemanggil tetap wajib mencocokkan nama ke meta (FR-DB-4).
@@ -150,6 +176,28 @@ pub fn table_name(doctype: &str) -> String {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    /// DOC-1: `MySQLdb.ProgrammingError: inf can not be used with MySQL` (500), sebelum query dikirim.
+    #[test]
+    fn float_tak_hingga_ditolak_seperti_mysqldb() {
+        for (f, repr) in [
+            (f64::INFINITY, "inf"),
+            (f64::NEG_INFINITY, "-inf"),
+            (f64::NAN, "nan"),
+        ] {
+            let params = [Value::Int(1), Value::Float(f)];
+            let err = build("select ?, ?", &params).err().unwrap();
+            assert!(matches!(err, DbError::NonFiniteFloat(r) if r == repr));
+            let e = FrappeError::from(DbError::NonFiniteFloat(repr));
+            assert_eq!(e.exc, ExcType::ProgrammingError);
+            assert_eq!(e.http_status_code(), 500);
+            assert_eq!(
+                e.exception_line(),
+                format!("MySQLdb.ProgrammingError: {repr} can not be used with MySQL")
+            );
+        }
+        assert!(build("select ?", &[Value::Float(1e308)]).is_ok());
+    }
 
     /// Butuh DB dev (`make karat-env`); dilewati bila KARAT_SITES tidak diset.
     #[tokio::test]

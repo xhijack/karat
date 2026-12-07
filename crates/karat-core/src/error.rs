@@ -144,6 +144,10 @@ exc_types! {
     JSONDecodeError => ("json.decoder", Some(E::ValueError), None),
     /// `orjson.loads` gagal (`utils/data.py:parse_json`); subkelas `json.JSONDecodeError`, `exc_type` sama.
     OrjsonJSONDecodeError as "JSONDecodeError" => ("orjson", Some(E::JSONDecodeError), None),
+
+    // mysqlclient (`MySQLdb._exceptions`, ditampilkan traceback sebagai `MySQLdb.<Kelas>`).
+    /// `MySQLdb.ProgrammingError`, mis. `converters.py:Float2Str` untuk `inf`/`nan`.
+    ProgrammingError => ("MySQLdb", Some(E::Exception), None),
 }
 
 impl ExcType {

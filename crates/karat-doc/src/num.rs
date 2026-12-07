@@ -32,58 +32,7 @@ impl RoundingMethod {
     }
 }
 
-/// `float(s)` Python untuk `str`: spasi di tepi diabaikan, `_` hanya di antara digit, `inf`/`nan`.
-pub fn py_float_str(s: &str) -> Option<f64> {
-    let t = s.trim();
-    if t.is_empty() {
-        return None;
-    }
-    let cleaned = strip_digit_underscores(t)?;
-    let lower = cleaned.to_ascii_lowercase();
-    let unsigned = lower.trim_start_matches(['+', '-']);
-    if !matches!(unsigned, "inf" | "infinity" | "nan")
-        && !unsigned
-            .chars()
-            .all(|c| c.is_ascii_digit() || matches!(c, '.' | 'e' | '+' | '-'))
-    {
-        return None;
-    }
-    cleaned.parse::<f64>().ok()
-}
-
-/// `int(s)` Python untuk `str`: tanda opsional, digit dengan `_` di antara digit.
-pub fn py_int_str(s: &str) -> Option<i64> {
-    let t = s.trim();
-    let cleaned = strip_digit_underscores(t)?;
-    let digits = cleaned.trim_start_matches(['+', '-']);
-    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
-        return None;
-    }
-    cleaned.parse::<i64>().ok()
-}
-
-/// Buang `_` yang diapit digit (PEP 515); `_` di tempat lain membuat literal tidak valid.
-fn strip_digit_underscores(s: &str) -> Option<String> {
-    if !s.contains('_') {
-        return Some(s.to_owned());
-    }
-    let chars: Vec<char> = s.chars().collect();
-    let mut out = String::with_capacity(s.len());
-    for (i, &c) in chars.iter().enumerate() {
-        if c == '_' {
-            let before = i.checked_sub(1).and_then(|j| chars.get(j));
-            let after = chars.get(i + 1);
-            if !(before.is_some_and(char::is_ascii_digit)
-                && after.is_some_and(char::is_ascii_digit))
-            {
-                return None;
-            }
-            continue;
-        }
-        out.push(c);
-    }
-    Some(out)
-}
+pub use karat_core::pystr::{py_float_str, py_int_str};
 
 /// `flt(s)` tanpa presisi: `None` -> 0.0, koma dibuang dari string, `float(s)`, gagal -> 0.0.
 pub fn flt(v: &Value) -> f64 {
@@ -101,9 +50,10 @@ pub fn flt(v: &Value) -> f64 {
     }
 }
 
-/// `flt(s, precision, rounding_method)`.
+/// `flt(s, precision, rounding_method)`. `rounded` yang gagal (`math.floor` pada nilai tak hingga/NaN di
+/// `_bankers_rounding` dan `_bankers_rounding_legacy`: `OverflowError`/`ValueError`) ditelan `flt` menjadi 0.0.
 pub fn flt_prec(v: &Value, precision: i64, method: RoundingMethod) -> f64 {
-    rounded(flt(v), precision, method)
+    rounded_checked(flt(v), precision, method).unwrap_or(0.0)
 }
 
 /// `cint(s)`: `int(s)`, lalu `int(float(s))`, gagal -> 0.
@@ -162,12 +112,21 @@ fn ulp(x: f64) -> f64 {
     x.next_up() - x
 }
 
-/// `rounded(num, precision, rounding_method)`.
+/// `rounded(num, precision, rounding_method)` untuk nilai yang tidak membuat upstream melempar exception (lihat
+/// [`rounded_checked`]); selain itu nilai masukan dikembalikan apa adanya.
 pub fn rounded(num: f64, precision: i64, method: RoundingMethod) -> f64 {
+    rounded_checked(num, precision, method).unwrap_or(num)
+}
+
+/// `rounded(num, precision, rounding_method)`. None bila upstream melempar: `_bankers_rounding` dan
+/// `_bankers_rounding_legacy` memanggil `math.floor` pada nilai yang sudah dikali `10**precision` dan
+/// dibulatkan; nilai tak hingga (`OverflowError`) atau NaN (`ValueError`) gagal di sana. `_round_away_from_zero`
+/// tidak memanggil `math.floor` untuk nilai tak hingga, jadi `inf`/`nan` dikembalikan.
+pub fn rounded_checked(num: f64, precision: i64, method: RoundingMethod) -> Option<f64> {
     match method {
         RoundingMethod::Bankers => bankers_rounding(num, precision),
         RoundingMethod::BankersLegacy => bankers_rounding_legacy(num, precision),
-        RoundingMethod::Commercial => round_away_from_zero(num, precision),
+        RoundingMethod::Commercial => Some(round_away_from_zero(num, precision)),
     }
 }
 
@@ -176,16 +135,19 @@ fn multiplier(precision: i64) -> f64 {
     10f64.powf(precision as f64)
 }
 
-/// `_bankers_rounding(num, precision)`.
-fn bankers_rounding(num: f64, precision: i64) -> f64 {
+/// `_bankers_rounding(num, precision)`; None = `math.floor` gagal (nilai tak hingga atau NaN).
+fn bankers_rounding(num: f64, precision: i64) -> Option<f64> {
     if num == 0.0 {
-        return 0.0;
+        return Some(0.0);
     }
     let sign = if num < 0.0 { -1.0 } else { 1.0 };
     let m = multiplier(precision);
     let mut n = py_round(num.abs() * m, 12);
     if n == 0.0 {
-        return 0.0;
+        return Some(0.0);
+    }
+    if !n.is_finite() {
+        return None;
     }
     let floor_num = n.floor();
     let decimal_part = n - floor_num;
@@ -199,14 +161,17 @@ fn bankers_rounding(num: f64, precision: i64) -> f64 {
     } else {
         py_round0(n)
     };
-    sign * n / m
+    Some(sign * n / m)
 }
 
-/// `_bankers_rounding_legacy(num, precision)`. Dengan presisi 0 upstream mengembalikan `int`; di sini tetap f64
-/// bernilai bulat.
-fn bankers_rounding_legacy(num: f64, precision: i64) -> f64 {
+/// `_bankers_rounding_legacy(num, precision)`; None = `math.floor` gagal (nilai tak hingga atau NaN). Dengan
+/// presisi 0 upstream mengembalikan `int`; di sini tetap f64 bernilai bulat.
+fn bankers_rounding_legacy(num: f64, precision: i64) -> Option<f64> {
     let m = multiplier(precision);
     let mut n = py_round(if precision != 0 { num * m } else { num }, 8);
+    if !n.is_finite() {
+        return None;
+    }
     let floor_num = n.floor();
     let decimal_part = n - floor_num;
     if precision == 0 && decimal_part == 0.5 {
@@ -220,7 +185,7 @@ fn bankers_rounding_legacy(num: f64, precision: i64) -> f64 {
     } else {
         n = py_round0(n);
     }
-    if precision != 0 { n / m } else { n }
+    Some(if precision != 0 { n / m } else { n })
 }
 
 /// `_round_away_from_zero(num, precision)`.
@@ -331,6 +296,25 @@ mod tests {
         assert_eq!(cint(&Value::from("inf")), 0);
         assert_eq!(cint(&Value::Float(2.7)), 2);
         assert_eq!(cint(&Value::Json(serde_json::json!(true))), 1);
+    }
+
+    /// DOC-1: `flt("inf", 2)` = 0.0 untuk Banker's dan legacy (`math.floor(inf)` -> `OverflowError` ditelan
+    /// `flt`), tetapi `inf` untuk Commercial (`round(inf + inf)`). Juga nilai hingga yang meluap saat dikali
+    /// `10**precision`.
+    #[test]
+    fn flt_presisi_nilai_tak_hingga() {
+        for m in [RoundingMethod::Bankers, RoundingMethod::BankersLegacy] {
+            for s in ["inf", "-inf", "nan", "Infinity"] {
+                assert_eq!(flt_prec(&Value::from(s), 2, m), 0.0, "{s} {m:?}");
+            }
+            assert_eq!(flt_prec(&Value::Float(1e308), 9, m), 0.0, "{m:?}");
+            assert_eq!(rounded_checked(f64::INFINITY, 0, m), None);
+        }
+        let c = RoundingMethod::Commercial;
+        assert_eq!(flt_prec(&Value::from("inf"), 2, c), f64::INFINITY);
+        assert_eq!(flt_prec(&Value::from("-inf"), 2, c), f64::NEG_INFINITY);
+        assert!(flt_prec(&Value::from("nan"), 2, c).is_nan());
+        assert!(flt(&Value::from("inf")).is_infinite());
     }
 
     #[test]
