@@ -1,10 +1,12 @@
 //! Trait controller, registry hook, manifest app
 //!
 //! Titik komposisi (docs/m1/decisions.md, "Kontrak antar-tahap"): `karat-cli` memanggil [`register`].
-//! Manifest hooks (D-12, [`hooks`]) mendaftarkan `override_whitelisted_methods` lewat `Registry`. `karat-http`
+//! Manifest hooks (D-12, [`hooks`]) mendaftarkan `override_whitelisted_methods` lewat `Registry`. Hook permission
+//! Rust (`has_permission`, `permission_query_conditions`; FR-PERM-6) didaftarkan di [`perm_hooks`]. `karat-http`
 //! tidak boleh bergantung pada crate ini (siklus).
 
 pub mod hooks;
+pub mod perm_hooks;
 
 /// Daftarkan hook yang dibaca lapisan HTTP: `override_whitelisted_methods` (`frappe/__init__.py:
 /// override_whitelisted_method`: `get_hooks("override_whitelisted_methods", {}).get(cmd, [cmd])[-1]`).
