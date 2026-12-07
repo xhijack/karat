@@ -1,0 +1,347 @@
+//! Kelas exception Frappe dan pemetaannya ke status HTTP (FR-API-5).
+//!
+//! Port `frappe/exceptions.py`: setiap kelas punya nama (`exc_type` di body error), modul (untuk baris
+//! `exception`), induk, dan `http_status_code` yang diwarisi bila kelas itu tidak menimpanya (Python mencari
+//! atribut kelas lewat MRO). Ditambah kelas builtin Python yang terlihat dari luar (`TypeError` 500,
+//! `AttributeError` 500, dst.) dan `NotImplementedError` untuk konvensi D-4.
+
+use crate::messages::Message;
+use std::fmt;
+
+macro_rules! exc_types {
+    ($( $(#[$doc:meta])* $variant:ident => ($module:literal, $parent:expr, $status:expr) ),* $(,)?) => {
+        /// Satu kelas exception (`type(e)`).
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        #[allow(clippy::enum_variant_names)]
+        pub enum ExcType {
+            $( $(#[$doc])* $variant, )*
+        }
+
+        impl ExcType {
+            /// Semua kelas yang dikenal, urut seperti `frappe/exceptions.py` lalu builtin.
+            pub const ALL: &'static [ExcType] = &[$(ExcType::$variant),*];
+
+            /// `type(e).__name__`, nilai `exc_type`.
+            pub fn name(self) -> &'static str {
+                match self { $(ExcType::$variant => stringify!($variant),)* }
+            }
+
+            /// `type(e).__module__`.
+            pub fn module(self) -> &'static str {
+                match self { $(ExcType::$variant => $module,)* }
+            }
+
+            /// Kelas induk (None untuk akar yang tidak relevan, mis. `Exception`).
+            pub fn parent(self) -> Option<ExcType> {
+                match self { $(ExcType::$variant => $parent,)* }
+            }
+
+            /// `http_status_code` yang didefinisikan kelas itu sendiri (bukan warisan).
+            fn own_status(self) -> Option<u16> {
+                match self { $(ExcType::$variant => $status,)* }
+            }
+        }
+    };
+}
+
+use ExcType as E;
+
+exc_types! {
+    // frappe/exceptions.py, urutan file.
+    SiteNotSpecifiedError => ("frappe.exceptions", Some(E::Exception), None),
+    DatabaseModificationError => ("frappe.exceptions", Some(E::Exception), None),
+    UrlSchemeNotSupported => ("frappe.exceptions", Some(E::Exception), None),
+    ValidationError => ("frappe.exceptions", Some(E::Exception), Some(417)),
+    FrappeTypeError => ("frappe.exceptions", Some(E::TypeError), Some(417)),
+    AuthenticationError => ("frappe.exceptions", Some(E::Exception), Some(401)),
+    SessionExpired => ("frappe.exceptions", Some(E::Exception), Some(401)),
+    PermissionError => ("frappe.exceptions", Some(E::Exception), Some(403)),
+    DoesNotExistError => ("frappe.exceptions", Some(E::ValidationError), Some(404)),
+    PageDoesNotExistError => ("frappe.exceptions", Some(E::ValidationError), Some(404)),
+    NameError => ("frappe.exceptions", Some(E::Exception), Some(409)),
+    OutgoingEmailError => ("frappe.exceptions", Some(E::Exception), Some(501)),
+    SessionStopped => ("frappe.exceptions", Some(E::Exception), Some(503)),
+    UnsupportedMediaType => ("frappe.exceptions", Some(E::Exception), Some(415)),
+    RequestToken => ("frappe.exceptions", Some(E::Exception), Some(200)),
+    /// `Redirect(http_status_code=301)`: status per instance, default 301.
+    Redirect => ("frappe.exceptions", Some(E::Exception), Some(301)),
+    CSRFTokenError => ("frappe.exceptions", Some(E::Exception), Some(400)),
+    TooManyRequestsError => ("frappe.exceptions", Some(E::Exception), Some(429)),
+    ServiceUnavailableError => ("frappe.exceptions", Some(E::Exception), Some(503)),
+    ImproperDBConfigurationError => ("frappe.exceptions", Some(E::Exception), None),
+    DuplicateEntryError => ("frappe.exceptions", Some(E::NameError), None),
+    DataError => ("frappe.exceptions", Some(E::ValidationError), None),
+    UnknownDomainError => ("frappe.exceptions", Some(E::Exception), None),
+    MappingMismatchError => ("frappe.exceptions", Some(E::ValidationError), None),
+    InvalidStatusError => ("frappe.exceptions", Some(E::ValidationError), None),
+    MandatoryError => ("frappe.exceptions", Some(E::ValidationError), None),
+    NonNegativeError => ("frappe.exceptions", Some(E::ValidationError), None),
+    InvalidSignatureError => ("frappe.exceptions", Some(E::ValidationError), None),
+    RateLimitExceededError => ("frappe.exceptions", Some(E::ValidationError), Some(429)),
+    CannotChangeConstantError => ("frappe.exceptions", Some(E::ValidationError), None),
+    CharacterLengthExceededError => ("frappe.exceptions", Some(E::ValidationError), None),
+    UpdateAfterSubmitError => ("frappe.exceptions", Some(E::ValidationError), None),
+    LinkValidationError => ("frappe.exceptions", Some(E::ValidationError), None),
+    CancelledLinkError => ("frappe.exceptions", Some(E::LinkValidationError), None),
+    DocstatusTransitionError => ("frappe.exceptions", Some(E::ValidationError), None),
+    TimestampMismatchError => ("frappe.exceptions", Some(E::ValidationError), None),
+    EmptyTableError => ("frappe.exceptions", Some(E::ValidationError), None),
+    LinkExistsError => ("frappe.exceptions", Some(E::ValidationError), None),
+    InvalidEmailAddressError => ("frappe.exceptions", Some(E::ValidationError), None),
+    InvalidNameError => ("frappe.exceptions", Some(E::ValidationError), None),
+    InvalidPhoneNumberError => ("frappe.exceptions", Some(E::ValidationError), None),
+    TemplateNotFoundError => ("frappe.exceptions", Some(E::ValidationError), None),
+    UniqueValidationError => ("frappe.exceptions", Some(E::ValidationError), None),
+    AppNotInstalledError => ("frappe.exceptions", Some(E::ValidationError), None),
+    /// Subkelas `werkzeug.exceptions.NotFound`: dijawab halaman HTML Werkzeug 404, bukan body JSON.
+    IncorrectSitePath => ("frappe.exceptions", None, Some(404)),
+    ImplicitCommitError => ("frappe.exceptions", Some(E::ValidationError), None),
+    RetryBackgroundJobError => ("frappe.exceptions", Some(E::Exception), None),
+    DocumentLockedError => ("frappe.exceptions", Some(E::ValidationError), None),
+    CircularLinkingError => ("frappe.exceptions", Some(E::ValidationError), None),
+    SecurityException => ("frappe.exceptions", Some(E::Exception), None),
+    InvalidColumnName => ("frappe.exceptions", Some(E::ValidationError), None),
+    IncompatibleApp => ("frappe.exceptions", Some(E::ValidationError), None),
+    InvalidDates => ("frappe.exceptions", Some(E::ValidationError), None),
+    DataTooLongException => ("frappe.exceptions", Some(E::ValidationError), None),
+    FileAlreadyAttachedException => ("frappe.exceptions", Some(E::Exception), None),
+    DocumentAlreadyRestored => ("frappe.exceptions", Some(E::ValidationError), None),
+    AttachmentLimitReached => ("frappe.exceptions", Some(E::ValidationError), None),
+    QueryTimeoutError => ("frappe.exceptions", Some(E::Exception), None),
+    QueryDeadlockError => ("frappe.exceptions", Some(E::Exception), None),
+    InReadOnlyMode => ("frappe.exceptions", Some(E::ValidationError), Some(503)),
+    SessionBootFailed => ("frappe.exceptions", Some(E::ValidationError), Some(500)),
+    QueueOverloaded => ("frappe.exceptions", Some(E::ValidationError), Some(503)),
+    PrintFormatError => ("frappe.exceptions", Some(E::ValidationError), None),
+    DocumentAccessNotAllowedError => ("frappe.exceptions", Some(E::ValidationError), None),
+    TooManyWritesError => ("frappe.exceptions", Some(E::Exception), None),
+    InvalidAuthorizationHeader => ("frappe.exceptions", Some(E::CSRFTokenError), None),
+    InvalidAuthorizationPrefix => ("frappe.exceptions", Some(E::CSRFTokenError), None),
+    InvalidAuthorizationToken => ("frappe.exceptions", Some(E::CSRFTokenError), None),
+    InvalidDatabaseFile => ("frappe.exceptions", Some(E::ValidationError), None),
+    ExecutableNotFound => ("frappe.exceptions", Some(E::FileNotFoundError), None),
+    InvalidRoundingMethod => ("frappe.exceptions", Some(E::FileNotFoundError), None),
+    InvalidRemoteException => ("frappe.exceptions", Some(E::Exception), None),
+    LinkExpired => ("frappe.exceptions", Some(E::ValidationError), Some(410)),
+    CommandFailedError => ("frappe.exceptions", Some(E::Exception), None),
+
+    // Builtin Python yang terlihat dari luar.
+    /// Akar. Dipakai juga untuk error internal Karat (DB, IO) yang di oracle menjadi exception non-Frappe 500.
+    Exception => ("builtins", None, None),
+    TypeError => ("builtins", Some(E::Exception), None),
+    AttributeError => ("builtins", Some(E::Exception), None),
+    KeyError => ("builtins", Some(E::Exception), None),
+    ValueError => ("builtins", Some(E::Exception), None),
+    FileNotFoundError => ("builtins", Some(E::Exception), None),
+    /// D-4: fitur yang belum didukung Karat (501 dari override Karat, bukan dari Python).
+    NotImplementedError => ("builtins", Some(E::Exception), Some(501)),
+    /// `ZoneInfo(<zona tidak dikenal>)` di `utils/data.py:now_datetime`.
+    ZoneInfoNotFoundError => ("zoneinfo", Some(E::KeyError), None),
+}
+
+impl ExcType {
+    /// `getattr(e, "http_status_code", 500)`: atribut kelas sendiri, lalu warisan, default 500.
+    pub fn http_status_code(self) -> u16 {
+        let mut cur = Some(self);
+        while let Some(t) = cur {
+            if let Some(s) = t.own_status() {
+                return s;
+            }
+            cur = t.parent();
+        }
+        500
+    }
+
+    /// `isinstance(e, other)`.
+    pub fn is_a(self, other: ExcType) -> bool {
+        let mut cur = Some(self);
+        while let Some(t) = cur {
+            if t == other {
+                return true;
+            }
+            cur = t.parent();
+        }
+        false
+    }
+
+    /// Nama berkualifikasi seperti baris terakhir traceback: `frappe.exceptions.ValidationError`, `TypeError`.
+    pub fn qualified_name(self) -> String {
+        match self.module() {
+            "builtins" => self.name().to_owned(),
+            m => format!("{m}.{}", self.name()),
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<ExcType> {
+        Self::ALL.iter().copied().find(|t| t.name() == name)
+    }
+}
+
+impl fmt::Display for ExcType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// Exception yang dilempar handler, setara instance exception Python.
+///
+/// Dua cara membuatnya:
+///
+/// - [`crate::Ctx::throw`] (disarankan): pesan langsung masuk `ctx.message_log`, persis
+///   `frappe.throw` (`utils/messages.py:msgprint` dengan `raise_exception`).
+/// - [`FrappeError::throw`] tanpa `Ctx`: pesan disimpan di error dan dimasukkan ke `message_log` oleh lapisan
+///   HTTP saat error ditangani. Urutannya sama selama tidak ada pesan lain di antara lempar dan tangkap.
+///
+/// [`FrappeError::new`] setara `raise frappe.X(msg)` tanpa `msgprint` (tidak ada `_server_messages`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FrappeError {
+    pub exc: ExcType,
+    /// `str(e)`: isi baris `exception` setelah `Kelas: `.
+    pub message: String,
+    /// `e.__frappe_exc_id` bila dilempar lewat `throw`.
+    pub exc_id: Option<String>,
+    /// Status per instance (hanya `Redirect`); selain itu status kelas.
+    pub status_override: Option<u16>,
+    /// Pesan `msgprint` yang belum masuk `message_log` (lihat [`FrappeError::throw`]).
+    pub pending_message: Option<Box<Message>>,
+}
+
+impl FrappeError {
+    /// `raise exc(message)` tanpa `msgprint`.
+    pub fn new(exc: ExcType, message: impl Into<String>) -> Self {
+        Self {
+            exc,
+            message: message.into(),
+            exc_id: None,
+            status_override: None,
+            pending_message: None,
+        }
+    }
+
+    /// `frappe.throw(message, exc)` tanpa akses `Ctx`: pesan merah `raise_exception` dengan `__frappe_exc_id`
+    /// baru, dimasukkan ke `message_log` saat ditangani lapisan HTTP.
+    pub fn throw(exc: ExcType, message: impl Into<String>) -> Self {
+        let message = message.into();
+        let msg = Message::thrown(&message);
+        Self {
+            exc,
+            message,
+            exc_id: msg.exc_id.clone(),
+            status_override: None,
+            pending_message: Some(Box::new(msg)),
+        }
+    }
+
+    /// D-4: fitur yang belum didukung Karat. 501, `exc_type` `NotImplementedError`, pesan `Karat M1: <fitur>`.
+    pub fn not_implemented(feature: impl fmt::Display) -> Self {
+        Self::throw(ExcType::NotImplementedError, format!("Karat M1: {feature}"))
+    }
+
+    /// `frappe.throw_permission_error()`: 403 `Not permitted`.
+    pub fn permission_error() -> Self {
+        Self::throw(ExcType::PermissionError, "Not permitted")
+    }
+
+    /// Error internal (DB, IO) yang di oracle menjadi exception non-Frappe: 500 tanpa `_server_messages`.
+    pub fn internal(err: impl fmt::Display) -> Self {
+        Self::new(ExcType::Exception, err.to_string())
+    }
+
+    pub fn http_status_code(&self) -> u16 {
+        self.status_override
+            .unwrap_or_else(|| self.exc.http_status_code())
+    }
+
+    /// Baris terakhir traceback Python (`traceback.splitlines()[-1]`), isi `response.exception`.
+    pub fn exception_line(&self) -> String {
+        let full = if self.message.is_empty() {
+            self.exc.qualified_name()
+        } else {
+            format!("{}: {}", self.exc.qualified_name(), self.message)
+        };
+        crate::pystr::splitlines(&full)
+            .last()
+            .map(|s| (*s).to_owned())
+            .unwrap_or(full)
+    }
+}
+
+impl fmt::Display for FrappeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.message.is_empty() {
+            f.write_str(&self.exc.qualified_name())
+        } else {
+            write!(f, "{}: {}", self.exc.qualified_name(), self.message)
+        }
+    }
+}
+
+impl std::error::Error for FrappeError {}
+
+impl From<sqlx::Error> for FrappeError {
+    fn from(err: sqlx::Error) -> Self {
+        FrappeError::internal(err)
+    }
+}
+
+/// Hasil fungsi yang bisa melempar exception Frappe.
+pub type FrappeResult<T> = Result<T, FrappeError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_mengikuti_pewarisan() {
+        assert_eq!(ExcType::ValidationError.http_status_code(), 417);
+        assert_eq!(ExcType::MandatoryError.http_status_code(), 417);
+        assert_eq!(ExcType::CancelledLinkError.http_status_code(), 417);
+        assert_eq!(ExcType::DoesNotExistError.http_status_code(), 404);
+        assert_eq!(ExcType::DuplicateEntryError.http_status_code(), 409);
+        assert_eq!(ExcType::InvalidAuthorizationToken.http_status_code(), 400);
+        assert_eq!(ExcType::RateLimitExceededError.http_status_code(), 429);
+        assert_eq!(ExcType::InReadOnlyMode.http_status_code(), 503);
+        assert_eq!(ExcType::SessionBootFailed.http_status_code(), 500);
+        assert_eq!(ExcType::LinkExpired.http_status_code(), 410);
+        assert_eq!(ExcType::FrappeTypeError.http_status_code(), 417);
+        assert_eq!(ExcType::ExecutableNotFound.http_status_code(), 500);
+        assert_eq!(ExcType::TypeError.http_status_code(), 500);
+        assert_eq!(ExcType::NotImplementedError.http_status_code(), 501);
+        assert!(ExcType::DoesNotExistError.is_a(ExcType::ValidationError));
+        assert!(!ExcType::PermissionError.is_a(ExcType::ValidationError));
+    }
+
+    #[test]
+    fn baris_exception() {
+        let e = FrappeError::new(ExcType::MandatoryError, "[KT Simple, abc]: title");
+        assert_eq!(
+            e.exception_line(),
+            "frappe.exceptions.MandatoryError: [KT Simple, abc]: title"
+        );
+        let e = FrappeError::new(
+            ExcType::TypeError,
+            "f() missing 1 required positional argument: 'a'",
+        );
+        assert_eq!(
+            e.exception_line(),
+            "TypeError: f() missing 1 required positional argument: 'a'"
+        );
+        assert_eq!(
+            FrappeError::new(ExcType::DoesNotExistError, "").exception_line(),
+            "frappe.exceptions.DoesNotExistError"
+        );
+        assert_eq!(
+            FrappeError::new(ExcType::ValidationError, "baris1\nbaris2").exception_line(),
+            "baris2"
+        );
+    }
+
+    #[test]
+    fn d4_not_implemented() {
+        let e = FrappeError::not_implemented("API v2");
+        assert_eq!(e.http_status_code(), 501);
+        assert_eq!(e.exc.name(), "NotImplementedError");
+        assert_eq!(e.message, "Karat M1: API v2");
+        assert!(e.pending_message.is_some());
+    }
+}
