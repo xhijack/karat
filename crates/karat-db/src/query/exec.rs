@@ -96,15 +96,7 @@ pub async fn run(
     let table = match crate::decode::sql_table(env.tx(), &sql, &params).await {
         Ok(t) => t,
         Err(e) => {
-            if errno(&e) == Some(1064) {
-                // `Database.sql`: `is_syntax_error` -> `frappe.log(f"Syntax error in query:\n{query} {values or ''}")`.
-                let values = if params.is_empty() {
-                    String::new()
-                } else {
-                    params_repr(&params)
-                };
-                log.push(format!("Syntax error in query:\n{sql} {values}"));
-            }
+            log_syntax_error(&e, &sql, &params, log);
             return Err(e.into());
         }
     };
@@ -157,6 +149,24 @@ pub async fn run(
     Ok(out)
 }
 
+/// `Database.sql`: `is_syntax_error(e)` (1064) -> `frappe.log(f"Syntax error in query:\n{query} {values or ''}")`
+/// (teks SQL Karat, DEV-19). Dipakai juga `dbutil::sql` (`frappe.db.sql`).
+pub(crate) fn log_syntax_error(
+    e: &crate::DbError,
+    sql: &str,
+    params: &[Value],
+    log: &mut Vec<String>,
+) {
+    if errno(e) == Some(1064) {
+        let values = if params.is_empty() {
+            String::new()
+        } else {
+            params_repr(params)
+        };
+        log.push(format!("Syntax error in query:\n{sql} {values}"));
+    }
+}
+
 /// Nomor error server MariaDB.
 fn errno(e: &crate::DbError) -> Option<u16> {
     match e {
@@ -168,7 +178,7 @@ fn errno(e: &crate::DbError) -> Option<u16> {
 }
 
 /// `json.loads` -> nilai baris (`update`).
-fn json_value(v: &Json) -> Value {
+pub(crate) fn json_value(v: &Json) -> Value {
     match v {
         Json::Null => Value::Null,
         Json::String(s) => Value::Str(s.clone()),
@@ -183,7 +193,7 @@ fn py_err(exc: ExcType, message: String) -> QueryError {
 }
 
 /// `dict.update(other)` untuk nilai `json.loads`: dict digabung; iterable lain harus berisi pasangan.
-fn dict_update(row: &mut Row, other: &Json) -> QueryResult<()> {
+pub(crate) fn dict_update(row: &mut Row, other: &Json) -> QueryResult<()> {
     let items: Vec<Json> = match other {
         Json::Object(m) => {
             for (k, v) in m {

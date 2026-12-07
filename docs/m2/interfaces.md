@@ -189,7 +189,7 @@ pub type ApiHandler = for<'a> fn(&'a mut Ctx, ApiArgs) -> BoxFuture<'a, MethodRe
 | S3 | **Selesai**: bagian 8 | — |
 | S5 (**selesai**) | `karat_meta::query_env::{CtxEnv, AdminQueryEnv}`, `karat_db::query::{ast, dynamic, mysqldb, exec}` | Lihat bagian 10 |
 | S6 (**selesai**) | `karat_db::query::{child_query, py::suggestion, administrator_doc_plan_for}`, `SelectQuery.child_queries`, `ast::Term::Lit`, `karat_desk::reportview::{clean_params, validate_args, get_count_from_form}` | Lihat bagian 14 |
-| S7 | `karat_db::query::dbutil` (`get_value`, `get_values`, `get_single_value`, `exists`, `count`, ...), `Tx::{savepoint, rollback_to, release_savepoint}` | query.md 7.2 |
+| S7 (**selesai**) | `karat_db::query::{dbutil, dates, nested}`, filter `filters.rs`, `QueryEnv::log_message`, `karat_core::cast` (dipindah dari karat-meta), `Tx::{savepoint, rollback_to, release_savepoint, value_cache}` | Lihat bagian 11 |
 | S8 (selesai) | `karat_perm::{roles, rights, role, user_perm, share, check, errors, fields, query, cache, hooks, boot, bridge}`, `karat_sdk::perm_hooks::{HasPermissionHook, QueryConditionHook, register_has_permission, register_query_conditions}` | Lihat bagian 9 |
 | S10 (**selesai**, alat uji saja) | CLI `karat-difftest --property N [--seed HEX] [--property-spec F] [--property-only]` dan `karat-difftest gen [--check]`; `karat_difftest::property::{load_catalog, case_strategy, drive, Judge, LiveJudge, Report, failure_signature}`, `karat_difftest::generator::{Matrix, diff_tree, write_tree, validate_generated}`, `runner::Runner::{open_session, run_session_step, close_session}`, `scenario::PROPERTY_DIR`; CI `KARAT_PROPERTY_SELF_CASES` (200) dan `KARAT_PROPERTY_CASES` (1.000) di `scripts/ci.sh` | `docs/difftest.md` bagian "Property test (M2-D15)" dan "Generator matriks" |
 | S11 | router `karat_http::api::route`, `api_handle`, `ParamType::Union(&[Atom])`, `MethodSpec::call`, `MethodCaller` registry | api.md 7.2–7.3 |
@@ -373,6 +373,65 @@ pub fn exec::mask_field_value(f: &MaskedField, v: &Value) -> Value;
   allowlist otomatis. `Selected.alias` dipakai `check_columns` sebagai alias SELECT (ORDER BY/GROUP BY). Label
   ekspresi tanpa alias (query.md 7.3) dipasang S6 sebagai alias item SELECT. `Engine.name_field_injected` diisi
   bersama `ChildQuery`; pemeriksaan 417 dengan distinct/group_by/agregat (`COUNT/SUM/AVG/MAX/MIN`) sudah ada.
+
+## 11. Mesin query: filter, tanggal, nested set, utilitas `frappe.db`, savepoint (tahap S7, FR-DB-3, FR-DB-6, FR-DB-7)
+
+Filter dibangun async di dalam `get_query` (bagian 10): semua bentuk `database/query.py:Engine.apply_filters`
+(skalar, dict, list 2/3/4/5, list nama, bersarang kiri ke kanan, grup tunggal, `or_filters`), semua operator
+`OPERATOR_MAP`, nested set, `timespan`/`previous`/`next`, IFNULL compat, `_assign`/`_liked_by`, link/child (join
+lewat `dynamic`), child otomatis, `[doctype, f, op, v]`, error Python/`frappe.throw` dengan teks upstream. Nilai
+list/dict yang pypika tulis apa adanya menjadi `Criterion::Malformed` (template tanda baca + `?`, ditolak MariaDB
+1064, teks DEV-23); `regex`/`ilike` = `Criterion::Matching`; aritmetika sebagai kondisi = `Criterion::Expr`.
+
+```rust
+// karat_db::query
+trait QueryEnv { fn log_message(&mut self, msg: Message) {} }   // default membuang; CtxEnv/AdminQueryEnv/PermEnv -> ctx.message_log
+karat_meta::query_env::log_message(ctx, msg);                   // kecuali flags.mute_messages
+// dates (utils/data.py, model/db_query.py)
+dates::{get_timespan_date_range(ts, today, week_start) -> Option<(Date, Date)>, get_date_range(op, &Json, today, week),
+    between_today(datetime_field, today), convert_type_for_between_filters(&Json, end_of_day, today) /* non-ISO: STUB S-QUERY-05 */,
+    parse_iso_date, format_date, format_datetime, bound_time}
+// nested (database/query.py:get_nested_set_hierarchy_result)
+nested::{NESTED_SET_OPERATORS, is_negated, hierarchy_result(env, ref_doctype, &name, hierarchy) -> Vec<Json>}
+// dbutil (database/database.py:Database)
+dbutil::sql(tx, sql, params, log) -> crate::Result<Vec<Row>>          // frappe.db.sql: log "Syntax error in query" (1064)
+dbutil::get_values(env, dt, filters: Option<&Json>, fieldname: &Json, &ValuesOpts, log) -> QueryResult<Values>
+dbutil::get_value(env, dt, filters, fieldname, &ValuesOpts, log) -> QueryResult<Option<OneValue>>   // .to_json()
+dbutil::get_values_from_single(env, SingleFields::{Star, List(&[Json]), Tuple(&[Json])}, filters, dt, &SingleOpts, log) -> Values
+dbutil::get_singles_dict(env, dt, cast: bool, debug, log) -> QueryResult<Row>
+dbutil::get_single_value(env, dt, field, cache: bool, log) -> QueryResult<Value>  // 417 "Field <strong>f</strong> does not exist on <strong>dt</strong>"
+dbutil::exists(env, dt: &Json, dn: Option<&Json>, cache, log) -> QueryResult<Option<OneValue>>
+dbutil::count(env, dt, filters, distinct, cache, log) -> QueryResult<Value>      // SELECT DISTINCT COUNT(*)
+dbutil::a_row_exists(env, dt) -> QueryResult<bool>
+dbutil::set_value(env, site, dt, dn: Option<&Json>, &[(field, Value)], &SetOpts, log)   // dn None/== dt -> set_single_value
+dbutil::set_single_value(env, site, dt, &[(field, Value)], &SetOpts, log)             // + singles::invalidate (L1)
+dbutil::delete(env, dt, filters, log) -> QueryResult<u64>
+dbutil::is_single_doctype(env, dt)
+pub struct ValuesOpts { ignore, as_dict, debug, order_by: OrderBy::{Default, None, By(&str)}, update, cache, pluck, distinct, limit }
+pub enum Values { None, EmptyDict /* {} */, Rows(QueryOutput) }   pub enum OneValue { Dict(Row), Tuple(Vec<Value>), Scalar(Value) }
+pub struct SetOpts { modified, modified_by, update_modified /* default true */ }
+// karat_core
+cast::{cast, flt, cint_sbool, CastUnsupported}      // utils/data.py:cast; karat_meta::cast mengekspor ulang
+Tx::{savepoint(name), rollback_to(name) /* + value_cache.clear() */, release_savepoint(name)}   // nama ^\w+$ (sqlx::Error::InvalidArgument)
+Tx::{value_cache(), value_cache_mut()} -> ValueCache { get::<T>, insert, contains, clear }      // dibersihkan commit/rollback
+```
+
+- Lingkungan: `let mut env = karat_meta::query_env::CtxEnv::new(ctx); let mut log = Vec::new(); let r =
+  dbutil::get_single_value(&mut env, dt, f, true, &mut log).await; ctx.debug_log.extend(log);`. Query `dbutil`
+  dibangun tanpa permission (mode qb) lewat lingkungan `Lenient` (meta kosong untuk DocType tanpa meta, seperti
+  `Engine` upstream yang tidak mewajibkan meta; `tabSingles` = DocType `Singles`).
+- `frappe.client.get_value` Single (S11): `dbutil::get_values_from_single(&mut env, SingleFields::List(&fields),
+  filters, dt, &SingleOpts { as_dict, ..Default::default() }, &mut log)` lalu `value[0] if value else {}`.
+  `frappe.client.get_single_value`: `dbutil::get_single_value(.., cache=true, ..)`.
+- Penulis Single (M3): `set_single_value` membuang L1 proses ini; setelah commit pemanggil wajib
+  `karat_db::singles::clear_cache(site, dt)` (D-13). `clear_document_cache` dokumen biasa: tidak ada cache dokumen
+  lintas request di M2 (M2-D4).
+- Di luar M2: `for_update`/`skip_locked`/`wait`, `run=False`, `bulk_update`. UPDATE/DELETE dengan filter yang butuh
+  join dan DocType dict di filter empat elemen: D-4 (STUB S-QUERY-08).
+- Uji: `cargo test -p karat-db --lib query::` (filters/tests.rs, dates, dbutil/tests.rs);
+  `KARAT_TEST_SITES=$PWD/var/sites-karat_m2s07 cargo test -p karat-meta --test dbutil_db` (80 kasus pembanding
+  `tests/data/dbutil.oracle.json`, pembangkit `gen_dbutil_oracle.py` bench console nol tulis; jalur tulis dan
+  savepoint di transaksi yang di-rollback); skenario `scenarios/read/filter_shape/` (10 file).
 
 ## 12. Auth lengkap dan sesi di Redis (tahap S12, FR-AUTH-1..5, M2-D1, M2-D7, M2-D17..M2-D19)
 

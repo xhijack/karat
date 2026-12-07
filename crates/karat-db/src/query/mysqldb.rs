@@ -27,6 +27,8 @@ pub enum Clause {
     OrderBy,
     GroupBy,
     Having,
+    /// `UPDATE ... SET` (`frappe.db.set_value`, dilaporkan sebelum `WHERE`).
+    Set,
 }
 
 impl Clause {
@@ -38,6 +40,7 @@ impl Clause {
             Clause::OrderBy => "ORDER BY",
             Clause::GroupBy => "GROUP BY",
             Clause::Having => "HAVING",
+            Clause::Set => "SET",
         }
     }
 }

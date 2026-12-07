@@ -23,6 +23,7 @@
 pub mod ast;
 pub mod child_query;
 pub mod dates;
+pub mod dbutil;
 pub mod dynamic;
 mod engine;
 pub mod env;

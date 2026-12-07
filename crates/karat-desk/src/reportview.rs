@@ -908,13 +908,19 @@ pub async fn get_count_from_form(ctx: &mut Ctx) -> MethodResult {
         // Subquery dijalankan MariaDB: kolom tak dikenal ditolak lebih dulu (FR-DB-4, M2-D8).
         partial.check_columns()?;
         let (count_sql, params) = karat_db::qb::build(&partial.count_statement())?;
+        // `count_query.run()`/`frappe.db.sql(...)`: error sintaks dicatat `Syntax error in query` (`_debug_messages`).
+        let mut log = Vec::new();
         let count = if limit == 0 {
-            let rows = karat_db::sql(&mut ctx.db, &count_sql, &params).await?;
-            first_int(&rows)
+            let res =
+                karat_db::query::dbutil::sql(&mut ctx.db, &count_sql, &params, &mut log).await;
+            ctx.debug_log.extend(log);
+            first_int(&res?)
         } else {
             // Batas waktu 1 detik: hitungan akurat bisa diminta tanpa `limit` (D-6: prefiks dialek statis).
             let timed = format!("SET STATEMENT max_statement_time=1 FOR {count_sql}");
-            match karat_db::sql(&mut ctx.db, &timed, &params).await {
+            let res = karat_db::query::dbutil::sql(&mut ctx.db, &timed, &params, &mut log).await;
+            ctx.debug_log.extend(log);
+            match res {
                 Ok(rows) => first_int(&rows),
                 Err(e) if e.is_statement_timeout() => None,
                 Err(e) => return Err(e.into()),

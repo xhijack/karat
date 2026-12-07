@@ -3,6 +3,7 @@
 
 pub mod apps;
 pub mod cache;
+pub mod cast;
 pub mod clock;
 pub mod config;
 pub mod cookies;

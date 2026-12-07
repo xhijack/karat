@@ -8,12 +8,72 @@
 //! `/desk`, `Session.update`, gaps G8).
 //!
 //! `Tx` juga menghitung query untuk span NFR-4 dan mencatat query di atas 200 ms.
+//!
+//! Sejak M2 (tahap S7, FR-DB-6/7) `Tx` memegang `Database.value_cache` (cache nilai per transaksi yang dibersihkan
+//! saat commit, rollback, dan rollback ke savepoint) serta savepoint (`Database.savepoint`, `rollback(save_point=)`,
+//! `release_savepoint`).
 
-use sqlx::{MySql, MySqlConnection, MySqlPool, Transaction};
-use std::time::Duration;
+use sqlx::{Executor, MySql, MySqlConnection, MySqlPool, Transaction};
+use std::any::Any;
+use std::collections::HashMap;
+use std::fmt;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Ambang query lambat NFR-4.
 pub const SLOW_QUERY: Duration = Duration::from_millis(200);
+
+/// `Database.value_cache` (`recursive_defaultdict`): nilai hasil `get_values(cache=True)`,
+/// `get_single_value`, dan `count(cache=True)` selama satu transaksi. Kunci dibentuk pemanggil (karat-db
+/// `query::dbutil`); nilai bertipe bebas (`Arc<dyn Any>`) karena tipe hasil query ada di karat-db.
+#[derive(Default)]
+pub struct ValueCache {
+    map: HashMap<String, Arc<dyn Any + Send + Sync>>,
+}
+
+impl fmt::Debug for ValueCache {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ValueCache")
+            .field("len", &self.map.len())
+            .finish()
+    }
+}
+
+impl ValueCache {
+    /// Nilai `key` bila ada dan bertipe `T`.
+    pub fn get<T: Any + Send + Sync>(&self, key: &str) -> Option<Arc<T>> {
+        self.map.get(key).cloned()?.downcast::<T>().ok()
+    }
+
+    pub fn insert<T: Any + Send + Sync>(&mut self, key: String, value: T) {
+        self.map.insert(key, Arc::new(value));
+    }
+
+    pub fn contains(&self, key: &str) -> bool {
+        self.map.contains_key(key)
+    }
+
+    /// `value_cache.clear()`.
+    pub fn clear(&mut self) {
+        self.map.clear();
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+}
+
+/// Nama savepoint `^\w+$` (ASCII): teks dirangkai ke SQL, jadi nama lain ditolak sebelum dikirim (D-6). Upstream
+/// (`database/database.py:savepoint`) tidak memvalidasi; pemanggilnya selalu kode, bukan klien.
+fn check_savepoint(name: &str) -> Result<(), sqlx::Error> {
+    if !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        Ok(())
+    } else {
+        Err(sqlx::Error::InvalidArgument(format!(
+            "nama savepoint tidak sah: {name:?} (harus ^\\w+$)"
+        )))
+    }
+}
 
 #[derive(Debug)]
 pub struct Tx {
@@ -21,6 +81,7 @@ pub struct Tx {
     tx: Option<Transaction<'static, MySql>>,
     queries: u64,
     writes: bool,
+    value_cache: ValueCache,
 }
 
 impl Tx {
@@ -30,7 +91,53 @@ impl Tx {
             tx: None,
             queries: 0,
             writes: false,
+            value_cache: ValueCache::default(),
         }
+    }
+
+    /// `frappe.db.value_cache` transaksi ini.
+    pub fn value_cache(&self) -> &ValueCache {
+        &self.value_cache
+    }
+
+    pub fn value_cache_mut(&mut self) -> &mut ValueCache {
+        &mut self.value_cache
+    }
+
+    /// Statement kendali transaksi lewat protokol teks (bukan prepared statement), di dalam transaksi request.
+    async fn control(&mut self, sql: String) -> Result<(), sqlx::Error> {
+        let started = Instant::now();
+        let res = self
+            .conn()
+            .await?
+            .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(sql.clone())))
+            .await;
+        self.record_query(&sql, started.elapsed(), false);
+        res.map(|_| ())
+    }
+
+    /// `frappe.db.savepoint(name)`: `savepoint <name>` di dalam transaksi request (dibuka bila belum ada).
+    pub async fn savepoint(&mut self, name: &str) -> Result<(), sqlx::Error> {
+        check_savepoint(name)?;
+        self.control(format!("savepoint {name}")).await
+    }
+
+    /// `frappe.db.rollback(save_point=name)`: `rollback to savepoint <name>` lalu `value_cache.clear()`. Callback
+    /// before/after rollback tidak dijalankan (seperti upstream). Tanpa transaksi terbuka MariaDB menjawab 1305
+    /// (`SAVEPOINT ... does not exist`) seperti oracle.
+    pub async fn rollback_to(&mut self, name: &str) -> Result<(), sqlx::Error> {
+        check_savepoint(name)?;
+        let res = self.control(format!("rollback to savepoint {name}")).await;
+        if res.is_ok() {
+            self.value_cache.clear();
+        }
+        res
+    }
+
+    /// `frappe.db.release_savepoint(name)`: `release savepoint <name>`.
+    pub async fn release_savepoint(&mut self, name: &str) -> Result<(), sqlx::Error> {
+        check_savepoint(name)?;
+        self.control(format!("release savepoint {name}")).await
     }
 
     /// Koneksi di dalam transaksi request; transaksi dibuka bila belum ada.
@@ -65,22 +172,26 @@ impl Tx {
         self.writes
     }
 
-    /// `frappe.db.commit(chain=True)`. Tanpa transaksi terbuka: no-op.
+    /// `frappe.db.commit(chain=True)` (termasuk `value_cache.clear()`). Tanpa transaksi terbuka: no-op.
     pub async fn commit_and_chain(&mut self) -> Result<(), sqlx::Error> {
         self.writes = false;
-        match self.tx.take() {
+        let res = match self.tx.take() {
             Some(tx) => tx.commit().await,
             None => Ok(()),
-        }
+        };
+        self.value_cache.clear();
+        res
     }
 
-    /// `frappe.db.rollback(chain=True)`. Tanpa transaksi terbuka: no-op.
+    /// `frappe.db.rollback(chain=True)` (termasuk `value_cache.clear()`). Tanpa transaksi terbuka: no-op.
     pub async fn rollback_and_chain(&mut self) -> Result<(), sqlx::Error> {
         self.writes = false;
-        match self.tx.take() {
+        let res = match self.tx.take() {
             Some(tx) => tx.rollback().await,
             None => Ok(()),
-        }
+        };
+        self.value_cache.clear();
+        res
     }
 
     /// Pool site, untuk pekerjaan di luar transaksi request (mis. setelah respons terkirim).
@@ -106,5 +217,35 @@ fn truncate(s: &str, max: usize) -> &str {
     match s.char_indices().nth(max) {
         Some((i, _)) => &s[..i],
         None => s,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn nama_savepoint_hanya_word() {
+        for ok in ["sp1", "save_point", "A9_"] {
+            assert!(check_savepoint(ok).is_ok(), "{ok}");
+        }
+        for bad in ["", "sp 1", "sp;drop", "sp`", "spé", "sp-1"] {
+            assert!(
+                matches!(check_savepoint(bad), Err(sqlx::Error::InvalidArgument(_))),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn value_cache_bertipe() {
+        let mut c = ValueCache::default();
+        c.insert("a".into(), 5i64);
+        assert_eq!(c.get::<i64>("a").as_deref(), Some(&5));
+        assert!(c.get::<String>("a").is_none());
+        assert!(c.contains("a"));
+        c.clear();
+        assert!(c.is_empty());
     }
 }
