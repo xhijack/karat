@@ -1,0 +1,55 @@
+# Logout user uji (handler.py:logout, auth.py:LoginManager.logout, sessions.py:delete_session,
+# feed.py:logout_feed; docs/m2/auth.md 2.4, 2.15): hook on_logout (session_default_settings.clear_session_defaults),
+# delete_session menulis Activity Log "<nama> logged out: <strong>User Manually Logged Out</strong>" lalu commit,
+# clear_cookies, login_as_guest. GET logout 403. Logout lewat token API: frappe.session.sid = nama user (set_user),
+# tidak ada baris sesi terhapus, tetapi Activity Log Logout tetap ditulis untuk user token.
+# /api/v2/method/logout milik rute v2 (tahap S11).
+name: auth/logout_variants
+as: user_limited@example.com
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: GET logout ditolak 403 untuk user login
+    request:
+      method: GET
+      path: /api/method/logout
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: POST logout user_limited
+    request:
+      method: POST
+      path: /api/method/logout
+    expect_same: [status, raw, headers.content-type, headers.set-cookie, cookies]
+    db_check:
+      - table: tabActivity Log
+        where: "name in (select name from (select name from `tabActivity Log` where user = 'user_limited@example.com' order by creation desc limit 1) t)"
+        columns: [subject, operation, status, user, full_name, owner, modified_by, docstatus]
+
+  - name: sesi sudah Guest
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: logout lewat token API user_perm (tanpa cookie)
+    request:
+      method: POST
+      path: /api/method/logout
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
+    expect_same: [status, raw, headers.set-cookie]
+    db_check:
+      - table: tabActivity Log
+        where: "name in (select name from (select name from `tabActivity Log` where user = 'user_perm@example.com' order by creation desc limit 1) t)"
+        columns: [subject, operation, status, user, full_name, owner, modified_by]
+
+  - name: logout lewat Basic user_limited tanpa cookie
+    request:
+      method: POST
+      path: /api/method/logout
+      headers: { Authorization: "Basic a3RsaW1pdGVka2V5MDAxOmt0bGltaXRlZHNlYzAwMQ==", Cookie: "" }
+    expect_same: [status, raw, headers.set-cookie]
+    db_check:
+      - table: tabActivity Log
+        where: "name in (select name from (select name from `tabActivity Log` where user = 'user_limited@example.com' order by creation desc limit 1) t)"
+        columns: [subject, operation, status, user, full_name, owner, modified_by]

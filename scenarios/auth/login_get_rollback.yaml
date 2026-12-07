@@ -1,0 +1,53 @@
+# Login lewat GET (docs/m2/auth.md 2.2 langkah 8, A24; app.py:sync_database, sessions.py:Session.start,
+# feed.py:login_feed): Session.start meng-commit baris tabSessions sebelum hook on_session_creation, jadi sesi tetap
+# hidup, tetapi Activity Log "logged in" dari hook itu ikut di-rollback di akhir request GET. Baris Failed dari
+# LoginManager.fail tetap tersimpan karena fail() commit sendiri. Tanpa langkah yang menyentuh LoginAttemptTracker.
+name: auth/login_get_rollback
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: login gagal tanpa pwd (Activity Log Failed di-commit fail())
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_perm@example.com }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: GET login user_perm berhasil
+    request:
+      method: GET
+      path: /api/method/login
+      query: { usr: user_perm@example.com, pwd: "Karat#Test1" }
+    expect_same: [status, raw, headers.set-cookie, cookies]
+    db_check:
+      - table: tabActivity Log
+        where: "name in (select name from (select name from `tabActivity Log` where user = 'user_perm@example.com' order by creation desc limit 1) t)"
+        columns: [subject, operation, status, user, full_name, owner]
+
+  - name: sesi hasil GET login tetap hidup (tabSessions sudah di-commit)
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+    expect_same: [status, raw, headers.set-cookie, cookies]
+
+  - name: login cmd=login lewat GET juga tanpa Activity Log
+    request:
+      method: GET
+      path: /api/method/ping
+      query: { cmd: login, usr: user_perm@example.com, pwd: "Karat#Test1" }
+    expect_same: [status, raw, headers.set-cookie, cookies]
+    db_check:
+      - table: tabActivity Log
+        where: "name in (select name from (select name from `tabActivity Log` where user = 'user_perm@example.com' order by creation desc limit 1) t)"
+        columns: [subject, operation, status, user, full_name, owner]
+
+  - name: logout lewat POST menulis Activity Log Logout
+    request:
+      method: POST
+      path: /api/method/logout
+    expect_same: [status, raw, headers.set-cookie, cookies]
+    db_check:
+      - table: tabActivity Log
+        where: "name in (select name from (select name from `tabActivity Log` where user = 'user_perm@example.com' order by creation desc limit 2) t)"
+        columns: [subject, operation, status, user, full_name, owner]

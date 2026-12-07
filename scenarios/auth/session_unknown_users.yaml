@@ -1,0 +1,50 @@
+# sid tidak dikenal dengan cookie user uji (sessions.py:Session.get_session_record, get_session_data_from_db,
+# delete_session; docs/m2/auth.md 2.4, 2.13): cache Redis dan tabSessions tidak punya sid itu, jadi
+# delete_session(reason="Session Expired") mencari user di tabSessions (tidak ada), tidak menulis Activity Log,
+# lalu session_expired: 1, cookie Guest dan enam cookie dihapus; method non-guest 401 SessionExpired.
+name: auth/session_unknown_users
+milestone: M2
+headers:
+  Accept: application/json
+vars:
+  stale: "fedcba9876543210fedcba9876543210fedcba9876543210fedcba98"
+steps:
+  - name: sid tak dikenal dengan cookie user_limited, ping
+    request:
+      method: GET
+      path: /api/method/ping
+      headers:
+        Cookie: "sid=${stale}; system_user=yes; full_name=User%20Terbatas; user_id=user_limited%40example.com; user_lang=en"
+    expect_same: [status, raw, headers.set-cookie, cookies]
+
+  - name: sid tak dikenal dengan cookie user_perm, method non-guest
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers:
+        Cookie: "sid=${stale}; system_user=yes; full_name=User%20Permission; user_id=user_perm%40example.com"
+    expect_same: [status, raw, headers.www-authenticate, headers.set-cookie, cookies]
+
+  - name: sid tak dikenal, POST logout
+    request:
+      method: POST
+      path: /api/method/logout
+      headers:
+        Cookie: "sid=${stale}; user_id=user_limited%40example.com"
+    expect_same: [status, raw, headers.set-cookie, cookies]
+
+  - name: sid berformat bukan hex
+    request:
+      method: GET
+      path: /api/method/ping
+      headers:
+        Cookie: "sid=bukan-sid-asli"
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: sid kosong di cookie (hash_sid kosong)
+    request:
+      method: GET
+      path: /api/method/ping
+      headers:
+        Cookie: "sid="
+    expect_same: [status, raw, headers.set-cookie]

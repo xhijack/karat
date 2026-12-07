@@ -1,0 +1,102 @@
+# Login gagal per jenis (auth.py:LoginManager.authenticate, fail; core/doctype/user/user.py:User.find_by_credentials;
+# docs/m2/auth.md 2.2 langkah 4, 2.3, 2.4): 401 AuthenticationError tanpa _server_messages dan tanpa Set-Cookie;
+# fail() menulis Activity Log Failed (subject = pesan, user = teks mentah klien bila user tidak dikenal, owner Guest)
+# lalu commit walau request gagal. Urutan cek: password salah pada user nonaktif tetap "Invalid login credentials".
+# LoginAttemptTracker oracle dibagi semua klien (IP 10.0.2.1): kegagalan dibatasi dua per sisi yang menyentuh
+# tracker (password salah user_limited, user tidak dikenal), lalu diakhiri login sukses yang mereset tracker IP dan user.
+name: auth/login_user_failures
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: password salah user_limited
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_limited@example.com, pwd: "salah-s12" }
+    expect_same: [status, raw, headers.content-type, headers.www-authenticate, headers.set-cookie, cookies]
+    db_check:
+      - table: tabActivity Log
+        where: "name in (select name from (select name from `tabActivity Log` where user = 'user_limited@example.com' order by creation desc limit 1) t)"
+        columns: [subject, operation, status, user, full_name, owner, modified_by, docstatus]
+
+  - name: user tidak dikenal, user Activity Log = teks mentah (huruf besar dipertahankan)
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: "Tidak-Ada-S12@Example.com", pwd: "Karat#Test1" }
+    expect_same: [status, raw, headers.set-cookie]
+    db_check:
+      - table: tabActivity Log
+        where: "name in (select name from (select name from `tabActivity Log` where user = 'Tidak-Ada-S12@Example.com' order by creation desc limit 1) t)"
+        columns: [subject, operation, status, user, full_name, owner]
+
+  - name: tanpa pwd (Incomplete login details, user = usr)
+    request:
+      method: POST
+      path: /api/method/login
+      form: { usr: user_perm@example.com }
+    expect_same: [status, raw, headers.set-cookie]
+    db_check:
+      - table: tabActivity Log
+        where: "name in (select name from (select name from `tabActivity Log` where user = 'user_perm@example.com' order by creation desc limit 1) t)"
+        columns: [subject, operation, status, user, full_name, owner]
+
+  - name: usr dan pwd kosong (user Activity Log "Unknown User")
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: "", pwd: "" }
+    expect_same: [status, raw, headers.set-cookie]
+    db_check:
+      - table: tabActivity Log
+        where: "name in (select name from (select name from `tabActivity Log` where user = 'Unknown User' order by creation desc limit 1) t)"
+        columns: [subject, operation, status, user, full_name, owner]
+
+  - name: usr bukan string tanpa pwd (strip_html di ActivityLog.before_insert -> TypeError 500, tanpa commit)
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: 5 }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: usr list tanpa pwd juga TypeError
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: [a], pwd: "" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: pwd 513 code point ditolak sebelum dicari
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_perm@example.com, pwd: "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé" }
+    expect_same: [status, raw, headers.set-cookie]
+    db_check:
+      - table: tabActivity Log
+        where: "name in (select name from (select name from `tabActivity Log` where user = 'user_perm@example.com' order by creation desc limit 1) t)"
+        columns: [subject, operation, status, user, full_name, owner]
+
+  - name: usr huruf besar dan spasi tepi berhasil (tracker IP dan user direset)
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: "  USER_LIMITED@Example.COM ", pwd: "Karat#Test1" }
+    expect_same: [status, raw, headers.set-cookie, cookies]
+    db_check:
+      - table: tabActivity Log
+        where: "name in (select name from (select name from `tabActivity Log` where user = 'user_limited@example.com' order by creation desc limit 1) t)"
+        columns: [subject, operation, status, user, full_name, owner]
+
+  - name: sesi hasil login dipakai
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: logout
+    request:
+      method: POST
+      path: /api/method/logout
+    expect_same: [status, raw, headers.set-cookie, cookies]

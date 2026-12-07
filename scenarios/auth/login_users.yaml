@@ -1,0 +1,88 @@
+# Acceptance M2 butir 3: login user uji dengan password buatan oracle (hash pbkdf2_sha256 passlib di __Auth),
+# nama dan atribut cookie sama (auth.py:LoginManager.login, post_login, set_user_info, CookieManager.set_cookie,
+# flush_cookies; docs/m2/auth.md 2.3, A1/A2). Activity Log login/logout (core/doctype/activity_log/feed.py:
+# login_feed, logout_feed; activity_log.py:add_authentication_log, ActivityLog.before_insert) dibandingkan
+# tanpa ip_address (oracle melihat 10.0.2.1 lewat nginx, M2-D17).
+name: auth/login_users
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: login JSON user_limited tanpa cookie (lima cookie termasuk user_lang)
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_limited@example.com, pwd: "Karat#Test1" }
+    expect_same: [status, raw, headers.content-type, headers.cache-control, headers.set-cookie, cookies]
+    db_check:
+      - table: tabActivity Log
+        where: "name in (select name from (select name from `tabActivity Log` where user = 'user_limited@example.com' order by creation desc limit 1) t)"
+        columns: [subject, operation, status, user, full_name, owner, modified_by, docstatus, idx, content, reference_doctype, reference_name, link_doctype, link_name]
+
+  - name: sesi user_limited dipakai
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+    expect_same: [status, raw, headers.set-cookie, cookies]
+
+  - name: logout user_limited
+    request:
+      method: POST
+      path: /api/method/logout
+    expect_same: [status, raw, headers.set-cookie, cookies]
+    db_check:
+      - table: tabActivity Log
+        where: "name in (select name from (select name from `tabActivity Log` where user = 'user_limited@example.com' order by creation desc limit 2) t)"
+        columns: [subject, operation, status, user, full_name, owner, modified_by]
+
+  - name: request Guest memberi cookie Guest
+    request:
+      method: GET
+      path: /api/method/ping
+    expect_same: [status, raw, headers.set-cookie, cookies]
+
+  - name: login user_perm seperti halaman /login (form cmd=login, cookie Guest, dedup user_lang)
+    request:
+      method: POST
+      path: /api/method/login
+      headers:
+        Accept: "application/json, text/javascript, */*; q=0.01"
+        X-Frappe-CMD: login
+        X-Frappe-CSRF-Token: None
+        X-Requested-With: XMLHttpRequest
+        Origin: "${origin}"
+      form: { cmd: login, usr: user_perm@example.com, pwd: "Karat#Test1" }
+    expect_same: [status, raw, headers.content-type, headers.set-cookie, cookies]
+    db_check:
+      - table: tabActivity Log
+        where: "name in (select name from (select name from `tabActivity Log` where user = 'user_perm@example.com' order by creation desc limit 1) t)"
+        columns: [subject, operation, status, user, full_name, owner, modified_by]
+
+  - name: sesi user_perm dipakai
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+    expect_same: [status, raw, headers.set-cookie, cookies]
+
+  - name: logout user_perm
+    request:
+      method: POST
+      path: /api/method/logout
+    expect_same: [status, raw, headers.set-cookie, cookies]
+
+  - name: login Administrator (cookie user_lang sudah ada)
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: Administrator, pwd: admin }
+    expect_same: [status, raw, headers.set-cookie, cookies]
+    db_check:
+      - table: tabActivity Log
+        where: "name in (select name from (select name from `tabActivity Log` where user = 'Administrator' and operation = 'Login' and status = 'Success' order by creation desc limit 1) t)"
+        columns: [subject, operation, status, user, full_name, owner]
+
+  - name: logout Administrator
+    request:
+      method: POST
+      path: /api/method/logout
+    expect_same: [status, raw, headers.set-cookie, cookies]

@@ -1,0 +1,73 @@
+# Satu sesi dipakai berulang (sessions.py:Session.resume, get_session_data_from_cache, Session.update; docs/m2/
+# infra.md 7.6): setelah login, request baca berikutnya dilayani dari hash Redis session (field sha256(sid)) tanpa
+# menulis tabSessions karena last_updated masih di bawah ambang min(expiry/2, 600) detik (sessiondata belum memuat
+# "lang", yang baru ditulis Session.update). Logout menghapus baris dan field Redis; sid lama lalu kedaluwarsa:
+# method non-guest 401 SessionExpired, method allow_guest jalan dengan "session_expired": 1.
+name: auth/session_reuse
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: login user_limited
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_limited@example.com, pwd: "Karat#Test1" }
+    expect_same: [status, raw, headers.set-cookie]
+    capture:
+      sid: { path: cookies.sid, secret: SIDR }
+
+  - name: baca pertama dari sesi
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Cookie: "sid=${sid}" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: ping dari sesi
+    request:
+      method: GET
+      path: /api/method/ping
+      headers: { Cookie: "sid=${sid}" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: POST tanpa CSRF (sesi user_limited belum punya csrf_token)
+    request:
+      method: POST
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Cookie: "sid=${sid}" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: sid lewat parameter juga dilayani
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      query: { sid: "${sid}" }
+    expect_same: [status, raw, headers.set-cookie]
+    db_check:
+      - table: tabSessions
+        where: "sid = sha2('${sid}', 256) and sessiondata not like '%\"lang\"%'"
+        columns: [user, status]
+
+  - name: logout
+    request:
+      method: POST
+      path: /api/method/logout
+      headers: { Cookie: "sid=${sid}" }
+    expect_same: [status, raw, headers.set-cookie]
+    db_check:
+      - { table: tabSessions, where: "sid = sha2('${sid}', 256)", columns: [user, status] }
+
+  - name: sid lama untuk method non-guest 401 SessionExpired
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Cookie: "sid=${sid}" }
+    expect_same: [status, raw, headers.www-authenticate, headers.set-cookie]
+
+  - name: sid lama untuk method allow_guest (session_expired 1)
+    request:
+      method: GET
+      path: /api/method/ping
+      headers: { Cookie: "sid=${sid}" }
+    expect_same: [status, raw, headers.set-cookie]

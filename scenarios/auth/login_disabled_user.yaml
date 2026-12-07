@@ -1,0 +1,51 @@
+# User nonaktif (auth.py:LoginManager.authenticate; docs/m2/auth.md 2.2 langkah 4.8, 2.3, jebakan 16): password
+# benar -> 401 "User disabled or missing" (Activity Log Failed, user = nama user); password salah pada user nonaktif
+# -> "Invalid login credentials" karena password dicek lebih dulu. API key user nonaktif tidak cocok (lookup
+# enabled=1). Dua kegagalan per sisi menyentuh LoginAttemptTracker (IP dan user_disabled), lalu login sukses
+# user_limited mereset tracker IP bersama.
+name: auth/login_disabled_user
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: user_disabled password benar
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_disabled@example.com, pwd: "Karat#Test1" }
+    expect_same: [status, raw, headers.content-type, headers.www-authenticate, headers.set-cookie, cookies]
+    db_check:
+      - table: tabActivity Log
+        where: "name in (select name from (select name from `tabActivity Log` where user = 'user_disabled@example.com' order by creation desc limit 1) t)"
+        columns: [subject, operation, status, user, full_name, owner]
+
+  - name: user_disabled password salah
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_disabled@example.com, pwd: "salah-s12" }
+    expect_same: [status, raw, headers.set-cookie]
+    db_check:
+      - table: tabActivity Log
+        where: "name in (select name from (select name from `tabActivity Log` where user = 'user_disabled@example.com' order by creation desc limit 1) t)"
+        columns: [subject, operation, status, user, full_name, owner]
+
+  - name: token user_disabled 401
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Authorization: "token ktdisabledkey01:ktdisabledsec01" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: login sukses user_limited mereset tracker IP
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_limited@example.com, pwd: "Karat#Test1" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: logout
+    request:
+      method: POST
+      path: /api/method/logout
+    expect_same: [status, raw, headers.set-cookie]

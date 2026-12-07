@@ -1,0 +1,48 @@
+# Login Website User (auth.py:LoginManager.set_user_info cabang Website User; apps.py:get_default_path, get_apps;
+# website/utils.py:get_home_page, get_role_home_page; utils/user.py:is_portal_user; docs/m2/auth.md 2.3, 2.6):
+# body "No App" dengan home_page get_default_path() or "/" + get_home_page() = "/me" (tanpa app di layar apps,
+# tanpa peran portal), cookie system_user=no. Activity Log login seperti System User.
+name: auth/login_website_user
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: login user_website
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_website@example.com, pwd: "Karat#Test1" }
+    expect_same: [status, raw, headers.content-type, headers.set-cookie, cookies]
+    db_check:
+      - table: tabActivity Log
+        where: "name in (select name from (select name from `tabActivity Log` where user = 'user_website@example.com' order by creation desc limit 1) t)"
+        columns: [subject, operation, status, user, full_name, owner]
+
+  - name: sesi Website User
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+    expect_same: [status, raw, headers.set-cookie, cookies]
+
+  - name: ping sebagai Website User
+    request:
+      method: GET
+      path: /api/method/ping
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: /login sebagai Website User dialihkan ke get_default_path() or get_home_page()
+    request:
+      method: GET
+      path: /login
+      headers: { Accept: "text/html" }
+    expect_same: [status, headers.location, headers.set-cookie]
+
+  - name: logout Website User
+    request:
+      method: POST
+      path: /api/method/logout
+    expect_same: [status, raw, headers.set-cookie, cookies]
+    db_check:
+      - table: tabActivity Log
+        where: "name in (select name from (select name from `tabActivity Log` where user = 'user_website@example.com' order by creation desc limit 2) t)"
+        columns: [subject, operation, status, user, full_name, owner]

@@ -1,0 +1,73 @@
+# Dua sesi user yang sama (sessions.py:Session.start, get_session_data, delete_session; auth.py:
+# LoginManager.clear_active_sessions): deny_multiple_sessions mati di oracle, jadi login kedua tidak menghapus sesi
+# pertama; keduanya dilayani dari hash Redis session (field sha256(sid)) dan logout satu sesi hanya menghapus
+# field dan baris tabSessions miliknya.
+name: auth/session_two_logins
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: login pertama user_perm
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_perm@example.com, pwd: "Karat#Test1" }
+    expect_same: [status, raw, headers.set-cookie]
+    capture:
+      sid1: { path: cookies.sid, secret: SIDA }
+
+  - name: login kedua user_perm
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_perm@example.com, pwd: "Karat#Test1" }
+    expect_same: [status, raw, headers.set-cookie]
+    capture:
+      sid2: { path: cookies.sid, secret: SIDB }
+
+  - name: sesi pertama masih hidup
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Cookie: "sid=${sid1}" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: logout sesi pertama
+    request:
+      method: POST
+      path: /api/method/logout
+      headers: { Cookie: "sid=${sid1}" }
+    expect_same: [status, raw, headers.set-cookie]
+    db_check:
+      - { table: tabSessions, where: "user = 'user_perm@example.com' and sid in (sha2('${sid1}', 256), sha2('${sid2}', 256))", columns: [user, status] }
+
+  - name: sesi pertama sudah kedaluwarsa (session_expired)
+    request:
+      method: GET
+      path: /api/method/ping
+      headers: { Cookie: "sid=${sid1}" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: sesi kedua tetap hidup
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Cookie: "sid=${sid2}" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: sid pertama lewat parameter juga kedaluwarsa, method non-guest 401
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      query: { sid: "${sid1}" }
+      headers: { Cookie: "sid=${sid2}" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: logout sesi kedua
+    request:
+      method: POST
+      path: /api/method/logout
+      headers: { Cookie: "sid=${sid2}" }
+    expect_same: [status, raw, headers.set-cookie]
+    db_check:
+      - { table: tabSessions, where: "user = 'user_perm@example.com' and sid in (sha2('${sid1}', 256), sha2('${sid2}', 256))", columns: [user, status] }
