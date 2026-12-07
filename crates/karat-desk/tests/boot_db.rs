@@ -300,3 +300,37 @@ async fn guard_menolak_keadaan_db_lain() {
     assert_eq!(err.http_status_code(), 501);
     ctx.db.rollback_and_chain().await.unwrap();
 }
+
+/// DOC-2, BOOT-1: fingerprint guard dihitung ulang setiap boot. Baris `tabTranslation` yang muncul setelah boot
+/// pertama lolos membuat boot berikutnya D-4 (bukan `__messages` rekaman), dan setelah baris itu hilang boot
+/// lolos lagi (kegagalan tidak di-cache). Semua di transaksi uji yang di-rollback.
+#[tokio::test]
+async fn guard_dihitung_ulang_setiap_boot() {
+    let Some(mut ctx) = ctx().await else {
+        return;
+    };
+    let versions = serde_json::json!({"frappe": "16.63.1", "karat_fixtures": "0.0.1"});
+    let tz = Json::String("Asia/Jakarta".into());
+    boot::snapshot::check_guard(&mut ctx, "Administrator", &versions, "en", Some(&tz))
+        .await
+        .unwrap();
+    karat_db::execute(
+        &mut ctx.db,
+        "INSERT INTO `tabTranslation` (`name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, \
+         `idx`, `contributed`, `language`, `source_text`, `translated_text`) VALUES ('karat-guard-uji', NOW(6), \
+         NOW(6), 'Administrator', 'Administrator', 0, 0, 0, 'en', 'Search', 'Cari')",
+        &[],
+    )
+    .await
+    .unwrap();
+    let err = boot::snapshot::check_guard(&mut ctx, "Administrator", &versions, "en", Some(&tz))
+        .await
+        .unwrap_err();
+    assert_eq!(err.exc, ExcType::NotImplementedError);
+    assert_eq!(err.http_status_code(), 501);
+    ctx.db.rollback_and_chain().await.unwrap();
+    boot::snapshot::check_guard(&mut ctx, "Administrator", &versions, "en", Some(&tz))
+        .await
+        .unwrap();
+    ctx.db.rollback_and_chain().await.unwrap();
+}

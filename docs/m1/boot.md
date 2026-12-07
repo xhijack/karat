@@ -1236,7 +1236,9 @@ Keputusan desain:
      tanpa rebuild.
    - Guard (§5.2) dihitung sekali per request dengan query ringan. Hash diambil dari
      `SELECT name, module FROM tabDocType` + `modified` Sidebar/Workspace/Dock, lalu di-cache per
-     proses dengan TTL pendek.
+     proses dengan TTL pendek. *Implementasi (temuan review DOC-2, BOOT-1):* fingerprint
+     `data/boot-guard.sql` dihitung ulang setiap boot tanpa cache (cache seumur proses sempat dipakai dan
+     menyimpan hasil lolos maupun gagal sampai restart).
    - Gagal guard → `BootError::SnapshotGuard` → 500 dengan halaman error ala `SessionBootFailed`.
    - Setiap key snapshot ditandai `StubId("S-BOOT-07")` di kode. Satu test memastikan daftar stub di
      kode sama dengan `docs/stubs.md`.

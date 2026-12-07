@@ -3,13 +3,14 @@
 //!
 //! Guard: user `Administrator`, `versions`, `lang`, `sysdefaults.time_zone` sama dengan saat rekam, dan sha256
 //! keluaran `data/boot-guard.sql` (DocType, Page, Report, Workspace, Sidebar, Dock, Dashboard, Module Def, Role,
-//! Has Role Page/Report, tabel kustomisasi, Print Style, Print Settings) sama dengan DB oracle saat rekam. Bila
-//! berbeda, `/desk` dijawab D-4 (501): nilai rekaman tidak boleh dikirim untuk keadaan DB yang berbeda.
+//! Has Role Page/Report, tabel kustomisasi, Translation, Print Style, Print Settings) sama dengan DB oracle saat
+//! rekam, dihitung ulang setiap boot. Bila berbeda, `/desk` dijawab D-4 (501): nilai rekaman tidak boleh dikirim
+//! untuk keadaan DB yang berbeda.
 
 use karat_core::{Ctx, FrappeError, FrappeResult, Value};
 use serde_json::{Map, Value as Json};
 use sha2::{Digest, Sha256};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::OnceLock;
 
 const SNAPSHOT_JSON: &str = include_str!("../../data/boot-administrator.json");
 const GUARD_SQL: &str = include_str!("../../data/boot-guard.sql");
@@ -118,12 +119,12 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Cache hasil guard per site: guard dihitung sekali per proses untuk fingerprint yang sama (data guard hanya
-/// berubah lewat migrate/kustomisasi, yang tidak ada di M1; harness me-restart Karat setelah DB dipulihkan, G7).
-#[derive(Default)]
-struct GuardCache(Mutex<Option<Arc<String>>>);
-
 /// Periksa guard; `Ok(())` bila stub boleh dipakai, D-4 bila tidak.
+///
+/// Fingerprint DB dihitung ulang setiap pemanggilan (setiap boot `/desk`, 23 query kecil di transaksi request),
+/// tanpa cache per proses: tabel yang dijaga bisa berubah selama Karat berjalan (mis. baris `tabTranslation`
+/// ditambah dari luar), dan nilai rekaman tidak boleh dikirim untuk keadaan itu; sebaliknya keadaan yang kembali
+/// sama dengan rekaman langsung lolos lagi (temuan review DOC-2, BOOT-1).
 pub async fn check_guard(
     ctx: &mut Ctx,
     user: &str,
@@ -147,23 +148,8 @@ pub async fn check_guard(
         reasons.push(format!("time_zone {tz} (rekaman {})", snap.time_zone));
     }
     if reasons.is_empty() {
-        let cache = ctx.site.ext.get_or_default::<GuardCache>();
-        let cached = match cache.0.lock() {
-            Ok(g) => g.clone(),
-            Err(p) => p.into_inner().clone(),
-        };
-        let fingerprint = match cached {
-            Some(f) => f,
-            None => {
-                let f = Arc::new(guard_fingerprint(ctx).await?);
-                match cache.0.lock() {
-                    Ok(mut g) => *g = Some(f.clone()),
-                    Err(p) => *p.into_inner() = Some(f.clone()),
-                }
-                f
-            }
-        };
-        if *fingerprint != snap.guard_sha256 {
+        let fingerprint = guard_fingerprint(ctx).await?;
+        if fingerprint != snap.guard_sha256 {
             reasons.push(format!(
                 "guard DB {fingerprint} (rekaman {})",
                 snap.guard_sha256
