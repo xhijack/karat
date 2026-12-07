@@ -1035,6 +1035,7 @@ dependencies = [
  "karat-auth",
  "karat-core",
  "karat-db",
+ "karat-doc",
  "karat-http",
  "karat-meta",
  "karat-sdk",

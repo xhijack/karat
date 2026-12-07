@@ -9,6 +9,7 @@
 //! ([`user_settings`]); loader dan cache meta ada di `karat-meta`.
 
 pub mod boot;
+pub mod form;
 pub mod form_load;
 pub mod listview;
 pub mod misc;
@@ -19,6 +20,7 @@ pub mod www;
 /// Daftarkan method, lapisan sesi, dan halaman web crate ini.
 pub fn register(reg: &mut karat_http::Registry) {
     www::register(reg);
+    form::register(reg);
     form_load::register(reg);
     listview::register(reg);
     misc::register(reg);
