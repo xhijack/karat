@@ -14,11 +14,14 @@
 //! gzip on-the-fly nginx tidak ditiru (DEV-10).
 
 use crate::nginx;
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::Response;
+use hyper::body::{Frame, SizeHint};
 use std::path::Path;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::task::{Context, Poll};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// `/etc/nginx/mime.types` oracle (nginx 1.26.3), ekstensi -> tipe.
@@ -225,11 +228,13 @@ pub async fn serve(
     }
 
     let head = method == Method::HEAD;
-    let data = if head {
-        Vec::new()
+    // File dibuka sekali di sini (404 bila hilang sejak `stat_file`), lalu dialirkan per potongan: memori per
+    // respons tetap ([`CHUNK`]) berapa pun ukuran file dan rentangnya, seperti `sendfile` nginx (SEC-6).
+    let file = if head {
+        None
     } else {
-        match tokio::fs::read(path).await {
-            Ok(d) => d,
+        match tokio::fs::File::open(path).await {
+            Ok(f) => Some(f),
             Err(e) => {
                 tracing::warn!(path = %path.display(), error = %e, "file statis tidak bisa dibaca");
                 return nginx::error_page(StatusCode::NOT_FOUND);
@@ -238,18 +243,16 @@ pub async fn serve(
     };
     let size = stamp.size;
 
-    let (status, ctype, body, content_length, content_range, accept_ranges) = match plan {
+    let (status, ctype, segments, content_length, content_range, accept_ranges) = match plan {
         RangePlan::Ranges(ranges) if ranges.len() == 1 => {
             let (s, e) = ranges[0];
-            let body = if head {
-                Vec::new()
-            } else {
-                part(&data, s, e).to_vec()
-            };
             (
                 StatusCode::PARTIAL_CONTENT,
                 ty.to_owned(),
-                body,
+                vec![Segment::File {
+                    start: s,
+                    len: e - s,
+                }],
                 e - s,
                 Some(format!("bytes {}-{}/{size}", s, e - 1)),
                 false,
@@ -258,7 +261,7 @@ pub async fn serve(
         RangePlan::Ranges(ranges) => {
             // ngx_http_range_multipart_header: boundary dari ngx_next_temp_number (penghitung per proses).
             let boundary = format!("{:020}", next_boundary());
-            let mut body = Vec::new();
+            let mut segments = Vec::with_capacity(ranges.len() * 2 + 1);
             let mut len: u64 = 0;
             for (s, e) in &ranges {
                 let part = format!(
@@ -266,32 +269,42 @@ pub async fn serve(
                     e - 1
                 );
                 len += part.len() as u64 + (e - s);
-                body.extend_from_slice(part.as_bytes());
-                if !head {
-                    body.extend_from_slice(self::part(&data, *s, *e));
-                }
+                segments.push(Segment::Bytes(Bytes::from(part)));
+                segments.push(Segment::File {
+                    start: *s,
+                    len: e - s,
+                });
             }
             let tail = format!("\r\n--{boundary}--\r\n");
             len += tail.len() as u64;
-            body.extend_from_slice(tail.as_bytes());
-            if head {
-                body.clear();
-            }
+            segments.push(Segment::Bytes(Bytes::from(tail)));
             (
                 StatusCode::PARTIAL_CONTENT,
                 format!("multipart/byteranges; boundary={boundary}"),
-                body,
+                segments,
                 len,
                 None,
                 false,
             )
         }
-        RangePlan::Full | RangePlan::NotSatisfiable => {
-            (StatusCode::OK, ty.to_owned(), data, size, None, true)
-        }
+        RangePlan::Full | RangePlan::NotSatisfiable => (
+            StatusCode::OK,
+            ty.to_owned(),
+            vec![Segment::File {
+                start: 0,
+                len: size,
+            }],
+            size,
+            None,
+            true,
+        ),
     };
 
-    let mut res = Response::new(Body::from(body));
+    let body = match file {
+        Some(file) => Body::new(FileBody::new(file, segments, content_length)),
+        None => Body::empty(),
+    };
+    let mut res = Response::new(body);
     *res.status_mut() = status;
     set(&mut res, header::CONTENT_TYPE, &ctype);
     set(
@@ -310,11 +323,122 @@ pub async fn serve(
     res
 }
 
-/// Potongan `[s, e)` dari isi file (rentang sudah divalidasi terhadap ukuran).
-fn part(data: &[u8], s: u64, e: u64) -> &[u8] {
-    let s = usize::try_from(s).unwrap_or(usize::MAX);
-    let e = usize::try_from(e).unwrap_or(usize::MAX);
-    data.get(s..e).unwrap_or(&[])
+/// Ukuran potongan baca file statis.
+const CHUNK: usize = 64 * 1024;
+
+/// Bagian body respons file statis: teks (kepala bagian `multipart/byteranges`) atau rentang file.
+#[derive(Debug)]
+enum Segment {
+    Bytes(Bytes),
+    File { start: u64, len: u64 },
+}
+
+/// Posisi [`FileBody`] di segmen yang sedang dialirkan.
+#[derive(Debug, Clone, Copy)]
+enum Cursor {
+    /// Ambil segmen berikutnya.
+    Next,
+    /// `start_seek` sudah dikirim; tunggu selesai lalu baca `remaining` byte.
+    Seeking {
+        remaining: u64,
+    },
+    Reading {
+        remaining: u64,
+    },
+}
+
+/// Body yang membaca file per potongan [`CHUNK`] byte (`tokio::fs::File`), bukan seluruh file ke memori. File yang
+/// menyusut selama dikirim mengakhiri body dengan error (koneksi diputus), seperti nginx yang tidak bisa memenuhi
+/// `Content-Length`.
+struct FileBody {
+    file: tokio::fs::File,
+    segments: std::collections::VecDeque<Segment>,
+    cursor: Cursor,
+    buf: Vec<u8>,
+    total: u64,
+}
+
+impl FileBody {
+    fn new(file: tokio::fs::File, segments: Vec<Segment>, total: u64) -> Self {
+        Self {
+            file,
+            segments: segments.into(),
+            cursor: Cursor::Next,
+            buf: Vec::new(),
+            total,
+        }
+    }
+}
+
+impl hyper::body::Body for FileBody {
+    type Data = Bytes;
+    type Error = std::io::Error;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, std::io::Error>>> {
+        use tokio::io::{AsyncRead, AsyncSeek, ReadBuf};
+        let this = self.get_mut();
+        loop {
+            match this.cursor {
+                Cursor::Next => match this.segments.pop_front() {
+                    None => return Poll::Ready(None),
+                    Some(Segment::Bytes(b)) => {
+                        this.total = this.total.saturating_sub(b.len() as u64);
+                        return Poll::Ready(Some(Ok(Frame::data(b))));
+                    }
+                    Some(Segment::File { len: 0, .. }) => {}
+                    Some(Segment::File { start, len }) => {
+                        if let Err(e) =
+                            Pin::new(&mut this.file).start_seek(std::io::SeekFrom::Start(start))
+                        {
+                            return Poll::Ready(Some(Err(e)));
+                        }
+                        this.cursor = Cursor::Seeking { remaining: len };
+                    }
+                },
+                Cursor::Seeking { remaining } => match Pin::new(&mut this.file).poll_complete(cx) {
+                    Poll::Pending => return Poll::Pending,
+                    Poll::Ready(Err(e)) => return Poll::Ready(Some(Err(e))),
+                    Poll::Ready(Ok(_)) => this.cursor = Cursor::Reading { remaining },
+                },
+                Cursor::Reading { remaining: 0 } => this.cursor = Cursor::Next,
+                Cursor::Reading { remaining } => {
+                    let want = usize::try_from(remaining).unwrap_or(CHUNK).min(CHUNK);
+                    this.buf.resize(want, 0);
+                    let mut rb = ReadBuf::new(&mut this.buf);
+                    match Pin::new(&mut this.file).poll_read(cx, &mut rb) {
+                        Poll::Pending => return Poll::Pending,
+                        Poll::Ready(Err(e)) => return Poll::Ready(Some(Err(e))),
+                        Poll::Ready(Ok(())) => {
+                            let n = rb.filled().len();
+                            if n == 0 {
+                                return Poll::Ready(Some(Err(std::io::Error::new(
+                                    std::io::ErrorKind::UnexpectedEof,
+                                    "file statis menyusut selama dikirim",
+                                ))));
+                            }
+                            let chunk = Bytes::copy_from_slice(rb.filled());
+                            this.cursor = Cursor::Reading {
+                                remaining: remaining - n as u64,
+                            };
+                            this.total = this.total.saturating_sub(n as u64);
+                            return Poll::Ready(Some(Ok(Frame::data(chunk))));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn is_end_stream(&self) -> bool {
+        matches!(self.cursor, Cursor::Next) && self.segments.is_empty()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        SizeHint::with_exact(self.total)
+    }
 }
 
 fn set(res: &mut Response, name: header::HeaderName, value: &str) {
@@ -657,5 +781,99 @@ mod tests {
             not_modified(&h("if-unmodified-since", later), &s, &e),
             Conditional::Proceed
         );
+    }
+
+    /// SEC-6: file dialirkan per potongan, bukan dibaca utuh per request (dulu `tokio::fs::read`, termasuk
+    /// `Range: bytes=0-0`). Isi tetap sama untuk GET penuh, satu rentang, dan multipart.
+    #[tokio::test]
+    async fn file_dialirkan_per_potongan() {
+        #![allow(clippy::unwrap_used)]
+        use http_body_util::BodyExt;
+        let dir = std::env::temp_dir().join(format!("karat-static-stream-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("big.js.map");
+        let data: Vec<u8> = (0..(3 * CHUNK + 17)).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&path, &data).unwrap();
+        let stamp = stat_file(&path).await.unwrap();
+        let get = |range: Option<&'static str>| {
+            let mut h = HeaderMap::new();
+            if let Some(r) = range {
+                h.insert(header::RANGE, HeaderValue::from_static(r));
+            }
+            h
+        };
+
+        // GET penuh: frame pertama paling besar CHUNK, gabungan frame = isi file.
+        let res = serve(&Method::GET, &get(None), &path, "/big.js.map", stamp).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let mut body = res.into_body();
+        let first = body.frame().await.unwrap().unwrap().into_data().unwrap();
+        assert!(first.len() <= CHUNK, "frame pertama {} byte", first.len());
+        let mut all = first.to_vec();
+        all.extend_from_slice(&body.collect().await.unwrap().to_bytes());
+        assert_eq!(all, data);
+
+        // Range 1 byte: hanya 1 byte yang dibaca dan dikirim.
+        let res = serve(
+            &Method::GET,
+            &get(Some("bytes=0-0")),
+            &path,
+            "/big.js.map",
+            stamp,
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT);
+        let b = res.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&b[..], &data[..1]);
+
+        // Rentang melintasi batas potongan dan multipart.
+        let res = serve(
+            &Method::GET,
+            &get(Some("bytes=65530-65545")),
+            &path,
+            "/big.js.map",
+            stamp,
+        )
+        .await;
+        let b = res.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&b[..], &data[65530..65546]);
+        let res = serve(
+            &Method::GET,
+            &get(Some("bytes=1-2,-3")),
+            &path,
+            "/big.js.map",
+            stamp,
+        )
+        .await;
+        let len: usize = res
+            .headers()
+            .get(header::CONTENT_LENGTH)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let b = res.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(b.len(), len);
+        let text = String::from_utf8_lossy(&b);
+        assert!(text.contains(&format!("Content-Range: bytes 1-2/{}", data.len())));
+        assert!(b.windows(2).any(|w| w == &data[1..3]));
+        assert!(b.windows(3).any(|w| w == &data[data.len() - 3..]));
+
+        // HEAD tanpa body, Content-Length tetap ukuran file.
+        let res = serve(&Method::HEAD, &get(None), &path, "/big.js.map", stamp).await;
+        assert_eq!(
+            res.headers().get(header::CONTENT_LENGTH).unwrap(),
+            &data.len().to_string()
+        );
+        assert!(
+            res.into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .is_empty()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
