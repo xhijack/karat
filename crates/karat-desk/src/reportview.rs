@@ -460,7 +460,7 @@ async fn guard_virtual(ctx: &mut Ctx, doctype: &str) -> FrappeResult<Arc<DocMeta
 
 /// Hook `permission_query_conditions` untuk DocType ini (Administrator pun menjalankannya upstream).
 async fn guard_permission_query_hook(ctx: &mut Ctx, doctype: &str) -> FrappeResult<()> {
-    let hooks = karat_sdk::hooks::site_hooks(&ctx.site).await?;
+    let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;
     if hooks
         .dict("permission_query_conditions")
         .is_some_and(|d| d.contains_key(doctype))

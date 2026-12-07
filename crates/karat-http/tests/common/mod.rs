@@ -176,6 +176,7 @@ pub async fn setup(name: &str, site_config: &str) -> (AppState, Router) {
         assets: dir.join("assets"),
         apps: dir.join("apps"),
         server_name: "127.0.0.1".into(),
+        ..AppConfig::default()
     };
     let clock = Arc::new(FixedClock::new(
         time::macros::datetime!(2026-12-07 05:01:37.123456 UTC),

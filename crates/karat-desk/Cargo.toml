@@ -31,3 +31,4 @@ tracing.workspace = true
 [dev-dependencies]
 time = { workspace = true, features = ["macros"] }
 tokio.workspace = true
+tower.workspace = true

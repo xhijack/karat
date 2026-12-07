@@ -49,7 +49,7 @@ pub async fn resolve(ctx: &mut Ctx) -> FrappeResult<Page> {
         return desk::render(ctx, "desk").await;
     }
     // Cache `website_404` Redis tidak ada (D-1).
-    let hooks = karat_sdk::hooks::site_hooks(&ctx.site).await?;
+    let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;
     if let Some(page) = redirect::resolve_redirect(ctx, &hooks, &path).await? {
         return Ok(page);
     }
@@ -89,7 +89,7 @@ async fn get_home_page(ctx: &mut Ctx) -> FrappeResult<String> {
         // STUB S-WWW-08: home page user login (role home page, Portal Settings, default_workspace).
         return Err(ctx.not_implemented("home page untuk user login"));
     }
-    let hooks = karat_sdk::hooks::site_hooks(&ctx.site).await?;
+    let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;
     for hook in [
         "get_website_user_home_page",
         "website_user_home_page",

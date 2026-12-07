@@ -136,6 +136,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         assets: args.assets,
         apps: args.apps,
         server_name,
+        ..AppConfig::default()
     };
     let state = AppState::new(config, registry()).map_err(|errors| {
         anyhow::anyhow!(

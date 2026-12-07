@@ -32,7 +32,7 @@ pub async fn check_save(ctx: &mut Ctx, meta: &DocMeta, use_: Use) -> FrappeResul
             meta.name
         )));
     }
-    let hooks = karat_sdk::hooks::site_hooks(&ctx.site).await?;
+    let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;
     if hooks
         .dict("doc_events")
         .is_some_and(|d| d.contains_key(&meta.name))

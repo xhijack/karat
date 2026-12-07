@@ -164,8 +164,8 @@ struct BootState {
 impl BootState {
     async fn new(ctx: &mut Ctx, user: &str) -> FrappeResult<Self> {
         let lang = get_user_lang(ctx, user).await?;
-        let installed = karat_db::globals::installed_apps(&ctx.site).await?;
-        let hooks = karat_sdk::hooks::site_hooks(&ctx.site).await?;
+        let installed = karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?;
+        let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;
         let versions = versions::get_versions(ctx).await?;
         let roles = user::get_roles(ctx, user).await?;
         let setup_complete = is_setup_complete(ctx).await?;

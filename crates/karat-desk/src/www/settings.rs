@@ -84,12 +84,12 @@ pub fn cint_or(v: &Json, default: Option<i64>) -> Option<i64> {
     }
 }
 
-async fn single(ctx: &Ctx, doctype: &str) -> FrappeResult<Arc<SingleDoc>> {
-    Ok(karat_db::singles::get(&ctx.site, doctype).await?)
+async fn single(ctx: &mut Ctx, doctype: &str) -> FrappeResult<Arc<SingleDoc>> {
+    Ok(karat_db::singles::get(&ctx.site, &mut ctx.db, doctype).await?)
 }
 
 /// Website Settings (cache Single per site).
-pub async fn website_settings(ctx: &Ctx) -> FrappeResult<Arc<SingleDoc>> {
+pub async fn website_settings(ctx: &mut Ctx) -> FrappeResult<Arc<SingleDoc>> {
     single(ctx, "Website Settings").await
 }
 
@@ -346,7 +346,7 @@ const NUMBER_FORMATS: [&str; 11] = [
 /// `frappe.apps.get_apps()` untuk app terpasang: app selain frappe yang punya `add_to_apps_screen` belum
 /// di-port (cek setup wizard dan `has_permission`), jadi D-4. Untuk frappe + karat_fixtures hasilnya `[]`.
 pub async fn get_apps(ctx: &mut Ctx) -> FrappeResult<Vec<Json>> {
-    let apps = karat_db::globals::installed_apps(&ctx.site).await?;
+    let apps = karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?;
     for app in apps.iter().filter(|a| a.as_str() != "frappe") {
         let h = karat_sdk::hooks::app_hooks(app).map_err(FrappeError::internal)?;
         if !h.list("add_to_apps_screen").is_empty() {

@@ -62,7 +62,7 @@ pub async fn render_with_boot(ctx: &mut Ctx, page_name: &str, boot: Json) -> Fra
     // "this needs commit": sessions.get_csrf_token -> Session.update(force=True) -> commit.
     let csrf_token = karat_auth::get_or_create_csrf_token(ctx).await?;
     let www = WwwEnv::for_ctx(ctx).await?;
-    let hooks = karat_sdk::hooks::site_hooks(&ctx.site).await?;
+    let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;
     let mut c = settings::website_context(ctx, &hooks, &www.manifest, false).await?;
     if let Some(Json::Object(extra)) = ctx.site.config.get("website_context") {
         for (k, v) in extra {

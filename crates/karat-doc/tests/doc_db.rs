@@ -21,7 +21,7 @@ async fn ctx() -> Option<Ctx> {
     let sites = std::env::var("KARAT_TEST_SITES").ok()?;
     let sites = karat_db::Sites::new(PathBuf::from(sites));
     let site = sites.get("karat.localhost").await.unwrap();
-    let ss = karat_db::singles::get(&site, "System Settings")
+    let ss = karat_db::singles::get_detached(&site, "System Settings")
         .await
         .unwrap();
     let mut ctx = Ctx::new(

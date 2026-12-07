@@ -183,7 +183,7 @@ async fn lookup_identity(
     cred: &Credential,
 ) -> Result<Identity, LookupError> {
     let site = state.sites.get(site_name).await?;
-    let system_settings = karat_db::singles::get(&site, "System Settings").await?;
+    let system_settings = karat_db::singles::get_detached(&site, "System Settings").await?;
     let mut headers = http::HeaderMap::new();
     let (name, value) = match cred {
         Credential::Sid(sid) => (COOKIE, format!("sid={sid}")),

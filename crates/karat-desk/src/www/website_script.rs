@@ -44,7 +44,7 @@ fn parse_date(s: &str) -> Option<PrimitiveDateTime> {
 /// `GET /website_script.js`.
 pub async fn render(ctx: &mut Ctx, endpoint: &str) -> FrappeResult<Page> {
     let www = WwwEnv::for_ctx(ctx).await?;
-    let hooks = karat_sdk::hooks::site_hooks(&ctx.site).await?;
+    let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;
     // get_website_settings() juga membangun boot web; template ini tidak memakainya.
     let mut c = settings::website_context(ctx, &hooks, &www.manifest, false).await?;
     if let Some(Json::Object(extra)) = ctx.site.config.get("website_context") {
@@ -64,7 +64,7 @@ pub async fn render(ctx: &mut Ctx, endpoint: &str) -> FrappeResult<Page> {
     let now = ctx.now()?;
     let ws = settings::website_settings(ctx).await?;
     let mut should_cache = not_modified_recently(ws.get_str("modified"), now);
-    let script = karat_db::singles::get(&ctx.site, "Website Script").await?;
+    let script = karat_db::singles::get(&ctx.site, &mut ctx.db, "Website Script").await?;
     let mut javascript = script.get_str("javascript").unwrap_or("").to_owned();
     should_cache &= not_modified_recently(script.get_str("modified"), now);
     if let Some(theme) = settings::active_theme(ctx, &ws).await? {

@@ -120,8 +120,8 @@ koneksi pool sendiri (keputusan ambang diambil saat respons dibangun). Uji DB: `
 ### `karat_sdk::hooks` (D-12)
 
 - `hooks::get_hooks(&installed_apps) -> Result<Arc<Hooks>, HooksError>` = `frappe.get_hooks()`;
-  `hooks::app_hooks(app)` = `frappe.get_hooks(app_name=app)`; `hooks::site_hooks(&site).await` memakai
-  `installed_apps` site (error `SiteHooksError` -> `FrappeError` lewat `?`).
+  `hooks::app_hooks(app)` = `frappe.get_hooks(app_name=app)`; `hooks::site_hooks(&ctx.site, &mut ctx.db).await`
+  memakai `installed_apps` site (error `SiteHooksError` -> `FrappeError` lewat `?`).
 - `Hooks::list(hook) -> &[Json]` (default `[]`), `strs(hook)`, `dict(hook)`, `get(hook)`, `as_map()`. Nilai
   sudah digabung seperti upstream: skalar menjadi list, dict digabung per key (mis.
   `hooks.dict("doc_events")["*"]["on_update"]` adalah list).
@@ -397,10 +397,16 @@ Pengganti `frappe.local`, dibuat pipeline per request.
   selain itu rollback; error selalu rollback.
 - Commit di tengah request (G8: CSRF di `/desk`, `Session.update`): `ctx.db.commit_and_chain().await?`.
   `rollback_and_chain()` juga ada. Query berikutnya membuka transaksi baru.
-- Di luar transaksi request (setelah respons, cache): `karat_db::sql_conn(&mut conn, ...)` dengan
-  `site.pool.acquire()`.
-- `karat_db::singles::get(&site, "System Settings")` (cache per site), `invalidate` (wajib dipanggil setelah
-  menyimpan Single), `prime` (uji). `karat_db::globals::installed_apps(&site)`, `get_global(&site, key)`.
+- Di luar transaksi request (setelah respons): `karat_db::sql_conn(&mut conn, ...)` dengan `site.pool.acquire()`
+  atau transaksi sendiri. **Satu request memegang paling banyak satu koneksi pool** (RF2-1): selama transaksi
+  request terbuka, jangan mengambil koneksi kedua (`acquire`, `begin`, `Tx::new`), karena request yang berjalan
+  bersamaan saling menunggu sampai pool habis (pool `DEFAULT_MAX_CONNECTIONS` = 16 per site, `ACQUIRE_TIMEOUT`
+  30 detik; `AppConfig::db_max_connections`).
+- `karat_db::singles::get(&ctx.site, &mut ctx.db, "System Settings")` (cache per site; cache dingin dibaca lewat
+  transaksi request seperti `frappe.db.get_singles_dict`), `get_detached(&site, doctype)` hanya untuk pemanggil
+  tanpa transaksi request (sebelum `Ctx` dibuat, setelah transaksi ditutup, realtime), `invalidate` (wajib dipanggil
+  setelah menyimpan Single), `prime` (uji). `karat_db::globals::installed_apps(&ctx.site, &mut ctx.db)`,
+  `get_global(&mut ctx.db, key)`.
 - `DbError` -> `FrappeError` lewat `From` (500 `Exception`, dicatat).
 
 ## Error: `karat_core::{ExcType, FrappeError}`

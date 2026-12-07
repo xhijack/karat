@@ -420,7 +420,7 @@ impl WwwEnv {
         let Some(paths) = karat_http::ServerPaths::of(ctx) else {
             return Err(FrappeError::internal("ServerPaths tidak ada di ctx.ext"));
         };
-        let installed = karat_db::globals::installed_apps(&ctx.site).await?;
+        let installed = karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?;
         let built = build(paths.apps.clone(), paths.assets.clone(), &installed);
         let env = match built {
             Ok(env) => Arc::new(env),

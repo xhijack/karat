@@ -37,11 +37,15 @@ pub fn sanitize_redirect(
 }
 
 /// Logo (`core/doctype/navbar_settings/navbar_settings.py:get_app_logo`).
-async fn get_app_logo(ctx: &Ctx, ws: &karat_core::SingleDoc, hooks: &Hooks) -> FrappeResult<Json> {
+async fn get_app_logo(
+    ctx: &mut Ctx,
+    ws: &karat_core::SingleDoc,
+    hooks: &Hooks,
+) -> FrappeResult<Json> {
     if let Some(logo) = ws.get_str("app_logo").filter(|s| !s.is_empty()) {
         return Ok(Json::String(logo.to_owned()));
     }
-    let navbar = karat_db::singles::get(&ctx.site, "Navbar Settings").await?;
+    let navbar = karat_db::singles::get(&ctx.site, &mut ctx.db, "Navbar Settings").await?;
     if let Some(logo) = navbar.get_str("app_logo").filter(|s| !s.is_empty()) {
         return Ok(Json::String(logo.to_owned()));
     }
@@ -143,7 +147,7 @@ pub async fn render(ctx: &mut Ctx, endpoint: &str) -> FrappeResult<Page> {
     }
 
     let www = WwwEnv::for_ctx(ctx).await?;
-    let hooks = karat_sdk::hooks::site_hooks(&ctx.site).await?;
+    let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;
     let mut c = settings::website_context(ctx, &hooks, &www.manifest, true).await?;
     if let Some(Json::Object(extra)) = ctx.site.config.get("website_context") {
         for (k, v) in extra {
@@ -217,7 +221,7 @@ pub async fn render(ctx: &mut Ctx, endpoint: &str) -> FrappeResult<Page> {
         // STUB S-WWW-11: social login (client_secret terdekripsi, URL otorisasi OAuth2), SPEC M7.
         return Err(ctx.not_implemented("social login di /login"));
     }
-    let ldap = karat_db::singles::get(&ctx.site, "LDAP Settings").await?;
+    let ldap = karat_db::singles::get(&ctx.site, &mut ctx.db, "LDAP Settings").await?;
     if ldap.truthy("enabled") {
         // STUB S-WWW-11: LDAP (SPEC M7).
         return Err(ctx.not_implemented("LDAP di /login"));

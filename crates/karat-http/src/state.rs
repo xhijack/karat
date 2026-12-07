@@ -18,6 +18,8 @@ pub struct AppConfig {
     pub apps: PathBuf,
     /// `SERVER_NAME` Werkzeug untuk request tanpa Host (alamat bind pertama).
     pub server_name: String,
+    /// Ukuran pool MariaDB per site ([`karat_db::DEFAULT_MAX_CONNECTIONS`]).
+    pub db_max_connections: u32,
 }
 
 impl Default for AppConfig {
@@ -27,6 +29,7 @@ impl Default for AppConfig {
             assets: PathBuf::from("var/assets"),
             apps: PathBuf::from("var/apps"),
             server_name: "127.0.0.1".to_owned(),
+            db_max_connections: karat_db::DEFAULT_MAX_CONNECTIONS,
         }
     }
 }
@@ -110,7 +113,7 @@ impl AppState {
             sites: config.sites.clone(),
         });
         Ok(Self(Arc::new(AppInner {
-            sites: Sites::new(config.sites),
+            sites: Sites::with_max_connections(config.sites, config.db_max_connections),
             registry,
             session,
             apps: AppFiles::new(config.apps),

@@ -14,7 +14,7 @@ mod sites;
 
 pub use decode::{Row, decode_row};
 pub use karat_core::Tx;
-pub use sites::{Sites, site_exists};
+pub use sites::{ACQUIRE_TIMEOUT, DEFAULT_MAX_CONNECTIONS, Sites, site_exists};
 
 use karat_core::{FrappeError, Value};
 use sqlx::mysql::MySqlArguments;
@@ -176,9 +176,12 @@ mod tests {
         assert!(matches!(row["creation"], Value::Datetime(_)));
         tx.rollback_and_chain().await.unwrap();
 
-        let ss = singles::get(&site, "System Settings").await.unwrap();
+        let ss = singles::get(&site, &mut tx, "System Settings")
+            .await
+            .unwrap();
         assert_eq!(ss.time_zone(), "Asia/Jakarta");
-        let apps = globals::installed_apps(&site).await.unwrap();
+        let apps = globals::installed_apps(&site, &mut tx).await.unwrap();
         assert_eq!(apps.as_slice(), ["frappe", "karat_fixtures"]);
+        tx.rollback_and_chain().await.unwrap();
     }
 }

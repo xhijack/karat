@@ -89,7 +89,8 @@ pub async fn handle(State(state): State<AppState>, req: Request) -> Response {
             return finish_plain(werkzeug::internal_error());
         }
     };
-    let system_settings = match karat_db::singles::get(&site, "System Settings").await {
+    // Belum ada transaksi request: cache dingin dibaca lewat koneksi sendiri yang langsung dilepas (RF2-1).
+    let system_settings = match karat_db::singles::get_detached(&site, "System Settings").await {
         Ok(s) => s,
         Err(e) => {
             tracing::error!(error = %e, site = %site_name, "gagal membaca System Settings");
@@ -180,12 +181,13 @@ fn list_sites(sites_path: &std::path::Path) -> Vec<String> {
     out
 }
 
-/// `is_oauth_metadata_enabled("resource")`, hanya dibaca untuk respons 401/403.
+/// `is_oauth_metadata_enabled("resource")`, hanya dibaca untuk respons 401/403. Dipanggil setelah transaksi
+/// request ditutup (commit/rollback), jadi cache dingin boleh dibaca lewat koneksi sendiri.
 async fn oauth_resource_metadata(site: &Site, status: StatusCode) -> bool {
     if status != StatusCode::UNAUTHORIZED && status != StatusCode::FORBIDDEN {
         return false;
     }
-    match karat_db::singles::get(site, "OAuth Settings").await {
+    match karat_db::singles::get_detached(site, "OAuth Settings").await {
         Ok(doc) => doc.truthy("show_protected_resource_metadata"),
         Err(e) => {
             tracing::warn!(error = %e, "gagal membaca OAuth Settings");
@@ -345,7 +347,7 @@ async fn execute_cmd(state: &AppState, ctx: &mut Ctx, cmd: &str) -> FrappeResult
 async fn get_attr(state: &AppState, ctx: &mut Ctx, cmd: &str) -> FrappeResult<Arc<MethodSpec>> {
     if cmd.contains('.') {
         let app = cmd.split('.').next().unwrap_or("");
-        let installed = karat_db::globals::installed_apps(&ctx.site).await?;
+        let installed = karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?;
         if !installed.iter().any(|a| a == app) {
             let inner = ctx.throw(
                 ExcType::AppNotInstalledError,

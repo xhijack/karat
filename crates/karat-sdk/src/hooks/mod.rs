@@ -165,9 +165,13 @@ pub fn app_hooks(app: &str) -> Result<Arc<Hooks>, HooksError> {
     get_hooks(&[app])
 }
 
-/// Hooks gabungan untuk app terpasang di site (`installed_apps`, cache per site).
-pub async fn site_hooks(site: &karat_core::Site) -> Result<Arc<Hooks>, SiteHooksError> {
-    let apps = karat_db::globals::installed_apps(site).await?;
+/// Hooks gabungan untuk app terpasang di site (`installed_apps`, cache per site; cache dingin dibaca lewat
+/// transaksi request `tx`).
+pub async fn site_hooks(
+    site: &karat_core::Site,
+    tx: &mut karat_core::Tx,
+) -> Result<Arc<Hooks>, SiteHooksError> {
+    let apps = karat_db::globals::installed_apps(site, tx).await?;
     Ok(get_hooks(apps.as_slice())?)
 }
 

@@ -7,7 +7,16 @@ use sqlx::mysql::{MySqlConnectOptions, MySqlPoolOptions};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::RwLock;
+
+/// Koneksi pool per site bawaan.
+pub const DEFAULT_MAX_CONNECTIONS: u32 = 16;
+
+/// Batas tunggu koneksi pool (sama dengan bawaan sqlx, ditulis eksplisit). Satu request memegang paling banyak satu
+/// koneksi (transaksi request, RF2-1), jadi request hanya menunggu di sini bila lebih dari `max_connections`
+/// request memegang transaksi bersamaan.
+pub const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Site ada bila direktorinya punya `site_config.json` (seperti `os.path.exists(site_config)` upstream).
 pub fn site_exists(sites_path: &Path, site: &str) -> bool {
@@ -26,10 +35,15 @@ pub struct Sites {
 
 impl Sites {
     pub fn new(sites_path: impl Into<PathBuf>) -> Self {
+        Self::with_max_connections(sites_path, DEFAULT_MAX_CONNECTIONS)
+    }
+
+    /// Seperti [`Sites::new`] dengan ukuran pool per site sendiri (minimal 1).
+    pub fn with_max_connections(sites_path: impl Into<PathBuf>, max_connections: u32) -> Self {
         Self {
             sites_path: sites_path.into(),
             sites: RwLock::new(HashMap::new()),
-            max_connections: 16,
+            max_connections: max_connections.max(1),
         }
     }
 
@@ -59,6 +73,7 @@ impl Sites {
         let config = config::site_config(&self.sites_path, Some(name))?;
         let pool = MySqlPoolOptions::new()
             .max_connections(self.max_connections)
+            .acquire_timeout(ACQUIRE_TIMEOUT)
             .connect_lazy_with(connect_options(name, &config)?);
         let site = Arc::new(Site {
             name: name.to_owned(),

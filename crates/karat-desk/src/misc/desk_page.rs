@@ -200,7 +200,7 @@ async fn custom_allowed_roles(ctx: &mut Ctx, page_name: &str) -> FrappeResult<Ve
 /// `Page.load_assets`.
 async fn load_assets(ctx: &mut Ctx, page: &Page) -> FrappeResult<Assets> {
     let mut assets = Assets::default();
-    let installed = karat_db::globals::installed_apps(&ctx.site).await?;
+    let installed = karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?;
     let Some(paths) = ServerPaths::of(ctx) else {
         return Err(FrappeError::internal("ServerPaths tidak ada di ctx"));
     };

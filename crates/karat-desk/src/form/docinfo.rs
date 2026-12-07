@@ -74,7 +74,7 @@ async fn communications(
 /// `permissions.py:get_doc_permissions(doc)` untuk Administrator: `allow_everything` (`std_rights` + hak kustom
 /// `tabPermission Type`), `submit=0` bila tidak submittable, `import=0` bila `allow_import` mati.
 async fn doc_permissions(ctx: &mut Ctx, meta: &DocMeta) -> FrappeResult<Json> {
-    let hooks = karat_sdk::hooks::site_hooks(&ctx.site).await?;
+    let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;
     if let Some(hp) = hooks.dict("has_permission")
         && (hp.contains_key(&meta.name) || hp.contains_key("*"))
     {
@@ -275,7 +275,7 @@ pub async fn get_docinfo(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> Frapp
     } else {
         Vec::new()
     };
-    let hooks = karat_sdk::hooks::site_hooks(&ctx.site).await?;
+    let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;
     if let Some(h) = hooks.dict("additional_timeline_content")
         && [doctype.as_str(), "*"]
             .iter()

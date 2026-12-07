@@ -134,7 +134,7 @@ pub async fn build(ctx: &mut Ctx, mut meta: DocMeta) -> Result<FormMeta, MetaErr
     if !meta.istable() {
         let src = Sources {
             apps: app_files(ctx)?,
-            installed: karat_db::globals::installed_apps(&ctx.site).await?,
+            installed: karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?,
         };
         // Direktori modul DocType; DocType custom tidak punya.
         let dir = if meta.custom() {
@@ -529,7 +529,7 @@ async fn load_dashboard(
     let data =
         dashboard::get_dashboard_data(meta, dir.map(|d| d.app.as_str()), module_file_exists)?;
     if !meta.custom() {
-        let hooks = karat_sdk::hooks::site_hooks(&ctx.site).await?;
+        let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;
         let has_override = hooks
             .dict("override_doctype_dashboards")
             .and_then(|m| m.get(&meta.name))

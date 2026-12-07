@@ -63,6 +63,7 @@ async fn setup(name: &str) -> (Router, Realtime) {
         assets: dir.join("assets"),
         apps: dir.join("apps"),
         server_name: "127.0.0.1".into(),
+        ..AppConfig::default()
     };
     let mut reg = Registry::new();
     reg.session_layer(Arc::new(TestSession));

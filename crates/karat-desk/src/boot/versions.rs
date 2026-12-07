@@ -30,7 +30,7 @@ pub fn parse_version(text: &str) -> Option<String> {
 /// oracle (source app tanpa `.git`); `var/apps` Karat juga tanpa `.git` (STUB S-BOOT-19). Karena `branch` bukan
 /// `"master"`, `branch_version` dicari dari hook `"_version"` yang tidak pernah ada.
 pub async fn get_versions(ctx: &mut Ctx) -> FrappeResult<Map<String, Json>> {
-    let installed = karat_db::globals::installed_apps(&ctx.site).await?;
+    let installed = karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?;
     let paths = karat_http::ServerPaths::of(ctx);
     let mut out = Map::new();
     for app in installed.iter() {

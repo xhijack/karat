@@ -6,7 +6,7 @@ Setiap dependency baru wajib punya baris di sini. Timbang terhadap NFR-6 (waktu 
 | --- | --- | --- |
 | tokio | karat-http, karat-db, karat-cli, karat-difftest, karat-auth, karat-realtime, karat-meta (dev), karat-desk (dev), karat-doc (dev) | Runtime async (D4), sinyal SIGINT/SIGTERM (NFR-3). karat-difftest: fitur `time` untuk timeout request. karat-auth: `spawn_blocking` untuk PBKDF2; uji DB memakai fitur `sync` dan `time`. karat-http: fitur `fs` untuk file statis `/assets` (lapisan nginx) |
 | axum | karat-http, karat-cli, karat-desk, karat-realtime, karat-auth (dev) | HTTP server (D4). Crate fitur memakai `axum::Router` untuk `routes()` (kontrak komposisi M1) |
-| tower | karat-realtime, karat-http (dev), karat-auth (dev) | `ServiceExt::oneshot` untuk test router |
+| tower | karat-realtime, karat-http (dev), karat-auth (dev), karat-desk (dev) | `ServiceExt::oneshot` untuk test router |
 | serde, serde_json | karat-core, karat-db, karat-http, karat-difftest (serde), karat-auth, karat-meta, karat-doc, karat-desk, karat-sdk, karat-realtime (dev) | JSON API. Fitur `preserve_order` (urutan sisip dict Python, D-11) dan `float_roundtrip` (parse float dibulatkan benar seperti `orjson.loads`) aktif workspace-wide |
 | serde_yaml_ng | karat-difftest | Format skenario YAML. `serde_yaml` sudah tidak dirawat |
 | walkdir | karat-difftest | Menelusuri `scenarios/` |

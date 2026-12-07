@@ -125,8 +125,8 @@ async fn role_home_page(ctx: &mut Ctx) -> FrappeResult<Option<String>> {
 }
 
 /// `frappe.db.get_single_value(doctype, field)` (cache Single per site, S-HTTP-14); kosong -> None.
-async fn single_value(ctx: &Ctx, doctype: &str, field: &str) -> FrappeResult<Option<String>> {
-    let doc = karat_db::singles::get(&ctx.site, doctype).await?;
+async fn single_value(ctx: &mut Ctx, doctype: &str, field: &str) -> FrappeResult<Option<String>> {
+    let doc = karat_db::singles::get(&ctx.site, &mut ctx.db, doctype).await?;
     Ok(doc
         .get_str(field)
         .filter(|s| !s.is_empty())
@@ -135,7 +135,7 @@ async fn single_value(ctx: &Ctx, doctype: &str, field: &str) -> FrappeResult<Opt
 
 /// Hook home page/apps hanya diketahui untuk app fixture; app lain menjawab D-4.
 async fn ensure_known_apps(ctx: &mut Ctx, what: &str) -> FrappeResult<()> {
-    let apps = karat_db::globals::installed_apps(&ctx.site).await?;
+    let apps = karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?;
     if let Some(app) = apps.iter().find(|a| !KNOWN_APPS.contains(&a.as_str())) {
         // STUB S-AUTH-05: manifest hooks (D-12) belum ada untuk app ini.
         return Err(not_known(ctx, what, app));
