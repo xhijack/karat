@@ -164,9 +164,29 @@ pub async fn user_permission_conditions(
             .filter_map(|df| Some((df.options()?.to_owned(), df.fieldname()?.to_owned()))),
     );
     let strict = ctx.system_settings.truthy("apply_strict_user_permissions");
+    Ok(user_permission_conditions_for(
+        &up,
+        doctype,
+        &link_fields,
+        table,
+        reference_doctype,
+        strict,
+    ))
+}
+
+/// Bagian murni [`user_permission_conditions`]: `link_fields` = `(options, fieldname)` dari
+/// `Engine.get_doctype_link_fields` (field `name` pertama) tanpa field `ignore_user_permissions`.
+pub fn user_permission_conditions_for(
+    up: &user_perm::UserPerms,
+    doctype: &str,
+    link_fields: &[(String, String)],
+    table: &str,
+    reference_doctype: Option<&str>,
+    strict: bool,
+) -> Vec<PermCond> {
     let mut out = Vec::new();
     for (options, fieldname) in link_fields {
-        let entries = up.get(&options);
+        let entries = up.get(options);
         if entries.is_empty() {
             continue;
         }
@@ -187,13 +207,13 @@ pub async fn user_permission_conditions(
         if !docs.is_empty() {
             out.push(PermCond::UserPerm {
                 table: table.to_owned(),
-                column: fieldname,
+                column: fieldname.clone(),
                 docs,
                 strict,
             });
         }
     }
-    Ok(out)
+    out
 }
 
 /// `Engine.get_permission_conditions(doctype, table)`.
@@ -403,6 +423,106 @@ mod tests {
             has_if_owner_enabled: enabled,
             rights: rights.iter().map(|(k, v)| ((*k).to_owned(), *v)).collect(),
         }
+    }
+
+    fn up_user_perm() -> user_perm::UserPerms {
+        use user_perm::{PyNum, UpEntry};
+        let e = |doc: &str, applicable_for: Option<&str>, is_default: i64| UpEntry {
+            doc: Some(doc.to_owned()),
+            applicable_for: applicable_for.map(str::to_owned),
+            is_default: PyNum::Int(is_default),
+            hide_descendants: PyNum::Int(0),
+        };
+        user_perm::UserPerms(
+            [(
+                "KT Simple".to_owned(),
+                vec![
+                    e("kt-simple-seed-1", None, 0),
+                    e("kt-m2-002", None, 1),
+                    e("kt-simple-seed-3", Some("KT Parent"), 0),
+                ],
+            )]
+            .into_iter()
+            .collect(),
+        )
+    }
+
+    fn docs_of(c: &[PermCond]) -> Vec<(String, Vec<String>, bool)> {
+        c.iter()
+            .map(|p| match p {
+                PermCond::UserPerm {
+                    column,
+                    docs,
+                    strict,
+                    ..
+                } => (column.clone(), docs.clone(), *strict),
+                other => panic!("bukan UserPerm: {other:?}"),
+            })
+            .collect()
+    }
+
+    /// perm.md 2.10 dan 4 [K]: `applicable_for`, `reference_doctype` (hanya field `name`), strict.
+    #[test]
+    fn kondisi_user_permission() {
+        let up = up_user_perm();
+        let name = vec![("KT Simple".to_owned(), "name".to_owned())];
+        let c =
+            user_permission_conditions_for(&up, "KT Simple", &name, "tabKT Simple", None, false);
+        assert_eq!(
+            docs_of(&c),
+            vec![(
+                "name".into(),
+                vec!["kt-simple-seed-1".into(), "kt-m2-002".into()],
+                false
+            )]
+        );
+        // reference_doctype=KT Parent: entri applicable_for KT Parent berlaku pada field `name`.
+        let c = user_permission_conditions_for(
+            &up,
+            "KT Simple",
+            &name,
+            "tabKT Simple",
+            Some("KT Parent"),
+            true,
+        );
+        assert_eq!(docs_of(&c)[0].1.len(), 3);
+        assert!(docs_of(&c)[0].2);
+        // reference_doctype lain: entri applicable_for tidak cocok, tanpa jatuh ke `applicable_for == doctype`.
+        let c = user_permission_conditions_for(
+            &up,
+            "KT Parent",
+            &[
+                ("KT Parent".to_owned(), "name".to_owned()),
+                ("KT Simple".to_owned(), "simple".to_owned()),
+            ],
+            "tabKT Parent",
+            Some("X"),
+            false,
+        );
+        assert_eq!(
+            docs_of(&c),
+            vec![(
+                "simple".into(),
+                vec![
+                    "kt-simple-seed-1".into(),
+                    "kt-m2-002".into(),
+                    "kt-simple-seed-3".into()
+                ],
+                false
+            )]
+        );
+        // DocType tanpa entri: tanpa kondisi.
+        assert!(
+            user_permission_conditions_for(
+                &up,
+                "KT Tree",
+                &[("KT Tree".to_owned(), "name".to_owned())],
+                "tabKT Tree",
+                None,
+                false
+            )
+            .is_empty()
+        );
     }
 
     /// perm.md 4 S1/S2 [K].
