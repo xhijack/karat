@@ -14,7 +14,7 @@ use time::{Date, Month, PrimitiveDateTime, Time, Weekday};
 
 /// Penyedia permission uji.
 pub(crate) enum TestPerm {
-    /// Jawaban Administrator dari meta (seperti `karat_meta::query_env::AdminQueryEnv`).
+    /// Jawaban Administrator dari meta ([`administrator_doc_plan_for`]).
     Admin,
     Fixed(Box<FixedPermission>),
 }

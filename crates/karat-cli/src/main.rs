@@ -52,6 +52,8 @@ fn registry() -> Registry {
     reg.auth_events(std::sync::Arc::new(
         karat_doc::activity_log::ActivityLogEvents,
     ));
+    // M2-D7: layanan permission untuk crate di bawah karat-perm (handle_does_not_exist_error, kanban form meta).
+    reg.perm_bridge(std::sync::Arc::new(karat_perm::Bridge));
     karat_meta::register(&mut reg);
     karat_desk::register(&mut reg);
     karat_realtime::register(&mut reg);
@@ -261,5 +263,11 @@ mod tests {
     #[test]
     fn registry_memasang_auth_events() {
         assert!(registry().get_auth_events().is_some());
+    }
+
+    /// `handle_does_not_exist_error` dan `__kanban_column_fields` butuh jembatan permission (M2-D7).
+    #[test]
+    fn registry_memasang_perm_bridge() {
+        assert!(registry().get_perm_bridge().is_some());
     }
 }

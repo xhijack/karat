@@ -5,11 +5,11 @@
 //! Jawaban permission datang sebagai [`DocPlan`] dari [`super::QueryPermission`] (M2-D6); modul ini memeriksa
 //! field terhadap plan itu dengan teks error upstream.
 //!
-//! [`administrator_doc_plan`] adalah jawaban untuk Administrator (STUB S-QUERY-01, bypass permission M1):
-//! `get_role_permissions` memberi semua hak (`allow_everything`), `get_roles` semua Role, dan
-//! `get_user_permissions` kosong, sehingga yang tersisa hanya penyaringan field menurut permlevel DocPerm. Karat
-//! menganggap setiap role yang disebut DocPerm ada di `tabRole` (Administrator memegang semuanya). Dipakai
-//! `karat_meta::query_env::AdminQueryEnv` sampai `karat-perm` (M2 S8/S9) menggantikannya.
+//! [`administrator_doc_plan`] adalah rencana Administrator yang dihitung dari meta saja, untuk uji mesin query
+//! (`testenv.rs`, `tests/query_db.rs`) tanpa `karat-perm`: `get_role_permissions` memberi semua hak
+//! (`allow_everything`), `get_roles` semua Role, dan `get_user_permissions` kosong, sehingga yang tersisa hanya
+//! penyaringan field menurut permlevel DocPerm (setiap role yang disebut DocPerm dianggap ada di `tabRole`).
+//! Jalur request memakai `karat_perm::PermEnv` (M2 S9), termasuk untuk Administrator.
 
 use super::ast::{Criterion, TableRef, Term};
 use super::plan::{DocPlan, PermCond, PlanType};
@@ -102,7 +102,7 @@ fn permitted_fields_for(meta: &DocMeta, doctype: &str, parent: Option<&DocMeta>)
     result
 }
 
-/// [`DocPlan`] Administrator untuk `doctype` (STUB S-QUERY-01): `ptype` read, field yang diizinkan =
+/// [`DocPlan`] Administrator untuk `doctype` (rencana uji dari meta): `ptype` read, field yang diizinkan =
 /// [`permitted_fields`], filterable = permitted (+ `user_type` untuk User, `_get_filterable_fields`), permlevel
 /// DocPerm ber-`read`, tanpa mask.
 pub fn administrator_doc_plan(meta: &DocMeta, doctype: &str) -> DocPlan {

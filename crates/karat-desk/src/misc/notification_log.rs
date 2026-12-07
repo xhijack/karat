@@ -4,7 +4,7 @@
 
 use crate::boot::query::row_json;
 use karat_core::{BoxFuture, Ctx, FrappeResult, Value};
-use karat_db::query::{DatabaseQuery, ExecuteArgs, permitted_fields};
+use karat_db::query::{DatabaseQuery, ExecuteArgs};
 use karat_http::{Args, MethodResult, MethodSpec, Param, ParamType, Registry};
 use serde_json::{Map, Value as Json, json};
 
@@ -24,23 +24,17 @@ fn get_notification_logs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Meth
         if let Some(read) = args.get("read").filter(|v| !v.is_null()) {
             filters.insert("read".into(), read.clone());
         }
-        // `frappe.db.get_list` = `frappe.get_list` (dengan permission). Hook `permission_query_conditions`
-        // Notification Log mengembalikan None untuk Administrator; user lain berhenti di D-4 mesin query (S-QUERY-01).
-        let meta = karat_meta::get_meta(ctx, DOCTYPE).await?;
-        let query = DatabaseQuery { doctype: DOCTYPE };
-        // `fields=["*"]` diekspansi menjadi field yang diizinkan (`database/query.py`: `list(permitted_fields_set)`,
-        // urutan set Python). Karat memakai urutan `get_permitted_fields` (DEV-14), sama dengan reportview.
-        let fields: Vec<Json> = permitted_fields(&meta, DOCTYPE)
-            .into_iter()
-            .map(Json::String)
-            .collect();
+        // `frappe.db.get_list` = `frappe.get_list` (dengan permission, session user): hook
+        // `permission_query_conditions` Notification Log (`for_user = user`, Administrator tanpa kondisi) lewat
+        // `karat-perm`. `fields=["*"]` diekspansi mesin dari field yang diizinkan (`database/query.py`:
+        // `list(permitted_fields_set)`, urutan set Python); Karat memakai urutan `get_permitted_fields` (DEV-14).
         let exec = ExecuteArgs::new()
-            .set("fields", Json::Array(fields))
+            .set("fields", json!(["*"]))
             .set("filters", Json::Object(filters))
             .set("limit", limit)
             .set("order_by", json!("creation desc"));
-        let rows = query
-            .execute_dicts(&mut karat_meta::query_env::AdminQueryEnv::new(ctx), &exec)
+        let rows = DatabaseQuery { doctype: DOCTYPE }
+            .execute_dicts(&mut karat_perm::PermEnv::new(ctx, None), &exec)
             .await?;
 
         // `users = [*set(log.from_user ...)]`: urutan set Python tidak stabil; Karat memakai urutan kemunculan

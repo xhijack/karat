@@ -22,4 +22,7 @@ thiserror.workspace = true
 time.workspace = true
 
 [dev-dependencies]
+# Uji integrasi memasang `karat_perm::Bridge` (kanban dan `masked_fields` form meta lewat `PermBridge`, M2-D7);
+# siklus dev-dependency diizinkan Cargo.
+karat-perm = { path = "../karat-perm" }
 tokio.workspace = true

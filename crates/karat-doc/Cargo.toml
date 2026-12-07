@@ -17,6 +17,7 @@ karat-db = { path = "../karat-db" }
 # M2-D7: implementasi jembatan AuthEvents (Activity Log, `activity_log.rs`).
 karat-http = { path = "../karat-http" }
 karat-meta = { path = "../karat-meta" }
+karat-perm = { path = "../karat-perm" }
 karat-sdk = { path = "../karat-sdk" }
 regex.workspace = true
 sea-query.workspace = true

@@ -4,17 +4,21 @@
 //! `validate_fields`, `validate_filters`), `execute` (`frappe.model.qb_query.DatabaseQuery.execute`, mesin
 //! [`karat_db::query`] mode compat), `compress` + `add_user_info`, dan `_save_user_settings`.
 //!
-//! STUB S-QUERY-01: hanya Administrator (permission dilewati); user lain D-4. STUB S-QUERY-03: cabang reportview
-//! yang belum di-port (DocType virtual, `with_link_titles` dengan data, agregat `setup_group_by`, field
-//! ekspresi SQL yang butuh `sql_metadata`, nama field filter bukan string, hook `permission_query_conditions`).
+//! Permission jalur baca (FR-PERM-1..7, M2 S9): mesin query dijalankan lewat [`karat_perm::PermEnv`] (session user),
+//! `fields *` = `get_permitted_fields`, `validate_fields` membuang field permlevel tinggi yang tidak terbaca session
+//! user. Hook `permission_query_conditions` dijalankan `karat-perm` (port frappe atau D-4 S-PERM-01).
+//!
+//! STUB S-QUERY-03: cabang reportview yang belum di-port (DocType virtual, `with_link_titles` dengan data, field
+//! ekspresi SQL yang butuh `sql_metadata`, nama field filter bukan string).
 
 use axum::http::{HeaderValue, header};
 use karat_core::{BoxFuture, Ctx, DocMeta, ExcType, FrappeError, FrappeResult, Value};
 use karat_db::query::py;
 use karat_db::query::{DatabaseQuery, ExecuteArgs, QueryError, QueryOutput};
 use karat_http::{Args, MethodResult, MethodSpec, Registry};
-use karat_meta::query_env::{AdminQueryEnv, CtxEnv};
+use karat_meta::query_env::CtxEnv;
 use karat_meta::user_settings::json_loads;
+use karat_perm::PermEnv;
 use serde_json::{Map, Value as Json};
 use std::sync::Arc;
 
@@ -321,11 +325,9 @@ async fn validate_fields(ctx: &mut Ctx, data: &mut Data) -> FrappeResult<()> {
                 .all(|c| karat_db::query::DEFAULT_FIELDS.contains(&c.as_str()));
             core || only_default
         };
-        let parent_meta = match parent {
-            Some(Json::String(p)) if meta.istable() && !early => {
-                Some(karat_meta::get_meta(ctx, &p).await?)
-            }
-            Some(other) if meta.istable() && !early && !other.is_string() => {
+        let parenttype = match parent {
+            Some(Json::String(p)) => Some(p),
+            Some(other) if meta.istable() && !early => {
                 // STUB S-QUERY-03: `parenttype` bukan str (`frappe.get_meta(<nilai>)`).
                 return Err(FrappeError::not_implemented(format!(
                     "reportview fields * dengan parenttype bertipe {}",
@@ -334,10 +336,18 @@ async fn validate_fields(ctx: &mut Ctx, data: &mut Data) -> FrappeResult<()> {
             }
             _ => None,
         };
-        // STUB S-QUERY-01: field yang diizinkan untuk Administrator (`karat-perm` menggantikan di tahap S9).
-        let fields =
-            karat_db::query::administrator_doc_plan_for(&meta, &doctype, parent_meta.as_deref())
-                .permitted;
+        // `get_permitted_fields(doctype, parenttype=..., ignore_virtual=True)` untuk session user
+        // (`model/__init__.py`; `only_has_select_perm` dan `get_permlevel_access` memakai `frappe.session.user`).
+        let user = ctx.user.clone();
+        let fields = karat_perm::fields::permitted_fields(
+            ctx,
+            &doctype,
+            parenttype.as_deref(),
+            &user,
+            None,
+            true,
+        )
+        .await?;
         data.insert(
             "fields".into(),
             Json::Array(fields.into_iter().map(Json::String).collect()),
@@ -408,20 +418,15 @@ async fn validate_fields(ctx: &mut Ctx, data: &mut Data) -> FrappeResult<()> {
         let Some(df) = meta.get_field(&df_name) else {
             continue;
         };
-        let level = df.get_int("permlevel");
-        if level > 0 {
-            // `meta.get_permlevel_access(parenttype=data.doctype)` untuk Administrator: permlevel DocPerm yang
-            // memberi read (child table memakai DocPerm parent).
-            let perms_meta = if meta.istable() {
-                karat_meta::get_meta(ctx, &doctype).await?
-            } else {
-                meta.clone()
-            };
-            let has_access = perms_meta
-                .permissions
-                .iter()
-                .any(|p| p.truthy("read") && p.get_int("permlevel") == level);
-            if !has_access {
+        // `df.fieldname in meta.get_high_permlevel_fields()` lalu `df.get("permlevel") not in
+        // meta.get_permlevel_access(parenttype=data.doctype)` (session user; child table memakai DocPerm
+        // `data.doctype`, perm.md jebakan 21).
+        if df.get_int("permlevel") > 0 {
+            let user = ctx.user.clone();
+            let access =
+                karat_perm::fields::permlevel_access(ctx, &meta, "read", Some(&doctype), &user)
+                    .await?;
+            if !access.contains(&karat_core::meta::permlevel_of(df)) {
                 remove(&mut fields, field)?;
             }
         }
@@ -597,12 +602,6 @@ pub async fn validate_args(ctx: &mut Ctx, data: &mut Map<String, Json>) -> Frapp
 
 /// `get_form_params()`: `frappe._dict(form_dict)` -> `clean_params` -> `validate_args`.
 async fn get_form_params(ctx: &mut Ctx) -> FrappeResult<Data> {
-    if ctx.user != "Administrator" {
-        // STUB S-QUERY-01: permission list (role, permlevel, User Permission, share) belum di-port.
-        return Err(FrappeError::not_implemented(
-            "reportview untuk user selain Administrator",
-        ));
-    }
     let mut data = ctx.form_dict.clone();
     clean_params(&mut data);
     validate_args(ctx, &mut data).await?;
@@ -621,45 +620,29 @@ async fn guard_virtual(ctx: &mut Ctx, doctype: &str) -> FrappeResult<Arc<DocMeta
     Ok(meta)
 }
 
-/// Hook `permission_query_conditions` untuk DocType ini (Administrator pun menjalankannya upstream).
-async fn guard_permission_query_hook(ctx: &mut Ctx, doctype: &str) -> FrappeResult<()> {
-    let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;
-    if hooks
-        .dict("permission_query_conditions")
-        .is_some_and(|d| d.contains_key(doctype))
-    {
-        // STUB S-QUERY-03: `get_permission_query_conditions` (kode Python per DocType).
-        return Err(FrappeError::not_implemented(format!(
-            "reportview DocType dengan permission_query_conditions ({doctype})"
-        )));
-    }
-    Ok(())
-}
-
 /// `reportview.execute(doctype, **args)`: `DatabaseQuery(doctype).execute(**kwargs)`.
 struct Execute {
     doctype: String,
     args: ExecuteArgs,
 }
 
-async fn prepare_execute(ctx: &mut Ctx, data: &Data) -> FrappeResult<Execute> {
+fn prepare_execute(data: &Data) -> FrappeResult<Execute> {
     let doctype = doctype_of(data)?;
     let mut kwargs = data.clone();
     kwargs.shift_remove("doctype");
     let args = ExecuteArgs::from_kwargs(kwargs)?;
-    guard_permission_query_hook(ctx, &doctype).await?;
     Ok(Execute { doctype, args })
 }
 
 /// `DatabaseQuery.execute` lalu `_save_user_settings`.
 async fn execute(ctx: &mut Ctx, data: &Data) -> FrappeResult<QueryOutput> {
-    let ex = prepare_execute(ctx, data).await?;
-    // STUB S-QUERY-01: permission jalur baca dari meta (Administrator).
+    let ex = prepare_execute(data)?;
+    // `DatabaseQuery(doctype).execute(**kwargs)`: `user` dibuang `clean_params`, jadi session user.
     let mut log = Vec::new();
     let res = DatabaseQuery {
         doctype: &ex.doctype,
     }
-    .execute(&mut AdminQueryEnv::new(ctx), &ex.args, &mut log)
+    .execute(&mut PermEnv::new(ctx, None), &ex.args, &mut log)
     .await;
     ctx.debug_log.extend(log);
     let rows = res?;
@@ -892,11 +875,11 @@ pub async fn get_count_from_form(ctx: &mut Ctx) -> MethodResult {
                 "frappe.desk.reportview.execute() got multiple values for keyword argument 'run'",
             ));
         }
-        let ex = prepare_execute(ctx, &data).await?;
+        let ex = prepare_execute(&data)?;
         let partial = DatabaseQuery {
             doctype: &ex.doctype,
         }
-        .get_query(&mut AdminQueryEnv::new(ctx), &ex.args)
+        .get_query(&mut PermEnv::new(ctx, None), &ex.args)
         .await?;
         let Some(partial) = partial else {
             // `ignore_ddl` tanpa tabel: `execute` memberi `[]`, lalu `frappe.qb.from_([])` gagal saat dirender.

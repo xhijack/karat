@@ -17,8 +17,8 @@
 //! (default meta, eksplisit, kosong), `group_by` kolom, `limit`/`offset`, `distinct`. Sejak M2 filter lengkap
 //! (tahap S7, `filters.rs`, `dates.rs`, `nested.rs`): semua bentuk `apply_filters` termasuk bersarang, semua
 //! operator `OPERATOR_MAP`, nested set, `timespan`/`previous`/`next`, link/child di filter; utilitas `frappe.db`
-//! ada di `dbutil.rs`. Sisa D-4: `run=0` JSON (`STUB S-QUERY-02`). Permission hanya untuk Administrator
-//! (`STUB S-QUERY-01`).
+//! ada di `dbutil.rs`. Sisa D-4: `run=0` JSON (`STUB S-QUERY-02`). Jawaban permission (semua user, M2 S9) datang
+//! dari `karat_perm::PermEnv` lewat [`QueryPermission`].
 
 pub mod ast;
 pub mod child_query;
