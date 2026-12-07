@@ -193,7 +193,7 @@ pub type ApiHandler = for<'a> fn(&'a mut Ctx, ApiArgs) -> BoxFuture<'a, MethodRe
 | S10 (**selesai**, alat uji saja) | CLI `karat-difftest --property N [--seed HEX] [--property-spec F] [--property-only]` dan `karat-difftest gen [--check]`; `karat_difftest::property::{load_catalog, case_strategy, drive, Judge, LiveJudge, Report, failure_signature}`, `karat_difftest::generator::{Matrix, diff_tree, write_tree, validate_generated}`, `runner::Runner::{open_session, run_session_step, close_session}`, `scenario::PROPERTY_DIR`; CI `KARAT_PROPERTY_SELF_CASES` (200) dan `KARAT_PROPERTY_CASES` (1.000) di `scripts/ci.sh` | `docs/difftest.md` bagian "Property test (M2-D15)" dan "Generator matriks" |
 | S11 | router `karat_http::api::route`, `api_handle`, `ParamType::Union(&[Atom])`, `MethodSpec::call`, `MethodCaller` registry | api.md 7.2–7.3 |
 | S12 | `karat_auth::{authz::validate_auth, b64, crypto, hooks}`, `AuthEvents` di `karat-doc/src/activity_log.rs` | auth.md 7.3–7.5 |
-| S13 | `karat_meta::{clear_doctype_cache, metadata_version}`, cache `bootinfo` | meta.md 7.2, infra.md 2.4 |
+| S13 (**selesai**) | `karat_meta::{clear_doctype_cache, metadata_version}`, cache `bootinfo` | Lihat bagian 13 |
 
 ## 8. Cache Redis milik Karat (tahap S3; M2-D1..M2-D4, FR-AUTH-2/FR-META-3 infrastruktur)
 
@@ -372,6 +372,62 @@ pub fn exec::mask_field_value(f: &MaskedField, v: &Value) -> Value;
   allowlist otomatis. `Selected.alias` dipakai `check_columns` sebagai alias SELECT (ORDER BY/GROUP BY). Label
   ekspresi tanpa alias (query.md 7.3) dipasang S6 sebagai alias item SELECT. `Engine.name_field_injected` diisi
   bersama `ChildQuery`; pemeriksaan 417 dengan distinct/group_by/agregat (`COUNT/SUM/AVG/MAX/MIN`) sudah ada.
+
+## 13. State Redis non-auth dan invalidasi (tahap S13, FR-META-3, FR-AUTH-2 bagian boot, M2-D4)
+
+Pola L1 bagian 8.1 dipakai semua cache per proses; state kelas A ada di Redis Karat (prefix `<db_name>|`).
+
+```rust
+// karat_meta (cache.rs, user_settings.rs)
+pub async fn clear_doctype_cache(ctx: &mut Ctx, doctype: &str) -> Result<(), MetaError>; // frappe.clear_cache(doctype=)
+pub async fn metadata_version(site: &Site) -> Result<String, MetaError>;      // GET, reset bila kosong
+pub async fn reset_metadata_version(site: &Site) -> Result<String, MetaError>; // generate_hash(56) -> SET
+pub const METADATA_VERSION: &str = "metadata_version";
+pub fn clear_cache(site: &Site, doctype: Option<&str>);                        // L1 proses ini saja
+user_settings::{HASH /* "_user_settings" */, get_user_settings, update_user_settings, save,
+    entries(site) -> Result<Vec<(String, String)>, CacheError> /* hgetall, terurut */}
+// karat_db (singles.rs, globals.rs)
+singles::{get, get_detached, prime, invalidate /* L1 lokal */, clear_cache(site, dt) -> CacheResult<()> /* + publish */}
+globals::{installed_apps, prime_installed_apps, clear_installed_apps(site) -> CacheResult<()>}
+// karat_desk
+boot::{BOOTINFO /* "bootinfo" */, REDIS_DOWN_MESSAGE, sessions_get};
+boot::momentjs::{timezone_info(Option<&Json>) -> FrappeResult<Json>, get_all_timezones, source_sha256};
+deferred_insert::{deferred_insert(ctx, dt, &Json) -> FrappeResult<()>, push(&SiteCache, dt, &Json) -> Pushed,
+    queued(&SiteCache, dt), queue_key, QUEUE_PREFIX};
+www::env::{WwwEnv::is_fresh(&apps), WwwEnv::sources(), SourceFiles}; www::assets::AssetManifest::is_fresh();
+```
+
+| Cache / state | Tempat | Jenis epoch / kunci Redis | Invalidasi |
+| --- | --- | --- | --- |
+| Meta, form meta, `is_table` (`karat-meta/src/cache.rs`) | L1 | `Meta` | `clear_doctype_cache` (lokal: `Meta`, `All` untuk `DocType`; publish `Meta` + `Singles`), sambung ulang bus |
+| Daftar tabel, kolom tabel, `estimate_count` (`schema.rs`) | L1 (`estimate_count` TTL 3600 detik) | `Meta` | sama |
+| Single (`karat-db/src/singles.rs`) | L1 | `Singles` | `singles::clear_cache` (setelah commit), `clear_doctype_cache` |
+| `installed_apps` (`globals.rs`) | L1 | `InstalledApps` | `globals::clear_installed_apps` (pemasang app, M5) |
+| Lingkungan www dan `assets.json` (`karat-desk/src/www/env.rs`) | L1 | `Www` | mtime `assets.json`/`assets-rtl.json`/template yang dimuat, urutan app, epoch |
+| `metadata_version` | Redis | `metadata_version` (JSON string) | `reset_metadata_version` (dipanggil `clear_doctype_cache`) |
+| `_user_settings` | Redis | hash `_user_settings`, field `<dt>::<user>`, nilai JSON string `json.dumps` | sinkron `__UserSettings` M5 (S-META-02) |
+| `bootinfo` | Redis | hash `bootinfo`, field user, nilai = keluaran `get_bootinfo()` (objek JSON) | `clear_user_cache` saat login (S12: `karat_auth::session::USER_CACHE_KEYS`) |
+| `unseen_notes::<user>` | Redis (baca di boot) | string JSON list | penulis hook `on_login` (S12, S-BOOT-23) |
+| `insert_queue_for_<dt>` | Redis | list, teks `py_json_dumps` | `save_to_db` M5 (S-MISC-04) |
+
+- Kontrak boot dari cache (infra.md 2.4): disimpan tepat setelah `get_bootinfo()` (sebelum `messages`/`change_log`);
+  varian cache = key `get_bootinfo` -> `from_cache: 1` -> key yang dihitung ulang; `user.recent = "null"` sebelum
+  `user_permissions`/`impersonated_by`. Guard S-BOOT-01 diperiksa ulang pada boot dari cache. `disable_session_cache`
+  di config hanya melewati pembacaan (penulisan tetap). Redis mati: boot segar setiap kali, `messages` berisi
+  `REDIS_DOWN_MESSAGE` sebelum `change_log`.
+- `clear_doctype_cache` hanya langkah "sekarang"; pengulangan setelah commit/rollback dan semua pemanggil (DocType,
+  Custom Field, Property Setter, ...) milik M3. Penulis Single (S7 `set_single_value`, M3) memanggil
+  `singles::invalidate` saat menulis dan `singles::clear_cache` setelah commit (D-13).
+- `deferred_insert` saat Redis tidak terjangkau (`Pushed`): string, dict, dan list tanpa elemen dict dilewati seperti
+  `insert_record` upstream (hanya log); list dengan elemen dict = D-4 (S-MISC-04, insert langsung ke DB M5).
+- Uji: `crates/karat-meta/tests/cache_redis.rs` (dua `Sites` pada satu Redis: meta, form meta, `metadata_version`,
+  pola `*{dt}*` + parent Table, Single, `installed_apps`, sambung ulang bus, `_user_settings`; uji di berkas itu
+  bergiliran lewat kunci `SERIAL` karena berbagi kanal invalidasi), `crates/karat-desk/tests/boot_db.rs` (urutan key
+  varian cache, Redis mati), unit `boot::momentjs` (pembanding rekaman oracle, drift sha256 `var/apps`),
+  `deferred_insert`, `www::env`/`www::assets` (mtime). Menjalankan: `KARAT_TEST_SITES=$PWD/var/sites-karat_m2sNN
+  cargo test -p karat-meta --test cache_redis` dan `-p karat-desk --test boot_db` (config site harus menunjuk Redis
+  Karat 6320; tanpa itu uji dilewati). Difftest: `scenarios/read/state/*` dan `www/desk_boot` (langkah 2 = varian
+  cache di kedua sisi; normalizer membuang `from_cache`, `change_log`, `user.recent`).
 
 ## Uji dan lingkungan
 
