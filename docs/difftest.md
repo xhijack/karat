@@ -134,8 +134,8 @@ diringkas menjadi satu baris.
 
 Ketat. Objek harus punya key yang sama dengan **urutan yang sama** (D-11: urutan sisip orjson), angka int
 dan float dibedakan (`0` ≠ `0.0`), angka lain dibandingkan persis. Format teks angka selain itu (mis.
-`1e+16` vs `1e16`, gaps C13) hanya terlihat lewat `raw`. Catatan: `docs/deviations.md` DEV-3 ("urutan key
-JSON tidak dijamin sama", M0) bertentangan dengan D-11; harness mengikuti D-11.
+`1e+16` vs `1e16`, gaps C13) hanya terlihat lewat `raw`. DEV-3 ("urutan key JSON tidak dijamin sama", M0)
+dicabut di M1 karena bertentangan dengan D-11.
 
 Diff dilaporkan per daun: `body.docs[0].qty: oracle=3 karat="3"`, key yang hanya ada di satu sisi, panjang
 array, urutan key, dan untuk string panjang posisi karakter pertama yang berbeda dengan konteksnya (paling
@@ -219,7 +219,10 @@ setelah langkah tulis tetap stabil karena sisi A dan B membaca keadaan yang sama
 terjadi di keduanya).
 
 Hasil 7 Des 2026 terhadap oracle hidup: 26 skenario, 73 langkah (termasuk `read/lifecycle_*` dari tahap
-S1), semua lulus, juga dengan `--repeat 2`.
+S1), semua lulus, juga dengan `--repeat 2`. Penutupan M1 (tahap S9): 53 skenario, 310 langkah, self-check lulus
+semua; oracle vs Karat lulus untuk semua skenario M1 (skenario M2/M3 `read/as_user_*`, `read/getpage_guest_not_found`,
+`read/lifecycle_type_errors`, `write/insert_simple_mandatory` dilaporkan di luar gerbang). Angka per run ada di
+`docs/gate1.md` dan `target/ci/history.tsv`.
 
 ## Milestone gerbang dan deviasi
 
@@ -252,6 +255,7 @@ Tanpa kunjungan `/desk` sesi belum punya token CSRF, sehingga POST lolos tanpa h
 | `desk/savedocs_values` | Koersi dan default (qty string, rate float, `status` `""`, owner/docstatus/`__newname` klien diabaikan, Link huruf kecil dikanonisasi), dua update dengan Version Int/Currency/Date/Link/Select/Text Editor, rate presisi tinggi (respons in-memory vs DB `decimal(21,9)`), `db_check` dibatasi `name`/`docname` (tahap S8) |
 | `desk/savedocs_errors` | Mandatory, Select, Link, panjang Data dan Int, `modified` basi atau hilang, `owner`/`creation` set-once, dokumen tidak ada 404, action tak dikenal `KeyError`, `__islocal` tanpa name, tanpa doctype/action, GET 403; tanpa tulisan (tahap S8) |
 | `desk/after_desk_load` | `get_session_default_values`, `getpage desktop`, `get_notification_logs` |
+| `desk/route_history` | `route_history.deferred_insert` seperti Desk (`router_history.js`, 10 detik setelah route list), varian list/JSON/GET, `TypeError`, `orjson.JSONDecodeError`, `AttributeError`, `FrappeTypeError` union pydantic; `db_check` `tabRoute History` (tanpa tulisan DB) (tahap S9) |
 | `read/ping` | Guest, cookie Guest |
 | `auth/login_variants` | `/api/v1/method/login` tanpa `cmd` tidak login, GET login, `administrator` huruf kecil, `cmd=login` di path lain, email Administrator 401, `pwd` kosong, batas 512 code point, sesi lama tetap hidup setelah login gagal (tahap S2) |
 | `auth/session_expired` | sid tak dikenal: `session_expired: 1` + cookie Guest dan enam hapus, 401 `SessionExpired` untuk method non-guest, parameter `sid` mengalahkan cookie, sid sah lewat parameter |
@@ -268,7 +272,7 @@ Tanpa kunjungan `/desk` sesi belum punya token CSRF, sehingga POST lolos tanpa h
 | `read/reportview_errors` | `DataError` field/filter, filter bersarang 404, `KeyError`/`AttributeError`/`ValueError` Python, `PermissionError` ORDER BY, fungsi SQL dan injeksi ORDER BY 417, `TypeError` limit dan kwarg asing, `JSONDecodeError`, DocType tidak ada, PATCH 403 |
 | `read/get_list_settings`, `read/session_default_values`, `read/notification_logs`, `read/getpage_desktop` | Satu langkah masing-masing |
 | `read/getpage_variants` | `getpage` 14 Page snapshot lain (klasik dengan js/css/HTML, `Frappe UI`, type kosong, hook `page_js` `setup-wizard`), nama beda huruf besar, Page tidak ada 404, nama kosong, tanpa `name` 500 `TypeError` (tahap S6) |
-| `read/misc_guest` | Guest: `get_session_default_values`/`get_notification_logs` 403, `getpage` ber-role 403 `{"403":1}`, `getpage notifications` (tanpa Has Role) 200 |
+| `read/misc_guest` | Guest: `get_session_default_values`/`get_notification_logs` 403, `getpage` ber-role 403 `{"403":1}`, `getpage notifications` (tanpa Has Role) 200, `route_history.deferred_insert` 403 |
 | `read/notification_logs_variants`, `read/session_default_values_variants` | Tanpa argumen, `read`, `limit=0`, tipe salah 417, POST; argumen asing dibuang |
 | `read/getpage_guest_not_found` (M2) | Page tidak ada sebagai Guest: 403 dari `permissions.py:handle_does_not_exist_error` (butuh mesin permission) |
 | `read/as_user_limited`, `read/as_user_perm` (M2) | Login harness sebagai user uji lain; User Permission membatasi list ke seed-1, `getdoc` seed-2 403 |
