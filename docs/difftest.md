@@ -293,14 +293,17 @@ semua; oracle vs Karat lulus untuk semua skenario M1 (skenario M2/M3 `read/as_us
 `read/lifecycle_type_errors`, `write/insert_simple_mandatory` dilaporkan di luar gerbang). Angka per run ada di
 `docs/gate1.md` dan `target/ci/history.tsv`.
 
-## Data fixture (snapshot v2)
+## Data fixture (snapshot v3)
 
 `fixtures/snapshot.sql.gz` = DB site oracle setelah app `karat_fixtures` terpasang. Snapshot v2 (8 Des 2026, docs/m2/plan.md
 M2-D13, tahap S2) menambah DocType dan seed M2 lewat `oracle/apps/karat_fixtures/karat_fixtures/seed.py:seed_v2`
 (dipanggil `after_install` untuk site baru dan patch `karat_fixtures.patches.seed_v2` untuk `bench migrate`; kedua jalur
-memberi isi sama). Isi diverifikasi `fixtures/verify-v2.sql` (53 cek, termasuk sidik data v1 yang tidak boleh
-berubah; berlaku untuk oracle hidup dan DB yang dipulihkan dari snapshot). Semua DocType uji tanpa logika controller
-(`pass`).
+memberi isi sama). Snapshot v3 (8 Des 2026, docs/m3/plan.md M3-D16, tahap M3 S2) menambah DocType dan seed M3 lewat
+`seed.py:seed_v3` (patch `karat_fixtures.patches.seed_v3`) tanpa menyentuh data v1/v2. Isi diverifikasi
+`fixtures/verify-v3.sql` (49 cek: sidik data v1, sidik MD5 data seed v2 dari snapshot v2, counter `tabSeries`, meta dan
+seed v3; baris `JUMLAH BEDA` harus 0; berlaku untuk oracle hidup dan DB yang dipulihkan dari snapshot).
+`fixtures/verify-v2.sql` hanya berlaku untuk snapshot v2 (jumlah KT Types dan DocShare KT Owned bertambah di v3). Semua
+DocType uji tanpa logika controller (`pass`).
 
 | DocType / data | Baris | Isi dan gunanya |
 | --- | --- | --- |
@@ -318,11 +321,30 @@ berubah; berlaku untuk oracle hidup dan DB yang dipulihkan dari snapshot). Semua
 | API key | 3 | `api_key`/`api_secret`: `user_limited` `ktlimitedkey001`/`ktlimitedsec001`, `user_perm` `ktpermkey000001`/`ktpermsec000001`, `user_disabled` `ktdisabledkey01`/`ktdisabledsec01`. Secret terenkripsi Fernet dengan `encryption_key` tetap `a2FyYXQtZml4dHVyZS12Mi1lbmNyeXB0aW9uLWtleSE=` di `site_config.json` oracle |
 | User Permission `user_perm` | +4 | KT Simple `kt-simple-seed-3` `applicable_for = KT Parent`; KT Simple `kt-m2-002` `is_default`; KT Tree `tree-a` (dengan turunan) dan `tree-c` (`hide_descendants`). UP v1 (KT Simple `kt-simple-seed-1`, semua DocType) tetap |
 
-`creation` setiap dokumen seed unik dan tetap (1 Des 2026, satu jam per DocType), jadi urutan default
-(`creation desc`) deterministik. Penghitung `tabSeries`: `KTS-` 7, `KT-` 2, `KT-SER-2026-` 3, dan `""` 12 (dipakai
-autoname `format:KTP-{#####}`, perilaku upstream `model/naming.py:_format_autoname`). Pembatas skenario M2:
-`kt-simple-seed-%`, `kt-m2-%`, `ktt-%`, dan nama DocType KT lainnya; data riset/e2e di oracle hidup hanya KT Simple
-berjudul `research-`/`e2e-`.
+Tambahan fixture v3 (DocType baru modul Karat Fixtures, JSON dengan `creation` 2026-12-08 12:00):
+
+| DocType / data | Baris | Isi dan gunanya |
+| --- | --- | --- |
+| KT Validate `ktv-seed-1` (draft, Administrator), `ktv-seed-2` (submitted, `user_limited`) + KT Validate Row (3) + KT Validate Tag (2) | 2 | Submittable, `track_changes = 1`, autoname hash, `title_field = title`. Field: `kt_simple` Link KT Simple (default user lewat DefaultValue global), `simple_title` (`fetch_from kt_simple.title`), `simple_status` (`fetch_if_empty`), `simple_notes` Data dan `simple_notes_text` Small Text (`fetch_from kt_simple.notes`, sumber Text Editor), `posting_date` Date `Today`, `posting_dt` Datetime `now`, `start_time` Time `Now`, `duration`, `requested_by` Link User `__user`, `rate` Currency `:KT Simple`, `priority` Select `Low/Medium/High` tanpa default, `code` Data dan `fixed_on` Date `set_only_once`, `qty` Float `non_negative`, `ratio` Float `precision 2` (kolom `decimal(21,2)`), `currency` Link Currency + `price` Currency `options currency`, `big_count` Int `length 12` (`bigint`), `raw_html` Small Text `ignore_xss_filter`, `markdown` Markdown Editor, Data `email`/`person_name`/`phone`/`website`/`iban` (opsi Email/Name/Phone/URL/IBAN), `titled` Link KT Titled, `remarks` Small Text `allow_on_submit`, `level1_note` permlevel 1 (KT User read/write), `level2_note` permlevel 2 (tanpa DocPerm KT User), `masked_note` `mask=1` (KT User tanpa hak `mask`), `items` Table KT Validate Row, `tags` Table MultiSelect dan `fixed_tags` Table `set_only_once` (KT Validate Tag), `amended_from`. Child KT Validate Row: `item` reqd, `simple` Link KT Simple, `simple_title` (`fetch_from simple.title`), `qty` Int `:KT Simple` (dari `parent_doc.kt_simple`), `rate` `non_negative`, `note` `allow_on_submit`, `row_secret` permlevel 1, `row_level2` permlevel 2, `row_masked` `mask=1`. KT User: permlevel 0 penuh termasuk submit/cancel/amend (tanpa `mask`), permlevel 1 read/write |
+| KT Titled `kt-titled-1..3` | 3 | `show_title_field_in_link = 1` (Titled One/Two/Three), target Link `KT Validate.titled` |
+| KT Disable `kt-disable-1` (`disabled` 0), `kt-disable-2` (`disabled` 1) | 2 | Field `disabled` untuk pesan "You can disable" saat hapus ditahan link |
+| KT Ref Doc + KT Ref Doc Item | 0 | Submittable; `ref_sub` Link dan child `sub` Link ke KT Submittable, `ref_disable` Link KT Disable (cancel ditahan link, cek link saat hapus). Tanpa seed: skenario membuat datanya sendiri |
+| KT AutoInc `1`, `2` | 2 | `autoincrement`, kolom `name bigint`, sequence `kt_autoinc_id_seq` (nextval berikutnya 3 di snapshot) |
+| KT UUID `01a231e7-bee8-7000-8000-000000000001`, `01a231e7-c2d0-7000-8000-000000000002` | 2 | autoname `UUID`, kolom `name uuid` (MariaDB) |
+| KT Format | 0 | `format:KTF-{YYYY}-{category}-{code}` (`category` Select `Alpha/Beta` tanpa default, `code` reqd); tanpa `{#}`, jadi tidak menyentuh counter `""` |
+| KT Rule + Document Naming Rule `kt-rule-naming` | 0 + 1 | KT Rule autoname hash, `category` Select `Rule/Plain` (default opsi pertama `Rule`). Aturan: prefix `KTR-`, 4 digit, prioritas 1, kondisi `category = Rule`, counter 0 di snapshot; `Plain` jatuh ke hash |
+| KT Owned `kto-admin-4` | +1 | Milik Administrator, DocShare `write` (read 1, write 1) ke `user_limited` |
+| KT Types `ktt-shared-1` | +1 | `masked_note` "rahasia bersama", `hidden_amount` 4321.5, DocShare `write` ke `user_limited` (restore mask dan reset permlevel 2 saat user_limited menyimpan) |
+| Comment `Shared` | +2 | Efek `DocShare.after_insert` untuk dua share di atas |
+| DefaultValue global `kt_simple` | 1 | `kt-simple-seed-2` (parent `__default`): default `:KT Simple` dan default user Link `kt_simple`; ikut `sysdefaults` boot |
+
+`creation` setiap dokumen seed unik dan tetap (1 Des 2026, satu jam per DocType; v3 jam 10-17), jadi urutan default
+(`creation desc`) deterministik. Penghitung `tabSeries` tidak berubah di v3: `KTS-` 7, `KT-` 2, `KT-SER-2026-` 3, dan
+`""` 12 (dipakai autoname `format:KTP-{#####}`, perilaku upstream `model/naming.py:_format_autoname`). Pembatas
+skenario M2: `kt-simple-seed-%`, `kt-m2-%`, `ktt-0%` (`ktt-%` sejak v3 juga memuat `ktt-shared-1`), dan nama DocType KT
+lainnya; data riset/e2e di oracle hidup hanya dokumen berjudul/bernama `research-`/`e2e-`. Efek v3 pada perilaku baca
+v2: `user_limited` kini punya hak write tingkat DocType atas KT Owned dan KT Types lewat share
+(`frappe.share.get_shared`), dan boot Administrator `can_submit` memuat KT Validate dan KT Ref Doc.
 
 Mengubah fixture berarti mengubah oracle; prosedurnya di `docs/m2/infra.md` 5.3 (jendela eksklusif). Lapis fixture
 image dibangun dengan `DOCKER_BUILDKIT=0 oracle/build.sh` di server ini (lihat koreksi di infra.md 5.3).

@@ -55,11 +55,17 @@ User uji oracle: `user_limited@example.com` dan `user_perm@example.com`, passwor
 Fixture v2 juga punya `user_website@example.com` (Website User) dan `user_disabled@example.com` (KT User, nonaktif),
 password sama. API key (`Authorization: token <key>:<secret>`): `user_limited` `ktlimitedkey001:ktlimitedsec001`,
 `user_perm` `ktpermkey000001:ktpermsec000001`, `user_disabled` `ktdisabledkey01:ktdisabledsec01`; `encryption_key` oracle
-tetap (`a2FyYXQtZml4dHVyZS12Mi1lbmNyeXB0aW9uLWtleSE=`).
+tetap (`a2FyYXQtZml4dHVyZS12Mi1lbmNyeXB0aW9uLWtleSE=`). Fixture v3 (M3-D16): `user_limited` punya DocShare `write` atas
+KT Owned `kto-admin-4` dan KT Types `ktt-shared-1`; DefaultValue global `kt_simple` = `kt-simple-seed-2`; Document
+Naming Rule `kt-rule-naming` (KT Rule, prefix `KTR-` 4 digit, kondisi `category = Rule`).
 DocType uji (app `oracle/apps/karat_fixtures`, tanpa logika controller): KT Simple, KT Parent + KT Child, KT Submittable,
 KT Single, KT Series (Custom DocPerm), dan sejak fixture v2 KT Types + KT Types Tag (semua fieldtype, permlevel 2, mask),
-KT Tree (nested set), KT Owned (`if_owner`, DocShare), KT Public (Guest read). Isi snapshot: `docs/difftest.md` bagian
-"Data fixture".
+KT Tree (nested set), KT Owned (`if_owner`, DocShare), KT Public (Guest read). Fixture v3: KT Validate + KT Validate Row +
+KT Validate Tag (submittable, `track_changes`, `fetch_from`, default dinamis, `set_only_once`, `non_negative`, opsi Data,
+permlevel 1/2, mask, `allow_on_submit`), KT Titled (`show_title_field_in_link`), KT Disable (`disabled`), KT Ref Doc + KT
+Ref Doc Item (submittable, Link ke KT Submittable dan KT Disable), KT AutoInc (autoincrement), KT UUID (UUID), KT Format
+(`format:KTF-{YYYY}-{category}-{code}`), KT Rule (hash + Document Naming Rule). Isi snapshot dan nama seed:
+`docs/difftest.md` bagian "Data fixture"; cek isi `fixtures/verify-v3.sql`.
 
 ## Aturan kerja (dari SPEC.md)
 
