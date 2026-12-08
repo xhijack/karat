@@ -1,0 +1,59 @@
+# Nilai unik ganda (FR-DOC-3; tahap M3 S10). KT Parent `title` `unique` (indeks UNIQUE, collation MariaDB tidak peka
+# huruf dan spasi belakang): `db_insert` menangkap 1062 pada indeks selain PRIMARY ->
+# `model/base_document.py:show_unique_validation_message` (msgprint `{label} must be unique`) lalu
+# `UniqueValidationError` 417. Judul ganda memakai judul seed yang sudah ada, jadi insert selalu gagal dan transaksi
+# di-rollback: counter `''` (format `KTP-{#####}`) dan baris child tidak tersentuh (dicek `tabSeries`). Nama ganda
+# (PRIMARY, `DuplicateEntryError` 409) ada di `write/naming/field_autoname` dan `write/naming/prompt`.
+name: write/validate/unique_duplicate
+as: Administrator
+milestone: M3
+vars:
+  t: "e2e-${uniq}-uniq"
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: judul seed persis
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Parent
+          name: new-kt-parent-e2euniq1
+          __islocal: 1
+          __unsaved: 1
+          title: KT Parent 04
+          items:
+            - { doctype: KT Child, name: new-kt-child-e2euniq1, __islocal: 1, parentfield: items, parenttype: KT Parent, idx: 1, item: "${t}-baris" }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+    db_check:
+      - { table: tabSeries, where: "name = ''" }
+      - { table: tabKT Child, where: "item = '${t}-baris'" }
+
+  - name: judul seed beda huruf dan spasi belakang
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Parent, name: new-kt-parent-e2euniq2, __islocal: 1, __unsaved: 1, title: "kt parent 09  " }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+    db_check:
+      - { table: tabSeries, where: "name = ''" }
+      - { table: tabKT Parent, where: "title = 'KT Parent 09'", columns: [name, title, modified] }
+
+  - name: frappe.client.insert judul seed
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc: { doctype: KT Parent, title: KT Parent 10 }
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+    db_check:
+      - { table: tabSeries, where: "name = ''" }

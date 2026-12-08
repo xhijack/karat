@@ -1,0 +1,136 @@
+# Panjang nilai (FR-DOC-3; tahap M3 S10). Upstream `model/document.py:_validate_length` sesudah `_sanitize_content`,
+# atas `get_valid_dict(ignore_virtual=True)`: kolom varchar `len(cstr(v)) > (df.length or 140)` dalam karakter (bukan
+# byte); kolom int `abs(cint(v)) > max_positive_value` (int 2^31-1; `length` > 11 -> bigint 2^63-1). Galat
+# `CharacterLengthExceededError` judul `Value too big`, pesan `{ref}: '{label}' ({value}) will get truncated, as max
+# characters allowed is N`; baris child memakai `"{doctype}, Row {idx}"`. Nilai bertag dihitung sesudah `sanitize_html`
+# (`&` -> `&amp;`). Angka di luar i64 (S-DOC-20) tidak diuji di sini.
+name: write/validate/length
+as: Administrator
+milestone: M3
+vars:
+  t: "e2e-${uniq}-len"
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: Data 141 karakter non-ASCII
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Simple, name: new-kt-simple-e2elen1, __islocal: 1, __unsaved: 1, title: "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé" }
+        action: Save
+    expect_same: [status, error_shape, body, raw]
+
+  - name: Data 140 karakter non-ASCII lolos
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Simple, name: new-kt-simple-e2elen2, __islocal: 1, __unsaved: 1, notes: "${t}-140", title: "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé" }
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].title
+      - body._server_messages
+    capture:
+      a: body.docs[0].name
+    db_check:
+      - { table: tabKT Simple, where: "name = '${a}'", columns: [name, title, notes] }
+
+  - name: panjang dihitung sesudah sanitasi
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Simple, name: new-kt-simple-e2elen3, __islocal: 1, __unsaved: 1, title: "<b>&&&&&&&&&&&&&&&&&&&&&&&&&&&</b>" }
+        action: Save
+    expect_same: [status, error_shape, body, raw]
+
+  - name: bigint maksimum lolos, Int baris child -2^31 ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: new-kt-validate-e2elen1
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}-int"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          big_count: 9223372036854775807
+          items:
+            - { doctype: KT Validate Row, name: new-kt-validate-row-e2elen3, __islocal: 1, parentfield: items, parenttype: KT Validate, idx: 1, item: satu, qty: 2147483647 }
+            - { doctype: KT Validate Row, name: new-kt-validate-row-e2elen4, __islocal: 1, parentfield: items, parenttype: KT Validate, idx: 2, item: dua, qty: -2147483648 }
+        action: Save
+    expect_same: [status, error_shape, body, raw]
+
+  - name: Int length 12 dengan 12 digit lolos
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: new-kt-validate-e2elen2
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}-int12"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          big_count: "-123456789012.9"
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].big_count
+      - body._server_messages
+    capture:
+      b: body.docs[0].name
+    db_check:
+      - { table: tabKT Validate, where: "name = '${b}'", columns: [name, title, big_count] }
+
+  - name: Int 12 digit di kolom int(11)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Simple, name: new-kt-simple-e2elen4, __islocal: 1, __unsaved: 1, title: "${t}-qty", qty: 123456789012 }
+        action: Save
+    expect_same: [status, error_shape, body, raw]
+
+  - name: baris child Data 141 karakter
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: new-kt-validate-e2elen3
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}-row"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          items:
+            - { doctype: KT Validate Row, name: new-kt-validate-row-e2elen1, __islocal: 1, parentfield: items, parenttype: KT Validate, idx: 1, item: pendek }
+            - { doctype: KT Validate Row, name: new-kt-validate-row-e2elen2, __islocal: 1, parentfield: items, parenttype: KT Validate, idx: 2, item: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" }
+        action: Save
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Validate, where: "title = '${t}-row'" }

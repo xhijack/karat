@@ -1,0 +1,156 @@
+# Field wajib (FR-DOC-3; tahap M3 S10). Upstream `model/document.py:_validate_mandatory` dan
+# `model/base_document.py:_get_missing_mandatory_fields`: induk lalu tiap baris child, nilai `None`, teks kosong
+# sesudah `strip_html(cstr(v)).strip()` (Data `"   "`, `<p> </p>`), tabel `reqd` tanpa baris. Pesan per field
+# (`Error: Value missing for ...`, baris child `Error: Data missing in table ..., Row N`) lalu
+# `MandatoryError("[doctype, name]: f1, f2")`. Sebagai user_limited (sesi Desk dan CSRF): savedocs insert/update, REST v2,
+# dan `frappe.client.insert`; REST v1 di `write/insert_simple_mandatory`, Administrator di `desk/savedocs_errors`.
+name: write/validate/mandatory
+as: user_limited@example.com
+milestone: M3
+vars:
+  t: "e2e-${uniq}-mand"
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: induk spasi, baris child tanpa item, Table MultiSelect tanpa simple
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: new-kt-validate-e2emand1
+          __islocal: 1
+          __unsaved: 1
+          title: "   "
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          items:
+            - { doctype: KT Validate Row, name: new-kt-validate-row-e2emand1, __islocal: 1, parentfield: items, parenttype: KT Validate, idx: 1, item: "" }
+            - { doctype: KT Validate Row, name: new-kt-validate-row-e2emand2, __islocal: 1, parentfield: items, parenttype: KT Validate, idx: 2, item: ada }
+            - { doctype: KT Validate Row, name: new-kt-validate-row-e2emand3, __islocal: 1, parentfield: items, parenttype: KT Validate, idx: 3 }
+          tags:
+            - { doctype: KT Validate Tag, name: new-kt-validate-tag-e2emand1, __islocal: 1, parentfield: tags, parenttype: KT Validate, idx: 1 }
+        action: Save
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Validate, where: "title like '${t}%'" }
+
+  - name: judul HTML kosong (strip_html)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: new-kt-validate-e2emand2
+          __islocal: 1
+          __unsaved: 1
+          title: "<p> </p>"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+        action: Save
+    expect_same: [status, error_shape, body, raw]
+
+  - name: KT Simple judul null dan Text Editor kosong
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Simple, name: new-kt-simple-e2emand1, __islocal: 1, __unsaved: 1, title: null, notes: "<p><br></p>" }
+        action: Save
+    expect_same: [status, error_shape, body, raw]
+
+  - name: judul angka nol bukan kosong
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Simple, name: new-kt-simple-e2emand2, __islocal: 1, __unsaved: 1, title: 0, notes: "${t}-nol" }
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].title
+      - body._server_messages
+    capture:
+      z: body.docs[0].name
+    db_check:
+      - { table: tabKT Simple, where: "name = '${z}'", columns: [name, title, notes] }
+
+  - name: insert valid lalu update mengosongkan judul
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: new-kt-validate-e2emand3
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}-valid"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].title
+      - body._server_messages
+    capture:
+      n: body.docs[0].name
+      m: body.docs[0].modified
+
+  - name: update mengosongkan judul
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: "${n}"
+          modified: "${m}"
+          title: ""
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+    db_check:
+      - { table: tabKT Validate, where: "name = '${n}'", columns: [name, title, modified] }
+
+  - name: REST v2 tanpa judul
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { title: "", qty: 1 }
+    expect_same: [status, body]
+
+  - name: frappe.client.insert baris child tanpa item
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc:
+          doctype: KT Validate
+          title: "${t}-client"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          items: [{ qty: 1 }]
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+    db_check:
+      - { table: tabKT Validate, where: "title like '${t}%'", columns: [title, owner] }
