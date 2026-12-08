@@ -55,7 +55,11 @@ async fn lepas_tidak_membuka_transaksi_request() {
     let rows = karat_db::detached::sql(&site, &mut tx, "select @@autocommit as a", &[])
         .await
         .unwrap();
-    assert_eq!(rows[0]["a"], Value::Int(1), "koneksi lepas harus autocommit");
+    assert_eq!(
+        rows[0]["a"],
+        Value::Int(1),
+        "koneksi lepas harus autocommit"
+    );
     assert!(!tx.in_transaction());
     assert_eq!(tx.query_count(), 0);
     assert_eq!(
@@ -105,11 +109,19 @@ async fn lepas_melihat_commit_terbaru() {
     let second = karat_db::detached::sql(&site, &mut req, count, &[Value::from(id.as_str())])
         .await
         .unwrap();
-    assert_eq!(second[0]["n"], Value::Int(1), "bacaan lepas melihat commit baru");
+    assert_eq!(
+        second[0]["n"],
+        Value::Int(1),
+        "bacaan lepas melihat commit baru"
+    );
     let in_tx = karat_db::sql(&mut req, count, &[Value::from(id.as_str())])
         .await
         .unwrap();
-    assert_eq!(in_tx[0]["n"], Value::Int(0), "snapshot transaksi request tetap");
+    assert_eq!(
+        in_tx[0]["n"],
+        Value::Int(0),
+        "snapshot transaksi request tetap"
+    );
     req.rollback_and_chain().await.unwrap();
 }
 

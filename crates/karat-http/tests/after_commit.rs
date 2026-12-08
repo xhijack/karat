@@ -255,9 +255,18 @@ async fn commit_di_tengah_lalu_gagal() {
         417
     );
     assert!(exists(&state, &id).await, "commit di tengah handler tetap");
-    assert!(exists(&state, &format!("{id}-job")).await, "job sebelum commit jalan");
-    assert!(!exists(&state, &format!("{id}-job2")).await, "job sesudah commit dibuang");
-    assert!(www_epoch(&state).await > before, "after_rollback dijalankan");
+    assert!(
+        exists(&state, &format!("{id}-job")).await,
+        "job sebelum commit jalan"
+    );
+    assert!(
+        !exists(&state, &format!("{id}-job2")).await,
+        "job sesudah commit dibuang"
+    );
+    assert!(
+        www_epoch(&state).await > before,
+        "after_rollback dijalankan"
+    );
 }
 
 /// Commit di tengah handler lalu sukses: kedua job jalan.
@@ -268,7 +277,10 @@ async fn commit_di_tengah_lalu_sukses() {
         return;
     };
     let id = unique("ac-chain-ok");
-    assert_eq!(call(&router, "POST", &format!("id={id}&chain=1")).await, 200);
+    assert_eq!(
+        call(&router, "POST", &format!("id={id}&chain=1")).await,
+        200
+    );
     assert!(exists(&state, &format!("{id}-job")).await);
     assert!(exists(&state, &format!("{id}-job2")).await);
 }
@@ -286,7 +298,10 @@ async fn job_gagal_tidak_mengubah_respons() {
         200
     );
     assert!(exists(&state, &id).await);
-    assert!(!exists(&state, &format!("{id}-job")).await, "tulisan job gagal di-rollback");
+    assert!(
+        !exists(&state, &format!("{id}-job")).await,
+        "tulisan job gagal di-rollback"
+    );
 }
 
 /// Invalidasi setelah commit menaikkan epoch L1.
@@ -338,8 +353,11 @@ async fn job_berantai_fifo() {
         move |ctx: &mut Ctx| {
             Box::pin(async move {
                 insert_probe(ctx, &inner).await?;
-                ctx.db
-                    .after_commit(probe_job(format!("{inner}-inner"), Some(inner.clone()), false));
+                ctx.db.after_commit(probe_job(
+                    format!("{inner}-inner"),
+                    Some(inner.clone()),
+                    false,
+                ));
                 Ok(())
             }) as BoxFuture<'_, FrappeResult<()>>
         },
@@ -368,7 +386,9 @@ async fn body_mentah_di_ctx() {
         .unwrap();
     let res = router.oneshot(req).await.unwrap();
     assert_eq!(res.status().as_u16(), 200);
-    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(json["message"]["raw"], raw);
     assert_eq!(json["message"]["form"]["n"], 1);

@@ -348,8 +348,10 @@ mod tests {
     fn meta(name: &str, module: &str, custom: bool, tree: bool) -> DocMeta {
         let mut m = DocMeta::new(name);
         m.attrs.insert("module".into(), Value::from(module));
-        m.attrs.insert("custom".into(), Value::Int(i64::from(custom)));
-        m.attrs.insert("is_tree".into(), Value::Int(i64::from(tree)));
+        m.attrs
+            .insert("custom".into(), Value::Int(i64::from(custom)));
+        m.attrs
+            .insert("is_tree".into(), Value::Int(i64::from(tree)));
         m
     }
 
@@ -360,7 +362,10 @@ mod tests {
             assert!(seen.insert(ev.as_str()), "nama ganda {}", ev.as_str());
             assert_eq!(Event::from_name(ev.as_str()), Some(ev));
         }
-        assert_eq!(Event::BeforeUpdateAfterSubmit.as_str(), "before_update_after_submit");
+        assert_eq!(
+            Event::BeforeUpdateAfterSubmit.as_str(),
+            "before_update_after_submit"
+        );
         assert_eq!(Event::Onload.as_str(), "onload");
         assert_eq!(Event::from_name("_validate"), None);
     }

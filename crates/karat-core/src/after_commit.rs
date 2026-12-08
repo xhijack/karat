@@ -8,10 +8,10 @@
 //! di-rollback hilang. Daftar siap dijalankan runner `karat-http` (`after_commit.rs`) sebelum respons dikirim:
 //! `Invalidate` dan `Job` (DEV-24), `Realtime` dibuang sampai M4 (S-DOC-09).
 
+use crate::BoxFuture;
 use crate::cache::Invalidation;
 use crate::ctx::Ctx;
 use crate::error::FrappeResult;
-use crate::BoxFuture;
 use serde_json::Value as Json;
 use std::borrow::Cow;
 use std::fmt;
@@ -159,7 +159,9 @@ mod tests {
     use crate::cache::CacheKind;
 
     fn job(name: &'static str) -> AfterCommit {
-        AfterCommit::Job(Job::new(name, "Administrator", |_ctx| Box::pin(async { Ok(()) })))
+        AfterCommit::Job(Job::new(name, "Administrator", |_ctx| {
+            Box::pin(async { Ok(()) })
+        }))
     }
 
     fn names(items: &[AfterCommit]) -> Vec<String> {
@@ -227,11 +229,16 @@ mod tests {
 
     #[test]
     fn job_debug_tanpa_badan() {
-        let j = Job::new("frappe.x.y", "u@example.com", |_ctx| Box::pin(async { Ok(()) }));
+        let j = Job::new("frappe.x.y", "u@example.com", |_ctx| {
+            Box::pin(async { Ok(()) })
+        });
         assert_eq!(j.method(), "frappe.x.y");
         assert_eq!(j.user(), "u@example.com");
         let shown = format!("{j:?}");
-        assert!(shown.contains("frappe.x.y") && shown.contains(".."), "{shown}");
+        assert!(
+            shown.contains("frappe.x.y") && shown.contains(".."),
+            "{shown}"
+        );
         let _run: JobFn = j.into_run();
     }
 }
