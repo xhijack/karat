@@ -358,10 +358,15 @@ pub enum Access { Ignore, Perm }                                  // Perm: env.p
 pub struct GetQuery<'a> { doctype, fields, filters, or_filters, order_by, group_by, limit, offset, distinct,
     access, mode, parent_doctype, reference_doctype, ignore_user_permissions }   // GetQuery::new(dt, &fields)
 pub async fn get_query(q: &GetQuery<'_>, env: &mut dyn QueryEnv) -> QueryResult<SelectQuery>;
+pub fn validate_doctype(name: &str) -> QueryResult<()>;   // builder.py:validate_doctype (TABLE_NAME_PATTERN), Throw
+                                                          // "Invalid DocType: X"; dipakai juga karat-auth (RULE2-5)
+// karat_core::pystr: cint_big(v) -> PyInt { Small(i64), Big(String) }; exceeds_u64(), saturating_i64(), text(),
+// plus_one() (`limit + 1` Python tanpa batas, v2 document_list RULE2-4)
 impl SelectQuery {
     pub fn ast(&self) -> &ast::Select; pub fn statement(&self) -> SelectStatement;
     pub fn check_columns(&self) -> QueryResult<()>;               // allowlist FR-DB-4, tiruan 1054 (M2-D8)
     pub fn build(&self) / sql(&self) -> Result<(String, Vec<Value>), DbError>;   // sql(): + LIMIT literal QRY-3
+    pub fn set_literal_limit(&mut self, limit: String, offset: Option<String>);  // cint Python > 2^64-1 (v1, v2 RULE2-4)
     pub fn count_statement(&self) -> SelectStatement; pub fn select_column(&mut self, col: &str);
     pub selects_own_name: bool; pub name_field_injected: bool; pub mask_doctype: Option<String>;
     pub masked: Vec<MaskedField>;
