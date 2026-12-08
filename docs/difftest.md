@@ -485,7 +485,7 @@ terhadap oracle hidup lulus, dan oracle vs Karat dijalankan tanpa pemulihan terh
 
 | Skenario | Milestone | Temuan | Isi |
 | --- | --- | --- | --- |
-| `read/filter_shape/between_non_ascii` | M5 | RULE2-1, QRY2-6 | `between` non-ASCII (Guest, KT Public, v1/v2): oracle 417 `is not a valid date string` / 500 `ParserError`; Karat dulu panik (500 HTML), kini D-4 S-QUERY-05 sampai dateutil di-port |
+| `read/filter_shape/between_non_ascii` | M5 | RULE2-1, QRY2-6, SEC2-1 | `between` non-ASCII (Guest, KT Public, v1/v2): oracle 417 `is not a valid date string` / 500 `ParserError`; Karat dulu panik (500 HTML), kini D-4 S-QUERY-05 sampai dateutil di-port |
 | `read/client/null_values` | M2 | QRY2-1 | `get_value` as_dict 0 kolom NULL dan `get_single_value` field kosong (v1/v2): body `{}` tanpa `message`/`data` |
 | `auth/authorization_source_pattern` | M2 | RULE2-5 | `Frappe-Authorization-Source` gagal pola (titik, backtick, `;`, kutip; token dan Basic): satu pesan `Invalid DocType`; lolos pola tetapi tidak ada: dua pesan `not found` |
 | `read/reportview/update_non_str_keys` | M4 | RULE2-3 | `update` berkey int/None/bool di `reportview.get` (`compress` `keys`) dan `get_list` (`"1"`/`"null"`/`"true"`); Karat D-4 S-QUERY-09 |

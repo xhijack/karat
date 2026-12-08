@@ -145,6 +145,14 @@ Batch 2:
   (`extract_fieldnames(field)[0]`), kata kunci lain tetap dibaca sebagai kolom; bentuk yang tidak seragam D-4
   S-QUERY-03. Skenario `read/fields/edge_keywords` (M2) dan `read/fields/edge_keywords_irregular` (M4).
 
+Batch 3:
+
+- SEC2-1 (FR-DB-3): sudah tertutup oleh RULE2-1/QRY2-6 batch 1 (`34ec93c`, teks non-ASCII ditolak sebelum
+  pemotongan per byte di `parse_iso_date`/`parse_iso_time`). Diverifikasi ulang terhadap Karat HEAD dan oracle:
+  `"2024W1é"`, `"2024-01-01 1é1"`, `"2024-01-01 NT(é)"` (Guest, KT Public) kini D-4 S-QUERY-05, bukan 500 HTML;
+  465 masukan fuzz reviewer tanpa panik. Masukan reviewer ditambahkan ke uji unit
+  `dates.rs:non_ascii_tidak_panik` (jam `"(é)"` lewat pemisah `T`), tanpa perubahan kode.
+
 ### M1 (selesai 7 Desember 2026; Gate 1 diputuskan lanjut)
 
 Acceptance M1 lulus di CI lokal (`scripts/ci.sh full`, ADR 0001): Playwright `desk-slice` terhadap Karat dan

@@ -630,7 +630,8 @@ mod tests {
         ] {
             assert_eq!(parse_iso_date(s), None, "{s}");
         }
-        for s in ["1é1", "é", "1€", "10:é0", "10:00+0é", "10:00.é"] {
+        // SEC2-1 (duplikat RULE2-1/QRY2-6): "(é)" dicoba sebagai jam saat `T` di "2024-01-01 NT(é)" menjadi pemisah.
+        for s in ["1é1", "é", "1€", "10:é0", "10:00+0é", "10:00.é", "(é)"] {
             assert_eq!(parse_iso_time(s), None, "{s}");
         }
         for s in [
@@ -639,6 +640,9 @@ mod tests {
             "2026-01-01 1é1",
             "2026W1é 10:00",
             "2026W€T10:00",
+            "2024W1é",
+            "2024-01-01 1é1",
+            "2024-01-01 NT(é)",
         ] {
             assert!(
                 matches!(
