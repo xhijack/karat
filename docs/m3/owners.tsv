@@ -164,6 +164,7 @@ S10	crates/karat-auth/src/crypto.rs	hanya fernet_encrypt
 S10	crates/karat-doc/tests/validators.rs
 S10	crates/karat-doc/tests/data/validators*	corpus
 S10	scenarios/write/validate/*
+S10	crates/karat-doc/src/activity_log.rs	pemanggil sanitize_content(&mut st) sesudah sanitasi nyata; ditambah S10 dengan izin orchestrator
 
 # --- S11 Version ---
 S11	crates/karat-doc/src/version.rs
