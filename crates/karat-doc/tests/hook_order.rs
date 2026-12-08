@@ -8,6 +8,11 @@
 //! menurut source sama (`run_before_save_methods`/`run_post_save_methods` tidak membedakan Single), lalu isi
 //! `tabSingles` diperiksa (`update_single`: DELETE lalu INSERT per field).
 //!
+//! Setelah itu jalur error transisi (`write/lifecycle/{submit_cancel,docstatus_errors,discard,uas_allowed}`) dijalankan
+//! lewat API yang sama dan dibandingkan dengan respons oracle (self-check `--dump`, 8 Des 2026): `exc_type`, `str(e)`
+//! (baris `exception`), dan msgprint beserta judulnya bila ada. Endpoint HTTP-nya (REST tulis S13, aksi `savedocs`
+//! dan Desk `cancel`/`discard` S14) belum ada, jadi uji ini satu-satunya pembanding sampai gelombang 3.
+//!
 //! Cancel dijalankan dengan `flags.ignore_links`: `check_no_back_links_exist` (S12) belum ada dan sementara D-4
 //! (S-DOC-04); flag itu tidak mengubah urutan `run_method`.
 //!
@@ -20,7 +25,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use karat_core::{Ctx, RequestHead, SystemClock, Value};
+use karat_core::{Ctx, ExcType, FrappeError, RequestHead, SystemClock, Value};
 use karat_doc::controller::Event;
 use karat_doc::{DocState, child, dispatch, lifecycle};
 use serde_json::{Value as Json, json};
@@ -196,5 +201,256 @@ async fn urutan_hook_sama_dengan_oracle() {
         "doctype tidak ditulis sebagai field"
     );
 
+    error_paths(ctx).await;
+    take();
+
     ctx.db.rollback_and_chain().await.unwrap();
+}
+
+/// Hasil insert per nilai `docstatus`: `docstatus` tersimpan, atau `(exc_type, str(e))`.
+type DocstatusOutcome = Result<i64, (ExcType, &'static str)>;
+
+/// Dokumen dari DB (`frappe.get_doc(doctype, name)`) siap disimpan.
+async fn loaded(ctx: &mut Ctx, doctype: &str, name: &str) -> DocState {
+    let l = karat_doc::get_doc(ctx, doctype, name, false)
+        .await
+        .unwrap()
+        .unwrap();
+    DocState::from_loaded(l.doc, l.metas)
+}
+
+/// `exc_type`, `str(e)`, dan judul msgprint (None: tanpa `_server_messages`) seperti respons oracle.
+fn expect_err(ctx: &mut Ctx, e: &FrappeError, exc: ExcType, message: &str, title: Option<&str>) {
+    assert_eq!((e.exc, e.message.as_str()), (exc, message));
+    let titles: Vec<String> = ctx
+        .message_log
+        .drain(..)
+        .chain(e.pending_message.as_deref().cloned())
+        .map(|m| {
+            assert_eq!(m.message, Json::String(message.to_owned()), "{message}");
+            m.title
+        })
+        .collect();
+    assert_eq!(
+        titles,
+        title.map(str::to_owned).into_iter().collect::<Vec<_>>(),
+        "{message}"
+    );
+}
+
+/// Jalur error transisi `docstatus`, konflik `modified`, discard, dan update after submit (M3-D6, lifecycle.md 2.6-2.11).
+async fn error_paths(ctx: &mut Ctx) {
+    ctx.set_user("user_limited@example.com", Some("System User".into()));
+    ctx.message_log.clear();
+
+    // write/lifecycle/submit_cancel: draft, modified basi, submit, UAS, transisi ilegal, cancel.
+    let mut doc = from_json(
+        ctx,
+        json!({"doctype": "KT Ref Doc", "title": "e2e-life-sc", "items": []}),
+    )
+    .await;
+    lifecycle::insert(ctx, &mut doc).await.unwrap();
+    let name = doc.doc.name().unwrap().to_owned();
+
+    let mut stale = loaded(ctx, "KT Ref Doc", &name).await;
+    stale
+        .doc
+        .set("modified", Value::from("2020-01-01 00:00:00.000000"));
+    let e = lifecycle::save(ctx, &mut stale).await.unwrap_err();
+    let msg = format!(
+        "Error: {name} (KT Ref Doc) has been modified after you have opened it. Please refresh to get the latest document."
+    );
+    expect_err(
+        ctx,
+        &e,
+        ExcType::TimestampMismatchError,
+        &msg,
+        Some("Message"),
+    );
+
+    let mut sub = loaded(ctx, "KT Ref Doc", &name).await;
+    lifecycle::submit(ctx, &mut sub).await.unwrap();
+    assert_eq!(sub.doc.get("docstatus"), Some(&Value::Int(1)));
+
+    let mut uas = loaded(ctx, "KT Ref Doc", &name).await;
+    uas.doc.set("title", Value::from("e2e-life-sc-ubah"));
+    let e = lifecycle::save(ctx, &mut uas).await.unwrap_err();
+    expect_err(
+        ctx,
+        &e,
+        ExcType::UpdateAfterSubmitError,
+        " Not allowed to change <strong>Title</strong> after submission from <strong>e2e-life-sc</strong> to <strong>e2e-life-sc-ubah</strong>",
+        Some("Cannot Update After Submit"),
+    );
+
+    let mut back = loaded(ctx, "KT Ref Doc", &name).await;
+    back.doc.set("docstatus", Value::Int(0));
+    let e = lifecycle::save(ctx, &mut back).await.unwrap_err();
+    expect_err(
+        ctx,
+        &e,
+        ExcType::DocstatusTransitionError,
+        "Cannot change docstatus from 1 (Submitted) to 0 (Draft)",
+        None,
+    );
+
+    // write/lifecycle/discard: discard dokumen submitted.
+    let mut dis = loaded(ctx, "KT Ref Doc", &name).await;
+    let e = lifecycle::discard(ctx, &mut dis).await.unwrap_err();
+    expect_err(
+        ctx,
+        &e,
+        ExcType::ValidationError,
+        "('Only draft documents can be discarded', 1)",
+        None,
+    );
+
+    let mut can = loaded(ctx, "KT Ref Doc", &name).await;
+    can.flags.ignore_links = true;
+    lifecycle::cancel(ctx, &mut can).await.unwrap();
+    for _ in 0..2 {
+        // Cancel lagi dan Save docstatus 2 pada dokumen cancelled.
+        let mut again = loaded(ctx, "KT Ref Doc", &name).await;
+        again.flags.ignore_links = true;
+        let e = lifecycle::cancel(ctx, &mut again).await.unwrap_err();
+        expect_err(
+            ctx,
+            &e,
+            ExcType::ValidationError,
+            "Cannot edit cancelled document",
+            None,
+        );
+    }
+    let mut dis = loaded(ctx, "KT Ref Doc", &name).await;
+    let e = lifecycle::discard(ctx, &mut dis).await.unwrap_err();
+    expect_err(
+        ctx,
+        &e,
+        ExcType::ValidationError,
+        "('Only draft documents can be discarded', 2)",
+        None,
+    );
+
+    // write/lifecycle/docstatus_errors: `DocStatus(value or 0)` dengan semantik int() Python saat insert.
+    let cases: [(Json, DocstatusOutcome); 8] = [
+        (
+            json!(2),
+            Err((
+                ExcType::DocstatusTransitionError,
+                "Cannot change docstatus from 0 (Draft) to 2 (Cancelled)",
+            )),
+        ),
+        (
+            json!("abc"),
+            Err((
+                ExcType::ValueError,
+                "invalid literal for int() with base 10: 'abc'",
+            )),
+        ),
+        (
+            json!(3),
+            Err((ExcType::ValidationError, "('Invalid docstatus', 3)")),
+        ),
+        (
+            json!(-1),
+            Err((ExcType::ValidationError, "('Invalid docstatus', -1)")),
+        ),
+        (
+            json!("1.0"),
+            Err((
+                ExcType::ValueError,
+                "invalid literal for int() with base 10: '1.0'",
+            )),
+        ),
+        (
+            json!([1]),
+            Err((
+                ExcType::TypeError,
+                "int() argument must be a string, a bytes-like object or a real number, not 'list'",
+            )),
+        ),
+        (json!(" 1 "), Ok(1)),
+        (json!(0.9), Ok(0)),
+    ];
+    for (i, (ds, want)) in cases.into_iter().enumerate() {
+        let mut d = from_json(
+            ctx,
+            json!({"doctype": "KT Ref Doc", "title": format!("e2e-life-ds-{i}"), "docstatus": ds, "items": []}),
+        )
+        .await;
+        match (lifecycle::insert(ctx, &mut d).await, want) {
+            (Ok(()), Ok(ds)) => assert_eq!(d.doc.get("docstatus"), Some(&Value::Int(ds))),
+            (Err(e), Err((exc, msg))) => expect_err(ctx, &e, exc, msg, None),
+            (got, want) => panic!("docstatus kasus {i}: {got:?} != {want:?}"),
+        }
+    }
+
+    // write/lifecycle/uas_allowed: KT Validate (allow_on_submit `remarks` dan `KT Validate Row.note`).
+    ctx.set_user("Administrator", Some("System User".into()));
+    let mut v = from_json(
+        ctx,
+        json!({
+            "doctype": "KT Validate", "title": "e2e-life-uas", "posting_date": "2026-12-01",
+            "posting_dt": "2026-12-01 10:00:00", "start_time": "10:00:00", "qty": 1.5, "remarks": "awal",
+            "items": [{"item": "satu", "qty": 2, "note": "n1"}]
+        }),
+    )
+    .await;
+    lifecycle::submit(ctx, &mut v).await.unwrap();
+    let vname = v.doc.name().unwrap().to_owned();
+
+    // Update yang lolos (`remarks`, `items[0].note`) menulis Version child table: D-4 sampai S11 (STUB S-DOC-04),
+    // jadi hanya diuji skenario `uas_allowed`. Jalur error di bawah berhenti sebelum `save_version`.
+
+    let uas_err = " Not allowed to change <strong>Qty</strong> after submission from <strong>1.5</strong> to <strong>2.5</strong>";
+    let mut st = loaded(ctx, "KT Validate", &vname).await;
+    st.doc.set("qty", Value::Float(2.5));
+    let e = lifecycle::save(ctx, &mut st).await.unwrap_err();
+    expect_err(
+        ctx,
+        &e,
+        ExcType::UpdateAfterSubmitError,
+        uas_err,
+        Some("Cannot Update After Submit"),
+    );
+
+    let mut st = loaded(ctx, "KT Validate", &vname).await;
+    st.doc.children.get_mut("items").unwrap()[0].set("item", Value::from("dua"));
+    let e = lifecycle::save(ctx, &mut st).await.unwrap_err();
+    expect_err(
+        ctx,
+        &e,
+        ExcType::UpdateAfterSubmitError,
+        "Row #1: Not allowed to change <strong>Item</strong> after submission from <strong>satu</strong> to <strong>dua</strong>",
+        Some("Cannot Update After Submit"),
+    );
+
+    let mut st = loaded(ctx, "KT Validate", &vname).await;
+    let metas = st.metas.clone();
+    child::append(
+        &mut st.doc,
+        &metas,
+        "items",
+        Value::Json(json!({"item": "tiga"})),
+    )
+    .unwrap();
+    let e = lifecycle::save(ctx, &mut st).await.unwrap_err();
+    expect_err(
+        ctx,
+        &e,
+        ExcType::UpdateAfterSubmitError,
+        " Not allowed to change <strong>Items</strong> after submission from <strong>1</strong> to <strong>2</strong>",
+        Some("Cannot Update After Submit"),
+    );
+
+    let mut st = loaded(ctx, "KT Validate", &vname).await;
+    st.doc.children.get_mut("items").unwrap()[0].set("qty", Value::Null);
+    let e = lifecycle::save(ctx, &mut st).await.unwrap_err();
+    expect_err(
+        ctx,
+        &e,
+        ExcType::UpdateAfterSubmitError,
+        "Row #1: Not allowed to change <strong>Qty</strong> after submission from <strong>2</strong> to <strong>0</strong>",
+        Some("Cannot Update After Submit"),
+    );
 }
