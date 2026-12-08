@@ -176,19 +176,19 @@ async fn cycle(
             }
         },
         Err(Failure::Http(res)) => {
-            rollback(&mut ctx).await;
+            rollback(&state, &mut ctx).await;
             (res, None)
         }
         Err(Failure::Frappe(err)) if err.uncaught => {
             // `handle_exception` sendiri gagal (`report_error`): exception lolos dari `application` sebelum
             // `db.rollback`, `log_request`, dan `process_response`; gunicorn menjawab tanpa respons Frappe.
             tracing::error!(exc_type = err.exc.name(), error = %err, path = %ctx.request.path, "exception lolos ke server");
-            rollback(&mut ctx).await;
+            rollback(&state, &mut ctx).await;
             return gunicorn::internal_error();
         }
         Err(Failure::Frappe(err)) => {
             let res = handle_exception(&state, &mut ctx, err).await;
-            rollback(&mut ctx).await;
+            rollback(&state, &mut ctx).await;
             (res, None)
         }
     };
@@ -301,6 +301,8 @@ async fn run(
         }
     };
     let _ = body_read.send(());
+    // M3-D11: body mentah untuk `get_request_form_data` v1 dan upload (tanpa salinan, `Bytes` berbagi buffer).
+    ctx.ext.insert(RequestBody(bytes.clone()));
     ctx.form_dict = make_form_dict(
         ctx.request.header("content-type"),
         &ctx.request.query,
@@ -686,23 +688,38 @@ async fn handle_exception(state: &AppState, ctx: &mut Ctx, err: FrappeError) -> 
     }
 }
 
-/// `app.py:sync_database` untuk jalur sukses.
+/// `app.py:sync_database` untuk jalur sukses, lalu antrean after-commit yang sudah siap (M3-D4): juga bila commit
+/// akhir gagal, karena item dari commit di tengah handler tetap harus jalan.
 async fn sync_database(
     state: &AppState,
     ctx: &mut Ctx,
 ) -> Result<Option<karat_core::BoxFuture<'static, ()>>, sqlx::Error> {
-    if UNSAFE_HTTP_METHODS.contains(&ctx.request.method.as_str()) || ctx.flags.commit {
-        ctx.db.commit_and_chain().await?;
+    let res = if UNSAFE_HTTP_METHODS.contains(&ctx.request.method.as_str()) || ctx.flags.commit {
+        ctx.db.commit_and_chain().await
     } else {
-        ctx.db.rollback_and_chain().await?;
-    }
+        ctx.db.rollback_and_chain().await
+    };
+    crate::after_commit::run_ready_in(state, ctx).await;
+    res?;
     Ok(state.session.finish(ctx))
 }
 
-async fn rollback(ctx: &mut Ctx) {
+/// `frappe.db.rollback()` jalur error, lalu antrean after-commit yang sudah siap sebelum error (commit di tengah
+/// handler) dan item `after_rollback` (M3-D4).
+async fn rollback(state: &AppState, ctx: &mut Ctx) {
     if let Err(e) = ctx.db.rollback_and_chain().await {
         tracing::error!(error = %e, "rollback gagal");
     }
+    crate::after_commit::run_ready_in(state, ctx).await;
+}
+
+/// Body mentah request (M3-D11), disimpan [`run`] di `ctx.ext` sebelum `make_form_dict`.
+#[derive(Debug, Clone)]
+pub struct RequestBody(pub Bytes);
+
+/// Body mentah request; kosong bila tidak ada (OPTIONS ditolak sebelum dibaca, uji tanpa pipeline).
+pub fn request_body(ctx: &Ctx) -> &[u8] {
+    ctx.ext.get::<RequestBody>().map_or(&[], |b| b.0.as_ref())
 }
 
 #[cfg(test)]

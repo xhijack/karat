@@ -14,6 +14,7 @@
 //! punya route di luar siklus Frappe (aset statis, socket.io), `pub fn routes() -> Router<AppState>`.
 //! `karat-cli` memanggil semuanya lalu [`app`].
 
+pub mod after_commit;
 pub mod api;
 pub mod bridge;
 pub mod builtin;
@@ -38,6 +39,7 @@ pub use registry::{
     Args, Atom, MethodHandler, MethodResult, MethodSet, MethodSpec, Param, ParamType, Registry,
     RegistryError, WebHandler, WebMatch,
 };
+pub use pipeline::{RequestBody, request_body};
 pub use session::SessionLayer;
 pub use state::{AppConfig, AppState, ServerPaths, Timeouts};
 
