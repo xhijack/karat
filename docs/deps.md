@@ -1,13 +1,14 @@
 # Dependency
 
-Setiap dependency baru wajib punya baris di sini. Timbang terhadap NFR-6 (waktu build).
+Setiap dependency baru wajib punya baris di sini. Timbang terhadap NFR-6 (waktu build). Kolom "Dipakai di" diperiksa
+`crates/karat-cli/tests/deps_registry.rs` terhadap `Cargo.toml` setiap crate (temuan review RULE2-6).
 
 | Crate | Dipakai di | Alasan |
 | --- | --- | --- |
-| tokio | karat-http, karat-db, karat-cli, karat-difftest, karat-auth, karat-realtime, karat-meta (dev), karat-desk (dev), karat-doc (dev) | Runtime async (D4), sinyal SIGINT/SIGTERM (NFR-3). karat-difftest: fitur `time` untuk timeout request. karat-auth: `spawn_blocking` untuk PBKDF2; uji DB memakai fitur `sync` dan `time`. karat-http: fitur `fs` untuk file statis `/assets` (lapisan nginx) |
+| tokio | karat-http, karat-db, karat-cli, karat-difftest, karat-auth, karat-realtime, karat-meta (dev), karat-desk (dev), karat-doc (dev), karat-perm (dev) | Runtime async (D4), sinyal SIGINT/SIGTERM (NFR-3). karat-difftest: fitur `time` untuk timeout request. karat-auth: `spawn_blocking` untuk PBKDF2; uji DB memakai fitur `sync` dan `time`. karat-http: fitur `fs` untuk file statis `/assets` (lapisan nginx) |
 | axum | karat-http, karat-cli, karat-desk, karat-realtime, karat-auth (dev) | HTTP server (D4). Crate fitur memakai `axum::Router` untuk `routes()` (kontrak komposisi M1) |
 | tower | karat-realtime, karat-http, karat-auth (dev), karat-desk (dev) | `ServiceExt::oneshot` untuk test router; karat-http: memanggil `Router` per request di server hyper (`serve`) |
-| serde, serde_json | karat-core, karat-db, karat-http, karat-difftest (serde), karat-auth, karat-meta, karat-doc, karat-desk, karat-sdk, karat-realtime (dev) | JSON API. Fitur `preserve_order` (urutan sisip dict Python, D-11) dan `float_roundtrip` (parse float dibulatkan benar seperti `orjson.loads`) aktif workspace-wide. karat-core: fitur `unbounded_depth` (tanpa crate tambahan) untuk batas kedalaman orjson 1024 yang ditegakkan sendiri oleh `json::loads_depth_limited` (temuan review RF2-6), dan `serde` langsung untuk `Deserialize` |
+| serde, serde_json | karat-core, karat-db, karat-http, karat-difftest (serde), karat-auth, karat-meta, karat-doc, karat-desk, karat-sdk, karat-perm, karat-realtime (dev) | JSON API. Fitur `preserve_order` (urutan sisip dict Python, D-11) dan `float_roundtrip` (parse float dibulatkan benar seperti `orjson.loads`) aktif workspace-wide. karat-core: fitur `unbounded_depth` (tanpa crate tambahan) untuk batas kedalaman orjson 1024 yang ditegakkan sendiri oleh `json::loads_depth_limited` (temuan review RF2-6), dan `serde` langsung untuk `Deserialize` |
 | serde_yaml_ng | karat-difftest | Format skenario YAML. `serde_yaml` sudah tidak dirawat |
 | walkdir | karat-difftest | Menelusuri `scenarios/` |
 | clap | karat-cli, karat-difftest | CLI (FR-CLI) |
@@ -15,11 +16,11 @@ Setiap dependency baru wajib punya baris di sini. Timbang terhadap NFR-6 (waktu 
 | thiserror | karat-core, karat-db, karat-http, karat-auth, karat-difftest (lib), karat-meta, karat-desk, karat-realtime, karat-sdk | Error bertipe di library (NFR-5) |
 | tracing | karat-core, karat-db, karat-http, karat-cli, karat-auth, karat-desk, karat-realtime, karat-sdk | Span per request, log query lambat > 200 ms (NFR-4) |
 | tracing-subscriber | karat-cli, karat-http (dev), karat-realtime (dev) | Log JSON (NFR-4). Dev: uji span NFR-4 menangkap log JSON yang sama dengan `karat serve` (`tests/observe.rs`, `db_pipeline.rs`, `socketio_db.rs`) |
-| time | karat-core, karat-db, karat-http, karat-difftest, karat-auth, karat-meta, karat-doc, karat-desk, karat-realtime (dev) | Date, Datetime, Time (Duration) presisi mikrodetik. `chrono` ditolak: unmaintained (RUSTSEC-2026-0543), dan sqlx tidak mendukung jiff |
-| indexmap | karat-core, karat-db, karat-difftest, karat-desk, karat-meta, karat-doc | Urutan field dokumen dan kolom hasil query tetap stabil. karat-difftest: fitur `serde` untuk map skenario YAML berurutan. karat-desk: konteks template berurutan (urutan dict Python) untuk minijinja |
+| time | karat-core, karat-db, karat-http, karat-difftest, karat-auth, karat-meta, karat-doc, karat-desk, karat-perm, karat-realtime (dev) | Date, Datetime, Time (Duration) presisi mikrodetik. `chrono` ditolak: unmaintained (RUSTSEC-2026-0543), dan sqlx tidak mendukung jiff |
+| indexmap | karat-core, karat-db, karat-difftest, karat-desk, karat-meta, karat-doc, karat-perm | Urutan field dokumen dan kolom hasil query tetap stabil. karat-difftest: fitur `serde` untuk map skenario YAML berurutan. karat-desk: konteks template berurutan (urutan dict Python) untuk minijinja |
 | sqlx (mysql, runtime-tokio, time) | karat-core, karat-db, karat-http, karat-difftest, karat-auth, karat-doc | Akses MariaDB tanpa macro compile-time (D5). `karat-core::Tx` membungkus transaksi request (D-13). karat-difftest: dump tabel `db_check` lewat protokol teks. karat-doc: klasifikasi error MariaDB 1062 `PRIMARY` (`is_primary_key_violation`) |
 | jiff (std, tzdb-zoneinfo, tzdb-bundle-always) | karat-core | Konversi zona IANA untuk `Ctx::now()` (D-2). Hanya di modul `clock`; nilai tetap bertipe `time`. Database zona dari `/usr/share/zoneinfo` (sama dengan Python `zoneinfo`), cadangan bundel bila sistem tidak punya. Lisensi Unlicense OR MIT |
-| getrandom (std) | karat-core | CSPRNG OS untuk `generate_hash` (`__frappe_exc_id`, sid, token CSRF). Sudah transitif lewat sqlx |
+| getrandom (std) | karat-core, karat-auth | CSPRNG OS untuk `generate_hash` (`__frappe_exc_id`, sid, token CSRF). karat-auth: salt pbkdf2 `update_password` (`password.rs`, M2 S12). Sudah transitif lewat sqlx |
 | http | karat-core, karat-realtime, karat-difftest | `HeaderMap` di `RequestHead` dan header respons kustom `Ctx` tanpa membuat karat-core bergantung pada axum. Sudah transitif lewat axum |
 | pbkdf2 (hmac, sha2), sha2 | karat-auth, karat-desk (sha2) | Verifikasi hash `pbkdf2_sha256` passlib dari `__Auth` (D13, FR-AUTH-5). `sha2` juga untuk `hash_sid` (`tabSessions.sid` = sha256 hex sid). karat-desk: sidik jari guard stub boot S-BOOT-01..16 (sha256 keluaran `boot-guard.sql`, sama dengan `sha256sum` di `scripts/record-boot.sh`) |
 | argon2 | karat-auth | Verifikasi hash `argon2` passlib (format PHC) |

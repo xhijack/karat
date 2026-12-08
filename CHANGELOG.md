@@ -89,6 +89,9 @@ Temuan review M2 yang diverifikasi (batch 1), satu butir per temuan atau kelompo
   hak DocShare, `IN` role, `LIMIT`) kini dibangun `sea_query` lewat `karat_db::qb`, bukan `format!`/`push_str`;
   komentar `sql.rs` yang mengklaim "teks SQL statis" dikoreksi. Uji `sql::tests::tanpa_sql_dirangkai` menjaga crate
   ini. Pola yang sama dari M1 di karat-doc/karat-desk/karat-meta belum diubah.
+- RULE2-6 (NFR-6): kolom "Dipakai di" `docs/deps.md` dimutakhirkan (karat-perm: indexmap, sea-query, serde_json,
+  time, tokio dev; karat-auth: getrandom) dan kini diuji `crates/karat-cli/tests/deps_registry.rs` terhadap
+  `Cargo.toml` setiap crate.
 
 ### M1 (selesai 7 Desember 2026; Gate 1 diputuskan lanjut)
 
