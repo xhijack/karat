@@ -81,15 +81,15 @@ pub async fn add_authentication_log(ctx: &mut Ctx, log: AuthLog<'_>) -> FrappeRe
     validate::validate_mandatory(ctx, &st)?;
     validate::validate_data_fields(&st)?;
     validate::validate_selects(ctx, &mut st)?;
-    // _sanitize_content: subject logout_feed (`frappe.bold`) tidak berubah oleh sanitize_html; nilai lain yang
-    // bertag dijawab D-8 seperti savedocs.
+    // _sanitize_content: subject logout_feed (`frappe.bold`) tidak berubah oleh sanitize_html; nilai lain disanitasi
+    // seperti savedocs (M3 S10).
     let subject = log.subject;
     if sanitize_invariant(subject) {
         st.doc.set("subject", Value::from(""));
-        validate::sanitize_content(&st)?;
+        validate::sanitize_content(&mut st)?;
         st.doc.set("subject", Value::from(subject));
     } else {
-        validate::sanitize_content(&st)?;
+        validate::sanitize_content(&mut st)?;
     }
     validate::validate_length(ctx, &st)?;
     for f in karat_core::model::OPTIONAL_FIELDS {

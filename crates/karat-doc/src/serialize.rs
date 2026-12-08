@@ -13,7 +13,7 @@ use crate::pyval;
 use crate::{Metas, num};
 use indexmap::IndexMap;
 use karat_core::meta::is_table_fieldtype;
-use karat_core::pystr::py_strip;
+use karat_core::pystr::{PyInt, cint_str_big, py_strip};
 use karat_core::value::{py_str_date, py_str_datetime};
 use karat_core::{DocMeta, Document, ExcType, FrappeError, FrappeResult, Value};
 use serde_json::{Map, Value as Json};
@@ -92,30 +92,126 @@ pub fn cast_valid(df: &karat_core::MetaRow, value: Value) -> FrappeResult<Value>
     let unique = df.truthy("unique");
     Ok(match fieldtype {
         "Check" => Value::Int(i64::from(num::cint(&value) != 0)),
-        "Int" if !num::is_py_int(&value) => Value::Int(num::cint(&value)),
-        "JSON" if pyval::is_dict(&value) => {
-            // STUB S-DOC-07: `json.dumps(value, separators=(",", ":"))` (urutan sisip, ensure_ascii) belum ada.
-            return Err(FrappeError::not_implemented(format!(
-                "nilai dict untuk field JSON {}",
-                df.fieldname().unwrap_or_default()
-            )));
+        // `int` Python dari JSON di luar i64 (u64) tetap `int`.
+        "Int" if matches!(&value, Value::Json(Json::Number(n)) if n.is_u64() || n.is_i64()) => {
+            value
         }
+        "Int" if !num::is_py_int(&value) => cint_exact(&value)?,
+        "JSON" => match &value {
+            Value::Json(j @ Json::Object(_)) => Value::Str(json_dumps_compact(j)?),
+            _ => value,
+        },
         "Float" | "Currency" | "Percent" if !num::is_py_float(&value) => {
             Value::Float(num::flt(&value))
         }
+        // `cstr(value)`: dict lewat `str()` Python (repr).
         "Read Only" if !value.is_null() && pyval::as_str(&value).is_none() => {
-            if pyval::is_dict(&value) {
-                // STUB S-DOC-07: `str(dict)` (repr Python) belum di-port.
-                return Err(FrappeError::not_implemented(
-                    "nilai dict untuk field Read Only",
-                ));
-            }
-            Value::Str(pyval::cstr(&value))
+            Value::Str(crate::validators::py_str(&value))
         }
         "Datetime" | "Date" | "Time" if pyval::as_str(&value) == Some("") => Value::Null,
-        _ if unique && py_strip(&pyval::cstr(&value)).is_empty() => Value::Null,
+        _ if unique && py_strip(&crate::validators::py_cstr(&value)).is_empty() => Value::Null,
         _ => value,
     })
+}
+
+/// `cint(value)` untuk field Int dengan `int` Python tak terbatas: hasil di luar i64 tidak bisa diwakili [`Value`]
+/// (D-4).
+fn cint_exact(value: &Value) -> FrappeResult<Value> {
+    let big = match value {
+        Value::Float(f) => f.is_finite() && f.trunc().abs() >= 9_223_372_036_854_775_808.0,
+        Value::Str(s) | Value::Json(Json::String(s)) => {
+            matches!(cint_str_big(s), PyInt::Big(_))
+        }
+        _ => false,
+    };
+    if big {
+        // STUB S-DOC-20: `cint(value)` di luar i64 untuk field Int.
+        return Err(FrappeError::not_implemented(
+            "nilai Int di luar i64 (int Python tak terbatas)",
+        ));
+    }
+    Ok(Value::Int(num::cint(value)))
+}
+
+/// `json.dumps(value, separators=(",", ":"))` Python: urutan sisip, `ensure_ascii`, float `repr`. Float sebesar 2^63
+/// atau lebih bisa berasal dari literal bilangan bulat JSON (int Python) yang di-parse sebagai float (D-4).
+pub fn json_dumps_compact(v: &Json) -> FrappeResult<String> {
+    let mut out = String::new();
+    write_json_compact(&mut out, v)?;
+    Ok(out)
+}
+
+fn write_json_compact(out: &mut String, v: &Json) -> FrappeResult<()> {
+    match v {
+        Json::Null => out.push_str("null"),
+        Json::Bool(true) => out.push_str("true"),
+        Json::Bool(false) => out.push_str("false"),
+        Json::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                out.push_str(&i.to_string());
+            } else if let Some(u) = n.as_u64() {
+                out.push_str(&u.to_string());
+            } else {
+                let f = n.as_f64().unwrap_or(f64::NAN);
+                if f.is_finite() && f.abs() >= 9_223_372_036_854_775_808.0 {
+                    // STUB S-DOC-20: literal int besar JSON (int Python) tidak bisa dibedakan dari float.
+                    return Err(FrappeError::not_implemented(
+                        "angka JSON di luar i64 untuk field JSON",
+                    ));
+                }
+                out.push_str(&karat_core::json::py_float_repr(f));
+            }
+        }
+        Json::String(s) => write_json_str_ascii(out, s),
+        Json::Array(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_json_compact(out, item)?;
+            }
+            out.push(']');
+        }
+        Json::Object(map) => {
+            out.push('{');
+            for (i, (k, item)) in map.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_json_str_ascii(out, k);
+                out.push(':');
+                write_json_compact(out, item)?;
+            }
+            out.push('}');
+        }
+    }
+    Ok(())
+}
+
+/// String JSON `ensure_ascii=True` (`json.encoder.py_encode_basestring_ascii`): di luar `' '`..`'~'` menjadi
+/// `\uXXXX` (huruf kecil, pasangan surrogate di atas U+FFFF), kecuali `\n`, `\r`, `\t`, `\b`, `\f`.
+fn write_json_str_ascii(out: &mut String, s: &str) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0c}' => out.push_str("\\f"),
+            ' '..='~' => out.push(c),
+            _ => {
+                let mut buf = [0u16; 2];
+                for unit in c.encode_utf16(&mut buf) {
+                    out.push_str(&format!("\\u{unit:04x}"));
+                }
+            }
+        }
+    }
+    out.push('"');
 }
 
 /// `Document.get_valid_dict(...)` sebagai map [`Value`] berurutan `meta.get_valid_fields()`.
@@ -138,7 +234,7 @@ pub fn get_valid_dict(
                 if opts.ignore_virtual {
                     continue;
                 }
-                // STUB S-DOC-07: field virtual (properti kelas controller atau ekspresi `options`).
+                // STUB S-DOC-16: field virtual (properti kelas controller atau ekspresi `options`).
                 return Err(FrappeError::not_implemented(format!(
                     "field virtual {}.{fieldname}",
                     meta.name
@@ -204,7 +300,7 @@ fn as_dict_with(
             continue;
         };
         if df.truthy("is_virtual") {
-            // STUB S-DOC-07: child table terhitung (properti controller).
+            // STUB S-DOC-16: child table terhitung/virtual (properti controller).
             return Err(FrappeError::not_implemented(format!(
                 "child table virtual {}.{fieldname}",
                 meta.name
