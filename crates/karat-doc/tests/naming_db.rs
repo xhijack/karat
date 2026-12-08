@@ -1,8 +1,9 @@
 //! Penamaan terhadap MariaDB nyata (FR-DOC-7, FR-DOC-8, FR-DOC-3 duplikat/unique; M3-D5, M3-D9): urutan
 //! statement transaksi sebelum `getseries`, 20 `getseries` paralel, autoincrement, UUID, Document Naming Rule,
 //! `format:` (counter `''`), `field:`, Prompt, amend, revert seri, DuplicateEntryError, UniqueValidationError,
-//! retry hash, dan data terlalu panjang. Semua tulisan dokumen di-rollback; uji paralel memakai kunci seri unik dan
-//! menghapusnya. Sequence `autoincrement` tidak transaksional: uji hanya memeriksa selisih relatif.
+//! retry hash, data terlalu panjang, dan UPDATE baris child berfilter (DEV-25). Semua tulisan dokumen di-rollback;
+//! uji paralel memakai kunci seri unik dan menghapusnya. Sequence `autoincrement` tidak transaksional: uji hanya
+//! memeriksa selisih relatif.
 //!
 //! Butuh DB pribadi berisi snapshot (`scripts/karat-env.sh`), bukan `karat_dev`:
 //!
@@ -636,5 +637,74 @@ async fn data_terlalu_panjang() {
     );
     let j = ctx.message_log.last().unwrap().to_json();
     assert_eq!(j["title"], json!("Value Too Long"));
+    ctx.db.rollback_and_chain().await.unwrap();
+}
+
+/// `item` baris KT Child `t6c7ijk9kk` (seed, induk KTP-00001) di transaksi `ctx`.
+async fn item_baris_child(ctx: &mut Ctx) -> Option<Value> {
+    karat_db::sql(
+        &mut ctx.db,
+        "SELECT `item` FROM `tabKT Child` WHERE `name` = 't6c7ijk9kk'",
+        &[],
+    )
+    .await
+    .unwrap()
+    .first()
+    .and_then(|r| r.get("item"))
+    .cloned()
+}
+
+/// `db::db_update_filtered` (UPDATE baris child DEV-25): filter induk yang tidak cocok tidak mengubah baris dan
+/// bukan error; filter cocok menulis; 1406 pada baris yang cocok menjadi "Value Too Long" 417 seperti `db_update`.
+#[tokio::test]
+async fn update_baris_child_berfilter() {
+    let Some(mut ctx) = ctx().await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let m = meta(&mut ctx, "KT Child").await;
+    let parent = karat_doc::get_doc(&mut ctx, "KT Parent", "KTP-00001", false)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut row = parent.doc.children["items"]
+        .iter()
+        .find(|r| r.name() == Some("t6c7ijk9kk"))
+        .cloned()
+        .unwrap();
+    let before = item_baris_child(&mut ctx).await;
+    let filters = |p: &str| {
+        [
+            ("parent", Value::from(p)),
+            ("parenttype", Value::from("KT Parent")),
+            ("parentfield", Value::from("items")),
+        ]
+    };
+    row.set("item", Value::from("e2e-naming-db-filter"));
+    karat_doc::db::db_update_filtered(&mut ctx, &row, &m, &filters("KTP-00002"))
+        .await
+        .unwrap();
+    assert_eq!(item_baris_child(&mut ctx).await, before);
+    karat_doc::db::db_update_filtered(&mut ctx, &row, &m, &filters("KTP-00001"))
+        .await
+        .unwrap();
+    assert_eq!(
+        item_baris_child(&mut ctx).await,
+        Some(Value::from("e2e-naming-db-filter"))
+    );
+    row.set("item", Value::from("x".repeat(200).as_str()));
+    let err = karat_doc::db::db_update_filtered(&mut ctx, &row, &m, &filters("KTP-00001"))
+        .await
+        .unwrap_err();
+    assert_eq!(err.exc, ExcType::ValidationError);
+    assert!(
+        err.message.starts_with(
+            "The value of the field <strong>Item</strong> is too long in the <strong>KT Child</strong> document."
+        ),
+        "{}",
+        err.message
+    );
+    ctx.db.rollback_and_chain().await.unwrap();
+    assert_eq!(item_baris_child(&mut ctx).await, before);
     ctx.db.rollback_and_chain().await.unwrap();
 }

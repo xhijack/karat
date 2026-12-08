@@ -266,10 +266,13 @@ fn too_long_column(message: &str) -> Option<&str> {
         .map(|m| m.as_str())
 }
 
-/// `db_update()` (document.py 2920–2963): semua kolom valid kecuali `name`, `WHERE name=%s`. Pemanggil menangani
-/// cabang `__islocal`/tanpa nama (`db_insert`). 1406 dengan kolom dikenali -> `frappe.throw` "Value Too Long"
-/// 417; unique -> `UniqueValidationError` 417; lainnya dilempar apa adanya.
-pub async fn db_update(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> FrappeResult<()> {
+/// `UPDATE tab<dt> SET <semua kolom valid kecuali name> WHERE name=%s [AND <kolom>=%s ...]`. Kolom dari
+/// `get_valid_dict` (lihat [`db_values`]); `name` diikat `cstr(name)`, lalu filter tambahan berurutan.
+fn update_sql(
+    doc: &Document,
+    meta: &DocMeta,
+    extra: &[(&str, Value)],
+) -> FrappeResult<(String, Vec<Value>)> {
     let mut values = db_values(doc, meta)?;
     let name = values
         .shift_remove("name")
@@ -281,7 +284,29 @@ pub async fn db_update(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> FrappeR
         stmt.value(Alias::new(k.as_str()), Expr::val(to_sea(v)?));
     }
     stmt.and_where(Expr::col(Alias::new("name")).eq(name));
-    let (sql, params) = karat_db::qb::build(&stmt)?;
+    for (col, v) in extra {
+        stmt.and_where(Expr::col(Alias::new(*col)).eq(Expr::val(to_sea(v)?)));
+    }
+    Ok(karat_db::qb::build(&stmt)?)
+}
+
+/// `db_update()` (document.py 2920–2963): semua kolom valid kecuali `name`, `WHERE name=%s`. Pemanggil menangani
+/// cabang `__islocal`/tanpa nama (`db_insert`). 1406 dengan kolom dikenali -> `frappe.throw` "Value Too Long"
+/// 417; unique -> `UniqueValidationError` 417; lainnya dilempar apa adanya.
+pub async fn db_update(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> FrappeResult<()> {
+    db_update_filtered(ctx, doc, meta, &[]).await
+}
+
+/// [`db_update`] dengan filter tambahan di `WHERE` (`AND <kolom> = ?`, urut `extra`). Dipakai UPDATE baris child
+/// DEV-25 (`parent`, `parenttype`, `parentfield`): baris yang tidak cocok tidak berubah dan tidak dianggap error
+/// (upstream juga tidak memeriksa `rowcount`); error tulis baris yang cocok dibentuk sama dengan `db_update`.
+pub async fn db_update_filtered(
+    ctx: &mut Ctx,
+    doc: &Document,
+    meta: &DocMeta,
+    extra: &[(&str, Value)],
+) -> FrappeResult<()> {
+    let (sql, params) = update_sql(doc, meta, extra)?;
     let err = match karat_db::execute(&mut ctx.db, &sql, &params).await {
         Ok(_) => return Ok(()),
         Err(e) => e,
@@ -386,6 +411,44 @@ mod tests {
         assert!(exc_args(&doc, 1062, "x").starts_with("('KT Submittable', None, "));
         assert_eq!(bold_value(Some(&Value::from("a"))), "<strong>a</strong>");
         assert_eq!(bold_value(None), "<strong>None</strong>");
+    }
+
+    /// `db_update` = `WHERE name`; `db_update_filtered` menambah filter berurutan (bentuk sama dengan UPDATE DEV-25
+    /// di `child.rs:update_sql`).
+    #[test]
+    fn update_dengan_filter() {
+        let meta = crate::tests::kt_simple_meta();
+        let mut doc = Document::new("KT Simple");
+        doc.set("name", Value::from("abc"));
+        doc.set("title", Value::from("t"));
+        let (sql, params) = update_sql(&doc, &meta, &[]).unwrap();
+        assert!(sql.starts_with("UPDATE `tabKT Simple` SET `owner` = ?, "));
+        assert!(sql.ends_with("`secret_note` = ? WHERE `name` = ?"));
+        assert_eq!(params.last(), Some(&Value::from("abc")));
+        let n = params.len();
+        let (sql, params) = update_sql(
+            &doc,
+            &meta,
+            &[
+                ("parent", Value::from("p")),
+                ("parenttype", Value::from("KT Parent")),
+                ("parentfield", Value::from("items")),
+            ],
+        )
+        .unwrap();
+        assert!(sql.ends_with(
+            "WHERE `name` = ? AND `parent` = ? AND `parenttype` = ? AND `parentfield` = ?"
+        ));
+        assert_eq!(params.len(), n + 3);
+        assert_eq!(
+            &params[n - 1..],
+            &[
+                Value::from("abc"),
+                Value::from("p"),
+                Value::from("KT Parent"),
+                Value::from("items")
+            ]
+        );
     }
 
     #[test]
