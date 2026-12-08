@@ -212,3 +212,6 @@ S16	CLAUDE.md
 S16	scripts/ci.sh	KARAT_MILESTONE
 S16	docs/m3/report.md
 S16	docs/m3/interfaces.md	versi final
+
+# --- Gerbang integrasi antargelombang (tahap G<N>, scripts/commit-own.sh -s G<N>) ---
+G1	*	Gerbang 1 (integrasi gelombang 1): hanya perbaikan integrasi kecil dan docs/m3/handoff-wave1.md; ditambah G1 dengan izin orchestrator

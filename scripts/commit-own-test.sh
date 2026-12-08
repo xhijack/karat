@@ -35,6 +35,7 @@ printf '%s\t%s\t%s\n' \
     S1 'scripts/*' 'alat' \
     S2 'b/*' 'milik S2' \
     S2 'b2.txt' '' \
+    G1 'g/*' 'gerbang integrasi' \
     >docs/m3/owners.tsv
 echo satu >a/x.txt
 echo dua >b/y.txt
@@ -77,6 +78,12 @@ echo satu-lagi >a/x.txt
 if "$co" -s S1 -m "$work/atribusi.txt" -- a/x.txt 2>/dev/null; then ko "atribusi ditolak"; else ok "atribusi ditolak"; fi
 if "$co" -s S1 -m "$msg" -- a/tidak-ada-perubahan 2>/dev/null; then ko "pathspec kosong ditolak"; else ok "pathspec kosong ditolak"; fi
 if "$co" -s S99X -m "$msg" -- a/x.txt 2>/dev/null; then ko "tahap tak dikenal ditolak"; else ok "tahap tak dikenal ditolak"; fi
+# Tahap gerbang G<N> (G01 = G1) memakai baris G1 sendiri; S1 tidak mewarisi milik G1.
+mkdir -p g && echo gerbang >g/w.txt
+if "$co" -s S1 -m "$msg" -- g/w.txt 2>/dev/null; then ko "S1 menolak g/w.txt"; else ok "S1 menolak g/w.txt"; fi
+check "G01 commit g/w.txt" "$co" -s G01 -m "$msg" -- g/w.txt >/dev/null
+check "g/w.txt ada di HEAD" test "$(git show HEAD:g/w.txt)" = "gerbang"
+if "$co" -s G2 -m "$msg" -- a/x.txt 2>/dev/null; then ko "gerbang tanpa baris ditolak"; else ok "gerbang tanpa baris ditolak"; fi
 before=$(git rev-parse HEAD)
 check "dry-run lulus pemeriksaan" "$co" -s S1 -m "$msg" --dry-run -- a/x.txt >/dev/null
 check "HEAD tetap setelah dry-run" test "$(git rev-parse HEAD)" = "$before"

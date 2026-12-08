@@ -32,7 +32,7 @@ set -euo pipefail
 usage() {
     cat >&2 <<'EOF'
 Pemakaian: scripts/commit-own.sh -s S<NN> -m <file-pesan> [--dry-run] [--patch FILE]... [-- <path>...]
-  -s S<NN>      tahap (S1..S16, S01..S16, atau ORCH); kepemilikan dari docs/m3/owners.tsv
+  -s S<NN>      tahap (S1..S16, S01..S16, gerbang G1..G9, atau ORCH); kepemilikan dari docs/m3/owners.tsv
   -m FILE       file pesan commit (Bahasa Indonesia, ID FR, path:fungsi upstream, tanpa baris atribusi)
   --patch FILE  hunk milik tahap untuk file bersama (git diff), diterapkan ke index tanpa membaca working tree
   --dry-run     periksa saja, tanpa membuat commit
@@ -64,11 +64,13 @@ done
 [[ -n $stage && -n $msg_file ]] || usage
 ((${#paths[@]} + ${#patches[@]})) || usage
 
-# S01 dan S1 setara; ORCH apa adanya.
+# S01 dan S1 setara; tahap gerbang integrasi G01 dan G1 setara (baris `G<N>` di owners.tsv); ORCH apa adanya.
 if [[ $stage =~ ^[Ss]0*([1-9][0-9]?)$ ]]; then
     stage="S${BASH_REMATCH[1]}"
+elif [[ $stage =~ ^[Gg]0*([1-9])$ ]]; then
+    stage="G${BASH_REMATCH[1]}"
 elif [[ $stage != ORCH ]]; then
-    die "tahap tidak dikenal: $stage (pakai S1..S16 atau ORCH)"
+    die "tahap tidak dikenal: $stage (pakai S1..S16, G1..G9, atau ORCH)"
 fi
 
 top=$(git rev-parse --show-toplevel) || die "bukan repo git"
