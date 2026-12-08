@@ -1,0 +1,255 @@
+# Koersi nilai simpan (FR-DOC-10; tahap M3 S10). Upstream `model/base_document.py:get_valid_dict` (dipakai
+# `_sanitize_content`, `_validate_length`, `db_insert`/`db_update`, `as_dict`): Check/Int -> `cint` (bool di Int lolos
+# apa adanya), Float/Currency/Percent -> `flt` (koma dibuang, teks lain 0.0), Duration tidak dikoersi, Datetime/Time/Date
+# kosong -> None, Read Only bukan str -> `str()` (repr Python untuk dict), JSON dict -> `json.dumps` ringkas
+# `ensure_ascii` urutan sisip, list -> `Value for X cannot be a list`. `_fix_rating_value` (`max(0, min(flt(v), 1))`),
+# `_validate_non_negative` (`NonNegativeError`, child `Row #N`). Nilai yang lolos koersi tetapi ditolak MariaDB (1292,
+# 1366, 4025) menjadi 500 dengan nama DB di pesan (disamarkan `<DB>`, M3-D9).
+name: write/validate/coercion
+as: Administrator
+milestone: M3
+vars:
+  t: "e2e-${uniq}-coer"
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: KT Types teks ke angka, Rating, Read Only, JSON dict
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Types
+          name: new-kt-types-e2ecoer1
+          __islocal: 1
+          __unsaved: 1
+          __newname: "${t}-1"
+          title: "${t}-1"
+          flag: "abc"
+          count: "1e3"
+          ratio: "1,234.5678"
+          pct: "50%"
+          amount: 1.23456789012
+          duration: "3600.7"
+          rating: 7
+          posting_dt: ""
+          start_time: ""
+          read_only_text: { a: 1, b: [true, null, "é"] }
+          json_data: { b: 1, a: "é<b>", c: [1, 2.5, { "z": null }] }
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].flag
+      - body.docs[0].count
+      - body.docs[0].ratio
+      - body.docs[0].pct
+      - body.docs[0].amount
+      - body.docs[0].duration
+      - body.docs[0].rating
+      - body.docs[0].posting_dt
+      - body.docs[0].start_time
+      - body.docs[0].read_only_text
+      - body.docs[0].json_data
+      - body._server_messages
+    db_check:
+      - { table: tabKT Types, where: "name = '${t}-1'", columns: [name, flag, count, ratio, pct, amount, duration, rating, posting_dt, start_time, read_only_text, json_data] }
+
+  - name: KT Types bool, float, dan batas Rating
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Types
+          name: new-kt-types-e2ecoer2
+          __islocal: 1
+          __unsaved: 1
+          __newname: "${t}-2"
+          title: "${t}-2"
+          flag: true
+          count: true
+          ratio: "abc"
+          pct: null
+          rating: "0.55"
+          read_only_text: 5.0
+          json_data: "{\"sudah\": \"teks\"}"
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].flag
+      - body.docs[0].count
+      - body.docs[0].ratio
+      - body.docs[0].pct
+      - body.docs[0].rating
+      - body.docs[0].read_only_text
+      - body.docs[0].json_data
+      - body._server_messages
+    db_check:
+      - { table: tabKT Types, where: "name = '${t}-2'", columns: [name, flag, count, ratio, pct, rating, read_only_text, json_data] }
+
+  - name: KT Types Rating negatif dan Int float
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Types, name: new-kt-types-e2ecoer3, __islocal: 1, __unsaved: 1, __newname: "${t}-3", title: "${t}-3", count: 3.9, rating: -2, flag: "2" }
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].count
+      - body.docs[0].rating
+      - body.docs[0].flag
+      - body._server_messages
+    db_check:
+      - { table: tabKT Types, where: "name = '${t}-3'", columns: [name, flag, count, rating] }
+
+  - name: JSON list ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Types, name: new-kt-types-e2ecoer4, __islocal: 1, __unsaved: 1, __newname: "${t}-4", title: "${t}-4", json_data: [1, 2] }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+
+  - name: Data list ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Types, name: new-kt-types-e2ecoer5, __islocal: 1, __unsaved: 1, __newname: "${t}-5", title: "${t}-5", summary: ["a"] }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+
+  - name: JSON teks bukan JSON ditolak MariaDB 4025
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Types, name: new-kt-types-e2ecoer6, __islocal: 1, __unsaved: 1, __newname: "${t}-6", title: "${t}-6", json_data: "bukan json" }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+
+  - name: tanggal bukan ISO ditolak MariaDB 1292
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Simple, name: new-kt-simple-e2ecoer1, __islocal: 1, __unsaved: 1, title: "${t}-tgl", posting_date: "2026-13-45" }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+    db_check:
+      - { table: tabKT Simple, where: "title like '${t}%'", columns: [title, posting_date] }
+
+  - name: Duration bukan angka ditolak MariaDB 1366
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Types, name: new-kt-types-e2ecoer7, __islocal: 1, __unsaved: 1, __newname: "${t}-7", title: "${t}-7", duration: "abc" }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+
+  - name: KT Simple Int dan Currency dari teks
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Simple, name: new-kt-simple-e2ecoer2, __islocal: 1, __unsaved: 1, title: "${t}-simple", qty: "7.9", rate: "1,234.5", amount: "12abc" }
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].qty
+      - body.docs[0].rate
+      - body.docs[0].amount
+      - body._server_messages
+    capture:
+      s: body.docs[0].name
+    db_check:
+      - { table: tabKT Simple, where: "name = '${s}'", columns: [name, title, qty, rate, amount] }
+
+  - name: KT Validate presisi kolom, Currency ber-options, Int length 12
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: new-kt-validate-e2ecoer1
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}-v"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          ratio: 1.235
+          qty: "0"
+          currency: USD
+          price: "2,000.125"
+          big_count: "123456789012"
+          items:
+            - { doctype: KT Validate Row, name: new-kt-validate-row-e2ecoer1, __islocal: 1, parentfield: items, parenttype: KT Validate, idx: 1, item: satu, qty: "4.9", rate: "0" }
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].ratio
+      - body.docs[0].qty
+      - body.docs[0].price
+      - body.docs[0].big_count
+      - body.docs[0].items[0].qty
+      - body.docs[0].items[0].rate
+      - body._server_messages
+    capture:
+      v: body.docs[0].name
+    db_check:
+      - { table: tabKT Validate, where: "name = '${v}'", columns: [name, ratio, qty, currency, price, big_count] }
+      - { table: tabKT Validate Row, where: "parent = '${v}'", columns: [parent, qty, rate] }
+
+  - name: KT Validate non_negative induk
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2ecoer2, __islocal: 1, __unsaved: 1, title: "${t}-neg", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", qty: "-0.5" }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+
+  - name: KT Validate non_negative baris child
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: new-kt-validate-e2ecoer3
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}-negrow"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          items:
+            - { doctype: KT Validate Row, name: new-kt-validate-row-e2ecoer2, __islocal: 1, parentfield: items, parenttype: KT Validate, idx: 1, item: satu, rate: 1 }
+            - { doctype: KT Validate Row, name: new-kt-validate-row-e2ecoer3, __islocal: 1, parentfield: items, parenttype: KT Validate, idx: 2, item: dua, rate: "-1,000" }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+    db_check:
+      - { table: tabKT Validate, where: "title like '${t}-neg%'", columns: [title] }

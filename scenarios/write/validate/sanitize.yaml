@@ -1,0 +1,294 @@
+# Sanitasi konten (FR-DOC-3; tahap M3 S10, M3-D8). Upstream `model/document.py:_sanitize_content` (induk lalu tiap
+# child dengan `_action` induk) atas `get_valid_dict(ignore_virtual=True)`: nilai str yang memuat `<` atau `>`
+# dilewatkan `utils/html_utils.py:sanitize_html` (nh3 0.3.7 = ammonia, DEV-27; `is_json` dan teks tanpa tag apa
+# adanya) lalu di-`set`, kecuali penanda `<!-- markdown -->` tanpa tag, field `ignore_xss_filter`, Data/Small Text/Text
+# ber-opsi Email, Attach/Attach Image/Barcode/Code/JSON, dokumen cancelled, dan `update_after_submit` untuk field tanpa
+# `allow_on_submit`. Mandatory dicek sebelum sanitasi (judul `<script>x</script>` tersimpan kosong); panjang sesudahnya
+# (`write/validate/length`). Respons dan DB memakai nilai bersih.
+name: write/validate/sanitize
+as: Administrator
+milestone: M3
+vars:
+  t: "e2e-${uniq}-san"
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: KT Simple judul dan Text Editor berbahaya
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Simple
+          name: new-kt-simple-e2esan1
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}-1 <script>alert(1)</script><b>x</b> & y"
+          notes: "<p style=\"color: red; position: fixed; behavior: url(x)\">a</p><img src=x onerror=alert(1)><a href=\"javascript:alert(1)\">j</a><a href=\"https://example.com\" target=\"_blank\" rel=\"nofollow\">k</a><div data-foo=\"1\" data-bar=2 onclick=\"x()\">d</div><!-- c --><table><tr><td colspan=\"2\">1</td></tr></table>\r\n<noscript><b>n</b></noscript><iframe src=\"https://x\"></iframe><P CLASS=\"A\">Upper</P><b>unclosed"
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].title
+      - body.docs[0].notes
+      - body._server_messages
+    capture:
+      a: body.docs[0].name
+    db_check:
+      - { table: tabKT Simple, where: "name = '${a}'", columns: [name, title, notes] }
+
+  - name: judul hanya script tersimpan kosong (mandatory sebelum sanitasi)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Simple, name: new-kt-simple-e2esan2, __islocal: 1, __unsaved: 1, title: "<script>x</script>", notes: "${t}-2" }
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].title
+      - body._server_messages
+    capture:
+      b: body.docs[0].name
+    db_check:
+      - { table: tabKT Simple, where: "name = '${b}'", columns: [name, title, notes] }
+
+  - name: JSON valid, teks tanpa tag, dan penanda markdown tidak diubah
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Simple, name: new-kt-simple-e2esan3, __islocal: 1, __unsaved: 1, title: "[\"<b>${t}-3</b>\", NaN]", notes: "<!-- markdown -->\n**x** > y & 1 < 2" }
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].title
+      - body.docs[0].notes
+      - body._server_messages
+    capture:
+      c: body.docs[0].name
+    db_check:
+      - { table: tabKT Simple, where: "name = '${c}'", columns: [name, title, notes] }
+
+  - name: penanda markdown dengan tag tetap disanitasi
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Simple, name: new-kt-simple-e2esan4, __islocal: 1, __unsaved: 1, title: "${t}-4 a < b > c", notes: "<!-- markdown -->\n<b onclick=\"x\">tebal</b><script>s</script>" }
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].title
+      - body.docs[0].notes
+      - body._server_messages
+    capture:
+      d: body.docs[0].name
+    db_check:
+      - { table: tabKT Simple, where: "name = '${d}'", columns: [name, title, notes] }
+
+  - name: KT Types per fieldtype
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Types
+          name: new-kt-types-e2esan1
+          __islocal: 1
+          __unsaved: 1
+          __newname: "${t}-types"
+          title: "${t}-types"
+          summary: "<b onmouseover=\"x\">ringkas</b><script>1</script>"
+          body: "<svg><circle r=\"5\" onload=\"x()\"></circle></svg><form action=\"x\"><button>b</button></form>"
+          text: "<html><head><meta charset=\"utf-8\"></head><body><b>x</b></body></html>"
+          html_editor: "<link rel=\"stylesheet\" href=\"x\"><style>p{}</style><b>y</b>"
+          markdown: "# Judul <img src=\"data:image/png;base64,AAAA\"> <<b>>"
+          text_editor: "<p>tab\there\r\nbaris</p><template><b>t</b></template>"
+          color: "<b>#fff</b>"
+          icon: "<i class=\"x\" onclick=\"y\">i</i>"
+          autocomplete: "One<script>2</script>"
+          read_only_text: "<u>baca</u><script>3</script>"
+          barcode: "<svg onload=\"x\"></svg>"
+          json_data: "{\"a\": \"<script>x</script>\"}"
+          signature: "<img src=x onerror=1>"
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].summary
+      - body.docs[0].body
+      - body.docs[0].text
+      - body.docs[0].html_editor
+      - body.docs[0].markdown
+      - body.docs[0].text_editor
+      - body.docs[0].color
+      - body.docs[0].icon
+      - body.docs[0].autocomplete
+      - body.docs[0].read_only_text
+      - body.docs[0].barcode
+      - body.docs[0].json_data
+      - body.docs[0].signature
+      - body._server_messages
+    db_check:
+      - { table: tabKT Types, where: "name = '${t}-types'", columns: [name, summary, body, text, html_editor, markdown, text_editor, color, icon, autocomplete, read_only_text, barcode, json_data, signature] }
+
+  - name: Attach dan Attach Image tidak disanitasi (frappe.client.insert, tanpa relink savedocs)
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc: { doctype: KT Types, __newname: "${t}-attach", title: "${t}-attach", attach: "x<b onclick=\"1\">y</b>.png", attach_image: "<img src=x onerror=1>.png", summary: "<i onclick=\"x\">s</i>" }
+    expect_same:
+      - status
+      - body.message.attach
+      - body.message.attach_image
+      - body.message.summary
+      - body._server_messages
+    db_check:
+      - { table: tabKT Types, where: "name = '${t}-attach'", columns: [name, attach, attach_image, summary] }
+
+  - name: KT Validate ignore_xss_filter, Markdown Editor, dan baris child
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: new-kt-validate-e2esan1
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}-v <i>miring</i>"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          raw_html: "<script>mentah()</script><b onclick=\"x\">tetap</b>"
+          markdown: "<a href=\"javascript:1\">md</a>"
+          remarks: "<script>r</script><em>catatan</em>"
+          items:
+            - { doctype: KT Validate Row, name: new-kt-validate-row-e2esan1, __islocal: 1, parentfield: items, parenttype: KT Validate, idx: 1, item: "<b>barang</b><script>1</script>", note: "<img src=x onerror=1><s>coret</s>" }
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].title
+      - body.docs[0].raw_html
+      - body.docs[0].markdown
+      - body.docs[0].remarks
+      - body.docs[0].items[0].item
+      - body.docs[0].items[0].note
+      - body._server_messages
+    capture:
+      v: body.docs[0].name
+      vc: body.docs[0].creation
+      vm: body.docs[0].modified
+      vr: body.docs[0].items[0].name
+    db_check:
+      - { table: tabKT Validate, where: "name = '${v}'", columns: [name, title, raw_html, markdown, remarks] }
+      - { table: tabKT Validate Row, where: "parent = '${v}'", columns: [parent, idx, item, note] }
+
+  - name: submit KT Validate
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: "${v}"
+          owner: Administrator
+          creation: "${vc}"
+          modified: "${vm}"
+          title: "${t}-v <i>miring</i>"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          raw_html: "<script>mentah()</script><b onclick=\"x\">tetap</b>"
+          markdown: "<a rel=\"noopener noreferrer\">md</a>"
+          remarks: "<em>catatan</em>"
+          items:
+            - { doctype: KT Validate Row, name: "${vr}", parent: "${v}", parentfield: items, parenttype: KT Validate, idx: 1, docstatus: 0, item: "<b>barang</b>", note: "<img src=\"x\"><s>coret</s>" }
+        action: Submit
+    expect_same:
+      - status
+      - body.docs[0].docstatus
+      - body.docs[0].remarks
+      - body._server_messages
+    capture:
+      vm2: body.docs[0].modified
+
+  - name: update after submit menyanitasi field allow_on_submit induk dan child
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 1
+          doctype: KT Validate
+          name: "${v}"
+          owner: Administrator
+          creation: "${vc}"
+          modified: "${vm2}"
+          title: "${t}-v <i>miring</i>"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          raw_html: "<script>mentah()</script><b onclick=\"x\">tetap</b>"
+          markdown: "<a rel=\"noopener noreferrer\">md</a>"
+          remarks: "<script>r2</script><em onclick=\"z\">catatan 2</em>"
+          items:
+            - { doctype: KT Validate Row, name: "${vr}", parent: "${v}", parentfield: items, parenttype: KT Validate, idx: 1, docstatus: 1, item: "<b>barang</b>", note: "<script>n</script><u>baru</u>" }
+        action: Update
+    expect_same:
+      - status
+      - body.docs[0].remarks
+      - body.docs[0].items[0].note
+      - body._server_messages
+    capture:
+      vm3: body.docs[0].modified
+    db_check:
+      - { table: tabKT Validate, where: "name = '${v}'", columns: [name, docstatus, remarks] }
+      - { table: tabKT Validate Row, where: "parent = '${v}'", columns: [parent, docstatus, item, note] }
+
+  - name: cancel savedocs memuat ulang dari DB, nilai klien diabaikan
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 1
+          doctype: KT Validate
+          name: "${v}"
+          owner: Administrator
+          creation: "${vc}"
+          modified: "${vm3}"
+          title: "${t}-v <i>miring</i>"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          raw_html: "<script>mentah()</script><b onclick=\"x\">tetap</b>"
+          markdown: "<a rel=\"noopener noreferrer\">md</a>"
+          remarks: "<script>r3</script><em onclick=\"z\">batal</em>"
+          items:
+            - { doctype: KT Validate Row, name: "${vr}", parent: "${v}", parentfield: items, parenttype: KT Validate, idx: 1, docstatus: 1, item: "<b>barang</b>", note: "<script>n3</script><u>batal</u>" }
+        action: Cancel
+    expect_same:
+      - status
+      - body.docs[0].docstatus
+      - body.docs[0].remarks
+      - body.docs[0].items[0].note
+      - body._server_messages
+    db_check:
+      - { table: tabKT Validate, where: "name = '${v}'", columns: [name, docstatus, remarks] }
+      - { table: tabKT Validate Row, where: "parent = '${v}'", columns: [parent, docstatus, item, note] }

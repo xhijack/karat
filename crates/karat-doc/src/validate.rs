@@ -1249,6 +1249,159 @@ mod tests {
         assert!(non_str_password(&Value::Json(json!(["*", "*"]))).unwrap());
     }
 
+    /// Meta uji `_sanitize_content`: satu field per cabang pengecualian upstream.
+    fn sanitize_meta() -> DocMeta {
+        let df = |fieldname: &str, fieldtype: &str, extra: &[(&str, Value)]| {
+            let mut v = indexmap::IndexMap::new();
+            v.insert("fieldname".to_owned(), Value::from(fieldname));
+            v.insert("fieldtype".to_owned(), Value::from(fieldtype));
+            v.insert("label".to_owned(), Value::from(fieldname));
+            for (k, val) in extra {
+                v.insert((*k).to_owned(), val.clone());
+            }
+            karat_core::MetaRow::new("DocField", v)
+        };
+        let mut m = DocMeta::new("KT Uji");
+        m.fields = vec![
+            df("title", "Data", &[]),
+            df("email", "Data", &[("options", Value::from("Email"))]),
+            df(
+                "email_text",
+                "Small Text",
+                &[("options", Value::from("Email"))],
+            ),
+            df("raw", "Small Text", &[("ignore_xss_filter", Value::Int(1))]),
+            df("att", "Attach", &[]),
+            df("img", "Attach Image", &[]),
+            df("bar", "Barcode", &[]),
+            df("code", "Code", &[]),
+            df("js", "JSON", &[]),
+            df(
+                "remarks",
+                "Small Text",
+                &[("allow_on_submit", Value::Int(1))],
+            ),
+            df("body", "Text Editor", &[]),
+            df("qty", "Int", &[]),
+        ];
+        m
+    }
+
+    const DIRTY: &str = "<script>x</script><b onclick=\"y\">b</b>";
+    const CLEAN: &str = "<b>b</b>";
+
+    fn sanitize_doc(extra: &[(&str, Value)]) -> Document {
+        let mut d = Document::new("KT Uji");
+        for f in [
+            "title",
+            "email",
+            "email_text",
+            "raw",
+            "att",
+            "img",
+            "bar",
+            "code",
+            "js",
+            "remarks",
+            "body",
+        ] {
+            d.set(f, Value::from(DIRTY));
+        }
+        d.set("owner", Value::from(DIRTY));
+        d.set("qty", Value::Int(3));
+        for (k, v) in extra {
+            d.set(*k, v.clone());
+        }
+        d
+    }
+
+    fn field(d: &Document, f: &str) -> String {
+        d.get(f).map(py_str).unwrap_or_default()
+    }
+
+    /// `_sanitize_content` draft: field biasa dan kolom standar tanpa DocField disanitasi, pengecualian upstream
+    /// (`ignore_xss_filter`, opsi Email pada Data/Small Text, Attach/Attach Image/Barcode/Code/JSON) dibiarkan.
+    #[test]
+    fn sanitize_pengecualian_draft() {
+        let meta = sanitize_meta();
+        let mut d = sanitize_doc(&[("docstatus", Value::Int(0)), ("__islocal", Value::Int(1))]);
+        sanitize_content_doc(&mut d, &meta, None).unwrap();
+        for f in ["title", "remarks", "body", "owner"] {
+            assert_eq!(field(&d, f), CLEAN, "{f}");
+        }
+        for f in [
+            "email",
+            "email_text",
+            "raw",
+            "att",
+            "img",
+            "bar",
+            "code",
+            "js",
+        ] {
+            assert_eq!(field(&d, f), DIRTY, "{f}");
+        }
+        assert_eq!(d.get("qty"), Some(&Value::Int(3)));
+    }
+
+    /// Penanda `<!-- markdown -->` tanpa tag dilewati; dengan tag tetap disanitasi. JSON valid dan teks tanpa tag
+    /// dikembalikan `sanitize_html` apa adanya.
+    #[test]
+    fn sanitize_markdown_dan_json() {
+        let meta = sanitize_meta();
+        let mut d = Document::new("KT Uji");
+        d.set("title", Value::from("<!-- markdown -->\n**a** > b"));
+        d.set(
+            "body",
+            Value::from("<!-- markdown --><i onclick=\"x\">i</i>"),
+        );
+        d.set("remarks", Value::from("[\"<script>x</script>\"]"));
+        d.set("email_text", Value::from("a@b.co"));
+        sanitize_content_doc(&mut d, &meta, None).unwrap();
+        assert_eq!(field(&d, "title"), "<!-- markdown -->\n**a** > b");
+        assert_eq!(field(&d, "body"), "<!-- markdown --><i>i</i>");
+        assert_eq!(field(&d, "remarks"), "[\"<script>x</script>\"]");
+        let mut d = Document::new("KT Uji");
+        d.set("title", Value::from("1 <2 dan 3> x"));
+        sanitize_content_doc(&mut d, &meta, None).unwrap();
+        assert_eq!(field(&d, "title"), "1 <2 dan 3> x");
+    }
+
+    /// Dokumen cancelled (`docstatus` 2): field ber-DocField tidak disanitasi; kolom standar tanpa DocField tetap
+    /// disanitasi karena syarat pengecualian upstream ada di dalam `if df and (...)`.
+    #[test]
+    fn sanitize_cancelled() {
+        let meta = sanitize_meta();
+        let mut d = sanitize_doc(&[("docstatus", Value::Int(2))]);
+        sanitize_content_doc(&mut d, &meta, Some(Action::Cancel)).unwrap();
+        for f in ["title", "remarks", "body"] {
+            assert_eq!(field(&d, f), DIRTY, "{f}");
+        }
+        assert_eq!(field(&d, "owner"), CLEAN);
+    }
+
+    /// `update_after_submit` pada dokumen lama: hanya field `allow_on_submit` disanitasi; kolom standar tanpa DocField
+    /// tetap disanitasi. Baris baru (`__islocal`) disanitasi penuh.
+    #[test]
+    fn sanitize_update_after_submit() {
+        let meta = sanitize_meta();
+        let mut d = sanitize_doc(&[("docstatus", Value::Int(1))]);
+        sanitize_content_doc(&mut d, &meta, Some(Action::UpdateAfterSubmit)).unwrap();
+        assert_eq!(field(&d, "remarks"), CLEAN);
+        assert_eq!(field(&d, "owner"), CLEAN);
+        for f in ["title", "body", "email", "raw"] {
+            assert_eq!(field(&d, f), DIRTY, "{f}");
+        }
+        let mut d = sanitize_doc(&[("docstatus", Value::Int(1)), ("__islocal", Value::Int(1))]);
+        sanitize_content_doc(&mut d, &meta, Some(Action::UpdateAfterSubmit)).unwrap();
+        for f in ["title", "remarks", "body"] {
+            assert_eq!(field(&d, f), CLEAN, "{f}");
+        }
+        let mut d = sanitize_doc(&[("docstatus", Value::Int(1))]);
+        sanitize_content_doc(&mut d, &meta, Some(Action::Submit)).unwrap();
+        assert_eq!(field(&d, "title"), CLEAN);
+    }
+
     #[test]
     fn regex_data_url() {
         let re = DATA_URL_IMG.as_ref().unwrap();
