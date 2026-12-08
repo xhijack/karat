@@ -1,5 +1,5 @@
 # Pembangkit fixture `perm.oracle.json`: keputusan permission oracle untuk Administrator, `user_limited`,
-# `user_perm`, `user_website`, dan Guest atas snapshot v2 (FR-PERM-1..7, docs/m2/perm.md, tahap M2 S8).
+# `user_perm`, `user_website`, dan Guest atas snapshot v3 (FR-PERM-1..7, docs/m2/perm.md, tahap M2 S8).
 # Dibandingkan `tests/perm_db.rs` dengan `karat-perm` atas DB pribadi yang dipulihkan dari snapshot yang sama.
 #
 # Isi per user: `frappe.get_roles`, `get_user_permissions`, per DocType `get_role_permissions` (bukan pemilik dan

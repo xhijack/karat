@@ -1,5 +1,6 @@
 //! Helper meta murni `karat_core::DocMeta` (docs/m2/meta.md 2.3) atas meta yang dimuat Karat dari DB uji,
-//! dibandingkan dengan keluaran `frappe.model.meta.Meta` oracle untuk 35 DocType (FR-META-1/2, QRY-1).
+//! dibandingkan dengan keluaran `frappe.model.meta.Meta` oracle untuk 46 DocType (FR-META-1/2, QRY-1; 11 di
+//! antaranya DocType fixture v3).
 //!
 //! Butuh DB pribadi berisi snapshot (bukan `karat_dev`):
 //!

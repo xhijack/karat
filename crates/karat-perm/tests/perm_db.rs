@@ -1,7 +1,7 @@
 //! Keputusan permission Karat dibandingkan dengan oracle (FR-PERM-1..7, docs/m2/perm.md, tahap M2 S8).
 //!
 //! Fixture `tests/data/perm.oracle.json` dibangkitkan `tests/data/gen_perm_oracle.py` di `bench console` oracle
-//! (nol tulis) untuk Administrator, `user_limited`, `user_perm`, `user_website`, dan Guest atas snapshot v2. Uji
+//! (nol tulis) untuk Administrator, `user_limited`, `user_perm`, `user_website`, dan Guest atas snapshot v3. Uji
 //! ini menghitung hal yang sama dengan `karat-perm` atas DB pribadi yang dipulihkan dari snapshot yang sama:
 //!
 //! ```text
@@ -937,7 +937,10 @@ async fn jembatan_permission() {
 /// Temuan review M2 PERM-1 dan PERM-2 (permissions.py:has_permission truthiness `if doc:`,
 /// model/document.py:Document.load_from_db Single tanpa melihat nama). Nilai oracle dari `bench console` sebagai
 /// user_limited, baris child yatim disisipkan lalu di-rollback: KT Child `research-fx2-orphan` (parent `''`) read
-/// dan write True, KT Single `foo` read True, KT Simple `''` read True, KT Owned `''` write False.
+/// dan write True, KT Single `foo` read True, KT Simple `''` read True, KT Owned `''` write False. Sejak fixture v3
+/// (M3-D16 d) user_limited punya DocShare write `kto-admin-4`, jadi KT Owned `''` write menjadi True lewat share
+/// (permissions.py:has_permission, `frappe.share.get_shared`); cabang False tanpa share dicek dengan user_perm
+/// (oracle v3: user_limited True, user_perm False).
 #[tokio::test]
 async fn nama_falsy_dan_single_nama_bebas() {
     let Some(env) = Env::new().await else {
@@ -963,7 +966,7 @@ async fn nama_falsy_dan_single_nama_bebas() {
         ("KT Single", "foo", "write", false),
         ("KT Single", "", "read", true),
         ("KT Simple", "", "read", true),
-        ("KT Owned", "", "write", false),
+        ("KT Owned", "", "write", true),
     ] {
         karat_perm::cache::clear(&mut c);
         let got = check::has_permission(&mut c, HasPerm::new(doctype, ptype).name(name).quiet())
@@ -971,4 +974,10 @@ async fn nama_falsy_dan_single_nama_bebas() {
             .unwrap_or_else(|e| panic!("{doctype} {name:?} {ptype}: {e:?}"));
         assert_eq!(got, expected, "{doctype} {name:?} {ptype}");
     }
+    let mut c = env.ctx("user_perm@example.com").await;
+    karat_perm::cache::clear(&mut c);
+    let got = check::has_permission(&mut c, HasPerm::new("KT Owned", "write").name("").quiet())
+        .await
+        .unwrap();
+    assert!(!got, "user_perm KT Owned \"\" write");
 }

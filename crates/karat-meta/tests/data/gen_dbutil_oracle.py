@@ -1,6 +1,6 @@
 # Pembangkit fixture `dbutil.oracle.json`: hasil utilitas `frappe.db` oracle (database/database.py:get_value,
 # get_values, get_values_from_single, get_singles_dict, get_single_value, exists, count, a_row_exists) atas
-# snapshot v2, dibandingkan `tests/dbutil_db.rs` dengan `karat_db::query::dbutil` atas DB pribadi yang dipulihkan
+# snapshot v3, dibandingkan `tests/dbutil_db.rs` dengan `karat_db::query::dbutil` atas DB pribadi yang dipulihkan
 # dari snapshot yang sama (FR-DB-6, FR-DB-7, tahap M2 S7).
 #
 # Setiap kasus: {"fn", "args", "res" | "err"}. Nilai diberi tag tipe Python (`{"int": 1}`, `{"float": 1.5}`,

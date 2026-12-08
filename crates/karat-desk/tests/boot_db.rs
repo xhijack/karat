@@ -215,7 +215,14 @@ async fn boot_administrator_seperti_oracle() {
     ] {
         assert!(strs(&user[key]).contains(&"KT Simple"), "{key}");
     }
-    assert_eq!(strs(&user["can_submit"]), vec!["KT Submittable"]);
+    // Fixture v3 (M3-D16): KT Validate dan KT Ref Doc juga submittable. `load_user` memakai `list(set(...))`, jadi
+    // urutan oracle mengikuti hash set Python per proses; yang dibandingkan isinya.
+    let mut can_submit = strs(&user["can_submit"]);
+    can_submit.sort_unstable();
+    assert_eq!(
+        can_submit,
+        vec!["KT Ref Doc", "KT Submittable", "KT Validate"]
+    );
     for key in [
         "can_read",
         "can_create",
