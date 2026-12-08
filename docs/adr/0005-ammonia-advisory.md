@@ -49,7 +49,7 @@ Versi naik lagi hanya bila ada advisory baru atau naik tag upstream. Saat upstre
 ## Hal terkait yang tidak bisa dipatok persis (DEV-28)
 
 `is_json` (`json.loads`) melempar `RecursionError` bila nesting JSON terlalu dalam. CPython 3.14 menentukannya dari
-sisa stack C, bukan hitungan tetap. Di oracle, batasnya bergeser antara 52146 dan 52153 bergantung pada jalur
+sisa stack C, bukan hitungan tetap. Di oracle, batasnya bergeser antara 52146 dan 52181 bergantung pada jalur
 pemanggil, dan angka `Stack overflow (used N kB)` bergeser antara 8152 dan 8160. Karat memakai batas tetap: nesting
 52145 lolos, 52146 `RecursionError`, pesan `used 8156 kB`. Batas ini dicatat sebagai DEV-28. Tidak ada keputusan yang
 ditunggu untuk bagian ini.

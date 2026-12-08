@@ -25,7 +25,9 @@ use std::fmt;
 /// Diukur 8 Des 2026 pada oracle v16.63.1, POST Guest `/api/method/frappe.ping` dengan `x="[" * n`
 /// (`is_whitelisted` → `sanitize_html` → `is_json`), enam kali per `n`: 52145 selalu 200, 52146 kadang 200 kadang
 /// 500, 52147 ke atas selalu 500 `RecursionError`. Interpreter polos di container yang sama: 52152 lolos, 52153
-/// `RecursionError`. Karat memilih batas deterministik: lolos sampai 52145, `RecursionError` mulai 52146 (DEV-28).
+/// `RecursionError` (run lain: 52180/52181). Batasnya per jumlah kontainer terbuka: `[`, `{"a":`, dan campuran
+/// `[{"a":` memberi jumlah yang sama, jadi satu hitungan untuk keduanya. Karat memilih batas deterministik: lolos
+/// sampai 52145, `RecursionError` mulai 52146 (DEV-28).
 pub const PY_JSON_MAX_DEPTH: usize = 52145;
 
 /// `int()` Python menolak teks bilangan bulat lebih dari 4.300 digit (`sys.int_info.default_max_str_digits`).
@@ -429,6 +431,23 @@ mod tests {
         let fe = FrappeError::from(err);
         assert_eq!(fe.exc, ExcType::RecursionError);
         assert_eq!(fe.http_status_code(), 500);
+        // Objek dan campuran dihitung per kontainer terbuka, sama dengan array (diukur di oracle).
+        let obj_ok = format!(
+            "{}1{}",
+            "{\"a\":".repeat(PY_JSON_MAX_DEPTH),
+            "}".repeat(PY_JSON_MAX_DEPTH)
+        );
+        assert_eq!(check_json_py(&obj_ok), JsonCheck::Valid);
+        let pairs = (PY_JSON_MAX_DEPTH - 1) / 2;
+        let mixed_ok = format!("{}[", "[{\"a\":".repeat(pairs));
+        assert_eq!(check_json_py(&mixed_ok), JsonCheck::Invalid);
+        let mixed_deep = format!("{}[{{", "[{\"a\":".repeat(pairs));
+        assert_eq!(
+            check_json_py(&mixed_deep),
+            JsonCheck::TooDeep(JsonRecursionError {
+                container: JsonContainer::Object
+            })
+        );
         // Galat sintaks sebelum kedalaman batas menang (urutan kiri ke kanan pemindai C).
         let early = format!("[1 2{}", "[".repeat(PY_JSON_MAX_DEPTH + 10));
         assert_eq!(check_json_py(&early), JsonCheck::Invalid);
