@@ -1,0 +1,87 @@
+# Discard draft lewat Desk (FR-DOC-1, FR-DOC-3; tahap S6). Upstream `model/document.py: Document.discard` (1675–1693):
+# `_action="discard"`, `set_user_and_timestamp`, `check_if_latest` tanpa transisi, docstatus selain 0 ->
+# `ValidationError(("Only draft documents can be discarded", n))` (repr tuple, tanpa `_server_messages`),
+# `before_discard`, `db_set("docstatus", 2)` (UPDATE `docstatus`, `modified`, `modified_by`; tanpa Version),
+# `on_discard`. `desk/form/save.py: discard` memuat dokumen dari DB.
+name: write/lifecycle/discard
+as: user_limited@example.com
+milestone: M3
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+vars:
+  title: "e2e-${uniq}-dc"
+steps:
+  - name: savedocs insert draft
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Ref Doc, name: new-kt-ref-doc-lc6d, __islocal: 1, __unsaved: 1, owner: user_limited@example.com, title: "${title}", items: [] }
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    capture:
+      n: body.docs[0].name
+      c: body.docs[0].creation
+
+  - name: desk discard draft
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.discard
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Ref Doc, name: "${n}" }
+    expect_same: [status, headers.content-type, body]
+    capture: { m2: "body.docs[0].modified" }
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n}'" }
+
+  - name: desk discard dokumen yang sudah discarded
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.discard
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Ref Doc, name: "${n}" }
+    expect_same: [status, body.exc_type, body._server_messages, body.exception]
+
+  - name: savedocs save pada dokumen discarded
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { name: "${n}", owner: user_limited@example.com, creation: "${c}", modified: "${m2}", modified_by: user_limited@example.com, docstatus: 2, idx: 0, title: "${title}", doctype: KT Ref Doc, items: [] }
+        action: Save
+    expect_same: [status, body.exc_type, body._server_messages, body.exception]
+
+  - name: savedocs insert langsung submit
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Ref Doc, name: new-kt-ref-doc-lc6e, __islocal: 1, __unsaved: 1, owner: user_limited@example.com, title: "${title}-s", items: [] }
+        action: Submit
+    expect_same: [status, headers.content-type, body]
+    capture: { s: "body.docs[0].name" }
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${s}'" }
+
+  - name: desk discard dokumen submitted
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.discard
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Ref Doc, name: "${s}" }
+    expect_same: [status, body.exc_type, body._server_messages, body.exception]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${s}'" }
+
+  - name: desk discard dokumen yang tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.discard
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Ref Doc, name: "e2e-${uniq}-tidak-ada" }
+    expect_same: [status, body.exc_type, body._server_messages]

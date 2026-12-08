@@ -1,0 +1,87 @@
+# Update after submit pada field `allow_on_submit` (FR-DOC-3, fixture v3; tahap S6). Upstream `model/document.py:
+# validate_update_after_submit` (1451–1464) dan `_validate_update_after_submit` (3396–3431): induk lalu tiap baris,
+# nilai baru di-`cast_fieldtype` (Float -> `flt`, Data -> `cstr`), pesan `"{Row #idx: atau ''} Not allowed to change
+# <strong>{label}</strong> after submission from <strong>{db}</strong> to <strong>{baru}</strong>"` dengan `str()`
+# Python, tabel non-`allow_on_submit` hanya dibandingkan jumlah barisnya. KT Validate: `remarks` dan
+# `KT Validate Row.note` `allow_on_submit`, autoname hash, `track_changes` (Version UAS). Nilai default dinamis diisi
+# eksplisit supaya sisi A dan B sama.
+name: write/lifecycle/uas_allowed
+as: user_limited@example.com
+milestone: M3
+vars:
+  title: "e2e-${uniq}-uas"
+steps:
+  - name: insert dan submit
+    request:
+      method: POST
+      path: /api/resource/KT Validate
+      json:
+        title: "${title}"
+        docstatus: 1
+        posting_date: "2026-12-01"
+        posting_dt: "2026-12-01 10:00:00"
+        start_time: "10:00:00"
+        qty: 1.5
+        remarks: awal
+        items: [{ item: satu, note: n1 }]
+    expect_same: [status, body.data]
+    capture:
+      n: body.data.name
+      r1: body.data.items[0].name
+    db_check:
+      - { table: tabKT Validate, where: "name = '${n}'" }
+      - { table: tabKT Validate Row, where: "parent = '${n}'" }
+
+  - name: ubah remarks (allow_on_submit)
+    request:
+      method: PUT
+      path: /api/resource/KT Validate/${n}
+      json: { remarks: diubah }
+    expect_same: [status, body.data]
+    db_check:
+      - { table: tabKT Validate, where: "name = '${n}'" }
+      - { table: tabVersion, where: "ref_doctype = 'KT Validate' and docname = '${n}'" }
+
+  - name: ubah catatan baris (allow_on_submit)
+    request:
+      method: PUT
+      path: /api/resource/KT Validate/${n}
+      json: { items: [{ name: "${r1}", item: satu, qty: 2, note: n2 }] }
+    expect_same: [status, body.data]
+    db_check:
+      - { table: tabKT Validate Row, where: "parent = '${n}'" }
+
+  - name: ubah field Float induk
+    request:
+      method: PUT
+      path: /api/resource/KT Validate/${n}
+      json: { qty: 2.5 }
+    expect_same: [status, body.exc_type, body._server_messages, body.exception]
+
+  - name: ubah field baris tanpa allow_on_submit
+    request:
+      method: PUT
+      path: /api/resource/KT Validate/${n}
+      json: { items: [{ name: "${r1}", item: dua, qty: 2, note: n2 }] }
+    expect_same: [status, body.exc_type, body._server_messages, body.exception]
+
+  - name: tambah baris ke tabel tanpa allow_on_submit
+    request:
+      method: PUT
+      path: /api/resource/KT Validate/${n}
+      json: { items: [{ name: "${r1}", item: satu, qty: 2, note: n2 }, { item: tiga }] }
+    expect_same: [status, body.exc_type, body._server_messages, body.exception]
+
+  - name: baris tanpa qty dianggap berubah ke nol
+    request:
+      method: PUT
+      path: /api/resource/KT Validate/${n}
+      json: { items: [{ name: "${r1}", item: satu, note: n2 }] }
+    expect_same: [status, body.exc_type, body._server_messages, body.exception]
+
+  - name: kosongkan title wajib (MandatoryError sebelum UAS)
+    request:
+      method: PUT
+      path: /api/resource/KT Validate/${n}
+      json: { title: null }
+    expect_same: [status, body.exc_type, body._server_messages, body.exception]

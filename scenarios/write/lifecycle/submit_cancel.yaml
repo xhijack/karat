@@ -1,0 +1,116 @@
+# Siklus submit/update after submit/cancel lewat Desk (FR-DOC-1, FR-DOC-3, M3-D6; tahap S6). Upstream
+# `desk/form/save.py: savedocs` (`docstatus` dari action, `doc.submit()`/`doc.save()`) dan `cancel`, lalu
+# `model/document.py: _save` -> `check_if_latest` (`TimestampMismatchError`), `check_docstatus_transition`
+# (`DocstatusTransitionError`, "Cannot edit cancelled document"), `validate_update_after_submit`
+# (`UpdateAfterSubmitError` dengan spasi di depan pesan induk). KT Ref Doc: submittable, autoname hash (tanpa counter
+# bersama), tanpa `track_changes`, KT User punya submit/cancel.
+name: write/lifecycle/submit_cancel
+as: user_limited@example.com
+milestone: M3
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+vars:
+  title: "e2e-${uniq}-sc"
+steps:
+  - name: savedocs insert draft
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Ref Doc, name: new-kt-ref-doc-lc6a, __islocal: 1, __unsaved: 1, owner: user_limited@example.com, title: "${title}", items: [] }
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    capture:
+      n: body.docs[0].name
+      c: body.docs[0].creation
+      m: body.docs[0].modified
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n}'" }
+
+  - name: savedocs update dengan modified basi
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { name: "${n}", owner: user_limited@example.com, creation: "${c}", modified: "2020-01-01 00:00:00.000000", modified_by: user_limited@example.com, docstatus: 0, idx: 0, title: "${title}-x", doctype: KT Ref Doc, items: [] }
+        action: Save
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: savedocs submit
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { name: "${n}", owner: user_limited@example.com, creation: "${c}", modified: "${m}", modified_by: user_limited@example.com, docstatus: 0, idx: 0, title: "${title}", doctype: KT Ref Doc, items: [] }
+        action: Submit
+    expect_same: [status, headers.content-type, body]
+    capture: { m2: "body.docs[0].modified" }
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n}'" }
+
+  - name: savedocs update after submit tanpa perubahan
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { name: "${n}", owner: user_limited@example.com, creation: "${c}", modified: "${m2}", modified_by: user_limited@example.com, docstatus: 1, idx: 0, title: "${title}", doctype: KT Ref Doc, items: [] }
+        action: Update
+    expect_same: [status, headers.content-type, body]
+    capture: { m3: "body.docs[0].modified" }
+
+  - name: savedocs update after submit mengubah field tanpa allow_on_submit
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { name: "${n}", owner: user_limited@example.com, creation: "${c}", modified: "${m3}", modified_by: user_limited@example.com, docstatus: 1, idx: 0, title: "${title}-ubah", doctype: KT Ref Doc, items: [] }
+        action: Update
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: savedocs save draft pada dokumen submitted
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { name: "${n}", owner: user_limited@example.com, creation: "${c}", modified: "${m3}", modified_by: user_limited@example.com, docstatus: 1, idx: 0, title: "${title}", doctype: KT Ref Doc, items: [] }
+        action: Save
+    expect_same: [status, body.exc_type, body._server_messages, body.exception]
+
+  - name: desk cancel
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.cancel
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Ref Doc, name: "${n}" }
+    expect_same: [status, headers.content-type, body]
+    capture: { m4: "body.docs[0].modified" }
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n}'" }
+
+  - name: desk cancel lagi pada dokumen cancelled
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.cancel
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Ref Doc, name: "${n}" }
+    expect_same: [status, body.exc_type, body._server_messages, body.exception]
+
+  - name: savedocs save pada dokumen cancelled
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { name: "${n}", owner: user_limited@example.com, creation: "${c}", modified: "${m4}", modified_by: user_limited@example.com, docstatus: 2, idx: 0, title: "${title}", doctype: KT Ref Doc, items: [] }
+        action: Save
+    expect_same: [status, body.exc_type, body._server_messages, body.exception]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n}'" }

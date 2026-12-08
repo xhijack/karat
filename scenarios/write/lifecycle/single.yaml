@@ -1,0 +1,49 @@
+# Simpan Single lewat Desk (FR-DOC-1; tahap S6). Upstream `model/document.py: update_single` (1020–1035): DELETE
+# semua baris `tabSingles` DocType itu lalu INSERT per key `get_valid_dict()` (`creation` NULL saat update, `idx` teks
+# "0"), `check_if_latest` tetap membandingkan `modified` (Single tidak memeriksa transisi docstatus). KT Single adalah
+# data bersama: hanya dijalankan di run berpemulihan (`isolation: reset`, M3-D12), tidak di self-check oracle hidup.
+name: write/lifecycle/single
+as: Administrator
+milestone: M3
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: getdoc KT Single
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Single, name: KT Single }
+    expect_same: [status, body.docs]
+    capture: { m: "body.docs[0].modified" }
+
+  - name: savedocs dengan modified basi
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { name: KT Single, doctype: KT Single, modified: "2020-01-01 00:00:00.000000", docstatus: 0, company_name: "e2e-${uniq}-basi" }
+        action: Save
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: savedocs valid
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { name: KT Single, doctype: KT Single, modified: "${m}", docstatus: 0, company_name: "e2e-${uniq}-co", max_items: 7, enabled: 1, rate: 12.5, start_date: "2026-12-01" }
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabSingles, where: "doctype = 'KT Single'" }
+
+  - name: getdoc setelah simpan
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Single, name: KT Single }
+    expect_same: [status, body.docs]

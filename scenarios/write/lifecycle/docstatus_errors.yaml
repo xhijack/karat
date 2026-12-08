@@ -1,0 +1,102 @@
+# Koersi dan transisi `docstatus` lewat REST v1 (FR-DOC-3, M3-D6; tahap S6). Upstream `model/document.py`: properti
+# `docstatus` = `DocStatus(value or 0)` (`int()` Python: `"abc"`/`"1.0"` 500 `ValueError`, list `TypeError`, spasi
+# diterima), `check_docstatus_transition` (insert: 1 -> submit, 2 -> `DocstatusTransitionError`, lain ->
+# `ValidationError(("Invalid docstatus", n))` tanpa `_server_messages`), update `docstatus` 2 -> cancel, dan
+# "Cannot edit cancelled document". Gabungan lifecycle + validation (plan bagian 5, C8–C10). KT Ref Doc: autoname
+# hash, tanpa counter bersama.
+name: write/lifecycle/docstatus_errors
+as: user_limited@example.com
+milestone: M3
+vars:
+  title: "e2e-${uniq}-ds"
+steps:
+  - name: insert docstatus 2
+    request:
+      method: POST
+      path: /api/resource/KT Ref Doc
+      json: { title: "${title}", docstatus: 2 }
+    expect_same: [status, body.exc_type, body._server_messages, body.exception]
+
+  - name: insert docstatus teks bukan angka
+    request:
+      method: POST
+      path: /api/resource/KT Ref Doc
+      json: { title: "${title}", docstatus: "abc" }
+    expect_same: [status, body.exc_type, body._server_messages, body.exception]
+
+  - name: insert docstatus 3
+    request:
+      method: POST
+      path: /api/resource/KT Ref Doc
+      json: { title: "${title}", docstatus: 3 }
+    expect_same: [status, body.exc_type, body._server_messages, body.exception]
+
+  - name: insert docstatus -1
+    request:
+      method: POST
+      path: /api/resource/KT Ref Doc
+      json: { title: "${title}", docstatus: -1 }
+    expect_same: [status, body.exc_type, body._server_messages, body.exception]
+
+  - name: insert docstatus teks desimal
+    request:
+      method: POST
+      path: /api/resource/KT Ref Doc
+      json: { title: "${title}", docstatus: "1.0" }
+    expect_same: [status, body.exc_type, body._server_messages, body.exception]
+
+  - name: insert docstatus list
+    request:
+      method: POST
+      path: /api/resource/KT Ref Doc
+      json: { title: "${title}", docstatus: [1] }
+    expect_same: [status, body.exc_type, body._server_messages, body.exception]
+
+  - name: insert docstatus teks berspasi menjadi submit
+    request:
+      method: POST
+      path: /api/resource/KT Ref Doc
+      json: { title: "${title}", docstatus: " 1 " }
+    expect_same: [status, body.data]
+    capture: { n: body.data.name }
+    db_check:
+      - { table: tabKT Ref Doc, where: "title = '${title}'" }
+
+  - name: insert docstatus float dipotong menjadi draft
+    request:
+      method: POST
+      path: /api/resource/KT Ref Doc
+      json: { title: "${title}-f", docstatus: 0.9 }
+    expect_same: [status, body.data]
+    db_check:
+      - { table: tabKT Ref Doc, where: "title = '${title}-f'" }
+
+  - name: update docstatus 0 pada dokumen submitted
+    request:
+      method: PUT
+      path: /api/resource/KT Ref Doc/${n}
+      json: { docstatus: 0 }
+    expect_same: [status, body.exc_type, body._server_messages, body.exception]
+
+  - name: update docstatus 2 menjadi cancel
+    request:
+      method: PUT
+      path: /api/resource/KT Ref Doc/${n}
+      json: { docstatus: 2 }
+    expect_same: [status, body.data]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n}'" }
+
+  - name: update dokumen cancelled
+    request:
+      method: PUT
+      path: /api/resource/KT Ref Doc/${n}
+      json: { docstatus: 1 }
+    expect_same: [status, body.exc_type, body._server_messages, body.exception]
+
+  - name: update docstatus 5 pada dokumen cancelled
+    request:
+      method: PUT
+      path: /api/resource/KT Ref Doc/${n}
+      json: { title: "${title}-baru", docstatus: 5 }
+    expect_same: [status, body.exc_type, body._server_messages, body.exception]

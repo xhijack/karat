@@ -1,0 +1,72 @@
+# Lifecycle oleh user terbatas lewat token API (FR-DOC-1, FR-DOC-3, FR-AUTH; tahap S6). Token tidak butuh CSRF (G9).
+# Upstream: `_check_transition_permission` (izin submit/cancel dicek pada nilai baru lalu dokumen lama), `modified_by`
+# mengikuti user aksi, `Document.discard` (`has_permission(write, throw=True)`, `db_set("docstatus", 2)` tanpa
+# Version dan tanpa realtime, `('Only draft documents can be discarded', 2)` tanpa `_server_messages`).
+name: write/lifecycle/limited_token
+milestone: M3
+headers:
+  Accept: application/json
+  Authorization: token ktlimitedkey001:ktlimitedsec001
+vars:
+  title: "e2e-${uniq}-tok"
+steps:
+  - name: v2 insert draft
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json: { title: "${title}" }
+    expect_same: [status, body]
+    capture:
+      n: body.data.name
+      c: body.data.creation
+      m: body.data.modified
+
+  - name: savedocs submit lewat token
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        doc: { name: "${n}", owner: user_limited@example.com, creation: "${c}", modified: "${m}", modified_by: user_limited@example.com, docstatus: 0, idx: 0, title: "${title}", doctype: KT Ref Doc, items: [] }
+        action: Submit
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n}'" }
+
+  - name: desk cancel oleh user terbatas
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.cancel
+      form: { doctype: KT Ref Doc, name: "${n}" }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n}'" }
+
+  - name: v2 insert draft kedua
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json: { title: "${title}-2" }
+    expect_same: [status, body]
+    capture: { n2: body.data.name }
+
+  - name: desk discard
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.discard
+      form: { doctype: KT Ref Doc, name: "${n2}" }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n2}'" }
+
+  - name: desk discard lagi
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.discard
+      form: { doctype: KT Ref Doc, name: "${n2}" }
+    expect_same: [status, body.exc_type, body._server_messages, body.exception]
+
+  - name: v2 baca dokumen hasil discard
+    request:
+      method: GET
+      path: /api/v2/document/KT Ref Doc/${n2}
+    expect_same: [status, body]
