@@ -2,8 +2,11 @@
 # CI lokal Karat (ADR 0001): menggantikan GitHub Actions, dijalankan di server dev.
 #
 #   scripts/ci.sh            tahap cepat: rust + audit (dipanggil hook pre-push)
-#   scripts/ci.sh full       tahap cepat + oracle-up (+ Redis Karat) + e2e oracle + difftest + e2e Karat
+#   scripts/ci.sh full       oracle-up (+ Redis Karat) lebih dulu, lalu tahap cepat + e2e oracle + difftest + e2e Karat
 #   scripts/ci.sh <tahap>... tahap tertentu: rust audit oracle e2e-oracle difftest difftest-self e2e-karat
+#
+# Tahap rust menjalankan uji integrasi DB (`KARAT_TEST_SITES`) terhadap DB `karat_citest` yang dipulihkan dari
+# snapshot setiap run, bila MariaDB oracle dan Redis Karat jalan (KARAT_CI_DB_TESTS=0 mematikan).
 #
 # Tahap difftest dan e2e-karat menyalakan Karat sendiri (scripts/difftest.sh, scripts/e2e-karat.sh)
 # setelah memulihkan database dari snapshot. Karat yang belum lengkap memang gagal di sana. Keduanya
@@ -21,9 +24,11 @@ source scripts/harness.sh
 
 stages=("$@")
 [ ${#stages[@]} -eq 0 ] && stages=(rust audit)
-[ "${stages[*]}" = full ] && stages=(rust audit oracle e2e-oracle difftest e2e-karat)
-# Milestone berjalan: skenario difftest di atasnya dilaporkan, tetapi tidak menentukan hasil tahap.
-MILESTONE="${KARAT_MILESTONE:-M1}"
+# oracle lebih dulu supaya uji integrasi DB di tahap rust selalu punya MariaDB (oracle-up idempoten).
+[ "${stages[*]}" = full ] && stages=(oracle rust audit e2e-oracle difftest e2e-karat)
+# Milestone gerbang: skenario difftest di atasnya dilaporkan, tetapi tidak menentukan hasil tahap. Bawaan M2 sejak
+# penutupan M2 (plan M2-D14); naikkan saat acceptance milestone berikutnya menjadi gerbang.
+MILESTONE="${KARAT_MILESTONE:-M2}"
 # Property test filter (M2-D15, `karat-difftest --property N`): jumlah kasus sah untuk self-check (oracle vs oracle)
 # dan oracle vs Karat; 0 mematikan. Jalan di proses karat-difftest yang sama tepat setelah pemulihan DB, sebelum
 # skenario. Gerbangnya mengikuti MILESTONE (property = acceptance M2): selama gerbang M1 kegagalan Karat hanya
@@ -55,6 +60,16 @@ stage_rust() {
     export KARAT_TEST_REDIS="$KARAT_REDIS_URL"
   else
     echo "PERINGATAN: Redis Karat tidak jalan; uji integrasi Redis dilewati"
+  fi
+  # Uji integrasi DB (`crates/*/tests/*_db.rs`, golden oracle yang membaca DB snapshot) memakai DB sendiri yang
+  # dipulihkan dari snapshot setiap run, terpisah dari karat_dev dan karat_difftest. Sebelum penutupan M2
+  # KARAT_TEST_SITES tidak diset di sini, jadi uji itu dilewati diam-diam. Uji ini menulis sesi dan Activity Log
+  # (auth_db), jadi DB-nya tidak boleh dipakai difftest pada saat yang sama.
+  if [ "${KARAT_CI_DB_TESTS:-1}" = 1 ] && [ -n "${KARAT_TEST_REDIS:-}" ] && oracle_running; then
+    restore_karat_db karat_citest var/sites-citest
+    export KARAT_TEST_SITES="$PWD/var/sites-citest"
+  else
+    echo "PERINGATAN: uji integrasi DB dilewati (oracle atau Redis Karat tidak jalan, atau KARAT_CI_DB_TESTS=0)"
   fi
   cargo fmt --check
   cargo clippy --workspace --all-targets -- -D warnings

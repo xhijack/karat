@@ -12,7 +12,7 @@ Harness pembanding Karat dengan oracle Frappe (SPEC "Strategi testing", "Cara ke
 | `make difftest-self` | Self-check: kedua sisi = oracle. Wajib hijau untuk setiap skenario |
 | `make difftest` | Oracle vs Karat: pulihkan DB oracle dan DB `karat_difftest`, nyalakan Karat di `127.0.0.1:8022`, bandingkan, matikan |
 | `make e2e-karat` | Pulihkan `karat_dev`, nyalakan Karat di `127.0.0.1:8021` dan `[::1]:8021`, Playwright `TARGET=karat` |
-| `scripts/ci.sh difftest` | Tahap CI: self-check (+ property 200 kasus), lalu oracle vs Karat dengan `--milestone $KARAT_MILESTONE` (bawaan M1; + property 1.000 kasus); jumlah kasus lewat `KARAT_PROPERTY_SELF_CASES`/`KARAT_PROPERTY_CASES` (0 mematikan). Waktu: lihat "Suite M2" |
+| `scripts/ci.sh difftest` | Tahap CI: self-check (+ property 200 kasus), lalu oracle vs Karat dengan `--milestone $KARAT_MILESTONE` (bawaan M2 sejak penutupan M2, sebelumnya M1; + property 1.000 kasus); jumlah kasus lewat `KARAT_PROPERTY_SELF_CASES`/`KARAT_PROPERTY_CASES` (0 mematikan). Waktu: lihat "Suite M2" |
 | `cargo run -q -p karat-difftest -- gen` | Bangkitkan `scenarios/read/filter/` dan `scenarios/read/meta/{getdoctype_all_*,meta_v2_all}` dari `crates/karat-difftest/matrix/*.yaml`; `gen --check` (tahap CI `rust`) gagal bila file ter-commit berbeda (lihat "Generator matriks") |
 
 Argumen tambahan untuk binary lewat `ARGS`, mis. `make difftest ARGS="--only desk/savedocs --dump target/dt"`.
@@ -404,9 +404,9 @@ self-check `--only read/filter/ --repeat 2`, commit spesifikasi dan hasil bersam
 ## Milestone gerbang dan deviasi
 
 - `milestone` skenario (default M1) adalah milestone yang mewajibkan skenario itu lulus terhadap Karat.
-  Dengan `--milestone M1` (tahap CI `difftest`, variabel `KARAT_MILESTONE`), skenario M2 ke atas tetap
-  dijalankan dan kegagalannya dicetak `GAGAL (di luar milestone gerbang…)`, tetapi tidak menggagalkan
-  tahap. Self-check selalu mewajibkan semua skenario.
+  Dengan `--milestone M2` (tahap CI `difftest`, variabel `KARAT_MILESTONE`, bawaan M2 sejak penutupan M2),
+  skenario M3 ke atas tetap dijalankan dan kegagalannya dicetak `GAGAL (di luar milestone gerbang…)`, tetapi tidak
+  menggagalkan tahap. Gerbang yang sama menentukan apakah kegagalan property test oracle vs Karat menggagalkan tahap. Self-check selalu mewajibkan semua skenario.
 - Langkah dengan `deviation: DEV-n` yang berbeda dilaporkan `DEV`, tidak `FAIL`, kecuali selisihnya di
   `error_shape`, body pada langkah `HEAD`, atau kesalahan penulisan langkah (path, `unordered_keys` yang menunjuk
   array). Self-check (`--self-check`) tidak memaafkan selisih apa pun: langkah ber-`deviation` wajib identik di
