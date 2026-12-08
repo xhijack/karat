@@ -1,0 +1,88 @@
+# Document Naming Rule (FR-DOC-7, fixture v3; tahap S7). `model/naming.py: set_naming_from_document_naming_rule` ->
+# `DocumentNamingRule.apply`: kondisi `category = Rule` (`utils/data.py: evaluate_filters`), counter `FOR UPDATE`,
+# nama `parse_naming_series(prefix) + "%04d" % (counter + 1)`, lalu `frappe.db.set_value(..., "counter", ...)` (juga
+# `modified`). Kondisi tidak cocok -> autoname `hash`. Counter aturan fixture bersama -> `isolation: reset`.
+name: write/naming/naming_rule
+as: Administrator
+milestone: M3
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+vars:
+  t: "e2e-${uniq}-rule"
+steps:
+  - name: kondisi category = Rule memberi KTR-0001
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Rule
+          name: new-kt-rule-e2enr1
+          __islocal: 1
+          __unsaved: 1
+          category: Rule
+          title: "${t}-1"
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocument Naming Rule, where: "name = 'kt-rule-naming'" }
+
+  - name: aturan yang sama menaikkan counter
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Rule
+          name: new-kt-rule-e2enr2
+          __islocal: 1
+          __unsaved: 1
+          category: Rule
+          title: "${t}-2"
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocument Naming Rule, where: "name = 'kt-rule-naming'" }
+
+  - name: kondisi tidak cocok jatuh ke hash
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Rule
+          name: new-kt-rule-e2enr3
+          __islocal: 1
+          __unsaved: 1
+          category: Plain
+          title: "${t}-3"
+        action: Save
+    expect_same: [status, headers.content-type, body]
+
+  - name: tanpa category jatuh ke hash
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Rule
+          name: new-kt-rule-e2enr4
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}-4"
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocument Naming Rule, where: "name = 'kt-rule-naming'" }
+      - { table: tabKT Rule, where: "title like '${t}-%'" }

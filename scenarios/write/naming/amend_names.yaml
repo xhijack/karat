@@ -1,0 +1,112 @@
+# Rantai nama amendment (FR-DOC-7, FR-DOC-1; tahap S7). `model/naming.py: _set_amended_name`: Document Naming Settings
+# `default_amend_naming` = "Amend Counter" -> `amended_from + "-1"`; bila dokumen asal sendiri amendment (`amended_from`
+# terisi) -> prefix + "-" + (sufiks + 1). Penamaan amend tidak memakai counter `KTS-`. Amend dari dokumen yang belum
+# dibatalkan: nama dihitung lalu `Document.validate_amended_from` (insert, document.py 859-864) menolak 417 "Amendment
+# Not Allowed". Insert KT Submittable memakai counter bawaan `KTS-` -> `isolation: reset`. Butuh submit/cancel
+# (`savedocs` Submit, `frappe.desk.form.save.cancel`) dari S6/S14.
+name: write/naming/amend_names
+as: Administrator
+milestone: M3
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+vars:
+  t: "e2e-${uniq}-amend"
+steps:
+  - name: submit dokumen baru
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Submittable
+          name: new-kt-submittable-e2eam1
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}-0"
+        action: Submit
+    expect_same: [status, headers.content-type, body]
+    capture: { n: "body.docs[0].name" }
+    db_check:
+      - { table: tabSeries, where: "name = 'KTS-'" }
+
+  - name: cancel dokumen asal
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.cancel
+      headers: { Origin: "${origin}" }
+      form: { doctype: "KT Submittable", name: "${n}" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: amend pertama disubmit, amended_from + -1
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Submittable
+          name: new-kt-submittable-e2eam2
+          __islocal: 1
+          __unsaved: 1
+          amended_from: "${n}"
+          title: "${t}-1"
+        action: Submit
+    expect_same: [status, headers.content-type, body]
+    capture: { a1: "body.docs[0].name" }
+    db_check:
+      - { table: tabSeries, where: "name = 'KTS-'" }
+      - { table: tabKT Submittable, where: "title like '${t}-%'" }
+
+  - name: cancel amendment pertama
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.cancel
+      headers: { Origin: "${origin}" }
+      form: { doctype: "KT Submittable", name: "${a1}" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: amend dari amendment, sufiks dinaikkan -2
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Submittable
+          name: new-kt-submittable-e2eam3
+          __islocal: 1
+          __unsaved: 1
+          amended_from: "${a1}"
+          title: "${t}-2"
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    capture: { a2: "body.docs[0].name" }
+    db_check:
+      - { table: tabKT Submittable, where: "title like '${t}-%'" }
+
+  - name: amend dari dokumen belum batal ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Submittable
+          name: new-kt-submittable-e2eam4
+          __islocal: 1
+          __unsaved: 1
+          amended_from: "${a2}"
+          title: "${t}-3"
+        action: Save
+    expect_same: [status, headers.content-type, error_shape, body]
+    db_check:
+      - { table: tabSeries, where: "name = 'KTS-'" }
+      - { table: tabKT Submittable, where: "title like '${t}-%'" }

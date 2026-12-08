@@ -1,0 +1,131 @@
+# Autoname `autoincrement` dan `UUID` (FR-DOC-7, fixture v3; tahap S7). `model/naming.py: set_new_name`:
+# autoincrement -> `frappe.db.get_next_sequence_val` (`SELECT nextval(kt_autoinc_id_seq)`, nama int, tanpa
+# `validate_name`; sequence tidak transaksional, jadi `isolation: reset` memulihkannya lewat
+# `ALTER SEQUENCE … RESTART`). UUID -> tanpa nama `str(uuid7())` (acak per sisi: DEV-2, nama disamarkan per sisi
+# lewat `capture` ber-`secret`), `__newname` dari `savedocs` divalidasi `UUID(name)` lalu dipakai apa adanya: respons
+# memuat nama asli, kolom `uuid` MariaDB menyimpan bentuk kanonis; bentuk yang lolos `UUID()` Python tetapi ditolak
+# MariaDB (kurung kurawal) -> 1292 500 OperationalError; bukan UUID -> `InvalidUUIDValue` 417.
+name: write/naming/autoinc_uuid
+as: Administrator
+milestone: M3
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+vars:
+  t: "e2e-${uniq}-auto"
+steps:
+  - name: KT AutoInc nama int dari sequence
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT AutoInc
+          name: new-kt-autoinc-e2eai1
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}-1"
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    capture: { a1: "body.docs[0].name" }
+    db_check:
+      - { table: tabKT AutoInc, where: "title like '${t}-%'" }
+
+  - name: KT AutoInc berikutnya
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT AutoInc
+          name: new-kt-autoinc-e2eai2
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}-2"
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabKT AutoInc, where: "title like '${t}-%'" }
+
+  - name: KT UUID tanpa nama memakai uuid7
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT UUID
+          name: new-kt-uuid-e2eau1
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}-u1"
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    # uuid7 acak per sisi (DEV-2): nilainya disamarkan per sisi menjadi <UUID> di body, db_check, dan dbdiff, jadi
+    # posisi nama tetap dibandingkan (docs, docinfo, kolom name).
+    capture:
+      u1: { path: "body.docs[0].name", secret: UUID }
+    db_check:
+      - { table: tabKT UUID, where: "title = '${t}-u1'" }
+
+  - name: KT UUID __newname valid huruf besar, respons apa adanya, kolom uuid menormalkan
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT UUID
+          name: new-kt-uuid-e2eau2
+          __islocal: 1
+          __unsaved: 1
+          __newname: "01A231E7-BEE8-7000-8000-0000000000E2"
+          title: "${t}-u2"
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabKT UUID, where: "title = '${t}-u2'" }
+
+  - name: KT UUID __newname berkurung lolos UUID Python, ditolak kolom uuid 1292
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT UUID
+          name: new-kt-uuid-e2eau4
+          __islocal: 1
+          __unsaved: 1
+          __newname: "{01A231E7-BEE8-7000-8000-0000000000E4}"
+          title: "${t}-u4"
+        action: Save
+    expect_same: [status, headers.content-type, error_shape, body]
+    db_check:
+      - { table: tabKT UUID, where: "title = '${t}-u4'" }
+
+  - name: KT UUID __newname bukan UUID 417 InvalidUUIDValue
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT UUID
+          name: new-kt-uuid-e2eau3
+          __islocal: 1
+          __unsaved: 1
+          __newname: "e2e-${uniq}-bukan-uuid"
+          title: "${t}-u3"
+        action: Save
+    expect_same: [status, headers.content-type, error_shape, body]

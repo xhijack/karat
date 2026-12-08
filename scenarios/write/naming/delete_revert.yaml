@@ -1,0 +1,107 @@
+# Revert seri saat hapus (FR-DOC-7, FR-DOC-8; tahap S7, jalur hapus S12). `model/delete_doc.py: update_naming_series`
+# -> `model/naming.py: revert_series_if_last`: autoname `naming_series:` memakai `doc.naming_series`; counter dimundurkan
+# hanya bila nomor dokumen = `current` (`SELECT current ... FOR UPDATE`, lalu `current - 1`). KT Parent
+# (`format:KTP-{#####}`): kunci `format:KTP-{#####}` tidak ada di tabSeries, jadi counter `''` tidak mundur. Counter
+# bawaan `KT-` dan `''` -> `isolation: reset`.
+name: write/naming/delete_revert
+as: Administrator
+milestone: M3
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+vars:
+  t: "e2e-${uniq}-delrev"
+steps:
+  - name: KT Series KT-.#### pertama
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Series
+          name: new-kt-series-e2edr1
+          __islocal: 1
+          __unsaved: 1
+          naming_series: "KT-.####"
+          title: "${t}-1"
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    capture: { s1: "body.docs[0].name" }
+    db_check:
+      - { table: tabSeries, where: "name in ('KT-', '')" }
+
+  - name: KT Series KT-.#### kedua
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Series
+          name: new-kt-series-e2edr2
+          __islocal: 1
+          __unsaved: 1
+          naming_series: "KT-.####"
+          title: "${t}-2"
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    capture: { s2: "body.docs[0].name" }
+    db_check:
+      - { table: tabSeries, where: "name in ('KT-', '')" }
+
+  - name: hapus yang bukan terakhir, counter tetap
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      headers: { Origin: "${origin}" }
+      form: { doctype: "KT Series", name: "${s1}" }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabSeries, where: "name in ('KT-', '')" }
+      - { table: tabDeleted Document, where: "deleted_doctype = 'KT Series' and deleted_name = '${s1}'", settle: 5000 }
+
+  - name: hapus yang terakhir, counter mundur
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      headers: { Origin: "${origin}" }
+      form: { doctype: "KT Series", name: "${s2}" }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabSeries, where: "name in ('KT-', '')" }
+      - { table: tabKT Series, where: "title like '${t}-%'" }
+
+  - name: KT Parent format dibuat
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Parent
+          name: new-kt-parent-e2edr3
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}-p"
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    capture: { p: "body.docs[0].name" }
+    db_check:
+      - { table: tabSeries, where: "name in ('KT-', '')" }
+
+  - name: hapus KT Parent tidak me-revert counter kosong
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      headers: { Origin: "${origin}" }
+      form: { doctype: "KT Parent", name: "${p}" }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabSeries, where: "name in ('KT-', '')" }
+      - { table: tabDeleted Document, where: "deleted_doctype = 'KT Parent' and deleted_name = '${p}'", settle: 5000 }

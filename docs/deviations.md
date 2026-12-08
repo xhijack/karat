@@ -11,7 +11,7 @@ kosong (D-5). Selisih antara teks SPEC dan oracle (bukan pilihan Karat) dicatat 
 | ID | Deviasi | Alasan | Sejak |
 | --- | --- | --- | --- |
 | DEV-1 | Field `exc` tidak berisi traceback Python. `exc_type` dan pesannya tetap sama | Tidak ada Python | M0 |
-| DEV-2 | Nama hash acak, timestamp, dan token sesi berbeda nilainya | Acak per proses; difftest menormalkan | M0 |
+| DEV-2 | Nama hash acak, timestamp, dan token sesi berbeda nilainya. Diperluas M3 (M3-D17, S7): nama `uuid7` DocType ber-autoname `UUID` (`model/naming.py: set_new_name`, KT UUID) berbeda per sisi; `write/naming/autoinc_uuid` menyamarkan nama itu per sisi lewat `capture` ber-`secret` (`<UUID>`) di body, `db_check`, dan dbdiff | Acak per proses; difftest menormalkan. `uuid7` CPython 3.14 (48 bit milidetik, counter 42 bit, 32 bit acak) di-port bit demi bit (`crates/karat-doc/src/naming/uuid.rs`), hanya nilai acaknya yang berbeda | M0 |
 | DEV-3 | **Dicabut di M1.** Semula: urutan key JSON tidak dijamin sama | D-11 (docs/m1/decisions.md) mewajibkan urutan sisip seperti orjson dan `json.dumps`; difftest membandingkan urutan key (`raw`, `$keys`). Selisih urutan yang tersisa dicatat sebagai deviasi sendiri (DEV-14). Nomor tidak dipakai ulang | M0, dicabut M1 |
 | DEV-4 | Server Script tidak dieksekusi | D9, menunggu Q1 | M0 |
 | DEV-5 | Payload job di Redis tidak kompatibel dengan RQ | D11 | M0 |

@@ -1,0 +1,71 @@
+# `format:KTP-{#####}` memakai counter kunci `''` (FR-DOC-7, FR-DOC-3 unique; tahap S7). `model/naming.py:
+# _format_autoname` mem-parse setiap kurung sendiri (`parse_naming_series(["#####"])` dengan nama awal kosong), jadi
+# kunci counter `''` bersama semua DocType `format:` ber-`{#}` (bug upstream ditiru; snapshot 12 -> 13). Title unique
+# yang bentrok gagal di `db_insert` setelah penamaan: `UniqueValidationError` 417 "Title must be unique" (M3-D9), dan
+# rollback mengembalikan counter. Counter bersama -> `isolation: reset`.
+name: write/naming/format_shared_counter
+as: Administrator
+milestone: M3
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+vars:
+  t: "e2e-${uniq}-fmtsh"
+steps:
+  - name: KT Parent memakai counter kunci kosong
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Parent
+          name: new-kt-parent-e2efs1
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}-1"
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    capture: { p1: "body.docs[0].name" }
+    db_check:
+      - { table: tabSeries, where: "name = ''" }
+
+  - name: title unique bentrok 417, nomor dikembalikan
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Parent
+          name: new-kt-parent-e2efs2
+          __islocal: 1
+          __unsaved: 1
+          title: "KT Parent 01"
+        action: Save
+    expect_same: [status, headers.content-type, error_shape, body]
+    db_check:
+      - { table: tabSeries, where: "name = ''" }
+
+  - name: insert berikutnya mendapat nomor setelahnya
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Parent
+          name: new-kt-parent-e2efs3
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}-3"
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabSeries, where: "name = ''" }
+      - { table: tabKT Parent, where: "title like '${t}-%'" }

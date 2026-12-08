@@ -1,0 +1,91 @@
+# Naming series default dan counter bawaan (FR-DOC-7, M3-D12, M3-D19; tahap S7). Tanpa `naming_series` (atau `""`):
+# `set_name_by_naming_series` -> `get_default_naming_series` = opsi truthy pertama `KT-SER-.YYYY.-` (tahun berjalan,
+# nama ditangkap, tidak ditulis literal). `KT-.####` memakai counter bawaan `KT-` (snapshot 2 -> 3 -> 4). Counter
+# bawaan bersama, jadi `isolation: reset`: hanya berjalan di run berpemulihan, tidak di oracle hidup.
+name: write/naming/series_default
+as: Administrator
+milestone: M3
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+vars:
+  t: "e2e-${uniq}-serdef"
+steps:
+  - name: tanpa naming_series memakai opsi pertama
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Series
+          name: new-kt-series-e2esd1
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}-1"
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    capture: { n1: "body.docs[0].name" }
+    db_check:
+      - { table: tabSeries, where: "name like 'KT-SER-%'" }
+
+  - name: naming_series kosong juga memakai default
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Series
+          name: new-kt-series-e2esd2
+          __islocal: 1
+          __unsaved: 1
+          naming_series: ""
+          title: "${t}-2"
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabSeries, where: "name like 'KT-SER-%'" }
+
+  - name: KT-.#### memakai counter bawaan KT-
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Series
+          name: new-kt-series-e2esd3
+          __islocal: 1
+          __unsaved: 1
+          naming_series: "KT-.####"
+          title: "${t}-3"
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabSeries, where: "name = 'KT-'" }
+
+  - name: KT-.#### lagi
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Series
+          name: new-kt-series-e2esd4
+          __islocal: 1
+          __unsaved: 1
+          naming_series: "KT-.####"
+          title: "${t}-4"
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabSeries }
+      - { table: tabKT Series, where: "title like '${t}-%'" }
