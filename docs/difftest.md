@@ -12,7 +12,7 @@ Harness pembanding Karat dengan oracle Frappe (SPEC "Strategi testing", "Cara ke
 | `make difftest-self` | Self-check: kedua sisi = oracle. Wajib hijau untuk setiap skenario |
 | `make difftest` | Oracle vs Karat: pulihkan DB oracle dan DB `karat_difftest`, nyalakan Karat di `127.0.0.1:8022`, bandingkan, matikan |
 | `make e2e-karat` | Pulihkan `karat_dev`, nyalakan Karat di `127.0.0.1:8021` dan `[::1]:8021`, Playwright `TARGET=karat` |
-| `scripts/ci.sh difftest` | Tahap CI: self-check (+ property 200 kasus), lalu oracle vs Karat dengan `--milestone M1` (+ property 1.000 kasus); jumlah kasus lewat `KARAT_PROPERTY_SELF_CASES`/`KARAT_PROPERTY_CASES` (0 mematikan) |
+| `scripts/ci.sh difftest` | Tahap CI: self-check (+ property 200 kasus), lalu oracle vs Karat dengan `--milestone $KARAT_MILESTONE` (bawaan M1; + property 1.000 kasus); jumlah kasus lewat `KARAT_PROPERTY_SELF_CASES`/`KARAT_PROPERTY_CASES` (0 mematikan). Waktu: lihat "Suite M2" |
 | `cargo run -q -p karat-difftest -- gen` | Bangkitkan `scenarios/read/filter/` dan `scenarios/read/meta/{getdoctype_all_*,meta_v2_all}` dari `crates/karat-difftest/matrix/*.yaml`; `gen --check` (tahap CI `rust`) gagal bila file ter-commit berbeda (lihat "Generator matriks") |
 
 Argumen tambahan untuk binary lewat `ARGS`, mis. `make difftest ARGS="--only desk/savedocs --dump target/dt"`.
@@ -421,6 +421,52 @@ self-check `--only read/filter/ --repeat 2`, commit spesifikasi dan hasil bersam
   ≤ Mn dengan jumlah tulisan tangan. Ringkasan run mencetak baris yang sama ditambah jumlah yang lulus (skenario
   unik; dengan `--repeat`, lulus berarti lulus di semua putaran). Juga dicetak daftar langkah per `DEV-n`.
 - Skenario tidak boleh dihapus, dilonggarkan, atau di-skip supaya hijau (SPEC "Aturan suite").
+
+## Suite M2 (`read/**`, tahap S14)
+
+Acceptance M2 butir 1 (plan U5, M2-D14): `read/**` 203 file; 201 bermilestone ≤ M2 (155 tulisan tangan, 46
+dibangkitkan `karat-difftest gen`), 2 bermilestone M5 (`read/perm/if_owner_shared`, `read/perm/website_shared`,
+di luar gerbang). Penghitung per milestone dicetak `--check` dan ringkasan run.
+
+| Direktori | File | Isi |
+| --- | --- | --- |
+| `read/` (datar) | 37 | 29 M1 dan 8 M2 lama (`as_user_*`, `getpage_guest_not_found`, `lifecycle_type_errors`, `query_*`, `reportview_parent_doctype`, `valid_columns_special`) |
+| `read/fields/`, `agg/`, `order/`, `child/` | 8, 6, 6, 7 | Mesin query: bentuk field, fungsi, label, agregat, urutan, child (S6) |
+| `read/filter_shape/` | 10 | Bentuk filter, bersarang, Tier B (S7) |
+| `read/filter/` | 40 (dibangkitkan) | Matriks operator × fieldtype × jalur (S10) |
+| `read/perm/` | 29 (2 M5) | Permission per user (S9) |
+| `read/rest_v1/`, `rest_v2/`, `client/`, `paging/`, `guest/` | 10, 12, 8, 4, 5 | REST v1/v2, `frappe.client`, paging, Guest (S11) |
+| `read/meta/` | 11 (6 dibangkitkan) | `getdoctype` per user, v2 meta per user (tulisan tangan); `getdoctype_all_{1..4}`, `meta_v2_all`, `meta_v2_links` semua 344 DocType (S14) |
+| `read/token/`, `read/state/` | 4, 2 | Token/Basic (S12), state Redis (S13) |
+| `read/reportview/` | 4 | `compress` semua fieldtype, `DISALLOWED_PARAMS`, argumen `execute` (alias paging, `run` falsy), `get_count` (S14) |
+
+Hasil 8 Des 2026 (S14):
+
+- Self-check `scripts/difftest.sh --self-check --repeat 2 --property 200`: 494 run skenario (2 × 247), 4.948 langkah,
+  semua PASS; property 2 × 200 kasus lulus (8 menit 19 detik, harness tanpa optimasi).
+- `KARAT_MILESTONE=M2 scripts/ci.sh difftest` (self-check + pemulihan + oracle vs Karat, property 200/1.000) untuk
+  `fbf5a24` dan `4f1a9b9`: LULUS (`target/ci/history.tsv`). Oracle vs Karat 247 skenario, 244 lulus, 3 gagal di
+  luar gerbang (`write/insert_simple_mandatory` M3 dan dua `read/perm` M5); `read/**` ≤ M2 201/201 lulus; 22–23 langkah `DEV` (DEV-23 11, DEV-22 8–9 dari 17
+  tergantung worker oracle, DEV-19 2, DEV-9 1); property 1.000 kasus seed bawaan `6b61726174` lulus, tidak sah 1,3%.
+- Property 1.000 kasus seed acak `000000000034a03918ef20dd0bdc58e1` terhadap Karat tahap (`karat_m2s14`, tanpa
+  memulihkan oracle): 1.000/1.000 lulus, tidak sah 1,3%, 17 detik.
+
+**Waktu tahap CI `difftest`** (gaps G7, plan bagian 9): diukur dari penanda di `target/ci/<stamp>/difftest.log`.
+
+| Bagian | `fbf5a24` (harness tanpa optimasi) | `4f1a9b9` (harness opt-level 2) |
+| --- | --- | --- |
+| Self-check property 200 (termasuk cek build) | 9 dtk | 6 dtk |
+| Self-check 247 skenario | 251 dtk | 165 dtk |
+| Pemulihan DB oracle + `FLUSHALL` | 38 dtk | 67 dtk |
+| Pemulihan DB Karat + Redis + build + start | 29 dtk | 50 dtk (build ulang Karat 21 dtk) |
+| Property 1.000 kasus oracle vs Karat | 33 dtk | 31 dtk |
+| Oracle vs Karat 247 skenario | 291 dtk | 175 dtk |
+| **Total tahap** | **653 dtk** | **494 dtk** |
+
+Sebelum skenario meta semua DocType (`2b7c47c`, suite 237 skenario): 551 dtk. Respons `getdoctype`/v2 meta yang
+besar membuat harness tanpa optimasi menghabiskan ±14 detik CPU per 86 langkah untuk parse, normalisasi, dan
+perbandingan; profil dev kini memberi `opt-level = 2` untuk `karat-difftest`, `regex-automata`, `serde_json`, dan
+`indexmap` (`Cargo.toml`), menjadi ±1,5 detik. Pemulihan DB oracle berkisar 38–67 detik antar run.
 
 ## Suite M1
 
