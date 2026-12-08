@@ -100,20 +100,12 @@ fn statements(events: &[TxEvent]) -> Vec<String> {
 
 const GETSERIES_SQL: &str = "SELECT `current` FROM `tabSeries` WHERE `name`=? FOR UPDATE";
 
-/// Bacaan transaksi sebelum penamaan yang masih milik tahap lain (M3-D5). Per 8 Desember 2026 tinggal
-/// `defaults::get_defaults_for` (`tabDefaultValue`, dua kali: `__default` dan user) dari
-/// `defaults::new_doc_template`/`_set_defaults` (S9, cache M3-D14); pagar `GUARD_SQL` (S6) sudah tidak di
-/// transaksi. Uji ketat [`statement_pertama_ketat`] menjadi gerbang setelah S9 memindahkannya ke cache.
-fn milik_tahap_lain(sql: &str) -> bool {
-    sql == "SELECT `defkey`, `defvalue` FROM `tabDefaultValue` WHERE `parent` = ? ORDER BY `creation`"
-}
-
 /// Rekam insert KT Series (seri `E2E…-.####`, sesi Administrator) setelah pemanasan cache.
 async fn rekam_insert_seri(ctx: &mut Ctx) -> Vec<String> {
     let key = format!("{}-", unique("FS"));
     let payload = json!({"doctype": "KT Series", "naming_series": format!("{key}.####"),
                          "title": "e2e-naming-db-first"});
-    // Pemanasan: meta, hook, aturan DNR, setelan masuk cache L1.
+    // Pemanasan: meta, hook, aturan DNR, default, setelan masuk cache L1.
     insert(ctx, payload.clone()).await.unwrap();
     ctx.db.rollback_and_chain().await.unwrap();
     ctx.db.start_recording();
@@ -124,8 +116,10 @@ async fn rekam_insert_seri(ctx: &mut Ctx) -> Vec<String> {
     statements(&events)
 }
 
-/// M3-D5: statement pertama transaksi insert KT Series yang bukan bacaan milik S6/S9 adalah `SELECT current ...
-/// FOR UPDATE` (`getseries`); bacaan S6/S9 yang masih mendahuluinya dicetak untuk laporan.
+/// Gerbang M3-D5: statement pertama transaksi insert KT Series oleh Administrator bersesi adalah
+/// `SELECT current ... FOR UPDATE` (`getseries`). Hooks, `GUARD_SQL` (S6), default dokumen baru
+/// (`defaults::get_defaults_for`, S9 sejak 85ec471), aturan Document Naming Rule (S7), dan meta dibaca lewat cache
+/// ber-epoch atau koneksi lepas, tidak di transaksi. Bila gagal, semua statement sebelum `getseries` dicetak.
 #[tokio::test]
 async fn statement_pertama_getseries() {
     let Some(mut ctx) = ctx().await else {
@@ -137,29 +131,11 @@ async fn statement_pertama_getseries() {
         .iter()
         .position(|s| s == GETSERIES_SQL)
         .unwrap_or_else(|| panic!("getseries tidak terekam: {sqls:#?}"));
-    for sql in &sqls[..pos] {
-        eprintln!("bacaan sebelum penamaan: {sql}");
-        assert!(
-            milik_tahap_lain(sql),
-            "statement sebelum getseries bukan milik S6/S9: {sql}"
-        );
-    }
-}
-
-/// Gerbang M3-D5 penuh: statement pertama transaksi = `getseries`. Aktif setelah S9 (default dokumen baru) membaca
-/// lewat cache/koneksi lepas.
-#[tokio::test]
-#[ignore = "menunggu S9: defaults::get_defaults_for (tabDefaultValue) lewat cache sebelum penamaan (M3-D5)"]
-async fn statement_pertama_ketat() {
-    let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
-        return;
-    };
-    let sqls = rekam_insert_seri(&mut ctx).await;
     assert_eq!(
-        sqls.first().map(String::as_str),
-        Some(GETSERIES_SQL),
-        "{sqls:#?}"
+        pos,
+        0,
+        "bacaan transaksi sebelum penamaan: {:#?}",
+        &sqls[..pos]
     );
 }
 
