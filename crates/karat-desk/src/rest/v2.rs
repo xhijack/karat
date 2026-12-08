@@ -3,6 +3,7 @@
 //! `execute_doc_method` (S-HTTP-17), discovery (S-HTTP-18).
 
 use super::{DocTarget, get_doc, is_whitelisted_doc_method};
+use karat_core::pystr::PyInt;
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Value};
 use karat_db::query::exec::{self, RunOpts};
 use karat_db::query::{Access, GetQuery, QueryMode, py};
@@ -25,8 +26,17 @@ fn document_list<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodRes
         let fields = karat_core::json::parse_json(form.get("fields").unwrap_or(&null))?;
         let filters = karat_core::json::parse_json(form.get("filters").unwrap_or(&null))?;
         let order_by = form.get("order_by").cloned().unwrap_or(Json::Null);
-        let start = form.get("start").map_or(0, karat_core::pystr::cint);
-        let limit = form.get("limit").map_or(20, karat_core::pystr::cint);
+        // `cint` Python tanpa batas dan `limit + 1` tanpa saturasi (RULE2-4): nilai di atas 2^64-1 ditulis pypika apa
+        // adanya ke LIMIT/OFFSET lalu ditolak MariaDB (1064 `MySQLdb.ProgrammingError`), seperti jalur v1 (QRY-3).
+        let start_big = form
+            .get("start")
+            .map_or(PyInt::Small(0), karat_core::pystr::cint_big);
+        let limit_big = form
+            .get("limit")
+            .map_or(PyInt::Small(20), karat_core::pystr::cint_big);
+        let limit_plus_one = limit_big.plus_one();
+        let start = start_big.saturating_i64();
+        let limit = limit_big.saturating_i64();
         let group_by = form.get("group_by").cloned().unwrap_or(Json::Null);
         let debug = form.get("debug").is_some_and(py::truthy);
         let as_dict = form.get("as_dict").is_none_or(py::truthy);
@@ -39,7 +49,7 @@ fn document_list<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodRes
             or_filters: None,
             order_by: Some(&order_by),
             group_by: Some(&group_by).filter(|g| !g.is_null()),
-            limit: limit.saturating_add(1),
+            limit: limit_plus_one.saturating_i64(),
             offset: start,
             distinct: false,
             access: Access::Perm,
@@ -60,7 +70,16 @@ fn document_list<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodRes
         let res = {
             let mut env = karat_perm::PermEnv::new(ctx, None);
             match karat_db::query::get_query(&q, &mut env).await {
-                Ok(query) => {
+                Ok(mut query) => {
+                    if limit_plus_one.exceeds_u64() || start_big.exceeds_u64() {
+                        // `if offset:` tanpa limit -> `MAX_LIMIT` (2^64-1), `database/query.py:Engine.get_query`.
+                        let limit_text = if q.limit != 0 {
+                            limit_plus_one.text()
+                        } else {
+                            u64::MAX.to_string()
+                        };
+                        query.set_literal_limit(limit_text, (start != 0).then(|| start_big.text()));
+                    }
                     let opts = RunOpts {
                         as_dict,
                         pluck: false,

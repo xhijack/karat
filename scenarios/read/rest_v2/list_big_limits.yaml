@@ -1,0 +1,40 @@
+# Temuan review M2 RULE2-4: api/v2.py:document_list memakai `cint` Python tanpa batas untuk start/limit dan
+# `limit=limit + 1`; pypika menulis LIMIT/OFFSET apa adanya, nilai di atas 2^64-1 ditolak MariaDB (1064
+# MySQLdb.ProgrammingError 500). Karat dulu memotong ke i64 (saturasi) lalu `saturating_add(1)` dan menjawab 200.
+# Batas: limit 18446744073709551614 (limit+1 = 2^64-1) dan 9223372036854775807 masih diterima kedua sisi.
+name: read/rest_v2/list_big_limits
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: limit 2^64-1 (limit+1 di atas u64)
+    request: { method: GET, path: /api/v2/document/KT%20Public, query: { fields: '["name"]', order_by: name asc, limit: "18446744073709551615" } }
+    expect_same: [status, error_shape, body]
+
+  - name: limit 1e20 (int(float))
+    request: { method: GET, path: /api/v2/document/KT%20Public, query: { fields: '["name"]', order_by: name asc, limit: "1e20" } }
+    expect_same: [status, error_shape, body]
+
+  - name: start 1e20
+    request: { method: GET, path: /api/v2/document/KT%20Public, query: { fields: '["name"]', order_by: name asc, start: "1e20" } }
+    expect_same: [status, error_shape, body]
+
+  - name: start 2^64
+    request: { method: GET, path: /api/v2/document/KT%20Public, query: { fields: '["name"]', order_by: name asc, start: "18446744073709551616" } }
+    expect_same: [status, error_shape, body]
+
+  - name: start besar dengan limit -1 (MAX_LIMIT)
+    request: { method: GET, path: /api/v2/document/KT%20Public, query: { fields: '["name"]', order_by: name asc, start: "18446744073709551616", limit: "-1" } }
+    expect_same: [status, error_shape, body]
+
+  - name: batas limit 2^64-2 diterima
+    request: { method: GET, path: /api/v2/document/KT%20Public, query: { fields: '["name"]', order_by: name asc, limit: "18446744073709551614" } }
+    expect_same: [status, raw]
+
+  - name: batas limit i64 max diterima
+    request: { method: GET, path: /api/v2/document/KT%20Public, query: { fields: '["name"]', order_by: name asc, limit: "9223372036854775807" } }
+    expect_same: [status, raw]
+
+  - name: limit negatif besar (TypeError)
+    request: { method: GET, path: /api/v2/document/KT%20Public, query: { fields: '["name"]', order_by: name asc, limit: "-1e20" } }
+    expect_same: [status, error_shape, body]

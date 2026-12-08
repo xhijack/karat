@@ -305,7 +305,8 @@ v2 sama, ditambah `PERMISSION_MAP`, `apply_fieldlevel_read_permissions`, `frappe
    ignore_permissions=False)` **tanpa `db_query_compat`**: order tanpa arah = `DESC` (`order_by=qty` → `ORDER BY qty
    DESC`, v1 → `ASC`) [O]; filter tanpa `IFNULL` (`status != Closed` → `` `status`<>'Closed' ``, v1 →
    `IFNULL(`status`,'')<>'Closed'`) [O-c]; `fields=["*"]` → `list(permitted_fields_set)` → **urutan `set`** bahkan
-   untuk Administrator [O].
+   untuk Administrator [O]. `cint` dan `limit + 1` adalah int Python tanpa batas: `limit + 1` atau `start` di atas
+   2^64-1 ditulis pypika apa adanya lalu ditolak MariaDB (500 `ProgrammingError`) [O, temuan review RULE2-4].
 4. `get_controller(doctype)`; bila kelas punya atribut `get_list` → `controller.get_list(query)` (dipakai DocType
    virtual dan app); hasil bukan QueryBuilder → throw `Error in X.get_list: ...`.
 5. `data = query.run(as_dict, debug)`; `frappe.response["has_next_page"] = len(data) > limit`; return

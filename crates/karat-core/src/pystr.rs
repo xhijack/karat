@@ -147,6 +147,67 @@ impl PyInt {
             PyInt::Big(_) => i64::MAX,
         }
     }
+
+    /// Teks desimal (`str(int)` Python).
+    pub fn text(&self) -> String {
+        match self {
+            PyInt::Small(i) => i.to_string(),
+            PyInt::Big(s) => s.clone(),
+        }
+    }
+
+    /// `self + 1` tanpa batas (mis. `limit + 1` di `api/v2.py:document_list`, RULE2-4).
+    pub fn plus_one(&self) -> PyInt {
+        let text = match self {
+            PyInt::Small(i) => match i.checked_add(1) {
+                Some(v) => return PyInt::Small(v),
+                None => decimal_inc(&i.to_string()),
+            },
+            PyInt::Big(s) => match s.strip_prefix('-') {
+                // -(m) + 1 = -(m - 1); `m` di sini > 2^63 sehingga tidak pernah nol.
+                Some(m) => format!("-{}", decimal_dec(m)),
+                None => decimal_inc(s),
+            },
+        };
+        match text.parse::<i64>() {
+            Ok(i) => PyInt::Small(i),
+            Err(_) => PyInt::Big(text),
+        }
+    }
+}
+
+/// Tambah satu pada teks digit desimal tanpa tanda.
+fn decimal_inc(digits: &str) -> String {
+    let mut out: Vec<u8> = digits.bytes().collect();
+    for d in out.iter_mut().rev() {
+        if *d == b'9' {
+            *d = b'0';
+        } else {
+            *d += 1;
+            return String::from_utf8_lossy(&out).into_owned();
+        }
+    }
+    format!("1{}", String::from_utf8_lossy(&out))
+}
+
+/// Kurangi satu dari teks digit desimal tanpa tanda yang lebih besar dari nol (nol di depan dibuang).
+fn decimal_dec(digits: &str) -> String {
+    let mut out: Vec<u8> = digits.bytes().collect();
+    for d in out.iter_mut().rev() {
+        if *d == b'0' {
+            *d = b'9';
+        } else {
+            *d -= 1;
+            break;
+        }
+    }
+    let s = String::from_utf8_lossy(&out).into_owned();
+    let trimmed = s.trim_start_matches('0');
+    if trimmed.is_empty() {
+        "0".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
 }
 
 /// `cint(x)` untuk nilai JSON tanpa saturasi ([`PyInt`]).
@@ -349,6 +410,39 @@ mod tests {
         );
         assert!(is_py_space('\u{1e}') && !'\u{1e}'.is_whitespace());
         assert!(!is_py_space('\u{180e}'));
+    }
+
+    /// RULE2-4: `limit + 1` Python tanpa batas.
+    #[test]
+    fn plus_one_tanpa_batas() {
+        assert_eq!(PyInt::Small(20).plus_one(), PyInt::Small(21));
+        assert_eq!(PyInt::Small(-1).plus_one(), PyInt::Small(0));
+        assert_eq!(
+            PyInt::Small(i64::MAX).plus_one(),
+            PyInt::Big("9223372036854775808".into())
+        );
+        let u = cint_str_big("18446744073709551615").plus_one();
+        assert_eq!(u, PyInt::Big("18446744073709551616".into()));
+        assert!(u.exceeds_u64());
+        assert!(
+            !cint_str_big("18446744073709551614")
+                .plus_one()
+                .exceeds_u64()
+        );
+        assert_eq!(
+            PyInt::Big("99999999999999999999".into()).plus_one(),
+            PyInt::Big("100000000000000000000".into())
+        );
+        assert_eq!(
+            PyInt::Big("-9223372036854775809".into()).plus_one(),
+            PyInt::Small(i64::MIN)
+        );
+        assert_eq!(
+            PyInt::Big("-100000000000000000000".into()).plus_one(),
+            PyInt::Big("-99999999999999999999".into())
+        );
+        assert_eq!(u.text(), "18446744073709551616");
+        assert_eq!(PyInt::Small(-5).text(), "-5");
     }
 
     /// QRY-3: `cint` tanpa saturasi untuk LIMIT/OFFSET (nilai `int()` Python dicek di oracle).

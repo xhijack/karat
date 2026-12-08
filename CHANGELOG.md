@@ -96,6 +96,9 @@ Temuan review M2 yang diverifikasi (batch 1), satu butir per temuan atau kelompo
   `Invalid DocType: X` seperti `query_builder/builder.py:validate_doctype` (dulu dua pesan `not found`), dan lookup
   `api_key`/`user` pada tabel dari header dibangun sea-query (D-6). Skenario `auth/authorization_source_pattern`, uji
   DB `auth_db.rs:sumber_otorisasi_gagal_pola_satu_pesan` (header non-ASCII).
+- RULE2-4 (FR-API-2): `/api/v2/document` memakai `cint` tanpa batas untuk `start`/`limit` dan `limit + 1` tanpa
+  saturasi (`PyInt::plus_one`); nilai di atas 2^64-1 ditulis literal ke LIMIT/OFFSET sehingga 500
+  `ProgrammingError` seperti oracle (dulu 200). Skenario `read/rest_v2/list_big_limits`.
 
 ### M1 (selesai 7 Desember 2026; Gate 1 diputuskan lanjut)
 
