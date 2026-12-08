@@ -1,0 +1,63 @@
+# Table MultiSelect sebagai child table (FR-DOC-6, M3-D7; tahap S8). KT Types (autoname Prompt) punya `tags` Table
+# MultiSelect KT Types Tag (`simple` Link KT Simple, reqd). Jalurnya sama dengan Table (`model/document.py`:
+# `_table_fieldnames` memuat kedua fieldtype, `_init_child`, `update_child_table`), termasuk validasi baris
+# (`_validate_mandatory` per baris child, Link per baris).
+name: write/child/table_multiselect
+as: Administrator
+milestone: M3
+vars:
+  tname: "e2e-${uniq}-tms"
+steps:
+  - name: insert dengan dua tag
+    request:
+      method: POST
+      path: /api/resource/KT Types
+      json:
+        name: "${tname}"
+        title: "${tname}"
+        tags: [{ simple: kt-simple-seed-1 }, { simple: kt-simple-seed-2 }]
+    expect_same: [status, body, raw]
+    capture: { t1: "body.data.tags[0].name" }
+    db_check:
+      - { table: tabKT Types Tag, where: "parent = '${tname}'" }
+
+  - name: ganti tag, satu dipertahankan
+    request:
+      method: PUT
+      path: "/api/resource/KT Types/${tname}"
+      json:
+        tags: [{ simple: kt-simple-seed-3 }, { name: "${t1}", simple: kt-simple-seed-1 }]
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Types Tag, where: "parent = '${tname}'" }
+
+  - name: tag tanpa nilai wajib
+    request:
+      method: PUT
+      path: "/api/resource/KT Types/${tname}"
+      json:
+        tags: [{ simple: kt-simple-seed-3 }, {}]
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Types Tag, where: "parent = '${tname}'" }
+
+  - name: tag ke KT Simple yang tidak ada
+    request:
+      method: PUT
+      path: "/api/resource/KT Types/${tname}"
+      json:
+        tags: [{ simple: "e2e-${uniq}-tidak-ada" }]
+    expect_same: [status, body]
+
+  - name: baca ulang
+    request: { method: GET, path: "/api/resource/KT Types/${tname}" }
+    expect_same: [status, body, raw]
+
+  - name: kosongkan tag
+    request:
+      method: PUT
+      path: "/api/resource/KT Types/${tname}"
+      json: { tags: [] }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Types Tag, where: "parent = '${tname}'" }

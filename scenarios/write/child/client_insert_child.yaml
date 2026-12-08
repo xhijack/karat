@@ -1,0 +1,72 @@
+# `frappe.client.insert` dan `insert_many` untuk DocType child (FR-DOC-6, M3-D7; tahap S8). Upstream
+# `client.py: insert_doc`: `frappe.is_table(doctype)` -> wajib parenttype/parent/parentfield, `frappe.get_doc(parenttype,
+# parent)`, `parent.append(parentfield, doc)` (`model/document.py: _init_child`, `idx = len(table)` bila falsy, `idx` klien
+# dipertahankan walau ganda), `parent.save()`; respons `insert` = induk `copy_with_fieldlevel_read_permissions().as_dict()`
+# (baris baru ber-`__unsaved: 1`), `insert_many` = daftar nama induk. Parentfield bukan Table -> `AttributeError(key)`.
+name: write/child/client_insert_child
+as: user_limited@example.com
+milestone: M3
+vars:
+  title: "e2e-${uniq}-cins"
+steps:
+  - name: induk dengan dua baris
+    request:
+      method: POST
+      path: /api/resource/KT Ref Doc
+      json:
+        title: "${title}"
+        items: [{ note: a }, { note: b }]
+    expect_same: [status, body, raw]
+    capture: { n: body.data.name }
+
+  - name: insert baris child lewat frappe.client.insert
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc: { doctype: KT Ref Doc Item, parenttype: KT Ref Doc, parent: "${n}", parentfield: items, note: c, sub: KTS-00003 }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
+
+  - name: baca ulang setelah insert child
+    request: { method: GET, path: "/api/resource/KT Ref Doc/${n}" }
+    expect_same: [status, body, raw]
+
+  - name: insert_many dua baris child (idx klien ganda dipertahankan)
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert_many
+      json:
+        docs:
+          - { doctype: KT Ref Doc Item, parenttype: KT Ref Doc, parent: "${n}", parentfield: items, note: d }
+          - { doctype: KT Ref Doc Item, parenttype: KT Ref Doc, parent: "${n}", parentfield: items, note: e, idx: 1 }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
+
+  - name: tanpa parent ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc: { doctype: KT Ref Doc Item, parenttype: KT Ref Doc, parentfield: items, note: x }
+    expect_same: [status, body]
+
+  - name: parentfield bukan Table (AttributeError)
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc: { doctype: KT Ref Doc Item, parenttype: KT Ref Doc, parent: "${n}", parentfield: title, note: x }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
+
+  - name: induk tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc: { doctype: KT Ref Doc Item, parenttype: KT Ref Doc, parent: "e2e-${uniq}-tidak-ada", parentfield: items, note: x }
+    expect_same: [status, body]

@@ -1,0 +1,122 @@
+# Bentuk child table dan `doctype` yang salah (FR-DOC-6, FR-DOC-2; tahap S8). Upstream `model/document.py`:
+# `update` -> `extend` (`iter(value)` gagal -> `ValueError` tanpa pesan) -> `append` -> `_init_child`
+# (`value["doctype"] = doctype` pada elemen bukan dict -> `TypeError` Python). Nilai falsy (`0`, `""`, `{}`, `false`)
+# mengosongkan tabel. `doctype` bukan string di `frappe.get_doc(dict)` gagal di `get_controller` -> `import_controller`
+# (`model/base_document.py`): list/dict -> `TypeError` unhashable (kunci cache), float -> `ValueError` filter
+# `frappe.db.get_value`, None/angka/bool -> `ImportError` modul `<app>.<module>.doctype.<scrub(doctype)>`.
+# Semua 500, tidak ada yang tertulis.
+name: write/child/errors
+as: Administrator
+milestone: M3
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+vars:
+  title: "e2e-${uniq}-err"
+steps:
+  - name: items string
+    request: { method: POST, path: /api/resource/KT Ref Doc, json: { title: "${title}", items: abc } }
+    expect_same: [status, body]
+  - name: items dict
+    request: { method: POST, path: /api/resource/KT Ref Doc, json: { title: "${title}", items: { x: 1 } } }
+    expect_same: [status, body]
+  - name: items angka
+    request: { method: POST, path: /api/resource/KT Ref Doc, json: { title: "${title}", items: 5 } }
+    expect_same: [status, body]
+  - name: items true
+    request: { method: POST, path: /api/resource/KT Ref Doc, json: { title: "${title}", items: true } }
+    expect_same: [status, body]
+  - name: items float
+    request: { method: POST, path: /api/resource/KT Ref Doc, json: { title: "${title}", items: 1.5 } }
+    expect_same: [status, body]
+  - name: baris angka
+    request: { method: POST, path: /api/resource/KT Ref Doc, json: { title: "${title}", items: [{ note: a }, 5] } }
+    expect_same: [status, body]
+  - name: baris list
+    request: { method: POST, path: /api/resource/KT Ref Doc, json: { title: "${title}", items: [[1]] } }
+    expect_same: [status, body]
+  - name: baris string
+    request: { method: POST, path: /api/resource/KT Ref Doc, json: { title: "${title}", items: [s] } }
+    expect_same: [status, body]
+  - name: baris bool
+    request: { method: POST, path: /api/resource/KT Ref Doc, json: { title: "${title}", items: [true] } }
+    expect_same: [status, body]
+  - name: baris float
+    request: { method: POST, path: /api/resource/KT Ref Doc, json: { title: "${title}", items: [1.5] } }
+    expect_same: [status, body]
+  - name: v2 baris string
+    request: { method: POST, path: /api/v2/document/KT Ref Doc, json: { title: "${title}", items: [s] } }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Ref Doc, where: "title = '${title}'" }
+
+  - name: items falsy mengosongkan tabel
+    request: { method: POST, path: /api/resource/KT Ref Doc, json: { title: "${title}-falsy", items: 0 } }
+    expect_same: [status, body, raw]
+    capture: { f: body.data.name }
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent = '${f}'" }
+
+  - name: update dengan items string
+    request: { method: PUT, path: "/api/resource/KT Ref Doc/${f}", json: { items: abc } }
+    expect_same: [status, body]
+
+  - name: savedocs doctype angka
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form: { doc: { doctype: 5, title: "${title}" }, action: Save }
+    expect_same: [status, body]
+  - name: savedocs doctype null
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form: { doc: { doctype: null, title: "${title}" }, action: Save }
+    expect_same: [status, body]
+  - name: savedocs doctype string kosong
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form: { doc: { doctype: "", title: "${title}" }, action: Save }
+    expect_same: [status, body]
+  - name: savedocs doctype true
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form: { doc: { doctype: true, title: "${title}" }, action: Save }
+    expect_same: [status, body]
+  - name: savedocs doctype negatif
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form: { doc: { doctype: -1, title: "${title}" }, action: Save }
+    expect_same: [status, body]
+  - name: savedocs doctype float
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form: { doc: { doctype: 1.5, title: "${title}" }, action: Save }
+    expect_same: [status, body]
+  - name: savedocs doctype list
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form: { doc: { doctype: [KT Ref Doc], title: "${title}" }, action: Save }
+    expect_same: [status, body]
+  - name: savedocs doctype dict
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form: { doc: { doctype: { a: 1 }, title: "${title}" }, action: Save }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Ref Doc, where: "title = '${title}'" }

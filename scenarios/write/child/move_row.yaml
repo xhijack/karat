@@ -1,0 +1,53 @@
+# Baris child milik induk lain (FR-DOC-6, docs/m3/plan.md U5, tahap S8). Upstream `Document.update_child_table`
+# (`model/document.py`) memanggil `BaseDocument.db_update` = `UPDATE tab<child> SET ... WHERE name = %s`, jadi baris B
+# yang dikirim di body A pindah ke A (parent ditimpa). Karat DEV-25: UPDATE juga memfilter parent/parenttype/
+# parentfield, jadi baris tetap di B dan tidak tersimpan di A (seperti baris ber-name tak dikenal). Respons sama
+# (dibentuk dari dokumen di memori); isi DB dan baca ulang berbeda (langkah ber-`deviation`).
+name: write/child/move_row
+as: user_limited@example.com
+milestone: M3
+vars:
+  title: "e2e-${uniq}-move"
+steps:
+  - name: induk A dengan satu baris
+    request:
+      method: POST
+      path: /api/resource/KT Ref Doc
+      json:
+        title: "${title}-a"
+        items: [{ note: milik-a }]
+    expect_same: [status, body, raw]
+    capture: { a: body.data.name, ra: "body.data.items[0].name" }
+
+  - name: induk B dengan satu baris
+    request:
+      method: POST
+      path: /api/resource/KT Ref Doc
+      json:
+        title: "${title}-b"
+        items: [{ note: milik-b }]
+    expect_same: [status, body, raw]
+    capture: { b: body.data.name, rb: "body.data.items[0].name" }
+
+  - name: simpan B dengan baris milik A
+    request:
+      method: PUT
+      path: "/api/resource/KT Ref Doc/${b}"
+      json:
+        items:
+          - { name: "${rb}", note: milik-b }
+          - { name: "${ra}", note: diambil-b }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent in ('${a}', '${b}')" }
+    deviation: DEV-25
+
+  - name: baca ulang A
+    request: { method: GET, path: "/api/resource/KT Ref Doc/${a}" }
+    expect_same: [status, body, raw]
+    deviation: DEV-25
+
+  - name: baca ulang B
+    request: { method: GET, path: "/api/resource/KT Ref Doc/${b}" }
+    expect_same: [status, body, raw]
+    deviation: DEV-25

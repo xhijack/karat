@@ -1,0 +1,80 @@
+# Update baris child lewat REST (FR-DOC-6, M3-D7; tahap S8). Upstream `model/document.py`: `Document.update` mengganti
+# tabel yang disebut body, `_set_defaults` memberi template ber-`__unsaved` ke baris baru, `set_name_in_children`
+# menamai baris tanpa name, lalu `update_children` -> `update_child_table`: `DELETE ... WHERE parent AND parenttype AND
+# parentfield AND name NOT IN (<name baris lama>)`, lalu `db_update` per baris (`__islocal`/tanpa name -> insert).
+# Bug yang terlihat ditiru: dict parsial mengosongkan kolom lain (owner/creation kosong -> milik induk), baris ber-name
+# tak dikenal muncul di respons tetapi tidak tersimpan, baris `__islocal` dengan name klien disimpan dengan nama itu.
+name: write/child/update_rows
+as: user_limited@example.com
+milestone: M3
+vars:
+  title: "e2e-${uniq}-upd"
+  ghost: "e2e-${uniq}-hantu"
+  local: "e2e-${uniq}-lokal"
+steps:
+  - name: insert tiga baris
+    request:
+      method: POST
+      path: /api/resource/KT Ref Doc
+      json:
+        title: "${title}"
+        items:
+          - { note: a, sub: KTS-00001 }
+          - { note: b }
+          - { note: c, sub: KTS-00002 }
+    expect_same: [status, body, raw]
+    capture: { n: body.data.name, r1: "body.data.items[0].name", r2: "body.data.items[1].name", r3: "body.data.items[2].name" }
+
+  - name: update tanpa key items tidak menyentuh baris
+    request:
+      method: PUT
+      path: "/api/resource/KT Ref Doc/${n}"
+      json: { title: "${title}-2" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
+
+  - name: ganti urutan, parsial, baru, hantu, lokal, satu dihapus
+    request:
+      method: PUT
+      path: "/api/resource/KT Ref Doc/${n}"
+      json:
+        items:
+          - { name: "${r3}", note: c2, idx: 1 }
+          - { name: "${r1}", idx: 2 }
+          - { note: baru }
+          - { name: "${ghost}", note: hantu }
+          - { name: "${local}", __islocal: 1, note: lokal }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
+      - { table: tabKT Ref Doc Item, where: "name in ('${ghost}', '${local}', '${r2}')" }
+
+  - name: baca ulang
+    request: { method: GET, path: "/api/resource/KT Ref Doc/${n}" }
+    expect_same: [status, body, raw]
+
+  - name: update v2 mengganti seluruh tabel
+    request:
+      method: PATCH
+      path: "/api/v2/document/KT Ref Doc/${n}"
+      json:
+        items:
+          - { name: "${r1}", note: a3, idx: 1 }
+          - { note: v2baru, idx: 2 }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
+
+  - name: items kosong menghapus semua baris
+    request:
+      method: PUT
+      path: "/api/resource/KT Ref Doc/${n}"
+      json: { items: [] }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
+
+  - name: baca ulang tanpa baris
+    request: { method: GET, path: "/api/resource/KT Ref Doc/${n}" }
+    expect_same: [status, body, raw]

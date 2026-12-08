@@ -1,0 +1,100 @@
+# Form Desk menyimpan dokumen dengan baris child (FR-DESK-3, FR-DOC-6, M3-D7; tahap S8). Upstream
+# `desk/form/save.py: savedocs` -> `set_local_name` (induk dan baris `__islocal`: `localname = name`, `name = None`), lalu
+# `Document.save`/`insert`: baris baru dinamai hash (`set_new_name(set_child_names=True)` saat insert,
+# `set_name_in_children` saat update), template child ber-`__unsaved: 1` (`_set_defaults`), baris yang tidak dikirim
+# dihapus (`update_child_table`), Submit menyalin `docstatus` induk ke baris (`set_docstatus`).
+name: write/child/savedocs_rows
+as: user_limited@example.com
+milestone: M3
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+vars:
+  title: "e2e-${uniq}-desk"
+steps:
+  - name: savedocs insert dengan dua baris baru
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Ref Doc
+          name: new-kt-ref-doc-sv8a
+          __islocal: 1
+          __unsaved: 1
+          owner: user_limited@example.com
+          title: "${title}"
+          items:
+            - { docstatus: 0, doctype: KT Ref Doc Item, name: new-kt-ref-doc-item-sv8a1, __islocal: 1, __unsaved: 1, owner: user_limited@example.com, parent: new-kt-ref-doc-sv8a, parentfield: items, parenttype: KT Ref Doc, idx: 1, note: a }
+            - { docstatus: 0, doctype: KT Ref Doc Item, name: new-kt-ref-doc-item-sv8a2, __islocal: 1, __unsaved: 1, owner: user_limited@example.com, parent: new-kt-ref-doc-sv8a, parentfield: items, parenttype: KT Ref Doc, idx: 2, note: b, sub: KTS-00001 }
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    capture:
+      n: body.docs[0].name
+      c: body.docs[0].creation
+      m: body.docs[0].modified
+      r1: body.docs[0].items[0].name
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n}'" }
+      - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
+
+  - name: savedocs update mengubah satu baris, menghapus satu, menambah satu
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          name: "${n}"
+          owner: user_limited@example.com
+          creation: "${c}"
+          modified: "${m}"
+          modified_by: user_limited@example.com
+          docstatus: 0
+          idx: 0
+          title: "${title}"
+          doctype: KT Ref Doc
+          items:
+            - { name: "${r1}", owner: user_limited@example.com, creation: "${c}", modified: "${m}", modified_by: user_limited@example.com, docstatus: 0, idx: 1, note: a2, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+            - { docstatus: 0, doctype: KT Ref Doc Item, name: new-kt-ref-doc-item-sv8b1, __islocal: 1, __unsaved: 1, owner: user_limited@example.com, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, idx: 2, note: c }
+          __unsaved: 1
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    capture: { m2: "body.docs[0].modified", r2: "body.docs[0].items[1].name" }
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
+
+  - name: savedocs submit menyalin docstatus ke baris
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          name: "${n}"
+          owner: user_limited@example.com
+          creation: "${c}"
+          modified: "${m2}"
+          modified_by: user_limited@example.com
+          docstatus: 0
+          idx: 0
+          title: "${title}"
+          doctype: KT Ref Doc
+          items:
+            - { name: "${r1}", owner: user_limited@example.com, creation: "${c}", modified: "${m2}", modified_by: user_limited@example.com, docstatus: 0, idx: 1, note: a2, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+            - { name: "${r2}", owner: user_limited@example.com, creation: "${c}", modified: "${m2}", modified_by: user_limited@example.com, docstatus: 0, idx: 2, note: c, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+        action: Submit
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n}'" }
+      - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
+
+  - name: getdoc setelah submit
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Ref Doc, name: "${n}" }
+    expect_same: [status, body.docs]

@@ -1,0 +1,70 @@
+# Insert dokumen dengan baris child (FR-DOC-6, M3-D7; tahap S8). Upstream `model/document.py`: `Document.update` ->
+# `extend` -> `append` -> `_init_child` (parent/parenttype/parentfield dari induk menimpa nilai klien, `docstatus`
+# None -> 0, tanpa name -> `__islocal`), `append` mengisi `idx = len(table)` hanya bila `idx` falsy (tanpa penomoran
+# ulang, errata E-11), `_set_defaults` (template child ber-`__unsaved: 1` untuk baris `is_new()`),
+# `set_new_name(set_child_names=True)` (nama child kiriman klien ditimpa hash), `set_user_and_timestamp`
+# (owner/creation klien dipertahankan, kosong -> milik induk), `set_docstatus` (docstatus induk ke child), lalu
+# `db_insert` per baris. Baca ulang: `load_children_from_db` ORDER BY idx lewat `_init_child`, jadi `idx` 0 di DB
+# dibaca sebagai posisinya (`len(table)`).
+name: write/child/insert_rows
+as: user_limited@example.com
+milestone: M3
+vars:
+  title: "e2e-${uniq}-rows"
+  row_name: "e2e-${uniq}-klien"
+steps:
+  - name: insert v1 dengan aturan idx dan nilai klien di baris
+    request:
+      method: POST
+      path: /api/resource/KT Ref Doc
+      json:
+        title: "${title}"
+        ref_sub: KTS-00001
+        items:
+          - { note: a, sub: KTS-00002 }
+          - { note: b, idx: 7 }
+          - { note: c, name: "${row_name}", parentfield: bogus, parent: bogus, parenttype: Bogus, doctype: Bogus, docstatus: 1, owner: user_perm@example.com, creation: "2020-01-02 03:04:05" }
+          - {}
+          - null
+          - { note: f, idx: "0" }
+    expect_same: [status, body, raw]
+    capture: { n: body.data.name }
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n}'" }
+      - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
+      - { table: tabKT Ref Doc Item, where: "name = '${row_name}'" }
+
+  - name: baca ulang v1 urut idx, idx 0 jadi posisinya
+    request: { method: GET, path: "/api/resource/KT Ref Doc/${n}" }
+    expect_same: [status, body, raw]
+
+  - name: getdoc Desk dengan baris child
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Ref Doc, name: "${n}" }
+    expect_same: [status, body.docs, body.docinfo.versions]
+
+  - name: insert tanpa key items dan dengan items kosong
+    request:
+      method: POST
+      path: /api/resource/KT Ref Doc
+      json: { title: "${title}-kosong", items: [] }
+    expect_same: [status, body, raw]
+    capture: { k: body.data.name }
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent = '${k}'" }
+
+  - name: insert v2 dengan baris child
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json:
+        title: "${title}-v2"
+        items:
+          - { note: v2a }
+          - { note: v2b, idx: 3 }
+    expect_same: [status, body, raw]
+    capture: { v: body.data.name }
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent = '${v}'" }
