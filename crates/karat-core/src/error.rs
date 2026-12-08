@@ -149,6 +149,11 @@ exc_types! {
     ModuleNotFoundError => ("builtins", Some(E::ImportError), None),
     /// `assert` gagal, mis. `Document.get_invalid_links`: nilai Link bukan `str | int` (temuan review DOC-7).
     AssertionError => ("builtins", Some(E::Exception), None),
+    /// Induk `RecursionError`.
+    RuntimeError => ("builtins", Some(E::Exception), None),
+    /// `json.loads` di `utils/html_utils.py:is_json` (lewat `sanitize_html`) melewati batas stack C CPython 3.14
+    /// (`karat_core::html::JsonRecursionError`, M3-D8).
+    RecursionError => ("builtins", Some(E::RuntimeError), None),
     /// D-4: fitur yang belum didukung Karat (501 dari override Karat, bukan dari Python).
     NotImplementedError => ("builtins", Some(E::Exception), Some(501)),
     /// `ZoneInfo(<zona tidak dikenal>)` di `utils/data.py:now_datetime`.

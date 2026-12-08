@@ -65,8 +65,10 @@ pub async fn add_authentication_log(ctx: &mut Ctx, log: AuthLog<'_>) -> FrappeRe
     st.doc.set("idx", Value::Int(0));
     // before_insert.
     let full_name = karat_auth::feed::get_fullname(ctx, log.user).await?;
-    st.doc
-        .set("full_name", Value::Str(validate::strip_html(&full_name)));
+    st.doc.set(
+        "full_name",
+        Value::Str(karat_core::html::strip_html(&full_name)),
+    );
     // set_new_name: autoname kosong -> hash (Activity Log termasuk log_types, tanpa Document Naming Rule).
     crate::naming::set_new_name(ctx, &mut st.doc, &meta).await?;
     // validate: set_ip_address.

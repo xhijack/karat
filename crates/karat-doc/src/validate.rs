@@ -6,31 +6,11 @@ use crate::serialize::{ValidDict, get_valid_dict};
 use crate::{DocState, num, pyval};
 use karat_core::meta::NO_VALUE_FIELDS;
 use karat_core::pystr::py_strip;
+// `strip_html` (`utils/data.py`) dan `has_html_tags` (`utils/html_utils.py`) pindah ke `karat_core::html` (M3-D8).
+use karat_core::html::{has_html_tags, strip_html};
 use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, MsgPrint, Value};
-use regex::Regex;
 use serde_json::Value as Json;
-use std::sync::LazyLock;
 use time::PrimitiveDateTime;
-
-/// `_striptags_re = re.compile(r"(<!--.*?-->|<[^>]*>)")`.
-static STRIPTAGS: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"(<!--.*?-->|<[^>]*>)").ok());
-
-/// `HTML_TAG_PATTERN = re.compile(r"<[a-zA-Z][^>]*>")` (`utils/html_utils.py:has_html_tags`).
-static HTML_TAG: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"<[a-zA-Z][^>]*>").ok());
-
-/// `strip_html(text)`.
-pub fn strip_html(text: &str) -> String {
-    match STRIPTAGS.as_ref() {
-        Some(re) => re.replace_all(text, "").into_owned(),
-        None => text.to_owned(),
-    }
-}
-
-/// `has_html_tags(html)`.
-pub fn has_html_tags(text: &str) -> bool {
-    HTML_TAG.as_ref().is_some_and(|re| re.is_match(text))
-}
 
 /// `frappe.bold(text)`.
 pub fn bold(text: &str) -> String {
@@ -620,13 +600,6 @@ pub async fn run_validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn strip_dan_tag() {
-        assert_eq!(strip_html("<p>halo</p> <!-- x -->dunia"), "halo dunia");
-        assert!(has_html_tags("a <b>x</b>"));
-        assert!(!has_html_tags("a < b > c"));
-    }
 
     #[test]
     fn fromisoformat() {
