@@ -3,6 +3,9 @@
 # hanya read). `permissions.py:has_permission`: share hanya memberi `read/write/share/submit/email/print`, jadi hapus
 # tetap 403. Simpan ulang `ktt-shared-1`: `masked_note` (mask) dipulihkan dari DB dan `hidden_amount` (permlevel 2,
 # tanpa hak KT User) direset ke nilai lama. Menulis seed, jadi `isolation: reset` (dijalankan di run berpemulihan).
+# Baca dan ubah lewat REST v1 (`api/v1.py:read_doc`, `update_doc`: `doc.update(data)`, `save()`, respons
+# `copy_with_fieldlevel_read_permissions()`), bukan `getdoc`/`savedocs`: kedua seed punya Comment `Shared` (fixture
+# v3), dan `docinfo` dengan baris Comment (juga di respons `savedocs:send_updated_docs`) masih STUB S-DOC-10 (M5).
 name: write/perm/share_write
 as: user_limited@example.com
 milestone: M3
@@ -14,69 +17,29 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: getdoc kto-admin-4 (share write)
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoc
-      query: { doctype: KT Owned, name: kto-admin-4 }
-    expect_same: [status, body.docs]
-    capture:
-      c: body.docs[0].creation
-      m: body.docs[0].modified
+  - name: baca kto-admin-4 (share write)
+    request: { method: GET, path: /api/resource/KT Owned/kto-admin-4 }
+    expect_same: [status, body]
 
-  - name: simpan kto-admin-4 lewat share write
+  - name: ubah kto-admin-4 lewat share write
     request:
-      method: POST
-      path: /api/method/frappe.desk.form.save.savedocs
-      headers: { Origin: "${origin}" }
-      form:
-        doc:
-          docstatus: 0
-          doctype: KT Owned
-          name: kto-admin-4
-          owner: Administrator
-          creation: "${c}"
-          modified: "${m}"
-          __unsaved: 1
-          title: "${t}-owned"
-        action: Save
+      method: PUT
+      path: /api/resource/KT Owned/kto-admin-4
+      json: { title: "${t}-owned" }
     expect_same: [status, body, raw]
     db_check:
       - { table: tabKT Owned, where: "name = 'kto-admin-4'" }
 
-  - name: getdoc ktt-shared-1 (mask, permlevel 2 tersembunyi)
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoc
-      query: { doctype: KT Types, name: ktt-shared-1 }
-    expect_same: [status, body.docs]
-    capture:
-      c2: body.docs[0].creation
-      m2: body.docs[0].modified
+  - name: baca ktt-shared-1 (mask, permlevel 2 tersembunyi)
+    request: { method: GET, path: /api/resource/KT Types/ktt-shared-1 }
+    expect_same: [status, body]
 
-  - name: simpan ktt-shared-1 dengan placeholder mask dan permlevel 2
+  - name: ubah ktt-shared-1 dengan placeholder mask dan permlevel 2
     request:
-      method: POST
-      path: /api/method/frappe.desk.form.save.savedocs
-      headers: { Origin: "${origin}" }
-      form:
-        doc:
-          docstatus: 0
-          doctype: KT Types
-          name: ktt-shared-1
-          owner: Administrator
-          creation: "${c2}"
-          modified: "${m2}"
-          __unsaved: 1
-          title: "${t}-types"
-          masked_note: XXXXXXXX
-          hidden_amount: 1
-        action: Save
-    expect_same:
-      - status
-      - body.docs[0].title
-      - body.docs[0].hidden_amount
-      - body._server_messages
+      method: PUT
+      path: /api/resource/KT Types/ktt-shared-1
+      json: { title: "${t}-types", masked_note: XXXXXXXX, hidden_amount: 1 }
+    expect_same: [status, body, raw]
     db_check:
       - { table: tabKT Types, where: "name = 'ktt-shared-1'", columns: [name, title, masked_note, hidden_amount, modified_by] }
 
