@@ -13,7 +13,7 @@ Harness pembanding Karat dengan oracle Frappe (SPEC "Strategi testing", "Cara ke
 | `make difftest` | Oracle vs Karat: pulihkan DB oracle dan DB `karat_difftest`, nyalakan Karat di `127.0.0.1:8022`, bandingkan, matikan |
 | `make e2e-karat` | Pulihkan `karat_dev`, nyalakan Karat di `127.0.0.1:8021` dan `[::1]:8021`, Playwright `TARGET=karat` |
 | `scripts/ci.sh difftest` | Tahap CI: self-check (+ property 200 kasus), lalu oracle vs Karat dengan `--milestone M1` (+ property 1.000 kasus); jumlah kasus lewat `KARAT_PROPERTY_SELF_CASES`/`KARAT_PROPERTY_CASES` (0 mematikan) |
-| `cargo run -q -p karat-difftest -- gen` | Bangkitkan `scenarios/read/filter/` dari `crates/karat-difftest/matrix/read-filter.yaml`; `gen --check` (tahap CI `rust`) gagal bila file ter-commit berbeda (lihat "Generator matriks") |
+| `cargo run -q -p karat-difftest -- gen` | Bangkitkan `scenarios/read/filter/` dan `scenarios/read/meta/{getdoctype_all_*,meta_v2_all}` dari `crates/karat-difftest/matrix/*.yaml`; `gen --check` (tahap CI `rust`) gagal bila file ter-commit berbeda (lihat "Generator matriks") |
 
 Argumen tambahan untuk binary lewat `ARGS`, mis. `make difftest ARGS="--only desk/savedocs --dump target/dt"`.
 
@@ -379,9 +379,19 @@ frappe.client.get_list` = S11, `reportview untuk user selain Administrator` = S9
 
 ## Generator matriks
 
-`cargo run -q -p karat-difftest -- gen` (`crates/karat-difftest/src/gen.rs`) membaca
-`crates/karat-difftest/matrix/read-filter.yaml` (target fieldtype → DocType, field, `restrict`, kolom; entri `files`
-→ operator, target, user opsional, nilai) dan menulis `scenarios/read/filter/<op>_<target>[_<user>].yaml` (maksimal
+`cargo run -q -p karat-difftest -- gen` (`crates/karat-difftest/src/gen.rs`) membaca semua spesifikasi di
+`crates/karat-difftest/matrix/` (`--matrix FILE`, boleh diulang, memilih sebagian); jenisnya dari key `kind`
+(`filter` bila tidak ada, atau `meta`), dan dua spesifikasi tidak boleh menulis ke direktori yang sama.
+
+**Meta semua DocType** (`read-meta.yaml`, `kind: meta`, tahap S14): daftar `doctypes` = semua baris `tabDocType`
+snapshot (344), dibagi rata berurutan ke `parts` file. `scenarios/read/meta/getdoctype_all_{1..4}` (satu langkah
+`frappe.desk.form.load.getdoctype` per DocType: `get_meta_bundle` dengan aset, dashboard, template, `masked_fields`) dan
+`read/meta/meta_v2_all` (`GET /api/v2/doctype/<dt>/meta`), semuanya Administrator dan `expect_same: [status, body,
+raw]`. Bila snapshot berubah, bangun ulang daftar dari DB yang dipulihkan (perintah di kepala spesifikasi). File
+tulisan tangan di `read/meta/` tidak disentuh.
+
+**Matriks filter** (`read-filter.yaml`; target fieldtype → DocType, field, `restrict`, kolom; entri `files`
+→ operator, target, user opsional, nilai) menulis `scenarios/read/filter/<op>_<target>[_<user>].yaml` (maksimal
 40 file, plan M2 bagian 5) berkepala `# DIHASILKAN: karat-difftest gen; jangan diedit`. Setiap nilai menjadi tiga
 langkah: `reportview.get` (mode `db_query_compat`, filter 4 elemen gaya Desk), `frappe.client.get_list`, dan `GET
 /api/resource/<dt>` (qb, filter 3 elemen), semuanya `expect_same: [status, body, raw]` dan dibatasi `restrict`. YAML
@@ -481,6 +491,10 @@ Aturan untuk penulis skenario:
 - Langkah tanpa filter (list Desk `filters=[]`, `get_count`) hanya sama oracle vs Karat bila kedua DB baru
   dipulihkan. Variasi berfilter seed (`read/`) stabil di keadaan apa pun.
 - Setiap bug yang ditemukan menjadi skenario baru sebelum diperbaiki.
+- Ganti user per langkah dengan header `Authorization: token <key>:<secret>` hanya bila sesi langkah itu Guest:
+  `auth.py:validate_api_key_secret` memanggil `set_user` hanya untuk `login_manager.user` Guest, jadi token di
+  skenario ber-`as` login berjalan sebagai user sesi. Pakai skenario tanpa `as`, atau taruh langkah token di akhir
+  dengan `Cookie: sid=Guest` (respons Guest mengganti `sid` di jar, jadi langkah sesudahnya tidak lagi login).
 
 ## Batasan yang diketahui
 
@@ -489,3 +503,9 @@ Aturan untuk penulis skenario:
   melewati tengah malam) hanya terlihat bila cache oracle basi.
 - Format teks angka di luar beda int/float hanya terlihat di `raw`.
 - `_server_messages` hanya di-parse di tingkat atas body.
+- `read/meta/meta_v2_links` (DEV-22): worker oracle yang membangun FormMeta DocType ber-`links` (`getdoctype` pertama
+  setelah `FLUSHALL`, yaitu setelah pemulihan) mengirim `links[*].added` di v2 meta selama paling lama 600 detik (TTL
+  L1 `ClientCache`), worker lain tidak. Oracle vs Karat melaporkannya `DEV`; self-check yang dijalankan kurang dari
+  10 menit setelah run berpemulihan bisa gagal di skenario itu (dua sisi oracle mengenai worker berbeda). Tahap CI
+  `difftest` menjalankan self-check sebelum pemulihan, jadi hanya run berpemulihan sebelumnya yang dekat yang
+  mengganggu; ulangi setelah 10 menit.

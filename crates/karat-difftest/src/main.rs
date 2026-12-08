@@ -5,12 +5,13 @@
 //!
 //! - `karat-difftest [ROOT]`: skenario; `--property N` menjalankan property test filter (M2-D15) lebih dulu,
 //!   tepat setelah pemulihan DB oleh script.
-//! - `karat-difftest gen [--check]`: generator matriks `scenarios/read/filter/` (docs/m2/plan.md S10).
+//! - `karat-difftest gen [--check]`: generator matriks `scenarios/read/filter/` (docs/m2/plan.md S10) dan meta semua
+//!   DocType `scenarios/read/meta/` (S14).
 
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
 use karat_difftest::db::{options_from_site, options_from_url};
-use karat_difftest::generator::{self, Matrix};
+use karat_difftest::generator::{self, Spec as GenSpec};
 use karat_difftest::http::Target;
 use karat_difftest::property::{self, LiveJudge, Spec};
 use karat_difftest::report::{ReadTally, Summary, is_gating, render};
@@ -101,15 +102,16 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Cmd {
-    /// Bangkitkan skenario matriks operator × fieldtype (`scenarios/read/filter/`).
+    /// Bangkitkan skenario matriks operator × fieldtype (`scenarios/read/filter/`) dan meta semua DocType
+    /// (`scenarios/read/meta/`).
     Gen(GenArgs),
 }
 
 #[derive(Args, Debug)]
 struct GenArgs {
-    /// Spesifikasi matriks.
-    #[arg(long, default_value = generator::DEFAULT_MATRIX)]
-    matrix: PathBuf,
+    /// Spesifikasi generator (boleh diulang; bawaan semua spesifikasi di `crates/karat-difftest/matrix/`).
+    #[arg(long, default_values = generator::DEFAULT_SPECS)]
+    matrix: Vec<PathBuf>,
     /// Direktori skenario.
     #[arg(long, default_value = "scenarios")]
     root: PathBuf,
@@ -138,49 +140,60 @@ fn main() -> ExitCode {
 }
 
 fn run_gen(args: &GenArgs) -> anyhow::Result<bool> {
-    let matrix = Matrix::load(&args.matrix)?;
-    let source = args.matrix.to_string_lossy().replace('\\', "/");
-    let generated = matrix.generate(&source)?;
     let ctx = ValidateCtx {
         deviations_doc: std::fs::read_to_string(&args.deviations).ok(),
     };
-    generator::validate_generated(&generated, &ctx)?;
-    if args.check {
-        let d = generator::diff_tree(&args.root, &matrix.out, &generated)?;
-        for (what, list) in [
-            ("belum ada", &d.missing),
-            ("berbeda", &d.changed),
-            ("basi", &d.stale),
-        ] {
-            for f in list {
-                eprintln!("gen --check: {f} {what}");
-            }
-        }
-        if !d.is_empty() {
-            eprintln!(
-                "gen --check: jalankan `cargo run -q -p karat-difftest -- gen` lalu commit hasilnya"
+    let mut outs = std::collections::HashSet::new();
+    let mut ok = true;
+    for path in &args.matrix {
+        let spec = GenSpec::load(path)?;
+        let out = spec.out().trim_matches('/').to_owned();
+        if !outs.insert(out.clone()) {
+            bail!(
+                "dua spesifikasi menulis ke {out}: file hasil yang satu akan dianggap basi oleh yang lain"
             );
-            return Ok(false);
         }
+        let source = path.to_string_lossy().replace('\\', "/");
+        let generated = spec.generate(&source)?;
+        generator::validate_generated(&generated, &ctx)?;
+        if args.check {
+            let d = generator::diff_tree(&args.root, &out, &generated)?;
+            for (what, list) in [
+                ("belum ada", &d.missing),
+                ("berbeda", &d.changed),
+                ("basi", &d.stale),
+            ] {
+                for f in list {
+                    eprintln!("gen --check: {f} {what}");
+                }
+            }
+            if d.is_empty() {
+                println!(
+                    "gen --check: {} file {out} sama dengan {}",
+                    generated.files.len(),
+                    path.display()
+                );
+            } else {
+                ok = false;
+            }
+            continue;
+        }
+        let d = generator::write_tree(&args.root, &out, &generated)?;
         println!(
-            "gen --check: {} file {} sama dengan {}",
+            "gen: {} file di {}/{out} (baru {}, diubah {}, dihapus {})",
             generated.files.len(),
-            matrix.out,
-            args.matrix.display()
+            args.root.display(),
+            d.missing.len(),
+            d.changed.len(),
+            d.stale.len()
         );
-        return Ok(true);
     }
-    let d = generator::write_tree(&args.root, &matrix.out, &generated)?;
-    println!(
-        "gen: {} file di {}/{} (baru {}, diubah {}, dihapus {})",
-        generated.files.len(),
-        args.root.display(),
-        matrix.out,
-        d.missing.len(),
-        d.changed.len(),
-        d.stale.len()
-    );
-    Ok(true)
+    if !ok {
+        eprintln!(
+            "gen --check: jalankan `cargo run -q -p karat-difftest -- gen` lalu commit hasilnya"
+        );
+    }
+    Ok(ok)
 }
 
 fn run(cli: &Cli) -> anyhow::Result<bool> {

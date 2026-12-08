@@ -1,0 +1,523 @@
+# DIHASILKAN: karat-difftest gen; jangan diedit (sumber: crates/karat-difftest/matrix/read-meta.yaml)
+name: read/meta/getdoctype_all_2
+as: Administrator
+milestone: M2
+description: "Semua DocType snapshot (344 DocType), bagian 2/4 (86 DocType, `Document Share Key`..`Module Def`): frappe.desk.form.load.getdoctype (desk/form/load.py:getdoctype → get_meta_bundle, FormMeta.as_dict)."
+headers: {Accept: application/json, X-Frappe-CMD: "", X-Requested-With: XMLHttpRequest}
+steps:
+  - name: Document Share Key
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Document Share Key}
+    expect_same: [status, body, raw]
+  - name: Domain
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Domain}
+    expect_same: [status, body, raw]
+  - name: Domain Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Domain Settings}
+    expect_same: [status, body, raw]
+  - name: DuckDB Sync
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: DuckDB Sync}
+    expect_same: [status, body, raw]
+  - name: DuckDB Sync Item
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: DuckDB Sync Item}
+    expect_same: [status, body, raw]
+  - name: Dynamic Link
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Dynamic Link}
+    expect_same: [status, body, raw]
+  - name: Email Account
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Email Account}
+    expect_same: [status, body, raw]
+  - name: Email Domain
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Email Domain}
+    expect_same: [status, body, raw]
+  - name: Email Flag Queue
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Email Flag Queue}
+    expect_same: [status, body, raw]
+  - name: Email Group
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Email Group}
+    expect_same: [status, body, raw]
+  - name: Email Group Member
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Email Group Member}
+    expect_same: [status, body, raw]
+  - name: Email Queue
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Email Queue}
+    expect_same: [status, body, raw]
+  - name: Email Queue Recipient
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Email Queue Recipient}
+    expect_same: [status, body, raw]
+  - name: Email Rule
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Email Rule}
+    expect_same: [status, body, raw]
+  - name: Email Template
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Email Template}
+    expect_same: [status, body, raw]
+  - name: Email Unsubscribe
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Email Unsubscribe}
+    expect_same: [status, body, raw]
+  - name: Error Log
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Error Log}
+    expect_same: [status, body, raw]
+  - name: Event
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Event}
+    expect_same: [status, body, raw]
+  - name: Event Notifications
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Event Notifications}
+    expect_same: [status, body, raw]
+  - name: Event Participants
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Event Participants}
+    expect_same: [status, body, raw]
+  - name: File
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: File}
+    expect_same: [status, body, raw]
+  - name: Flow Agent
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Flow Agent}
+    expect_same: [status, body, raw]
+  - name: Flow Agent Knowledge Base
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Flow Agent Knowledge Base}
+    expect_same: [status, body, raw]
+  - name: Flow Agent Memory
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Flow Agent Memory}
+    expect_same: [status, body, raw]
+  - name: Flow Agent Skill
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Flow Agent Skill}
+    expect_same: [status, body, raw]
+  - name: Flow Agent Sub Agent
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Flow Agent Sub Agent}
+    expect_same: [status, body, raw]
+  - name: Flow Agent Tool
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Flow Agent Tool}
+    expect_same: [status, body, raw]
+  - name: Flow Knowledge Base
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Flow Knowledge Base}
+    expect_same: [status, body, raw]
+  - name: Flow Knowledge Chunk
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Flow Knowledge Chunk}
+    expect_same: [status, body, raw]
+  - name: Flow Knowledge Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Flow Knowledge Settings}
+    expect_same: [status, body, raw]
+  - name: Flow Knowledge Source
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Flow Knowledge Source}
+    expect_same: [status, body, raw]
+  - name: Flow Model
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Flow Model}
+    expect_same: [status, body, raw]
+  - name: Flow Provider
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Flow Provider}
+    expect_same: [status, body, raw]
+  - name: Flow Run
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Flow Run}
+    expect_same: [status, body, raw]
+  - name: Flow Session
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Flow Session}
+    expect_same: [status, body, raw]
+  - name: Flow Session Attachment
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Flow Session Attachment}
+    expect_same: [status, body, raw]
+  - name: Flow Session Message
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Flow Session Message}
+    expect_same: [status, body, raw]
+  - name: Flow Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Flow Settings}
+    expect_same: [status, body, raw]
+  - name: Flow Skill
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Flow Skill}
+    expect_same: [status, body, raw]
+  - name: Flow Tool
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Flow Tool}
+    expect_same: [status, body, raw]
+  - name: Flow Trigger
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Flow Trigger}
+    expect_same: [status, body, raw]
+  - name: Form Tour
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Form Tour}
+    expect_same: [status, body, raw]
+  - name: Form Tour Step
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Form Tour Step}
+    expect_same: [status, body, raw]
+  - name: Gender
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Gender}
+    expect_same: [status, body, raw]
+  - name: Geolocation Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Geolocation Settings}
+    expect_same: [status, body, raw]
+  - name: Global Search DocType
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Global Search DocType}
+    expect_same: [status, body, raw]
+  - name: Global Search Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Global Search Settings}
+    expect_same: [status, body, raw]
+  - name: Google Calendar
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Google Calendar}
+    expect_same: [status, body, raw]
+  - name: Google Contacts
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Google Contacts}
+    expect_same: [status, body, raw]
+  - name: Google Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Google Settings}
+    expect_same: [status, body, raw]
+  - name: Has Domain
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Has Domain}
+    expect_same: [status, body, raw]
+  - name: Has Role
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Has Role}
+    expect_same: [status, body, raw]
+  - name: Help Article
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Help Article}
+    expect_same: [status, body, raw]
+  - name: Help Category
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Help Category}
+    expect_same: [status, body, raw]
+  - name: IMAP Folder
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: IMAP Folder}
+    expect_same: [status, body, raw]
+  - name: Installed Application
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Installed Application}
+    expect_same: [status, body, raw]
+  - name: Installed Applications
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Installed Applications}
+    expect_same: [status, body, raw]
+  - name: Integration Request
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Integration Request}
+    expect_same: [status, body, raw]
+  - name: KT Child
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Child}
+    expect_same: [status, body, raw]
+  - name: KT Owned
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Owned}
+    expect_same: [status, body, raw]
+  - name: KT Parent
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Parent}
+    expect_same: [status, body, raw]
+  - name: KT Public
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Public}
+    expect_same: [status, body, raw]
+  - name: KT Series
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Series}
+    expect_same: [status, body, raw]
+  - name: KT Simple
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Simple}
+    expect_same: [status, body, raw]
+  - name: KT Single
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Single}
+    expect_same: [status, body, raw]
+  - name: KT Submittable
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Submittable}
+    expect_same: [status, body, raw]
+  - name: KT Tree
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Tree}
+    expect_same: [status, body, raw]
+  - name: KT Types
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Types}
+    expect_same: [status, body, raw]
+  - name: KT Types Tag
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Types Tag}
+    expect_same: [status, body, raw]
+  - name: Kanban Board
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Kanban Board}
+    expect_same: [status, body, raw]
+  - name: Kanban Board Column
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Kanban Board Column}
+    expect_same: [status, body, raw]
+  - name: Kanban Board Field
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Kanban Board Field}
+    expect_same: [status, body, raw]
+  - name: Kanban Board Group Field
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Kanban Board Group Field}
+    expect_same: [status, body, raw]
+  - name: LDAP Group Mapping
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: LDAP Group Mapping}
+    expect_same: [status, body, raw]
+  - name: LDAP Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: LDAP Settings}
+    expect_same: [status, body, raw]
+  - name: Language
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Language}
+    expect_same: [status, body, raw]
+  - name: Letter Head
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Letter Head}
+    expect_same: [status, body, raw]
+  - name: List Filter
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: List Filter}
+    expect_same: [status, body, raw]
+  - name: List View Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: List View Settings}
+    expect_same: [status, body, raw]
+  - name: Log Setting User
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Log Setting User}
+    expect_same: [status, body, raw]
+  - name: Log Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Log Settings}
+    expect_same: [status, body, raw]
+  - name: Logs To Clear
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Logs To Clear}
+    expect_same: [status, body, raw]
+  - name: MCP Access Role
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: MCP Access Role}
+    expect_same: [status, body, raw]
+  - name: Milestone
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Milestone}
+    expect_same: [status, body, raw]
+  - name: Milestone Tracker
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Milestone Tracker}
+    expect_same: [status, body, raw]
+  - name: Module Def
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Module Def}
+    expect_same: [status, body, raw]

@@ -1,0 +1,1642 @@
+# DIHASILKAN: karat-difftest gen; jangan diedit (sumber: crates/karat-difftest/matrix/read-meta.yaml)
+name: read/meta/meta_v2_all
+as: Administrator
+milestone: M2
+description: "Semua DocType snapshot (344 DocType), tanpa kelompok `links`, bagian 1/1 (327 DocType, `API Request Log`..`Workspace Sidebar Item`): GET /api/v2/doctype/<dt>/meta (api/v2.py:get_meta → Meta.as_dict(no_nulls=True))."
+headers: {Accept: application/json, X-Frappe-CMD: "", X-Requested-With: XMLHttpRequest}
+steps:
+  - name: API Request Log
+    request:
+      method: GET
+      path: "/api/v2/doctype/API%20Request%20Log/meta"
+    expect_same: [status, body, raw]
+  - name: About Us Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/About%20Us%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: About Us Team Member
+    request:
+      method: GET
+      path: "/api/v2/doctype/About%20Us%20Team%20Member/meta"
+    expect_same: [status, body, raw]
+  - name: Access Log
+    request:
+      method: GET
+      path: "/api/v2/doctype/Access%20Log/meta"
+    expect_same: [status, body, raw]
+  - name: Activity Log
+    request:
+      method: GET
+      path: "/api/v2/doctype/Activity%20Log/meta"
+    expect_same: [status, body, raw]
+  - name: Address
+    request:
+      method: GET
+      path: /api/v2/doctype/Address/meta
+    expect_same: [status, body, raw]
+  - name: Address Template
+    request:
+      method: GET
+      path: "/api/v2/doctype/Address%20Template/meta"
+    expect_same: [status, body, raw]
+  - name: Amended Document Naming Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/Amended%20Document%20Naming%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: Assignment Rule
+    request:
+      method: GET
+      path: "/api/v2/doctype/Assignment%20Rule/meta"
+    expect_same: [status, body, raw]
+  - name: Assignment Rule Day
+    request:
+      method: GET
+      path: "/api/v2/doctype/Assignment%20Rule%20Day/meta"
+    expect_same: [status, body, raw]
+  - name: Assignment Rule User
+    request:
+      method: GET
+      path: "/api/v2/doctype/Assignment%20Rule%20User/meta"
+    expect_same: [status, body, raw]
+  - name: Attachment Queue
+    request:
+      method: GET
+      path: "/api/v2/doctype/Attachment%20Queue/meta"
+    expect_same: [status, body, raw]
+  - name: Audit Trail
+    request:
+      method: GET
+      path: "/api/v2/doctype/Audit%20Trail/meta"
+    expect_same: [status, body, raw]
+  - name: Auto Email Report
+    request:
+      method: GET
+      path: "/api/v2/doctype/Auto%20Email%20Report/meta"
+    expect_same: [status, body, raw]
+  - name: Auto Repeat
+    request:
+      method: GET
+      path: "/api/v2/doctype/Auto%20Repeat/meta"
+    expect_same: [status, body, raw]
+  - name: Auto Repeat Day
+    request:
+      method: GET
+      path: "/api/v2/doctype/Auto%20Repeat%20Day/meta"
+    expect_same: [status, body, raw]
+  - name: Auto Repeat User
+    request:
+      method: GET
+      path: "/api/v2/doctype/Auto%20Repeat%20User/meta"
+    expect_same: [status, body, raw]
+  - name: Automation Action
+    request:
+      method: GET
+      path: "/api/v2/doctype/Automation%20Action/meta"
+    expect_same: [status, body, raw]
+  - name: Automation Event Subscription
+    request:
+      method: GET
+      path: "/api/v2/doctype/Automation%20Event%20Subscription/meta"
+    expect_same: [status, body, raw]
+  - name: Automation Flow
+    request:
+      method: GET
+      path: "/api/v2/doctype/Automation%20Flow/meta"
+    expect_same: [status, body, raw]
+  - name: Automation Run
+    request:
+      method: GET
+      path: "/api/v2/doctype/Automation%20Run/meta"
+    expect_same: [status, body, raw]
+  - name: Automation Run Step
+    request:
+      method: GET
+      path: "/api/v2/doctype/Automation%20Run%20Step/meta"
+    expect_same: [status, body, raw]
+  - name: Automation Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/Automation%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: Automation Trigger Queue
+    request:
+      method: GET
+      path: "/api/v2/doctype/Automation%20Trigger%20Queue/meta"
+    expect_same: [status, body, raw]
+  - name: Block Module
+    request:
+      method: GET
+      path: "/api/v2/doctype/Block%20Module/meta"
+    expect_same: [status, body, raw]
+  - name: Bulk Update
+    request:
+      method: GET
+      path: "/api/v2/doctype/Bulk%20Update/meta"
+    expect_same: [status, body, raw]
+  - name: Calendar View
+    request:
+      method: GET
+      path: "/api/v2/doctype/Calendar%20View/meta"
+    expect_same: [status, body, raw]
+  - name: Client Script
+    request:
+      method: GET
+      path: "/api/v2/doctype/Client%20Script/meta"
+    expect_same: [status, body, raw]
+  - name: Color
+    request:
+      method: GET
+      path: /api/v2/doctype/Color/meta
+    expect_same: [status, body, raw]
+  - name: Comment
+    request:
+      method: GET
+      path: /api/v2/doctype/Comment/meta
+    expect_same: [status, body, raw]
+  - name: Communication
+    request:
+      method: GET
+      path: /api/v2/doctype/Communication/meta
+    expect_same: [status, body, raw]
+  - name: Communication Link
+    request:
+      method: GET
+      path: "/api/v2/doctype/Communication%20Link/meta"
+    expect_same: [status, body, raw]
+  - name: Company History
+    request:
+      method: GET
+      path: "/api/v2/doctype/Company%20History/meta"
+    expect_same: [status, body, raw]
+  - name: Console Log
+    request:
+      method: GET
+      path: "/api/v2/doctype/Console%20Log/meta"
+    expect_same: [status, body, raw]
+  - name: Contact
+    request:
+      method: GET
+      path: /api/v2/doctype/Contact/meta
+    expect_same: [status, body, raw]
+  - name: Contact Email
+    request:
+      method: GET
+      path: "/api/v2/doctype/Contact%20Email/meta"
+    expect_same: [status, body, raw]
+  - name: Contact Phone
+    request:
+      method: GET
+      path: "/api/v2/doctype/Contact%20Phone/meta"
+    expect_same: [status, body, raw]
+  - name: Contact Us Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/Contact%20Us%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: Country
+    request:
+      method: GET
+      path: /api/v2/doctype/Country/meta
+    expect_same: [status, body, raw]
+  - name: Currency
+    request:
+      method: GET
+      path: /api/v2/doctype/Currency/meta
+    expect_same: [status, body, raw]
+  - name: Custom DocPerm
+    request:
+      method: GET
+      path: "/api/v2/doctype/Custom%20DocPerm/meta"
+    expect_same: [status, body, raw]
+  - name: Custom Field
+    request:
+      method: GET
+      path: "/api/v2/doctype/Custom%20Field/meta"
+    expect_same: [status, body, raw]
+  - name: Custom HTML Block
+    request:
+      method: GET
+      path: "/api/v2/doctype/Custom%20HTML%20Block/meta"
+    expect_same: [status, body, raw]
+  - name: Custom Icon
+    request:
+      method: GET
+      path: "/api/v2/doctype/Custom%20Icon/meta"
+    expect_same: [status, body, raw]
+  - name: Custom Role
+    request:
+      method: GET
+      path: "/api/v2/doctype/Custom%20Role/meta"
+    expect_same: [status, body, raw]
+  - name: Custom Sidebar
+    request:
+      method: GET
+      path: "/api/v2/doctype/Custom%20Sidebar/meta"
+    expect_same: [status, body, raw]
+  - name: Custom Workspace
+    request:
+      method: GET
+      path: "/api/v2/doctype/Custom%20Workspace/meta"
+    expect_same: [status, body, raw]
+  - name: Customize Form
+    request:
+      method: GET
+      path: "/api/v2/doctype/Customize%20Form/meta"
+    expect_same: [status, body, raw]
+  - name: Customize Form Field
+    request:
+      method: GET
+      path: "/api/v2/doctype/Customize%20Form%20Field/meta"
+    expect_same: [status, body, raw]
+  - name: Dashboard
+    request:
+      method: GET
+      path: /api/v2/doctype/Dashboard/meta
+    expect_same: [status, body, raw]
+  - name: Dashboard Chart
+    request:
+      method: GET
+      path: "/api/v2/doctype/Dashboard%20Chart/meta"
+    expect_same: [status, body, raw]
+  - name: Dashboard Chart Field
+    request:
+      method: GET
+      path: "/api/v2/doctype/Dashboard%20Chart%20Field/meta"
+    expect_same: [status, body, raw]
+  - name: Dashboard Chart Link
+    request:
+      method: GET
+      path: "/api/v2/doctype/Dashboard%20Chart%20Link/meta"
+    expect_same: [status, body, raw]
+  - name: Dashboard Chart Source
+    request:
+      method: GET
+      path: "/api/v2/doctype/Dashboard%20Chart%20Source/meta"
+    expect_same: [status, body, raw]
+  - name: Dashboard Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/Dashboard%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: Data Export
+    request:
+      method: GET
+      path: "/api/v2/doctype/Data%20Export/meta"
+    expect_same: [status, body, raw]
+  - name: Data Import
+    request:
+      method: GET
+      path: "/api/v2/doctype/Data%20Import/meta"
+    expect_same: [status, body, raw]
+  - name: Data Import Log
+    request:
+      method: GET
+      path: "/api/v2/doctype/Data%20Import%20Log/meta"
+    expect_same: [status, body, raw]
+  - name: Data Import Skipped Row
+    request:
+      method: GET
+      path: "/api/v2/doctype/Data%20Import%20Skipped%20Row/meta"
+    expect_same: [status, body, raw]
+  - name: Data Import Value Mapping
+    request:
+      method: GET
+      path: "/api/v2/doctype/Data%20Import%20Value%20Mapping/meta"
+    expect_same: [status, body, raw]
+  - name: DefaultValue
+    request:
+      method: GET
+      path: /api/v2/doctype/DefaultValue/meta
+    expect_same: [status, body, raw]
+  - name: Deleted Document
+    request:
+      method: GET
+      path: "/api/v2/doctype/Deleted%20Document/meta"
+    expect_same: [status, body, raw]
+  - name: Desktop Icon
+    request:
+      method: GET
+      path: "/api/v2/doctype/Desktop%20Icon/meta"
+    expect_same: [status, body, raw]
+  - name: Desktop Layout
+    request:
+      method: GET
+      path: "/api/v2/doctype/Desktop%20Layout/meta"
+    expect_same: [status, body, raw]
+  - name: Desktop Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/Desktop%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: Discussion Reply
+    request:
+      method: GET
+      path: "/api/v2/doctype/Discussion%20Reply/meta"
+    expect_same: [status, body, raw]
+  - name: Discussion Topic
+    request:
+      method: GET
+      path: "/api/v2/doctype/Discussion%20Topic/meta"
+    expect_same: [status, body, raw]
+  - name: DocField
+    request:
+      method: GET
+      path: /api/v2/doctype/DocField/meta
+    expect_same: [status, body, raw]
+  - name: DocPerm
+    request:
+      method: GET
+      path: /api/v2/doctype/DocPerm/meta
+    expect_same: [status, body, raw]
+  - name: DocShare
+    request:
+      method: GET
+      path: /api/v2/doctype/DocShare/meta
+    expect_same: [status, body, raw]
+  - name: DocType Action
+    request:
+      method: GET
+      path: "/api/v2/doctype/DocType%20Action/meta"
+    expect_same: [status, body, raw]
+  - name: DocType Layout
+    request:
+      method: GET
+      path: "/api/v2/doctype/DocType%20Layout/meta"
+    expect_same: [status, body, raw]
+  - name: DocType Layout Field
+    request:
+      method: GET
+      path: "/api/v2/doctype/DocType%20Layout%20Field/meta"
+    expect_same: [status, body, raw]
+  - name: DocType Link
+    request:
+      method: GET
+      path: "/api/v2/doctype/DocType%20Link/meta"
+    expect_same: [status, body, raw]
+  - name: DocType Settings Map
+    request:
+      method: GET
+      path: "/api/v2/doctype/DocType%20Settings%20Map/meta"
+    expect_same: [status, body, raw]
+  - name: DocType Settings Map Item
+    request:
+      method: GET
+      path: "/api/v2/doctype/DocType%20Settings%20Map%20Item/meta"
+    expect_same: [status, body, raw]
+  - name: DocType State
+    request:
+      method: GET
+      path: "/api/v2/doctype/DocType%20State/meta"
+    expect_same: [status, body, raw]
+  - name: Dock
+    request:
+      method: GET
+      path: /api/v2/doctype/Dock/meta
+    expect_same: [status, body, raw]
+  - name: Dock Item
+    request:
+      method: GET
+      path: "/api/v2/doctype/Dock%20Item/meta"
+    expect_same: [status, body, raw]
+  - name: Doctype To Sync
+    request:
+      method: GET
+      path: "/api/v2/doctype/Doctype%20To%20Sync/meta"
+    expect_same: [status, body, raw]
+  - name: Document Follow
+    request:
+      method: GET
+      path: "/api/v2/doctype/Document%20Follow/meta"
+    expect_same: [status, body, raw]
+  - name: Document Naming Rule
+    request:
+      method: GET
+      path: "/api/v2/doctype/Document%20Naming%20Rule/meta"
+    expect_same: [status, body, raw]
+  - name: Document Naming Rule Condition
+    request:
+      method: GET
+      path: "/api/v2/doctype/Document%20Naming%20Rule%20Condition/meta"
+    expect_same: [status, body, raw]
+  - name: Document Naming Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/Document%20Naming%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: Document Share Key
+    request:
+      method: GET
+      path: "/api/v2/doctype/Document%20Share%20Key/meta"
+    expect_same: [status, body, raw]
+  - name: Domain
+    request:
+      method: GET
+      path: /api/v2/doctype/Domain/meta
+    expect_same: [status, body, raw]
+  - name: Domain Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/Domain%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: DuckDB Sync
+    request:
+      method: GET
+      path: "/api/v2/doctype/DuckDB%20Sync/meta"
+    expect_same: [status, body, raw]
+  - name: DuckDB Sync Item
+    request:
+      method: GET
+      path: "/api/v2/doctype/DuckDB%20Sync%20Item/meta"
+    expect_same: [status, body, raw]
+  - name: Dynamic Link
+    request:
+      method: GET
+      path: "/api/v2/doctype/Dynamic%20Link/meta"
+    expect_same: [status, body, raw]
+  - name: Email Account
+    request:
+      method: GET
+      path: "/api/v2/doctype/Email%20Account/meta"
+    expect_same: [status, body, raw]
+  - name: Email Flag Queue
+    request:
+      method: GET
+      path: "/api/v2/doctype/Email%20Flag%20Queue/meta"
+    expect_same: [status, body, raw]
+  - name: Email Group Member
+    request:
+      method: GET
+      path: "/api/v2/doctype/Email%20Group%20Member/meta"
+    expect_same: [status, body, raw]
+  - name: Email Queue
+    request:
+      method: GET
+      path: "/api/v2/doctype/Email%20Queue/meta"
+    expect_same: [status, body, raw]
+  - name: Email Queue Recipient
+    request:
+      method: GET
+      path: "/api/v2/doctype/Email%20Queue%20Recipient/meta"
+    expect_same: [status, body, raw]
+  - name: Email Rule
+    request:
+      method: GET
+      path: "/api/v2/doctype/Email%20Rule/meta"
+    expect_same: [status, body, raw]
+  - name: Email Template
+    request:
+      method: GET
+      path: "/api/v2/doctype/Email%20Template/meta"
+    expect_same: [status, body, raw]
+  - name: Email Unsubscribe
+    request:
+      method: GET
+      path: "/api/v2/doctype/Email%20Unsubscribe/meta"
+    expect_same: [status, body, raw]
+  - name: Error Log
+    request:
+      method: GET
+      path: "/api/v2/doctype/Error%20Log/meta"
+    expect_same: [status, body, raw]
+  - name: Event
+    request:
+      method: GET
+      path: /api/v2/doctype/Event/meta
+    expect_same: [status, body, raw]
+  - name: Event Notifications
+    request:
+      method: GET
+      path: "/api/v2/doctype/Event%20Notifications/meta"
+    expect_same: [status, body, raw]
+  - name: Event Participants
+    request:
+      method: GET
+      path: "/api/v2/doctype/Event%20Participants/meta"
+    expect_same: [status, body, raw]
+  - name: File
+    request:
+      method: GET
+      path: /api/v2/doctype/File/meta
+    expect_same: [status, body, raw]
+  - name: Flow Agent
+    request:
+      method: GET
+      path: "/api/v2/doctype/Flow%20Agent/meta"
+    expect_same: [status, body, raw]
+  - name: Flow Agent Knowledge Base
+    request:
+      method: GET
+      path: "/api/v2/doctype/Flow%20Agent%20Knowledge%20Base/meta"
+    expect_same: [status, body, raw]
+  - name: Flow Agent Memory
+    request:
+      method: GET
+      path: "/api/v2/doctype/Flow%20Agent%20Memory/meta"
+    expect_same: [status, body, raw]
+  - name: Flow Agent Skill
+    request:
+      method: GET
+      path: "/api/v2/doctype/Flow%20Agent%20Skill/meta"
+    expect_same: [status, body, raw]
+  - name: Flow Agent Sub Agent
+    request:
+      method: GET
+      path: "/api/v2/doctype/Flow%20Agent%20Sub%20Agent/meta"
+    expect_same: [status, body, raw]
+  - name: Flow Agent Tool
+    request:
+      method: GET
+      path: "/api/v2/doctype/Flow%20Agent%20Tool/meta"
+    expect_same: [status, body, raw]
+  - name: Flow Knowledge Chunk
+    request:
+      method: GET
+      path: "/api/v2/doctype/Flow%20Knowledge%20Chunk/meta"
+    expect_same: [status, body, raw]
+  - name: Flow Knowledge Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/Flow%20Knowledge%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: Flow Knowledge Source
+    request:
+      method: GET
+      path: "/api/v2/doctype/Flow%20Knowledge%20Source/meta"
+    expect_same: [status, body, raw]
+  - name: Flow Model
+    request:
+      method: GET
+      path: "/api/v2/doctype/Flow%20Model/meta"
+    expect_same: [status, body, raw]
+  - name: Flow Provider
+    request:
+      method: GET
+      path: "/api/v2/doctype/Flow%20Provider/meta"
+    expect_same: [status, body, raw]
+  - name: Flow Run
+    request:
+      method: GET
+      path: "/api/v2/doctype/Flow%20Run/meta"
+    expect_same: [status, body, raw]
+  - name: Flow Session Attachment
+    request:
+      method: GET
+      path: "/api/v2/doctype/Flow%20Session%20Attachment/meta"
+    expect_same: [status, body, raw]
+  - name: Flow Session Message
+    request:
+      method: GET
+      path: "/api/v2/doctype/Flow%20Session%20Message/meta"
+    expect_same: [status, body, raw]
+  - name: Flow Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/Flow%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: Flow Skill
+    request:
+      method: GET
+      path: "/api/v2/doctype/Flow%20Skill/meta"
+    expect_same: [status, body, raw]
+  - name: Flow Tool
+    request:
+      method: GET
+      path: "/api/v2/doctype/Flow%20Tool/meta"
+    expect_same: [status, body, raw]
+  - name: Form Tour
+    request:
+      method: GET
+      path: "/api/v2/doctype/Form%20Tour/meta"
+    expect_same: [status, body, raw]
+  - name: Form Tour Step
+    request:
+      method: GET
+      path: "/api/v2/doctype/Form%20Tour%20Step/meta"
+    expect_same: [status, body, raw]
+  - name: Gender
+    request:
+      method: GET
+      path: /api/v2/doctype/Gender/meta
+    expect_same: [status, body, raw]
+  - name: Geolocation Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/Geolocation%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: Global Search DocType
+    request:
+      method: GET
+      path: "/api/v2/doctype/Global%20Search%20DocType/meta"
+    expect_same: [status, body, raw]
+  - name: Global Search Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/Global%20Search%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: Google Calendar
+    request:
+      method: GET
+      path: "/api/v2/doctype/Google%20Calendar/meta"
+    expect_same: [status, body, raw]
+  - name: Google Contacts
+    request:
+      method: GET
+      path: "/api/v2/doctype/Google%20Contacts/meta"
+    expect_same: [status, body, raw]
+  - name: Google Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/Google%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: Has Domain
+    request:
+      method: GET
+      path: "/api/v2/doctype/Has%20Domain/meta"
+    expect_same: [status, body, raw]
+  - name: Has Role
+    request:
+      method: GET
+      path: "/api/v2/doctype/Has%20Role/meta"
+    expect_same: [status, body, raw]
+  - name: Help Article
+    request:
+      method: GET
+      path: "/api/v2/doctype/Help%20Article/meta"
+    expect_same: [status, body, raw]
+  - name: Help Category
+    request:
+      method: GET
+      path: "/api/v2/doctype/Help%20Category/meta"
+    expect_same: [status, body, raw]
+  - name: IMAP Folder
+    request:
+      method: GET
+      path: "/api/v2/doctype/IMAP%20Folder/meta"
+    expect_same: [status, body, raw]
+  - name: Installed Application
+    request:
+      method: GET
+      path: "/api/v2/doctype/Installed%20Application/meta"
+    expect_same: [status, body, raw]
+  - name: Installed Applications
+    request:
+      method: GET
+      path: "/api/v2/doctype/Installed%20Applications/meta"
+    expect_same: [status, body, raw]
+  - name: Integration Request
+    request:
+      method: GET
+      path: "/api/v2/doctype/Integration%20Request/meta"
+    expect_same: [status, body, raw]
+  - name: KT Child
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Child/meta"
+    expect_same: [status, body, raw]
+  - name: KT Owned
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Owned/meta"
+    expect_same: [status, body, raw]
+  - name: KT Parent
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Parent/meta"
+    expect_same: [status, body, raw]
+  - name: KT Public
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Public/meta"
+    expect_same: [status, body, raw]
+  - name: KT Series
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Series/meta"
+    expect_same: [status, body, raw]
+  - name: KT Simple
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Simple/meta"
+    expect_same: [status, body, raw]
+  - name: KT Single
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Single/meta"
+    expect_same: [status, body, raw]
+  - name: KT Submittable
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Submittable/meta"
+    expect_same: [status, body, raw]
+  - name: KT Tree
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Tree/meta"
+    expect_same: [status, body, raw]
+  - name: KT Types
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Types/meta"
+    expect_same: [status, body, raw]
+  - name: KT Types Tag
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Types%20Tag/meta"
+    expect_same: [status, body, raw]
+  - name: Kanban Board
+    request:
+      method: GET
+      path: "/api/v2/doctype/Kanban%20Board/meta"
+    expect_same: [status, body, raw]
+  - name: Kanban Board Column
+    request:
+      method: GET
+      path: "/api/v2/doctype/Kanban%20Board%20Column/meta"
+    expect_same: [status, body, raw]
+  - name: Kanban Board Field
+    request:
+      method: GET
+      path: "/api/v2/doctype/Kanban%20Board%20Field/meta"
+    expect_same: [status, body, raw]
+  - name: Kanban Board Group Field
+    request:
+      method: GET
+      path: "/api/v2/doctype/Kanban%20Board%20Group%20Field/meta"
+    expect_same: [status, body, raw]
+  - name: LDAP Group Mapping
+    request:
+      method: GET
+      path: "/api/v2/doctype/LDAP%20Group%20Mapping/meta"
+    expect_same: [status, body, raw]
+  - name: LDAP Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/LDAP%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: Language
+    request:
+      method: GET
+      path: /api/v2/doctype/Language/meta
+    expect_same: [status, body, raw]
+  - name: Letter Head
+    request:
+      method: GET
+      path: "/api/v2/doctype/Letter%20Head/meta"
+    expect_same: [status, body, raw]
+  - name: List Filter
+    request:
+      method: GET
+      path: "/api/v2/doctype/List%20Filter/meta"
+    expect_same: [status, body, raw]
+  - name: List View Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/List%20View%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: Log Setting User
+    request:
+      method: GET
+      path: "/api/v2/doctype/Log%20Setting%20User/meta"
+    expect_same: [status, body, raw]
+  - name: Log Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/Log%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: Logs To Clear
+    request:
+      method: GET
+      path: "/api/v2/doctype/Logs%20To%20Clear/meta"
+    expect_same: [status, body, raw]
+  - name: MCP Access Role
+    request:
+      method: GET
+      path: "/api/v2/doctype/MCP%20Access%20Role/meta"
+    expect_same: [status, body, raw]
+  - name: Milestone
+    request:
+      method: GET
+      path: /api/v2/doctype/Milestone/meta
+    expect_same: [status, body, raw]
+  - name: Milestone Tracker
+    request:
+      method: GET
+      path: "/api/v2/doctype/Milestone%20Tracker/meta"
+    expect_same: [status, body, raw]
+  - name: Module Onboarding
+    request:
+      method: GET
+      path: "/api/v2/doctype/Module%20Onboarding/meta"
+    expect_same: [status, body, raw]
+  - name: Navbar Item
+    request:
+      method: GET
+      path: "/api/v2/doctype/Navbar%20Item/meta"
+    expect_same: [status, body, raw]
+  - name: Navbar Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/Navbar%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: Network Printer Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/Network%20Printer%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: Note
+    request:
+      method: GET
+      path: /api/v2/doctype/Note/meta
+    expect_same: [status, body, raw]
+  - name: Note Seen By
+    request:
+      method: GET
+      path: "/api/v2/doctype/Note%20Seen%20By/meta"
+    expect_same: [status, body, raw]
+  - name: Notification
+    request:
+      method: GET
+      path: /api/v2/doctype/Notification/meta
+    expect_same: [status, body, raw]
+  - name: Notification Log
+    request:
+      method: GET
+      path: "/api/v2/doctype/Notification%20Log/meta"
+    expect_same: [status, body, raw]
+  - name: Notification Recipient
+    request:
+      method: GET
+      path: "/api/v2/doctype/Notification%20Recipient/meta"
+    expect_same: [status, body, raw]
+  - name: Notification Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/Notification%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: Notification Subscribed Document
+    request:
+      method: GET
+      path: "/api/v2/doctype/Notification%20Subscribed%20Document/meta"
+    expect_same: [status, body, raw]
+  - name: Notification Type
+    request:
+      method: GET
+      path: "/api/v2/doctype/Notification%20Type/meta"
+    expect_same: [status, body, raw]
+  - name: Notification Type Preference
+    request:
+      method: GET
+      path: "/api/v2/doctype/Notification%20Type%20Preference/meta"
+    expect_same: [status, body, raw]
+  - name: Number Card
+    request:
+      method: GET
+      path: "/api/v2/doctype/Number%20Card/meta"
+    expect_same: [status, body, raw]
+  - name: Number Card Link
+    request:
+      method: GET
+      path: "/api/v2/doctype/Number%20Card%20Link/meta"
+    expect_same: [status, body, raw]
+  - name: OAuth Authorization Code
+    request:
+      method: GET
+      path: "/api/v2/doctype/OAuth%20Authorization%20Code/meta"
+    expect_same: [status, body, raw]
+  - name: OAuth Bearer Token
+    request:
+      method: GET
+      path: "/api/v2/doctype/OAuth%20Bearer%20Token/meta"
+    expect_same: [status, body, raw]
+  - name: OAuth Client
+    request:
+      method: GET
+      path: "/api/v2/doctype/OAuth%20Client/meta"
+    expect_same: [status, body, raw]
+  - name: OAuth Client Role
+    request:
+      method: GET
+      path: "/api/v2/doctype/OAuth%20Client%20Role/meta"
+    expect_same: [status, body, raw]
+  - name: OAuth Provider Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/OAuth%20Provider%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: OAuth Scope
+    request:
+      method: GET
+      path: "/api/v2/doctype/OAuth%20Scope/meta"
+    expect_same: [status, body, raw]
+  - name: OAuth Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/OAuth%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: Onboarding Permission
+    request:
+      method: GET
+      path: "/api/v2/doctype/Onboarding%20Permission/meta"
+    expect_same: [status, body, raw]
+  - name: Onboarding Step
+    request:
+      method: GET
+      path: "/api/v2/doctype/Onboarding%20Step/meta"
+    expect_same: [status, body, raw]
+  - name: Onboarding Step Map
+    request:
+      method: GET
+      path: "/api/v2/doctype/Onboarding%20Step%20Map/meta"
+    expect_same: [status, body, raw]
+  - name: Package Import
+    request:
+      method: GET
+      path: "/api/v2/doctype/Package%20Import/meta"
+    expect_same: [status, body, raw]
+  - name: Package Release
+    request:
+      method: GET
+      path: "/api/v2/doctype/Package%20Release/meta"
+    expect_same: [status, body, raw]
+  - name: Page
+    request:
+      method: GET
+      path: /api/v2/doctype/Page/meta
+    expect_same: [status, body, raw]
+  - name: Patch Log
+    request:
+      method: GET
+      path: "/api/v2/doctype/Patch%20Log/meta"
+    expect_same: [status, body, raw]
+  - name: Permission Inspector
+    request:
+      method: GET
+      path: "/api/v2/doctype/Permission%20Inspector/meta"
+    expect_same: [status, body, raw]
+  - name: Permission Log
+    request:
+      method: GET
+      path: "/api/v2/doctype/Permission%20Log/meta"
+    expect_same: [status, body, raw]
+  - name: Permission Type
+    request:
+      method: GET
+      path: "/api/v2/doctype/Permission%20Type/meta"
+    expect_same: [status, body, raw]
+  - name: Personal Data Deletion Request
+    request:
+      method: GET
+      path: "/api/v2/doctype/Personal%20Data%20Deletion%20Request/meta"
+    expect_same: [status, body, raw]
+  - name: Personal Data Deletion Step
+    request:
+      method: GET
+      path: "/api/v2/doctype/Personal%20Data%20Deletion%20Step/meta"
+    expect_same: [status, body, raw]
+  - name: Personal Data Download Request
+    request:
+      method: GET
+      path: "/api/v2/doctype/Personal%20Data%20Download%20Request/meta"
+    expect_same: [status, body, raw]
+  - name: Portal Menu Item
+    request:
+      method: GET
+      path: "/api/v2/doctype/Portal%20Menu%20Item/meta"
+    expect_same: [status, body, raw]
+  - name: Portal Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/Portal%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: Prepared Report
+    request:
+      method: GET
+      path: "/api/v2/doctype/Prepared%20Report/meta"
+    expect_same: [status, body, raw]
+  - name: Print Format
+    request:
+      method: GET
+      path: "/api/v2/doctype/Print%20Format/meta"
+    expect_same: [status, body, raw]
+  - name: Print Format Field Template
+    request:
+      method: GET
+      path: "/api/v2/doctype/Print%20Format%20Field%20Template/meta"
+    expect_same: [status, body, raw]
+  - name: Print Format Snippet
+    request:
+      method: GET
+      path: "/api/v2/doctype/Print%20Format%20Snippet/meta"
+    expect_same: [status, body, raw]
+  - name: Print Heading
+    request:
+      method: GET
+      path: "/api/v2/doctype/Print%20Heading/meta"
+    expect_same: [status, body, raw]
+  - name: Print Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/Print%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: Print Style
+    request:
+      method: GET
+      path: "/api/v2/doctype/Print%20Style/meta"
+    expect_same: [status, body, raw]
+  - name: Property Setter
+    request:
+      method: GET
+      path: "/api/v2/doctype/Property%20Setter/meta"
+    expect_same: [status, body, raw]
+  - name: Push Notification Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/Push%20Notification%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: Query Parameters
+    request:
+      method: GET
+      path: "/api/v2/doctype/Query%20Parameters/meta"
+    expect_same: [status, body, raw]
+  - name: RQ Job
+    request:
+      method: GET
+      path: "/api/v2/doctype/RQ%20Job/meta"
+    expect_same: [status, body, raw]
+  - name: RQ Worker
+    request:
+      method: GET
+      path: "/api/v2/doctype/RQ%20Worker/meta"
+    expect_same: [status, body, raw]
+  - name: Recorder
+    request:
+      method: GET
+      path: /api/v2/doctype/Recorder/meta
+    expect_same: [status, body, raw]
+  - name: Recorder Event
+    request:
+      method: GET
+      path: "/api/v2/doctype/Recorder%20Event/meta"
+    expect_same: [status, body, raw]
+  - name: Recorder Query
+    request:
+      method: GET
+      path: "/api/v2/doctype/Recorder%20Query/meta"
+    expect_same: [status, body, raw]
+  - name: Recorder Suggested Index
+    request:
+      method: GET
+      path: "/api/v2/doctype/Recorder%20Suggested%20Index/meta"
+    expect_same: [status, body, raw]
+  - name: Reminder
+    request:
+      method: GET
+      path: /api/v2/doctype/Reminder/meta
+    expect_same: [status, body, raw]
+  - name: Reply To Address
+    request:
+      method: GET
+      path: "/api/v2/doctype/Reply%20To%20Address/meta"
+    expect_same: [status, body, raw]
+  - name: Report
+    request:
+      method: GET
+      path: /api/v2/doctype/Report/meta
+    expect_same: [status, body, raw]
+  - name: Report Column
+    request:
+      method: GET
+      path: "/api/v2/doctype/Report%20Column/meta"
+    expect_same: [status, body, raw]
+  - name: Report Filter
+    request:
+      method: GET
+      path: "/api/v2/doctype/Report%20Filter/meta"
+    expect_same: [status, body, raw]
+  - name: Role
+    request:
+      method: GET
+      path: /api/v2/doctype/Role/meta
+    expect_same: [status, body, raw]
+  - name: Role Permission for Page and Report
+    request:
+      method: GET
+      path: "/api/v2/doctype/Role%20Permission%20for%20Page%20and%20Report/meta"
+    expect_same: [status, body, raw]
+  - name: Route History
+    request:
+      method: GET
+      path: "/api/v2/doctype/Route%20History/meta"
+    expect_same: [status, body, raw]
+  - name: SMS Log
+    request:
+      method: GET
+      path: "/api/v2/doctype/SMS%20Log/meta"
+    expect_same: [status, body, raw]
+  - name: SMS Parameter
+    request:
+      method: GET
+      path: "/api/v2/doctype/SMS%20Parameter/meta"
+    expect_same: [status, body, raw]
+  - name: SMS Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/SMS%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: Salutation
+    request:
+      method: GET
+      path: /api/v2/doctype/Salutation/meta
+    expect_same: [status, body, raw]
+  - name: Scheduled Job Log
+    request:
+      method: GET
+      path: "/api/v2/doctype/Scheduled%20Job%20Log/meta"
+    expect_same: [status, body, raw]
+  - name: Scheduler Event
+    request:
+      method: GET
+      path: "/api/v2/doctype/Scheduler%20Event/meta"
+    expect_same: [status, body, raw]
+  - name: Security Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/Security%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: Security Settings Contact
+    request:
+      method: GET
+      path: "/api/v2/doctype/Security%20Settings%20Contact/meta"
+    expect_same: [status, body, raw]
+  - name: Security Settings Language
+    request:
+      method: GET
+      path: "/api/v2/doctype/Security%20Settings%20Language/meta"
+    expect_same: [status, body, raw]
+  - name: Session Default
+    request:
+      method: GET
+      path: "/api/v2/doctype/Session%20Default/meta"
+    expect_same: [status, body, raw]
+  - name: Session Default Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/Session%20Default%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: Sidebar
+    request:
+      method: GET
+      path: /api/v2/doctype/Sidebar/meta
+    expect_same: [status, body, raw]
+  - name: Sidebar Allowed Item Type
+    request:
+      method: GET
+      path: "/api/v2/doctype/Sidebar%20Allowed%20Item%20Type/meta"
+    expect_same: [status, body, raw]
+  - name: Sidebar Item
+    request:
+      method: GET
+      path: "/api/v2/doctype/Sidebar%20Item/meta"
+    expect_same: [status, body, raw]
+  - name: Sidebar Item Group
+    request:
+      method: GET
+      path: "/api/v2/doctype/Sidebar%20Item%20Group/meta"
+    expect_same: [status, body, raw]
+  - name: Sidebar Item Group Link
+    request:
+      method: GET
+      path: "/api/v2/doctype/Sidebar%20Item%20Group%20Link/meta"
+    expect_same: [status, body, raw]
+  - name: Sidebar Item Type
+    request:
+      method: GET
+      path: "/api/v2/doctype/Sidebar%20Item%20Type/meta"
+    expect_same: [status, body, raw]
+  - name: Slack Webhook URL
+    request:
+      method: GET
+      path: "/api/v2/doctype/Slack%20Webhook%20URL/meta"
+    expect_same: [status, body, raw]
+  - name: Social Link Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/Social%20Link%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: Social Login Key
+    request:
+      method: GET
+      path: "/api/v2/doctype/Social%20Login%20Key/meta"
+    expect_same: [status, body, raw]
+  - name: Studio App File
+    request:
+      method: GET
+      path: "/api/v2/doctype/Studio%20App%20File/meta"
+    expect_same: [status, body, raw]
+  - name: Studio Component
+    request:
+      method: GET
+      path: "/api/v2/doctype/Studio%20Component/meta"
+    expect_same: [status, body, raw]
+  - name: Studio Component Input
+    request:
+      method: GET
+      path: "/api/v2/doctype/Studio%20Component%20Input/meta"
+    expect_same: [status, body, raw]
+  - name: Studio Page
+    request:
+      method: GET
+      path: "/api/v2/doctype/Studio%20Page/meta"
+    expect_same: [status, body, raw]
+  - name: Studio Page Resource
+    request:
+      method: GET
+      path: "/api/v2/doctype/Studio%20Page%20Resource/meta"
+    expect_same: [status, body, raw]
+  - name: Studio Page Variable
+    request:
+      method: GET
+      path: "/api/v2/doctype/Studio%20Page%20Variable/meta"
+    expect_same: [status, body, raw]
+  - name: Submission Queue
+    request:
+      method: GET
+      path: "/api/v2/doctype/Submission%20Queue/meta"
+    expect_same: [status, body, raw]
+  - name: Success Action
+    request:
+      method: GET
+      path: "/api/v2/doctype/Success%20Action/meta"
+    expect_same: [status, body, raw]
+  - name: System Console
+    request:
+      method: GET
+      path: "/api/v2/doctype/System%20Console/meta"
+    expect_same: [status, body, raw]
+  - name: System Health Report
+    request:
+      method: GET
+      path: "/api/v2/doctype/System%20Health%20Report/meta"
+    expect_same: [status, body, raw]
+  - name: System Health Report Errors
+    request:
+      method: GET
+      path: "/api/v2/doctype/System%20Health%20Report%20Errors/meta"
+    expect_same: [status, body, raw]
+  - name: System Health Report Failing Jobs
+    request:
+      method: GET
+      path: "/api/v2/doctype/System%20Health%20Report%20Failing%20Jobs/meta"
+    expect_same: [status, body, raw]
+  - name: System Health Report Queue
+    request:
+      method: GET
+      path: "/api/v2/doctype/System%20Health%20Report%20Queue/meta"
+    expect_same: [status, body, raw]
+  - name: System Health Report Tables
+    request:
+      method: GET
+      path: "/api/v2/doctype/System%20Health%20Report%20Tables/meta"
+    expect_same: [status, body, raw]
+  - name: System Health Report Workers
+    request:
+      method: GET
+      path: "/api/v2/doctype/System%20Health%20Report%20Workers/meta"
+    expect_same: [status, body, raw]
+  - name: System Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/System%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: Tag
+    request:
+      method: GET
+      path: /api/v2/doctype/Tag/meta
+    expect_same: [status, body, raw]
+  - name: Tag Link
+    request:
+      method: GET
+      path: "/api/v2/doctype/Tag%20Link/meta"
+    expect_same: [status, body, raw]
+  - name: ToDo
+    request:
+      method: GET
+      path: /api/v2/doctype/ToDo/meta
+    expect_same: [status, body, raw]
+  - name: Token Cache
+    request:
+      method: GET
+      path: "/api/v2/doctype/Token%20Cache/meta"
+    expect_same: [status, body, raw]
+  - name: Top Bar Item
+    request:
+      method: GET
+      path: "/api/v2/doctype/Top%20Bar%20Item/meta"
+    expect_same: [status, body, raw]
+  - name: Translation
+    request:
+      method: GET
+      path: /api/v2/doctype/Translation/meta
+    expect_same: [status, body, raw]
+  - name: UTM Campaign
+    request:
+      method: GET
+      path: "/api/v2/doctype/UTM%20Campaign/meta"
+    expect_same: [status, body, raw]
+  - name: UTM Medium
+    request:
+      method: GET
+      path: "/api/v2/doctype/UTM%20Medium/meta"
+    expect_same: [status, body, raw]
+  - name: UTM Source
+    request:
+      method: GET
+      path: "/api/v2/doctype/UTM%20Source/meta"
+    expect_same: [status, body, raw]
+  - name: Unhandled Email
+    request:
+      method: GET
+      path: "/api/v2/doctype/Unhandled%20Email/meta"
+    expect_same: [status, body, raw]
+  - name: User Document Type
+    request:
+      method: GET
+      path: "/api/v2/doctype/User%20Document%20Type/meta"
+    expect_same: [status, body, raw]
+  - name: User Email
+    request:
+      method: GET
+      path: "/api/v2/doctype/User%20Email/meta"
+    expect_same: [status, body, raw]
+  - name: User Group
+    request:
+      method: GET
+      path: "/api/v2/doctype/User%20Group/meta"
+    expect_same: [status, body, raw]
+  - name: User Group Member
+    request:
+      method: GET
+      path: "/api/v2/doctype/User%20Group%20Member/meta"
+    expect_same: [status, body, raw]
+  - name: User Invitation
+    request:
+      method: GET
+      path: "/api/v2/doctype/User%20Invitation/meta"
+    expect_same: [status, body, raw]
+  - name: User Permission
+    request:
+      method: GET
+      path: "/api/v2/doctype/User%20Permission/meta"
+    expect_same: [status, body, raw]
+  - name: User Role
+    request:
+      method: GET
+      path: "/api/v2/doctype/User%20Role/meta"
+    expect_same: [status, body, raw]
+  - name: User Role Profile
+    request:
+      method: GET
+      path: "/api/v2/doctype/User%20Role%20Profile/meta"
+    expect_same: [status, body, raw]
+  - name: User Select Document Type
+    request:
+      method: GET
+      path: "/api/v2/doctype/User%20Select%20Document%20Type/meta"
+    expect_same: [status, body, raw]
+  - name: User Session Display
+    request:
+      method: GET
+      path: "/api/v2/doctype/User%20Session%20Display/meta"
+    expect_same: [status, body, raw]
+  - name: User Social Login
+    request:
+      method: GET
+      path: "/api/v2/doctype/User%20Social%20Login/meta"
+    expect_same: [status, body, raw]
+  - name: User Type
+    request:
+      method: GET
+      path: "/api/v2/doctype/User%20Type/meta"
+    expect_same: [status, body, raw]
+  - name: User Type Module
+    request:
+      method: GET
+      path: "/api/v2/doctype/User%20Type%20Module/meta"
+    expect_same: [status, body, raw]
+  - name: User Workspaces
+    request:
+      method: GET
+      path: "/api/v2/doctype/User%20Workspaces/meta"
+    expect_same: [status, body, raw]
+  - name: Version
+    request:
+      method: GET
+      path: /api/v2/doctype/Version/meta
+    expect_same: [status, body, raw]
+  - name: View Log
+    request:
+      method: GET
+      path: "/api/v2/doctype/View%20Log/meta"
+    expect_same: [status, body, raw]
+  - name: Web Form Field
+    request:
+      method: GET
+      path: "/api/v2/doctype/Web%20Form%20Field/meta"
+    expect_same: [status, body, raw]
+  - name: Web Form List Column
+    request:
+      method: GET
+      path: "/api/v2/doctype/Web%20Form%20List%20Column/meta"
+    expect_same: [status, body, raw]
+  - name: Web Form Request
+    request:
+      method: GET
+      path: "/api/v2/doctype/Web%20Form%20Request/meta"
+    expect_same: [status, body, raw]
+  - name: Web Page
+    request:
+      method: GET
+      path: "/api/v2/doctype/Web%20Page/meta"
+    expect_same: [status, body, raw]
+  - name: Web Page Block
+    request:
+      method: GET
+      path: "/api/v2/doctype/Web%20Page%20Block/meta"
+    expect_same: [status, body, raw]
+  - name: Web Page View
+    request:
+      method: GET
+      path: "/api/v2/doctype/Web%20Page%20View/meta"
+    expect_same: [status, body, raw]
+  - name: Web Template
+    request:
+      method: GET
+      path: "/api/v2/doctype/Web%20Template/meta"
+    expect_same: [status, body, raw]
+  - name: Web Template Field
+    request:
+      method: GET
+      path: "/api/v2/doctype/Web%20Template%20Field/meta"
+    expect_same: [status, body, raw]
+  - name: Webhook Data
+    request:
+      method: GET
+      path: "/api/v2/doctype/Webhook%20Data/meta"
+    expect_same: [status, body, raw]
+  - name: Webhook Header
+    request:
+      method: GET
+      path: "/api/v2/doctype/Webhook%20Header/meta"
+    expect_same: [status, body, raw]
+  - name: Webhook Request Log
+    request:
+      method: GET
+      path: "/api/v2/doctype/Webhook%20Request%20Log/meta"
+    expect_same: [status, body, raw]
+  - name: Website Meta Tag
+    request:
+      method: GET
+      path: "/api/v2/doctype/Website%20Meta%20Tag/meta"
+    expect_same: [status, body, raw]
+  - name: Website Route Meta
+    request:
+      method: GET
+      path: "/api/v2/doctype/Website%20Route%20Meta/meta"
+    expect_same: [status, body, raw]
+  - name: Website Route Redirect
+    request:
+      method: GET
+      path: "/api/v2/doctype/Website%20Route%20Redirect/meta"
+    expect_same: [status, body, raw]
+  - name: Website Script
+    request:
+      method: GET
+      path: "/api/v2/doctype/Website%20Script/meta"
+    expect_same: [status, body, raw]
+  - name: Website Settings
+    request:
+      method: GET
+      path: "/api/v2/doctype/Website%20Settings/meta"
+    expect_same: [status, body, raw]
+  - name: Website Sidebar
+    request:
+      method: GET
+      path: "/api/v2/doctype/Website%20Sidebar/meta"
+    expect_same: [status, body, raw]
+  - name: Website Sidebar Item
+    request:
+      method: GET
+      path: "/api/v2/doctype/Website%20Sidebar%20Item/meta"
+    expect_same: [status, body, raw]
+  - name: Website Slideshow
+    request:
+      method: GET
+      path: "/api/v2/doctype/Website%20Slideshow/meta"
+    expect_same: [status, body, raw]
+  - name: Website Slideshow Item
+    request:
+      method: GET
+      path: "/api/v2/doctype/Website%20Slideshow%20Item/meta"
+    expect_same: [status, body, raw]
+  - name: Website Theme
+    request:
+      method: GET
+      path: "/api/v2/doctype/Website%20Theme/meta"
+    expect_same: [status, body, raw]
+  - name: Website Theme Ignore App
+    request:
+      method: GET
+      path: "/api/v2/doctype/Website%20Theme%20Ignore%20App/meta"
+    expect_same: [status, body, raw]
+  - name: Workflow
+    request:
+      method: GET
+      path: /api/v2/doctype/Workflow/meta
+    expect_same: [status, body, raw]
+  - name: Workflow Action
+    request:
+      method: GET
+      path: "/api/v2/doctype/Workflow%20Action/meta"
+    expect_same: [status, body, raw]
+  - name: Workflow Action Master
+    request:
+      method: GET
+      path: "/api/v2/doctype/Workflow%20Action%20Master/meta"
+    expect_same: [status, body, raw]
+  - name: Workflow Action Permitted Role
+    request:
+      method: GET
+      path: "/api/v2/doctype/Workflow%20Action%20Permitted%20Role/meta"
+    expect_same: [status, body, raw]
+  - name: Workflow Document State
+    request:
+      method: GET
+      path: "/api/v2/doctype/Workflow%20Document%20State/meta"
+    expect_same: [status, body, raw]
+  - name: Workflow State
+    request:
+      method: GET
+      path: "/api/v2/doctype/Workflow%20State/meta"
+    expect_same: [status, body, raw]
+  - name: Workflow Transition
+    request:
+      method: GET
+      path: "/api/v2/doctype/Workflow%20Transition/meta"
+    expect_same: [status, body, raw]
+  - name: Workflow Transition Task
+    request:
+      method: GET
+      path: "/api/v2/doctype/Workflow%20Transition%20Task/meta"
+    expect_same: [status, body, raw]
+  - name: Workflow Transition Tasks
+    request:
+      method: GET
+      path: "/api/v2/doctype/Workflow%20Transition%20Tasks/meta"
+    expect_same: [status, body, raw]
+  - name: Workspace
+    request:
+      method: GET
+      path: /api/v2/doctype/Workspace/meta
+    expect_same: [status, body, raw]
+  - name: Workspace Chart
+    request:
+      method: GET
+      path: "/api/v2/doctype/Workspace%20Chart/meta"
+    expect_same: [status, body, raw]
+  - name: Workspace Custom Block
+    request:
+      method: GET
+      path: "/api/v2/doctype/Workspace%20Custom%20Block/meta"
+    expect_same: [status, body, raw]
+  - name: Workspace Link
+    request:
+      method: GET
+      path: "/api/v2/doctype/Workspace%20Link/meta"
+    expect_same: [status, body, raw]
+  - name: Workspace Number Card
+    request:
+      method: GET
+      path: "/api/v2/doctype/Workspace%20Number%20Card/meta"
+    expect_same: [status, body, raw]
+  - name: Workspace Quick List
+    request:
+      method: GET
+      path: "/api/v2/doctype/Workspace%20Quick%20List/meta"
+    expect_same: [status, body, raw]
+  - name: Workspace Shortcut
+    request:
+      method: GET
+      path: "/api/v2/doctype/Workspace%20Shortcut/meta"
+    expect_same: [status, body, raw]
+  - name: Workspace Sidebar
+    request:
+      method: GET
+      path: "/api/v2/doctype/Workspace%20Sidebar/meta"
+    expect_same: [status, body, raw]
+  - name: Workspace Sidebar Item
+    request:
+      method: GET
+      path: "/api/v2/doctype/Workspace%20Sidebar%20Item/meta"
+    expect_same: [status, body, raw]

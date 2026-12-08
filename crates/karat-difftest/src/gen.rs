@@ -9,11 +9,18 @@
 //! (`api/v1.py:document_list` → `frappe.client.get_list`). Semua langkah dibatasi `restrict` target supaya stabil
 //! di oracle hidup (data riset/e2e).
 //!
+//! Spesifikasi kedua (`kind: meta`, `crates/karat-difftest/matrix/read-meta.yaml`, docs/m2/plan.md S14) memetakan
+//! daftar DocType snapshot ke file `scenarios/<out>/<stem>[_<n>].yaml` berisi satu langkah per DocType:
+//! `frappe.desk.form.load.getdoctype` (`desk/form/load.py:getdoctype` → `get_meta_bundle`, `FormMeta.as_dict`)
+//! atau `GET /api/v2/doctype/<dt>/meta` (`api/v2.py:get_meta` → `Meta.as_dict(no_nulls=True)`). [`Spec`] memilih
+//! jenisnya dari key `kind` (bawaan `filter`).
+//!
 //! Teks YAML dibangun [`scenario_yaml`]: key tingkat atas dan langkah gaya blok, nilai gaya flow JSON (JSON adalah
 //! YAML yang sah), lalu di-parse ulang dan dibandingkan ketat dengan nilai asalnya sehingga keluarannya pasti
 //! sama dengan yang dimaksud. `gen --check` (tahap CI `rust`) membandingkan hasil dengan file yang ter-commit.
 
 use crate::diff::strict_eq;
+use crate::encode::uri_component;
 use crate::scenario::{
     GENERATED_MARK, Loaded, Scenario, ValidateCtx, default_password, milestone_rank, validate,
 };
@@ -28,6 +35,312 @@ pub const MAX_FILES: usize = 40;
 
 /// Path spesifikasi bawaan, relatif terhadap root repo.
 pub const DEFAULT_MATRIX: &str = "crates/karat-difftest/matrix/read-filter.yaml";
+
+/// Spesifikasi meta bawaan (docs/m2/plan.md S14: `read/meta/getdoctype_all_{1..4}`, `meta_v2_all`).
+pub const DEFAULT_META_MATRIX: &str = "crates/karat-difftest/matrix/read-meta.yaml";
+
+/// Semua spesifikasi yang dibangkitkan `karat-difftest gen` tanpa `--matrix`.
+pub const DEFAULT_SPECS: &[&str] = &[DEFAULT_MATRIX, DEFAULT_META_MATRIX];
+
+/// Spesifikasi generator, dipilih dari key `kind` (`filter` bila tidak ada, `meta`).
+#[derive(Debug, Clone)]
+pub enum Spec {
+    Filter(Matrix),
+    Meta(MetaMatrix),
+}
+
+impl Spec {
+    pub fn load(path: &Path) -> Result<Self, GenError> {
+        let text = std::fs::read_to_string(path).map_err(|source| GenError::Io {
+            path: path.to_owned(),
+            source,
+        })?;
+        Self::parse(&text).map_err(|source| GenError::Yaml {
+            path: path.to_owned(),
+            source,
+        })
+    }
+
+    /// Parse teks spesifikasi; `kind` dibuang sebelum struktur ber-`deny_unknown_fields` dibaca.
+    pub fn parse(text: &str) -> Result<Self, serde_yaml_ng::Error> {
+        let mut v: serde_yaml_ng::Value = serde_yaml_ng::from_str(text)?;
+        let kind = v
+            .as_mapping_mut()
+            .and_then(|m| m.remove("kind"))
+            .and_then(|k| k.as_str().map(str::to_owned));
+        match kind.as_deref() {
+            None | Some("filter") => serde_yaml_ng::from_value(v).map(Spec::Filter),
+            Some("meta") => serde_yaml_ng::from_value(v).map(Spec::Meta),
+            Some(other) => Err(serde::de::Error::custom(format!(
+                "kind `{other}` tidak dikenal (filter, meta)"
+            ))),
+        }
+    }
+
+    /// Subdirektori keluaran relatif terhadap root skenario.
+    pub fn out(&self) -> &str {
+        match self {
+            Spec::Filter(m) => &m.out,
+            Spec::Meta(m) => &m.out,
+        }
+    }
+
+    pub fn generate(&self, source: &str) -> Result<Generated, GenError> {
+        match self {
+            Spec::Filter(m) => m.generate(source),
+            Spec::Meta(m) => m.generate(source),
+        }
+    }
+}
+
+/// Spesifikasi meta (`kind: meta`): satu langkah per DocType per file.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MetaMatrix {
+    /// Subdirektori keluaran relatif terhadap root skenario, mis. `read/meta`.
+    pub out: String,
+    pub milestone: String,
+    #[serde(default)]
+    pub headers: IndexMap<String, String>,
+    /// Nama DocType (unik, urutan langkah).
+    pub doctypes: Vec<String>,
+    /// Kelompok bernama (himpunan bagian `doctypes`) untuk `only`/`exclude` file.
+    #[serde(default)]
+    pub groups: IndexMap<String, Vec<String>>,
+    pub files: Vec<MetaFile>,
+}
+
+/// Endpoint meta yang diminta setiap langkah.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MetaEndpoint {
+    /// `GET /api/method/frappe.desk.form.load.getdoctype?doctype=<dt>`.
+    Getdoctype,
+    /// `GET /api/v2/doctype/<dt>/meta`.
+    V2Meta,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MetaFile {
+    /// Nama file tanpa `.yaml`; bila `parts` > 1 diberi akhiran `_1`..`_<parts>`.
+    pub stem: String,
+    pub endpoint: MetaEndpoint,
+    /// Jumlah file: daftar DocType dibagi rata berurutan.
+    #[serde(default = "one")]
+    pub parts: usize,
+    /// User login harness; kosong = Administrator.
+    #[serde(default)]
+    pub user: Option<String>,
+    /// Hanya DocType di kelompok ini (urutan `doctypes`).
+    #[serde(default)]
+    pub only: Option<String>,
+    /// DocType di kelompok ini dilewati.
+    #[serde(default)]
+    pub exclude: Option<String>,
+    /// `deviation` setiap langkah (docs/deviations.md), mis. DEV-22 untuk `links[*].added` v2.
+    #[serde(default)]
+    pub deviation: Option<String>,
+    /// Catatan tambahan untuk deskripsi.
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+fn one() -> usize {
+    1
+}
+
+/// Bagi `items` menjadi tepat `parts` potongan berurutan yang ukurannya berselisih paling banyak satu (potongan
+/// awal lebih panjang). `parts` harus 1..=`items.len()`.
+fn split_even<T>(items: &[T], parts: usize) -> Vec<&[T]> {
+    let (base, extra) = (items.len() / parts, items.len() % parts);
+    let mut out = Vec::with_capacity(parts);
+    let mut start = 0;
+    for i in 0..parts {
+        let len = base + usize::from(i < extra);
+        out.push(&items[start..start + len]);
+        start += len;
+    }
+    out
+}
+
+impl MetaMatrix {
+    /// Bangkitkan semua file. `source` adalah path spesifikasi yang disebut di kepala file.
+    pub fn generate(&self, source: &str) -> Result<Generated, GenError> {
+        if milestone_rank(&self.milestone).is_none() {
+            return Err(GenError::Spec(format!(
+                "milestone `{}` tidak valid",
+                self.milestone
+            )));
+        }
+        let out = self.out.trim_matches('/');
+        if out.is_empty() || out.split('/').any(|s| s.is_empty() || s == "..") {
+            return Err(GenError::Spec(format!("out `{}` tidak valid", self.out)));
+        }
+        if self.doctypes.is_empty() {
+            return Err(GenError::Spec("daftar doctypes kosong".into()));
+        }
+        let mut seen = HashSet::new();
+        for dt in &self.doctypes {
+            if dt.trim().is_empty() || dt.contains("${") {
+                return Err(GenError::Spec(format!("DocType `{dt}` tidak valid")));
+            }
+            if !seen.insert(dt.as_str()) {
+                return Err(GenError::Spec(format!("DocType `{dt}` ganda")));
+            }
+        }
+        for (g, members) in &self.groups {
+            let mut in_group = HashSet::new();
+            for dt in members {
+                if !seen.contains(dt.as_str()) {
+                    return Err(GenError::Spec(format!(
+                        "kelompok `{g}`: DocType `{dt}` tidak ada di doctypes"
+                    )));
+                }
+                if !in_group.insert(dt.as_str()) {
+                    return Err(GenError::Spec(format!("kelompok `{g}`: `{dt}` ganda")));
+                }
+            }
+        }
+        let mut generated = Generated::default();
+        let header =
+            format!("{GENERATED_MARK}: karat-difftest gen; jangan diedit (sumber: {source})");
+        for f in &self.files {
+            let selected = self.select(f)?;
+            if f.parts == 0 || f.parts > selected.len() {
+                return Err(GenError::Spec(format!(
+                    "{}: parts {} tidak valid untuk {} DocType",
+                    f.stem,
+                    f.parts,
+                    selected.len()
+                )));
+            }
+            if f.stem.is_empty()
+                || !f
+                    .stem
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_')
+            {
+                return Err(GenError::Spec(format!("stem `{}` tidak valid", f.stem)));
+            }
+            let user = f.user.as_deref().unwrap_or("Administrator");
+            if default_password(user).is_none() {
+                return Err(GenError::Spec(format!("user `{user}` tidak dikenal")));
+            }
+            for (i, chunk) in split_even(&selected, f.parts).into_iter().enumerate() {
+                let stem = if f.parts == 1 {
+                    f.stem.clone()
+                } else {
+                    format!("{}_{}", f.stem, i + 1)
+                };
+                let rel = format!("{out}/{stem}");
+                if generated.files.contains_key(&format!("{rel}.yaml")) {
+                    return Err(GenError::Spec(format!("file `{rel}` ganda")));
+                }
+                let sc = self.scenario(&rel, f, user, chunk, i + 1);
+                let text = scenario_yaml(&[header.as_str()], &sc)?;
+                generated.files.insert(format!("{rel}.yaml"), text);
+            }
+        }
+        Ok(generated)
+    }
+
+    /// DocType untuk satu file: `doctypes` disaring `only`/`exclude`, urutan tetap.
+    fn select(&self, f: &MetaFile) -> Result<Vec<String>, GenError> {
+        let group = |name: &str| -> Result<HashSet<&str>, GenError> {
+            self.groups
+                .get(name)
+                .map(|g| g.iter().map(String::as_str).collect())
+                .ok_or_else(|| GenError::Spec(format!("{}: kelompok `{name}` tidak ada", f.stem)))
+        };
+        let only = f.only.as_deref().map(group).transpose()?;
+        let exclude = f.exclude.as_deref().map(group).transpose()?;
+        Ok(self
+            .doctypes
+            .iter()
+            .filter(|dt| only.as_ref().is_none_or(|g| g.contains(dt.as_str())))
+            .filter(|dt| !exclude.as_ref().is_some_and(|g| g.contains(dt.as_str())))
+            .cloned()
+            .collect())
+    }
+
+    fn scenario(
+        &self,
+        rel: &str,
+        f: &MetaFile,
+        user: &str,
+        chunk: &[String],
+        part: usize,
+    ) -> Map<String, Value> {
+        let (first, last) = (
+            chunk.first().map(String::as_str).unwrap_or_default(),
+            chunk.last().map(String::as_str).unwrap_or_default(),
+        );
+        let what = match f.endpoint {
+            MetaEndpoint::Getdoctype => {
+                "frappe.desk.form.load.getdoctype (desk/form/load.py:getdoctype → get_meta_bundle, \
+                 FormMeta.as_dict)"
+            }
+            MetaEndpoint::V2Meta => {
+                "GET /api/v2/doctype/<dt>/meta (api/v2.py:get_meta → Meta.as_dict(no_nulls=True))"
+            }
+        };
+        let mut scope = format!("Semua DocType snapshot ({} DocType)", self.doctypes.len());
+        if let Some(g) = &f.only {
+            scope.push_str(&format!(", hanya kelompok `{g}`"));
+        }
+        if let Some(g) = &f.exclude {
+            scope.push_str(&format!(", tanpa kelompok `{g}`"));
+        }
+        let mut desc = format!(
+            "{scope}, bagian {part}/{} ({} DocType, `{first}`..`{last}`): {what}.",
+            f.parts,
+            chunk.len()
+        );
+        if let Some(n) = &f.note {
+            desc.push(' ');
+            desc.push_str(n);
+        }
+        let mut sc = Map::new();
+        sc.insert("name".into(), json!(rel));
+        sc.insert("as".into(), json!(user));
+        sc.insert("milestone".into(), json!(self.milestone));
+        sc.insert("description".into(), json!(desc));
+        if !self.headers.is_empty() {
+            sc.insert("headers".into(), json!(self.headers));
+        }
+        let steps = chunk
+            .iter()
+            .map(|dt| {
+                let mut step = match f.endpoint {
+                    MetaEndpoint::Getdoctype => json!({
+                        "name": dt,
+                        "request": {
+                            "method": "GET",
+                            "path": "/api/method/frappe.desk.form.load.getdoctype",
+                            "query": { "doctype": dt },
+                        },
+                        "expect_same": ["status", "body", "raw"],
+                    }),
+                    MetaEndpoint::V2Meta => json!({
+                        "name": dt,
+                        "request": {
+                            "method": "GET",
+                            "path": format!("/api/v2/doctype/{}/meta", uri_component(dt)),
+                        },
+                        "expect_same": ["status", "body", "raw"],
+                    }),
+                };
+                if let (Some(d), Value::Object(o)) = (&f.deviation, &mut step) {
+                    o.insert("deviation".into(), json!(d));
+                }
+                step
+            })
+            .collect();
+        sc.insert("steps".into(), Value::Array(steps));
+        sc
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum GenError {
@@ -640,6 +953,143 @@ files:
         assert!(m.generate("m").is_err());
         let mut m = matrix();
         m.out = "../x".into();
+        assert!(m.generate("m").is_err());
+    }
+
+    fn meta_spec() -> Spec {
+        Spec::parse(
+            r#"
+kind: meta
+out: read/meta
+milestone: M2
+headers: { Accept: application/json }
+doctypes: [Activity Log, DocType, KT Simple, Note, User, Web Page, ToDo]
+groups:
+  links: [User, DocType]
+files:
+  - { stem: getdoctype_all, endpoint: getdoctype, parts: 3 }
+  - { stem: meta_v2_all, endpoint: v2_meta, user: user_limited@example.com, exclude: links }
+  - { stem: meta_v2_links, endpoint: v2_meta, only: links, deviation: DEV-22 }
+"#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn spec_kind_selects_generator() {
+        let Spec::Filter(m) =
+            Spec::parse("out: read/filter\nmilestone: M2\nlimit: 1\ntargets: {}\nfiles: []\n")
+                .unwrap()
+        else {
+            panic!("bukan filter");
+        };
+        assert_eq!(m.out, "read/filter");
+        assert!(matches!(meta_spec(), Spec::Meta(_)));
+        assert!(Spec::parse("kind: lain\nout: x\n").is_err());
+        // deny_unknown_fields tetap berlaku setelah `kind` dibuang.
+        assert!(
+            Spec::parse("kind: meta\nout: x\nmilestone: M2\ndoctypes: [A]\nfiles: []\nx: 1\n")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn meta_files_split_and_validate() {
+        let spec = meta_spec();
+        assert_eq!(spec.out(), "read/meta");
+        let generated = spec.generate("meta.yaml").unwrap();
+        let names: Vec<_> = generated.files.keys().cloned().collect();
+        assert_eq!(
+            names,
+            [
+                "read/meta/getdoctype_all_1.yaml",
+                "read/meta/getdoctype_all_2.yaml",
+                "read/meta/getdoctype_all_3.yaml",
+                "read/meta/meta_v2_all.yaml",
+                "read/meta/meta_v2_links.yaml",
+            ]
+        );
+        validate_generated(&generated, &ValidateCtx::default()).unwrap();
+        // 7 DocType dibagi 3: 3, 2, 2; v2 tanpa kelompok links 5, hanya links 2.
+        let lens: Vec<_> = names
+            .iter()
+            .map(|n| {
+                serde_yaml_ng::from_str::<Scenario>(&generated.files[n])
+                    .unwrap()
+                    .steps
+                    .len()
+            })
+            .collect();
+        assert_eq!(lens, [3, 2, 2, 5, 2]);
+        assert_eq!(
+            split_even(&[1, 2, 3, 4, 5, 6, 7, 8], 4),
+            [&[1, 2][..], &[3, 4], &[5, 6], &[7, 8]]
+        );
+        assert_eq!(split_even(&[1, 2], 2), [&[1][..], &[2]]);
+        let sc: Scenario =
+            serde_yaml_ng::from_str(&generated.files["read/meta/getdoctype_all_1.yaml"]).unwrap();
+        assert_eq!(sc.name, "read/meta/getdoctype_all_1");
+        assert_eq!(sc.user(), "Administrator");
+        assert_eq!(sc.steps[2].name, "KT Simple");
+        assert_eq!(
+            sc.steps[2].request.path,
+            "/api/method/frappe.desk.form.load.getdoctype"
+        );
+        assert_eq!(
+            sc.steps[2].request.query.as_ref().unwrap()["doctype"],
+            json!("KT Simple")
+        );
+        let v2: Scenario =
+            serde_yaml_ng::from_str(&generated.files["read/meta/meta_v2_all.yaml"]).unwrap();
+        assert_eq!(v2.user(), "user_limited@example.com");
+        assert_eq!(v2.steps[3].request.path, "/api/v2/doctype/Web%20Page/meta");
+        assert!(v2.steps[3].request.query.is_none());
+        assert!(v2.steps.iter().all(|s| s.deviation.is_none()));
+        let links: Scenario =
+            serde_yaml_ng::from_str(&generated.files["read/meta/meta_v2_links.yaml"]).unwrap();
+        // Urutan `doctypes`, bukan urutan kelompok.
+        let names: Vec<_> = links.steps.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["DocType", "User"]);
+        assert!(
+            links
+                .steps
+                .iter()
+                .all(|s| s.deviation.as_deref() == Some("DEV-22"))
+        );
+    }
+
+    #[test]
+    fn invalid_meta_spec_is_rejected() {
+        let Spec::Meta(base) = meta_spec() else {
+            panic!("bukan meta");
+        };
+        let mut m = base.clone();
+        m.doctypes.push("Note".into());
+        assert!(m.generate("m").is_err());
+        let mut m = base.clone();
+        m.files[0].parts = 0;
+        assert!(m.generate("m").is_err());
+        let mut m = base.clone();
+        m.files[0].parts = 8;
+        assert!(m.generate("m").is_err());
+        let mut m = base.clone();
+        m.files[1].stem = "../x".into();
+        assert!(m.generate("m").is_err());
+        let mut m = base.clone();
+        m.files[1].stem = "getdoctype_all_1".into();
+        assert!(m.generate("m").is_err());
+        let mut m = base.clone();
+        m.files[2].only = Some("nope".into());
+        assert!(m.generate("m").is_err());
+        let mut m = base.clone();
+        m.groups.insert("x".into(), vec!["Nope".into()]);
+        assert!(m.generate("m").is_err());
+        let mut m = base.clone();
+        // Kelompok 2 DocType tidak bisa dibagi 3.
+        m.files[2].parts = 3;
+        assert!(m.generate("m").is_err());
+        let mut m = base;
+        m.doctypes = vec![];
         assert!(m.generate("m").is_err());
     }
 

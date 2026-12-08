@@ -1,0 +1,523 @@
+# DIHASILKAN: karat-difftest gen; jangan diedit (sumber: crates/karat-difftest/matrix/read-meta.yaml)
+name: read/meta/getdoctype_all_3
+as: Administrator
+milestone: M2
+description: "Semua DocType snapshot (344 DocType), bagian 3/4 (86 DocType, `Module Onboarding`..`Social Login Key`): frappe.desk.form.load.getdoctype (desk/form/load.py:getdoctype → get_meta_bundle, FormMeta.as_dict)."
+headers: {Accept: application/json, X-Frappe-CMD: "", X-Requested-With: XMLHttpRequest}
+steps:
+  - name: Module Onboarding
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Module Onboarding}
+    expect_same: [status, body, raw]
+  - name: Module Profile
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Module Profile}
+    expect_same: [status, body, raw]
+  - name: Navbar Item
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Navbar Item}
+    expect_same: [status, body, raw]
+  - name: Navbar Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Navbar Settings}
+    expect_same: [status, body, raw]
+  - name: Network Printer Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Network Printer Settings}
+    expect_same: [status, body, raw]
+  - name: Note
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Note}
+    expect_same: [status, body, raw]
+  - name: Note Seen By
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Note Seen By}
+    expect_same: [status, body, raw]
+  - name: Notification
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Notification}
+    expect_same: [status, body, raw]
+  - name: Notification Log
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Notification Log}
+    expect_same: [status, body, raw]
+  - name: Notification Recipient
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Notification Recipient}
+    expect_same: [status, body, raw]
+  - name: Notification Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Notification Settings}
+    expect_same: [status, body, raw]
+  - name: Notification Subscribed Document
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Notification Subscribed Document}
+    expect_same: [status, body, raw]
+  - name: Notification Type
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Notification Type}
+    expect_same: [status, body, raw]
+  - name: Notification Type Preference
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Notification Type Preference}
+    expect_same: [status, body, raw]
+  - name: Number Card
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Number Card}
+    expect_same: [status, body, raw]
+  - name: Number Card Link
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Number Card Link}
+    expect_same: [status, body, raw]
+  - name: OAuth Authorization Code
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: OAuth Authorization Code}
+    expect_same: [status, body, raw]
+  - name: OAuth Bearer Token
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: OAuth Bearer Token}
+    expect_same: [status, body, raw]
+  - name: OAuth Client
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: OAuth Client}
+    expect_same: [status, body, raw]
+  - name: OAuth Client Role
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: OAuth Client Role}
+    expect_same: [status, body, raw]
+  - name: OAuth Provider Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: OAuth Provider Settings}
+    expect_same: [status, body, raw]
+  - name: OAuth Scope
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: OAuth Scope}
+    expect_same: [status, body, raw]
+  - name: OAuth Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: OAuth Settings}
+    expect_same: [status, body, raw]
+  - name: Onboarding Permission
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Onboarding Permission}
+    expect_same: [status, body, raw]
+  - name: Onboarding Step
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Onboarding Step}
+    expect_same: [status, body, raw]
+  - name: Onboarding Step Map
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Onboarding Step Map}
+    expect_same: [status, body, raw]
+  - name: Package
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Package}
+    expect_same: [status, body, raw]
+  - name: Package Import
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Package Import}
+    expect_same: [status, body, raw]
+  - name: Package Release
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Package Release}
+    expect_same: [status, body, raw]
+  - name: Page
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Page}
+    expect_same: [status, body, raw]
+  - name: Patch Log
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Patch Log}
+    expect_same: [status, body, raw]
+  - name: Permission Inspector
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Permission Inspector}
+    expect_same: [status, body, raw]
+  - name: Permission Log
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Permission Log}
+    expect_same: [status, body, raw]
+  - name: Permission Type
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Permission Type}
+    expect_same: [status, body, raw]
+  - name: Personal Data Deletion Request
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Personal Data Deletion Request}
+    expect_same: [status, body, raw]
+  - name: Personal Data Deletion Step
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Personal Data Deletion Step}
+    expect_same: [status, body, raw]
+  - name: Personal Data Download Request
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Personal Data Download Request}
+    expect_same: [status, body, raw]
+  - name: Portal Menu Item
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Portal Menu Item}
+    expect_same: [status, body, raw]
+  - name: Portal Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Portal Settings}
+    expect_same: [status, body, raw]
+  - name: Prepared Report
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Prepared Report}
+    expect_same: [status, body, raw]
+  - name: Print Format
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Print Format}
+    expect_same: [status, body, raw]
+  - name: Print Format Field Template
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Print Format Field Template}
+    expect_same: [status, body, raw]
+  - name: Print Format Snippet
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Print Format Snippet}
+    expect_same: [status, body, raw]
+  - name: Print Heading
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Print Heading}
+    expect_same: [status, body, raw]
+  - name: Print Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Print Settings}
+    expect_same: [status, body, raw]
+  - name: Print Style
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Print Style}
+    expect_same: [status, body, raw]
+  - name: Property Setter
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Property Setter}
+    expect_same: [status, body, raw]
+  - name: Push Notification Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Push Notification Settings}
+    expect_same: [status, body, raw]
+  - name: Query Parameters
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Query Parameters}
+    expect_same: [status, body, raw]
+  - name: RQ Job
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: RQ Job}
+    expect_same: [status, body, raw]
+  - name: RQ Worker
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: RQ Worker}
+    expect_same: [status, body, raw]
+  - name: Recorder
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Recorder}
+    expect_same: [status, body, raw]
+  - name: Recorder Event
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Recorder Event}
+    expect_same: [status, body, raw]
+  - name: Recorder Query
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Recorder Query}
+    expect_same: [status, body, raw]
+  - name: Recorder Suggested Index
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Recorder Suggested Index}
+    expect_same: [status, body, raw]
+  - name: Reminder
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Reminder}
+    expect_same: [status, body, raw]
+  - name: Reply To Address
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Reply To Address}
+    expect_same: [status, body, raw]
+  - name: Report
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Report}
+    expect_same: [status, body, raw]
+  - name: Report Column
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Report Column}
+    expect_same: [status, body, raw]
+  - name: Report Filter
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Report Filter}
+    expect_same: [status, body, raw]
+  - name: Role
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Role}
+    expect_same: [status, body, raw]
+  - name: Role Permission for Page and Report
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Role Permission for Page and Report}
+    expect_same: [status, body, raw]
+  - name: Role Profile
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Role Profile}
+    expect_same: [status, body, raw]
+  - name: Route History
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Route History}
+    expect_same: [status, body, raw]
+  - name: SMS Log
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: SMS Log}
+    expect_same: [status, body, raw]
+  - name: SMS Parameter
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: SMS Parameter}
+    expect_same: [status, body, raw]
+  - name: SMS Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: SMS Settings}
+    expect_same: [status, body, raw]
+  - name: Salutation
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Salutation}
+    expect_same: [status, body, raw]
+  - name: Scheduled Job Log
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Scheduled Job Log}
+    expect_same: [status, body, raw]
+  - name: Scheduled Job Type
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Scheduled Job Type}
+    expect_same: [status, body, raw]
+  - name: Scheduler Event
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Scheduler Event}
+    expect_same: [status, body, raw]
+  - name: Security Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Security Settings}
+    expect_same: [status, body, raw]
+  - name: Security Settings Contact
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Security Settings Contact}
+    expect_same: [status, body, raw]
+  - name: Security Settings Language
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Security Settings Language}
+    expect_same: [status, body, raw]
+  - name: Server Script
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Server Script}
+    expect_same: [status, body, raw]
+  - name: Session Default
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Session Default}
+    expect_same: [status, body, raw]
+  - name: Session Default Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Session Default Settings}
+    expect_same: [status, body, raw]
+  - name: Sidebar
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Sidebar}
+    expect_same: [status, body, raw]
+  - name: Sidebar Allowed Item Type
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Sidebar Allowed Item Type}
+    expect_same: [status, body, raw]
+  - name: Sidebar Item
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Sidebar Item}
+    expect_same: [status, body, raw]
+  - name: Sidebar Item Group
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Sidebar Item Group}
+    expect_same: [status, body, raw]
+  - name: Sidebar Item Group Link
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Sidebar Item Group Link}
+    expect_same: [status, body, raw]
+  - name: Sidebar Item Type
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Sidebar Item Type}
+    expect_same: [status, body, raw]
+  - name: Slack Webhook URL
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Slack Webhook URL}
+    expect_same: [status, body, raw]
+  - name: Social Link Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Social Link Settings}
+    expect_same: [status, body, raw]
+  - name: Social Login Key
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Social Login Key}
+    expect_same: [status, body, raw]

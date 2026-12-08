@@ -200,6 +200,7 @@ pub type ApiHandler = for<'a> fn(&'a mut Ctx, ApiArgs) -> BoxFuture<'a, MethodRe
 | S11 (**selesai**) | `karat_http::api::{route::match_api, Dispatcher, rpc_v2}`, `ParamType::Union(&[Atom])`, `MethodSpec::{call_bind, type_error, param}`, `werkzeug::method_not_allowed`, `karat_desk::{client, rest}`, `karat_doc::copy` | Lihat bagian 16 |
 | S12 (**selesai**) | `karat_auth::{authz::validate_auth, b64, crypto, hooks}`, `AuthEvents` di `karat-doc/src/activity_log.rs` | Lihat bagian 12 |
 | S13 (**selesai**) | `karat_meta::{clear_doctype_cache, metadata_version}`, cache `bootinfo` | Lihat bagian 13 |
+| S14 (alat uji dan skenario) | `karat_difftest::generator::{Spec, MetaMatrix, MetaFile, MetaEndpoint, DEFAULT_META_MATRIX, DEFAULT_SPECS}`: `Spec::load/parse` memilih `Matrix` (filter) atau `MetaMatrix` dari key `kind`; CLI `karat-difftest gen [--matrix F]... [--check]` (bawaan semua spesifikasi `crates/karat-difftest/matrix/`) | `docs/difftest.md` bagian "Generator matriks"; `Matrix` S10 tidak berubah |
 
 ## 8. Cache Redis milik Karat (tahap S3; M2-D1..M2-D4, FR-AUTH-2/FR-META-3 infrastruktur)
 
