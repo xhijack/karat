@@ -235,11 +235,165 @@ fn split_select_list(field: &str) -> Option<Vec<&str>> {
     Some(parts)
 }
 
-/// Kolom pertama satu item SELECT (kolom beralias atau fungsi sederhana).
-fn extract_single(field: &str) -> Option<String> {
+/// Kolom pertama satu item SELECT tanpa kata kunci di depan (kolom beralias atau fungsi sederhana).
+fn extract_plain(field: &str) -> Option<String> {
     take_column(field)
         .and_then(|(col, rest)| is_alias_tail(rest).then_some(col))
         .or_else(|| function_column(field))
+}
+
+/// Kata kunci di depan item yang dilewati `sql_metadata` (kolom sesudahnya yang dikembalikan).
+const KW_SKIP: &[&str] = &[
+    "all", "and", "any", "as", "between", "case", "distinct", "having", "in", "like", "not", "or",
+    "regexp", "rlike", "where",
+];
+/// Kata kunci di depan kolom yang membuat `Parser(...).columns` kosong (`extract_fieldnames(field)[0]` IndexError).
+const KW_EMPTY: &[&str] = &[
+    "alter",
+    "create",
+    "cross",
+    "current_date",
+    "current_time",
+    "current_timestamp",
+    "current_user",
+    "drop",
+    "else",
+    "except",
+    "false",
+    "for",
+    "from",
+    "grant",
+    "inner",
+    "insert",
+    "intersect",
+    "into",
+    "join",
+    "localtime",
+    "localtimestamp",
+    "null",
+    "on",
+    "outer",
+    "returning",
+    "revoke",
+    "rollback",
+    "select",
+    "then",
+    "true",
+    "union",
+    "using",
+    "when",
+    "with",
+];
+/// Kata kunci yang di depan kolom ber-backtick tidak lagi dibaca sebagai kolom (tanpa backtick: kolom).
+const KW_COL_UNLESS_BACKTICK: &[&str] = &[
+    "binary",
+    "charset",
+    "distinctrow",
+    "force",
+    "high_priority",
+    "ignore",
+    "interval",
+    "key",
+    "mod",
+    "separator",
+    "sql_big_result",
+    "sql_buffer_result",
+    "sql_calc_found_rows",
+    "sql_no_cache",
+    "sql_small_result",
+    "values",
+];
+/// Kata kunci yang hasilnya tidak seragam antar bentuk (AttributeError, alias, backtick).
+const KW_IRREGULAR: &[&str] = &["fetch", "straight_join", "xor"];
+
+/// Hasil `sql_metadata` untuk item yang diawali kata kunci SQL.
+#[derive(Debug, PartialEq, Eq)]
+enum Keyworded {
+    /// Bukan kata kunci yang ditangani khusus: kata itu sendiri dibaca sebagai kolom.
+    No,
+    /// Kolom sesudah kata kunci.
+    Column(String),
+    /// `[]`: `extract_fieldnames(field)[0]` IndexError.
+    Empty,
+    /// Bentuk yang belum diverifikasi: D-4.
+    Unknown,
+}
+
+/// Item yang diawali kata kunci SQL diikuti whitespace, menurut `sql_metadata.Parser(f"select {field} from
+/// _dummy").columns` oracle (temuan review M2 QRY2-3; 700 kata `information_schema.KEYWORDS` dengan bentuk
+/// `K status`, `` K `status` ``, `K status as s`, `K nope`, `K sum(qty)`, `K tabX.status`, 8 Des 2026). Hanya bentuk
+/// yang seragam di semua bentuk itu yang ditiru; sisanya [`Keyworded::Unknown`] (D-4 S-QUERY-03). Kata kunci
+/// beruntun (`distinct distinct status` -> `[]`) juga D-4.
+fn keyword_lead(field: &str) -> Keyworded {
+    let Some((word, rest)) = take_ident(field) else {
+        return Keyworded::No;
+    };
+    if field.starts_with('`') {
+        return Keyworded::No;
+    }
+    let word = word.to_ascii_lowercase();
+    let is = |list: &[&str]| list.contains(&word.as_str());
+    if rest.is_empty() {
+        // Kata kunci sendirian (sisa whitespace tepi yang dibuang, atau item daftar berkoma): `sql_metadata`
+        // memberi `[]` untuk kata kunci ini tanpa whitespace; dengan whitespace belum diverifikasi.
+        let special = is(KW_SKIP) || is(KW_EMPTY) || is(KW_IRREGULAR) || word == "unique";
+        return if special {
+            Keyworded::Unknown
+        } else {
+            Keyworded::No
+        };
+    }
+    if !rest.starts_with(|c: char| c.is_ascii_whitespace()) {
+        return Keyworded::No;
+    }
+    let rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace());
+    let backtick = rest.starts_with('`');
+    let next_is_keyword = take_ident(rest).is_some_and(|(w, _)| {
+        !rest.starts_with('`') && {
+            let w = w.to_ascii_lowercase();
+            [KW_SKIP, KW_EMPTY, KW_COL_UNLESS_BACKTICK, KW_IRREGULAR]
+                .iter()
+                .any(|l| l.contains(&w.as_str()))
+                || w == "unique"
+        }
+    });
+    let skip = if is(KW_SKIP) || (word == "unique" && !backtick) {
+        true
+    } else if is(KW_EMPTY) {
+        false
+    } else if is(KW_IRREGULAR)
+        || (is(KW_COL_UNLESS_BACKTICK) && (backtick || (word == "interval" && rest.contains('.'))))
+    {
+        return Keyworded::Unknown;
+    } else {
+        return Keyworded::No;
+    };
+    if next_is_keyword {
+        return Keyworded::Unknown;
+    }
+    if skip {
+        return extract_plain(rest).map_or(Keyworded::Unknown, Keyworded::Column);
+    }
+    match take_column(rest) {
+        Some((_, tail)) if is_alias_tail(tail) => Keyworded::Empty,
+        _ => Keyworded::Unknown,
+    }
+}
+
+/// Kolom pertama satu item SELECT. `Err` hanya untuk IndexError `extract_fieldnames(field)[0]`, dan hanya bila
+/// `allow_empty` (item tunggal; di daftar berkoma bentuk itu belum diverifikasi, D-4).
+fn extract_single(field: &str, allow_empty: bool) -> FrappeResult<Option<String>> {
+    Ok(match keyword_lead(field) {
+        Keyworded::No => extract_plain(field),
+        Keyworded::Column(c) => Some(c),
+        Keyworded::Empty if allow_empty => {
+            return Err(FrappeError::new(
+                ExcType::IndexError,
+                "list index out of range",
+            ));
+        }
+        Keyworded::Empty | Keyworded::Unknown => None,
+    })
 }
 
 /// `extract_fieldnames(field)[0]` untuk bentuk kolom yang dipakai Desk: tanpa karakter khusus apa adanya,
@@ -256,12 +410,11 @@ fn extract_fieldname(field: &str) -> FrappeResult<String> {
     // tetap lewat jalur bentuk lain (D-4).
     let field = field.trim_matches(|c: char| c.is_ascii_whitespace() || c == '\x0b');
     let parsed = match split_select_list(field) {
-        Some(items) => items
-            .iter()
-            .map(|i| i.trim())
-            .find(|i| !py::is_digit(i))
-            .and_then(extract_single),
-        None => extract_single(field),
+        Some(items) => match items.iter().map(|i| i.trim()).find(|i| !py::is_digit(i)) {
+            Some(item) => extract_single(item, false)?,
+            None => None,
+        },
+        None => extract_single(field, true)?,
     };
     // STUB S-QUERY-03: `sql_metadata.Parser(...).columns` untuk ekspresi SQL lain.
     parsed.ok_or_else(|| {
@@ -1036,6 +1189,58 @@ mod tests {
             assert_eq!(extract_fieldname(input).unwrap(), want, "{input:?}");
         }
         assert!(extract_fieldname("\u{a0}title").is_err());
+        // Kata kunci SQL di depan (QRY2-3, sql_metadata oracle 8 Des 2026).
+        for (input, want) in [
+            ("distinct status", "status"),
+            ("DISTINCT status", "status"),
+            ("distinct `status`", "status"),
+            ("distinct status as s", "status"),
+            ("Distinct  title as t", "title"),
+            ("distinct name, status", "name"),
+            ("distinct `tabKT Simple`.title", "tabKT Simple.title"),
+            ("distinct nope", "nope"),
+            ("distinct sum(qty)", "qty"),
+            ("distinct(status)", "status"),
+            ("all status", "status"),
+            ("case status", "status"),
+            ("not status", "status"),
+            ("where status", "status"),
+            ("unique status", "status"),
+            ("unique `status`", "unique"),
+            ("interval status", "interval"),
+            ("limit status", "limit"),
+            ("binary status", "binary"),
+            ("distinctrow status", "distinctrow"),
+            ("high_priority status", "high_priority"),
+        ] {
+            assert_eq!(extract_fieldname(input).unwrap(), want, "{input:?}");
+        }
+        // `[]` -> IndexError `extract_fieldnames(field)[0]`.
+        for input in [
+            "select status",
+            "from status",
+            "null status as s",
+            "SELECT `status`",
+        ] {
+            let e = extract_fieldname(input).unwrap_err();
+            assert_eq!(e.exc, ExcType::IndexError, "{input:?}");
+        }
+        // Hasil sql_metadata tidak seragam: D-4 S-QUERY-03.
+        for input in [
+            "distinct distinct status",
+            "distinct select status",
+            "binary `status`",
+            "interval tabX.status",
+            "xor status",
+            "fetch status",
+            "straight_join status",
+            "select sum(qty)",
+            "select status, name",
+            "distinct ",
+        ] {
+            let e = extract_fieldname(input).unwrap_err();
+            assert_eq!(e.exc, ExcType::NotImplementedError, "{input:?}");
+        }
         assert!(extract_fieldname("title + 1").is_err());
         assert_eq!(
             extract_fieldname("`tabKT Simple`.*").unwrap(),

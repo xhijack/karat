@@ -138,6 +138,12 @@ Batch 2:
   whitespace ASCII di tepi field seperti `sql_metadata`, sehingga `["name", " title"]`, `"name "`, `"name\t"` di
   `frappe.client.get_list`/`get_value`, `/api/resource`, dan `reportview.get` kini 200 seperti oracle (dulu D-4 501
   yang lebih luas dari baris S-QUERY-03). Skenario `read/fields/edge_whitespace`.
+- QRY2-3 (FR-DESK-4, FR-DB-2): field reportview yang diawali kata kunci SQL tidak lagi menghasilkan error karangan
+  (`DataError ... : distinct`). Menurut `sql_metadata` oracle (700 kata `information_schema.KEYWORDS`):
+  DISTINCT/ALL/CASE/NOT/WHERE/LIKE/... dilewati sehingga mesin qb menolak bentuknya seperti
+  `database/query.py:_validate_select_field` (403 `PermissionError`), SELECT/FROM/NULL/... memberi IndexError 500
+  (`extract_fieldnames(field)[0]`), kata kunci lain tetap dibaca sebagai kolom; bentuk yang tidak seragam D-4
+  S-QUERY-03. Skenario `read/fields/edge_keywords` (M2) dan `read/fields/edge_keywords_irregular` (M4).
 
 ### M1 (selesai 7 Desember 2026; Gate 1 diputuskan lanjut)
 
