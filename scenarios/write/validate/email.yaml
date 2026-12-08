@@ -1,0 +1,161 @@
+# Opsi Data `Email` (FR-DOC-3; tahap M3 S10). Upstream `model/base_document.py:_validate_data_fields`: field Data
+# ber-opsi Email yang truthy dilewati bila `owner` dan nilainya sama-sama Administrator/Guest; selain itu
+# `utils/__init__.py:split_emails` (pecah di koma/newline di luar kutip) lalu `validate_email_address(throw=True)` per
+# bagian (`email.utils.getaddresses` strict Python 3.14, alamat kosong -> pesan dengan `escape_html(name or email)`,
+# `EMAIL_MATCH_PATTERN.match`). Galat `InvalidEmailAddressError` 417 `{email} is not a valid Email Address`. Field
+# ber-opsi Email juga dikecualikan dari `_sanitize_content`, jadi `A <a@b.co>` tersimpan apa adanya. KT Validate
+# (fixture v3) sebagai Administrator; user_limited lewat token API.
+name: write/validate/email
+as: Administrator
+milestone: M3
+vars:
+  t: "e2e-${uniq}-mail"
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: daftar alamat sah tidak disanitasi
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2email1, __islocal: 1, __unsaved: 1, title: "${t}-sah", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", email: "A <a@b.co>, \"Doe, J\" <j@x.co>,\nc@d.co,," }
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].email
+      - body._server_messages
+    capture:
+      a: body.docs[0].name
+      ac: body.docs[0].creation
+      am: body.docs[0].modified
+    db_check:
+      - { table: tabKT Validate, where: "name = '${a}'", columns: [name, title, email] }
+
+  - name: Administrator oleh Administrator dilewati
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2email2, __islocal: 1, __unsaved: 1, title: "${t}-admin", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", email: Administrator }
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].email
+      - body._server_messages
+    capture:
+      b: body.docs[0].name
+    db_check:
+      - { table: tabKT Validate, where: "name = '${b}'", columns: [name, title, email, owner] }
+
+  - name: tanpa domain bertitik
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2email4, __islocal: 1, __unsaved: 1, title: "${t}-x1", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", email: "a@b" }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+
+  - name: titik koma bukan pemisah
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2email5, __islocal: 1, __unsaved: 1, title: "${t}-x2", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", email: "a@b.co;c@d.co" }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+
+  - name: alamat kedua tidak sah (titik ganda)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2email6, __islocal: 1, __unsaved: 1, title: "${t}-x3", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", email: "ok@x.co, a..b@x.co" }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+
+  - name: bertag HTML di-escape di pesan
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2email7, __islocal: 1, __unsaved: 1, title: "${t}-x4", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", email: "<b>a</b>@x.com" }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+
+  - name: kutip tak seimbang lolos getaddresses strict
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2email8, __islocal: 1, __unsaved: 1, title: "${t}-x5", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", email: "\"a@b.co <c@d.co>" }
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].email
+      - body._server_messages
+      - body.exc_type
+    db_check:
+      - { table: tabKT Validate, where: "title = '${t}-x5'", columns: [title, email] }
+
+  - name: nama tanpa alamat dan non-ASCII
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2email9, __islocal: 1, __unsaved: 1, title: "${t}-x6", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", email: "José Ñ <>" }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+
+  - name: komentar, kutip, dan spasi lolos
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2email10, __islocal: 1, __unsaved: 1, title: "${t}-ok2", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", email: "  a.b+c@sub.x.co (kantor) ,\t\"q\\\"x\" <q@x.co>  " }
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].email
+      - body._server_messages
+      - body.exc_type
+      - body.exception
+    capture:
+      c: body.docs[0].name
+    db_check:
+      - { table: tabKT Validate, where: "title like '${t}%'", columns: [title, email] }
+
+  - name: update dengan email tidak sah
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: "${a}", owner: Administrator, creation: "${ac}", modified: "${am}", title: "${t}-sah", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", email: "not-an-email" }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+    db_check:
+      - { table: tabKT Validate, where: "name = '${a}'", columns: [name, title, email] }
+
+  - name: Administrator oleh user_limited ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2email3, __islocal: 1, __unsaved: 1, title: "${t}-ul", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", email: Administrator }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+    db_check:
+      - { table: tabKT Validate, where: "title like '${t}%'", columns: [title, email, owner] }
