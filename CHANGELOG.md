@@ -103,6 +103,14 @@ Temuan review M2 yang diverifikasi (batch 1), satu butir per temuan atau kelompo
   S-QUERY-09 (M4; baris Karat hanya berkey teks, upstream key Python/orjson `OPT_NON_STR_KEYS`). Skenario M4
   `read/reportview/update_non_str_keys`.
 
+Batch 2:
+
+- RULE2-0, RULE2-2 (FR-META-1, FR-API-2, difftest): skema langkah difftest mendapat `ignore: [{ path, deviation }]`
+  (`karat-difftest::ignore`): key body yang disebut dibuang dari kedua sisi, juga dari teks `raw`, di semua mode
+  termasuk self-check; `--check` mewajibkan baris DEV yang menyebut path itu. `read/meta/meta_v2_links` kini memakai
+  `ignore: body.data.links[*].added` (DEV-22) alih-alih `deviation: DEV-22`, sehingga self-check tidak lagi gagal acak
+  dalam 600 detik setelah run berpemulihan dan status/sisa body/raw 17 v2 meta DocType ber-`links` dibandingkan ketat.
+
 ### M1 (selesai 7 Desember 2026; Gate 1 diputuskan lanjut)
 
 Acceptance M1 lulus di CI lokal (`scripts/ci.sh full`, ADR 0001): Playwright `desk-slice` terhadap Karat dan

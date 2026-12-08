@@ -81,9 +81,24 @@ pub struct Step {
     /// Tabel yang di-dump dari kedua database lalu dibandingkan.
     #[serde(default)]
     pub db_check: Vec<DbCheck>,
-    /// Rujukan ke docs/deviations.md bila perbedaan disengaja.
+    /// Rujukan ke docs/deviations.md bila perbedaan disengaja. Memaafkan seluruh selisih langkah (kecuali
+    /// `error_shape`), jadi untuk ketidakdeterministikan oracle di satu key pakai `ignore`.
     #[serde(default)]
     pub deviation: Option<String>,
+    /// Key body yang dibuang dari kedua sisi (juga `raw`, juga pada self-check) sebelum perbandingan; sisa
+    /// langkah tetap ketat. Setiap entri merujuk deviasi yang barisnya menyebut path itu (`crate::ignore`).
+    #[serde(default)]
+    pub ignore: Vec<Ignore>,
+}
+
+/// Satu entri `ignore`: `{ path: body.data.links[*].added, deviation: DEV-22 }`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ignore {
+    /// Path berakar `body` yang berakhir di key objek; `[*]` boleh.
+    pub path: String,
+    /// Baris docs/deviations.md yang menjelaskan ketidakdeterministikan oracle dan menyebut `` `path` ``.
+    pub deviation: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -378,6 +393,7 @@ fn validate_one(l: &Loaded, ctx: &ValidateCtx) -> Vec<String> {
             }
         }
         validate_deviation(&at, st, ctx, &mut errs);
+        validate_ignore(&at, st, ctx, &mut errs);
         defined.extend(st.capture.keys().cloned());
     }
     errs
@@ -492,6 +508,51 @@ fn validate_deviation(at: &str, st: &Step, ctx: &ValidateCtx, errs: &mut Vec<Str
     }
 }
 
+/// `ignore` (temuan review M2 RULE2-0): path sah (akar `body`, berakhir di key, bukan langkah HEAD), dan
+/// rujukan deviasi yang ada, tidak dicabut, dan barisnya menyebut path itu persis dalam backtick, sehingga setiap
+/// key yang dibuang dari perbandingan punya penjelasan ketidakdeterministikan oracle di docs/deviations.md.
+fn validate_ignore(at: &str, st: &Step, ctx: &ValidateCtx, errs: &mut Vec<String>) {
+    let mut seen = HashSet::new();
+    for ig in &st.ignore {
+        let p = &ig.path;
+        if !seen.insert(p.as_str()) {
+            errs.push(format!("{at}: ignore `{p}` ganda"));
+        }
+        match ExpectPath::parse(p) {
+            Err(e) => errs.push(format!("{at}: ignore `{p}`: {e}")),
+            Ok(path) if !crate::ignore::valid_path(&path) => errs.push(format!(
+                "{at}: ignore `{p}`: harus berakar body dan berakhir di key objek (tanpa $keys/$len)"
+            )),
+            Ok(_) if is_head(st) => errs.push(format!(
+                "{at}: ignore `{p}`: langkah HEAD tidak punya body"
+            )),
+            Ok(_) => {}
+        }
+        let dev = &ig.deviation;
+        if !is_dev_id(dev) {
+            errs.push(format!(
+                "{at}: ignore `{p}`: deviation `{dev}` tidak valid (format DEV-<n>)"
+            ));
+            continue;
+        }
+        let Some(doc) = &ctx.deviations_doc else {
+            continue;
+        };
+        match dev_row(doc, dev) {
+            None => errs.push(format!(
+                "{at}: ignore `{p}`: deviation `{dev}` tidak ada di docs/deviations.md"
+            )),
+            Some(row) if is_revoked(row) => errs.push(format!(
+                "{at}: ignore `{p}`: deviation `{dev}` sudah dicabut di docs/deviations.md"
+            )),
+            Some(row) if !row.contains(&format!("`{p}`")) => errs.push(format!(
+                "{at}: ignore `{p}`: baris {dev} di docs/deviations.md tidak menyebut `{p}`"
+            )),
+            Some(_) => {}
+        }
+    }
+}
+
 fn validate_request(at: &str, r: &Request, defined: &HashSet<String>, errs: &mut Vec<String>) {
     if !METHODS.contains(&r.method.as_str()) {
         errs.push(format!("{at}: method `{}` tidak dikenal", r.method));
@@ -593,20 +654,30 @@ fn is_revoked(row: &str) -> bool {
         .is_some_and(|c| c.trim_start().starts_with("**Dicabut"))
 }
 
-/// Rujukan `deviation` per DEV (urut nomor): `skenario#langkah`.
+/// Rujukan `deviation` per DEV (urut nomor): `skenario#langkah`, atau `skenario#langkah ignore <path>` untuk
+/// rujukan lewat `ignore`.
 pub fn deviation_refs(all: &[Loaded]) -> Vec<(String, Vec<String>)> {
     let mut map: std::collections::BTreeMap<u32, (String, Vec<String>)> = Default::default();
+    let mut add = |dev: &str, at: String| {
+        let n = dev
+            .strip_prefix("DEV-")
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(u32::MAX);
+        map.entry(n)
+            .or_insert_with(|| (dev.to_owned(), Vec::new()))
+            .1
+            .push(at);
+    };
     for l in all {
         for (i, st) in l.scenario.steps.iter().enumerate() {
             if let Some(dev) = &st.deviation {
-                let n = dev
-                    .strip_prefix("DEV-")
-                    .and_then(|n| n.parse().ok())
-                    .unwrap_or(u32::MAX);
-                map.entry(n)
-                    .or_insert_with(|| (dev.clone(), Vec::new()))
-                    .1
-                    .push(format!("{}#{}", l.rel, i + 1));
+                add(dev, format!("{}#{}", l.rel, i + 1));
+            }
+            for ig in &st.ignore {
+                add(
+                    &ig.deviation,
+                    format!("{}#{} ignore {}", l.rel, i + 1, ig.path),
+                );
             }
         }
     }
@@ -672,6 +743,54 @@ mod tests {
         // Tanpa deviation, error_shape bebas dipakai.
         let plain = "name: read/x\nsteps:\n  - name: a\n    request: { method: GET, path: /x }\n    expect_same: [error_shape, error_shape.count]\n";
         assert_eq!(errors_of("read/x", plain, DEVS), "");
+    }
+
+    #[test]
+    fn ignore_paths_and_deviation_rows() {
+        let devs = format!(
+            "{DEVS}| DEV-22 | Meta L1; oracle mengirim `body.data.links[*].added` dari satu worker | x | M2 |\n"
+        );
+        let step = |path: &str, dev: &str, method: &str| {
+            format!(
+                "name: read/x\nsteps:\n  - name: a\n    request: {{ method: {method}, path: /x }}\n    expect_same: [status]\n    ignore: [{{ path: \"{path}\", deviation: {dev} }}]\n"
+            )
+        };
+        let ok = "body.data.links[*].added";
+        assert_eq!(errors_of("read/x", &step(ok, "DEV-22", "GET"), &devs), "");
+        // Baris deviasi wajib menyebut path persis.
+        let e = errors_of("read/x", &step("body.data.added", "DEV-22", "GET"), &devs);
+        assert!(e.contains("tidak menyebut `body.data.added`"), "{e}");
+        let e = errors_of("read/x", &step(ok, "DEV-9", "GET"), &devs);
+        assert!(e.contains("tidak menyebut"), "{e}");
+        let e = errors_of("read/x", &step(ok, "DEV-3", "GET"), &devs);
+        assert!(e.contains("sudah dicabut"), "{e}");
+        let e = errors_of("read/x", &step(ok, "DEV-77", "GET"), &devs);
+        assert!(e.contains("tidak ada"), "{e}");
+        let e = errors_of("read/x", &step(ok, "x", "GET"), &devs);
+        assert!(e.contains("tidak valid"), "{e}");
+        // Akar selain body, segmen akhir bukan key, nilai turunan, HEAD.
+        for bad in [
+            "raw",
+            "status",
+            "body.data[0]",
+            "body.data[*]",
+            "body.data.$keys",
+            "body",
+        ] {
+            let e = errors_of("read/x", &step(bad, "DEV-22", "GET"), &devs);
+            assert!(
+                e.contains("harus berakar body") || e.contains("tidak punya sub-path"),
+                "{bad}: {e}"
+            );
+        }
+        let e = errors_of("read/x", &step(ok, "DEV-22", "HEAD"), &devs);
+        assert!(e.contains("HEAD tidak punya body"), "{e}");
+        // Rujukan ignore ikut dihitung per DEV.
+        let l = loaded("read/x", &step(ok, "DEV-22", "GET"));
+        assert_eq!(
+            deviation_refs(&[l]),
+            [("DEV-22".to_owned(), vec![format!("read/x#1 ignore {ok}")])]
+        );
     }
 
     #[test]

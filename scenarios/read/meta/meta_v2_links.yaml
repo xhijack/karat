@@ -2,7 +2,7 @@
 name: read/meta/meta_v2_links
 as: Administrator
 milestone: M2
-description: "Semua DocType snapshot (344 DocType), hanya kelompok `links`, bagian 1/1 (17 DocType, `Connected App`..`Webhook`): GET /api/v2/doctype/<dt>/meta (api/v2.py:get_meta → Meta.as_dict(no_nulls=True)). Baris links: oracle mengirim `added` di worker yang membangun FormMeta paling lama 600 detik sebelumnya (L1 ClientCache memegang baris yang dimutasi load_dashboard), worker lain dan perilaku tunak tanpa `added`; Karat selalu tanpa `added` (DEV-22). Isi links dengan `added` dibandingkan ketat di getdoctype_all."
+description: "Semua DocType snapshot (344 DocType), hanya kelompok `links`, bagian 1/1 (17 DocType, `Connected App`..`Webhook`): GET /api/v2/doctype/<dt>/meta (api/v2.py:get_meta → Meta.as_dict(no_nulls=True)). Baris links: oracle mengirim `added` di worker yang membangun FormMeta paling lama 600 detik sebelumnya (L1 ClientCache memegang baris yang dimutasi load_dashboard), worker lain dan perilaku tunak tanpa `added`; Karat selalu tanpa `added` (DEV-22). Karena itu hanya `body.data.links[*].added` yang dibuang dari kedua sisi (`ignore`, juga pada self-check); status, sisa body, dan raw dibandingkan ketat. Isi links dengan `added` dibandingkan ketat di getdoctype_all."
 headers: {Accept: application/json, X-Frappe-CMD: "", X-Requested-With: XMLHttpRequest}
 steps:
   - name: Connected App
@@ -10,100 +10,100 @@ steps:
       method: GET
       path: "/api/v2/doctype/Connected%20App/meta"
     expect_same: [status, body, raw]
-    deviation: DEV-22
+    ignore: [{path: "body.data.links[*].added", deviation: DEV-22}]
   - name: DocType
     request:
       method: GET
       path: /api/v2/doctype/DocType/meta
     expect_same: [status, body, raw]
-    deviation: DEV-22
+    ignore: [{path: "body.data.links[*].added", deviation: DEV-22}]
   - name: Email Domain
     request:
       method: GET
       path: "/api/v2/doctype/Email%20Domain/meta"
     expect_same: [status, body, raw]
-    deviation: DEV-22
+    ignore: [{path: "body.data.links[*].added", deviation: DEV-22}]
   - name: Email Group
     request:
       method: GET
       path: "/api/v2/doctype/Email%20Group/meta"
     expect_same: [status, body, raw]
-    deviation: DEV-22
+    ignore: [{path: "body.data.links[*].added", deviation: DEV-22}]
   - name: Flow Knowledge Base
     request:
       method: GET
       path: "/api/v2/doctype/Flow%20Knowledge%20Base/meta"
     expect_same: [status, body, raw]
-    deviation: DEV-22
+    ignore: [{path: "body.data.links[*].added", deviation: DEV-22}]
   - name: Flow Session
     request:
       method: GET
       path: "/api/v2/doctype/Flow%20Session/meta"
     expect_same: [status, body, raw]
-    deviation: DEV-22
+    ignore: [{path: "body.data.links[*].added", deviation: DEV-22}]
   - name: Flow Trigger
     request:
       method: GET
       path: "/api/v2/doctype/Flow%20Trigger/meta"
     expect_same: [status, body, raw]
-    deviation: DEV-22
+    ignore: [{path: "body.data.links[*].added", deviation: DEV-22}]
   - name: Module Def
     request:
       method: GET
       path: "/api/v2/doctype/Module%20Def/meta"
     expect_same: [status, body, raw]
-    deviation: DEV-22
+    ignore: [{path: "body.data.links[*].added", deviation: DEV-22}]
   - name: Module Profile
     request:
       method: GET
       path: "/api/v2/doctype/Module%20Profile/meta"
     expect_same: [status, body, raw]
-    deviation: DEV-22
+    ignore: [{path: "body.data.links[*].added", deviation: DEV-22}]
   - name: Package
     request:
       method: GET
       path: /api/v2/doctype/Package/meta
     expect_same: [status, body, raw]
-    deviation: DEV-22
+    ignore: [{path: "body.data.links[*].added", deviation: DEV-22}]
   - name: Role Profile
     request:
       method: GET
       path: "/api/v2/doctype/Role%20Profile/meta"
     expect_same: [status, body, raw]
-    deviation: DEV-22
+    ignore: [{path: "body.data.links[*].added", deviation: DEV-22}]
   - name: Scheduled Job Type
     request:
       method: GET
       path: "/api/v2/doctype/Scheduled%20Job%20Type/meta"
     expect_same: [status, body, raw]
-    deviation: DEV-22
+    ignore: [{path: "body.data.links[*].added", deviation: DEV-22}]
   - name: Server Script
     request:
       method: GET
       path: "/api/v2/doctype/Server%20Script/meta"
     expect_same: [status, body, raw]
-    deviation: DEV-22
+    ignore: [{path: "body.data.links[*].added", deviation: DEV-22}]
   - name: Studio App
     request:
       method: GET
       path: "/api/v2/doctype/Studio%20App/meta"
     expect_same: [status, body, raw]
-    deviation: DEV-22
+    ignore: [{path: "body.data.links[*].added", deviation: DEV-22}]
   - name: User
     request:
       method: GET
       path: /api/v2/doctype/User/meta
     expect_same: [status, body, raw]
-    deviation: DEV-22
+    ignore: [{path: "body.data.links[*].added", deviation: DEV-22}]
   - name: Web Form
     request:
       method: GET
       path: "/api/v2/doctype/Web%20Form/meta"
     expect_same: [status, body, raw]
-    deviation: DEV-22
+    ignore: [{path: "body.data.links[*].added", deviation: DEV-22}]
   - name: Webhook
     request:
       method: GET
       path: /api/v2/doctype/Webhook/meta
     expect_same: [status, body, raw]
-    deviation: DEV-22
+    ignore: [{path: "body.data.links[*].added", deviation: DEV-22}]

@@ -22,7 +22,7 @@ Opsi binary `karat-difftest [ROOT]` (default `scenarios`):
 | Opsi | Arti |
 | --- | --- |
 | `--check` | Validasi saja: skema YAML, nama = path, path `expect_same`/`unordered`/`unordered_keys`/`capture`, variabel terdefinisi, regex, nama tabel, user dikenal, aturan langkah `HEAD`, rujukan `deviation` (lihat "Milestone gerbang dan deviasi"). Lalu mencetak penghitung `read/**` per milestone dan daftar langkah per `DEV-n` |
-| `--self-check` | Sisi B = oracle (label `oracle#2`), DB sisi B = DB oracle. `deviation` tidak memaafkan selisih |
+| `--self-check` | Sisi B = oracle (label `oracle#2`), DB sisi B = DB oracle. `deviation` tidak memaafkan selisih; `ignore` tetap membuang path-nya |
 | `--only TEKS` | Hanya skenario yang namanya memuat TEKS (boleh diulang) |
 | `--milestone Mn` | Skenario dengan milestone di atas `Mn` tetap dijalankan dan dilaporkan, tetapi tidak menentukan exit code. Diabaikan pada `--self-check` |
 | `--oracle-url`, `--oracle-host` | Default `http://127.0.0.1:8020`, `oracle.localhost` (env `DIFFTEST_ORACLE_URL`/`_HOST`) |
@@ -120,6 +120,8 @@ steps:
       - { table: tabVersion, where: "docname = '${docname}'" }
       - { table: tabUser, where: "name = 'Administrator'", columns: [name, last_known_versions] }
     deviation: DEV-7           # perbedaan di langkah ini disengaja (docs/deviations.md)
+    # ignore:                  # key body tak deterministik di oracle, dibuang dari kedua sisi (juga raw)
+    #   - { path: "body.data.links[*].added", deviation: DEV-22 }
 ```
 
 Variabel bawaan per sisi: `host` (header Host), `origin` (`http://<host>:<port>`, seperti header `Origin`
@@ -416,6 +418,14 @@ self-check `--only read/filter/ --repeat 2`, commit spesifikasi dan hasil bersam
   ini DEV-23 Tier B) mewajibkan path `error_shape` utuh di `expect_same`; sebaliknya `error_shape` pada langkah
   ber-`deviation` hanya boleh dengan deviasi seperti itu. Aturan ini berlaku untuk DEV yang ditambah M2
   (DEV-18..DEV-23) tanpa perubahan harness: baris deviasi yang menghendakinya cukup menyebut `` `error_shape` ``.
+- `ignore: [{ path, deviation }]` (perbaikan review M2 RULE2-0/RULE2-2) untuk ketidakdeterministikan oracle yang
+  terbukti di satu key: setelah `capture`, key itu dibuang dari body KEDUA sisi dan member JSON-nya dipotong dari teks
+  `raw` (beserta komanya; spasi, escape, dan urutan key lain tetap dibandingkan byte demi byte), di semua mode
+  termasuk self-check. Sisa langkah dibandingkan ketat: selisih lain tetap `FAIL`, berbeda dengan `deviation` yang
+  memaafkan seluruh langkah. Path wajib berakar `body` dan berakhir di key objek (`[*]` boleh di tengah, `$keys`/`$len`
+  tidak), bukan langkah `HEAD`; `--check` mewajibkan baris `DEV-n` yang dirujuk ada, tidak dicabut, dan menyebut path
+  itu persis dalam backtick. Rujukannya ikut dicetak `--check` (`skenario#langkah ignore <path>`). Pemakai saat ini:
+  `read/meta/meta_v2_links` (`body.data.links[*].added`, DEV-22).
 - `--check` mencetak penghitung `read/**` (acceptance M2: ≥150 file dengan milestone ≤ M2, ≥100 tulisan tangan;
   plan U5): jumlah file per milestone dan berapa yang dibangkitkan (file berawalan `# DIHASILKAN`), lalu kumulatif
   ≤ Mn dengan jumlah tulisan tangan. Ringkasan run mencetak baris yang sama ditambah jumlah yang lulus (skenario
@@ -565,7 +575,7 @@ Aturan untuk penulis skenario:
 - `_server_messages` hanya di-parse di tingkat atas body.
 - `read/meta/meta_v2_links` (DEV-22): worker oracle yang membangun FormMeta DocType ber-`links` (`getdoctype` pertama
   setelah `FLUSHALL`, yaitu setelah pemulihan) mengirim `links[*].added` di v2 meta selama paling lama 600 detik (TTL
-  L1 `ClientCache`), worker lain tidak. Oracle vs Karat melaporkannya `DEV`; self-check yang dijalankan kurang dari
-  10 menit setelah run berpemulihan bisa gagal di skenario itu (dua sisi oracle mengenai worker berbeda). Tahap CI
-  `difftest` menjalankan self-check sebelum pemulihan, jadi hanya run berpemulihan sebelumnya yang dekat yang
-  mengganggu; ulangi setelah 10 menit.
+  L1 `ClientCache`), worker lain tidak. Sampai perbaikan review M2 RULE2-0 langkahnya ber-`deviation: DEV-22`, sehingga
+  self-check dalam 10 menit setelah run berpemulihan gagal acak (CI 20261208T012356Z) dan selisih lain di 17 v2 meta
+  itu ikut dimaafkan. Kini hanya `body.data.links[*].added` yang dibuang (`ignore`), jadi self-check deterministik
+  tanpa jeda dan sisa v2 meta dibandingkan ketat.

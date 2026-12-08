@@ -6,7 +6,8 @@
 //! `unordered`/`unordered_keys`, bandingkan setiap path `expect_same`, lalu `db_check`.
 //!
 //! `deviation` memaafkan selisih langkah (status `DEV`), kecuali: selisih `error_shape` (ADR 0002),
-//! body pada `HEAD`, kesalahan penulisan langkah, dan semua selisih pada self-check.
+//! body pada `HEAD`, kesalahan penulisan langkah, dan semua selisih pada self-check. `ignore` (setelah
+//! `capture`) membuang key body yang disebut dari kedua sisi di semua mode; sisa langkah tetap ketat.
 
 use crate::db::{self, DbError};
 use crate::diff::{Labels, diff_opt, drift};
@@ -318,6 +319,28 @@ impl Runner {
                         .push(format!("capture `{name}` di {}: {e}", side.target.label)),
                 }
             }
+        }
+
+        // `ignore`: key body tak deterministik di oracle dibuang dari kedua sisi (juga `raw`, juga self-check).
+        let mut ignored = Vec::with_capacity(step.ignore.len());
+        for ig in &step.ignore {
+            match ExpectPath::parse(&ig.path) {
+                Ok(p) if crate::ignore::valid_path(&p) => ignored.push(p),
+                Ok(_) => {
+                    hard_fail = true;
+                    rep.lines.push(format!(
+                        "ignore `{}`: harus berakar body dan berakhir di key",
+                        ig.path
+                    ));
+                }
+                Err(e) => {
+                    hard_fail = true;
+                    rep.lines.push(format!("ignore `{}`: {e}", ig.path));
+                }
+            }
+        }
+        for doc in &mut parsed {
+            crate::ignore::apply(doc, &ignored);
         }
 
         // Tahap 2 dan 3: masker lalu token.
@@ -977,6 +1000,79 @@ steps:
             "{:?}",
             same.steps[0].lines
         );
+    }
+
+    /// RULE2-0/RULE2-2 (review M2): `added` v2 meta hanya dari worker oracle yang baru membangun FormMeta. Dengan
+    /// `deviation` self-check gagal dan selisih lain ikut dimaafkan; `ignore` membuang key itu saja di semua mode.
+    #[tokio::test]
+    async fn ignore_strips_key_in_all_modes_and_keeps_rest_strict() {
+        const WITH_ADDED: &str = r#"{"data":{"name":"User","links":[{"link_doctype":"Contact","added":false,"group":"P"}]}}"#;
+        const WITHOUT: &str =
+            r#"{"data":{"name":"User","links":[{"link_doctype":"Contact","group":"P"}]}}"#;
+        const OTHER: &str =
+            r#"{"data":{"name":"User","links":[{"link_doctype":"Kontak","group":"P"}]}}"#;
+        const SPACED: &str =
+            r#"{"data": {"name":"User","links":[{"link_doctype":"Contact","group":"P"}]}}"#;
+        let ignore = r#"
+name: read/x
+steps:
+  - name: v2 meta
+    request: { method: GET, path: /api/v2/doctype/User/meta }
+    expect_same: [status, body, raw]
+    ignore: [{ path: "body.data.links[*].added", deviation: DEV-22 }]
+"#;
+        let deviation = r#"
+name: read/x
+steps:
+  - name: v2 meta
+    request: { method: GET, path: /api/v2/doctype/User/meta }
+    expect_same: [status, body, raw]
+    deviation: DEV-22
+"#;
+        // Self-check (oracle#1 dengan `added`, oracle#2 tanpa): deviation gagal, ignore lulus.
+        let r = run_pair(
+            fixed(200, WITH_ADDED, &[]),
+            fixed(200, WITHOUT, &[]),
+            deviation,
+            true,
+        )
+        .await;
+        assert_eq!(r.steps[0].status, StepStatus::Fail);
+        for self_check in [true, false] {
+            let r = run_pair(
+                fixed(200, WITH_ADDED, &[]),
+                fixed(200, WITHOUT, &[]),
+                ignore,
+                self_check,
+            )
+            .await;
+            assert_eq!(
+                r.steps[0].status,
+                StepStatus::Pass,
+                "{:?}",
+                r.steps[0].lines
+            );
+        }
+        // Selisih lain: deviation memaafkannya (DEV), ignore tidak (FAIL), di body maupun hanya di raw.
+        let r = run_pair(
+            fixed(200, WITH_ADDED, &[]),
+            fixed(200, OTHER, &[]),
+            deviation,
+            false,
+        )
+        .await;
+        assert_eq!(r.steps[0].status, StepStatus::Deviation);
+        for other in [OTHER, SPACED] {
+            let r = run_pair(
+                fixed(200, WITH_ADDED, &[]),
+                fixed(200, other, &[]),
+                ignore,
+                false,
+            )
+            .await;
+            assert_eq!(r.steps[0].status, StepStatus::Fail, "{other}");
+            assert!(r.failed());
+        }
     }
 
     #[tokio::test]

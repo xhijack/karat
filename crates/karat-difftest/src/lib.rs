@@ -10,6 +10,7 @@ pub mod encode;
 #[path = "gen.rs"]
 pub mod generator;
 pub mod http;
+pub mod ignore;
 pub mod normalize;
 pub mod path;
 pub mod property;

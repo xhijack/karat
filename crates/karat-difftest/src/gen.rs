@@ -138,9 +138,13 @@ pub struct MetaFile {
     /// DocType di kelompok ini dilewati.
     #[serde(default)]
     pub exclude: Option<String>,
-    /// `deviation` setiap langkah (docs/deviations.md), mis. DEV-22 untuk `links[*].added` v2.
+    /// `deviation` setiap langkah (docs/deviations.md): memaafkan seluruh selisih langkah.
     #[serde(default)]
     pub deviation: Option<String>,
+    /// `ignore` setiap langkah: key body tak deterministik di oracle yang dibuang dari kedua sisi, mis.
+    /// `body.data.links[*].added` (DEV-22) untuk v2 meta; sisa langkah tetap ketat.
+    #[serde(default)]
+    pub ignore: Vec<crate::scenario::Ignore>,
     /// Catatan tambahan untuk deskripsi.
     #[serde(default)]
     pub note: Option<String>,
@@ -333,6 +337,14 @@ impl MetaMatrix {
                 };
                 if let (Some(d), Value::Object(o)) = (&f.deviation, &mut step) {
                     o.insert("deviation".into(), json!(d));
+                }
+                if let (false, Value::Object(o)) = (f.ignore.is_empty(), &mut step) {
+                    let list: Vec<Value> = f
+                        .ignore
+                        .iter()
+                        .map(|i| json!({ "path": i.path, "deviation": i.deviation }))
+                        .collect();
+                    o.insert("ignore".into(), Value::Array(list));
                 }
                 step
             })
@@ -969,7 +981,7 @@ groups:
 files:
   - { stem: getdoctype_all, endpoint: getdoctype, parts: 3 }
   - { stem: meta_v2_all, endpoint: v2_meta, user: user_limited@example.com, exclude: links }
-  - { stem: meta_v2_links, endpoint: v2_meta, only: links, deviation: DEV-22 }
+  - { stem: meta_v2_links, endpoint: v2_meta, only: links, ignore: [{ path: "body.data.links[*].added", deviation: DEV-22 }] }
 "#,
         )
         .unwrap()
@@ -1050,12 +1062,11 @@ files:
         // Urutan `doctypes`, bukan urutan kelompok.
         let names: Vec<_> = links.steps.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, ["DocType", "User"]);
-        assert!(
-            links
-                .steps
-                .iter()
-                .all(|s| s.deviation.as_deref() == Some("DEV-22"))
-        );
+        // RULE2-2: tanpa `deviation` (selisih lain tetap FAIL), hanya `added` yang dibuang.
+        assert!(links.steps.iter().all(|s| s.deviation.is_none()
+            && s.ignore.len() == 1
+            && s.ignore[0].path == "body.data.links[*].added"
+            && s.ignore[0].deviation == "DEV-22"));
     }
 
     #[test]
