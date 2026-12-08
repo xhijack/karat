@@ -73,6 +73,12 @@ Temuan review M2 yang diverifikasi (batch 1), satu butir per temuan atau kelompo
   `"2026W€"`, `"2026-01-01 1é1"`) tidak lagi membuat `parse_iso_date`/`parse_iso_time` panik (pemotongan per byte,
   halaman 500 HTML, terjangkau Guest). Bentuk ISO hanya ASCII seperti `date.fromisoformat`; teks lain D-4
   S-QUERY-05 (dateutil, M5). Skenario M5 `read/filter_shape/between_non_ascii`.
+- STATE-1 (FR-AUTH-2, FR-META-3): jeda `RETRY_AFTER` 1 detik di `RedisBackend` dihapus. Satu koneksi yang putus
+  ke Redis yang sehat dulu membuat HDEL sesi saat logout dan HSET `csrf_token` saat `/desk` dilewati diam-diam (sid
+  yang sudah logout tetap hidup dari salinan Redis, cek CSRF mati untuk sesi itu). Kini setiap perintah mencoba
+  Redis, dan koneksi yang putus disambung ulang lalu perintahnya dikirim sekali lagi (redis-py
+  `ConnectionPool.get_connection`). Batas waktu sambung 1 detik/balasan 3 detik dicatat sebagai DEV-24. Uji
+  integrasi `cache_redis.rs:koneksi_putus_redis_sehat_perintah_tetap_sampai` (proxy TCP yang memutus koneksi).
 
 ### M1 (selesai 7 Desember 2026; Gate 1 diputuskan lanjut)
 

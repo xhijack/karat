@@ -8,9 +8,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use karat_core::cache::{CacheError, CacheKind, Invalidation, SiteCache};
-use karat_db::cache::{BUS_LIB_NAME, CacheHub, RETRY_AFTER, ping_url};
+use karat_db::cache::{BUS_LIB_NAME, CONNECT_TIMEOUT, CacheHub, ping_url};
 use serde_json::{Value as Json, json};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 fn redis_url() -> Option<String> {
@@ -294,9 +296,152 @@ async fn sambung_ulang_bus_menaikkan_all() {
     .await;
 }
 
+/// Proxy TCP uji di depan Redis Karat. [`DropProxy::drop_connections`] memutus koneksi yang sedang terbuka (seperti
+/// `timeout` Redis, NAT/LB yang memutus koneksi diam, `CLIENT KILL`, atau failover) sementara listener dan Redis tetap
+/// hidup, jadi hanya koneksi milik uji ini yang terdampak.
+struct DropProxy {
+    url: String,
+    conns: Arc<Mutex<Vec<TcpStream>>>,
+}
+
+impl DropProxy {
+    fn start(redis_url: &str) -> Self {
+        // `redis://[auth@]host:port[/db]`: alamat diganti alamat proxy, sisanya tetap.
+        let (scheme, rest) = redis_url.split_once("://").unwrap();
+        let (auth, rest) = rest.rsplit_once('@').map_or(("", rest), |(a, r)| (a, r));
+        let (upstream, path) = rest.split_once('/').map_or((rest, ""), |(h, p)| (h, p));
+        let upstream = upstream.to_owned();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let conns = Arc::new(Mutex::new(Vec::<TcpStream>::new()));
+        let registry = conns.clone();
+        std::thread::spawn(move || {
+            for inbound in listener.incoming() {
+                let Ok(inbound) = inbound else { return };
+                let Ok(outbound) = TcpStream::connect(&upstream) else {
+                    continue;
+                };
+                registry
+                    .lock()
+                    .unwrap()
+                    .extend([inbound.try_clone().unwrap(), outbound.try_clone().unwrap()]);
+                let pump = |mut from: TcpStream, mut to: TcpStream| {
+                    std::thread::spawn(move || {
+                        let _ = std::io::copy(&mut from, &mut to);
+                        let _ = to.shutdown(Shutdown::Both);
+                    });
+                };
+                pump(inbound.try_clone().unwrap(), outbound.try_clone().unwrap());
+                pump(outbound, inbound);
+            }
+        });
+        let auth = if auth.is_empty() {
+            String::new()
+        } else {
+            format!("{auth}@")
+        };
+        let path = if path.is_empty() {
+            String::new()
+        } else {
+            format!("/{path}")
+        };
+        Self {
+            url: format!("{scheme}://{auth}{addr}{path}"),
+            conns,
+        }
+    }
+
+    /// Putus semua koneksi yang sedang terbuka lewat proxy; koneksi baru tetap diterima.
+    async fn drop_connections(&self) {
+        for s in self.conns.lock().unwrap().drain(..) {
+            let _ = s.shutdown(Shutdown::Both);
+        }
+        // Koneksi diam yang putus: klien sempat melihat EOF sebelum perintah berikutnya (kasus `can_read()`
+        // redis-py `ConnectionPool.get_connection`).
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// STATE-1: koneksi yang putus sementara Redis sehat tidak boleh membuat perintah tulis/hapus sesudahnya dilewati.
+/// Upstream (redis-py 7.1.1 `ConnectionPool.get_connection`: `can_read()` -> `disconnect(); connect()`) menyambung
+/// ulang koneksi yang sudah ditutup sebelum mengirim perintah, jadi `frappe.cache.hdel("session", sid_hash)` di
+/// `sessions.py:delete_session` dan `hset` di `Session.update` tetap sampai ke Redis. Dulu jeda `RETRY_AFTER` 1 detik
+/// melewati semua perintah setelah kegagalan pertama: sid yang sudah logout tetap hidup dari salinan Redis dan
+/// `csrf_token` tidak pernah masuk ke salinan itu.
+#[tokio::test]
+async fn koneksi_putus_redis_sehat_perintah_tetap_sampai() {
+    let Some(url) = redis_url() else { return };
+    let proxy = DropProxy::start(&url);
+    let hub = CacheHub::new(&proxy.url);
+    let db = test_db();
+    let c = hub.site_cache(&db);
+    let mut direct = raw(&url).await;
+    let key = format!("{db}|session");
+    let exists = |conn: &mut redis::aio::MultiplexedConnection, field: &'static str| {
+        let mut conn = conn.clone();
+        let key = key.clone();
+        async move {
+            redis::cmd("HEXISTS")
+                .arg(&key)
+                .arg(field)
+                .query_async::<u64>(&mut conn)
+                .await
+                .unwrap()
+        }
+    };
+
+    // Logout: resume membaca sesi (HGET), lalu `delete_session` menghapus field-nya (HDEL).
+    c.hset(
+        "session",
+        "sid-logout",
+        &json!({"user": "user_limited@example.com"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(exists(&mut direct, "sid-logout").await, 1);
+    proxy.drop_connections().await;
+    assert_eq!(
+        c.hget::<Json>("session", "sid-logout").await.unwrap(),
+        Some(json!({"user": "user_limited@example.com"})),
+        "perintah pertama setelah putus disambung ulang lalu dikirim"
+    );
+    c.hdel("session", &["sid-logout"]).await.unwrap();
+    assert_eq!(exists(&mut direct, "sid-logout").await, 0);
+
+    // `/desk`: `Session.update(force)` menulis `csrf_token` ke salinan Redis setelah putus.
+    c.hset("session", "sid-desk", &json!({"user": "Administrator"}))
+        .await
+        .unwrap();
+    proxy.drop_connections().await;
+    let _ = c.hget::<Json>("session", "sid-desk").await.unwrap();
+    c.hset(
+        "session",
+        "sid-desk",
+        &json!({"user": "Administrator", "csrf_token": "t"}),
+    )
+    .await
+    .unwrap();
+    let stored: String = redis::cmd("HGET")
+        .arg(&key)
+        .arg("sid-desk")
+        .query_async(&mut direct)
+        .await
+        .unwrap();
+    assert_eq!(stored, r#"{"user":"Administrator","csrf_token":"t"}"#);
+
+    // Perintah lain (hapus pola, publish, hdel_names) juga tidak dilewati setelah putus.
+    proxy.drop_connections().await;
+    c.hdel_names(&["session"], "sid-desk").await.unwrap();
+    assert_eq!(exists(&mut direct, "sid-desk").await, 0);
+    proxy.drop_connections().await;
+    assert!(c.ping().await);
+    assert!(!hub.backend().is_down());
+    cleanup(&c).await;
+}
+
 /// Fail-open (M2-D3): Redis yang tidak terjangkau = cache miss / no-op untuk perintah yang upstream bungkus
-/// `suppress(ConnectionError)`, error untuk `rpush`/`llen`/`hgetall`; perintah berikutnya dalam [`RETRY_AFTER`]
-/// gagal seketika. Tidak butuh Redis.
+/// `suppress(ConnectionError)`, error untuk `rpush`/`llen`/`hgetall`. Koneksi yang ditolak tidak menunggu batas
+/// waktu, jadi perintah berikutnya tetap cepat walau setiap perintah mencoba Redis lagi. Tidak butuh Redis.
 #[tokio::test]
 async fn fail_open_saat_redis_tidak_terjangkau() {
     let url = "redis://127.0.0.1:1";
@@ -326,7 +471,11 @@ async fn fail_open_saat_redis_tidak_terjangkau() {
     for _ in 0..100 {
         assert_eq!(c.get::<Json>("k").await.unwrap(), None);
     }
-    assert!(started.elapsed() < RETRY_AFTER, "{:?}", started.elapsed());
+    assert!(
+        started.elapsed() < CONNECT_TIMEOUT,
+        "{:?}",
+        started.elapsed()
+    );
 }
 
 /// URL `redis_cache` yang tidak sah: fail-open, bukan panic.

@@ -275,7 +275,7 @@ pub fn glob_match(pattern: &[u8], s: &[u8]) -> bool;           // util.c:stringm
 
 | Item | Isi |
 | --- | --- |
-| `RedisBackend::new(url)` | `ConnectionManager` lazy (tanpa retry, sambung 1 detik, balasan 3 detik). Kegagalan koneksi = `CacheError::Connection`, perintah berikutnya gagal seketika selama `RETRY_AFTER` (1 detik); WARN sekali per putus, INFO saat tersambung lagi. URL tidak sah = fail-open + ERROR log |
+| `RedisBackend::new(url)` | `ConnectionManager` lazy (tanpa retry sambungan, sambung 1 detik, balasan 3 detik; DEV-24). Kegagalan koneksi = `CacheError::Connection`; setiap perintah selalu mencoba Redis (jeda `RETRY_AFTER` dihapus, temuan review STATE-1). Koneksi yang putus (`is_dropped`: pipa patah, reset, EOF; bukan ditolak/batas waktu) disambung ulang dan perintahnya dikirim sekali lagi, padanan redis-py `ConnectionPool.get_connection`. WARN sekali per putus, INFO saat tersambung lagi. URL tidak sah = fail-open + ERROR log |
 | `CacheHub::new(url)` | Backend + `EpochRegistry` (epoch per DB) + bus pub/sub (task latar, berhenti saat hub di-drop). `site_cache(db)`, `epochs(db)`, `stats()` (`connects`, `messages`), `bus_tag()` (`lib-ver` koneksi bus, `lib-name=karat-bus` di `CLIENT LIST`) |
 | Bus | `PSUBSCRIBE *\|karat:invalidate`; pesan menaikkan epoch jenisnya untuk DB itu (isi tak dikenal = `All`); setiap tersambung (pertama dan sesudah putus) dan saat putus: `All` untuk semua DB registri. `PING` keepalive 30 detik |
 | `ping_url(url)` | PING sekali tanpa klien permanen (`karat serve` mencatat WARN saat start bila gagal) |

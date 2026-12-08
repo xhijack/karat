@@ -9,7 +9,7 @@
 mod backend;
 mod bus;
 
-pub use backend::{CONNECT_TIMEOUT, RESPONSE_TIMEOUT, RETRY_AFTER, RedisBackend, redact_url};
+pub use backend::{CONNECT_TIMEOUT, RESPONSE_TIMEOUT, RedisBackend, redact_url};
 pub use bus::{BUS_LIB_NAME, BusStats, EpochRegistry};
 
 use karat_core::cache::{CacheEpochs, CacheError, CacheResult, SiteCache};

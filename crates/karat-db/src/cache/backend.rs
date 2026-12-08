@@ -2,27 +2,27 @@
 //! (padanan satu koneksi `frappe.cache` per proses, `utils/redis_wrapper.py:setup_cache`).
 //!
 //! Fail-open: kegagalan koneksi (ditolak, putus, batas waktu) dilaporkan sebagai `CacheError::Connection`, yang
-//! ditelan `SiteCache` seperti `suppress(redis.exceptions.ConnectionError)` upstream. Supaya Redis yang mati tidak
-//! menambah latensi setiap request, perintah langsung gagal selama [`RETRY_AFTER`] setelah kegagalan koneksi;
-//! sesudahnya satu perintah mencoba lagi (`ConnectionManager` menyambung ulang). Peringatan dicatat sekali per
-//! putus, dan sekali lagi (info) saat tersambung kembali.
+//! ditelan `SiteCache` seperti `suppress(redis.exceptions.ConnectionError)` upstream. Setiap perintah selalu
+//! mencoba Redis, seperti redis-py (tidak ada jeda "gagal seketika" setelah kegagalan: temuan STATE-1, jeda itu
+//! melewati HDEL/HSET sesi saat Redis sehat). Koneksi yang putus saat diam disambung ulang lalu perintahnya dikirim
+//! sekali lagi ([`is_dropped`]), padanan `ConnectionPool.get_connection` redis-py yang memeriksa `can_read()` dan
+//! menyambung ulang sebelum mengirim. Batas waktu sambung dan balasan adalah tambahan Karat (DEV-24). Peringatan
+//! dicatat sekali per putus, dan sekali lagi (info) saat tersambung kembali.
 
 use karat_core::BoxFuture;
 use karat_core::cache::{CacheBackend, CacheError, CacheResult, HashEntries};
 use redis::aio::{ConnectionManager, ConnectionManagerConfig};
 use redis::{Cmd, FromRedisValue, Pipeline, RedisError};
 use std::fmt;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-/// Batas waktu membuka koneksi TCP ke Redis.
+/// Batas waktu membuka koneksi TCP ke Redis. Upstream (redis-py, `socket_connect_timeout=None`) menunggu sampai OS
+/// menyerah; Karat memberi batas supaya Redis yang tidak menjawab menjadi cache miss (DEV-24).
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 /// Batas waktu satu balasan. Upstream (redis-py) tanpa batas; Karat memberi batas supaya Redis yang macet
-/// menjadi cache miss, bukan request yang menggantung.
+/// menjadi cache miss, bukan request yang menggantung (DEV-24). Perintah yang sudah terkirim tetap dijalankan Redis.
 pub const RESPONSE_TIMEOUT: Duration = Duration::from_secs(3);
-/// Jeda sebelum mencoba Redis lagi setelah kegagalan koneksi.
-pub const RETRY_AFTER: Duration = Duration::from_secs(1);
 /// `SCAN ... COUNT` dan ukuran potongan `UNLINK`.
 const SCAN_COUNT: usize = 1000;
 
@@ -31,7 +31,6 @@ pub struct RedisBackend {
     url: String,
     manager: Result<ConnectionManager, String>,
     down: AtomicBool,
-    retry_at: Mutex<Option<Instant>>,
 }
 
 impl fmt::Debug for RedisBackend {
@@ -58,6 +57,14 @@ pub(crate) fn is_connection_error(e: &RedisError) -> bool {
     e.is_io_error() || e.is_connection_refusal() || e.is_connection_dropped() || e.is_timeout()
 }
 
+/// Koneksi yang sudah tersambung lalu putus (pipa patah, reset, EOF), bukan sambungan yang ditolak atau batas waktu.
+/// `ConnectionManager` sudah memasang sambungan baru saat melaporkan error ini, jadi perintah boleh dikirim sekali
+/// lagi: padanan redis-py yang menyambung ulang koneksi mati sebelum dipakai. Koneksi yang putus setelah Redis
+/// menjalankan perintah tetapi sebelum balasan tiba juga masuk ke sini (perintah bisa berjalan dua kali; DEV-24).
+pub(crate) fn is_dropped(e: &RedisError) -> bool {
+    e.is_connection_dropped() && !e.is_connection_refusal()
+}
+
 impl RedisBackend {
     /// Klien lazy: belum ada koneksi sampai perintah pertama. URL yang tidak sah dicatat sebagai error dan
     /// diperlakukan seperti Redis yang tidak terjangkau (fail-open), supaya site tetap melayani dari DB.
@@ -78,7 +85,6 @@ impl RedisBackend {
             url: redact_url(url),
             manager,
             down: AtomicBool::new(false),
-            retry_at: Mutex::new(None),
         }
     }
 
@@ -92,21 +98,10 @@ impl RedisBackend {
     }
 
     fn connection(&self) -> CacheResult<ConnectionManager> {
-        let manager = self
-            .manager
+        self.manager
             .as_ref()
-            .map_err(|e| CacheError::Connection(format!("redis_cache tidak sah: {e}")))?;
-        let retry_at = match self.retry_at.lock() {
-            Ok(g) => *g,
-            Err(p) => *p.into_inner(),
-        };
-        if retry_at.is_some_and(|t| Instant::now() < t) {
-            return Err(CacheError::Connection(format!(
-                "Redis {} tidak terjangkau (dicoba lagi sebentar lagi)",
-                self.url
-            )));
-        }
-        Ok(manager.clone())
+            .cloned()
+            .map_err(|e| CacheError::Connection(format!("redis_cache tidak sah: {e}")))
     }
 
     fn observe<T>(&self, res: Result<T, RedisError>) -> CacheResult<T> {
@@ -115,11 +110,9 @@ impl RedisBackend {
                 if self.down.swap(false, Ordering::AcqRel) {
                     tracing::info!(url = %self.url, "Redis Karat tersambung lagi");
                 }
-                self.set_retry_at(None);
                 Ok(v)
             }
             Err(e) if is_connection_error(&e) => {
-                self.set_retry_at(Some(Instant::now() + RETRY_AFTER));
                 if !self.down.swap(true, Ordering::AcqRel) {
                     tracing::warn!(
                         url = %self.url,
@@ -133,22 +126,32 @@ impl RedisBackend {
         }
     }
 
-    fn set_retry_at(&self, at: Option<Instant>) {
-        match self.retry_at.lock() {
-            Ok(mut g) => *g = at,
-            Err(p) => *p.into_inner() = at,
+    /// Error koneksi putus pada percobaan pertama: catat lalu kirim sekali lagi ([`is_dropped`]).
+    fn retry_dropped<T>(&self, res: &Result<T, RedisError>) -> bool {
+        match res {
+            Err(e) if is_dropped(e) => {
+                tracing::debug!(url = %self.url, error = %e, "koneksi Redis Karat putus; disambung ulang");
+                true
+            }
+            _ => false,
         }
     }
 
     async fn query<T: FromRedisValue>(&self, cmd: Cmd) -> CacheResult<T> {
         let mut conn = self.connection()?;
-        let res = cmd.query_async::<T>(&mut conn).await;
+        let mut res = cmd.query_async::<T>(&mut conn).await;
+        if self.retry_dropped(&res) {
+            res = cmd.query_async::<T>(&mut conn).await;
+        }
         self.observe(res)
     }
 
     async fn query_pipe<T: FromRedisValue>(&self, pipe: Pipeline) -> CacheResult<T> {
         let mut conn = self.connection()?;
-        let res = pipe.query_async::<T>(&mut conn).await;
+        let mut res = pipe.query_async::<T>(&mut conn).await;
+        if self.retry_dropped(&res) {
+            res = pipe.query_async::<T>(&mut conn).await;
+        }
         self.observe(res)
     }
 
