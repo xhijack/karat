@@ -200,7 +200,17 @@ pub fn method_caller(ctx: &Ctx) -> Option<Arc<dyn MethodCaller>> {
     ctx.ext.get::<Arc<dyn MethodCaller>>().cloned()
 }
 
-/// `frappe.call(method, *args, **kwargs)` lewat [`MethodCaller`] di `ctx.ext`. Tanpa caller terpasang: D-4.
+/// Jembatan wajib yang tidak dipasang komposisi (`karat-cli` selalu mendaftarkan [`PermBridge`] dan [`AuthEvents`],
+/// pipeline selalu memasang [`MethodCaller`]): error internal 500 tanpa `_server_messages`, bukan D-4. Tidak ada fitur
+/// upstream yang belum di-port di jalur ini, jadi tidak ada baris stub; hanya terjangkau oleh uji atau router yang
+/// dirakit tanpa jembatan (penutupan M2, S15).
+pub fn missing(what: impl std::fmt::Display) -> FrappeError {
+    FrappeError::internal(format!(
+        "Karat: {what} belum terpasang (komposisi karat-cli)"
+    ))
+}
+
+/// `frappe.call(method, *args, **kwargs)` lewat [`MethodCaller`] di `ctx.ext`. Tanpa caller terpasang: [`missing`].
 pub async fn call_method(
     ctx: &mut Ctx,
     method: &str,
@@ -208,15 +218,15 @@ pub async fn call_method(
     kwargs: Map<String, Json>,
 ) -> MethodResult {
     let Some(caller) = method_caller(ctx) else {
-        return Err(FrappeError::not_implemented(format!(
-            "frappe.call {method} (MethodCaller belum terpasang)"
+        return Err(missing(format_args!(
+            "MethodCaller untuk frappe.call {method}"
         )));
     };
     caller.call(ctx, method, args, kwargs).await
 }
 
-/// `frappe.get_list` ber-permission lewat [`PermBridge::list_values`]; tanpa jembatan terpasang: D-4 dengan nama
-/// fitur pemanggil.
+/// `frappe.get_list` ber-permission lewat [`PermBridge::list_values`]; tanpa jembatan terpasang: [`missing`] dengan
+/// nama DocType.
 pub async fn list_values(
     ctx: &mut Ctx,
     doctype: &str,
@@ -224,15 +234,16 @@ pub async fn list_values(
     filters: &Json,
 ) -> FrappeResult<Option<Vec<karat_db::Row>>> {
     let Some(bridge) = perm_bridge(ctx) else {
-        return Err(FrappeError::not_implemented(format!(
-            "frappe.get_list {doctype} (PermBridge belum terpasang)"
+        return Err(missing(format_args!(
+            "PermBridge untuk frappe.get_list {doctype}"
         )));
     };
     bridge.list_values(ctx, doctype, fields, filters).await
 }
 
 /// `Meta.get_masked_fields(parenttype)` session user lewat [`PermBridge::masked_fields`]. Tanpa jembatan: `[]` bila
-/// user Administrator atau meta tidak punya field ber-`mask` (hasil upstream untuk user mana pun), selain itu D-4.
+/// user Administrator atau meta tidak punya field ber-`mask` (hasil upstream untuk user mana pun), selain itu
+/// [`missing`].
 pub async fn masked_fields(
     ctx: &mut Ctx,
     meta: &karat_core::DocMeta,
@@ -244,8 +255,8 @@ pub async fn masked_fields(
     if ctx.user == "Administrator" || !meta.fields.iter().any(|f| f.truthy("mask")) {
         return Ok(Vec::new());
     }
-    Err(FrappeError::not_implemented(format!(
-        "masked_fields {} (PermBridge belum terpasang)",
+    Err(missing(format_args!(
+        "PermBridge untuk masked_fields {}",
         meta.name
     )))
 }
@@ -374,7 +385,7 @@ mod tests {
     }
 
     /// `masked_fields` lewat jembatan; tanpa jembatan hanya jawaban yang sama untuk user mana pun (Administrator, meta
-    /// tanpa field ber-`mask`) yang dijawab, selain itu D-4.
+    /// tanpa field ber-`mask`) yang dijawab, selain itu error internal komposisi.
     #[tokio::test]
     async fn masked_fields_lewat_jembatan() {
         let mut meta = karat_core::DocMeta::new("KT Types");
@@ -393,9 +404,11 @@ mod tests {
             .into_iter()
             .collect(),
         ));
+        let err = masked_fields(&mut c, &meta, None).await.unwrap_err();
+        assert_eq!(err.exc, ExcType::Exception);
         assert_eq!(
-            masked_fields(&mut c, &meta, None).await.unwrap_err().exc,
-            ExcType::NotImplementedError
+            err.message,
+            "Karat: PermBridge untuk masked_fields KT Types belum terpasang (komposisi karat-cli)"
         );
         let mut admin = ctx();
         admin.set_user("Administrator", Some("System User".into()));
@@ -429,24 +442,26 @@ mod tests {
     #[tokio::test]
     async fn install_dan_does_not_exist() {
         let mut c = ctx();
-        // Tanpa jembatan: error asal, D-4 untuk pemanggil yang wajib.
+        // Tanpa jembatan: error asal; pemanggil yang wajib mendapat error internal komposisi (bukan D-4).
         let err = FrappeError::throw(ExcType::DoesNotExistError, "DocType X not found")
             .with_doctype("DocType");
         let out = handle_does_not_exist_error(&mut c, err.clone()).await;
         assert_eq!(out.exc, ExcType::DoesNotExistError);
+        let no_caller = call_method(&mut c, "frappe.client.get_list", vec![], Map::new())
+            .await
+            .unwrap_err();
+        assert_eq!(no_caller.exc, ExcType::Exception);
+        assert_eq!(no_caller.http_status_code(), 500);
         assert_eq!(
-            call_method(&mut c, "frappe.client.get_list", vec![], Map::new())
-                .await
-                .unwrap_err()
-                .exc,
-            ExcType::NotImplementedError
+            no_caller.message,
+            "Karat: MethodCaller untuk frappe.call frappe.client.get_list belum terpasang (komposisi karat-cli)"
         );
         assert_eq!(
             list_values(&mut c, "Kanban Board", &["field_name"], &Json::Null)
                 .await
                 .unwrap_err()
                 .exc,
-            ExcType::NotImplementedError
+            ExcType::Exception
         );
 
         let mut reg = Registry::new();
