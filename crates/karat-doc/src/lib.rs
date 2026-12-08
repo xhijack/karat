@@ -37,6 +37,7 @@ pub mod save;
 pub mod serialize;
 pub mod shadow;
 pub mod validate;
+pub mod validators;
 pub mod version;
 
 use indexmap::IndexMap;
