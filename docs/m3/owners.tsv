@@ -220,3 +220,34 @@ S16	docs/m3/interfaces.md	versi final
 # --- Gerbang integrasi antargelombang (tahap G<N>, scripts/commit-own.sh -s G<N>) ---
 G1	*	Gerbang 1 (integrasi gelombang 1): hanya perbaikan integrasi kecil dan docs/m3/handoff-wave1.md; ditambah G1 dengan izin orchestrator
 G2	*	Gerbang 2 (integrasi gelombang 2): hanya perbaikan integrasi kecil dan docs/m3/handoff-wave2.md; ditambah G2 dengan izin orchestrator
+
+# --- Gelombang 3: penugasan orchestrator 8 Desember 2026 (docs/m3/handoff-keputusan.md bagian "Adendum orchestrator") ---
+# S6 lanjutan (K5) memakai baris S6 yang sudah ada (oracle/scripts/*, crates/karat-doc/data/*, controller.rs, tests/core_controllers.rs).
+S12	crates/karat-doc/src/lifecycle.rs	K6 (internal_use menggantikan hardcode Version) dan penanda backlinks/get_link_to_form; setelah K5
+S12	crates/karat-doc/src/controller.rs	K6: internal_with dan registrasi Comment sempit; setelah K5
+S12	crates/karat-doc/src/dispatch.rs	K6: controller_for cabang Internal
+S12	crates/karat-doc/src/flags.rs	K6: DocFlags::internal_use
+S12	crates/karat-doc/src/version.rs	K6: hanya internal_use di save_version bila S11 belum memasangnya
+S12	crates/karat-doc/src/comment.rs	K6: controller Comment sempit (baru)
+S12	crates/karat-doc/tests/hook_order.rs	K6: kasus hapus
+S12	crates/karat-doc/tests/data/hook_order.oracle.txt	K6: rekam ulang dengan kasus hapus
+S12	oracle/scripts/record_hook_order.py	K6: kasus hapus
+S12	oracle/scripts/record_hook_order.sh	K6: kasus hapus
+S12	crates/karat-doc/tests/controller_internal.rs	K6: uji unit controller_for (baru, opsional)
+S17	crates/karat-core/tests/html_oracle.rs	K1
+S17	crates/karat-core/src/html/mod.rs	K1: komentar modul saja
+S17	crates/karat-doc/src/validate.rs	K2: guard __Auth baris child asing
+S17	crates/karat-doc/tests/child_db.rs	K3: uji DB __Auth dan induk submitted
+S17	crates/karat-doc/src/db.rs	K13: nilai list/dict (S-DOC-07)
+S17	crates/karat-doc/src/child.rs	K13: db_param list/dict (S-DOC-07)
+S17	crates/karat-doc/src/single.rs	K13: nilai list/dict (S-DOC-07)
+S17	crates/karat-doc/tests/*	K13: uji DB baru untuk nilai list/dict
+S17	scenarios/write/validate/*	K13: skenario nilai list/dict (file baru saja)
+S18	crates/karat-difftest/src/*	K12 (urutan os.listdir) dan K14 (tabSessions di dbdiff penuh)
+S18	crates/karat-difftest/tests/*	K12, K14
+S18	scenarios/write/dbdiff.yaml	K14
+S18	scenarios/read/getpage_variants.yaml	K12: hanya anotasi normalisasi urutan
+S18	scenarios/read/meta/*	K12: hanya anotasi normalisasi urutan
+S18	docs/difftest.md	K12, K14: bagian normalisasi lingkungan
+S15	scenarios/write/child/move_row.yaml	K3 bagian move_row (setelah S13)
+S16	crates/karat-cli/tests/stub_registry.rs	K8: gerbang KARAT_STUB_GATE

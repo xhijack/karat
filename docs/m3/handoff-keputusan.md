@@ -344,3 +344,83 @@ Dua hal berikut tidak menambah pertanyaan. Keduanya pemberitahuan dari `catatan`
   delegasi 8 Desember; persetujuan akhirnya tetap milik user.
 - Pengecualian biaya bernama S-DOC-13, S-DOC-15, dan S-DOC-20 (ADR 0003) diajukan ke user di Gate 2 SPEC (penutupan
   M4): port, deviasi, atau tetap fail-closed sebagai pengecualian.
+
+## Adendum orchestrator: penugasan gelombang 3 dan keputusan isu Gerbang 2 (8 Desember 2026)
+
+Ditulis setelah [handoff-wave2.md](handoff-wave2.md) bagian 10. Semua butir di bawah adalah keputusan orchestrator atas
+delegasi user ("yang M3 pilihkan yang terbaik") dan mengikat tahap gelombang 3. Baris kepemilikannya ada di
+[owners.tsv](owners.tsv) blok "Gelombang 3".
+
+### Penugasan
+
+| Tahap | Butir | Catatan |
+| --- | --- | --- |
+| S6 lanjutan | K5 | Berjalan pertama di jalurnya; S12 mulai setelah K5 masuk HEAD |
+| S11 | Rencana S11 + `DocFlags::internal_use` di `save_version` bila K6 sudah masuk | Bila belum, biarkan; S12 memasangnya |
+| S12 | Rencana S12 + K6 + baris DEV-29 di `docs/deviations.md` (dicadangkan, belum ditulis) | Owners.tsv memberi S12 hunk K6 di file S6/S11/S1 |
+| S13 | Rencana S13 + K7 | P1 Karat wajib 50/50 dengan pemanasan; keadaan dingin tidak lebih buruk dari oracle |
+| S14 | Rencana S14 | Termasuk `set_local_name` baris child (`write/child/savedocs_rows`) |
+| S17 (baru) | K1, K2, K3 bagian uji DB, K13 | Commit `-s S17`; port 18217, DB `karat_m3s17` |
+| S18 (baru) | K12, K14 | Commit `-s S18`; port 18218, DB `karat_m3s18` |
+| S15 | Rencana S15 + K3 bagian `move_row` + K4 | Setelah S13 (`move_row` memakai REST) |
+| S16 | Rencana S16 + K8, K9, K10 final, K16 | Terakhir |
+
+### K12. Urutan `os.listdir` di difftest (isu Gerbang 2 "urutan `os.listdir`")
+
+- **Keputusan**: normalisasi di harness, bukan perubahan Karat dan bukan DEV. `AppFiles::list_dir` Karat sudah
+  setara `os.listdir` pada filesystem tempat Karat membaca app; urutan `os.listdir` tidak dispesifikasikan Python dan
+  bergantung pada filesystem. Oracle membaca lapisan image lewat overlayfs. Dugaan Gerbang 2: direktori yang mengalami
+  copy-up (mis. `__pycache__` ditulis setelah container restart) berganti urutan baca. Akibatnya urutan oracle sendiri
+  tidak stabil antar-restart, jadi merekam urutan oracle untuk ditiru Karat ditolak.
+- **Langkah**:
+  1. Buktikan dulu dugaan itu (hanya baca): `os.listdir` di container oracle untuk direktori terkait, isi lapisan atas
+     (`docker diff`), dan urutan `read_dir` di `var/apps`. Bila dugaan salah dan urutan oracle ternyata stabil serta bisa
+     diturunkan, laporkan sebelum memilih jalan lain.
+  2. Tambah normalisasi sempit di `karat-difftest`: hanya untuk nilai yang urutannya berasal dari `os.listdir` (kunci
+     `__templates`, urutan template di `script` halaman `print-format-builder`, dan tempat lain yang ditemukan), dalam
+     bentuk opsi skenario eksplisit per path. Normalisasi tetap harus mendeteksi item hilang, item tambahan, dan isi
+     berbeda (uji unit wajib).
+  3. Catat kelas noise lingkungan ini di `docs/difftest.md`.
+- **Selesai bila**: `read/getpage_variants` dan `read/meta/getdoctype_all_1` lulus oracle vs Karat, self-check `read/`
+  tetap lulus, dan uji unit menunjukkan normalisasi gagal bila satu template hilang atau berubah.
+
+### K13. Nilai list/dict sebagai nilai kolom (sisa S-DOC-07)
+
+- **Keputusan**: di-port di M3; baris S-DOC-07 dihapus. Himpunan ID penerus U2 tertutup, jadi tidak ada ID baru.
+- **Langkah**:
+  - Teliti perilaku oracle untuk list dan dict di kolom induk, baris child, dan Single. Upstream meneruskan nilai ke
+    escape MySQLdb: `db.rs:34`, `child.rs:537` (`db_param`), dan `single.rs:30`.
+  - Tiru respons dan efek DB-nya persis, termasuk kelas error dan pesan.
+  - Tulis skenario baru di `scenarios/write/validate/` lewat savedocs (REST tulis baru ada setelah S13) dan uji DB.
+- **Bila tidak bisa di-port setia** (perilaku bergantung pada detail MySQLdb yang tidak bisa direproduksi): laporkan
+  dengan opsi. Jangan membuat ID stub baru.
+
+### K14. `tabSessions` di dbdiff penuh
+
+- **Keputusan**: normalisasi di dbdiff penuh, setara masker skenario.
+  - `sid` dipetakan ke placeholder konsisten per sisi, berurut sesuai urutan baris.
+  - Di dalam `sessiondata`, timestamp dinormalisasi seperti `<TSn>` dan `session_ip` seperti `<CLIENT_IP>`.
+  - Aturannya hanya berlaku untuk `tabSessions` dan tercatat di `scenarios/write/dbdiff.yaml` dan `docs/difftest.md`.
+  - Kolom lain dan jumlah baris tetap dibandingkan.
+- **Selesai bila**: uji unit menunjukkan sesi tambahan atau `user` berbeda tetap terdeteksi, dan dbdiff penuh tidak lagi
+  gagal karena `tabSessions` saja.
+
+### K15. Bacaan meta dingin di transaksi (isu Gerbang 2)
+
+- **Keputusan**: tidak diubah di M3. Upstream berperilaku sama saat Redis kosong; oracle sendiri 43/50 pada P1 dingin.
+- **Syarat** (diukur S13): Karat dalam keadaan dingin (`DIFFTEST_PARALLEL_WARMUP=0`) tidak lebih buruk dari oracle. Bila
+  lebih buruk, S13 melapor dan orchestrator memutuskan pemindahan loader `karat-meta` ke koneksi lepas.
+
+### K16. `interfaces.md` mengejar HEAD (isu Gerbang 2)
+
+S16, bersama K10 final, mencatat fungsi lintas tahap yang sudah ada di HEAD:
+
+- `shadow::path_for_action`;
+- `dispatch::set_tracer`;
+- `db::db_update_filtered`;
+- `defaults::new_child_template`;
+- tambahan `child.rs` (handoff-wave2 bagian 6);
+- `karat_auth::user::get_user_info_detached`;
+- antarmuka gelombang 3.
+
+Bagian S-DOC-04 "Link ke DocType virtual" dipindah ke S-DOC-16 oleh S16 (K8).
