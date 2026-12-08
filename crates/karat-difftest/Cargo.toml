@@ -10,6 +10,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# M3 S3 (docs/m3/plan.md, H2/H7): `session::hash_sid` untuk masker `<SID_HASH>` dan `crypto::fernet_decrypt` untuk
+# `db_check.decrypt` (`__Auth.password`), supaya harness memakai port yang sama dengan Karat.
+karat-auth = { path = "../karat-auth" }
 anyhow.workspace = true
 bytes = "1"
 clap.workspace = true

@@ -8,25 +8,135 @@
 //! `deviation` memaafkan selisih langkah (status `DEV`), kecuali: selisih `error_shape` (ADR 0002),
 //! body pada `HEAD`, kesalahan penulisan langkah, dan semua selisih pada self-check. `ignore` (setelah
 //! `capture`) membuang key body yang disebut dari kedua sisi di semua mode; sisa langkah tetap ketat.
+//!
+//! Tambahan M3 (tahap S3, docs/m3/plan.md M3-D12, docs/m3/suite.md H1-H5/H7):
+//!
+//! - `${uniq}` per eksekusi skenario: sama di kedua sisi oracle vs Karat, `<uniq>a`/`<uniq>b` pada self-check dan
+//!   keduanya disamarkan `<UNIQ>` di kedua sisi.
+//! - Masker nilai per sisi: `sha256(sid)` `<SID_HASH>`, IP klien `<CLIENT_IP>` (dipelajari dari `tabUser.last_ip`
+//!   setelah login setup bila skenario punya `db_check`), nama DB `<DB>`. Dump `db_check` ikut dimasker.
+//! - `volatile` (hanya self-check, atau `DIFFTEST_VOLATILE=always`): kecocokan regex skenario → `<Sn>`.
+//! - `db_check.settle`: tunggu antrean job RQ oracle idle (hanya baca, `docker compose exec redis-queue`), lalu
+//!   ulang dump sampai kedua sisi sama atau batas waktu habis.
+//! - `db_check.decrypt`: token Fernet didekripsi dengan `encryption_key` site sebelum diurutkan dan dibandingkan.
+//! - `isolation: reset` belum dijalankan (tahap S4): dilaporkan sebagai kegagalan setup, tidak pernah lulus.
 
-use crate::db::{self, DbError};
+use crate::db::{self, DbError, DumpRow};
 use crate::diff::{Labels, diff_opt, drift};
 use crate::encode::{form_body, query_string, request_target};
 use crate::http::{CookieJar, HttpRequest, HttpResponse, Target, send};
 use crate::normalize::{
-    SideNorm, build_doc, mask, normalize_pair, placeholders_in, sort_keys_at, sort_unordered,
+    Bound, SideNorm, apply_volatile, build_doc, mask, mask_plain, normalize_pair, placeholders_in,
+    sort_keys_at, sort_unordered,
 };
 use crate::path::{ExpectPath, Root};
-use crate::scenario::{Capture, DbCheck, Loaded, Scenario, Step, default_password};
+use crate::scenario::{Capture, DbCheck, Isolation, Loaded, Scenario, Step, default_password};
 use crate::template::{Vars, render_str, render_value, value_text};
 use indexmap::IndexMap;
+use regex::Regex;
 use serde_json::{Value, json};
 use sqlx::mysql::{MySqlConnectOptions, MySqlConnection};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Toleransi pergeseran timestamp bawaan (detik).
 pub const DEFAULT_TS_TOLERANCE: u64 = 300;
+
+/// Jeda antar dump saat `settle` mengulang.
+pub const DEFAULT_SETTLE_POLL: Duration = Duration::from_millis(250);
+
+/// Jeda antar dua pembacaan antrean job oracle; idle berarti dua pembacaan berturut-turut nol (RQ 2.6 `BLPOP`
+/// multi-antrean memindah job sebelum mencatatnya di `rq:wip:*`).
+const JOBS_IDLE_GAP: Duration = Duration::from_millis(200);
+
+/// Batas waktu satu perintah `docker compose exec`.
+const DOCKER_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Proyek compose oracle bawaan (`oracle/compose.yaml`, `make oracle-up`).
+pub const DEFAULT_ORACLE_COMPOSE: &str = "karat-oracle";
+
+/// Jumlah job RQ oracle yang belum selesai: panjang list `rq:queue:*` (termasuk `…:intermediate` RQ 2.x) dan
+/// anggota `rq:wip:*` (StartedJobRegistry). Hanya perintah baca (`SCAN`, `TYPE`, `LLEN`, `ZCARD`).
+const JOBS_SCRIPT: &str = r#"n=0
+for k in $(redis-cli --scan --pattern 'rq:queue:*'); do
+  [ "$(redis-cli type "$k")" = list ] && n=$((n + $(redis-cli llen "$k")))
+done
+for k in $(redis-cli --scan --pattern 'rq:wip:*'); do
+  [ "$(redis-cli type "$k")" = zset ] && n=$((n + $(redis-cli zcard "$k")))
+done
+echo "$n""#;
+
+/// Dump palsu untuk uji runner: `(sisi, tabel, where) -> baris` (belum diurutkan ulang).
+pub type FakeDb =
+    Arc<dyn Fn(usize, &str, Option<&str>) -> Result<Vec<DumpRow>, DbError> + Send + Sync>;
+
+/// Pembaca antrean job palsu untuk uji runner: jumlah job tertunda.
+pub type FakeJobs = Arc<dyn Fn() -> Result<u64, String> + Send + Sync>;
+
+/// Sumber dump `db_check`.
+#[derive(Clone)]
+pub enum DbSource {
+    /// Koneksi MariaDB dari [`Config::a_db`]/[`Config::b_db`].
+    Mysql,
+    Fake(FakeDb),
+}
+
+/// Cara menunggu job asinkron oracle sebelum `settle`.
+#[derive(Clone)]
+pub enum JobsProbe {
+    /// Tidak menunggu (`DIFFTEST_ORACLE_JOBS=off`): `settle` hanya mengulang dump sampai sama.
+    Off,
+    /// `docker compose -p <Options::oracle_compose> exec -T redis-queue sh -c …` (hanya baca).
+    Docker,
+    Fake(FakeJobs),
+}
+
+/// Opsi runner di luar [`Config`] (dibaca dari env oleh [`Options::from_env`]; uji memasang tiruan).
+#[derive(Clone)]
+pub struct Options {
+    /// Awalan `${uniq}`; runner menambah nomor eksekusi skenario.
+    pub uniq_base: String,
+    pub db: DbSource,
+    pub jobs: JobsProbe,
+    /// Proyek compose oracle untuk pembaca antrean job dan cadangan `encryption_key` (`None`: tanpa docker).
+    pub oracle_compose: Option<String>,
+    /// `encryption_key` untuk `decrypt`; `None` = cari otomatis (lihat [`Runner::encryption_key`]).
+    pub encryption_key: Option<String>,
+    /// `volatile` juga di oracle vs Karat (`DIFFTEST_VOLATILE=always`, untuk run tanpa pemulihan oracle; CI tidak
+    /// memakainya).
+    pub volatile_always: bool,
+    pub settle_poll: Duration,
+}
+
+impl Options {
+    /// Dari env: `DIFFTEST_ORACLE_JOBS` (`off`), `DIFFTEST_ORACLE_COMPOSE` (bawaan `karat-oracle`),
+    /// `DIFFTEST_ENCRYPTION_KEY`, `DIFFTEST_VOLATILE` (`always`).
+    pub fn from_env(run_id: &str) -> Self {
+        let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        Self {
+            uniq_base: uniq_base(run_id, std::process::id()),
+            db: DbSource::Mysql,
+            jobs: if env("DIFFTEST_ORACLE_JOBS").as_deref() == Some("off") {
+                JobsProbe::Off
+            } else {
+                JobsProbe::Docker
+            },
+            oracle_compose: Some(
+                env("DIFFTEST_ORACLE_COMPOSE").unwrap_or_else(|| DEFAULT_ORACLE_COMPOSE.to_owned()),
+            ),
+            encryption_key: env("DIFFTEST_ENCRYPTION_KEY"),
+            volatile_always: env("DIFFTEST_VOLATILE").as_deref() == Some("always"),
+            settle_poll: DEFAULT_SETTLE_POLL,
+        }
+    }
+}
+
+/// Awalan `${uniq}`: `run_id` (detik Unix) lalu pid 5 digit, supaya dua proses yang mulai di detik yang sama
+/// (agen paralel terhadap oracle hidup) tidak bertabrakan. Hanya digit: aman untuk nama, kunci seri, dan URL.
+pub fn uniq_base(run_id: &str, pid: u32) -> String {
+    format!("{run_id}{:05}", pid % 100_000)
+}
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -82,32 +192,78 @@ struct Side {
     jar: CookieJar,
     vars: Vars,
     norm: SideNorm,
+    /// Masker nilai sisi (`<UNIQ>`, `<DB>`, `<CLIENT_IP>`) yang dipasang ulang oleh [`Side::reset_norm`].
+    value_masks: Vec<(String, &'static str, Bound)>,
+    volatile: Option<Regex>,
+}
+
+/// Bahan [`Side::new`] yang ditentukan runner per eksekusi skenario.
+struct SideSetup<'a> {
+    run_id: &'a str,
+    /// `${uniq}` sisi ini.
+    uniq: &'a str,
+    /// Nilai `${uniq}` yang disamarkan `<UNIQ>` di sisi ini (self-check: kedua sisi; oracle vs Karat: tidak ada).
+    uniq_masks: &'a [String],
+    db_name: Option<String>,
+    volatile: Option<Regex>,
 }
 
 impl Side {
-    fn new(target: &Target, sc: &Scenario, run_id: &str) -> Self {
-        let mut vars: Vars = sc.vars.clone();
+    fn new(target: &Target, sc: &Scenario, setup: &SideSetup<'_>) -> Result<Self, String> {
+        let mut vars = Vars::new();
         vars.insert("host".into(), json!(target.host));
         vars.insert("origin".into(), json!(target.origin));
         vars.insert("user".into(), json!(sc.user()));
-        vars.insert("run_id".into(), json!(run_id));
-        Self {
+        vars.insert("run_id".into(), json!(setup.run_id));
+        vars.insert("uniq".into(), json!(setup.uniq));
+        // `vars` skenario di-render berurutan: boleh memakai variabel bawaan (`e2e-${uniq}-x`) dan sebelumnya.
+        for (name, value) in &sc.vars {
+            if crate::scenario::BUILTIN_VARS.contains(&name.as_str()) {
+                continue; // ditolak `--check`; variabel bawaan menang seperti sebelum M3
+            }
+            let v = render_value(value, &vars).map_err(|e| format!("vars.{name}: {e}"))?;
+            vars.insert(name.clone(), v);
+        }
+        let mut value_masks: Vec<(String, &'static str, Bound)> = setup
+            .uniq_masks
+            .iter()
+            .map(|u| (u.clone(), "<UNIQ>", Bound::None))
+            .collect();
+        if let Some(db) = &setup.db_name {
+            value_masks.push((db.clone(), "<DB>", Bound::Ident));
+        }
+        let mut side = Self {
             target: target.clone(),
             jar: CookieJar::default(),
             vars,
-            norm: SideNorm::new(&target.host, &target.origin),
-        }
+            norm: SideNorm::default(),
+            value_masks,
+            volatile: setup.volatile.clone(),
+        };
+        side.reset_norm();
+        Ok(side)
     }
 
-    /// Normalisasi baru (placeholder mulai dari 1 lagi) dengan cookie jar yang sama; `sid` tetap rahasia.
+    /// Normalisasi baru (placeholder mulai dari 1 lagi) dengan cookie jar yang sama; `sid` dan masker nilai sisi tetap.
     fn reset_norm(&mut self) {
         self.norm = SideNorm::new(&self.target.host, &self.target.origin);
         if let Some(sid) = self.jar.get("sid") {
-            self.norm.add_secret(sid, "<SID>");
+            self.norm.add_sid(sid);
         }
+        for (v, ph, bound) in &self.value_masks {
+            self.norm.add_value_mask(v, ph, *bound);
+        }
+        self.norm.set_volatile(self.volatile.clone());
     }
 
-    /// Terapkan `Set-Cookie` respons ke jar; nilai `sid` menjadi rahasia `<SID>`.
+    /// Masker nilai baru yang bertahan selama skenario (mis. IP klien setelah login).
+    fn add_value_mask(&mut self, value: &str, placeholder: &'static str, bound: Bound) {
+        self.norm.add_value_mask(value, placeholder, bound);
+        self.value_masks
+            .push((value.to_owned(), placeholder, bound));
+    }
+
+    /// Terapkan `Set-Cookie` respons ke jar; nilai `sid` menjadi rahasia `<SID>` (dan `sha256`-nya `<SID_HASH>`).
     fn absorb_cookies(&mut self, resp: &HttpResponse) {
         for (k, v) in &resp.headers {
             if k.eq_ignore_ascii_case("set-cookie") {
@@ -117,7 +273,7 @@ impl Side {
                     .and_then(|r| r.split(';').next())
                     .filter(|s| !s.is_empty())
                 {
-                    self.norm.add_secret(sid, "<SID>");
+                    self.norm.add_sid(sid);
                 }
             }
         }
@@ -141,19 +297,82 @@ impl Session {
 /// Pelaksana skenario; menyimpan koneksi DB untuk `db_check` selama satu run.
 pub struct Runner {
     cfg: Config,
+    opts: Options,
     conns: [Option<MySqlConnection>; 2],
+    /// Nomor eksekusi skenario berikutnya (bagian `${uniq}`).
+    seq: u64,
+    /// `encryption_key` hasil pencarian pertama (`decrypt`).
+    key: Option<Result<String, String>>,
 }
 
 impl Runner {
     pub fn new(cfg: Config) -> Self {
+        let opts = Options::from_env(&cfg.run_id);
+        Self::with_options(cfg, opts)
+    }
+
+    pub fn with_options(cfg: Config, opts: Options) -> Self {
         Self {
             cfg,
+            opts,
             conns: [None, None],
+            seq: 0,
+            key: None,
         }
     }
 
     pub fn config(&self) -> &Config {
         &self.cfg
+    }
+
+    /// Kedua sisi untuk satu eksekusi skenario: `${uniq}` baru, masker `<UNIQ>`/`<DB>`, dan `volatile`.
+    fn new_sides(&mut self, sc: &Scenario) -> Result<[Side; 2], String> {
+        self.seq += 1;
+        let uniq = format!("{}{}", self.opts.uniq_base, self.seq);
+        let (ua, ub, masks) = if self.cfg.self_check {
+            let (a, b) = (format!("{uniq}a"), format!("{uniq}b"));
+            let m = vec![a.clone(), b.clone()];
+            (a, b, m)
+        } else {
+            (uniq.clone(), uniq, Vec::new())
+        };
+        let volatile =
+            if (self.cfg.self_check || self.opts.volatile_always) && !sc.volatile.is_empty() {
+                let joined = sc
+                    .volatile
+                    .iter()
+                    .map(|r| format!("(?:{r})"))
+                    .collect::<Vec<_>>()
+                    .join("|");
+                Some(Regex::new(&joined).map_err(|e| format!("volatile: {e}"))?)
+            } else {
+                None
+            };
+        let db_a = self.cfg.a_db.as_ref().and_then(db::database_name);
+        let db_b = self.cfg.b_db.as_ref().and_then(db::database_name);
+        let a = Side::new(
+            &self.cfg.a,
+            sc,
+            &SideSetup {
+                run_id: &self.cfg.run_id,
+                uniq: &ua,
+                uniq_masks: &masks,
+                db_name: db_a,
+                volatile: volatile.clone(),
+            },
+        )?;
+        let b = Side::new(
+            &self.cfg.b,
+            sc,
+            &SideSetup {
+                run_id: &self.cfg.run_id,
+                uniq: &ub,
+                uniq_masks: &masks,
+                db_name: db_b,
+                volatile,
+            },
+        )?;
+        Ok([a, b])
     }
 
     pub async fn run(&mut self, l: &Loaded) -> ScenarioReport {
@@ -167,10 +386,21 @@ impl Runner {
             setup_error: None,
             steps: Vec::new(),
         };
-        let mut sides = [
-            Side::new(&self.cfg.a, sc, &self.cfg.run_id),
-            Side::new(&self.cfg.b, sc, &self.cfg.run_id),
-        ];
+        if sc.isolation() == Isolation::Reset {
+            // H8 (tahap S4): butuh DB pristine dan pemulihan; tanpa itu skenario tidak boleh menyentuh counter
+            // bersama oracle hidup. Dilaporkan sebagai kegagalan supaya exit tidak hijau palsu.
+            report.setup_error = Some(
+                "TIDAK-DIJALANKAN: isolation: reset belum didukung runner (tahap S4)".to_owned(),
+            );
+            return report;
+        }
+        let mut sides = match self.new_sides(sc) {
+            Ok(s) => s,
+            Err(e) => {
+                report.setup_error = Some(e);
+                return report;
+            }
+        };
         if sc.user() != "Guest" {
             let mut errs = Vec::new();
             for side in &mut sides {
@@ -181,6 +411,9 @@ impl Runner {
             if !errs.is_empty() {
                 report.setup_error = Some(errs.join("; "));
                 return report;
+            }
+            if sc.steps.iter().any(|s| !s.db_check.is_empty()) {
+                self.learn_client_ip(&mut sides, sc.user()).await;
             }
         }
         for (i, step) in sc.steps.iter().enumerate() {
@@ -198,10 +431,7 @@ impl Runner {
     /// Buka [`Session`] untuk user skenario `loaded` (langkahnya diabaikan): login di kedua sisi.
     pub async fn open_session(&mut self, loaded: Loaded) -> Result<Session, String> {
         let sc = &loaded.scenario;
-        let mut sides = [
-            Side::new(&self.cfg.a, sc, &self.cfg.run_id),
-            Side::new(&self.cfg.b, sc, &self.cfg.run_id),
-        ];
+        let mut sides = self.new_sides(sc)?;
         if sc.user() != "Guest" {
             for side in &mut sides {
                 login(side, sc.user(), self.cfg.timeout)
@@ -345,11 +575,12 @@ impl Runner {
 
         // Tahap 2 dan 3: masker lalu token.
         let mut prepared = parsed;
-        for (side, doc) in sides.iter().zip(prepared.iter_mut()) {
+        for (side, doc) in sides.iter_mut().zip(prepared.iter_mut()) {
             if let Err(e) = mask(doc, &side.norm) {
                 rep.lines.push(e.to_string());
                 return rep;
             }
+            apply_volatile(doc, &mut side.norm);
         }
         let mut na = prepared[0].clone();
         let mut nb = prepared[1].clone();
@@ -473,42 +704,112 @@ impl Runner {
         lines: &mut Vec<String>,
     ) {
         let table = check.table();
-        let mut dumps = Vec::with_capacity(2);
+        let mut wheres: [Option<String>; 2] = [None, None];
         for (i, side) in sides.iter().enumerate() {
-            let where_clause = match check.where_clause().map(|w| render_str(w, &side.vars)) {
+            match check.where_clause().map(|w| render_str(w, &side.vars)) {
                 Some(Err(e)) => {
                     lines.push(format!("db_check {table} di {}: {e}", side.target.label));
                     return;
                 }
-                Some(Ok(w)) => Some(w),
-                None => None,
-            };
-            match self
-                .dump(i, table, where_clause.as_deref(), check.columns())
-                .await
-            {
-                Ok(v) => dumps.push(v),
-                Err(e) => {
-                    lines.push(format!("db_check {table} di {}: {e}", side.target.label));
-                    return;
-                }
+                Some(Ok(w)) => wheres[i] = Some(w),
+                None => {}
             }
         }
-        let raw_a = dumps[0].clone();
-        let raw_b = dumps[1].clone();
-        let (mut da, mut db) = (dumps.remove(0), dumps.remove(0));
-        let [sa, sb] = sides_mut(sides);
-        if let Err(e) = normalize_pair(&mut da, &mut db, &mut sa.norm, &mut sb.norm) {
-            lines.push(e.to_string());
-            return;
+        // H5: tulisan asinkron oracle (job RQ setelah commit) harus selesai dulu; tanpa ini keadaan antara yang
+        // kebetulan sama di kedua sisi (mis. Version belum terhapus di keduanya) lolos sebagai "sama".
+        let deadline = check
+            .settle()
+            .map(|ms| Instant::now() + Duration::from_millis(ms));
+        if let Some(dl) = deadline
+            && let Err(e) = self.wait_oracle_jobs(dl).await
+        {
+            lines.push(format!("db_check {table}: {e}"));
         }
-        let path = format!("db[{table}]");
-        let d = diff_opt(&path, Some(&da), Some(&db), labels);
-        if d.is_empty() {
-            drift(&path, &raw_a, &raw_b, tol, labels, lines);
-        } else {
-            lines.extend(d);
+        loop {
+            let attempt = match self.db_attempt(check, &wheres, sides, labels).await {
+                Ok(a) => a,
+                Err(errs) => {
+                    lines.extend(errs);
+                    return;
+                }
+            };
+            let path = format!("db[{table}]");
+            let d = diff_opt(
+                &path,
+                Some(&attempt.norm[0]),
+                Some(&attempt.norm[1]),
+                labels,
+            );
+            let expired = deadline.is_none_or(|dl| Instant::now() >= dl);
+            if d.is_empty() || expired || !attempt.notes.is_empty() {
+                let [sa, sb] = attempt.side_norm;
+                sides[0].norm = sa;
+                sides[1].norm = sb;
+                lines.extend(attempt.notes);
+                if d.is_empty() {
+                    drift(&path, &attempt.raw[0], &attempt.raw[1], tol, labels, lines);
+                } else {
+                    if let Some(ms) = check.settle() {
+                        lines.push(format!("db[{table}]: masih berbeda setelah settle {ms} ms"));
+                    }
+                    lines.extend(d);
+                }
+                return;
+            }
+            tokio::time::sleep(self.opts.settle_poll).await;
         }
+    }
+
+    /// Satu dump kedua sisi: baris → `decrypt` → urut H1 (kunci dimasker sisi) → masker → `volatile` →
+    /// normalisasi berpasangan. Normalisasi memakai salinan state sisi; pemanggil memasangnya hanya untuk percobaan
+    /// terakhir (`settle` tidak menggeser nomor placeholder).
+    async fn db_attempt(
+        &mut self,
+        check: &DbCheck,
+        wheres: &[Option<String>; 2],
+        sides: &[Side; 2],
+        labels: Labels<'_>,
+    ) -> Result<DbAttempt, Vec<String>> {
+        let table = check.table();
+        let mut notes = Vec::new();
+        let mut raw = Vec::with_capacity(2);
+        let mut norms = Vec::with_capacity(2);
+        for (i, side) in sides.iter().enumerate() {
+            let label = if i == 0 { labels.a } else { labels.b };
+            let mut rows = self
+                .dump(i, table, wheres[i].as_deref(), check.columns())
+                .await
+                .map_err(|e| vec![format!("db_check {table} di {label}: {e}")])?;
+            if !check.decrypt().is_empty() {
+                match self.encryption_key().await {
+                    Ok(key) => decrypt_rows(&mut rows, check.decrypt(), &key, |msg| {
+                        notes.push(format!("db_check {table} di {label}: {msg}"));
+                    }),
+                    Err(e) => notes.push(format!("db_check {table}: decrypt: {e}")),
+                }
+            }
+            let norm = side.norm.clone();
+            let mut dump = db::finish(&mut rows, &|s: &str| {
+                norm.mask_str(s).unwrap_or_else(|| s.to_owned())
+            });
+            let mut norm = norm;
+            mask_plain(&mut dump, &norm);
+            apply_volatile(&mut dump, &mut norm);
+            raw.push(dump);
+            norms.push(norm);
+        }
+        let (mut da, mut db) = (raw[0].clone(), raw[1].clone());
+        let mut nb = norms.pop().unwrap_or_default();
+        let mut na = norms.pop().unwrap_or_default();
+        normalize_pair(&mut da, &mut db, &mut na, &mut nb).map_err(|e| vec![e.to_string()])?;
+        let rb = raw.pop().unwrap_or_default();
+        let ra = raw.pop().unwrap_or_default();
+        Ok(DbAttempt {
+            raw: [ra, rb],
+            norm: [da, db],
+            side_norm: [na, nb],
+            notes,
+        })
     }
 
     async fn dump(
@@ -517,7 +818,16 @@ impl Runner {
         table: &str,
         where_clause: Option<&str>,
         columns: Option<&[String]>,
-    ) -> Result<Value, DbError> {
+    ) -> Result<Vec<DumpRow>, DbError> {
+        if let DbSource::Fake(f) = &self.opts.db {
+            let mut rows = f(side, table, where_clause)?;
+            if let Some(cols) = columns {
+                for r in &mut rows {
+                    r.values.retain(|k, _| cols.contains(k));
+                }
+            }
+            return Ok(rows);
+        }
         let opts = if side == 0 {
             &self.cfg.a_db
         } else {
@@ -537,13 +847,204 @@ impl Runner {
         let Some(conn) = slot.as_mut() else {
             return Err(DbError::NoTable(table.to_owned()));
         };
-        let r = db::dump_table(conn, table, where_clause, columns).await;
+        let r = db::fetch_rows(conn, table, where_clause, columns).await;
         if r.is_err() {
             // Koneksi mungkin rusak; buka ulang di pemakaian berikutnya.
             *slot = None;
         }
         r
     }
+
+    /// H2: IP klien tiap sisi dari `tabUser.last_ip` user skenario (ditulis login setup:
+    /// `sessions.py: update_user_metadata`) menjadi masker `<CLIENT_IP>`. Oracle melihat gateway docker, Karat
+    /// `127.0.0.1` (M2-D17). Gagal membaca DB diabaikan: `db_check` berikutnya melaporkannya sendiri.
+    async fn learn_client_ip(&mut self, sides: &mut [Side; 2], user: &str) {
+        let where_clause = format!("`name` = '{}'", user.replace('\'', "''"));
+        for (i, side) in sides.iter_mut().enumerate() {
+            let cols = ["last_ip".to_owned()];
+            let Ok(rows) = self
+                .dump(i, "tabUser", Some(&where_clause), Some(&cols))
+                .await
+            else {
+                continue;
+            };
+            if let Some(Value::String(ip)) = rows.first().and_then(|r| r.values.get("last_ip"))
+                && !ip.trim().is_empty()
+            {
+                side.add_value_mask(ip.trim(), "<CLIENT_IP>", Bound::Ip);
+            }
+        }
+    }
+
+    /// Tunggu antrean job RQ oracle idle (dua pembacaan nol berturut-turut) sampai `deadline`.
+    async fn wait_oracle_jobs(&mut self, deadline: Instant) -> Result<(), String> {
+        let mut streak = 0;
+        let mut last = 0;
+        loop {
+            let pending = match &self.opts.jobs {
+                JobsProbe::Off => return Ok(()),
+                JobsProbe::Fake(f) => f(),
+                JobsProbe::Docker => {
+                    let Some(project) = self.opts.oracle_compose.clone() else {
+                        return Ok(());
+                    };
+                    docker_exec(&project, "redis-queue", JOBS_SCRIPT)
+                        .await
+                        .and_then(|out| {
+                            out.trim().parse::<u64>().map_err(|_| {
+                                format!("keluaran pembaca antrean tidak berupa angka: {out:?}")
+                            })
+                        })
+                }
+            };
+            match pending {
+                Ok(0) => {
+                    streak += 1;
+                    if streak >= 2 {
+                        return Ok(());
+                    }
+                }
+                Ok(n) => {
+                    streak = 0;
+                    last = n;
+                }
+                Err(e) => return Err(format!("oracle_jobs_idle: {e}")),
+            }
+            if Instant::now() >= deadline {
+                return Err(format!(
+                    "oracle_jobs_idle: antrean job oracle belum idle saat settle habis ({last} job)"
+                ));
+            }
+            tokio::time::sleep(JOBS_IDLE_GAP).await;
+        }
+    }
+
+    /// `encryption_key` untuk `decrypt` (dicari sekali per run): opsi/`DIFFTEST_ENCRYPTION_KEY`, lalu config site
+    /// Karat (`DIFFTEST_KARAT_SITES`, bawaan `var/sites-difftest`; host `DIFFTEST_KARAT_HOST`, bawaan
+    /// `karat.localhost`), lalu `site_config.json` oracle lewat `docker compose exec backend cat` (hanya baca). Kedua
+    /// sisi memakai kunci yang sama (`scripts/karat-env.sh` menyalin kunci oracle, M2-D19).
+    async fn encryption_key(&mut self) -> Result<String, String> {
+        if let Some(k) = &self.key {
+            return k.clone();
+        }
+        let found = self.find_encryption_key().await;
+        self.key = Some(found.clone());
+        found
+    }
+
+    async fn find_encryption_key(&self) -> Result<String, String> {
+        if let Some(k) = &self.opts.encryption_key {
+            return Ok(k.clone());
+        }
+        let env = |k: &str, d: &str| {
+            std::env::var(k)
+                .ok()
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| d.to_owned())
+        };
+        let sites = PathBuf::from(env("DIFFTEST_KARAT_SITES", "var/sites-difftest"));
+        let host = env("DIFFTEST_KARAT_HOST", "karat.localhost");
+        if let Ok(Some(k)) = db::encryption_key_from_site(&sites, &host) {
+            return Ok(k);
+        }
+        let Some(project) = &self.opts.oracle_compose else {
+            return Err(format!(
+                "encryption_key tidak ada (DIFFTEST_ENCRYPTION_KEY, {}/{host}/site_config.json)",
+                sites.display()
+            ));
+        };
+        let path = format!(
+            "/home/frappe/frappe-bench/sites/{}/site_config.json",
+            self.cfg.a.host
+        );
+        let out = docker_exec(project, "backend", &format!("cat '{path}'")).await?;
+        serde_json::from_str::<Value>(&out)
+            .ok()
+            .and_then(|v| {
+                v.get("encryption_key")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .filter(|k| !k.is_empty())
+            .ok_or_else(|| format!("encryption_key tidak ada di {path} oracle"))
+    }
+}
+
+/// Hasil satu percobaan dump `db_check`.
+struct DbAttempt {
+    /// Dump termasker per sisi sebelum token (untuk cek pergeseran timestamp).
+    raw: [Value; 2],
+    /// Dump ternormalisasi.
+    norm: [Value; 2],
+    /// State normalisasi sisi setelah percobaan ini.
+    side_norm: [SideNorm; 2],
+    /// Masalah yang membuat langkah gagal walau isi sama (dekripsi gagal).
+    notes: Vec<String>,
+}
+
+/// H7: ganti token Fernet di kolom `cols` dengan plaintext (`utils/password.py: decrypt`). Token yang gagal
+/// didekripsi dibiarkan dan dilaporkan lewat `note` (langkah gagal, bukan panik); `NULL` dilewati.
+fn decrypt_rows(rows: &mut [DumpRow], cols: &[String], key: &str, mut note: impl FnMut(String)) {
+    for (i, r) in rows.iter_mut().enumerate() {
+        for col in cols {
+            match r.values.get_mut(col) {
+                None => note(format!("decrypt `{col}`: kolom tidak ada di dump")),
+                Some(Value::String(s)) => match karat_auth::crypto::fernet_decrypt(s, key) {
+                    Ok(plain) => *s = plain,
+                    Err(e) => note(format!("decrypt `{col}` baris {i}: {e}")),
+                },
+                Some(_) => {}
+            }
+        }
+    }
+}
+
+/// `docker compose -p <project> exec -T <service> sh -c <script>` (hanya baca), berbatas [`DOCKER_TIMEOUT`].
+async fn docker_exec(project: &str, service: &str, script: &str) -> Result<String, String> {
+    let args: Vec<String> = [
+        "compose", "-p", project, "exec", "-T", service, "sh", "-c", script,
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
+    let task = tokio::task::spawn_blocking(move || -> Result<String, String> {
+        use std::process::{Command, Stdio};
+        let mut child = Command::new("docker")
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("docker: {e}"))?;
+        let start = Instant::now();
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if start.elapsed() >= DOCKER_TIMEOUT => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!(
+                        "docker: batas waktu {} dtk",
+                        DOCKER_TIMEOUT.as_secs()
+                    ));
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                Err(e) => return Err(format!("docker: {e}")),
+            }
+        }
+        let out = child
+            .wait_with_output()
+            .map_err(|e| format!("docker: {e}"))?;
+        if !out.status.success() {
+            let err: String = String::from_utf8_lossy(&out.stderr)
+                .chars()
+                .take(300)
+                .collect();
+            return Err(format!("docker: status {}: {}", out.status, err.trim()));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    });
+    task.await.map_err(|e| format!("docker: {e}"))?
 }
 
 fn sides_mut(sides: &mut [Side; 2]) -> [&mut Side; 2] {
@@ -768,7 +1269,14 @@ steps:
 "#,
         );
         let t = Target::new("oracle", "http://127.0.0.1:8020", "oracle.localhost").unwrap();
-        let mut side = Side::new(&t, &sc, "r1");
+        let setup = SideSetup {
+            run_id: "r1",
+            uniq: "r1001",
+            uniq_masks: &[],
+            db_name: None,
+            volatile: None,
+        };
+        let mut side = Side::new(&t, &sc, &setup).unwrap();
         side.jar.apply("sid=abc; Path=/");
         let req = build_request(&sc, &sc.steps[0], &side).unwrap();
         assert_eq!(req.method, "QUERY");
@@ -910,6 +1418,525 @@ steps:
             generated: false,
         };
         Runner::new(cfg).run(&l).await
+    }
+
+    /// Kunci Fernet uji `karat-auth` (`crypto.rs`) dan dua token berbeda untuk plaintext yang sama
+    /// (`cryptography` 50.0.2 container oracle: `Fernet._encrypt_from_parts(b"research-secret", t, iv)`).
+    const FKEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+    const TOKEN_A: &str = "gAAAAABlU_EAAAAAAAAAAAAAAAAAAAAAAE-VLv1LmmtoHIRfNyl-r0pd4BTUDge3N2cswX8ewqgIY9b0Ah0KnXkZwNY3R7WskQ==";
+    const TOKEN_B: &str = "gAAAAABpNoJgEBESExQVFhcYGRobHB0eHyQ28qAnDAXixikeBKfuHuR3YgjUFN_NL5rnzO7caG2k9gLsRrlpquSJvm_8LEJhRA==";
+
+    fn test_opts(db: Option<FakeDb>, jobs: Option<FakeJobs>) -> Options {
+        Options {
+            uniq_base: uniq_base("1765180000", 42),
+            db: db.map_or(DbSource::Mysql, DbSource::Fake),
+            jobs: jobs.map_or(JobsProbe::Off, JobsProbe::Fake),
+            oracle_compose: None,
+            encryption_key: Some(FKEY.into()),
+            volatile_always: false,
+            settle_poll: Duration::from_millis(20),
+        }
+    }
+
+    /// Satu baris dump palsu (kunci H1 dari `creation`/`idx` bila ada).
+    fn drow(pairs: &[(&str, Option<&str>)]) -> DumpRow {
+        let mut values = serde_json::Map::new();
+        let mut key = db::OrderKey::default();
+        for (k, v) in pairs {
+            values.insert((*k).to_owned(), v.map_or(Value::Null, |s| json!(s)));
+            match *k {
+                "creation" => key.creation = v.map(str::to_owned),
+                "idx" => key.idx = v.and_then(|s| s.parse().ok()),
+                _ => {}
+            }
+        }
+        DumpRow { key, values }
+    }
+
+    /// Seperti [`run_pair`], dengan opsi runner, DB bernama (masker `<DB>`), dan path skenario `rel`.
+    async fn run_with(
+        a: Respond,
+        b: Respond,
+        rel: &str,
+        yaml: &str,
+        self_check: bool,
+        opts: Options,
+    ) -> (Runner, ScenarioReport) {
+        let (ua, ub) = (fake_server(a).await, fake_server(b).await);
+        let cfg = Config {
+            a: Target::new("oracle", &ua, "oracle.localhost").unwrap(),
+            b: Target::new("karat", &ub, "karat.localhost").unwrap(),
+            a_db: Some(MySqlConnectOptions::new().database("_3e181f3821d6dfc2")),
+            b_db: Some(MySqlConnectOptions::new().database(if self_check {
+                "_3e181f3821d6dfc2"
+            } else {
+                "karat_m3s03"
+            })),
+            dump_dir: None,
+            run_id: "1765180000".into(),
+            timeout: Duration::from_secs(10),
+            self_check,
+        };
+        let l = Loaded {
+            path: PathBuf::from(format!("scenarios/{rel}.yaml")),
+            rel: rel.into(),
+            scenario: serde_yaml_ng::from_str(yaml).unwrap(),
+            generated: false,
+        };
+        let mut r = Runner::with_options(cfg, opts);
+        let rep = r.run(&l).await;
+        (r, rep)
+    }
+
+    fn statuses(r: &ScenarioReport) -> Vec<StepStatus> {
+        r.steps.iter().map(|s| s.status).collect()
+    }
+
+    const ONE_CHECK: &str = r#"
+name: write/harness/x
+milestone: M3
+steps:
+  - name: hapus
+    request: { method: DELETE, path: /api/resource/KT Simple/x }
+    expect_same: [status]
+    db_check:
+      - { table: tabVersion, where: "docname = 'x'", settle: 2000 }
+"#;
+
+    #[tokio::test]
+    async fn settle_waits_for_oracle_jobs_then_redumps_until_equal() {
+        use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+        // Job oracle: 2 pembacaan sibuk lalu idle. Dump oracle: Version masih ada di 2 dump pertama
+        // (job baru jalan setelah idle terbaca), Karat (sinkron, DEV-24) sudah kosong.
+        let probes = Arc::new(AtomicU64::new(0));
+        let dumps = Arc::new(AtomicU64::new(0));
+        let (p, d) = (probes.clone(), dumps.clone());
+        let jobs: FakeJobs = Arc::new(move || Ok(if p.fetch_add(1, SeqCst) < 2 { 1 } else { 0 }));
+        let db: FakeDb = Arc::new(move |side, _, _| {
+            if side == 0 && d.fetch_add(1, SeqCst) < 2 {
+                Ok(vec![drow(&[
+                    ("name", Some("umv75k0a0b")),
+                    ("docname", Some("x")),
+                ])])
+            } else {
+                Ok(Vec::new())
+            }
+        });
+        let (_, r) = run_with(
+            fixed(202, r#"{"message":"ok"}"#, &[]),
+            fixed(202, r#"{"message":"ok"}"#, &[]),
+            "write/harness/x",
+            ONE_CHECK,
+            false,
+            test_opts(Some(db), Some(jobs)),
+        )
+        .await;
+        assert_eq!(statuses(&r), [StepStatus::Pass], "{:?}", r.steps[0].lines);
+        assert!(probes.load(SeqCst) >= 4, "dua sibuk + dua idle");
+        assert_eq!(dumps.load(SeqCst), 3, "dump diulang sampai sama");
+
+        // Tanpa settle: dump pertama dibandingkan apa adanya (keadaan antara), gagal.
+        let d2 = Arc::new(AtomicU64::new(0));
+        let dd = d2.clone();
+        let db: FakeDb = Arc::new(move |side, _, _| {
+            if side == 0 && dd.fetch_add(1, SeqCst) < 2 {
+                Ok(vec![drow(&[
+                    ("name", Some("umv75k0a0b")),
+                    ("docname", Some("x")),
+                ])])
+            } else {
+                Ok(Vec::new())
+            }
+        });
+        let (_, r) = run_with(
+            fixed(202, "{}", &[]),
+            fixed(202, "{}", &[]),
+            "write/harness/x",
+            &ONE_CHECK.replace(", settle: 2000", ""),
+            false,
+            test_opts(Some(db), None),
+        )
+        .await;
+        assert_eq!(statuses(&r), [StepStatus::Fail]);
+    }
+
+    #[tokio::test]
+    async fn settle_reports_timeout_and_busy_jobs() {
+        // Oracle tidak pernah menghapus: selisih dilaporkan setelah batas waktu.
+        let db: FakeDb = Arc::new(|side, _, _| {
+            Ok(if side == 0 {
+                vec![drow(&[
+                    ("name", Some("umv75k0a0b")),
+                    ("docname", Some("x")),
+                ])]
+            } else {
+                Vec::new()
+            })
+        });
+        let yaml = ONE_CHECK.replace("settle: 2000", "settle: 150");
+        let started = Instant::now();
+        let (_, r) = run_with(
+            fixed(202, "{}", &[]),
+            fixed(202, "{}", &[]),
+            "write/harness/x",
+            &yaml,
+            false,
+            test_opts(Some(db), None),
+        )
+        .await;
+        assert!(started.elapsed() >= Duration::from_millis(150));
+        assert_eq!(statuses(&r), [StepStatus::Fail]);
+        let lines = r.steps[0].lines.join("\n");
+        assert!(
+            lines.contains("masih berbeda setelah settle 150 ms"),
+            "{lines}"
+        );
+        assert!(lines.contains("db[tabVersion]"), "{lines}");
+        // Antrean job oracle tidak pernah idle: gagal walau dump sama (keadaan antara tidak bisa dipercaya).
+        let jobs: FakeJobs = Arc::new(|| Ok(3));
+        let empty: FakeDb = Arc::new(|_, _, _| Ok(Vec::new()));
+        let (_, r) = run_with(
+            fixed(202, "{}", &[]),
+            fixed(202, "{}", &[]),
+            "write/harness/x",
+            &yaml,
+            false,
+            test_opts(Some(empty.clone()), Some(jobs)),
+        )
+        .await;
+        assert_eq!(statuses(&r), [StepStatus::Fail]);
+        assert!(
+            r.steps[0].lines[0].contains("belum idle saat settle habis (3 job)"),
+            "{:?}",
+            r.steps[0].lines
+        );
+        // Pembaca antrean gagal (docker tidak tersedia): gagal dengan alasannya.
+        let jobs: FakeJobs = Arc::new(|| Err("docker: izin ditolak".into()));
+        let (_, r) = run_with(
+            fixed(202, "{}", &[]),
+            fixed(202, "{}", &[]),
+            "write/harness/x",
+            &yaml,
+            false,
+            test_opts(Some(empty), Some(jobs)),
+        )
+        .await;
+        assert_eq!(statuses(&r), [StepStatus::Fail]);
+        assert!(r.steps[0].lines[0].contains("oracle_jobs_idle: docker: izin ditolak"));
+    }
+
+    const VOLATILE: &str = r#"
+name: write/naming/x
+milestone: M3
+volatile: ['KTS-\d{5}']
+steps:
+  - name: insert
+    request: { method: POST, path: /api/resource/KT Submittable }
+    expect_same: [status, body, raw]
+"#;
+
+    #[tokio::test]
+    async fn volatile_only_in_self_check() {
+        let a = || fixed(200, r#"{"data":{"name":"KTS-00010","title":"x"}}"#, &[]);
+        let b = || fixed(200, r#"{"data":{"name":"KTS-00011","title":"x"}}"#, &[]);
+        let run = |self_check: bool, always: bool| async move {
+            let mut o = test_opts(None, None);
+            o.volatile_always = always;
+            run_with(a(), b(), "write/naming/x", VOLATILE, self_check, o)
+                .await
+                .1
+        };
+        let r = run(true, false).await;
+        assert_eq!(statuses(&r), [StepStatus::Pass], "{:?}", r.steps[0].lines);
+        // Oracle vs Karat: literal (counter sama setelah pemulihan).
+        let r = run(false, false).await;
+        assert_eq!(statuses(&r), [StepStatus::Fail]);
+        assert!(
+            r.steps[0].lines[0].contains("KTS-00010"),
+            "{:?}",
+            r.steps[0].lines
+        );
+        // DIFFTEST_VOLATILE=always (run tanpa pemulihan oracle).
+        let r = run(false, true).await;
+        assert_eq!(statuses(&r), [StepStatus::Pass]);
+        // Tanpa volatile di skenario, self-check pun gagal.
+        let mut o = test_opts(None, None);
+        o.volatile_always = true;
+        let (_, r) = run_with(
+            a(),
+            b(),
+            "write/naming/x",
+            &VOLATILE.replace("volatile: ['KTS-\\d{5}']\n", ""),
+            true,
+            o,
+        )
+        .await;
+        assert_eq!(statuses(&r), [StepStatus::Fail]);
+    }
+
+    /// Server yang memantulkan target request di body (untuk melihat `${uniq}` yang dikirim).
+    fn echo() -> Respond {
+        Arc::new(|_: &str, target: &str| {
+            json_resp(200, &json!({"target": target}).to_string(), &[])
+        })
+    }
+
+    #[tokio::test]
+    async fn uniq_is_per_execution_literal_or_masked() {
+        let yaml = r#"
+name: write/harness/x
+milestone: M3
+vars: { t: "e2e-${uniq}-nama" }
+steps:
+  - name: a
+    request: { method: GET, path: "/x/${t}" }
+    expect_same: [status, body, raw]
+"#;
+        // Self-check: nilai berbeda per sisi, keduanya <UNIQ>.
+        let (mut runner, r) = run_with(
+            echo(),
+            echo(),
+            "write/harness/x",
+            yaml,
+            true,
+            test_opts(None, None),
+        )
+        .await;
+        assert_eq!(statuses(&r), [StepStatus::Pass], "{:?}", r.steps[0].lines);
+        // Oracle vs Karat: sama di kedua sisi, unik per eksekusi skenario.
+        let (_, r) = run_with(
+            echo(),
+            echo(),
+            "write/harness/x",
+            yaml,
+            false,
+            test_opts(None, None),
+        )
+        .await;
+        assert_eq!(statuses(&r), [StepStatus::Pass]);
+        let l = Loaded {
+            path: PathBuf::from("scenarios/write/harness/x.yaml"),
+            rel: "write/harness/x".into(),
+            scenario: serde_yaml_ng::from_str(yaml).unwrap(),
+            generated: false,
+        };
+        let s1 = runner.new_sides(&l.scenario).unwrap();
+        let s2 = runner.new_sides(&l.scenario).unwrap();
+        let t = |s: &Side| s.vars["t"].as_str().unwrap().to_owned();
+        // uniq_base("1765180000", 42) = "176518000000042", lalu nomor eksekusi (1 dipakai run di atas).
+        assert_eq!(t(&s1[0]), "e2e-1765180000000422a-nama");
+        assert_eq!(t(&s1[1]), "e2e-1765180000000422b-nama");
+        assert_eq!(t(&s2[0]), "e2e-1765180000000423a-nama");
+        // Self-check: kedua nilai disamarkan di kedua sisi (list yang memuat dokumen sisi lain tetap simetris).
+        let mut v = json!({"a": t(&s1[0]), "b": t(&s1[1])});
+        mask_plain(&mut v, &s1[1].norm);
+        assert_eq!(v, json!({"a": "e2e-<UNIQ>-nama", "b": "e2e-<UNIQ>-nama"}));
+    }
+
+    #[tokio::test]
+    async fn decrypt_compares_plaintext() {
+        let yaml = r#"
+name: write/validate/x
+milestone: M3
+steps:
+  - name: simpan
+    request: { method: GET, path: /x }
+    expect_same: [status]
+    db_check:
+      - { table: __Auth, where: "doctype = 'KT Types'", decrypt: [password] }
+"#;
+        let fake = |ta: &'static str, tb: &'static str| -> FakeDb {
+            Arc::new(move |side, _, _| {
+                let tok = if side == 0 { ta } else { tb };
+                Ok(vec![drow(&[
+                    ("doctype", Some("KT Types")),
+                    ("name", Some("e2e-1-p")),
+                    ("fieldname", Some("password")),
+                    ("password", Some(tok)),
+                    ("encrypted", Some("1")),
+                ])])
+            })
+        };
+        let run = |db: FakeDb, yaml: String| async move {
+            run_with(
+                fixed(200, "{}", &[]),
+                fixed(200, "{}", &[]),
+                "write/validate/x",
+                &yaml,
+                false,
+                test_opts(Some(db), None),
+            )
+            .await
+            .1
+        };
+        // Token beda (IV dan waktu acak per sisi), plaintext sama.
+        let r = run(fake(TOKEN_A, TOKEN_B), yaml.to_owned()).await;
+        assert_eq!(statuses(&r), [StepStatus::Pass], "{:?}", r.steps[0].lines);
+        // Tanpa decrypt: token dibandingkan apa adanya.
+        let r = run(
+            fake(TOKEN_A, TOKEN_B),
+            yaml.replace(", decrypt: [password]", ""),
+        )
+        .await;
+        assert_eq!(statuses(&r), [StepStatus::Fail]);
+        // Token rusak: selisih eksplisit, bukan panik, walau kedua sisi sama-sama rusak.
+        let r = run(fake("bukan-token", "bukan-token"), yaml.to_owned()).await;
+        assert_eq!(statuses(&r), [StepStatus::Fail]);
+        assert!(
+            r.steps[0]
+                .lines
+                .iter()
+                .any(|l| l.contains("decrypt `password` baris 0: InvalidToken")),
+            "{:?}",
+            r.steps[0].lines
+        );
+    }
+
+    /// Server dengan login/logout (cookie `sid`) dan respons tetap untuk path lain.
+    fn with_login(sid: &'static str, body: &'static str) -> Respond {
+        Arc::new(move |_: &str, target: &str| {
+            if target == "/api/method/login" {
+                let cookie = format!("sid={sid}; Expires=Mon, 14 Dec 2026 07:02:49 GMT; Path=/");
+                json_resp(
+                    200,
+                    r#"{"message":"Logged In"}"#,
+                    &[("Set-Cookie", cookie.as_str())],
+                )
+            } else {
+                json_resp(200, body, &[])
+            }
+        })
+    }
+
+    #[tokio::test]
+    async fn client_ip_sid_hash_and_db_name_are_masked_per_side() {
+        const SID_A: &str = "aaaaaaaaaa1111111111aaaaaaaaaa1111111111aaaaaaaaaa111111";
+        const SID_B: &str = "bbbbbbbbbb2222222222bbbbbbbbbb2222222222bbbbbbbbbb222222";
+        let yaml = r#"
+name: write/harness/x
+as: Administrator
+milestone: M3
+steps:
+  - name: a
+    request: { method: GET, path: /x }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabSessions, where: "user = 'Administrator'" }
+"#;
+        let db: FakeDb = Arc::new(|side, table, where_clause| {
+            let (ip, sid) = if side == 0 {
+                ("10.0.2.1", SID_A)
+            } else {
+                ("127.0.0.1", SID_B)
+            };
+            Ok(match table {
+                "tabUser" => {
+                    assert_eq!(where_clause, Some("`name` = 'Administrator'"));
+                    vec![drow(&[
+                        ("last_ip", Some(ip)),
+                        ("name", Some("Administrator")),
+                    ])]
+                }
+                _ => vec![drow(&[
+                    ("user", Some("Administrator")),
+                    ("sid", Some(karat_auth::session::hash_sid(sid).as_str())),
+                    (
+                        "sessiondata",
+                        Some(format!("{{\"session_ip\":\"{ip}\"}}").as_str()),
+                    ),
+                ])],
+            })
+        });
+        let a = with_login(
+            SID_A,
+            r#"{"exception":"(1146, \"Table '_3e181f3821d6dfc2.tabNope' doesn't exist\")"}"#,
+        );
+        let b = with_login(
+            SID_B,
+            r#"{"exception":"(1146, \"Table 'karat_m3s03.tabNope' doesn't exist\")"}"#,
+        );
+        let (_, r) = run_with(
+            a,
+            b,
+            "write/harness/x",
+            yaml,
+            false,
+            test_opts(Some(db), None),
+        )
+        .await;
+        // IP klien (`tabUser.last_ip` setelah login), sha256(sid), dan nama DB di pesan 1146 tersamar per sisi.
+        assert_eq!(statuses(&r), [StepStatus::Pass], "{:?}", r.steps[0].lines);
+    }
+
+    #[tokio::test]
+    async fn isolation_reset_is_not_run_yet() {
+        let yaml = r#"
+name: write/naming/x
+milestone: M3
+isolation: reset
+steps:
+  - name: a
+    request: { method: GET, path: /x }
+    expect_same: [status]
+"#;
+        let (_, r) = run_with(
+            echo(),
+            echo(),
+            "write/naming/x",
+            yaml,
+            true,
+            test_opts(None, None),
+        )
+        .await;
+        assert!(r.failed());
+        assert!(r.steps.is_empty());
+        assert!(r.setup_error.unwrap().starts_with("TIDAK-DIJALANKAN"));
+    }
+
+    #[tokio::test]
+    async fn child_rows_order_does_not_depend_on_hash_names() {
+        let yaml = r#"
+name: write/child/x
+milestone: M3
+steps:
+  - name: a
+    request: { method: GET, path: /x }
+    expect_same: [status]
+    db_check: [{ table: tabKT Child, where: "parent = 'KTP-1'" }]
+"#;
+        let c = "2026-12-08 10:00:00.000001";
+        let db: FakeDb = Arc::new(move |side, _, _| {
+            let names = if side == 0 {
+                ["a0000aaaa1", "b0000bbbb2"]
+            } else {
+                ["d0000dddd4", "c0000cccc3"]
+            };
+            // Urutan SQL `name` berbeda per sisi; idx ganda.
+            Ok(vec![
+                drow(&[
+                    ("name", Some(names[0])),
+                    ("creation", Some(c)),
+                    ("idx", Some("1")),
+                    ("qty", Some("2")),
+                ]),
+                drow(&[
+                    ("name", Some(names[1])),
+                    ("creation", Some(c)),
+                    ("idx", Some("1")),
+                    ("qty", Some("1")),
+                ]),
+            ])
+        });
+        let (_, r) = run_with(
+            echo(),
+            echo(),
+            "write/child/x",
+            yaml,
+            false,
+            test_opts(Some(db), None),
+        )
+        .await;
+        assert_eq!(statuses(&r), [StepStatus::Pass], "{:?}", r.steps[0].lines);
     }
 
     /// v1 Tier B (K6b ADR 0002): pesan MariaDB 1064 memuat teks SQL klien.

@@ -1204,6 +1204,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "indexmap",
+ "karat-auth",
  "proptest",
  "regex",
  "serde",

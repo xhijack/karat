@@ -11,8 +11,13 @@ use std::path::{Path, PathBuf};
 /// Milestone bila skenario tidak menyebutnya.
 pub const DEFAULT_MILESTONE: &str = "M1";
 
-/// Variabel bawaan yang selalu tersedia di template `${...}` (nilainya per sisi).
-pub const BUILTIN_VARS: &[&str] = &["host", "origin", "user", "run_id"];
+/// Variabel bawaan yang selalu tersedia di template `${...}` (nilainya per sisi). `uniq` (M3-D12, H3): unik per
+/// eksekusi skenario; oracle vs Karat sama di kedua sisi (literal), self-check berbeda per sisi dan disamarkan
+/// `<UNIQ>`.
+pub const BUILTIN_VARS: &[&str] = &["host", "origin", "user", "run_id", "uniq"];
+
+/// Batas atas `settle` per `db_check` (M3-D12: ≤ 5.000 ms setelah hapus).
+pub const MAX_SETTLE_MS: u64 = 5_000;
 
 /// Method HTTP yang boleh dipakai langkah. `QUERY` dipakai Desk (lifecycle §2.6).
 pub const METHODS: &[&str] = &[
@@ -36,18 +41,82 @@ pub struct Scenario {
     /// Header untuk semua langkah; header langkah menimpa.
     #[serde(default)]
     pub headers: IndexMap<String, String>,
-    /// Variabel awal, sama di kedua sisi.
+    /// Variabel awal. String di dalamnya di-render per sisi dengan variabel bawaan dan variabel sebelumnya
+    /// (`t: "e2e-${uniq}-x"`), jadi nilainya bisa berbeda antar sisi pada self-check.
     #[serde(default)]
     pub vars: IndexMap<String, Value>,
     /// Selisih maksimum (detik) antar timestamp yang dinormalisasi (default 300).
     #[serde(default)]
     pub ts_tolerance: Option<u64>,
+    /// Isolasi antar skenario (M3-D12, suite.md 2.3): `shared` (default, opsi D: skenario mengisolasi diri lewat
+    /// `${uniq}`) atau `reset` (opsi C: tabel yang berubah dipulihkan dari DB pristine sebelum skenario; dibuat tahap
+    /// S4). Skema divalidasi di sini; runner belum menjalankan skenario `reset` (dilaporkan, bukan lulus).
+    #[serde(default)]
+    pub isolation: Option<Isolation>,
+    /// Regex nilai yang wajar berbeda antar sisi **hanya pada self-check** karena kedua sisi memakai counter yang
+    /// sama (nomor seri `KTS-\d{5}`). Kecocokan dipetakan ke `<Sn>` per sisi menurut urutan kemunculan; oracle vs Karat
+    /// membandingkannya literal (H4, M3-D12).
+    #[serde(default)]
+    pub volatile: Vec<String>,
+    /// dbdiff skenario (M3-D13 butir 1, H6): `auto` atau `{ mode: off, reason|deviation }`. Perilakunya dibuat tahap
+    /// S4; tanpa nilai, S4 memakai bawaan per direktori (`write/**`: `auto`).
+    #[serde(default)]
+    pub db_diff: Option<DbDiff>,
     pub steps: Vec<Step>,
+}
+
+/// Nilai `isolation`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Isolation {
+    Shared,
+    Reset,
+}
+
+/// Nilai `db_diff`: `auto`, atau bentuk panjang `{ mode, reason, deviation }`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum DbDiff {
+    Mode(DbDiffMode),
+    Spec(DbDiffSpec),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DbDiffMode {
+    Auto,
+    Off,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DbDiffSpec {
+    pub mode: DbDiffMode,
+    /// Alasan mematikan dbdiff (wajib bila `off` tanpa `deviation`).
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// Deviasi yang menjelaskan selisih isi DB (`DEV-n`).
+    #[serde(default)]
+    pub deviation: Option<String>,
+}
+
+impl DbDiff {
+    pub fn mode(&self) -> DbDiffMode {
+        match self {
+            DbDiff::Mode(m) => *m,
+            DbDiff::Spec(s) => s.mode,
+        }
+    }
 }
 
 impl Scenario {
     pub fn milestone(&self) -> &str {
         self.milestone.as_deref().unwrap_or(DEFAULT_MILESTONE)
+    }
+
+    /// `isolation` efektif (bawaan `shared`).
+    pub fn isolation(&self) -> Isolation {
+        self.isolation.unwrap_or(Isolation::Shared)
     }
 
     /// User efektif: `as` atau `Guest`.
@@ -180,6 +249,15 @@ pub struct DbCheckSpec {
     /// berbeda antar deployment). Kosong = semua kolom.
     #[serde(default)]
     pub columns: Option<Vec<String>>,
+    /// Batas waktu (ms, 1..=[`MAX_SETTLE_MS`]) untuk tulisan asinkron oracle (job `delete_dynamic_links` di worker RQ
+    /// setelah commit, gaps V12): runner menunggu antrean job oracle idle, lalu mengulang dump sampai kedua sisi sama
+    /// atau waktu habis (H5).
+    #[serde(default)]
+    pub settle: Option<u64>,
+    /// Kolom berisi token Fernet (`__Auth.password`) yang didekripsi dengan `encryption_key` site sebelum dibandingkan
+    /// (H7, M3-D17): token acak per sisi, plaintext-nya yang dibandingkan.
+    #[serde(default)]
+    pub decrypt: Vec<String>,
 }
 
 impl DbCheck {
@@ -187,6 +265,18 @@ impl DbCheck {
         match self {
             DbCheck::Table(t) => t,
             DbCheck::Spec(s) => &s.table,
+        }
+    }
+    pub fn settle(&self) -> Option<u64> {
+        match self {
+            DbCheck::Table(_) => None,
+            DbCheck::Spec(s) => s.settle,
+        }
+    }
+    pub fn decrypt(&self) -> &[String] {
+        match self {
+            DbCheck::Table(_) => &[],
+            DbCheck::Spec(s) => &s.decrypt,
         }
     }
     pub fn where_clause(&self) -> Option<&str> {
@@ -342,7 +432,26 @@ fn validate_one(l: &Loaded, ctx: &ValidateCtx) -> Vec<String> {
         errs.push("skenario tanpa langkah".to_owned());
     }
     let mut defined: HashSet<String> = BUILTIN_VARS.iter().map(|s| (*s).to_owned()).collect();
-    defined.extend(sc.vars.keys().cloned());
+    // `vars` di-render berurutan per sisi: boleh merujuk variabel bawaan dan variabel sebelumnya.
+    for (name, value) in &sc.vars {
+        if BUILTIN_VARS.contains(&name.as_str()) {
+            errs.push(format!(
+                "vars.{name}: nama variabel bawaan ({})",
+                BUILTIN_VARS.join(", ")
+            ));
+        }
+        let mut names = Vec::new();
+        template::vars_in_value(value, &mut names);
+        for n in names {
+            if !defined.contains(&n) {
+                errs.push(format!(
+                    "vars.{name}: variabel `${{{n}}}` belum didefinisikan"
+                ));
+            }
+        }
+        defined.insert(name.clone());
+    }
+    validate_m3_schema(l, ctx, &mut errs);
     for (name, value) in &sc.headers {
         check_vars(&format!("headers.{name}"), value, &defined, &mut errs);
     }
@@ -381,6 +490,8 @@ fn validate_one(l: &Loaded, ctx: &ValidateCtx) -> Vec<String> {
                 ));
             }
         }
+        // `capture` diambil sebelum `db_check` (runner), jadi `where` langkah ini boleh memakai tangkapannya.
+        defined.extend(st.capture.keys().cloned());
         for db in &st.db_check {
             if !is_table_name(db.table()) {
                 errs.push(format!(
@@ -391,12 +502,163 @@ fn validate_one(l: &Loaded, ctx: &ValidateCtx) -> Vec<String> {
             if let Some(w) = db.where_clause() {
                 check_vars(&format!("{at}: db_check where"), w, &defined, &mut errs);
             }
+            validate_db_check_m3(&at, db, &mut errs);
         }
         validate_deviation(&at, st, ctx, &mut errs);
         validate_ignore(&at, st, ctx, &mut errs);
-        defined.extend(st.capture.keys().cloned());
     }
     errs
+}
+
+/// Awalan direktori skenario tulis M3 (M3-D12).
+const WRITE_DIR: &str = "write/";
+/// Skenario hapus: setiap `db_check` wajib `settle` (job `delete_dynamic_links` oracle asinkron, gaps V12).
+const DELETE_DIR: &str = "write/delete/";
+
+/// Skema skenario M3 (S3): `volatile`, `db_diff`, aturan data tulis `write/**` (M3-D12, H14), dan `settle` wajib di
+/// `write/delete/**`.
+fn validate_m3_schema(l: &Loaded, ctx: &ValidateCtx, errs: &mut Vec<String>) {
+    let sc = &l.scenario;
+    let mut seen = HashSet::new();
+    for re in &sc.volatile {
+        if !seen.insert(re.as_str()) {
+            errs.push(format!("volatile `{re}` ganda"));
+        }
+        match regex::Regex::new(re) {
+            Err(e) => errs.push(format!("volatile `{re}`: regex: {e}")),
+            Ok(r) if r.is_match("") => {
+                errs.push(format!("volatile `{re}`: regex cocok dengan string kosong"))
+            }
+            Ok(_) => {}
+        }
+    }
+    match &sc.db_diff {
+        None | Some(DbDiff::Mode(DbDiffMode::Auto)) => {}
+        Some(DbDiff::Mode(DbDiffMode::Off)) => errs.push(
+            "db_diff `off` wajib bentuk { mode: off, reason: \"…\" } atau { mode: off, deviation: DEV-n }"
+                .to_owned(),
+        ),
+        Some(DbDiff::Spec(s)) => {
+            let reason = s.reason.as_deref().map(str::trim).filter(|r| !r.is_empty());
+            match s.mode {
+                DbDiffMode::Auto if s.reason.is_some() || s.deviation.is_some() => errs.push(
+                    "db_diff: reason/deviation hanya untuk mode off".to_owned(),
+                ),
+                DbDiffMode::Off if reason.is_none() && s.deviation.is_none() => errs.push(
+                    "db_diff off wajib reason (tidak kosong) atau deviation".to_owned(),
+                ),
+                _ => {}
+            }
+            if let Some(dev) = &s.deviation {
+                check_dev_ref("db_diff", dev, ctx, errs);
+            }
+        }
+    }
+    if l.rel.starts_with(WRITE_DIR) {
+        let mut bad = Vec::new();
+        for (name, v) in &sc.vars {
+            e2e_without_uniq(&format!("vars.{name}"), v, &mut bad);
+        }
+        for (i, st) in sc.steps.iter().enumerate() {
+            let at = format!("langkah {} `{}`", i + 1, st.name);
+            let r = &st.request;
+            e2e_without_uniq(
+                &format!("{at}: path"),
+                &Value::String(r.path.clone()),
+                &mut bad,
+            );
+            for (label, v) in [("query", &r.query), ("json", &r.json), ("form", &r.form)] {
+                if let Some(v) = v {
+                    e2e_without_uniq(&format!("{at}: {label}"), v, &mut bad);
+                }
+            }
+            if let Some(b) = &r.body {
+                e2e_without_uniq(&format!("{at}: body"), &Value::String(b.clone()), &mut bad);
+            }
+        }
+        for (at, s) in bad {
+            errs.push(format!(
+                "{at}: `{s}`: data e2e di write/** wajib memuat `${{uniq}}` (M3-D12, docs/difftest.md \"Data tulis\")"
+            ));
+        }
+    }
+    if l.rel.starts_with(DELETE_DIR) {
+        for (i, st) in sc.steps.iter().enumerate() {
+            for db in st.db_check.iter().filter(|d| d.settle().is_none()) {
+                errs.push(format!(
+                    "langkah {} `{}`: db_check {}: write/delete/** wajib `settle` (job oracle asinkron)",
+                    i + 1,
+                    st.name,
+                    db.table()
+                ));
+            }
+        }
+    }
+}
+
+/// String berisi `e2e-` (tanpa peduli huruf) yang tidak memuat `${uniq}`: nama/judul tetap bertabrakan antar sisi
+/// self-check dan antar run di oracle hidup.
+fn e2e_without_uniq(at: &str, v: &Value, out: &mut Vec<(String, String)>) {
+    match v {
+        Value::String(s) if s.to_ascii_lowercase().contains("e2e-") && !s.contains("${uniq}") => {
+            out.push((at.to_owned(), s.clone()));
+        }
+        Value::Array(a) => a.iter().for_each(|x| e2e_without_uniq(at, x, out)),
+        Value::Object(o) => o.values().for_each(|x| e2e_without_uniq(at, x, out)),
+        _ => {}
+    }
+}
+
+/// `settle` dan `decrypt` satu `db_check`.
+fn validate_db_check_m3(at: &str, db: &DbCheck, errs: &mut Vec<String>) {
+    let table = db.table();
+    if let Some(ms) = db.settle()
+        && !(1..=MAX_SETTLE_MS).contains(&ms)
+    {
+        errs.push(format!(
+            "{at}: db_check {table}: settle {ms} di luar 1..={MAX_SETTLE_MS} ms"
+        ));
+    }
+    let mut seen = HashSet::new();
+    for col in db.decrypt() {
+        if !seen.insert(col.as_str()) {
+            errs.push(format!("{at}: db_check {table}: decrypt `{col}` ganda"));
+        }
+        if col.is_empty() || !col.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            errs.push(format!(
+                "{at}: db_check {table}: decrypt `{col}`: nama kolom tidak valid"
+            ));
+        }
+        if let Some(cols) = db.columns()
+            && !cols.iter().any(|c| c == col)
+        {
+            errs.push(format!(
+                "{at}: db_check {table}: decrypt `{col}` tidak ada di columns"
+            ));
+        }
+    }
+}
+
+/// Rujukan `DEV-n` di luar langkah (`db_diff`): format, ada di tabel, tidak dicabut.
+fn check_dev_ref(at: &str, dev: &str, ctx: &ValidateCtx, errs: &mut Vec<String>) {
+    if !is_dev_id(dev) {
+        errs.push(format!(
+            "{at}: deviation `{dev}` tidak valid (format DEV-<n>)"
+        ));
+        return;
+    }
+    let Some(doc) = &ctx.deviations_doc else {
+        return;
+    };
+    match dev_row(doc, dev) {
+        None => errs.push(format!(
+            "{at}: deviation `{dev}` tidak ada di docs/deviations.md"
+        )),
+        Some(row) if is_revoked(row) => errs.push(format!(
+            "{at}: deviation `{dev}` sudah dicabut di docs/deviations.md"
+        )),
+        Some(_) => {}
+    }
 }
 
 /// Langkah `HEAD`: tanpa body request, dan respons tanpa body (hanya status dan header yang
@@ -996,6 +1258,143 @@ steps:
 "#,
         );
         assert!(validate_one(&l, &ValidateCtx::default()).is_empty());
+        // `db_check.where` boleh memakai capture langkah yang sama (diambil sebelum dump); request tidak.
+        let l = loaded(
+            "desk/ok",
+            r#"
+name: desk/ok
+steps:
+  - name: a
+    request: { method: GET, path: "/a/${n}" }
+    expect_same: [status]
+    capture: { n: body.name }
+    db_check: [{ table: tabX, where: "name = '${n}'" }]
+"#,
+        );
+        let e = validate_one(&l, &ValidateCtx::default()).join("\n");
+        assert!(e.contains("path: variabel `${n}`"), "{e}");
+        assert!(!e.contains("db_check where"), "{e}");
+    }
+
+    #[test]
+    fn m3_schema_parses_and_validates() {
+        let yaml = r#"
+name: write/naming/x
+as: Administrator
+milestone: M3
+isolation: reset
+volatile: ['KTS-\d{5}(-\d+)?']
+db_diff: { mode: off, deviation: DEV-9 }
+vars: { t: "e2e-${uniq}-ser", u: "${t}-2" }
+steps:
+  - name: a
+    request: { method: POST, path: /api/resource/KT Simple, json: { title: "${u}" } }
+    expect_same: [status]
+    db_check:
+      - { table: tabVersion, where: "docname = '${t}'", settle: 5000 }
+      - { table: __Auth, where: "name = '${t}'", decrypt: [password] }
+"#;
+        let l = loaded("write/naming/x", yaml);
+        assert_eq!(l.scenario.isolation(), Isolation::Reset);
+        assert_eq!(
+            l.scenario.db_diff.as_ref().map(DbDiff::mode),
+            Some(DbDiffMode::Off)
+        );
+        let st = &l.scenario.steps[0];
+        assert_eq!(st.db_check[0].settle(), Some(5000));
+        assert_eq!(st.db_check[1].decrypt(), ["password"]);
+        assert_eq!(errors_of("write/naming/x", yaml, DEVS), "");
+        // Bawaan: shared, tanpa db_diff.
+        let plain = loaded(
+            "read/x",
+            "name: read/x\nsteps:\n  - name: a\n    request: { method: GET, path: /x }\n    expect_same: [status]\n",
+        );
+        assert_eq!(plain.scenario.isolation(), Isolation::Shared);
+        assert!(plain.scenario.db_diff.is_none());
+        // Nilai tak dikenal ditolak serde.
+        for bad in [
+            "name: x\nisolation: fresh\nsteps: []\n",
+            "name: x\ndb_diff: maybe\nsteps: []\n",
+            "name: x\ndb_diff: { mode: off, why: x }\nsteps: []\n",
+            "name: x\nsteps:\n  - name: a\n    request: { method: GET, path: /x }\n    expect_same: [status]\n    db_check: [{ table: t, settl: 1 }]\n",
+        ] {
+            assert!(serde_yaml_ng::from_str::<Scenario>(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn m3_schema_errors() {
+        let yaml = r#"
+name: write/delete/x
+volatile: ['KTS-(', '\d*', 'ok-\d+', 'ok-\d+']
+db_diff: off
+vars: { uniq: x, a: "${b}", b: "e2e-tetap" }
+steps:
+  - name: a
+    request:
+      method: POST
+      path: /api/resource/KT Simple/e2e-nama
+      json: { title: "E2E-judul", items: [{ note: "e2e-${uniq}-ok" }] }
+    expect_same: [status]
+    db_check:
+      - tabVersion
+      - { table: tabVersion, settle: 0 }
+      - { table: tabVersion, settle: 5001 }
+      - { table: __Auth, settle: 10, columns: [name], decrypt: [password, password, "pass word"] }
+"#;
+        let e = errors_of("write/delete/x", yaml, DEVS);
+        for needle in [
+            "volatile `KTS-(`: regex",
+            "volatile `\\d*`: regex cocok dengan string kosong",
+            "volatile `ok-\\d+` ganda",
+            "db_diff `off` wajib bentuk",
+            "vars.uniq: nama variabel bawaan",
+            "vars.a: variabel `${b}` belum didefinisikan",
+            "vars.b: `e2e-tetap`: data e2e di write/** wajib memuat `${uniq}`",
+            "path: `/api/resource/KT Simple/e2e-nama`",
+            "json: `E2E-judul`",
+            "db_check tabVersion: write/delete/** wajib `settle`",
+            "settle 0 di luar 1..=5000",
+            "settle 5001 di luar 1..=5000",
+            "decrypt `password` ganda",
+            "decrypt `pass word`: nama kolom tidak valid",
+            "decrypt `password` tidak ada di columns",
+        ] {
+            assert!(e.contains(needle), "tidak ada `{needle}` di:\n{e}");
+        }
+        assert!(!e.contains("e2e-${uniq}-ok"), "{e}");
+        // Di luar write/** aturan data e2e dan settle hapus tidak berlaku.
+        let desk = yaml.replace("write/delete/x", "desk/x");
+        let e = errors_of("desk/x", &desk, DEVS);
+        assert!(!e.contains("wajib memuat `${uniq}`"), "{e}");
+        assert!(!e.contains("wajib `settle`"), "{e}");
+        // db_diff bentuk panjang.
+        let dd = |v: &str| {
+            format!(
+                "name: read/x\ndb_diff: {v}\nsteps:\n  - name: a\n    request: {{ method: GET, path: /x }}\n    expect_same: [status]\n"
+            )
+        };
+        assert_eq!(errors_of("read/x", &dd("auto"), DEVS), "");
+        assert_eq!(
+            errors_of("read/x", &dd("{ mode: off, reason: job oracle }"), DEVS),
+            ""
+        );
+        for (v, needle) in [
+            (
+                "{ mode: off, reason: \"  \" }",
+                "wajib reason (tidak kosong) atau deviation",
+            ),
+            ("{ mode: auto, reason: x }", "hanya untuk mode off"),
+            ("{ mode: off, deviation: DEV-3 }", "sudah dicabut"),
+            (
+                "{ mode: off, deviation: DEV-77 }",
+                "tidak ada di docs/deviations.md",
+            ),
+            ("{ mode: off, deviation: dev }", "tidak valid"),
+        ] {
+            let e = errors_of("read/x", &dd(v), DEVS);
+            assert!(e.contains(needle), "{v}: {e}");
+        }
     }
 
     #[test]

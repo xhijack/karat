@@ -7,8 +7,10 @@
 //!    `error_shape` (ADR 0002) dihitung dari body sebelum masker.
 //! 2. Masker: `exc` dan `errors[*].exception` (v2) → `<EXC>`, `__frappe_exc_id` → `<EXC_ID>`,
 //!    `Execution time: <angka> ms` di `_debug_messages`/`debug[*].message` → `Execution time: <MS>`,
-//!    nilai rahasia sisi (sid, token CSRF) → `<SID>`/`<CSRF>`, origin dan host sisi →
-//!    `<ORIGIN>`/`<HOST>`.
+//!    nilai rahasia sisi (sid, token CSRF) → `<SID>`/`<CSRF>`, `sha256(sid)` → `<SID_HASH>`, origin dan host
+//!    sisi → `<ORIGIN>`/`<HOST>`, dan nilai per sisi yang didaftarkan runner (M3 S3): `${uniq}` self-check →
+//!    `<UNIQ>`, IP klien → `<CLIENT_IP>`, nama DB di pesan MariaDB → `<DB>`. Lalu `volatile` (hanya self-check):
+//!    kecocokan regex skenario → `<Sn>`.
 //! 3. Token: timestamp `YYYY-MM-DD HH:MM:SS[.f]` → `<TSn>` (bernomor per nilai, bentuknya
 //!    ikut di placeholder), HTTP-date → `<HTTPDATE>`, nama hash Frappe (10 karakter
 //!    `[0-9a-v]`, atau hex 56) → `<Hn>`. Nomor dibagikan menurut urutan kemunculan per sisi
@@ -133,13 +135,46 @@ fn ts_shape(ts: &str) -> String {
     }
 }
 
+/// Batas kata untuk masker yang tidak boleh mengenai bagian nilai lain (IP `10.0.2.1` di dalam `10.0.2.15`, nama DB
+/// di dalam nama yang lebih panjang).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bound {
+    /// Substring biasa (sid, CSRF, host, origin, `${uniq}`).
+    None,
+    /// Alamat IP: tetangga bukan `[0-9A-Za-z.:]`.
+    Ip,
+    /// Identifier SQL (nama DB): tetangga bukan `[0-9A-Za-z_$]`.
+    Ident,
+}
+
+impl Bound {
+    fn blocks(self, c: char) -> bool {
+        match self {
+            Bound::None => false,
+            Bound::Ip => c.is_ascii_alphanumeric() || c == '.' || c == ':',
+            Bound::Ident => c.is_ascii_alphanumeric() || c == '_' || c == '$',
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Mask {
+    value: String,
+    placeholder: String,
+    bound: Bound,
+}
+
 /// State normalisasi satu sisi selama satu skenario.
 #[derive(Debug, Clone, Default)]
 pub struct SideNorm {
     hashes: IndexMap<String, String>,
     stamps: IndexMap<String, String>,
-    /// (nilai mentah, placeholder), diganti sebagai substring.
-    masks: Vec<(String, String)>,
+    /// Diganti sebagai substring (terpanjang dulu), dengan batas kata bila [`Bound`] bukan `None`.
+    masks: Vec<Mask>,
+    /// Regex `volatile` skenario (gabungan alternasi), aktif hanya bila runner memasangnya (self-check).
+    volatile: Option<Regex>,
+    /// Nilai volatile → `<Sn>` menurut urutan kemunculan (walk kanonik), bertahan selama skenario.
+    vol: IndexMap<String, String>,
 }
 
 impl SideNorm {
@@ -157,20 +192,50 @@ impl SideNorm {
         }
     }
 
-    fn add_mask(&mut self, value: &str, placeholder: &str) {
-        if value.is_empty() || self.masks.iter().any(|(v, _)| v == value) {
+    /// Sid sesi sisi ini: nilainya `<SID>`, dan `sha256(sid)` (`tabSessions.sid`, `sessions.py: sha256_hash`; gaps
+    /// suite G4) `<SID_HASH>`.
+    pub fn add_sid(&mut self, sid: &str) {
+        if sid.is_empty() || sid == "Guest" {
             return;
         }
-        self.masks.push((value.to_owned(), placeholder.to_owned()));
-        // Nilai terpanjang dulu supaya origin menang atas host.
-        self.masks.sort_by_key(|(v, _)| std::cmp::Reverse(v.len()));
+        self.add_mask(sid, "<SID>");
+        self.add_mask(&karat_auth::session::hash_sid(sid), "<SID_HASH>");
     }
 
-    /// Nilai mentah di balik placeholder `<Hn>`/`<TSn…>` (untuk legenda laporan).
+    /// Nilai per sisi yang tidak boleh dibandingkan literal (H2): `${uniq}` → `<UNIQ>`, IP klien → `<CLIENT_IP>`
+    /// ([`Bound::Ip`]), nama DB di pesan MariaDB → `<DB>` ([`Bound::Ident`], M3-D9).
+    pub fn add_value_mask(&mut self, value: &str, placeholder: &str, bound: Bound) {
+        self.push_mask(value, placeholder, bound);
+    }
+
+    fn add_mask(&mut self, value: &str, placeholder: &str) {
+        self.push_mask(value, placeholder, Bound::None);
+    }
+
+    fn push_mask(&mut self, value: &str, placeholder: &str, bound: Bound) {
+        if value.is_empty() || self.masks.iter().any(|m| m.value == value) {
+            return;
+        }
+        self.masks.push(Mask {
+            value: value.to_owned(),
+            placeholder: placeholder.to_owned(),
+            bound,
+        });
+        // Nilai terpanjang dulu supaya origin menang atas host.
+        self.masks.sort_by_key(|m| std::cmp::Reverse(m.value.len()));
+    }
+
+    /// Pasang regex `volatile` skenario (H4). `None` mematikan.
+    pub fn set_volatile(&mut self, re: Option<Regex>) {
+        self.volatile = re;
+    }
+
+    /// Nilai mentah di balik placeholder `<Hn>`/`<TSn…>`/`<Sn>` (untuk legenda laporan).
     pub fn raw_of(&self, placeholder: &str) -> Option<&str> {
         self.hashes
             .iter()
             .chain(&self.stamps)
+            .chain(&self.vol)
             .find(|(_, p)| p.as_str() == placeholder)
             .map(|(r, _)| r.as_str())
     }
@@ -191,16 +256,121 @@ impl SideNorm {
             .clone()
     }
 
-    fn mask_str(&self, s: &str) -> Option<String> {
-        if !self.masks.iter().any(|(v, _)| s.contains(v.as_str())) {
+    /// `s` dengan semua masker diterapkan, `None` bila tidak ada yang cocok.
+    pub fn mask_str(&self, s: &str) -> Option<String> {
+        if !self.masks.iter().any(|m| s.contains(m.value.as_str())) {
             return None;
         }
         let mut out = s.to_owned();
-        for (v, p) in &self.masks {
-            out = out.replace(v.as_str(), p);
+        for m in &self.masks {
+            if out.contains(m.value.as_str()) {
+                out = replace_bounded(&out, &m.value, &m.placeholder, m.bound);
+            }
         }
-        Some(out)
+        (out != s).then_some(out)
     }
+}
+
+/// Ganti kemunculan `value` yang tetangganya tidak diblok `bound`.
+fn replace_bounded(s: &str, value: &str, placeholder: &str, bound: Bound) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut last = 0;
+    for (i, _) in s.match_indices(value) {
+        let end = i + value.len();
+        let before = s[..i].chars().next_back();
+        let after = s[end..].chars().next();
+        if before.is_some_and(|c| bound.blocks(c)) || after.is_some_and(|c| bound.blocks(c)) {
+            continue;
+        }
+        out.push_str(&s[last..i]);
+        out.push_str(placeholder);
+        last = end;
+    }
+    out.push_str(&s[last..]);
+    out
+}
+
+/// Masker tahap 2 untuk nilai selain dokumen respons (dump `db_check`): hanya masker nilai sisi (rahasia, host,
+/// origin, `<UNIQ>`, `<CLIENT_IP>`, `<SID_HASH>`, `<DB>`), tanpa aturan khusus body (`exc`, `__frappe_exc_id`).
+pub fn mask_plain(v: &mut Value, side: &SideNorm) {
+    mask_value(v, side);
+}
+
+/// `volatile` (H4): kecocokan regex skenario di string dan key menjadi `<Sn>`. Nomor dibagikan per sisi menurut
+/// urutan kemunculan pada walk kanonik (key terurut), jadi tidak bergantung urutan emisi, dan bertahan selama
+/// skenario. Tanpa regex terpasang tidak melakukan apa pun.
+pub fn apply_volatile(doc: &mut Value, side: &mut SideNorm) {
+    let Some(re) = side.volatile.clone() else {
+        return;
+    };
+    let mut found = Vec::new();
+    collect_volatile(doc, &re, &mut found);
+    for f in found {
+        let n = side.vol.len() + 1;
+        side.vol.entry(f).or_insert_with(|| format!("<S{n}>"));
+    }
+    rewrite_volatile(doc, &re, &side.vol);
+}
+
+fn collect_volatile(v: &Value, re: &Regex, out: &mut Vec<String>) {
+    let scan = |s: &str, out: &mut Vec<String>| {
+        out.extend(re.find_iter(s).map(|m| m.as_str().to_owned()));
+    };
+    match v {
+        Value::String(s) => scan(s, out),
+        Value::Array(a) => a.iter().for_each(|x| collect_volatile(x, re, out)),
+        Value::Object(o) => {
+            let mut keys: Vec<&String> = o.keys().collect();
+            keys.sort();
+            for k in keys {
+                scan(k, out);
+                if let Some(x) = o.get(k) {
+                    collect_volatile(x, re, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn rewrite_volatile(v: &mut Value, re: &Regex, map: &IndexMap<String, String>) {
+    let sub = |s: &str| -> String {
+        re.replace_all(s, |c: &Captures| {
+            map.get(&c[0]).cloned().unwrap_or_else(|| c[0].to_owned())
+        })
+        .into_owned()
+    };
+    match v {
+        Value::String(s) => {
+            if re.is_match(s) {
+                *s = sub(s);
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(|x| rewrite_volatile(x, re, map)),
+        Value::Object(o) => {
+            let old = std::mem::take(o);
+            for (k, mut x) in old {
+                rewrite_volatile(&mut x, re, map);
+                let k = if re.is_match(&k) { sub(&k) } else { k };
+                o.insert(k, x);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Teks dengan setiap token berbentuk nama hash ([`is_hash_like`]) diganti `<H>`: kunci urut baris dump yang sama di
+/// kedua sisi walau nama hash berbeda (H1, suite.md G1).
+pub fn hashless(s: &str) -> String {
+    let Ok(p) = patterns() else {
+        return s.to_owned();
+    };
+    p.token
+        .replace_all(s, |c: &Captures| match c.name("word") {
+            Some(m) if is_hash_like(m.as_str()) => "<H>".to_owned(),
+            _ => c[0].to_owned(),
+        })
+        .into_owned()
 }
 
 /// Dokumen respons: `{body, cookies, error_shape, headers, raw, status}` (plus `boot`/`shell`
@@ -824,7 +994,7 @@ pub fn sort_keys_at(doc: &mut Value, path: &crate::path::ExpectPath) -> usize {
     arrays
 }
 
-/// Semua placeholder `<Hn>`/`<TSn…>` di teks (untuk legenda).
+/// Semua placeholder `<Hn>`/`<TSn…>`/`<Sn>` di teks (untuk legenda).
 pub fn placeholders_in(text: &str) -> IndexSet<String> {
     let mut out = IndexSet::new();
     let mut rest = text;
@@ -836,6 +1006,7 @@ pub fn placeholders_in(text: &str) -> IndexSet<String> {
         let is_ph = inner
             .strip_prefix("TS")
             .or_else(|| inner.strip_prefix('H'))
+            .or_else(|| inner.strip_prefix('S'))
             .is_some_and(|n| n.starts_with(|c: char| c.is_ascii_digit()));
         if is_ph {
             out.insert(ph.to_owned());
@@ -1357,10 +1528,102 @@ mod tests {
 
     #[test]
     fn placeholders_found_in_text() {
-        let ph = placeholders_in("a <H1> b <TS2:s> <SID> <HTTPDATE> <H12>");
+        let ph = placeholders_in("a <H1> b <TS2:s> <SID> <HTTPDATE> <H12> <S3> <SID_HASH>");
         assert_eq!(
             ph.into_iter().collect::<Vec<_>>(),
-            ["<H1>", "<TS2:s>", "<H12>"]
+            ["<H1>", "<TS2:s>", "<H12>", "<S3>"]
         );
+    }
+
+    #[test]
+    fn value_masks_respect_word_bounds() {
+        let mut s = SideNorm::new("oracle.localhost", "http://oracle.localhost:8020");
+        s.add_value_mask("10.0.2.1", "<CLIENT_IP>", Bound::Ip);
+        s.add_value_mask("_3e181f3821d6dfc2", "<DB>", Bound::Ident);
+        s.add_value_mask("1765180000123401", "<UNIQ>", Bound::None);
+        let mut v = json!({
+            "ip": "10.0.2.1",
+            "ip2": "10.0.2.15",
+            "ip3": "via 110.0.2.1 dan 10.0.2.1, juga 10.0.2.1:8000",
+            "sess": "{\"session_ip\":\"10.0.2.1\",\"user\":\"Administrator\"}",
+            "err": "Table '_3e181f3821d6dfc2.tabKT X' doesn't exist",
+            "err2": "for column `_3e181f3821d6dfc2`.`tabKT X`.`d` at row 1",
+            "long": "_3e181f3821d6dfc2_x",
+            "title": "e2e-1765180000123401-satu",
+            "10.0.2.1": 1
+        });
+        mask_plain(&mut v, &s);
+        assert_eq!(v["ip"], "<CLIENT_IP>");
+        assert_eq!(v["ip2"], "10.0.2.15");
+        assert_eq!(
+            v["ip3"],
+            "via 110.0.2.1 dan <CLIENT_IP>, juga 10.0.2.1:8000"
+        );
+        assert_eq!(
+            v["sess"],
+            "{\"session_ip\":\"<CLIENT_IP>\",\"user\":\"Administrator\"}"
+        );
+        assert_eq!(v["err"], "Table '<DB>.tabKT X' doesn't exist");
+        assert_eq!(v["err2"], "for column `<DB>`.`tabKT X`.`d` at row 1");
+        assert_eq!(v["long"], "_3e181f3821d6dfc2_x");
+        assert_eq!(v["title"], "e2e-<UNIQ>-satu");
+        assert_eq!(v["<CLIENT_IP>"], 1);
+    }
+
+    #[test]
+    fn sid_and_its_sha256_are_masked() {
+        let sid = "b26bd540eb5dc93077dc1696db5c0495639e3390434e010e5de02eee";
+        let mut s = SideNorm::new("h", "http://h");
+        s.add_sid(sid);
+        s.add_sid("Guest");
+        // sessions.py: sha256_hash(sid) = hashlib.sha256(sid.encode()).hexdigest()
+        let hashed = karat_auth::session::hash_sid(sid);
+        assert_eq!(hashed.len(), 64);
+        let mut v = json!({"sid": hashed, "cookie": format!("sid={sid}"), "g": "Guest"});
+        mask_plain(&mut v, &s);
+        assert_eq!(
+            v,
+            json!({"sid": "<SID_HASH>", "cookie": "sid=<SID>", "g": "Guest"})
+        );
+    }
+
+    #[test]
+    fn volatile_numbers_per_side_in_canonical_order() {
+        let re = Regex::new(r"KTS-\d{5}(?:-\d+)?").unwrap();
+        let mut a = SideNorm::new("h", "http://h");
+        let mut b = SideNorm::new("h", "http://h");
+        a.set_volatile(Some(re.clone()));
+        b.set_volatile(Some(re));
+        // Urutan emisi key berbeda; nomor tetap mengikuti walk kanonik (key terurut).
+        let mut da = json!({"z": "KTS-00011", "a": {"name": "KTS-00010", "amended": "KTS-00010-1"},
+                            "raw": "{\"name\":\"KTS-00010\"}"});
+        let mut db = json!({"a": {"amended": "KTS-00020-1", "name": "KTS-00020"}, "z": "KTS-00021",
+                            "raw": "{\"name\":\"KTS-00020\"}"});
+        apply_volatile(&mut da, &mut a);
+        apply_volatile(&mut db, &mut b);
+        assert_eq!(da["a"]["name"], db["a"]["name"]);
+        assert_eq!(da["a"]["amended"], "<S1>");
+        assert_eq!(da["a"]["name"], "<S2>");
+        assert_eq!(da["z"], db["z"]);
+        assert_eq!(da["raw"], "{\"name\":\"<S2>\"}");
+        assert_eq!(a.raw_of("<S2>"), Some("KTS-00010"));
+        // Bertahan antar langkah: nilai yang sama tetap nomornya.
+        let mut later = json!({"n": "KTS-00010"});
+        apply_volatile(&mut later, &mut a);
+        assert_eq!(later["n"], "<S2>");
+        // Tanpa regex terpasang (oracle vs Karat): literal.
+        let mut plain = SideNorm::new("h", "http://h");
+        let mut dp = json!({"n": "KTS-00010"});
+        apply_volatile(&mut dp, &mut plain);
+        assert_eq!(dp["n"], "KTS-00010");
+    }
+
+    #[test]
+    fn hashless_replaces_hash_tokens_only() {
+        assert_eq!(
+            hashless("KT Simple d6135g609s 2026-12-07 11:39:21.778023 qty"),
+            "KT Simple <H> 2026-12-07 11:39:21.778023 qty"
+        );
+        assert_eq!(hashless("KTP-00001"), "KTP-00001");
     }
 }

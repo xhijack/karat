@@ -1247,6 +1247,9 @@ fn session_scenario(spec: &Spec, user: &str) -> Scenario {
         headers: spec.headers.clone(),
         vars: IndexMap::new(),
         ts_tolerance: None,
+        isolation: None,
+        volatile: Vec::new(),
+        db_diff: None,
         steps: Vec::new(),
     }
 }
