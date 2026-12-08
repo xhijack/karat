@@ -24,6 +24,7 @@ pub mod request;
 pub mod settings;
 pub mod site;
 pub mod tx;
+pub mod urls;
 pub mod value;
 
 use std::future::Future;
