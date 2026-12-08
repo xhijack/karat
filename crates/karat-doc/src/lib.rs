@@ -18,6 +18,7 @@
 //! Kontrak M3 (`docs/m3/interfaces.md`): titik yang diisi tahap lain ditandai komentar `// M3 <tahap>: <fungsi>`.
 
 pub mod activity_log;
+pub mod child;
 pub mod controller;
 pub mod copy;
 pub mod db;
@@ -39,7 +40,6 @@ pub mod validate;
 pub mod version;
 
 use indexmap::IndexMap;
-use karat_core::meta::is_table_fieldtype;
 use karat_core::{Ctx, DocMeta, Document, ExcType, FrappeError, FrappeResult, Value};
 use serde_json::{Map, Value as Json};
 use std::collections::HashMap;
@@ -153,7 +153,7 @@ impl DocState {
     }
 
     /// `frappe.get_doc(dict)` (`get_doc_from_dict`): `Document(**data)` = `init_from_dict`, `init_child_tables`,
-    /// `init_valid_columns`. Child table berisi baris belum didukung (STUB S-DOC-07).
+    /// `init_valid_columns`. `doctype` yang bukan nama string gagal di `get_controller` ([`non_str_doctype`]).
     pub async fn from_dict(ctx: &mut Ctx, data: Map<String, Json>) -> FrappeResult<Self> {
         let doctype = match data.get("doctype") {
             None => {
@@ -163,10 +163,7 @@ impl DocState {
                 ));
             }
             Some(Json::String(s)) if !s.is_empty() => s.clone(),
-            Some(_) => {
-                // STUB S-DOC-07: `doctype` bukan string (upstream gagal di `get_controller`).
-                return Err(FrappeError::not_implemented("doctype bukan string"));
-            }
+            Some(other) => return Err(non_str_doctype(ctx, other).await),
         };
         let values = data
             .iter()
@@ -179,7 +176,10 @@ impl DocState {
         Ok(st)
     }
 
-    /// `Document(**values)` dengan nilai yang sudah berupa objek Python ([`Value`]).
+    /// `Document(**values)` dengan nilai yang sudah berupa objek Python ([`Value`]): `Document.update(d)` (semua key
+    /// selain RESERVED_KEYWORDS, lalu setiap field Table `_table_fieldnames` urut meta: `[]` lalu `extend` bila
+    /// truthy, [`child::set_table`]; `_init_child` memakai `self.name` dari `d`), `init_child_tables` (field Table
+    /// non-computed yang tidak disebut -> `[]`), `init_valid_columns`.
     pub async fn from_values(
         ctx: &mut Ctx,
         doctype: &str,
@@ -192,29 +192,34 @@ impl DocState {
         let mut doc = Document::new(meta.name.clone());
         // `Document.__init__`: `self.name = None` sebelum `update(d)`.
         doc.set("name", Value::Null);
+        let table_doctypes = meta.table_doctypes(true);
+        let mut tables: HashMap<String, Value> = HashMap::new();
         for (key, value) in values {
             if RESERVED_KEYWORDS.contains(&key.as_str()) {
                 continue;
             }
-            let is_table = meta
-                .get_field(&key)
-                .is_some_and(|df| is_table_fieldtype(df.fieldtype()));
-            if is_table {
-                match &value {
-                    Value::Null => {}
-                    Value::Json(Json::Array(rows)) if rows.is_empty() => {}
-                    _ => {
-                        // STUB S-DOC-07: simpan dokumen dengan baris child table.
-                        return Err(FrappeError::not_implemented(format!(
-                            "simpan child table {}.{key}",
-                            meta.name
-                        )));
-                    }
-                }
-                doc.children.insert(key, Vec::new());
+            if table_doctypes.contains_key(&key) {
+                tables.insert(key, value);
                 continue;
             }
             doc.set(key, value);
+        }
+        for (fieldname, child_doctype) in &table_doctypes {
+            let Some(value) = tables.remove(fieldname) else {
+                continue;
+            };
+            let computed = meta
+                .get_field(fieldname)
+                .is_some_and(|df| df.truthy("is_virtual"));
+            let child_virtual = metas.meta_of(child_doctype)?.is_virtual();
+            if (computed || child_virtual) && pyval::truthy(&value) {
+                // STUB S-DOC-07: baris untuk child table virtual atau field Table computed.
+                return Err(FrappeError::not_implemented(format!(
+                    "baris child table virtual {}.{fieldname}",
+                    meta.name
+                )));
+            }
+            child::set_table(&mut doc, &metas, fieldname, value)?;
         }
         for df in meta.table_fields(false) {
             if let Some(f) = df.fieldname() {
@@ -231,6 +236,84 @@ impl DocState {
         let template = defaults::new_doc_template(ctx, &meta).await?;
         Self::from_values(ctx, doctype, template).await
     }
+}
+
+/// `get_controller(doctype)` untuk `doctype` dict klien yang bukan nama string (atau string kosong)
+/// (`model/document.py:get_controller`, `import_controller`, `load_doctype_module`). Selalu error:
+///
+/// - list/dict: `doctype not in site_controllers` -> `TypeError` unhashable;
+/// - float: `frappe.db.get_value("DocType", <float>, ...)` -> `ValueError: Unsupported filters type: float`;
+/// - None dan `""`: tanpa baris DocType -> modul Core;
+/// - int/bool: `WHERE name = <angka>` (MariaDB membandingkan numerik, jadi 0/false cocok dengan nama DocType
+///   non-numerik terbaru, `ORDER BY creation DESC`), modul DocType itu atau Core;
+///
+/// lalu `ImportError` `Module import failed for <str(doctype)>, ...\nError: No module named
+/// '<app>.<scrub(module)>.doctype.<scrub(cstr(doctype))>'`. DocType kustom yang cocok (upstream lanjut dengan
+/// `Document` ber-doctype bukan string) dan pemanggilan di luar pipeline request dijawab D-4. Angka JSON di atas
+/// u64 sudah menjadi float saat di-parse (serde_json tanpa `arbitrary_precision`), jadi jatuh ke cabang float.
+pub async fn non_str_doctype(ctx: &mut Ctx, doctype: &Json) -> FrappeError {
+    match non_str_doctype_inner(ctx, doctype).await {
+        Ok(e) | Err(e) => e,
+    }
+}
+
+async fn non_str_doctype_inner(ctx: &mut Ctx, doctype: &Json) -> FrappeResult<FrappeError> {
+    // (str(doctype), cstr(doctype), nilai filter `name`)
+    let (shown, text, lookup): (String, String, Option<Value>) = match doctype {
+        Json::Array(_) | Json::Object(_) => {
+            let t = if doctype.is_array() { "list" } else { "dict" };
+            return Ok(FrappeError::new(
+                ExcType::TypeError,
+                format!("cannot use '{t}' as a dict key (unhashable type: '{t}')"),
+            ));
+        }
+        Json::Number(n) => match (n.as_i64(), n.as_u64()) {
+            (Some(i), _) => (i.to_string(), i.to_string(), Some(Value::Int(i))),
+            (None, Some(u)) => (u.to_string(), u.to_string(), None),
+            (None, None) => {
+                return Ok(FrappeError::new(
+                    ExcType::ValueError,
+                    "Unsupported filters type: float",
+                ));
+            }
+        },
+        Json::Bool(b) => {
+            let t = if *b { "True" } else { "False" };
+            (t.to_owned(), t.to_owned(), Some(Value::Int(i64::from(*b))))
+        }
+        Json::Null => ("None".to_owned(), String::new(), None),
+        Json::String(s) => (s.clone(), s.clone(), None),
+    };
+    let mut module = "Core".to_owned();
+    if let Some(name) = lookup {
+        let rows = karat_db::sql(
+            &mut ctx.db,
+            "SELECT `module`, `custom` FROM `tabDocType` WHERE `name` = ? ORDER BY `creation` DESC LIMIT 1",
+            &[name],
+        )
+        .await?;
+        if let Some(row) = rows.first() {
+            if row.get("custom").is_some_and(pyval::truthy) {
+                return Ok(FrappeError::not_implemented(format!(
+                    "doctype {shown} cocok dengan DocType kustom"
+                )));
+            }
+            if let Some(m) = row.get("module").filter(|m| !m.is_null()) {
+                module = pyval::cstr(m);
+            }
+        }
+    }
+    let Some(package) = karat_meta::modules::doctype_package(ctx, &module, &text).await? else {
+        return Ok(FrappeError::not_implemented(format!(
+            "modul DocType {shown} di luar pipeline request"
+        )));
+    };
+    Ok(FrappeError::new(
+        ExcType::ImportError,
+        format!(
+            "Module import failed for {shown}, the DocType you're trying to open might be deleted.\nError: No module named '{package}'"
+        ),
+    ))
 }
 
 #[cfg(test)]

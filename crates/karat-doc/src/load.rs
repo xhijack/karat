@@ -1,5 +1,9 @@
 //! Memuat dokumen dari DB: port `model/document.py:Document.load_from_db`, `load_children_from_db`,
 //! `_load_child_table_from_db`, `init_valid_columns`, dan `_fix_numeric_types` (Single).
+//!
+//! Child (tahap S8, M3-D7): setiap field Table (termasuk computed) dimuat `SELECT * ... WHERE parent AND parenttype AND
+//! parentfield ORDER BY idx ASC` dengan `FOR UPDATE` bila induk dimuat `for_update`, lalu lewat aturan `append`
+//! ([`crate::child::adopt`], [`crate::child::push_row`]).
 
 use crate::{Metas, defaults, num, pyval};
 use karat_core::{Ctx, DocMeta, Document, FrappeError, FrappeResult, Value};
@@ -84,9 +88,9 @@ pub async fn get_doc_by(
         };
         doc.fields = row;
     }
-    let parent_name = doc
-        .get("name")
-        .map_or_else(|| pyval::cstr(name), pyval::cstr);
+    // `str(self.name)` untuk SQL; `_init_child` memakai `self.name` apa adanya.
+    let parent_value = doc.get("name").cloned().unwrap_or_else(|| name.clone());
+    let parent_name = pyval::cstr(&parent_value);
     for df in meta.table_fields(true) {
         let (Some(fieldname), Some(child_doctype)) = (df.fieldname(), df.options()) else {
             continue;
@@ -113,15 +117,16 @@ pub async fn get_doc_by(
             ],
         )
         .await?;
+        // `self.set(fieldname, children)` -> `extend` -> `append` -> `_init_child`: baris DB menjadi dokumen child
+        // (`init_valid_columns`), parent/parenttype/parentfield dari induk, lalu `idx = len(table)` bila `idx` falsy
+        // (baris ber-idx 0 di DB dibaca sebagai posisinya; urutan tetap `ORDER BY idx`).
         let mut children = Vec::with_capacity(rows.len());
         for row in rows {
             let mut child = Document::new(child_doctype);
             child.fields = row;
-            // `_init_child`: parent, parenttype, parentfield dari induk.
-            child.set("parent", Value::from(parent_name.as_str()));
-            child.set("parenttype", Value::from(meta.name.as_str()));
-            child.set("parentfield", Value::from(fieldname));
-            children.push(child);
+            init_valid_columns(&mut child, child_meta);
+            crate::child::adopt(&mut child, parent_value.clone(), &meta.name, fieldname)?;
+            crate::child::push_row(&mut children, child);
         }
         doc.children.insert(fieldname.to_owned(), children);
     }
