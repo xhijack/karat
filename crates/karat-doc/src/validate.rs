@@ -639,7 +639,16 @@ fn non_str_password(value: &Value) -> FrappeResult<bool> {
 /// `_save_passwords()` satu dokumen (U4, M3-D17): Password kosong -> `remove_encrypted_password`; terisi dan bukan
 /// dummy (`*` semua) -> `set_encrypted_password` (`INSERT ... ON DUPLICATE KEY UPDATE password=VALUES(password)`,
 /// token Fernet acak, DEV-2) lalu field diganti `"*" * len(pwd)`.
-async fn save_passwords_doc(ctx: &mut Ctx, doc: &mut Document, meta: &DocMeta) -> FrappeResult<()> {
+///
+/// `write_auth` false (baris child asing, K2/DEV-25, lihat [`foreign_child_rows`]): `__Auth` tidak ditulis maupun
+/// dihapus, tetapi error `TypeError`/kunci enkripsi dan bintang di memori tetap sama dengan upstream supaya respons
+/// identik.
+async fn save_passwords_doc(
+    ctx: &mut Ctx,
+    doc: &mut Document,
+    meta: &DocMeta,
+    write_auth: bool,
+) -> FrappeResult<()> {
     for df in meta.fields.iter().filter(|f| f.fieldtype() == "Password") {
         let Some(fieldname) = df.fieldname() else {
             continue;
@@ -647,6 +656,9 @@ async fn save_passwords_doc(ctx: &mut Ctx, doc: &mut Document, meta: &DocMeta) -
         let value = doc.get(fieldname).cloned().unwrap_or(Value::Null);
         let name = doc.get("name").cloned().unwrap_or(Value::Null);
         if !pyval::truthy(&value) {
+            if !write_auth {
+                continue;
+            }
             // `remove_encrypted_password` = `frappe.db.delete("__Auth", {...})`.
             karat_db::execute(
                 &mut ctx.db,
@@ -670,6 +682,11 @@ async fn save_passwords_doc(ctx: &mut Ctx, doc: &mut Document, meta: &DocMeta) -
             continue;
         }
         let token = encrypt(ctx, pwd)?;
+        if !write_auth {
+            let stars = "*".repeat(pyval::py_len(pwd));
+            doc.set(fieldname, Value::Str(stars));
+            continue;
+        }
         let res = karat_db::execute(
             &mut ctx.db,
             "insert into `__Auth` (`doctype`, `name`, `fieldname`, `password`, `encrypted`) \
@@ -728,7 +745,107 @@ fn encrypt(ctx: &mut Ctx, pwd: &str) -> FrappeResult<String> {
 /// `_save_passwords()` induk.
 pub async fn save_passwords(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let meta = st.metas.parent.clone();
-    save_passwords_doc(ctx, &mut st.doc, &meta).await
+    save_passwords_doc(ctx, &mut st.doc, &meta, true).await
+}
+
+/// `name` baris child sebagai nilai bind untuk [`foreign_child_rows`]: teks atau int (diikat apa adanya, sama dengan
+/// `__Auth` `DELETE`/`INSERT`); nama kosong atau bentuk lain tidak diperiksa.
+fn guard_name(row: &Document) -> Option<Value> {
+    let name = row.get("name")?;
+    if !pyval::truthy(name) {
+        return None;
+    }
+    if let Some(s) = pyval::as_str(name) {
+        return Some(Value::from(s));
+    }
+    match name {
+        Value::Int(i) => Some(Value::Int(*i)),
+        Value::Json(Json::Number(n)) => n.as_i64().map(Value::Int),
+        _ => None,
+    }
+}
+
+/// K2 (U5, DEV-25): baris child `(fieldname, posisi)` yang `name`-nya di DB sudah milik induk lain atau field Table
+/// lain. `_save_passwords` baris itu (`model/document.py:_save_passwords` 3475–3496, dipanggil untuk child di
+/// `_validate` :1095) tidak menyentuh `__Auth`: upstream menulis/menghapus `__Auth` milik baris asing (bug
+/// `update_child_table` yang tidak ditiru, DEV-25), termasuk baris `__islocal` yang `name` kiriman klien bertabrakan.
+///
+/// Hanya field Table non-computed yang meta child-nya punya field Password; tanpa itu tidak ada query. Satu query per
+/// field: `SELECT FIELD(name, <nama..>) FROM tab<child> WHERE name IN (<nama..>) AND NOT (parent=? AND parenttype=?
+/// AND parentfield=?)`. `FIELD` memetakan baris DB kembali ke nama baris dokumen dengan collation kolom (nama beda
+/// huruf yang dianggap sama oleh MariaDB juga asing). Bila ada temuan, query diulang tanpa nama yang sudah terpetakan
+/// sampai tidak ada temuan baru (dua baris dokumen yang sama-sama bertabrakan dengan satu baris asing); hasil `FIELD`
+/// 0 (tidak terpetakan) membuat semua nama yang tersisa dianggap asing (arah aman). Berjalan di transaksi request
+/// setelah `set_new_name`/`set_name_in_children` (bukan bacaan cache, M3-D5).
+async fn foreign_child_rows(
+    ctx: &mut Ctx,
+    st: &DocState,
+) -> FrappeResult<std::collections::HashSet<(String, usize)>> {
+    let mut out = std::collections::HashSet::new();
+    let parent_name = pyval::cstr(st.doc.get("name").unwrap_or(&Value::Null));
+    for df in st.meta().table_fields(false) {
+        let (Some(fieldname), Some(child_dt)) =
+            (df.fieldname(), df.options().filter(|o| !o.is_empty()))
+        else {
+            continue;
+        };
+        let Some(rows) = st.doc.children.get(fieldname) else {
+            continue;
+        };
+        let child_meta = st.metas.meta_of(child_dt)?;
+        if rows.is_empty()
+            || !child_meta
+                .fields
+                .iter()
+                .any(|f| f.fieldtype() == "Password")
+        {
+            continue;
+        }
+        let mut pending: Vec<(usize, Value)> = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| guard_name(r).map(|n| (i, n)))
+            .collect();
+        while !pending.is_empty() {
+            let marks = vec!["?"; pending.len()].join(", ");
+            let sql = format!(
+                "SELECT FIELD(`name`, {marks}) AS `pos` FROM {} WHERE `name` IN ({marks}) \
+                 AND NOT (`parent` = ? AND `parenttype` = ? AND `parentfield` = ?)",
+                karat_db::quote_ident(&karat_db::table_name(child_dt))
+            );
+            let mut params: Vec<Value> = pending.iter().map(|(_, n)| n.clone()).collect();
+            params.extend(pending.iter().map(|(_, n)| n.clone()));
+            params.extend([
+                Value::from(parent_name.as_str()),
+                Value::from(st.doc.doctype.as_str()),
+                Value::from(fieldname),
+            ]);
+            let found = karat_db::sql(&mut ctx.db, &sql, &params).await?;
+            if found.is_empty() {
+                break;
+            }
+            let mut hit = std::collections::BTreeSet::new();
+            let mut unmapped = false;
+            for r in &found {
+                match r.get("pos") {
+                    Some(Value::Int(p)) if *p >= 1 => {
+                        hit.insert(usize::try_from(*p - 1).unwrap_or(usize::MAX));
+                    }
+                    _ => unmapped = true,
+                }
+            }
+            if unmapped {
+                hit.extend(0..pending.len());
+            }
+            for pos in hit.into_iter().rev() {
+                if pos < pending.len() {
+                    let (row, _) = pending.remove(pos);
+                    out.insert((fieldname.to_owned(), row));
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Tipe kolom `frappe.db.type_map[fieldtype]` (MariaDB) yang relevan untuk `_validate_length`.
@@ -1079,6 +1196,7 @@ async fn validate_child_row(
     st: &mut DocState,
     fieldname: &str,
     i: usize,
+    write_auth: bool,
 ) -> FrappeResult<()> {
     let action = st.action;
     let Some(doctype) = st
@@ -1107,7 +1225,7 @@ async fn validate_child_row(
     sync_autoname_field_doc(ctx, row, &meta)?;
     extract_images_from_text_editor_doc(row, &meta)?;
     sanitize_content_doc(row, &meta, action)?;
-    save_passwords_doc(ctx, row, &meta).await?;
+    save_passwords_doc(ctx, row, &meta, write_auth).await?;
     validate_length_doc(ctx, row, &meta)
 }
 
@@ -1137,12 +1255,14 @@ pub async fn run_validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> 
     shadow::reach(st, "get_valid_dict")?;
     sanitize_content_doc(&mut st.doc, &meta, st.action)?;
     shadow::reach(st, "_save_passwords")?;
-    save_passwords_doc(ctx, &mut st.doc, &meta).await?;
+    save_passwords_doc(ctx, &mut st.doc, &meta, true).await?;
     // validate_workflow: Workflow aktif ditolak guard (S-DOC-08).
     shadow::reach(st, "_validate_length")?;
     validate_length_doc(ctx, &st.doc, &meta)?;
+    let foreign = foreign_child_rows(ctx, st).await?;
     for (fieldname, i) in child_rows(st) {
-        validate_child_row(ctx, st, &fieldname, i).await?;
+        let write_auth = !foreign.contains(&(fieldname.clone(), i));
+        validate_child_row(ctx, st, &fieldname, i, write_auth).await?;
     }
     if st.is_new() {
         for f in karat_core::model::OPTIONAL_FIELDS {
