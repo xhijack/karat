@@ -114,3 +114,31 @@ steps:
     expect_same: [status, body.exc_type, body._server_messages, body.exception]
     db_check:
       - { table: tabKT Ref Doc, where: "name = '${n}'" }
+
+  # Document.insert -> validate_amended_from setelah after_insert (document.py 859-864): asal harus cancelled. Nama
+  # amendment `<asal>-1` (model/naming.py: _set_amended_name, Amend Counter) tanpa counter seri. Pesan "Amendment Not
+  # Allowed" memakai get_link_to_form (karat_core::urls, S12): langkah terakhir baru lulus terhadap Karat setelah S12.
+  - name: amend dari dokumen cancelled
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Ref Doc, name: new-kt-ref-doc-lc6b, __islocal: 1, __unsaved: 1, owner: user_limited@example.com, title: "${title}", amended_from: "${n}", items: [] }
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    capture: { a1: "body.docs[0].name" }
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n}' or amended_from = '${n}'" }
+
+  - name: amend dari draft ditolak (Amendment Not Allowed)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Ref Doc, name: new-kt-ref-doc-lc6c, __islocal: 1, __unsaved: 1, owner: user_limited@example.com, title: "${title}", amended_from: "${a1}", items: [] }
+        action: Save
+    expect_same: [status, body.exc_type, body._server_messages, body.exception]
+    db_check:
+      - { table: tabKT Ref Doc, where: "amended_from = '${a1}'" }
