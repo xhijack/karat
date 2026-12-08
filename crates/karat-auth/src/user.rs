@@ -58,35 +58,55 @@ fn int(row: &karat_db::Row, col: &str) -> i64 {
     }
 }
 
-/// Baris User, atau None bila tidak ada (`get_cached_value` mengembalikan None).
+/// Kolom `tabUser` untuk [`UserInfo`].
+const USER_INFO_SQL: &str = "select `name`, `enabled`, `user_type`, `first_name`, `last_name`, `user_image`, \
+     `language`, `restrict_ip`, `bypass_restrict_ip_check_if_2fa_enabled`, `login_before`, `login_after`, \
+     `default_app`, `default_workspace` \
+     from `tabUser` where `name` = ? limit 1";
+
+/// Baris User, atau None bila tidak ada (`get_cached_value` mengembalikan None). Dibaca di transaksi request.
 pub async fn get_user_info(ctx: &mut Ctx, name: &str) -> FrappeResult<Option<UserInfo>> {
-    let rows = karat_db::sql(
+    let rows = karat_db::sql(&mut ctx.db, USER_INFO_SQL, &[Value::Str(name.to_owned())]).await?;
+    Ok(rows.into_iter().next().map(|row| user_info_from_row(&row)))
+}
+
+/// [`get_user_info`] lewat koneksi lepas autocommit (`karat_db::detached`, di luar transaksi request). Untuk
+/// `LoginManager.make_session(resume=True)` -> `set_user_info`, yang upstream membaca lewat
+/// `frappe.get_cached_value("User", ...)` (cache dokumen Redis): menurut M3-D5 transaksi request tidak boleh
+/// melakukan consistent read sebelum `getseries` untuk data yang upstream ambil dari cache. Bacaan di transaksi
+/// membuka read view sehingga `SELECT ... FROM tabSeries ... FOR UPDATE` insert serentak gagal 1020
+/// (`innodb_snapshot_isolation`); temuan S7, dipasang Gerbang 2. Nilainya baris terbaru yang sudah di-commit,
+/// setara cache yang dibersihkan setiap User disimpan.
+pub async fn get_user_info_detached(ctx: &mut Ctx, name: &str) -> FrappeResult<Option<UserInfo>> {
+    let rows = karat_db::detached::sql(
+        &ctx.site,
         &mut ctx.db,
-        "select `name`, `enabled`, `user_type`, `first_name`, `last_name`, `user_image`, `language`, \
-         `restrict_ip`, `bypass_restrict_ip_check_if_2fa_enabled`, `login_before`, `login_after`, \
-         `default_app`, `default_workspace` \
-         from `tabUser` where `name` = ? limit 1",
+        USER_INFO_SQL,
         &[Value::Str(name.to_owned())],
     )
     .await?;
-    Ok(rows.into_iter().next().map(|row| UserInfo {
-        name: opt_str(&row, "name").unwrap_or_default(),
-        enabled: int(&row, "enabled") != 0,
-        user_type: opt_str(&row, "user_type"),
-        first_name: opt_str(&row, "first_name"),
-        last_name: opt_str(&row, "last_name"),
-        user_image: opt_str(&row, "user_image"),
-        language: opt_str(&row, "language"),
-        restrict_ip: opt_str(&row, "restrict_ip"),
+    Ok(rows.into_iter().next().map(|row| user_info_from_row(&row)))
+}
+
+fn user_info_from_row(row: &karat_db::Row) -> UserInfo {
+    UserInfo {
+        name: opt_str(row, "name").unwrap_or_default(),
+        enabled: int(row, "enabled") != 0,
+        user_type: opt_str(row, "user_type"),
+        first_name: opt_str(row, "first_name"),
+        last_name: opt_str(row, "last_name"),
+        user_image: opt_str(row, "user_image"),
+        language: opt_str(row, "language"),
+        restrict_ip: opt_str(row, "restrict_ip"),
         bypass_restrict_ip_check_if_2fa_enabled: int(
-            &row,
+            row,
             "bypass_restrict_ip_check_if_2fa_enabled",
         ) != 0,
-        login_before: int(&row, "login_before"),
-        login_after: int(&row, "login_after"),
-        default_app: opt_str(&row, "default_app"),
-        default_workspace: opt_str(&row, "default_workspace"),
-    }))
+        login_before: int(row, "login_before"),
+        login_after: int(row, "login_after"),
+        default_app: opt_str(row, "default_app"),
+        default_workspace: opt_str(row, "default_workspace"),
+    }
 }
 
 /// Hasil `User.find_by_credentials`.

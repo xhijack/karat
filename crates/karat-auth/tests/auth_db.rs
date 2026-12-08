@@ -1265,3 +1265,44 @@ async fn kedaluwarsa_menulis_activity_log_tanpa_owner() {
     assert_eq!(log.get("modified_by"), Some(&Value::Null));
     assert_eq!(str_col(log, "full_name").as_deref(), Some("User Terbatas"));
 }
+
+/// `set_user_info(resume=True)` (`get_cached_value("User", ...)`) dibaca lewat koneksi lepas (M3-D5; temuan S7,
+/// Gerbang 2): tidak membuka transaksi request (read view sebelum `getseries` membuat insert serentak gagal 1020),
+/// dan isinya sama dengan bacaan di transaksi.
+#[tokio::test]
+async fn user_info_resume_lewat_koneksi_lepas() {
+    let Some(sites) = sites_path() else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let site = karat_db::Sites::new(sites).get(SITE).await.unwrap();
+    let ss = karat_db::singles::get_detached(&site, "System Settings")
+        .await
+        .unwrap();
+    let mut ctx = Ctx::new(
+        site,
+        karat_core::RequestHead::for_test("GET", "/api/method/ping", &[]),
+        Arc::new(SystemClock),
+        ss,
+    );
+    ctx.db.start_recording();
+    let lepas = karat_auth::user::get_user_info_detached(&mut ctx, "Administrator")
+        .await
+        .unwrap();
+    assert!(!ctx.db.in_transaction(), "bacaan lepas membuka transaksi");
+    let ev = ctx.db.stop_recording();
+    assert!(
+        matches!(ev.as_slice(), [karat_core::tx::TxEvent::Detached { .. }]),
+        "{ev:?}"
+    );
+    let di_tx = karat_auth::user::get_user_info(&mut ctx, "Administrator")
+        .await
+        .unwrap();
+    assert!(lepas.is_some());
+    assert_eq!(lepas, di_tx);
+    let tidak_ada = karat_auth::user::get_user_info_detached(&mut ctx, "tidak-ada@example.com")
+        .await
+        .unwrap();
+    assert_eq!(tidak_ada, None);
+    ctx.db.rollback_and_chain().await.unwrap();
+}

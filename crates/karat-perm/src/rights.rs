@@ -13,13 +13,15 @@ pub const STD_RIGHTS: [&str; 14] = [
 ];
 
 /// `permission_type.py:get_doctype_ptype_map()`: hak kustom per DocType dari `tabPermission Type` (urut
-/// `perm_type`), tanpa duplikat. Upstream `@site_cache`; Karat per request.
+/// `perm_type`), tanpa duplikat. Upstream `@site_cache`; Karat per request, dibaca lewat koneksi lepas
+/// ([`crate::sql::config_rows`], M3-D5) supaya tidak membuka read view sebelum `getseries` (temuan S7 untuk insert
+/// serentak user non-Administrator, dipasang Gerbang 2).
 pub async fn doctype_ptype_map(ctx: &mut Ctx) -> FrappeResult<Arc<IndexMap<String, Vec<String>>>> {
     if let Some(m) = cache::read(ctx, |c| c.ptype_map.clone()) {
         return Ok(m);
     }
-    let rows = karat_db::sql(
-        &mut ctx.db,
+    let rows = crate::sql::config_rows(
+        ctx,
         "SELECT `perm_type`, `doc_type` FROM `tabPermission Type` ORDER BY `perm_type` ASC",
         &[],
     )
