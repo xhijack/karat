@@ -1,0 +1,107 @@
+# `frappe.client.delete`, `bulk_update`, dan `frappe.desk.reportview.delete_items` (FR-API-3, tahap S14). Upstream
+# `client.py: delete_doc`: DocType child -> `db.get_value(parenttype, parent, parentfield)` (tidak ada ->
+# `DoesNotExistError` tanpa pesan), `parent.remove(row)` + `parent.save()` (`idx` dinomori ulang); non-child ->
+# `frappe.delete_doc(..., ignore_missing=False)`. `methods=["DELETE", "POST"]`, respons `{}`. `bulk_update(docs: str)`:
+# per dokumen `pop("flags")`, `get_doc(doctype, docname)`, `update`, `save`; exception ditangkap tanpa savepoint ke
+# `failed_docs` (`exc` traceback Python, DEV-1), pesannya tetap di `_server_messages`. `delete_items` <= 10 item:
+# `delete_bulk` (commit per item). Hapus non-child dan `delete_items` lewat Karat menunggu sambungan G3 ke
+# `karat_doc::delete` (S12), jadi ditaruh di akhir.
+name: write/client/delete_bulk_update
+as: Administrator
+milestone: M3
+vars:
+  t: "e2e-${uniq}-cdb"
+steps:
+  - name: siapkan KT Ref Doc dengan tiga baris
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc: { doctype: KT Ref Doc, title: "${t}-ref", items: [{ note: a }, { note: b }, { note: c }] }
+    expect_same: [status, body]
+    capture: { r: body.message.name, row1: "body.message.items[0].name", row2: "body.message.items[1].name" }
+
+  - name: hapus baris child lewat induk, idx dinomori ulang
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      json: { doctype: KT Ref Doc Item, name: "${row2}" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent = '${r}'" }
+
+  - name: hapus baris child lewat DELETE dengan query
+    request:
+      method: DELETE
+      path: /api/method/frappe.client.delete
+      query: { doctype: KT Ref Doc Item, name: "${row1}" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent = '${r}'" }
+
+  - name: baris child tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      json: { doctype: KT Ref Doc Item, name: "e2e-${uniq}-tidak-ada" }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: GET delete ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.client.delete
+      query: { doctype: KT Ref Doc Item, name: "${row1}" }
+    expect_same: [status, body]
+
+  - name: siapkan dua KT Simple
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert_many
+      json:
+        docs: [{ doctype: KT Simple, title: "${t}-1", qty: 1 }, { doctype: KT Simple, title: "${t}-2", qty: 2 }]
+    expect_same: [status]
+    capture: { a: "body.message[0]", b: "body.message[1]" }
+
+  - name: bulk_update dengan dokumen gagal (tidak ada, Select tidak valid)
+    request:
+      method: POST
+      path: /api/method/frappe.client.bulk_update
+      form:
+        docs: [{ doctype: KT Simple, docname: "${a}", qty: 21, flags: { x: 1 } }, { doctype: KT Simple, docname: "e2e-${uniq}-tidak-ada", qty: 1 }, { doctype: KT Simple, docname: "${b}", status: Bogus }, { docname: "${b}" }]
+    expect_same: [status, body, raw]
+    ignore:
+      - { path: "body.message.failed_docs[*].exc", deviation: DEV-1 }
+    db_check:
+      - { table: tabKT Simple, where: "name in ('${a}', '${b}')" }
+
+  - name: bulk_update docs list JSON ditolak pydantic
+    request:
+      method: POST
+      path: /api/method/frappe.client.bulk_update
+      json: { docs: [] }
+    expect_same: [status, body]
+
+  - name: bulk_update elemen bukan dict
+    request:
+      method: PUT
+      path: /api/method/frappe.client.bulk_update
+      form: { docs: "[1]" }
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: hapus KT Simple
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      json: { doctype: KT Simple, name: "${a}" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${a}'" }
+
+  - name: delete_items dua item (satu tidak ada)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      form: { doctype: KT Simple, items: "[\"${b}\", \"e2e-${uniq}-tidak-ada\"]" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${b}'" }
