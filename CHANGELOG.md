@@ -12,7 +12,60 @@
 - Oracle hidup (`make oracle-up`, idempoten), `fixtures/snapshot.sql.gz`, `docs/desk-contract.md`
   dari HAR (208 request, 18 endpoint backend, socket.io). Slice Desk M1 lulus terhadap oracle.
 
-### M1 (selesai teknis, menunggu keputusan Gate 1)
+### M2 (selesai 8 Desember 2026)
+
+Acceptance M2 lulus di CI lokal (`KARAT_MILESTONE=M2 scripts/ci.sh full`, ADR 0001; gerbang CI kini M2): suite
+`scenarios/read/**` 201 file ≤M2 (155 tulisan tangan, 46 dibangkitkan) lulus 100% oracle vs Karat setelah
+pemulihan DB, property test 1.000 kombinasi filter sama dengan oracle (self-check 200), login user uji dengan
+password buatan oracle (`scenarios/auth/`, cookie sama), tidak ada stub bermilestone M2, D-1 berakhir (sesi dan
+state di Redis milik Karat `127.0.0.1:6320`). Laporan penutupan: laporan tahap S15 ke orchestrator (acceptance
+dengan bukti, beda dari SPEC, stub per milestone, kejutan, perkiraan M3, pertanyaan). Keputusan dan kontrak:
+[docs/m2/decisions.md](docs/m2/decisions.md), [docs/m2/interfaces.md](docs/m2/interfaces.md); errata SPEC:
+[docs/spec-errata.md](docs/spec-errata.md).
+
+| FR | Status M2 | Tahap |
+| --- | --- | --- |
+| FR-META-1 | Loader meta lengkap; helper meta murni `DocMeta` (`model/meta.py`: link/select/search/title/list fields, `get_permlevel_access`, `get_masked_fields`, `get_valid_columns` special doctype dari kolom tabel, QRY-1); `getdoctype` 344 DocType snapshot v2 identik dengan oracle (`read/meta/getdoctype_all_*`); REST v2 `doctype/<dt>/meta` | S1, S9, S11, S14 |
+| FR-META-2 | Konstanta `frappe.model` di `karat_core::model` (golden dari oracle); semua fieldtype `model/__init__.py` di `KT Types` (fixture v2) kecuali `Long Int` | S1, S2 |
+| FR-META-3 | Cache meta, form meta, `is_table`, kolom tabel, Single, `installed_apps`, lingkungan www di L1 per proses ber-epoch + bus pub/sub `<db>\|karat:invalidate` di Redis Karat; `clear_doctype_cache` lintas proses, `metadata_version`, `_user_settings` di Redis (DEV-22). Pemanggil dari jalur tulis M3 | S3, S13 |
+| FR-META-4 | `getdoctype` per user: `masked_fields` dan `__kanban_column_fields` lewat `PermBridge` (`read/meta/getdoctype_user_*`) | S9 |
+| FR-DB-1 | Mesin query async lewat `QueryEnv` (AST subset pypika, join child/link, mode compat dan qb), `DatabaseQuery.execute` lengkap termasuk `run` falsy (halaman 500 gunicorn seperti oracle), `as_list`/`pluck`/`debug` (DEV-19) | S5, S6, S14 |
+| FR-DB-2 | Field kolom, `tabX.f`, child/link (`child.f`, `link.f`), dict agregat, 17 fungsi SQL, aritmetika, label ekspresi gaya pypika, `ChildQuery`; string fungsi mentah ditolak dengan error oracle | S6 |
+| FR-DB-3 | Semua operator `database/operator_map.py`, filter list/dict/bersarang/`or_filters`, IFNULL compat, `timespan`, `between`, nested set; teks tanggal non-ISO D-4 (S-QUERY-05, M5) | S7 |
+| FR-DB-4 | Nilai selalu terikat; kolom dicocokkan ke `table_columns` sebelum SQL dikirim, tiruan error MariaDB 11.8 (1054 per klausa, tabel tidak ada), kelas MySQLdb dari errno (M2-D8) | S5 |
+| FR-DB-5 | Urutan default meta (`sort_field`, `creation desc`), eksplisit, alias, link/child; jalur API tanpa ORDER BY bila upstream juga tanpa (errata) | S6 |
+| FR-DB-6 | `frappe.db` `sql`/`get_value`/`get_values`/`get_single_value`/`get_singles_dict`/`exists`/`count`/`set_value`/`set_single_value`/`delete` (`karat_db::query::dbutil`, 80 kasus golden oracle) | S7 |
+| FR-DB-7 | `Tx::{savepoint, rollback_to, release_savepoint}` dan `value_cache` | S7 |
+| FR-PERM-1..7 (jalur baca) | `karat-perm`: DocPerm/Custom DocPerm, `permlevel`, `if_owner`, User Permission (`applicable_for`, strict, `is_default`, `ignore_user_permissions`), DocShare, kondisi list di mesin query (`PermEnv`), hook `has_permission`/`permission_query_conditions` User, Notification Log, Kanban Board, ToDo, Note dan registri hook app Rust, Administrator/Guest/role otomatis. Dipakai reportview, Notification Log, `getdoc`/docinfo, form meta, boot user, `frappe.client`, REST v1/v2. Hook frappe lain D-4 (S-PERM-01), Server Script Permission Query D-4 (S-PERM-02), jalur tulis M3 (S-DOC-02) | S8, S9 |
+| FR-AUTH-1 | Login lengkap: hook `on_login`/`on_session_creation`/`on_logout` frappe, Activity Log, `restrict_ip`, `deny_multiple_sessions`, `home_page`/`get_apps`, `redirect_after_login`; 2FA M7 (S-AUTH-11), aksi ber-email M6 (S-AUTH-13), hook kode app lain M6 (S-AUTH-14) | S12 |
+| FR-AUTH-2 | Sesi di hash Redis Karat `<db>\|session` + `tabSessions` (D-1 berakhir); `clear_user_cache`; cache `bootinfo`, `notes`, deferred insert di Redis; `clear_expired_sessions` scheduler M5 (S-AUTH-10) | S12, S13 |
+| FR-AUTH-3 | `Authorization: token` dan `Basic` (base64 non-strict CPython), dekripsi Fernet `api_secret` (DEV-21), `Frappe-Authorization-Source`, `last_active`; Bearer OAuth M7 (S-AUTH-12) | S12 |
+| FR-AUTH-4 | Tetap seperti M1; CSRF non-Administrator tidak bisa di-difftest selama `/desk` non-Administrator tertahan S-BOOT-01 (gaps G9) | — |
+| FR-AUTH-5 | `passlibctx.needs_update` lalu hash ulang `pbkdf2_sha256` 29000 putaran (DEV-7) | S12 |
+| FR-API-1 (baca) | `/api/resource` list (`limit`, `fields`, `filters`, `order_by`, `as_dict`, `debug`, `expand`) dan read; tulis M3 (S-HTTP-16) | S11 |
+| FR-API-2 (baca) | Router werkzeug (`Rule._parse_rule`, `StateMachineMatcher.match`) untuk semua rule `api/v2.py`: `document` list (qb, `has_next_page`)/read/copy, `doctype/<dt>/meta`/`count`, `method/<m>`, `method/<doctype>/<m>`, `ping`, `login`, `logout`; tulis M3 (S-HTTP-16), method dokumen M3/M6 (S-HTTP-17), discovery M6 (S-HTTP-18), mcp M7 (S-HTTP-19), `upload_file` M4 (S-HTTP-20) | S11 |
+| FR-API-3 | `ParamType::Union` (smart union pydantic), `MethodSpec::call_bind` (`frappe.call`), `frappe.client` baca (`get_list`, `get_count`, `get`, `get_value`, `get_single_value`, `has_permission`, `get_doc_permissions`, `get_time_zone`, `is_document_amended`) | S11 |
+| FR-API-4 | v2 `Failed to get method X with Y`; resolusi modul `method/<doctype>/<m>` | S11 |
+| FR-API-5 | Kelas MySQLdb, `ImportError`, `IndexError`, werkzeug `HTTPException`; `handle_does_not_exist_error`; error v2 bertaut `_server_messages`; halaman 500 gunicorn untuk exception yang lolos dari `app.py:application` (`FrappeError::uncaught`); teks Tier B DEV-23 (ADR 0002) | S1, S5, S11, S14 |
+
+Infrastruktur dan alat uji M2:
+- Fixture v2 (M2-D13): DocType `KT Types` (+ `KT Types Tag`), `KT Tree`, `KT Owned`, `KT Public`, seed deterministik,
+  data permission, API key, `user_website`, `user_disabled`, `encryption_key` tetap; snapshot v2 (S2).
+- Redis milik Karat: container `karat-redis` (`scripts/redis/compose.yaml`, `make redis-up`/`redis-down`,
+  `127.0.0.1:6320`), harness hanya mengosongkan prefix `<db>|` (M2-D1, M2-D2; S3). Dependency `redis`, `proptest`,
+  `aes`/`cbc`/`hmac` (Fernet) dicatat di `docs/deps.md`.
+- `karat-difftest` (S4, S10, S14): masker v2, `unordered_keys`, `headers.allow` himpunan, langkah HEAD, path virtual
+  `error_shape`, rujukan deviasi dicek, penghitung `read/**`; property test `--property N [--seed HEX]`
+  (`scenarios/property/filters.yaml`, M2-D15); generator `karat-difftest gen [--check]` dari
+  `crates/karat-difftest/matrix/` (`read/filter/` 40 file, `read/meta/getdoctype_all_*`, `meta_v2_*`).
+- CI (S15): gerbang `KARAT_MILESTONE` bawaan M2; tahap `rust` menjalankan uji integrasi DB (`KARAT_TEST_SITES`)
+  terhadap DB `karat_citest` yang dipulihkan dari snapshot bila oracle jalan; jembatan `karat-http` yang belum
+  terpasang menjawab error internal, bukan D-4 tak terdaftar.
+- Stub: 30 baris M2 diselesaikan (dihapus, dipersempit, atau dijadwal ulang dengan alasan; S-HTTP-13 ke M5,
+  S-BOOT-22 ke M4–M6, gaps G11); stub baru S-HTTP-16..20, S-AUTH-11..14, S-QUERY-04..08, S-PERM-01..02, S-META-09.
+  Deviasi baru DEV-18..23; DEV-7, DEV-14 diperluas, DEV-15 sebagian dicabut.
+
+### M1 (selesai 7 Desember 2026; Gate 1 diputuskan lanjut)
 
 Acceptance M1 lulus di CI lokal (`scripts/ci.sh full`, ADR 0001): Playwright `desk-slice` terhadap Karat dan
 oracle dengan nol error console dan nol 5xx, difftest `--milestone M1` dan self-check hijau. Laporan:

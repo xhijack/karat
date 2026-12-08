@@ -5,11 +5,17 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
 
 ## Status
 
-- Milestone berjalan: **M2** (baca lengkap), mulai 7 Desember 2026. Keputusan dan kontrak M2: `docs/m2/` (disusun di
-  awal M2). M1 selesai 7 Desember 2026 (`scripts/ci.sh full` lulus untuk `a769d1d`); Gate 1 diputuskan lanjut
-  ([docs/gate1.md](docs/gate1.md) bagian 12). Push ke remote ditunda sampai user memintanya. M0 selesai 7 Desember 2026.
-- Stub M1: [docs/stubs.md](docs/stubs.md) (87 baris, milestone hapus per baris). Deviasi: [docs/deviations.md](docs/deviations.md).
-- Keputusan dan kontrak M1: [docs/m1/decisions.md](docs/m1/decisions.md). Catatan riset per area: `docs/m1/*.md`.
+- **M2** (baca lengkap) selesai 8 Desember 2026: `KARAT_MILESTONE=M2 scripts/ci.sh full` lulus (baris
+  `target/ci/history.tsv`). Ringkasan FR: `CHANGELOG.md` bagian M2; keputusan
+  [docs/m2/decisions.md](docs/m2/decisions.md); kontrak [docs/m2/interfaces.md](docs/m2/interfaces.md); errata SPEC
+  [docs/spec-errata.md](docs/spec-errata.md). **M3 (tulis lengkap) belum dimulai**: menunggu arahan user dan
+  keputusan yang terbuka (pertanyaan laporan penutupan M2). Push ke remote ditunda sampai user memintanya.
+- M1 selesai 7 Desember 2026 (`scripts/ci.sh full` lulus untuk `a769d1d`); Gate 1 diputuskan lanjut
+  ([docs/gate1.md](docs/gate1.md) bagian 12). M0 selesai 7 Desember 2026.
+- Stub: [docs/stubs.md](docs/stubs.md) (82 baris, tidak ada lagi yang dihapus di M2; milestone hapus per baris).
+  Deviasi: [docs/deviations.md](docs/deviations.md) (DEV-1..23). Errata SPEC: [docs/spec-errata.md](docs/spec-errata.md).
+- Keputusan dan kontrak M1: [docs/m1/decisions.md](docs/m1/decisions.md). Catatan riset per area: `docs/m1/*.md`,
+  `docs/m2/*.md`.
 - Upstream dipatok: lihat [UPSTREAM.md](UPSTREAM.md). Source ada di `reference/frappe` (read-only, di-gitignore).
 
 ## Perintah
@@ -17,7 +23,8 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
 | Perintah | Fungsi |
 | --- | --- |
 | `make check` | fmt, clippy `-D warnings`, test |
-| `make ci` / `make ci-full` | CI lokal (ADR 0001): tahap cepat / plus oracle dan e2e. Wajib bersih untuk HEAD |
+| `make ci` / `make ci-full` | CI lokal (ADR 0001): tahap cepat / plus oracle dan e2e. Wajib bersih untuk HEAD. Gerbang difftest `KARAT_MILESTONE` (bawaan M2); tahap `rust` juga menjalankan uji integrasi DB terhadap DB `karat_citest` yang dipulihkan dari snapshot bila oracle jalan (`KARAT_CI_DB_TESTS=0` mematikan) |
+| `make redis-up` / `make redis-down` | Redis milik Karat: container `karat-redis` di `127.0.0.1:6320` (M2-D1), dipakai bersama semua instans Karat di server ini |
 | `make hooks` | Pasang hook `pre-push` yang menjalankan `make ci` |
 | `make serve` | `karat serve` di 127.0.0.1:8021 |
 | `make karat-env` | Siapkan `var/`: aset, source app, DB `karat_dev` dari snapshot, config site `karat.localhost` |
@@ -29,12 +36,19 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
 | `make difftest-self` / `make difftest-check` | Self-check skenario terhadap oracle / validasi skema tanpa server |
 | `make e2e-karat` | Pulihkan `karat_dev`, nyalakan Karat :8021, Playwright `TARGET=karat` |
 | `make upstream TAG=v16.x.y` | Patok ulang upstream (naik tag = tugas tersendiri) |
+| `KARAT_DB=karat_x KARAT_SITES_DIR=var/sites-x scripts/karat-env.sh` | DB dan config site pribadi dari snapshot (`FORCE=1` memulihkan ulang); lalu `KARAT_TEST_SITES=$PWD/var/sites-x cargo test -p <crate>` untuk uji integrasi DB |
+| `bash -c 'source scripts/harness.sh; flush_karat_redis <db>'` | Hapus kunci `<db>\|*` di Redis Karat (jangan pernah `FLUSHALL`) |
+| `karat-difftest --property N [--seed HEX] [--property-only]` | Property test filter (M2-D15) oracle vs Karat, atau `--self-check`; seed selalu dicetak |
+| `karat-difftest gen [--check]` | Bangkitkan skenario dari `crates/karat-difftest/matrix/` (`read/filter/`, `read/meta/getdoctype_all_*`, `meta_v2_*`); `--check` dipakai CI |
 
 Buka oracle lewat `oracle.localhost`, bukan `127.0.0.1`: socket.io menolak bila Host beda dari Origin.
 Setelan build per mesin di `oracle/local.env` (contoh: `oracle/local.env.example`). Di server ini
 `ORACLE_BUILD_DIR` menunjuk disk `/mnt/01DBBA1D2B3C1F60` karena disk root sempit; build oracle di
 disk root butuh ~9 GB sementara.
-Port: oracle HTTP 8020, oracle MariaDB 127.0.0.1:3320 (root/karat-oracle), Karat 8021.
+Port: oracle HTTP 8020, oracle MariaDB 127.0.0.1:3320 (root/karat-oracle), Karat 8021 (`make serve`), Karat difftest
+8022, Redis Karat 127.0.0.1:6320 (container `karat-redis`; `redis_cache` wajib eksplisit di
+`common_site_config.json`, ditulis `scripts/karat-env.sh`). Jangan menyentuh Redis lain di server ini (6379, 6380,
+11000, 13000) maupun Redis oracle. Konvensi kerja paralel M2: port `181NN` dan DB `karat_m2sNN` per tahap (M2-D21).
 User uji oracle: `user_limited@example.com` dan `user_perm@example.com`, password `Karat#Test1`, role `KT User`.
 `user_perm` dibatasi User Permission ke `KT Simple` = `kt-simple-seed-1` (semua DocType), ditambah fixture v2:
 `kt-simple-seed-3` hanya untuk KT Parent, `kt-m2-002` (`is_default`), KT Tree `tree-a` dan `tree-c` (`hide_descendants`).

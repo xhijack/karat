@@ -1,12 +1,14 @@
-# M2: antarmuka publik baru (tahap S1)
+# M2: antarmuka publik baru
 
 Padanan [docs/m1/interfaces.md](../m1/interfaces.md) untuk M2 (gaps G4): "panggil apa, di mana" untuk antarmuka
 yang dipakai lintas tahap. Keputusan di [decisions.md](decisions.md), kepemilikan file dan urutan tahap di
-[plan.md](plan.md). Bagian 1–6 sudah ada di kode (ditulis S1, 7 Desember 2026) dan **dikunci**: tahap paralel (S5
-konsumen mesin query, S8 pembuat jawaban permission, S9/S11/S12 pemakai jembatan) membangun di atasnya tanpa
-mengubah signature. Perubahan yang tak terhindarkan diajukan lewat orchestrator, lalu bagian ini diperbarui.
-Bagian 7 mencatat antarmuka yang **direncanakan** tahap lain (pemiliknya yang menentukan bentuk final); S15
-memfinalkan dokumen ini.
+[plan.md](plan.md).
+
+**Status: final (tahap S15, 8 Desember 2026).** Semua bagian sesuai kode HEAD penutupan M2. Bagian 1–6 ditulis S1
+dan dikunci selama M2; perubahan yang tak terhindarkan tercatat di bagian masing-masing: `PermBridge::masked_fields`
+(S9, bagian 6 dan 15), field `FrappeError.uncaught` (S14, bagian 4), dan jembatan yang belum terpasang menjawab error
+internal, bukan D-4 (S15, bagian 6). Bagian 7 merangkum antarmuka per tahap; rinciannya di bagian 8–16. M3
+membangun di atas kontrak ini; perubahan signature di M3 dicatat di dokumen kontrak M3, bukan di sini.
 
 ## 1. Konstanta `frappe.model`: `karat_core::model` (FR-META-2)
 
@@ -188,26 +190,32 @@ pub type ApiHandler = for<'a> fn(&'a mut Ctx, ApiArgs) -> BoxFuture<'a, MethodRe
 | `Registry::get_perm_bridge()`, `get_auth_events()` | |
 | `bridge::install(&Registry, &mut Ctx)` | dipanggil pipeline setiap request (sudah dipasang di `pipeline.rs:cycle`) |
 | `bridge::{perm_bridge, auth_events, method_caller}(&Ctx) -> Option<Arc<dyn ..>>` | baca dari `ctx.ext`; uji memasukkan sendiri `ctx.ext.insert(Arc::new(X) as Arc<dyn PermBridge>)` |
-| `call_method(ctx, method, args, kwargs) -> MethodResult` | lewat `MethodCaller` di `ctx.ext` (pipeline S11 memasangnya); tanpa caller: D-4 |
-| `bridge::list_values(ctx, doctype, fields, filters)` | lewat `PermBridge`; tanpa jembatan: D-4. Dipakai `FormMeta.load_kanban_column_fields` (S9) |
-| `bridge::masked_fields(ctx, meta, parenttype)` (S9) | lewat `PermBridge::masked_fields`; tanpa jembatan: `[]` untuk Administrator atau meta tanpa field ber-`mask`, selain itu D-4. Dipakai `get_meta_bundle` (`FormMeta.as_dict`) |
+| `call_method(ctx, method, args, kwargs) -> MethodResult` | lewat `MethodCaller` di `ctx.ext` (pipeline S11 memasangnya); tanpa caller: error internal komposisi (S15, sebelumnya D-4) |
+| `bridge::list_values(ctx, doctype, fields, filters)` | lewat `PermBridge`; tanpa jembatan: error internal komposisi (S15, sebelumnya D-4). Dipakai `FormMeta.load_kanban_column_fields` (S9) |
+| `bridge::masked_fields(ctx, meta, parenttype)` (S9) | lewat `PermBridge::masked_fields`; tanpa jembatan: `[]` untuk Administrator atau meta tanpa field ber-`mask`, selain itu error internal komposisi (S15, sebelumnya D-4). Dipakai `get_meta_bundle` (`FormMeta.as_dict`) |
+| `bridge::missing(what)` (S15) | `FrappeError::internal("Karat: <what> belum terpasang ...")` (500 `Exception`, tanpa `_server_messages`): jembatan yang wajib dipasang komposisi (`karat-cli` selalu memasang `PermBridge`, `AuthEvents`; pipeline memasang `MethodCaller`) tidak ada. Bukan D-4: tidak ada fitur upstream yang belum di-port, jadi tidak ada baris stub; hanya terjangkau oleh uji atau router yang dirakit tanpa jembatan |
 | `bridge::handle_does_not_exist_error(ctx, err) -> FrappeError` | `permissions.py:handle_does_not_exist_error`: `DoesNotExistError` ber-`doctype` + jembatan → `check_doctype_permission(doctype, "read")`; error darinya menggantikan. S11 memanggilnya di `handle_exception` |
 
-## 7. Direncanakan tahap lain (bentuk final ditentukan pemilik)
+## 7. Ringkasan antarmuka per tahap (semua selesai)
 
-| Tahap | Antarmuka | Sketsa dari plan/catatan |
+| Tahap | Antarmuka | Rincian |
 | --- | --- | --- |
-| S3 | **Selesai**: bagian 8 | — |
+| S1 (**selesai**) | Bagian 1–6 | — |
+| S2 (**selesai**, data) | Fixture v2 dan snapshot v2, tanpa antarmuka Rust | `docs/difftest.md` bagian "Data fixture" |
+| S3 (**selesai**) | `karat_core::cache`, `karat_db::cache`, `Site::{cache, epochs}`, harness `ensure_karat_redis`/`flush_karat_redis` | Bagian 8 |
+| S4 (**selesai**, alat uji) | `unordered_keys`, langkah HEAD, `error_shape`, rujukan deviasi, penghitung `read/**` | `docs/difftest.md` |
 | S5 (**selesai**) | `karat_meta::query_env::{CtxEnv, AdminQueryEnv}`, `karat_db::query::{ast, dynamic, mysqldb, exec}` | Lihat bagian 10 |
 | S6 (**selesai**) | `karat_db::query::{child_query, py::suggestion, administrator_doc_plan_for}`, `SelectQuery.child_queries`, `ast::Term::Lit`, `karat_desk::reportview::{clean_params, validate_args, get_count_from_form}` | Lihat bagian 14 |
 | S7 (**selesai**) | `karat_db::query::{dbutil, dates, nested}`, filter `filters.rs`, `QueryEnv::log_message`, `karat_core::cast` (dipindah dari karat-meta), `Tx::{savepoint, rollback_to, release_savepoint, value_cache}` | Lihat bagian 11 |
-| S8 (selesai) | `karat_perm::{roles, rights, role, user_perm, share, check, errors, fields, query, cache, hooks, boot, bridge}`, `karat_sdk::perm_hooks::{HasPermissionHook, QueryConditionHook, register_has_permission, register_query_conditions}` | Lihat bagian 9 |
+| S8 (**selesai**) | `karat_perm::{roles, rights, role, user_perm, share, check, errors, fields, query, cache, hooks, boot, bridge}`, `karat_sdk::perm_hooks::{HasPermissionHook, QueryConditionHook, register_has_permission, register_query_conditions}` | Lihat bagian 9 |
 | S10 (**selesai**, alat uji saja) | CLI `karat-difftest --property N [--seed HEX] [--property-spec F] [--property-only]` dan `karat-difftest gen [--check]`; `karat_difftest::property::{load_catalog, case_strategy, drive, Judge, LiveJudge, Report, failure_signature}`, `karat_difftest::generator::{Matrix, diff_tree, write_tree, validate_generated}`, `runner::Runner::{open_session, run_session_step, close_session}`, `scenario::PROPERTY_DIR`; CI `KARAT_PROPERTY_SELF_CASES` (200) dan `KARAT_PROPERTY_CASES` (1.000) di `scripts/ci.sh` | `docs/difftest.md` bagian "Property test (M2-D15)" dan "Generator matriks" |
 | S9 (**selesai**) | Integrasi permission jalur baca: `PermEnv` di reportview/Notification Log, getdoc/docinfo, `PermBridge::masked_fields`, kanban form meta, `get_current_user_permissions`, `karat_doc::load::not_found` | Lihat bagian 15 |
 | S11 (**selesai**) | `karat_http::api::{route::match_api, Dispatcher, rpc_v2}`, `ParamType::Union(&[Atom])`, `MethodSpec::{call_bind, type_error, param}`, `werkzeug::method_not_allowed`, `karat_desk::{client, rest}`, `karat_doc::copy` | Lihat bagian 16 |
 | S12 (**selesai**) | `karat_auth::{authz::validate_auth, b64, crypto, hooks}`, `AuthEvents` di `karat-doc/src/activity_log.rs` | Lihat bagian 12 |
 | S13 (**selesai**) | `karat_meta::{clear_doctype_cache, metadata_version}`, cache `bootinfo` | Lihat bagian 13 |
-| S14 (alat uji dan skenario) | `karat_difftest::generator::{Spec, MetaMatrix, MetaFile, MetaEndpoint, DEFAULT_META_MATRIX, DEFAULT_SPECS}`: `Spec::load/parse` memilih `Matrix` (filter) atau `MetaMatrix` dari key `kind`; CLI `karat-difftest gen [--matrix F]... [--check]` (bawaan semua spesifikasi `crates/karat-difftest/matrix/`) | `docs/difftest.md` bagian "Generator matriks"; `Matrix` S10 tidak berubah |
+| S14 (**selesai**, alat uji dan skenario) | `karat_difftest::generator::{Spec, MetaMatrix, MetaFile, MetaEndpoint, DEFAULT_META_MATRIX, DEFAULT_SPECS}`: `Spec::load/parse` memilih `Matrix` (filter) atau `MetaMatrix` dari key `kind`; CLI `karat-difftest gen [--matrix F]... [--check]` (bawaan semua spesifikasi `crates/karat-difftest/matrix/`) | `docs/difftest.md` bagian "Generator matriks"; `Matrix` S10 tidak berubah |
+| S14 (**selesai**, error) | `FrappeError.uncaught` + `FrappeError::uncaught(exc, msg)`, `karat_http::gunicorn::internal_error()`, `karat_db::query::QueryError::NotRun` | Bagian 4 |
+| S15 (**selesai**) | `karat_http::bridge::missing(what)`: jembatan yang belum terpasang = error internal komposisi (bukan D-4); tahap CI `rust` menjalankan uji integrasi DB (`KARAT_TEST_SITES` ke DB `karat_citest`) | Bagian 6, "Uji dan lingkungan" |
 
 ## 8. Cache Redis milik Karat (tahap S3; M2-D1..M2-D4, FR-AUTH-2/FR-META-3 infrastruktur)
 
@@ -707,6 +715,11 @@ pub fn copy_doc(&Document) -> Document; pub async fn get_doc_by_filters(ctx, doc
 
 - DB pribadi tahap: `KARAT_DB=karat_m2sNN KARAT_SITES_DIR=var/sites-karat_m2sNN scripts/karat-env.sh`, lalu
   `KARAT_TEST_SITES=$PWD/var/sites-karat_m2sNN cargo test -p <crate>`; `karat serve` di `181NN`.
+- CI (S15): tahap `rust` di `scripts/ci.sh` memulihkan DB `karat_citest` (`var/sites-citest`) dari snapshot bila
+  oracle jalan, lalu menjalankan `cargo test --workspace` dengan `KARAT_TEST_SITES` dan `KARAT_TEST_REDIS`, jadi
+  semua uji integrasi DB (`crates/*/tests/*_db.rs`, `*_oracle.rs` yang butuh DB, `cache_redis.rs`) ikut menentukan
+  hasil CI. Tanpa oracle (atau `KARAT_CI_DB_TESTS=0`) uji itu dilewati dengan pesan. Jangan menjalankan uji DB
+  bersamaan dengan difftest/property ke DB yang sama: `auth_db` login dan `clear_sessions` mematikan sesi harness.
 - Golden S1 (bench console, baca saja; cara menjalankan di kepala tiap skrip): `crates/karat-core/tests/data/
   gen_model_constants.py`, `crates/karat-meta/tests/data/gen_meta_helpers.py` (menjadikan `client_cache.set_value`,
   `cache.set_value`, `cache.hset` no-op), `crates/karat-meta/tests/data/gen_cast_cases.py`. Fixture meta helper
