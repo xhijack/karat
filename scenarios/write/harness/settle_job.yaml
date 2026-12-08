@@ -1,0 +1,36 @@
+# Harness M3 (tahap S3, docs/m3/suite.md H5, gaps V12, M3-D12): hapus dokumen meng-enqueue job
+# `delete_dynamic_links` setelah commit (`model/delete_doc.py: delete_doc`, `frappe.enqueue(..., enqueue_after_commit=True)`).
+# Di oracle job itu jalan di worker RQ, jadi Version dokumen yang dihapus baru hilang ±0,1-3 detik setelah respons;
+# Karat menjalankannya sinkron sebelum respons (DEV-24). `settle` menunggu antrean RQ oracle idle (hanya baca) lalu
+# mengulang dump sampai kedua sisi sama. Comment `Deleted` (`insert_feed`) tidak punya `reference_name`, jadi tetap ada.
+name: write/harness/settle_job
+as: Administrator
+milestone: M3
+vars: { title: "e2e-${uniq}-settle" }
+steps:
+  - name: insert
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${title}", qty: 1 }
+    expect_same: [status, body]
+    capture: { n: body.data.name }
+
+  - name: update membuat Version
+    request:
+      method: PUT
+      path: "/api/resource/KT Simple/${n}"
+      json: { qty: 2 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabVersion, where: "ref_doctype = 'KT Simple' and docname = '${n}'" }
+
+  - name: hapus, Version dihapus job setelah commit
+    request: { method: DELETE, path: "/api/resource/KT Simple/${n}" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabVersion, where: "ref_doctype = 'KT Simple' and docname = '${n}'", settle: 5000 }
+      - { table: tabKT Simple, where: "name = '${n}'" }
+      - { table: tabDeleted Document, where: "deleted_doctype = 'KT Simple' and deleted_name = '${n}'" }
+      - table: tabComment
+        where: "comment_type = 'Deleted' and reference_doctype = 'KT Simple' and subject = 'KT Simple ${n}'"

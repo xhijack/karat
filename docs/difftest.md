@@ -21,7 +21,7 @@ Opsi binary `karat-difftest [ROOT]` (default `scenarios`):
 
 | Opsi | Arti |
 | --- | --- |
-| `--check` | Validasi saja: skema YAML, nama = path, path `expect_same`/`unordered`/`unordered_keys`/`capture`, variabel terdefinisi, regex, nama tabel, user dikenal, aturan langkah `HEAD`, rujukan `deviation` (lihat "Milestone gerbang dan deviasi"). Lalu mencetak penghitung `read/**` per milestone dan daftar langkah per `DEV-n` |
+| `--check` | Validasi saja: skema YAML, nama = path, path `expect_same`/`unordered`/`unordered_keys`/`capture`, variabel terdefinisi, regex, nama tabel, user dikenal, aturan langkah `HEAD`, rujukan `deviation` (lihat "Milestone gerbang dan deviasi"), dan skema M3 (`isolation`, `volatile`, `db_diff`, `settle`, `decrypt`, aturan data `write/**`; lihat "Data tulis (M3)"). Lalu mencetak penghitung `read/**` per milestone dan daftar langkah per `DEV-n` |
 | `--self-check` | Sisi B = oracle (label `oracle#2`), DB sisi B = DB oracle. `deviation` tidak memaafkan selisih; `ignore` tetap membuang path-nya |
 | `--only TEKS` | Hanya skenario yang namanya memuat TEKS (boleh diulang) |
 | `--milestone Mn` | Skenario dengan milestone di atas `Mn` tetap dijalankan dan dilaporkan, tetapi tidak menentukan exit code. Diabaikan pada `--self-check` |
@@ -95,8 +95,11 @@ as: Administrator              # opsional; kosong = Guest. User lain: user_limit
 milestone: M1                  # opsional, default M1 (lihat "Milestone gerbang")
 description: …                 # opsional
 headers: { Accept: application/json }   # header semua langkah; header langkah menimpa (nama tidak peka huruf)
-vars: { title: e2e-difftest-x }         # variabel awal, sama di kedua sisi
+vars: { title: "e2e-${uniq}-x" }        # variabel awal, di-render per sisi (lihat di bawah)
 ts_tolerance: 300              # detik, untuk cek pergeseran timestamp (default 300)
+isolation: shared              # M3: shared (default) | reset (tahap S4; lihat "Data tulis (M3)")
+volatile: ['KTS-\d{5}(-\d+)?'] # M3: regex nilai yang berbeda antar sisi hanya di self-check (counter bersama)
+db_diff: auto                  # M3 (perilaku tahap S4): auto | { mode: off, reason: "…" } | { mode: off, deviation: DEV-n }
 steps:
   - name: savedocs insert
     request:
@@ -117,18 +120,25 @@ steps:
       csrf: { path: raw, regex: 'csrf_token = "([^"]+)"', secret: CSRF }
     db_check:
       - tabKT Simple
-      - { table: tabVersion, where: "docname = '${docname}'" }
+      - { table: tabVersion, where: "docname = '${docname}'", settle: 5000 }   # M3: ms, 1..5000
       - { table: tabUser, where: "name = 'Administrator'", columns: [name, last_known_versions] }
+      - { table: __Auth, where: "name = '${docname}' and encrypted = 1", decrypt: [password] }  # M3
     deviation: DEV-7           # perbedaan di langkah ini disengaja (docs/deviations.md)
     # ignore:                  # key body tak deterministik di oracle, dibuang dari kedua sisi (juga raw)
     #   - { path: "body.data.links[*].added", deviation: DEV-22 }
 ```
 
 Variabel bawaan per sisi: `host` (header Host), `origin` (`http://<host>:<port>`, seperti header `Origin`
-browser), `user`, `run_id` (sama di kedua sisi, detik Unix awal run). String yang isinya persis `${x}`
-diganti nilai JSON apa adanya (angka tetap angka); di tempat lain disisipkan sebagai teks. `$${` menulis
-`${`. Content-Type default: `application/json` untuk `json`, `application/x-www-form-urlencoded;
-charset=UTF-8` untuk `form`. Cookie jar dikirim otomatis bila langkah tidak menulis header `Cookie`.
+browser), `user`, `run_id` (sama di kedua sisi, detik Unix awal run), dan `uniq` (M3-D12, H3): unik per eksekusi
+skenario, berupa digit `<run_id><pid 5 digit><nomor eksekusi>` (agen paralel yang mulai di detik yang sama tidak
+bertabrakan; `--repeat` memberi nilai baru). Oracle vs Karat: nilainya sama di kedua sisi dan dibandingkan literal.
+Self-check: `<uniq>a` di sisi A dan `<uniq>b` di sisi B, dan keduanya disamarkan `<UNIQ>` di kedua sisi (list yang
+memuat dokumen sisi lain tetap simetris). `vars` di-render berurutan per sisi, jadi boleh memakai variabel bawaan dan
+variabel sebelumnya (`t: "e2e-${uniq}-x"`, `u: "${t}-2"`); nama variabel bawaan tidak boleh dipakai ulang. String
+yang isinya persis `${x}` diganti nilai JSON apa adanya (angka tetap angka); di tempat lain disisipkan sebagai teks.
+`$${` menulis `${`. Content-Type default: `application/json` untuk `json`, `application/x-www-form-urlencoded;
+charset=UTF-8` untuk `form`. Cookie jar dikirim otomatis bila langkah tidak menulis header `Cookie`. `capture`
+diambil sebelum `db_check`, jadi `where` langkah yang sama boleh memakai tangkapannya.
 
 ### Path
 
@@ -195,9 +205,23 @@ Tiga tahap, sama untuk respons dan dump tabel:
      Format angka selain tiga desimal tidak disamarkan. Teks SQL di sebelahnya tetap dibandingkan; langkah yang
      teks SQL-nya memang berbeda merujuk DEV-19.
    - `__frappe_exc_id` di mana pun → `<EXC_ID>`, juga di `raw`.
-   - Nilai `sid` yang dikirim sisi itu → `<SID>`. `sid=Guest` tetap literal.
+   - Nilai `sid` yang dikirim sisi itu → `<SID>`. `sid=Guest` tetap literal. `sha256(sid)` (`tabSessions.sid`,
+     `sessions.py: sha256_hash`) → `<SID_HASH>`.
    - Capture ber-`secret` (mis. token CSRF) → `<NAMA>`.
    - Origin dan host sisi → `<ORIGIN>`, `<HOST>` (mis. `WWW-Authenticate: … http://<HOST>/.well-known/…`).
+   - M3 (tahap S3), nilai per sisi:
+     - `${uniq}` self-check (kedua nilai) → `<UNIQ>`;
+     - IP klien → `<CLIENT_IP>`. Nilainya dipelajari dari `tabUser.last_ip` user skenario setelah login setup
+       (`sessions.py: update_user_metadata`), hanya bila skenario punya `db_check`: oracle melihat gateway docker
+       (mis. `10.0.2.1`), Karat `127.0.0.1` (M2-D17). Berbatas: tetangga `[0-9A-Za-z.:]` memblok, jadi `10.0.2.15`
+       atau `10.0.2.1:8000` tidak tersentuh;
+     - nama DB sisi (dari `--oracle-db`/config site Karat) → `<DB>`, untuk pesan MariaDB yang memuatnya (1146
+       `Table '<db>.tab…'`, 1292/4025 `` `<db>`.`tab…` ``; M3-D9). Berbatas identifier SQL.
+   - `volatile` (hanya self-check; `DIFFTEST_VOLATILE=always` juga untuk oracle vs Karat): kecocokan regex skenario →
+     `<Sn>`, bernomor per sisi menurut urutan kemunculan pada walk ber-key terurut, bertahan selama skenario. Untuk
+     nomor seri yang berbeda antar sisi self-check karena kedua sisi memakai counter yang sama. Oracle vs Karat
+     membandingkannya literal: setelah pemulihan kedua counter sama. Regex harus spesifik (mis. `KTS-\d{5}(-\d+)?`);
+     `--check` menolak regex yang cocok dengan string kosong.
 3. **Token.**
    - Timestamp `YYYY-MM-DD HH:MM:SS[.f]` (juga dengan `T`) → `<TSn>`. Bernomor per nilai, sehingga relasi
      tetap terjaga: insert harus punya `creation == modified` di kedua sisi. Presisi ikut placeholder:
@@ -270,13 +294,80 @@ kolom yang memang ditulis langkah itu ketika kolom lain berbeda antar deployment
 `last_active`). Kolom yang tidak ada di tabel adalah error.
 
 Dump lewat protokol teks MariaDB, jadi nilainya persis teks server (`decimal(21,9)` → `1000.500000000`,
-`datetime(6)` lengkap). Kolom menurut urutan tabel, baris `ORDER BY creation, name` bila kolomnya ada
-(urutan insert sama di kedua sisi walau nama hash berbeda), selain itu semua kolom. Hasilnya array objek yang
-dinormalisasi dan dibandingkan seperti body (`db[tabKT Simple][3].qty: …`). Oracle dibaca sebagai root lewat
-`127.0.0.1:3320`. DB Karat dibaca dengan kredensial site.
+`datetime(6)` lengkap). Kolom menurut urutan tabel. Hasilnya array objek yang dimasker (masker nilai sisi di atas,
+termasuk `<SID_HASH>`, `<CLIENT_IP>`, `<UNIQ>`, `<DB>`, `volatile`), dinormalisasi, dan dibandingkan seperti body
+(`db[tabKT Simple][3].qty: …`). Oracle dibaca sebagai root lewat `127.0.0.1:3320`. DB Karat dibaca dengan kredensial
+site.
+
+**Urutan baris** (H1, docs/m3/suite.md G1). Baris child berbagi `creation` induknya dan `idx` bisa ganda
+(`frappe.client.insert`), jadi `ORDER BY creation, name` memecah seri dengan nama hash acak per sisi. Urutannya kini:
+
+1. SQL `ORDER BY creation, parenttype, parentfield, idx, name` (kolom yang ada; tabel tanpa `creation` maupun `name`,
+   mis. `tabSingles`, diurutkan menurut semua kolom). Kolom kunci tetap dibaca walau tidak disebut `columns`.
+2. Urut ulang stabil dengan kunci `(creation, parenttype, parentfield, idx angka, isi baris tanpa hash)`. "Isi baris
+   tanpa hash" adalah nilai kolom terpilih (sesudah dekripsi dan masker sisi) dengan setiap token berbentuk nama hash
+   diganti `<H>`. Nama hash hanya memecah baris yang selain itu identik.
+
+**`settle: <ms>`** (1..5000, M3-D12; H5). Untuk tulisan asinkron oracle: hapus dokumen meng-enqueue
+`delete_dynamic_links` setelah commit (`model/delete_doc.py`), dan worker RQ oracle menghapus Version, Comment, ToDo,
+DocShare, dan lainnya ±0,1–3 detik setelah respons (gaps V12). Karat menjalankannya sinkron sebelum respons (DEV-24).
+Runner lebih dulu menunggu antrean job oracle idle, lalu mengulang dump tiap 250 ms sampai kedua sisi sama atau
+waktunya habis:
+
+- Antrean idle berarti dua pembacaan berturut-turut (jeda 200 ms) bernilai nol: jumlah panjang list `rq:queue:*`
+  (termasuk `…:intermediate` RQ 2.x) dan anggota `rq:wip:*`. Dibaca lewat `docker compose -p karat-oracle exec -T
+  redis-queue sh -c …` dengan perintah baca saja (`SCAN`, `TYPE`, `LLEN`, `ZCARD`), batas 15 detik per panggilan.
+  Dua pembacaan diperlukan karena worker RQ 2.6 dengan beberapa antrean memakai `BLPOP`, sehingga job sempat keluar
+  dari antrean sebelum tercatat di `rq:wip:*`.
+- Tanpa menunggu antrean, keadaan antara yang kebetulan sama di kedua sisi (mis. Version belum terhapus di keduanya
+  pada self-check) akan lolos sebagai "sama".
+- Antrean yang belum idle saat waktu habis, atau pembaca antrean yang gagal (mis. docker tidak bisa dipakai),
+  menggagalkan langkah dengan alasannya. `DIFFTEST_ORACLE_JOBS=off` mematikan penantian (hanya ulang dump);
+  `DIFFTEST_ORACLE_COMPOSE` mengganti nama proyek compose.
+- Selisih yang masih ada setelah waktu habis dilaporkan dengan baris `masih berbeda setelah settle N ms`.
+- `--check` mewajibkan `settle` di setiap `db_check` skenario `write/delete/**`.
+
+**`decrypt: [kolom]`** (H7, M3-D17). Kolom berisi token Fernet (`__Auth.password`, IV dan waktu acak per sisi, DEV-2)
+didekripsi dengan `encryption_key` site (`karat_auth::crypto::fernet_decrypt`, port `utils/password.py: decrypt`)
+sebelum diurutkan dan dibandingkan, jadi plaintext yang dibandingkan. `NULL` dilewati. Token yang gagal didekripsi
+dibiarkan dan langkah gagal dengan baris `decrypt … baris N: InvalidToken`; ini berlaku juga bila kedua sisi
+sama-sama gagal. Filter baris hash password user (`encrypted = 0`) lewat `where`. Kunci dicari sekali per run:
+
+1. `DIFFTEST_ENCRYPTION_KEY`;
+2. config site Karat `DIFFTEST_KARAT_SITES` (bawaan `var/sites-difftest`) dengan host `DIFFTEST_KARAT_HOST` (bawaan
+   `karat.localhost`);
+3. `site_config.json` oracle lewat `docker compose exec -T backend cat` (hanya baca).
+
+Kedua sisi memakai kunci yang sama: `scripts/karat-env.sh` menyalin kunci oracle (M2-D19).
 
 Tabel penuh hanya sama bila kedua DB baru dipulihkan dari snapshot dan menerima tulisan yang sama, karena
-itu `make difftest` memulihkan keduanya. Pada self-check kedua sisi membaca DB yang sama.
+itu `make difftest` memulihkan keduanya. Pada self-check kedua sisi membaca DB yang sama. Skenario tulis M3 selalu
+memfilter `db_check` dengan nama/judul tangkapan atau `${uniq}` (lihat "Data tulis (M3)").
+
+## Data tulis (M3)
+
+Aturan M3-D12 (docs/m3/plan.md bagian 5, suite.md H14) untuk skenario `write/**`. Tujuannya supaya self-check terhadap
+oracle hidup (dipakai bersama agen lain, tanpa pemulihan) dan run oracle vs Karat sama-sama deterministik:
+
+- Satu skenario per file di `scenarios/write/<area>/`, `milestone: M3`.
+- Nama dan judul data uji di semua DocType KT memakai `e2e-${uniq}-…`; kunci seri memakai `E2E-${uniq}-.####`.
+  `--check` menolak string request atau `vars` di `write/**` yang memuat `e2e-` (tanpa peduli huruf) tanpa
+  `${uniq}`.
+- Nama otomatis (hash, seri, `format:`) ditangkap dengan `capture`. `db_check` selalu difilter nama atau judul
+  tangkapan, tidak pernah tabel penuh.
+- Nomor seri yang dibagi kedua sisi self-check memakai `volatile`. Skenario tidak menulis angka tahun dan tidak
+  mengandalkan kunci `KT-SER-<tahun>-` (M3-D19): pakai `naming_series: "KT-.####"` atau nama tangkapan.
+- Perilaku counter bersama (seri bawaan, counter `''`, revert seri terakhir), KT Single, hapus Single, dan `user_perm`
+  dengan `is_default` memakai `isolation: reset`. Skenario seperti ini hanya dijalankan di run berpemulihan (tahap
+  S4). Sampai runner S4 ada, runner melaporkannya `TIDAK-DIJALANKAN` sebagai kegagalan setup, tidak pernah lulus.
+- Skenario tidak membuat User Permission, tidak menghapus Single, dan tidak menyentuh seed di oracle hidup.
+- Hapus memakai `settle` (lihat "db_check"). `db_diff: { mode: off, … }` wajib menyebut `reason` atau `deviation`
+  yang ada di docs/deviations.md; perilaku dbdiff dibuat tahap S4.
+
+Skenario harness (tahap S3): `write/harness/uniq_names` (Prompt KT Types dan `format:` KT Format dengan nama dari
+`${uniq}`, 409 untuk nama yang sama di sisi yang sama) dan `write/harness/settle_job` (Version dokumen yang dihapus
+hilang setelah job oracle; Deleted Document dan Comment `Deleted` tetap). Keduanya lulus self-check `--repeat 2`
+terhadap oracle hidup dan gagal terhadap Karat sampai jalur tulis REST ada (S13).
 
 ## Self-check
 

@@ -1,0 +1,45 @@
+# Harness M3 (tahap S3, docs/m3/suite.md H3/G8, M3-D12): `${uniq}` membuat nama pilihan klien unik per sisi
+# self-check dan per run di oracle hidup. Tanpa itu sisi B self-check mendapat 409 untuk nama yang baru dibuat sisi A.
+# - KT Types autoname Prompt: `model/naming.py: set_new_name` tidak mengosongkan `doc.name` untuk "prompt", jadi
+#   `name` dari body v1 (`api/v1.py: create_doc`) dipakai; nama yang sama lagi 409 DuplicateEntryError
+#   (`model/document.py: db_insert`, `('KT Types', '<name>', IntegrityError(1062, ...))`).
+# - KT Format `format:KTF-{YYYY}-{category}-{code}` (`model/naming.py: _format_autoname`): nama dari field, ditangkap.
+#   Tanpa `{#}`, jadi counter seri bawaan tidak disentuh (M3-D19: tahun tidak ditulis skenario).
+name: write/harness/uniq_names
+as: Administrator
+milestone: M3
+vars:
+  prompt_name: "e2e-${uniq}-prompt"
+  code: "e2e-${uniq}-fmt"
+steps:
+  - name: KT Types Prompt dengan nama klien
+    request:
+      method: POST
+      path: /api/resource/KT Types
+      json: { name: "${prompt_name}", title: "${prompt_name}" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Types, where: "name = '${prompt_name}'" }
+
+  - name: nama Prompt yang sama lagi 409
+    request:
+      method: POST
+      path: /api/resource/KT Types
+      json: { name: "${prompt_name}", title: "${prompt_name}" }
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Types, where: "name = '${prompt_name}'", columns: [name, title, creation, modified] }
+
+  - name: KT Format nama dari field
+    request:
+      method: POST
+      path: /api/resource/KT Format
+      json: { title: "${code}", category: Alpha, code: "${code}" }
+    expect_same: [status, body, raw]
+    capture: { f: body.data.name }
+    db_check:
+      - { table: tabKT Format, where: "name = '${f}'" }
+
+  - name: baca nama tangkapan
+    request: { method: GET, path: "/api/resource/KT Format/${f}" }
+    expect_same: [status, body, raw]

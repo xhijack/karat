@@ -1,8 +1,10 @@
-# Contoh dari SPEC.md lampiran C (FR-API jalur tulis, M3). Judul memakai prefix e2e- karena
-# data uji di oracle hanya boleh KT Simple berjudul research-/e2e- (docs/m1/decisions.md).
+# Contoh dari SPEC.md lampiran C (FR-API jalur tulis, M3). Judul memakai `${uniq}` (M3-D12): unik per eksekusi
+# skenario, literal sama di oracle vs Karat, `<UNIQ>` di self-check. `db_check` difilter judul dan nama tangkapan
+# (docs/m3/gaps.md G9): dump tabel penuh tidak stabil di self-check oracle hidup dan tidak cocok untuk dbdiff.
 name: write/insert_simple_mandatory
 as: user_limited@example.com
 milestone: M3
+vars: { title: "e2e-${uniq}-satu" }
 steps:
   - name: insert tanpa field wajib
     request:
@@ -15,6 +17,9 @@ steps:
     request:
       method: POST
       path: /api/resource/KT Simple
-      json: { title: "e2e-difftest-satu", qty: 3, rate: 1250.5 }
+      json: { title: "${title}", qty: 3, rate: 1250.5 }
     expect_same: [status, body.data]
-    db_check: [tabKT Simple, tabVersion]
+    capture: { n: body.data.name }
+    db_check:
+      - { table: tabKT Simple, where: "title = '${title}'" }
+      - { table: tabVersion, where: "ref_doctype = 'KT Simple' and docname = '${n}'" }
