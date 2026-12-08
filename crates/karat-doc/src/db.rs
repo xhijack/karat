@@ -268,7 +268,7 @@ fn too_long_column(message: &str) -> Option<&str> {
 
 /// `UPDATE tab<dt> SET <semua kolom valid kecuali name> WHERE name=%s [AND <kolom>=%s ...]`. Kolom dari
 /// `get_valid_dict` (lihat [`db_values`]); `name` diikat `cstr(name)`, lalu filter tambahan berurutan.
-fn update_sql(
+pub(crate) fn update_sql(
     doc: &Document,
     meta: &DocMeta,
     extra: &[(&str, Value)],

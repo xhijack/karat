@@ -14,7 +14,6 @@
 //!
 //! Urutan baris mengikuti `get_all_children`: field Table non-computed dalam urutan meta, lalu urutan list.
 
-use crate::serialize::{ValidDict, get_valid_dict};
 use crate::{DocState, Metas, db, defaults, naming, pyval};
 use indexmap::IndexMap;
 use karat_core::{Ctx, DocMeta, Document, ExcType, FrappeError, FrappeResult, Value};
@@ -546,79 +545,26 @@ fn db_param(v: &Value) -> FrappeResult<Value> {
 }
 
 /// `d.db_update()` baris lama dengan varian DEV-25: `UPDATE tab<child> SET <semua valid column kecuali name>
-/// WHERE name=%s AND parent=%s AND parenttype=%s AND parentfield=%s`. Baris yang tidak cocok (nama tidak ada, atau
-/// milik induk/field lain) tidak berubah.
-///
-/// Error tulis `db_update` (1406 "Value Too Long", 1062 `UniqueValidationError`) hanya bisa terjadi bila baris cocok
-/// (milik induk ini); statement yang gagal di-rollback MariaDB per statement, jadi UPDATE yang sama diulang lewat
-/// [`db::db_update`] (`WHERE name` saja, aman karena baris itu milik induk ini) supaya pesan errornya dibentuk di satu
-/// tempat (tahap S7, M3-D9). Error lain (mis. lock wait pada baris induk lain) dilempar apa adanya.
+/// WHERE name=%s AND parent=%s AND parenttype=%s AND parentfield=%s` lewat [`db::db_update_filtered`] (tahap S7,
+/// M3-D9; dipasang Gerbang 2). Baris yang tidak cocok (nama tidak ada, atau milik induk/field lain) tidak berubah
+/// dan bukan error (upstream juga tidak memeriksa `rowcount`). Error tulis baris yang cocok (1406 "Value Too
+/// Long", 1062 `UniqueValidationError`) dibentuk di satu query, sama dengan `db_update` induk.
 async fn update_row(
     ctx: &mut Ctx,
     row: &Document,
     meta: &DocMeta,
     parent: ParentRef<'_>,
 ) -> FrappeResult<()> {
-    let (sql, params) = update_sql(row, meta, parent)?;
-    let err = match karat_db::execute(&mut ctx.db, &sql, &params).await {
-        Ok(_) => return Ok(()),
-        Err(e) => e,
-    };
-    if matches!(server_errno(&err), Some(1406 | 1062)) {
-        db::db_update(ctx, row, meta).await?;
-    }
-    Err(err.into())
+    db::db_update_filtered(ctx, row, meta, &parent_filter(parent)).await
 }
 
-/// Nomor error server MariaDB (`e.args[0]`), None untuk error lain.
-fn server_errno(e: &karat_db::DbError) -> Option<u16> {
-    match e {
-        karat_db::DbError::Sqlx(sqlx::Error::Database(d)) => d
-            .try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>()
-            .map(sqlx::mysql::MySqlDatabaseError::number),
-        _ => None,
-    }
-}
-
-/// SQL [`update_row`]. Kolom dari `get_valid_dict(convert_dates_to_str=True, ignore_nulls=doctype in
-/// DOCTYPES_FOR_DOCTYPE, ignore_virtual=True)` tanpa `name`; `name` diikat `cstr(name)`.
-pub fn update_sql(
-    row: &Document,
-    meta: &DocMeta,
-    parent: ParentRef<'_>,
-) -> FrappeResult<(String, Vec<Value>)> {
-    let mut values = get_valid_dict(
-        row,
-        meta,
-        ValidDict {
-            convert_dates_to_str: true,
-            ignore_nulls: karat_core::meta::DOCTYPES_FOR_DOCTYPE.contains(&meta.name.as_str()),
-            ignore_virtual: true,
-            ..ValidDict::default()
-        },
-    )?;
-    let name = values
-        .shift_remove("name")
-        .map(|v| pyval::cstr(&v))
-        .unwrap_or_default();
-    let mut sets = Vec::with_capacity(values.len());
-    let mut params = Vec::with_capacity(values.len() + 4);
-    for (k, v) in &values {
-        sets.push(format!("{} = ?", karat_db::quote_ident(k)));
-        params.push(db_param(v)?);
-    }
-    let sql = format!(
-        "UPDATE {} SET {} WHERE `name` = ? AND `parent` = ? AND `parenttype` = ? AND `parentfield` = ?",
-        karat_db::quote_ident(&karat_db::table_name(&meta.name)),
-        sets.join(", ")
-    );
-    params.extend([
-        Value::Str(name),
-        Value::from(parent.name),
-        Value::from(parent.doctype),
-        Value::from(parent.field),
-    ]);
-    Ok((sql, params))
+/// Filter `WHERE` tambahan DEV-25 untuk UPDATE baris child: `parent`, `parenttype`, `parentfield` (urutan SQL).
+fn parent_filter(parent: ParentRef<'_>) -> [(&'static str, Value); 3] {
+    [
+        ("parent", Value::from(parent.name)),
+        ("parenttype", Value::from(parent.doctype)),
+        ("parentfield", Value::from(parent.field)),
+    ]
 }
 
 #[cfg(test)]
@@ -938,7 +884,7 @@ mod tests {
         append(&mut d, &metas, "items", v).unwrap();
         let row = &d.children["items"][0];
         let meta = metas.meta_of("KT Ref Doc Item").unwrap();
-        let (sql, params) = update_sql(row, meta, p).unwrap();
+        let (sql, params) = db::update_sql(row, meta, &parent_filter(p)).unwrap();
         assert_eq!(
             sql,
             "UPDATE `tabKT Ref Doc Item` SET `owner` = ?, `creation` = ?, `modified` = ?, `modified_by` = ?, `docstatus` = ?, `idx` = ?, `sub` = ?, `note` = ?, `parent` = ?, `parentfield` = ?, `parenttype` = ? WHERE `name` = ? AND `parent` = ? AND `parenttype` = ? AND `parentfield` = ?"
