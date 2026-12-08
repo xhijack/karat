@@ -1,8 +1,11 @@
 # ADR 0004: Strategi port controller Python
 
-Status: diterima sementara (8 Desember 2026, orchestrator sebagai default atas arahan "lanjutkan development"; user
-dapat mengubah; `docs/m3/plan.md` U3). Draft 8 Desember 2026. Asal: Gate 1 keputusan 4
-(`docs/gate1.md` bagian 10 dan 12: "Draft ADR ditulis sebelum M3 dimulai") dan laporan M2 pertanyaan 2.
+Status: **diterima (opsi D, varian D+)**. Diputuskan 8 Desember 2026 atas delegasi user ("yang M3 pilihkan yang
+terbaik"): panel juri independen (lensa kesetaraan dan lensa biaya) sama-sama memilih D, lalu sintesis menambah
+pengaman D+ yang aditif (bagian "Varian D+"; `docs/m3/decisions.md` bagian "Catatan keputusan 8 Desember 2026").
+Sebelumnya diterima sementara (8 Desember 2026, orchestrator sebagai default atas arahan "lanjutkan development";
+`docs/m3/plan.md` U3). Draft 8 Desember 2026. Asal: Gate 1 keputusan 4 (`docs/gate1.md` bagian 10 dan 12: "Draft ADR
+ditulis sebelum M3 dimulai") dan laporan M2 pertanyaan 2.
 
 ## Konteks
 
@@ -104,16 +107,23 @@ Pengamatan:
 4. **D. Registri controller Rust, port per kebutuhan milestone, fail-closed per event berdasarkan manifest yang
    dibangkitkan, dan promosi status hanya eksplisit lewat skenario** (rekomendasi).
 5. **E. Seperti D, tetapi DocType inti tanpa method hook otomatis berstatus `Plain`.** Membuka permukaan tulis yang
-   belum diuji (pengamatan kedua). Boleh dipakai sebagai daftar kandidat promosi, bukan sebagai default.
+   belum diuji (pengamatan kedua). Hanya dipakai sebagai daftar kandidat promosi, bukan sebagai default. E terbukti
+   salah: di manifest, Deleted Document dan Data Import Log punya `hooks: []`, tetapi kelasnya memasang
+   `no_feed_on_delete = True` (`core/doctype/deleted_document/deleted_document.py:29`,
+   `core/doctype/data_import_log/data_import_log.py:26`). Atribut kelas itu dibaca `model/delete_doc.py:600`
+   (`insert_feed`), jadi `Plain` otomatis akan menambah Comment `Deleted` yang tidak ditulis oracle, dan dbdiff tidak
+   kosong. Manifest lama tidak mencatat atribut kelas sama sekali.
 
-## Keputusan (diusulkan)
+## Keputusan
 
-Opsi D.
+Opsi D, varian D+ (bagian "Varian D+" di bawah; pengamannya aditif terhadap butir 1–9).
 
 1. **Letak dan bentuk.** Trait dan registri ada di `karat-doc`.
-   - `karat-doc` bergantung pada `karat-sdk` (manifest hooks D-12), jadi trait yang memakai `DocState` tidak bisa
-     ditaruh di `karat-sdk` tanpa siklus.
-   - App Rust (M6) bergantung pada `karat-doc`, dan `karat-sdk` me-re-export trait itu.
+   - `karat-doc` bergantung pada `karat-sdk` (manifest hooks D-12; `crates/karat-doc/Cargo.toml:21`), jadi trait yang
+     memakai `DocState` tidak bisa ditaruh di `karat-sdk` tanpa siklus.
+   - App Rust (M6) bergantung pada `karat-doc`. Koreksi (8 Des 2026): `karat-sdk` **tidak bisa** me-re-export trait
+     itu selama `karat-doc` bergantung pada `karat-sdk` (siklus yang sama). Bentuk ekspor untuk app Rust diputuskan
+     di M6 (FR-SDK-1).
    - Registri dibangun komposisi `karat serve` di `karat-cli`, seperti `PermBridge` dan `AuthEvents` (M2-D7).
 
    ```rust
@@ -150,8 +160,15 @@ Opsi D.
    - fungsi modul (`has_permission`, `get_permission_query_conditions`, `on_doctype_update`).
 
    Dibangkitkan skrip `ast` dengan Python container oracle (Python host 3.10 tidak bisa mem-parse f-string PEP 701
-   upstream). Uji `karat-doc/tests/core_controllers.rs` membandingkan manifest dengan dump baru saat naik tag (pola
-   `karat-sdk/tests/hooks_oracle.rs`), dan memastikan setiap `Ported` hanya mengklaim event yang ada di manifest.
+   upstream). Uji `karat-doc/tests/core_controllers.rs` (`registri_bawaan_hanya_mengklaim_event_manifest`) memastikan
+   DocType `Internal` bawaan ada di manifest dan setiap `Ported` hanya mengklaim event yang ada di manifest; event
+   tidak diperiksa untuk `Internal` (`tests/core_controllers.rs:56-58` hanya `m.get(dt).is_some()`, pemeriksaan event
+   di `:59-69` hanya untuk `ported_events()`).
+
+   Koreksi (8 Des 2026): uji itu **tidak** membandingkan manifest dengan dump baru saat naik tag;
+   `manifest_valid_dan_sesuai_tag` (`tests/core_controllers.rs:9-23`) hanya mencocokkan string tag dan ukuran kasar.
+   Logika upstream yang berubah di tag baru tidak terdeteksi. Pembandingnya adalah kunci `fingerprints` (varian D+
+   butir 2): uji mem-pin sidik jari fungsi yang di-port, sehingga perubahan badan fungsi upstream menggagalkan uji.
 4. **Dispatcher `run_method(ctx, st, ev)`**, urutan upstream:
    1. `shadow::reach` (key klien yang menutupi method);
    2. status registri;
@@ -188,12 +205,25 @@ Opsi D.
      dan sebagai satu user terbatas bila permission berlaku;
    - urutan hook cocok dengan rekaman oracle (`hook_order.oracle.txt`);
    - baris `docs/upstream-map.md` diperbarui.
+
+   Tambahan varian D+ (8 Des 2026), juga wajib:
+   - "no-op terbukti" berarti pemeriksaan **saat runtime**: syarat no-op dicek ketika event berjalan, dan bila tidak
+     terpenuhi jawabannya D-4 (S-DOC-12). Catatan statis `path:baris` saja tidak cukup;
+   - atribut kelas (`class_attrs`, mis. `no_feed_on_delete`) dan `init` (`__init__`/`__setup__` yang tidak trivial)
+     di manifest ditangani. DocType dengan `init` tidak kosong dianggap punya hook di semua event sampai di-port;
+   - DocType yang memasang `flags.ignore_save_passwords` (User, `core/doctype/user/user.py:199`) tidak dipromosikan
+     sebelum `DocFlags` menghormati flag itu seperti `model/document.py:3479-3484` (`True` melewati semua field
+     Password, daftar melewati field yang disebut). Field `DocFlags::ignore_save_passwords` ditambahkan bersama
+     promosi User (M5);
+   - opsi E hanya menghasilkan daftar kandidat. Setiap kandidat tetap melewati semua kriteria di atas.
+
+   Uji mesin untuk kriteria promosi dibuat bersama promosi pertama (M4), karena di M3 belum ada DocType `Ported`.
 8. **Prioritas.** SPEC mengizinkan port "hanya untuk DocType yang dibutuhkan", jadi DocType di luar tabel SPEC boleh
    masuk bila acceptance membutuhkannya. Penambahannya dicatat di laporan milestone.
 
    | Milestone | DocType / handler |
    | --- | --- |
-   | M3 | `Plain`: Karat Fixtures dan kustom non-tree. `Internal`: Version (`save_version`), Deleted Document (`db_insert`), Comment (feed `Deleted`; tipe lain D-4), Activity Log (auth). Tabel handler `*` no-op bersyarat. `delete_dynamic_links` sebagai SQL after-commit |
+   | M3 | `Plain`: Karat Fixtures dan kustom non-tree. `Internal`: Version (`save_version`), Deleted Document (`db_insert`), Comment (feed `Deleted` lewat controller sempit `internal_with`, varian D+ butir 1; tipe lain D-4), Activity Log (auth). Tabel handler `*` no-op bersyarat. `delete_dynamic_links` sebagai SQL after-commit |
    | M4 | File (`attach_files_to_document`, `remove_all`, data URL Text Editor, lampiran amend), plus DocType yang dibuka Desk user biasa sejauh FR-DESK-1..6 (mis. Page/Workspace) |
    | M5 | Daftar SPEC M5, plus yang diseret FR-DESK-7..9 dan FR-JOB: Notification Log, Tag Link, View Log, Route History, Document Follow, List Filter, Kanban Board, Submission Queue |
    | M6 | Daftar SPEC M6, plus Notification (`evaluate_alert`; kondisi Python mengikuti Q1), Webhook, Assignment Rule, Milestone Tracker, Auto Repeat |
@@ -204,12 +234,56 @@ Opsi D.
    saat `currently_saving`), `flags`, dan `action`. Di M3 API ini dipakai internal dan uji; bentuk publiknya
    dikunci di M6 (FR-SDK-1).
 
+## Varian D+ (diterima 8 Desember 2026)
+
+Celah D yang diverifikasi saat keputusan final:
+
+- Status hanya `Plain`/`Ported`/`Internal`/`Unported` (`crates/karat-doc/src/controller.rs:173-182`), dan
+  `dispatch.rs:controller_for` menjawab `Internal` dengan D-4 bila `core_hook` benar (`dispatch.rs:129-134`). Hooks
+  Comment di manifest adalah `[after_insert, on_trash, on_update, validate]`, jadi feed Comment `Deleted` yang
+  direncanakan S12 ("validate sempit") pasti jatuh ke D-4 tanpa API baru.
+- Kunci manifest tidak memuat atribut kelas maupun sidik jari, dan `tests/core_controllers.rs:9-23` hanya mencocokkan
+  string tag (koreksi butir 3).
+- `lifecycle.rs:663` meng-hardcode `st.meta().name == "Version"` untuk memilih pemakaian `Internal`.
+- Klaim butir 1 soal re-export lewat `karat-sdk` keliru (koreksi butir 1).
+
+Empat pengaman, semuanya aditif (tidak mengubah signature yang ada):
+
+1. **`Internal` boleh membawa controller sempit.** `ControllerRegistry::internal_with(doctype, uses,
+   Arc<dyn DocController>)`. `controller_for` menjalankan controller itu untuk event yang diklaimnya; event inti lain
+   tetap D-4. Hardcode `"Version"` di `lifecycle.rs:663` diganti flag eksplisit `DocFlags::internal_use: Option<Use>`.
+   Pemakaian M3: controller Comment sempit untuk feed `Deleted` (S12). `validate` di-port penuh (`comment_email` =
+   user sesi; `sanitize_html` dengan `always_sanitize` dan `disallowed_tags` form/input/button,
+   `core/doctype/comment/comment.py:69-74`). `after_insert`/`on_update` no-op hanya bila `comment_type` bukan
+   `Comment` dan tidak ada di `key_map` (`comment.py:94-104`, `:230`); selain itu D-4. Hook Comment memang no-op untuk
+   `Deleted`: `update_comment_in_doc` keluar bila `comment_type != "Comment"` (`comment.py:230`), `key_map`
+   `notify_change` tidak memuat `Deleted`, dan `notify_mentions` butuh `content`.
+2. **Manifest lebih lengkap.** `oracle/scripts/gen_core_controllers.py` menambah kunci `init` (`__init__`/`__setup__`
+   yang tidak trivial), `class_attrs` (penugasan di badan kelas di luar `TYPE_CHECKING`), `properties`, dan
+   `fingerprints` (`sha256(ast.dump(fn))[:16]` per hook, override, method whitelisted, dan fungsi modul). Manifest
+   dibangkitkan ulang sekali. `CoreController::has_hook` bernilai benar untuk semua event bila `init` tidak kosong,
+   dan accessor `no_feed_on_delete(doctype)` dipakai `insert_feed`. Version, Comment, Activity Log, dan Deleted
+   Document tidak punya `__init__`/`__setup__`, jadi perluasan `has_hook` tidak mengubah perilaku M3.
+3. **Tripwire `override_doctype_class`/`extend_doctype_class`.** Uji memastikan hooks `KNOWN_APPS`
+   (`crates/karat-sdk/src/hooks/mod.rs:23`) tidak memuat kedua hook itu. Pesan gagalnya merujuk
+   `model/document.py:127-153` (`import_controller`, `override_doctype_class` di `:139`) dan `:219`
+   (`extend_doctype_class`), yang wajib di-port sebelum app pemakainya ditambahkan. Kode runtime belum perlu karena
+   frappe dan `karat_fixtures` tidak mendefinisikannya.
+4. **Kriteria promosi diperketat** (tambahan butir 7): no-op terbukti dicek saat runtime dengan fallback D-4,
+   `class_attrs` dan `init` ditangani, `ignore_save_passwords` wajib ada sebelum User dipromosikan, dan E hanya
+   daftar kandidat.
+
+Pengaman 1, 2, dan 3 dikerjakan di M3 (handoff `docs/m3/handoff-keputusan.md`). Refactor `activity_log.rs` menjadi
+controller sempit bukan pekerjaan M3. Perubahan signature aditif (`internal_with`, `DocFlags::internal_use`, dan di M5
+`DocFlags::ignore_save_passwords`) dicatat lewat orchestrator di `docs/m3/interfaces.md` bagian 11 (M3-D1).
+
 ## Akibat
 
 - `docs/stubs.md`: S-DOC-01 dihapus di M3. Sisanya menjadi S-DOC-12 (controller `Unported` per event, `doc_events`
   khusus DocType tanpa implementasi, autoname "By script", `naming_series_variables`) ber-milestone M4 (File), M5
-  (daftar SPEC M5), dan M6 (sisanya). Pemecahan ini butuh persetujuan user (`docs/m3/plan.md` U2). Untuk acceptance M4
-  (ADR 0003), S-DOC-12 tetap dihitung sebagai stub asal M1.
+  (daftar SPEC M5), dan M6 (sisanya). Pemecahan ini disetujui (U2, 8 Desember 2026). Untuk acceptance M4 berlaku
+  aturan E-15 ([ADR 0003](0003-stub-m1-melewati-m4.md)) untuk semua baris, apa pun asalnya: bagian M4 S-DOC-12
+  (File) wajib hilang di M4, dan bagian M5/M6 dijangkari tabel controller `SPEC.md:410-412`.
 - `karat-doc` mendapat:
   - `controller.rs` (tipe), `dispatch.rs`, `doc_events.rs`;
   - `data/core_controllers.v16.63.1.json`;

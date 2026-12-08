@@ -1,0 +1,346 @@
+# M3: serah terima keputusan final 8 Desember 2026
+
+Ditulis orchestrator, 8 Desember 2026, setelah user mendelegasikan semua keputusan terbuka M3 ("yang M3 pilihkan yang
+terbaik") dan panel juri (9 evaluasi independen, 1 sintesis) menetapkan pilihan final. Keputusan dan alasannya ada di
+[decisions.md](decisions.md) bagian "Catatan keputusan 8 Desember 2026", [ADR 0003](../adr/0003-stub-m1-melewati-m4.md),
+[ADR 0004](../adr/0004-strategi-controller.md), dan [ADR 0005](../adr/0005-ammonia-advisory.md). Dokumen ini hanya
+memuat tindak lanjut kode, uji, dan dokumen yang **belum dikerjakan** saat ditulis (HEAD `7918d37`, gelombang 2 dan
+Gerbang 2 berjalan).
+
+Yang sudah diterapkan orchestrator dan tidak diulang di sini: status dan isi ADR 0003/0004/0005, `docs/deps.md` baris
+ammonia, DEV-21 dan DEV-27 di `docs/deviations.md`, baris U1–U6/M3-D2/M3-D7/M3-D8/M3-D16/M3-D20 di
+[decisions.md](decisions.md), bagian 1/2/4/6/9 [plan.md](plan.md), dan catatan "direncanakan" di
+[interfaces.md](interfaces.md) bagian 11.
+
+Pemilik mengikuti [owners.tsv](owners.tsv). "ORCH menetapkan" berarti file itu belum punya pemilik tahap untuk
+pekerjaan ini; orchestrator menambah baris `owners.tsv` lewat `-s ORCH` sebelum tahapnya mulai. Commit tetap hanya
+lewat `scripts/commit-own.sh` (M3-D18), satu commit per butir K dengan ID FR dan `path:fungsi` upstream.
+
+## Ringkasan dan urutan
+
+| ID | Isi | Pemilik | Harus sebelum / sesudah |
+| --- | --- | --- | --- |
+| K1 | `html_oracle.rs`: DEV27 triple, assert versi nh3, komentar | S5 | Bebas |
+| K2 | `__Auth` baris child asing tidak disentuh (`validate.rs`) | S10 | Sebelum K3 lulus dan K4 |
+| K3 | Uji DB `child_db.rs` dan `move_row.yaml` konvergen | S8 | Sesudah K2 (uji `__Auth`); bagian `move_row` bebas |
+| K4 | Teks DEV-25 diperluas | S8 (baris DEV-25, plan bagian 6) | Sesudah K2 dan K3 |
+| K5 | Manifest controller D+ (`gen_core_controllers.py`, JSON, `CoreController`, uji) | S6 | **Sebelum S12 menulis `insert_feed`** (K6) |
+| K6 | `internal_with`, `DocFlags::internal_use`, controller Comment sempit, kasus hapus di rekaman urutan hook | S12 (hunk S6/S11/ORCH) | Sesudah K5; S11 memasang `internal_use` di `save_version` |
+| K7 | Sanitasi Guest lewat `spawn_blocking` + semaphore | S13 | Bersama penghapusan S-HTTP-11 (gelombang 3) |
+| K8 | E-14/E-15, perubahan `docs/stubs.md`, `stub_registry.rs` + `KARAT_STUB_GATE` | S16 | Sesudah S13/S14 membuat S-HTTP-21/S-DESK-01 |
+| K9 | `docs/m3/report.md`: ketertelusuran, tabel "Dihapus di", Beda dari SPEC, DEV-25 | S16 | Terakhir |
+| K10 | `interfaces.md` bagian 11 menjadi "berlaku", baris `owners.tsv` | ORCH | Sebelum K5/K6/K8 mulai (owners), sesudah K5/K6 masuk (interfaces) |
+| K11 | Catatan rencana M4 (bukan pekerjaan M3) | ORCH (rencana M4) | Saat menyusun rencana M4 |
+
+## K1. `html_oracle.rs`: DEV27 bertiga, assert versi nh3, komentar (ADR 0005)
+
+- **Pemilik**: S5 (`crates/karat-core/tests/html_oracle.rs`). S5 sudah selesai di gelombang 1; ORCH menjalankan ulang S5
+  atau menetapkan tahap lain untuk baris ini.
+- **File**: `crates/karat-core/tests/html_oracle.rs`, komentar modul `crates/karat-core/src/html/mod.rs`.
+- **Spesifikasi**:
+  - `DEV27` menjadi `&[(&str, &str, &str)]`: (masukan, fungsi, keluaran_karat_diharapkan). Nilai ketiga diisi keluaran
+    Karat sekarang (ammonia 4.1.9; identik dengan ammonia 4.2.5 dari nh3 0.3.8 pada corpus menurut eksperimen
+    orchestrator, keduanya dengan url 2.5.9).
+  - Lengan `(false, true)` pada `(true, false) | (false, true) => {}` di `html_oracle.rs:248` (sintesis menyebut
+    "sekitar 256") sekarang menerima keluaran apa pun yang berbeda dari oracle. Pisahkan lengan itu supaya
+    membandingkan `got` dengan nilai ketiga dan mendorong pesan ke `diffs` bila berbeda.
+  - Tambah assert `fixture()["versions"]["nh3"] == "0.3.7"` dengan pesan yang merujuk ADR 0005, mis. "nh3 oracle
+    berubah: ikuti syarat keluar ADR 0005 (ammonia =4.2.5 + html5ever 0.40.1 + cssparser 0.38.0, url tetap >= 2.5.9,
+    bangkitkan ulang corpus, persempit DEV-27 ke kelas url)".
+  - Perbaiki komentar `html_oracle.rs:75-78`: penanganan `url()` CSS berasal dari fitur 4.1.5 (4.1.4 tidak memproses
+    `url()` sama sekali), lalu perbaikan 4.1.7 (RUSTSEC-2021-0157) dan 4.1.8 (RUSTSEC-2026-0373).
+  - Pembangkitan ulang corpus untuk kelas selisih di luar corpus bersifat opsional; kelasnya sudah tercatat di teks
+    DEV-27.
+  - Perbarui komentar modul `crates/karat-core/src/html/mod.rs:7` ("DEV-27, draft ADR 0005") menjadi "DEV-27,
+    ADR 0005 diterima (B)". File itu milik S5 juga, jadi masuk commit yang sama.
+  - Komentar `Cargo.toml:22` ("DEV-27 (draft ADR 0005)") juga basi, tetapi keputusan ini menyatakan `Cargo.toml` tidak
+    berubah. Perapiannya diizinkan saat `Cargo.toml` disentuh berikutnya (mis. syarat keluar ADR 0005), bukan commit
+    tersendiri.
+- **Selesai bila**: `cargo test -p karat-core --test html_oracle` lulus; mengubah satu nilai ketiga `DEV27` membuat uji
+  gagal; mengganti `"0.3.7"` di fixture (salinan sementara) membuat assert gagal dengan pesan ADR 0005.
+
+## K2. `__Auth` baris child asing tidak disentuh (U5, DEV-25)
+
+- **Pemilik**: S10 (`crates/karat-doc/src/validate.rs`).
+- **File**: `crates/karat-doc/src/validate.rs` (jalur `save_passwords_doc` yang dipanggil `validate_child_row` di
+  `validate.rs:1110`; `save_passwords_doc` di `:642`).
+- **Spesifikasi**:
+  - Hanya bila meta child punya field Password: sebelum `save_passwords_doc` baris child, jalankan satu query per field
+    Table:
+    `SELECT name FROM tab<child> WHERE name IN (..) AND NOT (parent=? AND parenttype=? AND parentfield=?)`.
+    Isi `IN` adalah `name` semua baris field itu di dokumen yang disimpan, termasuk baris `__islocal` yang membawa
+    `name` dari klien. Nilai lewat parameter binding (NFR-1). Query berjalan di transaksi request setelah
+    `set_new_name`, jadi tidak melanggar M3-D5.
+  - Baris yang cocok (milik induk lain, atau field Table lain) tidak menjalankan `DELETE`/`INSERT … ON DUPLICATE KEY`
+    `__Auth` (`remove_encrypted_password`/`set_encrypted_password`), tetapi field tetap diganti `"*" * len` di memori
+    supaya respons identik dengan oracle. Nilai dummy `*` tetap dilewati seperti sekarang.
+  - Tanpa field Password: tidak ada query tambahan.
+  - Upstream yang ditiru selain baris asing: `model/document.py:3475-3496` (`_save_passwords`), dipanggil untuk child
+    di `:1095`.
+- **Selesai bila**: uji DB K3 bagian `__Auth` lulus; uji perekam statement (`Tx::start_recording`) menunjukkan nol
+  query tambahan untuk simpan DocType yang child-nya tanpa Password; `write/validate/password` tetap lulus oracle vs
+  Karat.
+
+## K3. Uji DB child dan `move_row` konvergen (U5)
+
+- **Pemilik**: S8 (`crates/karat-doc/tests/child_db.rs`, `scenarios/write/child/*`). S8 sudah selesai di gelombang 2;
+  ORCH menjalankan ulang S8 atau menetapkan tahap lain.
+- **File**: `crates/karat-doc/tests/child_db.rs`, `scenarios/write/child/move_row.yaml`.
+- **Spesifikasi uji DB** (`child_db.rs`):
+  - Meta child ber-Password sintetis (mis. salinan meta `KT Ref Doc Item` dengan satu field Data diubah menjadi
+    Password di memori; kolomnya sudah ada di DB). `__Auth` induk lain tidak berubah untuk: baris asing berpassword,
+    baris asing dengan nilai kosong (tidak ada `DELETE`), dan baris `__islocal` yang `name`-nya bertabrakan dengan baris
+    induk lain. Nilai di memori tetap `"*" * len`.
+  - Induk asal `docstatus` 1: setelah induk lain disimpan dengan baris milik induk asal, baris tetap di induk asal, isi
+    dan `docstatus`-nya tidak berubah.
+- **Spesifikasi `move_row.yaml`**:
+  - Pindahkan `db_check` dari langkah "simpan B dengan baris milik A" ke langkah "baca ulang A" yang ber-DEV-25.
+  - Hapus `deviation: DEV-25` dari langkah PUT bila run oracle vs Karat menunjukkan respons identik. Bila tidak
+    identik, perbaiki Karat; jangan menambah `deviation`.
+  - Tambah dua langkah penutup tanpa `deviation`: `PUT /api/resource/KT Ref Doc/${a}` dan `.../${b}` dengan
+    `{items: []}`. KT Ref Doc tanpa `track_changes` (`kt_ref_doc.json`), jadi isi DB kedua sisi konvergen dan dbdiff
+    skenario serta dbdiff penuh tetap aktif (`runner.rs:dbdiff_on` mengaktifkan dbdiff untuk `write/**`; langkah dbdiff
+    yang gagal berstatus Fail tanpa deviasi).
+- **Selesai bila**: `KARAT_TEST_SITES=… cargo test -p karat-doc --test child_db` lulus;
+  `DIFFTEST_RESTORE=all DIFFTEST_FULL_DBDIFF=1 make difftest ARGS="--only write/child/move_row"` lulus, termasuk langkah
+  `dbdiff` skenario dan dbdiff penuh (`scripts/difftest.sh:121`); `make difftest-check` hijau.
+
+## K4. Teks DEV-25 diperluas (U5)
+
+- **Pemilik**: S8. Baris DEV-25 milik S8 menurut plan bagian 6 (tabel DEV, baris DEV-25), dan owners.tsv mengizinkan
+  setiap tahap mengubah baris DEV miliknya di `docs/deviations.md` (`*`). Dikerjakan di commit yang sama dengan K3
+  atau sesudahnya, setelah K2 (S10) masuk HEAD. S8 sudah selesai, jadi ORCH menjalankan ulang S8 untuk K3+K4 atau
+  menetapkan tahap lain. Orchestrator sengaja tidak mengubah DEV-25 sekarang supaya teks dan kode masuk bersama.
+- **File**: `docs/deviations.md` baris DEV-25.
+- **Spesifikasi**: tambahkan
+  - cakupan `__Auth`: `_save_passwords` baris child (`model/document.py:1095`, `:3475-3496`) tidak menulis atau
+    menghapus `__Auth` untuk `name` yang sudah milik induk lain atau field Table lain, termasuk baris `__islocal` yang
+    `name`-nya bertabrakan; bintang di memori tetap dipasang sehingga respons sama;
+  - alasan keamanan konkret: `check_permission("write")` hanya untuk dokumen yang disimpan (`document.py:823`, di
+    `_save`), imutabilitas `docstatus` induk asal terlewati, reset permlevel `reset_values_if_no_permlevel_access`
+    keluar dini untuk baris asing (`document.py:3635-3639`), dan alasan `parentfield` ikut difilter (baris field Table
+    lain di induk yang sama);
+  - syarat pemicu: klien mengirim `name` baris child milik induk lain atau milik field Table lain; tanpa itu perilaku
+    sama dengan upstream;
+  - rujukan uji baru (K3) dan bentuk baru `move_row` (langkah konvergen).
+- **Selesai bila**: `make difftest-check` hijau (rujukan DEV-25 tetap valid); teks menyebut semua butir di atas.
+
+## K5. Manifest controller varian D+ (ADR 0004)
+
+- **Pemilik**: S6 (`oracle/scripts/*`, `crates/karat-doc/data/*`, `crates/karat-doc/src/controller.rs`,
+  `crates/karat-doc/tests/core_controllers.rs`). Bila S6 sudah selesai saat butir ini mulai, ORCH menetapkan.
+- **File**: `oracle/scripts/gen_core_controllers.py`, `crates/karat-doc/data/core_controllers.v16.63.1.json`,
+  `crates/karat-doc/src/controller.rs`, `crates/karat-doc/tests/core_controllers.rs`.
+- **Spesifikasi**:
+  - Skrip menambah kunci per DocType:
+    - `init`: `__init__`/`__setup__` di kelas yang badannya tidak trivial (bukan hanya `pass`, docstring, atau
+      `super().__init__(*args, **kwargs)`);
+    - `class_attrs`: penugasan di badan kelas di luar blok `if TYPE_CHECKING:`, sebagai nama → `ast.unparse(nilai)`
+      (mis. `"no_feed_on_delete": "True"`);
+    - `properties`: method berdekorator `@property`;
+    - `fingerprints`: `sha256(ast.dump(fn))[:16]` per hook, override, method whitelisted, dan fungsi modul (usul kunci:
+      `"<jenis>:<nama>"`, mis. `"hook:validate"`). `ast.dump` bergantung versi Python, jadi kunci `generator` mencatat
+      versi Python container.
+  - Bangkitkan ulang JSON **sekali** dengan Python container oracle, hanya baca:
+    `docker compose -p karat-oracle exec -T backend /home/frappe/frappe-bench/env/bin/python -I -
+    /home/frappe/frappe-bench/apps/frappe < oracle/scripts/gen_core_controllers.py >
+    crates/karat-doc/data/core_controllers.v16.63.1.json`.
+  - `controller.rs`: field baru di `CoreController` (`init`, `class_attrs`, `properties`, `fingerprints`).
+    `has_hook` bernilai benar untuk semua event bila `init` tidak kosong (selain aturan kelas dasar yang ada). Accessor
+    `no_feed_on_delete(doctype) -> FrappeResult<bool>` (benar bila `class_attrs["no_feed_on_delete"] == "True"`;
+    DocType tanpa entri manifest = salah) untuk dipakai `insert_feed` (K6).
+  - Uji `core_controllers.rs`:
+    - pin `fingerprints` untuk logika yang di-port: Activity Log `before_insert`/`validate`, Comment `validate`
+      (disarankan juga Comment `after_insert`/`on_update`, karena syarat no-op K6 bergantung pada badannya);
+    - assert `no_feed_on_delete` benar untuk Deleted Document, Data Import Log, dan Comment
+      (`deleted_document.py:29`, `data_import_log.py:26`, `comment.py:57`);
+    - tripwire: `karat_sdk::hooks::raw_app_hooks(app)` untuk setiap `KNOWN_APPS` (`karat-sdk/src/hooks/mod.rs:23`)
+      tidak memuat `override_doctype_class` maupun `extend_doctype_class`. Pesan gagalnya merujuk
+      `model/document.py:127-153` (`import_controller`) dan `:219` (`extend_doctype_class`), yang wajib di-port
+      sebelum app pemakainya ditambahkan.
+- **Selesai bila**: JSON baru memuat keempat kunci untuk semua DocType; menjalankan ulang skrip menghasilkan byte
+  identik; `init` Version, Comment, Activity Log, dan Deleted Document kosong (perilaku M3 tidak berubah,
+  `hook_order.rs` tetap lulus); mengubah satu fingerprint yang di-pin membuat uji gagal; `make check` hijau.
+
+## K6. `internal_with`, `DocFlags::internal_use`, feed Comment `Deleted` (ADR 0004 D+, M3-D1)
+
+- **Pemilik**: S12 untuk `crates/karat-doc/src/delete.rs` dan controller Comment sempit. Hunk lain milik tahap lain
+  menurut owners.tsv: `controller.rs`, `dispatch.rs`, `lifecycle.rs`, `oracle/scripts/*`, dan
+  `tests/data/hook_order.oracle.txt` milik S6; `version.rs` milik S11; `flags.rs` tanpa pemilik gelombang 2/3 (S1 hanya
+  gelombang 1). **ORCH menetapkan**: S6 mengerjakan hunk registri/dispatcher/lifecycle bila masih aktif, atau ORCH
+  menambah baris owners.tsv untuk S12. Perubahan signature lewat orchestrator (M3-D1, K10).
+- **File**: `crates/karat-doc/src/controller.rs`, `dispatch.rs`, `flags.rs`, `lifecycle.rs`, `version.rs`,
+  `delete.rs`, file baru controller Comment sempit (lokasi ditetapkan ORCH, mis. `crates/karat-doc/src/comment.rs`),
+  `oracle/scripts/record_hook_order.py`, `crates/karat-doc/tests/data/hook_order.oracle.txt`.
+- **Spesifikasi**:
+  - `ControllerRegistry::internal_with(doctype, uses, Arc<dyn DocController>)`. Enum `Status` tidak berubah; registri
+    menyimpan controller di peta terpisah. `dispatch.rs:controller_for` cabang `Internal` (`dispatch.rs:129-134`):
+    bila ada controller internal dan `c.events()` memuat `ev`, kembalikan `Some(c)`; selain itu perilaku lama (D-4
+    S-DOC-12 bila `core_hook`). `builtin()` mendaftarkan Comment lewat `internal_with` dengan pemakaian yang sama
+    seperti sekarang (`INTERNAL_INSERT`, `controller.rs:239`); S12 menambah `Use::Delete` bila penghapusan Comment
+    lewat registri memerlukannya.
+  - `DocFlags::internal_use: Option<Use>` (bawaan `None`) menggantikan hardcode
+    `st.flags.ignore_permissions && st.meta().name == "Version"` di `lifecycle.rs:663`: `insert` memakai
+    `st.flags.internal_use.unwrap_or(Use::Save)`. `version.rs` (`save_version`, S11) dan pembuat feed Comment
+    (S12) memasang `Some(Use::InternalInsert)` bersama `ignore_permissions`.
+  - Feed Comment `Deleted` (`model/delete_doc.py:595-614` `insert_feed`) dibuat lewat `lifecycle::insert`, bukan SQL
+    langsung: `comment_type` `Deleted`, `reference_doctype` = DocType yang dihapus, `subject` = `"{_(doctype)} {name}"`
+    (`_` identitas, S-MISC-05), `full_name` = `get_fullname(owner)`, `ignore_permissions`. Dilewati bila
+    `no_feed_on_delete(doctype)` (K5) benar.
+  - Controller Comment sempit, event yang diklaim `Validate`, `AfterInsert`, `OnUpdate`:
+    - `validate` di-port penuh (`core/doctype/comment/comment.py:69-74`): `comment_email` = user sesi bila kosong;
+      `content` = `sanitize_html` dengan `always_sanitize` dan `disallowed_tags` form/input/button (padanan
+      `karat_core::html` untuk Comment);
+    - `after_insert`/`on_update` no-op **dicek saat runtime** hanya bila `comment_type` bukan `Comment` dan tidak ada
+      di `key_map` (`comment.py:94-104`; `update_comment_in_doc` keluar di `:230`), dan `notify_mentions` tidak
+      bertindak (tanpa `reference_name` atau `content`, `desk/notifications.py:468`). Selain itu D-4 S-DOC-12.
+  - Rekaman urutan hook: tambah kasus hapus ke `record_hook_order.py` (mis. bagian `kt_simple_delete`; disarankan
+    perekam juga mencatat `Comment.*` dan `Deleted Document.*` di bagian hapus supaya urutan controller sempit ikut
+    terbandingkan), rekam ulang `hook_order.oracle.txt` lewat `record_hook_order.sh` (transaksi di-rollback), dan
+    bandingkan di `hook_order.rs`.
+- **Urutan**: K5 (accessor `no_feed_on_delete`) masuk HEAD sebelum S12 menulis `insert_feed`. `internal_with` dan
+  `internal_use` masuk sebelum `delete.rs` memakainya.
+- **Selesai bila**: `grep -n '== "Version"' crates/karat-doc/src/lifecycle.rs` kosong; uji unit `controller_for`:
+  Comment `Validate`/`AfterInsert`/`OnUpdate` dijalankan controller sempit, `OnTrash` tetap D-4, `after_insert`
+  dengan `comment_type = "Comment"` D-4; `hook_order.rs` lulus dengan bagian hapus; skenario `write/delete/*` lulus
+  dengan dbdiff skenario kosong untuk `tabComment` dan `tabDeleted Document`.
+
+## K7. Sanitasi `form_dict` Guest lewat `spawn_blocking` (ADR 0005, plan bagian 9)
+
+- **Pemilik**: S13 (`crates/karat-http/src/pipeline.rs`, gelombang 3).
+- **File**: `crates/karat-http/src/pipeline.rs` (`is_whitelisted` `:635`, stub S-HTTP-11 `:650`), uji di
+  `crates/karat-http/tests/`.
+- **Spesifikasi**:
+  - Saat menghapus S-HTTP-11, panggil `karat_core::html::sanitize_guest_form_dict`
+    (`crates/karat-core/src/html/mod.rs:287`).
+  - Bila total panjang nilai string bertag HTML (`has_html_tags`) melebihi **64 KiB**, jalankan lewat
+    `tokio::task::spawn_blocking` dengan semaphore global (ukuran permit ditetapkan S13, mis.
+    `std::thread::available_parallelism()`, dicatat di komentar); di bawah ambang jalankan langsung. `form_dict`
+    dipindah dengan `std::mem::take` lalu dikembalikan.
+  - Keluaran tidak berubah, termasuk `RecursionError` pertama yang menghentikan proses (DEV-28) dan urutan upstream:
+    sanitasi terjadi di dalam `is_whitelisted` (`frappe/__init__.py:is_whitelisted` 498-503), sebelum
+    `is_valid_http_method`. `is_whitelisted` Karat sekarang sinkron, jadi S13 memindahkan sanitasi ke titik async
+    tepat setelahnya tanpa mengubah urutan error.
+  - Jalur terautentikasi (`_sanitize_content` saat simpan) tidak diubah di M3; itu item M4 (K11).
+- **Selesai bila**: `write/validate/guest_sanitize` lulus oracle vs Karat; uji unit membandingkan keluaran jalur
+  `spawn_blocking` dan jalur langsung untuk masukan yang sama (termasuk kasus `RecursionError`); uji `current_thread`
+  menunjukkan request `/api/method/ping` paralel tetap dijawab selama satu request Guest dengan nilai HTML ±720 KB
+  disanitasi.
+
+## K8. Errata, registri stub, dan gerbang registri (S16)
+
+- **Pemilik**: S16 (`docs/spec-errata.md`, `docs/stubs.md`, `scripts/ci.sh` bagian `KARAT_MILESTONE`).
+  `crates/karat-cli/tests/stub_registry.rs` (uji M1 yang sudah ada, `568a7f5`) belum punya pemilik M3: **ORCH
+  menetapkan** (usul S16).
+- **File**: `docs/spec-errata.md`, `docs/stubs.md`, `crates/karat-cli/tests/stub_registry.rs`, `scripts/ci.sh`.
+- **Spesifikasi `docs/spec-errata.md`**:
+  - E-14 sesuai M3-D15: enkripsi Password FR-AUTH-6 sebagian di M3 (`_save_passwords` berjalan di `_validate` setiap
+    simpan, `document.py:1082`/`:1095`), plus jalur tanpa `encryption_key` (DEV-21).
+  - E-15 untuk `SPEC.md:542/548` dengan bunyi empat syarat [ADR 0003](../adr/0003-stub-m1-melewati-m4.md) bagian
+    "Keputusan" (salin persis), merujuk tabel registri dan pengecualian biaya bernama ADR 0003.
+  - Status keduanya "menunggu keputusan user", sama seperti errata E-1..E-10 yang sudah ada. E-11..E-13 juga tugas
+    S16 menurut M3-D15 (belum ada di `spec-errata.md` saat dokumen ini ditulis).
+- **Spesifikasi `docs/stubs.md`** (S13/S14 membuat baris ID baru saat kodenya masuk; S16 merapikan):
+  - Pembukaan (baris 9-12 sekarang: "Konflik SPEC terbuka (ADR 0003, draft) … 26 baris M1 …") diganti aturan E-15:
+    semua baris, apa pun asalnya, wajib menyebut jangkar SPEC `path:baris` di kolom "Dihapus di" bila milestone-nya
+    > M4, atau terdaftar sebagai pengecualian biaya bernama di ADR 0003; kelas guard per baris ada di tabel ADR 0003.
+  - S-AUTH-09: "Dihapus di" menjadi `M6 (Notification evaluate_alert: safe_eval Q1 SPEC.md:45; Email Queue
+    SPEC.md:412)`. Guard menjadi "Notification aktif untuk User (`crates/karat-auth/src/login.rs`); snapshot punya
+    2 Notification nonaktif" (Error Log dan Integration Request, `enabled` = 0, diperiksa di
+    `fixtures/snapshot.sql.gz`).
+  - S-DOC-13, S-DOC-15, S-DOC-20: tambah label "penundaan proyek (tepi FR-DOC-3/FR-DOC-10 M3), fail-closed".
+  - S-DESK-01: "Dihapus di" `M4 (aksi list Desk; runner M3-D4/DEV-29)`.
+  - S-HTTP-21: jangkar per bagian: rename M7 `SPEC.md:82`, `add_comment` M5 (Comment `SPEC.md:411`), method
+    controller M6 (`SPEC.md:404-412`), `as_csv` = penundaan tepi FR-API-1.
+  - S-DOC-12: "Dihapus di" ditambah `M7 (Virtual DocType SPEC.md:83)` untuk sisa jalur baca S-DOC-01 yang dipindah di
+    `dbb2351` (DocType/child table virtual); kolom Perilaku sudah menyebutnya, kolom "Dihapus di" belum.
+- **Spesifikasi `stub_registry.rs`** (uji ini sudah memeriksa komentar `STUB <ID>` dan kolom Lokasi; tambahan ±30
+  baris, tanpa dependency baru, memakai pembaca registri yang ada (`registry()`) dan pemindai manual seperti
+  `stub_ids`):
+  - Kolom "Dihapus di" (kolom terakhir) wajib memuat token `M<n>` atau frasa "Saat app". Rujukan keputusan
+    `M<n>-D<k>` (mis. `M3-D4`) tidak dihitung sebagai token milestone.
+  - Dengan env `KARAT_STUB_GATE=M<n>`, uji gagal bila ada baris yang memuat token milestone ≤ n, dengan pesan yang
+    menyebut ID baris dan E-15. Tanpa env, hanya aturan pertama.
+  - `scripts/ci.sh` meneruskan `KARAT_STUB_GATE` ke tahap `rust`; usul: bawaannya sama dengan `$MILESTONE` setelah S16
+    menaikkan `KARAT_MILESTONE` ke M3. Uji ini menegakkan butir 5 acceptance M3 sekarang dan syarat (1) E-15 di
+    Gate 2.
+- **Selesai bila**: `KARAT_STUB_GATE=M3 cargo test -p karat-cli --test stub_registry` lulus di HEAD penutupan M3 dan
+  gagal untuk registri uji yang memuat baris ber-M3; skrip hitung ADR 0003 bagian "Lampiran: skrip hitung" (disalin
+  ke berkas sementara dengan perintah `awk` di bagian Konteks ADR itu) pada HEAD itu mencetak "masih memuat token M3:
+  0", atau one-liner padanannya di blok yang sama mencetak 0 di kolom keempat; E-14 dan E-15 ada di `spec-errata.md`
+  dengan status "menunggu keputusan user".
+
+## K9. Laporan M3 (S16)
+
+- **Pemilik**: S16 (`docs/m3/report.md`).
+- **Spesifikasi**:
+  - Tabel ketertelusuran per klausa untuk 13 baris asal ber-M3: setiap klausa menuju skenario/commit yang
+    menutupnya atau ID penerus tertutup. Termasuk klausa S-DOC-01 "DocType tidak dikenal di `getdoc` → `ImportError`
+    500", yang di `dbb2351` dipindah ke S-DOC-12 bersama sisa jalur baca S-DOC-01.
+  - Tabel "Dihapus di" lama ke baru untuk setiap baris yang berubah, dari `git diff c3af727 -- docs/stubs.md`.
+  - Bagian "Beda dari SPEC": penundaan tepi FR M3 (S-DOC-13/15/20, `as_csv`), E-14, E-15 dan pengecualian biaya
+    bernama yang menunggu keputusan user di Gate 2, DEV-27 (selisih terhadap nh3 0.3.7 oracle; terhadap nh3 0.3.8
+    tinggal kelas `^` menjadi `%5E` karena url 2.5.9), dan DEV-25 sebagai **deviasi keamanan** (bug upstream
+    `update_child_table` tidak ditiru, termasuk `__Auth`).
+  - Bagian pertanyaan memuat sisa pertanyaan user (bagian "Pertanyaan untuk user" dokumen ini); pemberitahuan di
+    bagian "Catatan untuk user" masuk bagian "Beda dari SPEC", bukan sebagai pertanyaan baru.
+  - Hitungan registri akhir dengan skrip lampiran ADR 0003 (`--rinci`, cara menjalankannya di bagian Konteks ADR itu)
+    dan pembaruan tabel ADR 0003 bila registri bergeser.
+- **Selesai bila**: keempat bagian ada dan setiap baris tabel ketertelusuran menyebut commit, skenario, atau ID.
+
+## K10. Kontrak dan kepemilikan (ORCH)
+
+- **Pemilik**: ORCH (`docs/m3/interfaces.md` bagian 11, `docs/m3/owners.tsv`).
+- **Spesifikasi**:
+  - Sebelum K5/K6/K8 mulai: baris owners.tsv untuk `crates/karat-cli/tests/stub_registry.rs` (S16), `flags.rs` dan
+    hunk K6 di `controller.rs`/`dispatch.rs`/`lifecycle.rs`/`oracle/scripts/record_hook_order.py`/
+    `tests/data/hook_order.oracle.txt` (S6 atau S12), serta lokasi controller Comment sempit (S12).
+  - Setelah K5/K6 masuk HEAD: pindahkan baris "Direncanakan" di `interfaces.md` bagian 11 menjadi perubahan yang
+    berlaku, dengan hash commit. Perubahan signature aditif yang dicatat:
+    1. `ControllerRegistry::internal_with(doctype, uses, Arc<dyn DocController>)` dan accessor controller internal;
+    2. `DocFlags::internal_use: Option<Use>`;
+    3. field baru `CoreController` (`init`, `class_attrs`, `properties`, `fingerprints`) dan
+       `controller::no_feed_on_delete(doctype)`;
+    4. (M5, bukan M3) `DocFlags::ignore_save_passwords`.
+- **Selesai bila**: `scripts/commit-own.sh --dry-run` menerima path setiap butir K untuk tahap pemiliknya; bagian 11
+  tidak lagi memuat baris "Direncanakan" untuk butir yang sudah masuk.
+
+## K11. Catatan untuk rencana M4 (bukan pekerjaan M3)
+
+- **Gate 2 SPEC (penutupan M4, `SPEC.md:540`)**, syarat (4) E-15: E2E `user_limited` M4 dan difftest `desk/` nol
+  5xx, termasuk 501 (`e2e/tests/helpers.ts:10` sudah mencatat respons ≥ 500), dan nol log `Karat M1:` dari
+  `karat serve` selama run.
+- **Pecah di batas M4**: S-BOOT-22 dan S-QUERY-03 (bagian M4 dihapus, bagian > M4 menjadi baris sendiri berjangkar).
+  S-DOC-12 dan S-PERM-01 sudah berbentuk per DocType; bagian M4-nya wajib hilang.
+- **Tanpa jangkar, masuk rencana M4**: S-WWW-02 dan S-WWW-04 (footer dan top bar `/login`), S-BOOT-26, ekor S-MISC-01
+  (baris `Session Default` tanpa `ref_doctype`), dan S-HTTP-08 (dijadikan fail-closed bila `log_api_requests=1`,
+  preseden S-HTTP-13).
+- **Dinilai di rencana M4** (port, DEV, atau usul pengecualian bernama ke user di Gate 2): S-WWW-05/09/10, ditambah
+  baris tanpa jangkar yang ditemukan saat menyusun tabel ADR 0003: bagian CORS/monitor/logger/replica S-HTTP-13,
+  S-HTTP-19, `as_csv` S-HTTP-21, bagian setup wizard/Frappe Cloud/Pulse S-BOOT-22, S-META-09, S-QUERY-05, bagian (1)
+  S-QUERY-08, dan bagian setup wizard S-AUTH-13.
+- **S-DESK-01** (`delete_items` > 10) dihapus di M4: upstream hanya `frappe.enqueue(delete_bulk)`
+  (`desk/reportview.py:812-814`), dikerjakan dengan runner M3-D4 (DEV-29).
+- **CPU kuadratik jalur terautentikasi**: `_sanitize_content` saat simpan (Text Editor besar) dimitigasi seperti K7.
+- **Pengecualian biaya bernama** S-DOC-13, S-DOC-15, S-DOC-20: laporan Gate 2 memuat tabel ADR 0003 dan meminta
+  keputusan user.
+- **Uji mesin kriteria promosi ADR 0004** dibuat bersama promosi pertama (File, M4). `DocFlags::ignore_save_passwords`
+  wajib ada sebelum User dipromosikan (M5).
+
+## Pertanyaan untuk user (tidak memblokir)
+
+1. Apakah bug upstream `update_child_table` ingin dilaporkan secara bertanggung jawab ke tim keamanan Frappe (GitHub
+   Security Advisory) atas nama Anda? Bug ini memindahkan baris child milik induk lain lewat `UPDATE ... WHERE name`,
+   sehingga izin write dan imutabilitas `docstatus` induk asal terlewati. Melaporkannya adalah komunikasi eksternal,
+   jadi hanya Anda yang bisa memutuskan.
+
+## Catatan untuk user (keputusan menyusul, bukan pertanyaan baru)
+
+Dua hal berikut tidak menambah pertanyaan. Keduanya pemberitahuan dari `catatan` sintesis panel, sama dengan
+[decisions.md](decisions.md) bagian "Catatan keputusan 8 Desember 2026":
+
+- E-15 (aturan registri stub melewati M4, ADR 0003 B+) dan E-14 akan berstatus "menunggu keputusan user" setelah
+  ditulis S16 (K8), sama seperti errata lain. Orchestrator menerapkannya sebagai keputusan kerja M3 berdasarkan
+  delegasi 8 Desember; persetujuan akhirnya tetap milik user.
+- Pengecualian biaya bernama S-DOC-13, S-DOC-15, dan S-DOC-20 (ADR 0003) diajukan ke user di Gate 2 SPEC (penutupan
+  M4): port, deviasi, atau tetap fail-closed sebagai pengecualian.

@@ -1,48 +1,79 @@
 # ADR 0003: Stub M1 yang dijadwalkan melewati M4
 
-Status: diterima sementara, opsi B (8 Desember 2026, orchestrator sebagai default atas arahan "lanjutkan
-development"; user dapat mengubah; `docs/m3/plan.md` U6). Draft 8 Desember 2026. Asal: temuan review M1 RULE-DOC-6.
+Status: **diterima, B+ (E-15)**. Diputuskan 8 Desember 2026 atas delegasi user ("yang M3 pilihkan yang terbaik"):
+panel juri independen (lensa kesetaraan dan lensa biaya) sama-sama memilih arah B tetapi menolak syarat dan hitungan
+versi draft, lalu sintesis menetapkan B yang diperketat (B+; `docs/m3/decisions.md` bagian "Catatan keputusan
+8 Desember 2026"). SPEC.md hanya diubah user (`docs/spec-errata.md:4`), jadi bunyi acceptance baru dituangkan sebagai
+errata **E-15** di `docs/spec-errata.md` (ditulis tahap S16, belum ada sekarang). Status E-15 **"menunggu keputusan
+user"**, sama seperti errata E-1..E-10 yang sudah ada (E-11..E-14 juga menyusul di S16, M3-D15), dan tidak memblokir
+M3 maupun M4. Pengecualian biaya bernama (bagian "Pengecualian
+biaya bernama") diputuskan user di Gate 2. Sebelumnya: diterima sementara, opsi B (8 Desember 2026, default
+orchestrator atas arahan "lanjutkan development"; `docs/m3/plan.md` U6). Draft 8 Desember 2026. Asal: temuan review
+M1 RULE-DOC-6.
 
 ## Konteks
 
-SPEC mengikat dua kalimat untuk M4 (Gate 2):
+SPEC bertentangan dengan dirinya sendiri:
 
-- SPEC.md "M4: Desk untuk user biasa": "Dikerjakan: FR-DESK-1 sampai 6 dengan permission penuh, FR-API-6 sampai 8,
-  FR-RT, controller File, dan **penghapusan semua stub M1**."
-- Acceptance M4: "`docs/stubs.md` tidak lagi memuat stub dari M1."
+- `SPEC.md:542` ("M4: Desk untuk user biasa"): "Dikerjakan: FR-DESK-1 sampai 6 dengan permission penuh, FR-API-6
+  sampai 8, FR-RT, controller File, dan **penghapusan semua stub M1**."
+- `SPEC.md:548` (acceptance M4): "`docs/stubs.md` tidak lagi memuat stub dari M1."
+- Sebaliknya SPEC sendiri menahan sebagian stub itu melewati M4: daftar "Ditunda ke M7" (`SPEC.md:77-83`: terjemahan
+  `:80`, OAuth/social login/LDAP/2FA `:81`, rename `:82`, virtual `:83`), FR-JOB di M5 (`SPEC.md:363`), spike Q1 di M6
+  (`SPEC.md:45`), dan tabel "Controller inti yang di-port" (`SPEC.md:404-412`).
 
-Registri `docs/stubs.md` per 8 Desember 2026 (dihitung dari kolom "Dihapus di", milestone paling awal): 90 baris,
-yaitu M2 31, M3 10, M4 22, M5 18, M6 3, M7 4, "saat app baru di-port" 2. Dua baris lahir di M2 (S-META-09 dari tahap
-S1, S-MISC-05 dari perbaikan review DOC-5 yang mendaftarkan perilaku M1). Jadi **26 stub M1 dijadwalkan bertahan
-melewati Gate 2**, dan acceptance M4 di atas pasti gagal bila jadwal registri diikuti. docs/gate1.md bagian 3.4 dan 9
-memakai distribusi ini tanpa menyebutnya bertentangan dengan acceptance M4, dan Gate 1 diputuskan tanpa risiko ini
-terlihat (temuan review RULE-DOC-6).
+Draft ADR ini (ditulis di `f2b5088`) menyebut 90 baris registri dan 26 stub M1 (milestone paling awal, hanya asal
+M1). Angka itu benar saat draft ditulis, tetapi basi karena registri berubah sepanjang M2 (baris dihapus dan
+ditambah; 83 baris di `c3af727`, dasar rencana M3), dan aturannya diganti: E-15 berlaku untuk **semua** baris
+registri, apa pun asal barisnya. Hitungan mesin dengan aturan "ada bagian > M4" (token `M<n>` di kolom "Dihapus di",
+rujukan keputusan seperti `M3-D4` tidak dihitung; frasa "Saat app ..." dihitung > M4) memakai skrip di bagian
+"Lampiran: skrip hitung" (dari akar repo; skrip disalin ke berkas sementara, bukan ke repo):
 
-Konflik ini sebagian berasal dari SPEC sendiri: FR yang dibutuhkan untuk menghapus stub itu ditempatkan SPEC di
-milestone setelah M4.
+```sh
+awk '/^```python$/{f=1; next} /^```$/{f=0} f' docs/adr/0003-stub-m1-melewati-m4.md > "${TMPDIR:-/tmp}/hitung_stub.py"
+git show <rev>:docs/stubs.md | python3 -I "${TMPDIR:-/tmp}/hitung_stub.py" -                 # ringkasan
+git show <rev>:docs/stubs.md | python3 -I "${TMPDIR:-/tmp}/hitung_stub.py" - --proyeksi-m3   # proyeksi
+git show <rev>:docs/stubs.md | python3 -I "${TMPDIR:-/tmp}/hitung_stub.py" - --rinci         # daftar per kelas
+# padanan tanpa skrip (mencetak: total, lewat M4, campuran, masih memuat M3):
+git show <rev>:docs/stubs.md | python3 -I -c '
+import re, sys
+dih = [l.rstrip().strip("|").split(" | ")[-1] for l in sys.stdin if l.startswith("| S-")]
+tok = lambda d: [int(m) for m in re.findall(r"\bM(\d)\b(?!-D)", d)]
+lewat = [d for d in dih if "Saat app" in d or any(m > 4 for m in tok(d))]
+print(len(dih), len(lewat), sum(any(m <= 4 for m in tok(d)) for d in lewat), sum(3 in tok(d) for d in dih))'
+```
 
-| Stub | Dihapus di | FR/keputusan SPEC yang menahannya |
-| --- | --- | --- |
-| S-WWW-03, S-BOOT-14, S-MISC-05 | M7 | Terjemahan ditunda ke M7 ("sampai M7 Desk jalan dalam bahasa Inggris") |
-| S-WWW-11 | M7 | Social login, LDAP (fitur auth lanjut, M7) |
-| S-HTTP-05, S-BOOT-26, S-META-08 | M5 | FR-CLI-10/12 (maintenance mode, migrate, install) |
-| S-BOOT-18, S-META-02 | M5 | FR-JOB (job update-check, `sync_user_settings`) |
-| S-AUTH-03, S-AUTH-06 | M5 | FR-AUTH-7 (LoginAttemptTracker), alur OAuth |
-| S-HTTP-08, S-HTTP-12 | M5 | API Request Log, Error Log snapshot (otomasi/kolaborasi M5) |
-| S-WWW-02, S-WWW-04, S-WWW-05, S-WWW-09, S-WWW-10 | M5 | Render website (footer, navbar, hook website_context, redirect, Route Meta) |
-| S-BOOT-19 | M5 | `change_log` app (FR-CLI migrate) |
-| S-DOC-08, S-DOC-10 | M5/M6 | FR-DOC-5 otomasi, FR-DESK-7 (Comment, Communication) |
-| S-BOOT-16, S-META-05 | M6 | FR-DESK-13 (print), FR-DESK-11 (Workflow) |
-| S-HTTP-02 | Bertahap sampai M6 | Setiap method Python yang di-port keluar dari jalur heuristik |
-| S-META-06, S-META-07 | Saat app baru di-port | D-12 (hook app sebagai manifest statis) |
+| Keadaan registri | Baris | Ada bagian > M4 | Murni > M4 | Campuran (juga ≤ M4) | Semua ≤ M4 | Masih memuat M3 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `f2b5088` (draft ADR ini, aturan baru diterapkan surut) | 90 | 34 | 27 | 7 | 56 | 11 |
+| `c3af727` (dasar rencana M3, plan bagian 4) | 83 | 48 | 42 | 6 | 35 | 13 |
+| `5fb0110` (8 Des 2026, gelombang 2 berjalan) | 88 | 56 | 49 | 7 | 32 | 9 |
+| `7918d37` (8 Des 2026, Gerbang 2 berjalan; S-DOC-01 dihapus di `dbb2351`) | 87 | 55 | 49 | 6 | 32 | 8 |
+| Proyeksi penutupan M3 (`--proyeksi-m3`: baris ber-M3 dihapus menurut plan bagian 4, S-AUTH-09 → M6, tambah S-HTTP-21 dan S-DESK-01) | 82 | **55** | 51 | 4 (S-BOOT-22, S-QUERY-03, S-DOC-12, S-PERM-01) | 27 | 0 |
 
-Semua stub di atas fail-closed (D-4) atau berperilaku sama dengan oracle selama guard-nya terpenuhi; tidak ada yang
-mengubah data diam-diam. Dampaknya terhadap Desk user biasa di M4 kecil: guard-nya adalah keadaan default site
-(Translation kosong, tanpa Workflow, tanpa Social Login, scheduler tidak relevan untuk respons).
+Proyeksi 82 baris sama dengan hitungan `docs/m3/plan.md` bagian 4. Tabel di bagian "Registri yang bertahan melewati
+M4" memuat 55 baris proyeksi itu. S16 menjalankan ulang skrip lampiran saat penutupan M3 (tanpa `--proyeksi-m3`,
+dengan `--rinci`) dan memperbarui tabel bila registri bergeser.
+
+### Koreksi terhadap draft
+
+- **Klaim draft "tidak ada yang mengubah data diam-diam" keliru.** Di luar guard-nya, empat baris berbeda tanpa D-4:
+  S-HTTP-08 (`log_api_requests` diabaikan, API Request Log tidak ditulis), S-HTTP-12 (5xx tidak menulis Error Log),
+  S-MISC-04 (antrean `deferred_insert` tidak pernah sampai ke DB), dan S-AUTH-03 (`LoginAttemptTracker` tidak pernah
+  mengunci). Baris lain yang juga "diam di luar guard" dicatat di kolom kelas guard tabel.
+- **Klaim draft "dampaknya kecil karena guard-nya keadaan default site" keliru**, dan syarat "identik untuk site
+  default" dibuang. `web_block` menjawab D-4 bila Website Settings berisi footer, copyright, dan sejenisnya
+  (`crates/karat-desk/src/www/env.rs:595-611`), sehingga `/login` menjadi 501. Padahal halaman login masuk scope
+  (`SPEC.md:74`) dan FR-DESK-1 ada di M4 (`SPEC.md:349`).
+- **"Menyebut FR penahan" bersifat swa-acuan.** S-WWW-02/04/05/09/10, S-HTTP-08, dan S-BOOT-26 bertanda M5 tanpa FR
+  SPEC. Penahan harus berupa jangkar SPEC `path:baris`, bukan label di registri sendiri.
+- **Daftar silsilah tidak dipakai lagi.** Klausul "baris hasil pemecahan stub M1 (S-DOC-12..20, S-HTTP-21) tetap
+  dihitung stub asal M1" sudah melewatkan S-DESK-01 (turunan S-HTTP-02). E-15 berlaku untuk semua baris, jadi daftar
+  silsilah tidak perlu.
 
 ## Opsi
 
-### A. Majukan semua 26 stub ke M4 atau lebih awal
+### A. Majukan semua baris yang melewati M4 ke M4 atau lebih awal
 
 Port terjemahan (katalog `.mo`, `tabTranslation`, `_()` di template dan pesan), LoginAttemptTracker, Error Log/API
 Request Log, render website lengkap (footer, navbar, BeautifulSoup), Workflow di form meta, print style, migrate,
@@ -52,17 +83,17 @@ job scheduler minimal, dan mesin `change_log` ke M2-M4.
 - Minus: menarik FR yang SPEC tempatkan di M5-M7 (FR-JOB, FR-AUTH-7, FR-DESK-7/11/13, FR-CLI, terjemahan) ke depan
   Gate 2, sehingga SPEC bertentangan dengan dirinya sendiri dengan cara lain. Perkiraan tambahan kasar 1,5-2,5 H
   (gate1.md bagian 9: M5 sendiri diperkirakan 2-3 H) sebelum Gate 2, padahal Gate 2 dimaksudkan menilai Desk user
-  biasa. Melanggar "Mengerjakan milestone berikutnya sebelum acceptance milestone berjalan terpenuhi" secara semangat.
+  biasa. Melanggar "Mengerjakan milestone berikutnya sebelum acceptance milestone berjalan terpenuhi" (CLAUDE.md:101).
 
 ### B. Ubah bunyi acceptance M4 (keputusan user, SPEC diubah user)
 
-Contoh bunyi: "`docs/stubs.md` tidak lagi memuat stub M1 yang kolom 'Dihapus di'-nya ≤ M4; stub M1 yang ditahan FR
+Bunyi draft: "`docs/stubs.md` tidak lagi memuat stub M1 yang kolom 'Dihapus di'-nya ≤ M4; stub M1 yang ditahan FR
 milestone berikutnya tercatat dengan FR penahannya dan guard yang tetap fail-closed." Atau: "... tidak lagi memuat stub
 M1 yang terlihat oleh Desk user biasa pada site default."
 
 - Plus: sesuai alokasi FR SPEC; Gate 2 menilai hal yang dimaksud (Desk user biasa); tidak ada kerja yang dimajukan.
-- Minus: butuh perubahan SPEC oleh user; kriteria "terlihat oleh Desk user biasa" perlu definisi uji (mis. Playwright
-  `user_limited` nol 501).
+- Minus: butuh perubahan SPEC oleh user. Versi draft punya cacat (bagian "Koreksi terhadap draft"), yang diperbaiki
+  B+.
 
 ### C. Pindahkan stub yang disengaja jangka panjang ke `docs/deviations.md`
 
@@ -76,22 +107,224 @@ S-HTTP-02) dicatat sebagai DEV dengan tanggal cabut, sisanya tetap stub.
 
 ### D. Biarkan, laporkan di Gate 2
 
-Acceptance M4 ditandai gagal untuk 26 baris dan dijelaskan di laporan Gate 2.
+Acceptance M4 ditandai gagal untuk semua baris yang melewati M4 dan dijelaskan di laporan Gate 2.
 
 - Plus: tanpa kerja sekarang.
 - Minus: acceptance mengikat dibiarkan gagal dengan sadar; keputusan dipindah ke Gate 2 saat biaya mengubah arah lebih
   mahal.
 
-## Rekomendasi
+## Keputusan: B+ (E-15)
 
-**Opsi B**, diputuskan sekarang (sebelum perencanaan M3-M4), dengan bunyi pertama: stub M1 yang kolom "Dihapus di"-nya
-≤ M4 wajib hilang di Gate 2; stub M1 yang ditahan FR milestone berikutnya boleh tetap ada asalkan (1) kolom "Dihapus di"
-menyebut FR penahannya, (2) guard-nya fail-closed atau identik dengan oracle untuk site default, dan (3) laporan Gate 2
-mendaftarnya. Sampai diputuskan:
+Opsi B diperketat, dituangkan sebagai errata E-15 untuk `SPEC.md:542/548`; SPEC.md tidak diubah agen. Aturannya
+berlaku untuk semua baris registri, apa pun asal barisnya, jadi tidak perlu daftar silsilah. Acceptance M4 lulus bila:
 
-- `docs/stubs.md` mencatat konflik ini di pembukaannya dan merujuk ADR ini.
-- Stub baru yang dijadwalkan setelah M4 wajib menyebut FR penahannya di kolom "Dihapus di" (sudah berlaku untuk
-  sebagian besar baris di tabel konteks).
+1. tidak ada baris yang kolom 'Dihapus di'-nya memuat milestone <= M4, dan bagian <= M4 dari baris campuran sudah
+   dipecah atau dihapus;
+2. setiap baris tersisa menyebut jangkar SPEC penahannya sebagai path:baris (FR + milestone > M4, daftar 'Ditunda ke
+   M7' SPEC.md:79-83, Q1/D9, D-12, atau tabel controller SPEC.md:404-412); baris tanpa jangkar hanya boleh bertahan
+   sebagai pengecualian biaya bernama di ADR 0003, yang diputuskan di Gate 2;
+3. setiap baris diberi kelas guard: fail-closed D-4, atau 'diam di luar guard' yang dicantumkan sebagai risiko
+   diterima. Syarat 'identik untuk site default' dibuang;
+4. E2E user_limited M4 dan difftest desk/ nol 5xx (termasuk 501) dan nol log 'Karat M1:'.
+
+Penegakan:
+
+- `crates/karat-cli/tests/stub_registry.rs` akan mewajibkan kolom "Dihapus di" memuat token `M<n>` atau "Saat app"
+  (handoff K8, belum dikerjakan; uji M1 yang ada baru memeriksa komentar `STUB` dan kolom Lokasi). Dengan env
+  `KARAT_STUB_GATE=M<n>` (akan diset `scripts/ci.sh` saat penutupan milestone), uji gagal bila ada baris yang memuat
+  milestone ≤ n. Uji ini akan menegakkan butir 5 acceptance M3 dan syarat (1) di Gate 2.
+- Syarat (4) memakai penghitung yang sudah ada (`e2e/tests/helpers.ts:10` mencatat setiap respons ≥ 500), ditambah
+  pemeriksaan log `karat serve` tanpa baris `Karat M1:` (rencana M4).
+- Rencana M4 mencatat dua pemecahan di batas M4: S-BOOT-22 dan S-QUERY-03 (S-DOC-12 dan S-PERM-01 sudah dipecah per
+  DocType di kolomnya).
+
+## Registri yang bertahan melewati M4
+
+55 baris proyeksi penutupan M3 (bagian Konteks). Kelas guard menyatakan apa yang terjadi bila guard tidak terpenuhi:
+**D-4** = fail-closed (501 D-4, atau error lain yang menolak permintaan tanpa menulis data, disebut di kolom bukti);
+**diam** = perilaku berbeda tanpa error, dicantumkan sebagai risiko diterima. Tanda status: **tanpa jangkar, masuk
+rencana M4** (dikerjakan atau dijadikan fail-closed di M4), **dinilai di rencana M4** (tanpa jangkar; rencana M4
+memilih: port, DEV, atau usul pengecualian bernama ke user di Gate 2), **pengecualian biaya bernama** (bagian
+berikut), **pecah di batas M4** (baris campuran). Bukti merujuk kolom Guard/Perilaku baris itu di `docs/stubs.md`
+kecuali disebut lain.
+
+| ID | Jangkar SPEC | Kelas guard | Bukti dan status |
+| --- | --- | --- | --- |
+| S-HTTP-02 | `SPEC.md:385` (FR-SDK-3, M6 menurut `:381`); method controller `SPEC.md:404-412` | D-4 | Hanya path tak terdaftar. Method yang dipakai Desk user biasa (FR-DESK-1..6, `SPEC.md:349-354`) keluar di M4 dan diuji syarat (4) |
+| S-HTTP-05 | `SPEC.md:397` (FR-CLI-10 `set-maintenance-mode`, M5); `SPEC.md:399` (FR-CLI-12, M6) | D-4 (503 `SessionStopped`, bukan 501) | Di luar guard mode baca-saja `allow_reads_during_maintenance` ditolak; tidak ada data ditulis |
+| S-HTTP-08 | — | diam | `log_api_requests=1` tidak menulis API Request Log. **Tanpa jangkar, masuk rencana M4**: dijadikan fail-closed bila `log_api_requests=1` (preseden S-HTTP-13) |
+| S-HTTP-12 | `SPEC.md:411` (controller Error Log, M5); `SPEC.md:368` (FR-JOB-2, M5) | diam | 5xx tidak menulis Error Log/snapshot. Di gerbang tidak terjangkau karena syarat (4) nol 5xx |
+| S-HTTP-13 | rate limit: `SPEC.md:330` (FR-AUTH-7, M5 menurut `:320`); CORS, `monitor`, logger, replica: — | D-4 (`rate_limit`) dan diam (CORS lebih ketat, `X-Frappe-Request-Id`, logger, `read_from_replica`) | Config oracle tanpa key itu. Bagian CORS/monitor/logger/replica **dinilai di rencana M4** |
+| S-HTTP-18 | `SPEC.md:385` (FR-SDK-3, M6) | D-4 | Isi discovery D-4, cek role nyata; tidak dipakai Desk |
+| S-HTTP-19 | — (MCP tidak disebut SPEC; keputusan user M2 U4 `docs/m2/decisions.md:25`, errata E-5) | D-4 | `/api/v2/mcp`. **Dinilai di rencana M4** (DEV non-goal atau pengecualian) |
+| S-HTTP-21 | rename `SPEC.md:82` (M7); `add_comment` `SPEC.md:411` (Comment, M5); method controller `SPEC.md:404-412` (M6); `as_csv`: — | D-4 | Dibuat S13. `as_csv` = penundaan tepi FR-API-1 (`SPEC.md:336`, M3), **dinilai di rencana M4** dan dilaporkan di "Beda dari SPEC" laporan M3 |
+| S-WWW-02 | — (halaman login masuk scope `SPEC.md:74`; FR-DESK-1 M4 `SPEC.md:349`) | D-4 | Footer Website Settings berisi → `/login` 501 (`env.rs:595-611`). **Tanpa jangkar, masuk rencana M4** |
+| S-WWW-03 | `SPEC.md:80` (terjemahan, M7) | diam | Bahasa selain `en`: HTML tetap Inggris, dicatat `WARN`; tanpa tulisan data |
+| S-WWW-04 | — (`SPEC.md:74`, `:349`) | D-4 | `top_bar_items`/`footer_items` berisi → `/login` D-4. **Tanpa jangkar, masuk rencana M4** |
+| S-WWW-05 | — | D-4 | Hook `website_context` app terpasang (frappe dan fixture tidak mendefinisikan). **Dinilai di rencana M4** |
+| S-WWW-09 | — | D-4 | Pola redirect Python yang tidak didukung crate `regex`. **Dinilai di rencana M4** |
+| S-WWW-10 | — | D-4 | Website Route Meta ada. **Dinilai di rencana M4** |
+| S-WWW-11 | `SPEC.md:81` (social login, LDAP, M7) | D-4 | Snapshot tanpa Social Login Key aktif, LDAP 0 |
+| S-BOOT-14 | `SPEC.md:80` | D-4 | Guard bersama S-BOOT-01: fingerprint boot berubah → `/desk` D-4 |
+| S-BOOT-16 | `SPEC.md:361` (FR-DESK-13, M6) | D-4 | Guard S-BOOT-01 (Print Settings, Print Style) |
+| S-BOOT-18 | `SPEC.md:367-369` (FR-JOB, M5 menurut `:363`) | diam | `has_app_updates` selalu `false`; Karat tanpa job update-check, snapshot oracle juga `false` |
+| S-BOOT-19 | `SPEC.md:390` (FR-CLI-3 migrate, M6 menurut `:381`) | D-4 | `change_log` versi berbeda D-4. Kolom registri menulis M5, jangkar SPEC-nya M6 |
+| S-BOOT-22 | M4: `SPEC.md:354` (FR-DESK-6); hook app lain: `SPEC.md:383` (FR-SDK-1, M6); setup wizard, Frappe Cloud, Pulse: — | D-4 | **Pecah di batas M4**; bagian tanpa jangkar **dinilai di rencana M4** |
+| S-BOOT-26 | — (`/desk` FR-DESK-1, M4 `SPEC.md:349`) | D-4 (501; error DB 500) | `SessionBootFailed` tidak dibungkus. **Tanpa jangkar, masuk rencana M4** |
+| S-META-02 | `SPEC.md:369` (FR-JOB-3, M5) | diam | `sync_user_settings` tidak ada: setelan yang belum tersinkron hilang saat kunci DB di Redis Karat dikosongkan |
+| S-META-05 | `SPEC.md:359` (FR-DESK-11, M6) | D-4 | Snapshot 0 Workflow |
+| S-META-06 | D-12 (`docs/m1/decisions.md:23`); `SPEC.md:383` (FR-SDK-1, M6) | D-4 | Modul dashboard di luar registry Rust |
+| S-META-07 | D-12 (`docs/m1/decisions.md:23`); `SPEC.md:383` | D-4 | `form_grid_templates` di luar registry Rust |
+| S-META-08 | `SPEC.md:389-390` (FR-CLI-2/3, M6) | D-4 (`DoesNotExistError`, bukan 501) | Hanya saat install/migrate |
+| S-META-09 | — (tepi FR-META, M1/M2) | D-4 | Teks Date/Datetime/Time non-ISO (`dateutil`). **Dinilai di rencana M4** bersama S-QUERY-05 dan S-DOC-15 |
+| S-QUERY-03 | M4: `SPEC.md:352` (FR-DESK-4); virtual: `SPEC.md:83` (M7) | D-4 | **Pecah di batas M4** |
+| S-QUERY-04 | `SPEC.md:83` (virtual, M7) | D-4 | Snapshot tanpa DocType virtual yang dibaca alur M2 |
+| S-QUERY-05 | — (tepi FR-DB-3, M2 `SPEC.md:285`) | D-4 | `between` non-ISO (`dateutil`). **Dinilai di rencana M4** bersama S-DOC-15 |
+| S-QUERY-06 | D-12 (`docs/m1/decisions.md:23`) | D-4 (`KeyError` seperti upstream tanpa hook, bukan 501) | Manifest frappe/fixture tanpa `filters_config` |
+| S-QUERY-07 | `SPEC.md:460` (NFR-1: SQL tidak dirangkai dari input) | D-4 | Jangkar permanen; kandidat DEV saat dinilai |
+| S-QUERY-08 | bagian (2): `SPEC.md:460` (NFR-1); bagian (1): — | D-4 | Bagian (1) (`doctype` dict di filter) **dinilai di rencana M4** |
+| S-AUTH-03 | `SPEC.md:330` (FR-AUTH-7, M5) | diam | `LoginAttemptTracker` tidak pernah mengunci (risiko keamanan diterima sampai M5) |
+| S-AUTH-09 | `SPEC.md:45` (Q1, `safe_eval` kondisi Notification); `SPEC.md:412` (Email Queue, M6) | D-4 | Notification aktif untuk User → login D-4. Teks guard lama ("`tabNotification` kosong") salah: snapshot punya 2 Notification nonaktif (Error Log, Integration Request); S16 menulis ulang barisnya |
+| S-AUTH-10 | `SPEC.md:369` (FR-JOB-3, M5) | diam | Sesi kedaluwarsa dihapus saat dipakai lagi; `setup_boot_cache` tidak dibangun |
+| S-AUTH-11 | `SPEC.md:81` (2FA, M7) | D-4 | `enable_two_factor_auth` = 0 |
+| S-AUTH-12 | `SPEC.md:81` (OAuth provider, M7) | D-4 | `tabOAuth Bearer Token` kosong |
+| S-AUTH-13 | email: `SPEC.md:370` (FR-JOB-4, M6), `SPEC.md:412`; setup wizard: — | D-4 | Bagian setup wizard **dinilai di rencana M4** |
+| S-AUTH-14 | `SPEC.md:383` (FR-SDK-1, M6); D-12 | D-4 | Hook kode app selain frappe |
+| S-MISC-01 | `SPEC.md:80` (terjemahan) | D-4 | Ekor "baris tanpa `ref_doctype`" (M5): **tanpa jangkar, masuk rencana M4** |
+| S-MISC-04 | `SPEC.md:369` (FR-JOB-3 scheduler, M5) | diam (antrean `deferred_insert` tidak pernah sampai DB) dan D-4 (`insert_record`) | Oracle juga scheduler mati; risiko diterima |
+| S-MISC-05 | `SPEC.md:80` | diam | Pesan respons tetap Inggris untuk bahasa selain `en`, dicatat `WARN` |
+| S-DOC-08 | D9 `SPEC.md:34`; Q1 `SPEC.md:45`; Workflow `SPEC.md:359` (M6); controller `SPEC.md:411-412` | D-4 | Pagar `GUARD_SQL` per DocType |
+| S-DOC-10 | `SPEC.md:355` (FR-DESK-7, M5) | D-4 | Dokumen dengan Comment/Communication di `docinfo` |
+| S-DOC-12 | `SPEC.md:410-412` (controller M4/M5/M6); Virtual DocType `SPEC.md:83` (M7) | D-4 | Campuran: bagian M4 (File) wajib hilang di M4; bagian M5/M6 per tabel controller. Sejak `dbb2351` juga memuat sisa jalur baca S-DOC-01 (DocType `DocType`, DocType/child table virtual, `getdoc` DocType tidak dikenal = `ImportError` 500 seperti oracle, `onload`); kolom "Dihapus di" belum menyebut M7 untuk bagian virtual (K8) |
+| S-DOC-13 | — (tepi FR-DOC-3/FR-DOC-10, M3) | D-4 | Phone terisi. **Pengecualian biaya bernama**. Fieldtype Phone tidak dipakai DocType inti frappe (`grep '"fieldtype": "Phone"'` di JSON inti = 0) |
+| S-DOC-14 | `SPEC.md:45` (Q1, spike M6) | D-4 | Code Python/PythonExpression terisi |
+| S-DOC-15 | — (tepi FR-DOC-3/FR-DOC-10, M3) | D-4 | Teks tanggal/waktu non-ISO dan timedelta di jalur tulis. **Pengecualian biaya bernama** |
+| S-DOC-16 | `SPEC.md:83` (virtual, M7) | D-4 | Field dan child table virtual |
+| S-DOC-18 | `SPEC.md:367` (FR-JOB-1, M5) | diam | Lock `check_if_locked` tidak diperiksa; Karat tidak membuat lock, satu site satu server (Q3 `SPEC.md:47`) |
+| S-DOC-19 | `SPEC.md:355` (FR-DESK-7, M5) | D-4 | `follow_created_documents` truthy |
+| S-DOC-20 | — (tepi FR-DOC-10, M3) | D-4 | Angka di luar i64. **Pengecualian biaya bernama** |
+| S-PERM-01 | per DocType `SPEC.md:410-412`; Workflow Action `SPEC.md:359`; virtual `SPEC.md:83` | D-4 | Campuran: bagian M4 (Comment/File/Contact/Address, Dashboard/Number Card/Workspace/Dock) wajib hilang di M4 |
+| S-PERM-02 | `SPEC.md:45` (Q1) | D-4 | Snapshot 0 Server Script |
+
+Ringkasan: 9 baris "diam" (S-HTTP-08, S-HTTP-12, S-WWW-03, S-BOOT-18, S-META-02, S-AUTH-03, S-AUTH-10, S-MISC-05,
+S-DOC-18) dan 2 baris campuran D-4/diam (S-HTTP-13, S-MISC-04) dicantumkan sebagai risiko diterima. Baris lain D-4.
+
+## Pengecualian biaya bernama
+
+Baris tanpa jangkar SPEC yang diusulkan tetap melewati M4 karena biaya port tidak sebanding dengan dampaknya. Ketiganya
+adalah penundaan proyek atas tepi FR yang SPEC tempatkan di M3 (bukan penempatan SPEC), berlabel jujur di registri,
+fail-closed D-4, dan dilaporkan di bagian "Beda dari SPEC" laporan M3. **User memutuskan di Gate 2** apakah ketiganya
+diterima sebagai pengecualian atau harus di-port di M4:
+
+| ID | Isi | Alasan biaya |
+| --- | --- | --- |
+| S-DOC-13 | Fieldtype Phone terisi (`phonenumbers`) | Butuh metadata libphonenumber; tidak ada DocType inti frappe yang memakai Phone |
+| S-DOC-15 | Teks tanggal/waktu non-ISO (`dateutil.parser.parse`) dan timedelta di jalur tulis | Port parser `dateutil` beserta kuirk "hari ini"; Desk dan klien API mengirim ISO |
+| S-DOC-20 | Angka di luar i64 untuk Int/Check/Long Int dan JSON | Butuh aritmetika bilangan besar ala `int` Python di seluruh pipa nilai |
+
+Baris lain yang bertanda "dinilai di rencana M4" bukan pengecualian. Rencana M4 wajib memilih untuk masing-masing:
+port, deviasi, atau usul tambahan pengecualian bernama yang diajukan ke user di Gate 2.
+
+## Akibat
+
+- `docs/stubs.md`: pembukaannya (baris 9-12, rujukan "ADR 0003 draft" dan "26 baris M1") diganti aturan E-15 oleh S16.
+  Baris baru yang dijadwalkan setelah M4 wajib menyebut jangkar SPEC `path:baris` di kolom "Dihapus di".
 - Tidak ada baris yang dipindah ke `docs/deviations.md` atau dijadwal ulang hanya untuk memenuhi acceptance M4.
+- `docs/m3/decisions.md` U6 dan `docs/m3/plan.md` U6 merujuk aturan ini, bukan klausul silsilah.
+- Tindak lanjut kode dan dokumen: `docs/m3/handoff-keputusan.md` (E-15 dan `stub_registry.rs` oleh S16, rencana M4).
+- Tidak ada perubahan D1–D14 dan tidak ada jawaban Q1–Q5.
 
-Bila user memilih A, tahap tambahan perlu direncanakan di M3/M4 (plan M3) dengan perkiraan ulang gate1.md bagian 9.
+## Lampiran: skrip hitung
+
+Skrip acuan tabel hitungan di bagian Konteks dan kriteria selesai handoff K8/K9. Disimpan di ADR ini supaya bisa
+dijalankan dari repo tanpa menambah kode ke `scripts/`; cara menyalinnya ada di blok perintah bagian Konteks. Bila
+kelak dipindah ke `scripts/` (usul ORCH/S16), isi blok ini diganti rujukan ke berkas itu.
+
+```python
+"""Hitung baris docs/stubs.md yang bertahan melewati M4 (aturan E-15 / ADR 0003: "ada bagian > M4").
+
+Pemakaian (dari akar repo, setelah disalin dari ADR 0003 bagian "Lampiran: skrip hitung"):
+  git show <rev>:docs/stubs.md | python3 -I hitung_stub.py - [--proyeksi-m3] [--rinci]
+
+Aturan per baris (kolom terakhir "Dihapus di"):
+- token milestone diambil dengan regex \\bM(\\d)\\b(?!-D) (rujukan keputusan "M3-D4" bukan milestone; "M5/M6" dan
+  "M4–M6" menghasilkan kedua token);
+- frasa "Saat app ..." (D-12, tanpa milestone) dihitung > M4;
+- "lewat M4": ada token > 4 atau frasa "Saat app";
+- "campuran": lewat M4 dan juga punya token <= 4 (bagian <= M4 wajib dipecah atau dihapus, syarat (1) E-15);
+- "<= M4": selain itu.
+
+--proyeksi-m3 menerapkan pemetaan docs/m3/plan.md bagian 4 dengan keputusan U2 8 Des 2026 ke registri: baris yang
+masih memuat token M3 dihapus (12 baris asal, sisanya sudah dipecah ke ID penerus), kecuali S-AUTH-09 yang ditulis
+ulang ke M6; S-HTTP-21 (M7/M5/M6) dan S-DESK-01 (M4) ditambahkan bila belum ada.
+"""
+import re
+import sys
+
+PENERUS = {
+    "S-AUTH-09": "M6 (Notification evaluate_alert: safe_eval Q1; Email Queue)",
+    "S-HTTP-21": "M7 (rename), M5 (add_comment), M6 (method controller); as_csv = penundaan tepi FR-API-1",
+    "S-DESK-01": "M4 (aksi list Desk; runner M3-D4/DEV-29)",
+}
+
+
+def rows(stream):
+    out = []
+    for no, line in enumerate(stream, 1):
+        if not line.startswith("| S-"):
+            continue
+        cells = [c.strip() for c in line.rstrip("\n").strip().strip("|").split(" | ")]
+        out.append((no, cells[0], cells[-1]))
+    return out
+
+
+def proyeksi(rs):
+    out = []
+    ada = {r[1] for r in rs}
+    for no, sid, dih in rs:
+        if sid in PENERUS:
+            out.append((no, sid, PENERUS[sid]))
+        elif re.search(r"\bM3\b(?!-D)", dih):
+            continue
+        else:
+            out.append((no, sid, dih))
+    for sid in ("S-HTTP-21", "S-DESK-01"):
+        if sid not in ada:
+            out.append((0, sid, PENERUS[sid]))
+    return out
+
+
+def klasifikasi(dihapus):
+    toks = [int(t) for t in re.findall(r"\bM(\d)\b(?!-D)", dihapus)]
+    lewat = bool(re.search(r"\bSaat app\b", dihapus, re.I)) or any(t > 4 for t in toks)
+    if lewat and any(t <= 4 for t in toks):
+        return "campuran"
+    return "lewat" if lewat else "le_m4"
+
+
+def main():
+    src = sys.stdin if sys.argv[1] == "-" else open(sys.argv[1], encoding="utf-8")
+    rs = rows(src)
+    if "--proyeksi-m3" in sys.argv:
+        rs = proyeksi(rs)
+    kelas = {"lewat": [], "campuran": [], "le_m4": []}
+    for no, sid, dih in rs:
+        kelas[klasifikasi(dih)].append((no, sid, dih))
+    m3 = [r[1] for r in rs if re.search(r"\bM3\b(?!-D)", r[2])]
+    campuran = ", ".join(r[1] for r in kelas["campuran"])
+    print(f"total baris: {len(rs)}")
+    print(f"lewat M4 (ada bagian > M4): {len(kelas['lewat']) + len(kelas['campuran'])}")
+    print(f"  murni > M4: {len(kelas['lewat'])}")
+    print(f"  campuran (juga punya bagian <= M4): {len(kelas['campuran'])} ({campuran})")
+    print(f"semua bagian <= M4: {len(kelas['le_m4'])}")
+    print(f"masih memuat token M3: {len(m3)} ({', '.join(m3)})")
+    if "--rinci" in sys.argv:
+        for k in ("lewat", "campuran", "le_m4"):
+            print(f"\n[{k}]")
+            for no, sid, dih in kelas[k]:
+                print(f"  {no}\t{sid}\t{dih[:110]}")
+
+
+if __name__ == "__main__":
+    main()
+```

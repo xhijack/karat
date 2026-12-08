@@ -421,3 +421,14 @@ panggilan adalah komentar di posisi upstream; S6 menambah panggilannya setelah f
 ## 11. Perubahan signature
 
 Belum ada.
+
+**Direncanakan (belum berlaku; keputusan 8 Desember 2026, ADR 0004 varian D+ dan U4).** Semuanya aditif: signature
+yang sudah ada tidak berubah. Baris ini menjadi "berlaku" setelah kodenya masuk HEAD lewat tahap yang ditunjuk
+[handoff-keputusan.md](handoff-keputusan.md) (K5, K6, K10).
+
+| Tambahan | Bentuk yang direncanakan | Pemakai | Kapan |
+| --- | --- | --- | --- |
+| `ControllerRegistry::internal_with` | `pub fn internal_with(&mut self, doctype: &str, uses: &'static [Use], c: Arc<dyn DocController>) -> &mut Self;` `controller_for` menjalankan `c` untuk event yang diklaim `c.events()`; event inti lain tetap D-4 S-DOC-12. Enum `Status` tidak berubah: controller disimpan di peta terpisah registri dan dibaca lewat accessor baru (mis. `internal_controller(&str) -> Option<Arc<dyn DocController>>`) | S12 (controller Comment sempit untuk feed `Deleted`) | M3 |
+| `DocFlags::internal_use` | `pub internal_use: Option<Use>` (bawaan `None`), menggantikan hardcode `st.meta().name == "Version"` di `lifecycle.rs` | S6/S11 (`save_version`), S12 (Deleted Document, feed Comment) | M3 |
+| `CoreController` (field baru) | `init: Vec<String>`, `class_attrs: BTreeMap<String, Json>`, `properties: Vec<String>`, `fingerprints: BTreeMap<String, String>`; `has_hook` benar untuk semua event bila `init` tidak kosong; `pub fn no_feed_on_delete(doctype: &str) -> FrappeResult<bool>` | S12 (`insert_feed`), uji `core_controllers.rs` | M3 |
+| `DocFlags::ignore_save_passwords` | `Option<IgnoreSavePasswords>` (`All` atau daftar fieldname), dihormati `_save_passwords` seperti `model/document.py:3479-3484` | promosi controller User | M5, bukan M3 |

@@ -1,10 +1,12 @@
 # M3: rencana implementasi
 
 Draft rencana untuk SPEC "M3: tulis lengkap", disusun 8 Des 2026 dari enam catatan riset `docs/m3/*.md` dan kritik
-[gaps.md](gaps.md). Status: **diterima** 8 Des 2026 (bagian 1, default orchestrator). Tahap S1 menyalin bagian 2 yang
-diterima ke `docs/m3/decisions.md` (format `docs/m2/decisions.md`) dan menulis `docs/m3/interfaces.md`. Sejak saat itu
-dokumen ini menjadi acuan urutan kerja dan kepemilikan file. Strategi controller ada di
-[ADR 0004](../adr/0004-strategi-controller.md) (diusulkan).
+[gaps.md](gaps.md). Status: **diterima** 8 Des 2026 (bagian 1, default orchestrator), keputusan bagian 1 **final**
+8 Des 2026 atas delegasi user ("yang M3 pilihkan yang terbaik"; `docs/m3/decisions.md` bagian "Catatan keputusan
+8 Desember 2026"). Tahap S1 menyalin bagian 2 yang diterima ke `docs/m3/decisions.md` (format `docs/m2/decisions.md`)
+dan menulis `docs/m3/interfaces.md`. Sejak saat itu dokumen ini menjadi acuan urutan kerja dan kepemilikan file.
+Strategi controller ada di [ADR 0004](../adr/0004-strategi-controller.md) (diterima, opsi D varian D+). Tindak lanjut
+keputusan final yang belum dikerjakan: [handoff-keputusan.md](handoff-keputusan.md).
 
 Acceptance M3 yang dikejar (SPEC dan tugas orchestrator):
 
@@ -16,7 +18,7 @@ Acceptance M3 yang dikejar (SPEC dan tugas orchestrator):
 4. Uji bolak-balik: DB hasil Karat lolos `bench migrate` di oracle tanpa perubahan skema, dan dokumennya terbaca
    `frappe.get_doc`.
 5. Tidak ada baris `docs/stubs.md` yang kolom "Dihapus di"-nya masih memuat M3. Sekarang ada 13 baris; caranya
-   ditentukan U2.
+   ditentukan U2. Sejak U2 final, butir ini dibaca sebagai empat cek (bagian 4).
 6. Prasyarat Gate 1 keputusan 4: ADR strategi controller diterima sebelum kode M3 (U3).
 7. DoD CLAUDE.md: `scripts/ci.sh full` lulus untuk HEAD lokal (push tetap ditunda, gate1 bagian 12), dan `docs/`
    mutakhir.
@@ -44,11 +46,16 @@ Acceptance M3 yang dikejar (SPEC dan tugas orchestrator):
 
 ## 1. Keputusan yang ditunggu dari user
 
-**Diputuskan 8 Des 2026 (orchestrator, default atas arahan user "lanjutkan development" dan "yang penting selesai
-dulu developmentnya"; user dapat mengubah kapan saja):** semua kolom "Usulan" dipakai. U1 setuju (fixture v3, jendela
-eksklusif oracle di gelombang 1, S2); U2 setuju (pemecahan stub bagian 4, S-AUTH-09 ke M6); U3 ADR 0004 opsi D
-diterima sementara; U4 setuju (enkripsi Password di M3, E-14); U5 deviasi DEV-25; U6 ADR 0003 opsi B diterima
-sementara. Status dokumen ini: **diterima**; S1 menyalin bagian 2 ke `docs/m3/decisions.md`. Sisa lingkungan riset
+**Diputuskan 8 Des 2026, final.** Semula orchestrator memakai semua kolom "Usulan" sebagai default atas arahan user
+("lanjutkan development", "yang penting selesai dulu developmentnya"). Pada hari yang sama user mendelegasikan semua
+keputusan terbuka M3 ("yang M3 pilihkan yang terbaik"); setelah panel juri independen (9 evaluasi dan 1 sintesis)
+keputusannya final: U1 setuju (fixture v3, selesai di S2); U2 setuju dengan transparansi (pemecahan stub bagian 4
+dengan himpunan ID penerus tertutup, tabel ketertelusuran per klausa, label jujur penundaan tepi FR M3, S-DESK-01 ke
+M4, S-AUTH-09 ke M6); U3 ADR 0004 opsi D diterima final, varian D+; U4 setuju dengan pengerasan (E-14, DEV-21 jalur
+enkripsi); U5 deviasi DEV-25 diperluas (`__Auth` baris child asing, `move_row` konvergen, uji induk submitted); U6
+ADR 0003 B+ (errata E-15, aturan untuk semua baris). Rincian dan alasan: `docs/m3/decisions.md` bagian "Catatan
+keputusan 8 Desember 2026". Kolom "Usulan" di tabel adalah usulan awal; bunyi final U2, U3, dan U6 ditandai di
+selnya. Status dokumen ini: **diterima**; S1 menyalin bagian 2 ke `docs/m3/decisions.md`. Sisa lingkungan riset
 (bagian 8): DB dan `var/sites-*` pribadi lama sudah dihapus orchestrator; container `m3suite-eph-oracle` dan
 `m3suite-rt-redis` menunggu `docker stop` oleh user (izin docker sesi orchestrator menolak), keduanya `--rm` dan tidak
 dipakai tahap mana pun.
@@ -60,11 +67,11 @@ tidak boleh memutuskannya sendiri. Pola M2: orchestrator boleh memakai kolom "Us
 | # | Pertanyaan | Usulan | Bila ditolak |
 | --- | --- | --- | --- |
 | U1 | **Fixture v3**: DocType uji tambahan di `karat_fixtures` (isi M3-D16), DocShare `write` untuk `user_limited`, satu Document Naming Rule, dan satu default global. Butuh satu jendela eksklusif oracle ±45 menit (rebuild image, `bench migrate`, snapshot v3, rekam ulang boot, pembangkitan ulang `read/meta/getdoctype_all_*`) | Setuju, di gelombang 1 (S2) | Rencana B: tidak ada perubahan oracle. Skenario yang butuh v3 ditulis dengan milestone M4/M5 (dilaporkan di luar gerbang). Cakupan FR-DOC-5 (`fetch_from`, default dinamis), FR-DOC-7 (autoincrement, UUID, DNR, `format:{field}`), FR-DOC-9 (format Datetime/Time/Duration/Currency ber-`options`), FR-DOC-11 (cancel ditahan link, pesan "disable"), share write, dan restore mask hanya lewat unit/DB test dan corpus golden konsol oracle |
-| U2 | **Penjadwalan ulang stub M3.** 12 baris dihapus di M3. Bagian sisanya pindah ke 11 ID baru ber-milestone M4–M7 sesuai tempat FR-nya di SPEC (bagian 4). S-AUTH-09 (Notification saat login) tidak punya bagian M3, jadi ditulis ulang ke M6 seperti S-HTTP-13 di M2. Acceptance butir 5 dibaca "tidak ada baris ber-'Dihapus di' M3" | Setuju | Seluruh isi 13 baris dikerjakan di M3: controller File (M4), Comment penuh dan `add_comment` (M5), Notification + Email Queue (M6), `rename` (M7), virtual (M7), Phone (metadata libphonenumber), dan Code Python (parser CPython). Perkiraan +2–4 H, dan bertentangan dengan jadwal SPEC "Controller inti yang di-port" |
-| U3 | **[ADR 0004](../adr/0004-strategi-controller.md)** strategi port controller Python (Gate 1 keputusan 4) | Terima opsi D (registri Rust, port per kebutuhan, fail-closed per event, promosi eksplisit) | M3 tidak dimulai sampai ada strategi lain (Gate 1 keputusan 4 menjadikannya prasyarat) |
+| U2 | **Penjadwalan ulang stub M3.** 12 baris dihapus di M3. Bagian sisanya pindah ke 11 ID baru ber-milestone M4–M7 sesuai tempat FR-nya di SPEC (bagian 4). S-AUTH-09 (Notification saat login) tidak punya bagian M3, jadi ditulis ulang ke M6 seperti S-HTTP-13 di M2. Acceptance butir 5 dibaca "tidak ada baris ber-'Dihapus di' M3" | Setuju. **Final (8 Des)**: setuju dengan transparansi. Himpunan ID penerus tertutup (bagian 4), butir 5 dibaca sebagai empat cek (bagian 4), S-DOC-13/15/20 dan `as_csv` berlabel penundaan tepi FR M3, S-DESK-01 ke M4 | Seluruh isi 13 baris dikerjakan di M3: controller File (M4), Comment penuh dan `add_comment` (M5), Notification + Email Queue (M6), `rename` (M7), virtual (M7), Phone (metadata libphonenumber), dan Code Python (parser CPython). Perkiraan +2–4 H, dan bertentangan dengan jadwal SPEC "Controller inti yang di-port" |
+| U3 | **[ADR 0004](../adr/0004-strategi-controller.md)** strategi port controller Python (Gate 1 keputusan 4) | Terima opsi D (registri Rust, port per kebutuhan, fail-closed per event, promosi eksplisit). **Final (8 Des)**: opsi D diterima (D+), ditambah empat pengaman aditif ADR 0004 bagian "Varian D+" (`Internal` dengan controller sempit, manifest `init`/`class_attrs`/`properties`/`fingerprints`, tripwire `override_doctype_class`/`extend_doctype_class`, kriteria promosi diperketat). E hanya daftar kandidat | M3 tidak dimulai sampai ada strategi lain (Gate 1 keputusan 4 menjadikannya prasyarat) |
 | U4 | **Enkripsi Password di M3** (`_save_passwords`: Fernet ke `__Auth`, kolom diganti `*`). Ini bagian enkripsi FR-AUTH-6 (SPEC: M5), tetapi berjalan di `_validate` setiap simpan | Setuju. Dekripsi sudah nyata sejak M2 (`karat-auth/src/crypto.rs`), dan enkripsinya ±80 baris | Field Password terisi dijawab D-4 dengan stub baru (M5). KT Types dan DocType inti ber-Password tidak bisa disimpan di M3. Skenario `validate/password` ber-milestone M5 |
 | U5 | **Bug upstream yang menyentuh keamanan**: baris child milik induk lain dipindah ke induk yang disimpan, karena `UPDATE … WHERE name` (naming.md 2.14) | Deviasi DEV-25: UPDATE baris child juga memfilter `parent`, `parenttype`, dan `parentfield`. Baris asing tidak dipindah; ia "hilang diam-diam" seperti baris ber-name tak dikenal di upstream. Skenario `write/child/move_row` ber-`deviation: DEV-25` | Tiru apa adanya (aturan bug terlihat di CLAUDE.md), dan catat risikonya di laporan M3 |
-| U6 | **[ADR 0003](../adr/0003-stub-m1-melewati-m4.md)** (stub M1 yang melewati M4). Prasyarat yang disebut laporan M2 pertanyaan 2 | Opsi B (ubah bunyi acceptance M4). Baris baru yang lahir dari pemecahan stub M1 (S-DOC-12..20, S-HTTP-21) tetap dihitung sebagai stub asal M1 untuk acceptance M4, supaya pemecahan tidak menjadi jalan pintas | Opsi A: baris ber-milestone M5–M7 di bagian 4 harus maju ke M4, dan perkiraan M4 naik |
+| U6 | **[ADR 0003](../adr/0003-stub-m1-melewati-m4.md)** (stub M1 yang melewati M4). Prasyarat yang disebut laporan M2 pertanyaan 2 | Opsi B (ubah bunyi acceptance M4). **Final (8 Des): B+ (E-15)**. Aturan acceptance M4 berlaku untuk semua baris registri apa pun asalnya, tanpa daftar silsilah, dengan empat syarat ADR 0003 bagian "Keputusan": bagian ≤ M4 hilang; setiap baris tersisa menyebut jangkar SPEC `path:baris` atau menjadi pengecualian biaya bernama (S-DOC-13, S-DOC-15, S-DOC-20; diputuskan user di Gate 2); setiap baris diberi kelas guard; E2E `user_limited` dan difftest `desk/` nol 5xx dan nol log `Karat M1:`. Pemecahan stub tidak menjadi jalan pintas karena syarat jangkar juga berlaku untuk baris penerus. SPEC.md tidak diubah agen; E-15 berstatus "menunggu keputusan user" | Opsi A: baris ber-milestone M5–M7 di bagian 4 harus maju ke M4, dan perkiraan M4 naik |
 
 Temuan review M2 sedang diperbaiki agen lain (saat draft ini ditulis, HEAD `c3af727` sudah memuat sebagian, termasuk
 stub baru S-QUERY-09). Semua perubahannya harus di-commit sebelum gelombang 1 (bagian 8).
@@ -77,13 +84,13 @@ sini. M2-D21 (kerja paralel) diganti M3-D18.
 | ID | Keputusan |
 | --- | --- |
 | M3-D1 | **Kontrak.** S1 menulis `docs/m3/decisions.md` dan `docs/m3/interfaces.md` (signature semua antarmuka baru: antrean after-commit, `Event`, `DocController`, `ControllerRegistry`, `DocFlags`, `Action`, fungsi lintas tahap di `karat-doc`). Tahap lain tidak mengubah signature tanpa orchestrator |
-| M3-D2 | **Controller Python: ADR 0004 opsi D** (bila U3 diterima). Trait `DocController` dan `ControllerRegistry` ada di `karat-doc`. Status per DocType: `Plain`, `Ported`, `Internal(&[Use])`, `Unported`. Manifest hook controller inti dibangkitkan dari source v16.63.1. `Unported` dijawab D-4 hanya untuk event yang hook-nya tidak kosong, tetapi jalur simpan, submit, cancel, dan hapus `Unported` tetap D-4 di M3. Promosi status hanya eksplisit, lewat skenario. M3 tidak mem-port controller inti baru. Pemakaian `Internal`: Version (`save_version`), Deleted Document (`db_insert`), Comment (feed `Deleted`), Activity Log (sudah) |
+| M3-D2 | **Controller Python: ADR 0004 opsi D** (U3 diterima final 8 Des 2026, varian D+: pengaman aditif `internal_with`, `DocFlags::internal_use`, kunci manifest `init`/`class_attrs`/`properties`/`fingerprints`, tripwire override; bunyi lengkap di `docs/m3/decisions.md`). Trait `DocController` dan `ControllerRegistry` ada di `karat-doc`. Status per DocType: `Plain`, `Ported`, `Internal(&[Use])`, `Unported`. Manifest hook controller inti dibangkitkan dari source v16.63.1. `Unported` dijawab D-4 hanya untuk event yang hook-nya tidak kosong, tetapi jalur simpan, submit, cancel, dan hapus `Unported` tetap D-4 di M3. Promosi status hanya eksplisit, lewat skenario. M3 tidak mem-port controller inti baru. Pemakaian `Internal`: Version (`save_version`), Deleted Document (`db_insert`), Comment (feed `Deleted`), Activity Log (sudah) |
 | M3-D3 | **Dispatcher `run_method`** (`document.py:run_method` 1562–1583, `hook` 1937–1985). Urutannya: `shadow::reach`, status registri, controller, `doc_events[doctype][ev]`, `doc_events["*"][ev]`. Nilai kembali dikomposisi seperti `add_to_return_value`. Path `doc_events` dipetakan ke fungsi Rust terdaftar; path tanpa implementasi dijawab D-4 (pola `perm_hooks`). Handler `*` bawaan frappe berupa tabel no-op bersyarat: setiap baris menyebut `path:baris` upstream dan syarat pagar yang membuatnya no-op. `run_notifications`, `run_webhooks`, Server Script, dan automations tetap di bawah pagar S-DOC-08 (`GUARD_SQL`). Pagar Attach dipersempit ke syarat upstream `attach_files_to_document` (`file/utils.py` 339–): field Attach/Attach Image yang `has_value_changed` dan bernilai `/files…`, `/private/files…`, `http://…`, `https://…` dijawab D-4 (S-DOC-17); field kosong atau tidak berubah lolos. Urutan diuji terhadap rekaman `hook_order.oracle.txt` |
 | M3-D4 | **Antrean after-commit** (gaps G7). Antrean hidup di `karat_core::Tx` sebagai `AfterCommit { Realtime, Job, Invalidate }` dan `AfterRollback`, tanpa mengubah signature `commit_and_chain`/`rollback_and_chain` yang sudah dipakai `karat-auth` dan `karat-desk`. `commit_and_chain()` memindahkan antrean tertunda ke daftar "siap"; `rollback_and_chain()` hanya membuang yang tertunda. Akibatnya commit dan rollback di tengah handler (`delete_bulk`, CSRF `/desk`, login) otomatis benar: job item yang sudah commit tetap jalan, job item yang di-rollback hilang. Pipeline menjalankan daftar siap (`Invalidate`, `Job`) setelah commit atau rollback akhir. Upstream menjalankannya tepat di setiap commit; isi DB akhirnya sama. `Job` jalan sinkron di transaksi baru **sebelum respons dikirim** (DEV-29). Job yang gagal hanya dicatat log dan tidak mengubah respons, sama dengan job RQ yang gagal di worker upstream. `Realtime` dibuang sampai M4 (S-DOC-09). GET/QUERY yang menjalankan method tulis (`run_method=submit`) di-rollback, jadi antreannya dibuang |
 | M3-D5 | **Konkurensi seri (FR-DOC-8).** Transaksi request **tidak boleh** melakukan consistent read sebelum `getseries` untuk data yang upstream ambil dari cache: manifest hooks/`installed_apps`, `GUARD_SQL`, defaults, roles, user permissions, peta Document Naming Rule, `masked_fields`, dan meta. Data itu dibaca lewat cache ber-epoch (M3-D14); miss-nya dibaca lewat koneksi lepas autocommit (`karat_db::detached`, di luar `Tx`). Isolation level tidak diubah (`READ COMMITTED` akan mengubah visibilitas). Jalur token tetap membaca `tabUser` di transaksi seperti upstream (`validate_api_key_secret`), sehingga pola 1020-nya sama dengan oracle. Uji DB (S7) memastikan statement pertama insert KT Series oleh Administrator bersesi adalah `SELECT current FROM tabSeries … FOR UPDATE` |
 | M3-D6 | **`docstatus` dan transisi.** `DocStatus(value or 0)` memakai semantik `int()` Python (`"abc"`/`"1.0"` → 500 `ValueError`; spasi, tanda, dan `_` diterima; float dipotong; bool → 0/1). Tabel transisi lifecycle.md 2.11. `('Invalid docstatus', N)` dan `('Only draft documents can be discarded', N)` berupa repr tuple tanpa `_server_messages`; `DocstatusTransitionError` dan "Cannot edit cancelled document" dilempar tanpa msgprint. Izin transisi dicek dua kali (nilai baru, lalu dokumen lama). DocType non-submittable dengan `docstatus=1` diterima sebagai submit bila user punya izin submit (bug terlihat, ditiru) |
-| M3-D7 | **Child table.** `idx` klien disimpan apa adanya; baris tanpa `idx` mendapat `len(table)`; hanya `remove()`/`append(position)` yang menomori ulang (errata E-11). Baris baru mendapat `__unsaved: 1` di respons dan Version `added`, `creation` induk, serta `owner`/`creation` klien dipertahankan. Bug yang terlihat ditiru: baris ber-name tak dikenal hilang tetapi muncul di respons/Version, dict parsial mengosongkan kolom lain, `idx` ganda. Satu pengecualian bila U5 diterima: baris induk lain tidak dipindah (DEV-25) |
-| M3-D8 | **Sanitasi HTML.** Modul `karat_core::html` di atas `ammonia = "=4.1.9"` (rencana awal =4.1.4 seperti nh3 0.3.7 oracle; dinaikkan karena advisory RUSTSEC, DEV-27 dan [ADR 0005](../adr/0005-ammonia-advisory.md) draft), dengan `html5ever 0.39.0` dipatok di `Cargo.lock` (versi di nh3 0.3.7 oracle, validation.md 0.2). Allowlist dibangkitkan dari oracle dan diuji jumlahnya (168/161/142/728/26). Corpus golden ±200 masukan untuk `sanitize_html`, `clean_html`, dan `clean_email_html`. `is_json_py` meniru `json.loads` Python (`NaN`, `Infinity`, bilangan besar, batas rekursi). Teksnya Tier A ADR 0002 (wajib identik). Versi hanya naik bersama naik tag upstream |
+| M3-D7 | **Child table.** `idx` klien disimpan apa adanya; baris tanpa `idx` mendapat `len(table)`; hanya `remove()`/`append(position)` yang menomori ulang (errata E-11). Baris baru mendapat `__unsaved: 1` di respons dan Version `added`, `creation` induk, serta `owner`/`creation` klien dipertahankan. Bug yang terlihat ditiru: baris ber-name tak dikenal hilang tetapi muncul di respons/Version, dict parsial mengosongkan kolom lain, `idx` ganda. Satu pengecualian (U5 final): baris induk lain tidak dipindah, dan `_save_passwords` baris child tidak menyentuh `__Auth` baris itu (DEV-25) |
+| M3-D8 | **Sanitasi HTML.** Modul `karat_core::html` di atas `ammonia = "=4.1.9"` (rencana awal =4.1.4 seperti nh3 0.3.7 oracle; dinaikkan karena advisory RUSTSEC, DEV-27 dan [ADR 0005](../adr/0005-ammonia-advisory.md) diterima (B)), dengan `html5ever 0.39.0` dipatok di `Cargo.lock` (versi di nh3 0.3.7 oracle, validation.md 0.2). Allowlist dibangkitkan dari oracle dan diuji jumlahnya (168/161/142/728/26). Corpus golden ±200 masukan untuk `sanitize_html`, `clean_html`, dan `clean_email_html`. `is_json_py` meniru `json.loads` Python (`NaN`, `Infinity`, bilangan besar, batas rekursi). Teksnya Tier A ADR 0002 (wajib identik). Versi naik bila ada advisory baru atau nh3 di image oracle berubah (ADR 0005); saat nh3 oracle ≥ 0.3.8 pindah ke `=4.2.5` + html5ever 0.40.1 + cssparser 0.38.0 (transitif sesuai SBOM nh3 0.3.8) dengan url tetap ≥ 2.5.9 (RUSTSEC-2026-0592; SBOM nh3 0.3.8 memuat url 2.5.8), lalu DEV-27 menyempit ke kelas url (`^` menjadi `%5E` di `url()` CSS) dan baru ditutup penuh bila SBOM nh3 oracle memuat url ≥ 2.5.9 |
 | M3-D9 | **Error DB jalur tulis.** Pelanggaran PK → `DuplicateEntryError` 409: msgprint "Duplicate Name" merah tanpa `raise_exception`, dan `exception` repr tuple `('<dt>', '<name>', IntegrityError(1062, "<pesan MariaDB>"))`. Unique lain → `UniqueValidationError` 417 ("`<label>` must be unique" dari `SHOW INDEX`). Update data terlalu panjang → "Value Too Long" 417; insert → `MySQLdb.DataError` 1406 500. Pesan MariaDB yang memuat nama DB (1146, 1292, 4025) tetap Tier A dan disamarkan harness (`<DB>`). Repr memakai `karat_core::pyrepr` |
 | M3-D10 | **Respons dari dokumen di memori** (writeapi jebakan 15). Tidak ada baca ulang DB untuk membangun respons. `as_dict(no_nulls=True)` untuk v1 `data` dan objek `Document` di `docs`; `as_dict()` dengan null untuk v2 dan `frappe.client` |
 | M3-D11 | **HTTP tulis.** Body mentah disimpan di `ctx.ext` (`RequestBody(Bytes)`, tanpa salinan) untuk `get_request_form_data` v1. Flag baru `MethodSpec::unchecked` meniru `handler.py:execute_cmd` 85 (`if method != run_doc_method`), lalu `run_doc_method` didaftarkan lewat `reg.alias`. Ini memperbaiki divergensi 403 M2 (gaps G5) dengan skenario regresi. Status 202 lewat `ctx.http_status_code`. `rename_doc`, `attach_file`, dan `frappe.share.add` tetap D-4 lewat S-HTTP-02; method `Document` `rename`/`add_comment` lewat S-HTTP-21 |
@@ -91,11 +98,11 @@ sini. M2-D21 (kerja paralel) diganti M3-D18.
 | M3-D13 | **Definisi acceptance.** Butir 1: setiap skenario `write/**` lulus `expect_same`, `db_check`, **dbdiff skenario** (checksum awal/akhir per sisi, himpunan tabel berubah sama, isi sama setelah normalisasi, pengecualian hanya lewat `scenarios/write/dbdiff.yaml` yang merujuk DEV atau keputusan), dan **dbdiff penuh** setelah suite. Butir 3: P1 (sesi Administrator, `KT-.####`, 50 request serentak) terhadap oracle dan Karat; lulus bila 50/50 2xx, tanpa nama ganda, tanpa celah, `current` = awal + 50. P2 (kunci baru), P3 (token), dan P4 (sesi `user_limited` ke KT Submittable) dicatat tanpa gerbang. Butir 4: `scripts/roundtrip.sh` (container sementara dari image oracle, Redis sementara, `bench migrate`, diff skema `information_schema`, `get_doc` setiap dokumen DocType yang berubah) di `make ci-full` untuk setiap push sejak gerbang M3 (±1,5 menit). Isi data setelah migrate tidak dibandingkan |
 | M3-D14 | **Cache sisi tulis (lanjutan M2-D4).** Roles, user permissions, defaults, `masked_fields`, `document_naming_rule_map::<dt>`, dan hasil `GUARD_SQL` per DocType disimpan di `SiteCache` (L1 + Redis Karat) dengan jenis `Invalidation` baru. Invalidasi terjadi saat Karat menulis DocType sumbernya (di M3 semuanya D-4 kecuali lewat SQL internal), lewat `PUBLISH All` dari harness, dan saat restore. Single: `singles::invalidate` saat ditulis dan `clear_cache` lewat antrean after-commit |
 | M3-D15 | **Stub, deviasi, errata.** Alokasi stub di bagian 4, alokasi DEV di bagian 6. Errata E-11 (FR-DOC-6 `idx`), E-12 (bolak-balik "tiap malam" → per push CI lokal), E-13 (FR-DOC-4: dokumen baru memakai template default, field ber-mask selalu dari DB), dan E-14 (enkripsi Password FR-AUTH-6 sebagian di M3) dicatat di `docs/spec-errata.md` (S16). SPEC.md tidak diubah |
-| M3-D16 | **Fixture v3** (bila U1): satu revisi `karat_fixtures`, prosedur 10 langkah `docs/m2/infra.md` 5.3, semua controller `pass`, seed lama tidak disentuh. Isinya: (a) `KT Validate` (submittable, `track_changes=1`, autoname `hash`) + child `KT Validate Row`. Field-nya: `fetch_from`/`fetch_if_empty` dari KT Simple (termasuk sumber Text Editor ke Data); default `Today`, `now`, `Now`, `__user`, `:KT Simple`; Select tanpa default; `set_only_once`; `non_negative`; `precision`; `ignore_xss_filter`; Data opsi Email/Name/Phone/URL/IBAN; Datetime, Time, Duration; Currency ber-`options`; Markdown Editor; Table MultiSelect; Int `length 12`; field `allow_on_submit` di induk dan child; satu field permlevel 1 yang bisa ditulis KT User; satu field permlevel 2 tanpa DocPerm KT User; satu field `mask=1` yang bisa ditulis KT User tanpa hak `mask`; Link ke DocType ber-`show_title_field_in_link` (`KT Titled`). (b) `KT Ref Doc` (submittable) dengan Link dan child Link ke KT Submittable, plus Link ke `KT Disable` (field `disabled`). (c) Penamaan: `KT AutoInc` (autoincrement), `KT UUID` (UUID), `KT Format` (`format:` ber-`{field}` dan `{YYYY}`), `KT Rule` (hash) + satu Document Naming Rule. (d) `kto-admin-4` (KT Owned milik Administrator) dan `ktt-shared-1` (KT Types dengan `masked_note`/`hidden_amount` terisi), keduanya dengan DocShare `write` ke `user_limited`. (e) DefaultValue global `kt_simple` |
+| M3-D16 | **Fixture v3** (U1): satu revisi `karat_fixtures`, prosedur 10 langkah `docs/m2/infra.md` 5.3, semua controller `pass`, seed lama tidak disentuh. Isinya: (a) `KT Validate` (submittable, `track_changes=1`, autoname `hash`) + child `KT Validate Row`. Field-nya: `fetch_from`/`fetch_if_empty` dari KT Simple (termasuk sumber Text Editor ke Data); default `Today`, `now`, `Now`, `__user`, `:KT Simple`; Select tanpa default; `set_only_once`; `non_negative`; `precision`; `ignore_xss_filter`; Data opsi Email/Name/Phone/URL/IBAN; Datetime, Time, Duration; Currency ber-`options`; Markdown Editor; Table MultiSelect; Int `length 12`; field `allow_on_submit` di induk dan child; satu field permlevel 1 yang bisa ditulis KT User; satu field permlevel 2 tanpa DocPerm KT User; satu field `mask=1` yang bisa ditulis KT User tanpa hak `mask`; Link ke DocType ber-`show_title_field_in_link` (`KT Titled`). (b) `KT Ref Doc` (submittable) dengan Link dan child Link ke KT Submittable, plus Link ke `KT Disable` (field `disabled`). (c) Penamaan: `KT AutoInc` (autoincrement), `KT UUID` (UUID), `KT Format` (`format:` ber-`{field}` dan `{YYYY}`), `KT Rule` (hash) + satu Document Naming Rule. (d) `kto-admin-4` (KT Owned milik Administrator) dan `ktt-shared-1` (KT Types dengan `masked_note`/`hidden_amount` terisi), keduanya dengan DocShare `write` ke `user_limited`. (e) DefaultValue global `kt_simple` |
 | M3-D17 | **Password dan nilai acak.** `_save_passwords` memakai `karat_auth::crypto::fernet_encrypt` baru (IV dari `getrandom`, waktu dari `ctx`). SQL upsert/delete `__Auth` persis validation.md 2.7. DEV-2 diperluas: token Fernet di `__Auth` dan nilai `uuid7` berbeda per sisi. Harness mendekripsi kolom `__Auth.password` dengan `encryption_key` bersama |
 | M3-D18 | **Kerja paralel.** Port dev `182NN` dan DB pribadi `karat_m3sNN` (NN = nomor tahap dua digit). Commit hanya lewat `scripts/commit-own.sh` (bagian 8). Kepemilikan file mengikuti bagian 3, disalin S1 ke `docs/m3/owners.tsv` yang dibaca skrip commit |
 | M3-D19 | **Pergantian tahun.** Skenario bergerbang tidak menulis angka tahun dan tidak mengandalkan kunci `KT-SER-<tahun>-`. Yang dipakai `naming_series: "KT-.####"` atau nama tangkapan. Skenario seri default hanya berjalan di `isolation: reset` |
-| M3-D20 | **Di luar M3, tetap D-4 dengan baris stub**: `rename` (M7), `attach_file` dan lampiran (M4), `add_comment` dan `frappe.share.add` (M5), `queue_in_background` (M5), `follow_created_documents` (M5), `delete_items` > 10 (M5), Notification/Webhook/Server Script/Workflow/otomasi (S-DOC-08, M5/M6), dan pengiriman realtime (S-DOC-09, M4) |
+| M3-D20 | **Di luar M3, tetap D-4 dengan baris stub**: `rename` (M7), `attach_file` dan lampiran (M4), `add_comment` dan `frappe.share.add` (M5), `queue_in_background` (M5), `follow_created_documents` (M5), `delete_items` > 10 (M4, S-DESK-01; U2 final 8 Des 2026: upstream hanya `frappe.enqueue(delete_bulk)` di `desk/reportview.py:812-814`, bisa dibuat dengan runner M3-D4), Notification/Webhook/Server Script/Workflow/otomasi (S-DOC-08, M5/M6), dan pengiriman realtime (S-DOC-09, M4) |
 
 ## 3. Tahap
 
@@ -357,7 +364,8 @@ sana meminta lewat orchestrator, kecuali baris registrasi dan baris `mod` (bagia
 - **Pemilik**: `crates/karat-doc/src/{child.rs,load.rs}`, `crates/karat-doc/src/lib.rs` (bagian `from_values` di
   gelombang 2), `crates/karat-doc/tests/child_db.rs`, `scenarios/write/child/`.
 - **Port/DB**: 18208, `karat_m3s08`.
-- **Stub dan DEV**: S-DOC-07 bagian child; DEV-25 (bila U5). FR: FR-DOC-6.
+- **Stub dan DEV**: S-DOC-07 bagian child; DEV-25 (U5 final, cakupan diperluas: `__Auth` baris asing oleh S10,
+  `move_row` konvergen, uji DB, dan teks DEV-25 oleh S8; `docs/m3/handoff-keputusan.md` K2-K4). FR: FR-DOC-6.
 
 #### S9 Permission tulis, default, Link, cache sisi tulis (L)
 
@@ -435,7 +443,9 @@ sana meminta lewat orchestrator, kecuali baris registrasi dan baris `mod` (bagia
 - **`delete.rs`** (delete.md 2.2, 6.3):
   - urutan penuh, lock `FOR UPDATE NOWAIT` → `QueryTimeoutError`, Single;
   - Deleted Document (`Internal`, `db_insert`);
-  - feed Comment `Deleted` (`Internal`, validate sempit `comment_email`/`sanitize_html(None)`);
+  - feed Comment `Deleted` (`Internal` dengan controller sempit `internal_with`, ADR 0004 varian D+; `validate` di-port
+    penuh, `after_insert`/`on_update` no-op bersyarat dengan fallback D-4; insert lewat `lifecycle::insert`, dilewati
+    bila `no_feed_on_delete` manifest benar; rincian `docs/m3/handoff-keputusan.md`);
   - `DELETE __Auth`/`__global_search`/`tabTag Link`;
   - cek `tabFile` terlampir sebelum efek apa pun (S-DOC-17);
   - `delete_dynamic_links` sebagai `Job` after-commit (DEV-29);
@@ -452,7 +462,8 @@ sana meminta lewat orchestrator, kecuali baris registrasi dan baris `mod` (bagia
 - **`karat-http`** (M3-D11):
   - hapus cabang S-HTTP-16 di `unported_endpoint`;
   - `MethodSpec::unchecked` + alias `run_doc_method`, `V2RunDocMethod`;
-  - sanitasi `form_dict` Guest di `is_whitelisted` (S-HTTP-11, fungsi S5);
+  - sanitasi `form_dict` Guest di `is_whitelisted` (S-HTTP-11, fungsi S5), lewat `spawn_blocking` dengan semaphore
+    global bila nilai bertag HTML melebihi ambang (bagian 9);
   - status 202.
 - **`karat-desk`**:
   - `rest/write.rs` (`get_request_form_data` persis, create/update/delete v1 dan v2, induk disimpan ulang setelah
@@ -528,14 +539,27 @@ sana meminta lewat orchestrator, kecuali baris registrasi dan baris `mod` (bagia
 
 ## 4. Pemetaan stub M3 → tahap
 
-13 baris `docs/stubs.md` ber-"Dihapus di" M3 (laporan M2 bagian 8). Kolom "Sisa" berlaku bila U2 diterima.
+13 baris `docs/stubs.md` ber-"Dihapus di" M3 (laporan M2 bagian 8). Kolom "Sisa" berlaku: U2 diterima final
+8 Des 2026 dengan syarat transparansi berikut.
+
+- **Himpunan ID penerus tertutup.** Sisa 13 baris asal hanya boleh pindah ke S-DOC-12..20, S-HTTP-21, S-DESK-01,
+  ditambah perluasan S-DOC-08, S-DOC-09, S-HTTP-02, dan S-MISC-05 yang disebut di bawah. ID lain tidak boleh menampung
+  sisa baris asal.
+- **Butir 5 acceptance dibaca sebagai empat cek**: (1) nol token M3 di kolom "Dihapus di"; (2) 12 baris asal hilang
+  beserta komentar `STUB`-nya di kode; (3) sisa hanya ke ID penerus tertutup; (4) tabel ketertelusuran per klausa
+  lengkap di `docs/m3/report.md` (13 baris asal menuju skenario/commit atau ID penerus, termasuk klausa S-DOC-01
+  "DocType tidak dikenal di `getdoc` → `ImportError` 500"), ditambah tabel "Dihapus di" lama ke baru dari
+  `git diff c3af727 -- docs/stubs.md`.
+- **Label jujur.** S-DOC-13, S-DOC-15, S-DOC-20, dan bagian `as_csv` S-HTTP-21 adalah penundaan proyek atas tepi FR
+  yang SPEC tempatkan di M3 (FR-DOC-3/FR-DOC-10, FR-API-1), bukan penempatan SPEC. Ketiga S-DOC menjadi pengecualian
+  biaya bernama di [ADR 0003](../adr/0003-stub-m1-melewati-m4.md) dan dilaporkan di "Beda dari SPEC" laporan M3.
 
 | Stub | Tahap | Hasil | Sisa dan milestone baru |
 | --- | --- | --- | --- |
 | S-HTTP-11 sanitasi `form_dict` Guest | S5 (fungsi), S13 (integrasi) | Dihapus | — |
 | S-HTTP-15 `clean_html` | S5 | Dihapus | — |
 | S-HTTP-16 rute tulis REST | S13 (DELETE setelah S12) | Dihapus | — |
-| S-HTTP-17 method dokumen, `run_doc_method` | S13 | Dihapus | S-HTTP-21 (`rename` M7, `add_comment` M5, method controller dan `as_csv` M6) |
+| S-HTTP-17 method dokumen, `run_doc_method` | S13 | Dihapus | S-HTTP-21 (`rename` M7, `add_comment` M5, method controller M6; `as_csv` = penundaan tepi FR-API-1) |
 | S-AUTH-09 Notification saat login | S16 | Ditulis ulang | M6 (Notification butuh `safe_eval` Q1 dan Email Queue M6; tidak ada bagian M3) |
 | S-DOC-01 controller Python | S6 (registri), S12 (`Internal` hapus) | Dihapus | S-DOC-12 |
 | S-DOC-02 permlevel tulis, default `:`/list | S9 | Dihapus | — |
@@ -558,16 +582,16 @@ Stub baru yang dialokasikan (nomor dicadangkan di sini supaya agen paralel tidak
 | ID | Tahap | Perilaku D-4 | Dihapus di |
 | --- | --- | --- | --- |
 | S-DOC-12 | S6 | Controller DocType inti berstatus `Unported` (ADR 0004) untuk event yang hook-nya tidak kosong di manifest, dan jalur simpan/submit/cancel/hapus DocType `Unported`. Juga `doc_events` khusus DocType tanpa implementasi Rust, autoname "By script" (`before_naming`/`autoname` controller), hook `naming_series_variables`, dan nama DocType kustom yang beda huruf/spasi bila tidak di-port | M4 (File), M5 (daftar SPEC M5), M6 (sisanya, SDK) |
-| S-DOC-13 | S10 | Fieldtype Phone terisi (`phonenumbers`) | M7 |
+| S-DOC-13 | S10 | Fieldtype Phone terisi (`phonenumbers`) | M7; label: penundaan proyek (tepi FR-DOC-3/FR-DOC-10 M3), fail-closed |
 | S-DOC-14 | S10 | Code `Python`/`PythonExpression` terisi (`validate_python_code`, posisi error CPython) | M6 (spike Q1) |
-| S-DOC-15 | S10 | Teks tanggal/waktu non-ISO (`dateutil`) dan timedelta di `get_datetime` jalur tulis | M5 (bersama S-QUERY-05, S-META-09) |
+| S-DOC-15 | S10 | Teks tanggal/waktu non-ISO (`dateutil`) dan timedelta di `get_datetime` jalur tulis | M5 (bersama S-QUERY-05, S-META-09); label: penundaan proyek (tepi FR-DOC-3/FR-DOC-10 M3), fail-closed |
 | S-DOC-16 | S10 | Link ke DocType virtual; field dan child table virtual (`as_dict` tanpa `ignore_virtual`) | M7 (SPEC: Virtual DocType) |
 | S-DOC-17 | S6, S10, S12 | Lampiran (butuh controller File): field Attach/Attach Image berubah dengan URL file (`attach_files_to_document`), data URL Text Editor (`_extract_images_from_text_editor`), baris `tabFile` terlampir saat hapus (`remove_all`), salin lampiran saat amend | M4 (controller File, FR-API-7) |
 | S-DOC-18 | S6, S14 | `queue_in_background` (Submission Queue) dan lock file `check_if_locked` | M5 (FR-JOB) |
 | S-DOC-19 | S6 | `follow_created_documents` truthy (`_follow_document`) | M5 (FR-DESK-7) |
-| S-DOC-20 | S10 | Angka di luar i64 untuk Int/Check/Long Int (Python `int` tak terbatas) | M7 |
-| S-HTTP-21 | S13 | Method `Document` whitelisted `rename` dan `add_comment`, method whitelisted controller, `run_doc_method` `as_csv` | M7 (`rename`), M5 (`add_comment`), M6 (controller, `as_csv`) |
-| S-DESK-01 | S14 | `frappe.desk.reportview.delete_items` lebih dari 10 item (enqueue `delete_bulk`) | M5 (FR-JOB) |
+| S-DOC-20 | S10 | Angka di luar i64 untuk Int/Check/Long Int (Python `int` tak terbatas) | M7; label: penundaan proyek (tepi FR-DOC-3/FR-DOC-10 M3), fail-closed |
+| S-HTTP-21 | S13 | Method `Document` whitelisted `rename` dan `add_comment`, method whitelisted controller, `run_doc_method` `as_csv` | M7 (`rename`, `SPEC.md:82`), M5 (`add_comment`, Comment `SPEC.md:411`), M6 (method controller); `as_csv` = penundaan tepi FR-API-1 |
+| S-DESK-01 | S14 | `frappe.desk.reportview.delete_items` lebih dari 10 item (enqueue `delete_bulk`) | M4 (aksi list Desk; runner M3-D4/DEV-29). Semula M5 (FR-JOB); U2 final 8 Des 2026 |
 
 Hitungan setelah M3: 83 baris di HEAD `c3af727` (82 saat penutupan M2, ditambah S-QUERY-09 dari perbaikan review M2),
 dikurangi 12, ditambah 11 = **82 baris**, dan tidak ada yang ber-"Dihapus di" M3. Agen perbaikan review yang menambah
@@ -629,9 +653,9 @@ rekursi `json.loads`).
 | ID | Tahap | Isi | Syarat |
 | --- | --- | --- | --- |
 | DEV-29 | S12 (kebijakan M3-D4 dari S1) | Job yang upstream enqueue setelah commit (`delete_dynamic_links`) dijalankan Karat sinkron setelah commit, sebelum respons, di transaksi baru. Isi DB akhir sama; yang berbeda hanya waktu (oracle: worker RQ, ±0,1–3 detik setelah respons [gaps V12]) | Pasti |
-| DEV-25 | S8 | Baris child milik induk lain tidak dipindah oleh `update_child_table` (UPDATE juga memfilter `parent`/`parenttype`/`parentfield`) | Bila U5 = deviasi |
+| DEV-25 | S8 | Baris child milik induk lain tidak dipindah oleh `update_child_table` (UPDATE juga memfilter `parent`/`parenttype`/`parentfield`) | U5 final: deviasi, cakupan diperluas (`__Auth` baris child asing tidak disentuh, `move_row` konvergen, uji induk submitted) |
 | DEV-26 | S12 | Peta link dinamis dihitung per request, bukan dari cache Redis `dynamic_link_map::*` ber-TTL. Beda hanya bila cache oracle basi | Hanya bila skenario menunjukkan beda |
-| DEV-27 | S5 | Selisih serialisasi html5ever/ammonia yang tidak bisa dihilangkan dengan patok versi (mis. versi ditarik atau ada advisory) | Terjadi: ammonia 4.1.9 (advisory RUSTSEC pada 4.1.4), [ADR 0005](../adr/0005-ammonia-advisory.md) draft |
+| DEV-27 | S5 | Selisih serialisasi html5ever/ammonia yang tidak bisa dihilangkan dengan patok versi (mis. versi ditarik atau ada advisory) | Terjadi: ammonia 4.1.9 (advisory RUSTSEC pada 4.1.4), [ADR 0005](../adr/0005-ammonia-advisory.md) diterima (B); saat nh3 oracle ≥ 0.3.8 menyempit ke kelas url 2.5.9 (`^` menjadi `%5E`), ditutup penuh bila SBOM nh3 oracle memuat url ≥ 2.5.9 |
 | DEV-28 | S5 | Batas rekursi `json.loads` di `is_json`/`sanitize_html` dibuat deterministik (lolos ≤ 52145, `RecursionError` ≥ 52146); di oracle 52146 tidak deterministik dan angka `used N kB` bervariasi | Pasti |
 | DEV-1 (diperluas) | S14 | `bulk_update` `message.failed_docs[*].exc` (traceback Python) disamarkan seperti `exc` | Pasti |
 | DEV-2 (diperluas) | S7, S10 | Token Fernet `__Auth.password` dan nilai `uuid7` berbeda per sisi (acak) | Pasti |
@@ -768,3 +792,4 @@ Setelah commit, tahap memeriksa `git status --short`. Hunk tahap lain di working
 | Waktu CI membengkak | Tahap difftest > 15 menit | Self-check `write/` tanpa `--repeat` di CI. dbdiff memakai checksum (±0,2 detik per skenario). Ukur di S15 |
 | Satu FR lebih dari 3× perkiraan | Tahap melewati 2× baris bagian 7 | Berhenti, tulis draft ADR (CLAUDE.md), dan orchestrator memutuskan pemecahan |
 | Oracle dipakai bersama agen perbaikan review | Counter, sesi, atau data berubah di tengah self-check | `${uniq}`, `volatile`, `isolation: reset` hanya di jendela CI, dan nama ditangkap dari respons |
+| CPU kuadratik sanitasi HTML (html5ever/ammonia): masukan ±720 KB butuh ±4,5 detik, baik di ammonia 4.1.9 maupun di oracle (nh3 0.3.7) | Request Guest dengan body HTML besar (batas body 25 MiB, `crates/karat-http/src/pipeline.rs:42`) menahan thread runtime; sejak S13 menghapus S-HTTP-11 jalur ini terjangkau Guest | S13: `html::sanitize_guest_form_dict` dijalankan lewat `tokio::task::spawn_blocking` dengan semaphore global bila nilai bertag HTML melebihi ambang (64 KiB); keluaran tidak berubah. Jalur terautentikasi (`_sanitize_content` saat simpan) menjadi item M4. Perbaikan kuadratik 4.1.10 hanya untuk tabel, jadi bukan alasan naik versi ([ADR 0005](../adr/0005-ammonia-advisory.md), keputusan 8 Des 2026) |
