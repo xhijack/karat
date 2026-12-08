@@ -2,27 +2,9 @@
 name: read/meta/getdoctype_all_2
 as: Administrator
 milestone: M2
-description: "Semua DocType snapshot (344 DocType), bagian 2/4 (86 DocType, `Document Share Key`..`Module Def`): frappe.desk.form.load.getdoctype (desk/form/load.py:getdoctype → get_meta_bundle, FormMeta.as_dict)."
+description: "Semua DocType snapshot (355 DocType), bagian 2/4 (89 DocType, `DuckDB Sync`..`Log Settings`): frappe.desk.form.load.getdoctype (desk/form/load.py:getdoctype → get_meta_bundle, FormMeta.as_dict)."
 headers: {Accept: application/json, X-Frappe-CMD: "", X-Requested-With: XMLHttpRequest}
 steps:
-  - name: Document Share Key
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: Document Share Key}
-    expect_same: [status, body, raw]
-  - name: Domain
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: Domain}
-    expect_same: [status, body, raw]
-  - name: Domain Settings
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: Domain Settings}
-    expect_same: [status, body, raw]
   - name: DuckDB Sync
     request:
       method: GET
@@ -353,11 +335,29 @@ steps:
       path: /api/method/frappe.desk.form.load.getdoctype
       query: {doctype: Integration Request}
     expect_same: [status, body, raw]
+  - name: KT AutoInc
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT AutoInc}
+    expect_same: [status, body, raw]
   - name: KT Child
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype
       query: {doctype: KT Child}
+    expect_same: [status, body, raw]
+  - name: KT Disable
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Disable}
+    expect_same: [status, body, raw]
+  - name: KT Format
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Format}
     expect_same: [status, body, raw]
   - name: KT Owned
     request:
@@ -376,6 +376,24 @@ steps:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype
       query: {doctype: KT Public}
+    expect_same: [status, body, raw]
+  - name: KT Ref Doc
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Ref Doc}
+    expect_same: [status, body, raw]
+  - name: KT Ref Doc Item
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Ref Doc Item}
+    expect_same: [status, body, raw]
+  - name: KT Rule
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Rule}
     expect_same: [status, body, raw]
   - name: KT Series
     request:
@@ -401,6 +419,12 @@ steps:
       path: /api/method/frappe.desk.form.load.getdoctype
       query: {doctype: KT Submittable}
     expect_same: [status, body, raw]
+  - name: KT Titled
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Titled}
+    expect_same: [status, body, raw]
   - name: KT Tree
     request:
       method: GET
@@ -418,6 +442,30 @@ steps:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype
       query: {doctype: KT Types Tag}
+    expect_same: [status, body, raw]
+  - name: KT UUID
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT UUID}
+    expect_same: [status, body, raw]
+  - name: KT Validate
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Validate}
+    expect_same: [status, body, raw]
+  - name: KT Validate Row
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Validate Row}
+    expect_same: [status, body, raw]
+  - name: KT Validate Tag
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Validate Tag}
     expect_same: [status, body, raw]
   - name: Kanban Board
     request:
@@ -490,34 +538,4 @@ steps:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype
       query: {doctype: Log Settings}
-    expect_same: [status, body, raw]
-  - name: Logs To Clear
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: Logs To Clear}
-    expect_same: [status, body, raw]
-  - name: MCP Access Role
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: MCP Access Role}
-    expect_same: [status, body, raw]
-  - name: Milestone
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: Milestone}
-    expect_same: [status, body, raw]
-  - name: Milestone Tracker
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: Milestone Tracker}
-    expect_same: [status, body, raw]
-  - name: Module Def
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: Module Def}
     expect_same: [status, body, raw]

@@ -2,9 +2,39 @@
 name: read/meta/getdoctype_all_3
 as: Administrator
 milestone: M2
-description: "Semua DocType snapshot (344 DocType), bagian 3/4 (86 DocType, `Module Onboarding`..`Social Login Key`): frappe.desk.form.load.getdoctype (desk/form/load.py:getdoctype → get_meta_bundle, FormMeta.as_dict)."
+description: "Semua DocType snapshot (355 DocType), bagian 3/4 (89 DocType, `Logs To Clear`..`Slack Webhook URL`): frappe.desk.form.load.getdoctype (desk/form/load.py:getdoctype → get_meta_bundle, FormMeta.as_dict)."
 headers: {Accept: application/json, X-Frappe-CMD: "", X-Requested-With: XMLHttpRequest}
 steps:
+  - name: Logs To Clear
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Logs To Clear}
+    expect_same: [status, body, raw]
+  - name: MCP Access Role
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: MCP Access Role}
+    expect_same: [status, body, raw]
+  - name: Milestone
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Milestone}
+    expect_same: [status, body, raw]
+  - name: Milestone Tracker
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Milestone Tracker}
+    expect_same: [status, body, raw]
+  - name: Module Def
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Module Def}
+    expect_same: [status, body, raw]
   - name: Module Onboarding
     request:
       method: GET
@@ -508,16 +538,4 @@ steps:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype
       query: {doctype: Slack Webhook URL}
-    expect_same: [status, body, raw]
-  - name: Social Link Settings
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: Social Link Settings}
-    expect_same: [status, body, raw]
-  - name: Social Login Key
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: Social Login Key}
     expect_same: [status, body, raw]

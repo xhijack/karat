@@ -2,7 +2,7 @@
 name: read/meta/getdoctype_all_1
 as: Administrator
 milestone: M2
-description: "Semua DocType snapshot (344 DocType), bagian 1/4 (86 DocType, `API Request Log`..`Document Naming Settings`): frappe.desk.form.load.getdoctype (desk/form/load.py:getdoctype → get_meta_bundle, FormMeta.as_dict)."
+description: "Semua DocType snapshot (355 DocType), bagian 1/4 (89 DocType, `API Request Log`..`Domain Settings`): frappe.desk.form.load.getdoctype (desk/form/load.py:getdoctype → get_meta_bundle, FormMeta.as_dict)."
 headers: {Accept: application/json, X-Frappe-CMD: "", X-Requested-With: XMLHttpRequest}
 steps:
   - name: API Request Log
@@ -520,4 +520,22 @@ steps:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype
       query: {doctype: Document Naming Settings}
+    expect_same: [status, body, raw]
+  - name: Document Share Key
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Document Share Key}
+    expect_same: [status, body, raw]
+  - name: Domain
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Domain}
+    expect_same: [status, body, raw]
+  - name: Domain Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Domain Settings}
     expect_same: [status, body, raw]
