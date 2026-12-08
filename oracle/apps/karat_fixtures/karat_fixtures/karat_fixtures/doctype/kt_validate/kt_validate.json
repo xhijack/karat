@@ -276,13 +276,13 @@
    "fieldname": "tags",
    "fieldtype": "Table MultiSelect",
    "label": "Tags",
-   "options": "KT Types Tag"
+   "options": "KT Validate Tag"
   },
   {
    "fieldname": "fixed_tags",
    "fieldtype": "Table",
    "label": "Fixed Tags",
-   "options": "KT Types Tag",
+   "options": "KT Validate Tag",
    "set_only_once": 1
   },
   {

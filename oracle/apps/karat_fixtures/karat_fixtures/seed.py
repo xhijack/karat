@@ -618,8 +618,9 @@ def seed_user_permissions():
 
 
 # ===============================================================================================================
-# Fixture v3: data uji M3 (docs/m3/plan.md M3-D16). DocType baru: KT Validate (+ KT Validate Row), KT Titled,
-# KT Disable, KT Ref Doc (+ KT Ref Doc Item), KT AutoInc, KT UUID, KT Format, KT Rule (+ satu Document Naming Rule).
+# Fixture v3: data uji M3 (docs/m3/plan.md M3-D16). DocType baru: KT Validate (+ child KT Validate Row dan KT Validate
+# Tag), KT Titled, KT Disable, KT Ref Doc (+ KT Ref Doc Item), KT AutoInc, KT UUID, KT Format, KT Rule (+ satu Document
+# Naming Rule).
 #
 # Seed v1/v2 tidak disentuh: nama, creation, dan counter tabSeries (`KTS-`, `KT-`, `KT-SER-2026-`, `""`) tetap. Nama
 # seed v3 di luar pola seed lama kecuali dua dokumen yang ditetapkan M3-D16 (d): `kto-admin-4` dan `ktt-shared-1`.
@@ -674,7 +675,8 @@ def seed_kt_disable():
 
 # KT Validate: satu draft (milik Administrator) dan satu submitted (milik user_limited, insert langsung dengan
 # docstatus 1, jadi tanpa Version). `kt_simple` kt-m2-003 bercatatan HTML: fetch_from Text Editor -> Data/Small Text
-# melewati unescape_html(strip_html(...)) (model/document.py:set_fetch_from_value).
+# melewati unescape_html(strip_html(...)) (model/document.py:set_fetch_from_value). Table MultiSelect `tags` dan Table
+# set_only_once `fixed_tags` memakai child KT Validate Tag.
 KT_VALIDATE = [
 	(
 		"ktv-seed-1",
@@ -789,7 +791,9 @@ def seed_kt_validate():
 
 
 def seed_kt_autoinc():
-	"""Nama 1 dan 2 dari sequence `kt_autoinc_id_seq` (model/naming.py:set_new_name, autoincrement); nextval berikutnya 3."""
+	"""Nama 1 dan 2 dari sequence `kt_autoinc_id_seq` (model/naming.py:set_new_name, autoincrement).
+
+	nextval berikutnya 3."""
 	if frappe.db.count("KT AutoInc"):
 		return
 	for n in range(1, 3):
