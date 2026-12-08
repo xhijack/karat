@@ -386,6 +386,7 @@ async fn uuid_nama() {
     let err = naming::set_new_name(&mut ctx, &mut bad, &m)
         .await
         .unwrap_err();
+    assert_eq!(err.exc, ExcType::InvalidUUIDValue);
     assert_eq!(err.http_status_code(), 417);
     assert_eq!(
         err.message,

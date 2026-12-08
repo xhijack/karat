@@ -11,9 +11,7 @@ use karat_core::{ExcType, FrappeError, FrappeResult};
 use std::sync::Mutex;
 
 /// Kelas exception `model/naming.py:InvalidUUIDValue(frappe.ValidationError)`.
-// M3 S7 -> ORCH: ganti dengan `ExcType::InvalidUUIDValue` (modul `frappe.model.naming`) setelah varian itu
-// ditambahkan ke `karat-core/src/error.rs` (milik S5); sementara status 417 sama, `exc_type` berbeda.
-pub const INVALID_UUID_VALUE: ExcType = ExcType::ValidationError;
+pub const INVALID_UUID_VALUE: ExcType = ExcType::InvalidUUIDValue;
 
 /// `_RFC_4122_VERSION_7_FLAGS`: versi 7 di bit 76–79, varian `10` di bit 62–63.
 const VERSION_7_FLAGS: u128 = (7 << 76) | (0x8000 << 48);

@@ -131,6 +131,10 @@ exc_types! {
     // Kelas Frappe di luar `frappe/exceptions.py`.
     /// `api/discovery.py:DiscoveryCacheUnavailable(frappe.ValidationError)`, `http_status_code = 503`.
     DiscoveryCacheUnavailable => ("frappe.api.discovery", Some(E::ValidationError), Some(503)),
+    /// `model/naming.py:InvalidNamingSeriesError(frappe.ValidationError)` (`NamingSeries.validate`).
+    InvalidNamingSeriesError => ("frappe.model.naming", Some(E::ValidationError), None),
+    /// `model/naming.py:InvalidUUIDValue(frappe.ValidationError)` (`set_new_name`, autoname UUID).
+    InvalidUUIDValue => ("frappe.model.naming", Some(E::ValidationError), None),
 
     // Builtin Python yang terlihat dari luar.
     /// Akar. Dipakai juga untuk error internal Karat (DB, IO) yang di oracle menjadi exception non-Frappe 500.
@@ -578,6 +582,25 @@ mod tests {
         assert_eq!(nf.http_status_code(), 404);
         assert!(FrappeError::new(ExcType::IncorrectSitePath, "").is_http_exception());
         assert!(!FrappeError::new(ExcType::DoesNotExistError, "").is_http_exception());
+    }
+
+    /// Kelas `frappe.model.naming` (M3, S7): 417 lewat `ValidationError`, baris exception bermodul.
+    #[test]
+    fn kelas_model_naming() {
+        for t in [ExcType::InvalidNamingSeriesError, ExcType::InvalidUUIDValue] {
+            assert_eq!(t.http_status_code(), 417);
+            assert!(t.is_a(ExcType::ValidationError));
+            assert_eq!(t.module(), "frappe.model.naming");
+        }
+        let e = FrappeError::new(ExcType::InvalidNamingSeriesError, "x");
+        assert_eq!(
+            e.exception_line(),
+            "frappe.model.naming.InvalidNamingSeriesError: x"
+        );
+        assert_eq!(
+            ExcType::from_name("InvalidUUIDValue"),
+            Some(ExcType::InvalidUUIDValue)
+        );
     }
 
     #[test]

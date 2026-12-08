@@ -24,9 +24,7 @@ static BRACED_PARAMS_PATTERN: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"\{[\w | #]+\}").ok());
 
 /// Kelas exception `model/naming.py:InvalidNamingSeriesError(frappe.ValidationError)`.
-// M3 S7 -> ORCH: ganti dengan `ExcType::InvalidNamingSeriesError` (modul `frappe.model.naming`) setelah varian itu
-// ditambahkan ke `karat-core/src/error.rs` (milik S5); sementara status 417 sama, `exc_type` berbeda.
-pub const INVALID_NAMING_SERIES: ExcType = ExcType::ValidationError;
+pub const INVALID_NAMING_SERIES: ExcType = ExcType::InvalidNamingSeriesError;
 
 /// Atribut `Document.__dict__` yang bukan field dan bukan tipe bagian seri (`flags`, `meta`, list/set
 /// internal): ada (bukan literal) tetapi nilainya dibuang. Diperiksa di konsol oracle:
@@ -490,6 +488,9 @@ mod tests {
         assert!(ok("ÄÖ-.###"));
         assert!(ok("RES-.###\n"));
         let msg = |s: &str| NamingSeries::new(s).validate().unwrap_err().message;
+        let err = NamingSeries::new("RES$").validate().unwrap_err();
+        assert_eq!(err.exc, ExcType::InvalidNamingSeriesError);
+        assert_eq!(err.http_status_code(), 417);
         assert_eq!(
             msg("ABC#"),
             "Invalid naming series <strong>ABC#</strong>: dot (.) missing"
