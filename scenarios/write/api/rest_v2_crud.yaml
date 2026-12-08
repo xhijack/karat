@@ -1,0 +1,142 @@
+# REST v2 create/update/delete (FR-API-1, FR-API-2 jalur tulis; tahap M3 S13). Upstream `frappe/api/v2.py`:
+# `create_doc` (`data = frappe.form_dict`, `pop("doctype")`, `frappe.new_doc(doctype, **data)`, `name` str/int ->
+# `flags.name_set`, `insert().copy_with_fieldlevel_read_permissions().as_dict()` dengan null), `update_doc`
+# (`get_doc(for_update=True)`, `check_permission("write")`, `pop("flags")`, `update`, `save`,
+# `apply_fieldlevel_read_permissions`, induk disimpan ulang bila child, `as_dict()`), `delete_doc`
+# (`frappe.client.delete_doc`, status 202, "ok"). Body JSON list menjadi `form_dict["data"]` (insert gagal mandatory).
+name: write/api/rest_v2_crud
+as: Administrator
+milestone: M3
+headers: { Accept: application/json }
+vars: { t: "e2e-${uniq}-v2" }
+steps:
+  - name: POST dengan null di respons
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { title: "${t}-1", qty: 4, doctype: ignored }
+    expect_same: [status, body, raw]
+    capture: { n1: body.data.name }
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n1}'" }
+
+  - name: POST dengan name (flags.name_set)
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { title: "${t}-2", name: "${t}-named" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${t}-named'" }
+
+  - name: POST name bool tidak dipakai sebagai nama (hash)
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { title: "${t}-3", name: false }
+    expect_same: [status, body, raw]
+
+  - name: POST form
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      form: { title: "${t}-4", qty: "5", data: '{"title":"diabaikan"}' }
+    expect_same: [status, body, raw]
+
+  - name: POST JSON list (417 mandatory)
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: [{ title: "${t}-5" }]
+    expect_same: [status, error_shape, body]
+
+  - name: POST as_dict (500)
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { title: "${t}-6", as_dict: 1 }
+    expect_same: [status, error_shape, body]
+
+  - name: POST Link tidak ada (417)
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { title: "${t}-7", user: nobody@example.com }
+    expect_same: [status, error_shape, body]
+
+  - name: POST DocType tak dikenal
+    request:
+      method: POST
+      path: /api/v2/document/KT Tidak Ada
+      json: { title: "${t}-8" }
+    expect_same: [status, error_shape, body]
+
+  - name: PATCH
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Simple/${n1}
+      json: { qty: 11, status: Closed, flags: { ignore_permissions: 1 } }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n1}'" }
+      - { table: tabVersion, where: "ref_doctype = 'KT Simple' and docname = '${n1}'" }
+
+  - name: PUT form
+    request:
+      method: PUT
+      path: /api/v2/document/KT Simple/${n1}
+      form: { qty: "12" }
+    expect_same: [status, body, raw]
+
+  - name: PATCH Select tidak sah (417)
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Simple/${n1}
+      json: { status: Bogus }
+    expect_same: [status, error_shape, body]
+
+  - name: PATCH body list (data diabaikan)
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Simple/${n1}
+      json: [{ qty: 99 }]
+    expect_same: [status, body, raw]
+
+  - name: PATCH tidak ada (404)
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Simple/${t}-tidak-ada
+      json: { qty: 1 }
+    expect_same: [status, error_shape, body]
+
+  - name: DELETE (202 ok)
+    request:
+      method: DELETE
+      path: /api/v2/document/KT Simple/${t}-named
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${t}-named'" }
+      - { table: tabDeleted Document, where: "deleted_doctype = 'KT Simple' and deleted_name = '${t}-named'", columns: [deleted_doctype, deleted_name, owner, restored] }
+
+  - name: DELETE tidak ada (404)
+    request:
+      method: DELETE
+      path: /api/v2/document/KT Simple/${t}-named
+    expect_same: [status, error_shape, body]
+  - name: user_limited PATCH secret_note tidak berubah, respons tanpa nilai permlevel
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Simple/${n1}
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      json: { secret_note: diubah, qty: 13 }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n1}'", columns: [name, qty, secret_note, modified_by] }
+
+  - name: user_limited POST KT Series (403)
+    request:
+      method: POST
+      path: /api/v2/document/KT Series
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      json: { title: "${t}-9" }
+    expect_same: [status, error_shape, body]

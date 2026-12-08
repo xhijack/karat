@@ -1,0 +1,193 @@
+# REST v1 create (FR-API-1, FR-API-2 jalur tulis; tahap M3 S13). Upstream `frappe/api/v1.py:create_doc`:
+# `get_request_form_data()` (body mentah bila `form_dict.data` None, `frappe.parse_json`, ValueError -> form_dict),
+# `data.pop("doctype", None)`, `frappe.new_doc(doctype, **data)` (`model/document.py:new_doc`: kwargs `parent_doc`,
+# `parentfield`, `as_dict` ditelan, `create_new.py:get_new_doc`), `.insert()`, respons
+# `copy_with_fieldlevel_read_permissions()` (`as_dict(no_nulls=True)`). v1 tidak menghormati `name` (tanpa
+# `flags.name_set`): nama hash dibuat ulang. Dokumen di-capture dari respons; `db_check` difilter nama/judul.
+name: write/api/rest_v1_create
+as: Administrator
+milestone: M3
+headers: { Accept: application/json }
+vars: { t: "e2e-${uniq}-v1c" }
+steps:
+  - name: JSON, doctype di body dibuang
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${t}-1", qty: 3, rate: 2.5, doctype: ignored }
+    expect_same: [status, body, raw]
+    capture: { n1: body.data.name }
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n1}'" }
+      - { table: tabVersion, where: "ref_doctype = 'KT Simple' and docname = '${n1}'" }
+
+  - name: name di body v1 dibuang (hash baru)
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${t}-2", name: "${t}-named" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "title = '${t}-2' or name = '${t}-named'" }
+
+  - name: form data= berisi JSON
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      form: { data: { title: "${t}-3", qty: "7" } }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "title = '${t}-3'" }
+
+  - name: form field biasa ditambah query string
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      query: { rate: "4.5" }
+      form: { title: "${t}-4", qty: "8" }
+    expect_same: [status, body, raw]
+
+  - name: body text/plain berisi JSON dict
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      headers: { Content-Type: text/plain }
+      body: '{"title":"${t}-5","qty":2,"notes":"<b>x</b>"}'
+    expect_same: [status, body, raw]
+
+  - name: JSON dengan key data berisi dict
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { data: { title: "${t}-6", qty: 6 }, title: "${t}-6-luar" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "title like '${t}-6%'" }
+
+  - name: JSON dengan key data teks bukan JSON (form_dict apa adanya)
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { data: "bukan json", title: "${t}-7" }
+    expect_same: [status, body, raw]
+
+  - name: parentfield ditelan new_doc
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${t}-8", parentfield: items }
+    expect_same: [status, body, raw]
+
+  - name: JSON list (500 TypeError pop)
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: [{ title: "${t}-9" }]
+    expect_same: [status, body, raw]
+
+  - name: body text/plain skalar (500 AttributeError pop)
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      headers: { Content-Type: text/plain }
+      body: '"teks"'
+    expect_same: [status, body, raw]
+
+  - name: body text/plain angka
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      headers: { Content-Type: text/plain }
+      body: "12"
+    expect_same: [status, body, raw]
+
+  - name: body kosong (417 mandatory)
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      headers: { Content-Type: application/json }
+      body: ""
+    expect_same: [status, error_shape, body]
+
+  - name: JSON rusak (417 DataError)
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      headers: { Content-Type: application/json }
+      body: "{bad"
+    expect_same: [status, error_shape, body]
+
+  - name: as_dict (500 NoneType tidak bisa dipanggil)
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${t}-10", as_dict: 1 }
+    expect_same: [status, body, raw]
+
+  - name: as_dict dengan key insert
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${t}-11", as_dict: true, insert: "x" }
+    expect_same: [status, body, raw]
+
+  - name: as_dict falsy diabaikan
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${t}-12", as_dict: 0 }
+    expect_same: [status, body, raw]
+
+  - name: parent_doc teks (500 AttributeError name)
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${t}-13", parent_doc: "x" }
+    expect_same: [status, body, raw]
+
+  - name: parent_doc dict
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${t}-14", parent_doc: { name: "x" } }
+    expect_same: [status, body, raw]
+
+  - name: parent_doc teks pada DocType berdefault dinamis (AttributeError get)
+    request:
+      method: POST
+      path: /api/resource/KT Validate
+      json: { title: "${t}-15", parent_doc: "x" }
+    expect_same: [status, body, raw]
+
+  - name: DocType tak dikenal (500 ImportError)
+    request:
+      method: POST
+      path: /api/resource/KT Tidak Ada
+      json: { title: "${t}-16" }
+    expect_same: [status, body, raw]
+
+  - name: Link tidak ada (417 LinkValidationError)
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${t}-17", user: nobody@example.com }
+    expect_same: [status, error_shape, body]
+
+  - name: user_limited tanpa hak create (403)
+    request:
+      method: POST
+      path: /api/resource/KT Series
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      json: { title: "${t}-18" }
+    expect_same: [status, error_shape, body]
+
+  - name: user_limited create KT Simple, secret_note permlevel 1 dibuang
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      json: { title: "${t}-19", secret_note: bocor, qty: 1 }
+    expect_same: [status, body, raw]
+    capture: { n19: body.data.name }
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n19}'", columns: [name, owner, modified_by, title, qty, secret_note] }

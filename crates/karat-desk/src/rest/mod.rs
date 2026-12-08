@@ -5,11 +5,13 @@
 //! - [`v2`]: `document_list` (mode qb, `has_next_page`), `read_doc`, `copy_doc`, `get_meta`, `count`,
 //!   `/method/<doctype>/<method>`, `logout`, `execute_doc_method`, discovery.
 //! - [`expand`]: `utils/data.py:attach_expanded_links` (dipakai juga `frappe.client.get_list`).
+//! - [`write`]: `create_doc`/`update_doc` v1 dan v2 (M3 S13).
 
 pub mod document_methods;
 pub mod expand;
 pub mod v1;
 pub mod v2;
+pub mod write;
 
 use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, MsgPrint, Value};
 use karat_doc::load::Loaded;
@@ -237,6 +239,7 @@ pub fn is_whitelisted_doc_method(ctx: &mut Ctx, loaded: &Loaded, method: &str) -
 pub fn register(reg: &mut karat_http::Registry) {
     v1::register(reg);
     v2::register(reg);
+    write::register(reg);
 }
 
 #[cfg(test)]

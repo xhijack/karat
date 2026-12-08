@@ -35,6 +35,7 @@ pub mod links;
 pub mod load;
 pub mod naming;
 pub mod num;
+pub mod ops;
 pub mod perm_write;
 pub mod pyval;
 pub mod save;
