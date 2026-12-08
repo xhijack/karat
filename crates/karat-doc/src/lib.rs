@@ -176,9 +176,8 @@ impl DocState {
         Ok(st)
     }
 
-    /// `Document(**values)` dengan nilai yang sudah berupa objek Python ([`Value`]): `Document.update(d)` (semua key
-    /// selain RESERVED_KEYWORDS, lalu setiap field Table `_table_fieldnames` urut meta: `[]` lalu `extend` bila
-    /// truthy, [`child::set_table`]; `_init_child` memakai `self.name` dari `d`), `init_child_tables` (field Table
+    /// `Document(**values)` dengan nilai yang sudah berupa objek Python ([`Value`]): `Document.update(d)`
+    /// ([`child::update_values`]; `_init_child` memakai `self.name` dari `d`), `init_child_tables` (field Table
     /// non-computed yang tidak disebut -> `[]`), `init_valid_columns`.
     pub async fn from_values(
         ctx: &mut Ctx,
@@ -192,35 +191,7 @@ impl DocState {
         let mut doc = Document::new(meta.name.clone());
         // `Document.__init__`: `self.name = None` sebelum `update(d)`.
         doc.set("name", Value::Null);
-        let table_doctypes = meta.table_doctypes(true);
-        let mut tables: HashMap<String, Value> = HashMap::new();
-        for (key, value) in values {
-            if RESERVED_KEYWORDS.contains(&key.as_str()) {
-                continue;
-            }
-            if table_doctypes.contains_key(&key) {
-                tables.insert(key, value);
-                continue;
-            }
-            doc.set(key, value);
-        }
-        for (fieldname, child_doctype) in &table_doctypes {
-            let Some(value) = tables.remove(fieldname) else {
-                continue;
-            };
-            let computed = meta
-                .get_field(fieldname)
-                .is_some_and(|df| df.truthy("is_virtual"));
-            let child_virtual = metas.meta_of(child_doctype)?.is_virtual();
-            if (computed || child_virtual) && pyval::truthy(&value) {
-                // STUB S-DOC-07: baris untuk child table virtual atau field Table computed.
-                return Err(FrappeError::not_implemented(format!(
-                    "baris child table virtual {}.{fieldname}",
-                    meta.name
-                )));
-            }
-            child::set_table(&mut doc, &metas, fieldname, value)?;
-        }
+        child::update_values(&mut doc, &metas, values)?;
         for df in meta.table_fields(false) {
             if let Some(f) = df.fieldname() {
                 doc.children.entry(f.to_owned()).or_default();

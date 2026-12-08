@@ -19,6 +19,7 @@ use crate::{DocState, Metas, db, defaults, naming, pyval};
 use indexmap::IndexMap;
 use karat_core::{Ctx, DocMeta, Document, ExcType, FrappeError, FrappeResult, Value};
 use serde_json::Value as Json;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// `doc.is_new()` untuk baris child: `bool(self.get("__islocal"))`.
@@ -177,6 +178,49 @@ pub fn set_table(
     }
     let values = py_iter(value)?;
     extend(doc, metas, parentfield, values)
+}
+
+/// `Document.update(d)` (document.py 2373-2400): semua key selain RESERVED_KEYWORDS di-set apa adanya, lalu setiap
+/// field Table `_table_fieldnames` (termasuk computed, urut meta) yang ada di `d` lewat [`set_table`]. Dipakai
+/// `DocState::from_values` (`Document(**d)`) dan jalur update dokumen yang sudah dimuat (REST v1 `update_doc`, v2
+/// `update_doc`: `doc.update(data)` lalu `save()`); `parent` baris baru = `name` dokumen saat itu. `flags.ignore_children`
+/// (tabel tidak disentuh) tidak terjangkau dari klien.
+pub fn update_values(
+    doc: &mut Document,
+    metas: &Metas,
+    values: IndexMap<String, Value>,
+) -> FrappeResult<()> {
+    let meta = metas.parent.clone();
+    let table_doctypes = meta.table_doctypes(true);
+    let mut tables: HashMap<String, Value> = HashMap::new();
+    for (key, value) in values {
+        if crate::RESERVED_KEYWORDS.contains(&key.as_str()) {
+            continue;
+        }
+        if table_doctypes.contains_key(&key) {
+            tables.insert(key, value);
+            continue;
+        }
+        doc.set(key, value);
+    }
+    for (fieldname, child_doctype) in &table_doctypes {
+        let Some(value) = tables.remove(fieldname) else {
+            continue;
+        };
+        let computed = meta
+            .get_field(fieldname)
+            .is_some_and(|df| df.truthy("is_virtual"));
+        let child_virtual = metas.meta_of(child_doctype)?.is_virtual();
+        if (computed || child_virtual) && pyval::truthy(&value) {
+            // STUB S-DOC-07: baris untuk child table virtual atau field Table computed.
+            return Err(FrappeError::not_implemented(format!(
+                "baris child table virtual {}.{fieldname}",
+                meta.name
+            )));
+        }
+        set_table(doc, metas, fieldname, value)?;
+    }
+    Ok(())
 }
 
 /// `Document.remove(doc)`: buang baris bernama `row_name` dari tabel `parentfield`, lalu nomori ulang `idx` 1..n.
@@ -757,6 +801,36 @@ mod tests {
         let (exc, line) = err_of(append(&mut d, &metas, "nope", Value::Null));
         assert_eq!(exc, ExcType::AttributeError);
         assert_eq!(line, "AttributeError: nope");
+    }
+
+    #[test]
+    fn update_values_seperti_document_update() {
+        let metas = ref_doc_metas();
+        let mut d = parent_doc();
+        append(&mut d, &metas, "items", Value::Null).unwrap();
+        let mut values = IndexMap::new();
+        values.insert(
+            "items".to_owned(),
+            pyval::from_json(&json!([{"note": "x"}, {"note": "y", "idx": 9}])),
+        );
+        values.insert("name".to_owned(), Value::from("p2"));
+        values.insert("flags".to_owned(), pyval::from_json(&json!({"a": 1})));
+        values.insert("title".to_owned(), Value::from("t"));
+        update_values(&mut d, &metas, values).unwrap();
+        assert_eq!(d.get("title"), Some(&Value::from("t")));
+        assert!(d.get("flags").is_none(), "RESERVED_KEYWORDS");
+        let rows = &d.children["items"];
+        assert_eq!(rows.len(), 2, "tabel diganti");
+        assert_eq!(
+            rows[0].get("parent"),
+            Some(&Value::from("p2")),
+            "name diset sebelum tabel"
+        );
+        assert_eq!(rows[1].get("idx"), Some(&Value::Int(9)));
+        let mut values = IndexMap::new();
+        values.insert("title".to_owned(), Value::from("u"));
+        update_values(&mut d, &metas, values).unwrap();
+        assert_eq!(d.children["items"].len(), 2, "tanpa key items tabel tetap");
     }
 
     #[test]
