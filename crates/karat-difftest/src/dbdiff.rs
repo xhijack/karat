@@ -1,0 +1,1159 @@
+//! dbdiff (H6) dan reset tabel dari DB pristine (H8), tahap S4 (docs/m3/plan.md M3-D13, docs/m3/suite.md 2.3–2.4).
+//!
+//! **dbdiff skenario.** Setelah login setup, setiap sisi mengambil checksum semua tabel (`CHECKSUM TABLE`, termasuk
+//! objek `SEQUENCE`) lalu membuka transaksi `WITH CONSISTENT SNAPSHOT` hanya-baca ([`Snapshot`]). Setelah langkah
+//! terakhir, logout teardown, dan antrean job oracle idle, checksum diambil lagi. Untuk setiap tabel yang checksum-nya
+//! berubah, isi "sebelum" dibaca dari snapshot InnoDB (MVCC) dan isi "sesudah" dari koneksi biasa; selisihnya berupa
+//! multiset baris yang hilang (`removed`) dan yang muncul (`added`) ([`Delta`]). Baris sequence (non-transaksional)
+//! dibaca sebelum snapshot dibuka. Dengan selisih per sisi (bukan isi tabel penuh), dbdiff juga bermakna terhadap
+//! oracle yang tidak dipulihkan, dan selisih ditunjuk ke skenario yang membuatnya. Batas: tulisan klien lain di
+//! oracle hidup selama skenario ikut terlihat.
+//!
+//! Kedua selisih lalu dinormalisasi seperti dump `db_check` ([`compare`]): dekripsi Fernet, aturan
+//! `scenarios/write/dbdiff.yaml` ([`Config`]), urutan H1 (`db::finish`), masker sisi, `volatile`, dan token
+//! berpasangan (`normalize_pair`). Syarat lulus: himpunan tabel berubah sama dan isinya sama.
+//!
+//! **dbdiff penuh** ([`full`]): setelah suite, semua tabel yang checksum-nya beda antar kedua DB di-dump penuh dan
+//! dibandingkan dengan aturan yang sama (`karat-difftest dbdiff`).
+//!
+//! **Reset** ([`reset_db`]): tabel yang checksum-nya beda dari DB pristine di server MariaDB yang sama dikosongkan lalu
+//! diisi `INSERT … SELECT` dari pristine dalam satu transaksi; sequence `ALTER SEQUENCE … RESTART WITH` (`SETVAL`
+//! tidak bisa turun). Cache sisi dikosongkan pemanggil (runner): oracle `FLUSHALL` `redis-cache`
+//! ([`crate::oracle_jobs::flush_oracle_cache`]), Karat prefix `<db>|*` + `PUBLISH <db>|karat:invalidate
+//! {"kind":"all"}` ([`flush_karat_redis`], `karat-core/src/cache.rs`).
+
+use crate::db::{self, DbError, DumpRow};
+use crate::diff::{Labels, diff_opt};
+use crate::normalize::{SideNorm, apply_volatile, mask_plain, normalize_pair};
+use indexmap::IndexMap;
+use regex::Regex;
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use sqlx::Row;
+use sqlx::mysql::{MySqlConnectOptions, MySqlConnection};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
+
+/// Path aturan dbdiff relatif terhadap direktori skenario (bukan skenario: dilewati pemuat skenario).
+pub const CONFIG_FILE: &str = "write/dbdiff.yaml";
+
+/// Pengganti nilai yang disamarkan aturan `mask_columns`/`mask_patterns`.
+pub const MASK: &str = "<MASK>";
+
+/// Aturan `scenarios/write/dbdiff.yaml`: per tabel, kolom yang dibuang atau disamarkan, dan rujukannya.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    #[serde(default)]
+    pub tables: IndexMap<String, TableRule>,
+}
+
+/// Aturan satu tabel. Setiap aturan wajib `reason` atau `deviation` (M3-D13: pengecualian merujuk DEV atau keputusan).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TableRule {
+    /// Tabel tidak dibandingkan sama sekali (juga tidak ikut himpunan tabel berubah).
+    #[serde(default)]
+    pub exclude: bool,
+    /// Kolom dibuang dari kedua sisi.
+    #[serde(default)]
+    pub exclude_columns: Vec<String>,
+    /// Nilai tidak-NULL diganti [`MASK`] (ada/tidaknya nilai tetap dibandingkan).
+    #[serde(default)]
+    pub mask_columns: Vec<String>,
+    /// Kecocokan regex di kolom diganti [`MASK`].
+    #[serde(default)]
+    pub mask_patterns: IndexMap<String, Vec<String>>,
+    /// Token Fernet (`gAAAAA…`) di kolom ini didekripsi dengan `encryption_key` bersama (M3-D17, H7).
+    #[serde(default)]
+    pub decrypt: Vec<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub deviation: Option<String>,
+}
+
+impl Config {
+    /// Muat `<root>/write/dbdiff.yaml`; file tidak ada = tanpa aturan.
+    pub fn load(root: &Path) -> Result<Self, String> {
+        let path = root.join(CONFIG_FILE);
+        match std::fs::read_to_string(&path) {
+            Ok(text) => {
+                serde_yaml_ng::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        }
+    }
+
+    /// Masalah skema (untuk `--check`): nama tabel/kolom, regex, rujukan wajib, DEV terdaftar dan belum dicabut.
+    pub fn problems(&self, deviations_doc: Option<&str>) -> Vec<String> {
+        let mut errs = Vec::new();
+        for (table, r) in &self.tables {
+            let at = format!("{CONFIG_FILE}: {table}");
+            if !valid_ident(table) {
+                errs.push(format!("{at}: nama tabel tidak valid"));
+            }
+            let reason = r.reason.as_deref().filter(|s| !s.trim().is_empty());
+            if reason.is_none() && r.deviation.is_none() {
+                errs.push(format!("{at}: wajib reason (tidak kosong) atau deviation"));
+            }
+            if let Some(dev) = &r.deviation {
+                check_dev(&at, dev, deviations_doc, &mut errs);
+            }
+            let has_rule = r.exclude
+                || !r.exclude_columns.is_empty()
+                || !r.mask_columns.is_empty()
+                || !r.mask_patterns.is_empty()
+                || !r.decrypt.is_empty();
+            if !has_rule {
+                errs.push(format!("{at}: tanpa aturan (exclude, exclude_columns, mask_columns, mask_patterns, decrypt)"));
+            }
+            let cols = r
+                .exclude_columns
+                .iter()
+                .chain(&r.mask_columns)
+                .chain(r.mask_patterns.keys())
+                .chain(&r.decrypt);
+            for c in cols {
+                if !valid_ident(c) {
+                    errs.push(format!("{at}: nama kolom `{c}` tidak valid"));
+                }
+            }
+            for (col, pats) in &r.mask_patterns {
+                if pats.is_empty() {
+                    errs.push(format!(
+                        "{at}: mask_patterns.{col} kosong (pakai mask_columns)"
+                    ));
+                }
+                for p in pats {
+                    match Regex::new(p) {
+                        Err(e) => errs.push(format!("{at}: mask_patterns.{col} `{p}`: {e}")),
+                        Ok(re) if re.is_match("") => {
+                            errs.push(format!(
+                                "{at}: mask_patterns.{col} `{p}` cocok dengan string kosong"
+                            ));
+                        }
+                        Ok(_) => {}
+                    }
+                }
+            }
+        }
+        errs
+    }
+
+    fn rule(&self, table: &str) -> Option<&TableRule> {
+        self.tables.get(table)
+    }
+
+    fn excluded(&self, table: &str) -> bool {
+        self.rule(table).is_some_and(|r| r.exclude)
+    }
+}
+
+fn valid_ident(s: &str) -> bool {
+    !s.is_empty() && !s.contains('`') && s.trim() == s
+}
+
+/// Rujukan `DEV-n` di aturan: format, ada di tabel `docs/deviations.md`, belum dicabut (sama dengan `--check`
+/// skenario).
+fn check_dev(at: &str, dev: &str, doc: Option<&str>, errs: &mut Vec<String>) {
+    let valid = dev
+        .strip_prefix("DEV-")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    if !valid {
+        errs.push(format!(
+            "{at}: deviation `{dev}` tidak valid (format DEV-<n>)"
+        ));
+        return;
+    }
+    let Some(doc) = doc else {
+        return;
+    };
+    let cell = format!("| {dev} |");
+    match doc.lines().find(|l| l.trim_start().starts_with(&cell)) {
+        None => errs.push(format!(
+            "{at}: deviation `{dev}` tidak ada di docs/deviations.md"
+        )),
+        Some(row) if row.to_lowercase().contains("dicabut") => {
+            errs.push(format!(
+                "{at}: deviation `{dev}` sudah dicabut di docs/deviations.md"
+            ));
+        }
+        Some(_) => {}
+    }
+}
+
+// --- Checksum -----------------------------------------------------------------------------------------------------
+
+/// Checksum semua tabel satu DB: `BASE TABLE` dan `SEQUENCE` (`CHECKSUM TABLE`, isi-saja, tidak bergantung urutan
+/// fisik; suite.md 3.2). `None` = server tidak memberi checksum.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Checksums {
+    pub tables: BTreeMap<String, Option<i64>>,
+    /// Nama objek `SEQUENCE` (subset `tables`).
+    pub sequences: BTreeSet<String>,
+}
+
+impl Checksums {
+    /// Tabel yang checksum-nya berbeda di `other`, atau hanya ada di salah satu.
+    pub fn changed(&self, other: &Checksums) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        for (t, c) in &self.tables {
+            if other.tables.get(t) != Some(c) {
+                out.insert(t.clone());
+            }
+        }
+        for t in other.tables.keys() {
+            if !self.tables.contains_key(t) {
+                out.insert(t.clone());
+            }
+        }
+        out
+    }
+}
+
+pub(crate) fn quote(name: &str) -> Result<String, DbError> {
+    if !valid_ident(name) {
+        return Err(DbError::BadTable(name.to_owned()));
+    }
+    Ok(format!("`{name}`"))
+}
+
+/// Checksum semua tabel di `schema` (`None` = `DATABASE()` koneksi).
+pub async fn checksum_all(
+    conn: &mut MySqlConnection,
+    schema: Option<&str>,
+) -> Result<Checksums, DbError> {
+    let schema = match schema {
+        Some(s) => s.to_owned(),
+        None => sqlx::query_scalar::<_, Option<String>>("SELECT DATABASE()")
+            .fetch_one(&mut *conn)
+            .await?
+            .ok_or_else(|| DbError::NoTable("(koneksi tanpa database)".into()))?,
+    };
+    let list: Vec<(String, String)> = sqlx::query_as(
+        "SELECT TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES \
+         WHERE TABLE_SCHEMA = ? AND TABLE_TYPE IN ('BASE TABLE', 'SEQUENCE') ORDER BY TABLE_NAME",
+    )
+    .bind(&schema)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut out = Checksums::default();
+    if list.is_empty() {
+        return Ok(out);
+    }
+    let qs = quote(&schema)?;
+    let names = list
+        .iter()
+        .map(|(t, _)| quote(t).map(|q| format!("{qs}.{q}")))
+        .collect::<Result<Vec<_>, _>>()?
+        .join(", ");
+    let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CHECKSUM TABLE {names}")))
+        .fetch_all(&mut *conn)
+        .await?;
+    let prefix = format!("{schema}.");
+    let mut sums: HashMap<String, Option<i64>> = HashMap::new();
+    for row in rows {
+        let name: Option<Vec<u8>> = row.try_get_unchecked(0)?;
+        let sum: Option<Vec<u8>> = row.try_get_unchecked(1)?;
+        let name = name
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .unwrap_or_default();
+        let sum = sum.and_then(|b| String::from_utf8_lossy(&b).trim().parse::<i64>().ok());
+        let t = name.strip_prefix(&prefix).unwrap_or(&name).to_owned();
+        sums.insert(t, sum);
+    }
+    for (t, kind) in list {
+        if kind == "SEQUENCE" {
+            out.sequences.insert(t.clone());
+        }
+        let s = sums.get(&t).copied().flatten();
+        out.tables.insert(t, s);
+    }
+    Ok(out)
+}
+
+// --- dbdiff skenario -------------------------------------------------------------------------------------------------
+
+/// Keadaan "sebelum" satu sisi: checksum, baris sequence, dan koneksi bertransaksi snapshot konsisten.
+pub struct Snapshot {
+    conn: MySqlConnection,
+    before: Checksums,
+    seq_rows: BTreeMap<String, Vec<DumpRow>>,
+}
+
+impl Snapshot {
+    /// Checksum awal, baris sequence, lalu `START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY`.
+    pub async fn begin(opts: &MySqlConnectOptions) -> Result<Self, DbError> {
+        let mut conn = db::connect(opts).await?;
+        let before = checksum_all(&mut conn, None).await?;
+        let mut seq_rows = BTreeMap::new();
+        for s in &before.sequences {
+            seq_rows.insert(s.clone(), db::fetch_rows(&mut conn, s, None, None).await?);
+        }
+        sqlx::raw_sql("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+            .execute(&mut conn)
+            .await?;
+        Ok(Self {
+            conn,
+            before,
+            seq_rows,
+        })
+    }
+
+    /// Selisih "sebelum" → keadaan sekarang di `after` (koneksi autocommit ke DB yang sama). Snapshot ditutup.
+    pub async fn finish(mut self, after: &mut MySqlConnection) -> Result<Delta, DbError> {
+        let now = checksum_all(after, None).await?;
+        let mut delta = Delta::default();
+        for t in self.before.changed(&now) {
+            let before = match self.seq_rows.remove(&t) {
+                Some(rows) => rows,
+                None if self.before.tables.contains_key(&t) => {
+                    db::fetch_rows(&mut self.conn, &t, None, None).await?
+                }
+                None => Vec::new(),
+            };
+            let after_rows = if now.tables.contains_key(&t) {
+                db::fetch_rows(after, &t, None, None).await?
+            } else {
+                Vec::new()
+            };
+            delta
+                .tables
+                .insert(t, TableDelta::between(before, after_rows));
+        }
+        let _ = sqlx::raw_sql("ROLLBACK").execute(&mut self.conn).await;
+        Ok(delta)
+    }
+}
+
+/// Selisih isi DB satu sisi selama satu skenario, per tabel yang checksum-nya berubah.
+#[derive(Debug, Clone, Default)]
+pub struct Delta {
+    pub tables: BTreeMap<String, TableDelta>,
+}
+
+/// Multiset baris yang hilang dan yang muncul (baris yang diubah = satu `removed` + satu `added`).
+#[derive(Debug, Clone, Default)]
+pub struct TableDelta {
+    pub removed: Vec<DumpRow>,
+    pub added: Vec<DumpRow>,
+}
+
+impl TableDelta {
+    pub fn between(before: Vec<DumpRow>, after: Vec<DumpRow>) -> Self {
+        let key = |r: &DumpRow| serde_json::to_string(&r.values).unwrap_or_default();
+        let mut pool: HashMap<String, usize> = HashMap::new();
+        for r in &before {
+            *pool.entry(key(r)).or_default() += 1;
+        }
+        let mut added = Vec::new();
+        for r in after {
+            match pool.get_mut(&key(&r)) {
+                Some(n) if *n > 0 => *n -= 1,
+                _ => added.push(r),
+            }
+        }
+        let mut removed = Vec::new();
+        for r in before {
+            if let Some(n) = pool.get_mut(&key(&r))
+                && *n > 0
+            {
+                *n -= 1;
+                removed.push(r);
+            }
+        }
+        Self { removed, added }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.removed.is_empty() && self.added.is_empty()
+    }
+}
+
+/// Bandingkan selisih kedua sisi; kembalikan baris laporan (kosong = lulus). `norms` = state masker/token sisi
+/// (salinan dari runner; placeholder baru ditambahkan di sini, untuk legenda laporan), `key` = `encryption_key` untuk
+/// aturan `decrypt`.
+pub fn compare(
+    deltas: [&Delta; 2],
+    cfg: &Config,
+    norms: [&mut SideNorm; 2],
+    key: Option<&str>,
+    labels: Labels<'_>,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    let changed = |d: &Delta| -> BTreeSet<String> {
+        d.tables
+            .iter()
+            .filter(|(t, td)| !td.is_empty() && !cfg.excluded(t))
+            .map(|(t, _)| t.clone())
+            .collect()
+    };
+    let (ca, cb) = (changed(deltas[0]), changed(deltas[1]));
+    for (label, only) in [
+        (labels.a, ca.difference(&cb).cloned().collect::<Vec<_>>()),
+        (labels.b, cb.difference(&ca).cloned().collect::<Vec<_>>()),
+    ] {
+        if !only.is_empty() {
+            lines.push(format!(
+                "dbdiff: tabel berubah hanya di {label}: {}",
+                only.join(", ")
+            ));
+        }
+    }
+    let union: BTreeSet<String> = ca.union(&cb).cloned().collect();
+    let [na, nb] = norms;
+    let empty = TableDelta::default();
+    let side = |d: &Delta, norm: &mut SideNorm, lines: &mut Vec<String>| {
+        let mut obj = Map::new();
+        for t in &union {
+            let td = d.tables.get(t).unwrap_or(&empty);
+            let rule = cfg.rule(t);
+            let mut part = Map::new();
+            for (k, rows) in [("removed", &td.removed), ("added", &td.added)] {
+                part.insert(k.to_owned(), prepare_rows(rows, rule, norm, key, lines, t));
+            }
+            obj.insert(t.clone(), Value::Object(part));
+        }
+        Value::Object(obj)
+    };
+    let mut va = side(deltas[0], na, &mut lines);
+    let mut vb = side(deltas[1], nb, &mut lines);
+    if let Err(e) = normalize_pair(&mut va, &mut vb, na, nb) {
+        lines.push(format!("dbdiff: {e}"));
+        return lines;
+    }
+    lines.extend(diff_opt("dbdiff", Some(&va), Some(&vb), labels));
+    lines
+}
+
+/// Baris satu sisi → array ternormalisasi tahap sisi: dekripsi, aturan tabel, urutan H1, masker sisi, `volatile`.
+fn prepare_rows(
+    rows: &[DumpRow],
+    rule: Option<&TableRule>,
+    norm: &mut SideNorm,
+    key: Option<&str>,
+    notes: &mut Vec<String>,
+    table: &str,
+) -> Value {
+    let mut rows: Vec<DumpRow> = rows.to_vec();
+    if let Some(r) = rule {
+        apply_rule(&mut rows, r, key, |m| {
+            notes.push(format!("dbdiff {table}: {m}"))
+        });
+    }
+    let n = norm.clone();
+    let mut v = db::finish(&mut rows, &|s: &str| {
+        n.mask_str(s).unwrap_or_else(|| s.to_owned())
+    });
+    mask_plain(&mut v, norm);
+    apply_volatile(&mut v, norm);
+    v
+}
+
+/// Terapkan aturan tabel ke baris (urutan: dekripsi, buang kolom, masker kolom, masker pola).
+pub fn apply_rule(
+    rows: &mut [DumpRow],
+    r: &TableRule,
+    key: Option<&str>,
+    mut note: impl FnMut(String),
+) {
+    let pats: Vec<(String, Vec<Regex>)> = r
+        .mask_patterns
+        .iter()
+        .map(|(c, ps)| {
+            (
+                c.clone(),
+                ps.iter().filter_map(|p| Regex::new(p).ok()).collect(),
+            )
+        })
+        .collect();
+    for (i, row) in rows.iter_mut().enumerate() {
+        for col in &r.decrypt {
+            if let Some(Value::String(s)) = row.values.get_mut(col)
+                && s.starts_with("gAAAAA")
+            {
+                match key {
+                    None => note(format!("decrypt `{col}`: encryption_key tidak ada")),
+                    Some(k) => match karat_auth::crypto::fernet_decrypt(s, k) {
+                        Ok(plain) => *s = plain,
+                        Err(e) => note(format!("decrypt `{col}` baris {i}: {e}")),
+                    },
+                }
+            }
+        }
+        for col in &r.exclude_columns {
+            row.values.shift_remove(col);
+        }
+        for col in &r.mask_columns {
+            if let Some(v) = row.values.get_mut(col)
+                && !v.is_null()
+            {
+                *v = json!(MASK);
+            }
+        }
+        for (col, res) in &pats {
+            if let Some(Value::String(s)) = row.values.get_mut(col) {
+                for re in res {
+                    if re.is_match(s) {
+                        *s = re.replace_all(s, MASK).into_owned();
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- dbdiff penuh --------------------------------------------------------------------------------------------------
+
+/// Hasil dbdiff penuh.
+#[derive(Debug, Default)]
+pub struct FullReport {
+    /// Jumlah tabel/sequence yang dibandingkan lewat checksum.
+    pub tables: usize,
+    /// Tabel yang checksum-nya berbeda (setelah `exclude`).
+    pub differing: Vec<String>,
+    /// Tabel yang dikecualikan aturan dan checksum-nya berbeda.
+    pub excluded: Vec<String>,
+    /// Baris laporan selisih (kosong = isi sama setelah normalisasi).
+    pub lines: Vec<String>,
+}
+
+impl FullReport {
+    pub fn ok(&self) -> bool {
+        self.lines.is_empty()
+    }
+}
+
+/// Masker sisi untuk dbdiff penuh: IP klien yang hanya ada di satu sisi (`tabUser.last_ip`), nama DB.
+pub async fn full_side_norms(
+    conns: [&mut MySqlConnection; 2],
+    hosts: [(&str, &str); 2],
+) -> Result<[SideNorm; 2], DbError> {
+    let mut ips: Vec<BTreeSet<String>> = Vec::with_capacity(2);
+    let mut dbs = Vec::with_capacity(2);
+    let mut cs = Vec::with_capacity(2);
+    for c in conns {
+        let rows: Vec<Option<String>> = sqlx::query_scalar(
+            "SELECT DISTINCT last_ip FROM `tabUser` WHERE IFNULL(last_ip, '') <> ''",
+        )
+        .fetch_all(&mut *c)
+        .await?;
+        ips.push(
+            rows.into_iter()
+                .flatten()
+                .map(|s| s.trim().to_owned())
+                .collect(),
+        );
+        let d: Option<String> = sqlx::query_scalar("SELECT DATABASE()")
+            .fetch_one(&mut *c)
+            .await?;
+        dbs.push(d);
+        cs.push(c);
+    }
+    let mut out = Vec::with_capacity(2);
+    for (i, (host, origin)) in hosts.into_iter().enumerate() {
+        let mut n = SideNorm::new(host, origin);
+        let other = &ips[1 - i];
+        for ip in ips[i].difference(other) {
+            n.add_value_mask(ip, "<CLIENT_IP>", crate::normalize::Bound::Ip);
+        }
+        if let Some(d) = &dbs[i] {
+            n.add_value_mask(d, "<DB>", crate::normalize::Bound::Ident);
+        }
+        out.push(n);
+    }
+    let b = out.pop().unwrap_or_default();
+    let a = out.pop().unwrap_or_default();
+    Ok([a, b])
+}
+
+/// Bandingkan dua DB utuh: checksum semua tabel, lalu isi tabel yang berbeda (aturan `cfg`).
+pub async fn full(
+    conns: [&mut MySqlConnection; 2],
+    cfg: &Config,
+    mut norms: [SideNorm; 2],
+    key: Option<&str>,
+    labels: Labels<'_>,
+) -> Result<FullReport, DbError> {
+    let [ca, cb] = conns;
+    let sa = checksum_all(ca, None).await?;
+    let sb = checksum_all(cb, None).await?;
+    let mut rep = FullReport {
+        tables: sa.tables.len().max(sb.tables.len()),
+        ..FullReport::default()
+    };
+    for t in sa.changed(&sb) {
+        if cfg.excluded(&t) {
+            rep.excluded.push(t);
+            continue;
+        }
+        let ra = if sa.tables.contains_key(&t) {
+            db::fetch_rows(ca, &t, None, None).await?
+        } else {
+            rep.lines
+                .push(format!("dbdiff[{t}]: tabel hanya ada di {}", labels.b));
+            continue;
+        };
+        let rb = if sb.tables.contains_key(&t) {
+            db::fetch_rows(cb, &t, None, None).await?
+        } else {
+            rep.lines
+                .push(format!("dbdiff[{t}]: tabel hanya ada di {}", labels.a));
+            continue;
+        };
+        let rule = cfg.rule(&t);
+        let [na, nb] = &mut norms;
+        let mut va = prepare_rows(&ra, rule, na, key, &mut rep.lines, &t);
+        let mut vb = prepare_rows(&rb, rule, nb, key, &mut rep.lines, &t);
+        normalize_pair(&mut va, &mut vb, na, nb)
+            .map_err(|e| DbError::NoTable(format!("normalisasi {t}: {e}")))?;
+        let d = diff_opt(&format!("dbdiff[{t}]"), Some(&va), Some(&vb), labels);
+        if !d.is_empty() {
+            rep.differing.push(t.clone());
+            rep.lines.extend(d);
+        }
+    }
+    Ok(rep)
+}
+
+// --- Reset dari DB pristine (H8) ----------------------------------------------------------------------------------
+
+/// Keadaan DB pristine (dibaca sekali per run): checksum dan baris sequence.
+#[derive(Debug, Clone)]
+pub struct Pristine {
+    pub db: String,
+    pub sums: Checksums,
+    /// `next_not_cached_value` per sequence.
+    pub seq_next: BTreeMap<String, String>,
+}
+
+/// Baca checksum DB pristine `db` lewat koneksi admin (server MariaDB yang sama dengan DB target).
+pub async fn load_pristine(admin: &mut MySqlConnection, db: &str) -> Result<Pristine, DbError> {
+    let sums = checksum_all(admin, Some(db)).await?;
+    if sums.tables.is_empty() {
+        return Err(DbError::NoTable(format!(
+            "DB pristine `{db}` kosong atau tidak ada"
+        )));
+    }
+    let mut seq_next = BTreeMap::new();
+    for s in &sums.sequences {
+        let v: Option<Vec<u8>> = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "SELECT next_not_cached_value FROM {}.{}",
+            quote(db)?,
+            quote(s)?
+        )))
+        .fetch_one(&mut *admin)
+        .await?
+        .try_get_unchecked(0)?;
+        let v = v
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .unwrap_or_default();
+        seq_next.insert(s.clone(), v);
+    }
+    Ok(Pristine {
+        db: db.to_owned(),
+        sums,
+        seq_next,
+    })
+}
+
+/// Hasil satu reset.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResetStats {
+    pub tables: Vec<String>,
+    pub sequences: Vec<String>,
+}
+
+/// Pulihkan tabel `target` yang berbeda dari pristine. Gagal bila himpunan tabel berbeda (ada DDL) atau checksum
+/// setelah reset masih berbeda.
+pub async fn reset_db(
+    admin: &mut MySqlConnection,
+    target: &str,
+    p: &Pristine,
+) -> Result<ResetStats, DbError> {
+    if target == p.db {
+        return Err(DbError::BadTable(format!(
+            "target reset sama dengan DB pristine `{target}`"
+        )));
+    }
+    let now = checksum_all(admin, Some(target)).await?;
+    let only: Vec<String> = now
+        .tables
+        .keys()
+        .filter(|t| !p.sums.tables.contains_key(*t))
+        .chain(
+            p.sums
+                .tables
+                .keys()
+                .filter(|t| !now.tables.contains_key(*t)),
+        )
+        .cloned()
+        .collect();
+    if !only.is_empty() {
+        return Err(DbError::NoTable(format!(
+            "himpunan tabel `{target}` berbeda dari pristine `{}` (DDL?): {}",
+            p.db,
+            only.join(", ")
+        )));
+    }
+    let changed = now.changed(&p.sums);
+    let mut stats = ResetStats::default();
+    let (qt, qp) = (quote(target)?, quote(&p.db)?);
+    let tables: Vec<&String> = changed
+        .iter()
+        .filter(|t| !p.sums.sequences.contains(*t))
+        .collect();
+    if !tables.is_empty() {
+        let mut sql = String::from("SET SESSION FOREIGN_KEY_CHECKS = 0; START TRANSACTION;");
+        for t in &tables {
+            let q = quote(t)?;
+            sql.push_str(&format!(
+                " DELETE FROM {qt}.{q}; INSERT INTO {qt}.{q} SELECT * FROM {qp}.{q};"
+            ));
+        }
+        sql.push_str(" COMMIT; SET SESSION FOREIGN_KEY_CHECKS = 1;");
+        if let Err(e) = sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+            .execute(&mut *admin)
+            .await
+        {
+            let _ = sqlx::raw_sql("ROLLBACK; SET SESSION FOREIGN_KEY_CHECKS = 1;")
+                .execute(&mut *admin)
+                .await;
+            return Err(e.into());
+        }
+        stats.tables = tables.iter().map(|t| (*t).clone()).collect();
+    }
+    for s in changed.iter().filter(|t| p.sums.sequences.contains(*t)) {
+        let next = p.seq_next.get(s).cloned().unwrap_or_default();
+        if next.is_empty() || !next.bytes().all(|b| b.is_ascii_digit() || b == b'-') {
+            return Err(DbError::NoTable(format!(
+                "sequence pristine `{s}` tanpa nilai"
+            )));
+        }
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "ALTER SEQUENCE {qt}.{} RESTART WITH {next}",
+            quote(s)?
+        )))
+        .execute(&mut *admin)
+        .await?;
+        stats.sequences.push(s.clone());
+    }
+    let after = checksum_all(admin, Some(target)).await?;
+    let still = after.changed(&p.sums);
+    if !still.is_empty() {
+        return Err(DbError::NoTable(format!(
+            "setelah reset `{target}` masih berbeda dari pristine: {}",
+            still.into_iter().collect::<Vec<_>>().join(", ")
+        )));
+    }
+    Ok(stats)
+}
+
+// --- Redis Karat ------------------------------------------------------------------------------------------------------
+
+/// Redis Karat satu-satunya yang boleh disentuh harness (M2-D1, `scripts/harness.sh: _check_karat_redis_url`).
+pub const KARAT_REDIS_ADDR: &str = "127.0.0.1:6320";
+
+/// `redis_cache` config Karat → alamat TCP, hanya bila Redis Karat ([`KARAT_REDIS_ADDR`]).
+pub fn karat_redis_addr(url: &str) -> Result<String, String> {
+    match url {
+        "redis://127.0.0.1:6320" | "redis://127.0.0.1:6320/" | "redis://127.0.0.1:6320/0" => {
+            Ok(KARAT_REDIS_ADDR.to_owned())
+        }
+        _ => Err(format!(
+            "menolak Redis selain redis://{KARAT_REDIS_ADDR}: `{url}`"
+        )),
+    }
+}
+
+/// Lua: SCAN MATCH + UNLINK di sisi server (sama dengan `scripts/harness.sh: _KARAT_REDIS_FLUSH_LUA`).
+const FLUSH_LUA: &str = r#"local n = 0
+local cursor = "0"
+repeat
+  local r = redis.call("SCAN", cursor, "MATCH", ARGV[1], "COUNT", 1000)
+  cursor = r[1]
+  for _, k in ipairs(r[2]) do
+    redis.call("UNLINK", k)
+    n = n + 1
+  end
+until cursor == "0"
+return n"#;
+
+/// Kosongkan `<db>|*` di Redis Karat lalu `PUBLISH <db>|karat:invalidate {"kind":"all"}` supaya L1 proses Karat ikut
+/// kosong (`karat-core/src/cache.rs: INVALIDATE_CHANNEL`, `CacheKind::All`). Mengembalikan jumlah kunci dihapus.
+pub async fn flush_karat_redis(addr: &str, db: &str) -> Result<i64, String> {
+    if db.is_empty() || !db.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        return Err(format!("nama DB tidak valid: `{db}`"));
+    }
+    let mut c = resp::Conn::connect(addr).await?;
+    let n = c.int(&["EVAL", FLUSH_LUA, "0", &format!("{db}|*")]).await?;
+    c.int(&[
+        "PUBLISH",
+        &format!("{db}|karat:invalidate"),
+        r#"{"kind":"all"}"#,
+    ])
+    .await?;
+    Ok(n)
+}
+
+/// Klien RESP2 minimal untuk dua perintah di atas (tanpa dependency Redis baru di harness; hanya fitur tokio `net`).
+mod resp {
+    use std::io::ErrorKind::WouldBlock;
+    use std::time::Duration;
+    use tokio::net::TcpStream;
+
+    const TIMEOUT: Duration = Duration::from_secs(10);
+
+    pub struct Conn {
+        s: TcpStream,
+        buf: Vec<u8>,
+    }
+
+    impl Conn {
+        pub async fn connect(addr: &str) -> Result<Self, String> {
+            let s = tokio::time::timeout(TIMEOUT, TcpStream::connect(addr))
+                .await
+                .map_err(|_| format!("redis {addr}: batas waktu koneksi"))?
+                .map_err(|e| format!("redis {addr}: {e}"))?;
+            Ok(Self { s, buf: Vec::new() })
+        }
+
+        /// Kirim perintah, harapkan balasan integer.
+        pub async fn int(&mut self, args: &[&str]) -> Result<i64, String> {
+            let mut out = format!("*{}\r\n", args.len()).into_bytes();
+            for a in args {
+                out.extend_from_slice(format!("${}\r\n", a.len()).as_bytes());
+                out.extend_from_slice(a.as_bytes());
+                out.extend_from_slice(b"\r\n");
+            }
+            tokio::time::timeout(TIMEOUT, self.write_all(&out))
+                .await
+                .map_err(|_| "redis: batas waktu kirim".to_owned())??;
+            let line = tokio::time::timeout(TIMEOUT, self.line())
+                .await
+                .map_err(|_| "redis: batas waktu balasan".to_owned())??;
+            match line.split_at_checked(1) {
+                Some((":", n)) => n
+                    .trim()
+                    .parse()
+                    .map_err(|_| format!("redis: balasan `{line}`")),
+                Some(("-", e)) => Err(format!("redis: {e}")),
+                _ => Err(format!("redis: balasan tak terduga `{line}`")),
+            }
+        }
+
+        async fn write_all(&mut self, mut data: &[u8]) -> Result<(), String> {
+            while !data.is_empty() {
+                self.s.writable().await.map_err(|e| format!("redis: {e}"))?;
+                match self.s.try_write(data) {
+                    Ok(n) => data = &data[n..],
+                    Err(e) if e.kind() == WouldBlock => {}
+                    Err(e) => return Err(format!("redis: {e}")),
+                }
+            }
+            Ok(())
+        }
+
+        async fn line(&mut self) -> Result<String, String> {
+            loop {
+                if let Some(i) = self.buf.windows(2).position(|w| w == b"\r\n") {
+                    let l = String::from_utf8_lossy(&self.buf[..i]).into_owned();
+                    self.buf.drain(..i + 2);
+                    return Ok(l);
+                }
+                self.s.readable().await.map_err(|e| format!("redis: {e}"))?;
+                let mut tmp = [0u8; 512];
+                match self.s.try_read(&mut tmp) {
+                    Ok(0) => return Err("redis: koneksi ditutup".to_owned()),
+                    Ok(n) => self.buf.extend_from_slice(&tmp[..n]),
+                    Err(e) if e.kind() == WouldBlock => {}
+                    Err(e) => return Err(format!("redis: {e}")),
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::db::OrderKey;
+
+    fn row(pairs: &[(&str, Option<&str>)]) -> DumpRow {
+        let mut values = Map::new();
+        let mut key = OrderKey::default();
+        for (k, v) in pairs {
+            values.insert((*k).to_owned(), v.map_or(Value::Null, |s| json!(s)));
+            if *k == "creation" {
+                key.creation = v.map(str::to_owned);
+            }
+        }
+        DumpRow { key, values }
+    }
+
+    #[test]
+    fn delta_is_multiset_difference() {
+        let a = row(&[("name", Some("a")), ("qty", Some("1"))]);
+        let b = row(&[("name", Some("b")), ("qty", Some("1"))]);
+        let b2 = row(&[("name", Some("b")), ("qty", Some("2"))]);
+        let c = row(&[("name", Some("c")), ("qty", Some("1"))]);
+        // Baris kembar: satu hilang dari dua.
+        let d = TableDelta::between(
+            vec![a.clone(), b.clone(), a.clone()],
+            vec![a.clone(), b2.clone(), c.clone()],
+        );
+        assert_eq!(d.removed, vec![a, b]);
+        assert_eq!(d.added, vec![b2, c]);
+        assert!(TableDelta::between(vec![], vec![]).is_empty());
+    }
+
+    #[test]
+    fn checksums_changed_includes_missing_tables() {
+        let mut x = Checksums::default();
+        x.tables.insert("a".into(), Some(1));
+        x.tables.insert("b".into(), Some(2));
+        x.tables.insert("c".into(), None);
+        let mut y = x.clone();
+        y.tables.insert("b".into(), Some(3));
+        y.tables.remove("c");
+        y.tables.insert("d".into(), Some(4));
+        assert_eq!(
+            x.changed(&y).into_iter().collect::<Vec<_>>(),
+            vec!["b".to_owned(), "c".into(), "d".into()]
+        );
+        assert!(x.changed(&x).is_empty());
+    }
+
+    const DEVS: &str = "| ID | Deviasi | Alasan | Sejak |\n| --- | --- | --- | --- |\n| DEV-2 | Nama hash acak | x | M0 |\n| DEV-7 | (dicabut) x | y | M1 |\n";
+
+    #[test]
+    fn config_problems() {
+        let cfg: Config = serde_yaml_ng::from_str(
+            r#"
+tables:
+  __Auth: { decrypt: [password], deviation: DEV-2 }
+  tabSessions: { mask_columns: [sid], mask_patterns: { sessiondata: ['"csrf_token":"[0-9a-f]+"'] }, reason: "acak per sisi" }
+  tabA: { exclude: true }
+  tabB: { exclude_columns: [x], deviation: DEV-9 }
+  tabC: { exclude_columns: [x], deviation: DEV-7 }
+  tabD: { reason: "tanpa aturan" }
+  tabE: { mask_patterns: { x: ['a*', '('], y: [] }, reason: r }
+  "tab`F": { exclude: true, reason: r }
+"#,
+        )
+        .unwrap();
+        let p = cfg.problems(Some(DEVS));
+        let has = |s: &str| p.iter().any(|e| e.contains(s));
+        assert!(has("tabA: wajib reason"), "{p:?}");
+        assert!(has("tabB: deviation `DEV-9` tidak ada"));
+        assert!(has("tabC: deviation `DEV-7` sudah dicabut"));
+        assert!(has("tabD: tanpa aturan"));
+        assert!(has("mask_patterns.x `a*` cocok dengan string kosong"));
+        assert!(has("mask_patterns.x `(`"));
+        assert!(has("mask_patterns.y kosong"));
+        assert!(has("tab`F: nama tabel tidak valid"));
+        assert!(
+            !p.iter()
+                .any(|e| e.contains("__Auth") || e.contains("tabSessions")),
+            "{p:?}"
+        );
+        assert!(serde_yaml_ng::from_str::<Config>("tables: { tabX: { exclud: true } }").is_err());
+    }
+
+    #[test]
+    fn rule_decrypts_excludes_and_masks() {
+        const FKEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+        const TOKEN: &str = "gAAAAABlU_EAAAAAAAAAAAAAAAAAAAAAAE-VLv1LmmtoHIRfNyl-r0pd4BTUDge3N2cswX8ewqgIY9b0Ah0KnXkZwNY3R7WskQ==";
+        let r: TableRule = serde_yaml_ng::from_str(
+            r#"{ decrypt: [password], exclude_columns: [x], mask_columns: [sid, nul], mask_patterns: { data: ['"csrf_token":"[0-9a-f]+"'] }, reason: r }"#,
+        )
+        .unwrap();
+        let mut rows = vec![row(&[
+            ("password", Some(TOKEN)),
+            ("x", Some("1")),
+            ("sid", Some("abc")),
+            ("nul", None),
+            ("data", Some(r#"{"csrf_token":"12ab","user":"A"}"#)),
+        ])];
+        let mut notes = Vec::new();
+        apply_rule(&mut rows, &r, Some(FKEY), |m| notes.push(m));
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(
+            Value::Object(rows[0].values.clone()),
+            json!({"password": "research-secret", "sid": MASK, "nul": null,
+                   "data": r#"{<MASK>,"user":"A"}"#})
+        );
+        // Kunci salah: dilaporkan, tidak panik; tanpa kunci juga dilaporkan.
+        let mut rows = vec![row(&[("password", Some(TOKEN))])];
+        apply_rule(
+            &mut rows,
+            &r,
+            Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="),
+            |m| notes.push(m),
+        );
+        apply_rule(&mut rows, &r, None, |m| notes.push(m));
+        assert_eq!(notes.len(), 2, "{notes:?}");
+    }
+
+    fn labels() -> Labels<'static> {
+        Labels {
+            a: "oracle",
+            b: "karat",
+        }
+    }
+
+    fn cmp(
+        da: &Delta,
+        db_: &Delta,
+        cfg: &Config,
+        mut na: SideNorm,
+        mut nb: SideNorm,
+    ) -> Vec<String> {
+        compare([da, db_], cfg, [&mut na, &mut nb], None, labels())
+    }
+
+    #[test]
+    fn compare_normalizes_hash_names_and_reports_table_sets() {
+        let mut da = Delta::default();
+        let mut db_ = Delta::default();
+        da.tables.insert(
+            "tabKT Simple".into(),
+            TableDelta {
+                removed: vec![],
+                added: vec![row(&[
+                    ("name", Some("a1b2c3d4e5")),
+                    ("creation", Some("2026-12-08 10:00:00.000001")),
+                    ("qty", Some("1")),
+                ])],
+            },
+        );
+        db_.tables.insert(
+            "tabKT Simple".into(),
+            TableDelta {
+                removed: vec![],
+                added: vec![row(&[
+                    ("name", Some("9f8e7d6c5b")),
+                    ("creation", Some("2026-12-08 10:00:03.123456")),
+                    ("qty", Some("1")),
+                ])],
+            },
+        );
+        let cfg = Config::default();
+        let ok = cmp(&da, &db_, &cfg, SideNorm::default(), SideNorm::default());
+        assert!(ok.is_empty(), "{ok:?}");
+
+        // Isi berbeda dan tabel yang hanya berubah di satu sisi.
+        db_.tables.get_mut("tabKT Simple").unwrap().added[0]
+            .values
+            .insert("qty".into(), json!("2"));
+        da.tables.insert(
+            "tabVersion".into(),
+            TableDelta {
+                removed: vec![],
+                added: vec![row(&[("name", Some("q1w2e3r4t5"))])],
+            },
+        );
+        let lines = cmp(&da, &db_, &cfg, SideNorm::default(), SideNorm::default());
+        assert!(
+            lines
+                .iter()
+                .any(|l| l == "dbdiff: tabel berubah hanya di oracle: tabVersion"),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("qty") && l.contains("\"1\"") && l.contains("\"2\"")),
+            "{lines:?}"
+        );
+
+        // Tabel `exclude` tidak dilaporkan.
+        let cfg: Config =
+            serde_yaml_ng::from_str("tables: { tabVersion: { exclude: true, reason: r } }")
+                .unwrap();
+        db_.tables.get_mut("tabKT Simple").unwrap().added[0]
+            .values
+            .insert("qty".into(), json!("1"));
+        let lines = cmp(&da, &db_, &cfg, SideNorm::default(), SideNorm::default());
+        assert!(lines.is_empty(), "{lines:?}");
+    }
+
+    #[test]
+    fn compare_applies_side_masks() {
+        let mut da = Delta::default();
+        let mut db_ = Delta::default();
+        let mk = |ip: &str| TableDelta {
+            removed: vec![row(&[
+                ("name", Some("Administrator")),
+                ("last_ip", Some(ip)),
+            ])],
+            added: vec![],
+        };
+        da.tables.insert("tabUser".into(), mk("10.0.2.1"));
+        db_.tables.insert("tabUser".into(), mk("127.0.0.1"));
+        let mut na = SideNorm::default();
+        na.add_value_mask("10.0.2.1", "<CLIENT_IP>", crate::normalize::Bound::Ip);
+        let mut nb = SideNorm::default();
+        nb.add_value_mask("127.0.0.1", "<CLIENT_IP>", crate::normalize::Bound::Ip);
+        let lines = cmp(&da, &db_, &Config::default(), na, nb);
+        assert!(lines.is_empty(), "{lines:?}");
+    }
+
+    #[test]
+    fn karat_redis_only() {
+        assert_eq!(
+            karat_redis_addr("redis://127.0.0.1:6320").unwrap(),
+            KARAT_REDIS_ADDR
+        );
+        assert_eq!(
+            karat_redis_addr("redis://127.0.0.1:6320/0").unwrap(),
+            KARAT_REDIS_ADDR
+        );
+        assert!(karat_redis_addr("redis://127.0.0.1:6379").is_err());
+        assert!(karat_redis_addr("redis://127.0.0.1:13311").is_err());
+    }
+
+    #[tokio::test]
+    async fn karat_redis_flush_sends_eval_then_publish() {
+        use std::io::ErrorKind::WouldBlock;
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        let srv = tokio::spawn(async move {
+            let (s, _) = l.accept().await.unwrap();
+            let mut got = Vec::new();
+            let mut tmp = [0u8; 4096];
+            // Dua perintah: balas `:7` untuk EVAL, `:1` untuk PUBLISH.
+            for reply in [&b":7\r\n"[..], &b":1\r\n"[..]] {
+                let start = got.len();
+                loop {
+                    s.readable().await.unwrap();
+                    match s.try_read(&mut tmp) {
+                        Ok(n) => got.extend_from_slice(&tmp[..n]),
+                        Err(e) if e.kind() == WouldBlock => continue,
+                        Err(e) => panic!("{e}"),
+                    }
+                    let text = String::from_utf8_lossy(&got[start..]).into_owned();
+                    if (text.contains("EVAL") && text.ends_with("karat_m3s04|*\r\n"))
+                        || text.ends_with("{\"kind\":\"all\"}\r\n")
+                    {
+                        break;
+                    }
+                }
+                s.writable().await.unwrap();
+                s.try_write(reply).unwrap();
+            }
+            String::from_utf8_lossy(&got).into_owned()
+        });
+        assert_eq!(flush_karat_redis(&addr, "karat_m3s04").await.unwrap(), 7);
+        let sent = srv.await.unwrap();
+        assert!(sent.contains("$4\r\nEVAL\r\n"));
+        assert!(
+            sent.contains("$7\r\nPUBLISH\r\n$28\r\nkarat_m3s04|karat:invalidate\r\n$14\r\n{\"kind\":\"all\"}\r\n"),
+            "{sent}"
+        );
+        assert!(flush_karat_redis(&addr, "x|*").await.is_err());
+    }
+}

@@ -1,0 +1,27 @@
+# Aturan dbdiff (tahap S4, docs/m3/suite.md H6, docs/m3/plan.md M3-D13 butir 1-2). Bukan skenario: dilewati pemuat
+# skenario `karat-difftest`, divalidasi `--check` (crates/karat-difftest/src/dbdiff.rs: Config::problems).
+#
+# Per tabel (nama tabel MariaDB, mis. `tabKT Simple`):
+#   exclude: true          tabel tidak dibandingkan sama sekali
+#   exclude_columns: [..]  kolom dibuang dari kedua sisi
+#   mask_columns: [..]     nilai tidak-NULL diganti <MASK> (ada/tidaknya nilai tetap dibandingkan)
+#   mask_patterns: {kolom: [regex, ..]}  kecocokan regex diganti <MASK>
+#   decrypt: [..]          token Fernet `gAAAAA...` didekripsi dengan encryption_key bersama (M3-D17)
+#   reason / deviation     wajib salah satu; deviation = DEV-n terdaftar dan belum dicabut di docs/deviations.md
+#
+# Selain aturan ini, baris kedua sisi selalu dinormalisasi seperti db_check (nama hash <Hn>, timestamp <TSn>,
+# masker sisi <SID>/<CLIENT_IP>/<DB>/<UNIQ>). Aturan baru hanya untuk nilai yang acak per tulis atau beda yang
+# tercatat sebagai deviasi; jangan menambah aturan supaya selisih perilaku hilang.
+tables:
+  __Auth:
+    # utils/password.py: encrypt (Fernet, IV acak per tulis) untuk field Password terenkripsi (encrypted = 1),
+    # passlibctx.hash (salt acak) untuk password login (encrypted = 0).
+    decrypt: [password]
+    mask_patterns:
+      password: ['^\$pbkdf2-sha256\$[0-9]+\$[^$]+\$[^$]+$']
+    reason: "IV Fernet dan salt pbkdf2 acak per tulis; isi terenkripsi dibandingkan setelah dekripsi"
+  tabSessions:
+    # sessions.py: Session.start (csrf_token = frappe.generate_hash()); sid sudah disamarkan <SID> dari cookie.
+    mask_patterns:
+      sessiondata: ["'csrf_token': '[0-9a-f]+'", '"csrf_token": "[0-9a-f]+"']
+    reason: "csrf_token sesi acak per login (sessions.py: Session.start)"

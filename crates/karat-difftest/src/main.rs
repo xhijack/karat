@@ -7,17 +7,32 @@
 //!   tepat setelah pemulihan DB oleh script.
 //! - `karat-difftest gen [--check]`: generator matriks `scenarios/read/filter/` (docs/m2/plan.md S10) dan meta semua
 //!   DocType `scenarios/read/meta/` (S14).
+//! - `karat-difftest dbdiff`: dbdiff penuh dua DB (H6, M3-D13 butir 2): checksum semua tabel lalu isi tabel yang
+//!   berbeda, dengan aturan `scenarios/write/dbdiff.yaml`.
+//! - `karat-difftest parallel --target oracle|karat --variant p1 [--n 50]`: uji naming serentak (H9, M3-D13 butir 3).
+//!
+//! Pemuatan skenario (handoff gelombang 1 ke S4): dengan `--only`, file yang gagal di-parse atau gagal validasi hanya
+//! fatal bila termasuk pilihan; `--check` dan run tanpa `--only` tetap fatal untuk semua file.
 
 use anyhow::{Context, bail};
-use clap::{Args, Parser, Subcommand};
-use karat_difftest::db::{options_from_site, options_from_url};
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use karat_difftest::db::{self, options_from_site, options_from_url};
+use karat_difftest::dbdiff;
+use karat_difftest::diff::Labels;
 use karat_difftest::generator::{self, Spec as GenSpec};
 use karat_difftest::http::Target;
+use karat_difftest::parallel::{self, Variant};
 use karat_difftest::property::{self, LiveJudge, Spec};
 use karat_difftest::report::{ReadTally, Summary, is_gating, render};
-use karat_difftest::runner::{Config, Runner};
-use karat_difftest::scenario::{ValidateCtx, deviation_refs, load_all, milestone_rank, validate};
-use std::path::PathBuf;
+use karat_difftest::runner::{
+    CacheFlush, Config, DbDiffPolicy, JobsProbe, Options, ResetDb, ResetSetup, ResetSide, Runner,
+};
+use karat_difftest::scenario::{
+    GENERATED_MARK, Loaded, PROPERTY_DIR, Scenario, ValidateCtx, deviation_refs, milestone_rank,
+    validate,
+};
+use sqlx::mysql::MySqlConnectOptions;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -46,6 +61,44 @@ struct Cli {
     /// menentukan exit code. Diabaikan pada --self-check (semua wajib lulus terhadap oracle).
     #[arg(long, value_name = "Mn")]
     milestone: Option<String>,
+    #[command(flatten)]
+    sides: SideArgs,
+    /// Self-check: kedua sisi oracle (bawaan) atau kedua sisi Karat (`karat`: menguji harness, mis. `isolation:
+    /// reset`, tanpa menyentuh oracle).
+    #[arg(long, value_enum, default_value_t = SelfTarget::Oracle, requires = "self_check")]
+    self_check_target: SelfTarget,
+    /// dbdiff skenario (H6): `auto` = `write/**` dan `db_diff: auto`; `all` = semua skenario kecuali `db_diff: off`.
+    #[arg(long, value_enum, env = "DIFFTEST_DBDIFF", default_value_t = DbDiffPolicy::Auto)]
+    db_diff: DbDiffPolicy,
+    /// Dokumen deviasi untuk memeriksa rujukan `deviation`.
+    #[arg(long, default_value = "docs/deviations.md")]
+    deviations: PathBuf,
+    /// Tulis respons ternormalisasi per langkah ke direktori ini.
+    #[arg(long, value_name = "DIR")]
+    dump: Option<PathBuf>,
+    /// Ulangi seluruh suite (dan property test) N kali (uji determinisme).
+    #[arg(long, default_value_t = 1)]
+    repeat: u32,
+    /// Batas waktu per request (detik).
+    #[arg(long, default_value_t = 60)]
+    timeout: u64,
+    /// Property test filter (M2-D15): N kasus sah oracle vs sisi B, sebelum skenario. 0 = tidak.
+    #[arg(long, value_name = "N", default_value_t = 0)]
+    property: u32,
+    /// Seed property test (hex 1-64 digit, atau `random`); bawaan dari spesifikasi.
+    #[arg(long, value_name = "HEX", env = "KARAT_PROPTEST_SEED")]
+    seed: Option<String>,
+    /// Spesifikasi property test (bawaan `<ROOT>/property/filters.yaml`).
+    #[arg(long, value_name = "FILE")]
+    property_spec: Option<PathBuf>,
+    /// Hanya property test (tanpa skenario).
+    #[arg(long)]
+    property_only: bool,
+}
+
+/// Alamat dan database kedua sisi (dipakai run skenario, `dbdiff`, dan `parallel`).
+#[derive(Args, Debug, Clone)]
+struct SideArgs {
     #[arg(
         long,
         env = "DIFFTEST_ORACLE_URL",
@@ -74,30 +127,57 @@ struct Cli {
         default_value = "var/sites-difftest"
     )]
     karat_sites: PathBuf,
-    /// Dokumen deviasi untuk memeriksa rujukan `deviation`.
-    #[arg(long, default_value = "docs/deviations.md")]
-    deviations: PathBuf,
-    /// Tulis respons ternormalisasi per langkah ke direktori ini.
-    #[arg(long, value_name = "DIR")]
-    dump: Option<PathBuf>,
-    /// Ulangi seluruh suite (dan property test) N kali (uji determinisme).
-    #[arg(long, default_value_t = 1)]
-    repeat: u32,
-    /// Batas waktu per request (detik).
-    #[arg(long, default_value_t = 60)]
-    timeout: u64,
-    /// Property test filter (M2-D15): N kasus sah oracle vs sisi B, sebelum skenario. 0 = tidak.
-    #[arg(long, value_name = "N", default_value_t = 0)]
-    property: u32,
-    /// Seed property test (hex 1-64 digit, atau `random`); bawaan dari spesifikasi.
-    #[arg(long, value_name = "HEX", env = "KARAT_PROPTEST_SEED")]
-    seed: Option<String>,
-    /// Spesifikasi property test (bawaan `<ROOT>/property/filters.yaml`).
-    #[arg(long, value_name = "FILE")]
-    property_spec: Option<PathBuf>,
-    /// Hanya property test (tanpa skenario).
-    #[arg(long)]
-    property_only: bool,
+}
+
+impl SideArgs {
+    fn oracle_db(&self) -> anyhow::Result<Option<MySqlConnectOptions>> {
+        Ok(self
+            .oracle_db
+            .as_deref()
+            .map(options_from_url)
+            .transpose()?)
+    }
+
+    /// `--karat-db`, atau config site `--karat-sites`/`--karat-host` (`None` bila tidak terbaca).
+    fn karat_db(&self) -> anyhow::Result<Option<MySqlConnectOptions>> {
+        Ok(match &self.karat_db {
+            Some(url) => Some(options_from_url(url)?),
+            None => options_from_site(&self.karat_sites, &self.karat_host).ok(),
+        })
+    }
+
+    fn karat(&self, label: &str) -> anyhow::Result<Target> {
+        Ok(Target::new(label, &self.karat_url, &self.karat_host)?)
+    }
+
+    fn oracle(&self, label: &str) -> anyhow::Result<Target> {
+        Ok(Target::new(label, &self.oracle_url, &self.oracle_host)?)
+    }
+
+    /// Kunci `common_site_config.json`/`site_config.json` site Karat (string).
+    fn karat_site_value(&self, key: &str) -> Option<String> {
+        let read = |p: PathBuf| -> Option<serde_json::Map<String, serde_json::Value>> {
+            serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()
+        };
+        let mut conf = read(self.karat_sites.join("common_site_config.json")).unwrap_or_default();
+        conf.extend(
+            read(
+                self.karat_sites
+                    .join(&self.karat_host)
+                    .join("site_config.json"),
+            )
+            .unwrap_or_default(),
+        );
+        conf.get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum SelfTarget {
+    Oracle,
+    Karat,
 }
 
 #[derive(Subcommand, Debug)]
@@ -105,6 +185,45 @@ enum Cmd {
     /// Bangkitkan skenario matriks operator × fieldtype (`scenarios/read/filter/`) dan meta semua DocType
     /// (`scenarios/read/meta/`).
     Gen(GenArgs),
+    /// dbdiff penuh (H6): bandingkan seluruh isi DB oracle dan Karat (checksum, lalu isi tabel yang berbeda).
+    Dbdiff(DbdiffArgs),
+    /// Uji naming serentak (H9, M3-D13): N insert bersamaan ke satu kunci seri, periksa nama dan `tabSeries`.
+    Parallel(ParallelArgs),
+}
+
+#[derive(Args, Debug)]
+struct DbdiffArgs {
+    #[command(flatten)]
+    sides: SideArgs,
+    /// Direktori skenario (aturan `write/dbdiff.yaml`).
+    #[arg(long, default_value = "scenarios")]
+    root: PathBuf,
+    #[arg(long, default_value = "docs/deviations.md")]
+    deviations: PathBuf,
+}
+
+#[derive(Args, Debug)]
+struct ParallelArgs {
+    #[command(flatten)]
+    sides: SideArgs,
+    /// Server sasaran.
+    #[arg(long, value_enum)]
+    target: ParallelTarget,
+    /// Varian (boleh diulang).
+    #[arg(long, value_enum, required = true)]
+    variant: Vec<Variant>,
+    /// Jumlah request serentak.
+    #[arg(long, default_value_t = 50)]
+    n: usize,
+    /// Batas waktu per request (detik).
+    #[arg(long, default_value_t = 60)]
+    timeout: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum ParallelTarget {
+    Oracle,
+    Karat,
 }
 
 #[derive(Args, Debug)]
@@ -127,6 +246,8 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let res = match &cli.cmd {
         Some(Cmd::Gen(args)) => run_gen(args),
+        Some(Cmd::Dbdiff(args)) => run_dbdiff(args),
+        Some(Cmd::Parallel(args)) => run_parallel(args),
         None => run(&cli),
     };
     match res {
@@ -197,16 +318,40 @@ fn run_gen(args: &GenArgs) -> anyhow::Result<bool> {
 }
 
 fn run(cli: &Cli) -> anyhow::Result<bool> {
-    let all = load_all(&cli.root)?;
+    let (all, broken) = load_scenarios(&cli.root)?;
     let ctx = ValidateCtx {
         deviations_doc: std::fs::read_to_string(&cli.deviations).ok(),
     };
-    let problems = validate(&all, &ctx);
+    // `--only`: hanya file pilihan yang fatal (handoff gelombang 1); `--check` selalu global.
+    let scoped = !cli.only.is_empty() && !cli.check;
+    let picked = |rel: &str| !scoped || cli.only.iter().any(|o| rel.contains(o.as_str()));
+    let mut problems: Vec<String> = broken
+        .iter()
+        .filter(|(rel, _)| picked(rel))
+        .map(|(_, e)| e.clone())
+        .collect();
+    let chosen: Vec<Loaded> = all
+        .iter()
+        .filter(|l| picked(&l.rel) || picked(&l.scenario.name))
+        .cloned()
+        .collect();
+    problems.extend(validate(&chosen, &ctx));
+    let dbdiff_cfg = dbdiff::Config::load(&cli.root).map_err(anyhow::Error::msg)?;
+    problems.extend(
+        dbdiff_cfg
+            .problems(ctx.deviations_doc.as_deref())
+            .into_iter()
+            .map(|p| format!("{}: {p}", cli.root.join(dbdiff::CONFIG_FILE).display())),
+    );
     if !problems.is_empty() {
         for p in &problems {
             eprintln!("{p}");
         }
         bail!("{} masalah di skenario", problems.len());
+    }
+    let skipped = broken.len() - broken.iter().filter(|(rel, _)| picked(rel)).count();
+    if skipped > 0 {
+        eprintln!("peringatan: {skipped} file skenario di luar --only gagal dimuat (diabaikan)");
     }
     let spec_path = cli
         .property_spec
@@ -215,6 +360,11 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
     if cli.check {
         let steps: usize = all.iter().map(|l| l.scenario.steps.len()).sum();
         println!("{} skenario valid ({steps} langkah)", all.len());
+        println!(
+            "aturan dbdiff valid: {} ({} tabel)",
+            cli.root.join(dbdiff::CONFIG_FILE).display(),
+            dbdiff_cfg.tables.len()
+        );
         println!("{}", ReadTally::from_loaded(&all).render(false));
         for (dev, steps) in deviation_refs(&all) {
             println!("{dev}: {} langkah ({})", steps.len(), steps.join(", "));
@@ -233,7 +383,7 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
         }
         return Ok(true);
     }
-    let selected: Vec<_> = all
+    let selected: Vec<_> = chosen
         .iter()
         .filter(|l| cli.only.is_empty() || cli.only.iter().any(|o| l.scenario.name.contains(o)))
         .collect();
@@ -250,20 +400,18 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
         }
     };
 
-    let oracle = Target::new("oracle", &cli.oracle_url, &cli.oracle_host)?;
-    let oracle_db = cli.oracle_db.as_deref().map(options_from_url).transpose()?;
-    let (karat, karat_db) = if cli.self_check {
-        (
-            Target::new("oracle#2", &cli.oracle_url, &cli.oracle_host)?,
-            oracle_db.clone(),
-        )
+    let sides = &cli.sides;
+    let karat_self = cli.self_check && cli.self_check_target == SelfTarget::Karat;
+    let oracle_db = sides.oracle_db()?;
+    let (oracle, a_db) = if karat_self {
+        (sides.karat("karat")?, sides.karat_db()?)
     } else {
-        let t = Target::new("karat", &cli.karat_url, &cli.karat_host)?;
-        let db = match &cli.karat_db {
-            Some(url) => Some(options_from_url(url)?),
-            None => options_from_site(&cli.karat_sites, &cli.karat_host).ok(),
-        };
-        (t, db)
+        (sides.oracle("oracle")?, oracle_db.clone())
+    };
+    let (karat, karat_db) = match (cli.self_check, karat_self) {
+        (true, true) => (sides.karat("karat#2")?, a_db.clone()),
+        (true, false) => (sides.oracle("oracle#2")?, oracle_db.clone()),
+        _ => (sides.karat("karat")?, sides.karat_db()?),
     };
     let run_id = format!(
         "{}",
@@ -274,7 +422,9 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
     );
     println!(
         "difftest {}: {} ({}) vs {} ({}), {} skenario, run {run_id}",
-        if cli.self_check {
+        if karat_self {
+            "self-check Karat"
+        } else if cli.self_check {
             "self-check"
         } else {
             "oracle vs Karat"
@@ -290,10 +440,20 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
     {
         println!("milestone gerbang: {m} (skenario di atasnya tidak menentukan exit code)");
     }
+    let reset = reset_setup(cli, karat_self, &oracle_db, &a_db, &karat_db)?;
+    match &reset {
+        Some(r) => println!(
+            "isolation: reset: pristine {} (sisi A: {}, sisi B: {})",
+            r.pristine,
+            describe_side(&r.sides[0]),
+            describe_side(&r.sides[1])
+        ),
+        None => println!("isolation: reset: tidak dikonfigurasi (DIFFTEST_RESET)"),
+    }
     let cfg = Config {
         a: oracle,
         b: karat,
-        a_db: oracle_db.clone(),
+        a_db,
         b_db: karat_db,
         dump_dir: cli.dump.clone(),
         run_id,
@@ -303,7 +463,19 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let mut runner = Runner::new(cfg);
+    let mut opts = Options::from_env(&cfg.run_id);
+    opts.db_diff = cli.db_diff;
+    opts.dbdiff_cfg = std::sync::Arc::new(dbdiff_cfg);
+    opts.reset = reset;
+    if karat_self {
+        // Tidak ada oracle di run ini: tanpa antrean job RQ; kunci enkripsi dari config site Karat.
+        opts.jobs = JobsProbe::Off;
+        opts.oracle_compose = None;
+        if opts.encryption_key.is_none() {
+            opts.encryption_key = sides.karat_site_value("encryption_key");
+        }
+    }
+    let mut runner = Runner::with_options(cfg, opts);
     let mut ok = true;
 
     if cli.property > 0 {
@@ -380,4 +552,283 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
     }
     println!("\n{}", summary.render());
     Ok(summary.ok() && ok)
+}
+
+/// File skenario yang gagal dimuat: `(path relatif tanpa ekstensi, pesan)`.
+type Broken = Vec<(String, String)>;
+
+/// Muat semua skenario seperti `scenario::load_all`, kecuali aturan dbdiff (`write/dbdiff.yaml`), tanpa berhenti
+/// di file pertama yang gagal: kegagalan dikembalikan sebagai `(path relatif, pesan)`.
+fn load_scenarios(root: &Path) -> anyhow::Result<(Vec<Loaded>, Broken)> {
+    let mut files: Vec<PathBuf> = walkdir::WalkDir::new(root)
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()
+        .with_context(|| format!("gagal menelusuri {}", root.display()))?
+        .into_iter()
+        .map(walkdir::DirEntry::into_path)
+        .filter(|p| matches!(p.extension().and_then(|e| e.to_str()), Some("yaml" | "yml")))
+        .filter(|p| {
+            p.strip_prefix(root).map_or(true, |r| {
+                !r.starts_with(PROPERTY_DIR) && r != Path::new(dbdiff::CONFIG_FILE)
+            })
+        })
+        .collect();
+    files.sort();
+    let mut loaded = Vec::new();
+    let mut broken = Vec::new();
+    for path in files {
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .with_extension("")
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("/");
+        let parsed = std::fs::read_to_string(&path)
+            .map_err(|e| format!("gagal membaca {}: {e}", path.display()))
+            .and_then(|text| {
+                serde_yaml_ng::from_str::<Scenario>(&text)
+                    .map(|sc| (sc, text.starts_with(GENERATED_MARK)))
+                    .map_err(|e| format!("skenario tidak valid {}: {e}", path.display()))
+            });
+        match parsed {
+            Ok((scenario, generated)) => loaded.push(Loaded {
+                path,
+                rel,
+                scenario,
+                generated,
+            }),
+            Err(e) => broken.push((rel, e)),
+        }
+    }
+    Ok((loaded, broken))
+}
+
+/// `isolation: reset` dari env (H8): `DIFFTEST_RESET=all` (pemulihan oracle diizinkan, diset `scripts/difftest.sh`
+/// saat `DIFFTEST_RESTORE=all`), `karat` (hanya sisi Karat; sisi oracle `TIDAK-DIJALANKAN`), kosong/`0` = tidak.
+/// DB pristine `DIFFTEST_PRISTINE_DB` (bawaan `karat_pristine`) di server MariaDB yang sama, koneksi admin
+/// `DIFFTEST_ADMIN_DB` atau URL `--oracle-db` dengan database diganti pristine.
+fn reset_setup(
+    cli: &Cli,
+    karat_self: bool,
+    oracle_db: &Option<MySqlConnectOptions>,
+    a_db: &Option<MySqlConnectOptions>,
+    b_db: &Option<MySqlConnectOptions>,
+) -> anyhow::Result<Option<ResetSetup>> {
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let mode = env("DIFFTEST_RESET").unwrap_or_default();
+    let allow_oracle = match mode.as_str() {
+        "" | "0" | "off" => return Ok(None),
+        "all" => true,
+        "karat" => false,
+        other => bail!("DIFFTEST_RESET=`{other}` tidak dikenal (all, karat, 0)"),
+    };
+    let pristine = env("DIFFTEST_PRISTINE_DB").unwrap_or_else(|| "karat_pristine".to_owned());
+    let admin = match env("DIFFTEST_ADMIN_DB") {
+        Some(url) => options_from_url(&url)?,
+        None => oracle_db
+            .clone()
+            .context("DIFFTEST_RESET butuh --oracle-db atau DIFFTEST_ADMIN_DB (user dengan akses DB pristine)")?,
+    }
+    .database(&pristine);
+    let same_server = |o: &MySqlConnectOptions| {
+        o.get_host() == admin.get_host() && o.get_port() == admin.get_port()
+    };
+    let karat_side = |o: &Option<MySqlConnectOptions>| -> Result<ResetSide, String> {
+        let o = o.as_ref().ok_or("database Karat tidak dikonfigurasi")?;
+        if !same_server(o) {
+            return Err("DB Karat tidak di server MariaDB yang sama dengan DB pristine".to_owned());
+        }
+        let db = db::database_name(o).ok_or("nama DB Karat tidak ada")?;
+        let url = cli
+            .sides
+            .karat_site_value("redis_cache")
+            .ok_or("redis_cache tidak ada di config site Karat")?;
+        let addr = dbdiff::karat_redis_addr(&url)?;
+        Ok(ResetSide {
+            db: db.clone(),
+            flush: CacheFlush::KaratRedis { addr, db },
+        })
+    };
+    let oracle_side = |o: &Option<MySqlConnectOptions>| -> Result<ResetSide, String> {
+        if !allow_oracle {
+            return Err(
+                "oracle hidup: pemulihan oracle tidak diizinkan (butuh DIFFTEST_RESTORE=all / DIFFTEST_RESET=all)"
+                    .to_owned(),
+            );
+        }
+        let o = o.as_ref().ok_or("--oracle-db tidak ada")?;
+        if !same_server(o) {
+            return Err(
+                "DB oracle tidak di server MariaDB yang sama dengan DB pristine".to_owned(),
+            );
+        }
+        let db = db::database_name(o).ok_or("nama DB oracle tidak ada")?;
+        let project = env("DIFFTEST_ORACLE_COMPOSE")
+            .unwrap_or_else(|| karat_difftest::oracle_jobs::DEFAULT_ORACLE_COMPOSE.to_owned());
+        Ok(ResetSide {
+            db,
+            flush: CacheFlush::OracleCompose(project),
+        })
+    };
+    let sides = if karat_self {
+        [karat_side(a_db), karat_side(b_db)]
+    } else {
+        [oracle_side(a_db), karat_side(b_db)]
+    };
+    Ok(Some(ResetSetup {
+        admin: ResetDb::Mysql(Box::new(admin)),
+        pristine,
+        sides,
+    }))
+}
+
+fn describe_side(s: &Result<ResetSide, String>) -> String {
+    match s {
+        Ok(side) => side.db.clone(),
+        Err(e) => format!("tidak: {e}"),
+    }
+}
+
+/// `karat-difftest dbdiff`: dbdiff penuh (H6) DB `--oracle-db` vs DB Karat.
+fn run_dbdiff(args: &DbdiffArgs) -> anyhow::Result<bool> {
+    let cfg = dbdiff::Config::load(&args.root).map_err(anyhow::Error::msg)?;
+    let doc = std::fs::read_to_string(&args.deviations).ok();
+    let p = cfg.problems(doc.as_deref());
+    if !p.is_empty() {
+        bail!(
+            "{}: {}",
+            args.root.join(dbdiff::CONFIG_FILE).display(),
+            p.join("; ")
+        );
+    }
+    let a = args
+        .sides
+        .oracle_db()?
+        .context("dbdiff butuh --oracle-db (DIFFTEST_ORACLE_DB)")?;
+    let b = args
+        .sides
+        .karat_db()?
+        .context("dbdiff butuh --karat-db atau config site --karat-sites")?;
+    let key = std::env::var("DIFFTEST_ENCRYPTION_KEY")
+        .ok()
+        .filter(|k| !k.is_empty())
+        .or_else(|| args.sides.karat_site_value("encryption_key"));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let rep = rt.block_on(async {
+        let mut ca = db::connect(&a).await?;
+        let mut cb = db::connect(&b).await?;
+        let origin = |t: &str| format!("http://{t}");
+        let (oa, ob) = (
+            origin(&args.sides.oracle_host),
+            origin(&args.sides.karat_host),
+        );
+        let norms = dbdiff::full_side_norms(
+            [&mut ca, &mut cb],
+            [
+                (&args.sides.oracle_host, &oa),
+                (&args.sides.karat_host, &ob),
+            ],
+        )
+        .await?;
+        dbdiff::full(
+            [&mut ca, &mut cb],
+            &cfg,
+            norms,
+            key.as_deref(),
+            Labels {
+                a: "oracle",
+                b: "karat",
+            },
+        )
+        .await
+    })?;
+    println!(
+        "dbdiff penuh {} vs {}: {} tabel, berbeda {}, dikecualikan aturan {}",
+        db::database_name(&a).unwrap_or_default(),
+        db::database_name(&b).unwrap_or_default(),
+        rep.tables,
+        rep.differing.len(),
+        rep.excluded.len()
+    );
+    if !rep.excluded.is_empty() {
+        println!("  dikecualikan: {}", rep.excluded.join(", "));
+    }
+    for l in &rep.lines {
+        println!("  {l}");
+    }
+    println!("  => dbdiff {}", if rep.ok() { "LULUS" } else { "GAGAL" });
+    Ok(rep.ok())
+}
+
+/// `karat-difftest parallel` (H9).
+fn run_parallel(args: &ParallelArgs) -> anyhow::Result<bool> {
+    if args.n == 0 {
+        bail!("--n harus > 0");
+    }
+    let (target, conn_opts) = match args.target {
+        ParallelTarget::Oracle => (
+            args.sides.oracle("oracle")?,
+            args.sides
+                .oracle_db()?
+                .context("parallel --target oracle butuh --oracle-db")?,
+        ),
+        ParallelTarget::Karat => (
+            args.sides.karat("karat")?,
+            args.sides
+                .karat_db()?
+                .context("parallel --target karat butuh --karat-db atau --karat-sites")?,
+        ),
+    };
+    let restore_all = std::env::var("DIFFTEST_RESTORE").is_ok_and(|v| v == "all");
+    let uniq = format!(
+        "{}{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
+        std::process::id() % 1000
+    );
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    let mut ok = true;
+    for v in &args.variant {
+        let plan = v.plan(&uniq);
+        // Counter seri bawaan (KT-, KTS-) oracle hanya boleh ditulis di jendela berpemulihan (M3-D13, suite.md 2.5).
+        if args.target == ParallelTarget::Oracle && *v != Variant::P2 && !restore_all {
+            println!(
+                "parallel {} oracle: TIDAK-DIJALANKAN: menulis counter bawaan `{}` oracle, butuh DIFFTEST_RESTORE=all",
+                v.label(),
+                plan.key
+            );
+            ok = false;
+            continue;
+        }
+        let rep = rt.block_on(async {
+            let mut conn = db::connect(&conn_opts).await.map_err(|e| e.to_string())?;
+            parallel::run(
+                &plan,
+                &target,
+                &mut conn,
+                args.n,
+                Duration::from_secs(args.timeout),
+            )
+            .await
+        });
+        match rep {
+            Ok(r) => {
+                print!("{}", r.render());
+                ok &= r.verdict.ok();
+            }
+            Err(e) => {
+                println!("parallel {}: GAGAL: {e}", v.label());
+                ok = false;
+            }
+        }
+    }
+    Ok(ok)
 }

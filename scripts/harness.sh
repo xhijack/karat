@@ -120,6 +120,13 @@ flush_karat_redis() {
   echo "Redis Karat: $n kunci $db|* dihapus"
 }
 
+# flush_oracle_cache: FLUSHALL redis-cache oracle (sesi, user_settings, cache dokumen/meta Frappe, dan ClientCache
+# worker lewat CLIENT TRACKING). Memutus semua sesi oracle: hanya di jendela pemulihan (restore_oracle, atau runner
+# difftest untuk `isolation: reset` bila DIFFTEST_RESET=all).
+flush_oracle_cache() {
+  "${compose[@]}" exec -T redis-cache redis-cli FLUSHALL >/dev/null
+}
+
 # SPEC "Cara kerja difftest" langkah 2: snapshot ke DB oracle, lalu redis-cache oracle dikosongkan
 # (sesi, user_settings, dan cache meta Frappe hidup di sana).
 restore_oracle() {
@@ -130,7 +137,42 @@ restore_oracle() {
   _mariadb_root -e "DROP DATABASE IF EXISTS \`$db\`;
     CREATE DATABASE \`$db\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
   gunzip -c fixtures/snapshot.sql.gz | _mariadb_root "$db"
-  "${compose[@]}" exec -T redis-cache redis-cli FLUSHALL >/dev/null
+  flush_oracle_cache
+}
+
+# --- DB pristine untuk `isolation: reset` (docs/m3/plan.md S4 H8, docs/m3/suite.md 2.3 opsi C) -----------------
+# Snapshot murni di server MariaDB oracle (127.0.0.1:3320), sumber `DELETE` + `INSERT … SELECT` lintas database
+# untuk DB oracle dan DB Karat sebelum skenario `isolation: reset`. Komentar DB `snapshot:<sha256 snapshot.sql.gz>`
+# menandai isinya; DB dibangun ulang (±45 detik) hanya bila sha berubah. Nama wajib memuat `pristine`, karena DB
+# dengan nama itu dihapus lalu dibuat ulang.
+PRISTINE_DB="${DIFFTEST_PRISTINE_DB:-karat_pristine}"
+
+# snapshot_sha: sha256 fixtures/snapshot.sql.gz (penanda isi DB pristine).
+snapshot_sha() {
+  sha256sum fixtures/snapshot.sql.gz | cut -d' ' -f1
+}
+
+# ensure_pristine_db [DB]: pastikan DB pristine (bawaan $PRISTINE_DB) berisi snapshot saat ini.
+ensure_pristine_db() {
+  local db="${1:-$PRISTINE_DB}" want have
+  _check_db_name "$db" || return 1
+  case "$db" in
+    *pristine*) ;;
+    *) echo "menolak DB pristine '$db': nama wajib memuat 'pristine'" >&2; return 1 ;;
+  esac
+  want="snapshot:$(snapshot_sha)"
+  have="$(_mariadb_root -N -B -e "SELECT SCHEMA_COMMENT FROM information_schema.SCHEMATA
+    WHERE SCHEMA_NAME = '$db'")" || return 1
+  if [ "$have" = "$want" ]; then
+    echo "DB pristine $db sesuai snapshot ($want)"
+    return 0
+  fi
+  echo "bangun DB pristine $db dari fixtures/snapshot.sql.gz ($want)"
+  # Komentar baru ditulis setelah impor selesai: impor yang terputus tidak pernah dianggap pristine.
+  _mariadb_root -e "DROP DATABASE IF EXISTS \`$db\`;
+    CREATE DATABASE \`$db\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci COMMENT 'impor';" || return 1
+  gunzip -c fixtures/snapshot.sql.gz | _mariadb_root "$db" || return 1
+  _mariadb_root -e "ALTER DATABASE \`$db\` COMMENT '$want';"
 }
 
 # restore_karat_db DB SITES_DIR: hapus DB lalu biarkan scripts/karat-env.sh memulihkannya dari

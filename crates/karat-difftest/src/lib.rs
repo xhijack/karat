@@ -5,6 +5,7 @@
 //! normalisasi. Format skenario, normalisasi, dan cara menjalankan: `docs/difftest.md`.
 
 pub mod db;
+pub mod dbdiff;
 pub mod diff;
 pub mod encode;
 #[path = "gen.rs"]
@@ -12,6 +13,8 @@ pub mod generator;
 pub mod http;
 pub mod ignore;
 pub mod normalize;
+pub mod oracle_jobs;
+pub mod parallel;
 pub mod path;
 pub mod property;
 pub mod report;

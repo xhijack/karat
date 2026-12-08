@@ -1,0 +1,39 @@
+# Harness M3 (tahap S4, docs/m3/suite.md H8, docs/m3/plan.md M3-D12): `isolation: reset` memulihkan tabel yang
+# berubah dari DB pristine (`scripts/harness.sh: ensure_pristine_db`) dan mengosongkan cache sisi sebelum login,
+# sehingga counter seri bawaan berangkat dari snapshot di kedua sisi. Self-check berjalan berurutan: reset, semua
+# langkah sisi A, reset, semua langkah sisi B, lalu perbandingan per langkah.
+# - KT Series `naming_series: KT-.####` (`model/naming.py: make_autoname` -> `getseries`): counter `KT-` di snapshot
+#   = 2, jadi nama dokumen pertama KT-0003 dan kedua KT-0004 di kedua sisi; nama dibandingkan literal.
+# - Tanpa pemulihan (oracle hidup, `DIFFTEST_RESTORE` bukan `all`) skenario ini TIDAK-DIJALANKAN dan dihitung gagal:
+#   counter bawaan oracle hidup tidak boleh disentuh.
+name: write/harness/reset_isolation
+as: Administrator
+milestone: M3
+isolation: reset
+db_diff: auto
+vars: { title: "e2e-${uniq}-reset" }
+steps:
+  - name: KT Series pertama memakai counter KT- snapshot
+    request:
+      method: POST
+      path: /api/resource/KT Series
+      json: { title: "${title}-1", naming_series: "KT-.####" }
+    expect_same: [status, body, raw]
+    capture: { n1: body.data.name }
+    db_check:
+      - { table: tabSeries, where: "name = 'KT-'" }
+      - { table: tabKT Series, where: "name = '${n1}'" }
+
+  - name: KT Series kedua melanjutkan counter
+    request:
+      method: POST
+      path: /api/resource/KT Series
+      json: { title: "${title}-2", naming_series: "KT-.####" }
+    expect_same: [status, body, raw]
+    capture: { n2: body.data.name }
+    db_check:
+      - { table: tabSeries, where: "name = 'KT-'" }
+
+  - name: baca dokumen kedua
+    request: { method: GET, path: "/api/resource/KT Series/${n2}" }
+    expect_same: [status, body, raw]
