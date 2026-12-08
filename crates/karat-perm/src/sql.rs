@@ -6,6 +6,7 @@
 //! statis dengan nilai bind ditulis langsung ([`pluck`]). Nilai selalu menjadi parameter bind. Dulu modul ini
 //! merangkai identifier dinamis dengan `format!` (temuan review RULE2-7); `tests::tanpa_sql_dirangkai` menjaganya.
 
+use crate::cache;
 use karat_core::model::is_query_core_doctype;
 use karat_core::{Ctx, FrappeResult, Value};
 use sea_query::{Alias, Expr, ExprTrait, Order, Query, SelectStatement};
@@ -105,6 +106,56 @@ pub(crate) fn py_str(v: &Value) -> String {
         Value::Json(serde_json::Value::Null) => "None".to_owned(),
         Value::Json(j) => j.to_string(),
     }
+}
+
+/// Bacaan data sumber cache lintas request (role, User Permission; M3-D5): lewat koneksi lepas autocommit
+/// (`karat_db::detached`, di luar transaksi request) kecuali request ini sudah [`cache::bypass`].
+pub(crate) async fn config_rows(
+    ctx: &mut Ctx,
+    sql: &str,
+    params: &[Value],
+) -> FrappeResult<Vec<karat_db::Row>> {
+    if cache::bypassed(ctx) {
+        return Ok(karat_db::sql(&mut ctx.db, sql, params).await?);
+    }
+    Ok(karat_db::detached::sql(&ctx.site, &mut ctx.db, sql, params).await?)
+}
+
+/// [`config_rows`] untuk statement sea-query.
+pub(crate) async fn config_select(
+    ctx: &mut Ctx,
+    stmt: &SelectStatement,
+) -> FrappeResult<Vec<karat_db::Row>> {
+    let (sql, params) = karat_db::qb::build(stmt)?;
+    config_rows(ctx, &sql, &params).await
+}
+
+/// [`pluck`] lewat [`config_rows`].
+pub(crate) async fn config_pluck(
+    ctx: &mut Ctx,
+    sql: &str,
+    params: &[Value],
+) -> FrappeResult<Vec<String>> {
+    Ok(first_column(config_rows(ctx, sql, params).await?))
+}
+
+/// [`pluck_stmt`] lewat [`config_select`].
+pub(crate) async fn config_pluck_stmt(
+    ctx: &mut Ctx,
+    stmt: &SelectStatement,
+) -> FrappeResult<Vec<String>> {
+    Ok(first_column(config_select(ctx, stmt).await?))
+}
+
+/// [`exists`] lewat [`config_select`].
+pub(crate) async fn config_exists(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeResult<bool> {
+    let stmt = Query::select()
+        .column("name")
+        .from(table(doctype))
+        .and_where(Expr::col("name").eq(name))
+        .limit(1)
+        .to_owned();
+    Ok(!config_select(ctx, &stmt).await?.is_empty())
 }
 
 /// `frappe.db.exists(doctype, name, cache=True)` untuk nama dokumen.

@@ -4,6 +4,7 @@
 use crate::{ADMINISTRATOR, cache, sql};
 use karat_core::{Ctx, DocMeta, ExcType, FrappeError, FrappeResult, MsgPrint, Value};
 use sea_query::{Alias, Query};
+use serde_json::Value as Json;
 use std::sync::Arc;
 
 /// `permissions.py:GUEST_ROLE`.
@@ -24,13 +25,25 @@ pub const AUTOMATIC_ROLES: [&str; 4] = [GUEST_ROLE, ALL_USER_ROLE, SYSTEM_USER_R
 /// - user lain: `Has Role` (parenttype User) tanpa role otomatis, urutan tabel, lalu `All`, `Guest`, dan
 ///   `Desk User` bila `user_type == "System User"`.
 ///
-/// Upstream meng-cache di Redis hash `roles`; Karat M2 per request ([`cache`]).
+/// Cache: per request ([`cache`]) lalu Redis hash `roles` field `user` seperti upstream (`frappe.cache.hget("roles",
+/// user, get)`, M3-D14); miss dibaca lewat koneksi lepas (M3-D5).
 pub async fn get_roles(ctx: &mut Ctx, user: &str) -> FrappeResult<Arc<Vec<String>>> {
     if user.is_empty() || user == GUEST_ROLE {
         return Ok(Arc::new(vec![GUEST_ROLE.to_owned()]));
     }
     if let Some(r) = cache::read(ctx, |c| c.roles.get(user).cloned()) {
         return Ok(r);
+    }
+    if let Some(roles) = cache::shared_hget(ctx, "roles", user)
+        .await
+        .and_then(|j| roles_from_json(&j))
+    {
+        let roles = Arc::new(roles);
+        let (key, value) = (user.to_owned(), roles.clone());
+        cache::write(ctx, |c| {
+            c.roles.insert(key, value);
+        });
+        return Ok(roles);
     }
     let roles = if user == ADMINISTRATOR {
         let order = sql::default_order(ctx, "Role").await?;
@@ -39,9 +52,9 @@ pub async fn get_roles(ctx: &mut Ctx, user: &str) -> FrappeResult<Arc<Vec<String
             .from(Alias::new("tabRole"))
             .to_owned();
         sql::order_by(&mut stmt, order);
-        sql::pluck_stmt(ctx, &stmt).await?
+        sql::config_pluck_stmt(ctx, &stmt).await?
     } else {
-        let mut roles = sql::pluck(
+        let mut roles = sql::config_pluck(
             ctx,
             "SELECT `role` FROM `tabHas Role` WHERE `parenttype` = 'User' AND `parent` = ? \
              AND `role` NOT IN ('Guest', 'All', 'Desk User', 'Administrator')",
@@ -55,6 +68,13 @@ pub async fn get_roles(ctx: &mut Ctx, user: &str) -> FrappeResult<Arc<Vec<String
         }
         roles
     };
+    cache::shared_hset(
+        ctx,
+        "roles",
+        user,
+        &Json::Array(roles.iter().cloned().map(Json::String).collect()),
+    )
+    .await;
     let roles = Arc::new(roles);
     let key = user.to_owned();
     let value = roles.clone();
@@ -62,6 +82,17 @@ pub async fn get_roles(ctx: &mut Ctx, user: &str) -> FrappeResult<Arc<Vec<String
         c.roles.insert(key, value);
     });
     Ok(roles)
+}
+
+/// Isi Redis `roles` (array string); bentuk lain dianggap miss.
+fn roles_from_json(j: &Json) -> Option<Vec<String>> {
+    match j {
+        Json::Array(items) => items
+            .iter()
+            .map(|v| v.as_str().map(str::to_owned))
+            .collect(),
+        _ => None,
+    }
 }
 
 /// `frappe.get_roles()` tanpa argumen: role session user.
@@ -78,7 +109,8 @@ pub async fn user_type(ctx: &mut Ctx, user: &str) -> FrappeResult<Option<String>
     if let Some(t) = cache::read(ctx, |c| c.user_type.get(user).cloned()) {
         return Ok(t);
     }
-    let t = sql::pluck(
+    // `frappe.get_cached_value("User", user, "user_type")`: data cache upstream, jadi lewat koneksi lepas (M3-D5).
+    let t = sql::config_pluck(
         ctx,
         "SELECT `user_type` FROM `tabUser` WHERE `name` = ?",
         &[Value::from(user)],

@@ -73,6 +73,47 @@ impl UserPerms {
         self.0.contains_key(doctype)
     }
 
+    /// Kebalikan [`UserPerms::to_json`] (isi Redis `user_permissions`); bentuk lain dianggap miss.
+    pub fn from_json(j: &Json) -> Option<Self> {
+        fn opt_text(v: Option<&Json>) -> Option<Option<String>> {
+            match v {
+                None | Some(Json::Null) => Some(None),
+                Some(Json::String(s)) => Some(Some(s.clone())),
+                _ => None,
+            }
+        }
+        fn py_num(v: Option<&Json>) -> Option<PyNum> {
+            match v {
+                Some(Json::Bool(b)) => Some(PyNum::Bool(*b)),
+                Some(Json::Number(n)) => n.as_i64().map(PyNum::Int),
+                _ => None,
+            }
+        }
+        let Json::Object(map) = j else {
+            return None;
+        };
+        let mut out = IndexMap::new();
+        for (dt, list) in map {
+            let Json::Array(items) = list else {
+                return None;
+            };
+            let mut entries = Vec::with_capacity(items.len());
+            for item in items {
+                let Json::Object(e) = item else {
+                    return None;
+                };
+                entries.push(UpEntry {
+                    doc: opt_text(e.get("doc"))?,
+                    applicable_for: opt_text(e.get("applicable_for"))?,
+                    is_default: py_num(e.get("is_default"))?,
+                    hide_descendants: py_num(e.get("hide_descendants"))?,
+                });
+            }
+            out.insert(dt.clone(), entries);
+        }
+        Some(Self(out))
+    }
+
     /// Bentuk JSON (`frappe.as_json`): boot `user.user_permissions`, `get_current_user_permissions`.
     pub fn to_json(&self) -> Json {
         Json::Object(
@@ -113,12 +154,24 @@ fn num(v: Option<&Value>) -> PyNum {
 
 /// `user_permission.py:get_user_permissions(user)`. Kosong, Administrator, dan Guest: `{}` tanpa query. DocType
 /// nested set (`lft`/`rgt`) menambahkan turunan `for_value` (urutan `lft DESC`) kecuali `hide_descendants`.
-/// Upstream di-cache di Redis hash `user_permissions`; Karat per request.
+/// Cache: per request lalu Redis hash `user_permissions` field `user` seperti upstream (M3-D14); miss dibaca lewat
+/// koneksi lepas (M3-D5), termasuk turunan nested set.
 pub async fn get_user_permissions(ctx: &mut Ctx, user: &str) -> FrappeResult<Arc<UserPerms>> {
     if user.is_empty() || user == ADMINISTRATOR || user == "Guest" {
         return Ok(Arc::new(UserPerms::default()));
     }
     if let Some(up) = cache::read(ctx, |c| c.user_perms.get(user).cloned()) {
+        return Ok(up);
+    }
+    if let Some(up) = cache::shared_hget(ctx, "user_permissions", user)
+        .await
+        .and_then(|j| UserPerms::from_json(&j))
+    {
+        let up = Arc::new(up);
+        let (key, value) = (user.to_owned(), up.clone());
+        cache::write(ctx, |c| {
+            c.user_perms.insert(key, value);
+        });
         return Ok(up);
     }
     let order = sql::default_order(ctx, "User Permission").await?;
@@ -134,7 +187,7 @@ pub async fn get_user_permissions(ctx: &mut Ctx, user: &str) -> FrappeResult<Arc
         .and_where(Expr::col("user").eq(user))
         .to_owned();
     sql::order_by(&mut stmt, order);
-    let rows = karat_db::qb::select(&mut ctx.db, &stmt).await?;
+    let rows = sql::config_select(ctx, &stmt).await?;
     let mut out: IndexMap<String, Vec<UpEntry>> = IndexMap::new();
     for r in rows {
         let Some(allow) = text(r.get("allow")) else {
@@ -150,7 +203,7 @@ pub async fn get_user_permissions(ctx: &mut Ctx, user: &str) -> FrappeResult<Arc
             hide_descendants: hide,
         });
         // `frappe.db.exists("DocType", perm.allow, cache=True)`
-        if !sql::exists(ctx, "DocType", &allow).await? {
+        if !sql::config_exists(ctx, "DocType", &allow).await? {
             continue;
         }
         let meta = karat_meta::get_meta(ctx, &allow).await?;
@@ -169,7 +222,9 @@ pub async fn get_user_permissions(ctx: &mut Ctx, user: &str) -> FrappeResult<Arc
             }
         }
     }
-    let up = Arc::new(UserPerms(out));
+    let up = UserPerms(out);
+    cache::shared_hset(ctx, "user_permissions", user, &up.to_json()).await;
+    let up = Arc::new(up);
     let key = user.to_owned();
     let value = up.clone();
     cache::write(ctx, |c| {
@@ -188,7 +243,7 @@ async fn get_descendants(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeResu
         .order_by("creation", Order::Desc)
         .limit(1)
         .to_owned();
-    let rows = karat_db::qb::select(&mut ctx.db, &stmt).await?;
+    let rows = sql::config_select(ctx, &stmt).await?;
     let Some(row) = rows.first() else {
         return Ok(Vec::new());
     };
@@ -205,7 +260,7 @@ async fn get_descendants(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeResu
         .and_where(Expr::col("rgt").lt(rgt))
         .order_by("lft", Order::Desc)
         .to_owned();
-    sql::pluck_stmt(ctx, &stmt).await
+    sql::config_pluck_stmt(ctx, &stmt).await
 }
 
 fn as_int(v: Option<&Value>) -> Option<i64> {

@@ -221,8 +221,10 @@ pub async fn filterable_fields(
 }
 
 /// `Meta.get_masked_fields(parenttype)` untuk **session user** (perm.md jebakan 19): field ber-`mask` yang
-/// permlevel-nya di luar `get_permlevel_access("mask", parenttype)`. Administrator: kosong. Upstream di-cache Redis
-/// `masked_fields::{dt}::{parenttype}::{user}`; Karat per request.
+/// permlevel-nya di luar `get_permlevel_access("mask", parenttype)`. Administrator: kosong. Di-cache per request lalu
+/// di Redis `masked_fields::{dt}::{parenttype}::{user}` seperti upstream (M3-D14), berisi daftar fieldname; baris
+/// meta dibentuk ulang dari meta saat dibaca. Seperti upstream, kunci ini tidak diinvalidasi saat role berubah
+/// (hanya restore/flush Redis).
 pub async fn masked_fields(
     ctx: &mut Ctx,
     meta: &DocMeta,
@@ -240,13 +242,47 @@ pub async fn masked_fields(
     if let Some(m) = cache::read(ctx, |c| c.masked.get(&key).cloned()) {
         return Ok(m);
     }
-    let access = permlevel_access(ctx, meta, "mask", parenttype, &user).await?;
-    let masked = Arc::new(
-        meta.masked_fields(&access)
-            .into_iter()
-            .cloned()
-            .collect::<Vec<_>>(),
+    let redis_key = format!(
+        "masked_fields::{}::{}::{user}",
+        meta.name,
+        key.1.as_deref().unwrap_or_default()
     );
+    let cached: Option<Vec<String>> =
+        cache::shared_get(ctx, &redis_key)
+            .await
+            .and_then(|j| match j {
+                serde_json::Value::Array(items) => items
+                    .iter()
+                    .map(|v| v.as_str().map(str::to_owned))
+                    .collect(),
+                _ => None,
+            });
+    let masked = match cached {
+        Some(names) => Arc::new(
+            meta.fields
+                .iter()
+                .filter(|df| df.fieldname().is_some_and(|f| names.iter().any(|n| n == f)))
+                .cloned()
+                .collect::<Vec<_>>(),
+        ),
+        None => {
+            let access = permlevel_access(ctx, meta, "mask", parenttype, &user).await?;
+            let masked = meta
+                .masked_fields(&access)
+                .into_iter()
+                .cloned()
+                .collect::<Vec<_>>();
+            let names = masked
+                .iter()
+                .filter_map(|df| {
+                    df.fieldname()
+                        .map(|f| serde_json::Value::String(f.to_owned()))
+                })
+                .collect();
+            cache::shared_set(ctx, &redis_key, &serde_json::Value::Array(names)).await;
+            Arc::new(masked)
+        }
+    };
     let value = masked.clone();
     cache::write(ctx, |c| {
         c.masked.insert(key, value);
