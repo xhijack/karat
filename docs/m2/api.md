@@ -393,7 +393,8 @@ form_navigation_buttons, ...`), stabil antar request selama oracle tidak restart
    filters, fields, debug, limit_page_length=1, parent, as_dict)` (validasi pydantic `get_list`; tanpa `order_by` →
    tanpa ORDER BY; tanpa filter → baris pertama rencana MariaDB) [O].
 6. `as_dict` truthy → `value[0]` atau `{}`. Falsy: kosong → `None` (body `{}` tanpa `message`) [O]; satu field →
-   skalar; banyak field → list [O].
+   skalar, termasuk `None` bila kolomnya NULL (body `{}` juga, `handler.py:handle` `if data is not None`; temuan
+   review QRY2-1) [O]; banyak field → list [O].
 
 Single (`get_values_from_single`) [O, S]: tanpa filter dict dan `fields != "*"` → `SELECT field, value FROM
 tabSingles WHERE field IN (...) AND doctype=...` **tanpa ORDER BY**, hasil `_dict(rows)` → urutan key = urutan baris

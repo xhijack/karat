@@ -79,6 +79,9 @@ Temuan review M2 yang diverifikasi (batch 1), satu butir per temuan atau kelompo
   Redis, dan koneksi yang putus disambung ulang lalu perintahnya dikirim sekali lagi (redis-py
   `ConnectionPool.get_connection`). Batas waktu sambung 1 detik/balasan 3 detik dicatat sebagai DEV-24. Uji
   integrasi `cache_redis.rs:koneksi_putus_redis_sehat_perintah_tetap_sampai` (proxy TCP yang memutus koneksi).
+- QRY2-1 (FR-API-3, FR-API-2): hasil method `null` tidak lagi dikirim sebagai `{"message": null}`/`{"data": null}`
+  (`handler.py:handle`, `api/__init__.py:handle` `if data is not None`): `frappe.client.get_value` as_dict falsy
+  dengan kolom NULL dan `get_single_value` field kosong kini `{}` seperti oracle. Skenario `read/client/null_values`.
 
 ### M1 (selesai 7 Desember 2026; Gate 1 diputuskan lanjut)
 

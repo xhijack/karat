@@ -183,6 +183,10 @@ pub struct ApiArgs(pub Vec<(&'static str, String)>);           // argumen path r
 pub type ApiHandler = for<'a> fn(&'a mut Ctx, ApiArgs) -> BoxFuture<'a, MethodResult>; // Some(v) -> response["data"]
 ```
 
+`Some(Json::Null)` dari method (`handler.py:handle`, `response["message"]`) maupun `ApiHandler`
+(`api/__init__.py:handle`, `response["data"]`) diperlakukan seperti `None`: key tidak dikirim, seperti `if data is not
+None` upstream (None Python = `null` JSON; temuan review QRY2-1).
+
 | Fungsi / slot | Isi |
 | --- | --- |
 | `Registry::perm_bridge(Arc<dyn PermBridge>)`, `auth_events(Arc<dyn AuthEvents>)` | satu per proses (duplikat: `RegistryError::DuplicatePermBridge`/`DuplicateAuthEvents`); `karat-cli` mendaftarkan (S9, S12) |

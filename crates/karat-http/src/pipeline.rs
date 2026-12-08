@@ -445,7 +445,8 @@ async fn api_handle(state: &AppState, ctx: &mut Ctx, path: &str) -> Result<Outco
             None => return Err(unported_endpoint(ctx, ep).into()),
         },
     };
-    if let Some(data) = data {
+    // `if data is not None: frappe.response["data"] = data`: None Python = `null` JSON (QRY2-1).
+    if let Some(data) = data.filter(|d| !d.is_null()) {
         ctx.response.insert("data".into(), data);
     }
     Ok(Outcome::Json)
@@ -487,7 +488,9 @@ async fn handler_handle(state: &AppState, ctx: &mut Ctx, cmd: &str) -> FrappeRes
         // Login dikerjakan lapisan sesi (`LoginManager` di `HTTPRequest`).
         return Ok(());
     }
-    if let Some(data) = execute_cmd(state, ctx, cmd).await? {
+    // `if data is not None: frappe.response["message"] = data`: None Python = `null` JSON (QRY2-1, mis.
+    // `frappe.client.get_value` kolom NULL, `get_single_value` field kosong).
+    if let Some(data) = execute_cmd(state, ctx, cmd).await?.filter(|d| !d.is_null()) {
         ctx.response.insert("message".into(), data);
     }
     Ok(())

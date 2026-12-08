@@ -1,0 +1,33 @@
+# Temuan review M2 QRY2-1: hasil method `None` tidak mengisi `message` (frappe/handler.py:handle `if data is not None`)
+# maupun `data` v2 (frappe/api/__init__.py:handle). frappe.client.get_value as_dict falsy satu field yang barisnya ada
+# tetapi kolomnya NULL mengembalikan `value[0][0]` = None; get_single_value field Single tanpa nilai = None. Karat
+# dulu mengirim `{"message": null}` / `{"data": null}`. Pembanding: banyak field (list berisi null tetap dikirim).
+name: read/client/null_values
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: get_value as_dict 0 kolom NULL v1
+    request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Simple, fieldname: user, filters: kt-m2-001, as_dict: "0" } }
+    expect_same: [status, raw]
+
+  - name: get_value as_dict 0 kolom NULL v2
+    request: { method: GET, path: /api/v2/method/frappe.client.get_value, query: { doctype: KT Simple, fieldname: user, filters: kt-m2-001, as_dict: "0" } }
+    expect_same: [status, raw]
+
+  - name: get_value as_dict 0 banyak field dengan NULL
+    request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Simple, fieldname: '["user","title"]', filters: kt-m2-001, as_dict: "0" } }
+    expect_same: [status, raw]
+
+  - name: get_value as_dict 1 kolom NULL
+    request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Simple, fieldname: user, filters: kt-m2-001 } }
+    expect_same: [status, raw]
+
+  - name: get_single_value field kosong v1
+    request: { method: GET, path: /api/method/frappe.client.get_single_value, query: { doctype: Website Settings, field: app_logo } }
+    expect_same: [status, raw]
+
+  - name: get_single_value field kosong v2
+    request: { method: GET, path: /api/v2/method/frappe.client.get_single_value, query: { doctype: Navbar Settings, field: app_logo } }
+    expect_same: [status, raw]
