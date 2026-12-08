@@ -86,6 +86,15 @@ impl Metas {
         Self { parent, by_name }
     }
 
+    /// Ganti (atau tambah) meta satu DocType, termasuk induk bila namanya sama. Untuk uji dengan meta sintetis
+    /// (`tests/child_db.rs`: child ber-Password, K3); jalur request selalu memakai [`Metas::load`].
+    pub fn set_meta(&mut self, meta: Arc<DocMeta>) {
+        if meta.name == self.parent.name {
+            self.parent = meta.clone();
+        }
+        self.by_name.insert(meta.name.clone(), meta);
+    }
+
     /// Meta untuk `doctype` (induk atau salah satu child).
     pub fn meta_of(&self, doctype: &str) -> FrappeResult<&Arc<DocMeta>> {
         self.by_name.get(doctype).ok_or_else(|| {
