@@ -129,6 +129,11 @@ Batch 2:
   `read/rest_v2/list_doctype_case`.
 - QRY2-4 (FR-API-2): sudah tertutup oleh RULE2-4 batch 1 (`read/rest_v2/list_big_limits`, 2^64-1, 1e20, 2^64);
   diverifikasi ulang terhadap oracle, tanpa perubahan kode.
+- QRY2-2 (FR-DB-1, FR-DB-6): kolom `DATETIME` bertanggal `0001-01-01` (jam berapa pun, juga hasil `TIMESTAMP()`,
+  `MIN`/`MAX`) kini didekode `null` seperti `mysqlclient.py:CONVERSION_MAP` `DATETIME: get_datetime` ->
+  `is_invalid_date_string` (dulu teks `"0001-01-01 00:00:00"`); `DATE` dan `TIMESTAMP` tidak berubah. Uji DB
+  `query_db.rs:datetime_0001_01_01_menjadi_null` (nilai oracle dari `bench console`) dan uji unit `decode.rs`.
+  Belum ada skenario difftest: snapshot tidak memuat nilai `0001-01-01` dan data seed tidak boleh diubah.
 
 ### M1 (selesai 7 Desember 2026; Gate 1 diputuskan lanjut)
 

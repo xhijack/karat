@@ -464,3 +464,33 @@ async fn tiruan_1054_sama_dengan_server() {
 
     env.tx.rollback_and_chain().await.unwrap();
 }
+
+/// Temuan review M2 QRY2-2: `database/mariadb/mysqlclient.py:CONVERSION_MAP` `FIELD_TYPE.DATETIME: get_datetime`, dan
+/// `utils/data.py:get_datetime` -> `is_invalid_date_string` (teks berawalan `0001-01-01`/`0000-00-00`) -> None. Oracle
+/// (`bench console`, hanya SELECT): `frappe.db.sql("select cast('0001-01-01 00:00:00' as datetime) v, cast('0001-01-01
+/// 10:00:00' as datetime(6)) w, cast('0001-01-01' as date) d, cast('0001-01-02 00:00:00' as datetime) x,
+/// timestamp('0001-01-01') t", as_dict=1)` -> v, w, t None; d date(1,1,1); x datetime(1,1,2). DATE dan TIME tidak
+/// lewat get_datetime.
+#[tokio::test]
+async fn datetime_0001_01_01_menjadi_null() {
+    let Some(mut tx) = tx().await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let rows = karat_db::sql(
+        &mut tx,
+        "SELECT CAST('0001-01-01 00:00:00' AS DATETIME) v, CAST('0001-01-01 10:00:00' AS DATETIME(6)) w, \
+         CAST('0001-01-01' AS DATE) d, CAST('0001-01-02 00:00:00' AS DATETIME) x, TIMESTAMP('0001-01-01') t, \
+         CAST('0002-01-01 00:00:00' AS DATETIME) y",
+        &[],
+    )
+    .await
+    .unwrap();
+    let r = &rows[0];
+    assert_eq!(r.get("v"), Some(&Value::Null));
+    assert_eq!(r.get("w"), Some(&Value::Null));
+    assert_eq!(r.get("t"), Some(&Value::Null));
+    assert!(matches!(r.get("d"), Some(Value::Date(_))), "{r:?}");
+    assert!(matches!(r.get("x"), Some(Value::Datetime(_))), "{r:?}");
+    assert!(matches!(r.get("y"), Some(Value::Datetime(_))), "{r:?}");
+}

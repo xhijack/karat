@@ -115,9 +115,19 @@ fn decode_cell(row: &MySqlRow, i: usize, ty: &str) -> Result<Value, sqlx::Error>
         "FLOAT" => Value::Float(f64::from(row.try_get_unchecked::<f32, _>(i)?)),
         "DOUBLE" => Value::Float(row.try_get_unchecked(i)?),
         "DATE" => Value::Date(row.try_get_unchecked::<Date, _>(i)?),
-        "DATETIME" | "TIMESTAMP" => {
-            Value::Datetime(row.try_get_unchecked::<PrimitiveDateTime, _>(i)?)
+        // `database/mariadb/mysqlclient.py:MariaDBDatabase.CONVERSION_MAP` (driver oracle, gaps M1 C3)
+        // `FIELD_TYPE.DATETIME: get_datetime`: teks berawalan `0001-01-01` -> None (`utils/data.py:
+        // is_invalid_date_string`, temuan review M2 QRY2-2). TIMESTAMP memakai konverter bawaan MySQLdb
+        // (rentangnya mulai 1970).
+        "DATETIME" => {
+            let dt = row.try_get_unchecked::<PrimitiveDateTime, _>(i)?;
+            if is_invalid_datetime(dt) {
+                Value::Null
+            } else {
+                Value::Datetime(dt)
+            }
         }
+        "TIMESTAMP" => Value::Datetime(row.try_get_unchecked::<PrimitiveDateTime, _>(i)?),
         "TIME" => {
             let t: MySqlTime = row.try_get_unchecked(i)?;
             Value::Time(mysql_time_to_delta(&t))
@@ -131,6 +141,12 @@ fn decode_cell(row: &MySqlRow, i: usize, ty: &str) -> Result<Value, sqlx::Error>
     })
 }
 
+/// `get_datetime(str)` -> None: tanggal `0001-01-01` jam berapa pun (`0000-00-00` sudah NULL dari driver).
+fn is_invalid_datetime(dt: PrimitiveDateTime) -> bool {
+    let d = dt.date();
+    d.year() == 1 && d.ordinal() == 1
+}
+
 fn mysql_time_to_delta(t: &MySqlTime) -> Duration {
     let micros = i64::from(t.hours()) * 3_600_000_000
         + i64::from(t.minutes()) * 60_000_000
@@ -142,4 +158,20 @@ fn mysql_time_to_delta(t: &MySqlTime) -> Duration {
         micros
     };
     Duration::microseconds(micros)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use time::macros::datetime;
+
+    #[test]
+    fn datetime_0001_01_01_tidak_sah() {
+        assert!(is_invalid_datetime(datetime!(0001-01-01 00:00)));
+        assert!(is_invalid_datetime(datetime!(0001-01-01 23:59:59.999999)));
+        assert!(!is_invalid_datetime(datetime!(0001-01-02 00:00)));
+        assert!(!is_invalid_datetime(datetime!(0002-01-01 00:00)));
+        assert!(!is_invalid_datetime(datetime!(2026-01-01 00:00)));
+    }
 }
