@@ -622,6 +622,47 @@ mod tests {
     }
 
     #[test]
+    fn json_redis_bolak_balik() {
+        let up = UserPerms(
+            [
+                (
+                    "KT Simple".to_owned(),
+                    vec![
+                        e("kt-simple-seed-1", None, 0),
+                        e("kt-simple-seed-3", Some("KT Parent"), 1),
+                    ],
+                ),
+                (
+                    "KT Tree".to_owned(),
+                    vec![UpEntry {
+                        doc: Some("tree-a-1".into()),
+                        applicable_for: None,
+                        is_default: PyNum::Bool(false),
+                        hide_descendants: PyNum::Bool(true),
+                    }],
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        assert_eq!(UserPerms::from_json(&up.to_json()), Some(up));
+        assert_eq!(
+            UserPerms::from_json(&Json::Object(Map::new())),
+            Some(UserPerms::default())
+        );
+        // Isi Redis rusak atau bentuk lain: miss (dihitung ulang lalu ditimpa).
+        for bad in [
+            serde_json::json!([]),
+            serde_json::json!({"KT Simple": {}}),
+            serde_json::json!({"KT Simple": [1]}),
+            serde_json::json!({"KT Simple": [{"doc": 1, "is_default": 0, "hide_descendants": 0}]}),
+            serde_json::json!({"KT Simple": [{"doc": "a", "is_default": "0", "hide_descendants": 0}]}),
+        ] {
+            assert_eq!(UserPerms::from_json(&bad), None, "{bad}");
+        }
+    }
+
+    #[test]
     fn json_turunan_bool() {
         let up = UserPerms(
             [(

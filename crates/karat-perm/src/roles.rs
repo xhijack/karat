@@ -189,6 +189,17 @@ mod tests {
     }
 
     #[test]
+    fn roles_dari_redis() {
+        assert_eq!(
+            roles_from_json(&serde_json::json!(["KT User", "All", "Guest"])),
+            Some(vec!["KT User".to_owned(), "All".into(), "Guest".into()])
+        );
+        assert_eq!(roles_from_json(&serde_json::json!([])), Some(vec![]));
+        assert_eq!(roles_from_json(&serde_json::json!(["a", 1])), None);
+        assert_eq!(roles_from_json(&serde_json::json!({"a": 1})), None);
+    }
+
+    #[test]
     fn doctype_roles_tanpa_saringan_permlevel() {
         use indexmap::IndexMap;
         use karat_core::MetaRow;
