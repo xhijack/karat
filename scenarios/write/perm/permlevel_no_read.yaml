@@ -1,0 +1,54 @@
+# Permlevel tanpa hak baca dan mask di jalur tulis (FR-DOC-4, FR-PERM jalur tulis; tahap M3 S9). KT Validate untuk
+# KT User: permlevel 1 read+write (`level1_note` tersimpan), permlevel 2 tanpa permission (`level2_note` direset ke
+# default dokumen baru oleh `validate_higher_perm_levels`, `ref_doc = frappe.new_doc(doctype)`), `masked_note`
+# ber-mask (KT User tanpa `mask`): dokumen baru tidak dipulihkan dari DB (`_restore_masked_fields_from_db` hanya
+# untuk dokumen lama), jadi nilai kiriman tersimpan. Respons `savedocs` memakai `apply_fieldlevel_read_permissions`
+# (`desk/form/save.py:send_updated_docs`, tahap S14): yang dibandingkan di langkah insert hanya field yang tidak
+# bergantung padanya; bacaan ulang `getdoc` dibandingkan utuh.
+name: write/perm/permlevel_no_read
+as: user_limited@example.com
+milestone: M3
+vars:
+  t: "e2e-${uniq}-noread"
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: user_limited insert KT Validate dengan field permlevel 1, 2, dan mask
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: new-kt-validate-e2enoread1
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}"
+          start_time: "10:00:00"
+          level1_note: boleh ditulis
+          level2_note: tidak boleh ditulis
+          masked_note: rahasia baru
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].title
+      - body.docs[0].level1_note
+      - body.docs[0].owner
+      - body.docs[0].kt_simple
+      - body.docs[0].rate
+      - body._server_messages
+    capture:
+      n: body.docs[0].name
+    db_check:
+      - { table: tabKT Validate, where: "name = '${n}'" }
+
+  - name: getdoc user_limited (permlevel 2 tersembunyi, mask)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Validate, name: "${n}" }
+    expect_same: [status, body.docs]

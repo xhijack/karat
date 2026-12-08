@@ -1,0 +1,93 @@
+# Permission write jalur tulis (FR-PERM jalur tulis; tahap M3 S9). `Document._save` (`model/document.py`):
+# `check_permission("write")` sebelum `check_if_latest`, jadi penolakan terjadi sebelum dokumen lama dibaca dan
+# seed tidak berubah. KT Owned: KT User `if_owner` (dokumen Administrator ditolak); `kto-admin-1` hanya dibagikan
+# `read` ke user_limited (share tidak memberi `write`, `permissions.py:has_permission` langkah share). KT Types: KT
+# User hanya read. `_restore_masked_fields_from_db` jalan lebih dulu (KT Types punya `masked_note`) tanpa tulis.
+name: write/perm/perm_write
+as: user_limited@example.com
+milestone: M3
+vars:
+  t: "e2e-${uniq}-write"
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: user_limited insert KT Simple
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Simple
+          name: new-kt-simple-e2ewrite1
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}"
+          qty: 1
+        action: Save
+    expect_same: [status, body, raw]
+    capture:
+      n: body.docs[0].name
+      c: body.docs[0].creation
+      m: body.docs[0].modified
+
+  - name: user_limited ubah dokumennya sendiri
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Simple
+          name: "${n}"
+          owner: user_limited@example.com
+          creation: "${c}"
+          modified: "${m}"
+          __unsaved: 1
+          title: "${t}-ubah"
+          qty: 4
+          status: Open
+        action: Save
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n}'" }
+
+  - name: KT Owned milik Administrator (if_owner) ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Owned, name: kto-admin-3, __unsaved: 1, title: "${t}-owned" }
+        action: Save
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Owned, where: "name = 'kto-admin-3'" }
+
+  - name: KT Owned yang hanya dibagikan read ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Owned, name: kto-admin-1, __unsaved: 1, title: "${t}-shared-read" }
+        action: Save
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Owned, where: "name = 'kto-admin-1'" }
+
+  - name: KT Types read-only ditolak (masked_note dipulihkan dulu)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Types, name: ktt-003, __unsaved: 1, title: "${t}-types", masked_note: XXXXXXXX }
+        action: Save
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Types, where: "name = 'ktt-003'", columns: [name, title, masked_note, modified] }

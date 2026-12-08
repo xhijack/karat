@@ -1,0 +1,96 @@
+# Permission create jalur tulis (FR-PERM jalur tulis, FR-DOC-4; tahap M3 S9). `Document.insert`
+# (`model/document.py`): `check_permission("create")` = `permissions.py:has_permission` (role, `has_user_permission`
+# untuk dokumen baru dengan nilai Link-nya) lalu `_handle_permission_failure` -> `raise_no_permission_to`
+# (pesan "You need the 'create' permission ...", `flags.disable_traceback` lewat `check_doctype_permission`).
+# - user_limited (KT User): KT Simple boleh create; `secret_note` (permlevel 1, KT User hanya baca) direset ke
+#   default (`validate_higher_perm_levels`). KT Tree hanya read -> 403.
+# - user_perm: User Permission KT Simple `kt-simple-seed-1` (semua DocType) + `kt-simple-seed-3` (KT Parent) +
+#   `kt-m2-002`; KT Parent dengan `simple` di luar daftar -> 403 sebelum penamaan (counter `''` tidak tersentuh).
+name: write/perm/perm_create
+as: user_limited@example.com
+milestone: M3
+vars:
+  t1: "e2e-${uniq}-create"
+  t2: "e2e-${uniq}-tree"
+  t3: "e2e-${uniq}-up"
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: user_limited insert KT Simple, secret_note direset
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Simple
+          name: new-kt-simple-e2ecreate1
+          __islocal: 1
+          __unsaved: 1
+          title: "${t1}"
+          qty: 2
+          secret_note: tidak boleh ditulis
+        action: Save
+    expect_same: [status, body, raw]
+    capture:
+      n1: body.docs[0].name
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n1}'" }
+
+  - name: user_limited insert KT Tree tanpa hak create
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Tree
+          name: new-kt-tree-e2ecreate1
+          __islocal: 1
+          __unsaved: 1
+          node_name: "${t2}"
+        action: Save
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Tree, where: "node_name = '${t2}'" }
+
+  - name: user_perm insert KT Parent dengan Link di luar User Permission
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Parent
+          name: new-kt-parent-e2ecreate1
+          __islocal: 1
+          __unsaved: 1
+          title: "${t3}"
+          simple: kt-simple-seed-2
+        action: Save
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Parent, where: "title = '${t3}'" }
+
+  - name: user_perm insert KT Simple (User Permission atas DocType itu sendiri)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Simple
+          name: new-kt-simple-e2ecreate2
+          __islocal: 1
+          __unsaved: 1
+          title: "${t3}"
+        action: Save
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "title = '${t3}'" }

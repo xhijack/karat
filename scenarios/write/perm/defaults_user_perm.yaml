@@ -1,0 +1,67 @@
+# Default dokumen baru dari User Permission (FR-DOC-5; tahap M3 S9). `create_new.py:get_user_default_value`:
+# `filter_allowed_docs_for_doctype(..., with_default_doc=True)` memberi `kt-m2-002` (`is_default`) untuk Link
+# KT Simple, mengalahkan DefaultValue global `kt_simple` = `kt-simple-seed-2`. Default `:KT Simple`
+# (`get_default_based_on_another_field`) tetap memakai `frappe.db.get_default("kt_simple")` untuk induk dan
+# `parent_doc.kt_simple` untuk baris child. KT Parent memakai counter `''` bersama dan user_perm `is_default`, jadi
+# `isolation: reset` (docs/difftest.md "Data tulis (M3)").
+name: write/perm/defaults_user_perm
+as: user_perm@example.com
+milestone: M3
+isolation: reset
+vars:
+  t: "e2e-${uniq}-updef"
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: user_perm insert KT Parent tanpa simple
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Parent
+          name: new-kt-parent-e2eupdef1
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}"
+        action: Save
+    expect_same: [status, body, raw]
+    capture:
+      p: body.docs[0].name
+    db_check:
+      - { table: tabKT Parent, where: "name = '${p}'" }
+
+  - name: user_perm insert KT Validate dengan baris child
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: new-kt-validate-e2eupdef1
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}"
+          start_time: "10:00:00"
+          items:
+            - { doctype: KT Validate Row, name: new-kt-validate-row-e2eupdef1, __islocal: 1, __unsaved: 1, parentfield: items, parenttype: KT Validate, idx: 1, item: baris satu }
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].kt_simple
+      - body.docs[0].simple_title
+      - body.docs[0].rate
+      - body.docs[0].requested_by
+      - body.docs[0].items
+      - body._server_messages
+    capture:
+      v: body.docs[0].name
+    db_check:
+      - { table: tabKT Validate, where: "name = '${v}'" }
+      - { table: tabKT Validate Row, where: "parent = '${v}'" }

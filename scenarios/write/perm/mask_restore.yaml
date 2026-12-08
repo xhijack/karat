@@ -1,0 +1,84 @@
+# `Document._restore_masked_fields_from_db` (FR-PERM jalur tulis; tahap M3 S9): saat user tanpa permission `mask`
+# menyimpan ulang dokumen lama, field ber-mask induk (`masked_note`) dan baris child lama (`row_masked`, baris dengan
+# `name` sama di DB) diambil dari `frappe.get_doc(doctype, name)`, jadi placeholder `XXXXXXXX` dari `getdoc` tidak
+# tersimpan. Baris child baru tidak punya padanan di DB sehingga placeholder-nya tersimpan apa adanya (perilaku
+# upstream). Juga `validate_higher_perm_levels` child lama: `row_level2` (permlevel 2) diambil dari baris lama.
+name: write/perm/mask_restore
+as: user_limited@example.com
+milestone: M3
+vars:
+  t: "e2e-${uniq}-mask"
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: user_limited insert KT Validate dengan baris child
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: new-kt-validate-e2emask1
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}"
+          start_time: "10:00:00"
+          masked_note: nilai asli
+          items:
+            - { doctype: KT Validate Row, name: new-kt-validate-row-e2emask1, __islocal: 1, __unsaved: 1, parentfield: items, parenttype: KT Validate, idx: 1, item: baris satu, row_masked: baris asli, row_secret: rahasia baris }
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].title
+      - body._server_messages
+    capture:
+      n: body.docs[0].name
+    db_check:
+      - { table: tabKT Validate, where: "name = '${n}'" }
+      - { table: tabKT Validate Row, where: "parent = '${n}'" }
+
+  - name: getdoc user_limited (nilai ber-mask)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Validate, name: "${n}" }
+    expect_same: [status, body.docs]
+    capture:
+      c: body.docs[0].creation
+      m: body.docs[0].modified
+      r1: body.docs[0].items[0].name
+      rc: body.docs[0].items[0].creation
+      rm: body.docs[0].items[0].modified
+
+  - name: simpan ulang dengan placeholder mask dan baris baru
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: "${n}"
+          owner: user_limited@example.com
+          creation: "${c}"
+          modified: "${m}"
+          __unsaved: 1
+          title: "${t}-ubah"
+          start_time: "10:00:00"
+          masked_note: XXXXXXXX
+          items:
+            - { doctype: KT Validate Row, name: "${r1}", owner: user_limited@example.com, creation: "${rc}", modified: "${rm}", parent: "${n}", parentfield: items, parenttype: KT Validate, idx: 1, item: baris satu, row_masked: XXXXXXXX, row_level2: diisi user }
+            - { doctype: KT Validate Row, name: new-kt-validate-row-e2emask2, __islocal: 1, __unsaved: 1, parentfield: items, parenttype: KT Validate, idx: 2, item: baris dua, row_masked: XXXXXXXX }
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].title
+      - body._server_messages
+    db_check:
+      - { table: tabKT Validate, where: "name = '${n}'" }
+      - { table: tabKT Validate Row, where: "parent = '${n}'" }

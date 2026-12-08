@@ -1,0 +1,83 @@
+# Dynamic Link dan Link ke Single (FR-DOC-3 Link; tahap M3 S9), `Document.get_invalid_links`: Dynamic Link
+# divalidasi sesudah semua Link (`meta._link_fields_to_validate`), DocType-nya dari field `options`
+# (`_get_link_doctype`: kosong -> "<Label> must be set first"; DocType tidak ada -> `get_meta` DoesNotExistError).
+# Link ke Single: `_get_link_values` memakai `frappe.db.get_value(doctype, docname)`; hanya `docname == doctype`
+# yang dibaca dari tabSingles, nilai lain di-SELECT ke `tab<Single>` sehingga MariaDB menjawab 1146
+# (ProgrammingError, 500). KT Types autoname Prompt: nama dari `__newname` (`desk/form/save.py:savedocs`).
+name: write/validate/dynamic_link
+as: Administrator
+milestone: M3
+vars:
+  t: "e2e-${uniq}-dyn"
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: ref_name tanpa ref_doctype
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Types, name: new-kt-types-e2edyn1, __islocal: 1, __unsaved: 1, __newname: "${t}-1", title: "${t}-1", ref_name: kt-simple-seed-1 }
+        action: Save
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Types, where: "name = '${t}-1'" }
+
+  - name: Dynamic Link dengan huruf beda dikanonikkan
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Types, name: new-kt-types-e2edyn2, __islocal: 1, __unsaved: 1, __newname: "${t}-2", title: "${t}-2", ref_doctype: kt simple, ref_name: KT-SIMPLE-SEED-1 }
+        action: Save
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Types, where: "name = '${t}-2'" }
+
+  - name: Link dan Dynamic Link tidak ada (urutan pesan)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Types, name: new-kt-types-e2edyn3, __islocal: 1, __unsaved: 1, __newname: "${t}-3", title: "${t}-3", ref_name: tidak-ada, ref_doctype: KT Simple, ref_simple: tidak-ada-juga }
+        action: Save
+    expect_same: [status, error_shape, body, raw]
+
+  - name: ref_doctype bukan DocType
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Types, name: new-kt-types-e2edyn4, __islocal: 1, __unsaved: 1, __newname: "${t}-4", title: "${t}-4", ref_doctype: Bukan DocType, ref_name: x }
+        action: Save
+    expect_same: [status, error_shape, body, raw]
+
+  - name: Link ke Single dengan nama persis
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Types, name: new-kt-types-e2edyn5, __islocal: 1, __unsaved: 1, __newname: "${t}-5", title: "${t}-5", ref_doctype: KT Single, ref_name: KT Single }
+        action: Save
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Types, where: "name = '${t}-5'" }
+
+  - name: Link ke Single dengan nama lain (1146)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Types, name: new-kt-types-e2edyn6, __islocal: 1, __unsaved: 1, __newname: "${t}-6", title: "${t}-6", ref_doctype: KT Single, ref_name: kt single }
+        action: Save
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Types, where: "name = '${t}-6'" }

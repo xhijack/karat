@@ -1,0 +1,78 @@
+# Default dinamis dokumen baru (FR-DOC-5; tahap M3 S9), `model/create_new.py`: `get_new_doc` = template statis
+# (`set_user_and_static_default_values`: default user/global untuk Link, `__user`, `Today`, opsi Select pertama)
+# lalu `set_dynamic_default_values`: `:KT Simple` (`get_default_based_on_another_field`: induk memakai
+# `frappe.db.get_default("kt_simple")` = `kt-simple-seed-2`, baris child memakai `parent_doc.kt_simple`), Datetime
+# `now`, Time `Now`, dan `parent`/`parenttype`/`parentfield` baris child. Nilai klien tidak ditimpa
+# (`update_if_missing`), `:` hanya mengisi field kosong.
+name: write/validate/defaults_dynamic
+as: Administrator
+milestone: M3
+vars:
+  t: "e2e-${uniq}-dyndef"
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: insert KT Validate minimal (default global dan :KT Simple)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2edyndef1, __islocal: 1, __unsaved: 1, title: "${t}-1", start_time: "10:00:00" }
+        action: Save
+    expect_same: [status, body, raw]
+    capture:
+      a: body.docs[0].name
+    db_check:
+      - { table: tabKT Validate, where: "name = '${a}'" }
+
+  - name: baris child memakai kt_simple induk, nilai klien dipertahankan
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: new-kt-validate-e2edyndef2
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}-2"
+          start_time: "10:00:00"
+          kt_simple: kt-simple-seed-3
+          rate: 7.25
+          items:
+            - { doctype: KT Validate Row, name: new-kt-validate-row-e2edyndef1, __islocal: 1, parentfield: items, parenttype: KT Validate, idx: 1, item: satu }
+            - { doctype: KT Validate Row, name: new-kt-validate-row-e2edyndef2, __islocal: 1, parentfield: items, parenttype: KT Validate, idx: 2, item: dua, qty: 9 }
+        action: Save
+    expect_same: [status, body, raw]
+    capture:
+      b: body.docs[0].name
+    db_check:
+      - { table: tabKT Validate, where: "name = '${b}'" }
+      - { table: tabKT Validate Row, where: "parent = '${b}'" }
+
+  - name: user_limited mendapat requested_by dirinya
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2edyndef3, __islocal: 1, __unsaved: 1, title: "${t}-3", start_time: "10:00:00" }
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].requested_by
+      - body.docs[0].kt_simple
+      - body.docs[0].rate
+      - body.docs[0].currency
+      - body.docs[0].posting_date
+      - body.docs[0].priority
+      - body._server_messages
+    capture:
+      c: body.docs[0].name
+    db_check:
+      - { table: tabKT Validate, where: "name = '${c}'" }

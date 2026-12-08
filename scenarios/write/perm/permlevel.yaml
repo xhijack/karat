@@ -1,0 +1,88 @@
+# `Document.validate_higher_perm_levels` untuk dokumen lama (FR-DOC-4; tahap M3 S9). KT Simple `secret_note`
+# permlevel 1: KT User punya read tetapi bukan write di permlevel 1, jadi nilai kiriman user_limited diganti nilai
+# dokumen lama (`reset_values_if_no_permlevel_access`, `ref_doc = self.get_latest()`); field permlevel 0 tetap
+# berubah. Administrator tidak terkena. Langkah token ditaruh terakhir: respons token menulis cookie Guest ke jar. Respons `savedocs` memuat `secret_note` (KT User boleh membacanya).
+name: write/perm/permlevel
+as: Administrator
+milestone: M3
+vars:
+  t: "e2e-${uniq}-plevel"
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: Administrator insert dengan secret_note
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Simple
+          name: new-kt-simple-e2eplevel1
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}"
+          secret_note: rahasia admin
+        action: Save
+    expect_same: [status, body, raw]
+    capture:
+      n: body.docs[0].name
+      c: body.docs[0].creation
+      m: body.docs[0].modified
+
+  - name: Administrator membaca dokumen
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Simple, name: "${n}" }
+    expect_same: [status, body.docs]
+
+  - name: user_limited ubah title dan secret_note
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Simple
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m}"
+          __unsaved: 1
+          title: "${t}-ubah"
+          status: Open
+          secret_note: diubah user_limited
+        action: Save
+    expect_same: [status, body, raw]
+    capture:
+      m2: body.docs[0].modified
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n}'" }
+
+  - name: user_limited mengosongkan secret_note juga direset
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Simple
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m2}"
+          __unsaved: 1
+          title: "${t}-ubah2"
+          status: Open
+          secret_note: null
+        action: Save
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n}'" }
+

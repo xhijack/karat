@@ -1,0 +1,118 @@
+# Validasi Link (FR-DOC-3 Link; tahap M3 S9), `Document._validate_links` / `get_invalid_links`
+# (`model/document.py`): nilai Link diganti `name` dari DB (MariaDB tidak peka huruf), yang tidak ada ->
+# `LinkValidationError "Could not find <Label>: <nilai>"` (gabungan semua field, baris child `Row #<idx>: ...`),
+# Link ke dokumen batal pada DocType submittable -> `CancelledLinkError "Cannot link cancelled document: ..."`
+# (kecuali `amended_from`). Nilai bukan str/int -> `AssertionError "Unexpected value for field <f>: <repr>"`.
+name: write/validate/select_link
+as: Administrator
+milestone: M3
+vars:
+  t: "e2e-${uniq}-link"
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: Link dengan huruf beda disimpan dengan nama kanonik
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Simple, name: new-kt-simple-e2elink1, __islocal: 1, __unsaved: 1, title: "${t}-kanonik", user: ADMINISTRATOR }
+        action: Save
+    expect_same: [status, body, raw]
+    capture:
+      n: body.docs[0].name
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n}'" }
+
+  - name: Link tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Simple, name: new-kt-simple-e2elink2, __islocal: 1, __unsaved: 1, title: "${t}-hilang", user: "tidak-ada-ñ@example.com" }
+        action: Save
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "title = '${t}-hilang'" }
+
+  - name: Link ke dokumen batal dan Link tidak ada di induk dan child
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Ref Doc
+          name: new-kt-ref-doc-e2elink1
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}-batal"
+          ref_sub: KTS-00007
+          ref_disable: tidak-ada
+          items:
+            - { doctype: KT Ref Doc Item, name: new-kt-ref-doc-item-e2elink1, __islocal: 1, parentfield: items, parenttype: KT Ref Doc, idx: 1, sub: KTS-00007 }
+            - { doctype: KT Ref Doc Item, name: new-kt-ref-doc-item-e2elink2, __islocal: 1, parentfield: items, parenttype: KT Ref Doc, idx: 2, sub: tidak-ada-juga }
+        action: Save
+    expect_same: [status, error_shape, body, raw]
+
+  - name: Link ke dokumen batal saja
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Ref Doc
+          name: new-kt-ref-doc-e2elink2
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}-batal2"
+          ref_sub: kts-00007
+          items:
+            - { doctype: KT Ref Doc Item, name: new-kt-ref-doc-item-e2elink3, __islocal: 1, parentfield: items, parenttype: KT Ref Doc, idx: 1, sub: KTS-00007 }
+        action: Save
+    expect_same: [status, error_shape, body, raw]
+
+  - name: Link valid di induk dan child
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Ref Doc
+          name: new-kt-ref-doc-e2elink3
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}-valid"
+          ref_sub: kts-00004
+          items:
+            - { doctype: KT Ref Doc Item, name: new-kt-ref-doc-item-e2elink4, __islocal: 1, parentfield: items, parenttype: KT Ref Doc, idx: 1, sub: kts-00001 }
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].ref_sub
+      - body.docs[0].items
+      - body._server_messages
+    capture:
+      r: body.docs[0].name
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${r}'" }
+      - { table: tabKT Ref Doc Item, where: "parent = '${r}'" }
+
+  - name: nilai Link bukan teks (repr non-ASCII)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Simple, name: new-kt-simple-e2elink3, __islocal: 1, __unsaved: 1, title: "${t}-repr", user: { ñame: "café\tü" } }
+        action: Save
+    expect_same: [status, error_shape, body, raw]

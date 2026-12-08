@@ -1,0 +1,77 @@
+# `fetch_from` / `fetch_if_empty` (FR-DOC-3 Link; tahap M3 S9), `Document.get_invalid_links` +
+# `set_fetch_from_value` (`model/document.py`): nilai field sumber Link diambil bersama validasinya; Data/Small
+# Text/Text dari Text Editor -> `unescape_html(strip_html(nilai))`; `fetch_if_empty` hanya bila field kosong; Link
+# tidak ada -> field fetch ikut None sebelum LinkValidationError. Baris child memakai Link barisnya sendiri.
+name: write/validate/fetch_from
+as: Administrator
+milestone: M3
+vars:
+  t: "e2e-${uniq}-fetch"
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: fetch dari Text Editor dan fetch_if_empty kosong
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2efetch1, __islocal: 1, __unsaved: 1, title: "${t}-1", start_time: "10:00:00", kt_simple: KT-M2-005, simple_title: ditimpa }
+        action: Save
+    expect_same: [status, body, raw]
+    capture:
+      a: body.docs[0].name
+    db_check:
+      - { table: tabKT Validate, where: "name = '${a}'" }
+
+  - name: fetch_if_empty tidak menimpa nilai klien
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2efetch2, __islocal: 1, __unsaved: 1, title: "${t}-2", start_time: "10:00:00", kt_simple: kt-m2-012, simple_status: Manual, simple_notes: ditimpa }
+        action: Save
+    expect_same: [status, body, raw]
+    capture:
+      b: body.docs[0].name
+    db_check:
+      - { table: tabKT Validate, where: "name = '${b}'" }
+
+  - name: fetch di baris child dan Link sumber kosong
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: new-kt-validate-e2efetch3
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}-3"
+          start_time: "10:00:00"
+          kt_simple: kt-m2-020
+          items:
+            - { doctype: KT Validate Row, name: new-kt-validate-row-e2efetch1, __islocal: 1, parentfield: items, parenttype: KT Validate, idx: 1, item: satu, simple: KT-M2-018, simple_title: ditimpa }
+            - { doctype: KT Validate Row, name: new-kt-validate-row-e2efetch2, __islocal: 1, parentfield: items, parenttype: KT Validate, idx: 2, item: dua, simple_title: tetap }
+        action: Save
+    expect_same: [status, body, raw]
+    capture:
+      c: body.docs[0].name
+    db_check:
+      - { table: tabKT Validate, where: "name = '${c}'" }
+      - { table: tabKT Validate Row, where: "parent = '${c}'" }
+
+  - name: Link sumber tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2efetch4, __islocal: 1, __unsaved: 1, title: "${t}-4", start_time: "10:00:00", kt_simple: tidak-ada }
+        action: Save
+    expect_same: [status, error_shape, body, raw]
