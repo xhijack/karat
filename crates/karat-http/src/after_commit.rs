@@ -3,7 +3,7 @@
 //!
 //! Upstream menjalankan `frappe.db.after_commit` tepat di setiap commit, dan job `enqueue_after_commit` di worker RQ
 //! (`utils/background_jobs.py:enqueue`) beberapa saat setelah respons. Karat menjalankan semuanya di sini, sinkron,
-//! dengan transaksi baru per job (DEV-24): isi DB akhirnya sama, yang berbeda hanya waktu. Job yang gagal hanya
+//! dengan transaksi baru per job (DEV-29): isi DB akhirnya sama, yang berbeda hanya waktu. Job yang gagal hanya
 //! dicatat dan tidak mengubah respons, sama dengan job RQ yang gagal di worker.
 //!
 //! - `Invalidate::Bus`: naikkan epoch L1 proses ini lalu publish ke `<db>|karat:invalidate` (M2-D4).

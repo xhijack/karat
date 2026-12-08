@@ -6,7 +6,7 @@
 //! [`crate::Tx::rollback_and_chain`] membuangnya (dan menyiapkan item [`AfterRollback`]). Akibatnya commit/rollback di
 //! tengah handler (`delete_bulk`, login, CSRF `/desk`) otomatis benar: item yang sudah commit tetap jalan, item yang
 //! di-rollback hilang. Daftar siap dijalankan runner `karat-http` (`after_commit.rs`) sebelum respons dikirim:
-//! `Invalidate` dan `Job` (DEV-24), `Realtime` dibuang sampai M4 (S-DOC-09).
+//! `Invalidate` dan `Job` (DEV-29), `Realtime` dibuang sampai M4 (S-DOC-09).
 
 use crate::BoxFuture;
 use crate::cache::Invalidation;
@@ -21,7 +21,7 @@ pub type JobFn =
     Box<dyn for<'a> FnOnce(&'a mut Ctx) -> BoxFuture<'a, FrappeResult<()>> + Send + Sync>;
 
 /// Job yang upstream enqueue setelah commit (mis. `frappe.model.delete_doc.delete_dynamic_links`). Karat
-/// menjalankannya sinkron setelah commit, sebelum respons, di transaksi baru (DEV-24).
+/// menjalankannya sinkron setelah commit, sebelum respons, di transaksi baru (DEV-29).
 pub struct Job {
     method: Cow<'static, str>,
     user: String,

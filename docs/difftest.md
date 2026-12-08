@@ -310,7 +310,7 @@ site.
 
 **`settle: <ms>`** (1..5000, M3-D12; H5). Untuk tulisan asinkron oracle: hapus dokumen meng-enqueue
 `delete_dynamic_links` setelah commit (`model/delete_doc.py`), dan worker RQ oracle menghapus Version, Comment, ToDo,
-DocShare, dan lainnya ±0,1–3 detik setelah respons (gaps V12). Karat menjalankannya sinkron sebelum respons (DEV-24).
+DocShare, dan lainnya ±0,1–3 detik setelah respons (gaps V12). Karat menjalankannya sinkron sebelum respons (DEV-29).
 Runner lebih dulu menunggu antrean job oracle idle, lalu mengulang dump tiap 250 ms sampai kedua sisi sama atau
 waktunya habis:
 

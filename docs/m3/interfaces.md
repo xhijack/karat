@@ -102,7 +102,7 @@ ctx.db.after_commit(AfterCommit::Job(Job::new(
 ctx.db.after_commit(AfterCommit::Invalidate(Invalidate::Bus(Invalidation::doctype(CacheKind::Singles, dt))));
 ```
 
-## 2. Runner after-commit: `karat_http::after_commit` (M3-D4, DEV-24)
+## 2. Runner after-commit: `karat_http::after_commit` (M3-D4, DEV-29)
 
 ```rust
 // crates/karat-http/src/after_commit.rs

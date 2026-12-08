@@ -1507,7 +1507,7 @@ steps:
     async fn settle_waits_for_oracle_jobs_then_redumps_until_equal() {
         use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
         // Job oracle: 2 pembacaan sibuk lalu idle. Dump oracle: Version masih ada di 2 dump pertama
-        // (job baru jalan setelah idle terbaca), Karat (sinkron, DEV-24) sudah kosong.
+        // (job baru jalan setelah idle terbaca), Karat (sinkron, DEV-29) sudah kosong.
         let probes = Arc::new(AtomicU64::new(0));
         let dumps = Arc::new(AtomicU64::new(0));
         let (p, d) = (probes.clone(), dumps.clone());
