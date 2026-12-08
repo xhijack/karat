@@ -933,3 +933,42 @@ async fn jembatan_permission() {
         "pesan frappe.throw tetap di message_log"
     );
 }
+
+/// Temuan review M2 PERM-1 dan PERM-2 (permissions.py:has_permission truthiness `if doc:`,
+/// model/document.py:Document.load_from_db Single tanpa melihat nama). Nilai oracle dari `bench console` sebagai
+/// user_limited, baris child yatim disisipkan lalu di-rollback: KT Child `research-fx2-orphan` (parent `''`) read
+/// dan write True, KT Single `foo` read True, KT Simple `''` read True, KT Owned `''` write False.
+#[tokio::test]
+async fn nama_falsy_dan_single_nama_bebas() {
+    let Some(env) = Env::new().await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let mut c = env.ctx("user_limited@example.com").await;
+    // Di transaksi ctx, tidak di-commit.
+    karat_db::sql(
+        &mut c.db,
+        "INSERT INTO `tabKT Child` (`name`, `parent`, `parenttype`, `parentfield`, `creation`, `modified`, \
+         `modified_by`, `owner`, `docstatus`, `idx`) VALUES ('research-fx2-orphan', '', 'KT Parent', 'items', \
+         '2026-12-01 00:00:00', '2026-12-01 00:00:00', 'Administrator', 'Administrator', 0, 1)",
+        &[],
+    )
+    .await
+    .unwrap();
+    for (doctype, name, ptype, expected) in [
+        ("KT Child", "research-fx2-orphan", "read", true),
+        ("KT Child", "research-fx2-orphan", "write", true),
+        ("KT Single", "foo", "read", true),
+        ("KT Single", "kt single", "read", true),
+        ("KT Single", "foo", "write", false),
+        ("KT Single", "", "read", true),
+        ("KT Simple", "", "read", true),
+        ("KT Owned", "", "write", false),
+    ] {
+        karat_perm::cache::clear(&mut c);
+        let got = check::has_permission(&mut c, HasPerm::new(doctype, ptype).name(name).quiet())
+            .await
+            .unwrap_or_else(|e| panic!("{doctype} {name:?} {ptype}: {e:?}"));
+        assert_eq!(got, expected, "{doctype} {name:?} {ptype}");
+    }
+}

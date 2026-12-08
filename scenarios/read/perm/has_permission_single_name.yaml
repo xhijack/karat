@@ -1,0 +1,60 @@
+# Temuan review M2 PERM-2: frappe.client.has_permission untuk DocType Single dengan nama selain persis meta.name.
+# permissions.py:has_permission -> frappe.get_lazy_doc(meta.name, doc) -> model/document.py:Document.load_from_db
+# (`if not is_doctype and self.meta.issingle:` get_singles_dict tanpa melihat nama yang diminta), jadi nama apa pun
+# (juga beda huruf) diputuskan atas dokumen Single itu. KT Single: role KT User read saja.
+name: read/perm/has_permission_single_name
+as: user_limited@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: nama arbitrer read
+    request:
+      method: GET
+      path: /api/method/frappe.client.has_permission
+      query: { doctype: KT Single, docname: foo, perm_type: read }
+    expect_same: [status, body, raw]
+
+  - name: nama beda huruf read
+    request:
+      method: GET
+      path: /api/method/frappe.client.has_permission
+      query: { doctype: KT Single, docname: kt single, perm_type: read }
+    expect_same: [status, body, raw]
+
+  - name: nama arbitrer write ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.client.has_permission
+      query: { doctype: KT Single, docname: foo, perm_type: write }
+    expect_same: [status, body, raw]
+
+  - name: nama arbitrer submit ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.client.has_permission
+      query: { doctype: KT Single, docname: foo, perm_type: submit }
+    expect_same: [status, body, raw]
+
+  - name: nama persis read
+    request:
+      method: GET
+      path: /api/method/frappe.client.has_permission
+      query: { doctype: KT Single, docname: KT Single, perm_type: read }
+    expect_same: [status, body, raw]
+
+  - name: get_doc_permissions nama arbitrer
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_doc_permissions
+      query: { doctype: KT Single, docname: foo }
+    expect_same: [status, body, raw]
+
+  - name: nama angka JSON
+    request:
+      method: POST
+      path: /api/method/frappe.client.has_permission
+      json: { doctype: KT Single, docname: 7, perm_type: read }
+    expect_same: [status, body, raw]

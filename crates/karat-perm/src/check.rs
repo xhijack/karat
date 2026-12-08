@@ -30,9 +30,19 @@ pub enum Target<'a> {
     Doc(&'a Document),
 }
 
-impl Target<'_> {
+impl<'a> Target<'a> {
     fn is_some(&self) -> bool {
         !matches!(self, Target::None)
+    }
+
+    /// Truthiness Python `doc` (`permissions.py:has_permission` `if not doc ...`/`if doc:`): nama `""` berarti
+    /// tanpa dokumen (temuan review M2 PERM-1). Int `0` sudah dipetakan ke `None` oleh pemanggil (nama di sini
+    /// teks, dan teks `"0"` truthy).
+    fn truthy(self) -> Self {
+        match self {
+            Target::Name("") => Target::None,
+            other => other,
+        }
     }
 }
 
@@ -130,7 +140,7 @@ async fn has_permission_inner(ctx: &mut Ctx, req: HasPerm<'_>) -> FrappeResult<b
         return has_child_permission(ctx, req, &user).await;
     }
     let meta = karat_meta::get_meta(ctx, req.doctype).await?;
-    let mut target = req.target;
+    let mut target = req.target.truthy();
     if !target.is_some() && meta.issingle() && !meta.is_virtual() {
         target = Target::Name(&meta.name);
     }
@@ -495,8 +505,9 @@ pub async fn has_controller_permissions(
 }
 
 /// `frappe.get_lazy_doc(meta.name, name)` untuk pemeriksaan permission: baris dokumen tanpa child (child dimuat
-/// saat dibutuhkan, [`load_children`]). Single dari `tabSingles` (kosong: dokumen baru milik session user). Tidak
-/// ada: `DoesNotExistError` "`<doctype> <name> not found`" ber-`doctype` (`Document.load_from_db`).
+/// saat dibutuhkan, [`load_children`]). Single dari `tabSingles` apa pun nama yang diminta (`Document.load_from_db`
+/// `if not is_doctype and self.meta.issingle`, temuan review M2 PERM-2; kosong: dokumen baru milik session user),
+/// bernama `meta.name`. Tidak ada: `DoesNotExistError` "`<doctype> <name> not found`" ber-`doctype`.
 pub(crate) async fn get_lazy_doc(
     ctx: &mut Ctx,
     meta: &DocMeta,
@@ -509,7 +520,7 @@ pub(crate) async fn get_lazy_doc(
         );
     }
     let mut doc = Document::new(meta.name.clone());
-    if meta.issingle() && name == meta.name {
+    if meta.issingle() {
         let rows = karat_db::sql(
             &mut ctx.db,
             "SELECT `field`, `value` FROM `tabSingles` WHERE `doctype` = ?",

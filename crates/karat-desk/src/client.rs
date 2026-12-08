@@ -429,13 +429,23 @@ fn get_single_value<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodRes
 fn has_permission<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let doctype = args.str("doctype").unwrap_or_default().to_owned();
-        let docname = name_text(args.get("docname"));
+        let raw = args.get("docname");
+        let docname = name_text(raw);
         let ptype = args.str("perm_type").unwrap_or("read").to_lowercase();
-        let ok =
-            karat_perm::has_permission(ctx, HasPerm::new(&doctype, &ptype).name(&docname).quiet())
-                .await?;
+        let mut req = HasPerm::new(&doctype, &ptype).quiet();
+        // `permissions.py:has_permission` `if doc:`: int 0 (dan "", lihat `Target::truthy`) berarti tanpa dokumen
+        // (temuan review M2 PERM-1); teks "0" truthy.
+        if !is_int_zero(raw) {
+            req = req.name(&docname);
+        }
+        let ok = karat_perm::has_permission(ctx, req).await?;
         Ok(Some(json!({ "has_permission": ok })))
     })
+}
+
+/// `docname` JSON bernilai int 0 (falsy Python; `str | int` pydantic).
+fn is_int_zero(v: Option<&Json>) -> bool {
+    matches!(v, Some(Json::Number(n)) if n.as_i64() == Some(0) || n.as_u64() == Some(0))
 }
 
 /// Nama dokumen `str | int` sebagai teks (`str | int` sudah divalidasi pydantic).

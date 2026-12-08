@@ -1,0 +1,89 @@
+# Temuan review M2 PERM-1: frappe.client.has_permission dengan docname falsy ("" atau int 0). permissions.py:
+# has_permission memakai truthiness: `if not doc and meta.issingle and not meta.is_virtual: doc = meta.name` lalu
+# `if doc:`, jadi docname falsy berarti tanpa dokumen (Single memakai meta.name, DocType biasa cek tingkat DocType
+# role + share). String "0" truthy: dokumen "0" dicari (tidak ada -> 404). Child: has_child_permission tanpa
+# child_doc ("" falsy) -> parent_doctype None -> false.
+name: read/perm/has_permission_falsy_name
+as: user_limited@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: KT Simple kosong read
+    request:
+      method: GET
+      path: /api/method/frappe.client.has_permission
+      query: { doctype: KT Simple, docname: "", perm_type: read }
+    expect_same: [status, body, raw]
+
+  - name: KT Simple kosong delete ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.client.has_permission
+      query: { doctype: KT Simple, docname: "", perm_type: delete }
+    expect_same: [status, body, raw]
+
+  - name: KT Owned kosong write (if_owner)
+    request:
+      method: GET
+      path: /api/method/frappe.client.has_permission
+      query: { doctype: KT Owned, docname: "", perm_type: write }
+    expect_same: [status, body, raw]
+
+  - name: KT Owned kosong read
+    request:
+      method: GET
+      path: /api/method/frappe.client.has_permission
+      query: { doctype: KT Owned, docname: "", perm_type: read }
+    expect_same: [status, body, raw]
+
+  - name: KT Single kosong
+    request:
+      method: GET
+      path: /api/method/frappe.client.has_permission
+      query: { doctype: KT Single, docname: "", perm_type: read }
+    expect_same: [status, body, raw]
+
+  - name: KT Child kosong
+    request:
+      method: GET
+      path: /api/method/frappe.client.has_permission
+      query: { doctype: KT Child, docname: "", perm_type: read }
+    expect_same: [status, body, raw]
+
+  - name: teks 0 truthy tidak ada
+    request:
+      method: GET
+      path: /api/method/frappe.client.has_permission
+      query: { doctype: KT Simple, docname: "0", perm_type: read }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: JSON 0 KT Simple
+    request:
+      method: POST
+      path: /api/method/frappe.client.has_permission
+      json: { doctype: KT Simple, docname: 0, perm_type: read }
+    expect_same: [status, body, raw]
+
+  - name: JSON 0 KT Single
+    request:
+      method: POST
+      path: /api/method/frappe.client.has_permission
+      json: { doctype: KT Single, docname: 0, perm_type: read }
+    expect_same: [status, body, raw]
+
+  - name: JSON 0 KT Owned write
+    request:
+      method: POST
+      path: /api/method/frappe.client.has_permission
+      json: { doctype: KT Owned, docname: 0, perm_type: write }
+    expect_same: [status, body, raw]
+
+  - name: JSON kosong KT Simple
+    request:
+      method: POST
+      path: /api/method/frappe.client.has_permission
+      json: { doctype: KT Simple, docname: "", perm_type: read }
+    expect_same: [status, body, raw]

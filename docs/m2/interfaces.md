@@ -307,6 +307,8 @@ tanpa argumen, `Meta.get_masked_fields`, `Document.get_permlevel_access`, `get_u
 pub struct HasPerm<'a> { doctype, ptype, target: Target<'a>, user: Option<&'a str>, parent_doctype, print_logs, ignore_share }
 HasPerm::new(dt, ptype).doc(&doc) | .name("n") .user("u") .parent(Some("P")) .quiet()   // default print_logs=True
 pub enum Target<'a> { None, Name(&'a str), Doc(&'a Document) }      // Name: dimuat seperti frappe.get_lazy_doc
+// Name("") = None (truthiness `if doc:`, review M2 PERM-1; int 0 dipetakan pemanggil, mis. frappe.client.has_permission);
+// Single: nama apa pun memuat tabSingles bernama meta.name (Document.load_from_db, review M2 PERM-2)
 pub fn has_permission<'a>(ctx: &'a mut Ctx, req: HasPerm<'a>) -> BoxFuture<'a, FrappeResult<bool>>;
 pub async fn get_doc_permissions(ctx, doc: &Document, user: Option<&str>, ptype: Option<&str>) -> FrappeResult<DocPerms>; // .to_json() = docinfo.permissions
 pub async fn load_doc(ctx, doctype, name) -> FrappeResult<Document>;   // baris + child; tidak ada: DoesNotExistError ber-doctype

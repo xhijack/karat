@@ -114,6 +114,15 @@ Batch 2:
   `{"permissions": {}}` dengan pesan "DocType X not found" seperti oracle (dulu 500 `ImportError`):
   `rest::get_lazy_doc` meneruskan `DoesNotExistError` dari `get_meta` seperti `model/document.py:get_lazy_controller`.
   Skenario `read/perm/doc_permissions_unknown_doctype`.
+- PERM-2 (FR-PERM-1): `karat_perm::check::get_lazy_doc` membaca `tabSingles` untuk DocType Single apa pun nama yang
+  diminta (`Document.load_from_db` `if not is_doctype and self.meta.issingle`), sehingga
+  `frappe.client.has_permission` KT Single dengan nama `foo`/`kt single` diputuskan atas dokumen Single (dulu 500
+  `ProgrammingError` 1146 `tabKT Single`). Skenario `read/perm/has_permission_single_name`.
+- PERM-1 (FR-PERM-1, FR-API-3): docname falsy mengikuti truthiness `permissions.py:has_permission` (`if doc:`):
+  `Target::Name("")` diperlakukan tanpa dokumen (Single memakai `meta.name`, DocType biasa cek tingkat DocType, parent
+  child yatim `''` juga), dan `frappe.client.has_permission` dengan JSON `docname: 0` tidak memuat dokumen `"0"`
+  (dulu 404/500). Skenario `read/perm/has_permission_falsy_name`, uji DB
+  `perm_db.rs:nama_falsy_dan_single_nama_bebas` (child yatim di transaksi uji).
 
 ### M1 (selesai 7 Desember 2026; Gate 1 diputuskan lanjut)
 
