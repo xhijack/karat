@@ -1,28 +1,56 @@
 //! Nilai default: `frappe/defaults.py` (`get_defaults_for`, `get_defaults`, `get_global_default`),
-//! `frappe.db.get_default`, dan template dokumen baru `model/create_new.py` (`make_new_doc`,
-//! `set_user_and_static_default_values`, `get_static_default_value`, `set_dynamic_default_values`).
+//! `frappe.db.get_default`, dan template dokumen baru `model/create_new.py` (`get_new_doc`, `make_new_doc`,
+//! `set_user_and_static_default_values`, `get_static_default_value`, `set_dynamic_default_values`,
+//! `get_default_based_on_another_field`).
 //!
 //! Aturan listify sama dengan `karat_desk::boot::defaults` (tahap boot); karat-doc tidak bisa bergantung pada
-//! karat-desk (karat-desk memakai crate ini), jadi bagian kecil ini diduplikasi. Upstream meng-cache
-//! `get_defaults_for` di `client_cache`; Karat M1 membaca DB setiap kali, hasilnya sama.
+//! karat-desk (karat-desk memakai crate ini), jadi bagian kecil ini diduplikasi.
+//!
+//! Cache (M3-D5, M3-D14): upstream menyimpan `get_defaults_for(parent)` di `client_cache` dengan kunci
+//! `defaults::<parent>`. Karat menyimpannya di Redis Karat dengan kunci yang sama (invalidasi `karat_auth`
+//! `clear_default`/`clear_user_cache` dan `flush_karat_redis` saat restore ikut berlaku), tanpa L1 in-process; miss
+//! dibaca lewat koneksi lepas (`karat_db::detached`) supaya insert tidak melakukan consistent read sebelum
+//! `getseries`. Request yang sudah [`karat_perm::cache::bypass`] membaca di transaksinya sendiri tanpa Redis.
 
 use crate::serialize::{ValidDict, get_valid_dict};
 use crate::{load, pyval};
 use indexmap::IndexMap;
 use karat_core::meta::is_data_fieldtype;
-use karat_core::{Ctx, DocMeta, Document, FrappeError, FrappeResult, Value};
+use karat_core::{Ctx, DocMeta, Document, FrappeResult, MetaRow, Value};
 use karat_perm::user_perm::UpEntry;
 use serde_json::{Map, Value as Json};
 
+const DEFAULTS_SQL: &str =
+    "SELECT `defkey`, `defvalue` FROM `tabDefaultValue` WHERE `parent` = ? ORDER BY `creation`";
+
 /// `get_defaults_for(parent)`: `SELECT defkey, defvalue FROM tabDefaultValue WHERE parent = %s ORDER BY creation`,
-/// key berulang menjadi list.
+/// key berulang menjadi list. Cache Redis `defaults::<parent>` (lihat dokumentasi modul).
 pub async fn get_defaults_for(ctx: &mut Ctx, parent: &str) -> FrappeResult<Map<String, Json>> {
-    let rows = karat_db::sql(
-        &mut ctx.db,
-        "SELECT `defkey`, `defvalue` FROM `tabDefaultValue` WHERE `parent` = ? ORDER BY `creation`",
-        &[Value::from(parent)],
-    )
-    .await?;
+    let key = format!("defaults::{parent}");
+    let bypass = karat_perm::cache::bypassed(ctx);
+    if !bypass && let Ok(Some(Json::Object(cached))) = ctx.site.cache.get::<Json>(&key).await {
+        return Ok(cached);
+    }
+    let params = [Value::from(parent)];
+    let rows = if bypass {
+        karat_db::sql(&mut ctx.db, DEFAULTS_SQL, &params).await?
+    } else {
+        karat_db::detached::sql(&ctx.site, &mut ctx.db, DEFAULTS_SQL, &params).await?
+    };
+    let defaults = listify(rows);
+    if !bypass {
+        // Cache fail-open: gagal tulis hanya berarti miss berikutnya.
+        let _ = ctx
+            .site
+            .cache
+            .set(&key, &Json::Object(defaults.clone()), None)
+            .await;
+    }
+    Ok(defaults)
+}
+
+/// Aturan listify `get_defaults_for` atas baris berurutan `creation`.
+fn listify(rows: Vec<karat_db::Row>) -> Map<String, Json> {
     let mut defaults = Map::new();
     for r in rows {
         let key = r.get("defkey").map(pyval::cstr).unwrap_or_default();
@@ -53,7 +81,7 @@ pub async fn get_defaults_for(ctx: &mut Ctx, parent: &str) -> FrappeResult<Map<S
             }
         }
     }
-    Ok(defaults)
+    defaults
 }
 
 /// `frappe.defaults.get_defaults(user)`: global, ditimpa default user, lalu `user` dan `owner`.
@@ -79,10 +107,15 @@ pub fn first_of(v: Option<&Json>) -> Option<Json> {
     }
 }
 
-/// `frappe.db.get_default(key)` (`parent='__default'`).
+/// `frappe.db.get_default(key)` (`parent='__default'`): `get_defaults(key)` = `defaults[key]` bila ada, selain itu
+/// `defaults.get(frappe.scrub(key))`, lalu `(isinstance(d, list) and d[0]) or d`.
 pub async fn get_default(ctx: &mut Ctx, key: &str) -> FrappeResult<Option<Json>> {
     let defaults = get_defaults_for(ctx, "__default").await?;
-    Ok(first_of(defaults.get(key)))
+    let d = match defaults.get(key) {
+        Some(v) => Some(v),
+        None => defaults.get(&karat_perm::user_perm::scrub(key)),
+    };
+    Ok(first_of(d))
 }
 
 /// `frappe.defaults.get_global_default(key)`: dari `get_defaults()` user sesi (global + user), lalu
@@ -126,6 +159,26 @@ pub async fn new_doc_template(
     ctx: &mut Ctx,
     meta: &DocMeta,
 ) -> FrappeResult<IndexMap<String, Value>> {
+    new_doc_template_for(ctx, meta, None, None).await
+}
+
+/// `frappe.new_doc(doctype, parent_doc=parent_doc, parentfield=parentfield, as_dict=True)` (template baris child di
+/// `Document._set_defaults`): default `:DocType` membaca `parent_doc.get(<ref>)`, lalu `parent`/`parenttype` dari
+/// induk dan `parentfield`.
+pub async fn new_doc_template_for(
+    ctx: &mut Ctx,
+    meta: &DocMeta,
+    parent_doc: Option<&Document>,
+    parentfield: Option<&str>,
+) -> FrappeResult<IndexMap<String, Value>> {
+    let mut out = make_new_doc(ctx, meta).await?;
+    set_dynamic_default_values(ctx, meta, &mut out, parent_doc, parentfield).await?;
+    Ok(out)
+}
+
+/// `create_new.py:make_new_doc(doctype)`: `__islocal`, `owner`, `docstatus`, default user dan statis,
+/// `_fix_numeric_types`, `get_valid_dict(sanitize=False)` (nilai list -> "Value for X cannot be a list").
+async fn make_new_doc(ctx: &mut Ctx, meta: &DocMeta) -> FrappeResult<IndexMap<String, Value>> {
     let user = ctx.user.clone();
     let mut doc = Document::new(meta.name.clone());
     doc.set("__islocal", Value::Int(1));
@@ -152,15 +205,10 @@ pub async fn new_doc_template(
             karat_perm::user_perm::filter_allowed_docs_for_doctype(up, &meta.name);
         let user_default = get_user_default_value(df, &defaults, up, &allowed, default_doc);
         if let Some(value) = user_default {
-            let Json::String(text) = value else {
-                // STUB S-DOC-02: default user ganda (list) untuk field Link.
-                return Err(FrappeError::not_implemented(format!(
-                    "default user ganda untuk {}.{fieldname}",
-                    meta.name
-                )));
-            };
-            if link_exists(ctx, options, &text).await? {
-                doc.set(fieldname, Value::Str(text));
+            // `df.fieldtype != "Link" or frappe.db.exists(df.options, value, cache=True)`; nilai list (default
+            // ganda) ikut di-set lalu ditolak `get_valid_dict`.
+            if fieldtype != "Link" || db_exists(ctx, options, &value).await? {
+                doc.set(fieldname, pyval::from_json(&value));
             }
             continue;
         }
@@ -185,8 +233,19 @@ pub async fn new_doc_template(
     if !meta.issingle() {
         out.insert("__unsaved".into(), Value::Int(1));
     }
+    Ok(out)
+}
 
-    // set_dynamic_default_values (tanpa parent_doc).
+/// `create_new.py:set_dynamic_default_values(doc, parent_doc, parentfield)`.
+async fn set_dynamic_default_values(
+    ctx: &mut Ctx,
+    meta: &DocMeta,
+    out: &mut IndexMap<String, Value>,
+    parent_doc: Option<&Document>,
+    parentfield: Option<&str>,
+) -> FrappeResult<()> {
+    let user = ctx.user.clone();
+    let user_permissions = karat_perm::get_user_permissions(ctx, &user).await?;
     for df in &meta.fields {
         let (Some(fieldname), Some(default)) = (df.fieldname(), df.get_str("default")) else {
             continue;
@@ -194,12 +253,21 @@ pub async fn new_doc_template(
         if default.is_empty() {
             continue;
         }
-        if default.starts_with(':') {
-            // STUB S-DOC-02: default dari dokumen lain (`get_default_based_on_another_field`).
-            return Err(FrappeError::not_implemented(format!(
-                "default ':' untuk {}.{fieldname}",
-                meta.name
-            )));
+        if let Some(ref_doctype) = default.strip_prefix(':') {
+            let value = get_default_based_on_another_field(
+                ctx,
+                df,
+                ref_doctype,
+                &user_permissions,
+                parent_doc,
+            )
+            .await?;
+            if let Some(v) = value
+                && !out.get(fieldname).is_some_and(pyval::truthy)
+            {
+                out.insert(fieldname.to_owned(), v);
+            }
+            continue;
         }
         let is_now = default.eq_ignore_ascii_case("now");
         match df.fieldtype() {
@@ -222,11 +290,135 @@ pub async fn new_doc_template(
             _ => {}
         }
     }
-    Ok(out)
+    if let Some(parent) = parent_doc {
+        out.insert(
+            "parent".into(),
+            parent.get("name").cloned().unwrap_or(Value::Null),
+        );
+        out.insert("parenttype".into(), Value::from(parent.doctype.as_str()));
+    }
+    if let Some(pf) = parentfield.filter(|p| !p.is_empty()) {
+        out.insert("parentfield".into(), Value::from(pf));
+    }
+    Ok(())
+}
+
+/// `create_new.py:get_default_based_on_another_field(df, user_permissions, parent_doc)`: `ref_doctype =
+/// df.default[1:]`, nama acuan dari `parent_doc.get(scrub sederhana)` atau `frappe.db.get_default(...)`, lalu
+/// `frappe.db.get_value(ref_doctype, reference_name, df.fieldname)`. Nilai Link yang dibatasi User Permission harus
+/// ada di `get_allowed_docs_for_doctype`. `None` = tidak ada default.
+async fn get_default_based_on_another_field(
+    ctx: &mut Ctx,
+    df: &MetaRow,
+    ref_doctype: &str,
+    user_permissions: &karat_perm::UserPerms,
+    parent_doc: Option<&Document>,
+) -> FrappeResult<Option<Value>> {
+    let Some(fieldname) = df.fieldname() else {
+        return Ok(None);
+    };
+    // `ref_doctype.lower().replace(" ", "_")`.
+    let ref_fieldname = ref_doctype.to_lowercase().replace(' ', "_");
+    let reference_name = match parent_doc {
+        Some(p) => p.get(&ref_fieldname).cloned().unwrap_or(Value::Null),
+        None => get_default(ctx, &ref_fieldname)
+            .await?
+            .map_or(Value::Null, |j| pyval::from_json(&j)),
+    };
+    let default_value = db_get_value(ctx, ref_doctype, &reference_name, fieldname).await?;
+    let options = df.options().unwrap_or_default();
+    let up = user_permissions.get(options);
+    let parent = df.get_str("parent").unwrap_or_default();
+    let allowed = !user_permissions_exist(df, up)
+        || match &default_value {
+            Some(Value::Str(v)) => karat_perm::user_perm::get_allowed_docs_for_doctype(up, parent)
+                .iter()
+                .any(|a| a.as_deref() == Some(v.as_str())),
+            None | Some(Value::Null) => {
+                karat_perm::user_perm::get_allowed_docs_for_doctype(up, parent)
+                    .iter()
+                    .any(Option::is_none)
+            }
+            Some(_) => false,
+        };
+    Ok(if allowed { default_value } else { None })
+}
+
+/// `frappe.db.get_value(doctype, name, fieldname)` dengan `name` apa adanya (`database.py:get_values`): `None` untuk
+/// DocType biasa -> `None`; Single dengan nama `None` atau sama dengan nama DocType -> tabSingles; nama lain di-SELECT
+/// ke `tab<DocType>` (Single: 1146 dari MariaDB); list -> `name IN (...)` dengan urutan default DocType. Nilai
+/// tidak ditemukan -> `None`.
+async fn db_get_value(
+    ctx: &mut Ctx,
+    doctype: &str,
+    name: &Value,
+    fieldname: &str,
+) -> FrappeResult<Option<Value>> {
+    let meta = karat_meta::get_meta(ctx, doctype).await?;
+    let is_doctype_name = matches!(name, Value::Str(s) if s == doctype) && doctype != "DocType";
+    if name.is_null() || is_doctype_name {
+        if !meta.issingle() {
+            return Ok(None);
+        }
+        // `get_values_from_single`: nilai mentah teks tabSingles.
+        let single = karat_db::singles::get(&ctx.site, &mut ctx.db, doctype).await?;
+        return Ok(single
+            .values
+            .get(fieldname)
+            .cloned()
+            .flatten()
+            .map(Value::Str));
+    }
+    let table = karat_db::quote_ident(&karat_db::table_name(doctype));
+    let column = karat_db::quote_ident(fieldname);
+    let rows = if let Value::Json(Json::Array(items)) = name {
+        let names: Vec<Value> = items
+            .iter()
+            .filter(|v| !v.is_null())
+            .map(pyval::from_json)
+            .collect();
+        if names.is_empty() {
+            return Ok(None);
+        }
+        let marks = vec!["?"; names.len()].join(", ");
+        let order = meta
+            .get_str("sort_field")
+            .filter(|s| !s.is_empty())
+            .unwrap_or("creation");
+        let dir = match meta.get_str("sort_order").filter(|s| !s.is_empty()) {
+            Some(d) if d.eq_ignore_ascii_case("asc") => "ASC",
+            _ => "DESC",
+        };
+        let order_sql = order
+            .split(',')
+            .filter_map(|spec| {
+                let mut words = spec.split_whitespace();
+                let f = words.next()?;
+                let d = match words.next() {
+                    Some(w) if w.eq_ignore_ascii_case("asc") => "ASC",
+                    Some(_) => "DESC",
+                    None => dir,
+                };
+                Some(format!("{} {d}", karat_db::quote_ident(f)))
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "SELECT {column} FROM {table} WHERE `name` IN ({marks}) ORDER BY {order_sql} LIMIT 1"
+        );
+        karat_db::sql(&mut ctx.db, &sql, &names).await?
+    } else {
+        let sql = format!("SELECT {column} FROM {table} WHERE `name` = ? LIMIT 1");
+        karat_db::sql(&mut ctx.db, &sql, std::slice::from_ref(name)).await?
+    };
+    Ok(rows
+        .into_iter()
+        .next()
+        .and_then(|r| r.into_iter().next().map(|(_, v)| v)))
 }
 
 /// `create_new.py:user_permissions_exist(df, doctype_user_permissions)`.
-fn user_permissions_exist(df: &karat_core::MetaRow, up: &[UpEntry]) -> bool {
+fn user_permissions_exist(df: &MetaRow, up: &[UpEntry]) -> bool {
     df.fieldtype() == "Link" && !df.truthy("ignore_user_permissions") && !up.is_empty()
 }
 
@@ -312,19 +504,35 @@ fn static_default(
     Ok(None)
 }
 
-/// `frappe.db.exists(doctype, name)`.
-async fn link_exists(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeResult<bool> {
-    let meta = karat_meta::get_meta(ctx, doctype).await?;
-    if meta.issingle() {
+/// `frappe.db.exists(doctype, name, cache=True)` (`database.py:exists`): `doctype == name` (bukan DocType) selalu
+/// ada; selain itu `get_value(..., ignore=True)`: list -> salah satu nama ada; tabel tidak ada (Single dengan nama
+/// lain) -> tidak ada.
+async fn db_exists(ctx: &mut Ctx, doctype: &str, name: &Json) -> FrappeResult<bool> {
+    if doctype != "DocType" && matches!(name, Json::String(s) if s == doctype) {
         return Ok(true);
     }
+    let meta = karat_meta::get_meta(ctx, doctype).await?;
+    if meta.issingle() || meta.is_virtual() {
+        // `get_value(..., ignore=True)`: tabel `tab<Single>` tidak ada (1146 ditelan).
+        return Ok(false);
+    }
+    let names: Vec<Value> = match name {
+        Json::Array(items) => items
+            .iter()
+            .filter(|v| !v.is_null())
+            .map(pyval::from_json)
+            .collect(),
+        other => vec![pyval::from_json(other)],
+    };
+    if names.is_empty() {
+        return Ok(false);
+    }
+    let marks = vec!["?"; names.len()].join(", ");
     let sql = format!(
-        "SELECT `name` FROM {} WHERE `name` = ? LIMIT 1",
+        "SELECT `name` FROM {} WHERE `name` IN ({marks}) LIMIT 1",
         karat_db::quote_ident(&karat_db::table_name(&meta.name))
     );
-    Ok(!karat_db::sql(&mut ctx.db, &sql, &[Value::from(name)])
-        .await?
-        .is_empty())
+    Ok(!karat_db::sql(&mut ctx.db, &sql, &names).await?.is_empty())
 }
 
 #[cfg(test)]
