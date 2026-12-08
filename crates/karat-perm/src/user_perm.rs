@@ -10,6 +10,7 @@ use crate::{ADMINISTRATOR, cache, check, sql};
 use indexmap::IndexMap;
 use karat_core::meta::value_truthy;
 use karat_core::{Ctx, DocMeta, Document, FrappeResult, Value};
+use sea_query::{Alias, Expr, ExprTrait, Order, Query};
 use serde_json::{Map, Value as Json};
 use std::sync::Arc;
 
@@ -121,15 +122,19 @@ pub async fn get_user_permissions(ctx: &mut Ctx, user: &str) -> FrappeResult<Arc
         return Ok(up);
     }
     let order = sql::default_order(ctx, "User Permission").await?;
-    let rows = karat_db::sql(
-        &mut ctx.db,
-        &format!(
-            "SELECT `allow`, `for_value`, `applicable_for`, `is_default`, `hide_descendants` \
-             FROM `tabUser Permission` WHERE `user` = ? ORDER BY {order}"
-        ),
-        &[Value::from(user)],
-    )
-    .await?;
+    let mut stmt = Query::select()
+        .columns([
+            "allow",
+            "for_value",
+            "applicable_for",
+            "is_default",
+            "hide_descendants",
+        ])
+        .from(Alias::new("tabUser Permission"))
+        .and_where(Expr::col("user").eq(user))
+        .to_owned();
+    sql::order_by(&mut stmt, order);
+    let rows = karat_db::qb::select(&mut ctx.db, &stmt).await?;
     let mut out: IndexMap<String, Vec<UpEntry>> = IndexMap::new();
     for r in rows {
         let Some(allow) = text(r.get("allow")) else {
@@ -176,13 +181,14 @@ pub async fn get_user_permissions(ctx: &mut Ctx, user: &str) -> FrappeResult<Arc
 /// `database.py:get_descendants` -> `nestedset.py:get_descendants_of(doctype, name, order_by="lft desc",
 /// ignore_permissions=True)`. Dokumen tidak ada atau `lft`/`rgt` kosong: `[]` (exception ditelan upstream).
 async fn get_descendants(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeResult<Vec<String>> {
-    let t = sql::table(doctype);
-    let rows = karat_db::sql(
-        &mut ctx.db,
-        &format!("SELECT `lft`, `rgt` FROM {t} WHERE `name` = ? ORDER BY `creation` DESC LIMIT 1"),
-        &[Value::from(name)],
-    )
-    .await?;
+    let stmt = Query::select()
+        .columns(["lft", "rgt"])
+        .from(sql::table(doctype))
+        .and_where(Expr::col("name").eq(name))
+        .order_by("creation", Order::Desc)
+        .limit(1)
+        .to_owned();
+    let rows = karat_db::qb::select(&mut ctx.db, &stmt).await?;
     let Some(row) = rows.first() else {
         return Ok(Vec::new());
     };
@@ -192,12 +198,14 @@ async fn get_descendants(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeResu
     if rgt - lft <= 1 {
         return Ok(Vec::new());
     }
-    sql::pluck(
-        ctx,
-        &format!("SELECT `name` FROM {t} WHERE `lft` > ? AND `rgt` < ? ORDER BY `lft` DESC"),
-        &[Value::Int(lft), Value::Int(rgt)],
-    )
-    .await
+    let stmt = Query::select()
+        .column("name")
+        .from(sql::table(doctype))
+        .and_where(Expr::col("lft").gt(lft))
+        .and_where(Expr::col("rgt").lt(rgt))
+        .order_by("lft", Order::Desc)
+        .to_owned();
+    sql::pluck_stmt(ctx, &stmt).await
 }
 
 fn as_int(v: Option<&Value>) -> Option<i64> {

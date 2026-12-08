@@ -17,6 +17,7 @@ use crate::{ADMINISTRATOR, bold, cache, hooks, rights, role, share, sql};
 use indexmap::IndexMap;
 use karat_core::meta::value_truthy;
 use karat_core::{BoxFuture, Ctx, DocMeta, Document, FrappeResult, MsgPrint, Value};
+use sea_query::{Asterisk, Expr, ExprTrait, Order, Query};
 use serde_json::{Map, Value as Json};
 use std::borrow::Cow;
 
@@ -270,16 +271,14 @@ async fn has_child_permission(ctx: &mut Ctx, req: HasPerm<'_>, user: &str) -> Fr
             parentfield: opt_text(d.get("parentfield")),
         }),
         Target::Name(name) => {
-            let rows = karat_db::sql(
-                &mut ctx.db,
-                &format!(
-                    "SELECT `parent`, `parenttype`, `parentfield` FROM {} WHERE `name` = ? \
-                     ORDER BY `creation` DESC LIMIT 1",
-                    sql::table(child_doctype)
-                ),
-                &[Value::from(name)],
-            )
-            .await?;
+            let stmt = Query::select()
+                .columns(["parent", "parenttype", "parentfield"])
+                .from(sql::table(child_doctype))
+                .and_where(Expr::col("name").eq(name))
+                .order_by("creation", Order::Desc)
+                .limit(1)
+                .to_owned();
+            let rows = karat_db::qb::select(&mut ctx.db, &stmt).await?;
             rows.into_iter().next().map(|r| ChildRef {
                 // dict hasil `get_value(as_dict=True)` tidak punya `name`.
                 name: None,
@@ -530,8 +529,12 @@ pub(crate) async fn get_lazy_doc(
         doc.set("name", meta.name.clone());
         return Ok(doc);
     }
-    let sql = format!("SELECT * FROM {} WHERE `name` = ?", sql::table(&meta.name));
-    let rows = karat_db::sql(&mut ctx.db, &sql, &[Value::from(name)]).await?;
+    let stmt = Query::select()
+        .column(Asterisk)
+        .from(sql::table(&meta.name))
+        .and_where(Expr::col("name").eq(name))
+        .to_owned();
+    let rows = karat_db::qb::select(&mut ctx.db, &stmt).await?;
     let Some(row) = rows.into_iter().next() else {
         return Err(ctx
             .throw(
@@ -556,19 +559,15 @@ pub(crate) async fn load_children_by_field(
     // `get_table_fields`: untuk DocType `DocType` = `DOCTYPE_TABLE_FIELDS` (`table_doctypes`).
     let tables: Vec<(String, String)> = meta.table_doctypes(false).into_iter().collect();
     for (fieldname, child) in tables {
-        let rows = karat_db::sql(
-            &mut ctx.db,
-            &format!(
-                "SELECT * FROM {} WHERE `parent` = ? AND `parenttype` = ? AND `parentfield` = ? ORDER BY `idx` ASC",
-                sql::table(&child)
-            ),
-            &[
-                Value::from(parent.as_str()),
-                Value::from(doc.doctype.as_str()),
-                Value::from(fieldname.as_str()),
-            ],
-        )
-        .await?;
+        let stmt = Query::select()
+            .column(Asterisk)
+            .from(sql::table(&child))
+            .and_where(Expr::col("parent").eq(parent.as_str()))
+            .and_where(Expr::col("parenttype").eq(doc.doctype.as_str()))
+            .and_where(Expr::col("parentfield").eq(fieldname.as_str()))
+            .order_by("idx", Order::Asc)
+            .to_owned();
+        let rows = karat_db::qb::select(&mut ctx.db, &stmt).await?;
         let docs = rows
             .into_iter()
             .map(|r| Document {

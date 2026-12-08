@@ -11,6 +11,7 @@
 use crate::{rights, sql};
 use indexmap::{IndexMap, IndexSet};
 use karat_core::{Ctx, FrappeResult, Value};
+use sea_query::{Alias, Asterisk, Expr, ExprTrait, Query};
 
 /// Satu baris `doctype_map` (`build_doctype_map`).
 struct DoctypeInfo {
@@ -79,14 +80,14 @@ impl PermLists {
 /// `domain_settings.py:get_active_domains`: domain di `Has Domain` (parent `Domain Settings`) ditambah `""`.
 pub async fn active_domains(ctx: &mut Ctx) -> FrappeResult<Vec<String>> {
     let order = sql::default_order(ctx, "Has Domain").await?;
-    let mut domains: Vec<String> = sql::pluck(
-        ctx,
-        &format!(
-            "SELECT DISTINCT `domain` FROM `tabHas Domain` WHERE `parent` = 'Domain Settings' ORDER BY {order}"
-        ),
-        &[],
-    )
-    .await?;
+    let mut stmt = Query::select()
+        .distinct()
+        .column("domain")
+        .from(Alias::new("tabHas Domain"))
+        .and_where(Expr::col("parent").eq("Domain Settings"))
+        .to_owned();
+    sql::order_by(&mut stmt, order);
+    let mut domains: Vec<String> = sql::pluck_stmt(ctx, &stmt).await?;
     domains.push(String::new());
     Ok(domains)
 }
@@ -94,12 +95,12 @@ pub async fn active_domains(ctx: &mut Ctx) -> FrappeResult<Vec<String>> {
 /// `domain_settings.py:get_active_modules`: Module Def tanpa `restrict_to_domain` atau dengan domain aktif.
 async fn active_modules(ctx: &mut Ctx, domains: &[String]) -> FrappeResult<Vec<String>> {
     let order = sql::default_order(ctx, "Module Def").await?;
-    let rows = karat_db::sql(
-        &mut ctx.db,
-        &format!("SELECT `name`, `restrict_to_domain` FROM `tabModule Def` ORDER BY {order}"),
-        &[],
-    )
-    .await?;
+    let mut stmt = Query::select()
+        .columns(["name", "restrict_to_domain"])
+        .from(Alias::new("tabModule Def"))
+        .to_owned();
+    sql::order_by(&mut stmt, order);
+    let rows = karat_db::qb::select(&mut ctx.db, &stmt).await?;
     Ok(rows
         .into_iter()
         .filter_map(|r| {
@@ -123,13 +124,15 @@ async fn perms_for(
         return Ok(Vec::new());
     }
     let order = sql::default_order(ctx, perm_doctype).await?;
-    let placeholders = vec!["?"; roles.len()].join(", ");
-    let sql = format!(
-        "SELECT * FROM {} WHERE `permlevel` = 0 AND `docstatus` = 0 AND `role` IN ({placeholders}) ORDER BY {order}",
-        karat_db::quote_ident(&karat_db::table_name(perm_doctype)),
-    );
-    let params: Vec<Value> = roles.iter().map(|r| Value::from(r.as_str())).collect();
-    Ok(karat_db::sql(&mut ctx.db, &sql, &params).await?)
+    let mut stmt = Query::select()
+        .column(Asterisk)
+        .from(sql::table(perm_doctype))
+        .and_where(Expr::col("permlevel").eq(0))
+        .and_where(Expr::col("docstatus").eq(0))
+        .and_where(Expr::col("role").is_in(roles.iter().map(String::as_str)))
+        .to_owned();
+    sql::order_by(&mut stmt, order);
+    Ok(karat_db::qb::select(&mut ctx.db, &stmt).await?)
 }
 
 /// `permissions.py:get_valid_perms()` tanpa doctype: Custom DocPerm, lalu DocPerm untuk DocType tanpa Custom

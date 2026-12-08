@@ -1,13 +1,22 @@
-//! Query bantu dengan teks SQL statis dan nilai bind (D-6): padanan sempit `frappe.get_all` (urutan default meta,
-//! `pluck`) dan `frappe.db.get_value`/`exists` yang dipakai lapisan permission.
+//! Query bantu lapisan permission: padanan sempit `frappe.get_all` (urutan default meta, `pluck`) dan
+//! `frappe.db.get_value`/`exists`.
+//!
+//! D-6 (D5 SPEC): SQL dengan identifier dinamis (nama tabel `tab<DocType>`, kolom hak DocShare, `ORDER BY` dari
+//! `sort_field` meta, jumlah `IN (...)`, `LIMIT`) dibangun `sea_query` dan dijalankan lewat [`karat_db::qb`]; teks SQL
+//! statis dengan nilai bind ditulis langsung ([`pluck`]). Nilai selalu menjadi parameter bind. Dulu modul ini
+//! merangkai identifier dinamis dengan `format!` (temuan review RULE2-7); `tests::tanpa_sql_dirangkai` menjaganya.
 
 use karat_core::model::is_query_core_doctype;
 use karat_core::{Ctx, FrappeResult, Value};
+use sea_query::{Alias, Expr, ExprTrait, Order, Query, SelectStatement};
+
+/// Satu kolom `ORDER BY` default.
+pub(crate) type OrderSpec = Vec<(String, Order)>;
 
 /// Klausa `ORDER BY` default `frappe.get_all` (`qb_query.DatabaseQuery`, `db_query_compat=True`):
 /// `database/query.py:_apply_default_order_by` dari `sort_field`/`sort_order` meta (default `creation DESC`);
 /// DocType `database/query.py:CORE_DOCTYPES` selalu `creation DESC`.
-pub(crate) async fn default_order(ctx: &mut Ctx, doctype: &str) -> FrappeResult<String> {
+pub(crate) async fn default_order(ctx: &mut Ctx, doctype: &str) -> FrappeResult<OrderSpec> {
     let (field, order) = if is_query_core_doctype(doctype) {
         ("creation".to_owned(), "DESC".to_owned())
     } else {
@@ -24,35 +33,54 @@ pub(crate) async fn default_order(ctx: &mut Ctx, doctype: &str) -> FrappeResult<
             .to_owned();
         (field, order)
     };
-    let parts: Vec<String> = field
+    Ok(field
         .split(',')
         .filter_map(|spec| {
             let mut words = spec.split_whitespace();
             let f = words.next()?;
             let dir = words.next().unwrap_or(&order).to_lowercase();
-            let dir = if dir == "desc" { "DESC" } else { "ASC" };
-            Some(format!("{} {dir}", karat_db::quote_ident(f)))
+            let dir = if dir == "desc" {
+                Order::Desc
+            } else {
+                Order::Asc
+            };
+            Some((f.to_owned(), dir))
         })
-        .collect();
-    Ok(parts.join(", "))
+        .collect())
 }
 
-/// Nama tabel ber-backtick (`tab<doctype>`).
-pub(crate) fn table(doctype: &str) -> String {
-    karat_db::quote_ident(&karat_db::table_name(doctype))
+/// Pasang `ORDER BY` default ke statement.
+pub(crate) fn order_by(stmt: &mut SelectStatement, order: OrderSpec) {
+    for (field, dir) in order {
+        stmt.order_by(Alias::new(field), dir);
+    }
 }
 
-/// Kolom pertama setiap baris sebagai teks (`pluck`); NULL dilewati.
+/// Tabel `tab<doctype>` sebagai identifier sea-query (dikutip saat dibangun).
+pub(crate) fn table(doctype: &str) -> Alias {
+    Alias::new(karat_db::table_name(doctype))
+}
+
+/// Kolom pertama setiap baris sebagai teks (`pluck`); NULL dilewati. Teks SQL statis dengan nilai bind.
 pub(crate) async fn pluck(ctx: &mut Ctx, sql: &str, params: &[Value]) -> FrappeResult<Vec<String>> {
     let rows = karat_db::sql(&mut ctx.db, sql, params).await?;
-    Ok(rows
-        .into_iter()
+    Ok(first_column(rows))
+}
+
+/// [`pluck`] untuk statement sea-query.
+pub(crate) async fn pluck_stmt(ctx: &mut Ctx, stmt: &SelectStatement) -> FrappeResult<Vec<String>> {
+    let rows = karat_db::qb::select(&mut ctx.db, stmt).await?;
+    Ok(first_column(rows))
+}
+
+fn first_column(rows: Vec<karat_db::Row>) -> Vec<String> {
+    rows.into_iter()
         .filter_map(|r| r.into_iter().next())
         .filter_map(|(_, v)| match v {
             Value::Null => None,
             other => Some(py_str(&other)),
         })
-        .collect())
+        .collect()
 }
 
 /// `str(value)` Python untuk nilai kolom (None -> `"None"`).
@@ -81,11 +109,58 @@ pub(crate) fn py_str(v: &Value) -> String {
 
 /// `frappe.db.exists(doctype, name, cache=True)` untuk nama dokumen.
 pub(crate) async fn exists(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeResult<bool> {
-    let sql = format!(
-        "SELECT `name` FROM {} WHERE `name` = ? LIMIT 1",
-        table(doctype)
-    );
-    Ok(!karat_db::sql(&mut ctx.db, &sql, &[Value::from(name)])
-        .await?
-        .is_empty())
+    let stmt = Query::select()
+        .column("name")
+        .from(table(doctype))
+        .and_where(Expr::col("name").eq(name))
+        .limit(1)
+        .to_owned();
+    Ok(!karat_db::qb::select(&mut ctx.db, &stmt).await?.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    /// RULE2-7 (D-6): tidak ada SQL yang identifier-nya dirangkai teks di crate ini (di luar modul uji). Literal SQL
+    /// statis dengan nilai bind boleh; literal SQL ber-placeholder `format!`, `quote_ident`, dan `push_str` potongan
+    /// SQL tidak.
+    #[test]
+    fn tanpa_sql_dirangkai() {
+        const SQL: [&str; 6] = ["SELECT", " FROM ", "ORDER BY", " WHERE ", " LIMIT ", "`"];
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (i, line) in text
+                .lines()
+                .enumerate()
+                .take_while(|(_, l)| !l.starts_with("#[cfg(test)]"))
+            {
+                let code = line.trim_start();
+                if code.starts_with("//") {
+                    continue;
+                }
+                // Isi literal di baris ini; baris dengan satu `"` adalah awal/akhir literal multi-baris.
+                let literal = match (code.find('"'), code.rfind('"')) {
+                    (Some(a), Some(b)) if b > a => &code[a + 1..b],
+                    (Some(_), Some(_)) => code,
+                    _ => "",
+                };
+                let sqlish = SQL.iter().any(|k| literal.contains(k));
+                if (sqlish && literal.contains('{'))
+                    || code.contains("quote_ident(")
+                    || (sqlish && code.contains("push_str("))
+                {
+                    found.push(format!("{}:{}: {}", path.display(), i + 1, code));
+                }
+            }
+        }
+        assert!(
+            found.is_empty(),
+            "SQL dirangkai teks (D-6):\n{}",
+            found.join("\n")
+        );
+    }
 }

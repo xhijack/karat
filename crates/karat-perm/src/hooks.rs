@@ -20,7 +20,7 @@
 use crate::{ADMINISTRATOR, cache, roles, sql};
 use karat_core::{BoxFuture, Ctx, Document, FrappeResult, Value};
 use karat_db::query::plan::PermCond;
-use sea_query::{Alias, Condition, Expr, ExprTrait};
+use sea_query::{Alias, Condition, Expr, ExprTrait, Query};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -125,15 +125,14 @@ async fn permission_query_scripts(ctx: &mut Ctx) -> FrappeResult<Arc<HashMap<Str
         return Ok(m);
     }
     let order = sql::default_order(ctx, "Server Script").await?;
-    let rows = karat_db::sql(
-        &mut ctx.db,
-        &format!(
-            "SELECT `name`, `reference_doctype` FROM `tabServer Script` \
-             WHERE `disabled` = 0 AND `script_type` = 'Permission Query' ORDER BY {order}"
-        ),
-        &[],
-    )
-    .await?;
+    let mut stmt = Query::select()
+        .columns(["name", "reference_doctype"])
+        .from(Alias::new("tabServer Script"))
+        .and_where(Expr::col("disabled").eq(0))
+        .and_where(Expr::col("script_type").eq("Permission Query"))
+        .to_owned();
+    sql::order_by(&mut stmt, order);
+    let rows = karat_db::qb::select(&mut ctx.db, &stmt).await?;
     let mut map = HashMap::new();
     for r in rows {
         let (Some(name), Some(dt)) = (

@@ -3,6 +3,7 @@
 
 use crate::{ADMINISTRATOR, cache, sql};
 use karat_core::{Ctx, DocMeta, ExcType, FrappeError, FrappeResult, MsgPrint, Value};
+use sea_query::{Alias, Query};
 use std::sync::Arc;
 
 /// `permissions.py:GUEST_ROLE`.
@@ -33,12 +34,12 @@ pub async fn get_roles(ctx: &mut Ctx, user: &str) -> FrappeResult<Arc<Vec<String
     }
     let roles = if user == ADMINISTRATOR {
         let order = sql::default_order(ctx, "Role").await?;
-        sql::pluck(
-            ctx,
-            &format!("SELECT `name` FROM `tabRole` ORDER BY {order}"),
-            &[],
-        )
-        .await?
+        let mut stmt = Query::select()
+            .column("name")
+            .from(Alias::new("tabRole"))
+            .to_owned();
+        sql::order_by(&mut stmt, order);
+        sql::pluck_stmt(ctx, &stmt).await?
     } else {
         let mut roles = sql::pluck(
             ctx,

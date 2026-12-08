@@ -2,6 +2,7 @@
 
 use crate::{check, sql};
 use karat_core::{Ctx, Document, FrappeResult, Value};
+use sea_query::{Alias, Asterisk, Cond, Expr, ExprTrait, Query};
 
 /// `share.py:get_shared(doctype, user, rights, filters=[["share_name", "=", name]], limit)`: nama dokumen yang
 /// di-share ke `user` (atau ke semua orang, kecuali untuk Guest) dengan semua hak `rights` (default `read`). Tanpa
@@ -15,27 +16,31 @@ pub async fn get_shared(
     limit: Option<u64>,
 ) -> FrappeResult<Vec<String>> {
     let rights: &[&str] = if rights.is_empty() { &["read"] } else { rights };
-    let mut sql = String::from("SELECT `share_name` FROM `tabDocShare` WHERE ");
-    let mut params: Vec<Value> = Vec::new();
+    let mut stmt = Query::select()
+        .column("share_name")
+        .from(Alias::new("tabDocShare"))
+        .to_owned();
+    // Kolom hak: pemanggil hanya mengirim hak DocShare (`check.rs`, daftar `share_rights`/custom rights).
     for r in rights {
-        sql.push_str(&format!("{} = 1 AND ", karat_db::quote_ident(r)));
+        stmt.and_where(Expr::col(Alias::new(*r)).eq(1));
     }
-    sql.push_str("`share_doctype` = ?");
-    params.push(Value::from(doctype));
+    stmt.and_where(Expr::col("share_doctype").eq(doctype));
     if let Some(n) = share_name {
-        sql.push_str(" AND `share_name` = ?");
-        params.push(Value::from(n));
+        stmt.and_where(Expr::col("share_name").eq(n));
     }
     if user == "Guest" {
-        sql.push_str(" AND (`user` = ?)");
+        stmt.and_where(Expr::col("user").eq(user));
     } else {
-        sql.push_str(" AND (`user` = ? OR `everyone` = 1)");
+        stmt.cond_where(
+            Cond::any()
+                .add(Expr::col("user").eq(user))
+                .add(Expr::col("everyone").eq(1)),
+        );
     }
-    params.push(Value::from(user));
     if let Some(n) = limit.filter(|n| *n > 0) {
-        sql.push_str(&format!(" LIMIT {n}"));
+        stmt.limit(n);
     }
-    sql::pluck(ctx, &sql, &params).await
+    sql::pluck_stmt(ctx, &stmt).await
 }
 
 /// `share.py:get_shared_doctypes(user)`: `DISTINCT share_doctype` yang di-share ke user atau ke semua orang.
@@ -65,12 +70,12 @@ pub async fn get_users(ctx: &mut Ctx, doc: &Document) -> FrappeResult<Vec<karat_
     }
     let name = doc.get("name").map(sql::py_str).unwrap_or_default();
     let order = sql::default_order(ctx, "DocShare").await?;
-    Ok(karat_db::sql(
-        &mut ctx.db,
-        &format!(
-            "SELECT * FROM `tabDocShare` WHERE `share_doctype` = ? AND `share_name` = ? ORDER BY {order}"
-        ),
-        &[Value::from(doc.doctype.as_str()), Value::from(name)],
-    )
-    .await?)
+    let mut stmt = Query::select()
+        .column(Asterisk)
+        .from(Alias::new("tabDocShare"))
+        .and_where(Expr::col("share_doctype").eq(doc.doctype.as_str()))
+        .and_where(Expr::col("share_name").eq(name))
+        .to_owned();
+    sql::order_by(&mut stmt, order);
+    Ok(karat_db::qb::select(&mut ctx.db, &stmt).await?)
 }

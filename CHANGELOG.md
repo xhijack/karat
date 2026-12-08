@@ -85,6 +85,10 @@ Temuan review M2 yang diverifikasi (batch 1), satu butir per temuan atau kelompo
 - RULE2-8 (FR-DESK-4): `doctype` reportview bukan string (body JSON) tetap D-4, kini terdaftar di S-QUERY-03
   (komentar STUB di `doctype_of`, M4). Skenario M4 `read/reportview/doctype_non_str` merekam cabang oracle (403,
   500 `TypeError`/`ValueError`).
+- RULE2-7 (FR-PERM-1..7, D-6): SQL dinamis `karat-perm` (nama tabel `tab<DocType>`, `ORDER BY` default meta, kolom
+  hak DocShare, `IN` role, `LIMIT`) kini dibangun `sea_query` lewat `karat_db::qb`, bukan `format!`/`push_str`;
+  komentar `sql.rs` yang mengklaim "teks SQL statis" dikoreksi. Uji `sql::tests::tanpa_sql_dirangkai` menjaga crate
+  ini. Pola yang sama dari M1 di karat-doc/karat-desk/karat-meta belum diubah.
 
 ### M1 (selesai 7 Desember 2026; Gate 1 diputuskan lanjut)
 
