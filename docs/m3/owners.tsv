@@ -137,6 +137,7 @@ S7	crates/karat-doc/src/db.rs
 S7	crates/karat-db/src/sequence.rs
 S7	crates/karat-doc/tests/naming_db.rs
 S7	scenarios/write/naming/*
+S7	crates/karat-core/src/error.rs	hanya varian frappe.model.naming InvalidNamingSeriesError dan InvalidUUIDValue (exc_type paritas oracle, naming.md 6.2); ditambah S7 dengan izin orchestrator
 
 # --- S8 Child table ---
 S8	crates/karat-doc/src/child.rs
