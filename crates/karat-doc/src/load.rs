@@ -59,7 +59,7 @@ pub async fn get_doc_by(
     // `get_doc(doctype, name)` memanggil `get_controller(doctype)` sebelum `load_from_db` (DOC-2).
     crate::controller::check_requested_name(ctx, doctype, &meta).await?;
     if doctype == "DocType" || meta.is_virtual() {
-        // STUB S-DOC-01: DocType (bootstrap khusus) dan DocType virtual (`controller.load_from_db`).
+        // STUB S-DOC-12: DocType `DocType` (bootstrap khusus) dan DocType virtual (`controller.load_from_db`).
         return Err(FrappeError::not_implemented(format!(
             "memuat dokumen {doctype} (DocType atau virtual)"
         )));
@@ -97,7 +97,7 @@ pub async fn get_doc_by(
         };
         let child_meta = metas.meta_of(child_doctype)?;
         if child_meta.is_virtual() || df.truthy("is_virtual") {
-            // STUB S-DOC-01: child table virtual.
+            // STUB S-DOC-12: child table virtual.
             return Err(FrappeError::not_implemented(format!(
                 "child table virtual {doctype}.{fieldname}"
             )));

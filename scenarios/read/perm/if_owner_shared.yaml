@@ -1,7 +1,7 @@
 # getdoc dokumen yang terbaca hanya lewat DocShare (share.py:get_shared): docinfo.permissions dari
 # permissions.py:get_doc_permissions tidak menghitung share (read 0, perm.md jebakan 4), docinfo.shared
 # (share.py:_get_users). Dokumen yang di-share punya Comment "Shared", sehingga docinfo.comments Karat masih D-4
-# (STUB S-DOC-10, M5); getdoc User memuat child table virtual active_sessions (STUB S-DOC-01, M3).
+# (STUB S-DOC-10, M5); getdoc User memuat child table virtual active_sessions (STUB S-DOC-12, dulu S-DOC-01).
 name: read/perm/if_owner_shared
 as: user_limited@example.com
 milestone: M5

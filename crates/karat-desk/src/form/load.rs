@@ -124,7 +124,7 @@ fn getdoc<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
         if let Err(e) = karat_meta::get_meta(ctx, &doctype).await {
             let e: FrappeError = e.into();
             if e.exc == ExcType::DoesNotExistError {
-                // STUB S-DOC-01: DocType tidak dikenal (upstream: ImportError modul controller, 500).
+                // STUB S-DOC-12: DocType tidak dikenal (upstream: ImportError modul controller, 500).
                 return Err(FrappeError::not_implemented(format!(
                     "getdoc DocType tidak dikenal {doctype}"
                 )));
@@ -142,7 +142,7 @@ fn getdoc<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
         karat_perm::check_permission(ctx, &loaded.doc, "read").await?;
         let meta = loaded.meta().clone();
         if !controller::is_plain(&meta, Use::Load) {
-            // STUB S-DOC-01: `onload` controller Python belum di-port.
+            // STUB S-DOC-12: `onload` controller Python belum di-port.
             return Err(FrappeError::not_implemented(format!(
                 "getdoc {doctype} (onload controller Python)"
             )));
