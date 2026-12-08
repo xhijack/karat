@@ -48,6 +48,10 @@ S1	crates/karat-http/src/pipeline.rs	hanya hunk RequestBody dan panggilan after-
 S1	crates/karat-http/src/lib.rs	baris mod
 S1	crates/karat-http/tests/after_commit.rs	uji runner after-commit
 S1	docs/adr/0004-strategi-controller.md	status setelah U3
+S1	crates/karat-doc/src/perm_write.rs	pemindahan stub S-DOC-02 dari save.rs (gelombang 1; gelombang 2: S9)
+S1	crates/karat-doc/src/version.rs	hanya penyesuaian DocState.flags (gelombang 1)
+S1	crates/karat-doc/src/activity_log.rs	hanya penyesuaian DocState.flags (gelombang 1)
+S1	crates/karat-doc/tests/doc_db.rs	hanya penyesuaian refactor (gelombang 1)
 
 # --- S2 Fixture v3 dan snapshot v3 ---
 S2	oracle/apps/karat_fixtures/*	fixture v3
