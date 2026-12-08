@@ -243,6 +243,7 @@ S17	crates/karat-doc/src/child.rs	K13: db_param list/dict (S-DOC-07)
 S17	crates/karat-doc/src/single.rs	K13: nilai list/dict (S-DOC-07)
 S17	crates/karat-doc/tests/*	K13: uji DB baru untuk nilai list/dict
 S17	scenarios/write/validate/*	K13: skenario nilai list/dict (file baru saja)
+S17	crates/karat-doc/src/lib.rs	K3: hanya Metas::set_meta (meta child sintetis untuk uji child_db); ditambah S17 dengan izin orchestrator
 S18	crates/karat-difftest/src/*	K12 (urutan os.listdir) dan K14 (tabSessions di dbdiff penuh)
 S18	crates/karat-difftest/tests/*	K12, K14
 S18	scenarios/write/dbdiff.yaml	K14
