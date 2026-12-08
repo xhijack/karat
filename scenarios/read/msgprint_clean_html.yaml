@@ -1,0 +1,55 @@
+# msgprint menyaring setiap pesan lewat clean_html (frappe/utils/messages.py:msgprint 70-77,
+# frappe/utils/html_utils.py:clean_html = nh3.clean, ammonia di Karat sejak M3 S5, M3-D8). Masukan user masuk ke
+# pesan lewat `frappe.client.get_list` dengan DocType tak dikenal (model/meta.py:Meta.load_from_db ->
+# model/document.py:Document.load_from_db 533-537, `_("{0} {1} not found")` + DoesNotExistError, 404). Sebelum M3 Karat meng-escape tag di luar daftar izin (S-HTTP-15);
+# oracle membuang `<script>`/`<style>` beserta isinya, membuang tag lain tanpa isinya, membuang komentar, mengganti
+# `\r\n` dengan `\n`, meng-escape `&`, `<`, `>`, menambah `rel="noopener noreferrer"` pada `<a>`, dan menyusun ulang
+# tabel (`<tbody>`).
+name: read/msgprint_clean_html
+as: Administrator
+milestone: M3
+headers:
+  Accept: application/json
+steps:
+  - name: script dibuang beserta isinya, ampersand di-escape
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: "KT <script>alert(1)</script><i>x</i> & y" }
+    expect_same: [status, body, raw]
+
+  - name: CRLF menjadi LF, tag izin tetap
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: "a\r\nb <b>c</b>" }
+    expect_same: [status, body, raw]
+
+  - name: tag di luar daftar dibuang tanpa isi, atribut a disaring dan rel ditambah
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query:
+        doctype: 'x <span class="z">s</span> <a href="javascript:x" onclick="y">l</a> <a href="https://e.com" target="_blank">m</a>'
+    expect_same: [status, body, raw]
+
+  - name: komentar dibuang, entitas dan kurung sudut lepas
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: "q <!-- c --> &nbsp; &amp; &lt;b&gt; 1 < 2 > 0" }
+    expect_same: [status, body, raw]
+
+  - name: style dibuang, tabel disusun ulang dengan tbody
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: '<style>p{}</style><table><tr><td colspan="2">t</td></tr></table>' }
+    expect_same: [status, body, raw]
+
+  - name: teks non-ASCII dan tag blok
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: "é 中 <p>p</p><div>d</div><br>" }
+    expect_same: [status, body, raw]

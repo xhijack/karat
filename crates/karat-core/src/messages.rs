@@ -227,116 +227,10 @@ fn map_strings(v: Json, depth: u8) -> Json {
     }
 }
 
-/// Tag yang dipertahankan `clean_html` M1 (tanpa atribut).
-const CLEAN_HTML_ALLOWED: &[&str] = &[
-    "div", "p", "br", "ul", "ol", "li", "strong", "b", "em", "i", "u", "table", "thead", "tbody",
-    "td", "tr", "a",
-];
-
-/// `frappe/utils/html_utils.py:clean_html` versi M1.
-///
-/// Teks tanpa `<`, `>`, dan `&` dikembalikan apa adanya (sama dengan nh3). Selain itu: tag di daftar izin
-/// upstream tanpa atribut (`<p>`, `<div>`, `<strong>`, `<b>`, …) dipertahankan, entitas yang sudah ada
-/// dipertahankan, dan `<`, `>`, `&` lainnya di-escape. nh3 membuang tag lain (mis. `<script>` beserta isinya);
-/// versi ini meng-escape-nya. Selisih itu dicatat sebagai deviasi sampai port `ammonia` (M3).
-///
-/// Satu lintasan, linear terhadap panjang teks seperti nh3 (SEC-2): posisi `>` berikutnya dicari sekali dan
-/// dipakai ulang untuk setiap `<` sebelum posisi itu, entitas hanya dicari dalam 11 byte setelah `&`, dan nama
-/// tag dicocokkan dengan berhenti di karakter pertama yang tidak cocok. Pesan `throw` bisa memuat input Guest
-/// utuh (mis. `cmd` di `failed_to_get_method`), jadi pemindaian ulang sisa teks per karakter tidak boleh.
+/// `frappe/utils/html_utils.py:clean_html`, dipanggil `msgprint` untuk setiap pesan (`utils/messages.py:msgprint`
+/// 70-77). Implementasinya [`crate::html::clean_html`] (ammonia, M3-D8).
 pub fn clean_html(s: &str) -> String {
-    // STUB S-HTTP-15: tag di luar daftar izin di-escape, bukan dibuang (nh3/ammonia M3).
-    if !s.contains(['<', '>', '&']) {
-        return s.to_owned();
-    }
-    let b = s.as_bytes();
-    let mut out = String::with_capacity(s.len() + 16);
-    // Hasil pencarian `>` terakhir: `None` = belum dicari, `Some(None)` = tidak ada `>` lagi sampai akhir teks,
-    // `Some(Some(g))` = `>` pertama setelah `<` yang memicu pencarian. Dicari ulang hanya bila `g` sudah
-    // terlewati, mulai setelah `g`, jadi setiap byte dipindai paling banyak sekali.
-    let mut gt: Option<Option<usize>> = None;
-    let mut i = 0;
-    let mut plain_start = 0;
-    while i < b.len() {
-        match b[i] {
-            b'<' => {
-                let next_gt = match gt {
-                    Some(Some(g)) if g > i => Some(g),
-                    Some(None) => None,
-                    _ => {
-                        let found = memchr_gt(b, i + 1);
-                        gt = Some(found);
-                        found
-                    }
-                };
-                out.push_str(&s[plain_start..i]);
-                let kept = next_gt.filter(|&end| is_allowed_tag(&b[i + 1..end]));
-                match kept {
-                    Some(end) => {
-                        out.push_str(&s[i..=end]);
-                        i = end + 1;
-                    }
-                    None => {
-                        out.push_str("&lt;");
-                        i += 1;
-                    }
-                }
-                plain_start = i;
-            }
-            b'>' => {
-                out.push_str(&s[plain_start..i]);
-                out.push_str("&gt;");
-                i += 1;
-                plain_start = i;
-            }
-            b'&' => {
-                out.push_str(&s[plain_start..i]);
-                match entity_len(&b[i + 1..]) {
-                    Some(n) => {
-                        out.push_str(&s[i..i + n]);
-                        i += n;
-                    }
-                    None => {
-                        out.push_str("&amp;");
-                        i += 1;
-                    }
-                }
-                plain_start = i;
-            }
-            _ => i += 1,
-        }
-    }
-    out.push_str(&s[plain_start..]);
-    out
-}
-
-/// Posisi `>` pertama di `b[from..]`.
-fn memchr_gt(b: &[u8], from: usize) -> Option<usize> {
-    b.get(from..)?
-        .iter()
-        .position(|&c| c == b'>')
-        .map(|p| p + from)
-}
-
-/// Isi `<...>` adalah tag daftar izin tanpa atribut: `/` opsional di depan, nama, lalu nol atau lebih `/`.
-/// Berhenti di byte pertama yang tidak cocok, jadi biayanya tidak bergantung pada panjang isi.
-fn is_allowed_tag(inner: &[u8]) -> bool {
-    let body = inner.strip_prefix(b"/").unwrap_or(inner);
-    CLEAN_HTML_ALLOWED.iter().any(|name| {
-        body.strip_prefix(name.as_bytes())
-            .is_some_and(|rest| rest.iter().all(|&c| c == b'/'))
-    })
-}
-
-/// Panjang entitas `&xxx;` (termasuk `&` dan `;`) bila `after` (teks setelah `&`) diawali 1-10 karakter
-/// alfanumerik ASCII atau `#` lalu `;`.
-fn entity_len(after: &[u8]) -> Option<usize> {
-    let n = after.iter().take(11).position(|&c| c == b';')?;
-    (n > 0
-        && after[..n]
-            .iter()
-            .all(|c| c.is_ascii_alphanumeric() || *c == b'#'))
-    .then_some(n + 2)
+    crate::html::clean_html(s)
 }
 
 /// `_server_messages` v1: `orjson.dumps([orjson.dumps(d).decode() for d in message_log]).decode()`, string
@@ -383,143 +277,28 @@ mod tests {
         assert_eq!(j["__frappe_exc_id"].as_str().unwrap().len(), 56);
     }
 
-    /// Implementasi M1 sebelum SEC-2 (kuadratik), sebagai pembanding semantik.
-    fn clean_html_lama(s: &str) -> String {
-        if !s.contains(['<', '>', '&']) {
-            return s.to_owned();
-        }
-        let mut out = String::new();
-        let mut rest = s;
-        while let Some(c) = rest.chars().next() {
-            match c {
-                '<' => {
-                    let kept = rest.find('>').and_then(|end| {
-                        let inner = &rest[1..end];
-                        let name = inner
-                            .strip_prefix('/')
-                            .unwrap_or(inner)
-                            .trim_end_matches('/');
-                        CLEAN_HTML_ALLOWED.contains(&name).then(|| &rest[..=end])
-                    });
-                    match kept {
-                        Some(tag) => {
-                            out.push_str(tag);
-                            rest = &rest[tag.len()..];
-                        }
-                        None => {
-                            out.push_str("&lt;");
-                            rest = &rest[1..];
-                        }
-                    }
-                }
-                '>' => {
-                    out.push_str("&gt;");
-                    rest = &rest[1..];
-                }
-                '&' => {
-                    let entity_len = rest[1..]
-                        .find(';')
-                        .filter(|&n| {
-                            n > 0
-                                && n <= 10
-                                && rest[1..=n]
-                                    .chars()
-                                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '#')
-                        })
-                        .map(|n| n + 2);
-                    match entity_len {
-                        Some(n) => {
-                            out.push_str(&rest[..n]);
-                            rest = &rest[n..];
-                        }
-                        None => {
-                            out.push_str("&amp;");
-                            rest = &rest[1..];
-                        }
-                    }
-                }
-                c => {
-                    out.push(c);
-                    rest = &rest[c.len_utf8()..];
-                }
-            }
-        }
-        out
-    }
-
+    /// `clean_html` msgprint sama dengan nh3 (corpus lengkap di `tests/html_oracle.rs`).
     #[test]
-    fn clean_html_sama_dengan_versi_lama() {
-        let atoms = [
-            "<",
-            ">",
-            "&",
-            ";",
-            "/",
-            "#",
-            "a",
-            "b",
-            "r",
-            "p",
-            "x",
-            "1",
-            "é",
-            "\u{1F600}",
-            "<b>",
-            "</b>",
-            "<br/>",
-            "<br//>",
-            "</strong>",
-            "<a>",
-            "<abbr>",
-            "&amp;",
-            "&#39;",
-            "&lt",
-            "&verylongname;",
-            " ",
-        ];
-        // Semua rangkaian sampai tiga atom, ditambah beberapa kasus panjang.
-        let mut inputs: Vec<String> = vec![String::new()];
-        for _ in 0..3 {
-            let mut next = Vec::new();
-            for prefix in &inputs {
-                for a in atoms {
-                    next.push(format!("{prefix}{a}"));
-                }
-            }
-            inputs.extend(next);
-            inputs.sort();
-            inputs.dedup();
-        }
-        inputs.push("<p>Halo</p> & <script>alert(1)</script> &amp; 1 < 2 > 0".into());
-        inputs.push("<b<b<b////>".into());
-        inputs.push("&&&&&&&&&&&&;".into());
-        inputs.push("&abcdefghij;&abcdefghijk;".into());
-        for input in &inputs {
-            assert_eq!(clean_html(input), clean_html_lama(input), "input {input:?}");
-        }
-    }
-
-    #[test]
-    fn clean_html_linear() {
-        // SEC-2: versi lama butuh puluhan detik untuk 1 MB (pemindaian ulang sisa teks per `<`/`&`).
-        let cases = [
-            "<".repeat(1 << 20),
-            "&".repeat(1 << 20),
-            "<&".repeat(1 << 19),
-            "<b".repeat(1 << 19),
-            format!("{}{}>", "<b".repeat(1 << 18), "/".repeat(1 << 19)),
-            format!("{}>", "<".repeat(1 << 20)),
-        ];
-        let started = std::time::Instant::now();
-        for c in &cases {
-            let out = clean_html(c);
-            assert!(out.len() >= c.len());
-        }
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(5),
-            "clean_html 6 MB butuh {:?}",
-            started.elapsed()
+    fn msgprint_clean_html_ammonia() {
+        let m = MsgPrint::new("Could not find User: <script>x</script><i>nobody</i> & 1 < 2\r\n")
+            .build();
+        assert_eq!(
+            m.message,
+            Json::String("Could not find User: <i>nobody</i> &amp; 1 &lt; 2\n".into())
         );
+        let list = MsgPrint::with_value(Json::Array(vec![Json::String(
+            "<b>a</b><style>x</style>".into(),
+        )]))
+        .as_list()
+        .build();
+        assert_eq!(
+            list.message,
+            Json::Array(vec![Json::String("<b>a</b>".into())])
+        );
+        let raw = MsgPrint::new("<script>x</script>")
+            .allow_dangerous_html()
+            .build();
+        assert_eq!(raw.message, Json::String("<script>x</script>".into()));
     }
 
     #[test]

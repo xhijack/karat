@@ -126,21 +126,14 @@ fn server_messages_berlapis_dua() {
     }
 }
 
-/// `clean_html` M1 sama dengan nh3 untuk teks dan tag yang diizinkan. `<script>` berbeda (DEV di
-/// docs/deviations.md): nh3 membuangnya, Karat M1 meng-escape.
+/// `clean_html` sama dengan nh3 untuk semua kasus fixture, termasuk `<script>` yang dibuang beserta isinya
+/// (ammonia sejak M3, S-HTTP-15 dihapus; corpus lengkap di `tests/html_oracle.rs`).
 #[test]
 fn clean_html_untuk_teks_dan_tag_izin() {
     let fx = fixtures();
     for c in fx["clean_html"].as_array().unwrap() {
         let input = c[0].as_str().unwrap();
         let expected = c[1].as_str().unwrap();
-        if input.contains("<script>") {
-            assert_eq!(
-                clean_html(input),
-                "&lt;script&gt;alert(1)&lt;/script&gt;tail"
-            );
-            continue;
-        }
         assert_eq!(clean_html(input), expected, "input {input:?}");
     }
 }
