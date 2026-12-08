@@ -12,6 +12,7 @@ pub mod detached;
 pub mod globals;
 pub mod qb;
 pub mod query;
+pub mod sequence;
 pub mod singles;
 mod sites;
 
