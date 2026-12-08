@@ -1,6 +1,7 @@
 # ADR 0003: Stub M1 yang dijadwalkan melewati M4
 
-Status: **draft**, menunggu keputusan user (8 Desember 2026). Asal: temuan review M1 RULE-DOC-6.
+Status: diterima sementara, opsi B (8 Desember 2026, orchestrator sebagai default atas arahan "lanjutkan
+development"; user dapat mengubah; `docs/m3/plan.md` U6). Draft 8 Desember 2026. Asal: temuan review M1 RULE-DOC-6.
 
 ## Konteks
 
