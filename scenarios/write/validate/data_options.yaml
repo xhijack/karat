@@ -1,0 +1,169 @@
+# Opsi Data Name, Phone, URL, IBAN (FR-DOC-3; tahap M3 S10; fixture v3 KT Validate). Upstream
+# `model/base_document.py:_validate_data_fields`: field Data truthy dalam urutan meta (`email`, `person_name`, `phone`,
+# `website`, `iban`), galat pertama menang. Validator `utils/__init__.py`: `validate_name` (`PERSON_NAME_PATTERN`, `\w`
+# Unicode, `InvalidNameError`), `validate_phone_number` (`PHONE_NUMBER_PATTERN` 1-20 karakter, `InvalidPhoneNumberError`),
+# `validate_url` (`urllib.parse.urlparse`: skema dan netloc/path, atau diawali `/`; `ValidationError`),
+# `validate_iban` (`is_valid_iban` mod 97; `ValidationError`). Nilai bukan str -> `AttributeError` 500 dari method str
+# yang dipanggil validator. Validasi berjalan sebelum `_sanitize_content`, jadi URL sah yang bertag tersimpan sesudah
+# disanitasi. Fieldtype Phone (`phonenumbers`) adalah D-4 S-DOC-13 dan tidak diuji di sini.
+name: write/validate/data_options
+as: Administrator
+milestone: M3
+vars:
+  t: "e2e-${uniq}-opt"
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: semua opsi sah, URL bertag disanitasi
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2eopt1, __islocal: 1, __unsaved: 1, title: "${t}-sah", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", person_name: " José O'Brien-Ñúñez", phone: "+62 (21) 555-1.2 #9", website: "https://x.co/?q=<script>x</script><b>b</b>", iban: "gb82 west 1234 5698 7654 32" }
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].person_name
+      - body.docs[0].phone
+      - body.docs[0].website
+      - body.docs[0].iban
+      - body._server_messages
+    capture:
+      a: body.docs[0].name
+      ac: body.docs[0].creation
+      am: body.docs[0].modified
+    db_check:
+      - { table: tabKT Validate, where: "name = '${a}'", columns: [name, title, person_name, phone, website, iban] }
+
+  - name: URL relatif, telepon tanpa kode negara, dan nama Unicode lolos
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2eopt2, __islocal: 1, __unsaved: 1, title: "${t}-sah2", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", person_name: "名前 J0hn", phone: "08123456789", website: "/files/a b", iban: "DE89370400440532013000" }
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].person_name
+      - body.docs[0].website
+      - body._server_messages
+    capture:
+      b: body.docs[0].name
+    db_check:
+      - { table: tabKT Validate, where: "name = '${b}'", columns: [name, title, person_name, phone, website, iban] }
+
+  - name: nama dengan spasi ganda
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2eopt3, __islocal: 1, __unsaved: 1, title: "${t}-x1", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", person_name: "John  Smith", website: "example.com" }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+
+  - name: telepon huruf
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2eopt4, __islocal: 1, __unsaved: 1, title: "${t}-x2", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", phone: "0812 abc" }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+
+  - name: telepon 21 karakter
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2eopt5, __islocal: 1, __unsaved: 1, title: "${t}-x3", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", phone: "123456789012345678901" }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+
+  - name: URL tanpa skema
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2eopt6, __islocal: 1, __unsaved: 1, title: "${t}-x4", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", website: "example.com/<b>x</b>" }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+
+  - name: URL skema tanpa netloc dan path
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2eopt7, __islocal: 1, __unsaved: 1, title: "${t}-x5", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", website: "http://" }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+
+  - name: URL bracket IPv6 tidak sah ValueError
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2eopt8, __islocal: 1, __unsaved: 1, title: "${t}-x6", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", website: "http://[::1/x" }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+
+  - name: IBAN checksum salah
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2eopt9, __islocal: 1, __unsaved: 1, title: "${t}-x7", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", iban: "DE00 0000" }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+
+  - name: IBAN karakter non-alfanumerik
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2eopt10, __islocal: 1, __unsaved: 1, title: "${t}-x8", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", iban: "DE89-3704-0044-0532-0130-00" }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+
+  - name: nama angka AttributeError
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2eopt11, __islocal: 1, __unsaved: 1, title: "${t}-x9", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", person_name: 42 }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+
+  - name: URL angka AttributeError
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2eopt12, __islocal: 1, __unsaved: 1, title: "${t}-x10", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", website: 7 }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+
+  - name: update dengan telepon tidak sah
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: "${a}", owner: Administrator, creation: "${ac}", modified: "${am}", title: "${t}-sah", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", phone: "+62 812 abc" }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+    db_check:
+      - { table: tabKT Validate, where: "title like '${t}%'", columns: [title, person_name, phone, website, iban] }
