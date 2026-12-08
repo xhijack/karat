@@ -1,30 +1,112 @@
-//! `frappe/desk/form/save.py:savedocs`, `send_updated_docs`, `set_local_name` (FR-DESK-3, document.md §2.5).
+//! `frappe/desk/form/save.py` (FR-DESK-3, FR-DOC-9, document.md §2.5, lifecycle.md 2.19): `savedocs` (action
+//! `Save`/`Submit`/`Update`/`Cancel`), `cancel`, `discard`, `send_updated_docs`, `set_local_name`.
 
+use crate::client_write;
 use crate::form::{docinfo, load};
-use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, MsgPrint, Value};
-use karat_doc::{AsDict, DocState, pyval};
-use karat_http::{Args, MethodResult, MethodSpec, Param, ParamType, Registry};
-use serde_json::Value as Json;
+use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, MsgPrint, Value};
+use karat_doc::shadow::{self, Path};
+use karat_doc::{AsDict, DocState, child, lifecycle, pyval};
+use karat_http::{Args, Atom, MethodResult, MethodSpec, Param, ParamType, Registry};
+use serde_json::{Map, Value as Json};
+
+/// `str | int`.
+const STR_INT: ParamType = ParamType::Union(&[Atom::Str, Atom::Int]);
+
+/// Dokumen dari dict klien untuk action `Cancel`: `frappe.get_doc(dict)` hanya dibangun (key klien yang menutupi
+/// method konstruksi tetap `TypeError`, [`shadow::CANCEL`]), lalu diganti `frappe.get_doc(doc.doctype, doc.name)`.
+async fn cancel_target(ctx: &mut Ctx, data: Map<String, Json>) -> FrappeResult<DocState> {
+    let doctype = match data.get("doctype") {
+        None => {
+            return Err(FrappeError::new(
+                ExcType::ValueError,
+                "\"doctype\" is a required key",
+            ));
+        }
+        Some(Json::String(s)) if !s.is_empty() => s.clone(),
+        Some(other) => return Err(karat_doc::non_str_doctype(ctx, other).await),
+    };
+    client_write::check_controller(ctx, &doctype).await?;
+    let values = data
+        .iter()
+        .map(|(k, v)| (k.clone(), pyval::from_json(v)))
+        .collect();
+    let mut built = DocState::from_values(ctx, &doctype, values).await?;
+    built.from_client = true;
+    built.shadow_path = Some(Path::Cancel);
+    shadow::reach(&built, "get_valid_columns")?;
+    let name = built.doc.get("name").map_or(Json::Null, Value::to_json);
+    let doctype = Json::String(built.doc.doctype.clone());
+    client_write::get_doc2(ctx, &doctype, &name).await
+}
+
+/// `set_local_name(doc)`: induk dan setiap baris child (bila induk atau baris itu `__islocal`) mendapat `localname =
+/// name` dan `name = None`, lalu `__newname` menjadi `name`.
+fn set_local_name(st: &mut DocState) {
+    let parent_local = st.is_new();
+    if parent_local {
+        let name = st.doc.get("name").cloned().unwrap_or(Value::Null);
+        st.doc.set("localname", name);
+        st.doc.set("name", Value::Null);
+    }
+    for row in st.doc.children.values_mut().flatten() {
+        if parent_local || child::is_new(row) {
+            let name = row.get("name").cloned().unwrap_or(Value::Null);
+            row.set("localname", name);
+            row.set("name", Value::Null);
+        }
+    }
+    if let Some(newname) = st
+        .doc
+        .get("__newname")
+        .filter(|v| pyval::truthy(v))
+        .cloned()
+    {
+        st.doc.set("name", newname);
+    }
+}
+
+/// D-4 antrean submit/cancel (`queue_submission`) untuk DocType ber-`queue_in_background`.
+fn check_queue_in_background(st: &DocState, action: &str) -> FrappeResult<()> {
+    if st.meta().truthy("queue_in_background") {
+        // STUB S-DOC-18: `queue_submission` (Submission Queue) untuk DocType `queue_in_background`.
+        return Err(FrappeError::not_implemented(format!(
+            "{action} {} lewat Submission Queue (queue_in_background)",
+            st.doc.doctype
+        )));
+    }
+    Ok(())
+}
+
+/// `send_updated_docs(doc)`: docinfo (masuk respons lebih dulu), `apply_fieldlevel_read_permissions`, `as_dict()`
+/// dengan null, dan `localname` bila atribut itu ada.
+async fn send_updated_docs(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
+    let meta = st.metas.parent.clone();
+    let info = docinfo::get_docinfo(ctx, &st.doc, &meta).await?;
+    ctx.set_response("docinfo", info);
+    let masked = karat_perm::fields::apply_fieldlevel_read_permissions(ctx, &mut st.doc).await?;
+    shadow::reach(st, "as_dict")?;
+    let mut d = karat_doc::as_dict(&st.doc, &st.metas, AsDict::default())?;
+    load::restore_masked(&mut d, &st.doc, &masked);
+    if let Some(localname) = st.doc.get("localname") {
+        d.insert("localname".into(), localname.to_json());
+    }
+    load::push_doc(ctx, Json::Object(d));
+    Ok(())
+}
 
 /// `@frappe.whitelist(methods=["POST", "PUT"]) def savedocs(doc: str, action: str)`.
 fn savedocs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let doc_text = args.str("doc").unwrap_or_default().to_owned();
         let action = args.str("action").unwrap_or_default().to_owned();
-        let data = match karat_meta::user_settings::json_loads(&doc_text)? {
-            Json::Object(m) => m,
-            _ => {
-                // STUB S-DOC-11: `frappe.get_doc(<bukan dict>)`.
-                return Err(FrappeError::not_implemented(
-                    "savedocs doc bukan objek JSON",
-                ));
-            }
+        let parsed = karat_meta::user_settings::json_loads(&doc_text)?;
+        // `frappe.get_doc(json.loads(doc))`; action `Cancel` memuat ulang dari DB.
+        let mut st = match parsed {
+            Json::Object(m) if action == "Cancel" => cancel_target(ctx, m).await?,
+            Json::Object(m) => client_write::doc_from_dict(ctx, m).await?,
+            Json::String(_) => client_write::get_doc2(ctx, &parsed, &Json::Null).await?,
+            _ => return Err(client_write::first_arg_error()),
         };
-        if action == "Cancel" {
-            // STUB S-DOC-11: action Cancel (`frappe.get_doc(doctype, name)` lalu `cancel`).
-            return Err(FrappeError::not_implemented("savedocs action Cancel"));
-        }
-        let mut st = DocState::from_dict(ctx, data).await?;
         // capture_doc(doc, action): telemetri, tanpa efek.
         if st.is_new() {
             let name = st.doc.get("name").cloned().unwrap_or(Value::Null);
@@ -39,51 +121,69 @@ fn savedocs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
             };
             let prefix = format!("new-{}", st.doc.doctype.to_lowercase().replace(' ', "-"));
             if text.starts_with(&prefix) {
-                st.doc.set("__temporary_name", Value::Str(text.clone()));
+                st.doc.set("__temporary_name", Value::Str(text));
             }
-            // set_local_name.
-            st.doc.set("localname", Value::Str(text));
-            st.doc.set("name", Value::Null);
         }
-        if let Some(newname) = st
-            .doc
-            .get("__newname")
-            .filter(|v| pyval::truthy(v))
-            .cloned()
-        {
-            st.doc.set("name", newname);
-        }
+        // `child.__temporary_name = child.name`: atribut di luar `as_dict`, tanpa efek yang terlihat.
+        set_local_name(&mut st);
         let docstatus = match action.as_str() {
             "Save" => 0,
-            "Submit" | "Update" => {
-                // STUB S-DOC-11: action Submit/Update (`doc.submit()`, queue_in_background).
-                return Err(FrappeError::not_implemented(format!(
-                    "savedocs action {action}"
-                )));
-            }
+            "Submit" | "Update" => 1,
+            "Cancel" => 2,
             other => {
                 return Err(FrappeError::new(ExcType::KeyError, format!("'{other}'")));
             }
         };
-        st.doc.set("docstatus", Value::Int(docstatus));
-        st.shadow_path = Some(karat_doc::shadow::path_of(&st));
-        karat_doc::save::save(ctx, &mut st).await?;
-
-        karat_doc::shadow::reach(&st, "onload")?;
-        load::run_onload(&mut st.doc);
-        // send_updated_docs: docinfo sesudah simpan (masuk respons lebih dulu), lalu
-        // apply_fieldlevel_read_permissions dan as_dict() dengan null.
-        let meta = st.metas.parent.clone();
-        let info = docinfo::get_docinfo(ctx, &st.doc, &meta).await?;
-        ctx.set_response("docinfo", info);
-        karat_doc::shadow::reach(&st, "as_dict")?;
-        let mut d = karat_doc::as_dict(&st.doc, &st.metas, AsDict::default())?;
-        if let Some(localname) = st.doc.get("localname") {
-            d.insert("localname".into(), localname.to_json());
+        if st.from_client {
+            st.shadow_path = Some(shadow::path_for_action(&st, &action));
         }
-        load::push_doc(ctx, Json::Object(d));
+        st.doc.set("docstatus", Value::Int(docstatus));
+        if docstatus == 1 {
+            if action == "Submit" {
+                check_queue_in_background(&st, "savedocs Submit")?;
+            }
+            lifecycle::submit(ctx, &mut st).await?;
+        } else {
+            lifecycle::save(ctx, &mut st).await?;
+        }
+
+        shadow::reach(&st, "onload")?;
+        load::run_onload(&mut st.doc);
+        send_updated_docs(ctx, &mut st).await?;
         // add_data_to_monitor: monitor tidak aktif (S-HTTP-13).
-        ctx.msgprint(MsgPrint::new("Saved").indicator("green").alert())?;
+        let submitted = st.doc.get("docstatus").and_then(Value::as_i64) == Some(1);
+        let message = if submitted { "Submitted" } else { "Saved" };
+        ctx.msgprint(MsgPrint::new(message).indicator("green").alert())?;
+        Ok(None)
+    })
+}
+
+/// `@frappe.whitelist(methods=["POST", "PUT"]) def cancel(doctype: str | None = None, name: str | int | None =
+/// None, workflow_state_fieldname: str | None = None, workflow_state: str | None = None)`. Cabang workflow
+/// (`doc.set(workflow_state_fieldname, workflow_state)`) hanya berlaku untuk DocType ber-Workflow aktif, yang
+/// simpannya dijawab D-4 S-DOC-08 (`guard::check_save`), jadi tidak di-port.
+fn cancel<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let doctype = args.get("doctype").cloned().unwrap_or(Json::Null);
+        let name = args.get("name").cloned().unwrap_or(Json::Null);
+        let mut st = client_write::get_doc2(ctx, &doctype, &name).await?;
+        check_queue_in_background(&st, "frappe.desk.form.save.cancel")?;
+        lifecycle::cancel(ctx, &mut st).await?;
+        send_updated_docs(ctx, &mut st).await?;
+        ctx.msgprint(MsgPrint::new("Cancelled").indicator("red").alert())?;
+        Ok(None)
+    })
+}
+
+/// `@frappe.whitelist(methods=["POST", "PUT"]) def discard(doctype: str, name: str | int)`.
+fn discard<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let doctype = args.get("doctype").cloned().unwrap_or(Json::Null);
+        let name = args.get("name").cloned().unwrap_or(Json::Null);
+        let mut st = client_write::get_doc2(ctx, &doctype, &name).await?;
+        lifecycle::discard(ctx, &mut st).await?;
+        send_updated_docs(ctx, &mut st).await?;
+        ctx.msgprint(MsgPrint::new("Discarded").indicator("red").alert())?;
         Ok(None)
     })
 }
@@ -95,6 +195,24 @@ pub fn register(reg: &mut Registry) {
             .params(&[
                 Param::required("doc", ParamType::Str),
                 Param::required("action", ParamType::Str),
+            ]),
+    );
+    reg.method(
+        MethodSpec::new("frappe.desk.form.save.cancel", cancel)
+            .methods(&["POST", "PUT"])
+            .params(&[
+                Param::optional("doctype", ParamType::Str),
+                Param::optional("name", STR_INT),
+                Param::optional("workflow_state_fieldname", ParamType::Str),
+                Param::optional("workflow_state", ParamType::Str),
+            ]),
+    );
+    reg.method(
+        MethodSpec::new("frappe.desk.form.save.discard", discard)
+            .methods(&["POST", "PUT"])
+            .params(&[
+                Param::required("doctype", ParamType::Str),
+                Param::required("name", STR_INT),
             ]),
     );
 }

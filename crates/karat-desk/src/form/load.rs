@@ -171,7 +171,7 @@ fn getdoc<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
 /// `Document.get_valid_dict`: nilai field ber-mask yang truthy (`flags.masked_fieldnames`) dikirim apa adanya,
 /// tanpa koersi fieldtype (placeholder `XXXXXXXX` field numerik tidak menjadi 0). `as_dict` sudah menulis key-nya
 /// di posisi yang benar (nilai hasil koersi tidak pernah None), jadi cukup ditimpa.
-fn restore_masked(d: &mut Map<String, Json>, doc: &Document, masked: &MaskedNames) {
+pub fn restore_masked(d: &mut Map<String, Json>, doc: &Document, masked: &MaskedNames) {
     let put = |out: &mut Map<String, Json>, row: &Document, names: &HashSet<String>| {
         for name in names {
             if let Some(v) = row.get(name).filter(|v| pyval::truthy(v))

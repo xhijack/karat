@@ -14,7 +14,9 @@
 
 pub mod boot;
 pub mod client;
+pub mod client_write;
 pub mod deferred_insert;
+pub mod delete_items;
 pub mod form;
 pub mod form_load;
 pub mod listview;
@@ -33,6 +35,8 @@ pub fn register(reg: &mut karat_http::Registry) {
     misc::register(reg);
     reportview::register(reg);
     client::register(reg);
+    client_write::register(reg);
+    delete_items::register(reg);
     rest::register(reg);
     user_settings::register(reg);
 }

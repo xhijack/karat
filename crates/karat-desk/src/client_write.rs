@@ -1,0 +1,772 @@
+//! Method tulis `frappe/client.py` (FR-API-3, docs/m3/writeapi.md 2.5 dan 3.7): `insert`, `insert_many`, `save`,
+//! `set_value`, `submit`, `cancel`, `delete`, `bulk_update`, serta [`insert_doc`] dan [`delete_doc`] yang juga
+//! dipakai REST v2.
+//!
+//! Semua method `methods=["POST", "PUT"]` kecuali `delete` (`["DELETE", "POST"]`). Tipe argumen mengikuti anotasi
+//! upstream (pydantic, [`ParamType::Union`]). Respons dokumen = `copy_with_fieldlevel_read_permissions().as_dict()`
+//! dengan null, dibangun dari dokumen di memori (M3-D10); field ber-mask dikirim apa adanya seperti `get_valid_dict`
+//! ([`restore_masked`]).
+
+use crate::form::load::restore_masked;
+use crate::rest::{self, DocTarget};
+use karat_core::{BoxFuture, Ctx, Document, ExcType, FrappeError, FrappeResult, Value};
+use karat_doc::{AsDict, DocState, child, lifecycle, perm_write, pyval, shadow};
+use karat_http::{Args, Atom, MethodResult, MethodSpec, Param, ParamType, Registry};
+use serde_json::{Map, Value as Json, json};
+
+/// `str | dict[str, typing.Any]`.
+const STR_DICT: ParamType = ParamType::Union(&[Atom::Str, Atom::DictStrAny]);
+/// `str | list[dict[str, typing.Any]]`.
+const STR_LIST_DICT: ParamType = ParamType::Union(&[Atom::Str, Atom::ListOf(&[Atom::DictStrAny])]);
+/// `str | int`.
+const STR_INT: ParamType = ParamType::Union(&[Atom::Str, Atom::Int]);
+
+/// `client.py:insert_many`: batas dokumen per request.
+const INSERT_MANY_LIMIT: usize = 200;
+
+/// `type(x).__name__` untuk nilai hasil `json.loads`.
+fn type_name(v: &Json) -> &'static str {
+    karat_db::query::py::type_name(v)
+}
+
+/// Kunci dict Python dari nilai JSON (`dict.__setitem__`): list dan dict tidak hashable (pesan Python 3.14), nilai
+/// lain menjadi kunci teks (`str` apa adanya, angka/bool/None lewat `repr`).
+fn py_dict_key(k: &Json) -> FrappeResult<String> {
+    match k {
+        Json::String(s) => Ok(s.clone()),
+        Json::Array(_) | Json::Object(_) => {
+            let t = type_name(k);
+            Err(FrappeError::new(
+                ExcType::TypeError,
+                format!("cannot use '{t}' as a dict key (unhashable type: '{t}')"),
+            ))
+        }
+        other => Ok(pyval::py_repr_json(other).unwrap_or_else(|| other.to_string())),
+    }
+}
+
+/// Elemen iterasi Python atas nilai hasil `json.loads`: list -> elemen, dict -> kunci, str -> karakter. Nilai lain
+/// tidak bisa diiterasi (None bila demikian).
+fn py_iter(v: &Json) -> Option<Vec<Json>> {
+    match v {
+        Json::Array(items) => Some(items.clone()),
+        Json::Object(map) => Some(map.keys().cloned().map(Json::String).collect()),
+        Json::String(s) => Some(s.chars().map(|c| Json::String(c.to_string())).collect()),
+        _ => None,
+    }
+}
+
+/// `TypeError: '<tipe>' object is not iterable`.
+fn not_iterable(v: &Json) -> FrappeError {
+    FrappeError::new(
+        ExcType::TypeError,
+        format!("'{}' object is not iterable", type_name(v)),
+    )
+}
+
+/// `frappe._dict(doc)` = `dict(doc)`: dict disalin; list/str diiterasi sebagai pasangan kunci-nilai (pesan error
+/// Python 3.14: elemen yang tidak bisa diiterasi mendapat catatan `Cannot convert dictionary update sequence element
+/// #i to a sequence`, yang menjadi baris terakhir traceback); nilai lain `TypeError` tidak bisa diiterasi.
+pub fn py_dict(v: &Json) -> FrappeResult<Map<String, Json>> {
+    if let Json::Object(map) = v {
+        return Ok(map.clone());
+    }
+    let items = py_iter(v).ok_or_else(|| not_iterable(v))?;
+    let mut out = Map::new();
+    for (i, item) in items.iter().enumerate() {
+        let Some(pair) = py_iter(item) else {
+            return Err(FrappeError::new(
+                ExcType::TypeError,
+                format!(
+                    "object is not iterable\nCannot convert dictionary update sequence element #{i} to a sequence"
+                ),
+            ));
+        };
+        let [k, val] = pair.as_slice() else {
+            return Err(FrappeError::new(
+                ExcType::ValueError,
+                format!(
+                    "dictionary update sequence element #{i} has length {}; 2 is required",
+                    pair.len()
+                ),
+            ));
+        };
+        out.insert(py_dict_key(k)?, val.clone());
+    }
+    Ok(out)
+}
+
+/// `json.loads(text)` (`JSONDecodeError` 500).
+fn json_loads(text: &str) -> FrappeResult<Json> {
+    karat_meta::user_settings::json_loads(text).map_err(FrappeError::from)
+}
+
+/// Argumen `str | X`: string di-`json.loads`, selain itu apa adanya.
+fn loads_if_str(v: &Json) -> FrappeResult<Json> {
+    match v {
+        Json::String(s) => json_loads(s),
+        other => Ok(other.clone()),
+    }
+}
+
+/// `ImportError` `load_doctype_module(doctype, "Core")` untuk DocType yang tidak ada (`get_controller`).
+async fn import_error(ctx: &mut Ctx, doctype: &str) -> FrappeResult<FrappeError> {
+    let Some(package) = karat_meta::modules::doctype_package(ctx, "Core", doctype).await? else {
+        return Ok(FrappeError::not_implemented(format!(
+            "modul DocType {doctype:?} di luar pipeline request"
+        )));
+    };
+    Ok(FrappeError::new(
+        ExcType::ImportError,
+        format!(
+            "Module import failed for {doctype}, the DocType you're trying to open might be deleted.\nError: No module named '{package}'"
+        ),
+    ))
+}
+
+/// `get_controller(doctype)` sebelum `Document(**d)`: DocType yang tidak ada -> `ImportError`, bukan
+/// `DoesNotExistError` meta.
+pub(crate) async fn check_controller(ctx: &mut Ctx, doctype: &str) -> FrappeResult<()> {
+    match karat_meta::get_meta(ctx, doctype).await {
+        Ok(_) => Ok(()),
+        Err(karat_meta::MetaError::NotFound { .. }) => Err(import_error(ctx, doctype).await?),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// `frappe.get_doc(dict)` dari dict klien: `ImportError` DocType tak dikenal lebih dulu, lalu
+/// [`DocState::from_dict`] (`"doctype" is a required key`, doctype bukan teks).
+pub(crate) async fn doc_from_dict(
+    ctx: &mut Ctx,
+    data: Map<String, Json>,
+) -> FrappeResult<DocState> {
+    if let Some(Json::String(dt)) = data.get("doctype")
+        && !dt.is_empty()
+    {
+        let dt = dt.clone();
+        check_controller(ctx, &dt).await?;
+    }
+    DocState::from_dict(ctx, data).await
+}
+
+/// `frappe.get_doc(first, second)` (dua argumen posisional, `simple_singledispatch` atas tipe argumen pertama):
+/// str -> `get_doc_str`, dict -> `get_doc_from_dict` (menolak argumen kedua), selain itu `ValueError`.
+pub(crate) async fn get_doc2(ctx: &mut Ctx, first: &Json, second: &Json) -> FrappeResult<DocState> {
+    match first {
+        Json::String(doctype) => {
+            let loaded = rest::get_doc(ctx, doctype, DocTarget::from_json(second.clone())).await?;
+            Ok(DocState::from_loaded(loaded.doc, loaded.metas))
+        }
+        Json::Object(_) => Err(FrappeError::new(
+            ExcType::TypeError,
+            "get_doc_from_dict() takes 1 positional argument but 2 were given",
+        )),
+        _ => Err(first_arg_error()),
+    }
+}
+
+/// `get_doc(*args)` tanpa handler untuk tipe argumen pertama.
+pub(crate) fn first_arg_error() -> FrappeError {
+    FrappeError::new(
+        ExcType::ValueError,
+        "First non keyword argument must be a string or dict",
+    )
+}
+
+/// `frappe.is_table(doctype)`: `doctype in <DocType istable=1>` (perbandingan persis; nilai bukan teks tidak pernah
+/// cocok). Meta dari cache (M3-D5: tanpa consistent read sebelum `getseries`).
+async fn is_table(ctx: &mut Ctx, doctype: Option<&Json>) -> FrappeResult<bool> {
+    let Some(Json::String(dt)) = doctype else {
+        return Ok(false);
+    };
+    match karat_meta::get_meta(ctx, dt).await {
+        Ok(meta) => Ok(meta.name == *dt && meta.istable()),
+        Err(karat_meta::MetaError::NotFound { .. }) => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// `doc.copy_with_fieldlevel_read_permissions().as_dict()`.
+pub async fn response_dict(ctx: &mut Ctx, st: &DocState) -> FrappeResult<Json> {
+    let (doc, masked) = perm_write::copy_with_fieldlevel_read_permissions_masked(ctx, st).await?;
+    let mut d = karat_doc::as_dict(&doc, &st.metas, AsDict::default())?;
+    restore_masked(&mut d, &doc, &masked);
+    Ok(Json::Object(d))
+}
+
+/// `client.py:insert_doc(doc)` untuk dict: DocType child disisipkan lewat induknya (`get_doc(parenttype, parent)`
+/// tanpa cek izin, `append`, `parent.save()`) dan yang dikembalikan **induk**; selain itu `get_doc(doc).insert()`.
+pub async fn insert_doc(ctx: &mut Ctx, doc: Map<String, Json>) -> FrappeResult<DocState> {
+    if is_table(ctx, doc.get("doctype")).await? {
+        let field = |k: &str| doc.get(k).cloned().unwrap_or(Json::Null);
+        let (parenttype, parent, parentfield) =
+            (field("parenttype"), field("parent"), field("parentfield"));
+        if ![&parenttype, &parent, &parentfield]
+            .iter()
+            .all(|v| karat_core::pystr::truthy(v))
+        {
+            return Err(ctx.throw(
+                ExcType::ValidationError,
+                "Parenttype, Parent and Parentfield are required to insert a child record",
+            ));
+        }
+        let mut st = get_doc2(ctx, &parenttype, &parent).await?;
+        // `parent.append(doc.parentfield, doc)`: `_init_child` -> `AttributeError(key)` bila bukan field Table.
+        let Json::String(parentfield) = parentfield else {
+            let key = pyval::py_repr_json(&parentfield).unwrap_or_default();
+            return Err(FrappeError::new(ExcType::AttributeError, key));
+        };
+        child::append(
+            &mut st.doc,
+            &st.metas,
+            &parentfield,
+            Value::Json(Json::Object(doc)),
+        )?;
+        lifecycle::save(ctx, &mut st).await?;
+        return Ok(st);
+    }
+    let mut st = doc_from_dict(ctx, doc).await?;
+    st.shadow_path = Some(shadow::path_of(&st));
+    lifecycle::insert(ctx, &mut st).await?;
+    Ok(st)
+}
+
+/// `insert_doc(doc)` untuk nilai hasil `json.loads` apa pun (`frappe._dict(doc)` lebih dulu).
+async fn insert_doc_json(ctx: &mut Ctx, doc: &Json) -> FrappeResult<DocState> {
+    let map = py_dict(doc)?;
+    insert_doc(ctx, map).await
+}
+
+/// `@frappe.whitelist(methods=["POST", "PUT"]) def insert(doc: str | dict[str, Any] | None = None)`.
+fn insert<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let doc = loads_if_str(args.get("doc").unwrap_or(&Json::Null))?;
+        let st = insert_doc_json(ctx, &doc).await?;
+        Ok(Some(response_dict(ctx, &st).await?))
+    })
+}
+
+/// `len(x)` Python untuk nilai hasil `json.loads`.
+fn py_len(v: &Json) -> FrappeResult<usize> {
+    match v {
+        Json::Array(items) => Ok(items.len()),
+        Json::Object(map) => Ok(map.len()),
+        Json::String(s) => Ok(s.chars().count()),
+        other => Err(FrappeError::new(
+            ExcType::TypeError,
+            format!("object of type '{}' has no len()", type_name(other)),
+        )),
+    }
+}
+
+/// `@frappe.whitelist(methods=["POST", "PUT"]) def insert_many(docs: str | list[dict[str, Any]] | None = None)`.
+fn insert_many<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let docs = loads_if_str(args.get("docs").unwrap_or(&Json::Null))?;
+        if py_len(&docs)? > INSERT_MANY_LIMIT {
+            return Err(ctx.throw(
+                ExcType::ValidationError,
+                "Only 200 inserts allowed in one request",
+            ));
+        }
+        let mut names = Vec::new();
+        for doc in py_iter(&docs).unwrap_or_default() {
+            let st = insert_doc_json(ctx, &doc).await?;
+            names.push(st.doc.get("name").map_or(Json::Null, Value::to_json));
+        }
+        Ok(Some(Json::Array(names)))
+    })
+}
+
+/// `frappe.get_doc(doc)` untuk argumen `doc: str | dict` setelah `json.loads`: dict -> dokumen klien; str ->
+/// `get_doc_str(doctype)`; selain itu `ValueError`.
+async fn get_doc_from_arg(ctx: &mut Ctx, doc: Json) -> FrappeResult<DocState> {
+    match doc {
+        Json::Object(map) => doc_from_dict(ctx, map).await,
+        Json::String(_) => get_doc2(ctx, &doc, &Json::Null).await,
+        _ => Err(first_arg_error()),
+    }
+}
+
+/// `@frappe.whitelist(methods=["POST", "PUT"]) def save(doc: str | dict[str, Any])`: dict menggantikan dokumen
+/// (field yang tidak dikirim menjadi None).
+fn save<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let doc = loads_if_str(args.get("doc").unwrap_or(&Json::Null))?;
+        let mut st = get_doc_from_arg(ctx, doc).await?;
+        if st.from_client {
+            st.shadow_path = Some(shadow::path_of(&st));
+        }
+        lifecycle::save(ctx, &mut st).await?;
+        Ok(Some(response_dict(ctx, &st).await?))
+    })
+}
+
+/// `@frappe.whitelist(methods=["POST", "PUT"]) def submit(doc: str | dict[str, Any])`.
+fn submit<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let doc = loads_if_str(args.get("doc").unwrap_or(&Json::Null))?;
+        let mut st = get_doc_from_arg(ctx, doc).await?;
+        if st.from_client {
+            st.shadow_path = Some(shadow::path_for_action(&st, "Submit"));
+        }
+        lifecycle::submit(ctx, &mut st).await?;
+        Ok(Some(response_dict(ctx, &st).await?))
+    })
+}
+
+/// `@frappe.whitelist(methods=["POST", "PUT"]) def cancel(doctype: str, name: str | int)`.
+fn cancel<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let doctype = args.get("doctype").cloned().unwrap_or(Json::Null);
+        let name = args.get("name").cloned().unwrap_or(Json::Null);
+        let mut st = get_doc2(ctx, &doctype, &name).await?;
+        lifecycle::cancel(ctx, &mut st).await?;
+        Ok(Some(response_dict(ctx, &st).await?))
+    })
+}
+
+/// `AttributeError: '<tipe>' object has no attribute '<attr>'`.
+fn no_attribute(v: &Json, attr: &str) -> FrappeError {
+    FrappeError::new(
+        ExcType::AttributeError,
+        format!("'{}' object has no attribute '{attr}'", type_name(v)),
+    )
+}
+
+/// `values` `set_value`: `not value` -> `fieldname` (str di-`json.loads`, gagal -> `{fieldname: ""}`); selain itu
+/// `{fieldname: value}`.
+fn set_value_values(fieldname: &Json, value: &Json) -> FrappeResult<Json> {
+    if !karat_core::pystr::truthy(value) {
+        return Ok(match fieldname {
+            Json::String(f) => karat_meta::user_settings::json_loads(f)
+                .unwrap_or_else(|_| json!({ f.as_str(): "" })),
+            other => other.clone(),
+        });
+    }
+    let mut m = Map::new();
+    m.insert(py_dict_key(fieldname)?, value.clone());
+    Ok(Json::Object(m))
+}
+
+/// `Document.update(values)` untuk `values` bukan dict: `AttributeError` `.items`.
+fn values_map(values: Json) -> FrappeResult<Map<String, Json>> {
+    match values {
+        Json::Object(m) => Ok(m),
+        other => Err(no_attribute(&other, "items")),
+    }
+}
+
+/// `Document.update(d)` baris child (tanpa field Table): `__dict__.update` kecuali `RESERVED_KEYWORDS`.
+fn update_row(row: &mut Document, values: &Map<String, Json>) {
+    for (k, v) in values {
+        if !karat_core::model::RESERVED_KEYWORDS.contains(&k.as_str()) {
+            row.set(k.clone(), pyval::from_json(v));
+        }
+    }
+}
+
+/// Nilai `name` argumen (`str | int`) sebagai nilai filter SQL.
+fn name_value(name: &Json) -> Value {
+    match name {
+        Json::Number(n) if n.as_i64().is_some() => Value::Int(n.as_i64().unwrap_or_default()),
+        other => pyval::from_json(other),
+    }
+}
+
+/// `frappe.db.get_value(doctype, name, [fields...])` baris child (tanpa baris -> None).
+async fn child_row_parent(
+    ctx: &mut Ctx,
+    doctype: &str,
+    name: &Json,
+    fields: &[&str],
+) -> FrappeResult<Option<Vec<Value>>> {
+    let cols = fields
+        .iter()
+        .map(|f| karat_db::quote_ident(f))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = format!(
+        "SELECT {cols} FROM {} WHERE `name` = ? ORDER BY `creation` DESC LIMIT 1",
+        karat_db::quote_ident(&karat_db::table_name(doctype))
+    );
+    let rows = karat_db::sql(&mut ctx.db, &sql, &[name_value(name)]).await?;
+    Ok(rows.into_iter().next().map(|row| {
+        fields
+            .iter()
+            .map(|f| row.get(*f).cloned().unwrap_or(Value::Null))
+            .collect()
+    }))
+}
+
+/// `row.name == name` (`str | int` argumen).
+fn row_name_is(row: &Document, name: &Json) -> bool {
+    row.get("name")
+        .is_some_and(|n| pyval::py_eq(n, &pyval::from_json(name)))
+}
+
+/// `@frappe.whitelist(methods=["POST", "PUT"]) def set_value(doctype: str, name: str | int, fieldname: str |
+/// dict[str, Any], value: Any | None = None)`. Transport menentukan hasil: `value=0` JSON falsy (nilai diambil dari
+/// `fieldname`), `value="0"` form truthy.
+fn set_value<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let doctype = args.str("doctype").unwrap_or_default().to_owned();
+        let name = args.get("name").cloned().unwrap_or(Json::Null);
+        let fieldname = args.get("fieldname").cloned().unwrap_or(Json::Null);
+        let value = args.get("value").cloned().unwrap_or(Json::Null);
+        if let Json::String(f) = &fieldname
+            && karat_core::document::DEFAULT_FIELDS
+                .iter()
+                .chain(karat_core::document::CHILD_TABLE_FIELDS)
+                .any(|s| s == f)
+        {
+            return Err(ctx.throw(ExcType::ValidationError, "Cannot edit standard fields"));
+        }
+        let values = set_value_values(&fieldname, &value)?;
+        let meta = karat_meta::get_meta(ctx, &doctype)
+            .await
+            .map_err(FrappeError::from)?;
+        let mut st = if !meta.istable() {
+            let mut st = get_doc2(ctx, &Json::String(doctype.clone()), &name).await?;
+            let values = values_map(values)?;
+            let values = values
+                .iter()
+                .map(|(k, v)| (k.clone(), pyval::from_json(v)))
+                .collect();
+            child::update_values(&mut st.doc, &st.metas, values)?;
+            st
+        } else {
+            let Some(row) =
+                child_row_parent(ctx, &doctype, &name, &["parenttype", "parent"]).await?
+            else {
+                return Err(no_attribute(&Json::Null, "parenttype"));
+            };
+            let [parenttype, parent] = [&row[0], &row[1]].map(Value::to_json);
+            let mut st = get_doc2(ctx, &parenttype, &parent).await?;
+            // `doc.getone({"doctype": doctype, "name": name})`: urutan `get_all_children`.
+            let Some(child_row) = st
+                .doc
+                .children
+                .values_mut()
+                .flatten()
+                .find(|r| r.doctype == doctype && row_name_is(r, &name))
+            else {
+                return Err(FrappeError::new(
+                    ExcType::IndexError,
+                    "list index out of range",
+                ));
+            };
+            let values = values_map(values)?;
+            update_row(child_row, &values);
+            st
+        };
+        lifecycle::save(ctx, &mut st).await?;
+        Ok(Some(response_dict(ctx, &st).await?))
+    })
+}
+
+/// `client.py:delete_doc(doctype, name)`: baris child dihapus lewat induknya (`parent.remove(row)` +
+/// `parent.save()`, `idx` dinomori ulang, `on_update` induk jalan); selain itu `frappe.delete_doc(doctype, name,
+/// ignore_missing=False)`.
+pub async fn delete_doc(ctx: &mut Ctx, doctype: &str, name: &Json) -> FrappeResult<()> {
+    let meta = karat_meta::get_meta(ctx, doctype)
+        .await
+        .map_err(FrappeError::from)?;
+    if !(meta.name == doctype && meta.istable()) {
+        // M3 G3: sambung delete S12 (`frappe.delete_doc(doctype, name, ignore_missing=False)` lewat
+        // `karat_doc::delete`). STUB S-HTTP-02: sampai disambung, hapus dokumen non-child dijawab D-4.
+        return Err(FrappeError::not_implemented(format!(
+            "frappe.client.delete {doctype} (frappe.delete_doc)"
+        )));
+    }
+    let Some(row) =
+        child_row_parent(ctx, doctype, name, &["parenttype", "parent", "parentfield"]).await?
+    else {
+        return Err(FrappeError::new(ExcType::DoesNotExistError, "").with_doctype(doctype));
+    };
+    let [parenttype, parent, parentfield] = [&row[0], &row[1], &row[2]].map(Value::to_json);
+    let mut st = get_doc2(ctx, &parenttype, &parent).await?;
+    let parent_doctype = st.doc.doctype.clone();
+    let allowed = karat_perm::has_permission(
+        ctx,
+        karat_perm::HasPerm::new(&parent_doctype, "write").doc(&st.doc),
+    )
+    .await?;
+    if !allowed {
+        return Err(FrappeError::new(ExcType::DoesNotExistError, "").with_doctype(doctype));
+    }
+    let parentfield = parentfield.as_str().unwrap_or_default().to_owned();
+    let found = st
+        .doc
+        .children
+        .get(&parentfield)
+        .and_then(|rows| rows.iter().find(|r| row_name_is(r, name)))
+        .and_then(|r| r.get("name").map(pyval::cstr));
+    if let Some(row_name) = found {
+        child::remove(&mut st.doc, &parentfield, &row_name);
+        lifecycle::save(ctx, &mut st).await?;
+    }
+    Ok(())
+}
+
+/// `@frappe.whitelist(methods=["DELETE", "POST"]) def delete(doctype: str, name: str | int)`: 200 `{}`.
+fn delete<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let doctype = args.str("doctype").unwrap_or_default().to_owned();
+        let name = args.get("name").cloned().unwrap_or(Json::Null);
+        delete_doc(ctx, &doctype, &name).await?;
+        Ok(None)
+    })
+}
+
+/// `doc.pop("flags", None)` pada elemen `docs` `bulk_update` (di luar `try`).
+fn pop_flags(doc: &mut Json) -> FrappeResult<()> {
+    match doc {
+        Json::Object(m) => {
+            m.shift_remove("flags");
+            Ok(())
+        }
+        Json::Array(_) => Err(FrappeError::new(
+            ExcType::TypeError,
+            "pop expected at most 1 argument, got 2",
+        )),
+        other => Err(no_attribute(other, "pop")),
+    }
+}
+
+/// `doc[key]` dict `bulk_update` (`KeyError` bila tidak ada).
+fn item(doc: &Map<String, Json>, key: &str) -> FrappeResult<Json> {
+    doc.get(key)
+        .cloned()
+        .ok_or_else(|| FrappeError::new(ExcType::KeyError, format!("'{key}'")))
+}
+
+/// `existing_doc.update(doc)` memutasi dict baris child di `doc` (`_init_child`: `value["doctype"] = doctype`).
+fn mark_child_rows(doc: &mut Map<String, Json>, st: &DocState) {
+    for (fieldname, child_doctype) in st.metas.parent.table_doctypes(true) {
+        if let Some(Json::Array(rows)) = doc.get_mut(&fieldname) {
+            for row in rows.iter_mut() {
+                if let Json::Object(r) = row {
+                    r.insert("doctype".into(), Json::String(child_doctype.clone()));
+                }
+            }
+        }
+    }
+}
+
+/// Satu dokumen `bulk_update` di dalam `try`.
+async fn bulk_update_one(ctx: &mut Ctx, doc: &mut Map<String, Json>) -> FrappeResult<()> {
+    let doctype = item(doc, "doctype")?;
+    let docname = item(doc, "docname")?;
+    let mut st = get_doc2(ctx, &doctype, &docname).await?;
+    mark_child_rows(doc, &st);
+    let values = doc
+        .iter()
+        .map(|(k, v)| (k.clone(), pyval::from_json(v)))
+        .collect();
+    child::update_values(&mut st.doc, &st.metas, values)?;
+    lifecycle::save(ctx, &mut st).await
+}
+
+/// `@frappe.whitelist(methods=["POST", "PUT"]) def bulk_update(docs: str)`: exception per dokumen ditangkap
+/// **tanpa savepoint** dan dikumpulkan di `failed_docs` (`exc` = teks gaya traceback Karat, DEV-1); pesan
+/// `msgprint` dokumen gagal tetap masuk `_server_messages`.
+fn bulk_update<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let docs = json_loads(args.str("docs").unwrap_or_default())?;
+        let items = py_iter(&docs).ok_or_else(|| not_iterable(&docs))?;
+        let mut failed = Vec::new();
+        for mut doc in items {
+            pop_flags(&mut doc)?;
+            let Json::Object(mut map) = doc else {
+                continue;
+            };
+            if let Err(mut e) = bulk_update_one(ctx, &mut map).await {
+                ctx.absorb_pending_message(&mut e);
+                failed.push(json!({ "doc": Json::Object(map), "exc": e.to_string() }));
+            }
+        }
+        Ok(Some(json!({ "failed_docs": failed })))
+    })
+}
+
+pub fn register(reg: &mut Registry) {
+    let post_put = ["POST", "PUT"];
+    reg.method(
+        MethodSpec::new("frappe.client.insert", insert)
+            .methods(&post_put)
+            .params(&[Param::optional("doc", STR_DICT)]),
+    );
+    reg.method(
+        MethodSpec::new("frappe.client.insert_many", insert_many)
+            .methods(&post_put)
+            .params(&[Param::optional("docs", STR_LIST_DICT)]),
+    );
+    reg.method(
+        MethodSpec::new("frappe.client.save", save)
+            .methods(&post_put)
+            .params(&[Param::required("doc", STR_DICT)]),
+    );
+    reg.method(
+        MethodSpec::new("frappe.client.set_value", set_value)
+            .methods(&post_put)
+            .params(&[
+                Param::required("doctype", ParamType::Str),
+                Param::required("name", STR_INT),
+                Param::required("fieldname", STR_DICT),
+                Param::optional("value", ParamType::Any),
+            ]),
+    );
+    reg.method(
+        MethodSpec::new("frappe.client.submit", submit)
+            .methods(&post_put)
+            .params(&[Param::required("doc", STR_DICT)]),
+    );
+    reg.method(
+        MethodSpec::new("frappe.client.cancel", cancel)
+            .methods(&post_put)
+            .params(&[
+                Param::required("doctype", ParamType::Str),
+                Param::required("name", STR_INT),
+            ]),
+    );
+    reg.method(
+        MethodSpec::new("frappe.client.delete", delete)
+            .methods(&["DELETE", "POST"])
+            .params(&[
+                Param::required("doctype", ParamType::Str),
+                Param::required("name", STR_INT),
+            ]),
+    );
+    reg.method(
+        MethodSpec::new("frappe.client.bulk_update", bulk_update)
+            .methods(&post_put)
+            .params(&[Param::required("docs", ParamType::Str)]),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn err_line(r: FrappeResult<Map<String, Json>>) -> String {
+        r.err().map(|e| e.exception_line()).unwrap_or_default()
+    }
+
+    #[test]
+    fn dict_dari_dict_dan_pasangan() {
+        assert_eq!(
+            py_dict(&json!({"a": 1})).ok(),
+            Some(json!({"a": 1}).as_object().cloned().unwrap_or_default())
+        );
+        let m = py_dict(
+            &json!([["doctype", "KT Simple"], "ab", {"k": 1, "v": 2}, [1, null], ["doctype", "X"]]),
+        );
+        assert_eq!(
+            m.ok().map(Json::Object),
+            Some(json!({"doctype": "X", "a": "b", "k": "v", "1": null}))
+        );
+        assert_eq!(py_dict(&json!("")).ok(), Some(Map::new()));
+    }
+
+    #[test]
+    fn dict_error_python_314() {
+        assert_eq!(
+            err_line(py_dict(&Json::Null)),
+            "TypeError: 'NoneType' object is not iterable"
+        );
+        assert_eq!(
+            err_line(py_dict(&json!(5))),
+            "TypeError: 'int' object is not iterable"
+        );
+        assert_eq!(
+            err_line(py_dict(&json!([1]))),
+            "Cannot convert dictionary update sequence element #0 to a sequence"
+        );
+        assert_eq!(
+            err_line(py_dict(&json!([["a", 1], null]))),
+            "Cannot convert dictionary update sequence element #1 to a sequence"
+        );
+        assert_eq!(
+            err_line(py_dict(&json!("ab"))),
+            "ValueError: dictionary update sequence element #0 has length 1; 2 is required"
+        );
+        assert_eq!(
+            err_line(py_dict(&json!([[1, 2, 3]]))),
+            "ValueError: dictionary update sequence element #0 has length 3; 2 is required"
+        );
+        assert_eq!(
+            err_line(py_dict(&json!([[[1], 2]]))),
+            "TypeError: cannot use 'list' as a dict key (unhashable type: 'list')"
+        );
+    }
+
+    #[test]
+    fn set_value_falsy() {
+        // JSON value 0: falsy, fieldname bukan JSON -> {fieldname: ""}.
+        assert_eq!(
+            set_value_values(&json!("qty"), &json!(0)).ok(),
+            Some(json!({"qty": ""}))
+        );
+        // form "0": truthy.
+        assert_eq!(
+            set_value_values(&json!("qty"), &json!("0")).ok(),
+            Some(json!({"qty": "0"}))
+        );
+        // fieldname JSON dict sebagai string.
+        assert_eq!(
+            set_value_values(&json!("{\"qty\": 3}"), &Json::Null).ok(),
+            Some(json!({"qty": 3}))
+        );
+        assert_eq!(
+            set_value_values(&json!("5"), &Json::Null).ok(),
+            Some(json!(5))
+        );
+        assert_eq!(
+            set_value_values(&json!({"qty": 1}), &json!(false)).ok(),
+            Some(json!({"qty": 1}))
+        );
+        assert_eq!(
+            set_value_values(&json!({"qty": 1}), &json!(2))
+                .err()
+                .map(|e| e.exception_line()),
+            Some("TypeError: cannot use 'dict' as a dict key (unhashable type: 'dict')".into())
+        );
+        assert_eq!(
+            values_map(json!([1])).err().map(|e| e.exception_line()),
+            Some("AttributeError: 'list' object has no attribute 'items'".into())
+        );
+    }
+
+    #[test]
+    fn bulk_update_pop_flags() {
+        let mut d = json!({"doctype": "KT Simple", "flags": {"x": 1}, "docname": "a"});
+        assert!(pop_flags(&mut d).is_ok());
+        assert_eq!(d, json!({"doctype": "KT Simple", "docname": "a"}));
+        let mut l = json!([1]);
+        assert_eq!(
+            pop_flags(&mut l).err().map(|e| e.exception_line()),
+            Some("TypeError: pop expected at most 1 argument, got 2".into())
+        );
+        let mut s = json!("x");
+        assert_eq!(
+            pop_flags(&mut s).err().map(|e| e.exception_line()),
+            Some("AttributeError: 'str' object has no attribute 'pop'".into())
+        );
+        let m = Map::new();
+        assert_eq!(
+            item(&m, "doctype").err().map(|e| e.to_string()),
+            Some("KeyError: 'doctype'".into())
+        );
+    }
+
+    #[test]
+    fn panjang_python() {
+        assert_eq!(py_len(&json!([1, 2])).ok(), Some(2));
+        assert_eq!(py_len(&json!("ab")).ok(), Some(2));
+        assert_eq!(
+            py_len(&Json::Null).err().map(|e| e.exception_line()),
+            Some("TypeError: object of type 'NoneType' has no len()".into())
+        );
+    }
+}
