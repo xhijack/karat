@@ -650,19 +650,29 @@ async fn set_new_name(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     }
     // M3 S7: naming::document_set_new_name (Prompt, seri, autoincrement, UUID, DNR, `format:`, amend).
     if naming::document_set_new_name(ctx, st, false, None).await? {
-        let rows: Vec<String> = st
-            .doc
-            .children
-            .values()
-            .flatten()
-            .map(|r| r.doctype.clone())
-            .collect();
-        for doctype in rows {
-            let child_meta = st.metas.meta_of(&doctype)?.clone();
-            dispatch::check_child_method(ctx, &child_meta, Event::BeforeNaming).await?;
-            dispatch::check_child_method(ctx, &child_meta, Event::Autoname).await?;
-        }
+        check_child_naming(ctx, st, false).await?;
         child::set_new_name_in_children(ctx, st).await?;
+    }
+    Ok(())
+}
+
+/// `naming.set_new_name(d)` untuk baris child: `d.run_method("before_naming")` lalu `d.run_method("autoname")`
+/// (nama baris dikosongkan dulu, jadi `autoname` selalu jalan untuk autoname selain Prompt/UUID). Semua baris
+/// (`set_child_names` di insert) atau hanya baris tanpa nama (`set_name_in_children` di `_save`, `db_insert` baris
+/// child). Baris child tidak punya controller Rust, jadi hanya pagar fail-closed [`dispatch::check_child_method`].
+async fn check_child_naming(ctx: &mut Ctx, st: &DocState, only_unnamed: bool) -> FrappeResult<()> {
+    let rows: Vec<String> = st
+        .doc
+        .children
+        .values()
+        .flatten()
+        .filter(|r| !only_unnamed || !r.get("name").is_some_and(pyval::truthy))
+        .map(|r| r.doctype.clone())
+        .collect();
+    for doctype in rows {
+        let child_meta = st.metas.meta_of(&doctype)?.clone();
+        dispatch::check_child_method(ctx, &child_meta, Event::BeforeNaming).await?;
+        dispatch::check_child_method(ctx, &child_meta, Event::Autoname).await?;
     }
     Ok(())
 }
@@ -708,7 +718,11 @@ pub async fn insert(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
         // M3 S7: db::db_insert (DuplicateEntryError/UniqueValidationError, M3-D9).
         db::db_insert(ctx, &mut st.doc, &meta).await?;
     }
-    // `d.db_insert()` tiap baris child (juga untuk Single), kecuali induk virtual.
+    // `d.db_insert()` tiap baris child (juga untuk Single), kecuali induk virtual; baris yang belum bernama
+    // (cabang Prompt `__newname`, REST v2 ber-`name`) dinamai `set_new_name(d)` di sana.
+    if !st.metas.parent.is_virtual() {
+        check_child_naming(ctx, st, true).await?;
+    }
     child::insert_children(ctx, st).await?;
     run_method(ctx, st, Event::AfterInsert).await?;
     st.flags.in_insert = true;
@@ -758,6 +772,7 @@ pub async fn save(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     check_if_latest(ctx, st).await?;
     check_action_status(st)?;
     child::set_parent_in_children(st);
+    check_child_naming(ctx, st, true).await?;
     child::set_name_in_children(ctx, st).await?;
     // M3 S9: perm_write::validate_higher_perm_levels.
     perm_write::validate_higher_perm_levels(ctx, st).await?;

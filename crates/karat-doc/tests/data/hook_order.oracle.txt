@@ -1,0 +1,71 @@
+# Urutan Document.run_method oracle (frappe v16.63.1), direkam oracle/scripts/record_hook_order.sh.
+# Transaksi bench console di-rollback; hanya DocType berawalan 'KT ' (induk dan child).
+# Dibandingkan baris per baris oleh crates/karat-doc/tests/hook_order.rs.
+== kt_simple_insert
+KT Simple.before_insert
+KT Simple.before_naming
+KT Simple.autoname
+KT Simple.before_validate
+KT Simple.validate
+KT Simple.before_save
+KT Simple.after_insert
+KT Simple.on_update
+KT Simple.on_change
+== kt_simple_update
+KT Simple.before_validate
+KT Simple.validate
+KT Simple.before_save
+KT Simple.on_update
+KT Simple.on_change
+== kt_ref_doc_insert
+KT Ref Doc.before_insert
+KT Ref Doc.before_naming
+KT Ref Doc.autoname
+KT Ref Doc Item.before_naming
+KT Ref Doc Item.autoname
+KT Ref Doc Item.before_naming
+KT Ref Doc Item.autoname
+KT Ref Doc.before_validate
+KT Ref Doc.validate
+KT Ref Doc.before_save
+KT Ref Doc.after_insert
+KT Ref Doc.on_update
+KT Ref Doc.on_change
+== kt_ref_doc_update_add_row
+KT Ref Doc Item.before_naming
+KT Ref Doc Item.autoname
+KT Ref Doc.before_validate
+KT Ref Doc.validate
+KT Ref Doc.before_save
+KT Ref Doc.on_update
+KT Ref Doc.on_change
+== kt_ref_doc_submit
+KT Ref Doc.before_validate
+KT Ref Doc.validate
+KT Ref Doc.before_submit
+KT Ref Doc.on_update
+KT Ref Doc.on_submit
+KT Ref Doc.on_change
+== kt_ref_doc_update_after_submit
+KT Ref Doc.before_update_after_submit
+KT Ref Doc.on_update_after_submit
+KT Ref Doc.on_change
+== kt_ref_doc_cancel
+KT Ref Doc.before_cancel
+KT Ref Doc.on_cancel
+KT Ref Doc.on_change
+== kt_ref_doc_draft_insert
+KT Ref Doc.before_insert
+KT Ref Doc.before_naming
+KT Ref Doc.autoname
+KT Ref Doc.before_validate
+KT Ref Doc.validate
+KT Ref Doc.before_save
+KT Ref Doc.after_insert
+KT Ref Doc.on_update
+KT Ref Doc.on_change
+== kt_ref_doc_discard
+KT Ref Doc.before_discard
+KT Ref Doc.before_change
+KT Ref Doc.on_change
+KT Ref Doc.on_discard
