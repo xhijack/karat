@@ -156,6 +156,7 @@ S9	scenarios/write/validate/dynamic_link.yaml
 S9	scenarios/write/validate/fetch_from.yaml
 S9	scenarios/write/validate/defaults_dynamic.yaml
 S9	crates/karat-auth/src/hooks.rs	hanya clear_default memanggil karat_perm::cache::bypass (M3-D14, cache defaults Redis); ditambah S9 dengan izin orchestrator
+S9	crates/karat-doc/src/child.rs	hanya child_template (penanda // M3 S9) -> defaults::new_child_template; S8 sudah selesai (adendum handoff-wave1)
 
 # --- S10 Validasi data, sanitasi konten, Password, koersi ---
 S10	crates/karat-doc/src/validate.rs

@@ -254,3 +254,29 @@ ignore advisory) masih draft, menunggu user.
   `karat_rf3` (6), `karat_rf5` (3) di Redis Karat. Tidak dihapus G1 (bukan prefix tahap M3); aman dihapus orchestrator
   lewat `flush_karat_redis <db>`.
 - **File sementara** S1/S2 di scratchpad `m3-S1/`, `m3-S2/` (izin `rm` ditolak saat itu); tidak berbahaya.
+
+## Adendum orchestrator: gelombang 2 lanjutan (8 Desember 2026)
+
+Percobaan pertama gelombang 2 terhenti karena batas pemakaian akun. **S4 dan S8 selesai** (`done`). S6, S7, S9, dan
+S10 dilanjutkan dari commit dan perubahan belum di-commit milik masing-masing (lihat "LANJUTAN BILA TERPUTUS"). Permintaan
+lintas tahap dari laporan S8 dan S4 yang sekarang **wajib**:
+
+- **S6 (mendesak):** sejak `6661958`, `DocState::from_values` menerima baris child, tetapi `lifecycle.rs` belum
+  memanggil `child.rs`. Akibatnya `savedocs` dengan baris child menjawab 200 sementara barisnya tidak tersimpan
+  (`write/child/savedocs_rows`). Pasang pemanggilan di jalur insert dan save, urut sesuai `model/document.py`:
+  - insert: `set_new_name_in_children`, `set_parent_in_children`, `set_children_defaults`,
+    `set_children_user_and_timestamp`, `set_children_docstatus`, `insert_children`;
+  - save: `set_name_in_children`, `update_children`, ditambah validasi child yang sudah ada.
+
+  Semua ada di `crates/karat-doc/src/child.rs`. Pemanggilannya tidak mengubah `child.rs`.
+- **S9:** default `:DocType` pada child (KT Validate Row.qty `':KT Simple'` dari `parent_doc.kt_simple`,
+  `create_new.py:get_default_based_on_another_field`) masih jatuh ke D-4. Buat
+  `defaults::new_child_template(ctx, child_meta, parent: &Document, parentfield) -> IndexMap`, lalu ganti isi
+  `child.rs:child_template` (penanda `// M3 S9`) supaya memanggilnya. owners.tsv kini memberi S9 hunk itu saja.
+- **S7 (opsional):** `child.rs` memetakan error 1406/1062 dari UPDATE DEV-25 lewat `db::db_update`. Bila waktu cukup,
+  sediakan `db_update_filtered(ctx, doc, meta, extra)` di `db.rs`. Pemakaiannya di `child.rs` dikerjakan Gerbang 2.
+- **Semua tahap:** loader `karat-difftest` sudah toleran (S4: dengan `--only`, hanya file terpilih yang fatal), jadi
+  jalan pintas ROOT salinan di bagian isu tidak diperlukan lagi.
+- **Gerbang 2:** jalankan self-check berpemulihan untuk `write/harness/reset_isolation` dan `write/naming/*`, jalur
+  sukses P1–P4 (setelah REST insert ada, S13; bila belum, catat), dan `scripts/roundtrip.sh` terhadap `karat_difftest`
+  sesudah suite.
