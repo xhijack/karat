@@ -35,11 +35,11 @@ pub mod werkzeug;
 pub use bridge::{
     ApiArgs, ApiHandler, AuthEvents, AuthLog, Endpoint, MethodCaller, PermBridge, call_method,
 };
+pub use pipeline::{RequestBody, request_body};
 pub use registry::{
     Args, Atom, MethodHandler, MethodResult, MethodSet, MethodSpec, Param, ParamType, Registry,
     RegistryError, WebHandler, WebMatch,
 };
-pub use pipeline::{RequestBody, request_body};
 pub use session::SessionLayer;
 pub use state::{AppConfig, AppState, ServerPaths, Timeouts};
 
