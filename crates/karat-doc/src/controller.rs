@@ -1,39 +1,294 @@
-//! Controller Python (`get_controller(doctype)`) tidak dijalankan Karat. Daftar ini menentukan DocType yang
-//! controller-nya diketahui kosong untuk event yang dipakai M1 (`onload`, `before_*`, `validate`, `on_update`,
-//! `after_insert`, `on_change`), sehingga lifecycle tanpa controller sama dengan upstream.
+//! Controller Python (`get_controller(doctype)`) tidak dijalankan Karat (D7). Strategi port: ADR 0004 opsi D
+//! (M3-D2): registri controller Rust ([`ControllerRegistry`]), status per DocType ([`Status`]), fail-closed per
+//! event untuk DocType `Unported`, promosi hanya eksplisit lewat skenario.
 //!
-//! - DocType app `karat_fixtures` (modul `Karat Fixtures`): semua controller-nya `pass` (dicek di
-//!   `oracle/apps/karat_fixtures`).
-//! - DocType kustom (`custom=1`, bukan tree): memakai kelas `Document` dasar.
-//! - `Version` hanya untuk insert internal dari `save_version` (controller-nya punya `onload` dan helper diff,
-//!   tanpa event simpan).
-//! - `Activity Log` hanya untuk insert internal dari [`crate::activity_log`] (controller `before_insert`/`validate`
-//!   di-port di sana).
+//! Status bawaan ([`ControllerRegistry::builtin`]), sama dengan aturan M1/M2:
 //!
-//! DocType lain dijawab D-4 (STUB S-DOC-01) sampai controller-nya di-port (M3/M6, SDK).
+//! - `Plain`: DocType app `karat_fixtures` (modul `Karat Fixtures`: semua controller-nya `pass`, dicek di
+//!   `oracle/apps/karat_fixtures`) dan DocType kustom (`custom=1`, bukan tree) yang memakai kelas `Document` dasar.
+//! - `Internal(&[Use::InternalInsert])`: `Version` (insert internal dari `save_version`; controller-nya hanya punya
+//!   `onload` dan helper diff) dan `Activity Log` (insert internal dari [`crate::activity_log`], `before_insert`/
+//!   `validate` di-port di sana).
+//! - `Unported`: selebihnya, dijawab D-4 (STUB S-DOC-01) sampai controller-nya di-port (M3/M6, SDK).
+//!
+//! Tahap S1 M3 hanya menambah tipe kontrak (`docs/m3/interfaces.md` bagian 7) tanpa perubahan perilaku; dispatcher
+//! `run_method`, manifest controller inti, dan handler `doc_events` diisi tahap S6.
 
-use karat_core::DocMeta;
+use crate::DocState;
+use karat_core::{BoxFuture, Ctx, DocMeta, FrappeResult};
+use serde_json::{Map, Value as Json};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, OnceLock};
 
-/// Untuk apa dokumen dipakai.
+/// Event lifecycle yang diteruskan ke `Document.run_method` (`model/document.py` 1562–1583) dan `Document.hook`
+/// (1937–1985), ditambah event di luar simpan (`db_set`, discard, rename, `onload`) dari docs/m3/lifecycle.md 2.2.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Event {
+    BeforeInsert,
+    BeforeNaming,
+    Autoname,
+    BeforeValidate,
+    Validate,
+    BeforeSave,
+    BeforeSubmit,
+    BeforeCancel,
+    BeforeUpdateAfterSubmit,
+    AfterInsert,
+    OnUpdate,
+    OnSubmit,
+    OnCancel,
+    OnUpdateAfterSubmit,
+    OnChange,
+    OnTrash,
+    AfterDelete,
+    BeforeDiscard,
+    OnDiscard,
+    BeforeChange,
+    BeforeRename,
+    AfterRename,
+    Onload,
+}
+
+impl Event {
+    pub const ALL: [Event; 23] = [
+        Event::BeforeInsert,
+        Event::BeforeNaming,
+        Event::Autoname,
+        Event::BeforeValidate,
+        Event::Validate,
+        Event::BeforeSave,
+        Event::BeforeSubmit,
+        Event::BeforeCancel,
+        Event::BeforeUpdateAfterSubmit,
+        Event::AfterInsert,
+        Event::OnUpdate,
+        Event::OnSubmit,
+        Event::OnCancel,
+        Event::OnUpdateAfterSubmit,
+        Event::OnChange,
+        Event::OnTrash,
+        Event::AfterDelete,
+        Event::BeforeDiscard,
+        Event::OnDiscard,
+        Event::BeforeChange,
+        Event::BeforeRename,
+        Event::AfterRename,
+        Event::Onload,
+    ];
+
+    /// Nama method upstream (argumen `run_method`, key `doc_events`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Event::BeforeInsert => "before_insert",
+            Event::BeforeNaming => "before_naming",
+            Event::Autoname => "autoname",
+            Event::BeforeValidate => "before_validate",
+            Event::Validate => "validate",
+            Event::BeforeSave => "before_save",
+            Event::BeforeSubmit => "before_submit",
+            Event::BeforeCancel => "before_cancel",
+            Event::BeforeUpdateAfterSubmit => "before_update_after_submit",
+            Event::AfterInsert => "after_insert",
+            Event::OnUpdate => "on_update",
+            Event::OnSubmit => "on_submit",
+            Event::OnCancel => "on_cancel",
+            Event::OnUpdateAfterSubmit => "on_update_after_submit",
+            Event::OnChange => "on_change",
+            Event::OnTrash => "on_trash",
+            Event::AfterDelete => "after_delete",
+            Event::BeforeDiscard => "before_discard",
+            Event::OnDiscard => "on_discard",
+            Event::BeforeChange => "before_change",
+            Event::BeforeRename => "before_rename",
+            Event::AfterRename => "after_rename",
+            Event::Onload => "onload",
+        }
+    }
+
+    /// Kebalikan [`Event::as_str`].
+    pub fn from_name(name: &str) -> Option<Event> {
+        Event::ALL.into_iter().find(|e| e.as_str() == name)
+    }
+}
+
+/// Untuk apa dokumen dipakai (gerbang status [`Status::allows`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Use {
     /// `getdoc`: `run_onload`, tanpa event lain.
     Load,
-    /// `savedocs`: insert/update dari klien.
+    /// `savedocs`/REST/`frappe.client`: insert/update dari klien.
     Save,
     /// Insert internal Karat (mis. Version dari `save_version`).
     InternalInsert,
+    /// Submit (`docstatus` 0 -> 1).
+    Submit,
+    /// Cancel (`docstatus` 1 -> 2).
+    Cancel,
+    /// Hapus (`delete_doc`).
+    Delete,
+}
+
+/// Method whitelisted di kelas controller (`run_doc_method`); titik perluasan M5/M6.
+pub type DocMethod = for<'a> fn(
+    &'a mut Ctx,
+    &'a mut DocState,
+    Map<String, Json>,
+) -> BoxFuture<'a, FrappeResult<Option<Json>>>;
+
+/// Handler `doc_events` (path bertitik dari manifest hooks D-12) yang di-port ke Rust: `f(doc, method)`.
+pub type DocEventHandler =
+    for<'a> fn(&'a mut Ctx, &'a mut DocState, Event) -> BoxFuture<'a, FrappeResult<Option<Json>>>;
+
+/// Override penyimpanan (`db_insert`, `db_update`, `load_from_db`); titik perluasan M6, tanpa method di M3.
+pub trait DocStorage: Send + Sync {}
+
+/// Controller Rust untuk satu DocType (padanan kelas controller Python).
+pub trait DocController: Send + Sync + 'static {
+    /// Event yang diimplementasikan (harus ada di manifest controller inti untuk DocType inti).
+    fn events(&self) -> &'static [Event];
+    /// Jalankan satu event. Nilai kembali dikomposisi dispatcher seperti `add_to_return_value`.
+    fn run<'a>(
+        &'a self,
+        ctx: &'a mut Ctx,
+        st: &'a mut DocState,
+        ev: Event,
+    ) -> BoxFuture<'a, FrappeResult<Option<Json>>>;
+    fn storage(&self) -> Option<&dyn DocStorage> {
+        None
+    }
+    fn methods(&self) -> &'static [(&'static str, DocMethod)] {
+        &[]
+    }
+}
+
+/// Status controller satu DocType (ADR 0004 butir 2).
+#[derive(Clone)]
+pub enum Status {
+    /// Setara kelas `Document` dasar untuk semua pemakaian.
+    Plain,
+    /// Punya implementasi Rust.
+    Ported(Arc<dyn DocController>),
+    /// Hanya pemakaian internal tertentu.
+    Internal(&'static [Use]),
+    /// Belum di-port: D-4 (S-DOC-01, M3: S-DOC-12).
+    Unported,
+}
+
+impl std::fmt::Debug for Status {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Status::Plain => f.write_str("Plain"),
+            Status::Ported(c) => write!(f, "Ported({:?})", c.events()),
+            Status::Internal(uses) => write!(f, "Internal({uses:?})"),
+            Status::Unported => f.write_str("Unported"),
+        }
+    }
+}
+
+impl Status {
+    /// DocType boleh dipakai untuk `use_` tanpa D-4 (pagar status; event per event diperiksa dispatcher).
+    pub fn allows(&self, use_: Use) -> bool {
+        match self {
+            Status::Plain | Status::Ported(_) => true,
+            Status::Internal(uses) => uses.contains(&use_),
+            Status::Unported => false,
+        }
+    }
+}
+
+/// Registri controller per proses (dibangun `karat-cli`, ADR 0004 butir 1). Status berasal dari kode, bukan
+/// heuristik runtime, kecuali aturan `Plain` bawaan (modul `Karat Fixtures`, DocType kustom non-tree).
+#[derive(Default, Clone)]
+pub struct ControllerRegistry {
+    ported: HashMap<String, Arc<dyn DocController>>,
+    internal: HashMap<String, &'static [Use]>,
+    plain: HashSet<String>,
+    doc_events: HashMap<String, DocEventHandler>,
+}
+
+impl std::fmt::Debug for ControllerRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ControllerRegistry")
+            .field("ported", &self.ported.keys().collect::<Vec<_>>())
+            .field("internal", &self.internal)
+            .field("plain", &self.plain)
+            .field("doc_events", &self.doc_events.keys().collect::<Vec<_>>())
+            .finish()
+    }
+}
+
+/// Pemakaian internal `Version` dan `Activity Log` (M1/M2).
+const INTERNAL_INSERT: &[Use] = &[Use::InternalInsert];
+
+impl ControllerRegistry {
+    /// Tabel status bawaan M3 (ADR 0004 butir 8). S1: perilaku M1/M2 (`Version`, `Activity Log` internal).
+    pub fn builtin() -> Self {
+        let mut reg = Self::default();
+        reg.internal("Version", INTERNAL_INSERT)
+            .internal("Activity Log", INTERNAL_INSERT);
+        reg
+    }
+
+    pub fn port(&mut self, doctype: &str, controller: Arc<dyn DocController>) -> &mut Self {
+        self.ported.insert(doctype.to_owned(), controller);
+        self
+    }
+
+    pub fn internal(&mut self, doctype: &str, uses: &'static [Use]) -> &mut Self {
+        self.internal.insert(doctype.to_owned(), uses);
+        self
+    }
+
+    /// Promosi eksplisit ke `Plain` (ADR 0004 butir 7).
+    pub fn plain(&mut self, doctype: &str) -> &mut Self {
+        self.plain.insert(doctype.to_owned());
+        self
+    }
+
+    /// Handler `doc_events` untuk path bertitik (mis. `frappe.desk.notifications.clear_doctype_notifications`).
+    pub fn doc_event(&mut self, path: &str, handler: DocEventHandler) -> &mut Self {
+        self.doc_events.insert(path.to_owned(), handler);
+        self
+    }
+
+    /// Status `meta.name`: `ported`, `internal`, `plain` eksplisit, aturan `Plain` bawaan, lalu `Unported`.
+    pub fn status(&self, meta: &DocMeta) -> Status {
+        if let Some(c) = self.ported.get(&meta.name) {
+            return Status::Ported(c.clone());
+        }
+        if self.plain.contains(&meta.name)
+            || meta.module() == Some("Karat Fixtures")
+            || (meta.custom() && !meta.truthy("is_tree"))
+        {
+            return Status::Plain;
+        }
+        if let Some(uses) = self.internal.get(&meta.name) {
+            return Status::Internal(uses);
+        }
+        Status::Unported
+    }
+
+    pub fn doc_event_handler(&self, path: &str) -> Option<DocEventHandler> {
+        self.doc_events.get(path).copied()
+    }
+}
+
+static REGISTRY: OnceLock<ControllerRegistry> = OnceLock::new();
+
+/// Pasang registri proses ini (`karat-cli`, sekali saat start). Gagal (registri dikembalikan) bila sudah terpasang
+/// atau [`registry`] sudah dibaca.
+pub fn install(reg: ControllerRegistry) -> Result<(), Box<ControllerRegistry>> {
+    REGISTRY.set(reg).map_err(Box::new)
+}
+
+/// Registri terpasang, atau [`ControllerRegistry::builtin`] bila belum ada yang dipasang (uji, alat).
+pub fn registry() -> &'static ControllerRegistry {
+    REGISTRY.get_or_init(ControllerRegistry::builtin)
 }
 
 /// Controller DocType ini setara `Document` dasar untuk pemakaian `use_`.
 pub fn is_plain(meta: &DocMeta, use_: Use) -> bool {
-    if meta.module() == Some("Karat Fixtures") {
-        return true;
-    }
-    if meta.custom() && !meta.truthy("is_tree") {
-        return true;
-    }
-    use_ == Use::InternalInsert && matches!(meta.name.as_str(), "Version" | "Activity Log")
+    registry().status(meta).allows(use_)
 }
 
 /// `get_controller(doctype)` (`model/document.py:import_controller`) untuk nama DocType persis seperti yang diminta
@@ -83,4 +338,107 @@ pub async fn check_requested_name(
         return Err(FrappeError::new(ExcType::ImportError, requested));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use karat_core::Value;
+
+    fn meta(name: &str, module: &str, custom: bool, tree: bool) -> DocMeta {
+        let mut m = DocMeta::new(name);
+        m.attrs.insert("module".into(), Value::from(module));
+        m.attrs.insert("custom".into(), Value::Int(i64::from(custom)));
+        m.attrs.insert("is_tree".into(), Value::Int(i64::from(tree)));
+        m
+    }
+
+    #[test]
+    fn event_nama_upstream_bolak_balik() {
+        let mut seen = HashSet::new();
+        for ev in Event::ALL {
+            assert!(seen.insert(ev.as_str()), "nama ganda {}", ev.as_str());
+            assert_eq!(Event::from_name(ev.as_str()), Some(ev));
+        }
+        assert_eq!(Event::BeforeUpdateAfterSubmit.as_str(), "before_update_after_submit");
+        assert_eq!(Event::Onload.as_str(), "onload");
+        assert_eq!(Event::from_name("_validate"), None);
+    }
+
+    /// Status bawaan sama dengan `is_plain` M1/M2 (refactor tanpa perubahan perilaku).
+    #[test]
+    fn status_bawaan_sama_dengan_m2() {
+        let reg = ControllerRegistry::builtin();
+        let fixture = meta("KT Simple", "Karat Fixtures", false, false);
+        let custom = meta("Custom X", "Custom", true, false);
+        let custom_tree = meta("Custom Tree", "Custom", true, true);
+        let version = meta("Version", "Core", false, false);
+        let activity = meta("Activity Log", "Core", false, false);
+        let user = meta("User", "Core", false, false);
+        let all = [
+            Use::Load,
+            Use::Save,
+            Use::InternalInsert,
+            Use::Submit,
+            Use::Cancel,
+            Use::Delete,
+        ];
+        for u in all {
+            assert!(reg.status(&fixture).allows(u));
+            assert!(reg.status(&custom).allows(u));
+            assert!(!reg.status(&custom_tree).allows(u));
+            assert!(!reg.status(&user).allows(u));
+            assert_eq!(reg.status(&version).allows(u), u == Use::InternalInsert);
+            assert_eq!(reg.status(&activity).allows(u), u == Use::InternalInsert);
+        }
+        assert!(matches!(reg.status(&user), Status::Unported));
+        assert!(matches!(reg.status(&fixture), Status::Plain));
+        assert!(is_plain(&fixture, Use::Save));
+        assert!(!is_plain(&version, Use::Save));
+        assert!(is_plain(&version, Use::InternalInsert));
+    }
+
+    struct Noop;
+
+    impl DocController for Noop {
+        fn events(&self) -> &'static [Event] {
+            &[Event::Validate]
+        }
+
+        fn run<'a>(
+            &'a self,
+            _ctx: &'a mut Ctx,
+            _st: &'a mut DocState,
+            _ev: Event,
+        ) -> BoxFuture<'a, FrappeResult<Option<Json>>> {
+            Box::pin(async { Ok(None) })
+        }
+    }
+
+    fn handler<'a>(
+        _ctx: &'a mut Ctx,
+        _st: &'a mut DocState,
+        _ev: Event,
+    ) -> BoxFuture<'a, FrappeResult<Option<Json>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    #[test]
+    fn promosi_eksplisit_mengalahkan_aturan_bawaan() {
+        let mut reg = ControllerRegistry::builtin();
+        reg.port("User", Arc::new(Noop))
+            .plain("ToDo")
+            .internal("Comment", &[Use::InternalInsert, Use::Delete])
+            .doc_event("frappe.x.y", handler);
+        let user = meta("User", "Core", false, false);
+        let todo = meta("ToDo", "Desk", false, false);
+        let comment = meta("Comment", "Core", false, false);
+        assert!(matches!(reg.status(&user), Status::Ported(_)));
+        assert!(reg.status(&todo).allows(Use::Delete));
+        assert!(reg.status(&comment).allows(Use::Delete));
+        assert!(!reg.status(&comment).allows(Use::Save));
+        assert!(reg.doc_event_handler("frappe.x.y").is_some());
+        assert!(reg.doc_event_handler("frappe.x.z").is_none());
+        assert_eq!(format!("{:?}", reg.status(&user)), "Ported([Validate])");
+    }
 }

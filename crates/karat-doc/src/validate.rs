@@ -62,7 +62,7 @@ pub fn get_label(meta: &karat_core::DocMeta, fieldname: &str) -> String {
 /// `_validate_mandatory()`: setiap field `reqd` yang kosong -> `msgprint(msg)`, lalu
 /// `MandatoryError("[doctype, name]: fieldnames")` tanpa pesan tambahan.
 pub fn validate_mandatory(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
-    if st.ignore_mandatory {
+    if st.flags.ignore_mandatory {
         return Ok(());
     }
     let meta = st.meta();
@@ -297,7 +297,7 @@ pub fn sanitize_content(st: &DocState) -> FrappeResult<()> {
                 || (matches!(ft, "Data" | "Small Text" | "Text") && df.options() == Some("Email"))
                 || matches!(ft, "Attach" | "Attach Image" | "Barcode" | "Code" | "JSON")
                 || cancelled
-                || (st.action.as_deref() == Some("update_after_submit")
+                || (st.action == Some(crate::Action::UpdateAfterSubmit)
                     && !df.truthy("allow_on_submit")
                     && !st.is_new());
             if skip {
@@ -577,6 +577,44 @@ fn py_str_for_compare(v: &Value) -> String {
 /// Fieldtype yang dilewati `get_diff` dan tidak punya nilai.
 pub fn is_no_value(fieldtype: &str) -> bool {
     NO_VALUE_FIELDS.contains(&fieldtype)
+}
+
+/// `Document._validate()` (`model/document.py`): validasi data induk. Dipindah dari `save.rs` di tahap S1 M3 tanpa
+/// perubahan perilaku; M3 S10 menambah loop tiap baris child, Email/Name/Phone/URL/IBAN, sanitasi nyata, Password,
+/// dan `set_only_once` Table (`docs/m3/interfaces.md` bagian 9).
+pub async fn run_validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
+    use crate::shadow;
+    // `shadow::reach` sebelum setiap langkah yang bisa gagal: key klien yang menutupi method dijawab TypeError di
+    // posisi panggilan upstream (DOC-9).
+    shadow::reach(st, "_get_missing_mandatory_fields")?;
+    validate_mandatory(ctx, st)?;
+    shadow::reach(st, "_validate_data_fields")?;
+    validate_data_fields(st)?;
+    shadow::reach(st, "_validate_selects")?;
+    validate_selects(ctx, st)?;
+    shadow::reach(st, "_validate_non_negative")?;
+    validate_non_negative(ctx, st)?;
+    fix_rating_value(st);
+    shadow::reach(st, "_validate_code_fields")?;
+    validate_code_fields(st)?;
+    // _sync_autoname_field: autoname `field:` ditolak lebih dulu oleh naming (S-DOC-03).
+    // _extract_images_from_text_editor: `<img src="data:...">` punya tag HTML, ditolak sanitasi D-8.
+    shadow::reach(st, "_sanitize_content")?;
+    sanitize_content(st)?;
+    shadow::reach(st, "_save_passwords")?;
+    save_passwords(st)?;
+    // validate_workflow: Workflow aktif ditolak guard (S-DOC-08).
+    shadow::reach(st, "_validate_length")?;
+    validate_length(ctx, st)?;
+    if st.is_new() {
+        for f in karat_core::model::OPTIONAL_FIELDS {
+            st.doc.set(f, Value::Null);
+        }
+    } else {
+        shadow::reach(st, "validate_set_only_once")?;
+        validate_set_only_once(ctx, st)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

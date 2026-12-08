@@ -4,8 +4,10 @@ Padanan [docs/m2/interfaces.md](../m2/interfaces.md) untuk M3: "panggil apa, di 
 lintas tahap. Keputusan di [decisions.md](decisions.md), kepemilikan file di [owners.tsv](owners.tsv) dan
 [plan.md](plan.md) bagian 3.
 
-**Status: terkunci (tahap S1, 8 Desember 2026).** Bagian 1–6 diimplementasikan S1 (kode di HEAD). Bagian 7–9 adalah
-kontrak untuk gelombang 2–3: signature yang harus dibuat tahap pemiliknya. Perubahan signature hanya lewat laporan ke
+**Status: terkunci (tahap S1, 8 Desember 2026).** Bagian 1–6 dan tipe bagian 7 (`controller.rs`, `flags.rs`)
+diimplementasikan S1 (kode di HEAD). Dispatcher bagian 7, bagian 8, dan bagian 9 adalah kontrak untuk gelombang 2–3:
+signature yang harus dibuat tahap pemiliknya (fungsi yang sudah ada dan dipanggil lifecycle sudah ber-signature
+kontrak, bagian 10). Perubahan signature hanya lewat laporan ke
 orchestrator, lalu dicatat di bagian 11. Detail perilaku (urutan, pesan, SQL) tetap di catatan riset dan source
 upstream; dokumen ini hanya bentuk.
 
@@ -104,8 +106,9 @@ ctx.db.after_commit(AfterCommit::Invalidate(Invalidate::Bus(Invalidation::doctyp
 
 ```rust
 // crates/karat-http/src/after_commit.rs
+pub fn job_ctx(ctx: &Ctx, user: &str) -> Ctx;           // Ctx job tanpa jembatan (uji, alat)
 pub async fn run_ready(ctx: &mut Ctx, make_ctx: &(dyn Fn(&Ctx, &str) -> Ctx + Send + Sync));
-pub(crate) async fn run_ready_in(state: &AppState, ctx: &mut Ctx); // dipanggil pipeline
+pub(crate) async fn run_ready_in(state: &AppState, ctx: &mut Ctx); // dipanggil pipeline, job_ctx + jembatan
 pub const MAX_ITEMS: usize = 1000;                                   // batas per request (job yang meng-enqueue job)
 ```
 
@@ -279,7 +282,7 @@ impl ControllerRegistry {
     pub fn status(&self, meta: &DocMeta) -> Status;
     pub fn doc_event_handler(&self, path: &str) -> Option<DocEventHandler>;
 }
-pub fn install(reg: ControllerRegistry) -> Result<(), ControllerRegistry>; // karat-cli, sekali
+pub fn install(reg: ControllerRegistry) -> Result<(), Box<ControllerRegistry>>; // karat-cli, sekali
 pub fn registry() -> &'static ControllerRegistry;                         // install atau builtin()
 pub fn is_plain(meta: &DocMeta, use_: Use) -> bool;                       // = registry().status(meta).allows(use_)
 pub async fn check_requested_name(ctx: &mut Ctx, requested: &str, meta: &DocMeta) -> FrappeResult<()>;
@@ -378,9 +381,36 @@ pub async fn check_delete(ctx: &mut Ctx, meta: &DocMeta) -> FrappeResult<()>;   
 
 Diisi S1 saat refactor (komentar `// M3 <tahap>: ...`). Tahap pemilik baris kanan mengisi fungsinya.
 
-| Tempat (fungsi) | Penanda | Tahap |
-| --- | --- | --- |
-| (diisi setelah refactor S1) | | |
+Semua di `crates/karat-doc/src/lifecycle.rs` kecuali disebut lain. Fungsi yang sudah dipanggil (kolom "Panggilan")
+punya signature kontrak dan berisi perilaku M1/M2; tahap pemilik mengisinya tanpa mengubah pemanggil. Titik tanpa
+panggilan adalah komentar di posisi upstream; S6 menambah panggilannya setelah fungsi pemiliknya ada.
+
+| Tempat (fungsi) | Penanda / fungsi | Panggilan | Tahap |
+| --- | --- | --- | --- |
+| `set_defaults` | `defaults::new_doc_template` (`:DocType`, list, cache) | ada | S9 |
+| `set_defaults` | `child::set_children_defaults` | belum | S8 |
+| `set_user_and_timestamp` | timestamp dan docstatus baris child | belum | S6 |
+| `docstatus` | `docstatus::docstatus_from_value` (M3-D6) | belum | S6 |
+| `check_docstatus_transition` | submit/cancel/UAS (STUB S-DOC-04), `perm_write::check_transition_permission`, `backlinks::check_no_back_links_exist` | belum | S6, S9, S12 |
+| `check_if_latest` | `load::get_doc` child `ORDER BY idx`, `FOR UPDATE` per Table | ada | S8 |
+| `run_before_save_methods` | `dispatch::run_method` per action, `flags.ignore_validate` | belum | S6 |
+| `run_post_save_methods` | `AfterCommit::Realtime` untuk `notify_update` (STUB S-DOC-09) | belum | S6 |
+| `run_post_save_methods` | `version::save_version` | ada | S11 |
+| `insert`, `save` | `guard::check_save` lewat cache/`karat_db::detached` (M3-D5) | ada | S6 |
+| `insert` | `dispatch::run_method(BeforeInsert/BeforeNaming/Autoname)` | belum | S6 |
+| `insert` | `naming::set_new_name` | ada | S7 |
+| `insert`, `save` | `child::set_parent_in_children`, `child::set_name_in_children` | belum | S8 |
+| `insert`, `save` | `perm_write::validate_higher_perm_levels` (STUB S-DOC-02) | ada | S9 |
+| `save` | `perm_write::restore_masked_fields_from_db` | belum | S9 |
+| `insert`, `save` | `validate::run_validate` | ada | S10 |
+| `save` | `validate::validate_update_after_submit` (action `UpdateAfterSubmit`) | belum | S10 (fungsi), S6 (panggilan) |
+| `insert`, `save` | `single::update_single` (STUB S-DOC-07) | belum | S6 |
+| `insert`, `save` | `db::db_insert`/`db::db_update` (M3-D9) | ada | S7 |
+| `insert` | `db_insert` baris child; `save`: `child::update_children` (DEV-25) | belum | S8 |
+| `insert` | `follow_created_documents` (STUB S-DOC-04 → S-DOC-19) | ada | S6 |
+| `links.rs:validate_links` | baris child `Row #N:`, Link ke Single, `fetch_from` (STUB S-DOC-04) | ada | S9 |
+| `validate.rs:run_validate` | loop child, opsi Data, sanitasi, Password, `set_only_once` Table | ada | S10 |
+| `controller.rs:ControllerRegistry::builtin` | `Deleted Document`, `Comment` (`Internal`), handler `doc_events["*"]` | ada | S6 |
 
 ## 11. Perubahan signature
 

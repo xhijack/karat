@@ -160,7 +160,7 @@ fn set_impersonator(ctx: &Ctx, data: &mut Map<String, Json>) {
 pub fn save_version<'a>(ctx: &'a mut Ctx, st: &'a DocState) -> BoxFuture<'a, FrappeResult<()>> {
     Box::pin(async move {
         let meta = st.meta();
-        if !meta.truthy("track_changes") || meta.name == "Version" || st.ignore_version {
+        if !meta.truthy("track_changes") || meta.name == "Version" || st.flags.ignore_version {
             return Ok(());
         }
         let Some(before) = &st.doc_before_save else {
@@ -185,7 +185,7 @@ pub fn save_version<'a>(ctx: &'a mut Ctx, st: &'a DocState) -> BoxFuture<'a, Fra
             st.doc.get("name").cloned().unwrap_or(Value::Null),
         );
         version.doc.set("data", Value::Str(data));
-        version.ignore_permissions = true;
+        version.flags.ignore_permissions = true;
         crate::save::insert(ctx, &mut version).await
     })
 }

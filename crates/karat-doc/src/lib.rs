@@ -6,22 +6,31 @@
 //!
 //! - [`serialize`]: `get_valid_dict` dan `as_dict` (`no_nulls` untuk `getdoc`, null dipertahankan untuk `savedocs`).
 //! - [`load`]: `frappe.get_doc(doctype, name)` dari DB (tabel biasa, Single, child table).
-//! - [`save`]: `Document.insert` dan `Document.save` (`_save`) untuk action `Save`.
-//! - [`naming`], [`validate`], [`version`], [`format`], [`num`], [`defaults`], [`db`]: langkah-langkahnya.
+//! - [`lifecycle`]: `Document.insert` dan `Document.save` (`_save`) untuk action `Save` (M3: submit, cancel, discard);
+//!   [`save`] mengekspor ulang keduanya untuk pemanggil M1/M2.
+//! - [`links`] (`_validate_links`), [`perm_write`] (permlevel tulis), [`naming`], [`validate`], [`version`],
+//!   [`format`], [`num`], [`defaults`], [`db`]: langkah-langkahnya.
+//! - [`flags`]: `Document._action` dan `Document.flags` ([`Action`], [`DocFlags`]).
 //!
-//! Bypass permission M1: hanya Administrator (S-DOC-02, lihat `save::check_permission`). Controller Python tidak dijalankan; DocType yang
-//! controller-nya kosong saja yang diterima ([`controller`]).
+//! Bypass permission M1: hanya Administrator (S-DOC-02, lihat [`perm_write`]). Controller Python tidak dijalankan;
+//! DocType yang controller-nya kosong saja yang diterima ([`controller`], ADR 0004).
+//!
+//! Kontrak M3 (`docs/m3/interfaces.md`): titik yang diisi tahap lain ditandai komentar `// M3 <tahap>: <fungsi>`.
 
 pub mod activity_log;
 pub mod controller;
 pub mod copy;
 pub mod db;
 pub mod defaults;
+pub mod flags;
 pub mod format;
 pub mod guard;
+pub mod lifecycle;
+pub mod links;
 pub mod load;
 pub mod naming;
 pub mod num;
+pub mod perm_write;
 pub mod pyval;
 pub mod save;
 pub mod serialize;
@@ -36,6 +45,7 @@ use serde_json::{Map, Value as Json};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+pub use flags::{Action, DocFlags};
 pub use load::{Loaded, get_doc};
 pub use serialize::{AsDict, ValidDict, as_dict, get_valid_dict};
 
@@ -103,21 +113,14 @@ const RESERVED_KEYWORDS: [&str; 11] = [
 pub struct DocState {
     pub doc: Document,
     pub metas: Metas,
-    /// `self._action`: `save`, `submit`, `cancel`, `update_after_submit`.
-    pub action: Option<String>,
+    /// `self._action`.
+    pub action: Option<Action>,
     /// `self._doc_before_save` (update: dimuat `FOR UPDATE`).
     pub doc_before_save: Option<Document>,
     /// `self._original_modified`.
     pub original_modified: Value,
-    pub ignore_permissions: bool,
-    pub ignore_mandatory: bool,
-    pub ignore_links: bool,
-    /// `flags.ignore_version` (`frappe.in_test` saat `save()`).
-    pub ignore_version: bool,
-    /// `flags.name_set`.
-    pub name_set: bool,
-    /// `flags.in_insert`.
-    pub in_insert: bool,
+    /// `self.flags`.
+    pub flags: DocFlags,
     /// Dokumen dibangun dari dict klien (`savedocs`): key klien bisa menutupi method `Document` ([`shadow`]).
     pub from_client: bool,
     /// Jalur `save()` yang dipakai [`shadow::reach`] (diisi `savedocs` sebelum `save`).
@@ -134,19 +137,16 @@ impl DocState {
         self.doc.get("__islocal").is_some_and(pyval::truthy)
     }
 
-    fn with(doc: Document, metas: Metas) -> Self {
+    /// Dokumen yang sudah ada di memori (mis. hasil [`get_doc`]) dengan state lifecycle awal: tanpa `_action`,
+    /// `flags` default, bukan dari klien.
+    pub fn from_loaded(doc: Document, metas: Metas) -> Self {
         Self {
             doc,
             metas,
             action: None,
             doc_before_save: None,
             original_modified: Value::Null,
-            ignore_permissions: false,
-            ignore_mandatory: false,
-            ignore_links: false,
-            ignore_version: false,
-            name_set: false,
-            in_insert: false,
+            flags: DocFlags::default(),
             from_client: false,
             shadow_path: None,
         }
@@ -222,7 +222,7 @@ impl DocState {
             }
         }
         load::init_valid_columns(&mut doc, &meta);
-        Ok(Self::with(doc, metas))
+        Ok(Self::from_loaded(doc, metas))
     }
 
     /// `frappe.new_doc(doctype)` = `frappe.get_doc(get_new_doc(doctype))`.

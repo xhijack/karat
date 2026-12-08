@@ -44,8 +44,8 @@ pub async fn add_authentication_log(ctx: &mut Ctx, log: AuthLog<'_>) -> FrappeRe
     let mut st = DocState::new_doc(ctx, "Activity Log").await?;
     let meta = st.metas.parent.clone();
     guard::check_save(ctx, &meta, Use::InternalInsert).await?;
-    st.ignore_permissions = true;
-    st.ignore_links = true;
+    st.flags.ignore_permissions = true;
+    st.flags.ignore_links = true;
     st.doc.set("user", Value::from(log.user));
     st.doc.set("status", Value::from(log.status));
     st.doc.set("subject", Value::from(log.subject));
@@ -75,7 +75,7 @@ pub async fn add_authentication_log(ctx: &mut Ctx, log: AuthLog<'_>) -> FrappeRe
         st.doc.set("ip_address", ip);
     }
     // _validate.
-    st.in_insert = true;
+    st.flags.in_insert = true;
     validate::validate_mandatory(ctx, &st)?;
     validate::validate_data_fields(&st)?;
     validate::validate_selects(ctx, &mut st)?;
@@ -93,7 +93,7 @@ pub async fn add_authentication_log(ctx: &mut Ctx, log: AuthLog<'_>) -> FrappeRe
     for f in karat_core::model::OPTIONAL_FIELDS {
         st.doc.set(f, Value::Null);
     }
-    st.in_insert = false;
+    st.flags.in_insert = false;
     crate::db::db_insert(ctx, &mut st.doc, &meta).await
 }
 
