@@ -1,0 +1,117 @@
+# Argumen DatabaseQuery.execute lewat reportview (desk/reportview.py:get_form_params -> parse_json, model/qb_query.py:
+# DatabaseQuery.execute): urutan alias paging usang (limit_start -> offset, limit_page_length -> limit, start,
+# page_length; nilai form tetap teks sehingga limit_start "0" truthy menang atas start), argumen yang diterima tetapi
+# tidak dipakai engine qb (with_childnames, ignore_ifnull, strict yang ditimpa None, reference_doctype untuk
+# Administrator), save_user_settings/user_settings teks (json.loads di parse_json dan execute), docstatus dan
+# applied_filters yang di-parse lalu ditolak execute.
+name: read/reportview/execute_kwargs
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: limit_start menang atas start
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: ["name"], filters: [["name", "like", "kt-m2-%"]], order_by: name asc, start: 1, limit_start: 3, page_length: 2 }
+    expect_same: [status, body, raw]
+
+  - name: offset menang atas limit_start
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: ["name"], filters: [["name", "like", "kt-m2-%"]], order_by: name asc, offset: 5, limit_start: 3, limit: 2 }
+    expect_same: [status, body, raw]
+
+  - name: limit_page_length menang atas page_length
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: ["name"], filters: [["name", "like", "kt-m2-%"]], order_by: name asc, limit_page_length: 3, page_length: 5 }
+    expect_same: [status, body, raw]
+
+  - name: limit menang atas limit_page_length dan page_length
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: ["name"], filters: [["name", "like", "kt-m2-%"]], order_by: name asc, limit: 2, limit_page_length: 3, page_length: 4 }
+    expect_same: [status, body, raw]
+
+  - name: limit_start teks 0 truthy menang atas start
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: ["name"], filters: [["name", "like", "kt-m2-%"]], order_by: name asc, limit_start: "0", start: 2, page_length: 2 }
+    expect_same: [status, body, raw]
+
+  - name: limit_start JSON 0 falsy, start dipakai
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: ["name"], filters: [["name", "like", "kt-m2-%"]], order_by: name asc, limit_start: 0, start: 2, page_length: 2 }
+    expect_same: [status, body, raw]
+
+  - name: page_length 0 tanpa batas
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: ["`tabKT Simple`.`name`"], filters: [["KT Simple", "name", "like", "kt-m2-%"]], order_by: "`tabKT Simple`.`name` asc", start: 0, page_length: 0 }
+    expect_same: [status, body, raw]
+
+  - name: with_childnames, strict, dan reference_doctype diabaikan
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Parent, fields: ["`tabKT Parent`.`name`", "`tabKT Child`.`qty`"], filters: [["KT Parent", "name", "in", ["KTP-00001", "KTP-00002", "KTP-00003"]]], order_by: "`tabKT Parent`.`name` asc, `tabKT Child`.`idx` asc", with_childnames: 1, strict: 0, reference_doctype: KT Simple, start: 0, page_length: 20 }
+    expect_same: [status, body, raw]
+
+  - name: ignore_ifnull tidak mengubah IFNULL compat
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: ["name", "status"], filters: [["name", "like", "kt-m2-%"], ["status", "!=", "Open"]], ignore_ifnull: 1, order_by: name asc, limit: 100 }
+    expect_same: [status, body, raw]
+
+  - name: save_user_settings teks false dan user_settings JSON
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: ["name"], filters: [["name", "like", "kt-simple-seed-%"]], order_by: name asc, save_user_settings: "false", user_settings: '{"order_by": "name asc"}' }
+    expect_same: [status, body, raw]
+
+  - name: save_user_settings 1 dengan save_user_settings_fields
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: ["name", "title"], filters: [["name", "like", "kt-simple-seed-%"]], order_by: name asc, save_user_settings: "1", save_user_settings_fields: 1 }
+    expect_same: [status, body, raw]
+
+  - name: docstatus di-parse lalu ditolak execute
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: ["name"], filters: [["name", "like", "kt-simple-seed-%"]], docstatus: "[0, 1]" }
+    expect_same: [status, body, raw]
+
+  - name: applied_filters di-parse lalu ditolak execute
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: ["`tabKT Simple`.`name`"], filters: [], applied_filters: '[["KT Simple", "name", "=", "x"]]' }
+    expect_same: [status, body, raw]

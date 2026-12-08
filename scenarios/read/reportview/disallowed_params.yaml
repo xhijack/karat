@@ -1,0 +1,101 @@
+# Parameter yang dibuang reportview sebelum DatabaseQuery.execute (desk/reportview.py:clean_params,
+# DISALLOWED_PARAMS = cmd, data, ignore_permissions, view, user, csrf_token, join): user_limited tidak bisa melewati
+# permission (`ignore_permissions`), meminjam user lain (`user`), atau mengubah join; get, get_list, dan get_count
+# sama dengan tanpa parameter itu. `if_owner` KT Owned tetap membatasi ke dokumen sendiri dan yang di-share.
+name: read/reportview/disallowed_params
+as: user_limited@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: get Error Log dengan ignore_permissions tetap 403
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: Error Log
+        fields: ["`tabError Log`.`name`"]
+        filters: []
+        ignore_permissions: 1
+        start: 0
+        page_length: 20
+    expect_same: [status, body, raw]
+
+  - name: get_count Error Log dengan ignore_permissions tetap 403
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: Error Log, filters: "[]", ignore_permissions: "1", distinct: "false" }
+    expect_same: [status, body, raw]
+
+  - name: get_list KT Owned dengan user Administrator tetap if_owner
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Owned
+        fields: ["name", "owner"]
+        filters: [["name", "like", "kto-%"]]
+        user: Administrator
+        ignore_permissions: true
+        order_by: name asc
+        limit: 50
+    expect_same: [status, body, raw]
+
+  - name: get KT Owned dengan join, view, data, csrf_token
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Owned
+        fields: ["`tabKT Owned`.`name`", "`tabKT Owned`.`owner`"]
+        filters: [["KT Owned", "name", "like", "kto-%"]]
+        join: inner join
+        view: Report
+        data: '{"x": 1}'
+        csrf_token: tidak-dipakai
+        order_by: "`tabKT Owned`.`name` asc"
+        start: 0
+        page_length: 50
+    expect_same: [status, body, raw]
+
+  - name: get_count KT Owned dengan user dan ignore_permissions
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: KT Owned, filters: '[["name", "like", "kto-%"]]', user: Administrator, ignore_permissions: "1" }
+    expect_same: [status, body, raw]
+
+  - name: get KT Types hidden_amount tetap dibuang walau ignore_permissions
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Types
+        fields: ["`tabKT Types`.`name`", "`tabKT Types`.`hidden_amount`", "`tabKT Types`.`masked_note`"]
+        filters: [["KT Types", "name", "in", ["ktt-001", "ktt-002", "ktt-005"]]]
+        ignore_permissions: 1
+        user: Administrator
+        order_by: "`tabKT Types`.`name` asc"
+        start: 0
+        page_length: 20
+    expect_same: [status, body, raw]
+
+  - name: get_list KT Simple dengan cmd di form
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        cmd: frappe.client.get_list
+        fields: ["name", "title"]
+        filters: [["name", "like", "kt-simple-seed-%"]]
+        order_by: name asc
+    expect_same: [status, body, raw]

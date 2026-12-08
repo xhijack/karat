@@ -1,0 +1,98 @@
+# Nilai semua fieldtype KT Types lewat reportview (desk/reportview.py:get -> compress, get_list tanpa compress):
+# serialisasi Int/Float/Currency/Percent/Rating/Duration (int vs float, presisi decimal(21,9)), Date, Datetime
+# bermikrodetik, Time (timedelta, format str(timedelta)), Check, teks panjang/JSON/Geolocation/Password, Link dan
+# Dynamic Link, NULL vs "" vs 0. Administrator (System Manager) membaca hidden_amount (permlevel 2) dan masked_note
+# (mask) tanpa mask; user_limited (token, langkah terakhir dengan Cookie sid=Guest karena token diabaikan bila sesi
+# sudah login: auth.py:validate_api_key_secret) kehilangan hidden_amount (validate_fields) dan masked_note di-mask.
+name: read/reportview/compress_types
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: reportview.get angka dan tanggal
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Types
+        fields: ["`tabKT Types`.`name`", "`tabKT Types`.`flag`", "`tabKT Types`.`count`", "`tabKT Types`.`ratio`", "`tabKT Types`.`pct`", "`tabKT Types`.`amount`", "`tabKT Types`.`duration`", "`tabKT Types`.`rating`", "`tabKT Types`.`posting_date`", "`tabKT Types`.`posting_dt`", "`tabKT Types`.`end_dt`", "`tabKT Types`.`start_time`", "`tabKT Types`.`hidden_amount`"]
+        filters: [["KT Types", "name", "like", "ktt-%"]]
+        order_by: "`tabKT Types`.`name` asc"
+        start: 0
+        page_length: 100
+        view: Report
+        with_comment_count: 1
+    expect_same: [status, body, raw]
+
+  - name: reportview.get teks, link, dan media
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Types
+        fields: ["`tabKT Types`.`name`", "`tabKT Types`.`title`", "`tabKT Types`.`kind`", "`tabKT Types`.`ref_simple`", "`tabKT Types`.`ref_doctype`", "`tabKT Types`.`ref_name`", "`tabKT Types`.`tree_node`", "`tabKT Types`.`email`", "`tabKT Types`.`phone`", "`tabKT Types`.`color`", "`tabKT Types`.`icon`", "`tabKT Types`.`autocomplete`", "`tabKT Types`.`read_only_text`", "`tabKT Types`.`masked_note`"]
+        filters: [["KT Types", "name", "like", "ktt-%"]]
+        order_by: "`tabKT Types`.`name` asc"
+        start: 0
+        page_length: 100
+    expect_same: [status, body, raw]
+
+  - name: reportview.get teks panjang, JSON, Geolocation, Password
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Types
+        fields: ["`tabKT Types`.`name`", "`tabKT Types`.`summary`", "`tabKT Types`.`body`", "`tabKT Types`.`text`", "`tabKT Types`.`code`", "`tabKT Types`.`json_data`", "`tabKT Types`.`html_editor`", "`tabKT Types`.`markdown`", "`tabKT Types`.`text_editor`", "`tabKT Types`.`attach`", "`tabKT Types`.`attach_image`", "`tabKT Types`.`signature`", "`tabKT Types`.`barcode`", "`tabKT Types`.`geolocation`", "`tabKT Types`.`password`"]
+        filters: [["KT Types", "name", "like", "ktt-%"]]
+        order_by: "`tabKT Types`.`name` asc"
+        start: 0
+        page_length: 100
+    expect_same: [status, body, raw]
+
+  - name: reportview.get_list angka dan tanggal tanpa compress
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Types
+        fields: ["name", "flag", "count", "ratio", "pct", "amount", "duration", "rating", "posting_date", "posting_dt", "end_dt", "start_time", "hidden_amount", "masked_note"]
+        filters: [["name", "like", "ktt-%"]]
+        order_by: name asc
+        limit: 100
+    expect_same: [status, body, raw]
+
+  - name: reportview.get child Table MultiSelect lewat field anak
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: KT Types
+        fields: ["`tabKT Types`.`name`", "`tabKT Types Tag`.`simple`", "`tabKT Types Tag`.`idx`"]
+        filters: [["KT Types", "name", "in", ["ktt-001", "ktt-002", "ktt-003", "ktt-004"]]]
+        order_by: "`tabKT Types`.`name` asc, `tabKT Types Tag`.`idx` asc"
+        start: 0
+        page_length: 100
+    expect_same: [status, body, raw]
+
+  - name: reportview.get user_limited tanpa hidden_amount dan masked_note di-mask
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}", Cookie: "sid=Guest", Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form:
+        doctype: KT Types
+        fields: ["`tabKT Types`.`name`", "`tabKT Types`.`amount`", "`tabKT Types`.`hidden_amount`", "`tabKT Types`.`masked_note`", "`tabKT Types`.`start_time`", "`tabKT Types`.`json_data`"]
+        filters: [["KT Types", "name", "like", "ktt-%"]]
+        order_by: "`tabKT Types`.`name` asc"
+        start: 0
+        page_length: 100
+    expect_same: [status, body, raw]

@@ -1,0 +1,106 @@
+# reportview.get_count (desk/reportview.py:get_count): fields dan order_by diganti, distinct lewat sbool (teks lain
+# tetap truthy), limit lewat cint (teks pecahan, bukan angka, negatif), Cache-Control bila hitungan = limit, filter
+# field child dengan dan tanpa distinct, or_filters, DocType Single (tanpa tabel; MySQLdb.ProgrammingError), lalu
+# user_perm dan user_limited lewat token di langkah terakhir (Cookie sid=Guest: token diabaikan bila sesi sudah login,
+# auth.py:validate_api_key_secret): User Permission KT Parent (Link simple), KT Tree (turunan), KT Owned if_owner.
+name: read/reportview/get_count_variants
+as: Administrator
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: fields dan order_by diabaikan
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: KT Simple, filters: '[["name", "like", "kt-m2-%"]]', fields: '["title", "qty"]', order_by: qty desc }
+    expect_same: [status, headers.cache-control, body, raw]
+
+  - name: distinct teks yes tetap truthy
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: KT Simple, filters: '[["name", "like", "kt-m2-%"]]', distinct: "yes" }
+    expect_same: [status, body, raw]
+
+  - name: limit teks pecahan dipotong cint dan tercapai
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: KT Simple, filters: '[["name", "like", "kt-m2-%"]]', limit: "5.9" }
+    expect_same: [status, headers.cache-control, body, raw]
+
+  - name: limit bukan angka menjadi 0 (hitungan akurat)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: KT Simple, filters: '[["name", "like", "kt-m2-%"]]', limit: "abc" }
+    expect_same: [status, headers.cache-control, body, raw]
+
+  - name: limit negatif ditolak engine
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: KT Simple, filters: '[["name", "like", "kt-m2-%"]]', limit: "-1" }
+    expect_same: [status, body, raw]
+
+  - name: limit lebih besar dari hitungan tanpa Cache-Control
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: KT Simple, filters: '[["name", "like", "kt-m2-%"]]', limit: "1000" }
+    expect_same: [status, headers.cache-control, body, raw]
+
+  - name: filter field child tanpa distinct menghitung baris join
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: KT Parent, filters: '[["KT Child", "qty", ">", 0]]', distinct: "false" }
+    expect_same: [status, body, raw]
+
+  - name: filter field child dengan distinct
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: KT Parent, filters: '[["KT Child", "qty", ">", 0]]', distinct: "true" }
+    expect_same: [status, body, raw]
+
+  - name: or_filters
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: KT Simple, filters: '[["name", "like", "kt-m2-%"]]', or_filters: '[["status", "=", "Open"], ["qty", "<", 0]]' }
+    expect_same: [status, body, raw]
+
+  - name: DocType Single tanpa tabel
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: KT Single }
+    expect_same: [status, body, raw]
+
+  - name: user_perm KT Parent dibatasi User Permission lewat Link simple
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Cookie: "sid=Guest", Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { doctype: KT Parent, filters: "[]" }
+    expect_same: [status, body, raw]
+
+  - name: user_perm KT Tree dibatasi turunan
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Cookie: "sid=Guest", Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { doctype: KT Tree, filters: '[["name", "like", "tree-%"]]', limit: "3" }
+    expect_same: [status, headers.cache-control, body, raw]
+
+  - name: user_limited KT Owned if_owner
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Cookie: "sid=Guest", Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: KT Owned, filters: '[["name", "like", "kto-%"]]' }
+    expect_same: [status, body, raw]
