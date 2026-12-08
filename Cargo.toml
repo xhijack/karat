@@ -16,6 +16,14 @@ unwrap_used = "deny"
 expect_used = "deny"
 
 [workspace.dependencies]
+# M3-D8: sanitasi HTML (`utils/html_utils.py`: `sanitize_html`, `clean_html`, `clean_email_html`, `sanitize_svg`).
+# Oracle memakai nh3 0.3.7 = ammonia 4.1.4 + html5ever 0.39.0 (SBOM wheel nh3). Versi dipatok persis; transitif yang
+# memengaruhi keluaran (html5ever 0.39.0, markup5ever 0.39.0, web_atoms 0.2.6, cssparser 0.37.0, tendril 0.5.1,
+# string_cache 0.9.0) sama dengan SBOM. DEV-27 (draft ADR 0005): 4.1.9, bukan 4.1.4, karena 4.1.4 terkena
+# RUSTSEC-2021-0157, RUSTSEC-2021-0158, RUSTSEC-2026-0373, RUSTSEC-2026-0533 (perbaikan pertama lengkap di jalur 4.1:
+# 4.1.9). Selisih keluaran dengan oracle hanya pada masukan yang menyentuh perbaikan itu (corpus
+# `crates/karat-core/tests/data/html.oracle.json`). Naik versi hanya bersama naik tag upstream atau advisory baru.
+ammonia = "=4.1.9"
 anyhow = "1"
 indexmap = "2"
 pbkdf2 = { version = "0.13", default-features = false, features = ["hmac", "sha2"] }

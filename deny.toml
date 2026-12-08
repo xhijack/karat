@@ -5,6 +5,16 @@ allow = ["MIT", "Apache-2.0", "Unicode-3.0", "BSD-3-Clause", "BSD-2-Clause", "IS
 [[licenses.exceptions]]
 crate = "xxhash-rust"
 allow = ["BSL-1.0"]
+# M3-D8: ammonia 4.1.4 (paritas byte dengan nh3 0.3.7 oracle) menarik `cssparser` 0.37 dan `dtoa-short` 0.3 secara
+# wajib untuk `filter_style_properties`. Keduanya MPL-2.0 (copyleft per file, dipakai tanpa modifikasi sebagai
+# dependency). Pengecualian sempit per crate, bukan menambah MPL-2.0 ke allow global; crate `fernet` (MPL-2.0) tetap
+# ditolak karena punya alternatif (M2-D5), sedangkan ammonia tidak.
+[[licenses.exceptions]]
+crate = "cssparser"
+allow = ["MPL-2.0"]
+[[licenses.exceptions]]
+crate = "dtoa-short"
+allow = ["MPL-2.0"]
 [licenses.private]
 ignore = true
 [bans]

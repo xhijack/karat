@@ -10,10 +10,15 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# M3-D8: `html::{sanitize_html, clean_html, clean_email_html, sanitize_svg}` (nh3 0.3.7 = ammonia 4.1.4; Karat 4.1.9,
+# DEV-27).
+ammonia.workspace = true
 getrandom.workspace = true
 http.workspace = true
 indexmap.workspace = true
 jiff.workspace = true
+# M3-D8: `html::strip_html` (`utils/data.py:_striptags_re`), dipindah dari karat-doc.
+regex.workspace = true
 serde.workspace = true
 # `unbounded_depth`: batas kedalaman orjson (1024) ditegakkan sendiri (`json::loads_depth_limited`, RF2-6).
 serde_json = { workspace = true, features = ["unbounded_depth"] }
@@ -23,4 +28,6 @@ time.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+# Corpus golden `tests/html_oracle.rs`: keluaran panjang dibandingkan lewat sha256 (`gen_html_oracle.py`).
+sha2.workspace = true
 time = { workspace = true, features = ["macros"] }
