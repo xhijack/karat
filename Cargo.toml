@@ -70,3 +70,20 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# Tahap CI difftest (docs/m2/plan.md bagian 9, diukur tahap S14): normalisasi dan perbandingan respons besar
+# (getdoctype/v2 meta semua DocType) di harness tanpa optimasi memakan ±14 detik CPU per 86 langkah, sehingga tahap
+# melewati 10 menit. Optimasi hanya untuk harness dan tiga dependency panasnya (parse JSON berurutan, regex
+# normalisasi); dengan ini ±1,5 detik. Crate lain tetap opt-level 0 (crate yang memakai serde_json/indexmap/regex
+# ikut memakai versi teroptimasi dependency itu).
+[profile.dev.package.karat-difftest]
+opt-level = 2
+
+[profile.dev.package.regex-automata]
+opt-level = 2
+
+[profile.dev.package.serde_json]
+opt-level = 2
+
+[profile.dev.package.indexmap]
+opt-level = 2
