@@ -155,6 +155,7 @@ S9	scenarios/write/validate/select_link.yaml
 S9	scenarios/write/validate/dynamic_link.yaml
 S9	scenarios/write/validate/fetch_from.yaml
 S9	scenarios/write/validate/defaults_dynamic.yaml
+S9	crates/karat-auth/src/hooks.rs	hanya clear_default memanggil karat_perm::cache::bypass (M3-D14, cache defaults Redis); ditambah S9 dengan izin orchestrator
 
 # --- S10 Validasi data, sanitasi konten, Password, koersi ---
 S10	crates/karat-doc/src/validate.rs
