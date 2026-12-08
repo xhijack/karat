@@ -225,10 +225,10 @@ pub fn determine_consecutive_week_number(dt: PrimitiveDateTime) -> String {
 }
 
 /// Kunci hook `naming_series_variables` dari app terpasang (`frappe.get_hooks("naming_series_variables", {})`).
+/// `installed_apps` lewat [`crate::guard::hooks`]: cache L1, miss dibaca koneksi lepas, bukan transaksi request
+/// (M3-D5: bacaan konsisten sebelum `getseries` memicu 1020 di bawah `innodb_snapshot_isolation`).
 async fn custom_parsers(ctx: &mut Ctx) -> FrappeResult<Vec<String>> {
-    let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db)
-        .await
-        .map_err(FrappeError::internal)?;
+    let hooks = crate::guard::hooks(ctx).await?;
     Ok(hooks
         .dict("naming_series_variables")
         .map(|d| d.keys().cloned().collect())

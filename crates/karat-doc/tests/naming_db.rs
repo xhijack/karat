@@ -100,20 +100,55 @@ fn statements(events: &[TxEvent]) -> Vec<String> {
 
 const GETSERIES_SQL: &str = "SELECT `current` FROM `tabSeries` WHERE `name`=? FOR UPDATE";
 
-/// Rekam insert KT Series (seri `E2E…-.####`, sesi Administrator) setelah pemanasan cache.
-async fn rekam_insert_seri(ctx: &mut Ctx) -> Vec<String> {
-    let key = format!("{}-", unique("FS"));
+/// Buat baris `tabSeries` `<key>` (`current` 0) di transaksi sendiri lalu commit. Uji yang berjalan serentak dengan
+/// kunci baru saling berebut gap lock `FOR UPDATE` lalu 1213 saat INSERT (naming.md 2.7, bahaya 2, sama dengan
+/// oracle); dengan baris yang sudah ada `getseries` hanya mengambil kunci baris. Statement pertama tetap `getseries`.
+async fn buat_kunci_seri(site: &Arc<karat_core::Site>, tag: &str) -> String {
+    let key = format!("{}-", unique(tag));
+    let mut setup = ctx_for(site.clone()).await;
+    karat_db::execute(
+        &mut setup.db,
+        "INSERT INTO `tabSeries` (`name`, `current`) VALUES (?, 0)",
+        &[Value::from(key.as_str())],
+    )
+    .await
+    .unwrap();
+    setup.db.commit_and_chain().await.unwrap();
+    key
+}
+
+async fn hapus_kunci_seri(site: &Arc<karat_core::Site>, key: &str) {
+    let mut setup = ctx_for(site.clone()).await;
+    karat_db::execute(
+        &mut setup.db,
+        "DELETE FROM `tabSeries` WHERE `name` = ?",
+        &[Value::from(key)],
+    )
+    .await
+    .unwrap();
+    setup.db.commit_and_chain().await.unwrap();
+}
+
+/// Rekam insert KT Series (seri `<key>.####`, sesi Administrator) di `ctx`; kembalikan statement transaksi sebelum
+/// `getseries`. `pemanasan` mengisi cache L1 lebih dulu (meta, hook, aturan DNR, default, setelan).
+async fn rekam_insert_seri(ctx: &mut Ctx, key: &str, pemanasan: bool) -> Vec<String> {
     let payload = json!({"doctype": "KT Series", "naming_series": format!("{key}.####"),
                          "title": "e2e-naming-db-first"});
-    // Pemanasan: meta, hook, aturan DNR, default, setelan masuk cache L1.
-    insert(ctx, payload.clone()).await.unwrap();
-    ctx.db.rollback_and_chain().await.unwrap();
+    if pemanasan {
+        insert(ctx, payload.clone()).await.unwrap();
+        ctx.db.rollback_and_chain().await.unwrap();
+    }
     ctx.db.start_recording();
     let st = insert(ctx, payload).await.unwrap();
     let events = ctx.db.stop_recording();
     ctx.db.rollback_and_chain().await.unwrap();
     assert_eq!(st.doc.name(), Some(format!("{key}0001").as_str()));
-    statements(&events)
+    let sqls = statements(&events);
+    let pos = sqls
+        .iter()
+        .position(|s| s == GETSERIES_SQL)
+        .unwrap_or_else(|| panic!("getseries tidak terekam: {sqls:#?}"));
+    sqls[..pos].to_vec()
 }
 
 /// Gerbang M3-D5: statement pertama transaksi insert KT Series oleh Administrator bersesi adalah
@@ -122,20 +157,69 @@ async fn rekam_insert_seri(ctx: &mut Ctx) -> Vec<String> {
 /// ber-epoch atau koneksi lepas, tidak di transaksi. Bila gagal, semua statement sebelum `getseries` dicetak.
 #[tokio::test]
 async fn statement_pertama_getseries() {
-    let Some(mut ctx) = ctx().await else {
+    let Some(site) = site().await else {
         eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
         return;
     };
-    let sqls = rekam_insert_seri(&mut ctx).await;
-    let pos = sqls
-        .iter()
-        .position(|s| s == GETSERIES_SQL)
-        .unwrap_or_else(|| panic!("getseries tidak terekam: {sqls:#?}"));
-    assert_eq!(
-        pos,
-        0,
-        "bacaan transaksi sebelum penamaan: {:#?}",
-        &sqls[..pos]
+    let key = buat_kunci_seri(&site, "FS").await;
+    let mut ctx = ctx_for(site.clone()).await;
+    let before = rekam_insert_seri(&mut ctx, &key, true).await;
+    hapus_kunci_seri(&site, &key).await;
+    assert!(
+        before.is_empty(),
+        "bacaan transaksi sebelum penamaan: {before:#?}"
+    );
+}
+
+/// Site baru dengan cache memori kosong dan epoch sendiri (pool dan config sama): setiap bacaan konfigurasi adalah
+/// miss. Kembalikan statement transaksi sebelum `getseries` pada insert pertama site itu.
+async fn rekam_insert_seri_dingin(warm_meta: bool) -> Option<Vec<String>> {
+    let warm = site().await?;
+    let key = buat_kunci_seri(&warm, "FC").await;
+    let cold = Arc::new(karat_core::Site::with_memory_cache(
+        warm.name.clone(),
+        warm.config.clone(),
+        warm.pool.clone(),
+    ));
+    let mut ctx = ctx_for(cold).await;
+    if warm_meta {
+        meta(&mut ctx, "KT Series").await;
+        ctx.db.rollback_and_chain().await.unwrap();
+    }
+    let before = rekam_insert_seri(&mut ctx, &key, false).await;
+    hapus_kunci_seri(&warm, &key).await;
+    Some(before)
+}
+
+/// Cache dingin kecuali meta: hooks/`installed_apps` (`naming_series_variables`, guard), `GUARD_SQL`, default dokumen
+/// baru, aturan Document Naming Rule, dan setelan yang miss wajib dibaca lewat koneksi lepas (`TxEvent::Detached`),
+/// bukan transaksi request (M3-D5), sehingga statement pertama transaksi tetap `getseries`.
+#[tokio::test]
+async fn statement_pertama_getseries_cache_dingin() {
+    let Some(before) = rekam_insert_seri_dingin(true).await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    assert!(
+        before.is_empty(),
+        "bacaan transaksi sebelum penamaan (cache dingin): {before:#?}"
+    );
+}
+
+/// Cache dingin penuh, termasuk meta. Per 8 Desember 2026 gagal: miss `karat_meta::get_meta` membaca 14 statement
+/// (tabDocType, tabDocField, tabDocPerm, tabCustom Field, Property Setter, information_schema, ...) lewat transaksi
+/// request (`crates/karat-meta/src/loader.rs`, `schema.rs`), padahal M3-D5 menyebut meta. Pemilik karat-meta di M3
+/// belum ada; dilaporkan ke orchestrator (laporan S7). Jalankan dengan `--ignored` untuk melihat daftarnya.
+#[tokio::test]
+#[ignore = "M3-D5: miss get_meta masih dibaca lewat transaksi request (karat-meta), laporan S7"]
+async fn statement_pertama_getseries_meta_dingin() {
+    let Some(before) = rekam_insert_seri_dingin(false).await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    assert!(
+        before.is_empty(),
+        "bacaan transaksi sebelum penamaan (meta dingin): {before:#?}"
     );
 }
 
@@ -147,17 +231,9 @@ async fn getseries_paralel_20() {
         eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
         return;
     };
-    let key = format!("{}-", unique("PAR"));
-    let mut setup = ctx_for(site.clone()).await;
     // Baris kunci dibuat lebih dulu: INSERT serentak pada kunci baru berebut gap lock (1213), sama dengan oracle.
-    karat_db::execute(
-        &mut setup.db,
-        "INSERT INTO `tabSeries` (`name`, `current`) VALUES (?, 0)",
-        &[Value::from(key.as_str())],
-    )
-    .await
-    .unwrap();
-    setup.db.commit_and_chain().await.unwrap();
+    let key = buat_kunci_seri(&site, "PAR").await;
+    let mut setup = ctx_for(site.clone()).await;
 
     let mut tasks = Vec::new();
     for _ in 0..20 {
@@ -178,14 +254,8 @@ async fn getseries_paralel_20() {
     let expected: Vec<String> = (1..=20).map(|i| format!("{i:04}")).collect();
     assert_eq!(names, expected);
     assert_eq!(current(&mut setup, &key).await, Some(20));
-    karat_db::execute(
-        &mut setup.db,
-        "DELETE FROM `tabSeries` WHERE `name` = ?",
-        &[Value::from(key.as_str())],
-    )
-    .await
-    .unwrap();
-    setup.db.commit_and_chain().await.unwrap();
+    setup.db.rollback_and_chain().await.unwrap();
+    hapus_kunci_seri(&site, &key).await;
 }
 
 /// `getseries` kunci baru: INSERT `current=1`; kunci lama: UPDATE +1; rollback memulihkan counter.
