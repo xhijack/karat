@@ -123,6 +123,12 @@ Batch 2:
   child yatim `''` juga), dan `frappe.client.has_permission` dengan JSON `docname: 0` tidak memuat dokumen `"0"`
   (dulu 404/500). Skenario `read/perm/has_permission_falsy_name`, uji DB
   `perm_db.rs:nama_falsy_dan_single_nama_bebas` (child yatim di transaksi uji).
+- QRY2-7 (FR-API-2): `/api/v2/document/<doctype>` menjalankan padanan `get_controller(doctype)` sesudah `get_query`
+  dan sebelum query (`api/v2.py:document_list`), sehingga nama DocType beda huruf (`kt simple`, `user`) kini 500
+  `ImportError` seperti oracle, bukan `ProgrammingError` 1146 yang memuat nama DB Karat. Skenario
+  `read/rest_v2/list_doctype_case`.
+- QRY2-4 (FR-API-2): sudah tertutup oleh RULE2-4 batch 1 (`read/rest_v2/list_big_limits`, 2^64-1, 1e20, 2^64);
+  diverifikasi ulang terhadap oracle, tanpa perubahan kode.
 
 ### M1 (selesai 7 Desember 2026; Gate 1 diputuskan lanjut)
 

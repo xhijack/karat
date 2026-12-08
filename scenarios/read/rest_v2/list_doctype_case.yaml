@@ -1,0 +1,40 @@
+# Temuan review M2 QRY2-7: GET /api/v2/document/<doctype> dengan nama DocType beda huruf dari nama kanonis.
+# api/v2.py:document_list memanggil `get_controller(doctype)` setelah frappe.qb.get_query (meta ditemukan lewat
+# kolasi MariaDB) dan sebelum query.run; model/document.py:import_controller tidak menemukan kelas
+# (`doctype.replace(" ", "")` peka huruf) -> ImportError(doctype) 500, bukan query ke tabel `tab<nama>` yang tidak
+# ada. Error get_query (field filter tak dikenal) tetap lebih dulu; DocType tak dikenal tetap PermissionError.
+name: read/rest_v2/list_doctype_case
+as: user_limited@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: huruf kecil
+    request: { method: GET, path: /api/v2/document/kt%20simple, query: { limit: "1" } }
+    expect_same: [status, error_shape, "body.errors[0].type"]
+
+  - name: campuran huruf
+    request: { method: GET, path: /api/v2/document/KT%20simple, query: { limit: "1" } }
+    expect_same: [status, error_shape, "body.errors[0].type"]
+
+  - name: DocType inti huruf kecil
+    request: { method: GET, path: /api/v2/document/user, query: { limit: "1", fields: '["name"]' } }
+    expect_same: [status, error_shape, "body.errors[0].type"]
+
+  - name: field tak dikenal (get_query lebih dulu)
+    request: { method: GET, path: /api/v2/document/kt%20public, query: { filters: '{"nope": 1}' } }
+    expect_same: [status, error_shape, "body.errors[0].type"]
+
+  - name: DocType tak dikenal
+    request: { method: GET, path: /api/v2/document/nope%20dt, query: { limit: "1" } }
+    expect_same: [status, error_shape, raw]
+
+  - name: nama kanonis
+    request: { method: GET, path: /api/v2/document/KT%20Simple, query: { limit: "1", fields: '["name"]', filters: '[["name", "like", "kt-m2-%"]]', order_by: name asc } }
+    expect_same: [status, body, raw]
+
+  - name: Guest huruf kecil (langkah terakhir, jar berganti)
+    request: { method: GET, path: /api/v2/document/kt%20public, query: { limit: "1" }, headers: { Cookie: "" } }
+    expect_same: [status, error_shape, body, raw]

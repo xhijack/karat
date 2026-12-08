@@ -67,10 +67,19 @@ fn document_list<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodRes
             )));
         }
         let mut log = Vec::new();
-        let res = {
+        let built = {
             let mut env = karat_perm::PermEnv::new(ctx, None);
-            match karat_db::query::get_query(&q, &mut env).await {
+            karat_db::query::get_query(&q, &mut env).await
+        };
+        let res = {
+            match built {
                 Ok(mut query) => {
+                    // `controller = get_controller(doctype)` sesudah get_query, sebelum run: nama beda huruf dari nama
+                    // kanonis -> ImportError (temuan review M2 QRY2-7), bukan query ke `tab<nama>` yang tidak ada.
+                    if let Ok(m) = &meta {
+                        karat_doc::controller::check_requested_name(ctx, &doctype, m).await?;
+                    }
+                    let mut env = karat_perm::PermEnv::new(ctx, None);
                     if limit_plus_one.exceeds_u64() || start_big.exceeds_u64() {
                         // `if offset:` tanpa limit -> `MAX_LIMIT` (2^64-1), `database/query.py:Engine.get_query`.
                         let limit_text = if q.limit != 0 {
