@@ -1,0 +1,51 @@
+# Temuan review M2 RULE2-5: Frappe-Authorization-Source yang gagal TABLE_NAME_PATTERN. auth.py:validate_api_key_secret
+# -> frappe.db.get_value(doctype=<header>, ...) -> qb.get_query -> query_builder/builder.py:Base.validate_doctype
+# (`^[\w -]*$`, ASCII) frappe.throw "Invalid DocType: X" (satu pesan) sebelum meta dibaca, lalu `except Exception`
+# menjadi AuthenticationError 401. Nama yang lolos pola tetapi tidak ada: dua pesan "DocType X not found" (get_meta per
+# field filter). Karat dulu tidak memeriksa pola: dua pesan "not found" untuk semua nama tak dikenal.
+name: auth/authorization_source_pattern
+milestone: M2
+headers:
+  Accept: application/json
+steps:
+  - name: titik (gagal pola)
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Frappe-Authorization-Source: KT.Simple }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: backtick (gagal pola)
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Frappe-Authorization-Source: "Us`er" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: titik koma (gagal pola)
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Frappe-Authorization-Source: "a;b" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: Basic dengan source gagal pola
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Authorization: "Basic a3RsaW1pdGVka2V5MDAxOmt0bGltaXRlZHNlYzAwMQ==", Frappe-Authorization-Source: "User'" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: lolos pola tetapi tidak ada (dua pesan)
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Frappe-Authorization-Source: Nope-DocType_1 }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: huruf kecil DocType yang ada (tabel peka huruf)
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Frappe-Authorization-Source: kt simple }
+    expect_same: [status, raw, headers.set-cookie]

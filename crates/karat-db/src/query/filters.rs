@@ -50,7 +50,7 @@ fn re(r: &'static LazyLock<Option<Regex>>) -> QueryResult<&'static Regex> {
 
 /// `frappe.qb.DocType(name)` -> `Base.validate_doctype` (`query_builder/builder.py`): `TABLE_NAME_PATTERN =
 /// ^[\w -]*$` (ASCII; `$` Python juga cocok sebelum `\n` akhir), selain itu `frappe.throw("Invalid DocType: X")`.
-pub(crate) fn validate_doctype(name: &str) -> QueryResult<()> {
+pub fn validate_doctype(name: &str) -> QueryResult<()> {
     let body = name.strip_suffix('\n').unwrap_or(name);
     if body
         .bytes()

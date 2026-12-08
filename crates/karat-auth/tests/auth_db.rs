@@ -993,6 +993,51 @@ async fn token_api_menulis_last_active() {
     }
 }
 
+/// RULE2-5: `Frappe-Authorization-Source` yang gagal `TABLE_NAME_PATTERN` (`query_builder/builder.py:
+/// Base.validate_doctype`, ASCII) memberi satu pesan "Invalid DocType: X" sebelum meta dibaca; nama yang lolos pola
+/// tetapi tidak ada memberi dua pesan "DocType X not found". Header non-ASCII (tidak bisa dikirim harness difftest)
+/// didekode latin-1 seperti WSGI: oracle `Invalid DocType: Ã\x9c` untuk `Ü`.
+#[tokio::test]
+async fn sumber_otorisasi_gagal_pola_satu_pesan() {
+    let Some((env, _serial)) = env().await else {
+        return;
+    };
+    // `Ü` dikirim sebagai byte UTF-8 mentah (C3 9C); latin-1 membacanya sebagai dua karakter.
+    for (raw, want, count) in [
+        (&b"\xc3\x9c"[..], "Invalid DocType: \u{c3}\u{9c}", 1),
+        (&b"KT.Simple"[..], "Invalid DocType: KT.Simple", 1),
+        (&b"Nope"[..], "DocType Nope not found", 2),
+    ] {
+        let res = send(
+            &env,
+            req("GET", "/api/method/frappe.auth.get_logged_user")
+                .header("authorization", "token ktlimitedkey001:ktlimitedsec001")
+                .header(
+                    "frappe-authorization-source",
+                    axum::http::HeaderValue::from_bytes(raw).unwrap(),
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status, 401, "{want}");
+        let body: Json = serde_json::from_str(&res.body).unwrap();
+        assert_eq!(body["exc_type"], "AuthenticationError");
+        let msgs: Vec<String> =
+            serde_json::from_str::<Vec<String>>(body["_server_messages"].as_str().unwrap())
+                .unwrap()
+                .iter()
+                .map(|m| {
+                    serde_json::from_str::<Json>(m).unwrap()["message"]
+                        .as_str()
+                        .unwrap()
+                        .to_owned()
+                })
+                .collect();
+        assert_eq!(msgs, vec![want.to_owned(); count], "{}", res.body);
+    }
+}
+
 /// `deny_multiple_sessions` (System Settings): `clear_sessions(user, keep_current=True)` saat login menyisakan
 /// sesi saat ini dan `simultaneous_sessions - 1` sesi lain terbaru; sesi yang dihapus menulis Activity Log
 /// "Logged In From Another Session".

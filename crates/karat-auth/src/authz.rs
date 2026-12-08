@@ -13,6 +13,8 @@ use crate::crypto::{Decrypted, get_decrypted_password};
 use crate::login::LoginManager;
 use crate::session::Session;
 use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, GUEST, Value};
+use karat_db::query::QueryError;
+use sea_query::{Alias, Expr, ExprTrait, Order, Query};
 use serde_json::Map;
 
 /// Hasil blok `try` `validate_auth_via_api_keys` yang tidak sukses.
@@ -160,6 +162,14 @@ async fn validate_api_key_secret(
         .to_owned();
     // frappe.db.get_value(doctype, {"api_key": api_key, "enabled": True}, ["name"]): exception apa pun (DocType atau
     // kolom tidak ada) menjadi AuthenticationError. Collation kolom menentukan perbandingan api_key (tidak peka huruf).
+    // `frappe.qb.get_query` -> query_builder/builder.py:Base.validate_doctype (TABLE_NAME_PATTERN ASCII) lebih dulu,
+    // sebelum meta dibaca: satu pesan "Invalid DocType: X" (temuan review RULE2-5).
+    if let Err(e) = karat_db::query::validate_doctype(&doctype) {
+        if let QueryError::Throw { exc, message, .. } = e {
+            let _ = ctx.throw(exc, message);
+        }
+        return Err(ApiKeyError::Raise(authentication_error()));
+    }
     if doctype != "User" && !doctype_exists(ctx, &doctype).await? {
         // database/query.py:Engine._validate_and_prepare_filter_field: `frappe.get_meta(self.doctype)` per field
         // filter (`api_key`, `enabled`) di dalam `try ... except DoesNotExistError`; `frappe.throw` di get_meta sudah
@@ -172,11 +182,17 @@ async fn validate_api_key_secret(
         }
         return Err(ApiKeyError::Raise(authentication_error()));
     }
-    let sql = format!(
-        "select `name` from {} where `api_key` = ? and `enabled` = 1 order by `creation` desc limit 1",
-        karat_db::quote_ident(&karat_db::table_name(&doctype))
-    );
-    let docname = match karat_db::sql(&mut ctx.db, &sql, &[Value::from(api_key)]).await {
+    // Identifier tabel = teks header apa adanya (bukan nama kanonis tabDocType): nama tabel MariaDB peka huruf,
+    // jadi `kt simple` gagal 1146 seperti upstream. Dibangun sea-query (D-6).
+    let stmt = Query::select()
+        .column("name")
+        .from(Alias::new(karat_db::table_name(&doctype)))
+        .and_where(Expr::col("api_key").eq(api_key))
+        .and_where(Expr::col("enabled").eq(1))
+        .order_by("creation", Order::Desc)
+        .limit(1)
+        .to_owned();
+    let docname = match karat_db::qb::select(&mut ctx.db, &stmt).await {
         Ok(rows) => rows.into_iter().next().and_then(|r| match r.get("name") {
             Some(Value::Str(s)) => Some(s.clone()),
             _ => None,
@@ -204,11 +220,17 @@ async fn validate_api_key_secret(
         )
         .await?
     } else {
-        let sql = format!(
-            "select `user` from {} where `name` = ? order by `creation` desc limit 1",
-            karat_db::quote_ident(&karat_db::table_name(&doctype))
-        );
-        first_str(ctx, &sql, &docname).await?
+        let stmt = Query::select()
+            .column("user")
+            .from(Alias::new(karat_db::table_name(&doctype)))
+            .and_where(Expr::col("name").eq(docname.as_str()))
+            .order_by("creation", Order::Desc)
+            .limit(1)
+            .to_owned();
+        let rows = karat_db::qb::select(&mut ctx.db, &stmt)
+            .await
+            .map_err(FrappeError::from)?;
+        first_text(rows)
     };
     // frappe.local.login_manager.user in ("", "Guest"): tanpa login_manager (OPTIONS) AttributeError ditelan.
     let Some(lm_user) = ctx.ext.get::<LoginManager>().map(|lm| lm.user.clone()) else {
@@ -234,13 +256,17 @@ async fn doctype_exists(ctx: &mut Ctx, doctype: &str) -> FrappeResult<bool> {
 
 async fn first_str(ctx: &mut Ctx, sql: &str, param: &str) -> FrappeResult<Option<String>> {
     let rows = karat_db::sql(&mut ctx.db, sql, &[Value::from(param)]).await?;
-    Ok(rows
-        .into_iter()
+    Ok(first_text(rows))
+}
+
+/// Kolom pertama baris pertama bila teks.
+fn first_text(rows: Vec<karat_db::Row>) -> Option<String> {
+    rows.into_iter()
         .next()
         .and_then(|r| match r.into_iter().next() {
             Some((_, Value::Str(s))) => Some(s),
             _ => None,
-        }))
+        })
 }
 
 /// `frappe.set_user(username)`: `session.user = session.sid = username`, `session.data = {}`, cache per request

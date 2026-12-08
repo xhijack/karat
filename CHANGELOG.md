@@ -92,6 +92,10 @@ Temuan review M2 yang diverifikasi (batch 1), satu butir per temuan atau kelompo
 - RULE2-6 (NFR-6): kolom "Dipakai di" `docs/deps.md` dimutakhirkan (karat-perm: indexmap, sea-query, serde_json,
   time, tokio dev; karat-auth: getrandom) dan kini diuji `crates/karat-cli/tests/deps_registry.rs` terhadap
   `Cargo.toml` setiap crate.
+- RULE2-5 (FR-AUTH-3): `Frappe-Authorization-Source` yang gagal `TABLE_NAME_PATTERN` kini satu pesan
+  `Invalid DocType: X` seperti `query_builder/builder.py:validate_doctype` (dulu dua pesan `not found`), dan lookup
+  `api_key`/`user` pada tabel dari header dibangun sea-query (D-6). Skenario `auth/authorization_source_pattern`, uji
+  DB `auth_db.rs:sumber_otorisasi_gagal_pola_satu_pesan` (header non-ASCII).
 
 ### M1 (selesai 7 Desember 2026; Gate 1 diputuskan lanjut)
 

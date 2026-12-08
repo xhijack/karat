@@ -392,7 +392,10 @@ Langkah [S, setiap cabang O kecuali jalur sukses]:
 2. `doctype = source or "User"` (header `Frappe-Authorization-Source`). `docname = get_value(doctype, {"api_key":
    api_key, "enabled": True}, ["name"])` → `SELECT name FROM tab<doctype> WHERE api_key=? AND enabled=1 ORDER BY
    creation DESC LIMIT 1` [O SQL]. Exception apa pun (DocType tidak ada, kolom tidak ada) → `AuthenticationError`
-   [O: `Nonexistent DocType`]. Tidak ada baris → `AuthenticationError`. Perbandingan `api_key` mengikuti collation
+   [O: `Nonexistent DocType`]. Nama yang gagal `TABLE_NAME_PATTERN` (`query_builder/builder.py:validate_doctype`,
+   `^[\w -]*$` ASCII; header didekode latin-1) memberi satu pesan `Invalid DocType: X` sebelum meta dibaca; nama yang
+   lolos pola tetapi tidak ada memberi dua pesan `DocType X not found` (`get_meta` per field filter) [O, temuan review
+   RULE2-5]. Tidak ada baris → `AuthenticationError`. Perbandingan `api_key` mengikuti collation
    kolom (`utf8mb4_unicode_ci`, **tidak peka huruf besar-kecil**) [O: SHOW CREATE/INDEX].
 3. `get_decrypted_password(doctype, docname, "api_secret", raise_exception=False)` (2.11).
 4. `doc_secret` truthy dan `api_secret == doc_secret` (Python, peka huruf):

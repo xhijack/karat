@@ -45,6 +45,7 @@ mod testenv;
 pub use engine::{Access, DEFAULT_ORDER_BY, GetQuery, SelectQuery, get_query};
 pub use env::{FixedPermission, QueryEnv, QueryPermission};
 pub use exec::{QueryOutput, RunOpts};
+pub use filters::validate_doctype;
 pub use list::{DatabaseQuery, ExecuteArgs, run_list};
 pub use perm::{administrator_doc_plan, administrator_doc_plan_for, permitted_fields};
 pub use plan::{
