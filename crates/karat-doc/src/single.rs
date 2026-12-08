@@ -1,0 +1,99 @@
+//! Tulis Single DocType ke `tabSingles` (FR-DOC-1, docs/m3/lifecycle.md 2.14): `Document.update_single`
+//! (`model/document.py` 1020–1035), dipanggil `insert`/`_save` dengan `self.get_valid_dict()`.
+//!
+//! Upstream menghapus semua baris DocType itu lalu INSERT satu baris per key valid dict (urutan
+//! `meta.get_valid_fields()`: `name`, `owner`, `creation`, `modified`, `modified_by`, `docstatus`, `idx`, lalu field),
+//! nilai dikirim sebagai literal MySQLdb ke kolom teks `value`. Cache Single Karat dibuang di proses ini saat menulis
+//! (`singles::invalidate`) dan di semua proses setelah commit (antrean after-commit, M2-D4/M3-D14).
+
+use crate::DocState;
+use crate::serialize::{ValidDict, get_valid_dict};
+use karat_core::after_commit::{AfterCommit, Invalidate};
+use karat_core::cache::{CacheKind, Invalidation};
+use karat_core::{Ctx, FrappeError, FrappeResult, Value};
+use serde_json::Value as Json;
+
+/// Nilai bind untuk kolom teks `tabSingles.value` setara literal MySQLdb: angka dan bool sebagai angka (MariaDB
+/// mengubahnya ke teks), tanggal/waktu sebagai `str()` Python, list/dict tidak didukung.
+pub fn single_value(v: &Value) -> FrappeResult<Value> {
+    Ok(match v {
+        Value::Null | Value::Json(Json::Null) => Value::Null,
+        Value::Int(_) | Value::Float(_) | Value::Str(_) => v.clone(),
+        Value::Date(_) | Value::Datetime(_) | Value::Time(_) => Value::Str(crate::pyval::cstr(v)),
+        Value::Json(Json::Bool(b)) => Value::Int(i64::from(*b)),
+        Value::Json(Json::String(s)) => Value::Str(s.clone()),
+        Value::Json(Json::Number(n)) => match n.as_i64() {
+            Some(i) => Value::Int(i),
+            None => Value::Float(n.as_f64().unwrap_or(0.0)),
+        },
+        Value::Json(_) => {
+            // STUB S-DOC-07: list/dict sebagai nilai kolom (repr escape MySQLdb).
+            return Err(FrappeError::not_implemented(
+                "nilai list/dict untuk field Single",
+            ));
+        }
+    })
+}
+
+/// `Document.update_single(self.get_valid_dict())`.
+pub async fn update_single(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
+    let meta = st.metas.parent.clone();
+    if meta.truthy("is_virtual") {
+        return Ok(());
+    }
+    let values = get_valid_dict(&st.doc, &meta, ValidDict::default())?;
+    let mut rows = Vec::with_capacity(values.len());
+    for (field, value) in &values {
+        if field == "doctype" {
+            continue;
+        }
+        rows.push((field.clone(), single_value(value)?));
+    }
+    let doctype = Value::from(meta.name.as_str());
+    karat_db::execute(
+        &mut ctx.db,
+        "DELETE FROM `tabSingles` WHERE `doctype` = ?",
+        std::slice::from_ref(&doctype),
+    )
+    .await?;
+    for (field, value) in rows {
+        karat_db::execute(
+            &mut ctx.db,
+            "insert into `tabSingles` (doctype, field, value) values (?, ?, ?)",
+            &[doctype.clone(), Value::Str(field), value],
+        )
+        .await?;
+    }
+    // `frappe.db.value_cache.pop(doctype)`; Karat: cache Single proses ini sekarang, semua proses setelah commit.
+    karat_db::singles::invalidate(&ctx.site, &meta.name);
+    ctx.db.after_commit(AfterCommit::Invalidate(Invalidate::Bus(
+        Invalidation::doctype(CacheKind::Singles, &meta.name),
+    )));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn nilai_literal_mysqldb() {
+        assert_eq!(single_value(&Value::Int(0)).ok(), Some(Value::Int(0)));
+        assert_eq!(
+            single_value(&Value::Json(json!(true))).ok(),
+            Some(Value::Int(1))
+        );
+        assert_eq!(single_value(&Value::Null).ok(), Some(Value::Null));
+        assert_eq!(
+            single_value(&Value::Json(json!(2.5))).ok(),
+            Some(Value::Float(2.5))
+        );
+        assert!(single_value(&Value::Json(json!([1]))).is_err());
+        let d = time::macros::date!(2026 - 12 - 08);
+        assert_eq!(
+            single_value(&Value::Date(d)).ok(),
+            Some(Value::Str("2026-12-08".into()))
+        );
+    }
+}

@@ -1,0 +1,6840 @@
+{
+ "upstream": "v16.63.1",
+ "generator": "oracle/scripts/gen_core_controllers.py",
+ "doctypes": {
+  "API Request Log": {
+   "module": "Core",
+   "path": "frappe/core/doctype/api_request_log/api_request_log.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "About Us Settings": {
+   "module": "Website",
+   "path": "frappe/website/doctype/about_us_settings/about_us_settings.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_update"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "About Us Team Member": {
+   "module": "Website",
+   "path": "frappe/website/doctype/about_us_team_member/about_us_team_member.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Access Log": {
+   "module": "Core",
+   "path": "frappe/core/doctype/access_log/access_log.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Activity Log": {
+   "module": "Core",
+   "path": "frappe/core/doctype/activity_log/activity_log.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "before_insert",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "on_doctype_update"
+   ],
+   "perm_log": false
+  },
+  "Address": {
+   "module": "Contacts",
+   "path": "frappe/contacts/doctype/address/address.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "autoname",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "get_list_context"
+   ],
+   "perm_log": false
+  },
+  "Address Template": {
+   "module": "Contacts",
+   "path": "frappe/contacts/doctype/address_template/address_template.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Amended Document Naming Settings": {
+   "module": "Core",
+   "path": "frappe/core/doctype/amended_document_naming_settings/amended_document_naming_settings.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Assignment Rule": {
+   "module": "Automation",
+   "path": "frappe/automation/doctype/assignment_rule/assignment_rule.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Assignment Rule Day": {
+   "module": "Automation",
+   "path": "frappe/automation/doctype/assignment_rule_day/assignment_rule_day.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Assignment Rule User": {
+   "module": "Automation",
+   "path": "frappe/automation/doctype/assignment_rule_user/assignment_rule_user.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Attachment Queue": {
+   "module": "Core",
+   "path": "frappe/core/doctype/attachment_queue/attachment_queue.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "validate"
+   ],
+   "overrides": [
+    "notify_update"
+   ],
+   "whitelisted": [
+    "link_to_document"
+   ],
+   "module_functions": [
+    "get_permission_query_conditions",
+    "has_permission"
+   ],
+   "perm_log": false
+  },
+  "Audit Trail": {
+   "module": "Core",
+   "path": "frappe/core/doctype/audit_trail/audit_trail.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [
+    "compare_document"
+   ],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Auto Email Report": {
+   "module": "Email",
+   "path": "frappe/email/doctype/auto_email_report/auto_email_report.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "autoname",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Auto Repeat": {
+   "module": "Automation",
+   "path": "frappe/automation/doctype/auto_repeat/auto_repeat.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "before_insert",
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [
+    "fetch_linked_contacts",
+    "get_auto_repeat_schedule"
+   ],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Auto Repeat Day": {
+   "module": "Automation",
+   "path": "frappe/automation/doctype/auto_repeat_day/auto_repeat_day.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Auto Repeat User": {
+   "module": "Automation",
+   "path": "frappe/automation/doctype/auto_repeat_user/auto_repeat_user.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Automation Action": {
+   "module": "Automation",
+   "path": "frappe/automation/doctype/automation_action/automation_action.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Automation Event Subscription": {
+   "module": "Automation",
+   "path": "frappe/automation/doctype/automation_event_subscription/automation_event_subscription.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "autoname"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "on_doctype_update"
+   ],
+   "perm_log": false
+  },
+  "Automation Flow": {
+   "module": "Automation",
+   "path": "frappe/automation/doctype/automation_flow/automation_flow.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Automation Run": {
+   "module": "Automation",
+   "path": "frappe/automation/doctype/automation_run/automation_run.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "on_doctype_update"
+   ],
+   "perm_log": false
+  },
+  "Automation Run Step": {
+   "module": "Automation",
+   "path": "frappe/automation/doctype/automation_run_step/automation_run_step.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Automation Settings": {
+   "module": "Automation",
+   "path": "frappe/automation/doctype/automation_settings/automation_settings.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Automation Trigger Queue": {
+   "module": "Automation",
+   "path": "frappe/automation/doctype/automation_trigger_queue/automation_trigger_queue.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "on_doctype_update"
+   ],
+   "perm_log": false
+  },
+  "Block Module": {
+   "module": "Core",
+   "path": "frappe/core/doctype/block_module/block_module.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Bulk Update": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/bulk_update/bulk_update.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [
+    "bulk_update"
+   ],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Calendar View": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/calendar_view/calendar_view.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Client Script": {
+   "module": "Custom",
+   "path": "frappe/custom/doctype/client_script/client_script.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_trash",
+    "on_update"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Color": {
+   "module": "Website",
+   "path": "frappe/website/doctype/color/color.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Comment": {
+   "module": "Core",
+   "path": "frappe/core/doctype/comment/comment.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "after_insert",
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "get_permission_query_conditions",
+    "has_permission",
+    "on_doctype_update"
+   ],
+   "perm_log": false
+  },
+  "Communication": {
+   "module": "Core",
+   "path": "frappe/core/doctype/communication/communication.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document",
+    "CommunicationEmailMixin"
+   ],
+   "hooks": [
+    "after_insert",
+    "before_save",
+    "on_trash",
+    "on_update",
+    "onload",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "has_permission",
+    "on_doctype_update"
+   ],
+   "perm_log": false
+  },
+  "Communication Link": {
+   "module": "Core",
+   "path": "frappe/core/doctype/communication_link/communication_link.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "on_doctype_update"
+   ],
+   "perm_log": false
+  },
+  "Company History": {
+   "module": "Website",
+   "path": "frappe/website/doctype/company_history/company_history.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Connected App": {
+   "module": "Integrations",
+   "path": "frappe/integrations/doctype/connected_app/connected_app.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [
+    "get_openid_configuration",
+    "initiate_web_application_flow"
+   ],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Console Log": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/console_log/console_log.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "after_delete"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Contact": {
+   "module": "Contacts",
+   "path": "frappe/contacts/doctype/contact/contact.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "autoname",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Contact Email": {
+   "module": "Contacts",
+   "path": "frappe/contacts/doctype/contact_email/contact_email.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Contact Phone": {
+   "module": "Contacts",
+   "path": "frappe/contacts/doctype/contact_phone/contact_phone.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Contact Us Settings": {
+   "module": "Website",
+   "path": "frappe/website/doctype/contact_us_settings/contact_us_settings.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_update"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Country": {
+   "module": "Geo",
+   "path": "frappe/geo/doctype/country/country.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Currency": {
+   "module": "Geo",
+   "path": "frappe/geo/doctype/currency/currency.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Custom DocPerm": {
+   "module": "Core",
+   "path": "frappe/core/doctype/custom_docperm/custom_docperm.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_update"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": true
+  },
+  "Custom Field": {
+   "module": "Custom",
+   "path": "frappe/custom/doctype/custom_field/custom_field.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "autoname",
+    "before_insert",
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": true
+  },
+  "Custom HTML Block": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/custom_html_block/custom_html_block.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Custom Icon": {
+   "module": "Core",
+   "path": "frappe/core/doctype/custom_icon/custom_icon.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Custom Role": {
+   "module": "Core",
+   "path": "frappe/core/doctype/custom_role/custom_role.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": true
+  },
+  "Custom Sidebar": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/custom_sidebar/custom_sidebar.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "before_validate",
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "get_permission_query_conditions",
+    "has_permission",
+    "on_doctype_update"
+   ],
+   "perm_log": false
+  },
+  "Custom Workspace": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/custom_workspace/custom_workspace.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "before_validate",
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Customize Form": {
+   "module": "Custom",
+   "path": "frappe/custom/doctype/customize_form/customize_form.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_update"
+   ],
+   "overrides": [],
+   "whitelisted": [
+    "fetch_to_customize",
+    "reset_layout",
+    "reset_to_defaults",
+    "save_customization",
+    "trim_table"
+   ],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Customize Form Field": {
+   "module": "Custom",
+   "path": "frappe/custom/doctype/customize_form_field/customize_form_field.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Dashboard": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/dashboard/dashboard.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_update",
+    "onload",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "get_permission_query_conditions"
+   ],
+   "perm_log": false
+  },
+  "Dashboard Chart": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/dashboard_chart/dashboard_chart.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "get_permission_query_conditions",
+    "has_permission"
+   ],
+   "perm_log": false
+  },
+  "Dashboard Chart Field": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/dashboard_chart_field/dashboard_chart_field.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Dashboard Chart Link": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/dashboard_chart_link/dashboard_chart_link.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Dashboard Chart Source": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/dashboard_chart_source/dashboard_chart_source.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_trash",
+    "on_update"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Dashboard Settings": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/dashboard_settings/dashboard_settings.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "get_permission_query_conditions",
+    "has_permission"
+   ],
+   "perm_log": false
+  },
+  "Data Export": {
+   "module": "Core",
+   "path": "frappe/core/doctype/data_export/data_export.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Data Import": {
+   "module": "Core",
+   "path": "frappe/core/doctype/data_import/data_import.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_trash",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [
+    "get_preview_from_template"
+   ],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Data Import Log": {
+   "module": "Core",
+   "path": "frappe/core/doctype/data_import_log/data_import_log.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Data Import Skipped Row": {
+   "module": "Core",
+   "path": "frappe/core/doctype/data_import_skipped_row/data_import_skipped_row.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Data Import Value Mapping": {
+   "module": "Core",
+   "path": "frappe/core/doctype/data_import_value_mapping/data_import_value_mapping.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "DefaultValue": {
+   "module": "Core",
+   "path": "frappe/core/doctype/defaultvalue/defaultvalue.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "on_doctype_update"
+   ],
+   "perm_log": false
+  },
+  "Deleted Document": {
+   "module": "Core",
+   "path": "frappe/core/doctype/deleted_document/deleted_document.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Desktop Icon": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/desktop_icon/desktop_icon.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "after_rename",
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Desktop Layout": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/desktop_layout/desktop_layout.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Desktop Settings": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/desktop_settings/desktop_settings.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_update"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Discussion Reply": {
+   "module": "Website",
+   "path": "frappe/website/doctype/discussion_reply/discussion_reply.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "after_delete",
+    "after_insert",
+    "on_update"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Discussion Topic": {
+   "module": "Website",
+   "path": "frappe/website/doctype/discussion_topic/discussion_topic.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "DocField": {
+   "module": "Core",
+   "path": "frappe/core/doctype/docfield/docfield.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "DocPerm": {
+   "module": "Core",
+   "path": "frappe/core/doctype/docperm/docperm.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "DocShare": {
+   "module": "Core",
+   "path": "frappe/core/doctype/docshare/docshare.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "after_insert",
+    "on_trash",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "on_doctype_update"
+   ],
+   "perm_log": false
+  },
+  "DocType": {
+   "module": "Core",
+   "path": "frappe/core/doctype/doctype/doctype.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "after_delete",
+    "after_rename",
+    "before_insert",
+    "before_rename",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [
+    "check_pending_migration"
+   ],
+   "module_functions": [],
+   "perm_log": true
+  },
+  "DocType Action": {
+   "module": "Core",
+   "path": "frappe/core/doctype/doctype_action/doctype_action.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "DocType Layout": {
+   "module": "Custom",
+   "path": "frappe/custom/doctype/doctype_layout/doctype_layout.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [
+    "sync_fields"
+   ],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "DocType Layout Field": {
+   "module": "Custom",
+   "path": "frappe/custom/doctype/doctype_layout_field/doctype_layout_field.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "DocType Link": {
+   "module": "Core",
+   "path": "frappe/core/doctype/doctype_link/doctype_link.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "DocType Settings Map": {
+   "module": "Core",
+   "path": "frappe/core/doctype/doctype_settings_map/doctype_settings_map.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "autoname",
+    "before_naming",
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "DocType Settings Map Item": {
+   "module": "Core",
+   "path": "frappe/core/doctype/doctype_settings_map_item/doctype_settings_map_item.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "DocType State": {
+   "module": "Core",
+   "path": "frappe/core/doctype/doctype_state/doctype_state.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Dock": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/dock/dock.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "autoname",
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "get_permission_query_conditions",
+    "has_permission",
+    "on_doctype_update"
+   ],
+   "perm_log": false
+  },
+  "Dock Item": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/dock_item/dock_item.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Doctype To Sync": {
+   "module": "Core",
+   "path": "frappe/core/doctype/doctype_to_sync/doctype_to_sync.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Document Follow": {
+   "module": "Email",
+   "path": "frappe/email/doctype/document_follow/document_follow.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "get_permission_query_conditions",
+    "has_permission"
+   ],
+   "perm_log": false
+  },
+  "Document Naming Rule": {
+   "module": "Core",
+   "path": "frappe/core/doctype/document_naming_rule/document_naming_rule.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Document Naming Rule Condition": {
+   "module": "Core",
+   "path": "frappe/core/doctype/document_naming_rule_condition/document_naming_rule_condition.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Document Naming Settings": {
+   "module": "Core",
+   "path": "frappe/core/doctype/document_naming_settings/document_naming_settings.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [
+    "get_current",
+    "get_options",
+    "get_transactions_and_prefixes",
+    "preview_series",
+    "update_amendment_rule",
+    "update_series",
+    "update_series_start"
+   ],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Document Share Key": {
+   "module": "Core",
+   "path": "frappe/core/doctype/document_share_key/document_share_key.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "before_insert"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Domain": {
+   "module": "Core",
+   "path": "frappe/core/doctype/domain/domain.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Domain Settings": {
+   "module": "Core",
+   "path": "frappe/core/doctype/domain_settings/domain_settings.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_update"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "DuckDB Sync": {
+   "module": "Core",
+   "path": "frappe/core/doctype/duckdb_sync/duckdb_sync.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 1,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "before_save",
+    "on_cancel",
+    "on_submit",
+    "on_trash"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "DuckDB Sync Item": {
+   "module": "Core",
+   "path": "frappe/core/doctype/duckdb_sync_item/duckdb_sync_item.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Dynamic Link": {
+   "module": "Core",
+   "path": "frappe/core/doctype/dynamic_link/dynamic_link.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "on_doctype_update"
+   ],
+   "perm_log": false
+  },
+  "Email Account": {
+   "module": "Email",
+   "path": "frappe/email/doctype/email_account/email_account.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "after_delete",
+    "after_rename",
+    "autoname",
+    "before_save",
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [
+    "get_domain_values",
+    "validate_frappe_mail_settings"
+   ],
+   "module_functions": [
+    "on_doctype_update"
+   ],
+   "perm_log": false
+  },
+  "Email Domain": {
+   "module": "Email",
+   "path": "frappe/email/doctype/email_domain/email_domain.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Email Flag Queue": {
+   "module": "Email",
+   "path": "frappe/email/doctype/email_flag_queue/email_flag_queue.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Email Group": {
+   "module": "Email",
+   "path": "frappe/email/doctype/email_group/email_group.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_trash",
+    "onload"
+   ],
+   "overrides": [],
+   "whitelisted": [
+    "preview_welcome_url"
+   ],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Email Group Member": {
+   "module": "Email",
+   "path": "frappe/email/doctype/email_group_member/email_group_member.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "after_delete",
+    "after_insert"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Email Queue": {
+   "module": "Email",
+   "path": "frappe/email/doctype/email_queue/email_queue.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_trash",
+    "onload"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "on_doctype_update"
+   ],
+   "perm_log": false
+  },
+  "Email Queue Recipient": {
+   "module": "Email",
+   "path": "frappe/email/doctype/email_queue_recipient/email_queue_recipient.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "on_doctype_update"
+   ],
+   "perm_log": false
+  },
+  "Email Rule": {
+   "module": "Email",
+   "path": "frappe/email/doctype/email_rule/email_rule.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Email Template": {
+   "module": "Email",
+   "path": "frappe/email/doctype/email_template/email_template.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Email Unsubscribe": {
+   "module": "Email",
+   "path": "frappe/email/doctype/email_unsubscribe/email_unsubscribe.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Error Log": {
+   "module": "Core",
+   "path": "frappe/core/doctype/error_log/error_log.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "onload",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Event": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/event/event.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "before_save",
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "get_permission_query_conditions",
+    "has_permission"
+   ],
+   "perm_log": false
+  },
+  "Event Notifications": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/event_notifications/event_notifications.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Event Participants": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/event_participants/event_participants.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "File": {
+   "module": "Core",
+   "path": "frappe/core/doctype/file/file.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "after_insert",
+    "after_rename",
+    "autoname",
+    "before_insert",
+    "before_validate",
+    "on_trash",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [
+    "optimize_file"
+   ],
+   "module_functions": [
+    "get_permission_query_conditions",
+    "has_permission",
+    "on_doctype_update"
+   ],
+   "perm_log": false
+  },
+  "Flow Agent": {
+   "module": "Flow",
+   "path": "frappe/flow/doctype/flow_agent/flow_agent.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "after_rename",
+    "before_insert",
+    "before_rename",
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Flow Agent Knowledge Base": {
+   "module": "Flow",
+   "path": "frappe/flow/doctype/flow_agent_knowledge_base/flow_agent_knowledge_base.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Flow Agent Memory": {
+   "module": "Flow",
+   "path": "frappe/flow/doctype/flow_agent_memory/flow_agent_memory.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Flow Agent Skill": {
+   "module": "Flow",
+   "path": "frappe/flow/doctype/flow_agent_skill/flow_agent_skill.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Flow Agent Sub Agent": {
+   "module": "Flow",
+   "path": "frappe/flow/doctype/flow_agent_sub_agent/flow_agent_sub_agent.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Flow Agent Tool": {
+   "module": "Flow",
+   "path": "frappe/flow/doctype/flow_agent_tool/flow_agent_tool.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Flow Knowledge Base": {
+   "module": "Flow",
+   "path": "frappe/flow/doctype/flow_knowledge_base/flow_knowledge_base.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "after_rename",
+    "before_rename",
+    "on_trash",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Flow Knowledge Chunk": {
+   "module": "Flow",
+   "path": "frappe/flow/doctype/flow_knowledge_chunk/flow_knowledge_chunk.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Flow Knowledge Settings": {
+   "module": "Flow",
+   "path": "frappe/flow/doctype/flow_knowledge_settings/flow_knowledge_settings.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Flow Knowledge Source": {
+   "module": "Flow",
+   "path": "frappe/flow/doctype/flow_knowledge_source/flow_knowledge_source.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "after_insert",
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [
+    "reconcile",
+    "resync"
+   ],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Flow Model": {
+   "module": "Flow",
+   "path": "frappe/flow/doctype/flow_model/flow_model.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "after_insert",
+    "before_rename",
+    "on_change",
+    "on_trash",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [
+    "test_connection"
+   ],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Flow Provider": {
+   "module": "Flow",
+   "path": "frappe/flow/doctype/flow_provider/flow_provider.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "autoname",
+    "on_change",
+    "on_trash",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Flow Run": {
+   "module": "Flow",
+   "path": "frappe/flow/doctype/flow_run/flow_run.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_trash",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Flow Session": {
+   "module": "Flow",
+   "path": "frappe/flow/doctype/flow_session/flow_session.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "before_insert",
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Flow Session Attachment": {
+   "module": "Flow",
+   "path": "frappe/flow/doctype/flow_session_attachment/flow_session_attachment.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Flow Session Message": {
+   "module": "Flow",
+   "path": "frappe/flow/doctype/flow_session_message/flow_session_message.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Flow Settings": {
+   "module": "Flow",
+   "path": "frappe/flow/doctype/flow_settings/flow_settings.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Flow Skill": {
+   "module": "Flow",
+   "path": "frappe/flow/doctype/flow_skill/flow_skill.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "before_insert",
+    "before_rename",
+    "on_trash",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Flow Tool": {
+   "module": "Flow",
+   "path": "frappe/flow/doctype/flow_tool/flow_tool.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "before_rename",
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Flow Trigger": {
+   "module": "Flow",
+   "path": "frappe/flow/doctype/flow_trigger/flow_trigger.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "before_insert",
+    "before_rename",
+    "on_change",
+    "on_trash",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Form Tour": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/form_tour/form_tour.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "before_save",
+    "on_trash",
+    "on_update"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Form Tour Step": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/form_tour_step/form_tour_step.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Gender": {
+   "module": "Contacts",
+   "path": "frappe/contacts/doctype/gender/gender.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Geolocation Settings": {
+   "module": "Integrations",
+   "path": "frappe/integrations/doctype/geolocation_settings/geolocation_settings.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Global Search DocType": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/global_search_doctype/global_search_doctype.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Global Search Settings": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/global_search_settings/global_search_settings.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Google Calendar": {
+   "module": "Integrations",
+   "path": "frappe/integrations/doctype/google_calendar/google_calendar.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Google Contacts": {
+   "module": "Integrations",
+   "path": "frappe/integrations/doctype/google_contacts/google_contacts.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Google Settings": {
+   "module": "Integrations",
+   "path": "frappe/integrations/doctype/google_settings/google_settings.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Has Domain": {
+   "module": "Core",
+   "path": "frappe/core/doctype/has_domain/has_domain.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Has Role": {
+   "module": "Core",
+   "path": "frappe/core/doctype/has_role/has_role.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "before_insert"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Help Article": {
+   "module": "Website",
+   "path": "frappe/website/doctype/help_article/help_article.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "WebsiteGenerator"
+   ],
+   "hooks": [
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "get_list_context"
+   ],
+   "perm_log": false
+  },
+  "Help Category": {
+   "module": "Website",
+   "path": "frappe/website/doctype/help_category/help_category.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "WebsiteGenerator"
+   ],
+   "hooks": [
+    "autoname",
+    "before_insert",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "IMAP Folder": {
+   "module": "Email",
+   "path": "frappe/email/doctype/imap_folder/imap_folder.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Installed Application": {
+   "module": "Core",
+   "path": "frappe/core/doctype/installed_application/installed_application.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Installed Applications": {
+   "module": "Core",
+   "path": "frappe/core/doctype/installed_applications/installed_applications.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Integration Request": {
+   "module": "Integrations",
+   "path": "frappe/integrations/doctype/integration_request/integration_request.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "autoname"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Kanban Board": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/kanban_board/kanban_board.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "before_insert",
+    "before_rename",
+    "on_change",
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "get_permission_query_conditions",
+    "has_permission"
+   ],
+   "perm_log": false
+  },
+  "Kanban Board Column": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/kanban_board_column/kanban_board_column.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Kanban Board Field": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/kanban_board_field/kanban_board_field.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Kanban Board Group Field": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/kanban_board_group_field/kanban_board_group_field.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "LDAP Group Mapping": {
+   "module": "Integrations",
+   "path": "frappe/integrations/doctype/ldap_group_mapping/ldap_group_mapping.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "LDAP Settings": {
+   "module": "Integrations",
+   "path": "frappe/integrations/doctype/ldap_settings/ldap_settings.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Language": {
+   "module": "Core",
+   "path": "frappe/core/doctype/language/language.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "before_rename",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Letter Head": {
+   "module": "Printing",
+   "path": "frappe/printing/doctype/letter_head/letter_head.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "before_insert",
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "List Filter": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/list_filter/list_filter.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "autoname",
+    "before_insert",
+    "before_save",
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "List View Settings": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/list_view_settings/list_view_settings.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Log Setting User": {
+   "module": "Core",
+   "path": "frappe/core/doctype/log_setting_user/log_setting_user.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Log Settings": {
+   "module": "Core",
+   "path": "frappe/core/doctype/log_settings/log_settings.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Logs To Clear": {
+   "module": "Core",
+   "path": "frappe/core/doctype/logs_to_clear/logs_to_clear.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "MCP Access Role": {
+   "module": "Core",
+   "path": "frappe/core/doctype/mcp_access_role/mcp_access_role.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Milestone": {
+   "module": "Automation",
+   "path": "frappe/automation/doctype/milestone/milestone.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "on_doctype_update"
+   ],
+   "perm_log": false
+  },
+  "Milestone Tracker": {
+   "module": "Automation",
+   "path": "frappe/automation/doctype/milestone_tracker/milestone_tracker.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_trash",
+    "on_update"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Module Def": {
+   "module": "Core",
+   "path": "frappe/core/doctype/module_def/module_def.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "after_insert",
+    "before_rename",
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Module Onboarding": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/module_onboarding/module_onboarding.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_update"
+   ],
+   "overrides": [],
+   "whitelisted": [
+    "reset_progress"
+   ],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Module Profile": {
+   "module": "Core",
+   "path": "frappe/core/doctype/module_profile/module_profile.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_update",
+    "onload"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": true
+  },
+  "Navbar Item": {
+   "module": "Core",
+   "path": "frappe/core/doctype/navbar_item/navbar_item.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Navbar Settings": {
+   "module": "Core",
+   "path": "frappe/core/doctype/navbar_settings/navbar_settings.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Network Printer Settings": {
+   "module": "Printing",
+   "path": "frappe/printing/doctype/network_printer_settings/network_printer_settings.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [
+    "get_printers_list"
+   ],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Note": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/note/note.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "get_permission_query_conditions",
+    "has_permission"
+   ],
+   "perm_log": false
+  },
+  "Note Seen By": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/note_seen_by/note_seen_by.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Notification": {
+   "module": "Email",
+   "path": "frappe/email/doctype/notification/notification.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "autoname",
+    "before_save",
+    "on_trash",
+    "on_update",
+    "onload",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [
+    "preview_meets_condition",
+    "preview_message",
+    "preview_subject"
+   ],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Notification Log": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/notification_log/notification_log.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "after_insert",
+    "before_insert"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "get_permission_query_conditions",
+    "has_permission"
+   ],
+   "perm_log": false
+  },
+  "Notification Recipient": {
+   "module": "Email",
+   "path": "frappe/email/doctype/notification_recipient/notification_recipient.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Notification Settings": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/notification_settings/notification_settings.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_update"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "get_permission_query_conditions",
+    "has_permission"
+   ],
+   "perm_log": false
+  },
+  "Notification Subscribed Document": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/notification_subscribed_document/notification_subscribed_document.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Notification Type": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/notification_type/notification_type.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_trash"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Notification Type Preference": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/notification_type_preference/notification_type_preference.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Number Card": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/number_card/number_card.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "autoname",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "get_permission_query_conditions",
+    "has_permission"
+   ],
+   "perm_log": false
+  },
+  "Number Card Link": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/number_card_link/number_card_link.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "OAuth Authorization Code": {
+   "module": "Integrations",
+   "path": "frappe/integrations/doctype/oauth_authorization_code/oauth_authorization_code.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "OAuth Bearer Token": {
+   "module": "Integrations",
+   "path": "frappe/integrations/doctype/oauth_bearer_token/oauth_bearer_token.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "OAuth Client": {
+   "module": "Integrations",
+   "path": "frappe/integrations/doctype/oauth_client/oauth_client.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "OAuth Client Role": {
+   "module": "Integrations",
+   "path": "frappe/integrations/doctype/oauth_client_role/oauth_client_role.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "OAuth Provider Settings": {
+   "module": "Integrations",
+   "path": "frappe/integrations/doctype/oauth_provider_settings/oauth_provider_settings.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "OAuth Scope": {
+   "module": "Integrations",
+   "path": "frappe/integrations/doctype/oauth_scope/oauth_scope.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "OAuth Settings": {
+   "module": "Integrations",
+   "path": "frappe/integrations/doctype/oauth_settings/oauth_settings.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Onboarding Permission": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/onboarding_permission/onboarding_permission.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Onboarding Step": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/onboarding_step/onboarding_step.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Onboarding Step Map": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/onboarding_step_map/onboarding_step_map.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Package": {
+   "module": "Core",
+   "path": "frappe/core/doctype/package/package.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Package Import": {
+   "module": "Core",
+   "path": "frappe/core/doctype/package_import/package_import.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Package Release": {
+   "module": "Core",
+   "path": "frappe/core/doctype/package_release/package_release.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "autoname",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Page": {
+   "module": "Core",
+   "path": "frappe/core/doctype/page/page.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "autoname",
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [
+    "as_dict"
+   ],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": true
+  },
+  "Patch Log": {
+   "module": "Core",
+   "path": "frappe/core/doctype/patch_log/patch_log.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Permission Inspector": {
+   "module": "Core",
+   "path": "frappe/core/doctype/permission_inspector/permission_inspector.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 1,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "onload"
+   ],
+   "overrides": [
+    "load_from_db"
+   ],
+   "whitelisted": [
+    "debug"
+   ],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Permission Log": {
+   "module": "Core",
+   "path": "frappe/core/doctype/permission_log/permission_log.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Permission Type": {
+   "module": "Core",
+   "path": "frappe/core/doctype/permission_type/permission_type.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "autoname",
+    "before_insert",
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Personal Data Deletion Request": {
+   "module": "Website",
+   "path": "frappe/website/doctype/personal_data_deletion_request/personal_data_deletion_request.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "after_insert",
+    "autoname"
+   ],
+   "overrides": [],
+   "whitelisted": [
+    "put_on_hold",
+    "trigger_data_deletion"
+   ],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Personal Data Deletion Step": {
+   "module": "Website",
+   "path": "frappe/website/doctype/personal_data_deletion_step/personal_data_deletion_step.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Personal Data Download Request": {
+   "module": "Website",
+   "path": "frappe/website/doctype/personal_data_download_request/personal_data_download_request.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "after_insert"
+   ],
+   "overrides": [
+    "as_dict",
+    "insert"
+   ],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Portal Menu Item": {
+   "module": "Website",
+   "path": "frappe/website/doctype/portal_menu_item/portal_menu_item.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Portal Settings": {
+   "module": "Website",
+   "path": "frappe/website/doctype/portal_settings/portal_settings.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [
+    "reset"
+   ],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Prepared Report": {
+   "module": "Core",
+   "path": "frappe/core/doctype/prepared_report/prepared_report.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "after_insert",
+    "before_insert",
+    "on_trash"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "has_permission"
+   ],
+   "perm_log": false
+  },
+  "Print Format": {
+   "module": "Printing",
+   "path": "frappe/printing/doctype/print_format/print_format.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "after_rename",
+    "before_save",
+    "on_trash",
+    "on_update",
+    "onload",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Print Format Field Template": {
+   "module": "Printing",
+   "path": "frappe/printing/doctype/print_format_field_template/print_format_field_template.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "before_insert",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Print Format Snippet": {
+   "module": "Printing",
+   "path": "frappe/printing/doctype/print_format_snippet/print_format_snippet.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Print Heading": {
+   "module": "Printing",
+   "path": "frappe/printing/doctype/print_heading/print_heading.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Print Settings": {
+   "module": "Printing",
+   "path": "frappe/printing/doctype/print_settings/print_settings.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_update",
+    "onload",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Print Style": {
+   "module": "Printing",
+   "path": "frappe/printing/doctype/print_style/print_style.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Property Setter": {
+   "module": "Custom",
+   "path": "frappe/custom/doctype/property_setter/property_setter.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "autoname",
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": true
+  },
+  "Push Notification Settings": {
+   "module": "Integrations",
+   "path": "frappe/integrations/doctype/push_notification_settings/push_notification_settings.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Query Parameters": {
+   "module": "Integrations",
+   "path": "frappe/integrations/doctype/query_parameters/query_parameters.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "RQ Job": {
+   "module": "Core",
+   "path": "frappe/core/doctype/rq_job/rq_job.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 1,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [
+    "cancel",
+    "delete",
+    "get_count",
+    "get_list",
+    "get_stats",
+    "load_from_db"
+   ],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "RQ Worker": {
+   "module": "Core",
+   "path": "frappe/core/doctype/rq_worker/rq_worker.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 1,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [
+    "get_count",
+    "get_list",
+    "get_stats",
+    "load_from_db"
+   ],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Recorder": {
+   "module": "Core",
+   "path": "frappe/core/doctype/recorder/recorder.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 1,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [
+    "get_count",
+    "get_list",
+    "load_from_db"
+   ],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Recorder Event": {
+   "module": "Core",
+   "path": "frappe/core/doctype/recorder_event/recorder_event.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 1,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Recorder Query": {
+   "module": "Core",
+   "path": "frappe/core/doctype/recorder_query/recorder_query.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 1,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Recorder Suggested Index": {
+   "module": "Core",
+   "path": "frappe/core/doctype/recorder_suggested_index/recorder_suggested_index.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 1,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [
+    "db_insert",
+    "db_update",
+    "delete",
+    "load_from_db"
+   ],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Reminder": {
+   "module": "Automation",
+   "path": "frappe/automation/doctype/reminder/reminder.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Reply To Address": {
+   "module": "Email",
+   "path": "frappe/email/doctype/reply_to_address/reply_to_address.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Report": {
+   "module": "Core",
+   "path": "frappe/core/doctype/report/report.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "before_insert",
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [
+    "set_doctype_roles",
+    "set_print_defaults",
+    "toggle_disable"
+   ],
+   "module_functions": [],
+   "perm_log": true
+  },
+  "Report Column": {
+   "module": "Core",
+   "path": "frappe/core/doctype/report_column/report_column.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Report Filter": {
+   "module": "Core",
+   "path": "frappe/core/doctype/report_filter/report_filter.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Role": {
+   "module": "Core",
+   "path": "frappe/core/doctype/role/role.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "after_insert",
+    "before_rename",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [
+    "replicate_role"
+   ],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Role Permission for Page and Report": {
+   "module": "Core",
+   "path": "frappe/core/doctype/role_permission_for_page_and_report/role_permission_for_page_and_report.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [
+    "reset_roles",
+    "set_report_page_data",
+    "update_report_page_data"
+   ],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Role Profile": {
+   "module": "Core",
+   "path": "frappe/core/doctype/role_profile/role_profile.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "autoname",
+    "on_update"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": true
+  },
+  "Route History": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/route_history/route_history.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "SMS Log": {
+   "module": "Core",
+   "path": "frappe/core/doctype/sms_log/sms_log.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "SMS Parameter": {
+   "module": "Core",
+   "path": "frappe/core/doctype/sms_parameter/sms_parameter.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "SMS Settings": {
+   "module": "Core",
+   "path": "frappe/core/doctype/sms_settings/sms_settings.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Salutation": {
+   "module": "Contacts",
+   "path": "frappe/contacts/doctype/salutation/salutation.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Scheduled Job Log": {
+   "module": "Core",
+   "path": "frappe/core/doctype/scheduled_job_log/scheduled_job_log.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Scheduled Job Type": {
+   "module": "Core",
+   "path": "frappe/core/doctype/scheduled_job_type/scheduled_job_type.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_trash",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "on_doctype_update"
+   ],
+   "perm_log": false
+  },
+  "Scheduler Event": {
+   "module": "Core",
+   "path": "frappe/core/doctype/scheduler_event/scheduler_event.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Security Settings": {
+   "module": "Core",
+   "path": "frappe/core/doctype/security_settings/security_settings.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Security Settings Contact": {
+   "module": "Core",
+   "path": "frappe/core/doctype/security_settings_contact/security_settings_contact.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Security Settings Language": {
+   "module": "Core",
+   "path": "frappe/core/doctype/security_settings_language/security_settings_language.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Server Script": {
+   "module": "Core",
+   "path": "frappe/core/doctype/server_script/server_script.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Session Default": {
+   "module": "Core",
+   "path": "frappe/core/doctype/session_default/session_default.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Session Default Settings": {
+   "module": "Core",
+   "path": "frappe/core/doctype/session_default_settings/session_default_settings.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Sidebar": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/sidebar/sidebar.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document",
+    "DeskViews"
+   ],
+   "hooks": [
+    "after_rename",
+    "before_naming",
+    "before_save",
+    "before_validate",
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Sidebar Allowed Item Type": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/sidebar_allowed_item_type/sidebar_allowed_item_type.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Sidebar Item": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/sidebar_item/sidebar_item.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Sidebar Item Group": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/sidebar_item_group/sidebar_item_group.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Sidebar Item Group Link": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/sidebar_item_group_link/sidebar_item_group_link.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Sidebar Item Type": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/sidebar_item_type/sidebar_item_type.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Slack Webhook URL": {
+   "module": "Integrations",
+   "path": "frappe/integrations/doctype/slack_webhook_url/slack_webhook_url.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Social Link Settings": {
+   "module": "Website",
+   "path": "frappe/website/doctype/social_link_settings/social_link_settings.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Social Login Key": {
+   "module": "Integrations",
+   "path": "frappe/integrations/doctype/social_login_key/social_login_key.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "autoname",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [
+    "get_social_login_provider"
+   ],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Studio App": {
+   "module": "Studio",
+   "path": "frappe/studio/doctype/studio_app/studio_app.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "WebsiteGenerator"
+   ],
+   "hooks": [
+    "after_rename",
+    "autoname",
+    "before_insert",
+    "before_rename",
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [
+    "disable_app_export",
+    "enable_app_export",
+    "generate_app_build",
+    "get_discarded_export_files",
+    "publish_app",
+    "unpublish_app"
+   ],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Studio App File": {
+   "module": "Studio",
+   "path": "frappe/studio/doctype/studio_app_file/studio_app_file.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "after_delete",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "on_doctype_update"
+   ],
+   "perm_log": false
+  },
+  "Studio Component": {
+   "module": "Studio",
+   "path": "frappe/studio/doctype/studio_component/studio_component.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "after_rename",
+    "autoname",
+    "before_rename",
+    "before_validate",
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [
+    "get_usages",
+    "set_app"
+   ],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Studio Component Input": {
+   "module": "Studio",
+   "path": "frappe/studio/doctype/studio_component_input/studio_component_input.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Studio Page": {
+   "module": "Studio",
+   "path": "frappe/studio/doctype/studio_page/studio_page.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "after_insert",
+    "autoname",
+    "before_insert",
+    "before_validate",
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [
+    "get_copy",
+    "get_dependencies",
+    "publish",
+    "revert",
+    "save_draft",
+    "save_page_field",
+    "unpublish"
+   ],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Studio Page Resource": {
+   "module": "Studio",
+   "path": "frappe/studio/doctype/studio_page_resource/studio_page_resource.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Studio Page Variable": {
+   "module": "Studio",
+   "path": "frappe/studio/doctype/studio_page_variable/studio_page_variable.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Submission Queue": {
+   "module": "Core",
+   "path": "frappe/core/doctype/submission_queue/submission_queue.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "after_insert"
+   ],
+   "overrides": [
+    "insert"
+   ],
+   "whitelisted": [
+    "unlock_doc"
+   ],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Success Action": {
+   "module": "Core",
+   "path": "frappe/core/doctype/success_action/success_action.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "System Console": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/system_console/system_console.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "System Health Report": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/system_health_report/system_health_report.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 1,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [
+    "db_insert",
+    "db_update",
+    "delete",
+    "get_count",
+    "get_list",
+    "get_stats",
+    "load_from_db"
+   ],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "System Health Report Errors": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/system_health_report_errors/system_health_report_errors.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 1,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [
+    "db_insert",
+    "db_update",
+    "delete",
+    "load_from_db"
+   ],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "System Health Report Failing Jobs": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/system_health_report_failing_jobs/system_health_report_failing_jobs.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 1,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [
+    "db_insert",
+    "db_update",
+    "delete",
+    "load_from_db"
+   ],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "System Health Report Queue": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/system_health_report_queue/system_health_report_queue.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 1,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [
+    "db_insert",
+    "db_update",
+    "delete",
+    "load_from_db"
+   ],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "System Health Report Tables": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/system_health_report_tables/system_health_report_tables.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 1,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [
+    "db_insert",
+    "db_update",
+    "delete",
+    "load_from_db"
+   ],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "System Health Report Workers": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/system_health_report_workers/system_health_report_workers.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 1,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [
+    "db_insert",
+    "db_update",
+    "delete",
+    "load_from_db"
+   ],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "System Settings": {
+   "module": "Core",
+   "path": "frappe/core/doctype/system_settings/system_settings.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Tag": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/tag/tag.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Tag Link": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/tag_link/tag_link.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "get_permission_query_conditions",
+    "on_doctype_update"
+   ],
+   "perm_log": false
+  },
+  "ToDo": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/todo/todo.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "get_permission_query_conditions",
+    "has_permission",
+    "on_doctype_update"
+   ],
+   "perm_log": false
+  },
+  "Token Cache": {
+   "module": "Integrations",
+   "path": "frappe/integrations/doctype/token_cache/token_cache.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Top Bar Item": {
+   "module": "Website",
+   "path": "frappe/website/doctype/top_bar_item/top_bar_item.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Translation": {
+   "module": "Core",
+   "path": "frappe/core/doctype/translation/translation.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "UTM Campaign": {
+   "module": "Website",
+   "path": "frappe/website/doctype/utm_campaign/utm_campaign.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "before_save"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "UTM Medium": {
+   "module": "Website",
+   "path": "frappe/website/doctype/utm_medium/utm_medium.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "before_save"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "UTM Source": {
+   "module": "Website",
+   "path": "frappe/website/doctype/utm_source/utm_source.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "before_save"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Unhandled Email": {
+   "module": "Email",
+   "path": "frappe/email/doctype/unhandled_email/unhandled_email.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "User": {
+   "module": "Core",
+   "path": "frappe/core/doctype/user/user.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "after_insert",
+    "after_rename",
+    "autoname",
+    "before_insert",
+    "before_naming",
+    "before_rename",
+    "on_trash",
+    "on_update",
+    "onload",
+    "validate"
+   ],
+   "overrides": [
+    "db_insert"
+   ],
+   "whitelisted": [
+    "populate_role_profile_roles"
+   ],
+   "module_functions": [
+    "get_permission_query_conditions",
+    "has_permission"
+   ],
+   "perm_log": true
+  },
+  "User Document Type": {
+   "module": "Core",
+   "path": "frappe/core/doctype/user_document_type/user_document_type.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "User Email": {
+   "module": "Core",
+   "path": "frappe/core/doctype/user_email/user_email.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "User Group": {
+   "module": "Core",
+   "path": "frappe/core/doctype/user_group/user_group.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "after_insert",
+    "on_trash"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "User Group Member": {
+   "module": "Core",
+   "path": "frappe/core/doctype/user_group_member/user_group_member.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "User Invitation": {
+   "module": "Core",
+   "path": "frappe/core/doctype/user_invitation/user_invitation.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "after_insert",
+    "before_insert"
+   ],
+   "overrides": [],
+   "whitelisted": [
+    "cancel_invite",
+    "expire"
+   ],
+   "module_functions": [
+    "get_permission_query_conditions",
+    "has_permission"
+   ],
+   "perm_log": false
+  },
+  "User Permission": {
+   "module": "Core",
+   "path": "frappe/core/doctype/user_permission/user_permission.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": true
+  },
+  "User Role": {
+   "module": "Core",
+   "path": "frappe/core/doctype/user_role/user_role.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "User Role Profile": {
+   "module": "Core",
+   "path": "frappe/core/doctype/user_role_profile/user_role_profile.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "User Select Document Type": {
+   "module": "Core",
+   "path": "frappe/core/doctype/user_select_document_type/user_select_document_type.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "User Session Display": {
+   "module": "Core",
+   "path": "frappe/core/doctype/user_session_display/user_session_display.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 1,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [
+    "db_insert",
+    "db_update",
+    "delete",
+    "load_from_db"
+   ],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "User Social Login": {
+   "module": "Core",
+   "path": "frappe/core/doctype/user_social_login/user_social_login.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "User Type": {
+   "module": "Core",
+   "path": "frappe/core/doctype/user_type/user_type.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "User Type Module": {
+   "module": "Core",
+   "path": "frappe/core/doctype/user_type_module/user_type_module.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "User Workspaces": {
+   "module": "Core",
+   "path": "frappe/core/doctype/user_workspaces/user_workspaces.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Version": {
+   "module": "Core",
+   "path": "frappe/core/doctype/version/version.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "onload"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "on_doctype_update"
+   ],
+   "perm_log": false
+  },
+  "View Log": {
+   "module": "Core",
+   "path": "frappe/core/doctype/view_log/view_log.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Web Form": {
+   "module": "Website",
+   "path": "frappe/website/doctype/web_form/web_form.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "WebsiteGenerator"
+   ],
+   "hooks": [
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Web Form Field": {
+   "module": "Website",
+   "path": "frappe/website/doctype/web_form_field/web_form_field.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Web Form List Column": {
+   "module": "Website",
+   "path": "frappe/website/doctype/web_form_list_column/web_form_list_column.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Web Form Request": {
+   "module": "Website",
+   "path": "frappe/website/doctype/web_form_request/web_form_request.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "before_insert",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Web Page": {
+   "module": "Website",
+   "path": "frappe/website/doctype/web_page/web_page.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "WebsiteGenerator"
+   ],
+   "hooks": [
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Web Page Block": {
+   "module": "Website",
+   "path": "frappe/website/doctype/web_page_block/web_page_block.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Web Page View": {
+   "module": "Website",
+   "path": "frappe/website/doctype/web_page_view/web_page_view.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Web Template": {
+   "module": "Website",
+   "path": "frappe/website/doctype/web_template/web_template.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "before_save",
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Web Template Field": {
+   "module": "Website",
+   "path": "frappe/website/doctype/web_template_field/web_template_field.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Webhook": {
+   "module": "Integrations",
+   "path": "frappe/integrations/doctype/webhook/webhook.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "after_delete",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [
+    "preview_meets_condition",
+    "preview_request_body"
+   ],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Webhook Data": {
+   "module": "Integrations",
+   "path": "frappe/integrations/doctype/webhook_data/webhook_data.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Webhook Header": {
+   "module": "Integrations",
+   "path": "frappe/integrations/doctype/webhook_header/webhook_header.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Webhook Request Log": {
+   "module": "Integrations",
+   "path": "frappe/integrations/doctype/webhook_request_log/webhook_request_log.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Website Meta Tag": {
+   "module": "Website",
+   "path": "frappe/website/doctype/website_meta_tag/website_meta_tag.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Website Route Meta": {
+   "module": "Website",
+   "path": "frappe/website/doctype/website_route_meta/website_route_meta.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "autoname"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Website Route Redirect": {
+   "module": "Website",
+   "path": "frappe/website/doctype/website_route_redirect/website_route_redirect.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Website Script": {
+   "module": "Website",
+   "path": "frappe/website/doctype/website_script/website_script.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_update"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Website Settings": {
+   "module": "Website",
+   "path": "frappe/website/doctype/website_settings/website_settings.py",
+   "istable": 0,
+   "issingle": 1,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Website Sidebar": {
+   "module": "Website",
+   "path": "frappe/website/doctype/website_sidebar/website_sidebar.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Website Sidebar Item": {
+   "module": "Website",
+   "path": "frappe/website/doctype/website_sidebar_item/website_sidebar_item.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Website Slideshow": {
+   "module": "Website",
+   "path": "frappe/website/doctype/website_slideshow/website_slideshow.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Website Slideshow Item": {
+   "module": "Website",
+   "path": "frappe/website/doctype/website_slideshow_item/website_slideshow_item.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Website Theme": {
+   "module": "Website",
+   "path": "frappe/website/doctype/website_theme/website_theme.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [
+    "get_apps",
+    "set_as_default"
+   ],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Website Theme Ignore App": {
+   "module": "Website",
+   "path": "frappe/website/doctype/website_theme_ignore_app/website_theme_ignore_app.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Workflow": {
+   "module": "Workflow",
+   "path": "frappe/workflow/doctype/workflow/workflow.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Workflow Action": {
+   "module": "Workflow",
+   "path": "frappe/workflow/doctype/workflow_action/workflow_action.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "get_permission_query_conditions",
+    "has_permission",
+    "on_doctype_update"
+   ],
+   "perm_log": false
+  },
+  "Workflow Action Master": {
+   "module": "Workflow",
+   "path": "frappe/workflow/doctype/workflow_action_master/workflow_action_master.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Workflow Action Permitted Role": {
+   "module": "Workflow",
+   "path": "frappe/workflow/doctype/workflow_action_permitted_role/workflow_action_permitted_role.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Workflow Document State": {
+   "module": "Workflow",
+   "path": "frappe/workflow/doctype/workflow_document_state/workflow_document_state.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Workflow State": {
+   "module": "Workflow",
+   "path": "frappe/workflow/doctype/workflow_state/workflow_state.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Workflow Transition": {
+   "module": "Workflow",
+   "path": "frappe/workflow/doctype/workflow_transition/workflow_transition.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Workflow Transition Task": {
+   "module": "Workflow",
+   "path": "frappe/workflow/doctype/workflow_transition_task/workflow_transition_task.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Workflow Transition Tasks": {
+   "module": "Workflow",
+   "path": "frappe/workflow/doctype/workflow_transition_tasks/workflow_transition_tasks.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Workspace": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/workspace/workspace.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document",
+    "DeskViews"
+   ],
+   "hooks": [
+    "after_delete",
+    "after_insert",
+    "before_rename",
+    "before_validate",
+    "on_trash",
+    "on_update",
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [
+    "get_permission_query_conditions",
+    "has_permission"
+   ],
+   "perm_log": false
+  },
+  "Workspace Chart": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/workspace_chart/workspace_chart.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Workspace Custom Block": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/workspace_custom_block/workspace_custom_block.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Workspace Link": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/workspace_link/workspace_link.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Workspace Number Card": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/workspace_number_card/workspace_number_card.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Workspace Quick List": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/workspace_quick_list/workspace_quick_list.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Workspace Shortcut": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/workspace_shortcut/workspace_shortcut.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Workspace Sidebar": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/workspace_sidebar/workspace_sidebar.py",
+   "istable": 0,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [
+    "validate"
+   ],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  },
+  "Workspace Sidebar Item": {
+   "module": "Desk",
+   "path": "frappe/desk/doctype/workspace_sidebar_item/workspace_sidebar_item.py",
+   "istable": 1,
+   "issingle": 0,
+   "is_virtual": 0,
+   "is_submittable": 0,
+   "is_tree": 0,
+   "class_found": true,
+   "bases": [
+    "Document"
+   ],
+   "hooks": [],
+   "overrides": [],
+   "whitelisted": [],
+   "module_functions": [],
+   "perm_log": false
+  }
+ }
+}

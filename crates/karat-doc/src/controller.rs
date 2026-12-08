@@ -9,10 +9,17 @@
 //! - `Internal(&[Use::InternalInsert])`: `Version` (insert internal dari `save_version`; controller-nya hanya punya
 //!   `onload` dan helper diff) dan `Activity Log` (insert internal dari [`crate::activity_log`], `before_insert`/
 //!   `validate` di-port di sana).
-//! - `Unported`: selebihnya, dijawab D-4 (STUB S-DOC-01) sampai controller-nya di-port (M3/M6, SDK).
+//! - `Unported`: selebihnya, dijawab D-4 (STUB S-DOC-12) sampai controller-nya di-port (M4–M6, SDK).
 //!
-//! Tahap S1 M3 hanya menambah tipe kontrak (`docs/m3/interfaces.md` bagian 7) tanpa perubahan perilaku; dispatcher
-//! `run_method`, manifest controller inti, dan handler `doc_events` diisi tahap S6.
+//! - `Internal(&[Use::InternalInsert])` juga untuk `Deleted Document` (`add_to_deleted_document`: hanya
+//!   `db_insert`) dan `Comment` (feed `Deleted` dari `delete_doc.insert_feed`; event controller yang tidak kosong di
+//!   manifest tetap D-4 sampai di-port tahap hapus).
+//!
+//! Manifest controller inti ([`core_manifest`], `data/core_controllers.v16.63.1.json`, dibangkitkan
+//! `oracle/scripts/gen_core_controllers.py` dengan `ast` di Python container oracle) mencatat hook lifecycle yang
+//! badannya tidak kosong per DocType inti frappe. Dispatcher ([`crate::dispatch::run_method`]) memakainya untuk
+//! fail-closed per event (ADR 0004 butir 5, STUB S-DOC-12). Handler `doc_events["*"]` frappe didaftarkan
+//! [`crate::doc_events::register`] sebagai tabel no-op bersyarat (M3-D3).
 
 use crate::DocState;
 use karat_core::{BoxFuture, Ctx, DocMeta, FrappeResult};
@@ -170,7 +177,7 @@ pub enum Status {
     Ported(Arc<dyn DocController>),
     /// Hanya pemakaian internal tertentu.
     Internal(&'static [Use]),
-    /// Belum di-port: D-4 (S-DOC-01, M3: S-DOC-12).
+    /// Belum di-port: D-4 (S-DOC-12).
     Unported,
 }
 
@@ -221,11 +228,16 @@ impl std::fmt::Debug for ControllerRegistry {
 const INTERNAL_INSERT: &[Use] = &[Use::InternalInsert];
 
 impl ControllerRegistry {
-    /// Tabel status bawaan M3 (ADR 0004 butir 8). S1: perilaku M1/M2 (`Version`, `Activity Log` internal).
+    /// Tabel status bawaan M3 (ADR 0004 butir 8): `Version`, `Activity Log`, `Deleted Document`, dan `Comment`
+    /// berstatus `Internal` untuk insert internal, plus handler `doc_events["*"]` frappe
+    /// ([`crate::doc_events::register`]).
     pub fn builtin() -> Self {
         let mut reg = Self::default();
         reg.internal("Version", INTERNAL_INSERT)
-            .internal("Activity Log", INTERNAL_INSERT);
+            .internal("Activity Log", INTERNAL_INSERT)
+            .internal("Deleted Document", INTERNAL_INSERT)
+            .internal("Comment", INTERNAL_INSERT);
+        crate::doc_events::register(&mut reg);
         reg
     }
 
@@ -271,6 +283,159 @@ impl ControllerRegistry {
     pub fn doc_event_handler(&self, path: &str) -> Option<DocEventHandler> {
         self.doc_events.get(path).copied()
     }
+
+    /// DocType `Ported` beserta event yang diklaim controller-nya (uji manifest).
+    pub fn ported_events(&self) -> Vec<(&str, &'static [Event])> {
+        let mut out: Vec<_> = self
+            .ported
+            .iter()
+            .map(|(dt, c)| (dt.as_str(), c.events()))
+            .collect();
+        out.sort_by_key(|(dt, _)| *dt);
+        out
+    }
+
+    /// DocType `Internal` (uji manifest).
+    pub fn internal_doctypes(&self) -> Vec<&str> {
+        let mut out: Vec<_> = self.internal.keys().map(String::as_str).collect();
+        out.sort_unstable();
+        out
+    }
+}
+
+/// Satu DocType inti di manifest controller (ADR 0004 butir 3).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CoreController {
+    pub module: String,
+    /// Path modul controller relatif akar app (`frappe/core/doctype/.../x.py`).
+    pub path: String,
+    /// Kelas `doctype.replace(" ", "").replace("-", "")` ditemukan di modul.
+    pub class_found: bool,
+    /// Kelas dasar apa adanya (`ast.unparse`).
+    pub bases: Vec<String>,
+    /// Hook lifecycle yang badannya tidak kosong (nama [`Event::as_str`]).
+    pub hooks: Vec<String>,
+    /// Override method dasar `Document` (`db_insert`, `load_from_db`, ...).
+    pub overrides: Vec<String>,
+    /// Method kelas berdekorator `frappe.whitelist`.
+    pub whitelisted: Vec<String>,
+    /// Fungsi modul (`has_permission`, `get_permission_query_conditions`, `on_doctype_update`, ...).
+    pub module_functions: Vec<String>,
+    /// Kelas mendefinisikan `get_permission_log_options` (`permission_log.make_perm_log` aktif).
+    pub perm_log: bool,
+    pub istable: bool,
+    pub issingle: bool,
+    pub is_virtual: bool,
+}
+
+impl CoreController {
+    /// Event `ev` menjalankan logika controller: hook tidak kosong, atau kelas dasar selain `Document` (hook kelas
+    /// dasar tidak dipindai, jadi fail-closed).
+    pub fn has_hook(&self, ev: Event) -> bool {
+        self.bases.iter().any(|b| b != "Document") || self.hooks.iter().any(|h| h == ev.as_str())
+    }
+}
+
+/// Manifest controller inti frappe pada tag yang dipatok.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CoreManifest {
+    /// Tag upstream (`v16.63.1`).
+    pub upstream: String,
+    pub doctypes: HashMap<String, CoreController>,
+}
+
+impl CoreManifest {
+    pub fn get(&self, doctype: &str) -> Option<&CoreController> {
+        self.doctypes.get(doctype)
+    }
+}
+
+/// Isi `data/core_controllers.v16.63.1.json` (dibangkitkan `oracle/scripts/gen_core_controllers.py`).
+pub const CORE_MANIFEST_JSON: &str = include_str!("../data/core_controllers.v16.63.1.json");
+
+fn str_list(v: Option<&Json>) -> Result<Vec<String>, String> {
+    match v {
+        None => Ok(Vec::new()),
+        Some(Json::Array(items)) => items
+            .iter()
+            .map(|i| {
+                i.as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| format!("bukan string: {i}"))
+            })
+            .collect(),
+        Some(other) => Err(format!("bukan list: {other}")),
+    }
+}
+
+fn flag(v: Option<&Json>) -> bool {
+    match v {
+        Some(Json::Bool(b)) => *b,
+        Some(Json::Number(n)) => n.as_i64().is_some_and(|i| i != 0),
+        _ => false,
+    }
+}
+
+/// Parse manifest controller inti (format `gen_core_controllers.py`).
+pub fn parse_core_manifest(raw: &str) -> Result<CoreManifest, String> {
+    let root: Json = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let upstream = root
+        .get("upstream")
+        .and_then(Json::as_str)
+        .ok_or("manifest tanpa `upstream`")?
+        .to_owned();
+    let Some(Json::Object(dts)) = root.get("doctypes") else {
+        return Err("manifest tanpa `doctypes`".into());
+    };
+    let mut doctypes = HashMap::with_capacity(dts.len());
+    for (name, e) in dts {
+        let text = |k: &str| {
+            e.get(k)
+                .and_then(Json::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let entry = CoreController {
+            module: text("module"),
+            path: text("path"),
+            class_found: flag(e.get("class_found")),
+            bases: str_list(e.get("bases")).map_err(|m| format!("{name}.bases: {m}"))?,
+            hooks: str_list(e.get("hooks")).map_err(|m| format!("{name}.hooks: {m}"))?,
+            overrides: str_list(e.get("overrides"))
+                .map_err(|m| format!("{name}.overrides: {m}"))?,
+            whitelisted: str_list(e.get("whitelisted"))
+                .map_err(|m| format!("{name}.whitelisted: {m}"))?,
+            module_functions: str_list(e.get("module_functions"))
+                .map_err(|m| format!("{name}.module_functions: {m}"))?,
+            perm_log: flag(e.get("perm_log")),
+            istable: flag(e.get("istable")),
+            issingle: flag(e.get("issingle")),
+            is_virtual: flag(e.get("is_virtual")),
+        };
+        for h in &entry.hooks {
+            if Event::from_name(h).is_none() {
+                return Err(format!("{name}: hook tidak dikenal {h}"));
+            }
+        }
+        doctypes.insert(name.clone(), entry);
+    }
+    Ok(CoreManifest { upstream, doctypes })
+}
+
+static CORE_MANIFEST: OnceLock<Result<CoreManifest, String>> = OnceLock::new();
+
+/// Manifest controller inti (di-parse sekali per proses).
+pub fn core_manifest() -> FrappeResult<&'static CoreManifest> {
+    CORE_MANIFEST
+        .get_or_init(|| parse_core_manifest(CORE_MANIFEST_JSON))
+        .as_ref()
+        .map_err(|e| karat_core::FrappeError::internal(format!("manifest controller inti: {e}")))
+}
+
+/// Event `ev` DocType inti `doctype` menjalankan logika controller Python. DocType yang tidak ada di manifest
+/// (bukan DocType inti frappe) dianggap punya hook (fail-closed, ADR 0004 butir 5).
+pub fn core_hook(doctype: &str, ev: Event) -> FrappeResult<bool> {
+    Ok(core_manifest()?.get(doctype).is_none_or(|c| c.has_hook(ev)))
 }
 
 static REGISTRY: OnceLock<ControllerRegistry> = OnceLock::new();
@@ -301,7 +466,9 @@ pub fn is_plain(meta: &DocMeta, use_: Use) -> bool {
 ///   `Error: No module named '<paket>'`.
 /// - `scrub` sama (beda huruf): kelas tidak ada -> `ImportError(doctype)`.
 ///
-/// DocType kustom memakai `Document` tanpa import dan nama apa adanya (D-4, STUB S-DOC-01).
+/// DocType kustom memakai `Document` tanpa import dan nama apa adanya (D-4, STUB S-DOC-12: perilakunya bergantung
+/// pada nama yang diminta di setiap pemakaian `doc.doctype` berikutnya, tidak direkam karena oracle tidak punya
+/// DocType kustom dan membuatnya butuh DDL).
 pub async fn check_requested_name(
     ctx: &mut karat_core::Ctx,
     requested: &str,
@@ -313,7 +480,7 @@ pub async fn check_requested_name(
         return Ok(());
     }
     if meta.custom() {
-        // STUB S-DOC-01: DocType kustom diminta dengan nama beda huruf/spasi (upstream memakai nama itu apa adanya).
+        // STUB S-DOC-12: DocType kustom diminta dengan nama beda huruf/spasi (upstream memakai nama itu apa adanya).
         return Err(FrappeError::not_implemented(format!(
             "DocType kustom {} diminta sebagai {requested:?}",
             meta.name
@@ -370,7 +537,7 @@ mod tests {
         assert_eq!(Event::from_name("_validate"), None);
     }
 
-    /// Status bawaan sama dengan `is_plain` M1/M2 (refactor tanpa perubahan perilaku).
+    /// Status bawaan: aturan `is_plain` M1/M2, ditambah `Deleted Document` dan `Comment` `Internal` (M3-D2).
     #[test]
     fn status_bawaan_sama_dengan_m2() {
         let reg = ControllerRegistry::builtin();
@@ -396,6 +563,16 @@ mod tests {
             assert_eq!(reg.status(&version).allows(u), u == Use::InternalInsert);
             assert_eq!(reg.status(&activity).allows(u), u == Use::InternalInsert);
         }
+        for dt in ["Deleted Document", "Comment"] {
+            let m = meta(dt, "Core", false, false);
+            for u in all {
+                assert_eq!(reg.status(&m).allows(u), u == Use::InternalInsert, "{dt}");
+            }
+        }
+        assert_eq!(
+            reg.internal_doctypes(),
+            vec!["Activity Log", "Comment", "Deleted Document", "Version"]
+        );
         assert!(matches!(reg.status(&user), Status::Unported));
         assert!(matches!(reg.status(&fixture), Status::Plain));
         assert!(is_plain(&fixture, Use::Save));

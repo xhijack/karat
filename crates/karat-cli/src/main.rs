@@ -46,6 +46,8 @@ struct ServeArgs {
 /// Semua crate fitur mendaftarkan method, lapisan sesi, dan halaman web.
 fn registry() -> Registry {
     let mut reg = Registry::new();
+    // M3-D2: registri controller karat-doc (ADR 0004); sudah terpasang bila registry() dipanggil ulang (uji).
+    let _ = karat_doc::controller::install(karat_doc::controller::ControllerRegistry::builtin());
     karat_sdk::register(&mut reg);
     karat_auth::register(&mut reg);
     // M2-D7: Activity Log login/logout (karat-auth) ditulis karat-doc lewat jembatan AuthEvents.

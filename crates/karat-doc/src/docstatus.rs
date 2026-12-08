@@ -1,0 +1,431 @@
+//! `docstatus` dan transisinya (FR-DOC-1, FR-DOC-3, M3-D6): `frappe/model/docstatus.py:DocStatus`, properti
+//! `Document.docstatus` (`model/document.py` 2736–2751: `DocStatus(value or 0)`), dan
+//! `Document.check_docstatus_transition` (1394–1432).
+//!
+//! `DocStatus` adalah subkelas `int`, jadi koersinya `int()` Python, bukan `cint`: `"abc"`/`"1.0"` 500 `ValueError`,
+//! spasi di tepi, tanda, dan `_` di antara digit diterima, float dipotong, bool 0/1, list/dict `TypeError`.
+//!
+//! Juga `Document.validate_update_after_submit` (`document.py` 1451–1464, `_validate_update_after_submit`
+//! 3396–3431) untuk aksi `update_after_submit` (plan S6; interfaces.md menyebut `validate::`, S10 boleh
+//! memindahkannya tanpa mengubah perilaku).
+
+use crate::flags::Action;
+use crate::validate::{self, PyDatetime};
+use crate::{DocState, Metas, num, pyval};
+use karat_core::messages::MsgPrint;
+use karat_core::pyrepr::{PyArg, py_repr_str, py_str_exc_args};
+use karat_core::{Ctx, DocMeta, Document, ExcType, FrappeError, FrappeResult, Value};
+use serde_json::Value as Json;
+
+/// `DocStatus(value or 0)` dengan semantik `int()` Python (M3-D6).
+pub fn docstatus_from_value(v: &Value) -> FrappeResult<i64> {
+    if !crate::pyval::truthy(v) {
+        // `value or 0`.
+        return Ok(0);
+    }
+    match v {
+        Value::Int(i) => Ok(*i),
+        Value::Float(f) => float_to_int(*f),
+        Value::Str(s) | Value::Json(Json::String(s)) => int_from_str(s),
+        Value::Json(Json::Bool(b)) => Ok(i64::from(*b)),
+        Value::Json(Json::Number(n)) => match n.as_i64() {
+            Some(i) => Ok(i),
+            None => float_to_int(n.as_f64().unwrap_or(0.0)),
+        },
+        Value::Json(Json::Array(_)) => Err(type_error("list")),
+        Value::Json(Json::Object(_)) => Err(type_error("dict")),
+        Value::Json(Json::Null) | Value::Null => Ok(0),
+        Value::Date(_) => Err(type_error("datetime.date")),
+        Value::Datetime(_) => Err(type_error("datetime.datetime")),
+        Value::Time(_) => Err(type_error("datetime.timedelta")),
+    }
+}
+
+fn type_error(tp: &str) -> FrappeError {
+    FrappeError::new(
+        ExcType::TypeError,
+        format!(
+            "int() argument must be a string, a bytes-like object or a real number, not '{tp}'"
+        ),
+    )
+}
+
+/// `int(float)`: dipotong ke arah nol.
+fn float_to_int(f: f64) -> FrappeResult<i64> {
+    if f.is_nan() {
+        return Err(FrappeError::new(
+            ExcType::ValueError,
+            "cannot convert float NaN to integer",
+        ));
+    }
+    let t = f.trunc();
+    if t.is_infinite() || t.abs() >= 9.223_372_036_854_776e18 {
+        return Err(invalid_docstatus_big(&format!("{t:.0}")));
+    }
+    // Rentang sudah diperiksa di atas.
+    #[allow(clippy::cast_possible_truncation)]
+    Ok(t as i64)
+}
+
+/// Nilai di luar i64 tidak pernah 0/1/2, jadi berakhir di `ValidationError(("Invalid docstatus", n))`; Karat
+/// melemparnya saat koersi (urutan lain upstream tidak terlihat untuk nilai ini).
+fn invalid_docstatus_big(digits: &str) -> FrappeError {
+    FrappeError::new(
+        ExcType::ValidationError,
+        format!("('Invalid docstatus', {digits})"),
+    )
+}
+
+/// `int(str)` basis 10 (`Objects/longobject.c:PyLong_FromString`): spasi di tepi dibuang, satu tanda opsional,
+/// digit ASCII dengan `_` tunggal di antara digit. Digit Unicode non-ASCII tidak didukung (dijawab `ValueError`
+/// seperti teks tidak sah; upstream menerimanya, tidak terjangkau Desk).
+fn int_from_str(s: &str) -> FrappeResult<i64> {
+    let invalid = || {
+        FrappeError::new(
+            ExcType::ValueError,
+            format!("invalid literal for int() with base 10: {}", py_repr_str(s)),
+        )
+    };
+    let t = s.trim_matches(|c: char| c.is_whitespace());
+    let (neg, digits) = match t.as_bytes().first() {
+        Some(b'-') => (true, &t[1..]),
+        Some(b'+') => (false, &t[1..]),
+        _ => (false, t),
+    };
+    if digits.is_empty()
+        || digits.starts_with('_')
+        || digits.ends_with('_')
+        || digits.contains("__")
+    {
+        return Err(invalid());
+    }
+    let clean: String = digits.chars().filter(|c| *c != '_').collect();
+    if !clean.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(invalid());
+    }
+    let trimmed = clean.trim_start_matches('0');
+    let text = if trimmed.is_empty() { "0" } else { trimmed };
+    let signed = if neg && text != "0" {
+        format!("-{text}")
+    } else {
+        text.to_owned()
+    };
+    signed
+        .parse::<i64>()
+        .map_err(|_| invalid_docstatus_big(&signed))
+}
+
+/// `frappe.ValidationError(_("Invalid docstatus"), self.docstatus)`: dua argumen, jadi `str(exc)` berupa repr tuple
+/// dan tidak ada `_server_messages`.
+pub fn invalid_docstatus(n: i64) -> FrappeError {
+    FrappeError::new(
+        ExcType::ValidationError,
+        py_str_exc_args(&[PyArg::from("Invalid docstatus"), PyArg::from(n)]),
+    )
+}
+
+/// Hasil tabel transisi (`check_docstatus_transition(to_docstatus)` dengan `self.docstatus` = `current`): aksi dan
+/// jenis izin transisi yang harus dicek (`_check_transition_permission`).
+pub fn transition(to: i64, current: i64) -> FrappeResult<(Action, Option<&'static str>)> {
+    match to {
+        0 => match current {
+            0 => Ok((Action::Save, None)),
+            1 => Ok((Action::Submit, Some("submit"))),
+            2 => Err(FrappeError::new(
+                ExcType::DocstatusTransitionError,
+                "Cannot change docstatus from 0 (Draft) to 2 (Cancelled)",
+            )),
+            n => Err(invalid_docstatus(n)),
+        },
+        1 => match current {
+            1 => Ok((Action::UpdateAfterSubmit, Some("submit"))),
+            2 => Ok((Action::Cancel, Some("cancel"))),
+            0 => Err(FrappeError::new(
+                ExcType::DocstatusTransitionError,
+                "Cannot change docstatus from 1 (Submitted) to 0 (Draft)",
+            )),
+            n => Err(invalid_docstatus(n)),
+        },
+        2 => Err(FrappeError::new(
+            ExcType::ValidationError,
+            "Cannot edit cancelled document",
+        )),
+        // Docstatus lama di luar 0..2 tidak cocok dengan cabang mana pun: tanpa aksi baru (`_action` tetap).
+        _ => Ok((Action::Save, None)),
+    }
+}
+
+/// `to_docstatus` lama di luar 0..2 (`check_docstatus_transition` tidak masuk cabang mana pun).
+pub fn transition_is_noop(to: i64) -> bool {
+    !(0..=2).contains(&to)
+}
+
+/// `cast_fieldtype(df.fieldtype, value)` (`utils/data.py` 1022–1059) untuk nilai baru di UAS. `getdate(None)` dan
+/// `get_datetime(None)` memberi tanggal/waktu sekarang.
+fn cast_fieldtype(ctx: &Ctx, fieldtype: &str, v: &Value) -> FrappeResult<Value> {
+    Ok(match fieldtype {
+        "Currency" | "Float" | "Percent" => Value::Float(num::flt(v)),
+        "Int" | "Check" => Value::Int(num::cint(v)),
+        "Data" | "Text" | "Small Text" | "Long Text" | "Text Editor" | "Select" | "Link"
+        | "Dynamic Link" => Value::Str(pyval::cstr(v)),
+        "Date" | "Datetime" => {
+            let dt = if pyval::truthy(v) {
+                match validate::get_datetime(v)? {
+                    Some(PyDatetime::Naive(dt)) => dt,
+                    Some(PyDatetime::Aware(..)) => {
+                        // STUB S-DOC-12: datetime ber-zona di update after submit.
+                        return Err(FrappeError::not_implemented(
+                            "update_after_submit dengan datetime ber-zona",
+                        ));
+                    }
+                    None => return Ok(Value::Null),
+                }
+            } else {
+                ctx.now()?
+            };
+            if fieldtype == "Date" {
+                Value::Date(dt.date())
+            } else {
+                Value::Datetime(dt)
+            }
+        }
+        _ => v.clone(),
+    })
+}
+
+/// `str(x)` Python untuk pesan UAS (`frappe.bold`): None -> `None`, float repr, timedelta `H:MM:SS`.
+fn py_str(v: &Value) -> FrappeResult<String> {
+    Ok(match v {
+        Value::Null | Value::Json(Json::Null) => "None".into(),
+        Value::Time(td) => crate::serialize::py_str_timedelta(*td),
+        Value::Json(j @ (Json::Array(_) | Json::Object(_))) => match pyval::py_repr_json(j) {
+            Some(s) => s,
+            None => {
+                // STUB S-DOC-12: repr Python list/dict non-ASCII di pesan update after submit.
+                return Err(FrappeError::not_implemented(
+                    "update_after_submit dengan repr non-ASCII",
+                ));
+            }
+        },
+        other => pyval::cstr(other),
+    })
+}
+
+/// Satu dokumen (induk atau baris child) `_validate_update_after_submit`. `db` = `frappe.get_doc(...)` dokumen ini
+/// dari DB (dimuat `FOR UPDATE` oleh `check_if_latest` di transaksi yang sama).
+fn validate_one(
+    ctx: &mut Ctx,
+    doc: &Document,
+    meta: &DocMeta,
+    metas: &Metas,
+    db: &Document,
+) -> FrappeResult<()> {
+    let keys = crate::as_dict(doc, metas, crate::AsDict::default())?;
+    for key in keys.keys() {
+        let Some(df) = meta.get_field(key) else {
+            continue;
+        };
+        if df.truthy("allow_on_submit") || df.truthy("is_virtual") {
+            continue;
+        }
+        let is_table = karat_core::meta::is_table_fieldtype(df.fieldtype());
+        let (self_value, db_value) = if is_table {
+            let cur = doc.children.get(key).map_or(0, Vec::len);
+            let old = db.children.get(key).map_or(0, Vec::len);
+            if cur == 0 && old == 0 {
+                continue;
+            }
+            (Value::Int(cur as i64), Value::Int(old as i64))
+        } else {
+            let cur = doc.get(key).cloned().unwrap_or(Value::Null);
+            let old = db.get(key).cloned().unwrap_or(Value::Null);
+            if !pyval::truthy(&cur) && !pyval::truthy(&old) {
+                continue;
+            }
+            (cast_fieldtype(ctx, df.fieldtype(), &cur)?, old)
+        };
+        if pyval::py_eq(&self_value, &db_value) {
+            continue;
+        }
+        let row = if doc.get("parent").is_some_and(pyval::truthy) {
+            format!(
+                "Row #{}:",
+                pyval::cstr(doc.get("idx").unwrap_or(&Value::Null))
+            )
+        } else {
+            String::new()
+        };
+        let label = df
+            .get_str("label")
+            .map_or_else(|| "None".to_owned(), str::to_owned);
+        let msg = format!(
+            "{row} Not allowed to change {} after submission from {} to {}",
+            validate::bold(&label),
+            validate::bold(&py_str(&db_value)?),
+            validate::bold(&py_str(&self_value)?)
+        );
+        return Err(ctx.throw_with(
+            MsgPrint::new(msg)
+                .raise(ExcType::UpdateAfterSubmitError)
+                .title("Cannot Update After Submit")
+                .indicator("red"),
+        ));
+    }
+    Ok(())
+}
+
+/// `Document.validate_update_after_submit()`: induk, lalu tiap baris child (baris baru di tabel `allow_on_submit`
+/// dilewati). `flags.ignore_validate_update_after_submit` melewati semuanya.
+pub fn validate_update_after_submit(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
+    if st.flags.ignore_validate_update_after_submit {
+        return Ok(());
+    }
+    let Some(before) = st.doc_before_save.as_ref() else {
+        return Err(FrappeError::internal(
+            "validate_update_after_submit tanpa doc_before_save",
+        ));
+    };
+    let meta = st.metas.parent.clone();
+    validate_one(ctx, &st.doc, &meta, &st.metas, before)?;
+    for (field, rows) in &st.doc.children {
+        let table_df = meta.get_field(field);
+        let allow = table_df.is_some_and(|df| df.truthy("allow_on_submit"));
+        let child_dt = table_df.and_then(|df| df.options()).unwrap_or_default();
+        let child_meta = st.metas.meta_of(child_dt)?.clone();
+        for row in rows {
+            let new = row.get("__islocal").is_some_and(pyval::truthy);
+            if new && allow {
+                continue;
+            }
+            let name = pyval::cstr(row.get("name").unwrap_or(&Value::Null));
+            let old = before.children.get(field).and_then(|r| {
+                r.iter()
+                    .find(|d| d.get("name").map(pyval::cstr) == Some(name.clone()))
+            });
+            let Some(old) = old else {
+                return Err(crate::load::not_found(ctx, child_dt, &name));
+            };
+            validate_one(ctx, row, &child_meta, &st.metas, old)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn ds(v: Value) -> Result<i64, (ExcType, String)> {
+        docstatus_from_value(&v).map_err(|e| (e.exc, e.message.clone()))
+    }
+
+    #[test]
+    fn koersi_int_python() {
+        assert_eq!(ds(Value::Null), Ok(0));
+        assert_eq!(ds(Value::from("")), Ok(0));
+        assert_eq!(ds(Value::Int(1)), Ok(1));
+        assert_eq!(ds(Value::Float(1.7)), Ok(1));
+        assert_eq!(ds(Value::Float(-1.7)), Ok(-1));
+        assert_eq!(ds(Value::Json(json!(true))), Ok(1));
+        assert_eq!(ds(Value::Json(json!(false))), Ok(0));
+        assert_eq!(ds(Value::from(" 1 ")), Ok(1));
+        assert_eq!(ds(Value::from("+2")), Ok(2));
+        assert_eq!(ds(Value::from("-0")), Ok(0));
+        assert_eq!(ds(Value::from("0_1")), Ok(1));
+        assert_eq!(ds(Value::from("007")), Ok(7));
+        assert_eq!(ds(Value::Json(json!([]))), Ok(0));
+        assert_eq!(ds(Value::Json(json!(3))), Ok(3));
+    }
+
+    #[test]
+    fn koersi_gagal() {
+        assert_eq!(
+            ds(Value::from("abc")),
+            Err((
+                ExcType::ValueError,
+                "invalid literal for int() with base 10: 'abc'".into()
+            ))
+        );
+        assert_eq!(
+            ds(Value::from("1.0")).map_err(|e| e.1),
+            Err("invalid literal for int() with base 10: '1.0'".into())
+        );
+        for bad in ["_1", "1_", "1__0", "--1", " ", "1 0", "٣"] {
+            assert_eq!(
+                ds(Value::from(bad)).map_err(|e| e.0),
+                Err(ExcType::ValueError),
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            ds(Value::Json(json!([1]))),
+            Err((
+                ExcType::TypeError,
+                "int() argument must be a string, a bytes-like object or a real number, not 'list'"
+                    .into()
+            ))
+        );
+        assert_eq!(
+            ds(Value::from("99999999999999999999")),
+            Err((
+                ExcType::ValidationError,
+                "('Invalid docstatus', 99999999999999999999)".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn tabel_transisi() {
+        assert_eq!(transition(0, 0).ok(), Some((Action::Save, None)));
+        assert_eq!(
+            transition(0, 1).ok(),
+            Some((Action::Submit, Some("submit")))
+        );
+        assert_eq!(
+            transition(1, 1).ok(),
+            Some((Action::UpdateAfterSubmit, Some("submit")))
+        );
+        assert_eq!(
+            transition(1, 2).ok(),
+            Some((Action::Cancel, Some("cancel")))
+        );
+        let err = |to, cur| {
+            transition(to, cur)
+                .err()
+                .map(|e| (e.exc, e.message.clone()))
+        };
+        assert_eq!(
+            err(0, 2),
+            Some((
+                ExcType::DocstatusTransitionError,
+                "Cannot change docstatus from 0 (Draft) to 2 (Cancelled)".into()
+            ))
+        );
+        assert_eq!(
+            err(1, 0),
+            Some((
+                ExcType::DocstatusTransitionError,
+                "Cannot change docstatus from 1 (Submitted) to 0 (Draft)".into()
+            ))
+        );
+        for cur in [0, 1, 2, 3] {
+            assert_eq!(
+                err(2, cur),
+                Some((
+                    ExcType::ValidationError,
+                    "Cannot edit cancelled document".into()
+                ))
+            );
+        }
+        assert_eq!(
+            err(0, 3),
+            Some((ExcType::ValidationError, "('Invalid docstatus', 3)".into()))
+        );
+        assert_eq!(
+            err(1, -1),
+            Some((ExcType::ValidationError, "('Invalid docstatus', -1)".into()))
+        );
+        assert!(transition_is_noop(5) && !transition_is_noop(2));
+    }
+}
