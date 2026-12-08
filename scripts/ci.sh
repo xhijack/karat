@@ -115,12 +115,40 @@ stage_oracle() {
 }
 stage_e2e-oracle() { make e2e TARGET=oracle; }
 # Skenario wajib lulus terhadap oracle (self-check) dan dipakai menilai Karat (oracle vs Karat).
-stage_difftest-self() { scripts/difftest.sh --self-check --property "$PROPERTY_SELF_CASES"; }
+# Self-check memulihkan oracle dan menyiapkan DB pristine lebih dulu (DIFFTEST_RESTORE=all): skenario
+# `isolation: reset` (H8) berjalan berurutan dengan reset; tanpa pemulihan hasilnya TIDAK-DIJALANKAN (gagal).
+stage_difftest-self() {
+  DIFFTEST_RESTORE=all scripts/difftest.sh --self-check --property "$PROPERTY_SELF_CASES"
+}
+# Nomor milestone gerbang (M3 -> 3).
+milestone_num() { local m="${MILESTONE#M}"; [[ "$m" =~ ^[0-9]+$ ]] && echo "$m" || echo 0; }
+# history_line NAMA HASIL: baris tambahan target/ci/history.tsv untuk bagian tahap (uji paralel, bolak-balik).
+history_line() { printf '%s\t%s\t%s\t%s\t-\n' "$stamp" "$rev" "$1" "$2" >>target/ci/history.tsv; }
+# Tahap difftest (docs/m3/plan.md S4). Sejak gerbang M3:
+#  1. restore_oracle + ensure_pristine_db, 2. self-check, 3. pulihkan lagi oracle dan DB Karat, 4. oracle vs Karat
+#  + dbdiff penuh, 5. uji paralel P1-P4 oracle dan Karat (P1 bergerbang), 6. Karat dihentikan (difftest.sh),
+#  7. uji bolak-balik DB karat_difftest. Sebelum M3: langkah 1-4 tanpa dbdiff penuh.
 stage_difftest() {
   local rc=0
   ensure_karat_redis
-  scripts/difftest.sh --self-check --property "$PROPERTY_SELF_CASES" || rc=1
-  scripts/difftest.sh --milestone "$MILESTONE" --property "$PROPERTY_CASES" || rc=1
+  DIFFTEST_RESTORE=all scripts/difftest.sh --self-check --property "$PROPERTY_SELF_CASES" || rc=1
+  if [ "$(milestone_num)" -ge 3 ]; then
+    local par="$logdir/parallel.tsv" r
+    : >"$par"
+    DIFFTEST_RESTORE=all DIFFTEST_FULL_DBDIFF=1 DIFFTEST_PARALLEL="p1 p2 p3 p4" DIFFTEST_PARALLEL_OUT="$par" \
+      scripts/difftest.sh --milestone "$MILESTONE" --property "$PROPERTY_CASES" || rc=1
+    while IFS=$'\t' read -r v t r; do
+      history_line "difftest:parallel-$v-$t" "$([ "$r" = LULUS ] && echo ok || echo GAGAL)"
+    done <"$par"
+    if ROUNDTRIP_LOG_DIR="$logdir/roundtrip" scripts/roundtrip.sh "${DIFFTEST_DB:-karat_difftest}"; then
+      history_line difftest:roundtrip ok
+    else
+      history_line difftest:roundtrip GAGAL
+      rc=1
+    fi
+  else
+    scripts/difftest.sh --milestone "$MILESTONE" --property "$PROPERTY_CASES" || rc=1
+  fi
   return "$rc"
 }
 stage_e2e-karat() {

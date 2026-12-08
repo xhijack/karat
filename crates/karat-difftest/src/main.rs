@@ -654,7 +654,7 @@ fn reset_setup(
     let oracle_side = |o: &Option<MySqlConnectOptions>| -> Result<ResetSide, String> {
         if !allow_oracle {
             return Err(
-                "oracle hidup: pemulihan oracle tidak diizinkan (butuh DIFFTEST_RESTORE=all / DIFFTEST_RESET=all)"
+                "oracle hidup, pemulihan tidak diizinkan (butuh DIFFTEST_RESTORE=all / DIFFTEST_RESET=all)"
                     .to_owned(),
             );
         }
@@ -831,4 +831,34 @@ fn run_parallel(args: &ParallelArgs) -> anyhow::Result<bool> {
         }
     }
     Ok(ok)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn loader_skips_dbdiff_rules_and_collects_broken_files() {
+        let dir = std::env::temp_dir().join(format!("karat-difftest-load-{}", std::process::id()));
+        for d in ["read", "write", "property"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        let ok = "name: read/a\nsteps:\n  - name: x\n    request: { method: GET, path: /x }\n    expect_same: [status]\n";
+        std::fs::write(dir.join("read/a.yaml"), ok).unwrap();
+        std::fs::write(dir.join("write/dbdiff.yaml"), "tables: {}\n").unwrap();
+        std::fs::write(dir.join("write/b.yaml"), "name: write/b\nsteps: [ {\n").unwrap();
+        std::fs::write(dir.join("property/filters.yaml"), "seed: x\n").unwrap();
+        let (loaded, broken) = load_scenarios(&dir).unwrap();
+        let rels: Vec<&str> = loaded.iter().map(|l| l.rel.as_str()).collect();
+        assert_eq!(rels, ["read/a"]);
+        assert_eq!(broken.len(), 1);
+        assert_eq!(broken[0].0, "write/b");
+        assert!(
+            broken[0].1.contains("skenario tidak valid"),
+            "{}",
+            broken[0].1
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

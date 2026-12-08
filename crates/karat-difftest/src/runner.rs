@@ -604,7 +604,12 @@ impl Runner {
         let need: &[usize] = if self.cfg.self_check { &[0] } else { &[0, 1] };
         for &i in need {
             if let Err(why) = &r.sides[i] {
-                return Err(why.clone());
+                let label = if i == 0 {
+                    &self.cfg.a.label
+                } else {
+                    &self.cfg.b.label
+                };
+                return Err(format!("di {label}: {why}"));
             }
         }
         Ok(())
@@ -2429,7 +2434,7 @@ steps:
         // Oracle hidup tanpa izin pemulihan (DIFFTEST_RESET=karat): sisi oracle ditolak dengan alasannya.
         let mut opts = test_opts(None, None);
         let mut setup = reset_setup(&n, &log, Ok(()));
-        setup.sides[0] = Err("oracle hidup: pemulihan oracle tidak diizinkan".into());
+        setup.sides[0] = Err("oracle hidup, pemulihan tidak diizinkan".into());
         opts.reset = Some(setup);
         let (_, r) = run_with(
             counter_server("A", n.clone(), log.clone()),
@@ -2443,7 +2448,7 @@ steps:
         assert_eq!(
             r.setup_error.as_deref(),
             Some(
-                "TIDAK-DIJALANKAN: isolation: reset oracle hidup: pemulihan oracle tidak diizinkan"
+                "TIDAK-DIJALANKAN: isolation: reset di oracle: oracle hidup, pemulihan tidak diizinkan"
             )
         );
         assert!(log.lock().unwrap().is_empty());
