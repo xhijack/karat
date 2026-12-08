@@ -98,6 +98,7 @@ S5	crates/karat-core/tests/html_oracle.rs
 S5	crates/karat-core/tests/data/*
 S5	crates/karat-core/tests/gen_html_oracle.py
 S5	crates/karat-core/tests/json_oracle.rs	hanya uji clean_html (S-HTTP-15); ditambah orchestrator atas permintaan S5
+S5	crates/karat-core/src/error.rs	hanya varian builtin RuntimeError dan RecursionError (is_json -> json.loads, RecursionError 500); ditambah orchestrator
 S5	crates/karat-doc/src/validate.rs	hanya pemindahan strip_html ke karat_core::html
 S5	crates/karat-doc/src/activity_log.rs	hanya pemanggil strip_html
 S5	Cargo.toml	satu-satunya pemilik dependency M3
