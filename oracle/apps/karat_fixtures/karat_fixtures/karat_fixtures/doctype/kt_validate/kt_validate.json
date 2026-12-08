@@ -1,0 +1,366 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-08 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "title",
+  "kt_simple",
+  "simple_title",
+  "simple_status",
+  "simple_notes",
+  "simple_notes_text",
+  "column_break_defaults",
+  "posting_date",
+  "posting_dt",
+  "start_time",
+  "duration",
+  "requested_by",
+  "rate",
+  "priority",
+  "section_break_rules",
+  "code",
+  "fixed_on",
+  "qty",
+  "ratio",
+  "currency",
+  "price",
+  "big_count",
+  "raw_html",
+  "markdown",
+  "column_break_data",
+  "email",
+  "person_name",
+  "phone",
+  "website",
+  "iban",
+  "titled",
+  "section_break_access",
+  "remarks",
+  "level1_note",
+  "level2_note",
+  "masked_note",
+  "section_break_tables",
+  "items",
+  "tags",
+  "fixed_tags",
+  "amended_from"
+ ],
+ "fields": [
+  {
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Title",
+   "reqd": 1
+  },
+  {
+   "fieldname": "kt_simple",
+   "fieldtype": "Link",
+   "label": "KT Simple",
+   "options": "KT Simple"
+  },
+  {
+   "fetch_from": "kt_simple.title",
+   "fieldname": "simple_title",
+   "fieldtype": "Data",
+   "label": "Simple Title"
+  },
+  {
+   "fetch_from": "kt_simple.status",
+   "fetch_if_empty": 1,
+   "fieldname": "simple_status",
+   "fieldtype": "Data",
+   "label": "Simple Status"
+  },
+  {
+   "fetch_from": "kt_simple.notes",
+   "fieldname": "simple_notes",
+   "fieldtype": "Data",
+   "label": "Simple Notes"
+  },
+  {
+   "fetch_from": "kt_simple.notes",
+   "fieldname": "simple_notes_text",
+   "fieldtype": "Small Text",
+   "label": "Simple Notes Text"
+  },
+  {
+   "fieldname": "column_break_defaults",
+   "fieldtype": "Column Break",
+   "label": "Defaults"
+  },
+  {
+   "default": "Today",
+   "fieldname": "posting_date",
+   "fieldtype": "Date",
+   "label": "Posting Date"
+  },
+  {
+   "default": "now",
+   "fieldname": "posting_dt",
+   "fieldtype": "Datetime",
+   "label": "Posting Datetime"
+  },
+  {
+   "default": "Now",
+   "fieldname": "start_time",
+   "fieldtype": "Time",
+   "label": "Start Time"
+  },
+  {
+   "fieldname": "duration",
+   "fieldtype": "Duration",
+   "label": "Duration"
+  },
+  {
+   "default": "__user",
+   "fieldname": "requested_by",
+   "fieldtype": "Link",
+   "label": "Requested By",
+   "options": "User"
+  },
+  {
+   "default": ":KT Simple",
+   "fieldname": "rate",
+   "fieldtype": "Currency",
+   "label": "Rate"
+  },
+  {
+   "fieldname": "priority",
+   "fieldtype": "Select",
+   "label": "Priority",
+   "options": "Low\nMedium\nHigh"
+  },
+  {
+   "fieldname": "section_break_rules",
+   "fieldtype": "Section Break",
+   "label": "Rules"
+  },
+  {
+   "fieldname": "code",
+   "fieldtype": "Data",
+   "label": "Code",
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "fixed_on",
+   "fieldtype": "Date",
+   "label": "Fixed On",
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "qty",
+   "fieldtype": "Float",
+   "label": "Qty",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "ratio",
+   "fieldtype": "Float",
+   "label": "Ratio",
+   "precision": "2"
+  },
+  {
+   "fieldname": "currency",
+   "fieldtype": "Link",
+   "label": "Currency",
+   "options": "Currency"
+  },
+  {
+   "fieldname": "price",
+   "fieldtype": "Currency",
+   "label": "Price",
+   "options": "currency"
+  },
+  {
+   "fieldname": "big_count",
+   "fieldtype": "Int",
+   "label": "Big Count",
+   "length": 12
+  },
+  {
+   "fieldname": "raw_html",
+   "fieldtype": "Small Text",
+   "ignore_xss_filter": 1,
+   "label": "Raw HTML"
+  },
+  {
+   "fieldname": "markdown",
+   "fieldtype": "Markdown Editor",
+   "label": "Markdown"
+  },
+  {
+   "fieldname": "column_break_data",
+   "fieldtype": "Column Break",
+   "label": "Data Options"
+  },
+  {
+   "fieldname": "email",
+   "fieldtype": "Data",
+   "label": "Email",
+   "options": "Email"
+  },
+  {
+   "fieldname": "person_name",
+   "fieldtype": "Data",
+   "label": "Person Name",
+   "options": "Name"
+  },
+  {
+   "fieldname": "phone",
+   "fieldtype": "Data",
+   "label": "Phone",
+   "options": "Phone"
+  },
+  {
+   "fieldname": "website",
+   "fieldtype": "Data",
+   "label": "Website",
+   "options": "URL"
+  },
+  {
+   "fieldname": "iban",
+   "fieldtype": "Data",
+   "label": "IBAN",
+   "options": "IBAN"
+  },
+  {
+   "fieldname": "titled",
+   "fieldtype": "Link",
+   "label": "KT Titled",
+   "options": "KT Titled"
+  },
+  {
+   "fieldname": "section_break_access",
+   "fieldtype": "Section Break",
+   "label": "Access"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "remarks",
+   "fieldtype": "Small Text",
+   "label": "Remarks"
+  },
+  {
+   "fieldname": "level1_note",
+   "fieldtype": "Data",
+   "label": "Level 1 Note",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "level2_note",
+   "fieldtype": "Data",
+   "label": "Level 2 Note",
+   "permlevel": 2
+  },
+  {
+   "fieldname": "masked_note",
+   "fieldtype": "Data",
+   "label": "Masked Note",
+   "mask": 1
+  },
+  {
+   "fieldname": "section_break_tables",
+   "fieldtype": "Section Break",
+   "label": "Tables"
+  },
+  {
+   "fieldname": "items",
+   "fieldtype": "Table",
+   "label": "Items",
+   "options": "KT Validate Row"
+  },
+  {
+   "fieldname": "tags",
+   "fieldtype": "Table MultiSelect",
+   "label": "Tags",
+   "options": "KT Types Tag"
+  },
+  {
+   "fieldname": "fixed_tags",
+   "fieldtype": "Table",
+   "label": "Fixed Tags",
+   "options": "KT Types Tag",
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "amended_from",
+   "fieldtype": "Link",
+   "label": "Amended From",
+   "no_copy": 1,
+   "options": "KT Validate",
+   "print_hide": 1,
+   "read_only": 1,
+   "search_index": 1
+  }
+ ],
+ "is_submittable": 1,
+ "links": [],
+ "modified": "2026-12-08 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Karat Fixtures",
+ "name": "KT Validate",
+ "naming_rule": "Random",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "amend": 1,
+   "cancel": 1,
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "mask": 1,
+   "permlevel": 0,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "submit": 1,
+   "write": 1
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  },
+  {
+   "permlevel": 2,
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  },
+  {
+   "amend": 1,
+   "cancel": 1,
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "permlevel": 0,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "KT User",
+   "share": 1,
+   "submit": 1,
+   "write": 1
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "KT User",
+   "write": 1
+  }
+ ],
+ "search_fields": "title,priority",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "title",
+ "track_changes": 1
+}

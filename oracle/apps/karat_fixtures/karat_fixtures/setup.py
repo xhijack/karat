@@ -62,11 +62,12 @@ def after_install():
 
 	complete_setup()
 
-	# Fixture v2 (docs/m2/plan.md M2-D13). Site lama mendapatkannya lewat patch karat_fixtures.patches.seed_v2;
-	# install_app menandai patch itu selesai, jadi site baru mengisinya di sini.
-	from karat_fixtures.seed import seed_v2
+	# Fixture v2 (docs/m2/plan.md M2-D13) dan v3 (docs/m3/plan.md M3-D16). Site lama mendapatkannya lewat patch
+	# karat_fixtures.patches.seed_v2/seed_v3; install_app menandai patch itu selesai, jadi site baru mengisinya di sini.
+	from karat_fixtures.seed import seed_v2, seed_v3
 
 	seed_v2()
+	seed_v3()
 	frappe.db.commit()
 
 

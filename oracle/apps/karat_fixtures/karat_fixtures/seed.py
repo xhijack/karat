@@ -1,7 +1,8 @@
 """Fixture v2: data uji M2 (docs/m2/plan.md M2-D13, docs/m2/infra.md 5.3, perm.md 7.7, auth.md 5.4).
+Fixture v3: data uji M3 (docs/m3/plan.md M3-D16), fungsi `seed_v3` di bagian akhir.
 
 Idempoten. Dipanggil `setup.after_install` (site baru, `bench new-site`) dan patch
-`karat_fixtures.patches.seed_v2` (site lama, `bench migrate`), jadi kedua jalur memberi isi yang sama.
+`karat_fixtures.patches.seed_v2`/`seed_v3` (site lama, `bench migrate`), jadi kedua jalur memberi isi yang sama.
 
 Aturan:
 - `kt-simple-seed-1..3`, password user uji, dan User Permission yang sudah ada tidak disentuh. Nama baru di luar
@@ -614,3 +615,256 @@ def seed_user_permissions():
 			ts(9, n),
 			reqd=(),
 		)
+
+
+# ===============================================================================================================
+# Fixture v3: data uji M3 (docs/m3/plan.md M3-D16). DocType baru: KT Validate (+ KT Validate Row), KT Titled,
+# KT Disable, KT Ref Doc (+ KT Ref Doc Item), KT AutoInc, KT UUID, KT Format, KT Rule (+ satu Document Naming Rule).
+#
+# Seed v1/v2 tidak disentuh: nama, creation, dan counter tabSeries (`KTS-`, `KT-`, `KT-SER-2026-`, `""`) tetap. Nama
+# seed v3 di luar pola seed lama kecuali dua dokumen yang ditetapkan M3-D16 (d): `kto-admin-4` dan `ktt-shared-1`.
+# Timestamp kelompok 10-17 (jam 10-17 pada 1 Des 2026), unik per dokumen induk. Field ber-default dinamis
+# (`Today`, `now`, `Now`, `__user`, `:KT Simple`) diisi eksplisit supaya isi tidak bergantung waktu pemasangan.
+# Tidak ada cancel (Version cancel ditulis saat patch tetapi tidak saat in_install, model/document.py:save_version)
+# dan tidak ada nilai HTML/kosong lewat Document (Document._sanitize_content dilewati saat in_install).
+
+GLOBAL_DEFAULT_KT_SIMPLE = "kt-simple-seed-2"
+
+
+def seed_v3():
+	ensure_encryption_key()
+	seed_global_default()
+	seed_kt_titled()
+	seed_kt_disable()
+	seed_kt_validate()
+	seed_kt_autoinc()
+	seed_kt_uuid()
+	seed_shared_write()
+	seed_naming_rule()
+	frappe.db.commit()
+
+
+def seed_global_default():
+	"""DefaultValue global `kt_simple` (parent `__default`, defaults.py:set_global_default).
+
+	Dipakai default `:KT Simple` (model/create_new.py:get_default_based_on_another_field -> frappe.db.get_default) dan
+	default user Link bernama `kt_simple` (create_new.py:get_user_default_value, `frappe.defaults.get_defaults()`).
+	"""
+	filters = {"parent": "__default", "defkey": "kt_simple"}
+	if frappe.db.exists("DefaultValue", filters):
+		return
+	frappe.defaults.set_global_default("kt_simple", GLOBAL_DEFAULT_KT_SIMPLE)
+	name = frappe.db.get_value("DefaultValue", filters)
+	db_set("DefaultValue", name, {"creation": ts(17, 2), "modified": ts(17, 2)})
+
+
+def seed_kt_titled():
+	for n, title in enumerate(["Titled One", "Titled Two", "Titled Three"], start=1):
+		name = f"kt-titled-{n}"
+		if not frappe.db.exists("KT Titled", name):
+			insert({"doctype": "KT Titled", "title": title}, ts(10, n), name=name)
+
+
+def seed_kt_disable():
+	for n, (title, disabled) in enumerate([("Disable Aktif", 0), ("Disable Nonaktif", 1)], start=1):
+		name = f"kt-disable-{n}"
+		if not frappe.db.exists("KT Disable", name):
+			insert({"doctype": "KT Disable", "title": title, "disabled": disabled}, ts(11, n), name=name)
+
+
+# KT Validate: satu draft (milik Administrator) dan satu submitted (milik user_limited, insert langsung dengan
+# docstatus 1, jadi tanpa Version). `kt_simple` kt-m2-003 bercatatan HTML: fetch_from Text Editor -> Data/Small Text
+# melewati unescape_html(strip_html(...)) (model/document.py:set_fetch_from_value).
+KT_VALIDATE = [
+	(
+		"ktv-seed-1",
+		"Administrator",
+		{
+			"title": "Validate draft 1",
+			"kt_simple": "kt-m2-003",
+			"posting_date": "2026-12-01",
+			"posting_dt": "2026-12-01 10:30:00",
+			"start_time": "08:15:00",
+			"duration": 5400,
+			"requested_by": "Administrator",
+			"rate": 2000.5,
+			"priority": "Medium",
+			"code": "KTV-001",
+			"fixed_on": "2026-12-01",
+			"qty": 3.5,
+			"ratio": 1.25,
+			"currency": "USD",
+			"price": 99.99,
+			"big_count": 123456789012,
+			# ignore_xss_filter: tersimpan mentah (lewat db_set seperti nilai HTML seed lain).
+			"raw_html": '<p onclick="x()">mentah <script>alert(1)</script></p>',
+			"markdown": "# Judul\n\n**tebal** dan *miring*",
+			"email": "valid@example.com",
+			"person_name": "Budi Santoso",
+			"phone": "+62 21 5550100",
+			"website": "https://example.com/karat",
+			"iban": "DE89370400440532013000",
+			"titled": "kt-titled-1",
+			"remarks": "Catatan awal",
+			"level1_note": "level satu",
+			"level2_note": "level dua",
+			"masked_note": "rahasia validate",
+			"items": [
+				{
+					"item": "row-1",
+					"simple": "kt-simple-seed-1",
+					"qty": 4,
+					"rate": 10,
+					"note": "catatan baris",
+					"row_secret": "rahasia baris 1",
+					"row_level2": "level dua baris 1",
+					"row_masked": "mask baris 1",
+				},
+				{
+					"item": "row-2",
+					"simple": "kt-simple-seed-3",
+					"qty": 0,
+					"rate": 2.5,
+					"note": "baris dua",
+					"row_secret": "rahasia baris 2",
+					"row_level2": "level dua baris 2",
+					"row_masked": "mask baris 2",
+				},
+			],
+			"tags": [{"simple": "kt-simple-seed-2"}],
+			"fixed_tags": [{"simple": "kt-simple-seed-1"}],
+		},
+	),
+	(
+		"ktv-seed-2",
+		LIMITED,
+		{
+			"title": "Validate submitted 1",
+			"kt_simple": "kt-simple-seed-2",
+			"posting_date": "2026-12-02",
+			"posting_dt": "2026-12-02 09:00:00.000001",
+			"start_time": "23:59:59.999999",
+			"duration": 0,
+			"requested_by": LIMITED,
+			"rate": 2000.5,
+			"priority": "High",
+			"code": "KTV-002",
+			"fixed_on": "2026-12-02",
+			"qty": 0,
+			"ratio": 0,
+			"currency": "IDR",
+			"price": 150000,
+			"big_count": -1,
+			"email": LIMITED,
+			"titled": "kt-titled-2",
+			"remarks": "boleh diubah setelah submit",
+			"level1_note": "level satu submit",
+			"level2_note": "level dua submit",
+			"masked_note": "rahasia submit",
+			"docstatus": 1,
+			"items": [
+				{
+					"item": "row-a",
+					"simple": "kt-simple-seed-2",
+					"qty": 2,
+					"rate": 0,
+					"note": "catatan submit",
+					"row_secret": "rahasia baris a",
+					"row_level2": "level dua baris a",
+					"row_masked": "mask baris a",
+				},
+			],
+			"tags": [],
+			"fixed_tags": [],
+		},
+	),
+]
+
+
+def seed_kt_validate():
+	for n, (name, owner, values) in enumerate(KT_VALIDATE, start=1):
+		if frappe.db.exists("KT Validate", name):
+			continue
+		insert({"doctype": "KT Validate", **values}, ts(12, n), owner=owner, name=name)
+
+
+def seed_kt_autoinc():
+	"""Nama 1 dan 2 dari sequence `kt_autoinc_id_seq` (model/naming.py:set_new_name, autoincrement); nextval berikutnya 3."""
+	if frappe.db.count("KT AutoInc"):
+		return
+	for n in range(1, 3):
+		insert({"doctype": "KT AutoInc", "title": f"AutoInc {n}"}, ts(13, n))
+
+
+# Nama berbentuk uuid7 (48 bit milidetik 1 Des 2026 14:00:0n UTC, versi 7, varian RFC) yang tetap, supaya isi tidak
+# acak (model/naming.py:set_new_name memvalidasi nama str dengan UUID()). Kolom `name` bertipe MariaDB `uuid`.
+KT_UUID = ["01a231e7-bee8-7000-8000-000000000001", "01a231e7-c2d0-7000-8000-000000000002"]
+
+
+def seed_kt_uuid():
+	for n, name in enumerate(KT_UUID, start=1):
+		if not frappe.db.exists("KT UUID", name):
+			insert({"doctype": "KT UUID", "title": f"UUID {n}"}, ts(14, n), name=name)
+
+
+def seed_shared_write():
+	"""M3-D16 (d): `kto-admin-4` (KT Owned milik Administrator) dan `ktt-shared-1` (KT Types dengan field mask dan
+	permlevel 2 terisi), keduanya di-share `write` ke user_limited (share.py:add_docshare; DocShare.after_insert menulis
+	Comment `Shared`). Timestamp DocShare dan Comment ditetapkan sesudahnya."""
+	from frappe.share import add_docshare
+
+	if not frappe.db.exists("KT Owned", "kto-admin-4"):
+		insert({"doctype": "KT Owned", "title": "Owned admin 4", "qty": 10}, ts(15, 1), name="kto-admin-4")
+	if not frappe.db.exists("KT Types", "ktt-shared-1"):
+		insert(
+			{
+				"doctype": "KT Types",
+				"title": "Types shared 1",
+				"kind": "Alpha",
+				"flag": 1,
+				"count": 5,
+				"ratio": 0.5,
+				"amount": 100,
+				"posting_date": "2026-12-02",
+				"posting_dt": "2026-12-02 10:00:00",
+				"ref_simple": "kt-simple-seed-1",
+				"email": "shared@example.com",
+				"hidden_amount": 4321.5,
+				"masked_note": "rahasia bersama",
+				"tags": [],
+			},
+			ts(15, 2),
+			name="ktt-shared-1",
+		)
+
+	for n, (doctype, name) in enumerate([("KT Owned", "kto-admin-4"), ("KT Types", "ktt-shared-1")], start=1):
+		filters = {"share_doctype": doctype, "share_name": name, "user": LIMITED}
+		if frappe.db.exists("DocShare", filters):
+			continue
+		share = add_docshare(doctype, name, LIMITED, write=1, flags={"ignore_share_permission": True})
+		db_set("DocShare", share.name, {"creation": ts(16, n), "modified": ts(16, n)})
+		comment = frappe.db.get_value(
+			"Comment", {"reference_doctype": doctype, "reference_name": name, "comment_type": "Shared"}
+		)
+		db_set("Comment", comment, {"creation": ts(16, 10 + n), "modified": ts(16, 10 + n)})
+
+
+def seed_naming_rule():
+	"""Satu Document Naming Rule untuk KT Rule (autoname hash): prefix `KTR-`, 4 digit, kondisi `category = Rule`
+	(core/doctype/document_naming_rule/document_naming_rule.py:apply). Kategori `Plain` jatuh ke hash."""
+	name = "kt-rule-naming"
+	if frappe.db.exists("Document Naming Rule", name):
+		return
+	insert(
+		{
+			"doctype": "Document Naming Rule",
+			"document_type": "KT Rule",
+			"prefix": "KTR-",
+			"prefix_digits": 4,
+			"priority": 1,
+			"conditions": [{"field": "category", "condition": "=", "value": "Rule"}],
+		},
+		ts(17, 1),
+		name=name,
+		reqd=(),
+	)
