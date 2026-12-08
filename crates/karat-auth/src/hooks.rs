@@ -215,6 +215,9 @@ pub async fn clear_default(ctx: &mut Ctx, key: &str, parent: &str) -> FrappeResu
             ));
         }
     }
+    // Cache defaults Redis (M3-D14) miss dibaca lewat koneksi lepas yang belum melihat DELETE di atas: sisa request
+    // membaca default/permission di transaksinya dan tidak mengisi ulang Redis dengan baris yang sudah dihapus.
+    karat_perm::cache::bypass(ctx);
     if !matches!(parent, "__default" | "__global") && !parent.is_empty() {
         session::clear_user_cache(ctx, parent).await?;
     }
