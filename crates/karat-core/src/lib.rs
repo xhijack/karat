@@ -1,6 +1,7 @@
 //! Value, Document, DocMeta, konstanta `frappe.model`, tipe error dan pemetaannya ke HTTP, config site, cache
 //! Redis per site (fasad tanpa dependency `redis`), Ctx.
 
+pub mod after_commit;
 pub mod apps;
 pub mod cache;
 pub mod cast;

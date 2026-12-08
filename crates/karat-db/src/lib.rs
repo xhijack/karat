@@ -8,6 +8,7 @@
 pub mod cache;
 mod counter;
 mod decode;
+pub mod detached;
 pub mod globals;
 pub mod qb;
 pub mod query;

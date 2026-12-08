@@ -12,7 +12,11 @@
 //! Sejak M2 (tahap S7, FR-DB-6/7) `Tx` memegang `Database.value_cache` (cache nilai per transaksi yang dibersihkan
 //! saat commit, rollback, dan rollback ke savepoint) serta savepoint (`Database.savepoint`, `rollback(save_point=)`,
 //! `release_savepoint`).
+//!
+//! Sejak M3 (tahap S1) `Tx` juga memegang antrean after-commit ([`crate::after_commit`], M3-D4) dan perekam statement
+//! untuk uji ([`TxEvent`], M3-D5, gaps G2) yang tidak beralokasi selama mati.
 
+use crate::after_commit::{AfterCommit, AfterCommitQueue, AfterRollback};
 use sqlx::{Executor, MySql, MySqlConnection, MySqlPool, Transaction};
 use std::any::Any;
 use std::collections::HashMap;
@@ -75,6 +79,21 @@ fn check_savepoint(name: &str) -> Result<(), sqlx::Error> {
     }
 }
 
+/// Satu kejadian yang direkam [`Tx::start_recording`] (uji "statement pertama", M3-D5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TxEvent {
+    /// Transaksi baru dibuka (`BEGIN` sqlx); statement berikutnya adalah statement pertama transaksi itu.
+    Begin,
+    /// Statement di dalam transaksi request (helper `karat-db` dan kendali savepoint).
+    Statement { sql: String, write: bool },
+    /// Statement lewat koneksi lepas `karat_db::detached` (di luar transaksi).
+    Detached { sql: String },
+    /// `commit_and_chain` dengan transaksi terbuka.
+    Commit,
+    /// `rollback_and_chain` dengan transaksi terbuka.
+    Rollback,
+}
+
 #[derive(Debug)]
 pub struct Tx {
     pool: MySqlPool,
@@ -82,6 +101,8 @@ pub struct Tx {
     queries: u64,
     writes: bool,
     value_cache: ValueCache,
+    after_commit: AfterCommitQueue,
+    recording: Option<Vec<TxEvent>>,
 }
 
 impl Tx {
@@ -92,6 +113,58 @@ impl Tx {
             queries: 0,
             writes: false,
             value_cache: ValueCache::default(),
+            after_commit: AfterCommitQueue::default(),
+            recording: None,
+        }
+    }
+
+    /// `frappe.db.after_commit.add(..)` / `enqueue_after_commit`: dijalankan runner setelah commit berikutnya,
+    /// dibuang bila transaksi di-rollback (M3-D4).
+    pub fn after_commit(&mut self, item: AfterCommit) {
+        self.after_commit.push(item);
+    }
+
+    /// `frappe.db.after_rollback.add(..)`: dijalankan runner setelah rollback berikutnya, dibuang saat commit.
+    pub fn after_rollback(&mut self, item: AfterRollback) {
+        self.after_commit.push_rollback(item);
+    }
+
+    /// Item yang siap dijalankan (sudah melewati commit/rollback-nya), FIFO. Dipakai runner `karat-http`.
+    pub fn take_ready(&mut self) -> Vec<AfterCommit> {
+        self.after_commit.take_ready()
+    }
+
+    pub fn after_commit_queue(&self) -> &AfterCommitQueue {
+        &self.after_commit
+    }
+
+    /// Mulai merekam kejadian transaksi (rekaman lama dibuang). Hanya untuk uji dan diagnosis.
+    pub fn start_recording(&mut self) {
+        self.recording = Some(Vec::new());
+    }
+
+    /// Berhenti merekam dan kembalikan rekaman.
+    pub fn stop_recording(&mut self) -> Vec<TxEvent> {
+        self.recording.take().unwrap_or_default()
+    }
+
+    /// Rekaman sejauh ini (kosong bila perekam mati).
+    pub fn recorded(&self) -> &[TxEvent] {
+        self.recording.as_deref().unwrap_or(&[])
+    }
+
+    /// Catat statement koneksi lepas (`karat_db::detached`) bila perekam hidup.
+    pub fn record_detached(&mut self, sql: &str) {
+        if let Some(rec) = self.recording.as_mut() {
+            rec.push(TxEvent::Detached {
+                sql: sql.to_owned(),
+            });
+        }
+    }
+
+    fn record(&mut self, event: impl FnOnce() -> TxEvent) {
+        if let Some(rec) = self.recording.as_mut() {
+            rec.push(event());
         }
     }
 
@@ -144,7 +217,11 @@ impl Tx {
     pub async fn conn(&mut self) -> Result<&mut MySqlConnection, sqlx::Error> {
         let tx = match self.tx.take() {
             Some(tx) => tx,
-            None => self.pool.begin().await?,
+            None => {
+                let tx = self.pool.begin().await?;
+                self.record(|| TxEvent::Begin);
+                tx
+            }
         };
         let tx = self.tx.insert(tx);
         Ok(&mut **tx)
@@ -155,6 +232,10 @@ impl Tx {
         self.queries += 1;
         self.writes |= is_write;
         log_slow_query(sql, elapsed);
+        self.record(|| TxEvent::Statement {
+            sql: sql.to_owned(),
+            write: is_write,
+        });
     }
 
     /// Jumlah query sejak request dimulai (NFR-4).
@@ -172,25 +253,40 @@ impl Tx {
         self.writes
     }
 
-    /// `frappe.db.commit(chain=True)` (termasuk `value_cache.clear()`). Tanpa transaksi terbuka: no-op.
+    /// `frappe.db.commit(chain=True)` (termasuk `value_cache.clear()`). Tanpa transaksi terbuka: no-op di DB,
+    /// tetapi antrean after-commit tetap disiapkan (upstream menjalankan `after_commit` walau tanpa statement).
+    /// Commit yang gagal diperlakukan sebagai rollback untuk antrean.
     pub async fn commit_and_chain(&mut self) -> Result<(), sqlx::Error> {
         self.writes = false;
         let res = match self.tx.take() {
-            Some(tx) => tx.commit().await,
+            Some(tx) => {
+                self.record(|| TxEvent::Commit);
+                tx.commit().await
+            }
             None => Ok(()),
         };
         self.value_cache.clear();
+        if res.is_ok() {
+            self.after_commit.on_commit();
+        } else {
+            self.after_commit.on_rollback();
+        }
         res
     }
 
-    /// `frappe.db.rollback(chain=True)` (termasuk `value_cache.clear()`). Tanpa transaksi terbuka: no-op.
+    /// `frappe.db.rollback(chain=True)` (termasuk `value_cache.clear()`). Tanpa transaksi terbuka: no-op di DB;
+    /// antrean after-commit tertunda selalu dibuang.
     pub async fn rollback_and_chain(&mut self) -> Result<(), sqlx::Error> {
         self.writes = false;
         let res = match self.tx.take() {
-            Some(tx) => tx.rollback().await,
+            Some(tx) => {
+                self.record(|| TxEvent::Rollback);
+                tx.rollback().await
+            }
             None => Ok(()),
         };
         self.value_cache.clear();
+        self.after_commit.on_rollback();
         res
     }
 
