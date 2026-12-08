@@ -253,3 +253,4 @@ S18	docs/difftest.md	K12, K14: bagian normalisasi lingkungan
 S18	crates/karat-difftest/matrix/read-meta.yaml	K12: listdir_order Audit Trail (getdoctype_all); ditambah S18 dengan izin orchestrator
 S15	scenarios/write/child/move_row.yaml	K3 bagian move_row (setelah S13)
 S16	crates/karat-cli/tests/stub_registry.rs	K8: gerbang KARAT_STUB_GATE
+S14	crates/karat-desk/src/form/load.rs	hanya restore_masked menjadi pub (send_updated_docs desk cancel/discard/savedocs dan respons frappe.client tulis); ditambah S14 dengan izin orchestrator
