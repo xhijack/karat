@@ -335,15 +335,9 @@ async fn child_template(
     parentfield: &str,
 ) -> FrappeResult<IndexMap<String, Value>> {
     // M3 S9: default `:DocType` child dibaca dari `parent_doc.get(ref_fieldname)`
-    // (`create_new.py:get_default_based_on_another_field`), bukan `frappe.db.get_default`.
-    let mut template = defaults::new_doc_template(ctx, child_meta).await?;
-    template.insert(
-        "parent".into(),
-        parent.get("name").cloned().unwrap_or(Value::Null),
-    );
-    template.insert("parenttype".into(), Value::from(parent.doctype.as_str()));
-    template.insert("parentfield".into(), Value::from(parentfield));
-    Ok(template)
+    // (`create_new.py:get_default_based_on_another_field`), bukan `frappe.db.get_default`; `parent`, `parenttype`,
+    // dan `parentfield` diisi `set_dynamic_default_values`.
+    defaults::new_child_template(ctx, child_meta, parent, parentfield).await
 }
 
 /// `Document.update_if_missing(d)`: key yang nilainya bukan None dan belum terisi (`self.get(key) is None`).

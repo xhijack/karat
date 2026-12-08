@@ -162,6 +162,20 @@ pub async fn new_doc_template(
     new_doc_template_for(ctx, meta, None, None).await
 }
 
+/// Template baris child untuk `Document._set_defaults()` (`document.py` 1352–1359):
+/// `frappe.new_doc(df.options, parent_doc=self, parentfield=df.fieldname, as_dict=True)`. Default `:DocType` baris
+/// child dibaca dari `parent_doc.get(<ref_fieldname>)` (`create_new.py:get_default_based_on_another_field`), bukan
+/// `frappe.db.get_default`; lalu `parent = parent_doc.name`, `parenttype = parent_doc.doctype`, dan `parentfield`
+/// (`create_new.py:set_dynamic_default_values`).
+pub async fn new_child_template(
+    ctx: &mut Ctx,
+    child_meta: &DocMeta,
+    parent: &Document,
+    parentfield: &str,
+) -> FrappeResult<IndexMap<String, Value>> {
+    new_doc_template_for(ctx, child_meta, Some(parent), Some(parentfield)).await
+}
+
 /// `frappe.new_doc(doctype, parent_doc=parent_doc, parentfield=parentfield, as_dict=True)` (template baris child di
 /// `Document._set_defaults`): default `:DocType` membaca `parent_doc.get(<ref>)`, lalu `parent`/`parenttype` dari
 /// induk dan `parentfield`.
@@ -600,6 +614,84 @@ mod tests {
             get_user_default_value(&user, &defaults, &entries, &allowed, Some("x".into())),
             None
         );
+    }
+
+    /// Ctx uji atas DB pribadi (`KARAT_TEST_SITES`, snapshot v3) dengan session user `user`; `None` bila env tidak ada.
+    async fn db_ctx(user: &str) -> Option<Ctx> {
+        let sites = std::env::var("KARAT_TEST_SITES").ok()?;
+        let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
+        let site = sites.get("karat.localhost").await.unwrap();
+        let ss = karat_db::singles::get_detached(&site, "System Settings")
+            .await
+            .unwrap();
+        let mut ctx = Ctx::new(
+            site,
+            karat_core::RequestHead::for_test("POST", "/api/method/x", &[]),
+            std::sync::Arc::new(karat_core::SystemClock),
+            ss,
+        );
+        let user_type = karat_perm::roles::user_type(&mut ctx, user).await.unwrap();
+        ctx.set_user(user, user_type);
+        Some(ctx)
+    }
+
+    fn text(t: &IndexMap<String, Value>, key: &str) -> Option<String> {
+        t.get(key).filter(|v| !v.is_null()).map(pyval::cstr)
+    }
+
+    /// `Document._set_defaults()` baris child (`frappe.new_doc(df.options, parent_doc=self, parentfield=...)`):
+    /// default `:KT Simple` KT Validate Row.qty dibaca dari `parent_doc.kt_simple`, bukan `frappe.db.get_default`.
+    /// Nilai acuan dari konsol oracle (snapshot v3, user_perm, rollback): induk `kt_simple` = `kt-simple-seed-1` -> qty 1
+    /// dan `parent` = nama induk; `kt-m2-002` -> qty 0 dan `simple` = `kt-m2-002` (User Permission `is_default`);
+    /// `None`, `""`, atau nama yang tidak ada -> qty None; tanpa `parent_doc` -> `frappe.db.get_default("kt_simple")`
+    /// = `kt-simple-seed-2` -> qty 2, `parenttype` None. Template induk KT Validate memakai `kt-m2-002` (default user).
+    #[tokio::test]
+    async fn template_child_dari_parent_doc() {
+        let Some(mut ctx) = db_ctx("user_perm@example.com").await else {
+            return;
+        };
+        let parent_meta = karat_meta::get_meta(&mut ctx, "KT Validate").await.unwrap();
+        let row_meta = karat_meta::get_meta(&mut ctx, "KT Validate Row")
+            .await
+            .unwrap();
+        let template = new_doc_template(&mut ctx, &parent_meta).await.unwrap();
+        assert_eq!(text(&template, "kt_simple").as_deref(), Some("kt-m2-002"));
+        assert_eq!(text(&template, "rate").as_deref(), Some("2000.5"));
+
+        let mut parent = Document::new("KT Validate");
+        parent.set("kt_simple", Value::from("kt-simple-seed-1"));
+        parent.set("name", Value::from("ktv-x"));
+        let row = new_child_template(&mut ctx, &row_meta, &parent, "items")
+            .await
+            .unwrap();
+        assert_eq!(row.get("qty"), Some(&Value::Int(1)));
+        assert_eq!(text(&row, "parent").as_deref(), Some("ktv-x"));
+        assert_eq!(text(&row, "parenttype").as_deref(), Some("KT Validate"));
+        assert_eq!(text(&row, "parentfield").as_deref(), Some("items"));
+        assert_eq!(text(&row, "simple").as_deref(), Some("kt-m2-002"));
+        assert_eq!(
+            text(&row, "owner").as_deref(),
+            Some("user_perm@example.com")
+        );
+
+        parent.set("kt_simple", Value::from("kt-m2-002"));
+        let row = new_child_template(&mut ctx, &row_meta, &parent, "items")
+            .await
+            .unwrap();
+        assert_eq!(row.get("qty"), Some(&Value::Int(0)));
+
+        for missing in [Value::Null, Value::from(""), Value::from("tidak-ada")] {
+            parent.set("kt_simple", missing);
+            let row = new_child_template(&mut ctx, &row_meta, &parent, "items")
+                .await
+                .unwrap();
+            assert!(row.get("qty").is_none_or(Value::is_null), "{row:?}");
+        }
+
+        // Tanpa parent_doc (`reset_values_if_no_permlevel_access` baris baru): `frappe.db.get_default("kt_simple")`.
+        let row = new_doc_template(&mut ctx, &row_meta).await.unwrap();
+        assert_eq!(row.get("qty"), Some(&Value::Int(2)));
+        assert!(row.get("parenttype").is_none_or(Value::is_null));
     }
 
     /// `validate_value_via_user_permissions`: tanpa User Permission atau `allowed_records` kosong selalu sah; nilai
