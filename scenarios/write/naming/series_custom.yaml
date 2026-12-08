@@ -1,0 +1,112 @@
+# Bentuk naming series kiriman klien (FR-DOC-7, FR-DOC-8; tahap S7). `set_name_by_naming_series` selalu menambah
+# `.#####`; `NamingSeries.validate` (tiga pesan `InvalidNamingSeriesError` 417); `parse_naming_series`: bagian `title`
+# = nilai field dokumen, bagian `#` pertama = counter berkunci nama yang sudah terbentuk, `E2E##` literal (tidak diawali
+# `#`) sehingga `E2E##.#####` -> `E2E##00001`. `naming_series` int: `5 + ".#####"` -> TypeError 500. Semua kunci memuat
+# `${uniq}` (baru per eksekusi). `_validate_selects` melewati field `naming_series`, jadi opsi Select tidak membatasi.
+name: write/naming/series_custom
+as: Administrator
+milestone: M3
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+vars:
+  t: "e2e-${uniq}-sercu"
+steps:
+  - name: seri tanpa pagar mendapat .#####
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Series
+          name: new-kt-series-e2ecu1
+          __islocal: 1
+          __unsaved: 1
+          naming_series: "E2E-${uniq}-X-"
+          title: "${t}-1"
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    capture: { n1: "body.docs[0].name" }
+    db_check:
+      - { table: tabSeries, where: "name = 'E2E-${uniq}-X-'" }
+
+  - name: bagian field title di tengah seri
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Series
+          name: new-kt-series-e2ecu2
+          __islocal: 1
+          __unsaved: 1
+          naming_series: "E2E-${uniq}-.title.-.##"
+          title: "${t}-2"
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    capture: { n2: "body.docs[0].name" }
+    db_check:
+      - { table: tabSeries, where: "name like 'E2E-${uniq}-%'" }
+      - { table: tabKT Series, where: "title like '${t}-%'" }
+
+  - name: pagar literal tanpa titik
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Series
+          name: new-kt-series-e2ecu3
+          __islocal: 1
+          __unsaved: 1
+          naming_series: "E2E${uniq}##"
+          title: "${t}-3"
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabSeries, where: "name = 'E2E${uniq}##'" }
+
+  - name: karakter terlarang 417 InvalidNamingSeriesError
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Series
+          name: new-kt-series-e2ecu4
+          __islocal: 1
+          __unsaved: 1
+          naming_series: "E2E-${uniq}-$"
+          title: "${t}-4"
+        action: Save
+    expect_same: [status, headers.content-type, error_shape, body]
+    db_check:
+      - { table: tabSeries, where: "name like 'E2E-${uniq}-%'" }
+
+  - name: naming_series int TypeError 500
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Series
+          name: new-kt-series-e2ecu5
+          __islocal: 1
+          __unsaved: 1
+          naming_series: 5
+          title: "${t}-5"
+        action: Save
+    expect_same: [status, headers.content-type, error_shape, body.exc_type, body.exception, body._server_messages]
+    db_check:
+      - { table: tabKT Series, where: "title like '${t}-%'" }

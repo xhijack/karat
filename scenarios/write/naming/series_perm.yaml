@@ -1,0 +1,33 @@
+# Permission ditolak sebelum penamaan (FR-DOC-7, FR-PERM; tahap S7). KT Series memakai Custom DocPerm: KT User hanya
+# `read`. `Document.insert` -> `check_permission("create")` melempar 403 sebelum `set_new_name`, jadi `tabSeries` tidak
+# tersentuh (tidak ada baris untuk kunci baru). Lewat sesi Desk (`savedocs`) dan token API.
+name: write/naming/series_perm
+as: user_limited@example.com
+milestone: M3
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+vars:
+  key: "E2E-${uniq}-PM-"
+  t: "e2e-${uniq}-serpm"
+steps:
+  - name: user_limited savedocs KT Series 403
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Series
+          name: new-kt-series-e2epm1
+          __islocal: 1
+          __unsaved: 1
+          naming_series: "${key}.####"
+          title: "${t}"
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabSeries, where: "name = '${key}'" }
+      - { table: tabKT Series, where: "title = '${t}'" }

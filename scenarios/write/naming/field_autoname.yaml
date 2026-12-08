@@ -1,0 +1,85 @@
+# Autoname `field:node_name` (FR-DOC-7, FR-DOC-3 duplikat; tahap S7). `model/naming.py: _field_autoname` =
+# `cstr(doc.get(fieldname)).strip()`, `name` klien diabaikan (`set_new_name` mengosongkannya); kosong -> "{label} is
+# required" 417 (`set_name_from_naming_options`, sebelum `_validate_mandatory`). Nama ganda -> `db_insert` tabrakan PK
+# -> msgprint "Duplicate Name" merah tanpa `raise_exception` + `DuplicateEntryError` 409 dengan repr tuple
+# `('KT Tree', '<name>', IntegrityError(1062, "..."))` (M3-D9). Collation `utf8mb4_unicode_ci`: beda huruf juga ganda,
+# pesan memakai nama kiriman. KT Tree hanya bisa dibuat System Manager.
+name: write/naming/field_autoname
+as: Administrator
+milestone: M3
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+vars:
+  node: "e2e-${uniq}-node"
+steps:
+  - name: nama dari node_name, spasi dibuang, nama klien diabaikan
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Tree
+          name: new-kt-tree-e2efa1
+          __islocal: 1
+          __unsaved: 1
+          node_name: "  ${node}  "
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabKT Tree, where: "name like 'e2e-${uniq}-%'" }
+
+  - name: nama ganda 409 DuplicateEntryError
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Tree
+          name: new-kt-tree-e2efa2
+          __islocal: 1
+          __unsaved: 1
+          node_name: "${node}"
+        action: Save
+    expect_same: [status, headers.content-type, error_shape, body]
+    db_check:
+      - { table: tabKT Tree, where: "name like 'e2e-${uniq}-%'" }
+
+  - name: beda huruf tetap ganda
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Tree
+          name: new-kt-tree-e2efa3
+          __islocal: 1
+          __unsaved: 1
+          node_name: "E2E-${uniq}-NODE"
+        action: Save
+    expect_same: [status, headers.content-type, error_shape, body]
+
+  - name: node_name kosong 417
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Tree
+          name: new-kt-tree-e2efa4
+          __islocal: 1
+          __unsaved: 1
+          node_name: "   "
+        action: Save
+    expect_same: [status, headers.content-type, error_shape, body]
+    db_check:
+      - { table: tabKT Tree, where: "name like 'e2e-${uniq}-%'" }

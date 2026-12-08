@@ -1,0 +1,42 @@
+# REST v2 POST ber-`name` melewati penamaan (FR-DOC-7, FR-API-2; tahap S7). `api/v2.py: create_doc` (174-181): body
+# memuat `name` str/int -> `doc.flags.name_set = True`, jadi `Document.set_new_name` langsung return: tanpa
+# `validate_name` (spasi dipertahankan), tanpa `getseries` (naming_series default tetap diisi `_set_defaults`, `tabSeries`
+# tidak berubah), baris child klien mempertahankan `name`-nya. Butuh rute tulis REST v2 (S-HTTP-16, tahap S13).
+name: write/naming/v2_name_set
+as: Administrator
+milestone: M3
+vars:
+  v: "e2e-${uniq}-v2"
+steps:
+  - name: v2 KT Series ber-name tidak memakai seri
+    request:
+      method: POST
+      path: /api/v2/document/KT Series
+      json: { name: "${v}-s", title: "${v}-s" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabSeries, where: "name in ('KT-SER-', 'KT-')" }
+      - { table: tabKT Series, where: "name = '${v}-s'" }
+
+  - name: v2 name dengan spasi dipertahankan
+    request:
+      method: POST
+      path: /api/v2/document/KT Series
+      json: { name: "  ${v}-sp  ", title: "${v}-sp" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Series, where: "title = '${v}-sp'" }
+
+  - name: v2 KT Parent ber-name dengan child ber-name
+    request:
+      method: POST
+      path: /api/v2/document/KT Parent
+      json:
+        name: "${v}-p"
+        title: "${v}-p"
+        items:
+          - { name: "${v}-c1", item: "${v}-i1" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Parent, where: "name = '${v}-p'" }
+      - { table: tabKT Child, where: "parent = '${v}-p'" }

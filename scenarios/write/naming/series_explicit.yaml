@@ -1,0 +1,61 @@
+# Naming series eksplisit dari klien (FR-DOC-7, M3-D12, M3-D19; tahap S7). `model/naming.py: set_name_by_naming_series`
+# -> `make_autoname(naming_series + ".#####")` -> `NamingSeries.generate_next_name` -> `parse_naming_series` ->
+# `getseries`: `SELECT current ... FOR UPDATE`, lalu INSERT `current = 1` (kunci baru) atau UPDATE `current + 1`.
+# `set_new_name` mengosongkan `doc.name` klien (autoname `naming_series:` bukan prompt/uuid). Kunci `E2E-${uniq}-`
+# baru per eksekusi, jadi aman di oracle hidup; counter bawaan (`KT-`, `KT-SER-<tahun>-`) ada di `series_default`.
+name: write/naming/series_explicit
+as: Administrator
+milestone: M3
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+vars:
+  key: "E2E-${uniq}-"
+  t: "e2e-${uniq}-serx"
+steps:
+  - name: insert pertama membuat kunci seri baru
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Series
+          name: new-kt-series-e2esx1
+          __islocal: 1
+          __unsaved: 1
+          naming_series: "${key}.####"
+          title: "${t}-1"
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    capture: { n1: "body.docs[0].name" }
+    db_check:
+      - { table: tabSeries, where: "name = '${key}'" }
+      - { table: tabKT Series, where: "name = '${n1}'" }
+
+  - name: insert kedua menaikkan counter, nama klien diabaikan
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Series
+          name: "${key}9999"
+          __islocal: 1
+          __unsaved: 1
+          naming_series: "${key}.####"
+          title: "${t}-2"
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    capture: { n2: "body.docs[0].name" }
+    db_check:
+      - { table: tabSeries, where: "name = '${key}'" }
+      - { table: tabKT Series, where: "title like '${t}-%'" }
+
+  - name: baca dokumen bernama seri
+    request: { method: GET, path: "/api/resource/KT Series/${n2}" }
+    expect_same: [status, body]

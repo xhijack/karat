@@ -1,0 +1,136 @@
+# Autoname Prompt (FR-DOC-7, FR-DOC-3 duplikat; tahap S7). `desk/form/save.py: savedocs` -> `set_local_name` (nama
+# lokal dibuang), lalu `Document.set_new_name`: `__newname` truthy dan autoname "prompt" -> `validate_name(__newname)`
+# (strip; `New KT Types`/nama DocType/`<`/`>`/int -> NameError 409). Tanpa `__newname`: `naming.set_new_name` ->
+# `_prompt_autoname` "Please set the document name" 417. Nama ganda -> `DuplicateEntryError` 409 (M3-D9). Nama
+# `e2e-${uniq}-…` baru per eksekusi. KT Types hanya bisa dibuat System Manager.
+name: write/naming/prompt
+as: Administrator
+milestone: M3
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+vars:
+  p: "e2e-${uniq}-prompt"
+steps:
+  - name: tanpa __newname 417 Please set the document name
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Types
+          name: new-kt-types-e2epr1
+          __islocal: 1
+          __unsaved: 1
+          title: "${p}-e2epr1"
+        action: Save
+    expect_same: [status, headers.content-type, error_shape, body]
+
+  - name: __newname dibersihkan spasi
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Types
+          name: new-kt-types-e2epr2
+          __islocal: 1
+          __unsaved: 1
+          __newname: "  ${p}-1  "
+          title: "${p}-e2epr2"
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabKT Types, where: "name like '${p}-%'" }
+
+  - name: __newname sama dengan nama DocType 409
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Types
+          name: new-kt-types-e2epr3
+          __islocal: 1
+          __unsaved: 1
+          __newname: "KT Types"
+          title: "${p}-e2epr3"
+        action: Save
+    expect_same: [status, headers.content-type, error_shape, body]
+
+  - name: __newname diawali New KT Types 409
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Types
+          name: new-kt-types-e2epr4
+          __islocal: 1
+          __unsaved: 1
+          __newname: "New KT Types 3"
+          title: "${p}-e2epr4"
+        action: Save
+    expect_same: [status, headers.content-type, error_shape, body]
+
+  - name: __newname dengan karakter < > 409
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Types
+          name: new-kt-types-e2epr5
+          __islocal: 1
+          __unsaved: 1
+          __newname: "${p}-<b>"
+          title: "${p}-e2epr5"
+        action: Save
+    expect_same: [status, headers.content-type, error_shape, body]
+
+  - name: __newname int 409 Invalid name type
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Types
+          name: new-kt-types-e2epr6
+          __islocal: 1
+          __unsaved: 1
+          __newname: 5
+          title: "${p}-e2epr6"
+        action: Save
+    expect_same: [status, headers.content-type, error_shape, body]
+
+  - name: __newname ganda 409 DuplicateEntryError
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Types
+          name: new-kt-types-e2epr7
+          __islocal: 1
+          __unsaved: 1
+          __newname: "${p}-1"
+          title: "${p}-e2epr7"
+        action: Save
+    expect_same: [status, headers.content-type, error_shape, body]
+    db_check:
+      - { table: tabKT Types, where: "name like '${p}-%'" }

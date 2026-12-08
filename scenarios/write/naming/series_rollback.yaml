@@ -1,0 +1,53 @@
+# Counter seri ikut rollback (FR-DOC-7, FR-DOC-8; tahap S7). Penamaan (`getseries`, INSERT/UPDATE `tabSeries`) terjadi
+# sebelum `_validate`, jadi insert yang gagal mandatory sudah memakai nomor; `frappe.db.rollback` di handler error
+# mengembalikannya, dan insert berikutnya mendapat nomor yang sama. Pesan mandatory memuat nama yang sempat dibentuk
+# (`model/base_document.py: _validate_mandatory`, "[KT Series, <name>]: title"). Kunci `E2E-${uniq}-` baru.
+name: write/naming/series_rollback
+as: Administrator
+milestone: M3
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+vars:
+  key: "E2E-${uniq}-RB-"
+  t: "e2e-${uniq}-serrb"
+steps:
+  - name: insert tanpa title gagal setelah penamaan
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Series
+          name: new-kt-series-e2erb1
+          __islocal: 1
+          __unsaved: 1
+          naming_series: "${key}.###"
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabSeries, where: "name = '${key}'" }
+
+  - name: insert sukses memakai nomor yang sama
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Series
+          name: new-kt-series-e2erb2
+          __islocal: 1
+          __unsaved: 1
+          naming_series: "${key}.###"
+          title: "${t}"
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    capture: { n: "body.docs[0].name" }
+    db_check:
+      - { table: tabSeries, where: "name = '${key}'" }
+      - { table: tabKT Series, where: "name = '${n}'" }
