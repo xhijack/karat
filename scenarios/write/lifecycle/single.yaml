@@ -1,6 +1,8 @@
 # Simpan Single lewat Desk (FR-DOC-1; tahap S6). Upstream `model/document.py: update_single` (1020–1035): DELETE
 # semua baris `tabSingles` DocType itu lalu INSERT per key `get_valid_dict()` (`creation` NULL saat update, `idx` teks
-# "0"), `check_if_latest` tetap membandingkan `modified` (Single tidak memeriksa transisi docstatus). KT Single adalah
+# "0"), `check_if_latest` tetap membandingkan `modified` (Single tidak memeriksa transisi docstatus). `owner` dan
+# `creation` adalah field set_only_once standar (`model/meta.py: standard_set_once_fields`, `validate_set_only_once`):
+# dict klien tanpa `owner` ditolak `CannotChangeConstantError` karena `tabSingles` menyimpan `owner`. KT Single adalah
 # data bersama: hanya dijalankan di run berpemulihan (`isolation: reset`, M3-D12), tidak di self-check oracle hidup.
 name: write/lifecycle/single
 as: Administrator
@@ -29,13 +31,23 @@ steps:
         action: Save
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: savedocs valid
+  - name: savedocs tanpa owner (owner set_only_once standar)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
       headers: { Origin: "${origin}" }
       form:
         doc: { name: KT Single, doctype: KT Single, modified: "${m}", docstatus: 0, company_name: "e2e-${uniq}-co", max_items: 7, enabled: 1, rate: 12.5, start_date: "2026-12-01" }
+        action: Save
+    expect_same: [status, body.exc_type, body._server_messages, body.exception]
+
+  - name: savedocs valid
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { name: KT Single, doctype: KT Single, owner: Administrator, modified: "${m}", docstatus: 0, company_name: "e2e-${uniq}-co", max_items: 7, enabled: 1, rate: 12.5, start_date: "2026-12-01" }
         action: Save
     expect_same: [status, headers.content-type, body]
     db_check:
