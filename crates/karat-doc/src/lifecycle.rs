@@ -101,27 +101,6 @@ pub async fn check_permission(ctx: &mut Ctx, st: &DocState, ptype: &str) -> Frap
     karat_perm::check_permission(ctx, &st.doc, ptype).await
 }
 
-/// `Document._check_transition_permission(permtype)` (`document.py` 1434–1437): `check_permission` pada nilai
-/// baru, lalu `frappe.has_permission(..., doc_before_save, throw=True)` pada dokumen lama.
-// M3 S9: perm_write::check_transition_permission (fungsi ini dipakai sampai S9 menyediakannya).
-async fn check_transition_permission(
-    ctx: &mut Ctx,
-    st: &DocState,
-    ptype: &str,
-) -> FrappeResult<()> {
-    check_permission(ctx, st, ptype).await?;
-    if let Some(before) = st.doc_before_save.as_ref()
-        && !st.flags.ignore_permissions
-    {
-        karat_perm::has_permission_or_throw(
-            ctx,
-            karat_perm::check::HasPerm::new(&st.doc.doctype, ptype).doc(before),
-        )
-        .await?;
-    }
-    Ok(())
-}
-
 /// `Document._set_defaults()`: dokumen baru -> `update_if_missing(frappe.new_doc(doctype, as_dict=True))`, lalu
 /// baris child baru (induk baru maupun lama) -> template child.
 async fn set_defaults(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
@@ -185,7 +164,9 @@ async fn check_docstatus_transition(ctx: &mut Ctx, st: &mut DocState, to: i64) -
     let (action, ptype) = docstatus::transition(to, current)?;
     st.action = Some(action);
     if let Some(ptype) = ptype {
-        check_transition_permission(ctx, st, ptype).await?;
+        // `Document._check_transition_permission` (`document.py` 1434–1437): nilai baru, lalu dokumen lama.
+        shadow::reach(st, "_check_transition_permission")?;
+        perm_write::check_transition_permission(ctx, st, ptype).await?;
     }
     Ok(())
 }
@@ -763,6 +744,8 @@ pub async fn save(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     shadow::reach(st, "_set_defaults")?;
     set_defaults(ctx, st).await?;
     // M3 S9: perm_write::restore_masked_fields_from_db.
+    shadow::reach(st, "_restore_masked_fields_from_db")?;
+    perm_write::restore_masked_fields_from_db(ctx, st).await?;
     shadow::reach(st, "has_permission")?;
     check_permission(ctx, st, "write").await?;
     shadow::reach(st, "set_user_and_timestamp")?;
