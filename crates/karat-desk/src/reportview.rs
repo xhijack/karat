@@ -9,7 +9,7 @@
 //! user. Hook `permission_query_conditions` dijalankan `karat-perm` (port frappe atau D-4 S-PERM-01).
 //!
 //! STUB S-QUERY-03: cabang reportview yang belum di-port (DocType virtual, `with_link_titles` dengan data, field
-//! ekspresi SQL yang butuh `sql_metadata`, nama field filter bukan string).
+//! ekspresi SQL yang butuh `sql_metadata`, nama field filter bukan string, parameter `doctype` bukan string).
 
 use axum::http::{HeaderValue, header};
 use karat_core::{BoxFuture, Ctx, DocMeta, ExcType, FrappeError, FrappeResult, Value};
@@ -44,6 +44,10 @@ fn doctype_of(data: &Data) -> FrappeResult<String> {
     match data.get("doctype") {
         None | Some(Json::Null) => Ok("None".into()),
         Some(Json::String(s)) => Ok(s.clone()),
+        // STUB S-QUERY-03: `doctype` bukan str (body JSON). Upstream bercabang per tipe dan nilai: `is_virtual_doctype`
+        // (list/dict unhashable, TypeError 500), cek permission `DatabaseQuery.execute` (5/true: 403 "... for document
+        // DocType"; Administrator 404 "DocType 5 not found"), `get_table_columns("tab" + doctype)` (0/false:
+        // TypeError 500), `apply_filters` (float: ValueError 500). Temuan review RULE2-8.
         Some(other) => Err(FrappeError::not_implemented(format!(
             "reportview dengan doctype bertipe {}",
             py::type_name(other)

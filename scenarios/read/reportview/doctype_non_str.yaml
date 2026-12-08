@@ -1,0 +1,35 @@
+# Temuan review M2 RULE2-8: `doctype` reportview bukan str (body JSON, token user_limited). Upstream
+# desk/reportview.py:get -> is_virtual_doctype(args.doctype) (site_cache: list/dict unhashable -> TypeError 500) ->
+# execute -> model/qb_query.py:DatabaseQuery.execute: nilai truthy (5, true) gagal di cek permission (403
+# PermissionError "... for document <strong>DocType</strong>"), 0/false gagal di get_table_columns ("tab" + doctype,
+# TypeError 500), float gagal di database/query.py:apply_filters (ValueError 500). Karat menjawab D-4 (STUB
+# S-QUERY-03, FR-DESK-4 M4); Desk selalu mengirim string, jadi skenario ini bermilestone M4.
+name: read/reportview/doctype_non_str
+milestone: M4
+headers:
+  Accept: application/json
+  Authorization: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: doctype int truthy (403)
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: 5, fields: [name] } }
+    expect_same: [status, error_shape, body]
+
+  - name: doctype bool true (403)
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: true, fields: [name] } }
+    expect_same: [status, error_shape, body]
+
+  - name: doctype int nol (TypeError tab + doctype)
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: 0, fields: [name] } }
+    expect_same: [status, error_shape, body]
+
+  - name: doctype float (ValueError apply_filters)
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: 1.5, fields: [name] } }
+    expect_same: [status, error_shape, body]
+
+  - name: doctype list (TypeError unhashable)
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: [KT Simple], fields: [name] } }
+    expect_same: [status, error_shape, body]
+
+  - name: get_list doctype int truthy
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get_list, json: { doctype: 5, fields: [name] } }
+    expect_same: [status, error_shape, body]

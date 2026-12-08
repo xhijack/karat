@@ -82,6 +82,9 @@ Temuan review M2 yang diverifikasi (batch 1), satu butir per temuan atau kelompo
 - QRY2-1 (FR-API-3, FR-API-2): hasil method `null` tidak lagi dikirim sebagai `{"message": null}`/`{"data": null}`
   (`handler.py:handle`, `api/__init__.py:handle` `if data is not None`): `frappe.client.get_value` as_dict falsy
   dengan kolom NULL dan `get_single_value` field kosong kini `{}` seperti oracle. Skenario `read/client/null_values`.
+- RULE2-8 (FR-DESK-4): `doctype` reportview bukan string (body JSON) tetap D-4, kini terdaftar di S-QUERY-03
+  (komentar STUB di `doctype_of`, M4). Skenario M4 `read/reportview/doctype_non_str` merekam cabang oracle (403,
+  500 `TypeError`/`ValueError`).
 
 ### M1 (selesai 7 Desember 2026; Gate 1 diputuskan lanjut)
 
