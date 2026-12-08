@@ -491,6 +491,7 @@ terhadap oracle hidup lulus, dan oracle vs Karat dijalankan tanpa pemulihan terh
 | `read/reportview/update_non_str_keys` | M4 | RULE2-3 | `update` berkey int/None/bool di `reportview.get` (`compress` `keys`) dan `get_list` (`"1"`/`"null"`/`"true"`); Karat D-4 S-QUERY-09 |
 | `read/rest_v2/list_big_limits` | M2 | RULE2-4 | v2 `limit`/`start` di atas 2^64-1 (teks dan `1e20`, juga `start` dengan `limit=-1` = `MAX_LIMIT`): 500 `ProgrammingError`; batas 2^64-2 dan i64 max 200 |
 | `read/reportview/doctype_non_str` | M4 | RULE2-8 | `doctype` reportview int/bool/float/list (token user_limited): oracle 403 atau 500 per tipe; Karat D-4 S-QUERY-03 |
+| `read/perm/has_permission_falsy_name` | M2 | PERM-1, SEC2-3 | `frappe.client.has_permission` docname falsy (`""`, JSON `0`/`false`/`0.0`) cek tingkat DocType atau Single `meta.name` seperti `if doc:`; teks `"0"` dan JSON `true` truthy (404) |
 
 ## Suite M1
 

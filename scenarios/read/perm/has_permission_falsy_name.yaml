@@ -87,3 +87,26 @@ steps:
       path: /api/method/frappe.client.has_permission
       json: { doctype: KT Simple, docname: "", perm_type: read }
     expect_same: [status, body, raw]
+
+  # SEC2-3 (duplikat PERM-1): bentuk JSON lain yang dikonversi pydantic `str | int` (lax: bool dan float bulat ke
+  # int) sebelum truthiness `if doc:`. false/0.0 -> 0 falsy (tingkat DocType), true -> 1 truthy (dokumen "1").
+  - name: JSON false KT Simple
+    request:
+      method: POST
+      path: /api/method/frappe.client.has_permission
+      json: { doctype: KT Simple, docname: false, perm_type: read }
+    expect_same: [status, body, raw]
+
+  - name: JSON 0.0 KT Single
+    request:
+      method: POST
+      path: /api/method/frappe.client.has_permission
+      json: { doctype: KT Single, docname: 0.0, perm_type: read }
+    expect_same: [status, body, raw]
+
+  - name: JSON true truthy tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.client.has_permission
+      json: { doctype: KT Simple, docname: true, perm_type: read }
+    expect_same: [status, error_shape, body, raw]

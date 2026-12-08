@@ -152,6 +152,12 @@ Batch 3:
   `"2024W1é"`, `"2024-01-01 1é1"`, `"2024-01-01 NT(é)"` (Guest, KT Public) kini D-4 S-QUERY-05, bukan 500 HTML;
   465 masukan fuzz reviewer tanpa panik. Masukan reviewer ditambahkan ke uji unit
   `dates.rs:non_ascii_tidak_panik` (jam `"(é)"` lewat pemisah `T`), tanpa perubahan kode.
+- SEC2-3 (FR-PERM-1, FR-API-3): sudah tertutup oleh PERM-1 batch 2 (`c54fabd`, `Target::truthy` dan JSON
+  `docname: 0` tanpa dokumen di `frappe.client.has_permission`, seperti `permissions.py:has_permission` `if doc:`).
+  Diverifikasi ulang terhadap Karat HEAD dan oracle (token user_limited): GET `docname=` KT Simple/KT Owned dan POST
+  JSON `docname: 0`/`""` kini 200 sama dengan oracle (dulu 404 `DoesNotExistError`). Skenario
+  `read/perm/has_permission_falsy_name` mendapat tiga langkah koersi pydantic `str | int` (`false`, `0.0` falsy;
+  `true` menjadi dokumen `1`), tanpa perubahan kode.
 
 ### M1 (selesai 7 Desember 2026; Gate 1 diputuskan lanjut)
 
