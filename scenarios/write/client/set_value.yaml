@@ -1,0 +1,115 @@
+# `frappe.client.set_value` (FR-API-3, tahap S14, gaps V3). Upstream `client.py: set_value` (`methods=["POST", "PUT"]`,
+# `fieldname: str | dict[str, Any]`, `value: Any | None = None`): `fieldname` di `default_fields + child_table_fields`
+# -> 417; `not value` -> `values = fieldname` (str di-`json.loads`, gagal -> `{fieldname: ""}`), selain itu
+# `{fieldname: value}`. Transport menentukan: JSON `value: 0` falsy, form `value=0` (teks "0") truthy. Non-child:
+# `get_doc`, `update`, `save`; child: `db.get_value(parenttype, parent)` (tidak ada -> 500 AttributeError), induk
+# disimpan dan dikembalikan. Respons `copy_with_fieldlevel_read_permissions().as_dict()`. KT Simple `track_changes`.
+name: write/client/set_value
+as: Administrator
+milestone: M3
+vars:
+  t: "e2e-${uniq}-csv"
+steps:
+  - name: siapkan KT Simple
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc: { doctype: KT Simple, title: "${t}", qty: 9, rate: 2.5 }
+    expect_same: [status, body]
+    capture: { n: body.message.name }
+
+  - name: JSON value 0 falsy, fieldname bukan JSON menjadi kosong
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: KT Simple, name: "${n}", fieldname: qty, value: 0 }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n}'" }
+      - { table: tabVersion, where: "docname = '${n}'" }
+
+  - name: form value "0" truthy
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      form: { doctype: KT Simple, name: "${n}", fieldname: rate, value: "0" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n}'" }
+
+  - name: fieldname string JSON dict tanpa value (form)
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      form: { doctype: KT Simple, name: "${n}", fieldname: "{\"qty\": 4, \"status\": \"Closed\"}" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n}'" }
+
+  - name: fieldname dict JSON, value falsy diabaikan (PUT)
+    request:
+      method: PUT
+      path: /api/method/frappe.client.set_value
+      json: { doctype: KT Simple, name: "${n}", fieldname: { notes: "<b>x</b>", qty: 6 }, value: "" }
+    expect_same: [status, body, raw]
+
+  - name: field standar ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: KT Simple, name: "${n}", fieldname: owner, value: x }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: fieldname angka tanpa value (update bukan dict)
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      form: { doctype: KT Simple, name: "${n}", fieldname: "5" }
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: dokumen tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: KT Simple, name: "e2e-${uniq}-tidak-ada", fieldname: qty, value: 1 }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: siapkan KT Ref Doc dengan dua baris
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc: { doctype: KT Ref Doc, title: "${t}-ref", items: [{ note: a }, { note: b }] }
+    expect_same: [status, body]
+    capture: { r: body.message.name, row2: "body.message.items[1].name" }
+
+  - name: baris child diubah lewat induk, induk dikembalikan
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: KT Ref Doc Item, name: "${row2}", fieldname: note, value: baru }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent = '${r}'" }
+
+  - name: baris child tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: KT Ref Doc Item, name: "e2e-${uniq}-tidak-ada", fieldname: note, value: x }
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: DocType tidak dikenal
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: KT Nope, name: x, fieldname: qty, value: 1 }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: GET ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.client.set_value
+      query: { doctype: KT Simple, name: "${n}", fieldname: qty, value: "1" }
+    expect_same: [status, body]
