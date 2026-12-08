@@ -1,0 +1,138 @@
+# `frappe.desk.form.save.savedocs` action Submit/Update/Cancel dan `doc` bukan objek (FR-DOC-9, FR-DESK-3; tahap S14,
+# gaps V13). Upstream `desk/form/save.py: savedocs`: `frappe.get_doc(json.loads(doc))` (dict -> dokumen klien; str ->
+# `get_doc_str` (404 `None not found`, DocType tak dikenal ImportError); lainnya `ValueError`), `Cancel` memuat ulang
+# `frappe.get_doc(doc.doctype, doc.name)` (nilai klien diabaikan, tanpa `localname`, pesan "Saved"), `set_local_name`
+# untuk induk dan baris child baru (nama hash saat update), docstatus dari action (`KeyError` untuk action lain),
+# `doc.submit()` -> pesan "Submitted". Cancel lewat Karat menunggu `check_no_back_links_exist` (S12, S-DOC-04), jadi di
+# akhir.
+name: write/client/savedocs_actions
+as: Administrator
+milestone: M3
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+vars:
+  t: "e2e-${uniq}-sda"
+steps:
+  - name: Save dokumen baru dengan baris baru
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Ref Doc, name: new-kt-ref-doc-1, __islocal: 1, __unsaved: 1, owner: Administrator, title: "${t}", items: [{ docstatus: 0, doctype: KT Ref Doc Item, name: new-kt-ref-doc-item-1, __islocal: 1, __unsaved: 1, owner: Administrator, parent: new-kt-ref-doc-1, parentfield: items, parenttype: KT Ref Doc, idx: 1, note: a }] }
+        action: Save
+    expect_same: [status, body]
+    capture: { n: "body.docs[0].name", c: "body.docs[0].creation", m: "body.docs[0].modified", row1: "body.docs[0].items[0].name" }
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
+
+  - name: Submit draft dengan baris baru (nama hash, pesan Submitted)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { name: "${n}", owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 0, title: "${t}", doctype: KT Ref Doc, items: [{ name: "${row1}", owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 1, note: a, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }, { docstatus: 0, doctype: KT Ref Doc Item, name: new-kt-ref-doc-item-2, __islocal: 1, __unsaved: 1, owner: Administrator, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, idx: 2, note: b }] }
+        action: Submit
+    expect_same: [status, body]
+    capture: { m2: "body.docs[0].modified" }
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n}'" }
+      - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
+
+  - name: Update dokumen submitted tanpa items ditolak (UpdateAfterSubmitError)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { name: "${n}", owner: Administrator, creation: "${c}", modified: "${m2}", modified_by: Administrator, docstatus: 1, idx: 0, title: "${t}", doctype: KT Ref Doc }
+        action: Update
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: Submit dokumen baru langsung
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Ref Doc, name: new-kt-ref-doc-2, __islocal: 1, owner: Administrator, title: "${t}-2", items: [] }
+        action: Submit
+    expect_same: [status, body]
+    capture: { n2: "body.docs[0].name" }
+
+  - name: doc teks DocType
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form: { doc: "\"KT Simple\"", action: Save }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: doc teks DocType tak dikenal
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form: { doc: "\"KT Nope\"", action: Save }
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: doc list
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form: { doc: "[1]", action: Save }
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: doc null
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form: { doc: "null", action: Cancel }
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: action tidak dikenal
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Ref Doc, name: new-kt-ref-doc-3, __islocal: 1, title: "${t}-3" }
+        action: Bogus
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: Cancel tanpa doctype
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { name: "${n}" }
+        action: Cancel
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: Cancel dokumen tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Ref Doc, name: "e2e-${uniq}-tidak-ada" }
+        action: Cancel
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: Cancel memuat ulang dari DB (judul klien diabaikan, tanpa localname, pesan Saved)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { name: "${n}", doctype: KT Ref Doc, title: "${t}-diabaikan", __islocal: 1, modified: "2000-01-01 00:00:00" }
+        action: Cancel
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n}'" }
