@@ -83,6 +83,7 @@ steps:
       path: /api/method/frappe.desk.form.load.getdoctype
       query: {doctype: Audit Trail}
     expect_same: [status, body, raw]
+    listdir_order: [{path: "body.docs[0].__templates", form: keys, source: "desk/form/meta.py:FormMeta.add_html_templates"}]
   - name: Auto Email Report
     request:
       method: GET

@@ -1,7 +1,8 @@
 # frappe.desk.desk_page.getpage untuk semua Page di snapshot (misc §2.2, §3.2; desk_page.py:get,
 # page.py:is_permitted/load_assets/as_dict): page klasik (js, css, template HTML tanpa Jinja, hook page_js
 # setup-wizard), page "Frappe UI" (island turunan), type "" (report-print, workspace-restore), nama beda huruf
-# besar, page tidak ada (404), nama kosong, dan argumen name hilang (500 TypeError).
+# besar, page tidak ada (404), nama kosong, dan argumen name hilang (500 TypeError). Urutan template HTML di
+# `script` berasal dari os.listdir dan dikanonikkan lewat `listdir_order` (K12).
 name: read/getpage_variants
 as: Administrator
 headers:
@@ -30,6 +31,9 @@ steps:
   - name: print-format-builder
     request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: print-format-builder, _: "1796610073907" } }
     expect_same: [status, headers.content-type, body, raw]
+    # K12: lima template HTML ditambahkan di depan script menurut os.listdir (urutan hash htree ext4, beda per
+    # filesystem); himpunan dan isi template serta JS page tetap dibandingkan (docs/difftest.md "Normalisasi lingkungan").
+    listdir_order: [{ path: "body.docs[0].script", form: js_templates, source: "core/doctype/page/page.py:Page.load_assets" }]
   - name: print-format-builder-beta
     request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: print-format-builder-beta, _: "1796610073908" } }
     expect_same: [status, headers.content-type, body, raw]
@@ -54,6 +58,8 @@ steps:
   - name: DESKTOP huruf besar (collation DB)
     request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: DESKTOP, _: "1796610073915" } }
     expect_same: [status, headers.content-type, body, raw]
+    # K12: dua template HTML (desktop, desktop_icons) menurut os.listdir; urutannya kini kebetulan sama di kedua sisi.
+    listdir_order: [{ path: "body.docs[0].script", form: js_templates, source: "core/doctype/page/page.py:Page.load_assets" }]
   - name: page tidak ada (404 DoesNotExistError)
     request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: nonexistent-page, _: "1796610073916" } }
     expect_same: [status, headers.content-type, body, raw]

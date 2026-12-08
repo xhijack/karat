@@ -19,7 +19,16 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 files:
-  - { stem: getdoctype_all, endpoint: getdoctype, parts: 4 }
+  - stem: getdoctype_all
+    endpoint: getdoctype
+    parts: 4
+    # K12 (docs/difftest.md "Normalisasi lingkungan"): urutan key `__templates` = urutan `os.listdir` direktori
+    # DocType (desk/form/meta.py:FormMeta.add_html_templates), yaitu urutan hash htree ext4 filesystem tempat app
+    # dibaca, bukan perilaku Frappe. Hanya DocType yang direktorinya punya dua template HTML atau lebih di snapshot
+    # v3 (diperiksa di container oracle: core/doctype/audit_trail); isi dan himpunan template tetap dibandingkan.
+    listdir_order:
+      Audit Trail:
+        - { path: "body.docs[0].__templates", form: keys, source: "desk/form/meta.py:FormMeta.add_html_templates" }
   - { stem: meta_v2_all, endpoint: v2_meta, exclude: links }
   - stem: meta_v2_links
     endpoint: v2_meta

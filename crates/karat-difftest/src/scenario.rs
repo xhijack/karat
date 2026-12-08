@@ -158,6 +158,23 @@ pub struct Step {
     /// langkah tetap ketat. Setiap entri merujuk deviasi yang barisnya menyebut path itu (`crate::ignore`).
     #[serde(default)]
     pub ignore: Vec<Ignore>,
+    /// Nilai yang urutannya berasal dari `os.listdir` (urutan direktori filesystem, bukan perilaku Frappe; K12):
+    /// urutannya dikanonikkan di kedua sisi (juga `raw`, juga self-check), isi dan himpunannya tetap dibandingkan
+    /// (`crate::listdir`).
+    #[serde(default)]
+    pub listdir_order: Vec<ListdirOrder>,
+}
+
+/// Satu entri `listdir_order`: `{ path: "body.docs[0].__templates", form: keys, source: "desk/form/meta.py:…" }`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListdirOrder {
+    /// Path berakar `body` (`[*]` boleh).
+    pub path: String,
+    /// `keys` (objek) atau `js_templates` (string `script` page).
+    pub form: crate::listdir::Form,
+    /// Fungsi upstream yang memakai `os.listdir` untuk nilai ini (`path:fungsi`).
+    pub source: String,
 }
 
 /// Satu entri `ignore`: `{ path: body.data.links[*].added, deviation: DEV-22 }`.
@@ -506,6 +523,7 @@ fn validate_one(l: &Loaded, ctx: &ValidateCtx) -> Vec<String> {
         }
         validate_deviation(&at, st, ctx, &mut errs);
         validate_ignore(&at, st, ctx, &mut errs);
+        validate_listdir(&at, st, &mut errs);
     }
     errs
 }
@@ -767,6 +785,43 @@ fn validate_deviation(at: &str, st: &Step, ctx: &ValidateCtx, errs: &mut Vec<Str
                 shape_devs.as_str()
             }
         ));
+    }
+}
+
+/// `listdir_order` (K12): path sah (akar `body`, tanpa `$keys`/`$len`), tidak ganda atau bersarang, `source` berbentuk
+/// `path:fungsi` upstream, bukan langkah HEAD.
+fn validate_listdir(at: &str, st: &Step, errs: &mut Vec<String>) {
+    let mut ok: Vec<ExpectPath> = Vec::new();
+    for e in &st.listdir_order {
+        let p = &e.path;
+        let src = e.source.trim();
+        if src.is_empty() || !src.contains(':') || src.contains(char::is_whitespace) {
+            errs.push(format!(
+                "{at}: listdir_order `{p}`: source wajib `path:fungsi` upstream (mis. desk/form/meta.py:FormMeta.add_html_templates)"
+            ));
+        }
+        match ExpectPath::parse(p) {
+            Err(e) => errs.push(format!("{at}: listdir_order `{p}`: {e}")),
+            Ok(path) if !crate::listdir::valid_path(&path) => errs.push(format!(
+                "{at}: listdir_order `{p}`: harus berakar body (tanpa $keys/$len)"
+            )),
+            Ok(_) if is_head(st) => errs.push(format!(
+                "{at}: listdir_order `{p}`: langkah HEAD tidak punya body"
+            )),
+            Ok(path) => {
+                if let Some(q) = ok.iter().find(|q| {
+                    crate::listdir::nested(&q.segs, &path.segs)
+                        || crate::listdir::nested(&path.segs, &q.segs)
+                }) {
+                    errs.push(format!(
+                        "{at}: listdir_order `{p}`: ganda atau bersarang dengan `{}`",
+                        q.text
+                    ));
+                } else {
+                    ok.push(path);
+                }
+            }
+        }
     }
 }
 
@@ -1053,6 +1108,59 @@ mod tests {
             deviation_refs(&[l]),
             [("DEV-22".to_owned(), vec![format!("read/x#1 ignore {ok}")])]
         );
+    }
+
+    #[test]
+    fn listdir_order_paths_and_source() {
+        let step = |entries: &str, method: &str| {
+            format!(
+                "name: read/x\nsteps:\n  - name: a\n    request: {{ method: {method}, path: /x }}\n    expect_same: [status]\n    listdir_order: [{entries}]\n"
+            )
+        };
+        let src = "source: desk/form/meta.py:FormMeta.add_html_templates";
+        let ok = format!("{{ path: \"body.docs[0].__templates\", form: keys, {src} }}");
+        let js = format!("{{ path: \"body.docs[*].script\", form: js_templates, {src} }}");
+        assert_eq!(errors_of("read/x", &step(&ok, "GET"), DEVS), "");
+        assert_eq!(
+            errors_of("read/x", &step(&format!("{ok}, {js}"), "GET"), DEVS),
+            ""
+        );
+        // Bentuk tidak dikenal dan source yang tidak ada ditolak parser.
+        for bad in [
+            format!("{{ path: body.x, form: sorted, {src} }}"),
+            "{ path: body.x, form: keys }".to_owned(),
+        ] {
+            assert!(serde_yaml_ng::from_str::<Scenario>(&step(&bad, "GET")).is_err());
+        }
+        // source wajib path:fungsi.
+        for s in ["source: \"\"", "source: x", "source: \"a b:c\""] {
+            let e = errors_of(
+                "read/x",
+                &step(&format!("{{ path: body.x, form: keys, {s} }}"), "GET"),
+                DEVS,
+            );
+            assert!(!e.is_empty(), "{s}: {e}");
+        }
+        // Akar selain body, nilai turunan.
+        for bad in ["raw", "status", "body.x.$keys", "body"] {
+            let e = errors_of(
+                "read/x",
+                &step(&format!("{{ path: \"{bad}\", form: keys, {src} }}"), "GET"),
+                DEVS,
+            );
+            assert!(
+                e.contains("harus berakar body") || e.contains("tidak punya sub-path"),
+                "{bad}: {e}"
+            );
+        }
+        // Ganda atau bersarang.
+        let nested = format!("{ok}, {{ path: \"body.docs[0]\", form: keys, {src} }}");
+        let e = errors_of("read/x", &step(&nested, "GET"), DEVS);
+        assert!(e.contains("bersarang"), "{e}");
+        let e = errors_of("read/x", &step(&format!("{ok}, {ok}"), "GET"), DEVS);
+        assert!(e.contains("ganda"), "{e}");
+        let e = errors_of("read/x", &step(&ok, "HEAD"), DEVS);
+        assert!(e.contains("HEAD tidak punya body"), "{e}");
     }
 
     #[test]

@@ -148,6 +148,11 @@ pub struct MetaFile {
     /// Catatan tambahan untuk deskripsi.
     #[serde(default)]
     pub note: Option<String>,
+    /// `listdir_order` per DocType (K12): nilai yang urutannya berasal dari `os.listdir`, mis. `__templates`
+    /// DocType yang direktorinya punya dua template HTML atau lebih (`desk/form/meta.py:FormMeta.add_html_templates`).
+    /// DocType wajib termasuk pilihan file ini.
+    #[serde(default)]
+    pub listdir_order: IndexMap<String, Vec<crate::scenario::ListdirOrder>>,
 }
 
 fn one() -> usize {
@@ -211,6 +216,16 @@ impl MetaMatrix {
             format!("{GENERATED_MARK}: karat-difftest gen; jangan diedit (sumber: {source})");
         for f in &self.files {
             let selected = self.select(f)?;
+            if let Some(dt) = f
+                .listdir_order
+                .keys()
+                .find(|dt| !selected.iter().any(|s| s == *dt))
+            {
+                return Err(GenError::Spec(format!(
+                    "{}: listdir_order DocType `{dt}` tidak termasuk pilihan file",
+                    f.stem
+                )));
+            }
             if f.parts == 0 || f.parts > selected.len() {
                 return Err(GenError::Spec(format!(
                     "{}: parts {} tidak valid untuk {} DocType",
@@ -345,6 +360,13 @@ impl MetaMatrix {
                         .map(|i| json!({ "path": i.path, "deviation": i.deviation }))
                         .collect();
                     o.insert("ignore".into(), Value::Array(list));
+                }
+                if let (Some(entries), Value::Object(o)) = (f.listdir_order.get(dt), &mut step) {
+                    let list: Vec<Value> = entries
+                        .iter()
+                        .map(|e| json!({ "path": e.path, "form": e.form.name(), "source": e.source }))
+                        .collect();
+                    o.insert("listdir_order".into(), Value::Array(list));
                 }
                 step
             })
@@ -979,7 +1001,12 @@ doctypes: [Activity Log, DocType, KT Simple, Note, User, Web Page, ToDo]
 groups:
   links: [User, DocType]
 files:
-  - { stem: getdoctype_all, endpoint: getdoctype, parts: 3 }
+  - stem: getdoctype_all
+    endpoint: getdoctype
+    parts: 3
+    listdir_order:
+      Note:
+        - { path: "body.docs[0].__templates", form: keys, source: "desk/form/meta.py:FormMeta.add_html_templates" }
   - { stem: meta_v2_all, endpoint: v2_meta, user: user_limited@example.com, exclude: links }
   - { stem: meta_v2_links, endpoint: v2_meta, only: links, ignore: [{ path: "body.data.links[*].added", deviation: DEV-22 }] }
 "#,
@@ -1067,6 +1094,25 @@ files:
             && s.ignore.len() == 1
             && s.ignore[0].path == "body.data.links[*].added"
             && s.ignore[0].deviation == "DEV-22"));
+        // K12: `listdir_order` hanya di langkah DocType yang disebut.
+        let all: Vec<Scenario> = (1..=3)
+            .map(|i| {
+                serde_yaml_ng::from_str(
+                    &generated.files[&format!("read/meta/getdoctype_all_{i}.yaml")],
+                )
+                .unwrap()
+            })
+            .collect();
+        let with: Vec<_> = all
+            .iter()
+            .flat_map(|sc| &sc.steps)
+            .filter(|s| !s.listdir_order.is_empty())
+            .collect();
+        assert_eq!(with.len(), 1);
+        assert_eq!(with[0].name, "Note");
+        assert_eq!(with[0].listdir_order[0].path, "body.docs[0].__templates");
+        assert_eq!(with[0].listdir_order[0].form, crate::listdir::Form::Keys);
+        assert!(v2.steps.iter().all(|s| s.listdir_order.is_empty()));
     }
 
     #[test]
@@ -1098,6 +1144,11 @@ files:
         let mut m = base.clone();
         // Kelompok 2 DocType tidak bisa dibagi 3.
         m.files[2].parts = 3;
+        assert!(m.generate("m").is_err());
+        // listdir_order untuk DocType di luar pilihan file.
+        let mut m = base.clone();
+        let e = m.files[0].listdir_order.shift_remove("Note").unwrap();
+        m.files[2].listdir_order.insert("Note".into(), e);
         assert!(m.generate("m").is_err());
         let mut m = base;
         m.doctypes = vec![];

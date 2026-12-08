@@ -12,6 +12,7 @@ pub mod encode;
 pub mod generator;
 pub mod http;
 pub mod ignore;
+pub mod listdir;
 pub mod normalize;
 pub mod oracle_jobs;
 pub mod parallel;

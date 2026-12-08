@@ -1083,6 +1083,33 @@ impl Runner {
             crate::ignore::apply(doc, &ignored);
         }
 
+        // `listdir_order` (K12): urutan `os.listdir` dikanonikkan di kedua sisi (juga `raw`, juga self-check).
+        let mut listdir = Vec::with_capacity(step.listdir_order.len());
+        for e in &step.listdir_order {
+            match ExpectPath::parse(&e.path) {
+                Ok(path) if crate::listdir::valid_path(&path) => {
+                    listdir.push(crate::listdir::Entry { path, form: e.form });
+                }
+                Ok(_) => {
+                    hard_fail = true;
+                    rep.lines.push(format!(
+                        "listdir_order `{}`: harus berakar body (tanpa $keys/$len)",
+                        e.path
+                    ));
+                }
+                Err(err) => {
+                    hard_fail = true;
+                    rep.lines.push(format!("listdir_order `{}`: {err}", e.path));
+                }
+            }
+        }
+        for (label, doc) in [labels.a, labels.b].into_iter().zip(&mut parsed) {
+            for p in crate::listdir::apply(doc, &listdir) {
+                hard_fail = true;
+                rep.lines.push(format!("{p} di {label}"));
+            }
+        }
+
         // Tahap 2 dan 3: masker lalu token.
         let mut prepared = parsed;
         for (side, doc) in sides.iter_mut().zip(prepared.iter_mut()) {
@@ -2891,6 +2918,90 @@ steps:
             r.steps[2].lines[0].contains("maksudnya `body.data[*]`"),
             "{:?}",
             r.steps[2].lines
+        );
+    }
+
+    #[tokio::test]
+    async fn listdir_order_end_to_end() {
+        let yaml = r#"
+name: read/x
+steps:
+  - name: __templates beda urutan
+    request: { method: GET, path: /t }
+    expect_same: [status, body, raw]
+    listdir_order: [{ path: "body.docs[0].__templates", form: keys, source: "desk/form/meta.py:FormMeta.add_html_templates" }]
+  - name: tanpa listdir_order
+    request: { method: GET, path: /t }
+    expect_same: [body, raw]
+  - name: satu template hilang
+    request: { method: GET, path: /hilang }
+    expect_same: [body, raw]
+    listdir_order: [{ path: "body.docs[0].__templates", form: keys, source: "desk/form/meta.py:FormMeta.add_html_templates" }]
+  - name: script page
+    request: { method: GET, path: /s }
+    expect_same: [body, raw]
+    listdir_order: [{ path: "body.docs[0].script", form: js_templates, source: "core/doctype/page/page.py:Page.load_assets" }]
+  - name: bentuk salah tidak dimaafkan deviasi
+    request: { method: GET, path: /t }
+    expect_same: [status]
+    listdir_order: [{ path: "body.docs[0].name", form: keys, source: "desk/form/meta.py:FormMeta.add_html_templates" }]
+    deviation: DEV-14
+"#;
+        let t = |order: &[&str]| {
+            let m: Vec<String> = order
+                .iter()
+                .map(|k| format!("\"{k}\":\"<p>{k}</p>\""))
+                .collect();
+            format!(
+                "{{\"docs\":[{{\"name\":\"Audit Trail\",\"__templates\":{{{}}}}}]}}",
+                m.join(",")
+            )
+        };
+        let s = |order: &[&str]| {
+            let mut script = String::new();
+            for k in order {
+                script.push_str(&format!("frappe.templates[\"{k}\"] = '<p>{k}</p>';\n"));
+            }
+            script.push_str("frappe.pages[\"p\"].on_page_load = 1;");
+            serde_json::json!({ "docs": [{ "name": "p", "script": script }] }).to_string()
+        };
+        let (ta, tb) = (t(&["audit_trail", "rows"]), t(&["rows", "audit_trail"]));
+        let (ha, hb) = (t(&["audit_trail", "rows"]), t(&["rows"]));
+        let (sa, sb) = (s(&["c", "a", "b"]), s(&["b", "c", "a"]));
+        let a: Respond = std::sync::Arc::new(move |_: &str, p: &str| match p {
+            "/hilang" => json_resp(200, &ha, &[]),
+            "/s" => json_resp(200, &sa, &[]),
+            _ => json_resp(200, &ta, &[]),
+        });
+        let b: Respond = std::sync::Arc::new(move |_: &str, p: &str| match p {
+            "/hilang" => json_resp(200, &hb, &[]),
+            "/s" => json_resp(200, &sb, &[]),
+            _ => json_resp(200, &tb, &[]),
+        });
+        let r = run_pair(a, b, yaml, false).await;
+        let st: Vec<_> = r.steps.iter().map(|s| s.status).collect();
+        assert_eq!(
+            st,
+            [
+                StepStatus::Pass,
+                StepStatus::Fail,
+                StepStatus::Fail,
+                StepStatus::Pass,
+                StepStatus::Fail
+            ],
+            "{:#?}",
+            r.steps
+        );
+        assert!(r.steps[1].lines[0].contains("urutan key berbeda"));
+        assert!(
+            r.steps[2].lines.iter().any(|l| l.contains("audit_trail")),
+            "{:?}",
+            r.steps[2].lines
+        );
+        assert!(
+            r.steps[4].lines[0].contains("bukan objek"),
+            "{:?}",
+            r.steps[4].lines
         );
     }
 

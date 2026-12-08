@@ -24,7 +24,7 @@ Opsi binary `karat-difftest [ROOT]` (default `scenarios`):
 
 | Opsi | Arti |
 | --- | --- |
-| `--check` | Validasi saja: skema YAML, nama = path, path `expect_same`/`unordered`/`unordered_keys`/`capture`, variabel terdefinisi, regex, nama tabel, user dikenal, aturan langkah `HEAD`, rujukan `deviation` (lihat "Milestone gerbang dan deviasi"), dan skema M3 (`isolation`, `volatile`, `db_diff`, `settle`, `decrypt`, aturan data `write/**`; lihat "Data tulis (M3)"). Lalu mencetak penghitung `read/**` per milestone dan daftar langkah per `DEV-n` |
+| `--check` | Validasi saja: skema YAML, nama = path, path `expect_same`/`unordered`/`unordered_keys`/`capture`, variabel terdefinisi, regex, nama tabel, user dikenal, aturan langkah `HEAD`, rujukan `deviation` (lihat "Milestone gerbang dan deviasi"), `listdir_order` (lihat "Normalisasi lingkungan"), dan skema M3 (`isolation`, `volatile`, `db_diff`, `settle`, `decrypt`, aturan data `write/**`; lihat "Data tulis (M3)"). Lalu mencetak penghitung `read/**` per milestone dan daftar langkah per `DEV-n` |
 | `--self-check` | Sisi B = oracle (label `oracle#2`), DB sisi B = DB oracle. `deviation` tidak memaafkan selisih; `ignore` tetap membuang path-nya |
 | `--self-check-target karat` | Self-check dengan kedua sisi Karat (`--karat-*`): menguji harness (mis. `isolation: reset`) tanpa oracle. Tanpa antrean job oracle; `encryption_key` dari config site Karat |
 | `--db-diff auto\|all\|off` | dbdiff skenario (env `DIFFTEST_DBDIFF`, bawaan `auto`); lihat "dbdiff" |
@@ -135,6 +135,8 @@ steps:
     deviation: DEV-7           # perbedaan di langkah ini disengaja (docs/deviations.md)
     # ignore:                  # key body tak deterministik di oracle, dibuang dari kedua sisi (juga raw)
     #   - { path: "body.data.links[*].added", deviation: DEV-22 }
+    # listdir_order:           # K12: urutan os.listdir dikanonikkan di kedua sisi (lihat "Normalisasi lingkungan")
+    #   - { path: "body.docs[0].__templates", form: keys, source: "desk/form/meta.py:FormMeta.add_html_templates" }
 ```
 
 Variabel bawaan per sisi: `host` (header Host), `origin` (`http://<host>:<port>`, seperti header `Origin`
@@ -295,6 +297,81 @@ Masker dan token (tahap 2 dan 3) berlaku juga untuk kedua akar ini. List boot ya
 **Cek pergeseran timestamp.** Setelah path sama, timestamp mentah kedua sisi dipasangkan menurut posisinya
 dan harus berselisih ≤ `ts_tolerance` (default 300 detik). Ini menangkap zona waktu yang salah (gaps G2,
 geser 7 jam) walau keduanya sudah menjadi `<TSn>`. Path `unordered` tidak dicek.
+
+## Normalisasi lingkungan
+
+Selisih yang berasal dari lingkungan tempat proses berjalan, bukan dari perilaku Frappe atau Karat. Keputusan
+orchestrator K12 dan K14 (docs/m3/handoff-keputusan.md bagian "Adendum orchestrator"): dinormalisasi di harness,
+bukan diubah di Karat dan bukan DEV. Setiap aturan sempit (path atau tabel yang disebut) dan tetap mendeteksi item
+yang hilang, item tambahan, dan isi yang berbeda.
+
+### Urutan `os.listdir` (K12)
+
+Upstream memakai urutan `os.listdir` untuk tiga nilai yang dibandingkan difftest:
+
+| Nilai | Upstream | Karat |
+| --- | --- | --- |
+| key `__templates` meta form | `desk/form/meta.py:FormMeta.add_html_templates` | `karat-meta/src/form.rs` |
+| baris `frappe.templates[...]` di awal `script` page | `core/doctype/page/page.py:Page.load_assets` | `karat-desk/src/misc/desk_page.rs:load_assets` |
+| `desktop_icon_urls` boot | `boot.py:get_desktop_icon_urls` | `karat-desk/src/boot/keys.rs` |
+
+Karat membaca direktori dengan `karat_core::apps::AppFiles::list_dir` (`std::fs::read_dir`), setara `os.listdir`
+(keduanya `getdents64`, tanpa pengurutan). Di snapshot v3 hanya tiga direktori yang punya dua template HTML atau
+lebih: `core/doctype/audit_trail` (2), `desk/page/desktop` (2), `printing/page/print_format_builder` (5).
+
+**Temuan (8 Desember 2026, hanya baca).** Gerbang 2 menduga copy-up overlayfs di container oracle (`__pycache__`
+ditulis setelah restart) mengubah urutan baca. Dugaan itu salah:
+
+- Urutan `os.listdir` di kedua sisi adalah urutan hash htree ext4 (`dir_index`; half-MD4 dengan `s_hash_seed` per
+  filesystem), bukan urutan pembuatan. Bukti: direktori baru di filesystem root (`/dev/nvme0n1p5`, tempat snapshot
+  containerd `/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs` berada) berisi nama file yang sama, dibuat
+  dalam dua urutan berlawanan, memberi urutan yang persis sama dengan `os.listdir` oracle untuk kedua direktori
+  (`print_format_builder`: `section, field, layout, sidebar, column_selector`; `audit_trail`: `audit_trail,
+  audit_trail_rows_added_removed`). Uji yang sama di `/home` (`/dev/nvme0n1p2`, tempat `var/apps`) memberi urutan
+  `ls -f var/apps/...` (`layout, column_selector, sidebar, field, section`; `audit_trail_rows_added_removed,
+  audit_trail`). Ekstraksi ulang tar dari container (`scripts/karat-env.sh`) tidak mengubahnya.
+- Copy-up tidak mengubah urutan relatif file lapisan bawah. Direktori merged overlayfs (`fs/overlayfs/readdir.c:
+  ovl_dir_read_merged`, `ovl_fill_lowest`) mengurutkan entri lapisan terbawah menurut readdir lapisan itu, lalu entri
+  yang hanya ada di lapisan atas. `os.listdir` `audit_trail` di container memang berakhir dengan `__pycache__`, dan
+  direktori yang tidak di-copy-up (`print_format_builder`, tidak ada di `docker diff`) berbeda juga.
+- Copy-up `audit_trail` terjadi 8 Des 05:11:35Z (12:11 WIB; mtime direktori dan `__pycache__` di container), sebelum
+  CI hijau terakhir `8f1196d` (15:20 WIB) yang meluluskan kedua langkah. Jadi copy-up bukan penyebab perubahan.
+- Mengapa kedua urutan sama sebelum reboot 16:46 WIB tidak bisa dibuktikan dengan akses baca saja: kernel sama
+  (`6.8.0-149` sebelum dan sesudah, `last -x`), reboot bersih, container sama (dibuat 04:54Z, hanya di-restart), dan
+  tidak ada rekaman urutan sebelum reboot (`/tmp` dibersihkan saat boot; log CI hanya PASS/FAIL). Memeriksa hash seed
+  superblock (`dumpe2fs -h`) butuh akses root.
+
+Kesimpulan: urutan `os.listdir` adalah sifat filesystem host (dan keadaannya), bukan sifat Frappe atau image oracle.
+Merekam urutan oracle untuk ditiru Karat ditolak (tidak portabel ke host atau disk lain, dan sudah terbukti berubah
+pada host yang sama), sesuai K12.
+
+**Opsi langkah `listdir_order`** (`crates/karat-difftest/src/listdir.rs`, dipasang runner setelah `ignore`, sebelum
+masker; berlaku di kedua sisi, juga self-check):
+
+```yaml
+listdir_order:
+  - { path: "body.docs[0].__templates", form: keys, source: "desk/form/meta.py:FormMeta.add_html_templates" }
+  - { path: "body.docs[0].script", form: js_templates, source: "core/doctype/page/page.py:Page.load_assets" }
+```
+
+- `form: keys`: key objek di path diurutkan menurut code point. Tidak rekursif. Isi setiap key tetap dibandingkan.
+- `form: js_templates`: hanya deret baris `frappe.templates["<nama>"] = '<html>';\n` di AWAL string yang diurutkan
+  (`bundler.py:html_to_js_template` menulis satu baris per template karena `scrub_html_template` merapatkan
+  whitespace; `load_assets` menambahkannya di depan `script`). JS page sesudahnya tetap apa adanya.
+- `raw` ikut ditulis ulang: member objek atau potongan baris (dipotong di escape `\n`) dipindah di teks JSON aslinya,
+  sehingga pemisah, spasi, escape, dan isi lain tetap dibandingkan byte demi byte.
+- Template yang hilang, template tambahan, isi template yang berbeda, dan JS page yang berbeda tetap FAIL (uji unit
+  `listdir::tests::*_still_detect_*`, `runner::tests::listdir_order_end_to_end`).
+- Nilai di path yang bukan objek/string (selain `null` atau path yang tidak ada) membuat langkah FAIL walau
+  ber-`deviation`.
+- `--check`: path berakar `body` tanpa `$keys`/`$len` (`[*]` boleh), entri tidak ganda atau bersarang, `source` wajib
+  `path:fungsi` upstream, bukan langkah `HEAD`.
+
+Pemakaian: `read/getpage_variants` langkah 7 (`print-format-builder`) dan 15 (`DESKTOP`, urutannya kini kebetulan
+sama), dan `read/meta/getdoctype_all_1` langkah Audit Trail (dibangkitkan dari `listdir_order` per DocType di
+`crates/karat-difftest/matrix/read-meta.yaml`). `desktop_icon_urls` boot sudah memakai `unordered`.
+`read/getpage_desktop` dan `desk/after_desk_load` juga mengambil page `desktop` (dua template) tanpa anotasi; urutannya
+kini sama di kedua sisi, dan anotasi yang sama berlaku bila berbeda di host lain.
 
 ## db_check
 
