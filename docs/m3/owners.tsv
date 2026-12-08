@@ -69,6 +69,7 @@ S3	crates/karat-difftest/src/scenario.rs
 S3	crates/karat-difftest/src/runner.rs	gelombang 1 (gelombang 2: S4)
 S3	crates/karat-difftest/src/template.rs
 S3	crates/karat-difftest/src/path.rs
+S3	crates/karat-difftest/src/property.rs	hanya literal Scenario di session_scenario (field skema M3 isolation/volatile/db_diff); ditambah orchestrator
 S3	crates/karat-difftest/Cargo.toml	path karat-auth
 S3	crates/karat-difftest/tests/*	uji runner server palsu
 S3	scenarios/write/insert_simple_mandatory.yaml
