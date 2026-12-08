@@ -468,6 +468,15 @@ besar membuat harness tanpa optimasi menghabiskan ±14 detik CPU per 86 langkah 
 perbandingan; profil dev kini memberi `opt-level = 2` untuk `karat-difftest`, `regex-automata`, `serde_json`, dan
 `indexmap` (`Cargo.toml`), menjadi ±1,5 detik. Pemulihan DB oracle berkisar 38–67 detik antar run.
 
+### Perbaikan review M2
+
+Skenario baru dari temuan review M2 (aturan SPEC "setiap bug menjadi skenario baru sebelum diperbaiki"); self-check
+terhadap oracle hidup lulus, dan oracle vs Karat dijalankan tanpa pemulihan terhadap DB pribadi:
+
+| Skenario | Milestone | Temuan | Isi |
+| --- | --- | --- | --- |
+| `read/filter_shape/between_non_ascii` | M5 | RULE2-1, QRY2-6 | `between` non-ASCII (Guest, KT Public, v1/v2): oracle 417 `is not a valid date string` / 500 `ParserError`; Karat dulu panik (500 HTML), kini D-4 S-QUERY-05 sampai dateutil di-port |
+
 ## Suite M1
 
 Payload persis seperti Desk v16.63.1: dari HAR (`docs/desk-contract.md`) dan, untuk `savedocs` update yang

@@ -65,6 +65,15 @@ Infrastruktur dan alat uji M2:
   S-BOOT-22 ke M4–M6, gaps G11); stub baru S-HTTP-16..20, S-AUTH-11..14, S-QUERY-04..08, S-PERM-01..02, S-META-09.
   Deviasi baru DEV-18..23; DEV-7, DEV-14 diperluas, DEV-15 sebagian dicabut.
 
+### Perbaikan review M2
+
+Temuan review M2 yang diverifikasi (batch 1), satu butir per temuan atau kelompok:
+
+- RULE2-1, QRY2-6 (FR-DB-3): nilai `between` non-ASCII pada `creation`/`modified`/Datetime (mis. `"2026W1é"`,
+  `"2026W€"`, `"2026-01-01 1é1"`) tidak lagi membuat `parse_iso_date`/`parse_iso_time` panik (pemotongan per byte,
+  halaman 500 HTML, terjangkau Guest). Bentuk ISO hanya ASCII seperti `date.fromisoformat`; teks lain D-4
+  S-QUERY-05 (dateutil, M5). Skenario M5 `read/filter_shape/between_non_ascii`.
+
 ### M1 (selesai 7 Desember 2026; Gate 1 diputuskan lanjut)
 
 Acceptance M1 lulus di CI lokal (`scripts/ci.sh full`, ADR 0001): Playwright `desk-slice` terhadap Karat dan

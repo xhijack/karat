@@ -280,7 +280,13 @@ fn digits(s: &str, n: usize) -> Option<u32> {
 }
 
 /// `date.fromisoformat(s)` (Python 3.11+): `YYYY-MM-DD`, `YYYYMMDD`, `YYYY-Www[-D]`, `YYYYWww[D]`.
+///
+/// Hanya digit dan pemisah ASCII (oracle: `"２０２６-０１-０１"`, `"2026W1é"` ValueError). Teks non-ASCII ditolak
+/// sebelum pemotongan per byte di bawah, yang mengandalkan setiap byte adalah satu karakter (RULE2-1/QRY2-6).
 pub fn parse_iso_date(s: &str) -> Option<Date> {
+    if !s.is_ascii() {
+        return None;
+    }
     let b = s.as_bytes();
     let year = i32::try_from(digits(s.get(..4)?, 4)?).ok()?;
     let rest = &s[4..];
@@ -319,8 +325,12 @@ pub fn parse_iso_date(s: &str) -> Option<Date> {
 }
 
 /// Bagian jam `datetime.fromisoformat`: `HH`, `HH:MM`, `HH:MM:SS`, `HHMM`, `HHMMSS`, pecahan `.`/`,` 1-6 digit,
-/// lalu offset zona opsional (`Z`, `±HH[[:]MM[[:]SS[.f]]]`) yang dibuang (`strftime` tidak mencetak zona).
+/// lalu offset zona opsional (`Z`, `±HH[[:]MM[[:]SS[.f]]]`) yang dibuang (`strftime` tidak mencetak zona). Seperti
+/// [`parse_iso_date`], hanya ASCII (oracle: `datetime.fromisoformat("2026-01-01 1é1")` ValueError).
 fn parse_iso_time(s: &str) -> Option<Time> {
+    if !s.is_ascii() {
+        return None;
+    }
     let (clock, _tz) = match s.find(['+', '-', 'Z']) {
         Some(i) => {
             let tz = &s[i..];
@@ -601,6 +611,51 @@ mod tests {
         assert_eq!(
             between_today(false, t),
             ("2026-12-08".to_owned(), "2026-12-08".to_owned())
+        );
+    }
+
+    /// RULE2-1/QRY2-6: teks non-ASCII tidak boleh membuat pemotongan per byte panik. `date.fromisoformat` dan bagian
+    /// jam `datetime.fromisoformat` hanya menerima digit dan pemisah ASCII (oracle Python 3.14: `"2026W1é"`,
+    /// `"2026W€"`, `"２０２６-０１-０１"` ValueError), jadi teks itu jatuh ke dateutil (D-4 STUB S-QUERY-05).
+    #[test]
+    fn non_ascii_tidak_panik() {
+        let t = date!(2026 - 12 - 08);
+        for s in [
+            "2026W1é",
+            "2026W€",
+            "２０２６-０１-０１",
+            "٢٠٢٦-١٢-٠١",
+            "2026-W€",
+            "2026é12-01",
+        ] {
+            assert_eq!(parse_iso_date(s), None, "{s}");
+        }
+        for s in ["1é1", "é", "1€", "10:é0", "10:00+0é", "10:00.é"] {
+            assert_eq!(parse_iso_time(s), None, "{s}");
+        }
+        for s in [
+            "2026W1é",
+            "2026W€",
+            "2026-01-01 1é1",
+            "2026W1é 10:00",
+            "2026W€T10:00",
+        ] {
+            assert!(
+                matches!(
+                    convert_type_for_between_filters(&json!(s), false, t),
+                    Err(QueryError::Unsupported(_))
+                ),
+                "{s}"
+            );
+        }
+        // Pemisah tanggal-jam boleh karakter apa pun, juga non-ASCII (oracle: `datetime.fromisoformat(
+        // "2026-01-01é10:00")` = 2026-01-01 10:00).
+        assert_eq!(
+            parse_iso_datetime_sep("2026-01-01é10:00", |_| true),
+            Some(PrimitiveDateTime::new(
+                date!(2026 - 01 - 01),
+                Time::from_hms(10, 0, 0).unwrap()
+            ))
         );
     }
 }
