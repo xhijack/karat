@@ -254,6 +254,11 @@ pub struct FrappeError {
     /// `Document.load_from_db` (termasuk meta DocType tak dikenal: `"DocType"`), `getpage` (`"Page"`). Dipakai
     /// `permissions.py:handle_does_not_exist_error` (404 menjadi 403 untuk user tanpa hak DocType itu).
     pub doctype: Option<String>,
+    /// Exception yang lolos dari `app.py:application` karena `handle_exception` sendiri gagal (mis. nilai respons
+    /// yang tidak bisa diserialisasi `json_handler`, gagal lagi di `utils/response.py:report_error`): tidak ada
+    /// respons Frappe (tanpa cookie, `process_response`, atau `after_response`), gunicorn menjawab 500 HTML polos
+    /// (`gunicorn/workers/base.py:Worker.handle_error`). Dibuat [`FrappeError::uncaught()`].
+    pub uncaught: bool,
 }
 
 impl FrappeError {
@@ -266,6 +271,15 @@ impl FrappeError {
             status_override: None,
             pending_message: None,
             doctype: None,
+            uncaught: false,
+        }
+    }
+
+    /// Exception yang lolos ke gunicorn (field `uncaught`): `exc`/`message` hanya untuk log proses.
+    pub fn uncaught(exc: ExcType, message: impl Into<String>) -> Self {
+        Self {
+            uncaught: true,
+            ..Self::new(exc, message)
         }
     }
 
@@ -281,6 +295,7 @@ impl FrappeError {
             status_override: None,
             pending_message: Some(Box::new(msg)),
             doctype: None,
+            uncaught: false,
         }
     }
 
@@ -418,6 +433,7 @@ impl FrappeError {
                     status_override: None,
                     pending_message: Some(Box::new(built)),
                     doctype: None,
+                    uncaught: false,
                 }
             }
             n => Self::mysqldb(n, my.message()),

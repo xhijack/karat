@@ -17,7 +17,7 @@
 //! (default meta, eksplisit, kosong), `group_by` kolom, `limit`/`offset`, `distinct`. Sejak M2 filter lengkap
 //! (tahap S7, `filters.rs`, `dates.rs`, `nested.rs`): semua bentuk `apply_filters` termasuk bersarang, semua
 //! operator `OPERATOR_MAP`, nested set, `timespan`/`previous`/`next`, link/child di filter; utilitas `frappe.db`
-//! ada di `dbutil.rs`. Sisa D-4: `run=0` JSON (`STUB S-QUERY-02`). Jawaban permission (semua user, M2 S9) datang
+//! ada di `dbutil.rs`. `run=0` JSON: [`QueryError::NotRun`]. Jawaban permission (semua user, M2 S9) datang
 //! dari `karat_perm::PermEnv` lewat [`QueryPermission`].
 
 pub mod ast;
@@ -81,6 +81,13 @@ pub enum QueryError {
     /// D-4: bentuk query yang belum di-port Karat M1 (`Karat M1: <fitur>`).
     #[error("Karat M1: {0}")]
     Unsupported(String),
+    /// `DatabaseQuery.execute(run=False)` (`model/qb_query.py`): upstream mengembalikan objek `QueryBuilder`
+    /// pypika alih-alih baris. Karat tidak memodelkannya sebagai data; pemanggil meniru akibatnya (mis.
+    /// `reportview.get` -> `compress` -> `TypeError`). Tanpa penanganan khusus objek itu berakhir di respons
+    /// HTTP: `json_handler` gagal di `build_response` lalu sekali lagi di `report_error`, exception lolos dari
+    /// `app.py:application`, dan gunicorn menjawab 500 HTML polos ([`FrappeError::uncaught()`]).
+    #[error("DatabaseQuery.execute(run=False) mengembalikan objek query")]
+    NotRun,
     #[error(transparent)]
     Db(#[from] DbError),
     /// Exception Frappe dari lingkungan query ([`QueryEnv`]: meta tidak ada, error permission dari
@@ -154,10 +161,15 @@ impl From<QueryError> for FrappeError {
                     status_override: None,
                     pending_message: Some(Box::new(built)),
                     doctype: None,
+                    uncaught: false,
                 }
             }
             QueryError::Raise { exc, message } => FrappeError::new(exc, message),
             QueryError::Unsupported(feature) => FrappeError::not_implemented(feature),
+            QueryError::NotRun => FrappeError::uncaught(
+                ExcType::TypeError,
+                "Object of type QueryBuilder is not JSON serializable",
+            ),
             QueryError::Db(db) => db.into(),
             QueryError::Frappe(f) => f,
         }

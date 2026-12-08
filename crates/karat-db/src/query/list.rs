@@ -249,19 +249,21 @@ impl DatabaseQuery<'_> {
 
     /// `execute(...)`: `query.run(debug, as_dict=not as_list, update)` atau `pluck`, lalu
     /// `_add_comment_count`. Pesan `debug`/error sintaks masuk `log` (`frappe.local.debug_log`).
+    ///
+    /// `run` falsy (`if not run: return query`, setelah `ignore_ddl` dan `get_query` sehingga error validasi dan
+    /// permission tetap menang): [`QueryError::NotRun`]; pemanggil menerjemahkan objek query pypika itu.
     pub async fn execute(
         &self,
         env: &mut dyn QueryEnv,
         args: &ExecuteArgs,
         log: &mut Vec<String>,
     ) -> QueryResult<QueryOutput> {
-        if args.get("run").is_some_and(|r| !py::truthy(r)) {
-            // STUB S-QUERY-02: `run=False` mengembalikan objek query pypika ke klien HTTP.
-            return Err(QueryError::unsupported("argumen run=0 pada get_list"));
-        }
         let Some(prepared) = self.prepare(env, args).await? else {
             return Ok(QueryOutput::Dicts(Vec::new()));
         };
+        if args.get("run").is_some_and(|r| !py::truthy(r)) {
+            return Err(QueryError::NotRun);
+        }
         let opts = RunOpts {
             as_dict: !args.truthy("as_list"),
             pluck: args.truthy("pluck"),
@@ -381,6 +383,34 @@ mod tests {
             built(a).await,
             "SELECT `name` FROM `tabKT Simple` WHERE `status` = ? ORDER BY `creation` DESC"
         );
+    }
+
+    #[tokio::test]
+    async fn run_falsy_setelah_get_query() {
+        let mut env = super::super::testenv::TestEnv::new(vec![kt_simple()]);
+        let mut log = Vec::new();
+        for run in [json!(false), json!(0), json!(null), json!("")] {
+            let a = ExecuteArgs::new()
+                .set("fields", json!(["name"]))
+                .set("run", run.clone());
+            let res = DatabaseQuery {
+                doctype: "KT Simple",
+            }
+            .execute(&mut env, &a, &mut log)
+            .await;
+            assert!(matches!(res, Err(QueryError::NotRun)), "run={run}");
+        }
+        // Error dari get_query (DocType tidak ada) tetap menang atas `if not run: return query`.
+        let a = ExecuteArgs::new()
+            .set("fields", json!(["name"]))
+            .set("run", json!(false));
+        let res = DatabaseQuery { doctype: "Nope" }
+            .execute(&mut env, &a, &mut log)
+            .await;
+        assert!(!matches!(res, Err(QueryError::NotRun) | Ok(_)), "{res:?}");
+        // Tanpa penanganan pemanggil: exception lolos ke gunicorn.
+        let e: karat_core::FrappeError = QueryError::NotRun.into();
+        assert!(e.uncaught);
     }
 
     #[test]

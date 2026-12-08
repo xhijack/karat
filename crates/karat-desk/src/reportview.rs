@@ -634,8 +634,9 @@ fn prepare_execute(data: &Data) -> FrappeResult<Execute> {
     Ok(Execute { doctype, args })
 }
 
-/// `DatabaseQuery.execute` lalu `_save_user_settings`.
-async fn execute(ctx: &mut Ctx, data: &Data) -> FrappeResult<QueryOutput> {
+/// `DatabaseQuery.execute` lalu `_save_user_settings`. `None`: `run` falsy (JSON `false`/`0`), execute
+/// mengembalikan objek `QueryBuilder` pypika sebelum `_save_user_settings` ([`QueryError::NotRun`]).
+async fn execute(ctx: &mut Ctx, data: &Data) -> FrappeResult<Option<QueryOutput>> {
     let ex = prepare_execute(data)?;
     // `DatabaseQuery(doctype).execute(**kwargs)`: `user` dibuang `clean_params`, jadi session user.
     let mut log = Vec::new();
@@ -645,11 +646,14 @@ async fn execute(ctx: &mut Ctx, data: &Data) -> FrappeResult<QueryOutput> {
     .execute(&mut PermEnv::new(ctx, None), &ex.args, &mut log)
     .await;
     ctx.debug_log.extend(log);
-    let rows = res?;
+    let rows = match res {
+        Err(QueryError::NotRun) => return Ok(None),
+        other => other?,
+    };
     if ex.args.get("save_user_settings").is_some_and(py::truthy) {
         save_user_settings(ctx, &ex.doctype, &ex.args).await?;
     }
-    Ok(rows)
+    Ok(Some(rows))
 }
 
 /// `DatabaseQuery._save_user_settings` dari `execute`: `user_settings` teks di-`json.loads` di luar `try`;
@@ -826,7 +830,14 @@ fn get<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
             .is_some_and(|v| py::sbool(&v));
         let doctype = doctype_of(&data)?;
         guard_virtual(ctx, &doctype).await?;
-        let rows = execute(ctx, &data).await?;
+        let Some(rows) = execute(ctx, &data).await? else {
+            // `compress(query)`: objek QueryBuilder truthy, `list(data[0])` ->
+            // `pypika/terms.py:Term.__getitem__` (teks pypika apa adanya, tanpa kutip pembuka).
+            return Err(FrappeError::new(
+                ExcType::TypeError,
+                "Field' object is not subscriptable",
+            ));
+        };
         let out = compress(ctx, rows).await?;
         if with_link_titles && out.is_object() {
             // STUB S-QUERY-03: `send_compressed_link_titles` (`_link_titles`).
@@ -842,8 +853,12 @@ fn get_list<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
         let data = get_form_params(ctx).await?;
         let doctype = doctype_of(&data)?;
         guard_virtual(ctx, &doctype).await?;
-        let out = execute(ctx, &data).await?;
-        Ok(Some(out.to_json()))
+        match execute(ctx, &data).await? {
+            Some(out) => Ok(Some(out.to_json())),
+            // Objek query dikembalikan ke respons: `json_handler` gagal di `build_response` dan sekali lagi di
+            // `report_error`, exception lolos ke gunicorn (500 HTML polos).
+            None => Err(QueryError::NotRun.into()),
+        }
     })
 }
 

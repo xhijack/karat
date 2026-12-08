@@ -16,6 +16,7 @@
 use crate::api::route::{self, Matched};
 use crate::bridge::{ApiArgs, Endpoint};
 use crate::form::make_form_dict;
+use crate::gunicorn;
 use crate::pymodule::{self, Lookup};
 use crate::registry::{MethodSpec, RegistryError, WebHandler};
 use crate::response::{self, build_json, process_response, report_error, respond_as_json};
@@ -84,8 +85,9 @@ pub async fn handle(State(state): State<AppState>, req: Request) -> Response {
     let finished = |joined: Result<Response, tokio::task::JoinError>| match joined {
         Ok(res) => res,
         Err(e) => {
+            // Padanan exception yang lolos dari WSGI app: halaman 500 gunicorn.
             tracing::error!(error = %e, "task request gagal");
-            finish_plain(werkzeug::internal_error())
+            gunicorn::internal_error()
         }
     };
     // `proxy_read_timeout` dihitung setelah nginx selesai menerima body (dikirim utuh ke gunicorn).
@@ -170,12 +172,19 @@ async fn cycle(
             Err(e) => {
                 // Upstream: exception di blok `else` lolos ke gunicorn sebagai 500 polos.
                 tracing::error!(error = %e, "commit/rollback akhir request gagal");
-                return finish_plain(werkzeug::internal_error());
+                return gunicorn::internal_error();
             }
         },
         Err(Failure::Http(res)) => {
             rollback(&mut ctx).await;
             (res, None)
+        }
+        Err(Failure::Frappe(err)) if err.uncaught => {
+            // `handle_exception` sendiri gagal (`report_error`): exception lolos dari `application` sebelum
+            // `db.rollback`, `log_request`, dan `process_response`; gunicorn menjawab tanpa respons Frappe.
+            tracing::error!(exc_type = err.exc.name(), error = %err, path = %ctx.request.path, "exception lolos ke server");
+            rollback(&mut ctx).await;
+            return gunicorn::internal_error();
         }
         Err(Failure::Frappe(err)) => {
             let res = handle_exception(&state, &mut ctx, err).await;

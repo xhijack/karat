@@ -89,6 +89,13 @@ pub fn fetch_from_link_fieldname(df: &MetaRow) -> Option<&str>;
 - `FrappeError::http_not_found(description)` = `raise werkzeug.exceptions.NotFound(description)`;
   `FrappeError::is_http_exception()` = `isinstance(e, HTTPException)`. Pipeline (S11) menjawabnya dengan
   `werkzeug::not_found(&err.message)` (HTML) walau klien meminta JSON.
+- (S14, perubahan kontrak) `FrappeError.uncaught: bool` + `FrappeError::uncaught(exc, msg)`: exception yang lolos dari
+  `app.py:application` karena `handle_exception` sendiri gagal (`report_error` tidak bisa menserialisasi respons).
+  Pipeline melewati `handle_exception`, `process_response`, cookie, dan tugas setelah respons, lalu menjawab
+  `karat_http::gunicorn::internal_error()` (halaman 500 gunicorn 23.0.0, 141 byte, `text/html`); jalur commit gagal
+  dan panic task request memakai halaman yang sama. Struct literal `FrappeError { .. }` wajib menulis
+  `uncaught: false`. `QueryError::NotRun` (`execute(run=False)` mengembalikan objek query) dikonversi menjadi error ini
+  bila pemanggil tidak menerjemahkannya (`reportview.get_list`); `reportview.get` menerjemahkannya ke `TypeError`.
 - `ExcType` baru:
 
 | Varian | `exc_type` / baris `exception` | Induk, status |

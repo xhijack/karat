@@ -3,7 +3,10 @@
 # page_length; nilai form tetap teks sehingga limit_start "0" truthy menang atas start), argumen yang diterima tetapi
 # tidak dipakai engine qb (with_childnames, ignore_ifnull, strict yang ditimpa None, reference_doctype untuk
 # Administrator), save_user_settings/user_settings teks (json.loads di parse_json dan execute), docstatus dan
-# applied_filters yang di-parse lalu ditolak execute.
+# applied_filters yang di-parse lalu ditolak execute, dan `run` JSON falsy (execute mengembalikan objek query pypika:
+# get_list gagal diserialisasi dua kali, di build_response lalu di report_error, sehingga exception lolos dari
+# app.py:application ke gunicorn yang menjawab 500 HTML polos; get memanggil compress -> data[0] ->
+# pypika/terms.py:Term.__getitem__ TypeError). Teks "0" lewat form tetap truthy.
 name: read/reportview/execute_kwargs
 as: Administrator
 milestone: M2
@@ -114,4 +117,28 @@ steps:
       path: /api/method/frappe.desk.reportview.get
       headers: { Origin: "${origin}" }
       form: { doctype: KT Simple, fields: ["`tabKT Simple`.`name`"], filters: [], applied_filters: '[["KT Simple", "name", "=", "x"]]' }
+    expect_same: [status, body, raw]
+
+  - name: run false JSON get_list lolos ke gunicorn
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: ["name"], filters: [["name", "like", "kt-simple-seed-%"]], run: false }
+    expect_same: [status, headers.content-type, headers.content-length, headers.cache-control, headers.set-cookie, raw]
+
+  - name: run 0 JSON get gagal di compress
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, fields: ["name"], filters: [["name", "like", "kt-simple-seed-%"]], run: 0 }
+    expect_same: [status, body, raw]
+
+  - name: run teks 0 lewat form tetap truthy
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: ["name"], filters: [["name", "like", "kt-simple-seed-%"]], order_by: name asc, run: "0" }
     expect_same: [status, body, raw]

@@ -1,7 +1,7 @@
 # `frappe/desk/reportview.py:get_form_params` (`cint` start/page_length, `utils/data.py:cint` = `int(s)` lalu
 # `int(float(s))`) dan nilai filter integer 2^63..2^64-1 yang ditulis pypika sebagai literal (temuan review QRY-3,
-# QRY-5). Nilai di atas 2^64-1 (oracle: MariaDB 1064 `ProgrammingError`) dijawab D-4 (S-QUERY-02), tidak diuji di
-# sini. Semua dibatasi ke seed.
+# QRY-5). Nilai di atas 2^64-1 (oracle: MariaDB 1064 `ProgrammingError`) diuji `read/query_exec_options`. Semua
+# dibatasi ke seed.
 name: read/reportview_big_ints
 as: Administrator
 headers:

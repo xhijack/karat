@@ -199,6 +199,7 @@ impl Ctx {
                 status_override: None,
                 pending_message: None,
                 doctype: None,
+                uncaught: false,
             }),
             None => Ok(()),
         }
