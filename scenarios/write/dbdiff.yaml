@@ -7,6 +7,9 @@
 #   mask_columns: [..]     nilai tidak-NULL diganti <MASK> (ada/tidaknya nilai tetap dibandingkan)
 #   mask_patterns: {kolom: [regex, ..]}  kecocokan regex diganti <MASK>
 #   decrypt: [..]          token Fernet `gAAAAA...` didekripsi dengan encryption_key bersama (M3-D17)
+#   full:                  hanya dbdiff penuh (`karat-difftest dbdiff`), hanya tabSessions (K14):
+#     number_columns: {kolom: PREFIX}   nilai -> <PREFIXn> per sisi menurut urutan baris; kolom tidak ikut urutan
+#     json_keys: {kolom: {key: PH}}     nilai string tidak kosong key JSON di kolom teks -> <PH>
 #   reason / deviation     wajib salah satu; deviation = DEV-n terdaftar dan belum dicabut di docs/deviations.md
 #
 # Selain aturan ini, baris kedua sisi selalu dinormalisasi seperti db_check (nama hash <Hn>, timestamp <TSn>,
@@ -24,4 +27,13 @@ tables:
     # sessions.py: Session.start (csrf_token = frappe.generate_hash()); sid sudah disamarkan <SID> dari cookie.
     mask_patterns:
       sessiondata: ["'csrf_token': '[0-9a-f]+'", '"csrf_token": "[0-9a-f]+"']
-    reason: "csrf_token sesi acak per login (sessions.py: Session.start)"
+    # K14 (docs/m3/handoff-keputusan.md "Adendum orchestrator", docs/difftest.md "Normalisasi lingkungan"): dbdiff
+    # penuh berjalan sebagai proses terpisah tanpa cookie skenario, jadi masker runner <SID_HASH> (sid tersimpan =
+    # sessions.py: hash_sid, dari Session.insert_session_record) dan <CLIENT_IP> (session_ip =
+    # frappe.local.request_ip, sessions.py: Session.start dan Session.update) tidak ada untuk sesi yang tersisa di akhir
+    # suite. Timestamp di sessiondata (creation, last_updated) dan lastupdate sudah menjadi <TSn> lewat token biasa.
+    # user, status, key lain, dan jumlah baris tetap dibandingkan.
+    full:
+      number_columns: { sid: SID }
+      json_keys: { sessiondata: { session_ip: CLIENT_IP } }
+    reason: "csrf_token sesi acak per login (sessions.py: Session.start); dbdiff penuh: sid acak dan IP klien per sisi (K14)"

@@ -373,6 +373,44 @@ sama), dan `read/meta/getdoctype_all_1` langkah Audit Trail (dibangkitkan dari `
 `read/getpage_desktop` dan `desk/after_desk_load` juga mengambil page `desktop` (dua template) tanpa anotasi; urutannya
 kini sama di kedua sisi, dan anotasi yang sama berlaku bila berbeda di host lain.
 
+### `tabSessions` di dbdiff penuh (K14)
+
+Gerbang 2 (8 Desember 2026): setelah suite tersisa dua sesi Administrator per sisi, dan dbdiff penuh gagal karena
+`tabSessions` saja walau semua skenario lulus. `karat-difftest dbdiff` berjalan sebagai proses terpisah, sehingga
+masker runner tidak ada: `<SID_HASH>` hanya dibuat dari cookie yang dilihat runner skenario, dan `<CLIENT_IP>` dbdiff
+penuh hanya dari `tabUser.last_ip` yang ada di satu sisi. Selisihnya `sid` (`sessions.py: hash_sid`, sha256 sid acak),
+`session_ip` di `sessiondata` (`frappe.local.request_ip`, `Session.start`/`Session.update`: oracle melihat gateway
+docker `10.0.2.1`, Karat `127.0.0.1`), dan urutan baris: tabel tanpa `creation`/`name` diurutkan menurut semua kolom,
+termasuk `sid` yang acak, sehingga sesi yang dipasangkan bisa berbeda dan nomor `<TSn>` bergeser.
+
+Aturan `full` di `scenarios/write/dbdiff.yaml` (`crates/karat-difftest/src/dbdiff.rs: FullRule`, dipakai `full_table`,
+tidak dipakai dbdiff skenario; `--check` menolaknya di tabel selain `tabSessions`):
+
+```yaml
+tabSessions:
+  full:
+    number_columns: { sid: SID }                          # <SID1>, <SID2>, ... per sisi
+    json_keys: { sessiondata: { session_ip: CLIENT_IP } } # "session_ip":"<CLIENT_IP>"
+```
+
+- `number_columns`: kolom tidak ikut menentukan urutan baris (`db::finish_neutral`), jadi baris berurut menurut `user`
+  lalu `sessiondata` (diawali `creation`, kronologis), sama di kedua sisi. Sesudah diurutkan, nilainya diganti
+  `<SIDn>` menurut urutan baris; sid yang sama di dua baris mendapat nomor sama (tetap terlihat).
+- `json_keys`: hanya nilai string tidak kosong `session_ip` yang diganti; key lain, format teks JSON, `null`, dan
+  string kosong tetap dibandingkan.
+- Timestamp di `sessiondata` (`creation`, `last_updated`) dan kolom `lastupdate` menjadi `<TSn>` lewat token biasa
+  (tahap 3 "Normalisasi"), jadi relasinya tetap dibandingkan (mis. `creation` = `last_updated` di satu sisi saja).
+  `csrf_token` (56 hex, `sessions.py: generate_csrf_token`) menjadi `<Hn>`.
+- `user`, `status`, `ipaddress`, isi `sessiondata` lain, dan jumlah baris tetap dibandingkan: sesi tambahan, user
+  berbeda, status berbeda, dan key `sessiondata` berbeda tetap FAIL (uji unit `dbdiff::tests::full_sessions_rule_*`,
+  `full_rule_only_in_full_dbdiff_and_only_tabsessions`).
+
+Verifikasi (8 Desember 2026, dua DB pribadi dari snapshot, Karat `karat serve`): `karat_m3s18` (klien 127.0.0.1) dan
+`karat_m3s18_copy` (bind dan klien 127.0.0.2), urutan sesi sama (dua login Administrator, satu `user_limited`,
+`get_logged_user`, logout satu sesi). Sebelum aturan: berbeda 1 tabel (`tabSessions[*].sid`). Sesudah: 317 tabel,
+berbeda 0, LULUS. Satu login `user_perm` tambahan di salah satu DB: `tabSessions` (baris tambahan), `tabActivity Log`,
+dan `tabUser` dilaporkan. Verifikasi oracle vs Karat dilakukan Gerbang 3 (run berpemulihan).
+
 ## db_check
 
 `{table, where, columns}`: `columns` (opsional) membatasi dump ke kolom yang disebut (urutan tabel), untuk
@@ -491,6 +529,9 @@ tables:
     mask_columns: [kolom, ...]         # nilai tidak-NULL -> <MASK>
     mask_patterns: { kolom: [regex] }  # kecocokan -> <MASK>; regex tidak boleh cocok dengan string kosong
     decrypt: [kolom, ...]              # token Fernet gAAAAA... didekripsi dengan encryption_key bersama
+    full:                              # K14: hanya dbdiff penuh, hanya tabSessions (lihat "Normalisasi lingkungan")
+      number_columns: { kolom: PREFIX }        # nilai -> <PREFIXn> per sisi menurut urutan baris
+      json_keys: { kolom: { key: PLACEHOLDER } }  # nilai string tidak kosong key JSON -> <PLACEHOLDER>
     reason: "..."                      # wajib reason atau deviation (DEV-n terdaftar, belum dicabut)
     deviation: DEV-n
 ```
@@ -501,7 +542,8 @@ deviasi, tidak untuk menyembunyikan selisih perilaku.
 
 **dbdiff penuh** (`karat-difftest dbdiff`, env `DIFFTEST_ORACLE_DB` + `--karat-sites`/`--karat-db`): checksum semua
 tabel kedua DB, lalu isi lengkap tabel yang checksum-nya berbeda dibandingkan dengan aturan yang sama. Masker: IP di
-`tabUser.last_ip` yang hanya ada di satu sisi menjadi `<CLIENT_IP>`, nama DB menjadi `<DB>`. Exit 1 bila ada selisih.
+`tabUser.last_ip` yang hanya ada di satu sisi menjadi `<CLIENT_IP>`, nama DB menjadi `<DB>`; sesi yang tersisa di
+`tabSessions` dinormalisasi aturan `full` (K14, lihat "Normalisasi lingkungan"). Exit 1 bila ada selisih.
 Bermakna hanya bila kedua DB dipulihkan dari snapshot lalu menerima suite yang sama (tahap CI). Terhadap oracle hidup
 (8 Des 2026, `desk/login` saja) laporan berisi 18 tabel berbeda dari tulisan agen lain, contoh bentuk keluaran saja.
 

@@ -67,10 +67,45 @@ pub struct TableRule {
     /// Token Fernet (`gAAAAA…`) di kolom ini didekripsi dengan `encryption_key` bersama (M3-D17, H7).
     #[serde(default)]
     pub decrypt: Vec<String>,
+    /// Aturan yang hanya berlaku di dbdiff penuh (K14, hanya `tabSessions`; [`FullRule`]).
+    #[serde(default)]
+    pub full: Option<FullRule>,
     #[serde(default)]
     pub reason: Option<String>,
     #[serde(default)]
     pub deviation: Option<String>,
+}
+
+/// Tabel yang boleh memakai [`TableRule::full`] (keputusan orchestrator K14: hanya `tabSessions`).
+pub const FULL_RULE_TABLES: &[&str] = &["tabSessions"];
+
+/// Aturan dbdiff penuh (K14, docs/m3/handoff-keputusan.md). `karat-difftest dbdiff` berjalan sebagai proses terpisah
+/// tanpa cookie skenario, jadi masker sisi runner (`<SID>`, `<SID_HASH>`, `<CLIENT_IP>` dari `tabUser.last_ip` setelah
+/// login setup) tidak tersedia untuk sesi yang tersisa di akhir suite. Setara masker skenario, hanya untuk
+/// `tabSessions`: kolom lain dan jumlah baris tetap dibandingkan.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FullRule {
+    /// Kolom acak per sisi → `<PREFIXn>`, bernomor per sisi menurut urutan baris (nilai sama → nomor sama). Kolom ini
+    /// tidak ikut menentukan urutan baris (`db::finish_neutral`), mis. `{ sid: SID }`.
+    #[serde(default)]
+    pub number_columns: IndexMap<String, String>,
+    /// Key string tidak kosong di kolom teks JSON → `<PLACEHOLDER>`, mis. `{ sessiondata: { session_ip: CLIENT_IP } }`.
+    /// Hanya nilainya yang diganti; key lain, format teks, `null`, dan string kosong tetap dibandingkan.
+    #[serde(default)]
+    pub json_keys: IndexMap<String, IndexMap<String, String>>,
+}
+
+impl FullRule {
+    fn is_empty(&self) -> bool {
+        self.number_columns.is_empty() && self.json_keys.is_empty()
+    }
+}
+
+fn valid_placeholder(p: &str) -> bool {
+    let mut c = p.chars();
+    c.next().is_some_and(|f| f.is_ascii_uppercase())
+        && c.all(|x| x.is_ascii_uppercase() || x == '_')
 }
 
 impl Config {
@@ -105,9 +140,13 @@ impl Config {
                 || !r.exclude_columns.is_empty()
                 || !r.mask_columns.is_empty()
                 || !r.mask_patterns.is_empty()
-                || !r.decrypt.is_empty();
+                || !r.decrypt.is_empty()
+                || r.full.as_ref().is_some_and(|f| !f.is_empty());
             if !has_rule {
-                errs.push(format!("{at}: tanpa aturan (exclude, exclude_columns, mask_columns, mask_patterns, decrypt)"));
+                errs.push(format!("{at}: tanpa aturan (exclude, exclude_columns, mask_columns, mask_patterns, decrypt, full)"));
+            }
+            if let Some(f) = &r.full {
+                full_rule_problems(&at, table, f, &mut errs);
             }
             let cols = r
                 .exclude_columns
@@ -153,6 +192,49 @@ impl Config {
 
 fn valid_ident(s: &str) -> bool {
     !s.is_empty() && !s.contains('`') && s.trim() == s
+}
+
+/// Validasi [`FullRule`]: hanya tabel [`FULL_RULE_TABLES`], tidak kosong, nama kolom/key/placeholder sah.
+fn full_rule_problems(at: &str, table: &str, f: &FullRule, errs: &mut Vec<String>) {
+    if !FULL_RULE_TABLES.contains(&table) {
+        errs.push(format!(
+            "{at}: aturan full (K14) hanya untuk {}",
+            FULL_RULE_TABLES.join(", ")
+        ));
+    }
+    if f.is_empty() {
+        errs.push(format!(
+            "{at}: full tanpa aturan (number_columns, json_keys)"
+        ));
+    }
+    for (col, ph) in &f.number_columns {
+        if !valid_ident(col) {
+            errs.push(format!("{at}: full.number_columns `{col}` tidak valid"));
+        }
+        if !valid_placeholder(ph) {
+            errs.push(format!(
+                "{at}: full.number_columns.{col} `{ph}` bukan nama placeholder (A-Z, _)"
+            ));
+        }
+    }
+    for (col, keys) in &f.json_keys {
+        if !valid_ident(col) {
+            errs.push(format!("{at}: full.json_keys `{col}` tidak valid"));
+        }
+        if keys.is_empty() {
+            errs.push(format!("{at}: full.json_keys.{col} kosong"));
+        }
+        for (k, ph) in keys {
+            if k.is_empty() || k.contains(['"', '\\']) {
+                errs.push(format!("{at}: full.json_keys.{col} key `{k}` tidak valid"));
+            }
+            if !valid_placeholder(ph) {
+                errs.push(format!(
+                    "{at}: full.json_keys.{col}.{k} `{ph}` bukan nama placeholder (A-Z, _)"
+                ));
+            }
+        }
+    }
 }
 
 /// Rujukan `DEV-n` di aturan: format, ada di tabel `docs/deviations.md`, belum dicabut (sama dengan `--check`
@@ -412,7 +494,10 @@ pub fn compare(
             let rule = cfg.rule(t);
             let mut part = Map::new();
             for (k, rows) in [("removed", &td.removed), ("added", &td.added)] {
-                part.insert(k.to_owned(), prepare_rows(rows, rule, norm, key, lines, t));
+                part.insert(
+                    k.to_owned(),
+                    prepare_rows(rows, rule, norm, key, lines, t, Scope::Scenario),
+                );
             }
             obj.insert(t.clone(), Value::Object(part));
         }
@@ -428,7 +513,15 @@ pub fn compare(
     lines
 }
 
-/// Baris satu sisi → array ternormalisasi tahap sisi: dekripsi, aturan tabel, urutan H1, masker sisi, `volatile`.
+/// Jenis dbdiff yang memanggil [`prepare_rows`]: aturan [`TableRule::full`] hanya untuk dbdiff penuh.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    Scenario,
+    Full,
+}
+
+/// Baris satu sisi → array ternormalisasi tahap sisi: dekripsi, aturan tabel, (dbdiff penuh: key JSON → placeholder),
+/// urutan H1 (dbdiff penuh: tanpa kolom bernomor), (dbdiff penuh: kolom bernomor), masker sisi, `volatile`.
 fn prepare_rows(
     rows: &[DumpRow],
     rule: Option<&TableRule>,
@@ -436,6 +529,7 @@ fn prepare_rows(
     key: Option<&str>,
     notes: &mut Vec<String>,
     table: &str,
+    scope: Scope,
 ) -> Value {
     let mut rows: Vec<DumpRow> = rows.to_vec();
     if let Some(r) = rule {
@@ -443,13 +537,71 @@ fn prepare_rows(
             notes.push(format!("dbdiff {table}: {m}"))
         });
     }
+    let full = rule
+        .and_then(|r| r.full.as_ref())
+        .filter(|_| scope == Scope::Full);
+    if let Some(f) = full {
+        apply_json_keys(&mut rows, f);
+    }
+    let neutral: Vec<String> = full
+        .map(|f| f.number_columns.keys().cloned().collect())
+        .unwrap_or_default();
     let n = norm.clone();
-    let mut v = db::finish(&mut rows, &|s: &str| {
-        n.mask_str(s).unwrap_or_else(|| s.to_owned())
-    });
+    let mut v = db::finish_neutral(
+        &mut rows,
+        &|s: &str| n.mask_str(s).unwrap_or_else(|| s.to_owned()),
+        &neutral,
+    );
+    if let Some(f) = full {
+        number_columns(&mut v, f);
+    }
     mask_plain(&mut v, norm);
     apply_volatile(&mut v, norm);
     v
+}
+
+/// [`FullRule::json_keys`]: nilai string tidak kosong key JSON di kolom teks → `<PLACEHOLDER>` (teks lain tetap).
+fn apply_json_keys(rows: &mut [DumpRow], f: &FullRule) {
+    let res: Vec<(&String, Regex, String)> = f
+        .json_keys
+        .iter()
+        .flat_map(|(col, keys)| {
+            keys.iter().filter_map(move |(k, ph)| {
+                let re = format!(r#"("{}"\s*:\s*")(?:[^"\\]|\\.)+""#, regex::escape(k));
+                Regex::new(&re)
+                    .ok()
+                    .map(|re| (col, re, format!("${{1}}<{ph}>\"")))
+            })
+        })
+        .collect();
+    for row in rows.iter_mut() {
+        for (col, re, with) in &res {
+            if let Some(Value::String(s)) = row.values.get_mut(col.as_str())
+                && re.is_match(s)
+            {
+                *s = re.replace_all(s, with.as_str()).into_owned();
+            }
+        }
+    }
+}
+
+/// [`FullRule::number_columns`]: nilai kolom → `<PREFIXn>` menurut urutan baris yang sudah diurutkan (nilai sama →
+/// nomor sama, per kolom, per sisi). `null` tetap `null`.
+fn number_columns(v: &mut Value, f: &FullRule) {
+    let Value::Array(rows) = v else { return };
+    for (col, prefix) in &f.number_columns {
+        let mut seen: IndexMap<String, String> = IndexMap::new();
+        for row in rows.iter_mut() {
+            if let Some(Value::String(s)) = row.get_mut(col.as_str()) {
+                let n = seen.len() + 1;
+                let ph = seen
+                    .entry(s.clone())
+                    .or_insert_with(|| format!("<{prefix}{n}>"))
+                    .clone();
+                *s = ph;
+            }
+        }
+    }
 }
 
 /// Terapkan aturan tabel ke baris (urutan: dekripsi, buang kolom, masker kolom, masker pola).
@@ -603,19 +755,38 @@ pub async fn full(
                 .push(format!("dbdiff[{t}]: tabel hanya ada di {}", labels.a));
             continue;
         };
-        let rule = cfg.rule(&t);
-        let [na, nb] = &mut norms;
-        let mut va = prepare_rows(&ra, rule, na, key, &mut rep.lines, &t);
-        let mut vb = prepare_rows(&rb, rule, nb, key, &mut rep.lines, &t);
-        normalize_pair(&mut va, &mut vb, na, nb)
-            .map_err(|e| DbError::NoTable(format!("normalisasi {t}: {e}")))?;
-        let d = diff_opt(&format!("dbdiff[{t}]"), Some(&va), Some(&vb), labels);
+        let d = full_table(&t, [&ra, &rb], cfg, &mut norms, key, labels, &mut rep.lines)?;
         if !d.is_empty() {
             rep.differing.push(t.clone());
             rep.lines.extend(d);
         }
     }
     Ok(rep)
+}
+
+/// Isi satu tabel dbdiff penuh kedua sisi: aturan `cfg` (termasuk [`TableRule::full`]), lalu token berpasangan. Baris
+/// selisih dikembalikan; catatan aturan (mis. dekripsi gagal) ditambahkan ke `notes`.
+pub fn full_table(
+    t: &str,
+    rows: [&[DumpRow]; 2],
+    cfg: &Config,
+    norms: &mut [SideNorm; 2],
+    key: Option<&str>,
+    labels: Labels<'_>,
+    notes: &mut Vec<String>,
+) -> Result<Vec<String>, DbError> {
+    let rule = cfg.rule(t);
+    let [na, nb] = norms;
+    let mut va = prepare_rows(rows[0], rule, na, key, notes, t, Scope::Full);
+    let mut vb = prepare_rows(rows[1], rule, nb, key, notes, t, Scope::Full);
+    normalize_pair(&mut va, &mut vb, na, nb)
+        .map_err(|e| DbError::NoTable(format!("normalisasi {t}: {e}")))?;
+    Ok(diff_opt(
+        &format!("dbdiff[{t}]"),
+        Some(&va),
+        Some(&vb),
+        labels,
+    ))
 }
 
 // --- Reset dari DB pristine (H8) ----------------------------------------------------------------------------------
@@ -1100,6 +1271,215 @@ tables:
         nb.add_value_mask("127.0.0.1", "<CLIENT_IP>", crate::normalize::Bound::Ip);
         let lines = cmp(&da, &db_, &Config::default(), na, nb);
         assert!(lines.is_empty(), "{lines:?}");
+    }
+
+    const SESSIONS_RULE: &str = r#"
+tables:
+  tabSessions:
+    mask_patterns: { sessiondata: ['"csrf_token": "[0-9a-f]+"'] }
+    full:
+      number_columns: { sid: SID }
+      json_keys: { sessiondata: { session_ip: CLIENT_IP } }
+    reason: r
+"#;
+
+    /// Baris `tabSessions` seperti `sessions.py: Session.insert_session_record` (`frappe.as_json`, pemisah rapat).
+    fn session(user: &str, sid: &str, ip: &str, at: &str) -> DumpRow {
+        let data = format!(
+            r#"{{"creation":"2026-12-08 {at}.000020","full_name":null,"last_updated":"2026-12-08 {at}.000010","session_expiry":"170:00:00","session_ip":"{ip}","user":"{user}","user_agent":null,"user_type":"System User"}}"#
+        );
+        row(&[
+            ("user", Some(user)),
+            ("sid", Some(sid)),
+            ("sessiondata", Some(&data)),
+            ("ipaddress", None),
+            ("lastupdate", Some(&format!("2026-12-08 {at}.000030"))),
+            ("status", Some("Active")),
+        ])
+    }
+
+    fn full_cmp(cfg: &str, a: &[DumpRow], b: &[DumpRow]) -> Vec<String> {
+        let cfg: Config = serde_yaml_ng::from_str(cfg).unwrap();
+        assert!(cfg.problems(None).is_empty(), "{:?}", cfg.problems(None));
+        let mut norms = [SideNorm::default(), SideNorm::default()];
+        let mut notes = Vec::new();
+        let d = full_table(
+            "tabSessions",
+            [a, b],
+            &cfg,
+            &mut norms,
+            None,
+            labels(),
+            &mut notes,
+        )
+        .unwrap();
+        assert!(notes.is_empty(), "{notes:?}");
+        d
+    }
+
+    /// Sid sha256 (64 hex) dengan urutan berlawanan di kedua sisi.
+    const SID_A: [&str; 3] = [
+        "1111111111111111111111111111111111111111111111111111111111111111",
+        "5555555555555555555555555555555555555555555555555555555555555555",
+        "9999999999999999999999999999999999999999999999999999999999999999",
+    ];
+    const SID_B: [&str; 3] = [
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "2222222222222222222222222222222222222222222222222222222222222222",
+    ];
+
+    fn suite_sessions(sids: [&str; 3], ip: &str, base: u32) -> Vec<DumpRow> {
+        let t = |s: u32| format!("19:{:02}:{:02}", s / 60, s % 60);
+        vec![
+            session("Administrator", sids[0], ip, &t(base)),
+            session("Administrator", sids[1], ip, &t(base + 7)),
+            session("user_limited@example.com", sids[2], ip, &t(base + 3)),
+        ]
+    }
+
+    /// Sesi Desk: `csrf_token` (`sessions.py: generate_csrf_token`, 56 hex) dan `lang` setelah `/desk`.
+    fn desk_session(mut r: DumpRow, csrf: &str) -> DumpRow {
+        let sd = r.values["sessiondata"].as_str().unwrap().replace(
+            "\"full_name\":null,",
+            &format!("\"csrf_token\":\"{csrf}\",\"full_name\":null,\"lang\":\"en\","),
+        );
+        r.values.insert("sessiondata".into(), json!(sd));
+        r
+    }
+
+    #[test]
+    fn full_sessions_rule_normalizes_sid_ip_and_timestamps() {
+        let mut a = suite_sessions(SID_A, "10.0.2.1", 0);
+        let mut b = suite_sessions(SID_B, "127.0.0.1", 600);
+        // Sesi Administrator pertama lewat Desk: isinya beda dari sesi kedua, dan sid sisi B berurutan terbalik, jadi
+        // urutan baris yang ditentukan sid akan memasangkan sesi yang berbeda.
+        a[0] = desk_session(a[0].clone(), &"ab12".repeat(14));
+        b[0] = desk_session(b[0].clone(), &"cd34".repeat(14));
+        assert_eq!(full_cmp(SESSIONS_RULE, &a, &b), Vec::<String>::new());
+        // Tanpa aturan full: sid dan session_ip mentah berbeda (temuan Gerbang 2).
+        let plain = "tables: { tabSessions: { mask_columns: [status], reason: r } }";
+        let d = full_cmp(plain, &a, &b);
+        assert!(d.iter().any(|l| l.contains(".sid")), "{d:?}");
+        assert!(d.iter().any(|l| l.contains("10.0.2.1")), "{d:?}");
+    }
+
+    #[test]
+    fn full_sessions_rule_still_detects_extra_session_and_other_user() {
+        let a = suite_sessions(SID_A, "10.0.2.1", 0);
+        // Sesi tambahan di satu sisi.
+        let mut b = suite_sessions(SID_B, "127.0.0.1", 600);
+        b.push(session(
+            "Administrator",
+            "3333333333333333333333333333333333333333333333333333333333333333",
+            "127.0.0.1",
+            "19:30:00",
+        ));
+        let d = full_cmp(SESSIONS_RULE, &a, &b);
+        assert!(
+            d.iter().any(|l| l.contains("panjang") || l.contains("[3]")),
+            "{d:?}"
+        );
+        // User berbeda.
+        let mut b = suite_sessions(SID_B, "127.0.0.1", 600);
+        b[2] = session("user_perm@example.com", SID_B[2], "127.0.0.1", "19:10:03");
+        let d = full_cmp(SESSIONS_RULE, &a, &b);
+        assert!(
+            d.iter().any(|l| l.contains("user_perm@example.com")),
+            "{d:?}"
+        );
+        // Status dan key lain sessiondata tetap dibandingkan.
+        let mut b = suite_sessions(SID_B, "127.0.0.1", 600);
+        b[0].values.insert("status".into(), json!("Expired"));
+        let d = full_cmp(SESSIONS_RULE, &a, &b);
+        assert!(d.iter().any(|l| l.contains("Expired")), "{d:?}");
+        let mut b = suite_sessions(SID_B, "127.0.0.1", 600);
+        let sd = b[1].values["sessiondata"]
+            .as_str()
+            .unwrap()
+            .replace("\"user_agent\":null", "\"user_agent\":\"curl\"");
+        b[1].values.insert("sessiondata".into(), json!(sd));
+        let d = full_cmp(SESSIONS_RULE, &a, &b);
+        assert!(d.iter().any(|l| l.contains("sessiondata")), "{d:?}");
+        // session_ip kosong tidak disamarkan.
+        let mut b = suite_sessions(SID_B, "127.0.0.1", 600);
+        b[1] = session("Administrator", SID_B[1], "", "19:10:07");
+        let d = full_cmp(SESSIONS_RULE, &a, &b);
+        assert!(d.iter().any(|l| l.contains("sessiondata")), "{d:?}");
+        // Relasi timestamp di sessiondata tetap terlihat (creation = last_updated di satu sisi).
+        let mut b = suite_sessions(SID_B, "127.0.0.1", 600);
+        let sd = b[0].values["sessiondata"]
+            .as_str()
+            .unwrap()
+            .replace("19:10:00.000010", "19:10:00.000020");
+        b[0].values.insert("sessiondata".into(), json!(sd));
+        let d = full_cmp(SESSIONS_RULE, &a, &b);
+        assert!(d.iter().any(|l| l.contains("sessiondata")), "{d:?}");
+        // Sid yang sama untuk dua baris di satu sisi (nomor sama) tetap terlihat.
+        let mut b = suite_sessions(SID_B, "127.0.0.1", 600);
+        b[1].values.insert("sid".into(), json!(SID_B[0]));
+        let d = full_cmp(SESSIONS_RULE, &a, &b);
+        assert!(d.iter().any(|l| l.contains(".sid")), "{d:?}");
+    }
+
+    #[test]
+    fn full_rule_only_in_full_dbdiff_and_only_tabsessions() {
+        // dbdiff skenario tidak memakai aturan full: sid acak tetap berbeda (runner memberi <SID_HASH> dari cookie).
+        let cfg: Config = serde_yaml_ng::from_str(SESSIONS_RULE).unwrap();
+        let mk = |rows: Vec<DumpRow>| {
+            let mut d = Delta::default();
+            d.tables.insert(
+                "tabSessions".into(),
+                TableDelta {
+                    removed: vec![],
+                    added: rows,
+                },
+            );
+            d
+        };
+        let (da, db_) = (
+            mk(suite_sessions(SID_A, "127.0.0.1", 0)),
+            mk(suite_sessions(SID_B, "127.0.0.1", 600)),
+        );
+        let lines = cmp(&da, &db_, &cfg, SideNorm::default(), SideNorm::default());
+        assert!(lines.iter().any(|l| l.contains(".sid")), "{lines:?}");
+        // Validasi: hanya tabSessions, tidak kosong, nama placeholder.
+        let bad: Config = serde_yaml_ng::from_str(
+            r#"
+tables:
+  tabUser: { full: { number_columns: { name: N } }, reason: r }
+  tabSessions: { full: { number_columns: { sid: sid }, json_keys: { sessiondata: { 'a"b': X }, x: {} } }, reason: r }
+"#,
+        )
+        .unwrap();
+        let p = bad.problems(None);
+        let has = |s: &str| p.iter().any(|e| e.contains(s));
+        assert!(
+            has("tabUser: aturan full (K14) hanya untuk tabSessions"),
+            "{p:?}"
+        );
+        assert!(
+            has("number_columns.sid `sid` bukan nama placeholder"),
+            "{p:?}"
+        );
+        assert!(has("key `a\"b` tidak valid"), "{p:?}");
+        assert!(has("json_keys.x kosong"), "{p:?}");
+        let empty: Config =
+            serde_yaml_ng::from_str("tables: { tabSessions: { full: {}, reason: r } }").unwrap();
+        assert!(
+            empty
+                .problems(None)
+                .iter()
+                .any(|e| e.contains("full tanpa aturan")),
+            "{:?}",
+            empty.problems(None)
+        );
+        assert!(
+            serde_yaml_ng::from_str::<Config>(
+                "tables: { tabSessions: { full: { numbers: {} }, reason: r } }"
+            )
+            .is_err()
+        );
     }
 
     #[test]

@@ -207,3 +207,137 @@ async fn snapshot_delta_sees_only_changes_since_begin() {
 
     exec(&mut admin, &format!("DROP DATABASE `{db_name}`")).await;
 }
+
+/// K14: aturan `full` tabSessions dari `scenarios/write/dbdiff.yaml` lewat jalur dbdiff penuh sungguhan (fetch_rows,
+/// checksum). Dua DB dengan sesi yang sama kecuali sid (sessions.py: hash_sid), session_ip, dan timestamp: lulus.
+/// Sesi tambahan atau user lain tetap terdeteksi.
+#[tokio::test]
+async fn full_dbdiff_tabsessions_rule_from_dbdiff_yaml() {
+    let Some((opts, base)) = admin() else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scenarios");
+    let cfg = dbdiff::Config::load(&root).unwrap();
+    let (a, b) = (format!("{base}_s18a"), format!("{base}_s18b"));
+    let mut admin = db::connect(&opts).await.unwrap();
+    let session = |sid: &str, user: &str, ip: &str, ts: &str| {
+        format!(
+            "('{user}', '{sid}', '{{\"creation\":\"{ts}.100000\",\"full_name\":null,\"last_updated\":\"{ts}.100000\",\
+             \"session_expiry\":\"170:00:00\",\"session_ip\":\"{ip}\",\"user\":\"{user}\",\"user_agent\":\"curl/7.81.0\",\
+             \"user_type\":\"System User\"}}', NULL, '{ts}.200000', 'Active')"
+        )
+    };
+    let sid = |c: char| c.to_string().repeat(64);
+    for (db, rows) in [
+        (
+            &a,
+            [
+                session(
+                    &sid('e'),
+                    "Administrator",
+                    "127.0.0.1",
+                    "2026-12-08 10:00:00",
+                ),
+                session(
+                    &sid('1'),
+                    "user_limited@example.com",
+                    "127.0.0.1",
+                    "2026-12-08 10:00:05",
+                ),
+            ],
+        ),
+        (
+            &b,
+            [
+                session(
+                    &sid('2'),
+                    "Administrator",
+                    "127.0.0.2",
+                    "2026-12-08 11:30:00",
+                ),
+                session(
+                    &sid('f'),
+                    "user_limited@example.com",
+                    "127.0.0.2",
+                    "2026-12-08 11:30:07",
+                ),
+            ],
+        ),
+    ] {
+        exec(&mut admin, &format!("DROP DATABASE IF EXISTS `{db}`")).await;
+        exec(&mut admin, &format!("CREATE DATABASE `{db}`")).await;
+        exec(
+            &mut admin,
+            &format!(
+                "CREATE TABLE `{db}`.`tabSessions` (`user` varchar(255) DEFAULT NULL, `sid` varchar(255) DEFAULT NULL, \
+                 `sessiondata` longtext DEFAULT NULL, `ipaddress` varchar(16) DEFAULT NULL, \
+                 `lastupdate` datetime(6) DEFAULT NULL, `status` varchar(20) DEFAULT NULL, KEY `sid` (`sid`)) \
+                 ENGINE=InnoDB; INSERT INTO `{db}`.`tabSessions` VALUES {}",
+                rows.join(", ")
+            ),
+        )
+        .await;
+    }
+    let mut ca = db::connect(&opts.clone().database(&a)).await.unwrap();
+    let mut cb = db::connect(&opts.clone().database(&b)).await.unwrap();
+    let labels = Labels {
+        a: "oracle",
+        b: "karat",
+    };
+    let run = async |ca: &mut MySqlConnection, cb: &mut MySqlConnection, cfg: &dbdiff::Config| {
+        dbdiff::full(
+            [ca, cb],
+            cfg,
+            [SideNorm::default(), SideNorm::default()],
+            None,
+            labels,
+        )
+        .await
+        .unwrap()
+    };
+    let rep = run(&mut ca, &mut cb, &cfg).await;
+    assert_eq!(rep.tables, 1);
+    assert!(rep.ok(), "{:?}", rep.lines);
+    // Tanpa aturan dbdiff.yaml: sid dan IP membuat tabel berbeda.
+    let rep = run(&mut ca, &mut cb, &dbdiff::Config::default()).await;
+    assert_eq!(rep.differing, ["tabSessions"], "{:?}", rep.lines);
+
+    // Sesi tambahan di satu sisi tetap terdeteksi.
+    exec(
+        &mut cb,
+        &format!(
+            "INSERT INTO `tabSessions` VALUES {}",
+            session(
+                &sid('3'),
+                "Administrator",
+                "127.0.0.2",
+                "2026-12-08 11:31:00"
+            )
+        ),
+    )
+    .await;
+    let rep = run(&mut ca, &mut cb, &cfg).await;
+    assert_eq!(rep.differing, ["tabSessions"], "{:?}", rep.lines);
+
+    // Jumlah sama tetapi user lain: tetap terdeteksi.
+    exec(
+        &mut cb,
+        &format!(
+            "DELETE FROM `tabSessions` WHERE sid = '{}'; \
+             UPDATE `tabSessions` SET user = 'user_perm@example.com', \
+             sessiondata = REPLACE(sessiondata, 'user_limited@', 'user_perm@') WHERE sid = '{}'",
+            sid('3'),
+            sid('f')
+        ),
+    )
+    .await;
+    let rep = run(&mut ca, &mut cb, &cfg).await;
+    assert_eq!(rep.differing, ["tabSessions"], "{:?}", rep.lines);
+    let text = rep.lines.join("\n");
+    assert!(text.contains("user_perm@example.com"), "{text}");
+
+    drop((ca, cb));
+    exec(&mut admin, &format!("DROP DATABASE `{a}`")).await;
+    exec(&mut admin, &format!("DROP DATABASE `{b}`")).await;
+}

@@ -140,13 +140,24 @@ pub async fn dump_table(
 /// sebelum token hash diganti `<H>` (runner memberi masker sisi, mis. `<SID_HASH>`, supaya nilai acak per sisi tidak
 /// menentukan urutan).
 pub fn finish(rows: &mut [DumpRow], key_mask: &dyn Fn(&str) -> String) -> Value {
+    finish_neutral(rows, key_mask, &[])
+}
+
+/// [`finish`] dengan kolom `neutral` yang tidak ikut menentukan urutan (nilai acak per sisi yang dipetakan ke
+/// placeholder bernomor sesudah diurutkan, mis. `tabSessions.sid` di dbdiff penuh, K14).
+pub fn finish_neutral(
+    rows: &mut [DumpRow],
+    key_mask: &dyn Fn(&str) -> String,
+    neutral: &[String],
+) -> Value {
     let mut keyed: Vec<(Vec<Option<String>>, &DumpRow)> = rows
         .iter()
         .map(|r| {
             let k = r
                 .values
-                .values()
-                .map(|v| match v {
+                .iter()
+                .map(|(col, v)| match v {
+                    _ if neutral.contains(col) => None,
                     Value::Null => None,
                     Value::String(s) => Some(crate::normalize::hashless(&key_mask(s))),
                     other => Some(crate::normalize::hashless(&key_mask(&other.to_string()))),
