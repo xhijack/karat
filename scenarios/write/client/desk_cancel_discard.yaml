@@ -1,0 +1,119 @@
+# `frappe.desk.form.save.cancel` dan `discard` (FR-DOC-1, FR-DESK-3; tahap S14). Upstream `desk/form/save.py`:
+# `cancel(doctype=None, name=None, workflow_state_fieldname=None, workflow_state=None)` -> `get_doc`, `doc.cancel()`,
+# `send_updated_docs`, pesan merah "Cancelled"; `discard(doctype, name)` -> `doc.discard()` (hanya draft: `('Only draft
+# documents can be discarded', <docstatus>)`), pesan merah "Discarded". Transisi ilegal: cancel draft
+# (`DocstatusTransitionError`), cancel ulang ("Cannot edit cancelled document"). `get_doc(None, None)` -> `ValueError`.
+# Cancel dokumen submitted lewat Karat menunggu `check_no_back_links_exist` (S12, S-DOC-04), jadi di akhir.
+name: write/client/desk_cancel_discard
+as: Administrator
+milestone: M3
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+vars:
+  t: "e2e-${uniq}-dcd"
+steps:
+  - name: siapkan KT Ref Doc draft
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc: { doctype: KT Ref Doc, title: "${t}-draft", items: [{ note: a }] }
+    expect_same: [status, body]
+    capture: { d: body.message.name }
+
+  - name: cancel draft ditolak (transisi ilegal)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.cancel
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Ref Doc, name: "${d}" }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${d}'" }
+
+  - name: discard draft
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.discard
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Ref Doc, name: "${d}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${d}'" }
+      - { table: tabKT Ref Doc Item, where: "parent = '${d}'" }
+
+  - name: discard ulang dokumen yang sudah dibuang
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.discard
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Ref Doc, name: "${d}" }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: siapkan KT Ref Doc submitted
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc: { doctype: KT Ref Doc, title: "${t}-sub", docstatus: 1 }
+    expect_same: [status, body]
+    capture: { s: body.message.name }
+
+  - name: discard dokumen submitted ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.discard
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Ref Doc, name: "${s}" }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: discard tanpa name
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.discard
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Ref Doc }
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: cancel tanpa doctype
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.cancel
+      headers: { Origin: "${origin}" }
+      form: {}
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: cancel dokumen tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.cancel
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Ref Doc, name: "e2e-${uniq}-tidak-ada" }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: GET cancel ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.save.cancel
+      query: { doctype: KT Ref Doc, name: "${s}" }
+    expect_same: [status, body]
+
+  - name: cancel dokumen submitted
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.cancel
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Ref Doc, name: "${s}", workflow_state_fieldname: workflow_state, workflow_state: Cancelled }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${s}'" }
+
+  - name: cancel ulang dokumen cancelled
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.cancel
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Ref Doc, name: "${s}" }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
