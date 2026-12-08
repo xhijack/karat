@@ -251,6 +251,10 @@ fn extract_fieldname(field: &str) -> FrappeResult<String> {
     if !has_special_char(field) || field == "*" {
         return Ok(field.to_owned());
     }
+    // `sql_metadata` (sqlparse) membuang whitespace di tepi item (temuan review M2 QRY2-5, oracle 8 Des 2026:
+    // " title" -> title, "name\t" -> name, "sum(qty) " -> qty). Hanya whitespace ASCII; whitespace Unicode lain
+    // tetap lewat jalur bentuk lain (D-4).
+    let field = field.trim_matches(|c: char| c.is_ascii_whitespace() || c == '\x0b');
     let parsed = match split_select_list(field) {
         Some(items) => items
             .iter()
@@ -1015,6 +1019,23 @@ mod tests {
         ] {
             assert_eq!(extract_fieldname(input).unwrap(), want, "{input}");
         }
+        // Whitespace ASCII di tepi dibuang (QRY2-5, sql_metadata oracle 8 Des 2026).
+        for (input, want) in [
+            (" title", "title"),
+            ("name ", "name"),
+            ("name\t", "name"),
+            ("\r\nname", "name"),
+            (" `title` ", "title"),
+            (" title as t", "title"),
+            ("`tabKT Simple`.title ", "tabKT Simple.title"),
+            (" tabKT Simple.title", "tabKT"),
+            ("sum(qty) ", "qty"),
+            (" count(*) ", "*"),
+            ("name , title", "name"),
+        ] {
+            assert_eq!(extract_fieldname(input).unwrap(), want, "{input:?}");
+        }
+        assert!(extract_fieldname("\u{a0}title").is_err());
         assert!(extract_fieldname("title + 1").is_err());
         assert_eq!(
             extract_fieldname("`tabKT Simple`.*").unwrap(),

@@ -1,0 +1,85 @@
+# Temuan review M2 QRY2-5: field kolom yang diapit spasi/tab/baris baru. desk/reportview.py:validate_fields ->
+# extract_fieldnames (`sql_metadata.Parser(f"select {field} from _dummy").columns`) membuang whitespace tepi
+# (oracle 8 Des 2026: " title" -> title, "name\t" -> name, "`tabKT Simple`.title " -> tabKT Simple.title,
+# " tabKT Simple.title" -> tabKT, "sum(qty) " -> qty, " count(*) " -> []/"*"), lalu mesin qb menerima kolomnya
+# apa adanya (database/query.py:_validate_select_field). Pola umum klien: "name, title".split(",").
+name: read/fields/edge_whitespace
+as: user_limited@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+vars:
+  seed: '[["name", "like", "kt-m2-00%"]]'
+steps:
+  - name: client.get_list spasi depan
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Simple, fields: '["name", " title"]', filters: "${seed}", order_by: name asc, limit_page_length: "2" }
+    expect_same: [status, body, raw]
+
+  - name: client.get_value spasi depan
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_value
+      query: { doctype: KT Simple, fieldname: '["name", " title"]', filters: kt-m2-001 }
+    expect_same: [status, body, raw]
+
+  - name: resource spasi belakang
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query: { fields: '["name "]', filters: "${seed}", order_by: name asc, limit_page_length: "2" }
+    expect_same: [status, body, raw]
+
+  - name: resource tab dan baris baru
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query: { fields: "[\"name\\t\", \"\\n title\", \" qty \"]", filters: "${seed}", order_by: name asc, limit_page_length: "2" }
+    expect_same: [status, body, raw]
+
+  - name: reportview.get spasi tepi
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple, fields: '[" name", "title "]', filters: "${seed}", order_by: name asc, page_length: "2" }
+    expect_same: [status, body, raw]
+
+  - name: kolom bertabel backtick spasi belakang
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query: { fields: '["`tabKT Simple`.title "]', filters: "${seed}", order_by: name asc, limit_page_length: "2" }
+    expect_same: [status, body, raw]
+
+  - name: kolom Link bertitik spasi belakang
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query: { fields: '["name", "user.full_name "]', filters: "${seed}", order_by: name asc, limit_page_length: "2" }
+    expect_same: [status, error_shape, body]
+
+  - name: fungsi string spasi belakang (ValidationError)
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query: { fields: '["sum(qty) "]', filters: "${seed}" }
+    expect_same: [status, error_shape, body]
+
+  - name: count bintang diapit spasi
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query: { fields: '[" count(*) "]', filters: "${seed}" }
+    expect_same: [status, error_shape, body]
+
+  - name: nama tabel berspasi tanpa backtick spasi depan
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query: { fields: '[" tabKT Simple.title"]', filters: "${seed}" }
+    expect_same: [status, error_shape, body]

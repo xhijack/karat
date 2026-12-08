@@ -134,6 +134,10 @@ Batch 2:
   `is_invalid_date_string` (dulu teks `"0001-01-01 00:00:00"`); `DATE` dan `TIMESTAMP` tidak berubah. Uji DB
   `query_db.rs:datetime_0001_01_01_menjadi_null` (nilai oracle dari `bench console`) dan uji unit `decode.rs`.
   Belum ada skenario difftest: snapshot tidak memuat nilai `0001-01-01` dan data seed tidak boleh diubah.
+- QRY2-5 (FR-DESK-4, FR-DB-2): `extract_fieldname` (tiruan `desk/reportview.py:extract_fieldnames`) membuang
+  whitespace ASCII di tepi field seperti `sql_metadata`, sehingga `["name", " title"]`, `"name "`, `"name\t"` di
+  `frappe.client.get_list`/`get_value`, `/api/resource`, dan `reportview.get` kini 200 seperti oracle (dulu D-4 501
+  yang lebih luas dari baris S-QUERY-03). Skenario `read/fields/edge_whitespace`.
 
 ### M1 (selesai 7 Desember 2026; Gate 1 diputuskan lanjut)
 
