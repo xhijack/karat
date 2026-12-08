@@ -660,11 +660,9 @@ async fn check_child_naming(ctx: &mut Ctx, st: &DocState, only_unnamed: bool) ->
 
 /// `Document.insert()` (`document.py` 677–766).
 pub async fn insert(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
-    let use_ = if st.flags.ignore_permissions && st.meta().name == "Version" {
-        Use::InternalInsert
-    } else {
-        Use::Save
-    };
+    // ADR 0004 varian D+ (K6): insert internal (`save_version`, feed Comment `Deleted`) memasang
+    // `flags.internal_use`; tanpa itu pemakaian registri adalah `Save`.
+    let use_ = st.flags.internal_use.unwrap_or(Use::Save);
     shadow::reach(st, "insert")?;
     guard::check_save(ctx, &st.metas.parent.clone(), use_).await?;
     st.doc.set("__islocal", Value::Json(Json::Bool(true)));

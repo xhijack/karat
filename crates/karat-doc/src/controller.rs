@@ -12,8 +12,10 @@
 //! - `Unported`: selebihnya, dijawab D-4 (STUB S-DOC-12) sampai controller-nya di-port (M4–M6, SDK).
 //!
 //! - `Internal(&[Use::InternalInsert])` juga untuk `Deleted Document` (`add_to_deleted_document`: hanya
-//!   `db_insert`) dan `Comment` (feed `Deleted` dari `delete_doc.insert_feed`; event controller yang tidak kosong di
-//!   manifest tetap D-4 sampai di-port tahap hapus).
+//!   `db_insert`) dan `Comment` (feed `Deleted` dari `delete_doc.insert_feed`). Comment didaftarkan lewat
+//!   [`ControllerRegistry::internal_with`] dengan controller sempit [`crate::comment::CommentController`] (ADR 0004
+//!   varian D+ butir 1, K6): event yang diklaim controller itu (`validate`, `after_insert`, `on_update`) dijalankan,
+//!   event inti lain yang hook-nya tidak kosong di manifest tetap D-4.
 //!
 //! Manifest controller inti ([`core_manifest`], `data/core_controllers.v16.63.1.json`, dibangkitkan
 //! `oracle/scripts/gen_core_controllers.py` dengan `ast` di Python container oracle) mencatat hook lifecycle yang
@@ -215,6 +217,8 @@ impl Status {
 pub struct ControllerRegistry {
     ported: HashMap<String, Arc<dyn DocController>>,
     internal: HashMap<String, &'static [Use]>,
+    /// Controller sempit DocType `Internal` ([`ControllerRegistry::internal_with`]); status tetap `Internal`.
+    internal_controllers: HashMap<String, Arc<dyn DocController>>,
     plain: HashSet<String>,
     doc_events: HashMap<String, DocEventHandler>,
 }
@@ -224,6 +228,14 @@ impl std::fmt::Debug for ControllerRegistry {
         f.debug_struct("ControllerRegistry")
             .field("ported", &self.ported.keys().collect::<Vec<_>>())
             .field("internal", &self.internal)
+            .field(
+                "internal_controllers",
+                &self
+                    .internal_controllers
+                    .iter()
+                    .map(|(dt, c)| (dt.as_str(), c.events()))
+                    .collect::<Vec<_>>(),
+            )
             .field("plain", &self.plain)
             .field("doc_events", &self.doc_events.keys().collect::<Vec<_>>())
             .finish()
@@ -236,13 +248,17 @@ const INTERNAL_INSERT: &[Use] = &[Use::InternalInsert];
 impl ControllerRegistry {
     /// Tabel status bawaan M3 (ADR 0004 butir 8): `Version`, `Activity Log`, `Deleted Document`, dan `Comment`
     /// berstatus `Internal` untuk insert internal, plus handler `doc_events["*"]` frappe
-    /// ([`crate::doc_events::register`]).
+    /// ([`crate::doc_events::register`]). `Comment` membawa controller sempit untuk feed `Deleted` (K6).
     pub fn builtin() -> Self {
         let mut reg = Self::default();
         reg.internal("Version", INTERNAL_INSERT)
             .internal("Activity Log", INTERNAL_INSERT)
             .internal("Deleted Document", INTERNAL_INSERT)
-            .internal("Comment", INTERNAL_INSERT);
+            .internal_with(
+                "Comment",
+                INTERNAL_INSERT,
+                Arc::new(crate::comment::CommentController),
+            );
         crate::doc_events::register(&mut reg);
         reg
     }
@@ -252,9 +268,32 @@ impl ControllerRegistry {
         self
     }
 
+    /// Status `Internal(uses)`. Controller sempit yang sudah didaftarkan [`ControllerRegistry::internal_with`] untuk
+    /// DocType ini tetap terpasang.
     pub fn internal(&mut self, doctype: &str, uses: &'static [Use]) -> &mut Self {
         self.internal.insert(doctype.to_owned(), uses);
         self
+    }
+
+    /// Status `Internal(uses)` dengan controller sempit (ADR 0004 varian D+ butir 1, K6): dispatcher menjalankan
+    /// `controller` untuk event yang diklaim `controller.events()`; event inti lain tetap mengikuti manifest (D-4
+    /// S-DOC-12 bila hook-nya tidak kosong). Enum [`Status`] tidak berubah: controller disimpan di peta terpisah dan
+    /// dibaca lewat [`ControllerRegistry::internal_controller`].
+    pub fn internal_with(
+        &mut self,
+        doctype: &str,
+        uses: &'static [Use],
+        controller: Arc<dyn DocController>,
+    ) -> &mut Self {
+        self.internal.insert(doctype.to_owned(), uses);
+        self.internal_controllers
+            .insert(doctype.to_owned(), controller);
+        self
+    }
+
+    /// Controller sempit DocType `Internal` (bila didaftarkan lewat [`ControllerRegistry::internal_with`]).
+    pub fn internal_controller(&self, doctype: &str) -> Option<Arc<dyn DocController>> {
+        self.internal_controllers.get(doctype).cloned()
     }
 
     /// Promosi eksplisit ke `Plain` (ADR 0004 butir 7).
@@ -650,6 +689,17 @@ mod tests {
         );
         assert!(matches!(reg.status(&user), Status::Unported));
         assert!(matches!(reg.status(&fixture), Status::Plain));
+        // K6: Comment membawa controller sempit; DocType Internal lain tidak.
+        let comment = reg
+            .internal_controller("Comment")
+            .expect("controller Comment");
+        assert_eq!(
+            comment.events(),
+            &[Event::Validate, Event::AfterInsert, Event::OnUpdate]
+        );
+        for dt in ["Version", "Activity Log", "Deleted Document", "KT Simple"] {
+            assert!(reg.internal_controller(dt).is_none(), "{dt}");
+        }
         assert!(is_plain(&fixture, Use::Save));
         assert!(!is_plain(&version, Use::Save));
         assert!(is_plain(&version, Use::InternalInsert));

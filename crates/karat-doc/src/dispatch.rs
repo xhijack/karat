@@ -4,9 +4,10 @@
 //! Urutan per event:
 //!
 //! 1. [`shadow::reach`]: key klien bernama sama dengan method (`getattr(self, method)` lalu dipanggil).
-//! 2. Status registri ([`controller::Status`]): `Ported` menjalankan controller Rust; `Plain` no-op; `Internal` dan
-//!    `Unported` no-op hanya bila manifest controller inti mencatat hook event itu kosong, selain itu D-4 (STUB
-//!    S-DOC-12).
+//! 2. Status registri ([`controller::Status`]): `Ported` menjalankan controller Rust; `Plain` no-op; `Internal`
+//!    dengan controller sempit ([`ControllerRegistry::internal_with`], ADR 0004 varian D+) menjalankan controller itu
+//!    untuk event yang diklaimnya; selebihnya `Internal` dan `Unported` no-op hanya bila manifest controller inti
+//!    mencatat hook event itu kosong, selain itu D-4 (STUB S-DOC-12).
 //! 3. `doc_events[doctype][event]`, lalu `doc_events["*"][event]` dari manifest hooks site: path yang terdaftar
 //!    ([`ControllerRegistry::doc_event`], tabel [`crate::doc_events`]) dijalankan, path lain D-4 (S-DOC-12).
 //! 4. `run_notifications`, `run_webhooks`, `run_server_script_for_doc_event`, `run_automations`: no-op selama
@@ -108,7 +109,8 @@ fn controller_unported(meta: &DocMeta, ev: Event) -> FrappeError {
     FrappeError::not_implemented(format!("controller {}.{}", meta.name, ev.as_str()))
 }
 
-/// Langkah 2 tanpa menjalankan controller: `Some(controller)` untuk `Ported` yang mengklaim `ev`.
+/// Langkah 2 tanpa menjalankan controller: `Some(controller)` untuk `Ported` yang mengklaim `ev`, atau controller
+/// sempit `Internal` (K6) yang mengklaim `ev`.
 fn controller_for(
     reg: &ControllerRegistry,
     meta: &DocMeta,
@@ -126,7 +128,18 @@ fn controller_for(
             }
             Ok(None)
         }
-        Status::Internal(_) | Status::Unported => {
+        Status::Internal(_) => {
+            if let Some(c) = reg.internal_controller(&meta.name)
+                && c.events().contains(&ev)
+            {
+                return Ok(Some(c));
+            }
+            if controller::core_hook(&meta.name, ev)? {
+                return Err(controller_unported(meta, ev));
+            }
+            Ok(None)
+        }
+        Status::Unported => {
             if controller::core_hook(&meta.name, ev)? {
                 return Err(controller_unported(meta, ev));
             }
@@ -282,7 +295,8 @@ mod tests {
         m
     }
 
-    /// Status menentukan D-4 per event dari manifest (Comment: `validate` tidak kosong, `before_save` kosong).
+    /// Status menentukan D-4 per event dari manifest (Comment: `on_trash` tidak kosong, `before_save` kosong;
+    /// `validate`/`after_insert`/`on_update` dijalankan controller sempit K6).
     #[test]
     fn status_per_event_dari_manifest() {
         let reg = ControllerRegistry::builtin();
@@ -292,11 +306,40 @@ mod tests {
             Ok(None)
         ));
         let comment = meta("Comment", "Core");
-        assert!(controller_for(&reg, &comment, Event::Validate).is_err());
+        for ev in [Event::Validate, Event::AfterInsert, Event::OnUpdate] {
+            let c = controller_for(&reg, &comment, ev)
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| panic!("Comment.{} tanpa controller sempit", ev.as_str()));
+            assert!(c.events().contains(&ev));
+        }
+        assert!(controller_for(&reg, &comment, Event::OnTrash).is_err());
         assert!(matches!(
             controller_for(&reg, &comment, Event::BeforeSave),
             Ok(None)
         ));
+        // Tanpa controller sempit (registri tanpa `internal_with`), event Comment yang tidak kosong tetap D-4.
+        let mut bare = ControllerRegistry::default();
+        bare.internal("Comment", &[controller::Use::InternalInsert]);
+        assert!(controller_for(&bare, &comment, Event::Validate).is_err());
+        // `internal` setelah `internal_with` mempertahankan controller.
+        let mut re = ControllerRegistry::builtin();
+        re.internal(
+            "Comment",
+            &[controller::Use::InternalInsert, controller::Use::Delete],
+        );
+        assert!(matches!(
+            controller_for(&re, &comment, Event::Validate),
+            Ok(Some(_))
+        ));
+        // Deleted Document: Internal tanpa controller, semua hook kosong.
+        let deleted = meta("Deleted Document", "Core");
+        for ev in Event::ALL {
+            assert!(
+                matches!(controller_for(&reg, &deleted, ev), Ok(None)),
+                "{ev:?}"
+            );
+        }
         let version = meta("Version", "Core");
         assert!(matches!(
             controller_for(&reg, &version, Event::OnUpdate),

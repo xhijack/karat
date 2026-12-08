@@ -4,6 +4,7 @@
 //! Flag dari klien tidak pernah masuk ke sini: `flags` termasuk `RESERVED_KEYWORDS` di `Document.update`, dan REST
 //! v1/v2 `update_doc` serta `bulk_update` membuang key `flags`. Flag hanya diset kode Karat (insert internal, API).
 
+use crate::controller::Use;
 use serde_json::Value as Json;
 
 /// `self._action`: diisi `check_docstatus_transition` (`document.py` 1373–1422) dan `discard` (1677).
@@ -70,6 +71,10 @@ pub struct DocFlags {
     pub via_data_import: Option<Json>,
     /// `flags.notifications_executed` (`run_notifications`).
     pub notifications_executed: Vec<String>,
+    /// Pemakaian registri untuk `insert` (ADR 0004 varian D+, K6): `None` = [`Use::Save`]. Insert internal Karat
+    /// (`save_version`, feed Comment `Deleted`) memasang `Some(Use::InternalInsert)` bersama `ignore_permissions`,
+    /// sehingga DocType `Internal` lolos pagar status tanpa daftar nama DocType di `lifecycle.rs`.
+    pub internal_use: Option<Use>,
 }
 
 impl Default for DocFlags {
@@ -93,6 +98,7 @@ impl Default for DocFlags {
             updater_reference: None,
             via_data_import: None,
             notifications_executed: Vec::new(),
+            internal_use: None,
         }
     }
 }
@@ -121,5 +127,6 @@ mod tests {
         assert!(f.notify_update);
         assert!(!f.ignore_permissions && !f.name_set && !f.in_insert);
         assert!(f.ignore_children_type.is_empty() && f.updater_reference.is_none());
+        assert_eq!(f.internal_use, None);
     }
 }

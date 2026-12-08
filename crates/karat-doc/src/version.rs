@@ -186,6 +186,8 @@ pub fn save_version<'a>(ctx: &'a mut Ctx, st: &'a DocState) -> BoxFuture<'a, Fra
         );
         version.doc.set("data", Value::Str(data));
         version.flags.ignore_permissions = true;
+        // K6 (ADR 0004 varian D+): insert internal `Version` lolos pagar status `Internal(InternalInsert)`.
+        version.flags.internal_use = Some(crate::controller::Use::InternalInsert);
         crate::save::insert(ctx, &mut version).await
     })
 }

@@ -19,6 +19,7 @@
 
 pub mod activity_log;
 pub mod child;
+pub mod comment;
 pub mod controller;
 pub mod copy;
 pub mod db;
