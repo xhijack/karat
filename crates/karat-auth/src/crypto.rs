@@ -5,12 +5,13 @@
 //! HMAC-SHA256 lalu 16 byte kunci AES-128); token = urlsafe base64 dari `0x80 || ts(8) || iv(16) ||
 //! AES-128-CBC-PKCS7(plaintext) || HMAC-SHA256(32)`, HMAC dihitung atas semua byte sebelumnya.
 //!
-//! Enkripsi dan `encryption_key` yang dibuat otomatis tetap FR-AUTH-6 (M5). Karat tidak pernah menulis config site:
-//! tanpa `encryption_key`, dekripsi diperlakukan seperti key yang salah (DEV-21).
+//! Enkripsi: [`fernet_encrypt`] (`Fernet.encrypt`, dipakai `_save_passwords` sejak M3 S10, M3-D17). `encryption_key`
+//! yang dibuat otomatis tetap FR-AUTH-6 (M5). Karat tidak pernah menulis config site: tanpa `encryption_key`,
+//! dekripsi diperlakukan seperti key yang salah (DEV-21).
 
 use crate::b64::py_urlsafe_b64decode;
 use cbc::cipher::block_padding::Pkcs7;
-use cbc::cipher::{BlockModeDecrypt, KeyIvInit};
+use cbc::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit};
 use hmac::{KeyInit, Mac};
 use karat_core::{Ctx, ExcType, FrappeResult, MsgPrint, Value};
 
@@ -62,6 +63,59 @@ pub fn fernet_decrypt(token: &str, key: &str) -> Result<String, DecryptError> {
         .decrypt_padded::<Pkcs7>(&mut buf)
         .map_err(|_| DecryptError::InvalidToken)?;
     String::from_utf8(plain.to_vec()).map_err(|_| DecryptError::NotUtf8)
+}
+
+/// Kegagalan `Fernet(key).encrypt(data)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum EncryptError {
+    /// Konstruktor `Fernet(key)` gagal (bukan 32 byte urlsafe base64): `utils/password.py:encrypt` menjawabnya
+    /// `frappe.throw(_("Encryption key is in invalid format!"))`.
+    #[error("Encryption key is in invalid format!")]
+    BadKey,
+    /// `os.urandom(16)` gagal.
+    #[error("os.urandom gagal")]
+    Random,
+}
+
+/// `Fernet(key).encrypt(data)` lalu `cstr()` (`utils/password.py:encrypt`): `ts` = `int(time.time())`, IV 16 byte
+/// acak (`os.urandom`). Tokennya acak per panggilan (DEV-2).
+pub fn fernet_encrypt(data: &[u8], key: &str, ts: u64) -> Result<String, EncryptError> {
+    let mut iv = [0u8; 16];
+    getrandom::fill(&mut iv).map_err(|_| EncryptError::Random)?;
+    fernet_encrypt_from_parts(data, key, ts, &iv)
+}
+
+/// `Fernet._encrypt_from_parts(data, current_time, iv)`: `0x80 || ts(8, big endian) || iv || AES-128-CBC-PKCS7 ||
+/// HMAC-SHA256`, urlsafe base64 berpadding.
+pub fn fernet_encrypt_from_parts(
+    data: &[u8],
+    key: &str,
+    ts: u64,
+    iv: &[u8; 16],
+) -> Result<String, EncryptError> {
+    use base64::Engine as _;
+    let key = py_urlsafe_b64decode(key.as_bytes()).map_err(|_| EncryptError::BadKey)?;
+    if key.len() != 32 {
+        return Err(EncryptError::BadKey);
+    }
+    let (signing_key, encryption_key) = key.split_at(16);
+    let enc = cbc::Encryptor::<aes::Aes128>::new_from_slices(encryption_key, iv)
+        .map_err(|_| EncryptError::BadKey)?;
+    let mut buf = vec![0u8; (data.len() / 16 + 1) * 16];
+    buf[..data.len()].copy_from_slice(data);
+    let ciphertext = enc
+        .encrypt_padded::<Pkcs7>(&mut buf, data.len())
+        .map_err(|_| EncryptError::BadKey)?;
+    let mut token = Vec::with_capacity(1 + 8 + 16 + ciphertext.len() + 32);
+    token.push(0x80);
+    token.extend_from_slice(&ts.to_be_bytes());
+    token.extend_from_slice(iv);
+    token.extend_from_slice(ciphertext);
+    let mut mac = <hmac::Hmac<sha2::Sha256> as KeyInit>::new_from_slice(signing_key)
+        .map_err(|_| EncryptError::BadKey)?;
+    mac.update(&token);
+    token.extend_from_slice(&mac.finalize().into_bytes());
+    Ok(base64::engine::general_purpose::URL_SAFE.encode(token))
 }
 
 /// Pesan `frappe.throw` di `decrypt()` saat `InvalidToken` (`key` = `"<doctype>.<name>.<fieldname>"`).
@@ -173,6 +227,43 @@ mod tests {
                 "a2FyYXQtZml4dHVyZS12Mi1lbmNyeXB0aW9uLWtleSE="
             ),
             Ok("ktlimitedsec001".to_owned())
+        );
+    }
+
+    /// `Fernet(KEY)._encrypt_from_parts(data, 1765200000, bytes(range(16)))` dari `cryptography` 50.0.2 di container
+    /// oracle (M3 S10).
+    #[test]
+    fn vektor_fernet_encrypt() {
+        let iv: [u8; 16] = std::array::from_fn(|i| i as u8);
+        for (data, token) in [
+            (
+                "research-secret",
+                "gAAAAABpNtCAAAECAwQFBgcICQoLDA0ODxboV9H-jmKf9RLzMB8MMb7FMMu2hfCbbyDzcM48Z24pzdsJX_5Z7Cvc-jKhQq1Bhg==",
+            ),
+            (
+                "rahasia-ü",
+                "gAAAAABpNtCAAAECAwQFBgcICQoLDA0OD86WrWy1lXk7JpXMgwDHJs6Ef4_jsKo14TVTjZf9i6vS6A76sBTI4MKhbanWOBz5HA==",
+            ),
+            (
+                "",
+                "gAAAAABpNtCAAAECAwQFBgcICQoLDA0OD7eteCFsVWnW2hqrh_bbxWE4XURXGfIBDFw4IPva6FUss0tALACu5wr-fL2JiqzQ1A==",
+            ),
+            (
+                "0123456789abcdef",
+                "gAAAAABpNtCAAAECAwQFBgcICQoLDA0OD8zTj7aYw76sT2BMihR6GOexJN0dCt8_pFiKdeB6QS9WPpKBbpZdCI4DRGKUql4vp1ZhhDPkfFdBIRMZ1jUaZno=",
+            ),
+        ] {
+            assert_eq!(
+                fernet_encrypt_from_parts(data.as_bytes(), KEY, 1_765_200_000, &iv).as_deref(),
+                Ok(token)
+            );
+        }
+        let t = fernet_encrypt(b"x", KEY, 1).unwrap();
+        assert_eq!(fernet_decrypt(&t, KEY), Ok("x".to_owned()));
+        assert_eq!(t.len(), 100);
+        assert_eq!(
+            fernet_encrypt(b"x", "c2hvcnQ=", 1),
+            Err(EncryptError::BadKey)
         );
     }
 
