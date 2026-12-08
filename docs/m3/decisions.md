@@ -65,7 +65,7 @@ container `m3suite-eph-oracle` dan `m3suite-rt-redis` menunggu `docker stop` ole
 - **Titik penanda** (M3-D1): setiap titik di `karat-doc` yang diisi tahap lain diberi komentar
   `// M3 <tahap>: <modul>::<fungsi>` (contoh `// M3 S9: perm_write::validate_higher_perm_levels`). Tahap pemilik
   modul mengisi fungsinya di modulnya sendiri; `lifecycle.rs` hanya diedit S6. Daftar titik ada di interfaces.md
-  bagian 9.
+  bagian 10.
 - **Efek di luar transaksi** (M3-D4): realtime, job, dan invalidasi cache yang upstream jalankan setelah commit selalu
   lewat antrean `ctx.db.after_commit(..)`/`ctx.db.after_rollback(..)`, tidak pernah langsung dari handler atau hook.
 - **Baca konfigurasi sebelum penamaan** (M3-D5): lewat cache ber-epoch (M3-D14) dengan miss dari

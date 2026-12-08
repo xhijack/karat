@@ -499,7 +499,7 @@ frappe.client.get_list` = S11, `reportview untuk user selain Administrator` = S9
 (`filter` bila tidak ada, atau `meta`), dan dua spesifikasi tidak boleh menulis ke direktori yang sama.
 
 **Meta semua DocType** (`read-meta.yaml`, `kind: meta`, tahap S14): daftar `doctypes` = semua baris `tabDocType`
-snapshot (344), dibagi rata berurutan ke `parts` file. `scenarios/read/meta/getdoctype_all_{1..4}` (satu langkah
+snapshot (355 sejak snapshot v3; 344 di v2), dibagi rata berurutan ke `parts` file. `scenarios/read/meta/getdoctype_all_{1..4}` (satu langkah
 `frappe.desk.form.load.getdoctype` per DocType: `get_meta_bundle` dengan aset, dashboard, template, `masked_fields`) dan
 `read/meta/meta_v2_all` (`GET /api/v2/doctype/<dt>/meta`), semuanya Administrator dan `expect_same: [status, body,
 raw]`. Bila snapshot berubah, bangun ulang daftar dari DB yang dipulihkan (perintah di kepala spesifikasi). File
@@ -559,7 +559,7 @@ di luar gerbang). Penghitung per milestone dicetak `--check` dan ringkasan run.
 | `read/filter/` | 40 (dibangkitkan) | Matriks operator × fieldtype × jalur (S10) |
 | `read/perm/` | 29 (2 M5) | Permission per user (S9) |
 | `read/rest_v1/`, `rest_v2/`, `client/`, `paging/`, `guest/` | 10, 12, 8, 4, 5 | REST v1/v2, `frappe.client`, paging, Guest (S11) |
-| `read/meta/` | 11 (6 dibangkitkan) | `getdoctype` per user, v2 meta per user (tulisan tangan); `getdoctype_all_{1..4}`, `meta_v2_all`, `meta_v2_links` semua 344 DocType (S14) |
+| `read/meta/` | 11 (6 dibangkitkan) | `getdoctype` per user, v2 meta per user (tulisan tangan); `getdoctype_all_{1..4}`, `meta_v2_all`, `meta_v2_links` semua 355 DocType (S14; dibangkitkan ulang untuk snapshot v3) |
 | `read/token/`, `read/state/` | 4, 2 | Token/Basic (S12), state Redis (S13) |
 | `read/reportview/` | 4 | `compress` semua fieldtype, `DISALLOWED_PARAMS`, argumen `execute` (alias paging, `run` falsy), `get_count` (S14) |
 
