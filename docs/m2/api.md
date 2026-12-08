@@ -418,7 +418,7 @@ DocType non-Single → tidak ada baris → `""` untuk field Data (`title`) [O].
 | Method | Perilaku |
 | --- | --- |
 | `has_permission(doctype, docname, perm_type="read")` | `{"has_permission": frappe.has_permission(doctype, perm_type.lower(), docname)}`; `WRITE` → `write` [O] |
-| `get_doc_permissions(doctype, docname)` | `get_lazy_doc`; tidak ada → `{"permissions": {}}` (perm.md: pesan "not found" bocor ke `_server_messages`); `read` 0 → `{"permissions": {}}`; selain itu dict `get_doc_permissions` (non-Administrator diawali `if_owner`, `has_if_owner_enabled`) [O] |
+| `get_doc_permissions(doctype, docname)` | `get_lazy_doc` (`get_lazy_controller`: `get_meta` dulu, jadi DocType tak dikenal juga `DoesNotExistError`, bukan `ImportError`; review M2 PERM-3); tidak ada → `{"permissions": {}}` (perm.md: pesan "not found" bocor ke `_server_messages`); `read` 0 → `{"permissions": {}}`; selain itu dict `get_doc_permissions` (non-Administrator diawali `if_owner`, `has_if_owner_enabled`) [O] |
 | `get_time_zone()` (allow_guest) | `{"time_zone": defaults["time_zone"]}` → `{"message":{"time_zone":"Asia/Jakarta"}}` [O] |
 | `is_document_amended(doctype, docname)` | `@http_cache(max_age=600)`: `GET` dan `frappe.client.is_document_amended` ada di path → `Cache-Control: private,max-age=600`; `has_permission(doctype)` → `frappe.db.exists(doctype, {"amended_from": docname})` (DocType tanpa kolom `amended_from` tetap `None`) → `None` → body `{}` [O] |
 | `validate_link_and_fetch` | GET/QUERY saja (POST 403 `Not permitted`); `docname` kosong 417; memakai `search_widget` (FR-DESK-5, M4); `Cache-Control: private,max-age=1800,stale-while-revalidate=7200` bila GET tanpa `fields_to_fetch` [O] |

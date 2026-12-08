@@ -103,24 +103,20 @@ pub async fn get_doc(ctx: &mut Ctx, doctype: &str, target: DocTarget) -> FrappeR
     }
 }
 
-/// `frappe.get_lazy_doc(doctype, name)`: `get_controller` lalu baris dokumen tanpa child (`LazyDocument` memuat
-/// child saat atributnya diakses), jadi child table virtual (mis. `User.active_sessions`) tidak tersentuh. Single
-/// memakai [`get_doc`].
+/// `frappe.get_lazy_doc(doctype, name)`: `get_lazy_controller` (`frappe.get_meta(doctype)` dulu, lalu
+/// `get_controller`), lalu baris dokumen tanpa child (`LazyDocument` memuat child saat atributnya diakses), jadi
+/// child table virtual (mis. `User.active_sessions`) tidak tersentuh. Single memakai [`get_doc`].
+///
+/// DocType tak dikenal: `DoesNotExistError` "DocType X not found" dari `get_meta` apa adanya (temuan review M2
+/// PERM-3), bukan `ImportError` seperti [`get_doc`] yang memanggil `get_controller` lebih dulu.
 pub async fn get_lazy_doc(
     ctx: &mut Ctx,
     doctype: &str,
     name: &Json,
 ) -> FrappeResult<karat_core::Document> {
-    let meta = match karat_meta::get_meta(ctx, doctype).await {
-        Ok(m) => m,
-        Err(e) => {
-            let e: FrappeError = e.into();
-            if e.exc.is_a(ExcType::DoesNotExistError) {
-                return Err(import_error(ctx, doctype).await?);
-            }
-            return Err(e);
-        }
-    };
+    let meta = karat_meta::get_meta(ctx, doctype)
+        .await
+        .map_err(FrappeError::from)?;
     if meta.issingle() || meta.is_virtual() || doctype == "DocType" {
         return Ok(get_doc(ctx, doctype, DocTarget::Name(name.clone()))
             .await?

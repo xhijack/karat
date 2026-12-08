@@ -110,6 +110,10 @@ Batch 2:
   termasuk self-check; `--check` mewajibkan baris DEV yang menyebut path itu. `read/meta/meta_v2_links` kini memakai
   `ignore: body.data.links[*].added` (DEV-22) alih-alih `deviation: DEV-22`, sehingga self-check tidak lagi gagal acak
   dalam 600 detik setelah run berpemulihan dan status/sisa body/raw 17 v2 meta DocType ber-`links` dibandingkan ketat.
+- PERM-3 (FR-API-3, FR-PERM-1): `frappe.client.get_doc_permissions` dengan DocType tak dikenal kini 200
+  `{"permissions": {}}` dengan pesan "DocType X not found" seperti oracle (dulu 500 `ImportError`):
+  `rest::get_lazy_doc` meneruskan `DoesNotExistError` dari `get_meta` seperti `model/document.py:get_lazy_controller`.
+  Skenario `read/perm/doc_permissions_unknown_doctype`.
 
 ### M1 (selesai 7 Desember 2026; Gate 1 diputuskan lanjut)
 

@@ -1,0 +1,51 @@
+# Temuan review M2 PERM-3: frappe.client.get_doc_permissions dengan DocType tak dikenal. client.py:get_doc_permissions
+# membungkus frappe.get_lazy_doc dengan `except frappe.DoesNotExistError: return {"permissions": {}}`;
+# model/document.py:get_lazy_doc -> get_lazy_controller menjalankan frappe.get_meta(doctype) lebih dulu
+# (DoesNotExistError "DocType X not found", ditangkap: 200 dengan _server_messages), bukan get_controller
+# (ImportError) seperti frappe.get_doc. Pembanding: DocType ada dengan nama beda huruf (get_meta lolos lewat
+# collation, get_controller gagal) dan dokumen tak ada. Langkah token di akhir: Set-Cookie respons token mengganti
+# sesi di jar.
+name: read/perm/doc_permissions_unknown_doctype
+as: user_limited@example.com
+milestone: M2
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: DocType tak dikenal
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_doc_permissions
+      query: { doctype: Nope DT, docname: x }
+    expect_same: [status, body, raw]
+
+  - name: nama DocType beda huruf
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_doc_permissions
+      query: { doctype: kt simple, docname: kt-simple-seed-1 }
+    expect_same: [status, error_shape]
+
+  - name: dokumen tak ada
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_doc_permissions
+      query: { doctype: KT Simple, docname: nope-x }
+    expect_same: [status, body, raw]
+
+  - name: DocType tak dikenal lewat token
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_doc_permissions
+      query: { doctype: Nope DT, docname: x }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+    expect_same: [status, body, raw]
+
+  - name: DocType tak dikenal POST form
+    request:
+      method: POST
+      path: /api/method/frappe.client.get_doc_permissions
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      form: { doctype: Zz Tidak Ada, docname: "" }
+    expect_same: [status, body, raw]
