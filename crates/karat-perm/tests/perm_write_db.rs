@@ -16,6 +16,9 @@
 //! ```text
 //! KARAT_TEST_SITES=$PWD/var/sites-karat_m3s09 cargo test -p karat-perm --test perm_write_db
 //! ```
+//!
+//! Jangan jalankan bersamaan dengan `karat serve` yang sedang melayani request atas DB yang sama: proses itu mengisi
+//! kunci `roles`/`user_permissions` prefix site yang sama, sehingga pemeriksaan "bypass tidak mengisi Redis" gagal.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
