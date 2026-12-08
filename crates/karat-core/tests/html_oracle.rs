@@ -5,8 +5,10 @@
 //! `src/html/entities.tsv`, tabel `NOT_PRINTABLE` di `src/pyrepr.rs`) dibandingkan di sini, jadi pembangkitan ulang
 //! yang lupa dijalankan langsung ketahuan.
 //!
-//! Oracle memakai nh3 0.3.7 (ammonia 4.1.4); Karat ammonia 4.1.9 (DEV-27). Kasus yang keluarannya berbeda karena
-//! perbaikan advisory di 4.1.5-4.1.9 terdaftar di [`DEV27`] dan diuji tetap berbeda (supaya daftar itu tidak basi).
+//! Oracle memakai nh3 0.3.7 (ammonia 4.1.4); Karat ammonia 4.1.9 (DEV-27, ADR 0005 diterima, opsi B). Kasus yang
+//! keluarannya berbeda karena fitur 4.1.5 dan perbaikan advisory 4.1.7-4.1.9 terdaftar di [`DEV27`] beserta keluaran
+//! Karat yang diharapkan, dan diuji tetap berbeda dari oracle serta sama dengan nilai itu (supaya daftar itu tidak
+//! basi). Versi nh3 fixture dipatok ([`NH3_ORACLE`]): pergantian nh3 oracle memicu syarat keluar ADR 0005.
 //! Batas kedalaman `json.loads` (DEV-28) diuji di `src/html/json_py.rs`; corpus hanya memuat kedalaman jauh dari
 //! batas, dan pesan `Stack overflow (used N kB)` dibandingkan tanpa angka kB.
 
@@ -17,6 +19,22 @@ use karat_core::pyrepr::{self, PyArg};
 use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
+
+/// Versi nh3 interpreter oracle yang menjadi dasar corpus dan [`DEV27`] (ADR 0005).
+const NH3_ORACLE: &str = "0.3.7";
+
+/// `versions.nh3` fixture harus [`NH3_ORACLE`]. Bila berubah, corpus dan DEV-27 tidak lagi mewakili oracle.
+fn check_nh3_version(fx: &Json) -> Result<(), String> {
+    let got = &fx["versions"]["nh3"];
+    if got == NH3_ORACLE {
+        return Ok(());
+    }
+    Err(format!(
+        "nh3 oracle berubah ({got}, sebelumnya {NH3_ORACLE}): ikuti syarat keluar ADR 0005 \
+         (docs/adr/0005-ammonia-advisory.md): ammonia =4.2.5 + html5ever 0.40.1 + cssparser 0.38.0, url tetap \
+         >= 2.5.9, bangkitkan ulang corpus (tests/gen_html_oracle.py), persempit DEV-27 ke kelas url"
+    ))
+}
 
 fn fixture() -> Json {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/html.oracle.json");
@@ -72,92 +90,135 @@ fn same(got: &Result<String, html::JsonRecursionError>, want: &Json) -> bool {
     }
 }
 
-/// DEV-27: (masukan, fungsi) yang keluaran ammonia 4.1.9 sengaja berbeda dari nh3 0.3.7 (ammonia 4.1.4). Semuanya
-/// akibat perbaikan advisory: `url()` CSS selalu dikutip dan disaring skemanya (4.1.5/4.1.7, RUSTSEC-2021-0157),
-/// `URL(` dicocokkan tanpa peka huruf (4.1.8, RUSTSEC-2026-0373), dan `animateMotion`/`animateTransform`/
-/// `animateColor` diperlakukan seperti `animate`/`set` (4.1.7, RUSTSEC-2021-0158).
-const DEV27: &[(&str, &str)] = &[
+/// DEV-27: (masukan, fungsi, keluaran Karat yang diharapkan) untuk kasus yang keluaran ammonia 4.1.9 sengaja berbeda
+/// dari nh3 0.3.7 (ammonia 4.1.4). Nilai ketiga adalah keluaran Karat sekarang (ammonia 4.1.9 + url 2.5.9; identik
+/// dengan ammonia 4.2.5 dari nh3 0.3.8 pada corpus, ADR 0005), jadi selisih yang tercatat tidak bisa diam-diam berubah
+/// bentuk. Asal selisih:
+///
+/// - `url()` CSS: ammonia 4.1.4 sama sekali tidak memproses `url()` (`ammonia-4.1.4/src/style.rs` tanpa `url::Url`).
+///   Penulisan ulang URL di `url()` (selalu dikutip, skema disaring) adalah fitur 4.1.5, lalu diperbaiki 4.1.7
+///   (RUSTSEC-2021-0157, kutip `url()` tidak di-escape) dan 4.1.8 (RUSTSEC-2026-0373, `URL(` dicocokkan tanpa peka
+///   huruf).
+/// - `animateMotion`/`animateTransform`/`animateColor` diperlakukan seperti `animate`/`set` (4.1.7,
+///   RUSTSEC-2021-0158).
+const DEV27: &[(&str, &str, &str)] = &[
     (
         r#"<p style="color: red; position: fixed; background-image: url(javascript:1)">x</p>"#,
         "sanitize_html",
+        r#"<p style="color:red;position:fixed">x</p>"#,
     ),
     (
         r#"<p style="color: red; position: fixed; background-image: url(javascript:1)">x</p>"#,
         "comment",
+        r#"<p style="color:red;position:fixed">x</p>"#,
     ),
     (
         r#"<p style="background-image: url(https://e.com/a.png)">x</p>"#,
         "sanitize_html",
+        r#"<p style="background-image:url(&quot;https://e.com/a.png&quot;)">x</p>"#,
     ),
     (
         r#"<p style="background-image: url(https://e.com/a.png)">x</p>"#,
         "comment",
+        r#"<p style="background-image:url(&quot;https://e.com/a.png&quot;)">x</p>"#,
     ),
     (
         r#"<p style="background-image: url('javascript:alert(1)')">x</p>"#,
         "sanitize_html",
+        r#"<p style="">x</p>"#,
     ),
     (
         r#"<p style="background-image: url('javascript:alert(1)')">x</p>"#,
         "comment",
+        r#"<p style="">x</p>"#,
     ),
     (
         r#"<p style="background-image: url(cid:part1)">x</p>"#,
         "sanitize_html",
+        r#"<p style="background-image:url(&quot;cid:part1&quot;)">x</p>"#,
     ),
     (
         r#"<p style="background-image: url(cid:part1)">x</p>"#,
         "comment",
+        r#"<p style="background-image:url(&quot;cid:part1&quot;)">x</p>"#,
     ),
     (
         r#"<p style="background-image: url(/files/a.png)">x</p>"#,
         "sanitize_html",
+        r#"<p style="background-image:url(&quot;/files/a.png&quot;)">x</p>"#,
     ),
     (
         r#"<p style="background-image: url(/files/a.png)">x</p>"#,
         "comment",
+        r#"<p style="background-image:url(&quot;/files/a.png&quot;)">x</p>"#,
     ),
     (
         r#"<p style='background:URL("https://evil.com/ping");'>x</p>"#,
         "sanitize_html",
+        r#"<p style="background:url(&quot;https://evil.com/ping&quot;)">x</p>"#,
     ),
     (
         r#"<p style='background:URL("https://evil.com/ping");'>x</p>"#,
         "comment",
+        r#"<p style="background:url(&quot;https://evil.com/ping&quot;)">x</p>"#,
     ),
     (
         r#"<p style='background:Url("javascript:x");'>x</p>"#,
         "sanitize_html",
+        r#"<p style="">x</p>"#,
     ),
     (
         r#"<p style='background:Url("javascript:x");'>x</p>"#,
         "comment",
+        r#"<p style="">x</p>"#,
     ),
     (
         r#"<svg xmlns="http://www.w3.org/2000/svg"><a><animateMotion attributeName="href" to="javascript:alert('X')"></animateMotion><text y="30">Click</text></a></svg>"#,
         "sanitize_html",
+        r#"<svg xmlns="http://www.w3.org/2000/svg"><a rel="noopener noreferrer"><text>Click</text></a></svg>"#,
     ),
     (
         r#"<svg xmlns="http://www.w3.org/2000/svg"><a><animateMotion attributeName="href" to="javascript:alert('X')"></animateMotion><text y="30">Click</text></a></svg>"#,
         "comment",
+        r#"<svg xmlns="http://www.w3.org/2000/svg"><a rel="noopener noreferrer"><text>Click</text></a></svg>"#,
     ),
     (
         r#"<svg xmlns="http://www.w3.org/2000/svg"><a><animateMotion attributeName="href" to="javascript:alert('X')"></animateMotion><text y="30">Click</text></a></svg>"#,
         "sanitize_svg",
+        r#"<svg xmlns="http://www.w3.org/2000/svg"><a rel="noopener noreferrer"><text y="30">Click</text></a></svg>"#,
     ),
     (
         r#"<svg><animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="1s"/></svg>"#,
         "sanitize_html",
+        r#"<svg></svg>"#,
     ),
     (
         r#"<svg><animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="1s"/></svg>"#,
         "comment",
+        r#"<svg></svg>"#,
     ),
     (
         r#"<svg><animateColor attributeName="fill" from="red" to="blue"/></svg>"#,
         "sanitize_svg",
+        r#"<svg><animateColor attributeName="fill" from="red" to="blue"></animateColor></svg>"#,
     ),
 ];
+
+#[test]
+fn versi_nh3_oracle_dipatok() {
+    let fx = fixture();
+    if let Err(msg) = check_nh3_version(&fx) {
+        panic!("{msg}");
+    }
+    // Fixture dengan versi lain (mis. nh3 0.3.8 setelah image oracle dibangun ulang) ditolak dengan pesan ADR 0005.
+    let mut moved = fx.clone();
+    moved["versions"]["nh3"] = Json::from("0.3.8");
+    let err = check_nh3_version(&moved).unwrap_err();
+    assert!(
+        err.contains("ADR 0005") && err.contains("ammonia =4.2.5"),
+        "{err}"
+    );
+}
 
 #[test]
 fn allowlist_sama_dengan_oracle() {
@@ -240,22 +301,40 @@ fn corpus_html_sama_dengan_oracle() {
         for (func, got) in &outputs {
             let want = &case[*func];
             let key = (case["in"].as_str().unwrap_or(""), *func);
-            let expected_dev = DEV27.contains(&key);
-            if expected_dev {
+            let dev = DEV27
+                .iter()
+                .find(|(input, f, _)| (*input, *f) == key)
+                .map(|(_, _, karat)| *karat);
+            if dev.is_some() {
                 dev27_seen.insert(key);
             }
-            match (same(got, want), expected_dev) {
-                (true, false) | (false, true) => {}
-                (false, false) => diffs.push(format!(
+            match (same(got, want), dev) {
+                (true, None) => {}
+                (false, None) => diffs.push(format!(
                     "{func} {}\n    oracle: {}\n    karat:  {:?}",
                     label(&case["in"]),
                     want,
                     got
                 )),
-                (true, true) => diffs.push(format!(
+                (true, Some(_)) => diffs.push(format!(
                     "{func} {}: terdaftar DEV-27 tetapi sekarang sama dengan oracle",
                     label(&case["in"])
                 )),
+                // Selisih DEV-27 hanya sah bila keluaran Karat sama persis dengan nilai yang tercatat; keluaran lain
+                // (regresi ammonia/url, atau perubahan sanitasi Karat) tetap selisih.
+                (false, Some(karat)) => {
+                    if got.as_deref().ok() != Some(karat) {
+                        diffs.push(format!(
+                            "{func} {}: keluaran DEV-27 berubah\n    tercatat: {}\n    karat:    {}",
+                            label(&case["in"]),
+                            Json::from(karat),
+                            match got {
+                                Ok(g) => Json::from(g.as_str()).to_string(),
+                                Err(e) => format!("Err({e})"),
+                            }
+                        ));
+                    }
+                }
             }
         }
         assert_eq!(
@@ -272,7 +351,11 @@ fn corpus_html_sama_dengan_oracle() {
         };
         assert_eq!(got_json, want_json, "is_json {}", label(&case["in"]));
     }
-    let missing: Vec<_> = DEV27.iter().filter(|k| !dev27_seen.contains(*k)).collect();
+    let missing: Vec<_> = DEV27
+        .iter()
+        .filter(|(input, func, _)| !dev27_seen.contains(&(*input, *func)))
+        .map(|(input, func, _)| (*input, *func))
+        .collect();
     assert!(
         missing.is_empty(),
         "baris DEV27 tanpa kasus corpus: {missing:?}"

@@ -4,9 +4,10 @@
 //!
 //! Upstream memanggil `nh3.clean`. nh3 0.3.7 di oracle adalah pembungkus PyO3 untuk ammonia 4.1.4 dan html5ever
 //! 0.39.0 (SBOM wheel nh3). Karat memakai ammonia 4.1.9 dengan html5ever, markup5ever, cssparser, dan tendril versi
-//! yang sama dengan SBOM; 4.1.9 dipilih karena advisory RUSTSEC pada 4.1.4 (DEV-27, draft ADR 0005). Corpus golden
-//! `tests/data/html.oracle.json` (`tests/html_oracle.rs`) membuktikan keluaran identik kecuali kasus yang terdaftar
-//! di DEV-27. Pemetaan argumen `nh3.clean` ke `ammonia::Builder` (nh3 `src/lib.rs`, docs/m3/validation.md 2.6):
+//! yang sama dengan SBOM; 4.1.9 dipilih karena advisory RUSTSEC pada 4.1.4 (DEV-27, ADR 0005 diterima (B)). Corpus
+//! golden `tests/data/html.oracle.json` (`tests/html_oracle.rs`) membuktikan keluaran identik kecuali kasus yang
+//! terdaftar di DEV-27. Pemetaan argumen `nh3.clean` ke `ammonia::Builder` (nh3 `src/lib.rs`,
+//! docs/m3/validation.md 2.6):
 //!
 //! - `tags` → [`ammonia::Builder::tags`] (mengganti 75 tag bawaan ammonia);
 //! - `clean_content_tags` → [`ammonia::Builder::clean_content_tags`], `None` = bawaan ammonia `{script, style}`;
