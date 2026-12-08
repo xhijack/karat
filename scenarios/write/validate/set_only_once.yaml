@@ -1,0 +1,361 @@
+# `set_only_once` (FR-DOC-3; tahap M3 S10; fixture v3 KT Validate). Upstream `model/document.py:validate_set_only_once`
+# (akhir `_validate`, hanya dokumen lama dengan `_doc_before_save`): field `set_only_once` (`code` Data, `fixed_on` Date,
+# `fixed_tags` Table) ditambah `meta.standard_set_once_fields` (`creation` Datetime, `owner` Data). Table ->
+# `is_child_table_same` (jumlah baris dan `as_dict(convert_dates_to_str=True)` per baris tanpa `modified`,
+# `modified_by`, `creation`; properti privat seperti `__unsaved` ikut); Datetime dengan kedua nilai truthy ->
+# `get_datetime` dibandingkan; Date/Time lain -> `str(v) != str(orig)` (teks tanggal lain bentuk ditolak); selain itu
+# `!=` (NULL lalu diisi pun ditolak). Galat `CannotChangeConstantError` 417 `Value cannot be changed for <label>`.
+name: write/validate/set_only_once
+as: Administrator
+milestone: M3
+vars:
+  t: "e2e-${uniq}-once"
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: insert dengan field set_only_once
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: new-kt-validate-e2eonce1
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}-1"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          code: "${t}-code"
+          fixed_on: "2026-12-01"
+          fixed_tags:
+            - { doctype: KT Validate Tag, name: new-kt-validate-tag-e2eonce1, __islocal: 1, parentfield: fixed_tags, parenttype: KT Validate, idx: 1, simple: kt-simple-seed-1 }
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].code
+      - body.docs[0].fixed_on
+      - body.docs[0].fixed_tags[0].simple
+      - body._server_messages
+    capture:
+      n: body.docs[0].name
+      c: body.docs[0].creation
+      m: body.docs[0].modified
+      tg: body.docs[0].fixed_tags[0].name
+    db_check:
+      - { table: tabKT Validate, where: "name = '${n}'", columns: [name, title, code, fixed_on] }
+      - { table: tabKT Validate Tag, where: "parent = '${n}'", columns: [parent, parentfield, idx, simple] }
+
+  - name: code diubah
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m}"
+          title: "${t}-1b"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          code: "${t}-code2"
+          fixed_on: "2026-12-01"
+          fixed_tags:
+            - { doctype: KT Validate Tag, name: "${tg}", parent: "${n}", parentfield: fixed_tags, parenttype: KT Validate, idx: 1, docstatus: 0, simple: kt-simple-seed-1 }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+
+  - name: tanggal sama ditulis bentuk lain
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m}"
+          title: "${t}-1b"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          code: "${t}-code"
+          fixed_on: "2026-12-01 00:00:00"
+          fixed_tags:
+            - { doctype: KT Validate Tag, name: "${tg}", parent: "${n}", parentfield: fixed_tags, parenttype: KT Validate, idx: 1, docstatus: 0, simple: kt-simple-seed-1 }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+
+  - name: baris tabel diubah
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m}"
+          title: "${t}-1b"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          code: "${t}-code"
+          fixed_on: "2026-12-01"
+          fixed_tags:
+            - { doctype: KT Validate Tag, name: "${tg}", parent: "${n}", parentfield: fixed_tags, parenttype: KT Validate, idx: 1, docstatus: 0, simple: kt-simple-seed-2 }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+
+  - name: baris tabel ditambah
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m}"
+          title: "${t}-1b"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          code: "${t}-code"
+          fixed_on: "2026-12-01"
+          fixed_tags:
+            - { doctype: KT Validate Tag, name: "${tg}", parent: "${n}", parentfield: fixed_tags, parenttype: KT Validate, idx: 1, docstatus: 0, simple: kt-simple-seed-1 }
+            - { doctype: KT Validate Tag, name: new-kt-validate-tag-e2eonce2, __islocal: 1, parentfield: fixed_tags, parenttype: KT Validate, idx: 2, simple: kt-simple-seed-2 }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+
+  - name: baris sama bertanda __unsaved
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m}"
+          title: "${t}-1b"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          code: "${t}-code"
+          fixed_on: "2026-12-01"
+          fixed_tags:
+            - { doctype: KT Validate Tag, name: "${tg}", parent: "${n}", parentfield: fixed_tags, parenttype: KT Validate, idx: 1, docstatus: 0, simple: kt-simple-seed-1, __unsaved: 1 }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+
+  - name: owner diubah
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: "${n}"
+          owner: user_limited@example.com
+          creation: "${c}"
+          modified: "${m}"
+          title: "${t}-1b"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          code: "${t}-code"
+          fixed_on: "2026-12-01"
+          fixed_tags:
+            - { doctype: KT Validate Tag, name: "${tg}", parent: "${n}", parentfield: fixed_tags, parenttype: KT Validate, idx: 1, docstatus: 0, simple: kt-simple-seed-1 }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+
+  - name: creation diubah
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: "${n}"
+          owner: Administrator
+          creation: "2026-01-01 00:00:00"
+          modified: "${m}"
+          title: "${t}-1b"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          code: "${t}-code"
+          fixed_on: "2026-12-01"
+          fixed_tags:
+            - { doctype: KT Validate Tag, name: "${tg}", parent: "${n}", parentfield: fixed_tags, parenttype: KT Validate, idx: 1, docstatus: 0, simple: kt-simple-seed-1 }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+    db_check:
+      - { table: tabKT Validate, where: "name = '${n}'", columns: [name, owner, title, code, fixed_on] }
+      - { table: tabKT Validate Tag, where: "parent = '${n}'", columns: [parent, parentfield, idx, simple] }
+
+  - name: insert tanpa field set_only_once
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: new-kt-validate-e2eonce2, __islocal: 1, __unsaved: 1, title: "${t}-2", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00" }
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].code
+      - body.docs[0].fixed_on
+      - body._server_messages
+    capture:
+      n2: body.docs[0].name
+      c2: body.docs[0].creation
+      mb: body.docs[0].modified
+
+  - name: code kosong ditulis teks kosong
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: "${n2}", owner: Administrator, creation: "${c2}", modified: "${mb}", title: "${t}-2", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", code: "" }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+
+  - name: tabel kosong diisi
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: "${n2}"
+          owner: Administrator
+          creation: "${c2}"
+          modified: "${mb}"
+          title: "${t}-2"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          fixed_tags:
+            - { doctype: KT Validate Tag, name: new-kt-validate-tag-e2eonce3, __islocal: 1, parentfield: fixed_tags, parenttype: KT Validate, idx: 1, simple: kt-simple-seed-2 }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+
+  - name: tanggal kosong diisi
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Validate, name: "${n2}", owner: Administrator, creation: "${c2}", modified: "${mb}", title: "${t}-2", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", fixed_on: "2026-12-02" }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+    db_check:
+      - { table: tabKT Validate, where: "name = '${n2}'", columns: [title, code, fixed_on] }
+      - { table: tabKT Validate Tag, where: "parent = '${n2}'", columns: [parent, simple] }
+
+  - name: KT Types insert (standard_set_once_fields saja)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Types, name: new-kt-types-e2eonce1, __islocal: 1, __unsaved: 1, __newname: "${t}-types", title: "${t}-types" }
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].name
+      - body._server_messages
+    capture:
+      kc: body.docs[0].creation
+      km: body.docs[0].modified
+
+  - name: KT Types creation sama dengan digit pecahan lebih
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Types, name: "${t}-types", owner: Administrator, creation: "${kc}000", modified: "${km}", title: "${t}-types-b" }
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].title
+      - body._server_messages
+    capture:
+      km2: body.docs[0].modified
+
+  - name: KT Types creation tanpa pecahan detik ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Types, name: "${t}-types", owner: Administrator, creation: "2026-12-08 00:00:00", modified: "${km2}", title: "${t}-types-c" }
+        action: Save
+    expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
+    db_check:
+      - { table: tabKT Types, where: "name = '${t}-types'", columns: [name, title, owner] }
+
+  - name: simpan ulang dengan nilai sama dan creation teks berbeda (Version, format_value Datetime)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}000"
+          modified: "${m}"
+          title: "${t}-1b"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          code: "${t}-code"
+          fixed_on: "2026-12-01"
+          fixed_tags:
+            - { doctype: KT Validate Tag, name: "${tg}", parent: "${n}", parentfield: fixed_tags, parenttype: KT Validate, idx: 1, docstatus: 0, simple: kt-simple-seed-1 }
+        action: Save
+    expect_same:
+      - status
+      - body.docs[0].title
+      - body.docs[0].code
+      - body._server_messages
+    db_check:
+      - { table: tabKT Validate, where: "name = '${n}'", columns: [name, title, code, fixed_on] }
+      - { table: tabKT Validate Tag, where: "parent = '${n}'", columns: [parent, parentfield, idx, simple] }
