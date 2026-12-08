@@ -2,8 +2,10 @@
 # DocType tanpa hak baca (System Settings); DocType tidak ada: DoesNotExistError ber-doctype "DocType", user tanpa
 # hak baca DocType -> permissions.py:handle_does_not_exist_error menjadi 403 (pesan tertaut None == None); Guest 403
 # tanpa pesan.
+# Skenario tanpa login harness: token API hanya dipakai bila sesi belum login (auth.py:validate_api_key_secret
+# memanggil set_user hanya untuk login_manager.user Guest), jadi `as: Administrator` membuat langkah token berjalan
+# sebagai Administrator.
 name: read/meta/v2_meta_users
-as: Administrator
 milestone: M2
 headers:
   Accept: application/json

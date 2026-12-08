@@ -1,36 +1,38 @@
 # Body error v2 (utils/response.py:report_error, _link_error_with_message_log): pesan dengan __frappe_exc_id sama
 # pindah ke errors[0]; exception tanpa frappe.throw menautkan pesan pertama yang juga tanpa id (None == None);
-# permissions.py:handle_does_not_exist_error mengubah 404 ber-doctype menjadi 403 untuk user tanpa hak baca.
+# permissions.py:handle_does_not_exist_error mengubah 404 ber-doctype menjadi 403 untuk user tanpa hak baca. Langkah
+# token setelah langkah Administrator dengan Cookie sid=Guest: token diabaikan bila sesi sudah login
+# (auth.py:validate_api_key_secret).
 name: read/rest_v2/errors_link
 as: Administrator
 milestone: M2
 headers:
   Accept: application/json
 steps:
+  - name: Administrator dua pesan
+    request: { method: GET, path: /api/v2/method/nope }
+    expect_same: [status, body.errors, body.messages, raw]
+
   - name: user_limited DocType tak dikenal link None
     request:
       method: GET
       path: /api/v2/document/Nope%20Doc
-      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      headers: { Cookie: "sid=Guest", Authorization: "token ktlimitedkey001:ktlimitedsec001" }
     expect_same: [status, raw]
 
   - name: user_limited dokumen tidak ada tetap 404
     request:
       method: GET
       path: /api/v2/document/KT%20Simple/nope-x
-      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      headers: { Cookie: "sid=Guest", Authorization: "token ktlimitedkey001:ktlimitedsec001" }
     expect_same: [status, raw]
 
   - name: user_perm dokumen di luar User Permission
     request:
       method: GET
       path: /api/v2/document/KT%20Simple/kt-simple-seed-2
-      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      headers: { Cookie: "sid=Guest", Authorization: "token ktpermkey000001:ktpermsec000001" }
     expect_same: [status, body, raw]
-
-  - name: Administrator dua pesan
-    request: { method: GET, path: /api/v2/method/nope }
-    expect_same: [status, body.errors, body.messages, raw]
 
   - name: Guest list exc id tertaut
     request:

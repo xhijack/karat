@@ -1,6 +1,7 @@
 # frappe.client.get_list dengan fields ["*"]: reportview.validate_args -> update_wildcard_field_param mengganti `*`
 # dengan get_permitted_fields (urutan meta, persis; bukan urutan set Engine), field permlevel di luar akses user
-# dibuang (secret_note permlevel 1 untuk KT User), field tabel dan child.
+# dibuang (secret_note permlevel 1 untuk KT User), field tabel dan child. Langkah token di akhir dengan Cookie sid=Guest:
+# token diabaikan bila sesi sudah login (auth.py:validate_api_key_secret).
 name: read/client/get_list_star
 as: Administrator
 milestone: M2
@@ -21,22 +22,6 @@ steps:
       query: { doctype: KT Types, fields: '["*"]', filters: '[["name","=","ktt-004"]]' }
     expect_same: [status, raw]
 
-  - name: user_limited tanpa permlevel 1
-    request:
-      method: GET
-      path: /api/method/frappe.client.get_list
-      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
-      query: { doctype: KT Simple, fields: '["*"]', filters: '[["name","=","kt-m2-001"]]' }
-    expect_same: [status, raw]
-
-  - name: user_perm KT Simple
-    request:
-      method: GET
-      path: /api/method/frappe.client.get_list
-      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
-      query: { doctype: KT Simple, fields: '["*"]', filters: '[["name","like","kt-%"]]', order_by: name asc }
-    expect_same: [status, raw]
-
   - name: star bersama field lain DataError
     request:
       method: GET
@@ -49,4 +34,20 @@ steps:
       method: GET
       path: /api/method/frappe.client.get_list
       query: { doctype: KT Child, parent: KT Parent, fields: '["*"]', filters: '{"parent":"KTP-00003"}' }
+    expect_same: [status, raw]
+
+  - name: user_limited tanpa permlevel 1
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      headers: { Cookie: "sid=Guest", Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: KT Simple, fields: '["*"]', filters: '[["name","=","kt-m2-001"]]' }
+    expect_same: [status, raw]
+
+  - name: user_perm KT Simple
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      headers: { Cookie: "sid=Guest", Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { doctype: KT Simple, fields: '["*"]', filters: '[["name","like","kt-%"]]', order_by: name asc }
     expect_same: [status, raw]
