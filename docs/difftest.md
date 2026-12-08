@@ -471,6 +471,14 @@ lalu `tabSeries` dan baris DB target diperiksa.
 | P3 | token `user_limited` | KT Submittable `KTS-.#####` | dicatat (oracle: sebagian 500 `QueryDeadlockError`) |
 | P4 | sesi `user_limited` | KT Submittable `KTS-.#####` | dicatat |
 
+Sebelum counter awal dibaca, setiap varian mengirim satu insert pemanasan yang tidak dihitung (judul
+`e2e-parwarm-<uniq>`, di luar `title_prefix`; P2 memakai kunci lain `E2E-PARW-<uniq>-` supaya kunci P2 tetap baru;
+hasilnya dicetak di baris `pemanasan`). Alasannya: setelah skenario `isolation: reset` cache oracle kosong (FLUSHALL),
+request pertama memuat meta di dalam transaksi sebelum `getseries … FOR UPDATE`, dan oracle sendiri menjawab sebagian
+500 `QueryDeadlockError` (Gerbang 2, 8 Des 2026: P1 oracle cache dingin 43/50 dua kali; pemanasan GET saja tetap
+43/50; dengan insert pemanasan 50/50 dua kali). Gerbang P1 mengukur keadaan tunak. `DIFFTEST_PARALLEL_WARMUP=0`
+mematikan pemanasan untuk mengukur keadaan cache dingin.
+
 Invarian semua varian (pelanggaran = exit 1): tidak ada nama ganda; nama sukses = awal+1 … awal+sukses tanpa celah;
 `tabSeries.current` = awal + sukses; baris DB berjudul `e2e-par-<uniq>-*` = nama sukses (satu baris per respons
 sukses). P1 juga mensyaratkan N/N 2xx. `scripts/difftest.sh` dengan `DIFFTEST_PARALLEL` hanya menjadikan P1 penentu

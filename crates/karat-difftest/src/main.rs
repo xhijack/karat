@@ -795,9 +795,14 @@ fn run_parallel(args: &ParallelArgs) -> anyhow::Result<bool> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
+    // Insert pemanasan sebelum counter awal dibaca (lihat `Plan::warmup`); `0` mengukur keadaan cache dingin.
+    let warmup = std::env::var("DIFFTEST_PARALLEL_WARMUP").map_or(true, |v| v != "0");
     let mut ok = true;
     for v in &args.variant {
-        let plan = v.plan(&uniq);
+        let mut plan = v.plan(&uniq);
+        if !warmup {
+            plan.warmup = None;
+        }
         // Counter seri bawaan (KT-, KTS-) oracle hanya boleh ditulis di jendela berpemulihan (M3-D13, suite.md 2.5).
         if args.target == ParallelTarget::Oracle && *v != Variant::P2 && !restore_all {
             println!(

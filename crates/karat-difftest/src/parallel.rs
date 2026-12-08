@@ -72,6 +72,13 @@ pub struct Plan {
     pub title_prefix: String,
     /// Semua request wajib 2xx (gerbang P1).
     pub all_success: bool,
+    /// Body satu insert pemanasan (tidak dihitung) sebelum `tabSeries` awal dibaca; `None` mematikannya
+    /// (`DIFFTEST_PARALLEL_WARMUP=0`). Judulnya `e2e-parwarm-<uniq>` (di luar `title_prefix`); P2 memakai
+    /// kunci lain `E2E-PARW-<uniq>-` supaya kunci P2 tetap baru. Alasannya: setelah skenario `isolation: reset`
+    /// (FLUSHALL cache oracle, `PUBLISH all` Karat) request pertama memuat meta di dalam transaksi sebelum
+    /// `getseries … FOR UPDATE`, sehingga oracle sendiri menjawab sebagian 500 `QueryDeadlockError` (1020,
+    /// `innodb_snapshot_isolation`). Gerbang P1 mengukur keadaan tunak, sama dengan oracle bercache hangat.
+    pub warmup: Option<Value>,
 }
 
 impl Variant {
@@ -100,6 +107,7 @@ impl Variant {
                 digits: 4,
                 title_prefix,
                 all_success: true,
+                warmup: Some(warmup_body(uniq, Some("KT-.####"))),
             },
             Variant::P2 => Plan {
                 variant: self,
@@ -110,6 +118,7 @@ impl Variant {
                 digits: 4,
                 title_prefix,
                 all_success: false,
+                warmup: Some(warmup_body(uniq, Some(&format!("E2E-PARW-{uniq}-.####")))),
             },
             Variant::P3 => Plan {
                 variant: self,
@@ -126,6 +135,7 @@ impl Variant {
                 digits: 5,
                 title_prefix,
                 all_success: false,
+                warmup: Some(warmup_body(uniq, None)),
             },
             Variant::P4 => Plan {
                 variant: self,
@@ -138,9 +148,19 @@ impl Variant {
                 digits: 5,
                 title_prefix,
                 all_success: false,
+                warmup: Some(warmup_body(uniq, None)),
             },
         }
     }
+}
+
+/// Body insert pemanasan: judul di luar `title_prefix` varian mana pun.
+fn warmup_body(uniq: &str, naming_series: Option<&str>) -> Value {
+    let mut b = json!({ "title": format!("e2e-parwarm-{uniq}") });
+    if let (Some(ns), Some(o)) = (naming_series, b.as_object_mut()) {
+        o.insert("naming_series".into(), json!(ns));
+    }
+    b
 }
 
 impl Plan {
@@ -177,7 +197,9 @@ impl Outcome {
 /// Bahan penilaian: keadaan DB sebelum/sesudah dan hasil request.
 #[derive(Debug, Clone, Default)]
 pub struct Observed {
-    /// `tabSeries.current` sebelum (`None`: kunci belum ada = 0).
+    /// Hasil insert pemanasan (`None`: tidak dijalankan). Tidak ikut dinilai.
+    pub warmup: Option<Outcome>,
+    /// `tabSeries.current` sebelum (`None`: kunci belum ada = 0), dibaca sesudah pemanasan.
     pub start: Option<i64>,
     pub end: Option<i64>,
     /// Nama dokumen berjudul `title_prefix*` di DB setelah uji.
@@ -323,6 +345,14 @@ impl Report {
             o.db_names.len(),
             o.elapsed.as_secs_f64()
         );
+        if let Some(w) = &o.warmup {
+            let _ = writeln!(
+                s,
+                "  pemanasan (tidak dihitung): {} {}",
+                w.status.map_or_else(|| "-".to_owned(), |x| x.to_string()),
+                w.name.as_deref().or(w.error.as_deref()).unwrap_or("?")
+            );
+        }
         for l in v.violations.iter().chain(&v.gate) {
             let _ = writeln!(s, "  PELANGGARAN: {l}");
         }
@@ -349,7 +379,6 @@ pub async fn run(
     n: usize,
     timeout: Duration,
 ) -> Result<Report, String> {
-    let start = series_current(conn, &plan.key).await?;
     let mut headers = vec![
         ("Accept".to_owned(), "application/json".to_owned()),
         ("Content-Type".to_owned(), "application/json".to_owned()),
@@ -370,6 +399,19 @@ pub async fn run(
         "/api/resource/{}",
         crate::encode::request_target(&plan.doctype).trim_start_matches('/')
     );
+    let warmup = match &plan.warmup {
+        None => None,
+        Some(body) => {
+            let req = HttpRequest {
+                method: "POST".into(),
+                target: path.clone(),
+                headers: headers.clone(),
+                body: body.to_string().into_bytes(),
+            };
+            Some(outcome(send(target, &req, timeout).await))
+        }
+    };
+    let start = series_current(conn, &plan.key).await?;
     let go = Arc::new(AtomicBool::new(false));
     let mut tasks = Vec::with_capacity(n);
     for i in 0..n {
@@ -406,6 +448,7 @@ pub async fn run(
     let end = series_current(conn, &plan.key).await?;
     let db_names = names_like(conn, &plan.table(), &plan.title_prefix).await?;
     let observed = Observed {
+        warmup,
         start,
         end,
         db_names,
@@ -554,6 +597,7 @@ mod tests {
         outs: Vec<Outcome>,
     ) -> Observed {
         Observed {
+            warmup: None,
             start,
             end,
             db_names: names.iter().map(|s| (*s).to_owned()).collect(),
@@ -586,6 +630,35 @@ mod tests {
         assert_eq!(p3.body(1), json!({"title": "e2e-par-9-1"}));
         assert!(
             matches!(Variant::P4.plan("9").auth, Auth::Session { ref user } if user == "user_limited@example.com")
+        );
+    }
+
+    #[test]
+    fn warmup_stays_outside_measured_titles_and_new_key() {
+        let p1 = Variant::P1.plan("9");
+        assert_eq!(
+            p1.warmup,
+            Some(json!({"title": "e2e-parwarm-9", "naming_series": "KT-.####"}))
+        );
+        // P2 menguji kunci baru: pemanasan tidak boleh membuat kunci `E2E-PAR-9-`.
+        let p2 = Variant::P2.plan("9");
+        assert_eq!(
+            p2.warmup,
+            Some(json!({"title": "e2e-parwarm-9", "naming_series": "E2E-PARW-9-.####"}))
+        );
+        for v in [Variant::P1, Variant::P2, Variant::P3, Variant::P4] {
+            let p = v.plan("9");
+            let w = p.warmup.as_ref().unwrap();
+            let title = w["title"].as_str().unwrap();
+            assert!(!title.starts_with(&p.title_prefix), "{title}");
+        }
+        let p2_series = p2.warmup.as_ref().unwrap()["naming_series"]
+            .as_str()
+            .unwrap();
+        assert!(!p2_series.starts_with(&p2.key), "{p2_series}");
+        assert_eq!(
+            Variant::P3.plan("9").warmup,
+            Some(json!({"title": "e2e-parwarm-9"}))
         );
     }
 
