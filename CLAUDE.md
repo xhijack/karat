@@ -6,7 +6,7 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
 ## Status
 
 - **M2** (baca lengkap) selesai 8 Desember 2026: `KARAT_MILESTONE=M2 scripts/ci.sh full` lulus (baris
-  `target/ci/history.tsv`). Ringkasan FR: `CHANGELOG.md` bagian M2; keputusan
+  `target/ci/history.tsv`). Laporan [docs/m2/report.md](docs/m2/report.md). Ringkasan FR: `CHANGELOG.md` bagian M2; keputusan
   [docs/m2/decisions.md](docs/m2/decisions.md); kontrak [docs/m2/interfaces.md](docs/m2/interfaces.md); errata SPEC
   [docs/spec-errata.md](docs/spec-errata.md). **M3 (tulis lengkap) belum dimulai**: menunggu arahan user dan
   keputusan yang terbuka (pertanyaan laporan penutupan M2). Push ke remote ditunda sampai user memintanya.
