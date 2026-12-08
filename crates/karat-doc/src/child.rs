@@ -375,9 +375,10 @@ pub fn set_children_docstatus(st: &mut DocState, docstatus: i64) {
     }
 }
 
-/// Langkah children `Document.insert()`: `d.db_insert()` untuk setiap baris (`get_all_children`), kecuali DocType
-/// induk virtual. `db_insert` menamai baris yang belum bernama (`if not self.name: set_new_name(self)`; cabang Prompt
-/// `__newname`).
+/// Langkah children `Document.insert()` (document.py 738-741): `d.db_insert()` untuk setiap baris
+/// (`get_all_children`), kecuali DocType induk virtual. `db_insert` menamai baris yang belum bernama (`if not
+/// self.name: set_new_name(self)`; cabang Prompt `__newname` dan REST v2 ber-`name` melewati penamaan child di
+/// `set_new_name`).
 pub async fn insert_children(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     if st.metas.parent.is_virtual() {
         return Ok(());
@@ -390,11 +391,9 @@ pub async fn insert_children(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<(
     Ok(())
 }
 
-/// `d.db_insert()` untuk satu baris child.
+/// `d.db_insert()` untuk satu baris child ([`db::db_insert`] menamai baris tanpa nama lewat `naming.set_new_name`
+/// dan menyetel `__islocal` false; `__unsaved` tetap ada di respons).
 async fn insert_row(ctx: &mut Ctx, row: &mut Document, meta: &DocMeta) -> FrappeResult<()> {
-    if !row.get("name").is_some_and(pyval::truthy) {
-        naming::set_new_name(ctx, row, meta).await?;
-    }
     db::db_insert(ctx, row, meta).await
 }
 
