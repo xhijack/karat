@@ -20,11 +20,17 @@
 //! badannya tidak kosong per DocType inti frappe. Dispatcher ([`crate::dispatch::run_method`]) memakainya untuk
 //! fail-closed per event (ADR 0004 butir 5, STUB S-DOC-12). Handler `doc_events["*"]` frappe didaftarkan
 //! [`crate::doc_events::register`] sebagai tabel no-op bersyarat (M3-D3).
+//!
+//! Varian D+ (ADR 0004 bagian "Varian D+" butir 2, docs/m3/handoff-keputusan.md K5): manifest juga mencatat `init`
+//! (`__init__`/`__setup__` yang tidak trivial; [`CoreController::has_hook`] lalu benar untuk semua event),
+//! `class_attrs` (atribut kelas, mis. `no_feed_on_delete` untuk [`no_feed_on_delete`]), `properties`, dan
+//! `fingerprints` (sidik jari `ast.dump` per fungsi, di-pin uji `tests/core_controllers.rs` untuk logika yang
+//! di-port).
 
 use crate::DocState;
 use karat_core::{BoxFuture, Ctx, DocMeta, FrappeResult};
 use serde_json::{Map, Value as Json};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 /// Event lifecycle yang diteruskan ke `Document.run_method` (`model/document.py` 1562–1583) dan `Document.hook`
@@ -326,13 +332,38 @@ pub struct CoreController {
     pub istable: bool,
     pub issingle: bool,
     pub is_virtual: bool,
+    /// `__init__`/`__setup__` kelas yang badannya tidak trivial (bukan hanya `pass`, docstring, atau
+    /// `super().__init__(*args, **kwargs)`). `__setup__` dipanggil `Document.init_from_dict` dan `load_from_db`
+    /// (`model/document.py:477`, `:545`) di setiap dokumen, jadi logikanya berjalan di luar event mana pun.
+    pub init: Vec<String>,
+    /// Atribut kelas di luar blok `if TYPE_CHECKING:`: nama -> `ast.unparse(nilai)` (string JSON), mis.
+    /// `"no_feed_on_delete": "True"`.
+    pub class_attrs: BTreeMap<String, Json>,
+    /// Method berdekorator `property` (juga `cached_property`).
+    pub properties: Vec<String>,
+    /// `sha256(ast.dump(fn))[:16]` per fungsi, kunci `"<jenis>:<nama>"`: `hook:`, `override:`, `whitelisted:`,
+    /// `init:`, `method:` (method kelas lain), `module:` (semua fungsi tingkat modul). Format `ast.dump` bergantung
+    /// versi Python pembangkit (kunci `generator` manifest).
+    pub fingerprints: BTreeMap<String, String>,
 }
 
 impl CoreController {
-    /// Event `ev` menjalankan logika controller: hook tidak kosong, atau kelas dasar selain `Document` (hook kelas
-    /// dasar tidak dipindai, jadi fail-closed).
+    /// Event `ev` menjalankan logika controller: hook tidak kosong, kelas dasar selain `Document` (hook kelas
+    /// dasar tidak dipindai, jadi fail-closed), atau `init` tidak kosong (ADR 0004 varian D+: logika
+    /// `__init__`/`__setup__` dianggap hook di semua event sampai di-port).
     pub fn has_hook(&self, ev: Event) -> bool {
-        self.bases.iter().any(|b| b != "Document") || self.hooks.iter().any(|h| h == ev.as_str())
+        !self.init.is_empty()
+            || self.bases.iter().any(|b| b != "Document")
+            || self.hooks.iter().any(|h| h == ev.as_str())
+    }
+
+    /// Atribut kelas `no_feed_on_delete = True` (`model/delete_doc.py:insert_feed`, `getattr(doc,
+    /// "no_feed_on_delete", False)`).
+    pub fn no_feed_on_delete(&self) -> bool {
+        self.class_attrs
+            .get("no_feed_on_delete")
+            .and_then(Json::as_str)
+            == Some("True")
     }
 }
 
@@ -376,6 +407,33 @@ fn flag(v: Option<&Json>) -> bool {
     }
 }
 
+/// Peta string -> string (`fingerprints`).
+fn str_map(v: Option<&Json>) -> Result<BTreeMap<String, String>, String> {
+    match v {
+        None => Ok(BTreeMap::new()),
+        Some(Json::Object(items)) => items
+            .iter()
+            .map(|(k, i)| {
+                i.as_str()
+                    .map(|s| (k.clone(), s.to_owned()))
+                    .ok_or_else(|| format!("{k}: bukan string: {i}"))
+            })
+            .collect(),
+        Some(other) => Err(format!("bukan objek: {other}")),
+    }
+}
+
+/// Peta nama -> nilai JSON (`class_attrs`).
+fn json_map(v: Option<&Json>) -> Result<BTreeMap<String, Json>, String> {
+    match v {
+        None => Ok(BTreeMap::new()),
+        Some(Json::Object(items)) => {
+            Ok(items.iter().map(|(k, i)| (k.clone(), i.clone())).collect())
+        }
+        Some(other) => Err(format!("bukan objek: {other}")),
+    }
+}
+
 /// Parse manifest controller inti (format `gen_core_controllers.py`).
 pub fn parse_core_manifest(raw: &str) -> Result<CoreManifest, String> {
     let root: Json = serde_json::from_str(raw).map_err(|e| e.to_string())?;
@@ -411,6 +469,13 @@ pub fn parse_core_manifest(raw: &str) -> Result<CoreManifest, String> {
             istable: flag(e.get("istable")),
             issingle: flag(e.get("issingle")),
             is_virtual: flag(e.get("is_virtual")),
+            init: str_list(e.get("init")).map_err(|m| format!("{name}.init: {m}"))?,
+            class_attrs: json_map(e.get("class_attrs"))
+                .map_err(|m| format!("{name}.class_attrs: {m}"))?,
+            properties: str_list(e.get("properties"))
+                .map_err(|m| format!("{name}.properties: {m}"))?,
+            fingerprints: str_map(e.get("fingerprints"))
+                .map_err(|m| format!("{name}.fingerprints: {m}"))?,
         };
         for h in &entry.hooks {
             if Event::from_name(h).is_none() {
@@ -436,6 +501,16 @@ pub fn core_manifest() -> FrappeResult<&'static CoreManifest> {
 /// (bukan DocType inti frappe) dianggap punya hook (fail-closed, ADR 0004 butir 5).
 pub fn core_hook(doctype: &str, ev: Event) -> FrappeResult<bool> {
     Ok(core_manifest()?.get(doctype).is_none_or(|c| c.has_hook(ev)))
+}
+
+/// `getattr(doc, "no_feed_on_delete", False)` (`model/delete_doc.py:insert_feed` 595–614) untuk DocType inti
+/// `doctype`: benar bila kelas controllernya menetapkan `no_feed_on_delete = True` (Deleted Document, Data Import
+/// Log, Comment, File, DocShare, Communication). DocType tanpa entri manifest (karat_fixtures, kustom) memakai
+/// kelas tanpa atribut itu, jadi salah.
+pub fn no_feed_on_delete(doctype: &str) -> FrappeResult<bool> {
+    Ok(core_manifest()?
+        .get(doctype)
+        .is_some_and(CoreController::no_feed_on_delete))
 }
 
 static REGISTRY: OnceLock<ControllerRegistry> = OnceLock::new();
@@ -578,6 +653,65 @@ mod tests {
         assert!(is_plain(&fixture, Use::Save));
         assert!(!is_plain(&version, Use::Save));
         assert!(is_plain(&version, Use::InternalInsert));
+    }
+
+    /// Varian D+: `init` tidak kosong membuat semua event ber-hook; kelas dasar selain `Document` juga;
+    /// `no_feed_on_delete` hanya untuk nilai `True`.
+    #[test]
+    fn has_hook_init_dan_no_feed_on_delete() {
+        let plain = CoreController {
+            bases: vec!["Document".into()],
+            hooks: vec!["validate".into()],
+            ..CoreController::default()
+        };
+        assert!(plain.has_hook(Event::Validate));
+        assert!(!plain.has_hook(Event::OnTrash));
+        let with_init = CoreController {
+            init: vec!["__setup__".into()],
+            ..plain.clone()
+        };
+        for ev in Event::ALL {
+            assert!(with_init.has_hook(ev), "{ev:?}");
+        }
+        let nested = CoreController {
+            bases: vec!["NestedSet".into()],
+            ..CoreController::default()
+        };
+        assert!(nested.has_hook(Event::OnTrash));
+        let mut attrs = plain.clone();
+        assert!(!attrs.no_feed_on_delete());
+        attrs
+            .class_attrs
+            .insert("no_feed_on_delete".into(), Json::from("False"));
+        assert!(!attrs.no_feed_on_delete());
+        attrs
+            .class_attrs
+            .insert("no_feed_on_delete".into(), Json::from("True"));
+        assert!(attrs.no_feed_on_delete());
+    }
+
+    #[test]
+    fn parse_kunci_d_plus() {
+        let raw = r#"{"upstream": "v16.63.1", "doctypes": {
+            "X": {"module": "Core", "path": "x.py", "bases": ["Document"], "hooks": ["validate"],
+                  "init": ["__init__"], "class_attrs": {"no_feed_on_delete": "True"},
+                  "properties": ["p"], "fingerprints": {"hook:validate": "0123456789abcdef"}},
+            "Y": {"module": "Core", "path": "y.py"}}}"#;
+        let m = parse_core_manifest(raw).expect("parse");
+        let x = m.get("X").expect("X");
+        assert_eq!(x.init, vec!["__init__"]);
+        assert!(x.no_feed_on_delete());
+        assert_eq!(x.properties, vec!["p"]);
+        assert_eq!(
+            x.fingerprints.get("hook:validate").map(String::as_str),
+            Some("0123456789abcdef")
+        );
+        let y = m.get("Y").expect("Y");
+        assert!(y.init.is_empty() && y.class_attrs.is_empty() && y.fingerprints.is_empty());
+        let bad = r#"{"upstream": "v", "doctypes": {"X": {"fingerprints": {"hook:validate": 1}}}}"#;
+        assert!(parse_core_manifest(bad).is_err());
+        let bad = r#"{"upstream": "v", "doctypes": {"X": {"class_attrs": []}}}"#;
+        assert!(parse_core_manifest(bad).is_err());
     }
 
     struct Noop;

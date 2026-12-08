@@ -1,9 +1,15 @@
 //! Uji manifest controller inti (ADR 0004 butir 3, M3-D2): `data/core_controllers.v16.63.1.json` valid, sesuai tag
 //! upstream yang dipatok, dan registri bawaan hanya mengklaim event yang ada di manifest.
+//!
+//! Varian D+ (ADR 0004 bagian "Varian D+", docs/m3/handoff-keputusan.md K5): kunci `init`, `class_attrs`,
+//! `properties`, `fingerprints` ada untuk semua DocType; sidik jari logika yang di-port di-pin; `no_feed_on_delete`;
+//! tripwire `override_doctype_class`/`extend_doctype_class`.
 
 use karat_doc::controller::{
-    CORE_MANIFEST_JSON, ControllerRegistry, Event, core_hook, core_manifest, parse_core_manifest,
+    CORE_MANIFEST_JSON, ControllerRegistry, Event, core_hook, core_manifest, no_feed_on_delete,
+    parse_core_manifest,
 };
+use serde_json::Value as Json;
 use std::path::Path;
 
 #[test]
@@ -82,6 +88,300 @@ fn path_manifest_ada_di_reference() {
         assert!(json.exists(), "{dt}: {}", json.display());
         if c.class_found {
             assert!(root.join(&c.path).exists(), "{dt}: {}", c.path);
+        }
+    }
+}
+
+/// Kunci varian D+ ada untuk setiap DocType (tidak hanya default parser), dan setiap fungsi yang tercatat di
+/// `hooks`/`overrides`/`whitelisted`/`module_functions`/`init` punya sidik jari berjenis sesuai.
+#[test]
+fn manifest_memuat_kunci_d_plus_untuk_semua_doctype() {
+    let raw: Json = serde_json::from_str(CORE_MANIFEST_JSON).expect("json");
+    let generator = raw["generator"].as_str().expect("generator");
+    assert!(
+        generator.starts_with("oracle/scripts/gen_core_controllers.py (Python 3."),
+        "kunci generator wajib mencatat versi Python pembangkit (format ast.dump): {generator}"
+    );
+    let doctypes = raw["doctypes"].as_object().expect("doctypes");
+    let m = core_manifest().expect("manifest");
+    for (dt, e) in doctypes {
+        for key in ["init", "properties"] {
+            assert!(e[key].is_array(), "{dt}.{key} bukan list");
+        }
+        for key in ["class_attrs", "fingerprints"] {
+            assert!(e[key].is_object(), "{dt}.{key} bukan objek");
+        }
+        let c = m.get(dt).expect("doctype ter-parse");
+        for (key, fp) in &c.fingerprints {
+            assert!(
+                fp.len() == 16 && fp.bytes().all(|b| b.is_ascii_hexdigit()),
+                "{dt} {key}: {fp}"
+            );
+            let kind = key.split_once(':').map(|(k, _)| k);
+            assert!(
+                matches!(
+                    kind,
+                    Some("hook" | "override" | "whitelisted" | "init" | "method" | "module")
+                ),
+                "{dt}: jenis sidik jari tidak dikenal {key}"
+            );
+        }
+        let lists = [
+            ("hook", &c.hooks),
+            ("override", &c.overrides),
+            ("whitelisted", &c.whitelisted),
+            ("module", &c.module_functions),
+            ("init", &c.init),
+        ];
+        for (kind, names) in lists {
+            for name in names {
+                assert!(
+                    c.fingerprints.contains_key(&format!("{kind}:{name}")),
+                    "{dt}: {kind}:{name} tanpa sidik jari"
+                );
+            }
+        }
+        for name in &c.init {
+            assert!(
+                name == "__init__" || name == "__setup__",
+                "{dt}: init {name}"
+            );
+        }
+    }
+}
+
+/// DocType `Internal` M3 tidak punya `__init__`/`__setup__`, jadi perluasan `has_hook` varian D+ tidak mengubah
+/// perilaku M3. DocType dengan `init` tidak kosong dianggap punya hook di semua event.
+#[test]
+fn init_internal_kosong_dan_init_berarti_semua_event() {
+    let m = core_manifest().expect("manifest");
+    for dt in ["Version", "Comment", "Activity Log", "Deleted Document"] {
+        let c = m.get(dt).expect(dt);
+        assert!(c.init.is_empty(), "{dt}: {:?}", c.init);
+    }
+    let with_init: Vec<&str> = {
+        let mut v: Vec<&str> = m
+            .doctypes
+            .iter()
+            .filter(|(_, c)| !c.init.is_empty())
+            .map(|(n, _)| n.as_str())
+            .collect();
+        v.sort_unstable();
+        v
+    };
+    assert_eq!(
+        with_init,
+        vec![
+            "Address",
+            "File",
+            "Personal Data Deletion Request",
+            "Sidebar Item",
+            "User",
+        ]
+    );
+    let user = m.get("User").expect("User");
+    assert_eq!(user.init, vec!["__setup__"]);
+    // Address: hook hanya `autoname`/`validate`, tetapi `__setup__` (`flags.linked`) membuat semua event ber-hook.
+    let address = m.get("Address").expect("Address");
+    assert_eq!(address.hooks, vec!["autoname", "validate"]);
+    assert_eq!(address.bases, vec!["Document"]);
+    for ev in Event::ALL {
+        assert!(core_hook("Address", ev).expect("core_hook"), "{ev:?}");
+    }
+    // Version tetap: hanya `onload`.
+    assert!(!core_hook("Version", Event::OnUpdate).expect("core_hook"));
+    assert!(!core_hook("Deleted Document", Event::Validate).expect("core_hook"));
+}
+
+/// `class_attrs` dan `properties` sesuai source (`comment.py:57`, `file/file.py:78`, `user/user.py`).
+#[test]
+fn class_attrs_dan_properties_sesuai_source() {
+    let m = core_manifest().expect("manifest");
+    let comment = m.get("Comment").expect("Comment");
+    assert_eq!(
+        comment.class_attrs.get("no_feed_on_delete"),
+        Some(&Json::from("True"))
+    );
+    // Anotasi di blok `if TYPE_CHECKING:` bukan atribut kelas.
+    assert!(!comment.class_attrs.contains_key("comment_type"));
+    assert_eq!(comment.class_attrs.len(), 1);
+    let file = m.get("File").expect("File");
+    assert_eq!(file.properties, vec!["is_remote_file", "unique_url"]);
+    let user = m.get("User").expect("User");
+    assert_eq!(user.properties, vec!["active_sessions"]);
+    assert!(m.get("Version").expect("Version").class_attrs.is_empty());
+}
+
+/// `insert_feed` (`model/delete_doc.py:595-614`) dilewati bila `getattr(doc, "no_feed_on_delete", False)`.
+#[test]
+fn no_feed_on_delete_sesuai_atribut_kelas() {
+    // deleted_document.py:29, data_import_log.py:26, comment.py:57.
+    for dt in ["Deleted Document", "Data Import Log", "Comment"] {
+        assert!(no_feed_on_delete(dt).expect("manifest"), "{dt}");
+    }
+    // file.py:78, docshare.py:32, communication.py:101.
+    for dt in ["File", "DocShare", "Communication"] {
+        assert!(no_feed_on_delete(dt).expect("manifest"), "{dt}");
+    }
+    for dt in ["Version", "Activity Log", "ToDo", "User", "Note"] {
+        assert!(!no_feed_on_delete(dt).expect("manifest"), "{dt}");
+    }
+    // DocType tanpa entri manifest (karat_fixtures, kustom): kelas tanpa atribut itu.
+    for dt in ["KT Simple", "KT Submittable", "DocType Tidak Ada"] {
+        assert!(!no_feed_on_delete(dt).expect("manifest"), "{dt}");
+    }
+    let m = core_manifest().expect("manifest");
+    let mut all: Vec<&str> = m
+        .doctypes
+        .iter()
+        .filter(|(_, c)| c.no_feed_on_delete())
+        .map(|(n, _)| n.as_str())
+        .collect();
+    all.sort_unstable();
+    assert_eq!(
+        all,
+        vec![
+            "Comment",
+            "Communication",
+            "Data Import Log",
+            "Deleted Document",
+            "DocShare",
+            "File",
+        ]
+    );
+}
+
+/// Sidik jari (`sha256(ast.dump(fn))[:16]`, Python pembangkit manifest) fungsi upstream yang logikanya di-port Karat.
+/// Gagal berarti badan fungsi upstream berubah (naik tag): periksa ulang port Rust yang disebut, lalu perbarui pin.
+const PINNED: &[(&str, &str, &str, &str)] = &[
+    // crates/karat-doc/src/activity_log.rs (before_insert, validate -> set_status/set_ip_address).
+    (
+        "Activity Log",
+        "hook:before_insert",
+        "972cb58abd599bd7",
+        "activity_log.rs",
+    ),
+    (
+        "Activity Log",
+        "hook:validate",
+        "ecb31efbf83be1f2",
+        "activity_log.rs",
+    ),
+    (
+        "Activity Log",
+        "method:set_status",
+        "30ab0134f8e46c8a",
+        "activity_log.rs",
+    ),
+    (
+        "Activity Log",
+        "method:set_ip_address",
+        "90e599771825d438",
+        "activity_log.rs",
+    ),
+    (
+        "Activity Log",
+        "module:add_authentication_log",
+        "792f0cfa10ac89ff",
+        "activity_log.rs",
+    ),
+    // Controller Comment sempit (K6): validate di-port penuh; after_insert/on_update no-op dicek saat runtime
+    // (`comment_type` bukan `Comment` dan tidak di `key_map` `notify_change`; `update_comment_in_doc` keluar dini).
+    (
+        "Comment",
+        "hook:validate",
+        "19a701b26470971c",
+        "controller Comment sempit (K6)",
+    ),
+    (
+        "Comment",
+        "hook:after_insert",
+        "9ea0fb944fea26d7",
+        "controller Comment sempit (K6)",
+    ),
+    (
+        "Comment",
+        "hook:on_update",
+        "400206aaf587a218",
+        "controller Comment sempit (K6)",
+    ),
+    (
+        "Comment",
+        "method:notify_change",
+        "7d71729b88160ed6",
+        "controller Comment sempit (K6)",
+    ),
+    (
+        "Comment",
+        "module:update_comment_in_doc",
+        "a6ba7dcb37ac49ee",
+        "controller Comment sempit (K6)",
+    ),
+    // crates/karat-doc/src/version.rs (`save_version` -> update_version_info/for_insert/set_diff/get_diff).
+    (
+        "Version",
+        "method:update_version_info",
+        "8fcff8353c9273e1",
+        "version.rs",
+    ),
+    (
+        "Version",
+        "method:for_insert",
+        "73c4e20c3f260a4f",
+        "version.rs",
+    ),
+    (
+        "Version",
+        "method:set_diff",
+        "604a4a5bbced0d29",
+        "version.rs",
+    ),
+    (
+        "Version",
+        "method:set_impersonator",
+        "1e732f080ae12a5e",
+        "version.rs",
+    ),
+    (
+        "Version",
+        "module:get_diff",
+        "74136f4e19cb74c6",
+        "version.rs",
+    ),
+];
+
+#[test]
+fn sidik_jari_logika_yang_di_port_dipin() {
+    let m = core_manifest().expect("manifest");
+    let mut diffs = Vec::new();
+    for (dt, key, want, port) in PINNED {
+        let got = m
+            .get(dt)
+            .and_then(|c| c.fingerprints.get(*key))
+            .map(String::as_str);
+        if got != Some(*want) {
+            diffs.push(format!(
+                "{dt} {key}: manifest {got:?}, pin {want}; badan fungsi upstream berubah, periksa ulang {port}"
+            ));
+        }
+    }
+    assert!(diffs.is_empty(), "{}", diffs.join("\n"));
+}
+
+/// Tripwire varian D+ butir 3: Karat belum mem-port `override_doctype_class` (`model/document.py:127-153`
+/// `import_controller`, `:139`) maupun `extend_doctype_class` (`:219` `_get_extended_class`). App yang memakainya
+/// mengganti kelas controller sehingga status registri dan manifest tidak lagi berlaku.
+#[test]
+fn tripwire_override_dan_extend_doctype_class() {
+    for app in karat_sdk::hooks::KNOWN_APPS {
+        let hooks = karat_sdk::hooks::raw_app_hooks(app).expect("app dikenal");
+        for (name, _) in &hooks {
+            assert!(
+                *name != "override_doctype_class" && *name != "extend_doctype_class",
+                "app {app} memakai hook {name}: port dulu model/document.py:127-153 (import_controller, \
+                 override_doctype_class :139) dan :219 (extend_doctype_class) sebelum app ini ditambahkan \
+                 (ADR 0004 varian D+ butir 3)"
+            );
         }
     }
 }
