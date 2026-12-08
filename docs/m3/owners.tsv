@@ -1,0 +1,205 @@
+# Kepemilikan file M3 (docs/m3/plan.md bagian 3.2 dan 8, M3-D18). Dibaca scripts/commit-own.sh.
+#
+# Format: tiga kolom dipisah TAB: <tahap> <pola> <catatan>. Baris kosong dan baris berawalan # diabaikan.
+# - <tahap>: S1..S16, `*` untuk file bersama (boleh dipakai semua tahap, hanya hunk miliknya), atau ORCH
+#   (orchestrator, termasuk mengubah tabel ini).
+# - <pola>: path relatif akar repo, dicocokkan dengan pola glob bash `[[ path == pola ]]`. `*` juga melewati `/`,
+#   jadi `dir/*` mencakup seluruh isi pohon `dir/`. Kurung kurawal tidak dikenal: satu file satu baris.
+# - Satu path boleh dimiliki lebih dari satu tahap bila gelombangnya berbeda (mis. lifecycle.rs: S1 di gelombang 1,
+#   S6 di gelombang 2). Skrip hanya memeriksa path; aturan hunk (baris mod, baris registrasi, baris ID stub/DEV) tetap
+#   tanggung jawab tahap.
+# Perubahan tabel ini (path baru untuk suatu tahap) lewat orchestrator: commit dengan `-s ORCH`.
+
+# --- File bersama (plan bagian 8) ---
+*	crates/*/src/lib.rs	hanya baris mod/pub use milik tahap (DocState di karat-doc: S1 lalu S8)
+*	crates/karat-difftest/src/main.rs	hanya baris mod (S3); isi main.rs milik S4
+*	crates/karat-cli/src/main.rs	hanya baris registrasi (S6, S13, S14)
+*	docs/stubs.md	hanya baris ID stub milik tahap (plan bagian 4)
+*	docs/deviations.md	hanya baris DEV milik tahap (plan bagian 6)
+*	Cargo.lock	hanya hunk crate sendiri; dependency baru hanya S5
+*	crates/*/Cargo.toml	hanya `x.workspace = true` untuk crate yang disentuh tahap; versi di Cargo.toml workspace (S5)
+
+# --- Orchestrator ---
+ORCH	*	orchestrator: perbaikan lintas tahap dan perubahan tabel ini
+
+# --- S1 Kontrak, refactor lifecycle, antrean after-commit, alat commit ---
+S1	docs/m3/decisions.md	kontrak M3-D1
+S1	docs/m3/interfaces.md	kontrak M3-D1 (terkunci setelah S1)
+S1	docs/m3/owners.tsv	tabel ini (setelah S1: ORCH)
+S1	scripts/commit-own.sh	alat commit (plan bagian 8)
+S1	scripts/commit-own-test.sh	uji alat commit
+S1	crates/karat-core/src/after_commit.rs	antrean after-commit M3-D4
+S1	crates/karat-core/src/ctx.rs	RequestBody M3-D11
+S1	crates/karat-core/src/tx.rs	antrean di Tx, perekam statement
+S1	crates/karat-core/src/lib.rs	baris mod
+S1	crates/karat-core/tests/after_commit.rs	uji antrean
+S1	crates/karat-db/src/detached.rs	koneksi lepas M3-D5
+S1	crates/karat-db/src/lib.rs	baris mod
+S1	crates/karat-db/tests/detached_db.rs	uji DB detached dan perekam
+S1	crates/karat-doc/src/lib.rs	DocState flags/action (gelombang 1)
+S1	crates/karat-doc/src/save.rs	refactor tanpa perubahan perilaku (gelombang 1)
+S1	crates/karat-doc/src/lifecycle.rs	refactor (gelombang 1; gelombang 2: S6)
+S1	crates/karat-doc/src/links.rs	pemindahan validate_links (gelombang 1; gelombang 2: S9)
+S1	crates/karat-doc/src/controller.rs	hanya tipe (gelombang 1; gelombang 2: S6)
+S1	crates/karat-doc/src/flags.rs	DocFlags, Action (tipe)
+S1	crates/karat-doc/src/validate.rs	hanya titik penanda refactor (gelombang 1; S5 strip_html, S10)
+S1	crates/karat-http/src/after_commit.rs	runner after-commit
+S1	crates/karat-http/src/pipeline.rs	hanya hunk RequestBody dan panggilan after-commit (gelombang 1)
+S1	crates/karat-http/src/lib.rs	baris mod
+S1	crates/karat-http/tests/after_commit.rs	uji runner after-commit
+S1	docs/adr/0004-strategi-controller.md	status setelah U3
+
+# --- S2 Fixture v3 dan snapshot v3 ---
+S2	oracle/apps/karat_fixtures/*	fixture v3
+S2	fixtures/snapshot.sql.gz	snapshot v3
+S2	fixtures/verify-v3.sql	cek fixture v3
+S2	crates/karat-desk/data/*	rekaman boot dan data guard
+S2	scenarios/read/meta/*	hanya regenerasi
+S2	docs/difftest.md	bagian Data fixture
+S2	CLAUDE.md	baris DocType uji
+
+# --- S3 Harness I ---
+S3	crates/karat-difftest/src/normalize.rs
+S3	crates/karat-difftest/src/db.rs
+S3	crates/karat-difftest/src/scenario.rs
+S3	crates/karat-difftest/src/runner.rs	gelombang 1 (gelombang 2: S4)
+S3	crates/karat-difftest/src/template.rs
+S3	crates/karat-difftest/src/path.rs
+S3	crates/karat-difftest/Cargo.toml	path karat-auth
+S3	crates/karat-difftest/tests/*	uji runner server palsu
+S3	scenarios/write/insert_simple_mandatory.yaml
+S3	scenarios/write/harness/uniq_names.yaml
+S3	scenarios/write/harness/settle_job.yaml
+S3	docs/difftest.md	bagian format/normalisasi
+
+# --- S4 Harness II ---
+S4	crates/karat-difftest/src/dbdiff.rs
+S4	crates/karat-difftest/src/parallel.rs
+S4	crates/karat-difftest/src/oracle_jobs.rs
+S4	crates/karat-difftest/src/runner.rs	gelombang 2
+S4	crates/karat-difftest/src/main.rs
+S4	crates/karat-difftest/tests/*
+S4	scripts/harness.sh
+S4	scripts/roundtrip.sh
+S4	scripts/ci.sh	tahap difftest (KARAT_MILESTONE: S16)
+S4	scripts/difftest.sh
+S4	scenarios/write/dbdiff.yaml
+S4	scenarios/write/harness/reset_isolation.yaml
+S4	docs/difftest.md	bagian dbdiff, paralel, bolak-balik
+
+# --- S5 Sanitasi HTML, repr Python, dependency M3 ---
+S5	crates/karat-core/src/html/*
+S5	crates/karat-core/src/html.rs
+S5	crates/karat-core/src/pyrepr.rs
+S5	crates/karat-core/src/messages.rs	clean_html (S-HTTP-15)
+S5	crates/karat-core/src/lib.rs	baris mod
+S5	crates/karat-core/Cargo.toml
+S5	crates/karat-core/tests/html_oracle.rs
+S5	crates/karat-core/tests/data/*
+S5	crates/karat-core/tests/gen_html_oracle.py
+S5	crates/karat-doc/src/validate.rs	hanya pemindahan strip_html ke karat_core::html
+S5	crates/karat-doc/src/activity_log.rs	hanya pemanggil strip_html
+S5	Cargo.toml	satu-satunya pemilik dependency M3
+S5	deny.toml
+S5	docs/deps.md
+S5	THIRD_PARTY_NOTICES.md
+
+# --- S6 Lifecycle inti, dispatcher, transisi, Single, pagar ---
+S6	crates/karat-doc/src/lifecycle.rs
+S6	crates/karat-doc/src/dispatch.rs
+S6	crates/karat-doc/src/doc_events.rs
+S6	crates/karat-doc/src/controller.rs
+S6	crates/karat-doc/src/docstatus.rs
+S6	crates/karat-doc/src/single.rs
+S6	crates/karat-doc/src/guard.rs
+S6	crates/karat-doc/src/shadow.rs
+S6	crates/karat-doc/src/save.rs	sisa pembungkus lama (gelombang 2)
+S6	crates/karat-doc/data/*
+S6	crates/karat-doc/tests/hook_order.rs
+S6	crates/karat-doc/tests/core_controllers.rs
+S6	crates/karat-doc/tests/data/hook_order.oracle.txt
+S6	oracle/scripts/*	skrip rekam
+S6	scenarios/write/lifecycle/*
+
+# --- S7 Penamaan, error tulis DB, konkurensi seri ---
+S7	crates/karat-doc/src/naming/*
+S7	crates/karat-doc/src/naming.rs	diganti naming/
+S7	crates/karat-doc/src/db.rs
+S7	crates/karat-db/src/sequence.rs
+S7	crates/karat-doc/tests/naming_db.rs
+S7	scenarios/write/naming/*
+
+# --- S8 Child table ---
+S8	crates/karat-doc/src/child.rs
+S8	crates/karat-doc/src/load.rs
+S8	crates/karat-doc/src/lib.rs	bagian from_values (gelombang 2)
+S8	crates/karat-doc/tests/child_db.rs
+S8	scenarios/write/child/*
+
+# --- S9 Permission tulis, default, Link, cache sisi tulis ---
+S9	crates/karat-doc/src/perm_write.rs
+S9	crates/karat-doc/src/defaults.rs
+S9	crates/karat-doc/src/links.rs	gelombang 2
+S9	crates/karat-perm/*
+S9	scenarios/write/perm/*
+S9	scenarios/write/validate/select_link.yaml
+S9	scenarios/write/validate/dynamic_link.yaml
+S9	scenarios/write/validate/fetch_from.yaml
+S9	scenarios/write/validate/defaults_dynamic.yaml
+
+# --- S10 Validasi data, sanitasi konten, Password, koersi ---
+S10	crates/karat-doc/src/validate.rs
+S10	crates/karat-doc/src/validators.rs
+S10	crates/karat-doc/src/serialize.rs
+S10	crates/karat-auth/src/crypto.rs	hanya fernet_encrypt
+S10	crates/karat-doc/tests/validators.rs
+S10	crates/karat-doc/tests/data/validators*	corpus
+S10	scenarios/write/validate/*
+
+# --- S11 Version ---
+S11	crates/karat-doc/src/version.rs
+S11	crates/karat-doc/src/format.rs
+S11	crates/karat-doc/tests/format_oracle.rs
+S11	crates/karat-doc/tests/data/format*	corpus format_value
+S11	scenarios/write/version/*
+
+# --- S12 Hapus dan cek link ---
+S12	crates/karat-core/src/urls.rs
+S12	crates/karat-core/src/json.rs	as_json
+S12	crates/karat-doc/src/delete.rs
+S12	crates/karat-doc/src/backlinks.rs
+S12	crates/karat-doc/tests/delete_db.rs
+S12	scenarios/write/delete/*
+
+# --- S13 REST tulis, method dokumen, run_doc_method ---
+S13	crates/karat-http/src/pipeline.rs	gelombang 3
+S13	crates/karat-http/src/registry.rs
+S13	crates/karat-http/src/api/*
+S13	crates/karat-http/src/builtin.rs
+S13	crates/karat-http/src/lib.rs
+S13	crates/karat-desk/src/rest/*
+S13	crates/karat-desk/src/handler.rs
+S13	crates/karat-doc/src/ops.rs
+S13	scenarios/write/api/*
+
+# --- S14 frappe.client tulis dan aksi Desk ---
+S14	crates/karat-desk/src/client_write.rs
+S14	crates/karat-desk/src/form/save.rs
+S14	crates/karat-desk/src/delete_items.rs
+S14	crates/karat-desk/src/lib.rs	baris mod
+S14	scenarios/write/client/*
+
+# --- S15 Suite write/, paralel, bolak-balik, gerbang M3 ---
+S15	scenarios/write/*	hanya file baru pengisi celah
+S15	docs/difftest.md	bagian suite M3
+
+# --- S16 Integrasi dan penutupan M3 ---
+S16	docs/stubs.md
+S16	docs/deviations.md
+S16	docs/upstream-map.md
+S16	docs/spec-errata.md
+S16	CHANGELOG.md
+S16	CLAUDE.md
+S16	scripts/ci.sh	KARAT_MILESTONE
+S16	docs/m3/report.md
+S16	docs/m3/interfaces.md	versi final
