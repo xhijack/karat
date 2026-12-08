@@ -110,6 +110,7 @@ S5	Cargo.toml	satu-satunya pemilik dependency M3
 S5	deny.toml
 S5	docs/deps.md
 S5	THIRD_PARTY_NOTICES.md
+S5	docs/adr/0005-ammonia-advisory.md	draft ADR versi ammonia (M3-D8, DEV-27, DEV-28); ditambah S5 dengan izin orchestrator
 
 # --- S6 Lifecycle inti, dispatcher, transisi, Single, pagar ---
 S6	crates/karat-doc/src/lifecycle.rs
