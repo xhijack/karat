@@ -1,0 +1,46 @@
+# Sanitasi argumen Guest (FR-DOC-3, FR-API; tahap M3 S10 untuk skenario, integrasi pipeline S13). Upstream
+# `frappe/__init__.py:is_whitelisted`: sesi Guest yang memanggil method `allow_guest` tanpa `xss_safe` mengganti setiap
+# nilai str `form_dict` dengan `utils/html_utils.py:sanitize_html` sebelum handler (`is_json` dan teks tanpa tag apa
+# adanya). Method guest bawaan yang ada di Karat (`frappe.ping`, `frappe.client.get_time_zone`,
+# `frappe.desk.desk_page.getpage`) tidak memantulkan argumennya, jadi skenario ini membuktikan bahwa argumen bertag
+# tidak mengubah status dan body (Karat sebelum S13: D-4 S-HTTP-11). Hasil sanitasinya sendiri diuji corpus
+# `crates/karat-core/tests/html_oracle.rs` (S5).
+name: write/validate/guest_sanitize
+milestone: M3
+headers:
+  Accept: application/json
+steps:
+  - name: ping dengan argumen bertag (query)
+    request:
+      method: GET
+      path: /api/method/frappe.ping
+      query: { x: "<b onclick=\"y\">a</b><script>z</script>", y: "1 < 2" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: get_time_zone dengan argumen bertag (form)
+    request:
+      method: POST
+      path: /api/method/frappe.client.get_time_zone
+      form: { note: "<img src=x onerror=alert(1)>", other: "<<b>>" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: getpage dengan nama bertag
+    request:
+      method: POST
+      path: /api/method/frappe.desk.desk_page.getpage
+      form: { name: "<b onclick=\"x()\">abc</b><script>z</script> & <i>" }
+    expect_same: [status, headers.content-type, error_shape, body]
+
+  - name: JSON valid dan teks tanpa tag tidak disanitasi
+    request:
+      method: GET
+      path: /api/method/frappe.ping
+      query: { a: "[\"<b>x</b>\", NaN]", b: "a < b > c", c: "<!-- k -->" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: body JSON bertag
+    request:
+      method: POST
+      path: /api/method/frappe.client.get_time_zone
+      json: { note: "<svg onload=\"x\"><circle r=\"1\"/></svg>", n: 5 }
+    expect_same: [status, headers.content-type, body]
