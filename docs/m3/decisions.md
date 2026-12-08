@@ -79,4 +79,6 @@ container `m3suite-eph-oracle` dan `m3suite-rt-redis` menunggu `docker stop` ole
   dialokasikan plan bagian 4 (format D-5), DEV dari plan bagian 6. Commit hanya lewat
   `scripts/commit-own.sh -s SNN -m <file-pesan> -- <path>...` (path harus milik tahap di [owners.tsv](owners.tsv)),
   satu commit per FR atau kelompok skenario dengan ID FR dan `path:fungsi` upstream, tanpa push, tanpa baris atribusi
-  alat. Uji alat commit: `scripts/commit-own-test.sh`.
+  alat. File bersama yang juga memuat hunk tahap lain yang belum di-commit (baris `mod` di `lib.rs`, baris ID di
+  `docs/stubs.md`, `Cargo.lock`) di-commit hanya hunk sendiri: `git diff -- <file> > x.patch`, buang hunk tahap lain,
+  lalu `scripts/commit-own.sh ... --patch x.patch`. Uji alat commit: `scripts/commit-own-test.sh`.

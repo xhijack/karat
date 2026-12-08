@@ -141,5 +141,27 @@ while read -r c; do
 done < <(git rev-list "$base"..HEAD)
 check "setiap commit paralel hanya satu file" test "$single" -eq 1
 
+# 7. File bersama dengan hunk dua tahap: S1 meng-commit hunk-nya saja lewat --patch.
+printf 'baris1\nbaris2\nbaris3\nbaris4\nbaris5\nbaris6\nbaris7\nbaris8\n' >shared/lib.txt
+git add -- shared/lib.txt
+git commit -q -m "lib awal" -- shared/lib.txt
+printf 'baris1\nS1-mod\nbaris2\nbaris3\nbaris4\nbaris5\nbaris6\nbaris7\nS2-mod\nbaris8\n' >shared/lib.txt
+git diff -U1 -- shared/lib.txt >"$work/full.patch"
+# Hanya hunk pertama (S1).
+awk '/^@@/{n++} n<2' "$work/full.patch" >"$work/s1.patch"
+base=$(git rev-parse HEAD)
+check "S1 commit hunk lewat --patch" "$co" -s S1 -m "$msg" --patch "$work/s1.patch" >/dev/null
+check "HEAD memuat hunk S1 saja" test "$(git show HEAD:shared/lib.txt | tr '\n' ' ')" = "baris1 S1-mod baris2 baris3 baris4 baris5 baris6 baris7 baris8 "
+check "working tree tetap memuat hunk S2" grep -q "S2-mod" shared/lib.txt
+check "sisa diff hanya hunk S2" test "$(git diff -- shared/lib.txt | grep -c '^+S')" -eq 1
+check "index utama selaras dengan HEAD" test -z "$(git diff --cached -- shared/lib.txt)"
+check "S2 commit sisanya" "$co" -s S2 -m "$msg" -- shared/lib.txt >/dev/null
+check "dua commit sejak basis, file lengkap" test "$(git rev-list --count "$base"..HEAD):$(git show HEAD:shared/lib.txt | grep -c mod)" = "2:2"
+# Patch ke path di luar kepemilikan ditolak.
+echo "b-ubah" >b/y.txt
+git diff -- b/y.txt >"$work/b.patch"
+if "$co" -s S1 -m "$msg" --patch "$work/b.patch" 2>/dev/null; then ko "patch path asing ditolak"; else ok "patch path asing ditolak"; fi
+git checkout -q -- b/y.txt
+
 echo "commit-own-test: $pass lulus, $fail gagal (repo: $repo)"
 ((fail == 0))
