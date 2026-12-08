@@ -99,6 +99,9 @@ Temuan review M2 yang diverifikasi (batch 1), satu butir per temuan atau kelompo
 - RULE2-4 (FR-API-2): `/api/v2/document` memakai `cint` tanpa batas untuk `start`/`limit` dan `limit + 1` tanpa
   saturasi (`PyInt::plus_one`); nilai di atas 2^64-1 ditulis literal ke LIMIT/OFFSET sehingga 500
   `ProgrammingError` seperti oracle (dulu 200). Skenario `read/rest_v2/list_big_limits`.
+- RULE2-3 (FR-DESK-4, FR-DB-1): `update` reportview dengan key bukan str tetap D-4, kini terdaftar sebagai stub baru
+  S-QUERY-09 (M4; baris Karat hanya berkey teks, upstream key Python/orjson `OPT_NON_STR_KEYS`). Skenario M4
+  `read/reportview/update_non_str_keys`.
 
 ### M1 (selesai 7 Desember 2026; Gate 1 diputuskan lanjut)
 

@@ -1,0 +1,38 @@
+# Temuan review M2 RULE2-3: argumen `update` reportview (tidak ada di DISALLOWED_PARAMS desk/reportview.py) diteruskan ke
+# model/qb_query.py:DatabaseQuery.execute -> database/database.py:Database.sql `r.update(update)` per baris. Key bukan str
+# (int, None, bool) tetap key Python: compress mengirim nilai aslinya di `keys` (`["name", 1]`), get_list (orjson
+# OPT_NON_STR_KEYS) menulis "1"/"null"/"true". Karat menjawab D-4 (STUB S-QUERY-09, FR-DESK-4 M4): baris hasil query
+# Karat hanya berkey teks. Desk tidak mengirim `update`.
+name: read/reportview/update_non_str_keys
+milestone: M4
+headers:
+  Accept: application/json
+  Authorization: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: get update key int (compress keys)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get
+      json: { doctype: KT Simple, fields: [name], filters: [[name, "=", kt-simple-seed-1]], update: [[1, x]] }
+    expect_same: [status, raw]
+
+  - name: get_list update key None
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      json: { doctype: KT Simple, fields: [name], filters: [[name, "=", kt-simple-seed-1]], update: [[null, x]] }
+    expect_same: [status, raw]
+
+  - name: get_list update key bool
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      json: { doctype: KT Simple, fields: [name], filters: [[name, "=", kt-simple-seed-1]], update: [[true, x]] }
+    expect_same: [status, raw]
+
+  - name: get_list update key int
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      json: { doctype: KT Simple, fields: [name], filters: [[name, "=", kt-simple-seed-1]], update: [[1, x]] }
+    expect_same: [status, raw]

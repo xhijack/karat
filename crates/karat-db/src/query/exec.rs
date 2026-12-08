@@ -242,7 +242,10 @@ pub(crate) fn dict_update(row: &mut Row, other: &Json) -> QueryResult<()> {
                 ));
             }
             other => {
-                // Key bukan str (int, None, bool) tidak punya padanan key JSON yang setara.
+                // STUB S-QUERY-09: key bukan str (int, None, bool, float). Upstream menyimpannya sebagai key Python
+                // (`1 == True == 1.0` satu key): `compress` mengirim nilai aslinya di `keys`, orjson
+                // `OPT_NON_STR_KEYS` menulis "1"/"null"/"true" (bisa kembar dengan key str). Baris Karat hanya berkey
+                // teks. Temuan review RULE2-3.
                 return Err(QueryError::unsupported(format!(
                     "update dengan key {}",
                     py::repr(other)
