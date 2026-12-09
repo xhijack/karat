@@ -1,10 +1,11 @@
 //! `frappe/api/v1.py` jalur baca: `document_list` (`GET|QUERY /api/resource/<doctype>`), `read_doc` (`GET
-//! /api/resource/<doctype>/<name>`, `expand_links`), `execute_doc_method` (`run_method`, S-HTTP-17).
+//! /api/resource/<doctype>/<name>`, `expand_links`), `execute_doc_method` (`run_method`).
 
 use super::{DocTarget, expand, get_doc, is_whitelisted_doc_method, sbool};
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult};
 use karat_db::query::py;
-use karat_doc::AsDict;
+use karat_doc::ops::{self, RunResult};
+use karat_doc::{AsDict, DocState, lifecycle};
 use karat_http::{ApiArgs, Endpoint, MethodResult, Registry};
 use serde_json::{Map, Value as Json};
 
@@ -161,8 +162,11 @@ async fn table_and_multiselect_values(
     Ok(())
 }
 
-/// `execute_doc_method(doctype, name, method=None)` v1: `method or form_dict.pop("run_method")`, `get_doc`,
-/// `doc.is_whitelisted(method)`; sisanya (`is_valid_http_method`, `check_permission`, `run_method`) S-HTTP-17.
+/// `execute_doc_method(doctype, name, method=None)` v1 (`api/v1.py`): `method or form_dict.pop("run_method")`,
+/// `get_doc`, `doc.is_whitelisted(method)`, `is_valid_http_method` (method `Document` yang di-whitelist menerima
+/// semua metode HTTP bawaan), `check_permission` (GET `read`, POST `write`, selain itu `read`), lalu
+/// `doc.run_method(method, **form_dict)`. Hasil `Document` diserialisasi `as_dict(no_nulls=True)` tanpa
+/// `apply_fieldlevel_read_permissions`; GET dan QUERY di-rollback `app.py:sync_database`.
 pub async fn execute_doc_method(
     ctx: &mut Ctx,
     doctype: &str,
@@ -178,11 +182,26 @@ pub async fn execute_doc_method(
         },
     };
     let loaded = get_doc(ctx, doctype, DocTarget::Name(Json::String(name.to_owned()))).await?;
-    is_whitelisted_doc_method(ctx, &loaded, &method)?;
-    // STUB S-HTTP-17: method whitelisted dijalankan (`is_valid_http_method`, `check_permission`, `run_method`) di M3.
-    Err(FrappeError::not_implemented(format!(
-        "execute_doc_method {doctype}.{method}"
-    )))
+    is_whitelisted_doc_method(ctx, &loaded.doc, loaded.meta(), &method)?;
+    let mut st = DocState::from_loaded(loaded.doc, loaded.metas);
+    let ptype = if ctx.request.method == "POST" {
+        "write"
+    } else {
+        "read"
+    };
+    lifecycle::check_permission(ctx, &st, ptype).await?;
+    let kwargs = ctx.form_dict.clone();
+    Ok(
+        match ops::run_method_on(ctx, &mut st, &method, kwargs).await? {
+            RunResult::None => None,
+            RunResult::Value(v) => Some(v),
+            RunResult::SelfDoc => Some(Json::Object(karat_doc::as_dict(
+                &st.doc,
+                &st.metas,
+                AsDict { no_nulls: true },
+            )?)),
+        },
+    )
 }
 
 /// `POST|QUERY /api/resource/<doctype>/<name>`.

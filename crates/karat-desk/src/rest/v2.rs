@@ -1,13 +1,15 @@
 //! `frappe/api/v2.py` jalur baca: `document_list` (mode qb, `has_next_page`), `read_doc`, `copy_doc`, `get_meta`,
 //! `count`, `/method/<doctype>/<method>` (`handle_rpc_call` dengan `load_doctype_module`), `logout`,
-//! `execute_doc_method` (S-HTTP-17), discovery (S-HTTP-18).
+//! `execute_doc_method`, discovery (S-HTTP-18).
 
 use super::{DocTarget, get_doc, is_whitelisted_doc_method};
+use crate::form::load::{push_doc, restore_masked};
 use karat_core::pystr::PyInt;
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Value};
 use karat_db::query::exec::{self, RunOpts};
 use karat_db::query::{Access, GetQuery, QueryMode, py};
-use karat_doc::AsDict;
+use karat_doc::ops::{self, RunResult};
+use karat_doc::{AsDict, DocState, lifecycle};
 use karat_http::{ApiArgs, Endpoint, MethodResult, Registry};
 use serde_json::Value as Json;
 
@@ -259,19 +261,45 @@ fn logout<'a>(ctx: &'a mut Ctx, _args: ApiArgs) -> BoxFuture<'a, MethodResult> {
     })
 }
 
-/// `execute_doc_method(doctype, name, method)` v2: `get_doc`, `doc.is_whitelisted(method)`; sisanya S-HTTP-17.
+/// `execute_doc_method(doctype, name, method)` v2 (`api/v2.py`): `get_doc`, `doc.is_whitelisted(method)`,
+/// `is_valid_http_method`, `check_permission(PERMISSION_MAP[request.method])` (GET/QUERY `read`, POST `write`),
+/// `run_method(method, **form_dict)`, `apply_fieldlevel_read_permissions()`, `response.docs.append(doc.as_dict())`
+/// (dengan null), lalu `data` = hasil (`Document` -> `as_dict(no_nulls=True)` dokumen yang sama).
 fn doc_method<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let doctype = path_arg(&args, "doctype");
         let name = path_arg(&args, "name");
         let method = path_arg(&args, "method");
         let loaded = get_doc(ctx, &doctype, DocTarget::Name(Json::String(name))).await?;
-        is_whitelisted_doc_method(ctx, &loaded, &method)?;
-        // STUB S-HTTP-17: `check_permission(PERMISSION_MAP[method])`, `run_method`, `response.docs` (M3/M6).
-        Err(FrappeError::not_implemented(format!(
-            "v2 execute_doc_method {doctype}.{method}"
-        )))
+        is_whitelisted_doc_method(ctx, &loaded.doc, loaded.meta(), &method)?;
+        let mut st = DocState::from_loaded(loaded.doc, loaded.metas);
+        let ptype = permission_map(&ctx.request.method);
+        lifecycle::check_permission(ctx, &st, ptype).await?;
+        let kwargs = ctx.form_dict.clone();
+        let result = ops::run_method_on(ctx, &mut st, &method, kwargs).await?;
+        let masked =
+            karat_perm::fields::apply_fieldlevel_read_permissions(ctx, &mut st.doc).await?;
+        let dict = |no_nulls: bool| -> FrappeResult<Json> {
+            let mut d = karat_doc::as_dict(&st.doc, &st.metas, AsDict { no_nulls })?;
+            restore_masked(&mut d, &st.doc, &masked);
+            Ok(Json::Object(d))
+        };
+        push_doc(ctx, dict(false)?);
+        Ok(match result {
+            RunResult::None => None,
+            RunResult::Value(v) => Some(v),
+            RunResult::SelfDoc => Some(dict(true)?),
+        })
     })
+}
+
+/// `PERMISSION_MAP[frappe.request.method]`: rute method dokumen hanya menerima GET, POST, dan QUERY.
+fn permission_map(http_method: &str) -> &'static str {
+    if http_method == "POST" {
+        "write"
+    } else {
+        "read"
+    }
 }
 
 /// Endpoint `api/discovery.py`: `frappe.only_for(SYSTEM_USER_ROLE)` ("Desk User") nyata, isi introspeksi D-4.
