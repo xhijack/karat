@@ -1,0 +1,189 @@
+# Version submit, cancel, dan amend (FR-DOC-9; tahap M3 S11, lifecycle.md 2.16, gaps V5). Upstream
+# `model/document.py:save_version`: tanpa `_doc_before_save` (insert) tetapi dengan `amended_from`, pembanding =
+# `frappe.get_doc(doctype, amended_from)` (dokumen cancelled dari DB). `core/doctype/version/version.py:get_diff`
+# memakai `_amended_from` baris child (diisi Desk `frappe.model.copy_doc(doc, from_amend)`) sebagai nama baris lama
+# bila `amended_from == old.name`; tanpa penanda itu semua baris baru `added` dan semua baris lama `removed`.
+# `changed` memuat `amended_from` (`cstr(None)` = `""`), lalu `name` dan `docstatus` mentah (2 -> 0).
+name: write/version/amend_version
+as: Administrator
+milestone: M3
+vars:
+  t: "e2e-${uniq}-av"
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: insert dokumen A dengan dua baris dan satu tag
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: new-kt-validate-e2eav1
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}-a"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          requested_by: Administrator
+          rate: 1
+          currency: USD
+          price: 10
+          items:
+            - { doctype: KT Validate Row, name: new-kt-validate-row-e2eav1, __islocal: 1, __unsaved: 1, parentfield: items, parenttype: KT Validate, idx: 1, item: satu, qty: 1, rate: 2 }
+            - { doctype: KT Validate Row, name: new-kt-validate-row-e2eav2, __islocal: 1, __unsaved: 1, parentfield: items, parenttype: KT Validate, idx: 2, item: dua, qty: 3 }
+          tags:
+            - { doctype: KT Validate Tag, name: new-kt-validate-tag-e2eav1, __islocal: 1, parentfield: tags, parenttype: KT Validate, idx: 1, simple: kt-simple-seed-1 }
+        action: Save
+    expect_same: [status, body]
+    capture:
+      a: body.docs[0].name
+      c: body.docs[0].creation
+      m: body.docs[0].modified
+      r1: body.docs[0].items[0].name
+      r2: body.docs[0].items[1].name
+      g1: body.docs[0].tags[0].name
+
+  - name: submit A
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: "${a}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m}"
+          title: "${t}-a"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          requested_by: Administrator
+          rate: 1
+          currency: USD
+          price: 10
+          items:
+            - { doctype: KT Validate Row, name: "${r1}", owner: Administrator, parent: "${a}", parentfield: items, parenttype: KT Validate, idx: 1, docstatus: 0, item: satu, qty: 1, rate: 2 }
+            - { doctype: KT Validate Row, name: "${r2}", owner: Administrator, parent: "${a}", parentfield: items, parenttype: KT Validate, idx: 2, docstatus: 0, item: dua, qty: 3 }
+          tags:
+            - { doctype: KT Validate Tag, name: "${g1}", owner: Administrator, parent: "${a}", parentfield: tags, parenttype: KT Validate, idx: 1, docstatus: 0, simple: kt-simple-seed-1 }
+        action: Submit
+    expect_same: [status, body]
+    db_check:
+      - { table: tabVersion, where: "docname = '${a}'" }
+
+  - name: cancel A
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.cancel
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Validate, name: "${a}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabVersion, where: "docname = '${a}'" }
+
+  - name: amend A dengan penanda _amended_from baris
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: new-kt-validate-e2eav2
+          __islocal: 1
+          __unsaved: 1
+          amended_from: "${a}"
+          title: "${t}-a"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          requested_by: Administrator
+          rate: 1
+          currency: EUR
+          price: 12.5
+          items:
+            - { doctype: KT Validate Row, name: new-kt-validate-row-e2eav3, __islocal: 1, __unsaved: 1, _amended_from: "${r1}", parentfield: items, parenttype: KT Validate, idx: 1, item: satu, qty: 1, rate: 2 }
+            - { doctype: KT Validate Row, name: new-kt-validate-row-e2eav4, __islocal: 1, __unsaved: 1, _amended_from: "${r2}", parentfield: items, parenttype: KT Validate, idx: 2, item: dua, qty: 4, rate: 1.5 }
+            - { doctype: KT Validate Row, name: new-kt-validate-row-e2eav5, __islocal: 1, __unsaved: 1, parentfield: items, parenttype: KT Validate, idx: 3, item: tiga }
+          tags:
+            - { doctype: KT Validate Tag, name: new-kt-validate-tag-e2eav2, __islocal: 1, _amended_from: "${g1}", parentfield: tags, parenttype: KT Validate, idx: 1, simple: kt-simple-seed-2 }
+        action: Save
+    expect_same: [status, body]
+    capture:
+      a1: body.docs[0].name
+    db_check:
+      - { table: tabVersion, where: "docname = '${a1}'" }
+
+  - name: insert dokumen B
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: new-kt-validate-e2eav6
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}-b"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          requested_by: Administrator
+          rate: 1
+          items:
+            - { doctype: KT Validate Row, name: new-kt-validate-row-e2eav6, __islocal: 1, __unsaved: 1, parentfield: items, parenttype: KT Validate, idx: 1, item: satu, qty: 1 }
+        action: Submit
+    expect_same: [status, body]
+    capture:
+      b: body.docs[0].name
+      br1: body.docs[0].items[0].name
+
+  - name: cancel B
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.cancel
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Validate, name: "${b}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabVersion, where: "docname = '${b}'" }
+
+  - name: amend B tanpa penanda _amended_from (baris added dan removed)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: new-kt-validate-e2eav7
+          __islocal: 1
+          __unsaved: 1
+          amended_from: "${b}"
+          title: "${t}-b"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          requested_by: Administrator
+          rate: 1
+          items:
+            - { doctype: KT Validate Row, name: new-kt-validate-row-e2eav7, __islocal: 1, __unsaved: 1, parentfield: items, parenttype: KT Validate, idx: 1, item: satu, qty: 1 }
+        action: Save
+    expect_same: [status, body]
+    capture:
+      b1: body.docs[0].name
+    db_check:
+      - { table: tabVersion, where: "docname = '${b1}'" }

@@ -1,0 +1,224 @@
+# Diff Version field skalar fixture v3 (FR-DOC-9; tahap M3 S11, gaps G6). Upstream `model/document.py:save_version` ->
+# `core/doctype/version/version.py:get_diff`: nilai lama dari `_doc_before_save` (DB, bertipe) dan nilai baru dari
+# klien (teks); bila `!=`, sisi yang truthy diganti `Document.get_formatted` (`utils/formatters.py:format_value`):
+# Datetime `format_datetime` (`dd-mm-yyyy HH:mm:ss`, babel), Time `format_time` (`get_time`), Duration
+# `format_duration`, Currency ber-`options` (`get_formatted` -> `frappe.db.get_value("Currency", ...)`, simbol mata
+# uang dokumen; presisi dari `get_field_currency` yang di-cache `frappe.local.field_currency`), Float (presisi 0 bila
+# desimal nol), Int, Select, Small Text (`\n` -> `<br>`), Markdown Editor (daftar hitam: mentah), Link ke DocType
+# ber-`show_title_field_in_link` (KT Titled: judul dari `frappe.db.get_values`). Nilai yang sama setelah format tidak
+# masuk diff; diff kosong tidak membuat Version. Teks non-ASCII di `data` di-escape `\uXXXX` (`frappe.as_json`).
+name: write/version/version_format_types
+as: Administrator
+milestone: M3
+vars:
+  t: "e2e-${uniq}-vft"
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: insert KT Validate dengan semua field skalar (tanpa Version)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: new-kt-validate-e2evft1
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          duration: 3700
+          requested_by: Administrator
+          rate: 12.5
+          priority: Low
+          qty: 2.5
+          ratio: 1.234
+          currency: USD
+          price: 1000.5
+          big_count: 7
+          raw_html: "a\nb"
+          markdown: "# hi"
+          titled: kt-titled-1
+          remarks: "baris\nsatu"
+        action: Save
+    expect_same: [status, body]
+    capture:
+      n: body.docs[0].name
+      c: body.docs[0].creation
+      m: body.docs[0].modified
+    db_check:
+      - { table: tabVersion, where: "docname = '${n}'" }
+
+  - name: ubah semua field skalar
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m}"
+          __unsaved: 1
+          title: "${t}-b é ☃ 😀"
+          posting_date: "2026-12-03"
+          posting_dt: "2026-12-02 11:30:15"
+          start_time: "11:00"
+          duration: 90061
+          requested_by: Administrator
+          rate: 99
+          priority: High
+          qty: 3
+          ratio: 5
+          currency: EUR
+          price: 2500.25
+          big_count: 8
+          raw_html: "<p>x</p>"
+          markdown: "# ho"
+          titled: kt-titled-2
+          remarks: "baru\nbaris"
+        action: Save
+    expect_same: [status, body]
+    capture:
+      m2: body.docs[0].modified
+    db_check:
+      - { table: tabVersion, where: "docname = '${n}'" }
+
+  - name: nilai sama dalam bentuk teks lain (tanpa Version baru)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m2}"
+          title: "${t}-b é ☃ 😀"
+          posting_date: "2026-12-03"
+          posting_dt: "2026-12-02T11:30:15"
+          start_time: "11:00:00"
+          duration: "90061"
+          requested_by: Administrator
+          rate: "99.00"
+          priority: High
+          qty: "3"
+          ratio: "5.0"
+          currency: EUR
+          price: "2500.250"
+          big_count: "8"
+          raw_html: "<p>x</p>"
+          markdown: "# ho"
+          titled: kt-titled-2
+          remarks: "baru\nbaris"
+        action: Save
+    expect_same: [status, body]
+    capture:
+      m3: body.docs[0].modified
+    db_check:
+      - { table: tabVersion, where: "docname = '${n}'" }
+
+  - name: kosongkan field (nilai lama diformat, nilai baru mentah)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m3}"
+          title: "${t}-c"
+          posting_date: ""
+          duration: 0
+          requested_by: Administrator
+          priority: ""
+          qty: 0
+          ratio: 0
+          currency: ""
+          price: 0
+          big_count: 0
+          raw_html: ""
+          titled: ""
+        action: Save
+    expect_same: [status, body]
+    capture:
+      m4: body.docs[0].modified
+    db_check:
+      - { table: tabVersion, where: "docname = '${n}'" }
+
+  - name: isi kembali dari kosong (mata uang default, judul Link baru)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m4}"
+          title: "${t}-c"
+          posting_dt: "2026-12-31 23:59:58.5"
+          start_time: "00:00:01"
+          duration: -3700
+          requested_by: Administrator
+          qty: 1.5
+          ratio: 0.125
+          price: 7
+          big_count: -5
+          titled: kt-titled-3
+          remarks: "<br>tetap"
+        action: Save
+    expect_same: [status, body]
+    capture:
+      m5: body.docs[0].modified
+    db_check:
+      - { table: tabVersion, where: "docname = '${n}'" }
+
+  - name: mata uang dari dokumen untuk Currency ber-options (lama kosong -> mata uang default)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m5}"
+          title: "${t}-c"
+          posting_dt: "2026-12-31 23:59:58.5"
+          start_time: "00:00:01"
+          duration: -3700
+          requested_by: Administrator
+          qty: 1.5
+          ratio: 0.125
+          currency: JPY
+          price: 1234.5
+          big_count: -5
+          titled: kt-titled-3
+          remarks: "<br>tetap"
+        action: Save
+    expect_same: [status, body]
+    db_check:
+      - { table: tabVersion, where: "docname = '${n}'" }

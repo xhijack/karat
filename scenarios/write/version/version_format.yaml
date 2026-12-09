@@ -1,0 +1,74 @@
+# Diff Version KT Simple (FR-DOC-9; tahap M3 S11). Upstream `core/doctype/version/version.py:get_diff`: field yang `!=`
+# (semantik Python: `0 == 0.0`, `"7" != 7`) diformat bila truthy (`utils/formatters.py:format_value`: Int `cstr(cint)`,
+# Currency `fmt_money` dengan mata uang default IDR dan `#.###,##`, Date `formatdate` `dd-mm-yyyy`, Link apa adanya,
+# Select `_()` identitas), Text Editor di daftar hitam (mentah); nilai falsy mentah. `docinfo.versions` di respons
+# `savedocs` memuat Version terbaru. Lewat `frappe.client.set_value` nilai JSON `0` menjadi `""` (gaps V3).
+name: write/version/version_format
+as: Administrator
+milestone: M3
+vars:
+  t: "e2e-${uniq}-vf"
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: insert KT Simple
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Simple, name: new-kt-simple-e2evf1, __islocal: 1, __unsaved: 1, title: "${t}", qty: 5, rate: 12.345678, status: Open }
+        action: Save
+    expect_same: [status, body]
+    capture:
+      n: body.docs[0].name
+      c: body.docs[0].creation
+      m: body.docs[0].modified
+    db_check:
+      - { table: tabVersion, where: "docname = '${n}'" }
+
+  - name: ubah Int teks, Currency, Select, Date, Link, Text Editor
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Simple, name: "${n}", owner: Administrator, creation: "${c}", modified: "${m}", __unsaved: 1, title: "${t}-b", qty: "7", rate: 1000.5, amount: 42, status: Closed, posting_date: "2026-12-07", user: Administrator, notes: "<p>halo dunia</p>" }
+        action: Save
+    expect_same: [status, body]
+    capture:
+      m2: body.docs[0].modified
+    db_check:
+      - { table: tabVersion, where: "docname = '${n}'" }
+
+  - name: nilai nol dan kosong
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Simple, name: "${n}", owner: Administrator, creation: "${c}", modified: "${m2}", title: "${t}-b", qty: 0, rate: "0", amount: 0.0, status: Closed, posting_date: "", user: "", notes: "" }
+        action: Save
+    expect_same: [status, body]
+    db_check:
+      - { table: tabVersion, where: "docname = '${n}'" }
+
+  - name: set_value JSON nol menjadi teks kosong
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: KT Simple, name: "${n}", fieldname: { qty: 3, rate: 2.5, posting_date: "2026-01-05" } }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabVersion, where: "docname = '${n}'" }
+
+  - name: set_value JSON nol
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: KT Simple, name: "${n}", fieldname: qty, value: 0 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabVersion, where: "docname = '${n}'" }

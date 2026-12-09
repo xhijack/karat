@@ -1,0 +1,170 @@
+# Diff Version child table (FR-DOC-9; tahap M3 S11, lifecycle.md 2.16). Upstream `core/doctype/version/version.py:
+# get_diff`: untuk tiap field Table/Table MultiSelect, baris baru dicocokkan dengan baris lama menurut `name`; baris
+# cocok di-diff (`for_child=True`, field skalar child diformat dengan `doc` = `parent_doc` induk) dan dicatat
+# `row_changed` = `(fieldname, index_baru, name, changed)` (index lalu nama), baris tanpa padanan `added`
+# (`row.as_dict()` setelah insert: `__unsaved` ikut, `__islocal` False tidak), baris lama yang hilang `removed`
+# (`as_dict()` baris DB). `idx` bukan field meta, jadi pindah urutan saja tidak masuk diff. `frappe.as_json`
+# mengurutkan key (juga di dalam dict baris).
+name: write/version/child_version
+as: Administrator
+milestone: M3
+vars:
+  t: "e2e-${uniq}-cv"
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: insert KT Validate dengan dua baris items dan satu tag
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: new-kt-validate-e2ecv1
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          requested_by: Administrator
+          rate: 1
+          items:
+            - { doctype: KT Validate Row, name: new-kt-validate-row-e2ecv1, __islocal: 1, __unsaved: 1, parentfield: items, parenttype: KT Validate, idx: 1, item: satu, qty: 1, rate: 2 }
+            - { doctype: KT Validate Row, name: new-kt-validate-row-e2ecv2, __islocal: 1, __unsaved: 1, parentfield: items, parenttype: KT Validate, idx: 2, item: dua, qty: 3, note: "x\ny" }
+          tags:
+            - { doctype: KT Validate Tag, name: new-kt-validate-tag-e2ecv1, __islocal: 1, parentfield: tags, parenttype: KT Validate, idx: 1, simple: kt-simple-seed-1 }
+        action: Save
+    expect_same: [status, body]
+    capture:
+      n: body.docs[0].name
+      c: body.docs[0].creation
+      m: body.docs[0].modified
+      r1: body.docs[0].items[0].name
+      r2: body.docs[0].items[1].name
+      g1: body.docs[0].tags[0].name
+
+  - name: ubah baris 1, hapus baris 2, tambah baris 3, ubah tag
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m}"
+          __unsaved: 1
+          title: "${t}"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          requested_by: Administrator
+          rate: 1
+          items:
+            - { doctype: KT Validate Row, name: "${r1}", owner: Administrator, creation: "${c}", modified: "${m}", parent: "${n}", parentfield: items, parenttype: KT Validate, idx: 1, docstatus: 0, item: satu, qty: 5, rate: 3.5, simple: kt-simple-seed-2 }
+            - { doctype: KT Validate Row, name: new-kt-validate-row-e2ecv3, __islocal: 1, __unsaved: 1, parentfield: items, parenttype: KT Validate, idx: 2, item: tiga, qty: 9, note: "baris\nbaru" }
+          tags:
+            - { doctype: KT Validate Tag, name: "${g1}", owner: Administrator, creation: "${c}", modified: "${m}", parent: "${n}", parentfield: tags, parenttype: KT Validate, idx: 1, docstatus: 0, simple: kt-simple-seed-2 }
+        action: Save
+    expect_same: [status, body]
+    capture:
+      m2: body.docs[0].modified
+      r3: body.docs[0].items[1].name
+    db_check:
+      - { table: tabVersion, where: "docname = '${n}'" }
+
+  - name: tukar urutan baris dan ubah induk saja (urutan bukan field meta)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m2}"
+          title: "${t}-b"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          requested_by: Administrator
+          rate: 1
+          items:
+            - { doctype: KT Validate Row, name: "${r3}", owner: Administrator, parent: "${n}", parentfield: items, parenttype: KT Validate, idx: 1, docstatus: 0, item: tiga, qty: 9, note: "baris\nbaru" }
+            - { doctype: KT Validate Row, name: "${r1}", owner: Administrator, parent: "${n}", parentfield: items, parenttype: KT Validate, idx: 2, docstatus: 0, item: satu-b, qty: "5", rate: 3.5, simple: kt-simple-seed-2 }
+          tags:
+            - { doctype: KT Validate Tag, name: "${g1}", owner: Administrator, parent: "${n}", parentfield: tags, parenttype: KT Validate, idx: 1, docstatus: 0, simple: kt-simple-seed-2 }
+        action: Save
+    expect_same: [status, body]
+    capture:
+      m3: body.docs[0].modified
+    db_check:
+      - { table: tabVersion, where: "docname = '${n}'" }
+
+  - name: pindah urutan tanpa perubahan nilai (tanpa Version baru)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m3}"
+          title: "${t}-b"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          requested_by: Administrator
+          rate: 1
+          items:
+            - { doctype: KT Validate Row, name: "${r1}", owner: Administrator, parent: "${n}", parentfield: items, parenttype: KT Validate, idx: 1, docstatus: 0, item: satu-b, qty: 5, rate: 3.5, simple: kt-simple-seed-2 }
+            - { doctype: KT Validate Row, name: "${r3}", owner: Administrator, parent: "${n}", parentfield: items, parenttype: KT Validate, idx: 2, docstatus: 0, item: tiga, qty: 9, note: "baris\nbaru" }
+          tags:
+            - { doctype: KT Validate Tag, name: "${g1}", owner: Administrator, parent: "${n}", parentfield: tags, parenttype: KT Validate, idx: 1, docstatus: 0, simple: kt-simple-seed-2 }
+        action: Save
+    expect_same: [status, body]
+    capture:
+      m4: body.docs[0].modified
+    db_check:
+      - { table: tabVersion, where: "docname = '${n}'" }
+
+  - name: hapus semua baris dan tag
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Validate
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m4}"
+          title: "${t}-b"
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
+          start_time: "10:00:00"
+          requested_by: Administrator
+          rate: 1
+          items: []
+          tags: []
+        action: Save
+    expect_same: [status, body]
+    db_check:
+      - { table: tabVersion, where: "docname = '${n}'" }
