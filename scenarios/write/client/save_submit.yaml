@@ -3,7 +3,7 @@
 # `TimestampMismatchError` 417; `__islocal` -> insert), `submit(doc)` = `get_doc(dict).submit()` (KT Simple tidak
 # submittable: Administrator lolos, user terbatas 403), `cancel(doctype, name)` = `get_doc` + `cancel()` (ulang ->
 # "Cannot edit cancelled document"). `doc` string `json.loads`: teks DocType -> `get_doc_str` (404 `None not found`),
-# angka -> `ValueError`. Cancel KT Ref Doc lewat Karat menunggu `check_no_back_links_exist` (S12, S-DOC-04). Langkah
+# angka -> `ValueError`. Cancel KT Ref Doc memanggil `check_no_back_links_exist` (`karat_doc::backlinks`, S12). Langkah
 # token terakhir: request sesudahnya tidak lagi memakai sesi Administrator (403 di kedua sisi).
 name: write/client/save_submit
 as: Administrator

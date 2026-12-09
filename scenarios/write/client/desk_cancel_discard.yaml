@@ -3,7 +3,7 @@
 # `send_updated_docs`, pesan merah "Cancelled"; `discard(doctype, name)` -> `doc.discard()` (hanya draft: `('Only draft
 # documents can be discarded', <docstatus>)`), pesan merah "Discarded". Transisi ilegal: cancel draft
 # (`DocstatusTransitionError`), cancel ulang ("Cannot edit cancelled document"). `get_doc(None, None)` -> `ValueError`.
-# Cancel dokumen submitted lewat Karat menunggu `check_no_back_links_exist` (S12, S-DOC-04), jadi di akhir.
+# Cancel dokumen submitted memanggil `check_no_back_links_exist` (`karat_doc::backlinks`, S12) dan ditaruh di akhir.
 name: write/client/desk_cancel_discard
 as: Administrator
 milestone: M3

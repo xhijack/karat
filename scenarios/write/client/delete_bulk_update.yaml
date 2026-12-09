@@ -5,8 +5,8 @@
 # `frappe.delete_doc(..., ignore_missing=False)`. `methods=["DELETE", "POST"]`, respons `{}`. `bulk_update(docs: str)`:
 # per dokumen `pop("flags")`, `get_doc(doctype, docname)`, `update`, `save`; exception ditangkap tanpa savepoint ke
 # `failed_docs` (`exc` traceback Python, DEV-1), pesannya tetap di `_server_messages`. `delete_items` <= 10 item:
-# `delete_bulk` (commit per item). Hapus non-child dan `delete_items` lewat Karat menunggu sambungan G3 ke
-# `karat_doc::delete` (S12), jadi ditaruh di akhir.
+# `delete_bulk` (commit per item). Hapus non-child dan `delete_items` memakai `karat_doc::delete` (S12) dan ditaruh di
+# akhir.
 name: write/client/delete_bulk_update
 as: Administrator
 milestone: M3

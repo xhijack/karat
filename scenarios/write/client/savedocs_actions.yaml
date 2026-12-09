@@ -3,8 +3,8 @@
 # `get_doc_str` (404 `None not found`, DocType tak dikenal ImportError); lainnya `ValueError`), `Cancel` memuat ulang
 # `frappe.get_doc(doc.doctype, doc.name)` (nilai klien diabaikan, tanpa `localname`, pesan "Saved"), `set_local_name`
 # untuk induk dan baris child baru (nama hash saat update), docstatus dari action (`KeyError` untuk action lain),
-# `doc.submit()` -> pesan "Submitted". Cancel lewat Karat menunggu `check_no_back_links_exist` (S12, S-DOC-04), jadi di
-# akhir.
+# `doc.submit()` -> pesan "Submitted". Cancel memanggil `check_no_back_links_exist` (`karat_doc::backlinks`, S12) dan
+# ditaruh di akhir.
 name: write/client/savedocs_actions
 as: Administrator
 milestone: M3
