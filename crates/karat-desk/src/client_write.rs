@@ -808,4 +808,192 @@ mod tests {
             Some("TypeError: object of type 'NoneType' has no len()".into())
         );
     }
+
+    /// Uji DB (butuh `KARAT_TEST_SITES`, DB pribadi berisi snapshot; semua tulisan dokumen di-rollback, kunci seri
+    /// unik dihapus):
+    ///
+    /// ```text
+    /// KARAT_DB=karat_m3s14 KARAT_SITES_DIR=var/sites-karat_m3s14 scripts/karat-env.sh
+    /// KARAT_TEST_SITES=$PWD/var/sites-karat_m3s14 cargo test -p karat-desk --lib client_write
+    /// ```
+    mod db {
+        #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+        use super::super::*;
+        use karat_core::tx::TxEvent;
+        use karat_core::{RequestHead, Site, SystemClock};
+        use std::path::PathBuf;
+        use std::sync::Arc;
+
+        const GETSERIES_SQL: &str = "SELECT `current` FROM `tabSeries` WHERE `name`=? FOR UPDATE";
+
+        async fn site() -> Option<Arc<Site>> {
+            let sites = std::env::var("KARAT_TEST_SITES").ok()?;
+            let sites = karat_db::Sites::new(PathBuf::from(sites));
+            Some(sites.get("karat.localhost").await.unwrap())
+        }
+
+        async fn ctx_for(site: Arc<Site>) -> Ctx {
+            let ss = karat_db::singles::get_detached(&site, "System Settings")
+                .await
+                .unwrap();
+            let mut ctx = Ctx::new(
+                site,
+                RequestHead::for_test("POST", "/api/method/frappe.client.insert", &[]),
+                Arc::new(SystemClock),
+                ss,
+            );
+            ctx.set_user("Administrator", Some("System User".into()));
+            ctx
+        }
+
+        /// Kunci `tabSeries` unik (`current` 0) di transaksi sendiri, supaya `getseries` hanya mengunci baris.
+        async fn kunci_seri(site: &Arc<Site>, add: bool) -> String {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let key = format!("E2ECW{}-", nanos % 1_000_000_000);
+            if add {
+                let mut setup = ctx_for(site.clone()).await;
+                karat_db::execute(
+                    &mut setup.db,
+                    "INSERT INTO `tabSeries` (`name`, `current`) VALUES (?, 0)",
+                    &[Value::from(key.as_str())],
+                )
+                .await
+                .unwrap();
+                setup.db.commit_and_chain().await.unwrap();
+            }
+            key
+        }
+
+        async fn hapus_kunci(site: &Arc<Site>, key: &str) {
+            let mut setup = ctx_for(site.clone()).await;
+            karat_db::execute(
+                &mut setup.db,
+                "DELETE FROM `tabSeries` WHERE `name` = ?",
+                &[Value::from(key)],
+            )
+            .await
+            .unwrap();
+            setup.db.commit_and_chain().await.unwrap();
+        }
+
+        fn payload(key: &str) -> Map<String, Json> {
+            let v = json!({"doctype": "KT Series", "naming_series": format!("{key}.####"),
+                           "title": "e2e-s14-client-write-db"});
+            v.as_object().cloned().unwrap()
+        }
+
+        /// Statement transaksi request (tanpa `Detached`) sebelum `getseries`.
+        fn sebelum_getseries(events: &[TxEvent]) -> Vec<String> {
+            let sqls: Vec<String> = events
+                .iter()
+                .skip_while(|e| !matches!(e, TxEvent::Begin))
+                .filter_map(|e| match e {
+                    TxEvent::Statement { sql, .. } => Some(sql.clone()),
+                    _ => None,
+                })
+                .collect();
+            let pos = sqls
+                .iter()
+                .position(|s| s == GETSERIES_SQL)
+                .unwrap_or_else(|| panic!("getseries tidak terekam: {sqls:#?}"));
+            sqls[..pos].to_vec()
+        }
+
+        /// M3-D5 (handoff-wave2 bagian 2 butir 2): `frappe.client.insert` KT Series sesi Administrator setelah cache
+        /// hangat. `frappe.is_table` (meta dari cache), `get_controller`, dan `insert` tidak membaca apa pun di
+        /// transaksi request sebelum `getseries`, jadi 50 insert serentak tidak gagal 1020.
+        #[tokio::test]
+        async fn insert_doc_statement_pertama_getseries() {
+            let Some(site) = site().await else {
+                eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+                return;
+            };
+            let key = kunci_seri(&site, true).await;
+            let mut ctx = ctx_for(site.clone()).await;
+            insert_doc(&mut ctx, payload(&key)).await.unwrap();
+            ctx.db.rollback_and_chain().await.unwrap();
+
+            ctx.db.start_recording();
+            let st = insert_doc(&mut ctx, payload(&key)).await.unwrap();
+            let events = ctx.db.stop_recording();
+            ctx.db.rollback_and_chain().await.unwrap();
+            hapus_kunci(&site, &key).await;
+            assert_eq!(st.doc.name(), Some(format!("{key}0001").as_str()));
+            let before = sebelum_getseries(&events);
+            assert!(
+                before.is_empty(),
+                "bacaan transaksi sebelum penamaan: {before:#?}"
+            );
+        }
+
+        /// Sama untuk `frappe.client.save` dokumen baru (`__islocal`, `get_doc(dict)` lalu `save()` = insert).
+        #[tokio::test]
+        async fn save_baru_statement_pertama_getseries() {
+            let Some(site) = site().await else {
+                eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+                return;
+            };
+            let key = kunci_seri(&site, true).await;
+            let mut ctx = ctx_for(site.clone()).await;
+            let mut local = payload(&key);
+            local.insert("__islocal".into(), json!(1));
+            let mut st = doc_from_dict(&mut ctx, local.clone()).await.unwrap();
+            lifecycle::save(&mut ctx, &mut st).await.unwrap();
+            ctx.db.rollback_and_chain().await.unwrap();
+
+            ctx.db.start_recording();
+            let mut st = doc_from_dict(&mut ctx, local).await.unwrap();
+            st.shadow_path = Some(shadow::path_of(&st));
+            lifecycle::save(&mut ctx, &mut st).await.unwrap();
+            let events = ctx.db.stop_recording();
+            ctx.db.rollback_and_chain().await.unwrap();
+            hapus_kunci(&site, &key).await;
+            assert_eq!(st.doc.name(), Some(format!("{key}0001").as_str()));
+            let before = sebelum_getseries(&events);
+            assert!(
+                before.is_empty(),
+                "bacaan transaksi sebelum penamaan: {before:#?}"
+            );
+        }
+
+        /// `insert_doc` baris child: induk dimuat lalu disimpan, dan yang dikembalikan induk dengan baris baru
+        /// (`parent.append` + `parent.save()`); tanpa parent/parentfield -> 417.
+        #[tokio::test]
+        async fn insert_doc_child_lewat_induk() {
+            let Some(site) = site().await else {
+                eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+                return;
+            };
+            let mut ctx = ctx_for(site).await;
+            let parent = json!({"doctype": "KT Ref Doc", "title": "e2e-s14-client-write-child",
+                                "items": [{"note": "a"}]});
+            let st = insert_doc(&mut ctx, parent.as_object().cloned().unwrap())
+                .await
+                .unwrap();
+            let name = st.doc.name().unwrap().to_owned();
+            let child = json!({"doctype": "KT Ref Doc Item", "parenttype": "KT Ref Doc", "parent": name,
+                               "parentfield": "items", "note": "b"});
+            let st = insert_doc(&mut ctx, child.as_object().cloned().unwrap())
+                .await
+                .unwrap();
+            assert_eq!(st.doc.doctype, "KT Ref Doc");
+            let notes: Vec<String> = st.doc.children["items"]
+                .iter()
+                .map(|r| r.get("note").map(pyval::cstr).unwrap_or_default())
+                .collect();
+            assert_eq!(notes, ["a", "b"]);
+            let tanpa_parent = json!({"doctype": "KT Ref Doc Item", "parenttype": "KT Ref Doc",
+                                      "parentfield": "items", "note": "c"});
+            let err = insert_doc(&mut ctx, tanpa_parent.as_object().cloned().unwrap())
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(err.exc, ExcType::ValidationError);
+            ctx.db.rollback_and_chain().await.unwrap();
+        }
+    }
 }
