@@ -538,6 +538,7 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
         }
     }
 
+    let selected = gating_first(selected, gate);
     let mut summary = Summary::default();
     for round in 0..cli.repeat.max(1) {
         if cli.repeat > 1 {
@@ -552,6 +553,22 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
     }
     println!("\n{}", summary.render());
     Ok(summary.ok() && ok)
+}
+
+/// Dengan milestone gerbang (oracle vs Karat `--milestone`): skenario bergerbang dijalankan lebih dulu, skenario di
+/// atas gerbang sesudahnya; urutan path di dalam tiap kelompok tetap. Skenario di atas gerbang yang gagal terhadap
+/// Karat bisa meninggalkan tulisan yang hanya ada di oracle (mis. `write/api/csrf_user_desk` M4: `GET /desk`
+/// user_limited mengisi `tabUser.last_known_versions` dan dokumen hanya di oracle), sehingga dbdiff skenario
+/// bergerbang sesudahnya ikut gagal. Semua skenario tetap dijalankan dan dilaporkan (Gerbang 3).
+fn gating_first(selected: Vec<&Loaded>, gate: Option<u32>) -> Vec<&Loaded> {
+    if gate.is_none() {
+        return selected;
+    }
+    let (mut first, rest): (Vec<_>, Vec<_>) = selected
+        .into_iter()
+        .partition(|l| is_gating(l.scenario.milestone(), gate));
+    first.extend(rest);
+    first
 }
 
 /// File skenario yang gagal dimuat: `(path relatif tanpa ekstensi, pesan)`.
@@ -865,5 +882,61 @@ mod tests {
             broken[0].1
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn loaded(rel: &str, milestone: &str) -> Loaded {
+        let yaml = format!(
+            "name: {rel}\nmilestone: {milestone}\nsteps:\n  - name: x\n    request: {{ method: GET, path: /x }}\n    expect_same: [status]\n"
+        );
+        Loaded {
+            path: PathBuf::from(format!("scenarios/{rel}.yaml")),
+            rel: rel.to_owned(),
+            scenario: serde_yaml_ng::from_str(&yaml).unwrap(),
+            generated: false,
+        }
+    }
+
+    #[test]
+    fn gating_scenarios_run_first_without_dropping_any() {
+        let all = [
+            loaded("read/a", "M2"),
+            loaded("write/api/csrf_user_desk", "M4"),
+            loaded("write/api/doc_method", "M3"),
+            loaded("write/b", "M3"),
+            loaded("www/c", "M1"),
+        ];
+        let refs: Vec<&Loaded> = all.iter().collect();
+        let names = |v: Vec<&Loaded>| v.iter().map(|l| l.rel.clone()).collect::<Vec<_>>();
+        assert_eq!(
+            names(gating_first(refs.clone(), Some(3))),
+            [
+                "read/a",
+                "write/api/doc_method",
+                "write/b",
+                "www/c",
+                "write/api/csrf_user_desk"
+            ]
+        );
+        assert_eq!(
+            names(gating_first(refs.clone(), Some(2))),
+            [
+                "read/a",
+                "www/c",
+                "write/api/csrf_user_desk",
+                "write/api/doc_method",
+                "write/b"
+            ]
+        );
+        // Tanpa gerbang (self-check, tanpa --milestone) urutan path apa adanya.
+        assert_eq!(
+            names(gating_first(refs, None)),
+            [
+                "read/a",
+                "write/api/csrf_user_desk",
+                "write/api/doc_method",
+                "write/b",
+                "www/c"
+            ]
+        );
     }
 }

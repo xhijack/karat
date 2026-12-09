@@ -790,6 +790,12 @@ self-check `--only read/filter/ --repeat 2`, commit spesifikasi dan hasil bersam
   Dengan `--milestone M2` (tahap CI `difftest`, variabel `KARAT_MILESTONE`, bawaan M2 sejak penutupan M2),
   skenario M3 ke atas tetap dijalankan dan kegagalannya dicetak `GAGAL (di luar milestone gerbang…)`, tetapi tidak
   menggagalkan tahap. Gerbang yang sama menentukan apakah kegagalan property test oracle vs Karat menggagalkan tahap. Self-check selalu mewajibkan semua skenario.
+- Dengan gerbang, oracle vs Karat menjalankan semua skenario bergerbang lebih dulu, lalu skenario di atas gerbang
+  (urutan path di dalam tiap kelompok tetap; `main.rs:gating_first`, Gerbang 3). Alasannya, skenario di atas gerbang
+  yang gagal terhadap Karat dapat meninggalkan tulisan yang hanya ada di oracle. Contohnya `write/api/csrf_user_desk`
+  (M4): `GET /desk` user_limited mengisi `tabUser.last_known_versions` dan membuat KT Owned hanya di oracle, sehingga
+  dbdiff skenario M3 sesudahnya yang menyentuh baris user_limited ikut gagal. Tidak ada skenario yang dilewati.
+  Tulisan itu tetap terlihat di dbdiff penuh setelah suite.
 - Langkah dengan `deviation: DEV-n` yang berbeda dilaporkan `DEV`, tidak `FAIL`, kecuali selisihnya di
   `error_shape`, body pada langkah `HEAD`, atau kesalahan penulisan langkah (path, `unordered_keys` yang menunjuk
   array). Self-check (`--self-check`) tidak memaafkan selisih apa pun: langkah ber-`deviation` wajib identik di
