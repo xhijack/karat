@@ -457,11 +457,6 @@ async fn api_handle(state: &AppState, ctx: &mut Ctx, path: &str) -> Result<Outco
 /// Endpoint REST tanpa handler terdaftar (D-4 sempit, routing tetap nyata).
 fn unported_endpoint(ctx: &mut Ctx, ep: Endpoint) -> FrappeError {
     match ep {
-        Endpoint::V1Delete | Endpoint::V2Delete => {
-            // STUB S-HTTP-16: DELETE v1 (`api/v1.py:delete_doc`) dan v2 (`api/v2.py:delete_doc`).
-            // M3 G3: sambung delete S12 (`karat_doc::delete::delete_doc`) dan S14 (`client_write::delete_doc`).
-            ctx.not_implemented(format!("endpoint tulis {ep:?}"))
-        }
         Endpoint::V2RunDocMethod => {
             // STUB S-HTTP-17: `run_doc_method` (dokumen di memori + method controller), M3/M6.
             ctx.not_implemented("api/v2.py:run_doc_method")

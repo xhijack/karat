@@ -1,5 +1,5 @@
-//! REST tulis (FR-API-1/2 jalur tulis, M3 S13, docs/m3/writeapi.md 2.3-2.4): `create_doc`, `update_doc`
-//! `frappe/api/v1.py` dan `frappe/api/v2.py`, serta `get_request_form_data` v1.
+//! REST tulis (FR-API-1/2 jalur tulis, M3 S13, docs/m3/writeapi.md 2.3-2.4): `create_doc`, `update_doc`,
+//! `delete_doc` `frappe/api/v1.py` dan `frappe/api/v2.py`, serta `get_request_form_data` v1.
 //!
 //! v1 membaca body lewat [`get_request_form_data`] (body mentah bila `form_dict.data` None, `frappe.parse_json`,
 //! `ValueError` -> `form_dict`), jadi hasilnya bisa objek Python apa pun; operasi dict (`pop`, `in`, `del`,
@@ -262,12 +262,42 @@ pub fn update_v2<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodRes
     })
 }
 
+/// `api/v1.py:delete_doc(doctype, name)`: `frappe.delete_doc(doctype, name, ignore_missing=False)` ("TODO: child doc
+/// handling": baris child dihapus langsung tanpa menyimpan induk), lalu 202 `"ok"`.
+pub fn delete_v1<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let doctype = path_arg(&args, "doctype");
+        let name = path_arg(&args, "name");
+        let opts = karat_doc::delete::DeleteOpts {
+            ignore_missing: false,
+            ..Default::default()
+        };
+        karat_doc::delete::delete_doc(ctx, &doctype, &Value::from(name), &opts).await?;
+        ctx.http_status_code = Some(202);
+        Ok(Some(Json::String("ok".into())))
+    })
+}
+
+/// `api/v2.py:delete_doc(doctype, name)`: `frappe.client.delete_doc(doctype, name)` (baris child lewat induknya), lalu
+/// 202 `"ok"`.
+pub fn delete_v2<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let doctype = path_arg(&args, "doctype");
+        let name = path_arg(&args, "name");
+        crate::client_write::delete_doc(ctx, &doctype, &Json::String(name)).await?;
+        ctx.http_status_code = Some(202);
+        Ok(Some(Json::String("ok".into())))
+    })
+}
+
 pub fn register(reg: &mut karat_http::Registry) {
     use karat_http::Endpoint;
     reg.api_endpoint(Endpoint::V1Create, create_v1);
     reg.api_endpoint(Endpoint::V1Update, update_v1);
+    reg.api_endpoint(Endpoint::V1Delete, delete_v1);
     reg.api_endpoint(Endpoint::V2Create, create_v2);
     reg.api_endpoint(Endpoint::V2Update, update_v2);
+    reg.api_endpoint(Endpoint::V2Delete, delete_v2);
 }
 
 #[cfg(test)]
