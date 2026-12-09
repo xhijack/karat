@@ -501,6 +501,8 @@ async fn execute_cmd(state: &AppState, ctx: &mut Ctx, cmd: &str) -> FrappeResult
 /// `is_whitelisted(method)`, `is_valid_http_method(method)`, lalu `frappe.call(method, **frappe.form_dict)`.
 async fn call_whitelisted(ctx: &mut Ctx, spec: &MethodSpec) -> FrappeResult<Option<Json>> {
     is_whitelisted(ctx, spec)?;
+    // Ekor `is_whitelisted` (sanitasi Guest) dipisah karena bisa berjalan di thread blocking (K7).
+    sanitize_guest_form_dict(ctx, spec).await?;
     if !spec.methods.allows(&ctx.request.method) {
         return Err(ctx.permission_error());
     }
@@ -623,7 +625,8 @@ fn not_whitelisted(ctx: &mut Ctx, module: &str, name: &str) -> FrappeError {
     )
 }
 
-/// `frappe/__init__.py:is_whitelisted`.
+/// `frappe/__init__.py:is_whitelisted` sampai pemeriksaan whitelist (480-496); sanitasi Guest sesudahnya ada di
+/// [`sanitize_guest_form_dict`].
 fn is_whitelisted(ctx: &mut Ctx, spec: &MethodSpec) -> FrappeResult<()> {
     if spec.unchecked {
         // Fungsi tanpa dekorator: `method not in whitelisted` untuk semua user (dan bukan `in whitelisted`, jadi
@@ -637,30 +640,73 @@ fn is_whitelisted(ctx: &mut Ctx, spec: &MethodSpec) -> FrappeResult<()> {
         }
         return Err(not_whitelisted(ctx, &spec.py_module, &spec.py_name));
     }
-    if is_guest && !spec.xss_safe {
-        // `sanitize_html` untuk setiap nilai string form_dict; hanya teks bertag HTML yang berubah.
-        let has_html = ctx.form_dict.values().any(|v| {
-            v.as_str()
-                .is_some_and(|s| serde_json::from_str::<Json>(s).is_err() && has_html_tags(s))
-        });
-        if has_html {
-            // STUB S-HTTP-11: sanitasi HTML argumen Guest (ammonia, M3).
-            return Err(ctx.not_implemented("sanitasi HTML argumen Guest"));
-        }
-    }
     Ok(())
 }
 
-/// `html_utils.py:HTML_TAG_PATTERN` (`<[a-zA-Z][^>]*>`): ada `<` diikuti huruf ASCII dengan `>` di suatu tempat
-/// setelahnya. Linear: cukup dibandingkan dengan posisi `>` terakhir (nilai `form_dict` Guest bisa sebesar body).
-fn has_html_tags(s: &str) -> bool {
-    let b = s.as_bytes();
-    let Some(last_gt) = b.iter().rposition(|&c| c == b'>') else {
-        return false;
+/// Total panjang nilai string bertag HTML (`has_html_tags`) di `form_dict` yang di atasnya sanitasi Guest berjalan
+/// di thread blocking (K7, ADR 0005). ammonia pada teks bertag ratusan KB memakan CPU ratusan milidetik; di bawah
+/// ambang ini biayanya kecil dibanding perpindahan thread.
+const GUEST_SANITIZE_BLOCKING_BYTES: usize = 64 * 1024;
+
+/// Batas sanitasi Guest yang berjalan bersamaan di thread blocking: `std::thread::available_parallelism()` (1 bila
+/// tidak diketahui), supaya body Guest besar yang datang serentak tidak menghabiskan pool blocking tokio (dipakai
+/// juga hash password) dan tidak memakai lebih dari jumlah core.
+static GUEST_SANITIZE_PERMITS: std::sync::LazyLock<Arc<tokio::sync::Semaphore>> =
+    std::sync::LazyLock::new(|| {
+        let permits = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+        Arc::new(tokio::sync::Semaphore::new(permits))
+    });
+
+/// Ekor `frappe/__init__.py:is_whitelisted` (498-503): sesi Guest dan method tanpa `xss_safe` mengganti setiap
+/// nilai `str` `form_dict` dengan `sanitize_html(value)` sebelum `is_valid_http_method`
+/// ([`karat_core::html::sanitize_guest_form_dict`], `RecursionError` pertama menghentikan proses, DEV-28). Nilai
+/// bertag di atas [`GUEST_SANITIZE_BLOCKING_BYTES`] disanitasi lewat `spawn_blocking` dengan
+/// [`GUEST_SANITIZE_PERMITS`]; `form_dict` dipindah ke sana lalu dikembalikan.
+async fn sanitize_guest_form_dict(ctx: &mut Ctx, spec: &MethodSpec) -> FrappeResult<()> {
+    if !ctx.is_guest() || spec.xss_safe {
+        return Ok(());
+    }
+    let form_dict = std::mem::take(&mut ctx.form_dict);
+    let blocking = html_bytes(&form_dict) > GUEST_SANITIZE_BLOCKING_BYTES;
+    let (form_dict, res) = sanitize_form_dict(form_dict, blocking).await;
+    ctx.form_dict = form_dict;
+    res
+}
+
+/// Panjang total nilai string bertag HTML.
+fn html_bytes(form_dict: &serde_json::Map<String, Json>) -> usize {
+    form_dict
+        .values()
+        .filter_map(Json::as_str)
+        .filter(|s| karat_core::html::has_html_tags(s))
+        .map(str::len)
+        .sum()
+}
+
+/// Sanitasi `form_dict` langsung atau di thread blocking; keduanya memberi hasil yang sama (diuji).
+async fn sanitize_form_dict(
+    mut form_dict: serde_json::Map<String, Json>,
+    blocking: bool,
+) -> (serde_json::Map<String, Json>, FrappeResult<()>) {
+    if !blocking {
+        let res =
+            karat_core::html::sanitize_guest_form_dict(&mut form_dict).map_err(FrappeError::from);
+        return (form_dict, res);
+    }
+    let permit = match GUEST_SANITIZE_PERMITS.clone().acquire_owned().await {
+        Ok(permit) => permit,
+        Err(e) => return (form_dict, Err(FrappeError::internal(e))),
     };
-    b.windows(2)
-        .take(last_gt.saturating_sub(1))
-        .any(|w| w[0] == b'<' && w[1].is_ascii_alphabetic())
+    let task = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let res = karat_core::html::sanitize_guest_form_dict(&mut form_dict);
+        (form_dict, res)
+    });
+    match task.await {
+        Ok((form_dict, res)) => (form_dict, res.map_err(FrappeError::from)),
+        // Panic di thread blocking: request gagal 500, `form_dict` tidak dipakai lagi.
+        Err(e) => (serde_json::Map::new(), Err(FrappeError::internal(e))),
+    }
 }
 
 /// `app.py:application` cabang `except`: `HTTPException` werkzeug dari dalam endpoint (mis. `NotFound("Method x
@@ -721,7 +767,12 @@ pub fn request_body(ctx: &Ctx) -> &[u8] {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
+    use karat_core::html::has_html_tags;
+    use karat_core::{BoxFuture, RequestHead};
+    use serde_json::{Map, json};
+    use std::time::Instant;
 
     #[test]
     fn pola_tag_html() {
@@ -745,5 +796,105 @@ mod tests {
         assert!(!has_html_tags(&s));
         assert!(has_html_tags(&format!("{s}>")));
         assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    fn form(v: Json) -> Map<String, Json> {
+        v.as_object().cloned().unwrap_or_default()
+    }
+
+    /// Nilai bertag ±`n` byte (atribut event dan `<script>` dibuang ammonia).
+    fn big_html(n: usize) -> String {
+        let unit = "<p onclick=\"x()\">a <b>b</b> &amp; <script>z</script><i>c</i></p>";
+        unit.repeat(n / unit.len() + 1)
+    }
+
+    /// K7: jalur `spawn_blocking` dan jalur langsung memberi `form_dict` dan hasil yang sama, termasuk
+    /// `RecursionError` pertama yang menghentikan sanitasi (nilai sesudahnya tidak disentuh, DEV-28).
+    #[tokio::test]
+    async fn sanitasi_blocking_sama_dengan_langsung() {
+        let recursion = json!({
+            "a": "<b onclick=\"q\">x</b>",
+            "deep": format!("{}<b>x</b>", "[".repeat(60_000)),
+            "c": "<i onclick=\"q\">z</i>",
+        });
+        let cases = [
+            json!({"x": "<b onclick=\"y\">a</b><script>z</script>", "y": "1 < 2", "n": 5, "j": "[\"<b>x</b>\"]"}),
+            json!({"big": big_html(100 * 1024), "small": "<img src=x onerror=alert(1)>", "other": [1, "<b>"]}),
+            recursion.clone(),
+            json!({"deep": format!("{}{}", "[".repeat(60_000), big_html(70 * 1024))}),
+        ];
+        for case in cases {
+            let direct = sanitize_form_dict(form(case.clone()), false).await;
+            let blocking = sanitize_form_dict(form(case.clone()), true).await;
+            assert_eq!(direct, blocking);
+        }
+        let (fd, res) = sanitize_form_dict(form(recursion), true).await;
+        assert_eq!(res.map_err(|e| e.exc), Err(ExcType::RecursionError));
+        assert_eq!(fd["a"], json!("<b>x</b>"));
+        assert_eq!(fd["c"], json!("<i onclick=\"q\">z</i>"));
+    }
+
+    fn guest_ctx(path: &str, form_dict: Map<String, Json>) -> Ctx {
+        // Pool lazy tidak pernah tersambung dalam uji ini.
+        let opts = sqlx::mysql::MySqlConnectOptions::new()
+            .host("127.0.0.1")
+            .port(1);
+        let pool = sqlx::mysql::MySqlPoolOptions::new().connect_lazy_with(opts);
+        let site = Arc::new(karat_core::Site::with_memory_cache(
+            "test.localhost",
+            karat_core::SiteConfig::default(),
+            pool,
+        ));
+        let mut ctx = Ctx::new(
+            site,
+            RequestHead::for_test("POST", path, &[]),
+            Arc::new(karat_core::SystemClock),
+            Arc::new(karat_core::SingleDoc::new("System Settings")),
+        );
+        ctx.form_dict = form_dict;
+        ctx
+    }
+
+    fn echo<'a>(_ctx: &'a mut Ctx, args: crate::Args) -> BoxFuture<'a, crate::MethodResult> {
+        Box::pin(async move { Ok(Some(Json::Object(args.into_map()))) })
+    }
+
+    fn pong<'a>(_ctx: &'a mut Ctx, _args: crate::Args) -> BoxFuture<'a, crate::MethodResult> {
+        Box::pin(async { Ok(Some(json!("pong"))) })
+    }
+
+    /// K7: di runtime `current_thread`, request Guest dengan nilai HTML ±720 KB disanitasi di thread blocking,
+    /// jadi `ping` yang datang bersamaan tetap dijawab sebelum sanitasi itu selesai.
+    #[tokio::test(flavor = "current_thread")]
+    async fn ping_tetap_dijawab_selama_sanitasi_guest_besar() {
+        let html = big_html(720 * 1024);
+        let echo_spec = Arc::new(
+            MethodSpec::new("frappe.test.echo", echo)
+                .kwargs()
+                .allow_guest(),
+        );
+        let started = Instant::now();
+        let heavy = tokio::spawn(async move {
+            let mut ctx = guest_ctx("/api/method/frappe.test.echo", form(json!({"x": html})));
+            let out = call_whitelisted(&mut ctx, &echo_spec).await;
+            (out, started.elapsed())
+        });
+        // Beri kesempatan request berat masuk ke `spawn_blocking`.
+        tokio::task::yield_now().await;
+        tokio::task::yield_now().await;
+        let ping_spec = MethodSpec::new("frappe.ping", pong).allow_guest();
+        let mut ctx = guest_ctx("/api/method/ping", Map::new());
+        let pong = call_whitelisted(&mut ctx, &ping_spec).await.unwrap();
+        let ping_done = started.elapsed();
+        assert_eq!(pong, Some(json!("pong")));
+        assert!(
+            !heavy.is_finished(),
+            "sanitasi berat sudah selesai sebelum ping dijawab"
+        );
+        let (out, heavy_done) = heavy.await.unwrap();
+        let out = out.unwrap().unwrap();
+        let x = out["x"].as_str().unwrap();
+        assert!(!x.contains("onclick") && !x.contains("<script>"));
+        assert!(ping_done < heavy_done);
     }
 }
