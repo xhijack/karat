@@ -424,3 +424,20 @@ S16, bersama K10 final, mencatat fungsi lintas tahap yang sudah ada di HEAD:
 - antarmuka gelombang 3.
 
 Bagian S-DOC-04 "Link ke DocType virtual" dipindah ke S-DOC-16 oleh S16 (K8).
+
+### Adendum orchestrator 2: data seed oracle hidup (9 Desember 2026)
+
+Saat gelombang 3 terputus batas pemakaian, oracle hidup memuat perubahan pada **seed**: KT Owned `kto-admin-4` berjudul
+`e2e-179672916712253292-share-owned` dan KT Types `ktt-shared-1` berjudul `e2e-179672916712253292-share-types`
+(modified 2026-12-08 18:30). Penyebabnya, salah satu tahap menjalankan langkah PUT skenario `isolation: reset`
+`write/perm/share_write` terhadap oracle tanpa pemulihan. Tabel `tabSeries` juga berisi beberapa counter `E2E…`.
+
+- Sampai Gerbang 3 memulihkan oracle (lewat `scripts/ci.sh full`), kegagalan `read/perm/if_owner`,
+  `read/reportview/compress_types`, dan `read/order/sort_meta` terhadap oracle hidup adalah noise data, bukan regresi.
+  Jangan mengubah skenario atau kode karena kegagalan itu.
+- **Larangan yang ditegaskan:**
+  - Jangan menjalankan skenario `isolation: reset`, atau langkah mana pun yang mengubah dokumen seed (nama di
+    CLAUDE.md/fixture), terhadap oracle hidup tanpa pemulihan.
+  - Data `e2e-`/`research-` hanya boleh berupa dokumen **baru** milik tahapmu. Tidak boleh berupa judul baru pada
+    dokumen seed.
+  - Uji skenario semacam itu hanya terhadap Karat-mu dengan DB pristine pribadi (handoff-wave2 bagian 3 "Catatan pakai").
