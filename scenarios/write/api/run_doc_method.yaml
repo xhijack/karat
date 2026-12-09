@@ -7,6 +7,7 @@
 # `frappe/api/v2.py:run_doc_method(method, document, kwargs)` (`frappe.call` tanpa validasi tipe, `PERMISSION_MAP`,
 # `create` untuk dokumen yang belum tersimpan, `get_newargs(fn, kwargs)`, `data` = hasil). Dokumen baru yang
 # di-`cancel` gagal `DocstatusTransitionError` sebelum penamaan (tanpa tulisan). KT Ref Doc: submittable, nama hash.
+# user_limited (token) atas KT Owned milik Administrator yang dibuat skenario: izin read ditolak.
 name: write/api/run_doc_method
 as: Administrator
 milestone: M3
@@ -326,6 +327,50 @@ steps:
       method: POST
       path: /api/v2/method/frappe.handler.run_doc_method
       json: { method: submit, dt: KT Ref Doc, dn: "${n2}" }
+    expect_same: [status, error_shape, body]
+
+  - name: buat KT Owned milik Administrator (tidak di-share)
+    request:
+      method: POST
+      path: /api/v2/document/KT Owned
+      json: { title: "${t}-own", qty: 1 }
+    expect_same: [status, body]
+    capture: { o: body.data.name, mo: body.data.modified }
+
+  - name: user_limited docs dokumen orang lain (403 izin read)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json:
+        method: submit
+        docs: { doctype: KT Owned, name: "${o}", title: "${t}-own", modified: "${mo}" }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+    expect_same: [status, error_shape, body]
+
+  - name: user_limited dt/dn dokumen orang lain (403 izin read)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json: { method: submit, dt: KT Owned, dn: "${o}" }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+    expect_same: [status, error_shape, body]
+
+  - name: user_limited v2 dokumen baru KT Owned lalu cancel (417 tanpa tulisan)
+    request:
+      method: POST
+      path: /api/v2/method/run_doc_method
+      json:
+        method: cancel
+        document: { doctype: KT Owned, title: "${t}-own2", __islocal: 1 }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+    expect_same: [status, error_shape, body]
+
+  - name: user_limited v2 GET dokumen orang lain (403 izin read)
+    request:
+      method: GET
+      path: /api/v2/method/run_doc_method
+      query: { method: submit, document: '{"doctype": "KT Owned", "name": "${o}", "modified": "${mo}"}' }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
     expect_same: [status, error_shape, body]
 
 # Langkah Guest di akhir: respons Guest memasang cookie `sid=Guest` di jar skenario.
