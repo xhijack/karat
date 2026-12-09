@@ -1,0 +1,101 @@
+# Hapus massal Desk (FR-DOC-11, FR-DESK; tahap S12, docs/m3/delete.md 2.13). `desk/reportview.py: delete_items`:
+# `items` (JSON) diurutkan terbalik, <= 10 item -> `delete_bulk`: per item `frappe.delete_doc(doctype, d)`
+# (`ignore_missing=True`, nama tidak ada dilewati), sukses -> `frappe.db.commit()`, gagal -> `rollback()`; bila
+# sebagian gagal `clear_messages()` lalu rekursi untuk yang gagal, hasilnya list yang gagal dengan `_server_messages`
+# dari percobaan terakhir (pesan realtime tidak ada di respons). Semua sukses -> `[]`. Nama eksplisit (v2 ber-`name`)
+# supaya urutan `sorted(..., reverse=True)` dan urutan Deleted Document deterministik. Lewat Karat menunggu sambungan
+# G3 (`delete_items.rs` -> `karat_doc::delete::delete_bulk`, STUB S-HTTP-02).
+name: write/delete/items_bulk
+as: Administrator
+milestone: M3
+vars:
+  t: "e2e-${uniq}-dib"
+steps:
+  - name: KT Simple pertama
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-1", title: "${t}-1" }
+    expect_same: [status, body]
+
+  - name: KT Simple kedua
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-2", title: "${t}-2" }
+    expect_same: [status, body]
+
+  - name: KT Simple ketiga
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-3", title: "${t}-3" }
+    expect_same: [status, body]
+
+  - name: KT Parent merujuk yang kedua
+    request:
+      method: POST
+      path: /api/v2/document/KT Parent
+      json: { name: "${t}-p", title: "${t}-p", simple: "${t}-2" }
+    expect_same: [status, body]
+
+  - name: delete_items tiga item, satu ter-link
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      form: { doctype: KT Simple, items: "[\"${t}-1\", \"${t}-2\", \"${t}-3\"]" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name like '${t}-%'", settle: 5000 }
+      - { table: tabDeleted Document, where: "deleted_name like '${t}-%'", settle: 5000 }
+      - table: tabComment
+        where: "comment_type = 'Deleted' and subject like 'KT Simple ${t}-%'"
+        columns: [comment_type, reference_doctype, subject, comment_email, owner]
+        settle: 5000
+
+  - name: KT Simple keempat
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-4", title: "${t}-4" }
+    expect_same: [status, body]
+
+  - name: KT Simple kelima
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-5", title: "${t}-5" }
+    expect_same: [status, body]
+
+  - name: delete_items lewat DELETE, dua item tanpa link dan satu nama tidak ada
+    request:
+      method: DELETE
+      path: /api/method/frappe.desk.reportview.delete_items
+      form: { doctype: KT Simple, items: "[\"${t}-4\", \"${t}-tidak-ada\", \"${t}-5\"]" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name in ('${t}-4', '${t}-5')", settle: 5000 }
+      - table: tabDeleted Document
+        where: "deleted_doctype = 'KT Simple' and deleted_name in ('${t}-4', '${t}-5')"
+        settle: 5000
+
+  - name: delete_items GET ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.delete_items
+      query: { doctype: KT Simple, items: "[\"${t}-2\"]" }
+    expect_same: [status, error_shape, body]
+
+  - name: bersihkan KT Parent
+    request: { method: DELETE, path: "/api/resource/KT Parent/${t}-p" }
+    expect_same: [status, body, raw]
+
+  - name: delete_items yang tersisa
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      form: { doctype: KT Simple, items: "[\"${t}-2\"]" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name like '${t}-%'", settle: 5000 }
+      - { table: tabKT Parent, where: "name like '${t}-%'", settle: 5000 }

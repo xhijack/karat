@@ -1,0 +1,168 @@
+# Cancel dokumen yang masih dirujuk dokumen submitted (FR-DOC-1, FR-DOC-11; tahap S12, fixture v3,
+# docs/m3/delete.md 2.3, 2.14). `model/document.py: Document.run_post_save_methods` (cancel) ->
+# `check_no_back_links_exist` -> `delete_doc.py: check_if_doc_is_linked(doc, method="Cancel")`: hanya perujuk
+# `docstatus = 1` yang menghalangi (draft dan cancelled tidak), field `amended_from` dilewati; baris child
+# dilaporkan lewat induk (`parenttype`/`parent`, tanpa nomor baris). Pesan sama lewat `frappe.client.cancel` dan Desk
+# `frappe.desk.form.save.cancel`.
+# Hapus (`method="Delete"`) memeriksa perujuk statis tanpa filter `docstatus`, jadi pembersihan menghapus perujuk
+# lebih dulu. KT Submittable (`KTS-.#####`) dibuat lewat v2 ber-`name` (counter tidak tersentuh); KT Ref Doc hash
+# juga diberi nama dari `${uniq}`.
+name: write/delete/cancel_linked
+as: Administrator
+milestone: M3
+vars:
+  t: "e2e-${uniq}-dcl"
+steps:
+  - name: KT Submittable A submitted
+    request:
+      method: POST
+      path: /api/v2/document/KT Submittable
+      json: { name: "${t}-a", title: "${t}-a", amount: 1, docstatus: 1 }
+    expect_same: [status, body]
+
+  - name: KT Ref Doc submitted merujuk A lewat ref_sub
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json: { name: "${t}-r1", title: "${t}-r1", ref_sub: "${t}-a", docstatus: 1 }
+    expect_same: [status, body]
+
+  - name: cancel A ter-link (417)
+    request:
+      method: POST
+      path: /api/method/frappe.client.cancel
+      json: { doctype: KT Submittable, name: "${t}-a" }
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Submittable, where: "name = '${t}-a'", columns: [name, docstatus, modified], settle: 5000 }
+
+  - name: KT Submittable B submitted
+    request:
+      method: POST
+      path: /api/v2/document/KT Submittable
+      json: { name: "${t}-b", title: "${t}-b", amount: 2, docstatus: 1 }
+    expect_same: [status, body]
+
+  - name: KT Ref Doc submitted merujuk B dari baris child
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json:
+        name: "${t}-r2"
+        title: "${t}-r2"
+        docstatus: 1
+        items:
+          - { name: "${t}-r2i1", note: x }
+          - { name: "${t}-r2i2", note: y, sub: "${t}-b" }
+    expect_same: [status, body]
+
+  - name: cancel B ter-link dari baris child (417)
+    request:
+      method: POST
+      path: /api/method/frappe.client.cancel
+      json: { doctype: KT Submittable, name: "${t}-b" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: Desk cancel B ter-link (417)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.cancel
+      form: { doctype: KT Submittable, name: "${t}-b" }
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Submittable, where: "name = '${t}-b'", columns: [name, docstatus, modified], settle: 5000 }
+
+  - name: KT Submittable C submitted
+    request:
+      method: POST
+      path: /api/v2/document/KT Submittable
+      json: { name: "${t}-c", title: "${t}-c", amount: 3, docstatus: 1 }
+    expect_same: [status, body]
+
+  - name: KT Ref Doc draft merujuk C
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json: { name: "${t}-r3", title: "${t}-r3", ref_sub: "${t}-c" }
+    expect_same: [status, body]
+
+  - name: cancel C yang hanya dirujuk draft (200)
+    request:
+      method: POST
+      path: /api/method/frappe.client.cancel
+      json: { doctype: KT Submittable, name: "${t}-c" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Submittable, where: "name = '${t}-c'", settle: 5000 }
+
+  - name: cancel perujuk A
+    request:
+      method: POST
+      path: /api/method/frappe.client.cancel
+      json: { doctype: KT Ref Doc, name: "${t}-r1" }
+    expect_same: [status, body]
+
+  - name: cancel A setelah perujuknya cancelled (200)
+    request:
+      method: POST
+      path: /api/method/frappe.client.cancel
+      json: { doctype: KT Submittable, name: "${t}-a" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Submittable, where: "name like '${t}-%'", settle: 5000 }
+      - { table: tabKT Ref Doc, where: "name like '${t}-%'", settle: 5000 }
+
+  - name: hapus C yang cancelled masih dirujuk draft (417)
+    request: { method: DELETE, path: "/api/resource/KT Submittable/${t}-c" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: hapus A yang cancelled masih dirujuk perujuk cancelled (417)
+    request: { method: DELETE, path: "/api/resource/KT Submittable/${t}-a" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: cancel perujuk B
+    request:
+      method: POST
+      path: /api/method/frappe.client.cancel
+      json: { doctype: KT Ref Doc, name: "${t}-r2" }
+    expect_same: [status, body]
+
+  - name: cancel B (200)
+    request:
+      method: POST
+      path: /api/method/frappe.client.cancel
+      json: { doctype: KT Submittable, name: "${t}-b" }
+    expect_same: [status, body]
+
+  - name: bersihkan KT Ref Doc pertama
+    request: { method: DELETE, path: "/api/resource/KT Ref Doc/${t}-r1" }
+    expect_same: [status, body, raw]
+
+  - name: bersihkan KT Ref Doc kedua beserta baris
+    request: { method: DELETE, path: "/api/resource/KT Ref Doc/${t}-r2" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent = '${t}-r2'", settle: 5000 }
+
+  - name: bersihkan KT Ref Doc ketiga
+    request: { method: DELETE, path: "/api/resource/KT Ref Doc/${t}-r3" }
+    expect_same: [status, body, raw]
+
+  - name: bersihkan A
+    request: { method: DELETE, path: "/api/resource/KT Submittable/${t}-a" }
+    expect_same: [status, body, raw]
+
+  - name: bersihkan B
+    request: { method: DELETE, path: "/api/resource/KT Submittable/${t}-b" }
+    expect_same: [status, body, raw]
+
+  - name: bersihkan C
+    request: { method: DELETE, path: "/api/resource/KT Submittable/${t}-c" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Submittable, where: "name like '${t}-%'", settle: 5000 }
+      - { table: tabKT Ref Doc, where: "name like '${t}-%'", settle: 5000 }
+      - table: tabDeleted Document
+        where: "deleted_name like '${t}-%'"
+        columns: [deleted_name, deleted_doctype, owner, restored]
+        settle: 5000

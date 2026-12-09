@@ -1,0 +1,177 @@
+# Alur submit, cancel, amend, hapus (FR-DOC-1, FR-DOC-11; tahap S12, docs/m3/delete.md 2.14, 2.15, urutan D7).
+# Transisi ilegal (`model/document.py: Document.check_docstatus_transition`, cancel draft 417), amend dari draft
+# atau nama tidak ada (`validate_amended_from`, "Amendment Not Allowed" dengan `get_link_to_form`), hapus dokumen
+# submitted (`delete_doc.py: check_permission_and_not_submitted`, "Submitted Record cannot be deleted"), ubah setelah
+# submit (`validate_update_after_submit`), nama amend (`naming.py: _set_amended_name`: `<asal>-1`, dari amendment
+# `<akar>-<n+1>`), amend ganda 409 (`DuplicateEntryError`), lalu hapus berurutan: amendment merujuk asalnya lewat
+# `amended_from`, dan cek link Delete tidak memfilter `docstatus`, jadi asal hanya bisa dihapus setelah
+# amendment-nya. Penyimpangan dari plan bagian 5 (`isolation: reset`): dokumen akar dibuat lewat v2 ber-`name`
+# (`flags.name_set`) dan nama amend diturunkan dari nama itu, jadi counter `KTS-` tidak tersentuh dan skenario
+# bisa jalan terhadap oracle hidup tanpa pemulihan; `revert_series_if_last` hanya membaca `tabSeries` (nomor 0).
+name: write/delete/submit_cancel_amend_delete
+as: Administrator
+milestone: M3
+vars:
+  t: "e2e-${uniq}-dsc"
+steps:
+  - name: draft KT Submittable
+    request:
+      method: POST
+      path: /api/v2/document/KT Submittable
+      json: { name: "${t}", title: "${t}", amount: 10 }
+    expect_same: [status, body]
+
+  - name: cancel draft lewat frappe.client.cancel (417)
+    request:
+      method: POST
+      path: /api/method/frappe.client.cancel
+      json: { doctype: KT Submittable, name: "${t}" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: cancel draft lewat Desk (417)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.cancel
+      form: { doctype: KT Submittable, name: "${t}" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: amend dari draft ditolak (417)
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: KT Submittable, title: "${t}", amount: 10, amended_from: "${t}" } }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: amend dari nama tidak ada ditolak (417)
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: KT Submittable, title: "${t}", amount: 10, amended_from: "${t}-tidak-ada" } }
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Submittable, where: "name like '${t}%'", settle: 5000 }
+
+  - name: submit lewat v1 run_method
+    request:
+      method: POST
+      path: "/api/resource/KT Submittable/${t}"
+      json: { run_method: submit }
+    expect_same: [status, body]
+
+  - name: v1 DELETE submitted (417)
+    request: { method: DELETE, path: "/api/resource/KT Submittable/${t}" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: v2 DELETE submitted (417)
+    request: { method: DELETE, path: "/api/v2/document/KT Submittable/${t}" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: set_value title setelah submit (417)
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: KT Submittable, name: "${t}", fieldname: title, value: "${t}-ubah" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: set_value amount sama setelah submit
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: KT Submittable, name: "${t}", fieldname: amount, value: 10 }
+    expect_same: [status, error_shape, body]
+    db_check:
+      - { table: tabKT Submittable, where: "name like '${t}%'", settle: 5000 }
+
+  - name: cancel lewat Desk
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.cancel
+      form: { doctype: KT Submittable, name: "${t}" }
+    expect_same: [status, body]
+
+  - name: cancel lagi (417)
+    request:
+      method: POST
+      path: /api/method/frappe.client.cancel
+      json: { doctype: KT Submittable, name: "${t}" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: submit cancelled (417)
+    request:
+      method: POST
+      path: "/api/resource/KT Submittable/${t}"
+      json: { run_method: submit }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: amend pertama
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: KT Submittable, title: "${t}", amount: 11, amended_from: "${t}" } }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Submittable, where: "name like '${t}%'", settle: 5000 }
+
+  - name: amend ganda dari asal yang sama (409)
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: KT Submittable, title: "${t}", amount: 12, amended_from: "${t}" } }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: submit amend pertama
+    request:
+      method: POST
+      path: "/api/resource/KT Submittable/${t}-1"
+      json: { run_method: submit }
+    expect_same: [status, body]
+
+  - name: cancel amend pertama
+    request:
+      method: POST
+      path: /api/method/frappe.client.cancel
+      json: { doctype: KT Submittable, name: "${t}-1" }
+    expect_same: [status, body]
+
+  - name: amend kedua dari amendment
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: KT Submittable, title: "${t}", amount: 13, amended_from: "${t}-1" } }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Submittable, where: "name like '${t}%'", settle: 5000 }
+
+  - name: hapus asal yang dirujuk amendment (417)
+    request: { method: DELETE, path: "/api/resource/KT Submittable/${t}" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: hapus amend pertama yang dirujuk amend kedua (417)
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      json: { doctype: KT Submittable, name: "${t}-1" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: hapus amend kedua (draft)
+    request: { method: DELETE, path: "/api/resource/KT Submittable/${t}-2" }
+    expect_same: [status, body, raw]
+
+  - name: hapus amend pertama
+    request: { method: DELETE, path: "/api/v2/document/KT Submittable/${t}-1" }
+    expect_same: [status, body, raw]
+
+  - name: hapus asal
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      json: { doctype: KT Submittable, name: "${t}" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Submittable, where: "name like '${t}%'", settle: 5000 }
+      - { table: tabVersion, where: "ref_doctype = 'KT Submittable' and docname like '${t}%'", settle: 5000 }
+      - { table: tabDeleted Document, where: "deleted_doctype = 'KT Submittable' and deleted_name like '${t}%'", settle: 5000 }
+      - table: tabComment
+        where: "comment_type = 'Deleted' and subject like 'KT Submittable ${t}%'"
+        columns: [comment_type, reference_doctype, subject, comment_email, owner]
+        settle: 5000

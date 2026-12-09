@@ -1,0 +1,75 @@
+# Hapus baris child (FR-DOC-11, FR-API-1/2/3; tahap S12, docs/m3/delete.md 2.7, 2.12). `client.py: delete_doc`
+# (v2 DELETE dan `frappe.client.delete`): DocType child -> `parent.remove(row)` + `parent.save()` (`idx` dinomori
+# ulang, Version induk dengan `removed`, `modified` induk naik, tanpa Deleted Document). v1 (`api/v1.py: delete_doc`,
+# "TODO: child doc handling") memanggil `frappe.delete_doc` langsung pada baris: izin `delete` dicek lewat
+# `parenttype`, `DELETE ... WHERE name`, Deleted Document dan Comment `Deleted` untuk baris, `idx` baris lain tidak
+# dinomori ulang, `modified` induk tetap. Hapus induk: `delete_from_table` menghapus baris child lewat `parent`/
+# `parenttype`; `data` Deleted Document memuat `items`. KT Parent dibuat lewat v2 ber-`name` (counter `''` tidak
+# tersentuh), baris child juga ber-`name` sehingga urutan dan `idx` deterministik.
+name: write/delete/child_rows
+as: Administrator
+milestone: M3
+vars:
+  t: "e2e-${uniq}-dcr"
+steps:
+  - name: KT Parent dengan lima baris
+    request:
+      method: POST
+      path: /api/v2/document/KT Parent
+      json:
+        name: "${t}-p"
+        title: "${t}-p"
+        items:
+          - { name: "${t}-c1", item: "${t}-i1", qty: 1 }
+          - { name: "${t}-c2", item: "${t}-i2", qty: 2 }
+          - { name: "${t}-c3", item: "${t}-i3", qty: 3 }
+          - { name: "${t}-c4", item: "${t}-i4", qty: 4 }
+          - { name: "${t}-c5", item: "${t}-i5", qty: 5 }
+    expect_same: [status, body]
+
+  - name: v2 DELETE baris child lewat induk (idx dinomori ulang, Version removed)
+    request: { method: DELETE, path: "/api/v2/document/KT Child/${t}-c2" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Child, where: "parent = '${t}-p'", settle: 5000 }
+      - { table: tabKT Parent, where: "name = '${t}-p'", settle: 5000 }
+      - { table: tabVersion, where: "ref_doctype = 'KT Parent' and docname = '${t}-p'", settle: 5000 }
+      - { table: tabDeleted Document, where: "deleted_name like '${t}-%'", settle: 5000 }
+
+  - name: frappe.client.delete baris child lewat induk
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      json: { doctype: KT Child, name: "${t}-c3" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Child, where: "parent = '${t}-p'", settle: 5000 }
+      - { table: tabVersion, where: "ref_doctype = 'KT Parent' and docname = '${t}-p'", settle: 5000 }
+
+  - name: v1 DELETE baris child langsung (idx bolong, induk tidak berubah)
+    request: { method: DELETE, path: "/api/resource/KT Child/${t}-c4" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Child, where: "parent = '${t}-p'", settle: 5000 }
+      - { table: tabKT Parent, where: "name = '${t}-p'", settle: 5000 }
+      - { table: tabVersion, where: "ref_doctype = 'KT Parent' and docname = '${t}-p'", settle: 5000 }
+      - { table: tabDeleted Document, where: "deleted_doctype = 'KT Child' and deleted_name = '${t}-c4'", settle: 5000 }
+      - { table: tabComment, where: "comment_type = 'Deleted' and subject = 'KT Child ${t}-c4'", settle: 5000 }
+
+  - name: v2 DELETE baris child tidak ada (404)
+    request: { method: DELETE, path: "/api/v2/document/KT Child/${t}-c2" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: v1 DELETE baris child tidak ada (404)
+    request: { method: DELETE, path: "/api/resource/KT Child/${t}-c3" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: v1 DELETE induk, baris child sisa ikut terhapus
+    request: { method: DELETE, path: "/api/resource/KT Parent/${t}-p" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Parent, where: "name = '${t}-p'", settle: 5000 }
+      - { table: tabKT Child, where: "parent = '${t}-p' or name like '${t}-%'", settle: 5000 }
+      - { table: tabVersion, where: "ref_doctype = 'KT Parent' and docname = '${t}-p'", settle: 5000 }
+      - { table: tabDeleted Document, where: "deleted_doctype = 'KT Parent' and deleted_name = '${t}-p'", settle: 5000 }
+      - { table: tabComment, where: "comment_type = 'Deleted' and subject = 'KT Parent ${t}-p'", settle: 5000 }

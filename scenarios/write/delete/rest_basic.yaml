@@ -1,0 +1,97 @@
+# Hapus lewat tiga pintu (FR-DOC-11, FR-API-1/2/3; tahap S12, docs/m3/delete.md 2.12). `api/v1.py: delete_doc` ->
+# `frappe.delete_doc(doctype, name, ignore_missing=False)`, `http_status_code = 202`, "ok"; `api/v2.py: delete_doc` ->
+# `client.py: delete_doc` (non-child -> `frappe.delete_doc(..., ignore_missing=False)`) lalu 202 "ok";
+# `frappe.client.delete` mengembalikan None (200 `{}`). `model/delete_doc.py: delete_doc`: baris induk dihapus,
+# `add_to_deleted_document` (Deleted Document, `data` = `frappe.as_json(doc.as_dict())`), `insert_feed` (Comment
+# `Deleted`, `subject` "<doctype> <name>"), job `delete_dynamic_links` setelah commit (DEV-29). Nama tidak ada ->
+# `DoesNotExistError` (404); DocType tidak ada -> `get_meta` `DoesNotExistError` "DocType ... not found".
+# Lewat Karat: v1 memakai `karat_doc::delete::delete_doc` (S13); v2 dan `frappe.client.delete` non-child menunggu
+# sambungan G3 (`client_write::delete_doc`, STUB S-HTTP-02).
+name: write/delete/rest_basic
+as: Administrator
+milestone: M3
+vars:
+  t: "e2e-${uniq}-delb"
+steps:
+  - name: v1 insert KT Simple
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${t}-1", qty: 1 }
+    expect_same: [status, body]
+    capture: { a: body.data.name }
+
+  - name: v1 DELETE (202 ok), Deleted Document dan feed Comment
+    request: { method: DELETE, path: "/api/resource/KT Simple/${a}" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${a}'", settle: 5000 }
+      - { table: tabDeleted Document, where: "deleted_doctype = 'KT Simple' and deleted_name = '${a}'", settle: 5000 }
+      - table: tabComment
+        where: "comment_type = 'Deleted' and reference_doctype = 'KT Simple' and subject = 'KT Simple ${a}'"
+        settle: 5000
+
+  - name: v1 DELETE lagi (404)
+    request: { method: DELETE, path: "/api/resource/KT Simple/${a}" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: v2 DELETE tidak ada (404)
+    request: { method: DELETE, path: "/api/v2/document/KT Simple/${a}" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: frappe.client.delete tidak ada (404)
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      json: { doctype: KT Simple, name: "${a}" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: v1 DELETE DocType tidak ada (404)
+    request: { method: DELETE, path: "/api/resource/KT Tidak Ada/${a}" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: v1 insert KT Simple kedua
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${t}-2", qty: 2, status: Closed }
+    expect_same: [status, body]
+    capture: { b: body.data.name }
+
+  - name: frappe.client.delete (200 kosong)
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      json: { doctype: KT Simple, name: "${b}" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${b}'", settle: 5000 }
+      - { table: tabDeleted Document, where: "deleted_doctype = 'KT Simple' and deleted_name = '${b}'", settle: 5000 }
+      - table: tabComment
+        where: "comment_type = 'Deleted' and reference_doctype = 'KT Simple' and subject = 'KT Simple ${b}'"
+        settle: 5000
+
+  - name: v1 insert KT Simple ketiga
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${t}-3", qty: 3 }
+    expect_same: [status, body]
+    capture: { c: body.data.name }
+
+  - name: v2 DELETE (202 ok)
+    request: { method: DELETE, path: "/api/v2/document/KT Simple/${c}" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${c}'", settle: 5000 }
+      - { table: tabDeleted Document, where: "deleted_doctype = 'KT Simple' and deleted_name = '${c}'", settle: 5000 }
+      - table: tabComment
+        where: "comment_type = 'Deleted' and reference_doctype = 'KT Simple' and subject = 'KT Simple ${c}'"
+        settle: 5000
+
+  - name: frappe.client.delete lewat GET ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.client.delete
+      query: { doctype: KT Simple, name: "${c}" }
+    expect_same: [status, error_shape, body]

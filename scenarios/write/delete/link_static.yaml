@@ -1,0 +1,139 @@
+# Cek link statis saat hapus (FR-DOC-11; tahap S12, docs/m3/delete.md 2.3, 2.5). `model/delete_doc.py:
+# check_if_doc_is_linked`: field Link ke DocType yang dihapus dari `get_link_fields` (Link biasa dan Link di tabel
+# child), tanpa filter `docstatus` untuk Delete; baris child dilaporkan lewat induknya (tanpa nomor baris).
+# `raise_link_exists_exception` -> 417 `LinkExistsError` "Cannot delete or cancel because {dt} {link} is linked with
+# {dt2} {link2} {row}" (spasi di akhir bila tanpa baris). Pesan sama lewat `frappe.client.delete`, v1, dan v2. KT
+# Parent (`format:KTP-{#####}`) dibuat lewat v2 ber-`name` (`flags.name_set`), jadi counter `''` tidak tersentuh;
+# hapusnya hanya membaca `tabSeries` (`revert_series_if_last`, kunci `format:...` tidak ada). KT Types (Prompt) diberi
+# nama dari `${uniq}`.
+name: write/delete/link_static
+as: Administrator
+milestone: M3
+vars:
+  t: "e2e-${uniq}-dls"
+steps:
+  - name: KT Simple target
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-s", title: "${t}-s" }
+    expect_same: [status, body]
+
+  - name: KT Parent merujuk lewat field simple
+    request:
+      method: POST
+      path: /api/v2/document/KT Parent
+      json:
+        name: "${t}-p"
+        title: "${t}-p"
+        simple: "${t}-s"
+        items:
+          - { item: "${t}-i1", qty: 1 }
+    expect_same: [status, body]
+
+  - name: frappe.client.delete ter-link (417)
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      json: { doctype: KT Simple, name: "${t}-s" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: v1 DELETE ter-link (417)
+    request: { method: DELETE, path: "/api/resource/KT Simple/${t}-s" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: v2 DELETE ter-link (417), dokumen tetap
+    request: { method: DELETE, path: "/api/v2/document/KT Simple/${t}-s" }
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${t}-s'", settle: 5000 }
+      - { table: tabDeleted Document, where: "deleted_name like '${t}-%'", settle: 5000 }
+
+  - name: hapus KT Parent beserta baris child
+    request: { method: DELETE, path: "/api/resource/KT Parent/${t}-p" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Parent, where: "name = '${t}-p'", settle: 5000 }
+      - { table: tabKT Child, where: "parent = '${t}-p'", settle: 5000 }
+      - { table: tabSeries, where: "name in ('', 'format:KTP-{#####}')", settle: 5000 }
+      - { table: tabDeleted Document, where: "deleted_doctype = 'KT Parent' and deleted_name = '${t}-p'", settle: 5000 }
+
+  - name: target tanpa link terhapus
+    request: { method: DELETE, path: "/api/resource/KT Simple/${t}-s" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${t}-s'", settle: 5000 }
+
+  - name: KT Simple kedua
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-s2", title: "${t}-s2" }
+    expect_same: [status, body]
+
+  - name: KT Types merujuk lewat ref_simple
+    request:
+      method: POST
+      path: /api/resource/KT Types
+      json: { name: "${t}-k1", title: "${t}-k1", ref_simple: "${t}-s2" }
+    expect_same: [status, body]
+
+  - name: hapus yang dirujuk KT Types (417)
+    request: { method: DELETE, path: "/api/resource/KT Simple/${t}-s2" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: KT Simple ketiga
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-s3", title: "${t}-s3" }
+    expect_same: [status, body]
+
+  - name: KT Types merujuk dari baris child tags
+    request:
+      method: POST
+      path: /api/resource/KT Types
+      json:
+        name: "${t}-k2"
+        title: "${t}-k2"
+        tags:
+          - { simple: "${t}-s3" }
+    expect_same: [status, body]
+
+  - name: hapus yang dirujuk baris child (417, dilaporkan lewat induk)
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      json: { doctype: KT Simple, name: "${t}-s3" }
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Types Tag, where: "parent = '${t}-k2'", settle: 5000 }
+
+  - name: bersihkan KT Types pertama
+    request: { method: DELETE, path: "/api/resource/KT Types/${t}-k1" }
+    expect_same: [status, body, raw]
+
+  - name: bersihkan KT Types kedua beserta tags
+    request: { method: DELETE, path: "/api/resource/KT Types/${t}-k2" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Types, where: "name like '${t}-%'", settle: 5000 }
+      - { table: tabKT Types Tag, where: "parent = '${t}-k2'", settle: 5000 }
+
+  - name: bersihkan KT Simple kedua
+    request: { method: DELETE, path: "/api/resource/KT Simple/${t}-s2" }
+    expect_same: [status, body, raw]
+
+  - name: bersihkan KT Simple ketiga
+    request: { method: DELETE, path: "/api/resource/KT Simple/${t}-s3" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name like '${t}-%'", settle: 5000 }
+      - table: tabDeleted Document
+        where: "deleted_name like '${t}-%'"
+        columns: [deleted_name, deleted_doctype, owner, restored]
+        settle: 5000
+      - table: tabComment
+        where: "comment_type = 'Deleted' and subject like '% ${t}-%'"
+        columns: [comment_type, reference_doctype, subject, comment_email, owner]
+        settle: 5000

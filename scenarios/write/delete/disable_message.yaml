@@ -1,0 +1,88 @@
+# Varian pesan "You can disable" (FR-DOC-11; tahap S12, fixture v3, docs/m3/delete.md 2.5). `model/delete_doc.py:
+# delete_doc`: `LinkExistsError` dari `check_if_doc_is_linked`/`check_if_doc_is_dynamically_linked` ditangkap; bila
+# meta DocType yang dihapus punya field `enabled` atau `disabled` (KT Disable), `frappe.throw("You can disable this
+# {0} instead of deleting it.", LinkExistsError)`. Pesan link asli sudah masuk `message_log` lewat `frappe.throw`
+# pertama, jadi `_server_messages` memuat dua pesan. Nilai `disabled` tidak berpengaruh. Perujuk statis (KT Ref Doc
+# `ref_disable`) dan dinamis (KT Types `ref_doctype`/`ref_name`). Nama dari `${uniq}` lewat v2 ber-`name`.
+name: write/delete/disable_message
+as: Administrator
+milestone: M3
+vars:
+  t: "e2e-${uniq}-ddm"
+steps:
+  - name: KT Disable
+    request:
+      method: POST
+      path: /api/v2/document/KT Disable
+      json: { name: "${t}-d", title: "${t}-d" }
+    expect_same: [status, body]
+
+  - name: KT Ref Doc draft merujuk lewat ref_disable
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json: { name: "${t}-r", title: "${t}-r", ref_disable: "${t}-d" }
+    expect_same: [status, body]
+
+  - name: v1 DELETE ter-link, dua pesan (417)
+    request: { method: DELETE, path: "/api/resource/KT Disable/${t}-d" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: frappe.client.delete ter-link (417)
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      json: { doctype: KT Disable, name: "${t}-d" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: KT Disable dinonaktifkan
+    request:
+      method: PUT
+      path: "/api/v2/document/KT Disable/${t}-d"
+      json: { disabled: 1 }
+    expect_same: [status, body]
+
+  - name: v2 DELETE yang sudah nonaktif tetap ditolak (417)
+    request: { method: DELETE, path: "/api/v2/document/KT Disable/${t}-d" }
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Disable, where: "name = '${t}-d'", settle: 5000 }
+
+  - name: KT Disable kedua
+    request:
+      method: POST
+      path: /api/v2/document/KT Disable
+      json: { name: "${t}-d2", title: "${t}-d2" }
+    expect_same: [status, body]
+
+  - name: KT Types merujuk dinamis
+    request:
+      method: POST
+      path: /api/resource/KT Types
+      json: { name: "${t}-k", title: "${t}-k", ref_doctype: KT Disable, ref_name: "${t}-d2" }
+    expect_same: [status, body]
+
+  - name: hapus yang dirujuk dinamis (417, pesan disable)
+    request: { method: DELETE, path: "/api/resource/KT Disable/${t}-d2" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: bersihkan KT Ref Doc
+    request: { method: DELETE, path: "/api/resource/KT Ref Doc/${t}-r" }
+    expect_same: [status, body, raw]
+
+  - name: bersihkan KT Types
+    request: { method: DELETE, path: "/api/resource/KT Types/${t}-k" }
+    expect_same: [status, body, raw]
+
+  - name: KT Disable tanpa perujuk terhapus
+    request: { method: DELETE, path: "/api/resource/KT Disable/${t}-d" }
+    expect_same: [status, body, raw]
+
+  - name: KT Disable kedua terhapus
+    request: { method: DELETE, path: "/api/resource/KT Disable/${t}-d2" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Disable, where: "name like '${t}-%'", settle: 5000 }
+      - { table: tabKT Ref Doc, where: "name like '${t}-%'", settle: 5000 }
+      - { table: tabKT Types, where: "name like '${t}-%'", settle: 5000 }
+      - { table: tabDeleted Document, where: "deleted_name like '${t}-%'", settle: 5000 }
