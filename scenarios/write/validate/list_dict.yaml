@@ -1,0 +1,376 @@
+# Nilai list/dict sebagai nilai kolom (FR-DOC-1, FR-DOC-6, K13; sisa S-DOC-07). Upstream meneruskan nilai apa adanya ke
+# mysqlclient 2.2.7 (`model/document.py:db_insert`/`db_update`/`update_child_table`, `database/database.py:Database.sql`):
+# `connection.literal` merender list `(a,b)` (`_tuple_literal`) dan menolak dict (`database/mariadb/mysqlclient.py:
+# escape_dict`: `TypeError: dict can not be used as parameter`). List satu elemen `(x)` = `x` (tersimpan, dokumen di
+# memori tetap list), list kosong `()` 1064 dengan teks `near` MariaDB (`%-.80T`) dan log `Syntax error in query` di
+# `_debug_messages`, list banyak elemen 1241. Field DocField list ditolak lebih dulu oleh `get_valid_dict` (`Value for
+# X cannot be a list`), jadi list lewat kolom standar `idx` dan nama baris. Nama baris child list/dict masuk query
+# DELETE pypika (`notin`: list `[a,b]`, dict `str(dict)` inline) lalu `cursors.py:_mogrify` (`query % params` CPython):
+# 1064, `not enough arguments for format string`, `KeyError`, `%d format`, `OverflowError`. Nama baris `[]` falsy
+# (`_init_child` memberi `__islocal`): baris lama dihapus dan diinsert ulang dengan nama hash baru. KT Single tidak
+# di sini (butuh `isolation: reset`); diuji `crates/karat-doc/tests/list_dict_db.rs`.
+name: write/validate/list_dict
+as: Administrator
+milestone: M3
+vars:
+  t: "e2e-${uniq}-ld"
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: KT Simple idx [5] tersimpan 5
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Simple, name: new-kt-simple-ld1, __islocal: 1, __unsaved: 1, title: "${t}-1", idx: [5] }
+        action: Save
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "title = '${t}-1'", columns: [name, idx, title, notes] }
+
+  - name: KT Simple idx [] 1064 dengan log Syntax error in query
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Simple, name: new-kt-simple-ld2, __islocal: 1, __unsaved: 1, title: "${t}-2", idx: [] }
+        action: Save
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "title = '${t}-2'" }
+
+  - name: KT Simple idx [1, 2] 1241
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Simple, name: new-kt-simple-ld3, __islocal: 1, __unsaved: 1, title: "${t}-3", idx: [1, 2] }
+        action: Save
+    expect_same: [status, body]
+
+  - name: KT Simple notes dict TypeError
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Simple, name: new-kt-simple-ld4, __islocal: 1, __unsaved: 1, title: "${t}-4", notes: { a: 1 } }
+        action: Save
+    expect_same: [status, body]
+
+  - name: KT Simple idx [] dengan emoji dan karakter kontrol di teks near
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Simple
+          name: new-kt-simple-ld5
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}-5"
+          idx: []
+          notes: "\U0001F600\x01 tab\t\U0001F600\x01 tab\t\U0001F600\x01 tab\t"
+        action: Save
+    expect_same: [status, body]
+
+  - name: KT Simple dict mendahului list kosong
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: KT Simple, name: new-kt-simple-ld6, __islocal: 1, __unsaved: 1, title: "${t}-6", idx: [], secret_note: { a: 1 } }
+        action: Save
+    expect_same: [status, body]
+
+  - name: KT Ref Doc baris idx [4] tersimpan 4
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Ref Doc
+          name: new-kt-ref-doc-ld1
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}-r"
+          items:
+            - { docstatus: 0, doctype: KT Ref Doc Item, name: new-kt-ref-doc-item-ld1, __islocal: 1, __unsaved: 1, parent: new-kt-ref-doc-ld1, parentfield: items, parenttype: KT Ref Doc, idx: 1, note: a }
+            - { docstatus: 0, doctype: KT Ref Doc Item, name: new-kt-ref-doc-item-ld2, __islocal: 1, __unsaved: 1, parent: new-kt-ref-doc-ld1, parentfield: items, parenttype: KT Ref Doc, idx: [4], note: b }
+        action: Save
+    expect_same: [status, body]
+    capture:
+      n: body.docs[0].name
+      c: body.docs[0].creation
+      m: body.docs[0].modified
+      r1: "body.docs[0].items[0].name"
+      r2: "body.docs[0].items[1].name"
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent = '${n}'", columns: [name, idx, note, parent, parentfield] }
+
+  - name: KT Ref Doc baris note dict TypeError
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Ref Doc
+          name: new-kt-ref-doc-ld2
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}-r2"
+          items:
+            - { docstatus: 0, doctype: KT Ref Doc Item, name: new-kt-ref-doc-item-ld3, __islocal: 1, __unsaved: 1, parent: new-kt-ref-doc-ld2, parentfield: items, parenttype: KT Ref Doc, idx: 1, note: { a: 1 } }
+        action: Save
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Ref Doc, where: "title = '${t}-r2'" }
+
+  - name: nama baris list di DELETE pypika 1064
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m}"
+          modified_by: Administrator
+          docstatus: 0
+          idx: 0
+          title: "${t}-r"
+          doctype: KT Ref Doc
+          __unsaved: 1
+          items:
+            - { name: ["${r1}"], owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 1, note: a, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+            - { name: "${r2}", owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 2, note: b, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+        action: Save
+    expect_same: [status, body]
+
+  - name: nama baris dict dengan persen tunggal
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m}"
+          modified_by: Administrator
+          docstatus: 0
+          idx: 0
+          title: "${t}-r"
+          doctype: KT Ref Doc
+          __unsaved: 1
+          items:
+            - { name: { a: "50%" }, owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 1, note: a, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+            - { name: "${r2}", owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 2, note: b, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+        action: Save
+    expect_same: [status, body]
+
+  - name: nama baris dict dengan kunci format param1
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m}"
+          modified_by: Administrator
+          docstatus: 0
+          idx: 0
+          title: "${t}-r"
+          doctype: KT Ref Doc
+          __unsaved: 1
+          items:
+            - { name: { a: "%(param1)s" }, owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 1, note: a, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+            - { name: "${r2}", owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 2, note: b, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+        action: Save
+    expect_same: [status, body]
+
+  - name: nama baris dict dengan kunci format tak dikenal KeyError
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m}"
+          modified_by: Administrator
+          docstatus: 0
+          idx: 0
+          title: "${t}-r"
+          doctype: KT Ref Doc
+          __unsaved: 1
+          items:
+            - { name: { a: "%(zz)s" }, owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 1, note: a, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+            - { name: "${r2}", owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 2, note: b, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+        action: Save
+    expect_same: [status, body]
+
+  - name: nama baris dict %(param1)d
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m}"
+          modified_by: Administrator
+          docstatus: 0
+          idx: 0
+          title: "${t}-r"
+          doctype: KT Ref Doc
+          __unsaved: 1
+          items:
+            - { name: { a: "%(param1)d" }, owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 1, note: a, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+            - { name: "${r2}", owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 2, note: b, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+        action: Save
+    expect_same: [status, body]
+
+  - name: nama baris dict dengan konversi byte non-ASCII OverflowError
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m}"
+          modified_by: Administrator
+          docstatus: 0
+          idx: 0
+          title: "${t}-r"
+          doctype: KT Ref Doc
+          __unsaved: 1
+          items:
+            - { name: { a: "%(param1)é" }, owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 1, note: a, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+            - { name: "${r2}", owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 2, note: b, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+        action: Save
+    expect_same: [status, body]
+
+  - name: baris idx [1, 2] di UPDATE baris 1241
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m}"
+          modified_by: Administrator
+          docstatus: 0
+          idx: 0
+          title: "${t}-r"
+          doctype: KT Ref Doc
+          __unsaved: 1
+          items:
+            - { name: "${r1}", owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: [1, 2], note: a, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+            - { name: "${r2}", owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 2, note: b, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+        action: Save
+    expect_same: [status, body]
+
+  - name: induk idx [] di UPDATE induk 1064
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m}"
+          modified_by: Administrator
+          docstatus: 0
+          idx: []
+          title: "${t}-r"
+          doctype: KT Ref Doc
+          __unsaved: 1
+          items:
+            - { name: "${r1}", owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 1, note: a, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+            - { name: "${r2}", owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 2, note: b, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+        action: Save
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent = '${n}'", columns: [name, idx, note] }
+
+  - name: baris idx [7] tersimpan 7
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m}"
+          modified_by: Administrator
+          docstatus: 0
+          idx: 0
+          title: "${t}-r"
+          doctype: KT Ref Doc
+          __unsaved: 1
+          items:
+            - { name: "${r1}", owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: [7], note: a, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+            - { name: "${r2}", owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 2, note: b, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+        action: Save
+    expect_same: [status, body]
+    capture: { m2: "body.docs[0].modified" }
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent = '${n}'", columns: [name, idx, note] }
+
+  - name: nama baris [] falsy diinsert ulang dengan nama baru
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m2}"
+          modified_by: Administrator
+          docstatus: 0
+          idx: 0
+          title: "${t}-r"
+          doctype: KT Ref Doc
+          __unsaved: 1
+          items:
+            - { name: [], owner: Administrator, creation: "${c}", modified: "${m2}", modified_by: Administrator, docstatus: 0, idx: 1, note: a, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+            - { name: "${r2}", owner: Administrator, creation: "${c}", modified: "${m2}", modified_by: Administrator, docstatus: 0, idx: 2, note: b, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+        action: Save
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent = '${n}'", columns: [name, idx, note] }
