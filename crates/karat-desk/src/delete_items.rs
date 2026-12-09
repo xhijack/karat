@@ -1,8 +1,10 @@
 //! `frappe/desk/reportview.py:delete_items` (hapus massal Desk, docs/m3/delete.md 2.13): `items` (JSON) diurutkan
 //! terbalik; lebih dari 10 item di-enqueue ke `delete_bulk` (D-4 S-DESK-01 sampai M4), selain itu `delete_bulk`
-//! langsung (commit per item, rekursi untuk yang gagal).
+//! langsung lewat [`karat_doc::delete::delete_bulk`] (commit per item, rekursi untuk yang gagal). `doctype` kosong dan
+//! item selain teks/bilangan bulat juga D-4 S-DESK-01 (Desk selalu mengirim `doctype` dan daftar nama).
 
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult};
+use karat_doc::delete;
 use karat_http::{Args, MethodResult, MethodSpec, Registry};
 use serde_json::Value as Json;
 use std::cmp::Ordering;
@@ -101,6 +103,30 @@ fn sorted_reverse(items: &Json) -> FrappeResult<Vec<Json>> {
     Ok(out)
 }
 
+/// Nama item untuk `delete_bulk`: teks apa adanya, bilangan bulat lewat `str()` (DocType autoincrement; nama di kolom
+/// `bigint` cocok dengan teks). Tipe lain (None, float, bool, list, dict) `None`: `frappe.delete_doc(doctype, d)`
+/// memperlakukannya khusus (None = tanpa hapus, list = beberapa nama, float tidak bisa diiterasi).
+fn bulk_name(item: &Json) -> Option<String> {
+    match item {
+        Json::String(s) => Some(s.clone()),
+        Json::Number(n) if n.is_i64() || n.is_u64() => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+/// Item yang gagal dihapus dikembalikan dengan nilai aslinya (`undeleted_items.append(d)`).
+fn original_items(undeleted: &[String], items: &[(String, Json)]) -> Vec<Json> {
+    undeleted
+        .iter()
+        .map(|u| {
+            items
+                .iter()
+                .find(|(n, _)| n == u)
+                .map_or_else(|| Json::String(u.clone()), |(_, j)| j.clone())
+        })
+        .collect()
+}
+
 /// `@frappe.whitelist(methods=["POST", "DELETE"]) def delete_items()` (argumen dari `frappe.form_dict`).
 fn delete_items<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
@@ -114,12 +140,28 @@ fn delete_items<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult
                 items.len()
             )));
         }
-        // M3 G3: sambung delete S12 (`karat_doc::delete::delete_bulk(ctx, doctype, items)`, hasil = item gagal).
-        // STUB S-HTTP-02: sampai disambung, `delete_bulk` dijawab D-4.
-        let _ = doctype;
-        Err(FrappeError::not_implemented(
-            "frappe.desk.reportview.delete_bulk (frappe.delete_doc)",
-        ))
+        let Some(doctype) = doctype.as_str().filter(|d| !d.is_empty()) else {
+            // STUB S-DESK-01: `doctype` kosong: `frappe.delete_doc(None, d)` membaca `dt`/`dn` dari `form_dict`.
+            return Err(FrappeError::not_implemented(
+                "delete_items tanpa doctype (frappe.delete_doc membaca dt/dn dari form_dict)",
+            ));
+        };
+        let mut named = Vec::with_capacity(items.len());
+        for item in items {
+            let Some(name) = bulk_name(&item) else {
+                // STUB S-DESK-01: item bukan teks/bilangan bulat (`frappe.delete_doc(doctype, d)` dengan None, float,
+                // bool, list, atau dict).
+                return Err(FrappeError::not_implemented(format!(
+                    "delete_items item bertipe {}",
+                    karat_db::query::py::type_name(&item)
+                )));
+            };
+            named.push((name, item));
+        }
+        let names = named.iter().map(|(n, _)| n.clone()).collect();
+        // `delete_bulk(doctype, items)`: commit per item, item gagal di-rollback lalu dicoba ulang (`karat_doc::delete`).
+        let undeleted = delete::delete_bulk(ctx, doctype, names).await?;
+        Ok(Some(Json::Array(original_items(&undeleted, &named))))
     })
 }
 
@@ -155,6 +197,22 @@ mod tests {
             sorted_reverse(&json!(5)).err().map(|e| e.exception_line()),
             Some("TypeError: 'int' object is not iterable".into())
         );
+    }
+
+    #[test]
+    fn nama_item_bulk() {
+        assert_eq!(bulk_name(&json!("a")), Some("a".into()));
+        assert_eq!(bulk_name(&json!(5)), Some("5".into()));
+        assert_eq!(bulk_name(&json!(5.0)), None);
+        assert_eq!(bulk_name(&json!(true)), None);
+        assert_eq!(bulk_name(&Json::Null), None);
+        assert_eq!(bulk_name(&json!(["a"])), None);
+        let named = vec![("7".to_owned(), json!(7)), ("x".to_owned(), json!("x"))];
+        assert_eq!(
+            original_items(&["7".to_owned(), "x".to_owned()], &named),
+            vec![json!(7), json!("x")]
+        );
+        assert!(original_items(&[], &named).is_empty());
     }
 
     #[test]

@@ -10,6 +10,7 @@
 use crate::form::load::restore_masked;
 use crate::rest::{self, DocTarget};
 use karat_core::{BoxFuture, Ctx, Document, ExcType, FrappeError, FrappeResult, Value};
+use karat_doc::delete::{self, DeleteOpts};
 use karat_doc::{AsDict, DocState, child, lifecycle, perm_write, pyval, shadow};
 use karat_http::{Args, Atom, MethodResult, MethodSpec, Param, ParamType, Registry};
 use serde_json::{Map, Value as Json, json};
@@ -469,15 +470,15 @@ fn set_value<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
 /// `parent.save()`, `idx` dinomori ulang, `on_update` induk jalan); selain itu `frappe.delete_doc(doctype, name,
 /// ignore_missing=False)`.
 pub async fn delete_doc(ctx: &mut Ctx, doctype: &str, name: &Json) -> FrappeResult<()> {
-    let meta = karat_meta::get_meta(ctx, doctype)
-        .await
-        .map_err(FrappeError::from)?;
-    if !(meta.name == doctype && meta.istable()) {
-        // M3 G3: sambung delete S12 (`frappe.delete_doc(doctype, name, ignore_missing=False)` lewat
-        // `karat_doc::delete`). STUB S-HTTP-02: sampai disambung, hapus dokumen non-child dijawab D-4.
-        return Err(FrappeError::not_implemented(format!(
-            "frappe.client.delete {doctype} (frappe.delete_doc)"
-        )));
+    if !is_table(ctx, Some(&Json::String(doctype.to_owned()))).await? {
+        // `frappe.delete_doc(doctype, name, ignore_missing=False)`: DocType tak dikenal -> `DoesNotExistError` dari
+        // `is_virtual_doctype` (`get_meta`) di dalamnya.
+        let opts = DeleteOpts {
+            ignore_missing: false,
+            ..DeleteOpts::default()
+        };
+        delete::delete_doc(ctx, doctype, &name_value(name), &opts).await?;
+        return Ok(());
     }
     let Some(row) =
         child_row_parent(ctx, doctype, name, &["parenttype", "parent", "parentfield"]).await?
