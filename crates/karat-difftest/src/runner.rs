@@ -14,7 +14,8 @@
 //! - `${uniq}` per eksekusi skenario: sama di kedua sisi oracle vs Karat, `<uniq>a`/`<uniq>b` pada self-check dan
 //!   keduanya disamarkan `<UNIQ>` di kedua sisi.
 //! - Masker nilai per sisi: `sha256(sid)` `<SID_HASH>`, IP klien `<CLIENT_IP>` (dipelajari dari `tabUser.last_ip`
-//!   setelah login setup bila skenario punya `db_check`), nama DB `<DB>`. Dump `db_check` ikut dimasker.
+//!   setelah login setup bila skenario punya `db_check` atau dbdiff; skenario Guest/token memakai IP terakhir yang
+//!   dipelajari sisi itu), nama DB `<DB>`. Dump `db_check` ikut dimasker.
 //! - `volatile` (hanya self-check, atau `DIFFTEST_VOLATILE=always`): kecocokan regex skenario → `<Sn>`.
 //! - `db_check.settle`: tunggu antrean job RQ oracle idle (hanya baca, `docker compose exec redis-queue`), lalu
 //!   ulang dump sampai kedua sisi sama atau batas waktu habis.
@@ -382,6 +383,10 @@ pub struct Runner {
     pristine: Option<dbdiff::Pristine>,
     /// Rekaman fase sisi saat self-check berurutan sedang dibandingkan.
     replay: Option<Replay>,
+    /// IP klien terakhir yang dipelajari per sisi (`tabUser.last_ip` user skenario setelah login setup). IP klien tetap
+    /// selama run (oracle: gateway docker, Karat: `127.0.0.1`), jadi skenario tanpa login setup (Guest, token API)
+    /// memakai IP ini untuk `last_ip` user lain yang ditulis login skenario sebelumnya (Gerbang 3).
+    client_ips: [Option<String>; 2],
 }
 
 /// Dump `db_check` terekam per `(langkah, db_check)`.
@@ -423,6 +428,7 @@ impl Runner {
             admin: None,
             pristine: None,
             replay: None,
+            client_ips: [None, None],
         }
     }
 
@@ -536,9 +542,10 @@ impl Runner {
                 report.setup_error = Some(errs.join("; "));
                 return report;
             }
-            if dbdiff || sc.steps.iter().any(|s| !s.db_check.is_empty()) {
-                self.learn_client_ip(&mut sides, sc.user()).await;
-            }
+        }
+        if dbdiff || sc.steps.iter().any(|s| !s.db_check.is_empty()) {
+            let user = (sc.user() != "Guest").then(|| sc.user());
+            self.learn_client_ip(&mut sides, user).await;
         }
         let mut snaps: [Option<Result<Option<Snapshot>, String>>; 2] = [None, None];
         if dbdiff {
@@ -803,7 +810,12 @@ impl Runner {
             if let Some(resp) = &rec.login {
                 side.absorb_cookies(resp);
             }
+        }
+        for (i, (side, rec)) in sides.iter_mut().zip([&ra, &rb]).enumerate() {
             if let Some(ip) = &rec.ip {
+                self.client_ips[i] = Some(ip.clone());
+            }
+            if let Some(ip) = &self.client_ips[i] {
                 side.add_value_mask(ip, "<CLIENT_IP>", Bound::Ip);
             }
         }
@@ -1421,11 +1433,18 @@ impl Runner {
 
     /// H2: IP klien tiap sisi dari `tabUser.last_ip` user skenario (ditulis login setup:
     /// `sessions.py: update_user_metadata`) menjadi masker `<CLIENT_IP>`. Oracle melihat gateway docker, Karat
-    /// `127.0.0.1` (M2-D17). Gagal membaca DB diabaikan: `db_check` berikutnya melaporkannya sendiri.
-    async fn learn_client_ip(&mut self, sides: &mut [Side; 2], user: &str) {
+    /// `127.0.0.1` (M2-D17). Gagal membaca DB diabaikan: `db_check` berikutnya melaporkannya sendiri. Tanpa user
+    /// (skenario Guest/token) atau bila `last_ip` kosong, IP sisi yang dipelajari skenario sebelumnya dipakai
+    /// (`client_ips`).
+    async fn learn_client_ip(&mut self, sides: &mut [Side; 2], user: Option<&str>) {
         for (i, side) in sides.iter_mut().enumerate() {
-            if let Some(ip) = self.read_client_ip(i, user).await {
-                side.add_value_mask(&ip, "<CLIENT_IP>", Bound::Ip);
+            if let Some(user) = user
+                && let Some(ip) = self.read_client_ip(i, user).await
+            {
+                self.client_ips[i] = Some(ip);
+            }
+            if let Some(ip) = &self.client_ips[i] {
+                side.add_value_mask(ip, "<CLIENT_IP>", Bound::Ip);
             }
         }
     }
@@ -2369,6 +2388,86 @@ steps:
         .await;
         // IP klien (`tabUser.last_ip` setelah login), sha256(sid), dan nama DB di pesan 1146 tersamar per sisi.
         assert_eq!(statuses(&r), [StepStatus::Pass], "{:?}", r.steps[0].lines);
+    }
+
+    /// IP klien yang dipelajari skenario ber-login dipakai skenario Guest/token berikutnya (tanpa login setup):
+    /// `tabUser.last_ip` user lain yang ditulis login sebelumnya tersamar per sisi, nilai lain tetap dibandingkan.
+    #[tokio::test]
+    async fn client_ip_remembered_for_guest_scenarios() {
+        let admin = r#"
+name: write/harness/x
+as: Administrator
+milestone: M3
+steps:
+  - name: a
+    request: { method: GET, path: /x }
+    expect_same: [status]
+    db_check:
+      - { table: tabUser, where: "name = 'Administrator'", columns: [name, last_ip] }
+"#;
+        let guest = |extra: &str| {
+            format!(
+                r#"
+name: write/harness/y
+milestone: M3
+steps:
+  - name: a
+    request: {{ method: GET, path: /x }}
+    expect_same: [status]
+    db_check:
+      - {{ table: tabUser, where: "name = 'user_limited@example.com'{extra}", columns: [name, last_ip] }}
+"#
+            )
+        };
+        let db: FakeDb = Arc::new(|side, table, where_clause| {
+            assert_eq!(table, "tabUser");
+            let ip = if side == 0 { "10.0.2.1" } else { "127.0.0.1" };
+            let user = if where_clause.is_some_and(|w| w.contains("Administrator")) {
+                "Administrator"
+            } else {
+                "user_limited@example.com"
+            };
+            // Klausa ` and 1` menandai kasus IP berbeda nyata di sisi Karat.
+            let ip = if side == 1 && where_clause.is_some_and(|w| w.contains(" and 1")) {
+                "127.0.0.2"
+            } else {
+                ip
+            };
+            Ok(vec![drow(&[("name", Some(user)), ("last_ip", Some(ip))])])
+        });
+        let a = with_login(
+            "cccccccccc3333333333cccccccccc3333333333cccccccccc333333",
+            r#"{"message":"ok"}"#,
+        );
+        let b = with_login(
+            "dddddddddd4444444444dddddddddd4444444444dddddddddd444444",
+            r#"{"message":"ok"}"#,
+        );
+        let (mut r, rep) = run_with(
+            a,
+            b,
+            "write/harness/x",
+            admin,
+            false,
+            test_opts(Some(db), None),
+        )
+        .await;
+        assert_eq!(
+            statuses(&rep),
+            [StepStatus::Pass],
+            "{:?}",
+            rep.steps[0].lines
+        );
+        for (extra, want) in [("", StepStatus::Pass), ("' and 1 and '1", StepStatus::Fail)] {
+            let l = Loaded {
+                path: PathBuf::from("scenarios/write/harness/y.yaml"),
+                rel: "write/harness/y".into(),
+                scenario: serde_yaml_ng::from_str(&guest(extra)).unwrap(),
+                generated: false,
+            };
+            let rep = r.run(&l).await;
+            assert_eq!(statuses(&rep), [want], "{extra}: {:?}", rep.steps[0].lines);
+        }
     }
 
     const RESET_YAML: &str = r#"

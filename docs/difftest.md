@@ -223,9 +223,11 @@ Tiga tahap, sama untuk respons dan dump tabel:
    - M3 (tahap S3), nilai per sisi:
      - `${uniq}` self-check (kedua nilai) → `<UNIQ>`;
      - IP klien → `<CLIENT_IP>`. Nilainya dipelajari dari `tabUser.last_ip` user skenario setelah login setup
-       (`sessions.py: update_user_metadata`), hanya bila skenario punya `db_check`: oracle melihat gateway docker
-       (mis. `10.0.2.1`), Karat `127.0.0.1` (M2-D17). Berbatas: tetangga `[0-9A-Za-z.:]` memblok, jadi `10.0.2.15`
-       atau `10.0.2.1:8000` tidak tersentuh;
+       (`sessions.py: update_user_metadata`), hanya bila skenario punya `db_check` atau dbdiff: oracle melihat gateway
+       docker (mis. `10.0.2.1`), Karat `127.0.0.1` (M2-D17). Runner mengingat IP terakhir per sisi; skenario tanpa
+       login setup (Guest, token API) memakai IP itu, karena `last_ip` user lain yang ditulis login skenario sebelumnya
+       ikut terlihat di dbdiff (Gerbang 3: `write/lifecycle/limited_token`). Berbatas: tetangga `[0-9A-Za-z.:]`
+       memblok, jadi `10.0.2.15` atau `10.0.2.1:8000` tidak tersentuh;
      - nama DB sisi (dari `--oracle-db`/config site Karat) → `<DB>`, untuk pesan MariaDB yang memuatnya (1146
        `Table '<db>.tab…'`, 1292/4025 `` `<db>`.`tab…` ``; M3-D9). Berbatas identifier SQL.
    - `volatile` (hanya self-check; `DIFFTEST_VOLATILE=always` juga untuk oracle vs Karat): kecocokan regex skenario →
