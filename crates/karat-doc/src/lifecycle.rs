@@ -13,10 +13,11 @@ use crate::flags::Action;
 use crate::shadow;
 use crate::validate::{self, PyDatetime};
 use crate::{
-    DocState, child, db, defaults, docstatus, guard, links, load, naming, perm_write, pyval,
-    single, version,
+    DocState, backlinks, child, db, defaults, docstatus, guard, links, load, naming, perm_write,
+    pyval, single, version,
 };
 use karat_core::after_commit::{AfterCommit, Realtime};
+use karat_core::messages::MsgPrint;
 use karat_core::pyrepr::{PyArg, py_float_repr, py_str_exc_args};
 use karat_core::{Ctx, Document, ExcType, FrappeError, FrappeResult, Value};
 use serde_json::{Map, Value as Json, json};
@@ -475,7 +476,8 @@ async fn run_post_save_methods(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult
         }
         Some(Action::Cancel) => {
             run_method(ctx, st, Event::OnCancel).await?;
-            check_no_back_links_exist(st)?;
+            // M3 S12: backlinks::check_no_back_links_exist (dilewati bila `flags.ignore_links`).
+            backlinks::check_no_back_links_exist(ctx, st).await?;
         }
         Some(Action::UpdateAfterSubmit) => {
             run_method(ctx, st, Event::OnUpdateAfterSubmit).await?;
@@ -494,20 +496,6 @@ async fn run_post_save_methods(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult
     let doctype = st.doc.doctype.clone();
     currently_saving_remove(ctx, &doctype, &doc_name(&st.doc));
     Ok(())
-}
-
-/// `Document.check_no_back_links_exist()` setelah `on_cancel`.
-fn check_no_back_links_exist(st: &DocState) -> FrappeResult<()> {
-    if st.flags.ignore_links {
-        return Ok(());
-    }
-    // M3 S12: backlinks::check_no_back_links_exist (`check_if_doc_is_linked`/`..._dynamically_linked`
-    // method="Cancel").
-    // STUB S-DOC-04: cek back link saat cancel menunggu S12.
-    Err(FrappeError::not_implemented(format!(
-        "cancel {} (check_no_back_links_exist)",
-        st.doc.doctype
-    )))
 }
 
 /// `frappe.get_cached_value("User", user, "follow_created_documents")`.
@@ -542,11 +530,15 @@ async fn validate_amended_from(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()>
         .is_some_and(|v| matches!(v, Value::Int(2)));
     if !cancelled {
         // M3 S12: karat_core::urls::get_link_to_form untuk pesan "Amendment Not Allowed".
-        // STUB S-DOC-04: validate_amended_from untuk asal yang belum cancelled menunggu get_link_to_form (S12).
-        return Err(FrappeError::not_implemented(format!(
-            "amend {} dari dokumen yang belum cancelled",
-            st.doc.doctype
-        )));
+        let name = pyval::cstr(&amended_from);
+        let link = karat_core::urls::get_link_to_form(ctx, &st.doc.doctype, Some(&name), None);
+        return Err(ctx.throw_with(
+            MsgPrint::new(format!(
+                "{link} cannot be amended because it is not cancelled. Please cancel the document before creating an amendment."
+            ))
+            .title("Amendment Not Allowed")
+            .indicator("red"),
+        ));
     }
     let files = karat_db::sql(
         &mut ctx.db,

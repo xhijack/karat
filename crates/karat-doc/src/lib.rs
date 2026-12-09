@@ -18,12 +18,14 @@
 //! Kontrak M3 (`docs/m3/interfaces.md`): titik yang diisi tahap lain ditandai komentar `// M3 <tahap>: <fungsi>`.
 
 pub mod activity_log;
+pub mod backlinks;
 pub mod child;
 pub mod comment;
 pub mod controller;
 pub mod copy;
 pub mod db;
 pub mod defaults;
+pub mod delete;
 pub mod dispatch;
 pub mod doc_events;
 pub mod docstatus;
