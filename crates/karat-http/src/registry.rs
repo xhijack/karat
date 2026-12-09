@@ -315,6 +315,10 @@ pub struct MethodSpec {
     pub py_module: String,
     /// `fn.__qualname__` (default: segmen terakhir).
     pub py_name: String,
+    /// Fungsi tanpa `@frappe.whitelist` yang tetap bisa dipanggil lewat v1: `handler.py:execute_cmd` melewati
+    /// `is_whitelisted`/`is_valid_http_method` bila `method == run_doc_method`. Jalur lain (v2 `handle_rpc_call`)
+    /// menolaknya dengan 403 `not whitelisted` untuk semua user.
+    pub unchecked: bool,
 }
 
 impl std::fmt::Debug for MethodSpec {
@@ -340,7 +344,14 @@ impl MethodSpec {
             kwargs: false,
             py_module: module.to_owned(),
             py_name: name.to_owned(),
+            unchecked: false,
         }
+    }
+
+    /// Lihat [`MethodSpec::unchecked`] (`handler.py:execute_cmd`: `if method != run_doc_method`).
+    pub fn unchecked(mut self) -> Self {
+        self.unchecked = true;
+        self
     }
 
     /// `methods=[...]` (GET menambah QUERY).

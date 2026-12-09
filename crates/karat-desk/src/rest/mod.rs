@@ -192,23 +192,24 @@ pub fn not_whitelisted(ctx: &mut Ctx, module: &str, name: &str) -> FrappeError {
 
 /// `AttributeError` dari `frappe/__init__.py:is_whitelisted(<nilai atribut>)`: nilai bukan fungsi lolos `method not
 /// in whitelisted`, lalu pesan 403 membaca `method.__module__` (lalu `__name__`). Pesan per tipe Python diamati di
-/// oracle (8 Des 2026); tipe lain (JSON non-teks) D-4.
+/// oracle (8-9 Des 2026). List/dict (baris child, JSON dari dict klien) tidak bisa di-hash ([`unhashable`]).
 fn attr_not_function(method: &str, v: &Value) -> FrappeError {
     let (t, attr, hint) = match v {
         Value::Str(_) | Value::Json(Json::String(_)) => ("str", "__module__", "__mod__"),
         // `Document.docstatus` adalah properti `DocStatus(int)`: kelasnya punya `__module__`, tidak punya `__name__`.
         Value::Int(_) if method == "docstatus" => ("DocStatus", "__name__", "__ne__"),
         Value::Int(_) => ("int", "__module__", "__mod__"),
-        Value::Float(_) => ("float", "__module__", "__mod__"),
+        Value::Json(Json::Number(n)) if n.is_i64() || n.is_u64() => {
+            ("int", "__module__", "__mod__")
+        }
+        Value::Float(_) | Value::Json(Json::Number(_)) => ("float", "__module__", "__mod__"),
+        Value::Json(Json::Bool(_)) => ("bool", "__module__", "__mod__"),
         Value::Date(_) => ("datetime.date", "__module__", "__reduce__"),
         Value::Datetime(_) => ("datetime.datetime", "__module__", "__reduce__"),
         Value::Time(_) => ("datetime.timedelta", "__module__", "__mod__"),
-        Value::Null | Value::Json(_) => {
-            // STUB S-HTTP-21: atribut instance bertipe JSON non-teks diteruskan ke `is_whitelisted`.
-            return FrappeError::not_implemented(format!(
-                "execute_doc_method atribut instance {method}"
-            ));
-        }
+        Value::Null | Value::Json(Json::Null) => ("NoneType", "__module__", "__reduce__"),
+        Value::Json(Json::Array(_)) => return unhashable("list"),
+        Value::Json(Json::Object(_)) => return unhashable("dict"),
     };
     FrappeError::new(
         ExcType::AttributeError,
@@ -224,90 +225,97 @@ fn unhashable(t: &str) -> FrappeError {
     )
 }
 
-/// `Document.is_whitelisted(method)` (`model/document.py`): `getattr(self, method, None)` falsy ->
-/// `werkzeug.NotFound("Method x not found")` (HTML 404); selain itu `frappe.is_whitelisted(fn)`:
-///
-/// - properti dan atribut instance (`meta`, `docstatus`, `flags`, field, child table) diteruskan sebagai nilai,
-///   dengan error Python per tipe ([`attr_not_function`], [`unhashable`]);
-/// - fungsi `Document` yang tidak di-whitelist, atau yang di-whitelist tanpa `allow_guest` bagi Guest -> 403
-///   `Function <strong>frappe.model.document.x</strong> is not whitelisted.`;
-/// - method `Document` yang di-whitelist (`submit`, `cancel`, `discard`, `rename`, `add_comment`) -> lolos.
+/// Hasil `getattr(doc, method)` dilihat dari `frappe.is_whitelisted(getattr(fn, "__func__", fn))`.
+#[derive(Debug)]
+pub enum DocAttr {
+    /// Atribut tidak ada (kelas `Plain`): `getattr(doc, m, None)` None, `getattr(doc, m)` `AttributeError`.
+    Missing,
+    /// Properti atau atribut instance: kebenaran Python nilainya dan error `is_whitelisted(<nilai>)`.
+    Value { truthy: bool, err: FrappeError },
+    /// Fungsi `Document` yang tidak di-whitelist (`fn.__name__`).
+    NotWhitelisted(&'static str),
+    /// Method `Document` yang di-whitelist (`submit`, `cancel`, `discard`, `rename`, `add_comment`).
+    Whitelisted,
+}
+
+/// `getattr(doc, method)` untuk `Document.is_whitelisted` dan `run_doc_method`. Urutan Python: properti kelas (data
+/// descriptor: `meta`, `docstatus`, `parent_doc`) dulu, lalu `__dict__` (field, child table, key dict klien,
+/// `flags`, `doctype`), lalu atribut kelas (fungsi `Document`, [`document_methods`]).
 ///
 /// Dunder lain (`__class__`, `__doc__`, method dunder) dan atribut kelas controller yang tidak setara `Document`
 /// adalah D-4 (S-HTTP-21).
-pub fn is_whitelisted_doc_method(
-    ctx: &mut Ctx,
-    doc: &Document,
-    meta: &DocMeta,
-    method: &str,
-) -> FrappeResult<()> {
-    let not_found = || FrappeError::http_not_found(format!("Method {method} not found"));
-    // Properti kelas (data descriptor) menang atas `__dict__`.
+pub fn doc_attr(doc: &Document, meta: &DocMeta, method: &str) -> FrappeResult<DocAttr> {
+    let value = |truthy: bool, err: FrappeError| Ok(DocAttr::Value { truthy, err });
     match method {
         "meta" => {
-            return Err(FrappeError::new(
-                ExcType::AttributeError,
-                "'Meta' object has no attribute '__name__'. Did you mean: '__ne__'?",
-            ));
+            return value(
+                true,
+                FrappeError::new(
+                    ExcType::AttributeError,
+                    "'Meta' object has no attribute '__name__'. Did you mean: '__ne__'?",
+                ),
+            );
+        }
+        // Properti `DocStatus(self.__dict__.get("docstatus") or 0)`.
+        "docstatus" => {
+            let ds = doc.get("docstatus").cloned().unwrap_or(Value::Null);
+            let n = karat_doc::docstatus::docstatus_from_value(&ds)?;
+            return value(n != 0, attr_not_function(method, &Value::Int(n)));
         }
         // `flags` adalah `frappe._dict`: `getattr(flags, "__func__", flags)` = `_dict.get("__func__")` = None.
-        "flags" => {
-            return Err(FrappeError::new(
-                ExcType::AttributeError,
-                "'NoneType' object has no attribute '__module__'. Did you mean: '__reduce__'?",
-            ));
-        }
+        "flags" => return value(true, attr_not_function(method, &Value::Null)),
         "doctype" => {
-            return Err(attr_not_function(
-                method,
-                &Value::from(doc.doctype.as_str()),
-            ));
+            let v = Value::from(doc.doctype.as_str());
+            return value(!doc.doctype.is_empty(), attr_not_function(method, &v));
         }
-        "dont_update_if_missing" => return Err(not_found()),
-        "__dict__" => return Err(unhashable("dict")),
+        "dont_update_if_missing" => return value(false, unhashable("list")),
+        "__dict__" => return value(true, unhashable("dict")),
         // `is_locked`: `file_lock.lock_exists(signature)` False (Karat tidak pernah membuat lock dokumen; antrean
-        // `queue_in_background` D-4 S-DOC-18). `parent_doc`: `_parent_doc` tidak pernah dipasang `frappe.get_doc`.
-        "is_locked" | "parent_doc" => return Err(not_found()),
+        // `queue_in_background` D-4 S-DOC-18).
+        "is_locked" => {
+            return value(
+                false,
+                FrappeError::new(
+                    ExcType::AttributeError,
+                    "'bool' object has no attribute '__module__'. Did you mean: '__mod__'?",
+                ),
+            );
+        }
+        // `parent_doc`: `_parent_doc` tidak pernah dipasang `frappe.get_doc`.
+        "parent_doc" => return value(false, attr_not_function(method, &Value::Null)),
         // `set(get_permitted_fields(...))` selalu memuat `default_fields` (tidak pernah kosong); `set in set`
         // dicari sebagai `frozenset`, lalu pesan 403 membaca `__module__`.
         "permitted_fieldnames" => {
-            return Err(FrappeError::new(
-                ExcType::AttributeError,
-                "'set' object has no attribute '__module__'. Did you mean: '__reduce__'?",
-            ));
+            return value(
+                true,
+                FrappeError::new(
+                    ExcType::AttributeError,
+                    "'set' object has no attribute '__module__'. Did you mean: '__reduce__'?",
+                ),
+            );
         }
         // Atribut kelas `__module__` selalu teks.
-        "__module__" => return Err(attr_not_function(method, &Value::from(meta.name.as_str()))),
+        "__module__" => return value(true, attr_not_function(method, &Value::from("x"))),
         _ => {}
     }
     if let Some(rows) = doc.children.get(method) {
-        return Err(if rows.is_empty() {
-            not_found()
-        } else {
-            unhashable("list")
-        });
+        return value(!rows.is_empty(), unhashable("list"));
     }
     if let Some(v) = doc.get(method) {
-        if !karat_doc::pyval::truthy(v) {
-            return Err(not_found());
-        }
-        return Err(attr_not_function(method, v));
+        return value(karat_doc::pyval::truthy(v), attr_not_function(method, v));
     }
     if meta.get_field(method).is_some() {
         // Field tanpa nilai di `__dict__` (mis. Table yang belum dimuat): `getattr` memberi None.
-        return Err(not_found());
+        return value(false, attr_not_function(method, &Value::Null));
     }
     if let Some((_, qual)) = document_methods::NOT_WHITELISTED
         .iter()
         .find(|(n, _)| *n == method)
     {
-        return Err(not_whitelisted(ctx, "frappe.model.document", qual));
+        return Ok(DocAttr::NotWhitelisted(qual));
     }
     if document_methods::WHITELISTED.contains(&method) {
-        if ctx.is_guest() {
-            return Err(not_whitelisted(ctx, "frappe.model.document", method));
-        }
-        return Ok(());
+        return Ok(DocAttr::Whitelisted);
     }
     if method.starts_with("__") {
         // STUB S-HTTP-21: dunder lain (`__class__`, `__doc__`, method dunder) diteruskan ke `is_whitelisted`.
@@ -325,13 +333,87 @@ pub fn is_whitelisted_doc_method(
             meta.name
         )));
     }
-    Err(not_found())
+    Ok(DocAttr::Missing)
+}
+
+/// `frappe.is_whitelisted(fn)` untuk fungsi `Document` yang ditemukan [`doc_attr`]: 403 untuk fungsi yang tidak
+/// di-whitelist; method yang di-whitelist (semua tanpa `allow_guest`) ditolak bagi Guest, dengan `SessionExpired`
+/// bila sesi Guest berasal dari sid kedaluwarsa.
+fn is_whitelisted_fn(ctx: &mut Ctx, attr: DocAttr, method: &str) -> FrappeResult<()> {
+    match attr {
+        DocAttr::NotWhitelisted(qual) => Err(not_whitelisted(ctx, "frappe.model.document", qual)),
+        DocAttr::Whitelisted if ctx.is_guest() => {
+            if ctx
+                .response
+                .get("session_expired")
+                .is_some_and(karat_core::pystr::truthy)
+            {
+                return Err(FrappeError::new(ExcType::SessionExpired, ""));
+            }
+            Err(not_whitelisted(ctx, "frappe.model.document", method))
+        }
+        DocAttr::Whitelisted => Ok(()),
+        DocAttr::Value { err, .. } => Err(err),
+        DocAttr::Missing => Err(FrappeError::http_not_found(format!(
+            "Method {method} not found"
+        ))),
+    }
+}
+
+/// `Document.is_whitelisted(method)` (`model/document.py`): `getattr(self, method, None)` falsy ->
+/// `werkzeug.NotFound("Method x not found")` (HTML 404); selain itu `frappe.is_whitelisted(fn)` ([`doc_attr`]).
+pub fn is_whitelisted_doc_method(
+    ctx: &mut Ctx,
+    doc: &Document,
+    meta: &DocMeta,
+    method: &str,
+) -> FrappeResult<()> {
+    let attr = match doc_attr(doc, meta, method)? {
+        DocAttr::Value { truthy: false, .. } => DocAttr::Missing,
+        other => other,
+    };
+    is_whitelisted_fn(ctx, attr, method)
+}
+
+/// `handler.py:run_doc_method` / `api/v2.py:run_doc_method`: `method_obj = getattr(doc, method)` (atribut tidak
+/// ada -> `AttributeError: '<Kelas>' object has no attribute '<m>'`), `fn = getattr(method_obj, "__func__",
+/// method_obj)`, `is_whitelisted(fn)`. Nilai falsy tetap diteruskan ke `is_whitelisted` (tanpa 404).
+pub fn getattr_whitelisted(
+    ctx: &mut Ctx,
+    doc: &Document,
+    meta: &DocMeta,
+    method: &str,
+) -> FrappeResult<()> {
+    match doc_attr(doc, meta, method)? {
+        DocAttr::Missing => Err(FrappeError::new(
+            ExcType::AttributeError,
+            format!(
+                "'{}' object has no attribute '{method}'",
+                controller_class_name(meta)
+            ),
+        )),
+        other => is_whitelisted_fn(ctx, other, method),
+    }
+}
+
+/// `type(doc).__name__` untuk kelas `Plain` (`model/document.py:import_controller`): DocType kustom -> `Document`
+/// (`NestedSet` bila `is_tree`), selain itu `doctype.replace(" ", "").replace("-", "")`.
+fn controller_class_name(meta: &DocMeta) -> String {
+    if meta.custom() {
+        return if meta.truthy("is_tree") {
+            "NestedSet".into()
+        } else {
+            "Document".into()
+        };
+    }
+    meta.name.replace([' ', '-'], "")
 }
 
 pub fn register(reg: &mut karat_http::Registry) {
     v1::register(reg);
     v2::register(reg);
     write::register(reg);
+    crate::handler::register(reg);
 }
 
 #[cfg(test)]
@@ -406,7 +488,15 @@ mod tests {
             "'str' object has no attribute '__module__'. Did you mean: '__mod__'?"
         );
         let e = attr_not_function("json_data", &Value::Json(json!({"a": 1})));
-        assert_eq!(e.exc, ExcType::NotImplementedError);
+        assert_eq!(e.exc, ExcType::TypeError);
+        assert_eq!(
+            msg("parent_doc", Value::Null),
+            "'NoneType' object has no attribute '__module__'. Did you mean: '__reduce__'?"
+        );
+        assert_eq!(
+            msg("x", Value::Json(json!(true))),
+            "'bool' object has no attribute '__module__'. Did you mean: '__mod__'?"
+        );
         let e = unhashable("list");
         assert_eq!(e.exc, ExcType::TypeError);
         assert_eq!(

@@ -457,10 +457,6 @@ async fn api_handle(state: &AppState, ctx: &mut Ctx, path: &str) -> Result<Outco
 /// Endpoint REST tanpa handler terdaftar (D-4 sempit, routing tetap nyata).
 fn unported_endpoint(ctx: &mut Ctx, ep: Endpoint) -> FrappeError {
     match ep {
-        Endpoint::V2RunDocMethod => {
-            // STUB S-HTTP-17: `run_doc_method` (dokumen di memori + method controller), M3/M6.
-            ctx.not_implemented("api/v2.py:run_doc_method")
-        }
         Endpoint::V2Mcp => {
             // STUB S-HTTP-19: server MCP (`frappe/mcp`), keputusan U4 (M7 dinilai).
             ctx.not_implemented("/api/v2/mcp")
@@ -494,6 +490,11 @@ async fn execute_cmd(state: &AppState, ctx: &mut Ctx, cmd: &str) -> FrappeResult
     let cmd = state.registry.resolve_override(cmd).to_owned();
     // DEV-4: Server Script tipe API tidak dicari.
     let spec = get_attr(state, ctx, &cmd, Rpc::V1).await?;
+    if spec.unchecked {
+        // `if method != run_doc_method: is_whitelisted(method); is_valid_http_method(method)`.
+        let args = spec.bind(&ctx.form_dict)?;
+        return (spec.handler)(ctx, args).await;
+    }
     call_whitelisted(ctx, &spec).await
 }
 
@@ -624,6 +625,11 @@ fn not_whitelisted(ctx: &mut Ctx, module: &str, name: &str) -> FrappeError {
 
 /// `frappe/__init__.py:is_whitelisted`.
 fn is_whitelisted(ctx: &mut Ctx, spec: &MethodSpec) -> FrappeResult<()> {
+    if spec.unchecked {
+        // Fungsi tanpa dekorator: `method not in whitelisted` untuk semua user (dan bukan `in whitelisted`, jadi
+        // tanpa `SessionExpired`).
+        return Err(not_whitelisted(ctx, &spec.py_module, &spec.py_name));
+    }
     let is_guest = ctx.is_guest();
     if is_guest && !spec.allow_guest {
         if session_expired(ctx) {

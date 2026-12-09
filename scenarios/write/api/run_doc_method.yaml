@@ -1,0 +1,348 @@
+# run_doc_method v1 dan v2 (FR-API-1, FR-API-2 jalur method dokumen; tahap M3 S13, gaps G5). Upstream
+# `frappe/handler.py:run_doc_method(method, docs, dt, dn, arg, args)` (`execute_cmd` melewati `is_whitelisted` bila
+# `method == run_doc_method`; `dt`: `dn` kosong -> `dt`, `dn` harus str/int, `get_doc(dt, dn, check_permission=True)`;
+# `docs`: `parse_json`, `get_doc(docs)`, `has_permission(read)` bila tersimpan, `_original_modified`,
+# `check_if_latest()`; lalu `getattr(doc, method)`, `is_whitelisted(fn)`, `is_valid_http_method(fn)`, `run_method`,
+# `apply_fieldlevel_read_permissions`, `response.docs.append(doc)`, `message` = hasil) dan
+# `frappe/api/v2.py:run_doc_method(method, document, kwargs)` (`frappe.call` tanpa validasi tipe, `PERMISSION_MAP`,
+# `create` untuk dokumen yang belum tersimpan, `get_newargs(fn, kwargs)`, `data` = hasil). Dokumen baru yang
+# di-`cancel` gagal `DocstatusTransitionError` sebelum penamaan (tanpa tulisan). KT Ref Doc: submittable, nama hash.
+name: write/api/run_doc_method
+as: Administrator
+milestone: M3
+headers: { Accept: application/json }
+vars: { t: "e2e-${uniq}-rdm" }
+steps:
+  - name: buat draft 1
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json: { title: "${t}-1" }
+    expect_same: [status, body]
+    capture: { n1: body.data.name }
+
+  - name: buat draft 2
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json: { title: "${t}-2" }
+    expect_same: [status, body]
+    capture: { n2: body.data.name, m2: body.data.modified, c2: body.data.creation }
+
+  - name: buat draft 3
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json: { title: "${t}-3" }
+    expect_same: [status, body]
+    capture: { n3: body.data.name, m3: body.data.modified, c3: body.data.creation }
+
+  - name: buat draft 4
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json: { title: "${t}-4" }
+    expect_same: [status, body]
+    capture: { n4: body.data.name }
+
+  - name: v1 dt/dn POST submit (docs dan message no_nulls)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json: { method: submit, dt: KT Ref Doc, dn: "${n1}" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n1}'" }
+
+  - name: v1 path lengkap GET cancel (di-rollback)
+    request:
+      method: GET
+      path: /api/method/frappe.handler.run_doc_method
+      query: { method: cancel, dt: KT Ref Doc, dn: "${n1}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n1}'" }
+
+  - name: v1 PATCH ditolak is_valid_http_method (403)
+    request:
+      method: PATCH
+      path: /api/method/run_doc_method
+      json: { method: submit, dt: KT Ref Doc, dn: "${n2}" }
+    expect_same: [status, error_shape, body]
+
+  - name: v1 dn float (417)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json: { method: submit, dt: KT Ref Doc, dn: 5.5 }
+    expect_same: [status, error_shape, body]
+
+  - name: v1 dn dict (417)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json: { method: submit, dt: KT Ref Doc, dn: { a: 1 } }
+    expect_same: [status, error_shape, body]
+
+  - name: v1 dn int tidak ada (404)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json: { method: submit, dt: KT Ref Doc, dn: 5 }
+    expect_same: [status, error_shape, body]
+
+  - name: v1 tanpa method (TypeError)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json: { dt: KT Ref Doc, dn: "${n2}" }
+    expect_same: [status, error_shape]
+
+  - name: v1 method tidak ada (AttributeError kelas controller)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json: { method: nope, dt: KT Ref Doc, dn: "${n2}" }
+    expect_same: [status, error_shape]
+
+  - name: v1 method atribut falsy (NoneType)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json: { method: amended_from, dt: KT Ref Doc, dn: "${n2}" }
+    expect_same: [status, error_shape]
+
+  - name: v1 method child table kosong (list unhashable)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json: { method: items, dt: KT Ref Doc, dn: "${n2}" }
+    expect_same: [status, error_shape]
+
+  - name: v1 method tidak di-whitelist (403)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json: { method: get_title, dt: KT Ref Doc, dn: "${n2}" }
+    expect_same: [status, error_shape, body]
+
+  - name: v1 method bukan teks (TypeError)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json: { method: 5, dt: KT Ref Doc, dn: "${n2}" }
+    expect_same: [status, error_shape]
+
+  - name: v1 hanya method (ValueError get_doc)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json: { method: submit }
+    expect_same: [status, error_shape]
+
+  - name: v1 docs JSON rusak (JSONDecodeError)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json: { method: submit, docs: "{bad" }
+    expect_same: [status, error_shape]
+
+  - name: v1 docs teks nama DocType (get_doc tanpa nama, 404)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json: { method: submit, docs: '"KT Simple"' }
+    expect_same: [status, error_shape, body]
+
+  - name: v1 docs modified basi (417 TimestampMismatchError)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json:
+        method: submit
+        docs: { doctype: KT Ref Doc, name: "${n3}", title: "${t}-3", modified: "2020-01-01 00:00:00" }
+    expect_same: [status, error_shape, body]
+
+  - name: v1 docs docstatus 2 atas draft (417 DocstatusTransitionError)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json:
+        method: submit
+        docs: { doctype: KT Ref Doc, name: "${n3}", title: "${t}-3", modified: "${m3}", docstatus: 2 }
+    expect_same: [status, error_shape, body]
+
+  - name: v1 docs key is_new menutupi method (TypeError)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json:
+        method: submit
+        docs: { doctype: KT Ref Doc, name: "${n3}", title: "${t}-3", modified: "${m3}", is_new: 1 }
+    expect_same: [status, error_shape]
+
+  - name: v1 docs baru cancel (417 tanpa tulisan)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json:
+        method: cancel
+        docs: '{"doctype": "KT Simple", "title": "${t}-new", "__islocal": 1}'
+    expect_same: [status, error_shape, body]
+
+  - name: v1 docs tanpa creation (417 CannotChangeConstantError)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form:
+        method: submit
+        docs: '{"doctype": "KT Ref Doc", "name": "${n2}", "title": "${t}-2b", "modified": "${m2}"}'
+    expect_same: [status, error_shape, body]
+
+  - name: v1 docs string JSON submit draft 2
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form:
+        method: submit
+        docs: '{"doctype": "KT Ref Doc", "name": "${n2}", "title": "${t}-2b", "modified": "${m2}", "creation": "${c2}", "owner": "Administrator"}'
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n2}'" }
+
+  - name: v1 dt/dn discard (tanpa message)
+    request:
+      method: POST
+      path: /api/method/frappe.handler.run_doc_method
+      json: { method: discard, dt: KT Ref Doc, dn: "${n4}" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n4}'" }
+
+  - name: v2 POST submit (docs dan data)
+    request:
+      method: POST
+      path: /api/v2/method/run_doc_method
+      json:
+        method: submit
+        document: { doctype: KT Ref Doc, name: "${n3}", title: "${t}-3", modified: "${m3}", creation: "${c3}", owner: Administrator }
+    expect_same: [status, body, raw]
+    capture: { m3b: body.data.modified }
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n3}'" }
+
+  - name: v2 GET cancel dokumen teks (di-rollback)
+    request:
+      method: GET
+      path: /api/v2/method/run_doc_method
+      query:
+        method: cancel
+        document: '{"doctype": "KT Ref Doc", "name": "${n3}", "title": "${t}-3", "modified": "${m3b}", "creation": "${c3}", "owner": "Administrator", "docstatus": 1}'
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n3}'" }
+
+  - name: v2 tanpa modified (417 TimestampMismatchError)
+    request:
+      method: POST
+      path: /api/v2/method/run_doc_method
+      json:
+        method: cancel
+        document: { doctype: KT Ref Doc, name: "${n3}", title: "${t}-3", docstatus: 1 }
+    expect_same: [status, error_shape, body]
+
+  - name: v2 GET dict tanpa nama (404 None)
+    request:
+      method: GET
+      path: /api/v2/method/run_doc_method
+      query: { method: submit, document: '{"doctype": "KT Ref Doc", "title": "${t}-x"}' }
+    expect_same: [status, error_shape, body]
+
+  - name: v2 kwargs list (AttributeError)
+    request:
+      method: POST
+      path: /api/v2/method/run_doc_method
+      json:
+        method: cancel
+        document: { doctype: KT Simple, title: "${t}-new", __islocal: 1 }
+        kwargs: [self]
+    expect_same: [status, error_shape]
+
+  - name: v2 kwargs teks (AttributeError)
+    request:
+      method: POST
+      path: /api/v2/method/run_doc_method
+      json:
+        method: cancel
+        document: { doctype: KT Simple, title: "${t}-new", __islocal: 1 }
+        kwargs: abc
+    expect_same: [status, error_shape]
+
+  - name: v2 kwargs self (TypeError run_method)
+    request:
+      method: POST
+      path: /api/v2/method/run_doc_method
+      json:
+        method: cancel
+        document: { doctype: KT Simple, title: "${t}-new", __islocal: 1 }
+        kwargs: { self: 1 }
+    expect_same: [status, error_shape]
+
+  - name: v2 kwargs flags dibuang get_newargs (417 tanpa tulisan)
+    request:
+      method: POST
+      path: /api/v2/method/run_doc_method
+      json:
+        method: cancel
+        document: { doctype: KT Simple, title: "${t}-new", __islocal: 1 }
+        kwargs: { flags: 1, ignore_permissions: 1, x: 2 }
+    expect_same: [status, error_shape, body]
+
+  - name: v2 document list (ValueError)
+    request:
+      method: POST
+      path: /api/v2/method/run_doc_method
+      json: { method: cancel, document: [1] }
+    expect_same: [status, error_shape]
+
+  - name: v2 method bukan teks (TypeError)
+    request:
+      method: POST
+      path: /api/v2/method/run_doc_method
+      json:
+        method: 5
+        document: { doctype: KT Simple, title: "${t}-new", __islocal: 1 }
+    expect_same: [status, error_shape]
+
+  - name: v2 tanpa argumen (TypeError)
+    request:
+      method: POST
+      path: /api/v2/method/run_doc_method
+      json: {}
+    expect_same: [status, error_shape]
+
+  - name: v2 lewat handle_rpc_call (403 tidak di-whitelist)
+    request:
+      method: POST
+      path: /api/v2/method/frappe.handler.run_doc_method
+      json: { method: submit, dt: KT Ref Doc, dn: "${n2}" }
+    expect_same: [status, error_shape, body]
+
+# Langkah Guest di akhir: respons Guest memasang cookie `sid=Guest` di jar skenario.
+  - name: v1 Guest submit (403 izin read)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json: { method: submit, dt: KT Ref Doc, dn: "${n2}" }
+      headers: { Cookie: "" }
+    expect_same: [status, error_shape, body]
+
+  - name: v2 Guest dokumen baru (403 izin create)
+    request:
+      method: POST
+      path: /api/v2/method/run_doc_method
+      json:
+        method: cancel
+        document: { doctype: KT Simple, title: "${t}-new", __islocal: 1 }
+      headers: { Cookie: "" }
+    expect_same: [status, error_shape, body]

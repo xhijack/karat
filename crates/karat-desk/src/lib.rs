@@ -19,6 +19,7 @@ pub mod deferred_insert;
 pub mod delete_items;
 pub mod form;
 pub mod form_load;
+pub mod handler;
 pub mod listview;
 pub mod misc;
 pub mod reportview;
