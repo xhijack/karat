@@ -13,8 +13,10 @@
 //! (baris `exception`), dan msgprint beserta judulnya bila ada. Endpoint HTTP-nya (REST tulis S13, aksi `savedocs`
 //! dan Desk `cancel`/`discard` S14) belum ada, jadi uji ini satu-satunya pembanding sampai gelombang 3.
 //!
-//! Cancel dijalankan dengan `flags.ignore_links`: `check_no_back_links_exist` (S12) belum ada dan sementara D-4
-//! (S-DOC-04); flag itu tidak mengubah urutan `run_method`.
+//! Cancel menjalankan `check_no_back_links_exist` nyata (S12, `backlinks`): KT Ref Doc tidak dirujuk dokumen lain.
+//! Bagian hapus (S12, K6) memanggil `karat_doc::delete::delete_doc` untuk KT Simple dan KT Ref Doc yang sudah
+//! cancelled; rekamannya juga memuat `Comment.*` (feed `Deleted`, insert internal lewat controller Comment sempit)
+//! dan `Deleted Document.before_naming`/`autoname` (`set_new_name` di `db_insert`).
 //!
 //! Butuh DB pribadi berisi snapshot (`scripts/karat-env.sh`), bukan `karat_dev`; semua tulisan di-rollback:
 //!
@@ -27,15 +29,21 @@
 
 use karat_core::{Ctx, ExcType, FrappeError, RequestHead, SystemClock, Value};
 use karat_doc::controller::Event;
+use karat_doc::delete::{DeleteOpts, Deleted, delete_doc};
 use karat_doc::{DocState, child, dispatch, lifecycle};
 use serde_json::{Value as Json, json};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 static TRACE: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// `EXTRA` perekam oracle: bagian hapus juga mencatat Comment dan Deleted Document.
+static EXTRA: AtomicBool = AtomicBool::new(false);
+
 fn trace(doctype: &str, ev: Event) {
-    if doctype.starts_with("KT ") {
+    let extra = EXTRA.load(Ordering::SeqCst) && matches!(doctype, "Comment" | "Deleted Document");
+    if doctype.starts_with("KT ") || extra {
         TRACE
             .lock()
             .unwrap()
@@ -140,7 +148,6 @@ async fn urutan_hook_sama_dengan_oracle() {
     lifecycle::save(ctx, &mut doc).await.unwrap();
 
     section("kt_ref_doc_cancel");
-    doc.flags.ignore_links = true;
     lifecycle::cancel(ctx, &mut doc).await.unwrap();
     let name = doc.doc.name().unwrap().to_owned();
     let rows = karat_db::sql(
@@ -159,6 +166,30 @@ async fn urutan_hook_sama_dengan_oracle() {
 
     section("kt_ref_doc_discard");
     lifecycle::discard(ctx, &mut draft).await.unwrap();
+
+    EXTRA.store(true, Ordering::SeqCst);
+    let strict = DeleteOpts {
+        ignore_missing: false,
+        ..DeleteOpts::default()
+    };
+
+    section("kt_simple_delete");
+    let simple_name = simple.doc.get("name").cloned().unwrap();
+    let res = delete_doc(ctx, "KT Simple", &simple_name, &strict).await;
+    assert_eq!(res.unwrap(), Deleted::Done);
+
+    section("kt_ref_doc_delete_cancelled");
+    let res = delete_doc(ctx, "KT Ref Doc", &Value::from(name.as_str()), &strict).await;
+    assert_eq!(res.unwrap(), Deleted::Done);
+    EXTRA.store(false, Ordering::SeqCst);
+    let rows = karat_db::sql(
+        &mut ctx.db,
+        "SELECT `name` FROM `tabKT Ref Doc Item` WHERE `parent` = ?",
+        &[Value::from(name.as_str())],
+    )
+    .await
+    .unwrap();
+    assert!(rows.is_empty(), "baris child ikut terhapus");
 
     let got = take();
     let want = oracle();
@@ -306,12 +337,10 @@ async fn error_paths(ctx: &mut Ctx) {
     );
 
     let mut can = loaded(ctx, "KT Ref Doc", &name).await;
-    can.flags.ignore_links = true;
     lifecycle::cancel(ctx, &mut can).await.unwrap();
     for _ in 0..2 {
         // Cancel lagi dan Save docstatus 2 pada dokumen cancelled.
         let mut again = loaded(ctx, "KT Ref Doc", &name).await;
-        again.flags.ignore_links = true;
         let e = lifecycle::cancel(ctx, &mut again).await.unwrap_err();
         expect_err(
             ctx,

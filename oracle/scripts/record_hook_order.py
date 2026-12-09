@@ -8,18 +8,21 @@ disentuh, juga dalam transaksi); urutannya sama dengan `_save` biasa menurut sou
 
 Setiap baris keluaran: `== <bagian>` atau `<DocType>.<event>` untuk setiap panggilan `run_method` pada DocType
 berawalan `KT ` (induk dan baris child). Insert internal lain (Version untuk `track_changes`) disaring karena bukan
-bagian dari dokumen yang diuji. Dicetak dengan awalan `HO| ` supaya mudah dipisahkan dari keluaran IPython.
+bagian dari dokumen yang diuji. Bagian hapus (M3 S12, K6) juga mencatat `Comment` dan `Deleted Document`: feed
+`Deleted` (`delete_doc.py:insert_feed`) memakai `insert()` penuh, Deleted Document hanya `db_insert()` (tanpa
+`run_method`). Dicetak dengan awalan `HO| ` supaya mudah dipisahkan dari keluaran IPython.
 """
 
 import frappe
 from frappe.model.document import Document
 
 TRACE = []
+EXTRA = set()
 _orig_run_method = Document.run_method
 
 
 def _record(self, method, *args, **kwargs):
-	if self.doctype.startswith("KT "):
+	if self.doctype.startswith("KT ") or self.doctype in EXTRA:
 		TRACE.append(f"{self.doctype}.{method}")
 	return _orig_run_method(self, method, *args, **kwargs)
 
@@ -64,6 +67,14 @@ try:
 
 	section("kt_ref_doc_discard")
 	draft.discard()
+
+	EXTRA.update(("Comment", "Deleted Document"))
+
+	section("kt_simple_delete")
+	frappe.delete_doc("KT Simple", simple.name, ignore_missing=False)
+
+	section("kt_ref_doc_delete_cancelled")
+	frappe.delete_doc("KT Ref Doc", ref.name, ignore_missing=False)
 finally:
 	Document.run_method = _orig_run_method
 	frappe.db.rollback()

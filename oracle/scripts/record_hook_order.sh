@@ -26,7 +26,8 @@ fi
 
 {
     echo "# Urutan Document.run_method oracle (frappe v16.63.1), direkam oracle/scripts/record_hook_order.sh."
-    echo "# Transaksi bench console di-rollback; hanya DocType berawalan 'KT ' (induk dan child)."
+    echo "# Transaksi bench console di-rollback; hanya DocType berawalan 'KT ' (induk dan child), ditambah Comment dan"
+    echo "# Deleted Document di bagian hapus (M3 S12, K6)."
     echo "# Dibandingkan baris per baris oleh crates/karat-doc/tests/hook_order.rs."
     grep -vx '== end' <<<"$body"
 } >"$OUT"
