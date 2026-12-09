@@ -496,17 +496,37 @@ pub async fn delete_doc(ctx: &mut Ctx, doctype: &str, name: &Json) -> FrappeResu
         return Err(FrappeError::new(ExcType::DoesNotExistError, "").with_doctype(doctype));
     }
     let parentfield = parentfield.as_str().unwrap_or_default().to_owned();
-    let found = st
-        .doc
-        .children
-        .get(&parentfield)
-        .and_then(|rows| rows.iter().find(|r| row_name_is(r, name)))
+    // `for row in parent.get(parentfield)`.
+    let Some(rows) = st.doc.children.get(&parentfield) else {
+        return iter_non_table_rows(st.doc.get(&parentfield));
+    };
+    let found = rows
+        .iter()
+        .find(|r| row_name_is(r, name))
         .and_then(|r| r.get("name").map(pyval::cstr));
     if let Some(row_name) = found {
         child::remove(&mut st.doc, &parentfield, &row_name);
         lifecycle::save(ctx, &mut st).await?;
     }
     Ok(())
+}
+
+/// `for row in parent.get(parentfield): row.name` bila `parentfield` baris di DB bukan field Table induk (data tidak
+/// konsisten): None/angka tidak bisa diiterasi, teks diiterasi per karakter (`AttributeError` pada `.name`; teks kosong
+/// tidak diiterasi sama sekali).
+fn iter_non_table_rows(v: Option<&Value>) -> FrappeResult<()> {
+    let v = v.unwrap_or(&Value::Null);
+    match pyval::as_str(v) {
+        Some("") => Ok(()),
+        Some(_) => Err(FrappeError::new(
+            ExcType::AttributeError,
+            "'str' object has no attribute 'name'",
+        )),
+        None => Err(FrappeError::new(
+            ExcType::TypeError,
+            format!("'{}' object is not iterable", pyval::py_type_name(v)),
+        )),
+    }
 }
 
 /// `@frappe.whitelist(methods=["DELETE", "POST"]) def delete(doctype: str, name: str | int)`: 200 `{}`.
@@ -758,6 +778,24 @@ mod tests {
             item(&m, "doctype").err().map(|e| e.to_string()),
             Some("KeyError: 'doctype'".into())
         );
+    }
+
+    #[test]
+    fn baris_parentfield_bukan_table() {
+        let line = |v: Option<&Value>| iter_non_table_rows(v).err().map(|e| e.exception_line());
+        assert_eq!(
+            line(None),
+            Some("TypeError: 'NoneType' object is not iterable".into())
+        );
+        assert_eq!(
+            line(Some(&Value::Int(3))),
+            Some("TypeError: 'int' object is not iterable".into())
+        );
+        assert_eq!(
+            line(Some(&Value::Str("abc".into()))),
+            Some("AttributeError: 'str' object has no attribute 'name'".into())
+        );
+        assert!(iter_non_table_rows(Some(&Value::Str(String::new()))).is_ok());
     }
 
     #[test]

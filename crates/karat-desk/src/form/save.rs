@@ -220,6 +220,104 @@ pub fn register(reg: &mut Registry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use karat_core::{DocMeta, Document};
+    use karat_doc::Metas;
+
+    fn row(name: &str, local: bool) -> Document {
+        let mut r = Document::new("KT Ref Doc Item");
+        r.set("name", Value::Str(name.into()));
+        if local {
+            r.set("__islocal", Value::Int(1));
+        }
+        r
+    }
+
+    fn state(local: bool, rows: Vec<Document>) -> DocState {
+        let mut doc = Document::new("KT Ref Doc");
+        doc.set("name", Value::Str("new-kt-ref-doc-1".into()));
+        if local {
+            doc.set("__islocal", Value::Int(1));
+        }
+        doc.children.insert("items".into(), rows);
+        DocState::from_loaded(doc, Metas::single(DocMeta::new("KT Ref Doc")))
+    }
+
+    fn names(doc: &Document) -> (Option<Value>, Option<Value>) {
+        (doc.get("name").cloned(), doc.get("localname").cloned())
+    }
+
+    /// `set_local_name`: induk `__islocal` -> induk dan semua baris mendapat `localname`, `name` None.
+    #[test]
+    fn set_local_name_induk_baru() {
+        let mut st = state(
+            true,
+            vec![row("new-kt-ref-doc-item-1", true), row("abc", false)],
+        );
+        set_local_name(&mut st);
+        assert_eq!(
+            names(&st.doc),
+            (
+                Some(Value::Null),
+                Some(Value::Str("new-kt-ref-doc-1".into()))
+            )
+        );
+        let rows = &st.doc.children["items"];
+        assert_eq!(
+            names(&rows[0]),
+            (
+                Some(Value::Null),
+                Some(Value::Str("new-kt-ref-doc-item-1".into()))
+            )
+        );
+        // Baris tanpa `__islocal` tetap ikut karena induknya baru (`doc.get("__islocal") or d.get(...)`).
+        assert_eq!(
+            names(&rows[1]),
+            (Some(Value::Null), Some(Value::Str("abc".into())))
+        );
+    }
+
+    /// Induk tersimpan: hanya baris `__islocal` yang namanya dikosongkan (nama hash saat update,
+    /// `write/child/savedocs_rows` langkah 2); induk tanpa `localname`.
+    #[test]
+    fn set_local_name_hanya_baris_baru() {
+        let mut st = state(
+            false,
+            vec![row("new-kt-ref-doc-item-2", true), row("abc", false)],
+        );
+        set_local_name(&mut st);
+        assert_eq!(
+            names(&st.doc),
+            (Some(Value::Str("new-kt-ref-doc-1".into())), None)
+        );
+        let rows = &st.doc.children["items"];
+        assert_eq!(
+            names(&rows[0]),
+            (
+                Some(Value::Null),
+                Some(Value::Str("new-kt-ref-doc-item-2".into()))
+            )
+        );
+        assert_eq!(names(&rows[1]), (Some(Value::Str("abc".into())), None));
+    }
+
+    /// `__newname` truthy menjadi `name` setelah `localname` diisi; yang falsy diabaikan.
+    #[test]
+    fn set_local_name_newname() {
+        let mut st = state(true, vec![]);
+        st.doc.set("__newname", Value::Str("nama-pilihan".into()));
+        set_local_name(&mut st);
+        assert_eq!(
+            names(&st.doc),
+            (
+                Some(Value::Str("nama-pilihan".into())),
+                Some(Value::Str("new-kt-ref-doc-1".into()))
+            )
+        );
+        let mut st = state(true, vec![]);
+        st.doc.set("__newname", Value::Str(String::new()));
+        set_local_name(&mut st);
+        assert_eq!(st.doc.get("name"), Some(&Value::Null));
+    }
 
     #[test]
     fn nama_tipe_python() {
