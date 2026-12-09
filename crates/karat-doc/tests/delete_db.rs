@@ -1,0 +1,718 @@
+//! Uji DB hapus dan cek link balik (M3 S12, FR-DOC-1 bagian hapus, FR-DOC-11; docs/m3/delete.md 2.2-2.13, 6.7).
+//!
+//! `golden_oracle` menjalankan 20 kasus yang sama dengan rekaman oracle di [`GOLDEN`] dan membandingkan hasilnya:
+//! `exc_type` dan `str(e)`, `message_log` (setelah `clean_html`, tanpa `__frappe_exc_id`), baris `tabDeleted
+//! Document` (termasuk `data` = `frappe.as_json(doc.as_dict())`) dan feed `tabComment` `Deleted` (tanpa `name`,
+//! `creation`, `modified`), serta sisa baris. Nama hash yang dibuat kasus diganti `<S>`/`<R>`, host URL `<HOST>`.
+//!
+//! Rekaman dibuat di `bench --site oracle.localhost console` (frappe v16.63.1), setiap kasus di-rollback
+//! (`frappe.db.rollback()`), dengan skrip yang setara dengan fungsi `case_*` di bawah: `frappe.delete_doc(dt, name,
+//! ignore_missing=False)`, `frappe.get_doc({...}).insert()`, `doc.submit()`, `frappe.get_doc(dt, n).cancel()`,
+//! `frappe.set_user(u)`; sebelum setiap kasus `frappe.local.message_log`, `frappe.local.dynamic_link_map`, dan
+//! `frappe.flags.link_fields` dikosongkan (setara request baru). Kasus `single_ok` memakai `force=True` karena oracle
+//! hidup memuat KT Types `e2e-` ber-Dynamic Link ke KT Single (bukan seed). Seed yang dipakai identik antara oracle
+//! hidup dan snapshot (`modified` sama saat direkam, 9 Des 2026).
+//!
+//! Uji lain (tanpa rekaman): lock `FOR UPDATE NOWAIT` dari koneksi kedua, revert seri, lampiran D-4 sebelum efek apa
+//! pun, job `delete_dynamic_links` setelah commit (DEV-29), dan `delete_bulk` (commit per item).
+//!
+//! Butuh DB pribadi berisi snapshot (`scripts/karat-env.sh`), bukan `karat_dev`:
+//!
+//! ```sh
+//! KARAT_TEST_SITES=$PWD/var/sites-karat_m3sNN cargo test -p karat-doc --test delete_db
+//! ```
+//!
+//! Semua kasus golden di-rollback. Uji job dan `delete_bulk` commit dokumen `e2e-s12-` milik uji sendiri lalu
+//! menghapusnya lagi.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use karat_core::after_commit::AfterCommit;
+use karat_core::{Ctx, ExcType, FrappeResult, RequestHead, SystemClock, Value};
+use karat_doc::delete::{self, DeleteOpts, Deleted, delete_doc};
+use karat_doc::{DocState, lifecycle};
+use serde_json::{Map, Value as Json, json};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+/// Rekaman oracle, satu kasus per baris (JSON, key terurut).
+const GOLDEN: &str = r###"
+{"case": "simple_ok", "deleted": [{"_assign": null, "_comments": null, "_liked_by": null, "_user_tags": null, "data": "{\n \"amount\": -0.5,\n \"creation\": \"2026-12-01 01:00:30.000030\",\n \"docstatus\": 0,\n \"doctype\": \"KT Simple\",\n \"idx\": 0,\n \"modified\": \"2026-12-01 01:00:30.000030\",\n \"modified_by\": \"Administrator\",\n \"name\": \"kt-m2-030\",\n \"notes\": \"<p>Catatan <b>tebal</b> &amp; <i>miring</i></p>\",\n \"owner\": \"Administrator\",\n \"posting_date\": \"2025-01-01\",\n \"qty\": 1,\n \"rate\": 99.99,\n \"secret_note\": \"rahasia-030\",\n \"status\": \"Open\",\n \"title\": \"Eta\",\n \"user\": \"Guest\"\n}", "deleted_doctype": "KT Simple", "deleted_name": "kt-m2-030", "docstatus": 0, "idx": 0, "modified_by": "Administrator", "new_name": null, "owner": "Administrator", "restored": 0}], "feed": [{"_assign": null, "_comments": null, "_liked_by": null, "_user_tags": null, "comment_by": null, "comment_email": "Administrator", "comment_type": "Deleted", "content": null, "docstatus": 0, "idx": 0, "ip_address": null, "modified_by": "Administrator", "owner": "Administrator", "published": 0, "reference_doctype": "KT Simple", "reference_name": null, "reference_owner": null, "seen": 0, "subject": "KT Simple kt-m2-030"}], "left": 0, "messages": [], "ok": true}
+{"auth": 0, "case": "types_ok", "deleted": [{"_assign": null, "_comments": null, "_liked_by": null, "_user_tags": null, "data": "{\n \"amount\": 0.0,\n \"attach\": null,\n \"attach_image\": null,\n \"autocomplete\": null,\n \"barcode\": null,\n \"body\": null,\n \"code\": null,\n \"color\": null,\n \"count\": 0,\n \"creation\": \"2026-12-01 02:00:01.000001\",\n \"docstatus\": 0,\n \"doctype\": \"KT Types\",\n \"duration\": null,\n \"email\": null,\n \"end_dt\": null,\n \"flag\": 0,\n \"geolocation\": null,\n \"hidden_amount\": 0.0,\n \"html_editor\": null,\n \"icon\": null,\n \"idx\": 0,\n \"json_data\": null,\n \"kind\": null,\n \"markdown\": null,\n \"masked_note\": null,\n \"modified\": \"2026-12-01 02:00:01.000001\",\n \"modified_by\": \"Administrator\",\n \"name\": \"ktt-001\",\n \"owner\": \"Administrator\",\n \"password\": \"*********\",\n \"pct\": 0.0,\n \"phone\": null,\n \"posting_date\": null,\n \"posting_dt\": \"2024-02-29 00:00:00\",\n \"rating\": null,\n \"ratio\": 0.0,\n \"read_only_text\": null,\n \"ref_doctype\": null,\n \"ref_name\": null,\n \"ref_simple\": null,\n \"signature\": null,\n \"start_time\": null,\n \"summary\": null,\n \"tags\": [],\n \"text\": null,\n \"text_editor\": null,\n \"title\": \"Types 001\",\n \"tree_node\": null\n}", "deleted_doctype": "KT Types", "deleted_name": "ktt-001", "docstatus": 0, "idx": 0, "modified_by": "Administrator", "new_name": null, "owner": "Administrator", "restored": 0}], "feed": [{"_assign": null, "_comments": null, "_liked_by": null, "_user_tags": null, "comment_by": null, "comment_email": "Administrator", "comment_type": "Deleted", "content": null, "docstatus": 0, "idx": 0, "ip_address": null, "modified_by": "Administrator", "owner": "Administrator", "published": 0, "reference_doctype": "KT Types", "reference_name": null, "reference_owner": null, "seen": 0, "subject": "KT Types ktt-001"}], "messages": [], "ok": true, "tags": 0}
+{"case": "types_tags_ok", "deleted": [{"_assign": null, "_comments": null, "_liked_by": null, "_user_tags": null, "data": "{\n \"amount\": 1234567.123456789,\n \"attach\": null,\n \"attach_image\": null,\n \"autocomplete\": \"Nilai bebas\",\n \"barcode\": null,\n \"body\": \"panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang panjang \",\n \"code\": \"def f(x):\\n    return x * 2\\n\",\n \"color\": \"#00FF00\",\n \"count\": 2147483647,\n \"creation\": \"2026-12-01 02:00:05.000005\",\n \"docstatus\": 0,\n \"doctype\": \"KT Types\",\n \"duration\": 90061.0,\n \"email\": \"user_limited@example.com\",\n \"end_dt\": \"2026-12-31 23:59:59\",\n \"flag\": 0,\n \"geolocation\": null,\n \"hidden_amount\": 500.25,\n \"html_editor\": null,\n \"icon\": null,\n \"idx\": 0,\n \"json_data\": \"[]\",\n \"kind\": \"Gamma\",\n \"markdown\": null,\n \"masked_note\": \"catatan rahasia\",\n \"modified\": \"2026-12-01 02:00:05.000005\",\n \"modified_by\": \"Administrator\",\n \"name\": \"ktt-005\",\n \"owner\": \"Administrator\",\n \"password\": null,\n \"pct\": 33.333333333,\n \"phone\": \"+62 21 2992 4000\",\n \"posting_date\": \"2025-01-01\",\n \"posting_dt\": \"2099-12-31 23:59:59\",\n \"rating\": 0.6,\n \"ratio\": 3.0,\n \"read_only_text\": null,\n \"ref_doctype\": \"DocType\",\n \"ref_name\": \"KT Simple\",\n \"ref_simple\": \"kt-m2-001\",\n \"signature\": null,\n \"start_time\": \"8:00:0.5\",\n \"summary\": \"\",\n \"tags\": [\n  {\n   \"creation\": \"2026-12-01 02:00:05.000005\",\n   \"docstatus\": 0,\n   \"doctype\": \"KT Types Tag\",\n   \"idx\": 1,\n   \"modified\": \"2026-12-01 02:00:05.000005\",\n   \"modified_by\": \"Administrator\",\n   \"name\": \"t678tbfi95\",\n   \"owner\": \"Administrator\",\n   \"parent\": \"ktt-005\",\n   \"parentfield\": \"tags\",\n   \"parenttype\": \"KT Types\",\n   \"simple\": \"kt-simple-seed-1\"\n  },\n  {\n   \"creation\": \"2026-12-01 02:00:05.000005\",\n   \"docstatus\": 0,\n   \"doctype\": \"KT Types Tag\",\n   \"idx\": 2,\n   \"modified\": \"2026-12-01 02:00:05.000005\",\n   \"modified_by\": \"Administrator\",\n   \"name\": \"t67omsd896\",\n   \"owner\": \"Administrator\",\n   \"parent\": \"ktt-005\",\n   \"parentfield\": \"tags\",\n   \"parenttype\": \"KT Types\",\n   \"simple\": \"kt-simple-seed-3\"\n  },\n  {\n   \"creation\": \"2026-12-01 02:00:05.000005\",\n   \"docstatus\": 0,\n   \"doctype\": \"KT Types Tag\",\n   \"idx\": 3,\n   \"modified\": \"2026-12-01 02:00:05.000005\",\n   \"modified_by\": \"Administrator\",\n   \"name\": \"t67vqg04sk\",\n   \"owner\": \"Administrator\",\n   \"parent\": \"ktt-005\",\n   \"parentfield\": \"tags\",\n   \"parenttype\": \"KT Types\",\n   \"simple\": \"kt-m2-004\"\n  }\n ],\n \"text\": null,\n \"text_editor\": null,\n \"title\": \"Types 005\",\n \"tree_node\": \"tree-b-2\"\n}", "deleted_doctype": "KT Types", "deleted_name": "ktt-005", "docstatus": 0, "idx": 0, "modified_by": "Administrator", "new_name": null, "owner": "Administrator", "restored": 0}], "feed": [{"_assign": null, "_comments": null, "_liked_by": null, "_user_tags": null, "comment_by": null, "comment_email": "Administrator", "comment_type": "Deleted", "content": null, "docstatus": 0, "idx": 0, "ip_address": null, "modified_by": "Administrator", "owner": "Administrator", "published": 0, "reference_doctype": "KT Types", "reference_name": null, "reference_owner": null, "seen": 0, "subject": "KT Types ktt-005"}], "messages": [], "ok": true, "tags": 0}
+{"case": "parent_ok", "children": 0, "deleted": [{"_assign": null, "_comments": null, "_liked_by": null, "_user_tags": null, "data": "{\n \"creation\": \"2026-12-01 03:00:09.000009\",\n \"docstatus\": 0,\n \"doctype\": \"KT Parent\",\n \"idx\": 0,\n \"items\": [\n  {\n   \"amount\": 0.0,\n   \"creation\": \"2026-12-01 03:00:09.000009\",\n   \"docstatus\": 0,\n   \"doctype\": \"KT Child\",\n   \"idx\": 1,\n   \"item\": \"item-09-1\",\n   \"modified\": \"2026-12-01 03:00:09.000009\",\n   \"modified_by\": \"Administrator\",\n   \"name\": \"t6d138qsgk\",\n   \"owner\": \"Administrator\",\n   \"parent\": \"KTP-00009\",\n   \"parentfield\": \"items\",\n   \"parenttype\": \"KT Parent\",\n   \"qty\": 1e-09,\n   \"rate\": 0.0\n  },\n  {\n   \"amount\": -5.0,\n   \"creation\": \"2026-12-01 03:00:09.000009\",\n   \"docstatus\": 0,\n   \"doctype\": \"KT Child\",\n   \"idx\": 2,\n   \"item\": \"item-09-2\",\n   \"modified\": \"2026-12-01 03:00:09.000009\",\n   \"modified_by\": \"Administrator\",\n   \"name\": \"t6d5crj5gp\",\n   \"owner\": \"Administrator\",\n   \"parent\": \"KTP-00009\",\n   \"parentfield\": \"items\",\n   \"parenttype\": \"KT Parent\",\n   \"qty\": -2.0,\n   \"rate\": 2.5\n  },\n  {\n   \"amount\": -3.0,\n   \"creation\": \"2026-12-01 03:00:09.000009\",\n   \"docstatus\": 0,\n   \"doctype\": \"KT Child\",\n   \"idx\": 3,\n   \"item\": \"item-09-3\",\n   \"modified\": \"2026-12-01 03:00:09.000009\",\n   \"modified_by\": \"Administrator\",\n   \"name\": \"t6d9ejnr9g\",\n   \"owner\": \"Administrator\",\n   \"parent\": \"KTP-00009\",\n   \"parentfield\": \"items\",\n   \"parenttype\": \"KT Parent\",\n   \"qty\": 3.0,\n   \"rate\": -1.0\n  }\n ],\n \"modified\": \"2026-12-01 03:00:09.000009\",\n \"modified_by\": \"Administrator\",\n \"name\": \"KTP-00009\",\n \"owner\": \"Administrator\",\n \"simple\": null,\n \"title\": \"KT Parent 09\",\n \"total\": -8.0\n}", "deleted_doctype": "KT Parent", "deleted_name": "KTP-00009", "docstatus": 0, "idx": 0, "modified_by": "Administrator", "new_name": null, "owner": "Administrator", "restored": 0}], "feed": [{"_assign": null, "_comments": null, "_liked_by": null, "_user_tags": null, "comment_by": null, "comment_email": "Administrator", "comment_type": "Deleted", "content": null, "docstatus": 0, "idx": 0, "ip_address": null, "modified_by": "Administrator", "owner": "Administrator", "published": 0, "reference_doctype": "KT Parent", "reference_name": null, "reference_owner": null, "seen": 0, "subject": "KT Parent KTP-00009"}], "messages": [], "ok": true}
+{"case": "single_ok", "deleted": [{"_assign": null, "_comments": null, "_liked_by": null, "_user_tags": null, "data": "{\n \"company_name\": \"PT Karat Fixture\",\n \"creation\": null,\n \"docstatus\": 0,\n \"doctype\": \"KT Single\",\n \"enabled\": 1,\n \"idx\": \"0\",\n \"max_items\": 25,\n \"modified\": \"2026-12-01 05:00:30.000030\",\n \"modified_by\": \"Administrator\",\n \"name\": \"KT Single\",\n \"owner\": \"Administrator\",\n \"rate\": 1234.5,\n \"start_date\": \"2026-01-01\"\n}", "deleted_doctype": "KT Single", "deleted_name": "KT Single", "docstatus": 0, "idx": 0, "modified_by": "Administrator", "new_name": null, "owner": "Administrator", "restored": 0}], "feed": [{"_assign": null, "_comments": null, "_liked_by": null, "_user_tags": null, "comment_by": null, "comment_email": "Administrator", "comment_type": "Deleted", "content": null, "docstatus": 0, "idx": 0, "ip_address": null, "modified_by": "Administrator", "owner": "Administrator", "published": 0, "reference_doctype": "KT Single", "reference_name": null, "reference_owner": null, "seen": 0, "subject": "KT Single KT Single"}], "messages": [], "ok": true, "singles": 0}
+{"case": "submitted", "exc": "ValidationError", "messages": [{"as_table": false, "indicator": "red", "message": "KT Submittable KTS-00004: Submitted Record cannot be deleted. You must <a href=\"https://docs.frappe.io/erpnext/user/manual/en/delete-submitted-document\" rel=\"noopener noreferrer\"> Cancel </a> it first.", "raise_exception": 1, "title": "Message"}], "msg": "KT Submittable KTS-00004: Submitted Record cannot be deleted. You must <a href='https://docs.frappe.io/erpnext/user/manual/en/delete-submitted-document' target='_blank'> Cancel </a> it first."}
+{"case": "missing", "exc": "DoesNotExistError", "ignored": false, "messages": [], "msg": ""}
+{"case": "missing_doctype", "exc": "DoesNotExistError", "messages": [{"as_table": false, "indicator": "red", "message": "DocType KT Tidak Ada not found", "raise_exception": 1, "title": "Message"}], "msg": "DocType KT Tidak Ada not found"}
+{"case": "cancelled_amended_linked", "exc": "LinkExistsError", "messages": [{"as_table": false, "indicator": "red", "message": "Cannot delete or cancel because KT Submittable <a href=\"<HOST>/desk/kt-submittable/KTS-00007\" rel=\"noopener noreferrer\">KTS-00007</a> is linked with KT Submittable <a href=\"<HOST>/desk/kt-submittable/KTS-00007-1\" rel=\"noopener noreferrer\">KTS-00007-1</a> ", "raise_exception": 1, "title": "Message"}], "msg": "Cannot delete or cancel because KT Submittable <a href=\"<HOST>/desk/kt-submittable/KTS-00007\">KTS-00007</a> is linked with KT Submittable <a href=\"<HOST>/desk/kt-submittable/KTS-00007-1\">KTS-00007-1</a> "}
+{"case": "link_static", "exc": "LinkExistsError", "messages": [{"as_table": false, "indicator": "red", "message": "Cannot delete or cancel because KT Simple <a href=\"<HOST>/desk/kt-simple/<S>\" rel=\"noopener noreferrer\"><S></a> is linked with KT Types <a href=\"<HOST>/desk/kt-types/e2e-s12-golden-t1\" rel=\"noopener noreferrer\">e2e-s12-golden-t1</a> ", "raise_exception": 1, "title": "Message"}], "msg": "Cannot delete or cancel because KT Simple <a href=\"<HOST>/desk/kt-simple/<S>\"><S></a> is linked with KT Types <a href=\"<HOST>/desk/kt-types/e2e-s12-golden-t1\">e2e-s12-golden-t1</a> "}
+{"case": "link_static_child", "exc": "LinkExistsError", "messages": [{"as_table": false, "indicator": "red", "message": "Cannot delete or cancel because KT Simple <a href=\"<HOST>/desk/kt-simple/<S>\" rel=\"noopener noreferrer\"><S></a> is linked with KT Types <a href=\"<HOST>/desk/kt-types/e2e-s12-golden-t2\" rel=\"noopener noreferrer\">e2e-s12-golden-t2</a> ", "raise_exception": 1, "title": "Message"}], "msg": "Cannot delete or cancel because KT Simple <a href=\"<HOST>/desk/kt-simple/<S>\"><S></a> is linked with KT Types <a href=\"<HOST>/desk/kt-types/e2e-s12-golden-t2\">e2e-s12-golden-t2</a> "}
+{"case": "link_dynamic", "exc": "LinkExistsError", "messages": [{"as_table": false, "indicator": "red", "message": "Cannot delete or cancel because KT Simple <a href=\"<HOST>/desk/kt-simple/<S>\" rel=\"noopener noreferrer\"><S></a> is linked with KT Types <a href=\"<HOST>/desk/kt-types/e2e-s12-golden-t3\" rel=\"noopener noreferrer\">e2e-s12-golden-t3</a> ", "raise_exception": 1, "title": "Message"}], "msg": "Cannot delete or cancel because KT Simple <a href=\"<HOST>/desk/kt-simple/<S>\"><S></a> is linked with KT Types <a href=\"<HOST>/desk/kt-types/e2e-s12-golden-t3\">e2e-s12-golden-t3</a> "}
+{"case": "link_disable", "exc": "LinkExistsError", "messages": [{"as_table": false, "indicator": "red", "message": "Cannot delete or cancel because KT Disable <a href=\"<HOST>/desk/kt-disable/kt-disable-2\" rel=\"noopener noreferrer\">kt-disable-2</a> is linked with KT Ref Doc <a href=\"<HOST>/desk/kt-ref-doc/<R>\" rel=\"noopener noreferrer\"><R></a> ", "raise_exception": 1, "title": "Message"}, {"as_table": false, "indicator": "red", "message": "You can disable this KT Disable instead of deleting it.", "raise_exception": 1, "title": "Message"}], "msg": "You can disable this KT Disable instead of deleting it."}
+{"case": "link_force", "deleted": [{"_assign": null, "_comments": null, "_liked_by": null, "_user_tags": null, "data": "{\n \"amount\": 0.0,\n \"creation\": \"2026-12-09 08:16:01.336087\",\n \"docstatus\": 0,\n \"doctype\": \"KT Simple\",\n \"idx\": 0,\n \"modified\": \"2026-12-09 08:16:01.336087\",\n \"modified_by\": \"Administrator\",\n \"name\": \"<S>\",\n \"notes\": null,\n \"owner\": \"Administrator\",\n \"posting_date\": null,\n \"qty\": 0,\n \"rate\": 0.0,\n \"secret_note\": null,\n \"status\": \"Open\",\n \"title\": \"e2e-s12-golden-s\",\n \"user\": null\n}", "deleted_doctype": "KT Simple", "deleted_name": "<S>", "docstatus": 0, "idx": 0, "modified_by": "Administrator", "new_name": null, "owner": "Administrator", "restored": 0}], "feed": [{"_assign": null, "_comments": null, "_liked_by": null, "_user_tags": null, "comment_by": null, "comment_email": "Administrator", "comment_type": "Deleted", "content": null, "docstatus": 0, "idx": 0, "ip_address": null, "modified_by": "Administrator", "owner": "Administrator", "published": 0, "reference_doctype": "KT Simple", "reference_name": null, "reference_owner": null, "seen": 0, "subject": "KT Simple <S>"}], "messages": [], "ok": true}
+{"case": "cancel_linked", "exc": "LinkExistsError", "messages": [{"as_table": false, "indicator": "red", "message": "Cannot delete or cancel because KT Submittable <a href=\"<HOST>/desk/kt-submittable/KTS-00005\" rel=\"noopener noreferrer\">KTS-00005</a> is linked with KT Ref Doc <a href=\"<HOST>/desk/kt-ref-doc/<R>\" rel=\"noopener noreferrer\"><R></a> ", "raise_exception": 1, "title": "Message"}], "msg": "Cannot delete or cancel because KT Submittable <a href=\"<HOST>/desk/kt-submittable/KTS-00005\">KTS-00005</a> is linked with KT Ref Doc <a href=\"<HOST>/desk/kt-ref-doc/<R>\"><R></a> "}
+{"case": "cancel_linked_child", "exc": "LinkExistsError", "messages": [{"as_table": false, "indicator": "red", "message": "Cannot delete or cancel because KT Submittable <a href=\"<HOST>/desk/kt-submittable/KTS-00006\" rel=\"noopener noreferrer\">KTS-00006</a> is linked with KT Ref Doc <a href=\"<HOST>/desk/kt-ref-doc/<R>\" rel=\"noopener noreferrer\"><R></a> ", "raise_exception": 1, "title": "Message"}], "msg": "Cannot delete or cancel because KT Submittable <a href=\"<HOST>/desk/kt-submittable/KTS-00006\">KTS-00006</a> is linked with KT Ref Doc <a href=\"<HOST>/desk/kt-ref-doc/<R>\"><R></a> "}
+{"case": "cancel_draft_linker", "docstatus": 2, "messages": [], "ok": true}
+{"case": "perm_limited", "deleted": [{"_assign": null, "_comments": null, "_liked_by": null, "_user_tags": null, "data": "{\n \"amount\": 2.0,\n \"creation\": \"2026-12-01 01:00:31.000031\",\n \"docstatus\": 0,\n \"doctype\": \"KT Simple\",\n \"idx\": 0,\n \"modified\": \"2026-12-01 01:00:31.000031\",\n \"modified_by\": \"Administrator\",\n \"name\": \"kt-m2-031\",\n \"notes\": \"\",\n \"owner\": \"Administrator\",\n \"posting_date\": \"2099-12-31\",\n \"qty\": 2147483647,\n \"rate\": 1000.5,\n \"secret_note\": null,\n \"status\": \"Closed\",\n \"title\": \"Theta\",\n \"user\": \"user_limited@example.com\"\n}", "deleted_doctype": "KT Simple", "deleted_name": "kt-m2-031", "docstatus": 0, "idx": 0, "modified_by": "user_limited@example.com", "new_name": null, "owner": "user_limited@example.com", "restored": 0}], "feed": [{"_assign": null, "_comments": null, "_liked_by": null, "_user_tags": null, "comment_by": null, "comment_email": "user_limited@example.com", "comment_type": "Deleted", "content": null, "docstatus": 0, "idx": 0, "ip_address": null, "modified_by": "user_limited@example.com", "owner": "user_limited@example.com", "published": 0, "reference_doctype": "KT Simple", "reference_name": null, "reference_owner": null, "seen": 0, "subject": "KT Simple kt-m2-031"}], "messages": [], "ok": true}
+{"case": "perm_limited_types", "exc": "PermissionError", "messages": [{"as_table": false, "message": "User <strong>user_limited@example.com</strong> does not have doctype access via role permission for document <strong>KT Types</strong>", "title": "Message"}], "msg": ""}
+{"case": "perm_user_perm", "exc": "PermissionError", "messages": [{"as_table": false, "message": "Not allowed for KT Simple: kt-m2-031", "title": "Message"}], "msg": ""}
+"###;
+
+async fn ctx() -> Option<Ctx> {
+    let sites = std::env::var("KARAT_TEST_SITES").ok()?;
+    let sites = karat_db::Sites::new(PathBuf::from(sites));
+    let site = sites.get("karat.localhost").await.unwrap();
+    let ss = karat_db::singles::get_detached(&site, "System Settings")
+        .await
+        .unwrap();
+    let mut ctx = Ctx::new(
+        site,
+        RequestHead::for_test("POST", "/api/method/x", &[]),
+        Arc::new(SystemClock),
+        ss,
+    );
+    ctx.set_user("Administrator", Some("System User".into()));
+    Some(ctx)
+}
+
+fn strict() -> DeleteOpts {
+    DeleteOpts {
+        ignore_missing: false,
+        ..DeleteOpts::default()
+    }
+}
+
+async fn insert(ctx: &mut Ctx, v: Json) -> FrappeResult<DocState> {
+    let Json::Object(m) = v else {
+        panic!("bukan objek")
+    };
+    let mut st = DocState::from_dict(ctx, m).await?;
+    lifecycle::insert(ctx, &mut st).await?;
+    Ok(st)
+}
+
+async fn loaded(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeResult<DocState> {
+    let l = karat_doc::get_doc(ctx, doctype, name, false)
+        .await?
+        .expect("dokumen ada");
+    Ok(DocState::from_loaded(l.doc, l.metas))
+}
+
+fn name_of(st: &DocState) -> String {
+    st.doc.get("name").unwrap().as_str().unwrap().to_owned()
+}
+
+/// `select * ... order by idx, name` tanpa `name`/`creation`/`modified`, key terurut, nilai seperti `str()` Python.
+async fn rows(ctx: &mut Ctx, table: &str, cond: &str, params: &[Value]) -> Json {
+    let sql = format!("SELECT * FROM `{table}` WHERE {cond} ORDER BY `idx`, `name`");
+    let out: Vec<Json> = karat_db::sql(&mut ctx.db, &sql, params)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| {
+            let mut m: Vec<(String, Json)> = r
+                .into_iter()
+                .filter(|(k, _)| !matches!(k.as_str(), "name" | "creation" | "modified"))
+                .map(|(k, v)| (k, v.to_json()))
+                .collect();
+            m.sort_by(|a, b| a.0.cmp(&b.0));
+            Json::Object(m.into_iter().collect())
+        })
+        .collect();
+    Json::Array(out)
+}
+
+async fn count(ctx: &mut Ctx, table: &str, cond: &str, params: &[Value]) -> i64 {
+    let sql = format!("SELECT COUNT(*) AS `n` FROM `{table}` WHERE {cond}");
+    let rows = karat_db::sql(&mut ctx.db, &sql, params).await.unwrap();
+    match rows[0].get("n") {
+        Some(Value::Int(n)) => *n,
+        other => panic!("count {other:?}"),
+    }
+}
+
+async fn after_delete(ctx: &mut Ctx, res: &mut Map<String, Json>, dt: &str, name: &str) {
+    let deleted = rows(
+        ctx,
+        "tabDeleted Document",
+        "`deleted_doctype`=? AND `deleted_name`=?",
+        &[Value::from(dt), Value::from(name)],
+    )
+    .await;
+    res.insert("deleted".into(), deleted);
+    let feed = rows(
+        ctx,
+        "tabComment",
+        "`comment_type`='Deleted' AND `reference_doctype`=? AND `subject`=?",
+        &[Value::from(dt), Value::from(format!("{dt} {name}"))],
+    )
+    .await;
+    res.insert("feed".into(), feed);
+}
+
+fn set_count(res: &mut Map<String, Json>, key: &str, n: i64) {
+    res.insert(key.into(), Json::from(n));
+}
+
+async fn new_simple(
+    ctx: &mut Ctx,
+    names: &mut Vec<(String, String)>,
+    key: &str,
+) -> FrappeResult<String> {
+    let st = insert(
+        ctx,
+        json!({"doctype": "KT Simple", "title": "e2e-s12-golden-s"}),
+    )
+    .await?;
+    let name = name_of(&st);
+    names.push((key.to_owned(), name.clone()));
+    Ok(name)
+}
+
+async fn del(ctx: &mut Ctx, dt: &str, name: &str) -> FrappeResult<Deleted> {
+    delete_doc(ctx, dt, &Value::from(name), &strict()).await
+}
+
+/// Satu kasus rekaman (`record_delete.py` oracle); nama fungsi Python = `case`.
+async fn run_case(
+    ctx: &mut Ctx,
+    case: &str,
+    res: &mut Map<String, Json>,
+    names: &mut Vec<(String, String)>,
+) -> FrappeResult<()> {
+    match case {
+        "simple_ok" => {
+            del(ctx, "KT Simple", "kt-m2-030").await?;
+            after_delete(ctx, res, "KT Simple", "kt-m2-030").await;
+            let n = count(ctx, "tabKT Simple", "`name`=?", &[Value::from("kt-m2-030")]).await;
+            set_count(res, "left", n);
+        }
+        "types_ok" => {
+            del(ctx, "KT Types", "ktt-001").await?;
+            after_delete(ctx, res, "KT Types", "ktt-001").await;
+            let p = [Value::from("KT Types"), Value::from("ktt-001")];
+            let n = count(ctx, "__Auth", "`doctype`=? AND `name`=?", &p).await;
+            set_count(res, "auth", n);
+            let n = count(ctx, "tabKT Types Tag", "`parent`=?", &p[1..]).await;
+            set_count(res, "tags", n);
+        }
+        "types_tags_ok" => {
+            del(ctx, "KT Types", "ktt-005").await?;
+            after_delete(ctx, res, "KT Types", "ktt-005").await;
+            let n = count(
+                ctx,
+                "tabKT Types Tag",
+                "`parent`=?",
+                &[Value::from("ktt-005")],
+            )
+            .await;
+            set_count(res, "tags", n);
+        }
+        "parent_ok" => {
+            del(ctx, "KT Parent", "KTP-00009").await?;
+            after_delete(ctx, res, "KT Parent", "KTP-00009").await;
+            let n = count(
+                ctx,
+                "tabKT Child",
+                "`parent`=?",
+                &[Value::from("KTP-00009")],
+            )
+            .await;
+            set_count(res, "children", n);
+        }
+        "single_ok" => {
+            let opts = DeleteOpts {
+                force: true,
+                ..strict()
+            };
+            delete_doc(ctx, "KT Single", &Value::from("KT Single"), &opts).await?;
+            after_delete(ctx, res, "KT Single", "KT Single").await;
+            let n = count(
+                ctx,
+                "tabSingles",
+                "`doctype`=?",
+                &[Value::from("KT Single")],
+            )
+            .await;
+            set_count(res, "singles", n);
+        }
+        "submitted" => {
+            del(ctx, "KT Submittable", "KTS-00004").await?;
+        }
+        "missing" => {
+            let r = delete_doc(
+                ctx,
+                "KT Simple",
+                &Value::from("e2e-s12-tidak-ada"),
+                &DeleteOpts::default(),
+            )
+            .await?;
+            res.insert("ignored".into(), Json::Bool(r != Deleted::Missing));
+            del(ctx, "KT Simple", "e2e-s12-tidak-ada").await?;
+        }
+        "missing_doctype" => {
+            del(ctx, "KT Tidak Ada", "x").await?;
+        }
+        "cancelled_amended_linked" => {
+            del(ctx, "KT Submittable", "KTS-00007").await?;
+        }
+        "link_static" => {
+            let s = new_simple(ctx, names, "<S>").await?;
+            insert(
+                ctx,
+                json!({"doctype": "KT Types", "name": "e2e-s12-golden-t1", "title": "t1", "ref_simple": s}),
+            )
+            .await?;
+            del(ctx, "KT Simple", &s).await?;
+        }
+        "link_static_child" => {
+            let s = new_simple(ctx, names, "<S>").await?;
+            insert(
+                ctx,
+                json!({"doctype": "KT Types", "name": "e2e-s12-golden-t2", "title": "t2", "tags": [{"simple": s}]}),
+            )
+            .await?;
+            del(ctx, "KT Simple", &s).await?;
+        }
+        "link_dynamic" => {
+            let s = new_simple(ctx, names, "<S>").await?;
+            insert(
+                ctx,
+                json!({"doctype": "KT Types", "name": "e2e-s12-golden-t3", "title": "t3",
+                       "ref_doctype": "KT Simple", "ref_name": s}),
+            )
+            .await?;
+            del(ctx, "KT Simple", &s).await?;
+        }
+        "link_disable" => {
+            let r = insert(
+                ctx,
+                json!({"doctype": "KT Ref Doc", "title": "e2e-s12-golden-r", "ref_disable": "kt-disable-2"}),
+            )
+            .await?;
+            names.push(("<R>".into(), name_of(&r)));
+            del(ctx, "KT Disable", "kt-disable-2").await?;
+        }
+        "link_force" => {
+            let s = new_simple(ctx, names, "<S>").await?;
+            insert(
+                ctx,
+                json!({"doctype": "KT Types", "name": "e2e-s12-golden-t4", "title": "t4", "ref_simple": s}),
+            )
+            .await?;
+            let opts = DeleteOpts {
+                force: true,
+                ..strict()
+            };
+            delete_doc(ctx, "KT Simple", &Value::from(s.as_str()), &opts).await?;
+            after_delete(ctx, res, "KT Simple", &s).await;
+        }
+        "cancel_linked" | "cancel_linked_child" => {
+            let (title, sub) = if case == "cancel_linked" {
+                ("e2e-s12-golden-c1", "KTS-00005")
+            } else {
+                ("e2e-s12-golden-c2", "KTS-00006")
+            };
+            let doc = if case == "cancel_linked" {
+                json!({"doctype": "KT Ref Doc", "title": title, "ref_sub": sub})
+            } else {
+                json!({"doctype": "KT Ref Doc", "title": title, "items": [{"sub": sub}]})
+            };
+            let mut r = insert(ctx, doc).await?;
+            names.push(("<R>".into(), name_of(&r)));
+            lifecycle::submit(ctx, &mut r).await?;
+            let mut target = loaded(ctx, "KT Submittable", sub).await?;
+            lifecycle::cancel(ctx, &mut target).await?;
+        }
+        "cancel_draft_linker" => {
+            let r = insert(
+                ctx,
+                json!({"doctype": "KT Ref Doc", "title": "e2e-s12-golden-c3", "ref_sub": "KTS-00006"}),
+            )
+            .await?;
+            names.push(("<R>".into(), name_of(&r)));
+            let mut target = loaded(ctx, "KT Submittable", "KTS-00006").await?;
+            lifecycle::cancel(ctx, &mut target).await?;
+            let rows = karat_db::sql(
+                &mut ctx.db,
+                "SELECT `docstatus` FROM `tabKT Submittable` WHERE `name`=?",
+                &[Value::from("KTS-00006")],
+            )
+            .await?;
+            res.insert(
+                "docstatus".into(),
+                rows[0].get("docstatus").unwrap().to_json(),
+            );
+        }
+        "perm_limited" => {
+            ctx.set_user("user_limited@example.com", Some("System User".into()));
+            del(ctx, "KT Simple", "kt-m2-031").await?;
+            after_delete(ctx, res, "KT Simple", "kt-m2-031").await;
+        }
+        "perm_limited_types" => {
+            ctx.set_user("user_limited@example.com", Some("System User".into()));
+            del(ctx, "KT Types", "ktt-005").await?;
+        }
+        "perm_user_perm" => {
+            ctx.set_user("user_perm@example.com", Some("System User".into()));
+            del(ctx, "KT Simple", "kt-m2-031").await?;
+        }
+        other => panic!("kasus tidak dikenal: {other}"),
+    }
+    Ok(())
+}
+
+/// Hasil satu kasus dengan bentuk rekaman oracle.
+async fn karat_result(ctx: &mut Ctx, case: &str) -> Json {
+    ctx.set_user("Administrator", Some("System User".into()));
+    ctx.message_log.clear();
+    let mut res = Map::new();
+    res.insert("case".into(), Json::String(case.to_owned()));
+    let mut names = Vec::new();
+    let outcome = run_case(ctx, case, &mut res, &mut names).await;
+    let mut messages = std::mem::take(&mut ctx.message_log);
+    match outcome {
+        Ok(()) => {
+            res.insert("ok".into(), Json::Bool(true));
+        }
+        Err(e) => {
+            messages.extend(e.pending_message.as_deref().cloned());
+            res.insert("exc".into(), Json::String(e.exc.name().to_owned()));
+            res.insert("msg".into(), Json::String(e.message.clone()));
+        }
+    }
+    let messages: Vec<Json> = messages
+        .iter()
+        .map(|m| {
+            let mut j = m.to_json();
+            if let Json::Object(o) = &mut j {
+                o.remove("__frappe_exc_id");
+            }
+            j
+        })
+        .collect();
+    res.insert("messages".into(), Json::Array(messages));
+    ctx.db.rollback_and_chain().await.unwrap();
+    ctx.set_user("Administrator", Some("System User".into()));
+    let host = karat_core::urls::get_url(ctx, None);
+    let mut text = serde_json::to_string(&Json::Object(res)).unwrap();
+    for (key, name) in &names {
+        text = text.replace(name.as_str(), key);
+    }
+    text = text.replace(&host, "<HOST>");
+    serde_json::from_str(&text).unwrap()
+}
+
+/// Key `data` (string JSON) diurai supaya selisih mudah dibaca; `link_force` membuat dokumen baru, jadi `creation`/
+/// `modified` di `data` diganti penanda.
+fn normalize(case: &str, mut v: Json) -> Json {
+    for key in ["deleted"] {
+        if let Some(Json::Array(rows)) = v.get_mut(key) {
+            for row in rows {
+                if let Some(Json::String(data)) = row.get("data").cloned() {
+                    let mut parsed: Json = serde_json::from_str(&data).unwrap();
+                    if case == "link_force" {
+                        for k in ["creation", "modified"] {
+                            parsed[k] = Json::String("<TS>".into());
+                        }
+                    }
+                    row["data_raw_len"] = Json::from(data.len());
+                    row["data"] = parsed;
+                }
+            }
+        }
+    }
+    v
+}
+
+/// Bagian golden: 20 kasus oracle, juga `data` Deleted Document dibandingkan sebagai teks (indent 1, `sort_keys`,
+/// `ensure_ascii`, float `repr`).
+async fn golden_oracle(ctx: &mut Ctx) {
+    let mut failed = Vec::new();
+    for line in GOLDEN.lines().filter(|l| !l.trim().is_empty()) {
+        let want: Json = serde_json::from_str(line).unwrap();
+        let case = want["case"].as_str().unwrap().to_owned();
+        let got = karat_result(ctx, &case).await;
+        if case != "link_force" && got["deleted"][0]["data"] != want["deleted"][0]["data"] {
+            failed.push(format!("== {case}: teks data Deleted Document beda"));
+        }
+        let (want, got) = (normalize(&case, want), normalize(&case, got));
+        if want != got {
+            failed.push(format!(
+                "== {case}\noracle: {}\nkarat:  {}",
+                serde_json::to_string_pretty(&want).unwrap(),
+                serde_json::to_string_pretty(&got).unwrap()
+            ));
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "{} kasus beda:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
+
+/// Lock `FOR UPDATE NOWAIT` (delete_doc.py 166-176): baris yang dikunci koneksi lain -> `QueryTimeoutError` dengan
+/// pesan "This document can not be deleted right now ..." di `message_log`, tanpa efek.
+async fn lock_nowait(ctx: &mut Ctx) {
+    let mut other = super_ctx().await;
+    karat_db::sql(
+        &mut other.db,
+        "SELECT `name` FROM `tabKT Simple` WHERE `name`=? FOR UPDATE",
+        &[Value::from("kt-m2-032")],
+    )
+    .await
+    .unwrap();
+    ctx.message_log.clear();
+    let e = del(ctx, "KT Simple", "kt-m2-032").await.unwrap_err();
+    assert_eq!(e.exc, ExcType::QueryTimeoutError);
+    assert_eq!(e.message, delete::LOCKED_MESSAGE);
+    let logged: Vec<Json> = ctx.message_log.drain(..).map(|m| m.message).collect();
+    assert_eq!(logged, vec![Json::String(delete::LOCKED_MESSAGE.into())]);
+    other.db.rollback_and_chain().await.unwrap();
+    ctx.db.rollback_and_chain().await.unwrap();
+}
+
+async fn series(ctx: &mut Ctx, key: &str) -> i64 {
+    let rows = karat_db::sql(
+        &mut ctx.db,
+        "SELECT `current` FROM `tabSeries` WHERE `name`=?",
+        &[Value::from(key)],
+    )
+    .await
+    .unwrap();
+    match rows[0].get("current") {
+        Some(Value::Int(n)) => *n,
+        other => panic!("current {other:?}"),
+    }
+}
+
+/// `update_naming_series` (delete_doc.py 287-293) lewat `naming::revert_series_if_last` (delete.md 2.6): hanya nomor
+/// terakhir yang memundurkan counter; `format:` dan nama amendment tidak pernah.
+async fn series_revert(ctx: &mut Ctx) {
+    assert_eq!(series(ctx, "KT-").await, 2);
+    del(ctx, "KT Series", "KT-0001").await.unwrap();
+    assert_eq!(series(ctx, "KT-").await, 2, "bukan nomor terakhir");
+    del(ctx, "KT Series", "KT-0002").await.unwrap();
+    assert_eq!(series(ctx, "KT-").await, 1, "nomor terakhir");
+    del(ctx, "KT Series", "KT-SER-2026-00003").await.unwrap();
+    assert_eq!(
+        series(ctx, "KT-SER-2026-").await,
+        2,
+        ".YYYY. dipotong dari nama"
+    );
+    del(ctx, "KT Submittable", "KTS-00007-1").await.unwrap();
+    assert_eq!(
+        series(ctx, "KTS-").await,
+        7,
+        "amendment: cint('00007-1') = 0"
+    );
+    del(ctx, "KT Submittable", "KTS-00007").await.unwrap();
+    assert_eq!(series(ctx, "KTS-").await, 6, "KTS-00007 = current");
+    del(ctx, "KT Parent", "KTP-00012").await.unwrap();
+    assert_eq!(series(ctx, "").await, 12, "format: tidak pernah revert");
+    ctx.db.rollback_and_chain().await.unwrap();
+}
+
+/// Lampiran `tabFile` (S-DOC-17): D-4 sebelum efek apa pun (`on_trash`, DELETE, Deleted Document).
+async fn attachments_d4(ctx: &mut Ctx) {
+    let e = del(ctx, "KT Types", "ktt-002").await.unwrap_err();
+    assert_eq!(e.exc, ExcType::NotImplementedError);
+    let p = [Value::from("ktt-002")];
+    assert_eq!(count(ctx, "tabKT Types", "`name`=?", &p).await, 1);
+    assert_eq!(
+        count(ctx, "tabDeleted Document", "`deleted_name`=?", &p).await,
+        0
+    );
+    ctx.db.rollback_and_chain().await.unwrap();
+}
+
+/// Baris rujukan per tabel `delete_dynamic_links` (delete_doc.py 542-558), di-seed lewat SQL.
+const SEEDED: [(&str, &str, &str); 13] = [
+    ("tabSubmission Queue", "ref_doctype", "ref_docname"),
+    ("tabToDo", "reference_type", "reference_name"),
+    (
+        "tabEmail Unsubscribe",
+        "reference_doctype",
+        "reference_name",
+    ),
+    ("tabDocShare", "share_doctype", "share_name"),
+    ("tabVersion", "ref_doctype", "docname"),
+    ("tabComment", "reference_doctype", "reference_name"),
+    ("tabView Log", "reference_doctype", "reference_name"),
+    ("tabDocument Follow", "ref_doctype", "ref_docname"),
+    ("tabNotification Log", "document_type", "document_name"),
+    ("tabCommunication Link", "link_doctype", "link_name"),
+    ("tabCommunication", "reference_doctype", "reference_name"),
+    ("tabActivity Log", "reference_doctype", "reference_name"),
+    ("tabActivity Log", "timeline_doctype", "timeline_name"),
+];
+
+/// Job `delete_dynamic_links`: diantre setelah commit (DEV-29) atas nama user peng-enqueue, lalu menghapus baris
+/// rujukan (10 tabel) dan me-NULL-kan rujukan Communication/Activity Log.
+async fn dynamic_links_job(ctx: &mut Ctx) {
+    seed_cleanup(ctx).await;
+    let st = insert(ctx, json!({"doctype": "KT Simple", "title": "e2e-s12-job"}))
+        .await
+        .unwrap();
+    let name = name_of(&st);
+    for (i, (table, dt_col, dn_col)) in SEEDED.iter().enumerate() {
+        let sql =
+            format!("INSERT INTO `{table}` (`name`, `{dt_col}`, `{dn_col}`) VALUES (?, ?, ?)");
+        karat_db::execute(
+            &mut ctx.db,
+            &sql,
+            &[
+                Value::from(format!("e2e-s12-job-{i}")),
+                Value::from("KT Simple"),
+                Value::from(name.as_str()),
+            ],
+        )
+        .await
+        .unwrap();
+    }
+    ctx.db.commit_and_chain().await.unwrap();
+    // Komentar feed dari insert lain tidak ada; hapus lalu commit: job baru siap setelah commit.
+    del(ctx, "KT Simple", &name).await.unwrap();
+    assert!(ctx.db.after_commit_queue().pending_len() >= 1);
+    ctx.db.commit_and_chain().await.unwrap();
+    let jobs: Vec<karat_core::after_commit::Job> = ctx
+        .db
+        .take_ready()
+        .into_iter()
+        .filter_map(|i| match i {
+            AfterCommit::Job(j) => Some(j),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].method(), delete::DELETE_DYNAMIC_LINKS);
+    assert_eq!(jobs[0].user(), "Administrator");
+    // Sebelum job: rujukan masih ada (oracle: worker RQ setelah respons).
+    let p = [Value::from("KT Simple"), Value::from(name.as_str())];
+    assert_eq!(
+        count(
+            ctx,
+            "tabToDo",
+            "`reference_type`=? AND `reference_name`=?",
+            &p
+        )
+        .await,
+        1
+    );
+    let mut jctx = super_ctx().await;
+    let job = jobs.into_iter().next().unwrap();
+    (job.into_run())(&mut jctx).await.unwrap();
+    jctx.db.commit_and_chain().await.unwrap();
+    // Snapshot baca baru (REPEATABLE READ) supaya hasil commit job terlihat.
+    ctx.db.commit_and_chain().await.unwrap();
+    for (table, dt_col, dn_col) in SEEDED {
+        let cond = format!("`{dt_col}`=? AND `{dn_col}`=?");
+        assert_eq!(count(ctx, table, &cond, &p).await, 0, "{table}.{dn_col}");
+    }
+    // Communication dan Activity Log tetap ada dengan rujukan NULL.
+    for (i, table) in [(10, "tabCommunication"), (11, "tabActivity Log")] {
+        let id = [Value::from(format!("e2e-s12-job-{i}"))];
+        assert_eq!(count(ctx, table, "`name`=?", &id).await, 1, "{table}");
+    }
+    // Bersihkan baris uji (Deleted Document dan feed ikut).
+    seed_cleanup(ctx).await;
+    cleanup_deleted(ctx, "KT Simple", &[name.as_str()]).await;
+}
+
+/// Hapus baris `e2e-s12-job-*` sisa run sebelumnya yang terputus.
+async fn seed_cleanup(ctx: &mut Ctx) {
+    for (table, _, _) in SEEDED {
+        let sql = format!("DELETE FROM `{table}` WHERE `name` LIKE 'e2e-s12-job-%'");
+        karat_db::execute(&mut ctx.db, &sql, &[]).await.unwrap();
+    }
+    ctx.db.commit_and_chain().await.unwrap();
+}
+
+async fn cleanup_deleted(ctx: &mut Ctx, dt: &str, names: &[&str]) {
+    for n in names {
+        karat_db::execute(
+            &mut ctx.db,
+            "DELETE FROM `tabDeleted Document` WHERE `deleted_doctype`=? AND `deleted_name`=?",
+            &[Value::from(dt), Value::from(*n)],
+        )
+        .await
+        .unwrap();
+        karat_db::execute(
+            &mut ctx.db,
+            "DELETE FROM `tabComment` WHERE `comment_type`='Deleted' AND `subject`=?",
+            &[Value::from(format!("{dt} {n}"))],
+        )
+        .await
+        .unwrap();
+    }
+    ctx.db.commit_and_chain().await.unwrap();
+    let _ = ctx.db.take_ready();
+}
+
+/// `delete_bulk` (reportview.py 822-861): commit per item yang sukses, item ter-link gagal dan dicoba ulang sekali
+/// setelah `clear_messages`, hasilnya daftar item gagal; hanya pesan percobaan terakhir yang tersisa.
+async fn bulk(ctx: &mut Ctx) {
+    let mut names = Vec::new();
+    for t in ["a", "b", "c"] {
+        let st = insert(
+            ctx,
+            json!({"doctype": "KT Simple", "title": format!("e2e-s12-bulk-{t}")}),
+        )
+        .await
+        .unwrap();
+        names.push(name_of(&st));
+    }
+    insert(
+        ctx,
+        json!({"doctype": "KT Types", "name": "e2e-s12-bulk-t", "title": "bulk", "ref_simple": names[1]}),
+    )
+    .await
+    .unwrap();
+    ctx.db.commit_and_chain().await.unwrap();
+    ctx.message_log.clear();
+    let mut items = names.clone();
+    items.sort_by(|a, b| b.cmp(a));
+    let failed = delete::delete_bulk(ctx, "KT Simple", items).await.unwrap();
+    assert_eq!(failed, vec![names[1].clone()]);
+    assert_eq!(
+        ctx.message_log.len(),
+        1,
+        "pesan dibersihkan sebelum rekursi"
+    );
+    ctx.message_log.clear();
+    ctx.db.rollback_and_chain().await.unwrap();
+    for (i, n) in names.iter().enumerate() {
+        let left = count(ctx, "tabKT Simple", "`name`=?", &[Value::from(n.as_str())]).await;
+        assert_eq!(left, i64::from(i == 1), "{n}");
+    }
+    // Bersihkan: KT Types lalu KT Simple b.
+    del(ctx, "KT Types", "e2e-s12-bulk-t").await.unwrap();
+    del(ctx, "KT Simple", &names[1]).await.unwrap();
+    ctx.db.commit_and_chain().await.unwrap();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    cleanup_deleted(ctx, "KT Simple", &refs).await;
+    cleanup_deleted(ctx, "KT Types", &["e2e-s12-bulk-t"]).await;
+}
+
+async fn super_ctx() -> Ctx {
+    ctx().await.expect("KARAT_TEST_SITES")
+}
+
+/// Satu uji berurutan: kasus golden memakai seed yang juga dikunci/dihapus bagian lain.
+#[tokio::test]
+async fn hapus_dan_cek_link() {
+    let Some(mut ctx) = ctx().await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let ctx = &mut ctx;
+    golden_oracle(ctx).await;
+    lock_nowait(ctx).await;
+    series_revert(ctx).await;
+    attachments_d4(ctx).await;
+    dynamic_links_job(ctx).await;
+    bulk(ctx).await;
+}
