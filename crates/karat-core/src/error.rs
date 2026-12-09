@@ -147,6 +147,11 @@ exc_types! {
     /// Mis. `filters[0]` pada list kosong di mesin query (`query.py`, docs/m2/query.md).
     IndexError => ("builtins", Some(E::LookupError), None),
     ValueError => ("builtins", Some(E::Exception), None),
+    /// Induk `OverflowError`.
+    ArithmeticError => ("builtins", Some(E::Exception), None),
+    /// `bytes % mapping` dengan karakter konversi >= 0x80 di `cursors.py:_mogrify` mysqlclient (`PyErr_Format`
+    /// `%c` char bertanda), mis. nama baris child dict di query DELETE pypika (K13).
+    OverflowError => ("builtins", Some(E::ArithmeticError), None),
     FileNotFoundError => ("builtins", Some(E::Exception), None),
     /// `modules/utils.py:load_doctype_module` (`Module import failed for ...`), DocType tak dikenal di REST v1.
     ImportError => ("builtins", Some(E::Exception), None),

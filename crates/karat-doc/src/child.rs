@@ -16,6 +16,7 @@
 
 use crate::{DocState, Metas, db, defaults, naming, pyval};
 use indexmap::IndexMap;
+use karat_core::pyrepr::PyArg;
 use karat_core::{Ctx, DocMeta, Document, ExcType, FrappeError, FrappeResult, Value};
 use serde_json::Value as Json;
 use std::collections::HashMap;
@@ -211,7 +212,7 @@ pub fn update_values(
             .is_some_and(|df| df.truthy("is_virtual"));
         let child_virtual = metas.meta_of(child_doctype)?.is_virtual();
         if (computed || child_virtual) && pyval::truthy(&value) {
-            // STUB S-DOC-07: baris untuk child table virtual atau field Table computed.
+            // STUB S-DOC-16: baris untuk child table virtual atau field Table computed.
             return Err(FrappeError::not_implemented(format!(
                 "baris child table virtual {}.{fieldname}",
                 meta.name
@@ -481,6 +482,7 @@ async fn update_child_table(
             .filter(|r| r.get("name").is_some_and(pyval::truthy) && !is_new(r))
             .filter_map(|r| r.get("name").cloned())
             .collect();
+        check_delete_names(&meta.name, parent, &existing, &mut ctx.debug_log)?;
         let (sql, params) = delete_sql(&meta.name, parent, &existing);
         karat_db::execute(&mut ctx.db, &sql, &params).await?;
     }
@@ -518,14 +520,10 @@ pub fn delete_sql(
     (sql, params)
 }
 
-/// Nilai bind untuk nama baris di `NOT IN`: bool -> 0/1 (MySQLdb), selain itu apa adanya.
+/// Nilai bind untuk nama baris di `NOT IN`, sama dengan `db.rs:to_sea` (MySQLdb): `bool` -> 0/1, tanggal -> teks.
+/// Nama list/dict sudah ditolak [`check_delete_names`]; teks `cstr` di sini hanya jaring pengaman.
 fn db_param_lossy(v: &Value) -> Value {
-    db_param(v).unwrap_or_else(|_| Value::Str(pyval::cstr(v)))
-}
-
-/// Nilai kolom sebagai nilai bind, sama dengan `db.rs:to_sea` (MySQLdb): `bool` -> 0/1, tanggal -> teks.
-fn db_param(v: &Value) -> FrappeResult<Value> {
-    Ok(match v {
+    match v {
         Value::Json(Json::Bool(b)) => Value::Int(i64::from(*b)),
         Value::Json(Json::String(s)) => Value::Str(s.clone()),
         Value::Json(Json::Null) => Value::Null,
@@ -533,15 +531,108 @@ fn db_param(v: &Value) -> FrappeResult<Value> {
             Some(i) => Value::Int(i),
             None => n.as_f64().map_or(Value::Null, Value::Float),
         },
-        Value::Json(_) => {
-            // STUB S-DOC-07: list/dict sebagai nilai kolom.
-            return Err(FrappeError::not_implemented(
-                "nilai list/dict untuk kolom dokumen",
-            ));
-        }
+        Value::Json(_) => Value::Str(pyval::cstr(v)),
         Value::Date(_) | Value::Datetime(_) | Value::Time(_) => Value::Str(pyval::cstr(v)),
         other => other.clone(),
-    })
+    }
+}
+
+/// Satu nilai di `tbl.name.notin(existing_row_names)` pypika (`terms.py:Term.wrap_constant`, Frappe
+/// `query_builder/terms.py:ParameterizedValueWrapper`): str menjadi parameter `%(paramN)s`, int/float `str()`,
+/// bool `true`/`false`, None `NullValue` `null`, list `Array` `[a,b]` tanpa spasi, dict `str(dict)` apa adanya
+/// (`ValueWrapper.get_formatted_value`). `err_at` = posisi di `tpl` token error parser MariaDB pertama: `[` (tidak
+/// dikenal lexer) atau karakter setelah `{` (escape ODBC `{ident expr}` menolak string/`}`).
+fn push_pypika(
+    v: &PyArg,
+    tpl: &mut String,
+    params: &mut Vec<(String, String)>,
+    err_at: &mut Option<usize>,
+) {
+    match v {
+        PyArg::Str(s) => {
+            let key = format!("param{}", params.len() + 1);
+            tpl.push_str(&format!("%({key})s"));
+            params.push((key, s.clone()));
+        }
+        PyArg::None => tpl.push_str("null"),
+        PyArg::Bool(b) => tpl.push_str(if *b { "true" } else { "false" }),
+        PyArg::Int(i) => tpl.push_str(&i.to_string()),
+        PyArg::Float(f) => tpl.push_str(&karat_core::pyrepr::py_float_repr(*f)),
+        PyArg::List(items) | PyArg::Tuple(items) => {
+            err_at.get_or_insert(tpl.len());
+            tpl.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    tpl.push(',');
+                }
+                push_pypika(item, tpl, params, err_at);
+            }
+            tpl.push(']');
+        }
+        PyArg::Dict(_) | PyArg::Exc { .. } => {
+            err_at.get_or_insert(tpl.len() + 1);
+            tpl.push_str(&karat_core::pyrepr::py_repr(v));
+        }
+    }
+}
+
+/// Nama baris list/dict di `existing_row_names` (`update_child_table`): pypika merender list sebagai `[...]` dan dict
+/// sebagai `str(dict)` di dalam `NOT IN (...)`. mysqlclient lalu menjalankan `query % params` (`%` di teks dict ikut
+/// ditafsirkan: `not enough arguments for format string`, `KeyError`, dst., lihat [`db::mogrify_named`]); bila lolos,
+/// MariaDB menolak query DELETE (1064 `ProgrammingError`, baris 1) dan `Database.sql` mencatat `Syntax error in
+/// query:\n<query pypika> <repr dict parameter>`. Teks hanya dibangun untuk pesan; statement Karat tidak dikirim
+/// (FR-DB-4).
+fn check_delete_names(
+    child_doctype: &str,
+    parent: ParentRef<'_>,
+    existing: &[Value],
+    log: &mut Vec<String>,
+) -> FrappeResult<()> {
+    if !existing
+        .iter()
+        .any(|v| matches!(v, Value::Json(Json::Array(_) | Json::Object(_))))
+    {
+        return Ok(());
+    }
+    let mut tpl = format!(
+        "DELETE FROM `tab{child_doctype}` WHERE `parent`=%(param1)s AND `parenttype`=%(param2)s AND `parentfield`=%(param3)s AND `name` NOT IN ("
+    );
+    let mut params: Vec<(String, String)> = [parent.name, parent.doctype, parent.field]
+        .iter()
+        .enumerate()
+        .map(|(i, v)| (format!("param{}", i + 1), (*v).to_owned()))
+        .collect();
+    let mut err_at = None;
+    for (i, v) in existing.iter().enumerate() {
+        if i > 0 {
+            tpl.push(',');
+        }
+        push_pypika(&db::py_arg(v), &mut tpl, &mut params, &mut err_at);
+    }
+    tpl.push(')');
+    let Some(mark) = err_at else {
+        return Ok(());
+    };
+    let literals: Vec<(String, Vec<u8>)> = params
+        .iter()
+        .map(|(k, v)| {
+            let mut lit = String::new();
+            db::push_string_literal(&mut lit, v);
+            (k.clone(), lit.into_bytes())
+        })
+        .collect();
+    let (sql, at) = db::mogrify_named(&tpl, &literals, mark)?;
+    let values = PyArg::Dict(
+        params
+            .into_iter()
+            .map(|(k, v)| (PyArg::Str(k), PyArg::Str(v)))
+            .collect(),
+    );
+    log.push(db::syntax_error_log(
+        &tpl,
+        &karat_core::pyrepr::py_repr(&values),
+    ));
+    Err(db::parse_error(&sql, at.unwrap_or(sql.len())))
 }
 
 /// `d.db_update()` baris lama dengan varian DEV-25: `UPDATE tab<child> SET <semua valid column kecuali name>
@@ -884,7 +975,7 @@ mod tests {
         append(&mut d, &metas, "items", v).unwrap();
         let row = &d.children["items"][0];
         let meta = metas.meta_of("KT Ref Doc Item").unwrap();
-        let (sql, params) = db::update_sql(row, meta, &parent_filter(p)).unwrap();
+        let (sql, params) = db::update_sql(row, meta, &parent_filter(p), &mut Vec::new()).unwrap();
         assert_eq!(
             sql,
             "UPDATE `tabKT Ref Doc Item` SET `owner` = ?, `creation` = ?, `modified` = ?, `modified_by` = ?, `docstatus` = ?, `idx` = ?, `sub` = ?, `note` = ?, `parent` = ?, `parentfield` = ?, `parenttype` = ? WHERE `name` = ? AND `parent` = ? AND `parenttype` = ? AND `parentfield` = ?"
@@ -893,5 +984,117 @@ mod tests {
         assert_eq!(params[n - 4], Value::from("7"), "cstr(name)");
         assert_eq!(params[n - 3], Value::from("p1"));
         assert_eq!(params[n - 1], Value::from("items"));
+    }
+
+    /// `update_child_table` dengan nama baris list/dict (oracle savedocs KT Ref Doc `research-s17-c6/c7`, K13).
+    fn delete_names(existing: Json, log: &mut Vec<String>) -> FrappeResult<()> {
+        let Json::Array(items) = existing else {
+            panic!("existing harus list")
+        };
+        let existing: Vec<Value> = items
+            .into_iter()
+            .map(|v| match v {
+                Json::String(s) => Value::Str(s),
+                v => Value::Json(v),
+            })
+            .collect();
+        let parent = ParentRef {
+            name: "d1q5cq0obd",
+            doctype: "KT Ref Doc",
+            field: "items",
+        };
+        check_delete_names("KT Ref Doc Item", parent, &existing, log)
+    }
+
+    const DELETE_TPL: &str = "Syntax error in query:\nDELETE FROM `tabKT Ref Doc Item` WHERE `parent`=%(param1)s AND `parenttype`=%(param2)s AND `parentfield`=%(param3)s AND `name` NOT IN (";
+
+    fn parse_message(near: &str) -> String {
+        db::mysqldb_error(
+            1064,
+            &format!(
+                "You have an error in your SQL syntax; check the manual that corresponds to your MariaDB server version for the right syntax to use near '{near}' at line 1"
+            ),
+        )
+        .message
+    }
+
+    #[test]
+    fn nama_baris_list_dict_di_delete() {
+        // Tanpa list/dict: tidak ada pemeriksaan (nama int/bool dibandingkan MariaDB seperti biasa).
+        let mut log = Vec::new();
+        delete_names(json!(["a", 5, true]), &mut log).unwrap();
+        assert!(log.is_empty());
+
+        let e = delete_names(json!([[null], "d1qftrs50c"]), &mut log).unwrap_err();
+        assert_eq!(e.exc, ExcType::ProgrammingError);
+        assert_eq!(e.message, parse_message("[null],'d1qftrs50c')"));
+        assert_eq!(
+            log,
+            [format!(
+                "{DELETE_TPL}[null],%(param4)s) {{'param1': 'd1q5cq0obd', 'param2': 'KT Ref Doc', 'param3': 'items', 'param4': 'd1qftrs50c'}}"
+            )]
+        );
+
+        let mut log = Vec::new();
+        let e = delete_names(json!([[true, 1.5, "x'y"], "b"]), &mut log).unwrap_err();
+        assert_eq!(e.message, parse_message("[true,1.5,'x\\'y'],'b')"));
+        assert_eq!(
+            log,
+            [format!(
+                "{DELETE_TPL}[true,1.5,%(param4)s],%(param5)s) {{'param1': 'd1q5cq0obd', 'param2': 'KT Ref Doc', 'param3': 'items', 'param4': \"x'y\", 'param5': 'b'}}"
+            )]
+        );
+
+        // dict: token error setelah `{`.
+        let e = delete_names(json!([{"a": "n0"}, "d1qftrs50c"]), &mut Vec::new()).unwrap_err();
+        assert_eq!(e.message, parse_message("'a': 'n0'},'d1qftrs50c')"));
+        // `%` di teks dict ikut ditafsirkan `query % params` mysqlclient.
+        let mut log = Vec::new();
+        let e = delete_names(json!([{"a": "5%%x"}, "d1qftrs50c"]), &mut log).unwrap_err();
+        assert_eq!(e.message, parse_message("'a': '5%x'},'d1qftrs50c')"));
+        assert_eq!(
+            log,
+            [format!(
+                "{DELETE_TPL}{{'a': '5%%x'}},%(param4)s) {{'param1': 'd1q5cq0obd', 'param2': 'KT Ref Doc', 'param3': 'items', 'param4': 'd1qftrs50c'}}"
+            )]
+        );
+        let e =
+            delete_names(json!([{"a": "%(param1)s"}, "d1qftrs50c"]), &mut Vec::new()).unwrap_err();
+        assert_eq!(
+            e.message,
+            parse_message("'a': ''d1q5cq0obd''},'d1qftrs50c')")
+        );
+        let e =
+            delete_names(json!([{"a": "%(param1)r"}, "d1qftrs50c"]), &mut Vec::new()).unwrap_err();
+        assert_eq!(
+            e.message,
+            parse_message("'a': 'b\"'d1q5cq0obd'\"'},'d1qftrs50c')")
+        );
+
+        // Error format: tanpa log `Syntax error in query`.
+        let mut log = Vec::new();
+        for (name, want) in [
+            (
+                json!({"a": "50%"}),
+                "MySQLdb.ProgrammingError: not enough arguments for format string",
+            ),
+            (
+                json!({"%s": 1}),
+                "MySQLdb.ProgrammingError: not enough arguments for format string",
+            ),
+            (json!({"a": "%(zz)s"}), "KeyError: b'zz'"),
+            (
+                json!({"a": "%(param1)d"}),
+                "MySQLdb.ProgrammingError: %d format: a real number is required, not bytes",
+            ),
+            (
+                json!({"a": "%(param1"}),
+                "KeyError: b\"param1'},%(param4)s\"",
+            ),
+        ] {
+            let e = delete_names(json!([name, "d1qftrs50c"]), &mut log).unwrap_err();
+            assert_eq!(e.exception_line(), want);
+        }
+        assert!(log.is_empty());
     }
 }

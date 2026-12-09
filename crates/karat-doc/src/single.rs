@@ -14,7 +14,8 @@ use karat_core::{Ctx, FrappeError, FrappeResult, Value};
 use serde_json::Value as Json;
 
 /// Nilai bind untuk kolom teks `tabSingles.value` setara literal MySQLdb: angka dan bool sebagai angka (MariaDB
-/// mengubahnya ke teks), tanggal/waktu sebagai `str()` Python, list/dict tidak didukung.
+/// mengubahnya ke teks), tanggal/waktu sebagai `str()` Python. List/dict diselesaikan `db::mysqldb_args` lebih dulu
+/// (list satu elemen diratakan); yang masih sampai ke sini kesalahan internal.
 pub fn single_value(v: &Value) -> FrappeResult<Value> {
     Ok(match v {
         Value::Null | Value::Json(Json::Null) => Value::Null,
@@ -27,9 +28,8 @@ pub fn single_value(v: &Value) -> FrappeResult<Value> {
             None => Value::Float(n.as_f64().unwrap_or(0.0)),
         },
         Value::Json(_) => {
-            // STUB S-DOC-07: list/dict sebagai nilai kolom (repr escape MySQLdb).
-            return Err(FrappeError::not_implemented(
-                "nilai list/dict untuk field Single",
+            return Err(FrappeError::internal(
+                "nilai list/dict field Single sampai ke bind tanpa mysqldb_args",
             ));
         }
     })
@@ -42,13 +42,6 @@ pub async fn update_single(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()>
         return Ok(());
     }
     let values = get_valid_dict(&st.doc, &meta, ValidDict::default())?;
-    let mut rows = Vec::with_capacity(values.len());
-    for (field, value) in &values {
-        if field == "doctype" {
-            continue;
-        }
-        rows.push((field.clone(), single_value(value)?));
-    }
     let doctype = Value::from(meta.name.as_str());
     karat_db::execute(
         &mut ctx.db,
@@ -56,11 +49,20 @@ pub async fn update_single(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()>
         std::slice::from_ref(&doctype),
     )
     .await?;
-    for (field, value) in rows {
+    for (field, value) in &values {
+        if field == "doctype" {
+            continue;
+        }
+        // Per field seperti upstream: list/dict field ke-N gagal setelah field sebelumnya ditulis (transaksi
+        // di-rollback oleh pemanggil).
+        let args = [doctype.clone(), Value::Str(field.clone()), value.clone()];
+        let mut checked =
+            crate::db::mysqldb_args(&crate::db::Upstream::Single, &args, &mut ctx.debug_log)?;
+        let value = single_value(&checked.pop().unwrap_or(Value::Null))?;
         karat_db::execute(
             &mut ctx.db,
             "insert into `tabSingles` (doctype, field, value) values (?, ?, ?)",
-            &[doctype.clone(), Value::Str(field), value],
+            &[doctype.clone(), Value::Str(field.clone()), value],
         )
         .await?;
     }
@@ -89,6 +91,7 @@ mod tests {
             single_value(&Value::Json(json!(2.5))).ok(),
             Some(Value::Float(2.5))
         );
+        // List/dict sudah diratakan atau ditolak `db::mysqldb_args`; sisa di sini kesalahan internal.
         assert!(single_value(&Value::Json(json!([1]))).is_err());
         let d = time::macros::date!(2026 - 12 - 08);
         assert_eq!(
