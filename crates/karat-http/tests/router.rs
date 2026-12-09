@@ -356,15 +356,22 @@ async fn method_http_dan_guest() {
         res.body,
         r#"{"session_expired":1,"exc_type":"SessionExpired"}"#
     );
-    // Guest dengan tag HTML di argumen method guest non-xss_safe -> D-4.
+    // Guest dengan tag HTML di argumen method guest non-xss_safe: `sanitize_html` sebelum handler (K7, M3 S13).
     let res = send(
         &r,
-        req("GET", "/api/method/frappe.test.echo?x=%3Cb%3Ehi%3C/b%3E")
-            .body(Body::empty())
-            .unwrap(),
+        req(
+            "GET",
+            "/api/method/frappe.test.echo?x=%3Cb%20onclick%3D%22y%22%3Ehi%3C/b%3E&y=1%20%3C%202&j=%5B%22%3Cb%3E%22%5D",
+        )
+        .body(Body::empty())
+        .unwrap(),
     )
     .await;
-    assert_eq!(res.status, 501);
+    assert_eq!(res.status, 200);
+    assert_eq!(
+        res.json()["message"],
+        json!({"x": "<b>hi</b>", "y": "1 < 2", "j": "[\"<b>\"]", "cmd": "frappe.test.echo"})
+    );
 }
 
 #[tokio::test]
