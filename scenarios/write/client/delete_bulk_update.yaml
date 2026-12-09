@@ -124,3 +124,12 @@ steps:
     expect_same: [status, body]
     db_check:
       - { table: tabKT Simple, where: "name = '${b}'" }
+
+  # Langkah token terakhir: respons token mengganti cookie sesi Administrator di jar.
+  - name: baris child tidak ada oleh user terbatas lewat token (DoesNotExistError menjadi 403 tanpa izin baca child)
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      json: { doctype: KT Ref Doc Item, name: "e2e-${uniq}-tidak-ada" }
+    expect_same: [status, body]
