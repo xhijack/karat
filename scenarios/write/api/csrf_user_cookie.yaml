@@ -1,0 +1,50 @@
+# CSRF untuk user non-Administrator dengan sesi cookie (FR-API-1, FR-AUTH; tahap M3 S13, writeapi.md 4.3 butir 1).
+# Upstream `frappe/auth.py:HTTPRequest.validate_csrf_token`: token sesi baru dibuat saat `/desk` dirender
+# (`sessions.py:get_csrf_token`), jadi sesi user_limited yang belum membuka `/desk` boleh POST/PUT/DELETE tanpa
+# token. KT Owned: `if_owner` untuk KT User.
+name: write/api/csrf_user_cookie
+as: user_limited@example.com
+milestone: M3
+headers: { Accept: application/json }
+vars: { t: "e2e-${uniq}-csrf" }
+steps:
+  - name: POST tanpa token lolos
+    request:
+      method: POST
+      path: /api/resource/KT Owned
+      json: { title: "${t}-1", qty: 1 }
+    expect_same: [status, body]
+    capture: { o: body.data.name }
+    db_check:
+      - { table: tabKT Owned, where: "name = '${o}'", columns: [name, owner, title, qty] }
+
+  - name: PUT tanpa token lolos
+    request:
+      method: PUT
+      path: /api/resource/KT Owned/${o}
+      json: { qty: 2 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Owned, where: "name = '${o}'", columns: [name, owner, title, qty] }
+
+  - name: PATCH v2 tanpa token lolos
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Owned/${o}
+      json: { qty: 3 }
+    expect_same: [status, body]
+
+  - name: frappe.client.set_value tanpa token lolos
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      form: { doctype: KT Owned, name: "${o}", fieldname: qty, value: "4" }
+    expect_same: [status, body]
+
+  - name: DELETE tanpa token lolos
+    request:
+      method: DELETE
+      path: /api/resource/KT Owned/${o}
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Owned, where: "name = '${o}'", columns: [name] }

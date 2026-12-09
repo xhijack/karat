@@ -1,0 +1,67 @@
+# CSRF untuk user non-Administrator setelah `/desk` (FR-API-1, FR-AUTH; tahap M3 S13, writeapi.md 4.3 butir 3).
+# Milestone M4: `/desk` non-Administrator di Karat masih D-4 (S-BOOT-01), jadi token tidak bisa diambil. Upstream
+# `frappe/auth.py:HTTPRequest.validate_csrf_token`: setelah `/desk` membuat token, POST/PUT/DELETE tanpa token
+# ditolak 400 `CSRFTokenError`, dengan token di header atau form lolos.
+name: write/api/csrf_user_desk
+as: user_limited@example.com
+milestone: M4
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+vars: { t: "e2e-${uniq}-csrfd" }
+steps:
+  - name: GET /desk membuat token
+    request:
+      method: GET
+      path: /desk
+      headers: { Accept: "text/html,application/xhtml+xml", X-Requested-With: "" }
+    expect_same: [status]
+    capture:
+      csrf: { path: raw, regex: 'frappe.csrf_token = "([0-9a-f]{56})"', secret: CSRF }
+
+  - name: POST tanpa token ditolak
+    request:
+      method: POST
+      path: /api/resource/KT Owned
+      json: { title: "${t}-0" }
+    expect_same: [status, raw]
+    db_check:
+      - { table: tabKT Owned, where: "title like '${t}-%'", columns: [name, title] }
+
+  - name: POST token di header lolos
+    request:
+      method: POST
+      path: /api/resource/KT Owned
+      json: { title: "${t}-1" }
+      headers: { X-Frappe-CSRF-Token: "${csrf}" }
+    expect_same: [status, body]
+    capture: { o: body.data.name }
+
+  - name: PUT tanpa token ditolak
+    request:
+      method: PUT
+      path: /api/resource/KT Owned/${o}
+      json: { qty: 2 }
+    expect_same: [status, raw]
+
+  - name: PUT token di form lolos
+    request:
+      method: PUT
+      path: /api/resource/KT Owned/${o}
+      form: { qty: "2", csrf_token: "${csrf}" }
+    expect_same: [status, body]
+
+  - name: DELETE tanpa token ditolak
+    request:
+      method: DELETE
+      path: /api/resource/KT Owned/${o}
+    expect_same: [status, raw]
+
+  - name: DELETE token di header lolos
+    request:
+      method: DELETE
+      path: /api/resource/KT Owned/${o}
+      headers: { X-Frappe-CSRF-Token: "${csrf}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Owned, where: "title like '${t}-%'", columns: [name, title] }

@@ -1,0 +1,106 @@
+# Tulis baris child lewat REST dan `frappe.client` (FR-API-1, FR-API-2, FR-API-3, FR-DOC-4; tahap M3 S13).
+# Upstream `frappe/api/v2.py:update_doc` (child: `apply_fieldlevel_read_permissions`, induk `get_doc(parenttype,
+# parent)` disimpan ulang, respons baris child), `frappe/api/v1.py:update_doc`, `delete_doc`, dan `frappe/client.py`
+# `insert` (child disisipkan lewat induk, respons induk), `set_value` (child: induk dimuat, baris diubah, induk
+# disimpan), `delete` (child: `delete_doc` tanpa controller). KT Ref Doc + KT Ref Doc Item (nama hash, tanpa
+# `track_changes`); KT Parent tidak dipakai karena memakai counter seri kosong `''` milik seed.
+name: write/api/rest_child
+as: Administrator
+milestone: M3
+headers: { Accept: application/json }
+vars: { t: "e2e-${uniq}-rc" }
+steps:
+  - name: buat induk dengan dua baris
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json: { title: "${t}-1", items: [{ note: a }, { note: b }] }
+    expect_same: [status, body]
+    capture:
+      n: body.data.name
+      r1: body.data.items[0].name
+      r2: body.data.items[1].name
+
+  - name: v2 PATCH baris child (respons child, induk disimpan ulang)
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Ref Doc Item/${r1}
+      json: { note: a2 }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n}'" }
+      - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
+
+  - name: v2 GET baris child
+    request:
+      method: GET
+      path: /api/v2/document/KT Ref Doc Item/${r1}
+    expect_same: [status, body]
+
+  - name: v1 PUT baris child
+    request:
+      method: PUT
+      path: /api/resource/KT Ref Doc Item/${r2}
+      json: { note: b2 }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n}'" }
+      - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
+
+  - name: client.insert baris child (respons induk)
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc: { doctype: KT Ref Doc Item, parenttype: KT Ref Doc, parent: "${n}", parentfield: items, note: c }
+    expect_same: [status, body]
+    capture:
+      r3: body.message.items[2].name
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
+
+  - name: client.set_value baris child
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: KT Ref Doc Item, name: "${r3}", fieldname: note, value: c2 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n}'" }
+      - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
+
+  - name: client.set_value baris child tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: KT Ref Doc Item, name: "${t}-tidak-ada", fieldname: note, value: x }
+    expect_same: [status, error_shape]
+
+  - name: client.delete baris child
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      json: { doctype: KT Ref Doc Item, name: "${r2}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
+
+  - name: v2 DELETE baris child
+    request:
+      method: DELETE
+      path: /api/v2/document/KT Ref Doc Item/${r3}
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
+
+  - name: v1 DELETE baris child tidak ada
+    request:
+      method: DELETE
+      path: /api/resource/KT Ref Doc Item/${t}-tidak-ada
+    expect_same: [status, error_shape, body]
+
+  - name: induk akhir
+    request:
+      method: GET
+      path: /api/resource/KT Ref Doc/${n}
+    expect_same: [status, body]
