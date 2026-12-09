@@ -1,115 +1,125 @@
-//! `track_changes` -> `tabVersion`: port `core/doctype/version/version.py:get_diff`, `Version.set_diff`,
-//! `Version.set_impersonator`, dan `model/document.py:save_version` (FR-DOC-10).
+//! `track_changes` -> `tabVersion` (FR-DOC-9): port `core/doctype/version/version.py:{get_diff,
+//! Version.set_diff, Version.for_insert, Version.set_impersonator}` dan `model/document.py:save_version`.
 
-use crate::format::{FormatSettings, get_formatted};
-use crate::{DocState, pyval};
+use crate::flags::DocFlags;
+use crate::format::{CtxEnv, FormatEnv, get_formatted};
+use crate::serialize::{self, AsDict};
+use crate::{DocState, Metas, load, pyval};
 use karat_core::meta::{NO_VALUE_FIELDS, is_table_fieldtype};
-use karat_core::{BoxFuture, Ctx, DocMeta, Document, FrappeError, FrappeResult, Value};
+use karat_core::{BoxFuture, Ctx, Document, FrappeResult, MetaRow, Value};
 use serde_json::{Map, Value as Json};
 
 /// Fieldtype yang tidak diformat sebelum dibandingkan (`blacklisted_fields`).
 const BLACKLISTED: [&str; 4] = ["Markdown Editor", "Text Editor", "Code", "HTML Editor"];
 
-/// `get_diff(old, new)` untuk dokumen tanpa child table. `None` bila tidak ada perubahan.
-///
-/// `old` dimuat dari DB (nilai bertipe), `new` adalah isi dokumen in-memory (nilai klien yang belum dikoersi), jadi
-/// perbandingan memakai semantik `!=` Python (`0 == 0.0`, `"7" != 5`); nilai truthy diformat dulu lewat
-/// `get_formatted`, nilai falsy dibiarkan mentah.
-pub async fn get_diff(
-    ctx: &mut Ctx,
-    old: &Document,
-    new: &Document,
-    meta: &DocMeta,
-    settings: &FormatSettings,
-) -> FrappeResult<Option<Map<String, Json>>> {
-    let Some((diff, changed_links)) = diff_docs(old, new, meta, settings)? else {
-        return Ok(None);
-    };
-    for target in changed_links {
-        let link_meta = karat_meta::get_meta(ctx, &target).await?;
-        let title_field = link_meta
-            .get_str("title_field")
-            .filter(|t| !t.is_empty())
-            .unwrap_or("name");
-        if link_meta.truthy("show_title_field_in_link") && title_field != "name" {
-            // STUB S-DOC-04: judul Link (`show_title_field_in_link`) di diff Version.
-            return Err(FrappeError::not_implemented(format!(
-                "Version dengan judul Link {target}"
-            )));
-        }
-    }
-    Ok(Some(diff))
+/// `frappe.model.datetime_fields`.
+const DATETIME_FIELDS: [&str; 3] = ["Datetime", "Date", "Time"];
+
+/// `FIELDTYPES_TO_IGNORE` (`no_value_fields` tanpa `table_fields`) dan field virtual.
+fn ignored(df: &MetaRow) -> bool {
+    let fieldtype = df.fieldtype();
+    (NO_VALUE_FIELDS.contains(&fieldtype) && !is_table_fieldtype(fieldtype))
+        || df.truthy("is_virtual")
 }
 
-/// Hasil `diff_docs`: diff (`out`) dan DocType target field Link yang berubah.
-pub type DiffWithLinks = (Map<String, Json>, Vec<String>);
-
-/// Bagian murni `get_diff`: diff dan daftar DocType target field Link yang berubah (untuk cek judul link).
-pub fn diff_docs(
+/// `get_diff(old, new)`: `None` bila tidak ada perubahan. `metas` memuat meta `new.doctype` dan child-nya; `flags`
+/// = `new.flags` (`via_data_import`, `updater_reference`).
+///
+/// Perbandingan memakai semantik `!=` Python (`0 == 0.0`, `"7" != 5`): `old` dimuat dari DB (nilai bertipe), `new`
+/// berisi nilai klien yang belum dikoersi. Nilai truthy diformat dulu lewat `get_formatted`, nilai falsy mentah.
+pub async fn get_diff(
+    env: &mut dyn FormatEnv,
     old: &Document,
     new: &Document,
-    meta: &DocMeta,
-    settings: &FormatSettings,
-) -> FrappeResult<Option<DiffWithLinks>> {
+    metas: &Metas,
+    flags: &DocFlags,
+) -> FrappeResult<Option<Map<String, Json>>> {
+    let meta = metas.meta_of(&new.doctype)?.clone();
     let mut changed: Vec<Json> = Vec::new();
-    let mut changed_links: Vec<String> = Vec::new();
+    let mut added: Vec<Json> = Vec::new();
+    let mut removed: Vec<Json> = Vec::new();
+    let mut row_changed: Vec<Json> = Vec::new();
+
+    let amended_from = new.get("amended_from").cloned().unwrap_or(Value::Null);
+    let old_name = old.get("name").cloned().unwrap_or(Value::Null);
+    let row_name_field = if pyval::truthy(&amended_from) && pyval::py_eq(&amended_from, &old_name) {
+        "_amended_from"
+    } else {
+        "name"
+    };
+
     for df in &meta.fields {
-        let fieldtype = df.fieldtype();
-        if (NO_VALUE_FIELDS.contains(&fieldtype) && !is_table_fieldtype(fieldtype))
-            || df.truthy("is_virtual")
-        {
+        if ignored(df) {
             continue;
         }
         let Some(fieldname) = df.fieldname() else {
             continue;
         };
-        if is_table_fieldtype(fieldtype) {
-            // STUB S-DOC-04: diff child table (`added`, `removed`, `row_changed`).
-            return Err(FrappeError::not_implemented(format!(
-                "Version untuk child table {}.{fieldname}",
-                meta.name
-            )));
-        }
-        let mut old_value = old.get(fieldname).cloned().unwrap_or(Value::Null);
-        let mut new_value = new.get(fieldname).cloned().unwrap_or(Value::Null);
-        if matches!(fieldtype, "Link" | "Dynamic Link") {
-            old_value = Value::Str(pyval::cstr(&old_value));
-            new_value = Value::Str(pyval::cstr(&new_value));
-        }
-        if matches!(fieldtype, "Datetime" | "Date" | "Time")
-            && old_value.is_null()
-            && pyval::as_str(&new_value) == Some("")
-        {
-            new_value = Value::Null;
-        }
-        if pyval::py_eq(&old_value, &new_value) {
+        if !is_table_fieldtype(df.fieldtype()) {
+            if let Some(change) = field_change(env, df, old, new, None, None).await? {
+                changed.push(change);
+            }
             continue;
         }
-        if !BLACKLISTED.contains(&fieldtype) {
-            if pyval::truthy(&old_value) {
-                old_value = get_formatted(old, df, settings)?;
+        let old_rows = old.children.get(fieldname).map_or(&[][..], Vec::as_slice);
+        let new_rows = new.children.get(fieldname).map_or(&[][..], Vec::as_slice);
+        let mut found: Vec<Value> = Vec::new();
+        for (i, row) in new_rows.iter().enumerate() {
+            let key = row.get(row_name_field).cloned().unwrap_or(Value::Null);
+            // `old_rows_by_name[d.name] = d`: baris terakhir dengan nama sama yang menang.
+            let matched = if pyval::truthy(&key) {
+                old_rows
+                    .iter()
+                    .rev()
+                    .find(|o| pyval::py_eq(o.get("name").unwrap_or(&Value::Null), &key))
+            } else {
+                None
+            };
+            let Some(old_row) = matched else {
+                added.push(Json::Array(vec![
+                    Json::String(fieldname.to_owned()),
+                    Json::Object(serialize::as_dict(row, metas, AsDict::default())?),
+                ]));
+                continue;
+            };
+            found.push(key);
+            // `get_diff(old_row, d, for_child=True)`: field child saja, tanpa `name`/`docstatus`.
+            let child_meta = metas.meta_of(&row.doctype)?.clone();
+            let mut row_diff: Vec<Json> = Vec::new();
+            for cdf in &child_meta.fields {
+                if ignored(cdf) {
+                    continue;
+                }
+                if let Some(change) =
+                    field_change(env, cdf, old_row, row, Some(old), Some(new)).await?
+                {
+                    row_diff.push(change);
+                }
             }
-            if pyval::truthy(&new_value) {
-                new_value = get_formatted(new, df, settings)?;
+            if !row_diff.is_empty() {
+                row_changed.push(Json::Array(vec![
+                    Json::String(fieldname.to_owned()),
+                    Json::from(i),
+                    row.get("name").cloned().unwrap_or(Value::Null).to_json(),
+                    Json::Array(row_diff),
+                ]));
             }
         }
-        if pyval::py_eq(&old_value, &new_value) {
-            continue;
+        for old_row in old_rows {
+            let name = old_row.get("name").unwrap_or(&Value::Null);
+            if !found.iter().any(|f| pyval::py_eq(f, name)) {
+                removed.push(Json::Array(vec![
+                    Json::String(fieldname.to_owned()),
+                    Json::Object(serialize::as_dict(old_row, metas, AsDict::default())?),
+                ]));
+            }
         }
-        if fieldtype == "Link"
-            && let Some(target) = df.options().filter(|o| !o.is_empty())
-        {
-            changed_links.push(target.to_owned());
-        }
-        changed.push(Json::Array(vec![
-            Json::String(fieldname.to_owned()),
-            old_value.to_json(),
-            new_value.to_json(),
-        ]));
     }
+
     for key in ["name", "docstatus"] {
         let old_value = old.get(key).cloned().unwrap_or(Value::Null);
         let new_value = new.get(key).cloned().unwrap_or(Value::Null);
+        // `Document.docstatus` = `DocStatus(cint(...))`.
         let (old_value, new_value) = if key == "docstatus" {
             (
                 Value::Int(crate::num::cint(&old_value)),
@@ -126,18 +136,95 @@ pub fn diff_docs(
             ]));
         }
     }
-    if changed.is_empty() {
+    if changed.is_empty() && added.is_empty() && removed.is_empty() && row_changed.is_empty() {
         return Ok(None);
     }
     let mut out = Map::new();
     out.insert("changed".into(), Json::Array(changed));
-    out.insert("added".into(), Json::Array(Vec::new()));
-    out.insert("removed".into(), Json::Array(Vec::new()));
-    out.insert("row_changed".into(), Json::Array(Vec::new()));
-    // `new.flags.via_data_import`, `new.flags.updater_reference`: tidak pernah di-set lewat savedocs.
-    out.insert("data_import".into(), Json::Null);
-    out.insert("updater_reference".into(), Json::Null);
-    Ok(Some((out, changed_links)))
+    out.insert("added".into(), Json::Array(added));
+    out.insert("removed".into(), Json::Array(removed));
+    out.insert("row_changed".into(), Json::Array(row_changed));
+    out.insert(
+        "data_import".into(),
+        flags.via_data_import.clone().unwrap_or(Json::Null),
+    );
+    out.insert(
+        "updater_reference".into(),
+        flags.updater_reference.clone().unwrap_or(Json::Null),
+    );
+    Ok(Some(out))
+}
+
+/// Satu field non-tabel di `get_diff`: `[fieldname, old, new]` bila berbeda setelah format. `old_parent` dan
+/// `new_parent` = `parent_doc` baris child (format child memakai dokumen induk).
+async fn field_change(
+    env: &mut dyn FormatEnv,
+    df: &MetaRow,
+    old: &Document,
+    new: &Document,
+    old_parent: Option<&Document>,
+    new_parent: Option<&Document>,
+) -> FrappeResult<Option<Json>> {
+    let fieldtype = df.fieldtype();
+    let Some(fieldname) = df.fieldname() else {
+        return Ok(None);
+    };
+    let mut old_value = old.get(fieldname).cloned().unwrap_or(Value::Null);
+    let mut new_value = new.get(fieldname).cloned().unwrap_or(Value::Null);
+    if matches!(fieldtype, "Link" | "Dynamic Link") {
+        old_value = Value::Str(pyval::cstr(&old_value));
+        new_value = Value::Str(pyval::cstr(&new_value));
+    }
+    if DATETIME_FIELDS.contains(&fieldtype)
+        && old_value.is_null()
+        && pyval::as_str(&new_value) == Some("")
+    {
+        new_value = Value::Null;
+    }
+    if pyval::py_eq(&old_value, &new_value) {
+        return Ok(None);
+    }
+    if !BLACKLISTED.contains(&fieldtype) {
+        if pyval::truthy(&old_value) {
+            old_value = get_formatted(env, old, old_parent, df).await?;
+        }
+        if pyval::truthy(&new_value) {
+            new_value = get_formatted(env, new, new_parent, df).await?;
+        }
+    }
+    if pyval::py_eq(&old_value, &new_value) {
+        return Ok(None);
+    }
+    if fieldtype == "Link"
+        && let Some(target) = df.options().filter(|o| !o.is_empty())
+    {
+        let link_meta = env.meta(target).await?;
+        let title_field = link_meta.title_field();
+        // Judul Link (`show_title_field_in_link`): `frappe.db.get_values(options, {"name": ("in", (old, new))},
+        // ["name", title_field])`, default "" untuk nilai yang tidak ditemukan.
+        if link_meta.truthy("show_title_field_in_link") && title_field != "name" {
+            let names = [old_value.clone(), new_value.clone()];
+            let rows = env.name_and_field(target, &title_field, &names).await?;
+            let (mut old_title, mut new_title) = (Json::from(""), Json::from(""));
+            for (name, title) in rows {
+                if pyval::py_eq(&name, &old_value) {
+                    old_title = title.to_json();
+                } else if pyval::py_eq(&name, &new_value) {
+                    new_title = title.to_json();
+                }
+            }
+            return Ok(Some(Json::Array(vec![
+                Json::String(fieldname.to_owned()),
+                old_title,
+                new_title,
+            ])));
+        }
+    }
+    Ok(Some(Json::Array(vec![
+        Json::String(fieldname.to_owned()),
+        old_value.to_json(),
+        new_value.to_json(),
+    ])))
 }
 
 /// `Version.set_impersonator(data)`: `impersonated_by` dan `audit_user` dari data sesi bila truthy.
@@ -154,28 +241,58 @@ fn set_impersonator(ctx: &Ctx, data: &mut Map<String, Json>) {
     }
 }
 
-/// `Document.save_version()`: Version hanya untuk update (`_doc_before_save` ada); insert tanpa
-/// `updater_reference` tidak membuat Version (`new_doc("Version")` tanpa insert). Future ber-box karena insert
-/// Version memanggil kembali `save::insert`.
+/// `Document.save_version()`: pembanding = `_doc_before_save`, atau dokumen `amended_from`
+/// (`frappe.get_doc(doctype, amended_from)`) untuk insert amendment. Tanpa pembanding, Version hanya dibuat bila
+/// `flags.updater_reference` truthy (`Version.for_insert`). Future ber-box karena insert Version memanggil kembali
+/// `save::insert`.
 pub fn save_version<'a>(ctx: &'a mut Ctx, st: &'a DocState) -> BoxFuture<'a, FrappeResult<()>> {
     Box::pin(async move {
         let meta = st.meta();
         if !meta.truthy("track_changes") || meta.name == "Version" || st.flags.ignore_version {
             return Ok(());
         }
-        let Some(before) = &st.doc_before_save else {
-            if pyval::truthy(st.doc.get("amended_from").unwrap_or(&Value::Null)) {
-                // STUB S-DOC-04: Version untuk dokumen amendment.
-                return Err(FrappeError::not_implemented("Version untuk amended_from"));
+        let mut amended: Option<Document> = None;
+        if st.doc_before_save.is_none()
+            && let Some(amended_from) = st.doc.get("amended_from").filter(|v| pyval::truthy(v))
+        {
+            match load::get_doc_by(ctx, &st.doc.doctype, amended_from, false).await? {
+                Some(loaded) => amended = Some(loaded.doc),
+                None => {
+                    let name = pyval::cstr(amended_from);
+                    return Err(load::not_found(ctx, &st.doc.doctype, &name));
+                }
             }
-            return Ok(());
+        }
+        let compare = st.doc_before_save.as_ref().or(amended.as_ref());
+        let updater_reference = st
+            .flags
+            .updater_reference
+            .as_ref()
+            .filter(|v| karat_core::pystr::truthy(v));
+        let mut data = match (compare, updater_reference) {
+            (None, None) => return Ok(()),
+            (None, Some(reference)) => {
+                // `Version.for_insert(doc)`.
+                let mut data = Map::new();
+                let get = |k: &str| st.doc.get(k).cloned().unwrap_or(Value::Null).to_json();
+                data.insert("creation".into(), get("creation"));
+                data.insert("updater_reference".into(), reference.clone());
+                data.insert("created_by".into(), get("owner"));
+                data
+            }
+            (Some(old), _) => {
+                let diff = {
+                    let mut env = CtxEnv::new(ctx).await?;
+                    get_diff(&mut env, old, &st.doc, &st.metas, &st.flags).await?
+                };
+                match diff {
+                    Some(diff) => diff,
+                    None => return Ok(()),
+                }
+            }
         };
-        let settings = FormatSettings::load(ctx).await?;
-        let Some(mut diff) = get_diff(ctx, before, &st.doc, meta, &settings).await? else {
-            return Ok(());
-        };
-        set_impersonator(ctx, &mut diff);
-        let data = karat_core::json::as_json_compact(&Json::Object(diff));
+        set_impersonator(ctx, &mut data);
+        let data = karat_core::json::as_json_compact(&Json::Object(data));
         let mut version = DocState::new_doc(ctx, "Version").await?;
         version
             .doc
@@ -195,27 +312,42 @@ pub fn save_version<'a>(ctx: &'a mut Ctx, st: &'a DocState) -> BoxFuture<'a, Fra
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::format::tests::oracle_settings;
+    use crate::format::tests::TestEnv;
     use crate::tests::kt_simple_meta;
+    use indexmap::IndexMap;
+    use karat_core::DocMeta;
+    use std::sync::Arc;
 
-    fn doc(kv: &[(&str, Value)]) -> Document {
-        let mut d = Document::new("KT Simple");
+    fn doc(doctype: &str, kv: &[(&str, Value)]) -> Document {
+        let mut d = Document::new(doctype);
         for (k, v) in kv {
             d.set(*k, v.clone());
         }
         d
     }
 
-    fn diff(old: &Document, new: &Document) -> Option<String> {
-        diff_docs(old, new, &kt_simple_meta(), &oracle_settings())
+    async fn diff_with(
+        env: &mut TestEnv,
+        metas: &Metas,
+        old: &Document,
+        new: &Document,
+    ) -> Option<String> {
+        get_diff(env, old, new, metas, &DocFlags::default())
+            .await
             .unwrap()
-            .map(|(d, _)| karat_core::json::as_json_compact(&Json::Object(d)))
+            .map(|d| karat_core::json::as_json_compact(&Json::Object(d)))
+    }
+
+    async fn diff(old: &Document, new: &Document) -> Option<String> {
+        let metas = Metas::single(kt_simple_meta());
+        diff_with(&mut TestEnv::new(), &metas, old, new).await
     }
 
     /// Nilai Version nyata dari oracle (document.md §3.4).
-    #[test]
-    fn diff_seperti_oracle() {
-        let old = doc(&[
+    #[tokio::test]
+    async fn diff_seperti_oracle() {
+        let kt = |kv: &[(&str, Value)]| doc("KT Simple", kv);
+        let old = kt(&[
             ("name", Value::from("li6peim4bc")),
             ("docstatus", Value::Int(0)),
             ("qty", Value::Int(0)),
@@ -224,7 +356,7 @@ mod tests {
             ("title", Value::from("research-insert-2")),
             ("status", Value::from("Open")),
         ]);
-        let new = doc(&[
+        let new = kt(&[
             ("name", Value::from("li6peim4bc")),
             ("docstatus", Value::Int(0)),
             ("qty", Value::Int(3)),
@@ -234,11 +366,11 @@ mod tests {
             ("status", Value::from("Open")),
         ]);
         assert_eq!(
-            diff(&old, &new).unwrap(),
+            diff(&old, &new).await.unwrap(),
             r#"{"added":[],"changed":[["qty",0,"3"]],"data_import":null,"removed":[],"row_changed":[],"updater_reference":null}"#
         );
 
-        let old = doc(&[
+        let old = kt(&[
             ("title", Value::from("research-insert-1")),
             ("qty", Value::Int(5)),
             ("rate", Value::Float(12.345678)),
@@ -248,7 +380,7 @@ mod tests {
             ("user", Value::Null),
             ("notes", Value::Null),
         ]);
-        let new = doc(&[
+        let new = kt(&[
             ("title", Value::from("research-insert-1b")),
             ("qty", Value::Int(5)),
             ("rate", Value::Float(1000.5)),
@@ -259,30 +391,141 @@ mod tests {
             ("notes", Value::from("<p>halo dunia</p>")),
         ]);
         assert_eq!(
-            diff(&old, &new).unwrap(),
+            diff(&old, &new).await.unwrap(),
             r#"{"added":[],"changed":[["title","research-insert-1","research-insert-1b"],["rate","Rp 12,35","Rp 1.000,50"],["status","Open","Closed"],["posting_date",null,"07-12-2026"],["user","","Administrator"],["notes",null,"<p>halo dunia</p>"]],"data_import":null,"removed":[],"row_changed":[],"updater_reference":null}"#
         );
 
-        let old = doc(&[
+        let old = kt(&[
             ("qty", Value::Int(5)),
             ("rate", Value::Float(1000.5)),
             ("amount", Value::Float(0.0)),
         ]);
-        let new = doc(&[
+        let new = kt(&[
             ("qty", Value::from("7")),
             ("rate", Value::Float(1.1234567891234)),
             ("amount", Value::Int(42)),
         ]);
         assert_eq!(
-            diff(&old, &new).unwrap(),
+            diff(&old, &new).await.unwrap(),
             r#"{"added":[],"changed":[["qty","5","7"],["rate","Rp 1.000,50","Rp 1,12"],["amount",0.0,"Rp 42,00"]],"data_import":null,"removed":[],"row_changed":[],"updater_reference":null}"#
         );
     }
 
-    #[test]
-    fn tanpa_perubahan_tidak_ada_version() {
-        let old = doc(&[("qty", Value::Int(5)), ("amount", Value::Float(0.0))]);
-        let new = doc(&[("qty", Value::from("5")), ("amount", Value::Int(0))]);
-        assert_eq!(diff(&old, &new), None);
+    #[tokio::test]
+    async fn tanpa_perubahan_tidak_ada_version() {
+        let old = doc(
+            "KT Simple",
+            &[("qty", Value::Int(5)), ("amount", Value::Float(0.0))],
+        );
+        let new = doc(
+            "KT Simple",
+            &[("qty", Value::from("5")), ("amount", Value::Int(0))],
+        );
+        assert_eq!(diff(&old, &new).await, None);
+    }
+
+    fn field(fieldname: &str, fieldtype: &str, options: &str) -> MetaRow {
+        let mut v = IndexMap::new();
+        v.insert("fieldname".into(), Value::from(fieldname));
+        v.insert("fieldtype".into(), Value::from(fieldtype));
+        if !options.is_empty() {
+            v.insert("options".into(), Value::from(options));
+        }
+        MetaRow::new("DocField", v)
+    }
+
+    fn parent_child_metas() -> Metas {
+        let mut parent = DocMeta::new("KT P");
+        parent.fields = vec![
+            field("title", "Data", ""),
+            field("amended_from", "Link", "KT P"),
+            field("items", "Table", "KT C"),
+        ];
+        let mut child = DocMeta::new("KT C");
+        child.set_attr("istable", Value::Int(1));
+        child.fields = vec![field("item", "Data", ""), field("qty", "Int", "")];
+        let mut metas = Metas::single(parent);
+        metas.set_meta(Arc::new(child));
+        metas
+    }
+
+    fn row(name: &str, item: &str, qty: i64, extra: &[(&str, Value)]) -> Document {
+        let mut d = doc(
+            "KT C",
+            &[
+                ("name", Value::from(name)),
+                ("item", Value::from(item)),
+                ("qty", Value::Int(qty)),
+            ],
+        );
+        for (k, v) in extra {
+            d.set(*k, v.clone());
+        }
+        d
+    }
+
+    /// Diff child: baris cocok lewat `name`, `row_changed` = (fieldname, indeks baru, nama, changed), baris baru
+    /// `added`, baris lama yang tidak ditemukan `removed`.
+    #[tokio::test]
+    async fn diff_child_table() {
+        let metas = parent_child_metas();
+        let mut old = doc(
+            "KT P",
+            &[("name", Value::from("p1")), ("docstatus", Value::Int(0))],
+        );
+        old.children.insert(
+            "items".into(),
+            vec![row("r1", "a", 1, &[]), row("r2", "b", 2, &[])],
+        );
+        let mut new = old.clone();
+        new.children.insert(
+            "items".into(),
+            vec![row("r2", "b", 5, &[]), row("r3", "c", 3, &[])],
+        );
+        let got = diff_with(&mut TestEnv::new(), &metas, &old, &new)
+            .await
+            .unwrap();
+        assert_eq!(
+            got,
+            concat!(
+                r#"{"added":[["items",{"creation":null,"docstatus":null,"doctype":"KT C","idx":null,"item":"c","#,
+                r#""modified":null,"modified_by":null,"name":"r3","owner":null,"parent":null,"parentfield":null,"#,
+                r#""parenttype":null,"qty":3}]],"changed":[],"data_import":null,"removed":[["items",{"creation":null,"#,
+                r#""docstatus":null,"doctype":"KT C","idx":null,"item":"a","modified":null,"modified_by":null,"#,
+                r#""name":"r1","owner":null,"parent":null,"parentfield":null,"parenttype":null,"qty":1}]],"#,
+                r#""row_changed":[["items",0,"r2",[["qty","2","5"]]]],"updater_reference":null}"#
+            )
+        );
+    }
+
+    /// Amendment: baris baru dicocokkan lewat `_amended_from` bila `amended_from == old.name`.
+    #[tokio::test]
+    async fn diff_amendment_lewat_amended_from_baris() {
+        let metas = parent_child_metas();
+        let mut old = doc(
+            "KT P",
+            &[("name", Value::from("p1")), ("docstatus", Value::Int(2))],
+        );
+        old.children
+            .insert("items".into(), vec![row("r1", "a", 1, &[])]);
+        let mut new = doc(
+            "KT P",
+            &[
+                ("name", Value::from("p1-1")),
+                ("docstatus", Value::Int(0)),
+                ("amended_from", Value::from("p1")),
+            ],
+        );
+        new.children.insert(
+            "items".into(),
+            vec![row("r9", "a", 4, &[("_amended_from", Value::from("r1"))])],
+        );
+        let got = diff_with(&mut TestEnv::new(), &metas, &old, &new)
+            .await
+            .unwrap();
+        assert_eq!(
+            got,
+            r#"{"added":[],"changed":[["amended_from","","p1"],["name","p1","p1-1"],["docstatus",2,0]],"data_import":null,"removed":[],"row_changed":[["items",0,"r9",[["qty","1","4"]]]],"updater_reference":null}"#
+        );
     }
 }
