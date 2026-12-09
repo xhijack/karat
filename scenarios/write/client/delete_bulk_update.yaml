@@ -1,6 +1,7 @@
 # `frappe.client.delete`, `bulk_update`, dan `frappe.desk.reportview.delete_items` (FR-API-3, tahap S14). Upstream
 # `client.py: delete_doc`: DocType child -> `db.get_value(parenttype, parent, parentfield)` (tidak ada ->
-# `DoesNotExistError` tanpa pesan), `parent.remove(row)` + `parent.save()` (`idx` dinomori ulang); non-child ->
+# `DoesNotExistError` tanpa pesan), `parent.remove(row)` + `parent.save()` (`idx` dinomori ulang; induk submitted ->
+# `UpdateAfterSubmitError` dari `save`); non-child ->
 # `frappe.delete_doc(..., ignore_missing=False)`. `methods=["DELETE", "POST"]`, respons `{}`. `bulk_update(docs: str)`:
 # per dokumen `pop("flags")`, `get_doc(doctype, docname)`, `update`, `save`; exception ditangkap tanpa savepoint ke
 # `failed_docs` (`exc` traceback Python, DEV-1), pesannya tetap di `_server_messages`. `delete_items` <= 10 item:
@@ -52,6 +53,24 @@ steps:
       path: /api/method/frappe.client.delete
       query: { doctype: KT Ref Doc Item, name: "${row1}" }
     expect_same: [status, body]
+
+  - name: siapkan KT Ref Doc submitted dengan dua baris
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc: { doctype: KT Ref Doc, title: "${t}-sub", docstatus: 1, items: [{ note: a }, { note: b }] }
+    expect_same: [status, body]
+    capture: { s: body.message.name, srow: "body.message.items[0].name" }
+
+  - name: hapus baris child dokumen submitted ditolak saat parent.save (UpdateAfterSubmitError)
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      json: { doctype: KT Ref Doc Item, name: "${srow}" }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent = '${s}'" }
 
   - name: siapkan dua KT Simple
     request:
