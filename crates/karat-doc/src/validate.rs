@@ -384,7 +384,7 @@ fn getdate(ctx: &Ctx, value: &Value) -> FrappeResult<Value> {
 
 /// `to_timedelta(value)`: teks `H:MM[:SS[.ffffff]]` -> timedelta, timedelta apa adanya, nilai lain apa adanya. Teks
 /// lain butuh `dateutil.parser.parse` (D-4).
-fn to_timedelta(value: &Value) -> FrappeResult<Value> {
+pub(crate) fn to_timedelta(value: &Value) -> FrappeResult<Value> {
     let Some(s) = pyval::as_str(value) else {
         return Ok(value.clone());
     };

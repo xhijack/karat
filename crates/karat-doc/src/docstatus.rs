@@ -160,7 +160,8 @@ pub fn transition_is_noop(to: i64) -> bool {
     !(0..=2).contains(&to)
 }
 
-/// `cast_fieldtype(df.fieldtype, value)` (`utils/data.py` 1022–1059) untuk nilai baru di UAS. `getdate(None)` dan
+/// `cast_fieldtype(df.fieldtype, value)` (`utils/data.py:cast_fieldtype`, lewat `Document.get_value`/`cast`
+/// `model/document.py` 3656–3663) untuk nilai baru di UAS. `getdate(None)` dan
 /// `get_datetime(None)` memberi tanggal/waktu sekarang.
 fn cast_fieldtype(ctx: &Ctx, fieldtype: &str, v: &Value) -> FrappeResult<Value> {
     Ok(match fieldtype {
@@ -189,6 +190,9 @@ fn cast_fieldtype(ctx: &Ctx, fieldtype: &str, v: &Value) -> FrappeResult<Value> 
                 Value::Datetime(dt)
             }
         }
+        // `to_timedelta(value)`: teks `H:MM[:SS[.f]]` menjadi timedelta (sama dengan nilai TIME dari DB); bentuk
+        // lain lewat `dateutil` tetap D-4 S-DOC-15 di `validate::to_timedelta`.
+        "Time" => validate::to_timedelta(v)?,
         _ => v.clone(),
     })
 }

@@ -144,3 +144,66 @@ async fn single_dan_tidak_ada() {
     );
     ctx.db.rollback_and_chain().await.unwrap();
 }
+
+/// Update after submit dengan nilai Time dari klien sebagai teks (`savedocs` action Update): `Document.get_value`
+/// memakai `cast_fieldtype` (`model/document.py` 3656–3663, `utils/data.py:cast_fieldtype` -> `to_timedelta`), jadi
+/// `"10:00:00"` sama dengan timedelta TIME dari DB dan field `allow_on_submit` boleh berubah. Nilai Time yang benar
+/// berubah tetap `UpdateAfterSubmitError` dengan `str(timedelta)` di pesan (`write/validate/sanitize` langkah 9).
+#[tokio::test]
+async fn update_after_submit_time_teks_klien() {
+    let Some(mut ctx) = ctx().await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let mut st = DocState::from_dict(
+        &mut ctx,
+        obj(json!({
+            "doctype": "KT Validate", "title": "e2e-doc-db-uas-time", "posting_date": "2026-12-01",
+            "posting_dt": "2026-12-01 10:00:00", "start_time": "10:00:00", "qty": 1.5, "remarks": "awal",
+            "items": [{"item": "satu", "qty": 2, "note": "n1"}]
+        })),
+    )
+    .await
+    .unwrap();
+    karat_doc::lifecycle::submit(&mut ctx, &mut st)
+        .await
+        .unwrap();
+    let name = st.doc.name().unwrap().to_owned();
+
+    // Payload seperti Desk: as_dict dokumen tersimpan, Time sebagai teks, field allow_on_submit diubah.
+    let payload = |ctx_doc: &karat_doc::Loaded, start: &str| {
+        let mut p =
+            karat_doc::as_dict(&ctx_doc.doc, &ctx_doc.metas, AsDict { no_nulls: true }).unwrap();
+        p.insert("start_time".into(), json!(start));
+        p.insert("remarks".into(), json!(format!("ubah {start}")));
+        p
+    };
+    let loaded = karat_doc::get_doc(&mut ctx, "KT Validate", &name, false)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut st = DocState::from_dict(&mut ctx, payload(&loaded, "10:00:00"))
+        .await
+        .unwrap();
+    st.action = Some(karat_doc::Action::UpdateAfterSubmit);
+    karat_doc::lifecycle::save(&mut ctx, &mut st).await.unwrap();
+
+    let loaded = karat_doc::get_doc(&mut ctx, "KT Validate", &name, false)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut st = DocState::from_dict(&mut ctx, payload(&loaded, "11:00:00"))
+        .await
+        .unwrap();
+    st.action = Some(karat_doc::Action::UpdateAfterSubmit);
+    let err = karat_doc::lifecycle::save(&mut ctx, &mut st)
+        .await
+        .unwrap_err();
+    assert_eq!(err.exc, ExcType::UpdateAfterSubmitError);
+    assert_eq!(
+        err.message,
+        " Not allowed to change <strong>Start Time</strong> after submission from <strong>10:00:00</strong> to \
+         <strong>11:00:00</strong>"
+    );
+    ctx.db.rollback_and_chain().await.unwrap();
+}
