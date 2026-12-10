@@ -26,7 +26,9 @@ dengan pool setara (K18); uji bolak-balik `bench migrate` atas DB Karat; tidak a
 (`KARAT_STUB_GATE=M3`); ADR 0004 diterima (varian D+). Laporan penutupan: `docs/m3/report.md` (K9; ditulis Gerbang 4,
 disalin orchestrator). Keputusan dan kontrak: [docs/m3/decisions.md](docs/m3/decisions.md),
 [docs/m3/interfaces.md](docs/m3/interfaces.md) (final); errata SPEC E-11..E-15 ([docs/spec-errata.md](docs/spec-errata.md),
-`3a302f9`; E-14 dan E-15 menunggu persetujuan user). Commit dihitung dari `git log 5cca9ae..HEAD`.
+`3a302f9`; E-14 dan E-15 menunggu persetujuan user). Commit dihitung dari `git log 5cca9ae..HEAD`. Sesudah gelombang 5
+(K25–K27), HEAD kode `38fc557` LULUS CI penuh (`20261210T194304Z`), dan suite `write/**` 111 file (110 bergerbang M3)
+lulus dua kali dengan hasil identik; rincian di butir "Gelombang 5" di bawah.
 
 | FR | Status M3 | Commit |
 | --- | --- | --- |
@@ -83,6 +85,33 @@ Infrastruktur dan alat uji M3:
     L7-05 (cek pergeseran timestamp di dbdiff) dan L7-04 (dbdiff penuh per segmen sebelum reset), skenario L7-01/L7-03
     diperketat (`4113bca`, `9ee875e`); temuan integrasi CI: `load_from_db` jalur cepat `str | int` tanpa `ORDER BY` dan
     langkah `dn` int deterministik (`0e4b029`); dokumen penutupan `e81ebc1` dan commit dokumen akhir Gerbang 4.
+- Gelombang 5 (Adendum orchestrator 4, K25–K27): lensa review L1 diulang dalam lima sub-lensa, L1a..L1e, dua putaran
+  (`docs/m3/report.md` bagian 7). Hasilnya 24 temuan, semuanya terkonfirmasi dan diperbaiki S22, dengan 13 skenario
+  `review_*.yaml` baru. Tidak ada DEV, ID stub, atau dependency baru; baris S-DOC-08, S-DOC-12, dan S-DOC-20 diperbarui.
+  - FR-DOC-1/FR-API-3: `load_from_db` meniru dispatch tipe nama `get_value` (float `ValueError`, bool 0/1, dict/list D-4)
+    dan nama Single yang diminta (L1a-01, L1e-02, `63fa8b4`).
+  - FR-DOC-1/FR-DOC-3: `docstatus` di luar i64 baru gagal di `check_docstatus_transition` (L1a-22, `93969b4`).
+  - FR-DOC-3: update after submit memakai `cast_fieldtype` dan `str()` Python (L1b-21, L1b-22, L1d-01, `ece49b1`).
+    Label field NULL dicetak `None` (L1b-03, `ca9bb2d`). Angka JSON u64 diikat `BIGINT UNSIGNED`, integer di luar 64-bit
+    dijawab D-4, dan literal `-0` menjadi int 0 (L1e-01, L1d-02, L1d-23, `38fc557`).
+  - FR-DOC-3/FR-DOC-5: `_get_link_values` lewat port `frappe.db.get_value`: nama DocType target, bool, cast Single
+    (L1b-01, L1b-02, L1b-04, `6178ce8`).
+  - FR-DOC-3/FR-DOC-4: default `:DocType` lewat port `get_value` (dispatch tipe, filter list/dict, Single di-cast), dan
+    template child `_set_defaults` untuk setiap tabel (L1d-03, L1d-04, L1d-21, L1d-22, L1e-21, `e7ee8af`).
+  - FR-DOC-5: pagar global search S-DOC-08 juga memeriksa DocType child (L1a-21, `29f66d9`).
+  - FR-DOC-6: `raise_no_permission_to` mencetak nama falsy sebagai teks kosong (L1a-23, `6bc7bb1`).
+  - FR-DOC-7: `NAMING_SERIES_PATTERN`/`BRACED_PARAMS_PATTERN` memakai `\w` Python (L1c-01, `723bcba`), digit Unicode
+    di validasi UUID (L1c-02, `9f31f32`), nama u64 sebagai int Python (`NameError`, L1c-21, `f1bbb5d`), dan atribut
+    instance `_action`/`_doc_before_save`/`_original_modified` di bagian seri (L1c-22, `c71fd74`).
+  - Gerbang 5 (K26):
+    - HEAD kode `38fc557` LULUS `scripts/ci.sh full` (`20261210T194304Z`: oracle 8s, rust 88s, audit 3s, e2e-oracle
+      23s, difftest 1105s dengan `difftest:parallel-p1..p4-{oracle,karat}` dan `difftest:roundtrip` ok, e2e-karat 59s).
+    - Suite `scenarios/write/**` (111 file, 110 bergerbang M3) berpemulihan lulus dua kali dengan hasil identik. Kedua
+      run: respons sama; dbdiff skenario dan dbdiff penuh kosong, termasuk 10 segmen sebelum reset; P1 50/50 kedua
+      sisi.
+    - Self-check `write/ --repeat 2` berpemulihan: 222/222.
+    - Tidak ada perbaikan integrasi.
+    - Pemulihan oracle mengembalikan counter `''` yang dinaikkan S22 (12 -> 22) ke 12.
 
 ### M2 (selesai 8 Desember 2026)
 

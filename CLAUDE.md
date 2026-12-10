@@ -5,16 +5,21 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
 
 ## Status
 
-- **M3** (tulis lengkap) selesai 10 Desember 2026: `KARAT_MILESTONE=M3 scripts/ci.sh full` lulus untuk HEAD kode
-  penutupan `0e4b029` (`target/ci/history.tsv` stempel `20261210T072122Z`; M3 kini gerbang bawaan CI). Suite
-  `scenarios/write/**` (98 file; 97 bergerbang M3, `write/api/csrf_user_desk` berlabel M4) berpemulihan lulus dua kali
-  dengan hasil identik: respons sama, dbdiff skenario, dbdiff penuh, dan 10 segmen sebelum reset kosong; P1 50/50 di
-  kedua sisi; uji bolak-balik `bench migrate` lulus. Laporan penutupan `docs/m3/report.md` (K9; ditulis Gerbang 4,
-  disalin orchestrator). Ringkasan FR: `CHANGELOG.md` bagian M3; keputusan [docs/m3/decisions.md](docs/m3/decisions.md);
-  kontrak [docs/m3/interfaces.md](docs/m3/interfaces.md) (final); serah terima `docs/m3/handoff-*.md`. Menunggu user:
-  E-14 dan E-15, pengecualian biaya S-DOC-13/15/20 (Gate 2), laporan GHSA bug `update_child_table` (DEV-25), push ke
-  remote. Kerja paralel M3 (M3-D18): port `182NN`, DB `karat_m3sNN`, commit hanya lewat `scripts/commit-own.sh` dengan
-  kepemilikan `docs/m3/owners.tsv`.
+- **M3** (tulis lengkap) selesai 10 Desember 2026, dan tetap selesai setelah gelombang 5 (K25–K27, 11 Desember 2026):
+  - CI: `KARAT_MILESTONE=M3 scripts/ci.sh full` lulus untuk HEAD kode terbaru `38fc557` (`target/ci/history.tsv`
+    stempel `20261210T194304Z`). Penutupan Gerbang 4 sebelumnya: `0e4b029`, `20261210T072122Z`. M3 kini gerbang bawaan
+    CI.
+  - Suite `scenarios/write/**` (111 file; 110 bergerbang M3, `write/api/csrf_user_desk` berlabel M4) berpemulihan lulus
+    dua kali dengan hasil identik: respons sama; dbdiff skenario, dbdiff penuh, dan 10 segmen sebelum reset kosong; P1
+    50/50 di kedua sisi; uji bolak-balik `bench migrate` lulus.
+  - Gelombang 5: review L1 diulang dalam lima sub-lensa; 24 temuan, semuanya diperbaiki S22 (`ece49b1`..`38fc557`).
+  - Dokumen: laporan penutupan `docs/m3/report.md` (K9; ditulis Gerbang 4, dimutakhirkan Gerbang 5); ringkasan FR
+    `CHANGELOG.md` bagian M3; keputusan [docs/m3/decisions.md](docs/m3/decisions.md); kontrak
+    [docs/m3/interfaces.md](docs/m3/interfaces.md) (final); serah terima `docs/m3/handoff-*.md`.
+  - Menunggu user: E-14 dan E-15, pengecualian biaya S-DOC-13/15/20 (Gate 2; S-DOC-20 diperluas gelombang 5), laporan
+    GHSA bug `update_child_table` (DEV-25), push ke remote, dan sisa cakupan review L1 (35 butir; report bagian 12).
+  - Kerja paralel M3 (M3-D18): port `182NN`, DB `karat_m3sNN`, commit hanya lewat `scripts/commit-own.sh` dengan
+    kepemilikan `docs/m3/owners.tsv`.
 - **M2** (baca lengkap) selesai 8 Desember 2026: `KARAT_MILESTONE=M2 scripts/ci.sh full` lulus (baris
   `target/ci/history.tsv`). Laporan [docs/m2/report.md](docs/m2/report.md). Ringkasan FR: `CHANGELOG.md` bagian M2; keputusan
   [docs/m2/decisions.md](docs/m2/decisions.md); kontrak [docs/m2/interfaces.md](docs/m2/interfaces.md); errata SPEC
