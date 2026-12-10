@@ -655,7 +655,7 @@ fn parent_filter(parent: ParentRef<'_>) -> [(&'static str, Value); 3] {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use karat_core::MetaRow;
     use serde_json::json;

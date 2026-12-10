@@ -1,0 +1,49 @@
+# Temuan review L1a-32 (K30, FR-DOC-1; tahap S24). Key klien `get_valid_dict` menutupi method `Document`, tetapi
+# di jalur insert method itu pertama kali dipanggil pada dokumen klien di `_validate` sesudah `_sanitize_content`
+# (`model/document.py:_set_defaults` memakai `frappe.new_doc(..., as_dict=True)`, jadi `update_if_missing` menerima
+# dict, bukan memanggil `get_valid_dict` pada `self`). Error insert yang lebih awal (MandatoryError, ValidationError
+# Select) menang atas TypeError. Tidak ada dokumen yang tersimpan.
+name: write/client/review_shadow_insert_order
+as: Administrator
+milestone: M3
+isolation: shared
+vars:
+  t: "e2e-${uniq}-rsio"
+steps:
+  - name: get_valid_dict int tanpa title (MandatoryError lebih dulu)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-rsio1, __islocal: 1, get_valid_dict: 1 }
+        action: Save
+    expect_same: [status, body]
+
+  - name: get_valid_dict None tanpa title
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-rsio2, __islocal: 1, get_valid_dict: null }
+        action: Save
+    expect_same: [status, body]
+
+  - name: get_valid_dict dengan status Select tidak sah (ValidationError lebih dulu)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-rsio3, __islocal: 1, title: "${t}-3", status: Bogus, get_valid_dict: 1 }
+        action: Save
+    expect_same: [status, body]
+
+  - name: get_valid_dict dengan dokumen sah (TypeError sesudah _sanitize_content)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        doc: { doctype: KT Simple, name: new-kt-simple-rsio4, __islocal: 1, title: "${t}-4", get_valid_dict: "x" }
+        action: Save
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "title like '${t}-%'", settle: 2000 }

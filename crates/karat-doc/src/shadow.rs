@@ -53,7 +53,10 @@ pub const CONSTRUCTION: [&str; 5] = [
     "get_all_children",
 ];
 
-/// Urutan panggilan pertama di `savedocs` -> `Document.insert()` lalu `send_updated_docs`.
+/// Urutan panggilan pertama di `savedocs` -> `Document.insert()` lalu `send_updated_docs`. `get_valid_dict` ada
+/// sesudah `_sanitize_content` (temuan review L1a-32): `model/document.py:_set_defaults` memanggil
+/// `update_if_missing(frappe.new_doc(..., as_dict=True))`, jadi panggilan pertama pada dokumen klien baru terjadi di
+/// `_validate`; rekaman M2 tanpa filter instance mencatat panggilan pada template `make_new_doc`.
 pub const INSERT: [&str; 65] = [
     "init_child_tables",
     "init_valid_columns",
@@ -66,7 +69,6 @@ pub const INSERT: [&str; 65] = [
     "set",
     "_set_defaults",
     "is_new",
-    "get_valid_dict",
     "update_if_missing",
     "set_user_and_timestamp",
     "set_docstatus",
@@ -104,6 +106,7 @@ pub const INSERT: [&str; 65] = [
     "_sync_autoname_field",
     "_extract_images_from_text_editor",
     "_sanitize_content",
+    "get_valid_dict",
     "_save_passwords",
     "validate_workflow",
     "_validate_length",
@@ -557,6 +560,38 @@ mod tests {
             assert!(UPDATE_AFTER_SUBMIT.contains(&n), "{n}");
         }
         assert_eq!(&CANCEL[..], &CONSTRUCTION[..3]);
+    }
+
+    /// Temuan L1a-32: `get_valid_dict` pertama kali dipanggil pada dokumen klien di `_validate` sesudah
+    /// `_sanitize_content` (`model/document.py:_set_defaults` memakai `new_doc(..., as_dict=True)`), jadi key itu
+    /// tidak boleh mendahului MandatoryError/izin/validasi lain di jalur insert.
+    #[test]
+    fn get_valid_dict_insert_sesudah_sanitize_content() {
+        let pos = |n: &str| INSERT.iter().position(|x| *x == n);
+        assert!(pos("get_valid_dict") > pos("_sanitize_content"));
+        assert!(pos("get_valid_dict") < pos("_save_passwords"));
+        let mut doc = karat_core::Document::new("KT Ref Doc");
+        doc.set("__islocal", karat_core::Value::Int(1));
+        doc.set("get_valid_dict", karat_core::Value::Int(1));
+        let mut st = DocState::from_loaded(doc, crate::child::tests::ref_doc_metas());
+        st.from_client = true;
+        st.shadow_path = Some(Path::Insert);
+        for upto in [
+            "set_user_and_timestamp",
+            "has_permission",
+            "_validate_mandatory",
+            "_sanitize_content",
+        ] {
+            assert!(reach(&st, upto).is_ok(), "{upto}");
+        }
+        let err = reach(&st, "_save_passwords").err();
+        assert_eq!(
+            err.map(|e| (e.exc, e.message)),
+            Some((
+                ExcType::TypeError,
+                "'int' object is not callable".to_string()
+            ))
+        );
     }
 
     #[test]
