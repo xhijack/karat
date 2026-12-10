@@ -11,6 +11,7 @@
 name: write/errors/duplicate_v2
 as: Administrator
 milestone: M3
+isolation: shared
 headers: { Accept: application/json }
 vars:
   t: "e2e-${uniq}-edv"

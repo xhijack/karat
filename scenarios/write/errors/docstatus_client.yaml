@@ -8,6 +8,7 @@
 name: write/errors/docstatus_client
 as: user_limited@example.com
 milestone: M3
+isolation: shared
 vars:
   t: "e2e-${uniq}-edsc"
 steps:

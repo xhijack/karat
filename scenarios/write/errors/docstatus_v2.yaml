@@ -9,6 +9,7 @@
 name: write/errors/docstatus_v2
 as: user_limited@example.com
 milestone: M3
+isolation: shared
 headers: { Accept: application/json }
 vars:
   t: "e2e-${uniq}-edsv"
