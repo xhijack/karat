@@ -51,11 +51,13 @@ print(len(dih), len(lewat), sum(any(m <= 4 for m in tok(d)) for d in lewat), sum
 | `7918d37` (8 Des 2026, Gerbang 2 berjalan; S-DOC-01 dihapus di `dbb2351`) | 87 | 55 | 49 | 6 | 32 | 8 |
 | Proyeksi penutupan M3 (`--proyeksi-m3`: baris ber-M3 dihapus menurut plan bagian 4, S-AUTH-09 → M6, tambah S-HTTP-21 dan S-DESK-01) | 82 | **55** | 51 | 4 (S-BOOT-22, S-QUERY-03, S-DOC-12, S-PERM-01) | 27 | 0 |
 | `e641409` (10 Des 2026, penutupan M3 S16/K8: S-DOC-04 dihapus, sisanya ke S-DOC-16; S-AUTH-09 → M6), tanpa `--proyeksi-m3` | 82 | **55** | 51 | 4 (S-BOOT-22, S-QUERY-03, S-DOC-12, S-PERM-01) | 27 | **0** |
+| `0e4b029` (10 Des 2026, HEAD penutupan M3 Gerbang 4; `docs/stubs.md` sama dengan `e81ebc1`), `--rinci` | 82 | **55** | 51 | 4 (S-BOOT-22, S-QUERY-03, S-DOC-12, S-PERM-01) | 27 | **0** |
 
 Proyeksi 82 baris sama dengan hitungan `docs/m3/plan.md` bagian 4. Tabel di bagian "Registri yang bertahan melewati
 M4" memuat 55 baris proyeksi itu. S16 menjalankan ulang skrip lampiran saat penutupan M3 (tanpa `--proyeksi-m3`,
 dengan `--rinci`) di `e641409`: hitungan dan himpunan 55 baris sama dengan proyeksi, jadi tabel itu tidak bergeser
-(hanya kolom bukti S-AUTH-09, S-DOC-12, dan S-DOC-16 dimutakhirkan). Gerbang 4 mengulangnya untuk HEAD akhir.
+(hanya kolom bukti S-AUTH-09, S-DOC-12, dan S-DOC-16 dimutakhirkan). Gerbang 4 mengulangnya untuk HEAD penutupan
+(`0e4b029`): hitungan dan himpunan 55 baris tetap sama.
 
 ### Koreksi terhadap draft
 

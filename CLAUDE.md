@@ -5,12 +5,16 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
 
 ## Status
 
-- **M3** (tulis lengkap) **sedang ditutup** (gelombang 4, sejak 10 Desember 2026): implementasi dan suite
-  `scenarios/write/**` sudah di HEAD; acceptance, `KARAT_MILESTONE=M3 scripts/ci.sh full`, laporan
-  `docs/m3/report.md`, dan status akhir ditulis Gerbang 4. Ringkasan FR (draf): `CHANGELOG.md` bagian M3; keputusan
-  [docs/m3/decisions.md](docs/m3/decisions.md); kontrak [docs/m3/interfaces.md](docs/m3/interfaces.md) (final); serah
-  terima `docs/m3/handoff-*.md`. Kerja paralel M3 (M3-D18): port `182NN`, DB `karat_m3sNN`, commit hanya lewat
-  `scripts/commit-own.sh` dengan kepemilikan `docs/m3/owners.tsv`. Push ke remote ditunda sampai user memintanya.
+- **M3** (tulis lengkap) selesai 10 Desember 2026: `KARAT_MILESTONE=M3 scripts/ci.sh full` lulus untuk HEAD kode
+  penutupan `0e4b029` (`target/ci/history.tsv` stempel `20261210T072122Z`; M3 kini gerbang bawaan CI). Suite
+  `scenarios/write/**` (98 file; 97 bergerbang M3, `write/api/csrf_user_desk` berlabel M4) berpemulihan lulus dua kali
+  dengan hasil identik: respons sama, dbdiff skenario, dbdiff penuh, dan 10 segmen sebelum reset kosong; P1 50/50 di
+  kedua sisi; uji bolak-balik `bench migrate` lulus. Laporan penutupan `docs/m3/report.md` (K9; ditulis Gerbang 4,
+  disalin orchestrator). Ringkasan FR: `CHANGELOG.md` bagian M3; keputusan [docs/m3/decisions.md](docs/m3/decisions.md);
+  kontrak [docs/m3/interfaces.md](docs/m3/interfaces.md) (final); serah terima `docs/m3/handoff-*.md`. Menunggu user:
+  E-14 dan E-15, pengecualian biaya S-DOC-13/15/20 (Gate 2), laporan GHSA bug `update_child_table` (DEV-25), push ke
+  remote. Kerja paralel M3 (M3-D18): port `182NN`, DB `karat_m3sNN`, commit hanya lewat `scripts/commit-own.sh` dengan
+  kepemilikan `docs/m3/owners.tsv`.
 - **M2** (baca lengkap) selesai 8 Desember 2026: `KARAT_MILESTONE=M2 scripts/ci.sh full` lulus (baris
   `target/ci/history.tsv`). Laporan [docs/m2/report.md](docs/m2/report.md). Ringkasan FR: `CHANGELOG.md` bagian M2; keputusan
   [docs/m2/decisions.md](docs/m2/decisions.md); kontrak [docs/m2/interfaces.md](docs/m2/interfaces.md); errata SPEC

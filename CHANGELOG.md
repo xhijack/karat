@@ -12,25 +12,32 @@
 - Oracle hidup (`make oracle-up`, idempoten), `fixtures/snapshot.sql.gz`, `docs/desk-contract.md`
   dari HAR (208 request, 18 endpoint backend, socket.io). Slice Desk M1 lulus terhadap oracle.
 
-### M3 (sedang ditutup, gelombang 4)
+### M3 (selesai 10 Desember 2026)
 
-Draf S16 (K23) per 10 Desember 2026; status akhir, hasil acceptance, dan baris `target/ci/history.tsv` ditulis Gerbang 4
-(`KARAT_MILESTONE=M3 scripts/ci.sh full`, suite `write/` berpemulihan dua kali, P1–P4, bolak-balik `bench migrate`).
-Laporan penutupan: `docs/m3/report.md` (K9, ditulis Gerbang 4). Keputusan dan kontrak:
-[docs/m3/decisions.md](docs/m3/decisions.md), [docs/m3/interfaces.md](docs/m3/interfaces.md) (final, `a63cf5d`); errata
-SPEC E-11..E-15 ([docs/spec-errata.md](docs/spec-errata.md), `3a302f9`). Suite `scenarios/write/**`: 89 file (tanpa
-`dbdiff.yaml`) pada `4286e85`. Commit dihitung dari `git log 5cca9ae..HEAD`.
+Acceptance M3 lulus di CI lokal (`KARAT_MILESTONE=M3 scripts/ci.sh full`, ADR 0001; gerbang CI kini M3, tahap `rust`
+mengekspor `KARAT_STUB_GATE`). Baris `target/ci/history.tsv` HEAD kode akhir: `20261210T072122Z` `0e4b029` (oracle 8s,
+rust 99s, audit 2s, e2e-oracle 22s, difftest 1016s dengan `difftest:parallel-p1..p4-{oracle,karat}` dan
+`difftest:roundtrip` ok, e2e-karat 58s); run sesudah commit dokumen ini dicatat di laporan penutupan. Suite
+`scenarios/write/**` 98 file (tanpa `dbdiff.yaml`): 97 skenario bergerbang M3 lulus 100% oracle vs Karat setelah
+pemulihan, respons sama dan dbdiff skenario serta dbdiff penuh kosong (termasuk 10 segmen sebelum reset, L7-04), dua kali
+dengan hasil identik; satu skenario berlabel M4 (`write/api/csrf_user_desk`, `/desk` non-Administrator S-BOOT-01) di
+luar gerbang. Jalur error per pintu masuk (`write/errors/`, K20); 50 insert paralel `KT Series` (P1) lulus di kedua sisi
+dengan pool setara (K18); uji bolak-balik `bench migrate` atas DB Karat; tidak ada stub ber-"Dihapus di" M3
+(`KARAT_STUB_GATE=M3`); ADR 0004 diterima (varian D+). Laporan penutupan: `docs/m3/report.md` (K9; ditulis Gerbang 4,
+disalin orchestrator). Keputusan dan kontrak: [docs/m3/decisions.md](docs/m3/decisions.md),
+[docs/m3/interfaces.md](docs/m3/interfaces.md) (final); errata SPEC E-11..E-15 ([docs/spec-errata.md](docs/spec-errata.md),
+`3a302f9`; E-14 dan E-15 menunggu persetujuan user). Commit dihitung dari `git log 5cca9ae..HEAD`.
 
 | FR | Status M3 | Commit |
 | --- | --- | --- |
-| FR-DOC-1 | `get_doc`, `new_doc` (`ops::new_doc_with`), `insert`, `save`, `submit`, `cancel`, `discard`, `delete`, amend (`validate_amended_from`, "Amendment Not Allowed"), `db_set`, `update_single`; nilai list/dict sebagai nilai kolom (K13); update after submit meng-cast Time klien. Stub S-DOC-01 dan S-DOC-07 dihapus; controller inti yang belum di-port D-4 (S-DOC-12) | `98d7ca3`, `fe9dad2`, `73a0281`, `1b10670`, `dbb2351`, `b6e682e`, `fa02ff4`; skenario `ad8a48d`, `c4f2127`, `0a93790`, `e0b1429`, `5b25221`, `f507ca3` |
+| FR-DOC-1 | `get_doc`, `new_doc` (`ops::new_doc_with`), `insert`, `save`, `submit`, `cancel`, `discard`, `delete`, amend (`validate_amended_from`, "Amendment Not Allowed"), `db_set`, `update_single`; nilai list/dict sebagai nilai kolom (K13); update after submit meng-cast Time klien; `load_from_db` jalur cepat `str | int` tanpa `ORDER BY` (nama int cocok numerik: baris pertama urutan pindai, temuan Gerbang 4). Stub S-DOC-01 dan S-DOC-07 dihapus; controller inti yang belum di-port D-4 (S-DOC-12) | `98d7ca3`, `fe9dad2`, `73a0281`, `1b10670`, `dbb2351`, `b6e682e`, `fa02ff4`, `0e4b029`; skenario `ad8a48d`, `c4f2127`, `0a93790`, `e0b1429`, `5b25221`, `f507ca3` |
 | FR-DOC-2 | Dispatcher `run_method`/`hook`/`_return_value`, registri controller ADR 0004 varian D+ (manifest `core_controllers.v16.63.1.json` dengan `init`, `class_attrs`, `properties`, sidik jari; `internal_with`, `DocFlags::internal_use`, controller Comment sempit), 12 handler `doc_events["*"]` no-op bersyarat, urutan hook dibandingkan rekaman oracle | `fe9dad2`, `55566bf`, `bd89d23`, `a3afa7d`, `296bdd1`, `0c8e460` |
 | FR-DOC-3 | Mandatory, opsi Data (Email, Name, Phone, URL, IBAN; port validator CPython 3.14), Select, non-negative, panjang (1406), unique (1062: `DuplicateEntryError` 409, `UniqueValidationError` 417), Link dan Dynamic Link (`get_invalid_links`, `CancelledLinkError`), `set_only_once`, transisi `docstatus` (tabel 3x4, M3-D6), `check_if_latest`, sanitasi HTML `_sanitize_content` dan form Guest (K7). Tepi tertunda: S-DOC-13, S-DOC-14, S-DOC-15, S-DOC-16, S-DOC-20 | `c1670c8`, `83ca1c9`, `29f6085`, `f2dd676`, `99a8067`, `fe9dad2`, `2d8d021`, `13583f8`; skenario `b041bbc`, `d50d093`, `c058eba`, `9eccf87`, `5fb0110`, `3c6b795`, `a479ced`, `a950c8e`, `b6f16ed`, `41cd748`, `8eb91d0` |
 | FR-DOC-4 | `validate_higher_perm_levels`, `reset_values_if_no_permlevel_access` (referensi = nilai DB untuk dokumen lama, template untuk dokumen baru; E-13), `_restore_masked_fields_from_db`; mask di respons `frappe.client`. Stub S-DOC-02 dihapus | `85ec471`, `bd89d23`, `5ec1b87`; skenario `ce2b0bf` |
 | FR-DOC-5 | `fetch_from` (`set_fetch_from_value`, `fetch_if_empty`), default statis, dinamis, per user, dan berbasis field lain (`get_new_doc` dengan `parent_doc`), template baris child | `83ca1c9`, `85ec471`, `c587af4`; skenario `ce2b0bf` |
 | FR-DOC-6 | Child table: insert baris baru, hapus baris hilang (`DELETE ... NOT IN`), UPDATE baris lama berfilter induk (DEV-25), `idx` kiriman klien disimpan apa adanya (E-11), `remove` menomori ulang; `__Auth` baris child asing tidak disentuh | `6661958`, `45007f1`, `eb41fa4`, `d8d30e0`, `93747ed`, `a4fee90`, `53e1c48`, `7af9050`; skenario `7b30892` |
 | FR-DOC-7 | Semua mode `autoname` (`field:`, `naming_series:`, `format:`, `hash`, `Prompt`, autoincrement, UUID `uuid7` DEV-2, pola `.####`, Document Naming Rule), `InvalidNamingSeriesError`/`InvalidUUIDValue`. Stub S-DOC-03 dihapus | `a5632d4`, `76551f4`; skenario `47c97ed`, `6fb3bee` |
-| FR-DOC-8 | `getseries` dengan SQL dan locking upstream (`SELECT ... FOR UPDATE`, UPDATE/INSERT), statement pertama setara oracle, baca di luar transaksi (`karat_db::detached`), uji `getseries` paralel 20 (`naming_db.rs`); pool DB difftest setara oracle (K18). Acceptance 50 insert paralel `KT Series`: Gerbang 4 (P1–P4) | `a5632d4`, `bf06f27`, `ee0a47e`, `d30336b`, `9c68534`, `7918d37`, `1061646`, `56905ba`, `3a1747f` |
+| FR-DOC-8 | `getseries` dengan SQL dan locking upstream (`SELECT ... FOR UPDATE`, UPDATE/INSERT), statement pertama setara oracle, baca di luar transaksi (`karat_db::detached`), uji `getseries` paralel 20 (`naming_db.rs`); pool DB difftest setara oracle (K18). Acceptance 50 insert paralel `KT Series` (P1) lulus Gerbang 4 di kedua sisi: 50/50 oracle dan Karat tanpa nama ganda (CI `20261210T072122Z`, dua run suite `write/` berpemulihan) | `a5632d4`, `bf06f27`, `ee0a47e`, `d30336b`, `9c68534`, `7918d37`, `1061646`, `56905ba`, `3a1747f` |
 | FR-DOC-9 | `save_version` dan `get_diff` penuh (child table, amendment, judul Link), `format_value` semua fieldtype yang dicapai diff (corpus golden 2325 kasus). Stub S-DOC-06 dihapus; locale selain en: S-MISC-05. Commit S14 `5ec1b87`/`542df7a` berlabel FR-DOC-9 untuk `savedocs`; isinya dicatat di FR-API-3 | `eb919d6`; skenario `f61bf1b` |
 | FR-DOC-10 | `flt`/`cint`/`rounded` sudah di M1 (`karat-doc::num`); M3 menambah koersi nilai di jalur simpan (serializer `get_valid_dict`). Angka di luar i64: S-DOC-20 (M7) | `f2dd676`; skenario `9eccf87` |
 | FR-DOC-11 | `delete_doc` lengkap (lock `NOWAIT`, izin, tolak submitted, `on_trash`, cek link statis dan dinamis, Deleted Document, feed Comment), `check_no_back_links_exist` saat cancel, `delete_bulk`; job `delete_dynamic_links` setelah commit (DEV-29). Stub S-DOC-04 dihapus (sisa Link ke DocType virtual ke S-DOC-16) | `1b10670`, `39b216e`, `41d623c`, `3f8455e`, `e641409`; skenario `5b25221` |
@@ -62,6 +69,20 @@ Infrastruktur dan alat uji M3:
 - Dokumen penutupan S16: errata E-11..E-15, registri stub dan `stub_registry.rs`, ADR 0003, `interfaces.md` final,
   `validation.md`/`lifecycle.md`, `upstream-map.md` (gaps G10), `deviations.md` (`3a302f9`, `e641409`, `06ccbc1`,
   `0aff4f0`, `a63cf5d`, `5a7100d`, `b1b86d2`, `4286e85`).
+- Gelombang 4 (Adendum orchestrator 3, K17–K24):
+  - S15: dbdiff penuh tepat setelah kelompok bergerbang (K17, `a1094f0`), pool DB Karat difftest = `workers × threads`
+    gunicorn oracle lewat `KARAT_DB_MAX_CONNECTIONS` (K18, `56905ba`, `3a1747f`, `967cb5e`), `parallel --in-flight K`
+    dan P1 dingin (K19, `647decd`, `61de118`), `move_row` konvergen dan teks DEV-25 (K3/K4, `7af9050`), anotasi
+    `listdir_order` (K21, `ad11f96`).
+  - S19: suite `write/errors/` untuk celah jalur error per pintu masuk dan user terbatas (K20; `3c6b795`, `a479ced`,
+    `a950c8e`, `b6f16ed`, `41cd748`, `8eb91d0`, `debaf8b`).
+  - S20/S21: perbaikan temuan review adversarial K22 (22 terkonfirmasi dari 24): `d1c05dd`, `7f700c8`, `1ef49bd`,
+    `f66b711`, `1aeb78c`, `766ddab`, `9d396c7`, `b3d4665`, `966de1b` (S20); `bf7a47c`, `40e854b`, `a95f4c8`, `d2a68f4`,
+    `4ca2254`, `8faf19c` (S21); sembilan skenario `review_*.yaml`.
+  - Gerbang 4: `scripts/ci.sh` bergerbang M3 dan meneruskan `KARAT_STUB_GATE` (`6bc1a82`); temuan review harness
+    L7-05 (cek pergeseran timestamp di dbdiff) dan L7-04 (dbdiff penuh per segmen sebelum reset), skenario L7-01/L7-03
+    diperketat (`4113bca`, `9ee875e`); temuan integrasi CI: `load_from_db` jalur cepat `str | int` tanpa `ORDER BY` dan
+    langkah `dn` int deterministik (`0e4b029`); dokumen penutupan `e81ebc1` dan commit dokumen akhir Gerbang 4.
 
 ### M2 (selesai 8 Desember 2026)
 

@@ -751,6 +751,9 @@ defaults, dan setelan semuanya dingin.
 | Karat di balik proxy pembatas 8 request (pembanding alat) | 43, 43, 43 | 43 |
 | Karat, hanya meta KT Series dihangatkan lewat satu GET `getdoctype` | 50, 50 | 50 |
 | Oracle (Gerbang 2) | 43, 43 | 43 |
+| Gerbang 4 (10 Des 2026, HEAD `0e4b029`, jendela sama): Karat, semua request serentak | 21, 19, 24 | 21,33 |
+| Gerbang 4: Karat, `--in-flight 8` | 43, 43, 43 | 43 |
+| Gerbang 4: oracle (`flush_oracle_cache` sebelum tiap run) | 43, 43, 43 | 43 |
 
 Semua kegagalan `500 QueryDeadlockError` dari 1020 (`Record has changed since last read in table 'tabSeries'`):
 MariaDB dengan `innodb_snapshot_isolation` menolak `getseries … FOR UPDATE` bila transaksi sudah punya read view dan
@@ -773,6 +776,11 @@ baris `tabSeries` diubah transaksi lain yang commit sesudahnya.
   sekaligus dan memeriksa cache meta sebelum mengambil koneksi pool; semua miss, lalu memuat meta di transaksi
   masing-masing sambil antre koneksi (pool 8 hanya mengantrekan koneksi, bukan request). Dengan antrean request setara
   oracle (`--in-flight 8` atau proxy), Karat 43/50 tiga kali, sama dengan oracle.
+- **Pengukuran ulang Gerbang 4** (baris "Gerbang 4" di tabel; Karat DB pribadi `karat_m3g4`, pool 8, `karat serve`
+  dinyalakan ulang dan prefix Redis DB-nya dihapus tiap run; oracle setelah pemulihan, `flush_oracle_cache` tiap run):
+  rata-rata Karat bawaan 21,33 < oracle 43 − 3, jadi cabang angka aturan K19 tidak terpenuhi; cabang bacaan setara
+  terpenuhi (rekaman di atas, tidak berubah sejak S15), dan dengan antrean request setara oracle Karat sama persis
+  (43 = 43). Semua kegagalan tetap `500 QueryDeadlockError` (1020), tanpa nama ganda.
 - **Keputusan** (aturan K19): bacaan setara, jadi K15 ditutup tanpa perubahan kode. Loader meta lewat koneksi lepas
   tidak dipakai. Uji `statement_pertama_getseries_meta_dingin` tetap `#[ignore]` (rekaman yang diharapkan berisi bacaan
   meta upstream).
