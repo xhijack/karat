@@ -4,8 +4,9 @@
 # `model/document.py:Document.set_user_and_timestamp` (`_original_modified = self.modified`) lalu
 # `check_if_latest`: `get_datetime(_doc_before_save.modified) != get_datetime(_original_modified)` -> msgprint
 # "Error: … has been modified after you have opened it" dan `TimestampMismatchError` 417 tanpa tulisan. `modified`
-# yang sama dengan DB lulus; kosong/null berarti `None` dan konflik. Langkah token `user_limited` (KT User: write KT
-# Simple tanpa `if_owner`) di akhir.
+# yang sama dengan DB lulus, juga dalam bentuk ISO berpemisah `T` (`utils/data.py:get_datetime`); tanpa mikrodetik,
+# ber-zona (aware lawan naive), tanggal saja, angka, kosong, atau null konflik; list -> `TypeError` 500. Langkah
+# token `user_limited` (KT User: write KT Simple tanpa `if_owner`) di akhir.
 name: write/errors/modified_v2
 as: Administrator
 milestone: M3
@@ -71,7 +72,10 @@ steps:
       path: /api/v2/document/KT Simple/${n}
       json: { qty: 4, modified: "${m2}" }
     expect_same: [status, body, raw]
-    capture: { m3: body.data.modified }
+    capture:
+      m3: body.data.modified
+      m3d: { path: body.data.modified, regex: '^(\S+) ' }
+      m3t: { path: body.data.modified, regex: ' (\S+)$' }
     db_check:
       - { table: tabKT Simple, where: "name = '${n}'", columns: [name, qty, modified] }
 
@@ -81,6 +85,56 @@ steps:
       path: /api/v2/document/KT Simple/${n}
       json: { qty: 5, modified: "${m2}" }
     expect_same: [status, error_shape, body, raw]
+
+  - name: PATCH modified ISO berpemisah T sama dengan DB lulus (get_datetime)
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Simple/${n}
+      json: { qty: 5, modified: "${m3d}T${m3t}" }
+    expect_same: [status, body, raw]
+    capture:
+      m4d: { path: body.data.modified, regex: '^(\S+) ' }
+      m4s: { path: body.data.modified, regex: ' (\d\d:\d\d:\d\d)' }
+      m4t: { path: body.data.modified, regex: ' (\S+)$' }
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n}'", columns: [name, qty, modified] }
+
+  - name: PATCH modified terkini tanpa mikrodetik (417)
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Simple/${n}
+      json: { qty: 6, modified: "${m4d} ${m4s}" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: PATCH modified terkini ber-zona +00:00 (417, aware lawan naive)
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Simple/${n}
+      json: { qty: 6, modified: "${m4d} ${m4t}+00:00" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: PATCH modified tanggal saja (417)
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Simple/${n}
+      json: { qty: 6, modified: "${m4d}" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: PATCH modified angka (417)
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Simple/${n}
+      json: { qty: 6, modified: 5 }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: PATCH modified list (500 TypeError)
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Simple/${n}
+      json: { qty: 6, modified: ["${m4d} ${m4t}"] }
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n}'", columns: [name, qty, modified] }
 
   - name: user_limited PATCH dokumen Administrator dengan modified basi (417)
     request:
