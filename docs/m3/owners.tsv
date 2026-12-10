@@ -298,3 +298,10 @@ S21	crates/karat-cli/src/*	K22
 S21	scenarios/write/*	K22: hanya file baru review_*.yaml
 S21	docs/deviations.md	K22: hanya baris DEV baru/berubah karena perbaikan
 G4	*	Gerbang 4 (penutupan M3 = S16 penutupan): integrasi, KARAT_MILESTONE=M3, ci full, report.md; ditambah G4 dengan izin orchestrator
+
+# --- Gelombang 5 (Adendum orchestrator 4, K25-K27): ulang lensa L1 ---
+S22	crates/*	K26: perbaikan temuan L1 ulang (satu-satunya agen penulis di fase perbaikan)
+S22	scenarios/write/*	K26: file baru review_*.yaml dan langkah tambahan pada skenario yang dirujuk temuan
+S22	docs/deviations.md	K26: hanya baris DEV baru/berubah karena perbaikan
+S22	docs/stubs.md	K26: hanya baris yang dirujuk temuan (himpunan ID tertutup)
+G5	*	Gerbang 5 (K26): integrasi, ci full M3, report.md bagian 7, CHANGELOG, CLAUDE.md, pembersihan

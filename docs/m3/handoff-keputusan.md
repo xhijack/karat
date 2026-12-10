@@ -545,3 +545,41 @@ orchestrator atas delegasi user 8 Desember 2026, berlaku final untuk M3.
   (Adendum 2).
 - Agen review hanya membaca kode, menjalankan uji unit, dan memeriksa oracle lewat bench console yang di-rollback atau
   dokumen `research-` baru.
+
+## Adendum orchestrator 4: ulang lensa review L1 (10 Desember 2026)
+
+### K25. Hasil kosong L1 tidak dihitung sebagai review bersih
+
+- Di gelombang 4, lensa K22 L1 (lifecycle, validasi, penamaan) mengembalikan 0 temuan setelah 161 pemanggilan alat.
+  Agennya tidak mencatat apa yang diperiksa, jadi hasil itu tidak bisa dibedakan dari agen yang kehabisan konteks.
+- Bukti bahwa wilayah L1 tidak bersih: Gerbang 4 menemukan divergensi `load_from_db` (`0e4b029`) lewat CI, bukan lewat
+  review.
+- Keputusan: L1 diulang di gelombang 5 dalam lima sub-lensa sempit, yang masing-masing wajib mengembalikan daftar yang
+  diperiksa:
+  - L1a: lifecycle dan transisi `docstatus`;
+  - L1b: validasi;
+  - L1c: penamaan;
+  - L1d: default, koersi, dan serialisasi;
+  - L1e: child table dan SQL tulis.
+- Setiap sub-lensa diverifikasi skeptis.
+
+### K26. Perbaikan dan penutupan gelombang 5
+
+- S22 adalah satu-satunya agen penulis di fase perbaikan. Ia memperbaiki temuan L1 yang terkonfirmasi dengan alur yang
+  sama dengan K22: skenario atau uji gagal dulu, perbaikan setia upstream, satu commit per temuan.
+- Temuan di luar lingkup M3 atau di atas 3× perkiraan dicatat, tidak diperbaiki.
+- Gerbang 5 adalah satu-satunya agen yang boleh menjalankan uji berpemulihan dan uji paralel terhadap oracle (aturan
+  K24 berlaku untuk tahap lain). Tugasnya:
+  - integrasi;
+  - `make check`, `cargo deny check`, gerbang registri stub;
+  - `scripts/ci.sh full` gerbang M3 untuk HEAD kode dan HEAD akhir;
+  - suite `write/` berpemulihan dua kali bila kode berubah;
+  - pemutakhiran `docs/m3/report.md` bagian 7 (baris L1 diganti hasil gelombang 5), `CHANGELOG.md` dan status
+    `CLAUDE.md` (commit dan baris `history.tsv` terbaru);
+  - pemulihan seed oracle dan pembersihan.
+
+### K27. Status M3
+
+- Status "M3 selesai" (`9f4ee45`, report `a18a5ea`) tetap berlaku: tujuh butir acceptance lulus di CI.
+- Bila Gerbang 5 menemukan butir acceptance yang gagal, status `CLAUDE.md` diturunkan menjadi "sedang ditutup" sampai
+  lulus lagi.
