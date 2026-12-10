@@ -18,9 +18,7 @@ const DIRECT_LIMIT: usize = 10;
 /// `json.loads(x)` untuk nilai `form_dict` (bukan teks -> `TypeError`).
 fn json_loads_arg(v: Option<&Json>) -> FrappeResult<Json> {
     match v {
-        Some(Json::String(s)) => {
-            karat_meta::user_settings::json_loads(s).map_err(FrappeError::from)
-        }
+        Some(Json::String(s)) => karat_meta::user_settings::json_loads_stdlib(s),
         other => Err(FrappeError::new(
             ExcType::TypeError,
             format!(

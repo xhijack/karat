@@ -1,0 +1,63 @@
+# Temuan review L1d-31 (K30, FR-API-3, FR-DOC-1; tahap S24). `json.loads` stdlib (`frappe/desk/form/save.py:savedocs`,
+# `frappe/client.py:insert/set_value`) tidak punya batas rekursi 128 seperti serde_json: dokumen dengan key tak
+# dikenal berisi list bersarang 128 tingkat atau lebih diterima dan tersimpan (key itu atribut yang tidak ditulis).
+# Teks dikirim mentah (form-urlencoded) supaya `json.loads` yang membacanya. Nilai yang diterima Python tetapi tidak
+# bisa diwakili Karat (NaN, Infinity, 1e400, surrogate tunggal, integer di luar 64-bit, nesting 1025..52145) D-4
+# S-DOC-20 dan diuji unit (`karat_meta::user_settings::json_loads_stdlib`). Dokumen baru dihapus di akhir.
+name: write/client/review_json_loads_depth
+as: Administrator
+milestone: M3
+isolation: shared
+vars:
+  t: "e2e-${uniq}-rjld"
+steps:
+  - name: savedocs Save KT Simple baru dengan key bersarang 130 tingkat
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        action: Save
+        doc: '{"doctype": "KT Simple", "name": "new-kt-simple-rjld1", "__islocal": 1, "__unsaved": 1, "docstatus": 0, "title": "${t}-1", "zz": [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}'
+    expect_same: [status, "body.docs[0].title", "body.docs[0].docstatus"]
+    capture: { n1: "body.docs[0].name" }
+
+  - name: frappe.client.insert teks dengan key bersarang 128 tingkat total
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      form:
+        doc: '{"doctype": "KT Simple", "title": "${t}-2", "qty": 3, "zz": [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}'
+    expect_same: [status, body.message.title, body.message.qty]
+    capture: { n2: body.message.name }
+
+  - name: frappe.client.set_value fieldname teks dengan key bersarang 200 tingkat
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      form:
+        doctype: KT Simple
+        name: "${n2}"
+        fieldname: '{"title": "${t}-2b", "zz": [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}'
+    expect_same: [status, body.message.title, body.message.qty]
+    db_check:
+      - { table: tabKT Simple, where: "title like '${t}-%'", columns: [title, qty] }
+
+  - name: frappe.client.set_value fieldname teks rusak jatuh ke {fieldname kosong}
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      form:
+        doctype: KT Simple
+        name: "${n2}"
+        fieldname: '{"title": '
+    expect_same: [status, body.message.title]
+
+  - name: hapus 1
+    request: { method: DELETE, path: "/api/resource/KT Simple/${n1}" }
+    expect_same: [status, body]
+
+  - name: hapus 2
+    request: { method: DELETE, path: "/api/resource/KT Simple/${n2}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "title like '${t}-%'", settle: 5000 }

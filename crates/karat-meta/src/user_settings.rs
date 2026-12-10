@@ -67,6 +67,63 @@ pub fn json_loads(s: &str) -> Result<Json, MetaError> {
     serde_json::from_str(&s).map_err(|e| MetaError::Json(py_json_error(&e)))
 }
 
+/// `json.loads(s)` modul `json` stdlib di jalur tulis M3: `frappe/desk/form/save.py:savedocs`,
+/// `frappe/client.py:insert/insert_many/save/submit/bulk_update/set_value`, `frappe/desk/reportview.py:delete_items`.
+///
+/// Keputusan terima/tolak mengikuti `json/decoder.py` + `Modules/_json.c:scan_once_unicode` lewat
+/// [`karat_core::html::check_json_py`] (temuan review L1a-33, L1d-31, L1d-41), bukan serde_json:
+///
+/// - ditolak Python: `JSONDecodeError` dengan pesan dari serde_json (DEV-11/DEV-23; `ValueError` Python yang tidak
+///   ditolak serde_json, yaitu `int` lebih dari 4.300 digit, dijawab D-4);
+/// - nesting lebih dari [`karat_core::html::PY_JSON_MAX_DEPTH`]: `RecursionError` (DEV-28);
+/// - diterima Python: di-parse tanpa batas rekursi 128 serde_json sampai kedalaman orjson 1024
+///   ([`karat_core::json::loads_depth_limited`]; nilai sedalam itu sudah aman di pipeline sejak RF2-6). Nilai yang
+///   tidak bisa diwakili `serde_json::Value` (`NaN`, `Infinity`, `-Infinity`, float di luar rentang seperti `1e400`,
+///   surrogate tunggal), integer di luar i64..u64, dan nesting 1025..52145 dijawab D-4 (S-DOC-20).
+pub fn json_loads_stdlib(s: &str) -> Result<Json, FrappeError> {
+    use karat_core::html::{JsonCheck, check_json_py};
+    use karat_core::json::DeepError;
+    match check_json_py(s) {
+        JsonCheck::TooDeep(e) => return Err(e.into()),
+        JsonCheck::Invalid => {
+            return match json_loads(s) {
+                Err(e) => Err(e.into()),
+                // STUB S-DOC-20: `ValueError` Python (`int()` > 4.300 digit) yang diterima serde_json.
+                Ok(_) => Err(FrappeError::not_implemented(
+                    "json.loads dengan integer lebih dari 4300 digit",
+                )),
+            };
+        }
+        JsonCheck::Valid => {}
+    }
+    let v = match karat_core::json::loads_depth_limited(s) {
+        Ok(v) => v,
+        // STUB S-DOC-20: nesting yang diterima `json.loads` tetapi lebih dalam dari batas aman Karat.
+        Err(DeepError::TooDeep { .. }) => {
+            return Err(FrappeError::not_implemented(format!(
+                "json.loads dengan nesting lebih dari {} tingkat",
+                karat_core::json::ORJSON_MAX_DEPTH
+            )));
+        }
+        // STUB S-DOC-20: teks yang diterima `json.loads` (NaN/Infinity/-Infinity, float tak hingga, surrogate
+        // tunggal) tetapi tidak bisa diwakili serde_json.
+        Err(DeepError::Syntax(e)) => {
+            return Err(FrappeError::not_implemented(format!(
+                "json.loads dengan nilai yang tidak bisa diwakili ({})",
+                py_json_error(&e)
+            )));
+        }
+        Err(DeepError::Thread(e)) => return Err(FrappeError::internal(e)),
+    };
+    if let Some(lit) = karat_core::json::big_int_literal(s) {
+        // STUB S-DOC-20: literal integer di luar i64..u64 di teks `json.loads` stdlib (int Python tak terbatas).
+        return Err(FrappeError::not_implemented(format!(
+            "json.loads dengan integer di luar 64-bit ({lit})"
+        )));
+    }
+    Ok(v)
+}
+
 /// Pesan `JSONDecodeError` berbentuk Python (`<pesan>: line L column C (char P)`). Pesan serde_json yang umum
 /// dipetakan ke teks modul `json` Python; posisi diambil dari serde_json, jadi tidak dijamin sama untuk input
 /// multi-baris atau string yang tidak tertutup (DEV-11).
@@ -257,6 +314,44 @@ fn dict_update(current: &mut Map<String, Json>, other: &Json) -> Result<(), Meta
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Temuan review L1a-33/L1d-31/L1d-41: keputusan `json.loads` stdlib, bukan serde_json.
+    #[test]
+    fn json_loads_stdlib_seperti_python() {
+        let exc = |s: &str| json_loads_stdlib(s).err().map(|e| e.exc);
+        // Nesting 128..1024 nyata (serde_json bawaan menolak mulai 128).
+        let deep = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
+        assert!(json_loads_stdlib(&deep(128)).is_ok());
+        assert!(json_loads_stdlib(&format!("{{\"a\": {}}}", deep(1023))).is_ok());
+        assert_eq!(exc(&deep(1025)), Some(ExcType::NotImplementedError));
+        assert_eq!(
+            exc(&"[".repeat(karat_core::html::PY_JSON_MAX_DEPTH + 1)),
+            Some(ExcType::RecursionError)
+        );
+        // Diterima Python, tidak bisa diwakili: D-4.
+        for t in [
+            r#"{"qty": NaN}"#,
+            r#"{"qty": Infinity}"#,
+            r#"[-Infinity]"#,
+            r#"{"qty": 1e400}"#,
+            r#"{"zz": "\ud800"}"#,
+            r#"{"t": 99999999999999999999}"#,
+        ] {
+            assert_eq!(exc(t), Some(ExcType::NotImplementedError), "{t}");
+        }
+        // Ditolak Python: JSONDecodeError seperti sebelumnya.
+        assert_eq!(
+            json_loads_stdlib("{").err().map(|e| e.exception_line()),
+            json_loads("{")
+                .err()
+                .map(|e| FrappeError::from(e).exception_line())
+        );
+        assert_eq!(exc("nan"), Some(ExcType::JSONDecodeError));
+        assert_eq!(
+            json_loads_stdlib(r#"{"a": -0}"#).ok(),
+            Some(json!({"a": 0}))
+        );
+    }
 
     #[test]
     fn merge_dangkal_menjaga_urutan() {

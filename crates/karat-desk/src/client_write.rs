@@ -98,24 +98,10 @@ pub fn py_dict(v: &Json) -> FrappeResult<Map<String, Json>> {
     Ok(out)
 }
 
-/// `json.loads(text)` (`JSONDecodeError` 500).
+/// `json.loads(text)` stdlib (`frappe/client.py:insert/insert_many/save/submit/bulk_update`): keputusan terima/tolak
+/// Python, nilai yang tidak bisa diwakili D-4 ([`karat_meta::user_settings::json_loads_stdlib`]).
 fn json_loads(text: &str) -> FrappeResult<Json> {
-    let v = karat_meta::user_settings::json_loads(text).map_err(FrappeError::from)?;
-    reject_big_int(text)?;
-    Ok(v)
-}
-
-/// `json.loads` stdlib (`frappe/client.py:insert/save/insert_many/...`, `frappe/desk/form/save.py:savedocs`)
-/// membaca literal integer di luar 64-bit sebagai `int` Python tepat, sedangkan serde_json memberi float (isi DB dan
-/// respons berbeda diam-diam). Literal seperti itu dijawab D-4 (temuan review L1d-02).
-pub(crate) fn reject_big_int(text: &str) -> FrappeResult<()> {
-    if let Some(lit) = karat_core::json::big_int_literal(text) {
-        // STUB S-DOC-20: literal integer di luar i64..u64 di teks `json.loads` stdlib (int Python tak terbatas).
-        return Err(FrappeError::not_implemented(format!(
-            "json.loads dengan integer di luar 64-bit ({lit})"
-        )));
-    }
-    Ok(())
+    karat_meta::user_settings::json_loads_stdlib(text)
 }
 
 /// Argumen `str | X`: string di-`json.loads`, selain itu apa adanya.
@@ -397,8 +383,14 @@ fn no_attribute(v: &Json, attr: &str) -> FrappeError {
 fn set_value_values(fieldname: &Json, value: &Json) -> FrappeResult<Json> {
     if !karat_core::pystr::truthy(value) {
         return Ok(match fieldname {
-            Json::String(f) => karat_meta::user_settings::json_loads(f)
-                .unwrap_or_else(|_| json!({ f.as_str(): "" })),
+            // `frappe/client.py:set_value`: `try: values = json.loads(fieldname) except ValueError: values =
+            // {fieldname: ""}`. Hanya `JSONDecodeError` (subkelas `ValueError`) yang jatuh ke cadangan;
+            // `RecursionError` dan D-4 (literal di luar 64-bit, NaN, ..., temuan review L1d-41/L1d-43) diteruskan.
+            Json::String(f) => match json_loads(f) {
+                Ok(v) => v,
+                Err(e) if e.exc == ExcType::JSONDecodeError => json!({ f.as_str(): "" }),
+                Err(e) => return Err(e),
+            },
             other => other.clone(),
         });
     }
@@ -828,6 +820,39 @@ mod tests {
         assert_eq!(
             values_map(json!([1])).err().map(|e| e.exception_line()),
             Some("AttributeError: 'list' object has no attribute 'items'".into())
+        );
+    }
+
+    /// Temuan review L1d-41/L1d-43: cadangan `{fieldname: ""}` hanya untuk `JSONDecodeError` (`except ValueError`);
+    /// teks yang diterima `json.loads` Python tetapi tidak bisa diwakili (NaN, integer di luar 64-bit) D-4 S-DOC-20,
+    /// bukan diam-diam menjadi `{teks: ""}` atau float; nesting di atas 128 nyata.
+    #[test]
+    fn set_value_json_loads_stdlib() {
+        let exc = |f: &str| {
+            set_value_values(&json!(f), &Json::Null)
+                .err()
+                .map(|e| e.exc)
+        };
+        assert_eq!(
+            exc(r#"{"title": 99999999999999999999}"#),
+            Some(ExcType::NotImplementedError)
+        );
+        assert_eq!(
+            exc(r#"{"title": "x", "qty": NaN}"#),
+            Some(ExcType::NotImplementedError)
+        );
+        assert_eq!(exc(r#"{"qty": 1e400}"#), Some(ExcType::NotImplementedError));
+        assert_eq!(exc("NaN"), Some(ExcType::NotImplementedError));
+        assert_eq!(
+            set_value_values(&json!("{bukan json"), &Json::Null).ok(),
+            Some(json!({"{bukan json": ""}))
+        );
+        let deep = format!("{{\"zz\": {}{}}}", "[".repeat(200), "]".repeat(200));
+        let v = set_value_values(&json!(deep), &Json::Null).ok();
+        assert!(v.is_some_and(|v| v.get("zz").is_some()));
+        assert_eq!(
+            exc(&"[".repeat(karat_core::html::PY_JSON_MAX_DEPTH + 1)),
+            Some(ExcType::RecursionError)
         );
     }
 
