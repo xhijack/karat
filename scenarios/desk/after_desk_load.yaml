@@ -19,6 +19,10 @@ steps:
       path: /api/method/frappe.desk.desk_page.getpage
       query: { name: desktop, _: "1796610073855" }
     expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+    # K21 (pola K12): dua template HTML page desktop (desktop, desktop_icons) ditambahkan di depan script menurut
+    # os.listdir (urutan hash htree ext4, beda per filesystem); himpunan dan isi template serta JS page tetap
+    # dibandingkan (docs/difftest.md "Normalisasi lingkungan").
+    listdir_order: [{ path: "body.docs[0].script", form: js_templates, source: "core/doctype/page/page.py:Page.load_assets" }]
 
   - name: get_notification_logs
     request:
