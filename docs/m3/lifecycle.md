@@ -15,6 +15,15 @@ Penanda verifikasi dipakai di seluruh dokumen:
   pencatat (`scratchpad/m3-lifecycle/trace_lib.py`), jadi urutan hook, SQL, event realtime, dan job tercatat apa adanya.
 - **[S]**: hanya dari membaca source.
 
+**Catatan penutupan M3 (S16, 10 Desember 2026).** Dokumen ini catatan riset pra-implementasi; temuan perilaku
+upstream tetap berlaku, tetapi pernyataan tentang Karat dan status stub adalah keadaan 8 Desember. Keadaan akhir:
+semua butir bagian 4.1 sudah di-port (S6 lifecycle/dispatcher/transisi, S8 child, S11 Version, S12 hapus/backlinks,
+S13 REST tulis dan `run_doc_method`, S14 `frappe.client` tulis dan savedocs). Stub yang disebut di sini dihapus:
+S-DOC-04 (`e641409`, sisa ke S-DOC-13/14/15/16/19), S-DOC-07 (`b6e682e`), S-DOC-11 (`5ec1b87`), S-DOC-06
+(`eb919d6`), S-DOC-01 (`dbb2351`, sisa ke S-DOC-12), S-HTTP-17 (`c1a992b`, sisa ke S-HTTP-21). Registri berlaku:
+[docs/stubs.md](../stubs.md); antarmuka: [interfaces.md](interfaces.md); serah terima:
+[handoff-wave3.md](handoff-wave3.md).
+
 ## 0. Ringkasan temuan
 
 1. Urutan hook per operasi direkam dari oracle dan cocok dengan source (bagian 2.3 sampai 2.10). Untuk DocType
@@ -131,7 +140,7 @@ Kode Karat yang dibaca:
 | `PUT /api/resource/<dt>/<n>` | `get_doc(for_update=True)`, `check_permission("write")`, `update(data)`, `save()`, lalu simpan induk bila child | |
 | `DELETE /api/resource/<dt>/<n>` | `frappe.delete_doc(dt, n, ignore_missing=False)` | 202 `{"data":"ok"}` [O-HTTP] |
 | `POST/PATCH/PUT/DELETE /api/v2/document/...` | `v2.py:174-217` (`delete` lewat `frappe.client.delete_doc`) | 202 `{"data":"ok"}` untuk DELETE [O-HTTP] |
-| `run_doc_method`, `/api/resource/<dt>/<n>?run_method=submit`, v2 `.../method/submit` | Method whitelisted `Document.submit`/`cancel`/`discard` | S-HTTP-17 |
+| `run_doc_method`, `/api/resource/<dt>/<n>?run_method=submit`, v2 `.../method/submit` | Method whitelisted `Document.submit`/`cancel`/`discard` | Riset: S-HTTP-17. Nyata sejak S13 (`73a0281`, `c1a992b`); `rename`/`add_comment`/method controller tetap D-4 S-HTTP-21 |
 
 Semua endpoint tulis di atas berjalan dalam satu transaksi request. Commit terjadi di akhir untuk metode tak-aman
 (`app.py`). Callback after-commit (realtime, job, invalidasi cache) dijalankan sesudah commit.
@@ -897,26 +906,29 @@ Version: {"added":[["items",{"__unsaved":1,...,"idx":2,"item":"z",...}]],"change
 9. **Endpoint**:
    - `savedocs` action Submit/Update/Cancel (pesan "Saved" untuk Cancel);
    - `frappe.desk.form.save.cancel`/`discard`;
-   - method `Document.submit`/`cancel`/`discard` lewat `run_doc_method`/v1 `run_method`/v2 `.../method/` (S-HTTP-17,
-     porsi M3);
+   - method `Document.submit`/`cancel`/`discard` lewat `run_doc_method`/v1 `run_method`/v2 `.../method/` (porsi M3
+     S-HTTP-17; selesai S13 `c1a992b`, sisa S-HTTP-21);
    - `frappe.client.{insert, insert_many, save, submit, cancel, delete, set_value, bulk_update}` (dibagi dengan
      topik API).
 10. **Pemetaan `shadow.rs` untuk jalur baru** (submit, cancel, UAS, discard, delete), direkam dari oracle dengan
     teknik yang sama seperti M1.
 
-Stub yang terhapus (seluruh baris, atau porsi lifecycle-nya) bila butir di atas selesai:
+Stub yang terhapus (seluruh baris, atau porsi lifecycle-nya) bila butir di atas selesai. Kolom "Hasil M3" ditambah S16
+saat penutupan:
 
-| Stub | Porsi lifecycle | Catatan |
-| --- | --- | --- |
-| S-DOC-04 | Transisi submit/cancel/UAS, Version child/amend/judul Link, `follow_created_documents` | Sisa non-lifecycle (fetch_from, title template, opsi Data, Password, `dateutil`, repr non-ASCII) milik topik validasi |
-| S-DOC-07 | Simpan baris child, `update_single`, `DuplicateEntryError` | JSON dict/`str(dict)`/field virtual milik topik serializer |
-| S-DOC-11 | `savedocs` Submit/Update/Cancel, `doc` bukan objek | `queue_in_background` perlu keputusan, lihat 4.2 |
-| S-DOC-06 | Format Version Datetime/Time/Duration/Currency `options` | Terjemahan tetap M7 |
-| S-DOC-01 | Porsi M3: ADR menentukan DocType inti mana yang di-port di M3 | Baris tetap untuk M6 (SDK) |
-| S-HTTP-17 | Method whitelisted `submit`/`cancel`/`discard` | `rename`/`add_comment` dan method controller tetap M6 |
+| Stub | Porsi lifecycle | Catatan | Hasil M3 |
+| --- | --- | --- | --- |
+| S-DOC-04 | Transisi submit/cancel/UAS, Version child/amend/judul Link, `follow_created_documents` | Sisa non-lifecycle (fetch_from, title template, opsi Data, Password, `dateutil`, repr non-ASCII) milik topik validasi | Dihapus (`e641409`). Phone → S-DOC-13, Code Python → S-DOC-14, tanggal non-ISO/timedelta → S-DOC-15, Link ke DocType virtual → S-DOC-16, `follow_created_documents` → S-DOC-19 |
+| S-DOC-07 | Simpan baris child, `update_single`, `DuplicateEntryError` | JSON dict/`str(dict)`/field virtual milik topik serializer | Dihapus (`b6e682e`, K13 list/dict nyata). Field dan child table virtual → S-DOC-16 |
+| S-DOC-11 | `savedocs` Submit/Update/Cancel, `doc` bukan objek | `queue_in_background` perlu keputusan, lihat 4.2 | Dihapus (`5ec1b87`). `queue_in_background` → S-DOC-18 (M5) |
+| S-DOC-06 | Format Version Datetime/Time/Duration/Currency `options` | Terjemahan tetap M7 | Dihapus (`eb919d6`). `_()` → perluasan S-MISC-05 (M7) |
+| S-DOC-01 | Porsi M3: ADR menentukan DocType inti mana yang di-port di M3 | Baris tetap untuk M6 (SDK) | Dihapus (`dbb2351`); sisa jalur baca dan controller inti → S-DOC-12 (M4/M5/M6, virtual M7) |
+| S-HTTP-17 | Method whitelisted `submit`/`cancel`/`discard` | `rename`/`add_comment` dan method controller tetap M6 | Dihapus (`c1a992b`). Sisa → S-HTTP-21: `rename` M7, `add_comment` M5, method controller M6, `as_csv` penundaan tepi FR-API-1 |
 
 S-DOC-02 (permlevel), S-DOC-03 (naming), S-DOC-05/S-HTTP-15 (ammonia), S-HTTP-16 (REST tulis), S-HTTP-11, dan S-AUTH-09
-dikerjakan topik lain. Lifecycle bergantung pada S-HTTP-15, karena pesan delete/link memuat `<a target>`, dan pada
+dikerjakan topik lain (hasil M3: S-DOC-02 `85ec471`, S-DOC-03 `a5632d4`, S-DOC-05 `f2dd676`, S-HTTP-15 `1afb015`,
+S-HTTP-16 `1a239fc`, S-HTTP-11 `2d8d021` dihapus; S-AUTH-09 ditulis ulang ke M6, `e641409`). Lifecycle bergantung
+pada S-HTTP-15, karena pesan delete/link memuat `<a target>`, dan pada
 S-DOC-02 untuk semua skenario user terbatas.
 
 ### 4.2 Boleh ditunda (dengan milestone dan alasan)

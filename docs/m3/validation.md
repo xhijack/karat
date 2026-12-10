@@ -15,6 +15,22 @@ Penanda verifikasi:
 - **[K]** diamati pada binary Karat HEAD (`target/debug/karat`, 8 Des 08:09) dengan DB pribadi `karat_m3val` (sudah
   dihapus).
 
+**Catatan penutupan M3 (S16, 10 Desember 2026).** Temuan perilaku upstream di sini tetap berlaku; pernyataan [K] dan
+status stub adalah keadaan 8 Desember dan sudah basi. Keadaan akhir butir bagian 4.1:
+
+- W1 (ammonia, `_sanitize_content`) dan W2 (sanitasi Guest): S5/S10/S13; S-HTTP-15 (`1afb015`), S-DOC-05
+  (`f2dd676`), S-HTTP-11 (`2d8d021`, K7 `spawn_blocking`) dihapus. Selisih nh3/ammonia: DEV-27, kedalaman JSON DEV-28.
+- W3/W4 (permlevel tulis, mask, default `:DocType`/list): S9; S-DOC-02 dihapus (`85ec471`). Errata E-13.
+- W5/W6 (`fetch_from`, Link ke Single, Link child, `CancelledLinkError`): S9 (`83ca1c9`).
+- W7, W10–W13 (opsi Data, JSON/Read Only/list, urutan child, Password, repr non-ASCII): S10 (`f2dd676`) dan S17 (K13
+  list/dict nyata, S-DOC-07 dihapus `b6e682e`). Password: errata E-14, DEV-21.
+- W8 (docstatus `int()`, transisi): S6 (`fe9dad2`, M3-D6). W9 (error DB tulis 409/417): S7 (`c1670c8`, M3-D9).
+- S-DOC-04 dihapus (`e641409`); bagian 4.2 menjadi: Phone → S-DOC-13 (M7, pengecualian biaya bernama ADR 0003), Code
+  Python → S-DOC-14 (M6), data URL Text Editor → S-DOC-17 (M4), `get_datetime` non-ISO → S-DOC-15 (M5, pengecualian
+  biaya bernama), Link ke DocType virtual → S-DOC-16 (M7, bukan M6 seperti usul bagian 4.2).
+
+Registri berlaku: [docs/stubs.md](../stubs.md); antarmuka: [interfaces.md](interfaces.md).
+
 ## 0. Ringkasan temuan
 
 1. **Sanitasi HTML berlaku untuk semua field string**, bukan hanya Text Editor: Data, Small Text, Long Text, HTML
@@ -31,13 +47,14 @@ Penanda verifikasi:
    dienkripsi ke `__Auth` [OC].
 4. **`clean_html` dijalankan pada setiap `msgprint`** (termasuk pesan `throw`): `<script>` dan isinya dibuang, tag
    lain di luar daftar dibuang tanpa isinya, `&` menjadi `&amp;`, `\r\n` menjadi `\n`. Field `exception` tetap
-   teks mentah [O]. Karat sekarang meng-escape `<script>` (S-HTTP-15) sehingga `_server_messages` berbeda [K].
+   teks mentah [O]. Karat saat riset meng-escape `<script>` (S-HTTP-15) sehingga `_server_messages` berbeda [K]; sama
+   dengan oracle sejak `1afb015` (DEV-27 untuk selisih nh3).
 5. **FR-DOC-4 diam-diam**: field permlevel tanpa hak `write` dikembalikan ke nilai template (dokumen baru) atau ke
    nilai DB `FOR UPDATE` (update), tanpa error dan tanpa pesan [O]. Ini juga yang menjaga field yang tidak
    terbaca user dari tertimpa `NULL` oleh semantik overwrite savedocs.
 6. **Link ke DocType Single hanya sah bila nilainya persis nama DocType**; nilai lain menghasilkan
-   `MySQLdb.ProgrammingError (1146, "Table '<db>.tabKT Single' doesn't exist")` 500 [O]. Karat sekarang menerima
-   nilai apa pun (bug di `save.rs:validate_links`).
+   `MySQLdb.ProgrammingError (1146, "Table '<db>.tabKT Single' doesn't exist")` 500 [O]. Karat saat riset menerima
+   nilai apa pun (bug di `save.rs:validate_links`); diperbaiki S9 (`83ca1c9`).
 7. **Link yang gagal di-null-kan sebelum error dilempar**, dan Dynamic Link diproses setelah semua Link: Link
    `ref_doctype="Nope"` membuat Dynamic Link `ref_name` melempar `Ref DocType must be set first`, bukan
    `Could not find` [O].
@@ -46,7 +63,7 @@ Penanda verifikasi:
    repr tuple `('KT Parent', 'KTP-00013', IntegrityError(1062, "Duplicate entry ... for key 'title'"))` [O].
 9. **Transisi docstatus** tanpa `_server_messages`: `DocstatusTransitionError` dan `ValidationError` dilempar
    langsung, bukan lewat `throw`. `docstatus=3` memberi `('Invalid docstatus', 3)`; `"abc"` memberi `ValueError`
-   500 [O]. Karat sekarang menulis `Invalid docstatus` dan memakai `cint` (bug).
+   500 [O]. Karat saat riset menulis `Invalid docstatus` dan memakai `cint` (bug); diperbaiki S6 (`fe9dad2`, M3-D6).
 10. **Default**: Select tanpa default memakai opsi pertama (bisa `""`), `Today` (persis, peka huruf), `now`/`Now`
     (Datetime/Time, tidak peka huruf), `__user`, `:DocType` (global default atau field parent), default user hanya
     untuk Link bukan ke User, default User Permission `is_default` menang [OC]. Template tidak dipakai untuk
@@ -725,7 +742,9 @@ user_perm  frappe.client.insert KT Parent {"title":"research-val-h5","simple":"k
 [OC] user_limited save ktt-002: pesan sama dengan insert; user_perm save kt-simple-seed-2: "Not allowed for KT Simple: kt-simple-seed-2"
 ```
 
-### 3.7 Karat HEAD sekarang [K]
+### 3.7 Karat HEAD saat riset (8 Desember) [K]
+
+Keadaan ini sudah basi: semua 501 di bawah hilang di M3 (lihat catatan penutupan di awal dokumen).
 
 Lewat `savedocs` (Karat belum punya `frappe.client.insert`: 501 `Karat M1: method frappe.client.insert`):
 `title` ber-`<b>` → 501 `sanitasi HTML field title` (S-DOC-05); KT Parent → 501 `autoname format:KTP-{#####}`
