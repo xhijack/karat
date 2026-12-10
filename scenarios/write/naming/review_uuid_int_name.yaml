@@ -1,0 +1,55 @@
+# Temuan review L1c-42 (K30, FR-DB-4, FR-DOC-7; tahap S24). `model/naming.py:set_new_name` membiarkan nama klien
+# non-str pada DocType UUID, lalu mysqlclient merender int/True sebagai literal teks (`Connection.literal`), dan
+# MariaDB memberi literal sampai 9 karakter handler `int`: pesan 4078 `Cannot cast 'int' as 'uuid'` dan
+# `Illegal parameter data types uuid and int for operation '='`, bukan `bigint` (parameter biner LONGLONG). Semua
+# langkah gagal di kedua sisi tanpa menulis apa pun (KT UUID, penamaan UUID tanpa tabSeries).
+name: write/naming/review_uuid_int_name
+as: Administrator
+milestone: M3
+isolation: shared
+vars:
+  t: "e2e-${uniq}-ruin"
+steps:
+  - name: v1 create nama int 5
+    request:
+      method: POST
+      path: /api/resource/KT UUID
+      json: { name: 5, title: "${t}" }
+    expect_same: [status, body]
+
+  - name: v1 create nama true
+    request:
+      method: POST
+      path: /api/resource/KT UUID
+      json: { name: true, title: "${t}" }
+    expect_same: [status, body]
+
+  - name: v1 create nama int 10 digit (bigint)
+    request:
+      method: POST
+      path: /api/resource/KT UUID
+      json: { name: 1000000000, title: "${t}" }
+    expect_same: [status, body]
+
+  - name: v2 create nama int 7
+    request:
+      method: POST
+      path: /api/v2/document/KT UUID
+      json: { name: 7, title: "${t}" }
+    expect_same: [status, body]
+
+  - name: frappe.client.get nama int 5 (WHERE)
+    request:
+      method: POST
+      path: /api/method/frappe.client.get
+      json: { doctype: KT UUID, name: 5 }
+    expect_same: [status, body]
+
+  - name: frappe.client.set_value nama int 5 (WHERE)
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: KT UUID, name: 5, fieldname: title, value: x }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT UUID, where: "title like '${t}%'", settle: 2000 }

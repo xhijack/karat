@@ -118,6 +118,14 @@ pub fn bind_value<'q>(
 ) -> Query<'q, MySql, MySqlArguments> {
     match v {
         Value::Null => q.bind(None::<String>),
+        // mysqlclient merender `int` sebagai literal teks; MariaDB memberi literal paling panjang 9 karakter (termasuk
+        // `-`) handler `int`, selebihnya `bigint` (`Item_int::type_handler`, `MY_INT32_NUM_DECIMAL_DIGITS - 2`). Nama
+        // tipe itu terlihat di pesan error (4078 `Cannot cast 'int' as 'uuid'`), jadi parameter biner diikat `LONG`
+        // atau `LONGLONG` mengikuti aturan yang sama (temuan review L1c-42).
+        Value::Int(i) if (-99_999_999..=999_999_999).contains(i) => match i32::try_from(*i) {
+            Ok(small) => q.bind(small),
+            Err(_) => q.bind(*i),
+        },
         Value::Int(i) => q.bind(*i),
         Value::Float(f) => q.bind(*f),
         Value::Str(s) => q.bind(s.as_str()),
