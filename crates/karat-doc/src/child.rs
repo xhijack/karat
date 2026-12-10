@@ -476,7 +476,17 @@ async fn update_child_table(
             .filter(|r| r.get("name").is_some_and(pyval::truthy) && !is_new(r))
             .filter_map(|r| r.get("name").cloned())
             .collect();
-        check_delete_names(&meta.name, parent, &existing, &mut ctx.debug_log)?;
+        if let Some(failed) = check_delete_names(&meta.name, parent, &existing)? {
+            // Statement teks lebih besar dari `max_allowed_packet`: MariaDB menolak paketnya sebelum mem-parse
+            // (1153, koneksi putus), jadi tidak ada `Syntax error in query` (temuan review L1e-41).
+            karat_db::check_text_packet(
+                ctx.db.conn().await.map_err(karat_db::DbError::from)?,
+                failed.packet_len,
+            )
+            .await?;
+            ctx.debug_log.push(failed.log);
+            return Err(failed.err);
+        }
         let (sql, params) = delete_sql(&meta.name, parent, &existing);
         karat_db::execute(&mut ctx.db, &sql, &params).await?;
     }
@@ -582,13 +592,12 @@ fn check_delete_names(
     child_doctype: &str,
     parent: ParentRef<'_>,
     existing: &[Value],
-    log: &mut Vec<String>,
-) -> FrappeResult<()> {
+) -> FrappeResult<Option<DeleteSyntax>> {
     if !existing
         .iter()
         .any(|v| matches!(v, Value::Json(Json::Array(_) | Json::Object(_))))
     {
-        return Ok(());
+        return Ok(None);
     }
     let mut tpl = format!(
         "DELETE FROM `tab{child_doctype}` WHERE `parent`=%(param1)s AND `parenttype`=%(param2)s AND `parentfield`=%(param3)s AND `name` NOT IN ("
@@ -607,7 +616,7 @@ fn check_delete_names(
     }
     tpl.push(')');
     let Some(mark) = err_at else {
-        return Ok(());
+        return Ok(None);
     };
     let literals: Vec<(String, Vec<u8>)> = params
         .iter()
@@ -617,18 +626,28 @@ fn check_delete_names(
             (k.clone(), lit.into_bytes())
         })
         .collect();
-    let (sql, at) = db::mogrify_named(&tpl, &literals, mark)?;
+    let m = db::mogrify_named(&tpl, &literals, mark)?;
     let values = PyArg::Dict(
         params
             .into_iter()
             .map(|(k, v)| (PyArg::Str(k), PyArg::Str(v)))
             .collect(),
     );
-    log.push(db::syntax_error_log(
-        &tpl,
-        &karat_core::pyrepr::py_repr(&values),
-    ));
-    Err(db::parse_error(&sql, at.unwrap_or(sql.len())))
+    Ok(Some(DeleteSyntax {
+        err: db::parse_error(&m.text, m.mark.unwrap_or(m.text.len())),
+        log: db::syntax_error_log(&tpl, &karat_core::pyrepr::py_repr(&values)),
+        packet_len: m.len.saturating_add(1),
+    }))
+}
+
+/// Query DELETE `update_child_table` yang ditolak parser MariaDB (dibentuk dari teks, tidak dikirim).
+struct DeleteSyntax {
+    /// 1064 `ProgrammingError`.
+    err: FrappeError,
+    /// `Syntax error in query:\n...` (`Database.sql`).
+    log: String,
+    /// Paket `COM_QUERY` statement teks mysqlclient (1 + panjang `query % args`).
+    packet_len: u64,
 }
 
 /// `d.db_update()` baris lama dengan varian DEV-25: `UPDATE tab<child> SET <semua valid column kecuali name>
@@ -999,7 +1018,13 @@ pub(crate) mod tests {
             doctype: "KT Ref Doc",
             field: "items",
         };
-        check_delete_names("KT Ref Doc Item", parent, &existing, log)
+        match check_delete_names("KT Ref Doc Item", parent, &existing)? {
+            None => Ok(()),
+            Some(failed) => {
+                log.push(failed.log);
+                Err(failed.err)
+            }
+        }
     }
 
     const DELETE_TPL: &str = "Syntax error in query:\nDELETE FROM `tabKT Ref Doc Item` WHERE `parent`=%(param1)s AND `parenttype`=%(param2)s AND `parentfield`=%(param3)s AND `name` NOT IN (";

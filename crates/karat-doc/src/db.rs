@@ -320,6 +320,25 @@ fn fmt_value_error(msg: impl Into<String>) -> FrappeError {
 /// perlu dibangun.
 const MOGRIFY_TAIL: usize = 4096;
 
+/// Alokasi `bytes % mapping` yang pasti gagal `MemoryError` di oracle (temuan review L1e-33). CPython 3.14
+/// `_PyBytes_FormatEx` mengalokasikan `width` byte per spesifikasi (`_PyBytesWriter_Prepare`): melewati
+/// `PY_SSIZE_T_MAX` selalu `MemoryError`; di bawahnya `malloc` ditolak heuristik overcommit Linux bila melebihi RAM +
+/// swap host. Diukur 11 Des 2026 di container oracle (host 15 GiB RAM + 7 GiB swap): lebar 2^35 (32 GiB), 2^36, 2^46,
+/// 2^47, dan 2^63-1 `MemoryError`. Keluaran 1 GiB sampai batas ini bergantung lingkungan (DEV-30).
+pub(crate) const MOGRIFY_ALLOC_LIMIT: u64 = 1 << 35;
+
+/// Hasil [`mogrify_named`].
+#[derive(Debug)]
+pub(crate) struct Mogrified {
+    /// Teks keluaran, dipotong [`MOGRIFY_TAIL`] byte sesudah `mark`.
+    pub text: String,
+    /// Posisi `mark` di `text`.
+    pub mark: Option<usize>,
+    /// Panjang keluaran penuh (padding lebar dihitung, tidak dibangun): ukuran statement teks yang dikirim
+    /// mysqlclient ke MariaDB (`max_allowed_packet`, temuan review L1e-41).
+    pub len: u64,
+}
+
 /// `query % args` mysqlclient untuk `args` dict (`cursors.py:_mogrify`, CPython 3.14 `bytes % mapping`), dengan
 /// nilai `args` sudah berupa literal (`connection.literal`). Dipakai hanya untuk teks pesan error (statement
 /// Karat tetap diikat, FR-DB-4). `mark` = posisi byte di `query` yang posisinya di keluaran dikembalikan (token
@@ -327,23 +346,27 @@ const MOGRIFY_TAIL: usize = 4096;
 ///
 /// Aturan yang ditiru (diamati di Python oracle 3.14.8, K13): `%%` -> `%`; `%(key)` (kurung bersarang dihitung;
 /// tanpa penutup `ValueError: incomplete format key`; kunci tidak ada `KeyError: b'key'`); flag `-+ #0`; lebar dan
-/// presisi angka (`width too big`/`prec too big` di atas `PY_SSIZE_T_MAX`) atau `*` (`* wants int`); satu modifier
+/// presisi angka (`width too big` di atas `PY_SSIZE_T_MAX`, `prec too big` di atas `INT_MAX`) atau `*` (`* wants int`); satu modifier
 /// `hlL`; ujung teks di tengah spesifikasi `ValueError: incomplete format`; tanpa argumen tersisa `not enough
 /// arguments for format string`; konversi `s`/`b` (bytes apa adanya), `r`/`a` (`ascii()`), angka dan `c` gagal
-/// `TypeError`, karakter lain `ValueError: unsupported format character` (byte >= 0x80: `OverflowError`).
+/// `TypeError`, karakter lain `ValueError: unsupported format character` (byte >= 0x80: `OverflowError`, kecuali byte
+/// tepat sesudah digit lebar/presisi yang dibaca `Py_CHARMASK`: `ValueError` dengan karakter Latin-1).
 pub(crate) fn mogrify_named(
     query: &str,
     args: &[(String, Vec<u8>)],
     mark: usize,
-) -> FrappeResult<(String, Option<usize>)> {
+) -> FrappeResult<Mogrified> {
     let fmt = query.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(fmt.len() + 64);
+    // Panjang keluaran penuh; `out` hanya menyimpan sampai `cap`.
+    let mut total: u64 = 0;
     let mut mapped = None;
     let mut avail = Some(FmtArg::Mapping);
     let mut i = 0;
     let incomplete = || fmt_value_error("incomplete format");
     while i < fmt.len() {
-        let cap = mapped.map_or(usize::MAX, |m: usize| m.saturating_add(MOGRIFY_TAIL));
+        // Sebelum `mark` hanya ada parameter pendek (`%(paramN)s`); batas 64 MiB hanya pagar memori.
+        let cap = mapped.map_or(64 << 20, |m: usize| m.saturating_add(MOGRIFY_TAIL));
         if i == mark {
             mapped = Some(out.len());
         }
@@ -353,12 +376,14 @@ pub(crate) fn mogrify_named(
             if out.len() < cap {
                 out.push(c);
             }
+            total = total.saturating_add(1);
             continue;
         }
         if fmt.get(i) == Some(&b'%') {
             if out.len() < cap {
                 out.push(b'%');
             }
+            total = total.saturating_add(1);
             i += 1;
             continue;
         }
@@ -398,7 +423,9 @@ pub(crate) fn mogrify_named(
             }
             i += 1;
         }
-        let mut number = |i: &mut usize, too_big: &str| -> FrappeResult<Option<usize>> {
+        // `width` bertipe Py_ssize_t, `prec` bertipe int (`width too big` di atas PY_SSIZE_T_MAX, `prec too big` di
+        // atas INT_MAX; temuan review L1e-32).
+        let mut number = |i: &mut usize, too_big: &str, max: i64| -> FrappeResult<Option<usize>> {
             if fmt.get(*i) == Some(&b'*') {
                 *i += 1;
                 next_arg()?;
@@ -407,23 +434,30 @@ pub(crate) fn mogrify_named(
             let mut n: Option<i64> = None;
             while let Some(&d) = fmt.get(*i).filter(|d| d.is_ascii_digit()) {
                 let v = n.unwrap_or(0);
-                n = Some(
-                    v.checked_mul(10)
-                        .and_then(|v| v.checked_add(i64::from(d - b'0')))
-                        .ok_or_else(|| fmt_value_error(too_big))?,
-                );
+                let d = i64::from(d - b'0');
+                if v > (max - d) / 10 {
+                    return Err(fmt_value_error(too_big));
+                }
+                n = Some(v * 10 + d);
                 *i += 1;
             }
             Ok(n.map(|v| usize::try_from(v).unwrap_or(usize::MAX)))
         };
-        let width = number(&mut i, "width too big")?.unwrap_or(0);
+        // Byte sesudah deretan digit lebar/presisi dibaca `Py_CHARMASK` (tak bertanda), byte lain `char` bertanda
+        // (temuan review L1e-31): menentukan `ValueError` vs `OverflowError` untuk byte konversi >= 0x80.
+        let before = i;
+        let width = number(&mut i, "width too big", i64::MAX)?.unwrap_or(0);
+        let mut masked = i > before;
         let mut prec = None;
         if fmt.get(i) == Some(&b'.') {
             i += 1;
-            prec = Some(number(&mut i, "prec too big")?.unwrap_or(0));
+            let before = i;
+            prec = Some(number(&mut i, "prec too big", i64::from(i32::MAX))?.unwrap_or(0));
+            masked = i > before;
         }
         if matches!(fmt.get(i), Some(b'h' | b'l' | b'L')) {
             i += 1;
+            masked = false;
         }
         let Some(&conv) = fmt.get(i) else {
             return Err(incomplete());
@@ -478,8 +512,9 @@ pub(crate) fn mogrify_named(
                     "%c requires an integer in range(256) or a single byte, not dict",
                 ));
             }
-            // `PyErr_Format(..., "%c", (char)c)`: char bertanda negatif ditolak `PyUnicode_FromFormat`.
-            (c, _) if c >= 0x80 => {
+            // `PyErr_Format(..., "%c", (char)c)`: char bertanda negatif ditolak `PyUnicode_FromFormat`. Byte yang
+            // dibaca lewat `Py_CHARMASK` (sesudah digit) jatuh ke `ValueError` di bawah dengan karakter Latin-1.
+            (c, _) if c >= 0x80 && !masked => {
                 return Err(FrappeError::new(
                     ExcType::OverflowError,
                     "character argument not in range(0x110000)",
@@ -495,6 +530,16 @@ pub(crate) fn mogrify_named(
         if let Some(p) = prec {
             text.truncate(p);
         }
+        // `alloc = max(width, len)` lalu `_PyBytesWriter_Prepare`: di atas `PY_SSIZE_T_MAX - pos` selalu
+        // `PyErr_NoMemory`, dan alokasi sebesar [`MOGRIFY_ALLOC_LIMIT`] gagal di host oracle (temuan review L1e-33).
+        let piece = u64::try_from(width.max(text.len())).unwrap_or(u64::MAX);
+        let room = u64::try_from(i64::MAX)
+            .unwrap_or(u64::MAX)
+            .saturating_sub(total);
+        if piece > room || total.saturating_add(piece) >= MOGRIFY_ALLOC_LIMIT {
+            return Err(FrappeError::new(ExcType::MemoryError, ""));
+        }
+        total += piece;
         let pad = width.saturating_sub(text.len());
         let mut push = |bytes: &mut dyn Iterator<Item = u8>| {
             let room = cap.saturating_sub(out.len());
@@ -511,7 +556,11 @@ pub(crate) fn mogrify_named(
     if mark >= fmt.len() && mapped.is_none() {
         mapped = Some(out.len());
     }
-    Ok((String::from_utf8_lossy(&out).into_owned(), mapped))
+    Ok(Mogrified {
+        text: String::from_utf8_lossy(&out).into_owned(),
+        mark: mapped,
+        len: total,
+    })
 }
 
 /// Nilai statement upstream `stmt` seperti yang dialami MySQLdb dan MariaDB, tanpa merangkai SQL yang dieksekusi
@@ -1249,7 +1298,7 @@ mod tests {
             ("p".to_owned(), br"'v\'w'".to_vec()),
             ("e".to_owned(), "'\u{e9}\\\"'".as_bytes().to_vec()),
         ];
-        let ok = |q: &str| mogrify_named(q, &args, usize::MAX).unwrap().0;
+        let ok = |q: &str| mogrify_named(q, &args, usize::MAX).unwrap().text;
         let err = |q: &str| {
             mogrify_named(q, &args, usize::MAX)
                 .unwrap_err()
@@ -1345,14 +1394,76 @@ mod tests {
             ("%(p)99999999999999999999s", "ValueError: width too big"),
             ("%(p)s %99999999999999999999s", "ValueError: width too big"),
             ("%(p)s %.99999999999999999999s", "ValueError: prec too big"),
+            // Temuan review L1e-32: presisi bertipe int (INT_MAX), lebar Py_ssize_t.
+            ("%(p).2147483648s", "ValueError: prec too big"),
+            ("%(p)s %.2147483648s", "ValueError: prec too big"),
+            ("%(p).9223372036854775807s", "ValueError: prec too big"),
+            ("%(p)9223372036854775808s", "ValueError: width too big"),
+            // Temuan review L1e-31: byte >= 0x80 sesudah digit lebar/presisi dibaca `Py_CHARMASK`.
+            (
+                "%(p)5\u{e9}",
+                "ValueError: unsupported format character '\u{c3}' (0xc3) at index 5",
+            ),
+            (
+                "%(p).5\u{e9}",
+                "ValueError: unsupported format character '\u{c3}' (0xc3) at index 6",
+            ),
+            (
+                "%(p)05\u{e9}",
+                "ValueError: unsupported format character '\u{c3}' (0xc3) at index 6",
+            ),
+            (
+                "%(p)10.5\u{e9}",
+                "ValueError: unsupported format character '\u{c3}' (0xc3) at index 8",
+            ),
+            (
+                "%(p)5.\u{e9}",
+                "OverflowError: character argument not in range(0x110000)",
+            ),
+            (
+                "%(p)5l\u{e9}",
+                "OverflowError: character argument not in range(0x110000)",
+            ),
+            (
+                "%(p)-\u{e9}",
+                "OverflowError: character argument not in range(0x110000)",
+            ),
+            (
+                "%(p).\u{e9}",
+                "OverflowError: character argument not in range(0x110000)",
+            ),
         ];
         for (q, want) in cases {
             assert_eq!(err(q), *want, "{q}");
         }
         // `mark` dipetakan ke posisi keluaran; padding raksasa tidak dibangun.
-        let (out, at) = mogrify_named("%(p)s {x %(p)999999999s}", &args, 7).unwrap();
-        let at = at.unwrap();
+        assert_eq!(ok("%(p).2147483647s|"), r"'v\'w'|");
+        let m = mogrify_named("%(p)s {x %(p)999999999s}", &args, 7).unwrap();
+        let (out, at) = (m.text, m.mark.unwrap());
         assert_eq!(&out[at..=at], "x");
         assert!(out.len() < 2 * MOGRIFY_TAIL);
+        // Panjang penuh tetap dihitung (statement teks mysqlclient, temuan review L1e-41).
+        assert_eq!(m.len, 6 + 4 + 999_999_999 + 1);
+        assert_eq!(
+            mogrify_named("%(p)17000000s", &args, 0).unwrap().len,
+            17_000_000
+        );
+        // Temuan review L1e-33: alokasi lebar raksasa `MemoryError` (pesan kosong).
+        for q in [
+            "%(p)9223372036854775807s",
+            "%(p)9223372036854775806s",
+            "%(p)34359738368s",
+            "%(p)s %(p)140737488355328s",
+        ] {
+            assert_eq!(
+                mogrify_named(q, &args, usize::MAX)
+                    .map(|m| m.len)
+                    .err()
+                    .map(|e| e.exception_line()),
+                Some("MemoryError".to_owned()),
+                "{q}"
+            );
+        }
+        assert!(mogrify_named("%(p)34359738300s", &args, 0).is_ok());
     }
 }

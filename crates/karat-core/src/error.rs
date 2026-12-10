@@ -152,6 +152,9 @@ exc_types! {
     /// `bytes % mapping` dengan karakter konversi >= 0x80 di `cursors.py:_mogrify` mysqlclient (`PyErr_Format`
     /// `%c` char bertanda), mis. nama baris child dict di query DELETE pypika (K13).
     OverflowError => ("builtins", Some(E::ArithmeticError), None),
+    /// `bytes % mapping` dengan lebar raksasa di `cursors.py:_mogrify` mysqlclient (alokasi gagal, temuan review
+    /// L1e-33).
+    MemoryError => ("builtins", Some(E::Exception), None),
     FileNotFoundError => ("builtins", Some(E::Exception), None),
     /// `modules/utils.py:load_doctype_module` (`Module import failed for ...`), DocType tak dikenal di REST v1.
     ImportError => ("builtins", Some(E::Exception), None),

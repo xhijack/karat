@@ -1,0 +1,51 @@
+# Temuan review L1e-42 (K30, FR-DB-4, FR-DOC-1; tahap S24). mysqlclient mengirim INSERT sebagai statement teks
+# (`MySQLdb/cursors.py:execute`: `query % tuple(map(db.literal, args))`), dan `escape_string` menggandakan `'`. Nilai
+# Long Text 9 juta `'` (body request ~9 MB, di bawah batas 25 MiB) menjadi statement ~18 MB, melewati
+# `@@max_allowed_packet` 16 MiB: MariaDB memutus koneksi (2006), `frappe/app.py:application` gagal lagi di
+# `db.rollback(chain=True)`, dan gunicorn menjawab 500 HTML polos tanpa menulis apa pun. Kontrol: 9 juta `a` (statement
+# ~9 MB) tersimpan. Karat mengikat nilai (protokol biner) sehingga batasnya ditegakkan dari panjang statement teks
+# upstream (`karat_db::text_packet_len`, DEV-30). KT Types (Prompt) baru dihapus di akhir.
+name: write/validate/review_text_packet
+as: Administrator
+milestone: M3
+isolation: shared
+vars:
+  t: "e2e-${uniq}-rtp"
+  q1: "''''''''''"
+  q2: "${q1}${q1}${q1}${q1}${q1}${q1}${q1}${q1}${q1}${q1}"
+  q3: "${q2}${q2}${q2}${q2}${q2}${q2}${q2}${q2}${q2}${q2}"
+  q4: "${q3}${q3}${q3}${q3}${q3}${q3}${q3}${q3}${q3}${q3}"
+  q5: "${q4}${q4}${q4}${q4}${q4}${q4}${q4}${q4}${q4}${q4}"
+  q6: "${q5}${q5}${q5}${q5}${q5}${q5}${q5}${q5}${q5}${q5}"
+  q9m: "${q6}${q6}${q6}${q6}${q6}${q6}${q6}${q6}${q6}"
+  a1: "aaaaaaaaaa"
+  a2: "${a1}${a1}${a1}${a1}${a1}${a1}${a1}${a1}${a1}${a1}"
+  a3: "${a2}${a2}${a2}${a2}${a2}${a2}${a2}${a2}${a2}${a2}"
+  a4: "${a3}${a3}${a3}${a3}${a3}${a3}${a3}${a3}${a3}${a3}"
+  a5: "${a4}${a4}${a4}${a4}${a4}${a4}${a4}${a4}${a4}${a4}"
+  a6: "${a5}${a5}${a5}${a5}${a5}${a5}${a5}${a5}${a5}${a5}"
+  a9m: "${a6}${a6}${a6}${a6}${a6}${a6}${a6}${a6}${a6}"
+steps:
+  - name: KT Types body 9 juta kutip melewati max_allowed_packet (500 HTML gunicorn)
+    request:
+      method: POST
+      path: /api/resource/KT Types
+      json: { name: "${t}-1", title: "${t}-1", body: "${q9m}" }
+    expect_same: [status, headers.content-type, raw]
+    db_check:
+      - { table: tabKT Types, where: "name like '${t}-%'", columns: [name, title] }
+
+  - name: kontrol body 9 juta huruf tersimpan
+    request:
+      method: POST
+      path: /api/resource/KT Types
+      json: { name: "${t}-2", title: "${t}-2", body: "${a9m}" }
+    expect_same: [status, body.data.name, body.data.title]
+    db_check:
+      - { table: tabKT Types, where: "name like '${t}-%'", columns: [name, title] }
+
+  - name: hapus kontrol
+    request: { method: DELETE, path: "/api/resource/KT Types/${t}-2" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Types, where: "name like '${t}-%'", settle: 5000 }

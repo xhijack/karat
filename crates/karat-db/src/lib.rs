@@ -25,6 +25,7 @@ use karat_core::{ExcType, FrappeError, Value};
 use sqlx::mysql::MySqlArguments;
 use sqlx::query::Query;
 use sqlx::{MySql, MySqlConnection};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 #[derive(Debug, thiserror::Error)]
@@ -47,6 +48,11 @@ pub enum DbError {
     /// (`ProgrammingError("%s can not be used with MySQL" % repr(o))`). Isi = `repr(float)`.
     #[error("{0} can not be used with MySQL")]
     NonFiniteFloat(&'static str),
+    /// Statement teks mysqlclient (`query % args` dengan literal ter-escape) lebih besar dari `max_allowed_packet`:
+    /// MariaDB menolak paketnya dan memutus koneksi (1153/2006), lalu `frappe/app.py:application` gagal lagi di
+    /// `db.rollback(chain=True)` sehingga exception lolos ke gunicorn (temuan review L1e-41, L1e-42, DEV-30).
+    #[error("(1153, \"Got a packet bigger than 'max_allowed_packet' bytes\")")]
+    PacketTooLarge { len: u64, max: u64 },
 }
 
 pub type Result<T, E = DbError> = std::result::Result<T, E>;
@@ -82,6 +88,9 @@ impl From<DbError> for FrappeError {
         match err {
             DbError::NonFiniteFloat(_) => {
                 FrappeError::new(ExcType::ProgrammingError, err.to_string())
+            }
+            DbError::PacketTooLarge { .. } => {
+                FrappeError::uncaught(ExcType::OperationalError, err.to_string())
             }
             // Error server MariaDB menjadi kelas MySQLdb, deadlock dan lock wait timeout seperti `Database.sql`
             // (`From<sqlx::Error>`, M2-D8).
@@ -140,11 +149,90 @@ fn build<'q>(query: &str, params: &'q [Value]) -> Result<Query<'q, MySql, MySqlA
     Ok(q)
 }
 
+/// `@@max_allowed_packet` server MariaDB, dibaca sekali per proses (nilai sesi = global saat koneksi dibuka; server
+/// dipakai bersama semua site Karat dan oracle).
+static MAX_ALLOWED_PACKET: AtomicU64 = AtomicU64::new(0);
+
+/// Batas bawah `max_allowed_packet` MariaDB: paket sekecil ini selalu diterima, jadi tidak perlu membaca nilainya.
+const MIN_ALLOWED_PACKET: u64 = 1024;
+
+async fn max_allowed_packet(conn: &mut MySqlConnection) -> Result<u64> {
+    let cached = MAX_ALLOWED_PACKET.load(Ordering::Relaxed);
+    if cached != 0 {
+        return Ok(cached);
+    }
+    let v: i64 = sqlx::query_scalar("select cast(@@max_allowed_packet as signed)")
+        .fetch_one(conn)
+        .await?;
+    let v = u64::try_from(v).unwrap_or(0).max(MIN_ALLOWED_PACKET);
+    MAX_ALLOWED_PACKET.store(v, Ordering::Relaxed);
+    Ok(v)
+}
+
+/// Paket `COM_QUERY` sepanjang `payload` byte (1 byte perintah + teks statement) yang akan dikirim mysqlclient:
+/// ditolak MariaDB bila melewati `max_allowed_packet` ([`DbError::PacketTooLarge`]). Karat sendiri mengikat nilai
+/// (protokol biner, FR-DB-4), jadi batasnya ditegakkan dari panjang statement teks upstream.
+pub async fn check_text_packet(conn: &mut MySqlConnection, payload: u64) -> Result<()> {
+    if payload <= MIN_ALLOWED_PACKET {
+        return Ok(());
+    }
+    let max = max_allowed_packet(conn).await?;
+    if payload > max {
+        return Err(DbError::PacketTooLarge { len: payload, max });
+    }
+    Ok(())
+}
+
+/// Panjang literal `MySQLdb.connections.Connection.literal` untuk satu nilai bind: string di-escape
+/// `escape_string` (`\0 \n \r \\ ' " \x1a` menjadi dua byte) dan dikutip, `NULL`, angka `repr`, tanggal/waktu
+/// dikutip. Nilai JSON dirender seperti yang Karat ikat (teks JSON), perkiraan untuk list/dict (DEV-30).
+fn literal_len(v: &Value) -> u64 {
+    let quoted = |s: &str| {
+        let esc = s
+            .bytes()
+            .filter(|b| matches!(b, 0 | b'\n' | b'\r' | b'\\' | b'\'' | b'"' | 0x1a))
+            .count();
+        2 + s.len() as u64 + esc as u64
+    };
+    match v {
+        Value::Null => 4,
+        Value::Int(i) => i.to_string().len() as u64,
+        // `converters.py:Float2Str`: `repr(o)`, ditambah `e0` bila tanpa eksponen.
+        Value::Float(f) => {
+            let r = karat_core::json::py_float_repr(*f);
+            r.len() as u64 + if r.contains('e') { 0 } else { 2 }
+        }
+        Value::Str(s) => quoted(s),
+        Value::Date(_) => 12,
+        Value::Datetime(dt) => {
+            if dt.nanosecond() == 0 {
+                21
+            } else {
+                28
+            }
+        }
+        Value::Time(td) => quoted(&karat_core::value::format_timedelta(*td)),
+        Value::Json(serde_json::Value::Bool(_)) => 1,
+        Value::Json(serde_json::Value::Number(n)) => n.to_string().len() as u64,
+        Value::Json(serde_json::Value::String(s)) => quoted(s),
+        Value::Json(j) => quoted(&j.to_string()),
+    }
+}
+
+/// Panjang paket `COM_QUERY` statement teks mysqlclient untuk `query` Karat (placeholder `?` = `%s` upstream) dengan
+/// `params` (temuan review L1e-42): 1 + panjang teks query tanpa placeholder + jumlah panjang literal. Teks SQL Karat
+/// bisa berbeda beberapa byte dari teks upstream (spasi, backtick), jadi batasnya perkiraan (DEV-30).
+pub fn text_packet_len(query: &str, params: &[Value]) -> u64 {
+    let lits: u64 = params.iter().map(literal_len).sum();
+    1 + (query.len() as u64).saturating_sub(params.len() as u64) + lits
+}
+
 /// `frappe.db.sql(query, values, as_dict=True)` di dalam transaksi request: placeholder `?`, hasil berupa baris
 /// dinamis. Dihitung untuk span NFR-4 ([`Tx::record_query`] dan [`QueryCounter`]).
 pub async fn sql(tx: &mut Tx, query: &str, params: &[Value]) -> Result<Vec<Row>> {
     let started = Instant::now();
     let q = build(query, params)?;
+    check_text_packet(tx.conn().await?, text_packet_len(query, params)).await?;
     let rows = q.fetch_all(tx.conn().await?).await;
     tx.record_query(query, started.elapsed(), false);
     counter::note_query();
@@ -155,6 +243,7 @@ pub async fn sql(tx: &mut Tx, query: &str, params: &[Value]) -> Result<Vec<Row>>
 pub async fn execute(tx: &mut Tx, query: &str, params: &[Value]) -> Result<u64> {
     let started = Instant::now();
     let q = build(query, params)?;
+    check_text_packet(tx.conn().await?, text_packet_len(query, params)).await?;
     let res = q.execute(tx.conn().await?).await;
     tx.record_query(query, started.elapsed(), true);
     counter::note_query();
@@ -169,6 +258,7 @@ pub async fn sql_conn(
     params: &[Value],
 ) -> Result<Vec<Row>> {
     let q = build(query, params)?;
+    check_text_packet(conn, text_packet_len(query, params)).await?;
     let started = Instant::now();
     let rows = q.fetch_all(conn).await;
     detached_query(query, started);
@@ -182,6 +272,7 @@ pub async fn execute_conn(
     params: &[Value],
 ) -> Result<u64> {
     let q = build(query, params)?;
+    check_text_packet(conn, text_packet_len(query, params)).await?;
     let started = Instant::now();
     let res = q.execute(conn).await;
     detached_query(query, started);
@@ -208,6 +299,34 @@ pub fn table_name(doctype: &str) -> String {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    /// Temuan review L1e-42: panjang statement teks mysqlclient (`escape_string` menggandakan `'`), bukan panjang
+    /// nilai mentah yang dikirim protokol biner.
+    #[test]
+    fn panjang_paket_statement_teks() {
+        let q = "insert into `tabKT Types` (`name`, `body`) values (?, ?)";
+        let quotes = Value::Str("'".repeat(9_000_000));
+        let letters = Value::Str("a".repeat(9_000_000));
+        let name = Value::from("x");
+        let base = 1 + q.len() as u64 - 2 + 3;
+        assert_eq!(
+            text_packet_len(q, &[name.clone(), quotes]),
+            base + 18_000_002
+        );
+        assert_eq!(text_packet_len(q, &[name, letters]), base + 9_000_002);
+        assert_eq!(
+            literal_len(&Value::Str("a\0b\n\\\"\u{1a}".into())),
+            2 + 7 + 5
+        );
+        assert_eq!(literal_len(&Value::Null), 4);
+        assert_eq!(literal_len(&Value::Int(-12)), 3);
+        assert_eq!(literal_len(&Value::Float(1.5)), 5);
+        assert_eq!(literal_len(&Value::Float(1e300)), 6);
+        assert_eq!(
+            literal_len(&Value::Date(time::macros::date!(2026 - 12 - 01))),
+            12
+        );
+    }
 
     /// DOC-1: `MySQLdb.ProgrammingError: inf can not be used with MySQL` (500), sebelum query dikirim.
     #[test]

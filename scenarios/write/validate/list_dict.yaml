@@ -276,6 +276,150 @@ steps:
         action: Save
     expect_same: [status, body]
 
+  # Temuan review L1e-31/L1e-32/L1e-33/L1e-41 (K30, tahap S24): byte non-ASCII sesudah digit lebar/presisi
+  # (`Py_CHARMASK`, ValueError), presisi di atas INT_MAX (`prec too big`), lebar raksasa (MemoryError), dan lebar
+  # menengah yang membuat statement teks lebih besar dari `max_allowed_packet` (1153, koneksi putus, rollback gagal,
+  # 500 HTML gunicorn). Tidak ada yang tersimpan.
+  - name: nama baris dict lebar lalu byte non-ASCII ValueError
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m}"
+          modified_by: Administrator
+          docstatus: 0
+          idx: 0
+          title: "${t}-r"
+          doctype: KT Ref Doc
+          __unsaved: 1
+          items:
+            - { name: { a: "%(param1)5é" }, owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 1, note: a, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+            - { name: "${r2}", owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 2, note: b, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+        action: Save
+    expect_same: [status, body]
+
+  - name: nama baris dict presisi lalu byte non-ASCII ValueError
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m}"
+          modified_by: Administrator
+          docstatus: 0
+          idx: 0
+          title: "${t}-r"
+          doctype: KT Ref Doc
+          __unsaved: 1
+          items:
+            - { name: { a: "%(param1).5é" }, owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 1, note: a, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+            - { name: "${r2}", owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 2, note: b, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+        action: Save
+    expect_same: [status, body]
+
+  - name: nama baris dict presisi di atas INT_MAX
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m}"
+          modified_by: Administrator
+          docstatus: 0
+          idx: 0
+          title: "${t}-r"
+          doctype: KT Ref Doc
+          __unsaved: 1
+          items:
+            - { name: { a: "%(param1).2147483648s" }, owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 1, note: a, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+            - { name: "${r2}", owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 2, note: b, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+        action: Save
+    expect_same: [status, body]
+
+  - name: nama baris dict lebar raksasa MemoryError
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m}"
+          modified_by: Administrator
+          docstatus: 0
+          idx: 0
+          title: "${t}-r"
+          doctype: KT Ref Doc
+          __unsaved: 1
+          items:
+            - { name: { a: "%(param1)9223372036854775807s" }, owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 1, note: a, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+            - { name: "${r2}", owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 2, note: b, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+        action: Save
+    expect_same: [status, body]
+
+  - name: nama baris dict lebar 17 juta melewati max_allowed_packet
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m}"
+          modified_by: Administrator
+          docstatus: 0
+          idx: 0
+          title: "${t}-r"
+          doctype: KT Ref Doc
+          __unsaved: 1
+          items:
+            - { name: { a: "%(param1)17000000s" }, owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 1, note: a, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+            - { name: "${r2}", owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 2, note: b, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+        action: Save
+    expect_same: [status, headers.content-type, raw]
+
+  - name: nama baris dict lebar 16,5 juta masih 1064
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          name: "${n}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m}"
+          modified_by: Administrator
+          docstatus: 0
+          idx: 0
+          title: "${t}-r"
+          doctype: KT Ref Doc
+          __unsaved: 1
+          items:
+            - { name: { a: "%(param1)16500000s" }, owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 1, note: a, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+            - { name: "${r2}", owner: Administrator, creation: "${c}", modified: "${m}", modified_by: Administrator, docstatus: 0, idx: 2, note: b, parent: "${n}", parentfield: items, parenttype: KT Ref Doc, doctype: KT Ref Doc Item }
+        action: Save
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent = '${n}'", columns: [name, idx, note] }
+
   - name: baris idx [1, 2] di UPDATE baris 1241
     request:
       method: POST
