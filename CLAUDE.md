@@ -30,10 +30,12 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
 | Perintah | Fungsi |
 | --- | --- |
 | `make check` | fmt, clippy `-D warnings`, test |
-| `make ci` / `make ci-full` | CI lokal (ADR 0001): tahap cepat / plus oracle dan e2e. Wajib bersih untuk HEAD. Gerbang difftest `KARAT_MILESTONE` (bawaan M2); tahap `rust` juga menjalankan uji integrasi DB terhadap DB `karat_citest` yang dipulihkan dari snapshot bila oracle jalan (`KARAT_CI_DB_TESTS=0` mematikan) |
+| `make ci` / `make ci-full` | CI lokal (ADR 0001): tahap cepat / plus oracle dan e2e. Wajib bersih untuk HEAD. Gerbang difftest `KARAT_MILESTONE` (bawaan M3 sejak penutupan M3: dbdiff penuh, uji paralel P1–P4 dengan P1 bergerbang, uji bolak-balik `karat_difftest`); tahap `rust` mengekspor `KARAT_STUB_GATE` (bawaan = `KARAT_MILESTONE`) untuk `stub_registry` dan menjalankan uji integrasi DB terhadap DB `karat_citest` yang dipulihkan dari snapshot bila oracle jalan (`KARAT_CI_DB_TESTS=0` mematikan) |
 | `make redis-up` / `make redis-down` | Redis milik Karat: container `karat-redis` di `127.0.0.1:6320` (M2-D1), dipakai bersama semua instans Karat di server ini |
 | `make hooks` | Pasang hook `pre-push` yang menjalankan `make ci` |
 | `make serve` | `karat serve` di 127.0.0.1:8021 |
+| `KARAT_DB_MAX_CONNECTIONS=N karat serve` (atau `--db-max-connections N`) | Ukuran pool DB per site (bawaan 16, nol/bukan angka ditolak saat start). Harness difftest mengisinya dengan `workers × threads` gunicorn oracle (8, K18) |
+| `KARAT_STUB_GATE=M<n> cargo test -p karat-cli --test stub_registry` | Gerbang registri stub (E-15): gagal bila ada baris `docs/stubs.md` yang "Dihapus di"-nya memuat milestone ≤ n |
 | `make karat-env` | Siapkan `var/`: aset, source app, DB `karat_dev` dari snapshot, config site `karat.localhost` |
 | `make oracle-up` | Build image + jalankan oracle di http://oracle.localhost:8020 (Administrator/admin). Idempoten |
 | `make oracle-down` / `make oracle-reset` | Hentikan oracle / hapus beserta volume |
@@ -47,6 +49,7 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
 | `bash -c 'source scripts/harness.sh; flush_karat_redis <db>'` | Hapus kunci `<db>\|*` di Redis Karat (jangan pernah `FLUSHALL`) |
 | `karat-difftest --property N [--seed HEX] [--property-only]` | Property test filter (M2-D15) oracle vs Karat, atau `--self-check`; seed selalu dicetak |
 | `karat-difftest gen [--check]` | Bangkitkan skenario dari `crates/karat-difftest/matrix/` (`read/filter/`, `read/meta/getdoctype_all_*`, `meta_v2_*`); `--check` dipakai CI |
+| `karat-difftest parallel --target oracle\|karat --variant p1..p4 [--n 50] [--in-flight K]` | Uji paralel H9 (M3-D13 butir 3; dipanggil `scripts/difftest.sh` dengan `DIFFTEST_PARALLEL`); `--in-flight K` (env `DIFFTEST_PARALLEL_IN_FLIGHT`) membatasi request terbuka sekaligus seperti antrean gunicorn oracle (K19) |
 
 Buka oracle lewat `oracle.localhost`, bukan `127.0.0.1`: socket.io menolak bila Host beda dari Origin.
 Setelan build per mesin di `oracle/local.env` (contoh: `oracle/local.env.example`). Di server ini

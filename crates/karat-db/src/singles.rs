@@ -6,7 +6,12 @@
 //! ([`EpochMap`] jenis [`CacheKind::Singles`]) yang dianggap kosong begitu epoch `Singles` atau `All` DB ini naik:
 //! saat [`clear_cache`] (atau `karat_meta::clear_doctype_cache`) di proses Karat mana pun mem-publish ke kanal
 //! `<db_name>|karat:invalidate`, atau saat bus pub/sub tersambung ulang. Penyimpan Single (M3) wajib memanggil
-//! [`invalidate`] saat menulis dan [`clear_cache`] setelah commit (D-13).
+//! [`invalidate`] saat menulis dan [`clear_cache`] setelah commit maupun setelah rollback transaksi yang menulis
+//! `tabSingles` (D-13; upstream `Database.commit`/`rollback` mengosongkan `value_cache`, dan `clear_document_cache`
+//! mendaftarkan `clear_in_redis` ke `after_commit` dan `after_rollback`; Karat:
+//! `karat_doc::single::invalidate_after_tx`, temuan review L5-02). Sisa yang diketahui: [`get`] lewat transaksi yang
+//! sudah menulis `tabSingles` mengisi L1 bersama dengan nilai yang belum di-commit sampai invalidasi setelah
+//! commit/rollback itu berjalan (jendela setara cache Redis upstream; dicatat di `docs/m3/report.md`).
 //!
 //! Cache yang dingin dibaca lewat transaksi request ([`Tx`]), seperti `frappe.db.get_singles_dict` yang memakai
 //! koneksi `frappe.db` milik request (`database/database.py:Database.get_singles_dict`). Satu request tidak pernah

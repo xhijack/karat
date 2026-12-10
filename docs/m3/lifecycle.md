@@ -562,7 +562,11 @@ Single ditulis ulang seluruhnya [O-konsol, KT Single, rollback]:
 - `creation` ditulis NULL karena `is_new()` palsu saat update. `idx` ditulis sebagai teks `"0"`, docstatus int 0.
 - `frappe.db.value_cache.pop(dt)` dijalankan.
 - Karat juga harus memanggil `singles::invalidate` saat menulis dan `singles::clear_cache` setelah commit (M2-D4,
-  interfaces.md bagian 13).
+  interfaces.md bagian 13). Hasil M3 (`b3d4665`, temuan review L5-02): `update_single` dan cabang Single di
+  `delete_from_table` mendaftarkan invalidasi lewat `single.rs:invalidate_after_tx` ke antrean after-commit **dan**
+  after-rollback, karena `frappe.db.value_cache` upstream hidup per request sehingga nilai yang tidak pernah di-commit
+  tidak pernah menetap; sisa di `karat-db` (L1 diisi dari transaksi yang sudah menulis `tabSingles`) dicatat di
+  `docs/m3/report.md` bagian isu terbuka.
 
 ### 2.15 Flags
 

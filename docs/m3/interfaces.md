@@ -194,7 +194,7 @@ pub struct DocFlags {                     // doc.flags (lifecycle.md 2.15); Defa
     pub ignore_version: bool,
     pub ignore_validate_update_after_submit: bool,
     pub ignore_children_type: Vec<String>,
-    pub ignore_linked_doctypes: Vec<String>,  // check_no_back_links_exist / delete (ignore_linked_doctypes)
+    // ignore_linked_doctypes: dihapus dari DocFlags (f66b711, L2-01); atribut dokumen `doc.get("ignore_linked_doctypes")`
     pub keep_user_and_timestamp: bool,
     pub notify_update: bool,
     pub name_set: bool,
@@ -393,10 +393,11 @@ pub fn docstatus_from_value(v: &Value) -> FrappeResult<i64>;   // DocStatus(valu
 pub fn transition(to: i64, current: i64) -> FrappeResult<(Action, Option<&'static str>)>; // check_docstatus_transition
 pub fn transition_is_noop(to: i64) -> bool;
 pub fn invalid_docstatus(n: i64) -> FrappeError;
-pub fn validate_update_after_submit(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()>; // di sini, bukan validate.rs
+pub async fn validate_update_after_submit(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()>; // async sejak 966de1b (L4-01)
 
 // crates/karat-doc/src/single.rs
-pub async fn update_single(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()>; // DELETE + INSERT per field, invalidasi
+pub async fn update_single(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()>; // DELETE + INSERT per field;
+//   invalidasi L1 saat tulis, setelah commit, dan setelah rollback (single.rs:invalidate_after_tx, b3d4665, L5-02)
 pub fn single_value(v: &Value) -> FrappeResult<Value>;  // nilai kolom tabSingles; list/dict nyata sejak K13 (b6e682e)
 
 // crates/karat-doc/src/guard.rs
@@ -432,7 +433,7 @@ yang memasukkannya bila berbeda dari kontrak awal atau tambahan (K16); rincian p
 | `links` (S9) | `pub async fn validate_links(ctx, st: &mut DocState) -> FrappeResult<()>` (induk + child, `Row #N:`) | `Document._validate_links` |
 | | `pub async fn get_invalid_links(ctx, doc: &mut Document, meta: &DocMeta, is_submittable: bool) -> FrappeResult<(Vec<String>, Vec<String>)>` (ada; kontrak awal mencatatnya "batal"). Link ke DocType virtual: D-4 S-DOC-16 | `Document.get_invalid_links`, `_get_link_values`; `83ca1c9` |
 | `validate` (S10) | `pub async fn run_validate(ctx, st: &mut DocState) -> FrappeResult<()>` (induk lalu tiap child); `pub async fn save_passwords(ctx, st: &mut DocState) -> FrappeResult<()>` (U4, M3-D17); `pub fn cast_fieldtype(ctx: &Ctx, fieldtype: &str, value: &Value) -> FrappeResult<Value>`; `pub fn get_datetime(value: &Value) -> FrappeResult<Option<PyDatetime>>` | `Document._validate`, `_save_passwords`, `utils/data.py:cast_fieldtype`/`get_datetime` |
-| `docstatus` (S6) | `pub fn validate_update_after_submit(ctx, st: &DocState) -> FrappeResult<()>` (kontrak awal menaruhnya di `validate`) | `Document.validate_update_after_submit`; `fe9dad2` |
+| `docstatus` (S6) | `pub async fn validate_update_after_submit(ctx, st: &DocState) -> FrappeResult<()>` (kontrak awal menaruhnya di `validate`; async sejak `966de1b`: baris child yang tidak ada di `doc_before_save` dimuat dari DB seperti `frappe.get_doc(d.doctype, d.name)`, L4-01) | `Document.validate_update_after_submit`; `fe9dad2`, `966de1b` |
 | `naming` (S7) | `pub async fn set_new_name(ctx, doc: &mut Document, meta: &DocMeta) -> FrappeResult<()>` (`before_naming`/`autoname` controller dipanggil lifecycle lebih dulu); `pub async fn document_set_new_name(ctx, st: &mut DocState, force: bool, set_name: Option<&Value>) -> FrappeResult<bool>` | `naming.set_new_name`, `Document.set_new_name` |
 | | `pub fn validate_name(doctype: &str, issingle: bool, name: &Value) -> FrappeResult<String>` (+ cabang int) | `naming.validate_name` |
 | | `pub async fn revert_series_if_last(ctx, key: &str, name: &str, doc: Option<&Document>) -> FrappeResult<()>` | `naming.revert_series_if_last` |
@@ -537,6 +538,11 @@ signature kontrak S1 yang sudah ada tidak berubah.
 | K16: `karat_auth::user::get_user_info_detached` | `pub async fn get_user_info_detached(ctx, name: &str) -> FrappeResult<Option<UserInfo>>` | sesi/token sebelum `getseries` (M3-D5) | `9c68534` |
 | Gelombang 3 lain (bagian 9) | `version::get_diff` publik + `format.rs` (S11, `eb919d6`); `backlinks` dan `delete` (S12, `1b10670`); `karat_core::urls` (S12, `39b216e`); `ops::{run_method_on, RunResult, check_if_latest, not_callable}` dan `DocState::mark_client_keys` (S13, `73a0281`, `c1a992b`); `karat_desk::rest::{write, DocAttr, doc_attr, getattr_whitelisted, is_whitelisted_doc_method}` (S13); `karat_desk::client_write` dan `form::load::restore_masked` publik (S14, `5ec1b87`); `perm_write::copy_with_fieldlevel_read_permissions_masked` (S9, `85ec471`); `karat_difftest` `listdir_order` dan `FullRule` (S18) | | |
 | `karat serve --db-max-connections` / env `KARAT_DB_MAX_CONNECTIONS` (K18, gelombang 4) | bawaan `karat_db::DEFAULT_MAX_CONNECTIONS` = 16, nilai nol/bukan angka ditolak saat start; diteruskan ke `AppConfig::db_max_connections` (sudah ada sejak M2) | harness difftest (pool 8) | `56905ba` |
+| Gelombang 4: dbdiff penuh K17 (S15) | `karat_difftest::suite::{Exec, drive, gating_first, FullDbdiff, FullPoint, FullOutcome, Outcome}`; `main.rs:LiveExec`, `fn full_dbdiff(sides, cfg)` (dipakai juga subperintah `dbdiff`); `Runner::settle_oracle_jobs(&mut self) -> Result<(), String>`; opsi `--full-dbdiff` (`DIFFTEST_FULL_DBDIFF=1` di `scripts/difftest.sh`) | `scripts/difftest.sh`, `scripts/ci.sh` | `a1094f0` |
+| Gelombang 4: uji paralel `--in-flight K` (K19, S15) | `ParallelArgs::in_flight: Option<usize>` (env `DIFFTEST_PARALLEL_IN_FLIGHT`); tanpa opsi = n request serentak seperti sebelumnya | pengukuran P1 dingin | `647decd` |
+| Gelombang 4: review K22 (S20) | `ops::run_method_binding_error(kwargs: &Map<String, Json>) -> Option<FrappeError>` (`d1c05dd`); `backlinks::{ignored_for_cancel(v: Option<&Value>) -> FrappeResult<Vec<String>>, ignore_contains(v: Option<&Value>, doctype: &str) -> FrappeResult<bool>}` dan `DocFlags::ignore_linked_doctypes` **dihapus** (`f66b711`); `docstatus::validate_update_after_submit` menjadi `async` (**beda**, `966de1b`); `single::invalidate_after_tx` (`pub(crate)`, after-commit + after-rollback, `b3d4665`) | `lifecycle`, `delete`, `ops` | `d1c05dd`, `f66b711`, `966de1b`, `b3d4665` |
+| Gelombang 4: review K22 (S21) | `karat_desk::client_write::{copy_read_dict(ctx, st: &DocState, opts: AsDict) -> FrappeResult<Map<String, Json>>, masked_as_dict(doc, metas, masked: &MaskedNames, opts) -> FrappeResult<Map<String, Json>>, bulk_update_docs(ctx, docs: &Json) -> FrappeResult<Json>}` (`pub(crate)`; D-4 diteruskan, bukan ditelan); `delete_items::{sorted_reverse, join_str}` (privat, tiruan `list.sort(reverse=True)` CPython 3.14 dan `", ".join`) | `rest/write.rs`, `client_write::response_dict`, `delete_items` | `4ca2254`, `40e854b`, `bf7a47c` |
+| Gelombang 4: harness Gerbang 4 (L7-04, L7-05) | `suite::FullPoint` + `reset_next: Option<String>`, `since: usize`; `suite::Outcome::segments: Vec<FullOutcome>`; `pub fn suite::segments_summary(&[FullOutcome]) -> Vec<String>`; `Runner::secret_masks(&self) -> [Vec<(String, String)>; 2]`; parameter baru `tol: f64` di `dbdiff::{compare, full, full_table}` (cek pergeseran timestamp); `main.rs:full_dbdiff(sides, cfg, secrets)` | `main.rs`, `scripts/difftest.sh` (lewat `--full-dbdiff`) | `4113bca` |
 
 **Direncanakan sesudah M3** (bukan kerja M3; dicatat supaya tidak hilang):
 

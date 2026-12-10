@@ -207,12 +207,14 @@ async fn statement_pertama_getseries_cache_dingin() {
     );
 }
 
-/// Cache dingin penuh, termasuk meta. Per 8 Desember 2026 gagal: miss `karat_meta::get_meta` membaca 14 statement
+/// Cache dingin penuh, termasuk meta. Gagal secara sengaja: miss `karat_meta::get_meta` membaca 14 statement
 /// (tabDocType, tabDocField, tabDocPerm, tabCustom Field, Property Setter, information_schema, ...) lewat transaksi
-/// request (`crates/karat-meta/src/loader.rs`, `schema.rs`), padahal M3-D5 menyebut meta. Pemilik karat-meta di M3
-/// belum ada; dilaporkan ke orchestrator (laporan S7). Jalankan dengan `--ignored` untuk melihat daftarnya.
+/// request (`crates/karat-meta/src/loader.rs`, `schema.rs`). Penutupan M3 (K19, catatan M3-D5 di
+/// `docs/m3/decisions.md`) menerimanya: upstream `model/meta.py:Meta.__init__` dengan Redis kosong juga membaca lewat
+/// `frappe.db` request, dan rekamannya tidak memuat tabel yang tidak dibaca upstream. Uji ini dipertahankan sebagai
+/// pengukur bila loader meta kelak pindah ke koneksi lepas; jalankan dengan `--ignored` untuk melihat daftarnya.
 #[tokio::test]
-#[ignore = "M3-D5: miss get_meta masih dibaca lewat transaksi request (karat-meta), laporan S7"]
+#[ignore = "M3-D5 catatan K19: bacaan meta dingin lewat transaksi request setara upstream (frappe.get_meta)"]
 async fn statement_pertama_getseries_meta_dingin() {
     let Some(before) = rekam_insert_seri_dingin(false).await else {
         eprintln!("KARAT_TEST_SITES tidak diset, dilewati");

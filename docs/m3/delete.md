@@ -842,7 +842,8 @@ Trace SQL lengkap ada di `c4.out` (link check KT Simple, cancel, delete dengan r
    - `frappe.desk.reportview.delete_items` untuk ≤10 item: commit/rollback per item, rekursi, pesan
      `realtime=True` tidak masuk respons. Hapus dari list Desk dipakai user sehari-hari.
 5. **Cancel**: `check_no_back_links_exist` setelah `on_cancel`, menghormati `flags.ignore_links` dan
-   `ignore_linked_doctypes` (field `DocState` yang diisi controller Rust; fixture kosong).
+   `ignore_linked_doctypes` (atribut dokumen `doc.get("ignore_linked_doctypes")` dengan semantik `set.update`/`in`
+   Python, bisa dikirim klien; bukan field `DocFlags` sejak `f66b711`, temuan review L2-01).
 6. **Amend**: `_set_amended_name` (termasuk lookup `Amended Document Naming Settings`/`default_amend_naming` dan
    "Default Naming"), `validate_amended_from` setelah `after_insert`, pengecualian `amended_from` dari
    `CancelledLinkError` (sudah ada di `save.rs:validate_links` [K]), Version amend (lifecycle).

@@ -615,7 +615,8 @@ dicadangkan untuk M3.
 | `write/delete/` | `rest_basic`, `link_static`, `link_dynamic`, `child_rows`, `submit_cancel_amend_delete` (reset), `permission`, `items_bulk`, `cancel_linked` (v3), `disable_message` (v3) | S12 | 9 | 7 |
 | `write/api/` | `rest_v1_create`, `rest_v1_update`, `rest_v2_crud`, `rest_child`, `doc_method`, `run_doc_method` (regresi G5), `commit_rollback`, `guest`, `csrf_user_cookie`, `csrf_user_desk` (milestone M4) | S13 | 10 | 10 |
 | `write/client/` | `insert`, `insert_many`, `set_value` (JSON dan form), `save_submit`, `delete_bulk_update`, `savedocs_actions`, `desk_cancel_discard` | S14 | 7 | 7 |
-| **Jumlah** | | | **±81** | **±69** |
+| `write/errors/` (gelombang 4, K20) | `link_client`, `duplicate_v2`, `modified_v2`, `modified_v1`, `modified_client`, `docstatus_v2`, `docstatus_client` (celah jalur error per pintu masuk, handoff-wave3 bagian 9) | S19 | 7 | – |
+| **Jumlah** | | | **±81** (penutupan M3: 98 file, termasuk 9 `review_*` K22 dan 7 `errors/` K20) | **±69** |
 
 Duplikasi yang diputus (gaps C8–C10):
 
@@ -635,10 +636,10 @@ user terbatas.
 | Jalur error | Skenario |
 | --- | --- |
 | Mandatory | `write/insert_simple_mandatory`, `write/validate/mandatory`, `write/child/errors` |
-| Link tidak valid | `write/validate/select_link`, `write/validate/dynamic_link`, `desk/savedocs_errors` |
-| Duplikat | `write/validate/unique_duplicate`, `write/naming/field_autoname`, `write/naming/prompt`, `write/delete/submit_cancel_amend_delete` (amend ganda 409) |
-| Konflik `modified` | `write/lifecycle/submit_cancel`, `write/lifecycle/single`, `write/client/save_submit`, `desk/savedocs_errors` |
-| Transisi `docstatus` ilegal | `write/lifecycle/docstatus_errors`, `write/client/desk_cancel_discard` |
+| Link tidak valid | `write/validate/select_link`, `write/validate/dynamic_link`, `desk/savedocs_errors`, `write/errors/link_client` (gelombang 4, K20: `frappe.client` insert/save/set_value, Administrator dan user_limited) |
+| Duplikat | `write/validate/unique_duplicate`, `write/naming/field_autoname`, `write/naming/prompt`, `write/delete/submit_cancel_amend_delete` (amend ganda 409), `write/errors/duplicate_v2` (K20: REST v2, Administrator dan user_limited) |
+| Konflik `modified` | `write/lifecycle/submit_cancel`, `write/lifecycle/single`, `write/client/save_submit`, `desk/savedocs_errors`, `write/errors/modified_v2`, `modified_v1`, `modified_client` (K20: REST v2 PATCH/PUT basi, user_limited lewat v1, v2, `frappe.client`) |
+| Transisi `docstatus` ilegal | `write/lifecycle/docstatus_errors`, `write/client/desk_cancel_discard`, `write/errors/docstatus_v2`, `docstatus_client` (K20: user_limited lewat v2 dan `frappe.client`) |
 | Permission ditolak | `write/perm/*`, `write/delete/permission`, `write/naming/series_perm`, `write/api/guest` |
 
 Butir 3 dan 4 bukan file skenario. Hasil `karat-difftest parallel` (P1) dan `scripts/roundtrip.sh` dicatat di
