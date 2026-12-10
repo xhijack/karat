@@ -637,7 +637,7 @@ async fn bulk_update_one(ctx: &mut Ctx, doc: &mut Map<String, Json>) -> FrappeRe
 ///
 /// Kecuali D-4 (`NotImplementedError`, temuan review L3-01/L5-01/L6-01, K22): upstream tidak punya padanannya
 /// (di oracle simpan itu selesai penuh), jadi `except Exception` tidak boleh menelannya. Sebagian D-4 baru muncul
-/// sesudah `db_update` (mis. `attach_files_to_document` di `on_update`, STUB S-DOC-17); bila ditelan, commit akhir
+/// sesudah `db_update` (mis. `attach_files_to_document` di `on_update`, stub S-DOC-17); bila ditelan, commit akhir
 /// request menyimpan tulisan parsial tanpa efek yang ditolak. Error diteruskan: pipeline me-rollback seluruh
 /// request (termasuk dokumen batch yang sudah tersimpan, tanpa commit di tengah) dan menjawab 501, sama dengan pagar
 /// `karat_doc::delete::delete_bulk`.
@@ -1132,7 +1132,7 @@ mod tests {
         }
 
         /// Temuan review L3-01/L5-01/L6-01 (K22): D-4 di tengah `bulk_update` (Attach berubah ke URL ->
-        /// `attach_files_to_document` di `on_update`, STUB S-DOC-17, sesudah `db_update`) diteruskan sebagai
+        /// `attach_files_to_document` di `on_update`, stub S-DOC-17, sesudah `db_update`) diteruskan sebagai
         /// `NotImplementedError`, bukan masuk `failed_docs` lalu di-commit; error lain tetap `except Exception`.
         #[tokio::test]
         async fn bulk_update_tidak_menelan_d4() {
