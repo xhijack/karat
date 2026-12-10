@@ -9,8 +9,11 @@
 //!   memfilter `docstatus`; Cancel hanya perujuk submitted, melewati `amended_from`, dan menghormati atribut dokumen
 //!   `ignore_linked_doctypes` (`doc.get(...)`, bukan `flags`: diisi `Document.update` dari body klien atau oleh
 //!   controller; semantik Python di [`ignored_for_cancel`] dan [`ignore_contains`]).
-//! - Link dinamis: peta dibangun per request dari `select distinct <options>` (DEV-26 bila oracle memakai cache Redis
-//!   `dynamic_link_map::*` yang basi); Delete `docstatus<>2`, Cancel `=1`, Submission Queue + Delete
+//! - Link dinamis: peta dibangun per request dari `select distinct <options>`; oracle menyimpan hasil itu di cache
+//!   Redis `dynamic_link_map::<doctype>::<field>` (12 jam) yang di-invalidasi `Document._get_link_doctype` setiap
+//!   dokumen ber-Dynamic Link disimpan dengan DocType baru, jadi lewat HTTP hasilnya sama kecuali cache oracle basi
+//!   (SQL mentah, insert internal ber-`ignore_links`). Nomor DEV-26 dicadangkan untuk selisih itu dan tidak dipakai
+//!   (pembuka `docs/deviations.md`). Delete `docstatus<>2`, Cancel `=1`, Submission Queue + Delete
 //!   `status='Queued'`, baris child melaporkan induknya dengan `at Row: <idx>`.
 //! - `ignore_links_on_delete` dibaca dari manifest hooks site ([`guard::hooks`]).
 //! - Pesan memakai [`karat_core::urls::get_link_to_form`]: spasi di akhir untuk `row` kosong, dua spasi untuk Single.
@@ -208,7 +211,9 @@ pub async fn get_dynamic_link_map(ctx: &mut Ctx) -> FrappeResult<Arc<DynamicLink
             map.entry(meta.name.clone()).or_default().push(df);
             continue;
         }
-        // `fetch_distinct_link_doctypes` (cache Redis 12 jam di oracle; Karat membaca langsung, DEV-26).
+        // `fetch_distinct_link_doctypes`: oracle membaca cache Redis 12 jam (di-invalidasi `_get_link_doctype`),
+        // Karat membaca langsung; tanpa cache basi tidak ada selisih (DEV-26 dicadangkan, tidak dipakai; lihat
+        // pembuka modul).
         let sql = format!(
             "select distinct {} from {}",
             karat_db::quote_ident(&df.options),
