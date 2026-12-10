@@ -5,17 +5,24 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
 
 ## Status
 
+- **M3** (tulis lengkap) **sedang ditutup** (gelombang 4, sejak 10 Desember 2026): implementasi dan suite
+  `scenarios/write/**` sudah di HEAD; acceptance, `KARAT_MILESTONE=M3 scripts/ci.sh full`, laporan
+  `docs/m3/report.md`, dan status akhir ditulis Gerbang 4. Ringkasan FR (draf): `CHANGELOG.md` bagian M3; keputusan
+  [docs/m3/decisions.md](docs/m3/decisions.md); kontrak [docs/m3/interfaces.md](docs/m3/interfaces.md) (final); serah
+  terima `docs/m3/handoff-*.md`. Kerja paralel M3 (M3-D18): port `182NN`, DB `karat_m3sNN`, commit hanya lewat
+  `scripts/commit-own.sh` dengan kepemilikan `docs/m3/owners.tsv`. Push ke remote ditunda sampai user memintanya.
 - **M2** (baca lengkap) selesai 8 Desember 2026: `KARAT_MILESTONE=M2 scripts/ci.sh full` lulus (baris
   `target/ci/history.tsv`). Laporan [docs/m2/report.md](docs/m2/report.md). Ringkasan FR: `CHANGELOG.md` bagian M2; keputusan
   [docs/m2/decisions.md](docs/m2/decisions.md); kontrak [docs/m2/interfaces.md](docs/m2/interfaces.md); errata SPEC
-  [docs/spec-errata.md](docs/spec-errata.md). **M3 (tulis lengkap) belum dimulai**: menunggu arahan user dan
-  keputusan yang terbuka (pertanyaan laporan penutupan M2). Push ke remote ditunda sampai user memintanya.
+  [docs/spec-errata.md](docs/spec-errata.md).
 - M1 selesai 7 Desember 2026 (`scripts/ci.sh full` lulus untuk `a769d1d`); Gate 1 diputuskan lanjut
   ([docs/gate1.md](docs/gate1.md) bagian 12). M0 selesai 7 Desember 2026.
-- Stub: [docs/stubs.md](docs/stubs.md) (82 baris, tidak ada lagi yang dihapus di M2; milestone hapus per baris).
-  Deviasi: [docs/deviations.md](docs/deviations.md) (DEV-1..23). Errata SPEC: [docs/spec-errata.md](docs/spec-errata.md).
+- Stub: [docs/stubs.md](docs/stubs.md) (82 baris; M3 menghapus 12 baris dan menambah 11 ber-milestone M4–M7; tidak
+  ada lagi yang ber-"Dihapus di" M3, diperiksa `KARAT_STUB_GATE=M3 cargo test -p karat-cli --test stub_registry`,
+  aturan E-15/ADR 0003). Deviasi: [docs/deviations.md](docs/deviations.md) (DEV-1..25, DEV-27..29; DEV-26 dicadangkan
+  dan tidak dipakai). Errata SPEC: [docs/spec-errata.md](docs/spec-errata.md) (E-1..E-15).
 - Keputusan dan kontrak M1: [docs/m1/decisions.md](docs/m1/decisions.md). Catatan riset per area: `docs/m1/*.md`,
-  `docs/m2/*.md`.
+  `docs/m2/*.md`, `docs/m3/*.md`.
 - Upstream dipatok: lihat [UPSTREAM.md](UPSTREAM.md). Source ada di `reference/frappe` (read-only, di-gitignore).
 
 ## Perintah
