@@ -174,24 +174,35 @@ async fn check_docstatus_transition(ctx: &mut Ctx, st: &mut DocState, to: i64) -
 
 /// `Document.load_doc_before_save(raise_exception)` (`document.py` 1744–1764). Tanpa `raise_exception`, dokumen
 /// yang tidak ada hanya membuang pesan terakhir.
+///
+/// `frappe.get_doc(self.doctype, self.name, for_update=True)` memakai `name` apa adanya ([`load::get_doc_by`]: nama
+/// int dibandingkan numerik oleh MariaDB); pesan `DoesNotExistError` memakai `str(name)` (`None` untuk nama kosong
+/// None, jalur `run_doc_method` atas dokumen klien).
 async fn load_doc_before_save(ctx: &mut Ctx, st: &mut DocState, raise: bool) -> FrappeResult<()> {
     st.doc_before_save = None;
     if st.is_new() {
         return Ok(());
     }
-    let name = pyval::cstr(st.doc.get("name").unwrap_or(&Value::Null));
+    let name = st.doc.get("name").cloned().unwrap_or(Value::Null);
     let doctype = st.doc.doctype.clone();
-    // `load::get_doc` memuat child `ORDER BY idx` dan `FOR UPDATE` per Table (S8).
-    match load::get_doc(ctx, &doctype, &name, true).await? {
+    // `load::get_doc_by` memuat child `ORDER BY idx` dan `FOR UPDATE` per Table (S8).
+    match load::get_doc_by(ctx, &doctype, &name, true).await? {
         Some(loaded) => st.doc_before_save = Some(loaded.doc),
-        None if raise => return Err(load::not_found(ctx, &doctype, &name)),
+        None if raise => {
+            let shown = match &name {
+                Value::Null => "None".to_owned(),
+                other => pyval::cstr(other),
+            };
+            return Err(load::not_found(ctx, &doctype, &shown));
+        }
         None => {}
     }
     Ok(())
 }
 
-/// `Document.check_if_latest()` (`document.py` 1361–1392).
-async fn check_if_latest(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
+/// `Document.check_if_latest()` (`document.py` 1361–1392). Dipakai juga `ops::check_if_latest` (panggilan
+/// eksplisit `handler.py:run_doc_method` dan `api/v2.py:run_doc_method`).
+pub(crate) async fn check_if_latest(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     shadow::reach(st, "load_doc_before_save")?;
     load_doc_before_save(ctx, st, true).await?;
     if st.action.is_none() {

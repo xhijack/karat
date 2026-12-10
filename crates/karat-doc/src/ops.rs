@@ -8,9 +8,7 @@
 //!   di-whitelist (`submit`, `cancel`, `discard`), dipakai `execute_doc_method` dan `run_doc_method`;
 //! - [`check_if_latest`]: `doc.check_if_latest()` eksplisit `run_doc_method`.
 
-use crate::flags::Action;
-use crate::validate::{self, PyDatetime};
-use crate::{DocState, defaults, docstatus, lifecycle, load, pyval, shadow};
+use crate::{DocState, defaults, lifecycle, load, pyval, shadow};
 use karat_core::{Ctx, Document, ExcType, FrappeError, FrappeResult, Value};
 use serde_json::{Map, Value as Json};
 
@@ -315,94 +313,10 @@ pub async fn run_whitelisted(
 
 /// `doc.check_if_latest()` yang dipanggil langsung oleh `handler.py:run_doc_method` dan `api/v2.py:run_doc_method`
 /// (`document.py` 1361–1392) sebelum method dijalankan: `load_doc_before_save(raise_exception=True)`, `_action`
-/// default `save`, perbandingan `modified` DB dengan `_original_modified`, lalu `check_docstatus_transition`.
-///
-/// Salinan langkah demi langkah `lifecycle.rs:check_if_latest` (privat milik S6) dari potongan publik yang sama
-/// (`load::get_doc_by`, `validate::get_datetime`, `docstatus::transition`,
-/// `perm_write::check_transition_permission`, `shadow::reach`). Permintaan ke orchestrator: jadikan fungsi
-/// lifecycle `pub(crate)` lalu ganti isi fungsi ini dengan pemanggilannya.
+/// default `save`, perbandingan `modified` DB dengan `_original_modified`, lalu `check_docstatus_transition`. Satu
+/// implementasi dengan jalur simpan (`lifecycle.rs:check_if_latest`, K22).
 pub async fn check_if_latest(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
-    shadow::reach(st, "load_doc_before_save")?;
-    // `load_doc_before_save(raise_exception=True)`: `frappe.get_doc(self.doctype, self.name, for_update=True)`.
-    st.doc_before_save = None;
-    if !st.is_new() {
-        let name = st.doc.get("name").cloned().unwrap_or(Value::Null);
-        let doctype = st.doc.doctype.clone();
-        match load::get_doc_by(ctx, &doctype, &name, true).await? {
-            Some(loaded) => st.doc_before_save = Some(loaded.doc),
-            None => {
-                let shown = match &name {
-                    Value::Null => "None".to_owned(),
-                    other => pyval::cstr(other),
-                };
-                return Err(load::not_found(ctx, &doctype, &shown));
-            }
-        }
-    }
-    if st.action.is_none() {
-        st.action = Some(Action::Save);
-    }
-    let discard = st.action == Some(Action::Discard);
-    let Some(previous) = st.doc_before_save.clone() else {
-        if !discard {
-            return check_docstatus_transition(ctx, st, 0).await;
-        }
-        return Err(FrappeError::new(
-            ExcType::AttributeError,
-            "'NoneType' object has no attribute 'modified'",
-        ));
-    };
-    let previous_modified = match previous.get("modified") {
-        Some(v) if pyval::truthy(v) => validate::get_datetime(v)?,
-        _ => None,
-    };
-    let original_modified = if pyval::truthy(&st.original_modified) {
-        validate::get_datetime(&st.original_modified)?
-    } else {
-        None
-    };
-    if !same_datetime(previous_modified, original_modified) {
-        let name = pyval::cstr(st.doc.get("name").unwrap_or(&Value::Null));
-        return Err(ctx.throw(
-            ExcType::TimestampMismatchError,
-            format!(
-                "Error: {name} ({}) has been modified after you have opened it. Please refresh to get the latest document.",
-                st.doc.doctype
-            ),
-        ));
-    }
-    if !st.meta().issingle() && !discard {
-        let prev =
-            docstatus::docstatus_from_value(previous.get("docstatus").unwrap_or(&Value::Null))?;
-        check_docstatus_transition(ctx, st, prev).await?;
-    }
-    Ok(())
-}
-
-/// `Document.check_docstatus_transition(to_docstatus)` (salinan `lifecycle.rs`, lihat [`check_if_latest`]).
-async fn check_docstatus_transition(ctx: &mut Ctx, st: &mut DocState, to: i64) -> FrappeResult<()> {
-    shadow::reach(st, "check_docstatus_transition")?;
-    if docstatus::transition_is_noop(to) {
-        return Ok(());
-    }
-    let current = docstatus::docstatus_from_value(st.doc.get("docstatus").unwrap_or(&Value::Null))?;
-    let (action, ptype) = docstatus::transition(to, current)?;
-    st.action = Some(action);
-    if let Some(ptype) = ptype {
-        shadow::reach(st, "_check_transition_permission")?;
-        crate::perm_write::check_transition_permission(ctx, st, ptype).await?;
-    }
-    Ok(())
-}
-
-/// `previous_modified != original_modified` untuk hasil `get_datetime`: naive vs aware tidak pernah sama.
-fn same_datetime(a: Option<PyDatetime>, b: Option<PyDatetime>) -> bool {
-    match (a, b) {
-        (Some(PyDatetime::Aware(x, ox)), Some(PyDatetime::Aware(y, oy))) => {
-            x - time::Duration::seconds(i64::from(ox)) == y - time::Duration::seconds(i64::from(oy))
-        }
-        (a, b) => a == b,
-    }
+    lifecycle::check_if_latest(ctx, st).await
 }
 
 #[cfg(test)]
