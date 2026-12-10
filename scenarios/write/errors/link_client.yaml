@@ -1,12 +1,15 @@
 # Link tidak valid lewat `frappe.client` (acceptance M3 butir 2, K20; FR-API-3, FR-DOC-3). Upstream `client.py`:
 # `insert` -> `insert_doc` (`get_doc(dict).insert()`), `save` (`get_doc(dict).save()`), `set_value` (`get_doc` +
-# `update(values)` + `save()`; `fieldname` JSON dict). Semuanya sampai ke `model/document.py:_validate_links`
-# (`get_invalid_links` induk dan baris child, `_prefetch_link_values`): nama tidak ada -> `LinkValidationError`
-# 417 "Could not find …" (satu pesan gabungan, induk dulu); Link ke dokumen batal -> `CancelledLinkError`. Insert dan
-# save yang gagal di-rollback (`db_check`). Langkah token `user_limited` (KT User: create/write KT Simple) di akhir.
+# `update(values)` + `save()`; `fieldname` JSON dict; baris child `istable` lewat `get_doc(parenttype, parent)` lalu
+# induk disimpan). Semuanya sampai ke `model/document.py:_validate_links` (`get_invalid_links` induk dan baris child,
+# `_prefetch_link_values`; Dynamic Link sesudah Link, `meta._link_fields_to_validate`): nama tidak ada ->
+# `LinkValidationError` 417 "Could not find …" (satu pesan gabungan, induk dulu); Link ke dokumen batal ->
+# `CancelledLinkError`. Insert dan save yang gagal di-rollback (`db_check`). Langkah token `user_limited` (KT User:
+# create/write KT Simple dan KT Ref Doc) di akhir.
 name: write/errors/link_client
 as: Administrator
 milestone: M3
+isolation: shared
 vars:
   t: "e2e-${uniq}-elc"
 steps:
@@ -91,6 +94,37 @@ steps:
     expect_same: [status, body, raw]
     db_check:
       - { table: tabKT Simple, where: "name = '${n}'", columns: [name, title, qty, user] }
+
+  - name: insert Dynamic Link tidak ada (417)
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc: { doctype: KT Types, name: "${t}-dyn", title: "${t}-dyn", ref_doctype: KT Simple, ref_name: "${t}-tidak-ada" }
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Types, where: "name = '${t}-dyn'" }
+
+  - name: siapkan KT Ref Doc dengan baris child
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc: { doctype: KT Ref Doc, title: "${t}-rows", items: [{ note: satu }] }
+    expect_same: [status, body]
+    capture:
+      r: body.message.name
+      row:
+        path: body.message.items[0].name
+
+  - name: set_value baris child Link tidak ada lewat induk (417)
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: KT Ref Doc Item, name: "${row}", fieldname: sub, value: "KTS-${uniq}" }
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent = '${r}'", columns: [name, parent, idx, sub, note, modified] }
 
   - name: user_limited insert Link tidak ada (417)
     request:
