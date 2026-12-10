@@ -212,10 +212,8 @@ pub async fn insert_doc(ctx: &mut Ctx, doc: Map<String, Json>) -> FrappeResult<D
             ));
         }
         let mut st = get_doc2(ctx, &parenttype, &parent).await?;
-        // `parent.append(doc.parentfield, doc)`: `_init_child` -> `AttributeError(key)` bila bukan field Table.
         let Json::String(parentfield) = parentfield else {
-            let key = pyval::py_repr_json(&parentfield).unwrap_or_default();
-            return Err(FrappeError::new(ExcType::AttributeError, key));
+            return Err(append_key_error(&parentfield));
         };
         child::append(
             &mut st.doc,
@@ -230,6 +228,25 @@ pub async fn insert_doc(ctx: &mut Ctx, doc: Map<String, Json>) -> FrappeResult<D
     st.shadow_path = Some(shadow::path_of(&st));
     lifecycle::insert(ctx, &mut st).await?;
     Ok(st)
+}
+
+/// `parent.append(key, doc)` dengan `key` bukan `str` (`frappe/model/document.py:Document.append`): langkah pertamanya
+/// `self.__dict__.get(key)`, jadi list/dict gagal `TypeError` unhashable; key hashable (int/float/bool, tidak pernah
+/// field Table) sampai ke `_init_child` -> `AttributeError(key)` dengan teks `str(key)` (temuan review L6-03, K22).
+fn append_key_error(key: &Json) -> FrappeError {
+    match key {
+        Json::Array(_) | Json::Object(_) => {
+            let t = karat_db::query::py::type_name(key);
+            FrappeError::new(
+                ExcType::TypeError,
+                format!("cannot use '{t}' as a dict key (unhashable type: '{t}')"),
+            )
+        }
+        other => FrappeError::new(
+            ExcType::AttributeError,
+            pyval::cstr(&pyval::from_json(other)),
+        ),
+    }
 }
 
 /// `insert_doc(doc)` untuk nilai hasil `json.loads` apa pun (`frappe._dict(doc)` lebih dulu).
@@ -772,6 +789,27 @@ mod tests {
             values_map(json!([1])).err().map(|e| e.exception_line()),
             Some("AttributeError: 'list' object has no attribute 'items'".into())
         );
+    }
+
+    /// `Document.append` dengan key bukan teks (ekspektasi oracle di `write/client/review_insert_parentfield`).
+    #[test]
+    fn append_key_bukan_teks() {
+        let line = |v: Json| append_key_error(&v).exception_line();
+        assert_eq!(
+            line(json!(["items"])),
+            "TypeError: cannot use 'list' as a dict key (unhashable type: 'list')"
+        );
+        assert_eq!(
+            line(json!(["ité"])),
+            "TypeError: cannot use 'list' as a dict key (unhashable type: 'list')"
+        );
+        assert_eq!(
+            line(json!({"a": 1})),
+            "TypeError: cannot use 'dict' as a dict key (unhashable type: 'dict')"
+        );
+        assert_eq!(line(json!(5)), "AttributeError: 5");
+        assert_eq!(line(json!(1.5)), "AttributeError: 1.5");
+        assert_eq!(line(json!(true)), "AttributeError: True");
     }
 
     #[test]

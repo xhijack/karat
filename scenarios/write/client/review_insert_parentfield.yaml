@@ -1,0 +1,75 @@
+# Temuan review L6-03 (K22, FR-API-3; tahap S21). `frappe/client.py:insert_doc` untuk baris child memanggil
+# `parent.append(doc.parentfield, doc)`. `frappe/model/document.py:Document.append` lebih dulu menjalankan
+# `self.__dict__.get(key)`, jadi `parentfield` list/dict gagal `TypeError: cannot use 'list' as a dict key
+# (unhashable type: 'list')` sebelum `_init_child`; hanya key hashable yang bukan field Table (int/float/bool) yang
+# menjadi `AttributeError(key)` (teks `str(key)`). Semua langkah gagal sebelum `parent.save()`; KT Ref Doc bernama
+# hash (tanpa counter) dibuat lalu dihapus.
+name: write/client/review_insert_parentfield
+as: Administrator
+milestone: M3
+isolation: shared
+vars: { t: "e2e-${uniq}-ripf" }
+steps:
+  - name: induk KT Ref Doc
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json: { title: "${t}-p" }
+    expect_same: [status, body]
+    capture: { p: body.data.name }
+
+  - name: parentfield list (TypeError unhashable)
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc: { doctype: KT Ref Doc Item, parenttype: KT Ref Doc, parent: "${p}", parentfield: [items], note: x }
+    expect_same: [status, error_shape, body.exc_type, body.exception, body._server_messages]
+
+  - name: parentfield list teks non-ASCII (TypeError unhashable)
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc: { doctype: KT Ref Doc Item, parenttype: KT Ref Doc, parent: "${p}", parentfield: [ité], note: x }
+    expect_same: [status, error_shape, body.exc_type, body.exception, body._server_messages]
+
+  - name: parentfield dict (TypeError unhashable)
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc: { doctype: KT Ref Doc Item, parenttype: KT Ref Doc, parent: "${p}", parentfield: { a: 1 }, note: x }
+    expect_same: [status, error_shape, body.exc_type, body.exception, body._server_messages]
+
+  - name: parentfield int (AttributeError)
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc: { doctype: KT Ref Doc Item, parenttype: KT Ref Doc, parent: "${p}", parentfield: 5, note: x }
+    expect_same: [status, error_shape, body.exc_type, body.exception, body._server_messages]
+
+  - name: parentfield float (AttributeError)
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc: { doctype: KT Ref Doc Item, parenttype: KT Ref Doc, parent: "${p}", parentfield: 1.5, note: x }
+    expect_same: [status, error_shape, body.exc_type, body.exception, body._server_messages]
+
+  - name: parentfield bool (AttributeError)
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc: { doctype: KT Ref Doc Item, parenttype: KT Ref Doc, parent: "${p}", parentfield: true, note: x }
+    expect_same: [status, error_shape, body.exc_type, body.exception, body._server_messages]
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent = '${p}'" }
+
+  - name: bersihkan induk
+    request: { method: DELETE, path: "/api/v2/document/KT Ref Doc/${p}" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc, where: "title like '${t}-%'", settle: 5000 }
