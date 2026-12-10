@@ -4,8 +4,8 @@ Status: **diterima, B+ (E-15)**. Diputuskan 8 Desember 2026 atas delegasi user (
 panel juri independen (lensa kesetaraan dan lensa biaya) sama-sama memilih arah B tetapi menolak syarat dan hitungan
 versi draft, lalu sintesis menetapkan B yang diperketat (B+; `docs/m3/decisions.md` bagian "Catatan keputusan
 8 Desember 2026"). SPEC.md hanya diubah user (`docs/spec-errata.md:4`), jadi bunyi acceptance baru dituangkan sebagai
-errata **E-15** di `docs/spec-errata.md` (ditulis tahap S16, belum ada sekarang). Status E-15 **"menunggu keputusan
-user"**, sama seperti errata E-1..E-10 yang sudah ada (E-11..E-14 juga menyusul di S16, M3-D15), dan tidak memblokir
+errata **E-15** di `docs/spec-errata.md` (ditulis tahap S16 M3, `3a302f9`). Status E-15 **"menunggu keputusan
+user"**, sama seperti errata E-1..E-14 (E-11..E-14 ditulis S16 bersama E-15, M3-D15), dan tidak memblokir
 M3 maupun M4. Pengecualian biaya bernama (bagian "Pengecualian
 biaya bernama") diputuskan user di Gate 2. Sebelumnya: diterima sementara, opsi B (8 Desember 2026, default
 orchestrator atas arahan "lanjutkan development"; `docs/m3/plan.md` U6). Draft 8 Desember 2026. Asal: temuan review
@@ -50,10 +50,12 @@ print(len(dih), len(lewat), sum(any(m <= 4 for m in tok(d)) for d in lewat), sum
 | `5fb0110` (8 Des 2026, gelombang 2 berjalan) | 88 | 56 | 49 | 7 | 32 | 9 |
 | `7918d37` (8 Des 2026, Gerbang 2 berjalan; S-DOC-01 dihapus di `dbb2351`) | 87 | 55 | 49 | 6 | 32 | 8 |
 | Proyeksi penutupan M3 (`--proyeksi-m3`: baris ber-M3 dihapus menurut plan bagian 4, S-AUTH-09 → M6, tambah S-HTTP-21 dan S-DESK-01) | 82 | **55** | 51 | 4 (S-BOOT-22, S-QUERY-03, S-DOC-12, S-PERM-01) | 27 | 0 |
+| `e641409` (10 Des 2026, penutupan M3 S16/K8: S-DOC-04 dihapus, sisanya ke S-DOC-16; S-AUTH-09 → M6), tanpa `--proyeksi-m3` | 82 | **55** | 51 | 4 (S-BOOT-22, S-QUERY-03, S-DOC-12, S-PERM-01) | 27 | **0** |
 
 Proyeksi 82 baris sama dengan hitungan `docs/m3/plan.md` bagian 4. Tabel di bagian "Registri yang bertahan melewati
 M4" memuat 55 baris proyeksi itu. S16 menjalankan ulang skrip lampiran saat penutupan M3 (tanpa `--proyeksi-m3`,
-dengan `--rinci`) dan memperbarui tabel bila registri bergeser.
+dengan `--rinci`) di `e641409`: hitungan dan himpunan 55 baris sama dengan proyeksi, jadi tabel itu tidak bergeser
+(hanya kolom bukti S-AUTH-09, S-DOC-12, dan S-DOC-16 dimutakhirkan). Gerbang 4 mengulangnya untuk HEAD akhir.
 
 ### Koreksi terhadap draft
 
@@ -129,8 +131,8 @@ berlaku untuk semua baris registri, apa pun asal barisnya, jadi tidak perlu daft
 
 Penegakan:
 
-- `crates/karat-cli/tests/stub_registry.rs` akan mewajibkan kolom "Dihapus di" memuat token `M<n>` atau "Saat app"
-  (handoff K8, belum dikerjakan; uji M1 yang ada baru memeriksa komentar `STUB` dan kolom Lokasi). Dengan env
+- `crates/karat-cli/tests/stub_registry.rs` mewajibkan kolom "Dihapus di" memuat token `M<n>` atau "Saat app"
+  (handoff K8, `06ccbc1`; sebelumnya uji M1 hanya memeriksa komentar `STUB` dan kolom Lokasi). Dengan env
   `KARAT_STUB_GATE=M<n>` (akan diset `scripts/ci.sh` saat penutupan milestone), uji gagal bila ada baris yang memuat
   milestone ≤ n. Uji ini akan menegakkan butir 5 acceptance M3 dan syarat (1) di Gate 2.
 - Syarat (4) memakai penghitung yang sudah ada (`e2e/tests/helpers.ts:10` mencatat setiap respons ≥ 500), ditambah
@@ -184,7 +186,7 @@ kecuali disebut lain.
 | S-QUERY-07 | `SPEC.md:460` (NFR-1: SQL tidak dirangkai dari input) | D-4 | Jangkar permanen; kandidat DEV saat dinilai |
 | S-QUERY-08 | bagian (2): `SPEC.md:460` (NFR-1); bagian (1): — | D-4 | Bagian (1) (`doctype` dict di filter) **dinilai di rencana M4** |
 | S-AUTH-03 | `SPEC.md:330` (FR-AUTH-7, M5) | diam | `LoginAttemptTracker` tidak pernah mengunci (risiko keamanan diterima sampai M5) |
-| S-AUTH-09 | `SPEC.md:45` (Q1, `safe_eval` kondisi Notification); `SPEC.md:412` (Email Queue, M6) | D-4 | Notification aktif untuk User → login D-4. Teks guard lama ("`tabNotification` kosong") salah: snapshot punya 2 Notification nonaktif (Error Log, Integration Request); S16 menulis ulang barisnya |
+| S-AUTH-09 | `SPEC.md:45` (Q1, `safe_eval` kondisi Notification); `SPEC.md:412` (Email Queue, M6) | D-4 | Notification aktif untuk User → login D-4. Teks guard lama ("`tabNotification` kosong") salah: snapshot punya 2 Notification nonaktif (Error Log, Integration Request); baris ditulis ulang S16 (`e641409`) |
 | S-AUTH-10 | `SPEC.md:369` (FR-JOB-3, M5) | diam | Sesi kedaluwarsa dihapus saat dipakai lagi; `setup_boot_cache` tidak dibangun |
 | S-AUTH-11 | `SPEC.md:81` (2FA, M7) | D-4 | `enable_two_factor_auth` = 0 |
 | S-AUTH-12 | `SPEC.md:81` (OAuth provider, M7) | D-4 | `tabOAuth Bearer Token` kosong |
@@ -195,11 +197,11 @@ kecuali disebut lain.
 | S-MISC-05 | `SPEC.md:80` | diam | Pesan respons tetap Inggris untuk bahasa selain `en`, dicatat `WARN` |
 | S-DOC-08 | D9 `SPEC.md:34`; Q1 `SPEC.md:45`; Workflow `SPEC.md:359` (M6); controller `SPEC.md:411-412` | D-4 | Pagar `GUARD_SQL` per DocType |
 | S-DOC-10 | `SPEC.md:355` (FR-DESK-7, M5) | D-4 | Dokumen dengan Comment/Communication di `docinfo` |
-| S-DOC-12 | `SPEC.md:410-412` (controller M4/M5/M6); Virtual DocType `SPEC.md:83` (M7) | D-4 | Campuran: bagian M4 (File) wajib hilang di M4; bagian M5/M6 per tabel controller. Sejak `dbb2351` juga memuat sisa jalur baca S-DOC-01 (DocType `DocType`, DocType/child table virtual, `getdoc` DocType tidak dikenal = `ImportError` 500 seperti oracle, `onload`); kolom "Dihapus di" belum menyebut M7 untuk bagian virtual (K8) |
+| S-DOC-12 | `SPEC.md:410-412` (controller M4/M5/M6); Virtual DocType `SPEC.md:83` (M7) | D-4 | Campuran: bagian M4 (File) wajib hilang di M4; bagian M5/M6 per tabel controller. Sejak `dbb2351` juga memuat sisa jalur baca S-DOC-01 (DocType `DocType`, DocType/child table virtual, `getdoc` DocType tidak dikenal = `ImportError` 500 seperti oracle, `onload`); kolom "Dihapus di" menyebut M7 (`SPEC.md:83`) untuk bagian virtual sejak `e641409` (K8) |
 | S-DOC-13 | — (tepi FR-DOC-3/FR-DOC-10, M3) | D-4 | Phone terisi. **Pengecualian biaya bernama**. Fieldtype Phone tidak dipakai DocType inti frappe (`grep '"fieldtype": "Phone"'` di JSON inti = 0) |
 | S-DOC-14 | `SPEC.md:45` (Q1, spike M6) | D-4 | Code Python/PythonExpression terisi |
 | S-DOC-15 | — (tepi FR-DOC-3/FR-DOC-10, M3) | D-4 | Teks tanggal/waktu non-ISO dan timedelta di jalur tulis. **Pengecualian biaya bernama** |
-| S-DOC-16 | `SPEC.md:83` (virtual, M7) | D-4 | Field dan child table virtual |
+| S-DOC-16 | `SPEC.md:83` (virtual, M7) | D-4 | Field dan child table virtual; Link ke DocType virtual (pindahan sisa S-DOC-04, `e641409`) |
 | S-DOC-18 | `SPEC.md:367` (FR-JOB-1, M5) | diam | Lock `check_if_locked` tidak diperiksa; Karat tidak membuat lock, satu site satu server (Q3 `SPEC.md:47`) |
 | S-DOC-19 | `SPEC.md:355` (FR-DESK-7, M5) | D-4 | `follow_created_documents` truthy |
 | S-DOC-20 | — (tepi FR-DOC-10, M3) | D-4 | Angka di luar i64. **Pengecualian biaya bernama** |
@@ -227,7 +229,8 @@ port, deviasi, atau usul tambahan pengecualian bernama yang diajukan ke user di 
 
 ## Akibat
 
-- `docs/stubs.md`: pembukaannya (baris 9-12, rujukan "ADR 0003 draft" dan "26 baris M1") diganti aturan E-15 oleh S16.
+- `docs/stubs.md`: pembukaannya (baris 9-12, rujukan "ADR 0003 draft" dan "26 baris M1") diganti aturan E-15 oleh S16
+  (`e641409`).
   Baris baru yang dijadwalkan setelah M4 wajib menyebut jangkar SPEC `path:baris` di kolom "Dihapus di".
 - Tidak ada baris yang dipindah ke `docs/deviations.md` atau dijadwal ulang hanya untuk memenuhi acceptance M4.
 - `docs/m3/decisions.md` U6 dan `docs/m3/plan.md` U6 merujuk aturan ini, bukan klausul silsilah.
