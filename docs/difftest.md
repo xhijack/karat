@@ -247,14 +247,68 @@ Tiga tahap, sama untuk respons dan dump tabel:
      `<TSn>` untuk 6 digit mikrodetik (format Frappe), `<TSn:s>` tanpa pecahan, `<TSn:fK>` untuk K digit,
      `<TSn:TK>` untuk pemisah `T`.
    - HTTP-date (`Expires` cookie) → `<HTTPDATE>`.
-   - Nama hash → `<Hn>`. Dikenali bila sebuah string **seluruhnya** berbentuk hash (10 karakter `[0-9a-v]`
-     dengan minimal satu huruf, dari `model/naming.py: make_autoname("hash")`, atau 56 hex dari
-     `frappe.generate_hash`), atau bila token di dalam teks berbentuk hash dan memuat angka. Kata biasa
-     seperti `must-revalidate` tidak disamarkan. Hash tanpa angka (~1–3% nama) tetap dikenali sebagai nilai
-     utuh, lalu kemunculannya di `raw` ikut dipetakan. Bila nama tanpa angka hanya muncul di teks (mis.
-     pesan insert yang gagal), kedua sisi dipasangkan: pada string di path yang sama dengan jumlah token yang
-     sama, token berbentuk hash tanpa angka dianggap hash bila di posisi yang sama sisi lain memuat hash
-     berangka. Dua token tanpa angka tidak dipasangkan. Angka 10 digit (epoch) bukan hash.
+   - Nama hash → `<Hn>`. Bentuk nama v16: `frappe/model/naming.py: make_autoname("hash")` =
+     `(_get_timestamp_prefix() + _generate_random_string(7))[:10]`, 10 karakter base32hex huruf kecil
+     `[0-9a-v]`:
+     - `_get_timestamp_prefix` = `request_part` + tiga karakter awalan waktu. `request_part` (karakter terakhir
+       trace id `frappe.monitor`) kosong, karena `frappe.conf.monitor` mati di oracle (tidak ada header
+       `X-Frappe-Request-Id`) dan Karat tidak punya monitor (S-HTTP-13). Awalan waktu = tiga karakter terakhir
+       `b32hexencode((int(time.time() * 10) % 32**4).to_bytes(5, "big"))`, yaitu 15 bit terbawah desidetik saat
+       nama dibuat. Putarannya 3276,8 detik (54,6 menit): karakter pertama berganti tiap 102,4 detik, kedua tiap
+       3,2 detik, ketiga tiap 0,1 detik.
+     - Tujuh karakter sisanya acak seragam (`_generate_random_string`: `b32hexencode(token_bytes(7))[:7]`).
+     - Alfabet 10 angka + 22 huruf. Peluang per nama: tanpa angka `(22/32)^10` ≈ 2,4% (7,3% saat awalan waktu
+       huruf semua); seluruhnya angka `(10/32)^10` ≈ 8,9e-6 (3,0e-4 saat awalan angka semua). Nama oracle dan
+       Karat di langkah yang sama biasanya berbagi awalan waktu, karena request keduanya hanya berselang
+       milidetik. Akibatnya kedua sisi tanpa angka di posisi yang sama ≈ 0,5% per pasangan saat awalan huruf
+       semua.
+
+     Aturan pengenalan (`normalize.rs`: `HashRule`, `paired_hashes`, `ReqWindow`):
+     1. String yang **seluruhnya** berbentuk hash dan memuat huruf (10 karakter `[0-9a-v]`, atau 56 hex dari
+        `frappe.generate_hash`) adalah hash. Kemunculannya di tempat lain di sisi yang sama (teks, `raw`) ikut
+        dipetakan.
+     2. Token di dalam teks yang berbentuk hash dan memuat angka **dan** huruf adalah hash. Kata biasa seperti
+        `must-revalidate` atau `navigation` tidak disamarkan.
+     3. Token yang sudah dipetakan `<Hn>` di langkah sebelumnya tetap hash, apa pun komposisinya.
+     4. Pemasangan antarsisi untuk nama tanpa angka atau seluruhnya angka (K29, temuan Gerbang 5 G5-INT-2).
+        Syarat: string di path yang sama dengan jumlah token yang sama, dan token `s` dan `t` di posisi yang sama
+        berbentuk nama 10 karakter dan berbeda. Keduanya dikenali bersama bila:
+        - masing-masing punya bukti di sisinya sendiri. Bukti = aturan 1–3, atau awalan waktunya cocok dengan
+          **jendela request** langkah itu di sisinya: tiga karakter pertama, dibaca sebagai angka base32hex,
+          jatuh di `[mulai − 2, selesai + 2]` desidetik modulo 32768. Waktu mulai dan selesai diukur runner
+          sendiri (`http.rs: send`, sebelum koneksi dibuka dan sesudah body diterima), tidak dari header `Date`
+          sisi yang diuji. Oracle (container) dan Karat memakai jam host yang sama;
+        - paling sedikit salah satunya memuat huruf.
+
+        Jendela hanya dipasang untuk respons dan `db_check` langkah itu. Langkah berikutnya dan dbdiff akhir
+        skenario tidak memakai jendela; self-check berurutan memutar ulang jendela rekaman.
+     5. Aturan lama tetap berlaku: token tanpa angka dipasangkan dengan hash berangka-berhuruf di posisi yang sama
+        di sisi lain (tanpa syarat waktu).
+
+     Yang tetap dibandingkan literal:
+     - Dua angka 10 digit di posisi yang sama (epoch detik, `_version_number`, counter, `(3000000000)`) tidak
+       pernah dipasangkan.
+     - Angka 10 digit melawan nama di sisi lain hanya dipasangkan bila awalan angka itu sendiri cocok dengan
+       jendela sisinya.
+     - Kata biasa tanpa angka (`navigation` vs `revalidate`) hanya dipasangkan bila **kedua** awalannya cocok
+       dengan jendela masing-masing. Peluang token bukan-nama lolos bukti waktu adalah
+       `(lebar jendela dalam desidetik + 5) / 32768` per token, sekitar 2e-4 untuk request 100 ms.
+
+     Batas yang diketahui dan diuji:
+     - Dua nama seluruhnya angka di posisi yang sama tetap literal. Peluangnya `(3,0e-4)^2` ≈ 9e-8 per pasangan
+       saat awalan waktu angka semua.
+     - Nama tanpa bukti komposisi yang pertama kali muncul di teks pada langkah **sesudah** langkah
+       pembuatannya, tanpa pernah tampil sebagai nilai utuh, tetap literal.
+     - Dua kata biasa berbeda yang berbagi awalan tiga huruf (`navigation`/`navigating`) dan kebetulan cocok
+       dengan jendela kedua sisi (≈ 2e-4 per langkah) tersamarkan.
+     - Kunci urut dump (`hashless`, urutan H1) tetap hanya mengganti token yang memuat huruf. Nama seluruhnya
+       angka hanya memengaruhi pemecah seri baris yang selain itu identik.
+
+     Uji: `normalize.rs` `regresi_c6a2beb_*` (`desk/savedocs_errors` langkah 5: oracle `4818540434` vs Karat
+     `481gk7vrfm`), `regresi_8e7d349_*` (`write/validate/mandatory` langkah 8: `gkmvcetbic` vs `gkmcksvobd`),
+     uji negatif angka/kata/pemetaan/urutan, dan property test berseed `KARAT_NORMALIZE_SEED` (nama dibangkitkan
+     menurut algoritme v16 dengan awalan waktu acak, sebagai nilai utuh dan di teks). Runner: `runner.rs`
+     `window_request_bukti_awalan_waktu_nama_hash`.
    - Nomor dibagikan menurut urutan kemunculan **per sisi**, dengan walk ber-key terurut (jadi tidak
      bergantung urutan emisi), dan bertahan selama satu skenario: `<H1>` di langkah 1 dan langkah 3 adalah
      dokumen yang sama.
