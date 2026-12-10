@@ -1,0 +1,106 @@
+# Konflik `modified` lewat `frappe.client` oleh user terbatas (acceptance M3 butir 2, K20; FR-API-3, FR-DOC-1).
+# Upstream `frappe/client.py:save` (`get_doc(dict).save()`: dict menggantikan dokumen) dan `client.py:submit`
+# (`get_doc(dict).submit()` -> `_submit` -> `save`) sampai ke `model/document.py:Document.check_if_latest`:
+# `modified` dari dict lawan `_doc_before_save.modified` -> `TimestampMismatchError` 417 sebelum
+# `check_docstatus_transition`; `modified` tidak dikirim juga konflik. Administrator sudah di
+# `write/client/save_submit`. Sesi `user_limited` (KT User: create/write KT Simple, submit KT Ref Doc).
+name: write/errors/modified_client
+as: user_limited@example.com
+milestone: M3
+vars:
+  t: "e2e-${uniq}-emc"
+steps:
+  - name: siapkan KT Simple
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc: { doctype: KT Simple, title: "${t}", qty: 1 }
+    expect_same: [status, body]
+    capture: { n: body.message.name, c: body.message.creation, m: body.message.modified }
+
+  - name: save dengan modified terkini
+    request:
+      method: POST
+      path: /api/method/frappe.client.save
+      json:
+        doc: { doctype: KT Simple, name: "${n}", title: "${t}", qty: 2, modified: "${m}", creation: "${c}", owner: user_limited@example.com }
+    expect_same: [status, body, raw]
+    capture: { m2: body.message.modified }
+
+  - name: save dengan modified basi (417 TimestampMismatchError)
+    request:
+      method: POST
+      path: /api/method/frappe.client.save
+      json:
+        doc: { doctype: KT Simple, name: "${n}", title: "${t}", qty: 3, modified: "${m}", creation: "${c}", owner: user_limited@example.com }
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n}'", columns: [name, qty, modified, modified_by] }
+      - { table: tabVersion, where: "ref_doctype = 'KT Simple' and docname = '${n}'" }
+
+  - name: save tanpa modified (417)
+    request:
+      method: POST
+      path: /api/method/frappe.client.save
+      json:
+        doc: { doctype: KT Simple, name: "${n}", title: "${t}", qty: 3, creation: "${c}", owner: user_limited@example.com }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: save form modified basi (417)
+    request:
+      method: POST
+      path: /api/method/frappe.client.save
+      form:
+        doc: { doctype: KT Simple, name: "${n}", title: "${t}", qty: 3, modified: "2020-01-01 00:00:00", creation: "${c}", owner: user_limited@example.com }
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n}'", columns: [name, qty, modified, modified_by] }
+
+  - name: siapkan KT Ref Doc draft
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc: { doctype: KT Ref Doc, title: "${t}-ref" }
+    expect_same: [status, body]
+    capture: { r: body.message.name, rc: body.message.creation, rm: body.message.modified }
+
+  - name: save KT Ref Doc draft
+    request:
+      method: POST
+      path: /api/method/frappe.client.save
+      json:
+        doc: { doctype: KT Ref Doc, name: "${r}", title: "${t}-ref-2", modified: "${rm}", creation: "${rc}", owner: user_limited@example.com }
+    expect_same: [status, body, raw]
+    capture: { rm2: body.message.modified }
+
+  - name: submit dengan modified basi (417, dokumen tetap draft)
+    request:
+      method: POST
+      path: /api/method/frappe.client.submit
+      json:
+        doc: { doctype: KT Ref Doc, name: "${r}", title: "${t}-ref-2", modified: "${rm}", creation: "${rc}", owner: user_limited@example.com }
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${r}'", columns: [name, title, docstatus, modified] }
+
+  - name: submit dengan modified terkini
+    request:
+      method: POST
+      path: /api/method/frappe.client.submit
+      json:
+        doc: { doctype: KT Ref Doc, name: "${r}", title: "${t}-ref-2", modified: "${rm2}", creation: "${rc}", owner: user_limited@example.com }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${r}'", columns: [name, title, docstatus, modified] }
+
+  - name: submit ulang dengan modified basi (417, bukan update after submit)
+    request:
+      method: POST
+      path: /api/method/frappe.client.submit
+      json:
+        doc: { doctype: KT Ref Doc, name: "${r}", title: "${t}-ref-2", docstatus: 1, modified: "${rm2}", creation: "${rc}", owner: user_limited@example.com }
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${r}'", columns: [name, title, docstatus, modified] }

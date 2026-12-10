@@ -1,0 +1,127 @@
+# Konflik `modified` lewat REST v2 (acceptance M3 butir 2, K20; FR-API-2, FR-DOC-1). Upstream
+# `frappe/api/v2.py:update_doc`: `get_doc(for_update=True)`, `check_permission("write")`, `pop("flags")`,
+# `doc.update(data)` (`modified` dari body menimpa nilai DB di memori), `save()` ->
+# `model/document.py:Document.set_user_and_timestamp` (`_original_modified = self.modified`) lalu
+# `check_if_latest`: `get_datetime(_doc_before_save.modified) != get_datetime(_original_modified)` -> msgprint
+# "Error: … has been modified after you have opened it" dan `TimestampMismatchError` 417 tanpa tulisan. `modified`
+# yang sama dengan DB lulus; kosong/null berarti `None` dan konflik. Langkah token `user_limited` (KT User: write KT
+# Simple tanpa `if_owner`) di akhir.
+name: write/errors/modified_v2
+as: Administrator
+milestone: M3
+headers: { Accept: application/json }
+vars:
+  t: "e2e-${uniq}-emv"
+steps:
+  - name: POST dokumen
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { title: "${t}", qty: 1 }
+    expect_same: [status, body, raw]
+    capture: { n: body.data.name, m: body.data.modified }
+
+  - name: PATCH tanpa modified
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Simple/${n}
+      json: { qty: 2 }
+    expect_same: [status, body, raw]
+    capture: { m2: body.data.modified }
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n}'", columns: [name, qty, modified] }
+
+  - name: PATCH modified basi dari respons POST (417 TimestampMismatchError)
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Simple/${n}
+      json: { qty: 3, modified: "${m}" }
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n}'", columns: [name, qty, modified] }
+      - { table: tabVersion, where: "ref_doctype = 'KT Simple' and docname = '${n}'" }
+
+  - name: PUT form modified basi (417)
+    request:
+      method: PUT
+      path: /api/v2/document/KT Simple/${n}
+      form: { qty: "3", modified: "2020-01-01 00:00:00" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: PATCH modified kosong (417)
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Simple/${n}
+      json: { qty: 3, modified: "" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: PATCH modified null (417)
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Simple/${n}
+      json: { qty: 3, modified: null }
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n}'", columns: [name, qty, modified] }
+
+  - name: PATCH modified sama dengan DB lulus
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Simple/${n}
+      json: { qty: 4, modified: "${m2}" }
+    expect_same: [status, body, raw]
+    capture: { m3: body.data.modified }
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n}'", columns: [name, qty, modified] }
+
+  - name: PATCH modified lama setelah simpan berikutnya (417)
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Simple/${n}
+      json: { qty: 5, modified: "${m2}" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: user_limited PATCH dokumen Administrator dengan modified basi (417)
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Simple/${n}
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      json: { qty: 6, modified: "${m}" }
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n}'", columns: [name, qty, modified, modified_by] }
+
+  - name: user_limited POST dokumen
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      json: { title: "${t}-lim", qty: 1 }
+    expect_same: [status, body, raw]
+    capture: { l: body.data.name, lm: body.data.modified }
+
+  - name: user_limited PATCH tanpa modified
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Simple/${l}
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      json: { qty: 2 }
+    expect_same: [status, body, raw]
+
+  - name: user_limited PATCH modified basi (417)
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Simple/${l}
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      json: { qty: 3, modified: "${lm}" }
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${l}'", columns: [name, qty, modified, modified_by] }
+
+  - name: user_limited PUT form modified basi (417)
+    request:
+      method: PUT
+      path: /api/v2/document/KT Simple/${l}
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      form: { qty: "3", modified: "${lm}" }
+    expect_same: [status, error_shape, body, raw]
