@@ -1,0 +1,69 @@
+# Temuan review L1a-01 (K26, FR-DOC-1, FR-API-3; tahap S22). `check_if_latest` -> `load_doc_before_save` memanggil
+# `frappe.get_doc(self.doctype, self.name, for_update=True)` dengan `name` apa adanya dari dict klien.
+# `model/document.py:Document.load_from_db` hanya memakai jalur cepat SQL untuk `isinstance(name, str | int)`; float
+# lewat `frappe.db.get_value(filters=name)` -> `database/query.py:Engine.apply_filters` -> `ValueError: Unsupported
+# filters type: float` (500) sebelum query apa pun, jadi dokumen yang namanya cocok secara numerik tidak tersimpan.
+# Dokumen KT Simple baru bernama angka (v2 ber-`name`, digit dari pid `${uniq}` dan mikrodetik `creation` dokumen
+# pembantu, disamarkan `<US>`), jadi perbandingan numerik MariaDB hanya menemukan dokumen skenario ini.
+name: write/lifecycle/review_load_name_type
+as: Administrator
+milestone: M3
+isolation: shared
+vars:
+  t: "e2e-${uniq}-rlnt"
+steps:
+  - name: KT Simple pembantu, sumber digit nama
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-h", title: "${t}-h" }
+    expect_same: [status, body]
+    capture:
+      pd: { path: body.data.name, regex: 'e2e-[0-9]{10}([0-9]{5})' }
+      us: { path: body.data.creation, regex: '\.([0-9]{6})$', secret: US }
+
+  - name: KT Simple bernama angka
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "8${pd}${us}1", title: "${t}-1", qty: 3 }
+    expect_same: [status, body]
+    capture: { m: body.data.modified }
+
+  - name: savedocs Save nama float yang cocok numerik (ValueError, tidak tersimpan)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        action: Save
+        doc: '{"doctype": "KT Simple", "name": 8${pd}${us}1.0, "modified": "${m}", "title": "${t}-x", "qty": 9}'
+    expect_same: [status, body]
+
+  - name: frappe.client.save nama float (ValueError, tidak tersimpan)
+    request:
+      method: POST
+      path: /api/method/frappe.client.save
+      body: '{"doc": {"doctype": "KT Simple", "name": 8${pd}${us}1.0, "modified": "${m}", "title": "${t}-y", "qty": 8}}'
+      headers: { Content-Type: application/json }
+    expect_same: [status, body]
+
+  - name: savedocs Save nama float tanpa dokumen (ValueError, bukan DoesNotExistError)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        action: Save
+        doc: '{"doctype": "KT Simple", "name": 1.5, "modified": "${m}", "title": "${t}-z"}'
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "title like '${t}-%'", columns: [title, qty, modified] }
+
+  - name: hapus dokumen bernama angka
+    request: { method: DELETE, path: "/api/resource/KT Simple/8${pd}${us}1" }
+    expect_same: [status, body]
+
+  - name: hapus pembantu
+    request: { method: DELETE, path: "/api/resource/KT Simple/${t}-h" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "title like '${t}-%'", settle: 5000 }

@@ -7,6 +7,7 @@
 
 use crate::{Metas, defaults, num, pyval};
 use karat_core::{Ctx, DocMeta, Document, FrappeError, FrappeResult, Value};
+use serde_json::Value as Json;
 use std::sync::Arc;
 
 /// Dokumen beserta meta yang dibutuhkan untuk menserialisasinya.
@@ -49,8 +50,7 @@ pub async fn get_doc(
 /// maupun `LIMIT`, lalu `d[0]`. Nama int diikat sebagai angka, jadi MariaDB membandingkan secara numerik seperti oracle
 /// (`5` cocok dengan nama hash `5qea1m0o4c` dan `5vgn…`); indeks `name` tidak dipakai untuk perbandingan itu, sehingga
 /// baris pertama adalah urutan pindai tabel MariaDB yang sama di kedua sisi, bukan baris terbaru. Tipe lain lewat
-/// `frappe.db.get_value(doctype, filters=name, fieldname="*")`: `ORDER BY creation DESC LIMIT 1`
-/// (`database.py:get_values`, `order_by` default menjadi `creation`).
+/// `frappe.db.get_value(doctype, filters=name, fieldname="*")` ([`fast_path_key`]).
 pub async fn get_doc_by(
     ctx: &mut Ctx,
     doctype: &str,
@@ -76,21 +76,30 @@ pub async fn get_doc_by(
             values.insert("name".into(), Value::from(meta.name.as_str()));
             values.shift_remove("__islocal");
         }
+        // `Document.__init__` memasang `self.name = args[1]` (nama yang diminta) sebelum `load_from_db`, dan
+        // `init_from_dict(single_doc)` hanya menimpa key yang ada: tabSingles tanpa baris `name` (Single yang hanya
+        // pernah ditulis `frappe.db.set_single_value`) tetap bernama seperti yang diminta, bukan None, sehingga
+        // child dimuat dengan `parent` itu dan `save` tidak jatuh ke `insert` (temuan review L1e-02).
+        if !values.contains_key("name") {
+            let mut with_name = indexmap::IndexMap::with_capacity(values.len() + 1);
+            with_name.insert("name".to_owned(), name.clone());
+            with_name.extend(values);
+            values = with_name;
+        }
         doc.fields = values;
         init_valid_columns(&mut doc, &meta);
         fix_numeric_types(&mut doc, &meta);
     } else {
-        // Jalur cepat `str | int` tanpa urutan; jalur `get_value` untuk tipe lain.
-        let order = match name {
-            Value::Str(_) | Value::Int(_) => "",
-            _ => " ORDER BY `creation` DESC LIMIT 1",
-        };
+        let key = fast_path_key(name)?;
         let sql = format!(
-            "SELECT * FROM {} WHERE `name` = ?{order}{}",
+            "SELECT * FROM {} WHERE `name` = ?{}",
             karat_db::quote_ident(&karat_db::table_name(&meta.name)),
             if for_update { " FOR UPDATE" } else { "" }
         );
-        let rows = karat_db::sql(&mut ctx.db, &sql, std::slice::from_ref(name)).await?;
+        let rows = match key {
+            Some(key) => karat_db::sql(&mut ctx.db, &sql, std::slice::from_ref(&key)).await?,
+            None => Vec::new(),
+        };
         let Some(row) = rows.into_iter().next() else {
             return Ok(None);
         };
@@ -139,6 +148,45 @@ pub async fn get_doc_by(
         doc.children.insert(fieldname.to_owned(), children);
     }
     Ok(Some(Loaded { doc, metas }))
+}
+
+/// Dispatch tipe `Document.load_from_db` (`model/document.py`) untuk DocType bukan Single, temuan review L1a-01:
+///
+/// - `isinstance(name, str | int)`: jalur cepat SQL; `bool` subkelas `int` dan MySQLdb mengikatnya 1/0, int di atas
+///   i64 (angka JSON u64) diikat apa adanya (`karat_db::bind_value`: BIGINT UNSIGNED);
+/// - selain itu `frappe.db.get_value(doctype, filters=name, fieldname="*")` (`database/database.py:get_values`):
+///   `None` -> `None` tanpa query (`Ok(None)`); float, tanggal/waktu -> `database/query.py:Engine.apply_filters`
+///   `ValueError: Unsupported filters type: <type>` sebelum query; dict/list dipakai sebagai filter lalu dokumen
+///   lanjut dengan `name` bukan teks (oracle: `TypeError` mysqlclient di `db_update` untuk dict, `ValidationError`
+///   "Value for Document Name cannot be a list" untuk list): D-4.
+///
+/// `Ok(Some(nilai))` = nilai yang diikat ke `WHERE name = ?`.
+fn fast_path_key(name: &Value) -> FrappeResult<Option<Value>> {
+    let unsupported = |tp: &str| {
+        FrappeError::new(
+            karat_core::ExcType::ValueError,
+            format!("Unsupported filters type: {tp}"),
+        )
+    };
+    Ok(Some(match name {
+        Value::Str(_) | Value::Int(_) => name.clone(),
+        Value::Json(Json::String(s)) => Value::Str(s.clone()),
+        Value::Json(Json::Bool(b)) => Value::Int(i64::from(*b)),
+        Value::Json(Json::Number(n)) if !n.is_f64() => name.clone(),
+        Value::Null | Value::Json(Json::Null) => return Ok(None),
+        Value::Float(_) | Value::Json(Json::Number(_)) => return Err(unsupported("float")),
+        Value::Date(_) => return Err(unsupported("date")),
+        Value::Datetime(_) => return Err(unsupported("datetime")),
+        Value::Time(_) => return Err(unsupported("timedelta")),
+        Value::Json(Json::Object(_) | Json::Array(_)) => {
+            // STUB S-DOC-12: `frappe.get_doc(doctype, <dict/list>)` (filter `get_value`) lalu dokumen dengan `name`
+            // dict/list (`load_doc_before_save` dari dict klien).
+            return Err(FrappeError::not_implemented(format!(
+                "memuat dokumen dengan nama bertipe {}",
+                crate::pyval::py_type_name(name)
+            )));
+        }
+    }))
 }
 
 /// `frappe.db.get_singles_dict(doctype, for_update=...)` tanpa cast: semua nilai teks atau None.
@@ -202,4 +250,81 @@ pub fn fix_numeric_types(doc: &mut Document, meta: &DocMeta) {
     }
     let docstatus = doc.get("docstatus").cloned().unwrap_or(Value::Null);
     doc.set("docstatus", Value::Int(num::cint(&docstatus)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Ctx uji atas DB pribadi (`KARAT_TEST_SITES`, snapshot v3) sebagai Administrator; `None` bila env tidak ada.
+    async fn db_ctx() -> Option<Ctx> {
+        let sites = std::env::var("KARAT_TEST_SITES").ok()?;
+        let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
+        let site = sites.get("karat.localhost").await.unwrap();
+        let ss = karat_db::singles::get_detached(&site, "System Settings")
+            .await
+            .unwrap();
+        let mut ctx = Ctx::new(
+            site,
+            karat_core::RequestHead::for_test("GET", "/api/method/x", &[]),
+            std::sync::Arc::new(karat_core::SystemClock),
+            ss,
+        );
+        let user_type = karat_perm::roles::user_type(&mut ctx, "Administrator")
+            .await
+            .unwrap();
+        ctx.set_user("Administrator", user_type);
+        Some(ctx)
+    }
+
+    /// L1e-02: tabSingles tanpa baris `name` (di transaksi yang di-rollback): nama tetap yang diminta, seperti
+    /// `Document.__init__` (oracle: `get_singles_dict` tanpa `name` -> `get_doc('KT Single','KT Single').name` =
+    /// `'KT Single'`).
+    #[tokio::test]
+    async fn single_tanpa_baris_name() {
+        let Some(mut ctx) = db_ctx().await else {
+            return;
+        };
+        karat_db::execute(
+            &mut ctx.db,
+            "DELETE FROM `tabSingles` WHERE `doctype` = 'KT Single' AND `field` = 'name'",
+            &[],
+        )
+        .await
+        .unwrap();
+        let loaded = get_doc(&mut ctx, "KT Single", "KT Single", false)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(loaded.doc.get("name"), Some(&Value::from("KT Single")));
+        assert_eq!(loaded.doc.get("max_items"), Some(&Value::Int(25)));
+        ctx.db.rollback_and_chain().await.unwrap();
+    }
+
+    /// L1a-01: dispatch tipe `Document.load_from_db` (oracle: `get_doc('KT Simple', 1.5)` -> ValueError,
+    /// `get_doc('KT Simple', True)` -> jalur cepat `name = 1`, `None` -> tidak ada).
+    #[test]
+    fn dispatch_tipe_nama_load_from_db() {
+        let key = |v: Value| fast_path_key(&v).map_err(|e| (e.exc, e.message.clone()));
+        assert_eq!(key(Value::from("a")), Ok(Some(Value::from("a"))));
+        assert_eq!(key(Value::Int(5)), Ok(Some(Value::Int(5))));
+        assert_eq!(key(Value::Json(json!(true))), Ok(Some(Value::Int(1))));
+        assert_eq!(key(Value::Json(json!(false))), Ok(Some(Value::Int(0))));
+        let big = Value::Json(json!(18_446_744_073_709_551_615_u64));
+        assert_eq!(key(big.clone()), Ok(Some(big)));
+        assert_eq!(key(Value::Null), Ok(None));
+        let unsupported = |tp: &str| {
+            Err((
+                karat_core::ExcType::ValueError,
+                format!("Unsupported filters type: {tp}"),
+            ))
+        };
+        assert_eq!(key(Value::Float(3.0)), unsupported("float"));
+        assert_eq!(key(Value::Json(json!(1.5))), unsupported("float"));
+        for v in [Value::Json(json!({"name": "x"})), Value::Json(json!(["x"]))] {
+            let e = fast_path_key(&v).unwrap_err();
+            assert_eq!(e.exc, karat_core::ExcType::NotImplementedError, "{v:?}");
+        }
+    }
 }
