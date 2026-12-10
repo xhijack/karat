@@ -27,7 +27,7 @@ dengan pool setara (K18); uji bolak-balik `bench migrate` atas DB Karat; tidak a
 disalin orchestrator). Keputusan dan kontrak: [docs/m3/decisions.md](docs/m3/decisions.md),
 [docs/m3/interfaces.md](docs/m3/interfaces.md) (final); errata SPEC E-11..E-15 ([docs/spec-errata.md](docs/spec-errata.md),
 `3a302f9`; E-14 dan E-15 menunggu persetujuan user). Commit dihitung dari `git log 5cca9ae..HEAD`. Sesudah gelombang 5
-(K25–K27), HEAD kode `38fc557` LULUS CI penuh (`20261210T194304Z`), dan suite `write/**` 111 file (110 bergerbang M3)
+(K25–K27), HEAD kode `ab56efe` LULUS CI penuh (`20261210T205459Z`), dan suite `write/**` 111 file (110 bergerbang M3)
 lulus dua kali dengan hasil identik; rincian di butir "Gelombang 5" di bawah.
 
 | FR | Status M3 | Commit |
@@ -104,13 +104,18 @@ Infrastruktur dan alat uji M3:
     di validasi UUID (L1c-02, `9f31f32`), nama u64 sebagai int Python (`NameError`, L1c-21, `f1bbb5d`), dan atribut
     instance `_action`/`_doc_before_save`/`_original_modified` di bagian seri (L1c-22, `c71fd74`).
   - Gerbang 5 (K26):
-    - HEAD kode `38fc557` LULUS `scripts/ci.sh full` (`20261210T194304Z`: oracle 8s, rust 88s, audit 3s, e2e-oracle
-      23s, difftest 1105s dengan `difftest:parallel-p1..p4-{oracle,karat}` dan `difftest:roundtrip` ok, e2e-karat 59s).
-    - Suite `scenarios/write/**` (111 file, 110 bergerbang M3) berpemulihan lulus dua kali dengan hasil identik. Kedua
-      run: respons sama; dbdiff skenario dan dbdiff penuh kosong, termasuk 10 segmen sebelum reset; P1 50/50 kedua
-      sisi.
-    - Self-check `write/ --repeat 2` berpemulihan: 222/222.
-    - Tidak ada perbaikan integrasi.
+    - HEAD kode S22 `38fc557` LULUS `scripts/ci.sh full` (`20261210T194304Z`), tanpa perbaikan integrasi kode.
+    - CI commit dokumen pertama `c6a2beb` (`20261210T203002Z`) GAGAL di `difftest` karena dua nondeterminisme skenario:
+      - `write/perm/mask_restore`: `posting_dt` default `now` di Version berpresisi detik. Diperbaiki `ab56efe` dengan
+        mematok `posting_date`/`posting_dt` seperti `write/version/*`; asersi tetap.
+      - Nama hash oracle yang seluruhnya angka tidak ditokenkan normalizer (`desk/savedocs_errors`). Dicatat sebagai
+        isu terbuka, harness tidak diubah.
+    - HEAD kode `ab56efe` LULUS (`20261210T205459Z`: oracle 8s, rust 87s, audit 3s, e2e-oracle 22s, difftest 1082s
+      dengan `difftest:parallel-p1..p4-{oracle,karat}` dan `difftest:roundtrip` ok, e2e-karat 59s).
+    - Suite `scenarios/write/**` (111 file, 110 bergerbang M3) berpemulihan lulus dua kali dengan hasil identik, baik di
+      `38fc557` maupun di `ab56efe`. Setiap run: respons sama; dbdiff skenario dan dbdiff penuh kosong, termasuk 10
+      segmen sebelum reset; P1 50/50 kedua sisi.
+    - Self-check `write/ --repeat 2` berpemulihan: 222/222 di kedua HEAD.
     - Pemulihan oracle mengembalikan counter `''` yang dinaikkan S22 (12 -> 22) ke 12.
 
 ### M2 (selesai 8 Desember 2026)

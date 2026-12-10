@@ -18,35 +18,47 @@ selesai, CHANGELOG, angka acceptance).
 "Gelombang 5"): 24 temuan, semuanya terkonfirmasi (0 dibantah, 0 uncertain) dan semuanya diperbaiki S22 dalam 13 commit
 (`ece49b1`, `6bc7bb1`, `723bcba`, `9f31f32`, `f1bbb5d`, `c71fd74`, `63fa8b4`, `6178ce8`, `e7ee8af`, `93969b4`,
 `29f66d9`, `ca9bb2d`, `38fc557`) dengan 13 skenario `review_*.yaml` baru; tanpa DEV baru, ID stub baru, atau dependency
-baru. Gerbang 5 tidak membutuhkan perbaikan integrasi: HEAD kode `38fc557` LULUS `KARAT_MILESTONE=M3 scripts/ci.sh
-full` (`20261210T194304Z`); suite `scenarios/write/**` (111 file, 110 bergerbang M3) berpemulihan lulus dua kali dengan
-hasil identik; self-check `write/` berpemulihan `--repeat 2` lulus. Commit dokumen Gerbang 5 (`CHANGELOG.md`,
-`CLAUDE.md`, laporan ini) dijalankan ulang CI penuh sesudahnya (bagian 10). Ketujuh butir acceptance tetap lulus, jadi
-status "M3 selesai" dipertahankan (K27). Sisa cakupan review L1 (35 butir daftar periksa yang belum diperiksa setelah
-putaran 2) dicatat sebagai isu terbuka (bagian 11) dan pertanyaan (bagian 12).
+baru. Hasil integrasi Gerbang 5:
+- Perbaikan S22 tidak membutuhkan perbaikan integrasi. HEAD kode `38fc557` LULUS `KARAT_MILESTONE=M3 scripts/ci.sh full`
+  (`20261210T194304Z`); suite `scenarios/write/**` (111 file, 110 bergerbang M3) berpemulihan lulus dua kali dengan hasil
+  identik; self-check `write/` berpemulihan `--repeat 2` lulus.
+- CI penuh untuk commit dokumen pertama Gerbang 5 (`c6a2beb`, `20261210T203002Z`) **GAGAL** di tahap `difftest`, padahal
+  kodenya sama dengan `38fc557`. Penyebabnya dua nondeterminisme skenario/harness, bukan perilaku Karat (bagian 7,
+  "Temuan integrasi Gerbang 5"):
+  - `write/perm/mask_restore` membandingkan `posting_dt` default `now` yang di Version diformat presisi detik. Diperbaiki
+    `ab56efe` dengan mematok `posting_date`/`posting_dt` seperti `write/version/*`; asersi tidak berubah.
+  - Nama hash oracle yang kebetulan seluruhnya angka tidak ditokenkan normalizer (`desk/savedocs_errors`, M1). Dicatat
+    sebagai isu terbuka (bagian 11), tidak diubah di gerbang.
+- HEAD kode baru `ab56efe` LULUS CI penuh (`20261210T205459Z`). Suite `write/**` berpemulihan lulus dua kali lagi dengan
+  hasil identik (run `1796937434`, `1796937799`), dan self-check `write/ --repeat 2` lulus (222/222, run `1796938124`).
+- Run akhir untuk commit dokumen ini: bagian 10.
+
+Ketujuh butir acceptance tetap lulus di HEAD kode `ab56efe`, jadi status "M3 selesai" dipertahankan (K27). Sisa
+cakupan review L1 (35 butir daftar periksa yang belum diperiksa setelah putaran 2) dicatat sebagai isu terbuka (bagian
+11) dan pertanyaan (bagian 12).
 
 ## 2. Acceptance M3
 
 | # | Butir acceptance | Status | Bukti |
 | --- | --- | --- | --- |
-| 1 | Suite difftest `write/` lulus 100%: respons sama, selisih isi DB kosong setelah normalisasi | LULUS | **Gerbang 5** (HEAD kode `38fc557`): dua run berpemulihan `--milestone M3` (`DIFFTEST_RESTORE=all`, DB `karat_m3g5`, port 18290, run `1796933177` dan `1796933563`): 111 skenario, 110 bergerbang M3 lulus, 0 gagal; 1 di luar gerbang (`write/api/csrf_user_desk`); langkah 1184 PASS / 8 FAIL / 2 DEV di kedua run (8 FAIL semua di `csrf_user_desk`, 2 DEV = DEV-25 `write/child/move_row`); status per langkah dan kode HTTP identik antar run (diff kosong); dbdiff skenario 110 PASS (satu-satunya FAIL di `csrf_user_desk`); dbdiff penuh LULUS; segmen sebelum reset 10 diambil, 10 LULUS; 0 "timestamp bergeser". Self-check `write/ --repeat 2` berpemulihan (run `1796933902`): 222/222 skenario, 2186 PASS, 0 FAIL. CI: `20261210T194304Z 38fc557 difftest ok 1105s` (oracle vs Karat 371 skenario: 364 bergerbang lulus, 0 gagal, 7 di atas gerbang; self-check 371/371). **Gerbang 4**: dua run berpemulihan `--milestone M3` (DB `karat_m3g4`, run `1796888579` dan `1796888910`): 98 skenario, 97 bergerbang M3 lulus, 0 gagal; 1 di luar gerbang (`write/api/csrf_user_desk` berlabel M4, `/desk` non-Administrator S-BOOT-01); langkah 1088 PASS / 8 FAIL / 2 DEV di kedua run (8 FAIL semua di `csrf_user_desk`, 2 DEV = DEV-25 `write/child/move_row`); status per langkah identik antar run (diff kosong). dbdiff skenario 97 PASS (satu-satunya FAIL di `csrf_user_desk`); dbdiff penuh LULUS; segmen sebelum reset 10 diambil, 10 LULUS; 0 "timestamp bergeser". Self-check `write/ --repeat 2` berpemulihan: 196/196 skenario, 2020 PASS. CI: `20261210T072122Z 0e4b029 difftest ok 1016s` |
+| 1 | Suite difftest `write/` lulus 100%: respons sama, selisih isi DB kosong setelah normalisasi | LULUS | **Gerbang 5, HEAD kode `ab56efe`** (setelah skenario `mask_restore` dipatok): dua run berpemulihan `--milestone M3` (DB `karat_m3g5`, run `1796937434` dan `1796937799`) dengan angka sama persis dengan run `38fc557` di bawah (110/110 bergerbang, 1184 PASS / 8 FAIL / 2 DEV, dbdiff skenario 110 PASS, dbdiff penuh dan 10/10 segmen LULUS, 0 "timestamp bergeser"); status per langkah dan kode HTTP identik antara kedua run dan juga dengan run `38fc557`. Self-check `write/ --repeat 2` berpemulihan (run `1796938124`): 222/222, 2186 PASS. CI `20261210T205459Z ab56efe difftest ok 1082s` (oracle vs Karat 364 bergerbang lulus, 0 gagal; self-check 371/371). **Gerbang 5, HEAD kode `38fc557`**: dua run berpemulihan `--milestone M3` (`DIFFTEST_RESTORE=all`, DB `karat_m3g5`, port 18290, run `1796933177` dan `1796933563`): 111 skenario, 110 bergerbang M3 lulus, 0 gagal; 1 di luar gerbang (`write/api/csrf_user_desk`); langkah 1184 PASS / 8 FAIL / 2 DEV di kedua run (8 FAIL semua di `csrf_user_desk`, 2 DEV = DEV-25 `write/child/move_row`); status per langkah dan kode HTTP identik antar run (diff kosong); dbdiff skenario 110 PASS (satu-satunya FAIL di `csrf_user_desk`); dbdiff penuh LULUS; segmen sebelum reset 10 diambil, 10 LULUS; 0 "timestamp bergeser". Self-check `write/ --repeat 2` berpemulihan (run `1796933902`): 222/222 skenario, 2186 PASS, 0 FAIL. CI: `20261210T194304Z 38fc557 difftest ok 1105s` (oracle vs Karat 371 skenario: 364 bergerbang lulus, 0 gagal, 7 di atas gerbang; self-check 371/371). **Gerbang 4**: dua run berpemulihan `--milestone M3` (DB `karat_m3g4`, run `1796888579` dan `1796888910`): 98 skenario, 97 bergerbang M3 lulus, 0 gagal; 1 di luar gerbang (`write/api/csrf_user_desk` berlabel M4, `/desk` non-Administrator S-BOOT-01); langkah 1088 PASS / 8 FAIL / 2 DEV di kedua run (8 FAIL semua di `csrf_user_desk`, 2 DEV = DEV-25 `write/child/move_row`); status per langkah identik antar run (diff kosong). dbdiff skenario 97 PASS (satu-satunya FAIL di `csrf_user_desk`); dbdiff penuh LULUS; segmen sebelum reset 10 diambil, 10 LULUS; 0 "timestamp bergeser". Self-check `write/ --repeat 2` berpemulihan: 196/196 skenario, 2020 PASS. CI: `20261210T072122Z 0e4b029 difftest ok 1016s` |
 | 2 | Jalur error: mandatory, Link tidak valid, duplikat, konflik `modified`, transisi `docstatus` ilegal, izin ditolak | LULUS | Skenario bergerbang dalam run butir 1 (Gerbang 4 dan Gerbang 5), ditambah skenario gelombang 5 `write/lifecycle/review_docstatus_big`, `review_docstatus_big_perm` (`docstatus` di luar i64: izin, `modified` usang, nama tidak ada), `write/perm/review_no_perm_falsy_name`, `write/validate/review_link_value_type`, `write/naming/review_name_u64`: `write/validate/mandatory`, `write/errors/link_client`, `write/validate/select_link`, `dynamic_link`, `write/errors/duplicate_v2`, `write/validate/unique_duplicate`, `write/errors/modified_{client,v1,v2}`, `write/errors/docstatus_{client,v2}`, `write/lifecycle/docstatus_errors`, `write/perm/{perm_write,perm_create,permlevel,permlevel_no_read,share_write}`, `write/lifecycle/limited_token` (K20 `write/errors/` per pintu masuk) |
-| 3 | 50 insert paralel ke `KT Series` tanpa nama ganda | LULUS | Gerbang 5: CI `20261210T194304Z 38fc557 difftest:parallel-p1-oracle ok -` dan `...parallel-p1-karat ok -` (2xx 50/50 kedua sisi, `tabSeries.current` 3 -> 53, 50 baris); dua run suite `write/` Gerbang 5 juga 50/50 kedua sisi. Gerbang 4: P1 (`KT-.####`, sesi Administrator, n=50, pool Karat 8 = `workers × threads` oracle, K18): CI `20261210T072122Z 0e4b029 difftest:parallel-p1-oracle ok -` dan `...parallel-p1-karat ok -`: 2xx 50/50 kedua sisi, `tabSeries.current` 3 -> 53, 50 baris; dua run suite butir 1 juga 50/50 kedua sisi |
-| 4 | Uji bolak-balik: DB hasil Karat lolos `bench migrate` di oracle tanpa perubahan skema | LULUS | Gerbang 5: `20261210T194304Z 38fc557 difftest:roundtrip ok -`: `bench migrate` atas `karat_difftest` (17 tabel berubah dari pristine) rc=0, `get_doc` 455 dokumen tanpa yang buruk, skema sebelum = sesudah (6989 baris). Gerbang 4: `20261210T072122Z 0e4b029 difftest:roundtrip ok -`: `bench migrate` atas `karat_difftest` (15 tabel berubah dari pristine) rc=0, `get_doc` 413 dokumen tanpa yang buruk, skema sebelum = sesudah (6989 baris) |
-| 5 | Tidak ada stub ber-"Dihapus di" M3 | LULUS | Gerbang 5 di `38fc557`: `KARAT_STUB_GATE=M3 cargo test -p karat-cli --test stub_registry` 5/5 (juga tahap `rust` CI `20261210T194304Z 38fc557 rust ok 88s`); registri tetap 82 baris, S22 hanya mengubah isi S-DOC-08, S-DOC-12, S-DOC-20 (bagian 7). Gerbang 4: `KARAT_STUB_GATE=M3 cargo test -p karat-cli --test stub_registry` lulus (juga diekspor tahap `rust` CI, `20261210T072122Z 0e4b029 rust ok 99s`); skrip ADR 0003 di `0e4b029`: 82 baris, 0 memuat M3 |
+| 3 | 50 insert paralel ke `KT Series` tanpa nama ganda | LULUS | Gerbang 5: CI `20261210T205459Z ab56efe` dan `20261210T194304Z 38fc557` `difftest:parallel-p1-oracle ok -` dan `...parallel-p1-karat ok -` (2xx 50/50 kedua sisi, `tabSeries.current` 3 -> 53, 50 baris); keempat run suite `write/` Gerbang 5 juga 50/50 kedua sisi. Gerbang 4: P1 (`KT-.####`, sesi Administrator, n=50, pool Karat 8 = `workers × threads` oracle, K18): CI `20261210T072122Z 0e4b029 difftest:parallel-p1-oracle ok -` dan `...parallel-p1-karat ok -`: 2xx 50/50 kedua sisi, `tabSeries.current` 3 -> 53, 50 baris; dua run suite butir 1 juga 50/50 kedua sisi |
+| 4 | Uji bolak-balik: DB hasil Karat lolos `bench migrate` di oracle tanpa perubahan skema | LULUS | Gerbang 5: `20261210T205459Z ab56efe difftest:roundtrip ok -` dan `20261210T194304Z 38fc557 difftest:roundtrip ok -`, keduanya: `bench migrate` atas `karat_difftest` (17 tabel berubah dari pristine) rc=0, `get_doc` 455 dokumen tanpa yang buruk, skema sebelum = sesudah (6989 baris). Gerbang 4: `20261210T072122Z 0e4b029 difftest:roundtrip ok -`: `bench migrate` atas `karat_difftest` (15 tabel berubah dari pristine) rc=0, `get_doc` 413 dokumen tanpa yang buruk, skema sebelum = sesudah (6989 baris) |
+| 5 | Tidak ada stub ber-"Dihapus di" M3 | LULUS | Gerbang 5 di `38fc557`: `KARAT_STUB_GATE=M3 cargo test -p karat-cli --test stub_registry` 5/5 (juga tahap `rust` CI `20261210T194304Z 38fc557 rust ok 88s` dan `20261210T205459Z ab56efe rust ok 87s`); registri tetap 82 baris, S22 hanya mengubah isi S-DOC-08, S-DOC-12, S-DOC-20 (bagian 7). Gerbang 4: `KARAT_STUB_GATE=M3 cargo test -p karat-cli --test stub_registry` lulus (juga diekspor tahap `rust` CI, `20261210T072122Z 0e4b029 rust ok 99s`); skrip ADR 0003 di `0e4b029`: 82 baris, 0 memuat M3 |
 | 6 | ADR 0004 diterima | LULUS | `docs/adr/0004-strategi-controller.md` Status "diterima (opsi D, varian D+)", 8 Desember 2026 |
-| 7 | `scripts/ci.sh full` hijau dengan gerbang M3 | LULUS | Gerbang 5: HEAD kode `38fc557` `20261210T194304Z` semua tahap `ok` ("ci: LULUS untuk 38fc557"); run akhir untuk commit dokumen Gerbang 5: bagian 10. Gerbang 4: `20261210T072122Z 0e4b029` semua tahap `ok` ("ci: LULUS untuk 0e4b029"); run akhir untuk commit dokumen `9f4ee45`: `20261210T080252Z 9f4ee45` semua tahap `ok` ("ci: LULUS untuk 9f4ee45", bagian 10) |
+| 7 | `scripts/ci.sh full` hijau dengan gerbang M3 | LULUS | Gerbang 5: HEAD kode `ab56efe` `20261210T205459Z` semua tahap `ok` ("ci: LULUS untuk ab56efe"); sebelumnya `38fc557` `20261210T194304Z` LULUS dan commit dokumen `c6a2beb` `20261210T203002Z` GAGAL di `difftest` (nondeterminisme skenario, bagian 7); run akhir untuk commit dokumen Gerbang 5: bagian 10. Gerbang 4: `20261210T072122Z 0e4b029` semua tahap `ok` ("ci: LULUS untuk 0e4b029"); run akhir untuk commit dokumen `9f4ee45`: `20261210T080252Z 9f4ee45` semua tahap `ok` ("ci: LULUS untuk 9f4ee45", bagian 10) |
 
 Waktu tahap CI (G14), dari `target/ci/history.tsv`:
 
-| Tahap | `6bc1a82` (`20261210T062241Z`) | `e81ebc1` (`20261210T065245Z`) | `0e4b029` (`20261210T072122Z`) | `38fc557` (`20261210T194304Z`, Gerbang 5) |
-| --- | --- | --- | --- | --- |
-| oracle | 8s ok | 8s ok | 8s ok | 8s ok |
-| rust | 85s ok | 138s ok | 99s ok | 88s ok |
-| audit | 3s ok | 3s ok | 2s ok | 3s ok |
-| e2e-oracle | 23s ok | 23s ok | 22s ok | 23s ok |
-| difftest (termasuk P1–P4 dan roundtrip) | 793s ok | 828s **GAGAL** (bagian 7, temuan integrasi) | 1016s ok | 1105s ok |
-| e2e-karat | 65s ok | 60s ok | 58s ok | 59s ok |
+| Tahap | `6bc1a82` (`20261210T062241Z`) | `e81ebc1` (`20261210T065245Z`) | `0e4b029` (`20261210T072122Z`) | `38fc557` (`20261210T194304Z`, G5) | `c6a2beb` (`20261210T203002Z`, G5) | `ab56efe` (`20261210T205459Z`, G5) |
+| --- | --- | --- | --- | --- | --- | --- |
+| oracle | 8s ok | 8s ok | 8s ok | 8s ok | 8s ok | 8s ok |
+| rust | 85s ok | 138s ok | 99s ok | 88s ok | 86s ok | 87s ok |
+| audit | 3s ok | 3s ok | 2s ok | 3s ok | 3s ok | 3s ok |
+| e2e-oracle | 23s ok | 23s ok | 22s ok | 23s ok | 23s ok | 22s ok |
+| difftest (termasuk P1–P4 dan roundtrip) | 793s ok | 828s **GAGAL** (bagian 7, temuan integrasi) | 1016s ok | 1105s ok | 1072s **GAGAL** (bagian 7, temuan integrasi G5) | 1082s ok |
+| e2e-karat | 65s ok | 60s ok | 58s ok | 59s ok | 60s ok | 59s ok |
 
 `6bc1a82` belum memuat segmen L7-04; kenaikan waktu `difftest` `0e4b029` berasal dari 10 dbdiff penuh segmen; kenaikan
 `38fc557` dari 13 skenario `review_*.yaml` gelombang 5 (self-check dan oracle vs Karat 371 skenario, sebelumnya 358).
@@ -274,14 +286,42 @@ Temuan Gerbang 4 (L7) dan cara penanganannya:
 - **Sisa cakupan**: setelah putaran 2, daftar periksa sub-lensa masih memuat butir yang belum diperiksa: L1a 8, L1b 7,
   L1c 7, L1d 7, L1e 6 (total 35). Hasil gelombang 5 karena itu bukan klaim bahwa wilayah L1 sudah bersih (bagian 11 dan
   12).
-- **Integrasi Gerbang 5**: tidak ada perubahan S22 yang belum di-commit; tree bersih di `38fc557`. Tidak ada kegagalan
-  integrasi, jadi Gerbang 5 tidak membuat commit kode.
+- **Integrasi Gerbang 5**: tidak ada perubahan S22 yang belum di-commit; tree bersih di `38fc557`. Kode S22 tidak
+  membutuhkan perbaikan integrasi:
   - `make check` hijau: 70 blok `test result: ok`.
   - `cargo deny check`: advisories, bans, licenses, dan sources ok.
   - `KARAT_STUB_GATE=M3` stub_registry: 5/5.
-  - CI penuh HEAD kode LULUS: `20261210T194304Z`.
+  - CI penuh HEAD kode `38fc557` LULUS: `20261210T194304Z`.
   - Suite `write/` berpemulihan lulus dua kali dengan hasil identik, dan self-check `write/ --repeat 2` lulus (bagian 2,
     butir 1).
+- **Temuan integrasi Gerbang 5** (bukan dari lensa review): CI penuh untuk commit dokumen pertama `c6a2beb`
+  (`20261210T203002Z`) GAGAL di tahap `difftest`. Kodenya sama dengan `38fc557`, yang LULUS di `20261210T194304Z`. Ada dua
+  penyebab, keduanya nondeterminisme yang sudah ada sebelum gelombang 5:
+  - **`write/perm/mask_restore` langkah 3** (body `docinfo.versions[0].data`, dbdiff `tabVersion.data`, dan segmen L7-04
+    sebelum reset `write/perm/share_write` yang ikut GAGAL):
+    - Langkah 1 tidak mengirim `posting_dt`, jadi nilainya default `now` per sisi
+      (`frappe/model/create_new.py:set_dynamic_default_values`). Langkah 3 juga tidak mengirimnya, sehingga Version
+      (`frappe/core/doctype/version/version.py:get_diff`) mencatat nilai lama lewat `format_value` sebagai
+      `dd-mm-yyyy HH:MM:SS`. Bentuk itu presisi detik dan tidak dinormalkan menjadi token `<TSn>`.
+    - Runner mengirim request oracle lalu Karat berurutan. Insert kedua sisi melewati batas detik (`03:48:31` vs
+      `03:48:32`).
+    - Perbaikan `ab56efe`: langkah 1 mematok `posting_date`/`posting_dt`. Pola ini sudah dipakai `write/version/*`, dan
+      `start_time` di skenario yang sama sudah dipatok. Asersi (`expect_same: [status, body]`, `db_check`, dbdiff) tidak
+      berubah, dan langkah 3 tetap menguji jalur nilai menjadi null. Pesan commit `ab56efe` menyebut
+      `get_static_default_value`; fungsi upstream yang benar `set_dynamic_default_values` (koreksi di sini, tanpa
+      `--amend`).
+    - Skenario `write/` lain yang memakai default `now` KT Validate tanpa dipatok hanya melakukan insert. Insert tidak
+      membuat Version (`Document.save_version` tanpa `_doc_before_save`), jadi tidak terkena.
+    - Verifikasi: self-check oracle berpemulihan `--repeat 2` dan oracle vs Karat lulus untuk skenario itu; CI penuh
+      `ab56efe` LULUS (`20261210T205459Z`); suite `write/` dua kali identik dan self-check lulus lagi (bagian 2).
+  - **`desk/savedocs_errors` langkah 5 dan 6** (M1, di luar `write/`):
+    - Nama hash oracle `4818540434` (`naming.py:make_autoname`: awalan waktu ditambah base32hex acak) kebetulan seluruhnya
+      angka. Normalizer (`crates/karat-difftest/src/normalize.rs:is_hash_like`) mewajibkan huruf supaya angka 10 digit
+      (epoch, `_version_number`) tidak tersamarkan. Akibatnya nama itu dibandingkan literal, dan pemetaan `<Hn>` langkah
+      berikutnya bergeser.
+    - Peluangnya kecil: awalan 4 karakter dan 6 karakter acak semuanya digit, kira-kira (10/32)^6 dikali peluang awalan
+      angka. Tidak diubah di gerbang, karena mengenali nama hash berangka saja butuh aturan pemasangan antar sisi yang
+      salah rancang bisa melonggarkan perbandingan. Dicatat di bagian 11.
 - **Pelanggaran tak sengaja S22 dan pemulihannya**:
   - Penyebab: versi awal `write/validate/review_link_value_type` menyisipkan KT Parent (autoname `format:KTP-{#####}`)
     ke oracle hidup. Lima run menaikkan counter seri kosong `''` dari 12 ke 22, padahal counter bawaan dilarang disentuh
@@ -322,9 +362,15 @@ Ringkasan dari `docs/m3/decisions.md` bagian "Catatan keputusan 8 Desember 2026"
   diulang dalam lima sub-lensa (L1a..L1e) yang wajib mengembalikan daftar yang diperiksa. K26 S22 satu-satunya agen
   penulis di fase perbaikan, Gerbang 5 satu-satunya agen yang boleh menjalankan uji berpemulihan dan paralel terhadap
   oracle. K27 status "M3 selesai" tetap berlaku selama ketujuh butir acceptance lulus di CI.
-- **Keputusan Gerbang 5 sendiri** (dalam wewenang K26): tidak ada keputusan teknis baru. Gerbang 5 tidak mengubah kode,
-  skenario, maupun harness. Run berpemulihan memakai DB pristine pribadi `karat_m3g5_pristine`, bukan `karat_pristine`
-  bersama, dan di-drop saat pembersihan.
+- **Keputusan Gerbang 5 sendiri** (dalam wewenang K26, integrasi):
+  - Kode Rust dan harness tidak diubah.
+  - Satu skenario dibuat deterministik (`ab56efe`, `write/perm/mask_restore`): input default waktu dipatok mengikuti pola
+    `write/version/*`, sedangkan asersi tetap. Alasannya, kegagalan CI `c6a2beb` berasal dari nilai `now` per sisi,
+    bukan dari perilaku Karat.
+  - Normalizer nama hash yang seluruhnya angka sengaja tidak diubah di gerbang (risiko melonggarkan perbandingan) dan
+    dicatat di bagian 11.
+  - Run berpemulihan memakai DB pristine pribadi `karat_m3g5_pristine`, bukan `karat_pristine` bersama, dan DB itu di-drop
+    saat pembersihan.
 
 ## 9. Uji paralel (H9, K18) dan keadaan dingin P1 (K19)
 
@@ -343,15 +389,18 @@ semua run. P2 Karat dengan `--in-flight 8` (Gerbang 4, dua run): 50/50 dan 43/50
 `getseries` (M3-D5, setara `validate_api_key_secret`, `docs/difftest.md`); Karat 7/50 konsisten, `--in-flight 8` 8/50
 dua kali, oracle 9–14/50 di jendela ini. P2–P4 tidak menentukan exit (H9).
 
-Gerbang 5 (HEAD kode `38fc557`, pool 8). Kolom "Suite" adalah run `write/` berpemulihan dengan DB `karat_m3g5`. Semua
-kegagalan tetap `500 QueryDeadlockError`, dan jumlah baris DB = kenaikan `tabSeries.current` (tanpa nama ganda):
+Gerbang 5 (pool 8). Kolom "Suite" adalah run `write/` berpemulihan dengan DB `karat_m3g5`: run 1–2 di HEAD kode
+`38fc557`, run 3–4 di `ab56efe`. Semua kegagalan tetap `500 QueryDeadlockError`, dan jumlah baris DB = kenaikan
+`tabSeries.current` (tanpa nama ganda):
 
-| Varian | CI `20261210T194304Z` oracle / Karat | Suite run 1 oracle / Karat | Suite run 2 oracle / Karat | Status |
-| --- | --- | --- | --- | --- |
-| P1 `KT-.####` sesi Administrator (bergerbang) | 50/50 / 50/50 | 50/50 / 50/50 | 50/50 / 50/50 | LULUS |
-| P2 kunci baru `E2E-PAR-…` | 43/50 / 43/50 | 48/50 / 45/50 | 50/50 / 43/50 | dicatat (LULUS) |
-| P3 `KTS-` token `user_limited` | 9/50 / 7/50 | 14/50 / 7/50 | 11/50 / 7/50 | dicatat (LULUS) |
-| P4 `KTS-` sesi `user_limited` | 50/50 / 50/50 | 50/50 / 50/50 | 50/50 / 50/50 | dicatat (LULUS) |
+| Varian | CI `38fc557` (`20261210T194304Z`) | Suite run 1 | Suite run 2 | CI `ab56efe` (`20261210T205459Z`) | Suite run 3 | Suite run 4 | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| P1 `KT-.####` sesi Administrator (bergerbang) | 50/50 / 50/50 | 50/50 / 50/50 | 50/50 / 50/50 | 50/50 / 50/50 | 50/50 / 50/50 | 50/50 / 50/50 | LULUS |
+| P2 kunci baru `E2E-PAR-…` | 43/50 / 43/50 | 48/50 / 45/50 | 50/50 / 43/50 | 50/50 / 43/50 | 44/50 / 42/50 | 43/50 / 50/50 | dicatat (LULUS) |
+| P3 `KTS-` token `user_limited` | 9/50 / 7/50 | 14/50 / 7/50 | 11/50 / 7/50 | 13/50 / 7/50 | 18/50 / 7/50 | 14/50 / 7/50 | dicatat (LULUS) |
+| P4 `KTS-` sesi `user_limited` | 50/50 / 50/50 | 50/50 / 50/50 | 50/50 / 50/50 | 50/50 / 50/50 | 50/50 / 50/50 | 50/50 / 50/50 | dicatat (LULUS) |
+
+Nilai sel: oracle / Karat.
 
 **K19 (penutupan K15)**, diukur Gerbang 4 di jendela yang sama untuk kedua sisi, `DIFFTEST_PARALLEL_WARMUP=0`, P1 50
 request; oracle: `flush_oracle_cache` sebelum tiap run (cache Redis dan ClientCache worker kosong); Karat: `karat
@@ -377,20 +426,25 @@ bacaan: dengan antrean request setara oracle Karat sama persis (43 = 43). **K15 
 Gerbang 4, run akhir (langkah 7) untuk commit dokumen `9f4ee45` dengan tree bersih: **LULUS** ("ci: LULUS untuk
 9f4ee45").
 
-Gerbang 5, run untuk HEAD kode `38fc557` dengan tree bersih: **LULUS** ("ci: LULUS untuk 38fc557"). Run akhir Gerbang 5
-untuk commit dokumen ini (`CHANGELOG.md`, `CLAUDE.md`, `docs/m3/report.md`) dijalankan sesudah commit, dengan tree
-bersih. Sebuah commit tidak bisa memuat stempel CI-nya sendiri, jadi baris `target/ci/history.tsv` run itu dilaporkan
-Gerbang 5 ke orchestrator. Syarat K27: run itu wajib LULUS.
+Gerbang 5, semua run dengan tree bersih:
+- HEAD kode S22 `38fc557`: **LULUS** ("ci: LULUS untuk 38fc557").
+- Commit dokumen pertama `c6a2beb`: **GAGAL** ("ci: GAGAL untuk c6a2beb"), tahap `difftest` karena nondeterminisme
+  skenario (bagian 7, "Temuan integrasi Gerbang 5").
+- HEAD kode `ab56efe` (skenario `mask_restore` dipatok): **LULUS** ("ci: LULUS untuk ab56efe").
 
-| Tahap | `0e4b029` (`20261210T072122Z`, HEAD kode G4) | `9f4ee45` (`20261210T080252Z`, HEAD akhir G4) | `38fc557` (`20261210T194304Z`, HEAD kode G5) |
-| --- | --- | --- | --- |
-| oracle | 8s ok | 8s ok | 8s ok |
-| rust | 99s ok | 86s ok | 88s ok |
-| audit | 2s ok | 3s ok | 3s ok |
-| e2e-oracle | 22s ok | 22s ok | 23s ok |
-| difftest | 1016s ok | 1003s ok | 1105s ok |
-| e2e-karat | 58s ok | 58s ok | 59s ok |
-| Total tahap | 1205s | 1180s | 1286s |
+Run akhir Gerbang 5 untuk commit dokumen ini (`CHANGELOG.md`, `CLAUDE.md`, `docs/m3/report.md`) dijalankan sesudah
+commit, dengan tree bersih. Sebuah commit tidak bisa memuat stempel CI-nya sendiri, jadi baris `target/ci/history.tsv`
+run itu dilaporkan Gerbang 5 ke orchestrator. Syarat K27: run itu wajib LULUS.
+
+| Tahap | `0e4b029` (`20261210T072122Z`, HEAD kode G4) | `9f4ee45` (`20261210T080252Z`, HEAD akhir G4) | `38fc557` (`20261210T194304Z`, G5) | `c6a2beb` (`20261210T203002Z`, G5) | `ab56efe` (`20261210T205459Z`, HEAD kode G5) |
+| --- | --- | --- | --- | --- | --- |
+| oracle | 8s ok | 8s ok | 8s ok | 8s ok | 8s ok |
+| rust | 99s ok | 86s ok | 88s ok | 86s ok | 87s ok |
+| audit | 2s ok | 3s ok | 3s ok | 3s ok | 3s ok |
+| e2e-oracle | 22s ok | 22s ok | 23s ok | 23s ok | 22s ok |
+| difftest | 1016s ok | 1003s ok | 1105s ok | 1072s **GAGAL** | 1082s ok |
+| e2e-karat | 58s ok | 58s ok | 59s ok | 60s ok | 59s ok |
+| Total tahap | 1205s | 1180s | 1286s | 1252s | 1261s |
 
 Di dalam `difftest` `9f4ee45`: self-check 358/358 (3622 PASS); oracle vs Karat 358 skenario, 351 bergerbang lulus, 0
 gagal, 7 di atas gerbang; segmen L7-04 10/10 LULUS; dbdiff penuh LULUS; P1 50/50 / 50/50, P2 43/50 / 47/50, P3 10/50 /
@@ -405,6 +459,22 @@ Di dalam `difftest` `38fc557` (Gerbang 5), oracle / Karat, semua `ok`:
 - Segmen L7-04 10/10 LULUS; dbdiff penuh LULUS.
 - Paralel: P1 50/50 / 50/50, P2 43/50 / 43/50, P3 9/50 / 7/50, P4 50/50 / 50/50.
 - Roundtrip LULUS: 17 tabel berubah, `get_doc` 455 dokumen.
+
+Di dalam `difftest` `c6a2beb` (GAGAL):
+- Self-check 371/371.
+- Oracle vs Karat: 371 skenario, 362 bergerbang lulus, **2 gagal** (`desk/savedocs_errors` dan `write/perm/mask_restore`),
+  7 di atas gerbang; langkah 3750 PASS / 40 FAIL / 16 DEV.
+- Segmen L7-04 9/10 LULUS (segmen sebelum reset `write/perm/share_write` GAGAL karena `mask_restore`); dbdiff penuh
+  akhir LULUS.
+- P1–P4 `ok`; roundtrip LULUS.
+
+Di dalam `difftest` `ab56efe` (LULUS):
+- Self-check 371/371 (3705 PASS), property 200/200.
+- Oracle vs Karat: 364 bergerbang lulus, 0 gagal, 7 di atas gerbang; langkah 3754 PASS / 36 FAIL / 16 DEV.
+- Property 1000/1000.
+- Segmen L7-04 10/10 LULUS; dbdiff penuh LULUS.
+- Paralel (oracle / Karat): P1 50/50 / 50/50, P2 50/50 / 43/50, P3 13/50 / 7/50, P4 50/50 / 50/50.
+- Roundtrip LULUS: 17 tabel, `get_doc` 455 dokumen.
 
 ## 11. Isu terbuka
 
@@ -463,8 +533,21 @@ Di dalam `difftest` `38fc557` (Gerbang 5), oracle / Karat, semua `ok`:
     menghapusnya di akhir. Bila run terputus di tengah, sisanya perlu dibersihkan. Sisa `1-…` juga membuat langkah
     `parent_kt_tree: true` (name = 1 numerik, tanpa `ORDER BY`) tidak deterministik terhadap oracle hidup.
   - Pemulihan menghapus semuanya.
+- **Nama hash yang seluruhnya angka tidak ditokenkan normalizer difftest** (temuan integrasi Gerbang 5, bagian 7):
+  - `normalize.rs:is_hash_like` mewajibkan huruf, jadi nama `make_autoname("hash")` yang kebetulan seluruhnya digit
+    (contoh `4818540434`) dibandingkan literal, dan pemetaan `<Hn>` langkah sesudahnya bergeser.
+  - Skenario yang terkena: semua yang membuat dokumen bernama hash dan mencetak namanya. Contohnya `desk/savedocs_errors`
+    di CI `c6a2beb` `20261210T203002Z`.
+  - Peluangnya kecil per nama, tetapi tidak nol per run CI (ratusan nama hash per run, dan dalam jendela waktu yang
+    awalan `_get_timestamp_prefix`-nya angka).
+  - Usul untuk pemilik harness (M4): kenali string 10 digit sebagai hash hanya bila posisi yang sama di sisi lain berisi
+    nama hash ber-huruf, atau bila nilainya `name` dokumen yang baru dibuat langkah itu. Perubahan ini perlu uji yang
+    membuktikan angka 10 digit asli (epoch, `_version_number`) tetap dibandingkan literal. Gerbang 5 tidak mengubah
+    harness.
+  - Sampai diperbaiki, CI yang gagal hanya karena pola ini dicatat terbuka seperti di sini. Bukti kodenya diambil dari
+    run ulang dengan kode yang sama.
 - **Pemulihan dan pembersihan Gerbang 5**: pelanggaran counter `''` oleh S22 (12 -> 22, bagian 7) dipulihkan.
-  - Setelah run berpemulihan Gerbang 5 dan sebelum commit dokumen, `restore_oracle` memberi: `kto-admin-4` "Owned
+  - Setelah run berpemulihan atas `38fc557` dan sebelum commit dokumen pertama (`c6a2beb`), `restore_oracle` memberi: `kto-admin-4` "Owned
     admin 4", `ktt-shared-1` "Types shared 1", counter `''` 12, `KT-` 2, `KTS-` 7, `tabSeries` 4 baris, ping 200.
   - Tidak ada dokumen `research-*` di 27 tabel yang diperiksa (tabel `tabKT*`, `tabSeries`, `tabDeleted Document`,
     `tabComment`, `tabVersion`, `tabToDo`, `tabNote`).
