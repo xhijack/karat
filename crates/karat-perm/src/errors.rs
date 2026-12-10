@@ -107,24 +107,71 @@ fn raise_no_permission_to(
     parenttype: Option<&str>,
     ptype: &str,
 ) -> FrappeError {
-    let (doctype, name) = match parenttype {
-        Some(p) => (
-            p.to_owned(),
-            doc.get("parent")
-                .filter(|v| !v.is_null())
-                .map(crate::sql::py_str),
-        ),
-        None => (
-            doc.doctype.clone(),
-            doc.get("name")
-                .filter(|v| !v.is_null())
-                .map(crate::sql::py_str),
-        ),
-    };
-    ctx.flags.error_message = Some(format!(
-        "You need the '{ptype}' permission on {} {} to perform this action.",
-        bold(&doctype),
-        name.unwrap_or_default()
-    ));
+    ctx.flags.error_message = Some(no_permission_message(doc, parenttype, ptype));
     permission_error()
+}
+
+/// Teks `flags.error_message` `raise_no_permission_to`: `.format(_(perm_type), frappe.bold(_(doctype)), name or "")`
+/// (`frappe/model/document.py`), jadi nama falsy (`None`, `0`, `0.0`, `False`, `""`) menjadi teks kosong (temuan
+/// review L1a-23); child memakai `parent` induk.
+fn no_permission_message(doc: &Document, parenttype: Option<&str>, ptype: &str) -> String {
+    let (doctype, name) = match parenttype {
+        Some(p) => (p.to_owned(), doc.get("parent")),
+        None => (doc.doctype.clone(), doc.get("name")),
+    };
+    let name = name
+        .filter(|v| karat_core::meta::value_truthy(Some(v)))
+        .map(crate::sql::py_str)
+        .unwrap_or_default();
+    format!(
+        "You need the '{ptype}' permission on {} {name} to perform this action.",
+        bold(&doctype)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use karat_core::Value;
+    use serde_json::json;
+
+    /// L1a-23: `name or ""` (oracle: user_perm insert KT Simple name 0 -> `... <strong>KT Simple</strong>  to perform
+    /// this action.`).
+    #[test]
+    fn nama_falsy_menjadi_kosong() {
+        for v in [
+            Value::Int(0),
+            Value::Float(0.0),
+            Value::Json(json!(false)),
+            Value::from(""),
+            Value::Null,
+            Value::Json(json!([])),
+        ] {
+            let mut d = Document::new("KT Simple");
+            d.set("name", v.clone());
+            assert_eq!(
+                no_permission_message(&d, None, "create"),
+                "You need the 'create' permission on <strong>KT Simple</strong>  to perform this action.",
+                "{v:?}"
+            );
+        }
+        let mut d = Document::new("KT Simple");
+        d.set("name", Value::Int(7));
+        assert_eq!(
+            no_permission_message(&d, None, "write"),
+            "You need the 'write' permission on <strong>KT Simple</strong> 7 to perform this action."
+        );
+        let mut c = Document::new("KT Child");
+        c.set("name", Value::from("row"));
+        c.set("parent", Value::Json(json!(false)));
+        assert_eq!(
+            no_permission_message(&c, Some("KT Parent"), "write"),
+            "You need the 'write' permission on <strong>KT Parent</strong>  to perform this action."
+        );
+        c.set("parent", Value::from("p-1"));
+        assert_eq!(
+            no_permission_message(&c, Some("KT Parent"), "write"),
+            "You need the 'write' permission on <strong>KT Parent</strong> p-1 to perform this action."
+        );
+    }
 }

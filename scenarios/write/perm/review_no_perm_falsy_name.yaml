@@ -1,0 +1,52 @@
+# Temuan review L1a-23 (K26, FR-DOC-6; tahap S22). `frappe/model/document.py:raise_no_permission_to` mengisi
+# `frappe.flags.error_message` dengan `.format(_(perm_type), frappe.bold(_(doctype)), name or "")`
+# (`utils/response.py` menyalinnya ke `_error_message`), jadi nama falsy (`0`, `0.0`, `False`) tidak tercetak. Nama
+# falsy membuat `_save` jatuh ke `insert`; user_perm (User Permission KT Simple) gagal `check_permission("create")`
+# di `has_user_permission` (`permissions.py`: `not docname`), 403 tanpa dokumen baru.
+name: write/perm/review_no_perm_falsy_name
+as: user_perm@example.com
+milestone: M3
+isolation: shared
+vars:
+  t: "e2e-${uniq}-rnpf"
+steps:
+  - name: frappe.client.insert name 0
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: KT Simple, name: 0, title: "${t}-1" } }
+    expect_same: [status, body]
+
+  - name: frappe.client.insert name 0.0
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: KT Simple, name: 0.0, title: "${t}-2" } }
+    expect_same: [status, body]
+
+  - name: frappe.client.insert name false
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: KT Simple, name: false, title: "${t}-3" } }
+    expect_same: [status, body]
+
+  - name: savedocs Save name 0
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        action: Save
+        doc: '{"doctype": "KT Simple", "name": 0, "title": "${t}-4"}'
+    expect_same: [status, body]
+
+  - name: savedocs Save name false
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        action: Save
+        doc: '{"doctype": "KT Simple", "name": false, "title": "${t}-5"}'
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "title like '${t}-%'", settle: 5000 }
