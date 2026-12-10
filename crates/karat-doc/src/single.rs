@@ -24,9 +24,12 @@ pub fn single_value(v: &Value) -> FrappeResult<Value> {
         Value::Date(_) | Value::Datetime(_) | Value::Time(_) => Value::Str(crate::pyval::cstr(v)),
         Value::Json(Json::Bool(b)) => Value::Int(i64::from(*b)),
         Value::Json(Json::String(s)) => Value::Str(s.clone()),
-        Value::Json(Json::Number(n)) => match n.as_i64() {
-            Some(i) => Value::Int(i),
-            None => Value::Float(n.as_f64().unwrap_or(0.0)),
+        // u64 tetap angka JSON: `karat_db::bind_value` mengikatnya BIGINT UNSIGNED (digit utuh di tabSingles, seperti
+        // literal MySQLdb; temuan review L1e-01).
+        Value::Json(Json::Number(n)) => match (n.as_i64(), n.is_u64()) {
+            (Some(i), _) => Value::Int(i),
+            (None, true) => v.clone(),
+            (None, false) => Value::Float(n.as_f64().unwrap_or(0.0)),
         },
         Value::Json(_) => {
             return Err(FrappeError::internal(
@@ -101,6 +104,11 @@ mod tests {
         assert_eq!(
             single_value(&Value::Json(json!(2.5))).ok(),
             Some(Value::Float(2.5))
+        );
+        // L1e-01: u64 tetap angka JSON (bind_value: BIGINT UNSIGNED), bukan float.
+        assert_eq!(
+            single_value(&Value::Json(json!(9_223_372_036_854_775_808_u64))).ok(),
+            Some(Value::Json(json!(9_223_372_036_854_775_808_u64)))
         );
         // List/dict sudah diratakan atau ditolak `db::mysqldb_args`; sisa di sini kesalahan internal.
         assert!(single_value(&Value::Json(json!([1]))).is_err());

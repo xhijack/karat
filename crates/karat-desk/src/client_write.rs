@@ -100,7 +100,22 @@ pub fn py_dict(v: &Json) -> FrappeResult<Map<String, Json>> {
 
 /// `json.loads(text)` (`JSONDecodeError` 500).
 fn json_loads(text: &str) -> FrappeResult<Json> {
-    karat_meta::user_settings::json_loads(text).map_err(FrappeError::from)
+    let v = karat_meta::user_settings::json_loads(text).map_err(FrappeError::from)?;
+    reject_big_int(text)?;
+    Ok(v)
+}
+
+/// `json.loads` stdlib (`frappe/client.py:insert/save/insert_many/...`, `frappe/desk/form/save.py:savedocs`)
+/// membaca literal integer di luar 64-bit sebagai `int` Python tepat, sedangkan serde_json memberi float (isi DB dan
+/// respons berbeda diam-diam). Literal seperti itu dijawab D-4 (temuan review L1d-02).
+pub(crate) fn reject_big_int(text: &str) -> FrappeResult<()> {
+    if let Some(lit) = karat_core::json::big_int_literal(text) {
+        // STUB S-DOC-20: literal integer di luar i64..u64 di teks `json.loads` stdlib (int Python tak terbatas).
+        return Err(FrappeError::not_implemented(format!(
+            "json.loads dengan integer di luar 64-bit ({lit})"
+        )));
+    }
+    Ok(())
 }
 
 /// Argumen `str | X`: string di-`json.loads`, selain itu apa adanya.

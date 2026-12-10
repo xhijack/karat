@@ -156,6 +156,8 @@ pub enum DeepError {
 /// 1024. Bila ada tingkat yang terlalu dalam, awalan sebelum kurung itu di-parse untuk mencari kesalahan sintaks
 /// yang lebih awal (yyjson membaca berurutan dan melaporkan yang pertama).
 pub fn loads_depth_limited(s: &str) -> Result<Json, DeepError> {
+    let normalized = normalize_neg_zero(s);
+    let s: &str = &normalized;
     let scan = scan_depth(s, ORJSON_MAX_DEPTH);
     let region = match scan.too_deep_at {
         Some(at) => &s[..at],
@@ -195,6 +197,106 @@ fn parse_on_deep_stack(s: &str) -> Result<serde_json::Result<Json>, DeepError> {
             .join()
             .map_err(|_| DeepError::Thread("thread parser JSON panik".into()))
     })
+}
+
+/// Satu literal angka JSON di posisi nilai (lihat [`number_literals`]): offset byte awal dan teksnya.
+struct NumberLiteral<'a> {
+    start: usize,
+    text: &'a str,
+}
+
+impl NumberLiteral<'_> {
+    /// Literal bilangan bulat (tanpa pecahan/eksponen): `int` di `json.loads`/`orjson.loads`.
+    fn is_integer(&self) -> bool {
+        !self.text.contains(['.', 'e', 'E'])
+    }
+}
+
+/// Literal angka di posisi nilai (awal teks, setelah `[`, `,`, atau `:` di luar string), dipindai linear tanpa
+/// memvalidasi JSON. Literal: `-` opsional lalu karakter `0-9 . e E + -` berurutan.
+fn number_literals(s: &str) -> Vec<NumberLiteral<'_>> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::new();
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut value_pos = true;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'"' => {
+                in_string = true;
+                value_pos = false;
+            }
+            b'[' | b',' | b':' => value_pos = true,
+            b' ' | b'\t' | b'\n' | b'\r' => {}
+            b'-' | b'0'..=b'9' if value_pos => {
+                let start = i;
+                i += 1;
+                while i < bytes.len()
+                    && matches!(bytes[i], b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-')
+                {
+                    i += 1;
+                }
+                out.push(NumberLiteral {
+                    start,
+                    text: &s[start..i],
+                });
+                value_pos = false;
+                continue;
+            }
+            _ => value_pos = false,
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Literal integer JSON `-0` menjadi int `0` di `json.loads` maupun `orjson.loads` (`int("-0") == 0`), sedangkan
+/// serde_json membacanya sebagai float `-0.0`. Tanda `-` diganti spasi (panjang dan posisi error lain tetap), hanya
+/// untuk literal persis `-0` di posisi nilai; `-0.0`/`-0e0` tetap float (temuan review L1d-23).
+pub fn normalize_neg_zero(s: &str) -> std::borrow::Cow<'_, str> {
+    let targets: Vec<usize> = number_literals(s)
+        .into_iter()
+        .filter(|n| n.text == "-0")
+        .map(|n| n.start)
+        .collect();
+    if targets.is_empty() {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    let mut out = s.as_bytes().to_vec();
+    for at in targets {
+        out[at] = b' ';
+    }
+    // Hanya byte ASCII `-` yang diganti spasi ASCII, jadi UTF-8 tetap sah.
+    std::borrow::Cow::Owned(String::from_utf8(out).unwrap_or_else(|_| s.to_owned()))
+}
+
+/// Literal integer pertama yang di luar rentang i64..u64 (int Python tak terbatas di `json.loads`; serde_json
+/// membacanya sebagai float). Dipakai jalur `json.loads` stdlib untuk menjawab D-4 (temuan review L1d-02).
+pub fn big_int_literal(s: &str) -> Option<&str> {
+    number_literals(s)
+        .into_iter()
+        .filter(|n| n.is_integer())
+        .find(|n| {
+            let digits = n.text.trim_start_matches('-');
+            !digits.is_empty()
+                && digits.bytes().all(|b| b.is_ascii_digit())
+                && n.text.parse::<i64>().is_err()
+                && n.text.parse::<u64>().is_err()
+        })
+        .map(|n| n.text)
 }
 
 /// Hasil [`scan_depth`].
@@ -523,6 +625,47 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use serde_json::json;
+
+    /// L1d-23: literal integer `-0` = int 0 (oracle: `orjson.loads(b'-0')` dan `json.loads('-0')` -> 0), `-0.0` tetap
+    /// float; teks dalam string dan posisi error tidak berubah.
+    #[test]
+    fn neg_zero_menjadi_int_nol() {
+        assert_eq!(orjson_loads("-0").unwrap(), serde_json::json!(0));
+        let v = orjson_loads(r#"{"a":-0,"b":-0.0,"c":"-0","d":[-0, -0e0, 1e-0],"e": -01}"#);
+        assert!(v.is_err());
+        let v = orjson_loads(r#"{"a":-0,"b":-0.0,"c":"-0","d":[-0, -0e0, 1e-0]}"#).unwrap();
+        assert_eq!(v["a"], serde_json::json!(0));
+        assert!(v["a"].is_i64() || v["a"].is_u64());
+        assert_eq!(v["b"].as_f64().map(f64::is_sign_negative), Some(true));
+        assert_eq!(v["c"], serde_json::json!("-0"));
+        assert_eq!(v["d"][0], serde_json::json!(0));
+        assert!(v["d"][1].is_f64());
+        assert_eq!(normalize_neg_zero("[\"-0\", -0]"), "[\"-0\",  0]");
+        // `-01` (nol di depan) tidak ditulis ulang: errornya tetap milik literal aslinya.
+        assert_eq!(normalize_neg_zero("[-01]"), "[-01]");
+        assert_eq!(normalize_neg_zero("{\"a\" -0}"), "{\"a\" -0}");
+    }
+
+    /// L1d-02: literal integer di luar i64..u64 (Python `int` tak terbatas) dideteksi; float dan u64 tidak.
+    #[test]
+    fn literal_int_besar() {
+        assert_eq!(
+            big_int_literal(r#"{"a": 100000000000000000000}"#),
+            Some("100000000000000000000")
+        );
+        assert_eq!(
+            big_int_literal("[-9223372036854775809]"),
+            Some("-9223372036854775809")
+        );
+        assert_eq!(
+            big_int_literal("[18446744073709551615, -9223372036854775808]"),
+            None
+        );
+        assert_eq!(
+            big_int_literal(r#"[1e20, 1.0e30, "100000000000000000000"]"#),
+            None
+        );
+    }
 
     #[test]
     fn float_orjson_dan_repr() {

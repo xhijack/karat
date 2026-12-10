@@ -521,9 +521,11 @@ fn db_param_lossy(v: &Value) -> Value {
         Value::Json(Json::Bool(b)) => Value::Int(i64::from(*b)),
         Value::Json(Json::String(s)) => Value::Str(s.clone()),
         Value::Json(Json::Null) => Value::Null,
-        Value::Json(Json::Number(n)) => match n.as_i64() {
-            Some(i) => Value::Int(i),
-            None => n.as_f64().map_or(Value::Null, Value::Float),
+        // u64 tetap angka JSON (`karat_db::bind_value`: BIGINT UNSIGNED, temuan review L1e-01).
+        Value::Json(Json::Number(n)) => match (n.as_i64(), n.is_u64()) {
+            (Some(i), _) => Value::Int(i),
+            (None, true) => v.clone(),
+            (None, false) => n.as_f64().map_or(Value::Null, Value::Float),
         },
         Value::Json(_) => Value::Str(pyval::cstr(v)),
         Value::Date(_) | Value::Datetime(_) | Value::Time(_) => Value::Str(pyval::cstr(v)),

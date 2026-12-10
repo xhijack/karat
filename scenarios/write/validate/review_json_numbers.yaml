@@ -1,0 +1,95 @@
+# Temuan review L1e-01/L1d-02 dan L1d-23 (K26, FR-DOC-3, FR-API-1; tahap S22).
+# - `model/document.py:get_valid_dict` tidak meng-cast field Data/Small Text/Text Editor, dan MySQLdb merender int
+#   Python sebagai digit (`Connection.literal`), jadi angka JSON 2^63..2^64-1 (int `orjson.loads`) tersimpan utuh di
+#   kolom teks induk maupun child, bukan teks hasil DOUBLE (`1.2345678901234567e19`).
+# - Literal integer JSON `-0` adalah int 0 di `orjson.loads` (body REST) dan `json.loads` (`savedocs`): Float ->
+#   `flt` 0.0, field Data tanpa cast -> 0, dict field JSON -> `{"a": 0}`; bukan float -0.0.
+# Body JSON mentah supaya literal tidak dinormalkan serializer. Dokumen baru dihapus di akhir; default waktu
+# KT Validate diisi eksplisit.
+name: write/validate/review_json_numbers
+as: Administrator
+milestone: M3
+isolation: shared
+vars:
+  t: "e2e-${uniq}-rjn"
+steps:
+  - name: KT Simple angka u64 di field Data dan Text Editor
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      body: '{"title": "${t}-1", "secret_note": 12345678901234567890, "notes": 9223372036854775808}'
+      headers: { Content-Type: application/json }
+    expect_same: [status, body.data.title, body.data.secret_note, body.data.notes]
+    capture: { n1: body.data.name }
+    db_check:
+      - { table: tabKT Simple, where: "title = '${t}-1'", columns: [title, secret_note, notes] }
+
+  - name: baca ulang dari DB
+    request: { method: GET, path: "/api/resource/KT Simple/${n1}" }
+    expect_same: [status, body.data.secret_note, body.data.notes]
+
+  - name: baris child angka u64
+    request:
+      method: POST
+      path: /api/resource/KT Validate
+      body: '{"title": "${t}-2", "posting_date": "2026-12-01", "posting_dt": "2026-12-01 10:00:00", "start_time": "10:00:00", "items": [{"item": 9223372036854775808}]}'
+      headers: { Content-Type: application/json }
+    expect_same: [status, body.data.title, "body.data.items[0].item"]
+    capture: { n2: body.data.name }
+    db_check:
+      - { table: tabKT Validate Row, where: "parent = '${n2}'", columns: [item] }
+
+  - name: KT Simple -0 (int 0, bukan -0.0)
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      body: '{"title": "${t}-3", "rate": -0, "notes": -0, "qty": -0}'
+      headers: { Content-Type: application/json }
+    expect_same: [status, body.data.title, body.data.rate, body.data.notes, body.data.qty]
+    capture: { n3: body.data.name }
+
+  - name: KT Types -0 di dict field JSON, Float, dan Small Text
+    request:
+      method: POST
+      path: /api/resource/KT Types
+      body: '{"name": "${t}-4", "title": "${t}-4", "json_data": {"a": -0, "b": -0.0}, "ratio": -0, "summary": -0}'
+      headers: { Content-Type: application/json }
+    expect_same: [status, body.data.json_data, body.data.ratio, body.data.summary]
+    db_check:
+      - { table: tabKT Types, where: "name = '${t}-4'", columns: [json_data, ratio, summary] }
+
+  - name: savedocs -0 lewat json.loads
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        action: Save
+        doc: '{"doctype": "KT Simple", "name": "new-kt-simple-e2erjn5", "__islocal": 1, "__unsaved": 1, "docstatus": 0, "title": "${t}-5", "rate": -0, "notes": -0}'
+    expect_same: [status, "body.docs[0].rate", "body.docs[0].notes", "body.docs[0].title"]
+    capture: { n5: "body.docs[0].name" }
+    db_check:
+      - { table: tabKT Simple, where: "title like '${t}-%'", columns: [title, rate, notes, qty, secret_note] }
+
+  - name: hapus 1
+    request: { method: DELETE, path: "/api/resource/KT Simple/${n1}" }
+    expect_same: [status, body]
+
+  - name: hapus 2
+    request: { method: DELETE, path: "/api/resource/KT Validate/${n2}" }
+    expect_same: [status, body]
+
+  - name: hapus 3
+    request: { method: DELETE, path: "/api/resource/KT Simple/${n3}" }
+    expect_same: [status, body]
+
+  - name: hapus 4
+    request: { method: DELETE, path: "/api/resource/KT Types/${t}-4" }
+    expect_same: [status, body]
+
+  - name: hapus 5
+    request: { method: DELETE, path: "/api/resource/KT Simple/${n5}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "title like '${t}-%'", settle: 5000 }
+      - { table: tabKT Types, where: "title like '${t}-%'", settle: 5000 }
+      - { table: tabKT Validate, where: "title like '${t}-%'", settle: 5000 }

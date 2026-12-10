@@ -62,7 +62,9 @@ pub async fn entries(site: &Site) -> Result<Vec<(String, String)>, CacheError> {
 
 /// `json.loads(s)` dengan error `JSONDecodeError`.
 pub fn json_loads(s: &str) -> Result<Json, MetaError> {
-    serde_json::from_str(s).map_err(|e| MetaError::Json(py_json_error(&e)))
+    // Literal `-0` = int 0 seperti `json.loads` (temuan review L1d-23); panjang teks tidak berubah.
+    let s = karat_core::json::normalize_neg_zero(s);
+    serde_json::from_str(&s).map_err(|e| MetaError::Json(py_json_error(&e)))
 }
 
 /// Pesan `JSONDecodeError` berbentuk Python (`<pesan>: line L column C (char P)`). Pesan serde_json yang umum

@@ -100,6 +100,7 @@ fn savedocs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
         let doc_text = args.str("doc").unwrap_or_default().to_owned();
         let action = args.str("action").unwrap_or_default().to_owned();
         let parsed = karat_meta::user_settings::json_loads(&doc_text)?;
+        client_write::reject_big_int(&doc_text)?;
         // `frappe.get_doc(json.loads(doc))`; action `Cancel` memuat ulang dari DB.
         let mut st = match parsed {
             Json::Object(m) if action == "Cancel" => cancel_target(ctx, m).await?,

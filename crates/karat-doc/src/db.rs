@@ -26,9 +26,12 @@ fn to_sea(v: &Value) -> FrappeResult<sea_query::Value> {
         Value::Json(Json::Bool(b)) => Q::Bool(Some(*b)),
         Value::Json(Json::String(s)) => Q::String(Some(s.clone())),
         Value::Json(Json::Null) => Q::String(None),
-        Value::Json(Json::Number(n)) => match n.as_i64() {
-            Some(i) => Q::BigInt(Some(i)),
-            None => Q::Double(n.as_f64()),
+        // int Python 2^63..2^64-1 (angka JSON u64): MySQLdb `Connection.literal(int)` = `str(int)`, jadi kolom teks
+        // menyimpan digit utuh; diikat BIGINT UNSIGNED seperti `karat_db::bind_value` (temuan review L1e-01/L1d-02).
+        Value::Json(Json::Number(n)) => match (n.as_i64(), n.as_u64()) {
+            (Some(i), _) => Q::BigInt(Some(i)),
+            (None, Some(u)) => Q::BigUnsigned(Some(u)),
+            (None, None) => Q::Double(n.as_f64()),
         },
         Value::Json(_) => {
             return Err(FrappeError::internal(
@@ -1001,6 +1004,21 @@ mod tests {
         let v = to_sea(&Value::Json(Json::Bool(true))).unwrap();
         assert_eq!(v, sea_query::Value::Bool(Some(true)));
         assert!(to_sea(&Value::Json(serde_json::json!([1]))).is_err());
+    }
+
+    /// L1e-01/L1d-02: int Python 2^63..2^64-1 diikat BIGINT UNSIGNED (digit utuh, `Connection.literal(int)`), bukan
+    /// DOUBLE; di atas u64 sudah float sejak parse.
+    #[test]
+    fn u64_jadi_bigint_unsigned() {
+        let v = to_sea(&Value::Json(serde_json::json!(
+            18_446_744_073_709_551_615_u64
+        )))
+        .unwrap();
+        assert_eq!(v, sea_query::Value::BigUnsigned(Some(u64::MAX)));
+        let v = to_sea(&Value::Json(serde_json::json!(-5))).unwrap();
+        assert_eq!(v, sea_query::Value::BigInt(Some(-5)));
+        let v = to_sea(&Value::Json(serde_json::json!(1.5))).unwrap();
+        assert_eq!(v, sea_query::Value::Double(Some(1.5)));
     }
 
     /// Kolom `db_insert` KT Simple (urutan `get_valid_fields`), seperti log oracle K13.
