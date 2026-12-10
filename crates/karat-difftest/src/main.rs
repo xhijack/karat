@@ -560,13 +560,17 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
 /// Karat bisa meninggalkan tulisan yang hanya ada di oracle (mis. `write/api/csrf_user_desk` M4: `GET /desk`
 /// user_limited mengisi `tabUser.last_known_versions` dan dokumen hanya di oracle), sehingga dbdiff skenario
 /// bergerbang sesudahnya ikut gagal. Semua skenario tetap dijalankan dan dilaporkan (Gerbang 3).
+///
+/// Kelompok di atas gerbang diurutkan stabil menurut milestone (M3 sebelum M4), dengan alasan yang sama: pada gerbang
+/// M2 (bawaan CI sebelum penutupan M3) skenario M3 `write/**` tidak lagi berjalan sesudah `csrf_user_desk` (M4).
 fn gating_first(selected: Vec<&Loaded>, gate: Option<u32>) -> Vec<&Loaded> {
     if gate.is_none() {
         return selected;
     }
-    let (mut first, rest): (Vec<_>, Vec<_>) = selected
+    let (mut first, mut rest): (Vec<_>, Vec<_>) = selected
         .into_iter()
         .partition(|l| is_gating(l.scenario.milestone(), gate));
+    rest.sort_by_key(|l| milestone_rank(l.scenario.milestone()).unwrap_or(u32::MAX));
     first.extend(rest);
     first
 }
@@ -922,9 +926,20 @@ mod tests {
             [
                 "read/a",
                 "www/c",
-                "write/api/csrf_user_desk",
                 "write/api/doc_method",
-                "write/b"
+                "write/b",
+                "write/api/csrf_user_desk"
+            ]
+        );
+        // Di atas gerbang: urut milestone, stabil (urutan path di dalam satu milestone tetap).
+        assert_eq!(
+            names(gating_first(refs.clone(), Some(1))),
+            [
+                "www/c",
+                "read/a",
+                "write/api/doc_method",
+                "write/b",
+                "write/api/csrf_user_desk"
             ]
         );
         // Tanpa gerbang (self-check, tanpa --milestone) urutan path apa adanya.

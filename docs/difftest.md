@@ -795,7 +795,9 @@ self-check `--only read/filter/ --repeat 2`, commit spesifikasi dan hasil bersam
   yang gagal terhadap Karat dapat meninggalkan tulisan yang hanya ada di oracle. Contohnya `write/api/csrf_user_desk`
   (M4): `GET /desk` user_limited mengisi `tabUser.last_known_versions` dan membuat KT Owned hanya di oracle, sehingga
   dbdiff skenario M3 sesudahnya yang menyentuh baris user_limited ikut gagal. Tidak ada skenario yang dilewati.
-  Tulisan itu tetap terlihat di dbdiff penuh setelah suite.
+  Kelompok di atas gerbang juga diurutkan stabil menurut milestone (M3 sebelum M4), sehingga pada gerbang M2 skenario
+  M3 tidak berjalan sesudah `csrf_user_desk`. Tulisan itu tetap terlihat di dbdiff penuh setelah suite (Gerbang 3:
+  `docs/m3/handoff-wave3.md` bagian 1 dan 9).
 - Langkah dengan `deviation: DEV-n` yang berbeda dilaporkan `DEV`, tidak `FAIL`, kecuali selisihnya di
   `error_shape`, body pada langkah `HEAD`, atau kesalahan penulisan langkah (path, `unordered_keys` yang menunjuk
   array). Self-check (`--self-check`) tidak memaafkan selisih apa pun: langkah ber-`deviation` wajib identik di
