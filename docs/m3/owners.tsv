@@ -256,3 +256,45 @@ S18	crates/karat-difftest/matrix/read-meta.yaml	K12: listdir_order Audit Trail (
 S15	scenarios/write/child/move_row.yaml	K3 bagian move_row (setelah S13)
 S16	crates/karat-cli/tests/stub_registry.rs	K8: gerbang KARAT_STUB_GATE
 S14	crates/karat-desk/src/form/load.rs	hanya restore_masked menjadi pub (send_updated_docs desk cancel/discard/savedocs dan respons frappe.client tulis); ditambah S14 dengan izin orchestrator
+
+# --- Gelombang 4: penugasan orchestrator 10 Desember 2026 (docs/m3/handoff-keputusan.md "Adendum orchestrator 3") ---
+S15	crates/karat-difftest/src/*	K17 (dbdiff penuh setelah kelompok bergerbang), K18 (pool Karat difftest)
+S15	crates/karat-difftest/tests/*	K17, K18
+S15	crates/karat-cli/src/main.rs	K18: env KARAT_DB_MAX_CONNECTIONS untuk karat serve
+S15	crates/karat-http/src/state.rs	K18: hanya bila perlu untuk meneruskan db_max_connections
+S15	scripts/difftest.sh	K18
+S15	scripts/harness.sh	K18: hanya bila perlu
+S15	scripts/ci.sh	K18: pool Karat tahap difftest (bukan KARAT_MILESTONE)
+S15	scenarios/read/getpage_desktop.yaml	K21: hanya anotasi listdir_order
+S15	scenarios/desk/after_desk_load.yaml	K21: hanya anotasi listdir_order
+S15	docs/deviations.md	K4: hanya baris DEV-25
+S15	docs/difftest.md	K17, K18, K19
+S15	crates/karat-meta/src/*	K19: hanya bila bacaan dingin melanggar M3-D5
+S15	crates/karat-doc/src/lifecycle.rs	K19: hanya bila bacaan dingin melanggar M3-D5
+S19	scenarios/write/errors/*	K20: skenario jalur error per pintu masuk (subdirektori baru)
+S19	crates/karat-desk/src/*	K20: perbaikan bila skenario gagal di Karat
+S19	crates/karat-desk/src/*/*	K20
+S19	crates/karat-doc/src/*	K20: perbaikan bila skenario gagal di Karat (bukan lifecycle.rs selama S15 memegangnya untuk K19)
+S19	crates/karat-doc/src/*/*	K20
+S19	crates/karat-perm/src/*	K20
+S19	crates/karat-http/src/*	K20
+S16	crates/karat-doc/src/links.rs	K8: hanya komentar STUB S-DOC-04 -> S-DOC-16
+S16	crates/karat-auth/src/login.rs	K8: hanya komentar STUB S-AUTH-09
+S16	docs/m3/validation.md	dokumen basi (handoff-wave3 bagian 10)
+S16	docs/m3/lifecycle.md	dokumen basi
+S16	docs/adr/0003-stub-m1-melewati-m4.md	K9: tabel registri bila bergeser
+S20	crates/karat-doc/*	K22: perbaikan temuan review
+S20	crates/karat-perm/*	K22
+S20	crates/karat-meta/*	K22
+S20	crates/karat-core/*	K22
+S20	scenarios/write/*	K22: hanya file baru review_*.yaml
+S20	docs/deviations.md	K22: hanya baris DEV baru/berubah karena perbaikan
+S21	crates/karat-desk/*	K22: perbaikan temuan review
+S21	crates/karat-http/*	K22
+S21	crates/karat-auth/*	K22
+S21	crates/karat-db/*	K22
+S21	crates/karat-jobs/*	K22
+S21	crates/karat-cli/src/*	K22
+S21	scenarios/write/*	K22: hanya file baru review_*.yaml
+S21	docs/deviations.md	K22: hanya baris DEV baru/berubah karena perbaikan
+G4	*	Gerbang 4 (penutupan M3 = S16 penutupan): integrasi, KARAT_MILESTONE=M3, ci full, report.md; ditambah G4 dengan izin orchestrator

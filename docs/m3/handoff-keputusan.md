@@ -441,3 +441,107 @@ Saat gelombang 3 terputus batas pemakaian, oracle hidup memuat perubahan pada **
   - Data `e2e-`/`research-` hanya boleh berupa dokumen **baru** milik tahapmu. Tidak boleh berupa judul baru pada
     dokumen seed.
   - Uji skenario semacam itu hanya terhadap Karat-mu dengan DB pristine pribadi (handoff-wave2 bagian 3 "Catatan pakai").
+
+## Adendum orchestrator 3: keputusan isu Gerbang 3 dan penugasan gelombang 4 (10 Desember 2026)
+
+Ditulis setelah [handoff-wave3.md](handoff-wave3.md) bagian 9 dan 10. Semua butir di bawah adalah keputusan
+orchestrator atas delegasi user 8 Desember 2026, berlaku final untuk M3.
+
+### K17. dbdiff penuh dan skenario di atas gerbang (S15)
+
+- **Keputusan**: opsi (a) handoff-wave3 bagian 9. Dalam run ber-`--milestone`, dbdiff penuh diambil tepat setelah
+  kelompok skenario bergerbang selesai (`gating_first` sudah mengurutkannya). Skenario di atas gerbang berjalan
+  sesudahnya. Langkah `dbdiff` milik skenario itu tetap dijalankan dan dilaporkan sebagai di luar gerbang.
+- Tanpa `--milestone` (semua skenario bergerbang), perilaku tetap: dbdiff penuh setelah semua skenario.
+- Laporan runner menyebut titik pengambilan dbdiff penuh dan jumlah skenario sesudahnya.
+- Uji unit membuktikan dua hal: skenario di atas gerbang tidak memengaruhi dbdiff penuh, dan selisih skenario
+  bergerbang tetap terdeteksi.
+
+### K18. Kesetaraan konkurensi untuk difftest (S15)
+
+- **Keputusan**: `karat serve` membaca env `KARAT_DB_MAX_CONNECTIONS`. Bila tidak di-set, bawaannya tetap
+  `karat_db::DEFAULT_MAX_CONNECTIONS` = 16; nilai tidak valid ditolak dengan error bertipe saat start.
+- Harness difftest (`scripts/difftest.sh` dan tahap difftest `scripts/ci.sh`) menjalankan Karat dengan nilai yang
+  sama dengan jumlah request serentak oracle. Nilainya `workers × threads` gunicorn oracle, saat ini 2 × 4 = 8, dibaca
+  dari proses gunicorn container bila bisa, bila tidak dari konstanta terdokumentasi.
+- Ini setelan deployment yang disetarakan, bukan deviasi perilaku, sehingga tidak ada baris DEV. Dicatat di
+  `docs/difftest.md` dan tabel perintah `CLAUDE.md`.
+- P2/P3 tetap tanpa gerbang. Angkanya dibandingkan dengan oracle di laporan.
+- **Syarat**: suite penuh (read/, desk/, auth/, write/) dan P1–P4 lulus dengan pool 8. Bila ada `acquire timeout`
+  atau kebuntuan pool, kemungkinan karena satu request memegang lebih dari satu koneksi pool sekaligus. Itu bug: telusuri
+  dan perbaiki, atau laporkan dengan path:fungsi bila di luar path S15.
+
+### K19. Penutupan K15 (meta dingin) (S15, diverifikasi Gerbang 4)
+
+- S15 mengukur P1 dingin (`DIFFTEST_PARALLEL_WARMUP=0`) terhadap Karat-nya sendiri dengan pool 8, minimal 3 run.
+  Pembanding: oracle 43/50 (Gerbang 2). Gerbang 4 mengukur kedua sisi di jendela yang sama, masing-masing minimal 3 run.
+- Bila Karat tidak lebih buruk dari oracle (rata-rata sukses Karat ≥ rata-rata oracle − 3), K15 ditutup tanpa
+  perubahan.
+- Bila lebih buruk, S15 merekam statement sebelum `getseries` pada keadaan dingin (perekam `Tx`). Rekaman itu
+  dibandingkan dengan jalur upstream (`frappe.get_meta` saat cache kosong di dalam transaksi request).
+  - Bila Karat membaca tabel atau baris yang tidak dibaca upstream sebelum `getseries`, itu pelanggaran M3-D5:
+    perbaiki.
+  - Bila bacaannya setara, K15 ditutup tanpa perubahan dan angkanya dicatat di `docs/m3/report.md`.
+  - Loader meta lewat koneksi lepas **tidak** dipakai di M3, karena hasilnya akan lebih baik dari upstream dan
+    menjadi deviasi tanpa alasan keamanan.
+
+### K20. Celah jalur error per pintu masuk (S19, baru)
+
+- Pemilik skenario: `scenarios/write/errors/` (subdirektori baru, acceptance butir 2). Nama file
+  `<jalur>_<pintu>.yaml`.
+- Target: semua sel "Celah" di tabel handoff-wave3 bagian 9:
+  - Link tidak valid: lewat `frappe.client` insert/save/set_value, ditambah user terbatas di pintu mana pun.
+  - Duplikat: lewat REST v2, ditambah user terbatas.
+  - Konflik `modified`: lewat REST v2 PATCH basi, ditambah user terbatas lewat v1, v2, dan `frappe.client`.
+  - `docstatus` ilegal: lewat v2 dan `frappe.client` oleh user terbatas.
+- Setiap skenario `isolation: shared` dan hanya membuat dokumen baru `e2e-${uniq}-…`. Tidak memakai DocType yang
+  menaikkan counter bawaan (pakai `name` eksplisit, hash, atau prompt), tidak menyentuh seed, dan lulus self-check
+  oracle hidup tanpa pemulihan.
+- Bila Karat gagal, S19 memperbaiki kodenya (crate `karat-desk`, `karat-doc`, `karat-perm`, `karat-http`) mengikuti
+  upstream.
+
+### K21. Anotasi `listdir_order` sisa (S15)
+
+`scenarios/read/getpage_desktop.yaml` dan `scenarios/desk/after_desk_load.yaml` mendapat anotasi `listdir_order`
+(pola K12) untuk halaman desktop dari `os.listdir`. Hanya anotasi; isi pembanding tidak dilonggarkan.
+
+### K22. Review adversarial M3 dan perbaikan (S20, S21)
+
+- Kode M3 (`git diff 5cca9ae HEAD -- crates/`) direview lewat beberapa lensa: lifecycle/validasi/penamaan;
+  hapus/backlinks/Version/format; handler tulis; keamanan izin tulis; transaksi/konkurensi/pemetaan error; aturan
+  repo; mutu skenario. Setiap temuan diverifikasi skeptis terhadap upstream/oracle.
+- Temuan yang terkonfirmasi dan masuk lingkup M3 diperbaiki:
+  - **S20**: `karat-doc`, `karat-perm`, `karat-meta`, `karat-core`; termasuk rapikan `ops.rs:check_if_latest`.
+  - **S21**: `karat-desk`, `karat-http`, `karat-auth`, `karat-db`, `karat-jobs`, `karat-cli/src`.
+- Perbaikan yang teramati dari luar dimulai dari skenario difftest baru: file baru `review_*.yaml` di subdirektori
+  `scenarios/write/` yang relevan.
+- Temuan di luar lingkup M3 atau di atas 3× perkiraan dicatat untuk laporan, tidak diperbaiki.
+- Temuan dokumen ditangani Gerbang 4.
+
+### K23. Penutupan (Gerbang 4 = S16 penutupan)
+
+- S16 tahap dokumen (berjalan di gelombang 4): K8, K10/K16, dan dokumen basi handoff-wave3 bagian 10.
+  - Dokumen basi: `validation.md`, `lifecycle.md`, `upstream-map.md`, `interfaces.md:379/413`.
+  - Draf `CHANGELOG.md` M3.
+  - Status `CLAUDE.md` "M3 sedang ditutup".
+  - Pindahkan komentar `STUB S-DOC-04` di `links.rs` dan `S-AUTH-09` di `login.rs` sesuai K8.
+- Gerbang 4 menjalankan sisanya sebagai satu-satunya agen:
+  - `KARAT_MILESTONE=M3` di `scripts/ci.sh`;
+  - `KARAT_STUB_GATE`;
+  - `scripts/ci.sh full` gerbang M3 untuk HEAD akhir;
+  - suite `write/` berpemulihan dua kali;
+  - P1–P4 dan K19 kedua sisi;
+  - roundtrip terhadap `karat_difftest`;
+  - `docs/m3/report.md` (K9);
+  - status akhir `CLAUDE.md`;
+  - pemulihan seed oracle;
+  - pembersihan, termasuk `DROP USER` `karat_m3*` yang dibuat `karat-env.sh`. Bila ditolak, laporkan.
+
+### K24. Larangan gelombang 4 (mengikat)
+
+- Hanya Gerbang 4 yang boleh menjalankan uji berpemulihan (`scripts/ci.sh full`, `DIFFTEST_RESTORE=all`,
+  `scripts/e2e-karat.sh`), skenario `isolation: reset` terhadap oracle, dan uji paralel terhadap oracle.
+- Tahap lain hanya memakai Karat pribadinya. Oracle hanya untuk baca dan dokumen baru `e2e-`/`research-`
+  (Adendum 2).
+- Agen review hanya membaca kode, menjalankan uji unit, dan memeriksa oracle lewat bench console yang di-rollback atau
+  dokumen `research-` baru.
