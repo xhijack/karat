@@ -87,12 +87,56 @@ steps:
       json: { method: submit, dt: KT Ref Doc, dn: { a: 1 } }
     expect_same: [status, error_shape, body]
 
+  # `dn` int diikat sebagai angka (`WHERE name = 12345678901`) dan MariaDB membandingkan nama varchar secara numerik.
+  # Angka 11 digit berakhiran 1 tidak bisa sama dengan nama hash 10 karakter (b32hex tanpa titik; awalan `<digit>e<exp>`
+  # pun butuh mantisa 11 digit), jadi langkah ini tidak bergantung pada nama acak yang kebetulan berawalan digit
+  # (temuan Gerbang 4 M3: `dn: 5` cocok dengan nama `5qea…` di oracle).
   - name: v1 dn int tidak ada (404)
     request:
       method: POST
       path: /api/method/run_doc_method
-      json: { method: submit, dt: KT Ref Doc, dn: 5 }
+      json: { method: submit, dt: KT Ref Doc, dn: 12345678901 }
     expect_same: [status, error_shape, body]
+
+  # Jalur cepat `Document.load_from_db` (`model/document.py`, `isinstance(self.name, str | int)`): SQL mentah
+  # `SELECT * FROM tab WHERE name = %s` tanpa `ORDER BY`, lalu `d[0]`. Dua nama berawalan angka yang sama cocok; yang
+  # dimuat (lalu di-submit) adalah baris pertama urutan pindai tabel (urutan kunci primer, `...a`), bukan yang terbaru
+  # (`...b`, yang akan dipilih `get_value` ber-`ORDER BY creation DESC`). Angkanya dirakit seperti
+  # write/delete/review_items_int_join: digit pid `${uniq}` dan mikrodetik `creation` dokumen pembantu (disamarkan
+  # `<US>`), berawalan 7, 12 digit (di bawah 2^53).
+  - name: KT Ref Doc pembantu, sumber digit nama angka
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json: { title: "${t}-h" }
+    expect_same: [status, body]
+    capture:
+      pd: { path: body.data.title, regex: 'e2e-[0-9]{10}([0-9]{5})' }
+      us: { path: body.data.creation, regex: '\.([0-9]{6})$', secret: US }
+
+  - name: KT Ref Doc bernama angka, terurut lebih dulu dan lebih lama
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json: { name: "7${pd}${us}a", title: "${t}-na" }
+    expect_same: [status, body]
+
+  - name: KT Ref Doc bernama angka, terurut belakangan dan lebih baru
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json: { name: "7${pd}${us}b", title: "${t}-nb" }
+    expect_same: [status, body]
+
+  - name: v1 dn int cocok dua nama (baris pertama urutan pindai yang di-submit)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Content-Type: application/json }
+      body: '{"method": "submit", "dt": "KT Ref Doc", "dn": 7${pd}${us}}'
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name like '7${pd}${us}%'", columns: [name, title, docstatus] }
 
   - name: v1 tanpa method (TypeError)
     request:

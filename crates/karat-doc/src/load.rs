@@ -44,10 +44,13 @@ pub async fn get_doc(
     get_doc_by(ctx, doctype, &Value::from(name), for_update).await
 }
 
-/// [`get_doc`] dengan `name` apa adanya (`str | int`). `load_from_db` memanggil `frappe.db.get_value(doctype,
-/// name, "*", for_update=...)`: `SELECT * ... WHERE name=<nilai> ORDER BY creation DESC LIMIT 1`
-/// (`database.py:get_values`, `order_by` default menjadi `creation`). Nama int diikat sebagai angka, jadi MariaDB
-/// membandingkan secara numerik seperti oracle (`3` cocok dengan `3vgnpo020g`; baris terbaru dipilih).
+/// [`get_doc`] dengan `name` apa adanya. `Document.load_from_db` (`model/document.py`) punya jalur cepat untuk
+/// `isinstance(self.name, str | int)`: SQL mentah `SELECT * FROM tab WHERE name = %s [FOR UPDATE]` tanpa `ORDER BY`
+/// maupun `LIMIT`, lalu `d[0]`. Nama int diikat sebagai angka, jadi MariaDB membandingkan secara numerik seperti oracle
+/// (`5` cocok dengan nama hash `5qea1m0o4c` dan `5vgn…`); indeks `name` tidak dipakai untuk perbandingan itu, sehingga
+/// baris pertama adalah urutan pindai tabel MariaDB yang sama di kedua sisi, bukan baris terbaru. Tipe lain lewat
+/// `frappe.db.get_value(doctype, filters=name, fieldname="*")`: `ORDER BY creation DESC LIMIT 1`
+/// (`database.py:get_values`, `order_by` default menjadi `creation`).
 pub async fn get_doc_by(
     ctx: &mut Ctx,
     doctype: &str,
@@ -77,8 +80,13 @@ pub async fn get_doc_by(
         init_valid_columns(&mut doc, &meta);
         fix_numeric_types(&mut doc, &meta);
     } else {
+        // Jalur cepat `str | int` tanpa urutan; jalur `get_value` untuk tipe lain.
+        let order = match name {
+            Value::Str(_) | Value::Int(_) => "",
+            _ => " ORDER BY `creation` DESC LIMIT 1",
+        };
         let sql = format!(
-            "SELECT * FROM {} WHERE `name` = ? ORDER BY `creation` DESC LIMIT 1{}",
+            "SELECT * FROM {} WHERE `name` = ?{order}{}",
             karat_db::quote_ident(&karat_db::table_name(&meta.name)),
             if for_update { " FOR UPDATE" } else { "" }
         );

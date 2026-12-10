@@ -274,10 +274,13 @@ async fn getpage_desktop_dengan_translation() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// DOC-10: `getdoc(name: str | int)` mengikat int sebagai angka (`WHERE name=3 ORDER BY creation DESC LIMIT 1`,
-/// `database.py:get_values`), sehingga MariaDB membandingkan nama secara numerik: `3` cocok dengan nama berawalan
-/// `3` lalu huruf, dan baris terbaru dipilih (diamati di oracle: `3` -> `3vgnpo020g`). Float bulat dan bool
-/// menjadi int lebih dulu (pydantic). String `"3"` tetap perbandingan teks.
+/// DOC-10: `getdoc(name: str | int)` memuat lewat jalur cepat `Document.load_from_db` (`model/document.py`,
+/// `isinstance(self.name, str | int)`): `SELECT * FROM tab WHERE name = 734190265` tanpa `ORDER BY`, lalu `d[0]`.
+/// Int diikat sebagai angka, jadi MariaDB membandingkan nama secara numerik (indeks `name` tidak terpakai): nama
+/// berawalan angka itu lalu huruf cocok, dan baris pertama urutan pindai tabel (urutan kunci primer) yang dipilih,
+/// bukan baris terbaru (temuan Gerbang 4 M3: `run_doc_method` dengan `dn` int). Float bulat dan bool menjadi int lebih
+/// dulu (pydantic). String `"734190265"` tetap perbandingan teks. Angka dan awalan nol dipilih supaya tidak ada nama
+/// hash lain di DB uji yang cocok atau terurut lebih dulu.
 #[tokio::test]
 async fn getdoc_name_int_dibandingkan_numerik() {
     let Some(mut ctx) = ctx().await else {
@@ -287,10 +290,11 @@ async fn getdoc_name_int_dibandingkan_numerik() {
     let insert = "INSERT INTO `tabKT Simple` (`name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, \
                   `idx`, `title`) VALUES (?, ?, ?, 'Administrator', 'Administrator', 0, 0, ?)";
     for (name, ts) in [
-        // `creation` di masa depan: baris uji selalu yang terbaru di antara nama lain yang cocok numerik.
-        ("3misclama1", "2099-01-01 00:00:00.000000"),
-        ("3miscbaru1", "2099-01-02 00:00:00.000000"),
-        ("1miscsatu1", "2099-01-03 00:00:00.000000"),
+        // Nama yang terurut lebih dulu justru yang lebih lama: `ORDER BY creation DESC` akan memilih `...b`.
+        ("734190265a", "2000-01-01 00:00:00.000000"),
+        ("734190265b", "2099-01-02 00:00:00.000000"),
+        ("00000001ma", "2000-01-01 00:00:00.000000"),
+        ("00000001mb", "2099-01-03 00:00:00.000000"),
     ] {
         exec(
             &mut ctx,
@@ -315,9 +319,12 @@ async fn getdoc_name_int_dibandingkan_numerik() {
         let docs = ctx.response.get("docs").cloned();
         (out, docs.map(|d| d[0]["name"].clone()))
     };
-    assert_eq!(getdoc(json!(3)).await.1, Some(json!("3miscbaru1")));
-    assert_eq!(getdoc(json!(3.0)).await.1, Some(json!("3miscbaru1")));
-    assert_eq!(getdoc(json!(true)).await.1, Some(json!("1miscsatu1")));
-    assert_eq!(getdoc(json!("3")).await, (Some(json!([])), None));
+    assert_eq!(getdoc(json!(734190265)).await.1, Some(json!("734190265a")));
+    assert_eq!(
+        getdoc(json!(734190265.0)).await.1,
+        Some(json!("734190265a"))
+    );
+    assert_eq!(getdoc(json!(true)).await.1, Some(json!("00000001ma")));
+    assert_eq!(getdoc(json!("734190265")).await, (Some(json!([])), None));
     ctx.db.rollback_and_chain().await.unwrap();
 }
