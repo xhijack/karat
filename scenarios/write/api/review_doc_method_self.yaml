@@ -1,0 +1,82 @@
+# Temuan review L3-05 (K22, FR-API-1, FR-API-2; tahap S20). `frappe/api/v1.py:execute_doc_method` dan
+# `frappe/api/v2.py:execute_doc_method` memanggil `doc.run_method(method, **frappe.form_dict)`, dengan signature
+# `model/document.py:Document.run_method(self, method, *args, **kwargs)`. Binding argumen CPython memeriksa kwargs
+# menurut urutannya: key pertama yang sama dengan parameter posisi yang sudah terisi (`self` atau `method`) menjadi
+# `TypeError: Document.run_method() got multiple values for argument '<key>'`, sebelum badan method berjalan. Key
+# lain yang lebih dulu tidak ikut dilaporkan (mereka masuk `**kwargs`). KT Ref Doc: submittable, nama hash; dokumen
+# tetap draft karena semua langkah gagal, lalu dihapus.
+name: write/api/review_doc_method_self
+as: Administrator
+milestone: M3
+isolation: shared
+headers: { Accept: application/json }
+vars: { t: "e2e-${uniq}-rdms" }
+steps:
+  - name: buat draft
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json: { title: "${t}-1" }
+    expect_same: [status, body]
+    capture: { n1: body.data.name }
+
+  - name: v2 POST method submit dengan self
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc/${n1}/method/submit
+      json: { self: 1 }
+    expect_same: [status, body, raw]
+
+  - name: v2 POST self setelah key lain
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc/${n1}/method/submit
+      json: { x: 1, self: 1 }
+    expect_same: [status, body, raw]
+
+  - name: v2 POST self sebelum method
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc/${n1}/method/submit
+      json: { self: 1, method: 2 }
+    expect_same: [status, body, raw]
+
+  - name: v2 POST method sebelum self
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc/${n1}/method/submit
+      json: { method: 2, self: 1 }
+    expect_same: [status, body, raw]
+
+  - name: v2 GET self lewat query string
+    request:
+      method: GET
+      path: /api/v2/document/KT Ref Doc/${n1}/method/cancel
+      query: { self: "1" }
+    expect_same: [status, body, raw]
+
+  - name: v1 POST run_method submit dengan self
+    request:
+      method: POST
+      path: /api/resource/KT Ref Doc/${n1}
+      json: { run_method: submit, self: 1 }
+    expect_same: [status, body, raw]
+
+  - name: v1 POST self setelah key lain (form)
+    request:
+      method: POST
+      path: /api/resource/KT Ref Doc/${n1}
+      form: { run_method: discard, y: "2", self: "1" }
+    expect_same: [status, body, raw]
+
+  - name: dokumen masih draft
+    request:
+      method: GET
+      path: /api/resource/KT Ref Doc/${n1}
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n1}'", columns: [name, title, docstatus, modified] }
+
+  - name: bersihkan
+    request: { method: DELETE, path: "/api/v2/document/KT Ref Doc/${n1}" }
+    expect_same: [status, body]

@@ -199,9 +199,10 @@ pub enum RunResult {
 /// `Document.run_method(method, **kwargs)` (`model/document.py` 1562–1584) untuk method `Document` yang
 /// di-whitelist dan sudah di-port: `submit`, `cancel` (mengembalikan `self`), `discard` (`None`).
 ///
+/// - binding argumen lebih dulu ([`run_method_binding_error`]): kwargs `self`/`method` bentrok dengan parameter
+///   posisi `run_method`;
 /// - `method` diawali `_` -> `Exception`;
-/// - kwargs: `**kwargs` yang memuat `method` bentrok dengan parameter posisi `run_method`; key lain ditolak method
-///   tanpa parameter (`Document.submit() got an unexpected keyword argument ...`);
+/// - key kwargs lain ditolak method tanpa parameter (`Document.submit() got an unexpected keyword argument ...`);
 /// - `Document.hook`: `doc_events[doctype][method]` + `doc_events["*"][method]`, lalu `run_notifications`,
 ///   `run_webhooks`, `run_server_script_for_doc_event`, `run_automations` (untuk nama method selain event hanya
 ///   Notification `Method` yang bisa aktif: pagar konfigurasi aktif seperti `dispatch::run_method`).
@@ -211,16 +212,13 @@ pub async fn run_method_on(
     method: &str,
     kwargs: Map<String, Json>,
 ) -> FrappeResult<RunResult> {
+    if let Some(err) = run_method_binding_error(&kwargs) {
+        return Err(err);
+    }
     if method.starts_with('_') {
         return Err(FrappeError::new(
             ExcType::Exception,
             "Run method is for hooks, avoid usage on internal methods",
-        ));
-    }
-    if kwargs.contains_key("method") {
-        return Err(FrappeError::new(
-            ExcType::TypeError,
-            "Document.run_method() got multiple values for argument 'method'",
         ));
     }
     if !matches!(method, "submit" | "cancel" | "discard") {
@@ -279,6 +277,21 @@ pub async fn run_method_on(
         ));
     }
     Ok(out)
+}
+
+/// Binding argumen CPython untuk `doc.run_method(method, **kwargs)` (signature `model/document.py:
+/// Document.run_method(self, method, *args, **kwargs)`, temuan review L3-05): `self` dan `method` sudah terisi
+/// secara posisi, jadi key kwargs **pertama** menurut urutannya yang sama dengan salah satunya menjadi
+/// `TypeError: Document.run_method() got multiple values for argument '<key>'` sebelum badan method berjalan. Key
+/// lain (termasuk yang lebih dulu) masuk `**kwargs` dan tidak dilaporkan di sini.
+pub fn run_method_binding_error(kwargs: &Map<String, Json>) -> Option<FrappeError> {
+    let key = kwargs
+        .keys()
+        .find(|k| matches!(k.as_str(), "self" | "method"))?;
+    Some(FrappeError::new(
+        ExcType::TypeError,
+        format!("Document.run_method() got multiple values for argument '{key}'"),
+    ))
 }
 
 /// Kontrak `interfaces.md` bagian 9: [`run_method_on`] dengan dokumen itu sendiri diserialisasi
@@ -396,6 +409,31 @@ fn same_datetime(a: Option<PyDatetime>, b: Option<PyDatetime>) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn binding(kwargs: Json) -> Option<String> {
+        let Json::Object(map) = kwargs else {
+            panic!("bukan objek");
+        };
+        run_method_binding_error(&map).map(|e| {
+            assert_eq!(e.exc, ExcType::TypeError);
+            e.message
+        })
+    }
+
+    #[test]
+    fn binding_run_method_key_bentrok_pertama() {
+        let msg = |k: &str| format!("Document.run_method() got multiple values for argument '{k}'");
+        assert_eq!(binding(json!({})), None);
+        assert_eq!(binding(json!({"x": 1, "y": 2})), None);
+        assert_eq!(binding(json!({"self": 1})), Some(msg("self")));
+        assert_eq!(binding(json!({"x": 1, "self": 1})), Some(msg("self")));
+        assert_eq!(
+            binding(json!({"method": 2, "self": 1})),
+            Some(msg("method"))
+        );
+        assert_eq!(binding(json!({"self": 1, "method": 2})), Some(msg("self")));
+        assert_eq!(binding(json!({"y": 0, "method": "x"})), Some(msg("method")));
+    }
 
     #[test]
     fn pesan_tidak_bisa_dipanggil() {
