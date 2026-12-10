@@ -420,7 +420,8 @@ pub(crate) fn to_timedelta(value: &Value) -> FrappeResult<Value> {
     }
 }
 
-/// `cast_fieldtype(fieldtype, value)` (`utils/data.py`).
+/// `cast_fieldtype(fieldtype, value)` (`utils/data.py`). Dipakai `_sync_autoname_field` dan update after submit
+/// (`Document.get_value` -> `Document.cast`, [`crate::docstatus`]).
 pub fn cast_fieldtype(ctx: &Ctx, fieldtype: &str, value: &Value) -> FrappeResult<Value> {
     Ok(match fieldtype {
         "Currency" | "Float" | "Percent" => Value::Float(num::flt(value)),
@@ -428,25 +429,33 @@ pub fn cast_fieldtype(ctx: &Ctx, fieldtype: &str, value: &Value) -> FrappeResult
         "Data" | "Text" | "Small Text" | "Long Text" | "Text Editor" | "Select" | "Link"
         | "Dynamic Link" => Value::Str(py_cstr(value)),
         "Date" => getdate(ctx, value)?,
-        "Datetime" => {
-            if !pyval::truthy(value) {
-                Value::Datetime(ctx.now()?)
-            } else {
-                match get_datetime(value)? {
-                    None => Value::Null,
-                    Some(PyDatetime::Naive(dt)) => Value::Datetime(dt),
-                    Some(PyDatetime::Aware(..)) => {
-                        // STUB S-DOC-15: datetime ber-zona dari teks ISO (tidak pernah sama dengan nilai naive).
-                        return Err(FrappeError::not_implemented(
-                            "cast_fieldtype Datetime ber-zona",
-                        ));
-                    }
-                }
-            }
-        }
+        "Datetime" => match cast_datetime(value)? {
+            Some(v) => v,
+            None => Value::Datetime(ctx.now()?),
+        },
         "Time" => to_timedelta(value)?,
         _ => value.clone(),
     })
+}
+
+/// Cabang Datetime [`cast_fieldtype`] = `get_datetime(value)`: `None` hasilnya waktu sekarang (dikembalikan sebagai
+/// `None` di sini, pemanggil membaca jam `Ctx`); `""` dan nilai bukan teks (`0`, `False`, dict) lewat
+/// `is_invalid_date_string` menjadi None (temuan review L1b-21/L1d-01). Beda dengan `getdate` yang memberi hari ini
+/// untuk setiap nilai falsy.
+fn cast_datetime(value: &Value) -> FrappeResult<Option<Value>> {
+    if matches!(value, Value::Null | Value::Json(Json::Null)) {
+        return Ok(None);
+    }
+    Ok(Some(match get_datetime(value)? {
+        None => Value::Null,
+        Some(PyDatetime::Naive(dt)) => Value::Datetime(dt),
+        Some(PyDatetime::Aware(..)) => {
+            // STUB S-DOC-15: datetime ber-zona dari teks ISO (tidak pernah sama dengan nilai naive).
+            return Err(FrappeError::not_implemented(
+                "cast_fieldtype Datetime ber-zona",
+            ));
+        }
+    }))
 }
 
 /// `_sync_autoname_field()`: autoname `field:<f>` dan `name` terisi -> `<f>` = `cast(name, df)` bila berbeda.
@@ -1323,6 +1332,31 @@ mod tests {
             "TypeError: 'list' object cannot be interpreted as an integer"
         );
         assert_eq!(get_datetime(&Value::from("")).unwrap(), None);
+    }
+
+    /// L1b-21/L1d-01: `cast_fieldtype("Datetime", v)` = `get_datetime(v)`: hanya None menjadi waktu sekarang;
+    /// `""`, `0`, `False`, dict -> None (oracle: `cast_fieldtype('Datetime', '')` dan `(..., 0)` -> None).
+    #[test]
+    fn cast_datetime_falsy_bukan_none() {
+        use serde_json::json;
+        use time::macros::datetime;
+        assert_eq!(cast_datetime(&Value::Null).unwrap(), None);
+        assert_eq!(cast_datetime(&Value::Json(json!(null))).unwrap(), None);
+        for v in [
+            Value::from(""),
+            Value::Int(0),
+            Value::Json(json!(false)),
+            Value::Json(json!(true)),
+            Value::Int(5),
+            Value::Json(json!({"a": 1})),
+            Value::from("0001-01-01 00:00:00"),
+        ] {
+            assert_eq!(cast_datetime(&v).unwrap(), Some(Value::Null), "{v:?}");
+        }
+        assert_eq!(
+            cast_datetime(&Value::from("2026-12-02 09:00:00.000001")).unwrap(),
+            Some(Value::Datetime(datetime!(2026-12-02 09:00:00.000001)))
+        );
     }
 
     /// `abs(cint(value)) > max` tanpa saturasi i64.

@@ -10,8 +10,8 @@
 //! memindahkannya tanpa mengubah perilaku).
 
 use crate::flags::Action;
-use crate::validate::{self, PyDatetime};
-use crate::{DocState, Metas, num, pyval};
+use crate::validate;
+use crate::{DocState, Metas, pyval};
 use karat_core::messages::MsgPrint;
 use karat_core::pyrepr::{PyArg, py_repr_str, py_str_exc_args};
 use karat_core::{Ctx, DocMeta, Document, ExcType, FrappeError, FrappeResult, Value};
@@ -169,59 +169,10 @@ pub fn transition_is_noop(to: i64) -> bool {
     !(0..=2).contains(&to)
 }
 
-/// `cast_fieldtype(df.fieldtype, value)` (`utils/data.py:cast_fieldtype`, lewat `Document.get_value`/`cast`
-/// `model/document.py` 3656–3663) untuk nilai baru di UAS. `getdate(None)` dan
-/// `get_datetime(None)` memberi tanggal/waktu sekarang.
-fn cast_fieldtype(ctx: &Ctx, fieldtype: &str, v: &Value) -> FrappeResult<Value> {
-    Ok(match fieldtype {
-        "Currency" | "Float" | "Percent" => Value::Float(num::flt(v)),
-        "Int" | "Check" => Value::Int(num::cint(v)),
-        "Data" | "Text" | "Small Text" | "Long Text" | "Text Editor" | "Select" | "Link"
-        | "Dynamic Link" => Value::Str(pyval::cstr(v)),
-        "Date" | "Datetime" => {
-            let dt = if pyval::truthy(v) {
-                match validate::get_datetime(v)? {
-                    Some(PyDatetime::Naive(dt)) => dt,
-                    Some(PyDatetime::Aware(..)) => {
-                        // STUB S-DOC-12: datetime ber-zona di update after submit.
-                        return Err(FrappeError::not_implemented(
-                            "update_after_submit dengan datetime ber-zona",
-                        ));
-                    }
-                    None => return Ok(Value::Null),
-                }
-            } else {
-                ctx.now()?
-            };
-            if fieldtype == "Date" {
-                Value::Date(dt.date())
-            } else {
-                Value::Datetime(dt)
-            }
-        }
-        // `to_timedelta(value)`: teks `H:MM[:SS[.f]]` menjadi timedelta (sama dengan nilai TIME dari DB); bentuk
-        // lain lewat `dateutil` tetap D-4 S-DOC-15 di `validate::to_timedelta`.
-        "Time" => validate::to_timedelta(v)?,
-        _ => v.clone(),
-    })
-}
-
-/// `str(x)` Python untuk pesan UAS (`frappe.bold`): None -> `None`, float repr, timedelta `H:MM:SS`.
-fn py_str(v: &Value) -> FrappeResult<String> {
-    Ok(match v {
-        Value::Null | Value::Json(Json::Null) => "None".into(),
-        Value::Time(td) => crate::serialize::py_str_timedelta(*td),
-        Value::Json(j @ (Json::Array(_) | Json::Object(_))) => match pyval::py_repr_json(j) {
-            Some(s) => s,
-            None => {
-                // STUB S-DOC-12: repr Python list/dict non-ASCII di pesan update after submit.
-                return Err(FrappeError::not_implemented(
-                    "update_after_submit dengan repr non-ASCII",
-                ));
-            }
-        },
-        other => pyval::cstr(other),
-    })
+/// `str(x)` Python untuk pesan UAS (`frappe.bold`): None -> `None`, float repr, timedelta `H:MM:SS`, list/dict
+/// repr Python lengkap (non-ASCII tercetak bila `isprintable`, [`crate::validators::py_str`]; temuan review L1b-22).
+fn py_str(v: &Value) -> String {
+    crate::validators::py_str(v)
 }
 
 /// Satu dokumen (induk atau baris child) `_validate_update_after_submit`. `db` = `frappe.get_doc(...)` dokumen ini
@@ -256,7 +207,10 @@ fn validate_one(
             if !pyval::truthy(&cur) && !pyval::truthy(&old) {
                 continue;
             }
-            (cast_fieldtype(ctx, df.fieldtype(), &cur)?, old)
+            // `self.get_value(key)` = `Document.cast` = `cast_fieldtype(df.fieldtype, value)` (`model/document.py`
+            // 3656–3663, `utils/data.py:cast_fieldtype`): satu port dengan `_sync_autoname_field` (temuan review
+            // L1b-21/L1d-01: Datetime `""`/`0`/`False` -> None; L1b-22: teks `cstr(dict)` = repr Python).
+            (validate::cast_fieldtype(ctx, df.fieldtype(), &cur)?, old)
         };
         if pyval::py_eq(&self_value, &db_value) {
             continue;
@@ -275,8 +229,8 @@ fn validate_one(
         let msg = format!(
             "{row} Not allowed to change {} after submission from {} to {}",
             validate::bold(&label),
-            validate::bold(&py_str(&db_value)?),
-            validate::bold(&py_str(&self_value)?)
+            validate::bold(&py_str(&db_value)),
+            validate::bold(&py_str(&self_value))
         );
         return Err(ctx.throw_with(
             MsgPrint::new(msg)
@@ -342,6 +296,22 @@ pub async fn validate_update_after_submit(ctx: &mut Ctx, st: &DocState) -> Frapp
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// L1b-22: pesan UAS memakai `str(dict)` Python (repr), juga untuk teks non-ASCII yang `isprintable`.
+    #[test]
+    fn pesan_uas_repr_python() {
+        assert_eq!(
+            py_str(&Value::Json(json!({"a": 1, "b": "x"}))),
+            "{'a': 1, 'b': 'x'}"
+        );
+        assert_eq!(
+            py_str(&Value::Json(
+                json!({"a": 1, "b": "é", "c": [true, null, 1.5]})
+            )),
+            "{'a': 1, 'b': 'é', 'c': [True, None, 1.5]}"
+        );
+        assert_eq!(py_str(&Value::Null), "None");
+    }
 
     fn ds(v: Value) -> Result<i64, (ExcType, String)> {
         docstatus_from_value(&v).map_err(|e| (e.exc, e.message.clone()))
