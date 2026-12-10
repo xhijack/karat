@@ -206,30 +206,100 @@ async fn evaluate_conditions(
     conditions: &[Condition],
 ) -> FrappeResult<bool> {
     for c in conditions {
-        let mut fieldtype = meta.get_field(&c.field).map(|df| df.fieldtype().to_owned());
-        if fieldtype.is_none() && !is_standard_field(&c.field) {
+        let field = sanitize_column(&c.field)?;
+        let field = field.as_str();
+        let mut fieldtype = meta.get_field(field).map(|df| df.fieldtype().to_owned());
+        if fieldtype.is_none() && !is_standard_field(field) {
             for df in meta.table_fields(true) {
                 let Some(child) = df.options().filter(|o| !o.is_empty()) else {
                     continue;
                 };
                 let child_meta = karat_meta::get_meta(ctx, child).await?;
-                if let Some(cdf) = child_meta.get_field(&c.field) {
+                if let Some(cdf) = child_meta.get_field(field) {
                     fieldtype = Some(cdf.fieldtype().to_owned());
                     break;
                 }
             }
         }
-        let left = if c.field == "doctype" {
-            Value::from(doc.doctype.as_str())
-        } else {
-            doc.get(&c.field).cloned().unwrap_or(Value::Null)
-        };
-        if !compare(&left, &c.condition, &c.value, fieldtype.as_deref())? {
+        let left = left_value(doc, meta, field, fieldtype.as_deref())?;
+        if !compare_py(left, &c.condition, &c.value, fieldtype.as_deref())? {
             return Ok(false);
         }
     }
     Ok(true)
 }
+
+/// `cast(fieldtype, doc.get(fieldname))` sisi kiri `compare`, dengan `doc.get` = `__dict__.get` induk saat penamaan.
+fn left_value(
+    doc: &Document,
+    meta: &DocMeta,
+    field: &str,
+    fieldtype: Option<&str>,
+) -> FrappeResult<Py> {
+    if field == "doctype" {
+        return Ok(Py::Str(doc.doctype.clone()));
+    }
+    if let Some((_, ty)) = INSTANCE_ATTR_TYPES.iter().find(|(k, _)| *k == field) {
+        return Ok(Py::Other(ty));
+    }
+    if let Some(df) = meta
+        .get_field(field)
+        .filter(|df| karat_core::meta::TABLE_FIELDS.contains(&df.fieldtype()))
+    {
+        // `doc.get(table)` selalu list (`init_child_tables`), `cast("Table", list)` apa adanya (temuan review
+        // L1c-31); baris child Karat ada di `Document.children`, bukan `fields`.
+        return cast(df.fieldtype(), &Value::Json(Json::Array(Vec::new())));
+    }
+    let v = doc.get(field).cloned().unwrap_or(Value::Null);
+    Ok(match fieldtype {
+        Some(ft) => cast(ft, &v)?,
+        // `__dict__["docstatus"]` bertipe `DocStatus` (subkelas `int`, temuan review L1c-43).
+        None if field == "docstatus" => match raw(&v) {
+            Py::Num(x, "int") => Py::Num(x, "DocStatus"),
+            other => other,
+        },
+        None => raw(&v),
+    })
+}
+
+/// `utils/data.py:get_filter` -> `sanitize_column(fieldname)` (`_sanitize_column`, temuan review L1c-41):
+/// `sqlparse.format(strip_comments=True, keyword_case="lower")`, buang `#...` (MariaDB), lalu nama yang cocok
+/// `^.*[,'();\n`].*` (cabang tanpa `ifnull`) ditolak `frappe.throw("Invalid field name {0}", DataError)`.
+/// Fieldname meta selalu `[a-z0-9_]` dan tidak diubah sqlparse. Nama huruf kecil ASCII dengan karakter terlarang (tanpa
+/// spasi, komentar, atau `ifnull`) juga tidak diubah sqlparse (dicek di oracle 11 Des 2026), jadi `DataError`-nya
+/// nyata. Nama lain (huruf besar yang bisa jadi kata kunci, mis. `User` -> `user`, spasi di sekitar `;`, komentar,
+/// non-ASCII) butuh lexer dan tabel kata kunci sqlparse: D-4.
+fn sanitize_column(field: &str) -> FrappeResult<String> {
+    let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
+    if field.chars().all(plain) {
+        return Ok(field.to_owned());
+    }
+    let bad = |c: char| matches!(c, ',' | '\'' | '(' | ')' | ';' | '`');
+    if !field.contains("ifnull") && field.chars().all(|c| plain(c) || bad(c)) {
+        return Err(FrappeError::throw(
+            ExcType::DataError,
+            format!("Invalid field name {field}"),
+        ));
+    }
+    // STUB S-META-09: field kondisi Document Naming Rule di luar `[a-z0-9_]` yang bisa diubah `sqlparse.format`
+    // (kata kunci berhuruf besar, komentar, spasi, non-ASCII) atau melewati cabang `ifnull`.
+    Err(FrappeError::not_implemented(format!(
+        "kondisi Document Naming Rule atas field {field:?} (sanitize_column/sqlparse)"
+    )))
+}
+
+/// Atribut instance `Document.__dict__` induk saat `set_naming_from_document_naming_rule` yang bukan field dan bukan
+/// teks, dengan nama tipe Python-nya (diperiksa 11 Des 2026 di konsol oracle: `frappe.get_doc({...}).insert()`
+/// dihentikan di penamaan). `doc.get(field)` kondisi DNR atas key ini memberi objek itu, jadi operator urutan
+/// melempar `TypeError` dengan nama tipenya (temuan review L1c-43). `_action`, `_doc_before_save`, dan
+/// `_original_modified` sudah dipasang di `doc.fields` selama penamaan (`lifecycle::name_with_instance_attrs`).
+const INSTANCE_ATTR_TYPES: [(&str, &str); 5] = [
+    ("flags", "_dict"),
+    ("meta", "Meta"),
+    ("_table_fieldnames", "dict"),
+    ("dont_update_if_missing", "list"),
+    ("_non_computed_table_fieldnames", "dict"),
+];
 
 /// Nilai Python hasil `cast` untuk perbandingan.
 #[derive(Debug, Clone, PartialEq)]
@@ -320,8 +390,14 @@ fn cast(fieldtype: &str, v: &Value) -> FrappeResult<Py> {
     Ok(match fieldtype {
         "Currency" | "Float" | "Percent" => Py::Num(num::flt(v), "float"),
         "Int" | "Check" => Py::Num(num::cint(&sbool(v)) as f64, "int"),
+        // `cstr(v)` = `str(v)`: list/dict dirender `repr` Python, bukan JSON (temuan review L1c-44).
         "Data" | "Text" | "Small Text" | "Long Text" | "Text Editor" | "Select" | "Link"
-        | "Dynamic Link" => Py::Str(pyval::cstr(v)),
+        | "Dynamic Link" => match v {
+            Value::Json(j @ (Json::Array(_) | Json::Object(_))) => Py::Str(
+                karat_core::pyrepr::py_repr(&karat_core::pyrepr::PyArg::from_json(j)),
+            ),
+            _ => Py::Str(pyval::cstr(v)),
+        },
         "Date" | "Datetime" => {
             let parsed = if pyval::truthy(v) {
                 crate::validate::get_datetime(v)?
@@ -352,15 +428,25 @@ fn cast(fieldtype: &str, v: &Value) -> FrappeResult<Py> {
 }
 
 /// `compare(val1, condition, val2, fieldtype)` untuk operator kondisi Document Naming Rule.
+#[cfg(test)]
 fn compare(
     val1: &Value,
     condition: &str,
     val2: &Value,
     fieldtype: Option<&str>,
 ) -> FrappeResult<bool> {
-    let (a, b) = match fieldtype {
-        Some(ft) => (cast(ft, val1)?, cast(ft, val2)?),
-        None => (raw(val1), raw(val2)),
+    let a = match fieldtype {
+        Some(ft) => cast(ft, val1)?,
+        None => raw(val1),
+    };
+    compare_py(a, condition, val2, fieldtype)
+}
+
+/// [`compare`] dengan nilai kiri yang sudah di-`cast` (atau objek `__dict__` non-field).
+fn compare_py(a: Py, condition: &str, val2: &Value, fieldtype: Option<&str>) -> FrappeResult<bool> {
+    let b = match fieldtype {
+        Some(ft) => cast(ft, val2)?,
+        None => raw(val2),
     };
     let eq = |a: &Py, b: &Py| match (a, b) {
         (Py::Num(x, _), Py::Num(y, _)) => x == y,
@@ -461,6 +547,103 @@ mod tests {
         // Teks non-ISO (dateutil) -> D-4 (STUB S-META-09).
         let e = compare(&s("abc"), ">", &s("9:00:00"), Some("Time")).unwrap_err();
         assert_eq!(e.exc, ExcType::NotImplementedError);
+    }
+
+    fn cmp_err(left: Py, op: &str) -> Option<String> {
+        compare_py(left, op, &Value::from("a"), None)
+            .err()
+            .map(|e| e.exception_line())
+    }
+
+    /// Temuan review L1c-31/L1c-43: `doc.get(table)` = list, `docstatus` = `DocStatus`, `flags`/`meta`/... objek
+    /// `__dict__` (konsol oracle: `'>' not supported between instances of 'list' and 'str'`, dst.).
+    #[test]
+    fn kondisi_atas_table_dan_atribut_instance() {
+        let metas = crate::child::tests::ref_doc_metas();
+        let mut doc = Document::new("KT Ref Doc");
+        doc.set("docstatus", Value::Int(0));
+        let left = |f: &str, ft: Option<&str>| left_value(&doc, &metas.parent, f, ft).unwrap();
+        let items = left("items", Some("Table"));
+        for op in [">", "<", ">=", "<="] {
+            assert_eq!(
+                cmp_err(items.clone(), op),
+                Some(format!(
+                    "TypeError: '{op}' not supported between instances of 'list' and 'str'"
+                ))
+            );
+        }
+        assert!(!compare_py(items.clone(), "=", &Value::from("a"), Some("Table")).unwrap());
+        assert!(compare_py(items, "!=", &Value::from("a"), Some("Table")).unwrap());
+        for (f, ty) in [
+            ("docstatus", "DocStatus"),
+            ("flags", "_dict"),
+            ("meta", "Meta"),
+            ("dont_update_if_missing", "list"),
+            ("_table_fieldnames", "dict"),
+            ("_non_computed_table_fieldnames", "dict"),
+        ] {
+            assert_eq!(
+                cmp_err(left(f, None), ">"),
+                Some(format!(
+                    "TypeError: '>' not supported between instances of '{ty}' and 'str'"
+                )),
+                "{f}"
+            );
+            assert!(!compare_py(left(f, None), "=", &Value::from("0"), None).unwrap());
+        }
+        // DocStatus tetap int untuk perbandingan angka.
+        assert!(compare_py(left("docstatus", None), "<", &Value::Int(1), None).unwrap());
+    }
+
+    /// Temuan review L1c-44: `cast("Data", list|dict)` = `str()` Python (repr), bukan JSON.
+    #[test]
+    fn cast_teks_list_dict_repr() {
+        use serde_json::json;
+        let list = Value::Json(json!(["a"]));
+        assert!(compare(&list, "=", &Value::from("['a']"), Some("Data")).unwrap());
+        assert!(!compare(&list, "=", &Value::from("[\"a\"]"), Some("Data")).unwrap());
+        let dict = Value::Json(json!({"k": 1}));
+        assert!(compare(&dict, "=", &Value::from("{'k': 1}"), Some("Data")).unwrap());
+        let mixed = Value::Json(json!([true, null, 1.5]));
+        assert!(compare(&mixed, "=", &Value::from("[True, None, 1.5]"), Some("Link")).unwrap());
+    }
+
+    /// Temuan review L1c-41: `sanitize_column` pada field kondisi.
+    #[test]
+    fn sanitize_column_field_kondisi() {
+        assert_eq!(
+            sanitize_column("category").ok().as_deref(),
+            Some("category")
+        );
+        for (f, want) in [
+            ("a,b", "Invalid field name a,b"),
+            ("x(y)", "Invalid field name x(y)"),
+            ("a;b", "Invalid field name a;b"),
+            ("a'b", "Invalid field name a'b"),
+            ("a`b", "Invalid field name a`b"),
+        ] {
+            let e = sanitize_column(f).unwrap_err();
+            assert_eq!(
+                (e.exc, e.message.as_str()),
+                (ExcType::DataError, want),
+                "{f}"
+            );
+        }
+        for f in [
+            "User",
+            "Title",
+            "a b,c",
+            "x,y--z",
+            "a#b",
+            "ifnull(a,b)",
+            "é",
+        ] {
+            assert_eq!(
+                sanitize_column(f).unwrap_err().exc,
+                ExcType::NotImplementedError,
+                "{f}"
+            );
+        }
     }
 
     #[test]
