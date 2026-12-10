@@ -3,6 +3,11 @@
 //!
 //! Flag dari klien tidak pernah masuk ke sini: `flags` termasuk `RESERVED_KEYWORDS` di `Document.update`, dan REST
 //! v1/v2 `update_doc` serta `bulk_update` membuang key `flags`. Flag hanya diset kode Karat (insert internal, API).
+//!
+//! `ignore_linked_doctypes` **bukan** flag: upstream membacanya sebagai atribut dokumen (`doc.get(...)`,
+//! `model/delete_doc.py:get_linked_docs`), yang bisa diisi klien lewat `Document.update`. Karat membacanya dari
+//! `DocState::doc` ([`crate::backlinks::IGNORE_LINKED_DOCTYPES`]); controller Rust yang meniru
+//! `self.ignore_linked_doctypes = (...)` menulis key itu ke dokumen (temuan review L2-01).
 
 use crate::controller::Use;
 use serde_json::Value as Json;
@@ -49,8 +54,6 @@ pub struct DocFlags {
     pub ignore_validate_update_after_submit: bool,
     /// Child DocType yang tidak di-DELETE di `update_child_table`.
     pub ignore_children_type: Vec<String>,
-    /// `ignore_linked_doctypes` untuk `check_no_back_links_exist` (cancel) dan cek link saat hapus.
-    pub ignore_linked_doctypes: Vec<String>,
     /// Mempertahankan `modified`/`creation` yang ada.
     pub keep_user_and_timestamp: bool,
     /// `False` melewati `notify_update` di post-save.
@@ -87,7 +90,6 @@ impl Default for DocFlags {
             ignore_version: false,
             ignore_validate_update_after_submit: false,
             ignore_children_type: Vec::new(),
-            ignore_linked_doctypes: Vec::new(),
             keep_user_and_timestamp: false,
             notify_update: true,
             name_set: false,

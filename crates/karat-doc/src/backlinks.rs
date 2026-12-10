@@ -6,8 +6,9 @@
 //!
 //! - Link statis: tiga query `get_link_fields` dengan SQL sama persis dan **tanpa** `ORDER BY` (urutan pesan mengikuti
 //!   rencana query MariaDB, delete.md jebakan 2), di-cache per request seperti `frappe.flags.link_fields`. Delete tidak
-//!   memfilter `docstatus`; Cancel hanya perujuk submitted, melewati `amended_from`, dan menghormati
-//!   `ignore_linked_doctypes` ([`crate::DocFlags::ignore_linked_doctypes`]).
+//!   memfilter `docstatus`; Cancel hanya perujuk submitted, melewati `amended_from`, dan menghormati atribut dokumen
+//!   `ignore_linked_doctypes` (`doc.get(...)`, bukan `flags`: diisi `Document.update` dari body klien atau oleh
+//!   controller; semantik Python di [`ignored_for_cancel`] dan [`ignore_contains`]).
 //! - Link dinamis: peta dibangun per request dari `select distinct <options>` (DEV-26 bila oracle memakai cache Redis
 //!   `dynamic_link_map::*` yang basi); Delete `docstatus<>2`, Cancel `=1`, Submission Queue + Delete
 //!   `status='Queued'`, baris child melaporkan induknya dengan `at Row: <idx>`.
@@ -18,6 +19,7 @@ use crate::{DocState, guard, pyval};
 use karat_core::urls::get_link_to_form;
 use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, Value};
 use karat_meta::MetaError;
+use serde_json::Value as Json;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -273,6 +275,69 @@ pub fn keep_linked_row(
     Some((linked_parent_doctype, pyval::cstr(reference)))
 }
 
+/// Kunci atribut dokumen yang dibaca `get_linked_docs`/`get_dynamic_linked_docs` (`doc.get("ignore_linked_doctypes")`).
+pub const IGNORE_LINKED_DOCTYPES: &str = "ignore_linked_doctypes";
+
+/// `ignored_doctypes.update(v)` di `get_linked_docs` (delete_doc.py 339–340, temuan review L2-01): hanya bila `v`
+/// truthy. `set.update` mengiterasi `v`: list/tuple -> elemennya (elemen bukan `str` tidak pernah sama dengan nama
+/// DocType; list/dict -> `TypeError` unhashable), `str` -> karakternya, dict -> key-nya; nilai lain -> `TypeError`
+/// `'<tipe>' object is not iterable` (pesan Python 3.14 di oracle).
+pub fn ignored_for_cancel(v: Option<&Value>) -> FrappeResult<Vec<String>> {
+    let Some(v) = v.filter(|v| pyval::truthy(v)) else {
+        return Ok(Vec::new());
+    };
+    let type_error = |m: String| FrappeError::new(ExcType::TypeError, m);
+    Ok(match v {
+        Value::Str(s) | Value::Json(Json::String(s)) => s.chars().map(String::from).collect(),
+        Value::Json(Json::Array(items)) => {
+            let mut out = Vec::new();
+            for item in items {
+                match item {
+                    Json::String(s) => out.push(s.clone()),
+                    Json::Array(_) | Json::Object(_) => {
+                        let t = pyval::py_type_name(&Value::Json(item.clone()));
+                        return Err(type_error(format!(
+                            "cannot use '{t}' as a set element (unhashable type: '{t}')"
+                        )));
+                    }
+                    _ => {}
+                }
+            }
+            out
+        }
+        Value::Json(Json::Object(map)) => map.keys().cloned().collect(),
+        other => {
+            return Err(type_error(format!(
+                "'{}' object is not iterable",
+                pyval::py_type_name(other)
+            )));
+        }
+    })
+}
+
+/// `doctype in (doc.get("ignore_linked_doctypes") or [])` di `get_dynamic_linked_docs` (delete_doc.py 432–436, 490):
+/// `str` -> substring, list -> keanggotaan elemen, dict -> key; nilai lain -> `TypeError` `argument of type '<tipe>'
+/// is not a container or iterable` (Python 3.14).
+pub fn ignore_contains(v: Option<&Value>, doctype: &str) -> FrappeResult<bool> {
+    let Some(v) = v.filter(|v| pyval::truthy(v)) else {
+        return Ok(false);
+    };
+    Ok(match v {
+        Value::Str(s) | Value::Json(Json::String(s)) => s.contains(doctype),
+        Value::Json(Json::Array(items)) => items.iter().any(|i| i.as_str() == Some(doctype)),
+        Value::Json(Json::Object(map)) => map.contains_key(doctype),
+        other => {
+            return Err(FrappeError::new(
+                ExcType::TypeError,
+                format!(
+                    "argument of type '{}' is not a container or iterable",
+                    pyval::py_type_name(other)
+                ),
+            ));
+        }
+    })
+}
+
 /// `get_linked_docs(doc, method, limit)` (delete_doc.py 330–411).
 pub async fn get_linked_docs(
     ctx: &mut Ctx,
@@ -285,7 +350,7 @@ pub async fn get_linked_docs(
     let link_fields = get_link_fields(ctx, &doctype).await?;
     let mut ignored: Vec<String> = Vec::new();
     if method == LinkMethod::Cancel {
-        ignored.extend(st.flags.ignore_linked_doctypes.iter().cloned());
+        ignored.extend(ignored_for_cancel(st.doc.get(IGNORE_LINKED_DOCTYPES))?);
     }
     if method == LinkMethod::Delete {
         ignored.extend(ignore_links_on_delete(ctx).await?);
@@ -412,10 +477,12 @@ pub async fn get_dynamic_linked_docs(
         return Ok(Ok(Vec::new()));
     };
     let on_delete = ignore_links_on_delete(ctx).await?;
-    let ignore_linked = &st.flags.ignore_linked_doctypes;
-    let skip = |dt: &str| {
-        on_delete.iter().any(|d| d == dt)
-            || (method == LinkMethod::Cancel && ignore_linked.iter().any(|d| d == dt))
+    let ignore_linked = st.doc.get(IGNORE_LINKED_DOCTYPES);
+    // `dt in get_hooks(...) or (dt in ignore_linked_doctypes and method == "Cancel")`: keanggotaan dievaluasi
+    // lebih dulu (juga untuk Delete), jadi nilai yang tidak bisa diiterasi gagal di sini.
+    let skip = |dt: &str| -> FrappeResult<bool> {
+        Ok(on_delete.iter().any(|d| d == dt)
+            || (ignore_contains(ignore_linked, dt)? && method == LinkMethod::Cancel))
     };
     let limit = limit.filter(|l| *l > 0);
     let mut linked = Vec::new();
@@ -423,7 +490,7 @@ pub async fn get_dynamic_linked_docs(
         if limit.is_some_and(|l| linked.len() >= l) {
             return Ok(Err(LinkedDocumentsOverflow));
         }
-        if skip(&df.parent) {
+        if skip(&df.parent)? {
             continue;
         }
         let meta = karat_meta::get_meta(ctx, &df.parent).await?;
@@ -488,7 +555,7 @@ pub async fn get_dynamic_linked_docs(
             } else {
                 (df.parent.clone(), get("name"))
             };
-            if skip(&reference_doctype) {
+            if skip(&reference_doctype)? {
                 continue;
             }
             let at_position = if meta.istable() {
@@ -766,6 +833,67 @@ mod tests {
         assert_eq!(
             singles_docstatus(None).map_err(|e| e.exc).err(),
             Some(ExcType::TypeError)
+        );
+    }
+
+    /// L2-01: `ignored_doctypes.update(doc.get("ignore_linked_doctypes"))` (oracle Python 3.14).
+    #[test]
+    fn ignore_linked_doctypes_cancel_statis() {
+        use serde_json::json;
+        let j = |v: serde_json::Value| Value::Json(v);
+        let ok = |v: Option<&Value>| ignored_for_cancel(v).unwrap();
+        assert!(ok(None).is_empty());
+        for falsy in [
+            Value::Null,
+            s(""),
+            Value::Int(0),
+            j(json!([])),
+            j(json!({})),
+            j(json!(false)),
+        ] {
+            assert!(ok(Some(&falsy)).is_empty());
+        }
+        assert_eq!(ok(Some(&j(json!(["KT Ref Doc", 1, null])))), ["KT Ref Doc"]);
+        assert_eq!(ok(Some(&s("KT"))), ["K", "T"]);
+        assert_eq!(ok(Some(&j(json!({"KT Ref Doc": 1})))), ["KT Ref Doc"]);
+        let err = |v: Value| {
+            let e = ignored_for_cancel(Some(&v)).unwrap_err();
+            assert_eq!(e.exc, ExcType::TypeError);
+            e.message
+        };
+        assert_eq!(err(Value::Int(5)), "'int' object is not iterable");
+        assert_eq!(err(Value::Float(1.5)), "'float' object is not iterable");
+        assert_eq!(err(j(json!(true))), "'bool' object is not iterable");
+        assert_eq!(
+            err(j(json!(["a", ["b"]]))),
+            "cannot use 'list' as a set element (unhashable type: 'list')"
+        );
+        assert_eq!(
+            err(j(json!([{"b": 1}]))),
+            "cannot use 'dict' as a set element (unhashable type: 'dict')"
+        );
+    }
+
+    /// L2-01: `df.parent in (doc.get("ignore_linked_doctypes") or [])` (oracle Python 3.14).
+    #[test]
+    fn ignore_linked_doctypes_cancel_dinamis() {
+        use serde_json::json;
+        let j = |v: serde_json::Value| Value::Json(v);
+        let has = |v: &Value, dt: &str| ignore_contains(Some(v), dt).unwrap();
+        assert!(!ignore_contains(None, "KT Types").unwrap());
+        assert!(!has(&Value::Int(0), "KT Types"));
+        assert!(has(&s("xKT Typesx"), "KT Types"));
+        assert!(!has(&s("KT"), "KT Types"));
+        assert!(has(&j(json!(["KT Types"])), "KT Types"));
+        assert!(!has(&j(json!(["KT"])), "KT Types"));
+        assert!(has(&j(json!({"KT Types": 0})), "KT Types"));
+        let e = ignore_contains(Some(&Value::Int(5)), "KT Types").unwrap_err();
+        assert_eq!(
+            (e.exc, e.message.as_str()),
+            (
+                ExcType::TypeError,
+                "argument of type 'int' is not a container or iterable"
+            )
         );
     }
 }

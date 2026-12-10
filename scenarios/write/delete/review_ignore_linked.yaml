@@ -1,0 +1,186 @@
+# Temuan review L2-01 (K22, FR-DOC-1, FR-DOC-11; tahap S20). Cancel memeriksa perujuk lewat
+# `model/document.py:check_no_back_links_exist` -> `model/delete_doc.py:get_linked_docs(doc, "Cancel")` dan
+# `get_dynamic_linked_docs`, yang membaca daftar pengecualian dari ATRIBUT dokumen `doc.get("ignore_linked_doctypes")`
+# (bukan `flags`). `Document.update(data)` mengisi atribut itu dari body klien karena kuncinya tidak ada di
+# `RESERVED_KEYWORDS`, jadi REST v1/v2 `update_doc` dan `frappe.client.save` (`frappe.get_doc(dict)`) dengan
+# `docstatus: 2` bisa melewati perujuk. Semantik Python: `ignored_doctypes.update(v)` bila `v` truthy (list =
+# elemen, str = karakter, dict = key, int -> TypeError, elemen list tak-hashable -> TypeError); field Link milik
+# child (`link_dt`) dan DocType induk baris (`parenttype`) sama-sama dicocokkan.
+# KT Submittable (`KTS-.#####`) dibuat lewat v2 ber-`name` (counter tidak tersentuh); KT Ref Doc hash diberi nama
+# dari `${uniq}`. Semua dokumen baru dibatalkan lalu dihapus.
+name: write/delete/review_ignore_linked
+as: Administrator
+milestone: M3
+isolation: shared
+vars:
+  t: "e2e-${uniq}-ril"
+steps:
+  - name: KT Submittable A submitted
+    request:
+      method: POST
+      path: /api/v2/document/KT Submittable
+      json: { name: "${t}-a", title: "${t}-a", amount: 1, docstatus: 1 }
+    expect_same: [status, body]
+
+  - name: KT Ref Doc submitted merujuk A
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json: { name: "${t}-r1", title: "${t}-r1", ref_sub: "${t}-a", docstatus: 1 }
+    expect_same: [status, body]
+
+  - name: v1 PUT cancel A tanpa pengecualian (417)
+    request:
+      method: PUT
+      path: /api/resource/KT Submittable/${t}-a
+      json: { docstatus: 2 }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: v1 PUT cancel A dengan ignore_linked_doctypes list (200)
+    request:
+      method: PUT
+      path: /api/resource/KT Submittable/${t}-a
+      json: { docstatus: 2, ignore_linked_doctypes: ["KT Ref Doc"] }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Submittable, where: "name = '${t}-a'", columns: [name, docstatus], settle: 5000 }
+
+  - name: KT Submittable B submitted
+    request:
+      method: POST
+      path: /api/v2/document/KT Submittable
+      json: { name: "${t}-b", title: "${t}-b", amount: 2, docstatus: 1 }
+    expect_same: [status, body]
+
+  - name: KT Ref Doc submitted merujuk B dari baris child
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json:
+        name: "${t}-r2"
+        title: "${t}-r2"
+        docstatus: 1
+        items: [{ name: "${t}-r2i1", note: x, sub: "${t}-b" }]
+    expect_same: [status, body]
+
+  - name: v2 PUT cancel B mengecualikan DocType child (200)
+    request:
+      method: PUT
+      path: /api/v2/document/KT Submittable/${t}-b
+      json: { docstatus: 2, ignore_linked_doctypes: ["KT Ref Doc Item"] }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Submittable, where: "name = '${t}-b'", columns: [name, docstatus], settle: 5000 }
+
+  - name: KT Submittable C submitted
+    request:
+      method: POST
+      path: /api/v2/document/KT Submittable
+      json: { name: "${t}-c", title: "${t}-c", amount: 3, docstatus: 1 }
+    expect_same: [status, body]
+    capture: { cm: body.data.modified, cc: body.data.creation }
+
+  - name: KT Ref Doc submitted merujuk C
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json: { name: "${t}-r3", title: "${t}-r3", ref_sub: "${t}-c", docstatus: 1 }
+    expect_same: [status, body]
+
+  - name: v1 PUT cancel C dengan str (himpunan karakter, 417)
+    request:
+      method: PUT
+      path: /api/resource/KT Submittable/${t}-c
+      json: { docstatus: 2, ignore_linked_doctypes: "KT Ref Doc" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: v1 PUT cancel C dengan int (TypeError)
+    request:
+      method: PUT
+      path: /api/resource/KT Submittable/${t}-c
+      json: { docstatus: 2, ignore_linked_doctypes: 5 }
+    expect_same: [status, body, raw]
+
+  - name: v1 PUT cancel C dengan elemen list (TypeError unhashable)
+    request:
+      method: PUT
+      path: /api/resource/KT Submittable/${t}-c
+      json: { docstatus: 2, ignore_linked_doctypes: ["KT Ref Doc", ["x"]] }
+    expect_same: [status, body, raw]
+
+  - name: v1 PUT cancel C dengan list kosong (417)
+    request:
+      method: PUT
+      path: /api/resource/KT Submittable/${t}-c
+      json: { docstatus: 2, ignore_linked_doctypes: [] }
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Submittable, where: "name = '${t}-c'", columns: [name, docstatus, modified], settle: 5000 }
+
+  - name: frappe.client.save cancel C dengan dict (key, 200)
+    request:
+      method: POST
+      path: /api/method/frappe.client.save
+      json:
+        doc:
+          doctype: KT Submittable
+          name: "${t}-c"
+          title: "${t}-c"
+          amount: 3
+          owner: Administrator
+          creation: "${cc}"
+          modified: "${cm}"
+          docstatus: 2
+          ignore_linked_doctypes: { KT Ref Doc: 1 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Submittable, where: "name like '${t}-%'", columns: [name, title, amount, docstatus], settle: 5000 }
+
+  - name: batalkan perujuk A
+    request:
+      method: POST
+      path: /api/method/frappe.client.cancel
+      json: { doctype: KT Ref Doc, name: "${t}-r1" }
+    expect_same: [status, body]
+
+  - name: batalkan perujuk B
+    request:
+      method: POST
+      path: /api/method/frappe.client.cancel
+      json: { doctype: KT Ref Doc, name: "${t}-r2" }
+    expect_same: [status, body]
+
+  - name: batalkan perujuk C
+    request:
+      method: POST
+      path: /api/method/frappe.client.cancel
+      json: { doctype: KT Ref Doc, name: "${t}-r3" }
+    expect_same: [status, body]
+
+  - name: hapus perujuk A
+    request: { method: DELETE, path: "/api/resource/KT Ref Doc/${t}-r1" }
+    expect_same: [status, body]
+
+  - name: hapus perujuk B beserta baris
+    request: { method: DELETE, path: "/api/resource/KT Ref Doc/${t}-r2" }
+    expect_same: [status, body]
+
+  - name: hapus perujuk C
+    request: { method: DELETE, path: "/api/resource/KT Ref Doc/${t}-r3" }
+    expect_same: [status, body]
+
+  - name: hapus A
+    request: { method: DELETE, path: "/api/resource/KT Submittable/${t}-a" }
+    expect_same: [status, body]
+
+  - name: hapus B
+    request: { method: DELETE, path: "/api/resource/KT Submittable/${t}-b" }
+    expect_same: [status, body]
+
+  - name: hapus C
+    request: { method: DELETE, path: "/api/resource/KT Submittable/${t}-c" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Submittable, where: "name like '${t}-%'", settle: 5000 }
+      - { table: tabKT Ref Doc, where: "name like '${t}-%'", settle: 5000 }
+      - { table: tabKT Ref Doc Item, where: "parent like '${t}-%'", settle: 5000 }
