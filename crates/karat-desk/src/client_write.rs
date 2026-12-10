@@ -589,25 +589,40 @@ async fn bulk_update_one(ctx: &mut Ctx, doc: &mut Map<String, Json>) -> FrappeRe
     lifecycle::save(ctx, &mut st).await
 }
 
-/// `@frappe.whitelist(methods=["POST", "PUT"]) def bulk_update(docs: str)`: exception per dokumen ditangkap
-/// **tanpa savepoint** dan dikumpulkan di `failed_docs` (`exc` = teks gaya traceback Karat, DEV-1); pesan
-/// `msgprint` dokumen gagal tetap masuk `_server_messages`.
+/// Isi `client.py:bulk_update` setelah `json.loads(docs)`: exception per dokumen ditangkap **tanpa savepoint** dan
+/// dikumpulkan di `failed_docs` (`exc` = teks gaya traceback Karat, DEV-1); pesan `msgprint` dokumen gagal tetap
+/// masuk `_server_messages`.
+///
+/// Kecuali D-4 (`NotImplementedError`, temuan review L3-01/L5-01/L6-01, K22): upstream tidak punya padanannya
+/// (di oracle simpan itu selesai penuh), jadi `except Exception` tidak boleh menelannya. Sebagian D-4 baru muncul
+/// sesudah `db_update` (mis. `attach_files_to_document` di `on_update`, STUB S-DOC-17); bila ditelan, commit akhir
+/// request menyimpan tulisan parsial tanpa efek yang ditolak. Error diteruskan: pipeline me-rollback seluruh
+/// request (termasuk dokumen batch yang sudah tersimpan, tanpa commit di tengah) dan menjawab 501, sama dengan pagar
+/// `karat_doc::delete::delete_bulk`.
+pub(crate) async fn bulk_update_docs(ctx: &mut Ctx, docs: &Json) -> FrappeResult<Json> {
+    let items = py_iter(docs).ok_or_else(|| not_iterable(docs))?;
+    let mut failed = Vec::new();
+    for mut doc in items {
+        pop_flags(&mut doc)?;
+        let Json::Object(mut map) = doc else {
+            continue;
+        };
+        if let Err(mut e) = bulk_update_one(ctx, &mut map).await {
+            ctx.absorb_pending_message(&mut e);
+            if e.exc == ExcType::NotImplementedError {
+                return Err(e);
+            }
+            failed.push(json!({ "doc": Json::Object(map), "exc": e.to_string() }));
+        }
+    }
+    Ok(json!({ "failed_docs": failed }))
+}
+
+/// `@frappe.whitelist(methods=["POST", "PUT"]) def bulk_update(docs: str)` (lihat [`bulk_update_docs`]).
 fn bulk_update<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let docs = json_loads(args.str("docs").unwrap_or_default())?;
-        let items = py_iter(&docs).ok_or_else(|| not_iterable(&docs))?;
-        let mut failed = Vec::new();
-        for mut doc in items {
-            pop_flags(&mut doc)?;
-            let Json::Object(mut map) = doc else {
-                continue;
-            };
-            if let Err(mut e) = bulk_update_one(ctx, &mut map).await {
-                ctx.absorb_pending_message(&mut e);
-                failed.push(json!({ "doc": Json::Object(map), "exc": e.to_string() }));
-            }
-        }
-        Ok(Some(json!({ "failed_docs": failed })))
+        Ok(Some(bulk_update_docs(ctx, &docs).await?))
     })
 }
 
@@ -993,6 +1008,52 @@ mod tests {
                 .err()
                 .unwrap();
             assert_eq!(err.exc, ExcType::ValidationError);
+            ctx.db.rollback_and_chain().await.unwrap();
+        }
+
+        /// Temuan review L3-01/L5-01/L6-01 (K22): D-4 di tengah `bulk_update` (Attach berubah ke URL ->
+        /// `attach_files_to_document` di `on_update`, STUB S-DOC-17, sesudah `db_update`) diteruskan sebagai
+        /// `NotImplementedError`, bukan masuk `failed_docs` lalu di-commit; error lain tetap `except Exception`.
+        #[tokio::test]
+        async fn bulk_update_tidak_menelan_d4() {
+            let Some(site) = site().await else {
+                eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+                return;
+            };
+            let mut ctx = ctx_for(site).await;
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let types_name = format!("e2e-s21-bu-{}", nanos % 1_000_000_000);
+            let simple = json!({"doctype": "KT Simple", "title": "e2e-s21-bulk-update"});
+            let simple = insert_doc(&mut ctx, simple.as_object().cloned().unwrap())
+                .await
+                .unwrap();
+            let simple_name = simple.doc.name().unwrap().to_owned();
+            let types =
+                json!({"doctype": "KT Types", "name": types_name, "title": "e2e-s21-bulk-update"});
+            insert_doc(&mut ctx, types.as_object().cloned().unwrap())
+                .await
+                .unwrap();
+
+            // Error biasa: tetap dikumpulkan di failed_docs.
+            let out = bulk_update_docs(
+                &mut ctx,
+                &json!([{"doctype": "KT Simple", "docname": "e2e-s21-tidak-ada", "title": "x"}]),
+            )
+            .await
+            .unwrap();
+            assert_eq!(out["failed_docs"].as_array().map(Vec::len), Some(1));
+
+            // D-4 sesudah db_update pada dokumen kedua: diteruskan, dokumen pertama ikut di-rollback pipeline.
+            let docs = json!([
+                {"doctype": "KT Simple", "docname": simple_name, "title": "e2e-s21-bulk-update-baru"},
+                {"doctype": "KT Types", "docname": types_name, "attach": "https://example.com/a.png"}
+            ]);
+            let err = bulk_update_docs(&mut ctx, &docs).await.err().unwrap();
+            assert_eq!(err.exc, ExcType::NotImplementedError, "{err}");
+            assert!(err.to_string().contains("KT Types.attach"), "{err}");
             ctx.db.rollback_and_chain().await.unwrap();
         }
     }
