@@ -355,19 +355,13 @@ fn update_if_missing(row: &mut Document, template: &IndexMap<String, Value>) {
 
 /// Bagian child `Document._set_defaults()`: untuk setiap field Table, baris `is_new()` mendapat
 /// `update_if_missing(template child)` (termasuk `__unsaved: 1` dan `owner` user sesi). Berlaku untuk insert dan
-/// save (di luar cabang `if self.is_new()` induk). Template dihitung hanya bila tabel punya baris baru (upstream
-/// selalu menghitungnya; bedanya hanya bacaan tanpa efek).
+/// save (di luar cabang `if self.is_new()` induk). Template dihitung untuk SETIAP field tabel, juga tanpa baris baru,
+/// seperti `frappe.new_doc(df.options, parent_doc=self, ...)` upstream: bacaannya (`get_default_based_on_another_field`
+/// -> `frappe.db.get_value` dengan nilai field induk dari klien) bisa melempar error sebelum `check_permission`,
+/// `check_if_latest`, dan `_validate_links` (temuan review L1d-03/L1e-21).
 pub async fn set_children_defaults(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let fields = table_metas(&st.metas)?;
     for (fieldname, child_meta) in &fields {
-        let has_new = st
-            .doc
-            .children
-            .get(fieldname)
-            .is_some_and(|rows| rows.iter().any(is_new));
-        if !has_new {
-            continue;
-        }
         let template = child_template(ctx, child_meta, &st.doc, fieldname).await?;
         if let Some(rows) = st.doc.children.get_mut(fieldname) {
             for row in rows.iter_mut().filter(|r| is_new(r)) {

@@ -1,0 +1,109 @@
+# Temuan review L1d-04, L1d-22, L1d-03/L1e-21 (K26, FR-DOC-3, FR-DOC-4; tahap S22). `model/document.py:_set_defaults`
+# memanggil `frappe.new_doc(df.options, parent_doc=self, parentfield=..., as_dict=True)` untuk SETIAP field tabel,
+# juga tanpa baris baru, sebelum `check_permission`/`check_if_latest`/`_validate_links`. `create_new.py:
+# get_default_based_on_another_field` (KT Validate Row.qty default `:KT Simple`) memanggil `frappe.db.get_value(
+# "KT Simple", parent_doc.kt_simple, "qty")` dengan nilai klien apa adanya: `database/database.py:get_values` ->
+# `database/query.py:Engine.apply_filters`: bool -> `name = 0/1` (`convert_to_value`; MariaDB membandingkan numerik,
+# jadi `False` cocok dengan nama non-numerik, `ORDER BY creation DESC`), float -> `ValueError`, list -> filter
+# list (operator: validasi nama field; campuran: "Error parsing nested filters"; item float di depan: ValueError),
+# dict -> filter dict (kolom tak dikenal: OperationalError 1054). KT Simple sumber bernama huruf dibuat paling baru.
+# Default dinamis waktu KT Validate diisi eksplisit supaya sisi A dan B sama.
+name: write/child/review_default_ref_non_str
+as: Administrator
+milestone: M3
+isolation: shared
+vars:
+  t: "e2e-${uniq}-rdrn"
+steps:
+  - name: KT Simple sumber (paling baru, nama huruf)
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-src", title: "${t}-src", qty: 7 }
+    expect_same: [status, body]
+
+  - name: kt_simple false dengan baris baru (qty dari name = 0)
+    request:
+      method: POST
+      path: /api/resource/KT Validate
+      json:
+        title: "${t}-1"
+        kt_simple: false
+        posting_date: "2026-12-01"
+        posting_dt: "2026-12-01 10:00:00"
+        start_time: "10:00:00"
+        items: [{ item: a }]
+    expect_same: [status, body.data.kt_simple, "body.data.items[0].qty", "body.data.items[0].item"]
+    capture: { n1: body.data.name }
+    db_check:
+      - { table: tabKT Validate, where: "title like '${t}-%'", columns: [title, kt_simple] }
+      - { table: tabKT Validate Row, where: "parent = '${n1}'", columns: [item, qty] }
+
+  - name: kt_simple float tanpa baris (ValueError dari template child)
+    request:
+      method: POST
+      path: /api/resource/KT Validate
+      json: { title: "${t}-2", kt_simple: 1.5 }
+    expect_same: [status, body]
+
+  - name: kt_simple float dengan baris baru (ValueError)
+    request:
+      method: POST
+      path: /api/resource/KT Validate
+      json: { title: "${t}-3", kt_simple: 1.5, items: [{ item: a }] }
+    expect_same: [status, body]
+
+  - name: kt_simple list operator (validasi nama field)
+    request:
+      method: POST
+      path: /api/resource/KT Validate
+      json: { title: "${t}-4", kt_simple: ["${t}-src", "=", "x"], items: [{ item: a }] }
+    expect_same: [status, body]
+
+  - name: kt_simple list operator tanpa baris
+    request:
+      method: POST
+      path: /api/resource/KT Validate
+      json: { title: "${t}-5", kt_simple: ["${t}-src", "=", "x"] }
+    expect_same: [status, body]
+
+  - name: kt_simple list campuran (Error parsing nested filters)
+    request:
+      method: POST
+      path: /api/resource/KT Validate
+      json: { title: "${t}-6", kt_simple: ["${t}-src", 1.5], items: [{ item: a }] }
+    expect_same: [status, body]
+
+  - name: kt_simple list diawali float (ValueError)
+    request:
+      method: POST
+      path: /api/resource/KT Validate
+      json: { title: "${t}-7", kt_simple: [1.5, "${t}-src"], items: [{ item: a }] }
+    expect_same: [status, body]
+
+  - name: kt_simple dict kolom tak dikenal (OperationalError 1054)
+    request:
+      method: POST
+      path: /api/resource/KT Validate
+      json: { title: "${t}-8", kt_simple: { bogus: 1 } }
+    expect_same: [status, body]
+
+  - name: PUT dokumen lama kt_simple float tanpa baris baru (ValueError dari _save)
+    request:
+      method: PUT
+      path: /api/resource/KT Validate/${n1}
+      json: { kt_simple: 1.5 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Validate, where: "title like '${t}-%'", columns: [title, kt_simple] }
+
+  - name: hapus KT Validate
+    request: { method: DELETE, path: "/api/resource/KT Validate/${n1}" }
+    expect_same: [status, body]
+
+  - name: hapus KT Simple sumber
+    request: { method: DELETE, path: "/api/resource/KT Simple/${t}-src" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Validate, where: "title like '${t}-%'", settle: 5000 }
+      - { table: tabKT Simple, where: "title like '${t}-%'", settle: 5000 }

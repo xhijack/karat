@@ -17,6 +17,7 @@ use crate::{load, pyval};
 use indexmap::IndexMap;
 use karat_core::meta::is_data_fieldtype;
 use karat_core::{Ctx, DocMeta, Document, FrappeResult, MetaRow, Value};
+use karat_db::query::dbutil::{self, OneValue, ValuesOpts};
 use karat_perm::user_perm::UpEntry;
 use serde_json::{Map, Value as Json};
 
@@ -358,77 +359,46 @@ async fn get_default_based_on_another_field(
     Ok(if allowed { default_value } else { None })
 }
 
-/// `frappe.db.get_value(doctype, name, fieldname)` dengan `name` apa adanya (`database.py:get_values`): `None` untuk
-/// DocType biasa -> `None`; Single dengan nama `None` atau sama dengan nama DocType -> tabSingles; nama lain di-SELECT
-/// ke `tab<DocType>` (Single: 1146 dari MariaDB); list -> `name IN (...)` dengan urutan default DocType. Nilai
-/// tidak ditemukan -> `None`.
+/// `frappe.db.get_value(doctype, name, fieldname)` dengan `name` apa adanya, lewat port `database/database.py:
+/// get_values` ([`dbutil::get_value`], `order_by` default `creation` DESC). Aturan upstream yang dulu dilewati query
+/// buatan tangan (temuan review L1d-04, L1d-21, L1d-22):
+///
+/// - `database/query.py:Engine.apply_filters` + `database/utils.py:convert_to_value`: str/int/bool = `{name: v}` (bool
+///   menjadi 0/1, dibandingkan numerik oleh MariaDB); float dan tipe lain `ValueError: Unsupported filters type`; dict
+///   = filter dict (kolom tak dikenal 1054); list = satu filter `[f, op, v]`, `name IN (...)` untuk list nama, atau
+///   struktur bersarang ("Error parsing nested filters");
+/// - `None` atau nama DocType (bukan `DocType`): Single -> `get_values_from_single` dengan `cast` menurut fieldtype
+///   Single (`Data` NULL -> `""`, Int -> int, ...), DocType lain -> None tanpa query.
 async fn db_get_value(
     ctx: &mut Ctx,
     doctype: &str,
     name: &Value,
     fieldname: &str,
 ) -> FrappeResult<Option<Value>> {
-    let meta = karat_meta::get_meta(ctx, doctype).await?;
-    let is_doctype_name = matches!(name, Value::Str(s) if s == doctype) && doctype != "DocType";
-    if name.is_null() || is_doctype_name {
-        if !meta.issingle() {
-            return Ok(None);
-        }
-        // `get_values_from_single`: nilai mentah teks tabSingles.
-        let single = karat_db::singles::get(&ctx.site, &mut ctx.db, doctype).await?;
-        return Ok(single
-            .values
-            .get(fieldname)
-            .cloned()
-            .flatten()
-            .map(Value::Str));
-    }
-    let table = karat_db::quote_ident(&karat_db::table_name(doctype));
-    let column = karat_db::quote_ident(fieldname);
-    let rows = if let Value::Json(Json::Array(items)) = name {
-        let names: Vec<Value> = items
-            .iter()
-            .filter(|v| !v.is_null())
-            .map(pyval::from_json)
-            .collect();
-        if names.is_empty() {
-            return Ok(None);
-        }
-        let marks = vec!["?"; names.len()].join(", ");
-        let order = meta
-            .get_str("sort_field")
-            .filter(|s| !s.is_empty())
-            .unwrap_or("creation");
-        let dir = match meta.get_str("sort_order").filter(|s| !s.is_empty()) {
-            Some(d) if d.eq_ignore_ascii_case("asc") => "ASC",
-            _ => "DESC",
-        };
-        let order_sql = order
-            .split(',')
-            .filter_map(|spec| {
-                let mut words = spec.split_whitespace();
-                let f = words.next()?;
-                let d = match words.next() {
-                    Some(w) if w.eq_ignore_ascii_case("asc") => "ASC",
-                    Some(_) => "DESC",
-                    None => dir,
-                };
-                Some(format!("{} {d}", karat_db::quote_ident(f)))
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        let sql = format!(
-            "SELECT {column} FROM {table} WHERE `name` IN ({marks}) ORDER BY {order_sql} LIMIT 1"
-        );
-        karat_db::sql(&mut ctx.db, &sql, &names).await?
-    } else {
-        let sql = format!("SELECT {column} FROM {table} WHERE `name` = ? LIMIT 1");
-        karat_db::sql(&mut ctx.db, &sql, std::slice::from_ref(name)).await?
+    let filters = match name {
+        Value::Null | Value::Json(Json::Null) => None,
+        other => Some(other.to_json()),
     };
-    Ok(rows
-        .into_iter()
-        .next()
-        .and_then(|r| r.into_iter().next().map(|(_, v)| v)))
+    let mut log = Vec::new();
+    let res = {
+        let mut env = karat_meta::query_env::CtxEnv::new(ctx);
+        dbutil::get_value(
+            &mut env,
+            doctype,
+            filters.as_ref(),
+            &Json::String(fieldname.to_owned()),
+            &ValuesOpts::default(),
+            &mut log,
+        )
+        .await
+    };
+    ctx.debug_log.extend(log);
+    Ok(match res? {
+        None => None,
+        Some(OneValue::Scalar(v)) => Some(v),
+        Some(OneValue::Tuple(row)) => row.into_iter().next(),
+        Some(OneValue::Dict(row)) => row.into_values().next(),
+    })
 }
 
 /// `create_new.py:user_permissions_exist(df, doctype_user_permissions)`.
@@ -633,6 +603,59 @@ mod tests {
         let user_type = karat_perm::roles::user_type(&mut ctx, user).await.unwrap();
         ctx.set_user(user, user_type);
         Some(ctx)
+    }
+
+    /// L1d-04, L1d-21, L1d-22: `frappe.db.get_value(ref_doctype, nilai, fieldname)` default `:DocType` memakai
+    /// dispatch `database.py:get_values`/`query.py:Engine.apply_filters` (nilai acuan konsol oracle, snapshot v3,
+    /// rollback): Single di-`cast` (`max_items` 25 int, `phone` NULL -> ""), bool -> `name = 0` (`ORDER BY creation
+    /// DESC`: `kt-simple-seed-3` qty 3), float -> ValueError, list operator -> validasi nama field, nama DocType bukan
+    /// Single -> None.
+    #[tokio::test]
+    async fn db_get_value_dispatch_tipe() {
+        use serde_json::json;
+        let Some(mut ctx) = db_ctx("Administrator").await else {
+            return;
+        };
+        let v = db_get_value(&mut ctx, "KT Single", &Value::Null, "max_items")
+            .await
+            .unwrap();
+        assert_eq!(v, Some(Value::Int(25)));
+        let v = db_get_value(&mut ctx, "KT Single", &Value::from("KT Single"), "rate")
+            .await
+            .unwrap();
+        assert_eq!(v, Some(Value::Float(1234.5)));
+        let v = db_get_value(&mut ctx, "Contact Us Settings", &Value::Null, "phone")
+            .await
+            .unwrap();
+        assert_eq!(v, Some(Value::from("")));
+        let v = db_get_value(&mut ctx, "KT Simple", &Value::Json(json!(false)), "qty")
+            .await
+            .unwrap();
+        assert_eq!(v, Some(Value::Int(3)));
+        let v = db_get_value(&mut ctx, "KT Simple", &Value::from("KT Simple"), "qty")
+            .await
+            .unwrap();
+        assert_eq!(v, None);
+        let e = db_get_value(&mut ctx, "KT Simple", &Value::Float(1.5), "qty")
+            .await
+            .unwrap_err();
+        assert_eq!(e.exc, karat_core::ExcType::ValueError);
+        assert_eq!(e.message, "Unsupported filters type: float");
+        let e = db_get_value(
+            &mut ctx,
+            "KT Simple",
+            &Value::Json(json!(["kt-simple-seed-3", "=", "x"])),
+            "qty",
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(e.exc, karat_core::ExcType::ValidationError);
+        assert!(
+            e.message
+                .starts_with("Invalid characters in fieldname: kt-simple-seed-3"),
+            "{}",
+            e.message
+        );
     }
 
     fn text(t: &IndexMap<String, Value>, key: &str) -> Option<String> {
