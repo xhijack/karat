@@ -7,10 +7,11 @@
 //! `frappe.form_dict` apa adanya. Respons dibangun dari dokumen di memori (M3-D10): v1 `as_dict(no_nulls=True)`,
 //! v2 `as_dict()` dengan null.
 
+use crate::client_write::{copy_read_dict, masked_as_dict};
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Value};
 use karat_db::query::py;
 use karat_doc::ops::{self, NewDoc};
-use karat_doc::{AsDict, DocState, lifecycle, perm_write, pyval};
+use karat_doc::{AsDict, DocState, lifecycle, pyval};
 use karat_http::{ApiArgs, MethodResult};
 use serde_json::{Map, Value as Json};
 
@@ -210,8 +211,7 @@ pub fn create_v1<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodRes
         let doctype = path_arg(&args, "doctype");
         let data = get_request_form_data(ctx).pop_doctype()?;
         let st = new_and_insert(ctx, &doctype, data, false).await?;
-        let doc = perm_write::copy_with_fieldlevel_read_permissions(ctx, &st).await?;
-        let d = karat_doc::as_dict(&doc, &st.metas, AsDict { no_nulls: true })?;
+        let d = copy_read_dict(ctx, &st, AsDict { no_nulls: true }).await?;
         Ok(Some(Json::Object(d)))
     })
 }
@@ -229,8 +229,7 @@ pub fn update_v1<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodRes
         st.mark_client_keys(false);
         lifecycle::save(ctx, &mut st).await?;
         save_parent_of_child(ctx, &st).await?;
-        let doc = perm_write::copy_with_fieldlevel_read_permissions(ctx, &st).await?;
-        let d = karat_doc::as_dict(&doc, &st.metas, AsDict { no_nulls: true })?;
+        let d = copy_read_dict(ctx, &st, AsDict { no_nulls: true }).await?;
         Ok(Some(Json::Object(d)))
     })
 }
@@ -253,8 +252,7 @@ pub fn create_v2<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodRes
         let data = ctx.form_dict.clone();
         let name_set = v2_name_set(&data);
         let st = new_and_insert(ctx, &doctype, data, name_set).await?;
-        let doc = perm_write::copy_with_fieldlevel_read_permissions(ctx, &st).await?;
-        let d = karat_doc::as_dict(&doc, &st.metas, AsDict::default())?;
+        let d = copy_read_dict(ctx, &st, AsDict::default()).await?;
         Ok(Some(Json::Object(d)))
     })
 }
@@ -271,9 +269,10 @@ pub fn update_v2<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodRes
         st.update(ctx, &data).await?;
         st.mark_client_keys(false);
         lifecycle::save(ctx, &mut st).await?;
-        karat_perm::fields::apply_fieldlevel_read_permissions(ctx, &mut st.doc).await?;
+        let masked =
+            karat_perm::fields::apply_fieldlevel_read_permissions(ctx, &mut st.doc).await?;
         save_parent_of_child(ctx, &st).await?;
-        let d = karat_doc::as_dict(&st.doc, &st.metas, AsDict::default())?;
+        let d = masked_as_dict(&st.doc, &st.metas, &masked, AsDict::default())?;
         Ok(Some(Json::Object(d)))
     })
 }

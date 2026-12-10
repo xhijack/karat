@@ -13,6 +13,7 @@ use karat_core::{BoxFuture, Ctx, Document, ExcType, FrappeError, FrappeResult, V
 use karat_doc::delete::{self, DeleteOpts};
 use karat_doc::{AsDict, DocState, child, lifecycle, perm_write, pyval, shadow};
 use karat_http::{Args, Atom, MethodResult, MethodSpec, Param, ParamType, Registry};
+use karat_perm::fields::MaskedNames;
 use serde_json::{Map, Value as Json, json};
 
 /// `str | dict[str, typing.Any]`.
@@ -189,10 +190,34 @@ async fn is_table(ctx: &mut Ctx, doctype: Option<&Json>) -> FrappeResult<bool> {
 
 /// `doc.copy_with_fieldlevel_read_permissions().as_dict()`.
 pub async fn response_dict(ctx: &mut Ctx, st: &DocState) -> FrappeResult<Json> {
+    Ok(Json::Object(
+        copy_read_dict(ctx, st, AsDict::default()).await?,
+    ))
+}
+
+/// `doc.copy_with_fieldlevel_read_permissions()` lalu `as_dict` dengan `opts` (`Document.__json__` = `as_dict(
+/// no_nulls=True)` untuk respons v1, `.as_dict()` untuk v2 dan `frappe.client`). Placeholder mask field numerik
+/// tetap `XXXXXXXX` ([`masked_as_dict`]).
+pub(crate) async fn copy_read_dict(
+    ctx: &mut Ctx,
+    st: &DocState,
+    opts: AsDict,
+) -> FrappeResult<Map<String, Json>> {
     let (doc, masked) = perm_write::copy_with_fieldlevel_read_permissions_masked(ctx, st).await?;
-    let mut d = karat_doc::as_dict(&doc, &st.metas, AsDict::default())?;
-    restore_masked(&mut d, &doc, &masked);
-    Ok(Json::Object(d))
+    masked_as_dict(&doc, &st.metas, &masked, opts)
+}
+
+/// `as_dict` untuk dokumen yang sudah di-`mask_fields`: `model/document.py:get_valid_dict` meneruskan nilai field di
+/// `flags.masked_fieldnames` yang truthy apa adanya, tanpa koersi fieldtype (placeholder tidak menjadi 0).
+pub(crate) fn masked_as_dict(
+    doc: &Document,
+    metas: &karat_doc::Metas,
+    masked: &MaskedNames,
+    opts: AsDict,
+) -> FrappeResult<Map<String, Json>> {
+    let mut d = karat_doc::as_dict(doc, metas, opts)?;
+    restore_masked(&mut d, doc, masked);
+    Ok(d)
 }
 
 /// `client.py:insert_doc(doc)` untuk dict: DocType child disisipkan lewat induknya (`get_doc(parenttype, parent)`
@@ -789,6 +814,63 @@ mod tests {
             values_map(json!([1])).err().map(|e| e.exception_line()),
             Some("AttributeError: 'list' object has no attribute 'items'".into())
         );
+    }
+
+    /// Temuan review L3-02 (K22): respons REST tulis memakai [`masked_as_dict`]; placeholder mask Int/Currency (dan
+    /// baris child) tidak dikoersi menjadi 0 seperti `as_dict` polos, dengan atau tanpa `no_nulls` (v1).
+    #[test]
+    fn placeholder_mask_numerik_tidak_menjadi_nol() {
+        use indexmap::IndexMap;
+        use karat_core::{DocMeta, MetaRow};
+        let df = |n: &str, t: &str, opts: Option<&str>| {
+            let mut v = IndexMap::new();
+            v.insert("fieldname".into(), Value::from(n));
+            v.insert("fieldtype".into(), Value::from(t));
+            if let Some(o) = opts {
+                v.insert("options".into(), Value::from(o));
+            }
+            MetaRow::new("DocField", v)
+        };
+        let mut parent = DocMeta::new("KT Mask");
+        parent.fields = vec![
+            df("qty", "Int", None),
+            df("rate", "Currency", None),
+            df("note", "Data", None),
+            df("rows", "Table", Some("KT Mask Row")),
+        ];
+        let mut row_meta = DocMeta::new("KT Mask Row");
+        row_meta.fields = vec![df("pct", "Percent", None)];
+        let mut metas = karat_doc::Metas::single(parent);
+        metas.set_meta(std::sync::Arc::new(row_meta));
+
+        let mut doc = Document::new("KT Mask");
+        doc.set("name", Value::from("m1"));
+        doc.set("qty", Value::from("XXXXXXXX"));
+        doc.set("rate", Value::from("XXXXXXXX"));
+        doc.set("note", Value::Null);
+        let mut row = Document::new("KT Mask Row");
+        row.set("name", Value::from("r1"));
+        row.set("pct", Value::from("XXXXXXXX"));
+        doc.children.insert("rows".into(), vec![row]);
+        let mut masked = MaskedNames::default();
+        masked.parent.extend(["qty".to_owned(), "rate".to_owned()]);
+        masked
+            .children
+            .insert("rows".into(), ["pct".to_owned()].into_iter().collect());
+
+        let polos = karat_doc::as_dict(&doc, &metas, AsDict::default()).unwrap();
+        assert_eq!(polos["qty"], json!(0));
+        for no_nulls in [false, true] {
+            let d = masked_as_dict(&doc, &metas, &masked, AsDict { no_nulls }).unwrap();
+            assert_eq!(d["qty"], json!("XXXXXXXX"), "no_nulls={no_nulls}");
+            assert_eq!(d["rate"], json!("XXXXXXXX"), "no_nulls={no_nulls}");
+            assert_eq!(
+                d["rows"][0]["pct"],
+                json!("XXXXXXXX"),
+                "no_nulls={no_nulls}"
+            );
+            assert_eq!(d.contains_key("note"), !no_nulls);
+        }
     }
 
     /// `Document.append` dengan key bukan teks (ekspektasi oracle di `write/client/review_insert_parentfield`).
