@@ -74,7 +74,7 @@ steps:
       method: POST
       path: /api/method/frappe.client.set_value
       json: { doctype: KT Ref Doc Item, name: "${t}-tidak-ada", fieldname: note, value: x }
-    expect_same: [status, error_shape]
+    expect_same: [status, error_shape, body]
 
   - name: client.delete baris child
     request:

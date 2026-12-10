@@ -3,8 +3,8 @@
 # default dokumen baru oleh `validate_higher_perm_levels`, `ref_doc = frappe.new_doc(doctype)`), `masked_note`
 # ber-mask (KT User tanpa `mask`): dokumen baru tidak dipulihkan dari DB (`_restore_masked_fields_from_db` hanya
 # untuk dokumen lama), jadi nilai kiriman tersimpan. Respons `savedocs` memakai `apply_fieldlevel_read_permissions`
-# (`desk/form/save.py:send_updated_docs`, tahap S14): yang dibandingkan di langkah insert hanya field yang tidak
-# bergantung padanya; bacaan ulang `getdoc` dibandingkan utuh.
+# (`desk/form/save.py:send_updated_docs`, sudah di-port S14), jadi langkah insert dibandingkan utuh seperti bacaan
+# ulang `getdoc` (temuan review L7-01; sebelumnya dipersempit di S9 menunggu S14).
 name: write/perm/permlevel_no_read
 as: user_limited@example.com
 milestone: M3
@@ -33,14 +33,7 @@ steps:
           level2_note: tidak boleh ditulis
           masked_note: rahasia baru
         action: Save
-    expect_same:
-      - status
-      - body.docs[0].title
-      - body.docs[0].level1_note
-      - body.docs[0].owner
-      - body.docs[0].kt_simple
-      - body.docs[0].rate
-      - body._server_messages
+    expect_same: [status, body]
     capture:
       n: body.docs[0].name
     db_check:
