@@ -133,12 +133,15 @@ export KARAT_DB_MAX_CONNECTIONS
 echo "pool DB Karat: $KARAT_DB_MAX_CONNECTIONS koneksi per site (K18)"
 logdir=target/difftest
 mkdir -p "$logdir"
+# Port selain bawaan (agen paralel dengan port pribadi) mendapat log sendiri supaya tidak saling menimpa.
+serve_log="$logdir/karat-serve.log"
+[ "$port" != 8022 ] && serve_log="$logdir/karat-serve-$port.log"
 trap stop_karat EXIT
-start_karat "127.0.0.1:$port" "$sites" "$logdir/karat-serve.log"
+start_karat "127.0.0.1:$port" "$sites" "$serve_log"
 rc=0
 if ! wait_ping "http://127.0.0.1:$port" karat.localhost; then
-  echo "--- ekor $logdir/karat-serve.log" >&2
-  tail -n 20 "$logdir/karat-serve.log" >&2 || true
+  echo "--- ekor $serve_log" >&2
+  tail -n 20 "$serve_log" >&2 || true
   # Tetap jalankan skenario: laporannya menunjukkan apa saja yang belum ada.
   rc=1
 fi
