@@ -41,6 +41,50 @@ struct ServeArgs {
     /// Direktori source app (D-3).
     #[arg(long, env = "KARAT_APPS", default_value = "var/apps")]
     apps: PathBuf,
+    /// Ukuran pool MariaDB per site (K18, docs/m3/handoff-keputusan.md). Bawaan
+    /// `karat_db::DEFAULT_MAX_CONNECTIONS`; harness difftest menyamakannya dengan jumlah request serentak oracle
+    /// (gunicorn `workers × threads`). Nilai tidak valid menggagalkan start.
+    #[arg(
+        long = "db-max-connections",
+        env = "KARAT_DB_MAX_CONNECTIONS",
+        value_name = "N",
+        default_value_t = karat_db::DEFAULT_MAX_CONNECTIONS,
+        value_parser = parse_pool_size
+    )]
+    db_max_connections: u32,
+}
+
+/// Nilai `KARAT_DB_MAX_CONNECTIONS` (`--db-max-connections`) yang ditolak saat start (K18).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PoolSizeError {
+    /// Bukan bilangan bulat desimal tak bertanda yang muat di `u32`.
+    NotANumber(String),
+    /// Nol: pool tanpa koneksi tidak bisa membuka transaksi request (`Sites::with_max_connections` akan diam-diam
+    /// menaikkannya ke 1, jadi ditolak di sini supaya salah setelan terlihat).
+    Zero,
+}
+
+impl std::fmt::Display for PoolSizeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotANumber(v) => write!(
+                f,
+                "ukuran pool DB harus bilangan bulat positif, bukan `{v}`"
+            ),
+            Self::Zero => f.write_str("ukuran pool DB minimal 1"),
+        }
+    }
+}
+
+impl std::error::Error for PoolSizeError {}
+
+/// Validasi bertipe ukuran pool (K18).
+fn parse_pool_size(s: &str) -> Result<u32, PoolSizeError> {
+    match s.parse::<u32>() {
+        Ok(0) => Err(PoolSizeError::Zero),
+        Ok(n) => Ok(n),
+        Err(_) => Err(PoolSizeError::NotANumber(s.to_owned())),
+    }
 }
 
 /// Semua crate fitur mendaftarkan method, lapisan sesi, dan halaman web.
@@ -160,11 +204,16 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         .first()
         .and_then(|l| l.local_addr().ok())
         .map_or_else(|| "127.0.0.1".to_owned(), |a| a.ip().to_string());
+    tracing::info!(
+        db_max_connections = args.db_max_connections,
+        "ukuran pool MariaDB per site"
+    );
     let config = AppConfig {
         sites: args.sites,
         assets: args.assets,
         apps: args.apps,
         server_name,
+        db_max_connections: args.db_max_connections,
         ..AppConfig::default()
     };
     let state = AppState::new(config, registry()).map_err(|errors| {
@@ -253,6 +302,42 @@ mod tests {
         ]);
         assert_eq!(a.bind.len(), 3);
         assert_eq!(a.sites, PathBuf::from("x/sites"));
+    }
+
+    /// K18: tanpa env/flag pool bawaan tetap `DEFAULT_MAX_CONNECTIONS`; flag diteruskan apa adanya.
+    #[test]
+    fn pool_db_bawaan_dan_flag() {
+        if std::env::var_os("KARAT_DB_MAX_CONNECTIONS").is_none() {
+            assert_eq!(
+                parse(&["karat", "serve"]).db_max_connections,
+                karat_db::DEFAULT_MAX_CONNECTIONS
+            );
+        }
+        let a = parse(&["karat", "serve", "--db-max-connections", "8"]);
+        assert_eq!(a.db_max_connections, 8);
+    }
+
+    /// K18: nilai tidak valid ditolak dengan error bertipe (start gagal), bukan dibulatkan diam-diam.
+    #[test]
+    fn pool_db_tidak_valid_ditolak() {
+        assert_eq!(parse_pool_size("8"), Ok(8));
+        assert_eq!(parse_pool_size("4294967295"), Ok(u32::MAX));
+        assert_eq!(parse_pool_size("0"), Err(PoolSizeError::Zero));
+        for bad in ["", "-1", "8.0", "delapan", " 8", "4294967296"] {
+            assert_eq!(
+                parse_pool_size(bad),
+                Err(PoolSizeError::NotANumber(bad.to_owned())),
+                "{bad:?}"
+            );
+        }
+        for bad in ["0", "x"] {
+            let Err(e) = Cli::try_parse_from(["karat", "serve", "--db-max-connections", bad])
+            else {
+                panic!("{bad} diterima");
+            };
+            assert_eq!(e.kind(), clap::error::ErrorKind::ValueValidation, "{bad}");
+            assert!(e.to_string().contains("ukuran pool DB"), "{e}");
+        }
     }
 
     #[test]
