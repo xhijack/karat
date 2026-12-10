@@ -1,0 +1,60 @@
+# Temuan review L6-06 (K22, FR-DOC-2; tahap S20). `frappe/model/naming.py:_field_autoname`:
+# `(cstr(doc.get(fieldname)) or "").strip()`. Untuk list/dict, `cstr` = `str()` = repr Python 3.14
+# (`Objects/unicodeobject.c:unicode_repr`): karakter non-ASCII yang `isprintable()` tetap apa adanya (`é`), yang
+# tidak (`U+200B`) di-escape `\u200b`. KT Tree (`autoname: field:node_name`, nested set) hanya bisa dibuat System
+# Manager; node akar baru tidak menggeser `lft`/`rgt` node lain. Nama dokumen memuat `e2e-${uniq}-`; dihapus lagi.
+name: write/naming/review_field_autoname_repr
+as: Administrator
+milestone: M3
+isolation: shared
+vars:
+  node: "e2e-${uniq}-rfa"
+steps:
+  - name: node_name list berteks non-ASCII
+    request:
+      method: POST
+      path: /api/resource/KT Tree
+      json: { node_name: ["${node}-é"] }
+    expect_same: [status, body]
+    capture: { n1: body.data.name }
+
+  - name: node_name dict dengan karakter tidak printable
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: KT Tree, node_name: { "ü": "${node}-\u200b", "k": [1, null, true] } } }
+    expect_same: [status, body]
+    capture: { n2: body.message.name }
+
+  - name: node_name list ASCII
+    request:
+      method: POST
+      path: /api/resource/KT Tree
+      json: { node_name: ["${node}-a", 2.5] }
+    expect_same: [status, body]
+    capture: { n3: body.data.name }
+    db_check:
+      - { table: tabKT Tree, where: "name like '%${node}%'", columns: [name, node_name, lft, rgt], settle: 5000 }
+
+  - name: hapus 1
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      json: { doctype: KT Tree, name: "${n1}" }
+    expect_same: [status, body]
+
+  - name: hapus 2
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      json: { doctype: KT Tree, name: "${n2}" }
+    expect_same: [status, body]
+
+  - name: hapus 3
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      json: { doctype: KT Tree, name: "${n3}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Tree, where: "name like '%${node}%'", settle: 5000 }

@@ -283,6 +283,8 @@ async fn non_str_doctype_inner(ctx: &mut Ctx, doctype: &Json) -> FrappeResult<Fr
         .await?;
         if let Some(row) = rows.first() {
             if row.get("custom").is_some_and(pyval::truthy) {
+                // STUB S-DOC-12: DocType kustom yang cocok dengan doctype bukan string (upstream lanjut dengan
+                // `Document` ber-doctype int/bool, perilaku Python di luar port).
                 return Ok(FrappeError::not_implemented(format!(
                     "doctype {shown} cocok dengan DocType kustom"
                 )));
@@ -293,6 +295,7 @@ async fn non_str_doctype_inner(ctx: &mut Ctx, doctype: &Json) -> FrappeResult<Fr
         }
     }
     let Some(package) = karat_meta::modules::doctype_package(ctx, &module, &text).await? else {
+        // STUB S-DOC-12: nama paket modul DocType hanya tersedia di dalam pipeline request (`KARAT_APPS`).
         return Ok(FrappeError::not_implemented(format!(
             "modul DocType {shown} di luar pipeline request"
         )));

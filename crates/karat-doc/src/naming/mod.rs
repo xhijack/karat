@@ -187,7 +187,7 @@ pub async fn set_name_from_naming_options(
     let lower = autoname.to_lowercase();
     if lower.starts_with("field:") {
         let fieldname: String = autoname.chars().skip(6).collect();
-        let name = field_autoname(doc, &fieldname)?;
+        let name = field_autoname(doc, &fieldname);
         if name.is_empty() {
             // `_("{0} is required").format(doc.meta.get_label(fieldname))`: label NULL -> "None".
             let label = meta.label(&fieldname);
@@ -217,20 +217,18 @@ pub async fn set_name_from_naming_options(
     Ok(())
 }
 
-/// `_field_autoname(autoname, doc)`: `(cstr(doc.get(fieldname)) or "").strip()`.
-fn field_autoname(doc: &Document, fieldname: &str) -> FrappeResult<String> {
+/// `_field_autoname(autoname, doc)`: `(cstr(doc.get(fieldname)) or "").strip()`. Untuk list/dict `cstr` = `str()`
+/// = repr Python 3.14 ([`karat_core::pyrepr::py_repr`]: `unicode_repr` dengan tabel `isprintable` oracle, jadi teks
+/// non-ASCII printable tetap apa adanya dan yang tidak printable di-escape; temuan review L6-06).
+fn field_autoname(doc: &Document, fieldname: &str) -> String {
     let value = doc.get(fieldname).cloned().unwrap_or(Value::Null);
     let text = match &value {
         Value::Json(j @ (Json::Array(_) | Json::Object(_))) => {
-            pyval::py_repr_json(j).ok_or_else(|| {
-                FrappeError::not_implemented(format!(
-                    "str() list/dict non-ASCII untuk autoname field:{fieldname}"
-                ))
-            })?
+            karat_core::pyrepr::py_repr(&karat_core::pyrepr::PyArg::from_json(j))
         }
         other => pyval::cstr(other),
     };
-    Ok(py_strip(&text).to_owned())
+    py_strip(&text).to_owned()
 }
 
 /// `set_name_by_naming_series(doc)` (naming.py 260–268).
@@ -484,6 +482,27 @@ pub async fn update_naming_series(ctx: &mut Ctx, st: &DocState) -> FrappeResult<
 mod tests {
     use super::*;
     use time::macros::datetime;
+
+    /// L6-06: `str()` list/dict di `_field_autoname` (oracle: `"['é']"`, `"{'é': 'ü\\u200b'}"`).
+    #[test]
+    fn field_autoname_repr_list_dict() {
+        let named = |v: serde_json::Value| {
+            let mut doc = Document::new("KT Tree");
+            doc.set("node_name", pyval::from_json(&v));
+            field_autoname(&doc, "node_name")
+        };
+        assert_eq!(named(serde_json::json!(["é"])), "['é']");
+        assert_eq!(
+            named(serde_json::json!({"é": "ü\u{200b}"})),
+            "{'é': 'ü\\u200b'}"
+        );
+        assert_eq!(
+            named(serde_json::json!(["a", 2.5, null, true])),
+            "['a', 2.5, None, True]"
+        );
+        assert_eq!(named(serde_json::json!("  x  ")), "x");
+        assert_eq!(named(serde_json::json!(null)), "");
+    }
 
     /// document.md §2.7: insert pukul 03:51:00.80-03:51:00.85 UTC menghasilkan prefix `grg` (`grg0st7bd1`).
     #[test]
