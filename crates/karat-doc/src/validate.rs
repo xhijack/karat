@@ -377,15 +377,18 @@ pub fn validate_code_fields(st: &DocState) -> FrappeResult<()> {
     validate_code_fields_doc(&st.doc, st.meta())
 }
 
-/// `getdate(value)` (`utils/data.py`) untuk `cast_fieldtype`: falsy -> hari ini, date/datetime -> date, teks ISO ->
-/// date, bukan teks -> None (`is_invalid_date_string`).
+/// `getdate(value)` (`utils/data.py`) untuk `cast_fieldtype`: falsy -> hari ini, date/datetime -> date, bukan teks
+/// -> None (`is_invalid_date_string`), teks lewat `date.fromisoformat` lalu `dateutil.parser.parse(dayfirst)`
+/// ([`crate::format::getdate`]: bentuk datetime ISO yang tanggalnya pasti sama, selain itu D-4 S-DOC-15). Dulu
+/// memakai `get_datetime` yang lebih longgar, sehingga teks yang upstream tolak (`'... is not a valid date string.'`)
+/// lolos ke `db_update` (temuan review L1b-42).
 fn getdate(ctx: &Ctx, value: &Value) -> FrappeResult<Value> {
     if !pyval::truthy(value) {
         return Ok(Value::Date(ctx.now()?.date()));
     }
-    Ok(match get_datetime(value)? {
+    Ok(match crate::format::getdate(value)? {
         None => Value::Null,
-        Some(PyDatetime::Naive(dt) | PyDatetime::Aware(dt, _)) => Value::Date(dt.date()),
+        Some(d) => Value::Date(d),
     })
 }
 
@@ -1018,53 +1021,10 @@ pub fn get_datetime(value: &Value) -> FrappeResult<Option<PyDatetime>> {
     })
 }
 
-/// `datetime.datetime.fromisoformat(s)` (bentuk umum).
+/// `datetime.datetime.fromisoformat(s)` ([`crate::format::datetime_fromisoformat`], port CPython 3.14; temuan review
+/// L1b-32, L1b-41, L1b-42). None = `ValueError` (upstream lalu `dateutil`, D-4 S-DOC-15).
 pub fn parse_iso_datetime(s: &str) -> Option<PyDatetime> {
-    let date = crate::format::parse_iso_date(s.get(..10)?)?;
-    let rest = s.get(10..)?;
-    if rest.is_empty() {
-        return Some(PyDatetime::Naive(date.midnight()));
-    }
-    let mut chars = rest.chars();
-    chars.next()?;
-    let mut time_part = chars.as_str();
-    let mut offset: Option<i32> = None;
-    if let Some(t) = time_part.strip_suffix('Z') {
-        time_part = t;
-        offset = Some(0);
-    } else if let Some(pos) = time_part.rfind(['+', '-']) {
-        let (t, off) = time_part.split_at(pos);
-        let sign = if off.starts_with('-') { -1 } else { 1 };
-        let mut it = off[1..].split(':');
-        let h: i32 = it.next()?.parse().ok()?;
-        let m: i32 = it.next().unwrap_or("0").parse().ok()?;
-        offset = Some(sign * (h * 3600 + m * 60));
-        time_part = t;
-    }
-    let (hms, frac) = match time_part.split_once(['.', ',']) {
-        Some((a, b)) => (a, Some(b)),
-        None => (time_part, None),
-    };
-    let mut it = hms.split(':');
-    let h: u8 = it.next()?.parse().ok()?;
-    let m: u8 = it.next().unwrap_or("0").parse().ok()?;
-    let sec: u8 = it.next().unwrap_or("0").parse().ok()?;
-    if it.next().is_some() {
-        return None;
-    }
-    let micro = match frac {
-        None => 0,
-        Some(f) if !f.is_empty() && f.bytes().all(|b| b.is_ascii_digit()) => {
-            let mut digits: String = f.chars().take(6).collect();
-            while digits.len() < 6 {
-                digits.push('0');
-            }
-            digits.parse().ok()?
-        }
-        Some(_) => return None,
-    };
-    let t = time::Time::from_hms_micro(h, m, sec, micro).ok()?;
-    let dt = PrimitiveDateTime::new(date, t);
+    let (dt, offset) = crate::format::datetime_fromisoformat(s)?;
     Some(match offset {
         Some(o) => PyDatetime::Aware(dt, o),
         None => PyDatetime::Naive(dt),

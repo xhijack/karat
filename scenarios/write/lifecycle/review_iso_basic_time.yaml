@@ -1,0 +1,92 @@
+# Temuan review L1b-41 (K30, FR-DOC-3, FR-DOC-9; tahap S24). `utils/data.py:get_datetime` memakai
+# `datetime.datetime.fromisoformat` Python 3.14, yang menerima waktu bentuk dasar ISO 8601 (`HHMM`, `HHMMSS[.f]`):
+# `2026-12-10T000005` = 00:00:05 dan `2026-12-10 0005` = 00:05, bukan 05:00 (komponen tepat dua digit). Dipakai
+# `_validate_update_after_submit` (`cast_fieldtype` Datetime) dan diff Version (`version.py:get_diff` ->
+# `format_datetime`). MariaDB menyimpan teks itu sendiri (05:00), jadi nilai DB sama di kedua sisi; yang berbeda pesan
+# UpdateAfterSubmitError dan isi Version. Teks yang ditolak `fromisoformat` (pecahan jam/menit, offset >= 24 jam, jam
+# 6 digit, dst.; L1b-32/L1b-42) jatuh ke `dateutil` (D-4 S-DOC-15) dan diuji unit
+# `format::tests::datetime_fromisoformat_seperti_cpython`. KT Validate baru (hash) dihapus di akhir.
+name: write/lifecycle/review_iso_basic_time
+as: Administrator
+milestone: M3
+isolation: shared
+vars:
+  t: "e2e-${uniq}-ribt"
+steps:
+  - name: insert dan submit dengan posting_dt 05:00
+    request:
+      method: POST
+      path: /api/resource/KT Validate
+      json:
+        title: "${t}-1"
+        docstatus: 1
+        posting_date: "2026-12-01"
+        posting_dt: "2026-12-10 05:00:00"
+        start_time: "10:00:00"
+    expect_same: [status, body.data]
+    capture: { n1: body.data.name }
+
+  - name: update after submit posting_dt T000005 (00:00:05, bukan 05:00)
+    request:
+      method: PUT
+      path: /api/resource/KT Validate/${n1}
+      json: { posting_dt: "2026-12-10T000005" }
+    expect_same: [status, body.exc_type, body._server_messages, body.exception]
+
+  - name: update after submit posting_dt T0005 dan spasi 0005
+    request:
+      method: PUT
+      path: /api/resource/KT Validate/${n1}
+      json: { posting_dt: "2026-12-10 0005" }
+    expect_same: [status, body.exc_type, body._server_messages, body.exception]
+    db_check:
+      - { table: tabKT Validate, where: "name = '${n1}'", columns: [title, posting_dt, docstatus] }
+
+  - name: draft dengan posting_dt 07:00
+    request:
+      method: POST
+      path: /api/resource/KT Validate
+      json:
+        title: "${t}-2"
+        posting_date: "2026-12-01"
+        posting_dt: "2026-12-10 07:00:00"
+        start_time: "10:00:00"
+    expect_same: [status, body.data]
+    capture: { n2: body.data.name }
+
+  - name: draft save posting_dt T000005 (Version mencatat 00:00:05)
+    request:
+      method: PUT
+      path: /api/resource/KT Validate/${n2}
+      json: { posting_dt: "2026-12-10T000005" }
+    expect_same: [status, body.data.posting_dt]
+    db_check:
+      - { table: tabKT Validate, where: "name = '${n2}'", columns: [title, posting_dt] }
+      - { table: tabVersion, where: "docname = '${n2}'", columns: [ref_doctype, data] }
+
+  - name: draft save posting_dt T0010 (Version mencatat 00:10)
+    request:
+      method: PUT
+      path: /api/resource/KT Validate/${n2}
+      json: { posting_dt: "2026-12-10T0010" }
+    expect_same: [status, body.data.posting_dt]
+    db_check:
+      - { table: tabVersion, where: "docname = '${n2}'", columns: [ref_doctype, data] }
+
+  - name: batalkan 1
+    request:
+      method: POST
+      path: /api/method/frappe.client.cancel
+      json: { doctype: KT Validate, name: "${n1}" }
+    expect_same: [status, body]
+
+  - name: hapus 1
+    request: { method: DELETE, path: "/api/resource/KT Validate/${n1}" }
+    expect_same: [status, body]
+
+  - name: hapus 2
+    request: { method: DELETE, path: "/api/resource/KT Validate/${n2}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Validate, where: "title like '${t}-%'", settle: 5000 }
+      - { table: tabVersion, where: "docname = '${n2}'", settle: 5000, columns: [ref_doctype] }
