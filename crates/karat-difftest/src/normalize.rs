@@ -20,8 +20,11 @@
 //!
 //! Nama hash dikenali dari string yang **seluruhnya** berbentuk hash, atau dari token di dalam
 //! teks yang memuat angka dan huruf. Kata biasa sepuluh huruf `a-v` di dalam teks
-//! (`must-revalidate`, `navigation`) tidak disamarkan. Nama hash tanpa angka (~1%) tetap
-//! dikenali karena muncul sebagai nilai utuh (`"name"`), lalu dipetakan juga di `raw`.
+//! (`must-revalidate`, `navigation`) tidak disamarkan. Nama hash tanpa angka (~2,4%) tetap
+//! dikenali karena muncul sebagai nilai utuh (`"name"`), lalu dipetakan juga di `raw`. Nama tanpa
+//! angka yang hanya muncul di teks dan nama yang seluruhnya angka butuh bukti struktur dari kedua
+//! sisi ([`paired_hashes`]): awalan waktu `_get_timestamp_prefix` yang cocok dengan jendela request
+//! langkah itu ([`ReqWindow`]), dipasangkan dengan token di posisi yang sama di sisi lain (G5-INT-2, K29).
 
 use indexmap::{IndexMap, IndexSet};
 use regex::{Captures, Regex};
@@ -89,19 +92,117 @@ pub fn is_hash_like_embedded(w: &str) -> bool {
     is_hash_like(w) && w.bytes().any(|c| c.is_ascii_digit())
 }
 
+/// Bentuk nama `make_autoname("hash")` tanpa syarat komposisi: 10 karakter `[0-9a-v]` (boleh seluruhnya angka atau
+/// seluruhnya huruf). Bentuk saja bukan bukti; lihat [`HashRule`] dan [`paired_hashes`].
+fn is_name10_shape(w: &str) -> bool {
+    w.len() == 10
+        && w.bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'v').contains(&c))
+}
+
+/// Bentuk hash apa pun ([`is_name10_shape`] atau 56 hex `generate_hash`), untuk token yang sudah punya bukti.
+fn is_hash_shape(w: &str) -> bool {
+    is_name10_shape(w)
+        || (w.len() == 56
+            && w.bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)))
+}
+
+/// Satu putaran awalan waktu nama hash: tiga karakter base32hex = 15 bit desidetik (`32**3`).
+const TS_PREFIX_PERIOD: i64 = 32 * 32 * 32;
+
+/// Kelonggaran (desidetik) di kedua ujung [`ReqWindow`]. Oracle (container) dan Karat memakai jam host yang sama
+/// (`CLOCK_REALTIME`), jadi nama yang dibuat selama request selalu di dalam `[mulai, selesai]`; kelonggaran hanya
+/// menampung pembulatan dan koreksi jam kecil.
+const WINDOW_SLACK_DS: i64 = 2;
+
+/// Jendela waktu satu request di satu sisi, dalam desidetik Unix (`int(time.time() * 10)`), diukur runner tepat
+/// sebelum koneksi dibuka dan sesudah body selesai diterima ([`crate::http::send`]).
+///
+/// Bukti struktur untuk nama hash yang baru dibuat langkah itu: `frappe/model/naming.py: make_autoname("hash")` =
+/// `(_get_timestamp_prefix() + _generate_random_string(7))[:10]`. `_get_timestamp_prefix` = `request_part` (karakter
+/// terakhir trace id `frappe.monitor`, kosong bila `frappe.conf.monitor` mati: oracle tidak mengirim
+/// `X-Frappe-Request-Id`, Karat tidak punya monitor, S-HTTP-13) + tiga karakter terakhir
+/// `b32hexencode((int(time.time() * 10) % 32**4).to_bytes(5, "big"))`, yaitu 15 bit terbawah desidetik saat nama
+/// dibuat. Jadi tiga karakter pertama nama yang dibuat selama request ini, dibaca sebagai angka base32hex, sama dengan
+/// salah satu desidetik di jendela (modulo `32**3`). Kata biasa atau angka lain hanya kebetulan cocok dengan peluang
+/// `(lebar jendela) / 32768`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReqWindow {
+    pub start_ds: i64,
+    pub end_ds: i64,
+}
+
+impl ReqWindow {
+    /// Jendela dari dua waktu dinding (mulai, selesai). Waktu sebelum epoch Unix tidak terjadi; dibaca 0.
+    pub fn from_times(start: std::time::SystemTime, end: std::time::SystemTime) -> Self {
+        let ds = |t: std::time::SystemTime| {
+            t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| {
+                i64::try_from(d.as_millis() / 100).unwrap_or(i64::MAX)
+            })
+        };
+        Self {
+            start_ds: ds(start),
+            end_ds: ds(end),
+        }
+    }
+
+    /// Benar bila tiga karakter pertama `w` (nama 10 karakter base32hex) adalah awalan waktu yang mungkin dibuat di
+    /// dalam jendela. Jendela terbalik atau selebar satu putaran penuh (54,6 menit) bukan bukti.
+    fn admits(&self, w: &str) -> bool {
+        if !is_name10_shape(w) {
+            return false;
+        }
+        let digit = |c: u8| -> i64 {
+            if c.is_ascii_digit() {
+                i64::from(c - b'0')
+            } else {
+                i64::from(c - b'a') + 10
+            }
+        };
+        let b = w.as_bytes();
+        let v = digit(b[0]) * 1024 + digit(b[1]) * 32 + digit(b[2]);
+        let lo = self.start_ds.saturating_sub(WINDOW_SLACK_DS);
+        let hi = self.end_ds.saturating_add(WINDOW_SLACK_DS);
+        let span = hi.saturating_sub(lo);
+        if !(0..TS_PREFIX_PERIOD).contains(&span) {
+            return false;
+        }
+        (v - lo).rem_euclid(TS_PREFIX_PERIOD) <= span
+    }
+}
+
 /// Aturan pengenalan hash untuk satu sisi pada satu langkah.
 struct HashRule<'a> {
-    /// String yang seluruhnya berbentuk hash di dokumen ini, ditambah token tanpa angka yang
-    /// dipasangkan dengan hash berangka di sisi lain ([`paired_hashes`]).
+    /// String yang seluruhnya berbentuk hash di dokumen ini, ditambah token yang dipasangkan dengan
+    /// token di sisi lain ([`paired_hashes`]).
     whole: HashSet<String>,
     /// Hash yang sudah dipetakan di langkah sebelumnya.
     known: &'a IndexMap<String, String>,
+    /// Jendela request langkah ini di sisi ini (bukti awalan waktu, hanya dipakai [`paired_hashes`]).
+    window: Option<ReqWindow>,
 }
 
-impl HashRule<'_> {
+impl<'a> HashRule<'a> {
+    /// Aturan awal sisi `side` untuk dokumen `v`: nilai utuh, peta langkah sebelumnya, dan jendela request.
+    fn of(v: &Value, side: &'a SideNorm) -> Self {
+        let mut whole = HashSet::new();
+        whole_values(v, &mut whole);
+        Self {
+            whole,
+            known: &side.hashes,
+            window: side.window,
+        }
+    }
+
     fn is_hash(&self, w: &str) -> bool {
         is_hash_like_embedded(w)
-            || (is_hash_like(w) && (self.whole.contains(w) || self.known.contains_key(w)))
+            || (is_hash_shape(w) && (self.whole.contains(w) || self.known.contains_key(w)))
+    }
+
+    /// Nama 10 karakter yang awalan waktunya cocok dengan jendela request sisi ini.
+    fn timed(&self, w: &str) -> bool {
+        self.window.is_some_and(|win| win.admits(w))
     }
 }
 
@@ -175,6 +276,9 @@ pub struct SideNorm {
     volatile: Option<Regex>,
     /// Nilai volatile → `<Sn>` menurut urutan kemunculan (walk kanonik), bertahan selama skenario.
     vol: IndexMap<String, String>,
+    /// Jendela request langkah yang sedang dibandingkan (bukti awalan waktu nama hash, [`ReqWindow`]). Dipasang runner
+    /// untuk respons dan `db_check` langkah itu, lalu dilepas; `None` = tanpa bukti waktu.
+    window: Option<ReqWindow>,
 }
 
 impl SideNorm {
@@ -183,6 +287,11 @@ impl SideNorm {
         s.add_mask(origin, "<ORIGIN>");
         s.add_mask(host, "<HOST>");
         s
+    }
+
+    /// Pasang (atau lepas dengan `None`) jendela request langkah yang sedang dibandingkan.
+    pub fn set_window(&mut self, window: Option<ReqWindow>) {
+        self.window = window;
     }
 
     /// Daftarkan nilai rahasia (sid, CSRF). `Guest` dan string kosong bukan rahasia.
@@ -805,19 +914,17 @@ pub fn normalize_pair(
     sb: &mut SideNorm,
 ) -> Result<(), NormalizeError> {
     let p = patterns()?;
-    let (pa, pb) = paired_hashes(a, b, p);
-    let tokens = |v: &Value, side: &SideNorm, paired: HashSet<String>| {
-        let mut rule = HashRule {
-            whole: paired,
-            known: &side.hashes,
-        };
-        whole_values(v, &mut rule.whole);
+    let (mut ra, mut rb) = (HashRule::of(a, sa), HashRule::of(b, sb));
+    let (pa, pb) = paired_hashes(a, b, p, (&ra, &rb));
+    ra.whole.extend(pa);
+    rb.whole.extend(pb);
+    let tokens = |v: &Value, rule: &HashRule<'_>| {
         let mut out = IndexMap::new();
-        collect(v, p, &rule, &mut out);
+        collect(v, p, rule, &mut out);
         out
     };
-    let ta = tokens(a, sa, pa);
-    let tb = tokens(b, sb, pb);
+    let ta = tokens(a, &ra);
+    let tb = tokens(b, &rb);
     let shared: HashSet<String> = ta.keys().filter(|k| tb.contains_key(*k)).cloned().collect();
     assign(&ta, &shared, sa);
     assign(&tb, &shared, sb);
@@ -826,20 +933,55 @@ pub fn normalize_pair(
     Ok(())
 }
 
-/// Nama hash tanpa angka di dalam teks. `make_autoname("hash")` (`model/naming.py`:
-/// `_get_timestamp_prefix` + `_generate_random_string`) menghasilkan nama tanpa angka sekitar 1–3%
-/// (lebih sering saat prefiks waktu kebetulan tanpa angka), dan bentuknya tidak bisa dibedakan dari
-/// kata biasa bila nama itu hanya muncul di teks (mis. pesan insert yang gagal). Karena itu kedua sisi
-/// dipasangkan: untuk string di path yang sama dengan jumlah token yang sama, token berbentuk hash
-/// tanpa angka di satu sisi dianggap hash bila di posisi yang sama sisi lain memuat hash berangka.
-/// Dua token tanpa angka tidak dipasangkan (bisa kata biasa yang memang berbeda).
-fn paired_hashes(a: &Value, b: &Value, p: &Patterns) -> (HashSet<String>, HashSet<String>) {
+/// Pemasangan antarsisi untuk nama hash yang komposisinya tidak membuktikan apa pun: seluruhnya huruf, atau seluruhnya
+/// angka.
+///
+/// `frappe/model/naming.py: make_autoname("hash")` = `(_get_timestamp_prefix() + _generate_random_string(7))[:10]`:
+/// tiga karakter awalan waktu (`_get_timestamp_prefix`, lihat [`ReqWindow`]) lalu tujuh karakter base32hex acak
+/// seragam (`_generate_random_string`: `b32hexencode(token_bytes(7))[:7]`). Dengan alfabet 10 angka + 22 huruf,
+/// nama tanpa angka muncul `(22/32)^10` ≈ 2,4% (7,3% saat awalan waktu kebetulan huruf semua), dan nama seluruhnya
+/// angka `(10/32)^10` ≈ 8,9e-6 (3,0e-4 saat awalan angka semua). Bentuk keduanya sama dengan kata biasa
+/// (`navigation`) atau angka 10 digit (epoch detik, `_version_number`), jadi hanya dikenali dengan bukti:
+///
+/// - nilai utuh (`whole_values`, harus memuat huruf) atau sudah dipetakan di langkah sebelumnya;
+/// - pasangan di posisi yang sama: untuk string di path yang sama dengan jumlah token yang sama, token `s` di satu
+///   sisi dan `t` di posisi yang sama di sisi lain (keduanya bentuk nama 10 karakter dan berbeda) dikenali bersama
+///   bila masing-masing punya bukti di sisinya sendiri (berangka-berhuruf, nilai utuh, sudah dipetakan, atau awalan
+///   waktunya cocok dengan jendela request langkah itu di sisinya, [`ReqWindow::admits`]) dan paling sedikit salah
+///   satunya memuat huruf. Dua angka 10 digit tidak pernah dipasangkan (epoch dan `_version_number` yang berbeda
+///   tetap terlihat), dan angka 10 digit hanya dipasangkan bila sudah dipetakan atau awalannya sendiri cocok dengan
+///   jendela. Peluang token yang bukan nama lolos bukti waktu = `(lebar jendela + 5) / 32768` per token (≈ 2e-4
+///   untuk request 100 ms);
+/// - aturan lama yang dipertahankan: token tanpa angka dipasangkan dengan hash berangka-berhuruf di posisi yang sama
+///   (tanpa syarat waktu; self-check `desk/savedocs_strip` 8 Desember).
+///
+/// Kegagalan CI Gerbang 5 yang ditutup (G5-INT-2): `desk/savedocs_errors` langkah 5 (`c6a2beb`, oracle
+/// `4818540434` vs Karat `481gk7vrfm` di teks `CharacterLengthExceededError`) dan `write/validate/mandatory` langkah 8
+/// (`8e7d349`, `gkmvcetbic` vs `gkmcksvobd` di teks `MandatoryError`, keduanya tanpa angka).
+fn paired_hashes(
+    a: &Value,
+    b: &Value,
+    p: &Patterns,
+    rules: (&HashRule<'_>, &HashRule<'_>),
+) -> (HashSet<String>, HashSet<String>) {
     let mut out = (HashSet::new(), HashSet::new());
-    pair_walk(a, b, p, &mut out);
+    pair_walk(a, b, p, rules, &mut out);
     out
 }
 
-fn pair_walk(a: &Value, b: &Value, p: &Patterns, out: &mut (HashSet<String>, HashSet<String>)) {
+/// Bukti `w` di sisinya sendiri untuk pemasangan: sudah dikenali, atau awalan waktunya cocok dengan jendela.
+fn evident(rule: &HashRule<'_>, w: &str) -> bool {
+    rule.is_hash(w) || rule.timed(w)
+}
+
+fn pair_walk(
+    a: &Value,
+    b: &Value,
+    p: &Patterns,
+    rules: (&HashRule<'_>, &HashRule<'_>),
+    out: &mut (HashSet<String>, HashSet<String>),
+) {
+    let (ra, rb) = rules;
     match (a, b) {
         (Value::String(x), Value::String(y)) if x != y => {
             let tx: Vec<&str> = p.token.find_iter(x).map(|m| m.as_str()).collect();
@@ -848,29 +990,43 @@ fn pair_walk(a: &Value, b: &Value, p: &Patterns, out: &mut (HashSet<String>, Has
                 return;
             }
             for (s, t) in tx.into_iter().zip(ty) {
-                if s == t || !is_hash_like(s) || !is_hash_like(t) {
+                if s == t {
                     continue;
                 }
-                match (is_hash_like_embedded(s), is_hash_like_embedded(t)) {
-                    (true, false) => {
-                        out.1.insert(t.to_owned());
+                // Aturan lama: tanpa angka di satu sisi, berangka-berhuruf di sisi lain.
+                if is_hash_like(s) && is_hash_like(t) {
+                    match (is_hash_like_embedded(s), is_hash_like_embedded(t)) {
+                        (true, false) => {
+                            out.1.insert(t.to_owned());
+                        }
+                        (false, true) => {
+                            out.0.insert(s.to_owned());
+                        }
+                        _ => {}
                     }
-                    (false, true) => {
-                        out.0.insert(s.to_owned());
-                    }
-                    _ => {}
+                }
+                // Bukti struktur di kedua sisi (K29).
+                let letter = |w: &str| w.bytes().any(|c| c.is_ascii_lowercase());
+                if is_name10_shape(s)
+                    && is_name10_shape(t)
+                    && (letter(s) || letter(t))
+                    && evident(ra, s)
+                    && evident(rb, t)
+                {
+                    out.0.insert(s.to_owned());
+                    out.1.insert(t.to_owned());
                 }
             }
         }
         (Value::Array(x), Value::Array(y)) => {
             for (v, w) in x.iter().zip(y) {
-                pair_walk(v, w, p, out);
+                pair_walk(v, w, p, rules, out);
             }
         }
         (Value::Object(x), Value::Object(y)) => {
             for (k, v) in x {
                 if let Some(w) = y.get(k) {
-                    pair_walk(v, w, p, out);
+                    pair_walk(v, w, p, rules, out);
                 }
             }
         }
@@ -1625,5 +1781,617 @@ mod tests {
             "KT Simple <H> 2026-12-07 11:39:21.778023 qty"
         );
         assert_eq!(hashless("KTP-00001"), "KTP-00001");
+    }
+
+    // --- K29 / G5-INT-2: nama hash tanpa huruf atau tanpa angka (bukti struktur) ---
+
+    /// Nilai awalan waktu (`_get_timestamp_prefix`) tiga karakter pertama nama, dibaca sebagai base32hex.
+    fn prefix_value(name: &str) -> i64 {
+        name.bytes()
+            .take(3)
+            .map(|c| {
+                if c.is_ascii_digit() {
+                    i64::from(c - b'0')
+                } else {
+                    i64::from(c - b'a') + 10
+                }
+            })
+            .fold(0, |acc, d| acc * 32 + d)
+    }
+
+    /// Desidetik Unix sekitar 11 Desember 2026 yang awalan waktunya sama dengan tiga karakter pertama `name`.
+    fn ds_for(name: &str) -> i64 {
+        let base: i64 = 17_969_425_360;
+        base - base.rem_euclid(32_768) + prefix_value(name)
+    }
+
+    /// Jendela request sempit (beberapa ratus milidetik) yang memuat waktu pembuatan `name`.
+    fn win(name: &str) -> ReqWindow {
+        let d = ds_for(name);
+        ReqWindow {
+            start_ds: d - 1,
+            end_ds: d + 2,
+        }
+    }
+
+    /// Dua sisi selama satu skenario, langkah demi langkah seperti runner (build_doc, mask, jendela, token).
+    struct Pair {
+        sa: SideNorm,
+        sb: SideNorm,
+    }
+
+    impl Pair {
+        fn new() -> Self {
+            Self {
+                sa: SideNorm::new("oracle.localhost", "http://oracle.localhost:8020"),
+                sb: SideNorm::new("karat.localhost", "http://karat.localhost:8022"),
+            }
+        }
+
+        fn step(
+            &mut self,
+            a: (u16, &str, Option<ReqWindow>),
+            b: (u16, &str, Option<ReqWindow>),
+        ) -> (Value, Value) {
+            let mut da = build_doc(a.0, &hdrs(&[CT]), a.1.as_bytes(), json!({})).unwrap();
+            let mut db = build_doc(b.0, &hdrs(&[CT]), b.1.as_bytes(), json!({})).unwrap();
+            mask(&mut da, &self.sa).unwrap();
+            mask(&mut db, &self.sb).unwrap();
+            self.sa.set_window(a.2);
+            self.sb.set_window(b.2);
+            normalize_pair(&mut da, &mut db, &mut self.sa, &mut self.sb).unwrap();
+            self.sa.set_window(None);
+            self.sb.set_window(None);
+            (da, db)
+        }
+    }
+
+    /// Respons `CharacterLengthExceededError` savedocs (`model/document.py: throw_length_exceeded_error`,
+    /// `reference = f"{doctype} {name}"`) dengan nama dokumen yang gagal disimpan.
+    fn length_error(name: &str, label: &str, value: &str, max: u32) -> String {
+        let msg = format!(
+            "KT Simple {name}: '<strong>{label}</strong>' ({value}) will get truncated, as max characters allowed is {max}"
+        );
+        let inner = json!({"message": msg, "title": "Value too big", "indicator": "red", "raise_exception": 1,
+                           "__frappe_exc_id": "e9845d9a6bcc12d76c376e9533a27ecc9cfaffcc228e11d756e86fc6"})
+        .to_string();
+        json!({
+            "exception": format!("frappe.exceptions.CharacterLengthExceededError: {msg}"),
+            "exc_type": "CharacterLengthExceededError",
+            "exc": "[\"Traceback...\"]",
+            "_server_messages": json!([inner]).to_string(),
+        })
+        .to_string()
+    }
+
+    /// Respons `MandatoryError` `frappe.client.insert` (`model/document.py: _validate_mandatory`,
+    /// `"[{doctype}, {name}]: {fields}"`).
+    fn mandatory_error(doctype: &str, name: &str, fields: &str) -> String {
+        let inner = json!({"message": "Error: Data missing in table <strong>Items</strong>, Row 1",
+                           "title": "Message", "indicator": "red", "raise_exception": 1,
+                           "__frappe_exc_id": "0d1c4e1d4b7f2c1a9d7f1b2c3d4e5f60718293a4b5c6d7e8f9a0b1c2"})
+        .to_string();
+        json!({
+            "exception": format!("frappe.exceptions.MandatoryError: [{doctype}, {name}]: {fields}"),
+            "exc_type": "MandatoryError",
+            "exc": "[\"Traceback...\"]",
+            "_server_messages": json!([inner]).to_string(),
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn regresi_c6a2beb_nama_hash_seluruhnya_angka_di_teks() {
+        // CI `20261210T203002Z` (`c6a2beb`), `desk/savedocs_errors` langkah 5 dan 6: nama oracle `4818540434`
+        // (awalan waktu `481` + acak `8540434`) dibandingkan literal, lalu nomor `<Hn>` langkah 6 bergeser.
+        let mut pair = Pair::new();
+        let long = "e2e-difftest-err-panjang-xxxxxxxx";
+        let (a5, b5) = pair.step(
+            (
+                417,
+                &length_error("4818540434", "Title", long, 140),
+                Some(win("4818540434")),
+            ),
+            (
+                417,
+                &length_error("481gk7vrfm", "Title", long, 140),
+                Some(win("481gk7vrfm")),
+            ),
+        );
+        assert_eq!(a5["body"], b5["body"]);
+        assert_eq!(a5["raw"], b5["raw"]);
+        assert!(
+            a5["body"]["exception"]
+                .as_str()
+                .unwrap()
+                .contains("KT Simple <H1>: ")
+        );
+        let (a6, b6) = pair.step(
+            (
+                417,
+                &length_error("481tma4dlo", "Qty", "3000000000", 11),
+                Some(win("481tma4dlo")),
+            ),
+            (
+                417,
+                &length_error("48159koih9", "Qty", "3000000000", 11),
+                Some(win("48159koih9")),
+            ),
+        );
+        assert_eq!(a6["body"], b6["body"]);
+        assert_eq!(a6["raw"], b6["raw"]);
+        // Nama baru langkah 6 = <H2> di kedua sisi; angka 10 digit yang sama di kedua sisi tetap literal.
+        assert_eq!(
+            a6["body"]["exception"],
+            "frappe.exceptions.CharacterLengthExceededError: KT Simple <H2>: '<strong>Qty</strong>' (3000000000) will get truncated, as max characters allowed is 11"
+        );
+        assert_eq!(pair.sa.raw_of("<H1>"), Some("4818540434"));
+        assert_eq!(pair.sb.raw_of("<H1>"), Some("481gk7vrfm"));
+    }
+
+    #[test]
+    fn regresi_8e7d349_nama_hash_tanpa_angka_di_teks_kedua_sisi() {
+        // CI `20261210T213833Z` (`8e7d349`), `write/validate/mandatory` langkah 8: nama dokumen yang gagal disimpan
+        // hanya muncul di teks exception, dan kedua sisi kebetulan tanpa angka (awalan `gkm` + acak huruf semua).
+        let mut pair = Pair::new();
+        let (a, b) = pair.step(
+            (
+                417,
+                &mandatory_error("KT Validate", "gkmvcetbic", "item"),
+                Some(win("gkmvcetbic")),
+            ),
+            (
+                417,
+                &mandatory_error("KT Validate", "gkmcksvobd", "item"),
+                Some(win("gkmcksvobd")),
+            ),
+        );
+        assert_eq!(a["body"], b["body"]);
+        assert_eq!(a["raw"], b["raw"]);
+        assert_eq!(
+            a["body"]["exception"],
+            "frappe.exceptions.MandatoryError: [KT Validate, <H1>]: item"
+        );
+    }
+
+    #[test]
+    fn angka_10_digit_berbeda_tetap_terlihat() {
+        // Epoch detik, `_version_number`, counter: dua angka 10 digit tidak pernah dipasangkan, walau awalannya
+        // (dibaca base32hex) kebetulan cocok dengan jendela request kedua sisi (kasus terburuk).
+        for (x, y) in [
+            ("1796609268", "1796609269"),
+            ("1765180000", "1765180001"),
+            ("0000000001", "0000000002"),
+        ] {
+            let body = |n: &str| {
+                json!({"v": n, "msg": format!("version {n} saved"), "e": format!("KT Simple {n}: gagal")})
+                    .to_string()
+            };
+            let mut pair = Pair::new();
+            let (a, b) = pair.step((200, &body(x), Some(win(x))), (200, &body(y), Some(win(y))));
+            assert_eq!(a["body"]["v"], x);
+            assert_eq!(b["body"]["v"], y);
+            assert_eq!(a["body"]["msg"], format!("version {x} saved"));
+            assert_eq!(b["body"]["e"], format!("KT Simple {y}: gagal"));
+            assert_ne!(a["raw"], b["raw"]);
+        }
+        // Angka vs nama berangka-berhuruf: angka tanpa awalan waktu yang cocok dengan jendelanya tetap literal.
+        let mut pair = Pair::new();
+        let (a, b) = pair.step(
+            (
+                417,
+                &length_error("1796609268", "Title", "x", 140),
+                Some(win("481aaaaaa1")),
+            ),
+            (
+                417,
+                &length_error("481gk7vrfm", "Title", "x", 140),
+                Some(win("481gk7vrfm")),
+            ),
+        );
+        assert_ne!(a["body"]["exception"], b["body"]["exception"]);
+        assert!(
+            a["body"]["exception"]
+                .as_str()
+                .unwrap()
+                .contains("1796609268")
+        );
+    }
+
+    #[test]
+    fn kata_biasa_tanpa_angka_tetap_terlihat() {
+        // `navigation` vs `revalidate` (huruf a-v): awalan waktunya berjauhan (`nav` = 23903, `rev` = 28127 desidetik),
+        // jadi tidak mungkin keduanya cocok dengan jendela yang selebar satu request.
+        for wa in [None, Some(win("navigation"))] {
+            let mut pair = Pair::new();
+            let (a, b) = pair.step(
+                (
+                    417,
+                    &mandatory_error("KT Simple", "navigation", "title"),
+                    wa,
+                ),
+                (
+                    417,
+                    &mandatory_error("KT Simple", "revalidate", "title"),
+                    wa,
+                ),
+            );
+            assert_ne!(a["body"]["exception"], b["body"]["exception"]);
+        }
+        // Kata biasa vs nama baru yang sah: kata tanpa bukti waktu di sisinya tidak dipasangkan.
+        let mut pair = Pair::new();
+        let (a, b) = pair.step(
+            (
+                417,
+                &mandatory_error("KT Validate", "navigation", "item"),
+                Some(win("gkmaaaaaaa")),
+            ),
+            (
+                417,
+                &mandatory_error("KT Validate", "gkmcksvobd", "item"),
+                Some(win("gkmcksvobd")),
+            ),
+        );
+        assert_eq!(
+            a["body"]["exception"],
+            "frappe.exceptions.MandatoryError: [KT Validate, navigation]: item"
+        );
+        assert_ne!(a["body"]["exception"], b["body"]["exception"]);
+        // Header `must-revalidate` hanya di satu sisi tidak mendapat nomor (tanpa pasangan).
+        let mut pair = Pair::new();
+        let (a, _) = pair.step(
+            (
+                200,
+                r#"{"html":"<nav class=\"navigation\">"}"#,
+                Some(win("navigation")),
+            ),
+            (200, r#"{"html":"<nav>"}"#, Some(win("navigation"))),
+        );
+        assert_eq!(a["body"]["html"], "<nav class=\"navigation\">");
+    }
+
+    #[test]
+    fn pemetaan_tidak_konsisten_antarlangkah_tetap_gagal() {
+        // Langkah 1: nama seluruhnya angka (oracle) dan berangka-berhuruf (Karat) → <H1> di kedua sisi.
+        let mut pair = Pair::new();
+        let (a, b) = pair.step(
+            (
+                200,
+                r#"{"docs":[{"name":"4818540434","title":"e2e-x"}]}"#,
+                Some(win("4818540434")),
+            ),
+            (
+                200,
+                r#"{"docs":[{"name":"481gk7vrfm","title":"e2e-x"}]}"#,
+                Some(win("481gk7vrfm")),
+            ),
+        );
+        assert_eq!(a["body"], b["body"]);
+        assert_eq!(a["body"]["docs"][0]["name"], "<H1>");
+        // Langkah 2: oracle merujuk dokumen langkah 1, Karat merujuk nama lain (baru, tanpa angka, awalan waktu sah).
+        let (a, b) = pair.step(
+            (
+                417,
+                &mandatory_error("KT Simple", "4818540434", "title"),
+                Some(win("48aaaaaaaa")),
+            ),
+            (
+                417,
+                &mandatory_error("KT Simple", "48acksvobd", "title"),
+                Some(win("48acksvobd")),
+            ),
+        );
+        assert_eq!(
+            a["body"]["exception"],
+            "frappe.exceptions.MandatoryError: [KT Simple, <H1>]: title"
+        );
+        assert_eq!(
+            b["body"]["exception"],
+            "frappe.exceptions.MandatoryError: [KT Simple, <H2>]: title"
+        );
+        // Sisi huruf: oracle `gkmvcetbic` (nilai utuh) = <H1>; langkah berikutnya Karat menyebut nama lain.
+        let mut pair = Pair::new();
+        let (a, b) = pair.step(
+            (200, r#"{"name":"gkmvcetbic"}"#, Some(win("gkmvcetbic"))),
+            (200, r#"{"name":"gkm1ksvobd"}"#, Some(win("gkm1ksvobd"))),
+        );
+        assert_eq!(a["body"], b["body"]);
+        let (a, b) = pair.step(
+            (
+                417,
+                &mandatory_error("KT Validate", "gkmvcetbic", "item"),
+                Some(win("gkmaaaaaaa")),
+            ),
+            (
+                417,
+                &mandatory_error("KT Validate", "gkmcksvobd", "item"),
+                Some(win("gkmcksvobd")),
+            ),
+        );
+        assert_ne!(a["body"]["exception"], b["body"]["exception"]);
+    }
+
+    #[test]
+    fn beda_urutan_nama_hash_tetap_terlihat() {
+        // Dua dokumen per sisi (komposisi angka semua / huruf semua), lalu list dengan urutan berbeda.
+        let mut pair = Pair::new();
+        let (a, b) = pair.step(
+            (
+                200,
+                r#"{"docs":[{"name":"4818540434"},{"name":"gkmvcetbic"}]}"#,
+                Some(ReqWindow {
+                    start_ds: ds_for("4818540434"),
+                    end_ds: ds_for("4818540434") + 1,
+                }),
+            ),
+            (
+                200,
+                r#"{"docs":[{"name":"481gk7vrfm"},{"name":"gkmcksvobd"}]}"#,
+                Some(win("481gk7vrfm")),
+            ),
+        );
+        assert_eq!(a["body"], b["body"]);
+        let (a, b) = pair.step(
+            (200, r#"{"data":["4818540434","gkmvcetbic"]}"#, None),
+            (200, r#"{"data":["gkmcksvobd","481gk7vrfm"]}"#, None),
+        );
+        assert_eq!(a["body"]["data"], json!(["<H1>", "<H2>"]));
+        assert_eq!(b["body"]["data"], json!(["<H2>", "<H1>"]));
+        // Nama di teks yang berbeda karena urutan juga terlihat.
+        let (a, b) = pair.step(
+            (200, r#"{"msg":"4818540434 lalu gkmvcetbic"}"#, None),
+            (200, r#"{"msg":"gkmcksvobd lalu 481gk7vrfm"}"#, None),
+        );
+        assert_ne!(a["body"]["msg"], b["body"]["msg"]);
+    }
+
+    #[test]
+    fn jendela_request_dan_awalan_waktu() {
+        // `_get_timestamp_prefix`: tiga karakter terakhir b32hexencode(5 byte) = 15 bit terbawah desidetik.
+        let w = ReqWindow {
+            start_ds: 32_768 * 548_383 + 32_766,
+            end_ds: 32_768 * 548_383 + 32_769,
+        };
+        // Melewati batas putaran: 32766, 32767, 0, 1 (ditambah kelonggaran 2).
+        assert!(w.admits("vvu0000000")); // 32766
+        assert!(w.admits("vvv0000000")); // 32767
+        assert!(w.admits("0000000000")); // 0
+        assert!(w.admits("0030000000")); // 3 = ujung + kelonggaran
+        assert!(!w.admits("0040000000")); // 4
+        assert!(!w.admits("vvr0000000")); // 32763
+        assert!(!w.admits("abcdefghiw")); // bukan base32hex
+        assert!(!w.admits("000000000")); // 9 karakter
+        let wide = ReqWindow {
+            start_ds: 0,
+            end_ds: TS_PREFIX_PERIOD,
+        };
+        assert!(!wide.admits("4818540434"));
+        let reversed = ReqWindow {
+            start_ds: 100,
+            end_ds: 10,
+        };
+        assert!(!reversed.admits("0030000000"));
+        let t0 = std::time::UNIX_EPOCH + std::time::Duration::from_millis(1_796_942_536_789);
+        let t1 = t0 + std::time::Duration::from_millis(250);
+        assert_eq!(
+            ReqWindow::from_times(t0, t1),
+            ReqWindow {
+                start_ds: 17_969_425_367,
+                end_ds: 17_969_425_370,
+            }
+        );
+    }
+
+    /// SplitMix64: RNG berseed kecil untuk property test (tanpa dependency).
+    struct SplitMix(u64);
+
+    impl SplitMix {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        }
+
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+    }
+
+    const B32HEX: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
+
+    /// `frappe/model/naming.py: _get_timestamp_prefix` tanpa `request_part`, ditulis ulang langsung dari upstream:
+    /// `b32hexencode((ds % 32**4).to_bytes(5, "big")).decode()[-3:].lower()`.
+    fn v16_prefix(ds: i64) -> String {
+        let ts = u64::try_from(ds.rem_euclid(32_i64.pow(4))).unwrap();
+        // 5 byte = 40 bit = 8 karakter base32hex, dari bit teratas.
+        let enc: Vec<u8> = (0..8)
+            .map(|i| B32HEX[usize::try_from((ts >> (35 - 5 * i)) & 31).unwrap()])
+            .collect();
+        String::from_utf8(enc[5..].to_vec()).unwrap()
+    }
+
+    /// Kelas komposisi karakter: 0 = acak seragam, 1 = angka saja, 2 = huruf saja.
+    fn pick(rng: &mut SplitMix, class: u64) -> u8 {
+        match class {
+            1 => B32HEX[usize::try_from(rng.below(10)).unwrap()],
+            2 => B32HEX[10 + usize::try_from(rng.below(22)).unwrap()],
+            _ => B32HEX[usize::try_from(rng.below(32)).unwrap()],
+        }
+    }
+
+    /// `make_autoname("hash")` v16 = `(_get_timestamp_prefix() + _generate_random_string(7))[:10]`, dengan bagian acak
+    /// yang komposisinya dibiaskan supaya nama seluruhnya angka atau seluruhnya huruf sering muncul.
+    fn v16_name(rng: &mut SplitMix, ds: i64) -> String {
+        let class = rng.below(3);
+        let rand7: String = (0..7).map(|_| char::from(pick(rng, class))).collect();
+        format!("{}{rand7}", v16_prefix(ds))
+            .chars()
+            .take(10)
+            .collect()
+    }
+
+    /// Waktu pembuatan nama (desidetik) yang awalannya dibiaskan: seragam, angka semua, atau huruf semua.
+    fn biased_ds(rng: &mut SplitMix) -> i64 {
+        let class = rng.below(3);
+        let v = (0..3).fold(0_i64, |acc, _| {
+            let c = pick(rng, class);
+            let d = if c.is_ascii_digit() {
+                i64::from(c - b'0')
+            } else {
+                i64::from(c - b'a') + 10
+            };
+            acc * 32 + d
+        });
+        let base: i64 = 17_969_425_360 + i64::try_from(rng.below(1 << 20)).unwrap() * 32_768;
+        base - base.rem_euclid(32_768) + v
+    }
+
+    #[test]
+    fn property_nama_hash_v16_hanya_beda_nama_selalu_sama() {
+        let seed = std::env::var("KARAT_NORMALIZE_SEED")
+            .ok()
+            .and_then(|s| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok())
+            .unwrap_or(0x4B29_6735_2023_1211);
+        println!("seed property nama hash: {seed:016x} (KARAT_NORMALIZE_SEED)");
+        let mut rng = SplitMix(seed);
+        let (mut cases, mut both_digit, mut plain_text) = (0, 0, 0);
+        for case in 0..4000 {
+            // Per langkah: oracle lalu Karat berurutan, nama dibuat di dalam request masing-masing.
+            let mut steps = Vec::new();
+            for _ in 0..3 {
+                let g_o = biased_ds(&mut rng);
+                let w_o = ReqWindow {
+                    start_ds: g_o - i64::try_from(rng.below(3)).unwrap(),
+                    end_ds: g_o + i64::try_from(rng.below(20)).unwrap(),
+                };
+                let g_k = w_o.end_ds + i64::try_from(rng.below(10)).unwrap();
+                let w_k = ReqWindow {
+                    start_ds: g_k - i64::try_from(rng.below(3)).unwrap(),
+                    end_ds: g_k + i64::try_from(rng.below(10)).unwrap(),
+                };
+                steps.push((
+                    (v16_name(&mut rng, g_o), w_o),
+                    (v16_name(&mut rng, g_k), w_k),
+                ));
+            }
+            let digits = |n: &str| n.bytes().all(|c| c.is_ascii_digit());
+            let boundary = steps.iter().any(|((o, _), (k, _))| digits(o) && digits(k));
+            // Nama yang komposisinya bukan bukti (huruf saja atau angka saja) dan hanya muncul di teks (langkah 1).
+            let plain = |n: &str| digits(n) || n.bytes().all(|c| c.is_ascii_lowercase());
+            if !boundary && (plain(&steps[0].0.0) || plain(&steps[0].1.0)) {
+                plain_text += 1;
+            }
+            let ctx = format!("seed {seed:016x}, kasus {case}, nama {steps:?}");
+            let mut pair = Pair::new();
+            let mut all_equal = true;
+            let ((n1o, w1o), (n1k, w1k)) = &steps[0];
+            let ((n2o, w2o), (n2k, w2k)) = &steps[1];
+            let ((n3o, w3o), (n3k, w3k)) = &steps[2];
+            // Langkah 1: nama baru hanya di teks (insert gagal).
+            let body1 = |n: &str| mandatory_error("KT Validate", n, "item");
+            // Langkah 2: insert berhasil, nama sebagai nilai utuh dan di teks.
+            let body2 = |n: &str| {
+                json!({"docs": [{"name": n, "title": "e2e-x", "doctype": "KT Simple"}],
+                       "message": format!("KT Simple {n} tersimpan")})
+                .to_string()
+            };
+            // Langkah 3: nama langkah 2 (sudah dipetakan) dan nama baru langkah 3 di teks.
+            let body3 = |known: &str, fresh: &str| {
+                json!({"exception": format!("frappe.exceptions.LinkValidationError: KT Simple {known}: {fresh}"),
+                       "data": [known]})
+                .to_string()
+            };
+            for (a, b) in [
+                pair.step(
+                    (417, &body1(n1o), Some(*w1o)),
+                    (417, &body1(n1k), Some(*w1k)),
+                ),
+                pair.step(
+                    (200, &body2(n2o), Some(*w2o)),
+                    (200, &body2(n2k), Some(*w2k)),
+                ),
+                pair.step(
+                    (417, &body3(n2o, n3o), Some(*w3o)),
+                    (417, &body3(n2k, n3k), Some(*w3k)),
+                ),
+            ] {
+                if boundary {
+                    all_equal &= a["body"] == b["body"] && a["raw"] == b["raw"];
+                } else {
+                    assert_eq!(a["body"], b["body"], "{ctx}");
+                    assert_eq!(a["raw"], b["raw"], "{ctx}");
+                }
+            }
+            if boundary {
+                // Batas yang didokumentasikan: dua nama seluruhnya angka di posisi yang sama tidak dipasangkan.
+                both_digit += 1;
+                assert!(!all_equal, "{ctx}");
+            }
+            cases += 1;
+        }
+        println!(
+            "kasus {cases}, nama tanpa bukti komposisi hanya di teks {plain_text}, batas dua-angka {both_digit}"
+        );
+        assert!(both_digit > 0 && both_digit < cases / 10);
+        assert!(plain_text > cases / 4);
+    }
+
+    #[test]
+    fn property_angka_dan_kata_acak_yang_berbeda_tetap_terlihat() {
+        let seed = std::env::var("KARAT_NORMALIZE_SEED")
+            .ok()
+            .and_then(|s| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok())
+            .unwrap_or(0x4B29_6735_2023_1211);
+        println!("seed property angka/kata: {seed:016x} (KARAT_NORMALIZE_SEED)");
+        let mut rng = SplitMix(seed ^ 0x5555);
+        for case in 0..4000 {
+            // Dua angka 10 digit berbeda, jendela kedua sisi sengaja memuat awalan masing-masing (kasus terburuk).
+            let num = |rng: &mut SplitMix| -> String {
+                (0..10).map(|_| char::from(pick(rng, 1))).collect()
+            };
+            let (x, y) = (num(&mut rng), num(&mut rng));
+            if x == y {
+                continue;
+            }
+            let body = |n: &str| json!({"v": n, "t": format!("versi {n} disimpan")}).to_string();
+            let mut pair = Pair::new();
+            let (a, b) = pair.step(
+                (200, &body(&x), Some(win(&x))),
+                (200, &body(&y), Some(win(&y))),
+            );
+            assert_ne!(
+                a["body"]["v"], b["body"]["v"],
+                "seed {seed:016x}, kasus {case}"
+            );
+            assert_ne!(
+                a["body"]["t"], b["body"]["t"],
+                "seed {seed:016x}, kasus {case}"
+            );
+            // Dua kata huruf a-v berbeda di teks, tanpa bukti waktu di sisinya: tetap literal.
+            let word = |rng: &mut SplitMix| -> String {
+                (0..10).map(|_| char::from(pick(rng, 2))).collect()
+            };
+            let (u, v) = (word(&mut rng), word(&mut rng));
+            if u == v {
+                continue;
+            }
+            let g = biased_ds(&mut rng);
+            let w = Some(ReqWindow {
+                start_ds: g,
+                end_ds: g + 5,
+            });
+            let admitted = |s: &str| w.is_some_and(|w| w.admits(s));
+            let text = |n: &str| json!({"m": format!("[KT Simple, {n}]: title")}).to_string();
+            let mut pair = Pair::new();
+            let (a, b) = pair.step((417, &text(&u), w), (417, &text(&v), w));
+            if !(admitted(&u) && admitted(&v)) {
+                assert_ne!(
+                    a["body"]["m"], b["body"]["m"],
+                    "seed {seed:016x}, kasus {case}"
+                );
+            }
+        }
     }
 }
