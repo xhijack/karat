@@ -1,0 +1,77 @@
+# Temuan review L1b-01 dan L1b-02 (K26, FR-DOC-3, FR-DOC-5; tahap S22). `model/document.py:_get_link_values` memanggil
+# `frappe.db.get_value(doctype, docname, values_to_fetch, as_dict=True, ...)`:
+# - `database/database.py:Database.get_values` hanya menjalankan query bila `filters != doctype or doctype ==
+#   "DocType"`; nilai Link yang persis sama dengan nama DocType target (bukan Single) memberi None tanpa SQL, jadi
+#   `LinkValidationError` walaupun ada record beda huruf (`kt simple`) yang cocok lewat collation MariaDB. Nilai beda
+#   huruf lain (`KT SIMPLE`) tetap diquery: valid dan ditulis ulang ke nama DB.
+# - `database/query.py:Engine.apply_filters` + `database/utils.py:convert_to_value`: nilai JSON `true` (lolos
+#   `assert isinstance(docname, str | int)`) menjadi `name = 1`, dibandingkan numerik oleh MariaDB, jadi cocok dengan
+#   KT Tree bernama `1-e2e-…` dan nilainya ditulis ulang ke nama itu.
+# Record `kt simple` berjudul `${t}` adalah satu-satunya nama tetap: bila sudah ada (sisi lain self-check, atau sisa
+# run gagal), insert KT Simple (autoname hash) mencoba ulang dengan hash baru (`Document.db_insert`), jadi namanya
+# di-capture per sisi dan hanya status yang dibandingkan. KT Tree `1-${t}` dihapus di akhir.
+name: write/validate/review_link_value_type
+as: Administrator
+milestone: M3
+isolation: shared
+vars:
+  t: "e2e-${uniq}-rlvt"
+steps:
+  - name: KT Simple beda huruf dari nama DocType
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: kt simple, title: "${t}-target" }
+    expect_same: [status, body.data.title]
+    capture: { ks: body.data.name }
+
+  - name: Link persis nama DocType (LinkValidationError tanpa SQL)
+    request:
+      method: POST
+      path: /api/resource/KT Types
+      json: { name: "${t}-p1", title: "${t}-p1", ref_simple: KT Simple }
+    expect_same: [status, body]
+
+  - name: Link beda huruf lain valid dan ditulis ulang
+    request:
+      method: POST
+      path: /api/resource/KT Types
+      json: { name: "${t}-p2", title: "${t}-p2", ref_simple: KT SIMPLE }
+    expect_same: [status, body]
+
+  - name: KT Tree bernama 1-...
+    request:
+      method: POST
+      path: /api/resource/KT Tree
+      json: { node_name: "1-${t}", is_group: 1 }
+    expect_same: [status, body]
+
+  - name: Link bernilai true (name = 1 numerik) valid dan ditulis ulang
+    request:
+      method: POST
+      path: /api/resource/KT Tree
+      json: { node_name: "${t}-c", parent_kt_tree: true }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Tree, where: "name like '%${t}%'", columns: [name, parent_kt_tree, is_group] }
+      - { table: tabKT Types, where: "title like '${t}-%'", columns: [name, title, ref_simple] }
+
+  - name: hapus KT Tree anak
+    request: { method: DELETE, path: "/api/resource/KT Tree/${t}-c" }
+    expect_same: [status, body]
+
+  - name: hapus KT Tree 1-...
+    request: { method: DELETE, path: "/api/resource/KT Tree/1-${t}" }
+    expect_same: [status, body]
+
+  - name: hapus KT Types
+    request: { method: DELETE, path: "/api/resource/KT Types/${t}-p2" }
+    expect_same: [status, body]
+
+  - name: hapus kt simple
+    request: { method: DELETE, path: "/api/resource/KT Simple/${ks}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "title like '${t}-%'", settle: 5000 }
+      - { table: tabKT Tree, where: "name like '%${t}%'", settle: 5000 }
+      - { table: tabKT Types, where: "title like '${t}-%'", settle: 5000 }

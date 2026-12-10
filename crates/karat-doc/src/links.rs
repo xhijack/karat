@@ -2,8 +2,7 @@
 //! (`model/document.py`), `_get_link_doctype`, `_get_link_values_to_fetch`, `_get_link_values`, dan
 //! `set_fetch_from_value` (`fetch_from`/`fetch_if_empty`).
 //!
-//! Prefetch `_prefetch_link_values` tidak di-port: hanya optimasi (baris prefetch dicari dengan nama persis, yang
-//! meleset jatuh ke `get_value` yang sama), hasilnya identik. Cek link balik untuk hapus/cancel ada di modul
+//! Prefetch `_prefetch_link_values` tidak di-port (lihat [`get_link_values`]). Cek link balik untuk hapus/cancel ada di modul
 //! `backlinks` (S12), bukan di sini.
 
 use crate::flags::Action;
@@ -11,6 +10,7 @@ use crate::{DocState, num, pyval};
 use indexmap::IndexMap;
 use karat_core::meta::fetch_from_link_fieldname;
 use karat_core::{Ctx, DocMeta, Document, ExcType, FrappeError, FrappeResult, MetaRow, Value};
+use karat_db::query::dbutil::{self, OneValue, OrderBy, ValuesOpts};
 use serde_json::Value as Json;
 
 /// `assert isinstance(docname, str | int), f"Unexpected value for field {df.fieldname}: {docname}"`
@@ -73,9 +73,21 @@ fn default_df_fieldtype(fieldname: &str) -> Option<&'static str> {
 type LinkValues = IndexMap<String, Value>;
 
 /// `Document._get_link_values(doctype, docname, meta, values_to_fetch)` (tanpa DocType virtual): `frappe.db.get_value(
-/// doctype, docname, values_to_fetch, as_dict=True)`; tidak ada -> semua `None`. Single: hanya `docname == doctype`
-/// dibaca dari tabSingles (kolom yang tidak tersimpan tidak ada di hasil), nilai lain di-SELECT ke `tab<Single>`
-/// sehingga MariaDB menjawab 1146; lalu `values.name = doctype`.
+/// doctype, docname, values_to_fetch, as_dict=True, order_by=None)` lewat port `database/database.py:get_values`
+/// ([`dbutil::get_value`]); tidak ada -> semua `None`, lalu Single: `values.name = doctype`. Port itu membawa aturan
+/// upstream yang dulu dilewati query buatan tangan (temuan review L1b-01, L1b-02, L1b-04):
+///
+/// - `filters != doctype or doctype == "DocType"`: nilai Link yang persis sama dengan nama DocType target bukan Single
+///   memberi None tanpa query (record beda huruf yang cocok lewat collation tidak dipakai); Single dengan nilai itu
+///   dibaca dari tabSingles (`get_values_from_single`, kolom yang tidak tersimpan tidak ada di hasil) dan setiap nilai
+///   di-`cast` menurut fieldtype Single; nilai lain di-SELECT ke `tab<Single>` (MariaDB 1146);
+/// - `Engine.apply_filters` + `convert_to_value`: bool menjadi `name = 0/1` (numerik di MariaDB).
+///
+/// `cache=True` upstream (dengan ulang tanpa cache bila hasilnya kosong) tidak dipakai: `value_cache` Karat tidak
+/// dibuang per DocType saat dokumen disimpan, dan tanpa cache hasilnya sama kecuali nilai basi di transaksi yang
+/// sama. Prefetch `_prefetch_link_values` (kelompok >= 2 nama teks, dicari dengan kunci persis lalu jatuh ke
+/// `get_value` yang sama) hanya berbeda bila ada record yang namanya persis nama DocType target, yang tidak bisa dibuat
+/// lewat `naming.py:validate_name`.
 async fn get_link_values(
     ctx: &mut Ctx,
     link_meta: &DocMeta,
@@ -83,39 +95,35 @@ async fn get_link_values(
     values_to_fetch: &[String],
 ) -> FrappeResult<LinkValues> {
     let doctype = link_meta.name.as_str();
-    let exact_single = link_meta.issingle()
-        && matches!(docname, Value::Str(s) if s == doctype)
-        && doctype != "DocType";
-    let mut values: LinkValues = if exact_single {
-        let single = karat_db::singles::get(&ctx.site, &mut ctx.db, doctype).await?;
-        let mut out = LinkValues::new();
-        for f in values_to_fetch {
-            if let Some(v) = single.values.get(f) {
-                out.insert(f.clone(), v.clone().map_or(Value::Null, Value::Str));
-            }
+    let mut columns: Vec<Json> = Vec::new();
+    for f in values_to_fetch {
+        let f = Json::String(f.clone());
+        if !columns.contains(&f) {
+            columns.push(f);
         }
-        out
-    } else {
-        let mut columns: Vec<String> = Vec::new();
-        for f in values_to_fetch {
-            if !columns.contains(f) {
-                columns.push(f.clone());
-            }
-        }
-        let sql = format!(
-            "SELECT {} FROM {} WHERE `name` = ? LIMIT 1",
-            columns
-                .iter()
-                .map(|c| karat_db::quote_ident(c))
-                .collect::<Vec<_>>()
-                .join(", "),
-            karat_db::quote_ident(&karat_db::table_name(doctype))
-        );
-        let rows = karat_db::sql(&mut ctx.db, &sql, std::slice::from_ref(docname)).await?;
-        match rows.into_iter().next() {
-            Some(row) => row.into_iter().collect(),
-            None => LinkValues::new(),
-        }
+    }
+    let filters = docname.to_json();
+    let mut log = Vec::new();
+    let res = {
+        let mut env = karat_meta::query_env::CtxEnv::new(ctx);
+        dbutil::get_value(
+            &mut env,
+            doctype,
+            Some(&filters),
+            &Json::Array(columns),
+            &ValuesOpts {
+                as_dict: true,
+                order_by: OrderBy::None,
+                ..ValuesOpts::default()
+            },
+            &mut log,
+        )
+        .await
+    };
+    ctx.debug_log.extend(log);
+    let mut values: LinkValues = match res? {
+        Some(OneValue::Dict(row)) => row.into_iter().collect(),
+        _ => LinkValues::new(),
     };
     if values.is_empty() {
         values = values_to_fetch
@@ -341,6 +349,71 @@ pub async fn validate_links(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ctx uji atas DB pribadi (`KARAT_TEST_SITES`, snapshot v3) sebagai Administrator; `None` bila env tidak ada.
+    async fn db_ctx() -> Option<Ctx> {
+        let sites = std::env::var("KARAT_TEST_SITES").ok()?;
+        let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
+        let site = sites.get("karat.localhost").await.unwrap();
+        let ss = karat_db::singles::get_detached(&site, "System Settings")
+            .await
+            .unwrap();
+        let mut ctx = Ctx::new(
+            site,
+            karat_core::RequestHead::for_test("POST", "/api/method/x", &[]),
+            std::sync::Arc::new(karat_core::SystemClock),
+            ss,
+        );
+        let user_type = karat_perm::roles::user_type(&mut ctx, "Administrator")
+            .await
+            .unwrap();
+        ctx.set_user("Administrator", user_type);
+        Some(ctx)
+    }
+
+    /// L1b-01, L1b-02, L1b-04 (nilai acuan konsol oracle, snapshot v3): Single dibaca `get_values_from_single` dan
+    /// di-`cast` (max_items 25 int, rate 1234.5 float, enabled 1 int, start_date date); nilai Link sama dengan nama
+    /// DocType bukan Single -> None tanpa query; `True` -> `name = 1` (tidak ada di snapshot).
+    #[tokio::test]
+    async fn nilai_link_lewat_get_values() {
+        let Some(mut ctx) = db_ctx().await else {
+            return;
+        };
+        let single = karat_meta::get_meta(&mut ctx, "KT Single").await.unwrap();
+        let fetch: Vec<String> = ["name", "max_items", "rate", "enabled", "start_date"]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let v = get_link_values(&mut ctx, &single, &Value::from("KT Single"), &fetch)
+            .await
+            .unwrap();
+        assert_eq!(v.get("name"), Some(&Value::from("KT Single")));
+        assert_eq!(v.get("max_items"), Some(&Value::Int(25)));
+        assert_eq!(v.get("rate"), Some(&Value::Float(1234.5)));
+        assert_eq!(v.get("enabled"), Some(&Value::Int(1)));
+        assert_eq!(
+            v.get("start_date"),
+            Some(&Value::Date(time::macros::date!(2026 - 01 - 01)))
+        );
+        let simple = karat_meta::get_meta(&mut ctx, "KT Simple").await.unwrap();
+        let fetch = vec!["name".to_owned(), "title".to_owned()];
+        let v = get_link_values(&mut ctx, &simple, &Value::from("KT Simple"), &fetch)
+            .await
+            .unwrap();
+        assert_eq!(v.get("name"), Some(&Value::Null));
+        let v = get_link_values(&mut ctx, &simple, &Value::from("KT-SIMPLE-SEED-1"), &fetch)
+            .await
+            .unwrap();
+        assert_eq!(v.get("name"), Some(&Value::from("kt-simple-seed-1")));
+        let v = get_link_values(&mut ctx, &simple, &Value::Json(Json::Bool(true)), &fetch)
+            .await
+            .unwrap();
+        assert_eq!(v.get("name"), Some(&Value::Null));
+        let v = get_link_values(&mut ctx, &simple, &Value::Json(Json::Bool(false)), &fetch)
+            .await
+            .unwrap();
+        assert!(v.get("name").is_some_and(|n| !n.is_null()), "{v:?}");
+    }
 
     /// `assert isinstance(docname, str | int)`: str/int/bool lolos; list/dict memakai repr Python termasuk teks
     /// non-ASCII yang dapat dicetak (tidak di-escape) dan `\t` yang di-escape.
