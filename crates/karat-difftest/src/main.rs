@@ -221,6 +221,10 @@ struct ParallelArgs {
     /// Jumlah request serentak.
     #[arg(long, default_value_t = 50)]
     n: usize,
+    /// Paling banyak K request terbuka sekaligus; sisanya dikirim begitu respons diterima (K19: meniru antrean
+    /// gunicorn oracle `workers × threads` terhadap Karat). Tanpa opsi: semua n dilepas bersamaan.
+    #[arg(long, env = "DIFFTEST_PARALLEL_IN_FLIGHT", value_name = "K")]
+    in_flight: Option<usize>,
     /// Batas waktu per request (detik).
     #[arg(long, default_value_t = 60)]
     timeout: u64,
@@ -794,6 +798,9 @@ fn run_parallel(args: &ParallelArgs) -> anyhow::Result<bool> {
     if args.n == 0 {
         bail!("--n harus > 0");
     }
+    if args.in_flight == Some(0) {
+        bail!("--in-flight harus > 0");
+    }
     let (target, conn_opts) = match args.target {
         ParallelTarget::Oracle => (
             args.sides.oracle("oracle")?,
@@ -845,6 +852,7 @@ fn run_parallel(args: &ParallelArgs) -> anyhow::Result<bool> {
                 &target,
                 &mut conn,
                 args.n,
+                args.in_flight,
                 Duration::from_secs(args.timeout),
             )
             .await

@@ -23,7 +23,7 @@ use sqlx::mysql::MySqlConnection;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 /// Varian uji paralel.
@@ -305,6 +305,8 @@ pub struct Report {
     pub plan: Plan,
     pub target: String,
     pub n: usize,
+    /// Batas request terbuka sekaligus (`--in-flight`), `None` = semua n serentak.
+    pub in_flight: Option<usize>,
     pub observed: Observed,
     pub verdict: Verdict,
 }
@@ -317,14 +319,18 @@ impl Report {
         let mut s = String::new();
         let _ = writeln!(
             s,
-            "parallel {} {}: {} `{}` (kunci `{}`), {}, n={}",
+            "parallel {} {}: {} `{}` (kunci `{}`), {}, n={}{}",
             p.variant.label(),
             self.target,
             p.doctype,
             p.naming_series.as_deref().unwrap_or("bawaan"),
             p.key,
             p.auth.describe(),
-            self.n
+            self.n,
+            self.in_flight.map_or_else(String::new, |k| format!(
+                ", in-flight {}",
+                workers(self.n, Some(k))
+            ))
         );
         let fails = if v.failures.is_empty() {
             "-".to_owned()
@@ -371,12 +377,23 @@ impl Report {
     }
 }
 
+/// Jumlah task pengirim: `in_flight` (dibatasi 1..=n) atau n bila tidak dibatasi.
+fn workers(n: usize, in_flight: Option<usize>) -> usize {
+    in_flight.map_or(n, |k| k.clamp(1, n.max(1)))
+}
+
 /// Jalankan satu varian terhadap `target` (HTTP) dan `conn` (DB site target yang sama).
+///
+/// `in_flight` (K19): paling banyak sekian request terbuka sekaligus; request berikutnya dikirim begitu satu respons
+/// diterima. Meniru antrean gunicorn oracle (`workers × threads` request diproses serentak, sisanya menunggu)
+/// untuk target yang tidak membatasi request serentak (Karat: hanya pool DB yang dibatasi, K18). `None` = semua n
+/// request dilepas bersamaan.
 pub async fn run(
     plan: &Plan,
     target: &Target,
     conn: &mut MySqlConnection,
     n: usize,
+    in_flight: Option<usize>,
     timeout: Duration,
 ) -> Result<Report, String> {
     let mut headers = vec![
@@ -412,35 +429,68 @@ pub async fn run(
         }
     };
     let start = series_current(conn, &plan.key).await?;
+    let reqs: Arc<Vec<HttpRequest>> = Arc::new(
+        (0..n)
+            .map(|i| HttpRequest {
+                method: "POST".into(),
+                target: path.clone(),
+                headers: headers.clone(),
+                body: plan.body(i + 1).to_string().into_bytes(),
+            })
+            .collect(),
+    );
+    // Satu task per slot; tiap task mengambil request berikutnya sampai habis. Tanpa `in_flight` ada n task dengan
+    // satu request masing-masing (semua dilepas bersamaan).
     let go = Arc::new(AtomicBool::new(false));
-    let mut tasks = Vec::with_capacity(n);
-    for i in 0..n {
-        let req = HttpRequest {
-            method: "POST".into(),
-            target: path.clone(),
-            headers: headers.clone(),
-            body: plan.body(i + 1).to_string().into_bytes(),
-        };
-        let (target, go) = (target.clone(), go.clone());
+    let next = Arc::new(AtomicUsize::new(0));
+    let mut tasks = Vec::new();
+    for _ in 0..workers(n, in_flight) {
+        let (target, go, next, reqs) = (target.clone(), go.clone(), next.clone(), reqs.clone());
         tasks.push(tokio::spawn(async move {
             while !go.load(Ordering::Acquire) {
                 tokio::time::sleep(Duration::from_millis(1)).await;
             }
-            outcome(send(&target, &req, timeout).await)
+            let mut done = Vec::new();
+            loop {
+                let i = next.fetch_add(1, Ordering::AcqRel);
+                let Some(req) = reqs.get(i) else { break };
+                done.push((i, outcome(send(&target, req, timeout).await)));
+            }
+            done
         }));
     }
     // Beri semua task kesempatan menunggu di gerbang, lalu lepas bersamaan.
     tokio::time::sleep(Duration::from_millis(50)).await;
     let t0 = Instant::now();
     go.store(true, Ordering::Release);
-    let mut outcomes = Vec::with_capacity(n);
+    let mut slots: Vec<Option<Outcome>> = vec![None; n];
+    let mut task_err = None;
     for t in tasks {
-        outcomes.push(t.await.unwrap_or_else(|e| Outcome {
-            status: None,
-            name: None,
-            error: Some(format!("task: {e}")),
-        }));
+        match t.await {
+            Ok(done) => {
+                for (i, o) in done {
+                    if let Some(s) = slots.get_mut(i) {
+                        *s = Some(o);
+                    }
+                }
+            }
+            Err(e) => task_err = Some(format!("task: {e}")),
+        }
     }
+    let outcomes: Vec<Outcome> = slots
+        .into_iter()
+        .map(|o| {
+            o.unwrap_or_else(|| Outcome {
+                status: None,
+                name: None,
+                error: Some(
+                    task_err
+                        .clone()
+                        .unwrap_or_else(|| "task: tidak berjalan".into()),
+                ),
+            })
+        })
+        .collect();
     let elapsed = t0.elapsed();
     if matches!(plan.auth, Auth::Session { .. }) {
         logout(target, &jar, timeout).await;
@@ -460,6 +510,7 @@ pub async fn run(
         plan: plan.clone(),
         target: format!("{} ({})", target.label, target.addr),
         n,
+        in_flight,
         observed,
         verdict,
     })
@@ -631,6 +682,16 @@ mod tests {
         assert!(
             matches!(Variant::P4.plan("9").auth, Auth::Session { ref user } if user == "user_limited@example.com")
         );
+    }
+
+    /// K19: tanpa `--in-flight` semua n dilepas bersamaan; dengan batas, jumlah task = batas (1..=n).
+    #[test]
+    fn in_flight_bounds_sender_tasks() {
+        assert_eq!(workers(50, None), 50);
+        assert_eq!(workers(50, Some(8)), 8);
+        assert_eq!(workers(50, Some(80)), 50);
+        assert_eq!(workers(50, Some(0)), 1);
+        assert_eq!(workers(1, Some(8)), 1);
     }
 
     #[test]
