@@ -1,8 +1,12 @@
-# Baris child milik induk lain (FR-DOC-6, docs/m3/plan.md U5, tahap S8). Upstream `Document.update_child_table`
-# (`model/document.py`) memanggil `BaseDocument.db_update` = `UPDATE tab<child> SET ... WHERE name = %s`, jadi baris B
-# yang dikirim di body A pindah ke A (parent ditimpa). Karat DEV-25: UPDATE juga memfilter parent/parenttype/
-# parentfield, jadi baris tetap di B dan tidak tersimpan di A (seperti baris ber-name tak dikenal). Respons sama
-# (dibentuk dari dokumen di memori); isi DB dan baca ulang berbeda (langkah ber-`deviation`).
+# Baris child milik induk lain (FR-DOC-6, docs/m3/plan.md U5, tahap S8; konvergen K3, S15). Upstream
+# `Document.update_child_table` (`model/document.py`) menghapus baris induk yang tidak dikirim lalu memanggil
+# `Document.db_update` = `UPDATE tab<child> SET ... WHERE name = %s`, jadi baris A yang dikirim di body B pindah ke B
+# (parent ditimpa). Karat DEV-25: UPDATE juga memfilter parent/parenttype/parentfield, jadi baris tetap di A dan tidak
+# tersimpan di B (seperti baris ber-name tak dikenal). Respons PUT sama (dibentuk dari dokumen di memori,
+# `api/v1.py:update_doc`); isi DB dan baca ulang berbeda (`db_check` dan langkah baca ber-`deviation`). Dua langkah
+# penutup mengosongkan tabel A dan B tanpa `deviation`: kedua sisi menghapus baris yang tersisa (oracle rb dan ra di B,
+# Karat ra di A dan rb di B), sehingga dbdiff skenario dan dbdiff penuh tetap aktif dan kosong (KT Ref Doc tanpa
+# `track_changes`).
 name: write/child/move_row
 as: user_limited@example.com
 milestone: M3
@@ -38,16 +42,31 @@ steps:
           - { name: "${rb}", note: milik-b }
           - { name: "${ra}", note: diambil-b }
     expect_same: [status, body, raw]
-    db_check:
-      - { table: tabKT Ref Doc Item, where: "parent in ('${a}', '${b}')" }
-    deviation: DEV-25
 
   - name: baca ulang A
     request: { method: GET, path: "/api/resource/KT Ref Doc/${a}" }
     expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent in ('${a}', '${b}')" }
     deviation: DEV-25
 
   - name: baca ulang B
     request: { method: GET, path: "/api/resource/KT Ref Doc/${b}" }
     expect_same: [status, body, raw]
     deviation: DEV-25
+
+  - name: kosongkan A
+    request:
+      method: PUT
+      path: "/api/resource/KT Ref Doc/${a}"
+      json: { items: [] }
+    expect_same: [status, body, raw]
+
+  - name: kosongkan B
+    request:
+      method: PUT
+      path: "/api/resource/KT Ref Doc/${b}"
+      json: { items: [] }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc Item, where: "parent in ('${a}', '${b}')" }
