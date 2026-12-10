@@ -4,11 +4,12 @@
 //! Upstream menghapus semua baris DocType itu lalu INSERT satu baris per key valid dict (urutan
 //! `meta.get_valid_fields()`: `name`, `owner`, `creation`, `modified`, `modified_by`, `docstatus`, `idx`, lalu field),
 //! nilai dikirim sebagai literal MySQLdb ke kolom teks `value`. Cache Single Karat dibuang di proses ini saat menulis
-//! (`singles::invalidate`) dan di semua proses setelah commit (antrean after-commit, M2-D4/M3-D14).
+//! (`singles::invalidate`) dan di semua proses setelah commit atau rollback (antrean after-commit/after-rollback,
+//! M2-D4/M3-D14).
 
 use crate::DocState;
 use crate::serialize::{ValidDict, get_valid_dict};
-use karat_core::after_commit::{AfterCommit, Invalidate};
+use karat_core::after_commit::{AfterCommit, AfterRollback, Invalidate};
 use karat_core::cache::{CacheKind, Invalidation};
 use karat_core::{Ctx, FrappeError, FrappeResult, Value};
 use serde_json::Value as Json;
@@ -68,10 +69,20 @@ pub async fn update_single(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()>
     }
     // `frappe.db.value_cache.pop(doctype)`; Karat: cache Single proses ini sekarang, semua proses setelah commit.
     karat_db::singles::invalidate(&ctx.site, &meta.name);
-    ctx.db.after_commit(AfterCommit::Invalidate(Invalidate::Bus(
-        Invalidation::doctype(CacheKind::Singles, &meta.name),
-    )));
+    invalidate_after_tx(ctx, &meta.name);
     Ok(())
+}
+
+/// Buang L1 Single `doctype` setelah transaksi selesai, commit **maupun rollback** (L5-02). Upstream mengosongkan
+/// `frappe.db.value_cache` di `database/database.py:Database.commit` dan `Database.rollback`, dan
+/// `model/document.py:clear_document_cache` mendaftarkan `clear_in_redis` ke `after_commit` dan `after_rollback`.
+/// L1 Karat dipakai bersama semua request proses ini: `singles::get` lewat transaksi yang sudah menulis `tabSingles`
+/// mengisi L1 dengan nilai yang belum di-commit, yang tanpa invalidasi after-rollback tetap dilayani setelah
+/// transaksi itu di-rollback.
+pub(crate) fn invalidate_after_tx(ctx: &mut Ctx, doctype: &str) {
+    let inv = Invalidate::Bus(Invalidation::doctype(CacheKind::Singles, doctype));
+    ctx.db.after_commit(AfterCommit::Invalidate(inv.clone()));
+    ctx.db.after_rollback(AfterRollback::Invalidate(inv));
 }
 
 #[cfg(test)]

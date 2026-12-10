@@ -22,8 +22,7 @@ use crate::dispatch::run_method;
 use crate::serialize::{AsDict, as_dict};
 use crate::{DocState, db, guard, lifecycle, load, naming, pyval};
 use indexmap::IndexMap;
-use karat_core::after_commit::{AfterCommit, Invalidate, Job};
-use karat_core::cache::{CacheKind, Invalidation};
+use karat_core::after_commit::{AfterCommit, Job};
 use karat_core::messages::MsgPrint;
 use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, Value};
 use serde_json::Value as Json;
@@ -285,10 +284,10 @@ async fn delete_from_table(
             std::slice::from_ref(name),
         )
         .await?;
-        // `doc.clear_cache()`: cache L1 Single Karat dibuang setelah commit.
-        ctx.db.after_commit(AfterCommit::Invalidate(Invalidate::Bus(
-            Invalidation::doctype(CacheKind::Singles, doctype),
-        )));
+        // `doc.clear_cache()` (`model/document.py:clear_document_cache`): `value_cache.pop` sekarang, Redis setelah
+        // commit dan rollback (L5-02); Karat: L1 Single proses ini sekarang, semua proses setelah transaksi.
+        karat_db::singles::invalidate(&ctx.site, doctype);
+        crate::single::invalidate_after_tx(ctx, doctype);
     } else {
         let sql = format!(
             "DELETE FROM {} WHERE `name`=?",

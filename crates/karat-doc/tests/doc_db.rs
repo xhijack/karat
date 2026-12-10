@@ -11,6 +11,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use karat_core::after_commit::{AfterCommit, Invalidate};
 use karat_core::{Ctx, ExcType, RequestHead, SystemClock, Value};
 use karat_doc::{AsDict, DocState};
 use serde_json::{Value as Json, json};
@@ -206,4 +207,79 @@ async fn update_after_submit_time_teks_klien() {
          <strong>11:00:00</strong>"
     );
     ctx.db.rollback_and_chain().await.unwrap();
+}
+
+/// Jalankan antrean siap transaksi seperti runner karat-http (`after_commit::apply_invalidate`): `Bus` menaikkan
+/// epoch L1 proses ini (publish Redis tidak relevan di uji).
+fn jalankan_siap(ctx: &mut Ctx) {
+    for item in ctx.db.take_ready() {
+        if let AfterCommit::Invalidate(Invalidate::Bus(m)) = item {
+            ctx.site.epochs.bump(m.kind);
+        }
+    }
+}
+
+/// L5-02: rollback setelah Single ditulis membuang L1 Single (`database/database.py:Database.rollback` ->
+/// `value_cache.clear()`, `model/document.py:clear_document_cache` -> `after_rollback.add(clear_in_redis)`).
+/// Bacaan `singles::get` lewat transaksi yang sudah menulis mengisi L1 dengan nilai yang belum di-commit; tanpa
+/// invalidasi after-rollback nilai itu tetap dilayani setelah rollback. Jalur `update_single` (save) dan
+/// `delete_from_table` (delete_doc Single).
+#[tokio::test]
+async fn single_rollback_membuang_l1() {
+    let Some(mut ctx) = ctx().await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let awal = karat_db::singles::get_detached(&ctx.site, "KT Single")
+        .await
+        .unwrap();
+    let nama_awal = awal.get_str("company_name").map(str::to_owned);
+    assert!(nama_awal.is_some());
+
+    // save -> update_single.
+    let loaded = karat_doc::get_doc(&mut ctx, "KT Single", "KT Single", true)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut st = DocState::from_loaded(loaded.doc, loaded.metas);
+    st.doc
+        .set("company_name", Value::from("e2e-l5-02-rollback"));
+    karat_doc::lifecycle::save(&mut ctx, &mut st).await.unwrap();
+    let dalam = karat_db::singles::get(&ctx.site, &mut ctx.db, "KT Single")
+        .await
+        .unwrap();
+    assert_eq!(dalam.get_str("company_name"), Some("e2e-l5-02-rollback"));
+    ctx.db.rollback_and_chain().await.unwrap();
+    jalankan_siap(&mut ctx);
+    let sesudah = karat_db::singles::get_detached(&ctx.site, "KT Single")
+        .await
+        .unwrap();
+    assert_eq!(
+        sesudah.get_str("company_name").map(str::to_owned),
+        nama_awal,
+        "L1 Single masih memuat nilai yang di-rollback (save)"
+    );
+
+    // delete_doc Single -> delete_from_table.
+    let opts = karat_doc::delete::DeleteOpts {
+        force: true,
+        ..karat_doc::delete::DeleteOpts::default()
+    };
+    karat_doc::delete::delete_doc(&mut ctx, "KT Single", &Value::from("KT Single"), &opts)
+        .await
+        .unwrap();
+    let dalam = karat_db::singles::get(&ctx.site, &mut ctx.db, "KT Single")
+        .await
+        .unwrap();
+    assert_eq!(dalam.get_str("company_name"), None);
+    ctx.db.rollback_and_chain().await.unwrap();
+    jalankan_siap(&mut ctx);
+    let sesudah = karat_db::singles::get_detached(&ctx.site, "KT Single")
+        .await
+        .unwrap();
+    assert_eq!(
+        sesudah.get_str("company_name").map(str::to_owned),
+        nama_awal,
+        "L1 Single masih memuat nilai yang di-rollback (delete)"
+    );
 }
