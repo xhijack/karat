@@ -1,0 +1,65 @@
+# Temuan review L3-06 (K22, FR-API-2; tahap S21). `frappe/api/v2.py:create_doc`: `doc = frappe.new_doc(doctype,
+# **data)`, lalu `if (name := data.get("name")) and isinstance(name, str | int): doc.flags.name_set = True`, baru
+# `doc.insert()`. Dengan `as_dict` truthy, `frappe/model/document.py:new_doc` mengembalikan `frappe._dict`
+# (`create_new.py:get_new_doc`, `_dict.update` mengembalikan self), jadi `doc.flags` = `dict.get("flags")`: None, atau
+# nilai `flags` dari body. Menyetel atribut padanya gagal `AttributeError: '<tipe>' object has no attribute
+# 'name_set' and no __dict__ for setting new attributes` (500) sebelum `insert`. Tanpa `name` str/int (atau `name`
+# float/kosong) jalurnya tetap `TypeError` `'NoneType' object is not callable` dari `doc.insert`. Tidak ada dokumen
+# yang dibuat.
+name: write/api/review_v2_as_dict_name
+as: Administrator
+milestone: M3
+isolation: shared
+headers: { Accept: application/json }
+vars: { t: "e2e-${uniq}-rvad" }
+steps:
+  - name: as_dict dengan name teks (AttributeError NoneType)
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { as_dict: 1, name: "${t}-1", title: "${t}-1" }
+    expect_same: [status, error_shape, body]
+
+  - name: as_dict dengan name int (AttributeError NoneType)
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { as_dict: 1, name: 5, title: "${t}-2" }
+    expect_same: [status, error_shape, body]
+
+  - name: as_dict dengan name bool (bool adalah int)
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { as_dict: true, name: true, title: "${t}-3" }
+    expect_same: [status, error_shape, body]
+
+  - name: as_dict dengan name dan flags dict (AttributeError dict)
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { as_dict: 1, name: "${t}-4", title: "${t}-4", flags: { ignore_permissions: 1 } }
+    expect_same: [status, error_shape, body]
+
+  - name: as_dict dengan name dan flags teks (AttributeError str)
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { as_dict: 1, name: "${t}-5", title: "${t}-5", flags: x }
+    expect_same: [status, error_shape, body]
+
+  - name: as_dict dengan name float (TypeError not callable)
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { as_dict: 1, name: 1.5, title: "${t}-6" }
+    expect_same: [status, error_shape, body]
+
+  - name: as_dict dengan name kosong (TypeError not callable)
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { as_dict: 1, name: "", title: "${t}-7", flags: {} }
+    expect_same: [status, error_shape, body]
+    db_check:
+      - { table: tabKT Simple, where: "title like '${t}-%'" }

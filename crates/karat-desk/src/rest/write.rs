@@ -124,7 +124,21 @@ impl DictOps for FormData {
     }
 }
 
-/// `frappe.new_doc(doctype, **data).insert()`: `as_dict` truthy membuat `.insert` dibaca dari `frappe._dict`.
+/// `doc.flags.name_set = True` pada `frappe._dict` (`api/v2.py:create_doc` dengan `as_dict` truthy): `doc.flags` =
+/// `dict.get("flags")` (None bila body tidak membawa `flags`), dan nilai bawaan Python mana pun (None, dict, str, int,
+/// list) tidak punya `__dict__` (temuan review L3-06, K22).
+fn name_set_on_dict_error(flags: Option<&Json>) -> FrappeError {
+    let t = flags.map_or("NoneType", karat_db::query::py::type_name);
+    FrappeError::new(
+        ExcType::AttributeError,
+        format!(
+            "'{t}' object has no attribute 'name_set' and no __dict__ for setting new attributes"
+        ),
+    )
+}
+
+/// `frappe.new_doc(doctype, **data).insert()`: `as_dict` truthy membuat `.insert` dibaca dari `frappe._dict`. v2
+/// (`name_set`) menyetel `doc.flags.name_set` lebih dulu, di antara `new_doc` dan `insert`.
 async fn new_and_insert(
     ctx: &mut Ctx,
     doctype: &str,
@@ -132,7 +146,9 @@ async fn new_and_insert(
     name_set: bool,
 ) -> FrappeResult<DocState> {
     let insert_attr = data.get("insert").cloned();
+    let flags_attr = data.get("flags").cloned();
     match ops::new_doc_with(ctx, doctype, data).await? {
+        NewDoc::AsDict if name_set => Err(name_set_on_dict_error(flags_attr.as_ref())),
         NewDoc::AsDict => Err(ops::not_callable(insert_attr.as_ref())),
         NewDoc::Doc(mut st) => {
             if name_set {
@@ -307,6 +323,25 @@ mod tests {
 
     fn fd(v: Json) -> FormData {
         FormData::Json(v)
+    }
+
+    /// Pesan Python 3.14.8 container oracle (`v.name_set = True`), lihat `write/api/review_v2_as_dict_name`.
+    #[test]
+    fn name_set_pada_dict_v2() {
+        let line = |v: Option<Json>| name_set_on_dict_error(v.as_ref()).exception_line();
+        let want = |t: &str| {
+            format!(
+                "AttributeError: '{t}' object has no attribute 'name_set' and no __dict__ for setting new attributes"
+            )
+        };
+        assert_eq!(line(None), want("NoneType"));
+        assert_eq!(line(Some(Json::Null)), want("NoneType"));
+        assert_eq!(line(Some(json!({}))), want("dict"));
+        assert_eq!(line(Some(json!("x"))), want("str"));
+        assert_eq!(line(Some(json!(5))), want("int"));
+        assert_eq!(line(Some(json!(1.5))), want("float"));
+        assert_eq!(line(Some(json!(true))), want("bool"));
+        assert_eq!(line(Some(json!([1]))), want("list"));
     }
 
     #[test]
