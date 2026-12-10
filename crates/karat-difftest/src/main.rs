@@ -23,14 +23,16 @@ use karat_difftest::generator::{self, Spec as GenSpec};
 use karat_difftest::http::Target;
 use karat_difftest::parallel::{self, Variant};
 use karat_difftest::property::{self, LiveJudge, Spec};
-use karat_difftest::report::{ReadTally, Summary, is_gating, render};
+use karat_difftest::report::{ReadTally, is_gating};
 use karat_difftest::runner::{
     CacheFlush, Config, DbDiffPolicy, JobsProbe, Options, ResetDb, ResetSetup, ResetSide, Runner,
+    ScenarioReport,
 };
 use karat_difftest::scenario::{
     GENERATED_MARK, Loaded, PROPERTY_DIR, Scenario, ValidateCtx, deviation_refs, milestone_rank,
     validate,
 };
+use karat_difftest::suite::{self, FullDbdiff};
 use sqlx::mysql::MySqlConnectOptions;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -94,6 +96,10 @@ struct Cli {
     /// Hanya property test (tanpa skenario).
     #[arg(long)]
     property_only: bool,
+    /// dbdiff penuh (H6) oracle vs Karat di dalam run (K17): dengan `--milestone` tepat setelah kelompok skenario
+    /// bergerbang, sebelum skenario di atas gerbang; tanpa `--milestone` setelah semua skenario. Gagal = exit 1.
+    #[arg(long, conflicts_with = "self_check")]
+    full_dbdiff: bool,
 }
 
 /// Alamat dan database kedua sisi (dipakai run skenario, `dbdiff`, dan `parallel`).
@@ -465,7 +471,8 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
         .build()?;
     let mut opts = Options::from_env(&cfg.run_id);
     opts.db_diff = cli.db_diff;
-    opts.dbdiff_cfg = std::sync::Arc::new(dbdiff_cfg);
+    let opts_cfg = std::sync::Arc::new(dbdiff_cfg);
+    opts.dbdiff_cfg = opts_cfg.clone();
     opts.reset = reset;
     if karat_self {
         // Tidak ada oracle di run ini: tanpa antrean job RQ; kunci enkripsi dari config site Karat.
@@ -538,41 +545,49 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
         }
     }
 
-    let selected = gating_first(selected, gate);
-    let mut summary = Summary::default();
-    for round in 0..cli.repeat.max(1) {
-        if cli.repeat > 1 {
-            println!("\n### putaran {}/{}", round + 1, cli.repeat);
-        }
-        for l in &selected {
-            let report = rt.block_on(runner.run(l));
-            let gating = is_gating(&report.milestone, gate);
-            print!("{}", render(&report, gating));
-            summary.add(&report, gating);
-        }
+    // Urutan (bergerbang dulu) dan titik dbdiff penuh K17: `suite::drive`.
+    let mut exec = LiveExec {
+        runner: &mut runner,
+        sides,
+        cfg: &opts_cfg,
+    };
+    let outcome = rt.block_on(suite::drive(
+        &mut exec,
+        selected,
+        gate,
+        cli.repeat,
+        cli.full_dbdiff,
+        &mut |s| print!("{s}"),
+    ));
+    println!("\n{}", outcome.summary.render());
+    if let Some(full) = &outcome.full {
+        println!("{}", full.summary_line());
     }
-    println!("\n{}", summary.render());
-    Ok(summary.ok() && ok)
+    Ok(outcome.ok() && ok)
 }
 
-/// Dengan milestone gerbang (oracle vs Karat `--milestone`): skenario bergerbang dijalankan lebih dulu, skenario di
-/// atas gerbang sesudahnya; urutan path di dalam tiap kelompok tetap. Skenario di atas gerbang yang gagal terhadap
-/// Karat bisa meninggalkan tulisan yang hanya ada di oracle (mis. `write/api/csrf_user_desk` M4: `GET /desk`
-/// user_limited mengisi `tabUser.last_known_versions` dan dokumen hanya di oracle), sehingga dbdiff skenario
-/// bergerbang sesudahnya ikut gagal. Semua skenario tetap dijalankan dan dilaporkan (Gerbang 3).
-///
-/// Kelompok di atas gerbang diurutkan stabil menurut milestone (M3 sebelum M4), dengan alasan yang sama: pada gerbang
-/// M2 (bawaan CI sebelum penutupan M3) skenario M3 `write/**` tidak lagi berjalan sesudah `csrf_user_desk` (M4).
-fn gating_first(selected: Vec<&Loaded>, gate: Option<u32>) -> Vec<&Loaded> {
-    if gate.is_none() {
-        return selected;
+/// Pelaksana suite sungguhan: runner skenario dan dbdiff penuh kedua DB (`--oracle-db`, DB Karat).
+struct LiveExec<'a> {
+    runner: &'a mut Runner,
+    sides: &'a SideArgs,
+    cfg: &'a dbdiff::Config,
+}
+
+impl suite::Exec for LiveExec<'_> {
+    async fn scenario(&mut self, l: &Loaded) -> ScenarioReport {
+        self.runner.run(l).await
     }
-    let (mut first, mut rest): (Vec<_>, Vec<_>) = selected
-        .into_iter()
-        .partition(|l| is_gating(l.scenario.milestone(), gate));
-    rest.sort_by_key(|l| milestone_rank(l.scenario.milestone()).unwrap_or(u32::MAX));
-    first.extend(rest);
-    first
+
+    async fn full_dbdiff(&mut self) -> Result<FullDbdiff, String> {
+        // Job RQ oracle (enqueue_after_commit) skenario terakhir harus selesai sebelum checksum, seperti dbdiff
+        // skenario. Batas tunggu lewat hanya dicatat; selisih yang tersisa tetap terlihat di laporan.
+        if let Err(e) = self.runner.settle_oracle_jobs().await {
+            println!("  peringatan: antrean job oracle belum idle sebelum dbdiff penuh: {e}");
+        }
+        full_dbdiff(self.sides, self.cfg)
+            .await
+            .map_err(|e| format!("{e:#}"))
+    }
 }
 
 /// File skenario yang gagal dimuat: `(path relatif tanpa ekstensi, pesan)`.
@@ -724,65 +739,54 @@ fn run_dbdiff(args: &DbdiffArgs) -> anyhow::Result<bool> {
             p.join("; ")
         );
     }
-    let a = args
-        .sides
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let full = rt.block_on(full_dbdiff(&args.sides, &cfg))?;
+    print!("{}", suite::render_full(&full.label, &full.report));
+    Ok(full.report.ok())
+}
+
+/// dbdiff penuh DB `--oracle-db` vs DB Karat dengan aturan `cfg` (subperintah `dbdiff` dan titik K17 di run).
+async fn full_dbdiff(sides: &SideArgs, cfg: &dbdiff::Config) -> anyhow::Result<FullDbdiff> {
+    let a = sides
         .oracle_db()?
         .context("dbdiff butuh --oracle-db (DIFFTEST_ORACLE_DB)")?;
-    let b = args
-        .sides
+    let b = sides
         .karat_db()?
         .context("dbdiff butuh --karat-db atau config site --karat-sites")?;
     let key = std::env::var("DIFFTEST_ENCRYPTION_KEY")
         .ok()
         .filter(|k| !k.is_empty())
-        .or_else(|| args.sides.karat_site_value("encryption_key"));
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    let rep = rt.block_on(async {
-        let mut ca = db::connect(&a).await?;
-        let mut cb = db::connect(&b).await?;
-        let origin = |t: &str| format!("http://{t}");
-        let (oa, ob) = (
-            origin(&args.sides.oracle_host),
-            origin(&args.sides.karat_host),
-        );
-        let norms = dbdiff::full_side_norms(
-            [&mut ca, &mut cb],
-            [
-                (&args.sides.oracle_host, &oa),
-                (&args.sides.karat_host, &ob),
-            ],
-        )
-        .await?;
-        dbdiff::full(
-            [&mut ca, &mut cb],
-            &cfg,
-            norms,
-            key.as_deref(),
-            Labels {
-                a: "oracle",
-                b: "karat",
-            },
-        )
-        .await
-    })?;
-    println!(
-        "dbdiff penuh {} vs {}: {} tabel, berbeda {}, dikecualikan aturan {}",
-        db::database_name(&a).unwrap_or_default(),
-        db::database_name(&b).unwrap_or_default(),
-        rep.tables,
-        rep.differing.len(),
-        rep.excluded.len()
-    );
-    if !rep.excluded.is_empty() {
-        println!("  dikecualikan: {}", rep.excluded.join(", "));
-    }
-    for l in &rep.lines {
-        println!("  {l}");
-    }
-    println!("  => dbdiff {}", if rep.ok() { "LULUS" } else { "GAGAL" });
-    Ok(rep.ok())
+        .or_else(|| sides.karat_site_value("encryption_key"));
+    let mut ca = db::connect(&a).await?;
+    let mut cb = db::connect(&b).await?;
+    let origin = |t: &str| format!("http://{t}");
+    let (oa, ob) = (origin(&sides.oracle_host), origin(&sides.karat_host));
+    let norms = dbdiff::full_side_norms(
+        [&mut ca, &mut cb],
+        [(&sides.oracle_host, &oa), (&sides.karat_host, &ob)],
+    )
+    .await?;
+    let report = dbdiff::full(
+        [&mut ca, &mut cb],
+        cfg,
+        norms,
+        key.as_deref(),
+        Labels {
+            a: "oracle",
+            b: "karat",
+        },
+    )
+    .await?;
+    Ok(FullDbdiff {
+        label: format!(
+            "{} vs {}",
+            db::database_name(&a).unwrap_or_default(),
+            db::database_name(&b).unwrap_or_default()
+        ),
+        report,
+    })
 }
 
 /// `karat-difftest parallel` (H9).
@@ -886,72 +890,5 @@ mod tests {
             broken[0].1
         );
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    fn loaded(rel: &str, milestone: &str) -> Loaded {
-        let yaml = format!(
-            "name: {rel}\nmilestone: {milestone}\nsteps:\n  - name: x\n    request: {{ method: GET, path: /x }}\n    expect_same: [status]\n"
-        );
-        Loaded {
-            path: PathBuf::from(format!("scenarios/{rel}.yaml")),
-            rel: rel.to_owned(),
-            scenario: serde_yaml_ng::from_str(&yaml).unwrap(),
-            generated: false,
-        }
-    }
-
-    #[test]
-    fn gating_scenarios_run_first_without_dropping_any() {
-        let all = [
-            loaded("read/a", "M2"),
-            loaded("write/api/csrf_user_desk", "M4"),
-            loaded("write/api/doc_method", "M3"),
-            loaded("write/b", "M3"),
-            loaded("www/c", "M1"),
-        ];
-        let refs: Vec<&Loaded> = all.iter().collect();
-        let names = |v: Vec<&Loaded>| v.iter().map(|l| l.rel.clone()).collect::<Vec<_>>();
-        assert_eq!(
-            names(gating_first(refs.clone(), Some(3))),
-            [
-                "read/a",
-                "write/api/doc_method",
-                "write/b",
-                "www/c",
-                "write/api/csrf_user_desk"
-            ]
-        );
-        assert_eq!(
-            names(gating_first(refs.clone(), Some(2))),
-            [
-                "read/a",
-                "www/c",
-                "write/api/doc_method",
-                "write/b",
-                "write/api/csrf_user_desk"
-            ]
-        );
-        // Di atas gerbang: urut milestone, stabil (urutan path di dalam satu milestone tetap).
-        assert_eq!(
-            names(gating_first(refs.clone(), Some(1))),
-            [
-                "www/c",
-                "read/a",
-                "write/api/doc_method",
-                "write/b",
-                "write/api/csrf_user_desk"
-            ]
-        );
-        // Tanpa gerbang (self-check, tanpa --milestone) urutan path apa adanya.
-        assert_eq!(
-            names(gating_first(refs, None)),
-            [
-                "read/a",
-                "write/api/csrf_user_desk",
-                "write/api/doc_method",
-                "write/b",
-                "www/c"
-            ]
-        );
     }
 }

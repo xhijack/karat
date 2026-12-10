@@ -26,7 +26,8 @@
 #                          bila karat (sisi oracle TIDAK-DIJALANKAN), 0 bila tanpa pemulihan
 #   DIFFTEST_PRISTINE_DB   DB pristine untuk reset (default karat_pristine; dibuat/diperbarui ensure_pristine_db)
 #   DIFFTEST_DBDIFF        dbdiff skenario: auto (bawaan, write/**), all, off
-#   DIFFTEST_FULL_DBDIFF=1 oracle vs Karat: dbdiff penuh DB oracle vs DB Karat setelah skenario (H6)
+#   DIFFTEST_FULL_DBDIFF=1 oracle vs Karat: dbdiff penuh DB oracle vs DB Karat (H6), diambil karat-difftest
+#                          `--full-dbdiff` setelah skenario bergerbang (K17; tanpa --milestone setelah semua skenario)
 #   DIFFTEST_PARALLEL      oracle vs Karat: varian uji paralel setelah dbdiff penuh, mis. "p1 p2 p3 p4" (H9);
 #                          P1 menentukan exit, P2-P4 dicatat. Terhadap oracle hanya bila DIFFTEST_RESTORE=all
 #   DIFFTEST_PARALLEL_N    jumlah request serentak (default 50)
@@ -142,11 +143,11 @@ if ! wait_ping "http://127.0.0.1:$port" karat.localhost; then
   rc=1
 fi
 karat_args=(--karat-url "http://127.0.0.1:$port" --karat-host karat.localhost --karat-sites "$sites")
-"$bin" "${karat_args[@]}" "$@" || rc=$?
-if [ "$mode" = karat ] && [ "${DIFFTEST_FULL_DBDIFF:-0}" = 1 ]; then
-  echo "--- dbdiff penuh (H6)"
-  "$bin" dbdiff "${karat_args[@]}" || rc=1
-fi
+# dbdiff penuh (H6) di dalam run skenario (K17): dengan --milestone tepat setelah kelompok skenario bergerbang,
+# sebelum skenario di atas gerbang; tanpa --milestone setelah semua skenario.
+full_args=()
+[ "$mode" = karat ] && [ "${DIFFTEST_FULL_DBDIFF:-0}" = 1 ] && full_args=(--full-dbdiff)
+"$bin" "${karat_args[@]}" "${full_args[@]}" "$@" || rc=$?
 if [ "$mode" = karat ] && [ -n "${DIFFTEST_PARALLEL:-}" ]; then
   # Setelah dbdiff penuh: dokumen uji paralel tidak ikut dibandingkan, tetapi ikut uji bolak-balik.
   out="${DIFFTEST_PARALLEL_OUT:-/dev/null}"

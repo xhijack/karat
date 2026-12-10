@@ -1463,6 +1463,12 @@ impl Runner {
         }
     }
 
+    /// Tunggu antrean job RQ oracle idle, paling lama [`Options::jobs_settle`] (dipakai sebelum dbdiff penuh, K17).
+    pub async fn settle_oracle_jobs(&mut self) -> Result<(), String> {
+        self.wait_oracle_jobs(Instant::now() + self.opts.jobs_settle)
+            .await
+    }
+
     /// Tunggu antrean job RQ oracle idle (dua pembacaan nol berturut-turut) sampai `deadline`.
     async fn wait_oracle_jobs(&mut self, deadline: Instant) -> Result<(), String> {
         match &self.opts.jobs {
