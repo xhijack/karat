@@ -248,7 +248,8 @@ pub async fn get_invalid_links(
             values_to_fetch.push("docstatus".to_owned());
         }
         if link_meta.is_virtual() {
-            // STUB S-DOC-04: Link ke DocType virtual.
+            // STUB S-DOC-16: Link ke DocType virtual (`_get_link_values`: `frappe.get_doc(doctype, docname).as_dict()`
+            // lewat controller virtual; pindahan sisa S-DOC-04, M3 K8). SPEC menunda Virtual DocType ke M7.
             return Err(FrappeError::not_implemented(format!(
                 "Link ke DocType virtual {target}"
             )));

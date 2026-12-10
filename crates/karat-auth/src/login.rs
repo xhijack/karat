@@ -390,7 +390,8 @@ async fn guard_user_notifications(ctx: &mut Ctx) -> FrappeResult<()> {
         .and_then(karat_core::Value::as_i64)
         .unwrap_or(0);
     if n > 0 {
-        // STUB S-AUTH-09: run_notifications("before_change"/"on_update") untuk User.
+        // STUB S-AUTH-09: run_notifications("before_change"/"on_update") untuk User; Notification butuh safe_eval
+        // (Q1) dan Email Queue, dihapus di M6 (K8).
         return Err(ctx.not_implemented("Notification untuk DocType User saat login"));
     }
     Ok(())
