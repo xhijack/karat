@@ -16,7 +16,7 @@ use crate::serialize::{ValidDict, get_valid_dict};
 use crate::{load, pyval};
 use indexmap::IndexMap;
 use karat_core::meta::is_data_fieldtype;
-use karat_core::{Ctx, DocMeta, Document, FrappeResult, MetaRow, Value};
+use karat_core::{Ctx, DocMeta, Document, ExcType, FrappeError, FrappeResult, MetaRow, Value};
 use karat_db::query::dbutil::{self, OneValue, ValuesOpts};
 use karat_perm::user_perm::UpEntry;
 use serde_json::{Map, Value as Json};
@@ -377,6 +377,16 @@ async fn db_get_value(
 ) -> FrappeResult<Option<Value>> {
     let filters = match name {
         Value::Null | Value::Json(Json::Null) => None,
+        // `type(filters).__name__` untuk `date`/`datetime`/`timedelta` (nilai kolom Date/Datetime/Time induk dari DB
+        // atau default `now`): ditolak `Engine.apply_filters` sebelum query, bukan teks ISO yang dicari sebagai nama
+        // (temuan review L1d-42).
+        Value::Date(_) | Value::Datetime(_) | Value::Time(_) => {
+            let ty = pyval::py_type_name(name).trim_start_matches("datetime.");
+            return Err(FrappeError::new(
+                ExcType::ValueError,
+                format!("Unsupported filters type: {ty}"),
+            ));
+        }
         other => Some(other.to_json()),
     };
     let mut log = Vec::new();
@@ -641,6 +651,23 @@ mod tests {
             .unwrap_err();
         assert_eq!(e.exc, karat_core::ExcType::ValueError);
         assert_eq!(e.message, "Unsupported filters type: float");
+        // Temuan review L1d-42: date/datetime/timedelta dari kolom induk juga `ValueError`, bukan dicari sebagai teks.
+        let cases = [
+            (Value::Time(time::Duration::hours(1)), "timedelta"),
+            (Value::Time(time::Duration::ZERO), "timedelta"),
+            (Value::Date(time::macros::date!(2026 - 12 - 01)), "date"),
+            (
+                Value::Datetime(time::macros::datetime!(2026-12-01 10:00)),
+                "datetime",
+            ),
+        ];
+        for (v, ty) in cases {
+            let e = db_get_value(&mut ctx, "KT Simple", &v, "qty")
+                .await
+                .unwrap_err();
+            assert_eq!(e.exc, karat_core::ExcType::ValueError);
+            assert_eq!(e.message, format!("Unsupported filters type: {ty}"));
+        }
         let e = db_get_value(
             &mut ctx,
             "KT Simple",
