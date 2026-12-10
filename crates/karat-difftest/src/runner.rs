@@ -387,6 +387,11 @@ pub struct Runner {
     /// selama run (oracle: gateway docker, Karat: `127.0.0.1`), jadi skenario tanpa login setup (Guest, token API)
     /// memakai IP ini untuk `last_ip` user lain yang ditulis login skenario sebelumnya (Gerbang 3).
     client_ips: [Option<String>; 2],
+    /// Nilai `capture` ber-`secret` per sisi `(nilai, placeholder)` sejak reset sisi itu yang terakhir. Dbdiff penuh
+    /// memasang masker yang sama dengan dbdiff skenario yang mendeklarasikannya ([`Runner::secret_masks`]): nilai yang
+    /// oleh skenario dinyatakan berbeda per sisi (UUID DEV-2, mikrodetik `creation` di nama) tidak dibandingkan
+    /// literal di DB penuh, sama seperti di jendela skenarionya (temuan review L7-04).
+    secrets: [Vec<(String, String)>; 2],
 }
 
 /// Dump `db_check` terekam per `(langkah, db_check)`.
@@ -429,7 +434,13 @@ impl Runner {
             pristine: None,
             replay: None,
             client_ips: [None, None],
+            secrets: [Vec::new(), Vec::new()],
         }
+    }
+
+    /// Masker `secret` per sisi sejak reset terakhir, untuk dbdiff penuh (lihat field `secrets`).
+    pub fn secret_masks(&self) -> [Vec<(String, String)>; 2] {
+        self.secrets.clone()
     }
 
     pub fn config(&self) -> &Config {
@@ -578,7 +589,8 @@ impl Runner {
         if dbdiff {
             let rb = deltas.pop().unwrap_or_else(|| Err("-".into()));
             let ra = deltas.pop().unwrap_or_else(|| Err("-".into()));
-            let st = self.dbdiff_report([ra, rb], &mut sides).await;
+            let tol = sc.ts_tolerance.unwrap_or(DEFAULT_TS_TOLERANCE) as f64;
+            let st = self.dbdiff_report([ra, rb], &mut sides, tol).await;
             report.steps.push(st);
         }
         report
@@ -675,6 +687,8 @@ impl Runner {
             }
             CacheFlush::Fake(f) => f(i)?,
         }
+        // DB sisi ini kembali pristine: nilai `secret` skenario sebelumnya tidak ada lagi di DB.
+        self.secrets[i].clear();
         Ok(summary)
     }
 
@@ -723,11 +737,12 @@ impl Runner {
         r
     }
 
-    /// Langkah laporan dbdiff dari selisih kedua sisi.
+    /// Langkah laporan dbdiff dari selisih kedua sisi (`tol` = batas pergeseran timestamp skenario, L7-05).
     async fn dbdiff_report(
         &mut self,
         deltas: [Result<Delta, String>; 2],
         sides: &mut [Side; 2],
+        tol: f64,
     ) -> StepReport {
         let labels_owned = [self.cfg.a.label.clone(), self.cfg.b.label.clone()];
         let labels = Labels {
@@ -745,7 +760,14 @@ impl Runner {
         let mut nb = sides[1].norm.clone();
         match &deltas {
             [Ok(a), Ok(b)] => {
-                lines = dbdiff::compare([a, b], &cfg, [&mut na, &mut nb], key.as_deref(), labels);
+                lines = dbdiff::compare(
+                    [a, b],
+                    &cfg,
+                    [&mut na, &mut nb],
+                    key.as_deref(),
+                    labels,
+                    tol,
+                );
             }
             _ => {
                 for (label, d) in [labels.a, labels.b].iter().zip(&deltas) {
@@ -845,10 +867,12 @@ impl Runner {
         self.replay = None;
         if dbdiff {
             let none = || Err("selisih tidak direkam".to_owned());
+            let tol = l.scenario.ts_tolerance.unwrap_or(DEFAULT_TS_TOLERANCE) as f64;
             let st = self
                 .dbdiff_report(
                     [delta_a.unwrap_or_else(none), delta_b.unwrap_or_else(none)],
                     &mut sides,
+                    tol,
                 )
                 .await;
             report.steps.push(st);
@@ -1058,11 +1082,13 @@ impl Runner {
             }
         }
         for (name, cap) in &step.capture {
-            for (side, doc) in sides.iter_mut().zip(&parsed) {
+            for (i, (side, doc)) in sides.iter_mut().zip(&parsed).enumerate() {
                 match capture(doc, cap) {
                     Ok(v) => {
                         if let Some(ph) = cap.secret() {
-                            side.norm.add_secret(&value_text(&v), &format!("<{ph}>"));
+                            let (text, ph) = (value_text(&v), format!("<{ph}>"));
+                            side.norm.add_secret(&text, &ph);
+                            self.secrets[i].push((text, ph));
                         }
                         side.vars.insert(name.clone(), v);
                     }
@@ -2585,6 +2611,47 @@ steps:
         );
         assert!(log.lock().unwrap().is_empty());
         assert_eq!(n.load(SeqCst), 7);
+    }
+
+    /// L7-04: nilai `capture` ber-`secret` dikumpulkan per sisi untuk dbdiff penuh dan dibuang saat reset sisi itu.
+    #[tokio::test]
+    async fn secret_masks_accumulate_until_reset() {
+        const SECRET_YAML: &str = r#"
+name: write/harness/s
+milestone: M3
+steps:
+  - name: a
+    request: { method: POST, path: /api/resource/KT%20Series }
+    expect_same: [status]
+    capture:
+      nm: { path: body.data.name, secret: NM }
+"#;
+        let n = Arc::new(AtomicU64::new(0));
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let mut opts = test_opts(None, None);
+        opts.reset = Some(reset_setup(&n, &log, Ok(())));
+        let (mut r, rep) = run_with(
+            counter_server("A", n.clone(), log.clone()),
+            counter_server("B", n.clone(), log.clone()),
+            "write/harness/s",
+            SECRET_YAML,
+            false,
+            opts,
+        )
+        .await;
+        assert!(rep.setup_error.is_none(), "{:?}", rep.setup_error);
+        let m = r.secret_masks();
+        assert_eq!(m[0], [("KT-0001".to_owned(), "<NM>".to_owned())]);
+        assert_eq!(m[1], [("KT-0002".to_owned(), "<NM>".to_owned())]);
+        // Skenario `isolation: reset` memulihkan kedua DB: masker skenario sebelumnya dibuang.
+        let l = Loaded {
+            path: PathBuf::from("scenarios/write/naming/x.yaml"),
+            rel: "write/naming/x".into(),
+            scenario: serde_yaml_ng::from_str(RESET_YAML).unwrap(),
+            generated: false,
+        };
+        r.run(&l).await;
+        assert!(r.secret_masks().iter().all(Vec::is_empty));
     }
 
     #[tokio::test]

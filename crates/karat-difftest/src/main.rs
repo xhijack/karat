@@ -564,6 +564,9 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
         &mut |s| print!("{s}"),
     ));
     println!("\n{}", outcome.summary.render());
+    for l in suite::segments_summary(&outcome.segments) {
+        println!("{l}");
+    }
     if let Some(full) = &outcome.full {
         println!("{}", full.summary_line());
     }
@@ -588,7 +591,8 @@ impl suite::Exec for LiveExec<'_> {
         if let Err(e) = self.runner.settle_oracle_jobs().await {
             println!("  peringatan: antrean job oracle belum idle sebelum dbdiff penuh: {e}");
         }
-        full_dbdiff(self.sides, self.cfg)
+        let secrets = self.runner.secret_masks();
+        full_dbdiff(self.sides, self.cfg, &secrets)
             .await
             .map_err(|e| format!("{e:#}"))
     }
@@ -746,13 +750,19 @@ fn run_dbdiff(args: &DbdiffArgs) -> anyhow::Result<bool> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let full = rt.block_on(full_dbdiff(&args.sides, &cfg))?;
+    let full = rt.block_on(full_dbdiff(&args.sides, &cfg, &Default::default()))?;
     print!("{}", suite::render_full(&full.label, &full.report));
     Ok(full.report.ok())
 }
 
 /// dbdiff penuh DB `--oracle-db` vs DB Karat dengan aturan `cfg` (subperintah `dbdiff` dan titik K17 di run).
-async fn full_dbdiff(sides: &SideArgs, cfg: &dbdiff::Config) -> anyhow::Result<FullDbdiff> {
+/// `secrets`: masker `capture` ber-`secret` per sisi sejak reset terakhir (`Runner::secret_masks`; subperintah
+/// `dbdiff` tanpa skenario: kosong), dipasang seperti di dbdiff skenario yang mendeklarasikannya (L7-04).
+async fn full_dbdiff(
+    sides: &SideArgs,
+    cfg: &dbdiff::Config,
+    secrets: &[Vec<(String, String)>; 2],
+) -> anyhow::Result<FullDbdiff> {
     let a = sides
         .oracle_db()?
         .context("dbdiff butuh --oracle-db (DIFFTEST_ORACLE_DB)")?;
@@ -767,11 +777,16 @@ async fn full_dbdiff(sides: &SideArgs, cfg: &dbdiff::Config) -> anyhow::Result<F
     let mut cb = db::connect(&b).await?;
     let origin = |t: &str| format!("http://{t}");
     let (oa, ob) = (origin(&sides.oracle_host), origin(&sides.karat_host));
-    let norms = dbdiff::full_side_norms(
+    let mut norms = dbdiff::full_side_norms(
         [&mut ca, &mut cb],
         [(&sides.oracle_host, &oa), (&sides.karat_host, &ob)],
     )
     .await?;
+    for (n, side) in norms.iter_mut().zip(secrets) {
+        for (value, ph) in side {
+            n.add_secret(value, ph);
+        }
+    }
     let report = dbdiff::full(
         [&mut ca, &mut cb],
         cfg,
@@ -781,6 +796,8 @@ async fn full_dbdiff(sides: &SideArgs, cfg: &dbdiff::Config) -> anyhow::Result<F
             a: "oracle",
             b: "karat",
         },
+        // L7-05: datetime sejajar yang bergeser lebih dari batas bawaan skenario tetap terlihat.
+        karat_difftest::runner::DEFAULT_TS_TOLERANCE as f64,
     )
     .await?;
     Ok(FullDbdiff {

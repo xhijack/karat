@@ -503,6 +503,17 @@ Skenario harness (tahap S3): `write/harness/uniq_names` (Prompt KT Types dan `fo
 hilang setelah job oracle; Deleted Document dan Comment `Deleted` tetap). Keduanya lulus self-check `--repeat 2`
 terhadap oracle hidup dan gagal terhadap Karat sampai jalur tulis REST ada (S13).
 
+Suite `write/**` pada penutupan M3: 98 file tanpa `dbdiff.yaml` (97 di 11 subdirektori ditambah
+`write/insert_simple_mandatory`). Gelombang 4 menambah `write/errors/` (S19, K20: `link_client`, `duplicate_v2`, `modified_v2`,
+`modified_v1`, `modified_client`, `docstatus_v2`, `docstatus_client`; celah jalur error per pintu masuk dan user
+terbatas, peta di docs/m3/plan.md bagian 5.2) dan sembilan skenario `review_*.yaml` dari review adversarial K22 (S20,
+S21). Semuanya `isolation: shared`, hanya membuat dokumen `e2e-${uniq}-…` baru, dan lulus self-check oracle hidup.
+Langkah token/Guest ditaruh di akhir skenario (respons token mengganti cookie sesi di jar). Catatan oracle:
+REST v2 `POST` ber-`name` pada DocType autoname hash yang namanya sudah ada **tidak** 409 (`model/document.py:
+Document.db_insert` -> `_handle_hash_conflict` mengganti nama), 409 hanya untuk `format:`/Prompt. Skenario
+`write/naming/review_field_autoname_repr` membuat nama KT Tree berbentuk `"['e2e-…-é']"`, jadi cek residu di oracle
+memakai `LIKE '%e2e-%'`, bukan awalan.
+
 ## dbdiff
 
 Tahap S4 (docs/m3/plan.md M3-D13 butir 1-2, docs/m3/suite.md H6). Kode: `crates/karat-difftest/src/dbdiff.rs`.
@@ -519,7 +530,12 @@ Tahap S4 (docs/m3/plan.md M3-D13 butir 1-2, docs/m3/suite.md H6). Kode: `crates/
 
 Lulus bila himpunan tabel yang berubah sama di kedua sisi dan isi `removed`/`added` per tabel sama setelah
 normalisasi yang sama dengan `db_check` (urutan H1, nama hash `<Hn>`, timestamp `<TSn>`, masker sisi `<SID>`,
-`<CLIENT_IP>`, `<DB>`, `<UNIQ>`, `volatile`) dan aturan `scenarios/write/dbdiff.yaml`. Hasilnya langkah tambahan
+`<CLIENT_IP>`, `<DB>`, `<UNIQ>`, `volatile`) dan aturan `scenarios/write/dbdiff.yaml`, **dan** tidak ada timestamp
+sejajar yang bergeser lebih dari `ts_tolerance` skenario (bawaan 300 detik). Cek pergeseran (temuan review L7-05,
+`dbdiff.rs:compare_paired`) memakai nilai sebelum token `<TSn>`: token berpasangan menyamakan dua datetime berbeda di
+posisi yang sama, jadi tanpa cek ini datetime yang hanya dilihat dbdiff (mis. `posting_dt` kiriman klien di
+`write/validate/email`, `tabUser.last_login`) boleh bergeser berapa pun. Sama dengan `expect_same`/`db_check`
+(`diff::drift`); berlaku juga untuk dbdiff penuh. Hasilnya langkah tambahan
 `dbdiff (isi DB)` di laporan, beserta legenda placeholder. Login dan logout setup tidak termasuk jendela (sesi,
 Activity Log, `tabUser.last_*`); login/logout yang menjadi langkah skenario termasuk.
 
@@ -583,6 +599,38 @@ dbdiff penuh: LULUS (diambil setelah 81 skenario bergerbang, ...)
 Uji unit `suite::tests` (tanpa server, tiruan dua DB): tulisan skenario di atas gerbang yang hanya ada di satu sisi
 tidak menggagalkan dbdiff penuh dan skenarionya tetap dijalankan sesudah titik; selisih yang ditinggalkan skenario
 bergerbang tetap terdeteksi dan menggagalkan run; tanpa gerbang titiknya setelah semua skenario; `--repeat`.
+
+**Segmen sebelum reset (temuan review L7-04**, `suite.rs:drive`). Skenario `isolation: reset` memulihkan **kedua** DB
+ke pristine (`runner.rs:reset_side`, `dbdiff::reset_db`), sehingga titik K17 hanya melihat efek skenario sesudah reset
+terakhir (`write/perm/share_write` menurut urutan path). Karena itu, di putaran terakhir, dbdiff penuh juga diambil tepat
+sebelum setiap skenario `isolation: reset` di kelompok bergerbang, bila sejak reset atau segmen sebelumnya ada skenario
+yang berjalan (jumlahnya termasuk skenario reset itu sendiri). Segmen memakai aturan yang sama, menunggu antrean job
+oracle seperti titik utama, dan segmen yang berbeda menggagalkan run. Dengan begitu tulisan `auth/`, `desk/` (mis.
+`desk/savedocs_*` tanpa dbdiff skenario), `read/user_settings`, dan tulisan tertunda skenario `write/**` sebelum reset
+ikut dibandingkan.
+
+Masker `secret` di dbdiff penuh (titik utama dan segmen): nilai `capture` ber-`secret` yang dideklarasikan skenario
+sejak reset terakhir sisi itu dipasang sebagai masker sisi, sama seperti di dbdiff skenario yang mendeklarasikannya
+(`Runner::secret_masks`, dikosongkan `reset_side`). Tanpa itu dbdiff penuh membandingkan literal nilai yang oleh
+skenario sendiri dinyatakan berbeda per sisi. Run pertama Gerbang 4 dengan segmen (10 Des 2026, sebelum masker ini)
+menemukan dua segmen GAGAL hanya karena itu: nama KT Simple `9<pd><US>2` dari `write/delete/review_items_int_join`
+(mikrodetik `creation` per sisi, `secret: US`; ikut ke `tabComment.subject` dan `tabDeleted Document`) dan nama
+`tabKT UUID` dari `write/naming/autoinc_uuid` (`uuid7` DEV-2, `secret: UUID`). Selisih lain tidak ada. Laporan:
+
+```text
+--- dbdiff penuh (H6, L7-04): segmen sebelum reset write/harness/reset_isolation: 292 skenario sejak titik
+    sebelumnya, terakhir write/errors/modified_v2; reset memulihkan kedua DB ke pristine sesudahnya (L7-04)
+...
+dbdiff penuh segmen sebelum reset (L7-04): 10 diambil, 10 LULUS, 0 GAGAL
+dbdiff penuh: LULUS (diambil setelah 351 skenario bergerbang, terakhir www/website_script_admin; 7 skenario di atas
+    gerbang berjalan sesudahnya dan tidak ikut dbdiff penuh; isi DB = 28 skenario sejak reset terakhir (sebelumnya:
+    segmen sebelum reset))
+```
+
+Uji unit `suite::tests::reset_segments_*`: selisih skenario `desk/` sebelum reset (yang dihapus reset sebelum titik
+utama) terdeteksi segmen dan menggagalkan run; segmen hanya di putaran terakhir, hanya untuk reset bergerbang, dan
+tidak diambil bila tidak ada skenario sejak reset sebelumnya. `runner::tests::secret_masks_accumulate_until_reset`:
+masker `secret` terkumpul per sisi dan dibuang saat reset.
 
 ## isolation: reset
 

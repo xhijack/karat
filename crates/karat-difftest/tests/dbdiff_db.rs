@@ -179,6 +179,7 @@ async fn snapshot_delta_sees_only_changes_since_begin() {
         [SideNorm::default(), SideNorm::default()],
         None,
         labels,
+        karat_difftest::runner::DEFAULT_TS_TOLERANCE as f64,
     )
     .await
     .unwrap();
@@ -198,6 +199,7 @@ async fn snapshot_delta_sees_only_changes_since_begin() {
         [SideNorm::default(), SideNorm::default()],
         None,
         labels,
+        karat_difftest::runner::DEFAULT_TS_TOLERANCE as f64,
     )
     .await
     .unwrap();
@@ -286,12 +288,15 @@ async fn full_dbdiff_tabsessions_rule_from_dbdiff_yaml() {
         b: "karat",
     };
     let run = async |ca: &mut MySqlConnection, cb: &mut MySqlConnection, cfg: &dbdiff::Config| {
+        // Sisi B sengaja 90 menit lebih lambat (normalisasi `<TSn>` K14), jadi cek pergeseran L7-05 dimatikan di
+        // sini; cek itu diuji `dbdiff::tests::full_table_reports_timestamp_drift`.
         dbdiff::full(
             [ca, cb],
             cfg,
             [SideNorm::default(), SideNorm::default()],
             None,
             labels,
+            f64::INFINITY,
         )
         .await
         .unwrap()

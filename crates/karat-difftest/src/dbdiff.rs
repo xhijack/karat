@@ -23,7 +23,7 @@
 //! {"kind":"all"}` ([`flush_karat_redis`], `karat-core/src/cache.rs`).
 
 use crate::db::{self, DbError, DumpRow};
-use crate::diff::{Labels, diff_opt};
+use crate::diff::{Labels, diff_opt, drift};
 use crate::normalize::{SideNorm, apply_volatile, mask_plain, normalize_pair};
 use indexmap::IndexMap;
 use regex::Regex;
@@ -456,13 +456,14 @@ impl TableDelta {
 
 /// Bandingkan selisih kedua sisi; kembalikan baris laporan (kosong = lulus). `norms` = state masker/token sisi
 /// (salinan dari runner; placeholder baru ditambahkan di sini, untuk legenda laporan), `key` = `encryption_key` untuk
-/// aturan `decrypt`.
+/// aturan `decrypt`, `tol` = batas pergeseran timestamp dalam detik ([`compare_paired`]).
 pub fn compare(
     deltas: [&Delta; 2],
     cfg: &Config,
     norms: [&mut SideNorm; 2],
     key: Option<&str>,
     labels: Labels<'_>,
+    tol: f64,
 ) -> Vec<String> {
     let mut lines = Vec::new();
     let changed = |d: &Delta| -> BTreeSet<String> {
@@ -503,14 +504,37 @@ pub fn compare(
         }
         Value::Object(obj)
     };
-    let mut va = side(deltas[0], na, &mut lines);
-    let mut vb = side(deltas[1], nb, &mut lines);
-    if let Err(e) = normalize_pair(&mut va, &mut vb, na, nb) {
-        lines.push(format!("dbdiff: {e}"));
-        return lines;
+    let va = side(deltas[0], na, &mut lines);
+    let vb = side(deltas[1], nb, &mut lines);
+    match compare_paired("dbdiff", va, vb, [na, nb], labels, tol) {
+        Ok(d) => lines.extend(d),
+        Err(e) => lines.push(format!("dbdiff: {e}")),
     }
-    lines.extend(diff_opt("dbdiff", Some(&va), Some(&vb), labels));
     lines
+}
+
+/// Token berpasangan ([`normalize_pair`]) lalu bandingkan; bila isinya sama, periksa pergeseran timestamp pada nilai
+/// sebelum token (temuan review L7-05). `normalize_pair` mempertahankan literal hanya untuk token yang muncul di kedua
+/// sisi, jadi dua datetime berbeda di posisi sejajar sama-sama menjadi `<TSn>`; tanpa cek ini datetime yang hanya
+/// dilihat dbdiff (mis. `posting_dt` kiriman klien yang disimpan apa adanya, `model/document.py:get_valid_dict` dan
+/// `db_insert`, atau `tabUser.last_login`) boleh bergeser berapa pun. Sama dengan `expect_same`/`db_check` di runner
+/// (`diff::drift`, batas `ts_tolerance` skenario, bawaan 300 detik). Baris sejajar karena urutan H1 diawali `creation`.
+fn compare_paired(
+    path: &str,
+    mut va: Value,
+    mut vb: Value,
+    norms: [&mut SideNorm; 2],
+    labels: Labels<'_>,
+    tol: f64,
+) -> Result<Vec<String>, crate::normalize::NormalizeError> {
+    let [na, nb] = norms;
+    let (raw_a, raw_b) = (va.clone(), vb.clone());
+    normalize_pair(&mut va, &mut vb, na, nb)?;
+    let mut lines = diff_opt(path, Some(&va), Some(&vb), labels);
+    if lines.is_empty() {
+        drift(path, &raw_a, &raw_b, tol, labels, &mut lines);
+    }
+    Ok(lines)
 }
 
 /// Jenis dbdiff yang memanggil [`prepare_rows`]: aturan [`TableRule::full`] hanya untuk dbdiff penuh.
@@ -721,13 +745,15 @@ pub async fn full_side_norms(
     Ok([a, b])
 }
 
-/// Bandingkan dua DB utuh: checksum semua tabel, lalu isi tabel yang berbeda (aturan `cfg`).
+/// Bandingkan dua DB utuh: checksum semua tabel, lalu isi tabel yang berbeda (aturan `cfg`, batas pergeseran
+/// timestamp `tol` detik).
 pub async fn full(
     conns: [&mut MySqlConnection; 2],
     cfg: &Config,
     mut norms: [SideNorm; 2],
     key: Option<&str>,
     labels: Labels<'_>,
+    tol: f64,
 ) -> Result<FullReport, DbError> {
     let [ca, cb] = conns;
     let sa = checksum_all(ca, None).await?;
@@ -755,7 +781,16 @@ pub async fn full(
                 .push(format!("dbdiff[{t}]: tabel hanya ada di {}", labels.a));
             continue;
         };
-        let d = full_table(&t, [&ra, &rb], cfg, &mut norms, key, labels, &mut rep.lines)?;
+        let d = full_table(
+            &t,
+            [&ra, &rb],
+            cfg,
+            &mut norms,
+            key,
+            labels,
+            &mut rep.lines,
+            tol,
+        )?;
         if !d.is_empty() {
             rep.differing.push(t.clone());
             rep.lines.extend(d);
@@ -764,8 +799,10 @@ pub async fn full(
     Ok(rep)
 }
 
-/// Isi satu tabel dbdiff penuh kedua sisi: aturan `cfg` (termasuk [`TableRule::full`]), lalu token berpasangan. Baris
-/// selisih dikembalikan; catatan aturan (mis. dekripsi gagal) ditambahkan ke `notes`.
+/// Isi satu tabel dbdiff penuh kedua sisi: aturan `cfg` (termasuk [`TableRule::full`]), lalu token berpasangan dan cek
+/// pergeseran timestamp (`tol` detik, [`compare_paired`]). Baris selisih dikembalikan; catatan aturan (mis. dekripsi
+/// gagal) ditambahkan ke `notes`.
+#[allow(clippy::too_many_arguments)]
 pub fn full_table(
     t: &str,
     rows: [&[DumpRow]; 2],
@@ -774,19 +811,14 @@ pub fn full_table(
     key: Option<&str>,
     labels: Labels<'_>,
     notes: &mut Vec<String>,
+    tol: f64,
 ) -> Result<Vec<String>, DbError> {
     let rule = cfg.rule(t);
     let [na, nb] = norms;
-    let mut va = prepare_rows(rows[0], rule, na, key, notes, t, Scope::Full);
-    let mut vb = prepare_rows(rows[1], rule, nb, key, notes, t, Scope::Full);
-    normalize_pair(&mut va, &mut vb, na, nb)
-        .map_err(|e| DbError::NoTable(format!("normalisasi {t}: {e}")))?;
-    Ok(diff_opt(
-        &format!("dbdiff[{t}]"),
-        Some(&va),
-        Some(&vb),
-        labels,
-    ))
+    let va = prepare_rows(rows[0], rule, na, key, notes, t, Scope::Full);
+    let vb = prepare_rows(rows[1], rule, nb, key, notes, t, Scope::Full);
+    compare_paired(&format!("dbdiff[{t}]"), va, vb, [na, nb], labels, tol)
+        .map_err(|e| DbError::NoTable(format!("normalisasi {t}: {e}")))
 }
 
 // --- Reset dari DB pristine (H8) ----------------------------------------------------------------------------------
@@ -1183,7 +1215,14 @@ tables:
         mut na: SideNorm,
         mut nb: SideNorm,
     ) -> Vec<String> {
-        compare([da, db_], cfg, [&mut na, &mut nb], None, labels())
+        compare(
+            [da, db_],
+            cfg,
+            [&mut na, &mut nb],
+            None,
+            labels(),
+            crate::runner::DEFAULT_TS_TOLERANCE as f64,
+        )
     }
 
     #[test]
@@ -1252,6 +1291,88 @@ tables:
         assert!(lines.is_empty(), "{lines:?}");
     }
 
+    /// L7-05: datetime berbeda di posisi sejajar sama-sama menjadi `<TSn>`; pergeserannya tetap dilaporkan dari nilai
+    /// mentah (seperti `expect_same`/`db_check`), dan selisih dalam batas tidak dilaporkan.
+    #[test]
+    fn compare_reports_timestamp_drift() {
+        let mk = |posting: &str, creation: &str| {
+            let mut d = Delta::default();
+            d.tables.insert(
+                "tabKT Validate".into(),
+                TableDelta {
+                    removed: vec![],
+                    added: vec![row(&[
+                        ("name", Some("a1b2c3d4e5")),
+                        ("creation", Some(creation)),
+                        ("posting_dt", Some(posting)),
+                    ])],
+                },
+            );
+            d
+        };
+        let cfg = Config::default();
+        let da = mk("2026-12-01 10:00:00", "2026-12-08 10:00:00.000001");
+        // Sisi B menggeser posting_dt 7 jam (mis. konversi zona waktu); creation hanya selisih 2 detik.
+        let db_ = mk("2026-12-01 17:00:00", "2026-12-08 10:00:02.000001");
+        let lines = cmp(&da, &db_, &cfg, SideNorm::default(), SideNorm::default());
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("posting_dt") && l.contains("timestamp bergeser 25200 detik")),
+            "{lines:?}"
+        );
+        assert!(!lines.iter().any(|l| l.contains("creation")), "{lines:?}");
+        // Dalam batas (4 detik): lulus.
+        let db_ = mk("2026-12-01 10:00:04", "2026-12-08 10:00:02.000001");
+        let lines = cmp(&da, &db_, &cfg, SideNorm::default(), SideNorm::default());
+        assert!(lines.is_empty(), "{lines:?}");
+        // Selisih isi lain dilaporkan apa adanya (tanpa baris pergeseran tambahan).
+        let mut db_ = mk("2026-12-01 17:00:00", "2026-12-08 10:00:02.000001");
+        db_.tables.get_mut("tabKT Validate").unwrap().added[0]
+            .values
+            .insert("name".into(), json!("tidak-hash"));
+        let lines = cmp(&da, &db_, &cfg, SideNorm::default(), SideNorm::default());
+        assert!(!lines.is_empty());
+        assert!(!lines.iter().any(|l| l.contains("bergeser")), "{lines:?}");
+    }
+
+    /// L7-05 di dbdiff penuh: `tabUser.last_login` yang bergeser 7 jam terlihat walau token `<TSn>` sama.
+    #[test]
+    fn full_table_reports_timestamp_drift() {
+        let user = |login: &str| {
+            row(&[
+                ("name", Some("user_limited@example.com")),
+                ("creation", Some("2026-12-01 09:00:00")),
+                ("last_login", Some(login)),
+            ])
+        };
+        let cfg = Config::default();
+        let run = |a: &str, b: &str| {
+            let mut norms = [SideNorm::default(), SideNorm::default()];
+            let mut notes = Vec::new();
+            let d = full_table(
+                "tabUser",
+                [&[user(a)], &[user(b)]],
+                &cfg,
+                &mut norms,
+                None,
+                labels(),
+                &mut notes,
+                crate::runner::DEFAULT_TS_TOLERANCE as f64,
+            )
+            .unwrap();
+            assert!(notes.is_empty(), "{notes:?}");
+            d
+        };
+        let d = run("2026-12-07 11:39:21", "2026-12-07 04:39:21");
+        assert!(
+            d.iter()
+                .any(|l| l.starts_with("dbdiff[tabUser][0].last_login: timestamp bergeser")),
+            "{d:?}"
+        );
+        assert!(run("2026-12-07 11:39:21", "2026-12-07 11:39:23").is_empty());
+    }
+
     #[test]
     fn compare_applies_side_masks() {
         let mut da = Delta::default();
@@ -1303,6 +1424,8 @@ tables:
         assert!(cfg.problems(None).is_empty(), "{:?}", cfg.problems(None));
         let mut norms = [SideNorm::default(), SideNorm::default()];
         let mut notes = Vec::new();
+        // Kedua sisi uji sesi sengaja berselisih 600 detik (geseran nomor <TSn>), jadi cek pergeseran dimatikan di
+        // sini; cek itu diuji `full_table_reports_timestamp_drift`.
         let d = full_table(
             "tabSessions",
             [a, b],
@@ -1311,6 +1434,7 @@ tables:
             None,
             labels(),
             &mut notes,
+            f64::INFINITY,
         )
         .unwrap();
         assert!(notes.is_empty(), "{notes:?}");

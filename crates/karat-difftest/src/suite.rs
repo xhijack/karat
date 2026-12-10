@@ -6,11 +6,18 @@
 //! user_limited di `write/api/csrf_user_desk` M4 hanya menulis di oracle). Langkah `dbdiff (isi DB)` milik skenario di
 //! atas gerbang tetap dijalankan dan dilaporkan sebagai di luar gerbang. Tanpa gerbang (semua skenario bergerbang)
 //! dbdiff penuh tetap diambil setelah semua skenario. Dengan `--repeat`, titiknya di putaran terakhir.
+//!
+//! Segmen sebelum reset (temuan review L7-04): skenario `isolation: reset` memulihkan **kedua** DB ke pristine
+//! (`runner.rs:reset_side`, `dbdiff::reset_db`), sehingga efek semua skenario sebelumnya hilang sebelum titik dbdiff
+//! penuh. Karena itu, di putaran terakhir, dbdiff penuh juga diambil tepat sebelum setiap skenario `isolation: reset`
+//! di kelompok bergerbang bila ada skenario yang berjalan sejak titik sebelumnya. Setiap segmen dibandingkan dengan
+//! aturan yang sama dan segmen yang berbeda menggagalkan run, jadi tulisan `auth/`, `desk/`, `read/` (tanpa dbdiff
+//! skenario) dan tulisan tertunda skenario `write/**` sebelum reset ikut dibandingkan.
 
 use crate::dbdiff::FullReport;
 use crate::report::{Summary, is_gating, render};
 use crate::runner::ScenarioReport;
-use crate::scenario::{Loaded, milestone_rank};
+use crate::scenario::{Isolation, Loaded, milestone_rank};
 use std::future::Future;
 
 /// Pelaksana suite: satu skenario, dan dbdiff penuh kedua DB pada keadaan saat itu.
@@ -38,6 +45,10 @@ pub struct FullPoint {
     pub last: Option<String>,
     /// Eksekusi skenario sesudah titik (di atas gerbang, putaran terakhir); tidak ikut dbdiff penuh.
     pub after: usize,
+    /// Segmen L7-04: skenario `isolation: reset` yang berjalan tepat sesudah titik ini (`None` = titik utama K17).
+    pub reset_next: Option<String>,
+    /// Eksekusi sejak reset atau segmen sebelumnya: isi DB yang dibandingkan titik ini.
+    pub since: usize,
 }
 
 impl FullPoint {
@@ -47,15 +58,30 @@ impl FullPoint {
             .as_deref()
             .map(|n| format!(", terakhir {n}"))
             .unwrap_or_default();
+        if let Some(reset) = &self.reset_next {
+            return format!(
+                "segmen sebelum reset {reset}: {} skenario sejak titik sebelumnya{last}; reset memulihkan kedua DB \
+                 ke pristine sesudahnya (L7-04)",
+                self.since
+            );
+        }
+        let since = if self.since < self.before {
+            format!(
+                "; isi DB = {} skenario sejak reset terakhir (sebelumnya: segmen sebelum reset)",
+                self.since
+            )
+        } else {
+            String::new()
+        };
         if self.gated {
             format!(
                 "diambil setelah {} skenario bergerbang{last}; {} skenario di atas gerbang berjalan sesudahnya dan \
-                 tidak ikut dbdiff penuh",
+                 tidak ikut dbdiff penuh{since}",
                 self.before, self.after
             )
         } else {
             format!(
-                "diambil setelah semua {} skenario{last} (tanpa milestone gerbang)",
+                "diambil setelah semua {} skenario{last} (tanpa milestone gerbang){since}",
                 self.before
             )
         }
@@ -76,7 +102,12 @@ impl FullOutcome {
 
     /// Laporan lengkap (dicetak di titiknya).
     pub fn render(&self) -> String {
-        let mut s = format!("--- dbdiff penuh (H6, K17): {}\n", self.point.describe());
+        let kind = if self.point.reset_next.is_some() {
+            "H6, L7-04"
+        } else {
+            "H6, K17"
+        };
+        let mut s = format!("--- dbdiff penuh ({kind}): {}\n", self.point.describe());
         match &self.result {
             Ok(r) => {
                 s.push_str(&render_full(&r.label, &r.report));
@@ -98,6 +129,22 @@ impl FullOutcome {
             self.point.describe()
         )
     }
+}
+
+/// Baris ringkasan segmen L7-04 (kosong bila tidak ada segmen): jumlah, yang gagal disebut satu per satu.
+pub fn segments_summary(segments: &[FullOutcome]) -> Vec<String> {
+    if segments.is_empty() {
+        return Vec::new();
+    }
+    let failed: Vec<&FullOutcome> = segments.iter().filter(|f| !f.ok()).collect();
+    let mut out = vec![format!(
+        "dbdiff penuh segmen sebelum reset (L7-04): {} diambil, {} LULUS, {} GAGAL",
+        segments.len(),
+        segments.len() - failed.len(),
+        failed.len()
+    )];
+    out.extend(failed.iter().map(|f| format!("  {}", f.summary_line())));
+    out
 }
 
 /// Teks laporan dbdiff penuh (juga dipakai subperintah `karat-difftest dbdiff`).
@@ -127,11 +174,15 @@ pub struct Outcome {
     pub summary: Summary,
     /// `None` bila dbdiff penuh tidak diminta.
     pub full: Option<FullOutcome>,
+    /// dbdiff penuh tepat sebelum setiap skenario `isolation: reset` bergerbang putaran terakhir (L7-04).
+    pub segments: Vec<FullOutcome>,
 }
 
 impl Outcome {
     pub fn ok(&self) -> bool {
-        self.summary.ok() && self.full.as_ref().is_none_or(FullOutcome::ok)
+        self.summary.ok()
+            && self.full.as_ref().is_none_or(FullOutcome::ok)
+            && self.segments.iter().all(FullOutcome::ok)
     }
 }
 
@@ -156,8 +207,9 @@ pub fn gating_first(selected: Vec<&Loaded>, gate: Option<u32>) -> Vec<&Loaded> {
 }
 
 /// Jalankan `selected` (`repeat` putaran, urutan [`gating_first`]) dan, bila `full`, dbdiff penuh tepat setelah
-/// kelompok bergerbang putaran terakhir (tanpa gerbang: setelah semua skenario). Laporan per skenario dan laporan
-/// dbdiff penuh dikirim ke `out` saat terjadi.
+/// kelompok bergerbang putaran terakhir (tanpa gerbang: setelah semua skenario), ditambah segmen tepat sebelum setiap
+/// skenario `isolation: reset` bergerbang putaran terakhir (L7-04). Laporan per skenario dan laporan dbdiff penuh
+/// dikirim ke `out` saat terjadi.
 pub async fn drive<E: Exec>(
     exec: &mut E,
     selected: Vec<&Loaded>,
@@ -175,6 +227,8 @@ pub async fn drive<E: Exec>(
     let rounds = repeat.max(1);
     let mut outcome = Outcome::default();
     let mut executed = 0usize;
+    // `executed` saat reset atau segmen terakhir: isi DB pada titik berikutnya = eksekusi sesudahnya.
+    let mut since_from = 0usize;
     let mut last: Option<String> = None;
     for round in 0..rounds {
         if rounds > 1 {
@@ -183,8 +237,29 @@ pub async fn drive<E: Exec>(
         let final_round = round + 1 == rounds;
         for (i, l) in order.iter().enumerate() {
             if full && final_round && i == boundary && outcome.full.is_none() {
-                outcome.full =
-                    Some(take_full(exec, gate, executed, &last, order.len() - i, out).await);
+                let point = FullPoint {
+                    gated: gate.is_some(),
+                    before: executed,
+                    last: last.clone(),
+                    after: order.len() - i,
+                    reset_next: None,
+                    since: executed - since_from,
+                };
+                outcome.full = Some(take_full(exec, point, out).await);
+            }
+            if l.scenario.isolation() == Isolation::Reset {
+                if full && final_round && i < boundary && executed > since_from {
+                    let point = FullPoint {
+                        gated: gate.is_some(),
+                        before: executed,
+                        last: last.clone(),
+                        after: 0,
+                        reset_next: Some(l.rel.clone()),
+                        since: executed - since_from,
+                    };
+                    outcome.segments.push(take_full(exec, point, out).await);
+                }
+                since_from = executed;
             }
             let report = exec.scenario(l).await;
             let gating = is_gating(&report.milestone, gate);
@@ -195,25 +270,24 @@ pub async fn drive<E: Exec>(
         }
     }
     if full && outcome.full.is_none() {
-        outcome.full = Some(take_full(exec, gate, executed, &last, 0, out).await);
+        let point = FullPoint {
+            gated: gate.is_some(),
+            before: executed,
+            last: last.clone(),
+            after: 0,
+            reset_next: None,
+            since: executed - since_from,
+        };
+        outcome.full = Some(take_full(exec, point, out).await);
     }
     outcome
 }
 
 async fn take_full<E: Exec>(
     exec: &mut E,
-    gate: Option<u32>,
-    before: usize,
-    last: &Option<String>,
-    after: usize,
+    point: FullPoint,
     out: &mut dyn FnMut(&str),
 ) -> FullOutcome {
-    let point = FullPoint {
-        gated: gate.is_some(),
-        before,
-        last: last.clone(),
-        after,
-    };
     let full = FullOutcome {
         point,
         result: exec.full_dbdiff().await,
@@ -231,8 +305,16 @@ mod tests {
     use std::path::PathBuf;
 
     fn loaded(rel: &str, milestone: &str) -> Loaded {
+        loaded_iso(rel, milestone, "shared")
+    }
+
+    fn loaded_reset(rel: &str, milestone: &str) -> Loaded {
+        loaded_iso(rel, milestone, "reset")
+    }
+
+    fn loaded_iso(rel: &str, milestone: &str, isolation: &str) -> Loaded {
         let yaml = format!(
-            "name: {rel}\nmilestone: {milestone}\nsteps:\n  - name: x\n    request: {{ method: GET, path: /x }}\n    expect_same: [status]\n"
+            "name: {rel}\nmilestone: {milestone}\nisolation: {isolation}\nsteps:\n  - name: x\n    request: {{ method: GET, path: /x }}\n    expect_same: [status]\n"
         );
         Loaded {
             path: PathBuf::from(format!("scenarios/{rel}.yaml")),
@@ -298,7 +380,8 @@ mod tests {
     }
 
     /// Tiruan dua DB: setiap skenario menambah baris ke sisi oracle dan/atau Karat menurut namanya
-    /// (`…oracle_only` hanya oracle, `…karat_only` hanya Karat, lainnya keduanya). dbdiff penuh membandingkan isi.
+    /// (`…oracle_only` hanya oracle, `…karat_only` hanya Karat, lainnya keduanya); skenario `isolation: reset`
+    /// mengosongkan kedua DB lebih dulu (pristine, `runner.rs:reset_side`). dbdiff penuh membandingkan isi.
     #[derive(Default)]
     struct Fake {
         dbs: [BTreeSet<String>; 2],
@@ -310,6 +393,9 @@ mod tests {
     impl Exec for Fake {
         async fn scenario(&mut self, l: &Loaded) -> ScenarioReport {
             let name = l.scenario.name.clone();
+            if l.scenario.isolation() == Isolation::Reset {
+                self.dbs = Default::default();
+            }
             let row = format!("row-{name}-{}", self.ran.len());
             if !name.ends_with("karat_only") {
                 self.dbs[0].insert(row.clone());
@@ -391,7 +477,9 @@ mod tests {
                 gated: true,
                 before: 2,
                 last: Some("read/b".into()),
-                after: 1
+                after: 1,
+                reset_next: None,
+                since: 2,
             }
         );
         assert!(outcome.ok());
@@ -454,7 +542,9 @@ mod tests {
                 gated: false,
                 before: 2,
                 last: Some("write/api/csrf_user_desk_oracle_only".into()),
-                after: 0
+                after: 0,
+                reset_next: None,
+                since: 2,
             }
         );
         assert!(text.contains("diambil setelah semua 2 skenario"), "{text}");
@@ -502,6 +592,8 @@ mod tests {
                 before: 1,
                 last: None,
                 after: 0,
+                reset_next: None,
+                since: 1,
             },
             result: Err("database Karat tidak dikonfigurasi".into()),
         };
@@ -513,7 +605,99 @@ mod tests {
         let outcome = Outcome {
             summary: Summary::default(),
             full: Some(out),
+            segments: Vec::new(),
         };
         assert!(!outcome.ok());
+    }
+
+    /// L7-04: reset memulihkan kedua DB ke pristine, jadi selisih yang ditinggalkan skenario sebelum reset (di sini
+    /// `desk/…` tanpa dbdiff skenario) hanya terlihat oleh segmen dbdiff penuh tepat sebelum reset; titik utama K17 di
+    /// akhir kelompok bergerbang tetap lulus.
+    #[test]
+    fn reset_segments_catch_differences_erased_by_reset() {
+        let all = [
+            loaded("desk/a_karat_only", "M1"),
+            loaded_reset("write/harness/reset_x", "M3"),
+            loaded("write/b", "M3"),
+            loaded_reset("write/naming/reset_y", "M3"),
+            loaded_reset("write/naming/reset_z", "M3"),
+            loaded("write/c", "M3"),
+            loaded("write/api/csrf_user_desk_oracle_only", "M4"),
+        ];
+        let mut fake = Fake::default();
+        let (outcome, text) = run(&mut fake, &all, Some(3), 1);
+        // Sebelum reset_x (1 eksekusi), reset_y (3), reset_z (4: reset_y sendiri), lalu titik utama (6).
+        assert_eq!(fake.full_at, [1, 3, 4, 6]);
+        assert_eq!(outcome.segments.len(), 3);
+        assert!(!outcome.segments[0].ok());
+        assert!(outcome.segments[1].ok() && outcome.segments[2].ok());
+        let full = outcome.full.as_ref().unwrap();
+        assert!(full.ok(), "{text}");
+        assert_eq!(full.point.since, 2);
+        assert!(outcome.summary.ok());
+        assert!(!outcome.ok(), "segmen yang gagal menggagalkan run");
+        assert!(
+            text.contains(
+                "--- dbdiff penuh (H6, L7-04): segmen sebelum reset write/harness/reset_x: 1 skenario sejak \
+                 titik sebelumnya, terakhir desk/a_karat_only"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("dbdiff[tabFake]: row-desk/a_karat_only-0"),
+            "{text}"
+        );
+        assert!(
+            text.contains("isi DB = 2 skenario sejak reset terakhir"),
+            "{text}"
+        );
+        let summary = segments_summary(&outcome.segments);
+        assert_eq!(
+            summary[0],
+            "dbdiff penuh segmen sebelum reset (L7-04): 3 diambil, 2 LULUS, 1 GAGAL"
+        );
+        assert_eq!(summary.len(), 2);
+        assert!(summary[1].contains("reset_x"), "{summary:?}");
+        // Tanpa segmen (sebelum L7-04) run ini hijau palsu: titik utama tidak melihat selisih `desk/…`.
+        assert!(outcome.summary.ok() && full.ok());
+    }
+
+    /// L7-04: segmen hanya di putaran terakhir dan hanya bila ada skenario sejak reset sebelumnya; skenario reset di
+    /// atas gerbang dan run tanpa `full` tidak mengambil segmen.
+    #[test]
+    fn reset_segments_only_final_round_and_gating() {
+        let all = [loaded("write/a", "M3"), loaded_reset("write/r", "M3")];
+        let mut fake = Fake::default();
+        let (outcome, _) = run(&mut fake, &all, Some(3), 2);
+        // Putaran 1: a, r. Putaran 2: a, [segmen: 2 eksekusi sejak reset putaran 1, yaitu r sendiri dan a], r, lalu
+        // titik utama.
+        assert_eq!(fake.full_at, [3, 4]);
+        assert_eq!(outcome.segments.len(), 1);
+        assert_eq!(outcome.segments[0].point.since, 2);
+        assert!(outcome.ok());
+
+        // Reset pertama tanpa skenario sebelumnya: tidak ada segmen.
+        let first = [loaded_reset("write/r", "M3"), loaded("write/a", "M3")];
+        let mut fake = Fake::default();
+        let (outcome, _) = run(&mut fake, &first, Some(3), 1);
+        assert_eq!(fake.full_at, [2]);
+        assert!(outcome.segments.is_empty());
+        assert!(segments_summary(&outcome.segments).is_empty());
+
+        // Skenario reset di atas gerbang: tidak ada segmen.
+        let above = [loaded("write/a", "M3"), loaded_reset("write/m4", "M4")];
+        let mut fake = Fake::default();
+        let (outcome, _) = run(&mut fake, &above, Some(3), 1);
+        assert_eq!(fake.full_at, [1]);
+        assert!(outcome.segments.is_empty());
+
+        // Tanpa `full`.
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let mut fake = Fake::default();
+        let refs: Vec<&Loaded> = all.iter().collect();
+        let outcome = rt.block_on(drive(&mut fake, refs, Some(3), 1, false, &mut |_| {}));
+        assert!(outcome.segments.is_empty() && fake.full_at.is_empty());
     }
 }
