@@ -1,0 +1,53 @@
+# Temuan review L1c-21 (K26, FR-DOC-7; tahap S22). `frappe/model/naming.py:validate_name` melempar `NameError`
+# "Invalid name type (integer) for varchar name column" (409) untuk setiap `isinstance(name, int)` pada DocType bukan
+# autoincrement. Body REST di-parse `orjson.loads` (`app.py:make_form_dict`): angka 2^63..2^64-1 tetap `int`,
+# angka di atas u64 menjadi `float` (`'float' object has no attribute 'startswith'`, 500, paritas). KT Types
+# (autoname Prompt): `name` maupun `__newname`. Tidak ada dokumen yang tercipta.
+name: write/naming/review_name_u64
+as: Administrator
+milestone: M3
+isolation: shared
+vars:
+  t: "e2e-${uniq}-rnu"
+steps:
+  - name: name 2^63 (NameError)
+    request:
+      method: POST
+      path: /api/resource/KT Types
+      body: '{"name": 9223372036854775808, "title": "${t}-1"}'
+      headers: { Content-Type: application/json }
+    expect_same: [status, body]
+
+  - name: __newname 2^63 (NameError)
+    request:
+      method: POST
+      path: /api/resource/KT Types
+      body: '{"__newname": 9223372036854775808, "title": "${t}-2"}'
+      headers: { Content-Type: application/json }
+    expect_same: [status, body]
+
+  - name: name 2^64-1 (NameError)
+    request:
+      method: POST
+      path: /api/resource/KT Types
+      body: '{"name": 18446744073709551615, "title": "${t}-3"}'
+      headers: { Content-Type: application/json }
+    expect_same: [status, body]
+
+  - name: name 2^63-1 (NameError, kontrol i64)
+    request:
+      method: POST
+      path: /api/resource/KT Types
+      body: '{"name": 9223372036854775807, "title": "${t}-4"}'
+      headers: { Content-Type: application/json }
+    expect_same: [status, body]
+
+  - name: name 2^64 menjadi float (AttributeError, paritas)
+    request:
+      method: POST
+      path: /api/resource/KT Types
+      body: '{"name": 18446744073709551616, "title": "${t}-5"}'
+      headers: { Content-Type: application/json }
+    expect_same: [status, body.exc_type, body.exception]
+    db_check:
+      - { table: tabKT Types, where: "title like '${t}-%'", settle: 5000 }

@@ -281,7 +281,7 @@ fn has_name(doc: &Document) -> bool {
     doc.get("name").is_some_and(pyval::truthy)
 }
 
-/// `isinstance(x, int)` Python (termasuk `bool`).
+/// Nilai `isinstance(x, int)` Python (termasuk `bool`) yang muat di i64.
 fn py_int(v: &Value) -> Option<i64> {
     match v {
         Value::Int(i) => Some(*i),
@@ -289,6 +289,12 @@ fn py_int(v: &Value) -> Option<i64> {
         Value::Json(Json::Number(n)) => n.as_i64(),
         _ => None,
     }
+}
+
+/// `isinstance(x, int)` Python: [`py_int`] ditambah angka JSON di atas i64 sampai u64 (`orjson.loads` memberi `int`
+/// untuk rentang itu dan `float` di atasnya, sama dengan `pyval::from_json`; temuan review L1c-21).
+fn is_py_int(v: &Value) -> bool {
+    py_int(v).is_some() || matches!(v, Value::Json(Json::Number(n)) if n.is_u64())
 }
 
 /// `naming.validate_name(doctype, name)` untuk nama selain int milik DocType `autoincrement` (cabang itu butuh DB:
@@ -300,7 +306,7 @@ pub fn validate_name(doctype: &str, issingle: bool, name: &Value) -> FrappeResul
             format!("No Name Specified for {doctype}"),
         ));
     }
-    if py_int(name).is_some() {
+    if is_py_int(name) {
         return Err(FrappeError::throw(
             ExcType::NameError,
             "Invalid name type (integer) for varchar name column",
@@ -345,10 +351,14 @@ pub async fn validate_name_value(
     meta: &DocMeta,
     name: &Value,
 ) -> FrappeResult<Value> {
-    if pyval::truthy(name)
-        && let Some(n) = py_int(name)
-        && is_autoincremented(meta)
-    {
+    if pyval::truthy(name) && is_py_int(name) && is_autoincremented(meta) {
+        let Some(n) = py_int(name) else {
+            // STUB S-DOC-20: nama int di luar i64 pada DocType autoincrement (`set_next_sequence_val` dengan int
+            // Python tak terbatas).
+            return Err(FrappeError::not_implemented(
+                "nama autoincrement di luar i64",
+            ));
+        };
         karat_db::sequence::set_next_val(&mut ctx.db, &meta.name, n, true).await?;
         return Ok(name.clone());
     }
@@ -573,6 +583,20 @@ mod tests {
         // `0` dan `[]` falsy: "No Name Specified" lebih dulu.
         let e = validate_name("KT Simple", false, &Value::Int(0)).unwrap_err();
         assert_eq!(e.message, "No Name Specified for KT Simple");
+        // L1c-21: angka JSON 2^63..2^64-1 tetap `int` Python (orjson), bukan AttributeError.
+        for n in [9_223_372_036_854_775_808_u64, u64::MAX] {
+            let v = crate::pyval::from_json(&serde_json::json!(n));
+            let e = validate_name("KT Types", false, &v).unwrap_err();
+            assert_eq!(e.exc, ExcType::NameError, "{n}");
+            assert_eq!(
+                e.message,
+                "Invalid name type (integer) for varchar name column"
+            );
+        }
+        // Di atas u64 sudah float (orjson dan serde_json): AttributeError 'float' seperti oracle.
+        let v = crate::pyval::from_json(&serde_json::json!(18_446_744_073_709_551_616.0_f64));
+        let e = validate_name("KT Types", false, &v).unwrap_err();
+        assert_eq!(e.message, "'float' object has no attribute 'startswith'");
     }
 
     #[test]
