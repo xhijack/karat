@@ -1,0 +1,95 @@
+# Temuan review L3-04/L6-02 (K22, FR-DOC-11; tahap S21). `frappe/desk/reportview.py:delete_items` memanggil
+# `sorted(json.loads(items), reverse=True)` sebelum apa pun. CPython 3.14 (`Objects/listobject.c:list_sort_impl`)
+# membalik list dulu (`reverse_slice`), lalu `count_run` dan `binarysort` membandingkan `lo[n] < lo[n-1]`/`pivot <
+# a[M]` dengan `PyObject_RichCompare`: tipe yang tidak bisa dibandingkan menjadi `TypeError: '<' not supported between
+# instances of '<kiri>' and '<kanan>'` (500) dari perbandingan pertama yang gagal. Nama tipe per nilai JSON (`bool`,
+# `float`, `NoneType`, `list`, `dict`); list dibandingkan leksikografis (elemen pertama yang tidak sama). Semua langkah
+# gagal sebelum `delete_bulk`, jadi tidak ada dokumen yang dibuat atau dihapus.
+name: write/delete/review_items_sort_type
+as: Administrator
+milestone: M3
+isolation: shared
+steps:
+  - name: str lalu int
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      form: { doctype: KT Simple, items: '["a", 1]' }
+    expect_same: [status, error_shape, body.exc_type, body.exception, body._server_messages]
+
+  - name: int lalu str
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      form: { doctype: KT Simple, items: '[1, "a"]' }
+    expect_same: [status, error_shape, body.exc_type, body.exception, body._server_messages]
+
+  - name: dua int lalu str
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      form: { doctype: KT Simple, items: '[1, 2, "a"]' }
+    expect_same: [status, error_shape, body.exc_type, body.exception, body._server_messages]
+
+  - name: str lalu bool
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      form: { doctype: KT Simple, items: '["a", true]' }
+    expect_same: [status, error_shape, body.exc_type, body.exception, body._server_messages]
+
+  - name: float lalu str
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      form: { doctype: KT Simple, items: '[1.5, "a"]' }
+    expect_same: [status, error_shape, body.exc_type, body.exception, body._server_messages]
+
+  - name: None lalu str
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      form: { doctype: KT Simple, items: '[null, "a"]' }
+    expect_same: [status, error_shape, body.exc_type, body.exception, body._server_messages]
+
+  - name: run menurun lalu str di tengah
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      form: { doctype: KT Simple, items: '[5, 4, "x", 3, 2]' }
+    expect_same: [status, error_shape, body.exc_type, body.exception, body._server_messages]
+
+  - name: list berisi elemen tak sebanding
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      form: { doctype: KT Simple, items: '[["a"], [1]]' }
+    expect_same: [status, error_shape, body.exc_type, body.exception, body._server_messages]
+
+  - name: list dengan awalan sama lalu None dan str
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      form: { doctype: KT Simple, items: '[[1, null], [1, "a"]]' }
+    expect_same: [status, error_shape, body.exc_type, body.exception, body._server_messages]
+
+  - name: list kosong lalu str
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      form: { doctype: KT Simple, items: '[[], "a"]' }
+    expect_same: [status, error_shape, body.exc_type, body.exception, body._server_messages]
+
+  - name: dua dict
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      form: { doctype: KT Simple, items: '[{"a": 1}, {"b": 2}]' }
+    expect_same: [status, error_shape, body.exc_type, body.exception, body._server_messages]
+
+  - name: dua belas item, int terakhir (sort gagal sebelum enqueue)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      form: { doctype: KT Simple, items: '["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", 1]' }
+    expect_same: [status, error_shape, body.exc_type, body.exception, body._server_messages]

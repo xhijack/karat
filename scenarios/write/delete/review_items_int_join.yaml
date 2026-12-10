@@ -1,0 +1,90 @@
+# Temuan review L2-02/L3-03 (K22, FR-DOC-11; tahap S21). `frappe/desk/reportview.py:delete_bulk`: bila semua item
+# yang tersisa gagal dihapus, cabang `elif undeleted_items:` mengevaluasi `", ".join(undeleted_items)` untuk
+# `msgprint` sebelum `return`. Item bilangan bulat (nama autoincrement yang dikirim list view Desk sebagai angka JSON)
+# membuat `join` melempar `TypeError: sequence item 0: expected str instance, int found` (500), pesan
+# `_server_messages` putaran terakhir tetap ada, dan item yang sudah sukses tetap ter-commit (commit per item).
+# Tanpa counter bawaan: dokumen KT Simple bernama angka dibuat lewat v2 ber-`name`. Angkanya dirakit dari digit pid
+# `${uniq}` dan mikrodetik `creation` dokumen pembantu (beda per sisi pada self-check, disamarkan `<US>`), sehingga
+# `frappe.db.exists("KT Simple", <int>)` oracle (perbandingan varchar = angka di MariaDB) hanya menemukan dokumen
+# skenario ini. Kegagalan memakai `LinkExistsError` (KT Parent ber-`name` merujuknya), bukan dokumen seed.
+name: write/delete/review_items_int_join
+as: Administrator
+milestone: M3
+isolation: shared
+vars:
+  t: "e2e-${uniq}-dij"
+steps:
+  - name: KT Simple pembantu, sumber digit nama
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-h", title: "${t}-h" }
+    expect_same: [status, body]
+    capture:
+      pd: { path: body.data.name, regex: 'e2e-[0-9]{10}([0-9]{5})' }
+      us: { path: body.data.creation, regex: '\.([0-9]{6})$', secret: US }
+
+  - name: KT Simple bernama angka yang akan dihapus
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "9${pd}${us}2", title: "${t}-2" }
+    expect_same: [status, body]
+
+  - name: KT Simple bernama angka yang akan ter-link
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "9${pd}${us}1", title: "${t}-1" }
+    expect_same: [status, body]
+
+  - name: KT Parent merujuk nama angka
+    request:
+      method: POST
+      path: /api/v2/document/KT Parent
+      json: { name: "${t}-p", title: "${t}-p", simple: "9${pd}${us}1" }
+    expect_same: [status, body]
+
+  - name: delete_items satu item int ter-link (500 TypeError join)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      form: { doctype: KT Simple, items: "[9${pd}${us}1]" }
+    expect_same: [status, error_shape, body.exc_type, body.exception, body._server_messages]
+    db_check:
+      - { table: tabKT Simple, where: "title like '${t}-%'", columns: [name, title], settle: 5000 }
+
+  - name: delete_items dua item int, satu sukses lalu join gagal (500, yang sukses tetap terhapus)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      form: { doctype: KT Simple, items: "[9${pd}${us}2, 9${pd}${us}1]" }
+    expect_same: [status, error_shape, body.exc_type, body.exception, body._server_messages]
+    db_check:
+      - { table: tabKT Simple, where: "title like '${t}-%'", columns: [name, title], settle: 5000 }
+      - table: tabDeleted Document
+        where: "deleted_doctype = 'KT Simple' and deleted_name like '9${pd}${us}%'"
+        columns: [deleted_name, deleted_doctype, restored]
+        settle: 5000
+
+  - name: delete_items item teks yang gagal tetap 200 dengan daftar
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      form: { doctype: KT Simple, items: "[\"9${pd}${us}1\"]" }
+    expect_same: [status, body]
+
+  - name: bersihkan KT Parent
+    request: { method: DELETE, path: "/api/resource/KT Parent/${t}-p" }
+    expect_same: [status, body, raw]
+
+  - name: bersihkan KT Simple bernama angka
+    request: { method: DELETE, path: "/api/resource/KT Simple/9${pd}${us}1" }
+    expect_same: [status, body, raw]
+
+  - name: bersihkan KT Simple pembantu
+    request: { method: DELETE, path: "/api/resource/KT Simple/${t}-h" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Simple, where: "title like '${t}-%'", settle: 5000 }
+      - { table: tabKT Parent, where: "name = '${t}-p'", settle: 5000 }
