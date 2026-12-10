@@ -51,7 +51,9 @@ tindak lanjut keputusan final di [handoff-keputusan.md](handoff-keputusan.md). G
     `csrf_user_desk` (diperbaiki `da6fc00`).
   - Dua kegagalan urutan `os.listdir` Gerbang 2 (`read/getpage_variants`, `read/meta/getdoctype_all_1`) sudah
     hilang oleh K12 (S18, `ef0ba78`), sejak CI `20261209T020312Z` (`5a80b0e`).
-  - Baris untuk HEAD akhir (commit dokumen ini, sesudah `da6fc00`) ada di `target/ci/history.tsv`.
+  - `scripts/ci.sh full` juga LULUS untuk `093e681` (commit pertama dokumen ini, stempel `20261210T035851Z`):
+    difftest ok 757 s; oracle vs Karat gerbang M2 334 lulus, 0 gagal, 8 di luar gerbang (enam `read/` M4/M5,
+    `move_row`, `csrf_user_desk`). Baris untuk HEAD akhir ada di `target/ci/history.tsv`.
 - **Suite `write/**` oracle vs Karat berpemulihan, `--milestone M3`**, dbdiff penuh dan P1–P4, dua kali di `82d70f9`
   dengan hasil skenario identik. Karat :18290, DB `karat_m3g3`. Perintah sama dengan handoff-wave2 bagian 1:
 
@@ -119,8 +121,14 @@ tindak lanjut keputusan final di [handoff-keputusan.md](handoff-keputusan.md). G
   - Skema sebelum = sesudah (6.989 baris).
 - **Self-check `write/` berpemulihan** (`DIFFTEST_RESTORE=all scripts/difftest.sh --self-check --only write/ --repeat
   2`): 164/164 skenario (82 × 2), 1.620 langkah PASS, termasuk semua skenario `isolation: reset`.
-- **Seed oracle.** Setiap run berpemulihan dan CI memulihkan oracle dari snapshot; setelah run terakhir `kto-admin-4`
-  berjudul `Owned admin 4` dan `ktt-shared-1` berjudul `Types shared 1` (adendum orchestrator 2 selesai).
+- **Seed oracle.** Run berpemulihan dan CI memulihkan oracle dari snapshot di **awal** run, bukan di akhir. Setelah
+  oracle vs Karat (termasuk tahap difftest `scripts/ci.sh full`), oracle hidup tertinggal dalam keadaan akhir suite:
+  `write/perm/share_write` (reset) mengubah judul seed `kto-admin-4` dan `ktt-shared-1` menjadi `e2e-<uniq>-share-*`,
+  ditambah dokumen `e2e-` skenario lain. Itu sebabnya adendum orchestrator 2 terjadi. G3 memulihkan oracle setelah CI
+  terakhir (`bash -c 'source scripts/harness.sh; restore_oracle'`): `kto-admin-4` berjudul `Owned admin 4`,
+  `ktt-shared-1` berjudul `Types shared 1`, counter `''` 12, `KT-` 2, `KTS-` 7. Tahap yang memakai oracle hidup tanpa
+  pemulihan setelah CI atau run berpemulihan harus memeriksa dulu (atau meminta pemulihan), bukan menganggapnya
+  pristine.
 
 ## 2. Status acceptance M3
 
