@@ -13,8 +13,8 @@ Harness pembanding Karat dengan oracle Frappe (SPEC "Strategi testing", "Cara ke
 | `make difftest` | Oracle vs Karat: pulihkan DB oracle dan DB `karat_difftest`, nyalakan Karat di `127.0.0.1:8022`, bandingkan, matikan |
 | `make e2e-karat` | Pulihkan `karat_dev`, nyalakan Karat di `127.0.0.1:8021` dan `[::1]:8021`, Playwright `TARGET=karat` |
 | `scripts/ci.sh difftest` | Tahap CI: self-check berpemulihan (`DIFFTEST_RESTORE=all`, + property 200 kasus), lalu oracle vs Karat dengan `--milestone $KARAT_MILESTONE` (bawaan M2 sejak penutupan M2, sebelumnya M1; + property 1.000 kasus); sejak gerbang M3 juga dbdiff penuh, uji paralel, dan bolak-balik (lihat "Tahap CI difftest sejak M3"); jumlah kasus lewat `KARAT_PROPERTY_SELF_CASES`/`KARAT_PROPERTY_CASES` (0 mematikan). Waktu: lihat "Suite M2" |
-| `karat-difftest dbdiff` | dbdiff penuh DB oracle vs DB Karat (lihat "dbdiff") |
-| `karat-difftest parallel --target oracle\|karat --variant p1 [--n 50]` | Uji naming serentak (lihat "Uji paralel") |
+| `karat-difftest dbdiff` | dbdiff penuh DB oracle vs DB Karat saat itu, di luar run (lihat "dbdiff"); di dalam run pakai `--full-dbdiff` |
+| `karat-difftest parallel --target oracle\|karat --variant p1 [--n 50] [--in-flight K]` | Uji naming serentak (lihat "Uji paralel") |
 | `scripts/roundtrip.sh <db> [--copy]` | Uji bolak-balik `bench migrate` oracle atas DB Karat (lihat "Uji bolak-balik") |
 | `cargo run -q -p karat-difftest -- gen` | Bangkitkan `scenarios/read/filter/` dan `scenarios/read/meta/{getdoctype_all_*,meta_v2_all}` dari `crates/karat-difftest/matrix/*.yaml`; `gen --check` (tahap CI `rust`) gagal bila file ter-commit berbeda (lihat "Generator matriks") |
 
@@ -29,7 +29,8 @@ Opsi binary `karat-difftest [ROOT]` (default `scenarios`):
 | `--self-check-target karat` | Self-check dengan kedua sisi Karat (`--karat-*`): menguji harness (mis. `isolation: reset`) tanpa oracle. Tanpa antrean job oracle; `encryption_key` dari config site Karat |
 | `--db-diff auto\|all\|off` | dbdiff skenario (env `DIFFTEST_DBDIFF`, bawaan `auto`); lihat "dbdiff" |
 | `--only TEKS` | Hanya skenario yang namanya memuat TEKS (boleh diulang). File yang gagal di-parse atau gagal validasi hanya fatal bila termasuk pilihan (peringatan untuk sisanya); `--check` dan run tanpa `--only` tetap fatal untuk semua file |
-| `--milestone Mn` | Skenario dengan milestone di atas `Mn` tetap dijalankan dan dilaporkan, tetapi tidak menentukan exit code. Diabaikan pada `--self-check` |
+| `--milestone Mn` | Skenario dengan milestone di atas `Mn` tetap dijalankan dan dilaporkan, tetapi tidak menentukan exit code. Skenario bergerbang dijalankan lebih dulu (`suite::gating_first`). Diabaikan pada `--self-check` |
+| `--full-dbdiff` | dbdiff penuh oracle vs Karat di dalam run (K17): dengan `--milestone` tepat setelah kelompok skenario bergerbang, tanpa `--milestone` setelah semua skenario; gagal = exit 1. Tidak bisa dengan `--self-check` (lihat "dbdiff") |
 | `--oracle-url`, `--oracle-host` | Default `http://127.0.0.1:8020`, `oracle.localhost` (env `DIFFTEST_ORACLE_URL`/`_HOST`) |
 | `--oracle-db` | `mysql://root:…@127.0.0.1:3320/<db site>` (env `DIFFTEST_ORACLE_DB`; script mengisinya) |
 | `--karat-url`, `--karat-host` | Default `http://127.0.0.1:8022`, `karat.localhost` |
@@ -54,8 +55,12 @@ Env `scripts/difftest.sh`:
 - `KARAT_NO_BUILD=1`: pakai `target/debug/karat` yang ada.
 - `DIFFTEST_RESET` (`all`/`karat`/`0`, bawaan mengikuti `DIFFTEST_RESTORE`) dan `DIFFTEST_PRISTINE_DB` (bawaan
   `karat_pristine`): `isolation: reset`, lihat bagian itu. `DIFFTEST_DBDIFF`: dbdiff skenario.
-- `DIFFTEST_FULL_DBDIFF=1`, `DIFFTEST_PARALLEL` (mis. `"p1 p2 p3 p4"`), `DIFFTEST_PARALLEL_N` (50),
-  `DIFFTEST_PARALLEL_OUT`: langkah tambahan oracle vs Karat setelah skenario, dipakai tahap CI sejak M3.
+- `DIFFTEST_FULL_DBDIFF=1` (oracle vs Karat: `--full-dbdiff` diteruskan ke run skenario, K17), `DIFFTEST_PARALLEL`
+  (mis. `"p1 p2 p3 p4"`), `DIFFTEST_PARALLEL_N` (50), `DIFFTEST_PARALLEL_OUT`: langkah tambahan oracle vs Karat,
+  dipakai tahap CI sejak M3. `DIFFTEST_PARALLEL_IN_FLIGHT` dan `DIFFTEST_PARALLEL_WARMUP` dibaca langsung oleh
+  `karat-difftest parallel` (bagian "Uji paralel").
+- `KARAT_DB_MAX_CONNECTIONS` (K18): ukuran pool MariaDB Karat. Bila kosong, script mengisinya dengan jumlah request
+  serentak oracle (lihat "Kesetaraan konkurensi (K18)") sebelum `karat serve` dinyalakan.
 
 Redis Karat (M2-D1, M2-D2): container `karat-redis` di `127.0.0.1:6320` (`make redis-up`), satu untuk semua
 instans Karat di server ini (dev, difftest, DB pribadi agen); kunci tiap DB berprefix `<db_name>|`. "Redis
@@ -67,7 +72,8 @@ menunjuk ke sana (Karat fail-open, jadi Redis yang mati tidak terlihat sebagai e
 Karat selalu dinyalakan ulang setelah DB dipulihkan, karena cache L1 (meta, Single, template) per proses (G7).
 Script menolak jalan bila port sudah dipakai proses lain, supaya tidak membandingkan server yang salah.
 Bila Karat tidak menjawab ping, skenario tetap dijalankan (laporan menunjukkan semuanya merah) dan exit
-code 1. Log server: `target/difftest/karat-serve.log`, `target/e2e-karat/karat-serve.log`.
+code 1. Log server: `target/difftest/karat-serve.log` (port bawaan 8022; port lain `karat-serve-<port>.log` supaya
+agen paralel dengan port pribadi tidak saling menimpa), `target/e2e-karat/karat-serve.log`.
 
 `scripts/e2e-karat.sh`: `E2E_KARAT_PORT` (8021), `E2E_KARAT_DB` (`karat_dev`), `E2E_KARAT_SITES_DIR`
 (`var/sites`), `E2E_KARAT_FORCE` (1: `FORCE=1 scripts/karat-env.sh`, 0: hanya DB, untuk menguji harness
@@ -372,8 +378,9 @@ listdir_order:
 Pemakaian: `read/getpage_variants` langkah 7 (`print-format-builder`) dan 15 (`DESKTOP`, urutannya kini kebetulan
 sama), dan `read/meta/getdoctype_all_1` langkah Audit Trail (dibangkitkan dari `listdir_order` per DocType di
 `crates/karat-difftest/matrix/read-meta.yaml`). `desktop_icon_urls` boot sudah memakai `unordered`.
-`read/getpage_desktop` dan `desk/after_desk_load` juga mengambil page `desktop` (dua template) tanpa anotasi; urutannya
-kini sama di kedua sisi, dan anotasi yang sama berlaku bila berbeda di host lain.
+`read/getpage_desktop` dan `desk/after_desk_load` (langkah `getpage desktop`) juga mengambil page `desktop` (dua
+template, `desktop.html` dan `desktop_icons.html`) dan memakai anotasi yang sama sejak K21 (S15, 10 Des 2026; urutannya
+saat itu kebetulan sama di kedua sisi, oracle hidup vs Karat lulus).
 
 ### `tabSessions` di dbdiff penuh (K14)
 
@@ -542,12 +549,40 @@ Aturan awal: `__Auth` (`decrypt` password terenkripsi, samarkan hash pbkdf2; IV/
 `tabSessions` (`csrf_token` acak per login). Aturan hanya untuk nilai acak per tulis atau beda yang tercatat sebagai
 deviasi, tidak untuk menyembunyikan selisih perilaku.
 
-**dbdiff penuh** (`karat-difftest dbdiff`, env `DIFFTEST_ORACLE_DB` + `--karat-sites`/`--karat-db`): checksum semua
-tabel kedua DB, lalu isi lengkap tabel yang checksum-nya berbeda dibandingkan dengan aturan yang sama. Masker: IP di
+**dbdiff penuh** (`karat-difftest --full-dbdiff` di dalam run, atau `karat-difftest dbdiff` terpisah; env
+`DIFFTEST_ORACLE_DB` + `--karat-sites`/`--karat-db`): checksum semua tabel kedua DB, lalu isi lengkap tabel yang
+checksum-nya berbeda dibandingkan dengan aturan yang sama. Masker: IP di
 `tabUser.last_ip` yang hanya ada di satu sisi menjadi `<CLIENT_IP>`, nama DB menjadi `<DB>`; sesi yang tersisa di
 `tabSessions` dinormalisasi aturan `full` (K14, lihat "Normalisasi lingkungan"). Exit 1 bila ada selisih.
 Bermakna hanya bila kedua DB dipulihkan dari snapshot lalu menerima suite yang sama (tahap CI). Terhadap oracle hidup
 (8 Des 2026, `desk/login` saja) laporan berisi 18 tabel berbeda dari tulisan agen lain, contoh bentuk keluaran saja.
+
+**Titik dbdiff penuh (K17**, docs/m3/handoff-keputusan.md "Adendum orchestrator 3"; `crates/karat-difftest/src/
+suite.rs:drive`). `scripts/difftest.sh` dengan `DIFFTEST_FULL_DBDIFF=1` meneruskan `--full-dbdiff` ke run skenario:
+
+- dengan `--milestone Mn`: skenario bergerbang (milestone ≤ Mn) dijalankan lebih dulu, dbdiff penuh diambil tepat
+  setelah kelompok itu selesai (putaran terakhir bila `--repeat`), lalu skenario di atas gerbang berjalan. Skenario di
+  atas gerbang tidak menentukan exit code, jadi tulisannya juga tidak menentukan dbdiff penuh (Gerbang 3:
+  `write/api/csrf_user_desk` M4 hanya menulis di oracle karena `GET /desk` user non-Administrator Karat masih D-4).
+  Langkah `dbdiff (isi DB)` milik skenario di atas gerbang tetap dijalankan dan dilaporkan di luar gerbang;
+- tanpa `--milestone` (semua skenario bergerbang): setelah semua skenario, seperti sebelum K17;
+- sebelum checksum, antrean job RQ oracle ditunggu idle (`Runner::settle_oracle_jobs`, batas sama dengan dbdiff
+  skenario). dbdiff penuh yang gagal dijalankan (koneksi DB tidak ada) dihitung gagal.
+
+Laporan menyebut titiknya, di tempatnya dan di ringkasan akhir:
+
+```text
+--- dbdiff penuh (H6, K17): diambil setelah 81 skenario bergerbang, terakhir write/x; 1 skenario di atas gerbang
+    berjalan sesudahnya dan tidak ikut dbdiff penuh
+dbdiff penuh <db oracle> vs karat_difftest: 317 tabel, berbeda 0, dikecualikan aturan 0
+  => dbdiff LULUS
+...
+dbdiff penuh: LULUS (diambil setelah 81 skenario bergerbang, ...)
+```
+
+Uji unit `suite::tests` (tanpa server, tiruan dua DB): tulisan skenario di atas gerbang yang hanya ada di satu sisi
+tidak menggagalkan dbdiff penuh dan skenarionya tetap dijalankan sesudah titik; selisih yang ditinggalkan skenario
+bergerbang tetap terdeteksi dan menggagalkan run; tanpa gerbang titiknya setelah semua skenario; `--repeat`.
 
 ## isolation: reset
 
@@ -582,8 +617,8 @@ dokumen pertama `KT-0003` di kedua sisi).
 ## Uji paralel
 
 Tahap S4 (H9, M3-D13 butir 3, docs/m3/naming.md 2.7). `karat-difftest parallel --target oracle|karat --variant
-p1 [--variant p2 …] [--n 50]`: N `POST /api/resource/<DocType>` serentak (satu koneksi per request, dilepas bersamaan),
-lalu `tabSeries` dan baris DB target diperiksa.
+p1 [--variant p2 …] [--n 50] [--in-flight K]`: N `POST /api/resource/<DocType>` serentak (satu koneksi per request,
+dilepas bersamaan), lalu `tabSeries` dan baris DB target diperiksa.
 
 | Varian | Auth | DocType, seri | Gerbang |
 | --- | --- | --- | --- |
@@ -604,8 +639,109 @@ Invarian semua varian (pelanggaran = exit 1): tidak ada nama ganda; nama sukses 
 `tabSeries.current` = awal + sukses; baris DB berjudul `e2e-par-<uniq>-*` = nama sukses (satu baris per respons
 sukses). P1 juga mensyaratkan N/N 2xx. `scripts/difftest.sh` dengan `DIFFTEST_PARALLEL` hanya menjadikan P1 penentu
 exit; P2-P4 dicatat. Varian yang menulis counter bawaan oracle (P1, P3, P4) menolak jalan terhadap oracle kecuali
-`DIFFTEST_RESTORE=all` (`TIDAK-DIJALANKAN`, exit 1). 8 Des 2026 terhadap Karat: REST insert masih 501 (S13), jadi P1
-gagal gerbang dan P2-P4 lulus invarian dengan 0 sukses.
+`DIFFTEST_RESTORE=all` (`TIDAK-DIJALANKAN`, exit 1). Angka terbaru terhadap Karat: bagian K18 dan K19 di bawah.
+
+`--in-flight K` (env `DIFFTEST_PARALLEL_IN_FLIGHT`, K19): paling banyak K request terbuka sekaligus, request berikutnya
+dikirim begitu satu respons diterima (K task pengirim berbagi antrean n request; baris laporan `n=50, in-flight 8`).
+Gunanya meniru antrean gunicorn oracle (`workers × threads` request diproses, sisanya menunggu di backlog) terhadap
+Karat, yang menerima semua request sekaligus dan hanya membatasi pool DB. Tanpa opsi perilaku tetap: semua n dilepas
+bersamaan. `scripts/difftest.sh` dan `scripts/ci.sh` tidak mengisinya.
+
+### Kesetaraan konkurensi (K18)
+
+Keputusan K18 (docs/m3/handoff-keputusan.md "Adendum orchestrator 3"). Oracle melayani paling banyak gunicorn
+`workers × threads` request serentak (`oracle/compose.yaml`: `--workers=2 --threads=4` = 8); Karat bawaan memakai pool
+MariaDB 16 koneksi per site (`karat_db::DEFAULT_MAX_CONNECTIONS`), jadi pada uji paralel lebih banyak transaksi
+berjalan bersamaan dan gelombang pertama yang berebut gap kunci baru menghasilkan lebih banyak deadlock (Gerbang 3:
+eksperimen SQL murni C = 8 → 7 deadlock, C = 16 → 15). Ini setelan deployment yang disetarakan, bukan deviasi
+perilaku, jadi tidak ada baris DEV.
+
+- `karat serve --db-max-connections N`, env `KARAT_DB_MAX_CONNECTIONS` (`crates/karat-cli/src/main.rs`, diteruskan ke
+  `AppConfig::db_max_connections`). Tanpa env: 16. Nilai bukan bilangan bulat u32 atau 0 ditolak saat start (exit 2,
+  `PoolSizeError`); nilai dicatat di log start (`ukuran pool MariaDB per site`).
+- `scripts/difftest.sh` mengisi `KARAT_DB_MAX_CONNECTIONS` sebelum `karat serve` bila pemanggil tidak mengisinya:
+  `workers × threads` dari baris perintah gunicorn container `backend` (`docker compose top backend`, hanya baca),
+  cadangan konstanta `ORACLE_CONCURRENCY_DEFAULT=8` dengan peringatan bila tidak terbaca. Baris `pool DB Karat: N
+  koneksi per site (K18)` di keluaran. Tahap difftest `scripts/ci.sh` ikut karena menyalakan Karat lewat script ini.
+- **Satu request memegang paling banyak satu koneksi pool site** (RF2-1), jadi pool kecil hanya membuat request
+  menunggu, tidak macet. Diperiksa 10 Des 2026 (S15): transaksi request `ctx.db` (`karat_core::Tx`, koneksi diambil
+  saat statement pertama dan dilepas saat commit/rollback); bacaan konfigurasi M3-D5 (`karat_db::detached::sql`,
+  `karat_auth::user::get_user_info_detached`, `karat_perm::sql::config_rows`, guard, Document Naming Rule, default)
+  memakai pool lepas terpisah (`detached::MAX_CONNECTIONS` = 4) yang tidak pernah menunggu pool site; System Settings
+  dan OAuth Settings `singles::get_detached` dibaca sebelum `Ctx` dibuat dan setelah transaksi request ditutup
+  (`pipeline.rs`); job after-commit (`after_commit.rs:run_ready_in`, DEV-29) berjalan setelah commit/rollback akhir
+  request, masing-masing dengan `Ctx` dan transaksi sendiri secara berurutan; `Session.update` ditulis setelah respons
+  (`session.rs:write_detached`) dengan transaksinya sendiri; loader meta (`karat-meta`) membaca lewat `ctx.db`
+  (koneksi yang sama, K15/K19). Tidak ada jalur produksi yang membuka koneksi pool site kedua selama transaksi request
+  masih terbuka.
+
+Hasil 10 Des 2026 (S15, Karat pool 8, DB pribadi `karat_m3s15`, port 18215):
+
+| Uji | Hasil |
+| --- | --- |
+| `read/`, `desk/`, `auth/` oracle hidup (tanpa pemulihan) vs Karat | 252 skenario: 238 lulus, 14 gagal. 6 di atas gerbang M3 (M4: `read/fields/edge_keywords_irregular`, `read/reportview/doctype_non_str`, `read/reportview/update_non_str_keys`; M5: `read/filter_shape/between_non_ascii`, `read/perm/if_owner_shared`, `read/perm/website_shared`). 8 noise data oracle hidup: `desk/list_view`, `desk/savedocs` (172 baris `tabKT Simple` e2e di oracle vs 44 di snapshot), `read/order/sort_meta` (Adendum 2), `auth/login_user_failures`, `read/perm/{admin_baseline,if_owner,limited_client,limited_v2}` (satu KT Owned e2e sisa uji tulis; setelah dihapus, `--only read/perm/ --only read/order/` tinggal `sort_meta` + 2 M5) |
+| `write/` self-check `--self-check-target karat` (`DIFFTEST_RESTORE=karat`) | 89 skenario: 88 lulus; gagal `write/api/csrf_user_desk` (M4, `/desk` masih 501) |
+| P1–P4 (pemanasan) | P1 50/50, P2 49/50 (1× 500 1020), P3 7/50 (43× 1020), P4 50/50 |
+| P1–P4 (pemanasan, `--in-flight 8`) | P1 50/50, P2 50/50, P3 9/50, P4 50/50 |
+
+Pembanding oracle (Gerbang 2/3, pemanasan): P1 50/50, P2 43/50 dan 50/50, P3 12/50 dan 10/50, P4 50/50. P3 rendah di
+kedua sisi karena jalur token membaca `tabUser` di transaksi sebelum `getseries` (M3-D5, sama dengan upstream
+`validate_api_key_secret`). Status gagal di semua run hanya status yang sama dengan oracle atau stub 501; log `karat
+serve` (`target/difftest/karat-serve-18215.log` dan log tiap run paralel) tanpa `PoolTimedOut`/`timed out` dan
+tanpa 500 di luar `QueryDeadlockError` uji paralel. Tidak ada kebuntuan pool.
+
+### Keadaan dingin P1 (K19)
+
+Keputusan K19 (penutupan K15). Diukur 10 Des 2026 (S15) terhadap Karat pribadi, pool 8, `DIFFTEST_PARALLEL_WARMUP=0`.
+Setiap run menyalakan ulang `karat serve` (cache L1 kosong) dan menghapus prefix Redis DB-nya, jadi meta, hooks,
+defaults, dan setelan semuanya dingin.
+
+| Keadaan | Hasil P1 (2xx dari 50) | Rata-rata |
+| --- | --- | --- |
+| Karat, semua request serentak (perilaku bawaan alat) | 25, 23, 26, 23 | 24,25 |
+| Karat, `--in-flight 8` (antrean setara gunicorn 2 × 4) | 43, 43, 43 | 43 |
+| Karat di balik proxy pembatas 8 request (pembanding alat) | 43, 43, 43 | 43 |
+| Karat, hanya meta KT Series dihangatkan lewat satu GET `getdoctype` | 50, 50 | 50 |
+| Oracle (Gerbang 2) | 43, 43 | 43 |
+
+Semua kegagalan `500 QueryDeadlockError` dari 1020 (`Record has changed since last read in table 'tabSeries'`):
+MariaDB dengan `innodb_snapshot_isolation` menolak `getseries … FOR UPDATE` bila transaksi sudah punya read view dan
+baris `tabSeries` diubah transaksi lain yang commit sesudahnya.
+
+- **Rekaman statement** (`KARAT_TEST_SITES=… cargo test -p karat-doc --test naming_db -- --ignored
+  statement_pertama_getseries_meta_dingin`): 14 bacaan sebelum `getseries`, semuanya loader meta: `tabDocType`;
+  `tabDocField`, `tabDocPerm`, `tabDocType Action`, `tabDocType Link`, `tabDocType State` per `parentfield`;
+  `information_schema.tables` (daftar tabel); `tabCustom Field`; `tabProperty Setter`; `tabCustom DocPerm`; `tabDocType
+  Link`/`Action`/`State` `custom = 1`; `table_rows` `information_schema.tables`.
+- **Upstream** (`model/meta.py: Meta.__init__` saat `client_cache` kosong, di transaksi request):
+  `Document.load_from_db` (baris DocType + lima tabel child `DOCTYPE_TABLE_FIELDS`), `process()`:
+  `add_custom_fields` dan `apply_property_setters` (`database.py: table_exists` → `get_tables`, miss =
+  `information_schema.tables`), `set_custom_permissions`, `add_custom_links_and_actions`, `check_if_large_table`
+  (`estimate_count`, miss = `table_rows`). Miss cache lain (defaults, user permission, peta Document Naming Rule,
+  daftar M3-D5) juga dibaca upstream di transaksi; Karat membacanya lewat koneksi lepas (M3-D5). Tidak ada tabel atau
+  baris yang dibaca Karat tetapi tidak dibaca upstream: bacaan setara.
+- **Sebab selisih 24 vs 43**: konkurensi request, bukan bacaan. Oracle memproses paling banyak 8 request; 8 pertama
+  memuat meta di transaksi (7 kalah 1020), 42 sisanya mendapat meta dari `client_cache`. Karat menerima ke-50 request
+  sekaligus dan memeriksa cache meta sebelum mengambil koneksi pool; semua miss, lalu memuat meta di transaksi
+  masing-masing sambil antre koneksi (pool 8 hanya mengantrekan koneksi, bukan request). Dengan antrean request setara
+  oracle (`--in-flight 8` atau proxy), Karat 43/50 tiga kali, sama dengan oracle.
+- **Keputusan** (aturan K19): bacaan setara, jadi K15 ditutup tanpa perubahan kode. Loader meta lewat koneksi lepas
+  tidak dipakai. Uji `statement_pertama_getseries_meta_dingin` tetap `#[ignore]` (rekaman yang diharapkan berisi bacaan
+  meta upstream).
+
+Cara mengulang (DB pribadi `KARAT_DB=karat_x`, port sendiri, oracle tidak disentuh):
+
+```text
+cargo build -p karat-cli -p karat-difftest
+bash -c 'source scripts/harness.sh; flush_karat_redis karat_x'   # tiap run, sebelum serve
+KARAT_DB_MAX_CONNECTIONS=8 KARAT_BIND=127.0.0.1:<port> KARAT_SITES=var/sites-karat_x KARAT_ASSETS=var/assets \
+  KARAT_APPS=var/apps target/debug/karat serve &
+DIFFTEST_PARALLEL_WARMUP=0 [DIFFTEST_PARALLEL_IN_FLIGHT=8] target/debug/karat-difftest parallel --target karat \
+  --variant p1 --karat-url http://127.0.0.1:<port> --karat-sites var/sites-karat_x
+kill %1                                                          # run berikutnya mulai dengan cache L1 kosong
+```
+
+Terhadap oracle, P1 menulis counter `KT-` bawaan, jadi hanya di jendela `DIFFTEST_RESTORE=all` (Gerbang 4).
 
 ## Uji bolak-balik
 
@@ -632,10 +768,11 @@ cara pilot). Tanpa `--copy` DB asli ikut dimigrate dan skrip menolak bila masih 
 ## Tahap CI difftest sejak M3
 
 `scripts/ci.sh difftest` (docs/m3/plan.md S4). Selalu: pulihkan oracle + DB pristine, self-check (reset berurutan).
-Bila `KARAT_MILESTONE` ≥ M3 (dinaikkan tahap S16): pulihkan oracle dan `karat_difftest` lagi, oracle vs Karat (dbdiff
-skenario `write/**`), dbdiff penuh, uji paralel P1-P4 terhadap oracle dan Karat (P1 bergerbang), Karat dihentikan,
-lalu `scripts/roundtrip.sh karat_difftest`. Baris tambahan `target/ci/history.tsv`: `difftest:parallel-<varian>-<target>`
-dan `difftest:roundtrip`. Di bawah M3: self-check lalu oracle vs Karat seperti M2.
+Bila `KARAT_MILESTONE` ≥ M3 (dinaikkan Gerbang 4): pulihkan oracle dan `karat_difftest` lagi, oracle vs Karat (dbdiff
+skenario `write/**`; dbdiff penuh tepat setelah skenario bergerbang, K17), uji paralel P1-P4 terhadap oracle dan Karat
+(P1 bergerbang), Karat dihentikan, lalu `scripts/roundtrip.sh karat_difftest`. Karat tahap ini berjalan dengan pool
+DB = request serentak oracle (K18, diisi `scripts/difftest.sh`). Baris tambahan `target/ci/history.tsv`:
+`difftest:parallel-<varian>-<target>` dan `difftest:roundtrip`. Di bawah M3: self-check lalu oracle vs Karat seperti M2.
 
 ## Self-check
 
