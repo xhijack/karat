@@ -76,17 +76,26 @@ fn invalid_docstatus_big(digits: &str) -> FrappeError {
     )
 }
 
-/// `int(str)` basis 10 (`Objects/longobject.c:PyLong_FromString`): spasi di tepi dibuang, satu tanda opsional,
-/// digit ASCII dengan `_` tunggal di antara digit. Digit Unicode non-ASCII tidak didukung (dijawab `ValueError`
-/// seperti teks tidak sah; upstream menerimanya, tidak terjangkau Desk).
+/// `int(str)` basis 10 (`Objects/longobject.c:PyLong_FromUnicodeObject`, temuan review L6-07): teks lebih dulu
+/// dinormalkan `_PyUnicode_TransformDecimalAndSpaceToASCII` ([`karat_core::pystr::to_ascii_decimal`]: digit desimal
+/// Unicode kategori Nd menjadi digit ASCII, spasi Unicode non-ASCII menjadi `' '`, karakter non-ASCII lain tidak
+/// sah), lalu `PyLong_FromString`: spasi ASCII `\t\n\v\f\r ` di tepi dibuang, satu tanda opsional, digit dengan `_`
+/// tunggal di antara digit. Pesan `ValueError` memakai repr teks **asli** dipotong 200 karakter (`%.200R`).
 fn int_from_str(s: &str) -> FrappeResult<i64> {
     let invalid = || {
         FrappeError::new(
             ExcType::ValueError,
-            format!("invalid literal for int() with base 10: {}", py_repr_str(s)),
+            format!(
+                "invalid literal for int() with base 10: {}",
+                py_repr_str(s).chars().take(200).collect::<String>()
+            ),
         )
     };
-    let t = s.trim_matches(|c: char| c.is_whitespace());
+    let Some(ascii) = karat_core::pystr::to_ascii_decimal(s) else {
+        return Err(invalid());
+    };
+    // Setelah normalisasi hanya tersisa ASCII: `char::is_whitespace` = `Py_ISSPACE` (`\t\n\v\f\r `).
+    let t = ascii.trim_matches(|c: char| c.is_whitespace());
     let (neg, digits) = match t.as_bytes().first() {
         Some(b'-') => (true, &t[1..]),
         Some(b'+') => (false, &t[1..]),
@@ -340,6 +349,36 @@ mod tests {
         assert_eq!(ds(Value::from("007")), Ok(7));
         assert_eq!(ds(Value::Json(json!([]))), Ok(0));
         assert_eq!(ds(Value::Json(json!(3))), Ok(3));
+        // L6-07: digit desimal Unicode dan spasi Unicode (oracle Python 3.14: `DocStatus("１") == 1`).
+        assert_eq!(ds(Value::from("１")), Ok(1));
+        assert_eq!(ds(Value::from("١")), Ok(1));
+        assert_eq!(ds(Value::from(" ١ ")), Ok(1));
+        assert_eq!(ds(Value::from("+１_０")), Ok(10));
+        assert_eq!(ds(Value::from("\u{a0}\u{661}\u{662}")), Ok(12));
+        assert_eq!(ds(Value::from("\u{85}1\u{3000}")), Ok(1));
+        assert_eq!(ds(Value::from("\u{b}2\u{c}")), Ok(2));
+    }
+
+    #[test]
+    fn koersi_gagal_pesan_teks_asli() {
+        assert_eq!(
+            ds(Value::from("１x")),
+            Err((
+                ExcType::ValueError,
+                "invalid literal for int() with base 10: '１x'".into()
+            ))
+        );
+        assert_eq!(
+            ds(Value::from("-\u{3000}１")).map_err(|e| e.1),
+            Err("invalid literal for int() with base 10: '-\\u3000１'".into())
+        );
+        // `%.200R`: repr dipotong 200 karakter.
+        let long = format!("{}x", "1".repeat(250));
+        let msg = ds(Value::from(long.as_str())).map_err(|e| e.1).unwrap_err();
+        let shown = msg
+            .strip_prefix("invalid literal for int() with base 10: ")
+            .unwrap();
+        assert_eq!(shown, format!("'{}", "1".repeat(199)));
     }
 
     #[test]
@@ -355,7 +394,20 @@ mod tests {
             ds(Value::from("1.0")).map_err(|e| e.1),
             Err("invalid literal for int() with base 10: '1.0'".into())
         );
-        for bad in ["_1", "1_", "1__0", "--1", " ", "1 0", "٣"] {
+        for bad in [
+            "_1",
+            "1_",
+            "1__0",
+            "--1",
+            " ",
+            "1 0",
+            "\u{1c}1\u{1c}",
+            "\u{7f}1",
+            "é1",
+            "١x",
+            "１\u{3000}\u{3000}2",
+            "-\u{3000}１",
+        ] {
             assert_eq!(
                 ds(Value::from(bad)).map_err(|e| e.0),
                 Err(ExcType::ValueError),

@@ -1,0 +1,120 @@
+# Temuan review L6-07 (K22, FR-DOC-1, FR-DOC-3, M3-D6; tahap S20). Properti `docstatus`
+# (`frappe/model/document.py`: `DocStatus(value or 0)`) memakai `int()` CPython karena `frappe/model/docstatus.py:
+# DocStatus` subkelas `int`. `Objects/longobject.c:PyLong_FromUnicodeObject` menormalkan teks lewat
+# `_PyUnicode_TransformDecimalAndSpaceToASCII` (digit desimal Unicode kategori Nd menjadi digit ASCII, spasi Unicode
+# menjadi spasi), jadi `"１"` (fullwidth), `"١"` (Arab-Indik), dan `"۱"` (Persia) bernilai 1: insert langsung
+# submitted. Teks yang tetap tidak sah menjadi `ValueError` dengan repr teks asli. KT Ref Doc: submittable, nama hash;
+# semua dokumen baru dibatalkan lalu dihapus.
+name: write/lifecycle/review_docstatus_unicode
+as: Administrator
+milestone: M3
+isolation: shared
+vars: { t: "e2e-${uniq}-rdsu" }
+steps:
+  - name: v1 POST docstatus fullwidth 1 (submitted)
+    request:
+      method: POST
+      path: /api/resource/KT Ref Doc
+      json: { title: "${t}-1", docstatus: "１" }
+    expect_same: [status, body]
+    capture: { n1: body.data.name }
+
+  - name: v2 POST docstatus Arab-Indik 1 dengan spasi Unicode di tepi
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json: { title: "${t}-2", docstatus: "　١ " }
+    expect_same: [status, body]
+    capture: { n2: body.data.name }
+
+  - name: frappe.client.insert docstatus Persia 1
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: KT Ref Doc, title: "${t}-3", docstatus: "۱" } }
+    expect_same: [status, body]
+    capture: { n3: body.message.name }
+
+  - name: buat draft
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json: { title: "${t}-4" }
+    expect_same: [status, body]
+    capture: { n4: body.data.name }
+
+  - name: v1 PUT docstatus +１ (submit)
+    request:
+      method: PUT
+      path: /api/resource/KT Ref Doc/${n4}
+      json: { docstatus: "+１" }
+    expect_same: [status, body]
+
+  - name: v1 POST docstatus fullwidth tidak sah (ValueError, teks asli)
+    request:
+      method: POST
+      path: /api/resource/KT Ref Doc
+      json: { title: "${t}-5", docstatus: "１x" }
+    expect_same: [status, body, raw]
+
+  - name: v1 POST spasi Unicode setelah tanda (ValueError)
+    request:
+      method: POST
+      path: /api/resource/KT Ref Doc
+      json: { title: "${t}-6", docstatus: "-　１" }
+    expect_same: [status, body, raw]
+
+  - name: v1 POST docstatus Arab-Indik 2 saat insert
+    request:
+      method: POST
+      path: /api/resource/KT Ref Doc
+      json: { title: "${t}-7", docstatus: "٢" }
+    expect_same: [status, error_shape, body]
+    db_check:
+      - { table: tabKT Ref Doc, where: "title like '${t}-%'", columns: [title, docstatus], settle: 5000 }
+
+  - name: batalkan 1
+    request:
+      method: POST
+      path: /api/method/frappe.client.cancel
+      json: { doctype: KT Ref Doc, name: "${n1}" }
+    expect_same: [status, body]
+
+  - name: batalkan 2
+    request:
+      method: POST
+      path: /api/method/frappe.client.cancel
+      json: { doctype: KT Ref Doc, name: "${n2}" }
+    expect_same: [status, body]
+
+  - name: batalkan 3
+    request:
+      method: POST
+      path: /api/method/frappe.client.cancel
+      json: { doctype: KT Ref Doc, name: "${n3}" }
+    expect_same: [status, body]
+
+  - name: batalkan 4
+    request:
+      method: POST
+      path: /api/method/frappe.client.cancel
+      json: { doctype: KT Ref Doc, name: "${n4}" }
+    expect_same: [status, body]
+
+  - name: hapus 1
+    request: { method: DELETE, path: "/api/resource/KT Ref Doc/${n1}" }
+    expect_same: [status, body]
+
+  - name: hapus 2
+    request: { method: DELETE, path: "/api/resource/KT Ref Doc/${n2}" }
+    expect_same: [status, body]
+
+  - name: hapus 3
+    request: { method: DELETE, path: "/api/resource/KT Ref Doc/${n3}" }
+    expect_same: [status, body]
+
+  - name: hapus 4
+    request: { method: DELETE, path: "/api/resource/KT Ref Doc/${n4}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Ref Doc, where: "title like '${t}-%'", settle: 5000 }
