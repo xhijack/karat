@@ -106,9 +106,13 @@ pub fn is_valid_py_uuid(name: &str) -> bool {
     py_int_base16(&hex).is_some()
 }
 
-/// `int(s, 16)` Python: None bila `ValueError`.
+/// `int(s, 16)` Python: None bila `ValueError`. `PyLong_FromUnicodeObject` lebih dulu menormalkan teks lewat
+/// `_PyUnicode_TransformDecimalAndSpaceToASCII` ([`karat_core::pystr::to_ascii_decimal`]: digit desimal Unicode
+/// kategori Nd, mis. `０` fullwidth atau `٠` Arab-Indik, menjadi digit ASCII; spasi Unicode menjadi spasi; karakter
+/// non-ASCII lain tidak sah), temuan review L1c-02. Huruf hex fullwidth (`ａ`) bukan Nd, jadi tetap tidak sah.
 fn py_int_base16(s: &str) -> Option<u128> {
-    let s = py_strip(s);
+    let ascii = karat_core::pystr::to_ascii_decimal(s)?;
+    let s = py_strip(&ascii);
     let s = s.strip_prefix('+').unwrap_or(s);
     let (s, prefixed) = match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
         Some(rest) => (rest, true),
@@ -181,5 +185,15 @@ mod tests {
         assert!(!is_valid_py_uuid("01a231e7-bee8-7000-8000-00000000000g"));
         assert!(!is_valid_py_uuid("01a231e7-bee8-7000-8000-0000000000001"));
         assert!(!is_valid_py_uuid(""));
+        // L1c-02: digit Nd dinormalkan `int()` (oracle: `UUID('０1a2…')` sah); panjang dihitung atas teks asli.
+        assert!(is_valid_py_uuid(
+            "\u{ff10}1a231e7-bee8-7000-8000-000000000001"
+        ));
+        assert!(is_valid_py_uuid(
+            "\u{0660}1a231e7-bee8-7000-8000-000000000001"
+        ));
+        assert!(!is_valid_py_uuid(
+            "\u{ff41}1a231e7-bee8-7000-8000-000000000001"
+        ));
     }
 }
