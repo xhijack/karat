@@ -10,6 +10,14 @@
 //!    `sama dengan S-X` memakai Lokasi baris S-X).
 //! 4. Setiap file `.rs` di kolom Lokasi ada dan memuat komentar `STUB <ID>` untuk baris itu (kecuali baris
 //!    `sama dengan`).
+//!
+//! Kolom "Dihapus di" (kolom terakhir; aturan E-15 `docs/spec-errata.md`, ADR 0003, handoff-keputusan K8):
+//!
+//! 5. Setiap baris memuat token milestone `M<n>` atau frasa "Saat app" (D-12). Rujukan keputusan `M<n>-D<k>`
+//!    (mis. `M3-D4`) bukan token milestone; tokennya sama dengan regex skrip hitung ADR 0003
+//!    (`\bM(\d)\b(?!-D)`).
+//! 6. Dengan env `KARAT_STUB_GATE=M<n>` (diteruskan `scripts/ci.sh` saat penutupan milestone), tidak ada baris yang
+//!    memuat token milestone <= n. Tanpa env (atau kosong) hanya aturan 5.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -20,21 +28,101 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// ID -> teks kolom Lokasi.
-fn registry() -> BTreeMap<String, String> {
-    let text = std::fs::read_to_string(root().join("docs/stubs.md")).unwrap();
+/// Satu baris registri: kolom Lokasi (kedua) dan "Dihapus di" (terakhir).
+struct Row {
+    lokasi: String,
+    dihapus: String,
+}
+
+/// ID -> baris, dari teks tabel `docs/stubs.md` (baris yang diawali `| S-`).
+fn parse_registry(text: &str) -> BTreeMap<String, Row> {
     let mut rows = BTreeMap::new();
     for line in text.lines() {
         let Some(rest) = line.strip_prefix("| S-") else {
             continue;
         };
-        let cells: Vec<&str> = rest.split(" | ").collect();
+        let cells: Vec<&str> = rest.trim_end().trim_end_matches('|').split(" | ").collect();
         let id = format!("S-{}", cells[0].trim());
         assert!(is_id(&id), "ID tidak valid di docs/stubs.md: {id}");
-        let prev = rows.insert(id.clone(), cells[1].trim().to_owned());
+        assert!(cells.len() >= 3, "{id}: baris registri kurang kolom");
+        let row = Row {
+            lokasi: cells[1].trim().to_owned(),
+            dihapus: cells[cells.len() - 1].trim().to_owned(),
+        };
+        let prev = rows.insert(id.clone(), row);
         assert!(prev.is_none(), "ID ganda di docs/stubs.md: {id}");
     }
     rows
+}
+
+fn registry() -> BTreeMap<String, Row> {
+    parse_registry(&std::fs::read_to_string(root().join("docs/stubs.md")).unwrap())
+}
+
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// Token milestone di kolom "Dihapus di": `M<digit>` berbatas kata dan tidak diikuti `-D` (padanan regex
+/// `\bM(\d)\b(?!-D)` skrip hitung ADR 0003). "M5/M6" dan "M4–M6" memberi dua token; "M3-D4" tidak dihitung.
+fn milestone_tokens(cell: &str) -> Vec<u32> {
+    let chars: Vec<char> = cell.chars().collect();
+    let mut out = Vec::new();
+    for i in 0..chars.len() {
+        if chars[i] != 'M' || (i > 0 && is_word(chars[i - 1])) {
+            continue;
+        }
+        let Some(d) = chars.get(i + 1).and_then(|c| c.to_digit(10)) else {
+            continue;
+        };
+        let next = chars.get(i + 2).copied();
+        if next.is_some_and(is_word) || (next == Some('-') && chars.get(i + 3) == Some(&'D')) {
+            continue;
+        }
+        out.push(d);
+    }
+    out
+}
+
+/// Nomor milestone dari nilai `KARAT_STUB_GATE` (`M3` -> 3); kosong berarti tanpa gerbang.
+fn parse_gate(v: &str) -> Result<Option<u32>, String> {
+    let v = v.trim();
+    if v.is_empty() {
+        return Ok(None);
+    }
+    v.strip_prefix('M')
+        .and_then(|n| n.parse::<u32>().ok())
+        .map(Some)
+        .ok_or_else(|| format!("KARAT_STUB_GATE harus berbentuk M<n>, bukan `{v}`"))
+}
+
+/// Aturan 5 dan 6 untuk semua baris: pesan per baris yang melanggar.
+fn check_dihapus(rows: &BTreeMap<String, Row>, gate: Option<u32>) -> Vec<String> {
+    let mut errors = Vec::new();
+    for (id, row) in rows {
+        let toks = milestone_tokens(&row.dihapus);
+        if toks.is_empty() && !row.dihapus.to_lowercase().contains("saat app") {
+            errors.push(format!(
+                "{id}: kolom \"Dihapus di\" tanpa token M<n> atau \"Saat app\" (E-15): {:?}",
+                row.dihapus
+            ));
+        }
+        if let Some(n) = gate {
+            let lewat: Vec<String> = toks
+                .iter()
+                .filter(|t| **t <= n)
+                .map(|t| format!("M{t}"))
+                .collect();
+            if !lewat.is_empty() {
+                errors.push(format!(
+                    "{id}: kolom \"Dihapus di\" masih memuat {} padahal KARAT_STUB_GATE=M{n} (E-15, acceptance \
+                     milestone M{n}: stub milestone itu wajib sudah dihapus atau dijadwal ulang berjangkar)",
+                    lewat.join(", ")
+                ));
+            }
+        }
+    }
+    errors
 }
 
 fn is_id(s: &str) -> bool {
@@ -132,8 +220,8 @@ fn locations(cell: &str) -> BTreeSet<String> {
     out
 }
 
-fn resolved_locations(rows: &BTreeMap<String, String>, id: &str) -> BTreeSet<String> {
-    let cell = &rows[id];
+fn resolved_locations(rows: &BTreeMap<String, Row>, id: &str) -> BTreeSet<String> {
+    let cell = &rows[id].lokasi;
     match cell.strip_prefix("sama dengan ") {
         Some(rest) => {
             let target: String = rest.chars().take_while(|c| *c != ' ').collect();
@@ -194,7 +282,8 @@ fn registri_dan_kode_sinkron_dua_arah() {
             }
         }
     }
-    for (id, cell) in &rows {
+    for (id, row) in &rows {
+        let cell = &row.lokasi;
         if cell.starts_with("sama dengan ") {
             continue;
         }
@@ -209,6 +298,66 @@ fn registri_dan_kode_sinkron_dua_arah() {
     assert!(
         errors.is_empty(),
         "registri stub tidak sinkron:\n{}",
+        errors.join("\n")
+    );
+}
+
+#[test]
+fn parser_token_milestone_dan_gerbang() {
+    assert_eq!(
+        milestone_tokens("M4 (aksi list Desk; runner M3-D4/DEV-29)"),
+        [4]
+    );
+    assert_eq!(milestone_tokens("M5/M6 (FR-DOC-5, otomasi)"), [5, 6]);
+    assert_eq!(milestone_tokens("M4\u{2013}M6 per DocType"), [4, 6]);
+    assert_eq!(milestone_tokens("(SPEC: M3)"), [3]);
+    assert!(milestone_tokens("FR-DOC-3, SPEC.md:529, KM3, M10, M3_x, M3-D15").is_empty());
+    assert!(milestone_tokens("Saat app baru di-port (D-12)").is_empty());
+    assert_eq!(parse_gate(""), Ok(None));
+    assert_eq!(parse_gate("M3"), Ok(Some(3)));
+    assert!(parse_gate("3").is_err());
+    assert!(parse_gate("M").is_err());
+}
+
+/// Registri uji: baris ber-M3 lolos tanpa gerbang, gagal dengan `KARAT_STUB_GATE=M3` (pesan menyebut ID dan E-15),
+/// baris tanpa token selalu gagal, rujukan keputusan `M3-D4` dan "Saat app" tidak memicu gerbang.
+#[test]
+fn gerbang_registri_uji() {
+    let text = "\
+| ID | Lokasi kode | Perilaku | Guard | Dihapus di |
+| --- | --- | --- | --- | --- |
+| S-TES-01 | `crates/x/src/a.rs` | a | g | M3 (Notification) |
+| S-TES-02 | `crates/x/src/b.rs` | b | g | M4 (runner M3-D4/DEV-29) |
+| S-TES-03 | `crates/x/src/c.rs` | c | g | Saat app baru di-port (D-12) |
+| S-TES-04 | `crates/x/src/d.rs` | d | g | M7; label: penundaan proyek (tepi FR-DOC-3, SPEC.md:529) |
+";
+    let rows = parse_registry(text);
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows["S-TES-01"].lokasi, "`crates/x/src/a.rs`");
+    assert_eq!(rows["S-TES-01"].dihapus, "M3 (Notification)");
+    assert!(check_dihapus(&rows, None).is_empty());
+    let errs = check_dihapus(&rows, Some(3));
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(
+        errs[0].starts_with("S-TES-01:") && errs[0].contains("E-15") && errs[0].contains("M3"),
+        "{errs:?}"
+    );
+    let errs = check_dihapus(&rows, Some(4));
+    assert_eq!(errs.len(), 2, "{errs:?}");
+    let tanpa_token = parse_registry("| S-TES-05 | `crates/x/src/e.rs` | e | g | bila perlu |\n");
+    let errs = check_dihapus(&tanpa_token, None);
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(errs[0].starts_with("S-TES-05:"), "{errs:?}");
+}
+
+/// Aturan 5 dan 6 terhadap `docs/stubs.md`. Gerbang dari env `KARAT_STUB_GATE` (`scripts/ci.sh`).
+#[test]
+fn kolom_dihapus_di_dan_gerbang_milestone() {
+    let gate = parse_gate(&std::env::var("KARAT_STUB_GATE").unwrap_or_default()).unwrap();
+    let errors = check_dihapus(&registry(), gate);
+    assert!(
+        errors.is_empty(),
+        "kolom \"Dihapus di\" docs/stubs.md melanggar E-15:\n{}",
         errors.join("\n")
     );
 }
