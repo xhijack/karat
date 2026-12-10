@@ -110,6 +110,8 @@ Infrastruktur dan alat uji M3:
         mematok `posting_date`/`posting_dt` seperti `write/version/*`; asersi tetap.
       - Nama hash oracle yang seluruhnya angka tidak ditokenkan normalizer (`desk/savedocs_errors`). Dicatat sebagai
         isu terbuka, harness tidak diubah.
+    - CI commit dokumen kedua `8e7d349` (`20261210T213833Z`) GAGAL karena pola normalizer yang sama: nama hash tanpa
+      angka di kedua sisi, dalam teks exception `write/validate/mandatory`.
     - HEAD kode `ab56efe` LULUS (`20261210T205459Z`: oracle 8s, rust 87s, audit 3s, e2e-oracle 22s, difftest 1082s
       dengan `difftest:parallel-p1..p4-{oracle,karat}` dan `difftest:roundtrip` ok, e2e-karat 59s).
     - Suite `scenarios/write/**` (111 file, 110 bergerbang M3) berpemulihan lulus dua kali dengan hasil identik, baik di

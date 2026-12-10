@@ -9,8 +9,9 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
   - CI: `KARAT_MILESTONE=M3 scripts/ci.sh full` lulus untuk HEAD kode terbaru `ab56efe` (`target/ci/history.tsv`
     stempel `20261210T205459Z`; HEAD kode S22 `38fc557`: `20261210T194304Z`). Penutupan Gerbang 4 sebelumnya:
     `0e4b029`, `20261210T072122Z`. M3 kini gerbang bawaan CI.
-  - Run `20261210T203002Z` (`c6a2beb`, hanya dokumen) GAGAL karena nondeterminisme skenario. `mask_restore` diperbaiki
-    di `ab56efe`; nama hash yang seluruhnya angka tetap jadi isu terbuka harness (report bagian 7 dan 11).
+  - Run `20261210T203002Z` (`c6a2beb`) dan `20261210T213833Z` (`8e7d349`), keduanya commit dokumen saja, GAGAL karena
+    nondeterminisme. `mask_restore` diperbaiki di `ab56efe`. Nama hash yang seluruhnya angka atau tanpa angka di teks
+    tetap jadi isu terbuka harness (report bagian 7 dan 11).
   - Suite `scenarios/write/**` (111 file; 110 bergerbang M3, `write/api/csrf_user_desk` berlabel M4) berpemulihan lulus
     dua kali dengan hasil identik: respons sama; dbdiff skenario, dbdiff penuh, dan 10 segmen sebelum reset kosong; P1
     50/50 di kedua sisi; uji bolak-balik `bench migrate` lulus.

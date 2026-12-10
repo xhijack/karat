@@ -31,6 +31,9 @@ baru. Hasil integrasi Gerbang 5:
     sebagai isu terbuka (bagian 11), tidak diubah di gerbang.
 - HEAD kode baru `ab56efe` LULUS CI penuh (`20261210T205459Z`). Suite `write/**` berpemulihan lulus dua kali lagi dengan
   hasil identik (run `1796937434`, `1796937799`), dan self-check `write/ --repeat 2` lulus (222/222, run `1796938124`).
+- CI commit dokumen kedua `8e7d349` (`20261210T213833Z`) juga **GAGAL** di `difftest`, dengan pola harness yang sama:
+  `write/validate/mandatory` langkah 8 mencetak nama hash di teks exception, dan nama itu tidak memuat angka di kedua
+  sisi (`gkmvcetbic` / `gkmcksvobd`). Kode tidak berubah sejak `ab56efe` (bagian 7 dan 11).
 - Run akhir untuk commit dokumen ini: bagian 10.
 
 Ketujuh butir acceptance tetap lulus di HEAD kode `ab56efe`, jadi status "M3 selesai" dipertahankan (K27). Sisa
@@ -47,7 +50,7 @@ cakupan review L1 (35 butir daftar periksa yang belum diperiksa setelah putaran 
 | 4 | Uji bolak-balik: DB hasil Karat lolos `bench migrate` di oracle tanpa perubahan skema | LULUS | Gerbang 5: `20261210T205459Z ab56efe difftest:roundtrip ok -` dan `20261210T194304Z 38fc557 difftest:roundtrip ok -`, keduanya: `bench migrate` atas `karat_difftest` (17 tabel berubah dari pristine) rc=0, `get_doc` 455 dokumen tanpa yang buruk, skema sebelum = sesudah (6989 baris). Gerbang 4: `20261210T072122Z 0e4b029 difftest:roundtrip ok -`: `bench migrate` atas `karat_difftest` (15 tabel berubah dari pristine) rc=0, `get_doc` 413 dokumen tanpa yang buruk, skema sebelum = sesudah (6989 baris) |
 | 5 | Tidak ada stub ber-"Dihapus di" M3 | LULUS | Gerbang 5 di `38fc557`: `KARAT_STUB_GATE=M3 cargo test -p karat-cli --test stub_registry` 5/5 (juga tahap `rust` CI `20261210T194304Z 38fc557 rust ok 88s` dan `20261210T205459Z ab56efe rust ok 87s`); registri tetap 82 baris, S22 hanya mengubah isi S-DOC-08, S-DOC-12, S-DOC-20 (bagian 7). Gerbang 4: `KARAT_STUB_GATE=M3 cargo test -p karat-cli --test stub_registry` lulus (juga diekspor tahap `rust` CI, `20261210T072122Z 0e4b029 rust ok 99s`); skrip ADR 0003 di `0e4b029`: 82 baris, 0 memuat M3 |
 | 6 | ADR 0004 diterima | LULUS | `docs/adr/0004-strategi-controller.md` Status "diterima (opsi D, varian D+)", 8 Desember 2026 |
-| 7 | `scripts/ci.sh full` hijau dengan gerbang M3 | LULUS | Gerbang 5: HEAD kode `ab56efe` `20261210T205459Z` semua tahap `ok` ("ci: LULUS untuk ab56efe"); sebelumnya `38fc557` `20261210T194304Z` LULUS dan commit dokumen `c6a2beb` `20261210T203002Z` GAGAL di `difftest` (nondeterminisme skenario, bagian 7); run akhir untuk commit dokumen Gerbang 5: bagian 10. Gerbang 4: `20261210T072122Z 0e4b029` semua tahap `ok` ("ci: LULUS untuk 0e4b029"); run akhir untuk commit dokumen `9f4ee45`: `20261210T080252Z 9f4ee45` semua tahap `ok` ("ci: LULUS untuk 9f4ee45", bagian 10) |
+| 7 | `scripts/ci.sh full` hijau dengan gerbang M3 | LULUS | Gerbang 5: HEAD kode `ab56efe` `20261210T205459Z` semua tahap `ok` ("ci: LULUS untuk ab56efe"); sebelumnya `38fc557` `20261210T194304Z` LULUS dan commit dokumen `c6a2beb` `20261210T203002Z` serta `8e7d349` `20261210T213833Z` GAGAL di `difftest` (nondeterminisme skenario dan normalizer nama hash, bagian 7); run akhir untuk commit dokumen Gerbang 5: bagian 10. Gerbang 4: `20261210T072122Z 0e4b029` semua tahap `ok` ("ci: LULUS untuk 0e4b029"); run akhir untuk commit dokumen `9f4ee45`: `20261210T080252Z 9f4ee45` semua tahap `ok` ("ci: LULUS untuk 9f4ee45", bagian 10) |
 
 Waktu tahap CI (G14), dari `target/ci/history.tsv`:
 
@@ -322,6 +325,16 @@ Temuan Gerbang 4 (L7) dan cara penanganannya:
     - Peluangnya kecil: awalan 4 karakter dan 6 karakter acak semuanya digit, kira-kira (10/32)^6 dikali peluang awalan
       angka. Tidak diubah di gerbang, karena mengenali nama hash berangka saja butuh aturan pemasangan antar sisi yang
       salah rancang bisa melonggarkan perbandingan. Dicatat di bagian 11.
+  - **`write/validate/mandatory` langkah 8** (CI commit dokumen kedua `8e7d349`, `20261210T213833Z`; 363 bergerbang
+    lulus, 1 gagal; segmen L7-04 10/10 dan dbdiff penuh LULUS; P1–P4 dan roundtrip `ok`):
+    - `frappe.client.insert` baris child tanpa `item` menjawab `MandatoryError: [KT Validate, <nama>]: item`. Nama hash
+      dokumen yang gagal disimpan itu hanya muncul di dalam teks exception.
+    - Kedua sisi kebetulan mendapat nama tanpa angka (`gkmvcetbic` / `gkmcksvobd`). `is_hash_like_embedded` mewajibkan
+      angka untuk token di dalam teks, dan `paired_hashes` hanya memasangkan token tanpa angka dengan hash berangka di
+      sisi lain. Akibatnya kedua nama dibandingkan literal.
+    - Ini sisi lain dari pola yang sama dengan `desk/savedocs_errors`; kodenya tidak berubah sejak `ab56efe`. Memasangkan
+      dua token tanpa angka secara buta akan menyamakan kata biasa sepuluh huruf `a-v` yang berbeda (misalnya
+      `navigation`), jadi termasuk pelonggaran. Karena itu harness tidak diubah (bagian 11).
 - **Pelanggaran tak sengaja S22 dan pemulihannya**:
   - Penyebab: versi awal `write/validate/review_link_value_type` menyisipkan KT Parent (autoname `format:KTP-{#####}`)
     ke oracle hidup. Lima run menaikkan counter seri kosong `''` dari 12 ke 22, padahal counter bawaan dilarang disentuh
@@ -431,20 +444,22 @@ Gerbang 5, semua run dengan tree bersih:
 - Commit dokumen pertama `c6a2beb`: **GAGAL** ("ci: GAGAL untuk c6a2beb"), tahap `difftest` karena nondeterminisme
   skenario (bagian 7, "Temuan integrasi Gerbang 5").
 - HEAD kode `ab56efe` (skenario `mask_restore` dipatok): **LULUS** ("ci: LULUS untuk ab56efe").
+- Commit dokumen kedua `8e7d349`: **GAGAL** ("ci: GAGAL untuk 8e7d349"), tahap `difftest`, nama hash tanpa angka di
+  kedua sisi (`write/validate/mandatory`, bagian 7).
 
 Run akhir Gerbang 5 untuk commit dokumen ini (`CHANGELOG.md`, `CLAUDE.md`, `docs/m3/report.md`) dijalankan sesudah
 commit, dengan tree bersih. Sebuah commit tidak bisa memuat stempel CI-nya sendiri, jadi baris `target/ci/history.tsv`
 run itu dilaporkan Gerbang 5 ke orchestrator. Syarat K27: run itu wajib LULUS.
 
-| Tahap | `0e4b029` (`20261210T072122Z`, HEAD kode G4) | `9f4ee45` (`20261210T080252Z`, HEAD akhir G4) | `38fc557` (`20261210T194304Z`, G5) | `c6a2beb` (`20261210T203002Z`, G5) | `ab56efe` (`20261210T205459Z`, HEAD kode G5) |
-| --- | --- | --- | --- | --- | --- |
-| oracle | 8s ok | 8s ok | 8s ok | 8s ok | 8s ok |
-| rust | 99s ok | 86s ok | 88s ok | 86s ok | 87s ok |
-| audit | 2s ok | 3s ok | 3s ok | 3s ok | 3s ok |
-| e2e-oracle | 22s ok | 22s ok | 23s ok | 23s ok | 22s ok |
-| difftest | 1016s ok | 1003s ok | 1105s ok | 1072s **GAGAL** | 1082s ok |
-| e2e-karat | 58s ok | 58s ok | 59s ok | 60s ok | 59s ok |
-| Total tahap | 1205s | 1180s | 1286s | 1252s | 1261s |
+| Tahap | `0e4b029` (`20261210T072122Z`, HEAD kode G4) | `9f4ee45` (`20261210T080252Z`, HEAD akhir G4) | `38fc557` (`20261210T194304Z`, G5) | `c6a2beb` (`20261210T203002Z`, G5) | `ab56efe` (`20261210T205459Z`, HEAD kode G5) | `8e7d349` (`20261210T213833Z`, G5) |
+| --- | --- | --- | --- | --- | --- | --- |
+| oracle | 8s ok | 8s ok | 8s ok | 8s ok | 8s ok | 8s ok |
+| rust | 99s ok | 86s ok | 88s ok | 86s ok | 87s ok | 86s ok |
+| audit | 2s ok | 3s ok | 3s ok | 3s ok | 3s ok | 3s ok |
+| e2e-oracle | 22s ok | 22s ok | 23s ok | 23s ok | 22s ok | 22s ok |
+| difftest | 1016s ok | 1003s ok | 1105s ok | 1072s **GAGAL** | 1082s ok | 1064s **GAGAL** |
+| e2e-karat | 58s ok | 58s ok | 59s ok | 60s ok | 59s ok | 58s ok |
+| Total tahap | 1205s | 1180s | 1286s | 1252s | 1261s | 1241s |
 
 Di dalam `difftest` `9f4ee45`: self-check 358/358 (3622 PASS); oracle vs Karat 358 skenario, 351 bergerbang lulus, 0
 gagal, 7 di atas gerbang; segmen L7-04 10/10 LULUS; dbdiff penuh LULUS; P1 50/50 / 50/50, P2 43/50 / 47/50, P3 10/50 /
@@ -533,22 +548,29 @@ Di dalam `difftest` `ab56efe` (LULUS):
     menghapusnya di akhir. Bila run terputus di tengah, sisanya perlu dibersihkan. Sisa `1-…` juga membuat langkah
     `parent_kt_tree: true` (name = 1 numerik, tanpa `ORDER BY`) tidak deterministik terhadap oracle hidup.
   - Pemulihan menghapus semuanya.
-- **Nama hash yang seluruhnya angka tidak ditokenkan normalizer difftest** (temuan integrasi Gerbang 5, bagian 7):
-  - `normalize.rs:is_hash_like` mewajibkan huruf, jadi nama `make_autoname("hash")` yang kebetulan seluruhnya digit
-    (contoh `4818540434`) dibandingkan literal, dan pemetaan `<Hn>` langkah sesudahnya bergeser.
-  - Skenario yang terkena: semua yang membuat dokumen bernama hash dan mencetak namanya. Contohnya `desk/savedocs_errors`
-    di CI `c6a2beb` `20261210T203002Z`.
-  - Peluangnya kecil per nama, tetapi tidak nol per run CI (ratusan nama hash per run, dan dalam jendela waktu yang
-    awalan `_get_timestamp_prefix`-nya angka).
-  - Usul untuk pemilik harness (M4): kenali string 10 digit sebagai hash hanya bila posisi yang sama di sisi lain berisi
-    nama hash ber-huruf, atau bila nilainya `name` dokumen yang baru dibuat langkah itu. Perubahan ini perlu uji yang
-    membuktikan angka 10 digit asli (epoch, `_version_number`) tetap dibandingkan literal. Gerbang 5 tidak mengubah
-    harness.
-  - Sampai diperbaiki, CI yang gagal hanya karena pola ini dicatat terbuka seperti di sini. Bukti kodenya diambil dari
-    run ulang dengan kode yang sama.
+- **Nama hash yang seluruhnya angka, atau tanpa angka di dalam teks, tidak ditokenkan normalizer difftest** (temuan
+  integrasi Gerbang 5, bagian 7). Dari empat run CI Gerbang 5 sebelum commit ini, pola ini ikut menggagalkan dua:
+  `c6a2beb` (bersama `mask_restore`) dan `8e7d349`.
+  - Sisi angka: `normalize.rs:is_hash_like` mewajibkan huruf. Nama `make_autoname("hash")` yang kebetulan seluruhnya
+    digit (contoh `4818540434`, `desk/savedocs_errors` di CI `c6a2beb`) dibandingkan literal, lalu pemetaan `<Hn>`
+    langkah sesudahnya bergeser. Peluangnya naik saat awalan `_get_timestamp_prefix` berupa angka.
+  - Sisi huruf: `is_hash_like_embedded` mewajibkan angka untuk token di dalam teks, dan `paired_hashes` hanya
+    memasangkan token tanpa angka dengan hash berangka di sisi lain. Nama tanpa angka di kedua sisi yang hanya muncul di
+    teks (contoh `write/validate/mandatory` langkah 8 di CI `8e7d349`) dibandingkan literal. Peluangnya naik saat awalan
+    berupa huruf.
+  - Skenario yang terkena: semua yang mencetak nama hash dokumen. Peluangnya kecil per nama, tetapi tidak nol per run CI,
+    karena ada ratusan nama hash per run.
+  - Usul untuk pemilik harness (M4): kenali token 10 karakter base32hex tanpa huruf atau tanpa angka sebagai hash hanya
+    bila ada bukti struktur, bukan sekadar beda di posisi yang sama. Contoh bukti: posisi yang sama di sisi lain berisi
+    nama hash yang sudah dikenali, atau token sama dengan `name`/`docs[0].name` dokumen yang dibuat atau ditolak di
+    langkah itu. Perubahan ini butuh uji yang membuktikan dua hal: angka 10 digit asli (epoch, `_version_number`) dan
+    kata biasa sepuluh huruf `a-v` (`navigation`) tetap dibandingkan literal. Gerbang 5 tidak mengubah harness.
+  - Sampai diperbaiki, CI yang gagal hanya karena pola ini dicatat terbuka seperti di sini, dan bukti kodenya diambil
+    dari run ulang dengan kode yang sama.
 - **Pemulihan dan pembersihan Gerbang 5**: pelanggaran counter `''` oleh S22 (12 -> 22, bagian 7) dipulihkan.
-  - Setelah run berpemulihan atas `38fc557` dan sebelum commit dokumen pertama (`c6a2beb`), `restore_oracle` memberi: `kto-admin-4` "Owned
-    admin 4", `ktt-shared-1` "Types shared 1", counter `''` 12, `KT-` 2, `KTS-` 7, `tabSeries` 4 baris, ping 200.
+  - Setelah run berpemulihan atas `38fc557` dan sebelum commit dokumen pertama (`c6a2beb`), `restore_oracle` memberi:
+    `kto-admin-4` "Owned admin 4", `ktt-shared-1` "Types shared 1", counter `''` 12, `KT-` 2, `KTS-` 7, `tabSeries` 4
+    baris, ping 200.
   - Tidak ada dokumen `research-*` di 27 tabel yang diperiksa (tabel `tabKT*`, `tabSeries`, `tabDeleted Document`,
     `tabComment`, `tabVersion`, `tabToDo`, `tabNote`).
   - Pemulihan ulang setelah run CI akhir dan pembersihan (DB `karat_m3g5`/`_pristine`, `var/sites-karat_m3g5`, prefix
