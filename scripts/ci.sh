@@ -26,9 +26,10 @@ stages=("$@")
 [ ${#stages[@]} -eq 0 ] && stages=(rust audit)
 # oracle lebih dulu supaya uji integrasi DB di tahap rust selalu punya MariaDB (oracle-up idempoten).
 [ "${stages[*]}" = full ] && stages=(oracle rust audit e2e-oracle difftest e2e-karat)
-# Milestone gerbang: skenario difftest di atasnya dilaporkan, tetapi tidak menentukan hasil tahap. Bawaan M2 sejak
-# penutupan M2 (plan M2-D14); naikkan saat acceptance milestone berikutnya menjadi gerbang.
-MILESTONE="${KARAT_MILESTONE:-M2}"
+# Milestone gerbang: skenario difftest di atasnya dilaporkan, tetapi tidak menentukan hasil tahap. Bawaan M3 sejak
+# penutupan M3 (Gerbang 4, K23 docs/m3/handoff-keputusan.md; sebelumnya M2 sejak plan M2-D14); naikkan saat
+# acceptance milestone berikutnya menjadi gerbang.
+MILESTONE="${KARAT_MILESTONE:-M3}"
 # Property test filter (M2-D15, `karat-difftest --property N`): jumlah kasus sah untuk self-check (oracle vs oracle)
 # dan oracle vs Karat; 0 mematikan. Jalan di proses karat-difftest yang sama tepat setelah pemulihan DB, sebelum
 # skenario. Gerbangnya mengikuti MILESTONE (property = acceptance M2): selama gerbang M1 kegagalan Karat hanya
@@ -73,6 +74,10 @@ stage_rust() {
   fi
   cargo fmt --check
   cargo clippy --workspace --all-targets -- -D warnings
+  # Gerbang registri stub (K8, errata E-15): crates/karat-cli/tests/stub_registry.rs gagal bila ada baris
+  # docs/stubs.md yang kolom "Dihapus di"-nya memuat milestone <= gerbang. Bawaannya sama dengan MILESTONE.
+  export KARAT_STUB_GATE="${KARAT_STUB_GATE:-$MILESTONE}"
+  echo "gerbang registri stub: KARAT_STUB_GATE=$KARAT_STUB_GATE"
   cargo test --workspace
   # Validasi skema skenario saja; perbandingan dengan server ada di tahap difftest.
   cargo run -q -p karat-difftest -- --check scenarios
