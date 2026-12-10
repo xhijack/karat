@@ -1,0 +1,51 @@
+# Temuan review L1c-01 (K26, FR-DOC-7; tahap S22). `frappe/model/naming.py:NamingSeries.validate` memakai
+# `NAMING_SERIES_PATTERN = re.compile(r"^[\w\- \/.#{}]+$", re.UNICODE)`. `\w` Python (pola `str`) = `str.isalnum()`
+# atau `_`: kategori Mark (virama Devanagari U+094D, aksen kombinasi U+0301) dan Pc selain `_` (U+203F) tidak
+# termasuk, kategori No (`²`) termasuk. Field `naming_series` tidak divalidasi terhadap opsi Select
+# (`document.py:_validate_selects`), jadi nilai klien sampai ke `set_name_by_naming_series`. Semua kunci seri memuat
+# `${uniq}`; dokumen yang tercipta dihapus (`revert_series_if_last`).
+name: write/naming/review_series_pattern_unicode
+as: Administrator
+milestone: M3
+isolation: shared
+vars:
+  t: "e2e-${uniq}-rspu"
+steps:
+  - name: virama Devanagari ditolak (InvalidNamingSeriesError)
+    request:
+      method: POST
+      path: /api/resource/KT Series
+      json: { naming_series: "${t}-पत्र-", title: "${t}-1" }
+    expect_same: [status, body]
+
+  - name: aksen kombinasi NFD ditolak
+    request:
+      method: POST
+      path: /api/resource/KT Series
+      json: { naming_series: "${t}-é-", title: "${t}-2" }
+    expect_same: [status, body]
+
+  - name: tanda sambung U+203F ditolak
+    request:
+      method: POST
+      path: /api/resource/KT Series
+      json: { naming_series: "${t}-A‿B-", title: "${t}-3" }
+    expect_same: [status, body]
+
+  - name: superskrip dua diterima
+    request:
+      method: POST
+      path: /api/resource/KT Series
+      json: { naming_series: "${t}²-", title: "${t}-4" }
+    expect_same: [status, body]
+    capture: { n4: body.data.name }
+    db_check:
+      - { table: tabKT Series, where: "title like '${t}-%'", columns: [name, naming_series, title] }
+      - { table: tabSeries, where: "name like '${t}%'" }
+
+  - name: hapus dokumen superskrip
+    request: { method: DELETE, path: "/api/resource/KT Series/${n4}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Series, where: "title like '${t}-%'", settle: 5000 }
+      - { table: tabSeries, where: "name like '${t}%'" }

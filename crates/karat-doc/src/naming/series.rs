@@ -7,21 +7,29 @@
 //! terbentuk sebelum bagian `#` pertama, persis `number_generator(name, digits)` upstream.
 
 use crate::pyval;
+use crate::validators::is_py_word;
 use karat_core::pystr::py_strip;
 use karat_core::{Ctx, Document, ExcType, FrappeError, FrappeResult, Value};
-use regex::Regex;
 use serde_json::Value as Json;
-use std::sync::LazyLock;
 use time::PrimitiveDateTime;
 
-/// `NAMING_SERIES_PATTERN = re.compile(r"^[\w\- \/.#{}]+$", re.UNICODE)` dengan `re.match`: `$` Python juga cocok
-/// tepat sebelum `\n` terakhir.
-static NAMING_SERIES_PATTERN: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^[\w\- /.#{}]+\n?\z").ok());
+/// `NAMING_SERIES_PATTERN = re.compile(r"^[\w\- \/.#{}]+$", re.UNICODE)` dengan `re.match`: satu atau lebih karakter
+/// kelas, lalu `$` Python yang juga cocok tepat sebelum `\n` terakhir. `\w` Python (pola `str`) = `str.isalnum()`
+/// atau `_` ([`crate::validators::is_py_word`], tabel dari oracle), bukan `\w` crate `regex` (Alphabetic + Mark +
+/// Pc + Join_Control): Mark (virama, aksen kombinasi) dan Pc selain `_` ditolak, kategori No (`²`) diterima (temuan
+/// review L1c-01).
+fn naming_series_pattern_match(series: &str) -> bool {
+    let body = series.strip_suffix('\n').unwrap_or(series);
+    !body.is_empty()
+        && body
+            .chars()
+            .all(|c| is_py_word(c) || matches!(c, '-' | ' ' | '/' | '.' | '#' | '{' | '}'))
+}
 
-/// `BRACED_PARAMS_PATTERN = re.compile(r"(\{[\w | #]+\})")`.
-static BRACED_PARAMS_PATTERN: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"\{[\w | #]+\}").ok());
+/// Kelas `[\w | #]` `BRACED_PARAMS_PATTERN` (`\w` Python, spasi, `|`, `#`).
+fn braced_param_char(c: char) -> bool {
+    is_py_word(c) || matches!(c, ' ' | '|' | '#')
+}
 
 /// Kelas exception `model/naming.py:InvalidNamingSeriesError(frappe.ValidationError)`.
 pub const INVALID_NAMING_SERIES: ExcType = ExcType::InvalidNamingSeriesError;
@@ -64,10 +72,7 @@ impl NamingSeries {
                 format!("Invalid naming series {bold}: dot (.) missing"),
             ));
         }
-        let matches = NAMING_SERIES_PATTERN
-            .as_ref()
-            .is_some_and(|re| re.is_match(&self.series));
-        if !matches {
+        if !naming_series_pattern_match(&self.series) {
             return Err(FrappeError::throw(
                 INVALID_NAMING_SERIES,
                 format!(
@@ -304,20 +309,31 @@ pub async fn getseries(ctx: &mut Ctx, key: &str, digits: usize) -> FrappeResult<
     Ok(format_counter(current, digits))
 }
 
-/// Pecah `autoname_value` menjadi teks dan parameter berkurung (`BRACED_PARAMS_PATTERN.sub`), kiri ke kanan.
+/// Pecah `autoname_value` menjadi teks dan parameter berkurung (`BRACED_PARAMS_PATTERN.sub`, pola
+/// `(\{[\w | #]+\})` dengan `\w` Python, temuan review L1c-01), kiri ke kanan. `{` dan `}` tidak termasuk kelas, jadi
+/// pencocokan rakus di posisi `{` cukup memeriksa deret kelas terpanjang yang tidak kosong lalu `}`; bila gagal,
+/// pencarian lanjut dari karakter berikutnya (semantik `re.sub`).
 pub fn split_braced(value: &str) -> Vec<(bool, &str)> {
     let mut out = Vec::new();
-    let Some(re) = BRACED_PARAMS_PATTERN.as_ref() else {
-        out.push((false, value));
-        return out;
-    };
     let mut last = 0;
-    for m in re.find_iter(value) {
-        if m.start() > last {
-            out.push((false, &value[last..m.start()]));
+    let mut i = 0;
+    while let Some(off) = value[i..].find('{') {
+        let start = i + off;
+        let after = start + 1;
+        let run = value[after..]
+            .char_indices()
+            .find(|(_, c)| !braced_param_char(*c))
+            .map_or(value.len(), |(k, _)| after + k);
+        if run > after && value[run..].starts_with('}') {
+            if start > last {
+                out.push((false, &value[last..start]));
+            }
+            out.push((true, &value[start..=run]));
+            last = run + 1;
+            i = last;
+        } else {
+            i = after;
         }
-        out.push((true, m.as_str()));
-        last = m.end();
     }
     if last < value.len() {
         out.push((false, &value[last..]));
@@ -507,6 +523,27 @@ mod tests {
         assert_eq!(
             NamingSeries::new("KT-SER-.YYYY.-").series,
             "KT-SER-.YYYY.-.#####"
+        );
+    }
+
+    /// L1c-01: `\w` Python (oracle: `NAMING_SERIES_PATTERN.match`), bukan `\w` crate regex. Virama Devanagari
+    /// (U+094D, Mn), aksen kombinasi (U+0301, Mn), dan `‿` (U+203F, Pc) ditolak; superskrip `²` (No) diterima.
+    #[test]
+    fn pola_seri_memakai_w_python() {
+        let ok = |s: &str| NamingSeries::new(s).validate().is_ok();
+        assert!(!ok("पत्र-"));
+        assert!(!ok("e\u{301}-"));
+        assert!(!ok("A\u{203f}B-"));
+        assert!(ok("KT\u{b2}-"));
+        assert!(ok("KT_x-"));
+        assert!(!ok("\n"));
+        assert_eq!(
+            split_braced("X-{a\u{b2}}-{e\u{301}}"),
+            vec![(false, "X-"), (true, "{a\u{b2}}"), (false, "-{e\u{301}}")]
+        );
+        assert_eq!(
+            split_braced("{{x}}{}{ |#}"),
+            vec![(false, "{"), (true, "{x}"), (false, "}{}"), (true, "{ |#}")]
         );
     }
 
