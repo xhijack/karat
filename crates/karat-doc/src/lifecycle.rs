@@ -720,7 +720,7 @@ pub async fn insert(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     // `flags.internal_use`; tanpa itu pemakaian registri adalah `Save`.
     let use_ = st.flags.internal_use.unwrap_or(Use::Save);
     shadow::reach(st, "insert")?;
-    guard::check_save(ctx, &st.metas.parent.clone(), use_).await?;
+    guard::check_save(ctx, &st.metas.clone(), use_).await?;
     st.doc.set("__islocal", Value::Json(Json::Bool(true)));
     shadow::reach(st, "_set_defaults")?;
     set_defaults(ctx, st).await?;
@@ -793,7 +793,7 @@ pub async fn save(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     if st.is_new() || !has_name {
         return insert(ctx, st).await;
     }
-    guard::check_save(ctx, &st.metas.parent.clone(), Use::Save).await?;
+    guard::check_save(ctx, &st.metas.clone(), Use::Save).await?;
     check_if_locked();
     shadow::reach(st, "_set_defaults")?;
     set_defaults(ctx, st).await?;
@@ -862,7 +862,7 @@ pub async fn cancel(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
 
 /// `Document.discard()` (`document.py` 1675–1693).
 pub async fn discard(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
-    guard::check_save(ctx, &st.metas.parent.clone(), Use::Save).await?;
+    guard::check_save(ctx, &st.metas.clone(), Use::Save).await?;
     st.action = Some(Action::Discard);
     check_if_locked();
     set_user_and_timestamp(ctx, st)?;

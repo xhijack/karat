@@ -43,7 +43,8 @@ pub fn sanitize_invariant(text: &str) -> bool {
 pub async fn add_authentication_log(ctx: &mut Ctx, log: AuthLog<'_>) -> FrappeResult<()> {
     let mut st = DocState::new_doc(ctx, "Activity Log").await?;
     let meta = st.metas.parent.clone();
-    guard::check_save(ctx, &meta, Use::InternalInsert).await?;
+    let metas = st.metas.clone();
+    guard::check_save(ctx, &metas, Use::InternalInsert).await?;
     st.flags.ignore_permissions = true;
     st.flags.ignore_links = true;
     st.doc.set("user", Value::from(log.user));
