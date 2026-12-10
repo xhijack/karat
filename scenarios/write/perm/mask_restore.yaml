@@ -29,6 +29,12 @@ steps:
           __islocal: 1
           __unsaved: 1
           title: "${t}"
+          # Default waktu (`posting_date` Today, `posting_dt` now, `start_time` Now) dipatok seperti `write/version/*`:
+          # langkah 3 tidak mengirim posting_*, jadi Version mencatat nilai lama lewat `format_value` (presisi detik,
+          # bukan token <TSn>). Runner mengirim oracle lalu Karat berurutan, sehingga `now` bisa beda satu detik
+          # (CI Gerbang 5 20261210T203002Z: 03:48:31 vs 03:48:32).
+          posting_date: "2026-12-01"
+          posting_dt: "2026-12-01 10:00:00"
           start_time: "10:00:00"
           masked_note: nilai asli
           items:
