@@ -4,12 +4,13 @@
 //! per request membuat setiap langkah independen. Header `Host` diatur eksplisit karena
 //! site Frappe dan Karat dipilih dari `Host` (lifecycle §2.2).
 
+use crate::normalize::ReqWindow;
 use crate::timeutil::{now_unix, parse_http_date};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper_util::rt::TokioIo;
 use serde_json::{Map, Value};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 #[derive(Debug, thiserror::Error)]
 pub enum HttpError {
@@ -73,6 +74,9 @@ pub struct HttpResponse {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    /// Waktu dinding saat koneksi dibuka sampai body selesai diterima (bukti awalan waktu nama hash yang dibuat
+    /// request ini, [`ReqWindow`]). `None` untuk respons buatan (uji).
+    pub window: Option<ReqWindow>,
 }
 
 /// Kirim satu request lewat koneksi baru.
@@ -87,6 +91,7 @@ pub async fn send(
 }
 
 async fn send_inner(target: &Target, req: &HttpRequest) -> Result<HttpResponse, HttpError> {
+    let started = SystemTime::now();
     let stream = tokio::net::TcpStream::connect(&target.addr)
         .await
         .map_err(|source| HttpError::Connect {
@@ -116,11 +121,13 @@ async fn send_inner(target: &Target, req: &HttpRequest) -> Result<HttpResponse, 
         })
         .collect();
     let body = response.into_body().collect().await?.to_bytes().to_vec();
+    let window = ReqWindow::from_times(started, SystemTime::now());
     conn_task.abort();
     Ok(HttpResponse {
         status,
         headers,
         body,
+        window: Some(window),
     })
 }
 

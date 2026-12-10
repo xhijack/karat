@@ -830,18 +830,21 @@ mod tests {
             status: 200,
             headers: vec![],
             body: br#"{"data":{"name":"KT-0003"}}"#.to_vec(),
+            window: None,
         };
         assert_eq!(outcome(Ok(r)), ok("KT-0003"));
         let r = crate::http::HttpResponse {
             status: 500,
             headers: vec![],
             body: br#"{"exc_type":"QueryDeadlockError"}"#.to_vec(),
+            window: None,
         };
         assert_eq!(outcome(Ok(r)), err(500, "QueryDeadlockError"));
         let r = crate::http::HttpResponse {
             status: 501,
             headers: vec![],
             body: b"x".to_vec(),
+            window: None,
         };
         assert_eq!(outcome(Ok(r)), err(501, "?"));
     }

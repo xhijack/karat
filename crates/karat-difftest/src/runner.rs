@@ -1009,6 +1009,22 @@ impl Runner {
         step: &Step,
         sides: &mut [Side; 2],
     ) -> StepReport {
+        let rep = self.run_step_inner(l, index, step, sides).await;
+        // Jendela request (bukti awalan waktu nama hash, `normalize::ReqWindow`) hanya berlaku untuk respons dan
+        // `db_check` langkah ini, tidak untuk langkah berikutnya atau dbdiff akhir skenario.
+        for side in sides.iter_mut() {
+            side.norm.set_window(None);
+        }
+        rep
+    }
+
+    async fn run_step_inner(
+        &mut self,
+        l: &Loaded,
+        index: usize,
+        step: &Step,
+        sides: &mut [Side; 2],
+    ) -> StepReport {
         let sc = &l.scenario;
         let labels_owned = [self.cfg.a.label.clone(), self.cfg.b.label.clone()];
         let labels = Labels {
@@ -1054,6 +1070,10 @@ impl Runner {
         }
         let [ra, rb] = [&resps[0], &resps[1]];
         rep.http = Some((ra.status, rb.status));
+        // K29 (G5-INT-2): nama `make_autoname("hash")` yang dibuat request ini membawa awalan waktu dari jendelanya.
+        for (side, resp) in sides.iter_mut().zip([ra, rb]) {
+            side.norm.set_window(resp.window);
+        }
         // Selisih yang tidak pernah dimaafkan `deviation` (lihat dokumentasi modul).
         let mut hard_fail = false;
         if step.request.method == "HEAD" {
@@ -3197,5 +3217,103 @@ steps:
         assert!(!r.failed());
         r.steps[0].status = StepStatus::Fail;
         assert!(r.failed());
+    }
+
+    /// Desidetik Unix saat ini (`int(time.time() * 10)`).
+    fn now_ds() -> i64 {
+        let t = std::time::SystemTime::now();
+        crate::normalize::ReqWindow::from_times(t, t).start_ds
+    }
+
+    /// `frappe/model/naming.py: _get_timestamp_prefix` (tanpa `request_part`) untuk desidetik `ds`.
+    fn ts_prefix(ds: i64) -> String {
+        const B32HEX: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
+        [10, 5, 0]
+            .iter()
+            .map(|sh| char::from(B32HEX[usize::try_from((ds >> sh) & 31).unwrap()]))
+            .collect()
+    }
+
+    /// Insert gagal (`frappe.client.insert`) yang mencetak nama hash hanya di teks exception, dengan bagian acak huruf
+    /// semua. Awalan: `None` = jam saat request ditangani (nama buatan request itu), `Some(p)` = awalan tetap.
+    fn mandatory_named(prefix: Option<String>, suffix: &'static str) -> Respond {
+        std::sync::Arc::new(move |_: &str, _: &str| {
+            let p = prefix.clone().unwrap_or_else(|| ts_prefix(now_ds()));
+            let name = format!("{p}{suffix}");
+            let body = json!({"exception": format!("frappe.exceptions.MandatoryError: [KT Validate, {name}]: item"),
+                              "exc_type": "MandatoryError"})
+            .to_string();
+            json_resp(417, &body, &[])
+        })
+    }
+
+    const MANDATORY_TEXT: &str = r#"
+name: write/harness/hash_text
+milestone: M3
+steps:
+  - name: insert gagal, nama hanya di teks
+    request: { method: POST, path: /api/method/frappe.client.insert, json: { doc: { doctype: KT Validate } } }
+    expect_same: [status, body.exception]
+  - name: insert gagal lagi
+    request: { method: POST, path: /api/method/frappe.client.insert, json: { doc: { doctype: KT Validate } } }
+    expect_same: [status, body.exception]
+"#;
+
+    #[tokio::test]
+    async fn window_request_bukti_awalan_waktu_nama_hash() {
+        // K29 (G5-INT-2): nama yang dibuat selama request (awalan = jam saat itu) dikenali walau bagian acaknya huruf
+        // semua di kedua sisi; `8e7d349` `write/validate/mandatory` langkah 8.
+        let r = run_pair(
+            mandatory_named(None, "vcetbic"),
+            mandatory_named(None, "cksvobd"),
+            MANDATORY_TEXT,
+            false,
+        )
+        .await;
+        assert_eq!(
+            statuses(&r),
+            [StepStatus::Pass, StepStatus::Pass],
+            "{:?}",
+            r.steps
+        );
+        // Kontrol negatif: awalan huruf semua yang tetap, 200-3000 detik dari sekarang (bukan nama buatan request itu),
+        // tetap dibandingkan literal.
+        let now = now_ds();
+        let far = (2_000..30_000)
+            .map(|d| ts_prefix(now + d))
+            .find(|p| p.bytes().all(|c| c.is_ascii_lowercase()))
+            .unwrap();
+        let r = run_pair(
+            mandatory_named(Some(far.clone()), "vcetbic"),
+            mandatory_named(Some(far), "cksvobd"),
+            MANDATORY_TEXT,
+            false,
+        )
+        .await;
+        assert_eq!(statuses(&r), [StepStatus::Fail, StepStatus::Fail]);
+    }
+
+    #[tokio::test]
+    async fn send_mencatat_jendela_request() {
+        let handled = Arc::new(Mutex::new(Vec::new()));
+        let h = handled.clone();
+        let url = fake_server(std::sync::Arc::new(move |_: &str, _: &str| {
+            if let Ok(mut v) = h.lock() {
+                v.push(now_ds());
+            }
+            json_resp(200, "{}", &[])
+        }))
+        .await;
+        let target = Target::new("x", &url, "x.localhost").unwrap();
+        let req = HttpRequest {
+            method: "GET".into(),
+            target: "/".into(),
+            headers: vec![],
+            body: vec![],
+        };
+        let resp = send(&target, &req, Duration::from_secs(10)).await.unwrap();
+        let w = resp.window.unwrap();
+        let at = handled.lock().unwrap()[0];
+        assert!(w.start_ds <= at && at <= w.end_ds, "{w:?} {at}");
     }
 }
