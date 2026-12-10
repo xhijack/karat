@@ -83,7 +83,8 @@ pub fn py_str_timedelta(td: Duration) -> String {
 pub fn cast_valid(df: &karat_core::MetaRow, value: Value) -> FrappeResult<Value> {
     let fieldtype = df.fieldtype();
     if pyval::is_list(&value) && !is_table_fieldtype(fieldtype) {
-        let label = df.get_str("label").unwrap_or_default();
+        // `_(df.label, context=df.parent)`: label NULL tercetak `None` (temuan review L1b-03).
+        let label = crate::validate::df_label(df);
         return Err(FrappeError::throw(
             ExcType::ValidationError,
             format!("Value for {label} cannot be a list"),

@@ -159,7 +159,8 @@ async fn set_fetch_from_value(
                 .map(|f| f.fieldtype().to_owned()),
         };
         let Some(source_ft) = source_ft else {
-            let label = df.get_str("label").unwrap_or_default();
+            // `frappe.bold(df.label)`: label NULL tercetak `None` (temuan review L1b-03).
+            let label = crate::validate::df_label(df);
             return Err(ctx.throw_with(
                 karat_core::MsgPrint::new(format!(
                     "Please check the value of \"Fetch From\" set for field <strong>{label}</strong>"

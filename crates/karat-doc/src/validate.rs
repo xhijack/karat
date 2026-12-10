@@ -25,11 +25,18 @@ pub fn bold(text: &str) -> String {
     format!("<strong>{text}</strong>")
 }
 
-/// Label field (`_(df.label)`), atau label bawaan (`DEFAULT_FIELD_LABELS`) untuk kolom standar, atau
-/// `"No Label"` (`Meta.get_label`).
+/// `_(df.label)` untuk teks pesan: label NULL menjadi `"None"` (`frappe.utils.translations._` mengembalikan
+/// `None` apa adanya, lalu `str.format`/`frappe.bold` mencetak `None`); label kosong tetap `""` (temuan review
+/// L1b-03).
+pub fn df_label(df: &karat_core::MetaRow) -> &str {
+    df.get_str("label").unwrap_or("None")
+}
+
+/// Label field (`_(meta.get_label(f))`: `df.get("label")`, NULL -> `"None"`), atau label bawaan
+/// (`DEFAULT_FIELD_LABELS`) untuk kolom standar, atau `"No Label"` (`Meta.get_label`).
 pub fn get_label(meta: &karat_core::DocMeta, fieldname: &str) -> String {
     if let Some(df) = meta.get_field(fieldname) {
-        return df.get_str("label").unwrap_or_default().to_owned();
+        return df_label(df).to_owned();
     }
     match fieldname {
         "name" => "ID",
@@ -92,7 +99,7 @@ fn missing_mandatory_fields(doc: &Document, meta: &DocMeta) -> Vec<(String, Stri
             continue;
         };
         let fieldtype = df.fieldtype();
-        let label = df.get_str("label").unwrap_or_default();
+        let label = df_label(df);
         let is_missing = if is_table_fieldtype(fieldtype) {
             // `self.get(table)` adalah list baris (`doc.children`).
             doc.children.get(fieldname).is_none_or(Vec::is_empty)
@@ -291,7 +298,7 @@ fn validate_non_negative_doc(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> F
             continue;
         };
         if num::flt(doc.get(fieldname).unwrap_or(&Value::Null)) < 0.0 {
-            let label = df.get_str("label").unwrap_or_default();
+            let label = df_label(df);
             let msg = if is_child_row(doc) {
                 format!(
                     "{} Row #{}: Value cannot be negative for {}",
@@ -945,7 +952,7 @@ fn validate_length_doc(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> FrappeR
                     py_str(doc.get("name").unwrap_or(&Value::Null))
                 )
             };
-            let label = df.get_str("label").unwrap_or_default();
+            let label = df_label(df);
             return Err(ctx.throw_with(
                 MsgPrint::new(format!(
                     "{reference}: '{}' ({}) will get truncated, as max characters allowed is {max}",
@@ -1401,6 +1408,36 @@ mod tests {
         );
         assert_eq!(msg(Value::Json(json!(["a"]))), "data must be bytes");
         assert!(non_str_password(&Value::Json(json!(["*", "*"]))).unwrap());
+    }
+
+    /// L1b-03: label NULL dicetak `None` seperti `_(df.label)` upstream (oracle: `frappe._(None)` -> None;
+    /// `Success Action._validate_length` -> `'<strong>None</strong>'`), label kosong tetap kosong.
+    #[test]
+    fn label_null_menjadi_none() {
+        let mut v = indexmap::IndexMap::new();
+        v.insert("fieldname".to_owned(), Value::from("nolabel"));
+        v.insert("fieldtype".to_owned(), Value::from("Data"));
+        v.insert("reqd".to_owned(), Value::Int(1));
+        v.insert("parent".to_owned(), Value::from("KT Uji"));
+        let tanpa_label = karat_core::MetaRow::new("DocField", v.clone());
+        v.insert("label".to_owned(), Value::from(""));
+        v.insert("fieldname".to_owned(), Value::from("kosong"));
+        let label_kosong = karat_core::MetaRow::new("DocField", v);
+        assert_eq!(df_label(&tanpa_label), "None");
+        assert_eq!(df_label(&label_kosong), "");
+        let mut m = DocMeta::new("KT Uji");
+        m.fields = vec![tanpa_label.clone(), label_kosong];
+        assert_eq!(get_label(&m, "nolabel"), "None");
+        assert_eq!(get_label(&m, "kosong"), "");
+        let doc = Document::new("KT Uji");
+        let missing = missing_mandatory_fields(&doc, &m);
+        assert_eq!(
+            missing[0].1, "Error: Value missing for KT Uji: None",
+            "{missing:?}"
+        );
+        let e = crate::serialize::cast_valid(&tanpa_label, Value::Json(serde_json::json!([1])))
+            .unwrap_err();
+        assert_eq!(e.message, "Value for None cannot be a list");
     }
 
     /// Meta uji `_sanitize_content`: satu field per cabang pengecualian upstream.
