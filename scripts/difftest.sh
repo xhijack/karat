@@ -31,11 +31,32 @@
 #                          P1 menentukan exit, P2-P4 dicatat. Terhadap oracle hanya bila DIFFTEST_RESTORE=all
 #   DIFFTEST_PARALLEL_N    jumlah request serentak (default 50)
 #   DIFFTEST_PARALLEL_OUT  file ringkasan `<varian>\t<target>\t<LULUS|GAGAL>` (dibaca scripts/ci.sh)
+#   KARAT_DB_MAX_CONNECTIONS  pool DB Karat (K18); bila kosong = jumlah request serentak oracle (gunicorn
+#                          workers x threads, dibaca dari proses container; cadangan ORACLE_CONCURRENCY_DEFAULT = 8)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
 # shellcheck source=scripts/harness.sh
 source scripts/harness.sh
+
+# K18 (docs/m3/handoff-keputusan.md): oracle melayani paling banyak gunicorn `workers x threads` request serentak
+# (oracle/compose.yaml: `--workers=2 --threads=4`), jadi pool DB Karat difftest disamakan supaya uji paralel P1-P4
+# dan dbdiff membandingkan tingkat konkurensi yang sama. Dibaca dari baris perintah gunicorn di container
+# (`docker compose top`, hanya baca); bila tidak terbaca, konstanta terdokumentasi.
+ORACLE_CONCURRENCY_DEFAULT=8
+oracle_concurrency() {
+  local top cmd w t
+  top="$(timeout 20 "${compose[@]}" top backend 2>/dev/null)" || top=
+  cmd="$(grep -m1 -o 'gunicorn .*' <<<"$top")" || cmd=
+  w="$(sed -n 's/.*--workers[= ]\([0-9][0-9]*\).*/\1/p' <<<"$cmd")"
+  t="$(sed -n 's/.*--threads[= ]\([0-9][0-9]*\).*/\1/p' <<<"$cmd")"
+  if [[ "$w" =~ ^[1-9][0-9]*$ && "$t" =~ ^[1-9][0-9]*$ ]]; then
+    echo "$((w * t))"
+  else
+    echo "peringatan: workers/threads gunicorn oracle tidak terbaca; pool Karat $ORACLE_CONCURRENCY_DEFAULT" >&2
+    echo "$ORACLE_CONCURRENCY_DEFAULT"
+  fi
+}
 
 mode=karat
 self_target=oracle
@@ -105,6 +126,10 @@ if port_in_use "$port"; then
   exit 2
 fi
 build_karat
+# K18: pool DB Karat = jumlah request serentak oracle, kecuali di-set pemanggil.
+KARAT_DB_MAX_CONNECTIONS="${KARAT_DB_MAX_CONNECTIONS:-$(oracle_concurrency)}"
+export KARAT_DB_MAX_CONNECTIONS
+echo "pool DB Karat: $KARAT_DB_MAX_CONNECTIONS koneksi per site (K18)"
 logdir=target/difftest
 mkdir -p "$logdir"
 trap stop_karat EXIT
