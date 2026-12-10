@@ -240,6 +240,8 @@ enum Py {
     Str(String),
     Date(time::Date),
     Datetime(time::PrimitiveDateTime),
+    /// `datetime.timedelta` (`get_timedelta`, field Time).
+    Timedelta(time::Duration),
     Other(&'static str),
 }
 
@@ -251,6 +253,7 @@ impl Py {
             Py::Str(_) => "str",
             Py::Date(_) => "datetime.date",
             Py::Datetime(_) => "datetime.datetime",
+            Py::Timedelta(_) => "datetime.timedelta",
             Py::Other(t) => t,
         }
     }
@@ -270,8 +273,34 @@ fn raw(v: &Value) -> Py {
         Value::Str(s) | Value::Json(Json::String(s)) => Py::Str(s.clone()),
         Value::Date(d) => Py::Date(*d),
         Value::Datetime(dt) => Py::Datetime(*dt),
+        Value::Time(td) => Py::Timedelta(*td),
         other => Py::Other(pyval::py_type_name(other)),
     }
+}
+
+/// `utils/data.py:get_timedelta(time)` (188–218) untuk `cast("Time", value)` (temuan review L6-04): timedelta apa
+/// adanya; nilai falsy menjadi `"0:0:0"` (`timedelta(0)`); teks diurai `dateutil.parser.parse` lalu jam/menit/
+/// detik/mikrodetik hasilnya; nilai non-teks truthy membuat `parser.parse` melempar `TypeError` yang ditelan
+/// `except Exception` -> `None`.
+fn get_timedelta(v: &Value) -> FrappeResult<Py> {
+    Ok(match v {
+        Value::Time(td) => Py::Timedelta(*td),
+        _ if !pyval::truthy(v) => Py::Timedelta(time::Duration::ZERO),
+        Value::Str(s) | Value::Json(Json::String(s)) => {
+            match karat_core::cast::cast("Time", &Value::Str(s.clone())) {
+                Ok(Value::Time(td)) => Py::Timedelta(td),
+                Ok(_) => return Err(FrappeError::internal("cast Time tanpa timedelta")),
+                // STUB S-META-09: teks Time non-ISO di kondisi Document Naming Rule (`dateutil.parser.parse`:
+                // teks rusak -> None, jam >= 24 lewat `parse_timedelta`).
+                Err(e) => {
+                    return Err(FrappeError::not_implemented(format!(
+                        "kondisi Document Naming Rule: {e}"
+                    )));
+                }
+            }
+        }
+        _ => Py::None,
+    })
 }
 
 /// `sbool(x)`: string `true`/`1` -> True, `false`/`0` -> False, selain itu apa adanya.
@@ -316,8 +345,8 @@ fn cast(fieldtype: &str, v: &Value) -> FrappeResult<Py> {
                 Py::Datetime(dt)
             }
         }
-        // `Time` (`get_timedelta`) dan fieldtype lain: nilai mentah. Kondisi Document Naming Rule atas field Time
-        // dibandingkan sebagai teks mentah (tidak ada DocType uji yang memakainya).
+        "Time" => get_timedelta(v)?,
+        // Fieldtype lain: nilai apa adanya.
         _ => raw(v),
     })
 }
@@ -337,6 +366,7 @@ fn compare(
         (Py::Num(x, _), Py::Num(y, _)) => x == y,
         (Py::Datetime(x), Py::Datetime(y)) => x == y,
         (Py::Date(x), Py::Date(y)) => x == y,
+        (Py::Timedelta(x), Py::Timedelta(y)) => x == y,
         (Py::Str(x), Py::Str(y)) => x == y,
         (Py::None, Py::None) => true,
         _ => false,
@@ -347,6 +377,7 @@ fn compare(
             (Py::Str(x), Py::Str(y)) => Some(x.cmp(y)),
             (Py::Date(x), Py::Date(y)) => Some(x.cmp(y)),
             (Py::Datetime(x), Py::Datetime(y)) => Some(x.cmp(y)),
+            (Py::Timedelta(x), Py::Timedelta(y)) => Some(x.cmp(y)),
             _ => None,
         };
         o.ok_or_else(|| {
@@ -395,6 +426,41 @@ mod tests {
             e.message,
             "'>' not supported between instances of 'int' and 'str'"
         );
+    }
+
+    /// L6-04: `cast("Time", v)` = `get_timedelta(v)` (oracle Python 3.14: `compare("10:00:00", ">", "9:00:00",
+    /// "Time")` True, `compare("09:00", "=", "9:00:00", "Time")` True, `compare(None, ">", ...)` False, `compare(5,
+    /// "=", ...)` False).
+    #[test]
+    fn kondisi_time_timedelta() {
+        let s = |x: &str| Value::from(x);
+        assert!(compare(&s("10:00:00"), ">", &s("9:00:00"), Some("Time")).unwrap());
+        assert!(compare(&s("09:00"), "=", &s("9:00:00"), Some("Time")).unwrap());
+        assert!(!compare(&s("09:00"), "!=", &s("9:00:00"), Some("Time")).unwrap());
+        assert!(!compare(&Value::Null, ">", &s("9:00:00"), Some("Time")).unwrap());
+        assert!(compare(&s(""), "<", &s("0:00:01"), Some("Time")).unwrap());
+        assert!(!compare(&Value::Int(5), "=", &s("9:00:00"), Some("Time")).unwrap());
+        assert!(
+            compare(
+                &Value::Time(time::Duration::hours(10)),
+                ">=",
+                &s("2026-12-07 10:00"),
+                Some("Time")
+            )
+            .unwrap()
+        );
+        // `get_timedelta(5)` -> None: urutan None vs timedelta -> TypeError.
+        let e = compare(&Value::Int(5), ">", &s("9:00:00"), Some("Time")).unwrap_err();
+        assert_eq!(
+            (e.exc, e.message.as_str()),
+            (
+                ExcType::TypeError,
+                "'>' not supported between instances of 'NoneType' and 'datetime.timedelta'"
+            )
+        );
+        // Teks non-ISO (dateutil) -> D-4 (STUB S-META-09).
+        let e = compare(&s("abc"), ">", &s("9:00:00"), Some("Time")).unwrap_err();
+        assert_eq!(e.exc, ExcType::NotImplementedError);
     }
 
     #[test]
