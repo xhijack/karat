@@ -621,3 +621,116 @@ async fn induk_asal_submit_tidak_berubah() {
     assert_eq!(got, vec![ra[0].as_str()], "baris B tidak tersimpan di A");
     ctx.db.rollback_and_chain().await.unwrap();
 }
+
+/// L4-01: update after submit dengan baris milik induk submitted lain. Pembanding baris = `frappe.get_doc(d.doctype,
+/// d.name)` (`model/document.py:_validate_update_after_submit`), jadi baris asing dibandingkan dengan isi DB-nya:
+/// nilai identik lolos (oracle lalu memindah baris itu ke induk ini; Karat tidak, DEV-25: baris tetap di induk asal
+/// dan isinya tidak berubah), nilai berbeda UpdateAfterSubmitError, `name` yang tidak ada di DB DoesNotExistError.
+#[tokio::test]
+async fn uas_baris_induk_lain() {
+    let Some(mut ctx) = ctx().await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let _serial = serial();
+    let mut submitted = Vec::new();
+    for (title, row) in [
+        (
+            "e2e-child-db-uas-a",
+            json!({"item": "satu", "qty": 1, "rate": 2, "note": "milik-a"}),
+        ),
+        (
+            "e2e-child-db-uas-b",
+            json!({"item": "dua", "qty": 3, "rate": 4, "note": "milik-b"}),
+        ),
+    ] {
+        let mut st = DocState::from_dict(
+            &mut ctx,
+            obj(json!({
+                "doctype": "KT Validate", "title": title, "posting_date": "2026-12-01",
+                "posting_dt": "2026-12-01 10:00:00", "start_time": "10:00:00", "rate": 1, "items": [row]
+            })),
+        )
+        .await
+        .unwrap();
+        karat_doc::lifecycle::submit(&mut ctx, &mut st)
+            .await
+            .unwrap();
+        let ra = karat_doc::pyval::cstr(st.doc.children["items"][0].get("name").unwrap());
+        submitted.push((st.doc.name().unwrap().to_owned(), ra));
+    }
+    let (a, ra) = submitted[0].clone();
+    let (b, _) = submitted[1].clone();
+    let row_sql = "SELECT `name`, `parent`, `item`, `qty`, `rate`, `note`, `docstatus` FROM `tabKT Validate Row` \
+                   WHERE `parent` IN (?, ?) ORDER BY `parent`, `idx`";
+    let args = [Value::from(a.as_str()), Value::from(b.as_str())];
+    let awal = karat_db::sql(&mut ctx.db, row_sql, &args).await.unwrap();
+
+    async fn uas(ctx: &mut Ctx, b: &str, items: Json) -> karat_core::FrappeResult<()> {
+        let loaded = karat_doc::get_doc(ctx, "KT Validate", b, false)
+            .await?
+            .unwrap();
+        let mut st = DocState::from_loaded(loaded.doc, loaded.metas);
+        child::set_table(
+            &mut st.doc,
+            &st.metas,
+            "items",
+            karat_doc::pyval::from_json(&items),
+        )?;
+        st.action = Some(karat_doc::Action::UpdateAfterSubmit);
+        karat_doc::lifecycle::save(ctx, &mut st).await
+    }
+
+    // Nilai berbeda dari DB baris A -> UpdateAfterSubmitError (sebelum L4-01: DoesNotExistError).
+    let e = uas(
+        &mut ctx,
+        &b,
+        json!([{"name": ra, "item": "satu", "qty": 5, "rate": 2, "note": "milik-a"}]),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.exc, ExcType::UpdateAfterSubmitError);
+    assert_eq!(
+        e.message,
+        "Row #1: Not allowed to change <strong>Qty</strong> after submission from <strong>1</strong> to \
+         <strong>5</strong>"
+    );
+    // `name` yang tidak ada di DB.
+    let e = uas(
+        &mut ctx,
+        &b,
+        json!([{"name": "e2e-child-db-uas-tidak-ada", "item": "satu", "qty": 1}]),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.exc, ExcType::DoesNotExistError);
+    assert_eq!(
+        e.message,
+        "KT Validate Row e2e-child-db-uas-tidak-ada not found"
+    );
+    // Nilai identik (field allow_on_submit `note` boleh beda) -> lolos; baris A tidak berubah (DEV-25).
+    uas(
+        &mut ctx,
+        &b,
+        json!([{"name": ra, "item": "satu", "qty": 1, "rate": 2, "note": "diubah-b"}]),
+    )
+    .await
+    .unwrap();
+    let akhir = karat_db::sql(&mut ctx.db, row_sql, &args).await.unwrap();
+    let a_awal: Vec<_> = awal
+        .iter()
+        .filter(|r| r["parent"] == Value::from(a.as_str()))
+        .collect();
+    let a_akhir: Vec<_> = akhir
+        .iter()
+        .filter(|r| r["parent"] == Value::from(a.as_str()))
+        .collect();
+    assert_eq!(a_akhir, a_awal, "baris induk A tidak berubah");
+    assert!(
+        akhir.iter().all(
+            |r| r["name"] != Value::from(ra.as_str()) || r["parent"] == Value::from(a.as_str())
+        ),
+        "baris A tidak pindah ke B"
+    );
+    ctx.db.rollback_and_chain().await.unwrap();
+}

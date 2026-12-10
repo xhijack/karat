@@ -225,7 +225,8 @@ fn py_str(v: &Value) -> FrappeResult<String> {
 }
 
 /// Satu dokumen (induk atau baris child) `_validate_update_after_submit`. `db` = `frappe.get_doc(...)` dokumen ini
-/// dari DB (dimuat `FOR UPDATE` oleh `check_if_latest` di transaksi yang sama).
+/// dari DB (dimuat `FOR UPDATE` oleh `check_if_latest` di transaksi yang sama; baris child induk lain dimuat tanpa
+/// lock seperti `frappe.get_doc`).
 fn validate_one(
     ctx: &mut Ctx,
     doc: &Document,
@@ -289,7 +290,13 @@ fn validate_one(
 
 /// `Document.validate_update_after_submit()`: induk, lalu tiap baris child (baris baru di tabel `allow_on_submit`
 /// dilewati). `flags.ignore_validate_update_after_submit` melewati semuanya.
-pub fn validate_update_after_submit(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
+///
+/// Pembanding baris = `frappe.get_doc(d.doctype, d.name)` (`model/document.py:_validate_update_after_submit`),
+/// yaitu baris DB ber-`name` itu apa pun induknya. Baris milik induk ini diambil dari `doc_before_save`; baris yang
+/// tidak ada di sana (milik induk lain, milik field Table lain, atau `name` yang hanya cocok lewat collation DB)
+/// dimuat dari DB (L4-01), dan baru `DoesNotExistError` bila tidak ada di DB. Baris asing yang lolos tidak
+/// dipindah ke induk ini (DEV-25).
+pub async fn validate_update_after_submit(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     if st.flags.ignore_validate_update_after_submit {
         return Ok(());
     }
@@ -310,15 +317,22 @@ pub fn validate_update_after_submit(ctx: &mut Ctx, st: &DocState) -> FrappeResul
             if new && allow {
                 continue;
             }
-            let name = pyval::cstr(row.get("name").unwrap_or(&Value::Null));
-            let old = before.children.get(field).and_then(|r| {
+            let name_value = row.get("name").cloned().unwrap_or(Value::Null);
+            let name = pyval::cstr(&name_value);
+            let own = before.children.get(field).and_then(|r| {
                 r.iter()
                     .find(|d| d.get("name").map(pyval::cstr) == Some(name.clone()))
             });
-            let Some(old) = old else {
+            if let Some(old) = own {
+                validate_one(ctx, row, &child_meta, &st.metas, old)?;
+                continue;
+            }
+            // `frappe.get_doc(child_dt, name)`: baris DB mana pun ber-`name` itu (load_from_db -> not found).
+            let Some(loaded) = crate::load::get_doc_by(ctx, child_dt, &name_value, false).await?
+            else {
                 return Err(crate::load::not_found(ctx, child_dt, &name));
             };
-            validate_one(ctx, row, &child_meta, &st.metas, old)?;
+            validate_one(ctx, row, &child_meta, &st.metas, &loaded.doc)?;
         }
     }
     Ok(())

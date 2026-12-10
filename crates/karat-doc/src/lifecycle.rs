@@ -771,7 +771,7 @@ pub async fn save(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     }
     if st.action == Some(Action::UpdateAfterSubmit) {
         // M3 S10: validate::validate_update_after_submit (diisi di docstatus.rs sampai S10 memindahkannya).
-        docstatus::validate_update_after_submit(ctx, st)?;
+        docstatus::validate_update_after_submit(ctx, st).await?;
     }
     set_docstatus(st)?;
     let meta = st.metas.parent.clone();

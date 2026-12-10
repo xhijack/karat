@@ -1,0 +1,98 @@
+# Temuan review L4-01 (K22, FR-DOC-3, FR-DOC-6; tahap S20). Update after submit membandingkan tiap baris child
+# dengan `frappe.get_doc(d.doctype, d.name)` (`model/document.py:_validate_update_after_submit`, dipanggil
+# `Document.validate_update_after_submit`), yaitu baris DB ber-`name` itu apa pun induknya. Baris milik induk lain
+# yang dikirim di body induk submitted dibandingkan dengan isi DB-nya: field non-`allow_on_submit` yang berbeda ->
+# UpdateAfterSubmitError ("Row #1: Not allowed to change ..."), bukan DoesNotExistError. Baris yang `name`-nya tidak
+# ada di DB tetap DoesNotExistError. Kasus nilai identik (lolos validasi, oracle memindah baris ke induk ini, Karat
+# tidak: DEV-25) diuji di `crates/karat-doc/tests/child_db.rs:uas_baris_induk_lain`, bukan di sini, supaya isi DB
+# kedua sisi tetap sama. KT Validate (hash) dibuat lewat v2 ber-`name`; default dinamis diisi eksplisit. Kedua dokumen
+# dibatalkan lalu dihapus.
+name: write/child/review_uas_foreign_row
+as: Administrator
+milestone: M3
+isolation: shared
+vars:
+  t: "e2e-${uniq}-ruf"
+steps:
+  - name: induk A submitted dengan satu baris
+    request:
+      method: POST
+      path: /api/v2/document/KT Validate
+      json:
+        name: "${t}-a"
+        title: "${t}-a"
+        docstatus: 1
+        posting_date: "2026-12-01"
+        posting_dt: "2026-12-01 10:00:00"
+        start_time: "10:00:00"
+        rate: 1
+        items: [{ item: satu, qty: 1, rate: 2, note: milik-a }]
+    expect_same: [status, body]
+    capture: { ra: "body.data.items[0].name" }
+
+  - name: induk B submitted dengan satu baris
+    request:
+      method: POST
+      path: /api/v2/document/KT Validate
+      json:
+        name: "${t}-b"
+        title: "${t}-b"
+        docstatus: 1
+        posting_date: "2026-12-01"
+        posting_dt: "2026-12-01 10:00:00"
+        start_time: "10:00:00"
+        rate: 1
+        items: [{ item: dua, qty: 3, rate: 4, note: milik-b }]
+    expect_same: [status, body]
+
+  - name: B dengan baris A, qty berbeda dari DB baris A
+    request:
+      method: PUT
+      path: "/api/v2/document/KT Validate/${t}-b"
+      json:
+        items: [{ name: "${ra}", item: satu, qty: 5, rate: 2, note: milik-a }]
+    expect_same: [status, body]
+
+  - name: B dengan baris A, item berbeda dari DB baris A
+    request:
+      method: PUT
+      path: "/api/v2/document/KT Validate/${t}-b"
+      json:
+        items: [{ name: "${ra}", item: dua, qty: 1, rate: 2, note: milik-b }]
+    expect_same: [status, body]
+
+  - name: B dengan baris yang tidak ada di DB
+    request:
+      method: PUT
+      path: "/api/v2/document/KT Validate/${t}-b"
+      json:
+        items: [{ name: "${t}-tidak-ada", item: satu, qty: 1, rate: 2 }]
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Validate, where: "name like '${t}-%'" }
+      - { table: tabKT Validate Row, where: "parent like '${t}-%'" }
+
+  - name: batalkan A
+    request:
+      method: POST
+      path: /api/method/frappe.client.cancel
+      json: { doctype: KT Validate, name: "${t}-a" }
+    expect_same: [status, body]
+
+  - name: batalkan B
+    request:
+      method: POST
+      path: /api/method/frappe.client.cancel
+      json: { doctype: KT Validate, name: "${t}-b" }
+    expect_same: [status, body]
+
+  - name: hapus A
+    request: { method: DELETE, path: "/api/v2/document/KT Validate/${t}-a" }
+    expect_same: [status, body]
+
+  - name: hapus B
+    request: { method: DELETE, path: "/api/v2/document/KT Validate/${t}-b" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Validate, where: "name like '${t}-%'", settle: 5000 }
+      - { table: tabKT Validate Row, where: "parent like '${t}-%'", settle: 5000 }
