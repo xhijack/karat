@@ -341,6 +341,7 @@ fn save<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
         if st.from_client {
             st.shadow_path = Some(shadow::path_of(&st));
         }
+        st.email_frames = st.email_frames_for(false);
         lifecycle::save(ctx, &mut st).await?;
         Ok(Some(response_dict(ctx, &st).await?))
     })
@@ -354,6 +355,7 @@ fn submit<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
         if st.from_client {
             st.shadow_path = Some(shadow::path_for_action(&st, "Submit"));
         }
+        st.email_frames = st.email_frames_for(true);
         lifecycle::submit(ctx, &mut st).await?;
         Ok(Some(response_dict(ctx, &st).await?))
     })

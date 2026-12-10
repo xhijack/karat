@@ -182,12 +182,16 @@ pub fn validate_mandatory(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
 
 /// `_validate_data_fields()` untuk [`DocState`] induk.
 pub fn validate_data_fields(st: &DocState) -> FrappeResult<()> {
-    validate_data_fields_doc(&st.doc, st.meta())
+    validate_data_fields_doc(&st.doc, st.meta(), st.email_frames)
 }
 
 /// `_validate_data_fields()` satu dokumen: fieldtype Phone dulu (`validate_phone_number_with_country_code`), lalu
 /// field Data dengan opsi Email/Name/Phone/URL/IBAN ([`validators`]).
-pub fn validate_data_fields_doc(doc: &Document, meta: &DocMeta) -> FrappeResult<()> {
+pub fn validate_data_fields_doc(
+    doc: &Document,
+    meta: &DocMeta,
+    email_frames: validators::EmailFrames,
+) -> FrappeResult<()> {
     for df in meta.fields.iter().filter(|f| f.fieldtype() == "Phone") {
         let Some(fieldname) = df.fieldname() else {
             continue;
@@ -222,7 +226,7 @@ pub fn validate_data_fields_doc(doc: &Document, meta: &DocMeta) -> FrappeResult<
                     continue;
                 }
                 for email in validators::split_emails(&py_cstr(&value)) {
-                    validators::validate_email_address(&email)?;
+                    validators::validate_email_address_with(&email, email_frames.max_frames())?;
                 }
             }
             Some("Name") => {
@@ -1185,6 +1189,7 @@ async fn validate_child_row(
         return Ok(());
     };
     let meta = st.metas.meta_of(&doctype)?.clone();
+    let email_frames = st.email_frames;
     let Some(row) = st
         .doc
         .children
@@ -1193,7 +1198,7 @@ async fn validate_child_row(
     else {
         return Ok(());
     };
-    validate_data_fields_doc(row, &meta)?;
+    validate_data_fields_doc(row, &meta, email_frames)?;
     validate_selects_doc(ctx, row, &meta)?;
     validate_non_negative_doc(ctx, row, &meta)?;
     fix_rating_value_doc(row, &meta);
@@ -1214,7 +1219,7 @@ pub async fn run_validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> 
     shadow::reach(st, "_get_missing_mandatory_fields")?;
     validate_mandatory(ctx, st)?;
     shadow::reach(st, "_validate_data_fields")?;
-    validate_data_fields_doc(&st.doc, &meta)?;
+    validate_data_fields_doc(&st.doc, &meta, st.email_frames)?;
     shadow::reach(st, "_validate_selects")?;
     validate_selects_doc(ctx, &mut st.doc, &meta)?;
     shadow::reach(st, "_validate_non_negative")?;

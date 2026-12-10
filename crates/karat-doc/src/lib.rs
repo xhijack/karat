@@ -143,11 +143,27 @@ pub struct DocState {
     pub from_client: bool,
     /// Jalur `save()` yang dipakai [`shadow::reach`] (diisi `savedocs` sebelum `save`).
     pub shadow_path: Option<shadow::Path>,
+    /// Kedalaman pemanggil `_validate` untuk batas `RecursionError` parser alamat email (temuan review L1b-31);
+    /// diisi jalur masuk (savedocs, `frappe.client.*`, REST).
+    pub email_frames: validators::EmailFrames,
 }
 
 impl DocState {
     pub fn meta(&self) -> &DocMeta {
         &self.metas.parent
+    }
+
+    /// Batas frame parser email untuk `doc.save()` (`submit` = `doc.submit()`/`cancel()`) dari handler
+    /// `/api/method`: dokumen baru menambah frame `_save` -> `insert` (temuan review L1b-31).
+    pub fn email_frames_for(&self, submit: bool) -> validators::EmailFrames {
+        use validators::EmailFrames as F;
+        let new = shadow::path_of(self) == shadow::Path::Insert;
+        match (submit, new) {
+            (false, false) => F::Save,
+            (false, true) => F::SaveNew,
+            (true, false) => F::Submit,
+            (true, true) => F::SubmitNew,
+        }
     }
 
     /// `doc.is_new()` = `bool(self.get("__islocal"))`.
@@ -167,6 +183,7 @@ impl DocState {
             flags: DocFlags::default(),
             from_client: false,
             shadow_path: None,
+            email_frames: validators::EmailFrames::Save,
         }
     }
 

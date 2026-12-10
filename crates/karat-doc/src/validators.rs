@@ -113,10 +113,54 @@ pub fn split_emails(txt: &str) -> Vec<String> {
         .collect()
 }
 
-/// Batas frame Python di dalam parser alamat (`getaddrlist` dan turunannya) sebelum `RecursionError`, diukur pada
-/// oracle untuk jalur `savedocs` → `_validate_data_fields` → `validate_email_address` (komentar bersarang `(` ×
-/// n). Jalur pemanggil lain di oracle punya kedalaman stack berbeda.
-pub const EMAIL_PARSER_MAX_FRAMES: usize = 948;
+/// Batas frame Python di dalam parser alamat (`getaddrlist` dan turunannya) sebelum `RecursionError` untuk jalur
+/// acuan `savedocs`/`frappe.client.save` dokumen lama (`save` -> `_save` -> `_validate` -> `_validate_data_fields` ->
+/// `validate_email_address`). CPython 3.14 menghitung frame Python sejak awal request (batas 1000), jadi batas di
+/// parser = 1000 dikurangi kedalaman pemanggil; jalur lain memakai [`EmailFrames`] (temuan review L1b-31).
+///
+/// Diukur 11 Des 2026 di oracle (KT Validate `email`, field Data 140: teks yang lolos parser jatuh ke
+/// `CharacterLengthExceededError` 417, tanpa tulis), `n` pertama yang memberi `RecursionError` untuk
+/// `'a' + '(' * n + ')' * n + '@b.co'` / `'(' * n + ')' * n + 'a@b.co'`: savedocs Save lama 486/486, Save baru
+/// 485/486, Submit lama 484/485, Submit baru 484/484, `frappe.client.insert`/`insert_many`/`save`/`set_value`
+/// 486/486, `frappe.client.submit` 484/485, REST v1/v2 create 489/489, update 488/489. Parser Karat memakai 4 + 2n
+/// dan 3 + 2n frame untuk kedua bentuk (`getaddrlist`, `getaddress`, `getaddrspec`/`gotonext`, lalu `getcomment` +
+/// `getdelimited` per tingkat), jadi batasnya 974 (acuan), 973, 971, 970, dan 980/979.
+pub const EMAIL_PARSER_MAX_FRAMES: usize = 974;
+
+/// Kedalaman pemanggil `_validate` per jalur masuk, sebagai batas frame parser alamat email ([`EMAIL_PARSER_MAX_FRAMES`]
+/// untuk jalur acuan). Upstream: `frappe/desk/form/save.py:savedocs` (`doc.save()` / `doc.submit()` -> `_submit` ->
+/// `save`), `Document.save` -> `_save` -> `insert` untuk dokumen baru, `frappe/client.py:insert_doc` ->
+/// `Document.insert`, `frappe/api/v1.py`/`v2.py` `create_doc` (`insert`) dan `update_doc` (`save`) yang dipanggil
+/// lebih dangkal dari handler `/api/method`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmailFrames {
+    /// `doc.save()` dokumen lama dari `/api/method` (savedocs, `frappe.client.save`/`set_value`), atau
+    /// `Document.insert()` langsung (`frappe.client.insert`/`insert_many`).
+    Save,
+    /// `doc.save()` dokumen baru (`_save` -> `insert`).
+    SaveNew,
+    /// `doc.submit()` (`_submit` -> `save` -> `_save`) dokumen lama; savedocs `Submit`/`Update`, `frappe.client.submit`.
+    Submit,
+    /// `doc.submit()` dokumen baru.
+    SubmitNew,
+    /// REST v1/v2 `create_doc` (`new_doc(...).insert()`).
+    RestCreate,
+    /// REST v1/v2 `update_doc` (`doc.save()`).
+    RestUpdate,
+}
+
+impl EmailFrames {
+    pub fn max_frames(self) -> usize {
+        match self {
+            EmailFrames::Save => EMAIL_PARSER_MAX_FRAMES,
+            EmailFrames::SaveNew => EMAIL_PARSER_MAX_FRAMES - 1,
+            EmailFrames::Submit => EMAIL_PARSER_MAX_FRAMES - 3,
+            EmailFrames::SubmitNew => EMAIL_PARSER_MAX_FRAMES - 4,
+            EmailFrames::RestCreate => EMAIL_PARSER_MAX_FRAMES + 6,
+            EmailFrames::RestUpdate => EMAIL_PARSER_MAX_FRAMES + 5,
+        }
+    }
+}
 
 /// Parser kehabisan frame (`RecursionError: maximum recursion depth exceeded`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -645,9 +689,14 @@ pub fn email_match(addr: &str) -> bool {
 
 /// `validate_email_address(email_str, throw=True)` untuk `str`: hasilnya alamat valid digabung `", "`.
 pub fn validate_email_address(email_str: &str) -> FrappeResult<String> {
+    validate_email_address_with(email_str, EMAIL_PARSER_MAX_FRAMES)
+}
+
+/// [`validate_email_address`] dengan batas frame parser jalur pemanggil ([`EmailFrames::max_frames`]).
+pub fn validate_email_address_with(email_str: &str, max_frames: usize) -> FrappeResult<String> {
     let email_str = py_strip(email_str).replace(['\n', '\r'], ",");
     let mut out: Vec<String> = Vec::new();
-    for (name, addr) in getaddresses(&email_str)? {
+    for (name, addr) in getaddresses_with_limit(&email_str, max_frames)? {
         if addr.is_empty() {
             let shown = if name.is_empty() { &email_str } else { &name };
             return Err(FrappeError::throw(
@@ -1253,6 +1302,37 @@ mod tests {
             getaddresses(&shallow).unwrap(),
             vec![(String::new(), "a@b.co".to_owned())]
         );
+    }
+
+    /// Temuan review L1b-31: `n` pertama yang memberi `RecursionError` per jalur masuk sama dengan oracle (11 Des
+    /// 2026; dua bentuk komentar bersarang).
+    #[test]
+    fn batas_frame_parser_per_jalur() {
+        let first = |frames: EmailFrames, shape: u8| {
+            (400..600).find(|&n| {
+                let e = if shape == 1 {
+                    format!("a{}{}@b.co", "(".repeat(n), ")".repeat(n))
+                } else {
+                    format!("{}{}a@b.co", "(".repeat(n), ")".repeat(n))
+                };
+                validate_email_address_with(&e, frames.max_frames())
+                    .is_err_and(|e| e.exc == ExcType::RecursionError)
+            })
+        };
+        for (frames, s1, s2) in [
+            (EmailFrames::Save, 486, 486),
+            (EmailFrames::SaveNew, 485, 486),
+            (EmailFrames::Submit, 484, 485),
+            (EmailFrames::SubmitNew, 484, 484),
+            (EmailFrames::RestCreate, 489, 489),
+            (EmailFrames::RestUpdate, 488, 489),
+        ] {
+            assert_eq!(
+                (first(frames, 1), first(frames, 2)),
+                (Some(s1), Some(s2)),
+                "{frames:?}"
+            );
+        }
     }
 
     #[test]

@@ -137,6 +137,8 @@ fn savedocs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
         if st.from_client {
             st.shadow_path = Some(shadow::path_for_action(&st, &action));
         }
+        // `doc.save()`, atau `doc.submit()`/`doc.cancel()` (+3 frame) untuk batas parser email (L1b-31).
+        st.email_frames = st.email_frames_for(docstatus != 0);
         st.doc.set("docstatus", Value::Int(docstatus));
         if docstatus == 1 {
             if action == "Submit" {

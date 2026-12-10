@@ -156,6 +156,7 @@ async fn new_and_insert(
                 st.flags.name_set = true;
             }
             st.mark_client_keys(true);
+            st.email_frames = karat_doc::validators::EmailFrames::RestCreate;
             lifecycle::insert(ctx, &mut st).await?;
             Ok(st)
         }
@@ -227,6 +228,7 @@ pub fn update_v1<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodRes
         let data = data.without_flags()?;
         st.update(ctx, &data).await?;
         st.mark_client_keys(false);
+        st.email_frames = karat_doc::validators::EmailFrames::RestUpdate;
         lifecycle::save(ctx, &mut st).await?;
         save_parent_of_child(ctx, &st).await?;
         let d = copy_read_dict(ctx, &st, AsDict { no_nulls: true }).await?;
@@ -268,6 +270,7 @@ pub fn update_v2<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodRes
         let data = ctx.form_dict.clone();
         st.update(ctx, &data).await?;
         st.mark_client_keys(false);
+        st.email_frames = karat_doc::validators::EmailFrames::RestUpdate;
         lifecycle::save(ctx, &mut st).await?;
         let masked =
             karat_perm::fields::apply_fieldlevel_read_permissions(ctx, &mut st.doc).await?;
