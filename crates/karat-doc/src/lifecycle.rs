@@ -633,11 +633,44 @@ async fn set_new_name(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
         }
     }
     // M3 S7: naming::document_set_new_name (Prompt, seri, autoincrement, UUID, DNR, `format:`, amend).
-    if naming::document_set_new_name(ctx, st, false, None).await? {
+    if name_with_instance_attrs(ctx, st).await? {
         check_child_naming(ctx, st, false).await?;
         child::set_new_name_in_children(ctx, st).await?;
     }
     Ok(())
+}
+
+/// Atribut instance yang sudah ada di `Document.__dict__` induk saat `insert` memanggil `set_new_name`
+/// (`model/document.py:insert`: `set_user_and_timestamp` mengisi `_original_modified = self.modified`,
+/// `check_if_latest` -> `load_doc_before_save` mengisi `_doc_before_save = None` lalu `_action`). Bagian seri
+/// penamaan (`model/naming.py:parse_naming_series`, `doc.get(e, _sentinel) is not _sentinel`) membacanya seperti
+/// field: `_action` -> `"save"`/`"submit"`, `_doc_before_save` dan `_original_modified` None dibuang (temuan review
+/// L1c-22). Karat menyimpannya di [`DocState`], jadi selama penamaan induk nilainya dipasang di `doc.fields`
+/// (menimpa key klien `_original_modified`, seperti upstream), lalu isi `fields` dipulihkan.
+async fn name_with_instance_attrs(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<bool> {
+    const ATTRS: [&str; 3] = ["_action", "_doc_before_save", "_original_modified"];
+    let saved: Vec<(&str, Option<Value>)> = ATTRS
+        .iter()
+        .map(|k| (*k, st.doc.fields.get(*k).cloned()))
+        .collect();
+    let action = st.action.unwrap_or(Action::Save).as_str();
+    st.doc.set("_action", Value::from(action));
+    // `insert`: dokumen baru, `_doc_before_save` selalu None.
+    st.doc.set("_doc_before_save", Value::Null);
+    st.doc
+        .set("_original_modified", st.original_modified.clone());
+    let res = naming::document_set_new_name(ctx, st, false, None).await;
+    for (key, value) in saved {
+        match value {
+            Some(v) => {
+                st.doc.fields.insert(key.to_owned(), v);
+            }
+            None => {
+                st.doc.fields.shift_remove(key);
+            }
+        }
+    }
+    res
 }
 
 /// `naming.set_new_name(d)` untuk baris child: `d.run_method("before_naming")` lalu `d.run_method("autoname")`

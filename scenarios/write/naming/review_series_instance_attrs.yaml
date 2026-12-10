@@ -1,0 +1,62 @@
+# Temuan review L1c-22 (K26, FR-DOC-7; tahap S22). Saat `model/document.py:insert` memanggil `set_new_name`,
+# `__dict__` dokumen sudah memuat `_original_modified` (`set_user_and_timestamp`: `self.modified` kiriman klien),
+# `_doc_before_save` (None, `load_doc_before_save`), dan `_action` (`check_if_latest`: "save"). Bagian seri
+# `model/naming.py:parse_naming_series` memakai `doc.get(e, _sentinel) is not _sentinel`, jadi bagian bernama
+# atribut itu diganti nilainya (str apa adanya, None dibuang), bukan literal. Key klien `_original_modified` ditimpa
+# `set_user_and_timestamp`. Kunci seri memuat `${uniq}`; dokumen dihapus (`revert_series_if_last`).
+name: write/naming/review_series_instance_attrs
+as: Administrator
+milestone: M3
+isolation: shared
+vars:
+  t: "e2e-${uniq}-rsia"
+steps:
+  - name: bagian _action, _doc_before_save, _original_modified tanpa modified klien
+    request:
+      method: POST
+      path: /api/resource/KT Series
+      json:
+        naming_series: "${t}a-._action.-._doc_before_save.-._original_modified.-"
+        title: "${t}-1"
+    expect_same: [status, body]
+    capture: { n1: body.data.name }
+
+  - name: _original_modified dari modified kiriman klien
+    request:
+      method: POST
+      path: /api/resource/KT Series
+      json:
+        naming_series: "${t}b-._original_modified.-"
+        title: "${t}-2"
+        modified: "2020-01-02 03:04:05"
+    expect_same: [status, body]
+    capture: { n2: body.data.name }
+
+  - name: key klien _original_modified ditimpa set_user_and_timestamp
+    request:
+      method: POST
+      path: /api/resource/KT Series
+      json:
+        naming_series: "${t}c-._original_modified.-._action.-"
+        title: "${t}-3"
+        _original_modified: cli
+    expect_same: [status, body]
+    capture: { n3: body.data.name }
+    db_check:
+      - { table: tabKT Series, where: "title like '${t}-%'", columns: [name, naming_series, title] }
+      - { table: tabSeries, where: "name like '${t}%'" }
+
+  - name: hapus 1
+    request: { method: DELETE, path: "/api/resource/KT Series/${n1}" }
+    expect_same: [status, body]
+
+  - name: hapus 2
+    request: { method: DELETE, path: "/api/resource/KT Series/${n2}" }
+    expect_same: [status, body]
+
+  - name: hapus 3
+    request: { method: DELETE, path: "/api/resource/KT Series/${n3}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Series, where: "title like '${t}-%'", settle: 5000 }
+      - { table: tabSeries, where: "name like '${t}%'" }
