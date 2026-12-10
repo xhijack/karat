@@ -78,9 +78,36 @@ const PY_JSON_DUMPS: Style = Style {
     float: FloatStyle::PyRepr,
 };
 
-/// `frappe.utils.orjson_dumps(obj, default=json_handler)`: encoder respons API dan boot.
+/// Kontainer bersarang terdalam yang masih diterima `orjson.dumps` (orjson 3.11.9, `RECURSION_LIMIT`): diukur di
+/// oracle 11 Des 2026, `{"a": [[...253 list...]]}` (254 kontainer) lolos, satu tingkat lagi `JSONEncodeError:
+/// Recursion limit reached`.
+pub const ORJSON_DUMPS_MAX_DEPTH: usize = 254;
+
+/// `frappe.utils.orjson_dumps(obj, default=json_handler)`: encoder respons API dan boot. `orjson.JSONEncodeError`
+/// (nilai lebih dalam dari [`ORJSON_DUMPS_MAX_DEPTH`]) jatuh ke `json.dumps(obj, default=default)` seperti
+/// `utils/data.py:orjson_dumps` (temuan review L1d-32): `", "`/`": "`, `ensure_ascii`, `repr` float Python.
 pub fn orjson_dumps(v: &Json) -> String {
+    if exceeds_depth(v, ORJSON_DUMPS_MAX_DEPTH) {
+        return encode(v, PY_JSON_DUMPS);
+    }
     encode(v, ORJSON)
+}
+
+/// Nilai memuat kontainer (list/dict) bersarang lebih dari `max` tingkat (dipindai iteratif).
+fn exceeds_depth(v: &Json, max: usize) -> bool {
+    let mut stack: Vec<(&Json, usize)> = vec![(v, 0)];
+    while let Some((v, depth)) = stack.pop() {
+        let children: Box<dyn Iterator<Item = &Json>> = match v {
+            Json::Array(a) => Box::new(a.iter()),
+            Json::Object(m) => Box::new(m.values()),
+            _ => continue,
+        };
+        if depth + 1 > max {
+            return true;
+        }
+        stack.extend(children.map(|c| (c, depth + 1)));
+    }
+    false
 }
 
 /// `frappe.as_json(obj, indent=None, separators=(",", ":"))`: key terurut, kompak, `ensure_ascii`.
@@ -625,6 +652,27 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use serde_json::json;
+
+    fn nest(n: usize) -> Json {
+        (0..n).fold(json!(1), |v, _| json!([v]))
+    }
+
+    /// Temuan review L1d-32: `orjson.dumps` gagal mulai kontainer ke-255, lalu `utils/data.py:orjson_dumps` memakai
+    /// `json.dumps` (oracle: `{"data": {"t": "\u00e9", "r": 1e-07, ...}}`).
+    #[test]
+    fn orjson_dumps_fallback_json_dumps() {
+        let ok = json!({"a": nest(253)});
+        assert!(!orjson_dumps(&ok).contains(' '));
+        assert_eq!(orjson_dumps(&nest(254)), encode(&nest(254), ORJSON));
+        let deep = json!({"data": {"t": "é", "r": 1e-7, "x": nest(3), "n": null, "b": true, "d": nest(253)}});
+        let out = orjson_dumps(&deep);
+        assert!(
+            out.starts_with(r#"{"data": {"t": "\u00e9", "r": 1e-07, "x": [[[1]]], "n": null, "b": true, "d": [["#),
+            "{out}"
+        );
+        assert_eq!(out, py_json_dumps(&deep));
+        assert_eq!(orjson_dumps(&nest(255)), py_json_dumps(&nest(255)));
+    }
 
     /// L1d-23: literal integer `-0` = int 0 (oracle: `orjson.loads(b'-0')` dan `json.loads('-0')` -> 0), `-0.0` tetap
     /// float; teks dalam string dan posisi error tidak berubah.

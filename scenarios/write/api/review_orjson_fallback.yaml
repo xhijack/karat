@@ -1,0 +1,47 @@
+# Temuan review L1d-32 (K30, FR-API-1; tahap S24). `frappe/utils/data.py:orjson_dumps` menangkap
+# `orjson.JSONEncodeError` (orjson 3.11.9: lebih dari 254 kontainer bersarang) lalu memakai `json.dumps(obj,
+# default=default)`: pemisah `", "`/`": "`, `ensure_ascii`, `repr` float. `Document.as_dict` menggemakan
+# `__run_link_triggers` yang truthy, jadi body REST v1 `{"data": {..., "__run_link_triggers": <253 list>}}` (255
+# kontainer) dikirim gaya `json.dumps`; 252 list (254 kontainer) tetap kompak. Hasil parse JSON sama, jadi
+# `headers.content-length` yang membedakan (body sedalam itu tidak di-parse runner, nama diambil lewat list).
+# KT Simple baru dihapus di akhir.
+name: write/api/review_orjson_fallback
+as: Administrator
+milestone: M3
+isolation: shared
+vars:
+  t: "e2e-${uniq}-rof"
+steps:
+  - name: v1 create dengan __run_link_triggers 253 tingkat (json.dumps)
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      body: '{"title": "${t}-1", "__run_link_triggers": [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}'
+      headers: { Content-Type: application/json }
+    expect_same: [status, headers.content-type, headers.content-length]
+
+  - name: v1 create dengan __run_link_triggers 252 tingkat (orjson kompak)
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      body: '{"title": "${t}-2", "__run_link_triggers": [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}'
+      headers: { Content-Type: application/json }
+    expect_same: [status, headers.content-type, headers.content-length]
+
+  - name: nama dokumen baru
+    request:
+      method: GET
+      path: /api/resource/KT Simple
+      query: { filters: '[["title", "like", "${t}-%"]]', fields: '["name", "title"]', order_by: "title asc" }
+    expect_same: [status, body]
+    capture: { n1: "body.data[0].name", n2: "body.data[1].name" }
+
+  - name: hapus 1
+    request: { method: DELETE, path: "/api/resource/KT Simple/${n1}" }
+    expect_same: [status, body]
+
+  - name: hapus 2
+    request: { method: DELETE, path: "/api/resource/KT Simple/${n2}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "title like '${t}-%'", settle: 5000 }
