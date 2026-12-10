@@ -583,3 +583,55 @@ orchestrator atas delegasi user 8 Desember 2026, berlaku final untuk M3.
 - Status "M3 selesai" (`9f4ee45`, report `a18a5ea`) tetap berlaku: tujuh butir acceptance lulus di CI.
 - Bila Gerbang 5 menemukan butir acceptance yang gagal, status `CLAUDE.md` diturunkan menjadi "sedang ditutup" sampai
   lulus lagi.
+
+## Adendum orchestrator 5: putaran 3 review L1 dan normalizer nama hash (11 Desember 2026)
+
+### K28. Sisa cakupan review L1 diperiksa sebelum M4
+
+- Pertanyaan `docs/m3/report.md` bagian 12 butir 7 diputuskan orchestrator atas delegasi user 8 Desember: opsi
+  pertama, putaran ketiga sebelum M4.
+- Alasan: putaran 1 dan 2 gelombang 5 sama-sama menemukan cacat nyata (13 lalu 11), jadi review L1 belum konvergen.
+  Sisa daftar periksa 35 butir: L1a 8, L1b 7, L1c 7, L1d 7, L1e 6.
+- Putaran 3 dibatasi pada butir sisa per sub-lensa, dengan daftar `checked`/`unchecked` wajib dan verifikasi skeptis
+  seperti K25. Butir yang ternyata di luar jalur tulis M3 atau sudah diperiksa sub-lensa lain dicatat beserta alasan dan
+  rujukannya, tidak dilewati diam-diam.
+- Putaran 4 per sub-lensa hanya dijalankan bila putaran 3 menghasilkan temuan terkonfirmasi dan masih ada butir yang
+  belum diperiksa.
+
+### K29. Nondeterminisme normalizer nama hash diperbaiki sebelum M4
+
+- Temuan integrasi Gerbang 5 G5-INT-2 (report bagian 11) ikut menggagalkan 2 dari 5 run CI Gerbang 5 (`c6a2beb`,
+  `8e7d349`). CI yang gagal acak melemahkan definition of done (CI hijau untuk HEAD) selama M4, jadi perbaikannya tidak
+  ditunda ke pemilik harness M4.
+- S23 mengubah `crates/karat-difftest` mengikuti usul report bagian 11: token 10 karakter base32hex tanpa huruf atau
+  tanpa angka dikenali sebagai hash hanya dengan bukti struktur, bukan sekadar beda di posisi yang sama.
+- Uji wajib:
+  - kegagalan `c6a2beb` (`desk/savedocs_errors`) dan `8e7d349` (`write/validate/mandatory`) direproduksi sebagai uji
+    regresi;
+  - angka 10 digit asli (epoch, `_version_number`) dan kata biasa 10 huruf `a-v` tetap dibandingkan literal;
+  - beda nyata di posisi nama hash tetap terdeteksi, dan pemetaan `<Hn>` antarlangkah tetap konsisten.
+- S23 berjalan paralel dengan review putaran 3. Review hanya membaca; S23 hanya menulis `crates/karat-difftest` dan
+  bagian normalisasi `docs/difftest.md`, dan tidak menjalankan uji berpemulihan.
+
+### K30. Perbaikan putaran 3
+
+- S24 satu-satunya agen penulis setelah S23 selesai, dengan alur K26.
+- Pelajaran pelanggaran S22 (report bagian 7): skenario baru yang dijalankan terhadap oracle hidup tanpa pemulihan
+  hanya boleh menyisipkan DocType yang penamaannya tidak menyentuh `tabSeries` atau sequence (hash, Prompt, `field:`,
+  UUID). DocType ber-`format:` dengan `#`, `naming_series:`, atau autoincrement hanya boleh di skenario
+  `isolation: reset`, yang diverifikasi Gerbang 6.
+
+### K31. Gerbang 6
+
+- Tugasnya sama dengan K26, dengan tambahan:
+  - `scripts/ci.sh full` gerbang M3 untuk HEAD final dijalankan tiga kali berturut-turut tanpa perubahan, dan ketiganya
+    wajib lulus. Kegagalan karena harness diperbaiki setia tanpa melonggarkan perbandingan, lalu ketiga run diulang.
+  - `docs/m3/report.md`:
+    - bagian 7: putaran 3 dan S23;
+    - bagian 10: baris CI `d0b2e03` dan run baru;
+    - bagian 11: G5-INT-2 ditutup bila tiga run lulus;
+    - bagian 12: butir 7 ditandai diputuskan (K28).
+  - `CLAUDE.md`: "sisa cakupan review L1" dihapus dari daftar yang menunggu user.
+  - Pembersihan mencakup user MariaDB lama milestone sebelumnya (`karat_m2*`, `karat_r*`, `karat_s*`, `karat_fx`) yang
+    tidak punya database bernama sama.
+- Status "M3 selesai" tetap kecuali ada butir acceptance yang gagal (K27).

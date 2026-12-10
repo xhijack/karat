@@ -305,3 +305,12 @@ S22	scenarios/write/*	K26: file baru review_*.yaml dan langkah tambahan pada ske
 S22	docs/deviations.md	K26: hanya baris DEV baru/berubah karena perbaikan
 S22	docs/stubs.md	K26: hanya baris yang dirujuk temuan (himpunan ID tertutup)
 G5	*	Gerbang 5 (K26): integrasi, ci full M3, report.md bagian 7, CHANGELOG, CLAUDE.md, pembersihan
+
+# --- Gelombang 6 (Adendum orchestrator 5, K28-K31): putaran 3 L1 dan normalizer nama hash ---
+S23	crates/karat-difftest/*	K29: pengenalan nama hash berbukti struktur di normalizer (G5-INT-2) dan ujinya
+S23	docs/difftest.md	K29: hanya bagian normalisasi nama hash
+S24	crates/*	K30: perbaikan temuan L1 putaran 3 (satu-satunya agen penulis setelah S23 selesai)
+S24	scenarios/write/*	K30: file baru review_*.yaml dan langkah tambahan pada skenario yang dirujuk temuan
+S24	docs/deviations.md	K30: hanya baris DEV baru/berubah karena perbaikan
+S24	docs/stubs.md	K30: hanya baris yang dirujuk temuan (himpunan ID tertutup)
+G6	*	Gerbang 6 (K31): integrasi, ci full M3 tiga kali, report.md, CHANGELOG, CLAUDE.md, pembersihan
