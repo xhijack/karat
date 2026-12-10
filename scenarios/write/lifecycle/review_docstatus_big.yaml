@@ -1,0 +1,58 @@
+# Temuan review L1a-22 (K26, FR-DOC-1, FR-DOC-3, M3-D6; tahap S22). `frappe/model/docstatus.py:DocStatus` subkelas
+# `int` tanpa batas, jadi `set_docstatus` menerima `DocStatus(10**20)` dan `ValidationError(("Invalid docstatus",
+# n))` baru dilempar `check_docstatus_transition` di dalam `check_if_latest`. `model/document.py:_save`: modified
+# usang -> TimestampMismatchError lebih dulu; nama tidak ada -> DoesNotExistError lebih dulu. Body JSON mentah
+# supaya angka besar tidak dinormalkan. KT Simple baru (v2 ber-`name`) dihapus di akhir.
+name: write/lifecycle/review_docstatus_big
+as: Administrator
+milestone: M3
+isolation: shared
+vars:
+  t: "e2e-${uniq}-rdb"
+steps:
+  - name: KT Simple baru
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-1", title: "${t}-1" }
+    expect_same: [status, body]
+
+  - name: save modified usang dan docstatus teks besar (TimestampMismatchError)
+    request:
+      method: POST
+      path: /api/method/frappe.client.save
+      body: '{"doc": {"doctype": "KT Simple", "name": "${t}-1", "modified": "2000-01-01 00:00:00", "title": "${t}-x", "docstatus": "99999999999999999999"}}'
+      headers: { Content-Type: application/json }
+    expect_same: [status, body]
+
+  - name: save nama tidak ada dan docstatus besar (DoesNotExistError)
+    request:
+      method: POST
+      path: /api/method/frappe.client.save
+      body: '{"doc": {"doctype": "KT Simple", "name": "${t}-none", "modified": "2000-01-01 00:00:00", "title": "${t}-y", "docstatus": 18446744073709551615}}'
+      headers: { Content-Type: application/json }
+    expect_same: [status, body]
+
+  - name: save modified benar dan docstatus besar (Invalid docstatus dari transisi)
+    request:
+      method: POST
+      path: /api/method/frappe.client.save
+      body: '{"doc": {"doctype": "KT Simple", "name": "${t}-1", "title": "${t}-z", "docstatus": "99999999999999999999"}}'
+      headers: { Content-Type: application/json }
+    expect_same: [status, body]
+
+  - name: insert docstatus 1e20 (Invalid docstatus dari transisi insert)
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      body: '{"doc": {"doctype": "KT Simple", "title": "${t}-2", "docstatus": 1e20}}'
+      headers: { Content-Type: application/json }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "title like '${t}-%'", columns: [name, title, docstatus] }
+
+  - name: hapus KT Simple
+    request: { method: DELETE, path: "/api/resource/KT Simple/${t}-1" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "title like '${t}-%'", settle: 5000 }

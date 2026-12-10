@@ -18,7 +18,7 @@ use crate::{
 };
 use karat_core::after_commit::{AfterCommit, Realtime};
 use karat_core::messages::MsgPrint;
-use karat_core::pyrepr::{PyArg, py_float_repr, py_str_exc_args};
+use karat_core::pyrepr::{PyArg, py_float_repr, py_repr_str, py_str_exc_args};
 use karat_core::{Ctx, Document, ExcType, FrappeError, FrappeResult, Value};
 use serde_json::{Map, Value as Json, json};
 
@@ -148,20 +148,29 @@ fn docstatus_of(doc: &Document) -> FrappeResult<i64> {
 }
 
 /// `Document.set_docstatus()`: properti `docstatus` menormalkan nilainya ke int, lalu disalin ke semua child.
+/// `DocStatus` subkelas `int` tak terbatas, jadi nilai di luar i64 lolos di sini (nilai klien dibiarkan, child
+/// mendapat nilai yang sama) dan `ValidationError(("Invalid docstatus", n))` baru dilempar
+/// `check_docstatus_transition`, setelah `check_permission` dan pemuatan `check_if_latest` (temuan review L1a-22).
 fn set_docstatus(st: &mut DocState) -> FrappeResult<()> {
-    let d = docstatus_of(&st.doc)?;
-    st.doc.set("docstatus", Value::Int(d));
-    child::set_children_docstatus(st, d);
+    let raw = st.doc.get("docstatus").cloned().unwrap_or(Value::Null);
+    match docstatus::docstatus_value(&raw)? {
+        Ok(d) => {
+            st.doc.set("docstatus", Value::Int(d));
+            child::set_children_docstatus(st, Value::Int(d));
+        }
+        Err(_) => child::set_children_docstatus(st, raw),
+    }
     Ok(())
 }
 
-/// `Document.check_docstatus_transition(to_docstatus)` (`document.py` 1394–1432).
+/// `Document.check_docstatus_transition(to_docstatus)` (`document.py` 1394–1432). Cabang `to_docstatus ==
+/// CANCELLED` tidak membaca `self.docstatus`, jadi docstatus di luar i64 baru gagal di cabang 0/1.
 async fn check_docstatus_transition(ctx: &mut Ctx, st: &mut DocState, to: i64) -> FrappeResult<()> {
     shadow::reach(st, "check_docstatus_transition")?;
     if docstatus::transition_is_noop(to) {
         return Ok(());
     }
-    let current = docstatus_of(&st.doc)?;
+    let current = if to == 2 { 0 } else { docstatus_of(&st.doc)? };
     let (action, ptype) = docstatus::transition(to, current)?;
     st.action = Some(action);
     if let Some(ptype) = ptype {
@@ -240,8 +249,19 @@ pub(crate) async fn check_if_latest(ctx: &mut Ctx, st: &mut DocState) -> FrappeR
     if !st.meta().issingle() && !discard {
         let prev = docstatus_of(&previous)?;
         check_docstatus_transition(ctx, st, prev).await?;
+    } else if st.meta().issingle() && !discard && docstatus_big(&st.doc)?.is_some() {
+        // STUB S-DOC-20: docstatus di luar i64 pada Single (tanpa `check_docstatus_transition`, upstream menulis
+        // `DocStatus` tak terbatas itu ke tabSingles).
+        return Err(FrappeError::not_implemented(
+            "docstatus di luar i64 pada Single",
+        ));
     }
     Ok(())
+}
+
+/// Digit `docstatus` int Python di luar i64 (lihat [`set_docstatus`]), `None` untuk nilai dalam i64.
+fn docstatus_big(doc: &Document) -> FrappeResult<Option<String>> {
+    Ok(docstatus::docstatus_value(doc.get("docstatus").unwrap_or(&Value::Null))?.err())
 }
 
 /// `a != b` untuk hasil `get_datetime`: naive vs aware tidak pernah sama.
@@ -847,14 +867,16 @@ pub async fn discard(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     check_if_locked();
     set_user_and_timestamp(ctx, st)?;
     check_if_latest(ctx, st).await?;
-    let ds = docstatus_of(&st.doc)?;
-    if ds != 0 {
+    let ds = docstatus::docstatus_value(st.doc.get("docstatus").unwrap_or(&Value::Null))?;
+    if ds != Ok(0) {
+        let msg = "Only draft documents can be discarded";
         return Err(FrappeError::new(
             ExcType::ValidationError,
-            py_str_exc_args(&[
-                PyArg::from("Only draft documents can be discarded"),
-                PyArg::from(ds),
-            ]),
+            match ds {
+                Ok(n) => py_str_exc_args(&[PyArg::from(msg), PyArg::from(n)]),
+                // `DocStatus` di luar i64: repr int Python = digitnya.
+                Err(digits) => format!("({}, {digits})", py_repr_str(msg)),
+            },
         ));
     }
     if !st.flags.ignore_permissions {

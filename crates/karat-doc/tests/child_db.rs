@@ -74,7 +74,7 @@ async fn insert(ctx: &mut Ctx, st: &mut DocState, ts: &str) {
     st.doc.set("owner", Value::from("Administrator"));
     st.doc.set("modified_by", Value::from("Administrator"));
     child::set_children_user_and_timestamp(st);
-    child::set_children_docstatus(st, 0);
+    child::set_children_docstatus(st, Value::Int(0));
     karat_doc::db::db_insert(ctx, &mut st.doc, &meta)
         .await
         .unwrap();

@@ -398,12 +398,12 @@ pub fn set_children_user_and_timestamp(st: &mut DocState) {
 }
 
 /// Bagian child `Document.set_docstatus()`: `docstatus` induk (sudah dinormalkan `DocStatus`) ke semua baris.
-pub fn set_children_docstatus(st: &mut DocState, docstatus: i64) {
+pub fn set_children_docstatus(st: &mut DocState, docstatus: Value) {
     let Ok(fields) = table_metas(&st.metas) else {
         return;
     };
     for row in all_children_mut(&mut st.doc, &fields) {
-        row.set("docstatus", Value::Int(docstatus));
+        row.set("docstatus", docstatus.clone());
     }
 }
 
@@ -903,7 +903,7 @@ mod tests {
         st.doc.set("modified_by", Value::from("u@x"));
         set_parent_in_children(&mut st);
         set_children_user_and_timestamp(&mut st);
-        set_children_docstatus(&mut st, 1);
+        set_children_docstatus(&mut st, Value::Int(1));
         let rows = &st.doc.children["items"];
         assert_eq!(rows[0].get("parent"), Some(&Value::from("final")));
         assert_eq!(rows[0].get("owner"), Some(&Value::from("Administrator")));

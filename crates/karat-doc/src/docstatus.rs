@@ -17,24 +17,35 @@ use karat_core::pyrepr::{PyArg, py_repr_str, py_str_exc_args};
 use karat_core::{Ctx, DocMeta, Document, ExcType, FrappeError, FrappeResult, Value};
 use serde_json::Value as Json;
 
-/// `DocStatus(value or 0)` dengan semantik `int()` Python (M3-D6).
+/// `DocStatus(value or 0)` dengan semantik `int()` Python (M3-D6). Int di luar i64 (`DocStatus` subkelas `int` tak
+/// terbatas) menjadi `ValidationError(("Invalid docstatus", n))`, hasil akhir yang sama dengan
+/// `check_docstatus_transition`; jalur simpan memakai [`docstatus_value`] supaya error itu muncul di tempat upstream.
 pub fn docstatus_from_value(v: &Value) -> FrappeResult<i64> {
+    docstatus_value(v)?.map_err(|digits| invalid_docstatus_big(&digits))
+}
+
+/// `DocStatus(value or 0)`: `Ok(Ok(n))` untuk int dalam i64, `Ok(Err(digit))` untuk int Python di luar i64 (teks
+/// desimal bertanda, mis. `int("99999999999999999999")` atau `int(1e20)`), `Err` untuk `TypeError`/`ValueError`
+/// koersi (temuan review L1a-22: `DocStatus(10**20)` lolos `set_docstatus`; `Invalid docstatus` baru dilempar
+/// `check_docstatus_transition`).
+pub fn docstatus_value(v: &Value) -> FrappeResult<Result<i64, String>> {
     if !crate::pyval::truthy(v) {
         // `value or 0`.
-        return Ok(0);
+        return Ok(Ok(0));
     }
     match v {
-        Value::Int(i) => Ok(*i),
+        Value::Int(i) => Ok(Ok(*i)),
         Value::Float(f) => float_to_int(*f),
         Value::Str(s) | Value::Json(Json::String(s)) => int_from_str(s),
-        Value::Json(Json::Bool(b)) => Ok(i64::from(*b)),
-        Value::Json(Json::Number(n)) => match n.as_i64() {
-            Some(i) => Ok(i),
-            None => float_to_int(n.as_f64().unwrap_or(0.0)),
+        Value::Json(Json::Bool(b)) => Ok(Ok(i64::from(*b))),
+        Value::Json(Json::Number(n)) => match (n.as_i64(), n.as_u64()) {
+            (Some(i), _) => Ok(Ok(i)),
+            (None, Some(u)) => Ok(Err(u.to_string())),
+            (None, None) => float_to_int(n.as_f64().unwrap_or(0.0)),
         },
         Value::Json(Json::Array(_)) => Err(type_error("list")),
         Value::Json(Json::Object(_)) => Err(type_error("dict")),
-        Value::Json(Json::Null) | Value::Null => Ok(0),
+        Value::Json(Json::Null) | Value::Null => Ok(Ok(0)),
         Value::Date(_) => Err(type_error("datetime.date")),
         Value::Datetime(_) => Err(type_error("datetime.datetime")),
         Value::Time(_) => Err(type_error("datetime.timedelta")),
@@ -50,26 +61,32 @@ fn type_error(tp: &str) -> FrappeError {
     )
 }
 
-/// `int(float)`: dipotong ke arah nol.
-fn float_to_int(f: f64) -> FrappeResult<i64> {
+/// `int(float)`: dipotong ke arah nol; di luar i64 menjadi teks digit int Python (`{:.0}` = nilai tepat double).
+fn float_to_int(f: f64) -> FrappeResult<Result<i64, String>> {
     if f.is_nan() {
         return Err(FrappeError::new(
             ExcType::ValueError,
             "cannot convert float NaN to integer",
         ));
     }
+    if f.is_infinite() {
+        return Err(FrappeError::new(
+            ExcType::OverflowError,
+            "cannot convert float infinity to integer",
+        ));
+    }
     let t = f.trunc();
-    if t.is_infinite() || t.abs() >= 9.223_372_036_854_776e18 {
-        return Err(invalid_docstatus_big(&format!("{t:.0}")));
+    if t.abs() >= 9.223_372_036_854_776e18 {
+        return Ok(Err(format!("{t:.0}")));
     }
     // Rentang sudah diperiksa di atas.
     #[allow(clippy::cast_possible_truncation)]
-    Ok(t as i64)
+    Ok(Ok(t as i64))
 }
 
-/// Nilai di luar i64 tidak pernah 0/1/2, jadi berakhir di `ValidationError(("Invalid docstatus", n))`; Karat
-/// melemparnya saat koersi (urutan lain upstream tidak terlihat untuk nilai ini).
-fn invalid_docstatus_big(digits: &str) -> FrappeError {
+/// Nilai di luar i64 tidak pernah 0/1/2, jadi `check_docstatus_transition` berakhir di
+/// `ValidationError(("Invalid docstatus", n))` (repr tuple, `n` digit int Python).
+pub fn invalid_docstatus_big(digits: &str) -> FrappeError {
     FrappeError::new(
         ExcType::ValidationError,
         format!("('Invalid docstatus', {digits})"),
@@ -81,7 +98,7 @@ fn invalid_docstatus_big(digits: &str) -> FrappeError {
 /// Unicode kategori Nd menjadi digit ASCII, spasi Unicode non-ASCII menjadi `' '`, karakter non-ASCII lain tidak
 /// sah), lalu `PyLong_FromString`: spasi ASCII `\t\n\v\f\r ` di tepi dibuang, satu tanda opsional, digit dengan `_`
 /// tunggal di antara digit. Pesan `ValueError` memakai repr teks **asli** dipotong 200 karakter (`%.200R`).
-fn int_from_str(s: &str) -> FrappeResult<i64> {
+fn int_from_str(s: &str) -> FrappeResult<Result<i64, String>> {
     let invalid = || {
         FrappeError::new(
             ExcType::ValueError,
@@ -119,9 +136,10 @@ fn int_from_str(s: &str) -> FrappeResult<i64> {
     } else {
         text.to_owned()
     };
-    signed
-        .parse::<i64>()
-        .map_err(|_| invalid_docstatus_big(&signed))
+    Ok(match signed.parse::<i64>() {
+        Ok(n) => Ok(n),
+        Err(_) => Err(signed),
+    })
 }
 
 /// `frappe.ValidationError(_("Invalid docstatus"), self.docstatus)`: dua argumen, jadi `str(exc)` berupa repr tuple
@@ -296,6 +314,37 @@ pub async fn validate_update_after_submit(ctx: &mut Ctx, st: &DocState) -> Frapp
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// L1a-22: `DocStatus` tak terbatas; nilai di luar i64 dikembalikan sebagai digit int Python, bukan error.
+    #[test]
+    fn docstatus_di_luar_i64_ditunda() {
+        let big = |v: Value| docstatus_value(&v).map_err(|e| e.exc);
+        assert_eq!(
+            big(Value::from("99999999999999999999")),
+            Ok(Err("99999999999999999999".into()))
+        );
+        assert_eq!(
+            big(Value::from("-99999999999999999999")),
+            Ok(Err("-99999999999999999999".into()))
+        );
+        assert_eq!(
+            big(Value::Float(1e20)),
+            Ok(Err("100000000000000000000".into()))
+        );
+        assert_eq!(
+            big(Value::Json(json!(18_446_744_073_709_551_615_u64))),
+            Ok(Err("18446744073709551615".into()))
+        );
+        assert_eq!(big(Value::from("3")), Ok(Ok(3)));
+        assert_eq!(
+            big(Value::Float(f64::INFINITY)),
+            Err(ExcType::OverflowError)
+        );
+        assert_eq!(
+            invalid_docstatus_big("100000000000000000000").message,
+            "('Invalid docstatus', 100000000000000000000)"
+        );
+    }
 
     /// L1b-22: pesan UAS memakai `str(dict)` Python (repr), juga untuk teks non-ASCII yang `isprintable`.
     #[test]
