@@ -1,0 +1,120 @@
+# Transisi `docstatus` ilegal lewat `frappe.client` oleh user terbatas (acceptance M3 butir 2, K20; FR-API-3,
+# FR-DOC-3). Upstream `frappe/client.py`: `insert` (`insert_doc`), `save` (`get_doc(dict).save()`), `submit`
+# (`get_doc(dict).submit()` -> `_submit`), `cancel` (`get_doc(doctype, name).cancel()` -> `_cancel`), `set_value`
+# (`get_doc` + `update` + `save`) sampai ke `model/document.py:check_docstatus_transition`
+# (`DocstatusTransitionError` 0 -> 2 dan 1 -> 0, "Cannot edit cancelled document") dan
+# `validate_update_after_submit` (`UpdateAfterSubmitError`). Administrator sudah di `write/client/save_submit` dan
+# `write/delete/submit_cancel_amend_delete`. Sesi `user_limited` (KT User: submit/cancel KT Ref Doc, autoname hash).
+name: write/errors/docstatus_client
+as: user_limited@example.com
+milestone: M3
+vars:
+  t: "e2e-${uniq}-edsc"
+steps:
+  - name: insert docstatus 2 (417 DocstatusTransitionError)
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc: { doctype: KT Ref Doc, title: "${t}-batal", docstatus: 2 }
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc, where: "title = '${t}-batal'" }
+
+  - name: siapkan draft
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc: { doctype: KT Ref Doc, title: "${t}" }
+    expect_same: [status, body]
+    capture: { r: body.message.name, c: body.message.creation, m: body.message.modified }
+
+  - name: cancel atas draft (417)
+    request:
+      method: POST
+      path: /api/method/frappe.client.cancel
+      json: { doctype: KT Ref Doc, name: "${r}" }
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${r}'", columns: [name, title, docstatus, modified] }
+
+  - name: save docstatus 2 atas draft (417)
+    request:
+      method: POST
+      path: /api/method/frappe.client.save
+      json:
+        doc: { doctype: KT Ref Doc, name: "${r}", title: "${t}", docstatus: 2, modified: "${m}", creation: "${c}", owner: user_limited@example.com }
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${r}'", columns: [name, title, docstatus, modified] }
+
+  - name: submit
+    request:
+      method: POST
+      path: /api/method/frappe.client.submit
+      json:
+        doc: { doctype: KT Ref Doc, name: "${r}", title: "${t}", modified: "${m}", creation: "${c}", owner: user_limited@example.com }
+    expect_same: [status, body, raw]
+    capture: { m2: body.message.modified }
+
+  - name: save docstatus 0 atas submitted (417)
+    request:
+      method: POST
+      path: /api/method/frappe.client.save
+      json:
+        doc: { doctype: KT Ref Doc, name: "${r}", title: "${t}", docstatus: 0, modified: "${m2}", creation: "${c}", owner: user_limited@example.com }
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${r}'", columns: [name, title, docstatus, modified] }
+
+  - name: set_value title atas submitted (417 UpdateAfterSubmitError)
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: KT Ref Doc, name: "${r}", fieldname: title, value: "${t}-ubah" }
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${r}'", columns: [name, title, docstatus, modified] }
+
+  - name: cancel
+    request:
+      method: POST
+      path: /api/method/frappe.client.cancel
+      form: { doctype: KT Ref Doc, name: "${r}" }
+    expect_same: [status, body, raw]
+    capture: { m3: body.message.modified }
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${r}'", columns: [name, title, docstatus, modified] }
+
+  - name: cancel ulang (417)
+    request:
+      method: POST
+      path: /api/method/frappe.client.cancel
+      json: { doctype: KT Ref Doc, name: "${r}" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: submit atas cancelled (417)
+    request:
+      method: POST
+      path: /api/method/frappe.client.submit
+      json:
+        doc: { doctype: KT Ref Doc, name: "${r}", title: "${t}", docstatus: 2, modified: "${m3}", creation: "${c}", owner: user_limited@example.com }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: save docstatus 1 atas cancelled (417)
+    request:
+      method: POST
+      path: /api/method/frappe.client.save
+      json:
+        doc: { doctype: KT Ref Doc, name: "${r}", title: "${t}", docstatus: 1, modified: "${m3}", creation: "${c}", owner: user_limited@example.com }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: set_value title atas cancelled (417)
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      form: { doctype: KT Ref Doc, name: "${r}", fieldname: title, value: "${t}-ubah" }
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${r}'", columns: [name, title, docstatus, modified] }

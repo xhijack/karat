@@ -1,0 +1,124 @@
+# Transisi `docstatus` ilegal lewat REST v2 oleh user terbatas (acceptance M3 butir 2, K20; FR-API-2, FR-DOC-3).
+# Upstream `frappe/api/v2.py:create_doc`/`update_doc` (`doc.update(data)` + `save()`) dan `api/v2.py:run_doc_method`
+# (`/method/<m>`: `submit`/`cancel`/`discard` whitelisted) sampai ke `model/document.py`:
+# `check_docstatus_transition` (insert 2 dan 0 -> 2 `DocstatusTransitionError` "Cannot change docstatus from 0
+# (Draft) to 2 (Cancelled)", 1 -> 0 "… from 1 (Submitted) to 0 (Draft)", dokumen batal "Cannot edit cancelled
+# document", nilai lain `ValidationError("Invalid docstatus")`), `Document.discard` ("Only draft documents can be
+# discarded"), dan `validate_update_after_submit` (`UpdateAfterSubmitError`). Administrator sudah di
+# `write/api/doc_method`. Sesi `user_limited` (KT User: create/write/submit/cancel/amend KT Ref Doc, autoname hash).
+name: write/errors/docstatus_v2
+as: user_limited@example.com
+milestone: M3
+headers: { Accept: application/json }
+vars:
+  t: "e2e-${uniq}-edsv"
+steps:
+  - name: POST docstatus 2 (417 DocstatusTransitionError)
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json: { title: "${t}-batal", docstatus: 2 }
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc, where: "title = '${t}-batal'" }
+
+  - name: POST docstatus 3 (417 Invalid docstatus)
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json: { title: "${t}-tiga", docstatus: 3 }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: POST draft
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json: { title: "${t}" }
+    expect_same: [status, body, raw]
+    capture: { r: body.data.name }
+
+  - name: PATCH docstatus 2 atas draft (417)
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Ref Doc/${r}
+      json: { docstatus: 2 }
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${r}'", columns: [name, title, docstatus, modified] }
+
+  - name: method cancel atas draft (417)
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc/${r}/method/cancel
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${r}'", columns: [name, title, docstatus, modified] }
+
+  - name: PATCH docstatus 1 menjadi submit
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Ref Doc/${r}
+      json: { docstatus: 1 }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${r}'", columns: [name, title, docstatus, modified] }
+
+  - name: PATCH docstatus 0 atas submitted (417)
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Ref Doc/${r}
+      json: { docstatus: 0 }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: PATCH title atas submitted (417 UpdateAfterSubmitError)
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Ref Doc/${r}
+      json: { title: "${t}-ubah" }
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${r}'", columns: [name, title, docstatus, modified] }
+
+  - name: method discard atas submitted (417)
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc/${r}/method/discard
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${r}'", columns: [name, title, docstatus, modified] }
+
+  - name: method cancel
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc/${r}/method/cancel
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${r}'", columns: [name, title, docstatus, modified] }
+
+  - name: PATCH title atas cancelled (417 Cannot edit cancelled document)
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Ref Doc/${r}
+      json: { title: "${t}-ubah" }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: PATCH docstatus 1 atas cancelled (417)
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Ref Doc/${r}
+      json: { docstatus: 1 }
+    expect_same: [status, error_shape, body, raw]
+
+  - name: method cancel ulang (417)
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc/${r}/method/cancel
+    expect_same: [status, error_shape, body, raw]
+
+  - name: method submit atas cancelled (417)
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc/${r}/method/submit
+    expect_same: [status, error_shape, body, raw]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${r}'", columns: [name, title, docstatus, modified] }
