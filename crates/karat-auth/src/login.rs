@@ -10,7 +10,8 @@ use crate::session::{self, Session};
 use crate::user::{self, Password, UserInfo};
 use crate::{csrf, feed, home, hooks, lang};
 use karat_core::cookies::SetCookie;
-use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, GUEST, Value};
+use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, GUEST, Value};
+use karat_http::{Args, Atom, MethodResult, MethodSpec, Param, ParamType, Registry};
 use serde_json::Value as Json;
 
 /// `auth.py:MAX_PASSWORD_SIZE` (code point, `len()` Python).
@@ -611,6 +612,95 @@ pub async fn logout(ctx: &mut Ctx) -> FrappeResult<()> {
     res
 }
 
+/// `frappe/handler.py:web_logout` (`@whitelist(allow_guest=True, methods=["POST"])`): `LoginManager.logout()`,
+/// `frappe.db.commit()`, lalu `frappe.respond_as_web_page(_("Logged Out"), _("You have been successfully logged
+/// out"), indicator_color="green")`; respons halaman `message` dibangun pipeline (`build_response`).
+pub async fn web_logout(ctx: &mut Ctx) -> FrappeResult<()> {
+    logout(ctx).await?;
+    ctx.db.commit_and_chain().await?;
+    karat_http::response::respond_as_web_page(
+        ctx,
+        "Logged Out",
+        "You have been successfully logged out",
+        karat_http::response::WebPageOpts {
+            indicator_color: Some("green".into()),
+            ..karat_http::response::WebPageOpts::default()
+        },
+    );
+    Ok(())
+}
+
+/// `frappe/www/login.py:send_login_link(email: str, redirect_to: str | None = None)`
+/// (`@whitelist(allow_guest=True, methods=["POST"])`, `@rate_limit(limit=get_login_with_email_link_ratelimit,
+/// seconds=3600)`): argumen bertipe sudah divalidasi registry sebelum badan ini (dekorator `whitelist` terluar).
+pub fn send_login_link(ctx: &mut Ctx) -> FrappeError {
+    // STUB S-AUTH-15: POST dijawab D-4 di kedua cabang `login_with_email_link`: dekorator `@rate_limit` (counter
+    // `rl:frappe.www.login.send_login_link:<ip>:3600` naik sebelum badan fungsi, 429 sesudah kuota) belum di-port,
+    // dan cabang hidup mengantre email tautan login (`_send_login_link`).
+    ctx.not_implemented("frappe.www.login.send_login_link (rate_limit dan email tautan login)")
+}
+
+/// `frappe/sessions.py:clear` (`@whitelist()`): `session_obj.update(force=True)` (menulis `tabSessions` dan
+/// commit), `clear_user_cache(user)`, lalu `frappe.response["message"] = _("Cache Cleared")` (fungsi mengembalikan
+/// None).
+pub async fn sessions_clear(ctx: &mut Ctx) -> FrappeResult<()> {
+    crate::update_session(ctx, true).await?;
+    let user = ctx.user.clone();
+    session::clear_user_cache(ctx, &user).await?;
+    ctx.response.insert(
+        "message".into(),
+        serde_json::Value::String("Cache Cleared".into()),
+    );
+    Ok(())
+}
+
+/// `frappe/handler.py:web_logout`: `@whitelist(allow_guest=True, methods=["POST"])`.
+fn web_logout_method<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        web_logout(ctx).await?;
+        Ok(None)
+    })
+}
+
+/// `frappe/www/login.py:send_login_link`: `@whitelist(allow_guest=True, methods=["POST"])`.
+fn send_login_link_method<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move { Err(send_login_link(ctx)) })
+}
+
+/// `frappe/sessions.py:clear`: `@whitelist()`.
+fn sessions_clear_method<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        sessions_clear(ctx).await?;
+        Ok(None)
+    })
+}
+
+/// Daftarkan `frappe.handler.web_logout` (alias `web_logout`), `frappe.www.login.send_login_link`, dan
+/// `frappe.sessions.clear` (FR-API-8, M4-D7). Batas method dan `allow_guest` mengikuti dekorator `@whitelist`
+/// upstream; parameter `send_login_link` divalidasi bertipe (`email: str`, `redirect_to: str | None`) sebelum badan.
+pub fn register_web_methods(reg: &mut Registry) {
+    reg.method(
+        MethodSpec::new("frappe.handler.web_logout", web_logout_method)
+            .methods(&["POST"])
+            .allow_guest(),
+    );
+    // `handler.py:web_logout` ada di globals() handler, jadi `/api/method/web_logout` juga sampai.
+    reg.alias("web_logout", "frappe.handler.web_logout");
+    reg.method(
+        MethodSpec::new("frappe.www.login.send_login_link", send_login_link_method)
+            .methods(&["POST"])
+            .allow_guest()
+            .params(&[
+                Param::required("email", ParamType::Str),
+                Param::with_default("redirect_to", ParamType::Union(&[Atom::Str, Atom::None])),
+            ]),
+    );
+    reg.method(MethodSpec::new(
+        "frappe.sessions.clear",
+        sessions_clear_method,
+    ));
+}
+
 async fn logout_inner(ctx: &mut Ctx, lm: &mut LoginManager) -> FrappeResult<()> {
     let user = ctx.user.clone();
     let lm_user = lm.user.clone().unwrap_or_default();
@@ -632,6 +722,36 @@ async fn logout_inner(ctx: &mut Ctx, lm: &mut LoginManager) -> FrappeResult<()> 
 mod tests {
     use super::*;
     use karat_core::RequestHead;
+
+    #[test]
+    fn spesifikasi_method_web_fr_api_8() {
+        let mut reg = Registry::new();
+        register_web_methods(&mut reg);
+        for path in [
+            "frappe.handler.web_logout",
+            "frappe.www.login.send_login_link",
+        ] {
+            let spec = reg.get(path).unwrap();
+            assert!(spec.allow_guest, "{path}");
+            assert!(spec.methods.allows("POST"), "{path}");
+            for m in ["GET", "PUT", "DELETE", "PATCH", "HEAD", "QUERY"] {
+                assert!(!spec.methods.allows(m), "{path} {m}");
+            }
+        }
+        let link = reg.get("frappe.www.login.send_login_link").unwrap();
+        assert!(link.param("email").is_some() && link.param("redirect_to").is_some());
+        // `@whitelist()` tanpa batas method dan tanpa allow_guest.
+        let clear = reg.get("frappe.sessions.clear").unwrap();
+        assert!(!clear.allow_guest);
+        for m in ["GET", "POST", "PUT", "DELETE"] {
+            assert!(clear.methods.allows(m), "{m}");
+        }
+        // Alias nama pendek `globals()` handler menunjuk spec yang sama.
+        assert_eq!(
+            reg.get("web_logout").unwrap().path,
+            "frappe.handler.web_logout"
+        );
+    }
 
     fn ctx_for(head: RequestHead) -> Option<Ctx> {
         // Ctx butuh Site dengan pool; pool lazy tidak pernah tersambung dalam uji ini.

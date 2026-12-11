@@ -1,0 +1,36 @@
+# `web_logout` untuk System User tanpa token CSRF (sesi belum membuka /desk, jadi `validate_csrf_token` lolos):
+# `delete_session(reason="User Manually Logged Out")` (Activity Log `logout_feed`, `DELETE tabSessions`, commit),
+# `clear_cookies`, `login_as_guest`, lalu halaman `message` "Logged Out" (www.md 2.10, 3.2). Sesudahnya `/desk`
+# 301 ke `/login?redirect-to=%2Fdesk` dengan jar yang sama.
+name: www/web_logout_user
+as: user_perm@example.com
+milestone: M4
+headers:
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+steps:
+  - name: POST web_logout user_perm
+    request: { method: POST, path: /api/method/web_logout }
+    expect_same:
+      - status
+      - raw
+      - headers.content-type
+      - headers.x-page-name
+      - headers.link
+      - headers.cache-control
+      - headers.set-cookie
+      - cookies
+    db_check:
+      - table: tabActivity Log
+        where: "name in (select name from (select name from `tabActivity Log` where user = 'user_perm@example.com' order by creation desc limit 1) t)"
+        columns: [subject, operation, status, user, full_name, docstatus]
+
+  - name: sesi sudah Guest
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Accept: application/json }
+    expect_same: [status, raw]
+
+  - name: /desk sesudah web_logout dialihkan ke login
+    request: { method: GET, path: /desk }
+    expect_same: [status, raw, headers.location, headers.x-page-name, headers.set-cookie]

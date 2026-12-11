@@ -1,0 +1,26 @@
+# `frappe.sessions.clear` (`sessions.py:clear`, `@whitelist()` tanpa batas method): `session_obj.update(force=True)`
+# (menulis `tabSessions` dan commit, juga lewat GET), `clear_user_cache(user)`, lalu `frappe.response["message"] =
+# _("Cache Cleared")`. Dipanggil menu "Reload" Desk (`toolbar.js`). Sesi tanpa token CSRF (belum /desk) tidak
+# diperiksa CSRF (www.md 2.10, 3.9).
+name: www/sessions_clear
+as: user_limited@example.com
+milestone: M4
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: POST sessions.clear
+    request: { method: POST, path: /api/method/frappe.sessions.clear }
+    expect_same: [status, raw, headers.content-type, headers.set-cookie]
+
+  - name: GET sessions.clear juga diterima
+    request: { method: GET, path: /api/method/frappe.sessions.clear }
+    expect_same: [status, raw]
+
+  - name: v2 sessions.clear
+    request: { method: POST, path: /api/v2/method/frappe.sessions.clear }
+    expect_same: [status, raw]
+
+  - name: sesi tetap hidup
+    request: { method: GET, path: /api/method/frappe.auth.get_logged_user }
+    expect_same: [status, raw]

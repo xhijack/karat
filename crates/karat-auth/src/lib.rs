@@ -77,4 +77,6 @@ pub fn register(reg: &mut Registry) {
         "frappe.auth.get_logged_user",
         get_logged_user,
     ));
+    // `web_logout`, `send_login_link`, `frappe.sessions.clear` (FR-API-8, M4-D7).
+    login::register_web_methods(reg);
 }

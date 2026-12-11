@@ -1,0 +1,53 @@
+# FR-API-8 (E-19) sisi tolak untuk System User tanpa token CSRF (sesi belum membuka /desk): GET, PUT, DELETE, PATCH,
+# dan HEAD ke enam endpoint wajib-POST ditolak 403 `PermissionError` (`handler.py:is_valid_http_method`); untuk
+# System User `exception` dan `exc` ikut (isi `exc` disamarkan, DEV-1). Sesi tetap hidup (tidak ada logout).
+name: www/post_only_get_user
+as: user_limited@example.com
+milestone: M4
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: GET logout
+    request: { method: GET, path: /api/method/logout }
+    expect_same: [status, raw, headers.content-type, headers.set-cookie]
+
+  - name: GET web_logout
+    request: { method: GET, path: /api/method/web_logout }
+    expect_same: [status, raw]
+
+  - name: GET upload_file
+    request: { method: GET, path: /api/method/upload_file }
+    expect_same: [status, raw]
+
+  - name: GET send_login_link
+    request: { method: GET, path: /api/method/frappe.www.login.send_login_link }
+    expect_same: [status, raw]
+
+  - name: GET reset_password
+    request: { method: GET, path: /api/method/frappe.core.doctype.user.user.reset_password }
+    expect_same: [status, raw]
+
+  - name: GET update_password
+    request: { method: GET, path: /api/method/frappe.core.doctype.user.user.update_password }
+    expect_same: [status, raw]
+
+  - name: PUT logout tanpa token (sesi tanpa csrf_token) 403
+    request: { method: PUT, path: /api/method/logout }
+    expect_same: [status, raw]
+
+  - name: DELETE web_logout 403
+    request: { method: DELETE, path: /api/method/web_logout }
+    expect_same: [status, raw]
+
+  - name: PATCH logout 403
+    request: { method: PATCH, path: /api/method/logout }
+    expect_same: [status, raw]
+
+  - name: HEAD logout 403
+    request: { method: HEAD, path: /api/method/logout }
+    expect_same: [status, headers.content-type]
+
+  - name: sesi masih user_limited
+    request: { method: GET, path: /api/method/frappe.auth.get_logged_user }
+    expect_same: [status, raw]

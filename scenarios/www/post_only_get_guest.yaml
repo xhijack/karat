@@ -1,0 +1,104 @@
+# FR-API-8 (E-19) sisi tolak, Guest: fungsi whitelisted `allow_guest` + `methods=["POST"]` (`handler.py:logout`,
+# `web_logout`, `upload_file`; `www/login.py:send_login_link`; `core/doctype/user/user.py:reset_password`,
+# `update_password`) ditolak untuk method HTTP lain di `handler.py:execute_cmd` -> `is_valid_http_method` ->
+# `frappe.throw_permission_error()` sebelum badan fungsi (dekorator `@rate_limit` tidak tersentuh): 403
+# `PermissionError` "Not permitted". Nama pendek `logout`/`web_logout`/`upload_file` ada di `globals()` handler.
+# v2 (`api/v2.py:handle_rpc_call` -> `frappe.get_attr`): nama pendek 417 "App ... is not installed", nama bertitik 403.
+# `?cmd=` di `/` sama dengan `/api/method` (`app.py:application`, www.md 2.9 dan 3.2).
+name: www/post_only_get_guest
+milestone: M4
+headers:
+  Accept: application/json
+steps:
+  - name: GET logout
+    request: { method: GET, path: /api/method/logout }
+    expect_same: [status, raw, headers.content-type, headers.set-cookie]
+
+  - name: GET web_logout
+    request: { method: GET, path: /api/method/web_logout }
+    expect_same: [status, raw, headers.content-type]
+
+  - name: GET upload_file
+    request: { method: GET, path: /api/method/upload_file }
+    expect_same: [status, raw, headers.content-type]
+
+  - name: GET send_login_link (tanpa argumen, sebelum rate_limit dan validasi tipe)
+    request: { method: GET, path: /api/method/frappe.www.login.send_login_link }
+    expect_same: [status, raw, headers.content-type]
+
+  - name: GET send_login_link dengan argumen
+    request:
+      method: GET
+      path: /api/method/frappe.www.login.send_login_link
+      query: { email: research-m4-s07-nobody@example.com, redirect_to: /desk }
+    expect_same: [status, raw]
+
+  - name: GET reset_password
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user.user.reset_password
+      query: { user: research-m4-s07-nobody@example.com }
+    expect_same: [status, raw, headers.content-type]
+
+  - name: GET update_password
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user.user.update_password
+      query: { new_password: x, key: y }
+    expect_same: [status, raw, headers.content-type]
+
+  - name: GET nama bertitik frappe.handler.*
+    request: { method: GET, path: /api/method/frappe.handler.logout }
+    expect_same: [status, raw]
+
+  - name: GET frappe.handler.web_logout
+    request: { method: GET, path: /api/method/frappe.handler.web_logout }
+    expect_same: [status, raw]
+
+  - name: GET frappe.handler.upload_file
+    request: { method: GET, path: /api/method/frappe.handler.upload_file }
+    expect_same: [status, raw]
+
+  - name: v2 nama pendek logout 417
+    request: { method: GET, path: /api/v2/method/logout }
+    expect_same: [status, raw, headers.content-type]
+
+  - name: v2 nama pendek web_logout 417
+    request: { method: GET, path: /api/v2/method/web_logout }
+    expect_same: [status, raw]
+
+  - name: v2 bertitik frappe.handler.web_logout 403
+    request: { method: GET, path: /api/v2/method/frappe.handler.web_logout }
+    expect_same: [status, raw, headers.content-type]
+
+  - name: v2 bertitik send_login_link 403
+    request: { method: GET, path: /api/v2/method/frappe.www.login.send_login_link }
+    expect_same: [status, raw]
+
+  - name: v2 bertitik reset_password 403
+    request: { method: GET, path: /api/v2/method/frappe.core.doctype.user.user.reset_password }
+    expect_same: [status, raw]
+
+  - name: GET /?cmd=web_logout
+    request: { method: GET, path: /, query: { cmd: web_logout } }
+    expect_same: [status, raw, headers.content-type]
+
+  - name: GET /?cmd=send_login_link
+    request: { method: GET, path: /, query: { cmd: frappe.www.login.send_login_link } }
+    expect_same: [status, raw]
+
+  - name: PUT web_logout Guest (tanpa CSRF untuk Guest)
+    request: { method: PUT, path: /api/method/web_logout }
+    expect_same: [status, raw]
+
+  - name: DELETE logout Guest
+    request: { method: DELETE, path: /api/method/logout }
+    expect_same: [status, raw]
+
+  - name: HEAD web_logout
+    request: { method: HEAD, path: /api/method/web_logout }
+    expect_same: [status, headers.content-type, headers.content-length]
+
+  - name: frappe.sessions.clear Guest (whitelist tanpa allow_guest) 403
+    request: { method: GET, path: /api/method/frappe.sessions.clear }
+    expect_same: [status, raw]

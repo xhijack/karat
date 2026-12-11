@@ -1,0 +1,50 @@
+# FR-API-8 sisi POST dan halaman `message` (`handler.py:web_logout`: `LoginManager.logout()`, `frappe.db.commit()`,
+# `frappe.respond_as_web_page(_("Logged Out"), _("You have been successfully logged out"), indicator_color="green")`;
+# `utils/response.py:build_response` tipe `page` -> `website/serve.py:get_response("message")`). Guest: logout
+# Guest tetap jalan (`auth.py:LoginManager.logout` -> `clear_cookies`), halaman 200 `X-Page-Name: message`.
+# `logout` nama pendek dan bertitik untuk Guest (www.md 2.9, 2.10, 3.2).
+name: www/web_logout
+milestone: M4
+headers:
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+steps:
+  - name: POST web_logout Guest
+    request: { method: POST, path: /api/method/web_logout }
+    expect_same:
+      - status
+      - raw
+      - headers.content-type
+      - headers.x-page-name
+      - headers.x-from-cache
+      - headers.link
+      - headers.cache-control
+      - headers.set-cookie
+      - cookies
+
+  - name: POST frappe.handler.web_logout dengan Accept JSON tetap HTML
+    request:
+      method: POST
+      path: /api/method/frappe.handler.web_logout
+      headers: { Accept: application/json, X-Requested-With: XMLHttpRequest }
+    expect_same: [status, raw, headers.content-type, headers.x-page-name, headers.set-cookie]
+
+  - name: POST /?cmd=web_logout (form)
+    request:
+      method: POST
+      path: /
+      form: { cmd: web_logout }
+    expect_same: [status, raw, headers.content-type, headers.x-page-name]
+
+  - name: POST logout Guest
+    request:
+      method: POST
+      path: /api/method/logout
+      headers: { Accept: application/json }
+    expect_same: [status, raw, headers.content-type, headers.set-cookie]
+
+  - name: POST frappe.handler.logout Guest
+    request:
+      method: POST
+      path: /api/method/frappe.handler.logout
+      headers: { Accept: application/json }
+    expect_same: [status, raw]

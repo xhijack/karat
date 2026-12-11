@@ -1,0 +1,44 @@
+# Urutan CSRF sebelum method dan `web_logout` bertoken (www.md 2.9, 3.2): sesudah `GET /desk` membuat token,
+# `auth.py:HTTPRequest.validate_csrf_token` menolak PUT/POST tanpa header 400 `CSRFTokenError` sebelum
+# `is_valid_http_method`; POST `web_logout` dengan `X-Frappe-CSRF-Token` lolos dan merender halaman "Logged Out".
+# HTML halaman `message` memakai token "None" karena sesi sudah Guest saat render.
+name: www/web_logout_csrf_admin
+as: Administrator
+milestone: M4
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: GET /desk membuat token
+    request:
+      method: GET
+      path: /desk
+      headers: { Accept: "text/html,application/xhtml+xml", X-Requested-With: "" }
+    expect_same: [status]
+    capture:
+      csrf: { path: raw, regex: 'frappe.csrf_token = "([0-9a-f]{56})"', secret: CSRF }
+
+  - name: PUT logout tanpa token 400 sebelum cek method
+    request: { method: PUT, path: /api/method/logout }
+    expect_same: [status, raw]
+
+  - name: GET web_logout dengan token tetap 403 (GET tidak diperiksa CSRF)
+    request:
+      method: GET
+      path: /api/method/web_logout
+    expect_same: [status, raw]
+
+  - name: POST web_logout tanpa token 400
+    request: { method: POST, path: /api/method/web_logout }
+    expect_same: [status, raw]
+
+  - name: POST web_logout dengan token
+    request:
+      method: POST
+      path: /api/method/web_logout
+      headers: { X-Frappe-CSRF-Token: "${csrf}", Accept: "text/html,application/xhtml+xml" }
+    expect_same: [status, raw, headers.content-type, headers.x-page-name, headers.set-cookie, cookies]
+
+  - name: sesi sudah Guest
+    request: { method: GET, path: /api/method/frappe.auth.get_logged_user }
+    expect_same: [status, raw]
