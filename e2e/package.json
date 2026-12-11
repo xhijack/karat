@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "test": "playwright test",
-    "record-har": "playwright test --project=record-har"
+    "record-har": "playwright test --project=record-har",
+    "gen-data": "bash scripts/gen-data.sh"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1"

@@ -1,0 +1,225 @@
+// Acceptance 1 M4 (docs/m4/acceptance.md 7.3 butir 1, koreksi gaps C7/C8; plan S4): Desk sebagai user_limited
+// (role KT User). Ekspektasi literal dari oracle; daftar panjang dibangkitkan `npm run gen-data` ke tests/data/.
+//
+// Aturan oracle hidup (M4-D4 b, c): DocType submittable lewat E2E_SUBMITTABLE, bawaan `KT Ref Doc` (nama hash, tidak
+// menggeser seri). `KT Submittable` (seri KTS-) hanya di CI atau jendela gerbang. Spec ini tidak membuka workspace
+// (System ber-chart menulis Dashboard Settings) dan menghapus dokumennya sendiri di afterAll lewat API (urutan wajib:
+// dokumen penaut, File, lalu dokumen submittable; jebakan 6).
+import { readFileSync } from "node:fs";
+import { expect, test, type Page, type Response } from "@playwright/test";
+import { apiAs, baseUrlFor, login, loginApi, USER_LIMITED, watchErrors } from "./helpers";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+declare const frappe: any;
+declare const cur_frm: any;
+
+const SUB = process.env.E2E_SUBMITTABLE ?? "KT Ref Doc";
+const LINKER = "KT Ref Doc"; // Link `ref_sub` -> KT Submittable (fixture v3)
+const slug = (doctype: string) => doctype.toLowerCase().replace(/ /g, "-");
+
+function data<T>(file: string): T {
+  return JSON.parse(readFileSync(new URL(`./data/${file}`, import.meta.url), "utf8")) as T;
+}
+
+// Dokumen yang dibuat spec ini, dihapus berurutan di afterAll.
+const created: { linker?: string; file?: string; sub?: string } = {};
+
+const isMethod = (r: Response, method: string) => new URL(r.url()).pathname === `/api/method/${method}`;
+
+async function save(page: Page, action = "Save") {
+  const saved = page.waitForResponse(
+    (r) => isMethod(r, "frappe.desk.form.save.savedocs") && r.request().method() === "POST",
+  );
+  await page.keyboard.press("Control+s");
+  const res = await saved;
+  expect(res.status(), `savedocs ${action}`).toBe(200);
+  return (await res.json()).docs[0] as { name: string; title: string; docstatus: number };
+}
+
+async function docstatus(page: Page) {
+  return page.evaluate(() => cur_frm?.doc?.docstatus);
+}
+
+/** Item awesomebar tanpa penanda pilihan `↵`. */
+async function awesomebar(page: Page, query: string) {
+  const input = page.locator("#navbar-search");
+  await input.fill(query);
+  const items = page.locator(".awesomplete ul li");
+  await expect(items.filter({ hasText: `Search for ${query}` })).toHaveCount(1);
+  return (await items.allInnerTexts()).map((t) => t.replace("↵", "").trim());
+}
+
+test.describe("user_limited", () => {
+  test("a-d: boot, awesomebar, sidebar, route tanpa izin", { tag: "@M4" }, async ({ page }) => {
+    const errors = watchErrors(page, { allow: [/status of 403 .*getpage\?name=error-log/] });
+
+    await test.step("a. login, desktop tanpa ikon app, can_read sama dengan oracle", async () => {
+      const desktop = page.waitForResponse(
+        (r) => isMethod(r, "frappe.desk.desk_page.getpage") && new URL(r.url()).searchParams.get("name") === "desktop",
+      );
+      await login(page, USER_LIMITED);
+      expect((await desktop).status()).toBe(200);
+      await page.waitForLoadState("networkidle");
+      await expect(page.locator(".desktop-icon")).toHaveCount(0);
+      const expected = data<{ can_read: string[] }>("limited-can-read.json");
+      const canRead = await page.evaluate(() => [...(frappe.boot.user.can_read as string[])].sort());
+      expect(canRead).toEqual(expected.can_read);
+    });
+
+    await test.step("b. awesomebar mengikuti can_read/can_create", async () => {
+      await page.getByRole("button", { name: /Search/ }).first().click();
+      const kt = await awesomebar(page, "KT");
+      expect(kt).toEqual(expect.arrayContaining(["KT Simple List", "New KT Simple", "KT Ref Doc List"]));
+      for (const q of ["Error Log", "DocType", "Role", "System Settings"]) {
+        const items = await awesomebar(page, q);
+        expect(items, q).toContain(`Search for ${q}`);
+        expect(items, q).not.toContain(`${q} List`);
+        expect(items, q).not.toContain(`${q} Report`);
+        expect(items, q).not.toContain(`New ${q}`);
+      }
+      const file = await awesomebar(page, "File");
+      expect(file).toEqual(expect.arrayContaining(["File List", "New File"]));
+      await page.keyboard.press("Escape");
+    });
+
+    await test.step("c. sidebar /desk/kt-simple sama dengan oracle, tanpa baris 'more not shown'", async () => {
+      await page.goto("/desk/kt-simple");
+      await expect(page.locator(".list-row-container, .no-result").first()).toBeVisible();
+      const expected = data<{ items: string[] }>("limited-sidebar.json");
+      const items = page.locator(".body-sidebar .sidebar-items a.item-anchor[href]");
+      await expect(items).toHaveCount(expected.items.length);
+      expect((await items.allInnerTexts()).map((t) => t.trim())).toEqual(expected.items);
+      await expect(page.locator(".body-sidebar")).not.toContainText("not shown");
+    });
+
+    await test.step("d. /desk/error-log: getpage 403, dialog, tepat satu error console 403", async () => {
+      const getpage = page.waitForResponse(
+        (r) => isMethod(r, "frappe.desk.desk_page.getpage") && new URL(r.url()).searchParams.get("name") === "error-log",
+      );
+      await page.goto("/desk/error-log");
+      const res = await getpage;
+      expect(res.status()).toBe(403);
+      expect((await res.json()).exc_type).toBe("PermissionError");
+      await expect(page.locator(".modal.show").filter({ hasText: "No permission for Page" })).toBeVisible();
+      await expect.poll(() => errors.allowed.length).toBe(1);
+    });
+
+    expect(errors).toEqual([]);
+  });
+
+  test("e-h: submittable, lampiran privat, Link, submit, cancel", { tag: "@M4" }, async ({ page, playwright }) => {
+    const errors = watchErrors(page);
+    const uniq = `${Date.now()}`;
+    const title = `e2e-${uniq}`;
+    let sub = "";
+    await login(page, USER_LIMITED);
+
+    await test.step(`e. buat ${SUB} dan unggah lampiran privat`, async () => {
+      await page.goto(`/desk/${slug(SUB)}/new`);
+      await page.locator('[data-fieldname="title"] input').fill(title);
+      const amount = page.locator('[data-fieldname="amount"] input');
+      if ((await amount.count()) > 0) await amount.fill("7");
+      const doc = await save(page);
+      sub = doc.name;
+      created.sub = sub;
+      expect(doc.title).toBe(title);
+      await page.waitForURL(new RegExp(`/${slug(SUB)}/${sub}$`));
+
+      await page.locator(".add-attachment-btn").click();
+      const uploader = page.locator(".modal.show .file-uploader");
+      await expect(uploader).toBeVisible();
+      const fileName = `e2e-${uniq}.txt`;
+      await uploader.locator('input[type="file"]').setInputFiles({
+        name: fileName,
+        mimeType: "text/plain",
+        buffer: Buffer.from(`e2e ${uniq} lampiran privat\n`),
+      });
+      const uploaded = page.waitForResponse((r) => isMethod(r, "upload_file") && r.request().method() === "POST");
+      await page.locator(".modal.show").getByRole("button", { name: "Upload", exact: true }).click();
+      const res = await uploaded;
+      expect(res.status()).toBe(200);
+      const file = (await res.json()).message as { name: string; file_url: string; is_private: number };
+      created.file = file.name;
+      expect(file.is_private).toBe(1);
+      expect(file.file_url).toBe(`/private/files/${fileName}`);
+      await expect(page.locator(".attachment-row").filter({ hasText: fileName })).toBeVisible();
+
+      const own = await page.request.get(file.file_url);
+      expect(own.status()).toBe(200);
+      expect(await own.text()).toBe(`e2e ${uniq} lampiran privat\n`);
+      const guest = await playwright.request.newContext({ baseURL: baseUrlFor() });
+      try {
+        expect((await guest.get(file.file_url)).status()).toBe(403);
+      } finally {
+        await guest.dispose();
+      }
+    });
+
+    await test.step("f. submit lewat dialog konfirmasi", async () => {
+      await page.getByRole("button", { name: "Submit", exact: true }).click();
+      const dialog = page.locator(".modal.show").filter({ hasText: "Permanently Submit" });
+      await expect(dialog).toBeVisible();
+      const submitted = page.waitForResponse(
+        (r) => isMethod(r, "frappe.desk.form.save.savedocs") && r.request().method() === "POST",
+      );
+      await dialog.locator(".btn-modal-primary").click();
+      expect((await submitted).status()).toBe(200);
+      await expect.poll(() => docstatus(page)).toBe(1);
+    });
+
+    await test.step(`g. ${LINKER} baru: Link ref_sub lewat dropdown, validate_link_and_fetch, simpan draf`, async () => {
+      // Seri KTS- hanya boleh bertambah di CI (M4-D4 c): tanpa KT Submittable baru, pilih KTS seed yang submitted.
+      const pick = SUB === "KT Submittable" ? sub : "KTS-00004";
+      const query = SUB === "KT Submittable" ? sub : "KTS-0000";
+      await page.goto(`/desk/${slug(LINKER)}/new`);
+      await page.locator('[data-fieldname="title"] input').fill(`${title}-link`);
+      const input = page.locator('input[data-fieldname="ref_sub"]');
+      await input.click();
+      await input.pressSequentially(query, { delay: 30 });
+      const option = page.locator(`div[data-fieldname="ref_sub"] [role="option"] p[title="${pick}"]`);
+      await expect(option).toBeVisible();
+      const validated = page.waitForResponse((r) => isMethod(r, "frappe.client.validate_link_and_fetch"));
+      await option.click();
+      const res = await validated;
+      expect(res.status()).toBe(200);
+      expect((await res.json()).message.name).toBe(pick);
+      await expect(input).toHaveValue(pick);
+      const doc = await save(page);
+      created.linker = doc.name;
+      expect(doc.docstatus).toBe(0);
+    });
+
+    await test.step(`h. cancel ${SUB}: get_submitted_linked_docs kosong, dialog, docstatus 2`, async () => {
+      await page.goto(`/desk/${slug(SUB)}/${sub}`);
+      await expect.poll(() => page.evaluate(() => cur_frm?.doc?.name)).toBe(sub);
+      await expect.poll(() => docstatus(page)).toBe(1);
+      const linked = page.waitForResponse((r) => isMethod(r, "frappe.desk.form.linked_with.get_submitted_linked_docs"));
+      await page.getByRole("button", { name: "Cancel", exact: true }).click();
+      const lr = await linked;
+      expect(lr.status()).toBe(200);
+      expect((await lr.json()).message.docs).toEqual([]);
+      const dialog = page.locator(".modal.show").filter({ hasText: "Permanently Cancel" });
+      await expect(dialog).toBeVisible();
+      const cancelled = page.waitForResponse((r) => isMethod(r, "frappe.desk.form.save.cancel"));
+      await dialog.locator(".btn-modal-primary").click();
+      expect((await cancelled).status()).toBe(200);
+      await expect.poll(() => docstatus(page)).toBe(2);
+    });
+
+    expect(errors).toEqual([]);
+  });
+
+  test.afterAll(async ({ browser }) => {
+    if (!created.linker && !created.file && !created.sub) return;
+    const context = await browser.newContext({ baseURL: baseUrlFor() });
+    try {
+      await loginApi(context, USER_LIMITED);
+      const api = await apiAs(context);
+      if (created.linker) await api.deleteDoc(LINKER, created.linker);
+      if (created.file) await api.deleteDoc("File", created.file);
+      if (created.sub) await api.deleteDoc(SUB, created.sub);
+    } finally {
+      await context.close();
+    }
+  });
+});

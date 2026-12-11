@@ -1,0 +1,323 @@
+{
+  "source": "oracle, page.on(response) /api/method/* semua spec @M4 (e2e/tests/helpers.ts recordMethods)",
+  "count": 20,
+  "methods": [
+    {
+      "method": "frappe.client.is_document_amended",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-user-limited.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.client.validate_link_and_fetch",
+      "verbs": [
+        "GET",
+        "QUERY"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "user_limited@example.com",
+        "user_perm@example.com"
+      ],
+      "specs": [
+        "desk-user-limited.spec.ts",
+        "desk-user-perm.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.core.api.file.get_max_file_size",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-user-limited.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "user_limited@example.com",
+        "user_perm@example.com"
+      ],
+      "specs": [
+        "desk-user-limited.spec.ts",
+        "desk-user-perm.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.desk_page.getpage",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200,
+        403
+      ],
+      "users": [
+        "user_limited@example.com",
+        "user_perm@example.com"
+      ],
+      "specs": [
+        "desk-user-limited.spec.ts",
+        "desk-user-perm.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.doctype.notification_log.notification_log.get_notification_logs",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "user_limited@example.com",
+        "user_perm@example.com"
+      ],
+      "specs": [
+        "desk-user-limited.spec.ts",
+        "desk-user-perm.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.form.linked_with.get_submitted_linked_docs",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-user-limited.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.form.load.get_docinfo",
+      "verbs": [
+        "QUERY"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-user-limited.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.form.load.getdoc",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "user_limited@example.com",
+        "user_perm@example.com"
+      ],
+      "specs": [
+        "desk-user-limited.spec.ts",
+        "desk-user-perm.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.form.load.getdoctype",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "user_limited@example.com",
+        "user_perm@example.com"
+      ],
+      "specs": [
+        "desk-user-limited.spec.ts",
+        "desk-user-perm.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.form.save.cancel",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-user-limited.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.form.save.savedocs",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-user-limited.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.listview.get_list_settings",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-user-limited.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.reportview.get",
+      "verbs": [
+        "QUERY"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-user-limited.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.reportview.get_count",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-user-limited.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.reportview.get_list",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-user-limited.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.search.search_link",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "user_limited@example.com",
+        "user_perm@example.com"
+      ],
+      "specs": [
+        "desk-user-limited.spec.ts",
+        "desk-user-perm.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.integrations.doctype.google_settings.google_settings.get_file_picker_settings",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-user-limited.spec.ts"
+      ]
+    },
+    {
+      "method": "login",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Guest"
+      ],
+      "specs": [
+        "desk-user-limited.spec.ts",
+        "desk-user-perm.spec.ts"
+      ]
+    },
+    {
+      "method": "upload_file",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-user-limited.spec.ts"
+      ]
+    }
+  ]
+}

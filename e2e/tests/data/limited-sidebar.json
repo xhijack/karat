@@ -1,0 +1,22 @@
+{
+  "user": "user_limited@example.com",
+  "route": "/desk/kt-simple",
+  "source": "oracle .body-sidebar .sidebar-items a.item-anchor (urutan tampil)",
+  "items": [
+    "KT Parent",
+    "KT Series",
+    "KT Simple",
+    "KT Single",
+    "KT Submittable",
+    "KT Tree",
+    "KT Owned",
+    "KT Types",
+    "KT Public",
+    "KT Rule",
+    "KT UUID",
+    "KT Format",
+    "KT Titled",
+    "KT AutoInc",
+    "KT Disable"
+  ]
+}
