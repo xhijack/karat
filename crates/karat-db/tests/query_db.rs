@@ -278,7 +278,8 @@ async fn query_list_terhadap_mariadb() {
             &mut env,
             &args(json!({
                 "fields": ["name", "_assign"],
-                "filters": {"_assign": "Administrator"},
+                // Fixture v4 (G1): `kt4-simple-tag-1` juga ber-`_assign` Administrator; dibatasi ke baris seed v1.
+                "filters": {"_assign": "Administrator", "name": ["like", "kt-simple-seed-%"]},
                 "with_comment_count": 1,
             })),
         )

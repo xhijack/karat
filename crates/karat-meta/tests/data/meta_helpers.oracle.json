@@ -8115,7 +8115,7 @@
   {
    "doctype": "KT Validate Tag",
    "name": "KT Validate Tag",
-   "parent_dt": "KT Validate",
+   "parent_dt": "KT Rule V4",
    "field_names": [
     "simple"
    ],
@@ -8204,81 +8204,68 @@
    "is_nested_set": false,
    "permissions": [],
    "permissions_parent": [
-    "23s8o2qond",
-    "23sp8rcuhq",
-    "23sts5m452",
-    "23sjijo2m8",
-    "23so9j756i"
+    "v68mf5g5ht",
+    "v68avdclat"
    ],
    "permlevel_access": {
     "Administrator|read|": [],
-    "Administrator|read|KT Validate": [
-     0,
-     1,
-     2
-    ],
-    "Administrator|select|": [],
-    "Administrator|select|KT Validate": [],
-    "Administrator|write|": [],
-    "Administrator|write|KT Validate": [
-     0,
-     1,
-     2
-    ],
-    "Administrator|mask|": [],
-    "Administrator|mask|KT Validate": [
+    "Administrator|read|KT Rule V4": [
      0
     ],
+    "Administrator|select|": [],
+    "Administrator|select|KT Rule V4": [],
+    "Administrator|write|": [],
+    "Administrator|write|KT Rule V4": [
+     0
+    ],
+    "Administrator|mask|": [],
+    "Administrator|mask|KT Rule V4": [],
     "Administrator|create|": [],
-    "Administrator|create|KT Validate": [
+    "Administrator|create|KT Rule V4": [
      0
     ],
     "user_limited@example.com|read|": [],
-    "user_limited@example.com|read|KT Validate": [
-     0,
-     1
+    "user_limited@example.com|read|KT Rule V4": [
+     0
     ],
     "user_limited@example.com|select|": [],
-    "user_limited@example.com|select|KT Validate": [],
+    "user_limited@example.com|select|KT Rule V4": [],
     "user_limited@example.com|write|": [],
-    "user_limited@example.com|write|KT Validate": [
-     0,
-     1
+    "user_limited@example.com|write|KT Rule V4": [
+     0
     ],
     "user_limited@example.com|mask|": [],
-    "user_limited@example.com|mask|KT Validate": [],
+    "user_limited@example.com|mask|KT Rule V4": [],
     "user_limited@example.com|create|": [],
-    "user_limited@example.com|create|KT Validate": [
+    "user_limited@example.com|create|KT Rule V4": [
      0
     ],
     "user_perm@example.com|read|": [],
-    "user_perm@example.com|read|KT Validate": [
-     0,
-     1
+    "user_perm@example.com|read|KT Rule V4": [
+     0
     ],
     "user_perm@example.com|select|": [],
-    "user_perm@example.com|select|KT Validate": [],
+    "user_perm@example.com|select|KT Rule V4": [],
     "user_perm@example.com|write|": [],
-    "user_perm@example.com|write|KT Validate": [
-     0,
-     1
+    "user_perm@example.com|write|KT Rule V4": [
+     0
     ],
     "user_perm@example.com|mask|": [],
-    "user_perm@example.com|mask|KT Validate": [],
+    "user_perm@example.com|mask|KT Rule V4": [],
     "user_perm@example.com|create|": [],
-    "user_perm@example.com|create|KT Validate": [
+    "user_perm@example.com|create|KT Rule V4": [
      0
     ],
     "Guest|read|": [],
-    "Guest|read|KT Validate": [],
+    "Guest|read|KT Rule V4": [],
     "Guest|select|": [],
-    "Guest|select|KT Validate": [],
+    "Guest|select|KT Rule V4": [],
     "Guest|write|": [],
-    "Guest|write|KT Validate": [],
+    "Guest|write|KT Rule V4": [],
     "Guest|mask|": [],
-    "Guest|mask|KT Validate": [],
+    "Guest|mask|KT Rule V4": [],
     "Guest|create|": [],
-    "Guest|create|KT Validate": []
+    "Guest|create|KT Rule V4": []
    },
    "default_df": {
     "doctype": {
