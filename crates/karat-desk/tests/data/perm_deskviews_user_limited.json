@@ -1,0 +1,197 @@
+{
+ "recorded_from": "oracle v16.63.1, GET /desk user_limited@example.com",
+ "user": "user_limited@example.com",
+ "keys": {
+  "page_info": {
+   "desktop": {
+    "modified": "2026-06-17 12:56:17.129975",
+    "title": "Desktop",
+    "module": "Desk",
+    "system_page": 1
+   },
+   "dashboard-view": {
+    "modified": "2020-12-16 12:29:08.610352",
+    "title": "Dashboard",
+    "module": "Core"
+   },
+   "notifications": {
+    "modified": "2026-10-02 18:19:48.368751",
+    "title": "Notifications",
+    "module": "Desk",
+    "system_page": 1
+   },
+   "print": {
+    "modified": "2026-10-02 17:53:57.731125",
+    "title": null,
+    "module": "Printing",
+    "shared_page": 1
+   },
+   "profile": {
+    "modified": "2026-10-02 18:19:48.368751",
+    "title": "Profile",
+    "module": "Desk",
+    "system_page": 1
+   },
+   "report-print": {
+    "modified": "2026-10-23 11:52:48.436907",
+    "title": "Report Print",
+    "module": "Printing",
+    "shared_page": 1
+   },
+   "search": {
+    "modified": "2026-10-02 18:19:48.368751",
+    "title": "Search",
+    "module": "Desk",
+    "system_page": 1
+   }
+  },
+  "allowed_reports": {},
+  "workspaces": {
+   "pages": [
+    {
+     "name": "Build",
+     "title": "Build",
+     "for_user": "",
+     "parent_page": "",
+     "content": "[{\"id\": \"HXRmktXYHy\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"DocType\", \"col\": 3}}, {\"id\": \"NosD6wA0vD\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Module Def\", \"col\": 3}}, {\"id\": \"62hseENHbd\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"MmEJpjEdGR\", \"type\": \"card\", \"data\": {\"card_name\": \"Views\", \"col\": 4}}, {\"id\": \"2ZdtgxQZqq\", \"type\": \"card\", \"data\": {\"card_name\": \"Customization\", \"col\": 4}}, {\"id\": \"NPFolijIcb\", \"type\": \"card\", \"data\": {\"card_name\": \"Scripting\", \"col\": 4}}, {\"id\": \"BIHjudL0T_\", \"type\": \"card\", \"data\": {\"card_name\": \"Modules\", \"col\": 4}}, {\"id\": \"iK3JQ9RXJE\", \"type\": \"card\", \"data\": {\"card_name\": \"Packages\", \"col\": 4}}, {\"id\": \"TiO9FCUUeC\", \"type\": \"card\", \"data\": {\"card_name\": \"System Logs\", \"col\": 4}}]",
+     "public": 1,
+     "module": "Build",
+     "icon": "hammer",
+     "indicator_color": null,
+     "is_hidden": 0,
+     "sequence_id": 1.0,
+     "standard": 1,
+     "type": "Workspace",
+     "link_type": null,
+     "link_to": null,
+     "external_link": null,
+     "label": "Build",
+     "app": "frappe"
+    },
+    {
+     "name": "Website",
+     "title": "Website",
+     "for_user": "",
+     "parent_page": "",
+     "content": "[{\"id\": \"6zVvGE_xaw\", \"type\": \"chart\", \"data\": {\"chart_name\": \"Website Visits\", \"col\": 12}}, {\"id\": \"_cD8O3c7OX\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Published Web Pages\", \"col\": 4}}, {\"id\": \"7NNFjUlDOJ\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Published Web Forms\", \"col\": 4}}, {\"id\": \"VcwJUwrmU2\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Website Themes Available\", \"col\": 4}}]",
+     "public": 1,
+     "module": "Website",
+     "icon": "app-window",
+     "indicator_color": null,
+     "is_hidden": 0,
+     "sequence_id": 14.0,
+     "standard": 1,
+     "type": "Workspace",
+     "link_type": null,
+     "link_to": null,
+     "external_link": null,
+     "label": "Website",
+     "app": "frappe"
+    },
+    {
+     "name": "Integrations",
+     "title": "Integrations",
+     "for_user": "",
+     "parent_page": "",
+     "content": "[{\"id\": \"3iua9gS06d\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Google Settings\", \"col\": 3}}, {\"id\": \"G4mkFTN5SN\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Webhook\", \"col\": 3}}, {\"id\": \"fPZBlLf1Ux\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"ij1pcK8jst\", \"type\": \"card\", \"data\": {\"card_name\": \"Google Services\", \"col\": 4}}, {\"id\": \"aTlMujEHpN\", \"type\": \"card\", \"data\": {\"card_name\": \"Authentication\", \"col\": 4}}, {\"id\": \"gY5NXKtXss\", \"type\": \"card\", \"data\": {\"card_name\": \"Settings\", \"col\": 4}}, {\"id\": \"n_CI3GGqW-\", \"type\": \"card\", \"data\": {\"card_name\": \"Push Notifications\", \"col\": 4}}]",
+     "public": 1,
+     "module": "Integrations",
+     "icon": "cable",
+     "indicator_color": null,
+     "is_hidden": 0,
+     "sequence_id": 20.0,
+     "standard": 1,
+     "type": "Workspace",
+     "link_type": null,
+     "link_to": null,
+     "external_link": null,
+     "label": "Integrations",
+     "app": "frappe"
+    },
+    {
+     "name": "Automation",
+     "title": "Automation",
+     "for_user": "",
+     "parent_page": null,
+     "content": "[]",
+     "public": 1,
+     "module": "Automation",
+     "icon": "repeat",
+     "indicator_color": "green",
+     "is_hidden": 0,
+     "sequence_id": 51.0,
+     "standard": 1,
+     "type": "Workspace",
+     "link_type": "DocType",
+     "link_to": null,
+     "external_link": null,
+     "label": "Automation",
+     "app": "frappe"
+    },
+    {
+     "name": "Printing",
+     "title": "Printing",
+     "for_user": "",
+     "parent_page": null,
+     "content": "[]",
+     "public": 1,
+     "module": "Printing",
+     "icon": "printer",
+     "indicator_color": "green",
+     "is_hidden": 0,
+     "sequence_id": 53.0,
+     "standard": 1,
+     "type": "Workspace",
+     "link_type": "DocType",
+     "link_to": null,
+     "external_link": null,
+     "label": "Printing",
+     "app": "frappe"
+    },
+    {
+     "name": "System",
+     "title": "System",
+     "for_user": "",
+     "parent_page": null,
+     "content": "[{\"id\": \"kQ2rY7nD4t\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Error Logs\", \"col\": 4}}, {\"id\": \"pV6mL0sJ8w\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Scheduled Jobs\", \"col\": 4}}, {\"id\": \"zR3xB5hK9q\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Failed Scheduled Jobs\", \"col\": 4}}, {\"id\": \"nF1cW4gT7y\", \"type\": \"chart\", \"data\": {\"chart_name\": \"Background Job Activity\", \"col\": 12}}, {\"id\": \"aD8jP2vN6u\", \"type\": \"chart\", \"data\": {\"chart_name\": \"Notifications By Type\", \"col\": 12}}]",
+     "public": 1,
+     "module": "System",
+     "icon": "monitor-check",
+     "indicator_color": "green",
+     "is_hidden": 0,
+     "sequence_id": 55.0,
+     "standard": 1,
+     "type": "Workspace",
+     "link_type": "DocType",
+     "link_to": null,
+     "external_link": null,
+     "label": "System",
+     "app": "frappe"
+    },
+    {
+     "name": "Email",
+     "title": "Email",
+     "for_user": "",
+     "parent_page": null,
+     "content": "[]",
+     "public": 1,
+     "module": "Email",
+     "icon": "mail",
+     "indicator_color": "green",
+     "is_hidden": 0,
+     "sequence_id": 56.0,
+     "standard": 1,
+     "type": "Workspace",
+     "link_type": "DocType",
+     "link_to": null,
+     "external_link": null,
+     "label": "Email",
+     "app": "frappe"
+    }
+   ],
+   "has_access": false,
+   "has_create_access": true
+  },
+  "dashboards": []
+ }
+}

@@ -1,0 +1,647 @@
+{
+ "user": "user_perm@example.com",
+ "pages": {
+  "Automation": {
+   "status": 200,
+   "body": {
+    "message": {
+     "charts": {
+      "items": []
+     },
+     "shortcuts": {
+      "items": []
+     },
+     "cards": {
+      "items": []
+     },
+     "onboardings": {
+      "items": []
+     },
+     "quick_lists": {
+      "items": []
+     },
+     "number_cards": {
+      "items": []
+     },
+     "custom_blocks": {
+      "items": []
+     }
+    }
+   }
+  },
+  "Build": {
+   "status": 200,
+   "body": {
+    "message": {
+     "charts": {
+      "items": []
+     },
+     "shortcuts": {
+      "items": [
+       {
+        "name": "r8babqbbbe",
+        "owner": "Administrator",
+        "creation": "2021-01-02 10:51:16.579957",
+        "modified": "2026-12-07 07:49:32.337504",
+        "modified_by": "Administrator",
+        "docstatus": 0,
+        "idx": 2,
+        "type": "DocType",
+        "link_to": "Module Def",
+        "url": null,
+        "doc_view": "List",
+        "kanban_board": null,
+        "label": "Module Def",
+        "icon": null,
+        "restrict_to_domain": null,
+        "report_ref_doctype": null,
+        "stats_filter": "[]",
+        "color": "Grey",
+        "format": null,
+        "parent": "Build",
+        "parentfield": "shortcuts",
+        "parenttype": "Workspace",
+        "doctype": "Workspace Shortcut"
+       }
+      ]
+     },
+     "cards": {
+      "items": [
+       {
+        "name": "r8bom160q0",
+        "owner": "Administrator",
+        "creation": "2021-01-02 10:51:16.579957",
+        "modified": "2026-12-07 07:49:32.337504",
+        "modified_by": "Administrator",
+        "docstatus": 0,
+        "idx": 6,
+        "type": "Card Break",
+        "label": "Modules",
+        "icon": null,
+        "description": "Group your custom doctypes under modules",
+        "hidden": 0,
+        "link_type": "DocType",
+        "link_to": null,
+        "report_ref_doctype": null,
+        "dependencies": null,
+        "only_for": null,
+        "onboard": 0,
+        "is_query_report": 0,
+        "link_count": 2,
+        "parent": "Build",
+        "parentfield": "links",
+        "parenttype": "Workspace",
+        "doctype": "Workspace Link",
+        "links": [
+         {
+          "name": "r8brq8qhq2",
+          "owner": "Administrator",
+          "creation": "2021-01-02 10:51:16.579957",
+          "modified": "2026-12-07 07:49:32.337504",
+          "modified_by": "Administrator",
+          "docstatus": 0,
+          "idx": 7,
+          "type": "Link",
+          "label": "Module Def",
+          "icon": null,
+          "description": null,
+          "hidden": 0,
+          "link_type": "DocType",
+          "link_to": "Module Def",
+          "report_ref_doctype": null,
+          "dependencies": null,
+          "only_for": "",
+          "onboard": 0,
+          "is_query_report": 0,
+          "link_count": 0,
+          "parent": "Build",
+          "parentfield": "links",
+          "parenttype": "Workspace",
+          "doctype": "Workspace Link"
+         }
+        ]
+       },
+       {
+        "name": "r8b80do8j8",
+        "owner": "Administrator",
+        "creation": "2021-01-02 10:51:16.579957",
+        "modified": "2026-12-07 07:49:32.337504",
+        "modified_by": "Administrator",
+        "docstatus": 0,
+        "idx": 16,
+        "type": "Card Break",
+        "label": "Views",
+        "icon": null,
+        "description": "Build your own reports, print formats, and dashboards. Create personalized workspaces for easier navigation",
+        "hidden": 0,
+        "link_type": "DocType",
+        "link_to": null,
+        "report_ref_doctype": null,
+        "dependencies": null,
+        "only_for": null,
+        "onboard": 0,
+        "is_query_report": 0,
+        "link_count": 6,
+        "parent": "Build",
+        "parentfield": "links",
+        "parenttype": "Workspace",
+        "doctype": "Workspace Link",
+        "links": [
+         {
+          "name": "r8bi7499pq",
+          "owner": "Administrator",
+          "creation": "2021-01-02 10:51:16.579957",
+          "modified": "2026-12-07 07:49:32.337504",
+          "modified_by": "Administrator",
+          "docstatus": 0,
+          "idx": 17,
+          "type": "Link",
+          "label": "Report",
+          "icon": null,
+          "description": null,
+          "hidden": 0,
+          "link_type": "DocType",
+          "link_to": "Report",
+          "report_ref_doctype": null,
+          "dependencies": null,
+          "only_for": "",
+          "onboard": 0,
+          "is_query_report": 0,
+          "link_count": 0,
+          "parent": "Build",
+          "parentfield": "links",
+          "parenttype": "Workspace",
+          "doctype": "Workspace Link"
+         },
+         {
+          "name": "r8b24n8415",
+          "owner": "Administrator",
+          "creation": "2021-01-02 10:51:16.579957",
+          "modified": "2026-12-07 07:49:32.337504",
+          "modified_by": "Administrator",
+          "docstatus": 0,
+          "idx": 18,
+          "type": "Link",
+          "label": "Dashboard",
+          "icon": null,
+          "description": null,
+          "hidden": 0,
+          "link_type": "DocType",
+          "link_to": "Dashboard",
+          "report_ref_doctype": null,
+          "dependencies": null,
+          "only_for": "",
+          "onboard": 0,
+          "is_query_report": 0,
+          "link_count": 0,
+          "parent": "Build",
+          "parentfield": "links",
+          "parenttype": "Workspace",
+          "doctype": "Workspace Link"
+         },
+         {
+          "name": "r8btfbm403",
+          "owner": "Administrator",
+          "creation": "2021-01-02 10:51:16.579957",
+          "modified": "2026-12-07 07:49:32.337504",
+          "modified_by": "Administrator",
+          "docstatus": 0,
+          "idx": 21,
+          "type": "Link",
+          "label": "Workspace",
+          "icon": null,
+          "description": null,
+          "hidden": 0,
+          "link_type": "DocType",
+          "link_to": "Workspace",
+          "report_ref_doctype": null,
+          "dependencies": null,
+          "only_for": null,
+          "onboard": 0,
+          "is_query_report": 0,
+          "link_count": 0,
+          "parent": "Build",
+          "parentfield": "links",
+          "parenttype": "Workspace",
+          "doctype": "Workspace Link"
+         },
+         {
+          "name": "r8bkk3qh4s",
+          "owner": "Administrator",
+          "creation": "2021-01-02 10:51:16.579957",
+          "modified": "2026-12-07 07:49:32.337504",
+          "modified_by": "Administrator",
+          "docstatus": 0,
+          "idx": 22,
+          "type": "Link",
+          "label": "Dashboard Chart",
+          "icon": null,
+          "description": null,
+          "hidden": 0,
+          "link_type": "DocType",
+          "link_to": "Dashboard Chart",
+          "report_ref_doctype": null,
+          "dependencies": null,
+          "only_for": null,
+          "onboard": 0,
+          "is_query_report": 0,
+          "link_count": 0,
+          "parent": "Build",
+          "parentfield": "links",
+          "parenttype": "Workspace",
+          "doctype": "Workspace Link"
+         }
+        ]
+       },
+       {
+        "name": "r8bp7617gq",
+        "owner": "Administrator",
+        "creation": "2021-01-02 10:51:16.579957",
+        "modified": "2026-12-07 07:49:32.337504",
+        "modified_by": "Administrator",
+        "docstatus": 0,
+        "idx": 23,
+        "type": "Card Break",
+        "label": "System Logs",
+        "icon": null,
+        "description": "Monitor logs for errors, background jobs, communications, and user activity",
+        "hidden": 0,
+        "link_type": "DocType",
+        "link_to": null,
+        "report_ref_doctype": null,
+        "dependencies": null,
+        "only_for": null,
+        "onboard": 0,
+        "is_query_report": 0,
+        "link_count": 6,
+        "parent": "Build",
+        "parentfield": "links",
+        "parenttype": "Workspace",
+        "doctype": "Workspace Link",
+        "links": [
+         {
+          "name": "r8bkol4cvl",
+          "owner": "Administrator",
+          "creation": "2021-01-02 10:51:16.579957",
+          "modified": "2026-12-07 07:49:32.337504",
+          "modified_by": "Administrator",
+          "docstatus": 0,
+          "idx": 28,
+          "type": "Link",
+          "label": "Communication Logs",
+          "icon": null,
+          "description": "Keeps track of all communications",
+          "hidden": 0,
+          "link_type": "DocType",
+          "link_to": "Communication",
+          "report_ref_doctype": null,
+          "dependencies": null,
+          "only_for": null,
+          "onboard": 0,
+          "is_query_report": 0,
+          "link_count": 0,
+          "parent": "Build",
+          "parentfield": "links",
+          "parenttype": "Workspace",
+          "doctype": "Workspace Link"
+         }
+        ]
+       }
+      ]
+     },
+     "onboardings": {
+      "items": []
+     },
+     "quick_lists": {
+      "items": []
+     },
+     "number_cards": {
+      "items": []
+     },
+     "custom_blocks": {
+      "items": []
+     }
+    }
+   }
+  },
+  "Email": {
+   "status": 200,
+   "body": {
+    "message": {
+     "charts": {
+      "items": []
+     },
+     "shortcuts": {
+      "items": []
+     },
+     "cards": {
+      "items": []
+     },
+     "onboardings": {
+      "items": []
+     },
+     "quick_lists": {
+      "items": []
+     },
+     "number_cards": {
+      "items": []
+     },
+     "custom_blocks": {
+      "items": []
+     }
+    }
+   }
+  },
+  "Flow": {
+   "status": 200,
+   "body": {
+    "message": {
+     "charts": {
+      "items": []
+     },
+     "shortcuts": {
+      "items": [
+       {
+        "name": "23i9esi017",
+        "owner": "Administrator",
+        "creation": "2026-12-08 11:55:01.040149",
+        "modified": "2026-12-08 11:55:01.040149",
+        "modified_by": "Administrator",
+        "docstatus": 0,
+        "idx": 1,
+        "type": "URL",
+        "link_to": null,
+        "url": "/flow",
+        "doc_view": null,
+        "kanban_board": null,
+        "label": "Chat",
+        "icon": null,
+        "restrict_to_domain": null,
+        "report_ref_doctype": null,
+        "stats_filter": null,
+        "color": "Grey",
+        "format": null,
+        "parent": "Flow",
+        "parentfield": "shortcuts",
+        "parenttype": "Workspace",
+        "doctype": "Workspace Shortcut"
+       }
+      ]
+     },
+     "cards": {
+      "items": []
+     },
+     "onboardings": {
+      "items": []
+     },
+     "quick_lists": {
+      "items": []
+     },
+     "number_cards": {
+      "items": []
+     },
+     "custom_blocks": {
+      "items": []
+     }
+    }
+   }
+  },
+  "Integrations": {
+   "status": 200,
+   "body": {
+    "message": {
+     "charts": {
+      "items": []
+     },
+     "shortcuts": {
+      "items": []
+     },
+     "cards": {
+      "items": [
+       {
+        "name": "r679fp30rt",
+        "owner": "Administrator",
+        "creation": "2020-03-02 15:16:18.714190",
+        "modified": "2026-12-07 07:49:25.556301",
+        "modified_by": "Administrator",
+        "docstatus": 0,
+        "idx": 1,
+        "type": "Card Break",
+        "label": "Google Services",
+        "icon": null,
+        "description": null,
+        "hidden": 0,
+        "link_type": null,
+        "link_to": null,
+        "report_ref_doctype": null,
+        "dependencies": null,
+        "only_for": null,
+        "onboard": 0,
+        "is_query_report": 0,
+        "link_count": 0,
+        "parent": "Integrations",
+        "parentfield": "links",
+        "parenttype": "Workspace",
+        "doctype": "Workspace Link",
+        "links": [
+         {
+          "name": "r6727gknbs",
+          "owner": "Administrator",
+          "creation": "2020-03-02 15:16:18.714190",
+          "modified": "2026-12-07 07:49:25.556301",
+          "modified_by": "Administrator",
+          "docstatus": 0,
+          "idx": 3,
+          "type": "Link",
+          "label": "Google Contacts",
+          "icon": null,
+          "description": null,
+          "hidden": 0,
+          "link_type": "DocType",
+          "link_to": "Google Contacts",
+          "report_ref_doctype": null,
+          "dependencies": "",
+          "only_for": null,
+          "onboard": 0,
+          "is_query_report": 0,
+          "link_count": 0,
+          "parent": "Integrations",
+          "parentfield": "links",
+          "parenttype": "Workspace",
+          "doctype": "Workspace Link"
+         },
+         {
+          "name": "r67cv55295",
+          "owner": "Administrator",
+          "creation": "2020-03-02 15:16:18.714190",
+          "modified": "2026-12-07 07:49:25.556301",
+          "modified_by": "Administrator",
+          "docstatus": 0,
+          "idx": 4,
+          "type": "Link",
+          "label": "Google Calendar",
+          "icon": null,
+          "description": null,
+          "hidden": 0,
+          "link_type": "DocType",
+          "link_to": "Google Calendar",
+          "report_ref_doctype": null,
+          "dependencies": "",
+          "only_for": null,
+          "onboard": 0,
+          "is_query_report": 0,
+          "link_count": 0,
+          "parent": "Integrations",
+          "parentfield": "links",
+          "parenttype": "Workspace",
+          "doctype": "Workspace Link"
+         }
+        ]
+       }
+      ]
+     },
+     "onboardings": {
+      "items": []
+     },
+     "quick_lists": {
+      "items": []
+     },
+     "number_cards": {
+      "items": []
+     },
+     "custom_blocks": {
+      "items": []
+     }
+    }
+   }
+  },
+  "Printing": {
+   "status": 200,
+   "body": {
+    "message": {
+     "charts": {
+      "items": []
+     },
+     "shortcuts": {
+      "items": []
+     },
+     "cards": {
+      "items": []
+     },
+     "onboardings": {
+      "items": []
+     },
+     "quick_lists": {
+      "items": []
+     },
+     "number_cards": {
+      "items": []
+     },
+     "custom_blocks": {
+      "items": []
+     }
+    }
+   }
+  },
+  "System": {
+   "status": 200,
+   "body": {
+    "message": {
+     "charts": {
+      "items": [
+       {
+        "name": "r8a6h5lat2",
+        "owner": "Administrator",
+        "creation": "2026-06-11 11:51:23.254767",
+        "modified": "2026-12-07 07:49:32.270781",
+        "modified_by": "Administrator",
+        "docstatus": 0,
+        "idx": 2,
+        "chart_name": "Notifications By Type",
+        "label": "Notifications By Type",
+        "parent": "System",
+        "parentfield": "charts",
+        "parenttype": "Workspace",
+        "doctype": "Workspace Chart"
+       }
+      ]
+     },
+     "shortcuts": {
+      "items": []
+     },
+     "cards": {
+      "items": []
+     },
+     "onboardings": {
+      "items": []
+     },
+     "quick_lists": {
+      "items": []
+     },
+     "number_cards": {
+      "items": []
+     },
+     "custom_blocks": {
+      "items": []
+     }
+    }
+   }
+  },
+  "Users": {
+   "status": 200,
+   "body": {
+    "message": {
+     "charts": {
+      "items": []
+     },
+     "shortcuts": {
+      "items": []
+     },
+     "cards": {
+      "items": []
+     },
+     "onboardings": {
+      "items": []
+     },
+     "quick_lists": {
+      "items": []
+     },
+     "number_cards": {
+      "items": []
+     },
+     "custom_blocks": {
+      "items": []
+     }
+    }
+   }
+  },
+  "Website": {
+   "status": 200,
+   "body": {
+    "message": {
+     "charts": {
+      "items": []
+     },
+     "shortcuts": {
+      "items": []
+     },
+     "cards": {
+      "items": []
+     },
+     "onboardings": {
+      "items": []
+     },
+     "quick_lists": {
+      "items": []
+     },
+     "number_cards": {
+      "items": []
+     },
+     "custom_blocks": {
+      "items": []
+     }
+    }
+   }
+  }
+ }
+}

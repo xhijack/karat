@@ -1,0 +1,343 @@
+{
+ "recorded_from": "oracle v16.63.1, GET /desk Administrator",
+ "user": "Administrator",
+ "keys": {
+  "page_info": {
+   "backups": {
+    "modified": "2015-09-24 01:26:06.225378",
+    "title": "Download Backups",
+    "module": "Desk"
+   },
+   "component-explorer": {
+    "modified": "2026-11-14 01:38:31.344771",
+    "title": "Components",
+    "module": "Core"
+   },
+   "desktop": {
+    "modified": "2026-06-17 12:56:17.129975",
+    "title": "Desktop",
+    "module": "Desk",
+    "system_page": 1
+   },
+   "permission-manager": {
+    "modified": "2013-07-11 14:43:43",
+    "title": "Role Permissions Manager",
+    "module": "Core"
+   },
+   "print-format-builder": {
+    "modified": "2017-05-03 05:59:33.702308",
+    "title": "Print Format Builder",
+    "module": "Printing"
+   },
+   "print-format-builder-beta": {
+    "modified": "2026-10-14 12:00:00",
+    "title": "Print Format Editor",
+    "module": "Printing"
+   },
+   "setup-wizard": {
+    "modified": "2017-04-12 18:45:00.774654",
+    "title": "Setup Wizard",
+    "module": "Desk",
+    "system_page": 1
+   },
+   "workflow-builder": {
+    "modified": "2023-05-01 13:02:17.223595",
+    "title": "Workflow Builder",
+    "module": "Workflow"
+   },
+   "workspace-restore": {
+    "modified": "2026-10-06 12:31:45.335784",
+    "title": "Restore Workspace Edits",
+    "module": "Desk",
+    "system_page": 1
+   },
+   "dashboard-view": {
+    "modified": "2020-12-16 12:29:08.610352",
+    "title": "Dashboard",
+    "module": "Core"
+   },
+   "notifications": {
+    "modified": "2026-10-02 18:19:48.368751",
+    "title": "Notifications",
+    "module": "Desk",
+    "system_page": 1
+   },
+   "print": {
+    "modified": "2026-10-02 17:53:57.731125",
+    "title": null,
+    "module": "Printing",
+    "shared_page": 1
+   },
+   "profile": {
+    "modified": "2026-10-02 18:19:48.368751",
+    "title": "Profile",
+    "module": "Desk",
+    "system_page": 1
+   },
+   "report-print": {
+    "modified": "2026-10-23 11:52:48.436907",
+    "title": "Report Print",
+    "module": "Printing",
+    "shared_page": 1
+   },
+   "search": {
+    "modified": "2026-10-02 18:19:48.368751",
+    "title": "Search",
+    "module": "Desk",
+    "system_page": 1
+   }
+  },
+  "allowed_reports": {
+   "Addresses And Contacts": {
+    "modified": "2017-04-10 15:04:12.498920",
+    "title": "Addresses And Contacts",
+    "module": "Contacts",
+    "ref_doctype": "Address",
+    "report_type": "Script Report"
+   },
+   "Audit System Hooks": {
+    "modified": "2023-01-31 14:53:37.778576",
+    "title": "Audit System Hooks",
+    "module": "Custom",
+    "ref_doctype": "Property Setter",
+    "report_type": "Script Report"
+   },
+   "Database Storage Usage By Tables": {
+    "modified": "2022-10-19 02:59:00.365307",
+    "title": "Database Storage Usage By Tables",
+    "module": "Core",
+    "ref_doctype": "Error Log",
+    "report_type": "Script Report"
+   },
+   "Document Share Report": {
+    "modified": "2017-02-24 20:01:16.232286",
+    "title": "Document Share Report",
+    "module": "Core",
+    "ref_doctype": "DocShare",
+    "report_type": "Report Builder"
+   },
+   "Permitted Documents For User": {
+    "modified": "2018-06-29 15:46:42.805039",
+    "title": "Permitted Documents For User",
+    "module": "Core",
+    "ref_doctype": "User",
+    "report_type": "Script Report"
+   },
+   "Prepared Report Analytics": {
+    "modified": "2025-02-07 17:27:53.441631",
+    "title": "Prepared Report Analytics",
+    "module": "Core",
+    "ref_doctype": "Prepared Report",
+    "report_type": "Script Report"
+   },
+   "ToDo": {
+    "modified": "2017-06-21 18:18:50.748793",
+    "title": "ToDo",
+    "module": "Desk",
+    "ref_doctype": "ToDo",
+    "report_type": "Script Report"
+   },
+   "User Doctype Permissions": {
+    "modified": "2024-07-08 15:56:56.975098",
+    "title": "User Doctype Permissions",
+    "module": "Core",
+    "ref_doctype": "User",
+    "report_type": "Script Report"
+   },
+   "Website Analytics": {
+    "modified": "2020-04-17 16:10:30.168312",
+    "title": "Website Analytics",
+    "module": "Website",
+    "ref_doctype": "Web Page View",
+    "report_type": "Script Report"
+   }
+  },
+  "workspaces": {
+   "pages": [
+    {
+     "name": "Flow",
+     "title": "Flow",
+     "for_user": "",
+     "parent_page": "",
+     "content": "[{\"id\": \"flowHeader1\", \"type\": \"header\", \"data\": {\"text\": \"\\u003cspan class=\\\"h4\\\"\\u003e\\u003cb\\u003eFlow\\u003c/b\\u003e\\u003c/span\\u003e\", \"col\": 12}}, {\"id\": \"scChat00001\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Chat\", \"col\": 3}}, {\"id\": \"scAgent0001\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Flow Agent\", \"col\": 3}}, {\"id\": \"scKnow00001\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Flow Knowledge Base\", \"col\": 3}}, {\"id\": \"scSession01\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Flow Session\", \"col\": 3}}, {\"id\": \"scModel0001\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Flow Model\", \"col\": 3}}, {\"id\": \"flowManage1\", \"type\": \"header\", \"data\": {\"text\": \"\\u003cspan class=\\\"h4\\\"\\u003e\\u003cb\\u003eManage\\u003c/b\\u003e\\u003c/span\\u003e\", \"col\": 12}}, {\"id\": \"cardAgents1\", \"type\": \"card\", \"data\": {\"card_name\": \"Agents\", \"col\": 3}}, {\"id\": \"cardKnow001\", \"type\": \"card\", \"data\": {\"card_name\": \"Knowledge\", \"col\": 3}}, {\"id\": \"cardConvo01\", \"type\": \"card\", \"data\": {\"card_name\": \"Conversations\", \"col\": 3}}, {\"id\": \"cardConfig1\", \"type\": \"card\", \"data\": {\"card_name\": \"Configuration\", \"col\": 3}}]",
+     "public": 1,
+     "module": "Flow",
+     "icon": "integration",
+     "indicator_color": "blue",
+     "is_hidden": 0,
+     "sequence_id": 1.0,
+     "standard": 1,
+     "type": "Workspace",
+     "link_type": "DocType",
+     "link_to": null,
+     "external_link": null,
+     "label": "Flow",
+     "app": "frappe"
+    },
+    {
+     "name": "Build",
+     "title": "Build",
+     "for_user": "",
+     "parent_page": "",
+     "content": "[{\"id\": \"HXRmktXYHy\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"DocType\", \"col\": 3}}, {\"id\": \"NosD6wA0vD\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Module Def\", \"col\": 3}}, {\"id\": \"62hseENHbd\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"MmEJpjEdGR\", \"type\": \"card\", \"data\": {\"card_name\": \"Views\", \"col\": 4}}, {\"id\": \"2ZdtgxQZqq\", \"type\": \"card\", \"data\": {\"card_name\": \"Customization\", \"col\": 4}}, {\"id\": \"NPFolijIcb\", \"type\": \"card\", \"data\": {\"card_name\": \"Scripting\", \"col\": 4}}, {\"id\": \"BIHjudL0T_\", \"type\": \"card\", \"data\": {\"card_name\": \"Modules\", \"col\": 4}}, {\"id\": \"iK3JQ9RXJE\", \"type\": \"card\", \"data\": {\"card_name\": \"Packages\", \"col\": 4}}, {\"id\": \"TiO9FCUUeC\", \"type\": \"card\", \"data\": {\"card_name\": \"System Logs\", \"col\": 4}}]",
+     "public": 1,
+     "module": "Build",
+     "icon": "hammer",
+     "indicator_color": null,
+     "is_hidden": 0,
+     "sequence_id": 1.0,
+     "standard": 1,
+     "type": "Workspace",
+     "link_type": null,
+     "link_to": null,
+     "external_link": null,
+     "label": "Build",
+     "app": "frappe"
+    },
+    {
+     "name": "Users",
+     "title": "Users",
+     "for_user": "",
+     "parent_page": "",
+     "content": "[{\"id\": \"T_8h_1kB6j\", \"type\": \"chart\", \"data\": {\"chart_name\": \"Login Activity\", \"col\": 12}}, {\"id\": \"Y9G8gIH9lP\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"System Users\", \"col\": 4}}, {\"id\": \"78JTmWaYfY\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Website Users\", \"col\": 4}}, {\"id\": \"vAh1zw5jLk\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Failed Login Attempts\", \"col\": 4}}]",
+     "public": 1,
+     "module": "Users",
+     "icon": "users",
+     "indicator_color": null,
+     "is_hidden": 0,
+     "sequence_id": 13.0,
+     "standard": 1,
+     "type": "Workspace",
+     "link_type": null,
+     "link_to": null,
+     "external_link": null,
+     "label": "Users",
+     "app": "frappe"
+    },
+    {
+     "name": "Website",
+     "title": "Website",
+     "for_user": "",
+     "parent_page": "",
+     "content": "[{\"id\": \"6zVvGE_xaw\", \"type\": \"chart\", \"data\": {\"chart_name\": \"Website Visits\", \"col\": 12}}, {\"id\": \"_cD8O3c7OX\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Published Web Pages\", \"col\": 4}}, {\"id\": \"7NNFjUlDOJ\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Published Web Forms\", \"col\": 4}}, {\"id\": \"VcwJUwrmU2\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Website Themes Available\", \"col\": 4}}]",
+     "public": 1,
+     "module": "Website",
+     "icon": "app-window",
+     "indicator_color": null,
+     "is_hidden": 0,
+     "sequence_id": 14.0,
+     "standard": 1,
+     "type": "Workspace",
+     "link_type": null,
+     "link_to": null,
+     "external_link": null,
+     "label": "Website",
+     "app": "frappe"
+    },
+    {
+     "name": "Integrations",
+     "title": "Integrations",
+     "for_user": "",
+     "parent_page": "",
+     "content": "[{\"id\": \"3iua9gS06d\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Google Settings\", \"col\": 3}}, {\"id\": \"G4mkFTN5SN\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Webhook\", \"col\": 3}}, {\"id\": \"fPZBlLf1Ux\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"ij1pcK8jst\", \"type\": \"card\", \"data\": {\"card_name\": \"Google Services\", \"col\": 4}}, {\"id\": \"aTlMujEHpN\", \"type\": \"card\", \"data\": {\"card_name\": \"Authentication\", \"col\": 4}}, {\"id\": \"gY5NXKtXss\", \"type\": \"card\", \"data\": {\"card_name\": \"Settings\", \"col\": 4}}, {\"id\": \"n_CI3GGqW-\", \"type\": \"card\", \"data\": {\"card_name\": \"Push Notifications\", \"col\": 4}}]",
+     "public": 1,
+     "module": "Integrations",
+     "icon": "cable",
+     "indicator_color": null,
+     "is_hidden": 0,
+     "sequence_id": 20.0,
+     "standard": 1,
+     "type": "Workspace",
+     "link_type": null,
+     "link_to": null,
+     "external_link": null,
+     "label": "Integrations",
+     "app": "frappe"
+    },
+    {
+     "name": "Automation",
+     "title": "Automation",
+     "for_user": "",
+     "parent_page": null,
+     "content": "[]",
+     "public": 1,
+     "module": "Automation",
+     "icon": "repeat",
+     "indicator_color": "green",
+     "is_hidden": 0,
+     "sequence_id": 51.0,
+     "standard": 1,
+     "type": "Workspace",
+     "link_type": "DocType",
+     "link_to": null,
+     "external_link": null,
+     "label": "Automation",
+     "app": "frappe"
+    },
+    {
+     "name": "Printing",
+     "title": "Printing",
+     "for_user": "",
+     "parent_page": null,
+     "content": "[]",
+     "public": 1,
+     "module": "Printing",
+     "icon": "printer",
+     "indicator_color": "green",
+     "is_hidden": 0,
+     "sequence_id": 53.0,
+     "standard": 1,
+     "type": "Workspace",
+     "link_type": "DocType",
+     "link_to": null,
+     "external_link": null,
+     "label": "Printing",
+     "app": "frappe"
+    },
+    {
+     "name": "System",
+     "title": "System",
+     "for_user": "",
+     "parent_page": null,
+     "content": "[{\"id\": \"kQ2rY7nD4t\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Error Logs\", \"col\": 4}}, {\"id\": \"pV6mL0sJ8w\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Scheduled Jobs\", \"col\": 4}}, {\"id\": \"zR3xB5hK9q\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Failed Scheduled Jobs\", \"col\": 4}}, {\"id\": \"nF1cW4gT7y\", \"type\": \"chart\", \"data\": {\"chart_name\": \"Background Job Activity\", \"col\": 12}}, {\"id\": \"aD8jP2vN6u\", \"type\": \"chart\", \"data\": {\"chart_name\": \"Notifications By Type\", \"col\": 12}}]",
+     "public": 1,
+     "module": "System",
+     "icon": "monitor-check",
+     "indicator_color": "green",
+     "is_hidden": 0,
+     "sequence_id": 55.0,
+     "standard": 1,
+     "type": "Workspace",
+     "link_type": "DocType",
+     "link_to": null,
+     "external_link": null,
+     "label": "System",
+     "app": "frappe"
+    },
+    {
+     "name": "Email",
+     "title": "Email",
+     "for_user": "",
+     "parent_page": null,
+     "content": "[]",
+     "public": 1,
+     "module": "Email",
+     "icon": "mail",
+     "indicator_color": "green",
+     "is_hidden": 0,
+     "sequence_id": 56.0,
+     "standard": 1,
+     "type": "Workspace",
+     "link_type": "DocType",
+     "link_to": null,
+     "external_link": null,
+     "label": "Email",
+     "app": "frappe"
+    }
+   ],
+   "has_access": true,
+   "has_create_access": true
+  },
+  "dashboards": []
+ }
+}
