@@ -232,8 +232,10 @@ async fn session_defaults_dengan_baris() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// DOC-1: `getpage desktop` (STUB S-MISC-02) menjawab D-4 bila ada baris `tabTranslation` untuk bahasa render
-/// (`_()` di `desktop.html` menerapkan terjemahan user), bukan string rekaman. Terjemahan bahasa lain tidak
+/// DOC-1: `getpage desktop` merender `_()` di `desktop.html` dengan terjemahan user bahasa render
+/// (`utils/translations.py:_` -> `translate.py:get_all_translations(lang)` -> `get_user_translations(lang)`; untuk `en`
+/// tidak ada katalog app, jadi baris `tabTranslation` `en` langsung berlaku). Sejak S5a N6 (`1f9a4fe`, S-MISC-02
+/// dihapus) render Jinja di-port, jadi baris `en` mengubah keluaran, bukan D-4. Terjemahan bahasa lain tidak
 /// memengaruhi render `en`.
 #[tokio::test]
 async fn getpage_desktop_dengan_translation() {
@@ -248,8 +250,18 @@ async fn getpage_desktop_dengan_translation() {
         spec.bind(json!({"name": "desktop"}).as_object().unwrap())
             .unwrap()
     };
+    // `docs[0].script`: template HTML (hasil render Jinja) yang dibungkus `frappe.templates`.
+    let script = async |ctx: &mut Ctx| {
+        ctx.response = Map::new();
+        (spec.handler)(ctx, args()).await.unwrap();
+        ctx.response["docs"][0]["script"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
     assert_eq!(ctx.lang, "en");
-    (spec.handler)(&mut ctx, args()).await.unwrap();
+    let base = script(&mut ctx).await;
+    assert!(!base.contains("Cari"));
 
     let insert = "INSERT INTO `tabTranslation` (`name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, \
                   `idx`, `contributed`, `language`, `source_text`, `translated_text`) VALUES (?, NOW(6), NOW(6), \
@@ -260,7 +272,7 @@ async fn getpage_desktop_dengan_translation() {
         &[Value::from("misc-tr-id"), Value::from("id")],
     )
     .await;
-    (spec.handler)(&mut ctx, args()).await.unwrap();
+    assert_eq!(script(&mut ctx).await, base);
 
     exec(
         &mut ctx,
@@ -268,9 +280,9 @@ async fn getpage_desktop_dengan_translation() {
         &[Value::from("misc-tr-en"), Value::from("en")],
     )
     .await;
-    let err = (spec.handler)(&mut ctx, args()).await.unwrap_err();
-    assert_eq!(err.exc, karat_core::ExcType::NotImplementedError);
-    assert_eq!(err.http_status_code(), 501);
+    let translated = script(&mut ctx).await;
+    assert_ne!(translated, base);
+    assert!(translated.contains("Cari"));
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
