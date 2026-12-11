@@ -23,9 +23,10 @@ use karat_difftest::fsdiff::FsSource;
 use karat_difftest::generator::{self, Spec as GenSpec};
 use karat_difftest::guard::{self, DenyList, OracleLock};
 use karat_difftest::http::Target;
+use karat_difftest::logattr::KaratLog;
 use karat_difftest::parallel::{self, Variant};
 use karat_difftest::property::{self, LiveJudge, Spec};
-use karat_difftest::report::{ReadTally, is_gating};
+use karat_difftest::report::{DirDurations, ReadTally, is_gating};
 use karat_difftest::runner::{
     CacheFlush, Config, DbDiffPolicy, FilesReset, JobsProbe, Options, ResetDb, ResetSetup,
     ResetSide, Runner, ScenarioReport,
@@ -102,6 +103,10 @@ struct Cli {
     /// bergerbang, sebelum skenario di atas gerbang; tanpa `--milestone` setelah semua skenario. Gagal = exit 1.
     #[arg(long, conflicts_with = "self_check")]
     full_dbdiff: bool,
+    /// Log server Karat (H5): baris D-4 (`Karat M1:`) diatribusikan ke langkah. Tegas (`GAGAL D4-LOG`) untuk
+    /// skenario bergerbang bila `--milestone` ≥ M4, selain itu hanya dicetak (M4-D3). Diabaikan pada self-check oracle.
+    #[arg(long, env = "DIFFTEST_KARAT_LOG", value_name = "FILE")]
+    karat_log: Option<PathBuf>,
 }
 
 /// Alamat dan database kedua sisi (dipakai run skenario, `dbdiff`, dan `parallel`).
@@ -293,13 +298,25 @@ struct GenArgs {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    // H6 (M4-D12, acceptance 5.7): runtime `current_thread` menjalankan parse, normalisasi, `diff`, dan drop body
+    // di thread pemanggil `block_on`, jadi seluruh perintah berjalan di thread ber-stack `BIG_STACK` (64 MiB).
+    match karat_difftest::normalize::on_big_stack("karat-difftest", move || dispatch(&cli)) {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("karat-difftest: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn dispatch(cli: &Cli) -> ExitCode {
     let res = match &cli.cmd {
         Some(Cmd::Gen(args)) => run_gen(args),
         Some(Cmd::Dbdiff(args)) => run_dbdiff(args),
         Some(Cmd::Parallel(args)) => run_parallel(args),
         Some(Cmd::Counters(args)) => run_counters(args),
         Some(Cmd::CounterDoctypes(args)) => run_counter_doctypes(args),
-        None => run(&cli),
+        None => run(cli),
     };
     match res {
         Ok(true) => ExitCode::SUCCESS,
@@ -555,6 +572,20 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
             sides.oracle_host
         ),
     };
+    // H5: atribusi log D-4 hanya bila ada sisi Karat.
+    opts.karat_log = cli
+        .karat_log
+        .clone()
+        .filter(|_| !cli.self_check || karat_self)
+        .map(|path| KaratLog { path, gate });
+    let karat_log_on = opts.karat_log.is_some();
+    if let Some(k) = &opts.karat_log {
+        println!(
+            "log Karat: {} (atribusi D-4 {})",
+            k.path.display(),
+            k.mode()
+        );
+    }
     opts.fs = match (cli.self_check, karat_self) {
         (true, true) => [Some(karat_fs()), Some(karat_fs())],
         (true, false) => [Some(oracle_fs()), Some(oracle_fs())],
@@ -636,6 +667,7 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
         runner: &mut runner,
         sides,
         cfg: &opts_cfg,
+        durations: DirDurations::default(),
     };
     let outcome = rt.block_on(suite::drive(
         &mut exec,
@@ -652,7 +684,49 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
     if let Some(full) = &outcome.full {
         println!("{}", full.summary_line());
     }
+    // H5, H11, M4-D3: ringkasan D-4, 5xx (E-18), dan durasi per direktori dicetak terpisah.
+    if karat_log_on {
+        println!("{}", outcome.summary.render_d4());
+    }
+    println!("{}", outcome.summary.render_5xx());
+    println!("{}", exec.durations.render());
+    if let Some(path) = std::env::var_os("DIFFTEST_SUMMARY_OUT").filter(|v| !v.is_empty()) {
+        let text = summary_tsv(&outcome.summary, &exec.durations, gate, outcome.ok() && ok);
+        std::fs::write(&path, text)
+            .with_context(|| format!("gagal menulis {}", PathBuf::from(&path).display()))?;
+    }
     Ok(outcome.ok() && ok)
+}
+
+/// Ringkasan mesin `DIFFTEST_SUMMARY_OUT` (dibaca `scripts/ci.sh`): `kunci<TAB>nilai`, lalu `dir<TAB>…`.
+fn summary_tsv(
+    sum: &karat_difftest::report::Summary,
+    dur: &DirDurations,
+    gate: Option<u32>,
+    ok: bool,
+) -> String {
+    let (above, above_ok) = sum.above_gate();
+    let h = sum.http5xx();
+    let mut out = String::new();
+    for (k, v) in [
+        ("ok", u8::from(ok).to_string()),
+        ("gate", gate.map(|g| format!("M{g}")).unwrap_or_default()),
+        ("scenarios", sum.scenarios.to_string()),
+        ("failed_gating", sum.failed_gating.to_string()),
+        ("above_gate", above.to_string()),
+        ("above_gate_passed", above_ok.to_string()),
+        ("d4_lines", sum.d4_total().to_string()),
+        ("karat_501", h.karat_501.len().to_string()),
+        ("karat_only_5xx", h.karat_only.len().to_string()),
+        ("mimic_5xx", h.mimic.len().to_string()),
+        ("seconds", format!("{:.1}", dur.total().as_secs_f64())),
+    ] {
+        out.push_str(&format!("{k}\t{v}\n"));
+    }
+    for line in dur.tsv().lines() {
+        out.push_str(&format!("dir\t{line}\n"));
+    }
+    out
 }
 
 /// Pelaksana suite sungguhan: runner skenario dan dbdiff penuh kedua DB (`--oracle-db`, DB Karat).
@@ -660,11 +734,16 @@ struct LiveExec<'a> {
     runner: &'a mut Runner,
     sides: &'a SideArgs,
     cfg: &'a dbdiff::Config,
+    /// Durasi skenario per direktori (M4-D3).
+    durations: DirDurations,
 }
 
 impl suite::Exec for LiveExec<'_> {
     async fn scenario(&mut self, l: &Loaded) -> ScenarioReport {
-        self.runner.run(l).await
+        let start = std::time::Instant::now();
+        let rep = self.runner.run(l).await;
+        self.durations.add(&l.scenario.name, start.elapsed());
+        rep
     }
 
     async fn full_dbdiff(&mut self) -> Result<FullDbdiff, String> {

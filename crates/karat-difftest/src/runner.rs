@@ -37,9 +37,10 @@ use crate::diff::{Labels, diff_opt, drift};
 use crate::encode::{form_body, query_string, request_target};
 use crate::fsdiff::FsSource;
 use crate::http::{CookieJar, HttpRequest, HttpResponse, Target, send};
+use crate::logattr::{self, Attribution, KaratLog, LogTail, Phase};
 use crate::normalize::{
-    Bound, SideNorm, apply_volatile, build_doc, mask, mask_plain, normalize_pair, placeholders_in,
-    sort_keys_at, sort_unordered,
+    Bound, SideNorm, apply_volatile, build_doc, build_doc_checked, mask, mask_plain,
+    normalize_pair, placeholders_in, sort_keys_at, sort_unordered,
 };
 use crate::oracle_jobs;
 use crate::path::{ExpectPath, Root};
@@ -164,11 +165,9 @@ pub struct RealtimeOutput {
 /// Hasil `sio::run_step`; `Err` = langkah gagal di sisi itu (pesan masuk laporan).
 pub type StepResult = Result<RealtimeOutput, String>;
 
-/// Titik panggil klien socket.io polling (H4, M4-D1). Badan sementara sampai `crate::sio::run_step` (S4) masuk;
-/// penggantinya satu baris `crate::sio::run_step(step, ctx).await`.
+/// Titik panggil klien socket.io polling (H4, M4-D1): `crate::sio::run_step` (S4, 8a7a550).
 pub async fn run_realtime(step: &RealtimeStep, ctx: &SideCtx) -> StepResult {
-    let _ = (step, ctx);
-    Err("langkah realtime belum tersedia (sio::run_step, S4)".to_owned())
+    crate::sio::run_step(step, ctx).await
 }
 
 /// Titik panggil pemulihan berkas (H3, M4-D1): `crate::fsrestore::reset_files` (S2) dengan direktori site sisi itu
@@ -257,6 +256,8 @@ pub struct Options {
     pub jobs_settle: Duration,
     /// Sumber berkas `fs_check` per sisi (H2, dipasang `main.rs`); `None` = langkah ber-`fs_check` gagal dengan pesan.
     pub fs: [Option<FsSource>; 2],
+    /// Atribusi log D-4 Karat per langkah (H5, `--karat-log`); `None` = mati.
+    pub karat_log: Option<KaratLog>,
 }
 
 impl Options {
@@ -289,6 +290,7 @@ impl Options {
             reset: None,
             jobs_settle: DEFAULT_JOBS_SETTLE,
             fs: [None, None],
+            karat_log: None,
         }
     }
 }
@@ -479,6 +481,14 @@ pub struct Runner {
     /// oleh skenario dinyatakan berbeda per sisi (UUID DEV-2, mikrodetik `creation` di nama) tidak dibandingkan
     /// literal di DB penuh, sama seperti di jendela skenarionya (temuan review L7-04).
     secrets: [Vec<(String, String)>; 2],
+    /// Atribusi log D-4 skenario yang sedang berjalan (H5); `None` di luar [`Runner::run`].
+    log: Option<LogRun>,
+}
+
+/// Keadaan atribusi log satu eksekusi skenario (H5).
+struct LogRun {
+    tail: LogTail,
+    attr: Attribution,
 }
 
 /// Dump `db_check` terekam per `(langkah, db_check)`.
@@ -528,6 +538,7 @@ impl Runner {
             replay: None,
             client_ips: [None, None],
             secrets: [Vec::new(), Vec::new()],
+            log: None,
         }
     }
 
@@ -590,7 +601,53 @@ impl Runner {
         Ok([a, b])
     }
 
+    /// Jalankan satu skenario. Dengan `--karat-log` (H5), baris D-4 log Karat diatribusikan ke langkahnya: ekor log
+    /// dibaca sebelum dan sesudah tiap langkah ([`Runner::run_step`]) dan sekali lagi setelah jeda
+    /// [`logattr::END_PAUSE`] di akhir skenario.
     pub async fn run(&mut self, l: &Loaded) -> ScenarioReport {
+        let Some(klog) = self.opts.karat_log.clone() else {
+            return self.run_scenario(l).await;
+        };
+        self.log = Some(LogRun {
+            tail: LogTail::at_end(&klog.path),
+            attr: Attribution::default(),
+        });
+        let mut report = self.run_scenario(l).await;
+        tokio::time::sleep(logattr::END_PAUSE).await;
+        let Some(mut run) = self.log.take() else {
+            return report;
+        };
+        let n = l.scenario.steps.len().min(report.steps.len());
+        let tail = run.tail.read_new();
+        let phase = if n == 0 { Phase::Setup } else { Phase::After };
+        run.attr.add(n.saturating_sub(1), phase, &tail);
+        let strict = klog.strict_for(l.scenario.milestone());
+        let orphan = logattr::apply(&mut report.steps[..n], run.attr, strict);
+        if !orphan.is_empty() {
+            let joined = orphan.join("; ");
+            report.setup_error = Some(match report.setup_error.take() {
+                Some(e) => format!("{e}; {joined}"),
+                None => joined,
+            });
+        }
+        if let Some(e) = run.tail.error
+            && let Some(first) = report.steps.first_mut()
+        {
+            // Log yang tidak terbaca tidak boleh membuat mode tegas hijau palsu.
+            let prefix = if strict {
+                first.status = StepStatus::Fail;
+                logattr::PREFIX_FAIL
+            } else {
+                logattr::PREFIX_REPORT
+            };
+            first
+                .lines
+                .push(format!("{prefix}: log Karat tidak terbaca: {e}"));
+        }
+        report
+    }
+
+    async fn run_scenario(&mut self, l: &Loaded) -> ScenarioReport {
         let sc = &l.scenario;
         let mut report = ScenarioReport {
             name: sc.name.clone(),
@@ -1113,7 +1170,20 @@ impl Runner {
         step: &Step,
         sides: &mut [Side; 2],
     ) -> StepReport {
+        // H5: baris sejak langkah sebelumnya (atau persiapan skenario) milik langkah sebelumnya.
+        if let Some(run) = &mut self.log {
+            let lines = run.tail.read_new();
+            let (at, phase) = match index.checked_sub(1) {
+                Some(prev) => (prev, Phase::After),
+                None => (0, Phase::Setup),
+            };
+            run.attr.add(at, phase, &lines);
+        }
         let rep = self.run_step_inner(l, index, step, sides).await;
+        if let Some(run) = &mut self.log {
+            let lines = run.tail.read_new();
+            run.attr.add(index, Phase::Step, &lines);
+        }
         // Jendela request (bukti awalan waktu nama hash, `normalize::ReqWindow`) hanya berlaku untuk respons dan
         // `db_check` langkah ini, tidak untuk langkah berikutnya atau dbdiff akhir skenario.
         for side in sides.iter_mut() {
@@ -1198,10 +1268,15 @@ impl Runner {
 
         // Tahap 1: dokumen mentah + capture.
         let mut parsed = Vec::with_capacity(2);
+        // H6: body JSON yang gagal di-parse dicatat, tidak lagi diam (tidak menentukan status langkah).
+        let mut warnings = Vec::new();
         for ((side, resp), ev) in sides.iter_mut().zip([ra, rb]).zip(&mut events) {
             side.absorb_cookies(resp);
-            match build_doc(resp.status, &resp.headers, &resp.body, side.jar.snapshot()) {
-                Ok(mut d) => {
+            match build_doc_checked(resp.status, &resp.headers, &resp.body, side.jar.snapshot()) {
+                Ok((mut d, warn)) => {
+                    if let Some(w) = warn {
+                        warnings.push(format!("PERINGATAN {}: {w}", side.target.label));
+                    }
                     if let (Some(ev), Value::Object(m)) = (ev.take(), &mut d) {
                         m.insert(Root::Realtime.key().to_owned(), Value::Array(ev));
                     }
@@ -1403,6 +1478,7 @@ impl Runner {
             (false, true) => StepStatus::Deviation,
             (false, false) => StepStatus::Fail,
         };
+        rep.lines.extend(warnings);
         rep
     }
 
@@ -2262,6 +2338,7 @@ steps:
             reset: None,
             jobs_settle: Duration::from_millis(200),
             fs: [None, None],
+            karat_log: None,
         }
     }
 
@@ -3569,5 +3646,214 @@ steps:
         let w = resp.window.unwrap();
         let at = handled.lock().unwrap()[0];
         assert!(w.start_ds <= at && at <= w.end_ds, "{w:?} {at}");
+    }
+
+    /// H5: log Karat palsu (baris tracing JSON) ditulis server sisi B; skenario di bawah dan di atas gerbang.
+    #[tokio::test]
+    async fn atribusi_log_d4_per_langkah_dan_gerbang() {
+        const D4: &str = r#"{"level":"ERROR","fields":{"message":"exception","error":"NotImplementedError: Karat M1: tiruan","path":"/api/method/d4"},"span":{"method":"GET","path":"/api/method/d4"}}"#;
+        let dir = std::env::temp_dir().join(format!(
+            "karat-runner-log-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("karat-serve.log");
+        std::fs::write(&log, format!("{D4}\n")).unwrap();
+        let karat: Respond = {
+            let log = log.clone();
+            Arc::new(move |_: &str, target: &str| {
+                let append = |line: String| {
+                    use std::io::Write;
+                    let mut f = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+                    writeln!(f, "{line}").unwrap();
+                };
+                if target.starts_with("/api/method/d4") {
+                    append(D4.to_owned());
+                    append(r#"{"level":"INFO","fields":{"message":"selesai"}}"#.to_owned());
+                }
+                if target.starts_with("/api/method/later") {
+                    // Efek asinkron (job after-commit): muncul setelah respons, ditangkap jeda akhir.
+                    let log = log.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(50));
+                        use std::io::Write;
+                        let mut f = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+                        writeln!(f, "{}", D4.replace("tiruan", "lambat")).unwrap();
+                    });
+                }
+                json_resp(200, r#"{"message":"ok"}"#, &[])
+            })
+        };
+        let yaml = |ms: &str| {
+            format!(
+                "name: read/harness/log\nmilestone: {ms}\nsteps:\n  - name: bersih\n    request: {{ method: GET, path: /api/method/ok }}\n    expect_same: [status, body]\n  - name: stub\n    request: {{ method: GET, path: /api/method/d4 }}\n    expect_same: [status, body]\n  - name: lambat\n    request: {{ method: GET, path: /api/method/later }}\n    expect_same: [status, body]\n"
+            )
+        };
+        let run = |ms: &'static str, gate: Option<u32>| {
+            let karat = karat.clone();
+            let log = log.clone();
+            let yaml = yaml(ms);
+            async move {
+                let mut opts = test_opts(None, None);
+                opts.karat_log = Some(KaratLog { path: log, gate });
+                run_with(
+                    fixed(200, r#"{"message":"ok"}"#, &[]),
+                    karat,
+                    "read/harness/log",
+                    &yaml,
+                    false,
+                    opts,
+                )
+                .await
+                .1
+            }
+        };
+        // Bergerbang, gerbang M4: tegas.
+        let r = run("M3", Some(4)).await;
+        assert_eq!(
+            statuses(&r),
+            [StepStatus::Pass, StepStatus::Fail, StepStatus::Fail],
+            "{:#?}",
+            r.steps
+        );
+        assert!(
+            r.steps[0].lines.is_empty(),
+            "baris sebelum skenario tidak ikut"
+        );
+        assert_eq!(r.steps[1].lines.len(), 1, "{:?}", r.steps[1].lines);
+        assert_eq!(
+            r.steps[1].lines[0],
+            "GAGAL D4-LOG: GET /api/method/d4: NotImplementedError: Karat M1: tiruan"
+        );
+        assert!(
+            r.steps[2].lines[0].starts_with("GAGAL D4-LOG [sesudah langkah]: ")
+                && r.steps[2].lines[0].ends_with("Karat M1: lambat"),
+            "{:?}",
+            r.steps[2].lines
+        );
+        // Di atas gerbang M4: hanya laporan.
+        let r = run("M5", Some(4)).await;
+        assert_eq!(statuses(&r), [StepStatus::Pass; 3], "{:#?}", r.steps);
+        assert!(r.steps[1].lines[0].starts_with("D4-LOG (laporan): GET /api/method/d4"));
+        // Gerbang M3: laporan walau bergerbang.
+        let r = run("M3", Some(3)).await;
+        assert_eq!(statuses(&r), [StepStatus::Pass; 3]);
+        assert_eq!(crate::logattr::count_lines(&r.steps), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// H6 (acceptance 5.7): body sedalam 300 dan 1.100 tingkat di-capture dan dibandingkan (thread ber-stack
+    /// besar seperti `main.rs`); daun berbeda tetap gagal.
+    #[test]
+    fn body_dalam_dicapture_dan_dibandingkan() {
+        crate::normalize::on_big_stack("uji-runner-h6", || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async {
+                for n in [300usize, 1_100] {
+                    let deep = |leaf: &str| {
+                        format!(
+                            r#"{{"message":{{"name":"dalam-{n}","deep":{}"{leaf}"{}}}}}"#,
+                            "[".repeat(n),
+                            "]".repeat(n)
+                        )
+                    };
+                    let respond = |leaf: &'static str| -> Respond {
+                        let body = deep(leaf);
+                        Arc::new(move |_: &str, target: &str| {
+                            if target.starts_with("/api/method/deep") {
+                                json_resp(200, &body, &[])
+                            } else if target.contains(&format!("dalam-{n}")) {
+                                json_resp(200, r#"{"message":"tertangkap"}"#, &[])
+                            } else {
+                                json_resp(404, r#"{"message":"capture hilang"}"#, &[])
+                            }
+                        })
+                    };
+                    let yaml = "name: read/harness/deep\nmilestone: M3\nsteps:\n  - name: dalam\n    request: { method: GET, path: /api/method/deep }\n    expect_same: [status, body]\n    capture: { d: body.message.name }\n  - name: pakai capture\n    request: { method: GET, path: '/api/method/echo/${d}' }\n    expect_same: [status, body]\n";
+                    let r = run_pair(respond("x"), respond("x"), yaml, false).await;
+                    assert_eq!(
+                        statuses(&r),
+                        [StepStatus::Pass, StepStatus::Pass],
+                        "{n}: {:#?}",
+                        r.steps
+                    );
+                    assert!(
+                        r.steps.iter().all(|s| s.lines.is_empty()),
+                        "{n}: {:#?}",
+                        r.steps
+                    );
+                    let r = run_pair(respond("x"), respond("y"), yaml, false).await;
+                    assert_eq!(statuses(&r)[0], StepStatus::Fail, "{n}: {:#?}", r.steps);
+                }
+                // Lebih dalam dari batas: dibandingkan sebagai string, dengan PERINGATAN.
+                let too = format!(
+                    "{}1{}",
+                    "[".repeat(crate::normalize::MAX_JSON_DEPTH + 5),
+                    "]".repeat(crate::normalize::MAX_JSON_DEPTH + 5)
+                );
+                let body: &'static str = Box::leak(too.into_boxed_str());
+                let yaml = "name: read/harness/deep2\nmilestone: M3\nsteps:\n  - name: terlalu dalam\n    request: { method: GET, path: /api/method/deep }\n    expect_same: [status, body]\n";
+                let r = run_pair(fixed(200, body, &[]), fixed(200, body, &[]), yaml, false).await;
+                assert_eq!(statuses(&r), [StepStatus::Pass], "{:#?}", r.steps);
+                assert!(
+                    r.steps[0]
+                        .lines
+                        .iter()
+                        .any(|l| l.starts_with("PERINGATAN oracle: body JSON gagal di-parse")),
+                    "{:#?}",
+                    r.steps[0].lines
+                );
+            });
+        })
+        .unwrap();
+    }
+
+    /// H7: HTTP-date header (`Last-Modified` berkas nginx) menjadi `<HTTPDATE>`; pergeserannya dibatasi
+    /// `ts_tolerance`.
+    #[tokio::test]
+    async fn httpdate_header_dengan_toleransi() {
+        let file = |lm: &'static str, etag: &'static str| -> Respond {
+            Arc::new(move |_: &str, _: &str| {
+                (
+                    200,
+                    vec![
+                        ("Content-Type".to_owned(), "text/plain".to_owned()),
+                        ("Last-Modified".to_owned(), lm.to_owned()),
+                        ("ETag".to_owned(), etag.to_owned()),
+                    ],
+                    "isi".to_owned(),
+                )
+            })
+        };
+        let yaml = |tol: u64| {
+            format!(
+                "name: read/harness/httpdate\nmilestone: M3\nts_tolerance: {tol}\nsteps:\n  - name: berkas\n    request: {{ method: GET, path: /files/a.txt }}\n    expect_same: [status, headers.last-modified, headers.etag, body]\n"
+            )
+        };
+        let a = file("Fri, 11 Dec 2026 02:36:15 GMT", "\"6b1b6187-3\"");
+        let b = file("Fri, 11 Dec 2026 02:36:39 GMT", "\"6b1b619f-3\"");
+        let r = run_pair(a.clone(), b.clone(), &yaml(300), false).await;
+        assert_eq!(statuses(&r), [StepStatus::Pass], "{:#?}", r.steps);
+        let r = run_pair(a.clone(), b, &yaml(10), false).await;
+        assert_eq!(statuses(&r), [StepStatus::Fail], "{:#?}", r.steps);
+        assert!(
+            r.steps[0]
+                .lines
+                .iter()
+                .any(|l| l.contains("timestamp bergeser 24 detik (batas 10)")),
+            "{:#?}",
+            r.steps[0].lines
+        );
+        // Ukuran berbeda di ETag: gagal walau mtime disamarkan.
+        let c = file("Fri, 11 Dec 2026 02:36:15 GMT", "\"6b1b6187-4\"");
+        let r = run_pair(a, c, &yaml(300), false).await;
+        assert_eq!(statuses(&r), [StepStatus::Fail], "{:#?}", r.steps);
     }
 }

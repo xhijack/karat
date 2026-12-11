@@ -16,6 +16,7 @@ pub mod guard;
 pub mod http;
 pub mod ignore;
 pub mod listdir;
+pub mod logattr;
 pub mod multipart;
 pub mod normalize;
 pub mod oracle_jobs;

@@ -2,8 +2,9 @@
 
 use crate::runner::{ScenarioReport, StepStatus};
 use crate::scenario::{Loaded, milestone_rank};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
+use std::time::Duration;
 
 /// Direktori suite yang dihitung untuk acceptance (plan M2 U5: ≥150 file `read/**` dengan milestone
 /// ≤ M2, ≥100 di antaranya tulisan tangan).
@@ -170,6 +171,34 @@ pub struct Summary {
     /// Skenario `read/**` unik yang dijalankan: nama → (milestone, dibangkitkan, lulus di semua
     /// putaran `--repeat`).
     read: BTreeMap<String, (String, bool, bool)>,
+    /// Skenario di atas milestone gerbang (mode laporan, M4-D3): nama → lulus di semua putaran.
+    above: BTreeMap<String, bool>,
+    /// H5: baris D-4 log Karat per skenario (maksimum antar-putaran).
+    d4: BTreeMap<String, usize>,
+    /// H11 (E-18): langkah ber-501 sisi B, 5xx khusus sisi B, dan 5xx di kedua sisi (tiruan oracle).
+    http5xx: Http5xx,
+}
+
+/// Langkah ber-5xx (H11, E-18), `skenario#n nama [a/b]`.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Http5xx {
+    pub karat_501: BTreeSet<String>,
+    pub karat_only: BTreeSet<String>,
+    pub mimic: BTreeSet<String>,
+}
+
+impl Http5xx {
+    /// Golongkan satu langkah: 501 sisi B; 5xx sisi B saja; 5xx kedua sisi (bukan 501 sisi B).
+    pub fn add(&mut self, scenario: &str, index: usize, step: &str, (a, b): (u16, u16)) {
+        let id = format!("{scenario}#{} {step} [{a}/{b}]", index + 1);
+        if b == 501 {
+            self.karat_501.insert(id);
+        } else if b >= 500 && a < 500 {
+            self.karat_only.insert(id);
+        } else if a >= 500 && b >= 500 {
+            self.mimic.insert(id);
+        }
+    }
 }
 
 impl Summary {
@@ -182,6 +211,19 @@ impl Summary {
             e.2 &= !r.failed();
         }
         self.scenarios += 1;
+        if !gating {
+            *self.above.entry(r.name.clone()).or_insert(true) &= !r.failed();
+        }
+        let d4 = crate::logattr::count_lines(&r.steps);
+        if d4 > 0 {
+            let e = self.d4.entry(r.name.clone()).or_default();
+            *e = (*e).max(d4);
+        }
+        for (i, st) in r.steps.iter().enumerate() {
+            if let Some(http) = st.http {
+                self.http5xx.add(&r.name, i, &st.name, http);
+            }
+        }
         match (r.failed(), gating) {
             (false, _) => self.passed += 1,
             (true, true) => {
@@ -226,6 +268,58 @@ impl Summary {
         s
     }
 
+    /// Skenario unik di atas gerbang: `(jumlah, lulus)`.
+    pub fn above_gate(&self) -> (usize, usize) {
+        (
+            self.above.len(),
+            self.above.values().filter(|ok| **ok).count(),
+        )
+    }
+
+    /// Jumlah baris D-4 (H5).
+    pub fn d4_total(&self) -> usize {
+        self.d4.values().sum()
+    }
+
+    pub fn http5xx(&self) -> &Http5xx {
+        &self.http5xx
+    }
+
+    /// Ringkasan H5: baris D-4 per skenario.
+    pub fn render_d4(&self) -> String {
+        let mut s = format!(
+            "Log D-4 Karat (H5): {} baris di {} skenario",
+            self.d4_total(),
+            self.d4.len()
+        );
+        if !self.d4.is_empty() {
+            let per: Vec<String> = self.d4.iter().map(|(n, c)| format!("{n} ({c})")).collect();
+            let _ = write!(s, ": {}", per.join(", "));
+        }
+        s
+    }
+
+    /// Ringkasan H11 (E-18), dicetak terpisah dari ringkasan lulus/gagal.
+    pub fn render_5xx(&self) -> String {
+        let h = &self.http5xx;
+        let mut s = format!(
+            "5xx (H11, E-18): 501 Karat {}, 5xx khusus Karat {}, 5xx tiruan oracle {}",
+            h.karat_501.len(),
+            h.karat_only.len(),
+            h.mimic.len()
+        );
+        for (label, set) in [
+            ("501 Karat", &h.karat_501),
+            ("5xx khusus Karat", &h.karat_only),
+            ("5xx tiruan oracle", &h.mimic),
+        ] {
+            for id in set {
+                let _ = write!(s, "\n  {label}: {id}");
+            }
+        }
+        s
+    }
+
     /// Penghitung `read/**` dari skenario yang dijalankan.
     pub fn read_tally(&self) -> ReadTally {
         let mut t = ReadTally::default();
@@ -233,6 +327,47 @@ impl Summary {
             t.add(name, ms, *generated, *passed);
         }
         t
+    }
+}
+
+/// Durasi per direktori skenario (M4-D3, G9): direktori = nama skenario tanpa segmen terakhir.
+#[derive(Debug, Default, Clone)]
+pub struct DirDurations {
+    by_dir: BTreeMap<String, (Duration, usize)>,
+}
+
+impl DirDurations {
+    pub fn add(&mut self, scenario: &str, took: Duration) {
+        let dir = scenario.rsplit_once('/').map_or("", |(d, _)| d);
+        let e = self.by_dir.entry(dir.to_owned()).or_default();
+        e.0 += took;
+        e.1 += 1;
+    }
+
+    pub fn total(&self) -> Duration {
+        self.by_dir.values().map(|(d, _)| *d).sum()
+    }
+
+    /// `Durasi per direktori: read/agg 1.2s (3), …; total …`.
+    pub fn render(&self) -> String {
+        let per: Vec<String> = self
+            .by_dir
+            .iter()
+            .map(|(d, (t, n))| format!("{d} {:.1}s ({n})", t.as_secs_f64()))
+            .collect();
+        format!(
+            "Durasi per direktori: {}; total {:.1}s",
+            per.join(", "),
+            self.total().as_secs_f64()
+        )
+    }
+
+    /// TSV `dir<TAB>detik<TAB>skenario`.
+    pub fn tsv(&self) -> String {
+        self.by_dir
+            .iter()
+            .map(|(d, (t, n))| format!("{d}\t{:.3}\t{n}\n", t.as_secs_f64()))
+            .collect()
     }
 }
 
@@ -283,6 +418,71 @@ mod tests {
         assert!(sum.render().contains("1 gagal di luar milestone gerbang"));
         // Tanpa skenario read/ tidak ada baris penghitung.
         assert!(!sum.render().contains("read/**"));
+    }
+
+    #[test]
+    fn ringkasan_5xx_d4_dan_di_atas_gerbang() {
+        let mut sum = Summary::default();
+        let mut r = rep(StepStatus::Fail, "M4");
+        r.steps.push(StepReport {
+            name: "tiruan".into(),
+            status: StepStatus::Pass,
+            http: Some((500, 500)),
+            deviation: None,
+            lines: vec!["D4-LOG (laporan): GET /x: Karat M1: y".into()],
+        });
+        r.steps.push(StepReport {
+            name: "khusus".into(),
+            status: StepStatus::Fail,
+            http: Some((200, 502)),
+            deviation: None,
+            lines: vec!["GAGAL D4-LOG: z".into()],
+        });
+        r.steps.push(StepReport {
+            name: "tanpa http".into(),
+            status: StepStatus::Pass,
+            http: None,
+            deviation: None,
+            lines: Vec::new(),
+        });
+        // Dua putaran: dihitung unik.
+        sum.add(&r, false);
+        sum.add(&r, false);
+        sum.add(&rep(StepStatus::Pass, "M3"), true);
+        assert_eq!(sum.above_gate(), (1, 0));
+        assert_eq!(sum.d4_total(), 2);
+        assert!(
+            sum.render_d4().ends_with(": desk/x (2)"),
+            "{}",
+            sum.render_d4()
+        );
+        let h = sum.http5xx();
+        assert_eq!(
+            h.karat_501.iter().collect::<Vec<_>>(),
+            ["desk/x#1 langkah [200/501]"]
+        );
+        assert_eq!(h.karat_only.len(), 1);
+        assert_eq!(
+            h.mimic.iter().collect::<Vec<_>>(),
+            ["desk/x#2 tiruan [500/500]"]
+        );
+        let text = sum.render_5xx();
+        assert!(
+            text.starts_with(
+                "5xx (H11, E-18): 501 Karat 1, 5xx khusus Karat 1, 5xx tiruan oracle 1"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("\n  5xx khusus Karat: desk/x#3 khusus [200/502]"));
+        let mut d = DirDurations::default();
+        d.add("desk/limited/a", Duration::from_millis(1500));
+        d.add("desk/limited/b", Duration::from_millis(500));
+        d.add("read/c", Duration::from_secs(1));
+        assert_eq!(
+            d.render(),
+            "Durasi per direktori: desk/limited 2.0s (2), read 1.0s (1); total 3.0s"
+        );
+        assert_eq!(d.tsv(), "desk/limited\t2.000\t2\nread\t1.000\t1\n");
     }
 
     fn read_rep(name: &str, ms: &str, generated: bool, ok: bool) -> ScenarioReport {

@@ -43,7 +43,27 @@ struct Patterns {
     exc_raw: Regex,
     exc_id_raw: Regex,
     exec_time: Regex,
+    nginx_etag: Regex,
+    traceback_html: Regex,
 }
+
+/// ETag file statis nginx (`ngx_http_set_etag`): `"<mtime hex>-<ukuran hex>"`, `W/` bila dilemahkan (gzip).
+const NGINX_ETAG_RE: &str = r#"^(W/)?"([0-9a-f]+)-([0-9a-f]+)"$"#;
+/// Placeholder bagian mtime ETag nginx (H7): hanya ukuran yang dibandingkan.
+pub const ETAG_MTIME_PH: &str = "<MTIME>";
+
+/// Blok traceback ErrorPage (`frappe/www/error.html`: `<div class="error-content hidden"><pre><code>{{ error }}`),
+/// diisi traceback Python bila `allow_error_traceback` (www.md 7.2).
+const TRACEBACK_HTML_RE: &str =
+    r#"(?s)(<div class="error-content hidden">\s*<pre><code>).*?(</code></pre>)"#;
+pub const TRACEBACK_PH: &str = "<TRACEBACK>";
+
+/// Batas kedalaman body JSON (H6, acceptance 5.7): diperiksa iteratif sebelum parse tanpa batas rekursi serde.
+pub const MAX_JSON_DEPTH: usize = 2_000;
+
+/// Stack thread parse/normalisasi/diff/drop (H6): `Value` sedalam [`MAX_JSON_DEPTH`] butuh rekursi di serde,
+/// `expand_embedded`, normalizer, `diff`, dan `Drop`; thread bawaan hanya 2 MiB.
+pub const BIG_STACK: usize = 64 * 1024 * 1024;
 
 /// `database/database.py: Database.sql`: `frappe.log(f"Execution time: {ms:.3f} ms")` (`debug=1`).
 /// Hanya format persis upstream (tiga desimal) yang disamarkan; format lain tetap terlihat.
@@ -62,8 +82,66 @@ fn patterns() -> Result<&'static Patterns, NormalizeError> {
         exc_raw: Regex::new(r#""exc"\s*:\s*"(?:[^"\\]|\\.)*""#)?,
         exc_id_raw: Regex::new(r#"(__frappe_exc_id(?:\\)*"\s*:\s*(?:\\)*")[0-9a-f]+"#)?,
         exec_time: Regex::new(EXEC_TIME_RE)?,
+        nginx_etag: Regex::new(NGINX_ETAG_RE)?,
+        traceback_html: Regex::new(TRACEBACK_HTML_RE)?,
     };
     Ok(P.get_or_init(|| p))
+}
+
+/// Kedalaman sarang `[`/`{` maksimum teks JSON, dipindai iteratif (string dan escape dilewati). Teks yang bukan
+/// JSON sah tetap menghasilkan angka (parse yang menilai sahnya).
+pub fn json_depth(raw: &str) -> usize {
+    let (mut depth, mut max, mut in_str, mut esc) = (0usize, 0usize, false, false);
+    for b in raw.bytes() {
+        if in_str {
+            match (esc, b) {
+                (true, _) => esc = false,
+                (false, b'\\') => esc = true,
+                (false, b'"') => in_str = false,
+                _ => {}
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_str = true,
+            b'[' | b'{' => {
+                depth += 1;
+                max = max.max(depth);
+            }
+            b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    max
+}
+
+/// Parse JSON tanpa batas rekursi 128 serde (`Deserializer::disable_recursion_limit`, fitur `unbounded_depth`),
+/// dengan batas eksplisit [`MAX_JSON_DEPTH`]. Pemanggil dengan `Value` dalam wajib berada di thread ber-stack
+/// [`BIG_STACK`].
+pub fn parse_json(raw: &str) -> Result<Value, String> {
+    let depth = json_depth(raw);
+    if depth > MAX_JSON_DEPTH {
+        return Err(format!("kedalaman {depth} melebihi batas {MAX_JSON_DEPTH}"));
+    }
+    let mut de = serde_json::Deserializer::from_str(raw);
+    de.disable_recursion_limit();
+    let v =
+        serde::Deserialize::deserialize(&mut de).map_err(|e: serde_json::Error| e.to_string())?;
+    de.end().map_err(|e| e.to_string())?;
+    Ok(v)
+}
+
+/// Jalankan `f` di thread ber-stack [`BIG_STACK`] (H6) dan tunggu hasilnya.
+pub fn on_big_stack<T: Send + 'static>(
+    name: &str,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> std::io::Result<T> {
+    std::thread::Builder::new()
+        .name(name.to_owned())
+        .stack_size(BIG_STACK)
+        .spawn(f)?
+        .join()
+        .map_err(|_| std::io::Error::other(format!("thread {name} panik")))
 }
 
 /// Nama hash Frappe sebagai nilai utuh: `make_autoname("hash")` (10 karakter base32hex,
@@ -496,6 +574,17 @@ pub fn build_doc(
     body: &[u8],
     cookies: Value,
 ) -> Result<Value, NormalizeError> {
+    build_doc_checked(status, headers, body, cookies).map(|(doc, _)| doc)
+}
+
+/// [`build_doc`] beserta peringatan parse (H6): body ber-`Content-Type` JSON yang gagal di-parse (termasuk lebih
+/// dalam dari [`MAX_JSON_DEPTH`]) tetap menjadi string, dengan pesan untuk baris `PERINGATAN` laporan langkah.
+pub fn build_doc_checked(
+    status: u16,
+    headers: &[(String, String)],
+    body: &[u8],
+    cookies: Value,
+) -> Result<(Value, Option<String>), NormalizeError> {
     let mut hmap: Map<String, Value> = Map::new();
     for (name, value) in headers {
         let entry = hmap
@@ -532,8 +621,14 @@ pub fn build_doc(
         .and_then(|v| v.get(0))
         .and_then(Value::as_str)
         .is_some_and(|ct| ct.to_ascii_lowercase().contains("json"));
+    let mut warning = None;
     let mut body_v = if is_json {
-        serde_json::from_str(&raw).unwrap_or_else(|_| Value::String(raw.clone()))
+        parse_json(&raw).unwrap_or_else(|e| {
+            warning = Some(format!(
+                "body JSON gagal di-parse ({e}), dibandingkan sebagai string"
+            ));
+            Value::String(raw.clone())
+        })
     } else {
         Value::String(raw.clone())
     };
@@ -550,7 +645,7 @@ pub fn build_doc(
     doc.insert("headers".into(), Value::Object(hmap));
     doc.insert("raw".into(), Value::String(raw));
     doc.insert("status".into(), Value::from(status));
-    Ok(Value::Object(doc))
+    Ok((Value::Object(doc), warning))
 }
 
 /// Token dipisah `, ` lalu diurutkan (`Allow: GET, POST, HEAD` → `GET, HEAD, POST`). Pemisah lain
@@ -713,13 +808,13 @@ pub fn expand_embedded(body: &mut Value) {
     for key in ["_server_messages", "_debug_messages"] {
         let Some(v) = obj.get_mut(key) else { continue };
         let parsed = match &mut *v {
-            Value::String(s) => match serde_json::from_str::<Value>(s) {
+            Value::String(s) => match parse_json(s) {
                 Ok(Value::Array(items)) => Value::Array(
                     items
                         .into_iter()
                         .map(|it| match it {
                             Value::String(inner) => {
-                                serde_json::from_str(&inner).unwrap_or(Value::String(inner))
+                                parse_json(&inner).unwrap_or(Value::String(inner))
                             }
                             other => wrap_not_string(other),
                         })
@@ -768,6 +863,33 @@ pub fn mask(doc: &mut Value, side: &SideNorm) -> Result<(), NormalizeError> {
                     mask_exec_time(m, p);
                 }
             }
+        }
+    }
+    // H7: ETag nginx file statis, bagian mtime tidak dibandingkan (berkas ditulis pada waktu berbeda per sisi).
+    if let Some(Value::Object(h)) = doc.get_mut("headers")
+        && let Some(Value::Array(etags)) = h.get_mut("etag")
+    {
+        for e in etags.iter_mut() {
+            if let Value::String(s) = e
+                && let Some(c) = p.nginx_etag.captures(s)
+            {
+                *s = format!(
+                    "{}\"{ETAG_MTIME_PH}-{}\"",
+                    c.get(1).map_or("", |m| m.as_str()),
+                    &c[3]
+                );
+            }
+        }
+    }
+    // traceback_html (www.md 7.2): isi traceback ErrorPage, padanan masker `exc`.
+    for root in ["raw", "body"] {
+        if let Some(Value::String(s)) = doc.get_mut(root)
+            && p.traceback_html.is_match(s)
+        {
+            *s = p
+                .traceback_html
+                .replace_all(s, format!("${{1}}{TRACEBACK_PH}${{2}}").as_str())
+                .into_owned();
         }
     }
     if let Some(Value::String(raw)) = doc.get_mut("raw") {
@@ -2393,5 +2515,132 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// H6 (acceptance 5.7): kedalaman dipindai iteratif; string dan escape tidak dihitung.
+    #[test]
+    fn kedalaman_json_iteratif() {
+        assert_eq!(json_depth(r#"{"a":[1,{"b":"[[[{{{"}]}"#), 3);
+        assert_eq!(json_depth(r#""\"[[""#), 0);
+        assert_eq!(json_depth("[]"), 1);
+        assert_eq!(json_depth("12"), 0);
+    }
+
+    fn deep_array(n: usize) -> String {
+        format!("{}7{}", "[".repeat(n), "]".repeat(n))
+    }
+
+    /// H6: body sedalam 300 dan 1.100 tingkat di-parse dan dibandingkan di thread ber-stack besar; lebih dari
+    /// [`MAX_JSON_DEPTH`] menjadi string dengan peringatan.
+    #[test]
+    fn body_dalam_300_dan_1100_tingkat() {
+        on_big_stack("uji-h6", || {
+            for n in [300, 1_100] {
+                let body = deep_array(n);
+                // serde bawaan menolak > 128 tingkat; parse_json tidak.
+                assert!(serde_json::from_str::<Value>(&body).is_err());
+                let v = parse_json(&body).unwrap();
+                let mut cur = &v;
+                let mut depth = 0;
+                while let Value::Array(a) = cur {
+                    depth += 1;
+                    cur = &a[0];
+                }
+                assert_eq!((depth, cur), (n, &json!(7)));
+                let (doc, warn) =
+                    build_doc_checked(200, &hdrs(&[CT]), body.as_bytes(), json!({})).unwrap();
+                assert!(warn.is_none(), "{warn:?}");
+                assert!(doc["body"].is_array());
+                // Kedua sisi melewati normalisasi penuh tanpa luapan stack.
+                let (a, b) = full((200, &[CT], &body), (200, &[CT], &body));
+                assert_eq!(a["body"], b["body"]);
+                let other = deep_array(n).replacen('7', "8", 1);
+                let (a, b) = full((200, &[CT], &body), (200, &[CT], &other));
+                assert_ne!(a["body"], b["body"]);
+            }
+            let too_deep = deep_array(MAX_JSON_DEPTH + 1);
+            let err = parse_json(&too_deep).unwrap_err();
+            assert!(err.contains("melebihi batas 2000"), "{err}");
+            let (doc, warn) =
+                build_doc_checked(200, &hdrs(&[CT]), too_deep.as_bytes(), json!({})).unwrap();
+            assert!(doc["body"].is_string());
+            assert!(warn.unwrap().contains("dibandingkan sebagai string"));
+            // JSON rusak juga diberi peringatan; Content-Type bukan JSON tidak.
+            let (_, warn) = build_doc_checked(200, &hdrs(&[CT]), b"{\"a\":", json!({})).unwrap();
+            assert!(warn.is_some());
+            let (_, warn) = build_doc_checked(
+                200,
+                &hdrs(&[("Content-Type", "text/html")]),
+                b"{\"a\":",
+                json!({}),
+            )
+            .unwrap();
+            assert!(warn.is_none());
+        })
+        .unwrap();
+    }
+
+    /// H7: ETag nginx file statis (`"<mtime>-<ukuran>"`) dibandingkan bagian ukurannya saja; HTTP-date header
+    /// (`Last-Modified`) menjadi `<HTTPDATE>` (pergeserannya dicek runner dengan `ts_tolerance`).
+    #[test]
+    fn etag_nginx_dan_httpdate_header() {
+        let file = |etag: &'static str, lm: &'static str| -> [(&'static str, &'static str); 3] {
+            [
+                ("Content-Type", "text/plain"),
+                ("ETag", etag),
+                ("Last-Modified", lm),
+            ]
+        };
+        let a = file("\"6b1b6187-13\"", "Fri, 11 Dec 2026 02:36:15 GMT");
+        let b = file("\"6b1b619f-13\"", "Fri, 11 Dec 2026 02:36:39 GMT");
+        let (da, db) = full((200, &a, "x"), (200, &b, "x"));
+        assert_eq!(da["headers"]["etag"], json!(["\"<MTIME>-13\""]));
+        assert_eq!(da["headers"]["etag"], db["headers"]["etag"]);
+        assert_eq!(da["headers"]["last-modified"], json!(["<HTTPDATE>"]));
+        assert_eq!(
+            da["headers"]["last-modified"],
+            db["headers"]["last-modified"]
+        );
+        // Ukuran berbeda tetap terlihat; ETag lemah (gzip) mempertahankan `W/`.
+        let c = file("W/\"6b1b619f-14\"", "Fri, 11 Dec 2026 02:36:39 GMT");
+        let (da, dc) = full((200, &a, "x"), (200, &c, "x"));
+        assert_eq!(dc["headers"]["etag"], json!(["W/\"<MTIME>-14\""]));
+        assert_ne!(da["headers"]["etag"], dc["headers"]["etag"]);
+        // ETag bukan gaya nginx (hash konten Frappe/Werkzeug) tidak disentuh.
+        let d = [
+            ("Content-Type", "text/plain"),
+            ("ETag", "\"5d41402abc4b2a76\""),
+        ];
+        let (dd, _) = full((200, &d, "x"), (200, &d, "x"));
+        assert_eq!(dd["headers"]["etag"], json!(["\"5d41402abc4b2a76\""]));
+    }
+
+    /// Normalizer `traceback_html` (www.md 7.2): isi blok traceback ErrorPage disamarkan di `raw` dan `body`,
+    /// bagian lain halaman tetap dibandingkan.
+    #[test]
+    fn traceback_html_disamarkan() {
+        let page = |tb: &str, title: &str| {
+            format!(
+                "<html><h1>{title}</h1><div class=\"error-content hidden\">\n<pre><code>{tb}</code></pre></div></html>"
+            )
+        };
+        let html = [("Content-Type", "text/html; charset=utf-8")];
+        let a = page(
+            "Traceback (most recent call last):\n  File \"apps/frappe/frappe/app.py\", line 1\nValueError: x",
+            "Server Error",
+        );
+        let b = page("ValueError: x", "Server Error");
+        let (da, db) = full((500, &html, &a), (500, &html, &b));
+        assert_eq!(da["raw"], db["raw"]);
+        assert_eq!(da["body"], db["body"]);
+        assert!(
+            da["raw"]
+                .as_str()
+                .unwrap()
+                .contains("<pre><code><TRACEBACK></code></pre>")
+        );
+        let c = page("ValueError: x", "Lain");
+        let (da, dc) = full((500, &html, &a), (500, &html, &c));
+        assert_ne!(da["raw"], dc["raw"]);
     }
 }
