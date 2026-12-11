@@ -8,12 +8,14 @@ pub mod db;
 pub mod dbdiff;
 pub mod diff;
 pub mod encode;
+pub mod fsdiff;
 pub mod fsrestore;
 #[path = "gen.rs"]
 pub mod generator;
 pub mod http;
 pub mod ignore;
 pub mod listdir;
+pub mod multipart;
 pub mod normalize;
 pub mod oracle_jobs;
 pub mod parallel;

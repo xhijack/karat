@@ -223,8 +223,9 @@ pub struct FsCheck {
     pub absent: bool,
 }
 
-/// Body `multipart/form-data` (H1): `fields` (nilai string apa adanya, lainnya JSON) lalu `files`, boundary
-/// deterministik (`crate::multipart`).
+/// Body `multipart/form-data` (H1): bagian `files` lalu `fields` seperti Desk (`FileUploader.vue:upload_file`;
+/// `fields_first: true` membalik), nilai field string apa adanya dan lainnya JSON, boundary deterministik
+/// (`crate::multipart`).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Multipart {
@@ -232,6 +233,8 @@ pub struct Multipart {
     pub fields: IndexMap<String, Value>,
     #[serde(default)]
     pub files: Vec<MultipartFile>,
+    #[serde(default)]
+    pub fields_first: bool,
 }
 
 /// Satu bagian berkas multipart. `content` di-render template (`${uniq}`); `content_hex` untuk isi biner (PNG).
@@ -593,8 +596,10 @@ fn validate_one(l: &Loaded, ctx: &ValidateCtx) -> Vec<String> {
                 ));
             }
         }
-        // `capture` diambil sebelum `db_check` (runner), jadi `where` langkah ini boleh memakai tangkapannya.
+        validate_realtime(&at, st, &defined, &mut errs);
+        // `capture` diambil sebelum `db_check` dan `fs_check` (runner), jadi keduanya boleh memakai tangkapannya.
         defined.extend(st.capture.keys().cloned());
+        validate_fs_check(&at, st, &defined, &mut errs);
         for db in &st.db_check {
             if !is_table_name(db.table()) {
                 errs.push(format!(
@@ -678,6 +683,21 @@ fn validate_m3_schema(l: &Loaded, ctx: &ValidateCtx, errs: &mut Vec<String>) {
             }
             if let Some(b) = &r.body {
                 e2e_without_uniq(&format!("{at}: body"), &Value::String(b.clone()), &mut bad);
+            }
+            if let Some(m) = &r.multipart {
+                for (name, v) in &m.fields {
+                    e2e_without_uniq(&format!("{at}: multipart.fields.{name}"), v, &mut bad);
+                }
+                for (fi, f) in m.files.iter().enumerate() {
+                    let texts = [Some(&f.filename), f.content.as_ref()];
+                    for t in texts.into_iter().flatten() {
+                        e2e_without_uniq(
+                            &format!("{at}: multipart.files[{fi}]"),
+                            &Value::String(t.clone()),
+                            &mut bad,
+                        );
+                    }
+                }
             }
         }
         for (at, s) in bad {
@@ -977,12 +997,20 @@ fn validate_request(at: &str, r: &Request, defined: &HashSet<String>, errs: &mut
     if !r.path.starts_with('/') {
         errs.push(format!("{at}: path harus diawali `/`"));
     }
-    let bodies = [r.json.is_some(), r.form.is_some(), r.body.is_some()]
-        .iter()
-        .filter(|b| **b)
-        .count();
+    let bodies = [
+        r.json.is_some(),
+        r.form.is_some(),
+        r.body.is_some(),
+        r.multipart.is_some(),
+    ]
+    .iter()
+    .filter(|b| **b)
+    .count();
     if bodies > 1 {
-        errs.push(format!("{at}: pilih satu dari json, form, body"));
+        errs.push(format!("{at}: pilih satu dari json, form, body, multipart"));
+    }
+    if let Some(m) = &r.multipart {
+        validate_multipart(at, m, defined, errs);
     }
     if r.method == "HEAD" && bodies > 0 {
         errs.push(format!("{at}: langkah HEAD tanpa body request"));
@@ -1016,6 +1044,137 @@ fn validate_request(at: &str, r: &Request, defined: &HashSet<String>, errs: &mut
     }
     if let Some(b) = &r.body {
         check_vars(&format!("{at}: body"), b, defined, errs);
+    }
+}
+
+/// `Request.multipart` (H1): minimal satu bagian, nama field tidak kosong, tepat satu sumber isi per berkas, hex sah,
+/// dan variabel terdefinisi.
+fn validate_multipart(at: &str, m: &Multipart, defined: &HashSet<String>, errs: &mut Vec<String>) {
+    if m.fields.is_empty() && m.files.is_empty() {
+        errs.push(format!("{at}: multipart tanpa fields dan files"));
+    }
+    for (name, v) in &m.fields {
+        if name.is_empty() {
+            errs.push(format!("{at}: multipart.fields: nama field kosong"));
+        }
+        let mut names = Vec::new();
+        template::vars_in_value(v, &mut names);
+        for n in names {
+            if !defined.contains(&n) {
+                errs.push(format!(
+                    "{at}: multipart.fields.{name}: variabel `${{{n}}}` belum didefinisikan"
+                ));
+            }
+        }
+    }
+    for (i, f) in m.files.iter().enumerate() {
+        let fat = format!("{at}: multipart.files[{i}]");
+        if f.field.is_empty() {
+            errs.push(format!("{fat}: field kosong"));
+        }
+        if f.filename.is_empty() {
+            errs.push(format!("{fat}: filename kosong"));
+        }
+        check_vars(&format!("{fat}.filename"), &f.filename, defined, errs);
+        match (&f.content, &f.content_hex) {
+            (Some(c), None) => check_vars(&format!("{fat}.content"), c, defined, errs),
+            (None, Some(h)) => {
+                if let Err(e) = crate::multipart::decode_hex(h) {
+                    errs.push(format!("{fat}.content_hex: {e}"));
+                }
+            }
+            _ => errs.push(format!("{fat}: pilih tepat satu dari content, content_hex")),
+        }
+        if let Some(ct) = &f.content_type
+            && (ct.trim().is_empty() || ct.contains(['\r', '\n']))
+        {
+            errs.push(format!("{fat}: content_type tidak valid"));
+        }
+    }
+}
+
+/// Langkah `realtime` (H4): bukan HEAD, `subscribe` berbentuk `[nama event, argumen…]`, `within_ms` dalam batas,
+/// dan variabel terdefinisi.
+fn validate_realtime(at: &str, st: &Step, defined: &HashSet<String>, errs: &mut Vec<String>) {
+    let Some(rt) = &st.realtime else { return };
+    if is_head(st) {
+        errs.push(format!("{at}: realtime: pemicu HEAD tidak didukung"));
+    }
+    if let Some(u) = &rt.as_user {
+        check_vars(&format!("{at}: realtime.as"), u, defined, errs);
+        if !u.contains("${") && u != "Guest" && default_password(u).is_none() {
+            errs.push(format!(
+                "{at}: realtime.as `{u}` tidak dikenal (password tidak diketahui)"
+            ));
+        }
+    }
+    for (i, emit) in rt.subscribe.iter().enumerate() {
+        if !emit
+            .first()
+            .is_some_and(|e| e.as_str().is_some_and(|s| !s.is_empty()))
+        {
+            errs.push(format!(
+                "{at}: realtime.subscribe[{i}]: elemen pertama wajib nama event (string)"
+            ));
+        }
+        let mut names = Vec::new();
+        for a in emit {
+            template::vars_in_value(a, &mut names);
+        }
+        for n in names {
+            if !defined.contains(&n) {
+                errs.push(format!(
+                    "{at}: realtime.subscribe[{i}]: variabel `${{{n}}}` belum didefinisikan"
+                ));
+            }
+        }
+    }
+    let mut seen = HashSet::new();
+    for e in &rt.expect_events {
+        if e.is_empty() || !seen.insert(e.as_str()) {
+            errs.push(format!(
+                "{at}: realtime.expect_events: `{e}` kosong atau ganda"
+            ));
+        }
+    }
+    for m in &rt.matches {
+        if m.is_empty() {
+            errs.push(format!("{at}: realtime.match: string kosong"));
+        }
+        check_vars(&format!("{at}: realtime.match"), m, defined, errs);
+    }
+    if let Some(ms) = rt.within_ms
+        && !(1..=MAX_REALTIME_MS).contains(&ms)
+    {
+        errs.push(format!(
+            "{at}: realtime.within_ms {ms} di luar 1..={MAX_REALTIME_MS}"
+        ));
+    }
+}
+
+/// `fs_check` (H2): path relatif di bawah `public/files` atau `private/files` tanpa `..`, `sha256` heksadesimal 64
+/// digit, dan `absent` tidak digabung dengan `sha256`.
+fn validate_fs_check(at: &str, st: &Step, defined: &HashSet<String>, errs: &mut Vec<String>) {
+    let mut seen = HashSet::new();
+    for c in &st.fs_check {
+        let fat = format!("{at}: fs_check `{}`", c.path);
+        if !seen.insert(c.path.as_str()) {
+            errs.push(format!("{fat}: ganda"));
+        }
+        check_vars(&fat, &c.path, defined, errs);
+        if let Err(e) = crate::fsdiff::check_rel_path(&c.path) {
+            errs.push(format!("{fat}: {e}"));
+        }
+        if let Some(h) = &c.sha256
+            && (h.len() != 64 || !h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+        {
+            errs.push(format!(
+                "{fat}: sha256 wajib 64 digit heksadesimal huruf kecil"
+            ));
+        }
+        if c.absent && c.sha256.is_some() {
+            errs.push(format!("{fat}: absent tidak bisa digabung dengan sha256"));
+        }
     }
 }
 

@@ -35,6 +35,7 @@ use crate::db::{self, DbError, DumpRow};
 use crate::dbdiff::{self, Delta, Snapshot};
 use crate::diff::{Labels, diff_opt, drift};
 use crate::encode::{form_body, query_string, request_target};
+use crate::fsdiff::FsSource;
 use crate::http::{CookieJar, HttpRequest, HttpResponse, Target, send};
 use crate::normalize::{
     Bound, SideNorm, apply_volatile, build_doc, mask, mask_plain, normalize_pair, placeholders_in,
@@ -43,7 +44,7 @@ use crate::normalize::{
 use crate::oracle_jobs;
 use crate::path::{ExpectPath, Root};
 use crate::scenario::{
-    Capture, DbCheck, Isolation, Loaded, RealtimeStep, Scenario, Step, default_password,
+    Capture, DbCheck, FsCheck, Isolation, Loaded, RealtimeStep, Scenario, Step, default_password,
 };
 use crate::template::{Vars, render_str, render_value, value_text};
 use indexmap::IndexMap;
@@ -170,16 +171,32 @@ pub async fn run_realtime(step: &RealtimeStep, ctx: &SideCtx) -> StepResult {
     Err("langkah realtime belum tersedia (sio::run_step, S4)".to_owned())
 }
 
-/// Titik panggil pemulihan berkas (H3, M4-D1). Badan sementara sampai `crate::fsrestore::reset_files` (S2) masuk.
-/// Dipanggil hanya bila `fixtures/files.tar` dikonfigurasi (`main.rs:reset_setup`), jadi skenario reset sebelum G1
-/// tidak terpengaruh.
+/// Titik panggil pemulihan berkas (H3, M4-D1): `crate::fsrestore::reset_files` (S2) dengan direktori site sisi itu
+/// (Karat: `<sites>/<host>`; oracle: `ORACLE_SITES_DIR/<host>` di container `backend`). Dipanggil hanya bila
+/// `fixtures/files.tar` dikonfigurasi (`main.rs:reset_setup`), jadi skenario reset sebelum G1 tidak terpengaruh.
 pub async fn reset_files(files: &FilesReset) -> Result<String, String> {
-    match files {
-        FilesReset::Fake(f) => f(usize::MAX).map(|()| "berkas: tiruan".to_owned()),
-        FilesReset::Karat { .. } | FilesReset::Oracle { .. } => {
-            Err("pemulihan berkas belum tersedia (fsrestore::reset_files, S2)".to_owned())
-        }
-    }
+    use crate::fsrestore::{FsSide, ORACLE_SITES_DIR};
+    let (side, site_dir, tar) = match files {
+        FilesReset::Fake(f) => return f(usize::MAX).map(|()| "berkas: tiruan".to_owned()),
+        FilesReset::Karat { sites, host, tar } => (FsSide::Local, sites.join(host), tar.clone()),
+        FilesReset::Oracle { project, host, tar } => (
+            FsSide::OracleCompose {
+                project: project.clone(),
+            },
+            PathBuf::from(ORACLE_SITES_DIR).join(host),
+            tar.clone(),
+        ),
+    };
+    let r = tokio::task::spawn_blocking(move || {
+        crate::fsrestore::reset_files(&side, &site_dir, Some(&tar))
+    })
+    .await
+    .map_err(|e| format!("pemulihan berkas: {e}"))?
+    .map_err(|e| format!("pemulihan berkas: {e}"))?;
+    Ok(format!(
+        "berkas: {} anggota tar, {} berkas",
+        r.members, r.files
+    ))
 }
 
 /// Cara mengosongkan cache satu sisi setelah reset tabel.
@@ -238,6 +255,8 @@ pub struct Options {
     pub reset: Option<ResetSetup>,
     /// Batas tunggu job oracle sebelum checksum akhir dbdiff dan sebelum reset.
     pub jobs_settle: Duration,
+    /// Sumber berkas `fs_check` per sisi (H2, dipasang `main.rs`); `None` = langkah ber-`fs_check` gagal dengan pesan.
+    pub fs: [Option<FsSource>; 2],
 }
 
 impl Options {
@@ -269,6 +288,7 @@ impl Options {
             fake_delta: None,
             reset: None,
             jobs_settle: DEFAULT_JOBS_SETTLE,
+            fs: [None, None],
         }
     }
 }
@@ -471,7 +491,12 @@ struct Replay {
     dumps: [Dumps; 2],
     /// `(langkah, db_check)` → kegagalan menunggu job oracle (`settle`).
     waits: [HashMap<(usize, usize), String>; 2],
+    /// `(langkah, fs_check)` → keadaan berkas.
+    fs: [FsStates; 2],
 }
+
+/// Keadaan berkas `fs_check` terekam per `(langkah, fs_check)`: `sha256` atau `None` (tidak ada).
+type FsStates = HashMap<(usize, usize), Result<Option<String>, String>>;
 
 /// Hasil satu fase sisi self-check berurutan.
 #[derive(Default)]
@@ -481,6 +506,7 @@ struct SideRecord {
     resps: Vec<Result<Exchange, String>>,
     dumps: Dumps,
     waits: HashMap<(usize, usize), String>,
+    fs: FsStates,
     delta: Option<Result<Delta, String>>,
 }
 
@@ -917,6 +943,7 @@ impl Runner {
             resps: resps_a,
             dumps: dumps_a,
             waits: waits_a,
+            fs: fs_a,
             delta: delta_a,
             ..
         } = ra;
@@ -924,6 +951,7 @@ impl Runner {
             resps: resps_b,
             dumps: dumps_b,
             waits: waits_b,
+            fs: fs_b,
             delta: delta_b,
             ..
         } = rb;
@@ -931,6 +959,7 @@ impl Runner {
             resps: [resps_a, resps_b],
             dumps: [dumps_a, dumps_b],
             waits: [waits_a, waits_b],
+            fs: [fs_a, fs_b],
         });
         for (i, step) in l.scenario.steps.iter().enumerate() {
             let r = self.run_step(l, i, step, &mut sides).await;
@@ -1025,6 +1054,10 @@ impl Runner {
                     .await
                     .map_err(|e| e.to_string());
                 rec.dumps.insert((idx, ci), rows);
+            }
+            for (fi, check) in step.fs_check.iter().enumerate() {
+                let st = self.fs_state(i, &check.path, &side.vars).await;
+                rec.fs.insert((idx, fi), st);
             }
         }
         if dbdiff && rec.delta.is_none() {
@@ -1343,6 +1376,10 @@ impl Runner {
             self.db_check(check, (index, ci), sides, tol, labels, &mut rep.lines)
                 .await;
         }
+        for (fi, check) in step.fs_check.iter().enumerate() {
+            self.fs_check(check, (index, fi), sides, labels, &mut rep.lines)
+                .await;
+        }
 
         if let Some(dir) = &self.cfg.dump_dir {
             dump_step(dir, l, index, &labels_owned, &na, &nb);
@@ -1367,6 +1404,51 @@ impl Runner {
             (false, false) => StepStatus::Fail,
         };
         rep
+    }
+
+    /// H2: keadaan berkas satu entri `fs_check` di kedua sisi (rekaman pada self-check berurutan).
+    async fn fs_check(
+        &mut self,
+        check: &FsCheck,
+        at: (usize, usize),
+        sides: &[Side; 2],
+        labels: Labels<'_>,
+        lines: &mut Vec<String>,
+    ) {
+        let mut states = Vec::with_capacity(2);
+        for (i, side) in sides.iter().enumerate() {
+            let label = if i == 0 { labels.a } else { labels.b };
+            let st = match &self.replay {
+                Some(r) => r.fs[i]
+                    .get(&at)
+                    .cloned()
+                    .unwrap_or_else(|| Err("keadaan berkas tidak terekam".to_owned())),
+                None => self.fs_state(i, &check.path, &side.vars).await,
+            };
+            match st {
+                Ok(s) => states.push(s),
+                Err(e) => {
+                    lines.push(format!("fs_check `{}` di {label}: {e}", check.path));
+                    return;
+                }
+            }
+        }
+        lines.extend(crate::fsdiff::compare(
+            &check.path,
+            check.sha256.as_deref(),
+            check.absent,
+            [&states[0], &states[1]],
+            [labels.a, labels.b],
+        ));
+    }
+
+    /// `sha256` berkas `path` (di-render dengan variabel sisi) di sisi `i`, `None` bila tidak ada.
+    async fn fs_state(&self, i: usize, path: &str, vars: &Vars) -> Result<Option<String>, String> {
+        let rel = render_str(path, vars).map_err(|e| e.to_string())?;
+        let src = self.opts.fs[i].as_ref().ok_or_else(|| {
+            "sumber berkas sisi ini tidak dikonfigurasi (oracle: proyek compose; Karat: --karat-sites)".to_owned()
+        })?;
+        crate::fsdiff::read_state(src, i, &rel).await
     }
 
     async fn db_check(
@@ -1740,6 +1822,16 @@ fn build_request(sc: &Scenario, step: &Step, side: &Side) -> Result<HttpRequest,
             render_str(b, vars).map_err(|e| e.to_string())?.into_bytes(),
             None,
         )
+    } else if let Some(m) = &r.multipart {
+        // H1: boundary deterministik, jadi `Content-Type` ikut ditentukan body.
+        let enc = crate::multipart::build(m, vars).map_err(|e| e.to_string())?;
+        if !headers.contains_key("content-type") {
+            headers.insert(
+                "content-type".into(),
+                ("Content-Type".into(), enc.content_type),
+            );
+        }
+        (enc.body, None)
     } else {
         (Vec::new(), None)
     };
@@ -2169,6 +2261,7 @@ steps:
             fake_delta: None,
             reset: None,
             jobs_settle: Duration::from_millis(200),
+            fs: [None, None],
         }
     }
 

@@ -19,6 +19,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use karat_difftest::db::{self, options_from_site, options_from_url};
 use karat_difftest::dbdiff;
 use karat_difftest::diff::Labels;
+use karat_difftest::fsdiff::FsSource;
 use karat_difftest::generator::{self, Spec as GenSpec};
 use karat_difftest::http::Target;
 use karat_difftest::parallel::{self, Variant};
@@ -478,6 +479,26 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
     let opts_cfg = std::sync::Arc::new(dbdiff_cfg);
     opts.dbdiff_cfg = opts_cfg.clone();
     opts.reset = reset;
+    // H2: sumber berkas `fs_check` per sisi (oracle: container backend, hanya baca; Karat: direktori site lokal).
+    let karat_fs = || FsSource::Local {
+        site_dir: sides.karat_sites.join(&sides.karat_host),
+    };
+    let oracle_fs = || FsSource::OracleCompose {
+        project: opts
+            .oracle_compose
+            .clone()
+            .unwrap_or_else(|| karat_difftest::oracle_jobs::DEFAULT_ORACLE_COMPOSE.to_owned()),
+        site_dir: format!(
+            "{}/{}",
+            karat_difftest::fsrestore::ORACLE_SITES_DIR,
+            sides.oracle_host
+        ),
+    };
+    opts.fs = match (cli.self_check, karat_self) {
+        (true, true) => [Some(karat_fs()), Some(karat_fs())],
+        (true, false) => [Some(oracle_fs()), Some(oracle_fs())],
+        _ => [Some(oracle_fs()), Some(karat_fs())],
+    };
     if karat_self {
         // Tidak ada oracle di run ini: tanpa antrean job RQ; kunci enkripsi dari config site Karat.
         opts.jobs = JobsProbe::Off;
