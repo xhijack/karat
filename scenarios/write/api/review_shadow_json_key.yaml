@@ -1,0 +1,73 @@
+# Temuan review K32 L1a-3 (M4 tahap S1; docs/m4/gaps.md V10, satu-satunya divergensi diam: Karat 200 dan menyisipkan
+# dokumen, oracle 500 HTML tanpa menulis). `frappe/api/v1.py:create_doc` mengembalikan objek `Document` hasil
+# `copy_with_fieldlevel_read_permissions()` (`model/document.py` 1238-1246), lalu `frappe/utils/response.py:
+# json_handler` menserialisasinya lewat `hasattr(obj, "__json__")` dan `obj.__json__()`. Key klien `__json__` masuk ke
+# `__dict__` lewat `Document.update` (bukan `RESERVED_KEYWORDS`) dan menutupi method `Document.__json__` (2338), jadi
+# serialisasi gagal `TypeError: '<tipe>' object is not callable`. `handle_exception` menserialisasi ulang respons yang
+# sama dan gagal lagi, sehingga exception lolos ke gunicorn (500 HTML) dan transaksi tidak di-commit. Administrator
+# selalu menerima dokumen itu sendiri. User dengan batasan baca field-level (KT Validate untuk KT User: `masked_note`
+# ber-mask, `level2_note` permlevel 2) menerima salinan `get_doc(copy.deepcopy(self.as_dict()))` yang tidak membawa key
+# non-field, jadi 200.
+#
+# Jalur `update_doc` (PUT) sama persis di Karat (`client_write.rs:copy_read_dict`) dan diuji di DB
+# (`karat_doc::shadow::tests::json_handler_key_klien_dunder_json`), tetapi tidak diskenariokan: exception yang lolos
+# ke gunicorn melewati `frappe.destroy`, jadi oracle membiarkan transaksinya terbuka (kunci `get_doc(for_update=True)`
+# atas baris itu) sampai objek koneksinya dikumpulkan GC beberapa detik kemudian. Penghapusan baris yang sama sesudahnya
+# acak 500 `QueryTimeoutError` di oracle (diamati 11 Des 2026). Transaksi create yang terbuka hanya memegang baris barunya
+# sendiri (`trx_rows_modified` 1, satu tabel). Langkah token `user_limited` di akhir, karena respons token menimpa cookie
+# sesi Administrator.
+name: write/api/review_shadow_json_key
+as: Administrator
+milestone: M4
+isolation: shared
+vars:
+  t: "e2e-${uniq}-rsj"
+steps:
+  - name: v1 create Administrator dengan __json__ teks (500 HTML, tanpa baris)
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${t}-1", __json__: x }
+    expect_same: [status, raw]
+    db_check:
+      - { table: tabKT Simple, where: "title like '${t}-%'" }
+
+  - name: v1 create Administrator KT Validate dengan __json__ dict (dokumen itu sendiri, 500 HTML)
+    request:
+      method: POST
+      path: /api/resource/KT Validate
+      json: { title: "${t}-2", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", __json__: {} }
+    expect_same: [status, raw]
+    db_check:
+      - { table: tabKT Validate, where: "title like '${t}-%'" }
+
+  - name: v1 create user_limited tanpa batasan baca dengan __json__ null (500 HTML, tanpa baris)
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      json: { title: "${t}-3", __json__: null }
+    expect_same: [status, raw]
+    db_check:
+      - { table: tabKT Simple, where: "title like '${t}-%'" }
+
+  - name: v1 create user_limited KT Validate dengan __json__ (salinan tanpa key, 200)
+    request:
+      method: POST
+      path: /api/resource/KT Validate
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      json: { title: "${t}-4", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", __json__: x }
+    expect_same: [status, body]
+    capture: { v: body.data.name }
+    db_check:
+      - { table: tabKT Validate, where: "name = '${v}'" }
+
+  - name: hapus KT Validate
+    request:
+      method: DELETE
+      path: /api/resource/KT Validate/${v}
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "title like '${t}-%'", settle: 5000 }
+      - { table: tabKT Validate, where: "title like '${t}-%'", settle: 5000 }

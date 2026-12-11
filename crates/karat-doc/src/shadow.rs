@@ -33,8 +33,8 @@
 //! bila Karat benar-benar meniru panggilannya ([`call`]). Key baris child yang menutupi method dijawab D-4.
 
 use crate::DocState;
-use crate::pyval;
-use karat_core::{ExcType, FrappeError, FrappeResult};
+use crate::{perm_write, pyval};
+use karat_core::{Ctx, ExcType, FrappeError, FrappeResult};
 
 /// Jalur `Document.save()`: `insert()` bila `__islocal` atau tanpa `name`, selain itu `_save()` update.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -793,6 +793,34 @@ pub fn reach(st: &DocState, upto: &str) -> FrappeResult<()> {
     Ok(())
 }
 
+/// `frappe/utils/response.py:json_handler` atas `Document` yang dikembalikan REST v1 `create_doc`/`update_doc`
+/// (`frappe/api/v1.py` 42-63, temuan review K32 L1a-3): `hasattr(obj, "__json__")` lalu `obj.__json__()`.
+///
+/// Key klien `__json__` masuk ke `__dict__` lewat `Document.update` (`model/document.py` 2373-2398; bukan
+/// `RESERVED_KEYWORDS`) dan menutupi method `Document.__json__` (2338), jadi `as_json` gagal `TypeError: '<tipe>'
+/// object is not callable` saat menserialisasi respons. Itu terjadi di luar `frappe.api.handle`, dan
+/// `handle_exception` yang menserialisasi ulang gagal lagi: exception lolos ke gunicorn (500 HTML) dan transaksi tidak
+/// di-commit, sehingga hasilnya [`FrappeError::uncaught`] (pipeline me-rollback). Dicek sebelum `as_dict`
+/// (`__json__` memanggil `as_dict(no_nulls=True)`).
+///
+/// Objek yang diserialisasi adalah hasil `copy_with_fieldlevel_read_permissions()` (1238-1246): dokumen itu sendiri
+/// untuk Administrator atau dokumen tanpa batasan baca field-level, selain itu salinan
+/// `get_doc(copy.deepcopy(self.as_dict()))` yang tidak membawa key non-field, jadi tanpa `TypeError`. Hanya REST v1:
+/// v2, `frappe.client.*`, dan `savedocs` mengembalikan dict.
+pub async fn json_handler(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
+    let Some(value) = st.doc.fields.get("__json__") else {
+        return Ok(());
+    };
+    let type_name = pyval::py_type_name(value);
+    if ctx.user != "Administrator" && perm_write::has_fieldlevel_read_restrictions(ctx, st).await? {
+        return Ok(());
+    }
+    Err(FrappeError::uncaught(
+        ExcType::TypeError,
+        format!("'{type_name}' object is not callable"),
+    ))
+}
+
 /// Karat meniru panggilan method `name` yang hanya terjadi pada bentuk dokumen tertentu ([`CALLED_ONLY`]): dicatat
 /// lalu diperiksa seperti [`reach`].
 pub fn call(st: &mut DocState, name: &'static str) -> FrappeResult<()> {
@@ -1163,5 +1191,91 @@ mod tests {
             let mut seen = std::collections::HashSet::new();
             assert!(order.iter().all(|n| seen.insert(*n)));
         }
+    }
+
+    /// `Ctx` terhadap DB pribadi (`KARAT_TEST_SITES`, snapshot), atau None (uji dilewati).
+    async fn db_ctx(user: &str) -> Option<Ctx> {
+        let sites = std::env::var("KARAT_TEST_SITES").ok()?;
+        let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
+        let site = sites.get("karat.localhost").await.unwrap();
+        let ss = karat_db::singles::get_detached(&site, "System Settings")
+            .await
+            .unwrap();
+        let mut ctx = Ctx::new(
+            site,
+            karat_core::RequestHead::for_test("POST", "/api/resource/KT Simple", &[]),
+            std::sync::Arc::new(karat_core::SystemClock),
+            ss,
+        );
+        ctx.set_user(user, Some("System User".into()));
+        Some(ctx)
+    }
+
+    async fn client_doc(ctx: &mut Ctx, doc: serde_json::Value) -> DocState {
+        let serde_json::Value::Object(map) = doc else {
+            panic!("bukan objek")
+        };
+        let mut st = DocState::from_dict(ctx, map).await.unwrap();
+        st.mark_client_keys(true);
+        st.shadow_tail = Tail::CopyAsDict;
+        st
+    }
+
+    /// K32 L1a-3: key klien `__json__` pada respons REST v1 menjadi `TypeError` yang lolos ke gunicorn
+    /// (`uncaught`) untuk Administrator dan user tanpa batasan baca field-level; user dengan batasan (KT Validate
+    /// ber-mask untuk user_limited) menerima salinan tanpa key itu. Tanpa tulisan DB.
+    #[tokio::test]
+    async fn json_handler_key_klien_dunder_json() {
+        let Some(mut admin) = db_ctx("Administrator").await else {
+            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            return;
+        };
+        for (value, ty) in [
+            (serde_json::json!(1), "int"),
+            (serde_json::json!("x"), "str"),
+            (serde_json::Value::Null, "NoneType"),
+            (serde_json::json!({}), "dict"),
+        ] {
+            let st = client_doc(
+                &mut admin,
+                serde_json::json!({"doctype": "KT Simple", "title": "e2e-s1-json", "__json__": value}),
+            )
+            .await;
+            let err = json_handler(&mut admin, &st).await.unwrap_err();
+            assert!(err.uncaught, "{ty}");
+            assert_eq!(err.exc, ExcType::TypeError);
+            assert_eq!(err.message, format!("'{ty}' object is not callable"));
+        }
+        let plain = client_doc(
+            &mut admin,
+            serde_json::json!({"doctype": "KT Simple", "title": "e2e-s1-json"}),
+        )
+        .await;
+        assert!(json_handler(&mut admin, &plain).await.is_ok());
+
+        let mut limited = db_ctx("user_limited@example.com").await.unwrap();
+        let simple = client_doc(
+            &mut limited,
+            serde_json::json!({"doctype": "KT Simple", "title": "e2e-s1-json", "__json__": 1}),
+        )
+        .await;
+        assert!(
+            json_handler(&mut limited, &simple)
+                .await
+                .unwrap_err()
+                .uncaught
+        );
+        let restricted = client_doc(
+            &mut limited,
+            serde_json::json!({"doctype": "KT Validate", "title": "e2e-s1-json", "__json__": 1}),
+        )
+        .await;
+        assert!(json_handler(&mut limited, &restricted).await.is_ok());
+        let admin_restricted = client_doc(
+            &mut admin,
+            serde_json::json!({"doctype": "KT Validate", "title": "e2e-s1-json", "__json__": 1}),
+        )
+        .await;
+        assert!(json_handler(&mut admin, &admin_restricted).await.is_err());
     }
 }

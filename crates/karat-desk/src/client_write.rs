@@ -209,6 +209,8 @@ pub(crate) async fn copy_read_dict(
     // menserialisasi, di luar `frappe.api.handle`: TypeError-nya lolos ke gunicorn (500 HTML).
     shadow::reach(st, "copy_with_fieldlevel_read_permissions")?;
     if opts.no_nulls {
+        // `json_handler` -> `doc.__json__()` sebelum `as_dict` (temuan review K32 L1a-3).
+        shadow::json_handler(ctx, st).await?;
         shadow::reach(st, "as_dict").map_err(|e| FrappeError::uncaught(e.exc, e.message))?;
     } else {
         shadow::reach(st, "as_dict")?;
