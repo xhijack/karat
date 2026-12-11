@@ -12,7 +12,10 @@ Penanda setiap bagian:
 
 - **[HEAD]**: signature dicocokkan dengan kode pada HEAD `6c48a22`, termasuk commit tahap gelombang 1 yang sudah masuk.
   Diperiksa ulang pada HEAD `3150791`: commit di antaranya hanya mengubah `karat-difftest` `normalize.rs` dan
-  `runner.rs` (S3 H7, di luar bagian 9), sehingga tidak ada signature di dokumen ini yang berubah.
+  `runner.rs` (S3 H7, di luar bagian 9), sehingga tidak ada signature di dokumen ini yang berubah. Diperiksa ulang ORCH
+  sesudah G1 (tahap Persiapan, 11 Des 2026) dengan grep `pub fn`/`pub async fn`/`pub struct` pada HEAD `fc76cd4` (kode
+  sama dengan `b0e9e4e`): semua signature bertanda [HEAD] di bagian 1–5 dan 7–10 cocok. Bagian 11 baru: antarmuka
+  gelombang 1 lain yang dipakai gelombang 2 (handoff-wave1.md bagian 5).
 - **[rencana]**: antarmuka tahap gelombang berikutnya yang belum ada di kode. Bentuknya usulan S1 dari plan dan catatan
   riset. Tahap penyedia meng-commit signature final dalam dua jam pertama tahapnya (M4-D1). Selama itu badan sementara
   memakai jalur D-4 baris stub yang sudah ada. Perbedaan dari usulan dilaporkan ke ORCH, yang memperbarui dokumen ini.
@@ -368,6 +371,12 @@ pub async fn get_docinfo(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> Frapp
 /// `assignment_logs`, `attachment_logs`, `info_logs`, `like_logs`, `workflow_logs` (pecahan S-DOC-10). Tipe
 /// `Comment` (`markdown()`) tetap D-4.
 pub async fn add_comments(ctx: &mut Ctx, doc: &Document, docinfo: &mut Map<String, Json>) -> FrappeResult<()>;
+
+// crates/karat-desk/src/reportview.rs
+/// [HEAD: privat `async fn`; rencana S8 W4: `pub(crate)`, M4-D11] `add_user_info(user, user_info)` untuk satu user
+/// (`frappe.get_all("User", ..., ["full_name", "user_image", "name", "email", "time_zone"])`). Dipakai ulang S13
+/// `get_user_info_for_viewers` (`form/viewers.rs`) tanpa mengedit `reportview.rs`.
+pub(crate) async fn add_user_info(ctx: &mut Ctx, user: &str, user_info: &mut Map<String, Json>) -> FrappeResult<()>;
 ```
 
 ## 8. Shadow method `Document` (S1, K32 L1a-3) [HEAD]
@@ -430,3 +439,170 @@ Opsi CLI dan env:
   n ∈ {73, 74, 460} (E-21). Setiap kata `Permanen` berbatas kata wajib berbentuk itu. Baris permanen tanpa token
   milestone tidak pernah tertahan aturan 6.
 - Aturan 7–9 dan `KARAT_STUB_REPORT` milik S14 (gelombang 3). Aturan 8 memakai `Row.kelas` (`enum Kelas`).
+
+## 11. Antarmuka gelombang 1 lain yang dipakai gelombang 2 [HEAD]
+
+Ditambahkan ORCH sesudah G1 dari handoff-wave1.md bagian 5, dicocokkan dengan HEAD `fc76cd4`. Bentuk ringkas (argumen
+generik dan `where` disingkat); sumber kebenaran tetap kode.
+
+### 11.1 Hook izin Desk (S5a): `karat_perm::hooks::desk`
+
+Dipakai S5b (widget Number Card, Dashboard Chart, Dashboard Settings) dan S13 (hook Comment
+`get_doctypes_with_read`).
+
+```rust
+// crates/karat-perm/src/hooks/desk.rs
+pub const WORKSPACE_MANAGER: &str = "Workspace Manager";
+pub async fn is_workspace_manager(ctx: &mut Ctx, user: &str) -> FrappeResult<bool>;
+pub async fn blocked_modules(ctx: &mut Ctx, user: &str) -> FrappeResult<Vec<String>>;
+pub struct AppModule { pub module_name: String, pub app: String }
+pub async fn modules_from_all_apps(ctx: &mut Ctx) -> FrappeResult<Vec<AppModule>>;
+pub async fn modules_from_all_apps_for_user(ctx: &mut Ctx, user: &str) -> FrappeResult<Vec<AppModule>>;
+/// `permissions.py:get_doctypes_with_read` / `get_cached_doctypes_with_read` (`@request_cache`).
+pub async fn doctypes_with_read(ctx: &mut Ctx, user: &str) -> FrappeResult<Vec<String>>;
+pub async fn cached_doctypes_with_read(ctx: &mut Ctx, user: &str) -> FrappeResult<Arc<Vec<String>>>;
+pub enum PageOrReport { Page, Report }
+pub async fn user_pages_or_reports(ctx: &mut Ctx, parent: PageOrReport, user: &str)
+    -> FrappeResult<IndexMap<String, Map<String, Json>>>;
+pub async fn allowed_report_names(ctx: &mut Ctx, user: &str) -> FrappeResult<Vec<String>>;
+pub async fn cached_allowed_report_names(ctx: &mut Ctx, user: &str) -> FrappeResult<Arc<Vec<String>>>;
+// Kondisi PQC widget (pypika/string tangan upstream; dipakai hook dan widget S5b)
+pub fn number_card_condition(reports: &[String], doctypes: &[String], modules: &[String]) -> PermCond;
+pub fn dashboard_chart_condition(doctypes: &[String], reports: &[String], modules: &[String]) -> PermCond;
+pub fn dashboard_condition(modules: &[String]) -> PermCond;
+pub fn dashboard_settings_condition(user: &str) -> PermCond;
+pub fn is_permission_error(err: &FrappeError) -> bool;
+```
+
+### 11.2 Navigasi (S5a, S6a): `karat_desk::nav`
+
+Dipakai S5b (`desktop_page`, `allowed_dashboards`) dan S6b (boot, layer, dock, shell). Berkas `keys.rs`, `shells.rs`,
+dan `sidebar.rs` milik S6b sejak gelombang 2; baris di bawah adalah titik awalnya.
+
+```rust
+// nav/desk_views.rs
+pub struct AllowedDashboard { pub name: String, pub module: Option<String> }
+impl DeskViews {
+    pub async fn build_entities(ctx: &mut Ctx, nav: &mut NavCtx) -> FrappeResult<Self>;
+    pub fn add_to_boot(&self, boot: &mut Map<String, Json>);
+}
+pub async fn allowed_dashboards(ctx: &mut Ctx) -> FrappeResult<Vec<AllowedDashboard>>;
+// nav/workspaces.rs
+pub async fn get_workspaces(ctx: &mut Ctx, nav: &mut NavCtx) -> FrappeResult<Workspaces>;
+pub async fn is_module_visible(ctx: &mut Ctx, module: Option<&str>) -> FrappeResult<bool>;
+// nav/desktop_page.rs (`frappe.desk.desktop.get_desktop_page`)
+pub async fn desktop_page(ctx: &mut Ctx, page: &Json) -> FrappeResult<Json>;
+// nav/desktop_icons.rs
+pub async fn get_desktop_page(ctx: &mut Ctx) -> FrappeResult<String>;
+pub async fn is_desktop_icons_page(ctx: &mut Ctx) -> FrappeResult<bool>;
+pub async fn get_desktop_icons(ctx: &mut Ctx, nav: &mut NavCtx, bootinfo: Option<&Map<String, Json>>)
+    -> FrappeResult<Vec<Map<String, Json>>>;
+pub fn sidebar_for_module<'a>(payload: &'a Map<String, Json>, module: Option<&str>) -> Option<&'a Json>;
+pub enum AppPermission { Allowed(bool), Unported(String) }   // Unported: D-4 S-DESK-05 (e), keputusan S14 (K-G1-6)
+// nav/keys.rs (pub type Item = Map<String, Json>; pub type HiddenMap = IndexMap<String, bool>)
+pub fn item_key(item: &Item) -> String;
+pub fn unlinked_key(item: &Item) -> String;
+pub fn resolve_layers<K, A>(base: &[Item], layers: &[Vec<Item>], key: K, apply_row: A, keep_unnamed: bool)
+    -> (Vec<Item>, HiddenMap);   // K: Fn(&Item) -> String, A: FnMut(&Item, Option<&Item>) -> Option<Item>
+pub fn apply_layer<K, A>(items: Vec<Item>, rows: &[Item], hidden: &mut HiddenMap, key: &K, apply_row: &mut A,
+    keep_unnamed: bool) -> Vec<Item>;
+// nav/shells.rs (pub type Routable = IndexMap<&'static str, IndexMap<String, Option<String>>>)
+impl ShellIndex {
+    pub fn new(module_sidebars: &Map<String, Json>, code_only_module_heirs: &IndexMap<String, Vec<String>>) -> Self;
+    pub fn resolve(&self, kind: &str, entity: &str, module: Option<&str>) -> Option<String>;
+}
+pub fn home_shell(module_sidebars: &Map<String, Json>, canonical: &IndexMap<String, IndexMap<String, String>>,
+    workspace_shells: &IndexMap<String, String>, default_workspace: Option<&str>) -> Option<String>;
+pub fn build_canonical_shells(module_sidebars: &Map<String, Json>, entity_module: &Map<String, Json>,
+    routable: &Routable, code_only_module_heirs: &IndexMap<String, Vec<String>>, default_workspace: Option<&str>,
+    app_of_module: impl Fn(Option<&str>) -> Option<String>) -> (IndexMap<String, IndexMap<String, String>>, Option<String>);
+pub async fn canonical_shells(ctx: &mut Ctx, nav: &mut NavCtx, module_sidebars: &Map<String, Json>,
+    entity_module: &Map<String, Json>, code_only_module_heirs: &IndexMap<String, Vec<String>>,
+    default_workspace: Option<&str>) -> FrappeResult<(IndexMap<String, IndexMap<String, String>>, Option<String>)>;
+pub async fn routable_entities(ctx: &mut Ctx, nav: &mut NavCtx) -> FrappeResult<Routable>;
+// nav/sidebar.rs
+pub async fn get_module_sidebars(ctx: &mut Ctx, nav: &mut NavCtx) -> FrappeResult<Map<String, Json>>;
+pub async fn build_entity_module_map(ctx: &mut Ctx, module_sidebars: &Map<String, Json>)
+    -> FrappeResult<Map<String, Json>>;
+pub fn entity_module(module_sidebars: &Map<String, Json>, installed_apps: &[String]) -> Map<String, Json>;
+pub async fn code_only_module_heirs(ctx: &mut Ctx) -> FrappeResult<IndexMap<String, Vec<String>>>;
+pub async fn layer_names_for(ctx: &mut Ctx, user: &str, modules: &[String], shells: &IndexMap<String, String>)
+    -> FrappeResult<IndexMap<String, Vec<String>>>;
+impl SidebarContext {
+    pub async fn for_modules(ctx: &mut Ctx, nav: &mut NavCtx, modules: &[String]) -> FrappeResult<Self>;
+}   // cabang `// STUB S-BOOT-07` (layer) diganti `nav/layers.rs` S6b N4
+pub async fn visible(ctx: &mut Ctx, nav: &mut NavCtx, types: &IndexMap<String, ItemType>, rows: &[Item])
+    -> FrappeResult<Vec<bool>>;
+```
+
+### 11.3 Website dan boot (S7)
+
+Dipakai S6b (boot `/desk`) dan S8 (`query` tak valid: HTML 404 lewat `respond_as_web_page`, bagian 5).
+
+```rust
+// crates/karat-desk/src/www/mod.rs
+/// `website/serve.py:get_response(path, http_status_code)`; exception ke `handle_exception` (D-4 tetap 501).
+pub async fn get_response(ctx: &mut Ctx, path: &str, http_status_code: Option<u16>) -> FrappeResult<Page>;
+pub async fn handle_exception(ctx: &mut Ctx, err: FrappeError, endpoint: &str) -> FrappeResult<Page>;
+// crates/karat-desk/src/www/desk.rs: boot `/desk`; galat menjadi `SessionBootFailed` (500)
+pub async fn session_boot(ctx: &mut Ctx) -> FrappeResult<Json>;
+// crates/karat-desk/src/www/settings.rs: `website/utils.py:get_boot_data`
+pub async fn get_boot_data(ctx: &mut Ctx, _hooks: &Hooks, manifest: &AssetManifest) -> FrappeResult<Json>;
+// crates/karat-http/src/response.rs (tambahan bagian 5)
+pub enum PageRequest {
+    Route { route: String, http_status_code: Option<u16> },
+    Error { http_status_code: u16, title: String, message: String, traceback: String },
+}
+pub fn take_page_request(ctx: &mut Ctx) -> Option<PageRequest>;
+pub fn not_implemented_page(err: &FrappeError) -> Response;
+pub struct WebLocal { /* message_title, message, message_success, no_cache, context, path */ }
+pub fn update_web_local(ctx: &mut Ctx, f: impl FnOnce(&mut WebLocal));
+pub fn web_local(ctx: &Ctx) -> Option<&WebLocal>;
+// crates/karat-auth/src/login.rs
+pub async fn web_logout(ctx: &mut Ctx) -> FrappeResult<()>;
+pub fn send_login_link(ctx: &mut Ctx) -> FrappeError;     // POST: D-4 S-AUTH-15 (M4-D7)
+pub async fn sessions_clear(ctx: &mut Ctx) -> FrappeResult<()>;
+pub fn register_web_methods(reg: &mut Registry);
+```
+
+Bukan antarmuka lintas tahap (privat, `async fn`): `karat_http::pipeline::{handle_exception, html_error_page}` dan
+`karat_desk::www::resolve`. handoff-wave1.md bagian 5 menyebutnya sebagai antarmuka S7. Pemanggil di luar modulnya
+memakai `get_response`/`handle_exception` `www` di atas dan `respond_as_web_page` (bagian 5). Boot Desk sendiri
+(`karat_desk::boot`, `get_bootinfo` privat, `sessions_get` publik) milik S6b sejak gelombang 2.
+
+### 11.4 Harness (S2, S3, S4)
+
+Dipakai semua tahap gelombang 2 dan G1-fix (K-G1-4, K-G1-5).
+
+```rust
+// crates/karat-difftest/src/fsrestore.rs (S2)
+pub fn oracle_lock_path() -> PathBuf;          // /tmp/karat-oracle.lock bawaan
+pub fn inside_oracle_window() -> bool;
+// crates/karat-difftest/src/multipart.rs (S3, H1)
+pub fn build(m: &Multipart, vars: &Vars) -> Result<Encoded, MultipartError>;
+pub fn encode(parts: &[Part]) -> Encoded;
+pub fn boundary_for(parts: &[Part]) -> String;
+pub fn escape_name(s: &str) -> String;
+// crates/karat-difftest/src/sio.rs (S4, H4)
+pub async fn run_step_with(step: &RealtimeStep, ctx: &SideCtx, pacing: Pacing) -> StepResult;
+impl Pacing { pub fn from_env() -> Self; }     // subscribe_gap, quiet, connect_timeout
+impl Socket {
+    pub async fn connect(target: &Target, ns: &str, creds: Creds, timeout: Duration, connect_timeout: Duration)
+        -> Result<Self, SioError>;
+    pub async fn emit(&self, args: &[Value]) -> Result<(), SioError>;
+    pub fn events(&self) -> Vec<Received>;
+    pub async fn close(self);
+}
+// crates/karat-difftest/src/runner.rs
+pub struct SideCtx { pub target: Target, pub socket_cookie: Option<String>, pub trigger: HttpRequest,
+    pub timeout: Duration }
+```
+
+Skrip dan E2E (bukan Rust):
+
+- `scripts/harness.sh` (S2): `oracle_lock_shared`, `oracle_lock_release`, `oracle_window_begin`, `oracle_window_end`,
+  `oracle_window_token`, `inside_oracle_window`, `restore_oracle`, `kill_idle_trx`, `reset_oracle_files`,
+  `reset_karat_files`, `files_manifest`, `verify_files`, `check_files_tar`, `flush_karat_redis`.
+- `e2e/tests/helpers.ts` (S4): `login`, `loginApi`, `watchErrors`, `recordMethods`, `collectSocketFrames`,
+  `parseSocketEvent`, `csrfToken`, `apiAs`, `requireSecondProcess`, `baseUrlFor`, konstanta user `ADMIN`,
+  `USER_LIMITED`, `USER_PERM`, `USER_WEBSITE`.
