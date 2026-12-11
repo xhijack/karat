@@ -1,0 +1,64 @@
+# Urutan request Desk saat membuka workspace `/desk/build` (S5a, boot.md 7.5), tanpa boot (boot user ber-guard,
+# ditangani S6b dan `www/desk_boot`): `views/workspace/workspace.js` memanggil `frappe.desk.desktop.get_desktop_page`
+# (desk/desktop.py:get_desktop_page), lalu setiap shortcut DocType memanggil `frappe.db.count` ->
+# POST `frappe.desk.reportview.get_count` dengan `stats_filter` shortcut (`widgets/shortcut_widget.js:set_actions`,
+# `utils.js:process_filter_expression`; `fields` `[]`, `distinct` false). Build Administrator: shortcut DocType
+# (`[["DocType","name","like","%Sales%"],["DocType","name","like","%Item%"]]`) dan Module Def (`[]`); user_limited
+# dan user_perm: hanya Module Def (DocType disaring desk/utils.py:is_item_allowed). Workspace Build tanpa chart, jadi
+# aman dibuka (M4-D4 b). Hanya membaca.
+name: desk/workspace_navigation
+as: Administrator
+milestone: M4
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: get_desktop_page Build Administrator
+    request:
+      method: POST
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      form: { page: "{\"name\":\"Build\",\"title\":\"Build\",\"public\":1}" }
+    expect_same: [status, body]
+
+  - name: get_count DocType stats_filter Administrator
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_count
+      form:
+        doctype: DocType
+        filters: "[[\"DocType\",\"name\",\"like\",\"%Sales%\"],[\"DocType\",\"name\",\"like\",\"%Item%\"]]"
+        fields: "[]"
+        distinct: "false"
+    expect_same: [status, body]
+
+  - name: get_count Module Def Administrator
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_count
+      form: { doctype: Module Def, filters: "[]", fields: "[]", distinct: "false" }
+    expect_same: [status, body]
+
+  - name: get_desktop_page Build user_limited
+    request:
+      method: POST
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+      form: { page: "{\"name\":\"Build\",\"title\":\"Build\",\"public\":1}" }
+    expect_same: [status, body]
+
+  - name: get_count Module Def user_limited
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+      form: { doctype: Module Def, filters: "[]", fields: "[]", distinct: "false" }
+    expect_same: [status, body]
+
+  - name: get_count Module Def user_perm
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
+      form: { doctype: Module Def, filters: "[]", fields: "[]", distinct: "false" }
+    expect_same: [status, body]
