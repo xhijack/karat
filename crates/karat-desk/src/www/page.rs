@@ -20,35 +20,51 @@ pub struct ErrorPageArgs {
     pub message: Option<String>,
 }
 
-/// `website/page_renderers/not_found_page.py:NotFoundPage(path, http_status_code).render()` (M4-D1).
+/// `website/page_renderers/not_found_page.py:NotFoundPage(path, http_status_code).render()` (M4-D1): halaman
+/// `404` (status bawaan 404). `path` hanya dipakai upstream untuk cache `website_404`, yang tidak ada di Karat
+/// (DEV-32).
 pub async fn not_found(
     ctx: &mut Ctx,
     path: &str,
     http_status_code: Option<u16>,
 ) -> FrappeResult<Page> {
-    let _ = http_status_code;
-    // STUB S-WWW-01: renderer NotFoundPage menyusul di tahap ini.
-    Err(ctx.not_implemented(format!("NotFoundPage /{path}")))
+    let _ = path;
+    super::template_page::not_found(ctx, http_status_code).await
 }
 
 /// `website/page_renderers/not_permitted_page.py:NotPermittedPage(path, http_status_code,
-/// exception=message).render()` (M4-D1).
+/// exception=message).render()` (M4-D1): halaman `message` 403 (status selalu 403 seperti upstream, argumen
+/// `http_status_code` diabaikan).
 pub async fn not_permitted(
     ctx: &mut Ctx,
     path: &str,
     http_status_code: Option<u16>,
     message: &str,
 ) -> FrappeResult<Page> {
-    let _ = (http_status_code, message);
-    // STUB S-WWW-01: renderer NotPermittedPage menyusul di tahap ini.
-    Err(ctx.not_implemented(format!("NotPermittedPage /{path}")))
+    let _ = http_status_code;
+    super::template_page::not_permitted(ctx, path, message).await
 }
 
-/// `website/page_renderers/error_page.py:ErrorPage(...).render()` (M4-D1).
+/// `website/page_renderers/error_page.py:ErrorPage(...).render()` (M4-D1): status `http_status_code`, atau milik
+/// exception, atau 500; judul dan pesan dari argumen atau atribut exception (`SessionBootFailed`).
 pub async fn error_page(ctx: &mut Ctx, args: ErrorPageArgs) -> FrappeResult<Page> {
-    let _ = args;
-    // STUB S-WWW-01: renderer ErrorPage menyusul di tahap ini.
-    Err(ctx.not_implemented("ErrorPage"))
+    let mut init = match &args.exception {
+        Some(e) => super::template_page::error_init_from(ctx, e),
+        None => super::template_page::ErrorInit {
+            http_status_code: 500,
+            ..Default::default()
+        },
+    };
+    if let Some(code) = args.http_status_code {
+        init.http_status_code = code;
+    }
+    if args.title.is_some() {
+        init.title = args.title;
+    }
+    if args.message.is_some() {
+        init.message = args.message;
+    }
+    super::template_page::error_page(ctx, init).await
 }
 
 /// `frappe.local.preload_assets`: path yang dicatat `include_style`/`include_script`/`include_icons`

@@ -603,7 +603,9 @@ async fn body_error_dan_traceback() {
         "frappe.exceptions.FrappeTypeError: Argument 'doctype' in 'frappe.client.get_count' should be of type 'str' but got 'list' instead."
     );
 
-    // Accept text/html di /api -> halaman HTML dengan status sama.
+    // Accept text/html di /api -> `ErrorPage` dirender renderer website (`app.py:handle_exception`, sejak M4 S7).
+    // Renderer website uji menjawab D-4, jadi halaman 501 minimal `Karat M1:` (`response::not_implemented_page`);
+    // halaman `ErrorPage` sendiri diuji skenario `www/error_page`.
     let res = send(
         &r,
         req("GET", "/api/method/frappe.nope.x")
@@ -612,8 +614,9 @@ async fn body_error_dan_traceback() {
             .unwrap(),
     )
     .await;
-    assert_eq!(res.status, 417);
+    assert_eq!(res.status, 501);
     assert_eq!(res.header("content-type"), Some("text/html; charset=utf-8"));
+    assert!(res.body.contains("Karat M1: halaman web uji"));
 }
 
 #[tokio::test]
@@ -631,7 +634,7 @@ async fn registry_wajib_sesi_dan_renderer_website() {
     );
 }
 
-/// Error D-4 dari renderer website (uji) memakai halaman HTML `S-HTTP-04` atau JSON (`respond_as_json`).
+/// Error D-4 dari renderer website (uji) memakai halaman HTML 501 minimal atau JSON (`respond_as_json`).
 #[tokio::test]
 async fn halaman_web_error_d4() {
     let r = common::router("web").await;

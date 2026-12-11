@@ -8,7 +8,7 @@ use super::urlparse::urlparse;
 use super::{RenderVars, add_csrf_token, query_arg, template_context};
 use axum::http::StatusCode;
 use indexmap::IndexMap;
-use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, Value};
+use karat_core::{Ctx, ExcType, FrappeError, FrappeResult};
 use karat_sdk::hooks::Hooks;
 use serde_json::{Map, Value as Json, json};
 
@@ -251,19 +251,9 @@ pub async fn render(ctx: &mut Ctx, endpoint: &str) -> FrappeResult<Page> {
             .unwrap_or(Json::Null),
     );
 
-    // BaseTemplatePage.post_process_context.
-    let route_meta = karat_db::sql(
-        &mut ctx.db,
-        "select `name` from `tabWebsite Route Meta` where `name` = ? limit 1",
-        &[Value::from(endpoint)],
-    )
-    .await?;
-    if !route_meta.is_empty() {
-        // STUB S-WWW-10: Website Route Meta (meta tag dari DB).
-        return Err(ctx.not_implemented("Website Route Meta"));
-    }
-    let tags = metatags(&c, &ctx.lang);
-    c.insert("metatags".into(), Json::Object(tags.into_iter().collect()));
+    // BaseTemplatePage.post_process_context: MetaTags termasuk Website Route Meta.
+    let tags = super::template_page::metatags_for(ctx, endpoint, &c).await?;
+    c.insert("metatags".into(), Json::Object(tags));
     let base = hooks
         .strs("base_template")
         .last()
@@ -298,7 +288,7 @@ pub async fn render(ctx: &mut Ctx, endpoint: &str) -> FrappeResult<Page> {
         .render("www/login.html", value)
         .map_err(|e| e.into_frappe(ctx))?;
     if html.contains("{index}") || html.contains("{next}") {
-        // STUB S-WWW-01: TemplatePage.update_toc (get_toc/get_next_link) belum di-port.
+        // STUB S-WWW-12: TemplatePage.update_toc (get_toc/get_next_link, daftar isi halaman web).
         return Err(ctx.not_implemented("update_toc"));
     }
     let html = add_csrf_token(ctx, html);

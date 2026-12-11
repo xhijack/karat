@@ -441,6 +441,10 @@ impl WwwEnv {
             })?;
             Ok(Value::from(karat_core::json::as_json(&json)))
         });
+        // markupsafe.escape (Jinja2 `e`/`escape`): None -> "None", True/False, `&#34;`/`&#39;`; nilai aman
+        // diteruskan. Escape bawaan minijinja berbeda (`&quot;`, `&#x27;`, `/` -> `&#x2f;`, `none`).
+        env.add_filter("e", markup_escape);
+        env.add_filter("escape", markup_escape);
         env.add_filter("int", |v: Value| -> i64 {
             let json: Json = serde_json::to_value(&v).unwrap_or(Json::Null);
             karat_core::pystr::cint(&json)
@@ -547,6 +551,23 @@ impl Default for WwwSlot {
     fn default() -> Self {
         Self(EpochMap::new(CacheKind::Www))
     }
+}
+
+/// `markupsafe.escape(value)`: `str(value)` lalu `& < > " '` di-escape; `Markup` (nilai aman) apa adanya.
+pub fn markup_escape(v: Value) -> Value {
+    if v.is_safe() {
+        return v;
+    }
+    let s = if v.is_undefined() {
+        String::new()
+    } else if v.is_none() {
+        "None".to_owned()
+    } else if v.kind() == minijinja::value::ValueKind::Bool {
+        if v.is_true() { "True" } else { "False" }.to_owned()
+    } else {
+        v.to_string()
+    };
+    Value::from_safe_string(karat_http::werkzeug::escape(&s))
 }
 
 /// `jinja_globals.resolve_class(*classes)`.

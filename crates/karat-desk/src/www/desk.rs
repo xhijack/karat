@@ -11,6 +11,7 @@
 use super::env::WwwEnv;
 use super::page::{Page, PreloadAssets};
 use super::settings::{self, system_setting, truthy, website_setting};
+use super::template_page::ExceptionAttrs;
 use super::urlparse::urlencode;
 use super::{RenderVars, WwwError, add_csrf_token, template_context};
 use axum::http::StatusCode;
@@ -46,14 +47,39 @@ pub async fn render(ctx: &mut Ctx, page_name: &str) -> FrappeResult<Page> {
     render_with_boot(ctx, page_name, boot).await
 }
 
-/// `frappe.sessions.get()`: boot Desk ([`crate::boot::sessions_get`]).
-///
-/// STUB S-BOOT-26: upstream membungkus exception apa pun menjadi `SessionBootFailed` (`desk.py:
-/// get_session_boot_failed_error`, halaman "This site needs a migration" bila tabel/kolom hilang). Karat
-/// meneruskan error apa adanya (D-4 501 tetap 501, error DB 500), supaya cabang yang belum di-port terlihat.
+/// `frappe.sessions.get()` (boot Desk, [`crate::boot::sessions_get`]) dibungkus `www/desk.py:get_context`: exception
+/// boot menjadi `SessionBootFailed` (500, `get_session_boot_failed_error`). Bila skema tertinggal
+/// (`is_schema_out_of_date`: MariaDB 1146 tabel atau 1054 kolom hilang) exception itu membawa judul "This site
+/// needs a migration", pesan, dan perintah `bench --site <site> migrate` ([`ExceptionAttrs`] di `ctx.ext`, dibaca
+/// `ErrorPage`). D-4 (`NotImplementedError`) dan exception yang lolos ke server tidak dibungkus supaya tetap
+/// terlihat.
 pub async fn session_boot(ctx: &mut Ctx) -> FrappeResult<Json> {
-    // STUB S-BOOT-26
-    crate::boot::sessions_get(ctx).await
+    match crate::boot::sessions_get(ctx).await {
+        Ok(boot) => Ok(boot),
+        Err(e) if e.uncaught || e.exc == ExcType::NotImplementedError => Err(e),
+        Err(e) => {
+            tracing::error!(exc_type = e.exc.name(), error = %e, "boot sesi gagal (SessionBootFailed)");
+            let attrs = if is_schema_out_of_date(&e) {
+                ExceptionAttrs {
+                    title: Some("This site needs a migration".into()),
+                    message: Some("Don't panic. Run this command and reload the page:".into()),
+                    command: Some(format!("bench --site {} migrate", ctx.site.name)),
+                }
+            } else {
+                ExceptionAttrs::default()
+            };
+            ctx.ext.insert(attrs);
+            Err(FrappeError::new(ExcType::SessionBootFailed, ""))
+        }
+    }
+}
+
+/// `www/desk.py:is_schema_out_of_date`: `frappe.db.is_missing_table_or_column(e)` (MariaDB 1146
+/// `ER_NO_SUCH_TABLE`, 1054 `ER_BAD_FIELD_ERROR`). Karat tidak menyimpan rantai `__cause__`; error DB sampai ke
+/// sini apa adanya (`MySQLdb.ProgrammingError`/`OperationalError` dengan pesan `(errno, ...)`).
+pub fn is_schema_out_of_date(e: &FrappeError) -> bool {
+    matches!(e.exc, ExcType::ProgrammingError | ExcType::OperationalError)
+        && (e.message.starts_with("(1146,") || e.message.starts_with("(1054,"))
 }
 
 /// Lanjutan `desk.py:get_context` setelah boot: token CSRF (dibuat dan di-commit bila belum ada), konteks,
@@ -211,4 +237,28 @@ pub fn render_desk(
 /// Error D-4/500 dari render menjadi `FrappeError` (dipakai pemanggil di luar modul).
 pub fn render_error(ctx: &mut Ctx, e: WwwError) -> FrappeError {
     e.into_frappe(ctx)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skema_tertinggal_1146_1054() {
+        assert!(is_schema_out_of_date(&FrappeError::mysqldb(
+            1146,
+            "Table 'x.tabFoo' doesn't exist"
+        )));
+        assert!(is_schema_out_of_date(&FrappeError::mysqldb(
+            1054,
+            "Unknown column 'x' in 'SELECT'"
+        )));
+        assert!(!is_schema_out_of_date(&FrappeError::mysqldb(
+            1064, "syntax"
+        )));
+        assert!(!is_schema_out_of_date(&FrappeError::new(
+            ExcType::ValidationError,
+            "(1146, x)"
+        )));
+    }
 }

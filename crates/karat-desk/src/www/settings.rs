@@ -353,18 +353,17 @@ pub async fn get_default_path(ctx: &mut Ctx) -> FrappeResult<Option<String>> {
     karat_auth::apps::get_default_path(ctx).await
 }
 
-/// `website/utils.py:get_boot_data` (boot halaman web, www §2.11). Hanya Guest di M1 (`/login`); untuk user
-/// login `is_fc_site` butuh peran, jadi D-4.
+/// `website/utils.py:get_boot_data` (boot halaman web, www §2.11 dan §2.12): `apps` dari `get_apps()` per user,
+/// `is_desk_apps`, `default_path`, dan `is_fc_site` (peran System Manager dan `mock_billing_enabled` atau
+/// `fc_communication_secret`).
 pub async fn get_boot_data(
     ctx: &mut Ctx,
     _hooks: &Hooks,
     manifest: &AssetManifest,
 ) -> FrappeResult<Json> {
-    if !ctx.is_guest() {
-        // STUB S-WWW-07: boot web untuk user login (is_fc_site membaca peran System Manager).
-        return Err(ctx.not_implemented("boot halaman web untuk user login"));
-    }
     let apps = get_apps(ctx).await?;
+    let is_desk_apps = i64::from(karat_auth::apps::is_desk_apps(&apps));
+    let default_path = get_default_path(ctx).await?.unwrap_or_default();
     let ss = ctx.system_settings.clone();
     let float_precision = cint_or(&system_setting(&ss, "float_precision"), Some(0))
         .filter(|n| *n != 0)
@@ -404,14 +403,13 @@ pub async fn get_boot_data(
     } else {
         ctx.lang.clone()
     };
-    // is_desk_apps([]) == True; get_default_path() == None -> "".
-    let is_desk_apps = 1;
+    let is_fc_site = i64::from(is_fc_site(ctx).await?);
     Ok(json!({
         "lang": lang,
         "apps_data": {
             "apps": apps,
             "is_desk_apps": is_desk_apps,
-            "default_path": "",
+            "default_path": default_path,
         },
         "sysdefaults": {
             "float_precision": float_precision,
@@ -429,9 +427,25 @@ pub async fn get_boot_data(
         },
         "assets_json": Json::Object(manifest.as_map().clone()),
         "sitename": ctx.site.name.clone(),
-        // integrations/frappe_providers/frappecloud_billing.py:is_fc_site: Guest bukan System Manager.
-        "is_fc_site": 0,
+        "is_fc_site": is_fc_site,
     }))
+}
+
+/// `integrations/frappe_providers/frappecloud_billing.py:is_fc_site`: user sesi ber-peran System Manager dan
+/// (`mock_billing_enabled()` = `developer_mode` dan `mock_fc_billing`, atau `fc_communication_secret`).
+pub async fn is_fc_site(ctx: &mut Ctx) -> FrappeResult<bool> {
+    let user = ctx.user.clone();
+    let roles = karat_perm::roles::get_roles(ctx, &user).await?;
+    if !roles.iter().any(|r| r == "System Manager") {
+        return Ok(false);
+    }
+    Ok(fc_site_conf(&ctx.site.config))
+}
+
+/// Bagian konfigurasi `is_fc_site`: `mock_billing_enabled() or frappe.conf.get("fc_communication_secret")`.
+pub fn fc_site_conf(conf: &karat_core::SiteConfig) -> bool {
+    (conf.truthy("developer_mode") && conf.truthy("mock_fc_billing"))
+        || conf.truthy("fc_communication_secret")
 }
 
 #[cfg(test)]

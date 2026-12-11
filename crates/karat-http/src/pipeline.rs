@@ -188,11 +188,19 @@ async fn cycle(
             rollback(&state, &mut ctx).await;
             return gunicorn::internal_error();
         }
-        Err(Failure::Frappe(err)) => {
-            let res = handle_exception(&state, &mut ctx, err).await;
-            rollback(&state, &mut ctx).await;
-            (res, None)
-        }
+        Err(Failure::Frappe(err)) => match handle_exception(&state, &mut ctx, err).await {
+            Ok(res) => {
+                rollback(&state, &mut ctx).await;
+                (res, None)
+            }
+            Err(e) => {
+                // Exception di dalam `handle_exception` (mis. render `ErrorPage` gagal, 429 tanpa rate limiter):
+                // lolos dari `application` seperti di atas.
+                tracing::error!(exc_type = e.exc.name(), error = %e, path = %ctx.request.path, "exception lolos ke server");
+                rollback(&state, &mut ctx).await;
+                return gunicorn::internal_error();
+            }
+        },
     };
 
     let oauth = oauth_resource_metadata(&site, res.status()).await;
@@ -741,10 +749,15 @@ async fn sanitize_form_dict(
 
 /// `app.py:application` cabang `except`: `HTTPException` werkzeug dari dalam endpoint (mis. `NotFound("Method x
 /// not found")` dari `Document.is_whitelisted`) dijawab `e.get_response()` (HTML, walau klien meminta JSON);
-/// selain itu `handle_exception(e)` yang dibungkus `permissions.py:handle_does_not_exist_error`.
-async fn handle_exception(state: &AppState, ctx: &mut Ctx, err: FrappeError) -> Response {
+/// selain itu `handle_exception(e)` yang dibungkus `permissions.py:handle_does_not_exist_error`. `Err` bila
+/// `handle_exception` sendiri gagal (exception lolos ke gunicorn).
+async fn handle_exception(
+    state: &AppState,
+    ctx: &mut Ctx,
+    err: FrappeError,
+) -> Result<Response, FrappeError> {
     if err.is_http_exception() {
-        return werkzeug::not_found(&err.message);
+        return Ok(werkzeug::not_found(&err.message));
     }
     let mut err = crate::bridge::handle_does_not_exist_error(ctx, err).await;
     ctx.absorb_pending_message(&mut err);
@@ -755,9 +768,84 @@ async fn handle_exception(state: &AppState, ctx: &mut Ctx, err: FrappeError) -> 
         tracing::error!(exc_type = err.exc.name(), error = %err, path = %ctx.request.path, "exception");
     }
     if respond_as_json(ctx) {
-        report_error(ctx, &err, status)
+        return Ok(report_error(ctx, &err, status));
+    }
+    if err.exc == ExcType::NotImplementedError {
+        // D-4 Karat (bukan exception upstream): halaman 501 minimal dengan pesan `Karat M1:`, bukan `ErrorPage`
+        // "Uncaught Exception" yang menyembunyikan pesannya dari Guest (traceback tidak diizinkan).
+        return Ok(response::not_implemented_page(&err));
+    }
+    html_error_page(state, ctx, &err, status).await
+}
+
+/// Cabang non-JSON `app.py:handle_exception`: `utils/response.py:handle_session_stopped` (halaman `message` 503
+/// lewat `respond_as_web_page`) atau `ErrorPage(http_status_code, title, message).render()` dengan judul dan pesan
+/// per status (401, 403, 404, selain itu "Server Error"/"Uncaught Exception"). 429: `rate_limiter.respond()`
+/// mengembalikan None tanpa rate limiter (Karat tidak punya, S-HTTP-13), jadi exception lolos ke server. Render yang
+/// gagal karena D-4 dijawab halaman 501 minimal dengan pesan `Karat M1:` supaya tetap terlihat.
+async fn html_error_page(
+    state: &AppState,
+    ctx: &mut Ctx,
+    err: &FrappeError,
+    status: u16,
+) -> Result<Response, FrappeError> {
+    let request = if err.exc == ExcType::SessionStopped {
+        response::respond_as_web_page(
+            ctx,
+            "Updating",
+            "The system is being updated. Please refresh again after a few moments.",
+            response::WebPageOpts {
+                http_status_code: Some(503),
+                indicator_color: Some("orange".into()),
+                fullpage: true,
+                primary_action: None,
+                ..response::WebPageOpts::default()
+            },
+        );
+        let _ = response::take_response_type(ctx);
+        PageRequest::Route {
+            route: "message".into(),
+            http_status_code: Some(503),
+        }
     } else {
-        response::error_page(status, &err)
+        let (title, message) = match status {
+            401 => (
+                "Session Expired",
+                "Your session has expired, please login again to continue.",
+            ),
+            403 => (
+                "Not Permitted",
+                "You do not have enough permissions to complete the action",
+            ),
+            404 => (
+                "Not Found",
+                "The resource you are looking for is not available",
+            ),
+            429 => {
+                return Err(FrappeError::uncaught(
+                    ExcType::TypeError,
+                    "rate_limiter.respond() None: 'NoneType' object is not callable",
+                ));
+            }
+            _ => ("Server Error", "Uncaught Exception"),
+        };
+        PageRequest::Error {
+            http_status_code: status,
+            title: title.into(),
+            message: message.into(),
+            traceback: err.to_string(),
+        }
+    };
+    ctx.ext.insert(request);
+    match render_page(state, ctx).await {
+        Ok(Outcome::Raw(res)) => Ok(res),
+        Ok(Outcome::Json) => Ok(build_json(ctx)),
+        Err(Failure::Http(res)) => Ok(res),
+        Err(Failure::Frappe(e)) if e.exc == ExcType::NotImplementedError => {
+            tracing::warn!(error = %e, status, "halaman error tidak bisa dirender (D-4)");
+            Ok(response::not_implemented_page(&e))
+        }
+        Err(Failure::Frappe(e)) => Err(e),
     }
 }
 

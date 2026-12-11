@@ -179,33 +179,12 @@ pub fn respond_as_json(ctx: &Ctx) -> bool {
         || (ctx.request.path.starts_with("/api/") && !accept.starts_with("text"))
 }
 
-/// Halaman error HTML untuk cabang non-JSON `handle_exception` (`ErrorPage`, `handle_session_stopped`).
-// STUB S-HTTP-04: halaman `ErrorPage` website belum di-port; body HTML minimal, status sama.
-pub fn error_page(status: u16, err: &FrappeError) -> Response {
-    let (title, message) = if err.exc == ExcType::SessionStopped {
-        (
-            "Updating",
-            "The system is being updated. Please refresh again after a few moments.",
-        )
-    } else {
-        match status {
-            401 => (
-                "Session Expired",
-                "Your session has expired, please login again to continue.",
-            ),
-            403 => (
-                "Not Permitted",
-                "You do not have enough permissions to complete the action",
-            ),
-            404 => (
-                "Not Found",
-                "The resource you are looking for is not available",
-            ),
-            _ => ("Server Error", "Uncaught Exception"),
-        }
-    };
-    let code = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    let mut res = werkzeug::response(code, title, message);
+/// Halaman HTML minimal 501 untuk D-4 di cabang non-JSON `handle_exception` (D-4 dari endpoint atau renderer
+/// website, juga D-4 yang terjadi saat merender halaman error `ErrorPage`/`message`): pesan `Karat M1: <fitur>`
+/// tetap terlihat (bukan halaman upstream).
+pub fn not_implemented_page(err: &FrappeError) -> Response {
+    let code = StatusCode::NOT_IMPLEMENTED;
+    let mut res = werkzeug::response(code, "Not Implemented", &err.message);
     *res.status_mut() = code;
     res
 }
@@ -372,6 +351,8 @@ pub enum PageRequest {
         http_status_code: u16,
         title: String,
         message: String,
+        /// Teks traceback untuk blok "Show Error" (`frappe.get_traceback()`; DEV-1: baris exception).
+        traceback: String,
     },
 }
 
@@ -394,6 +375,9 @@ pub struct WebLocal {
     pub no_cache: bool,
     /// `frappe.local.response["context"]`.
     pub context: Option<Map<String, Json>>,
+    /// `frappe.local.path` (diisi `path_resolver.py:resolve_path`), dibaca `set_missing_values` sebagai
+    /// `pathname`.
+    pub path: Option<String>,
 }
 
 /// Ubah `frappe.local` website request ini (dibuat bila belum ada).
