@@ -145,6 +145,7 @@ S7	scenarios/www/*	kecuali desk_boot.yaml (S6b)
 S7	!scenarios/www/desk_boot.yaml	milik S6b (gel. 2)
 S7	e2e/tests/www-*.spec.ts
 S7	docs/m4/handoff-s07.md
+S7	crates/karat-http/tests/router.rs	uji router: harapan Accept text/html di /api mengikuti ErrorPage renderer website (S-HTTP-04 dihapus); ditambah S7 dengan izin orchestrator
 
 # --- Gerbang integrasi (tahap G<N>, scripts/commit-own.sh -s G<N>) ---
 G1	*	Gerbang 1: semua path, khusus perbaikan integrasi gerbang 1, jendela fixture v4 (handoff-s02.md), penerapan baris registri dari handoff dan penggabungan upstream-map (M4-D22)
