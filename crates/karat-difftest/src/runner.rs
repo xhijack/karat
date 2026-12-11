@@ -3862,4 +3862,126 @@ steps:
         let r = run_pair(a, c, &yaml(300), false).await;
         assert_eq!(statuses(&r), [StepStatus::Fail], "{:#?}", r.steps);
     }
+
+    /// H2 (acceptance.md 7.4): `fs_check` dengan sumber palsu per sisi, path dari `capture`, sama/beda/hilang/galat,
+    /// dan self-check (keadaan direkam per sisi tepat setelah langkah sisinya).
+    #[tokio::test]
+    async fn fs_check_dengan_sumber_palsu() {
+        use crate::fsdiff::{FakeFs, FsSource};
+        use std::sync::Mutex;
+        const HA: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        const HB: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        const YAML: &str = r#"
+name: write/harness/x
+milestone: M3
+steps:
+  - name: upload
+    request: { method: POST, path: /api/method/upload_file }
+    expect_same: [status, body]
+    capture:
+      disk: { path: body.message.file_url, regex: '^/private/files/(.+)$' }
+    fs_check:
+      - { path: "private/files/${disk}" }
+      - { path: "public/files/${disk}", absent: true }
+"#;
+        let upload: Respond = Arc::new(|_: &str, _: &str| {
+            (
+                200,
+                vec![("Content-Type".to_owned(), "application/json".to_owned())],
+                r#"{"message":{"file_url":"/private/files/e2e-x.txt"}}"#.to_owned(),
+            )
+        });
+        // `karat` = keadaan private/files/e2e-x.txt di sisi 1; sisi 0 selalu berisi HA. Path yang diminta dicatat.
+        let run = |karat: Result<Option<&'static str>, &'static str>, self_check: bool| {
+            let asked = Arc::new(Mutex::new(Vec::<(usize, String)>::new()));
+            let log = asked.clone();
+            let fake: FakeFs = Arc::new(move |side: usize, rel: &str| {
+                log.lock().unwrap().push((side, rel.to_owned()));
+                if rel != "private/files/e2e-x.txt" {
+                    return Ok(None);
+                }
+                match (side, karat) {
+                    (0, _) => Ok(Some(HA.to_owned())),
+                    (_, Ok(h)) => Ok(h.map(str::to_owned)),
+                    (_, Err(e)) => Err(e.to_owned()),
+                }
+            });
+            let mut opts = test_opts(None, None);
+            opts.fs = [
+                Some(FsSource::Fake(fake.clone())),
+                Some(FsSource::Fake(fake)),
+            ];
+            let upload = upload.clone();
+            async move {
+                let (_, rep) = run_with(
+                    upload.clone(),
+                    upload,
+                    "write/harness/x",
+                    YAML,
+                    self_check,
+                    opts,
+                )
+                .await;
+                let asked = asked.lock().unwrap().clone();
+                (rep, asked)
+            }
+        };
+
+        let (r, asked) = run(Ok(Some(HA)), false).await;
+        assert_eq!(statuses(&r), [StepStatus::Pass], "{:#?}", r.steps);
+        for side in 0..2 {
+            assert!(
+                asked.contains(&(side, "private/files/e2e-x.txt".to_owned())),
+                "{asked:?}"
+            );
+            assert!(
+                asked.contains(&(side, "public/files/e2e-x.txt".to_owned())),
+                "{asked:?}"
+            );
+        }
+
+        let (r, _) = run(Ok(Some(HB)), false).await;
+        assert_eq!(statuses(&r), [StepStatus::Fail], "{:#?}", r.steps);
+        assert!(
+            r.steps[0]
+                .lines
+                .iter()
+                .any(|l| l.starts_with("fs[private/files/${disk}]: oracle=")),
+            "{:#?}",
+            r.steps[0].lines
+        );
+
+        let (r, _) = run(Ok(None), false).await;
+        assert_eq!(statuses(&r), [StepStatus::Fail], "{:#?}", r.steps);
+        assert!(
+            r.steps[0]
+                .lines
+                .iter()
+                .any(|l| l
+                    == "fs[private/files/${disk}] di karat: diharapkan ada, didapat tidak ada"),
+            "{:#?}",
+            r.steps[0].lines
+        );
+
+        let (r, _) = run(Err("docker compose exec gagal"), false).await;
+        assert_eq!(statuses(&r), [StepStatus::Fail], "{:#?}", r.steps);
+        assert!(
+            r.steps[0].lines.iter().any(
+                |l| l == "fs_check `private/files/${disk}` di karat: docker compose exec gagal"
+            ),
+            "{:#?}",
+            r.steps[0].lines
+        );
+
+        // Self-check: kedua sisi oracle, keadaan direkam per sisi; sama = lulus, beda = gagal.
+        let (r, asked) = run(Ok(Some(HA)), true).await;
+        assert_eq!(statuses(&r), [StepStatus::Pass], "{:#?}", r.steps);
+        assert_eq!(
+            asked.iter().filter(|(s, _)| *s == 1).count(),
+            2,
+            "{asked:?}"
+        );
+        let (r, _) = run(Ok(Some(HB)), true).await;
+        assert_eq!(statuses(&r), [StepStatus::Fail], "{:#?}", r.steps);
+    }
 }
