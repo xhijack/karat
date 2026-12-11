@@ -836,8 +836,9 @@ async fn save_user_settings(ctx: &mut Ctx, doctype: &str, args: &ExecuteArgs) ->
 }
 
 /// `add_user_info(user, user_info)` untuk satu user: `frappe.get_all("User", {"name": ("in", missing)},
-/// ["full_name", "user_image", "name", "email", "time_zone"])`.
-async fn add_user_info(
+/// ["full_name", "user_image", "name", "email", "time_zone"])`. `pub(crate)` sejak S8 W4 (M4-D11): dipakai ulang
+/// S13 `get_user_info_for_viewers` (`frappe/desk/form/load.py:get_user_info_for_viewers`, `form/viewers.rs`).
+pub(crate) async fn add_user_info(
     ctx: &mut Ctx,
     user: &str,
     user_info: &mut Map<String, Json>,
