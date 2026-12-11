@@ -163,6 +163,89 @@ pub struct Step {
     /// (`crate::listdir`).
     #[serde(default)]
     pub listdir_order: Vec<ListdirOrder>,
+    /// Langkah realtime (H4, M4-D1): socket.io polling sisi itu dibuka sebagai `realtime.as`, event `subscribe`
+    /// di-emit, lalu `request` langkah ini dikirim sebagai pemicu; event yang diterima dalam `within_ms` menjadi akar
+    /// path `realtime`. Klien socket milik S4 (`sio::run_step`); titik panggilnya `runner.rs:run_realtime`.
+    #[serde(default)]
+    pub realtime: Option<RealtimeStep>,
+    /// Pemeriksaan berkas di direktori site kedua sisi setelah langkah (H2, `crate::fsdiff`).
+    #[serde(default)]
+    pub fs_check: Vec<FsCheck>,
+}
+
+/// Langkah `realtime: { as, subscribe, expect_events, within_ms }` (H4, M4-D1, docs/m4/acceptance.md 7.1). Semua
+/// string di-render per sisi dengan variabel skenario sebelum diteruskan ke `sio::run_step`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RealtimeStep {
+    /// User socket (login runner dengan jar terpisah dari user skenario, logout sesudah langkah). Kosong: user
+    /// skenario; `Guest`: tanpa sesi.
+    #[serde(rename = "as", default)]
+    pub as_user: Option<String>,
+    /// Event yang di-emit berurutan setelah CONNECT: nama event lalu argumennya, mis.
+    /// `[["doctype_subscribe", "KT Simple"]]`.
+    #[serde(default)]
+    pub subscribe: Vec<Vec<Value>>,
+    /// Nama event yang dikumpulkan setelah pemicu (event lain diabaikan), mis. `[list_update]`.
+    #[serde(default)]
+    pub expect_events: Vec<String>,
+    /// Hanya event yang teks JSON argumennya memuat semua string ini (nama tangkapan `${docname}`, M4-D14).
+    #[serde(rename = "match", default)]
+    pub matches: Vec<String>,
+    /// Lama mengumpulkan event setelah respons pemicu (ms, 1..=[`MAX_REALTIME_MS`]; bawaan
+    /// [`DEFAULT_REALTIME_MS`]).
+    #[serde(default)]
+    pub within_ms: Option<u64>,
+}
+
+/// Bawaan `realtime.within_ms`.
+pub const DEFAULT_REALTIME_MS: u64 = 2_000;
+/// Batas atas `realtime.within_ms`.
+pub const MAX_REALTIME_MS: u64 = 15_000;
+
+impl RealtimeStep {
+    /// `within_ms` efektif.
+    pub fn within(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(self.within_ms.unwrap_or(DEFAULT_REALTIME_MS))
+    }
+}
+
+/// Satu entri `fs_check: [{ path, sha256?, absent? }]` (H2): berkas relatif terhadap direktori site
+/// (`private/files/${f}`). Kedua sisi harus sama (ada/tidak ada, sha256); `sha256` juga mewajibkan isi tertentu,
+/// `absent: true` mewajibkan berkas tidak ada di kedua sisi.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FsCheck {
+    pub path: String,
+    #[serde(default)]
+    pub sha256: Option<String>,
+    #[serde(default)]
+    pub absent: bool,
+}
+
+/// Body `multipart/form-data` (H1): `fields` (nilai string apa adanya, lainnya JSON) lalu `files`, boundary
+/// deterministik (`crate::multipart`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Multipart {
+    #[serde(default)]
+    pub fields: IndexMap<String, Value>,
+    #[serde(default)]
+    pub files: Vec<MultipartFile>,
+}
+
+/// Satu bagian berkas multipart. `content` di-render template (`${uniq}`); `content_hex` untuk isi biner (PNG).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MultipartFile {
+    pub field: String,
+    pub filename: String,
+    #[serde(default)]
+    pub content: Option<String>,
+    #[serde(default)]
+    pub content_hex: Option<String>,
+    #[serde(default)]
+    pub content_type: Option<String>,
 }
 
 /// Satu entri `listdir_order`: `{ path: "body.docs[0].__templates", form: keys, source: "desk/form/meta.py:…" }`.
@@ -206,6 +289,9 @@ pub struct Request {
     /// Body mentah; `Content-Type` diberikan lewat `headers`.
     #[serde(default)]
     pub body: Option<String>,
+    /// Body `multipart/form-data` (H1).
+    #[serde(default)]
+    pub multipart: Option<Multipart>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -722,6 +808,20 @@ fn validate_paths(at: &str, st: &Step, errs: &mut Vec<String>) {
                     ));
                 }
                 _ => {}
+            }
+        }
+    }
+    if st.realtime.is_none() {
+        let all = st
+            .expect_same
+            .iter()
+            .chain(&st.unordered)
+            .chain(&st.unordered_keys);
+        for p in all {
+            if ExpectPath::parse(p).is_ok_and(|path| path.root == Root::Realtime) {
+                errs.push(format!(
+                    "{at}: `{p}`: akar `realtime` hanya untuk langkah ber-`realtime`"
+                ));
             }
         }
     }

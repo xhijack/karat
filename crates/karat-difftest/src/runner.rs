@@ -42,7 +42,9 @@ use crate::normalize::{
 };
 use crate::oracle_jobs;
 use crate::path::{ExpectPath, Root};
-use crate::scenario::{Capture, DbCheck, Isolation, Loaded, Scenario, Step, default_password};
+use crate::scenario::{
+    Capture, DbCheck, Isolation, Loaded, RealtimeStep, Scenario, Step, default_password,
+};
 use crate::template::{Vars, render_str, render_value, value_text};
 use indexmap::IndexMap;
 use regex::Regex;
@@ -113,6 +115,71 @@ pub enum ResetDb {
 pub struct ResetSide {
     pub db: String,
     pub flush: CacheFlush,
+    /// Pemulihan berkas site sisi ini (H3, M4-D1): `None` = tidak dikonfigurasi (sebelum `fixtures/files.tar` ada).
+    pub files: Option<FilesReset>,
+}
+
+/// Pemulihan direktori berkas site satu sisi dari `fixtures/files.tar` sebelum skenario `isolation: reset` (H3).
+/// Titik panggil `fsrestore::reset_files(side, sites, tar)` milik S2 ada di [`reset_files`].
+#[derive(Clone)]
+pub enum FilesReset {
+    /// Site Karat lokal: `<sites>/<host>/{public,private}/files`.
+    Karat {
+        sites: PathBuf,
+        host: String,
+        tar: PathBuf,
+    },
+    /// Container `backend` oracle (proyek compose), hanya bila pemulihan oracle diizinkan (`DIFFTEST_RESET=all`).
+    Oracle {
+        project: String,
+        host: String,
+        tar: PathBuf,
+    },
+    Fake(FakeReset),
+}
+
+/// Konteks satu sisi untuk langkah realtime (M4-D1, `sio::run_step(&RealtimeStep, &SideCtx) -> StepResult`).
+/// Dibangun runner per sisi per langkah; `RealtimeStep` sudah di-render dengan variabel sisi itu.
+#[derive(Debug, Clone)]
+pub struct SideCtx {
+    /// Sisi (alamat, `Host`, `Origin`). Namespace socket.io = `/<host>`.
+    pub target: Target,
+    /// Header `Cookie` sesi user socket (`realtime.as`, login runner dengan jar terpisah); `None` = Guest.
+    pub socket_cookie: Option<String>,
+    /// Request langkah (pemicu, sesi user skenario) yang dikirim setelah semua `subscribe` di-ack.
+    pub trigger: HttpRequest,
+    /// Batas waktu per request HTTP.
+    pub timeout: Duration,
+}
+
+/// Hasil langkah realtime satu sisi: respons pemicu dan event yang dikumpulkan (urutan kedatangan,
+/// `{"event": <nama>, "data": <argumen>}`), menjadi akar path `realtime`.
+#[derive(Debug, Clone)]
+pub struct RealtimeOutput {
+    pub response: HttpResponse,
+    pub events: Vec<Value>,
+}
+
+/// Hasil `sio::run_step`; `Err` = langkah gagal di sisi itu (pesan masuk laporan).
+pub type StepResult = Result<RealtimeOutput, String>;
+
+/// Titik panggil klien socket.io polling (H4, M4-D1). Badan sementara sampai `crate::sio::run_step` (S4) masuk;
+/// penggantinya satu baris `crate::sio::run_step(step, ctx).await`.
+pub async fn run_realtime(step: &RealtimeStep, ctx: &SideCtx) -> StepResult {
+    let _ = (step, ctx);
+    Err("langkah realtime belum tersedia (sio::run_step, S4)".to_owned())
+}
+
+/// Titik panggil pemulihan berkas (H3, M4-D1). Badan sementara sampai `crate::fsrestore::reset_files` (S2) masuk.
+/// Dipanggil hanya bila `fixtures/files.tar` dikonfigurasi (`main.rs:reset_setup`), jadi skenario reset sebelum G1
+/// tidak terpengaruh.
+pub async fn reset_files(files: &FilesReset) -> Result<String, String> {
+    match files {
+        FilesReset::Fake(f) => f(usize::MAX).map(|()| "berkas: tiruan".to_owned()),
+        FilesReset::Karat { .. } | FilesReset::Oracle { .. } => {
+            Err("pemulihan berkas belum tersedia (fsrestore::reset_files, S2)".to_owned())
+        }
+    }
 }
 
 /// Cara mengosongkan cache satu sisi setelah reset tabel.
@@ -399,7 +466,7 @@ type Dumps = HashMap<(usize, usize), Result<Vec<DumpRow>, String>>;
 
 /// Rekaman self-check berurutan (`isolation: reset`): respons dan dump per langkah per sisi.
 struct Replay {
-    resps: [Vec<Result<HttpResponse, String>>; 2],
+    resps: [Vec<Result<Exchange, String>>; 2],
     /// `(langkah, db_check)` → baris mentah.
     dumps: [Dumps; 2],
     /// `(langkah, db_check)` → kegagalan menunggu job oracle (`settle`).
@@ -411,7 +478,7 @@ struct Replay {
 struct SideRecord {
     login: Option<HttpResponse>,
     ip: Option<String>,
-    resps: Vec<Result<HttpResponse, String>>,
+    resps: Vec<Result<Exchange, String>>,
     dumps: Dumps,
     waits: HashMap<(usize, usize), String>,
     delta: Option<Result<Delta, String>>,
@@ -687,6 +754,11 @@ impl Runner {
             }
             CacheFlush::Fake(f) => f(i)?,
         }
+        // H3: berkas site ikut kembali ke isi snapshot (M4-D1, `fsrestore::reset_files` milik S2).
+        let summary = match &side.files {
+            Some(files) => format!("{summary}; {}", reset_files(files).await?),
+            None => summary,
+        };
         // DB sisi ini kembali pristine: nilai `secret` skenario sebelumnya tidak ada lagi di DB.
         self.secrets[i].clear();
         Ok(summary)
@@ -919,13 +991,12 @@ impl Runner {
                     continue;
                 }
             };
-            let res = send(&side.target, &req, self.cfg.timeout)
-                .await
-                .map_err(|e| e.to_string());
-            let Ok(resp) = &res else {
+            let res = exchange(sc, step, side, req, self.cfg.timeout).await;
+            let Ok(x) = &res else {
                 rec.resps.push(res);
                 continue;
             };
+            let resp = &x.resp;
             side.absorb_cookies(resp);
             if let Ok(doc) = build_doc(resp.status, &resp.headers, &resp.body, side.jar.snapshot())
             {
@@ -1040,6 +1111,8 @@ impl Runner {
         };
 
         let mut resps = Vec::with_capacity(2);
+        // Event socket per sisi (langkah `realtime`), menjadi akar `realtime` dokumen respons.
+        let mut events: [Option<Vec<Value>>; 2] = [None, None];
         for (si, side) in sides.iter().enumerate() {
             let req = match build_request(sc, step, side) {
                 Ok(r) => r,
@@ -1056,12 +1129,13 @@ impl Runner {
                     .get(index)
                     .cloned()
                     .unwrap_or_else(|| Err("respons tidak terekam".to_owned())),
-                None => send(&side.target, &req, self.cfg.timeout)
-                    .await
-                    .map_err(|e| e.to_string()),
+                None => exchange(sc, step, side, req, self.cfg.timeout).await,
             };
             match res {
-                Ok(r) => resps.push(r),
+                Ok(x) => {
+                    resps.push(x.resp);
+                    events[si] = x.events;
+                }
                 Err(e) => {
                     rep.lines.push(format!("{}: {e}", side.target.label));
                     return rep;
@@ -1091,10 +1165,15 @@ impl Runner {
 
         // Tahap 1: dokumen mentah + capture.
         let mut parsed = Vec::with_capacity(2);
-        for (side, resp) in sides.iter_mut().zip([ra, rb]) {
+        for ((side, resp), ev) in sides.iter_mut().zip([ra, rb]).zip(&mut events) {
             side.absorb_cookies(resp);
             match build_doc(resp.status, &resp.headers, &resp.body, side.jar.snapshot()) {
-                Ok(d) => parsed.push(d),
+                Ok(mut d) => {
+                    if let (Some(ev), Value::Object(m)) = (ev.take(), &mut d) {
+                        m.insert(Root::Realtime.key().to_owned(), Value::Array(ev));
+                    }
+                    parsed.push(d);
+                }
                 Err(e) => {
                     rep.lines.push(e.to_string());
                     return rep;
@@ -1682,6 +1761,87 @@ fn build_request(sc: &Scenario, step: &Step, side: &Side) -> Result<HttpRequest,
         target: request_target(&target),
         headers: headers.into_values().collect(),
         body,
+    })
+}
+
+/// Hasil satu langkah di satu sisi: respons HTTP dan, untuk langkah `realtime`, event socket.
+#[derive(Debug, Clone)]
+struct Exchange {
+    resp: HttpResponse,
+    events: Option<Vec<Value>>,
+}
+
+/// Kirim request langkah. Langkah ber-`realtime` (H4) lewat [`run_realtime`]: socket sisi ini dibuka sebagai
+/// `realtime.as` (tanpa `as` atau sama dengan user skenario: sesi skenario; `Guest`: tanpa cookie; user lain: login
+/// dengan jar terpisah lalu logout), dan `req` menjadi pemicunya.
+async fn exchange(
+    sc: &Scenario,
+    step: &Step,
+    side: &Side,
+    req: HttpRequest,
+    timeout: Duration,
+) -> Result<Exchange, String> {
+    let Some(rt) = &step.realtime else {
+        let resp = send(&side.target, &req, timeout)
+            .await
+            .map_err(|e| e.to_string())?;
+        return Ok(Exchange { resp, events: None });
+    };
+    let rt = render_realtime(rt, &side.vars)?;
+    let mut socket_side = None;
+    let socket_cookie = match rt.as_user.as_deref().filter(|u| !u.is_empty()) {
+        None => side.jar.header(),
+        Some(u) if u == sc.user() => side.jar.header(),
+        Some("Guest") => None,
+        Some(u) => {
+            let mut s = side.clone();
+            s.jar = CookieJar::default();
+            login(&mut s, u, timeout)
+                .await
+                .map_err(|e| format!("login socket {u}: {e}"))?;
+            let c = s.jar.header();
+            socket_side = Some(s);
+            c
+        }
+    };
+    let ctx = SideCtx {
+        target: side.target.clone(),
+        socket_cookie,
+        trigger: req,
+        timeout,
+    };
+    let out = run_realtime(&rt, &ctx).await;
+    if let Some(mut s) = socket_side {
+        teardown_logout(&mut s, timeout).await;
+    }
+    let out = out?;
+    Ok(Exchange {
+        resp: out.response,
+        events: Some(out.events),
+    })
+}
+
+/// `RealtimeStep` dengan `${...}` di-render memakai variabel sisi.
+fn render_realtime(rt: &RealtimeStep, vars: &Vars) -> Result<RealtimeStep, String> {
+    let str_ = |s: &str| render_str(s, vars).map_err(|e| format!("realtime: {e}"));
+    let mut subscribe = Vec::with_capacity(rt.subscribe.len());
+    for emit in &rt.subscribe {
+        let mut args = Vec::with_capacity(emit.len());
+        for a in emit {
+            args.push(render_value(a, vars).map_err(|e| format!("realtime.subscribe: {e}"))?);
+        }
+        subscribe.push(args);
+    }
+    Ok(RealtimeStep {
+        as_user: rt.as_user.as_deref().map(str_).transpose()?,
+        subscribe,
+        expect_events: rt.expect_events.clone(),
+        matches: rt
+            .matches
+            .iter()
+            .map(|m| str_(m))
+            .collect::<Result<_, _>>()?,
+        within_ms: rt.within_ms,
     })
 }
 
@@ -2577,6 +2737,7 @@ steps:
         let side = |db: &str| ResetSide {
             db: db.to_owned(),
             flush: CacheFlush::Fake(fake_reset(n.clone(), log.clone(), "cache")),
+            files: None,
         };
         ResetSetup {
             admin: ResetDb::Fake(fake_reset(n.clone(), log.clone(), "db")),

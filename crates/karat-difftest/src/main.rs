@@ -25,8 +25,8 @@ use karat_difftest::parallel::{self, Variant};
 use karat_difftest::property::{self, LiveJudge, Spec};
 use karat_difftest::report::{ReadTally, is_gating};
 use karat_difftest::runner::{
-    CacheFlush, Config, DbDiffPolicy, JobsProbe, Options, ResetDb, ResetSetup, ResetSide, Runner,
-    ScenarioReport,
+    CacheFlush, Config, DbDiffPolicy, FilesReset, JobsProbe, Options, ResetDb, ResetSetup,
+    ResetSide, Runner, ScenarioReport,
 };
 use karat_difftest::scenario::{
     GENERATED_MARK, Loaded, PROPERTY_DIR, Scenario, ValidateCtx, deviation_refs, milestone_rank,
@@ -649,6 +649,9 @@ fn load_scenarios(root: &Path) -> anyhow::Result<(Vec<Loaded>, Broken)> {
     Ok((loaded, broken))
 }
 
+/// Arsip berkas site snapshot (H3, dibuat jendela G1 dengan `scripts/snapshot.sh`).
+const FILES_TAR: &str = "fixtures/files.tar";
+
 /// `isolation: reset` dari env (H8): `DIFFTEST_RESET=all` (pemulihan oracle diizinkan, diset `scripts/difftest.sh`
 /// saat `DIFFTEST_RESTORE=all`), `karat` (hanya sisi Karat; sisi oracle `TIDAK-DIJALANKAN`), kosong/`0` = tidak.
 /// DB pristine `DIFFTEST_PRISTINE_DB` (bawaan `karat_pristine`) di server MariaDB yang sama, koneksi admin
@@ -669,6 +672,12 @@ fn reset_setup(
         other => bail!("DIFFTEST_RESET=`{other}` tidak dikenal (all, karat, 0)"),
     };
     let pristine = env("DIFFTEST_PRISTINE_DB").unwrap_or_else(|| "karat_pristine".to_owned());
+    // H3 (M4-D1): berkas site ikut dipulihkan dari `fixtures/files.tar` (G1) bila arsipnya ada; sebelum itu tidak
+    // dikonfigurasi, jadi skenario reset M3 tidak berubah. `DIFFTEST_FILES_TAR` menimpa path arsip.
+    let files_tar = Some(PathBuf::from(
+        env("DIFFTEST_FILES_TAR").unwrap_or_else(|| FILES_TAR.to_owned()),
+    ))
+    .filter(|p| p.is_file());
     let admin = match env("DIFFTEST_ADMIN_DB") {
         Some(url) => options_from_url(&url)?,
         None => oracle_db
@@ -693,6 +702,11 @@ fn reset_setup(
         Ok(ResetSide {
             db: db.clone(),
             flush: CacheFlush::KaratRedis { addr, db },
+            files: files_tar.clone().map(|tar| FilesReset::Karat {
+                sites: cli.sides.karat_sites.clone(),
+                host: cli.sides.karat_host.clone(),
+                tar,
+            }),
         })
     };
     let oracle_side = |o: &Option<MySqlConnectOptions>| -> Result<ResetSide, String> {
@@ -713,6 +727,11 @@ fn reset_setup(
             .unwrap_or_else(|| karat_difftest::oracle_jobs::DEFAULT_ORACLE_COMPOSE.to_owned());
         Ok(ResetSide {
             db,
+            files: files_tar.clone().map(|tar| FilesReset::Oracle {
+                project: project.clone(),
+                host: cli.sides.oracle_host.clone(),
+                tar,
+            }),
             flush: CacheFlush::OracleCompose(project),
         })
     };

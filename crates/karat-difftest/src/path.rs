@@ -1,7 +1,8 @@
 //! Path `expect_same`/`capture`: `status`, `headers.<nama>`, `cookies[.<nama>]`, `raw`,
 //! `body[.<path JSON>]`, `error_shape[.<path>]` (bentuk error ADR 0002, `normalize::error_shape`),
 //! serta untuk HTML `/desk`: `boot[.<path JSON>]` (objek `frappe.boot` ternormalisasi) dan
-//! `shell` (HTML dengan boot diganti `<BOOT>`), lihat `normalize::desk_boot`.
+//! `shell` (HTML dengan boot diganti `<BOOT>`), lihat `normalize::desk_boot`. Langkah ber-`realtime` (H4, M4-D1)
+//! menambah akar `realtime[.<path JSON>]`: daftar event socket yang dikumpulkan (`runner::RealtimeOutput`).
 //!
 //! Segmen JSON: `.key`, `[0]`, `["key.dengan.titik"]`, plus `$keys` (daftar key berurutan)
 //! dan `$len` (panjang array/objek/string). `[*]` (semua elemen array atau nilai objek) hanya
@@ -19,6 +20,7 @@ pub enum Root {
     Boot,
     Shell,
     ErrorShape,
+    Realtime,
 }
 
 impl Root {
@@ -33,6 +35,7 @@ impl Root {
             Root::Boot => "boot",
             Root::Shell => "shell",
             Root::ErrorShape => "error_shape",
+            Root::Realtime => "realtime",
         }
     }
 
@@ -62,7 +65,7 @@ pub struct ExpectPath {
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum PathError {
     #[error(
-        "akar tidak dikenal `{0}` (status, headers, cookies, body, raw, error_shape, boot, shell)"
+        "akar tidak dikenal `{0}` (status, headers, cookies, body, raw, error_shape, boot, shell, realtime)"
     )]
     Root(String),
     #[error("segmen kosong")]
@@ -89,6 +92,7 @@ impl ExpectPath {
             "boot" => Root::Boot,
             "shell" => Root::Shell,
             "error_shape" => Root::ErrorShape,
+            "realtime" => Root::Realtime,
             other => return Err(PathError::Root(other.to_owned())),
         };
         let segs = parse_segs(&text[end..])?;
