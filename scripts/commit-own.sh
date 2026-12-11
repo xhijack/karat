@@ -35,7 +35,9 @@
 #              (rencana M4 memakai S1..S18; nomor lebih besar tetap diterima untuk tabel M3, mis. S24)
 #   B0         pengukuran dasar bench (M4-D15)
 #   G<n>       gerbang integrasi n = 1..9 (G01 -> G1)
-#   G<n>-fix   agen perbaikan gerbang (M4-D20): baris G<n> ditambah baris G<n>-fix bila ada
+#   G<n>-fix   agen perbaikan gerbang (M4-D20): baris G<n> ditambah baris G<n>-fix bila ada. Sesudah gerbang
+#              ditutup baris G<n> dihapus dari tabel; G<n>-fix lalu hanya memakai barisnya sendiri (cukup satu
+#              baris G<n>-fix, termasuk pengecualian `!`), dan G<n> sendiri ditolak karena tanpa baris
 #   ORCH       orchestrator
 # Tahap tanpa baris sendiri di tabel ditolak (baris `*` saja tidak cukup). Pola berawalan `!` di tabel mengecualikan
 # path dari kepemilikan tahap itu dan menang atas pola positif tahap itu maupun baris `*`.
@@ -78,7 +80,7 @@ done
 ((${#paths[@]} + ${#patches[@]})) || usage
 
 # Nama kanonis (kolom pertama owners.tsv): S01 = S1, S05A = S5a; G01 = G1, G01-FIX = G1-fix; B0 dan ORCH apa adanya.
-# Tahap G<n>-fix (M4-D20) juga memakai baris G<n>.
+# Tahap G<n>-fix (M4-D20) juga memakai baris G<n> bila masih ada (tidak wajib: own_rows menghitung keduanya).
 stage_rows=()
 if [[ $stage =~ ^[Ss]0*([1-9][0-9]?)([abAB]?)$ ]]; then
     stage="S${BASH_REMATCH[1]}${BASH_REMATCH[2],,}"

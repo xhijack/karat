@@ -3,15 +3,18 @@
 # Format: tiga kolom dipisah TAB: <tahap> <pola> <catatan>. Baris kosong dan baris berawalan # diabaikan.
 # - <tahap>: nama kanonis (S1..S18, S5a/S5b/S6a/S6b, B0, G1..G9, G<n>-fix, ORCH), atau `*` untuk file bersama
 #   (boleh dipakai semua tahap, hanya hunk miliknya). `scripts/commit-own.sh -s` menormalkan S01 -> S1, S05A -> S5a,
-#   G01 -> G1. Tahap G<n>-fix (M4-D20) memakai baris G<n> ditambah baris G<n>-fix bila ada.
+#   G01 -> G1. Tahap G<n>-fix (M4-D20) memakai baris G<n> ditambah baris G<n>-fix bila ada; sesudah gerbang G<n>
+#   ditutup baris G<n> dihapus, sehingga G<n>-fix hanya memakai barisnya sendiri.
 # - <pola>: path relatif akar repo, dicocokkan dengan pola glob bash `[[ path == pola ]]`. `*` juga melewati `/`,
 #   jadi `dir/*` mencakup seluruh isi pohon `dir/`. Kurung kurawal tidak dikenal: satu file satu baris.
 #   Pola berawalan `!` mengecualikan path dari kepemilikan tahap itu (mis. `tests/** kecuali tests/fsrestore*.rs`);
 #   pengecualian menang atas semua pola positif tahap itu, termasuk baris `*`.
 # - Satu path boleh dimiliki lebih dari satu tahap (pemilik utama dan baris `mod`). Skrip hanya memeriksa path;
 #   aturan hunk (baris mod, baris registrasi, baris ID stub/DEV, bagian docs/difftest.md) tetap tanggung jawab tahap.
-# - Isi tabel ini hanya pra-gelombang dan gelombang 1 ditambah G1 (M4-D22 c). Di setiap gerbang ORCH meregenerasinya
-#   untuk gelombang berikutnya lewat commit `-s ORCH`. Path baru untuk suatu tahap juga lewat orchestrator.
+#   Baris bercatatan "hunk" berarti hanya hunk yang disebut milik tahap itu (file bersama, `--patch`).
+# - Isi tabel ini: gelombang 2 (S5b, S6b, S8, S10, S12, S13), perbaikan review G1 (G1-fix), dan gerbang G2
+#   (M4-D22 c). Di setiap gerbang ORCH meregenerasinya untuk gelombang berikutnya lewat commit `-s ORCH`. Path baru
+#   untuk suatu tahap juga lewat orchestrator.
 
 # --- File bersama (plan bagian 9 "Satu penulis per file bersama") ---
 *	crates/*/src/lib.rs	hanya baris mod/pub use/register milik tahap
@@ -25,127 +28,184 @@ ORCH	*	orchestrator: perbaikan lintas tahap dan perubahan tabel ini
 # --- B0 Pengukuran dasar NFR-2 (pra-gelombang, M4-D15) ---
 B0	docs/m4/handoff-b0.md	ringkasan dan putusan B7-B10/B5 (plan menyebut commit -s ORCH; baris ini setara)
 
-# --- S1 Kontrak M4, dependency, modul hook, titik after-commit, aturan 5, perbaikan __json__ ---
-S1	docs/m4/decisions.md	kontrak M4-D1
-S1	docs/m4/interfaces.md	kontrak M4-D1 (setelah S1: ORCH)
-S1	docs/m4/handoff-s01.md
-S1	Cargo.toml	hunk dependency (S1 satu-satunya pengubah dependency di gelombang 1)
-S1	Cargo.lock	hunk dependency
-S1	crates/*/Cargo.toml	baris dependency baru
-S1	deny.toml
-S1	docs/deps.md
-S1	crates/karat-core/src/after_commit.rs	AfterRollback::Fs, AfterCommit::Fs (gel. 1)
-S1	crates/karat-core/src/realtime.rs	RealtimeMsg, PublishMode
-S1	crates/karat-core/src/ctx.rs	Ctx::flush_after_commit (M4-D10)
-S1	crates/karat-core/src/lib.rs
-S1	crates/karat-http/src/bridge.rs	RealtimeSink (gel. 1)
-S1	crates/karat-http/src/after_commit.rs	lengan AfterCommit::Fs di run_ready (gel. 1)
-S1	crates/karat-http/src/registry.rs	slot Registry::realtime_sink untuk RealtimeSink (M4-D1); ditambah S1 dengan izin orchestrator
-S1	crates/karat-perm/src/sql.rs	uji tanpa_sql_dirangkai menelusuri src/hooks/ setelah hooks.rs dipecah (M4-D1); ditambah S1 dengan izin orchestrator
-S1	crates/karat-perm/src/hooks.rs	dipecah menjadi hooks/{mod.rs,core.rs}
-S1	crates/karat-perm/src/hooks/mod.rs	registrasi dan fallback D-4
-S1	crates/karat-perm/src/hooks/core.rs	hook M2/M3: User, Notification Log, Kanban Board, ToDo, Note
-S1	crates/karat-cli/tests/stub_registry.rs	aturan 5 Permanen (SPEC.md:73|74|460) (gel. 1)
-S1	crates/karat-doc/src/shadow.rs	K32 L1a-3 __json__
-S1	crates/karat-desk/src/client_write.rs	hanya titik panggil shadow::json_handler di copy_read_dict (K32 L1a-3); ditambah S1 dengan izin orchestrator
-S1	scenarios/write/api/review_shadow_json_key.yaml
+# Baris S1, S2, S3, S4, S5a, S6a, S7, dan G1 (gelombang 1, ditutup G1) dihapus; terakhir dimuat b0e9e4e (git show b0e9e4e:docs/m4/owners.tsv).
 
-# --- S2 Fixture v4, pemulihan berkas, kunci oracle, prosedur jendela G1 ---
-S2	oracle/apps/karat_fixtures/*	fixture v4
-S2	fixtures/*	verify-v4.sql, files-v4.sha256 (snapshot v4 dan files.tar: G1)
-S2	scripts/snapshot.sh	tar deterministik
-S2	scripts/harness.sh	kunci oracle dan pemulihan berkas H3
-S2	scripts/karat-env.sh	pemulihan berkas (gel. 1)
-S2	crates/karat-difftest/src/dbdiff.rs
-S2	crates/karat-difftest/src/fsrestore.rs	fsrestore::reset_files (M4-D1)
-S2	crates/karat-difftest/tests/fsrestore*.rs
-S2	docs/difftest.md	hanya bagian "Data fixture (snapshot v4)"
-S2	docs/m4/handoff-s02.md	termasuk prosedur jendela G1
+# --- S5b Boot I-b: widget K-a, skenario v4 (gelombang 2) ---
+S5b	crates/karat-desk/src/nav/widgets.rs	N7
+S5b	crates/karat-doc/src/desk_widgets.rs	N7: Number Card, Dashboard Chart, Dashboard Settings
+S5b	crates/karat-desk/tests/data/desktop_page*	rekaman v4
+S5b	scripts/record-nav-corpus.sh
+S5b	scenarios/desk/desktop_page_fixture_v4.yaml	N8
+S5b	scenarios/write/desk/dashboard_settings_create.yaml	isolation: reset
+S5b	scenarios/write/desk/workspace_widgets_admin.yaml	isolation: reset
+S5b	scenarios/write/desk/workspace_system_limited.yaml	isolation: reset
+S5b	e2e/tests/desk-workspace.spec.ts	N8 (@M4)
+S5b	docs/m4/handoff-s05b.md
+S5b	crates/karat-desk/src/nav/mod.rs	hunk: hanya baris mod (plan bagian 9)
+S5b	crates/karat-doc/src/controller.rs	hunk: hanya baris registrasi promosi di ControllerRegistry::builtin (plan bagian 9, M4-D18)
 
-# --- S3 Harness I ---
-S3	crates/karat-difftest/src/scenario.rs
-S3	crates/karat-difftest/src/http.rs
-S3	crates/karat-difftest/src/runner.rs
-S3	crates/karat-difftest/src/normalize.rs
-S3	crates/karat-difftest/src/report.rs
-S3	crates/karat-difftest/src/main.rs
-S3	crates/karat-difftest/src/multipart.rs
-S3	crates/karat-difftest/src/fsdiff.rs
-S3	crates/karat-difftest/src/logattr.rs
-S3	crates/karat-difftest/src/guard.rs
-S3	crates/karat-difftest/src/lib.rs	baris mod tahap lain tetap boleh (baris * crates/*/src/lib.rs)
-S3	crates/karat-difftest/tests/*	kecuali fsrestore*.rs (S2) dan sio*.rs (S4)
-S3	!crates/karat-difftest/tests/fsrestore*.rs	milik S2
-S3	!crates/karat-difftest/tests/sio*.rs	milik S4
-S3	crates/karat-difftest/data/counter-doctypes.txt	gel. 1 (G1 membangkitkan ulang)
-S3	scripts/difftest.sh
-S3	scripts/ci.sh	gel. 1
-S3	scenarios/write/harness/multipart_echo.yaml
-S3	scenarios/write/harness/fs_check.yaml
-S3	docs/difftest.md	hanya bagian format dan normalisasi
-S3	docs/m4/handoff-s03.md
-S3	crates/karat-difftest/src/path.rs	akar path `realtime` untuk langkah realtime (H4, M4-D1); ditambah S3 dengan izin orchestrator
+# --- S6b Boot II-b: layer, dock, shell, boot diganti (gelombang 2) ---
+S6b	crates/karat-desk/src/nav/sidebar.rs
+S6b	crates/karat-desk/src/nav/layers.rs	N4
+S6b	crates/karat-desk/src/nav/shells.rs
+S6b	crates/karat-desk/src/nav/dock.rs	N4
+S6b	crates/karat-desk/src/nav/apps.rs	N4
+S6b	crates/karat-desk/src/nav/keys.rs
+S6b	crates/karat-desk/src/boot/*	N5, N6 (boot/custom_icon.rs)
+S6b	crates/karat-desk/data/boot-*.json
+S6b	crates/karat-desk/data/boot-guard.sql
+S6b	scripts/record-boot.sh
+S6b	crates/karat-desk/tests/boot_db.rs
+S6b	crates/karat-desk/tests/sidebar_db.rs
+S6b	crates/karat-desk/tests/data/boot-*
+S6b	scenarios/desk/boot_*.yaml	N5, N8
+S6b	scenarios/www/desk_boot.yaml	N5
+S6b	scenarios/write/desk/notification_settings_boot.yaml	N6, isolation: reset (user_nosettings)
+S6b	e2e/tests/desk-perm-nav.spec.ts	N8 (@M4)
+S6b	docs/m4/handoff-s06b.md
+S6b	crates/karat-desk/src/nav/mod.rs	hunk: hanya baris mod (plan bagian 9)
+S6b	crates/karat-doc/src/controller.rs	hunk: hanya baris registrasi promosi di ControllerRegistry::builtin (plan bagian 9, M4-D18)
 
-# --- S4 Harness II: socket.io polling dan infrastruktur E2E ---
-S4	crates/karat-difftest/src/sio.rs	sio::run_step (M4-D1)
-S4	crates/karat-difftest/tests/sio*.rs
-S4	scenarios/write/harness/realtime_poll.yaml
-S4	scripts/e2e-karat.sh
-S4	scripts/e2e-oracle-local.sh
-S4	Makefile	hanya baris target e2e
-S4	e2e/tests/helpers.ts
-S4	e2e/tests/global-setup.ts
-S4	e2e/scripts/*
-S4	e2e/package.json	hanya baris skrip
-S4	e2e/tests/desk-user-limited.spec.ts	gel. 1 (gel. 4: S16)
-S4	e2e/tests/desk-user-perm.spec.ts	gel. 1 (gel. 2: S8)
-S4	e2e/tests/data/*	gel. 1 (G1 membangkitkan ulang)
-S4	e2e/playwright.config.ts
-S4	docs/m4/handoff-spike-sio.md
-S4	docs/difftest.md	hanya bagian socket (plan bagian 9)
-S4	docs/m4/handoff-s04.md
+# --- S8 Link, pencarian, dokumen tertaut (gelombang 2) ---
+S8	crates/karat-desk/src/search/*	W1, W2
+S8	crates/karat-desk/src/form/linked_with.rs	W11
+S8	crates/karat-desk/src/global_search.rs	G12
+S8	crates/karat-desk/src/reportview.rs	hunk W4: send_compressed_link_titles/_link_titles dan add_user_info pub(crate) (gel. 2; gel. 3: S9)
+S8	scenarios/read/search/*
+S8	scenarios/read/link/*
+S8	scenarios/write/linked/*
+S8	scenarios/desk/limited/link_search.yaml
+S8	scenarios/desk/limited/submit_cancel.yaml	isolation: reset
+S8	e2e/tests/desk-user-perm.spec.ts	gel. 2
+S8	docs/m4/handoff-s08.md
+S8	crates/karat-desk/src/form/mod.rs	hunk: hanya baris mod (plan bagian 9)
 
-# --- S5a Boot I: hook izin Desk, NavCtx, workspace, halaman desktop ---
-S5a	crates/karat-desk/src/nav/mod.rs	gel. 1 (S6a hanya baris mod)
-S5a	crates/karat-desk/src/nav/desk_views.rs
-S5a	crates/karat-desk/src/nav/workspaces.rs
-S5a	crates/karat-desk/src/nav/desktop_page.rs
-S5a	crates/karat-desk/src/nav/desktop_icons.rs
-S5a	crates/karat-perm/src/hooks/desk.rs	N1: tujuh hook Desk
-S5a	crates/karat-desk/src/misc/desk_page.rs
-S5a	crates/karat-desk/data/page-desktop.json
-S5a	scripts/record-page-desktop.sh
-S5a	scripts/record-nav-corpus.sh
-S5a	crates/karat-desk/tests/nav_db.rs
-S5a	crates/karat-desk/tests/data/desktop_page*
-S5a	crates/karat-desk/tests/data/perm*
-S5a	scenarios/desk/desktop_page_*.yaml
-S5a	scenarios/desk/desktop_installed_apps.yaml
-S5a	scenarios/desk/workspace_*.yaml
-S5a	scenarios/desk/getpage_*.yaml
-S5a	scenarios/read/perm/desk_doctypes_*.yaml
-S5a	docs/m4/handoff-s05a.md	termasuk perubahan S-PERM-01 untuk G1
+# --- S10 Upload, multipart, controller File, Comment lampiran (gelombang 2) ---
+S10	crates/karat-http/src/multipart.rs
+S10	crates/karat-http/src/form.rs
+S10	crates/karat-http/src/pipeline.rs	hunk: hanya rute upload_file v2 (S-HTTP-20, gel. 2); gel. 3: S11 dan S14 per hunk
+S10	crates/karat-doc/src/file/*	controller File Ported
+S10	crates/karat-doc/src/comment.rs	Comment Attachment/Attachment Removed
+S10	crates/karat-doc/src/validate.rs	hunk: hanya bagian S-DOC-17 (gel. 2)
+S10	crates/karat-doc/src/doc_events.rs	hunk: hanya bagian S-DOC-17 (gel. 2)
+S10	crates/karat-doc/src/lifecycle.rs	hunk: hanya bagian S-DOC-17 (gel. 2); hunk notify_update milik S12
+S10	crates/karat-doc/src/delete.rs	hunk: hanya bagian S-DOC-17 dan on_trash File (gel. 2)
+S10	crates/karat-desk/src/file_api.rs
+S10	scenarios/write/file/*
+S10	scenarios/desk/limited/upload_attach.yaml
+S10	scenarios/write/lifecycle/review_shadow_attach_submit.yaml	K32 L1a-2
+S10	e2e/tests/desk-attach.spec.ts	@M4
+S10	docs/m4/handoff-s10.md
+S10	crates/karat-doc/src/controller.rs	hunk: hanya baris registrasi promosi di ControllerRegistry::builtin (plan bagian 9, M4-D18)
 
-# --- S6a Boot II-a: fungsi murni dan sidebar ---
-S6a	crates/karat-desk/src/nav/sidebar.rs
-S6a	crates/karat-desk/src/nav/shells.rs
-S6a	crates/karat-desk/src/nav/keys.rs
-S6a	crates/karat-desk/src/nav/mod.rs	hanya baris mod
-S6a	crates/karat-desk/tests/data/boot-*
-S6a	crates/karat-desk/tests/sidebar_db.rs
-S6a	docs/m4/handoff-s06a.md
+# --- S12 Realtime (gelombang 2) ---
+S12	crates/karat-realtime/*	Cargo.toml: dependency baru hanya lewat ORCH
+S12	crates/karat-http/src/after_commit.rs	gel. 2: badan flush, S-DOC-09
+S12	crates/karat-doc/src/lifecycle.rs	hunk: hanya notify_update (gel. 2, --patch; berkas milik S10)
+S12	scripts/karat-env.sh	hunk: hanya redis_queue (gel. 2)
+S12	crates/karat-cli/src/main.rs	hunk: hanya baris registrasi bridge
+S12	scenarios/desk/realtime/*
+S12	scenarios/desk/limited/realtime_*.yaml
+S12	e2e/tests/desk-realtime-two.spec.ts	@M4, requireSecondProcess()
+S12	e2e/tests/desk-realtime.spec.ts	komentar M1
+S12	docs/m4/handoff-s12.md
 
-# --- S7 Mesin website minimum, FR-API-8, SessionBootFailed ---
-S7	crates/karat-desk/src/www/*
-S7	crates/karat-desk/templates/*	gel. 1
-S7	crates/karat-http/src/response.rs	gel. 1
-S7	crates/karat-http/src/pipeline.rs	gel. 1, rute website
-S7	crates/karat-auth/src/login.rs	gel. 1, bagian logout dan send_login_link
-S7	scenarios/www/*	kecuali desk_boot.yaml (S6b)
-S7	!scenarios/www/desk_boot.yaml	milik S6b (gel. 2)
-S7	e2e/tests/www-*.spec.ts
-S7	docs/m4/handoff-s07.md
-S7	crates/karat-http/tests/router.rs	uji router: harapan Accept text/html di /api mengikuti ErrorPage renderer website (S-HTTP-04 dihapus); ditambah S7 dengan izin orchestrator
+# --- S13 Form dan docinfo (gelombang 2) ---
+S13	crates/karat-desk/src/form/docinfo.rs
+S13	crates/karat-desk/src/form/load.rs
+S13	crates/karat-desk/src/form/viewers.rs
+S13	crates/karat-perm/src/hooks/comment.rs
+S13	crates/karat-doc/src/virtual_user.rs	active_sessions (M4-D11)
+S13	crates/karat-doc/src/child.rs	hunk: hanya active_sessions S-DOC-16 (gel. 2, --patch)
+S13	crates/karat-doc/src/serialize.rs	hunk: hanya active_sessions S-DOC-16 (gel. 2, --patch)
+S13	scenarios/desk/docinfo_*.yaml
+S13	scenarios/desk/attach_sidebar.yaml
+S13	scenarios/desk/viewers_info.yaml
+S13	docs/m4/handoff-s13.md
+S13	crates/karat-desk/src/form/mod.rs	hunk: hanya baris mod (plan bagian 9)
+
+# --- G1-fix: perbaikan temuan review G1 dan harness (M4-D20; K-G1-4, K-G1-5) ---
+# Semua path kecuali path milik tahap gelombang 2 (satu pengecualian `!` per pola tahap itu; file bersama baris
+# `*` tidak dikecualikan). Dicek scripts/commit-own-test.sh kasus 9.
+G1-fix	*	perbaikan temuan review G1 dan harness
+G1-fix	!crates/karat-desk/src/nav/widgets.rs	milik S5b
+G1-fix	!crates/karat-doc/src/desk_widgets.rs	milik S5b
+G1-fix	!crates/karat-desk/tests/data/desktop_page*	milik S5b
+G1-fix	!scripts/record-nav-corpus.sh	milik S5b
+G1-fix	!scenarios/desk/desktop_page_fixture_v4.yaml	milik S5b
+G1-fix	!scenarios/write/desk/dashboard_settings_create.yaml	milik S5b
+G1-fix	!scenarios/write/desk/workspace_widgets_admin.yaml	milik S5b
+G1-fix	!scenarios/write/desk/workspace_system_limited.yaml	milik S5b
+G1-fix	!e2e/tests/desk-workspace.spec.ts	milik S5b
+G1-fix	!docs/m4/handoff-s05b.md	milik S5b
+G1-fix	!crates/karat-desk/src/nav/mod.rs	milik S5b, S6b
+G1-fix	!crates/karat-doc/src/controller.rs	milik S5b, S6b, S10
+G1-fix	!crates/karat-desk/src/nav/sidebar.rs	milik S6b
+G1-fix	!crates/karat-desk/src/nav/layers.rs	milik S6b
+G1-fix	!crates/karat-desk/src/nav/shells.rs	milik S6b
+G1-fix	!crates/karat-desk/src/nav/dock.rs	milik S6b
+G1-fix	!crates/karat-desk/src/nav/apps.rs	milik S6b
+G1-fix	!crates/karat-desk/src/nav/keys.rs	milik S6b
+G1-fix	!crates/karat-desk/src/boot/*	milik S6b
+G1-fix	!crates/karat-desk/data/boot-*.json	milik S6b
+G1-fix	!crates/karat-desk/data/boot-guard.sql	milik S6b
+G1-fix	!scripts/record-boot.sh	milik S6b
+G1-fix	!crates/karat-desk/tests/boot_db.rs	milik S6b
+G1-fix	!crates/karat-desk/tests/sidebar_db.rs	milik S6b
+G1-fix	!crates/karat-desk/tests/data/boot-*	milik S6b
+G1-fix	!scenarios/desk/boot_*.yaml	milik S6b
+G1-fix	!scenarios/www/desk_boot.yaml	milik S6b
+G1-fix	!scenarios/write/desk/notification_settings_boot.yaml	milik S6b
+G1-fix	!e2e/tests/desk-perm-nav.spec.ts	milik S6b
+G1-fix	!docs/m4/handoff-s06b.md	milik S6b
+G1-fix	!crates/karat-desk/src/search/*	milik S8
+G1-fix	!crates/karat-desk/src/form/linked_with.rs	milik S8
+G1-fix	!crates/karat-desk/src/global_search.rs	milik S8
+G1-fix	!crates/karat-desk/src/reportview.rs	milik S8
+G1-fix	!scenarios/read/search/*	milik S8
+G1-fix	!scenarios/read/link/*	milik S8
+G1-fix	!scenarios/write/linked/*	milik S8
+G1-fix	!scenarios/desk/limited/link_search.yaml	milik S8
+G1-fix	!scenarios/desk/limited/submit_cancel.yaml	milik S8
+G1-fix	!e2e/tests/desk-user-perm.spec.ts	milik S8
+G1-fix	!docs/m4/handoff-s08.md	milik S8
+G1-fix	!crates/karat-desk/src/form/mod.rs	milik S8, S13
+G1-fix	!crates/karat-http/src/multipart.rs	milik S10
+G1-fix	!crates/karat-http/src/form.rs	milik S10
+G1-fix	!crates/karat-http/src/pipeline.rs	milik S10
+G1-fix	!crates/karat-doc/src/file/*	milik S10
+G1-fix	!crates/karat-doc/src/comment.rs	milik S10
+G1-fix	!crates/karat-doc/src/validate.rs	milik S10
+G1-fix	!crates/karat-doc/src/doc_events.rs	milik S10
+G1-fix	!crates/karat-doc/src/lifecycle.rs	milik S10, S12
+G1-fix	!crates/karat-doc/src/delete.rs	milik S10
+G1-fix	!crates/karat-desk/src/file_api.rs	milik S10
+G1-fix	!scenarios/write/file/*	milik S10
+G1-fix	!scenarios/desk/limited/upload_attach.yaml	milik S10
+G1-fix	!scenarios/write/lifecycle/review_shadow_attach_submit.yaml	milik S10
+G1-fix	!e2e/tests/desk-attach.spec.ts	milik S10
+G1-fix	!docs/m4/handoff-s10.md	milik S10
+G1-fix	!crates/karat-realtime/*	milik S12
+G1-fix	!crates/karat-http/src/after_commit.rs	milik S12
+G1-fix	!scripts/karat-env.sh	milik S12
+G1-fix	!crates/karat-cli/src/main.rs	milik S12
+G1-fix	!scenarios/desk/realtime/*	milik S12
+G1-fix	!scenarios/desk/limited/realtime_*.yaml	milik S12
+G1-fix	!e2e/tests/desk-realtime-two.spec.ts	milik S12
+G1-fix	!e2e/tests/desk-realtime.spec.ts	milik S12
+G1-fix	!docs/m4/handoff-s12.md	milik S12
+G1-fix	!crates/karat-desk/src/form/docinfo.rs	milik S13
+G1-fix	!crates/karat-desk/src/form/load.rs	milik S13
+G1-fix	!crates/karat-desk/src/form/viewers.rs	milik S13
+G1-fix	!crates/karat-perm/src/hooks/comment.rs	milik S13
+G1-fix	!crates/karat-doc/src/virtual_user.rs	milik S13
+G1-fix	!crates/karat-doc/src/child.rs	milik S13
+G1-fix	!crates/karat-doc/src/serialize.rs	milik S13
+G1-fix	!scenarios/desk/docinfo_*.yaml	milik S13
+G1-fix	!scenarios/desk/attach_sidebar.yaml	milik S13
+G1-fix	!scenarios/desk/viewers_info.yaml	milik S13
+G1-fix	!docs/m4/handoff-s13.md	milik S13
+G1-fix	docs/m4/review-g1.md
 
 # --- Gerbang integrasi (tahap G<N>, scripts/commit-own.sh -s G<N>) ---
-G1	*	Gerbang 1: semua path, khusus perbaikan integrasi gerbang 1, jendela fixture v4 (handoff-s02.md), penerapan baris registri dari handoff dan penggabungan upstream-map (M4-D22)
+G2	*	integrasi gerbang 2, penerapan registri dan upstream-map dari handoff, interfaces.md
