@@ -151,7 +151,7 @@ fn py_str(v: &Value) -> String {
 /// `frappe.has_permission(doctype, doc=name)` untuk tautan chart/card dashboard. DoesNotExistError (chart/card
 /// hilang atau DocType sumbernya hilang) di upstream ditangkap lalu `frappe.log_error` menyisipkan Error Log.
 async fn linked_permitted(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeResult<bool> {
-    match karat_perm::has_permission(ctx, HasPerm::new(doctype, "read").name(name)).await {
+    match karat_perm::has_permission(ctx, HasPerm::new(doctype, "read").name(name).quiet()).await {
         Ok(v) => Ok(v),
         Err(e) if e.exc.is_a(ExcType::DoesNotExistError) => {
             // STUB S-DESK-05: `dashboard.py:get_permitted_charts`/`get_permitted_cards` menulis Error Log untuk

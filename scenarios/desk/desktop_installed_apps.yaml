@@ -1,0 +1,28 @@
+# `frappe.desk.desktop.get_installed_apps` (desk/desktop.py:get_installed_apps -> frappe.get_installed_apps()) untuk
+# Administrator dan user terbatas (S5a N2).
+name: desk/desktop_installed_apps
+as: Administrator
+milestone: M4
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: Administrator
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_installed_apps
+    expect_same: [status, body]
+
+  - name: Administrator POST
+    request:
+      method: POST
+      path: /api/method/frappe.desk.desktop.get_installed_apps
+    expect_same: [status, body]
+
+  - name: user_limited
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_installed_apps
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, body]

@@ -71,7 +71,7 @@ pub(crate) fn py_str(v: &Value) -> String {
     }
 }
 
-fn json_truthy(v: Option<&Json>) -> bool {
+pub(crate) fn json_truthy(v: Option<&Json>) -> bool {
     match v {
         None | Some(Json::Null) => false,
         Some(Json::Bool(b)) => *b,
@@ -101,7 +101,7 @@ pub struct Customization {
 }
 
 /// `custom_workspace.py:get_customized_workspace_names()` (`get_all("Custom Workspace", pluck="workspace")`).
-async fn customized_names(ctx: &mut Ctx) -> FrappeResult<Vec<String>> {
+pub(crate) async fn customized_names(ctx: &mut Ctx) -> FrappeResult<Vec<String>> {
     let args = ExecuteArgs::new()
         .set("fields", json!(["workspace"]))
         .set("limit_page_length", json!(0));
@@ -518,7 +518,7 @@ pub async fn get_workspaces(ctx: &mut Ctx, nav: &mut NavCtx) -> FrappeResult<Wor
     }
     pages.extend(private_pages);
     let has_create_access =
-        karat_perm::has_permission(ctx, HasPerm::new("Workspace", "create")).await?;
+        karat_perm::has_permission(ctx, HasPerm::new("Workspace", "create").quiet()).await?;
     Ok(Workspaces {
         pages,
         has_access,

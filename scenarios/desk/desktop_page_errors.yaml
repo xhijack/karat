@@ -1,0 +1,53 @@
+# Jalur galat `get_desktop_page(page: str)` (S5a N2): argumen wajib hilang (TypeError Python, 500), teks bukan JSON
+# (`json.loads` -> JSONDecodeError, 500), `page` bukan str (validasi tipe `frappe.whitelist`, FrappeTypeError 417),
+# JSON bukan dict (`page.get` -> AttributeError, 500), dan Guest (method tanpa `allow_guest`, 403). Workspace yang tidak
+# ada sengaja tidak diuji: upstream menulis Error Log (`frappe.log_error("Workspace Missing")`), Karat D-4 (S-DESK-05).
+name: desk/desktop_page_errors
+as: Administrator
+milestone: M4
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: tanpa page
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: page bukan JSON
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      query: { page: bukan-json }
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: page objek JSON di body
+    request:
+      method: POST
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      json: { page: { name: Build } }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: page list JSON
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      query: { page: "[]" }
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: page string JSON
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      query: { page: '"Build"' }
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: Guest ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      headers: { Cookie: "sid=Guest" }
+      query: { page: '{"name":"Build"}' }
+    expect_same: [status, body.exc_type]

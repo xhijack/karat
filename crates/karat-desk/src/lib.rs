@@ -22,6 +22,7 @@ pub mod form_load;
 pub mod handler;
 pub mod listview;
 pub mod misc;
+pub mod nav;
 pub mod reportview;
 pub mod rest;
 pub mod user_settings;
@@ -34,6 +35,7 @@ pub fn register(reg: &mut karat_http::Registry) {
     form_load::register(reg);
     listview::register(reg);
     misc::register(reg);
+    nav::register(reg);
     reportview::register(reg);
     client::register(reg);
     client_write::register(reg);

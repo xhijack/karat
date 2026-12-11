@@ -1,6 +1,6 @@
 //! Navigasi Desk (FR-DESK-2, FR-DESK-6; docs/m4/boot.md bagian 7, plan M4 S5a): konteks permission per request
 //! [`NavCtx`], `DeskViews` ([`desk_views`]), `get_workspaces` ([`workspaces`]), method
-//! `frappe.desk.desktop.get_desktop_page`/`get_installed_apps`, dan halaman Desktop Icons. Sidebar, shell, dan boot navigasi menyusul di tahap S6a/S6b memakai [`NavCtx`] yang sama.
+//! `frappe.desk.desktop.get_desktop_page`/`get_installed_apps` ([`desktop_page`]), dan halaman Desktop Icons. Sidebar, shell, dan boot navigasi menyusul di tahap S6a/S6b memakai [`NavCtx`] yang sama.
 //!
 //! Upstream: `desk/desk_views.py:DeskViews` (properti malas `allowed_pages`, `allowed_reports`,
 //! `allowed_dashboards`, `restricted_doctypes`, `restricted_pages`, `can_read`, `allowed_workspaces`),
@@ -12,6 +12,7 @@
 //! (risiko diterima, boot.md bagian 6 butir 13).
 
 pub mod desk_views;
+pub mod desktop_page;
 pub mod workspaces;
 
 use indexmap::IndexMap;
@@ -224,7 +225,7 @@ impl NavCtx {
                 {
                     return Ok(false);
                 }
-                match karat_perm::has_permission(ctx, HasPerm::new(name, "read")).await {
+                match karat_perm::has_permission(ctx, HasPerm::new(name, "read").quiet()).await {
                     Ok(v) => Ok(v),
                     Err(mut e) if e.exc.is_a(ExcType::DoesNotExistError) => {
                         ctx.absorb_pending_message(&mut e);
@@ -246,4 +247,8 @@ impl NavCtx {
             _ => Ok(false),
         }
     }
+}
+
+pub fn register(reg: &mut karat_http::Registry) {
+    desktop_page::register(reg);
 }

@@ -1,0 +1,72 @@
+# `frappe.desk.desktop.get_desktop_page` (desk/desktop.py:get_desktop_page, Workspace.build_workspace) untuk
+# Administrator, satu langkah per workspace oracle v3 (S5a N2). Hanya membaca (`@frappe.read_only`): chart dan number
+# card hanya diperiksa izinnya, datanya tidak dihitung, jadi workspace ber-chart (Users, Website, System) aman lewat
+# API. Membukanya di browser menulis Dashboard Settings dan `last_synced_on` (M4-D4 b).
+name: desk/desktop_page_admin
+as: Administrator
+milestone: M4
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: Flow Administrator
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      query: { page: "{\"name\":\"Flow\",\"title\":\"Flow\",\"public\":1}" }
+    expect_same: [status, body]
+  - name: Build Administrator
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      query: { page: "{\"name\":\"Build\",\"title\":\"Build\",\"public\":1}" }
+    expect_same: [status, body]
+  - name: Users Administrator
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      query: { page: "{\"name\":\"Users\",\"title\":\"Users\",\"public\":1}" }
+    expect_same: [status, body]
+  - name: Website Administrator
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      query: { page: "{\"name\":\"Website\",\"title\":\"Website\",\"public\":1}" }
+    expect_same: [status, body]
+  - name: Integrations Administrator
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      query: { page: "{\"name\":\"Integrations\",\"title\":\"Integrations\",\"public\":1}" }
+    expect_same: [status, body]
+  - name: Automation Administrator
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      query: { page: "{\"name\":\"Automation\",\"title\":\"Automation\",\"public\":1}" }
+    expect_same: [status, body]
+  - name: Printing Administrator
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      query: { page: "{\"name\":\"Printing\",\"title\":\"Printing\",\"public\":1}" }
+    expect_same: [status, body]
+  - name: System Administrator
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      query: { page: "{\"name\":\"System\",\"title\":\"System\",\"public\":1}" }
+    expect_same: [status, body]
+  - name: Email Administrator
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      query: { page: "{\"name\":\"Email\",\"title\":\"Email\",\"public\":1}" }
+    expect_same: [status, body]
+  - name: Build Administrator lewat POST
+    request:
+      method: POST
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      form: { page: "{\"name\":\"Build\",\"title\":\"Build\",\"public\":1}" }
+    expect_same: [status, body]

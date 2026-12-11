@@ -1,0 +1,74 @@
+# `get_desktop_page` untuk user_perm@example.com lewat token API, semua workspace oracle v3, termasuk yang tidak terlihat di
+# `get_workspaces` (Flow, Users: hook `workspace.py:has_permission` hanya memeriksa `public`/`for_user`, bukan role).
+# Tautan kartu dan shortcut disaring `desk/utils.py:is_item_allowed`; chart dan number card lewat hook Dashboard Chart
+# dan Number Card (`frappe.has_permission(..., doc=name)`). Hanya membaca (S5a N2).
+name: desk/desktop_page_perm
+milestone: M4
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: Flow perm
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { page: "{\"name\":\"Flow\",\"title\":\"Flow\",\"public\":1}" }
+    expect_same: [status, body]
+  - name: Build perm
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { page: "{\"name\":\"Build\",\"title\":\"Build\",\"public\":1}" }
+    expect_same: [status, body]
+  - name: Users perm
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { page: "{\"name\":\"Users\",\"title\":\"Users\",\"public\":1}" }
+    expect_same: [status, body]
+  - name: Website perm
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { page: "{\"name\":\"Website\",\"title\":\"Website\",\"public\":1}" }
+    expect_same: [status, body]
+  - name: Integrations perm
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { page: "{\"name\":\"Integrations\",\"title\":\"Integrations\",\"public\":1}" }
+    expect_same: [status, body]
+  - name: Automation perm
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { page: "{\"name\":\"Automation\",\"title\":\"Automation\",\"public\":1}" }
+    expect_same: [status, body]
+  - name: Printing perm
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { page: "{\"name\":\"Printing\",\"title\":\"Printing\",\"public\":1}" }
+    expect_same: [status, body]
+  - name: System perm
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { page: "{\"name\":\"System\",\"title\":\"System\",\"public\":1}" }
+    expect_same: [status, body]
+  - name: Email perm
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { page: "{\"name\":\"Email\",\"title\":\"Email\",\"public\":1}" }
+    expect_same: [status, body]
