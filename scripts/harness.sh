@@ -298,16 +298,132 @@ flush_oracle_cache() {
 }
 
 # SPEC "Cara kerja difftest" langkah 2: snapshot ke DB oracle, lalu redis-cache oracle dikosongkan
-# (sesi, user_settings, dan cache meta Frappe hidup di sana).
+# (sesi, user_settings, dan cache meta Frappe hidup di sana). Sejak M4 (H3) berkas site oracle ikut dipulihkan dari
+# fixtures/files.tar (reset_oracle_files). Hanya di jendela pemulihan (M4-D4 a): di luar jendela dicetak peringatan.
 restore_oracle() {
   local db
   db="$(oracle_db_name)"
   _check_db_name "$db"
+  inside_oracle_window ||
+    echo "PERINGATAN: restore_oracle di luar jendela oracle (M4-D4 a, M4-D21 a: oracle_window_begin dulu)" >&2
   echo "pulihkan fixtures/snapshot.sql.gz -> DB oracle $db"
   _mariadb_root -e "DROP DATABASE IF EXISTS \`$db\`;
     CREATE DATABASE \`$db\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
   gunzip -c fixtures/snapshot.sql.gz | _mariadb_root "$db"
+  reset_oracle_files
   flush_oracle_cache
+}
+
+# --- Berkas site (H3, docs/m4/plan.md tahap S2, M4-D4 a/d) -----------------------------------------------------
+# fixtures/files.tar (dibuat `FORCE=1 scripts/snapshot.sh`, tar deterministik berisi public/files dan private/files
+# site oracle, tanpa .temp-*) berpasangan dengan fixtures/snapshot.sql.gz: `tabFile` snapshot merujuk berkasnya.
+# Setiap pemulihan DB ikut mengosongkan kedua direktori lalu mengekstrak tar itu (tanpa tar: hanya mengosongkan),
+# supaya berkas sisa tidak memberi akhiran hash di `file/utils.py:generate_file_name`. Daftar sha256 berkas snapshot:
+# FILES_SHA (format sha256sum, path relatif direktori site, `.temp-*` diabaikan). Padanan Rust:
+# karat_difftest::fsrestore::{reset_files, manifest}.
+FILES_TAR="${KARAT_FILES_TAR:-fixtures/files.tar}"
+FILES_SHA="${KARAT_FILES_SHA:-fixtures/files-v4.sha256}"
+ORACLE_SITE_DIR=/home/frappe/frappe-bench/sites/oracle.localhost
+
+# Skrip satu site (`sh -c SKRIP sh <dir site> <0|1 ada tar>`), sama dengan fsrestore::RESET_SCRIPT.
+_FILES_RESET_SH='set -eu
+cd "$1"
+[ -f site_config.json ] || { echo "bukan direktori site (tanpa site_config.json): $1" >&2; exit 3; }
+for d in public/files private/files; do
+  mkdir -p "$d"
+  find "$d" -mindepth 1 -delete
+done
+if [ "$2" = 1 ]; then
+  tar -xf - --no-same-owner
+fi
+find public/files private/files -type f | wc -l'
+
+# Skrip manifest (`sh -c SKRIP sh <dir site>`), sama dengan fsrestore::MANIFEST_SCRIPT.
+_FILES_MANIFEST_SH='set -eu
+cd "$1"
+[ -f site_config.json ] || { echo "bukan direktori site (tanpa site_config.json): $1" >&2; exit 3; }
+find public/files private/files -type f ! -name ".temp-*" -print0 2>/dev/null | LC_ALL=C sort -z \
+  | xargs -0 -r sha256sum'
+
+# check_files_tar TAR: setiap anggota berkas biasa/direktori di bawah public/files atau private/files, tanpa `..`
+# (fsrestore::check_tar).
+check_files_tar() {
+  LC_ALL=C tar -tvf "$1" | python3 -I -c '
+import sys
+bad = 0
+for line in sys.stdin:
+    line = line.rstrip("\n")
+    if not line.strip():
+        continue
+    parts = line.split(None, 5)
+    name = parts[5] if len(parts) == 6 else ""
+    n = name[2:] if name.startswith("./") else name
+    n = n.rstrip("/")
+    comps = n.split("/")
+    ok = line[0] in "-d" and not n.startswith("/") and ".." not in comps and "" not in comps and (
+        n in ("", ".", "public", "private")
+        or any(n == d or n.startswith(d + "/") for d in ("public/files", "private/files")))
+    if not ok:
+        print("anggota tar tidak sah: " + line, file=sys.stderr)
+        bad += 1
+sys.exit(1 if bad else 0)'
+}
+
+# _files_tar_arg: "1" bila FILES_TAR ada (dan sah), "0" bila tidak ada.
+_files_tar_arg() {
+  if [ -f "$FILES_TAR" ]; then
+    check_files_tar "$FILES_TAR" || return 1
+    echo 1
+  else
+    echo 0
+  fi
+}
+
+# reset_oracle_files: kosongkan dan pulihkan berkas site oracle di container backend (user frappe). Hanya di
+# jendela pemulihan; dipanggil restore_oracle.
+reset_oracle_files() {
+  local has n
+  has="$(_files_tar_arg)" || return 1
+  if [ "$has" = 1 ]; then
+    n="$("${compose[@]}" exec -T -u frappe backend sh -c "$_FILES_RESET_SH" sh "$ORACLE_SITE_DIR" 1 <"$FILES_TAR")"
+  else
+    n="$("${compose[@]}" exec -T -u frappe backend sh -c "$_FILES_RESET_SH" sh "$ORACLE_SITE_DIR" 0 </dev/null)"
+  fi || return 1
+  echo "berkas oracle dipulihkan: $n berkas ($([ "$has" = 1 ] && echo "$FILES_TAR" || echo "tanpa $FILES_TAR"))"
+}
+
+# reset_karat_files SITES_DIR [SITE]: sama untuk direktori site Karat lokal (bawaan site karat.localhost).
+reset_karat_files() {
+  local dir="$1/${2:-karat.localhost}" has n
+  has="$(_files_tar_arg)" || return 1
+  if [ "$has" = 1 ]; then
+    n="$(sh -c "$_FILES_RESET_SH" sh "$dir" 1 <"$FILES_TAR")"
+  else
+    n="$(sh -c "$_FILES_RESET_SH" sh "$dir" 0 </dev/null)"
+  fi || return 1
+  echo "berkas $dir dipulihkan: $n berkas ($([ "$has" = 1 ] && echo "$FILES_TAR" || echo "tanpa $FILES_TAR"))"
+}
+
+# files_manifest oracle|DIR_SITE: daftar sha256sum berkas site (stdout).
+files_manifest() {
+  if [ "$1" = oracle ]; then
+    "${compose[@]}" exec -T backend sh -c "$_FILES_MANIFEST_SH" sh "$ORACLE_SITE_DIR"
+  else
+    sh -c "$_FILES_MANIFEST_SH" sh "$1"
+  fi
+}
+
+# verify_files oracle|DIR_SITE: berkas site sama dengan FILES_SHA (langkah akhir jendela M4-D4 a). Tanpa FILES_SHA:
+# site wajib tanpa berkas.
+verify_files() {
+  local want=/dev/null
+  [ -f "$FILES_SHA" ] && want="$FILES_SHA"
+  if diff -u "$want" <(files_manifest "$1"); then
+    echo "berkas $1 cocok dengan $want"
+  else
+    echo "GAGAL: berkas $1 berbeda dari $want" >&2
+    return 1
+  fi
 }
 
 # --- DB pristine untuk `isolation: reset` (docs/m3/plan.md S4 H8, docs/m3/suite.md 2.3 opsi C) -----------------
@@ -379,9 +495,14 @@ port_in_use() {
 # state di Redis Karat sudah dikosongkan per prefix DB oleh flush_karat_redis.
 start_karat() {
   local bind="$1" sites="$2" log="$3"
-  KARAT_BIND="$bind" KARAT_SITES="$sites" \
-    KARAT_ASSETS="${KARAT_ASSETS:-var/assets}" KARAT_APPS="${KARAT_APPS:-var/apps}" \
-    target/debug/karat serve >"$log" 2>&1 &
+  (
+    # Kunci bersama oracle shell ini (oracle_lock_shared) tidak diwarisi proses serve: serve yang tertinggal tidak
+    # boleh menahan jendela oracle (M4-D21 a).
+    [ -z "$_ORACLE_SHARED_FD" ] || exec {_ORACLE_SHARED_FD}>&-
+    exec env KARAT_BIND="$bind" KARAT_SITES="$sites" \
+      KARAT_ASSETS="${KARAT_ASSETS:-var/assets}" KARAT_APPS="${KARAT_APPS:-var/apps}" \
+      target/debug/karat serve
+  ) >"$log" 2>&1 &
   KARAT_PID=$!
   echo "karat serve pid $KARAT_PID bind $bind sites $sites (log $log)"
 }

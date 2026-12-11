@@ -8,6 +8,9 @@
 #                 (+ `encryption_key` oracle bila ada, untuk mendekripsi `__Auth` snapshot; M2-D19)
 #   DB karat_dev  di MariaDB oracle (127.0.0.1:3320), dipulihkan dari fixtures/snapshot.sql.gz; setiap kali
 #                 dipulihkan, kunci `<DB>|*` di Redis Karat dikosongkan (M2-D2)
+#   <site>/{public,private}/files
+#                 berkas site, dikosongkan lalu diisi dari fixtures/files.tar setiap kali DB dipulihkan (H3,
+#                 docs/m4/plan.md tahap S2; tanpa tar hanya dikosongkan): `tabFile` snapshot merujuk berkas itu
 #
 # Karat tidak boleh berbagi database atau Redis dengan oracle (SPEC "Larangan berbagi state"), jadi
 # hanya server MariaDB-nya yang dipakai bersama; database-nya terpisah. Redis-nya container `karat-redis`
@@ -72,7 +75,9 @@ fi
 # 3. Database terpisah dari snapshot.
 db_root=("${compose[@]}" exec -T db mariadb -uroot -pkarat-oracle)
 exists="$("${db_root[@]}" -N -e "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='$DB'")"
+restored=0
 if [ "$FORCE" = 1 ] || [ "$exists" = 0 ]; then
+  restored=1
   echo "pulihkan fixtures/snapshot.sql.gz -> DB $DB"
   "${db_root[@]}" -e "DROP DATABASE IF EXISTS \`$DB\`;
     CREATE DATABASE \`$DB\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -121,4 +126,9 @@ EOF
 mv "$SITES_DIR/common_site_config.json.tmp" "$SITES_DIR/common_site_config.json"
 mv "$SITES_DIR/$SITE/site_config.json.tmp" "$SITES_DIR/$SITE/site_config.json"
 echo "$SITE" >"$SITES_DIR/currentsite.txt"
+
+# 5. Berkas site berpasangan dengan DB (H3): dipulihkan bersama DB, atau bila direktorinya belum ada.
+if [ "$restored" = 1 ] || [ ! -d "$SITES_DIR/$SITE/public/files" ] || [ ! -d "$SITES_DIR/$SITE/private/files" ]; then
+  reset_karat_files "$SITES_DIR" "$SITE"
+fi
 echo "siap: KARAT_SITES=$SITES_DIR KARAT_ASSETS=var/assets KARAT_APPS=var/apps, site $SITE (DB $DB, Redis $REDIS_CACHE)"
