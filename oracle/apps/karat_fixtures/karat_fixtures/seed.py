@@ -1,8 +1,10 @@
 """Fixture v2: data uji M2 (docs/m2/plan.md M2-D13, docs/m2/infra.md 5.3, perm.md 7.7, auth.md 5.4).
-Fixture v3: data uji M3 (docs/m3/plan.md M3-D16), fungsi `seed_v3` di bagian akhir.
+Fixture v3: data uji M3 (docs/m3/plan.md M3-D16), fungsi `seed_v3`.
+Fixture v4: data uji M4 (docs/m4/plan.md tahap S2, U1), fungsi `seed_v4` di bagian akhir.
 
 Idempoten. Dipanggil `setup.after_install` (site baru, `bench new-site`) dan patch
-`karat_fixtures.patches.seed_v2`/`seed_v3` (site lama, `bench migrate`), jadi kedua jalur memberi isi yang sama.
+`karat_fixtures.patches.seed_v2`/`seed_v3`/`seed_v4` (site lama, `bench migrate`), jadi kedua jalur memberi isi yang
+sama.
 
 Aturan:
 - `kt-simple-seed-1..3`, password user uji, dan User Permission yang sudah ada tidak disentuh. Nama baru di luar
@@ -82,9 +84,18 @@ def is_raw(value) -> bool:
 	return value is None or value == "" or (isinstance(value, str) and ("<" in value or ">" in value))
 
 
-def insert(values: dict, when: str, owner: str = "Administrator", name: str | None = None, reqd=("title",)):
-	"""Insert dengan timestamp/owner tetap; nilai mentah (NULL, "", HTML) ditulis sesudahnya lewat db."""
-	raw = {k: v for k, v in values.items() if k != "doctype" and not isinstance(v, list) and is_raw(v)}
+def insert(
+	values: dict, when: str, owner: str = "Administrator", name: str | None = None, reqd=("title",), keep=()
+):
+	"""Insert dengan timestamp/owner tetap; nilai mentah (NULL, "", HTML) ditulis sesudahnya lewat db.
+
+	`keep`: field yang tetap dikirim ke insert walau berisi `<`/`>` (fieldtype Code, yang tidak disentuh
+	`Document._sanitize_content`, dan yang divalidasi controller-nya, mis. Custom Icon.svg)."""
+	raw = {
+		k: v
+		for k, v in values.items()
+		if k != "doctype" and k not in keep and not isinstance(v, list) and is_raw(v)
+	}
 	clean = dict(values)
 	for k in raw:
 		clean[k] = "x" if k in reqd else None
@@ -872,3 +883,819 @@ def seed_naming_rule():
 		name=name,
 		reqd=(),
 	)
+
+
+# ===============================================================================================================
+# Fixture v4: data uji M4 (docs/m4/plan.md S2, acceptance.md 5.5 F1-F12, boot.md 5.4 B1-B12, list.md 5.4,
+# files.md 5.4, realtime.md 5.4, www.md 5.4 W1-W2). DocType baru di modul `Karat Fixtures V4`
+# (`karat_fixtures_v4/doctype/*`) dan dokumen `Sidebar` standar `KT Sidebar` (`karat_fixtures/sidebar/kt_sidebar`).
+#
+# Seed v1-v3 tidak disentuh: nama, creation, counter tabSeries (`""` 12, `KT-` 2, `KT-SER-2026-` 3, `KTS-` 7), sequence
+# `kt_autoinc_id_seq`, dan counter DNR `kt-rule-naming`. Semua nama seed v4 berawalan `kt4-` (kecuali dokumen yang namanya
+# ditentukan upstream: Workspace = label, Custom Workspace = workspace, List View Settings = DocType, Website Route
+# Meta = route, Tag = teks tag, Notification Settings = user). DocType baru tidak memakai tabSeries atau sequence.
+# Timestamp kelompok 18-23 (jam 18-23 pada 1 Des 2026), unik per dokumen induk. Baris efek samping upstream (Comment
+# lampiran/assign/share, DocShare, Tag Link, File lampiran remote, Custom Sidebar, Dock, Module Def) diberi timestamp
+# dan, bila bernama hash, nama tetap sesudahnya (`fix_rows`), supaya isi tidak bergantung waktu pemasangan.
+
+PERM2 = "user_perm2@example.com"
+NOSETTINGS = "user_nosettings@example.com"
+V4_MODULE = "Karat Fixtures V4"
+
+# PNG 1x1 RGBA transparan (68 byte, zlib level 9), untuk F4 (thumbnail/gambar).
+PIXEL_PNG = bytes.fromhex(
+	"89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+	"1f15c4890000000b4944415478da636000020000050001e9fadcd80000000049454e44ae426082"
+)
+
+
+def seed_v4():
+	ensure_encryption_key()
+	seed_v4_users()
+	seed_v4_docs()
+	seed_v4_files()
+	seed_v4_desk_items()
+	seed_v4_naming_rules()
+	seed_v4_navigation()
+	seed_v4_layers()
+	seed_v4_misc()
+	fix_v4_side_rows()
+	fix_v4_children()
+	frappe.db.commit()
+	# Nama Dock/Custom Sidebar/Comment/DocShare diganti lewat SQL (fix_v4_side_rows), padahal cache Redis
+	# (`dock_layers`, dokumen ter-cache, bootinfo) sudah memegang nama hash lama: tanpa ini boot Desk pertama gagal
+	# "Dock <hash> not found" (dock.py:get_dock -> get_cached_doc) sampai cache dikosongkan.
+	frappe.clear_cache()
+
+
+def seed_v4_users():
+	"""`user_perm2` (KT User, User Permission KT Submittable/KT Titled, block_modules Website, time_zone W2) dan
+	`user_nosettings` (KT User, Notification Settings dihapus sesudah dibuat; M4-D4 g)."""
+	users = [
+		(PERM2, "User Perm2", ts(18, 1), {"time_zone": "Asia/Makassar", "block_modules": [{"module": "Website"}]}),
+		(NOSETTINGS, "User NoSettings", ts(18, 2), {}),
+	]
+	for email, first_name, when, extra in users:
+		if frappe.db.exists("User", email):
+			continue
+		insert(
+			{
+				"doctype": "User",
+				"email": email,
+				"first_name": first_name,
+				"send_welcome_email": 0,
+				"new_password": PASSWORD,
+				"roles": [{"role": ROLE}],
+				**extra,
+			},
+			when,
+			reqd=(),
+		)
+		# User.after_insert membuat Notification Settings (core/doctype/user/user.py:after_insert ->
+		# create_notification_settings). Timestamp ditetapkan; milik user_nosettings dihapus (boot pertama membuatnya
+		# lagi dan commit, boot.py:get_notification_settings).
+		if frappe.db.exists("Notification Settings", email):
+			if email == NOSETTINGS:
+				# Baris child ikut dihapus; tanpa ini insert ulang saat boot pertama menggandakan baris child.
+				for df in frappe.get_meta("Notification Settings").get_table_fields():
+					frappe.db.delete(df.options, {"parent": email, "parenttype": "Notification Settings"})
+				frappe.db.delete("Notification Settings", {"name": email})
+			else:
+				db_set("Notification Settings", email, {"creation": when, "modified": when})
+
+	for n, (allow, for_value) in enumerate(
+		[("KT Submittable", "KTS-00004"), ("KT Titled", "kt-titled-1")], start=1
+	):
+		if frappe.db.exists("User Permission", {"user": PERM2, "allow": allow, "for_value": for_value}):
+			continue
+		insert(
+			{
+				"doctype": "User Permission",
+				"user": PERM2,
+				"allow": allow,
+				"for_value": for_value,
+				"apply_to_all_doctypes": 1,
+			},
+			ts(18, 10 + n),
+			reqd=(),
+		)
+
+
+KT4_DOCS = [
+	# (doctype, name, owner, values)
+	("KT Restricted", "kt4-restricted-1", "Administrator", {"title": "Restricted 1"}),
+	(
+		"KT Attach",
+		"kt4-attach-1",
+		"Administrator",
+		{
+			"title": "Attach draft 1",
+			"attach": "https://example.com/files/kt4-remote-1.pdf",
+			"simple": "kt-simple-seed-1",
+			"restricted": "kt4-restricted-1",
+			"tree": "tree-a",
+			"masked_amount": 1234.5,
+			"rows": [{"file": "https://example.com/files/kt4-row-1.txt", "note": "baris 1"}],
+		},
+	),
+	(
+		"KT Attach",
+		"kt4-attach-2",
+		LIMITED,
+		{
+			"title": "Attach submitted 1",
+			"attach": "https://example.com/files/kt4-remote-2.pdf",
+			"simple": "kt-simple-seed-2",
+			"tree": "tree-b",
+			"masked_amount": 99.5,
+			"docstatus": 1,
+			"rows": [],
+		},
+	),
+	("KT Attach Public", "kt4-attach-public-1", "Administrator", {"title": "Attach public 1"}),
+	("KT Sub Hash", "kt4-subhash-1", "Administrator", {"title": "Sub hash draft 1", "amount": 10}),
+	("KT Sub Hash", "kt4-subhash-2", LIMITED, {"title": "Sub hash submitted 1", "amount": 20, "docstatus": 1}),
+	("KT Sub NoSubmit", "kt4-nosubmit-1", "Administrator", {"title": "NoSubmit draft 1", "amount": 1}),
+	("KT Sub NoSubmit", "kt4-nosubmit-2", LIMITED, {"title": "NoSubmit draft 2", "amount": 2}),
+	("KT Sub NoSubmit", "kt4-nosubmit-3", "Administrator", {"title": "NoSubmit submitted 1", "amount": 3, "docstatus": 1}),
+	(
+		"KT Link V4",
+		"kt4-link-1",
+		"Administrator",
+		{
+			"title": "Link aktif",
+			"enabled": 1,
+			"any_simple": "kt-simple-seed-3",
+			"titled": "kt-titled-1",
+			"submittable": "KTS-00004",
+			"rows": [{"any_simple": "kt-simple-seed-3", "note": "baris"}],
+			"tags": [{"any_simple": "kt-simple-seed-2"}],
+		},
+	),
+	("KT Link V4", "kt4-link-2", "Administrator", {"title": "Link nonaktif", "enabled": 0, "link_v4": "kt4-link-1"}),
+	("KT Owned Export", "kt4-ownexp-admin-1", "Administrator", {"title": "Owned export admin 1", "qty": 1}),
+	("KT Owned Export", "kt4-ownexp-limited-1", LIMITED, {"title": "Owned export limited 1", "qty": 2}),
+	("KT Read Only", "kt4-readonly-1", "Administrator", {"title": "Read only 1"}),
+	(
+		"KT Validate",
+		"kt4-validate-1",
+		"Administrator",
+		{
+			"title": "Validate v4 share",
+			"kt_simple": "kt-simple-seed-1",
+			"posting_date": "2026-12-03",
+			"posting_dt": "2026-12-03 10:00:00",
+			"start_time": "09:00:00",
+			"requested_by": "Administrator",
+			"rate": 1000.5,
+			"code": "KTV-401",
+			"fixed_on": "2026-12-03",
+			"items": [],
+			"tags": [],
+			"fixed_tags": [],
+		},
+	),
+	("KT Simple", "kt4-simple-tag-1", "Administrator", {"title": "Tag satu", "qty": 1}),
+	("KT Simple", "kt4-simple-tag-2", "Administrator", {"title": "Tag dua", "qty": 2}),
+	("KT Simple", "kt4-simple-tag-3", LIMITED, {"title": "Tag tiga", "qty": 3}),
+]
+
+
+def seed_v4_docs():
+	for n, (doctype, name, owner, values) in enumerate(KT4_DOCS, start=1):
+		if not frappe.db.exists(doctype, name):
+			insert({"doctype": doctype, **values}, ts(19, n), owner=owner, name=name)
+	# Raw (lewat db) supaya kedua jalur pemasangan menyimpan teks yang sama (lihat docstring modul).
+	db_set("KT Attach", "kt4-attach-1", {"notes": "<p>Catatan <b>lampiran</b></p>"})
+	# image_field KT Link V4 menunjuk berkas F4; lewat db supaya hook attach_files_to_document tidak melampirkannya.
+	db_set("KT Link V4", "kt4-link-1", {"image": "/files/kt4-pixel.png"})
+	# F12: hanya lewat set_single_value (tanpa baris `name` dan `modified` di tabSingles).
+	if not frappe.db.get_single_value("KT Single V4", "title"):
+		frappe.db.set_single_value("KT Single V4", {"title": "Single V4", "count": 7}, update_modified=False)
+
+
+# F4: berkas di disk. (nama File, file_name, privat, owner, lampiran (doctype, name) atau None, folder, isi)
+KT4_FILES = [
+	("kt4-file-public", "kt4-public.txt", 0, "Administrator", ("KT Attach", "kt4-attach-1"), None, b"kt4 berkas publik\n"),
+	("kt4-file-private", "kt4-private.txt", 1, "Administrator", ("KT Attach", "kt4-attach-1"), None, b"kt4 berkas privat\n"),
+	(
+		"kt4-file-restricted",
+		"kt4-restricted.txt",
+		1,
+		"Administrator",
+		("KT Restricted", "kt4-restricted-1"),
+		None,
+		b"kt4 berkas privat KT Restricted\n",
+	),
+	("kt4-file-admin-only", "kt4-admin-only.txt", 1, "Administrator", None, None, b"kt4 privat milik Administrator\n"),
+	("kt4-file-limited", "kt4-limited.txt", 1, LIMITED, None, None, b"kt4 privat milik user_limited\n"),
+	("kt4-file-pixel", "kt4-pixel.png", 0, "Administrator", None, "Home/kt4-folder", PIXEL_PNG),
+]
+
+
+def seed_v4_files():
+	if not frappe.db.exists("File", "Home/kt4-folder"):
+		insert(
+			{"doctype": "File", "file_name": "kt4-folder", "is_folder": 1, "folder": "Home"},
+			ts(20, 1),
+			reqd=(),
+		)
+	for n, (name, file_name, private, owner, attached, folder, content) in enumerate(KT4_FILES, start=2):
+		if frappe.db.exists("File", name):
+			continue
+		values = {"doctype": "File", "file_name": file_name, "is_private": private, "content": content}
+		if attached:
+			values.update({"attached_to_doctype": attached[0], "attached_to_name": attached[1]})
+		if folder:
+			values["folder"] = folder
+		insert(values, ts(20, n), owner=owner, name=name, reqd=())
+
+
+def seed_v4_naming_rules():
+	"""F5-F7: DNR hanya di DocType baru (counter 0). Kondisi yang ditolak `validate_fields_in_conditions`
+	(document_naming_rule.py, field harus ada di meta: `docstatus`, `Category`, `a,b`) ditulis lewat db sesudah insert."""
+	rules = [
+		# (nama, DocType, prefix, prioritas, kondisi valid, kondisi mentah (ditulis lewat db))
+		("kt4-dnr-table", "KT Rule V4", "KT4T-", 4, [("category", "=", "Table"), ("rows", "!=", "kt4-none")], []),
+		("kt4-dnr-json", "KT Rule V4", "KT4J-", 3, [("category", "=", "Json"), ("payload", "=", '{"k": 1}')], []),
+		("kt4-dnr-repr", "KT Rule V4", "KT4R-", 2, [("category", "=", "Json"), ("code", "=", "{'k': 1}")], []),
+		("kt4-dnr-when", "KT Rule V4", "KT4W-", 1, [("category", "=", "When"), ("when", ">", "2026-01-01 00:00:00")], []),
+		("kt4-dnr-err", "KT Rule Err", "KT4E-", 1, [], [("docstatus", ">", "0")]),
+		("kt4-dnr-upper", "KT Rule Col", "KT4U-", 1, [], [("Category", "=", "Upper")]),
+		("kt4-dnr-comma", "KT Rule Comma", "KT4K-", 1, [], [("a,b", "=", "x")]),
+	]
+	for n, (name, doctype, prefix, priority, conditions, raw) in enumerate(rules, start=1):
+		if frappe.db.exists("Document Naming Rule", name):
+			continue
+		placeholder = [("title", "=", "kt4-placeholder")] * len(raw)
+		insert(
+			{
+				"doctype": "Document Naming Rule",
+				"document_type": doctype,
+				"prefix": prefix,
+				"prefix_digits": 4,
+				"priority": priority,
+				"conditions": [
+					{"field": f, "condition": c, "value": v} for f, c, v in conditions + placeholder
+				],
+			},
+			ts(21, n),
+			name=name,
+			reqd=(),
+		)
+		rows = frappe.get_all(
+			"Document Naming Rule Condition", {"parent": name}, ["name", "idx"], order_by="idx asc"
+		)
+		for row, (f, c, v) in zip(rows[len(conditions) :], raw, strict=True):
+			db_set("Document Naming Rule Condition", row.name, {"field": f, "condition": c, "value": v})
+
+
+KT4_REPORT_JSON = (
+	'{"columns": [["name", "KT Simple"], ["title", "KT Simple"], ["qty", "KT Simple"]], "filters": [], '
+	'"order_by": "`tabKT Simple`.`creation` desc", "add_totals_row": 0}'
+)
+KT4_SVG_STROKE = (
+	'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+	'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/>'
+	'<path d="M12 8v8"/></svg>'
+)
+KT4_SVG_PLAIN = (
+	'<svg id="kt4-plain" width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">'
+	'<rect x="2" y="2" width="12" height="12" fill="#2490ef"/></svg>'
+)
+
+
+def seed_v4_desk_items():
+	"""B4-B6, B10, B11 (boot.md 5.4), list.md 5.4 butir 6-7, www.md 5.4 butir 1."""
+	items = [
+		# Report Builder non-standar (list 5.4 butir 6, boot B4).
+		(
+			"Report",
+			"kt4-report-admin",
+			"Administrator",
+			{
+				"report_name": "kt4-report-admin",
+				"ref_doctype": "KT Simple",
+				"report_type": "Report Builder",
+				"is_standard": "No",
+				"module": "Karat Fixtures",
+				"json": KT4_REPORT_JSON,
+				"roles": [{"role": ROLE}],
+			},
+		),
+		(
+			"Report",
+			"kt4-report-limited",
+			LIMITED,
+			{
+				"report_name": "kt4-report-limited",
+				"ref_doctype": "KT Simple",
+				"report_type": "Report Builder",
+				"is_standard": "No",
+				"module": "Karat Fixtures",
+				"json": KT4_REPORT_JSON,
+			},
+		),
+		(
+			"Report",
+			"kt4-report-norole",
+			"Administrator",
+			{
+				"report_name": "kt4-report-norole",
+				"ref_doctype": "KT Simple",
+				"report_type": "Report Builder",
+				"is_standard": "No",
+				"module": "Karat Fixtures",
+				"json": KT4_REPORT_JSON,
+			},
+		),
+		# B5: Custom Role untuk Report tanpa role.
+		(
+			"Custom Role",
+			"kt4-custom-role",
+			"Administrator",
+			{"report": "kt4-report-norole", "roles": [{"role": ROLE}]},
+		),
+		# B1/B6: Number Card dan Dashboard Chart (Document Type) atas KT Simple dan Error Log.
+		(
+			"Number Card",
+			"kt4-card-simple",
+			"Administrator",
+			{
+				"label": "kt4-card-simple",
+				"type": "Document Type",
+				"document_type": "KT Simple",
+				"function": "Count",
+				"is_public": 1,
+				"module": "Karat Fixtures",
+				"filters_json": "[]",
+				"dynamic_filters_json": "[]",
+				"show_percentage_stats": 1,
+				"stats_time_interval": "Daily",
+			},
+		),
+		(
+			"Number Card",
+			"kt4-card-errorlog",
+			"Administrator",
+			{
+				"label": "kt4-card-errorlog",
+				"type": "Document Type",
+				"document_type": "Error Log",
+				"function": "Count",
+				"is_public": 1,
+				"module": "Karat Fixtures",
+				"filters_json": "[]",
+				"dynamic_filters_json": "[]",
+				"show_percentage_stats": 1,
+				"stats_time_interval": "Daily",
+			},
+		),
+		(
+			"Dashboard Chart",
+			"kt4-chart-simple",
+			"Administrator",
+			{
+				"chart_name": "kt4-chart-simple",
+				"chart_type": "Group By",
+				"document_type": "KT Simple",
+				"group_by_based_on": "status",
+				"group_by_type": "Count",
+				"type": "Bar",
+				"is_public": 1,
+				"module": "Karat Fixtures",
+				"filters_json": "[]",
+				"dynamic_filters_json": "[]",
+				"timespan": "Last Year",
+				"time_interval": "Yearly",
+			},
+		),
+		(
+			"Dashboard Chart",
+			"kt4-chart-errorlog",
+			"Administrator",
+			{
+				"chart_name": "kt4-chart-errorlog",
+				"chart_type": "Count",
+				"document_type": "Error Log",
+				"based_on": "creation",
+				"timeseries": 1,
+				"type": "Line",
+				"is_public": 1,
+				"module": "Karat Fixtures",
+				"filters_json": "[]",
+				"dynamic_filters_json": "[]",
+				"timespan": "Last Year",
+				"time_interval": "Monthly",
+			},
+		),
+		(
+			"Dashboard",
+			"kt4-dashboard",
+			"Administrator",
+			{
+				"dashboard_name": "kt4-dashboard",
+				"module": "Karat Fixtures",
+				"is_standard": 0,
+				"charts": [{"chart": "kt4-chart-simple", "width": "Full"}],
+				"cards": [{"card": "kt4-card-simple"}],
+			},
+		),
+		# B1: Custom HTML Block ber-role.
+		(
+			"Custom HTML Block",
+			"kt4-html-user",
+			"Administrator",
+			{"html": '<div class="kt4-block">Blok KT User</div>', "roles": [{"role": ROLE}]},
+		),
+		(
+			"Custom HTML Block",
+			"kt4-html-admin",
+			"Administrator",
+			{"html": '<div class="kt4-block">Blok System Manager</div>', "roles": [{"role": "System Manager"}]},
+		),
+		# B10: Custom Icon dengan dan tanpa `stroke`.
+		("Custom Icon", "kt4-icon-stroke", "Administrator", {"icon_name": "kt4-icon-stroke", "svg": KT4_SVG_STROKE}),
+		("Custom Icon", "kt4-icon-plain", "Administrator", {"icon_name": "kt4-icon-plain", "svg": KT4_SVG_PLAIN}),
+		# B11: Letter Head non-default dan Web Form `key_required` + `allow_edit` terbit.
+		(
+			"Letter Head",
+			"kt4-letter-head",
+			"Administrator",
+			{
+				"letter_head_name": "kt4-letter-head",
+				"source": "HTML",
+				"footer_source": "HTML",
+				"content": "<p>KT4 Letter Head</p>",
+				"footer": "<p>KT4 footer</p>",
+				"is_default": 0,
+			},
+		),
+		(
+			"Web Form",
+			"kt4-web-form",
+			"Administrator",
+			{
+				"title": "KT4 Web Form",
+				"route": "kt4-web-form",
+				"doc_type": "KT Simple",
+				"module": "Karat Fixtures",
+				"is_standard": 0,
+				"published": 1,
+				"key_required": 1,
+				"allow_edit": 1,
+				"web_form_fields": [{"fieldname": "title", "fieldtype": "Data", "label": "Title", "reqd": 1}],
+			},
+		),
+		# list 5.4 butir 7.
+		(
+			"List View Settings",
+			"KT Link V4",
+			"Administrator",
+			{"disable_count": 1, "disable_comment_count": 1},
+		),
+		# www.md 5.4 butir 1 (W1).
+		(
+			"Website Route Meta",
+			"me",
+			"Administrator",
+			{"meta_tags": [{"key": "description", "value": "Halaman akun fixture KT4"}]},
+		),
+	]
+	for n, (doctype, name, owner, values) in enumerate(items, start=1):
+		if frappe.db.exists(doctype, name):
+			continue
+		insert({"doctype": doctype, **values}, ts(21, 20 + n), owner=owner, name=name, reqd=(), keep=("svg", "html"))
+	# B4: Report tanpa role (Report.before_insert -> set_doctype_roles mengisinya dari DocPerm KT Simple).
+	frappe.db.delete("Has Role", {"parenttype": "Report", "parent": "kt4-report-norole"})
+
+
+def workspace_content(blocks):
+	return frappe.as_json(
+		[{"id": f"kt4w{n:06d}", "type": kind, "data": {**data, "col": col}} for n, (kind, data, col) in enumerate(blocks, 1)],
+		indent=None,
+	)
+
+
+def seed_v4_navigation():
+	"""B1-B2, B7 (Custom Workspace). Workspace non-standar dibuat seed (Workspace standar harus berkas app:
+	model/sync.py:remove_orphan_entities). `KT Workspace` tanpa chart supaya membukanya di oracle hidup tidak menulis
+	Dashboard Settings (M4-D4 b); chart ada di `KT Workspace Charts`."""
+	workspaces = [
+		(
+			"KT Workspace",
+			ts(22, 1),
+			"Administrator",
+			{
+				"title": "KT Workspace",
+				"label": "KT Workspace",
+				"module": "Karat Fixtures",
+				"public": 1,
+				"icon": "box",
+				"sequence_id": 60,
+				"hide_custom": 0,
+				"shortcuts": [
+					{
+						"type": "DocType",
+						"link_to": "KT Simple",
+						"label": "KT Simple",
+						"doc_view": "List",
+						"stats_filter": '{"status": "Open"}',
+						"color": "Blue",
+						"format": "{} Open",
+					},
+					{"type": "DocType", "link_to": "KT Submittable", "label": "KT Submittable", "doc_view": "List"},
+					{"type": "DocType", "link_to": "DocType", "label": "DocType", "doc_view": "List"},
+				],
+				"links": [
+					{"type": "Card Break", "label": "KT Cards"},
+					{"type": "Link", "label": "KT Simple", "link_type": "DocType", "link_to": "KT Simple", "onboard": 1},
+					{
+						"type": "Link",
+						"label": "KT Parent",
+						"link_type": "DocType",
+						"link_to": "KT Parent",
+						"dependencies": "KT Simple",
+					},
+					{"type": "Link", "label": "Error Log", "link_type": "DocType", "link_to": "Error Log"},
+					{"type": "Link", "label": "kt4-report-admin", "link_type": "Report", "link_to": "kt4-report-admin"},
+				],
+				"quick_lists": [
+					{
+						"document_type": "KT Simple",
+						"label": "KT Simple Terbuka",
+						"quick_list_filter": '[["KT Simple","status","=","Open",false]]',
+					}
+				],
+				"number_cards": [
+					{"number_card_name": "kt4-card-simple", "label": "kt4-card-simple"},
+					{"number_card_name": "kt4-card-errorlog", "label": "kt4-card-errorlog"},
+				],
+				"custom_blocks": [
+					{"custom_block_name": "kt4-html-user", "label": "kt4-html-user"},
+					{"custom_block_name": "kt4-html-admin", "label": "kt4-html-admin"},
+				],
+				"content": workspace_content(
+					[
+						("header", {"text": "KT Workspace"}, 12),
+						("shortcut", {"shortcut_name": "KT Simple"}, 3),
+						("shortcut", {"shortcut_name": "KT Submittable"}, 3),
+						("shortcut", {"shortcut_name": "DocType"}, 3),
+						("spacer", {}, 12),
+						("card", {"card_name": "KT Cards"}, 4),
+						("quick_list", {"quick_list_name": "KT Simple Terbuka"}, 4),
+						("number_card", {"number_card_name": "kt4-card-simple"}, 4),
+						("number_card", {"number_card_name": "kt4-card-errorlog"}, 4),
+						("custom_block", {"custom_block_name": "kt4-html-user"}, 6),
+						("custom_block", {"custom_block_name": "kt4-html-admin"}, 6),
+					]
+				),
+			},
+		),
+		(
+			"KT Workspace Charts",
+			ts(22, 2),
+			"Administrator",
+			{
+				"title": "KT Workspace Charts",
+				"label": "KT Workspace Charts",
+				"module": "Karat Fixtures",
+				"public": 1,
+				"icon": "chart-line",
+				"sequence_id": 61,
+				"charts": [
+					{"chart_name": "kt4-chart-simple", "label": "kt4-chart-simple"},
+					{"chart_name": "kt4-chart-errorlog", "label": "kt4-chart-errorlog"},
+				],
+				"content": workspace_content(
+					[("chart", {"chart_name": "kt4-chart-simple"}, 6), ("chart", {"chart_name": "kt4-chart-errorlog"}, 6)]
+				),
+			},
+		),
+		(
+			"KT Role Workspace",
+			ts(22, 3),
+			"Administrator",
+			{
+				"title": "KT Role Workspace",
+				"label": "KT Role Workspace",
+				"module": "Karat Fixtures",
+				"public": 1,
+				"icon": "users",
+				"sequence_id": 62,
+				"roles": [{"role": ROLE}],
+				"shortcuts": [{"type": "DocType", "link_to": "KT Simple", "label": "KT Simple", "doc_view": "List"}],
+				"content": workspace_content([("shortcut", {"shortcut_name": "KT Simple"}, 4)]),
+			},
+		),
+		(
+			f"KT Private-{LIMITED}",
+			ts(22, 4),
+			LIMITED,
+			{
+				"title": "KT Private",
+				"label": f"KT Private-{LIMITED}",
+				"module": "Karat Fixtures",
+				"public": 0,
+				"for_user": LIMITED,
+				"icon": "lock",
+				"sequence_id": 63,
+				"shortcuts": [{"type": "DocType", "link_to": "KT Simple", "label": "KT Simple", "doc_view": "List"}],
+				"content": workspace_content([("shortcut", {"shortcut_name": "KT Simple"}, 4)]),
+			},
+		),
+	]
+	for name, when, owner, values in workspaces:
+		if not frappe.db.exists("Workspace", name):
+			insert({"doctype": "Workspace", **values}, when, owner=owner, reqd=())
+
+	custom = [
+		("Printing", ts(22, 11), {"workspace": "Printing", "visibility": "Hidden"}),
+		(
+			"Email",
+			ts(22, 12),
+			{"workspace": "Email", "visibility": "Inherit", "icon": "mail-open", "override_sequence": 1, "sequence_id": 2},
+		),
+	]
+	for name, when, values in custom:
+		if not frappe.db.exists("Custom Workspace", name):
+			insert({"doctype": "Custom Workspace", **values}, when, reqd=())
+
+
+def arranged(items, changes):
+	"""Salinan baris arrangement dengan perubahan per `key` (dict field) atau `None` untuk dibuang."""
+	out = []
+	for item in items:
+		change = changes.get(item.get("key"), {})
+		if change is None:
+			continue
+		out.append({**item, **change})
+	return out
+
+
+def seed_v4_layers():
+	"""B7-B8: layer Custom Sidebar dan Dock situs dan `user_perm2`, lewat API simpan upstream yang dipakai Desk
+	(desk/doctype/custom_sidebar/custom_sidebar.py:save_site_sidebar/save_sidebar_customization,
+	desk/doctype/dock/dock.py:save_site_dock/save_user_dock), sehingga bentuk barisnya sama dengan hasil editor."""
+	from frappe.desk.doctype.custom_sidebar import custom_sidebar
+	from frappe.desk.doctype.dock import dock
+
+	if not frappe.db.exists("Custom Sidebar", {"sidebar": "KT Sidebar", "user": ["is", "not set"]}):
+		items = custom_sidebar.get_site_sidebar_layer(sidebar="KT Sidebar")
+		custom_sidebar.save_site_sidebar(
+			sidebar="KT Sidebar",
+			items=arranged(
+				items,
+				{"Link|DocType|KT Simple||": {"label": "KT Simple Situs"}, "Link|DocType|ToDo||": {"hidden": 1}},
+			),
+		)
+	if not frappe.db.exists("Dock", {"app": "frappe", "user": ["is", "not set"], "standard": 0}):
+		rows = dock.resolve_app_dock("frappe", gated=False)
+		dock.save_site_dock("frappe", [{**r, "hidden": 1} if r.get("link_to") == "Geo" else r for r in rows])
+
+	user = frappe.session.user
+	build_desk_view_caches()
+	try:
+		frappe.set_user(PERM2)
+		if not frappe.db.exists("Custom Sidebar", {"sidebar": "KT Sidebar", "user": PERM2}):
+			items = custom_sidebar.get_user_sidebar_layer(sidebar="KT Sidebar")
+			first, rest = items[:1], items[1:]
+			mine = arranged(
+				rest + first,
+				{
+					"Link|DocType|KT Validate||": {"hidden": 1},
+					"Link|DocType|KT Submittable||": {"label": "Submittable Saya"},
+				},
+			)
+			mine.append(
+				{"added": 1, "type": "Link", "link_type": "DocType", "link_to": "KT Owned Export", "label": "KT Owned Export"}
+			)
+			custom_sidebar.save_sidebar_customization(sidebar="KT Sidebar", items=mine)
+		if not frappe.db.exists("Dock", {"app": "frappe", "user": PERM2}):
+			rows = dock.resolve_app_dock("frappe")
+			system = [r for r in rows if r.get("link_to") == "System"]
+			dock.save_user_dock("frappe", system + [r for r in rows if r.get("link_to") != "System"])
+	finally:
+		frappe.set_user(user)
+
+
+def build_desk_view_caches():
+	"""Isi cache `domain_restricted_doctypes`/`domain_restricted_pages` di luar flag patch.
+
+	cache_manager.py:build_domain_restricted_doctype_cache/build_domain_restricted_page_cache mengembalikan None
+	selama `in_patch`/`in_migrate`/`in_install`, sehingga DeskViews.restricted_doctypes kosong dan
+	desk/utils.py:is_item_allowed menyaring semua item DocType/Page dari layer user (custom_sidebar.py:resolved_for).
+	Tanpa ini layer `user_perm2` yang disimpan lewat `bench migrate` kehilangan baris hidden/relabel, padahal lewat
+	editor Desk barisnya tersimpan."""
+	from frappe.cache_manager import build_domain_restricted_doctype_cache, build_domain_restricted_page_cache
+
+	flags = ("in_patch", "in_install", "in_migrate", "in_import", "in_setup_wizard")
+	saved = {f: frappe.flags.get(f) for f in flags}
+	try:
+		for f in flags:
+			frappe.flags[f] = False
+		build_domain_restricted_doctype_cache()
+		build_domain_restricted_page_cache()
+	finally:
+		frappe.flags.update(saved)
+
+
+def seed_v4_misc():
+	"""list.md 5.4 butir 5 (`_user_tags`, ToDo System User dan Website User) dan butir 9 (DocShare satu KT Validate ke
+	user_limited; share.py:add_docshare menulis Comment `Shared`)."""
+	from frappe.desk.doctype.tag.tag import add_tag
+	from frappe.share import add_docshare
+
+	if not frappe.db.exists("DocShare", {"share_doctype": "KT Validate", "share_name": "kt4-validate-1"}):
+		add_docshare("KT Validate", "kt4-validate-1", LIMITED, read=1, flags={"ignore_share_permission": True})
+	for tag, name in [("kt4-tag-a", "kt4-simple-tag-1"), ("kt4-tag-b", "kt4-simple-tag-1"), ("kt4-tag-a", "kt4-simple-tag-2")]:
+		add_tag(tag, "KT Simple", name)
+	todos = [
+		("kt4-todo-1", "Administrator", "kt4-simple-tag-1", "kt4 todo Administrator"),
+		("kt4-todo-2", WEBSITE, "kt4-simple-tag-2", "kt4 todo user_website"),
+	]
+	for n, (name, allocated_to, reference, description) in enumerate(todos, start=1):
+		if frappe.db.exists("ToDo", name):
+			continue
+		insert(
+			{
+				"doctype": "ToDo",
+				"allocated_to": allocated_to,
+				"assigned_by": "Administrator",
+				"reference_type": "KT Simple",
+				"reference_name": reference,
+				"description": description,
+				"status": "Open",
+				"priority": "Medium",
+				"date": "2026-12-31",
+			},
+			ts(20, 20 + n),
+			name=name,
+			reqd=(),
+		)
+
+
+# Baris efek samping: (DocType, filter SQL, prefix nama baru atau None bila nama tetap). Urutan diberi oleh
+# (creation, name) saat pemasangan; isinya deterministik karena seed berurutan.
+V4_USERS_SQL = f"('{PERM2}', '{NOSETTINGS}')"
+V4_SIDE_ROWS = [
+	("File", "attached_to_name like 'kt4-%%' and name not like 'kt4-%%'", "kt4-file-remote-"),
+	# Comment `Shared` dan DocShare User ke dirinya sendiri: User.on_update -> share_with_self (user.py).
+	(
+		"Comment",
+		f"reference_name like 'kt4-%%' or (reference_doctype = 'User' and reference_name in {V4_USERS_SQL})",
+		"kt4-comment-",
+	),
+	(
+		"DocShare",
+		f"share_name like 'kt4-%%' or (share_doctype = 'User' and share_name in {V4_USERS_SQL})",
+		"kt4-share-",
+	),
+	("Tag Link", "document_name like 'kt4-%%'", "kt4-taglink-"),
+	("Tag", "name like 'kt4-%%'", None),
+	("Custom Sidebar", "sidebar = 'KT Sidebar' or user = 'user_limited@example.com'", "kt4-layer-"),
+	("Dock", "standard = 0", "kt4-dock-"),
+	# `Private`: dibuat saat workspace privat pertama disimpan (shell Private, boot.md 5.4 butir 2).
+	("Module Def", "name in ('Karat Fixtures V4', 'Private')", None),
+	# time_zone user baru: User.on_update -> frappe.defaults.set_default (user.py).
+	("DefaultValue", f"parent in {V4_USERS_SQL} and defkey = 'time_zone'", "kt4-default-"),
+]
+
+
+def fix_v4_side_rows():
+	for k, (doctype, where, prefix) in enumerate(V4_SIDE_ROWS):
+		rows = frappe.db.sql(f"select name from `tab{doctype}` where {where} order by creation, name", pluck=True)
+		for n, name in enumerate(rows, start=1):
+			when = ts(23, k * 100 + n)
+			new = f"{prefix}{n}" if prefix and not name.startswith(prefix) else name
+			frappe.db.sql(
+				f"update `tab{doctype}` set name=%s, creation=%s, modified=%s where name=%s", (new, when, when, name)
+			)
+			if new != name:
+				frappe.db.sql(
+					"update `tabSidebar Item` set parent=%s where parenttype=%s and parent=%s", (new, doctype, name)
+				)
+				frappe.db.sql("update `tabDock Item` set parent=%s where parenttype=%s and parent=%s", (new, doctype, name))
+
+
+# Induk v4 yang child-nya ditambahkan hook upstream sesudah timestamp induk ditetapkan (Has Role Report dari
+# report.py:set_doctype_roles, User Social Login dari user.py:validate, Notification Type Preference, Sidebar Item
+# layer, Dock Item): creation/modified child disamakan dengan induknya. Nama child tetap hash (tidak dirujuk uji).
+V4_CHILD_PARENTS = [
+	("User", f"p.name in {V4_USERS_SQL}"),
+	("Notification Settings", f"p.name in {V4_USERS_SQL}"),
+	("Report", "p.name like 'kt4-%%'"),
+	("Custom Sidebar", "p.name like 'kt4-layer-%%'"),
+	("Dock", "p.name like 'kt4-dock-%%'"),
+]
+
+
+def fix_v4_children():
+	for parent_doctype, where in V4_CHILD_PARENTS:
+		for df in frappe.get_meta(parent_doctype).get_table_fields():
+			frappe.db.sql(
+				f"""update `tab{df.options}` c join `tab{parent_doctype}` p on p.name = c.parent
+				set c.creation = p.creation, c.modified = p.modified
+				where c.parenttype = %s and c.parentfield = %s and ({where})""",
+				(parent_doctype, df.fieldname),
+			)

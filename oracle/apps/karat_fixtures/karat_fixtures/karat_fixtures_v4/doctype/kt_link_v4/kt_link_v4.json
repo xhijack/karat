@@ -1,0 +1,129 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-11 12:00:07.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "title",
+  "enabled",
+  "image",
+  "any_simple",
+  "any_simple_ro",
+  "titled",
+  "submittable",
+  "link_v4",
+  "rows",
+  "tags"
+ ],
+ "fields": [
+  {
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Title",
+   "reqd": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Enabled"
+  },
+  {
+   "fieldname": "image",
+   "fieldtype": "Attach Image",
+   "hidden": 1,
+   "label": "Image"
+  },
+  {
+   "fieldname": "any_simple",
+   "fieldtype": "Link",
+   "ignore_user_permissions": 1,
+   "label": "Any Simple",
+   "options": "KT Simple"
+  },
+  {
+   "fieldname": "any_simple_ro",
+   "fieldtype": "Link",
+   "ignore_user_permissions": 1,
+   "label": "Any Simple RO",
+   "options": "KT Simple",
+   "read_only": 1
+  },
+  {
+   "fieldname": "titled",
+   "fieldtype": "Link",
+   "label": "KT Titled",
+   "link_filters": "[[\"KT Titled\",\"name\",\"!=\",\"kt-titled-3\"]]",
+   "options": "KT Titled"
+  },
+  {
+   "fieldname": "submittable",
+   "fieldtype": "Link",
+   "label": "KT Submittable",
+   "options": "KT Submittable"
+  },
+  {
+   "fieldname": "link_v4",
+   "fieldtype": "Link",
+   "label": "KT Link V4",
+   "options": "KT Link V4"
+  },
+  {
+   "fieldname": "rows",
+   "fieldtype": "Table",
+   "label": "Rows",
+   "options": "KT Link V4 Row"
+  },
+  {
+   "fieldname": "tags",
+   "fieldtype": "Table MultiSelect",
+   "label": "Tags",
+   "options": "KT Link V4 Row"
+  }
+ ],
+ "image_field": "image",
+ "links": [],
+ "modified": "2026-12-11 12:00:07.000000",
+ "modified_by": "Administrator",
+ "module": "Karat Fixtures V4",
+ "name": "KT Link V4",
+ "naming_rule": "Random",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "permlevel": 0,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "permlevel": 0,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "KT User",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "search_fields": "title",
+ "show_title_field_in_link": 1,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "title"
+}
