@@ -25,9 +25,9 @@
 //! Belum di-port, dijawab D-4 (fail-closed): lapisan Custom Sidebar (`custom_sidebar.py:merged_for_viewer`/
 //! `merged_arrangement`, `desk/layers.py` mode anchor; S6b N4 `nav/layers.rs`) dan item type ber-aturan `Custom`
 //! (`can_see` Python milik app; M6 `SPEC.md:383`, D-12). Modul ini belum dipanggil route mana pun: boot masih
-//! menyajikan `module_sidebars` rekaman (S-BOOT-07, guard S-BOOT-01) sampai S6b N5. Baris S-BOOT-07 milik S6b, jadi
-//! penanda registri kedua cabang D-4 di bawah ([`D4_LAYERS`], [`D4_CUSTOM_RULE`]) dititipkan ke
-//! `docs/m4/handoff-s06a.md` bagian "Registri" (M4-D22 a) dan ditulis gerbang bersama sel Lokasi.
+//! menyajikan `module_sidebars` rekaman (S-BOOT-07, guard S-BOOT-01) sampai S6b N5. Kedua cabang D-4 di bawah
+//! ([`D4_LAYERS`], [`D4_CUSTOM_RULE`]) bertanda `STUB S-BOOT-07` (sel Lokasi ditulis gerbang G1 dari
+//! `docs/m4/handoff-s06a.md` bagian "Registri", M4-D22 a).
 
 use indexmap::IndexMap;
 use karat_core::{Ctx, FrappeError, FrappeResult, Value};
@@ -843,9 +843,8 @@ impl SidebarContext {
             .collect();
         let layers = layer_names_for(ctx, &user, modules, &shells).await?;
         if let Some((shell, names)) = layers.first() {
-            // D-4 (registri: handoff-s06a.md "Registri", S-BOOT-07): lapisan Custom Sidebar
-            // (`custom_sidebar.py:merged_for_viewer`, `merged_arrangement`, `desk/layers.py` mode anchor) belum
-            // di-port; jalur baca lapisan milik S6b (N4, `nav/layers.rs`).
+            // STUB S-BOOT-07: lapisan Custom Sidebar (`custom_sidebar.py:merged_for_viewer`, `merged_arrangement`,
+            // `desk/layers.py` mode anchor) belum di-port; jalur baca lapisan milik S6b (N4, `nav/layers.rs`).
             return Err(ctx.not_implemented(format!("{D4_LAYERS}: {names:?} untuk shell {shell}")));
         }
         let item_types = Arc::new(load_item_types(ctx).await?);
@@ -921,9 +920,9 @@ pub async fn visible(
         let rule = known.and_then(|t| t.permission_rule.as_deref());
         let verdict = match rule {
             Some(CUSTOM) => {
-                // D-4 (registri: handoff-s06a.md "Registri", S-BOOT-07): aturan `Custom` memanggil `can_see` Python
-                // milik app (`visibility.py:ItemVisibility.ask_the_type`); app code lewat SDK (M6 `SPEC.md:383`,
-                // D-12).
+                // STUB S-BOOT-07: aturan `Custom` memanggil `can_see` Python milik app
+                // (`visibility.py:ItemVisibility.ask_the_type`); app code lewat SDK (M6 `SPEC.md:383`, D-12). Saat S6b
+                // N5 menghapus S-BOOT-07, cabang ini pindah ke S-BOOT-28.
                 return Err(ctx.not_implemented(format!(
                     "{D4_CUSTOM_RULE}: {}",
                     item_type.as_str().unwrap_or_default()
