@@ -11,7 +11,13 @@
 //! 4. Setiap file `.rs` di kolom Lokasi ada dan memuat komentar `STUB <ID>` untuk baris itu (kecuali baris
 //!    `sama dengan`).
 //!
-//! Kolom "Dihapus di" (kolom terakhir; aturan E-15 `docs/spec-errata.md`, ADR 0003, handoff-keputusan K8):
+//! Format tabel (M4-D13 a, bootstrap M4): kolom dicari dari baris header `| ID | ... |` berdasarkan namanya (`ID`,
+//! `Lokasi kode`, `Kelas`, `Dihapus di`), bukan indeks tetap, dan setiap baris wajib punya jumlah sel sama dengan
+//! header. Kolom "Kelas" (kelas guard, E-15 syarat 3) wajib bernilai `D-4`, `diam`, atau `D-4+diam`. Di
+//! `docs/stubs.md` kolom itu tepat sebelum "Dihapus di", yang tetap kolom terakhir karena skrip hitung ADR 0003 membaca
+//! sel terakhir. Aturan 8 (gerbang >= M4, rencana M4 S14) memakai nilai kolom ini.
+//!
+//! Kolom "Dihapus di" (aturan E-15 `docs/spec-errata.md`, ADR 0003, handoff-keputusan K8):
 //!
 //! 5. Setiap baris memuat token milestone `M<n>` atau frasa "Saat app" (D-12). Rujukan keputusan `M<n>-D<k>`
 //!    (mis. `M3-D4`) bukan token milestone; tokennya sama dengan regex skrip hitung ADR 0003
@@ -28,35 +34,161 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Satu baris registri: kolom Lokasi (kedua) dan "Dihapus di" (terakhir).
+/// Kelas guard satu baris (kolom "Kelas", M4-D13 a; definisi di pembukaan `docs/stubs.md` dan ADR 0003 bagian
+/// "Registri yang bertahan melewati M4").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kelas {
+    /// Fail-closed: 501 D-4, atau error lain yang menolak permintaan tanpa menulis data.
+    D4,
+    /// Perilaku berbeda tanpa error di luar guard (risiko diterima).
+    Diam,
+    /// Baris yang memuat keduanya.
+    D4Diam,
+}
+
+impl Kelas {
+    fn parse(cell: &str) -> Option<Self> {
+        match cell {
+            "D-4" => Some(Self::D4),
+            "diam" => Some(Self::Diam),
+            "D-4+diam" => Some(Self::D4Diam),
+            _ => None,
+        }
+    }
+}
+
+/// Satu baris registri: kolom Lokasi, Kelas, dan "Dihapus di".
 struct Row {
     lokasi: String,
+    kelas: Kelas,
     dihapus: String,
 }
 
-/// ID -> baris, dari teks tabel `docs/stubs.md` (baris yang diawali `| S-`).
-fn parse_registry(text: &str) -> BTreeMap<String, Row> {
+const COL_ID: &str = "ID";
+const COL_LOKASI: &str = "Lokasi kode";
+const COL_KELAS: &str = "Kelas";
+const COL_DIHAPUS: &str = "Dihapus di";
+
+/// Sel satu baris tabel Markdown (`| a | b |` -> `["a", "b"]`), tanpa spasi tepi.
+fn split_cells(line: &str) -> Vec<&str> {
+    line.trim()
+        .trim_start_matches('|')
+        .trim_end_matches('|')
+        .split(" | ")
+        .map(str::trim)
+        .collect()
+}
+
+/// Indeks kolom registri menurut nama di baris header.
+struct Header {
+    names: Vec<String>,
+    id: usize,
+    lokasi: usize,
+    kelas: usize,
+    dihapus: usize,
+}
+
+impl Header {
+    fn parse(line: &str) -> Result<Self, String> {
+        let names: Vec<String> = split_cells(line).into_iter().map(str::to_owned).collect();
+        let col = |name: &str| {
+            names
+                .iter()
+                .position(|n| n == name)
+                .ok_or_else(|| format!("header registri tanpa kolom \"{name}\": {names:?}"))
+        };
+        Ok(Self {
+            id: col(COL_ID)?,
+            lokasi: col(COL_LOKASI)?,
+            kelas: col(COL_KELAS)?,
+            dihapus: col(COL_DIHAPUS)?,
+            names,
+        })
+    }
+}
+
+/// ID -> baris, dari teks tabel registri: baris header `| ID | ... |` menentukan kolom, baris `| S-` sesudahnya isi.
+/// Semua pelanggaran format dikumpulkan.
+fn try_parse_registry(text: &str) -> Result<(Header, BTreeMap<String, Row>), Vec<String>> {
     let mut rows = BTreeMap::new();
-    for line in text.lines() {
-        let Some(rest) = line.strip_prefix("| S-") else {
+    let mut errors = Vec::new();
+    let mut header: Option<Header> = None;
+    for (i, line) in text.lines().enumerate() {
+        let no = i + 1;
+        if line.starts_with("| ID |") {
+            match Header::parse(line) {
+                Ok(h) => header = Some(h),
+                Err(e) => errors.push(format!("baris {no}: {e}")),
+            }
+            continue;
+        }
+        if !line.starts_with("| S-") {
+            continue;
+        }
+        let Some(h) = &header else {
+            errors.push(format!(
+                "baris {no}: baris registri tanpa header `| ID | ... |` yang sah sebelumnya"
+            ));
             continue;
         };
-        let cells: Vec<&str> = rest.trim_end().trim_end_matches('|').split(" | ").collect();
-        let id = format!("S-{}", cells[0].trim());
-        assert!(is_id(&id), "ID tidak valid di docs/stubs.md: {id}");
-        assert!(cells.len() >= 3, "{id}: baris registri kurang kolom");
-        let row = Row {
-            lokasi: cells[1].trim().to_owned(),
-            dihapus: cells[cells.len() - 1].trim().to_owned(),
+        let cells = split_cells(line);
+        let id = cells[0];
+        if cells.len() != h.names.len() {
+            errors.push(format!(
+                "baris {no} ({id}): {} sel, header {} kolom {:?}",
+                cells.len(),
+                h.names.len(),
+                h.names
+            ));
+            continue;
+        }
+        let id = cells[h.id];
+        if !is_id(id) {
+            errors.push(format!("baris {no}: ID tidak valid: {id:?}"));
+            continue;
+        }
+        let Some(kelas) = Kelas::parse(cells[h.kelas]) else {
+            errors.push(format!(
+                "{id}: kolom \"Kelas\" harus `D-4`, `diam`, atau `D-4+diam` (M4-D13 a), bukan {:?}",
+                cells[h.kelas]
+            ));
+            continue;
         };
-        let prev = rows.insert(id.clone(), row);
-        assert!(prev.is_none(), "ID ganda di docs/stubs.md: {id}");
+        let row = Row {
+            lokasi: cells[h.lokasi].to_owned(),
+            kelas,
+            dihapus: cells[h.dihapus].to_owned(),
+        };
+        if rows.insert(id.to_owned(), row).is_some() {
+            errors.push(format!("{id}: ID ganda"));
+        }
     }
-    rows
+    match header {
+        Some(h) if errors.is_empty() => Ok((h, rows)),
+        Some(_) => Err(errors),
+        None => {
+            errors.push("tidak ada header registri `| ID | ... |`".to_owned());
+            Err(errors)
+        }
+    }
+}
+
+/// [`try_parse_registry`] yang gagal dengan semua pelanggaran format.
+fn parse_registry(text: &str) -> BTreeMap<String, Row> {
+    match try_parse_registry(text) {
+        Ok((_, rows)) => rows,
+        Err(errors) => panic!("format registri stub salah:\n{}", errors.join("\n")),
+    }
+}
+
+fn registry_text() -> String {
+    std::fs::read_to_string(root().join("docs/stubs.md")).unwrap()
 }
 
 fn registry() -> BTreeMap<String, Row> {
-    parse_registry(&std::fs::read_to_string(root().join("docs/stubs.md")).unwrap())
+    let rows = parse_registry(&registry_text());
+    assert!(!rows.is_empty(), "docs/stubs.md tanpa baris registri");
+    rows
 }
 
 fn is_word(c: char) -> bool {
@@ -319,19 +451,142 @@ fn parser_token_milestone_dan_gerbang() {
     assert!(parse_gate("M").is_err());
 }
 
+/// Header dan pemisah registri seperti `docs/stubs.md` (untuk registri uji).
+const HEADER: &str = "\
+| ID | Lokasi kode | Perilaku | Guard | Kelas | Dihapus di |
+| --- | --- | --- | --- | --- | --- |
+";
+
+/// Format kolom (M4-D13 a): kolom dicari dari header berdasarkan nama, ketiga nilai Kelas diterima, nilai lain, kolom
+/// hilang, jumlah sel berbeda, dan baris tanpa header ditolak dengan pesan yang menyebut ID atau baris.
+#[test]
+fn kolom_kelas_dan_header_registri_uji() {
+    let ok = format!(
+        "{HEADER}\
+| S-TES-01 | `crates/x/src/a.rs` | a | g | D-4 | M5 |
+| S-TES-02 | `crates/x/src/b.rs` | b | g | diam | M6 |
+| S-TES-03 | `crates/x/src/c.rs` | c | g | D-4+diam | M7 |
+"
+    );
+    let rows = parse_registry(&ok);
+    assert_eq!(rows["S-TES-01"].kelas, Kelas::D4);
+    assert_eq!(rows["S-TES-02"].kelas, Kelas::Diam);
+    assert_eq!(rows["S-TES-03"].kelas, Kelas::D4Diam);
+    assert_eq!(rows["S-TES-03"].dihapus, "M7");
+
+    // Urutan kolom lain: tetap dibaca menurut nama, bukan indeks.
+    let urutan_lain = "\
+| ID | Dihapus di | Kelas | Guard | Lokasi kode |
+| --- | --- | --- | --- | --- |
+| S-TES-01 | M5 (x) | diam | g | `crates/x/src/a.rs` |
+";
+    let rows = parse_registry(urutan_lain);
+    assert_eq!(rows["S-TES-01"].lokasi, "`crates/x/src/a.rs`");
+    assert_eq!(rows["S-TES-01"].kelas, Kelas::Diam);
+    assert_eq!(rows["S-TES-01"].dihapus, "M5 (x)");
+
+    for bad in [
+        "D4",
+        "d-4",
+        "Diam",
+        "D-4 + diam",
+        "diam+D-4",
+        "D-4/diam",
+        "",
+        "M5",
+    ] {
+        let text = format!("{HEADER}| S-TES-09 | `crates/x/src/a.rs` | a | g | {bad} | M5 |\n");
+        let errs = try_parse_registry(&text).err().unwrap_or_default();
+        assert_eq!(errs.len(), 1, "{bad:?}: {errs:?}");
+        assert!(
+            errs[0].starts_with("S-TES-09:")
+                && errs[0].contains("\"Kelas\"")
+                && errs[0].contains("M4-D13"),
+            "{bad:?}: {errs:?}"
+        );
+    }
+
+    // Header tanpa kolom Kelas (registri lama lima kolom) ditolak.
+    let tanpa_kelas = "\
+| ID | Lokasi kode | Perilaku | Guard | Dihapus di |
+| --- | --- | --- | --- | --- |
+| S-TES-01 | `crates/x/src/a.rs` | a | g | M5 |
+";
+    let errs = try_parse_registry(tanpa_kelas).err().unwrap_or_default();
+    assert!(
+        errs.iter().any(|e| e.contains("tanpa kolom \"Kelas\"")),
+        "{errs:?}"
+    );
+
+    // Baris yang lupa diisi sel Kelas (lima sel di bawah header enam kolom) ditolak, bukan dibaca bergeser.
+    let kurang_sel = format!("{HEADER}| S-TES-01 | `crates/x/src/a.rs` | a | g | M5 |\n");
+    let errs = try_parse_registry(&kurang_sel).err().unwrap_or_default();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(
+        errs[0].contains("S-TES-01") && errs[0].contains("5 sel"),
+        "{errs:?}"
+    );
+
+    // Baris tanpa header, ID tidak sah, dan ID ganda.
+    let errs = try_parse_registry("| S-TES-01 | `crates/x/src/a.rs` | a | g | D-4 | M5 |\n")
+        .err()
+        .unwrap_or_default();
+    assert!(errs.iter().any(|e| e.contains("tanpa header")), "{errs:?}");
+    let ganda = format!(
+        "{HEADER}\
+| S-TES-01 | `crates/x/src/a.rs` | a | g | D-4 | M5 |
+| S-TES-01 | `crates/x/src/b.rs` | b | g | D-4 | M6 |
+| S-tes-2 | `crates/x/src/c.rs` | c | g | D-4 | M6 |
+"
+    );
+    let errs = try_parse_registry(&ganda).err().unwrap_or_default();
+    assert_eq!(errs.len(), 2, "{errs:?}");
+    assert!(
+        errs.iter().any(|e| e.contains("S-TES-01: ID ganda")),
+        "{errs:?}"
+    );
+    assert!(
+        errs.iter().any(|e| e.contains("ID tidak valid")),
+        "{errs:?}"
+    );
+}
+
+/// `docs/stubs.md`: kolom "Kelas" ada tepat sebelum "Dihapus di", dan "Dihapus di" kolom terakhir (skrip hitung ADR
+/// 0003 membaca sel terakhir); setiap baris lolos format (nilai Kelas diperiksa [`try_parse_registry`]).
+#[test]
+fn kolom_kelas_registri() {
+    let (header, rows) = match try_parse_registry(&registry_text()) {
+        Ok(v) => v,
+        Err(errors) => panic!("format docs/stubs.md salah:\n{}", errors.join("\n")),
+    };
+    assert!(!rows.is_empty());
+    assert_eq!(
+        header.dihapus,
+        header.names.len() - 1,
+        "\"Dihapus di\" harus kolom terakhir: {:?}",
+        header.names
+    );
+    assert_eq!(
+        header.kelas + 1,
+        header.dihapus,
+        "\"Kelas\" harus tepat sebelum \"Dihapus di\" (M4-D13 a): {:?}",
+        header.names
+    );
+}
+
 /// Registri uji: baris ber-M3 lolos tanpa gerbang, gagal dengan `KARAT_STUB_GATE=M3` (pesan menyebut ID dan E-15),
 /// baris tanpa token selalu gagal, rujukan keputusan `M3-D4` dan "Saat app" tidak memicu gerbang.
 #[test]
 fn gerbang_registri_uji() {
-    let text = "\
-| ID | Lokasi kode | Perilaku | Guard | Dihapus di |
-| --- | --- | --- | --- | --- |
-| S-TES-01 | `crates/x/src/a.rs` | a | g | M3 (Notification) |
-| S-TES-02 | `crates/x/src/b.rs` | b | g | M4 (runner M3-D4/DEV-29) |
-| S-TES-03 | `crates/x/src/c.rs` | c | g | Saat app baru di-port (D-12) |
-| S-TES-04 | `crates/x/src/d.rs` | d | g | M7; label: penundaan proyek (tepi FR-DOC-3, SPEC.md:529) |
-";
-    let rows = parse_registry(text);
+    let text = format!(
+        "{HEADER}\
+| S-TES-01 | `crates/x/src/a.rs` | a | g | D-4 | M3 (Notification) |
+| S-TES-02 | `crates/x/src/b.rs` | b | g | diam | M4 (runner M3-D4/DEV-29) |
+| S-TES-03 | `crates/x/src/c.rs` | c | g | D-4+diam | Saat app baru di-port (D-12) |
+| S-TES-04 | `crates/x/src/d.rs` | d | g | D-4 | M7; label: penundaan proyek (tepi FR-DOC-3, SPEC.md:529) |
+"
+    );
+    let rows = parse_registry(&text);
     assert_eq!(rows.len(), 4);
     assert_eq!(rows["S-TES-01"].lokasi, "`crates/x/src/a.rs`");
     assert_eq!(rows["S-TES-01"].dihapus, "M3 (Notification)");
@@ -344,7 +599,9 @@ fn gerbang_registri_uji() {
     );
     let errs = check_dihapus(&rows, Some(4));
     assert_eq!(errs.len(), 2, "{errs:?}");
-    let tanpa_token = parse_registry("| S-TES-05 | `crates/x/src/e.rs` | e | g | bila perlu |\n");
+    let tanpa_token = parse_registry(&format!(
+        "{HEADER}| S-TES-05 | `crates/x/src/e.rs` | e | g | D-4 | bila perlu |\n"
+    ));
     let errs = check_dihapus(&tanpa_token, None);
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert!(errs[0].starts_with("S-TES-05:"), "{errs:?}");
