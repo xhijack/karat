@@ -297,6 +297,23 @@ flush_oracle_cache() {
   "${compose[@]}" exec -T redis-cache redis-cli FLUSHALL >/dev/null
 }
 
+# kill_idle_trx DB: putus koneksi ke DB yang tidur (`Sleep`) dengan transaksi InnoDB terbuka. Koneksi bocor seperti
+# itu (request oracle yang gagal tanpa rollback, docs/m4/handoff-s01.md catatan 1) menahan MDL tabel, sehingga
+# `DROP DATABASE` menunggu sampai lock_wait_timeout. Dipanggil restore_oracle (hanya di jendela pemulihan, saat tidak
+# ada request lain ke oracle).
+kill_idle_trx() {
+  local db="$1" ids id
+  _check_db_name "$db" || return 1
+  ids="$(_mariadb_root -N -B -e "SELECT p.ID FROM information_schema.PROCESSLIST p
+    JOIN information_schema.INNODB_TRX t ON t.trx_mysql_thread_id = p.ID
+    WHERE p.DB = '$db' AND p.COMMAND = 'Sleep'")" || return 1
+  for id in $ids; do
+    case "$id" in '' | *[!0-9]*) continue ;; esac
+    echo "putus koneksi $id: tidur dengan transaksi terbuka di DB $db" >&2
+    _mariadb_root -e "KILL $id" || true
+  done
+}
+
 # SPEC "Cara kerja difftest" langkah 2: snapshot ke DB oracle, lalu redis-cache oracle dikosongkan
 # (sesi, user_settings, dan cache meta Frappe hidup di sana). Sejak M4 (H3) berkas site oracle ikut dipulihkan dari
 # fixtures/files.tar (reset_oracle_files). Hanya di jendela pemulihan (M4-D4 a): di luar jendela dicetak peringatan.
@@ -307,7 +324,11 @@ restore_oracle() {
   inside_oracle_window ||
     echo "PERINGATAN: restore_oracle di luar jendela oracle (M4-D4 a, M4-D21 a: oracle_window_begin dulu)" >&2
   echo "pulihkan fixtures/snapshot.sql.gz -> DB oracle $db"
-  _mariadb_root -e "DROP DATABASE IF EXISTS \`$db\`;
+  kill_idle_trx "$db"
+  # lock_wait_timeout server oracle 86400 detik: DROP yang tertahan MDL gagal dalam ORACLE_DROP_WAIT detik, bukan
+  # menggantung sehari.
+  _mariadb_root -e "SET SESSION lock_wait_timeout = ${ORACLE_DROP_WAIT:-300};
+    DROP DATABASE IF EXISTS \`$db\`;
     CREATE DATABASE \`$db\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
   gunzip -c fixtures/snapshot.sql.gz | _mariadb_root "$db"
   reset_oracle_files
