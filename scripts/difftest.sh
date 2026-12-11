@@ -34,6 +34,16 @@
 #   DIFFTEST_PARALLEL_OUT  file ringkasan `<varian>\t<target>\t<LULUS|GAGAL>` (dibaca scripts/ci.sh)
 #   KARAT_DB_MAX_CONNECTIONS  pool DB Karat (K18); bila kosong = jumlah request serentak oracle (gunicorn
 #                          workers x threads, dibaca dari proses container; cadangan ORACLE_CONCURRENCY_DEFAULT = 8)
+#   DIFFTEST_KARAT_LOG     log Karat untuk atribusi D-4 (H5, `--karat-log`); bawaan log `karat serve` run ini, `0`
+#                          mematikan. Tegas (`GAGAL D4-LOG`) bila `--milestone` >= M4, selain itu laporan (M4-D3)
+#   DIFFTEST_SUMMARY_OUT   ringkasan TSV run (ok, gate, d4_lines, 5xx, durasi per direktori; dibaca scripts/ci.sh)
+#   ORACLE_LOCK_WAIT       detik menunggu kunci bersama oracle bila jendela gerbang aktif (bawaan 600; 0 = gagal
+#                          cepat "jendela oracle aktif"; scripts/harness.sh oracle_lock_shared)
+#
+# Oracle hidup (M4-D21): run yang menyentuh oracle memegang kunci bersama /tmp/karat-oracle.lock (jendela gerbang
+# memegang kunci eksklusif). Bila oracle TIDAK dipulihkan run ini (DIFFTEST_RESTORE=0 atau karat), counter oracle
+# (`tabSeries`, `counter` Document Naming Rule, sequence autoincrement) direkam sebelum skenario dan dibandingkan
+# sesudahnya (`karat-difftest counters`); bergeser = exit 1 "counter oracle bergeser" (M4-D4 b, M4-D21 c).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -81,6 +91,9 @@ bin=target/debug/karat-difftest
 [ "$mode" = check ] && exec "$bin" "$@"
 
 oracle_running || { echo "oracle belum jalan: make oracle-up" >&2; exit 2; }
+# M4-D21 a: kunci bersama oracle untuk sisa umur skrip (di dalam jendela sendiri tidak diambil). Proses `karat serve`
+# tidak mewarisinya (start_karat); karat-difftest mengambil kuncinya sendiri.
+oracle_lock_shared || exit 2
 db="$(oracle_db_name)"
 _check_db_name "$db"
 export DIFFTEST_ORACLE_DB="mysql://root:${ORACLE_DB_ROOT_PASSWORD}@127.0.0.1:${ORACLE_DB_PORT}/$db"
@@ -113,7 +126,32 @@ fi
 export DIFFTEST_RESET
 export DIFFTEST_PRISTINE_DB="${DIFFTEST_PRISTINE_DB:-karat_pristine}"
 [ "$DIFFTEST_RESET" != 0 ] && ensure_pristine_db "$DIFFTEST_PRISTINE_DB"
-[ "$need_karat" = 0 ] && exec "$bin" "$@"
+
+# M4-D21 c: penjaga counter oracle hidup. Oracle disentuh run ini kecuali self-check Karat vs Karat; dipulihkan
+# hanya bila DIFFTEST_RESTORE=all.
+counter_snap=
+cleanup() {
+  stop_karat
+  [ -z "$counter_snap" ] || rm -f "$counter_snap"
+}
+trap cleanup EXIT
+if [ "$restore" != all ] && { [ "$mode" = karat ] || [ "$self_target" = oracle ]; }; then
+  counter_snap="$(mktemp "${TMPDIR:-/tmp}/karat-difftest-counters.XXXXXX")"
+  "$bin" counters --out "$counter_snap" || { echo "counter oracle tidak terbaca (M4-D21 c)" >&2; exit 2; }
+fi
+# check_counters: bandingkan counter oracle dengan rekaman awal; bergeser = rc 1.
+check_counters() {
+  [ -n "$counter_snap" ] || return 0
+  "$bin" counters --compare "$counter_snap" && return 0
+  echo "GAGAL: counter oracle bergeser selama difftest tanpa pemulihan oracle (M4-D4 b, M4-D21 c)" >&2
+  return 1
+}
+if [ "$need_karat" = 0 ]; then
+  rc=0
+  "$bin" "$@" || rc=$?
+  check_counters || rc=1
+  exit "$rc"
+fi
 
 # Oracle vs Karat (atau Karat vs Karat).
 [ -f "$sites/karat.localhost/site_config.json" ] ||
@@ -136,8 +174,12 @@ mkdir -p "$logdir"
 # Port selain bawaan (agen paralel dengan port pribadi) mendapat log sendiri supaya tidak saling menimpa.
 serve_log="$logdir/karat-serve.log"
 [ "$port" != 8022 ] && serve_log="$logdir/karat-serve-$port.log"
-trap stop_karat EXIT
 start_karat "127.0.0.1:$port" "$sites" "$serve_log"
+# H5 (M4-D3): atribusi baris `Karat M1:` log serve run ini ke langkah skenario.
+case "${DIFFTEST_KARAT_LOG:-}" in
+  0) unset DIFFTEST_KARAT_LOG ;;
+  *) export DIFFTEST_KARAT_LOG="$serve_log" ;;
+esac
 rc=0
 if ! wait_ping "http://127.0.0.1:$port" karat.localhost; then
   echo "--- ekor $serve_log" >&2
@@ -168,4 +210,5 @@ if [ "$mode" = karat ] && [ -n "${DIFFTEST_PARALLEL:-}" ]; then
   done
 fi
 stop_karat
+check_counters || rc=1
 exit "$rc"
