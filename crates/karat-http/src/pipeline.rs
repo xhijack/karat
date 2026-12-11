@@ -19,7 +19,9 @@ use crate::form::make_form_dict;
 use crate::gunicorn;
 use crate::pymodule::{self, Lookup};
 use crate::registry::{MethodSpec, RegistryError, WebHandler};
-use crate::response::{self, build_json, process_response, report_error, respond_as_json};
+use crate::response::{
+    self, PageRequest, ResponseType, build_json, process_response, report_error, respond_as_json,
+};
 use crate::site::{is_valid_site_name, resolve_site_name};
 use crate::state::AppState;
 use crate::werkzeug;
@@ -329,7 +331,7 @@ async fn run(
     }
     if let Some(cmd) = form_cmd(ctx) {
         handler_handle(state, ctx, &cmd).await?;
-        return Ok(Outcome::Json);
+        return build_response(state, ctx).await;
     }
     let path = ctx.request.path.clone();
     if path.starts_with("/api/") {
@@ -397,6 +399,34 @@ async fn web(handler: WebHandler, ctx: &mut Ctx) -> Result<Outcome, Failure> {
     Ok(Outcome::Raw(handler(ctx).await?))
 }
 
+/// `utils/response.py:build_response("json")` di akhir `handler.handle`/`api.handle`, di dalam blok `try`
+/// `application` (sebelum `sync_database`): `frappe.response.type` yang dipasang handler
+/// ([`response::set_response_type`]) menang atas `json`. Tipe `page` (`as_page`) dirender renderer website
+/// dengan [`PageRequest::Route`]; tipe lain dibangun [`response::build_typed`].
+async fn build_response(state: &AppState, ctx: &mut Ctx) -> Result<Outcome, Failure> {
+    match response::take_response_type(ctx) {
+        None => Ok(Outcome::Json),
+        Some(ResponseType::Page(page)) => {
+            ctx.ext.insert(PageRequest::Route {
+                route: page.route,
+                http_status_code: page.http_status_code,
+            });
+            render_page(state, ctx).await
+        }
+        Some(rt) => Ok(Outcome::Raw(response::build_typed(ctx, rt)?)),
+    }
+}
+
+/// Panggil renderer website umum untuk [`PageRequest`] yang sudah dipasang di `ctx.ext`.
+async fn render_page(state: &AppState, ctx: &mut Ctx) -> Result<Outcome, Failure> {
+    // Hanya `WebMatch::Any` yang membaca `PageRequest`; path kosong tidak pernah cocok dengan route `Exact`/`Prefix`
+    // yang tidak kosong.
+    match state.registry.web_handler("") {
+        Some(handler) => web(handler, ctx).await,
+        None => Err(FrappeError::internal(RegistryError::MissingWebRenderer).into()),
+    }
+}
+
 /// `frappe.form_dict.cmd` bila truthy, sebagai teks.
 fn form_cmd(ctx: &Ctx) -> Option<String> {
     let v = ctx.form_dict.get("cmd")?;
@@ -432,7 +462,7 @@ async fn api_handle(state: &AppState, ctx: &mut Ctx, path: &str) -> Result<Outco
             ctx.form_dict
                 .insert("cmd".into(), Json::String(cmd.clone()));
             handler_handle(state, ctx, &cmd).await?;
-            return Ok(Outcome::Json);
+            return build_response(state, ctx).await;
         }
         Endpoint::V2Rpc => {
             let m = args.get("method").unwrap_or_default().to_owned();
@@ -451,7 +481,7 @@ async fn api_handle(state: &AppState, ctx: &mut Ctx, path: &str) -> Result<Outco
     if let Some(data) = data.filter(|d| !d.is_null()) {
         ctx.response.insert("data".into(), data);
     }
-    Ok(Outcome::Json)
+    build_response(state, ctx).await
 }
 
 /// Endpoint REST tanpa handler terdaftar (D-4 sempit, routing tetap nyata).

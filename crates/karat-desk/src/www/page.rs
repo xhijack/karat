@@ -4,6 +4,52 @@
 use axum::body::Body;
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::response::Response;
+use karat_core::{Ctx, FrappeError, FrappeResult};
+
+/// `frappe.respond_as_web_page` (M4-D1): isi `frappe.local` dan `frappe.response.type = "page"`; respons halaman
+/// `message` dibangun pipeline di akhir request (`build_response`).
+pub use karat_http::response::{WebPageOpts, respond_as_web_page};
+
+/// Argumen `ErrorPage(path=None, http_status_code=None, exception=None, title=None, message=None)`.
+#[derive(Debug, Clone, Default)]
+pub struct ErrorPageArgs {
+    pub http_status_code: Option<u16>,
+    /// Exception yang dirender (`getattr(exception, "http_status_code"/"title"/"message"/"command")`).
+    pub exception: Option<FrappeError>,
+    pub title: Option<String>,
+    pub message: Option<String>,
+}
+
+/// `website/page_renderers/not_found_page.py:NotFoundPage(path, http_status_code).render()` (M4-D1).
+pub async fn not_found(
+    ctx: &mut Ctx,
+    path: &str,
+    http_status_code: Option<u16>,
+) -> FrappeResult<Page> {
+    let _ = http_status_code;
+    // STUB S-WWW-01: renderer NotFoundPage menyusul di tahap ini.
+    Err(ctx.not_implemented(format!("NotFoundPage /{path}")))
+}
+
+/// `website/page_renderers/not_permitted_page.py:NotPermittedPage(path, http_status_code,
+/// exception=message).render()` (M4-D1).
+pub async fn not_permitted(
+    ctx: &mut Ctx,
+    path: &str,
+    http_status_code: Option<u16>,
+    message: &str,
+) -> FrappeResult<Page> {
+    let _ = (http_status_code, message);
+    // STUB S-WWW-01: renderer NotPermittedPage menyusul di tahap ini.
+    Err(ctx.not_implemented(format!("NotPermittedPage /{path}")))
+}
+
+/// `website/page_renderers/error_page.py:ErrorPage(...).render()` (M4-D1).
+pub async fn error_page(ctx: &mut Ctx, args: ErrorPageArgs) -> FrappeResult<Page> {
+    let _ = args;
+    // STUB S-WWW-01: renderer ErrorPage menyusul di tahap ini.
+    Err(ctx.not_implemented("ErrorPage"))
+}
 
 /// `frappe.local.preload_assets`: path yang dicatat `include_style`/`include_script`/`include_icons`
 /// selama render, per jenis sesuai urutan panggilan.
