@@ -120,6 +120,7 @@ dipakai. Deviasi baru di luar tabel ini diusulkan lewat laporan tahap, dan nomor
 | DEV-37 | S9 | Error Log dari aksi massal: `error` berisi traceback gaya Karat; `fingerprint`, `metadata`, dan `trace_id` berbeda | K-2 |
 | DEV-38 | S12 (cadangan) | Filter `list_update` per penerima dan putus socket saat logout | Hanya bila U6 ditolak |
 | DEV-39 | S11 | Aset `/assets/frappe/node_modules/<pkg>/…` di luar daftar izin enam paket dijawab 404; oracle 200 karena `bundler.py:448-461` men-symlink seluruh `node_modules` (±390 paket). Uji drift menjaga daftar izin = paket yang dirujuk `public/**` | Pasti |
+| DEV-40 | ORCH (sesudah G1, K-G1-3) | Transaksi oracle yang bocor sesudah exception lolos ke gunicorn tidak ditiru: bila `handle_exception` sendiri gagal di `frappe/app.py:application`, `db.rollback` dan `frappe.destroy` tidak berjalan dan transaksi MariaDB terbuka sampai koneksinya dikumpulkan GC. Karat selalu rollback dan melepas koneksi sebelum respons. Sisi harness: `kill_idle_trx` (S2) | Pasti (ditulis ORCH) |
 | DEV-29 (diperluas) | S9; S5b | `delete_items` > 10 dan `submit_cancel_or_update_docs` 20..500 sinkron sebelum respons; event realtime tiba sebelum respons HTTP. S5b menambah job `update_last_synced_on` dari `dashboard_chart.get` (dedup per `job_id`, sinkron setelah commit) | Pasti |
 | DEV-13 (diperluas) | S12 | Detail protokol socket.io baru yang tidak bisa disamakan (misalnya urutan ping sebelum ack CONNECT) | Hanya bila skenario menunjukkannya |
 
@@ -195,7 +196,34 @@ laporan Gate 2 menyatakan acceptance 3 lulus bersyarat.
   - kandidat deviasi tanpa nomor;
   - risiko kunci untuk `restore_oracle` dan reset `isolation: reset`.
 
+## Keputusan orchestrator sesudah G1 (11 Des 2026)
+
+Diputuskan orchestrator sesudah gerbang G1 (HEAD `b0e9e4e`) atas hasil B0 dan isu terbuka
+[handoff-wave1.md](handoff-wave1.md) bagian 7 dan 8, lalu dicatat tahap Persiapan ORCH. Keputusan ini menjadi bagian
+rencana lewat entri "Riwayat revisi" [plan.md](plan.md) bertanggal 11 Des 2026 (sesudah G1), jadi aturan "plan.md yang
+menang" di pembuka dokumen ini tidak membatalkannya. Untuk butir yang disebut, bagian ini menggantikan teks M4-D* dan
+plan bagian 3.2 yang lebih lama.
+
+| ID | Keputusan | Rujukan | Terdampak |
+| --- | --- | --- | --- |
+| K-G1-1 | **B11 masuk lingkup S17** (gelombang 3) dengan batas waktu. B11 adalah amplifikasi CPU dan memori jalur list baris besar: T3 (`DocField` `fields=["*"]` `limit=500`, 745.707 byte) hanya 0,98× oracle, CPU Karat 46,7 ms/request (gunicorn 16,8 ms), dan RSS sesudah satu respons naik ±43 MB di c=1 serta ±115 MB di c=8. Urutan kerja S17: **B11**, lalu **B8 + B9**, lalu **B7**, lalu **B5** (opsi dari B0: meta form disimpan sebagai byte JSON). **B10** (`--max-inflight`) tidak dikerjakan. Sasaran B11 mengikuti handoff-b0.md bagian 5: T3 c=8 ≥ 3× oracle, RSS idle sesudah T3 c=8 jauh di bawah 150 MB, dan body tetap identik (md5) dengan oracle. Bila T1/T3 tetap < 3× sesudahnya, S17 dan G3 melapor jujur dengan usulan E-20 (U7), tidak menunda Gate 2. M4-D15 diperluas (bagian "Perubahan keputusan") | handoff-wave1.md bagian 7 dan bagian 8 butir 3; [handoff-b0.md](handoff-b0.md) bagian 1, 5, dan 6 butir 1 | S17, G3 (review perubahan jalur panas B11), S18 (E-20 bila perlu) |
+| K-G1-2 | **Parser XML Custom Icon** (S6b N6, S-BOOT-22): crate `roxmltree` 0.21 dengan fitur `std` saja, ditambahkan ORCH di tahap Persiapan (baris di [docs/deps.md](../deps.md)). Serializer setara `ElementTree.tostring(symbol, encoding="unicode")` ditulis sendiri dan wajib byte-exact. Golden-nya dihasilkan Python `xml.etree.ElementTree` yang dijalankan di container backend oracle, hanya baca dan tanpa menulis DB. Upstream: `frappe/core/doctype/custom_icon/custom_icon.py:is_single_svg`, `get_symbols`, `to_symbol`, `strip_namespaces` | handoff-wave1.md bagian 8 butir 1 dan bagian 10 (S6b N6) | S6b |
+| K-G1-3 | **Transaksi oracle yang bocor tidak ditiru** (DEV-40). Bila `handle_exception` sendiri gagal di `frappe/app.py:application` (misalnya key klien `__json__`, K32 L1a-3), exception lolos ke gunicorn. Akibatnya `db.rollback` dan `frappe.destroy` tidak berjalan, dan transaksi MariaDB tetap terbuka sampai koneksinya dikumpulkan GC (teramati 3–25 detik atau lebih). Request lain yang menyentuh baris terkunci bisa menunggu lalu 500 `QueryTimeoutError`. Karat selalu rollback dan melepas koneksi sebelum respons (`crates/karat-http/src/pipeline.rs`, cabang `uncaught`). Sisi harness tetap `kill_idle_trx` di `restore_oracle` (S2, `b19e2bb`) | handoff-wave1.md bagian 8 butir 2; [handoff-s01.md](handoff-s01.md) "Temuan" 1 | ORCH (baris DEV-40 di `docs/deviations.md`), harness |
+| K-G1-4 | **G1-INT-1, normalizer nama hash di dbdiff penuh**, diperbaiki tahap G1-fix. `whole_values` dikumpulkan dari **seluruh** dump sisi itu, bukan hanya dari tabel yang dibandingkan, sehingga `deleted_name` di `tabDeleted Document` menjadi bukti untuk token yang sama di `tabComment.subject`. Perbaikan wajib disertai uji negatif gaya K29 untuk risiko pelonggarannya: kata biasa sepuluh huruf `a-v` yang kebetulan menjadi nilai utuh di tabel lain. **Aturan sementara sampai perbaikan masuk**: kegagalan dbdiff penuh boleh diulang **satu kali**, dan hanya bila (a) satu-satunya beda adalah token 10 karakter `[a-v]` tanpa angka, (b) awalan waktu kedua token sama, dan (c) dbdiff per skenario lulus. Kedua run dicatat | handoff-wave1.md bagian 3 dan bagian 8 butir 12 | G1-fix, agen gerbang, S16, S18 |
+| K-G1-5 | **Cookie jar harness** diperbaiki tahap G1-fix: langkah ber-`Cookie: ""` (langkah token) tidak lagi menimpa jar skenario (usulan handoff-s01.md: respons langkah seperti itu tidak memperbarui jar). Sampai perbaikan masuk, konvensi lama tetap berlaku: langkah token ditaruh di akhir skenario | handoff-wave1.md bagian 8 butir 6; handoff-s01.md "Temuan" 2 | G1-fix, penulis skenario gelombang 2 |
+| K-G1-6 | **Diserahkan ke tahap pemilik.** S-AUTH-14 vs S-DESK-05 (e) (`nav/desktop_icons.rs:app_entries`, `AppPermission::Unported`) dan kelas S-DOC-18 (cabang `queue_in_background` menjawab D-4 di baris berkelas `diam`) diputuskan S14 di gelombang 3. Flake E2E `user_limited` (`simultaneous_sessions=2`, handoff-s07.md bagian 8) dikonfirmasi S16 dengan oracle eksklusif. Sementara itu agen memakai API key (`Authorization: token`, CLAUDE.md) untuk `user_limited` dan `user_perm` bila tidak butuh browser, dan me-logout setiap sesi login yang dibuatnya | handoff-wave1.md bagian 8 butir 4, 5, dan 7 | S14, S16, semua agen gelombang 2 dan 3 |
+| K-G1-7 | Image `karat-oracle:v16.63.1-v3` (`f70b27728024`, jalan kembali ke fixture v3) dihapus ORCH sesudah review G1 selesai | handoff-wave1.md bagian 11 | ORCH |
+
 ## Perubahan keputusan
 
-Belum ada. Diisi orchestrator bila user mengubah butir bagian 1 atau orchestrator mengubah M4-D*, beserta tahap yang
-terdampak.
+Diisi orchestrator bila user mengubah butir bagian 1 atau orchestrator mengubah M4-D*, beserta tahap yang terdampak.
+
+- **11 Des 2026, sesudah G1 (K-G1-1)**: M4-D15 kini mencakup **B11** (amplifikasi jalur list baris besar) di samping
+  B7–B10/B5. Urutan S17: B11, B8 + B9, B7, lalu B5 (meta form sebagai byte JSON); B10 tidak dikerjakan. Path B11
+  (kandidat di handoff-b0.md bagian 5, mis. `karat-db/src/decode.rs`, `karat-db/src/query/exec.rs`,
+  `karat-http/src/response.rs`) ditambahkan ke baris S17 saat ORCH meregenerasi `owners.tsv` untuk gelombang 3.
+  Terdampak: S17, G3.
+- **11 Des 2026, sesudah G1 (M4-D22 c)**: [owners.tsv](owners.tsv) diregenerasi untuk gelombang 2. Baris S1–S7 dan G1
+  dihapus. Ditambahkan baris S5b, S6b, S8, S10, S12, dan S13 dari plan.md bagian 3.2, baris mod/registrasi file
+  bersama plan.md bagian 9 (`nav/mod.rs`, `form/mod.rs`, `karat-doc/src/controller.rs`), G1-fix (`*` dengan satu
+  pengecualian per pola tahap gelombang 2), dan G2. Terdampak: semua tahap gelombang 2, G1-fix, dan G2.

@@ -46,6 +46,11 @@ controller File (`SPEC.md:410`), dan penghapusan stub M1. Ditambah sisa 22 butir
     Skenario POST FR-API-8 dibatasi ke `logout`, `web_logout`, dan `upload_file`.
   - Koreksi catatan riset: `boot.md` K-a (`user_limited` ternyata memicu widget lewat workspace System) dan
     `gaps.md` (hitungan baris registri, `unbounded_depth`), masing-masing dengan catatan koreksi bertanggal.
+- **11 Des 2026, sesudah G1**: keputusan orchestrator K-G1-1 sampai K-G1-7 dicatat di [decisions.md](decisions.md)
+  bagian "Keputusan orchestrator sesudah G1 (11 Des 2026)": B11 masuk lingkup S17 (M4-D15 diperluas), `roxmltree`
+  untuk Custom Icon S6b, DEV-40, perbaikan G1-fix (normalizer nama hash dbdiff penuh dan cookie jar harness),
+  penyerahan S-AUTH-14/S-DESK-05 (e) dan S-DOC-18 ke S14, serta `owners.tsv` gelombang 2. Keputusan itu berlaku sebagai
+  bagian rencana ini untuk butir yang disebut; isi bagian lain dokumen ini tidak diubah.
 
 Acceptance M4 yang dikejar:
 
