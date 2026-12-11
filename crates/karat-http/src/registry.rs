@@ -6,7 +6,7 @@
 //!
 //! Crate fitur mengekspor `pub fn register(reg: &mut Registry)`; `karat-cli` memanggil semuanya.
 
-use crate::bridge::{ApiHandler, AuthEvents, Endpoint, PermBridge};
+use crate::bridge::{ApiHandler, AuthEvents, Endpoint, PermBridge, RealtimeSink};
 use crate::session::SessionLayer;
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError};
 use serde_json::{Map, Value as Json};
@@ -728,6 +728,8 @@ pub enum RegistryError {
     DuplicatePermBridge,
     #[error("AuthEvents dipasang dua kali")]
     DuplicateAuthEvents,
+    #[error("RealtimeSink dipasang dua kali")]
+    DuplicateRealtimeSink,
     #[error("endpoint API {0:?} didaftarkan dua kali")]
     DuplicateApiEndpoint(Endpoint),
     /// Endpoint REST baca tanpa handler (`karat-desk` belum mendaftarkannya).
@@ -744,6 +746,7 @@ pub struct Registry {
     web: Vec<(WebMatch, WebHandler)>,
     perm_bridge: Option<Arc<dyn PermBridge>>,
     auth_events: Option<Arc<dyn AuthEvents>>,
+    realtime_sink: Option<Arc<dyn RealtimeSink>>,
     api_endpoints: HashMap<Endpoint, ApiHandler>,
     errors: Vec<RegistryError>,
 }
@@ -756,6 +759,7 @@ impl std::fmt::Debug for Registry {
             .field("session", &self.session.is_some())
             .field("perm_bridge", &self.perm_bridge.is_some())
             .field("auth_events", &self.auth_events.is_some())
+            .field("realtime_sink", &self.realtime_sink.is_some())
             .field("api_endpoints", &self.api_endpoints.len())
             .finish()
     }
@@ -829,6 +833,17 @@ impl Registry {
         self
     }
 
+    /// Pasang penyalur realtime (`karat-realtime`, M4-D1). Hanya satu; tanpa ini
+    /// [`crate::bridge::realtime_sink`] memakai [`crate::after_commit::DiscardSink`].
+    pub fn realtime_sink(&mut self, sink: Arc<dyn RealtimeSink>) -> &mut Self {
+        if self.realtime_sink.is_some() {
+            self.errors.push(RegistryError::DuplicateRealtimeSink);
+        } else {
+            self.realtime_sink = Some(sink);
+        }
+        self
+    }
+
     /// Daftarkan handler endpoint REST (`/api/resource`, `/api/v2/...`). Duplikat dicatat.
     pub fn api_endpoint(&mut self, endpoint: Endpoint, handler: ApiHandler) -> &mut Self {
         match self.api_endpoints.entry(endpoint) {
@@ -848,6 +863,10 @@ impl Registry {
 
     pub fn get_auth_events(&self) -> Option<&Arc<dyn AuthEvents>> {
         self.auth_events.as_ref()
+    }
+
+    pub fn get_realtime_sink(&self) -> Option<&Arc<dyn RealtimeSink>> {
+        self.realtime_sink.as_ref()
     }
 
     /// Handler terdaftar untuk endpoint REST; None = belum di-port (router menjawab stub sempit).

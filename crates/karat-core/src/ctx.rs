@@ -1,6 +1,7 @@
 //! `Ctx`: pengganti `frappe.local` per request (SPEC "Tipe inti"). Selalu dioper eksplisit; tidak ada state
 //! global per request.
 
+use crate::after_commit::AfterCommitFlush;
 use crate::clock::Clock;
 use crate::cookies::CookieManager;
 use crate::error::{ExcType, FrappeError, FrappeResult};
@@ -248,6 +249,18 @@ impl Ctx {
     /// `frappe.response[key] = value`.
     pub fn set_response(&mut self, key: impl Into<String>, value: Json) {
         self.response.insert(key.into(), value);
+    }
+
+    /// Jalankan item after-commit yang sudah siap tepat setelah commit tengah handler (M4-D10;
+    /// `database.py:Database.commit` 1224-1243 menjalankan `after_commit` di setiap commit). Dipanggil sesudah
+    /// `self.db.commit_and_chain()` (S9 `delete_bulk`). Penjalannya [`AfterCommitFlush`] di `self.ext` yang dipasang
+    /// pipeline `karat-http`; tanpa itu (uji, `Ctx` di luar pipeline) no-op. Bawaan gelombang 1 juga no-op: item siap
+    /// tetap dijalankan runner di akhir request (perilaku M3). Kegagalan dicatat penjalannya, tidak dilempar.
+    pub async fn flush_after_commit(&mut self) {
+        let flusher = self.ext.get::<Arc<dyn AfterCommitFlush>>().cloned();
+        if let Some(f) = flusher {
+            f.flush(self).await;
+        }
     }
 
     /// Masukkan pesan tertunda milik error yang dibuat tanpa `Ctx` ([`FrappeError::throw`]).

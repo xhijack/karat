@@ -20,6 +20,7 @@ pub mod model;
 pub mod pyrepr;
 pub mod pystr;
 pub mod random;
+pub mod realtime;
 pub mod request;
 pub mod settings;
 pub mod site;

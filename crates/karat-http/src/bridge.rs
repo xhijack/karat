@@ -8,16 +8,20 @@
 //! | [`PermBridge`] | `karat-perm` (S8), didaftarkan `karat-cli` (S9) | `karat-http` `handle_exception` (`handle_does_not_exist_error`, S11), `karat-meta` kanban dan `masked_fields` form meta (S9) |
 //! | [`AuthEvents`] | `karat-doc/src/activity_log.rs` (S12), didaftarkan `karat-cli` | `karat-auth` (Activity Log login/logout/gagal) |
 //! | [`MethodCaller`] | `karat-http` (S11, di atas registry; pipeline menaruh `Arc<dyn MethodCaller>` di `ctx.ext`) | `karat-desk` REST (`frappe.call` ke `frappe.client.get_list`) |
+//! | [`RealtimeSink`] | bawaan [`crate::after_commit::DiscardSink`] (membuang, S-DOC-09); penerbit Redis S12 (M4), didaftarkan `karat-cli` lewat [`Registry::realtime_sink`] | `karat-doc` `notify_update`, `delete_bulk`, Comment lampiran; runner after-commit |
+//! | `AfterCommitFlush` (`karat-core`) | [`crate::after_commit::CommitFlush`] (no-op sampai S12, M4-D10) | `Ctx::flush_after_commit` (S9 `delete_bulk`) |
 //!
 //! Pipeline memanggil [`install`] di setiap request (setelah `ServerPaths`), sehingga handler yang hanya menerima
-//! `Ctx` membaca jembatan dari `ctx.ext` lewat [`perm_bridge`], [`auth_events`], [`method_caller`]. Uji di luar
-//! pipeline memasukkan sendiri: `ctx.ext.insert(Arc::new(X) as Arc<dyn PermBridge>)`.
+//! `Ctx` membaca jembatan dari `ctx.ext` lewat [`perm_bridge`], [`auth_events`], [`method_caller`],
+//! [`realtime_sink`]. Uji di luar pipeline memasukkan sendiri: `ctx.ext.insert(Arc::new(X) as Arc<dyn PermBridge>)`.
 //!
 //! Endpoint REST (`/api/resource`, `/api/v2/...`) didaftarkan crate fitur lewat
 //! [`crate::Registry::api_endpoint`] dengan kunci [`Endpoint`] (tabel rule werkzeug ada di router S11).
 
 use crate::registry::{MethodResult, Registry};
-use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult};
+use karat_core::after_commit::{AfterCommitFlush, Realtime};
+use karat_core::realtime::{PublishMode, RealtimeMsg};
+use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Site};
 use serde_json::{Map, Value as Json};
 use std::sync::Arc;
 
@@ -89,6 +93,30 @@ pub trait MethodCaller: Send + Sync + 'static {
         args: Vec<Json>,
         kwargs: Map<String, Json>,
     ) -> BoxFuture<'a, MethodResult>;
+}
+
+/// Penerbit realtime (M4-D1, M4-D10; FR-RT-3, FR-RT-4): padanan `frappe.publish_realtime`
+/// (`realtime/__init__.py:publish_realtime` 30-90) dan `emit_via_redis` (106-122). Crate di bawah `karat-realtime`
+/// (`karat-doc`, `karat-desk`) menerbitkan lewat [`publish_realtime`] tanpa bergantung pada server socket.
+///
+/// Implementasi nyata milik S12 (`karat-realtime`, didaftarkan `karat-cli` lewat [`Registry::realtime_sink`]): resolusi
+/// room saat dipanggil dengan session user `ctx.user`, `PublishMode::Now` terbit langsung ke kanal `<db>|events`
+/// (`redis_queue`), `PublishMode::AfterCommit` diantre di `ctx.db` sebagai `AfterCommit::Realtime` (dedup
+/// `_realtime_log` per transaksi) lalu diterbitkan [`RealtimeSink::emit`] oleh runner after-commit dan flush per
+/// commit. Tanpa pendaftaran, [`crate::after_commit::DiscardSink`] membuang semuanya (S-DOC-09, S-RT-01). Galat
+/// koneksi Redis ditelan seperti `emit_via_redis` (event hilang, request tetap sukses).
+pub trait RealtimeSink: Send + Sync + 'static {
+    /// `frappe.publish_realtime(**msg, after_commit=mode == PublishMode::AfterCommit)`.
+    fn publish<'a>(
+        &'a self,
+        ctx: &'a mut Ctx,
+        msg: RealtimeMsg,
+        mode: PublishMode,
+    ) -> BoxFuture<'a, ()>;
+
+    /// Terbitkan item `AfterCommit::Realtime` yang sudah siap (`flush_realtime_log` -> `emit_via_redis`) untuk site
+    /// `site` (namespace = nama site, kanal = `<db_name>|events`).
+    fn emit<'a>(&'a self, site: &'a Site, item: Realtime) -> BoxFuture<'a, ()>;
 }
 
 /// Endpoint rule werkzeug `api/v1.py:url_rules` dan `api/v2.py:url_rules` (prefix `/api` dan `/api/v1` sama).
@@ -175,7 +203,8 @@ impl ApiArgs {
 /// `Ok(None)` tanpa `data`. Key respons lain (mis. v2 `has_next_page` sebelum `data`) lewat `ctx.set_response`.
 pub type ApiHandler = for<'a> fn(&'a mut Ctx, ApiArgs) -> BoxFuture<'a, MethodResult>;
 
-/// Taruh jembatan terdaftar di `ctx.ext` (dipanggil pipeline di setiap request).
+/// Taruh jembatan terdaftar di `ctx.ext` (dipanggil pipeline di setiap request dan untuk `Ctx` job after-commit),
+/// termasuk penjalan flush per commit `Ctx::flush_after_commit` (M4-D10).
 pub fn install(reg: &Registry, ctx: &mut Ctx) {
     if let Some(b) = reg.get_perm_bridge() {
         ctx.ext.insert(b.clone());
@@ -183,6 +212,11 @@ pub fn install(reg: &Registry, ctx: &mut Ctx) {
     if let Some(a) = reg.get_auth_events() {
         ctx.ext.insert(a.clone());
     }
+    if let Some(r) = reg.get_realtime_sink() {
+        ctx.ext.insert(r.clone());
+    }
+    ctx.ext
+        .insert::<Arc<dyn AfterCommitFlush>>(crate::after_commit::commit_flush());
 }
 
 /// [`PermBridge`] request ini. None bila tidak terdaftar (uji, atau sebelum S9 memasang `karat-perm`).
@@ -198,6 +232,21 @@ pub fn auth_events(ctx: &Ctx) -> Option<Arc<dyn AuthEvents>> {
 /// [`MethodCaller`] request ini (dipasang pipeline, S11).
 pub fn method_caller(ctx: &Ctx) -> Option<Arc<dyn MethodCaller>> {
     ctx.ext.get::<Arc<dyn MethodCaller>>().cloned()
+}
+
+/// [`RealtimeSink`] request ini: yang didaftarkan `karat-cli`, atau [`crate::after_commit::DiscardSink`] (membuang)
+/// bila tidak ada, sehingga penerbit tidak perlu memeriksa komposisi.
+pub fn realtime_sink(ctx: &Ctx) -> Arc<dyn RealtimeSink> {
+    ctx.ext
+        .get::<Arc<dyn RealtimeSink>>()
+        .cloned()
+        .unwrap_or_else(crate::after_commit::discard_sink)
+}
+
+/// `frappe.publish_realtime(...)` lewat [`realtime_sink`] (M4-D1): dipakai `karat-doc`/`karat-desk` (S9, S10, S12).
+pub async fn publish_realtime(ctx: &mut Ctx, msg: RealtimeMsg, mode: PublishMode) {
+    let sink = realtime_sink(ctx);
+    sink.publish(ctx, msg, mode).await;
 }
 
 /// Jembatan wajib yang tidak dipasang komposisi (`karat-cli` selalu mendaftarkan [`PermBridge`] dan [`AuthEvents`],
@@ -282,7 +331,7 @@ pub async fn handle_does_not_exist_error(ctx: &mut Ctx, err: FrappeError) -> Fra
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use karat_core::RequestHead;
@@ -369,9 +418,12 @@ mod tests {
             .auth_events(Arc::new(NoopEvents))
             .auth_events(Arc::new(NoopEvents))
             .api_endpoint(Endpoint::V2Meta, noop)
-            .api_endpoint(Endpoint::V2Meta, noop);
+            .api_endpoint(Endpoint::V2Meta, noop)
+            .realtime_sink(Arc::new(CountSink::default()))
+            .realtime_sink(Arc::new(CountSink::default()));
         assert!(reg.get_perm_bridge().is_some());
         assert!(reg.get_auth_events().is_some());
+        assert!(reg.get_realtime_sink().is_some());
         assert!(reg.api_handler(Endpoint::V2Meta).is_some());
         assert!(reg.api_handler(Endpoint::V1List).is_none());
         assert_eq!(
@@ -380,7 +432,70 @@ mod tests {
                 crate::RegistryError::DuplicatePermBridge,
                 crate::RegistryError::DuplicateAuthEvents,
                 crate::RegistryError::DuplicateApiEndpoint(Endpoint::V2Meta),
+                crate::RegistryError::DuplicateRealtimeSink,
             ]
+        );
+    }
+
+    /// Menghitung panggilan dan mencatat event terakhir.
+    #[derive(Default)]
+    pub(crate) struct CountSink {
+        pub(crate) seen: std::sync::Mutex<Vec<(String, PublishMode)>>,
+    }
+
+    impl RealtimeSink for CountSink {
+        fn publish<'a>(
+            &'a self,
+            _ctx: &'a mut Ctx,
+            msg: RealtimeMsg,
+            mode: PublishMode,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                self.seen
+                    .lock()
+                    .unwrap()
+                    .push((msg.event.unwrap_or_default(), mode));
+            })
+        }
+
+        fn emit<'a>(&'a self, _site: &'a Site, item: Realtime) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                self.seen
+                    .lock()
+                    .unwrap()
+                    .push((item.event, PublishMode::AfterCommit));
+            })
+        }
+    }
+
+    /// Tanpa sink terdaftar `publish_realtime` dibuang (`DiscardSink`, S-DOC-09); dengan sink terdaftar,
+    /// `install` memasangnya dan `flush_after_commit` memakai `CommitFlush` yang no-op.
+    #[tokio::test]
+    async fn realtime_sink_bawaan_dan_terdaftar() {
+        let mut c = ctx();
+        publish_realtime(
+            &mut c,
+            RealtimeMsg::new("list_update", Json::Object(Map::new())),
+            PublishMode::Now,
+        )
+        .await;
+        c.flush_after_commit().await;
+
+        let sink = Arc::new(CountSink::default());
+        let mut reg = Registry::new();
+        reg.realtime_sink(sink.clone());
+        install(&reg, &mut c);
+        assert!(c.ext.get::<Arc<dyn AfterCommitFlush>>().is_some());
+        publish_realtime(
+            &mut c,
+            RealtimeMsg::new("doc_update", Json::Object(Map::new())).doc("KT Simple", "x"),
+            PublishMode::AfterCommit,
+        )
+        .await;
+        c.flush_after_commit().await;
+        assert_eq!(
+            *sink.seen.lock().unwrap(),
+            [("doc_update".to_owned(), PublishMode::AfterCommit)]
         );
     }
 

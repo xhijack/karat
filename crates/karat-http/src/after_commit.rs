@@ -8,14 +8,25 @@
 //!
 //! - `Invalidate::Bus`: naikkan epoch L1 proses ini lalu publish ke `<db>|karat:invalidate` (M2-D4).
 //! - `Invalidate::Keys`: hapus kunci Redis site (`frappe.cache.delete_value`).
-//! - `Realtime`: dibuang sampai M4 (S-DOC-09).
+//! - `Realtime`: [`crate::bridge::RealtimeSink::emit`] request ini; bawaan [`DiscardSink`] membuang sampai S12
+//!   (S-DOC-09).
+//! - `Fs`: aksi berkas [`FsUndo`] (`File.on_rollback`, M4-D9), sinkron di thread blocking sebelum respons
+//!   ([`apply_fs`]); kegagalan dicatat.
 //! - `Job`: `Ctx` baru ([`job_ctx`]) sebagai user yang meng-enqueue, commit bila sukses, rollback bila gagal; antrean
 //!   siap milik `Ctx` job ikut diproses (FIFO), dibatasi [`MAX_ITEMS`].
+//!
+//! Juga implementasi bawaan dua kontrak M4 (M4-D1, M4-D10) yang dipasang [`crate::bridge::install`]: [`CommitFlush`]
+//! (`Ctx::flush_after_commit`, no-op sampai S12 mengisi badannya) dan [`DiscardSink`] (`RealtimeSink` bila
+//! `karat-cli` tidak mendaftarkan penerbit nyata).
 
+use crate::bridge::RealtimeSink;
 use crate::state::AppState;
-use karat_core::after_commit::{AfterCommit, Invalidate};
-use karat_core::{Ctx, Site};
+use karat_core::after_commit::{AfterCommit, AfterCommitFlush, FsUndo, Invalidate, Realtime};
+use karat_core::realtime::{PublishMode, RealtimeMsg};
+use karat_core::{BoxFuture, Ctx, Site};
 use std::collections::VecDeque;
+use std::path::Path;
+use std::sync::{Arc, LazyLock};
 
 /// Batas item per request (job yang terus meng-enqueue job lain tidak boleh berputar tanpa akhir).
 pub const MAX_ITEMS: usize = 1000;
@@ -56,9 +67,10 @@ pub async fn run_ready(ctx: &mut Ctx, make_ctx: &(dyn Fn(&Ctx, &str) -> Ctx + Se
         match item {
             AfterCommit::Invalidate(inv) => apply_invalidate(&ctx.site, inv).await,
             AfterCommit::Realtime(rt) => {
-                // STUB S-DOC-09: publish_realtime after_commit tidak dikirim sampai M4 (FR-RT).
-                tracing::debug!(event = %rt.event, doctype = ?rt.doctype, "realtime after-commit dibuang");
+                let sink = crate::bridge::realtime_sink(ctx);
+                sink.emit(&ctx.site, rt).await;
             }
+            AfterCommit::Fs(undo) => apply_fs_logged(undo).await,
             AfterCommit::Job(job) => {
                 let method = job.method().to_owned();
                 let mut jctx = make_ctx(ctx, job.user());
@@ -102,6 +114,107 @@ pub(crate) async fn run_ready_in(state: &AppState, ctx: &mut Ctx) {
     run_ready(ctx, &make).await;
 }
 
+/// Jalankan satu [`FsUndo`] dengan I/O blocking (`File.on_rollback`, `core/doctype/file/file.py` 328-360):
+///
+/// - `Remove`: `_delete_file_on_disk` -> `delete_file_from_filesystem` (`file.py` 709-724, 1009-1015) ->
+///   `core/doctype/file/utils.py:delete_file` (`os.path.exists` lalu `os.remove`); berkas yang sudah hilang bukan galat.
+/// - `Restore`: `open(path, "wb+")`, tulis isi lama, `os.fsync`.
+/// - `Move`: `shutil.move(new, old)`: `rename`, atau salin lalu hapus bila beda filesystem.
+pub fn apply_fs(undo: &FsUndo) -> std::io::Result<()> {
+    use std::io::Write;
+    match undo {
+        FsUndo::Remove(path) => match std::fs::remove_file(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        },
+        FsUndo::Restore { path, bytes } => {
+            let mut f = std::fs::File::create(path)?;
+            f.write_all(bytes)?;
+            f.sync_all()
+        }
+        FsUndo::Move { from, to } => move_file(from, to),
+    }
+}
+
+/// `shutil.move(src, dst)` untuk berkas biasa: `os.rename`, cadangan `copy2` + `unlink` lintas filesystem.
+fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    match std::fs::rename(from, to) {
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+            std::fs::copy(from, to)?;
+            std::fs::remove_file(from)
+        }
+        other => other,
+    }
+}
+
+/// [`apply_fs`] di thread blocking; kegagalan dicatat (callback yang gagal tidak mengubah respons,
+/// `database.py:run_after_transaction_callbacks`).
+async fn apply_fs_logged(undo: FsUndo) {
+    let shown = format!("{undo:?}");
+    let shown = shown.chars().take(300).collect::<String>();
+    match tokio::task::spawn_blocking(move || apply_fs(&undo)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            tracing::error!(error = %e, aksi = %shown, "aksi berkas after-rollback gagal")
+        }
+        Err(e) => {
+            tracing::error!(error = %e, aksi = %shown, "aksi berkas after-rollback gagal (task)")
+        }
+    }
+}
+
+/// Penjalan flush per commit bawaan (`Ctx::flush_after_commit`, M4-D10). Gelombang 1: no-op, item siap tetap
+/// dijalankan [`run_ready`] di akhir request (perilaku M3). S12 mengisi badannya: item `Realtime` dan `Invalidate`
+/// yang sudah siap diterbitkan saat commit itu, `Job` dibiarkan untuk akhir request (DEV-29).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CommitFlush;
+
+impl AfterCommitFlush for CommitFlush {
+    fn flush<'a>(&'a self, _ctx: &'a mut Ctx) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+}
+
+static COMMIT_FLUSH: LazyLock<Arc<dyn AfterCommitFlush>> = LazyLock::new(|| Arc::new(CommitFlush));
+
+/// [`CommitFlush`] bersama (dipasang [`crate::bridge::install`] di setiap request tanpa alokasi baru).
+pub fn commit_flush() -> Arc<dyn AfterCommitFlush> {
+    COMMIT_FLUSH.clone()
+}
+
+/// [`RealtimeSink`] bawaan bila `karat-cli` tidak mendaftarkan penerbit nyata: semua penerbitan dibuang, sama dengan
+/// perilaku M3 (S-DOC-09, S-RT-01). S12 mendaftarkan penerbit Redis lewat `Registry::realtime_sink`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DiscardSink;
+
+impl RealtimeSink for DiscardSink {
+    fn publish<'a>(
+        &'a self,
+        _ctx: &'a mut Ctx,
+        msg: RealtimeMsg,
+        mode: PublishMode,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            // STUB S-DOC-09: publish_realtime (langsung maupun after_commit) tidak dikirim sampai M4 (FR-RT, S12).
+            tracing::debug!(event = ?msg.event, room = ?msg.room, ?mode, "publish_realtime dibuang");
+        })
+    }
+
+    fn emit<'a>(&'a self, _site: &'a Site, item: Realtime) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            // STUB S-DOC-09: publish_realtime after_commit tidak dikirim sampai M4 (FR-RT, S12).
+            tracing::debug!(event = %item.event, doctype = ?item.doctype, "realtime after-commit dibuang");
+        })
+    }
+}
+
+static DISCARD_SINK: LazyLock<Arc<dyn RealtimeSink>> = LazyLock::new(|| Arc::new(DiscardSink));
+
+/// [`DiscardSink`] bersama.
+pub fn discard_sink() -> Arc<dyn RealtimeSink> {
+    DISCARD_SINK.clone()
+}
+
 async fn apply_invalidate(site: &Site, inv: Invalidate) {
     match inv {
         Invalidate::Bus(msg) => {
@@ -116,5 +229,153 @@ async fn apply_invalidate(site: &Site, inv: Invalidate) {
                 tracing::warn!(error = %e, "hapus kunci cache after-commit gagal");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use karat_core::RequestHead;
+    use karat_core::after_commit::AfterRollback;
+    use std::path::PathBuf;
+
+    fn ctx() -> Ctx {
+        // Pool lazy tidak pernah tersambung: commit/rollback tanpa transaksi terbuka tidak menyentuh DB.
+        let opts = sqlx::mysql::MySqlConnectOptions::new()
+            .host("127.0.0.1")
+            .port(1);
+        let pool = sqlx::mysql::MySqlPoolOptions::new().connect_lazy_with(opts);
+        let site = Arc::new(Site::with_memory_cache(
+            "test.localhost",
+            karat_core::SiteConfig::default(),
+            pool,
+        ));
+        Ctx::new(
+            site,
+            RequestHead::for_test("POST", "/api/method/upload_file", &[]),
+            Arc::new(karat_core::SystemClock),
+            Arc::new(karat_core::SingleDoc::new("System Settings")),
+        )
+    }
+
+    /// Direktori sementara per uji, dihapus saat drop.
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "karat-http-after-commit-{tag}-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn apply_fs_hapus_pulihkan_pindah() {
+        let dir = TempDir::new("apply");
+        let new_file = dir.0.join("baru.txt");
+        std::fs::write(&new_file, b"isi baru").unwrap();
+        apply_fs(&FsUndo::Remove(new_file.clone())).unwrap();
+        assert!(!new_file.exists());
+        // Berkas yang sudah hilang bukan galat (`delete_file` memeriksa `os.path.exists`).
+        apply_fs(&FsUndo::Remove(new_file.clone())).unwrap();
+
+        let edited = dir.0.join("lama.txt");
+        std::fs::write(&edited, b"isi yang ditimpa transaksi").unwrap();
+        apply_fs(&FsUndo::Restore {
+            path: edited.clone(),
+            bytes: b"isi lama".to_vec(),
+        })
+        .unwrap();
+        assert_eq!(std::fs::read(&edited).unwrap(), b"isi lama");
+
+        let private = dir.0.join("private.txt");
+        apply_fs(&FsUndo::Move {
+            from: edited.clone(),
+            to: private.clone(),
+        })
+        .unwrap();
+        assert!(!edited.exists());
+        assert_eq!(std::fs::read(&private).unwrap(), b"isi lama");
+
+        let missing = apply_fs(&FsUndo::Move {
+            from: edited.clone(),
+            to: private,
+        })
+        .unwrap_err();
+        assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
+    }
+
+    /// `AfterRollback::Fs` dijalankan runner setelah rollback dan dibuang saat commit; kegagalan hanya dicatat.
+    #[tokio::test]
+    async fn run_ready_menjalankan_aksi_berkas_setelah_rollback() {
+        let dir = TempDir::new("run");
+        let rolled_back = dir.0.join("rollback.txt");
+        let committed = dir.0.join("commit.txt");
+        std::fs::write(&rolled_back, b"x").unwrap();
+        std::fs::write(&committed, b"y").unwrap();
+
+        let mut c = ctx();
+        c.db.after_rollback(AfterRollback::Fs(FsUndo::Remove(committed.clone())));
+        c.db.commit_and_chain().await.unwrap();
+        c.db.after_rollback(AfterRollback::Fs(FsUndo::Remove(rolled_back.clone())));
+        // Aksi yang gagal (sumber tidak ada) tidak menghentikan item berikutnya.
+        c.db.after_rollback(AfterRollback::Fs(FsUndo::Move {
+            from: dir.0.join("tidak-ada.txt"),
+            to: dir.0.join("tujuan.txt"),
+        }));
+        c.db.after_rollback(AfterRollback::Fs(FsUndo::Restore {
+            path: committed.clone(),
+            bytes: b"pulih".to_vec(),
+        }));
+        c.db.rollback_and_chain().await.unwrap();
+        assert_eq!(c.db.after_commit_queue().ready_len(), 3);
+        run_ready(&mut c, &job_ctx).await;
+        assert_eq!(c.db.after_commit_queue().ready_len(), 0);
+        assert!(!rolled_back.exists());
+        assert_eq!(std::fs::read(&committed).unwrap(), b"pulih");
+        assert!(!dir.0.join("tujuan.txt").exists());
+    }
+
+    /// Item `Realtime` siap diteruskan ke `RealtimeSink` request; tanpa sink terpasang dibuang tanpa galat.
+    #[tokio::test]
+    async fn run_ready_meneruskan_realtime_ke_sink() {
+        let item = || {
+            AfterCommit::Realtime(Realtime {
+                event: "doc_update".to_owned(),
+                message: serde_json::json!({"modified": "2026-12-11"}),
+                room: None,
+                user: None,
+                doctype: Some("KT Simple".to_owned()),
+                docname: Some("x".to_owned()),
+            })
+        };
+        let mut c = ctx();
+        c.db.after_commit(item());
+        c.db.commit_and_chain().await.unwrap();
+        run_ready(&mut c, &job_ctx).await;
+        assert_eq!(c.db.after_commit_queue().ready_len(), 0);
+
+        let sink = Arc::new(crate::bridge::tests::CountSink::default());
+        c.ext.insert::<Arc<dyn RealtimeSink>>(sink.clone());
+        c.db.after_commit(item());
+        c.db.rollback_and_chain().await.unwrap();
+        c.db.after_commit(item());
+        c.db.commit_and_chain().await.unwrap();
+        run_ready(&mut c, &job_ctx).await;
+        assert_eq!(
+            *sink.seen.lock().unwrap(),
+            [("doc_update".to_owned(), PublishMode::AfterCommit)]
+        );
     }
 }

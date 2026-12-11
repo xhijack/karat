@@ -6,7 +6,17 @@
 //! [`crate::Tx::rollback_and_chain`] membuangnya (dan menyiapkan item [`AfterRollback`]). Akibatnya commit/rollback di
 //! tengah handler (`delete_bulk`, login, CSRF `/desk`) otomatis benar: item yang sudah commit tetap jalan, item yang
 //! di-rollback hilang. Daftar siap dijalankan runner `karat-http` (`after_commit.rs`) sebelum respons dikirim:
-//! `Invalidate` dan `Job` (DEV-29), `Realtime` dibuang sampai M4 (S-DOC-09).
+//! `Invalidate` dan `Job` (DEV-29), aksi berkas `Fs` (M4-D9), `Realtime` lewat `RealtimeSink` (bawaan membuang sampai
+//! S12, S-DOC-09).
+//!
+//! Kontrak M4 (M4-D1, rencana M4 S1):
+//!
+//! - [`FsUndo`]: aksi berkas `File.on_rollback` (`core/doctype/file/file.py` 328-360) sebagai
+//!   [`AfterRollback::Fs`]; saat rollback menjadi [`AfterCommit::Fs`] yang dijalankan runner. Juga boleh diantre
+//!   langsung sebagai [`AfterCommit::Fs`] untuk aksi berkas setelah commit yang tidak butuh DB.
+//! - [`AfterCommitFlush`] dan `Ctx::flush_after_commit` (M4-D10): titik flush item siap di setiap commit tengah
+//!   handler (`database.py:Database.commit` 1224-1243 menjalankan `after_commit` di setiap commit). Bawaan no-op; S12
+//!   mengisi badannya, S9 memanggilnya di `delete_bulk`.
 
 use crate::BoxFuture;
 use crate::cache::Invalidation;
@@ -15,6 +25,7 @@ use crate::error::FrappeResult;
 use serde_json::Value as Json;
 use std::borrow::Cow;
 use std::fmt;
+use std::path::PathBuf;
 
 /// Badan job: berjalan dengan `Ctx` baru (transaksi baru) milik runner.
 pub type JobFn =
@@ -64,7 +75,8 @@ impl fmt::Debug for Job {
     }
 }
 
-/// `frappe.publish_realtime(..., after_commit=True)` (`realtime/__init__.py`). Dibuang runner sampai M4.
+/// `frappe.publish_realtime(..., after_commit=True)` (`realtime/__init__.py`). Diterbitkan runner lewat
+/// `karat_http::bridge::RealtimeSink::emit`; bawaan membuang sampai S12 (S-DOC-09).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Realtime {
     pub event: String,
@@ -84,26 +96,61 @@ pub enum Invalidate {
     Keys(Vec<String>),
 }
 
+/// Aksi berkas yang mengembalikan disk ke keadaan sebelum transaksi (`File.on_rollback`,
+/// `core/doctype/file/file.py` 328-360; M4-D9, files.md 7.1 butir 5). Dijalankan runner `karat-http` secara sinkron
+/// sebelum respons, urut antrean; kegagalan hanya dicatat, seperti callback yang gagal di
+/// `database.py:run_after_transaction_callbacks` (transaksi sudah selesai, respons tidak berubah).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FsUndo {
+    /// `flags.new_file`: berkas yang baru ditulis dihapus (`_delete_file_on_disk` -> `delete_file`: hanya bila ada,
+    /// berkas yang sudah hilang bukan galat).
+    Remove(PathBuf),
+    /// `flags.original_content`: isi lama ditulis ulang (`open(path, "wb+")`, `write`, `os.fsync`).
+    Restore { path: PathBuf, bytes: Vec<u8> },
+    /// `flags.original_path`: pemindahan publik/privat dibatalkan, `shutil.move(new, old)` (`from` = path baru,
+    /// `to` = path lama).
+    Move { from: PathBuf, to: PathBuf },
+}
+
 /// Item yang dijalankan setelah commit.
 #[derive(Debug)]
 pub enum AfterCommit {
     Realtime(Realtime),
     Job(Job),
     Invalidate(Invalidate),
+    /// Aksi berkas (M4-D9): hasil [`AfterRollback::Fs`] saat rollback, atau aksi berkas setelah commit.
+    Fs(FsUndo),
 }
 
-/// Item yang dijalankan setelah rollback (`frappe.db.after_rollback`, mis. `cache_manager.clear_doctype_cache`).
+/// Item yang dijalankan setelah rollback (`frappe.db.after_rollback`, mis. `cache_manager.clear_doctype_cache`,
+/// `File.on_rollback`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AfterRollback {
     Invalidate(Invalidate),
+    /// `File.on_rollback` (M4-D9).
+    Fs(FsUndo),
 }
 
 impl From<AfterRollback> for AfterCommit {
     fn from(item: AfterRollback) -> Self {
         match item {
             AfterRollback::Invalidate(i) => AfterCommit::Invalidate(i),
+            AfterRollback::Fs(u) => AfterCommit::Fs(u),
         }
     }
+}
+
+/// Penjalan item siap di setiap commit tengah handler (M4-D10): `database.py:Database.commit` (1224-1243) menjalankan
+/// `after_commit` tepat setelah `COMMIT`, sehingga `progress` dan `list_update` `delete_bulk` berselang-seling seperti
+/// oracle. Dipasang pipeline `karat-http` di `ctx.ext` sebagai `Arc<dyn AfterCommitFlush>` dan dipanggil lewat
+/// `Ctx::flush_after_commit` sesudah `ctx.db.commit_and_chain()`.
+///
+/// Implementasi bawaan (`karat_http::after_commit::CommitFlush`, gelombang 1) no-op: item siap tetap dijalankan
+/// runner di akhir request. S12 mengisi badannya (item `Realtime` dan `Invalidate` yang sudah siap diterbitkan saat
+/// itu; `Job` tetap di akhir request, DEV-29). Kegagalan dicatat, tidak dilempar
+/// (`database.py:run_after_transaction_callbacks`).
+pub trait AfterCommitFlush: Send + Sync + 'static {
+    fn flush<'a>(&'a self, ctx: &'a mut Ctx) -> BoxFuture<'a, ()>;
 }
 
 /// Antrean per transaksi request: tertunda (menunggu commit/rollback) dan siap (menunggu runner).
@@ -172,6 +219,13 @@ mod tests {
                 AfterCommit::Invalidate(Invalidate::Bus(b)) => format!("bus:{:?}", b.kind),
                 AfterCommit::Invalidate(Invalidate::Keys(k)) => format!("keys:{}", k.join(",")),
                 AfterCommit::Realtime(r) => format!("rt:{}", r.event),
+                AfterCommit::Fs(FsUndo::Remove(p)) => format!("rm:{}", p.display()),
+                AfterCommit::Fs(FsUndo::Restore { path, bytes }) => {
+                    format!("restore:{}:{}", path.display(), bytes.len())
+                }
+                AfterCommit::Fs(FsUndo::Move { from, to }) => {
+                    format!("mv:{}->{}", from.display(), to.display())
+                }
             })
             .collect()
     }
@@ -225,6 +279,47 @@ mod tests {
         q.push(job("d"));
         q.on_commit();
         assert_eq!(names(&q.take_ready()), ["c", "d"]);
+    }
+
+    /// `File.on_rollback` (M4-D9): aksi berkas hanya siap saat rollback (urutan antrean, bersama invalidasi), dibuang
+    /// saat commit; [`AfterCommit::Fs`] langsung siap saat commit.
+    #[test]
+    fn aksi_berkas_saat_rollback() {
+        let mut q = AfterCommitQueue::default();
+        q.push_rollback(AfterRollback::Fs(FsUndo::Remove(
+            "/s/public/files/a.txt".into(),
+        )));
+        q.push_rollback(AfterRollback::Invalidate(Invalidate::Keys(vec![
+            "k".into(),
+        ])));
+        q.push_rollback(AfterRollback::Fs(FsUndo::Restore {
+            path: "/s/private/files/b.txt".into(),
+            bytes: b"lama".to_vec(),
+        }));
+        q.push_rollback(AfterRollback::Fs(FsUndo::Move {
+            from: "/s/public/files/c.txt".into(),
+            to: "/s/private/files/c.txt".into(),
+        }));
+        q.push(AfterCommit::Fs(FsUndo::Remove(
+            "/s/public/files/d.txt".into(),
+        )));
+        q.on_rollback();
+        assert_eq!(
+            names(&q.take_ready()),
+            [
+                "rm:/s/public/files/a.txt",
+                "keys:k",
+                "restore:/s/private/files/b.txt:4",
+                "mv:/s/public/files/c.txt->/s/private/files/c.txt",
+            ]
+        );
+        q.push_rollback(AfterRollback::Fs(FsUndo::Remove("/s/x".into())));
+        q.push(AfterCommit::Fs(FsUndo::Remove(
+            "/s/public/files/d.txt".into(),
+        )));
+        q.on_commit();
+        assert_eq!(names(&q.take_ready()), ["rm:/s/public/files/d.txt"]);
+        assert_eq!(q.pending_len(), 0);
     }
 
     #[test]
