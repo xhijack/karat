@@ -1120,6 +1120,67 @@ semua; oracle vs Karat lulus untuk semua skenario M1 (skenario M2/M3 `read/as_us
 `read/lifecycle_type_errors`, `write/insert_simple_mandatory` dilaporkan di luar gerbang). Angka per run ada di
 `docs/gate1.md` dan `target/ci/history.tsv`.
 
+## Data fixture (snapshot v4)
+
+Fixture v4 (docs/m4/plan.md U1 dan tahap S2) ada di app `karat_fixtures` sejak gelombang 1 M4: modul baru `Karat
+Fixtures V4` (`oracle/apps/karat_fixtures/karat_fixtures/karat_fixtures_v4/doctype/*`, JSON `creation` 2026-12-11
+12:00), dokumen `Sidebar` standar `KT Sidebar` (`karat_fixtures/sidebar/kt_sidebar`), dan `seed.py:seed_v4`
+(dipanggil patch `karat_fixtures.patches.seed_v4` untuk `bench migrate` dan `setup.after_install` untuk site baru).
+**`fixtures/snapshot.sql.gz` tetap v3 sampai jendela G1**: rebuild oracle, migrate, snapshot v4, `fixtures/files.tar`,
+`fixtures/files-v4.sha256`, dan rekaman boot hanya dijalankan agen gerbang G1 dengan prosedur
+`docs/m4/handoff-s02.md` bagian 4. Isi diverifikasi `fixtures/verify-v4.sql` (92 cek: 49 cek v1-v3 dengan harapan yang
+sama seperti `verify-v3.sql`, kini mengecualikan baris v4 dan baris runtime ber-`creation` >= 2026-12-09, ditambah
+43 cek v4; `JUMLAH BEDA` harus 0) dan berkas di disk oleh `fixtures/files-v4.sha256`
+(`scripts/harness.sh:verify_files`). Uji kering S2 (image kandidat, DB `karat_m4s02_fx`) lulus dua kali independen
+dengan `JUMLAH BEDA 0` dan `files.tar` identik byte.
+
+Aturan yang dijaga: seed v1-v3, User Permission `user_perm`, counter `tabSeries` (`""` 12, `KT-` 2, `KT-SER-2026-` 3,
+`KTS-` 7), sequence `kt_autoinc_id_seq`, dan DNR `kt-rule-naming` tidak disentuh. Semua DocType baru bernama hash
+(kecuali `KT Json Name` `format:KTJ-{payload}` tanpa `#` dan Single `KT Single V4`), jadi tidak ada counter baru.
+Nama seed berawalan `kt4-`, kecuali dokumen yang namanya ditentukan upstream (Workspace = label, Custom Workspace =
+workspace, List View Settings = DocType, Website Route Meta = route, Tag, Notification Settings = user, Module Def).
+`creation` seed tetap (1 Des 2026 jam 18-23). Baris efek samping upstream (File lampiran remote, Comment, DocShare,
+Tag Link, layer Custom Sidebar dan Dock, DefaultValue `time_zone`) diganti nama dan timestamp-nya oleh
+`fix_v4_side_rows`, child yang ditambahkan hook upstream ikut timestamp induknya (`fix_v4_children`), lalu cache site
+dikosongkan (`frappe.clear_cache`: cache `dock_layers` dan dokumen masih memegang nama hash lama). Yang tetap
+bertimestamp waktu pasang: Contact `User Perm2`/`User NoSettings` (job `create_contact` sesudah commit, seperti user
+v2) dan baris yang ditulis ulang setiap `bench migrate` (workspace Flow, Installed Application, Patch Log).
+
+| DocType / data | Baris | Isi dan gunanya |
+| --- | --- | --- |
+| KT Restricted `kt4-restricted-1` | 1 | DocPerm hanya System Manager: bukti negatif `user_limited` (sidebar, awesomebar, `getdoctype` 403, `search_link`, `doctype_subscribe` ditolak; menggantikan `KT Admin Only` realtime) |
+| KT Attach `kt4-attach-1` (draft), `kt4-attach-2` (submitted, `user_limited`) + KT Attach Row | 2 + 1 | Submittable, `track_changes`, `max_attachments = 3` (`kt4-attach-1` tepat 3 lampiran), `protect_attached_files`; field `attach` (Attach, `allow_on_submit`, URL remote), `attach_image`, `notes` Text Editor, `simple` Link KT Simple, `restricted` Link KT Restricted, `tree` Link KT Tree, `masked_amount` Currency `mask=1`, child `file` Attach. KT User semua hak termasuk submit/cancel/amend |
+| KT Attach Public `kt4-attach-public-1` | 1 | `make_attachments_public = 1`, tanpa batas lampiran |
+| KT Sub Hash `kt4-subhash-1` (draft), `-2` (submitted, `user_limited`) | 2 | Kembaran KT Submittable bernama hash (DocPerm KT User sama): E2E submit/cancel di oracle hidup tanpa menggeser `KTS-` (bawaan `E2E_SUBMITTABLE` sesudah G1, M4-D4 c) |
+| KT Sub NoSubmit `kt4-nosubmit-1..3` | 3 | Submittable, KT User tanpa submit/cancel/amend (Submit ditolak di form dan bulk) |
+| KT Link V4 `kt4-link-1` (enabled), `kt4-link-2` (disabled) + KT Link V4 Row | 2 + 2 | `image_field = image`, `show_title_field_in_link`, `search_fields = title`, field `enabled`; Link `any_simple` dan `any_simple_ro` (`read_only`) ber-`ignore_user_permissions`, child Table dan Table MultiSelect dengan Link ber-flag, `titled` ber-`link_filters` (`name != kt-titled-3`), Link ke KT Submittable dan ke dirinya. List View Settings `KT Link V4`: `disable_count`, `disable_comment_count` |
+| KT Owned Export `kt4-ownexp-admin-1`, `kt4-ownexp-limited-1` | 2 | KT User `if_owner` + `export` |
+| KT Read Only `kt4-readonly-1` | 1 | `read_only = 1` (tanpa `list_update`), KT User read/report |
+| KT Validate `kt4-validate-1` | 1 | Di-share read ke `user_limited` (DocShare `kt4-share-*` + Comment `Shared`), tanpa menyentuh seed v3 |
+| KT Simple `kt4-simple-tag-1..3` | 3 | `_user_tags` (`kt4-tag-a`, `kt4-tag-b`), ToDo `kt4-todo-1` (Administrator) dan `kt4-todo-2` (`user_website`, Website User) |
+| KT Rule V4, KT Rule Err, KT Rule Col, KT Rule Comma + DNR `kt4-dnr-*` | 0 + 7 | Kondisi DNR atas field Table, JSON (nilai dict/repr), Datetime dengan prioritas berbeda (F5); `docstatus > "0"` (F6, TypeError); field `Category` berhuruf besar dan `a,b` (F7). Kondisi yang ditolak validasi upstream ditulis lewat db. Counter semua 0; tanpa seed (skenario `isolation: reset`) |
+| KT Time Parent + KT Time Row, KT V4 Misc, KT Json Name, KT Search Parent + KT Search Row | 0 | F8 (`kt_simple` bertipe Time, child default `:KT Simple`), F9 (label NULL, `fetch_from` Single, default `:KT Single`, Link KT UUID), F10 (`format:KTJ-{payload}` JSON), F11 (child `in_global_search`) |
+| KT Single V4 | 1 | Diisi hanya lewat `set_single_value` (`title`, `count`; tanpa baris `name`/`modified` di `tabSingles`, F12) |
+| File `kt4-file-*` + folder `Home/kt4-folder` | 8 + 1 | Berkas di disk (`fixtures/files.tar`): `kt4-public.txt` dan `kt4-private.txt` terlampir ke `kt4-attach-1`, `kt4-restricted.txt` privat terlampir ke `kt4-restricted-1`, `kt4-admin-only.txt` privat tanpa lampiran milik Administrator, `kt4-limited.txt` privat milik `user_limited`, `kt4-pixel.png` (PNG 1x1, folder `Home/kt4-folder`); `kt4-file-remote-1/2` lampiran URL remote dari field `attach` |
+| User `user_perm2@example.com` | 1 | KT User, User Permission KT Submittable `KTS-00004` dan KT Titled `kt-titled-1` (semua DocType), `block_modules` Website, `time_zone` Asia/Makassar, layer Custom Sidebar `KT Sidebar` (relabel, hidden, pindah, baris `added`) dan Dock (urutan ulang). Notification Settings ada (timestamp tetap). Variasi izin M4 memakai user ini, bukan `user_perm` |
+| User `user_nosettings@example.com` | 1 | KT User tanpa Notification Settings (induk dan child dihapus sesudah dibuat). `GET /desk` pertamanya menyisipkan dan meng-commit Notification Settings (`boot.py:get_notification_settings`), jadi hanya dipakai di skenario `isolation: reset` atau jendela (M4-D4 g) |
+| Workspace `KT Workspace`, `KT Workspace Charts`, `KT Role Workspace`, `KT Private-user_limited@example.com` | 4 | Publik dengan shortcut (`stats_filter`, DocType), kartu (link `dependencies`, Error Log, Report), quick list, Number Card, Custom HTML Block ber-role; chart hanya di `KT Workspace Charts` (membukanya menulis Dashboard Settings, M4-D4 b); ber-role KT User; privat milik `user_limited` (membuat Module Def `Private` dan layer sidebar `user_limited`) |
+| Sidebar `KT Sidebar` (modul Karat Fixtures) | 16 item | Item DocType, Report, Page, Workspace, Dashboard, URL, Section Break, Spacer, `hidden`, `is_default_module`, `filters`, DocType modul lain (KT Link V4, ToDo). Modul `Karat Fixtures V4` (21 DocType) sengaja tanpa dokumen Sidebar (jalur terhitung) |
+| Custom Sidebar `kt4-layer-1..4`, Dock `kt4-dock-1..2`, Custom Workspace `Email`/`Printing` | 4 + 2 + 2 | Layer situs `KT Sidebar` (relabel KT Simple, sembunyikan ToDo), layer `user_perm2`, layer `user_limited` dari workspace privat; Dock situs menyembunyikan Geo, Dock `user_perm2` mengurutkan ulang; Custom Workspace `Printing` Hidden dan `Email` ikon + `override_sequence` |
+| Report `kt4-report-admin`/`-limited`/`-norole`, Custom Role `kt4-custom-role` | 3 + 1 | Report Builder non-standar KT Simple: ber-role KT User, milik `user_limited` (role dari DocPerm), tanpa role (Custom Role memberi KT User) |
+| Number Card `kt4-card-*`, Dashboard Chart `kt4-chart-*`, Dashboard `kt4-dashboard` | 2 + 2 + 1 | Document Type atas KT Simple (terlihat `user_limited`) dan Error Log (tersaring) |
+| Custom HTML Block `kt4-html-user`/`-admin`, Custom Icon `kt4-icon-stroke`/`-plain` | 2 + 2 | Blok ber-role KT User dan System Manager; SVG lucide dengan `stroke` dan SVG tanpa `stroke` (`id`/`width`/`height`) |
+| Letter Head `kt4-letter-head`, Web Form `kt4-web-form` | 1 + 1 | Letter Head non-default; Web Form terbit `key_required`, `allow_edit` |
+| Website Route Meta `me` | 1 | Meta tag `description` (W1) |
+
+Pemulihan berkas (H3): setiap pemulihan DB ikut mengosongkan `public/files` dan `private/files` site lalu mengekstrak
+`fixtures/files.tar` (tanpa tar: hanya mengosongkan). Sisi Karat: `scripts/karat-env.sh` langkah 5 dan
+`scripts/harness.sh:reset_karat_files`; sisi oracle: `restore_oracle` -> `reset_oracle_files` (`docker compose exec -u
+frappe backend`, hanya di jendela pemulihan); Rust: `karat_difftest::fsrestore::reset_files`. `fixtures/files.tar`
+dibuat `FORCE=1 scripts/snapshot.sh` secara deterministik (`--sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner
+--format=gnu`, mode dinormalkan, tanpa `.temp-*`). `KARAT_FILES_TAR`/`KARAT_FILES_SHA` menimpa path tar dan daftar sha
+(uji kering). Sebelum G1 tar belum ada, jadi semua pemulihan hanya mengosongkan kedua direktori (sama dengan isi v3).
+
 ## Data fixture (snapshot v3)
 
 `fixtures/snapshot.sql.gz` = DB site oracle setelah app `karat_fixtures` terpasang. Snapshot v2 (8 Des 2026, docs/m2/plan.md
