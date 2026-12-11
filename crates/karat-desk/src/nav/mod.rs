@@ -1,6 +1,7 @@
 //! Navigasi Desk (FR-DESK-2, FR-DESK-6; docs/m4/boot.md bagian 7, plan M4 S5a): konteks permission per request
 //! [`NavCtx`], `DeskViews` ([`desk_views`]), `get_workspaces` ([`workspaces`]), method
-//! `frappe.desk.desktop.get_desktop_page`/`get_installed_apps` ([`desktop_page`]), dan halaman Desktop Icons. Sidebar, shell, dan boot navigasi menyusul di tahap S6a/S6b memakai [`NavCtx`] yang sama.
+//! `frappe.desk.desktop.get_desktop_page`/`get_installed_apps` ([`desktop_page`]), dan halaman Desktop Icons
+//! ([`desktop_icons`]). Sidebar, shell, dan boot navigasi menyusul di tahap S6a/S6b memakai [`NavCtx`] yang sama.
 //!
 //! Upstream: `desk/desk_views.py:DeskViews` (properti malas `allowed_pages`, `allowed_reports`,
 //! `allowed_dashboards`, `restricted_doctypes`, `restricted_pages`, `can_read`, `allowed_workspaces`),
@@ -12,6 +13,7 @@
 //! (risiko diterima, boot.md bagian 6 butir 13).
 
 pub mod desk_views;
+pub mod desktop_icons;
 pub mod desktop_page;
 pub mod workspaces;
 
