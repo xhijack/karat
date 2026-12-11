@@ -15,7 +15,10 @@ INSERT INTO `tabWorkspace` (`name`, `creation`, `modified`, `modified_by`, `owne
 INSERT INTO `tabWorkspace` (`name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, `label`, `title`, `icon`, `sequence_id`, `for_user`, `module`, `type`, `public`, `is_hidden`, `content`) VALUES ('research-m4-s6a-ws-priv', '2026-12-11 10:00:00.000003', '2026-12-11 10:00:00.000003', 'user_limited@example.com', 'user_limited@example.com', 0, 0, 'research-m4-s6a-ws-priv', 'Catatan Pribadi', 'lock', 92, 'user_limited@example.com', 'Private', 'Workspace', 0, 0, '[]');
 INSERT INTO `tabWorkspace` (`name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, `label`, `title`, `icon`, `sequence_id`, `for_user`, `module`, `type`, `public`, `is_hidden`, `content`) VALUES ('research-m4-s6a-ws-perm', '2026-12-11 10:00:00.000004', '2026-12-11 10:00:00.000004', 'user_perm@example.com', 'user_perm@example.com', 0, 0, 'research-m4-s6a-ws-perm', 'Ruang Geo Perm', 'map', 93, 'user_perm@example.com', 'Geo', 'Workspace', 0, 0, '[]');
 -- 2. Modul `Private` (`get_navigable_modules` mempertahankannya; `resolve_private_sidebar`: tidak pernah dibuang, ikon
---    `user`, basis terhitung kosong menjadi computed: 1).
+--    `user`, basis terhitung kosong menjadi computed: 1). Fixture v4 sudah punya baris `Private` (`app_name` NULL,
+--    dibuat workspace privat user_limited, seed.py:seed_v4_navigation); baris itu diganti supaya varian sama dengan
+--    rekaman v3 (G1).
+DELETE FROM `tabModule Def` WHERE `name` = 'Private';
 INSERT INTO `tabModule Def` (`name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, `module_name`, `app_name`, `custom`) VALUES ('Private', '2026-12-11 10:00:00.000005', '2026-12-11 10:00:00.000005', 'Administrator', 'Administrator', 0, 0, 'Private', 'frappe', 1);
 -- 3. Item `hidden` (`filter_sidebar_items` lalu dibuang `resolve_sidebar`): User Group di shell Users.
 UPDATE `tabSidebar Item` SET `hidden` = 1 WHERE `parenttype` = 'Sidebar' AND `parent` = 'Users' AND `idx` = 4;

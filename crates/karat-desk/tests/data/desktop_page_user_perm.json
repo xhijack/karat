@@ -362,10 +362,10 @@
      "shortcuts": {
       "items": [
        {
-        "name": "23i9esi017",
+        "name": "v5nt4qs96q",
         "owner": "Administrator",
-        "creation": "2026-12-08 11:55:01.040149",
-        "modified": "2026-12-08 11:55:01.040149",
+        "creation": "2026-12-11 19:55:59.144409",
+        "modified": "2026-12-11 19:55:59.144409",
         "modified_by": "Administrator",
         "docstatus": 0,
         "idx": 1,
@@ -495,6 +495,462 @@
           "parentfield": "links",
           "parenttype": "Workspace",
           "doctype": "Workspace Link"
+         }
+        ]
+       }
+      ]
+     },
+     "onboardings": {
+      "items": []
+     },
+     "quick_lists": {
+      "items": []
+     },
+     "number_cards": {
+      "items": []
+     },
+     "custom_blocks": {
+      "items": []
+     }
+    }
+   }
+  },
+  "KT Private-user_limited@example.com": {
+   "status": 403,
+   "body": {
+    "exc_type": "PermissionError"
+   }
+  },
+  "KT Role Workspace": {
+   "status": 200,
+   "body": {
+    "message": {
+     "charts": {
+      "items": []
+     },
+     "shortcuts": {
+      "items": [
+       {
+        "name": "v74aod0tsq",
+        "owner": "Administrator",
+        "creation": "2026-12-01 22:00:03.000003",
+        "modified": "2026-12-01 22:00:03.000003",
+        "modified_by": "Administrator",
+        "docstatus": 0,
+        "idx": 1,
+        "type": "DocType",
+        "link_to": "KT Simple",
+        "url": null,
+        "doc_view": "List",
+        "kanban_board": null,
+        "label": "KT Simple",
+        "icon": null,
+        "restrict_to_domain": null,
+        "report_ref_doctype": null,
+        "stats_filter": null,
+        "color": null,
+        "format": null,
+        "parent": "KT Role Workspace",
+        "parentfield": "shortcuts",
+        "parenttype": "Workspace",
+        "doctype": "Workspace Shortcut"
+       }
+      ]
+     },
+     "cards": {
+      "items": [
+       {
+        "label": "Custom Reports",
+        "links": [
+         {
+          "type": "Link",
+          "link_type": "report",
+          "doctype": "KT Simple",
+          "dependencies": "KT Simple",
+          "is_query_report": 0,
+          "label": "kt4-report-admin",
+          "link_to": "kt4-report-admin",
+          "report_ref_doctype": "KT Simple",
+          "incomplete_dependencies": ""
+         },
+         {
+          "type": "Link",
+          "link_type": "report",
+          "doctype": "KT Simple",
+          "dependencies": "KT Simple",
+          "is_query_report": 0,
+          "label": "kt4-report-limited",
+          "link_to": "kt4-report-limited",
+          "report_ref_doctype": "KT Simple",
+          "incomplete_dependencies": ""
+         },
+         {
+          "type": "Link",
+          "link_type": "report",
+          "doctype": "KT Simple",
+          "dependencies": "KT Simple",
+          "is_query_report": 0,
+          "label": "kt4-report-norole",
+          "link_to": "kt4-report-norole",
+          "report_ref_doctype": "KT Simple",
+          "incomplete_dependencies": ""
+         }
+        ]
+       }
+      ]
+     },
+     "onboardings": {
+      "items": []
+     },
+     "quick_lists": {
+      "items": []
+     },
+     "number_cards": {
+      "items": []
+     },
+     "custom_blocks": {
+      "items": []
+     }
+    }
+   }
+  },
+  "KT Workspace": {
+   "status": 200,
+   "body": {
+    "message": {
+     "charts": {
+      "items": []
+     },
+     "shortcuts": {
+      "items": [
+       {
+        "name": "v74asoip4l",
+        "owner": "Administrator",
+        "creation": "2026-12-01 22:00:01.000001",
+        "modified": "2026-12-01 22:00:01.000001",
+        "modified_by": "Administrator",
+        "docstatus": 0,
+        "idx": 1,
+        "type": "DocType",
+        "link_to": "KT Simple",
+        "url": null,
+        "doc_view": "List",
+        "kanban_board": null,
+        "label": "KT Simple",
+        "icon": null,
+        "restrict_to_domain": null,
+        "report_ref_doctype": null,
+        "stats_filter": "{\"status\": \"Open\"}",
+        "color": "Blue",
+        "format": "{} Open",
+        "parent": "KT Workspace",
+        "parentfield": "shortcuts",
+        "parenttype": "Workspace",
+        "doctype": "Workspace Shortcut"
+       },
+       {
+        "name": "v74l0bjtu4",
+        "owner": "Administrator",
+        "creation": "2026-12-01 22:00:01.000001",
+        "modified": "2026-12-01 22:00:01.000001",
+        "modified_by": "Administrator",
+        "docstatus": 0,
+        "idx": 2,
+        "type": "DocType",
+        "link_to": "KT Submittable",
+        "url": null,
+        "doc_view": "List",
+        "kanban_board": null,
+        "label": "KT Submittable",
+        "icon": null,
+        "restrict_to_domain": null,
+        "report_ref_doctype": null,
+        "stats_filter": null,
+        "color": null,
+        "format": null,
+        "parent": "KT Workspace",
+        "parentfield": "shortcuts",
+        "parenttype": "Workspace",
+        "doctype": "Workspace Shortcut"
+       }
+      ]
+     },
+     "cards": {
+      "items": [
+       {
+        "name": "v742p4dok0",
+        "owner": "Administrator",
+        "creation": "2026-12-01 22:00:01.000001",
+        "modified": "2026-12-01 22:00:01.000001",
+        "modified_by": "Administrator",
+        "docstatus": 0,
+        "idx": 1,
+        "type": "Card Break",
+        "label": "KT Cards",
+        "icon": null,
+        "description": null,
+        "hidden": 0,
+        "link_type": "DocType",
+        "link_to": null,
+        "report_ref_doctype": null,
+        "dependencies": null,
+        "only_for": null,
+        "onboard": 0,
+        "is_query_report": 0,
+        "link_count": 0,
+        "parent": "KT Workspace",
+        "parentfield": "links",
+        "parenttype": "Workspace",
+        "doctype": "Workspace Link",
+        "links": [
+         {
+          "name": "v74qmhgmjc",
+          "owner": "Administrator",
+          "creation": "2026-12-01 22:00:01.000001",
+          "modified": "2026-12-01 22:00:01.000001",
+          "modified_by": "Administrator",
+          "docstatus": 0,
+          "idx": 2,
+          "type": "Link",
+          "label": "KT Simple",
+          "icon": null,
+          "description": null,
+          "hidden": 0,
+          "link_type": "DocType",
+          "link_to": "KT Simple",
+          "report_ref_doctype": null,
+          "dependencies": null,
+          "only_for": null,
+          "onboard": 1,
+          "is_query_report": 0,
+          "link_count": 0,
+          "parent": "KT Workspace",
+          "parentfield": "links",
+          "parenttype": "Workspace",
+          "doctype": "Workspace Link"
+         },
+         {
+          "name": "v74u9c4rdt",
+          "owner": "Administrator",
+          "creation": "2026-12-01 22:00:01.000001",
+          "modified": "2026-12-01 22:00:01.000001",
+          "modified_by": "Administrator",
+          "docstatus": 0,
+          "idx": 3,
+          "type": "Link",
+          "label": "KT Parent",
+          "icon": null,
+          "description": null,
+          "hidden": 0,
+          "link_type": "DocType",
+          "link_to": "KT Parent",
+          "report_ref_doctype": null,
+          "dependencies": "KT Simple",
+          "only_for": null,
+          "onboard": 0,
+          "is_query_report": 0,
+          "link_count": 0,
+          "parent": "KT Workspace",
+          "parentfield": "links",
+          "parenttype": "Workspace",
+          "doctype": "Workspace Link",
+          "incomplete_dependencies": ""
+         },
+         {
+          "name": "v74o82lnef",
+          "owner": "Administrator",
+          "creation": "2026-12-01 22:00:01.000001",
+          "modified": "2026-12-01 22:00:01.000001",
+          "modified_by": "Administrator",
+          "docstatus": 0,
+          "idx": 5,
+          "type": "Link",
+          "label": "kt4-report-admin",
+          "icon": null,
+          "description": null,
+          "hidden": 0,
+          "link_type": "Report",
+          "link_to": "kt4-report-admin",
+          "report_ref_doctype": "KT Simple",
+          "dependencies": null,
+          "only_for": null,
+          "onboard": 0,
+          "is_query_report": 0,
+          "link_count": 0,
+          "parent": "KT Workspace",
+          "parentfield": "links",
+          "parenttype": "Workspace",
+          "doctype": "Workspace Link"
+         }
+        ]
+       },
+       {
+        "label": "Custom Reports",
+        "links": [
+         {
+          "type": "Link",
+          "link_type": "report",
+          "doctype": "KT Simple",
+          "dependencies": "KT Simple",
+          "is_query_report": 0,
+          "label": "kt4-report-admin",
+          "link_to": "kt4-report-admin",
+          "report_ref_doctype": "KT Simple",
+          "incomplete_dependencies": ""
+         },
+         {
+          "type": "Link",
+          "link_type": "report",
+          "doctype": "KT Simple",
+          "dependencies": "KT Simple",
+          "is_query_report": 0,
+          "label": "kt4-report-limited",
+          "link_to": "kt4-report-limited",
+          "report_ref_doctype": "KT Simple",
+          "incomplete_dependencies": ""
+         },
+         {
+          "type": "Link",
+          "link_type": "report",
+          "doctype": "KT Simple",
+          "dependencies": "KT Simple",
+          "is_query_report": 0,
+          "label": "kt4-report-norole",
+          "link_to": "kt4-report-norole",
+          "report_ref_doctype": "KT Simple",
+          "incomplete_dependencies": ""
+         }
+        ]
+       }
+      ]
+     },
+     "onboardings": {
+      "items": []
+     },
+     "quick_lists": {
+      "items": [
+       {
+        "name": "v74dbafe0p",
+        "owner": "Administrator",
+        "creation": "2026-12-01 22:00:01.000001",
+        "modified": "2026-12-01 22:00:01.000001",
+        "modified_by": "Administrator",
+        "docstatus": 0,
+        "idx": 1,
+        "document_type": "KT Simple",
+        "label": "KT Simple Terbuka",
+        "quick_list_filter": "[[\"KT Simple\",\"status\",\"=\",\"Open\",false]]",
+        "parent": "KT Workspace",
+        "parentfield": "quick_lists",
+        "parenttype": "Workspace",
+        "doctype": "Workspace Quick List"
+       }
+      ]
+     },
+     "number_cards": {
+      "items": [
+       {
+        "name": "v740ul225m",
+        "owner": "Administrator",
+        "creation": "2026-12-01 22:00:01.000001",
+        "modified": "2026-12-01 22:00:01.000001",
+        "modified_by": "Administrator",
+        "docstatus": 0,
+        "idx": 1,
+        "number_card_name": "kt4-card-simple",
+        "label": "kt4-card-simple",
+        "parent": "KT Workspace",
+        "parentfield": "number_cards",
+        "parenttype": "Workspace",
+        "doctype": "Workspace Number Card"
+       }
+      ]
+     },
+     "custom_blocks": {
+      "items": [
+       {
+        "name": "v74fmne1ob",
+        "owner": "Administrator",
+        "creation": "2026-12-01 22:00:01.000001",
+        "modified": "2026-12-01 22:00:01.000001",
+        "modified_by": "Administrator",
+        "docstatus": 0,
+        "idx": 1,
+        "custom_block_name": "kt4-html-user",
+        "label": "kt4-html-user",
+        "parent": "KT Workspace",
+        "parentfield": "custom_blocks",
+        "parenttype": "Workspace",
+        "doctype": "Workspace Custom Block"
+       }
+      ]
+     }
+    }
+   }
+  },
+  "KT Workspace Charts": {
+   "status": 200,
+   "body": {
+    "message": {
+     "charts": {
+      "items": [
+       {
+        "name": "v74mk2k47l",
+        "owner": "Administrator",
+        "creation": "2026-12-01 22:00:02.000002",
+        "modified": "2026-12-01 22:00:02.000002",
+        "modified_by": "Administrator",
+        "docstatus": 0,
+        "idx": 1,
+        "chart_name": "kt4-chart-simple",
+        "label": "kt4-chart-simple",
+        "parent": "KT Workspace Charts",
+        "parentfield": "charts",
+        "parenttype": "Workspace",
+        "doctype": "Workspace Chart"
+       }
+      ]
+     },
+     "shortcuts": {
+      "items": []
+     },
+     "cards": {
+      "items": [
+       {
+        "label": "Custom Reports",
+        "links": [
+         {
+          "type": "Link",
+          "link_type": "report",
+          "doctype": "KT Simple",
+          "dependencies": "KT Simple",
+          "is_query_report": 0,
+          "label": "kt4-report-admin",
+          "link_to": "kt4-report-admin",
+          "report_ref_doctype": "KT Simple",
+          "incomplete_dependencies": ""
+         },
+         {
+          "type": "Link",
+          "link_type": "report",
+          "doctype": "KT Simple",
+          "dependencies": "KT Simple",
+          "is_query_report": 0,
+          "label": "kt4-report-limited",
+          "link_to": "kt4-report-limited",
+          "report_ref_doctype": "KT Simple",
+          "incomplete_dependencies": ""
+         },
+         {
+          "type": "Link",
+          "link_type": "report",
+          "doctype": "KT Simple",
+          "dependencies": "KT Simple",
+          "is_query_report": 0,
+          "label": "kt4-report-norole",
+          "link_to": "kt4-report-norole",
+          "report_ref_doctype": "KT Simple",
+          "incomplete_dependencies": ""
          }
         ]
        }

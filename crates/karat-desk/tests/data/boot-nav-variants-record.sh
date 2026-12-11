@@ -105,7 +105,8 @@ finally:
     frappe.cache.hdel("sidebar_computed_base", "Private")
     after = state()
     frappe.destroy()
-    if after != before or any(before[:5]):
+    # Modul `Private` sudah ada di fixture v4 (seed_v4_navigation), jadi hanya baris research-m4-s6a-* yang wajib 0.
+    if after != before or any(before[:4]):
         sys.stderr.write(f"rollback tidak bersih: sebelum {before}, sesudah {after}\n")
         sys.exit(1)
 

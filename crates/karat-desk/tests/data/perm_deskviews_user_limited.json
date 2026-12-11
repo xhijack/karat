@@ -45,7 +45,29 @@
     "system_page": 1
    }
   },
-  "allowed_reports": {},
+  "allowed_reports": {
+   "kt4-report-norole": {
+    "modified": "2026-12-01 21:00:24.000024",
+    "title": "kt4-report-norole",
+    "ref_doctype": "KT Simple",
+    "module": "Karat Fixtures",
+    "report_type": "Report Builder"
+   },
+   "kt4-report-admin": {
+    "modified": "2026-12-01 21:00:21.000021",
+    "title": "kt4-report-admin",
+    "module": "Karat Fixtures",
+    "ref_doctype": "KT Simple",
+    "report_type": "Report Builder"
+   },
+   "kt4-report-limited": {
+    "modified": "2026-12-01 21:00:22.000022",
+    "title": "kt4-report-limited",
+    "module": "Karat Fixtures",
+    "ref_doctype": "KT Simple",
+    "report_type": "Report Builder"
+   }
+  },
   "workspaces": {
    "pages": [
     {
@@ -66,6 +88,27 @@
      "link_to": null,
      "external_link": null,
      "label": "Build",
+     "app": "frappe"
+    },
+    {
+     "name": "Email",
+     "title": "Email",
+     "for_user": "",
+     "parent_page": null,
+     "content": "[]",
+     "public": 1,
+     "module": "Email",
+     "icon": "mail-open",
+     "indicator_color": "green",
+     "is_hidden": 0,
+     "sequence_id": 2.0,
+     "standard": 1,
+     "type": "Workspace",
+     "link_type": "DocType",
+     "link_to": null,
+     "external_link": null,
+     "is_customized": true,
+     "label": "Email",
      "app": "frappe"
     },
     {
@@ -129,26 +172,6 @@
      "app": "frappe"
     },
     {
-     "name": "Printing",
-     "title": "Printing",
-     "for_user": "",
-     "parent_page": null,
-     "content": "[]",
-     "public": 1,
-     "module": "Printing",
-     "icon": "printer",
-     "indicator_color": "green",
-     "is_hidden": 0,
-     "sequence_id": 53.0,
-     "standard": 1,
-     "type": "Workspace",
-     "link_type": "DocType",
-     "link_to": null,
-     "external_link": null,
-     "label": "Printing",
-     "app": "frappe"
-    },
-    {
      "name": "System",
      "title": "System",
      "for_user": "",
@@ -169,29 +192,94 @@
      "app": "frappe"
     },
     {
-     "name": "Email",
-     "title": "Email",
-     "for_user": "",
+     "name": "KT Workspace",
+     "title": "KT Workspace",
+     "for_user": null,
      "parent_page": null,
-     "content": "[]",
+     "content": "[{\"data\": {\"col\": 12, \"text\": \"KT Workspace\"}, \"id\": \"kt4w000001\", \"type\": \"header\"}, {\"data\": {\"col\": 3, \"shortcut_name\": \"KT Simple\"}, \"id\": \"kt4w000002\", \"type\": \"shortcut\"}, {\"data\": {\"col\": 3, \"shortcut_name\": \"KT Submittable\"}, \"id\": \"kt4w000003\", \"type\": \"shortcut\"}, {\"data\": {\"col\": 3, \"shortcut_name\": \"DocType\"}, \"id\": \"kt4w000004\", \"type\": \"shortcut\"}, {\"data\": {\"col\": 12}, \"id\": \"kt4w000005\", \"type\": \"spacer\"}, {\"data\": {\"card_name\": \"KT Cards\", \"col\": 4}, \"id\": \"kt4w000006\", \"type\": \"card\"}, {\"data\": {\"col\": 4, \"quick_list_name\": \"KT Simple Terbuka\"}, \"id\": \"kt4w000007\", \"type\": \"quick_list\"}, {\"data\": {\"col\": 4, \"number_card_name\": \"kt4-card-simple\"}, \"id\": \"kt4w000008\", \"type\": \"number_card\"}, {\"data\": {\"col\": 4, \"number_card_name\": \"kt4-card-errorlog\"}, \"id\": \"kt4w000009\", \"type\": \"number_card\"}, {\"data\": {\"col\": 6, \"custom_block_name\": \"kt4-html-user\"}, \"id\": \"kt4w000010\", \"type\": \"custom_block\"}, {\"data\": {\"col\": 6, \"custom_block_name\": \"kt4-html-admin\"}, \"id\": \"kt4w000011\", \"type\": \"custom_block\"}]",
      "public": 1,
-     "module": "Email",
-     "icon": "mail",
+     "module": "Karat Fixtures",
+     "icon": "box",
      "indicator_color": "green",
      "is_hidden": 0,
-     "sequence_id": 56.0,
-     "standard": 1,
+     "sequence_id": 60.0,
+     "standard": 0,
      "type": "Workspace",
      "link_type": "DocType",
      "link_to": null,
      "external_link": null,
-     "label": "Email",
-     "app": "frappe"
+     "label": "KT Workspace",
+     "app": "karat_fixtures"
+    },
+    {
+     "name": "KT Workspace Charts",
+     "title": "KT Workspace Charts",
+     "for_user": null,
+     "parent_page": null,
+     "content": "[{\"data\": {\"chart_name\": \"kt4-chart-simple\", \"col\": 6}, \"id\": \"kt4w000001\", \"type\": \"chart\"}, {\"data\": {\"chart_name\": \"kt4-chart-errorlog\", \"col\": 6}, \"id\": \"kt4w000002\", \"type\": \"chart\"}]",
+     "public": 1,
+     "module": "Karat Fixtures",
+     "icon": "chart-line",
+     "indicator_color": "green",
+     "is_hidden": 0,
+     "sequence_id": 61.0,
+     "standard": 0,
+     "type": "Workspace",
+     "link_type": "DocType",
+     "link_to": null,
+     "external_link": null,
+     "label": "KT Workspace Charts",
+     "app": "karat_fixtures"
+    },
+    {
+     "name": "KT Role Workspace",
+     "title": "KT Role Workspace",
+     "for_user": null,
+     "parent_page": null,
+     "content": "[{\"data\": {\"col\": 4, \"shortcut_name\": \"KT Simple\"}, \"id\": \"kt4w000001\", \"type\": \"shortcut\"}]",
+     "public": 1,
+     "module": "Karat Fixtures",
+     "icon": "users",
+     "indicator_color": "green",
+     "is_hidden": 0,
+     "sequence_id": 62.0,
+     "standard": 0,
+     "type": "Workspace",
+     "link_type": "DocType",
+     "link_to": null,
+     "external_link": null,
+     "label": "KT Role Workspace",
+     "app": "karat_fixtures"
+    },
+    {
+     "name": "KT Private-user_limited@example.com",
+     "title": "KT Private",
+     "for_user": "user_limited@example.com",
+     "parent_page": null,
+     "content": "[{\"data\": {\"col\": 4, \"shortcut_name\": \"KT Simple\"}, \"id\": \"kt4w000001\", \"type\": \"shortcut\"}]",
+     "public": 0,
+     "module": "Karat Fixtures",
+     "icon": "lock",
+     "indicator_color": "green",
+     "is_hidden": 0,
+     "sequence_id": 63.0,
+     "standard": 0,
+     "type": "Workspace",
+     "link_type": "DocType",
+     "link_to": null,
+     "external_link": null,
+     "label": "KT Private-user_limited@example.com",
+     "app": "karat_fixtures"
     }
    ],
    "has_access": false,
    "has_create_access": true
   },
-  "dashboards": []
+  "dashboards": [
+   {
+    "name": "kt4-dashboard",
+    "module": "Karat Fixtures"
+   }
+  ]
  }
 }

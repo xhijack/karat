@@ -123,9 +123,26 @@ async fn desktop_page_sama_dengan_korpus() {
         };
         assert!(!pages.is_empty());
         for (name, exp) in pages {
-            assert_eq!(exp["status"], json!(200), "{file} {name}");
             let page = json!({"name": name, "title": name, "public": 1});
-            let got = desktop_page::desktop_page(&mut ctx, &page).await.unwrap();
+            let got = desktop_page::desktop_page(&mut ctx, &page).await;
+            if exp["status"] != json!(200) {
+                // Workspace privat user lain (fixture v4 `KT Private-user_limited@example.com` untuk user_perm):
+                // `desktop.py:get_desktop_page` -> `workspace.py:has_permission` False -> `frappe.throw(...,
+                // PermissionError)`; korpus merekam status dan `exc_type`.
+                let err = got.expect_err(&format!("{file} {name}: oracle {}", exp["status"]));
+                assert_eq!(
+                    json!(err.http_status_code()),
+                    exp["status"],
+                    "{file} {name}"
+                );
+                assert_eq!(
+                    json!(err.exc.name()),
+                    exp["body"]["exc_type"],
+                    "{file} {name}"
+                );
+                continue;
+            }
+            let got = got.unwrap();
             if let Some(d) = first_diff(&format!("{file}/{name}"), &exp["body"]["message"], &got) {
                 panic!("{d}");
             }
