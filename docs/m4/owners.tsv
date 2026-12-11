@@ -47,6 +47,7 @@ S1	crates/karat-perm/src/hooks/mod.rs	registrasi dan fallback D-4
 S1	crates/karat-perm/src/hooks/core.rs	hook M2/M3: User, Notification Log, Kanban Board, ToDo, Note
 S1	crates/karat-cli/tests/stub_registry.rs	aturan 5 Permanen (SPEC.md:73|74|460) (gel. 1)
 S1	crates/karat-doc/src/shadow.rs	K32 L1a-3 __json__
+S1	crates/karat-desk/src/client_write.rs	hanya titik panggil shadow::json_handler di copy_read_dict (K32 L1a-3); ditambah S1 dengan izin orchestrator
 S1	scenarios/write/api/review_shadow_json_key.yaml
 
 # --- S2 Fixture v4, pemulihan berkas, kunci oracle, prosedur jendela G1 ---
