@@ -1,0 +1,58 @@
+# `getpage` untuk nama workspace/modul yang bukan Page (S5a, boot.md 7.5 dan jebakan 11). `views/pageview.js` meminta
+# `frappe.desk.desk_page.getpage` untuk rute `/desk/<x>` yang tidak dikenali sebagai workspace, sehingga rute modul
+# (`/desk/users`, `/desk/karat-fixtures`) dan workspace (`/desk/build`) sampai ke `desk_page.py:get`:
+# `frappe.get_doc("Page", name)` gagal `DoesNotExistError(doctype="Page")`. `app.py:handle_exception` dibungkus
+# `permissions.py:handle_does_not_exist_error`: Administrator menerima 404 "Page <x> not found", user tanpa read
+# DocType Page (user_limited, user_perm) menerima 403 `check_doctype_permission`. Hanya membaca.
+name: desk/getpage_workspace_routes
+as: Administrator
+milestone: M4
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: users Administrator (404)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desk_page.getpage
+      query: { name: users }
+    expect_same: [status, body]
+
+  - name: karat-fixtures Administrator (404)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desk_page.getpage
+      query: { name: karat-fixtures }
+    expect_same: [status, body]
+
+  - name: build Administrator (404)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desk_page.getpage
+      query: { name: build }
+    expect_same: [status, body]
+
+  - name: users user_limited (403)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desk_page.getpage
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+      query: { name: users }
+    expect_same: [status, body]
+
+  - name: karat-fixtures user_limited (403)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desk_page.getpage
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+      query: { name: karat-fixtures }
+    expect_same: [status, body]
+
+  - name: build user_perm (403)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desk_page.getpage
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
+      query: { name: build }
+    expect_same: [status, body]

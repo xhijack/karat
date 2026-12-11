@@ -1,0 +1,58 @@
+# `frappe.desk.desk_page.getpage name=desktop` untuk tiga user Desk dan Guest (S5a N6, boot.md 2.10, W10). Page
+# `desktop` satu-satunya page frappe bertanda `<!-- jinja -->`: `core/doctype/page/page.py:Page.load_assets` memanggil
+# `desk/page/desktop/desktop.py:get_context` (brand_logo dari Navbar Settings atau hook `app_logo_url`,
+# `show_search_bar` dari `User.search_bar` user sesi, `desktop_layout` hanya untuk Desktop Icons) lalu
+# `utils/jinja.py:render_template` (`DebugUndefined`, escape MarkupSafe) dan `bundler.py:html_to_js_template` per file.
+# Konteks berbeda per user lewat `search_bar`, jadi render Jinja Karat diuji untuk ketiga user. Guest tidak punya role
+# `All` (Has Role page desktop), jadi ditolak sebelum `get_context`. Hanya membaca.
+name: desk/getpage_desktop_users
+as: Administrator
+milestone: M4
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: desktop Administrator
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desk_page.getpage
+      query: { name: desktop, _: "1796610073855" }
+    expect_same: [status, headers.content-type, body]
+    # K21 (pola K12): urutan dua template (desktop, desktop_icons) dari os.listdir dikanonikkan.
+    listdir_order: [{ path: "body.docs[0].script", form: js_templates, source: "core/doctype/page/page.py:Page.load_assets" }]
+
+  - name: desktop user_limited
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desk_page.getpage
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+      query: { name: desktop, _: "1796610073856" }
+    expect_same: [status, headers.content-type, body]
+    listdir_order: [{ path: "body.docs[0].script", form: js_templates, source: "core/doctype/page/page.py:Page.load_assets" }]
+
+  - name: desktop user_perm
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desk_page.getpage
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
+      query: { name: desktop, _: "1796610073857" }
+    expect_same: [status, headers.content-type, body]
+    listdir_order: [{ path: "body.docs[0].script", form: js_templates, source: "core/doctype/page/page.py:Page.load_assets" }]
+
+  - name: desktop POST user_limited
+    request:
+      method: POST
+      path: /api/method/frappe.desk.desk_page.getpage
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+      form: { name: desktop }
+    expect_same: [status, body]
+    listdir_order: [{ path: "body.docs[0].script", form: js_templates, source: "core/doctype/page/page.py:Page.load_assets" }]
+
+  - name: desktop Guest ditolak (role All)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desk_page.getpage
+      headers: { Cookie: "sid=Guest" }
+      query: { name: desktop }
+    expect_same: [status, body]
