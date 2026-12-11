@@ -2,7 +2,7 @@
 name: read/meta/getdoctype_all_1
 as: Administrator
 milestone: M2
-description: "Semua DocType snapshot (355 DocType), bagian 1/4 (89 DocType, `API Request Log`..`Domain Settings`): frappe.desk.form.load.getdoctype (desk/form/load.py:getdoctype → get_meta_bundle, FormMeta.as_dict)."
+description: "Semua DocType snapshot (376 DocType), bagian 1/4 (94 DocType, `API Request Log`..`Email Domain`): frappe.desk.form.load.getdoctype (desk/form/load.py:getdoctype → get_meta_bundle, FormMeta.as_dict)."
 headers: {Accept: application/json, X-Frappe-CMD: "", X-Requested-With: XMLHttpRequest}
 steps:
   - name: API Request Log
@@ -539,4 +539,34 @@ steps:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype
       query: {doctype: Domain Settings}
+    expect_same: [status, body, raw]
+  - name: DuckDB Sync
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: DuckDB Sync}
+    expect_same: [status, body, raw]
+  - name: DuckDB Sync Item
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: DuckDB Sync Item}
+    expect_same: [status, body, raw]
+  - name: Dynamic Link
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Dynamic Link}
+    expect_same: [status, body, raw]
+  - name: Email Account
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Email Account}
+    expect_same: [status, body, raw]
+  - name: Email Domain
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Email Domain}
     expect_same: [status, body, raw]

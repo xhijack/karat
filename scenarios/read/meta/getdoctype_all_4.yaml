@@ -2,9 +2,45 @@
 name: read/meta/getdoctype_all_4
 as: Administrator
 milestone: M2
-description: "Semua DocType snapshot (355 DocType), bagian 4/4 (88 DocType, `Social Link Settings`..`Workspace Sidebar Item`): frappe.desk.form.load.getdoctype (desk/form/load.py:getdoctype → get_meta_bundle, FormMeta.as_dict)."
+description: "Semua DocType snapshot (376 DocType), bagian 4/4 (94 DocType, `Sidebar Allowed Item Type`..`Workspace Sidebar Item`): frappe.desk.form.load.getdoctype (desk/form/load.py:getdoctype → get_meta_bundle, FormMeta.as_dict)."
 headers: {Accept: application/json, X-Frappe-CMD: "", X-Requested-With: XMLHttpRequest}
 steps:
+  - name: Sidebar Allowed Item Type
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Sidebar Allowed Item Type}
+    expect_same: [status, body, raw]
+  - name: Sidebar Item
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Sidebar Item}
+    expect_same: [status, body, raw]
+  - name: Sidebar Item Group
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Sidebar Item Group}
+    expect_same: [status, body, raw]
+  - name: Sidebar Item Group Link
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Sidebar Item Group Link}
+    expect_same: [status, body, raw]
+  - name: Sidebar Item Type
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Sidebar Item Type}
+    expect_same: [status, body, raw]
+  - name: Slack Webhook URL
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Slack Webhook URL}
+    expect_same: [status, body, raw]
   - name: Social Link Settings
     request:
       method: GET

@@ -13,6 +13,10 @@ Flow Knowledge Chunk	autoincrement (sequence `<doctype>_id_seq`)
 KT AutoInc	autoincrement (sequence `<doctype>_id_seq`)
 KT Parent	format ber-# `format:KTP-{#####}` (tabSeries)
 KT Rule	Document Naming Rule `kt-rule-naming`
+KT Rule Col	Document Naming Rule `kt4-dnr-upper`
+KT Rule Comma	Document Naming Rule `kt4-dnr-comma`
+KT Rule Err	Document Naming Rule `kt4-dnr-err`
+KT Rule V4	Document Naming Rule `kt4-dnr-json`; Document Naming Rule `kt4-dnr-repr`; Document Naming Rule `kt4-dnr-table`; Document Naming Rule `kt4-dnr-when`
 KT Series	naming_series: (tabSeries)
 KT Submittable	autoname ber-# `KTS-.#####` (make_autoname, tabSeries)
 SMS Log	autoname ber-# `SYS-SMS-.#####` (make_autoname, tabSeries)

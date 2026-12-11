@@ -2,39 +2,9 @@
 name: read/meta/getdoctype_all_2
 as: Administrator
 milestone: M2
-description: "Semua DocType snapshot (355 DocType), bagian 2/4 (89 DocType, `DuckDB Sync`..`Log Settings`): frappe.desk.form.load.getdoctype (desk/form/load.py:getdoctype → get_meta_bundle, FormMeta.as_dict)."
+description: "Semua DocType snapshot (376 DocType), bagian 2/4 (94 DocType, `Email Flag Queue`..`Kanban Board`): frappe.desk.form.load.getdoctype (desk/form/load.py:getdoctype → get_meta_bundle, FormMeta.as_dict)."
 headers: {Accept: application/json, X-Frappe-CMD: "", X-Requested-With: XMLHttpRequest}
 steps:
-  - name: DuckDB Sync
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: DuckDB Sync}
-    expect_same: [status, body, raw]
-  - name: DuckDB Sync Item
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: DuckDB Sync Item}
-    expect_same: [status, body, raw]
-  - name: Dynamic Link
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: Dynamic Link}
-    expect_same: [status, body, raw]
-  - name: Email Account
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: Email Account}
-    expect_same: [status, body, raw]
-  - name: Email Domain
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: Email Domain}
-    expect_same: [status, body, raw]
   - name: Email Flag Queue
     request:
       method: GET
@@ -335,6 +305,24 @@ steps:
       path: /api/method/frappe.desk.form.load.getdoctype
       query: {doctype: Integration Request}
     expect_same: [status, body, raw]
+  - name: KT Attach
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Attach}
+    expect_same: [status, body, raw]
+  - name: KT Attach Public
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Attach Public}
+    expect_same: [status, body, raw]
+  - name: KT Attach Row
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Attach Row}
+    expect_same: [status, body, raw]
   - name: KT AutoInc
     request:
       method: GET
@@ -359,11 +347,35 @@ steps:
       path: /api/method/frappe.desk.form.load.getdoctype
       query: {doctype: KT Format}
     expect_same: [status, body, raw]
+  - name: KT Json Name
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Json Name}
+    expect_same: [status, body, raw]
+  - name: KT Link V4
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Link V4}
+    expect_same: [status, body, raw]
+  - name: KT Link V4 Row
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Link V4 Row}
+    expect_same: [status, body, raw]
   - name: KT Owned
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype
       query: {doctype: KT Owned}
+    expect_same: [status, body, raw]
+  - name: KT Owned Export
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Owned Export}
     expect_same: [status, body, raw]
   - name: KT Parent
     request:
@@ -377,6 +389,12 @@ steps:
       path: /api/method/frappe.desk.form.load.getdoctype
       query: {doctype: KT Public}
     expect_same: [status, body, raw]
+  - name: KT Read Only
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Read Only}
+    expect_same: [status, body, raw]
   - name: KT Ref Doc
     request:
       method: GET
@@ -389,11 +407,53 @@ steps:
       path: /api/method/frappe.desk.form.load.getdoctype
       query: {doctype: KT Ref Doc Item}
     expect_same: [status, body, raw]
+  - name: KT Restricted
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Restricted}
+    expect_same: [status, body, raw]
   - name: KT Rule
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype
       query: {doctype: KT Rule}
+    expect_same: [status, body, raw]
+  - name: KT Rule Col
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Rule Col}
+    expect_same: [status, body, raw]
+  - name: KT Rule Comma
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Rule Comma}
+    expect_same: [status, body, raw]
+  - name: KT Rule Err
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Rule Err}
+    expect_same: [status, body, raw]
+  - name: KT Rule V4
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Rule V4}
+    expect_same: [status, body, raw]
+  - name: KT Search Parent
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Search Parent}
+    expect_same: [status, body, raw]
+  - name: KT Search Row
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Search Row}
     expect_same: [status, body, raw]
   - name: KT Series
     request:
@@ -413,11 +473,41 @@ steps:
       path: /api/method/frappe.desk.form.load.getdoctype
       query: {doctype: KT Single}
     expect_same: [status, body, raw]
+  - name: KT Single V4
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Single V4}
+    expect_same: [status, body, raw]
+  - name: KT Sub Hash
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Sub Hash}
+    expect_same: [status, body, raw]
+  - name: KT Sub NoSubmit
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Sub NoSubmit}
+    expect_same: [status, body, raw]
   - name: KT Submittable
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype
       query: {doctype: KT Submittable}
+    expect_same: [status, body, raw]
+  - name: KT Time Parent
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Time Parent}
+    expect_same: [status, body, raw]
+  - name: KT Time Row
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Time Row}
     expect_same: [status, body, raw]
   - name: KT Titled
     request:
@@ -449,6 +539,12 @@ steps:
       path: /api/method/frappe.desk.form.load.getdoctype
       query: {doctype: KT UUID}
     expect_same: [status, body, raw]
+  - name: KT V4 Misc
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT V4 Misc}
+    expect_same: [status, body, raw]
   - name: KT Validate
     request:
       method: GET
@@ -472,70 +568,4 @@ steps:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype
       query: {doctype: Kanban Board}
-    expect_same: [status, body, raw]
-  - name: Kanban Board Column
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: Kanban Board Column}
-    expect_same: [status, body, raw]
-  - name: Kanban Board Field
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: Kanban Board Field}
-    expect_same: [status, body, raw]
-  - name: Kanban Board Group Field
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: Kanban Board Group Field}
-    expect_same: [status, body, raw]
-  - name: LDAP Group Mapping
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: LDAP Group Mapping}
-    expect_same: [status, body, raw]
-  - name: LDAP Settings
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: LDAP Settings}
-    expect_same: [status, body, raw]
-  - name: Language
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: Language}
-    expect_same: [status, body, raw]
-  - name: Letter Head
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: Letter Head}
-    expect_same: [status, body, raw]
-  - name: List Filter
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: List Filter}
-    expect_same: [status, body, raw]
-  - name: List View Settings
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: List View Settings}
-    expect_same: [status, body, raw]
-  - name: Log Setting User
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: Log Setting User}
-    expect_same: [status, body, raw]
-  - name: Log Settings
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: Log Settings}
     expect_same: [status, body, raw]

@@ -2,9 +2,75 @@
 name: read/meta/getdoctype_all_3
 as: Administrator
 milestone: M2
-description: "Semua DocType snapshot (355 DocType), bagian 3/4 (89 DocType, `Logs To Clear`..`Slack Webhook URL`): frappe.desk.form.load.getdoctype (desk/form/load.py:getdoctype → get_meta_bundle, FormMeta.as_dict)."
+description: "Semua DocType snapshot (376 DocType), bagian 3/4 (94 DocType, `Kanban Board Column`..`Sidebar`): frappe.desk.form.load.getdoctype (desk/form/load.py:getdoctype → get_meta_bundle, FormMeta.as_dict)."
 headers: {Accept: application/json, X-Frappe-CMD: "", X-Requested-With: XMLHttpRequest}
 steps:
+  - name: Kanban Board Column
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Kanban Board Column}
+    expect_same: [status, body, raw]
+  - name: Kanban Board Field
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Kanban Board Field}
+    expect_same: [status, body, raw]
+  - name: Kanban Board Group Field
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Kanban Board Group Field}
+    expect_same: [status, body, raw]
+  - name: LDAP Group Mapping
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: LDAP Group Mapping}
+    expect_same: [status, body, raw]
+  - name: LDAP Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: LDAP Settings}
+    expect_same: [status, body, raw]
+  - name: Language
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Language}
+    expect_same: [status, body, raw]
+  - name: Letter Head
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Letter Head}
+    expect_same: [status, body, raw]
+  - name: List Filter
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: List Filter}
+    expect_same: [status, body, raw]
+  - name: List View Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: List View Settings}
+    expect_same: [status, body, raw]
+  - name: Log Setting User
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Log Setting User}
+    expect_same: [status, body, raw]
+  - name: Log Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Log Settings}
+    expect_same: [status, body, raw]
   - name: Logs To Clear
     request:
       method: GET
@@ -502,40 +568,4 @@ steps:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype
       query: {doctype: Sidebar}
-    expect_same: [status, body, raw]
-  - name: Sidebar Allowed Item Type
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: Sidebar Allowed Item Type}
-    expect_same: [status, body, raw]
-  - name: Sidebar Item
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: Sidebar Item}
-    expect_same: [status, body, raw]
-  - name: Sidebar Item Group
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: Sidebar Item Group}
-    expect_same: [status, body, raw]
-  - name: Sidebar Item Group Link
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: Sidebar Item Group Link}
-    expect_same: [status, body, raw]
-  - name: Sidebar Item Type
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: Sidebar Item Type}
-    expect_same: [status, body, raw]
-  - name: Slack Webhook URL
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: Slack Webhook URL}
     expect_same: [status, body, raw]

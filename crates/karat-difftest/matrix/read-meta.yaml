@@ -9,8 +9,8 @@
 #   DocType ber-links dipisah ke meta_v2_links: langkah ketat kecuali key `added` di baris links yang dibuang dari
 #   kedua sisi lewat `ignore` (DEV-22, juga pada self-check); sisanya meta_v2_all ketat tanpa ignore.
 #
-# `doctypes` = semua baris tabDocType snapshot v3 (fixtures/snapshot.sql.gz), urut code point. Bila snapshot berubah,
-# bangun ulang daftar dari DB yang dipulihkan: SELECT name FROM tabDocType (lalu urutkan).
+# `doctypes` = semua baris tabDocType snapshot v4 (fixtures/snapshot.sql.gz, G1), urut code point. Bila snapshot
+# berubah, bangun ulang daftar dari DB yang dipulihkan: SELECT name FROM tabDocType (lalu urutkan).
 kind: meta
 out: read/meta
 milestone: M2
@@ -206,25 +206,46 @@ doctypes:
   - Installed Application
   - Installed Applications
   - Integration Request
+  - KT Attach
+  - KT Attach Public
+  - KT Attach Row
   - KT AutoInc
   - KT Child
   - KT Disable
   - KT Format
+  - KT Json Name
+  - KT Link V4
+  - KT Link V4 Row
   - KT Owned
+  - KT Owned Export
   - KT Parent
   - KT Public
+  - KT Read Only
   - KT Ref Doc
   - KT Ref Doc Item
+  - KT Restricted
   - KT Rule
+  - KT Rule Col
+  - KT Rule Comma
+  - KT Rule Err
+  - KT Rule V4
+  - KT Search Parent
+  - KT Search Row
   - KT Series
   - KT Simple
   - KT Single
+  - KT Single V4
+  - KT Sub Hash
+  - KT Sub NoSubmit
   - KT Submittable
+  - KT Time Parent
+  - KT Time Row
   - KT Titled
   - KT Tree
   - KT Types
   - KT Types Tag
   - KT UUID
+  - KT V4 Misc
   - KT Validate
   - KT Validate Row
   - KT Validate Tag

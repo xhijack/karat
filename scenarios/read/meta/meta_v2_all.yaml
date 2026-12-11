@@ -2,7 +2,7 @@
 name: read/meta/meta_v2_all
 as: Administrator
 milestone: M2
-description: "Semua DocType snapshot (355 DocType), tanpa kelompok `links`, bagian 1/1 (338 DocType, `API Request Log`..`Workspace Sidebar Item`): GET /api/v2/doctype/<dt>/meta (api/v2.py:get_meta → Meta.as_dict(no_nulls=True))."
+description: "Semua DocType snapshot (376 DocType), tanpa kelompok `links`, bagian 1/1 (359 DocType, `API Request Log`..`Workspace Sidebar Item`): GET /api/v2/doctype/<dt>/meta (api/v2.py:get_meta → Meta.as_dict(no_nulls=True))."
 headers: {Accept: application/json, X-Frappe-CMD: "", X-Requested-With: XMLHttpRequest}
 steps:
   - name: API Request Log
@@ -690,6 +690,21 @@ steps:
       method: GET
       path: "/api/v2/doctype/Integration%20Request/meta"
     expect_same: [status, body, raw]
+  - name: KT Attach
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Attach/meta"
+    expect_same: [status, body, raw]
+  - name: KT Attach Public
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Attach%20Public/meta"
+    expect_same: [status, body, raw]
+  - name: KT Attach Row
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Attach%20Row/meta"
+    expect_same: [status, body, raw]
   - name: KT AutoInc
     request:
       method: GET
@@ -710,10 +725,30 @@ steps:
       method: GET
       path: "/api/v2/doctype/KT%20Format/meta"
     expect_same: [status, body, raw]
+  - name: KT Json Name
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Json%20Name/meta"
+    expect_same: [status, body, raw]
+  - name: KT Link V4
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Link%20V4/meta"
+    expect_same: [status, body, raw]
+  - name: KT Link V4 Row
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Link%20V4%20Row/meta"
+    expect_same: [status, body, raw]
   - name: KT Owned
     request:
       method: GET
       path: "/api/v2/doctype/KT%20Owned/meta"
+    expect_same: [status, body, raw]
+  - name: KT Owned Export
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Owned%20Export/meta"
     expect_same: [status, body, raw]
   - name: KT Parent
     request:
@@ -725,6 +760,11 @@ steps:
       method: GET
       path: "/api/v2/doctype/KT%20Public/meta"
     expect_same: [status, body, raw]
+  - name: KT Read Only
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Read%20Only/meta"
+    expect_same: [status, body, raw]
   - name: KT Ref Doc
     request:
       method: GET
@@ -735,10 +775,45 @@ steps:
       method: GET
       path: "/api/v2/doctype/KT%20Ref%20Doc%20Item/meta"
     expect_same: [status, body, raw]
+  - name: KT Restricted
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Restricted/meta"
+    expect_same: [status, body, raw]
   - name: KT Rule
     request:
       method: GET
       path: "/api/v2/doctype/KT%20Rule/meta"
+    expect_same: [status, body, raw]
+  - name: KT Rule Col
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Rule%20Col/meta"
+    expect_same: [status, body, raw]
+  - name: KT Rule Comma
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Rule%20Comma/meta"
+    expect_same: [status, body, raw]
+  - name: KT Rule Err
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Rule%20Err/meta"
+    expect_same: [status, body, raw]
+  - name: KT Rule V4
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Rule%20V4/meta"
+    expect_same: [status, body, raw]
+  - name: KT Search Parent
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Search%20Parent/meta"
+    expect_same: [status, body, raw]
+  - name: KT Search Row
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Search%20Row/meta"
     expect_same: [status, body, raw]
   - name: KT Series
     request:
@@ -755,10 +830,35 @@ steps:
       method: GET
       path: "/api/v2/doctype/KT%20Single/meta"
     expect_same: [status, body, raw]
+  - name: KT Single V4
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Single%20V4/meta"
+    expect_same: [status, body, raw]
+  - name: KT Sub Hash
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Sub%20Hash/meta"
+    expect_same: [status, body, raw]
+  - name: KT Sub NoSubmit
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Sub%20NoSubmit/meta"
+    expect_same: [status, body, raw]
   - name: KT Submittable
     request:
       method: GET
       path: "/api/v2/doctype/KT%20Submittable/meta"
+    expect_same: [status, body, raw]
+  - name: KT Time Parent
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Time%20Parent/meta"
+    expect_same: [status, body, raw]
+  - name: KT Time Row
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Time%20Row/meta"
     expect_same: [status, body, raw]
   - name: KT Titled
     request:
@@ -784,6 +884,11 @@ steps:
     request:
       method: GET
       path: "/api/v2/doctype/KT%20UUID/meta"
+    expect_same: [status, body, raw]
+  - name: KT V4 Misc
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20V4%20Misc/meta"
     expect_same: [status, body, raw]
   - name: KT Validate
     request:
