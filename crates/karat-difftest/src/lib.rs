@@ -8,6 +8,7 @@ pub mod db;
 pub mod dbdiff;
 pub mod diff;
 pub mod encode;
+pub mod fsrestore;
 #[path = "gen.rs"]
 pub mod generator;
 pub mod http;
