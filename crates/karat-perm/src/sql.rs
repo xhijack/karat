@@ -179,10 +179,22 @@ mod tests {
     #[test]
     fn tanpa_sql_dirangkai() {
         const SQL: [&str; 6] = ["SELECT", " FROM ", "ORDER BY", " WHERE ", " LIMIT ", "`"];
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        // Termasuk subdirektori (`hooks/` dipecah per submodul, M4-D1).
+        let mut files = Vec::new();
+        let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    files.push(path);
+                }
+            }
+        }
+        assert!(files.iter().any(|p| p.ends_with("hooks/core.rs")));
         let mut found = Vec::new();
-        for entry in std::fs::read_dir(&dir).unwrap() {
-            let path = entry.unwrap().path();
+        for path in files {
             let text = std::fs::read_to_string(&path).unwrap();
             for (i, line) in text
                 .lines()

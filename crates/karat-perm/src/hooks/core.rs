@@ -1,13 +1,6 @@
-//! Hook permission (FR-PERM-6, M2-D16, docs/m2/perm.md 2.8): pemanggil `has_permission` dan
-//! `permission_query_conditions` dari manifest hook, port Rust hook frappe M2, dan fail-closed D-4.
-//!
-//! Path manifest dicari berurutan: port frappe di modul ini, lalu registri app Rust
-//! (`karat_sdk::perm_hooks`). Path tanpa implementasi menjawab D-4 (STUB S-PERM-01) supaya tidak pernah
-//! diam-diam mengizinkan. Server Script tipe Permission Query yang aktif untuk DocType yang di-query juga D-4
-//! (STUB S-PERM-02; Karat tidak menjalankan Server Script, DEV-4).
-//!
-//! Port frappe (string SQL upstream menjadi `sea_query::Condition` dengan nilai bind, D-6; kolom selalu
-//! berkualifikasi tabel seperti string upstream):
+//! Port hook permission frappe M2/M3 (FR-PERM-6, M2-D16, docs/m2/perm.md 2.8): User, Notification Log, Kanban Board,
+//! ToDo, Note. Dipisah dari `hooks.rs` tanpa perubahan perilaku (rencana M4 S1); registri dan fallback D-4 di
+//! [`super`].
 //!
 //! | DocType | `has_permission` | `permission_query_conditions` |
 //! | --- | --- | --- |
@@ -17,12 +10,12 @@
 //! | ToDo | `desk/doctype/todo/todo.py:has_permission` | `get_permission_query_conditions` |
 //! | Note | `desk/doctype/note/note.py:has_permission` | `get_permission_query_conditions` |
 
-use crate::{ADMINISTRATOR, cache, roles, sql};
+use super::{col, text};
+use crate::{ADMINISTRATOR, roles};
 use karat_core::{BoxFuture, Ctx, Document, FrappeResult, Value};
 use karat_db::query::plan::PermCond;
-use sea_query::{Alias, Condition, Expr, ExprTrait, Query};
-use std::collections::HashMap;
-use std::sync::Arc;
+use karat_sdk::perm_hooks::{HasPermissionHook, QueryConditionHook};
+use sea_query::{Condition, ExprTrait};
 
 /// `core/doctype/user/user.py:STANDARD_USERS`.
 pub const STANDARD_USERS: [&str; 2] = ["Guest", "Administrator"];
@@ -41,7 +34,7 @@ const TODO_QUERY: &str = "frappe.desk.doctype.todo.todo.get_permission_query_con
 const NOTE_HAS_PERMISSION: &str = "frappe.desk.doctype.note.note.has_permission";
 const NOTE_QUERY: &str = "frappe.desk.doctype.note.note.get_permission_query_conditions";
 
-/// Path manifest yang di-port di crate ini.
+/// Path manifest `has_permission` yang di-port submodul ini.
 pub const PORTED_HAS_PERMISSION: [&str; 5] = [
     USER_HAS_PERMISSION,
     NL_HAS_PERMISSION,
@@ -50,151 +43,31 @@ pub const PORTED_HAS_PERMISSION: [&str; 5] = [
     NOTE_HAS_PERMISSION,
 ];
 
-/// Path manifest `permission_query_conditions` yang di-port di crate ini.
+/// Path manifest `permission_query_conditions` yang di-port submodul ini.
 pub const PORTED_QUERY: [&str; 5] = [USER_QUERY, NL_QUERY, KANBAN_QUERY, TODO_QUERY, NOTE_QUERY];
 
-/// `hooks.get(doctype, []) + hooks.get("*", [])` untuk hook dict `name` (`has_permission`,
-/// `permission_query_conditions`) dari app terpasang site.
-pub async fn hook_paths(ctx: &mut Ctx, name: &str, doctype: &str) -> FrappeResult<Vec<String>> {
-    let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;
-    let Some(dict) = hooks.dict(name) else {
-        return Ok(Vec::new());
-    };
-    let mut out = Vec::new();
-    for key in [doctype, "*"] {
-        match dict.get(key) {
-            Some(serde_json::Value::Array(items)) => {
-                out.extend(items.iter().filter_map(|i| i.as_str().map(str::to_owned)));
-            }
-            Some(serde_json::Value::String(s)) => out.push(s.clone()),
-            _ => {}
-        }
-    }
-    Ok(out)
+/// Implementasi `has_permission` submodul ini untuk `path` manifest (None = bukan milik submodul ini).
+pub fn has_permission_hook(path: &str) -> Option<HasPermissionHook> {
+    Some(match path {
+        USER_HAS_PERMISSION => user_has_permission,
+        NL_HAS_PERMISSION => notification_log_has_permission,
+        KANBAN_HAS_PERMISSION => kanban_board_has_permission,
+        TODO_HAS_PERMISSION => todo_has_permission,
+        NOTE_HAS_PERMISSION => note_has_permission,
+        _ => return None,
+    })
 }
 
-/// `frappe.call(method, doc=doc, ptype=ptype, user=user)` untuk hook `has_permission`.
-pub async fn call_has_permission(
-    ctx: &mut Ctx,
-    path: &str,
-    doc: &Document,
-    ptype: &str,
-    user: &str,
-) -> FrappeResult<bool> {
-    let hook: Option<karat_sdk::perm_hooks::HasPermissionHook> = match path {
-        USER_HAS_PERMISSION => Some(user_has_permission),
-        NL_HAS_PERMISSION => Some(notification_log_has_permission),
-        KANBAN_HAS_PERMISSION => Some(kanban_board_has_permission),
-        TODO_HAS_PERMISSION => Some(todo_has_permission),
-        NOTE_HAS_PERMISSION => Some(note_has_permission),
-        other => karat_sdk::perm_hooks::has_permission_hook(other),
-    };
-    match hook {
-        Some(f) => f(ctx, doc, ptype, user).await,
-        // STUB S-PERM-01: hook `has_permission` frappe yang belum di-port.
-        None => Err(ctx.not_implemented(format!("hook has_permission {path}"))),
-    }
-}
-
-/// `frappe.call(frappe.get_attr(method), user, doctype=doctype)` untuk hook `permission_query_conditions`.
-pub async fn call_query_conditions(
-    ctx: &mut Ctx,
-    path: &str,
-    user: &str,
-    doctype: &str,
-) -> FrappeResult<Option<PermCond>> {
-    let hook: Option<karat_sdk::perm_hooks::QueryConditionHook> = match path {
-        USER_QUERY => Some(user_query),
-        NL_QUERY => Some(notification_log_query),
-        KANBAN_QUERY => Some(kanban_board_query),
-        TODO_QUERY => Some(todo_query),
-        NOTE_QUERY => Some(note_query),
-        other => karat_sdk::perm_hooks::query_conditions_hook(other),
-    };
-    match hook {
-        Some(f) => f(ctx, user, doctype).await,
-        // STUB S-PERM-01: hook `permission_query_conditions` frappe yang belum di-port.
-        None => Err(ctx.not_implemented(format!("hook permission_query_conditions {path}"))),
-    }
-}
-
-/// `get_server_script_map().get("permission_query", {})`: `reference_doctype -> Server Script` aktif (terakhir
-/// menang, seperti assignment dict upstream).
-async fn permission_query_scripts(ctx: &mut Ctx) -> FrappeResult<Arc<HashMap<String, String>>> {
-    if let Some(m) = cache::read(ctx, |c| c.pq_scripts.clone()) {
-        return Ok(m);
-    }
-    let order = sql::default_order(ctx, "Server Script").await?;
-    let mut stmt = Query::select()
-        .columns(["name", "reference_doctype"])
-        .from(Alias::new("tabServer Script"))
-        .and_where(Expr::col("disabled").eq(0))
-        .and_where(Expr::col("script_type").eq("Permission Query"))
-        .to_owned();
-    sql::order_by(&mut stmt, order);
-    let rows = karat_db::qb::select(&mut ctx.db, &stmt).await?;
-    let mut map = HashMap::new();
-    for r in rows {
-        let (Some(name), Some(dt)) = (
-            r.get("name").and_then(Value::as_str),
-            r.get("reference_doctype").and_then(Value::as_str),
-        ) else {
-            continue;
-        };
-        map.insert(dt.to_owned(), name.to_owned());
-    }
-    let map = Arc::new(map);
-    let value = map.clone();
-    cache::write(ctx, |c| c.pq_scripts = Some(value));
-    Ok(map)
-}
-
-/// `Engine.get_permission_query_conditions(doctype, table)`: kondisi hook (berurutan) lalu Server Script. `table`
-/// ber-alias (join link): `table.name IN (SELECT name FROM tab<doctype> WHERE <semua kondisi>)`.
-pub async fn permission_query_conditions(
-    ctx: &mut Ctx,
-    doctype: &str,
-    table: &str,
-    aliased: bool,
-    user: &str,
-) -> FrappeResult<Vec<PermCond>> {
-    let mut conds = Vec::new();
-    for path in hook_paths(ctx, "permission_query_conditions", doctype).await? {
-        if let Some(c) = call_query_conditions(ctx, &path, user, doctype).await? {
-            conds.push(c);
-        }
-    }
-    if let Some(script) = permission_query_scripts(ctx).await?.get(doctype).cloned() {
-        // STUB S-PERM-02: Server Script tipe Permission Query aktif (Karat tidak menjalankan Server Script, DEV-4).
-        return Err(ctx.not_implemented(format!(
-            "Server Script Permission Query {script} untuk {doctype}"
-        )));
-    }
-    if !conds.is_empty() && aliased {
-        let cond = if conds.len() == 1 {
-            conds.remove(0)
-        } else {
-            PermCond::All(conds)
-        };
-        return Ok(vec![PermCond::NameInSelect {
-            table: table.to_owned(),
-            doctype: doctype.to_owned(),
-            cond: Box::new(cond),
-        }]);
-    }
-    Ok(conds)
-}
-
-/// Kolom `` `tab<doctype>`.`<field>` `` (string hook upstream selalu menulis nama tabel).
-fn col(doctype: &str, field: &str) -> Expr {
-    Expr::col((Alias::new(karat_db::table_name(doctype)), Alias::new(field)))
-}
-
-fn text(doc: &Document, field: &str) -> Option<String> {
-    match doc.get(field) {
-        None | Some(Value::Null) => None,
-        Some(v) => Some(sql::py_str(v)),
-    }
+/// Implementasi `permission_query_conditions` submodul ini untuk `path` manifest (None = bukan milik submodul ini).
+pub fn query_conditions_hook(path: &str) -> Option<QueryConditionHook> {
+    Some(match path {
+        USER_QUERY => user_query,
+        NL_QUERY => notification_log_query,
+        KANBAN_QUERY => kanban_board_query,
+        TODO_QUERY => todo_query,
+        NOTE_QUERY => note_query,
+        _ => return None,
+    })
 }
 
 /// `user.py:has_permission(doc, user)`: selain Administrator tidak boleh membaca/mengubah user standar.
@@ -434,7 +307,7 @@ fn note_query<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sea_query::{MysqlQueryBuilder, Query};
+    use sea_query::{Alias, MysqlQueryBuilder, Query};
 
     fn render(cond: &PermCond) -> String {
         let PermCond::Expr(c) = cond else {
