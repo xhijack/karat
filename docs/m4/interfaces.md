@@ -11,6 +11,8 @@ bukan ingatan) dan memperbaikinya lewat commit `-s G<n>` (pelajaran K16).
 Penanda setiap bagian:
 
 - **[HEAD]**: signature dicocokkan dengan kode pada HEAD `6c48a22`, termasuk commit tahap gelombang 1 yang sudah masuk.
+  Diperiksa ulang pada HEAD `3150791`: commit di antaranya hanya mengubah `karat-difftest` `normalize.rs` dan
+  `runner.rs` (S3 H7, di luar bagian 9), sehingga tidak ada signature di dokumen ini yang berubah.
 - **[rencana]**: antarmuka tahap gelombang berikutnya yang belum ada di kode. Bentuknya usulan S1 dari plan dan catatan
   riset. Tahap penyedia meng-commit signature final dalam dua jam pertama tahapnya (M4-D1). Selama itu badan sementara
   memakai jalur D-4 baris stub yang sudah ada. Perbedaan dari usulan dilaporkan ke ORCH, yang memperbarui dokumen ini.
