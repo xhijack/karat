@@ -41,6 +41,14 @@ Opsi binary `karat-difftest [ROOT]` (default `scenarios`):
 | `--seed HEX` | Seed property test (1–64 digit hex, atau `random`; env `KARAT_PROPTEST_SEED`); default dari spesifikasi |
 | `--property-spec FILE` | Spesifikasi property test (default `<ROOT>/property/filters.yaml`) |
 | `--property-only` | Hanya property test, tanpa skenario |
+| `--karat-log FILE` | M4 (H5): log `karat serve` sisi Karat (env `DIFFTEST_KARAT_LOG`, diisi `scripts/difftest.sh`); baris D-4 `Karat M1:` diatribusikan ke langkah (lihat "Atribusi log D-4 dan ringkasan run (M4)"). Diabaikan pada self-check oracle |
+
+Subperintah tambahan M4 (tahap S3, M4-D21; lihat "Oracle hidup bersama (M4)"):
+
+| Subperintah | Arti |
+| --- | --- |
+| `karat-difftest counters --out FILE` / `--compare FILE` | Rekam / bandingkan counter oracle (`tabSeries.current`, `counter` Document Naming Rule, `next_not_cached_value` sequence autoincrement) dari `--oracle-db`. Berbeda (nilai berubah, kunci hilang, kunci seri baru) = exit 1 "counter oracle bergeser" |
+| `karat-difftest counter-doctypes [--db URL] [--check]` | Bangkitkan daftar tolak `crates/karat-difftest/data/counter-doctypes.txt` dari DB hasil snapshot (bawaan DB Karat `--karat-sites`); `--check` gagal bila file ter-commit berbeda. Dibangkitkan ulang G1 setelah fixture v4 |
 
 Exit code: 0 semua skenario yang menentukan lulus, 1 ada yang gagal, 2 skenario tidak valid atau konfigurasi
 salah.
@@ -61,6 +69,10 @@ Env `scripts/difftest.sh`:
   `karat-difftest parallel` (bagian "Uji paralel").
 - `KARAT_DB_MAX_CONNECTIONS` (K18): ukuran pool MariaDB Karat. Bila kosong, script mengisinya dengan jumlah request
   serentak oracle (lihat "Kesetaraan konkurensi (K18)") sebelum `karat serve` dinyalakan.
+- M4 (tahap S3): `DIFFTEST_KARAT_LOG` (bawaan log `karat serve` run itu, `0` mematikan atribusi H5),
+  `DIFFTEST_SUMMARY_OUT` (ringkasan TSV run untuk `scripts/ci.sh`), `ORACLE_LOCK_WAIT` (detik menunggu kunci bersama
+  oracle bila jendela gerbang aktif, bawaan 600, `0` gagal cepat). Kunci bersama dan penjaga counter: lihat
+  "Oracle hidup bersama (M4)".
 
 Redis Karat (M2-D1, M2-D2): container `karat-redis` di `127.0.0.1:6320` (`make redis-up`), satu untuk semua
 instans Karat di server ini (dev, difftest, DB pribadi agen); kunci tiap DB berprefix `<db_name>|`. "Redis
@@ -143,6 +155,33 @@ steps:
     #   - { path: "body.data.links[*].added", deviation: DEV-22 }
     # listdir_order:           # K12: urutan os.listdir dikanonikkan di kedua sisi (lihat "Normalisasi lingkungan")
     #   - { path: "body.docs[0].__templates", form: keys, source: "desk/form/meta.py:FormMeta.add_html_templates" }
+  - name: upload (M4)
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:               # M4 H1: multipart/form-data, pengganti json/form/body
+        files:
+          - { field: file, filename: "e2e-${uniq}.txt", content: "isi ${uniq}\n", content_type: text/plain }
+          # - { field: file, filename: a.png, content_hex: "89504e47…" }   # isi biner
+        fields: { is_private: 1, folder: Home }
+        # fields_first: true   # field dulu, lalu berkas (bawaan: berkas dulu seperti Desk FileUploader.vue)
+    expect_same: [status, body]
+    capture:
+      f: body.message.name
+      disk: { path: body.message.file_url, regex: '^/private/files/(.+)$' }
+    fs_check:                  # M4 H2: keadaan berkas site kedua sisi setelah langkah
+      - { path: "private/files/${disk}" }                  # ada di kedua sisi, sha256 sama
+      - { path: "public/files/${disk}", absent: true }     # tidak ada di kedua sisi
+      # - { path: "private/files/x.txt", sha256: "<64 hex>" }  # ada dengan isi tertentu
+  - name: update terlihat di socket (M4)
+    request: { method: PUT, path: "/api/resource/KT Simple/${n}", json: { qty: 2 } }
+    realtime:                  # M4 H4: request langkah menjadi pemicu; event masuk akar `realtime`
+      as: Administrator        # kosong: user skenario; Guest: tanpa sesi; user lain: login terpisah lalu logout
+      subscribe: [[doc_subscribe, KT Simple, "${n}"], [doctype_subscribe, KT Simple]]
+      expect_events: [doc_update, list_update]
+      match: ["${n}"]          # hanya event yang teks argumennya memuat semua string ini
+      within_ms: 3000          # 1..15000, bawaan 2000
+    expect_same: [status, realtime]
 ```
 
 Variabel bawaan per sisi: `host` (header Host), `origin` (`http://<host>:<port>`, seperti header `Origin`
@@ -154,8 +193,42 @@ memuat dokumen sisi lain tetap simetris). `vars` di-render berurutan per sisi, j
 variabel sebelumnya (`t: "e2e-${uniq}-x"`, `u: "${t}-2"`); nama variabel bawaan tidak boleh dipakai ulang. String
 yang isinya persis `${x}` diganti nilai JSON apa adanya (angka tetap angka); di tempat lain disisipkan sebagai teks.
 `$${` menulis `${`. Content-Type default: `application/json` untuk `json`, `application/x-www-form-urlencoded;
-charset=UTF-8` untuk `form`. Cookie jar dikirim otomatis bila langkah tidak menulis header `Cookie`. `capture`
+charset=UTF-8` untuk `form`, `multipart/form-data; boundary=…` untuk `multipart`. Cookie jar dikirim otomatis bila langkah tidak menulis header `Cookie`. `capture`
 diambil sebelum `db_check`, jadi `where` langkah yang sama boleh memakai tangkapannya.
+
+### Multipart, `fs_check`, dan langkah `realtime` (M4, tahap S3)
+
+- **`request.multipart`** (H1, `crates/karat-difftest/src/multipart.rs`) tidak boleh digabung dengan `json`, `form`,
+  atau `body`. Header `Content-Type` (`multipart/form-data; boundary=…`) diisi dari body kecuali langkah menulisnya
+  sendiri. Body dirakit manual tanpa crate: baris `CRLF`,
+  boundary deterministik `----KaratDifftestBoundary7c1e94a0` (diberi akhiran angka bila muncul di isi bagian), jadi
+  body sama di kedua sisi dan antar-run. Urutan bawaan berkas dulu lalu field, seperti
+  `frappe/public/js/frappe/file_uploader/FileUploader.vue:upload_file`. Nama field dan nama berkas di-escape seperti
+  browser (algoritma "multipart/form-data encoding" HTML: `"` → `%22`, CR → `%0D`, LF → `%0A`); Werkzeug oracle
+  mendekode `%22` kembali menjadi `"` di `file_name` (self-test `write/harness/multipart_echo`). Nilai field string
+  dikirim apa adanya dan nilai lain di-`JSON.stringify` (sama dengan `form`). `filename`, `content`, dan nilai field
+  di-render template. Isi biner lewat `content_hex` (spasi dan baris baru diabaikan). `--check` mewajibkan tepat
+  satu dari `content`/`content_hex`, hex sah, nama field dan `filename` tidak kosong, `content_type` tanpa CR/LF,
+  minimal satu bagian, dan variabel terdefinisi; data `e2e-` di `write/**` wajib memuat `${uniq}` seperti `json`.
+- **`fs_check: [{ path, sha256?, absent? }]`** (H2, `fsdiff.rs`): path relatif terhadap direktori site, wajib di bawah
+  `public/files/` atau `private/files/`, tanpa `.`/`..`/segmen kosong, kutip tunggal, atau karakter kontrol (diperiksa
+  `--check` sebelum render dan runner sesudah render). Kedua sisi harus sama (ada/tidak ada dan sha256 isi); tanpa
+  `sha256`/`absent` berkas wajib ada; `sha256` (64 hex) juga mewajibkan isi itu; `absent: true` mewajibkan tidak ada
+  (tidak boleh digabung dengan `sha256`). Oracle dibaca lewat `docker compose -p karat-oracle exec -T backend sh -c`
+  (`test -f`, `sha256sum`; hanya baca) di `/home/frappe/frappe-bench/sites/<host>`, Karat dari
+  `<--karat-sites>/<host>`. Self-check berurutan merekam keadaan berkas per fase sisi seperti dump DB. Nama berkas
+  diambil dari `capture` (`file_url` respons), karena `file/utils.py:generate_file_name` memberi akhiran hash bila
+  nama sudah dipakai. Catatan self-check oracle hidup: sisi B yang mengunggah isi sama dengan sisi A pada langkah
+  yang sama mendapat `file_url` sisi A (`File.save_file`, duplikat `content_hash`), jadi kedua sisi memeriksa berkas
+  yang sama.
+- **`realtime: { as, subscribe, expect_events, match, within_ms }`** (H4, skema S3 di `scenario.rs`, klien
+  socket.io polling S4 di `sio.rs`): socket sisi itu dibuka sebagai `as`, `subscribe` di-emit berurutan, lalu request
+  langkah dikirim sebagai pemicu; event sesudah pemicu yang namanya ada di `expect_events` dan teks argumennya memuat
+  semua string `match` dikumpulkan sampai `within_ms` sesudah respons, sebagai array `{"event", "data"}` di akar path
+  `realtime` (dinormalisasi seperti body). `--check`: bukan langkah `HEAD`; `as` user dikenal, `Guest`, atau variabel;
+  setiap entri `subscribe` diawali nama event (string); `expect_events` tanpa nama kosong atau ganda; `match` tanpa string kosong;
+  `within_ms` 1..15000; variabel terdefinisi; akar `realtime` hanya boleh di langkah ber-`realtime`.
+  Perilaku socket (jeda antar-subscribe, ping/pong, cookie Guest): bagian klien socket.io (S4).
 
 ### Path
 
@@ -169,6 +242,7 @@ diambil sebelum `db_check`, jadi `where` langkah yang sama boleh memakai tangkap
 | `error_shape`, `error_shape.<path>` | Bentuk error ADR 0002, dihitung dari body (lihat "error_shape") |
 | `boot`, `boot.<path>` | Hanya untuk HTML shell `/desk`: objek `frappe.boot` ternormalisasi (lihat "Boot Desk"). Segmen sama dengan `body` |
 | `shell` | Hanya untuk HTML shell `/desk`: `raw` dengan JSON boot diganti `<BOOT>` (bagian HTML di luar boot, termasuk `frappe.csrf_token`) |
+| `realtime`, `realtime[<i>].<path>` | M4: event socket yang dikumpulkan langkah ber-`realtime` (lihat atas) |
 
 Path yang tidak ada di kedua sisi dianggap sama. Bila `raw` dan path `body` sama-sama berbeda, selisih `raw`
 diringkas menjadi satu baris.
@@ -208,8 +282,14 @@ banyak 25 baris per path). Placeholder di diff dijelaskan dengan baris `legenda 
 
 Tiga tahap, sama untuk respons dan dump tabel:
 
-1. **Parse.** Body JSON di-parse. `_server_messages` dan `_debug_messages` (string JSON berisi array string
-   JSON) di-parse dua lapis; bila bentuknya bukan string, nilainya dibungkus `{"<bukan-string>": …}`
+1. **Parse.** Body JSON di-parse. Sejak M4 (H6, acceptance.md 5.7) tanpa batas rekursi 128 serde
+   (`Deserializer::disable_recursion_limit`; orjson oracle menulis body sedalam apa pun), dengan batas eksplisit
+   2.000 tingkat yang dipindai iteratif sebelum parse. Body ber-`Content-Type` JSON yang tetap gagal di-parse
+   (rusak atau lebih dalam dari batas) dibandingkan sebagai string dan langkahnya mendapat baris `PERINGATAN <sisi>:
+   body JSON gagal di-parse (…)`; dulu diam. Parse, normalisasi, `diff`, dan drop berjalan di thread ber-stack 64 MiB
+   (`main.rs` menjalankan seluruh perintah di thread itu; runtime `current_thread`). Uji: body 300 dan 1.100 tingkat
+   di-capture dan dibandingkan (`normalize.rs`, `runner.rs`). `_server_messages` dan `_debug_messages` (string JSON
+   berisi array string JSON) di-parse dua lapis; bila bentuknya bukan string, nilainya dibungkus `{"<bukan-string>": …}`
    supaya perbedaan tipe tetap terlihat. Token header `Allow` diurutkan (lihat "Path"), lalu `error_shape`
    dihitung dari body yang belum disamarkan.
 2. **Masker.**
@@ -236,6 +316,13 @@ Tiga tahap, sama untuk respons dan dump tabel:
        memblok, jadi `10.0.2.15` atau `10.0.2.1:8000` tidak tersentuh;
      - nama DB sisi (dari `--oracle-db`/config site Karat) → `<DB>`, untuk pesan MariaDB yang memuatnya (1146
        `Table '<db>.tab…'`, 1292/4025 `` `<db>`.`tab…` ``; M3-D9). Berbatas identifier SQL.
+   - M4 (tahap S3):
+     - `ETag` file statis nginx (`ngx_http_set_etag`: `"<mtime hex>-<ukuran hex>"`, `W/` di depan bila dilemahkan
+       gzip) → `"<MTIME>-<ukuran>"` (H7): berkas ditulis pada waktu berbeda per sisi, jadi hanya ukurannya yang
+       dibandingkan. ETag bentuk lain (hash isi) tetap literal;
+     - `traceback_html`: isi blok traceback halaman error website (`frappe/www/error.html`:
+       `<div class="error-content hidden"><pre><code>…</code></pre>`, `website/page_renderers/error_page.py:ErrorPage`)
+       → `<TRACEBACK>` di `raw` dan body, padanan masker `exc`. Bagian halaman lain tetap dibandingkan.
    - `volatile` (hanya self-check; `DIFFTEST_VOLATILE=always` juga untuk oracle vs Karat): kecocokan regex skenario →
      `<Sn>`, bernomor per sisi menurut urutan kemunculan pada walk ber-key terurut, bertahan selama skenario. Untuk
      nomor seri yang berbeda antar sisi self-check karena kedua sisi memakai counter yang sama. Oracle vs Karat
@@ -246,7 +333,9 @@ Tiga tahap, sama untuk respons dan dump tabel:
      tetap terjaga: insert harus punya `creation == modified` di kedua sisi. Presisi ikut placeholder:
      `<TSn>` untuk 6 digit mikrodetik (format Frappe), `<TSn:s>` tanpa pecahan, `<TSn:fK>` untuk K digit,
      `<TSn:TK>` untuk pemisah `T`.
-   - HTTP-date (`Expires` cookie) → `<HTTPDATE>`.
+   - HTTP-date (`Expires` cookie, header `Last-Modified`/`Expires`/`Date`) → `<HTTPDATE>`. Pergeserannya antarsisi
+     tetap dicek terhadap `ts_tolerance` seperti timestamp (cek pergeseran memakai nilai sebelum token; H7, uji
+     `runner.rs: httpdate_header_dengan_toleransi`).
    - Nama hash → `<Hn>`. Bentuk nama v16: `frappe/model/naming.py: make_autoname("hash")` =
      `(_get_timestamp_prefix() + _generate_random_string(7))[:10]`, 10 karakter base32hex huruf kecil
      `[0-9a-v]`:
@@ -474,6 +563,55 @@ Verifikasi (8 Desember 2026, dua DB pribadi dari snapshot, Karat `karat serve`):
 berbeda 0, LULUS. Satu login `user_perm` tambahan di salah satu DB: `tabSessions` (baris tambahan), `tabActivity Log`,
 dan `tabUser` dilaporkan. Verifikasi oracle vs Karat dilakukan Gerbang 3 (run berpemulihan).
 
+## Atribusi log D-4 dan ringkasan run (M4)
+
+Tahap S3 (docs/m4/plan.md H5, H11, M4-D3; `crates/karat-difftest/src/logattr.rs`, `report.rs`):
+
+- **H5 `--karat-log`.** Stub D-4 Karat menulis `NotImplementedError: Karat M1: …` ke log server (tracing JSON,
+  `karat_http::pipeline`). Respons stub bisa kebetulan sama dengan oracle setelah normalisasi, atau galatnya terjadi
+  di luar respons (job after-commit), jadi log dibaca per langkah: ekor log dicatat sebelum dan sesudah tiap langkah,
+  ditambah jeda 200 ms di akhir skenario. Baris sebelum langkah pertama (login persiapan) diatribusikan ke langkah
+  pertama `[persiapan skenario]`, baris di antara dua langkah (efek asinkron) ke langkah sebelumnya `[sesudah
+  langkah]`, sisa setelah jeda akhir ke langkah terakhir. Baris diringkas `<METHOD> <path>: <galat>` (≤ 400 byte).
+- **Ketegasan** (M4-D3): `--milestone` ≥ M4 dan skenario bergerbang: langkah menjadi FAIL dengan baris `GAGAL
+  D4-LOG: …`; langkah ber-`deviation` tetap DEV dengan baris `D4-LOG (dimaafkan DEV-n): …`; log yang tidak terbaca
+  juga menggagalkan langkah pertama. Selain itu (gerbang < M4, atau skenario di atas gerbang) baris `D4-LOG
+  (laporan): …` tanpa mengubah status. Uji paralel (`karat-difftest parallel`) dan property test tidak diatribusikan.
+- **Ringkasan run** dicetak terpisah dari ringkasan lulus/gagal:
+  - `Log D-4 Karat (H5): N baris di M skenario: <skenario> (n), …` (bila `--karat-log` aktif; maksimum antar-putaran);
+  - `5xx (H11, E-18): 501 Karat a, 5xx khusus Karat b, 5xx tiruan oracle c`, lalu satu baris per langkah
+    `skenario#n nama [statusA/statusB]`. 501 sisi B; 5xx khusus Karat = sisi B ≥ 500 dan oracle < 500; tiruan oracle
+    = kedua sisi ≥ 500 (masukan laporan Gate 2 dan E-18);
+  - `Durasi per direktori: <dir> <detik>s (<jumlah>), …; total …` (direktori = nama skenario tanpa segmen terakhir;
+    G9, anggaran CI M4-D3). `--only desk/` membatasi run ke suite Desk.
+- `DIFFTEST_SUMMARY_OUT=FILE` menulis ringkasan mesin `kunci<TAB>nilai`: `ok`, `gate`, `scenarios`, `failed_gating`,
+  `above_gate`, `above_gate_passed` (skenario unik di atas gerbang yang lulus di semua putaran), `d4_lines`,
+  `karat_501`, `karat_only_5xx`, `mimic_5xx`, `seconds`, lalu `dir<TAB><direktori><TAB><detik><TAB><jumlah>`.
+  Dibaca `scripts/ci.sh` (history `difftest:m4`, `difftest:d4-log`, `difftest:5xx`).
+
+## Oracle hidup bersama (M4)
+
+Agen paralel M4 memakai oracle yang sama (docs/m4/plan.md M4-D4, M4-D21; tahap S2 dan S3):
+
+- **Kunci** `/tmp/karat-oracle.lock` (`KARAT_ORACLE_LOCK` hanya untuk uji). Pemakai biasa memegang kunci bersama:
+  `scripts/difftest.sh` (semua mode kecuali `--check`, lewat `scripts/harness.sh: oracle_lock_shared`) dan
+  `karat-difftest` sendiri bila memanggil oracle (run skenario atau self-check oracle, `dbdiff`, `parallel --target
+  oracle`, `counters`; `File::try_lock_shared` dengan tunggu `ORACLE_LOCK_WAIT`). Jendela gerbang
+  (`oracle_window_begin`/`oracle_window_end`, kunci eksklusif) menunggu semua kunci bersama lepas. Perintah di dalam
+  jendela membawa token `KARAT_ORACLE_WINDOW` dan tidak mengambil kunci bersama. Proses `karat serve` tidak mewarisi
+  kunci (`start_karat`).
+- **Penjaga counter** (`scripts/difftest.sh`, M4-D21 c): bila oracle tidak dipulihkan run itu (`DIFFTEST_RESTORE=0`
+  atau `karat`) dan oracle disentuh (oracle vs Karat, self-check oracle), `karat-difftest counters --out` merekam
+  counter sebelum skenario dan `--compare` sesudahnya; bergeser = exit 1 dengan daftar entri (`tabSeries `KT-`: 2 ->
+  3`, `(baru) -> 1` untuk kunci seri baru). Pelanggaran dipulihkan hanya di jendela gerbang berikutnya.
+- **Daftar tolak `--check`** (M4-D21 d): `crates/karat-difftest/data/counter-doctypes.txt` (dibangkitkan
+  `counter-doctypes` dari DB snapshot: autoname `naming_series:`, `format:` ber-`#`, autoname ber-`#`,
+  autoincrement, DocType ber-Document Naming Rule, Property Setter `autoname`, induk tabel anak ber-counter, dan
+  Address; Single dikecualikan). Skenario `isolation: shared` ber-milestone M4 ke atas yang menyisip langsung ke
+  DocType di daftar itu (`POST /api/resource/<DT>`, `POST /api/v2/document/<DT>`, `frappe.client.insert`/`insert_many`,
+  `savedocs` dokumen baru) ditolak `--check`; skenario sebelum M4 dicetak sebagai warisan (ke oracle hanya dalam
+  pemulihan). Bentuk sisip lain ditangkap penjaga counter.
+
 ## db_check
 
 `{table, where, columns}`: `columns` (opsional) membatasi dump ke kolom yang disebut (urutan tabel), untuk
@@ -530,6 +668,58 @@ Kedua sisi memakai kunci yang sama: `scripts/karat-env.sh` menyalin kunci oracle
 Tabel penuh hanya sama bila kedua DB baru dipulihkan dari snapshot dan menerima tulisan yang sama, karena
 itu `make difftest` memulihkan keduanya. Pada self-check kedua sisi membaca DB yang sama. Skenario tulis M3 selalu
 memfilter `db_check` dengan nama/judul tangkapan atau `${uniq}` (lihat "Data tulis (M3)").
+
+## Langkah realtime (socket.io polling, H4)
+
+Tahap S4 M4 (docs/m4/plan.md S4 H4, M4-D1, M4-D12). Kode: `crates/karat-difftest/src/sio.rs`; skema langkah
+`realtime` di `scenario.rs:RealtimeStep` (S3), titik panggil `runner.rs:run_realtime` -> `sio::run_step`.
+
+```yaml
+  - name: update terlihat di room doc dan doctype
+    request: { method: PUT, path: "/api/resource/KT Simple/${n}", json: { qty: 2 } }   # pemicu
+    realtime:
+      as: user_limited@example.com      # opsional; kosong = user skenario, Guest = tanpa sesi (cookie sid=Guest)
+      subscribe:                        # di-emit berurutan setelah CONNECT, tanpa ack
+        - [doc_subscribe, KT Simple, "${n}"]
+        - [doctype_subscribe, KT Simple]
+      expect_events: [doc_update, list_update]   # nama event yang dikumpulkan; kosong = semua
+      match: ["${n}"]                   # hanya event yang teks JSON argumennya memuat semua string ini (M4-D14)
+      within_ms: 3000                   # 1..15000, bawaan 2000, dihitung sejak respons pemicu
+    expect_same: [status, realtime]
+```
+
+Per sisi `sio::run_step` membuka satu klien engine.io v4 **transport polling** (tanpa websocket, tanpa dependency
+baru) ke namespace `/<Host>` dengan header `Origin` = origin sisi (socket.io oracle menolak Host != Origin) dan
+cookie sesi `as` (login runner dengan jar terpisah, logout sesudah langkah):
+
+1. handshake `GET /socket.io/?EIO=4&transport=polling`, lalu `POST 40/<ns>,` dan tunggu ack `40/<ns>,{"sid"}`
+   (paling lama 10 detik; `44` connect_error menggagalkan langkah dengan isinya);
+2. setiap `subscribe` di-emit sebagai `42/<ns>,[...]`, diikuti jeda `DIFFTEST_SIO_GAP_MS` (bawaan 400 ms) termasuk
+   sesudah yang terakhir. Handler subscribe Node tidak memanggil ack, dan izinnya dicek lewat loopback HTTP
+   `frappe.realtime.has_permission` yang bisa `ECONNRESET` bila beruntun (docs/m4/realtime.md jebakan 15). Jeda
+   dipusatkan di sini, bukan di skenario;
+3. request langkah dikirim sebagai pemicu. Event yang tiba sebelumnya (balasan subscribe, event agen lain) dibuang;
+4. event sesudah pemicu yang lolos `expect_events` dan `match` dikumpulkan sampai `within_ms` setelah respons, atau
+   berhenti dini bila semua `expect_events` sudah tiba dan selama `DIFFTEST_SIO_QUIET_MS` (bawaan 500; `0` = selalu
+   tunggu penuh) tidak ada event cocok baru;
+5. socket ditutup (`41/<ns>,` lalu `1`).
+
+Hasilnya akar path `realtime`: array `{"event": <nama>, "data": <argumen>}` urut kedatangan (satu argumen apa
+adanya, tanpa argumen `null`, lebih dari satu sebagai array). Normalisasinya sama dengan body (nama hash `<Hn>`,
+timestamp `<TSn>`, `<UNIQ>`), dan path `realtime` hanya sah di langkah ber-`realtime`. Ping engine.io (`2`)
+dibalas `3` kapan pun, termasuk ping Karat sebelum ack CONNECT yang tidak dikirim oracle (acceptance.md jebakan 12).
+sid engine dan sid socket tidak dibandingkan (Karat memakai sid yang sama, oracle tidak).
+
+Self-test: `write/harness/realtime_poll` (Administrator, PUT dan DELETE KT Simple `e2e-${uniq}-rt`; `doc_update`
+lalu `list_update`, `milestone: M4`). Uji tanpa server: `cargo test -p karat-difftest --test sio_client` (server
+engine.io tiruan). Uji hidup tanpa runner (dilewati kecuali `DIFFTEST_SIO_LIVE_URL` diisi; terhadap oracle di bawah
+kunci bersama):
+
+```sh
+bash -c 'source scripts/harness.sh; oracle_lock_shared &&
+  DIFFTEST_SIO_LIVE_URL=http://127.0.0.1:8020 DIFFTEST_SIO_LIVE_HOST=oracle.localhost \
+  cargo test -p karat-difftest --test sio_live -- --nocapture'
+```
 
 ## Data tulis (M3)
 
@@ -883,6 +1073,28 @@ skenario `write/**`; dbdiff penuh tepat setelah skenario bergerbang, K17), uji p
 (P1 bergerbang), Karat dihentikan, lalu `scripts/roundtrip.sh karat_difftest`. Karat tahap ini berjalan dengan pool
 DB = request serentak oracle (K18, diisi `scripts/difftest.sh`). Baris tambahan `target/ci/history.tsv`:
 `difftest:parallel-<varian>-<target>` dan `difftest:roundtrip`. Di bawah M3: self-check lalu oracle vs Karat seperti M2.
+
+Sejak M4 (tahap S3, M4-D3, M4-D4 a, M4-D21):
+
+- Tahap yang menulis atau memulihkan oracle (`e2e-oracle`, `difftest`, `difftest-self`) berjalan di jendela eksklusif
+  oracle; `scripts/ci.sh` membukanya sendiri (`oracle_window_begin ci-<stempel>`) bila belum di dalam jendela, dan
+  menutupnya di akhir.
+- `stage_difftest` diakhiri langkah akhir jendela (`finalize_oracle`): `restore_oracle` (DB snapshot dan berkas
+  `fixtures/files.tar`), `fixtures/verify-v<n>.sql` terbaru dengan "JUMLAH BEDA" 0, counter oracle sama dengan DB
+  pristine snapshot (`karat-difftest counters`), dan berkas site sama dengan `fixtures/files-v4.sha256`
+  (`verify_files`). Tahap lain yang menulis oracle tanpa penutup itu (mis. `ci.sh e2e-oracle` saja) diikuti tahap
+  `oracle-final` otomatis.
+- Run oracle vs Karat menulis `DIFFTEST_SUMMARY_OUT=$logdir/difftest-summary.tsv`. Baris history tambahan:
+  `difftest:self-check`, `difftest:oracle-vs-karat`, `difftest:roundtrip`, `difftest:oracle-final` (dengan durasi),
+  `difftest:m4` `laporan <lulus>/<jumlah> lulus` (skenario di atas gerbang, hanya bila gerbang < M4),
+  `difftest:d4-log` `<laporan|tegas> N baris`, dan `difftest:5xx`. `e2e-karat` menulis `e2e-karat:m4` (`laporan …`) dan
+  `e2e-karat:h9` dari `target/e2e-karat/m4-report.txt` (S4).
+- Gerbang < M4: `KARAT_STUB_REPORT=1` diekspor (aturan registri 7–9 hanya dicetak), H5 dan H9 hanya mencetak.
+  Gerbang ≥ M4: `KARAT_STUB_REPORT` dihapus dari env, `GAGAL D4-LOG` dan H9 tegas.
+- `e2e-oracle` dan `e2e-karat` mengekspor `E2E_SUBMITTABLE="KT Submittable"`; `e2e-oracle` memakai `CI=1` dan, bila dari
+  `full`, memulihkan oracle lebih dulu.
+- Disk (M4-D24): `scripts/prune-target.sh` hanya dengan `CI_PRUNE=1`. Agen tahap menjalankan `ci.sh rust` dengan DB
+  dan port pribadi: `KARAT_CI_DB`, `KARAT_CI_SITES_DIR`, `KARAT_CI_SMOKE_PORT`, `KARAT_CI_SMOKE_SITES`.
 
 ## Self-check
 
