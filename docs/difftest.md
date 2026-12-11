@@ -1126,9 +1126,13 @@ Fixture v4 (docs/m4/plan.md U1 dan tahap S2) ada di app `karat_fixtures` sejak g
 Fixtures V4` (`oracle/apps/karat_fixtures/karat_fixtures/karat_fixtures_v4/doctype/*`, JSON `creation` 2026-12-11
 12:00), dokumen `Sidebar` standar `KT Sidebar` (`karat_fixtures/sidebar/kt_sidebar`), dan `seed.py:seed_v4`
 (dipanggil patch `karat_fixtures.patches.seed_v4` untuk `bench migrate` dan `setup.after_install` untuk site baru).
-**`fixtures/snapshot.sql.gz` tetap v3 sampai jendela G1**: rebuild oracle, migrate, snapshot v4, `fixtures/files.tar`,
-`fixtures/files-v4.sha256`, dan rekaman boot hanya dijalankan agen gerbang G1 dengan prosedur
-`docs/m4/handoff-s02.md` bagian 4. Isi diverifikasi `fixtures/verify-v4.sql` (92 cek: 49 cek v1-v3 dengan harapan yang
+**`fixtures/snapshot.sql.gz` = snapshot v4 sejak jendela G1 (11 Des 2026)**: image oracle dibangun ulang (label
+`karat.fixture-hash` `32b8cad38f699454`), `bench migrate` menjalankan patch `seed_v4`, lalu `FORCE=1 scripts/snapshot.sh`
+menulis `fixtures/snapshot.sql.gz`, `fixtures/files.tar` (6 berkas, sha256
+`c972d3312c392185b7abf2b9eab05056b924954c36a7f656ae60cb11fc4ff6ef`, identik byte dengan uji kering S2), dan
+`fixtures/files-v4.sha256` (prosedur `docs/m4/handoff-s02.md` bagian 4; catatan gerbang di
+`docs/m4/handoff-wave1.md`). Semua DB pribadi dipulihkan ulang dengan
+`FORCE=1 KARAT_DB=<db> KARAT_SITES_DIR=var/sites-<db> scripts/karat-env.sh` (DB dan berkas site v4). Isi diverifikasi `fixtures/verify-v4.sql` (92 cek: 49 cek v1-v3 dengan harapan yang
 sama seperti `verify-v3.sql`, kini mengecualikan baris v4 dan baris runtime ber-`creation` >= 2026-12-09, ditambah
 43 cek v4; `JUMLAH BEDA` harus 0) dan berkas di disk oleh `fixtures/files-v4.sha256`
 (`scripts/harness.sh:verify_files`). Uji kering S2 (image kandidat, DB `karat_m4s02_fx`) lulus dua kali independen
@@ -1179,7 +1183,8 @@ Pemulihan berkas (H3): setiap pemulihan DB ikut mengosongkan `public/files` dan 
 frappe backend`, hanya di jendela pemulihan); Rust: `karat_difftest::fsrestore::reset_files`. `fixtures/files.tar`
 dibuat `FORCE=1 scripts/snapshot.sh` secara deterministik (`--sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner
 --format=gnu`, mode dinormalkan, tanpa `.temp-*`). `KARAT_FILES_TAR`/`KARAT_FILES_SHA` menimpa path tar dan daftar sha
-(uji kering). Sebelum G1 tar belum ada, jadi semua pemulihan hanya mengosongkan kedua direktori (sama dengan isi v3).
+(uji kering). Sejak G1 tar ada, jadi setiap pemulihan mengembalikan keenam berkas F4; sebelum G1 pemulihan hanya
+mengosongkan kedua direktori (isi v3).
 
 ## Data fixture (snapshot v3)
 

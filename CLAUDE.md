@@ -93,8 +93,19 @@ KT Tree (nested set), KT Owned (`if_owner`, DocShare), KT Public (Guest read). F
 KT Validate Tag (submittable, `track_changes`, `fetch_from`, default dinamis, `set_only_once`, `non_negative`, opsi Data,
 permlevel 1/2, mask, `allow_on_submit`), KT Titled (`show_title_field_in_link`), KT Disable (`disabled`), KT Ref Doc + KT
 Ref Doc Item (submittable, Link ke KT Submittable dan KT Disable), KT AutoInc (autoincrement), KT UUID (UUID), KT Format
-(`format:KTF-{YYYY}-{category}-{code}`), KT Rule (hash + Document Naming Rule). Isi snapshot dan nama seed:
-`docs/difftest.md` bagian "Data fixture"; cek isi `fixtures/verify-v3.sql`.
+(`format:KTF-{YYYY}-{category}-{code}`), KT Rule (hash + Document Naming Rule). Fixture v4 (M4 U1, snapshot sejak G1
+11 Des 2026, modul `Karat Fixtures V4`, seed `kt4-*`): 21 DocType bernama hash (kecuali KT Json Name `format:` tanpa
+`#` dan Single KT Single V4), antara lain KT Restricted (hanya System Manager), KT Attach/KT Attach Public (lampiran,
+`max_attachments` 3 penuh di `kt4-attach-1`), KT Sub Hash (kembaran KT Submittable bernama hash, bawaan
+`E2E_SUBMITTABLE` di oracle hidup), KT Sub NoSubmit, KT Link V4, KT Owned Export, KT Read Only, KT Rule V4/Err/Col/Comma
+(+ DNR `kt4-dnr-*`, counter 0), KT Time Parent, KT V4 Misc, KT Json Name, KT Search Parent; workspace/Sidebar `KT
+Sidebar`/layer/Dock/Report/Number Card/Dashboard/Custom Icon; 6 berkas site di `fixtures/files.tar` (cek
+`fixtures/files-v4.sha256`). User v4 (password sama): `user_perm2@example.com` (KT User, User Permission KT Submittable
+`KTS-00004` dan KT Titled `kt-titled-1`, `block_modules` Website, layer sidebar sendiri) dan
+`user_nosettings@example.com` (tanpa Notification Settings; `GET /desk` pertamanya menulis dan meng-commit
+Notification Settings, jadi hanya dipakai di skenario `isolation: reset` atau jendela gerbang, M4-D4 g). DB dan berkas
+site pribadi v4: `FORCE=1 KARAT_DB=<db> KARAT_SITES_DIR=var/sites-<db> scripts/karat-env.sh`. Isi snapshot dan nama
+seed: `docs/difftest.md` bagian "Data fixture"; cek isi `fixtures/verify-v4.sql` (92 cek, `JUMLAH BEDA` 0).
 
 ## Aturan kerja (dari SPEC.md)
 
