@@ -204,6 +204,15 @@ pub(crate) async fn copy_read_dict(
     st: &DocState,
     opts: AsDict,
 ) -> FrappeResult<Map<String, Json>> {
+    // `copy_with_fieldlevel_read_permissions()` lalu `as_dict()` pada dokumen klien (temuan review L1a-41). Respons
+    // v1 (`no_nulls`) memanggil `as_dict` lewat `Document.__json__` saat `frappe/utils/response.py:as_json`
+    // menserialisasi, di luar `frappe.api.handle`: TypeError-nya lolos ke gunicorn (500 HTML).
+    shadow::reach(st, "copy_with_fieldlevel_read_permissions")?;
+    if opts.no_nulls {
+        shadow::reach(st, "as_dict").map_err(|e| FrappeError::uncaught(e.exc, e.message))?;
+    } else {
+        shadow::reach(st, "as_dict")?;
+    }
     let (doc, masked) = perm_write::copy_with_fieldlevel_read_permissions_masked(ctx, st).await?;
     masked_as_dict(&doc, &st.metas, &masked, opts)
 }
@@ -251,7 +260,10 @@ pub async fn insert_doc(ctx: &mut Ctx, doc: Map<String, Json>) -> FrappeResult<D
         return Ok(st);
     }
     let mut st = doc_from_dict(ctx, doc).await?;
-    st.shadow_path = Some(shadow::path_of(&st));
+    // `frappe.get_doc(doc).insert()`: tanpa `save`/`_save`, lalu `copy_with_fieldlevel_read_permissions().as_dict()`
+    // (temuan review L1a-41).
+    st.shadow_path = Some(shadow::Path::ClientInsert);
+    st.shadow_tail = shadow::Tail::CopyAsDict;
     lifecycle::insert(ctx, &mut st).await?;
     Ok(st)
 }
@@ -340,6 +352,7 @@ fn save<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
         let mut st = get_doc_from_arg(ctx, doc).await?;
         if st.from_client {
             st.shadow_path = Some(shadow::path_of(&st));
+            st.shadow_tail = shadow::Tail::CopyAsDict;
         }
         st.email_frames = st.email_frames_for(false);
         lifecycle::save(ctx, &mut st).await?;
@@ -354,6 +367,7 @@ fn submit<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
         let mut st = get_doc_from_arg(ctx, doc).await?;
         if st.from_client {
             st.shadow_path = Some(shadow::path_for_action(&st, "Submit"));
+            st.shadow_tail = shadow::Tail::CopyAsDict;
         }
         st.email_frames = st.email_frames_for(true);
         lifecycle::submit(ctx, &mut st).await?;
@@ -481,11 +495,16 @@ fn set_value<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
         let mut st = if !meta.istable() {
             let mut st = get_doc2(ctx, &Json::String(doctype.clone()), &name).await?;
             let values = values_map(values)?;
+            // `doc.update(values)` lalu `doc.save()`: key `values` menutupi method `Document` (temuan review L1a-41).
+            shadow::note_table_rows(&mut st, &values);
             let values = values
                 .iter()
                 .map(|(k, v)| (k.clone(), pyval::from_json(v)))
                 .collect();
             child::update_values(&mut st.doc, &st.metas, values)?;
+            st.from_client = true;
+            st.shadow_path = Some(shadow::Path::LoadedUpdate);
+            st.shadow_tail = shadow::Tail::CopyAsDict;
             st
         } else {
             let Some(row) =

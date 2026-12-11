@@ -156,6 +156,7 @@ async fn new_and_insert(
                 st.flags.name_set = true;
             }
             st.mark_client_keys(true);
+            st.shadow_tail = karat_doc::shadow::Tail::CopyAsDict;
             st.email_frames = karat_doc::validators::EmailFrames::RestCreate;
             lifecycle::insert(ctx, &mut st).await?;
             Ok(st)
@@ -228,6 +229,7 @@ pub fn update_v1<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodRes
         let data = data.without_flags()?;
         st.update(ctx, &data).await?;
         st.mark_client_keys(false);
+        st.shadow_tail = karat_doc::shadow::Tail::CopyAsDict;
         st.email_frames = karat_doc::validators::EmailFrames::RestUpdate;
         lifecycle::save(ctx, &mut st).await?;
         save_parent_of_child(ctx, &st).await?;
@@ -270,8 +272,11 @@ pub fn update_v2<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodRes
         let data = ctx.form_dict.clone();
         st.update(ctx, &data).await?;
         st.mark_client_keys(false);
+        st.shadow_tail = karat_doc::shadow::Tail::ApplyAsDict;
         st.email_frames = karat_doc::validators::EmailFrames::RestUpdate;
         lifecycle::save(ctx, &mut st).await?;
+        // `doc.apply_fieldlevel_read_permissions()` lalu `doc.as_dict()` (temuan review L1a-41).
+        karat_doc::shadow::reach(&st, "as_dict")?;
         let masked =
             karat_perm::fields::apply_fieldlevel_read_permissions(ctx, &mut st.doc).await?;
         save_parent_of_child(ctx, &st).await?;

@@ -1,0 +1,177 @@
+# Temuan review L1a-41 (K30, FR-API-1, FR-API-3, FR-DOC-1; tahap S24). Key klien yang menutupi method `Document`
+# (`model/document.py:Document.update` ke `__dict__`) diperiksa menurut urutan panggilan jalur masuknya, bukan urutan
+# `savedocs`: `frappe/client.py:insert_doc` (`get_doc(doc).insert()`, tanpa `save`/`_save`), REST `create_doc`
+# (`new_doc(**data)`: method konstruksi sebelum key ada), REST `update_doc` dan `frappe.client.set_value` (`get_doc`
+# dari DB lalu `update`), dan ekor respons (`copy_with_fieldlevel_read_permissions` + `as_dict`, v2 update
+# `apply_fieldlevel_read_permissions` + `as_dict`). TypeError di oracle me-rollback; dokumen yang tersimpan dihapus
+# di akhir. KT Simple (hash) dan KT Validate (hash, submittable).
+name: write/client/review_shadow_paths
+as: Administrator
+milestone: M3
+isolation: shared
+vars:
+  t: "e2e-${uniq}-rsp"
+steps:
+  - name: client.insert dengan key save (insert tanpa save, tersimpan)
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: KT Simple, title: "${t}-1", save: 1 } }
+    expect_same: [status, body.message.title]
+    capture: { n1: body.message.name }
+
+  - name: client.insert dengan key as_dict (TypeError ekor respons, rollback)
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: KT Simple, title: "${t}-2", as_dict: 1 } }
+    expect_same: [status, body]
+
+  - name: client.insert dengan key copy_with_fieldlevel_read_permissions
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: KT Simple, title: "${t}-3", copy_with_fieldlevel_read_permissions: 1 } }
+    expect_same: [status, body]
+
+  - name: client.insert dengan key delete_key (tanpa __temporary_name, tersimpan)
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: KT Simple, title: "${t}-4", delete_key: 1 } }
+    expect_same: [status, body.message.title]
+    capture: { n4: body.message.name }
+
+  - name: insert_many dengan key save
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert_many
+      json: { docs: [{ doctype: KT Simple, title: "${t}-5", save: 1 }] }
+    expect_same: [status]
+    capture: { n5: "body.message[0]" }
+
+  - name: REST v1 create dengan key init_child_tables (tersimpan)
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${t}-6", init_child_tables: 1 }
+    expect_same: [status, body.data.title]
+    capture: { n6: body.data.name }
+
+  - name: REST v2 create dengan key get_valid_columns (tersimpan)
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { title: "${t}-7", get_valid_columns: 1 }
+    expect_same: [status, body.data.title]
+    capture: { n7: body.data.name }
+
+  - name: REST v2 create dengan key copy_with_fieldlevel_read_permissions
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { title: "${t}-8", copy_with_fieldlevel_read_permissions: 1 }
+    expect_same: [status, body]
+
+  - name: REST v1 update dengan key init_valid_columns (tersimpan)
+    request:
+      method: PUT
+      path: /api/resource/KT Simple/${n1}
+      json: { title: "${t}-1b", init_valid_columns: 1 }
+    expect_same: [status, body.data.title]
+
+  - name: REST v1 update dengan key copy_with_fieldlevel_read_permissions (judul tetap)
+    request:
+      method: PUT
+      path: /api/resource/KT Simple/${n1}
+      json: { title: "${t}-1c", copy_with_fieldlevel_read_permissions: 1 }
+    expect_same: [status, body]
+
+  - name: REST v2 update dengan key init_child_tables (tersimpan)
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Simple/${n1}
+      json: { title: "${t}-1d", init_child_tables: 1 }
+    expect_same: [status, body.data.title]
+
+  - name: REST v2 update dengan key as_dict (judul tetap)
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Simple/${n1}
+      json: { title: "${t}-1e", as_dict: 1 }
+    expect_same: [status, body]
+
+  - name: REST v2 update dengan key apply_fieldlevel_read_permissions (judul tetap)
+    request:
+      method: PATCH
+      path: /api/v2/document/KT Simple/${n1}
+      json: { title: "${t}-1f", apply_fieldlevel_read_permissions: 1 }
+    expect_same: [status, body]
+
+  - name: set_value dengan key save (judul tetap)
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: KT Simple, name: "${n1}", fieldname: { title: "${t}-1g", save: 1 } }
+    expect_same: [status, body]
+
+  - name: set_value dengan key as_dict (judul tetap)
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: KT Simple, name: "${n1}", fieldname: { title: "${t}-1h", as_dict: 1 } }
+    expect_same: [status, body]
+
+  - name: set_value dengan key init_child_tables (tersimpan)
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: KT Simple, name: "${n1}", fieldname: { title: "${t}-1i", init_child_tables: 1 } }
+    expect_same: [status, body.message.title]
+    db_check:
+      - { table: tabKT Simple, where: "title like '${t}-%'", columns: [title, qty] }
+
+  - name: baca modified
+    request: { method: GET, path: "/api/resource/KT Simple/${n1}" }
+    expect_same: [status, body.data.title]
+    capture: { m1: body.data.modified, c1: body.data.creation }
+
+  - name: client.save dengan key copy_with_fieldlevel_read_permissions (judul tetap)
+    request:
+      method: POST
+      path: /api/method/frappe.client.save
+      json: { doc: { doctype: KT Simple, name: "${n1}", owner: Administrator, creation: "${c1}", modified: "${m1}", title: "${t}-1j", copy_with_fieldlevel_read_permissions: 1 } }
+    expect_same: [status, body]
+
+  - name: client.submit KT Validate baru dengan key as_dict (rollback)
+    request:
+      method: POST
+      path: /api/method/frappe.client.submit
+      json: { doc: { doctype: KT Validate, title: "${t}-9", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", as_dict: 1 } }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "title like '${t}-%'", columns: [title] }
+      - { table: tabKT Validate, where: "title like '${t}-%'", columns: [title, docstatus] }
+
+  - name: hapus 1
+    request: { method: DELETE, path: "/api/resource/KT Simple/${n1}" }
+    expect_same: [status, body]
+
+  - name: hapus 4
+    request: { method: DELETE, path: "/api/resource/KT Simple/${n4}" }
+    expect_same: [status, body]
+
+  - name: hapus 5
+    request: { method: DELETE, path: "/api/resource/KT Simple/${n5}" }
+    expect_same: [status, body]
+
+  - name: hapus 6
+    request: { method: DELETE, path: "/api/resource/KT Simple/${n6}" }
+    expect_same: [status, body]
+
+  - name: hapus 7
+    request: { method: DELETE, path: "/api/resource/KT Simple/${n7}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "title like '${t}-%'", settle: 5000 }
+      - { table: tabKT Validate, where: "title like '${t}-%'", settle: 5000 }

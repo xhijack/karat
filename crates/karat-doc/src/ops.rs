@@ -163,6 +163,7 @@ impl DocState {
             .iter()
             .map(|(k, v)| (k.clone(), pyval::from_json(v)))
             .collect();
+        shadow::note_table_rows(self, data);
         crate::child::update_values(&mut self.doc, &self.metas, values)
     }
 
@@ -175,9 +176,12 @@ impl DocState {
         if direct_insert {
             self.doc.fields.shift_remove("save");
             self.doc.fields.shift_remove("_save");
-            self.shadow_path = Some(shadow::Path::Insert);
+            // `frappe.new_doc(doctype, **data)`: method konstruksi sudah dipanggil sebelum key klien terpasang
+            // (temuan review L1a-41).
+            self.shadow_path = Some(shadow::Path::RestCreate);
         } else {
-            self.shadow_path = Some(shadow::path_of(self));
+            // `get_doc` dari DB lalu `update(data)` dan `save()`.
+            self.shadow_path = Some(shadow::Path::LoadedUpdate);
         }
     }
 }

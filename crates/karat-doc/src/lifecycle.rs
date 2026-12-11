@@ -622,6 +622,8 @@ fn relink_mismatched_files(st: &mut DocState) -> FrappeResult<()> {
             st.doc.doctype
         )));
     }
+    // `doc.delete_key("__temporary_name")`: key klien `delete_key` menutupinya (temuan review L1a-42).
+    shadow::call(st, "delete_key")?;
     st.doc.fields.shift_remove("__temporary_name");
     Ok(())
 }
@@ -644,11 +646,15 @@ async fn set_new_name(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let prompt = autoname.eq_ignore_ascii_case("prompt")
         && st.doc.get("__newname").is_some_and(pyval::truthy);
     if !prompt {
+        // `naming.set_new_name`: `before_naming` selalu, `autoname` hanya bila belum bernama; keduanya dilewati
+        // untuk Prompt + `__newname` dan nama yang sudah diset (temuan review L1a-42).
+        shadow::call(st, "before_naming")?;
         run_method(ctx, st, Event::BeforeNaming).await?;
         let skips_autoname = naming::is_autoincremented(&meta)
             || autoname == "UUID"
             || st.doc.get("amended_from").is_some_and(pyval::truthy);
         if !skips_autoname {
+            shadow::call(st, "autoname")?;
             run_method(ctx, st, Event::Autoname).await?;
         }
     }

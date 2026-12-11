@@ -1,0 +1,67 @@
+# Temuan review L1a-31 butir 3-4 (K30, FR-DOC-1; tahap S24). `model/document.py:update_children` memanggil
+# `update_child_table` hanya untuk field Table meta, jadi key klien `update_child_table` tidak berpengaruh pada Submit
+# KT Submittable (tanpa field Table); Single disimpan lewat `update_single` (`_save` 844-845), bukan `db_update`, jadi
+# key `db_update` tidak berpengaruh dan key `update_single` TypeError. KT Submittable (seri KTS-) dan KT Single adalah
+# data bersama: hanya `isolation: reset` (K30), diverifikasi Gerbang 6 terhadap oracle.
+name: write/lifecycle/review_shadow_single_submit
+as: Administrator
+milestone: M3
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+vars:
+  t: "e2e-${uniq}-rsss"
+steps:
+  - name: KT Submittable draft
+    request:
+      method: POST
+      path: /api/resource/KT Submittable
+      json: { title: "${t}-1", amount: 5 }
+    expect_same: [status, body.data.title, body.data.docstatus]
+    capture: { n: body.data.name, m: body.data.modified, c: body.data.creation }
+
+  - name: savedocs Submit dengan key update_child_table (tanpa field Table, tersubmit)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: KT Submittable, name: "${n}", owner: Administrator, creation: "${c}", modified: "${m}", docstatus: 0, title: "${t}-1", amount: 5, update_child_table: 1 }
+        action: Submit
+    expect_same: [status, "body.docs[0].docstatus", "body.docs[0].title"]
+    db_check:
+      - { table: tabKT Submittable, where: "name = '${n}'", columns: [title, docstatus] }
+
+  - name: getdoc KT Single
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Single, name: KT Single }
+    expect_same: [status, body.docs]
+    capture: { sm: "body.docs[0].modified" }
+
+  - name: KT Single dengan key update_single (TypeError)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { name: KT Single, doctype: KT Single, owner: Administrator, modified: "${sm}", docstatus: 0, company_name: "${t}-co", max_items: 7, enabled: 1, rate: 12.5, start_date: "2026-12-01", update_single: 1 }
+        action: Save
+    expect_same: [status, body]
+    db_check:
+      - { table: tabSingles, where: "doctype = 'KT Single'" }
+
+  - name: KT Single dengan key db_update (tersimpan lewat update_single)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { name: KT Single, doctype: KT Single, owner: Administrator, modified: "${sm}", docstatus: 0, company_name: "${t}-co", max_items: 7, enabled: 1, rate: 12.5, start_date: "2026-12-01", db_update: 1 }
+        action: Save
+    expect_same: [status, "body.docs[0].company_name"]
+    db_check:
+      - { table: tabSingles, where: "doctype = 'KT Single'" }

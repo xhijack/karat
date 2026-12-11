@@ -1,0 +1,150 @@
+# Temuan review L1a-42 dan L1a-31 butir 2-3 (K30, FR-DOC-1; tahap S24). Urutan panggilan `savedocs` bergantung pada
+# bentuk dokumen: Prompt + `__newname` tidak memanggil `before_naming`/`autoname` (`model/document.py:set_new_name`),
+# field Attach memanggil `has_value_changed`/`get_doc_before_save` sesudah `on_update`
+# (`core/doctype/file/utils.py:attach_files_to_document`), Password bernilai baru memanggil `is_dummy_password`
+# (`_save_passwords`), `delete_key` hanya bila `__temporary_name` ada (`relink_mismatched_files`), `get_formatted`
+# hanya bila nilai berubah (`version.py:get_diff`), baris Table memanggil `extend`/`append`/`_init_child`
+# (`Document.update`), dan `update_child_table` dipanggil untuk setiap field Table (`update_children`). TypeError
+# me-rollback; dokumen yang tersimpan dihapus di akhir. KT Types (Prompt), KT Simple dan KT Ref Doc (hash).
+name: write/client/review_shadow_shapes
+as: Administrator
+milestone: M3
+isolation: shared
+vars:
+  t: "e2e-${uniq}-rss"
+steps:
+  - name: KT Types Prompt dengan __newname dan key before_naming (tersimpan)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        action: Save
+        doc: { doctype: KT Types, name: new-kt-types-rss1, __islocal: 1, __unsaved: 1, docstatus: 0, __newname: "${t}-p1", title: "${t}-p1", before_naming: 1 }
+    expect_same: [status, "body.docs[0].name", "body.docs[0].title"]
+
+  - name: KT Types Prompt dengan __newname dan key autoname (tersimpan)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        action: Save
+        doc: { doctype: KT Types, name: new-kt-types-rss2, __islocal: 1, __unsaved: 1, docstatus: 0, __newname: "${t}-p2", title: "${t}-p2", autoname: 1 }
+    expect_same: [status, "body.docs[0].name", "body.docs[0].title"]
+
+  - name: KT Types dengan field Attach dan key has_value_changed
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        action: Save
+        doc: { doctype: KT Types, name: new-kt-types-rss3, __islocal: 1, __unsaved: 1, docstatus: 0, __newname: "${t}-p3", title: "${t}-p3", has_value_changed: 1 }
+    expect_same: [status, body]
+
+  - name: KT Types dengan field Attach dan key get_doc_before_save
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        action: Save
+        doc: { doctype: KT Types, name: new-kt-types-rss4, __islocal: 1, __unsaved: 1, docstatus: 0, __newname: "${t}-p4", title: "${t}-p4", get_doc_before_save: 1 }
+    expect_same: [status, body]
+
+  - name: KT Types password baru dan key is_dummy_password
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        action: Save
+        doc: { doctype: KT Types, name: new-kt-types-rss5, __islocal: 1, __unsaved: 1, docstatus: 0, __newname: "${t}-p5", title: "${t}-p5", password: abc, is_dummy_password: 1 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Types, where: "name like '${t}-%'", columns: [name, title] }
+
+  - name: KT Simple bernama bukan new- dengan key delete_key (tersimpan)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        action: Save
+        doc: { doctype: KT Simple, name: "zz-${uniq}-rss6", __islocal: 1, __unsaved: 1, docstatus: 0, title: "${t}-6", delete_key: 1 }
+    expect_same: [status, "body.docs[0].title"]
+    capture: { n6: "body.docs[0].name", m6: "body.docs[0].modified" }
+
+  - name: KT Simple bernama new- dengan key delete_key (TypeError)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        action: Save
+        doc: { doctype: KT Simple, name: new-kt-simple-rss7, __islocal: 1, __unsaved: 1, docstatus: 0, title: "${t}-7", delete_key: 1 }
+    expect_same: [status, body]
+
+  - name: KT Simple judul berubah dengan key get_formatted (judul tetap)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        action: Save
+        doc: { doctype: KT Simple, name: "${n6}", owner: Administrator, creation: "${m6}", modified: "${m6}", docstatus: 0, title: "${t}-6b", get_formatted: 1 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "title like '${t}-%'", columns: [title] }
+
+  - name: KT Simple tanpa perubahan nilai dengan key get_formatted (tersimpan)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        action: Save
+        doc: { doctype: KT Simple, name: "${n6}", owner: Administrator, creation: "${m6}", modified: "${m6}", docstatus: 0, title: "${t}-6", get_formatted: 1 }
+    expect_same: [status, "body.docs[0].title"]
+
+  - name: KT Ref Doc baru satu baris dengan key extend (TypeError)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        action: Save
+        doc: { doctype: KT Ref Doc, name: new-kt-ref-doc-rss10, __islocal: 1, __unsaved: 1, docstatus: 0, title: "${t}-10", extend: 1, items: [{ doctype: KT Ref Doc Item, name: new-kt-ref-doc-item-rss10, __islocal: 1, note: x, parentfield: items, parenttype: KT Ref Doc, idx: 1 }] }
+    expect_same: [status, body]
+
+  - name: KT Ref Doc baru tanpa baris dengan key extend (tersimpan)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        action: Save
+        doc: { doctype: KT Ref Doc, name: new-kt-ref-doc-rss11, __islocal: 1, __unsaved: 1, docstatus: 0, title: "${t}-11", extend: 1 }
+    expect_same: [status, "body.docs[0].title"]
+    capture: { n11: "body.docs[0].name", m11: "body.docs[0].modified" }
+
+  - name: KT Ref Doc lama dengan key update_child_table (TypeError)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        action: Save
+        doc: { doctype: KT Ref Doc, name: "${n11}", owner: Administrator, creation: "${m11}", modified: "${m11}", docstatus: 0, title: "${t}-11b", update_child_table: 1, items: [] }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Ref Doc, where: "title like '${t}-%'", columns: [title, docstatus] }
+
+  - name: hapus KT Types 1
+    request: { method: DELETE, path: "/api/resource/KT Types/${t}-p1" }
+    expect_same: [status, body]
+
+  - name: hapus KT Types 2
+    request: { method: DELETE, path: "/api/resource/KT Types/${t}-p2" }
+    expect_same: [status, body]
+
+  - name: hapus KT Simple
+    request: { method: DELETE, path: "/api/resource/KT Simple/${n6}" }
+    expect_same: [status, body]
+
+  - name: hapus KT Ref Doc
+    request: { method: DELETE, path: "/api/resource/KT Ref Doc/${n11}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Types, where: "name like '${t}-%'", settle: 5000 }
+      - { table: tabKT Simple, where: "title like '${t}-%'", settle: 5000 }
+      - { table: tabKT Ref Doc, where: "title like '${t}-%'", settle: 5000 }

@@ -4,7 +4,7 @@
 use crate::flags::DocFlags;
 use crate::format::{CtxEnv, FormatEnv, get_formatted};
 use crate::serialize::{self, AsDict};
-use crate::{DocState, Metas, load, pyval};
+use crate::{DocState, Metas, load, pyval, shadow};
 use karat_core::meta::{NO_VALUE_FIELDS, is_table_fieldtype};
 use karat_core::{BoxFuture, Ctx, Document, FrappeResult, MetaRow, Value};
 use serde_json::{Map, Value as Json};
@@ -34,6 +34,19 @@ pub async fn get_diff(
     metas: &Metas,
     flags: &DocFlags,
 ) -> FrappeResult<Option<Map<String, Json>>> {
+    get_diff_noting(env, old, new, metas, flags, &mut false).await
+}
+
+/// [`get_diff`] yang juga melaporkan apakah `new.get_formatted(...)` dipanggil untuk field induk (nilai baru truthy
+/// yang berubah, `version.py:get_diff` 180-183): key klien `get_formatted` menutupi method itu (temuan review L1a-42).
+pub async fn get_diff_noting(
+    env: &mut dyn FormatEnv,
+    old: &Document,
+    new: &Document,
+    metas: &Metas,
+    flags: &DocFlags,
+    new_formatted: &mut bool,
+) -> FrappeResult<Option<Map<String, Json>>> {
     let meta = metas.meta_of(&new.doctype)?.clone();
     let mut changed: Vec<Json> = Vec::new();
     let mut added: Vec<Json> = Vec::new();
@@ -56,7 +69,8 @@ pub async fn get_diff(
             continue;
         };
         if !is_table_fieldtype(df.fieldtype()) {
-            if let Some(change) = field_change(env, df, old, new, None, None).await? {
+            if let Some(change) = field_change(env, df, old, new, None, None, new_formatted).await?
+            {
                 changed.push(change);
             }
             continue;
@@ -91,7 +105,7 @@ pub async fn get_diff(
                     continue;
                 }
                 if let Some(change) =
-                    field_change(env, cdf, old_row, row, Some(old), Some(new)).await?
+                    field_change(env, cdf, old_row, row, Some(old), Some(new), &mut false).await?
                 {
                     row_diff.push(change);
                 }
@@ -164,6 +178,7 @@ async fn field_change(
     new: &Document,
     old_parent: Option<&Document>,
     new_parent: Option<&Document>,
+    new_formatted: &mut bool,
 ) -> FrappeResult<Option<Json>> {
     let fieldtype = df.fieldtype();
     let Some(fieldname) = df.fieldname() else {
@@ -189,6 +204,7 @@ async fn field_change(
             old_value = get_formatted(env, old, old_parent, df).await?;
         }
         if pyval::truthy(&new_value) {
+            *new_formatted = true;
             new_value = get_formatted(env, new, new_parent, df).await?;
         }
     }
@@ -281,10 +297,23 @@ pub fn save_version<'a>(ctx: &'a mut Ctx, st: &'a DocState) -> BoxFuture<'a, Fra
                 data
             }
             (Some(old), _) => {
+                let mut new_formatted = false;
                 let diff = {
                     let mut env = CtxEnv::new(ctx).await?;
-                    get_diff(&mut env, old, &st.doc, &st.metas, &st.flags).await?
+                    get_diff_noting(
+                        &mut env,
+                        old,
+                        &st.doc,
+                        &st.metas,
+                        &st.flags,
+                        &mut new_formatted,
+                    )
+                    .await?
                 };
+                if new_formatted {
+                    // `new.get_formatted(...)` dipanggil (key klien `get_formatted` menutupinya, temuan L1a-42).
+                    shadow::reach(st, "get_formatted")?;
+                }
                 match diff {
                     Some(diff) => diff,
                     None => return Ok(()),

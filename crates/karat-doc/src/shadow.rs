@@ -25,6 +25,13 @@
 //! `after_save`, `get_onload`, `localname`) tidak mengubah hasil. Daftar ini mengikuti controller kosong
 //! (`controller::is_plain`); controller yang di-port kelak bisa memanggil method lain (M3/M6).
 
+//!
+//! Sejak K30 (temuan review L1a-31, L1a-41, L1a-42) urutannya tidak lagi satu daftar statis per aksi `savedocs`:
+//! [`Path`] membedakan jalur masuk (`frappe.client.insert`, REST `create_doc` dan `update_doc`/`set_value` yang
+//! memasang key sesudah konstruksi), [`Tail`] ekor respons handler, dan `order` menyesuaikan bentuk dokumen (field
+//! Table, Single, Attach, Password). Method yang hanya dipanggil pada kondisi tertentu ([`CALLED_ONLY`]) dihitung
+//! bila Karat benar-benar meniru panggilannya ([`call`]). Key baris child yang menutupi method dijawab D-4.
+
 use crate::DocState;
 use crate::pyval;
 use karat_core::{ExcType, FrappeError, FrappeResult};
@@ -42,6 +49,27 @@ pub enum Path {
     UpdateAfterSubmit,
     /// `savedocs` `Cancel` (dokumen klien hanya dibangun).
     Cancel,
+    /// `frappe/client.py:insert_doc` -> `frappe.get_doc(dict).insert()` (`insert`, `insert_many`): konstruksi dengan
+    /// key klien, lalu `insert()` tanpa `save`/`_save` (temuan review L1a-41).
+    ClientInsert,
+    /// `frappe/api/v1.py`/`v2.py` `create_doc`: `frappe.new_doc(doctype, **data)` membangun dokumen dari template lalu
+    /// `update(data)`, jadi method konstruksi dipanggil sebelum key klien ada.
+    RestCreate,
+    /// Dokumen dimuat dari DB lalu `update(data)` dan `save()`: REST v1/v2 `update_doc`, `frappe.client.set_value`.
+    LoadedUpdate,
+}
+
+/// Ekor respons sesudah lifecycle: method instance yang dipanggil handler untuk membangun respons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tail {
+    /// `savedocs`: `run_onload` lalu `send_updated_docs` (sudah ada di ujung daftar rekaman savedocs).
+    #[default]
+    Savedocs,
+    /// `copy_with_fieldlevel_read_permissions()` lalu `as_dict()`: `frappe/client.py:insert/save/submit/set_value`,
+    /// REST v2 `create_doc`, REST v1 `create_doc`/`update_doc` (`__json__` -> `as_dict`).
+    CopyAsDict,
+    /// REST v2 `update_doc`: `apply_fieldlevel_read_permissions()` lalu `as_dict()`.
+    ApplyAsDict,
 }
 
 /// Dipanggil saat `frappe.get_doc(dict)` membangun dokumen (`Document.__init__`), sama di kedua jalur.
@@ -424,6 +452,154 @@ pub const CANCEL: [&str; 3] = [
     "get_valid_columns",
 ];
 
+/// Urutan panggilan pertama sesudah key klien terpasang lewat `update(data)` pada dokumen dari `new_doc` lalu
+/// `insert()` (REST `create_doc`; juga badan `frappe.client.insert` sesudah konstruksi). Direkam 11 Des 2026 dari oracle
+/// (pencatat `oracle/scripts/record_shadow.sh` dengan penanda saat key terpasang, KT Simple, di-rollback; temuan review
+/// L1a-41): `get` dan `get_all_children` dipanggil lebih lambat daripada di `savedocs`.
+pub const REST_CREATE: [&str; 59] = [
+    "insert",
+    "set",
+    "_set_defaults",
+    "is_new",
+    "get",
+    "update_if_missing",
+    "set_user_and_timestamp",
+    "get_all_children",
+    "set_docstatus",
+    "check_permission",
+    "has_permission",
+    "check_if_latest",
+    "load_doc_before_save",
+    "check_docstatus_transition",
+    "_validate_links",
+    "_prefetch_link_values",
+    "_get_link_names_to_prefetch",
+    "get_invalid_links",
+    "run_method",
+    "before_insert",
+    "run_notifications",
+    "set_new_name",
+    "before_naming",
+    "autoname",
+    "set_parent_in_children",
+    "validate_higher_perm_levels",
+    "run_before_save_methods",
+    "reset_seen",
+    "before_validate",
+    "validate",
+    "before_save",
+    "set_title_field",
+    "_validate",
+    "_validate_mandatory",
+    "_get_missing_mandatory_fields",
+    "_validate_data_fields",
+    "_validate_selects",
+    "_validate_non_negative",
+    "_fix_rating_value",
+    "_validate_code_fields",
+    "_sync_autoname_field",
+    "_extract_images_from_text_editor",
+    "_sanitize_content",
+    "get_valid_dict",
+    "_save_passwords",
+    "validate_workflow",
+    "_validate_length",
+    "db_insert",
+    "reset_computed_child_tables",
+    "after_insert",
+    "delete_key",
+    "run_post_save_methods",
+    "on_update",
+    "clear_cache",
+    "notify_update",
+    "save_version",
+    "on_change",
+    "copy_with_fieldlevel_read_permissions",
+    "as_dict",
+];
+
+/// Urutan panggilan pertama sesudah key klien terpasang pada dokumen yang dimuat dari DB (`get_doc` ->
+/// `check_permission` -> `update(data)` -> `save()`), REST v2 `update_doc` KT Simple (rekaman 11 Des 2026, temuan review
+/// L1a-41). `check_permission` dipanggil lagi oleh `_save`.
+pub const LOADED_UPDATE: [&str; 61] = [
+    "save",
+    "_save",
+    "get",
+    "check_if_locked",
+    "get_signature",
+    "_set_defaults",
+    "is_new",
+    "_restore_masked_fields_from_db",
+    "check_permission",
+    "has_permission",
+    "set_user_and_timestamp",
+    "get_all_children",
+    "set_docstatus",
+    "check_if_latest",
+    "load_doc_before_save",
+    "check_docstatus_transition",
+    "set_parent_in_children",
+    "set_name_in_children",
+    "validate_higher_perm_levels",
+    "_validate_links",
+    "_prefetch_link_values",
+    "_get_link_names_to_prefetch",
+    "get_invalid_links",
+    "run_before_save_methods",
+    "reset_seen",
+    "run_method",
+    "before_validate",
+    "run_notifications",
+    "validate",
+    "before_save",
+    "set_title_field",
+    "_validate",
+    "_validate_mandatory",
+    "_get_missing_mandatory_fields",
+    "_validate_data_fields",
+    "_validate_selects",
+    "set",
+    "_validate_non_negative",
+    "_fix_rating_value",
+    "_validate_code_fields",
+    "_sync_autoname_field",
+    "_extract_images_from_text_editor",
+    "_sanitize_content",
+    "get_valid_dict",
+    "_save_passwords",
+    "validate_workflow",
+    "_validate_length",
+    "validate_set_only_once",
+    "db_update",
+    "update_children",
+    "update_child_table",
+    "reset_computed_child_tables",
+    "run_post_save_methods",
+    "on_update",
+    "clear_cache",
+    "notify_update",
+    "save_version",
+    "get_formatted",
+    "on_change",
+    "apply_fieldlevel_read_permissions",
+    "as_dict",
+];
+
+/// Method yang dipanggil hanya bila Karat benar-benar meniru panggilannya ([`call`] mencatatnya di
+/// [`DocState::shadow_calls`]): konstruksi baris Table (`Document.update` -> `extend` -> `append` -> `_init_child` bila
+/// field Table berisi baris), penamaan (`before_naming`/`autoname` dilewati untuk Prompt + `__newname`, nama yang sudah
+/// diset, autoincrement/UUID), `get_formatted` (`version.py:get_diff` untuk nilai baru truthy yang berubah), dan
+/// `delete_key` (`relink_mismatched_files` hanya untuk dokumen ber-`__temporary_name`).
+pub const CALLED_ONLY: [&str; 7] = [
+    "extend",
+    "append",
+    "_init_child",
+    "before_naming",
+    "autoname",
+    "get_formatted",
+    "delete_key",
+];
+
 /// Jalur `save()` untuk dokumen ini (`self.get("__islocal") or not self.get("name")`).
 pub fn path_of(st: &DocState) -> Path {
     let has_name = st.doc.get("name").is_some_and(pyval::truthy);
@@ -448,28 +624,165 @@ pub fn path_for_action(st: &DocState, action: &str) -> Path {
     }
 }
 
-/// Lifecycle sudah sampai panggilan pertama method `upto`: key klien pertama (urutan upstream) yang menutupi method
-/// yang sudah terpanggil sampai titik ini dijawab `TypeError: '<tipe>' object is not callable`. Jalur memakai
-/// [`DocState::shadow_path`]; sebelum jalur diketahui hanya [`CONSTRUCTION`] yang dicek. Hanya aktif untuk dokumen
-/// dari klien (`savedocs`): `shadow_path` None dan `upto` di luar `CONSTRUCTION` tidak memeriksa apa pun.
-pub fn reach(st: &DocState, upto: &str) -> FrappeResult<()> {
-    let order: &[&str] = match st.shadow_path {
-        Some(Path::Insert) => &INSERT,
-        Some(Path::Update) => &UPDATE,
-        Some(Path::SubmitInsert) => &SUBMIT_INSERT,
-        Some(Path::Submit) => &SUBMIT,
-        Some(Path::UpdateAfterSubmit) => &UPDATE_AFTER_SUBMIT,
-        Some(Path::Cancel) => &CANCEL,
-        None if st.from_client => &CONSTRUCTION,
-        None => return Ok(()),
+/// Nama method `savedocs`-tail yang diganti ekor respons jalur lain ([`Tail`]).
+const SAVEDOCS_TAIL: [&str; 6] = [
+    "set",
+    "onload",
+    "apply_fieldlevel_read_permissions",
+    "as_dict",
+    "copy_with_fieldlevel_read_permissions",
+    "has_value_changed",
+];
+
+/// Satu posisi di urutan panggilan: nama method dan apakah hanya dihitung bila panggilannya tercatat
+/// ([`CALLED_ONLY`]).
+type Entry = (&'static str, bool);
+
+/// Urutan panggilan pertama untuk dokumen ini: daftar rekaman jalur, lalu penyesuaian bentuk dokumen yang tidak
+/// tercakup rekaman KT Simple/KT Ref Doc (temuan review L1a-31, L1a-41, L1a-42):
+///
+/// - baris Table dari klien: `extend`/`append`/`_init_child` paling depan (`Document.update`, 2373-2398);
+/// - `update_child_table` hanya bila DocType punya field Table (`update_children`, 887-894);
+/// - Single: `update_single` menggantikan `db_insert`/`db_update` (`insert`/`_save`, 733-734, 844-845);
+/// - field Attach/Attach Image: `has_value_changed` lalu `get_doc_before_save` sesudah `on_update`
+///   (`core/doctype/file/utils.py:attach_files_to_document` 339-350);
+/// - field Password bernilai truthy: `is_dummy_password` sesudah `_save_passwords` (3475-3492);
+/// - `delete_key` hanya bila panggilannya ditiru (`__temporary_name`, `relink_mismatched_files` 443-474);
+/// - ekor respons per jalur masuk ([`Tail`]).
+fn order(st: &DocState) -> Option<Vec<Entry>> {
+    let base: Vec<&'static str> = match st.shadow_path {
+        Some(Path::Insert) => INSERT.to_vec(),
+        Some(Path::Update) => UPDATE.to_vec(),
+        Some(Path::SubmitInsert) => SUBMIT_INSERT.to_vec(),
+        Some(Path::Submit) => SUBMIT.to_vec(),
+        Some(Path::UpdateAfterSubmit) => UPDATE_AFTER_SUBMIT.to_vec(),
+        Some(Path::Cancel) => CANCEL.to_vec(),
+        Some(Path::ClientInsert) => CONSTRUCTION[..3]
+            .iter()
+            .chain(&REST_CREATE)
+            .copied()
+            .collect(),
+        Some(Path::RestCreate) => REST_CREATE.to_vec(),
+        Some(Path::LoadedUpdate) => LOADED_UPDATE.to_vec(),
+        None if st.from_client => CONSTRUCTION.to_vec(),
+        None => return None,
     };
-    let end = match order.iter().position(|n| *n == upto) {
+    let meta = st.meta();
+    let has_tables = !meta.table_fields(false).is_empty();
+    let single = meta.issingle();
+    let attach = meta
+        .fields
+        .iter()
+        .any(|df| matches!(df.fieldtype(), "Attach" | "Attach Image"));
+    let password = meta.fields.iter().any(|df| {
+        df.fieldtype() == "Password"
+            && df
+                .fieldname()
+                .and_then(|f| st.doc.get(f))
+                .is_some_and(pyval::truthy)
+    });
+    let mut names: Vec<&'static str> = Vec::with_capacity(base.len() + 8);
+    names.extend(["extend", "append", "_init_child"]);
+    for name in base {
+        match name {
+            "update_child_table" if !has_tables => {}
+            "db_insert" | "db_update" if single => names.push("update_single"),
+            _ => names.push(name),
+        }
+        if name == "update_children" && has_tables && !names.contains(&"update_child_table") {
+            names.push("update_child_table");
+        }
+        if name == "_save_passwords" && password {
+            names.push("is_dummy_password");
+        }
+        if name == "on_update" && attach {
+            names.push("has_value_changed");
+            names.push("get_doc_before_save");
+        }
+        if name == "save_version" && !names.contains(&"get_formatted") {
+            names.push("get_formatted");
+        }
+    }
+    let tail: &[&'static str] = match st.shadow_tail {
+        Tail::Savedocs => &[],
+        Tail::CopyAsDict => &["copy_with_fieldlevel_read_permissions", "as_dict"],
+        Tail::ApplyAsDict => &["apply_fieldlevel_read_permissions", "as_dict"],
+    };
+    if st.shadow_tail != Tail::Savedocs && st.shadow_path != Some(Path::Cancel) {
+        while names.last().is_some_and(|n| SAVEDOCS_TAIL.contains(n)) {
+            names.pop();
+        }
+        names.extend(tail);
+    }
+    let mut seen = std::collections::HashSet::new();
+    Some(
+        names
+            .into_iter()
+            .filter(|n| seen.insert(*n))
+            .map(|n| (n, CALLED_ONLY.contains(&n)))
+            .collect(),
+    )
+}
+
+/// Semua nama method `Document` yang bisa tertutup key klien di salah satu jalur (untuk baris child, [`reach`]).
+fn shadowable(name: &str) -> bool {
+    [
+        &CONSTRUCTION[..],
+        &INSERT,
+        &UPDATE,
+        &SUBMIT_INSERT,
+        &SUBMIT,
+        &UPDATE_AFTER_SUBMIT,
+        &REST_CREATE,
+        &LOADED_UPDATE,
+        &CALLED_ONLY,
+        &[
+            "update_single",
+            "is_dummy_password",
+            "has_value_changed",
+            "copy_with_fieldlevel_read_permissions",
+        ],
+    ]
+    .iter()
+    .any(|list| list.contains(&name))
+}
+
+/// Lifecycle sudah sampai panggilan pertama method `upto`: key klien pertama (urutan upstream) yang menutupi method
+/// yang sudah terpanggil sampai titik ini dijawab `TypeError: '<tipe>' object is not callable`. Urutan dari [`order`];
+/// sebelum jalur diketahui hanya [`CONSTRUCTION`] yang dicek. Hanya aktif untuk dokumen dengan key klien:
+/// `shadow_path` None dan bukan `from_client` tidak memeriksa apa pun.
+///
+/// Baris child dari klien yang memuat key bernama method `Document` dijawab D-4 (urutan panggilan per baris belum
+/// direkam, temuan review L1a-31).
+pub fn reach(st: &DocState, upto: &str) -> FrappeResult<()> {
+    if st.from_client {
+        for rows in st.doc.children.values() {
+            if let Some(key) = rows
+                .iter()
+                .flat_map(|r| r.fields.keys())
+                .find(|k| shadowable(k))
+            {
+                // STUB S-HTTP-21: key baris child yang menutupi method `Document` (urutan panggilan baris belum
+                // direkam).
+                return Err(FrappeError::not_implemented(format!(
+                    "key baris child {key:?} yang menutupi method Document"
+                )));
+            }
+        }
+    }
+    let Some(order) = order(st) else {
+        return Ok(());
+    };
+    let end = match order.iter().position(|(n, _)| *n == upto) {
         Some(end) => end,
         // Jalur Cancel: semua method konstruksi sudah terpanggil sebelum titik mana pun sesudahnya.
         None if st.shadow_path == Some(Path::Cancel) => order.len() - 1,
         None => return Ok(()),
     };
-    for name in &order[..=end] {
+    for (name, called_only) in &order[..=end] {
+        if *called_only && *name != upto && !st.shadow_calls.contains(name) {
+            continue;
+        }
         if let Some(v) = st.doc.fields.get(*name) {
             return Err(FrappeError::new(
                 ExcType::TypeError,
@@ -478,6 +791,32 @@ pub fn reach(st: &DocState, upto: &str) -> FrappeResult<()> {
         }
     }
     Ok(())
+}
+
+/// Karat meniru panggilan method `name` yang hanya terjadi pada bentuk dokumen tertentu ([`CALLED_ONLY`]): dicatat
+/// lalu diperiksa seperti [`reach`].
+pub fn call(st: &mut DocState, name: &'static str) -> FrappeResult<()> {
+    if !st.shadow_calls.contains(&name) {
+        st.shadow_calls.push(name);
+    }
+    reach(st, name)
+}
+
+/// `Document.update(d)` (`model/document.py` 2373-2398): untuk setiap field Table yang nilainya truthy di `d`,
+/// `extend` -> `append` -> `_init_child` dipanggil sesudah key klien terpasang (temuan review L1a-31).
+pub fn note_table_rows(st: &mut DocState, data: &serde_json::Map<String, serde_json::Value>) {
+    let has_rows = st.meta().table_fields(true).iter().any(|df| {
+        df.fieldname()
+            .and_then(|f| data.get(f))
+            .is_some_and(karat_core::pystr::truthy)
+    });
+    if has_rows {
+        for name in ["extend", "append", "_init_child"] {
+            if !st.shadow_calls.contains(&name) {
+                st.shadow_calls.push(name);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -594,6 +933,221 @@ mod tests {
         );
     }
 
+    fn simple_metas(extra: &[(&str, &str)]) -> crate::Metas {
+        let mut m = crate::child::tests::ref_doc_metas();
+        let mut parent = karat_core::DocMeta::new("KT Simple");
+        parent
+            .attrs
+            .insert("name".into(), karat_core::Value::from("KT Simple"));
+        let mut fields = vec![("title", "Data")];
+        fields.extend_from_slice(extra);
+        parent.fields = fields
+            .iter()
+            .map(|(f, t)| {
+                let mut v = indexmap::IndexMap::new();
+                v.insert("fieldname".into(), karat_core::Value::from(*f));
+                v.insert("fieldtype".into(), karat_core::Value::from(*t));
+                karat_core::MetaRow::new("DocField", v)
+            })
+            .collect();
+        m.parent = std::sync::Arc::new(parent);
+        m
+    }
+
+    fn state(
+        metas: crate::Metas,
+        path: Path,
+        tail: Tail,
+        keys: &[(&str, karat_core::Value)],
+    ) -> DocState {
+        let mut doc = karat_core::Document::new(&metas.parent.name);
+        for (k, v) in keys {
+            doc.set(*k, v.clone());
+        }
+        let mut st = DocState::from_loaded(doc, metas);
+        st.from_client = true;
+        st.shadow_path = Some(path);
+        st.shadow_tail = tail;
+        st
+    }
+
+    fn type_error(r: FrappeResult<()>) -> bool {
+        r.is_err_and(|e| e.exc == ExcType::TypeError)
+    }
+
+    /// Temuan review L1a-41: urutan per jalur masuk dan ekor respons.
+    #[test]
+    fn urutan_per_jalur_masuk() {
+        use karat_core::Value::Int;
+        let one = |k: &'static str| [(k, Int(1))];
+        // frappe.client.insert: tanpa save/_save/delete_key, ekor copy_with + as_dict.
+        for k in [
+            "save",
+            "_save",
+            "delete_key",
+            "onload",
+            "apply_fieldlevel_read_permissions",
+        ] {
+            let st = state(
+                simple_metas(&[]),
+                Path::ClientInsert,
+                Tail::CopyAsDict,
+                &one(k),
+            );
+            assert!(reach(&st, "as_dict").is_ok(), "{k}");
+        }
+        for k in [
+            "copy_with_fieldlevel_read_permissions",
+            "as_dict",
+            "init_child_tables",
+        ] {
+            let st = state(
+                simple_metas(&[]),
+                Path::ClientInsert,
+                Tail::CopyAsDict,
+                &one(k),
+            );
+            assert!(type_error(reach(&st, "as_dict")), "{k}");
+        }
+        // REST create/update: method konstruksi dipanggil sebelum key ada.
+        for (path, tail) in [
+            (Path::RestCreate, Tail::CopyAsDict),
+            (Path::LoadedUpdate, Tail::ApplyAsDict),
+            (Path::LoadedUpdate, Tail::CopyAsDict),
+        ] {
+            for k in [
+                "init_child_tables",
+                "init_valid_columns",
+                "get_valid_columns",
+            ] {
+                let st = state(simple_metas(&[]), path, tail, &one(k));
+                assert!(reach(&st, "as_dict").is_ok(), "{path:?} {k}");
+            }
+            let st = state(simple_metas(&[]), path, tail, &one("get_all_children"));
+            assert!(type_error(reach(&st, "as_dict")), "{path:?}");
+        }
+        let v2 = |k| {
+            state(
+                simple_metas(&[]),
+                Path::LoadedUpdate,
+                Tail::ApplyAsDict,
+                &one(k),
+            )
+        };
+        assert!(type_error(reach(
+            &v2("apply_fieldlevel_read_permissions"),
+            "as_dict"
+        )));
+        assert!(reach(&v2("copy_with_fieldlevel_read_permissions"), "as_dict").is_ok());
+        let v1 = |k| {
+            state(
+                simple_metas(&[]),
+                Path::LoadedUpdate,
+                Tail::CopyAsDict,
+                &one(k),
+            )
+        };
+        assert!(reach(&v1("apply_fieldlevel_read_permissions"), "as_dict").is_ok());
+        assert!(type_error(reach(
+            &v1("copy_with_fieldlevel_read_permissions"),
+            "as_dict"
+        )));
+        assert!(type_error(reach(&v1("save"), "_save")));
+        // client.submit: ekor savedocs (`set`/`onload`) diganti copy_with + as_dict.
+        let sub = state(
+            simple_metas(&[]),
+            Path::Submit,
+            Tail::CopyAsDict,
+            &one("onload"),
+        );
+        assert!(reach(&sub, "as_dict").is_ok());
+    }
+
+    /// Temuan review L1a-31/L1a-42: entri bersyarat menurut bentuk dokumen.
+    #[test]
+    fn urutan_menurut_bentuk_dokumen() {
+        use karat_core::Value::{Int, Str};
+        let one = |k: &'static str| vec![(k, Int(1))];
+        // update_child_table hanya bila ada field Table.
+        let st = state(
+            simple_metas(&[]),
+            Path::Submit,
+            Tail::Savedocs,
+            &one("update_child_table"),
+        );
+        assert!(reach(&st, "as_dict").is_ok());
+        let st = state(
+            crate::child::tests::ref_doc_metas(),
+            Path::Update,
+            Tail::Savedocs,
+            &one("update_child_table"),
+        );
+        assert!(type_error(reach(&st, "on_change")));
+        // before_naming/autoname/get_formatted/extend hanya bila panggilannya ditiru.
+        for k in [
+            "before_naming",
+            "autoname",
+            "get_formatted",
+            "extend",
+            "_init_child",
+        ] {
+            let mut st = state(simple_metas(&[]), Path::Insert, Tail::Savedocs, &one(k));
+            assert!(reach(&st, "as_dict").is_ok(), "{k}");
+            st.shadow_calls.push(k);
+            assert!(type_error(reach(&st, "as_dict")), "{k}");
+        }
+        // delete_key hanya bila `relink_mismatched_files` memanggilnya (`__temporary_name`).
+        let mut st = state(
+            simple_metas(&[]),
+            Path::Insert,
+            Tail::Savedocs,
+            &one("delete_key"),
+        );
+        assert!(reach(&st, "as_dict").is_ok());
+        assert!(type_error(call(&mut st, "delete_key")));
+        // Attach: has_value_changed + get_doc_before_save sesudah on_update.
+        for k in ["has_value_changed", "get_doc_before_save"] {
+            let st = state(simple_metas(&[]), Path::Insert, Tail::Savedocs, &one(k));
+            assert!(reach(&st, "as_dict").is_ok(), "{k}");
+            let st = state(
+                simple_metas(&[("file", "Attach")]),
+                Path::Insert,
+                Tail::Savedocs,
+                &one(k),
+            );
+            assert!(reach(&st, "on_update").is_ok(), "{k}");
+            assert!(type_error(reach(&st, "save_version")), "{k}");
+        }
+        // Password truthy: is_dummy_password sesudah _save_passwords.
+        let meta = || simple_metas(&[("password", "Password")]);
+        let st = state(
+            meta(),
+            Path::Insert,
+            Tail::Savedocs,
+            &one("is_dummy_password"),
+        );
+        assert!(reach(&st, "as_dict").is_ok());
+        let mut keys = one("is_dummy_password");
+        keys.push(("password", Str("abc".into())));
+        let st = state(meta(), Path::Insert, Tail::Savedocs, &keys);
+        assert!(reach(&st, "_save_passwords").is_ok());
+        assert!(type_error(reach(&st, "_validate_length")));
+        // Baris child dengan key bernama method: D-4.
+        let mut st = state(
+            crate::child::tests::ref_doc_metas(),
+            Path::Insert,
+            Tail::Savedocs,
+            &[],
+        );
+        let mut row = karat_core::Document::new("KT Ref Doc Item");
+        row.set("db_insert", Int(1));
+        st.doc.children.insert("items".into(), vec![row]);
+        assert_eq!(
+            reach(&st, "get_all_children").err().map(|e| e.exc),
+            Some(ExcType::NotImplementedError)
+        );
+    }
+
     #[test]
     fn urutan_unik() {
         for order in [
@@ -603,6 +1157,8 @@ mod tests {
             &SUBMIT[..],
             &UPDATE_AFTER_SUBMIT[..],
             &CANCEL[..],
+            &REST_CREATE[..],
+            &LOADED_UPDATE[..],
         ] {
             let mut seen = std::collections::HashSet::new();
             assert!(order.iter().all(|n| seen.insert(*n)));

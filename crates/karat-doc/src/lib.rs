@@ -143,6 +143,10 @@ pub struct DocState {
     pub from_client: bool,
     /// Jalur `save()` yang dipakai [`shadow::reach`] (diisi `savedocs` sebelum `save`).
     pub shadow_path: Option<shadow::Path>,
+    /// Ekor respons jalur masuk ([`shadow::Tail`]).
+    pub shadow_tail: shadow::Tail,
+    /// Method bersyarat yang panggilannya sudah ditiru ([`shadow::call`]).
+    pub shadow_calls: Vec<&'static str>,
     /// Kedalaman pemanggil `_validate` untuk batas `RecursionError` parser alamat email (temuan review L1b-31);
     /// diisi jalur masuk (savedocs, `frappe.client.*`, REST).
     pub email_frames: validators::EmailFrames,
@@ -183,6 +187,8 @@ impl DocState {
             flags: DocFlags::default(),
             from_client: false,
             shadow_path: None,
+            shadow_tail: shadow::Tail::Savedocs,
+            shadow_calls: Vec::new(),
             email_frames: validators::EmailFrames::Save,
         }
     }
@@ -206,6 +212,7 @@ impl DocState {
             .collect();
         let mut st = Self::from_values(ctx, &doctype, values).await?;
         st.from_client = true;
+        shadow::note_table_rows(&mut st, &data);
         // `Document.__init__` memanggil init_child_tables, init_valid_columns, get, ... (DOC-9).
         shadow::reach(&st, "get_all_children")?;
         Ok(st)
