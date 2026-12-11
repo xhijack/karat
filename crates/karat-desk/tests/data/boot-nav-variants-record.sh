@@ -8,8 +8,10 @@
 #
 # Hanya SQL mentah tanpa controller (tidak ada hook, file, atau commit). Sesudah rollback, cache Redis yang mungkin
 # terisi baris yang sudah tidak ada dibersihkan: cache dokumen nama research-m4-s6a-* dan kolom `Private` hash
-# `sidebar_computed_base`. Skrip memeriksa baris research-m4-s6a-* tidak tersisa dan baris Sidebar Item Workflow
-# kembali utuh. Memegang kunci bersama oracle (scripts/harness.sh: oracle_lock_shared, M4-D21 a).
+# `sidebar_computed_base`. Skrip memeriksa jumlah baris yang disentuh SQL varian (research-m4-s6a-*, modul Private,
+# Custom Sidebar, Sidebar Item, hidden/is_default_module) sama sebelum dan sesudah rollback. Memegang kunci bersama
+# oracle (scripts/harness.sh: oracle_lock_shared, M4-D21 a). Setelah fixture v4 (G1) jalankan ulang: SQL varian
+# menghapus lapisan Custom Sidebar lebih dulu, jadi rekaman tetap bisa dibandingkan sebelum S6b N4.
 #
 #   crates/karat-desk/tests/data/boot-nav-variants-record.sh
 #   ORACLE_BACKEND=<container> crates/karat-desk/tests/data/boot-nav-variants-record.sh
@@ -50,10 +52,26 @@ def statements(text):
             yield line.rstrip(";")
 
 
+def state():
+    """Jumlah baris yang disentuh SQL varian; harus sama sebelum dan sesudah rollback."""
+    return frappe.db.sql(
+        "select (select count(*) from `tabWorkspace` where name like 'research-m4-s6a-%%'),"
+        " (select count(*) from `tabModule Onboarding` where name like 'research-m4-s6a-%%'),"
+        " (select count(*) from `tabOnboarding Permission` where name like 'research-m4-s6a-%%'),"
+        " (select count(*) from `tabSidebar Item` where name like 'research-m4-s6a-%%'),"
+        " (select count(*) from `tabModule Def` where name = 'Private'),"
+        " (select count(*) from `tabCustom Sidebar`),"
+        " (select count(*) from `tabSidebar Item` where parenttype = 'Custom Sidebar'),"
+        " (select count(*) from `tabSidebar Item` where parenttype = 'Sidebar'),"
+        " (select count(*) from `tabSidebar Item` where hidden = 1 or is_default_module = 1)"
+    )[0]
+
+
 frappe.init(site="oracle.localhost", sites_path=".")
 frappe.connect()
 out = {"recorded_from": "oracle v" + frappe.__version__ + ", boot-nav-variants.sql (rollback)", "users": {}}
 names = []
+before = state()
 try:
     for stmt in statements(base64.b64decode(os.environ["S6A_SQL"]).decode()):
         frappe.db.sql(stmt)
@@ -85,18 +103,10 @@ finally:
         frappe.clear_document_cache("Module Onboarding", name)
     frappe.clear_document_cache("Module Def", "Private")
     frappe.cache.hdel("sidebar_computed_base", "Private")
-    left = frappe.db.sql(
-        "select (select count(*) from `tabWorkspace` where name like 'research-m4-s6a-%%')"
-        " + (select count(*) from `tabModule Onboarding` where name like 'research-m4-s6a-%%')"
-        " + (select count(*) from `tabOnboarding Permission` where name like 'research-m4-s6a-%%')"
-        " + (select count(*) from `tabSidebar Item` where name like 'research-m4-s6a-%%')"
-        " + (select count(*) from `tabModule Def` where name = 'Private')"
-    )[0][0]
-    workflow = frappe.db.sql("select count(*) from `tabSidebar Item` where parent = 'Workflow'")[0][0]
-    hidden = frappe.db.sql("select count(*) from `tabSidebar Item` where hidden = 1 or is_default_module = 1")[0][0]
+    after = state()
     frappe.destroy()
-    if left or workflow == 0 or hidden:
-        sys.stderr.write(f"rollback tidak bersih: sisa {left}, Workflow {workflow}, hidden/default {hidden}\n")
+    if after != before or any(before[:5]):
+        sys.stderr.write(f"rollback tidak bersih: sebelum {before}, sesudah {after}\n")
         sys.exit(1)
 
 json.dump(out, sys.stdout, ensure_ascii=False, indent=1, sort_keys=False, default=str)

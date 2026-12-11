@@ -4,6 +4,10 @@
 -- `home_shell` ketiga user dibandingkan dengan rekaman boot-nav-variants.json. Satu pernyataan per baris berakhiran
 -- `;`; baris berawalan `--` diabaikan. Nama baris baru berawalan research-m4-s6a-.
 --
+-- 0. Tanpa lapisan Custom Sidebar (jalur lapisan milik S6b N4), supaya varian tetap bisa dibandingkan di fixture v4
+--    yang punya lapisan situs dan user.
+DELETE FROM `tabSidebar Item` WHERE `parenttype` = 'Custom Sidebar';
+DELETE FROM `tabCustom Sidebar`;
 -- 1. Workspace pribadi (`get_private_workspaces`, `append_derived_items` derived: 1, `get_module_workspaces`):
 --    user_limited di modul Build (shell dokumen), Karat Fixtures (shell terhitung), dan Private; user_perm di Geo.
 INSERT INTO `tabWorkspace` (`name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, `label`, `title`, `icon`, `sequence_id`, `for_user`, `module`, `type`, `public`, `is_hidden`, `content`) VALUES ('research-m4-s6a-ws-build', '2026-12-11 10:00:00.000001', '2026-12-11 10:00:00.000001', 'user_limited@example.com', 'user_limited@example.com', 0, 0, 'research-m4-s6a-ws-build', 'Ruang Build Saya', 'folder-normal', 90, 'user_limited@example.com', 'Build', 'Workspace', 0, 0, '[]');

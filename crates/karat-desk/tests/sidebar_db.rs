@@ -110,6 +110,18 @@ async fn count(ctx: &mut Ctx, sql: &str) -> i64 {
         .unwrap()
 }
 
+/// Hapus semua lapisan Custom Sidebar di transaksi uji (jalur lapisan milik S6b N4). Fixture v4 punya lapisan situs
+/// dan user (handoff-s02.md), jadi uji di luar korpus GET /desk menghapusnya lebih dulu supaya tetap berlaku di v3
+/// dan v4.
+async fn without_layers(ctx: &mut Ctx) {
+    for stmt in [
+        "DELETE FROM `tabSidebar Item` WHERE `parenttype` = 'Custom Sidebar'",
+        "DELETE FROM `tabCustom Sidebar`",
+    ] {
+        karat_db::execute(&mut ctx.db, stmt, &[]).await.unwrap();
+    }
+}
+
 #[tokio::test]
 async fn module_sidebars_sama_dengan_korpus() {
     for (file, user) in USERS {
@@ -117,16 +129,25 @@ async fn module_sidebars_sama_dengan_korpus() {
             eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
             return;
         };
-        // Korpus v3 direkam tanpa lapisan Custom Sidebar (jalur lapisan milik S6b N4).
-        assert_eq!(
-            count(&mut ctx, "SELECT COUNT(*) AS n FROM `tabCustom Sidebar`").await,
-            0
-        );
+        let layers = count(&mut ctx, "SELECT COUNT(*) AS n FROM `tabCustom Sidebar`").await;
         let expected = corpus(file);
         let keys = &expected["keys"];
         let mut nav = NavCtx::new(&ctx);
 
-        let ms = get_module_sidebars(&mut ctx, &mut nav).await.unwrap();
+        let ms = match get_module_sidebars(&mut ctx, &mut nav).await {
+            // Korpus v3 tanpa lapisan dibandingkan penuh. Bila snapshot memuat lapisan yang berlaku untuk user ini
+            // (fixture v4), korpus GET /desk memuat hasil lapisan dan Karat menjawab D-4 sampai S6b N4 memasang
+            // `nav/layers.rs`; S6b menjadikan cabang ini perbandingan penuh. Keadaan tanpa lapisan tetap
+            // dibandingkan penuh di `varian_sama_dengan_rekaman_oracle`.
+            Err(e) if layers > 0 && e.message.contains(D4_LAYERS) => {
+                eprintln!(
+                    "{file}: {layers} lapisan Custom Sidebar, D-4 sampai S6b N4: {}",
+                    e.message
+                );
+                continue;
+            }
+            r => r.unwrap(),
+        };
         assert_same(
             &format!("{file}.module_sidebars"),
             &keys["module_sidebars"],
@@ -174,12 +195,13 @@ async fn lapisan_custom_sidebar_d4() {
         eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
         return;
     };
-    // Lapisan user lama yang dikunci modul (tanpa `sidebar`): berlaku untuk setiap shell modul System.
+    without_layers(&mut ctx).await;
+    // Lapisan user lama yang dikunci modul (tanpa `sidebar`): berlaku untuk setiap shell modul Build.
     karat_db::execute(
         &mut ctx.db,
         "INSERT INTO `tabCustom Sidebar` (`name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, \
          `idx`, `module`, `user`) VALUES ('s6a-uji-lapisan', NOW(6), NOW(6), 'Administrator', 'Administrator', 0, \
-         0, 'System', ?)",
+         0, 'Build', ?)",
         &[Value::from("user_limited@example.com")],
     )
     .await
@@ -191,12 +213,16 @@ async fn lapisan_custom_sidebar_d4() {
     assert!(err.message.contains("s6a-uji-lapisan"), "{}", err.message);
     ctx.db.rollback_and_chain().await.unwrap();
 
-    // Lapisan milik user lain tidak berlaku: hasil sama dengan korpus.
+    // Lapisan milik user lain tidak berlaku: hasil sama dengan tanpa lapisan.
+    without_layers(&mut ctx).await;
+    let mut nav = NavCtx::new(&ctx);
+    let baseline = get_module_sidebars(&mut ctx, &mut nav).await.unwrap();
+    assert!(baseline.contains_key("Build"), "{:?}", baseline.keys());
     karat_db::execute(
         &mut ctx.db,
         "INSERT INTO `tabCustom Sidebar` (`name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, \
          `idx`, `module`, `user`) VALUES ('s6a-uji-lapisan', NOW(6), NOW(6), 'Administrator', 'Administrator', 0, \
-         0, 'System', 'user_perm@example.com')",
+         0, 'Build', 'user_perm@example.com')",
         &[],
     )
     .await
@@ -205,7 +231,7 @@ async fn lapisan_custom_sidebar_d4() {
     let ms = get_module_sidebars(&mut ctx, &mut nav).await.unwrap();
     assert_same(
         "user_limited.module_sidebars (lapisan user lain)",
-        &corpus("user_limited")["keys"]["module_sidebars"],
+        &Json::Object(baseline),
         &Json::Object(ms),
     );
     ctx.db.rollback_and_chain().await.unwrap();
@@ -217,6 +243,7 @@ async fn item_type_aturan_custom_d4() {
         eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
         return;
     };
+    without_layers(&mut ctx).await;
     karat_db::execute(
         &mut ctx.db,
         "UPDATE `tabSidebar Item Type` SET `permission_rule` = 'Custom' WHERE `name` = 'Report'",
