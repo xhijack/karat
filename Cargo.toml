@@ -62,6 +62,12 @@ socketioxide = { version = "0.19.1", features = ["extensions"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 serde_yaml_ng = "0.10"
 sha2 = "0.11"
+# M4-D6: `sha1` untuk kunci item sidebar tak bertaut (`desk/doctype/sidebar_item`: `sha1("<type>|<label>")[:10]`,
+# docs/m4/boot.md 7.2). M4-D9: `md-5` untuk `File.content_hash` (`core/doctype/file/file.py:generate_content_hash`,
+# `hashlib.md5`). Keduanya RustCrypto 0.11, satu ekosistem dengan `sha2`/`digest` 0.11 yang sudah ada (sebelumnya
+# transitif lewat sqlx); tanpa crate baru di lock.
+sha1 = "0.11"
+md-5 = "0.11"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "mysql", "time"] }
 thiserror = "2"
 time = { version = "0.3", features = ["std"] }

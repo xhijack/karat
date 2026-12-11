@@ -24,6 +24,8 @@ minijinja.workspace = true
 minijinja-contrib.workspace = true
 regex.workspace = true
 serde_json.workspace = true
+# M4-D6: kunci item sidebar tak bertaut (`nav/keys.rs`, S6a).
+sha1.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 time.workspace = true

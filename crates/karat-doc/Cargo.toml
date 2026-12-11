@@ -19,6 +19,8 @@ karat-http = { path = "../karat-http" }
 karat-meta = { path = "../karat-meta" }
 karat-perm = { path = "../karat-perm" }
 karat-sdk = { path = "../karat-sdk" }
+# M4-D9: `File.content_hash` (S10).
+md-5.workspace = true
 regex.workspace = true
 sea-query.workspace = true
 serde_json.workspace = true
