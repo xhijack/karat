@@ -635,3 +635,48 @@ orchestrator atas delegasi user 8 Desember 2026, berlaku final untuk M3.
   - Pembersihan mencakup user MariaDB lama milestone sebelumnya (`karat_m2*`, `karat_r*`, `karat_s*`, `karat_fx`) yang
     tidak punya database bernama sama.
 - Status "M3 selesai" tetap kecuali ada butir acceptance yang gagal (K27).
+
+## Adendum orchestrator 6: hasil Gerbang 6 dan sisa review L1 (11 Desember 2026)
+
+### Hasil K31
+
+- Tiga run `scripts/ci.sh full` gerbang M3 untuk HEAD akhir gelombang 6 `774ece3`, tree bersih, berturut-turut tanpa
+  perubahan: `20261211T012120Z`, `20261211T014313Z`, `20261211T020147Z`. Ketiganya **LULUS** ("ci: LULUS untuk
+  774ece3"), dicek orchestrator di `target/ci/history.tsv`: 15 baris tahap per run, semuanya `ok`.
+- Tidak ada run gagal sepanjang gelombang 6 (empat run: `7844168` dan tiga run `774ece3`). Syarat penutupan G5-INT-2
+  (report bagian 11) terpenuhi.
+- Keadaan sesudah Gerbang 6, dicek orchestrator:
+  - counter oracle `''` 12, `KT-` 2, `KTS-` 7, `KT-SER-2026-` 3;
+  - seed `kto-admin-4` dan `ktt-shared-1` utuh, ping 200;
+  - database `karat%` tinggal `karat_citest`, `karat_dev`, `karat_difftest`, `karat_pristine`;
+  - user MariaDB `karat%` tinggal `karat_citest`, `karat_dev`, `karat_difftest`;
+  - tidak ada `var/sites-karat_m3*`, kunci Redis `karat_m3*`, atau proses `karat serve` yang tersisa.
+
+### K32. Sisa cakupan review L1 setelah putaran 4
+
+- Pertanyaan `docs/m3/report.md` bagian 12 butir 9 diputuskan orchestrator atas delegasi user 8 Desember. Putaran
+  kelima tidak dijalankan sebagai gelombang tersendiri sebelum M4. Ke-22 butir sisa (L1a 5, L1b 4, L1c 5, L1d 4, L1e 4;
+  report bagian 7) dibawa ke rencana M4 dan dipilah butir demi butir.
+- Alasan:
+  - Acceptance M3 lulus, dan CI stabil tiga kali berturut-turut (K31).
+  - Putaran 1–4 menemukan 13, 11, 11, lalu 13 cacat nyata. Hampir semuanya ada di kelas masukan klien yang tidak
+    dikirim Desk: key bernama method `Document`, literal NaN atau Infinity, kedalaman rekursi, batas integer, lebar
+    format CPython, dan ukuran paket MariaDB. Daftar `unchecked` tiap putaran lahir dari perbaikan putaran sebelumnya,
+    sehingga jumlah temuan per putaran tidak akan turun ke nol. Aturan berhenti yang menunggu putaran tanpa temuan
+    tidak akan pernah terpenuhi.
+  - Sebagian besar dari 22 butir terhalang batas lingkungan review baca-saja, bukan oleh kurangnya putaran: perlu
+    fixture v4 (Document Naming Rule uji, DocType induk dengan field Time, DocType Attach), perlu Single di oracle
+    berpemulihan, atau perlu beban yang mengganggu host bersama. Fixture dan jendela pemulihan itu disiapkan di M4.
+  - SPEC menyediakan M7 (hardening, berkelanjutan) sebagai tempat ekor kesetiaan perilaku seperti ini. Gate 2 adalah
+    titik user menimbang biaya, jadi menunda Gate 2 untuk ekor yang tidak berujung tidak sesuai kepentingan user.
+- Aturan pemilahan, wajib dipakai rencana M4:
+  - **Masuk M4**: butir yang menyentuh jalur M4 (Desk form dan list, upload File, realtime, Link search), butir yang
+    butuh fixture v4, dan butir yang hanya bisa dibuktikan dengan oracle berpemulihan. Termasuk juga skenario
+    end-to-end untuk temuan yang baru punya uji unit (L1c-31, L1c-41, L1c-43, L1c-44, L1d-42; dari gelombang 5
+    L1a-21, L1b-03, L1b-04, L1d-21, L1e-02) dan perbaikan harness yang mem-parse body respons dengan batas rekursi
+    serde_json 128.
+  - **Masuk jalur hardening M7**: butir kelas masukan eksotis (batas CPython atau MariaDB, rentang memori GiB) yang
+    jawabannya sekarang sudah fail-closed (D-4) atau sudah tercatat sebagai deviasi.
+  - Tidak ada butir yang dibuang diam-diam. Tiap butir dicatat dengan tujuan dan alasannya di dokumen rencana M4.
+- Data konvergensi (13/11/11/13, tingkat keparahan, biaya token per gelombang) dimasukkan ke laporan Gate 2 sebagai
+  masukan biaya dan kualitas. User yang memutuskan di Gate 2 apakah jalur kesetiaan perilaku perlu anggaran tersendiri.

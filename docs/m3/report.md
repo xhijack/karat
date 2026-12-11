@@ -699,19 +699,20 @@ Run akhir Gerbang 5 untuk commit dokumen `d0b2e03` (sesudah `8e7d349`): **LULUS*
 Gelombang 6 (Gerbang 6, K31), semua run dengan tree bersih:
 - HEAD kode `7844168` (S24 terakhir; memuat S23 `4d50959`, `bccbed5`): **LULUS** ("ci: LULUS untuk 7844168",
   `20261211T003031Z`).
-- Tiga run berturut-turut untuk HEAD akhir gelombang 6 (commit dokumen ini) dijalankan sesudah commit dengan tree
-  bersih. Sebuah commit tidak bisa memuat stempel CI-nya sendiri, jadi baris `target/ci/history.tsv` ketiga run itu
-  dilaporkan Gerbang 6 ke orchestrator. Syarat K31: ketiganya wajib LULUS.
+- Tiga run berturut-turut untuk HEAD akhir gelombang 6 `774ece3` (commit dokumen Gerbang 6) dijalankan sesudah commit
+  dengan tree bersih: `20261211T012120Z`, `20261211T014313Z`, `20261211T020147Z`, ketiganya **LULUS** ("ci: LULUS untuk
+  774ece3"). Sebuah commit tidak bisa memuat stempel CI-nya sendiri, jadi barisnya dilaporkan Gerbang 6 ke orchestrator
+  dan dicatat di sini oleh orchestrator (Adendum 6). Syarat K31 terpenuhi.
 
-| Tahap | `d0b2e03` (`20261210T220120Z`, HEAD akhir G5) | `7844168` (`20261211T003031Z`, HEAD kode G6) |
-| --- | --- | --- |
-| oracle | 8s ok | 8s ok |
-| rust | 85s ok | 90s ok |
-| audit | 2s ok | 2s ok |
-| e2e-oracle | 22s ok | 23s ok |
-| difftest | 1061s ok | 1140s ok |
-| e2e-karat | 58s ok | 59s ok |
-| Total tahap | 1236s | 1322s |
+| Tahap | `d0b2e03` (`20261210T220120Z`, HEAD akhir G5) | `7844168` (`20261211T003031Z`, HEAD kode G6) | `774ece3` (`20261211T012120Z`, K31 run 1) | `774ece3` (`20261211T014313Z`, K31 run 2) | `774ece3` (`20261211T020147Z`, K31 run 3) |
+| --- | --- | --- | --- | --- | --- |
+| oracle | 8s ok | 8s ok | 8s ok | 8s ok | 8s ok |
+| rust | 85s ok | 90s ok | 90s ok | 90s ok | 90s ok |
+| audit | 2s ok | 2s ok | 2s ok | 2s ok | 4s ok |
+| e2e-oracle | 22s ok | 23s ok | 23s ok | 23s ok | 22s ok |
+| difftest | 1061s ok | 1140s ok | 1133s ok | 935s ok | 936s ok |
+| e2e-karat | 58s ok | 59s ok | 57s ok | 56s ok | 55s ok |
+| Total tahap | 1236s | 1322s | 1313s | 1114s | 1115s |
 
 Di dalam `difftest` `7844168` (Gerbang 6), oracle / Karat, semua `ok`:
 
@@ -725,6 +726,15 @@ Di dalam `difftest` `7844168` (Gerbang 6), oracle / Karat, semua `ok`:
 - Kenaikan waktu `difftest` (1140s vs 1061s) berasal dari 10 skenario baru dan langkah tambahan `list_dict`, terutama
   body ±9 MB `review_text_packet` dan query 17 MB `list_dict` langkah 19, yang dijalankan di self-check dan di oracle vs
   Karat.
+
+Di dalam `difftest` ketiga run K31 untuk `774ece3`, semua `ok` (oracle / Karat):
+
+- Oracle vs Karat 374 bergerbang lulus, 0 gagal, 7 di atas gerbang; segmen L7-04 11/11 dan dbdiff penuh LULUS.
+- P1 50/50 / 50/50 dan P4 50/50 / 50/50 di ketiga run. P2 43/50 / 44/50, 50/50 / 42/50, 50/50 / 47/50. P3 14/50 /
+  7/50, 11/50 / 7/50, 16/50 / 7/50.
+- Roundtrip LULUS; `get_doc` 464, 462, dan 467 dokumen.
+- Waktu `difftest` run 2 dan 3 (935–936s) lebih rendah dari run 1 (1133s) dengan kode dan suite yang sama. Penyebab
+  selisihnya tidak diukur (host dipakai bersama layanan lain).
 
 ## 11. Isu terbuka
 
@@ -803,8 +813,8 @@ Di dalam `difftest` `7844168` (Gerbang 6), oracle / Karat, semua `ok`:
   - Gerbang 6 menjalankan ulang property test normalizer dengan 5 seed acak (semuanya lulus).
   - Bukti integrasi: CI penuh `7844168` (`20261211T003031Z`) LULUS, dua run suite `write/` identik, dan self-check
     `write/ --repeat 2` lulus.
-  - Syarat penutupan K31: tiga run CI berturut-turut untuk commit dokumen ini lulus. Hasilnya dilaporkan ke
-    orchestrator; bila ada yang gagal karena pola ini, isu dibuka lagi.
+  - Syarat penutupan K31: tiga run CI berturut-turut untuk commit dokumen Gerbang 6 lulus. **Terpenuhi**: `774ece3`
+    `20261211T012120Z`, `20261211T014313Z`, `20261211T020147Z`, ketiganya LULUS (bagian 10, Adendum 6).
   - Batas yang diketahui dan diuji. Dua yang pertama tetap literal, jadi bisa memberi kegagalan palsu yang sangat
     jarang. Yang ketiga tersamarkan, jadi merupakan pelonggaran yang sangat kecil:
     - dua nama seluruhnya angka di posisi yang sama: ≈ 9e-8 per pasangan;
@@ -897,3 +907,11 @@ Di dalam `difftest` `7844168` (Gerbang 6), oracle / Karat, semua `ok`:
 
    K28 hanya mengatur putaran 3 dan 4, jadi Gerbang 6 tidak memutuskan. Saran Gerbang 6 sebagai pilihan konservatif:
    opsi pertama. Tidak memblokir status M3, karena acceptance tetap lulus (K27, K31).
+
+   **Diputuskan orchestrator K32 (Adendum 6)**: opsi kedua dengan pemilahan. Putaran kelima tidak dijalankan sebagai
+   gelombang tersendiri. Ke-22 butir dibawa ke rencana M4 dan dipilah butir demi butir: butir di jalur M4, butir yang
+   butuh fixture v4, dan butir yang butuh oracle berpemulihan masuk M4; butir masukan eksotis yang sudah fail-closed
+   (D-4) atau tercatat sebagai deviasi masuk jalur hardening M7. Alasannya: temuan per putaran tidak turun karena daftar
+   `unchecked` lahir dari perbaikan putaran sebelumnya, hampir semua temuan ada di kelas masukan yang tidak dikirim
+   Desk, dan sebagian besar butir terhalang lingkungan review baca-saja, bukan oleh kurangnya putaran. Data konvergensi
+   masuk laporan Gate 2.

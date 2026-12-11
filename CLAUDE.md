@@ -9,8 +9,9 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
   (K28–K31), 11 Desember 2026:
   - CI: `KARAT_MILESTONE=M3 scripts/ci.sh full` lulus untuk HEAD kode terbaru `7844168` (`target/ci/history.tsv`
     stempel `20261211T003031Z`). Sebelumnya: Gerbang 5 `ab56efe` `20261210T205459Z` dan commit dokumen `d0b2e03`
-    `20261210T220120Z`; penutupan Gerbang 4 `0e4b029` `20261210T072122Z`. M3 kini gerbang bawaan CI. Tiga run
-    berturut-turut untuk HEAD akhir gelombang 6 wajib lulus (K31); barisnya dilaporkan Gerbang 6 ke orchestrator.
+    `20261210T220120Z`; penutupan Gerbang 4 `0e4b029` `20261210T072122Z`. M3 kini gerbang bawaan CI. HEAD akhir
+    gelombang 6 `774ece3` lulus tiga kali berturut-turut (K31): `20261211T012120Z`, `20261211T014313Z`,
+    `20261211T020147Z`.
   - Nondeterminisme yang menggagalkan run `c6a2beb` dan `8e7d349` Gerbang 5 sudah diperbaiki. `write/perm/mask_restore`
     dipatok di `ab56efe`, dan normalizer nama hash yang seluruhnya angka atau tanpa angka diperbaiki S23 (`4d50959`,
     `bccbed5`; G5-INT-2 ditutup, K29). Batas sisa normalizer ada di report bagian 11.
@@ -20,7 +21,8 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
   - Review L1:
     - Gelombang 5: diulang dalam lima sub-lensa; 24 temuan, semuanya diperbaiki S22 (`ece49b1`..`38fc557`).
     - Gelombang 6: putaran 3 dan 4 atas sisa cakupan; 24 temuan, semuanya diperbaiki S24 (`48edf2a`..`7844168`).
-    - Sisa 22 butir daftar periksa setelah putaran 4 ada di report bagian 11 dan 12 (butir 9).
+    - Sisa 22 butir daftar periksa setelah putaran 4 dibawa ke rencana M4 dan dipilah ke M4 atau jalur hardening M7
+      (K32, `docs/m3/handoff-keputusan.md` Adendum 6).
   - Dokumen: laporan penutupan `docs/m3/report.md` (K9; ditulis Gerbang 4, dimutakhirkan Gerbang 5 dan 6); ringkasan FR
     `CHANGELOG.md` bagian M3; keputusan [docs/m3/decisions.md](docs/m3/decisions.md); kontrak
     [docs/m3/interfaces.md](docs/m3/interfaces.md) (final); serah terima `docs/m3/handoff-*.md`.
