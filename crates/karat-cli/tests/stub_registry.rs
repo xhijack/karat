@@ -19,9 +19,13 @@
 //!
 //! Kolom "Dihapus di" (aturan E-15 `docs/spec-errata.md`, ADR 0003, handoff-keputusan K8):
 //!
-//! 5. Setiap baris memuat token milestone `M<n>` atau frasa "Saat app" (D-12). Rujukan keputusan `M<n>-D<k>`
-//!    (mis. `M3-D4`) bukan token milestone; tokennya sama dengan regex skrip hitung ADR 0003
-//!    (`\bM(\d)\b(?!-D)`).
+//! 5. Setiap baris memuat token milestone `M<n>`, frasa "Saat app" (D-12), atau bentuk permanen E-21
+//!    `Permanen (SPEC.md:<n>)` dengan n di [`PERMANEN_SAH`] (73 non-goal Studio/Flow, 74 non-goal modul website, 460
+//!    NFR-1; M4-D13 b, rencana M4 S1). Rujukan keputusan `M<n>-D<k>` (mis. `M3-D4`) bukan token milestone; tokennya
+//!    sama dengan regex skrip hitung ADR 0003 (`\bM(\d)\b(?!-D)`). Setiap kata `Permanen` (huruf besar, berbatas
+//!    kata) wajib berbentuk persis `Permanen (SPEC.md:<n>)` dengan n sah, juga di baris yang sudah punya token
+//!    milestone, supaya jangkar permanen yang salah tidak tersembunyi di balik token lain. Baris permanen tidak punya
+//!    token milestone, jadi tidak pernah tertahan gerbang aturan 6.
 //! 6. Dengan env `KARAT_STUB_GATE=M<n>` (diteruskan `scripts/ci.sh` saat penutupan milestone), tidak ada baris yang
 //!    memuat token milestone <= n. Tanpa env (atau kosong) hanya aturan 5.
 
@@ -228,14 +232,66 @@ fn parse_gate(v: &str) -> Result<Option<u32>, String> {
         .ok_or_else(|| format!("KARAT_STUB_GATE harus berbentuk M<n>, bukan `{v}`"))
 }
 
+/// Baris SPEC yang sah sebagai jangkar `Permanen (SPEC.md:<n>)` (E-21, M4-D13 b): `SPEC.md:73` non-goal Studio dan
+/// Flow, `SPEC.md:74` non-goal modul website, `SPEC.md:460` NFR-1 (SQL tidak dirangkai dari input). Isi ketiga baris
+/// dikunci [`jangkar_permanen_masih_di_spec`].
+const PERMANEN_SAH: [u32; 3] = [73, 74, 460];
+
+/// Bentuk permanen E-21 di kolom "Dihapus di": `(jangkar sah, pelanggaran)`. Setiap kata `Permanen` (berbatas kata)
+/// harus diikuti persis ` (SPEC.md:<n>)` dengan n di [`PERMANEN_SAH`]; kata `permanen` huruf kecil adalah prosa dan
+/// tidak dihitung.
+fn permanen_anchors(cell: &str) -> (Vec<u32>, Vec<String>) {
+    const WORD: &str = "Permanen";
+    const OPEN: &str = " (SPEC.md:";
+    let mut ok = Vec::new();
+    let mut bad = Vec::new();
+    for (i, _) in cell.match_indices(WORD) {
+        let before = cell[..i].chars().next_back();
+        let after_word = &cell[i + WORD.len()..];
+        if before.is_some_and(is_word) || after_word.chars().next().is_some_and(is_word) {
+            continue;
+        }
+        let shown: String = cell[i..].chars().take(WORD.len() + 16).collect();
+        let Some(rest) = after_word.strip_prefix(OPEN) else {
+            bad.push(format!("{shown:?} bukan bentuk `Permanen (SPEC.md:<n>)`"));
+            continue;
+        };
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        if digits.is_empty() || !rest[digits.len()..].starts_with(')') {
+            bad.push(format!("{shown:?} bukan bentuk `Permanen (SPEC.md:<n>)`"));
+            continue;
+        }
+        // Nomor baris ditulis kanonis (tanpa nol di depan), sama dengan rujukan `SPEC.md:<n>` lain di registri.
+        match digits.parse::<u32>() {
+            Ok(n) if PERMANEN_SAH.contains(&n) && !digits.starts_with('0') => ok.push(n),
+            _ => bad.push(format!(
+                "`Permanen (SPEC.md:{digits})` bukan jangkar E-21 yang sah (hanya SPEC.md:{})",
+                PERMANEN_SAH.map(|n| n.to_string()).join("|")
+            )),
+        }
+    }
+    (ok, bad)
+}
+
 /// Aturan 5 dan 6 untuk semua baris: pesan per baris yang melanggar.
 fn check_dihapus(rows: &BTreeMap<String, Row>, gate: Option<u32>) -> Vec<String> {
     let mut errors = Vec::new();
     for (id, row) in rows {
         let toks = milestone_tokens(&row.dihapus);
-        if toks.is_empty() && !row.dihapus.to_lowercase().contains("saat app") {
+        let (permanen, permanen_salah) = permanen_anchors(&row.dihapus);
+        for e in permanen_salah {
             errors.push(format!(
-                "{id}: kolom \"Dihapus di\" tanpa token M<n> atau \"Saat app\" (E-15): {:?}",
+                "{id}: kolom \"Dihapus di\": {e} (E-21, M4-D13 b): {:?}",
+                row.dihapus
+            ));
+        }
+        if toks.is_empty()
+            && permanen.is_empty()
+            && !row.dihapus.to_lowercase().contains("saat app")
+        {
+            errors.push(format!(
+                "{id}: kolom \"Dihapus di\" tanpa token M<n>, \"Saat app\", atau `Permanen (SPEC.md:73|74|460)` \
+                 (E-15, E-21): {:?}",
                 row.dihapus
             ));
         }
@@ -605,6 +661,102 @@ fn gerbang_registri_uji() {
     let errs = check_dihapus(&tanpa_token, None);
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert!(errs[0].starts_with("S-TES-05:"), "{errs:?}");
+}
+
+/// Aturan 5 bentuk permanen E-21 (M4-D13 b): `Permanen (SPEC.md:73|74|460)` lolos tanpa token milestone dan tidak
+/// pernah tertahan gerbang; jangkar lain, bentuk rusak, atau kata `Permanen` tanpa jangkar gagal, juga bila baris itu
+/// punya token milestone. Prosa `permanen` huruf kecil tidak dihitung.
+#[test]
+fn bentuk_permanen_registri_uji() {
+    let lulus = parse_registry(&format!(
+        "{HEADER}\
+| S-TES-01 | `crates/x/src/a.rs` | a | g | D-4 | Permanen (SPEC.md:74) |
+| S-TES-02 | `crates/x/src/b.rs` | b | g | D-4 | Permanen (SPEC.md:73) (non-goal Studio, Flow; E-21) |
+| S-TES-03 | `crates/x/src/c.rs` | c | g | D-4 | Permanen (SPEC.md:460) (NFR-1) |
+| S-TES-04 | `crates/x/src/d.rs` | d | g | D-4 | M5 (SPEC.md:411); Flow* Permanen (SPEC.md:73) |
+| S-TES-05 | `crates/x/src/e.rs` | e | g | D-4 | M6; guard permanen sampai app di-port (Saat app) |
+"
+    ));
+    assert_eq!(
+        permanen_anchors(&lulus["S-TES-04"].dihapus),
+        (vec![73], vec![])
+    );
+    assert!(check_dihapus(&lulus, None).is_empty());
+    // Baris permanen tidak tertahan gerbang mana pun; S-TES-04/05 tertahan oleh token M5/M6-nya sendiri.
+    let errs = check_dihapus(&lulus, Some(6));
+    assert_eq!(errs.len(), 2, "{errs:?}");
+    assert!(
+        errs.iter()
+            .all(|e| e.starts_with("S-TES-04:") || e.starts_with("S-TES-05:")),
+        "{errs:?}"
+    );
+    assert_eq!(check_dihapus(&lulus, Some(9)).len(), 2);
+
+    for (bad, pola) in [
+        ("Permanen (SPEC.md:75)", "bukan jangkar E-21"),
+        ("Permanen (SPEC.md:4600)", "bukan jangkar E-21"),
+        ("Permanen (SPEC.md:46)", "bukan jangkar E-21"),
+        ("Permanen (SPEC.md:074)", "bukan jangkar E-21"),
+        ("M5; Permanen (SPEC.md:336)", "bukan jangkar E-21"),
+        ("Permanen", "bukan bentuk"),
+        ("Permanen (SPEC.md:)", "bukan bentuk"),
+        ("Permanen (SPEC.md:74", "bukan bentuk"),
+        ("Permanen (SPEC.md:74a)", "bukan bentuk"),
+        ("Permanen SPEC.md:74", "bukan bentuk"),
+        ("Permanen (spec.md:74)", "bukan bentuk"),
+        ("Permanen(SPEC.md:74)", "bukan bentuk"),
+        ("M6, Permanen (lihat E-21)", "bukan bentuk"),
+    ] {
+        let rows = parse_registry(&format!(
+            "{HEADER}| S-TES-09 | `crates/x/src/a.rs` | a | g | D-4 | {bad} |\n"
+        ));
+        let errs = check_dihapus(&rows, None);
+        assert!(
+            errs.iter()
+                .any(|e| e.starts_with("S-TES-09:") && e.contains(pola) && e.contains("E-21")),
+            "{bad:?}: {errs:?}"
+        );
+    }
+
+    // Tanpa bentuk sah dan tanpa token: pesan aturan 5 menyebut ketiga bentuk.
+    let rows = parse_registry(&format!(
+        "{HEADER}| S-TES-10 | `crates/x/src/a.rs` | a | g | D-4 | permanen (non-goal) |\n"
+    ));
+    let errs = check_dihapus(&rows, None);
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(
+        errs[0].starts_with("S-TES-10:") && errs[0].contains("Permanen (SPEC.md:73|74|460)"),
+        "{errs:?}"
+    );
+    // Kata lain yang memuat "Permanen" bukan kata itu sendiri.
+    assert_eq!(permanen_anchors("Permanently M5"), (vec![], vec![]));
+    assert_eq!(permanen_anchors("NonPermanen M5"), (vec![], vec![]));
+}
+
+/// Jangkar E-21 masih menunjuk isi yang dimaksud di `SPEC.md` (baris 73 Studio/Flow, 74 modul website, 460 NFR-1),
+/// supaya penyuntingan SPEC yang menggeser baris tidak diam-diam mengubah arti `Permanen (SPEC.md:<n>)`.
+#[test]
+fn jangkar_permanen_masih_di_spec() {
+    let spec = std::fs::read_to_string(root().join("SPEC.md")).unwrap();
+    let lines: Vec<&str> = spec.lines().collect();
+    let line = |n: u32| lines.get(n as usize - 1).copied().unwrap_or("");
+    for (n, penanda) in [
+        (73, &["Studio", "Flow"][..]),
+        (74, &["Modul website", "Hanya halaman login"][..]),
+        (
+            460,
+            &["| NFR-1 |", "Tidak ada SQL yang dirangkai dari input"][..],
+        ),
+    ] {
+        assert!(PERMANEN_SAH.contains(&n));
+        for p in penanda {
+            assert!(
+                line(n).contains(p),
+                "SPEC.md:{n} tidak lagi memuat {p:?} (jangkar E-21 bergeser?): {:?}",
+                line(n)
+            );
+        }
+    }
 }
 
 /// Aturan 5 dan 6 terhadap `docs/stubs.md`. Gerbang dari env `KARAT_STUB_GATE` (`scripts/ci.sh`).
