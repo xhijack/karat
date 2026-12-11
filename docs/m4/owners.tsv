@@ -41,6 +41,7 @@ S1	crates/karat-core/src/lib.rs
 S1	crates/karat-http/src/bridge.rs	RealtimeSink (gel. 1)
 S1	crates/karat-http/src/after_commit.rs	lengan AfterCommit::Fs di run_ready (gel. 1)
 S1	crates/karat-http/src/registry.rs	slot Registry::realtime_sink untuk RealtimeSink (M4-D1); ditambah S1 dengan izin orchestrator
+S1	crates/karat-perm/src/sql.rs	uji tanpa_sql_dirangkai menelusuri src/hooks/ setelah hooks.rs dipecah (M4-D1); ditambah S1 dengan izin orchestrator
 S1	crates/karat-perm/src/hooks.rs	dipecah menjadi hooks/{mod.rs,core.rs}
 S1	crates/karat-perm/src/hooks/mod.rs	registrasi dan fallback D-4
 S1	crates/karat-perm/src/hooks/core.rs	hook M2/M3: User, Notification Log, Kanban Board, ToDo, Note
