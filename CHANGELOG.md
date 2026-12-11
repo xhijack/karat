@@ -28,7 +28,9 @@ disalin orchestrator). Keputusan dan kontrak: [docs/m3/decisions.md](docs/m3/dec
 [docs/m3/interfaces.md](docs/m3/interfaces.md) (final); errata SPEC E-11..E-15 ([docs/spec-errata.md](docs/spec-errata.md),
 `3a302f9`; E-14 dan E-15 menunggu persetujuan user). Commit dihitung dari `git log 5cca9ae..HEAD`. Sesudah gelombang 5
 (K25–K27), HEAD kode `ab56efe` LULUS CI penuh (`20261210T205459Z`), dan suite `write/**` 111 file (110 bergerbang M3)
-lulus dua kali dengan hasil identik; rincian di butir "Gelombang 5" di bawah.
+lulus dua kali dengan hasil identik; rincian di butir "Gelombang 5" di bawah. Sesudah gelombang 6 (K28–K31), HEAD kode
+`7844168` LULUS CI penuh (`20261211T003031Z`), dan suite `write/**` 121 file (120 bergerbang M3) lulus dua kali dengan
+hasil identik; rincian di butir "Gelombang 6".
 
 | FR | Status M3 | Commit |
 | --- | --- | --- |
@@ -53,7 +55,8 @@ lulus dua kali dengan hasil identik; rincian di butir "Gelombang 5" di bawah.
 Stub M3: 12 baris dihapus (S-DOC-01..07, S-DOC-11, S-HTTP-11, S-HTTP-15, S-HTTP-16, S-HTTP-17), 11 baris baru
 dengan milestone M4–M7 (S-DOC-12..20, S-HTTP-21, S-DESK-01), S-AUTH-09 ditulis ulang ke M6; registri 82 baris tanpa
 token M3 (E-15, gerbang `KARAT_STUB_GATE`, `e641409`, `06ccbc1`; tabel ADR 0003 `0aff4f0`). Deviasi baru: DEV-25,
-DEV-27, DEV-28, DEV-29; diperluas: DEV-1, DEV-2, DEV-21; DEV-26 dicadangkan dan tidak dipakai.
+DEV-27, DEV-28, DEV-29, dan DEV-30 (gelombang 6, `f92923b`); diperluas: DEV-1, DEV-2, DEV-21, DEV-28 (gelombang
+6); DEV-26 dicadangkan dan tidak dipakai.
 
 Infrastruktur dan alat uji M3:
 - Fixture dan snapshot v3 (M3-D16): KT Validate, KT Ref Doc, KT Titled, KT Disable, DocType penamaan, DocShare
@@ -119,6 +122,42 @@ Infrastruktur dan alat uji M3:
       segmen sebelum reset; P1 50/50 kedua sisi.
     - Self-check `write/ --repeat 2` berpemulihan: 222/222 di kedua HEAD.
     - Pemulihan oracle mengembalikan counter `''` yang dinaikkan S22 (12 -> 22) ke 12.
+- Gelombang 6 (Adendum orchestrator 5, K28–K31): sisa cakupan review L1 diperiksa dalam putaran 3 dan 4 per
+  sub-lensa (`docs/m3/report.md` bagian 7). Hasilnya 24 temuan, semuanya terkonfirmasi dan diperbaiki S24 dalam 10
+  commit dengan 10 skenario `review_*.yaml` baru dan langkah tambahan di `write/validate/list_dict`. Tidak ada ID stub
+  atau dependency baru; DEV-30 baru, DEV-28 diperluas; baris S-DOC-15, S-DOC-20, S-META-09, dan S-HTTP-21 diperbarui.
+  - FR-DOC-1: `get_valid_dict` di urutan shadow INSERT sesudah `_sanitize_content` (L1a-32, `48edf2a`). Key klien yang
+    menutupi method `Document` diperiksa per jalur masuk dan bentuk dokumen (Table, Single, Attach, Password, Prompt,
+    `__temporary_name`, `get_formatted`); key baris child dijawab D-4 S-HTTP-21 (L1a-31, L1a-41, L1a-42, `7844168`).
+    Format `bytes % mapping` CPython dan batas `max_allowed_packet` dari panjang statement teks mysqlclient (L1e-31,
+    L1e-32, L1e-33, L1e-41, L1e-42, `f92923b`, DEV-30).
+  - FR-DOC-3: `get_datetime` memakai port `datetime.fromisoformat` CPython 3.14; teks yang ditolak dijawab D-4 S-DOC-15
+    (L1b-32, L1b-41, L1b-42, `d82772a`). Batas RecursionError parser alamat email per jalur pemanggil (L1b-31,
+    `472edd9`). Default `:DocType` dengan `reference_name` date/datetime/timedelta melempar `ValueError` (L1d-42,
+    `783871a`).
+  - FR-DOC-7: kondisi Document Naming Rule membaca `__dict__`, cast teks dengan `repr`, dan `sanitize_column` (L1c-31,
+    L1c-41, L1c-43, L1c-44, `e9ecfa3`; sisa `sqlparse.format` D-4 S-META-09). Nama int/bool pada DocType UUID: int kecil
+    diikat LONG sehingga pesan MariaDB sama (L1c-42, `d2071b5`, juga FR-DB-4).
+  - FR-API-1: `orjson_dumps` jatuh ke `json.dumps` untuk nilai lebih dalam dari 254 kontainer (L1d-32, `8128af7`).
+  - FR-API-3: `json.loads` stdlib di `savedocs`, `frappe.client.*` (termasuk `set_value`), dan `delete_items` lewat port
+    pemindai Python: nesting 128..1024 nyata; NaN/Infinity/1e400/surrogate, integer di luar 64-bit, dan nesting
+    1025..52145 D-4 S-DOC-20; `reject_big_int` juga di `set_value` (L1d-31, L1d-41, L1a-33, L1d-43, `ef421cf`, DEV-28
+    diperluas).
+  - Harness difftest (K29, S23, temuan integrasi Gerbang 5 G5-INT-2): nama hash v16 yang seluruhnya angka atau tanpa
+    angka dikenali hanya dengan bukti di kedua sisi, termasuk awalan waktu `_get_timestamp_prefix` yang cocok dengan
+    jendela request yang diukur runner (`4d50959`, `bccbed5`, `d3804eb`); dua angka 10 digit dan kata biasa tetap
+    literal.
+  - Gerbang 6 (K31):
+    - Tidak ada perubahan S23/S24 yang belum di-commit, dan integrasi tidak membutuhkan perbaikan kode, harness, atau
+      skenario.
+    - HEAD kode `7844168` LULUS `scripts/ci.sh full` (`20261211T003031Z`: oracle 8s, rust 90s, audit 2s, e2e-oracle
+      23s, difftest 1140s dengan `difftest:parallel-p1..p4-{oracle,karat}` dan `difftest:roundtrip` ok, e2e-karat
+      59s). Run akhir Gerbang 5 `d0b2e03` juga LULUS (`20261210T220120Z`).
+    - Suite `scenarios/write/**` (121 file, 120 bergerbang M3) berpemulihan lulus dua kali dengan hasil identik:
+      respons sama; dbdiff skenario dan dbdiff penuh kosong, termasuk 11 segmen sebelum reset; P1 50/50 kedua sisi.
+    - Self-check `write/ --repeat 2` berpemulihan: 242/242.
+    - Skenario reset baru `write/lifecycle/review_shadow_single_submit` lulus terhadap oracle berpemulihan.
+    - Tiga run CI penuh berturut-turut untuk commit dokumen gelombang 6 (K31) dilaporkan di luar commit.
 
 ### M2 (selesai 8 Desember 2026)
 

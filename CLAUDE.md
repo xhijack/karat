@@ -5,23 +5,27 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
 
 ## Status
 
-- **M3** (tulis lengkap) selesai 10 Desember 2026, dan tetap selesai setelah gelombang 5 (K25–K27, 11 Desember 2026):
-  - CI: `KARAT_MILESTONE=M3 scripts/ci.sh full` lulus untuk HEAD kode terbaru `ab56efe` (`target/ci/history.tsv`
-    stempel `20261210T205459Z`; HEAD kode S22 `38fc557`: `20261210T194304Z`). Penutupan Gerbang 4 sebelumnya:
-    `0e4b029`, `20261210T072122Z`. M3 kini gerbang bawaan CI.
-  - Run `20261210T203002Z` (`c6a2beb`) dan `20261210T213833Z` (`8e7d349`), keduanya commit dokumen saja, GAGAL karena
-    nondeterminisme. `mask_restore` diperbaiki di `ab56efe`. Nama hash yang seluruhnya angka atau tanpa angka di teks
-    tetap jadi isu terbuka harness (report bagian 7 dan 11).
-  - Suite `scenarios/write/**` (111 file; 110 bergerbang M3, `write/api/csrf_user_desk` berlabel M4) berpemulihan lulus
-    dua kali dengan hasil identik: respons sama; dbdiff skenario, dbdiff penuh, dan 10 segmen sebelum reset kosong; P1
+- **M3** (tulis lengkap) selesai 10 Desember 2026, dan tetap selesai setelah gelombang 5 (K25–K27) dan gelombang 6
+  (K28–K31), 11 Desember 2026:
+  - CI: `KARAT_MILESTONE=M3 scripts/ci.sh full` lulus untuk HEAD kode terbaru `7844168` (`target/ci/history.tsv`
+    stempel `20261211T003031Z`). Sebelumnya: Gerbang 5 `ab56efe` `20261210T205459Z` dan commit dokumen `d0b2e03`
+    `20261210T220120Z`; penutupan Gerbang 4 `0e4b029` `20261210T072122Z`. M3 kini gerbang bawaan CI. Tiga run
+    berturut-turut untuk HEAD akhir gelombang 6 wajib lulus (K31); barisnya dilaporkan Gerbang 6 ke orchestrator.
+  - Nondeterminisme yang menggagalkan run `c6a2beb` dan `8e7d349` Gerbang 5 sudah diperbaiki. `write/perm/mask_restore`
+    dipatok di `ab56efe`, dan normalizer nama hash yang seluruhnya angka atau tanpa angka diperbaiki S23 (`4d50959`,
+    `bccbed5`; G5-INT-2 ditutup, K29). Batas sisa normalizer ada di report bagian 11.
+  - Suite `scenarios/write/**` (121 file; 120 bergerbang M3, `write/api/csrf_user_desk` berlabel M4) berpemulihan lulus
+    dua kali dengan hasil identik: respons sama; dbdiff skenario, dbdiff penuh, dan 11 segmen sebelum reset kosong; P1
     50/50 di kedua sisi; uji bolak-balik `bench migrate` lulus.
-  - Gelombang 5: review L1 diulang dalam lima sub-lensa; 24 temuan, semuanya diperbaiki S22 (`ece49b1`..`38fc557`);
-    integrasi Gerbang 5 `c6a2beb`, `ab56efe`.
-  - Dokumen: laporan penutupan `docs/m3/report.md` (K9; ditulis Gerbang 4, dimutakhirkan Gerbang 5); ringkasan FR
+  - Review L1:
+    - Gelombang 5: diulang dalam lima sub-lensa; 24 temuan, semuanya diperbaiki S22 (`ece49b1`..`38fc557`).
+    - Gelombang 6: putaran 3 dan 4 atas sisa cakupan; 24 temuan, semuanya diperbaiki S24 (`48edf2a`..`7844168`).
+    - Sisa 22 butir daftar periksa setelah putaran 4 ada di report bagian 11 dan 12 (butir 9).
+  - Dokumen: laporan penutupan `docs/m3/report.md` (K9; ditulis Gerbang 4, dimutakhirkan Gerbang 5 dan 6); ringkasan FR
     `CHANGELOG.md` bagian M3; keputusan [docs/m3/decisions.md](docs/m3/decisions.md); kontrak
     [docs/m3/interfaces.md](docs/m3/interfaces.md) (final); serah terima `docs/m3/handoff-*.md`.
-  - Menunggu user: E-14 dan E-15, pengecualian biaya S-DOC-13/15/20 (Gate 2; S-DOC-20 diperluas gelombang 5), laporan
-    GHSA bug `update_child_table` (DEV-25), push ke remote, dan sisa cakupan review L1 (35 butir; report bagian 12).
+  - Menunggu user: E-14 dan E-15, pengecualian biaya S-DOC-13/15/20 (Gate 2; S-DOC-20 diperluas gelombang 5 dan 6),
+    laporan GHSA bug `update_child_table` (DEV-25), dan push ke remote.
   - Kerja paralel M3 (M3-D18): port `182NN`, DB `karat_m3sNN`, commit hanya lewat `scripts/commit-own.sh` dengan
     kepemilikan `docs/m3/owners.tsv`.
 - **M2** (baca lengkap) selesai 8 Desember 2026: `KARAT_MILESTONE=M2 scripts/ci.sh full` lulus (baris
@@ -32,7 +36,7 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
   ([docs/gate1.md](docs/gate1.md) bagian 12). M0 selesai 7 Desember 2026.
 - Stub: [docs/stubs.md](docs/stubs.md) (82 baris; M3 menghapus 12 baris dan menambah 11 ber-milestone M4–M7; tidak
   ada lagi yang ber-"Dihapus di" M3, diperiksa `KARAT_STUB_GATE=M3 cargo test -p karat-cli --test stub_registry`,
-  aturan E-15/ADR 0003). Deviasi: [docs/deviations.md](docs/deviations.md) (DEV-1..25, DEV-27..29; DEV-26 dicadangkan
+  aturan E-15/ADR 0003). Deviasi: [docs/deviations.md](docs/deviations.md) (DEV-1..25, DEV-27..30; DEV-26 dicadangkan
   dan tidak dipakai). Errata SPEC: [docs/spec-errata.md](docs/spec-errata.md) (E-1..E-15).
 - Keputusan dan kontrak M1: [docs/m1/decisions.md](docs/m1/decisions.md). Catatan riset per area: `docs/m1/*.md`,
   `docs/m2/*.md`, `docs/m3/*.md`.
