@@ -3,20 +3,16 @@
   "route": "/desk/kt-simple",
   "source": "oracle .body-sidebar .sidebar-items a.item-anchor (urutan tampil)",
   "items": [
-    "KT Parent",
-    "KT Series",
-    "KT Simple",
-    "KT Single",
+    "KT Workspace",
+    "KT Simple Situs",
+    "KT Parent Terbuka",
     "KT Submittable",
-    "KT Tree",
-    "KT Owned",
-    "KT Types",
-    "KT Public",
-    "KT Rule",
-    "KT UUID",
-    "KT Format",
-    "KT Titled",
-    "KT AutoInc",
-    "KT Disable"
+    "KT Validate",
+    "KT Link V4",
+    "kt4-report-admin",
+    "kt4-report-norole",
+    "kt4-dashboard",
+    "KT4 URL",
+    "KT Private"
   ]
 }

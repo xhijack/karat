@@ -1,10 +1,10 @@
 // Acceptance 1 M4 (docs/m4/acceptance.md 7.3 butir 1, koreksi gaps C7/C8; plan S4): Desk sebagai user_limited
 // (role KT User). Ekspektasi literal dari oracle; daftar panjang dibangkitkan `npm run gen-data` ke tests/data/.
 //
-// Aturan oracle hidup (M4-D4 b, c): DocType submittable lewat E2E_SUBMITTABLE, bawaan `KT Ref Doc` (nama hash, tidak
-// menggeser seri). `KT Submittable` (seri KTS-) hanya di CI atau jendela gerbang. Spec ini tidak membuka workspace
-// (System ber-chart menulis Dashboard Settings) dan menghapus dokumennya sendiri di afterAll lewat API (urutan wajib:
-// dokumen penaut, File, lalu dokumen submittable; jebakan 6).
+// Aturan oracle hidup (M4-D4 b, c): DocType submittable lewat E2E_SUBMITTABLE, bawaan `KT Sub Hash` sejak fixture v4
+// (G1; nama hash, tidak menggeser seri; v3: `KT Ref Doc`). `KT Submittable` (seri KTS-) hanya di CI atau jendela
+// gerbang. Spec ini tidak membuka workspace (System ber-chart menulis Dashboard Settings) dan menghapus dokumennya
+// sendiri di afterAll lewat API (urutan wajib: dokumen penaut, File, lalu dokumen submittable; jebakan 6).
 import { readFileSync } from "node:fs";
 import { expect, test, type Page, type Response } from "@playwright/test";
 import { apiAs, baseUrlFor, login, loginApi, USER_LIMITED, watchErrors } from "./helpers";
@@ -13,7 +13,7 @@ import { apiAs, baseUrlFor, login, loginApi, USER_LIMITED, watchErrors } from ".
 declare const frappe: any;
 declare const cur_frm: any;
 
-const SUB = process.env.E2E_SUBMITTABLE ?? "KT Ref Doc";
+const SUB = process.env.E2E_SUBMITTABLE ?? "KT Sub Hash";
 const LINKER = "KT Ref Doc"; // Link `ref_sub` -> KT Submittable (fixture v3)
 const slug = (doctype: string) => doctype.toLowerCase().replace(/ /g, "-");
 
