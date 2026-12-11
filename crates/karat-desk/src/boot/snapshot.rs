@@ -3,9 +3,10 @@
 //!
 //! Guard: user `Administrator`, `versions`, `lang`, `sysdefaults.time_zone` sama dengan saat rekam, dan sha256
 //! keluaran `data/boot-guard.sql` (DocType, Page, Report, Workspace, Sidebar, Dock, Dashboard, Module Def, Role,
-//! Has Role Page/Report, tabel kustomisasi, Translation, Print Style, Print Settings) sama dengan DB oracle saat
-//! rekam, dihitung ulang setiap boot. Bila berbeda, `/desk` dijawab D-4 (501): nilai rekaman tidak boleh dikirim
-//! untuk keadaan DB yang berbeda.
+//! Has Role Page/Report, tabel kustomisasi, Translation, Custom Icon, Print Style, Print Settings) sama dengan DB
+//! oracle saat rekam, dihitung ulang setiap boot. Bila berbeda, `/desk` dijawab D-4 (501): nilai rekaman tidak boleh
+//! dikirim untuk keadaan DB yang berbeda. Rekaman juga memuat `custom_icons` (S-BOOT-22, fixture v4, G1), dipakai
+//! hanya bila tabel Custom Icon berisi.
 
 use karat_core::{Ctx, FrappeError, FrappeResult, Value};
 use serde_json::{Map, Value as Json};
@@ -200,12 +201,13 @@ mod tests {
         for (k, _) in STUB_KEYS {
             assert!(snap.keys.contains_key(k), "{k}");
         }
-        // Urutan key rekaman = urutan STUB_KEYS (ditambah `timezone_info` pembanding momentjs).
+        // Urutan key rekaman = urutan STUB_KEYS (ditambah `timezone_info` pembanding momentjs dan `custom_icons`
+        // S-BOOT-22 yang dipakai `boot::get_bootinfo` hanya bila tabel Custom Icon berisi).
         let order: Vec<&str> = snap
             .keys
             .keys()
             .map(String::as_str)
-            .filter(|k| *k != "timezone_info")
+            .filter(|k| !matches!(*k, "timezone_info" | "custom_icons"))
             .collect();
         let expected: Vec<&str> = STUB_KEYS.iter().map(|(k, _)| *k).collect();
         assert_eq!(order, expected);

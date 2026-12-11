@@ -588,12 +588,22 @@ async fn get_bootinfo(
         "desktop_page".into(),
         Json::String(desktop_page(ctx).await?),
     );
+    // `custom_icon.py:get_symbols()`: `{"name": icon_name, "symbol": to_symbol(icon_name, svg)}` per Custom Icon,
+    // urut `icon_name`.
     let icons = pluck(ctx, "SELECT COUNT(*) FROM `tabCustom Icon`", &[]).await?;
-    if icons.first().map(String::as_str) != Some("0") {
-        // STUB S-BOOT-22: Custom Icon (`to_symbol` mengubah SVG menjadi <symbol>).
-        return Err(ctx.not_implemented("boot custom_icons (Custom Icon)"));
-    }
-    b.insert("custom_icons".into(), json!([]));
+    let custom_icons = if icons.first().map(String::as_str) == Some("0") {
+        json!([])
+    } else {
+        // STUB S-BOOT-22: Custom Icon (`to_symbol` mengubah SVG menjadi <symbol> lewat ElementTree) belum di-port
+        // (S6b N6). Sampai itu, nilai rekaman boot Administrator dipakai di bawah guard S-BOOT-01: baris Custom Icon
+        // (`icon_name`, MD5 `svg`) masuk `boot-guard.sql`, jadi Custom Icon lain menjawab D-4 di guard. Rekaman
+        // tanpa key `custom_icons` tetap D-4.
+        match snap.keys.get("custom_icons") {
+            Some(v) => v.clone(),
+            None => return Err(ctx.not_implemented("boot custom_icons (Custom Icon)")),
+        }
+    };
+    b.insert("custom_icons".into(), custom_icons);
     if fc_site {
         // STUB S-BOOT-22: site_info Frappe Cloud.
         return Err(ctx.not_implemented("boot site_info (Frappe Cloud)"));

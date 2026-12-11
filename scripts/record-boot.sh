@@ -56,7 +56,7 @@ if "from_cache" in boot:
 keys = [
     "page_info", "allowed_reports", "workspaces", "dashboards", "app_rail_host", "dock",
     "module_sidebars", "entity_module", "canonical_shell", "home_shell", "app_data", "studio_apps",
-    "code_only_module_heirs", "__messages", "timezone_info", "print_css",
+    "code_only_module_heirs", "__messages", "timezone_info", "print_css", "custom_icons",
 ]
 data = {
     "recorded_from": "oracle v" + boot["versions"]["frappe"] + ", boot segar Administrator",
