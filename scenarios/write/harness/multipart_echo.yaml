@@ -1,0 +1,60 @@
+# Self-test harness H1 (tahap S3, docs/m4/plan.md S3, acceptance.md 7.1 H1 dan 7.2): body `request.multipart`
+# (`crates/karat-difftest/src/multipart.rs`) diurai oracle seperti body dari browser.
+# - Field multipart masuk `frappe.form_dict` lewat Werkzeug `MultiPartParser` (`frappe/app.py: init_request`,
+#   `frappe/__init__.py: form_dict`): `frappe.client.get_list` membaca `doctype`, `fields`, dan `filters` dari body
+#   multipart; bagian berkas yang tidak dipakai method tetap diurai tanpa galat.
+# - Berkas `file` dibaca `frappe/handler.py: upload_file` (`frappe.request.files["file"]`, `is_private`, `folder`) lalu
+#   disimpan `frappe/core/doctype/file/file.py: File.save_file` (`file_name` dari nama berkas bagian multipart,
+#   `file_size`, `content_hash` md5). Nama berkas memuat spasi dan kutip ganda: browser dan encoder harness
+#   mengirimnya `%22` (algoritma "multipart/form-data encoding" HTML), oracle mengembalikannya di `file_name`.
+# - Oracle hidup (M4-D4 b, d): File bernama hash, nama `e2e-${uniq}-…`, isi unik per run (`${run_id}`), dihapus di
+#   langkah terakhir (`File.on_trash` menghapus berkasnya setelah commit). Pada self-check, sisi B mengunggah isi yang
+#   sama dengan sisi A pada langkah yang sama, jadi `File.save_file` memakai ulang `file_url` sisi A (duplikat
+#   `content_hash`); `${uniq}` kedua sisi disamarkan `<UNIQ>`, sehingga respons tetap sama.
+# Gagal terhadap Karat sampai parser multipart dan controller File S10 (S-DOC-12, FR-API-6).
+name: write/harness/multipart_echo
+as: Administrator
+milestone: M4
+vars:
+  fname: 'e2e-${uniq} "echo".txt'
+steps:
+  - name: field multipart dibaca form_dict
+    request:
+      method: POST
+      path: /api/method/frappe.client.get_list
+      multipart:
+        fields_first: true
+        fields:
+          doctype: KT Simple
+          fields: [name, title, qty]
+          filters: { name: kt-simple-seed-1 }
+          order_by: name asc
+        files:
+          - { field: lampiran, filename: tidak-dipakai.txt, content: "diabaikan get_list" }
+    expect_same: [status, body, raw]
+
+  - name: upload_file privat memantulkan nama dan ukuran berkas
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - field: file
+            filename: "${fname}"
+            content: "karat difftest H1 multipart ${run_id}\n"
+            content_type: text/plain
+        fields:
+          is_private: 1
+          folder: Home
+    expect_same: [status, body]
+    capture: { f: body.message.name }
+
+  - name: File tersimpan dengan nama berkas yang sama
+    request:
+      method: GET
+      path: "/api/resource/File/${f}"
+    expect_same: [status, body]
+
+  - name: hapus File
+    request: { method: DELETE, path: "/api/resource/File/${f}" }
+    expect_same: [status, body]
