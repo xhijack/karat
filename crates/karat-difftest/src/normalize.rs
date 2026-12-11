@@ -88,6 +88,36 @@ fn patterns() -> Result<&'static Patterns, NormalizeError> {
     Ok(P.get_or_init(|| p))
 }
 
+/// Request berkas unggahan site (`/files/…`, `/private/files/…`, H7): hanya respons ini yang ETag nginx-nya
+/// dibandingkan bagian ukurannya saja ([`mask_file_etag`]). Aset `/assets/…` disalin dengan mtime tetap, jadi ETag
+/// utuhnya tetap dibandingkan (`www/assets`).
+pub fn is_site_file_path(path: &str) -> bool {
+    path.starts_with("/files/") || path.starts_with("/private/files/")
+}
+
+/// H7: ETag file statis nginx (`ngx_http_set_etag`) respons berkas unggahan: bagian mtime menjadi [`ETAG_MTIME_PH`],
+/// karena berkas ditulis pada waktu berbeda per sisi; ukuran tetap dibandingkan. `Last-Modified` tetap dicek
+/// pergeserannya terhadap `ts_tolerance` (token `<HTTPDATE>`). ETag bentuk lain tidak disentuh.
+pub fn mask_file_etag(doc: &mut Value) -> Result<(), NormalizeError> {
+    let p = patterns()?;
+    if let Some(Value::Object(h)) = doc.get_mut("headers")
+        && let Some(Value::Array(etags)) = h.get_mut("etag")
+    {
+        for e in etags.iter_mut() {
+            if let Value::String(s) = e
+                && let Some(c) = p.nginx_etag.captures(s)
+            {
+                *s = format!(
+                    "{}\"{ETAG_MTIME_PH}-{}\"",
+                    c.get(1).map_or("", |m| m.as_str()),
+                    &c[3]
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Kedalaman sarang `[`/`{` maksimum teks JSON, dipindai iteratif (string dan escape dilewati). Teks yang bukan
 /// JSON sah tetap menghasilkan angka (parse yang menilai sahnya).
 pub fn json_depth(raw: &str) -> usize {
@@ -624,9 +654,12 @@ pub fn build_doc_checked(
     let mut warning = None;
     let mut body_v = if is_json {
         parse_json(&raw).unwrap_or_else(|e| {
-            warning = Some(format!(
-                "body JSON gagal di-parse ({e}), dibandingkan sebagai string"
-            ));
+            // Body kosong (HEAD, 204) bukan peringatan: tetap string kosong seperti sebelum H6.
+            if !raw.trim().is_empty() {
+                warning = Some(format!(
+                    "body JSON gagal di-parse ({e}), dibandingkan sebagai string"
+                ));
+            }
             Value::String(raw.clone())
         })
     } else {
@@ -862,22 +895,6 @@ pub fn mask(doc: &mut Value, side: &SideNorm) -> Result<(), NormalizeError> {
                 if let Some(m) = it.get_mut("message") {
                     mask_exec_time(m, p);
                 }
-            }
-        }
-    }
-    // H7: ETag nginx file statis, bagian mtime tidak dibandingkan (berkas ditulis pada waktu berbeda per sisi).
-    if let Some(Value::Object(h)) = doc.get_mut("headers")
-        && let Some(Value::Array(etags)) = h.get_mut("etag")
-    {
-        for e in etags.iter_mut() {
-            if let Value::String(s) = e
-                && let Some(c) = p.nginx_etag.captures(s)
-            {
-                *s = format!(
-                    "{}\"{ETAG_MTIME_PH}-{}\"",
-                    c.get(1).map_or("", |m| m.as_str()),
-                    &c[3]
-                );
             }
         }
     }
@@ -2568,6 +2585,9 @@ mod tests {
             // JSON rusak juga diberi peringatan; Content-Type bukan JSON tidak.
             let (_, warn) = build_doc_checked(200, &hdrs(&[CT]), b"{\"a\":", json!({})).unwrap();
             assert!(warn.is_some());
+            let (doc, warn) = build_doc_checked(200, &hdrs(&[CT]), b"", json!({})).unwrap();
+            assert!(warn.is_none());
+            assert_eq!(doc["body"], json!(""));
             let (_, warn) = build_doc_checked(
                 200,
                 &hdrs(&[("Content-Type", "text/html")]),
@@ -2593,6 +2613,23 @@ mod tests {
         };
         let a = file("\"6b1b6187-13\"", "Fri, 11 Dec 2026 02:36:15 GMT");
         let b = file("\"6b1b619f-13\"", "Fri, 11 Dec 2026 02:36:39 GMT");
+        // Tanpa mask_file_etag (bukan request berkas unggahan, mis. /assets): ETag utuh dibandingkan.
+        let (da, db) = full((200, &a, "x"), (200, &b, "x"));
+        assert_ne!(da["headers"]["etag"], db["headers"]["etag"]);
+        assert!(is_site_file_path("/private/files/a.txt") && is_site_file_path("/files/a b.txt"));
+        assert!(!is_site_file_path("/assets/frappe/x.js") && !is_site_file_path("/api/method/x"));
+        let full = |a: (u16, &[(&str, &str)], &str), b: (u16, &[(&str, &str)], &str)| {
+            let mut sa = SideNorm::new("oracle.localhost", "http://oracle.localhost:8020");
+            let mut sb = SideNorm::new("karat.localhost", "http://karat.localhost:8022");
+            let mut da = build_doc(a.0, &hdrs(a.1), a.2.as_bytes(), json!({})).unwrap();
+            let mut db = build_doc(b.0, &hdrs(b.1), b.2.as_bytes(), json!({})).unwrap();
+            for (d, s) in [(&mut da, &sa), (&mut db, &sb)] {
+                mask_file_etag(d).unwrap();
+                mask(d, s).unwrap();
+            }
+            normalize_pair(&mut da, &mut db, &mut sa, &mut sb).unwrap();
+            (da, db)
+        };
         let (da, db) = full((200, &a, "x"), (200, &b, "x"));
         assert_eq!(da["headers"]["etag"], json!(["\"<MTIME>-13\""]));
         assert_eq!(da["headers"]["etag"], db["headers"]["etag"]);

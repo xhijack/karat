@@ -1357,7 +1357,13 @@ impl Runner {
 
         // Tahap 2 dan 3: masker lalu token.
         let mut prepared = parsed;
+        let site_file = crate::normalize::is_site_file_path(&step.request.path);
         for (side, doc) in sides.iter_mut().zip(prepared.iter_mut()) {
+            // H7: ETag nginx berkas unggahan dibandingkan bagian ukurannya saja.
+            if site_file && let Err(e) = crate::normalize::mask_file_etag(doc) {
+                rep.lines.push(e.to_string());
+                return rep;
+            }
             if let Err(e) = mask(doc, &side.norm) {
                 rep.lines.push(e.to_string());
                 return rep;
