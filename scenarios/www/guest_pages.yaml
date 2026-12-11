@@ -1,0 +1,74 @@
+# Halaman www frappe yang di-port (U3, M4-D7) untuk Guest, `TemplatePage` sempit (`website/page_renderers/
+# template_page.py`) dan `get_context` modulnya (www.md 3.6): `/me` dan `/profile` (`website_route_rules` `/profile`
+# -> `me`) 403 NotPermittedPage (`me.py`: Guest -> PermissionError, tombol Login `redirect-to=quote_plus(path)`);
+# `/logout`, `/message` (`message.py`: `clean_html` judul/pesan dari `form_dict`), `/error` (`error.py`; status tidak
+# ada di konteks sehingga `DebugUndefined` mencetak `{{ http_status_code }}`), `/404?x=1`; fixture `_test` dan
+# `list` (modul tanpa template) 404; `/index` = `get_home_page()` (login). Semua modul halaman ini ber-`no_cache`
+# kecuali `404`, jadi `Cache-Control` no-store; halaman ber-query string tidak dibaca dari cache oracle (DEV-32).
+name: www/guest_pages
+milestone: M4
+headers:
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+steps:
+  - name: /me Guest 403 NotPermittedPage
+    request: { method: GET, path: /me }
+    expect_same:
+      - status
+      - raw
+      - headers.content-type
+      - headers.x-page-name
+      - headers.x-from-cache
+      - headers.link
+      - headers.cache-control
+      - headers.set-cookie
+
+  - name: /profile Guest (website_route_rules ke me)
+    request: { method: GET, path: /profile }
+    expect_same: [status, raw, headers.x-page-name, headers.cache-control]
+
+  - name: /me dengan query (redirect-to tanpa query)
+    request: { method: GET, path: /me, query: { a: "b c" } }
+    expect_same: [status, raw, headers.x-page-name]
+
+  - name: /logout
+    request: { method: GET, path: /logout }
+    expect_same: [status, raw, headers.content-type, headers.x-page-name, headers.link, headers.cache-control]
+
+  - name: /message tanpa argumen
+    request: { method: GET, path: /message }
+    expect_same: [status, raw, headers.x-page-name, headers.cache-control]
+
+  - name: /message dengan title dan message (clean_html)
+    request:
+      method: GET
+      path: /message
+      query: { title: "a <i>b</i>", message: "<b>x</b><script>alert(1)</script>" }
+    expect_same: [status, raw, headers.x-page-name]
+
+  - name: /error langsung (DebugUndefined)
+    request: { method: GET, path: /error }
+    expect_same: [status, raw, headers.x-page-name, headers.cache-control, headers.link]
+
+  - name: /404 dengan query string
+    request: { method: GET, path: /404, query: { x: "1" } }
+    expect_same: [status, raw, headers.x-page-name, headers.x-from-cache, headers.cache-control, headers.link]
+
+  - name: fixture _test 404 tanpa developer_mode
+    request: { method: GET, path: /_test, query: { x: "1" } }
+    expect_same: [status, raw, headers.x-page-name, headers.x-from-cache]
+
+  - name: list.py tanpa template 404
+    request: { method: GET, path: /list, query: { x: "1" } }
+    expect_same: [status, raw, headers.x-page-name]
+
+  - name: /index = halaman login
+    request: { method: GET, path: /index }
+    expect_same: [status, raw, headers.x-page-name, headers.link, headers.cache-control]
+
+  - name: HEAD /logout
+    request: { method: HEAD, path: /logout }
+    expect_same: [status, headers.content-type, headers.x-page-name, headers.cache-control]
+
+  - name: POST /message (halaman web untuk POST)
+    request: { method: POST, path: /message, form: { title: t, message: m } }
+    expect_same: [status, raw, headers.x-page-name]

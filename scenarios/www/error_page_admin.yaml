@@ -1,0 +1,24 @@
+# ErrorPage `app.py:handle_exception` untuk Administrator: POST `/desk` pada sesi bertoken tanpa header CSRF ->
+# `CSRFTokenError` 400 (`auth.py:HTTPRequest.validate_csrf_token`) dengan `frappe.flags.disable_traceback`, jadi
+# "400 : Uncaught Exception" tanpa blok traceback (www.md 3.4).
+name: www/error_page_admin
+as: Administrator
+milestone: M4
+headers:
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+steps:
+  - name: GET /desk membuat token
+    request: { method: GET, path: /desk }
+    expect_same: [status]
+
+  - name: POST /desk tanpa token 400
+    request: { method: POST, path: /desk, form: { a: "1" } }
+    expect_same: [status, raw, headers.content-type, headers.x-page-name, headers.link, headers.cache-control]
+
+  - name: POST /api/method/ping tanpa token, Accept HTML 400
+    request: { method: POST, path: /api/method/ping }
+    expect_same: [status, raw, headers.x-page-name]
+
+  - name: dokumen tak ada 404 dengan traceback
+    request: { method: GET, path: /api/resource/KT Simple/research-m4-s07-nonexistent }
+    expect_same: [status, raw, headers.x-page-name]

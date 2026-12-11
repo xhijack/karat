@@ -1,0 +1,58 @@
+# Halaman www untuk Website User (www.md 3.6): `get_home_page()` = `me`, `/me` dan `/profile` 200 (`me.py`:
+# `current_user`, `is_portal_user`, `show_sidebar` palsu; `me.html` memanggil `frappe.utils.get_user_info_for_avatar`
+# dan `frappe.db.get_single_value("Website Settings", "show_account_deletion_link")`), boot web user login
+# (`website/utils.py:get_boot_data`, S-WWW-07), meta tag Website Route Meta route `me` (fixture v4), `/logout`,
+# `/message`, `/404?x=1`, `/error`; `/login` dialihkan ke `me` relatif (jebakan 6).
+name: www/website_user_pages
+as: user_website@example.com
+milestone: M4
+headers:
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+steps:
+  - name: GET / = me
+    request: { method: GET, path: / }
+    expect_same:
+      - status
+      - raw
+      - headers.content-type
+      - headers.x-page-name
+      - headers.x-from-cache
+      - headers.link
+      - headers.cache-control
+      - headers.set-cookie
+
+  - name: /me
+    request: { method: GET, path: /me }
+    expect_same: [status, raw, headers.x-page-name, headers.cache-control]
+
+  - name: /profile
+    request: { method: GET, path: /profile }
+    expect_same: [status, raw, headers.x-page-name]
+
+  - name: /me.html dialihkan nginx
+    request: { method: GET, path: /me.html }
+    expect_same: [status, raw, headers.location]
+
+  - name: /logout
+    request: { method: GET, path: /logout }
+    expect_same: [status, raw, headers.x-page-name]
+
+  - name: /message
+    request: { method: GET, path: /message, query: { title: T, message: M } }
+    expect_same: [status, raw, headers.x-page-name]
+
+  - name: /404 dengan query
+    request: { method: GET, path: /404, query: { x: "1" } }
+    expect_same: [status, raw, headers.x-page-name, headers.x-from-cache]
+
+  - name: path tak dikenal dengan query
+    request: { method: GET, path: /research-m4-s07-web, query: { x: "1" } }
+    expect_same: [status, raw, headers.x-page-name]
+
+  - name: /error
+    request: { method: GET, path: /error }
+    expect_same: [status, raw, headers.x-page-name]
+
+  - name: /login dialihkan ke me
+    request: { method: GET, path: /login }
+    expect_same: [status, raw, headers.location, headers.x-page-name]

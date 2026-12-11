@@ -1,0 +1,41 @@
+# ErrorPage dari `frappe/app.py:handle_exception` (cabang non-JSON, `respond_as_json` salah: `Accept: text/html`
+# tanpa XHR di `/api`): `ErrorPage(http_status_code, title, message).render()` dengan judul dan pesan per status
+# (403 "Not Permitted", 401 "Session Expired", lainnya "Server Error"/"Uncaught Exception"), `X-Page-Name: error`,
+# header `WWW-Authenticate` 401/403. Guest tidak menerima traceback (`is_traceback_allowed`). Sid tak dikenal:
+# `Session.get_session_record` -> sesi Guest + `session_expired`, lalu `SessionExpired` 401 (www.md 2.11, 3.4).
+name: www/error_page
+milestone: M4
+headers:
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+steps:
+  - name: Guest get_list HTML 403
+    request: { method: GET, path: /api/method/frappe.client.get_list, query: { doctype: KT Simple } }
+    expect_same:
+      - status
+      - raw
+      - headers.content-type
+      - headers.x-page-name
+      - headers.x-from-cache
+      - headers.link
+      - headers.cache-control
+      - headers.www-authenticate
+      - headers.set-cookie
+
+  - name: sid tak dikenal HTML 401 Session Expired
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Cookie: "sid=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }
+    expect_same: [status, raw, headers.x-page-name, headers.www-authenticate, headers.set-cookie]
+
+  - name: method tak dikenal HTML 417 Server Error
+    request: { method: GET, path: /api/method/frappe.research_m4_s07.nope }
+    expect_same: [status, raw, headers.x-page-name]
+
+  - name: REST DocType tak dikenal HTML
+    request: { method: GET, path: "/api/resource/Research M4 S07 Nope" }
+    expect_same: [status, raw, headers.x-page-name]
+
+  - name: HEAD get_list HTML 403
+    request: { method: HEAD, path: /api/method/frappe.client.get_list }
+    expect_same: [status, headers.content-type, headers.x-page-name, headers.www-authenticate]

@@ -1,0 +1,32 @@
+# ErrorPage `app.py:handle_exception` untuk System User: `is_traceback_allowed` benar (`allow_error_traceback`
+# System Settings), jadi blok "Show Error" berisi traceback (dinormalisasi `<TRACEBACK>` di kedua sisi, normalizer
+# `traceback_html`; Karat mengisi baris exception, DEV-1). DoesNotExistError dengan izin DocType -> 404 "Not Found";
+# tanpa izin -> PermissionError 403 (`permissions.py:handle_does_not_exist_error`; www.md 3.4, jebakan 12).
+name: www/error_page_user
+as: user_limited@example.com
+milestone: M4
+headers:
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+steps:
+  - name: dokumen tak ada 404 dengan traceback
+    request: { method: GET, path: /api/resource/KT Simple/research-m4-s07-nonexistent }
+    expect_same:
+      - status
+      - raw
+      - headers.content-type
+      - headers.x-page-name
+      - headers.link
+      - headers.cache-control
+      - headers.set-cookie
+
+  - name: dokumen tak ada di DocType tanpa izin 403 (handle_does_not_exist_error)
+    request: { method: GET, path: /api/resource/Error Log/research-m4-s07-nonexistent }
+    expect_same: [status, raw, headers.x-page-name, headers.www-authenticate]
+
+  - name: list DocType tanpa izin 403
+    request: { method: GET, path: /api/resource/Error Log }
+    expect_same: [status, raw, headers.x-page-name]
+
+  - name: method GET-only ditolak 403 HTML (FR-API-8)
+    request: { method: GET, path: /api/method/web_logout }
+    expect_same: [status, raw, headers.x-page-name]

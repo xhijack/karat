@@ -1,0 +1,54 @@
+# NotFoundPage (`website/page_renderers/not_found_page.py`, `website/path_resolver.py:PathResolver.resolve`): path
+# yang tidak bisa dirender renderer mana pun -> halaman `404` 404 (`www/404.html`/`404.py`), `X-Page-Name: 404`,
+# selalu HTML walau klien meminta JSON (www.md 3.5, jebakan 4). Oracle meng-cache HTML 404 lintas user
+# (`website_404`, `website_page::404`); Karat tidak (DEV-32), jadi langkah tanpa query string membandingkan header
+# ketat dan HTML-nya ber-deviasi, sedangkan langkah ber-query string (`can_cache` salah) dibandingkan ketat.
+name: www/not_found
+milestone: M4
+headers:
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+steps:
+  - name: 404 tanpa query, header ketat
+    request: { method: GET, path: /research-m4-s07-404 }
+    expect_same: [status, headers.content-type, headers.x-page-name, headers.cache-control, headers.set-cookie]
+
+  - name: 404 tanpa query, HTML dan X-From-Cache (cache oracle lintas user)
+    request: { method: GET, path: /research-m4-s07-404 }
+    expect_same: [raw, headers.x-from-cache, headers.link]
+    deviation: DEV-32
+
+  - name: 404 dengan query string ketat
+    request: { method: GET, path: /research-m4-s07-404, query: { x: "1" } }
+    expect_same:
+      - status
+      - raw
+      - headers.content-type
+      - headers.x-page-name
+      - headers.x-from-cache
+      - headers.cache-control
+      - headers.link
+      - headers.set-cookie
+
+  - name: Accept JSON dan XHR tetap HTML 404
+    request:
+      method: GET
+      path: /research-m4-s07-404/a/b
+      query: { x: "1" }
+      headers: { Accept: application/json, X-Requested-With: XMLHttpRequest }
+    expect_same: [status, raw, headers.content-type, headers.x-page-name]
+
+  - name: path non-ASCII dan spasi
+    request: { method: GET, path: "/research-m4-s07 ü/x", query: { x: "1" } }
+    expect_same: [status, raw, headers.x-page-name]
+
+  - name: nginx mengalihkan akhiran .html (query ikut)
+    request: { method: GET, path: /research-m4-s07-x.html, query: { y: "1" } }
+    expect_same: [status, raw, headers.location, headers.x-page-name]
+
+  - name: POST path tak dikenal (query string supaya cache oracle tidak dibaca)
+    request: { method: POST, path: /research-m4-s07-404, query: { x: "1" }, form: { a: "1" } }
+    expect_same: [status, raw, headers.x-page-name, headers.cache-control]
+
+  - name: HEAD 404 ber-query
+    request: { method: HEAD, path: /research-m4-s07-404, query: { x: "1" } }
+    expect_same: [status, headers.content-type, headers.x-page-name, headers.cache-control]
