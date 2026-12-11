@@ -12,6 +12,7 @@ pub mod fsdiff;
 pub mod fsrestore;
 #[path = "gen.rs"]
 pub mod generator;
+pub mod guard;
 pub mod http;
 pub mod ignore;
 pub mod listdir;

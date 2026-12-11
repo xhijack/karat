@@ -21,6 +21,7 @@ use karat_difftest::dbdiff;
 use karat_difftest::diff::Labels;
 use karat_difftest::fsdiff::FsSource;
 use karat_difftest::generator::{self, Spec as GenSpec};
+use karat_difftest::guard::{self, DenyList, OracleLock};
 use karat_difftest::http::Target;
 use karat_difftest::parallel::{self, Variant};
 use karat_difftest::property::{self, LiveJudge, Spec};
@@ -196,6 +197,43 @@ enum Cmd {
     Dbdiff(DbdiffArgs),
     /// Uji naming serentak (H9, M3-D13): N insert bersamaan ke satu kunci seri, periksa nama dan `tabSeries`.
     Parallel(ParallelArgs),
+    /// Penjaga counter oracle (M4-D21 c): rekam `tabSeries`, counter Document Naming Rule, dan sequence
+    /// autoincrement DB `--oracle-db` (`--out`), atau bandingkan dengan rekaman (`--compare`; berbeda = exit 1).
+    Counters(CountersArgs),
+    /// Bangkitkan daftar tolak DocType ber-counter (M4-D21 d) dari DB hasil snapshot (`--db`, bawaan DB Karat).
+    CounterDoctypes(CounterDoctypesArgs),
+}
+
+#[derive(Args, Debug)]
+struct CountersArgs {
+    #[command(flatten)]
+    sides: SideArgs,
+    /// Tulis snapshot counter ke file ini.
+    #[arg(
+        long,
+        value_name = "FILE",
+        conflicts_with = "compare",
+        required_unless_present = "compare"
+    )]
+    out: Option<PathBuf>,
+    /// Bandingkan counter sekarang dengan snapshot di file ini.
+    #[arg(long, value_name = "FILE")]
+    compare: Option<PathBuf>,
+}
+
+#[derive(Args, Debug)]
+struct CounterDoctypesArgs {
+    #[command(flatten)]
+    sides: SideArgs,
+    /// URL DB sumber (bawaan: DB Karat dari `--karat-db`/`--karat-sites`, dipulihkan dari snapshot).
+    #[arg(long, value_name = "URL")]
+    db: Option<String>,
+    /// File tujuan.
+    #[arg(long, default_value = guard::COUNTER_DOCTYPES_PATH)]
+    out: PathBuf,
+    /// Jangan menulis: gagal bila file berbeda dari hasil.
+    #[arg(long)]
+    check: bool,
 }
 
 #[derive(Args, Debug)]
@@ -259,6 +297,8 @@ fn main() -> ExitCode {
         Some(Cmd::Gen(args)) => run_gen(args),
         Some(Cmd::Dbdiff(args)) => run_dbdiff(args),
         Some(Cmd::Parallel(args)) => run_parallel(args),
+        Some(Cmd::Counters(args)) => run_counters(args),
+        Some(Cmd::CounterDoctypes(args)) => run_counter_doctypes(args),
         None => run(&cli),
     };
     match res {
@@ -347,6 +387,10 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
         .cloned()
         .collect();
     problems.extend(validate(&chosen, &ctx));
+    // M4-D21 d: skenario `isolation: shared` M4+ tidak menyisip langsung ke DocType ber-counter.
+    let deny = DenyList::embedded().map_err(anyhow::Error::msg)?;
+    let deny_rep = guard::deny_check(&chosen, &deny);
+    problems.extend(deny_rep.problems);
     let dbdiff_cfg = dbdiff::Config::load(&cli.root).map_err(anyhow::Error::msg)?;
     problems.extend(
         dbdiff_cfg
@@ -380,6 +424,17 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
         for (dev, steps) in deviation_refs(&all) {
             println!("{dev}: {} langkah ({})", steps.len(), steps.join(", "));
         }
+        println!(
+            "daftar tolak counter (M4-D21 d): {} DocType; {} skenario shared sebelum M4 menyisip ke DocType \
+             ber-counter (ke oracle hanya dalam pemulihan){}",
+            deny.entries.len(),
+            deny_rep.legacy.len(),
+            if deny_rep.legacy.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", deny_rep.legacy.join(", "))
+            }
+        );
         if spec_path.exists() {
             let spec = Spec::load(&spec_path)?;
             let p = spec.problems();
@@ -413,6 +468,12 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
 
     let sides = &cli.sides;
     let karat_self = cli.self_check && cli.self_check_target == SelfTarget::Karat;
+    // M4-D21 a: run yang memanggil oracle memegang kunci bersama sampai selesai.
+    let _oracle_lock = if karat_self {
+        None
+    } else {
+        Some(oracle_lock()?)
+    };
     let oracle_db = sides.oracle_db()?;
     let (oracle, a_db) = if karat_self {
         (sides.karat("karat")?, sides.karat_db()?)
@@ -787,6 +848,7 @@ fn run_dbdiff(args: &DbdiffArgs) -> anyhow::Result<bool> {
             p.join("; ")
         );
     }
+    let _oracle_lock = oracle_lock()?;
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -872,6 +934,10 @@ fn run_parallel(args: &ParallelArgs) -> anyhow::Result<bool> {
                 .context("parallel --target karat butuh --karat-db atau --karat-sites")?,
         ),
     };
+    let _oracle_lock = match args.target {
+        ParallelTarget::Oracle => Some(oracle_lock()?),
+        ParallelTarget::Karat => None,
+    };
     let restore_all = std::env::var("DIFFTEST_RESTORE").is_ok_and(|v| v == "all");
     let uniq = format!(
         "{}{}",
@@ -926,6 +992,109 @@ fn run_parallel(args: &ParallelArgs) -> anyhow::Result<bool> {
         }
     }
     Ok(ok)
+}
+
+/// Kunci bersama oracle (M4-D21 a) dari env; pesan tunggu dan keterangan ke stderr.
+fn oracle_lock() -> anyhow::Result<OracleLock> {
+    let lock = guard::acquire_from_env(&mut |m| eprintln!("karat-difftest: {m}"))?;
+    if !lock.held() {
+        eprintln!("karat-difftest: {}", lock.note);
+    }
+    Ok(lock)
+}
+
+/// `karat-difftest counters` (M4-D21 c).
+fn run_counters(args: &CountersArgs) -> anyhow::Result<bool> {
+    let opts = args
+        .sides
+        .oracle_db()?
+        .context("counters butuh --oracle-db (DIFFTEST_ORACLE_DB)")?;
+    let _oracle_lock = oracle_lock()?;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let now = rt.block_on(async {
+        let mut conn = db::connect(&opts).await?;
+        guard::read_counters(&mut conn).await
+    })?;
+    if let Some(out) = &args.out {
+        std::fs::write(out, now.render())
+            .with_context(|| format!("gagal menulis {}", out.display()))?;
+        println!(
+            "counter oracle direkam: {} entri ke {}",
+            now.entries.len(),
+            out.display()
+        );
+        return Ok(true);
+    }
+    let Some(path) = &args.compare else {
+        bail!("counters butuh --out atau --compare");
+    };
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("gagal membaca {}", path.display()))?;
+    let before = guard::Counters::parse(&text)?;
+    let drift = guard::counter_drift(&before, &now);
+    if drift.is_empty() {
+        println!(
+            "counter oracle tetap: {} entri sama dengan {}",
+            now.entries.len(),
+            path.display()
+        );
+        return Ok(true);
+    }
+    println!(
+        "counter oracle bergeser ({} entri; M4-D4 b, M4-D21 c): pulihkan hanya di jendela gerbang berikutnya, \
+         hentikan kerja yang menulis oracle dan laporkan",
+        drift.len()
+    );
+    for d in &drift {
+        println!("  {d}");
+    }
+    Ok(false)
+}
+
+/// `karat-difftest counter-doctypes` (M4-D21 d).
+fn run_counter_doctypes(args: &CounterDoctypesArgs) -> anyhow::Result<bool> {
+    let opts = match &args.db {
+        Some(url) => options_from_url(url)?,
+        None => args
+            .sides
+            .karat_db()?
+            .context("counter-doctypes butuh --db atau --karat-db/--karat-sites")?,
+    };
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let reg = rt.block_on(async {
+        let mut conn = db::connect(&opts).await?;
+        guard::read_registry(&mut conn).await
+    })?;
+    let text = guard::build_deny(&reg).render();
+    let entries = text.lines().filter(|l| !l.starts_with('#')).count();
+    if args.check {
+        let cur = std::fs::read_to_string(&args.out).unwrap_or_default();
+        if cur == text {
+            println!(
+                "counter-doctypes --check: {} sama ({entries} DocType)",
+                args.out.display()
+            );
+            return Ok(true);
+        }
+        eprintln!(
+            "counter-doctypes --check: {} berbeda dari DB {}; bangkitkan ulang lalu commit",
+            args.out.display(),
+            db::database_name(&opts).unwrap_or_default()
+        );
+        return Ok(false);
+    }
+    std::fs::write(&args.out, &text)
+        .with_context(|| format!("gagal menulis {}", args.out.display()))?;
+    println!(
+        "counter-doctypes: {entries} DocType dari DB {} ke {}",
+        db::database_name(&opts).unwrap_or_default(),
+        args.out.display()
+    );
+    Ok(true)
 }
 
 #[cfg(test)]

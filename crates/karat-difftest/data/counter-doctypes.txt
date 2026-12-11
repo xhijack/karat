@@ -1,0 +1,20 @@
+# Daftar tolak counter (M4-D21 d): DocType yang penamaannya menaikkan tabSeries, counter Document Naming
+# Rule, atau sequence autoincrement. Skenario `isolation: shared` M4+ tidak boleh menyisipkan langsung ke
+# DocType ini (`karat-difftest --check`). Dibangkitkan `karat-difftest counter-doctypes` dari DB hasil
+# pemulihan fixtures/snapshot.sql.gz; jangan diedit manual (bangkitkan ulang setelah fixture berubah, G1).
+# DocType<TAB>alasan
+Address	controller address.py:Address.autoname, make_autoname `<judul>-<tipe>-.#` bila nama sudah ada
+Auto Repeat	format ber-# `format:AUT-AR-{#####}` (tabSeries)
+Automation Flow	format ber-# `format:AUTO-{#####}` (tabSeries)
+Discussion Reply	autoname ber-# `REPLY.####` (make_autoname, tabSeries)
+Discussion Topic	autoname ber-# `TOPIC.####` (make_autoname, tabSeries)
+Event	autoname ber-# `EV.#####` (make_autoname, tabSeries)
+Flow Knowledge Chunk	autoincrement (sequence `<doctype>_id_seq`)
+KT AutoInc	autoincrement (sequence `<doctype>_id_seq`)
+KT Parent	format ber-# `format:KTP-{#####}` (tabSeries)
+KT Rule	Document Naming Rule `kt-rule-naming`
+KT Series	naming_series: (tabSeries)
+KT Submittable	autoname ber-# `KTS-.#####` (make_autoname, tabSeries)
+SMS Log	autoname ber-# `SYS-SMS-.#####` (make_autoname, tabSeries)
+Web Form	tabel anak `Web Form List Column` ber-counter
+Web Form List Column	autoincrement (sequence `<doctype>_id_seq`)
