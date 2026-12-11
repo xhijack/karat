@@ -5,7 +5,9 @@
 #
 # Bawaan dir-kerja: mktemp -d di $TMPDIR. Kasus: commit path milik sendiri, hunk tahap lain tetap di working tree,
 # path di luar kepemilikan ditolak, pathspec bersama, penghapusan, baris atribusi ditolak, HEAD bergeser -> ulang,
-# dan dua proses commit paralel (riwayat linear, tidak ada yang tertimpa).
+# dua proses commit paralel (riwayat linear, tidak ada yang tertimpa), dan sejak bootstrap M4 (M4-D5): tabel bawaan
+# docs/m4/owners.tsv, nama tahap M4 (S5a, S018, B0, G<n>-fix) diterima dan nama tidak sah ditolak, pengecualian `!`,
+# tahap tanpa baris sendiri ditolak, serta tabel M3 lewat COMMIT_OWN_OWNERS.
 set -euo pipefail
 
 src_dir=$(cd "$(dirname "$0")" && pwd)
@@ -13,7 +15,7 @@ work=${1:-$(mktemp -d "${TMPDIR:-/tmp}/commit-own-test.XXXXXX")}
 mkdir -p "$work"
 repo=$work/repo
 rm -rf "$repo"
-mkdir -p "$repo/scripts" "$repo/docs/m3" "$repo/a" "$repo/b" "$repo/shared"
+mkdir -p "$repo/scripts" "$repo/docs/m3" "$repo/docs/m4" "$repo/a" "$repo/b" "$repo/shared"
 
 fail=0
 pass=0
@@ -29,6 +31,7 @@ git init -q -b main .
 git config user.name "Uji Commit Own"
 git config user.email "uji@example.invalid"
 cp "$src_dir/commit-own.sh" scripts/commit-own.sh
+# Tabel bawaan (docs/m4/owners.tsv, M4-D5). Kasus 1-7 memakai bawaannya tanpa COMMIT_OWN_OWNERS.
 printf '%s\t%s\t%s\n' \
     '*' 'shared/*' 'bersama' \
     S1 'a/*' 'milik S1' \
@@ -36,7 +39,22 @@ printf '%s\t%s\t%s\n' \
     S2 'b/*' 'milik S2' \
     S2 'b2.txt' '' \
     G1 'g/*' 'gerbang integrasi' \
-    >docs/m3/owners.tsv
+    S3 'x3/*' 'harness' \
+    S3 '!x3/milik-s2*' 'pengecualian: milik S2' \
+    S3 '!shared/kunci.txt' 'pengecualian atas baris *' \
+    S5a 'n5a/*' 'tahap terbelah' \
+    S6b 'n6b/*' 'tahap terbelah' \
+    S18 'n18/*' '' \
+    B0 'bench/*' 'pengukuran dasar' \
+    ORCH '*' 'orchestrator' \
+    >docs/m4/owners.tsv
+printf '# komentar\n\n' >docs/m3/owners.tsv
+# Tabel M3 (hanya lewat COMMIT_OWN_OWNERS): tahap S24 tidak ada di tabel M4.
+printf '%s\t%s\t%s\n' \
+    '*' 'shared/*' 'bersama' \
+    S1 'a/*' 'milik S1' \
+    S24 'm3only/*' 'tahap M3' \
+    >>docs/m3/owners.tsv
 echo satu >a/x.txt
 echo dua >b/y.txt
 echo tiga >shared/z.txt
@@ -169,6 +187,80 @@ echo "b-ubah" >b/y.txt
 git diff -- b/y.txt >"$work/b.patch"
 if "$co" -s S1 -m "$msg" --patch "$work/b.patch" 2>/dev/null; then ko "patch path asing ditolak"; else ok "patch path asing ditolak"; fi
 git checkout -q -- b/y.txt
+
+# 8. Tabel bawaan docs/m4/owners.tsv, nama tahap M4, pengecualian `!`, tabel M3 lewat COMMIT_OWN_OWNERS (M4-D5).
+mkdir -p n5a n6b n18 bench x3 m3only
+echo s5a >n5a/f.txt
+echo s6b >n6b/f.txt
+echo s18 >n18/f.txt
+echo b0 >bench/f.txt
+echo s3 >x3/milik-s3.txt
+echo s2 >x3/milik-s2-fs.txt
+echo kunci >shared/kunci.txt
+echo m3 >m3only/f.txt
+echo fix >g/fix.txt
+dry() { # dry <tahap> <path>: nama tahap kanonis dari keluaran --dry-run (kosong bila ditolak)
+    "$co" -s "$1" -m "$msg" --dry-run -- "$2" 2>/dev/null | sed -n 's/^commit-own: dry-run \([^,]*\),.*/\1/p'
+}
+rejected() { # rejected <pola-pesan> <tahap> <path>: ditolak dan stderr memuat pola
+    local out
+    if out=$("$co" -s "$2" -m "$msg" --dry-run -- "$3" 2>&1); then return 1; fi
+    [[ $out == *"$1"* ]] || { echo "     pesan: $out"; return 1; }
+}
+check "S5a diterima dari tabel bawaan M4" test "$(dry S5a n5a/f.txt)" = S5a
+check "S05A dinormalkan ke S5a" test "$(dry S05A n5a/f.txt)" = S5a
+check "s5a dinormalkan ke S5a" test "$(dry s5a n5a/f.txt)" = S5a
+check "S6b diterima" test "$(dry S6b n6b/f.txt)" = S6b
+check "S018 dinormalkan ke S18" test "$(dry S018 n18/f.txt)" = S18
+check "B0 diterima" test "$(dry B0 bench/f.txt)" = B0
+check "b0 dinormalkan ke B0" test "$(dry b0 bench/f.txt)" = B0
+check "ORCH diterima untuk path mana pun" test "$(dry ORCH m3only/f.txt)" = ORCH
+check "G1-fix memakai baris G1" test "$(dry G1-fix g/fix.txt)" = G1-fix
+check "G01-FIX dinormalkan ke G1-fix" test "$(dry G01-FIX g/fix.txt)" = G1-fix
+check "G1-fix tetap mendapat baris bersama" test "$(dry G1-fix shared/kunci.txt)" = G1-fix
+check "G1-fix menolak path di luar baris G1" rejected "di luar kepemilikan G1-fix" G1-fix n5a/f.txt
+check "G2-fix tanpa baris G2 ditolak" rejected "tahap G2-fix tidak punya baris" G2-fix g/fix.txt
+for bad in S0 S00 S100 S5c S5ab S5a-fix S1x B1 B00 G0 G10 G1fix G1-fixx G-1 ORCH2 orch X1 S-1 5a; do
+    check "nama tahap tidak sah '$bad' ditolak" rejected "tahap tidak dikenal" "$bad" n5a/f.txt
+done
+check "S5a menolak path S6b (pesan menyebut docs/m4/owners.tsv)" \
+    rejected "di luar kepemilikan S5a (docs/m4/owners.tsv)" S5a n6b/f.txt
+check "S5a menolak campuran milik + asing" bash -c '! "$1" -s S5a -m "$2" --dry-run -- n5a n6b 2>/dev/null' _ "$co" "$msg"
+check "S3 memiliki x3/milik-s3.txt" test "$(dry S3 x3/milik-s3.txt)" = S3
+check "pengecualian ! menolak x3/milik-s2-fs.txt untuk S3" rejected "di luar kepemilikan S3" S3 x3/milik-s2-fs.txt
+check "pengecualian ! menang atas baris *" rejected "di luar kepemilikan S3" S3 shared/kunci.txt
+check "baris * tetap berlaku untuk tahap lain" test "$(dry S1 shared/kunci.txt)" = S1
+check "tahap tanpa baris sendiri ditolak walau path bersama" rejected "tahap S8 tidak punya baris di docs/m4/owners.tsv" \
+    S8 shared/z.txt
+check "S24 (hanya tabel M3) ditolak tabel bawaan" rejected "tahap S24 tidak punya baris di docs/m4/owners.tsv" \
+    S24 m3only/f.txt
+base=$(git rev-parse HEAD)
+check "S24 commit dengan COMMIT_OWN_OWNERS=docs/m3/owners.tsv" \
+    env COMMIT_OWN_OWNERS=docs/m3/owners.tsv "$co" -s S24 -m "$msg" -- m3only/f.txt >/dev/null
+check "commit tabel M3 hanya memuat m3only/f.txt" \
+    test "$(git rev-list --count "$base"..HEAD):$(git show --name-only --format= HEAD)" = "1:m3only/f.txt"
+check "tabel M3 menolak path asing (pesan menyebut docs/m3/owners.tsv)" \
+    env COMMIT_OWN_OWNERS=docs/m3/owners.tsv bash -c \
+    'out=$("$1" -s S24 -m "$2" --dry-run -- n5a/f.txt 2>&1); [[ $? -ne 0 && $out == *"(docs/m3/owners.tsv)"* ]]' \
+    _ "$co" "$msg"
+check "tabel M3 menolak S5a" env COMMIT_OWN_OWNERS=docs/m3/owners.tsv bash -c \
+    '! "$1" -s S5a -m "$2" --dry-run -- n5a/f.txt 2>/dev/null' _ "$co" "$msg"
+echo s1-lagi >a/x.txt
+check "COMMIT_OWN_OWNERS absolut: S1 lewat tabel M3" \
+    test "$(COMMIT_OWN_OWNERS="$repo/docs/m3/owners.tsv" dry S1 a/x.txt)" = S1
+git checkout -q -- a/x.txt
+check "COMMIT_OWN_OWNERS tidak ada ditolak" bash -c \
+    'COMMIT_OWN_OWNERS=docs/m9/owners.tsv "$1" -s S1 -m "$2" --dry-run -- a 2>&1 | grep -q "tabel kepemilikan tidak ada"' \
+    _ "$co" "$msg"
+mv docs/m4/owners.tsv "$work/m4-owners.tsv"
+check "tanpa docs/m4/owners.tsv tidak jatuh ke tabel M3" rejected "tabel kepemilikan tidak ada" S1 a
+mv "$work/m4-owners.tsv" docs/m4/owners.tsv
+base=$(git rev-parse HEAD)
+check "S05a commit nyata dengan tabel bawaan" "$co" -s S05a -m "$msg" -- n5a/f.txt >/dev/null
+check "commit S5a hanya memuat n5a/f.txt" \
+    test "$(git rev-list --count "$base"..HEAD):$(git show --name-only --format= HEAD)" = "1:n5a/f.txt"
+rm -rf n6b n18 bench x3 g/fix.txt shared/kunci.txt
+check "working tree bersih setelah kasus 8" test -z "$(git status --short)"
 
 echo "commit-own-test: $pass lulus, $fail gagal (repo: $repo)"
 ((fail == 0))

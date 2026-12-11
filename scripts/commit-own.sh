@@ -1,22 +1,23 @@
 #!/usr/bin/env bash
-# Commit aman untuk kerja paralel M3 (docs/m3/plan.md bagian 8, M3-D18).
+# Commit aman untuk kerja paralel (M3: docs/m3/plan.md bagian 8, M3-D18; M4: docs/m4/plan.md bagian 9, M4-D5).
 #
-#   scripts/commit-own.sh -s S<NN> -m <file-pesan> [--dry-run] [--patch <file.patch>]... [-- <path>...]
+#   scripts/commit-own.sh -s <tahap> -m <file-pesan> [--dry-run] [--patch <file.patch>]... [-- <path>...]
 #
 # Hanya <path>... (termasuk penghapusan) yang masuk commit; isi index utama dan hunk tahap lain di working tree tidak
 # disentuh. Untuk file bersama yang juga memuat hunk tahap lain yang belum di-commit (baris `mod` di lib.rs, baris
 # ID di docs/stubs.md, Cargo.lock), pakai --patch: patch (format `git diff`, hanya hunk milik tahap) diterapkan ke
 # index sementara dengan `git apply --cached`, file working tree tidak dibaca. Path di patch ikut diperiksa
-# kepemilikannya; hunk tahap lain tetap belum di-commit di working tree. Commit dibangun dari HEAD terbaru di index sementara, lalu HEAD dimajukan dengan compare-and-swap
-# (`git update-ref <ref> <baru> <lama>`). Bila HEAD bergeser di antaranya, langkah 2-8 diulang otomatis.
+# kepemilikannya; hunk tahap lain tetap belum di-commit di working tree. Commit dibangun dari HEAD terbaru di index
+# sementara, lalu HEAD dimajukan dengan compare-and-swap (`git update-ref <ref> <baru> <lama>`). Bila HEAD bergeser
+# di antaranya, langkah 2-8 diulang otomatis.
 #
-# Langkah (plan bagian 8):
+# Langkah (docs/m3/plan.md bagian 8, diwarisi docs/m4/plan.md bagian 9):
 #  1. flock .git/karat-commit.lock (tunggu <= 120 detik)
 #  2. OLD=HEAD, REF=symbolic-ref HEAD
 #  3. index sementara: git read-tree OLD
 #  4. git add -A -- <path>...            (hanya path yang disebut); git apply --cached <patch>...
 #  5. TREE=git write-tree
-#  6. path berubah (diff-tree OLD TREE) harus subset <path>... dan subset kepemilikan tahap (docs/m3/owners.tsv)
+#  6. path berubah (diff-tree OLD TREE) harus subset <path>... dan subset kepemilikan tahap (tabel aktif)
 #  7. NEW=git commit-tree TREE -p OLD -F <file-pesan>
 #  8. git update-ref -m commit-own REF NEW OLD  (CAS; gagal -> ulang dari 2)
 #  9. git reset -q -- <path>...          (selaraskan index utama hanya untuk path itu)
@@ -25,14 +26,26 @@
 # Variabel lingkungan:
 #   COMMIT_OWN_LOCK_TIMEOUT  detik menunggu kunci (bawaan 120)
 #   COMMIT_OWN_RETRIES       jumlah ulang bila HEAD bergeser (bawaan 20)
-#   COMMIT_OWN_OWNERS        path tabel kepemilikan (bawaan <repo>/docs/m3/owners.tsv)
+#   COMMIT_OWN_OWNERS        path tabel kepemilikan (bawaan <repo>/docs/m4/owners.tsv sejak bootstrap M4, M4-D5;
+#                            tabel M3: COMMIT_OWN_OWNERS=docs/m3/owners.tsv). Path relatif dibaca dari akar repo.
 #   COMMIT_OWN_TEST_DELAY    (hanya uji) jeda detik antara write-tree dan update-ref
+#
+# Nama tahap (-s) dinormalkan sebelum dicocokkan dengan kolom pertama tabel:
+#   S<n>[a|b]  n = 1..99, nol di depan boleh, sufiks a/b untuk tahap terbelah: S01 -> S1, S05A -> S5a
+#              (rencana M4 memakai S1..S18; nomor lebih besar tetap diterima untuk tabel M3, mis. S24)
+#   B0         pengukuran dasar bench (M4-D15)
+#   G<n>       gerbang integrasi n = 1..9 (G01 -> G1)
+#   G<n>-fix   agen perbaikan gerbang (M4-D20): baris G<n> ditambah baris G<n>-fix bila ada
+#   ORCH       orchestrator
+# Tahap tanpa baris sendiri di tabel ditolak (baris `*` saja tidak cukup). Pola berawalan `!` di tabel mengecualikan
+# path dari kepemilikan tahap itu dan menang atas pola positif tahap itu maupun baris `*`.
 set -euo pipefail
 
 usage() {
     cat >&2 <<'EOF'
-Pemakaian: scripts/commit-own.sh -s S<NN> -m <file-pesan> [--dry-run] [--patch FILE]... [-- <path>...]
-  -s S<NN>      tahap (S1..S16, S01..S16, gerbang G1..G9, atau ORCH); kepemilikan dari docs/m3/owners.tsv
+Pemakaian: scripts/commit-own.sh -s <tahap> -m <file-pesan> [--dry-run] [--patch FILE]... [-- <path>...]
+  -s TAHAP      S1..S18 (nol di depan boleh: S01; sufiks a/b: S5a, S6b), B0, gerbang G1..G9, G<n>-fix, atau ORCH;
+                kepemilikan dari docs/m4/owners.tsv (env COMMIT_OWN_OWNERS menimpa, mis. docs/m3/owners.tsv)
   -m FILE       file pesan commit (Bahasa Indonesia, ID FR, path:fungsi upstream, tanpa baris atribusi)
   --patch FILE  hunk milik tahap untuk file bersama (git diff), diterapkan ke index tanpa membaca working tree
   --dry-run     periksa saja, tanpa membuat commit
@@ -64,13 +77,27 @@ done
 [[ -n $stage && -n $msg_file ]] || usage
 ((${#paths[@]} + ${#patches[@]})) || usage
 
-# S01 dan S1 setara; tahap gerbang integrasi G01 dan G1 setara (baris `G<N>` di owners.tsv); ORCH apa adanya.
-if [[ $stage =~ ^[Ss]0*([1-9][0-9]?)$ ]]; then
-    stage="S${BASH_REMATCH[1]}"
-elif [[ $stage =~ ^[Gg]0*([1-9])$ ]]; then
-    stage="G${BASH_REMATCH[1]}"
-elif [[ $stage != ORCH ]]; then
-    die "tahap tidak dikenal: $stage (pakai S1..S16, G1..G9, atau ORCH)"
+# Nama kanonis (kolom pertama owners.tsv): S01 = S1, S05A = S5a; G01 = G1, G01-FIX = G1-fix; B0 dan ORCH apa adanya.
+# Tahap G<n>-fix (M4-D20) juga memakai baris G<n>.
+stage_rows=()
+if [[ $stage =~ ^[Ss]0*([1-9][0-9]?)([abAB]?)$ ]]; then
+    stage="S${BASH_REMATCH[1]}${BASH_REMATCH[2],,}"
+    stage_rows=("$stage")
+elif [[ $stage =~ ^[Gg]0*([1-9])(-[Ff][Ii][Xx])?$ ]]; then
+    if [[ -n ${BASH_REMATCH[2]} ]]; then
+        stage="G${BASH_REMATCH[1]}-fix"
+        stage_rows=("$stage" "G${BASH_REMATCH[1]}")
+    else
+        stage="G${BASH_REMATCH[1]}"
+        stage_rows=("$stage")
+    fi
+elif [[ $stage =~ ^[Bb]0$ ]]; then
+    stage=B0
+    stage_rows=("$stage")
+elif [[ $stage == ORCH ]]; then
+    stage_rows=("$stage")
+else
+    die "tahap tidak dikenal: '$stage' (pakai S1..S18 dengan sufiks a/b bila terbelah, B0, G1..G9, G<n>-fix, atau ORCH)"
 fi
 
 top=$(git rev-parse --show-toplevel) || die "bukan repo git"
@@ -95,21 +122,42 @@ for pf in "${patches[@]}"; do
 done
 spec=("${paths[@]}" "${patch_paths[@]}")
 
-owners=${COMMIT_OWN_OWNERS:-$top/docs/m3/owners.tsv}
+# Bawaan M4 (M4-D5): variabel lingkungan yang lupa diisi tidak boleh diam-diam memakai tabel M3.
+owners=${COMMIT_OWN_OWNERS:-docs/m4/owners.tsv}
+[[ $owners == /* ]] || owners=$top/$owners
 [[ -f $owners ]] || die "tabel kepemilikan tidak ada: $owners"
+owners_label=${owners#"$top"/}
 
-# Pola milik tahap ini ditambah pola bersama (`*`).
+# Pola milik tahap ini (termasuk baris G<n> untuk G<n>-fix) ditambah pola bersama (`*`). Pola `!x` milik tahap ini
+# mengecualikan x.
 patterns=()
+excludes=()
+own_rows=0
 while IFS=$'\t' read -r o_stage o_pattern _; do
     [[ -z $o_stage || $o_stage == \#* || -z ${o_pattern:-} ]] && continue
-    if [[ $o_stage == "$stage" || $o_stage == '*' ]]; then
+    mine=0
+    for r in "${stage_rows[@]}"; do
+        [[ $o_stage == "$r" ]] && mine=1
+    done
+    if ((mine)); then
+        own_rows=$((own_rows + 1))
+        if [[ $o_pattern == '!'* ]]; then
+            excludes+=("${o_pattern#!}")
+        else
+            patterns+=("$o_pattern")
+        fi
+    elif [[ $o_stage == '*' ]]; then
         patterns+=("$o_pattern")
     fi
 done <"$owners"
-((${#patterns[@]})) || die "tahap $stage tidak punya baris di $owners"
+((own_rows)) || die "tahap $stage tidak punya baris di $owners_label"
 
 owned() {
     local p=$1 pat
+    for pat in "${excludes[@]}"; do
+        # shellcheck disable=SC2053  # pola glob disengaja
+        [[ $p == $pat ]] && return 1
+    done
     for pat in "${patterns[@]}"; do
         # shellcheck disable=SC2053  # pola glob disengaja
         [[ $p == $pat ]] && return 0
@@ -157,7 +205,7 @@ while :; do
         owned "$p" || foreign+=("$p")
     done
     if ((${#foreign[@]})); then
-        printf 'commit-own: path di luar kepemilikan %s (docs/m3/owners.tsv):\n' "$stage" >&2
+        printf 'commit-own: path di luar kepemilikan %s (%s):\n' "$stage" "$owners_label" >&2
         printf '  %s\n' "${foreign[@]}" >&2
         exit 1
     fi
