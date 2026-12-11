@@ -29,6 +29,176 @@ _check_db_name() {
   esac
 }
 
+# --- Kunci oracle (docs/m4/plan.md M4-D21 a) -------------------------------------------------------------------
+# Satu file kunci untuk semua pemakai oracle hidup di server ini: /tmp/karat-oracle.lock (KARAT_ORACLE_LOCK hanya
+# untuk uji, mis. crates/karat-difftest/tests/fsrestore_lock.rs).
+#
+# - Pemakai biasa (difftest yang menyentuh oracle, Playwright TARGET=oracle, record-*.sh, `karat-difftest parallel`)
+#   memanggil `oracle_lock_shared`: kunci BERSAMA (`flock -s`) dipegang fd shell itu sampai shell keluar atau
+#   `oracle_lock_release`. Banyak pemegang bersama boleh jalan serentak.
+# - Jendela pemulihan (gerbang G<n>: rebuild, migrate, restore_oracle, ci.sh full) memegang kunci EKSKLUSIF lewat
+#   `oracle_window_begin` ... `oracle_window_end`. Kunci itu dipegang proses penahan terpisah (setsid), bukan shell
+#   pemanggil, karena agen menjalankan setiap perintah di shell baru dan jendela harus bertahan 45-60 menit.
+#   Keadaan jendela ada di `<kunci>.window` (pid penahan, token, label, waktu mulai).
+# - Perintah di dalam jendela membawa token jendela di env `KARAT_ORACLE_WINDOW` (diekspor oracle_window_begin;
+#   di shell berikutnya: `export KARAT_ORACLE_WINDOW="$(oracle_window_token)"`). `oracle_lock_shared` dengan token
+#   yang cocok tidak mengambil kunci (tidak menunggu jendelanya sendiri). Pemakai Rust (`File::lock_shared`) memakai
+#   aturan yang sama lewat `karat_difftest::fsrestore::inside_oracle_window`.
+#
+# Env: ORACLE_LOCK_WAIT (detik tunggu kunci bersama, bawaan 600; 0 = gagal cepat), ORACLE_WINDOW_WAIT (detik tunggu
+# kunci eksklusif, bawaan 600 = M4-D21 "tunggu paling lama 10 menit lalu gagal"), ORACLE_WINDOW_MAX (umur maksimum
+# penahan jendela, bawaan 14400 detik; penjaga bila agen gerbang mati tanpa oracle_window_end).
+ORACLE_LOCK="${KARAT_ORACLE_LOCK:-/tmp/karat-oracle.lock}"
+_ORACLE_SHARED_FD=
+
+# _oracle_state KEY: nilai KEY di file keadaan jendela (kosong bila tidak ada).
+_oracle_state() {
+  sed -n "s/^$1=//p" "$ORACLE_LOCK.window" 2>/dev/null | head -n 1
+}
+
+# _oracle_window_alive: benar bila penahan jendela tercatat dan prosesnya masih hidup.
+_oracle_window_alive() {
+  local pid
+  pid="$(_oracle_state pid)"
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+# _oracle_window_desc: ringkasan jendela aktif untuk pesan (label, pid, mulai).
+_oracle_window_desc() {
+  if _oracle_window_alive; then
+    echo "jendela '$(_oracle_state label)' pid $(_oracle_state pid) sejak $(_oracle_state since)"
+  else
+    echo "kunci $ORACLE_LOCK dipegang proses lain"
+  fi
+}
+
+# oracle_window_token: token jendela aktif (kosong bila tidak ada), untuk `export KARAT_ORACLE_WINDOW=...`.
+oracle_window_token() {
+  _oracle_window_alive && _oracle_state token
+}
+
+# inside_oracle_window: benar bila shell ini membawa token jendela yang sedang aktif.
+inside_oracle_window() {
+  local token
+  [ -n "${KARAT_ORACLE_WINDOW:-}" ] || return 1
+  token="$(oracle_window_token)"
+  [ -n "$token" ] && [ "$token" = "$KARAT_ORACLE_WINDOW" ]
+}
+
+# oracle_lock_shared: ambil kunci bersama oracle untuk sisa umur shell ini. Bila jendela aktif: tunggu paling lama
+# ORACLE_LOCK_WAIT detik, atau gagal cepat dengan pesan "jendela oracle aktif" bila ORACLE_LOCK_WAIT=0. Di dalam
+# jendela sendiri (token KARAT_ORACLE_WINDOW cocok) tidak mengambil kunci. Idempoten per shell.
+oracle_lock_shared() {
+  local wait="${ORACLE_LOCK_WAIT:-600}"
+  case "$wait" in '' | *[!0-9]*) echo "ORACLE_LOCK_WAIT bukan angka: '$wait'" >&2; return 2 ;; esac
+  if inside_oracle_window; then
+    echo "di dalam $(_oracle_window_desc): kunci bersama oracle tidak diambil" >&2
+    return 0
+  fi
+  [ -z "$_ORACLE_SHARED_FD" ] || return 0
+  exec {_ORACLE_SHARED_FD}>>"$ORACLE_LOCK" || { _ORACLE_SHARED_FD=; return 1; }
+  flock -s -n "$_ORACLE_SHARED_FD" && return 0
+  if [ "$wait" = 0 ]; then
+    echo "jendela oracle aktif ($(_oracle_window_desc)); gagal cepat (ORACLE_LOCK_WAIT=0)" >&2
+    oracle_lock_release
+    return 1
+  fi
+  echo "jendela oracle aktif ($(_oracle_window_desc)); menunggu kunci bersama paling lama $wait detik" >&2
+  flock -s -w "$wait" "$_ORACLE_SHARED_FD" && return 0
+  echo "jendela oracle aktif: kunci bersama $ORACLE_LOCK tidak didapat dalam $wait detik" >&2
+  oracle_lock_release
+  return 1
+}
+
+# oracle_lock_release: lepas kunci bersama shell ini (tidak menyentuh jendela).
+oracle_lock_release() {
+  [ -n "$_ORACLE_SHARED_FD" ] || return 0
+  flock -u "$_ORACLE_SHARED_FD" 2>/dev/null || true
+  exec {_ORACLE_SHARED_FD}>&-
+  _ORACLE_SHARED_FD=
+}
+
+# oracle_window_begin [LABEL]: buka jendela eksklusif oracle (M4-D4 a, M4-D21 a). Proses penahan menunggu semua
+# kunci bersama lepas paling lama ORACLE_WINDOW_WAIT detik lalu gagal. Berhasil: token diekspor ke
+# KARAT_ORACLE_WINDOW di shell ini dan dicetak ke stdout (baris `export KARAT_ORACLE_WINDOW=...`) untuk shell
+# berikutnya. Bila shell ini sudah di dalam jendela aktif: tidak melakukan apa-apa.
+oracle_window_begin() {
+  local label="${1:-jendela}" wait="${ORACLE_WINDOW_WAIT:-600}" max="${ORACLE_WINDOW_MAX:-14400}" token i
+  case "$wait$max" in *[!0-9]*) echo "ORACLE_WINDOW_WAIT/ORACLE_WINDOW_MAX bukan angka" >&2; return 2 ;; esac
+  case "$label" in *[!A-Za-z0-9_.:-]*) echo "label jendela hanya [A-Za-z0-9_.:-]: '$label'" >&2; return 2 ;; esac
+  if inside_oracle_window; then
+    echo "sudah di dalam $(_oracle_window_desc)" >&2
+    return 0
+  fi
+  if _oracle_window_alive; then
+    echo "jendela oracle lain masih aktif ($(_oracle_window_desc)); menunggu paling lama $wait detik" >&2
+  fi
+  oracle_lock_release
+  token="w$(date -u +%Y%m%dT%H%M%S)-$$-$RANDOM$RANDOM"
+  rm -f "$ORACLE_LOCK.req.$token"
+  # Penahan: flock -x pada fd sendiri, tulis keadaan, lalu tunggu file `.hold` dihapus oracle_window_end (atau umur
+  # maksimum habis). stdin/stdout/stderr dilepas supaya penahan bertahan setelah shell agen keluar.
+  setsid bash -c '
+    lock=$1 token=$2 wait=$3 max=$4 label=$5
+    exec 9>>"$lock"
+    if ! flock -x -w "$wait" 9; then
+      : >"$lock.req.$token.fail"
+      exit 3
+    fi
+    printf "pid=%s\ntoken=%s\nlabel=%s\nsince=%s\n" "$$" "$token" "$label" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+      >"$lock.window.tmp"
+    : >"$lock.window.hold"
+    mv "$lock.window.tmp" "$lock.window"
+    i=0
+    while [ -e "$lock.window.hold" ] && [ "$i" -lt "$max" ]; do sleep 1; i=$((i + 1)); done
+    rm -f "$lock.window" "$lock.window.hold"
+  ' karat-oracle-window "$ORACLE_LOCK" "$token" "$wait" "$max" "$label" </dev/null >/dev/null 2>&1 &
+  for i in $(seq 1 $(((wait + 10) * 5))); do
+    if [ "$(_oracle_state token)" = "$token" ] && _oracle_window_alive; then
+      export KARAT_ORACLE_WINDOW="$token"
+      echo "jendela oracle '$label' dibuka: pid $(_oracle_state pid), kunci eksklusif $ORACLE_LOCK" >&2
+      echo "export KARAT_ORACLE_WINDOW=$token"
+      return 0
+    fi
+    if [ -e "$ORACLE_LOCK.req.$token.fail" ]; then
+      rm -f "$ORACLE_LOCK.req.$token.fail"
+      echo "gagal membuka jendela oracle: kunci $ORACLE_LOCK masih dipegang setelah $wait detik" >&2
+      return 1
+    fi
+    sleep 0.2
+  done
+  echo "gagal membuka jendela oracle: penahan tidak melapor dalam $((wait + 10)) detik" >&2
+  return 1
+}
+
+# oracle_window_end: tutup jendela yang tokennya dibawa shell ini (KARAT_ORACLE_WINDOW). Langkah akhir M4-D4 (a)
+# (restore_oracle, pemulihan berkas, verify, counter, sha256 berkas) wajib sudah lulus sebelum ini dipanggil.
+oracle_window_end() {
+  local token pid i
+  token="$(oracle_window_token)"
+  if [ -z "$token" ]; then
+    echo "tidak ada jendela oracle aktif" >&2
+    unset KARAT_ORACLE_WINDOW
+    return 0
+  fi
+  if [ "${KARAT_ORACLE_WINDOW:-}" != "$token" ]; then
+    echo "menolak menutup $(_oracle_window_desc): token KARAT_ORACLE_WINDOW tidak cocok" >&2
+    return 1
+  fi
+  pid="$(_oracle_state pid)"
+  rm -f "$ORACLE_LOCK.window.hold"
+  for i in $(seq 1 50); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.2
+  done
+  if kill -0 "$pid" 2>/dev/null; then
+    kill "$pid" 2>/dev/null || true
+    rm -f "$ORACLE_LOCK.window"
+  fi
+  unset KARAT_ORACLE_WINDOW
+  echo "jendela oracle ditutup (pid $pid)" >&2
+}
+
 # --- Redis milik Karat (docs/m2/decisions.md M2-D1, M2-D2) ---------------------------------------------------
 # Satu container `karat-redis` (scripts/redis/compose.yaml, 127.0.0.1:6320) dipakai bersama semua instans Karat di
 # server ini; isolasi lewat prefix `<db_name>|` (utils/redis_wrapper.py:RedisWrapper.make_key). Karena itu Redis
