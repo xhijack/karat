@@ -1,0 +1,47 @@
+# Self-test harness H4 (tahap S4, docs/m4/plan.md S4, acceptance.md 7.1 H4 dan 7.2): klien socket.io polling
+# `crates/karat-difftest/src/sio.rs` (`sio::run_step`) mengamati event realtime oracle untuk Administrator.
+# - `Document.notify_update` (`model/document.py` 1816-1836, dari `run_post_save_methods` dan
+#   `model/delete_doc.py: delete_doc`): `doc_update` ke room `doc:<dt>/<name>` lalu `list_update` ke room
+#   `doctype:<dt>`, keduanya after-commit, terbit sebelum respons HTTP (docs/m4/realtime.md 0 butir 3).
+# - Room diikuti lewat `doc_subscribe`/`doctype_subscribe` (`realtime/handlers.js`, izin dicek saat subscribe lewat
+#   `frappe.realtime.has_permission`); jeda antar-subscribe dipusatkan di `sio.rs` (`Pacing`, flake `ECONNRESET`).
+# - `match: ["${n}"]` menyaring event dokumen agen lain di oracle hidup (M4-D14); `doc_update` delete membawa
+#   `modified` lama (masker `<TSn>` sama dengan body).
+# Gagal terhadap Karat sampai realtime S12 (S-RT-01, S-DOC-09): Karat menerima CONNECT tetapi tidak mengirim event.
+name: write/harness/realtime_poll
+as: Administrator
+milestone: M4
+vars: { title: "e2e-${uniq}-rt" }
+steps:
+  - name: insert
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${title}", qty: 1 }
+    expect_same: [status]
+    capture: { n: body.data.name }
+
+  - name: update terlihat di room doc dan doctype
+    request:
+      method: PUT
+      path: "/api/resource/KT Simple/${n}"
+      json: { qty: 2 }
+    realtime:
+      subscribe:
+        - [doc_subscribe, KT Simple, "${n}"]
+        - [doctype_subscribe, KT Simple]
+      expect_events: [doc_update, list_update]
+      match: ["${n}"]
+      within_ms: 3000
+    expect_same: [status, body.data.qty, realtime]
+
+  - name: hapus terlihat di room doc dan doctype
+    request: { method: DELETE, path: "/api/resource/KT Simple/${n}" }
+    realtime:
+      subscribe:
+        - [doc_subscribe, KT Simple, "${n}"]
+        - [doctype_subscribe, KT Simple]
+      expect_events: [doc_update, list_update]
+      match: ["${n}"]
+      within_ms: 3000
+    expect_same: [status, body, realtime]
