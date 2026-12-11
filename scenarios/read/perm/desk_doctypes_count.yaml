@@ -1,0 +1,74 @@
+# reportview.get_count atas tujuh DocType navigasi Desk sebagai user_limited (token API): PQC lewat jalur count
+# (desk/reportview.py:get_count -> frappe.get_list(..., fields=["count(*)"])), S5a N1. Number Card 1064
+# (`report_name IN ()`, bug upstream ditiru; teks `near` DEV-23).
+name: read/perm/desk_doctypes_count
+milestone: M4
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: get_count Workspace
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: Workspace }
+    expect_same: [status, raw]
+
+  - name: get_count Workspace publik
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: Workspace, filters: '[["Workspace", "public", "=", 1]]' }
+    expect_same: [status, raw]
+
+  - name: get_count Dock
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: Dock }
+    expect_same: [status, raw]
+
+  - name: get_count Custom Sidebar
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: Custom Sidebar }
+    expect_same: [status, raw]
+
+  - name: get_count Dashboard
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: Dashboard }
+    expect_same: [status, raw]
+
+  - name: get_count Dashboard Chart
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: Dashboard Chart }
+    expect_same: [status, raw]
+
+  - name: get_count Dashboard Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: Dashboard Settings }
+    expect_same: [status, raw]
+
+  - name: get_count Number Card 1064
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: Number Card }
+    expect_same: [error_shape, body]
+    deviation: DEV-23

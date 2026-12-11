@@ -1,0 +1,153 @@
+# Hook permission_query_conditions tujuh DocType navigasi Desk lewat list REST, frappe.client.get_list, dan
+# reportview.get sebagai user_limited dan user_perm (token API; skenario tanpa `as`), S5a N1 (FR-DESK-6
+# "permission penuh", bagian M4 S-PERM-01). Upstream: desk/doctype/{workspace,dock,custom_sidebar,dashboard,
+# dashboard_chart,number_card,dashboard_settings}/*.py:get_permission_query_conditions.
+# - Workspace: user tanpa Workspace Manager melihat workspace publik atau tanpa for_user (Flow dan Users yang
+#   ber-role tetap terlihat: PQC hanya menyaring workspace privat).
+# - Dock, Custom Sidebar: hanya layer milik user (`tabDock`.`user` = user).
+# - Dashboard: modul app user atau module kosong; Dashboard Settings: name = user.
+# - Dashboard Chart: chart Count/Group By atas DocType ber-read (Notifications By Type).
+# - Number Card: bug upstream ditiru: pypika `isin([])` menulis `report_name IN ()` untuk user tanpa report
+#   (docs/m4/boot.md bagian 6 butir 10), MariaDB menolak 1064 ProgrammingError. Teks `near '...'` memuat urutan
+#   set Python yang tidak stabil (DEV-23); bentuk error tetap dibandingkan.
+name: read/perm/desk_doctypes_list
+milestone: M4
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: REST Workspace user_limited
+    request:
+      method: GET
+      path: /api/resource/Workspace
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { fields: '["name", "public", "for_user"]', order_by: name asc, limit_page_length: "0" }
+    expect_same: [status, raw]
+
+  - name: REST Dock user_limited
+    request:
+      method: GET
+      path: /api/resource/Dock
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, raw]
+
+  - name: REST Custom Sidebar user_limited
+    request:
+      method: GET
+      path: /api/resource/Custom Sidebar
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, raw]
+
+  - name: REST Dashboard user_limited
+    request:
+      method: GET
+      path: /api/resource/Dashboard
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, raw]
+
+  - name: REST Dashboard Chart user_limited
+    request:
+      method: GET
+      path: /api/resource/Dashboard Chart
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { fields: '["name", "chart_type", "document_type", "module"]' }
+    expect_same: [status, raw]
+
+  - name: REST Dashboard Settings user_limited
+    request:
+      method: GET
+      path: /api/resource/Dashboard Settings
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, raw]
+
+  - name: REST Number Card user_limited 1064
+    request:
+      method: GET
+      path: /api/resource/Number Card
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [error_shape, body]
+    deviation: DEV-23
+
+  - name: REST Number Card dengan filter tetap 1064
+    request:
+      method: GET
+      path: /api/resource/Number Card
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { filters: '[["type", "=", "Document Type"]]' }
+    expect_same: [error_shape, body]
+    deviation: DEV-23
+
+  - name: client.get_list Workspace user_perm
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { doctype: Workspace, fields: '["name", "module", "public"]', order_by: name asc }
+    expect_same: [status, raw]
+
+  - name: client.get_list Dashboard Chart user_perm
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { doctype: Dashboard Chart, fields: '["name", "chart_type"]' }
+    expect_same: [status, raw]
+
+  - name: client.get_list Dock user_perm
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { doctype: Dock, fields: '["name", "user"]' }
+    expect_same: [status, raw]
+
+  - name: client.get_list Number Card user_perm 1064
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { doctype: Number Card }
+    expect_same: [error_shape, body]
+    deviation: DEV-23
+
+  - name: reportview.get Workspace user_perm
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { doctype: Workspace, fields: '["`tabWorkspace`.`name`", "`tabWorkspace`.`sequence_id`"]', order_by: "`tabWorkspace`.`name` asc" }
+    expect_same: [status, raw]
+
+  - name: reportview.get Dashboard Settings user_perm
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { doctype: Dashboard Settings, fields: '["name"]' }
+    expect_same: [status, raw]
+
+  - name: reportview.get Custom Sidebar user_perm
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { doctype: Custom Sidebar, fields: '["name"]' }
+    expect_same: [status, raw]
+
+  - name: reportview.get Dashboard user_perm
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { doctype: Dashboard, fields: '["name", "module"]' }
+    expect_same: [status, raw]
+
+  - name: reportview.get Number Card user_perm 1064
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { doctype: Number Card, fields: '["name"]' }
+    expect_same: [error_shape, body]
+    deviation: DEV-23

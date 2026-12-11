@@ -1,0 +1,58 @@
+# Pembanding Administrator untuk tujuh DocType navigasi Desk (S5a N1): PQC Workspace/Dock/Custom Sidebar/Dashboard/
+# Dashboard Chart/Number Card menjawab "" atau None untuk Administrator (tanpa kondisi), PQC Dashboard Settings
+# tetap `name = 'Administrator'` (dashboard_settings.py:get_permission_query_conditions), hook has_permission
+# Administrator selalu lolos (permissions.py:has_permission tidak memanggil hook untuk Administrator).
+name: read/perm/desk_doctypes_admin
+as: Administrator
+milestone: M4
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: Number Card semua
+    request:
+      method: GET
+      path: /api/resource/Number Card
+      query: { fields: '["name", "type", "document_type"]', order_by: name asc }
+    expect_same: [status, raw]
+
+  - name: Dashboard Chart semua
+    request:
+      method: GET
+      path: /api/resource/Dashboard Chart
+      query: { fields: '["name", "chart_type"]', order_by: name asc }
+    expect_same: [status, raw]
+
+  - name: Dock semua
+    request:
+      method: GET
+      path: /api/resource/Dock
+      query: { fields: '["name", "user", "app"]' }
+    expect_same: [status, raw]
+
+  - name: Dashboard Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: Dashboard Settings }
+    expect_same: [status, raw]
+
+  - name: Workspace count
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: Workspace }
+    expect_same: [status, raw]
+
+  - name: Dock frappe
+    request:
+      method: GET
+      path: /api/resource/Dock/frappe
+    expect_same: [status, raw]
+
+  - name: Number Card Users
+    request:
+      method: GET
+      path: /api/resource/Number Card/Users
+    expect_same: [status, raw]

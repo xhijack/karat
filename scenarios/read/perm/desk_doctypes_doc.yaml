@@ -1,0 +1,111 @@
+# Hook has_permission DocType navigasi Desk per dokumen lewat GET /api/resource/<DT>/<nama> dan
+# frappe.client.has_permission sebagai user_limited dan user_perm (token API), S5a N1. Upstream:
+# workspace.py:has_permission (publik atau tanpa for_user: Users dan Flow yang ber-role tetap boleh dibaca),
+# dock.py:has_permission (layer situs hanya Administrator/Workspace Manager), dashboard_chart.py:has_permission
+# (DocType chart ber-read: Notifications By Type boleh, Login Activity tidak), number_card.py:has_permission
+# (DocType kartu tidak ber-read untuk KT User).
+name: read/perm/desk_doctypes_doc
+milestone: M4
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: Workspace Build user_limited
+    request:
+      method: GET
+      path: /api/resource/Workspace/Build
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, raw]
+
+  - name: Workspace Users ber-role tetap boleh dibaca
+    request:
+      method: GET
+      path: /api/resource/Workspace/Users
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, raw]
+
+  - name: Dock frappe layer situs ditolak
+    request:
+      method: GET
+      path: /api/resource/Dock/frappe
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, body]
+
+  - name: Dashboard Chart Notifications By Type
+    request:
+      method: GET
+      path: /api/resource/Dashboard Chart/Notifications By Type
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, raw]
+
+  - name: Dashboard Chart Login Activity ditolak
+    request:
+      method: GET
+      path: /api/resource/Dashboard Chart/Login Activity
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, body]
+
+  - name: Number Card Users ditolak
+    request:
+      method: GET
+      path: /api/resource/Number Card/Users
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, body]
+
+  - name: Number Card Error Logs ditolak
+    request:
+      method: GET
+      path: /api/resource/Number Card/Error Logs
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, body]
+
+  - name: client.has_permission Workspace Flow user_perm
+    request:
+      method: GET
+      path: /api/method/frappe.client.has_permission
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { doctype: Workspace, docname: Flow, perm_type: read }
+    expect_same: [status, raw]
+
+  - name: client.has_permission Dock frappe user_perm
+    request:
+      method: GET
+      path: /api/method/frappe.client.has_permission
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { doctype: Dock, docname: frappe, perm_type: read }
+    expect_same: [status, raw]
+
+  - name: client.has_permission Dashboard Chart Webpage Views user_perm
+    request:
+      method: GET
+      path: /api/method/frappe.client.has_permission
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { doctype: Dashboard Chart, docname: Webpage Views, perm_type: read }
+    expect_same: [status, raw]
+
+  - name: client.has_permission Number Card Users user_perm
+    request:
+      method: GET
+      path: /api/method/frappe.client.has_permission
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { doctype: Number Card, docname: Users, perm_type: read }
+    expect_same: [status, raw]
+
+  # getdoc Workspace memanggil `onload` controller (STUB S-DOC-12, bukan cakupan S5a); client.get memeriksa hook
+  # has_permission Workspace yang sama lewat `doc.check_permission("read")`.
+  - name: client.get Workspace Build user_perm
+    request:
+      method: GET
+      path: /api/method/frappe.client.get
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { doctype: Workspace, name: Build }
+    expect_same: [status, body]
+
+  - name: getdoc Dock frappe user_perm ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { doctype: Dock, name: frappe }
+    expect_same: [status, body]
