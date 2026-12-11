@@ -10,6 +10,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# M4 U5 a: strip EXIF, optimize, thumbnail File (S10, DEV-35).
+image.workspace = true
 indexmap.workspace = true
 karat-auth = { path = "../karat-auth" }
 karat-core = { path = "../karat-core" }
@@ -26,6 +28,8 @@ sea-query.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 time.workspace = true
+# M4 U5 c: `File.unzip`/`zip_files` (S10, DEV-36).
+zip.workspace = true
 
 [dev-dependencies]
 time = { workspace = true, features = ["macros"] }

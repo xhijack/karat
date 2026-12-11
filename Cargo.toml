@@ -36,6 +36,10 @@ futures-util = { version = "0.3", default-features = false }
 getrandom = { version = "0.4", features = ["std"] }
 http = "1"
 httpdate = "1"
+# M4 U5 a (files.md 5.2, DEV-35): `frappe/utils/image.py:strip_exif_data`/`optimize_image` dan
+# `File.make_thumbnail` (PIL) untuk S10. Hanya format yang diunggah Desk (jpeg/png/gif/webp); tanpa `rayon` dan
+# format lain bawaan (avif/exr/tiff/...). Byte hasil encode berbeda dari PIL (DEV-35).
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
 # D-10 SPEC, www.md §7.2: Jinja upstream dirender apa adanya. `preserve_order` untuk urutan dict Python.
 minijinja = { version = "3.1", features = ["json", "preserve_order", "serde"] }
 minijinja-contrib = { version = "3.1", features = ["pycompat"] }
@@ -76,6 +80,10 @@ tower = "0.5"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 walkdir = "2"
+# M4 U5 c (files.md 5.2, DEV-36): `File.unzip` (`core/doctype/file/file.py` 726) dan `File.zip_files` (1102,
+# `zipfile.ZIP_DEFLATED`) untuk S10. Hanya deflate lewat flate2 dengan backend zlib-rs (Rust murni); tanpa fitur
+# bawaan (aes-crypto, bzip2, deflate64, lzma, ppmd, zstd, xz) dan tanpa zopfli. Byte ZIP berbeda dari zlib (DEV-36).
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 # Disk server dev sempit (dipakai bersama layanan lain): debuginfo penuh membuat target/ mencapai 14 GB.
 # line-tables-only tetap memberi backtrace bernomor baris untuk crate sendiri.
