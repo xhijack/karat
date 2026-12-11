@@ -159,14 +159,83 @@ async fn cycle(
     crate::bridge::install(&state.registry, &mut ctx);
     crate::api::Dispatcher::install(&state, &mut ctx);
 
-    let result = run(&state, &mut ctx, body, body_read).await;
+    // Temuan review G1 A-5: panic di mana pun dalam siklus (handler, `handle_exception`, `sync_database`) dijawab
+    // seperti exception yang lolos dari `application` (500 gunicorn), tetapi sesudah rollback penuh termasuk item
+    // `after_rollback` (`AfterRollback::Fs`, M4-D9; DEV-40: Karat selalu rollback sebelum respons). Tanpa ini unwind
+    // men-drop `Ctx` beserta antreannya: sqlx me-rollback transaksi, tetapi berkas unggahan tertinggal di disk.
+    // Upstream: exception apa pun berujung `frappe.db.rollback()` yang menjalankan `after_rollback`
+    // (`frappe/app.py:application`, `frappe/database/database.py:Database.rollback`).
+    let caught = CatchUnwind::new(respond(
+        &state, &mut ctx, &site, &site_name, body, body_read,
+    ))
+    .await;
+    match caught {
+        Ok(res) => res,
+        Err(panic) => {
+            tracing::error!(
+                panic = %panic_message(panic.as_ref()),
+                path = %ctx.request.path,
+                "panic di siklus request; rollback lalu 500"
+            );
+            rollback(&state, &mut ctx).await;
+            gunicorn::internal_error()
+        }
+    }
+}
+
+/// `futures::FutureExt::catch_unwind` tanpa dependency: panic saat `poll` future dalam dikembalikan sebagai `Err`.
+struct CatchUnwind<F>(std::pin::Pin<Box<F>>);
+
+impl<F: std::future::Future> CatchUnwind<F> {
+    fn new(inner: F) -> Self {
+        Self(Box::pin(inner))
+    }
+}
+
+impl<F: std::future::Future> std::future::Future for CatchUnwind<F> {
+    type Output = Result<F::Output, Box<dyn std::any::Any + Send>>;
+
+    fn poll(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Self::Output> {
+        let inner = self.0.as_mut();
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| inner.poll(cx))) {
+            Ok(std::task::Poll::Pending) => std::task::Poll::Pending,
+            Ok(std::task::Poll::Ready(v)) => std::task::Poll::Ready(Ok(v)),
+            Err(panic) => std::task::Poll::Ready(Err(panic)),
+        }
+    }
+}
+
+/// Teks payload panic (`&str` atau `String`), untuk log.
+fn panic_message(panic: &(dyn std::any::Any + Send)) -> &str {
+    panic
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("<payload panic bukan teks>")
+}
+
+/// Bagian `cycle` setelah `Ctx` dibangun: `run`, `sync_database` atau `handle_exception` + rollback, lalu
+/// `process_response`.
+async fn respond(
+    state: &AppState,
+    ctx: &mut Ctx,
+    site: &Site,
+    site_name: &str,
+    body: Body,
+    body_read: tokio::sync::oneshot::Sender<()>,
+) -> Response {
+    let span = tracing::Span::current();
+    let result = run(state, ctx, body, body_read).await;
     // NFR-4: user setelah autentikasi (juga untuk jalur keluar karena commit gagal di bawah).
     span.record("user", ctx.user.as_str());
     let (mut res, after) = match result {
-        Ok(outcome) => match sync_database(&state, &mut ctx).await {
+        Ok(outcome) => match sync_database(state, ctx).await {
             Ok(after) => {
                 let res = match outcome {
-                    Outcome::Json => build_json(&mut ctx),
+                    Outcome::Json => build_json(ctx),
                     Outcome::Raw(r) => r,
                 };
                 (res, after)
@@ -178,35 +247,35 @@ async fn cycle(
             }
         },
         Err(Failure::Http(res)) => {
-            rollback(&state, &mut ctx).await;
+            rollback(state, ctx).await;
             (res, None)
         }
         Err(Failure::Frappe(err)) if err.uncaught => {
             // `handle_exception` sendiri gagal (`report_error`): exception lolos dari `application` sebelum
             // `db.rollback`, `log_request`, dan `process_response`; gunicorn menjawab tanpa respons Frappe.
             tracing::error!(exc_type = err.exc.name(), error = %err, path = %ctx.request.path, "exception lolos ke server");
-            rollback(&state, &mut ctx).await;
+            rollback(state, ctx).await;
             return gunicorn::internal_error();
         }
-        Err(Failure::Frappe(err)) => match handle_exception(&state, &mut ctx, err).await {
+        Err(Failure::Frappe(err)) => match handle_exception(state, ctx, err).await {
             Ok(res) => {
-                rollback(&state, &mut ctx).await;
+                rollback(state, ctx).await;
                 (res, None)
             }
             Err(e) => {
                 // Exception di dalam `handle_exception` (mis. render `ErrorPage` gagal, 429 tanpa rate limiter):
                 // lolos dari `application` seperti di atas.
                 tracing::error!(exc_type = e.exc.name(), error = %e, path = %ctx.request.path, "exception lolos ke server");
-                rollback(&state, &mut ctx).await;
+                rollback(state, ctx).await;
                 return gunicorn::internal_error();
             }
         },
     };
 
-    let oauth = oauth_resource_metadata(&site, res.status()).await;
-    process_response(Some(&ctx), &mut res, oauth, state.clock.now_utc());
+    let oauth = oauth_resource_metadata(site, res.status()).await;
+    process_response(Some(ctx), &mut res, oauth, state.clock.now_utc());
     if let Some(task) = after {
-        crate::spawn_after_response(&site_name, &ctx.user, task);
+        crate::spawn_after_response(site_name, &ctx.user, task);
     }
     res
 }
@@ -1014,5 +1083,92 @@ mod tests {
         let x = out["x"].as_str().unwrap();
         assert!(!x.contains("onclick") && !x.contains("<script>"));
         assert!(ping_done < heavy_done);
+    }
+
+    struct NoSession;
+
+    impl crate::SessionLayer for NoSession {
+        fn resume<'a>(&'a self, _ctx: &'a mut Ctx) -> BoxFuture<'a, FrappeResult<()>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    fn panic_fs<'a>(ctx: &'a mut Ctx, args: crate::Args) -> BoxFuture<'a, crate::MethodResult> {
+        Box::pin(async move {
+            let path = std::path::PathBuf::from(args.str("path").unwrap_or_default());
+            std::fs::write(&path, b"isi unggahan").unwrap();
+            ctx.db
+                .after_rollback(karat_core::after_commit::AfterRollback::Fs(
+                    karat_core::after_commit::FsUndo::Remove(path),
+                ));
+            panic!("handler uji panic");
+        })
+    }
+
+    /// Temuan review G1 A-5: handler yang mendaftarkan `AfterRollback::Fs(FsUndo::Remove)`, menulis berkas, lalu
+    /// panic dijawab 500 gunicorn, dan rollback menjalankan aksi berkas (berkas hilang dari disk), seperti
+    /// `frappe.db.rollback()` di cabang `except` `app.py:application`.
+    #[tokio::test]
+    async fn panic_handler_rollback_dan_aksi_berkas() {
+        use tower::ServiceExt;
+        let dir = std::env::temp_dir().join(format!("karat-pipeline-panic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let write = |p: std::path::PathBuf, text: &str| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        write(
+            dir.join("sites/common_site_config.json"),
+            r#"{"db_host":"127.0.0.1","db_port":1,"default_site":"test.localhost"}"#,
+        );
+        write(
+            dir.join("sites/test.localhost/site_config.json"),
+            r#"{"db_name":"karat_nodb","db_password":"x"}"#,
+        );
+        write(dir.join("apps/frappe/frappe/__init__.py"), "");
+        let mut reg = crate::Registry::new();
+        reg.method(
+            MethodSpec::new("frappe.test.panic_fs", panic_fs)
+                .kwargs()
+                .allow_guest(),
+        );
+        reg.session_layer(Arc::new(NoSession));
+        reg.web(crate::WebMatch::Any, |ctx| {
+            Box::pin(async move { Err(ctx.not_implemented("halaman web uji")) })
+        });
+        let config = crate::AppConfig {
+            sites: dir.join("sites"),
+            assets: dir.join("assets"),
+            apps: dir.join("apps"),
+            ..crate::AppConfig::default()
+        };
+        let state = AppState::new(config, reg).unwrap();
+        let site = state.sites.get("test.localhost").await.unwrap();
+        karat_db::singles::prime(&site, karat_core::SingleDoc::new("System Settings"));
+        karat_db::singles::prime(&site, karat_core::SingleDoc::new("OAuth Settings"));
+        karat_db::globals::prime_installed_apps(&site, vec!["frappe".into()]);
+        let router = crate::app(state, Vec::new());
+        let target = dir.join("upload.txt");
+        let uri = format!("/api/method/frappe.test.panic_fs?path={}", target.display());
+        let req = axum::http::Request::builder()
+            .method("GET")
+            .uri(uri)
+            .header("host", "test.localhost")
+            .body(Body::empty())
+            .unwrap();
+        let res = router.oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let body = axum::body::to_bytes(res.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&body).contains("Internal Server Error"),
+            "halaman gunicorn"
+        );
+        assert!(
+            !target.exists(),
+            "berkas unggahan dihapus aksi after_rollback"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
