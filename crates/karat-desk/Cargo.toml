@@ -23,6 +23,8 @@ karat-sdk = { path = "../karat-sdk" }
 minijinja.workspace = true
 minijinja-contrib.workspace = true
 regex.workspace = true
+# K-G1-2: parser XML Custom Icon (`boot/custom_icon.rs`, S6b N6).
+roxmltree.workspace = true
 serde_json.workspace = true
 # M4-D6: kunci item sidebar tak bertaut (`nav/keys.rs`, S6a).
 sha1.workspace = true

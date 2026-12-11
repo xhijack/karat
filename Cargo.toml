@@ -55,6 +55,10 @@ proptest = { version = "1.12", default-features = false, features = ["std"] }
 # default (`script`, `acl`, `streams`, `geospatial`, `num-bigint`).
 redis = { version = "1.8", default-features = false, features = ["tokio-comp", "connection-manager"] }
 regex = "1"
+# K-G1-2 (M4, S6b N6): parser XML untuk Custom Icon (`core/doctype/custom_icon/custom_icon.py`: `is_single_svg`,
+# `to_symbol`, `strip_namespaces` di atas `xml.etree.ElementTree.fromstring`). Hanya `std` (impl `std::error::Error`);
+# tanpa `positions` (rentang byte node tidak dipakai). Serializer setara `ElementTree.tostring` ditulis sendiri.
+roxmltree = { version = "0.21", default-features = false, features = ["std"] }
 # D-6: SQL dinamis (nama tabel/kolom dari meta). Hanya backend MySQL; `thread-safe` (Arc, bukan Rc) agar statement
 # boleh hidup melewati `.await` di future `Send`. Tanpa dependency transitif.
 sea-query = { version = "1", default-features = false, features = ["backend-mysql", "thread-safe"] }
