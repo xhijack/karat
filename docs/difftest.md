@@ -286,8 +286,9 @@ Tiga tahap, sama untuk respons dan dump tabel:
    (`Deserializer::disable_recursion_limit`; orjson oracle menulis body sedalam apa pun), dengan batas eksplisit
    2.000 tingkat yang dipindai iteratif sebelum parse. Body ber-`Content-Type` JSON yang tetap gagal di-parse
    (rusak atau lebih dalam dari batas) dibandingkan sebagai string dan langkahnya mendapat baris `PERINGATAN <sisi>:
-   body JSON gagal di-parse (…)`; dulu diam. Parse, normalisasi, `diff`, dan drop berjalan di thread ber-stack 64 MiB
-   (`main.rs` menjalankan seluruh perintah di thread itu; runtime `current_thread`). Uji: body 300 dan 1.100 tingkat
+   body JSON gagal di-parse (…)`; dulu diam. Body kosong (HEAD, 204) tetap string kosong tanpa peringatan. Parse,
+   normalisasi, `diff`, dan drop berjalan di thread ber-stack 64 MiB (`main.rs` menjalankan seluruh perintah di
+   thread itu; runtime `current_thread`). Uji: body 300 dan 1.100 tingkat
    di-capture dan dibandingkan (`normalize.rs`, `runner.rs`). `_server_messages` dan `_debug_messages` (string JSON
    berisi array string JSON) di-parse dua lapis; bila bentuknya bukan string, nilainya dibungkus `{"<bukan-string>": …}`
    supaya perbedaan tipe tetap terlihat. Token header `Allow` diurutkan (lihat "Path"), lalu `error_shape`
@@ -318,8 +319,10 @@ Tiga tahap, sama untuk respons dan dump tabel:
        `Table '<db>.tab…'`, 1292/4025 `` `<db>`.`tab…` ``; M3-D9). Berbatas identifier SQL.
    - M4 (tahap S3):
      - `ETag` file statis nginx (`ngx_http_set_etag`: `"<mtime hex>-<ukuran hex>"`, `W/` di depan bila dilemahkan
-       gzip) → `"<MTIME>-<ukuran>"` (H7): berkas ditulis pada waktu berbeda per sisi, jadi hanya ukurannya yang
-       dibandingkan. ETag bentuk lain (hash isi) tetap literal;
+       gzip) → `"<MTIME>-<ukuran>"` (H7), **hanya** untuk request berkas unggahan `/files/…` dan `/private/files/…`
+       (`normalize.rs: is_site_file_path`, `mask_file_etag`): berkas itu ditulis pada waktu berbeda per sisi, jadi
+       hanya ukurannya yang dibandingkan. Aset `/assets/…` disalin dengan mtime tetap, jadi ETag-nya tetap dibandingkan
+       utuh (`www/assets`). ETag bentuk lain (hash isi) tetap literal;
      - `traceback_html`: isi blok traceback halaman error website (`frappe/www/error.html`:
        `<div class="error-content hidden"><pre><code>…</code></pre>`, `website/page_renderers/error_page.py:ErrorPage`)
        → `<TRACEBACK>` di `raw` dan body, padanan masker `exc`. Bagian halaman lain tetap dibandingkan.
@@ -1095,6 +1098,12 @@ Sejak M4 (tahap S3, M4-D3, M4-D4 a, M4-D21):
   `full`, memulihkan oracle lebih dulu.
 - Disk (M4-D24): `scripts/prune-target.sh` hanya dengan `CI_PRUNE=1`. Agen tahap menjalankan `ci.sh rust` dengan DB
   dan port pribadi: `KARAT_CI_DB`, `KARAT_CI_SITES_DIR`, `KARAT_CI_SMOKE_PORT`, `KARAT_CI_SMOKE_SITES`.
+- Perbaikan `set -e` (S3): tahap dulu dijalankan sebagai `if ( set -euo pipefail; stage_x ) …`. Bash mengabaikan
+  `set -e` di seluruh perintah yang dievaluasi sebagai kondisi, termasuk di dalam subshell itu, jadi tahap hanya gagal
+  bila perintah terakhirnya gagal (contoh: `cargo test --workspace` gagal di tengah `stage_rust`, smoke ping lulus,
+  tahap tercatat `ok`). Sejak S3 subshell tahap dijalankan di luar kondisi (`run_stage`), begitu juga
+  `finalize_oracle` di `stage_difftest`. Pemindaian 25 run terakhir `target/ci/` tidak menemukan tahap `rust`/`audit`
+  yang tertutupi bug ini.
 
 ## Self-check
 

@@ -16,6 +16,26 @@
 # Hasil dinilai untuk commit HEAD, jadi working tree wajib bersih (CI_ALLOW_DIRTY=1 untuk
 # mencoba saat mengembangkan). Log per tahap di target/ci/<waktu>/, ringkasan di
 # target/ci/history.tsv.
+#
+# M4 (docs/m4/plan.md tahap S3, M4-D3, M4-D4, M4-D21, M4-D24):
+# - Ketegasan mengikuti KARAT_MILESTONE (bawaan M3). < M4: KARAT_STUB_REPORT=1 diekspor (aturan registri 7-9 hanya
+#   dicetak), skenario `milestone: M4` dan spec `@M4` dijalankan dalam mode laporan dan dicatat di history.tsv sebagai
+#   `difftest:m4` dan `e2e-karat:m4` hasil `laporan ...`; atribusi log D-4 (H5) dan grep H9 hanya mencetak. >= M4:
+#   KARAT_STUB_REPORT dihapus dari env, H5 (`GAGAL D4-LOG`) dan H9 tegas, spec `@M4` bergerbang.
+# - Tahap yang menulis atau memulihkan oracle hidup (e2e-oracle, difftest, difftest-self) berjalan di jendela
+#   eksklusif oracle (scripts/harness.sh oracle_window_begin; dibuka sendiri bila belum di dalam jendela, ditutup di
+#   akhir). Langkah terakhirnya (M4-D4 a): restore_oracle (DB snapshot + berkas fixtures/files.tar), verify-v<n>.sql
+#   "JUMLAH BEDA" = 0, counter oracle = DB pristine snapshot, dan berkas site = fixtures/files-v4.sha256. stage_difftest
+#   menutup dirinya dengan langkah itu; tahap lain yang menulis oracle ditutup tahap `oracle-final` otomatis.
+# - e2e-oracle dan e2e-karat mengekspor E2E_SUBMITTABLE="KT Submittable" (M4-D4 c); e2e-oracle memakai CI=1 (penjaga
+#   counter globalSetup mati karena oracle dipulihkan di akhir) dan, bila dari `full`, memanggil restore_oracle dulu.
+# - Waktu per tahap ditulis ke history.tsv; tahap difftest juga mencatat waktu bagiannya dan durasi per direktori
+#   skenario ($logdir/difftest-summary.tsv, G9).
+# - Disk (M4-D24): scripts/prune-target.sh hanya bila CI_PRUNE=1 (ORCH di gerbang, saat tidak ada build lain).
+#
+# Env untuk agen tahap (DB/port pribadi, M4-D5): KARAT_CI_DB (bawaan karat_citest) dan KARAT_CI_SITES_DIR (bawaan
+# var/sites-citest) untuk uji integrasi DB; KARAT_CI_SMOKE_PORT (bawaan 18021) dan KARAT_CI_SMOKE_SITES (bawaan
+# var/sites) untuk smoke `karat serve`.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -30,6 +50,14 @@ stages=("$@")
 # penutupan M3 (Gerbang 4, K23 docs/m3/handoff-keputusan.md; sebelumnya M2 sejak plan M2-D14); naikkan saat
 # acceptance milestone berikutnya menjadi gerbang.
 MILESTONE="${KARAT_MILESTONE:-M3}"
+# Nomor milestone gerbang (M3 -> 3).
+milestone_num() { local m="${MILESTONE#M}"; [[ "$m" =~ ^[0-9]+$ ]] && echo "$m" || echo 0; }
+# M4-D3: aturan registri stub 7-9 (stub_registry, S14) hanya dicetak di bawah gerbang M4, tegas sejak M4.
+if [ "$(milestone_num)" -lt 4 ]; then
+  export KARAT_STUB_REPORT=1
+else
+  unset KARAT_STUB_REPORT
+fi
 # Property test filter (M2-D15, `karat-difftest --property N`): jumlah kasus sah untuk self-check (oracle vs oracle)
 # dan oracle vs Karat; 0 mematikan. Jalan di proses karat-difftest yang sama tepat setelah pemulihan DB, sebelum
 # skenario. Gerbangnya mengikuti MILESTONE (property = acceptance M2): selama gerbang M1 kegagalan Karat hanya
@@ -46,8 +74,15 @@ fi
 rev="$(git rev-parse --short HEAD)"
 [ -n "$(git status --porcelain)" ] && rev="$rev-dirty"
 
-# Penjaga disk: pangkas hash build basi bila sisa disk root menipis (scripts/prune-target.sh).
-scripts/prune-target.sh || true
+# Penjaga disk (M4-D24): pemangkasan target/ hanya oleh ORCH di gerbang (CI_PRUNE=1), karena prune-target.sh menghapus
+# target/debug/incremental tanpa kunci cargo saat agen lain sedang membangun. Selain itu sisa disk hanya dilaporkan.
+if [ "${CI_PRUNE:-0}" = 1 ]; then
+  scripts/prune-target.sh || true
+else
+  free_gb="$(df -BG --output=avail / | tail -1 | tr -dc '0-9')"
+  [ "${free_gb:-0}" -ge 8 ] ||
+    echo "ci: PERINGATAN: sisa disk root ${free_gb} GB (< 8 GB, M4-D24); pangkas di gerbang: CI_PRUNE=1" >&2
+fi
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 logdir="target/ci/$stamp"
 mkdir -p "$logdir"
@@ -66,9 +101,10 @@ stage_rust() {
   # dipulihkan dari snapshot setiap run, terpisah dari karat_dev dan karat_difftest. Sebelum penutupan M2
   # KARAT_TEST_SITES tidak diset di sini, jadi uji itu dilewati diam-diam. Uji ini menulis sesi dan Activity Log
   # (auth_db), jadi DB-nya tidak boleh dipakai difftest pada saat yang sama.
+  local ci_db="${KARAT_CI_DB:-karat_citest}" ci_sites="${KARAT_CI_SITES_DIR:-var/sites-citest}"
   if [ "${KARAT_CI_DB_TESTS:-1}" = 1 ] && [ -n "${KARAT_TEST_REDIS:-}" ] && oracle_running; then
-    restore_karat_db karat_citest var/sites-citest
-    export KARAT_TEST_SITES="$PWD/var/sites-citest"
+    restore_karat_db "$ci_db" "$ci_sites"
+    export KARAT_TEST_SITES="$PWD/$ci_sites"
   else
     echo "PERINGATAN: uji integrasi DB dilewati (oracle atau Redis Karat tidak jalan, atau KARAT_CI_DB_TESTS=0)"
   fi
@@ -77,7 +113,7 @@ stage_rust() {
   # Gerbang registri stub (K8, errata E-15): crates/karat-cli/tests/stub_registry.rs gagal bila ada baris
   # docs/stubs.md yang kolom "Dihapus di"-nya memuat milestone <= gerbang. Bawaannya sama dengan MILESTONE.
   export KARAT_STUB_GATE="${KARAT_STUB_GATE:-$MILESTONE}"
-  echo "gerbang registri stub: KARAT_STUB_GATE=$KARAT_STUB_GATE"
+  echo "gerbang registri stub: KARAT_STUB_GATE=$KARAT_STUB_GATE${KARAT_STUB_REPORT:+ (KARAT_STUB_REPORT=1: aturan 7-9 laporan)}"
   cargo test --workspace
   # Validasi skema skenario saja; perbandingan dengan server ada di tahap difftest.
   cargo run -q -p karat-difftest -- --check scenarios
@@ -87,12 +123,12 @@ stage_rust() {
   # Smoke: karat serve menjawab ping lalu berhenti rapi saat SIGTERM. Site dipilih dari Host
   # (FR-SITE-2), jadi ping memakai site karat.localhost dari var/sites; tanpa var/sites (belum
   # make karat-env) hanya dicek bahwa server menjawab HTTP.
-  local port=18021 host=karat.localhost
-  KARAT_BIND="127.0.0.1:$port" target/debug/karat serve &
+  local port="${KARAT_CI_SMOKE_PORT:-18021}" host=karat.localhost smoke_sites="${KARAT_CI_SMOKE_SITES:-var/sites}"
+  KARAT_BIND="127.0.0.1:$port" KARAT_SITES="$smoke_sites" target/debug/karat serve &
   local pid=$!
   local body expect
   local curl_retry=(--retry 30 --retry-delay 1 --retry-connrefused --retry-all-errors)
-  if [ -f "var/sites/$host/site_config.json" ]; then
+  if [ -f "$smoke_sites/$host/site_config.json" ]; then
     expect='{"message":"pong"}'
     body="$(curl -fsS "${curl_retry[@]}" -H "Host: $host" "http://127.0.0.1:$port/api/method/ping")" ||
       { kill "$pid"; return 1; }
@@ -118,55 +154,195 @@ stage_oracle() {
   make oracle-up
   make redis-up
 }
-stage_e2e-oracle() { make e2e TARGET=oracle; }
+# Spec wajib lulus di oracle, jadi semua spec (termasuk @M4) bergerbang (M4-D3). Bunyi acceptance 1 dibuktikan dengan
+# KT Submittable (seri KTS-, M4-D4 c); penjaga counter globalSetup dimatikan (CI=1) karena tahap ini berjalan di
+# jendela dan oracle dipulihkan sesudahnya (stage_difftest atau oracle-final). Dari `full`: oracle dipulihkan dulu,
+# supaya hasilnya tidak bergantung pada data agen.
+stage_e2e-oracle() {
+  if [ "${CI_FULL:-0}" = 1 ]; then
+    restore_oracle
+  fi
+  E2E_SUBMITTABLE="KT Submittable" CI=1 make e2e TARGET=oracle
+}
 # Skenario wajib lulus terhadap oracle (self-check) dan dipakai menilai Karat (oracle vs Karat).
 # Self-check memulihkan oracle dan menyiapkan DB pristine lebih dulu (DIFFTEST_RESTORE=all): skenario
 # `isolation: reset` (H8) berjalan berurutan dengan reset; tanpa pemulihan hasilnya TIDAK-DIJALANKAN (gagal).
 stage_difftest-self() {
   DIFFTEST_RESTORE=all scripts/difftest.sh --self-check --property "$PROPERTY_SELF_CASES"
 }
-# Nomor milestone gerbang (M3 -> 3).
-milestone_num() { local m="${MILESTONE#M}"; [[ "$m" =~ ^[0-9]+$ ]] && echo "$m" || echo 0; }
-# history_line NAMA HASIL: baris tambahan target/ci/history.tsv untuk bagian tahap (uji paralel, bolak-balik).
-history_line() { printf '%s\t%s\t%s\t%s\t-\n' "$stamp" "$rev" "$1" "$2" >>target/ci/history.tsv; }
+# history_line NAMA HASIL [DURASI]: baris tambahan target/ci/history.tsv untuk bagian tahap (uji paralel, bolak-balik,
+# laporan M4, waktu bagian tahap).
+history_line() { printf '%s\t%s\t%s\t%s\t%s\n' "$stamp" "$rev" "$1" "$2" "${3:--}" >>target/ci/history.tsv; }
+# summary_get FILE KUNCI: nilai baris `kunci<TAB>nilai` (ringkasan DIFFTEST_SUMMARY_OUT dan m4-report.txt e2e-karat).
+summary_get() { awk -F'\t' -v k="$2" '$1 == k { print $2; exit }' "$1" 2>/dev/null || true; }
+# difftest_bin ARG...: karat-difftest dari HEAD (dibangun difftest.sh atau di sini).
+difftest_bin() {
+  cargo build -q -p karat-difftest
+  target/debug/karat-difftest "$@"
+}
+
+# Langkah terakhir setiap jendela oracle (M4-D4 a): pulihkan snapshot DB dan berkas site (restore_oracle), lalu
+#  1. fixtures/verify-v<n>.sql terbaru: baris "JUMLAH BEDA" = 0;
+#  2. counter oracle (tabSeries, counter Document Naming Rule, sequence autoincrement; `karat-difftest counters`)
+#     sama dengan DB pristine yang dibangun dari snapshot yang sama (ensure_pristine_db);
+#  3. berkas site oracle = fixtures/files-v4.sha256 (verify_files; tanpa berkas itu: site tanpa berkas).
+# Penanda $logdir/oracle-restored ditulis setelah restore_oracle berhasil (dibaca loop tahap).
+finalize_oracle() {
+  local rc=0 db sql out pristine base
+  restore_oracle
+  : >"$logdir/oracle-restored"
+  db="$(oracle_db_name)"
+  _check_db_name "$db"
+  sql="$(ls fixtures/verify-v*.sql | sort -V | tail -n 1)"
+  out="$(_mariadb_root -N "$db" <"$sql")" || { echo "GAGAL: $sql tidak bisa dijalankan" >&2; return 1; }
+  printf '%s\n' "$out" | awk -F'\t' '$4 != "ok" { print "  BEDA: " $0 }'
+  if printf '%s\n' "$out" | grep -qx $'JUMLAH BEDA\t0\t0\tok'; then
+    echo "verify oracle: $sql JUMLAH BEDA 0"
+  else
+    echo "GAGAL: verify oracle $sql: $(printf '%s\n' "$out" | grep '^JUMLAH BEDA')" >&2
+    rc=1
+  fi
+  pristine="${DIFFTEST_PRISTINE_DB:-karat_pristine}"
+  ensure_pristine_db "$pristine"
+  base="$logdir/counters-snapshot.tsv"
+  difftest_bin counters --oracle-db "mysql://root:${ORACLE_DB_ROOT_PASSWORD}@127.0.0.1:${ORACLE_DB_PORT}/$pristine" \
+    --out "$base" || rc=1
+  difftest_bin counters --oracle-db "mysql://root:${ORACLE_DB_ROOT_PASSWORD}@127.0.0.1:${ORACLE_DB_PORT}/$db" \
+    --compare "$base" || rc=1
+  verify_files oracle || rc=1
+  return "$rc"
+}
+stage_oracle-final() { finalize_oracle; }
 # Tahap difftest (docs/m3/plan.md S4). Sejak gerbang M3:
 #  1. restore_oracle + ensure_pristine_db, 2. self-check, 3. pulihkan lagi oracle dan DB Karat, 4. oracle vs Karat
 #  + dbdiff penuh, 5. uji paralel P1-P4 oracle dan Karat (P1 bergerbang), 6. Karat dihentikan (difftest.sh),
-#  7. uji bolak-balik DB karat_difftest. Sebelum M3: langkah 1-4 tanpa dbdiff penuh.
+#  7. uji bolak-balik DB karat_difftest. Sebelum M3: langkah 1-4 tanpa dbdiff penuh. Sejak M4 (M4-D4 a): 8. langkah
+#  akhir jendela (finalize_oracle), dan ringkasan oracle vs Karat (DIFFTEST_SUMMARY_OUT: skenario di atas gerbang,
+#  baris D-4 H5, 5xx H11, durasi per direktori) masuk history.tsv.
 stage_difftest() {
-  local rc=0
+  local rc=0 t0 sum="$logdir/difftest-summary.tsv" res
   ensure_karat_redis
+  t0=$SECONDS
   DIFFTEST_RESTORE=all scripts/difftest.sh --self-check --property "$PROPERTY_SELF_CASES" || rc=1
+  history_line difftest:self-check "$([ "$rc" = 0 ] && echo ok || echo GAGAL)" "$((SECONDS - t0))s"
+  t0=$SECONDS
+  res=ok
   if [ "$(milestone_num)" -ge 3 ]; then
     local par="$logdir/parallel.tsv" r
     : >"$par"
     DIFFTEST_RESTORE=all DIFFTEST_FULL_DBDIFF=1 DIFFTEST_PARALLEL="p1 p2 p3 p4" DIFFTEST_PARALLEL_OUT="$par" \
-      scripts/difftest.sh --milestone "$MILESTONE" --property "$PROPERTY_CASES" || rc=1
+      DIFFTEST_SUMMARY_OUT="$sum" scripts/difftest.sh --milestone "$MILESTONE" --property "$PROPERTY_CASES" ||
+      { rc=1; res=GAGAL; }
+    history_line difftest:oracle-vs-karat "$res" "$((SECONDS - t0))s"
     while IFS=$'\t' read -r v t r; do
       history_line "difftest:parallel-$v-$t" "$([ "$r" = LULUS ] && echo ok || echo GAGAL)"
     done <"$par"
+    t0=$SECONDS
     if ROUNDTRIP_LOG_DIR="$logdir/roundtrip" scripts/roundtrip.sh "${DIFFTEST_DB:-karat_difftest}"; then
-      history_line difftest:roundtrip ok
+      history_line difftest:roundtrip ok "$((SECONDS - t0))s"
     else
-      history_line difftest:roundtrip GAGAL
+      history_line difftest:roundtrip GAGAL "$((SECONDS - t0))s"
       rc=1
     fi
   else
-    scripts/difftest.sh --milestone "$MILESTONE" --property "$PROPERTY_CASES" || rc=1
+    DIFFTEST_SUMMARY_OUT="$sum" scripts/difftest.sh --milestone "$MILESTONE" --property "$PROPERTY_CASES" ||
+      { rc=1; res=GAGAL; }
+    history_line difftest:oracle-vs-karat "$res" "$((SECONDS - t0))s"
+  fi
+  difftest_history "$sum"
+  # Subshell di luar kondisi supaya `set -e` berlaku di finalize_oracle dan restore_oracle (lihat run_stage).
+  local frc
+  t0=$SECONDS
+  set +e
+  ( set -euo pipefail; finalize_oracle )
+  frc=$?
+  set -e
+  if [ "$frc" = 0 ]; then
+    history_line difftest:oracle-final ok "$((SECONDS - t0))s"
+  else
+    history_line difftest:oracle-final GAGAL "$((SECONDS - t0))s"
+    rc=1
   fi
   return "$rc"
 }
+# difftest_history FILE: baris history.tsv dari ringkasan run oracle vs Karat (M4-D3, H5, H11).
+difftest_history() {
+  local sum="$1" mode
+  [ -s "$sum" ] || { history_line difftest:ringkasan "tidak ada"; return 0; }
+  mode="$([ "$(milestone_num)" -ge 4 ] && echo tegas || echo laporan)"
+  if [ "$(milestone_num)" -lt 4 ]; then
+    history_line difftest:m4 \
+      "laporan $(summary_get "$sum" above_gate_passed)/$(summary_get "$sum" above_gate) lulus"
+  fi
+  history_line difftest:d4-log "$mode $(summary_get "$sum" d4_lines) baris"
+  local h5="501=$(summary_get "$sum" karat_501)"
+  h5="$h5 khusus-karat=$(summary_get "$sum" karat_only_5xx) tiruan-oracle=$(summary_get "$sum" mimic_5xx)"
+  history_line difftest:5xx "$h5"
+}
 stage_e2e-karat() {
+  local rc=0 rep=target/e2e-karat/m4-report.txt
   ensure_karat_redis
-  scripts/e2e-karat.sh
+  E2E_SUBMITTABLE="KT Submittable" scripts/e2e-karat.sh || rc=$?
+  # M4-D3: spec @M4 mode laporan dan H9 di bawah gerbang M4 (ringkasan ditulis e2e-karat.sh/run-tagged.sh).
+  if [ -s "$rep" ]; then
+    cp "$rep" "$logdir/e2e-karat-m4-report.txt"
+    if [ "$(summary_get "$rep" mode)" = laporan ]; then
+      history_line e2e-karat:m4 "laporan $(summary_get "$rep" m4_passed) lulus $(summary_get "$rep" m4_failed) gagal"
+    fi
+    if [ "$(summary_get "$rep" h9_mode)" = laporan ]; then
+      history_line e2e-karat:h9 "laporan $(summary_get "$rep" h9_issues) isu"
+    fi
+  else
+    history_line e2e-karat:m4 "tanpa ringkasan"
+  fi
+  return "$rc"
 }
 
-failed=0
 for s in "${stages[@]}"; do
   if ! declare -F "stage_$s" >/dev/null; then echo "ci: tahap tidak dikenal: $s" >&2; exit 2; fi
+done
+
+# M4-D4 a, M4-D21 a: tahap yang menulis atau memulihkan oracle hidup memegang jendela eksklusif oracle.
+writes_oracle() { case "$1" in e2e-oracle | difftest | difftest-self | oracle-final) return 0 ;; esac; return 1; }
+need_window=0
+for s in "${stages[@]}"; do writes_oracle "$s" && need_window=1; done
+opened_window=0
+close_window() {
+  if [ "$opened_window" = 1 ]; then
+    oracle_window_end || true
+    opened_window=0
+  fi
+}
+trap close_window EXIT
+if [ "$need_window" = 1 ]; then
+  if inside_oracle_window; then
+    echo "ci: di dalam jendela oracle $(oracle_window_token)"
+  else
+    oracle_window_begin "ci-$stamp" >/dev/null || { echo "ci: jendela oracle tidak didapat (M4-D21 a)" >&2; exit 2; }
+    opened_window=1
+  fi
+fi
+# Dari `full`: e2e-oracle memulihkan oracle lebih dulu.
+CI_FULL=0
+[ "$*" = full ] && CI_FULL=1
+export CI_FULL
+
+failed=0
+oracle_dirty=0
+# run_stage TAHAP: jalankan stage_<TAHAP> di subshell ber-`set -euo pipefail`. Subshell itu sengaja tidak ditulis di
+# kondisi `if`/`||`: bash mengabaikan `set -e` di seluruh perintah yang dievaluasi sebagai kondisi (termasuk di dalam
+# subshell), sehingga dulu tahap hanya gagal bila perintah TERAKHIRNYA gagal (mis. `cargo test` yang gagal di tengah
+# stage_rust tetap `ok` selama smoke ping lulus).
+run_stage() {
+  local s="$1" start result dur st
   start=$SECONDS
-  printf 'ci: %-11s ... ' "$s"
-  if ( set -euo pipefail; "stage_$s" ) >"$logdir/$s.log" 2>&1; then
+  printf 'ci: %-12s ... ' "$s"
+  rm -f "$logdir/oracle-restored"
+  set +e
+  ( set -euo pipefail; "stage_$s" ) >"$logdir/$s.log" 2>&1
+  st=$?
+  set -e
+  if [ "$st" = 0 ]; then
     result=ok
   else
     result=GAGAL
@@ -176,7 +352,19 @@ for s in "${stages[@]}"; do
   echo "$result (${dur}s, log $logdir/$s.log)"
   printf '%s\t%s\t%s\t%s\t%ss\n' "$stamp" "$rev" "$s" "$result" "$dur" >>target/ci/history.tsv
   [ "$result" = GAGAL ] && tail -n 30 "$logdir/$s.log" | sed 's/^/    /'
+  # Oracle ditulis tahap ini dan belum dipulihkan langkah akhir (finalize_oracle)?
+  if [ -e "$logdir/oracle-restored" ]; then
+    oracle_dirty=0
+  elif writes_oracle "$s"; then
+    oracle_dirty=1
+  fi
+}
+for s in "${stages[@]}"; do
+  run_stage "$s"
 done
+# Langkah akhir jendela (M4-D4 a) bila tahap terakhir yang menulis oracle tidak menutup dirinya.
+[ "$oracle_dirty" = 1 ] && run_stage oracle-final
+close_window
 
 if [ "$failed" = 0 ]; then echo "ci: LULUS untuk $rev"; else echo "ci: GAGAL untuk $rev"; fi
 exit "$failed"
