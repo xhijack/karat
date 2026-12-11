@@ -1,0 +1,454 @@
+//! Uji klien socket.io polling H4 (`karat_difftest::sio`, docs/m4/plan.md S4) terhadap server engine.io v4 tiruan di
+//! loopback: handshake, CONNECT dengan ping sebelum ack (perilaku Karat, acceptance.md jebakan 12), ack, emit
+//! subscribe, balasan ping, saringan `expect_events`/`match`, event sebelum pemicu dibuang, penolakan CONNECT, dan
+//! penutupan (`41` lalu `1`). Tanpa oracle dan tanpa DB: jalan di `make check`.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use karat_difftest::http::{HttpRequest, Target};
+use karat_difftest::runner::SideCtx;
+use karat_difftest::scenario::RealtimeStep;
+use karat_difftest::sio::{self, Creds, Pacing, Socket};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+const HOST: &str = "site.test";
+const NS: &str = "/site.test";
+
+/// Perilaku server tiruan.
+#[derive(Clone, Copy)]
+struct Mode {
+    /// Kirim ping engine.io sebelum ack CONNECT (Karat).
+    ping_before_ack: bool,
+    /// Tolak CONNECT dengan `44` (cookie hilang).
+    require_cookie: bool,
+    /// `pingInterval` (ms): GET tanpa data menunggu selama ini lalu dijawab ping `2`.
+    ping_interval_ms: u64,
+}
+
+#[derive(Default)]
+struct Session {
+    outbox: Vec<String>,
+    closed: bool,
+    subscribed: Vec<String>,
+    /// Semua paket yang di-POST klien, berurutan.
+    posted: Vec<String>,
+    pongs: usize,
+}
+
+#[derive(Default)]
+struct Server {
+    sessions: HashMap<String, Session>,
+    next: u32,
+    /// Header `Origin` dan `Cookie` yang terlihat di request socket.
+    origins: Vec<String>,
+    cookies: Vec<String>,
+}
+
+type Shared = Arc<Mutex<Server>>;
+
+struct Req {
+    method: String,
+    target: String,
+    headers: Vec<(String, String)>,
+    body: String,
+}
+
+impl Req {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+async fn read_req(stream: &mut TcpStream) -> Option<Req> {
+    let mut buf = Vec::new();
+    let mut tmp = [0u8; 4096];
+    let head_end = loop {
+        let n = stream.read(&mut tmp).await.ok()?;
+        if n == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break i;
+        }
+    };
+    let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
+    let mut lines = head.split("\r\n");
+    let mut first = lines.next()?.split(' ');
+    let method = first.next()?.to_owned();
+    let target = first.next()?.to_owned();
+    let headers: Vec<(String, String)> = lines
+        .filter_map(|l| l.split_once(':'))
+        .map(|(k, v)| (k.trim().to_owned(), v.trim().to_owned()))
+        .collect();
+    let len = headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+        .and_then(|(_, v)| v.parse::<usize>().ok())
+        .unwrap_or(0);
+    let mut body = buf[head_end + 4..].to_vec();
+    while body.len() < len {
+        let n = stream.read(&mut tmp).await.ok()?;
+        if n == 0 {
+            break;
+        }
+        body.extend_from_slice(&tmp[..n]);
+    }
+    Some(Req {
+        method,
+        target,
+        headers,
+        body: String::from_utf8_lossy(&body).into_owned(),
+    })
+}
+
+async fn respond(stream: &mut TcpStream, status: u16, body: &str) {
+    let reason = if status == 200 { "OK" } else { "Bad Request" };
+    let msg = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = stream.write_all(msg.as_bytes()).await;
+    let _ = stream.shutdown().await;
+}
+
+fn sid_of(target: &str) -> Option<String> {
+    target
+        .split(['?', '&'])
+        .find_map(|kv| kv.strip_prefix("sid="))
+        .map(str::to_owned)
+}
+
+/// Respons langsung (bukan long-poll) untuk request `req`; `None` = GET polling yang harus menunggu data.
+fn immediate(shared: &Shared, req: &Req, mode: Mode) -> Option<(u16, String)> {
+    let mut s = shared.lock().unwrap();
+    if req.target.starts_with("/api/method/trigger") {
+        // Pemicu: event untuk doctype yang di-subscribe, ditambah event agen lain (nama berbeda) dan event yang
+        // tidak diminta (`progress`). Dikirim sebelum respons, seperti oracle (realtime.md 0 butir 3).
+        for sess in s.sessions.values_mut() {
+            for dt in sess.subscribed.clone() {
+                sess.outbox.push(format!(
+                    "42{NS},[\"list_update\",{{\"doctype\":\"{dt}\",\"name\":\"agen-lain\",\"user\":\"Administrator\"}}]"
+                ));
+                sess.outbox.push(format!(
+                    "42{NS},[\"doc_update\",{{\"doctype\":\"{dt}\",\"modified\":\"2026-12-11 09:36:34.016796\",\"name\":\"e2e-1\"}}]"
+                ));
+                sess.outbox.push(format!(
+                    "42{NS},[\"list_update\",{{\"doctype\":\"{dt}\",\"name\":\"e2e-1\",\"user\":\"Administrator\"}}]"
+                ));
+                sess.outbox.push(format!(
+                    "42{NS},[\"progress\",{{\"description\":\"e2e-1\"}}]"
+                ));
+            }
+        }
+        return Some((200, "{\"message\":\"ok\"}".to_owned()));
+    }
+    if !req.target.starts_with("/socket.io/") {
+        return Some((404, String::new()));
+    }
+    s.origins
+        .push(req.header("origin").unwrap_or("").to_owned());
+    s.cookies
+        .push(req.header("cookie").unwrap_or("").to_owned());
+    let Some(sid) = sid_of(&req.target) else {
+        // Handshake.
+        s.next += 1;
+        let sid = format!("S{}", s.next);
+        s.sessions.insert(sid.clone(), Session::default());
+        let open = json!({"sid": sid, "upgrades": ["websocket"], "pingInterval": mode.ping_interval_ms,
+            "pingTimeout": 2000, "maxPayload": 1_000_000});
+        return Some((200, format!("0{open}")));
+    };
+    if req.method == "GET" {
+        return None;
+    }
+    if req.method != "POST" {
+        return Some((400, String::new()));
+    }
+    let Some(sess) = s.sessions.get_mut(&sid) else {
+        return Some((
+            400,
+            "{\"code\":1,\"message\":\"Session ID unknown\"}".to_owned(),
+        ));
+    };
+    if sess.closed {
+        return Some((400, String::new()));
+    }
+    for p in req.body.split('\u{1e}') {
+        sess.posted.push(p.to_owned());
+        if p == format!("40{NS},") {
+            if mode.require_cookie && req.header("cookie").is_none() {
+                sess.outbox
+                    .push(format!("44{NS},{{\"message\":\"Missing cookie\"}}"));
+            } else {
+                if mode.ping_before_ack {
+                    sess.outbox.push("2".to_owned());
+                }
+                sess.outbox.push(format!("40{NS},{{\"sid\":\"{sid}\"}}"));
+            }
+        } else if p == "3" {
+            sess.pongs += 1;
+        } else if p == "1" {
+            sess.closed = true;
+            sess.outbox.push("6".to_owned());
+        } else if let Some(rest) = p.strip_prefix(&format!("42{NS},")) {
+            let args: Vec<Value> = serde_json::from_str(rest).unwrap();
+            match args.first().and_then(Value::as_str) {
+                Some("ping") => sess.outbox.push(format!("42{NS},[\"pong\"]")),
+                Some("doctype_subscribe") => {
+                    let dt = args[1].as_str().unwrap().to_owned();
+                    // Event yang tiba sebelum pemicu: harus dibuang klien.
+                    sess.outbox.push(format!(
+                        "42{NS},[\"list_update\",{{\"doctype\":\"{dt}\",\"name\":\"e2e-1\",\"user\":\"sebelum\"}}]"
+                    ));
+                    sess.subscribed.push(dt);
+                }
+                _ => {}
+            }
+        }
+    }
+    Some((200, "ok".to_owned()))
+}
+
+/// GET polling: isi outbox bila ada; 400 bila sesi tidak ada atau sudah ditutup tanpa data; ping saat habis waktu.
+fn poll_once(shared: &Shared, sid: &str) -> Option<(u16, String)> {
+    let mut s = shared.lock().unwrap();
+    match s.sessions.get_mut(sid) {
+        None => Some((400, String::new())),
+        Some(sess) if !sess.outbox.is_empty() => {
+            let joined = sess.outbox.join("\u{1e}");
+            sess.outbox.clear();
+            Some((200, joined))
+        }
+        Some(sess) if sess.closed => Some((400, String::new())),
+        Some(_) => None,
+    }
+}
+
+async fn handle(mut stream: TcpStream, shared: Shared, mode: Mode) {
+    let Some(req) = read_req(&mut stream).await else {
+        return;
+    };
+    if let Some((status, body)) = immediate(&shared, &req, mode) {
+        respond(&mut stream, status, &body).await;
+        return;
+    }
+    let sid = sid_of(&req.target).unwrap_or_default();
+    let deadline = Instant::now() + Duration::from_millis(mode.ping_interval_ms);
+    loop {
+        if let Some((status, body)) = poll_once(&shared, &sid) {
+            respond(&mut stream, status, &body).await;
+            return;
+        }
+        if Instant::now() >= deadline {
+            respond(&mut stream, 200, "2").await;
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+async fn start(mode: Mode) -> (Target, Shared) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let shared: Shared = Arc::new(Mutex::new(Server::default()));
+    let srv = shared.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((stream, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(handle(stream, srv.clone(), mode));
+        }
+    });
+    let target = Target::new("tiruan", &format!("http://127.0.0.1:{port}"), HOST).unwrap();
+    (target, shared)
+}
+
+fn ctx(target: &Target, cookie: Option<&str>) -> SideCtx {
+    SideCtx {
+        target: target.clone(),
+        socket_cookie: cookie.map(str::to_owned),
+        trigger: HttpRequest {
+            method: "POST".into(),
+            target: "/api/method/trigger".into(),
+            headers: vec![("Accept".into(), "application/json".into())],
+            body: Vec::new(),
+        },
+        timeout: Duration::from_secs(5),
+    }
+}
+
+fn fast() -> Pacing {
+    Pacing {
+        subscribe_gap: Duration::from_millis(20),
+        quiet: Some(Duration::from_millis(150)),
+        connect_timeout: Duration::from_secs(3),
+    }
+}
+
+fn step(expect: &[&str], matches: &[&str], within_ms: u64) -> RealtimeStep {
+    RealtimeStep {
+        as_user: None,
+        subscribe: vec![vec![json!("doctype_subscribe"), json!("KT Simple")]],
+        expect_events: expect.iter().map(|s| (*s).to_owned()).collect(),
+        matches: matches.iter().map(|s| (*s).to_owned()).collect(),
+        within_ms: Some(within_ms),
+    }
+}
+
+const KARAT: Mode = Mode {
+    ping_before_ack: true,
+    require_cookie: true,
+    ping_interval_ms: 250,
+};
+
+#[tokio::test]
+async fn langkah_realtime_menyaring_nama_dan_match() {
+    let (target, shared) = start(KARAT).await;
+    let started = Instant::now();
+    let out = sio::run_step_with(
+        &step(&["doc_update", "list_update"], &["e2e-1"], 5_000),
+        &ctx(&target, Some("sid=abc")),
+        fast(),
+    )
+    .await
+    .unwrap();
+    // Berhenti dini setelah jendela tenang, jauh sebelum within_ms 5 detik.
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(out.response.status, 200);
+    assert_eq!(
+        Value::Array(out.events),
+        json!([
+            {"event": "doc_update", "data": {"doctype": "KT Simple", "modified": "2026-12-11 09:36:34.016796", "name": "e2e-1"}},
+            {"event": "list_update", "data": {"doctype": "KT Simple", "name": "e2e-1", "user": "Administrator"}},
+        ])
+    );
+    let s = shared.lock().unwrap();
+    // Ping sebelum ack dibalas `3`; socket ditutup `41` lalu `1`.
+    let sess = s.sessions.get("S1").unwrap();
+    assert!(sess.pongs >= 1);
+    let posted: Vec<&str> = sess
+        .posted
+        .iter()
+        .map(String::as_str)
+        .filter(|p| *p != "3")
+        .collect();
+    assert_eq!(
+        posted,
+        [
+            "40/site.test,",
+            "42/site.test,[\"doctype_subscribe\",\"KT Simple\"]",
+            "41/site.test,",
+            "1",
+        ]
+    );
+    // Origin dikirim sesuai Host (socket.io oracle menolak bila berbeda), cookie sesi dipakai.
+    assert!(s.origins.iter().all(|o| o.starts_with("http://site.test:")));
+    assert!(s.cookies.iter().all(|c| c == "sid=abc"));
+}
+
+#[tokio::test]
+async fn tanpa_expect_events_menunggu_within_dan_mengumpulkan_semua() {
+    let (target, _shared) = start(KARAT).await;
+    let started = Instant::now();
+    let out = sio::run_step_with(&step(&[], &[], 400), &ctx(&target, Some("sid=abc")), fast())
+        .await
+        .unwrap();
+    assert!(started.elapsed() >= Duration::from_millis(400));
+    let names: Vec<&str> = out
+        .events
+        .iter()
+        .map(|e| e["event"].as_str().unwrap())
+        .collect();
+    // Event sebelum pemicu (user "sebelum") dibuang; sesudah pemicu semua dikumpulkan.
+    assert_eq!(
+        names,
+        ["list_update", "doc_update", "list_update", "progress"]
+    );
+    assert!(out.events.iter().all(|e| e["data"]["user"] != "sebelum"));
+}
+
+#[tokio::test]
+async fn guest_memakai_cookie_sid_guest() {
+    let (target, shared) = start(KARAT).await;
+    let out = sio::run_step_with(
+        &step(&["progress"], &[], 2_000),
+        &ctx(&target, None),
+        fast(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        out.events,
+        vec![json!({"event": "progress", "data": {"description": "e2e-1"}})]
+    );
+    assert!(
+        shared
+            .lock()
+            .unwrap()
+            .cookies
+            .iter()
+            .all(|c| c == sio::GUEST_COOKIE)
+    );
+}
+
+#[tokio::test]
+async fn connect_ditolak_menjadi_error() {
+    let (target, _shared) = start(KARAT).await;
+    let err = Socket::connect(
+        &target,
+        NS,
+        Creds::default(),
+        Duration::from_secs(2),
+        Duration::from_secs(2),
+    )
+    .await
+    .err()
+    .unwrap();
+    assert!(err.to_string().contains("ditolak"), "{err}");
+}
+
+#[tokio::test]
+async fn ping_saat_menunggu_dibalas_dan_socket_tetap_hidup() {
+    let mode = Mode {
+        ping_before_ack: false,
+        require_cookie: false,
+        ping_interval_ms: 60,
+    };
+    let (target, shared) = start(mode).await;
+    let socket = Socket::connect(
+        &target,
+        NS,
+        Creds::default(),
+        Duration::from_secs(2),
+        Duration::from_secs(2),
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    socket.emit(&[json!("ping")]).await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while socket.events().is_empty() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(socket.events()[0].event, "pong");
+    assert!(socket.ended().is_none());
+    socket.close().await;
+    let s = shared.lock().unwrap();
+    let sess = s.sessions.get("S1").unwrap();
+    assert!(sess.pongs >= 3, "pong {}", sess.pongs);
+    assert!(sess.closed);
+}
