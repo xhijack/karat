@@ -15,6 +15,7 @@
 pub mod desk_views;
 pub mod desktop_icons;
 pub mod desktop_page;
+pub mod keys;
 pub mod workspaces;
 
 use indexmap::IndexMap;
