@@ -81,6 +81,7 @@ S3	scenarios/write/harness/multipart_echo.yaml
 S3	scenarios/write/harness/fs_check.yaml
 S3	docs/difftest.md	hanya bagian format dan normalisasi
 S3	docs/m4/handoff-s03.md
+S3	crates/karat-difftest/src/path.rs	akar path `realtime` untuk langkah realtime (H4, M4-D1); ditambah S3 dengan izin orchestrator
 
 # --- S4 Harness II: socket.io polling dan infrastruktur E2E ---
 S4	crates/karat-difftest/src/sio.rs	sio::run_step (M4-D1)
