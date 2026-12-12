@@ -1,0 +1,36 @@
+# Temuan review L1a-21 (gelombang 5, K26; skenario end-to-end K32, fixture v4 F11; FR-DOC-5): child ber-global search.
+# `utils/global_search.py:update_global_search` (dari `model/document.py:run_post_save_methods`) mengumpulkan field
+# global search induk dan setiap baris child (`for child in doc.meta.get_table_fields(): ...
+# get_global_search_fields()`), lalu mengantrekan `global_search_queue` (Redis). KT Search Parent (`title`
+# `in_global_search`) + KT Search Row (`note` `in_global_search`). Karat menjawab D-4 S-DOC-08 (pagar
+# `guard::check_save` memeriksa meta child, `29f66d9`) sedangkan oracle 200, jadi skenario berlabel M5 (plan M4 bagian 7;
+# bukti M4 = uji DB fail-closed + log `Karat M1:`). Dokumen KT Search Parent (hash) dibuat dan dihapus di sini.
+name: write/guard/review_global_search_child
+as: Administrator
+milestone: M5
+isolation: shared
+vars:
+  t: "e2e-${uniq}-rgsc"
+steps:
+  - name: insert induk dengan baris child ber-global search
+    request:
+      method: POST
+      path: /api/resource/KT Search Parent
+      json: { title: "${t}-a", rows: [{ note: "${t}-n1" }] }
+    expect_same: [status, body]
+    capture: { a: body.data.name }
+
+  - name: update baris child
+    request:
+      method: PUT
+      path: "/api/resource/KT Search Parent/${a}"
+      json: { rows: [{ note: "${t}-n2" }] }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Search Row, where: "note like '${t}-%'", columns: [note, idx] }
+
+  - name: hapus
+    request: { method: DELETE, path: "/api/resource/KT Search Parent/${a}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Search Parent, where: "title like '${t}-%'" }
