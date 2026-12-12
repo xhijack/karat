@@ -22,12 +22,10 @@
 //! `sidebar_item_types`): dihitung segar per [`NavCtx`] (M4-D6). `_()` label = identitas (`en`; boot bahasa lain
 //! ditahan guard S-BOOT-14).
 //!
-//! Belum di-port, dijawab D-4 (fail-closed): lapisan Custom Sidebar (`custom_sidebar.py:merged_for_viewer`/
-//! `merged_arrangement`, `desk/layers.py` mode anchor; S6b N4 `nav/layers.rs`) dan item type ber-aturan `Custom`
-//! (`can_see` Python milik app; M6 `SPEC.md:383`, D-12). Modul ini belum dipanggil route mana pun: boot masih
-//! menyajikan `module_sidebars` rekaman (S-BOOT-07, guard S-BOOT-01) sampai S6b N5. Kedua cabang D-4 di bawah
-//! ([`D4_LAYERS`], [`D4_CUSTOM_RULE`]) bertanda `STUB S-BOOT-07` (sel Lokasi ditulis gerbang G1 dari
-//! `docs/m4/handoff-s06a.md` bagian "Registri", M4-D22 a).
+//! Lapisan Custom Sidebar (`custom_sidebar.py:merged_for_viewer`/`merged_arrangement`, `desk/layers.py` termasuk
+//! mode anchor) diterapkan lewat [`super::layers`] (S6b N4). Belum di-port, dijawab D-4 (fail-closed): item type
+//! ber-aturan `Custom` (`can_see` Python milik app; M6 `SPEC.md:383`, D-12; cabang [`D4_CUSTOM_RULE`] bertanda
+//! `STUB S-BOOT-07`).
 
 use indexmap::IndexMap;
 use karat_core::{Ctx, FrappeError, FrappeResult, Value};
@@ -40,6 +38,9 @@ use std::sync::Arc;
 
 use super::NavCtx;
 use super::keys::{Item, as_payload_row, item_key, item_type_columns, payload_columns};
+use super::layers::{
+    SidebarLayer, allowed_added_item, get_layers_for, merged_arrangement, merged_for_viewer,
+};
 use super::workspaces::{json_truthy, module_placement, row_json};
 
 /// `workspace.py:PRIVATE_MODULE`.
@@ -57,9 +58,6 @@ pub const DEFAULT_HEADER_ICON: &str = "hammer";
 
 /// `sidebar.py:PRIVATE_HEADER_ICON`.
 pub const PRIVATE_HEADER_ICON: &str = "user";
-
-/// Awal pesan D-4 cabang lapisan Custom Sidebar yang belum di-port.
-pub const D4_LAYERS: &str = "module_sidebars: lapisan Custom Sidebar";
 
 /// Awal pesan D-4 cabang Sidebar Item Type ber-aturan `Custom` (`can_see` app).
 pub const D4_CUSTOM_RULE: &str =
@@ -820,13 +818,12 @@ pub struct SidebarContext {
     pub onboardings: IndexMap<String, String>,
     /// `Sidebar Item Type` situs (`ItemVisibility.types`).
     pub item_types: Arc<IndexMap<String, ItemType>>,
+    /// Lapisan Custom Sidebar per shell, situs lalu user (`address.py:get_layers_for`).
+    pub layers: IndexMap<String, Vec<Arc<SidebarLayer>>>,
 }
 
 impl SidebarContext {
     /// `SidebarContext.for_modules(modules, user)` untuk session user `nav.user`.
-    ///
-    /// Lapisan Custom Sidebar (`get_layers_for`) belum di-port: bila ada lapisan yang berlaku untuk salah satu shell,
-    /// D-4 ([`D4_LAYERS`]; S6b N4).
     pub async fn for_modules(
         ctx: &mut Ctx,
         nav: &mut NavCtx,
@@ -841,12 +838,7 @@ impl SidebarContext {
             .iter()
             .map(|(s, b)| (s.clone(), b.module.clone()))
             .collect();
-        let layers = layer_names_for(ctx, &user, modules, &shells).await?;
-        if let Some((shell, names)) = layers.first() {
-            // STUB S-BOOT-07: lapisan Custom Sidebar (`custom_sidebar.py:merged_for_viewer`, `merged_arrangement`,
-            // `desk/layers.py` mode anchor) belum di-port; jalur baca lapisan milik S6b (N4, `nav/layers.rs`).
-            return Err(ctx.not_implemented(format!("{D4_LAYERS}: {names:?} untuk shell {shell}")));
-        }
+        let layers = get_layers_for(ctx, &user, modules, &shells).await?;
         let item_types = Arc::new(load_item_types(ctx).await?);
         Ok(Self {
             user,
@@ -855,6 +847,7 @@ impl SidebarContext {
             private_rows,
             onboardings,
             item_types,
+            layers,
         })
     }
 }
@@ -1179,7 +1172,9 @@ fn base_label(base: &SidebarBase, shell: &str) -> Json {
     }
 }
 
-/// `sidebar.py:resolve_sidebar(shell, user, context)` tanpa lapisan (lapisan: D-4 di [`SidebarContext::for_modules`]).
+/// `sidebar.py:resolve_sidebar(shell, user, context)`: filter izin, lapisan (`merged_for_viewer` lalu
+/// `allowed_added_item`), workspace pribadi (`append_derived_items`, kecuali yang disembunyikan lapisan), lalu label
+/// dan ikon lapisan terakhir yang mengisinya.
 ///
 /// None bila shell tidak punya item selain Section Break/Spacer setelah filter.
 pub async fn resolve_sidebar(
@@ -1203,18 +1198,34 @@ pub async fn resolve_sidebar(
             .map(Some);
     }
     let types = Arc::clone(&context.item_types);
-    let filtered: Vec<Item> = filter_sidebar_items(ctx, nav, &types, &base.rows, true, false)
-        .await?
-        .into_iter()
-        .filter(|i| !json_truthy(i.get("hidden")))
-        .collect();
+    let layers = context
+        .layers
+        .get(shell)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let (filtered, hidden) = if layers.is_empty() {
+        let filtered: Vec<Item> = filter_sidebar_items(ctx, nav, &types, &base.rows, true, false)
+            .await?
+            .into_iter()
+            .filter(|i| !json_truthy(i.get("hidden")))
+            .collect();
+        (filtered, HashSet::new())
+    } else {
+        let (merged, hidden) = merged_for_viewer(ctx, nav, &types, &base.rows, layers).await?;
+        let mut allowed = Vec::with_capacity(merged.len());
+        for item in merged {
+            if allowed_added_item(ctx, nav, &types, &item).await? {
+                allowed.push(item);
+            }
+        }
+        (allowed, hidden)
+    };
     let private = context
         .private_rows
         .get(&base.module)
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let filtered =
-        append_derived_items(ctx, nav, &types, filtered, private, &HashSet::new()).await?;
+    let filtered = append_derived_items(ctx, nav, &types, filtered, private, &hidden).await?;
     let navigable = filtered.iter().any(|row| {
         !matches!(
             row.get("type").and_then(Json::as_str),
@@ -1224,14 +1235,16 @@ pub async fn resolve_sidebar(
     if !navigable {
         return Ok(None);
     }
+    let (label, header_icon) =
+        layer_label_icon(base_label(base, shell), base.header_icon.clone(), layers);
     Ok(Some(ResolvedSidebar {
         name: shell.to_owned(),
         module: base.module.clone(),
-        label: translate(base_label(base, shell)),
+        label: translate(label),
         app: base_app(ctx, base).await?,
-        header_icon: base.header_icon.clone(),
+        header_icon,
         module_onboarding: context.onboardings.get(&base.module).cloned(),
-        customized: false,
+        customized: !layers.is_empty(),
         computed: base.computed,
         workspaces: context
             .workspaces
@@ -1242,8 +1255,9 @@ pub async fn resolve_sidebar(
     }))
 }
 
-/// `sidebar.py:resolve_private_sidebar(shell, user, context, base)` tanpa lapisan: semua workspace pribadi user (apa
-/// pun modulnya), tidak pernah dibuang, ikon `user`.
+/// `sidebar.py:resolve_private_sidebar(shell, user, context, base)`: semua workspace pribadi user (apa pun
+/// modulnya), hanya lapisan milik user sendiri (`merged_arrangement([], layers)`), tidak pernah dibuang, ikon `user`.
+/// Baris basis dibuang.
 pub async fn resolve_private_sidebar(
     ctx: &mut Ctx,
     nav: &mut NavCtx,
@@ -1252,16 +1266,37 @@ pub async fn resolve_private_sidebar(
     base: &SidebarBase,
 ) -> FrappeResult<ResolvedSidebar> {
     let types = Arc::clone(&context.item_types);
+    let layers: Vec<Arc<SidebarLayer>> = context
+        .layers
+        .get(shell)
+        .map(|ls| {
+            ls.iter()
+                .filter(|l| l.user == context.user)
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut items = Vec::new();
+    if !layers.is_empty() {
+        let (merged, _hidden) = merged_arrangement(ctx, &[], &layers).await?;
+        for item in merged {
+            if allowed_added_item(ctx, nav, &types, &item).await? {
+                items.push(item);
+            }
+        }
+    }
     let all: Vec<Item> = context.private_rows.values().flatten().cloned().collect();
-    let items = append_derived_items(ctx, nav, &types, Vec::new(), &all, &HashSet::new()).await?;
+    let items = append_derived_items(ctx, nav, &types, items, &all, &HashSet::new()).await?;
+    let (label, header_icon) =
+        layer_label_icon(base_label(base, shell), json!(PRIVATE_HEADER_ICON), &layers);
     Ok(ResolvedSidebar {
         name: shell.to_owned(),
         module: base.module.clone(),
-        label: translate(base_label(base, shell)),
+        label: translate(label),
         app: base_app(ctx, base).await?,
-        header_icon: json!(PRIVATE_HEADER_ICON),
+        header_icon,
         module_onboarding: context.onboardings.get(&base.module).cloned(),
-        customized: false,
+        customized: !layers.is_empty(),
         computed: base.computed,
         workspaces: context
             .private_rows
@@ -1274,6 +1309,20 @@ pub async fn resolve_private_sidebar(
             .unwrap_or_default(),
         items,
     })
+}
+
+/// Label dan ikon kepala sesudah lapisan: lapisan belakangan yang mengisinya menang.
+fn layer_label_icon(label: Json, header_icon: Json, layers: &[Arc<SidebarLayer>]) -> (Json, Json) {
+    let (mut label, mut header_icon) = (label, header_icon);
+    for layer in layers {
+        if json_truthy(Some(&layer.label)) {
+            label = layer.label.clone();
+        }
+        if json_truthy(Some(&layer.header_icon)) {
+            header_icon = layer.header_icon.clone();
+        }
+    }
+    (label, header_icon)
 }
 
 /// `boot.py:get_module_sidebars()`: `bootinfo.module_sidebars` untuk session user, dikunci identitas shell.

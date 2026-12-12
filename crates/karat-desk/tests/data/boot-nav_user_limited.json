@@ -2022,6 +2022,146 @@
    "Desk": [
     "Build"
    ]
-  }
+  },
+  "app_rail_host": {},
+  "dock": {
+   "frappe": [
+    {
+     "link_type": "Sidebar",
+     "link_to": "Build",
+     "url": null,
+     "icon": "code-app-soft",
+     "title": "Build",
+     "hidden": 0
+    },
+    {
+     "link_type": "Sidebar",
+     "link_to": "Studio",
+     "url": null,
+     "icon": "studio-soft",
+     "title": "Studio",
+     "hidden": 0
+    },
+    {
+     "link_type": "Sidebar",
+     "link_to": "Flow",
+     "url": null,
+     "icon": "flow-soft",
+     "title": "Flow",
+     "hidden": 0
+    },
+    {
+     "link_type": "Sidebar",
+     "link_to": "Users",
+     "url": null,
+     "icon": "users-soft",
+     "title": "Users",
+     "hidden": 0
+    },
+    {
+     "link_type": "Sidebar",
+     "link_to": "Email",
+     "url": null,
+     "icon": "email-envelope-soft",
+     "title": "Email",
+     "hidden": 0
+    },
+    {
+     "link_type": "Sidebar",
+     "link_to": "Website",
+     "url": null,
+     "icon": "website-browser-soft",
+     "title": "Website",
+     "hidden": 0
+    },
+    {
+     "link_type": "Sidebar",
+     "link_to": "Data",
+     "url": null,
+     "icon": "data-table-soft",
+     "title": "Data",
+     "hidden": 0
+    },
+    {
+     "link_type": "Sidebar",
+     "link_to": "Workflow",
+     "url": null,
+     "icon": "workflow-builder-soft",
+     "title": "Workflow",
+     "hidden": 0
+    },
+    {
+     "link_type": "Sidebar",
+     "link_to": "Printing",
+     "url": null,
+     "icon": "printing-printer-soft",
+     "title": "Printing",
+     "hidden": 0
+    },
+    {
+     "link_type": "Sidebar",
+     "link_to": "Integrations",
+     "url": null,
+     "icon": "integrations-cable-soft",
+     "title": "Integrations",
+     "hidden": 0
+    },
+    {
+     "link_type": "Sidebar",
+     "link_to": "Contacts",
+     "url": null,
+     "icon": "contacts-cards-soft",
+     "title": "Contacts",
+     "hidden": 0
+    },
+    {
+     "link_type": "Sidebar",
+     "link_to": "Automation",
+     "url": null,
+     "icon": "automation-cycle-soft",
+     "title": "Automation",
+     "hidden": 0
+    },
+    {
+     "link_type": "Sidebar",
+     "link_to": "Geo",
+     "url": null,
+     "icon": "geo-pin-soft",
+     "title": "Geo",
+     "hidden": 1
+    },
+    {
+     "link_type": "Sidebar",
+     "link_to": "System",
+     "url": null,
+     "icon": "system-monitor-soft",
+     "title": "System",
+     "hidden": 0
+    }
+   ]
+  },
+  "app_data": [
+   {
+    "on_apps_screen": false,
+    "sequence_id": 1000,
+    "app_name": "frappe",
+    "app_title": "Framework",
+    "app_route": "",
+    "desk_route": "",
+    "app_logo_url": "/assets/frappe/images/frappe-framework-logo.svg",
+    "dock": []
+   },
+   {
+    "on_apps_screen": false,
+    "sequence_id": 100,
+    "app_name": "karat_fixtures",
+    "app_title": "Karat Fixtures",
+    "app_route": "",
+    "desk_route": "",
+    "app_logo_url": null,
+    "dock": []
+   }
+  ],
+  "studio_apps": []
  }
 }

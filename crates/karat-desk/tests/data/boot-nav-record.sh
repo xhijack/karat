@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Rekam korpus navigasi boot oracle (rencana M4 S6a N3, docs/m4/boot.md bagian 2.5-2.6 dan 7.7) ke
 # crates/karat-desk/tests/data/boot-nav_<user>.json: key `module_sidebars`, `entity_module`, `canonical_shell`,
-# `home_shell`, dan `code_only_module_heirs` dari `frappe.boot` HTML `GET /desk` (boot.py:get_bootinfo ->
-# load_desktop_data), ditambah `user.default_workspace` (masukan `home_shell`). Dibaca uji DB
-# crates/karat-desk/tests/sidebar_db.rs dan uji tabel `nav::shells`.
+# `home_shell`, `code_only_module_heirs`, `app_rail_host`, `dock`, `app_data`, dan `studio_apps` dari `frappe.boot`
+# HTML `GET /desk` (boot.py:get_bootinfo -> load_desktop_data), ditambah `user.default_workspace` (masukan
+# `home_shell`). Dibaca uji DB crates/karat-desk/tests/sidebar_db.rs dan uji tabel `nav::shells`.
 #
-# Administrator login sandi (sesi di-logout di akhir), user_limited dan user_perm memakai token API. Semua lewat API
-# tanpa browser dan tanpa menulis dokumen (M4-D4). Memegang kunci bersama oracle (scripts/harness.sh:
-# oracle_lock_shared, M4-D21 a) selama merekam.
+# Administrator dan user_perm2 login sandi (sesi di-logout di akhir), user_limited dan user_perm memakai token API.
+# Semua lewat API tanpa browser dan tanpa menulis dokumen (M4-D4; keempat user sudah punya Notification Settings).
+# Memegang kunci bersama oracle (scripts/harness.sh: oracle_lock_shared, M4-D21 a) selama merekam.
 #
 #   crates/karat-desk/tests/data/boot-nav-record.sh                  oracle di http://127.0.0.1:8020
 #   ORACLE_URL=... ORACLE_HOST=... crates/karat-desk/tests/data/boot-nav-record.sh
@@ -26,31 +26,36 @@ source scripts/harness.sh
 oracle_lock_shared
 
 work="$(mktemp -d)"
-jar="$work/jar"
 cleanup() {
   # Logout butuh token CSRF setelah /desk (auth.py:validate_csrf_token); sesi tidak ditinggal di oracle.
-  if [ -f "$work/desk-administrator.html" ]; then
-    token="$(grep -o 'frappe.csrf_token = "[0-9a-f]*"' "$work/desk-administrator.html" | cut -d'"' -f2 || true)"
-    curl -s -o /dev/null -b "$jar" -H "Host: $HOST" -H "X-Frappe-CSRF-Token: $token" \
-      -X POST "$URL/api/method/logout" || true
-  fi
+  for u in administrator user_perm2; do
+    if [ -f "$work/desk-$u.html" ] && [ -f "$work/jar-$u" ]; then
+      token="$(grep -o 'frappe.csrf_token = "[0-9a-f]*"' "$work/desk-$u.html" | cut -d'"' -f2 || true)"
+      curl -s -o /dev/null -b "$work/jar-$u" -H "Host: $HOST" -H "X-Frappe-CSRF-Token: $token" \
+        -X POST "$URL/api/method/logout" || true
+    fi
+  done
   rm -rf "$work"
 }
 trap cleanup EXIT
 
-ok=0
-for _ in 1 2 3 4 5; do
-  rm -f "$jar"
-  code="$(curl -s -o /dev/null -w '%{http_code}' -c "$jar" -H "Host: $HOST" -H 'Content-Type: application/json' \
-    -d '{"usr":"Administrator","pwd":"admin"}' "$URL/api/method/login")"
-  if [ "$code" = 200 ]; then ok=1; break; fi
-  sleep 2
-done
-[ "$ok" = 1 ] || { echo "gagal login Administrator ke oracle" >&2; exit 1; }
+login() {
+  local jar="$work/jar-$1" body="$2" ok=0
+  for _ in 1 2 3 4 5; do
+    rm -f "$jar"
+    code="$(curl -s -o /dev/null -w '%{http_code}' -c "$jar" -H "Host: $HOST" -H 'Content-Type: application/json' \
+      -d "$body" "$URL/api/method/login")"
+    if [ "$code" = 200 ]; then ok=1; break; fi
+    sleep 2
+  done
+  [ "$ok" = 1 ] || { echo "gagal login $1 ke oracle" >&2; exit 1; }
+}
+login administrator '{"usr":"Administrator","pwd":"admin"}'
+login user_perm2 '{"usr":"user_perm2@example.com","pwd":"Karat#Test1"}'
 
-for user in administrator user_limited user_perm; do
+for user in administrator user_limited user_perm user_perm2; do
   case "$user" in
-    administrator) a=(-b "$jar") ;;
+    administrator | user_perm2) a=(-b "$work/jar-$user") ;;
     user_limited) a=(-H 'Authorization: token ktlimitedkey001:ktlimitedsec001') ;;
     user_perm) a=(-H 'Authorization: token ktpermkey000001:ktpermsec000001') ;;
   esac
@@ -65,7 +70,17 @@ html = open(html_path, encoding="utf-8").read()
 start = html.index("frappe.boot = ") + len("frappe.boot = ")
 end = html.index(";\n\t\t\tfrappe._messages", start)
 boot = json.loads(html[start:end])
-keys = ["module_sidebars", "entity_module", "canonical_shell", "home_shell", "code_only_module_heirs"]
+keys = [
+    "module_sidebars",
+    "entity_module",
+    "canonical_shell",
+    "home_shell",
+    "code_only_module_heirs",
+    "app_rail_host",
+    "dock",
+    "app_data",
+    "studio_apps",
+]
 data = {
     "recorded_from": "oracle v" + boot["versions"]["frappe"] + ", GET /desk " + boot["user"]["name"],
     "user": boot["user"]["name"],

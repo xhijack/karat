@@ -12,10 +12,13 @@
 //! Redis tambahan (plan M4-D6, boot.md 7.1); beda hanya terlihat bila tabel sumber berubah tanpa `clear_cache`
 //! (risiko diterima, boot.md bagian 6 butir 13).
 
+pub mod apps;
 pub mod desk_views;
 pub mod desktop_icons;
 pub mod desktop_page;
+pub mod dock;
 pub mod keys;
+pub mod layers;
 pub mod shells;
 pub mod sidebar;
 pub mod workspaces;

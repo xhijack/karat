@@ -6,9 +6,11 @@
 //!   `item_type`/`link_doctype`.
 //! - Identitas (`desk/doctype/sidebar/sidebar.py`: `is_linked`, `item_key`, `unlinked_key`, `is_computed_key`,
 //!   `shell_slug`). Item tak bertaut memakai `sha1("<type>|<label>")[:10]` (crate `sha1`, M4-D6).
-//! - Penggabung lapisan (`desk/layers.py`: `resolve_layers`, `apply_layer` tanpa anchor, `stated_hidden`), dipakai
-//!   bersama sidebar (`custom_sidebar.py`) dan dock (`dock.py:resolve_app_dock`). Mode anchor (`anchor_layer`,
-//!   `place_by_anchors`) dan jalur baca Custom Sidebar milik S6b (`nav/layers.rs`, N4).
+//! - Penggabung lapisan (`desk/layers.py`: `resolve_layers`, `apply_layer`, `stated_hidden`), dipakai bersama sidebar
+//!   (`custom_sidebar.py`) dan dock (`dock.py:resolve_app_dock`). Mode anchor (`apply_layer(anchored=True)`,
+//!   `anchor_layer`, `anchor_attempts`, `place_by_anchors`, `first_resolving`, `resolve_attempt`, `leads_back`,
+//!   `place`, `subtree`, `end_of`, `beneath`, `index_of`) ada di [`apply_layer_anchored`]; jalur baca Custom Sidebar
+//!   yang memakainya ada di `nav/layers.rs` (S6b N4).
 //!
 //! Baris dan entri sama-sama dict (`Map<String, Json>`), seperti `Row = Any` upstream yang hanya butuh `.get`.
 
@@ -341,6 +343,403 @@ where
     let mut out = arranged_items;
     out.extend(unnamed);
     out
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Mode anchor (`layers.py`, `anchored=True`)
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Satu percobaan anchor (`layers.py:Attempt`): `after`, `before`, dan `parent_key` seperti tersimpan (nilai JSON apa
+/// pun; falsy = tidak ada).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Attempt {
+    pub after: Json,
+    pub before: Json,
+    pub parent_key: Json,
+}
+
+impl Attempt {
+    /// Nilai per kolom dalam urutan `("after", "before", "parent_key")`.
+    pub fn fields(&self) -> [(&'static str, &Json); 3] {
+        [
+            ("after", &self.after),
+            ("before", &self.before),
+            ("parent_key", &self.parent_key),
+        ]
+    }
+
+    /// Bentuk dict (`{"after": .., "before": .., "parent_key": ..}`), untuk `json.dumps` ulang.
+    pub fn to_json(&self) -> Json {
+        let mut m = Map::new();
+        for (k, v) in self.fields() {
+            m.insert(k.into(), v.clone());
+        }
+        Json::Object(m)
+    }
+}
+
+/// `layers.py:anchor_attempts(raw)`: anchor tersimpan sebagai daftar percobaan yang berbentuk benar; rusak = tanpa
+/// anchor. Percobaan yang menamai `after` dan `before` sekaligus menamai dua posisi, jadi tidak menamai apa pun.
+pub fn anchor_attempts(raw: Option<&Json>) -> Vec<Attempt> {
+    // `json.loads(raw or "[]") if isinstance(raw, str) else (raw or [])`
+    let parsed: Json = match raw {
+        // `json.loads` gagal (ValueError) = tanpa anchor.
+        Some(Json::String(s)) if !s.is_empty() => match serde_json::from_str(s) {
+            Ok(v) => v,
+            Err(_) => return Vec::new(),
+        },
+        Some(Json::String(_)) | None | Some(Json::Null) => return Vec::new(),
+        Some(other) if !json_truthy(Some(other)) => return Vec::new(),
+        Some(other) => other.clone(),
+    };
+    let Json::Array(anchors) = parsed else {
+        return Vec::new();
+    };
+    let mut attempts = Vec::new();
+    for anchor in &anchors {
+        let Json::Object(a) = anchor else {
+            continue;
+        };
+        let after = a.get("after").cloned().unwrap_or(Json::Null);
+        let before = a.get("before").cloned().unwrap_or(Json::Null);
+        let parent = a.get("parent_key").cloned().unwrap_or(Json::Null);
+        let (ta, tb, tp) = (
+            json_truthy(Some(&after)),
+            json_truthy(Some(&before)),
+            json_truthy(Some(&parent)),
+        );
+        if (ta && tb) || !(ta || tb || tp) {
+            continue;
+        }
+        attempts.push(Attempt {
+            after,
+            before,
+            parent_key: parent,
+        });
+    }
+    attempts
+}
+
+/// Anchor yang sudah dibaca terhadap daftar akhir (`resolve_attempt`): kunci per kolom dan `target`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedAnchor {
+    pub after: Option<String>,
+    pub before: Option<String>,
+    pub parent_key: Option<String>,
+    pub target: Option<String>,
+}
+
+/// `TargetKey` yang sudah terikat ke daftar: `(item, nama tertulis, kolom, daftar sekarang) -> kunci yang dinamai`.
+/// Daftar sekarang berperan sebagai `present` upstream (entri per kunci, ikut perubahan `parent_key` sepanjang
+/// penempatan karena objeknya sama).
+pub type TargetKey<'a> = dyn Fn(&Item, &str, &str, &[Item]) -> Option<String> + 'a;
+
+/// Teks `parent_key` entri (None bila tidak ada atau bukan teks).
+fn parent_of(item: &Item) -> Option<String> {
+    item.get("parent_key")
+        .and_then(Json::as_str)
+        .map(str::to_owned)
+}
+
+/// `layers.py:apply_layer(items, rows, hidden, key=, apply_row=, anchored=True, hidden_of=, target_key=)`: satu
+/// lapisan yang diterapkan lewat anchor. Daftar di bawahnya diperbarui di tempat, baris tambahan ditaruh di akhir,
+/// lalu hanya baris ber-anchor yang dipindah. Mengubah `hidden` menurut `hidden_of` (None = tanpa pendapat).
+pub fn apply_layer_anchored<K, A, H>(
+    items: Vec<Item>,
+    rows: &[Item],
+    hidden: &mut HiddenMap,
+    key: &K,
+    apply_row: &mut A,
+    hidden_of: &H,
+    target_key: &TargetKey<'_>,
+) -> Vec<Item>
+where
+    K: Fn(&Item) -> String,
+    A: FnMut(&Item, Option<&Item>) -> Option<Item>,
+    H: Fn(&Item) -> Option<bool>,
+{
+    let mut by_key: IndexMap<String, Item> = IndexMap::new();
+    for item in &items {
+        by_key.insert(key(item), item.clone());
+    }
+    let base_keys: std::collections::HashSet<String> = by_key.keys().cloned().collect();
+    let mut arranged: Vec<String> = Vec::new();
+    let mut named: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut attempts: std::collections::HashMap<String, Vec<Attempt>> =
+        std::collections::HashMap::new();
+
+    for row in rows {
+        let row_key = key(row);
+        if named.contains(&row_key) {
+            continue;
+        }
+        let Some(entry) = apply_row(row, by_key.get(&row_key)) else {
+            continue;
+        };
+        by_key.insert(row_key.clone(), entry);
+        if let Some(says) = hidden_of(row) {
+            hidden.insert(row_key.clone(), says);
+        }
+        arranged.push(row_key.clone());
+        named.insert(row_key.clone());
+        attempts.insert(row_key, anchor_attempts(row.get("anchors")));
+    }
+
+    if named.is_empty() {
+        return items;
+    }
+    anchor_layer(
+        &items, &by_key, &base_keys, &arranged, &attempts, key, target_key,
+    )
+}
+
+/// `layers.py:anchor_layer(...)`: daftar di bawahnya diperbarui di tempat, baris tambahan di akhir, lalu pemindahan.
+fn anchor_layer<K>(
+    items: &[Item],
+    by_key: &IndexMap<String, Item>,
+    base_keys: &std::collections::HashSet<String>,
+    arranged: &[String],
+    attempts: &std::collections::HashMap<String, Vec<Attempt>>,
+    key: &K,
+    target_key: &TargetKey<'_>,
+) -> Vec<Item>
+where
+    K: Fn(&Item) -> String,
+{
+    let mut merged: Vec<Item> = items
+        .iter()
+        .filter_map(|item| by_key.get(&key(item)).cloned())
+        .collect();
+    merged.extend(
+        arranged
+            .iter()
+            .filter(|k| !base_keys.contains(*k))
+            .filter_map(|k| by_key.get(k).cloned()),
+    );
+    let placed: Vec<(String, Vec<Attempt>)> = arranged
+        .iter()
+        .filter_map(|k| {
+            attempts
+                .get(k)
+                .filter(|a| !a.is_empty())
+                .map(|a| (k.clone(), a.clone()))
+        })
+        .collect();
+    if placed.is_empty() {
+        return merged;
+    }
+    place_by_anchors(merged, &placed, key, target_key)
+}
+
+/// `layers.py:place_by_anchors(items, placed, key=, target_key=)`: pindahkan setiap baris ke posisi pertama yang
+/// dimintanya dan yang bisa dibaca. `anchored` penjaga siklus.
+pub fn place_by_anchors<K>(
+    mut items: Vec<Item>,
+    placed: &[(String, Vec<Attempt>)],
+    key: &K,
+    target_key: &TargetKey<'_>,
+) -> Vec<Item>
+where
+    K: Fn(&Item) -> String,
+{
+    let mut anchored: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for (item_key_, item_attempts) in placed {
+        // Objek baris yang dipindah: entri daftar dengan kunci itu (by_key upstream).
+        let Some(item) = items.iter().find(|i| key(i) == *item_key_).cloned() else {
+            continue;
+        };
+        let Some(attempt) =
+            first_resolving(&item, item_attempts, key, target_key, &anchored, &items)
+        else {
+            continue;
+        };
+        place(&mut items, item_key_, &attempt, key);
+        if let Some(t) = attempt.target {
+            anchored.insert(item_key_.clone(), t);
+        }
+    }
+    items
+}
+
+/// `layers.py:first_resolving`: percobaan pertama yang semua kuncinya ada dan tidak melingkar.
+fn first_resolving<K>(
+    item: &Item,
+    attempts: &[Attempt],
+    key: &K,
+    target_key: &TargetKey<'_>,
+    anchored: &std::collections::HashMap<String, String>,
+    present: &[Item],
+) -> Option<ResolvedAnchor>
+where
+    K: Fn(&Item) -> String,
+{
+    attempts
+        .iter()
+        .find_map(|a| resolve_attempt(item, a, key, target_key, anchored, present))
+}
+
+/// `layers.py:resolve_attempt`: satu percobaan terhadap daftar akhir, atau None bila ada kunci yang tidak ada.
+fn resolve_attempt<K>(
+    item: &Item,
+    attempt: &Attempt,
+    key: &K,
+    target_key: &TargetKey<'_>,
+    anchored: &std::collections::HashMap<String, String>,
+    present: &[Item],
+) -> Option<ResolvedAnchor>
+where
+    K: Fn(&Item) -> String,
+{
+    let mut resolved = ResolvedAnchor {
+        after: None,
+        before: None,
+        parent_key: None,
+        target: None,
+    };
+    let own = key(item);
+    for (field, name) in attempt.fields() {
+        if !json_truthy(Some(name)) {
+            continue;
+        }
+        // Nama selain teks tidak pernah menjadi kunci `present` (kunci selalu teks).
+        let target = name
+            .as_str()
+            .and_then(|n| target_key(item, n, field, present))?;
+        if target.is_empty() || leads_back(&target, &own, anchored) {
+            return None;
+        }
+        match field {
+            "after" => resolved.after = Some(target),
+            "before" => resolved.before = Some(target),
+            _ => resolved.parent_key = Some(target),
+        }
+    }
+    resolved.target = resolved
+        .after
+        .clone()
+        .or_else(|| resolved.before.clone())
+        .or_else(|| resolved.parent_key.clone());
+    Some(resolved)
+}
+
+/// `layers.py:leads_back`: apakah mengikuti anchor setiap baris kembali ke `item_key`.
+pub fn leads_back(
+    target: &str,
+    item_key: &str,
+    anchored: &std::collections::HashMap<String, String>,
+) -> bool {
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut target = Some(target);
+    while let Some(t) = target {
+        if t.is_empty() || seen.contains(t) {
+            break;
+        }
+        if t == item_key {
+            return true;
+        }
+        seen.insert(t);
+        target = anchored.get(t).map(String::as_str);
+    }
+    false
+}
+
+/// `layers.py:index_of`.
+fn index_of<K: Fn(&Item) -> String>(items: &[Item], name: &str, key: &K) -> Option<usize> {
+    items.iter().position(|e| key(e) == name)
+}
+
+/// `layers.py:beneath`: `root` dan semua kunci di bawahnya (titik tetap).
+fn beneath<K: Fn(&Item) -> String>(
+    items: &[Item],
+    root: &str,
+    key: &K,
+) -> std::collections::HashSet<String> {
+    let mut inside: std::collections::HashSet<String> = std::collections::HashSet::new();
+    inside.insert(root.to_owned());
+    loop {
+        let found: Vec<String> = items
+            .iter()
+            .filter(|e| parent_of(e).is_some_and(|p| inside.contains(&p)))
+            .map(key)
+            .filter(|k| !inside.contains(k))
+            .collect();
+        if found.is_empty() {
+            return inside;
+        }
+        inside.extend(found);
+    }
+}
+
+/// `layers.py:end_of`: indeks baris terakhir subtree `root` (atau `root` sendiri).
+fn end_of<K: Fn(&Item) -> String>(items: &[Item], root: &str, key: &K) -> Option<usize> {
+    let inside = beneath(items, root, key);
+    items
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| inside.contains(&key(e)))
+        .map(|(i, _)| i)
+        .max()
+}
+
+/// `layers.py:place(items, item, anchor, key=)`: pindahkan `item` beserta isinya ke tempat yang diminta anchor.
+/// `after`/`before` mengambil induk target; `parent_key` eksplisit menang.
+fn place<K: Fn(&Item) -> String>(
+    items: &mut Vec<Item>,
+    item_key_: &str,
+    anchor: &ResolvedAnchor,
+    key: &K,
+) {
+    let beside = anchor.after.as_deref().or(anchor.before.as_deref());
+    let Some(target) = beside.or(anchor.parent_key.as_deref()) else {
+        return;
+    };
+    if index_of(items, target, key).is_none() {
+        return;
+    }
+    // `subtree(items, item)`: item dan semua yang di bawahnya, dalam urutan sekarang.
+    let inside = beneath(items, item_key_, key);
+    if target != item_key_ && inside.contains(target) {
+        return;
+    }
+    let mut block: Vec<Item> = Vec::new();
+    let mut rest: Vec<Item> = Vec::with_capacity(items.len());
+    for entry in items.drain(..) {
+        if inside.contains(&key(&entry)) {
+            block.push(entry);
+        } else {
+            rest.push(entry);
+        }
+    }
+    *items = rest;
+    let (parent, at) = if let Some(beside) = beside {
+        let Some(bi) = index_of(items, beside, key) else {
+            // Tidak terjadi: target bukan bagian blok, jadi tetap ada.
+            items.extend(block);
+            return;
+        };
+        let parent = match &anchor.parent_key {
+            Some(p) => Json::String(p.clone()),
+            None => items[bi].get("parent_key").cloned().unwrap_or(Json::Null),
+        };
+        let at = if anchor.after.is_some() {
+            end_of(items, beside, key).map_or(bi + 1, |e| e + 1)
+        } else {
+            bi
+        };
+        (parent, at)
+    } else {
+        let parent = anchor.parent_key.clone().unwrap_or_default();
+        let at = end_of(items, &parent, key).map_or(items.len(), |e| e + 1);
+        (Json::String(parent), at)
+    };
+    for entry in &mut block {
+        if key(entry) == item_key_ {
+            entry.insert("parent_key".into(), parent.clone());
+        }
+    }
+    let tail = items.split_off(at.min(items.len()));
+    items.extend(block);
+    items.extend(tail);
 }
 
 #[cfg(test)]
@@ -686,5 +1085,97 @@ mod tests {
         ];
         let (out, _) = resolve_layers(&b, &[layer], k, apply, true);
         assert_eq!(keys(&out), ["b", "a"]);
+    }
+
+    // `test_anchored_layers.py:TestPlacement`.
+
+    #[test]
+    fn anchor_rusak_berarti_tanpa_anchor() {
+        assert!(anchor_attempts(Some(&json!("not json"))).is_empty());
+        assert!(anchor_attempts(Some(&json!("{\"after\": \"a\"}"))).is_empty());
+        assert!(
+            anchor_attempts(Some(&json!(
+                "[{\"after\": \"a\", \"before\": \"b\"}, 3, {}]"
+            )))
+            .is_empty()
+        );
+        assert!(anchor_attempts(None).is_empty());
+        assert!(anchor_attempts(Some(&json!(""))).is_empty());
+        assert_eq!(
+            anchor_attempts(Some(&json!("[{\"after\": \"a\"}]"))),
+            vec![Attempt {
+                after: json!("a"),
+                before: Json::Null,
+                parent_key: Json::Null
+            }]
+        );
+        // Daftar yang sudah ter-parse (bukan teks) dibaca apa adanya.
+        assert_eq!(
+            anchor_attempts(Some(&json!([{"parent_key": "s"}])))[0].parent_key,
+            json!("s")
+        );
+    }
+
+    #[test]
+    fn anchor_yang_melingkar_ditolak() {
+        let items = vec![item(json!({"k": "a"})), item(json!({"k": "b"}))];
+        let after = |t: &str| Attempt {
+            after: json!(t),
+            before: Json::Null,
+            parent_key: Json::Null,
+        };
+        let placed = vec![
+            ("a".to_owned(), vec![after("b")]),
+            ("b".to_owned(), vec![after("a")]),
+        ];
+        let present = |_: &Item, name: &str, _: &str, list: &[Item]| {
+            list.iter().any(|e| k(e) == name).then(|| name.to_owned())
+        };
+        let out = place_by_anchors(items, &placed, &k, &present);
+        assert_eq!(keys(&out), ["b", "a"]);
+        assert!(leads_back(
+            "a",
+            "b",
+            &[("a".to_owned(), "b".to_owned())].into_iter().collect()
+        ));
+        assert!(!leads_back("x", "b", &std::collections::HashMap::new()));
+    }
+
+    #[test]
+    fn anchor_sebelum_dan_ke_induk() {
+        let items = vec![
+            item(json!({"k": "s"})),
+            item(json!({"k": "m", "parent_key": "s"})),
+            item(json!({"k": "x"})),
+            item(json!({"k": "y"})),
+        ];
+        let present = |_: &Item, name: &str, _: &str, list: &[Item]| {
+            list.iter().any(|e| k(e) == name).then(|| name.to_owned())
+        };
+        // `before` mengambil induk target; `parent_key` menaruh di akhir isi induk.
+        let before = Attempt {
+            after: Json::Null,
+            before: json!("m"),
+            parent_key: Json::Null,
+        };
+        let into = Attempt {
+            after: Json::Null,
+            before: Json::Null,
+            parent_key: json!("s"),
+        };
+        let placed = vec![("y".to_owned(), vec![before]), ("x".to_owned(), vec![into])];
+        let out = place_by_anchors(items, &placed, &k, &present);
+        assert_eq!(keys(&out), ["s", "y", "m", "x"]);
+        assert_eq!(out[1]["parent_key"], json!("s"));
+        assert_eq!(out[3]["parent_key"], json!("s"));
+        // Anchor ke kunci yang tidak ada: tidak dipindah.
+        let gone = Attempt {
+            after: json!("hilang"),
+            before: Json::Null,
+            parent_key: Json::Null,
+        };
+        let items = vec![item(json!({"k": "a"})), item(json!({"k": "b"}))];
+        let out = place_by_anchors(items, &[("a".to_owned(), vec![gone])], &k, &present);
+        assert_eq!(keys(&out), ["a", "b"]);
     }
 }
