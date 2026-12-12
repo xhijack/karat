@@ -380,8 +380,14 @@ async fn workspace_roles(ctx: &mut Ctx) -> FrappeResult<HashMap<String, Vec<Stri
     Ok(out)
 }
 
+/// Memo per request `frappe.db.get_value("Module Def", module, "app_name", cache=True)`: `Database.value_cache`
+/// (`database/database.py` 126, 659, 726) hidup selama objek `frappe.db` request, jadi boot membaca `Module Def`
+/// sekali per modul (komentar upstream `get_module_placement`: "boot asks it once per module"; review G2 A-5).
+#[derive(Default)]
+struct ModuleAppMemo(std::collections::HashMap<String, Option<String>>);
+
 /// `utils/modules.py:get_module_placement(module)`: app dari `modules.txt` (`frappe.local.module_app`), lalu
-/// `Module Def.app_name`, lalu None.
+/// `Module Def.app_name` (memo per request, [`ModuleAppMemo`]), lalu None.
 pub async fn module_placement(ctx: &mut Ctx, module: &str) -> FrappeResult<Option<String>> {
     if let Some(paths) = karat_http::ServerPaths::of(ctx) {
         let apps = paths.apps.clone();
@@ -390,7 +396,10 @@ pub async fn module_placement(ctx: &mut Ctx, module: &str) -> FrappeResult<Optio
             return Ok(Some(app));
         }
     }
-    Ok(karat_db::sql(
+    if let Some(hit) = ctx.ext.get::<ModuleAppMemo>().and_then(|m| m.0.get(module)) {
+        return Ok(hit.clone());
+    }
+    let app = karat_db::sql(
         &mut ctx.db,
         "SELECT `app_name` FROM `tabModule Def` WHERE `name` = ? LIMIT 1",
         &[Value::from(module)],
@@ -398,7 +407,18 @@ pub async fn module_placement(ctx: &mut Ctx, module: &str) -> FrappeResult<Optio
     .await?
     .first()
     .and_then(|r| r.get("app_name").map(py_str))
-    .filter(|s| !s.is_empty()))
+    .filter(|s| !s.is_empty());
+    match ctx.ext.get_mut::<ModuleAppMemo>() {
+        Some(m) => {
+            m.0.insert(module.to_owned(), app.clone());
+        }
+        None => {
+            let mut m = ModuleAppMemo::default();
+            m.0.insert(module.to_owned(), app.clone());
+            ctx.ext.insert(m);
+        }
+    }
+    Ok(app)
 }
 
 /// Dokumen Workspace untuk `Workspace(page)` (`get_cached_doc`, atau `get_doc` + `apply_customization`): None

@@ -201,6 +201,65 @@ async fn is_item_allowed_per_jenis() {
 /// jumlah query tidak tumbuh dengan jumlah halaman. Sisa yang per item hanya `get_shown_customization` (4 query per
 /// Custom Workspace, bukan per halaman). Sebelum perbaikan: ±10 query per halaman (`get_doc` induk + 7 child table,
 /// `blocked_modules`, `Custom Role`).
+/// Review G2 A-5: workspace bermodul kustom (`Module Def` di luar `modules.txt`) tidak menambah satu query
+/// `Module Def` per halaman; `get_module_placement` memakai `get_value(cache=True)` (sekali per modul per request).
+/// Satu workspace bermodul kustom vs semua workspace bermodul kustom lain: jumlah query sama.
+#[tokio::test]
+async fn get_workspaces_modul_kustom_tanpa_query_per_halaman() {
+    let Some(mut ctx) = ctx("Administrator").await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    NavCtx::new(&ctx).workspaces(&mut ctx).await.unwrap();
+    for m in ["ZZ Mod A", "ZZ Mod B"] {
+        karat_db::sql(
+            &mut ctx.db,
+            "INSERT INTO `tabModule Def` (`name`, `module_name`, `custom`, `app_name`) VALUES (?, ?, 1, 'karat_fixtures')",
+            &[m.into(), m.into()],
+        )
+        .await
+        .unwrap();
+    }
+    let measure = async |ctx: &mut Ctx, sql: &str| {
+        karat_db::sql(&mut ctx.db, sql, &[]).await.unwrap();
+        let counter = karat_db::QueryCounter::new();
+        let mut nav = NavCtx::new(ctx);
+        ctx.db.start_recording();
+        let w = counter
+            .clone()
+            .scope(async { nav.workspaces(ctx).await.unwrap() })
+            .await;
+        let module_def = ctx
+            .db
+            .stop_recording()
+            .into_iter()
+            .filter(|e| {
+                matches!(e, karat_core::tx::TxEvent::Statement { sql, .. } if sql.contains("`tabModule Def`"))
+            })
+            .count();
+        (counter.get(), module_def, w.pages.len())
+    };
+    let one = measure(
+        &mut ctx,
+        "UPDATE `tabWorkspace` SET `module` = 'ZZ Mod A' WHERE `name` = 'Build'",
+    )
+    .await;
+    let all = measure(
+        &mut ctx,
+        "UPDATE `tabWorkspace` SET `module` = 'ZZ Mod B' WHERE `public` = 1",
+    )
+    .await;
+    ctx.db.rollback_and_chain().await.unwrap();
+    eprintln!("satu modul kustom {one:?}, semua {all:?}");
+    assert!(all.2 >= 10, "{all:?}");
+    assert_eq!(one.1, 1, "Module Def dibaca sekali: {one:?}");
+    assert_eq!(all.1, 1, "Module Def dibaca sekali per modul: {all:?}");
+    assert_eq!(
+        one.0, all.0,
+        "jumlah query tumbuh dengan jumlah workspace: {one:?} vs {all:?}"
+    );
+}
+
 #[tokio::test]
 async fn get_workspaces_tanpa_query_per_halaman() {
     for (_, user) in USERS {
