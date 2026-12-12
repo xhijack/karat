@@ -633,7 +633,10 @@ Agen paralel M4 memakai oracle yang sama (docs/m4/plan.md M4-D4, M4-D21; tahap S
   Address; Single dikecualikan). Skenario `isolation: shared` ber-milestone M4 ke atas yang menyisip langsung ke
   DocType di daftar itu (`POST /api/resource/<DT>`, `POST /api/v2/document/<DT>`, `frappe.client.insert`/`insert_many`,
   `savedocs` dokumen baru) ditolak `--check`; skenario sebelum M4 dicetak sebagai warisan (ke oracle hanya dalam
-  pemulihan). Bentuk sisip lain ditangkap penjaga counter.
+  pemulihan). Sejak G1-fix (review G1 B-5) aturan warisan itu ditegakkan saat run: bila oracle hidup ikut run (oracle
+  vs Karat atau self-check oracle) dan `DIFFTEST_RESTORE` bukan `all`, skenario warisan dilaporkan `TIDAK-DIJALANKAN:
+  menyisip ke DocType ber-counter (M4-D21 d) di oracle hidup yang tidak dipulihkan` tanpa request apa pun (gagal, sama
+  dengan `isolation: reset` tanpa pemulihan). Bentuk sisip lain ditangkap penjaga counter.
 
 ## db_check
 

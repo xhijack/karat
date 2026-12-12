@@ -611,6 +611,12 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
             opts.encryption_key = sides.karat_site_value("encryption_key");
         }
     }
+    // Review G1 B-5: skenario shared warisan yang menyisip ke DocType ber-counter tidak dikirim ke oracle hidup yang
+    // tidak dipulihkan run ini (sama dengan `isolation: reset`); daftar dari `guard::deny_check` di atas.
+    let restore_all = std::env::var("DIFFTEST_RESTORE").is_ok_and(|v| v == "all");
+    if !karat_self && !restore_all {
+        opts.counter_refuse = deny_rep.legacy_rels.iter().cloned().collect();
+    }
     let mut runner = Runner::with_options(cfg, opts);
     let mut ok = true;
 

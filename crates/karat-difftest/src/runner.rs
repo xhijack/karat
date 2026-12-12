@@ -258,6 +258,10 @@ pub struct Options {
     pub fs: [Option<FsSource>; 2],
     /// Atribusi log D-4 Karat per langkah (H5, `--karat-log`); `None` = mati.
     pub karat_log: Option<KaratLog>,
+    /// `Loaded::rel` skenario shared warisan yang menyisip ke DocType ber-counter (`guard::DenyReport::legacy_rels`,
+    /// M4-D21 d). Diisi `main.rs` hanya bila oracle hidup ikut run dan tidak dipulihkan (`DIFFTEST_RESTORE` bukan
+    /// `all`); skenario ini lalu `TIDAK-DIJALANKAN` seperti `isolation: reset` tanpa pemulihan (review G1 B-5).
+    pub counter_refuse: std::collections::BTreeSet<String>,
 }
 
 impl Options {
@@ -291,6 +295,7 @@ impl Options {
             jobs_settle: DEFAULT_JOBS_SETTLE,
             fs: [None, None],
             karat_log: None,
+            counter_refuse: Default::default(),
         }
     }
 }
@@ -698,6 +703,16 @@ impl Runner {
             setup_error: None,
             steps: Vec::new(),
         };
+        if self.opts.counter_refuse.contains(&l.rel) {
+            // Review G1 B-5: menyisip ke DocType ber-counter (M4-D21 d) menggeser counter oracle hidup; penjaga counter
+            // baru mendeteksinya sesudah terjadi. Dilaporkan gagal, tanpa request apa pun.
+            report.setup_error = Some(
+                "TIDAK-DIJALANKAN: menyisip ke DocType ber-counter (M4-D21 d) di oracle hidup yang tidak dipulihkan; \
+                 butuh DIFFTEST_RESTORE=all"
+                    .to_owned(),
+            );
+            return report;
+        }
         let reset = sc.isolation() == Isolation::Reset;
         if reset && let Err(why) = self.reset_ready() {
             // H8: tanpa pemulihan, skenario tidak boleh menyentuh counter bersama oracle hidup. Dilaporkan sebagai
@@ -2397,6 +2412,7 @@ steps:
             jobs_settle: Duration::from_millis(200),
             fs: [None, None],
             karat_log: None,
+            counter_refuse: Default::default(),
         }
     }
 
@@ -3090,6 +3106,16 @@ steps:
     expect_same: [status, body]
 "#;
 
+    /// Skenario shared warisan (M3) yang menyisip ke DocType ber-counter (KT Series), untuk uji `counter_refuse`.
+    const SHARED_COUNTER_YAML: &str = r#"
+name: write/naming/x
+milestone: M3
+steps:
+  - name: a
+    request: { method: POST, path: /api/resource/KT%20Series }
+    expect_same: [status, body]
+"#;
+
     /// Server "counter": tiap POST menaikkan counter bersama dan mengembalikan namanya; dicatat di `log`.
     fn counter_server(
         label: &'static str,
@@ -3187,6 +3213,48 @@ steps:
         );
         assert!(log.lock().unwrap().is_empty());
         assert_eq!(n.load(SeqCst), 7);
+    }
+
+    /// Review G1 B-5: skenario shared warisan yang menyisip ke DocType ber-counter ditolak sebelum request apa pun bila
+    /// `counter_refuse` memuatnya (oracle hidup tanpa pemulihan); skenario lain tetap jalan.
+    #[tokio::test]
+    async fn counter_legacy_refused_without_oracle_restore() {
+        let n = Arc::new(AtomicU64::new(7));
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let mut opts = test_opts(None, None);
+        opts.counter_refuse.insert("write/naming/x".to_owned());
+        let (_, r) = run_with(
+            counter_server("A", n.clone(), log.clone()),
+            counter_server("B", n.clone(), log.clone()),
+            "write/naming/x",
+            SHARED_COUNTER_YAML,
+            false,
+            opts.clone(),
+        )
+        .await;
+        assert!(r.failed());
+        assert!(r.steps.is_empty());
+        assert_eq!(
+            r.setup_error.as_deref(),
+            Some(
+                "TIDAK-DIJALANKAN: menyisip ke DocType ber-counter (M4-D21 d) di oracle hidup yang tidak dipulihkan; \
+                 butuh DIFFTEST_RESTORE=all"
+            )
+        );
+        assert!(log.lock().unwrap().is_empty());
+        assert_eq!(n.load(SeqCst), 7);
+        // Skenario lain (rel berbeda) tetap dijalankan.
+        let (_, r) = run_with(
+            counter_server("A", n.clone(), log.clone()),
+            counter_server("B", n.clone(), log.clone()),
+            "write/naming/y",
+            SHARED_COUNTER_YAML,
+            false,
+            opts,
+        )
+        .await;
+        assert!(r.setup_error.is_none(), "{:?}", r.setup_error);
+        assert!(!log.lock().unwrap().is_empty());
     }
 
     /// L7-04: nilai `capture` ber-`secret` dikumpulkan per sisi untuk dbdiff penuh dan dibuang saat reset sisi itu.

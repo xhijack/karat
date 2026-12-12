@@ -758,6 +758,9 @@ pub struct DenyReport {
     pub problems: Vec<String>,
     /// Skenario sebelum M4 yang menyisip ke DocType ber-counter (catatan; hanya ke oracle dalam pemulihan).
     pub legacy: Vec<String>,
+    /// `Loaded::rel` skenario `legacy`: runner menolaknya (`TIDAK-DIJALANKAN`) bila sisi oracle hidup tidak dipulihkan
+    /// run itu (review G1 B-5, `Options::counter_refuse`).
+    pub legacy_rels: Vec<String>,
 }
 
 /// Cek daftar tolak untuk skenario `isolation: shared` (bawaan). Skenario di bawah [`DENY_FROM_MILESTONE`] dicatat
@@ -807,6 +810,7 @@ pub fn deny_check(loaded: &[Loaded], deny: &DenyList) -> DenyReport {
         } else {
             rep.legacy
                 .push(format!("{} ({} langkah)", l.rel, hits.len()));
+            rep.legacy_rels.push(l.rel.clone());
         }
     }
     rep
