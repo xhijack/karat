@@ -1,0 +1,153 @@
+# Penyajian berkas privat `/private/files/**` (FR-API-6, M4-D9, S11; files.md 2.6): `frappe/app.py:application` ->
+# `utils/response.py:download_private_file` (294-307: Guest `Forbidden`, `core/doctype/file/utils.py:find_file_by_url`
+# dengan `form_dict.fid`, `File.is_downloadable` = hook `file.py:has_permission`, `make_access_log`) lalu
+# `send_private_file` cabang X-Accel (327-345). nginx oracle melayani `X-Accel-Redirect` dari
+# `location ~ ^/protected/(.*) { internal; try_files /<site>/$1 =404; }`: header upstream ber-`redirect`
+# (`Content-Type`, `Cache-Control`, `Accept-Ranges`, `Set-Cookie`) ditambah header statis nginx (ETag, Last-Modified,
+# Range 206/416, 304, 412) dan `Accept-Ranges` kedua pada 200. Berkas seed v4 (`fixtures/files.tar`, mtime 0 di kedua
+# sisi): `kt4-limited.txt` milik user_limited, `kt4-admin-only.txt` milik Administrator tanpa lampiran,
+# `kt4-private.txt` terlampir ke KT Attach `kt4-attach-1` (`simple` = `kt-simple-seed-1`), `kt4-restricted.txt`
+# terlampir ke KT Restricted (hanya System Manager). Hanya baca: tanpa dokumen baru; Access Log masuk antrean Redis
+# `insert_queue_for_Access Log` di masing-masing sisi (bukan DB, scheduler mati, S-MISC-04).
+name: read/file/private_serve
+milestone: M4
+vars:
+  limited: "token ktlimitedkey001:ktlimitedsec001"
+  perm: "token ktpermkey000001:ktpermsec000001"
+steps:
+  - name: pemilik membuka berkas privat
+    request: { method: GET, path: /private/files/kt4-limited.txt, headers: { Authorization: "${limited}" } }
+    expect_same:
+      - status
+      - raw
+      - headers.content-type
+      - headers.content-length
+      - headers.content-disposition
+      - headers.etag
+      - headers.last-modified
+      - headers.cache-control
+      - headers.accept-ranges
+      - headers.set-cookie
+      - headers.www-authenticate
+      - headers.x-accel-redirect
+      - headers.x-frame-options
+      - headers.x-content-type-options
+
+  - name: HEAD berkas privat
+    request: { method: HEAD, path: /private/files/kt4-limited.txt, headers: { Authorization: "${limited}" } }
+    expect_same: [status, headers.content-type, headers.content-length, headers.etag, headers.accept-ranges, headers.cache-control]
+
+  - name: POST dijawab berkas (internal redirect nginx menjadi GET)
+    request: { method: POST, path: /private/files/kt4-limited.txt, headers: { Authorization: "${limited}" } }
+    expect_same: [status, raw, headers.content-type, headers.accept-ranges, headers.cache-control]
+
+  - name: DELETE dijawab berkas
+    request: { method: DELETE, path: /private/files/kt4-limited.txt, headers: { Authorization: "${limited}" } }
+    expect_same: [status, raw, headers.content-type]
+
+  - name: Range sebagian 206
+    request:
+      method: GET
+      path: /private/files/kt4-limited.txt
+      headers: { Authorization: "${limited}", Range: "bytes=0-3" }
+    expect_same: [status, raw, headers.content-type, headers.content-length, headers.content-range, headers.accept-ranges, headers.cache-control, headers.set-cookie]
+
+  - name: Range tidak terpenuhi 416 tetap membawa Cache-Control dan cookie
+    request:
+      method: GET
+      path: /private/files/kt4-limited.txt
+      headers: { Authorization: "${limited}", Range: "bytes=100-" }
+    expect_same: [status, raw, headers.content-type, headers.content-range, headers.accept-ranges, headers.cache-control, headers.set-cookie]
+
+  - name: If-Modified-Since persis 304
+    request:
+      method: GET
+      path: /private/files/kt4-limited.txt
+      headers: { Authorization: "${limited}", If-Modified-Since: "Thu, 01 Jan 1970 00:00:00 GMT" }
+    expect_same: [status, raw, headers.content-type, headers.etag, headers.last-modified, headers.accept-ranges, headers.cache-control, headers.set-cookie]
+
+  - name: If-Match tidak cocok 412 tanpa header upstream
+    request:
+      method: GET
+      path: /private/files/kt4-limited.txt
+      headers: { Authorization: "${limited}", If-Match: '"zz"' }
+    expect_same: [status, raw, headers.content-type, headers.cache-control, headers.set-cookie]
+
+  - name: fid benar
+    request: { method: GET, path: /private/files/kt4-limited.txt, query: { fid: kt4-file-limited } }
+    expect_same: [status, raw, headers.content-type]
+
+  - name: fid salah 403
+    request: { method: GET, path: /private/files/kt4-limited.txt, query: { fid: kt4-file-admin-only } }
+    expect_same: [status, raw, headers.content-type, headers.cache-control]
+
+  - name: berkas privat Administrator tanpa lampiran 403 no-store
+    request: { method: GET, path: /private/files/kt4-admin-only.txt, headers: { Authorization: "${limited}" } }
+    expect_same: [status, raw, headers.content-type, headers.cache-control, headers.www-authenticate, headers.set-cookie, headers.accept-ranges]
+
+  - name: berkas terlampir ke dokumen yang terbaca
+    request: { method: GET, path: /private/files/kt4-private.txt, headers: { Authorization: "${limited}" } }
+    expect_same: [status, raw, headers.content-type]
+
+  - name: berkas terlampir ke KT Restricted 403
+    request: { method: GET, path: /private/files/kt4-restricted.txt, headers: { Authorization: "${limited}" } }
+    expect_same: [status, raw, headers.cache-control]
+
+  - name: user lain tidak bisa membuka berkas privat milik user_limited
+    request:
+      method: GET
+      path: /private/files/kt4-limited.txt
+      headers: { Authorization: "${perm}" }
+    expect_same: [status, raw, headers.content-type, headers.cache-control, headers.www-authenticate]
+
+  - name: user_perm membuka lampiran KT Attach dalam User Permission-nya
+    request:
+      method: GET
+      path: /private/files/kt4-private.txt
+      headers: { Authorization: "${perm}" }
+    expect_same: [status, raw]
+
+  - name: Guest 403 untuk berkas privat
+    request:
+      method: GET
+      path: /private/files/kt4-limited.txt
+      headers: { Cookie: "" }
+    expect_same: [status, raw, headers.content-type, headers.cache-control, headers.www-authenticate, headers.set-cookie]
+
+  - name: Guest HEAD 403
+    request:
+      method: HEAD
+      path: /private/files/kt4-admin-only.txt
+      headers: { Cookie: "" }
+    expect_same: [status, headers.content-type, headers.cache-control]
+
+  - name: berkas privat tanpa File 403
+    request: { method: GET, path: /private/files/research-m4-s11-tidak-ada.txt, headers: { Authorization: "${limited}" } }
+    expect_same: [status, raw, headers.cache-control]
+
+  - name: berkas publik lewat /private/files 403
+    request: { method: GET, path: /private/files/kt4-public.txt, headers: { Authorization: "${limited}" } }
+    expect_same: [status, raw]
+
+  - name: varian huruf besar cocok di DB tetapi berkas disk tidak ada 404 nginx
+    request: { method: GET, path: /private/files/KT4-LIMITED.txt, headers: { Authorization: "${limited}" } }
+    expect_same: [status, raw, headers.content-type, headers.cache-control, headers.set-cookie, headers.accept-ranges]
+
+  - name: spasi akhir cocok di DB tetapi berkas disk tidak ada 404 nginx
+    request: { method: GET, path: /private/files/kt4-limited.txt%20, headers: { Authorization: "${limited}" } }
+    expect_same: [status, raw, headers.cache-control]
+
+  - name: berkas publik lewat /files (nginx)
+    request:
+      method: GET
+      path: /files/kt4-public.txt
+      headers: { Cookie: "" }
+    expect_same: [status, raw, headers.content-type, headers.etag, headers.last-modified, headers.accept-ranges, headers.cache-control, headers.set-cookie]
+
+  - name: berkas publik hilang 404 NotFoundPage
+    request:
+      method: GET
+      path: /files/research-m4-s11-tidak-ada.txt
+      query: { x: "1" }
+      headers: { Cookie: "", Accept: "text/html" }
+    expect_same: [status, raw, headers.content-type, headers.x-page-name, headers.cache-control]

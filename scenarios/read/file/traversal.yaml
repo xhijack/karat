@@ -1,0 +1,112 @@
+# Keamanan penyajian berkas (FR-API-6, M4-D9, S11): traversal path ke `/files` dan `/private/files` di oracle dan
+# Karat. nginx menormalkan URI (`ngx_http_parse_complex_uri`: decode `%XX`, `merge_slashes`, `.`/`..`; melewati root
+# = 400) hanya untuk pemilihan location dan `try_files`; Frappe menerima URI mentah (`proxy_pass` tanpa URI) yang
+# di-decode Werkzeug. `download_private_file` (`utils/response.py:294-307`) hanya menyajikan path yang cocok dengan
+# `file_url` sebuah File yang lolos izin (`core/doctype/file/utils.py:find_file_by_url`), jadi `..`, `%2e%2e`,
+# `%2f`, encode ganda, backslash, dan path absolut tidak pernah membaca berkas di luar `private/files`
+# (`site_config.json` site), dan Guest selalu 403. `handler.py:download_file` sama (PermissionError).
+name: read/file/traversal
+milestone: M4
+vars:
+  limited: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: privat dot-dot ter-encode
+    request: { method: GET, path: /private/files/%2e%2e/%2e%2e/site_config.json, headers: { Authorization: "${limited}" } }
+    expect_same: [status, raw, headers.content-type, headers.cache-control]
+
+  - name: privat garis miring ter-encode
+    request: { method: GET, path: /private/files/..%2f..%2fsite_config.json, headers: { Authorization: "${limited}" } }
+    expect_same: [status, raw, headers.content-type]
+
+  - name: privat encode ganda
+    request: { method: GET, path: /private/files/%252e%252e/%252e%252e/site_config.json, headers: { Authorization: "${limited}" } }
+    expect_same: [status, raw]
+
+  - name: privat backslash
+    request: { method: GET, path: /private/files/..%5c..%5csite_config.json, headers: { Authorization: "${limited}" } }
+    expect_same: [status, raw]
+
+  - name: privat path absolut
+    request: { method: GET, path: /private/files//etc/passwd, headers: { Authorization: "${limited}" } }
+    expect_same: [status, raw]
+
+  - name: privat dot-dot mentah ke berkas publik dinormalkan nginx ke /private/files
+    request: { method: GET, path: /private/files/../files/kt4-public.txt, headers: { Authorization: "${limited}" } }
+    expect_same: [status, raw]
+
+  - name: privat dot-dot di depan nama berkas milik sendiri
+    request: { method: GET, path: /private/files/%2e%2e/kt4-limited.txt, headers: { Authorization: "${limited}" } }
+    expect_same: [status, raw]
+
+  - name: fid berisi path
+    request: { method: GET, path: /private/files/kt4-limited.txt, query: { fid: ../../site_config.json } }
+    expect_same: [status, raw]
+
+  - name: Guest dot-dot ter-encode
+    request:
+      method: GET
+      path: /private/files/%2e%2e/%2e%2e/site_config.json
+      headers: { Cookie: "" }
+    expect_same: [status, raw, headers.cache-control]
+
+  - name: publik dot-dot ke site_config.json dijawab 404 website
+    request:
+      method: GET
+      path: /files/../site_config.json
+      query: { x: "1" }
+      headers: { Cookie: "", Accept: "text/html" }
+    expect_same: [status, raw, headers.x-page-name]
+
+  - name: publik dot-dot melewati root 400 nginx
+    request:
+      method: GET
+      path: /files/%2e%2e/%2e%2e/site_config.json
+      headers: { Cookie: "" }
+    expect_same: [status, raw, headers.content-type]
+
+  - name: publik garis miring ter-encode melewati root 400 nginx
+    request:
+      method: GET
+      path: /files/..%2f..%2fsite_config.json
+      headers: { Cookie: "" }
+    expect_same: [status, raw]
+
+  - name: publik encode ganda 404 website
+    request:
+      method: GET
+      path: /files/%252e%252e/site_config.json
+      query: { x: "1" }
+      headers: { Cookie: "", Accept: "text/html" }
+    expect_same: [status, raw, headers.x-page-name]
+
+  - name: publik path absolut 404 website
+    request:
+      method: GET
+      path: /files//etc/passwd
+      query: { x: "1" }
+      headers: { Cookie: "", Accept: "text/html" }
+    expect_same: [status, raw, headers.x-page-name]
+
+  - name: publik dot-dot ke berkas privat 404 website
+    request:
+      method: GET
+      path: /files/../private/files/kt4-limited.txt
+      query: { x: "1" }
+      headers: { Cookie: "", Accept: "text/html" }
+    expect_same: [status, raw, headers.x-page-name]
+
+  - name: download_file dengan dot-dot 403
+    request:
+      method: GET
+      path: /api/method/download_file
+      query: { file_url: /private/files/../../site_config.json }
+      headers: { Authorization: "${limited}" }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: download_file path absolut 403
+    request:
+      method: GET
+      path: /api/method/download_file
+      query: { file_url: /etc/passwd }
+      headers: { Authorization: "${limited}" }
+    expect_same: [status, body.exc_type]
