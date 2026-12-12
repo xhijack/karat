@@ -51,6 +51,13 @@ controller File (`SPEC.md:410`), dan penghapusan stub M1. Ditambah sisa 22 butir
   untuk Custom Icon S6b, DEV-40, perbaikan G1-fix (normalizer nama hash dbdiff penuh dan cookie jar harness),
   penyerahan S-AUTH-14/S-DESK-05 (e) dan S-DOC-18 ke S14, serta `owners.tsv` gelombang 2. Keputusan itu berlaku sebagai
   bagian rencana ini untuk butir yang disebut; isi bagian lain dokumen ini tidak diubah.
+- **12 Des 2026, sesudah G2**: keputusan orchestrator K-G2-10 sampai K-G2-13 dicatat di [decisions.md](decisions.md)
+  bagian "Keputusan orchestrator sesudah G2 (12 Des 2026)": `e2e-karat` paralel dengan `difftest` di `scripts/ci.sh`
+  dan waktu tunggu realtime yang hanya boleh dipendekkan dengan bukti (G2-fix, run pembanding G3; M4-D3), batas waktu
+  B11 (3 jam dinding atau ±800 baris produksi Rust, didahului profil), `--check` fatal untuk langkah realtime oleh G3
+  (K-G2-6 dipersempit), serta temuan review G2 di path gelombang 1–2 untuk G2-fix dengan P4 S13 dibawa ke M7.
+  `owners.tsv` diregenerasi untuk gelombang 3, G2-fix, dan G3 (bagian "Perubahan keputusan" decisions.md). Keputusan
+  itu berlaku sebagai bagian rencana ini untuk butir yang disebut; isi bagian lain dokumen ini tidak diubah.
 
 Acceptance M4 yang dikejar:
 

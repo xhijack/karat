@@ -229,10 +229,25 @@ yang disebut.
 | K-G2-3 | `ace-builds` 404 di Karat: `scripts/karat-env.sh` menyalin hanya path `node_modules` yang dirujuk `frappe/public/**` (M4-D9). Uji drift daftar izin dan DEV-39 (paket lain 404) tetap milik S11 | handoff-s08.md "Isu terbuka" | G2, S11 |
 | K-G2-4 | Urutan cek header `get_user_info` (tanpa `X-Frappe-Socket-Secret` menjawab `{}` tanpa menyentuh Redis) diberi nomor **DEV-41** | handoff-s12.md "Isu terbuka" | S12, G2 |
 | K-G2-5 | S-BOOT-30 (Custom Icon dengan subset DTD internal, M7 `SPEC.md:577`) dicatat di tabel [ADR 0003](../adr/0003-stub-m1-melewati-m4.md) | handoff-s06b.md | G2 |
-| K-G2-6 | 38 langkah realtime tanpa asersi per sisi (`require`/`expect_none`) dan `--check` yang fatal untuknya diserahkan ke **S15** (gelombang 3); G2 hanya mencatat daftarnya di handoff-wave2.md | handoff-g1fix.md "Isu terbuka" | S15 |
+| K-G2-6 | 38 langkah realtime tanpa asersi per sisi (`require`/`expect_none`) dan `--check` yang fatal untuknya diserahkan ke **S15** (gelombang 3); G2 hanya mencatat daftarnya di handoff-wave2.md. *Dipersempit sesudah G2 (K-G2-12): S15 menambah asersi pada 37 langkah (handoff-wave2.md bagian 8 butir 1; `write/file/upload_admin#2` sudah `require` sejak S10 `8dc4a57`), dan `--check` fatal dikerjakan G3* | handoff-g1fix.md "Isu terbuka" | S15 |
 | K-G2-7 | Skenario `write/file/settings_reset` (controller System Settings belum di-port) **ditunda ke M5** (port controller inti). Respons D-4 "simpan System Settings (controller Python)" (`guard.rs`, S-DOC-12) dicatat eksplisit di kolom "Dihapus di" S-DOC-12 dengan milestone M5 | handoff-s10.md "Isu terbuka" | S10, M5 |
 | K-G2-8 | `active_sessions`/My Settings (G5, S-DOC-16) menjadi butir keputusan laporan Gate 2 (S18), tidak dikerjakan G2 | handoff-s13.md "Isu terbuka" G5 | S18 |
 | K-G2-9 | Kunci Redis mentah `socketio_auth_secret` (tanpa prefix DB, sama dengan upstream) boleh dihapus G2 dari Redis Karat 6320 (`DEL` kunci itu saja, tanpa `FLUSHALL`). G2 mencatat di handoff-wave2.md apakah `flush_karat_redis` perlu menanganinya | handoff-s12.md "Isu terbuka" | G2, S15/harness |
+
+## Keputusan orchestrator sesudah G2 (12 Des 2026)
+
+Diputuskan orchestrator sesudah gerbang G2 (HEAD `6b84ef1`) atas proyeksi waktu CI dan isu terbuka
+[handoff-wave2.md](handoff-wave2.md) bagian 7, 8, dan 9, serta petunjuk B11 [handoff-b0.md](handoff-b0.md) bagian 5
+dan 6, lalu dicatat tahap Persiapan ORCH. Keputusan ini menjadi bagian rencana lewat entri "Riwayat revisi"
+[plan.md](plan.md) bertanggal 12 Des 2026 (sesudah G2). Seperti dua bagian sebelumnya, butir ini menggantikan teks
+M4-D* dan plan bagian 3.2 yang lebih lama untuk hal yang disebut.
+
+| ID | Keputusan | Rujukan | Terdampak |
+| --- | --- | --- | --- |
+| K-G2-10 | **Waktu CI** (M4-D3). Proyeksi G3/G4 ±2.350–2.600 dtk (39–43 menit) melewati anggaran 35 menit, jadi usulan G2 diterima. **G2-fix** mengubah `scripts/ci.sh` supaya tahap `e2e-karat` (DB `karat_dev`, port 8021/8023) berjalan paralel dengan `difftest` (`karat_difftest`, port 8022). Log dan status keduanya tetap terpisah, dan kegagalan salah satunya tetap menggagalkan CI. Waktu tunggu langkah realtime (`crates/karat-difftest/src/sio.rs`: `DEFAULT_SUBSCRIBE_GAP_MS` 400 ms, `DEFAULT_QUIET_MS` 500 ms) boleh dipendekkan **hanya tanpa melonggarkan**: wajib ada bukti latensi event terukur di kedua sisi, ditambah uji negatif bahwa event ekstra yang terlambat dalam batas lama tetap terdeteksi. **G3** menjalankan run pembanding dan mencatat kedua durasi. Bila jitter membuat langkah realtime flake, CI kembali serial. Bila sesudah itu masih > 35 menit, G3 melapor ke orchestrator. Tidak ada skenario yang dilewati | handoff-wave2.md bagian 7 (tabel durasi G1/G2, usulan 1 dan 2) | G2-fix, G3 |
+| K-G2-11 | **Batas waktu B11** (angka untuk K-G1-1): 3 jam dinding sejak S17 mulai mengerjakan B11 **atau** ±800 baris produksi Rust untuk B11, mana yang lebih dulu. Jam mulai dan selesai dicatat di `docs/m4/handoff-s17.md`. Langkah pertama B11 adalah instrumentasi/profil per tahap (span `tracing` dengan durasi), karena `perf` tidak tersedia. Bila profil tidak menemukan hotspot ≥ 15% CPU per request yang bisa diperbaiki, B11 dihentikan lebih awal dan alasannya dicatat. Sesudah batas, S17 lanjut ke B8 + B9, B7, lalu B5. Body respons tetap identik (md5) dengan oracle. Bila T1/T3 tetap < 3×, S17 melapor jujur dengan usulan E-20 (U7), sesuai K-G1-1 | handoff-b0.md bagian 5 (kandidat hotspot, sasaran terukur) dan bagian 6 butir 1; K-G1-1 | S17, G3 |
+| K-G2-12 | Sesudah S15 menuntaskan asersi 37 langkah realtime (K-G2-6), **agen G3** menjadikan `karat-difftest --check` fatal untuk langkah realtime tanpa `require`/`expect_none`. Pekerjaan ini bukan milik S15 dan bukan milik G2-fix | handoff-wave2.md bagian 8 butir 1; K-G2-6 | G3 (prasyarat: S15) |
+| K-G2-13 | Temuan review G2 di path kode gelombang 1–2 (boot, widget, Link/pencarian, controller File/upload, realtime, docinfo, harness, helper e2e) dikerjakan **G2-fix**, karena pemilik gelombang 2 sudah selesai. G2-fix memakai baris `G2-fix` di [owners.tsv](owners.tsv): `*` dengan satu pengecualian per pola positif tahap gelombang 3. Pesan galat `parse_json` (P4 S13: untuk masukan `not json`, orjson oracle menjawab `invalid literal: line 1 column 1 (char 0)`, sedangkan `karat-core/src/json.rs:orjson_error` menjawab `unexpected character: line 1 column 2 (char 1)`; hanya terlihat di jalur 500 `get_user_info_for_viewers`, tanpa skenario) **dibawa ke M7**, karena `json.rs` dipegang S17 untuk B11 | handoff-wave2.md bagian 8 butir 7 dan bagian 9; [handoff-s13.md](handoff-s13.md) "Permintaan ke ORCH dan tahap lain" P4 | G2-fix, S17, M7 |
 
 ## Perubahan keputusan
 
@@ -247,3 +262,29 @@ Diisi orchestrator bila user mengubah butir bagian 1 atau orchestrator mengubah 
   dihapus. Ditambahkan baris S5b, S6b, S8, S10, S12, dan S13 dari plan.md bagian 3.2, baris mod/registrasi file
   bersama plan.md bagian 9 (`nav/mod.rs`, `form/mod.rs`, `karat-doc/src/controller.rs`), G1-fix (`*` dengan satu
   pengecualian per pola tahap gelombang 2), dan G2. Terdampak: semua tahap gelombang 2, G1-fix, dan G2.
+- **12 Des 2026, sesudah G2 (M4-D22 c)**: [owners.tsv](owners.tsv) diregenerasi untuk gelombang 3 (`bc4537c`). Baris
+  S5b, S6b, S8, S10, S12, S13, G1-fix, dan G2 dihapus (terakhir dimuat `6b84ef1`). Ditambahkan:
+  - baris S9, S11, S14, S15, dan S17 dari plan.md bagian 3.2 butir "Pemilik", masing-masing dengan
+    `docs/m4/handoff-sNN.md`;
+  - baris file bersama plan.md bagian 9: registrasi controller (`karat-doc/src/controller.rs`) dan uji manifest
+    (`karat-doc/tests/core_controllers.rs`) untuk S9, serta target `bench` di `Makefile` untuk S17;
+  - baris keputusan sesudah plan: S9 `scenarios/desk/realtime/delete_items_progress.yaml` dan hunk cabang
+    S-QUERY-03/S-QUERY-09 `karat-db/src/query/exec.rs`; S15 asersi realtime K-G2-6; S17 path B11 (K-G1-1, K-G2-11);
+  - G2-fix (`*` dengan satu pengecualian per pola positif tahap gelombang 3, kecuali path yang dicakup baris `*`) dan
+    G3 (`*`).
+
+  `scripts/commit-own-test.sh` kasus 9 kini terikat ke tabel gelombang 3. Terdampak: semua tahap gelombang 3, G2-fix,
+  dan G3.
+- **12 Des 2026, sesudah G2 (K-G2-11)**: K-G1-1 kini berangka. B11 dibatasi 3 jam dinding atau ±800 baris produksi
+  Rust, didahului profil per tahap, dan dihentikan lebih awal bila tidak ada hotspot ≥ 15% CPU per request yang bisa
+  diperbaiki. Terdampak: S17, G3.
+- **12 Des 2026, sesudah G2 (K-G2-12)**: K-G2-6 dipersempit. S15 hanya menambah asersi pada 37 langkah (bukan 38:
+  `write/file/upload_admin#2` sudah `require`); `--check` fatal dikerjakan G3. Terdampak: S15, G3.
+- **12 Des 2026, sesudah G2 (K-G2-13)**: pesan galat `parse_json` (P4 S13) dibawa ke M7 (jalur hardening), tidak
+  dikerjakan G2-fix maupun S17. Terdampak: S17, M7.
+- **12 Des 2026, sesudah G2 (K-G2-10)**: tabel "Satu penulis per file bersama" plan.md bagian 9 bertambah satu penulis
+  sebelum S18: G2-fix untuk `scripts/ci.sh` (`e2e-karat` paralel dengan `difftest`) dan
+  `crates/karat-difftest/src/sio.rs` (waktu tunggu realtime). Terdampak: G2-fix, G3, S18.
+- **12 Des 2026, sesudah G2 (K-G2-9)**: `flush_karat_redis` tidak diubah. Kunci global `socketio_auth_secret` di Redis
+  Karat 6320 cukup di-`DEL` di pembersihan gerbang (handoff-wave2.md bagian 4), jadi butir harness K-G2-9 untuk S15
+  di handoff-wave2.md bagian 9 tidak perlu dikerjakan. Terdampak: S15, agen gerbang.
