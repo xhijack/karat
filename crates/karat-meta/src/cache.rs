@@ -9,11 +9,18 @@
 //!
 //! Pengisi L1 mengambil [`EpochStamp`] **sebelum** memuat dari DB ([`MetaCache::stamp`]); nilai yang dimuat
 //! selagi invalidasi tiba tidak disimpan ([`EpochMap::insert`]).
+//!
+//! B5 (NFR-2 memori, K-G1-1): form meta adalah meta yang sama dengan `doctype_meta::<dt>` ditambah baris `links`
+//! ber-`added` (`FormMeta.load_dashboard`) dan aset. Entri L1 form meta ([`FormEntry::Shared`]) tidak menyimpan pohon
+//! [`DocMeta`] kedua: ia memegang `Arc` meta biasa yang sama, baris `links` form, dan aset (`Arc`), lalu
+//! [`MetaCache::form`] merakit [`FormMeta`] baru per hit. Memori kasus terburuk M4 (`getdoctype` semua DocType)
+//! turun sebesar pohon meta kedua; biaya per hit satu salinan pohon meta sementara. Bila meta biasa di L1 bukan meta
+//! pembangun form (selain `links`), entri menyimpan form utuh ([`FormEntry::Full`]), seperti sebelum B5.
 
 use crate::error::MetaError;
-use crate::form::FormMeta;
+use crate::form::{Assets, FormMeta};
 use karat_core::cache::{CacheEpochs, CacheError, CacheKind, EpochMap, EpochStamp, Invalidation};
-use karat_core::{Ctx, DocMeta, FrappeError, Site, Value};
+use karat_core::{Ctx, DocMeta, FrappeError, MetaRow, Site, Value};
 use serde_json::Value as Json;
 use std::sync::Arc;
 
@@ -29,8 +36,8 @@ const DOCTYPE_CACHE_KEYS: [&str; 3] = ["last_modified", "linked_doctypes", "work
 pub(crate) struct MetaCache {
     /// `doctype_meta::<meta.name>`.
     meta: EpochMap<Arc<DocMeta>>,
-    /// `doctype_form_meta::<doctype yang diminta>`.
-    form: EpochMap<Arc<FormMeta>>,
+    /// `doctype_form_meta::<doctype yang diminta>` (B5: tanpa pohon meta kedua, [`FormEntry`]).
+    form: EpochMap<Arc<FormEntry>>,
     /// `is_table`: nama DocType `istable=1`.
     is_table: EpochMap<Arc<Vec<String>>>,
 }
@@ -64,10 +71,13 @@ impl MetaCache {
         self.meta.insert(epochs, stamp, meta.name.clone(), meta);
     }
 
+    /// Form meta ber-cache: [`FormEntry::Shared`] dirakit ulang (meta biasa + `links` form + aset bersama).
     pub(crate) fn form(&self, epochs: &CacheEpochs, doctype: &str) -> Option<Arc<FormMeta>> {
-        self.form.get(epochs, doctype)
+        Some(self.form.get(epochs, doctype)?.form())
     }
 
+    /// Simpan form meta. Bila meta biasa di L1 (`doctype_meta::<meta.name>`) sama dengan meta form kecuali `links`,
+    /// entri hanya merujuk meta itu (B5); selain itu form utuh disimpan.
     pub(crate) fn set_form(
         &self,
         epochs: &CacheEpochs,
@@ -75,7 +85,16 @@ impl MetaCache {
         doctype: &str,
         form: Arc<FormMeta>,
     ) {
-        self.form.insert(epochs, stamp, doctype.to_owned(), form);
+        let entry = match self.meta.get(epochs, &form.meta.name) {
+            Some(base) if same_except_links(&base, &form.meta) => FormEntry::Shared {
+                base,
+                links: Arc::new(form.meta.links.clone()),
+                assets: form.shared_assets().clone(),
+            },
+            _ => FormEntry::Full(form),
+        };
+        self.form
+            .insert(epochs, stamp, doctype.to_owned(), Arc::new(entry));
     }
 
     pub(crate) fn is_table(&self, epochs: &CacheEpochs) -> Option<Arc<Vec<String>>> {
@@ -107,6 +126,85 @@ impl MetaCache {
         }
         self.is_table.clear();
     }
+}
+
+/// Entri L1 form meta (B5).
+pub(crate) enum FormEntry {
+    /// Meta biasa yang sama dengan meta pembangun form kecuali `links`.
+    Shared {
+        base: Arc<DocMeta>,
+        /// Baris `links` form (ber-`added` dari `FormMeta.load_dashboard`).
+        links: Arc<Vec<MetaRow>>,
+        assets: Assets,
+    },
+    /// Form utuh (meta biasa di L1 berbeda atau tidak ada).
+    Full(Arc<FormMeta>),
+}
+
+impl FormEntry {
+    /// [`FormMeta`] entri ini. `Shared`: pohon meta baru dari `base` dengan `links` form; aset dibagi.
+    fn form(&self) -> Arc<FormMeta> {
+        match self {
+            FormEntry::Full(f) => f.clone(),
+            FormEntry::Shared {
+                base,
+                links,
+                assets,
+            } => {
+                // Daftar field lengkap (tanpa `..`): field DocMeta baru harus diputuskan di sini.
+                let DocMeta {
+                    name,
+                    attrs,
+                    fields,
+                    permissions,
+                    actions,
+                    links: _,
+                    states,
+                    extra_attrs,
+                    is_large_table,
+                    table_columns,
+                } = &**base;
+                let meta = DocMeta {
+                    name: name.clone(),
+                    attrs: attrs.clone(),
+                    fields: fields.clone(),
+                    permissions: permissions.clone(),
+                    actions: actions.clone(),
+                    links: (**links).clone(),
+                    states: states.clone(),
+                    extra_attrs: extra_attrs.clone(),
+                    is_large_table: *is_large_table,
+                    table_columns: table_columns.clone(),
+                };
+                Arc::new(FormMeta::from_shared(Arc::new(meta), assets.clone()))
+            }
+        }
+    }
+}
+
+/// `a` dan `b` sama kecuali `links` (daftar field lengkap, tanpa `..`).
+fn same_except_links(a: &DocMeta, b: &DocMeta) -> bool {
+    let DocMeta {
+        name,
+        attrs,
+        fields,
+        permissions,
+        actions,
+        links: _,
+        states,
+        extra_attrs,
+        is_large_table,
+        table_columns,
+    } = a;
+    *name == b.name
+        && *attrs == b.attrs
+        && *fields == b.fields
+        && *permissions == b.permissions
+        && *actions == b.actions
+        && *states == b.states
+        && *extra_attrs == b.extra_attrs
+        && *is_large_table == b.is_large_table
+        && *table_columns == b.table_columns
 }
 
 fn cache_err(e: CacheError) -> MetaError {
@@ -287,5 +385,178 @@ mod tests {
         assert!(c.is_table(&ep).is_none());
         c.clear(None);
         assert!(c.meta(&ep, "KT Parent").is_none());
+    }
+
+    /// Meta biasa dan meta form seperti `get_form_meta`: form = meta yang sama dengan `links` ber-`added`.
+    fn base_and_form() -> (Arc<DocMeta>, Arc<FormMeta>) {
+        let row = |doctype: &str, kv: &[(&str, Value)]| {
+            MetaRow::new(
+                doctype,
+                kv.iter()
+                    .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                    .collect(),
+            )
+        };
+        let mut m = DocMeta::new("KT Simple");
+        m.attrs.insert("name".into(), Value::from("KT Simple"));
+        m.attrs
+            .insert("module".into(), Value::from("Karat Fixtures"));
+        m.fields.push(row(
+            "DocField",
+            &[
+                ("fieldname", Value::from("title")),
+                ("permlevel", Value::Int(0)),
+            ],
+        ));
+        m.links.push(row(
+            "DocType Link",
+            &[
+                ("link_doctype", Value::from("KT Child")),
+                ("group", Value::Null),
+            ],
+        ));
+        let base = Arc::new(m.clone());
+        for l in &mut m.links {
+            l.values.insert("added".into(), Value::Int(1));
+        }
+        let assets = [
+            (
+                "__js",
+                crate::form::Asset::Str("frappe.ui.form.on(...)".into()),
+            ),
+            ("__assets_loaded", crate::form::Asset::Bool(true)),
+        ]
+        .into_iter()
+        .collect();
+        (base, Arc::new(FormMeta::from_parts(Arc::new(m), assets)))
+    }
+
+    /// B5: entri form meta merujuk meta biasa yang sama (tanpa pohon kedua) dan hasilnya sama persis dengan form yang
+    /// disimpan, termasuk `links` ber-`added` dan keluaran `as_dict`.
+    #[test]
+    fn form_meta_berbagi_meta_biasa() {
+        let ep = CacheEpochs::default();
+        let c = MetaCache::default();
+        let st = MetaCache::stamp(&ep);
+        let (base, form) = base_and_form();
+        c.set_meta(&ep, st, base.clone());
+        c.set_form(&ep, st, "KT Simple", form.clone());
+        match &*c.form.get(&ep, "KT Simple").unwrap() {
+            FormEntry::Shared {
+                base: b, assets, ..
+            } => {
+                assert!(Arc::ptr_eq(b, &base), "meta biasa dibagi");
+                assert!(Arc::ptr_eq(assets, form.shared_assets()), "aset dibagi");
+            }
+            FormEntry::Full(_) => panic!("form utuh padahal meta biasa sama"),
+        }
+        let got = c.form(&ep, "KT Simple").unwrap();
+        assert_eq!(*got, *form);
+        assert!(got.meta.links.iter().all(|l| l.get("added").is_some()));
+        assert!(base.links.iter().all(|l| l.get("added").is_none()));
+        assert_eq!(got.to_json(true, &[]), form.to_json(true, &[]));
+        assert_eq!(
+            got.to_json(false, &["title".into()]),
+            form.to_json(false, &["title".into()])
+        );
+        // Nama yang diminta beda huruf: key form = doctype yang diminta, meta biasa = meta.name.
+        c.set_form(&ep, st, "kt simple", form.clone());
+        assert_eq!(*c.form(&ep, "kt simple").unwrap(), *form);
+        // Epoch Meta naik: form ikut basi.
+        ep.bump(CacheKind::Meta);
+        assert!(c.form(&ep, "KT Simple").is_none());
+    }
+
+    /// B5: meta biasa di L1 tidak ada atau berbeda selain `links` (dimuat ulang sesudah DB berubah): form utuh disimpan.
+    #[test]
+    fn form_meta_utuh_bila_meta_biasa_beda() {
+        let ep = CacheEpochs::default();
+        let c = MetaCache::default();
+        let st = MetaCache::stamp(&ep);
+        let (base, form) = base_and_form();
+        c.set_form(&ep, st, "KT Simple", form.clone());
+        assert!(matches!(
+            &*c.form.get(&ep, "KT Simple").unwrap(),
+            FormEntry::Full(_)
+        ));
+        let mut other = (*base).clone();
+        other.attrs.insert("module".into(), Value::from("Lain"));
+        c.set_meta(&ep, st, Arc::new(other));
+        c.set_form(&ep, st, "KT Simple", form.clone());
+        let entry = c.form.get(&ep, "KT Simple").unwrap();
+        match &*entry {
+            FormEntry::Full(f) => assert!(Arc::ptr_eq(f, &form)),
+            FormEntry::Shared { .. } => panic!("meta biasa beda attrs"),
+        }
+        assert_eq!(*c.form(&ep, "KT Simple").unwrap(), *form);
+        assert!(same_except_links(&base, &form.meta));
+        assert!(!same_except_links(&base, &DocMeta::new("KT Simple")));
+    }
+
+    mod db {
+        #![allow(clippy::unwrap_used, clippy::expect_used)]
+        use super::super::*;
+        use karat_core::{RequestHead, SystemClock};
+        use std::path::PathBuf;
+
+        /// B5 terhadap DB pribadi (`KARAT_TEST_SITES`, butuh `var/apps`): `get_form_meta` menyimpan entri yang merujuk
+        /// meta biasa (tanpa pohon kedua) untuk DocType inti dan fixture, termasuk yang `links`-nya diberi `added`
+        /// (User), dan hit berikutnya sama persis dengan form yang dibangun.
+        #[tokio::test]
+        async fn get_form_meta_menyimpan_entri_bersama() {
+            let Ok(sites) = std::env::var("KARAT_TEST_SITES") else {
+                eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+                return;
+            };
+            let apps = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../var/apps");
+            if !apps.join("frappe/frappe/modules.txt").exists() {
+                eprintln!("var/apps tidak ada, dilewati");
+                return;
+            }
+            let sites = karat_db::Sites::new(PathBuf::from(sites));
+            let site = sites.get("karat.localhost").await.unwrap();
+            let ss = karat_db::singles::get_detached(&site, "System Settings")
+                .await
+                .unwrap();
+            let mut ctx = Ctx::new(
+                site.clone(),
+                RequestHead::for_test("GET", "/api/method/x", &[]),
+                Arc::new(SystemClock),
+                ss,
+            );
+            ctx.set_user("Administrator", Some("System User".into()));
+            ctx.ext
+                .insert(Arc::new(karat_perm::Bridge) as Arc<dyn karat_http::PermBridge>);
+            ctx.ext.insert(Arc::new(karat_http::ServerPaths {
+                apps: karat_core::AppFiles::new(apps),
+                assets: PathBuf::new(),
+                sites: PathBuf::new(),
+            }));
+            let cache = of(&site);
+            for dt in [
+                "User",
+                "KT Simple",
+                "KT Parent",
+                "KT Child",
+                "ToDo",
+                "DocType",
+            ] {
+                cache.clear(Some(dt));
+                let built = crate::get_form_meta(&mut ctx, dt).await.unwrap();
+                let entry = cache.form.get(&site.epochs, dt).expect("form disimpan");
+                let FormEntry::Shared { base, .. } = &*entry else {
+                    panic!("{dt}: form utuh, meta biasa tidak dibagi");
+                };
+                let meta = crate::get_meta(&mut ctx, dt).await.unwrap();
+                assert!(Arc::ptr_eq(base, &meta), "{dt}: meta biasa yang sama");
+                let hit = crate::get_form_meta(&mut ctx, dt).await.unwrap();
+                assert_eq!(*hit, *built, "{dt}");
+                assert_eq!(hit.to_json(true, &[]), built.to_json(true, &[]), "{dt}");
+            }
+            let user = crate::get_form_meta(&mut ctx, "User").await.unwrap();
+            assert!(!user.meta.links.is_empty());
+            assert!(user.meta.links.iter().all(|l| l.get("added").is_some()));
+            ctx.db.rollback_and_chain().await.unwrap();
+        }
     }
 }

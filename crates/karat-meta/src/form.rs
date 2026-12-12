@@ -57,18 +57,35 @@ impl Asset {
     }
 }
 
+/// Aset form dalam urutan set (dibagi antara entri L1 dan [`FormMeta`] yang dikembalikan, B5).
+pub(crate) type Assets = Arc<IndexMap<&'static str, Asset>>;
+
 /// Meta form satu DocType.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FormMeta {
     pub meta: Arc<DocMeta>,
-    /// Atribut aset dalam urutan set, diakhiri `__assets_loaded`.
-    assets: IndexMap<&'static str, Asset>,
+    /// Atribut aset dalam urutan set, diakhiri `__assets_loaded`. Di-`Arc` supaya entri L1 dan setiap
+    /// [`FormMeta`] yang dikembalikan cache memakai satu salinan (B5, `crate::cache`).
+    assets: Assets,
 }
 
 impl FormMeta {
     /// Form meta dari meta dan aset yang sudah jadi (uji).
     pub fn from_parts(meta: Arc<DocMeta>, assets: IndexMap<&'static str, Asset>) -> Self {
+        Self {
+            meta,
+            assets: Arc::new(assets),
+        }
+    }
+
+    /// Form meta dari meta dan aset bersama (entri L1, B5).
+    pub(crate) fn from_shared(meta: Arc<DocMeta>, assets: Assets) -> Self {
         Self { meta, assets }
+    }
+
+    /// Aset bersama (entri L1, B5).
+    pub(crate) fn shared_assets(&self) -> &Assets {
+        &self.assets
     }
 
     pub fn asset(&self, key: &str) -> Option<&Asset> {
@@ -79,7 +96,7 @@ impl FormMeta {
     /// ([`masked_fields`]).
     pub fn to_json(&self, no_nulls: bool, masked_fields: &[String]) -> Map<String, Json> {
         let mut out = self.meta.serialize_attrs(no_nulls);
-        for (k, a) in &self.assets {
+        for (k, a) in self.assets.iter() {
             match a {
                 Asset::Str(s) => {
                     out.insert((*k).to_owned(), Json::String(s.clone()));
@@ -146,10 +163,7 @@ pub async fn build(ctx: &mut Ctx, mut meta: DocMeta) -> Result<FormMeta, MetaErr
         load_kanban_column_fields(ctx, &meta, &mut assets).await?;
     }
     assets.insert("__assets_loaded", Asset::Bool(true));
-    Ok(FormMeta {
-        meta: Arc::new(meta),
-        assets,
-    })
+    Ok(FormMeta::from_parts(Arc::new(meta), assets))
 }
 
 /// AppFiles proses (`KARAT_APPS`) dari pipeline.
