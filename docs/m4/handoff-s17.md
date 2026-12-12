@@ -131,8 +131,10 @@ Lihat `docs/bench.md` bagian 6. Ringkas (A/B Karat saja, load host 2–14):
 | B5 CPU getdoctype hit | 1,26–1,34 ms | 1,42–1,46 ms |
 
 Run `bench.sh --polite` (`s17test-20261212T085959Z`, sesudah B11/B8/B9): T1 c = 8 5,21×, T3 c = 8 **1,65×**, T7 c = 1
-p99 14,42 vs 27,17 ms. Run polite sesudah B7/B5 tidak diulang, karena load host 8–14 sepanjang sesi agen lanjutan
-(penjaga beban tidak dimatikan); G3 mengukur ulang.
+p99 14,42 vs 27,17 ms. Run kedua sesudah B7/B5 (`s17-20261212T100121Z`, `docs/bench/s17-20261212T100121Z.tsv`, binary
+salinan `3174540` + titik panggil B7, load 2,2–3,9, penjaga tidak dimatikan): T1 c = 1 2,44×, c = 8 5,99×; T3 c = 8
+**1,74×**; T7 c = 1 2,52×, p99 8,85 vs 18,71 ms; memori M1 19,2 MB, idle 90,9 MB, M4 150,7 MB. Body semua titik
+identik. G3 mengukur ulang di slot sepi.
 
 ## Skenario
 

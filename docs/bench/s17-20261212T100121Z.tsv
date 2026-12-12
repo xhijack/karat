@@ -1,0 +1,34 @@
+# stamp: s17-20261212T100121Z
+# catatan S17: indikatif (mode sopan, satu putaran, gelombang 3, load 1 menit 2,2-3,9). Binary dibangun dari salinan git_rev di atas ditambah titik panggil B7 karat-auth/src/login.rs:login_manager -> user::get_user_info_cached (belum di HEAD, docs/m4/handoff-s17.md Permintaan butir 1); bukan angka resmi Gate 2.
+# git_rev: 31745406d027388ec6870938f0d6ee28f67609fb
+# binary_sha256: 4a3ca2451114f7434f95441638d243748596d7898deaf0898c7ab8a3dd6f8d56
+# topology: a (DB FRAPPE_DB_HOST=10.0.2.2 FRAPPE_DB_PORT=3306, Redis 127.0.0.1:6320 docker-proxy)
+# polite: 1
+# rounds: 1
+# duration: 5s
+# pool: 8
+point	c	side	n_runs	rps_median	rps_min	rps_max	ratio_k_o	p50_ms_median	p99_ms_median	p99_ms_of_median_run	p99_ratio_k_o	app_cpu_ms	mariadbd_cpu_ms	stack_cpu_ms	req_per_cpu_s	non2xx	errors	load1_median
+T1	1	oracle	1	271.00	271.00	271.00	2.44	3.47	5.86	5.86	0.66	3.05	0.44	3.95	252.99	0	0	1.73
+T1	1	karat	1	659.99	659.99	659.99	2.44	1.24	3.85	3.85	0.66	1.02	0.26	1.74	574.09	0	0	2.17
+T1	8	oracle	1	674.34	674.34	674.34	5.99	11.38	21.59	21.59	0.16	3.70	0.46	4.63	216.20	0	0	2.16
+T1	8	karat	1	4041.90	4041.90	4041.90	5.99	1.88	3.45	3.45	0.16	0.79	0.22	1.21	827.03	0	0	2.39
+T3	8	oracle	1	118.01	118.01	118.01	1.74	64.41	128.16	128.16	0.42	18.36	3.10	22.90	43.66	0	0	2.77
+T3	8	karat	1	205.78	205.78	205.78	1.74	38.18	54.03	54.03	0.42	27.00	2.76	30.41	32.89	0	0	2.87
+T7	1	oracle	1	85.54	85.54	85.54	2.52	11.01	18.71	18.71	0.47	8.01	3.44	12.05	82.95	0	0	3.48
+T7	1	karat	1	215.19	215.19	215.19	2.52	4.35	8.85	8.85	0.47	1.64	2.94	4.87	205.34	0	0	3.13
+T7	8	oracle	1	246.24	246.24	246.24	4.52	30.93	59.52	59.52	0.20	9.17	3.56	13.26	75.44	0	0	3.27
+T7	8	karat	1	1113.52	1113.52	1113.52	4.52	6.90	11.67	11.67	0.20	1.51	3.28	5.00	200.04	0	0	3.87
+
+# memori	point	proc	pid	vmrss_kb	vmhwm_kb	rssanon_kb	vmswap_kb	note
+mem	M1	karat	1562559	19192	19192	2480	0	baru start + ping
+mem	M1	gunicorn	1413095	6892	106112	5840	73576	sebelum titik
+mem	M1	gunicorn	1413413	204524	385900	194960	125048	sebelum titik
+mem	M1	gunicorn	1413414	196108	352476	186436	107832	sebelum titik
+mem	M1	gunicorn	1414221	2704	254100	1440	221796	sebelum titik
+mem	M2	karat	1562559	90904	115472	66132	0	sesudah semua titik
+mem	M2	gunicorn	1413095	6892	106112	5840	73576	sesudah semua titik
+mem	M2	gunicorn	1413413	204612	385900	195048	125004	sesudah semua titik
+mem	M2	gunicorn	1413414	196132	352476	186460	107808	sesudah semua titik
+mem	M2	gunicorn	1414221	2704	254100	1440	221796	sesudah semua titik
+mem	idle	karat	1562559	90904	115472	66132	0	sesudah titik dan diam 60 dtk (definisi idle M4-D15 tanpa E2E)
+mem	M4	karat	1562559	150700	150700	125352	0	sesudah getdoctype 246 DocType non-child (246 x 200)

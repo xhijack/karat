@@ -130,6 +130,21 @@ B11, B8, dan B9, sebelum B7 dan B5; topologi a; load 2,5–3,9):
 
 Memori Karat di run itu: M1 18,7 MB, M2 99,6 MB (idle tidak diukur, mode sopan). Body semua titik identik (md5).
 
+Run kedua sesudah B7 dan B5 (stempel `s17-20261212T100121Z`, ringkasan
+[bench/s17-20261212T100121Z.tsv](bench/s17-20261212T100121Z.tsv); git `3174540` ditambah titik panggil B7 di
+`login.rs` yang belum di HEAD; `--polite --rounds 1 --duration 5s --mem-m4`; topologi a; load 2,2–3,9):
+
+| Titik | c | Oracle rps | Karat rps | K/O | p99 O ms | p99 K ms | CPU app O/K ms per request |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| T1 | 1 | 271,0 | 660,0 | 2,44× | 5,86 | 3,85 | 3,05 / 1,02 |
+| T1 | 8 | 674,3 | 4.041,9 | 5,99× | 21,59 | 3,45 | 3,70 / 0,79 |
+| T3 | 8 | 118,0 | 205,8 | **1,74×** | 128,16 | 54,03 | 18,36 / 27,00 |
+| T7 | 1 (n = 2.000) | 85,5 | 215,2 | 2,52× | 18,71 | **8,85** | 8,01 / 1,64 |
+| T7 | 8 | 246,2 | 1.113,5 | 4,52× | 59,52 | 11,67 | 9,17 / 1,51 |
+
+Memori Karat: M1 19,2 MB; M2 dan idle (diam 60 detik, tanpa E2E) **90,9 MB**; M4 (sesudah semua titik lalu
+`getdoctype` 246 DocType non-child) **150,7 MB** (B0: 141,7 dan 243,7 MB). Body semua titik identik (md5).
+
 ## 7. Hasil G3 (diisi G3)
 
 Pengukuran ulang `BENCH_BUILD=1 make bench ARGS="--points all --mem-m4"` di slot sepi sesudah titik panggil B7
@@ -139,12 +154,13 @@ dipasang. Tabel, stempel, dan putusan per kriteria NFR-2 ditulis di sini; ringka
 
 - **T1 (titik utama)**: di atas 3× pada c = 8 sejak B0 (topologi a); di c = 1 tidak (1,2–2,3×). Topologi (b) tipis
   (2,73× di B0, sebelum B7–B9).
-- **T3 (payload besar)**: tetap di bawah 3× sesudah B11 (indikatif 1,65×). CPU Karat per request sebanding dengan
+- **T3 (payload besar)**: tetap di bawah 3× sesudah B11 (indikatif 1,65–1,74×). CPU Karat per request sebanding dengan
   gunicorn (17–27 ms vs 17 ms). Usulan **E-20** (U7) dari S17: target 3× NFR-2 diberlakukan untuk list biasa (T1, T2,
   T4, T5); untuk payload ±750 KB, target sementara ≥ 1,5× dengan p99 < oracle, sampai jalur list dialirkan langsung ke
   JSON tanpa pohon perantara (M7: encoder streaming dari baris DB, alokator lain lewat ORCH). Keputusan ada di
   orchestrator/user (Gate 2), bukan di S17.
-- **p99 getdoc (T7 c = 1)**: lulus di B0 dan run indikatif (14–17 ms vs 27 ms).
-- **Memori idle**: B0 141,7 MB tanpa E2E; sesudah B11 RSS sesudah semua titik ±100 MB. M3 (sesudah E2E) belum diukur.
+- **p99 getdoc (T7 c = 1)**: lulus di B0 dan kedua run indikatif (8,9–16,6 ms vs 18,7–27,2 ms).
+- **Memori idle**: B0 141,7 MB tanpa E2E; sesudah B11, B7, dan B5 90,9 MB (indikatif). M4 kasus terburuk 150,7 MB
+  (B0 243,7 MB). M3 (sesudah E2E) belum diukur.
 - **Risiko**: baseline oracle tidak stabil (C11: 263 vs 586–700 rps T1 c=8), margin T1 bergantung topologi, log
   Karat ke disk fuseblk `/mnt` memakan ±4% throughput (B0 4.2).
