@@ -81,6 +81,14 @@ struct HandshakeEnv {
     site: Option<String>,
 }
 
+/// Teks `Unauthorized: ...` saat lookup identitas gagal (kredensial ditolak, user nonaktif, atau galat server).
+/// `realtime/middlewares/authenticate.js:authenticate_with_frappe` (server Node oracle) menerima respons
+/// `get_user_info` JSON tanpa key `message` (401/500), lalu `message.installed_apps` melempar TypeError dan
+/// `catch` mengirim `Unauthorized: ${e}`. Galat asli hanya masuk log `socketio_connect` (span
+/// [`traced_lookup`]); teks `DbError` tidak sampai ke klien (review G2 D-1).
+const LOOKUP_REJECTED: &str =
+    "TypeError: Cannot read properties of undefined (reading 'installed_apps')";
+
 #[derive(Debug, thiserror::Error)]
 enum LookupError {
     #[error(transparent)]
@@ -221,7 +229,7 @@ async fn authenticate(
     let cred = auth::read_credentials(headers)?;
     let ident = traced_lookup(&env.state, &site, &cred)
         .await
-        .map_err(|e| ConnectReject::Unauthorized(e.to_string()))?;
+        .map_err(|_| ConnectReject::Unauthorized(LOOKUP_REJECTED.into()))?;
     s.extensions.insert(SocketEnv::new(
         env.state.clone(),
         site,

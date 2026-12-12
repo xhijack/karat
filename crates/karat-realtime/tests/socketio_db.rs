@@ -54,12 +54,16 @@ async fn send(
 }
 
 async fn connect(router: &Router, cookie: &str) -> String {
-    let h = [("cookie", cookie)];
+    connect_with(router, &[("cookie", cookie)]).await
+}
+
+/// Handshake polling lalu CONNECT namespace site dengan header `h`; mengembalikan paket balasan `40...`/`44...`.
+async fn connect_with(router: &Router, h: &[(&str, &str)]) -> String {
     let (_, _, open) = send(
         router,
         "GET",
         "/socket.io/?EIO=4&transport=polling&t=d1",
-        &h,
+        h,
         "",
     )
     .await;
@@ -69,7 +73,7 @@ async fn connect(router: &Router, cookie: &str) -> String {
         router,
         "POST",
         &format!("/socket.io/?EIO=4&transport=polling&t=d2&sid={sid}"),
-        &h,
+        h,
         &format!("40{NS},"),
     )
     .await;
@@ -79,7 +83,7 @@ async fn connect(router: &Router, cookie: &str) -> String {
             router,
             "GET",
             &format!("/socket.io/?EIO=4&transport=polling&t=d3&sid={sid}"),
-            &h,
+            h,
             "",
         )
         .await;
@@ -192,6 +196,23 @@ async fn sesi_login_dikenali_saat_connect() {
         .collect();
     assert!(!polls.is_empty());
     assert!(polls.iter().all(|s| s["site"] == HOST), "{polls:?}");
+
+    // Review G2 D-1: kredensial ditolak (token salah, token user nonaktif, Basic sampah) -> teks penolakan sama
+    // dengan server Node oracle (`authenticate.js`: respons `get_user_info` 401 tanpa `message` -> TypeError di
+    // `message.installed_apps` -> `Unauthorized: ${e}`); galat asli hanya di log `socketio_connect`.
+    for auth in [
+        "token ktlimitedkey001:salah",
+        "token ktdisabledkey01:ktdisabledsec01",
+        "Basic Zm9vOmJhcg==",
+    ] {
+        let pkt = connect_with(&router, &[("authorization", auth)]).await;
+        assert_eq!(
+            pkt,
+            "44/karat.localhost,{\"message\":\"Unauthorized: TypeError: Cannot read properties of undefined \
+             (reading 'installed_apps')\"}",
+            "{auth}"
+        );
+    }
 
     let (status, _, _) = send(
         &router,
