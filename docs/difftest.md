@@ -416,6 +416,14 @@ Tiga tahap, sama untuk respons dan dump tabel:
         `tabComment.subject` (`delete_doc.py: insert_feed`), apa pun urutan tabelnya. Fieldname skema (`references`,
         `parameters`), `tabSingles.field`, dan `defkey` tidak pernah menjadi bukti; angka 10 digit tetap literal.
         Uji negatif: `dbdiff.rs` `full_dbdiff_*` dan `full_hash_evidence_narrows_to_fresh_name_columns`.
+     7. Nama File (`core/doctype/file/file.py: File.autoname` = `frappe.generate_hash(length=10)`, 10 hex acak tanpa
+        awalan waktu, seluruhnya angka ±0,9% per File; flake G2, review G2 E-1, gladi resik G4): nilai utuh key `name`
+        objek File (`doctype` File atau key `file_url`/`file_name` sejajar, termasuk baris dbdiff `tabFile`) dan key
+        `deleted_name` baris Deleted Document File (`deleted_doctype` File; File yang sudah dihapus hanya tersisa di
+        sini) dipasangkan bila satu sisi 10 hex berhuruf dan sisi lain 10 angka (`normalize.rs: file_name_pair`,
+        `is_file_object`, `is_deleted_file_row`). Dua angka 10 digit, key lain, dan DocType lain tetap literal. Uji:
+        `regresi_g2_nama_file_generate_hash_seluruhnya_angka`, `nama_file_hanya_untuk_objek_file`,
+        `nama_file_generate_hash_negatif`, `nama_file_seluruhnya_angka_di_deleted_document`.
 
      Yang tetap dibandingkan literal:
      - Dua angka 10 digit di posisi yang sama (epoch detik, `_version_number`, counter, `(3000000000)`) tidak

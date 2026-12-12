@@ -1123,7 +1123,8 @@ pub fn normalize_pair(
 /// [`file_name_pair`]: nilai utuh di key `name` **objek File** ([`is_file_object`] di kedua sisi: `doctype` = `File`,
 /// atau key `file_url`/`file_name` sejajar, termasuk baris dbdiff `tabFile`) yang di satu sisi 10 hex berhuruf dan di
 /// sisi lain 10 angka dipasangkan (review G2 E-1: dulu berlaku untuk key `name` objek apa pun dan baris tabel apa pun).
-/// Dua angka 10 digit tetap tidak pernah dipasangkan.
+/// Sama untuk key `deleted_name` baris Deleted Document File ([`is_deleted_file_row`], G4). Dua angka 10 digit tetap
+/// tidak pernah dipasangkan.
 fn paired_hashes(
     a: &Value,
     b: &Value,
@@ -1141,6 +1142,14 @@ fn is_file_object(o: &serde_json::Map<String, Value>) -> bool {
     o.get("doctype").and_then(Value::as_str) == Some("File")
         || o.contains_key("file_url")
         || o.contains_key("file_name")
+}
+
+/// Baris Deleted Document untuk File (`model/delete_doc.py:add_to_deleted_document`: `deleted_doctype` = `File`,
+/// `deleted_name` = nama File, `data` = `doc.as_json()`). File yang sudah dihapus hanya tersisa di sini, jadi nama File
+/// seluruhnya angka (0,9% per File) tidak bisa dipasangkan lewat baris `tabFile` (gladi resik G4 `20261212T164134Z`:
+/// dbdiff penuh segmen sebelum `write/lifecycle/review_shadow_single_submit`, Karat `6084204046`).
+fn is_deleted_file_row(o: &serde_json::Map<String, Value>) -> bool {
+    o.get("deleted_doctype").and_then(Value::as_str) == Some("File")
 }
 
 /// Nama File `generate_hash(length=10)` sebagai nilai utuh key `name` objek File (`file_ctx`, lihat
@@ -1221,9 +1230,16 @@ fn pair_walk(
         }
         (Value::Object(x), Value::Object(y)) => {
             let file_ctx = is_file_object(x) && is_file_object(y);
+            let deleted_file = is_deleted_file_row(x) && is_deleted_file_row(y);
             for (k, v) in x {
                 if let Some(w) = y.get(k) {
-                    pair_walk(v, w, Some(k), file_ctx, p, rules, out);
+                    // Baris Deleted Document File: `deleted_name` adalah nama File itu, diperlakukan seperti key
+                    // `name` objek File ([`is_deleted_file_row`]).
+                    if deleted_file && k == "deleted_name" {
+                        pair_walk(v, w, Some("name"), true, p, rules, out);
+                    } else {
+                        pair_walk(v, w, Some(k), file_ctx, p, rules, out);
+                    }
                 }
             }
         }
@@ -2122,6 +2138,51 @@ mod tests {
                 .unwrap()
                 .contains("File</strong> <H1> to")
         );
+    }
+
+    /// Gladi resik G4 (`20261212T164134Z`): File yang sudah dihapus hanya tersisa di baris Deleted Document
+    /// (`deleted_doctype` File, `deleted_name`, `data` = JSON dokumen). Karat `6084204046` vs oracle 10 hex berhuruf kini
+    /// dipasangkan, termasuk di dalam teks `data`, sehingga nomor `<Hn>` baris dan tabel berikutnya tidak bergeser.
+    /// DocType lain tetap literal.
+    #[test]
+    fn nama_file_seluruhnya_angka_di_deleted_document() {
+        let row = |dt: &str, n: &str| {
+            json!({"message": [{
+                "deleted_doctype": dt,
+                "deleted_name": n,
+                "data": format!("{{\n \"doctype\": \"{dt}\",\n \"name\": \"{n}\",\n \"old_parent\": null\n}}"),
+            }]})
+            .to_string()
+        };
+        let mut pair = Pair::new();
+        let (a, b) = pair.step(
+            (200, &row("File", "06150af581"), None),
+            (200, &row("File", "6084204046"), None),
+        );
+        assert_eq!(a["body"], b["body"]);
+        assert_eq!(a["body"]["message"][0]["deleted_name"], "<H1>");
+        assert!(
+            a["body"]["message"][0]["data"]
+                .as_str()
+                .unwrap()
+                .contains("\"name\": \"<H1>\"")
+        );
+        assert_eq!(pair.sb.raw_of("<H1>"), Some("6084204046"));
+        // Deleted Document DocType lain: tetap literal dan berbeda.
+        let mut pair = Pair::new();
+        let (a, b) = pair.step(
+            (200, &row("Kontak Telepon", "0a1b2c3d4e"), None),
+            (200, &row("Kontak Telepon", "0812345678"), None),
+        );
+        assert_ne!(a["body"], b["body"]);
+        assert_eq!(b["body"]["message"][0]["deleted_name"], "0812345678");
+        // Dua angka 10 digit di baris File tetap tidak dipasangkan.
+        let mut pair = Pair::new();
+        let (a, b) = pair.step(
+            (200, &row("File", "1765180000"), None),
+            (200, &row("File", "1765180001"), None),
+        );
+        assert_ne!(a["body"], b["body"]);
     }
 
     /// Review G2 E-1: aturan nama File hanya untuk objek File. Objek ber-key `name` milik DocType lain (repro reviewer:
