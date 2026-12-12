@@ -65,6 +65,8 @@ S6b	e2e/tests/desk-perm-nav.spec.ts	N8 (@M4)
 S6b	docs/m4/handoff-s06b.md
 S6b	crates/karat-desk/src/nav/mod.rs	hunk: hanya baris mod (plan bagian 9)
 S6b	crates/karat-doc/src/controller.rs	hunk: hanya baris registrasi promosi di ControllerRegistry::builtin (plan bagian 9, M4-D18)
+S6b	crates/karat-doc/src/notification_settings.rs	N6: controller Notification Settings (on_update) dan create_notification_settings (boot J11); ditambah S6b dengan izin orchestrator
+S6b	crates/karat-desk/src/misc/desk_page.rs	hunk: hanya visibilitas `get` (pub) untuk boot add_home_page (N6); ditambah S6b dengan izin orchestrator
 
 # --- S8 Link, pencarian, dokumen tertaut (gelombang 2) ---
 S8	crates/karat-desk/src/search/*	W1, W2
