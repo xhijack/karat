@@ -168,6 +168,8 @@ G1-fix	!scenarios/www/desk_boot.yaml	milik S6b
 G1-fix	!scenarios/write/desk/notification_settings_boot.yaml	milik S6b
 G1-fix	!e2e/tests/desk-perm-nav.spec.ts	milik S6b
 G1-fix	!docs/m4/handoff-s06b.md	milik S6b
+G1-fix	!crates/karat-doc/src/notification_settings.rs	milik S6b (baris ORCH adf7343)
+G1-fix	!crates/karat-desk/src/misc/desk_page.rs	milik S6b, hunk visibilitas get (baris ORCH adf7343)
 G1-fix	!crates/karat-desk/src/search/*	milik S8
 G1-fix	!crates/karat-desk/src/form/linked_with.rs	milik S8
 G1-fix	!crates/karat-desk/src/global_search.rs	milik S8
@@ -209,6 +211,9 @@ G1-fix	!scenarios/desk/limited/realtime_*.yaml	milik S12
 G1-fix	!e2e/tests/desk-realtime-two.spec.ts	milik S12
 G1-fix	!e2e/tests/desk-realtime.spec.ts	milik S12
 G1-fix	!docs/m4/handoff-s12.md	milik S12
+G1-fix	!crates/karat-db/src/cache/pubsub.rs	milik S12 (baris ORCH 4653dc5)
+G1-fix	!crates/karat-db/src/cache/mod.rs	milik S12, hunk pub mod pubsub (baris ORCH 4653dc5)
+G1-fix	!Cargo.lock	milik S12, hunk karat-realtime (baris ORCH 9e89465)
 G1-fix	!crates/karat-desk/src/form/docinfo.rs	milik S13
 G1-fix	!crates/karat-desk/src/form/load.rs	milik S13
 G1-fix	!crates/karat-desk/src/form/viewers.rs	milik S13
