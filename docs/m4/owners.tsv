@@ -99,6 +99,7 @@ S10	docs/m4/handoff-s10.md
 S10	crates/karat-doc/src/controller.rs	hunk: hanya baris registrasi promosi di ControllerRegistry::builtin (plan bagian 9, M4-D18)
 S10	crates/karat-desk/src/rest/v1.rs	hunk: hanya cek splat form_dict di execute_doc_method (S-HTTP-03); ditambah S10 dengan izin orchestrator
 S10	crates/karat-desk/src/rest/v2.rs	hunk: hanya cek splat form_dict di doc_method (S-HTTP-03); ditambah S10 dengan izin orchestrator
+S10	crates/karat-doc/src/flags.rs	hunk: hanya field `file` (state controller File: content, new_file, original_*) di DocFlags; ditambah S10 dengan izin orchestrator
 
 # --- S12 Realtime (gelombang 2) ---
 S12	crates/karat-realtime/*	Cargo.toml: dependency baru hanya lewat ORCH
@@ -183,6 +184,7 @@ G1-fix	!crates/karat-doc/src/validate.rs	milik S10
 G1-fix	!crates/karat-doc/src/doc_events.rs	milik S10
 G1-fix	!crates/karat-doc/src/lifecycle.rs	milik S10, S12
 G1-fix	!crates/karat-doc/src/delete.rs	milik S10
+G1-fix	!crates/karat-doc/src/flags.rs	milik S10 (hunk field file)
 G1-fix	!crates/karat-desk/src/file_api.rs	milik S10
 G1-fix	!crates/karat-desk/src/rest/v1.rs	milik S10 (hunk cek splat)
 G1-fix	!crates/karat-desk/src/rest/v2.rs	milik S10 (hunk cek splat)
