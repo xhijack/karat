@@ -1,0 +1,112 @@
+# Sisa review L1a-1 (K32, plan M4 bagian 7; FR-DOC-3, FR-DOC-5): urutan galat saat satu update melanggar beberapa
+# aturan sekaligus. `model/document.py:_save` -> `validate_higher_perm_levels` -> `_validate_links` ->
+# `run_before_save_methods` -> `_validate` (`_validate_mandatory`, `_validate_data_fields`, `_validate_selects`,
+# `_validate_non_negative`, ..., `_validate_length`, lalu validasi yang sama per baris child, dan terakhir
+# `validate_set_only_once` untuk dokumen lama). Hanya galat pertama yang sampai ke klien, jadi setiap langkah membuktikan
+# urutan dua pemeriksa: Select vs non_negative (induk dan child), non_negative vs set_only_once (field dan tabel),
+# Link (Table MultiSelect) vs Select, Mandatory vs non_negative, dan nilai list di Select. KT Validate (hash) dibuat dan
+# dihapus di skenario ini; waktu bawaan dipatok.
+name: write/validate/review_error_order_nonneg_select
+as: Administrator
+milestone: M4
+isolation: shared
+vars:
+  t: "e2e-${uniq}-reon"
+steps:
+  - name: insert dasar
+    request:
+      method: POST
+      path: /api/resource/KT Validate
+      json:
+        title: "${t}-a"
+        posting_date: "2026-12-01"
+        posting_dt: "2026-12-01 10:00:00"
+        start_time: "10:00:00"
+        code: C1
+        qty: 1
+        priority: Low
+        items: [{ item: a, rate: 1 }]
+        fixed_tags: [{ simple: kt-simple-seed-1 }]
+    expect_same: [status, body.data.code, body.data.qty]
+    capture: { a: body.data.name, m: body.data.modified, c: body.data.creation }
+
+  - name: Select salah dan qty negatif (Select lebih dulu)
+    request:
+      method: PUT
+      path: "/api/resource/KT Validate/${a}"
+      json: { priority: Urgent, qty: -1 }
+    expect_same: [status, body]
+
+  - name: qty negatif dan code set_only_once berubah (non_negative lebih dulu)
+    request:
+      method: PUT
+      path: "/api/resource/KT Validate/${a}"
+      json: { qty: -1, code: C2 }
+    expect_same: [status, body]
+
+  - name: rate child negatif dan Select induk salah (induk lebih dulu)
+    request:
+      method: PUT
+      path: "/api/resource/KT Validate/${a}"
+      json: { priority: Urgent, items: [{ item: a, rate: -5 }] }
+    expect_same: [status, body]
+
+  - name: rate child negatif dan code berubah (child lebih dulu)
+    request:
+      method: PUT
+      path: "/api/resource/KT Validate/${a}"
+      json: { code: C3, items: [{ item: a, rate: -5 }] }
+    expect_same: [status, body]
+
+  - name: tabel set_only_once berubah dan qty negatif
+    request:
+      method: PUT
+      path: "/api/resource/KT Validate/${a}"
+      json: { qty: -2, fixed_tags: [{ simple: kt-simple-seed-2 }] }
+    expect_same: [status, body]
+
+  - name: Link Table MultiSelect salah dan Select salah (Link lebih dulu)
+    request:
+      method: PUT
+      path: "/api/resource/KT Validate/${a}"
+      json: { priority: Urgent, tags: [{ simple: "tidak-ada-${uniq}" }] }
+    expect_same: [status, body]
+
+  - name: judul kosong dan qty negatif (Mandatory lebih dulu)
+    request:
+      method: PUT
+      path: "/api/resource/KT Validate/${a}"
+      json: { title: "", qty: -3 }
+    expect_same: [status, body]
+
+  - name: Select berisi list dan qty negatif
+    request:
+      method: PUT
+      path: "/api/resource/KT Validate/${a}"
+      json: { priority: [Low], qty: -4 }
+    expect_same: [status, body]
+
+  - name: frappe.client.save Select salah dan rate child negatif
+    request:
+      method: POST
+      path: /api/method/frappe.client.save
+      json:
+        doc:
+          doctype: KT Validate
+          name: "${a}"
+          owner: Administrator
+          creation: "${c}"
+          modified: "${m}"
+          title: "${t}-a"
+          code: C1
+          priority: Urgent
+          qty: -1
+          items: [{ item: a, rate: -5 }]
+          fixed_tags: [{ simple: kt-simple-seed-1 }]
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Validate, where: "name = '${a}'", columns: [title, code, qty, priority] }
+
+  - name: hapus
+    request: { method: DELETE, path: "/api/resource/KT Validate/${a}" }
+    expect_same: [status, body]
