@@ -106,6 +106,8 @@ S12	crates/karat-http/src/after_commit.rs	gel. 2: badan flush, S-DOC-09
 S12	crates/karat-doc/src/lifecycle.rs	hunk: hanya notify_update (gel. 2, --patch; berkas milik S10)
 S12	scripts/karat-env.sh	hunk: hanya redis_queue (gel. 2)
 S12	crates/karat-cli/src/main.rs	hunk: hanya baris registrasi bridge
+S12	crates/karat-db/src/cache/pubsub.rs	langganan pola pub/sub generik untuk bridge event realtime (crate redis tetap hanya di karat-db, realtime.md 7.1); ditambah S12 dengan izin orchestrator
+S12	crates/karat-db/src/cache/mod.rs	hunk: hanya baris `pub mod pubsub`; ditambah S12 dengan izin orchestrator
 S12	scenarios/desk/realtime/*
 S12	scenarios/desk/limited/realtime_*.yaml
 S12	e2e/tests/desk-realtime-two.spec.ts	@M4, requireSecondProcess()
