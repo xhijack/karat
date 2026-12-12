@@ -190,6 +190,10 @@ jendela).
   basi sejak CORS di-port. Usulan pengganti: `// STUB S-HTTP-13: header X-RateLimit-* dan X-Frappe-Request-Id tidak
   pernah ditulis: pipeline::before_request menjawab D-4 bila rate_limit atau monitor truthy. CORS: cors::set_cors_headers
   sesudah fungsi ini.` Sel Lokasi S-HTTP-13 sudah menyebut keadaan ini.
+- **S-DOC-18** (baris S14): working tree S9 (belum di-commit saat S14 selesai) menambah komentar `STUB S-DOC-18` di
+  `crates/karat-desk/src/bulk.rs`, jadi `make check` gagal di `registri_dan_kode_sinkron_dua_arah` sampai sel Lokasi
+  S-DOC-18 ditambah `` `crates/karat-desk/src/bulk.rs` `` (dan Perilaku menyebut cabang `queue_in_background` aksi
+  massal). S9 atau G3 menambahkannya bersama commit `bulk.rs`; kelas `D-4+diam` sudah sesuai.
 - **S-DESK-03, S-DESK-06** (S9): kolom "Dihapus di" wajib memuat frasa "pengecualian biaya bernama" (keduanya sudah di
   tabel ADR 0003); bila S9 tidak membuat salah satunya, tandai barisnya di tabel ADR "baris dihapus" atau hapus.
 
@@ -210,6 +214,14 @@ jendela).
 | `html/parser.py:HTMLParser` (Python 3.14), `bs4/builder/_htmlparser.py:BeautifulSoupHTMLParser`, `bs4/__init__.py:endData`, `_popToTag`, `bs4/element.py:Tag.decode` (formatter `minimal`) | `crates/karat-desk/src/www/env.rs` `mod soup` |
 | `frappe/website/doctype/website_settings/website_settings.py:modify_header_footer_items` | `crates/karat-desk/src/www/env.rs:modify_header_footer_items` |
 
+## Pembersihan
+
+`karat serve` pribadi (18314) dimatikan; DB `karat_m4s14` di-DROP (user DB tidak tersisa); `var/sites-karat_m4s14`
+dihapus; `flush_karat_redis karat_m4s14` (73 kunci); salinan binary dan berkas uji di scratch dihapus. Oracle tidak
+ditulisi: semua pemeriksaan oracle baca saja (skenario baca, bench console dengan rollback, render `web_block` tanpa
+DB tulis); login Administrator skenario `read/perm/hooks_misc_admin` di-logout teardown harness, user_limited lewat API
+key. Tidak ada Playwright.
+
 ## Isu terbuka
 
 1. **Baris `owners.tsv` yang saya tambahkan sendiri** (`11e7e95`, `-s ORCH`): empat pola skenario baru S14
@@ -224,4 +236,8 @@ jendela).
    registrasi S14. `core.rs` tidak berubah sejak 11 Des (hunk B9 S17 belum dimulai), jadi kemungkinan ada perubahan
    belum di-commit tahap lain yang hilang kecil, tetapi tidak bisa dipastikan. S11 dan S17 perlu memeriksa.
 3. Workspace sempat tidak terkompilasi karena pekerjaan setengah jadi tahap lain (karat-perm, karat-doc,
-   `karat-desk/tests/nav_db.rs`); `make check` penuh perlu diulang gerbang.
+   `karat-desk/tests/nav_db.rs`). Pemeriksaan akhir S14 (working tree bersama, 12 Des ±16:10 WIB): `cargo fmt --check`,
+   `cargo clippy --workspace --all-targets -D warnings`, dan `cargo deny check` hijau; `make check` gagal hanya di
+   `stub_registry::registri_dan_kode_sinkron_dua_arah` karena komentar `STUB S-DOC-18` S9 yang belum di-commit (lihat
+   "Registri"). Semua uji lain lulus. Gerbang mengulang `make check` sesudah S9 commit.
+4. Disk sesudah pembersihan: `/` 8,9 GB (di atas batas lapor 8 GB, di bawah anjuran 15 GB), `/home` 79 GB.
