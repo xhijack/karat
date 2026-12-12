@@ -1,0 +1,148 @@
+# Dashboard Settings per user (FR-DESK-2, FR-DESK-6, M4-D6, M4-D18; S5b N7). Desk (`frappe/public/js/frappe/utils/
+# dashboard_utils.js:get_dashboard_settings`) membaca `frappe.desk.reportview.get_list` Dashboard Settings
+# `{name: user}` `fields: ["*"]` (GET), dan bila kosong memanggil
+# `desk/doctype/dashboard_settings/dashboard_settings.py:create_dashboard_settings(user)` (POST form):
+# `if not frappe.db.exists("Dashboard Settings", user)`: `new_doc`, `doc.name = user`, `insert(ignore_permissions=True)`,
+# `frappe.db.commit()`, `return doc` (`Document.__json__` = `as_dict(no_nulls=True)`); selain itu `None` (badan `{}`).
+# - `user` dari klien apa adanya tanpa cek izin: user_limited boleh membuat dokumen untuk user lain (owner = pemanggil).
+# - `frappe.db.exists` (`database/database.py:Database.exists`): `dt == dn` dianggap Single yang selalu ada, jadi
+#   `user = "Dashboard Settings"` tidak menyisip; nama dibandingkan dengan collation MariaDB (`administrator` ada).
+# - `user: str` (pydantic, `utils/typing_validations.py`): angka JSON ditolak 417.
+# - Izin baca: `dashboard_settings.py:get_permission_query_conditions` (`name = <user sesi>`, juga Administrator).
+# Snapshot tanpa Dashboard Settings dan counter-nya 0 di oracle hidup (M4-D4 b), jadi `isolation: reset`: dijalankan
+# hanya di jendela gerbang atau terhadap Karat pribadi. Langkah token di akhir dengan `Cookie: ""`
+# (`auth.py:validate_api_key_secret` memakai user token hanya bila sesi request Guest; respons token mengisi jar
+# dengan `sid=Guest`).
+name: write/desk/dashboard_settings_create
+as: Administrator
+milestone: M4
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: get_list Dashboard Settings kosong
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: Dashboard Settings
+        filters: "{\"name\":\"Administrator\"}"
+        fields: "[\"*\"]"
+        limit: "20"
+    expect_same: [status, body]
+
+  - name: create_dashboard_settings Administrator
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.dashboard_settings.dashboard_settings.create_dashboard_settings
+      form: { user: Administrator }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDashboard Settings, where: "name = 'Administrator'" }
+      - { table: tabVersion, where: "ref_doctype = 'Dashboard Settings' and docname = 'Administrator'" }
+
+  - name: create_dashboard_settings kedua tidak menyisip
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.dashboard_settings.dashboard_settings.create_dashboard_settings
+      form: { user: Administrator }
+    expect_same: [status, body]
+
+  - name: create_dashboard_settings huruf kecil sudah ada (collation)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.dashboard_settings.dashboard_settings.create_dashboard_settings
+      form: { user: administrator }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDashboard Settings, where: "name like '%administrator%'" }
+
+  - name: create_dashboard_settings nama DocType dianggap Single
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.dashboard_settings.dashboard_settings.create_dashboard_settings
+      form: { user: Dashboard Settings }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDashboard Settings, where: "name = 'Dashboard Settings'" }
+
+  - name: create_dashboard_settings user angka 417
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.dashboard_settings.dashboard_settings.create_dashboard_settings
+      json: { user: 5 }
+    expect_same: [status, body]
+
+  - name: get_list Dashboard Settings berisi
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: Dashboard Settings
+        filters: "{\"name\":\"Administrator\"}"
+        fields: "[\"*\"]"
+        limit: "20"
+    expect_same: [status, body]
+
+  - name: create_dashboard_settings untuk user lain
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.dashboard_settings.dashboard_settings.create_dashboard_settings
+      form: { user: user_perm2@example.com }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDashboard Settings, where: "name = 'user_perm2@example.com'" }
+
+  - name: get_list Dashboard Settings tanpa filter (PQC Administrator)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: Dashboard Settings
+        fields: "[\"name\",\"owner\",\"user\",\"chart_config\"]"
+        limit: "20"
+    expect_same: [status, body]
+
+  - name: user_limited membuat untuk user_perm
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.dashboard_settings.dashboard_settings.create_dashboard_settings
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      form: { user: user_perm@example.com }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDashboard Settings, where: "name = 'user_perm@example.com'" }
+
+  - name: user_limited tidak melihat milik user_perm
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      query:
+        doctype: Dashboard Settings
+        filters: "{\"name\":\"user_perm@example.com\"}"
+        fields: "[\"*\"]"
+        limit: "20"
+    expect_same: [status, body]
+
+  - name: user_perm melihat miliknya
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
+      query:
+        doctype: Dashboard Settings
+        filters: "{\"name\":\"user_perm@example.com\"}"
+        fields: "[\"*\"]"
+        limit: "20"
+    expect_same: [status, body]
+
+  - name: user_perm membuat miliknya lagi tidak menyisip
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.dashboard_settings.dashboard_settings.create_dashboard_settings
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
+      form: { user: user_perm@example.com }
+    expect_same: [status, body]

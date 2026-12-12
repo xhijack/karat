@@ -1,0 +1,241 @@
+# Widget workspace ber-chart sebagai Administrator (FR-DESK-2, FR-DESK-6, M4-D6; S5b N7), urutan seperti Desk membuka
+# `KT Workspace Charts`: `desk/desktop.py:get_desktop_page`, Dashboard Settings (`dashboard_utils.js`), lalu per chart
+# `frappe.desk.doctype.dashboard_chart.dashboard_chart.get` (QUERY form, `chart_widget.js:fetch`: `refresh: 1` dan
+# argumen kosong `""`).
+# - `utils/dashboard.py:cache_source`: `get_doc("Dashboard Chart", chart_name)` tanpa cek izin, kunci
+#   `chart-data:<chart>` dibaca (tidak pernah ditulis di v16.63.1, jadi `refresh: 0` menghitung ulang),
+#   `generate_and_cache_results`, lalu `frappe.enqueue(update_last_synced_on, synced_on=now(), job_id=
+#   "chart-last-synced:<site>:<chart>", deduplicate=True)`. Di oracle job berjalan di worker (asinkron), di Karat
+#   sinkron sesudah commit (DEV-29), jadi `last_synced_on` volatile di `frappe.client.get` dan di dbdiff
+#   (`scenarios/write/dbdiff.yaml`).
+# - `dashboard_chart.py:get` (`filters` kosong -> `filters_json` chart, `docstatus < 2`), `get_group_by_chart_config`
+#   (KT Simple `status`, label null dan kosong apa adanya, urutan `count desc`), `get_chart_config` dan `get_result`
+#   (Count: nilai `int` 0 bila tidak ada baris di periode, `float` bila ada), label Daily/Weekly
+#   `format_date(get_period(...), parse_day_first=True)`, `dates` = `get_period_beginning`; timespan Last
+#   Week/Month/Quarter/Year, All Time, Select Date Range (`get_datetime`), time_interval Daily..Yearly
+#   (`utils/dateutils.py`).
+# - `number_card.py:get_result`/`get_percentage_difference` atas Error Log: isinya hanya stabil di DB pulihan.
+# Chart di snapshot: Error Log, Activity Log, Notification Log, dan Web Page View kosong; Activity Log berisi login
+# setup harness (Login Activity); Scheduled Job Type 42 baris 07-12-2026 (Background Job Activity).
+# Menulis Dashboard Settings dan `last_synced_on` (M4-D4 b), jadi `isolation: reset`. Langkah tanpa 5xx: error 500
+# oracle menulis Error Log (`log_error_snapshot`) yang dihitung chart Error Log.
+name: write/desk/workspace_widgets_admin
+as: Administrator
+milestone: M4
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+vars:
+  card_errorlog: "{\"name\":\"kt4-card-errorlog\",\"type\":\"Document Type\",\"function\":\"Count\",\"document_type\":\"Error Log\",\"show_percentage_stats\":1,\"stats_time_interval\":\"Daily\",\"filters_json\":\"[]\"}"
+steps:
+  - name: get_desktop_page KT Workspace Charts
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      query: { page: "{\"name\":\"KT Workspace Charts\",\"title\":\"KT Workspace Charts\",\"public\":1}" }
+    expect_same: [status, body]
+
+  - name: get_list Dashboard Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: Dashboard Settings
+        filters: "{\"name\":\"Administrator\"}"
+        fields: "[\"*\"]"
+        limit: "20"
+    expect_same: [status, body]
+
+  - name: create_dashboard_settings
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.dashboard_settings.dashboard_settings.create_dashboard_settings
+      form: { user: Administrator }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDashboard Settings, where: "name = 'Administrator'" }
+
+  - name: chart Group By kt4-chart-simple
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
+      form:
+        chart_name: kt4-chart-simple
+        filters: ""
+        refresh: "1"
+        time_interval: ""
+        timespan: ""
+        from_date: ""
+        to_date: ""
+        heatmap_year: ""
+    # Kelompok ber-count sama (urutan tie `order by count desc` MariaDB tidak stabil sesudah reset).
+    expect_same: [status, body]
+    unordered: [body.message.labels, "body.message.datasets[*].values"]
+
+  - name: chart Count Monthly kt4-chart-errorlog
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
+      form:
+        chart_name: kt4-chart-errorlog
+        filters: ""
+        refresh: "1"
+        time_interval: ""
+        timespan: ""
+        from_date: ""
+        to_date: ""
+        heatmap_year: ""
+    expect_same: [status, raw]
+
+  - name: chart tanpa refresh menghitung ulang (kunci cache tidak pernah ditulis)
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
+      form: { chart_name: kt4-chart-errorlog, refresh: "0" }
+    expect_same: [status, raw]
+
+  - name: chart Last Quarter Weekly
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
+      form: { chart_name: kt4-chart-errorlog, refresh: "1", timespan: Last Quarter, time_interval: Weekly }
+    expect_same: [status, raw]
+
+  - name: chart Background Job Activity Daily
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
+      form:
+        chart_name: Background Job Activity
+        filters: ""
+        refresh: "1"
+        time_interval: ""
+        timespan: ""
+        from_date: ""
+        to_date: ""
+        heatmap_year: ""
+    expect_same: [status, raw]
+
+  - name: chart Select Date Range Weekly
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
+      form:
+        chart_name: Background Job Activity
+        refresh: "1"
+        timespan: Select Date Range
+        from_date: "2026-11-01"
+        to_date: "2026-12-31"
+        time_interval: Weekly
+    expect_same: [status, raw]
+
+  - name: chart Select Date Range Quarterly tanpa baris
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
+      form:
+        chart_name: Background Job Activity
+        refresh: "1"
+        timespan: Select Date Range
+        from_date: "2025-01-01"
+        to_date: "2026-06-30"
+        time_interval: Quarterly
+    expect_same: [status, raw]
+
+  - name: chart All Time Yearly
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
+      form: { chart_name: Background Job Activity, refresh: "1", timespan: All Time, time_interval: Yearly }
+    expect_same: [status, raw]
+
+  - name: chart Last Month Monthly
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
+      form: { chart_name: Background Job Activity, refresh: "1", timespan: Last Month, time_interval: Monthly }
+    expect_same: [status, raw]
+
+  - name: chart Login Activity (filter 5 elemen, login setup)
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
+      form:
+        chart_name: Login Activity
+        filters: ""
+        refresh: "1"
+        time_interval: ""
+        timespan: ""
+        from_date: ""
+        to_date: ""
+        heatmap_year: ""
+    expect_same: [status, raw]
+
+  - name: chart Webpage Views Weekly
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
+      form:
+        chart_name: Webpage Views
+        filters: ""
+        refresh: "1"
+        time_interval: ""
+        timespan: ""
+        from_date: ""
+        to_date: ""
+        heatmap_year: ""
+    expect_same: [status, raw]
+
+  - name: chart Group By tanpa data (None)
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
+      form:
+        chart_name: Notifications By Type
+        filters: ""
+        refresh: "1"
+        time_interval: ""
+        timespan: ""
+        from_date: ""
+        to_date: ""
+        heatmap_year: ""
+    expect_same: [status, raw]
+
+  - name: chart Group By dengan filter klien
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
+      form: { chart_name: kt4-chart-simple, refresh: "1", filters: "[[\"KT Simple\",\"qty\",\">\",1]]" }
+    expect_same: [status, raw]
+
+  - name: chart refresh bukan angka 417
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
+      form: { chart_name: kt4-chart-simple, refresh: abc }
+    expect_same: [status, body]
+
+  - name: get_result Error Log
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
+      form: { doc: "${card_errorlog}", filters: "[]" }
+    expect_same: [status, raw]
+
+  - name: get_percentage_difference Error Log
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_percentage_difference
+      form: { doc: "${card_errorlog}", filters: "[]", result: "0" }
+    expect_same: [status, raw]
+
+  - name: frappe.client.get Dashboard Chart (last_synced_on volatile)
+    request:
+      method: GET
+      path: /api/method/frappe.client.get
+      query: { doctype: Dashboard Chart, name: kt4-chart-errorlog }
+    expect_same: [status, body]
+    ignore:
+      - { path: body.message.last_synced_on, deviation: DEV-29 }

@@ -1,0 +1,122 @@
+# Workspace System sebagai user biasa (FR-DESK-2, FR-DESK-6, M4-D6; S5b N7/N8). user_limited (KT User) membuka
+# `System`: `desk/desktop.py:get_desktop_page` hanya menyisakan chart yang DocType-nya terbaca ("Notifications By Type"
+# atas Notification Log), lalu Desk membaca Dashboard Settings (`dashboard_utils.js:get_dashboard_settings`), membuat
+# miliknya (`dashboard_settings.py:create_dashboard_settings`), dan memuat chart lewat
+# `frappe.desk.doctype.dashboard_chart.dashboard_chart.get` (QUERY form, `refresh: 1`). Inilah jalur yang memicu
+# widget K-a untuk user biasa (M4-D6, koreksi boot.md K-a).
+# - `utils/dashboard.py:cache_source` memuat chart tanpa cek izin; `frappe.get_list` di
+#   `get_group_by_chart_config`/`get_chart_config` memakai izin user: Notification Log tersaring `for_user` (snapshot
+#   kosong -> `None`, badan `{}`), KT Simple terbaca, Scheduled Job Type ditolak `PermissionError` 403 sebelum enqueue.
+# - Enqueue `update_last_synced_on` per chart yang berhasil (oracle: worker; Karat: sinkron sesudah commit, DEV-29);
+#   `last_synced_on` dimasker di dbdiff.
+# Menulis Dashboard Settings user_limited dan `last_synced_on` (M4-D4 b), jadi `isolation: reset`.
+name: write/desk/workspace_system_limited
+as: user_limited@example.com
+milestone: M4
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: get_desktop_page System
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      query: { page: "{\"name\":\"System\",\"title\":\"System\",\"public\":1}" }
+    expect_same: [status, body]
+
+  - name: get_list Dashboard Settings kosong
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: Dashboard Settings
+        filters: "{\"name\":\"user_limited@example.com\"}"
+        fields: "[\"*\"]"
+        limit: "20"
+    expect_same: [status, body]
+
+  - name: create_dashboard_settings user_limited
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.dashboard_settings.dashboard_settings.create_dashboard_settings
+      form: { user: user_limited@example.com }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDashboard Settings, where: "name = 'user_limited@example.com'" }
+      - { table: tabVersion, where: "ref_doctype = 'Dashboard Settings' and docname = 'user_limited@example.com'" }
+
+  - name: get_list Dashboard Settings berisi
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query:
+        doctype: Dashboard Settings
+        filters: "{\"name\":\"user_limited@example.com\"}"
+        fields: "[\"*\"]"
+        limit: "20"
+    expect_same: [status, body]
+
+  - name: chart Notifications By Type (Group By tersaring for_user)
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
+      form:
+        chart_name: Notifications By Type
+        filters: ""
+        refresh: "1"
+        time_interval: ""
+        timespan: ""
+        from_date: ""
+        to_date: ""
+        heatmap_year: ""
+    expect_same: [status, raw]
+
+  - name: chart Notifications By Type tanpa refresh
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
+      form: { chart_name: Notifications By Type, refresh: "0" }
+    expect_same: [status, raw]
+
+  - name: chart Group By KT Simple terbaca
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
+      form:
+        chart_name: kt4-chart-simple
+        filters: ""
+        refresh: "1"
+        time_interval: ""
+        timespan: ""
+        from_date: ""
+        to_date: ""
+        heatmap_year: ""
+    # Kelompok ber-count sama (urutan tie `order by count desc` MariaDB tidak stabil sesudah reset).
+    expect_same: [status, body]
+    unordered: [body.message.labels, "body.message.datasets[*].values"]
+
+  - name: chart Background Job Activity ditolak 403
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
+      form: { chart_name: Background Job Activity, refresh: "1" }
+    expect_same: [status, body]
+
+  - name: create_dashboard_settings kedua tidak menyisip
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.dashboard_settings.dashboard_settings.create_dashboard_settings
+      form: { user: user_limited@example.com }
+    expect_same: [status, body]
+
+  - name: user_perm chart Group By dibatasi User Permission
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
+      form: { chart_name: kt4-chart-simple, refresh: "1" }
+    # Kelompok ber-count sama (urutan tie `order by count desc` MariaDB tidak stabil sesudah reset).
+    expect_same: [status, body]
+    unordered: [body.message.labels, "body.message.datasets[*].values"]

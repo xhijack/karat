@@ -37,3 +37,10 @@ tables:
       number_columns: { sid: SID }
       json_keys: { sessiondata: { session_ip: CLIENT_IP } }
     reason: "csrf_token sesi acak per login (sessions.py: Session.start); dbdiff penuh: sid acak dan IP klien per sisi (K14)"
+  tabDashboard Chart:
+    # utils/dashboard.py:cache_source -> generate_and_cache_results: frappe.enqueue(update_last_synced_on,
+    # synced_on=frappe.utils.now(), job_id="chart-last-synced:<site>:<chart>", deduplicate=True). Oracle menjalankannya
+    # di worker RQ (job kedua dengan job_id yang masih antre dibuang), Karat sinkron sesudah commit request (DEV-29), jadi
+    # nilainya waktu enqueue yang berbeda per sisi dan per dedup. Ada/tidaknya nilai tetap dibandingkan (M4-D6, S5b).
+    mask_columns: [last_synced_on]
+    deviation: DEV-29
