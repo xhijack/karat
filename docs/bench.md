@@ -110,7 +110,7 @@ CPU Karat per request dari `/proc` (A/B binary lama dan baru berselang-seling, K
 | B11 | `8e20f49` | Jalur list baris besar tanpa salinan per sel: encode respons tanpa clone pohon, `QueryOutput::into_json`, `Table::into_dicts` dengan hash kolom sekali per query, encoder orjson tanpa alokasi sementara | T3 c=1 CPU 29–31 → 17–20 ms/request; RSS sesudah 700 request T3 146–152 → 99–104 MB. Body identik (`read/bench/payload_big`) |
 | B8 + B9 | `8a967f8` | Peta Permission Type dan peta Server Script `permission_query` di L1 per proses ber-epoch | Query per request T1: 4 → 2; getdoc −1 |
 | B7 | `c805bcb` | Cache info User di Redis Karat (`get_user_info_cached`, TTL 3600 s) | Dengan titik panggil `Session.resume` diganti (belum di HEAD, handoff-s17): query T1 2 → 1, T7 14 → 13; CPU Karat T1 c=8 0,95–1,00 → 0,82–0,83 ms/request, T7 c=1 1,77 → 1,56 ms/request |
-| B5 | `30cb8d1` | L1 form meta tanpa pohon DocMeta kedua | M4 (getdoctype 246 DocType non-child): 172–177 → 107–116 MB; CPU getdoctype hit 1,3 → 1,4 ms/request; total byte identik |
+| B5 | `30cb8d1` | L1 form meta tanpa pohon DocMeta kedua | M4 (getdoctype 246 DocType non-child): 172–177 → 107–116 MB; CPU getdoctype hit 1,3 → 1,4 ms/request; total byte identik. Koreksi review G3 D-1: L1 form semula berkunci nama yang diminta, jadi varian huruf/spasi akhir nama DocType menumpuk ±220 KB per varian tanpa batas (premis "batas 1024 kunci tidak tercapai" gugur); G3-fix memakai kunci kanonik `meta.name` (600+600 varian `Notification Settings`: RSS 42,9 → 47,5 → 47,7 MB, datar) |
 
 Profil T3 sesudah B11 (pengambil sampel gdb, `perf` tidak tersedia; 104 sampel sibuk, c = 1): tidak ada satu fungsi
 yang bisa diperbaiki dengan ≥ 15% CPU. Biaya tersebar di tiga lintasan pohon per sel: dekode sqlx dan baris

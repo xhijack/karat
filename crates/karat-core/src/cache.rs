@@ -530,6 +530,18 @@ impl<V: Clone> EpochMap<V> {
         true
     }
 
+    /// Jumlah entri yang sah untuk epoch sekarang (uji dan diagnosis memori; review G3 D-1).
+    pub fn len(&self, epochs: &CacheEpochs) -> usize {
+        let inner = match self.inner.read() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        if inner.stamp != Some(epochs.stamp(self.kind)) {
+            return 0;
+        }
+        inner.map.len()
+    }
+
     pub fn remove(&self, key: &str) {
         let mut inner = match self.inner.write() {
             Ok(g) => g,

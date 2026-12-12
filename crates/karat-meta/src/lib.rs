@@ -57,6 +57,15 @@ pub async fn get_meta_uncached(ctx: &mut Ctx, doctype: &str) -> Result<Arc<DocMe
 
 /// `frappe.desk.form.meta.get_meta(doctype)`: `FormMeta` dari cache `doctype_form_meta::<doctype>`, atau dibangun
 /// dari meta yang baru dibaca DB. Dengan `developer_mode` tidak di-cache dan memakai meta ber-cache.
+///
+/// Review G3 D-1: L1 form berkunci nama kanonik `meta.name`, bukan nama yang diminta. Upstream berkunci nama yang
+/// diminta, tetapi L1 per worker-nya `ClientCache` berbatas (`utils/redis_wrapper.py`: 1024 kunci FIFO, TTL lokal
+/// 600 dtk); L1 Karat ([`karat_core::cache::EpochMap`]) tanpa batas, jadi varian huruf/spasi akhir nama DocType
+/// (collation `utf8mb4_unicode_ci` PAD SPACE) yang tak terhingga akan menumpuk pohon meta per varian. Isi `FormMeta`
+/// hanya bergantung pada meta (nama kanonik), jadi respons tidak berubah; varian yang bukan nama kanonik membaca
+/// meta dari DB setiap kali (satu `load_meta`, seperti [`get_meta`] untuk varian) lalu memakai entri kanonik. Kunci
+/// varian upstream tidak ikut dibuang `clear_doctype_cache(dt)` (`delete_keys("*{dt}*")` peka huruf); Karat selalu
+/// segar (DEV-22).
 pub async fn get_form_meta(ctx: &mut Ctx, doctype: &str) -> Result<Arc<FormMeta>, MetaError> {
     let cache = cache::of(&ctx.site);
     let epochs = ctx.site.epochs.clone();
@@ -73,6 +82,11 @@ pub async fn get_form_meta(ctx: &mut Ctx, doctype: &str) -> Result<Arc<FormMeta>
     }
     let stamp = cache::MetaCache::stamp(&epochs);
     let meta = loader::load_meta(ctx, doctype).await?;
+    if meta.name != doctype
+        && let Some(f) = cache.form(&epochs, &meta.name)
+    {
+        return Ok(f);
+    }
     // `FormMeta(doctype, cached=False)` memanggil `frappe.get_meta(doctype, cached=False)`, yang menyimpan meta
     // ke cache (L2 Redis, pickle) **sebelum** `load_dashboard` memutasi baris `links` (`added`). Perilaku tunak
     // oracle: meta biasa (REST v2 `doctype/<dt>/meta`, `get_meta` konsumen lain) tanpa `added`, form meta dengan
@@ -80,7 +94,7 @@ pub async fn get_form_meta(ctx: &mut Ctx, doctype: &str) -> Result<Arc<FormMeta>
     // (dengan `added`) paling lama 600 detik; Karat tidak meniru jendela itu.
     cache.set_meta(&epochs, stamp, Arc::new(meta.clone()));
     let form = Arc::new(form::build(ctx, meta).await?);
-    cache.set_form(&epochs, stamp, doctype, form.clone());
+    cache.set_form(&epochs, stamp, form.clone());
     Ok(form)
 }
 

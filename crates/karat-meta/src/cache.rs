@@ -36,7 +36,8 @@ const DOCTYPE_CACHE_KEYS: [&str; 3] = ["last_modified", "linked_doctypes", "work
 pub(crate) struct MetaCache {
     /// `doctype_meta::<meta.name>`.
     meta: EpochMap<Arc<DocMeta>>,
-    /// `doctype_form_meta::<doctype yang diminta>` (B5: tanpa pohon meta kedua, [`FormEntry`]).
+    /// `doctype_form_meta::<meta.name>` (nama kanonik, review G3 D-1: jumlah entri ≤ jumlah DocType; upstream
+    /// berkunci nama yang diminta dengan L1 berbatas) (B5: tanpa pohon meta kedua, [`FormEntry`]).
     form: EpochMap<Arc<FormEntry>>,
     /// `is_table`: nama DocType `istable=1`.
     is_table: EpochMap<Arc<Vec<String>>>,
@@ -76,15 +77,11 @@ impl MetaCache {
         Some(self.form.get(epochs, doctype)?.form())
     }
 
-    /// Simpan form meta. Bila meta biasa di L1 (`doctype_meta::<meta.name>`) sama dengan meta form kecuali `links`,
-    /// entri hanya merujuk meta itu (B5); selain itu form utuh disimpan.
-    pub(crate) fn set_form(
-        &self,
-        epochs: &CacheEpochs,
-        stamp: EpochStamp,
-        doctype: &str,
-        form: Arc<FormMeta>,
-    ) {
+    /// Simpan form meta dengan key `form.meta.name` (nama kanonik, review G3 D-1). Bila meta biasa di L1
+    /// (`doctype_meta::<meta.name>`) sama dengan meta form kecuali `links`, entri hanya merujuk meta itu (B5); selain
+    /// itu form utuh disimpan.
+    pub(crate) fn set_form(&self, epochs: &CacheEpochs, stamp: EpochStamp, form: Arc<FormMeta>) {
+        let key = form.meta.name.clone();
         let entry = match self.meta.get(epochs, &form.meta.name) {
             Some(base) if same_except_links(&base, &form.meta) => FormEntry::Shared {
                 base,
@@ -93,8 +90,7 @@ impl MetaCache {
             },
             _ => FormEntry::Full(form),
         };
-        self.form
-            .insert(epochs, stamp, doctype.to_owned(), Arc::new(entry));
+        self.form.insert(epochs, stamp, key, Arc::new(entry));
     }
 
     pub(crate) fn is_table(&self, epochs: &CacheEpochs) -> Option<Arc<Vec<String>>> {
@@ -440,7 +436,7 @@ mod tests {
         let st = MetaCache::stamp(&ep);
         let (base, form) = base_and_form();
         c.set_meta(&ep, st, base.clone());
-        c.set_form(&ep, st, "KT Simple", form.clone());
+        c.set_form(&ep, st, form.clone());
         match &*c.form.get(&ep, "KT Simple").unwrap() {
             FormEntry::Shared {
                 base: b, assets, ..
@@ -459,9 +455,10 @@ mod tests {
             got.to_json(false, &["title".into()]),
             form.to_json(false, &["title".into()])
         );
-        // Nama yang diminta beda huruf: key form = doctype yang diminta, meta biasa = meta.name.
-        c.set_form(&ep, st, "kt simple", form.clone());
-        assert_eq!(*c.form(&ep, "kt simple").unwrap(), *form);
+        // Review G3 D-1: key form = nama kanonik `meta.name`, bukan nama yang diminta; satu entri per DocType.
+        c.set_form(&ep, st, form.clone());
+        assert!(c.form(&ep, "kt simple").is_none());
+        assert_eq!(c.form.len(&ep), 1);
         // Epoch Meta naik: form ikut basi.
         ep.bump(CacheKind::Meta);
         assert!(c.form(&ep, "KT Simple").is_none());
@@ -474,7 +471,7 @@ mod tests {
         let c = MetaCache::default();
         let st = MetaCache::stamp(&ep);
         let (base, form) = base_and_form();
-        c.set_form(&ep, st, "KT Simple", form.clone());
+        c.set_form(&ep, st, form.clone());
         assert!(matches!(
             &*c.form.get(&ep, "KT Simple").unwrap(),
             FormEntry::Full(_)
@@ -482,7 +479,7 @@ mod tests {
         let mut other = (*base).clone();
         other.attrs.insert("module".into(), Value::from("Lain"));
         c.set_meta(&ep, st, Arc::new(other));
-        c.set_form(&ep, st, "KT Simple", form.clone());
+        c.set_form(&ep, st, form.clone());
         let entry = c.form.get(&ep, "KT Simple").unwrap();
         match &*entry {
             FormEntry::Full(f) => assert!(Arc::ptr_eq(f, &form)),
@@ -553,6 +550,25 @@ mod tests {
                 assert_eq!(*hit, *built, "{dt}");
                 assert_eq!(hit.to_json(true, &[]), built.to_json(true, &[]), "{dt}");
             }
+            // Review G3 D-1: varian huruf/spasi akhir (collation PAD SPACE) memakai entri kanonik; jumlah entri L1
+            // form tidak bertambah dan meta biasa tidak diganti (Arc sama).
+            let before = cache.form.len(&site.epochs);
+            let base_before = cache.meta(&site.epochs, "KT Simple").unwrap();
+            let canon = crate::get_form_meta(&mut ctx, "KT Simple").await.unwrap();
+            for v in ["kt simple", "kT sImPlE", "KT Simple  ", "kt simple "] {
+                let got = crate::get_form_meta(&mut ctx, v).await.unwrap();
+                assert_eq!(*got, *canon, "{v:?}");
+                assert_eq!(got.to_json(true, &[]), canon.to_json(true, &[]), "{v:?}");
+                assert!(cache.form.get(&site.epochs, v).is_none(), "{v:?}");
+            }
+            assert_eq!(cache.form.len(&site.epochs), before);
+            let base_after = cache.meta(&site.epochs, "KT Simple").unwrap();
+            assert!(Arc::ptr_eq(&base_before, &base_after));
+            // Varian sebelum entri kanonik ada: entri disimpan dengan nama kanonik.
+            cache.clear(Some("KT Parent"));
+            crate::get_form_meta(&mut ctx, "kt PARENT").await.unwrap();
+            assert!(cache.form.get(&site.epochs, "KT Parent").is_some());
+            assert!(cache.form.get(&site.epochs, "kt PARENT").is_none());
             let user = crate::get_form_meta(&mut ctx, "User").await.unwrap();
             assert!(!user.meta.links.is_empty());
             assert!(user.meta.links.iter().all(|l| l.get("added").is_some()));
