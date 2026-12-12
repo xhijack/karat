@@ -3,6 +3,7 @@
 // resource 403 untuk dokumen itu juga muncul di oracle, jebakan 20, diizinkan eksplisit), `/message`, lalu
 // `/logout` (`logout.html` -> `frappe.logout()` -> POST `logout` -> /login). Aman untuk oracle hidup.
 import { expect, test, type Page } from "@playwright/test";
+import { closeSession } from "./helpers";
 
 const USR = "user_website@example.com";
 const PWD = process.env.TEST_PASSWORD ?? "Karat#Test1";
@@ -17,6 +18,17 @@ function watch(page: Page, allow: RegExp[] = []): { errors: string[]; allowed: s
   page.on("response", (r) => r.status() >= 500 && errors.push(`${r.status()} ${r.url()}`));
   return { errors, allowed };
 }
+
+// Sesi login form user_website ditutup juga bila tes gagal sebelum langkah yang menutupnya (K-G2-2, review G2 E-2).
+// Galat pembersihan tidak menutupi tes yang sudah gagal.
+test.afterEach(async ({ page }, testInfo) => {
+  try {
+    await closeSession(page);
+  } catch (e) {
+    if (testInfo.status === testInfo.expectedStatus) throw e;
+    console.error(`pembersihan sesi gagal: ${String(e)}`);
+  }
+});
 
 test("user_website: /me, /desk 403, /message, /logout", { tag: "@M4" }, async ({ page }) => {
   const seen = watch(page, [/status of 403 .*\(http[^)]*\/desk\/kt-simple\)$/]);

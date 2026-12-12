@@ -4,6 +4,7 @@
 // "Session Expired", dan menutupnya memanggil `redirect_to_login` ke `/login?redirect-to=<path>`. Error console 401
 // untuk panggilan itu juga muncul di oracle (jebakan 20) dan diizinkan eksplisit. Aman untuk oracle hidup.
 import { expect, request as pwRequest, test, type Page } from "@playwright/test";
+import { closeSession } from "./helpers";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 declare const frappe: any;
@@ -20,6 +21,17 @@ function watch(page: Page, allow: RegExp[] = []): { errors: string[]; allowed: s
   page.on("response", (r) => r.status() >= 500 && errors.push(`${r.status()} ${r.url()}`));
   return { errors, allowed };
 }
+
+// Sesi login form user_limited ditutup juga bila tes gagal sebelum langkah yang menutupnya (K-G2-2, review G2 E-2).
+// Galat pembersihan tidak menutupi tes yang sudah gagal.
+test.afterEach(async ({ page }, testInfo) => {
+  try {
+    await closeSession(page);
+  } catch (e) {
+    if (testInfo.status === testInfo.expectedStatus) throw e;
+    console.error(`pembersihan sesi gagal: ${String(e)}`);
+  }
+});
 
 test("user_limited: sesi dihapus dari luar, dialog Session Expired, kembali ke login", { tag: "@M4" }, async ({
   page,

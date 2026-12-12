@@ -96,6 +96,35 @@ export async function logout(page: Page): Promise<number | null> {
   }
 }
 
+/**
+ * User sesi konteks menurut server (`frappe.auth.get_logged_user`, `@frappe.whitelist()` tanpa `allow_guest`): null bila
+ * sesi sudah tidak berlaku (401 `session_expired`, 403 Guest) atau Guest.
+ */
+export async function loggedUser(context: BrowserContext): Promise<string | null> {
+  const res = await context.request.get("/api/method/frappe.auth.get_logged_user", {
+    headers: { Accept: "application/json" },
+  });
+  if (res.status() !== 200) return null;
+  const user: unknown = (await res.json()).message;
+  return typeof user === "string" && user !== "Guest" ? user : null;
+}
+
+/**
+ * Tutup sesi login form di `afterEach`, juga sesudah tes gagal (K-G2-2, review G2 E-2). Sesi yang sudah tidak berlaku
+ * dilewati tanpa menunggu token CSRF Desk. Website User tidak punya `/desk` (403) untuk token CSRF, jadi lewat
+ * `/logout` (`www/logout.html` -> `frappe.logout()` -> POST `logout` bertoken CSRF halaman); user Desk lewat
+ * [`logout`]. Melempar bila sesi masih berlaku sesudahnya.
+ */
+export async function closeSession(page: Page): Promise<void> {
+  const context = page.context();
+  if (!(await loggedUser(context))) return;
+  await page.goto("/logout");
+  await page.waitForURL(/\/login/, { timeout: 15_000 }).catch(() => undefined);
+  if (await loggedUser(context)) await logout(page);
+  const left = await loggedUser(context);
+  if (left) throw new Error(`sesi ${left} masih berlaku sesudah logout`);
+}
+
 /** Login lewat API (`POST /api/method/login`) untuk konteks pembersihan tanpa form. */
 export async function loginApi(context: BrowserContext, user: User | UserKey = ADMIN) {
   const { usr, pwd } = typeof user === "string" ? USERS[user] : user;
