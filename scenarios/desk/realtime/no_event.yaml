@@ -1,0 +1,69 @@
+# Tanpa event realtime (FR-RT-3, docs/m4/realtime.md 3.2 dan 6 butir 22): item after-commit dibuang saat rollback
+# (`database.py:Database.rollback` -> `after_commit.reset()`, `realtime/__init__.py:clear_realtime_log`), jadi tulis
+# yang gagal (417 MandatoryError) tidak menerbitkan apa pun; GET tidak menulis. DocType `read_only` (KT Read Only)
+# hanya menerbitkan `doc_update`, tanpa `list_update` (`model/document.py:notify_update` 1830-1836: `list_update`
+# hanya bila bukan `read_only`/`issingle`/`istable`).
+name: desk/realtime/no_event
+as: Administrator
+milestone: M4
+vars: { title: "e2e-${uniq}-rtne" }
+steps:
+  - name: insert KT Simple
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${title}", qty: 1 }
+    expect_same: [status]
+    capture: { n: body.data.name }
+
+  - name: update gagal mandatory tanpa event
+    request:
+      method: PUT
+      path: "/api/resource/KT Simple/${n}"
+      json: { title: "" }
+    realtime:
+      subscribe:
+        - [doc_subscribe, KT Simple, "${n}"]
+        - [doctype_subscribe, KT Simple]
+      match: ["${n}"]
+      within_ms: 1500
+    expect_same: [status, error_shape, realtime]
+
+  - name: GET tanpa event
+    request: { method: GET, path: "/api/resource/KT Simple/${n}" }
+    realtime:
+      subscribe:
+        - [doc_subscribe, KT Simple, "${n}"]
+        - [doctype_subscribe, KT Simple]
+      match: ["${n}"]
+      within_ms: 1500
+    expect_same: [status, realtime]
+
+  - name: insert KT Read Only
+    request:
+      method: POST
+      path: /api/resource/KT Read Only
+      json: { title: "${title}-ro" }
+    expect_same: [status]
+    capture: { ro: body.data.name }
+
+  - name: KT Read Only hanya doc_update
+    request:
+      method: PUT
+      path: "/api/resource/KT Read Only/${ro}"
+      json: { title: "${title}-ro2" }
+    realtime:
+      subscribe:
+        - [doc_subscribe, KT Read Only, "${ro}"]
+        - [doctype_subscribe, KT Read Only]
+      match: ["${ro}"]
+      within_ms: 2000
+    expect_same: [status, realtime]
+
+  - name: hapus KT Read Only
+    request: { method: DELETE, path: "/api/resource/KT Read Only/${ro}" }
+    expect_same: [status, body]
+
+  - name: hapus KT Simple
+    request: { method: DELETE, path: "/api/resource/KT Simple/${n}" }
+    expect_same: [status, body]

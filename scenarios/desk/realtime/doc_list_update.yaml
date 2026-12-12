@@ -1,0 +1,127 @@
+# Realtime dokumen KT Simple (FR-RT-1..3, docs/m4/realtime.md 2.1-2.4, 3.2): `Document.notify_update`
+# (`model/document.py` 1816-1836) menerbitkan `doc_update` ke room `doc:<dt>/<name>` dan `list_update` ke room
+# `doctype:<dt>` setelah commit (`realtime/__init__.py:publish_realtime` after_commit, `flush_realtime_log`,
+# `emit_via_redis`), sebelum respons HTTP. Penerima ditentukan saat subscribe (`realtime/handlers.js`:
+# `doctype_subscribe`/`doc_subscribe` lewat `frappe.realtime.has_permission` dengan kredensial socket):
+# - Administrator dan `user_limited` (KT User) menerima keduanya;
+# - `user_perm` (User Permission KT Simple = kt-simple-seed-1): `doc_subscribe` dokumen lain ditolak, tetapi
+#   `doctype_subscribe` lolos level DocType, jadi `list_update` tetap sampai (kebocoran nama ditiru, U6);
+# - Guest: tanpa read KT Simple, kedua subscribe ditolak, nol event;
+# - `doctype_subscribe` dua kali tetap satu event per publish (room Socket.IO);
+# - `PUT {}` tetap mengirim keduanya (`modified` berubah); delete mengirim `doc_update` dengan `modified` LAMA
+#   (`model/delete_doc.py:delete_doc` 240-250) lalu `list_update`.
+# `match` menyaring event dokumen agen lain di oracle hidup (M4-D14).
+name: desk/realtime/doc_list_update
+as: Administrator
+milestone: M4
+vars: { title: "e2e-${uniq}-rtdl", tname: "e2e-${uniq}-rtdl-t" }
+steps:
+  - name: insert KT Types bernama klien terlihat di room doctype
+    request:
+      method: POST
+      path: /api/resource/KT Types
+      json: { name: "${tname}", title: "${tname}" }
+    realtime:
+      subscribe:
+        - [doctype_subscribe, KT Types]
+      expect_events: [doc_update, list_update]
+      match: ["${tname}"]
+      within_ms: 3000
+    expect_same: [status, realtime]
+
+  - name: insert KT Simple
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${title}", qty: 1 }
+    expect_same: [status]
+    capture: { n: body.data.name }
+
+  - name: update terlihat oleh user_limited di room doc dan doctype
+    request:
+      method: PUT
+      path: "/api/resource/KT Simple/${n}"
+      json: { qty: 2 }
+    realtime:
+      as: user_limited@example.com
+      subscribe:
+        - [doc_subscribe, KT Simple, "${n}"]
+        - [doctype_subscribe, KT Simple]
+      expect_events: [doc_update, list_update]
+      match: ["${n}"]
+      within_ms: 3000
+    expect_same: [status, body.data.qty, realtime]
+
+  - name: user_perm hanya list_update (doc_subscribe ditolak User Permission)
+    request:
+      method: PUT
+      path: "/api/resource/KT Simple/${n}"
+      json: { qty: 3 }
+    realtime:
+      as: user_perm@example.com
+      subscribe:
+        - [doc_subscribe, KT Simple, "${n}"]
+        - [doctype_subscribe, KT Simple]
+      expect_events: [doc_update, list_update]
+      match: ["${n}"]
+      within_ms: 2500
+    expect_same: [status, realtime]
+
+  - name: Guest tidak menerima apa pun
+    request:
+      method: PUT
+      path: "/api/resource/KT Simple/${n}"
+      json: { qty: 4 }
+    realtime:
+      as: Guest
+      subscribe:
+        - [doc_subscribe, KT Simple, "${n}"]
+        - [doctype_subscribe, KT Simple]
+      expect_events: [doc_update, list_update]
+      match: ["${n}"]
+      within_ms: 1500
+    expect_same: [status, realtime]
+
+  - name: set_value mengirim doc_update dan list_update
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: KT Simple, name: "${n}", fieldname: qty, value: 5 }
+    realtime:
+      subscribe:
+        - [doc_subscribe, KT Simple, "${n}"]
+        - [doctype_subscribe, KT Simple]
+      expect_events: [doc_update, list_update]
+      match: ["${n}"]
+      within_ms: 3000
+    expect_same: [status, realtime]
+
+  - name: PUT kosong tetap mengirim keduanya, doctype_subscribe ganda satu event
+    request:
+      method: PUT
+      path: "/api/resource/KT Simple/${n}"
+      json: {}
+    realtime:
+      subscribe:
+        - [doctype_subscribe, KT Simple]
+        - [doctype_subscribe, KT Simple]
+        - [doc_subscribe, KT Simple, "${n}"]
+      expect_events: [doc_update, list_update]
+      match: ["${n}"]
+      within_ms: 3000
+    expect_same: [status, realtime]
+
+  - name: delete mengirim doc_update modified lama lalu list_update
+    request: { method: DELETE, path: "/api/resource/KT Simple/${n}" }
+    realtime:
+      subscribe:
+        - [doc_subscribe, KT Simple, "${n}"]
+        - [doctype_subscribe, KT Simple]
+      expect_events: [doc_update, list_update]
+      match: ["${n}"]
+      within_ms: 3000
+    expect_same: [status, body, realtime]
+
+  - name: hapus KT Types
+    request: { method: DELETE, path: "/api/resource/KT Types/${tname}" }
+    expect_same: [status, body]

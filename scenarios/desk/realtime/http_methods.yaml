@@ -1,0 +1,134 @@
+# Method HTTP realtime (FR-RT-1, S-RT-02; docs/m4/realtime.md 3.1): `frappe/realtime/__init__.py:has_permission`
+# (`@whitelist(allow_guest=True)`, `frappe.has_permission(doctype, doc=name, ptype, throw=True)`: dokumen tidak ada
+# 404, tanpa izin 403 dengan `_error_message`, dokumen di luar User Permission 403) dan `get_user_info` (tanpa header
+# `X-Frappe-Socket-Secret` yang cocok dengan `socketio_auth_secret` di Redis queue: `{}`). Server realtime Node memanggil
+# `has_permission` dengan kredensial socket untuk setiap subscribe. User terbatas lewat token API (K-G1-6); skenario
+# tanpa sesi (Guest). Argumen `name` yang hilang (TypeError 500 di oracle) tidak diuji di sini: skenario 5xx tiruan
+# tidak ditaruh di `desk/` (E-18, docs/m4/plan.md 5.1).
+name: desk/realtime/http_methods
+milestone: M4
+headers:
+  Accept: application/json
+vars:
+  lim: "token ktlimitedkey001:ktlimitedsec001"
+  perm: "token ktpermkey000001:ktpermsec000001"
+steps:
+  - name: user_limited KT Simple level DocType
+    request:
+      method: GET
+      path: /api/method/frappe.realtime.has_permission
+      query: { doctype: KT Simple, name: "" }
+      headers: { Authorization: "${lim}" }
+    expect_same: [status, body]
+
+  - name: user_limited KT Simple dokumen seed
+    request:
+      method: GET
+      path: /api/method/frappe.realtime.has_permission
+      query: { doctype: KT Simple, name: kt-simple-seed-1 }
+      headers: { Authorization: "${lim}" }
+    expect_same: [status, body]
+
+  - name: user_limited dokumen tidak ada 404
+    request:
+      method: GET
+      path: /api/method/frappe.realtime.has_permission
+      query: { doctype: KT Simple, name: does-not-exist }
+      headers: { Authorization: "${lim}" }
+    expect_same: [status, error_shape, body]
+
+  - name: user_limited Role 403
+    request:
+      method: GET
+      path: /api/method/frappe.realtime.has_permission
+      query: { doctype: Role, name: "" }
+      headers: { Authorization: "${lim}" }
+    expect_same: [status, error_shape, body]
+
+  - name: user_limited KT Restricted 403
+    request:
+      method: GET
+      path: /api/method/frappe.realtime.has_permission
+      query: { doctype: KT Restricted, name: "" }
+      headers: { Authorization: "${lim}" }
+    expect_same: [status, error_shape, body]
+
+  - name: user_limited KT Owned share read dan share write
+    request:
+      method: GET
+      path: /api/method/frappe.realtime.has_permission
+      query: { doctype: KT Owned, name: kto-admin-4 }
+      headers: { Authorization: "${lim}" }
+    expect_same: [status, body]
+
+  - name: user_limited KT Owned tanpa share 403
+    request:
+      method: GET
+      path: /api/method/frappe.realtime.has_permission
+      query: { doctype: KT Owned, name: kto-admin-3 }
+      headers: { Authorization: "${lim}" }
+    expect_same: [status, error_shape, body]
+
+  - name: user_limited DocType tidak ada
+    request:
+      method: GET
+      path: /api/method/frappe.realtime.has_permission
+      query: { doctype: Nope DocType, name: "" }
+      headers: { Authorization: "${lim}" }
+    expect_same: [status, error_shape, body]
+
+  - name: user_limited ptype write KT Public 403
+    request:
+      method: GET
+      path: /api/method/frappe.realtime.has_permission
+      query: { doctype: KT Public, name: "", ptype: write }
+      headers: { Authorization: "${lim}" }
+    expect_same: [status, error_shape, body]
+
+  - name: user_perm dokumen di User Permission
+    request:
+      method: GET
+      path: /api/method/frappe.realtime.has_permission
+      query: { doctype: KT Simple, name: kt-simple-seed-1 }
+      headers: { Authorization: "${perm}" }
+    expect_same: [status, body]
+
+  - name: user_perm dokumen di luar User Permission 403
+    request:
+      method: GET
+      path: /api/method/frappe.realtime.has_permission
+      query: { doctype: KT Simple, name: kt-simple-seed-2 }
+      headers: { Authorization: "${perm}" }
+    expect_same: [status, error_shape, body]
+
+  - name: Guest KT Simple 403
+    request:
+      method: GET
+      path: /api/method/frappe.realtime.has_permission
+      query: { doctype: KT Simple, name: "" }
+    expect_same: [status, error_shape, body]
+
+  - name: Guest KT Public
+    request:
+      method: GET
+      path: /api/method/frappe.realtime.has_permission
+      query: { doctype: KT Public, name: "" }
+    expect_same: [status, body]
+
+  - name: get_user_info tanpa secret
+    request:
+      method: GET
+      path: /api/method/frappe.realtime.get_user_info
+      headers: { Authorization: "${lim}" }
+    expect_same: [status, body]
+
+  - name: get_user_info secret salah
+    request:
+      method: GET
+      path: /api/method/frappe.realtime.get_user_info
+      headers: { Authorization: "${lim}", X-Frappe-Socket-Secret: "bukan-secret" }
+    expect_same: [status, body]
+
+  - name: get_user_info Guest
+    request: { method: GET, path: /api/method/frappe.realtime.get_user_info }
+    expect_same: [status, body]

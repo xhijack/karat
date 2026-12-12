@@ -1,0 +1,74 @@
+# Identitas socket (FR-RT-1, docs/m4/realtime.md 2.3; docs/m1/misc-realtime.md): CONNECT `/<site>` dengan cookie
+# sesi System User (Administrator), Website User (`user_website`), atau tanpa sesi (`sid=Guest`) lolos
+# `realtime/middlewares/authenticate.js`. Identitas dibaca ulang di setiap subscribe (`frappe_request`
+# `frappe.realtime.has_permission` dengan cookie socket), jadi role user socket yang menentukan: KT Public (read
+# Guest) diterima ketiganya, KT Simple (read KT User/System Manager) ditolak untuk Website User.
+name: desk/realtime/connect
+as: Administrator
+milestone: M4
+vars: { title: "e2e-${uniq}-rtcn" }
+steps:
+  - name: insert KT Public
+    request:
+      method: POST
+      path: /api/resource/KT Public
+      json: { title: "${title}" }
+    expect_same: [status]
+    capture: { p: body.data.name }
+
+  - name: Administrator menerima list_update KT Public
+    request:
+      method: PUT
+      path: "/api/resource/KT Public/${p}"
+      json: { body: "a" }
+    realtime:
+      subscribe:
+        - [doctype_subscribe, KT Public]
+      expect_events: [list_update]
+      match: ["${p}"]
+      within_ms: 3000
+    expect_same: [status, realtime]
+
+  - name: Website User menerima list_update KT Public
+    request:
+      method: PUT
+      path: "/api/resource/KT Public/${p}"
+      json: { body: "b" }
+    realtime:
+      as: user_website@example.com
+      subscribe:
+        - [doctype_subscribe, KT Public]
+      expect_events: [list_update]
+      match: ["${p}"]
+      within_ms: 3000
+    expect_same: [status, realtime]
+
+  - name: insert KT Simple
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${title}" }
+    expect_same: [status]
+    capture: { n: body.data.name }
+
+  - name: Website User ditolak untuk KT Simple
+    request:
+      method: PUT
+      path: "/api/resource/KT Simple/${n}"
+      json: { qty: 2 }
+    realtime:
+      as: user_website@example.com
+      subscribe:
+        - [doctype_subscribe, KT Simple]
+        - [doc_subscribe, KT Simple, "${n}"]
+      match: ["${n}"]
+      within_ms: 1500
+    expect_same: [status, realtime]
+
+  - name: hapus KT Simple
+    request: { method: DELETE, path: "/api/resource/KT Simple/${n}" }
+    expect_same: [status, body]
+
+  - name: hapus KT Public
+    request: { method: DELETE, path: "/api/resource/KT Public/${p}" }
+    expect_same: [status, body]

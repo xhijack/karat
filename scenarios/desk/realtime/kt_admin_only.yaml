@@ -1,0 +1,48 @@
+# Bukti negatif `doctype_subscribe` dengan event nyata (FR-RT-1, docs/m4/realtime.md 5.4 butir 1; fixture v4 KT
+# Restricted: DocPerm hanya System Manager). `user_limited` (KT User) ditolak `frappe.realtime.has_permission`
+# (`frappe/__init__.py:has_permission`, PermissionError 403), jadi socket-nya tidak pernah join room
+# `doctype:KT Restricted`/`doc:KT Restricted/<n>` dan tidak menerima event yang diterima Administrator.
+name: desk/realtime/kt_admin_only
+as: Administrator
+milestone: M4
+vars: { title: "e2e-${uniq}-rtko" }
+steps:
+  - name: insert KT Restricted
+    request:
+      method: POST
+      path: /api/resource/KT Restricted
+      json: { title: "${title}" }
+    expect_same: [status]
+    capture: { r: body.data.name }
+
+  - name: user_limited tidak menerima event KT Restricted
+    request:
+      method: PUT
+      path: "/api/resource/KT Restricted/${r}"
+      json: { title: "${title}-2" }
+    realtime:
+      as: user_limited@example.com
+      subscribe:
+        - [doctype_subscribe, KT Restricted]
+        - [doc_subscribe, KT Restricted, "${r}"]
+      match: ["${r}"]
+      within_ms: 1500
+    expect_same: [status, realtime]
+
+  - name: Administrator menerima event KT Restricted
+    request:
+      method: PUT
+      path: "/api/resource/KT Restricted/${r}"
+      json: { title: "${title}-3" }
+    realtime:
+      subscribe:
+        - [doctype_subscribe, KT Restricted]
+        - [doc_subscribe, KT Restricted, "${r}"]
+      expect_events: [doc_update, list_update]
+      match: ["${r}"]
+      within_ms: 3000
+    expect_same: [status, realtime]
+
+  - name: hapus KT Restricted
+    request: { method: DELETE, path: "/api/resource/KT Restricted/${r}" }
+    expect_same: [status, body]

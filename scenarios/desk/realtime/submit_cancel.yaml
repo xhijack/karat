@@ -1,0 +1,55 @@
+# Transisi dokumen submittable (FR-RT-3, docs/m4/realtime.md 2.4 dan 3.3): setiap `save`/`submit`/`cancel` dan
+# delete memanggil `Document.notify_update` (`model/document.py:run_post_save_methods` 1788-1789,
+# `model/delete_doc.py:delete_doc` 240-250), sehingga satu `doc_update` lalu satu `list_update` per transisi. KT Sub
+# Hash (fixture v4) bernama hash dan aman untuk oracle hidup (M4-D4 c; KT Submittable ber-seri hanya di CI).
+name: desk/realtime/submit_cancel
+as: Administrator
+milestone: M4
+vars: { title: "e2e-${uniq}-rtsc" }
+steps:
+  - name: insert KT Sub Hash
+    request:
+      method: POST
+      path: /api/resource/KT Sub Hash
+      json: { title: "${title}", amount: 10 }
+    expect_same: [status, body.data.docstatus]
+    capture: { s: body.data.name }
+
+  - name: submit lewat v1 run_method
+    request:
+      method: POST
+      path: "/api/resource/KT Sub Hash/${s}"
+      json: { run_method: submit }
+    realtime:
+      subscribe:
+        - [doc_subscribe, KT Sub Hash, "${s}"]
+        - [doctype_subscribe, KT Sub Hash]
+      expect_events: [doc_update, list_update]
+      match: ["${s}"]
+      within_ms: 3000
+    expect_same: [status, realtime]
+
+  - name: cancel lewat Desk
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.cancel
+      form: { doctype: KT Sub Hash, name: "${s}" }
+    realtime:
+      subscribe:
+        - [doc_subscribe, KT Sub Hash, "${s}"]
+        - [doctype_subscribe, KT Sub Hash]
+      expect_events: [doc_update, list_update]
+      match: ["${s}"]
+      within_ms: 3000
+    expect_same: [status, realtime]
+
+  - name: hapus dokumen batal
+    request: { method: DELETE, path: "/api/resource/KT Sub Hash/${s}" }
+    realtime:
+      subscribe:
+        - [doc_subscribe, KT Sub Hash, "${s}"]
+        - [doctype_subscribe, KT Sub Hash]
+      expect_events: [doc_update, list_update]
+      match: ["${s}"]
+      within_ms: 3000
+    expect_same: [status, body, realtime]

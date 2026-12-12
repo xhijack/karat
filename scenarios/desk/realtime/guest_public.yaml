@@ -1,0 +1,70 @@
+# Socket Guest (FR-RT-1, docs/m4/realtime.md 2.4 dan 3.3): browser tanpa sesi mengirim `Cookie: sid=Guest`
+# (`realtime/middlewares/authenticate.js` menerima cookie tanpa sid sah sebagai Guest lewat
+# `frappe.realtime.get_user_info`). KT Public punya DocPerm read untuk role Guest, jadi `doctype_subscribe` dan
+# `doc_subscribe` lolos `frappe.realtime.has_permission` (`frappe/__init__.py:has_permission`); KT Simple tidak,
+# sehingga subscribe-nya tidak pernah join (`handlers.js:has_permission` tidak resolve) dan nol event.
+name: desk/realtime/guest_public
+as: Administrator
+milestone: M4
+vars: { title: "e2e-${uniq}-rtgp" }
+steps:
+  - name: insert KT Public
+    request:
+      method: POST
+      path: /api/resource/KT Public
+      json: { title: "${title}" }
+    expect_same: [status]
+    capture: { p: body.data.name }
+
+  - name: Guest menerima doc_update dan list_update KT Public
+    request:
+      method: PUT
+      path: "/api/resource/KT Public/${p}"
+      json: { body: "isi" }
+    realtime:
+      as: Guest
+      subscribe:
+        - [doctype_subscribe, KT Public]
+        - [doc_subscribe, KT Public, "${p}"]
+      expect_events: [doc_update, list_update]
+      match: ["${p}"]
+      within_ms: 3000
+    expect_same: [status, realtime]
+
+  - name: insert KT Simple
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${title}" }
+    expect_same: [status]
+    capture: { n: body.data.name }
+
+  - name: Guest ditolak untuk KT Simple
+    request:
+      method: PUT
+      path: "/api/resource/KT Simple/${n}"
+      json: { qty: 9 }
+    realtime:
+      as: Guest
+      subscribe:
+        - [doctype_subscribe, KT Simple]
+        - [doc_subscribe, KT Simple, "${n}"]
+      match: ["${n}"]
+      within_ms: 1500
+    expect_same: [status, realtime]
+
+  - name: hapus KT Simple
+    request: { method: DELETE, path: "/api/resource/KT Simple/${n}" }
+    expect_same: [status, body]
+
+  - name: hapus KT Public terlihat Guest
+    request: { method: DELETE, path: "/api/resource/KT Public/${p}" }
+    realtime:
+      as: Guest
+      subscribe:
+        - [doctype_subscribe, KT Public]
+        - [doc_subscribe, KT Public, "${p}"]
+      expect_events: [doc_update, list_update]
+      match: ["${p}"]
+      within_ms: 3000
+    expect_same: [status, body, realtime]
