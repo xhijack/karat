@@ -153,6 +153,7 @@ G1-fix	!e2e/tests/desk-workspace.spec.ts	milik S5b
 G1-fix	!docs/m4/handoff-s05b.md	milik S5b
 G1-fix	!crates/karat-desk/src/nav/mod.rs	milik S5b, S6b
 G1-fix	!crates/karat-doc/src/controller.rs	milik S5b, S6b, S10
+G1-fix	!scenarios/write/dbdiff.yaml	milik S5b, hunk tabDashboard Chart (baris ORCH fcdc87f; ditambah G2)
 G1-fix	!crates/karat-desk/src/nav/sidebar.rs	milik S6b
 G1-fix	!crates/karat-desk/src/nav/layers.rs	milik S6b
 G1-fix	!crates/karat-desk/src/nav/shells.rs	milik S6b
