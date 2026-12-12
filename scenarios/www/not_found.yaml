@@ -17,6 +17,14 @@ steps:
     expect_same: [raw, headers.x-from-cache, headers.link]
     deviation: DEV-32
 
+  # Review G1 A-4: `/404` langsung. `www/404.py:get_context` memasang `http_status_code = 404`, tetapi
+  # `TemplatePage.get_html` ber-`@cache_html`; pada cache hit `update_context` dilewati sehingga oracle menjawab 200
+  # `X-From-Cache: True` (404 bila cache kosong). Karat selalu 404 (DEV-32).
+  - name: /404 langsung tanpa query (status mengikuti cache oracle)
+    request: { method: GET, path: /404 }
+    expect_same: [status, raw, headers.x-from-cache]
+    deviation: DEV-32
+
   - name: 404 dengan query string ketat
     request: { method: GET, path: /research-m4-s07-404, query: { x: "1" } }
     expect_same:
