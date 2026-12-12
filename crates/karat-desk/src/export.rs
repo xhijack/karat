@@ -73,7 +73,8 @@ pub fn escape_formula_injection(f: Field) -> Field {
 /// `_csv.Error` CPython. `ExcType` belum punya kelas `_csv.Error` (karat-core, permintaan di handoff-s09), jadi
 /// jalur ini fail-closed.
 fn csv_error(msg: &str) -> FrappeError {
-    // STUB S-DESK-03: `_csv.Error` (QUOTE_NONE yang butuh escape, rekaman satu sel kosong, baris bukan iterable).
+    // STUB S-DESK-03 (2, M7): `_csv.Error` (QUOTE_NONE yang butuh escape, rekaman satu sel kosong, baris bukan
+    // iterable).
     FrappeError::not_implemented(format!("_csv.Error: {msg}"))
 }
 
@@ -188,7 +189,7 @@ fn json_field(v: &Json) -> FrappeResult<Field> {
         }),
         Json::String(s) => Field::Str(s.clone()),
         Json::Array(_) | Json::Object(_) => {
-            // STUB S-DESK-03: `str(list/dict)` (repr Python) sebagai sel CSV `as_csv`.
+            // STUB S-DESK-03 (2, M7): `str(list/dict)` (repr Python) sebagai sel CSV `as_csv`.
             return Err(FrappeError::not_implemented(
                 "csvutils.to_csv sel list/dict",
             ));
@@ -297,7 +298,7 @@ struct FilterTuple {
 
 /// Galat jalur `Filters`/`FilterTuple` (`ValueError` berpesan panjang dengan repr masukan): fail-closed.
 fn filters_error(what: &str) -> FrappeError {
-    // STUB S-DESK-03: pesan `ValueError` `Filters`/`FilterTuple` (`types/filter.py`) untuk masukan tidak sah.
+    // STUB S-DESK-03 (2, M7): pesan `ValueError` `Filters`/`FilterTuple` (`types/filter.py`) untuk masukan tidak sah.
     FrappeError::not_implemented(format!("export_query Filters: {what}"))
 }
 
@@ -724,7 +725,7 @@ impl Cell {
                 Cell::Other(karat_doc::pyval::cstr(v))
             }
             Value::Json(_) => {
-                // STUB S-DESK-03: sel JSON bilangan/list/dict dari kolom DB (bukan nilai kolom MariaDB biasa).
+                // STUB S-DESK-03 (2, M7): sel JSON bilangan/list/dict dari kolom DB (bukan nilai kolom MariaDB biasa).
                 return Err(FrappeError::not_implemented(
                     "export_query sel JSON bukan teks",
                 ));
@@ -774,7 +775,7 @@ fn handle_html(s: String) -> FrappeResult<String> {
     if !s.contains('<') || !s.contains('>') {
         return Ok(s);
     }
-    // STUB S-DESK-03: `xlsxutils.handle_html` (`html2text(unescape_html(x), strip_links=True, wrap=False)`).
+    // STUB S-DESK-03 (2, M7): `xlsxutils.handle_html` (`html2text(unescape_html(x), strip_links=True, wrap=False)`).
     Err(FrappeError::not_implemented(
         "export_query sel HTML (html2text)",
     ))
@@ -847,7 +848,7 @@ fn export_query<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult
             .shift_remove("export_in_background")
             .map_or(Ok(0), |v| py_int(&v))?;
         if bg != 0 {
-            // STUB S-DESK-03: `export_in_background` (job `run_report_view_export_job`, email + File).
+            // STUB S-DESK-03 (1, U4b): `export_in_background` (job `run_report_view_export_job`, email + File).
             return Err(ctx.not_implemented("export_query export_in_background"));
         }
         export_csv(ctx, form, delimiter, quoting, decimal_sep).await
@@ -865,7 +866,7 @@ async fn export_csv(
         Some(Json::String(d)) => d,
         None => return Err(FrappeError::new(ExcType::KeyError, "'doctype'")),
         Some(_) => {
-            // STUB S-DESK-03: `export_query` dengan `doctype` bukan str.
+            // STUB S-DESK-03 (2, M7): `export_query` dengan `doctype` bukan str.
             return Err(ctx.not_implemented("export_query doctype bukan str"));
         }
     };
@@ -920,7 +921,7 @@ async fn export_csv(
         // `fields: null` (key ada): `DatabaseQuery.execute(fields=None)` → `["name"]`.
         Some(Json::Array(_)) | None | Some(Json::Null) => vec![json!("name")],
         Some(_) => {
-            // STUB S-DESK-03: `fields` bukan list (str berkoma/dict tertukar dengan filters) di `export_query`.
+            // STUB S-DESK-03 (2, M7): `fields` bukan list (str berkoma/dict tertukar dengan filters) di `export_query`.
             return Err(ctx.not_implemented("export_query fields bukan list"));
         }
     };
@@ -962,7 +963,7 @@ async fn export_csv(
     }
     let tr = Translator::load(ctx, "reportview.export_query").await?;
     if translate_values && ctx.lang != "en" {
-        // STUB S-DESK-03: `translate_values` bahasa selain `en` (`Translator::load` sudah D-4 S-DESK-07).
+        // STUB S-DESK-03 (2, M7): `translate_values` bahasa selain `en` (`Translator::load` sudah D-4 S-DESK-07).
         return Err(ctx.not_implemented("export_query translate_values"));
     }
     let infos = export_field_info(ctx, &tr, &db_fields, &doctype).await?;
@@ -1009,7 +1010,8 @@ async fn export_csv(
         Some("CSV") => {
             let q = Quoting::from_int(quoting)?;
             if matches!(delimiter, '"' | '\r' | '\n') {
-                // STUB S-DESK-03: validasi dialek `csv.writer` (delimiter sama dengan quotechar atau baris baru).
+                // STUB S-DESK-03 (2, M7): validasi dialek `csv.writer` (delimiter sama dengan quotechar atau
+                // baris baru).
                 return Err(ctx.not_implemented("export_query csv_delimiter tidak sah"));
             }
             let params = CsvParams {
@@ -1034,8 +1036,8 @@ async fn export_csv(
             w.into_string()
         }
         _ => {
-            // STUB S-DESK-03: `file_format_type` Excel (`make_xlsx` openpyxl) dan nilai lain (`UnboundLocalError`
-            // `file_extension`).
+            // STUB S-DESK-03 (1, U4b): `file_format_type` Excel (`make_xlsx` openpyxl) dan nilai lain
+            // (`UnboundLocalError` `file_extension`).
             return Err(ctx.not_implemented(format!(
                 "export_query file_format_type {}",
                 py::str_of(&file_format_type)

@@ -249,7 +249,7 @@ Satu ID per baris (pengurai `stub_registry`: sel pertama harus satu ID stub).
 | S-HTTP-13 | Bagian `monitor`, `enable_frappe_logger`, `read_from_replica` truthy di config (dijawab D-4 sejak S14; `rate_limit` berjangkar M5 `SPEC.md:330`, CORS di-port) | Log transaksi `monitor.json.log`, logger `frappe.web`, dan koneksi replika ±150 baris tanpa efek HTTP selain `X-Frappe-Request-Id`; config oracle tanpa key itu | Usulan M4 (U4b), menunggu Gate 2 |
 | S-HTTP-19 | Server MCP `/api/v2/mcp` (`frappe/mcp`, `enable_mcp`) | Tidak disebut SPEC (E-5, keputusan user M2 U4); protokol MCP belum diukur | Usulan M4 (U4b), menunggu Gate 2 |
 | S-HTTP-21 | Bagian (c): `frappe.get_doc` dengan `name` bukan str/int/None (jangkar FR-API-1 M3 `SPEC.md:336` bukan jangkar sah E-15); bagian lain berjangkar M5–M7 | ±50 baris peniruan `TypeError`/kunci dict Python | Usulan M4 (U4b), menunggu Gate 2; teks baris diterapkan G3 dari handoff S14 (baris multi-pemilik) |
-| S-DESK-03 | Ekspor Excel `export_query` dan `export_in_background` | Penulis XLSX ±800 baris | Usulan M4 (U4b), menunggu Gate 2; baris dibuat S9 |
+| S-DESK-03 | Bagian (1): ekspor Excel `export_query` dan `export_in_background` (bagian (2), masukan CSV eksotis, berjangkar M7 hardening `SPEC.md:577`, K-G3-2) | Penulis XLSX ±800 baris | Usulan M4 (U4b), menunggu Gate 2; baris dibuat S9, dipersempit G3-fix (K-G3-2) |
 | S-DESK-06 | Daftar ≥ 64 item bertipe campuran (timsort `merge_at` CPython) | ±400 baris peniruan urutan timsort untuk perbandingan lintas tipe | Usulan M4 (U4b), menunggu Gate 2; baris dibuat S9 |
 | S-BOOT-29 | Integrasi vendor Frappe Cloud/Pulse ber-config (dari pemecahan S-BOOT-22) | ±300 baris integrasi vendor; config oracle tanpa key itu | Usulan M4 (U4b), menunggu Gate 2 |
 
