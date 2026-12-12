@@ -1750,3 +1750,486 @@ pub fn register(reg: &mut Registry) {
             .params(&[Param::required("user", ParamType::Str)]),
     );
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+    use karat_core::{AppFiles, RequestHead, SystemClock};
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    fn d(y: i32, m: u8, day: u8) -> Date {
+        Date::from_calendar_date(y, Month::try_from(m).unwrap(), day).unwrap()
+    }
+
+    fn args(v: Json) -> Args {
+        Args(v.as_object().cloned().unwrap())
+    }
+
+    #[test]
+    fn tahun_dua_digit_seperti_dateutil() {
+        // dateutil `parser._ymd.convertyear`: abad berjalan, lalu geser 100 bila >= +50 atau < -50 tahun.
+        assert_eq!(convert_two_digit_year(76, 2026), 1976);
+        assert_eq!(convert_two_digit_year(75, 2026), 2075);
+        assert_eq!(convert_two_digit_year(26, 2026), 2026);
+        assert_eq!(convert_two_digit_year(0, 2026), 2000);
+        assert_eq!(convert_two_digit_year(99, 2026), 1999);
+        // Label Daily/Weekly lewat "%d-%m-%y": tahun 1975 terbaca 2075 (quirk upstream).
+        assert_eq!(
+            day_first_label_date(d(1976, 12, 12), 2026),
+            Some(d(1976, 12, 12))
+        );
+        assert_eq!(
+            day_first_label_date(d(1975, 12, 12), 2026),
+            Some(d(2075, 12, 12))
+        );
+    }
+
+    #[test]
+    fn tanggal_dari_timegrain() {
+        // Pekan berawal Minggu (indeks 0): 1-7 Nov 2026 berakhir Sabtu 7 Nov.
+        let w = dates_from_timegrain(d(2026, 11, 1), d(2026, 12, 31), Grain::Weekly, 0).unwrap();
+        assert_eq!(w.len(), 9);
+        assert_eq!(w.first(), Some(&d(2026, 11, 7)));
+        assert_eq!(w.last(), Some(&d(2027, 1, 2)));
+        let m = dates_from_timegrain(d(2026, 1, 31), d(2026, 4, 15), Grain::Monthly, 0).unwrap();
+        assert_eq!(
+            m,
+            vec![
+                d(2026, 1, 31),
+                d(2026, 2, 28),
+                d(2026, 3, 31),
+                d(2026, 4, 30)
+            ]
+        );
+        let q = dates_from_timegrain(d(2026, 2, 10), d(2026, 12, 1), Grain::Quarterly, 0).unwrap();
+        assert_eq!(
+            q,
+            vec![
+                d(2026, 3, 31),
+                d(2026, 6, 30),
+                d(2026, 9, 30),
+                d(2026, 12, 31)
+            ]
+        );
+        // Yearly melangkah satu bulan (`dateutils.py`: `months = 1`) lalu ke akhir tahun.
+        let y = dates_from_timegrain(d(2024, 5, 5), d(2026, 1, 1), Grain::Yearly, 0).unwrap();
+        assert_eq!(y, vec![d(2024, 12, 31), d(2025, 12, 31), d(2026, 12, 31)]);
+        let one = dates_from_timegrain(d(2026, 12, 12), d(2026, 12, 12), Grain::Daily, 0).unwrap();
+        assert_eq!(one, vec![d(2026, 12, 12)]);
+        // Pekan berawal Senin (indeks 1); 12 Des 2026 hari Sabtu, 6 Des hari Minggu.
+        assert_eq!(
+            Grain::Weekly.beginning(d(2026, 12, 12), 1),
+            Some(d(2026, 12, 7))
+        );
+        assert_eq!(
+            Grain::Weekly.ending(d(2026, 12, 12), 1),
+            Some(d(2026, 12, 13))
+        );
+        assert_eq!(
+            Grain::Weekly.beginning(d(2026, 12, 6), 1),
+            Some(d(2026, 11, 30))
+        );
+        assert_eq!(
+            Grain::Weekly.beginning(d(2026, 12, 6), 0),
+            Some(d(2026, 12, 6))
+        );
+        assert_eq!(
+            Grain::Quarterly.beginning(d(2026, 12, 12), 0),
+            Some(d(2026, 10, 1))
+        );
+        assert_eq!(
+            Grain::Quarterly.ending(d(2026, 4, 1), 0),
+            Some(d(2026, 6, 30))
+        );
+        assert_eq!(
+            Grain::Yearly.beginning(d(2026, 12, 12), 0),
+            Some(d(2026, 1, 1))
+        );
+        let e = Grain::parse(&Value::from("Hourly")).unwrap_err();
+        assert_eq!((e.exc, e.message.as_str()), (ExcType::KeyError, "'Hourly'"));
+    }
+
+    #[test]
+    fn relativedelta_bulan_dan_hari() {
+        assert_eq!(add_months(d(2026, 3, 31), -1), Some(d(2026, 2, 28)));
+        assert_eq!(add_months(d(2024, 2, 29), -12), Some(d(2023, 2, 28)));
+        assert_eq!(add_months(d(2026, 1, 15), -1), Some(d(2025, 12, 15)));
+        assert_eq!(add_delta(d(2026, 12, 12), -50, 0, 0), Some(d(1976, 12, 12)));
+        // Bulan dulu (hari dipotong ke akhir bulan), lalu hari.
+        assert_eq!(add_delta(d(2026, 3, 31), 0, -1, -7), Some(d(2026, 2, 21)));
+    }
+
+    #[test]
+    fn datetime_pydantic_dari_angka() {
+        let s = |v: f64| pydantic_datetime(v).map(|x| datetime_str(&x));
+        assert_eq!(
+            s(1796086820.0).as_deref(),
+            Some("2026-12-01 01:00:20.000000")
+        );
+        assert_eq!(
+            s(1796086820.5).as_deref(),
+            Some("2026-12-01 01:00:20.500000")
+        );
+        // |v| > 2e10: milidetik.
+        assert_eq!(
+            s(1796086820000.0).as_deref(),
+            Some("2026-12-01 01:00:20.000000")
+        );
+        assert_eq!(s(-1.25).as_deref(), Some("1969-12-31 23:59:58.750000"));
+        assert_eq!(s(f64::NAN), None);
+        // mysqlclient `format_TIMESTAMP`: mikrodetik hanya bila tidak nol.
+        assert_eq!(
+            mysql_datetime(&pydantic_datetime(1796086820.0).unwrap()),
+            "2026-12-01 01:00:20"
+        );
+        assert_eq!(
+            mysql_datetime(&pydantic_datetime(1796086820.5).unwrap()),
+            "2026-12-01 01:00:20.500000"
+        );
+    }
+
+    #[test]
+    fn koersi_argumen_tanggal_dan_chart() {
+        let ty = "str | datetime.datetime | None";
+        let check = |v: Json| check_datetime_arg(CHART_GET, "to_date", ty, &v);
+        assert_eq!(check(Json::Null).unwrap(), DateArg::None);
+        assert_eq!(check(json!("x")).unwrap(), DateArg::Str("x".into()));
+        assert!(matches!(check(json!(0)).unwrap(), DateArg::Datetime(_)));
+        let e = check(json!(true)).unwrap_err();
+        assert_eq!(e.exc, ExcType::FrappeTypeError);
+        assert_eq!(
+            e.message,
+            "Argument 'to_date' in 'frappe.desk.doctype.dashboard_chart.dashboard_chart.get' should be of type \
+             'str | datetime.datetime | None' but got 'bool' instead."
+        );
+        // Urutan signature: chart_name diperiksa sebelum refresh.
+        let e = ChartArgs::bind(&args(json!({"refresh": "abc", "chart_name": 5}))).unwrap_err();
+        assert!(
+            e.message.starts_with("Argument 'chart_name'"),
+            "{}",
+            e.message
+        );
+        let e = ChartArgs::bind(&args(json!({"refresh": "abc"}))).unwrap_err();
+        assert_eq!(
+            e.message,
+            "Argument 'refresh' in 'frappe.desk.doctype.dashboard_chart.dashboard_chart.get' should be of type \
+             'bool | int | None' but got 'str' instead."
+        );
+        let a = ChartArgs::bind(&args(
+            json!({"refresh": "1", "chart_name": "x", "from_date": ""}),
+        ))
+        .unwrap();
+        assert!(
+            a.refresh
+                .as_ref()
+                .is_some_and(|r| karat_core::pystr::cint(r) == 1)
+        );
+        assert_eq!(a.from_date, Some(DateArg::Str(String::new())));
+        // `args.from_date or None`.
+        assert_eq!(date_or_none(&a.from_date), DateArg::None);
+        assert_eq!(or_none(Some(&json!(""))), Json::Null);
+        assert_eq!(or_none(Some(&json!("[]"))), json!("[]"));
+    }
+
+    #[test]
+    fn key_error_dan_fungsi_sql() {
+        assert_eq!(sql_function(&Value::from("Average")).unwrap(), "AVG");
+        let e = sql_function(&Value::from("Nope")).unwrap_err();
+        assert_eq!((e.exc, e.message.as_str()), (ExcType::KeyError, "'Nope'"));
+        let e = key_error(&pyval::from_json(&json!([1])));
+        assert_eq!(e.exc, ExcType::TypeError);
+        assert_eq!(
+            e.message,
+            "cannot use 'list' as a dict key (unhashable type: 'list')"
+        );
+        assert_eq!(key_error(&Value::Null).message, "None");
+        assert_eq!(aggregate_function(&Value::from("Average")).unwrap(), "AVG");
+        assert_eq!(
+            aggregate_function(&Value::from("Minimum")).unwrap_err().exc,
+            ExcType::KeyError
+        );
+    }
+
+    #[test]
+    fn selisih_persen() {
+        assert_eq!(
+            percentage_difference(&json!(5), 46.0).unwrap(),
+            Some(json!(-89.13043478260869))
+        );
+        assert_eq!(
+            percentage_difference(&json!(50.5), 46.0).unwrap(),
+            Some(json!(9.782608695652172))
+        );
+        // Sama dengan hasil sebelumnya: `int` 0; True == 1.0.
+        assert_eq!(
+            percentage_difference(&json!(46), 46.0).unwrap(),
+            Some(json!(0))
+        );
+        assert_eq!(
+            percentage_difference(&json!(true), 1.0).unwrap(),
+            Some(json!(0))
+        );
+        // Hasil sebelumnya 0: None (badan `{}`), tanpa memeriksa tipe hasil.
+        assert_eq!(percentage_difference(&json!("abc"), 0.0).unwrap(), None);
+        let e = percentage_difference(&json!("abc"), 46.0).unwrap_err();
+        assert_eq!(
+            e.message,
+            "unsupported operand type(s) for /: 'str' and 'float'"
+        );
+    }
+
+    #[test]
+    fn filters_append_seperti_python() {
+        let item = || Ok(json!(["KT Simple", "creation", "<", "2026-12-08"]));
+        let mut f = Filters::parsed(json!([]));
+        f.append(item).unwrap();
+        assert_eq!(
+            f.into_json(),
+            json!([["KT Simple", "creation", "<", "2026-12-08"]])
+        );
+        // `frappe._dict.append` = None: argumen dievaluasi, lalu panggilan gagal.
+        let e = Filters::parsed(json!({"a": 1})).append(item).unwrap_err();
+        assert_eq!(
+            (e.exc, e.message.as_str()),
+            (ExcType::TypeError, "'NoneType' object is not callable")
+        );
+        let e = Filters::parsed(json!({}))
+            .append(|| Err(attribute_error("str", "doctype")))
+            .unwrap_err();
+        assert_eq!(e.exc, ExcType::AttributeError);
+        // dict biasa dan nilai lain: atribut gagal sebelum argumen dievaluasi.
+        let e = Filters::raw(&json!({"a": 1}))
+            .append(|| Err(type_error("x")))
+            .unwrap_err();
+        assert_eq!(
+            (e.exc, e.message.as_str()),
+            (
+                ExcType::AttributeError,
+                "'dict' object has no attribute 'append'"
+            )
+        );
+        let e = Filters::parsed(json!(5)).append(item).unwrap_err();
+        assert_eq!(e.message, "'int' object has no attribute 'append'");
+    }
+
+    #[test]
+    fn pesan_argumen_hilang_cpython() {
+        assert_eq!(
+            missing_error("get_result", &["doc"]).message,
+            "get_result() missing 1 required positional argument: 'doc'"
+        );
+        assert_eq!(
+            missing_error("get_result", &["doc", "filters"]).message,
+            "get_result() missing 2 required positional arguments: 'doc' and 'filters'"
+        );
+        assert_eq!(
+            missing_error("f", &["doc", "filters", "result"]).message,
+            "f() missing 3 required positional arguments: 'doc', 'filters', and 'result'"
+        );
+    }
+
+    #[test]
+    fn dict_dari_iterable_dan_atribut() {
+        let msg = |v: Json| frappe_dict(v).err().map(|e| e.message);
+        assert_eq!(
+            msg(Json::Null).as_deref(),
+            Some("'NoneType' object is not iterable")
+        );
+        assert_eq!(
+            msg(json!(5)).as_deref(),
+            Some("'int' object is not iterable")
+        );
+        assert_eq!(
+            msg(json!("ab")).as_deref(),
+            Some("dictionary update sequence element #0 has length 1; 2 is required")
+        );
+        assert_eq!(
+            msg(json!([["a", 1, 2]])).as_deref(),
+            Some("dictionary update sequence element #0 has length 3; 2 is required")
+        );
+        assert_eq!(
+            msg(json!([["a", 1], 5])).as_deref(),
+            Some("cannot convert dictionary update sequence element #1 to a sequence")
+        );
+        // Pasangan dari list, teks dua karakter, dan dict (iterasi key).
+        let o = frappe_dict(json!([["name", "x"], "ab", {"k": 1, "l": 2}])).unwrap();
+        assert_eq!(py_str(&o.attr("name").unwrap()), "x");
+        assert_eq!(py_str(&o.attr("a").unwrap()), "b");
+        assert_eq!(py_str(&o.attr("k").unwrap()), "l");
+        assert!(
+            frappe_dict(json!(""))
+                .unwrap()
+                .attr("name")
+                .unwrap()
+                .is_null()
+        );
+        let e = Obj::parse(&json!("\"abc\""))
+            .unwrap()
+            .attr("name")
+            .unwrap_err();
+        assert_eq!(e.message, "'str' object has no attribute 'name'");
+    }
+
+    // --- Uji DB: butuh DB pribadi dari snapshot (`KARAT_TEST_SITES`, lihat tests/nav_db.rs); tanpa commit ---
+
+    async fn db_ctx(user: &str) -> Option<Ctx> {
+        let sites = std::env::var("KARAT_TEST_SITES").ok()?;
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let sites = karat_db::Sites::new(PathBuf::from(sites));
+        let site = sites.get("karat.localhost").await.unwrap();
+        let ss = karat_db::singles::get_detached(&site, "System Settings")
+            .await
+            .unwrap();
+        let mut ctx = Ctx::new(
+            site,
+            RequestHead::for_test("GET", "/api/method/x", &[]),
+            Arc::new(SystemClock),
+            ss,
+        );
+        ctx.set_user(user, Some("System User".into()));
+        ctx.ext.insert(Arc::new(karat_http::ServerPaths {
+            apps: AppFiles::new(root.join("var/apps")),
+            assets: root.join("var/assets"),
+            sites: PathBuf::new(),
+        }));
+        Some(ctx)
+    }
+
+    /// Pasangan (label JSON, nilai) terurut: urutan tie `count desc` tidak stabil.
+    fn pairs(out: &Json) -> Vec<(String, String)> {
+        let labels = out["labels"].as_array().unwrap();
+        let values = out["datasets"][0]["values"].as_array().unwrap();
+        assert_eq!(labels.len(), values.len());
+        let mut p: Vec<(String, String)> = labels
+            .iter()
+            .zip(values)
+            .map(|(l, v)| (l.to_string(), v.to_string()))
+            .collect();
+        p.sort();
+        p
+    }
+
+    fn p(items: &[(&str, &str)]) -> Vec<(String, String)> {
+        items
+            .iter()
+            .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn kartu_dan_chart_dari_db() {
+        let Some(mut ctx) = db_ctx("Administrator").await else {
+            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            return;
+        };
+        let card = Obj::parse(&json!({"function": "Count", "document_type": "KT Simple"})).unwrap();
+        let seeds = json!("[[\"KT Simple\",\"creation\",\"<\",\"2026-12-08\"]]");
+        assert_eq!(
+            card_result(&mut ctx, &card, &seeds, None).await.unwrap(),
+            46.0
+        );
+        // to_date menjadi filter `creation <` (fixture dibuat sesudah 2000).
+        let before = card_result(&mut ctx, &card, &json!([]), Some(json!("2000-01-01"))).await;
+        assert_eq!(before.unwrap(), 0.0);
+        let sum = Obj::parse(&json!({"function": "Sum", "document_type": "KT Simple"})).unwrap();
+        let e = card_result(&mut ctx, &sum, &seeds, None).await.unwrap_err();
+        // `{"SUM": None}` (tanpa `aggregate_function_based_on`): 417 seperti skenario `get_result Sum tanpa field`.
+        assert_eq!(
+            (e.exc, e.message.as_str()),
+            (
+                ExcType::ValidationError,
+                "Function SUM requires arguments but none were provided"
+            )
+        );
+
+        // Group By `status`: label null dan "" apa adanya.
+        let out = chart_get(
+            &mut ctx,
+            args(json!({"chart_name": "kt4-chart-simple", "refresh": 1})),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            pairs(&out),
+            p(&[
+                ("\"\"", "10"),
+                ("\"Closed\"", "10"),
+                ("\"Open\"", "16"),
+                ("null", "10")
+            ])
+        );
+        // Count Weekly rentang tanggal: 42 Scheduled Job Type dibuat 7 Des 2026 (pekan 6-12 Des); 0 `int` untuk
+        // periode tanpa baris, `float` untuk periode berisi.
+        let out = chart_get(
+            &mut ctx,
+            args(json!({
+                "chart_name": "Background Job Activity", "refresh": 1, "timespan": "Select Date Range",
+                "from_date": "2026-11-01", "to_date": "2026-12-31", "time_interval": "Weekly"
+            })),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(out["labels"][0], json!("07-11-2026"));
+        assert_eq!(out["dates"][0], json!("2026-11-01"));
+        assert_eq!(
+            out["datasets"][0]["values"],
+            json!([0, 0, 0, 0, 0, 42.0, 0, 0, 0])
+        );
+        // Chart yang sama lagi: job `chart-last-synced:<site>:<chart>` tidak di-enqueue dua kali.
+        chart_get(
+            &mut ctx,
+            args(json!({"chart_name": "kt4-chart-simple", "refresh": "1"})),
+        )
+        .await
+        .unwrap();
+        assert_eq!(ctx.db.after_commit_queue().pending_len(), 2);
+        assert!(ctx.flags.commit);
+
+        // `frappe.db.exists(dt, dt)`: Single dianggap ada, tanpa insert.
+        let r = karat_doc::desk_widgets::create_dashboard_settings(&mut ctx, "Dashboard Settings")
+            .await;
+        assert_eq!(r.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn chart_memakai_izin_user() {
+        let Some(mut perm) = db_ctx("user_perm@example.com").await else {
+            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            return;
+        };
+        let out = chart_get(
+            &mut perm,
+            args(json!({"chart_name": "kt4-chart-simple", "refresh": 1})),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(pairs(&out), p(&[("\"Closed\"", "1"), ("\"Open\"", "1")]));
+
+        let Some(mut limited) = db_ctx("user_limited@example.com").await else {
+            return;
+        };
+        // `get_doc` chart tanpa cek izin; `frappe.get_list` DocType sumber ditolak sebelum enqueue.
+        let e = chart_get(
+            &mut limited,
+            args(json!({"chart_name": "Background Job Activity", "refresh": 1})),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(e.exc, ExcType::PermissionError);
+        assert_eq!(limited.db.after_commit_queue().pending_len(), 0);
+        // Group By Notification Log tersaring `for_user` tanpa baris: None.
+        let out = chart_get(
+            &mut limited,
+            args(json!({"chart_name": "Notifications By Type", "refresh": 1})),
+        )
+        .await
+        .unwrap();
+        assert_eq!(out, None);
+    }
+}
