@@ -656,7 +656,8 @@ Tahap S3 (docs/m4/plan.md H5, H11, M4-D3; `crates/karat-difftest/src/logattr.rs`
   `above_gate`, `above_gate_passed` (skenario unik di atas gerbang yang lulus di semua putaran), `d4_mode` (`on` bila
   atribusi H5 aktif, `off` bila tidak; dibaca `scripts/ci.sh:d4_mode`, review G4 C-2), `d4_lines`,
   `karat_501`, `karat_only_5xx`, `mimic_5xx`, `seconds`, lalu `dir<TAB><direktori><TAB><detik><TAB><jumlah>`.
-  Dibaca `scripts/ci.sh` (history `difftest:m4`, `difftest:d4-log`, `difftest:5xx`).
+  Dibaca `scripts/ci.sh` (history `difftest:di-atas-gerbang`, `difftest:d4-log`, `difftest:5xx`; dulu juga
+  `difftest:m4`, dihapus S18).
 
 ## Oracle hidup bersama (M4)
 
@@ -1182,9 +1183,18 @@ Sejak M4 (tahap S3, M4-D3, M4-D4 a, M4-D21):
   `oracle-final` otomatis.
 - Run oracle vs Karat menulis `DIFFTEST_SUMMARY_OUT=$logdir/difftest-summary.tsv`. Baris history tambahan:
   `difftest:self-check`, `difftest:oracle-vs-karat`, `difftest:roundtrip`, `difftest:oracle-final` (dengan durasi),
-  `difftest:m4` `laporan <lulus>/<jumlah> lulus` (skenario di atas gerbang, hanya bila gerbang < M4),
-  `difftest:d4-log` `<laporan|tegas> N baris`, dan `difftest:5xx`. `e2e-karat` menulis `e2e-karat:m4` (`laporan …`) dan
-  `e2e-karat:h9` dari `target/e2e-karat/m4-report.txt` (S4).
+  `difftest:di-atas-gerbang` `<lulus>/<jumlah> lulus (tidak bergerbang)` (skenario di atas gerbang, setiap gerbang),
+  `difftest:d4-log` `<laporan|tegas> N baris` (mode dari keadaan run: kunci `d4_mode` ringkasan, cadangan baris
+  `log Karat:` di log; `GAGAL H5 mati` di gerbang ≥ M4 bila atribusi mati, `mati` di bawahnya; review G4 C-2),
+  `difftest:ringkasan` `tidak ada` (ringkasan tidak ditulis; gagal di gerbang ≥ M4), dan `difftest:5xx`.
+  `e2e-karat` menulis `e2e-karat:h9` (`<h9_mode> N isu`) dari `target/e2e-karat/m4-report.txt` (S4), atau
+  `e2e-karat:ringkasan` `tidak ada` bila ringkasan tidak ada (gagal di gerbang ≥ M4 walau Playwright lulus).
+- Baris history lain sejak penutupan M4 (S18, H8, review G4 C-2): `gerbang` `<milestone> <tahap…>` sekali per run
+  (stempel penutupan dicocokkan dengan gerbangnya, mis. `M4 oracle rust e2e-oracle audit difftest e2e-karat`),
+  `rust:uji-db` `dilewati (<alasan>)` bila uji integrasi DB tidak dijalankan (gagal di run `full` gerbang ≥ M4
+  kecuali `KARAT_CI_ALLOW_NO_DB_TESTS=1`), dan `rust:m4-docs` (baris terakhir `scripts/check-m4-docs.sh`, atau
+  `GAGAL`). Cabang mode laporan `@M4` (`difftest:m4`, `e2e-karat:m4`, `--grep @M4` dengan exit diabaikan di
+  `e2e/scripts/run-tagged.sh`) dihapus S18: bawaan gerbang `scripts/ci.sh` kini M4, dan semua spec bergerbang.
 - Gerbang < M4: `KARAT_STUB_REPORT=1` diekspor (aturan registri 7–9 hanya dicetak), H5 dan H9 hanya mencetak.
   Gerbang ≥ M4: `KARAT_STUB_REPORT` dihapus dari env, `GAGAL D4-LOG` dan H9 tegas. Butir H9 log proses B
   (`/socket.io` dan getdoc) hanya berlaku bila run memilih `desk-realtime-two.spec.ts`: run `scripts/e2e-karat.sh`
