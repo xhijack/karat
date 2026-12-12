@@ -42,6 +42,7 @@ pub fn register(reg: &mut karat_http::Registry) {
     misc::register(reg);
     nav::register(reg);
     reportview::register(reg);
+    export::register(reg);
     client::register(reg);
     client_write::register(reg);
     delete_items::register(reg);

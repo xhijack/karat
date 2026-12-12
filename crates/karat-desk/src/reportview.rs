@@ -1115,8 +1115,9 @@ pub async fn validate_args(ctx: &mut Ctx, data: &mut Map<String, Json>) -> Frapp
     Ok(())
 }
 
-/// `get_form_params()`: `frappe._dict(form_dict)` -> `clean_params` -> `validate_args`.
-async fn get_form_params(ctx: &mut Ctx) -> FrappeResult<Data> {
+/// `get_form_params()`: `frappe._dict(form_dict)` -> `clean_params` -> `validate_args`. Juga dipakai
+/// [`crate::export`] (`export_query`).
+pub(crate) async fn get_form_params(ctx: &mut Ctx) -> FrappeResult<Data> {
     let mut data = ctx.form_dict.clone();
     clean_params(&mut data);
     validate_args(ctx, &mut data).await?;
@@ -1387,7 +1388,7 @@ async fn compress(ctx: &mut Ctx, out: QueryOutput) -> FrappeResult<Json> {
 
 /// `parse_field(field)`: `(doctype, fieldname)`; `None` = `ValueError` (dict agregat qb, atau `count(`/`sum(`/`avg(`).
 /// `"`tabX`.`f`"` -> `("X", "f")` (`table[4:-1]`, `column.strip("`")`).
-fn parse_field(field: &str) -> Option<(Option<String>, String)> {
+pub(crate) fn parse_field(field: &str) -> Option<(Option<String>, String)> {
     let key = field.split(" as ").next().unwrap_or_default();
     if ["count(", "sum(", "avg("]
         .iter()

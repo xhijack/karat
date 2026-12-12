@@ -1,0 +1,102 @@
+# W7 (S9, M4; FR-DESK-4 Report Builder menu Export): desk/reportview.py:export_query (get_form_params,
+# limit_page_length None, as_list, desk/utils.py:pop_csv_params, int(export_in_background)) dan _export_query CSV
+# (kolom `tab<dt>`.`owner` ditambahkan, file_format_type KeyError, title, add_totals_row == "1", visible_names dan
+# selected_items -> _restrict_to_names atas types/filter.py:Filters + _reorder_by_visible_names, make_access_log lewat
+# deferred_insert sebelum can_export (antrean Redis `insert_queue_for_Access Log` di masing-masing sisi; scheduler
+# oracle mati, S-MISC-04), permissions.can_export(is_owner=True) atas KT Owned Export (DocPerm KT User export
+# if_owner), get_field_info label, append_totals_row, get_csv_bytes: escape_formula_injection, apply_csv_decimal_sep,
+# csv.writer; provide_binary_file -> respons binary `Content-Disposition` attachment). Excel dan
+# export_in_background: S-DESK-03 (U4b), tidak diuji di sini.
+name: read/reportview/export_query
+milestone: M4
+headers:
+  Authorization: "token ktlimitedkey001:ktlimitedsec001"
+vars:
+  fs: '[["KT Simple","name","like","kt4-simple%"]]'
+steps:
+  - name: CSV QUOTE_NONNUMERIC seperti dialog Desk
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.export_query
+      form:
+        doctype: KT Simple
+        fields: '["`tabKT Simple`.`name`", "`tabKT Simple`.`title`", "`tabKT Simple`.`qty`"]'
+        filters: "${fs}"
+        order_by: "`tabKT Simple`.`name` asc"
+        file_format_type: CSV
+        title: KT Simple
+        csv_delimiter: ","
+        csv_quoting: "2"
+        csv_decimal_sep: "."
+    expect_same: [status, headers.content-type, headers.content-disposition, raw]
+  - name: visible_names, baris total, QUOTE_MINIMAL, pemisah desimal
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.export_query
+      form:
+        doctype: KT Simple
+        fields: '["`tabKT Simple`.`name`", "`tabKT Simple`.`qty`"]'
+        filters: "${fs}"
+        file_format_type: CSV
+        title: Ekspor
+        add_totals_row: "1"
+        visible_names: '["kt4-simple-tag-2", "kt4-simple-tag-1"]'
+        csv_quoting: "0"
+        csv_delimiter: ";"
+        csv_decimal_sep: ","
+    expect_same: [status, headers.content-type, headers.content-disposition, raw]
+  - name: selected_items dengan filter dict dan GET
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.export_query
+      query:
+        doctype: KT Simple
+        fields: '["`tabKT Simple`.`name`", "`tabKT Simple`.`title`"]'
+        filters: '{"qty": 3}'
+        selected_items: '["kt4-simple-tag-3", "kt4-simple-tag-1"]'
+        order_by: "`tabKT Simple`.`name` desc"
+        file_format_type: CSV
+    expect_same: [status, headers.content-type, headers.content-disposition, raw]
+  - name: if_owner export hanya baris milik sendiri
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.export_query
+      form:
+        doctype: KT Owned Export
+        fields: '["`tabKT Owned Export`.`name`", "`tabKT Owned Export`.`title`"]'
+        filters: '[["KT Owned Export","owner","=","user_limited@example.com"]]'
+        file_format_type: CSV
+    expect_same: [status, headers.content-type, headers.content-disposition, raw]
+  - name: if_owner tanpa filter (query if_owner read hanya memberi baris sendiri)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.export_query
+      form:
+        doctype: KT Owned Export
+        fields: '["`tabKT Owned Export`.`name`"]'
+        file_format_type: CSV
+    expect_same: [status, error_shape, body]
+  - name: tanpa hak export
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.export_query
+      form: { doctype: KT Owned, fields: '["`tabKT Owned`.`name`"]', file_format_type: CSV }
+    expect_same: [status, error_shape, body]
+  - name: file_format_type hilang (KeyError)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.export_query
+      form: { doctype: KT Simple, fields: '["`tabKT Simple`.`name`"]' }
+    expect_same: [status, error_shape, body]
+  - name: csv_delimiter kosong (IndexError)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.export_query
+      form: { doctype: KT Simple, fields: '["`tabKT Simple`.`name`"]', file_format_type: CSV, csv_delimiter: "" }
+    expect_same: [status, error_shape, body]
+  - name: export_in_background bukan angka (ValueError int)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.export_query
+      form: { doctype: KT Simple, fields: '["`tabKT Simple`.`name`"]', file_format_type: CSV, export_in_background: abc }
+    expect_same: [status, error_shape, body]
