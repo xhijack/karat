@@ -1382,6 +1382,7 @@ dependencies = [
 name = "karat-doc"
 version = "0.0.0"
 dependencies = [
+ "flate2",
  "image",
  "indexmap",
  "karat-auth",

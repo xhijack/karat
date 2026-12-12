@@ -711,7 +711,7 @@ pub async fn save_file(
         set(st, "file_name", Value::Str(name));
     }
     if in_place {
-        return write_file(ctx, &sf, st);
+        return write_file(ctx, &sf, st).await;
     }
     // `save_file_on_filesystem` (977-986).
     let safe = store::get_safe_file_name(&sget(st, "file_name"));
@@ -721,11 +721,11 @@ pub async fn save_file(
         format!("/files/{safe}")
     };
     set(st, "file_url", Value::Str(url));
-    write_file(ctx, &sf, st)
+    write_file(ctx, &sf, st).await
 }
 
 /// `write_file` (877-893) + pendaftaran `on_rollback`.
-fn write_file(ctx: &mut Ctx, sf: &SiteFiles, st: &mut DocState) -> FrappeResult<()> {
+async fn write_file(ctx: &mut Ctx, sf: &SiteFiles, st: &mut DocState) -> FrappeResult<()> {
     if is_remote_file(st) {
         return Ok(());
     }
@@ -737,7 +737,7 @@ fn write_file(ctx: &mut Ctx, sf: &SiteFiles, st: &mut DocState) -> FrappeResult<
         .as_ref()
         .map(FileContent::to_bytes)
         .unwrap_or_default();
-    check_content(ctx, st, &bytes)?;
+    let bytes = check_content(ctx, st, bytes).await?;
     sf.write(&path, &bytes)?;
     // `frappe.db.after_rollback.add(self.on_rollback)`: cabang ditentukan flag saat rollback (328-360). Isi lama
     // hanya bertahan untuk tulis ulang di tempat (`original_content` dibuang untuk nama baru).
@@ -752,16 +752,25 @@ fn write_file(ctx: &mut Ctx, sf: &SiteFiles, st: &mut DocState) -> FrappeResult<
     Ok(())
 }
 
-/// `check_content` (565-569).
-fn check_content(ctx: &mut Ctx, st: &DocState, bytes: &[u8]) -> FrappeResult<()> {
-    if sget(st, "file_type") == "PDF" && !bytes.is_empty() && super::pdf::pdf_contains_js(bytes) {
+/// `check_content` (565-569). Pemindaian PDF (termasuk dekode object stream sampai batas pypdf, K-G3-1) CPU-berat:
+/// di thread blocking supaya worker async tidak tertahan. Isi dikembalikan ke pemanggil.
+async fn check_content(ctx: &mut Ctx, st: &DocState, bytes: Vec<u8>) -> FrappeResult<Vec<u8>> {
+    if sget(st, "file_type") != "PDF" || bytes.is_empty() {
+        return Ok(bytes);
+    }
+    let (bytes, has_js) = karat_http::tasks::blocking(move || {
+        let r = super::pdf::pdf_contains_js(&bytes);
+        (bytes, r)
+    })
+    .await?;
+    if has_js? {
         return Err(throw(
             ctx,
             ExcType::ValidationError,
             "This PDF cannot be uploaded as it contains unsafe content.",
         ));
     }
-    Ok(())
+    Ok(bytes)
 }
 
 /// `core/api/file.py:get_max_file_size` (84-90).

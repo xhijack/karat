@@ -175,6 +175,11 @@ exc_types! {
     /// `PIL.Image.DecompressionBombError(Exception)`: `Image.open` -> `_decompression_bomb_check` (piksel header
     /// > `2 * MAX_IMAGE_PIXELS`, review G2 C-1).
     DecompressionBombError => ("PIL.Image", Some(E::Exception), None),
+    /// `pypdf.errors.PyPdfError(Exception)`: induk galat pypdf.
+    PyPdfError => ("pypdf.errors", Some(E::Exception), None),
+    /// `pypdf.errors.LimitReachedError(PyPdfError)`: batas dekompresi pypdf terlampaui saat `File.check_content` ->
+    /// `utils/pdf.py:pdf_contains_js` me-resolve object stream (K-G3-1, review G3 B-4).
+    LimitReachedError => ("pypdf.errors", Some(E::PyPdfError), None),
     /// `binascii.Error(ValueError)`: base64 rusak di `safe_b64decode` (`File.get_content` dengan `decode`, S10).
     BinasciiError as "Error" => ("binascii", Some(E::ValueError), None),
     /// `modules/utils.py:load_doctype_module` (`Module import failed for ...`), DocType tak dikenal di REST v1.

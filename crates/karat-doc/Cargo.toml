@@ -10,6 +10,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# K-G3-1: inflate object stream PDF (`file/pdf.rs:pdf_contains_js`, DEV-36).
+flate2.workspace = true
 # M4 U5 a: strip EXIF, optimize, thumbnail File (S10, DEV-35).
 image.workspace = true
 indexmap.workspace = true

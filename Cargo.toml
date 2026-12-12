@@ -88,6 +88,9 @@ walkdir = "2"
 # `zipfile.ZIP_DEFLATED`) untuk S10. Hanya deflate lewat flate2 dengan backend zlib-rs (Rust murni); tanpa fitur
 # bawaan (aes-crypto, bzip2, deflate64, lzma, ppmd, zstd, xz) dan tanpa zopfli. Byte ZIP berbeda dari zlib (DEV-36).
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+# K-G3-1 (docs/m4/decisions.md, docs/deps.md): inflate `/ObjStm` FlateDecode di `karat-doc/src/file/pdf.rs`
+# (`utils/pdf.py:pdf_contains_js` lewat pypdf). Backend zlib-rs sama dengan zip; sudah ada di Cargo.lock.
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 
 # Disk server dev sempit (dipakai bersama layanan lain): debuginfo penuh membuat target/ mencapai 14 GB.
 # line-tables-only tetap memberi backtrace bernomor baris untuk crate sendiri.
