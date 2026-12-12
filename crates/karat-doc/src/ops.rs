@@ -122,8 +122,13 @@ pub async fn new_doc_with(
 }
 
 /// `frappe.get_doc(doctype, name, for_update=True)`: `get_controller` (`ImportError` untuk DocType tak dikenal),
-/// lalu `load_from_db` dengan `FOR UPDATE` (induk dan child). Single mengabaikan nama. Tidak ada ->
-/// `DoesNotExistError` "`{doctype} {name} not found`" ber-`doctype`.
+/// lalu `load_from_db` dengan `FOR UPDATE` (induk dan child). Tidak ada -> `DoesNotExistError`
+/// "`{doctype} {name} not found`" ber-`doctype`.
+///
+/// Single: nama str/int yang diminta dipertahankan seperti `rest::get_doc` (review G2 B-2, verifikasi tulis G3):
+/// `Document.__init__` memasang `self.name = args[1]`, `load_from_db` Single hanya menimpa key yang ada di tabSingles,
+/// lalu `update_single` (`model/document.py` 1020-1035) menulis `name` itu ke tabSingles. Oracle: `PUT
+/// /api/resource/KT Single V4/x` menyimpan baris `name` = `x`. Nama bertipe lain untuk Single tetap nama DocType.
 pub async fn get_doc_for_update(
     ctx: &mut Ctx,
     doctype: &str,
@@ -131,9 +136,9 @@ pub async fn get_doc_for_update(
 ) -> FrappeResult<DocState> {
     let meta = meta_or_import_error(ctx, doctype).await?;
     let key = match name {
-        _ if meta.issingle() => Value::from(doctype),
         Json::String(s) => Value::from(s.as_str()),
         Json::Number(n) if n.as_i64().is_some() => Value::Int(n.as_i64().unwrap_or_default()),
+        _ if meta.issingle() => Value::from(doctype),
         other => {
             // STUB S-HTTP-21: `frappe.get_doc(doctype, name, for_update=True)` dengan nama selain str/int (tepi
             // FR-API-1; jalur REST selalu memberi str dari path).

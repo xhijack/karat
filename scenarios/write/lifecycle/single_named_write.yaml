@@ -1,0 +1,47 @@
+# Verifikasi tulis review G2 B-2 (G3): jalur tulis Single dengan nama selain nama DocType. `frappe.get_doc(doctype,
+# name)` memasang `self.name = name` (`model/document.py:Document.__init__`), `load_from_db` Single hanya menimpa key
+# yang ada di tabSingles (KT Single V4 fixture v4 F12 tanpa baris `name`), lalu `update_single` (1020-1035) menulis
+# semua field termasuk `name` ke tabSingles. Jadi `PUT /api/resource/KT Single V4/x` menyimpan baris `name` = `x`, dan
+# bacaan sesudahnya (nama apa pun) memakai nama itu. Karat dulu memuat Single untuk update dengan nama DocType
+# (`karat_doc::ops::get_doc_for_update`). `isolation: reset`: menulis Single fixture.
+name: write/lifecycle/single_named_write
+as: Administrator
+milestone: M4
+isolation: reset
+vars:
+  t: "e2e-${uniq}-snw"
+steps:
+  - name: REST v1 GET Single dengan nama lain (sebelum tulis)
+    request: { method: GET, path: "/api/resource/KT Single V4/x" }
+    expect_same: [status, body]
+
+  - name: REST v1 PUT Single dengan nama lain
+    request:
+      method: PUT
+      path: "/api/resource/KT Single V4/x"
+      json: { title: "${t}-a" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabSingles, where: "doctype = 'KT Single V4' and field not in ('creation', 'modified')", columns: [doctype, field, value] }
+
+  - name: set_value Single dengan nama lain
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: KT Single V4, name: y, fieldname: count, value: 9 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabSingles, where: "doctype = 'KT Single V4' and field not in ('creation', 'modified')", columns: [doctype, field, value] }
+
+  - name: REST v1 GET dengan nama DocType sesudah tulis
+    request: { method: GET, path: "/api/resource/KT Single V4/KT Single V4" }
+    expect_same: [status, body]
+
+  - name: REST v2 PATCH Single dengan nama lain
+    request:
+      method: PATCH
+      path: "/api/v2/document/KT Single V4/z"
+      json: { title: "${t}-b" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabSingles, where: "doctype = 'KT Single V4' and field not in ('creation', 'modified')", columns: [doctype, field, value] }
