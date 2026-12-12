@@ -1,0 +1,81 @@
+# Form Desk `user_limited` (KT User) dengan realtime (FR-RT-1..3, docs/m4/realtime.md 2.3-2.5,
+# `public/js/frappe/form/form.js`): form mengirim `doc_subscribe` dan `doc_open`; `doc_update` dari penyimpanan
+# memicu `getdoc` ulang bila form bersih. `doc_open` oleh satu-satunya penonton tidak mengirim `doc_viewers`
+# ("dont send update to self", `realtime/handlers.js:notify_subscribed_doc_users`); `doc_close` juga tidak.
+# Dokumen yang tidak boleh dibaca (`KT Owned` milik Administrator tanpa share, `if_owner`) ditolak saat
+# `doc_subscribe` lewat loopback `frappe.realtime.has_permission`, walau `doctype_subscribe` lolos level DocType
+# (kebocoran `list_update` ditiru, U6). `match` menyaring event agen lain di oracle hidup (M4-D14).
+name: desk/limited/realtime_doc
+as: user_limited@example.com
+milestone: M4
+vars: { title: "e2e-${uniq}-rtd" }
+steps:
+  - name: insert KT Simple oleh user_limited
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${title}", qty: 1 }
+    expect_same: [status, body.data.title]
+    capture: { n: body.data.name }
+
+  - name: form terbuka menerima doc_update simpan, tanpa doc_viewers diri sendiri
+    request:
+      method: PUT
+      path: "/api/resource/KT Simple/${n}"
+      json: { qty: 5 }
+    realtime:
+      subscribe:
+        - [doc_subscribe, KT Simple, "${n}"]
+        - [doc_open, KT Simple, "${n}"]
+      expect_events: [doc_update, doc_viewers, list_update]
+      match: ["${n}"]
+      within_ms: 3000
+    expect_same: [status, realtime]
+
+  - name: form memuat ulang dokumen (getdoc)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Simple, name: "${n}", _: "1" }
+    expect_same: [status, body.docs.0.qty, body.docs.0.title, body.docs.0.owner]
+
+  - name: doc_close lalu simpan tetap doc_update (room doc tidak ditinggalkan)
+    request:
+      method: PUT
+      path: "/api/resource/KT Simple/${n}"
+      json: { qty: 6 }
+    realtime:
+      subscribe:
+        - [doc_subscribe, KT Simple, "${n}"]
+        - [doc_open, KT Simple, "${n}"]
+        - [doc_close, KT Simple, "${n}"]
+      expect_events: [doc_update, doc_viewers]
+      match: ["${n}"]
+      within_ms: 3000
+    expect_same: [status, realtime]
+
+  - name: has_permission dokumen sendiri
+    request:
+      method: GET
+      path: /api/method/frappe.realtime.has_permission
+      query: { doctype: KT Simple, name: "${n}" }
+    expect_same: [status, body]
+
+  - name: has_permission KT Owned milik Administrator tanpa share ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.realtime.has_permission
+      query: { doctype: KT Owned, name: kto-admin-3 }
+    expect_same: [status, body.exc_type, body._error_message]
+
+  - name: hapus dokumen dari form
+    request:
+      method: DELETE
+      path: "/api/resource/KT Simple/${n}"
+    realtime:
+      subscribe:
+        - [doc_subscribe, KT Simple, "${n}"]
+      expect_events: [doc_update]
+      match: ["${n}"]
+      within_ms: 3000
+    expect_same: [status, realtime]

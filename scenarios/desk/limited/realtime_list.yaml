@@ -1,0 +1,89 @@
+# List view Desk `user_limited` (KT User) dengan realtime (FR-RT-1..3; docs/m4/realtime.md 2.3-2.5,
+# `public/js/frappe/list/list_view.js:setup_realtime_updates`): list view mengirim `doctype_subscribe` lalu memuat
+# ulang baris lewat `reportview.get` (filter `name in`) dan `get_count` setiap kali `list_update` tiba. Izin room
+# dicek saat subscribe lewat loopback `frappe.realtime.has_permission` dengan kredensial socket user itu
+# (`realtime/handlers.js`). Penerbitnya `Document.notify_update` (`model/document.py` 1816-1836, after_commit) dan
+# `model/delete_doc.py:delete_doc` (`doc_update` dengan `modified` lama). `match` menyaring event agen lain di
+# oracle hidup (M4-D14).
+name: desk/limited/realtime_list
+as: user_limited@example.com
+milestone: M4
+vars: { title: "e2e-${uniq}-rtl" }
+steps:
+  - name: insert KT Simple oleh user_limited
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${title}", qty: 1 }
+    expect_same: [status, body.data.title, body.data.owner]
+    capture: { n: body.data.name }
+
+  - name: update terlihat di room doctype list view
+    request:
+      method: PUT
+      path: "/api/resource/KT Simple/${n}"
+      json: { qty: 2 }
+    realtime:
+      subscribe:
+        - [doctype_subscribe, KT Simple]
+      expect_events: [list_update, doc_update]
+      match: ["${n}"]
+      within_ms: 3000
+    expect_same: [status, body.data.qty, realtime]
+
+  - name: list view memuat ulang baris yang berubah (reportview.get name in)
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { X-Frappe-Doctype: KT%20Simple }
+      form:
+        doctype: KT Simple
+        fields:
+          - '`tabKT Simple`.`name`'
+          - '`tabKT Simple`.`owner`'
+          - '`tabKT Simple`.`docstatus`'
+          - '`tabKT Simple`.`title`'
+          - '`tabKT Simple`.`qty`'
+        filters: [["KT Simple", "name", "in", ["${n}"]]]
+        order_by: '`tabKT Simple`.`creation` desc'
+        start: 0
+        page_length: 20
+        view: List
+        group_by: ""
+        with_comment_count: 1
+    expect_same: [status, body]
+
+  - name: get_count dengan filter judul
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { X-Frappe-Doctype: KT%20Simple }
+      query: { doctype: KT Simple, filters: '[["KT Simple","title","=","${title}"]]', fields: [], distinct: "false", limit: "1001" }
+    expect_same: [status, body]
+
+  - name: doc_subscribe dokumen sendiri menambah doc_update
+    request:
+      method: PUT
+      path: "/api/resource/KT Simple/${n}"
+      json: { qty: 3 }
+    realtime:
+      subscribe:
+        - [doctype_subscribe, KT Simple]
+        - [doc_subscribe, KT Simple, "${n}"]
+      expect_events: [doc_update, list_update]
+      match: ["${n}"]
+      within_ms: 3000
+    expect_same: [status, realtime]
+
+  - name: hapus mengirim doc_update modified lama lalu list_update
+    request:
+      method: DELETE
+      path: "/api/resource/KT Simple/${n}"
+    realtime:
+      subscribe:
+        - [doctype_subscribe, KT Simple]
+        - [doc_subscribe, KT Simple, "${n}"]
+      expect_events: [doc_update, list_update]
+      match: ["${n}"]
+      within_ms: 3000
+    expect_same: [status, realtime]
