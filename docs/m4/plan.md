@@ -58,6 +58,15 @@ controller File (`SPEC.md:410`), dan penghapusan stub M1. Ditambah sisa 22 butir
   (K-G2-6 dipersempit), serta temuan review G2 di path gelombang 1–2 untuk G2-fix dengan P4 S13 dibawa ke M7.
   `owners.tsv` diregenerasi untuk gelombang 3, G2-fix, dan G3 (bagian "Perubahan keputusan" decisions.md). Keputusan
   itu berlaku sebagai bagian rencana ini untuk butir yang disebut; isi bagian lain dokumen ini tidak diubah.
+- **12 Des 2026, sesudah G3**: keputusan orchestrator K-G3-1 sampai K-G3-12 dicatat di [decisions.md](decisions.md)
+  bagian "Keputusan orchestrator sesudah G3 (12 Des 2026)": `flate2` untuk `/ObjStm` di pemindai PDF (sisa C-3,
+  G3-fix), S-DESK-03 dipersempit ke Excel dan `export_in_background` dengan bagian lain berjangkar M7, S-DESK-04 tetap
+  baris sendiri, DEV-43 (ambang kedalaman Custom Icon) dan DEV-44 (C-6, berkas yatim sesudah rollback unggahan),
+  `e2e-oracle` paralel dengan `rust` dan opsi skema `forbid` untuk langkah realtime (G3-fix-h), 413 nginx untuk body di
+  atas 50 MiB (G3-fix), batas waktu B12 (profil jalur API key T6), T1 c=1 sebagai rentang, temuan M7 tetap M7, dan GHSA
+  DEV-25/DEV-42 menunggu user. `owners.tsv` diregenerasi untuk gelombang 4 (S16, G3-fix, G3-fix-h, G4; bagian
+  "Perubahan keputusan" decisions.md). Keputusan itu berlaku sebagai bagian rencana ini untuk butir yang disebut; isi
+  bagian lain dokumen ini tidak diubah.
 
 Acceptance M4 yang dikejar:
 
