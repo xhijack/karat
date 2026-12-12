@@ -20,7 +20,10 @@ Penanda setiap bagian:
   ini ada di kode; signature yang berubah gelombang 2 diperbarui di bagian 1, 2, 6, 7, dan bagian 12 baru mencatat
   antarmuka gelombang 2 yang dipakai gelombang 3 (handoff-wave2.md). Diperiksa ulang G3 (12 Des 2026) pada HEAD
   gelombang 3 (grep nama `pub fn`/`pub async fn`/`pub struct`/`enum` per baris handoff): bagian 3 (submodul hook kini
-  enam), 9, dan 10 dimutakhirkan, dan bagian 13 baru mencatat antarmuka gelombang 3 (handoff-wave3.md).
+  enam), 9, dan 10 dimutakhirkan, dan bagian 13 baru mencatat antarmuka gelombang 3 (handoff-wave3.md). Diperiksa
+  ulang G4 (12 Des 2026) pada HEAD gelombang 4 (grep per nama handoff S16, G3-fix, G3-fix-h, B12): tidak ada signature
+  terkunci yang berubah; `RealtimeStep` di bagian 9 dilengkapi field aditif (`require`, `expect_none`, `forbid`), dan
+  bagian 14 baru mencatat antarmuka gelombang 4 (handoff-wave4.md).
 - **[rencana]**: antarmuka tahap gelombang berikutnya yang belum ada di kode. Bentuknya usulan S1 dari plan dan catatan
   riset. Tahap penyedia meng-commit signature final dalam dua jam pertama tahapnya (M4-D1). Selama itu badan sementara
   memakai jalur D-4 baris stub yang sudah ada. Perbedaan dari usulan dilaporkan ke ORCH, yang memperbarui dokumen ini.
@@ -473,6 +476,9 @@ pub struct RealtimeStep {
     pub expect_events: Vec<String>,
     pub matches: Vec<String>,                  // YAML `match`
     pub within_ms: Option<u64>,                // bawaan DEFAULT_REALTIME_MS 2_000, maks MAX_REALTIME_MS 15_000
+    pub require: Vec<String>,                  // aditif G1-fix: wajib tiba di setiap sisi
+    pub expect_none: bool,                     // aditif G1-fix: langkah negatif, within_ms >= DEFAULT_QUIET_MS
+    pub forbid: Vec<String>,                   // aditif G3-fix-h (K-G3-7): tidak boleh tiba; wajib bersama require
 }
 pub struct FsCheck { pub path: String, pub sha256: Option<String>, pub absent: bool }
 pub struct Multipart { pub fields: IndexMap<String, Value>, pub files: Vec<MultipartFile>, pub fields_first: bool }
@@ -495,6 +501,10 @@ Opsi CLI dan env:
   substring.
 - Validasi skema (G3, K-G2-12): langkah `realtime` tanpa `require`/`expect_none` ditolak, dan `expect_none` wajib
   `within_ms` ≥ `sio::DEFAULT_QUIET_MS` (`scenario.rs:validate_realtime`).
+- `forbid` (G3-fix-h, K-G3-7; `scenario.rs:validate_realtime_forbid`): wajib bersama `require`, tidak bersama
+  `expect_none`, himpunan bagian `expect_events`, tidak beririsan dengan `require`, `within_ms` ≥ 500; langkah
+  ber-`forbid` tidak berhenti dini di `sio.rs:observe`, dan `check_arrivals` menggagalkan sisi dengan "realtime forbid:
+  event terlarang [...]".
 
 ## 10. Registri stub: `crates/karat-cli/tests/stub_registry.rs` [HEAD]
 
@@ -733,3 +743,23 @@ perkiraan G3 untuk S16 (integrasi acceptance) dan S18 (penutupan).
 | `scripts/bench.sh`, `scripts/bench_summary.py`, `make bench` | S17 | G3 (bench ulang), S18 (angka Gate 2) |
 | API aditif G2-fix: `karat_http::tasks::blocking`, `karat_db::cache::RedisBackend::set_nx` (metode inheren, trait `CacheBackend` tidak berubah), `ExcType::{DecompressionBombError, UnidentifiedImageError}`; `karat-desk/src/boot/custom_icon.rs:{to_symbol, depth_reaches, expat_namespace_error}` (`MAX_DEPTH` 990); `karat-desk/src/nav/workspaces.rs:module_placement` (`ModuleAppMemo`) | G2-fix | — |
 | `karat-doc/src/ops.rs:get_doc_for_update` (Single: nama str/int yang diminta dipertahankan, review G2 B-2, G3); `karat-doc/src/doc_events.rs:clear_doctype_notifications` (Error Log di-port, G3) | G3 | — |
+
+## 14. Antarmuka gelombang 4 yang dipakai gelombang 5 [HEAD]
+
+Ringkasan G4 dari bagian "Antarmuka nyata" handoff S16, G3-fix, G3-fix-h, dan B12, dicocokkan dengan HEAD gelombang 4
+(grep nama di kode). Semuanya aditif atau internal; tidak ada signature terkunci di bagian 1–10 yang berubah. "Dipakai
+oleh" adalah perkiraan G4 untuk S18 (penutupan) dan M5/M7.
+
+| Antarmuka (path:fungsi) | Penyedia | Dipakai oleh |
+| --- | --- | --- |
+| `crates/karat-cli/tests/oracle_methods.rs`: `registry()` (meniru `main.rs:registry`; `registri_sama_dengan_karat_serve` menjaga urutan `REGISTER`), `registered(reg, method)`, `audit(...)`; data `e2e/tests/data/oracle-methods.json` (29 method sejak G4) dan `oracle-methods-anchored.tsv` (kolom `method`, `jenis` `spec`/`u4b`/`g12-port`, `jangkar`, `FR`, `catatan`; kosong) | S16 (data G4) | S18 (tahap `rust` CI; bila `main.rs` menambah crate, `REGISTER` diperbarui) |
+| `e2e/tests/desk-user-limited.spec.ts`: `RESTORED_RUN` (`TARGET=karat` atau `CI=1`) mengatur tes i (workspace System ber-chart, M4-D4 b); spec `www-*` memanggil `helpers.ts:recordMethods` | S16 | S18 (CI bawaan M4) |
+| `karat_doc::file::pdf::pdf_contains_js(&[u8]) -> FrappeResult<bool>` (dulu `bool`; `LimitReachedError` 500, filter tak dikenal fail-closed); `file/ops.rs:{check_content, write_file}` privat dan kini `async` (pemindaian lewat `karat_http::tasks::blocking`) | G3-fix | M7 (pemindai per objek, handoff-g3fix.md isu 2) |
+| `karat_core::ExcType::{PyPdfError, LimitReachedError}` (modul `pypdf.errors`) | G3-fix | — |
+| `karat_core::cache::EpochMap::len(&CacheEpochs)`; `karat_meta::cache::MetaCache::set_form(&self, epochs, stamp, form)` `pub(crate)` tanpa parameter doctype (kunci `form.meta.name`, review G3 D-1) | G3-fix | — |
+| `karat_http::nginx::{CLIENT_MAX_BODY_SIZE, too_large()}` (413 nginx, K-G3-8); `karat_http::static_files::serve_typed` (multipart/byteranges per bagian, review G3 B-1) | G3-fix | — |
+| `karat-doc/src/error_log.rs:{sanitized_dict, metadata}` privat (review G3 A-2, DEV-37); `karat-desk/src/www/env.rs` `mod soup` (`decode`, `find_all`, `tag_string` iteratif, review G3 C-1) | G3-fix | — |
+| `karat-doc/src/file/image.rs:pil_mode_not_jpeg_writable` privat (review G3 B-5, G4) | G4 | — |
+| Harness: `scenario.rs:RealtimeStep.forbid` (bagian 9), `runner.rs` `Side.sessions`/`logout_session` (teardown semua `sid`, review G3 E-1), `guard.rs:{KIND_SEED, SEED_DOCS, SEED_DOCS_PATH, SEED_EXTRA_TABLES, SeedList, is_seed_table, read_seed_digests, read_seed_list}`, CLI `karat-difftest seed-docs [--db URL] [--check]` | G3-fix-h | setiap tahap yang menulis skenario; regenerasi `seed-docs.txt` bila fixture/snapshot berubah |
+| Skrip: `scripts/ci.sh` `start_group`, `wait_group`, `group_alive`, `kill_groups`, `install_traps`, `pair_of`, `pair_stage`, `prepare_pair <tahap>` (urutan `full`: oracle, rust ‖ e2e-oracle, audit, difftest ‖ e2e-karat; `CI_SERIAL=1` serial); `scripts/e2e-karat.sh` `h9_two_process_selected`, `h9_scan`; `e2e/tests/global-setup.ts` `seedDocs`, `seedDigests` | G3-fix-h | S18 (`ci.sh` bawaan M4) |
+| Profil T6: tidak ada antarmuka baru (`authz.rs:{validate_auth, validate_api_key_secret}`, `crypto.rs:get_decrypted_password`, `session.rs:{after_response_update, write_detached}` tidak berubah) | B12 | S18 (bench resmi, E-20) |
