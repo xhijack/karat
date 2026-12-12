@@ -182,6 +182,8 @@ G1-fix	!crates/karat-doc/src/doc_events.rs	milik S10
 G1-fix	!crates/karat-doc/src/lifecycle.rs	milik S10, S12
 G1-fix	!crates/karat-doc/src/delete.rs	milik S10
 G1-fix	!crates/karat-desk/src/file_api.rs	milik S10
+G1-fix	!crates/karat-desk/src/rest/v1.rs	milik S10 (hunk cek splat)
+G1-fix	!crates/karat-desk/src/rest/v2.rs	milik S10 (hunk cek splat)
 G1-fix	!scenarios/write/file/*	milik S10
 G1-fix	!scenarios/desk/limited/upload_attach.yaml	milik S10
 G1-fix	!scenarios/write/lifecycle/review_shadow_attach_submit.yaml	milik S10
