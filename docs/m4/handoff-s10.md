@@ -11,13 +11,20 @@ S-DOC-17, Comment lampiran, PIL/PDF/ZIP (U5, DEV-35/36). Status per butir (commi
 | --- | --- | --- |
 | A-5 (review G1): panic di siklus request membuang `AfterRollback::Fs` | selesai | `5000383` |
 | Multipart Werkzeug, `request.files`, key `None` (S-HTTP-03 dihapus) | selesai | `b02d76c` |
-| `mimetypes` Python 3.14 (`file/mime.rs`, tabel `py_mimetypes.json`) | selesai | (commit ini) |
-| Controller File Ported (`karat-doc/src/file/*`) | belum | |
-| upload_file v1/v2 (`karat-desk/src/file_api.rs`, S-HTTP-20) | belum | |
-| Comment Attachment / Attachment Removed (`comment.rs`) | belum | |
+| `mimetypes` Python 3.14 (`file/mime.rs`, tabel `py_mimetypes.json`) | selesai | `2c6280a` |
+| Controller File Ported (`karat-doc/src/file/*`, FsUndo Remove/Restore/Move) | selesai | `c25ef9f` |
+| upload_file v1/v2 (`karat-desk/src/file_api.rs`, S-HTTP-20 dihapus) | selesai | `c25ef9f` |
+| Comment Attachment / Attachment Removed, dua `docinfo_update` (add, update) (`comment.rs`) | selesai | `c25ef9f` |
 | S-DOC-17 (attach.rs: Text Editor data URL, amend copy, relink, hapus doc berlampiran) | belum | |
-| PIL/PDF/ZIP (DEV-35/36) | belum | |
-| Skenario `write/file/*`, `desk/limited/upload_attach`, `review_shadow_attach_submit`, `desk-attach.spec.ts` | sebagian (`multipart_shape`) | `b02d76c` |
+| PIL: `strip_exif_data`, `optimize_image` (DEV-35) | sebagian (kode ada, DEV-35 belum ditulis) | `c25ef9f` |
+| PDF: `pdf_contains_js` pemindai token minimal (DEV-36) | sebagian (kode ada, DEV-36 belum ditulis) | `c25ef9f` |
+| ZIP: `core.api.file.unzip_file`, `zip_files` | belum | |
+| `frappe.client.attach_file`, `remove_attach`, `core.api.file.*` | belum | |
+| Skenario `write/file/*`, `desk/limited/upload_attach`, `review_shadow_attach_submit`, `desk-attach.spec.ts` | sebagian (`multipart_shape`, `upload_admin`) | `a08b680` |
+
+Catatan lingkungan: config site pribadi yang dibuat sebelum `karat-env.sh` menulis `redis_queue` (S12, M4-D10) tidak
+punya key itu; pub/sub realtime lalu mencoba redis://127.0.0.1:11311 dan event `docinfo_update` tidak pernah sampai.
+Tambahkan `"redis_queue": "redis://127.0.0.1:6320"` ke `common_site_config.json` pribadi (tanpa `FORCE=1`).
 
 ## Antarmuka nyata (path:fn)
 
@@ -47,6 +54,8 @@ bash -c "source scripts/harness.sh; oracle_lock_shared && target/debug/karat-dif
 ## Skenario
 
 - `write/file/multipart_shape` (22 langkah; bentuk form multipart, key `None` per endpoint, 1000/1001 part).
+- `write/file/upload_admin` (11 langkah + dbdiff): v1 privat terlampir + realtime + fs_check, v2 publik fieldname,
+  unggahan duplikat isi sama, getdoc, hapus File berurutan (berkas tetap/hilang), Attachment Removed.
 
 ## Registri
 
