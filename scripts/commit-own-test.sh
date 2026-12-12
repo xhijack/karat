@@ -14,6 +14,10 @@
 set -euo pipefail
 
 src_dir=$(cd "$(dirname "$0")" && pwd)
+# Direktori kerja bawaan (tanpa argumen) dihapus sendiri bila semua kasus lulus (usulan handoff-s18.md, K-G4-6:
+# direktori /tmp/commit-own-test.* tidak lagi tertinggal); bila ada yang gagal, dibiarkan untuk diperiksa.
+own_work=0
+[ -n "${1:-}" ] || own_work=1
 work=${1:-$(mktemp -d "${TMPDIR:-/tmp}/commit-own-test.XXXXXX")}
 mkdir -p "$work"
 repo=$work/repo
@@ -456,4 +460,9 @@ git checkout -q -- a/x.txt
 check "working tree bersih setelah kasus 11" test -z "$(git status --short)"
 
 echo "commit-own-test: $pass lulus, $fail gagal (repo: $repo)"
+if ((own_work == 1 && fail == 0)); then
+    cd /
+    rm -rf "$work"
+    echo "commit-own-test: direktori kerja bawaan $work dihapus"
+fi
 ((fail == 0))
