@@ -1162,6 +1162,24 @@ fn validate_realtime(at: &str, st: &Step, defined: &HashSet<String>, errs: &mut 
             "{at}: realtime: expect_none tidak boleh digabung dengan require"
         ));
     }
+    // K-G2-12 (G3): setiap langkah realtime wajib punya asersi per sisi. Tanpa `require`/`expect_none` perbandingan
+    // antarsisi saja meloloskan `[]` vs `[]` (subscribe gagal atau `match` salah di kedua sisi; review G1 B-1).
+    if rt.require.is_empty() && !rt.expect_none {
+        errs.push(format!(
+            "{at}: realtime tanpa asersi per sisi: tambahkan `require` (positif) atau `expect_none` (negatif) \
+             (K-G2-12)"
+        ));
+    }
+    // Review G2 lensa D: langkah negatif menunggu `within_ms` penuh; di bawah jendela tenang bawaan klien
+    // (`sio::DEFAULT_QUIET_MS`) event terlarang yang datang sedikit terlambat bisa lolos tanpa terdeteksi.
+    if rt.expect_none
+        && rt.within() < std::time::Duration::from_millis(crate::sio::DEFAULT_QUIET_MS)
+    {
+        errs.push(format!(
+            "{at}: realtime: expect_none dengan within_ms < {} (jendela tenang bawaan sio)",
+            crate::sio::DEFAULT_QUIET_MS
+        ));
+    }
     for m in &rt.matches {
         if m.is_empty() {
             errs.push(format!("{at}: realtime.match: string kosong"));
@@ -1675,6 +1693,30 @@ steps:
         assert!(
             e.contains("expect_none tidak boleh digabung dengan require"),
             "{e}"
+        );
+        // K-G2-12 (G3): langkah tanpa `require` maupun `expect_none` ditolak (dulu hanya dicetak `--check`).
+        for rt in [
+            "{ expect_events: [doc_update] }",
+            "{}",
+            "{ expect_none: false }",
+        ] {
+            let e = errors_of("desk/rt", &yaml(rt), DEVS);
+            assert!(e.contains("realtime tanpa asersi per sisi"), "{rt}: {e}");
+        }
+        // Review G2 lensa D: `expect_none` dengan jendela di bawah jendela tenang bawaan ditolak; tepat di batas boleh.
+        let e = errors_of(
+            "desk/rt",
+            &yaml("{ expect_none: true, within_ms: 1 }"),
+            DEVS,
+        );
+        assert!(e.contains("expect_none dengan within_ms < 500"), "{e}");
+        assert_eq!(
+            errors_of(
+                "desk/rt",
+                &yaml("{ expect_none: true, within_ms: 500 }"),
+                DEVS
+            ),
+            ""
         );
     }
 

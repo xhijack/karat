@@ -237,8 +237,10 @@ diambil sebelum `db_check`, jadi `where` langkah yang sama boleh memakai tangkap
   Asersi per sisi (review G1 B-1): `require: [nama…]` (tidak kosong/ganda, himpunan bagian `expect_events` bila
   daftar itu diisi) wajib tiba di setiap sisi dalam `within_ms`, dan `expect_none: true` (tidak boleh digabung
   `require`) menolak event apa pun yang lolos saringan. Pelanggaran membuat langkah FAIL di sisi itu (tidak dimaafkan
-  `deviation`), walau hasil kedua sisi sama-sama `[]`. Langkah tanpa keduanya hanya dibandingkan antarsisi;
-  `--check` mendaftarnya ("realtime tanpa asersi per sisi") supaya pemilik skenario menambahkannya.
+  `deviation`), walau hasil kedua sisi sama-sama `[]`. Sejak G3 (K-G2-12) setiap langkah `realtime` **wajib**
+  punya salah satunya: langkah tanpa keduanya ditolak validasi skema (`--check` dan semua run gagal, "realtime tanpa
+  asersi per sisi"), dan `expect_none` wajib `within_ms` ≥ jendela tenang bawaan klien (`sio::DEFAULT_QUIET_MS`,
+  500 ms; saran review G2 lensa D).
   Perilaku socket (jeda antar-subscribe, ping/pong, cookie Guest): bagian klien socket.io (S4).
 
 ### Path
