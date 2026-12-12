@@ -10,6 +10,7 @@
 //! - `on_rollback` (328-360) didaftarkan sebagai `AfterRollback::Fs` pada titik flag-nya terbentuk: berkas baru
 //!   (`FsUndo::Remove`), tulis ulang di tempat (`FsUndo::Restore`), pindah publik/privat (`FsUndo::Move`).
 
+pub mod attach;
 pub mod content;
 pub mod image;
 pub mod mime;

@@ -1,0 +1,127 @@
+# Mengubah `is_private` File yang sudah ada (FR-API-6, M4-D9 FsUndo::Move, S10).
+# - `File.validate` (file.py 179-205) -> `handle_is_private_changed` (395-454) bila `is_private` berubah:
+#   `shutil.move` berkas antara `public/files` dan `private/files`, `frappe.db.after_rollback.add(on_rollback)`,
+#   `file_url` baru, `update_existing_file_docs` (File lain ber-`file_url` sama ikut), lalu field dokumen terlampir
+#   yang nilainya sama dengan `file_url` lama diperbarui (`frappe.db.set_value`, kolom `attach` KT Attach).
+# - Rollback: `old_parent` 141 karakter lolos `validate`, lalu `_validate_length` (Document._validate, setelah
+#   `run_before_save_methods`) -> `CharacterLengthExceededError` 417; `File.on_rollback` (328-372) memindahkan berkas
+#   kembali (`flags.original_path`) dan nilai `attach` dokumen ikut di-rollback DB.
+# - Target sudah ada: berkas privat lain bernama sama -> `FileExistsError` ("A file with same name ... already
+#   exists", 500; exc bukan kelas Frappe).
+# - Oracle hidup (M4-D4 b, d): isi unik per run (`${run_id}`), semua dihapus di akhir. Self-check: sisi B mengunggah
+#   isi sama, jadi File-nya memakai `file_url` sisi A (dedup `content_hash`) dan ikut dipindah
+#   `update_existing_file_docs` sisi A; PUT sisi B lalu tidak mengubah `is_private` lagi, tetapi responsnya sama.
+#   Karena itu nilai `attach` dokumen (hanya dokumen sisi A yang diperbarui) tidak dibaca lewat GET; perubahannya dan
+#   rollback-nya dibandingkan dbdiff oracle vs Karat.
+name: write/file/is_private_toggle
+as: Administrator
+milestone: M4
+vars:
+  title: "e2e-${uniq}-tog"
+  fname: "e2e-${uniq}-tog.txt"
+  long: "e2e-${uniq}-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+steps:
+  - name: dokumen KT Attach
+    request:
+      method: POST
+      path: /api/resource/KT Attach
+      json: { title: "${title}" }
+    expect_same: [status]
+    capture: { d: body.data.name }
+
+  - name: upload publik terlampir ke field attach
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "${fname}", content: "toggle ${run_id}\n", content_type: text/plain }
+        fields: { doctype: KT Attach, docname: "${d}", fieldname: attach }
+    expect_same: [status, body]
+    capture:
+      f: body.message.name
+      furl: body.message.file_url
+      disk: { path: body.message.file_url, regex: '^/files/(.+)$' }
+    fs_check:
+      - { path: "public/files/${disk}" }
+
+  - name: field attach dokumen menunjuk berkas
+    request:
+      method: PUT
+      path: /api/resource/KT Attach/${d}
+      json: { attach: "${furl}" }
+    expect_same: [status, body]
+
+  - name: jadikan privat memindahkan berkas
+    request:
+      method: PUT
+      path: /api/resource/File/${f}
+      json: { is_private: 1 }
+    expect_same: [status, body]
+    fs_check:
+      - { path: "private/files/${disk}" }
+      - { path: "public/files/${disk}", absent: true }
+
+  - name: jadikan publik lalu gagal panjang field, berkas kembali
+    request:
+      method: PUT
+      path: /api/resource/File/${f}
+      json: { is_private: 0, old_parent: "${long}" }
+    expect_same: [status, error_shape, body]
+    fs_check:
+      - { path: "private/files/${disk}" }
+      - { path: "public/files/${disk}", absent: true }
+
+  - name: File tetap privat
+    request: { method: GET, path: "/api/resource/File/${f}" }
+    expect_same: [status, body]
+
+  - name: jadikan publik kembali
+    request:
+      method: PUT
+      path: /api/resource/File/${f}
+      json: { is_private: 0 }
+    expect_same: [status, body]
+    fs_check:
+      - { path: "public/files/${disk}" }
+      - { path: "private/files/${disk}", absent: true }
+
+  - name: berkas privat lain bernama sama
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "${disk}", content: "lain ${run_id}\n", content_type: text/plain }
+        fields: { is_private: 1 }
+    expect_same: [status, body]
+    capture:
+      g: body.message.name
+      gdisk: { path: body.message.file_url, regex: '^/private/files/(.+)$' }
+    fs_check:
+      - { path: "private/files/${gdisk}" }
+
+  - name: jadikan privat saat target sudah ada
+    request:
+      method: PUT
+      path: /api/resource/File/${f}
+      json: { is_private: 1 }
+    expect_same: [status, error_shape, body]
+    fs_check:
+      - { path: "public/files/${disk}" }
+
+  - name: hapus berkas privat lain
+    request: { method: DELETE, path: "/api/resource/File/${g}" }
+    expect_same: [status, body]
+    fs_check:
+      - { path: "private/files/${gdisk}", absent: true }
+
+  - name: hapus File
+    request: { method: DELETE, path: "/api/resource/File/${f}" }
+    expect_same: [status, body]
+    fs_check:
+      - { path: "public/files/${disk}", absent: true }
+
+  - name: hapus dokumen
+    request: { method: DELETE, path: "/api/resource/KT Attach/${d}" }
+    expect_same: [status, body]

@@ -11,7 +11,7 @@ use crate::DocState;
 use crate::controller::{ControllerRegistry, DocEventHandler, Event};
 use crate::guard::{self, Source};
 use crate::pyval;
-use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Value};
+use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult};
 use serde_json::Value as Json;
 
 /// Satu baris tabel handler `*`.
@@ -193,46 +193,10 @@ fn process_workflow_actions<'a>(ctx: &'a mut Ctx, st: &'a mut DocState, _ev: Eve
     Box::pin(async move { guarded(ctx, st, Source::Workflow).await })
 }
 
-/// `attach_files_to_document`: field Attach/Attach Image yang `has_value_changed` dan nilainya URL file.
-fn attach_files_to_document<'a>(_ctx: &'a mut Ctx, st: &'a mut DocState, _ev: Event) -> Out<'a> {
+/// `attach_files_to_document` (`core/doctype/file/utils.py` 339–405): [`crate::file::attach`].
+fn attach_files_to_document<'a>(ctx: &'a mut Ctx, st: &'a mut DocState, _ev: Event) -> Out<'a> {
     Box::pin(async move {
-        let meta = st.metas.parent.clone();
-        for df in meta
-            .fields
-            .iter()
-            .filter(|f| matches!(f.fieldtype(), "Attach" | "Attach Image"))
-        {
-            let Some(fieldname) = df.fieldname() else {
-                continue;
-            };
-            if !st.has_value_changed(fieldname) {
-                continue;
-            }
-            let value = st.doc.get(fieldname).cloned().unwrap_or(Value::Null);
-            if !pyval::truthy(&value) {
-                continue;
-            }
-            let Some(text) = pyval::as_str(&value) else {
-                // `(value or "").startswith(...)` pada nilai bukan str.
-                return Err(FrappeError::new(
-                    ExcType::AttributeError,
-                    format!(
-                        "'{}' object has no attribute 'startswith'",
-                        pyval::py_type_name(&value)
-                    ),
-                ));
-            };
-            if ["/files", "/private/files", "http://", "https://"]
-                .iter()
-                .any(|p| text.starts_with(p))
-            {
-                // STUB S-DOC-17: lampiran butuh controller File (`attach_files_to_document`).
-                return Err(FrappeError::not_implemented(format!(
-                    "lampirkan file {}.{fieldname}",
-                    meta.name
-                )));
-            }
-        }
+        crate::file::attach::attach_files_to_document(ctx, st).await?;
         Ok(None)
     })
 }

@@ -516,16 +516,29 @@ async fn series_revert(ctx: &mut Ctx) {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// Lampiran `tabFile` (S-DOC-17): D-4 sebelum efek apa pun (`on_trash`, DELETE, Deleted Document).
-async fn attachments_d4(ctx: &mut Ctx) {
-    let e = del(ctx, "KT Types", "ktt-002").await.unwrap_err();
-    assert_eq!(e.exc, ExcType::NotImplementedError);
+/// Lampiran `tabFile` (`remove_all(dt, dn, from_delete=True)`, delete_doc.py 208-209, S10): File terlampir ikut
+/// dihapus lewat controller File (Deleted Document per File); berkas di disk baru dihapus setelah commit (di sini
+/// rollback, jadi tidak ada).
+async fn attachments_removed(ctx: &mut Ctx) {
     let p = [Value::from("ktt-002")];
-    assert_eq!(count(ctx, "tabKT Types", "`name`=?", &p).await, 1);
+    let attached = "`attached_to_doctype`='KT Types' AND `attached_to_name`=?";
+    let files = count(ctx, "tabFile", attached, &p).await;
+    assert!(files > 0, "snapshot: ktt-002 berlampiran");
+    del(ctx, "KT Types", "ktt-002").await.unwrap();
+    assert_eq!(count(ctx, "tabKT Types", "`name`=?", &p).await, 0);
+    assert_eq!(count(ctx, "tabFile", attached, &p).await, 0);
     assert_eq!(
         count(ctx, "tabDeleted Document", "`deleted_name`=?", &p).await,
-        0
+        1
     );
+    let deleted_files = count(
+        ctx,
+        "tabDeleted Document",
+        "`deleted_doctype`='File' AND `data` LIKE '%\"attached_to_name\": \"ktt-002\"%'",
+        &[],
+    )
+    .await;
+    assert_eq!(deleted_files, files);
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
@@ -712,7 +725,7 @@ async fn hapus_dan_cek_link() {
     golden_oracle(ctx).await;
     lock_nowait(ctx).await;
     series_revert(ctx).await;
-    attachments_d4(ctx).await;
+    attachments_removed(ctx).await;
     dynamic_links_job(ctx).await;
     bulk(ctx).await;
 }

@@ -572,57 +572,17 @@ async fn validate_amended_from(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()>
             .indicator("red"),
         ));
     }
-    let files = karat_db::sql(
-        &mut ctx.db,
-        "SELECT `name` FROM `tabFile` WHERE `attached_to_name` = ? AND `attached_to_doctype` = ? LIMIT 1",
-        &[
-            Value::Str(pyval::cstr(&amended_from)),
-            Value::from(st.doc.doctype.as_str()),
-        ],
-    )
-    .await?;
-    if !files.is_empty() {
-        // STUB S-DOC-17: salin lampiran saat amend (controller File).
-        return Err(FrappeError::not_implemented(format!(
-            "salin lampiran amend {}",
-            st.doc.doctype
-        )));
-    }
-    Ok(())
+    crate::file::attach::copy_attachments_from_amended_from(ctx, st).await
 }
 
-/// `relink_mismatched_files(doc)` (`core/doctype/file/utils.py` 443–474): dokumen dengan `__temporary_name` dan
-/// field Attach terisi menautkan ulang File (D-4, S-DOC-17); `__temporary_name` lalu dihapus.
-fn relink_mismatched_files(st: &mut DocState) -> FrappeResult<()> {
+/// `relink_mismatched_files(doc)` (`core/doctype/file/utils.py` 443–474): dokumen dengan `__temporary_name`
+/// menautkan ulang File lampiran field Attach ([`crate::file::attach::relink_mismatched_files`]), lalu
+/// `__temporary_name` dihapus.
+async fn relink_mismatched_files(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     if !st.doc.get("__temporary_name").is_some_and(pyval::truthy) {
         return Ok(());
     }
-    let attach = |meta: &karat_core::DocMeta, doc: &Document| {
-        meta.fields.iter().any(|f| {
-            matches!(f.fieldtype(), "Attach" | "Attach Image")
-                && f.fieldname()
-                    .and_then(|n| doc.get(n))
-                    .is_some_and(pyval::truthy)
-        })
-    };
-    let mut linked = attach(st.meta(), &st.doc);
-    for (field, rows) in &st.doc.children {
-        let child_dt = st
-            .meta()
-            .get_field(field)
-            .and_then(|df| df.options())
-            .unwrap_or_default();
-        if let Ok(child_meta) = st.metas.meta_of(child_dt) {
-            linked |= rows.iter().any(|r| attach(child_meta, r));
-        }
-    }
-    if linked {
-        // STUB S-DOC-17: relink_files untuk lampiran dokumen baru (`__temporary_name`).
-        return Err(FrappeError::not_implemented(format!(
-            "relink lampiran {}",
-            st.doc.doctype
-        )));
-    }
+    crate::file::attach::relink_mismatched_files(ctx, st).await?;
     // `doc.delete_key("__temporary_name")`: key klien `delete_key` menutupinya (temuan review L1a-42).
     shadow::call(st, "delete_key")?;
     st.doc.fields.shift_remove("__temporary_name");
@@ -771,7 +731,7 @@ pub async fn insert(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     if st.doc.get("amended_from").is_some_and(pyval::truthy) {
         validate_amended_from(ctx, st).await?;
     }
-    relink_mismatched_files(st)?;
+    relink_mismatched_files(ctx, st).await?;
     run_post_save_methods(ctx, st).await?;
     st.flags.in_insert = false;
     st.doc.fields.shift_remove("__islocal");

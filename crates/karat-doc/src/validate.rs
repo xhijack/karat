@@ -15,9 +15,7 @@ use karat_core::html::{has_html_tags, sanitize_html, strip_html};
 use karat_core::meta::{NO_VALUE_FIELDS, is_table_fieldtype};
 use karat_core::pystr::{PyInt, cint_str_big, py_strip};
 use karat_core::{Ctx, DocMeta, Document, ExcType, FrappeError, FrappeResult, MsgPrint, Value};
-use regex::Regex;
 use serde_json::Value as Json;
-use std::sync::LazyLock;
 use time::PrimitiveDateTime;
 
 /// `frappe.bold(text)`.
@@ -496,21 +494,29 @@ fn sync_autoname_field_doc(ctx: &Ctx, doc: &mut Document, meta: &DocMeta) -> Fra
     Ok(())
 }
 
-/// `<img[^>]*src\s*=\s*["\'](?=data:)(.*?)["\']` (`core/doctype/file/utils.py:extract_images_from_html`). `\s`
-/// Python (pola `str`) juga mencakup `\x1c`-`\x1f`.
-static DATA_URL_IMG: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r#"<img[^>]*src[\s\x1c-\x1f]*=[\s\x1c-\x1f]*["'](data:.*?)["']"#).ok()
-});
-
-/// `_extract_images_from_text_editor()`: `<img src="data:...">` di Text Editor disimpan sebagai File (butuh
-/// controller File, D-4). Kecocokan yang `_save_file`-nya tidak menyentuh File tetap diperiksa persis: konten kosong
-/// sesudah koma (tag dikembalikan apa adanya) lolos, jumlah koma selain satu adalah `ValueError` unpack.
-fn extract_images_from_text_editor_doc(doc: &Document, meta: &DocMeta) -> FrappeResult<()> {
+/// `_extract_images_from_text_editor()` (document.py 3665–3670) -> `extract_images_from_doc` (utils.py 246–252):
+/// setiap field Text Editor lewat [`crate::file::attach::extract_images_from_html`] (privat kecuali
+/// `make_attachments_public` meta dokumen/baris; baris child terlampir ke `parenttype`/`parent`), nilai di-`set` bila
+/// ada data URL.
+async fn extract_images_from_text_editor_doc(
+    ctx: &mut Ctx,
+    doc: &mut Document,
+    meta: &DocMeta,
+) -> FrappeResult<()> {
     if doc.doctype == "DocType" {
         return Ok(());
     }
-    let Some(re) = DATA_URL_IMG.as_ref() else {
-        return Err(FrappeError::internal("regex data URL tidak valid"));
+    let is_private = !meta.truthy("make_attachments_public");
+    let attach_to = if meta.istable() {
+        (
+            doc.get("parenttype").cloned().unwrap_or(Value::Null),
+            doc.get("parent").cloned().unwrap_or(Value::Null),
+        )
+    } else {
+        (
+            Value::from(doc.doctype.as_str()),
+            doc.get("name").cloned().unwrap_or(Value::Null),
+        )
     };
     for df in meta
         .fields
@@ -520,36 +526,25 @@ fn extract_images_from_text_editor_doc(doc: &Document, meta: &DocMeta) -> Frappe
         let Some(fieldname) = df.fieldname() else {
             continue;
         };
-        let Some(content) = doc.get(fieldname).and_then(pyval::as_str) else {
+        let Some(content) = doc
+            .get(fieldname)
+            .and_then(pyval::as_str)
+            .map(str::to_owned)
+        else {
             continue;
         };
-        for caps in re.captures_iter(content) {
-            let group = caps.get(1).map_or("", |m| m.as_str());
-            // `match.group(1).split("data:")[1]`, lalu `headers, content = data.split(",")`.
-            let data = group.split("data:").nth(1).unwrap_or_default();
-            let parts: Vec<&str> = data.split(',').collect();
-            match parts.len() {
-                2 => {}
-                n if n > 2 => {
-                    return Err(FrappeError::new(
-                        ExcType::ValueError,
-                        format!("too many values to unpack (expected 2, got {n})"),
-                    ));
-                }
-                n => {
-                    return Err(FrappeError::new(
-                        ExcType::ValueError,
-                        format!("not enough values to unpack (expected 2, got {n})"),
-                    ));
-                }
-            }
-            if parts[1].is_empty() {
-                continue;
-            }
-            // STUB S-DOC-17: data URL di Text Editor disimpan sebagai File (`_save_file`, controller File).
-            return Err(FrappeError::not_implemented(format!(
-                "data URL gambar di Text Editor {fieldname} (File)"
-            )));
+        if content.is_empty() {
+            continue;
+        }
+        if let Some(new) = crate::file::attach::extract_images_from_html(
+            ctx,
+            &content,
+            (&attach_to.0, &attach_to.1),
+            is_private,
+        )
+        .await?
+        {
+            doc.set(fieldname, Value::Str(new));
         }
     }
     Ok(())
@@ -1204,7 +1199,7 @@ async fn validate_child_row(
     fix_rating_value_doc(row, &meta);
     validate_code_fields_doc(row, &meta)?;
     sync_autoname_field_doc(ctx, row, &meta)?;
-    extract_images_from_text_editor_doc(row, &meta)?;
+    extract_images_from_text_editor_doc(ctx, row, &meta).await?;
     sanitize_content_doc(row, &meta, action)?;
     save_passwords_doc(ctx, row, &meta, write_auth).await?;
     validate_length_doc(ctx, row, &meta)
@@ -1231,7 +1226,7 @@ pub async fn run_validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> 
     shadow::reach(st, "_sync_autoname_field")?;
     sync_autoname_field_doc(ctx, &mut st.doc, &meta)?;
     shadow::reach(st, "_extract_images_from_text_editor")?;
-    extract_images_from_text_editor_doc(&st.doc, &meta)?;
+    extract_images_from_text_editor_doc(ctx, &mut st.doc, &meta).await?;
     shadow::reach(st, "_sanitize_content")?;
     shadow::reach(st, "get_valid_dict")?;
     sanitize_content_doc(&mut st.doc, &meta, st.action)?;
@@ -1556,16 +1551,5 @@ mod tests {
         let mut d = sanitize_doc(&[("docstatus", Value::Int(1))]);
         sanitize_content_doc(&mut d, &meta, Some(Action::Submit)).unwrap();
         assert_eq!(field(&d, "title"), CLEAN);
-    }
-
-    #[test]
-    fn regex_data_url() {
-        let re = DATA_URL_IMG.as_ref().unwrap();
-        let caps = re
-            .captures(r#"<p><img alt="x" src = 'data:image/png;base64,AAAA'></p>"#)
-            .unwrap();
-        assert_eq!(&caps[1], "data:image/png;base64,AAAA");
-        assert!(re.captures(r#"<img src="/files/a.png">"#).is_none());
-        assert!(re.captures("<img src=\x1c\"data:,\">").is_some());
     }
 }

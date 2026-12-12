@@ -6,15 +6,14 @@
 //! `frappe/desk/reportview.py:delete_bulk`.
 //!
 //! Urutan per nama (delete.md 2.2): meta (`is_virtual_doctype` = `get_meta`), `exists`, lock `FOR UPDATE NOWAIT`,
-//! `get_doc`, izin `delete` (Administrator dilewati) dan tolak submitted, pagar Karat ([`guard::check_delete`] dan
-//! lampiran `tabFile`, sebelum efek apa pun), `on_trash` + `on_change` (`flags.in_delete`), cek link statis lalu
+//! `get_doc`, izin `delete` (Administrator dilewati) dan tolak submitted, pagar Karat ([`guard::check_delete`],
+//! sebelum efek apa pun), `on_trash` + `on_change` (`flags.in_delete`), cek link statis lalu
 //! dinamis ([`backlinks`], varian "You can disable"), revert seri, DELETE induk dan child (Single: `tabSingles`),
-//! `after_delete`, job `delete_dynamic_links` setelah commit (DEV-29), DELETE `__Auth`/`__global_search`/`tabTag
+//! `after_delete`, lampiran (`remove_all`, [`crate::file::attach::remove_all`], S10), job `delete_dynamic_links` setelah commit (DEV-29), DELETE `__Auth`/`__global_search`/`tabTag
 //! Link`, Deleted Document (`db_insert` saja), `notify_update`, feed Comment `Deleted` (insert internal lewat
 //! controller Comment sempit, dilewati bila `no_feed_on_delete`).
 //!
-//! Tidak di-port (D-4): DocType virtual dan DocType `DocType` (STUB S-DOC-12), dokumen berlampiran (`remove_all`,
-//! STUB S-DOC-17), `for_reload`.
+//! Tidak di-port (D-4): DocType virtual dan DocType `DocType` (STUB S-DOC-12), `for_reload`.
 
 use crate::backlinks::{self, LinkMethod};
 use crate::controller::{self, Event, Use};
@@ -196,25 +195,6 @@ async fn check_permission_and_not_submitted(ctx: &mut Ctx, st: &DocState) -> Fra
                 .raise(ExcType::ValidationError)
                 .indicator("red"),
         )?;
-    }
-    Ok(())
-}
-
-/// Lampiran `tabFile` (`remove_all(dt, dn, from_delete=True)`, `utils/file_manager.py` 250–268): hapus File butuh
-/// controller File, jadi D-4 sebelum efek apa pun.
-async fn check_attachments(ctx: &mut Ctx, doctype: &str, name: &Value) -> FrappeResult<()> {
-    let rows = karat_db::sql(
-        &mut ctx.db,
-        "SELECT `name` FROM `tabFile` WHERE `attached_to_doctype`=? AND `attached_to_name`=? LIMIT 1",
-        &[Value::from(doctype), name.clone()],
-    )
-    .await?;
-    if !rows.is_empty() {
-        // STUB S-DOC-17: baris `tabFile` terlampir saat hapus (`remove_all` -> `delete_doc("File", ...)`, controller
-        // File menghapus berkas di disk).
-        return Err(FrappeError::not_implemented(format!(
-            "hapus {doctype} berlampiran (remove_all)"
-        )));
     }
     Ok(())
 }
@@ -418,10 +398,9 @@ async fn delete_one(
         st.flags.ignore_permissions = true;
     }
     check_permission_and_not_submitted(ctx, &st).await?;
-    // Pagar Karat sebelum efek pertama (`on_trash`): status controller + konfigurasi otomasi, lalu lampiran.
+    // Pagar Karat sebelum efek pertama (`on_trash`): status controller + konfigurasi otomasi.
     let meta = st.metas.parent.clone();
     guard::check_delete(ctx, &meta).await?;
-    check_attachments(ctx, doctype, name).await?;
     st.flags.force_delete = opts.force;
     if !opts.ignore_on_trash {
         run_method(ctx, &mut st, Event::OnTrash).await?;
@@ -434,7 +413,8 @@ async fn delete_one(
     naming::update_naming_series(ctx, &st).await?;
     delete_from_table(ctx, &st, doctype, name, &opts.ignore_doctypes).await?;
     run_method(ctx, &mut st, Event::AfterDelete).await?;
-    // remove_all: lampiran sudah ditolak di atas (S-DOC-17).
+    // `remove_all(doctype, name, from_delete=True, delete_permanently=...)` (delete_doc.py 208-209).
+    crate::file::attach::remove_all(ctx, doctype, name, opts.delete_permanently).await?;
     // `frappe.enqueue(delete_dynamic_links, enqueue_after_commit=True)` (DEV-29: dijalankan runner setelah commit).
     let job_doctype = st.doc.doctype.clone();
     let job_name = st.doc.get("name").map(pyval::cstr).unwrap_or_default();
