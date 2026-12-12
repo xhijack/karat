@@ -1,0 +1,82 @@
+# Berkas yatim lintas `is_private` dan daftar ulang berkas disk (FR-API-7, M4-D9, S10; docs/m4/files.md J1, J2).
+# - J1: `File._delete_file_on_disk` (file.py 709-724, job after-commit dari `on_trash`) hanya memeriksa File lain
+#   ber-`content_hash` sama (filter `is_private` dikomentari upstream). File privat dan publik berisi sama punya berkas
+#   disk masing-masing (dedup `save_file` per `is_private`); menghapus yang privat lebih dulu tidak menghapus berkas
+#   privatnya karena File publik masih ada, lalu menghapus yang publik hanya menghapus berkas publik. Berkas privat
+#   tertinggal tanpa baris File.
+# - J2: mendaftarkan ulang berkas yatim lewat `upload_file` ber-`file_url` lokal: `File.save_file` (895-975) membaca isi
+#   disk, tidak ada File ber-hash sama, jadi `generate_file_name` (utils.py 219-234) memberi akhiran `content_hash[-6:]`
+#   dan isi ditulis ke salinan baru; `file_url` berpindah ke salinan.
+# Isi berkas memakai `${run_id}` (sama di kedua fase self-check, yang dipisah reset) agar `content_hash` sebanding.
+# `isolation: reset` karena berkas yatim tertinggal di disk sampai pemulihan berkas (`fixtures/files.tar`); di oracle
+# hidup skenario ini tidak dijalankan (M4-D4).
+name: write/file/orphan_shared_hash
+as: Administrator
+milestone: M4
+isolation: reset
+vars:
+  isi: "isi bersama yatim ${run_id}\n"
+steps:
+  - name: unggah privat
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "e2e-${uniq}-yatim.txt", content: "${isi}", content_type: text/plain }
+        fields: { is_private: 1 }
+    expect_same: [status, body]
+    capture:
+      fp: body.message.name
+    fs_check:
+      - { path: "private/files/e2e-${uniq}-yatim.txt" }
+
+  - name: unggah publik isi sama menulis berkas sendiri
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "e2e-${uniq}-yatim.txt", content: "${isi}", content_type: text/plain }
+        fields: { is_private: 0 }
+    expect_same: [status, body]
+    capture: { fq: body.message.name }
+    fs_check:
+      - { path: "public/files/e2e-${uniq}-yatim.txt" }
+
+  - name: hapus privat dulu, berkas privat tetap
+    request: { method: DELETE, path: "/api/resource/File/${fp}" }
+    expect_same: [status, body]
+    fs_check:
+      - { path: "private/files/e2e-${uniq}-yatim.txt" }
+      - { path: "public/files/e2e-${uniq}-yatim.txt" }
+
+  - name: hapus publik, berkas privat menjadi yatim
+    request: { method: DELETE, path: "/api/resource/File/${fq}" }
+    expect_same: [status, body]
+    fs_check:
+      - { path: "private/files/e2e-${uniq}-yatim.txt" }
+      - { path: "public/files/e2e-${uniq}-yatim.txt", absent: true }
+    db_check:
+      - { table: tabFile, where: "file_url like '%e2e-${uniq}-yatim%'" }
+
+  - name: daftar ulang berkas yatim menulis salinan berakhiran hash
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        fields: { file_url: "/private/files/e2e-${uniq}-yatim.txt", is_private: 1 }
+    expect_same: [status, body]
+    capture:
+      fr: body.message.name
+      salinan: { path: body.message.file_url, regex: '^/private/files/(.+)$' }
+    fs_check:
+      - { path: "private/files/e2e-${uniq}-yatim.txt" }
+      - { path: "private/files/${salinan}" }
+
+  - name: hapus daftar ulang, berkas yatim asli tetap
+    request: { method: DELETE, path: "/api/resource/File/${fr}" }
+    expect_same: [status, body]
+    fs_check:
+      - { path: "private/files/${salinan}", absent: true }
+      - { path: "private/files/e2e-${uniq}-yatim.txt" }
