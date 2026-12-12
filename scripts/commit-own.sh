@@ -38,6 +38,9 @@
 #   G<n>-fix   agen perbaikan gerbang (M4-D20): baris G<n> ditambah baris G<n>-fix bila ada. Sesudah gerbang
 #              ditutup baris G<n> dihapus dari tabel; G<n>-fix lalu hanya memakai barisnya sendiri (cukup satu
 #              baris G<n>-fix, termasuk pengecualian `!`), dan G<n> sendiri ditolak karena tanpa baris
+#   G<n>-fix-<huruf>  agen perbaikan gerbang kedua yang berjalan paralel dengan G<n>-fix (mis. G3-fix-h untuk
+#              harness/CI, keputusan ORCH sesudah G3): barisnya sendiri ditambah baris G<n> bila ada, tidak pernah
+#              baris G<n>-fix (pengecualian `!` G<n>-fix justru mengecualikan path tahap ini). G03-FIX-H -> G3-fix-h
 #   ORCH       orchestrator
 # Tahap tanpa baris sendiri di tabel ditolak (baris `*` saja tidak cukup). Pola berawalan `!` di tabel mengecualikan
 # path dari kepemilikan tahap itu dan menang atas pola positif tahap itu maupun baris `*`.
@@ -46,7 +49,8 @@ set -euo pipefail
 usage() {
     cat >&2 <<'EOF'
 Pemakaian: scripts/commit-own.sh -s <tahap> -m <file-pesan> [--dry-run] [--patch FILE]... [-- <path>...]
-  -s TAHAP      S1..S18 (nol di depan boleh: S01; sufiks a/b: S5a, S6b), B0, gerbang G1..G9, G<n>-fix, atau ORCH;
+  -s TAHAP      S1..S18 (nol di depan boleh: S01; sufiks a/b: S5a, S6b), B0, gerbang G1..G9, G<n>-fix,
+                G<n>-fix-<huruf> (mis. G3-fix-h), atau ORCH;
                 kepemilikan dari docs/m4/owners.tsv (env COMMIT_OWN_OWNERS menimpa, mis. docs/m3/owners.tsv)
   -m FILE       file pesan commit (Bahasa Indonesia, ID FR, path:fungsi upstream, tanpa baris atribusi)
   --patch FILE  hunk milik tahap untuk file bersama (git diff), diterapkan ke index tanpa membaca working tree
@@ -79,14 +83,18 @@ done
 [[ -n $stage && -n $msg_file ]] || usage
 ((${#paths[@]} + ${#patches[@]})) || usage
 
-# Nama kanonis (kolom pertama owners.tsv): S01 = S1, S05A = S5a; G01 = G1, G01-FIX = G1-fix; B0 dan ORCH apa adanya.
-# Tahap G<n>-fix (M4-D20) juga memakai baris G<n> bila masih ada (tidak wajib: own_rows menghitung keduanya).
+# Nama kanonis (kolom pertama owners.tsv): S01 = S1, S05A = S5a; G01 = G1, G01-FIX = G1-fix, G03-FIX-H = G3-fix-h; B0
+# dan ORCH apa adanya. Tahap G<n>-fix (M4-D20) dan G<n>-fix-<huruf> juga memakai baris G<n> bila masih ada (tidak
+# wajib: own_rows menghitung keduanya); G<n>-fix-<huruf> tidak memakai baris G<n>-fix.
 stage_rows=()
 if [[ $stage =~ ^[Ss]0*([1-9][0-9]?)([abAB]?)$ ]]; then
     stage="S${BASH_REMATCH[1]}${BASH_REMATCH[2],,}"
     stage_rows=("$stage")
-elif [[ $stage =~ ^[Gg]0*([1-9])(-[Ff][Ii][Xx])?$ ]]; then
-    if [[ -n ${BASH_REMATCH[2]} ]]; then
+elif [[ $stage =~ ^[Gg]0*([1-9])(-[Ff][Ii][Xx](-[A-Za-z])?)?$ ]]; then
+    if [[ -n ${BASH_REMATCH[3]} ]]; then
+        stage="G${BASH_REMATCH[1]}-fix${BASH_REMATCH[3],,}"
+        stage_rows=("$stage" "G${BASH_REMATCH[1]}")
+    elif [[ -n ${BASH_REMATCH[2]} ]]; then
         stage="G${BASH_REMATCH[1]}-fix"
         stage_rows=("$stage" "G${BASH_REMATCH[1]}")
     else
@@ -99,7 +107,7 @@ elif [[ $stage =~ ^[Bb]0$ ]]; then
 elif [[ $stage == ORCH ]]; then
     stage_rows=("$stage")
 else
-    die "tahap tidak dikenal: '$stage' (pakai S1..S18 dengan sufiks a/b bila terbelah, B0, G1..G9, G<n>-fix, atau ORCH)"
+    die "tahap tidak dikenal: '$stage' (pakai S1..S18 dengan sufiks a/b bila terbelah, B0, G1..G9, G<n>-fix, G<n>-fix-<huruf>, atau ORCH)"
 fi
 
 top=$(git rev-parse --show-toplevel) || die "bukan repo git"
