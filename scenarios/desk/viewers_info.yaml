@@ -1,0 +1,115 @@
+# `frappe/desk/form/load.py:get_user_info_for_viewers(users: str | list[str])` (544-550): Desk memanggilnya lewat
+# QUERY sesudah event `doc_viewers` (`form/form_viewers.js` 46-80) untuk user yang belum dikenal; setiap elemen
+# `frappe.parse_json(users)` lewat `frappe/utils/__init__.py:add_user_info` (1170-1194). Satu user, dua user (urutan
+# masukan), user tidak ada, duplikat dan string kosong, list JSON, list bersarang dan dict (iterasi Python, satu
+# query per elemen), validasi tipe 417, dan Guest ditolak whitelist (juga untuk `get_docinfo`). Langkah 500 (argumen
+# hilang, `TypeError` iterasi, `orjson.JSONDecodeError`) tidak di sini (E-18); diuji unit `form/viewers.rs`. Hanya
+# membaca (tahap S13, R8, FR-RT, M4-D11).
+name: desk/viewers_info
+milestone: M4
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: satu user (QUERY seperti Desk)
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.form.load.get_user_info_for_viewers
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form: { users: "[\"Administrator\"]" }
+    expect_same: [status, headers.content-type, body, raw]
+
+  - name: dua user mengikuti urutan masukan
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.form.load.get_user_info_for_viewers
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form: { users: "[\"user_perm@example.com\",\"Administrator\",\"user_limited@example.com\"]" }
+    expect_same: [status, body, raw]
+
+  - name: user tidak ada
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.get_user_info_for_viewers
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { users: "[\"e2e-tidak-ada@example.com\"]" }
+    expect_same: [status, body, raw]
+
+  - name: duplikat, string kosong, dan null dilewati
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.get_user_info_for_viewers
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      json: { users: ["Administrator", "Administrator", "", "user_website@example.com"] }
+    expect_same: [status, body, raw]
+
+  - name: string JSON berisi null
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.get_user_info_for_viewers
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      form: { users: "[null, \"user_perm2@example.com\"]" }
+    expect_same: [status, body, raw]
+
+  - name: list bersarang satu query (urutan User creation desc), null di dalamnya dilewati MariaDB
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.get_user_info_for_viewers
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      form: { users: "[[\"Administrator\",\"user_perm@example.com\"],[null,\"user_limited@example.com\"],[1]]" }
+    expect_same: [status, body, raw]
+
+  - name: string JSON dict diiterasi per key dan string diiterasi per karakter
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.get_user_info_for_viewers
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      form: { users: "{\"user_perm2@example.com\": 1, \"Administrator\": [2]}" }
+    expect_same: [status, body, raw]
+
+  - name: string JSON skalar str (per karakter, tidak ada user)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.get_user_info_for_viewers
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      form: { users: "\"Administrator\"" }
+    expect_same: [status, body, raw]
+
+  - name: elemen dict di dalam list (per key)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.get_user_info_for_viewers
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      form: { users: "[{\"user_website@example.com\": 0}, \"user_website@example.com\"]" }
+    expect_same: [status, body, raw]
+
+  - name: users int (417)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.get_user_info_for_viewers
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      json: { users: 5 }
+    expect_same: [status, body]
+
+  - name: users list berisi int (417)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.get_user_info_for_viewers
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      json: { users: [1] }
+    expect_same: [status, body]
+
+  - name: Guest ditolak whitelist
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.form.load.get_user_info_for_viewers
+      form: { users: "[\"Administrator\"]" }
+    expect_same: [status, body]
+
+  - name: Guest get_docinfo ditolak whitelist
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      query: { doctype: KT Simple, name: kt-simple-seed-1 }
+    expect_same: [status, body]
