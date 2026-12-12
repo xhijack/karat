@@ -1,0 +1,251 @@
+# Dokumen tertaut untuk Cancel Desk di oracle hidup (FR-DESK-3, M4 S8 W11; `desk/form/linked_with.py`), sebagai
+# `user_limited` (KT User boleh create/submit/cancel KT Validate, KT Attach, KT Ref Doc). Root boleh DocType tidak
+# submittable: `get_document_sources` = DocType submittable + root, jadi perujuk KT Simple adalah KT Validate
+# (`kt_simple`, baris `items.simple`, baris `fixed_tags.simple`; `tags` Table MultiSelect berbagi tabel KT Validate
+# Tag) dan KT Attach (`simple`); perujuk KT Disable adalah KT Ref Doc (`ref_disable`). Draft tidak ikut (filter
+# `docstatus = 1` induk). `ignore_doctypes_on_cancel_all` menghentikan kunjungan DocType itu (`in` Python: list =
+# anggota, str = substring). `cancel_all_linked_docs` tidak memeriksa izin root di jalur sinkron; root tidak
+# submittable dilewati `cancel_linked_doc`. Dokumen yang tidak ada (`DoesNotExistError` turunan ValidationError)
+# ditunda lalu menggagalkan seluruh request (rollback). Semua nama hash; tanpa counter.
+name: write/linked/cancel_all_hash
+as: user_limited@example.com
+milestone: M4
+vars:
+  t: "e2e-${uniq}-lwh"
+steps:
+  - name: root KT Simple
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${t}-root" }
+    expect_same: [status, body.data.title]
+    capture: { s: body.data.name }
+
+  - name: V1 submitted merujuk root lewat kt_simple
+    request:
+      method: POST
+      path: /api/resource/KT Validate
+      json:
+        title: "${t}-v1"
+        kt_simple: "${s}"
+        docstatus: 1
+        posting_date: "2026-12-01"
+        posting_dt: "2026-12-01 10:00:00"
+        start_time: "10:00:00"
+    expect_same: [status, body.data.docstatus]
+    capture: { v1: body.data.name }
+
+  - name: V2 submitted merujuk root dari baris items
+    request:
+      method: POST
+      path: /api/resource/KT Validate
+      json:
+        title: "${t}-v2"
+        docstatus: 1
+        posting_date: "2026-12-01"
+        posting_dt: "2026-12-01 10:00:00"
+        start_time: "10:00:00"
+        items: [{ item: satu, simple: "${s}" }, { item: dua, simple: "${s}" }]
+    expect_same: [status, body.data.docstatus]
+    capture: { v2: body.data.name }
+
+  - name: V3 submitted merujuk root dari induk, items, fixed_tags, dan tags
+    request:
+      method: POST
+      path: /api/resource/KT Validate
+      json:
+        title: "${t}-v3"
+        kt_simple: "${s}"
+        docstatus: 1
+        posting_date: "2026-12-01"
+        posting_dt: "2026-12-01 10:00:00"
+        start_time: "10:00:00"
+        items: [{ item: tiga, simple: "${s}" }]
+        fixed_tags: [{ simple: "${s}" }]
+        tags: [{ simple: "${s}" }]
+    expect_same: [status, body.data.docstatus]
+    capture: { v3: body.data.name }
+
+  - name: V4 draft merujuk root
+    request:
+      method: POST
+      path: /api/resource/KT Validate
+      json:
+        title: "${t}-v4"
+        kt_simple: "${s}"
+        posting_date: "2026-12-01"
+        posting_dt: "2026-12-01 10:00:00"
+        start_time: "10:00:00"
+    expect_same: [status, body.data.docstatus]
+    capture: { v4: body.data.name }
+
+  - name: A1 KT Attach submitted merujuk root
+    request:
+      method: POST
+      path: /api/resource/KT Attach
+      json: { title: "${t}-a1", simple: "${s}", docstatus: 1 }
+    expect_same: [status, body.data.docstatus]
+    capture: { a1: body.data.name }
+
+  - name: H1 KT Sub Hash submitted tanpa rujukan
+    request:
+      method: POST
+      path: /api/resource/KT Sub Hash
+      json: { title: "${t}-h1", amount: 1, docstatus: 1 }
+    expect_same: [status, body.data.docstatus]
+    capture: { h1: body.data.name }
+
+  - name: Desk get_submitted_linked_docs root KT Simple
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
+      form: { doctype: KT Simple, name: "${s}", ignore_doctypes_on_cancel_all: [] }
+    expect_same: [status, body]
+    unordered: [body.message.docs]
+
+  - name: ignore list KT Attach (ditemukan tetapi tidak dikunjungi)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
+      form: { doctype: KT Simple, name: "${s}", ignore_doctypes_on_cancel_all: [KT Attach] }
+    expect_same: [status, body]
+    unordered: [body.message.docs]
+
+  - name: ignore string JSON (substring KT Validate)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
+      form: { doctype: KT Simple, name: "${s}", ignore_doctypes_on_cancel_all: '"KT Validate"' }
+    expect_same: [status, body]
+
+  - name: ignore root DocType (root tidak dikunjungi)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
+      json: { doctype: KT Simple, name: "${s}", ignore_doctypes_on_cancel_all: [KT Simple] }
+    expect_same: [status, body]
+
+  - name: perujuk V1 tidak dirujuk siapa pun (amended_from dilewati)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
+      form: { doctype: KT Validate, name: "${v1}", ignore_doctypes_on_cancel_all: [] }
+    expect_same: [status, body]
+
+  - name: dokumen yang tidak ada menggagalkan semuanya (rollback)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      form:
+        docs:
+          - { doctype: KT Validate, name: "${v1}", docstatus: 1 }
+          - { doctype: KT Sub Hash, name: "${t}-nope", docstatus: 1 }
+        ignore_doctypes_on_cancel_all: []
+    expect_same: [status, error_shape, body.exc_type, body._server_messages]
+    db_check:
+      - { table: tabKT Validate, where: "title like '${t}-%'", columns: [title, docstatus] }
+
+  - name: Cancel All root KT Simple dengan entri basi, draft, dan duplikat
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      form:
+        docs:
+          - { doctype: KT Validate, name: "${v3}", docstatus: 1 }
+          - { doctype: KT Attach, name: "${a1}", docstatus: 1 }
+          - { doctype: KT Validate, name: "${v1}", docstatus: 1 }
+          - { doctype: KT Validate, name: "${v4}", docstatus: 0 }
+          - { doctype: KT Sub Hash, name: "${h1}", docstatus: 1 }
+          - { doctype: KT Validate, name: "${v2}", docstatus: true }
+          - { doctype: KT Validate, name: "${v1}", docstatus: 1 }
+        ignore_doctypes_on_cancel_all: []
+        root_doctype: KT Simple
+        root_name: "${s}"
+    realtime:
+      expect_events: [progress]
+      match: ["Cancelling documents"]
+      within_ms: 3000
+    expect_same: [status, body, realtime]
+    db_check:
+      - { table: tabKT Validate, where: "title like '${t}-%'", columns: [title, docstatus] }
+      - { table: tabKT Attach, where: "title like '${t}-%'", columns: [title, docstatus] }
+      - { table: tabKT Sub Hash, where: "title like '${t}-%'", columns: [title, docstatus] }
+
+  - name: root KT Simple tidak lagi dirujuk dokumen submitted
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
+      form: { doctype: KT Simple, name: "${s}", ignore_doctypes_on_cancel_all: [] }
+    expect_same: [status, body]
+
+  - name: root KT Disable
+    request:
+      method: POST
+      path: /api/resource/KT Disable
+      json: { title: "${t}-dis" }
+    expect_same: [status, body.data.title]
+    capture: { d: body.data.name }
+
+  - name: R1 KT Ref Doc submitted merujuk KT Disable
+    request:
+      method: POST
+      path: /api/resource/KT Ref Doc
+      json: { title: "${t}-r1", ref_disable: "${d}", docstatus: 1 }
+    expect_same: [status, body.data.docstatus]
+    capture: { r1: body.data.name }
+
+  - name: get_submitted_linked_docs root KT Disable
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
+      form: { doctype: KT Disable, name: "${d}", ignore_doctypes_on_cancel_all: [] }
+    expect_same: [status, body]
+
+  - name: Cancel All tanpa root (H1 tidak tertaut tetap dibatalkan)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      json:
+        docs:
+          - { doctype: KT Ref Doc, name: "${r1}", docstatus: 1 }
+          - { doctype: KT Sub Hash, name: "${h1}", docstatus: 1.0 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Ref Doc, where: "title like '${t}-%'", columns: [title, docstatus] }
+      - { table: tabKT Sub Hash, where: "title like '${t}-%'", columns: [title, docstatus] }
+
+  - name: bersihkan V1
+    request: { method: DELETE, path: "/api/resource/KT Validate/${v1}" }
+    expect_same: [status, body]
+
+  - name: bersihkan V2
+    request: { method: DELETE, path: "/api/resource/KT Validate/${v2}" }
+    expect_same: [status, body]
+
+  - name: bersihkan V3
+    request: { method: DELETE, path: "/api/resource/KT Validate/${v3}" }
+    expect_same: [status, body]
+
+  - name: bersihkan V4
+    request: { method: DELETE, path: "/api/resource/KT Validate/${v4}" }
+    expect_same: [status, body]
+
+  - name: bersihkan A1
+    request: { method: DELETE, path: "/api/resource/KT Attach/${a1}" }
+    expect_same: [status, body]
+
+  - name: bersihkan H1
+    request: { method: DELETE, path: "/api/resource/KT Sub Hash/${h1}" }
+    expect_same: [status, body]
+
+  - name: bersihkan R1
+    request: { method: DELETE, path: "/api/resource/KT Ref Doc/${r1}" }
+    expect_same: [status, body]
+
+  - name: bersihkan root KT Simple
+    request: { method: DELETE, path: "/api/resource/KT Simple/${s}" }
+    expect_same: [status, body]
+
+  - name: bersihkan root KT Disable
+    request: { method: DELETE, path: "/api/resource/KT Disable/${d}" }
+    expect_same: [status, body]

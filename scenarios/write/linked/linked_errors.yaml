@@ -1,0 +1,244 @@
+# Jalur error dan cabang tanpa tulisan `desk/form/linked_with.py` (FR-DESK-3, M4 S8 W11), `user_limited`:
+# - `get_submitted_linked_docs`: `frappe.has_permission(doctype, doc=name, throw=True)` (404 dokumen tidak ada,
+#   403 DocType tanpa izin; DocType tidak ada -> DoesNotExistError DocType yang diubah `handle_exception` menjadi
+#   PermissionError atas DocType "DocType"), `frappe.parse_json(ignore) or []` (orjson), `parent_dt in ignore`
+#   (`TypeError` untuk int), validasi pydantic argumen;
+# - `cancel_all_linked_docs`: `docs=None` -> `enqueue_discovery` (throw tanpa root; izin root dicek sebelum antre),
+#   `deduplicated` (iterasi Python: int -> TypeError, str/dict -> AttributeError `.get`, kunci unhashable),
+#   `validate_linked_doc` (`in <string>`, `frappe.get_meta` DocType tidak ada, `docstatus` == 1 Python: True/1.0
+#   lolos), `is_cancelled_in_background(root_doctype)` (`get_meta` root), dokumen yang tidak ada ditunda lalu
+#   error-nya naik dengan satu pesan (pesan percobaan pertama dibuang `discard_side_effects_since`). Root yang tidak
+#   submittable atau dokumen draft tidak diubah: tidak ada tulisan ke DB.
+# Cabang antrean (lebih dari 50 dokumen, `docs` kosong dengan root yang boleh dibaca) tidak diuji di sini: oracle
+# meng-enqueue job yang menulis Notification Log.
+name: write/linked/linked_errors
+as: user_limited@example.com
+milestone: M4
+steps:
+  - name: dokumen tidak ada (404)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
+      form: { doctype: KT Submittable, name: nope-s8, ignore_doctypes_on_cancel_all: [] }
+    expect_same: [status, error_shape, body]
+
+  - name: DocType tidak ada (403 DocType)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
+      form: { doctype: Nope S8, name: x }
+    expect_same: [status, error_shape, body]
+
+  - name: DocType tanpa izin baca (403)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
+      form: { doctype: KT Restricted, name: x }
+    expect_same: [status, error_shape, body]
+
+  - name: dokumen fixture tanpa perujuk
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
+      form: { doctype: KT Submittable, name: KTS-00004, ignore_doctypes_on_cancel_all: [] }
+    expect_same: [status, body]
+
+  - name: ignore int (TypeError in)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
+      form: { doctype: KT Submittable, name: KTS-00004, ignore_doctypes_on_cancel_all: "5" }
+    expect_same: [status, error_shape, body]
+
+  - name: ignore bukan JSON (orjson)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
+      form: { doctype: KT Submittable, name: KTS-00004, ignore_doctypes_on_cancel_all: x }
+    expect_same: [status, error_shape, body]
+
+  - name: tanpa name (TypeError argumen)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
+      form: { doctype: KT Simple }
+    expect_same: [status, error_shape, body]
+
+  - name: name int (pydantic)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
+      json: { doctype: KT Simple, name: 5 }
+    expect_same: [status, error_shape, body]
+
+  - name: ignore dict (pydantic)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
+      json: { doctype: KT Simple, name: kt-simple-seed-1, ignore_doctypes_on_cancel_all: { a: 1 } }
+    expect_same: [status, error_shape, body]
+
+  - name: cancel_all tanpa docs dan root
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      form: {}
+    expect_same: [status, error_shape, body]
+
+  - name: cancel_all tanpa docs, root tanpa izin (403 sebelum antre)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      form: { root_doctype: KT Restricted, root_name: x }
+    expect_same: [status, error_shape, body]
+
+  - name: cancel_all tanpa docs, root tidak ada (404 sebelum antre)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      form: { root_doctype: KT Simple, root_name: nope-s8 }
+    expect_same: [status, error_shape, body]
+
+  - name: docs int (TypeError iterasi)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      form: { docs: "5" }
+    expect_same: [status, error_shape, body]
+
+  - name: docs list str (AttributeError get)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      form: { docs: [a] }
+    expect_same: [status, error_shape, body]
+
+  - name: docs dict (iterasi key)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      form: { docs: { doctype: x } }
+    expect_same: [status, error_shape, body]
+
+  - name: docs dict kosong
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      form: { docs: {} }
+    expect_same: [status, body]
+
+  - name: docs string kosong (orjson)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      form: { docs: "" }
+    expect_same: [status, error_shape, body]
+
+  - name: docs int JSON (pydantic)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      json: { docs: 5 }
+    expect_same: [status, error_shape, body]
+
+  - name: ignore list int (pydantic)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      json: { docs: [], ignore_doctypes_on_cancel_all: [1] }
+    expect_same: [status, error_shape, body]
+
+  - name: doctype list unhashable
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      form: { docs: [{ doctype: [a], name: x }] }
+    expect_same: [status, error_shape, body]
+
+  - name: DocType tidak ada di docs (403 DocType)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      form: { docs: [{ doctype: Nope S8, docstatus: 1 }] }
+    expect_same: [status, error_shape, body]
+
+  - name: docs tanpa doctype (get_meta None)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      form: { docs: [{ docstatus: 1 }] }
+    expect_same: [status, error_shape, body]
+
+  - name: DocType tidak submittable dilewati
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      form: { docs: [{ doctype: KT Simple, name: x, docstatus: 1 }] }
+    expect_same: [status, body]
+
+  - name: ignore string (substring) melewati KT Simple
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      form:
+        docs: [{ doctype: KT Simple, name: x, docstatus: 1 }]
+        ignore_doctypes_on_cancel_all: '"KT Simple"'
+    expect_same: [status, body]
+
+  - name: ignore string dengan doctype int (TypeError in string)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      form:
+        docs: [{ doctype: 5, name: x, docstatus: 1 }]
+        ignore_doctypes_on_cancel_all: '"KT Simple"'
+    expect_same: [status, error_shape, body]
+
+  - name: root DocType tidak ada (get_meta root)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      form:
+        docs: [{ doctype: KT Sub Hash, name: kt4-subhash-1, docstatus: 1 }]
+        root_doctype: Nope S8
+    expect_same: [status, error_shape, body]
+
+  - name: root DocType tidak ada dengan docs kosong
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      form: { docs: [], root_doctype: Nope S8, root_name: x }
+    expect_same: [status, error_shape, body]
+
+  - name: root tidak submittable tanpa perujuk (tanpa tulisan)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      form: { docs: [], root_doctype: KT Simple, root_name: kt-simple-seed-1, ignore_doctypes_on_cancel_all: [] }
+    expect_same: [status, body]
+
+  - name: root dengan ignore int (TypeError saat telusur)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      form: { docs: [], root_doctype: KT Simple, root_name: kt-simple-seed-1, ignore_doctypes_on_cancel_all: "5" }
+    expect_same: [status, error_shape, body]
+
+  - name: dokumen tidak ada ditunda lalu 404 satu pesan
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      form: { docs: [{ doctype: KT Sub Hash, name: nope-s8, docstatus: 1 }] }
+    expect_same: [status, error_shape, body]
+
+  - name: draft fixture dengan docstatus True dan 1.0 (duplikat) tidak berubah
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      json:
+        docs:
+          - { doctype: KT Sub Hash, name: kt4-subhash-1, docstatus: true }
+          - { doctype: KT Sub Hash, name: kt4-subhash-1, docstatus: 1.0 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Sub Hash, where: "name = 'kt4-subhash-1'", columns: [name, docstatus, modified] }

@@ -1,0 +1,223 @@
+# Dokumen tertaut untuk Cancel Desk (FR-DESK-3, M4 S8 W11; `desk/form/linked_with.py`). Desk `form.js:savecancel`
+# memanggil `get_submitted_linked_docs` (`SubmittableDocumentTree`: perujuk submitted lewat field Link dan baris
+# child di antara DocType submittable, `amended_from` dilewati) lalu, bila ada, dialog "Cancel All" memanggil
+# `cancel_all_linked_docs(docs, ignore_doctypes_on_cancel_all, root_doctype, root_name)`:
+# `deduplicated` -> `validate_linked_doc` (DocType submittable, `docstatus` kiriman klien == 1) ->
+# `keep_currently_linked` (entri basi dibuang) -> root terakhir -> `process_linked_docs_in_dependency_order`
+# (savepoint per dokumen; ValidationError/PermissionError ditunda ke putaran berikut, putaran tanpa kemajuan
+# mengulang yang pertama supaya error-nya naik; event `progress` "Cancelling documents" per dokumen).
+# Urutan `docs` dalam satu kedalaman berasal dari iterasi `set` Python di oracle, jadi dibandingkan tanpa urutan.
+# KT Submittable dibuat lewat v2 ber-`name` (counter `KTS-` tidak tersentuh, pola `write/delete/cancel_linked`), tetapi
+# DocType ber-counter hanya boleh ditulis di `isolation: reset` (M4-D21 d, M4-D4 b): self-check oracle hanya di
+# jendela gerbang. Hanya KT Submittable yang dirujuk DocType submittable lain di fixture, jadi penundaan karena
+# `LinkExistsError` (urutan dependensi) hanya bisa diuji di sini; varian oracle hidup: `write/linked/cancel_all_hash`.
+name: write/linked/cancel_all_submittable
+as: Administrator
+milestone: M4
+isolation: reset
+vars:
+  t: "e2e-${uniq}-lwc"
+steps:
+  - name: KT Submittable A submitted
+    request:
+      method: POST
+      path: /api/v2/document/KT Submittable
+      json: { name: "${t}-a", title: "${t}-a", amount: 1, docstatus: 1 }
+    expect_same: [status, body.data.docstatus]
+
+  - name: R1 submitted merujuk A lewat ref_sub
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json: { name: "${t}-r1", title: "${t}-r1", ref_sub: "${t}-a", docstatus: 1 }
+    expect_same: [status, body.data.docstatus]
+
+  - name: R2 submitted merujuk A dari dua baris child
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json:
+        name: "${t}-r2"
+        title: "${t}-r2"
+        docstatus: 1
+        items:
+          - { name: "${t}-r2i1", note: x, sub: "${t}-a" }
+          - { name: "${t}-r2i2", note: y, sub: "${t}-a" }
+    expect_same: [status, body.data.docstatus]
+
+  - name: R3 draft merujuk A
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json: { name: "${t}-r3", title: "${t}-r3", ref_sub: "${t}-a" }
+    expect_same: [status, body.data.docstatus]
+
+  - name: R4 submitted merujuk A lewat ref_sub dan baris child
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json:
+        name: "${t}-r4"
+        title: "${t}-r4"
+        ref_sub: "${t}-a"
+        docstatus: 1
+        items: [{ name: "${t}-r4i1", sub: "${t}-a" }]
+    expect_same: [status, body.data.docstatus]
+
+  - name: Desk get_submitted_linked_docs A
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
+      form: { doctype: KT Submittable, name: "${t}-a", ignore_doctypes_on_cancel_all: [] }
+    expect_same: [status, body]
+    unordered: [body.message.docs]
+
+  - name: get_submitted_linked_docs mengabaikan KT Ref Doc
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
+      form: { doctype: KT Submittable, name: "${t}-a", ignore_doctypes_on_cancel_all: [KT Ref Doc] }
+    expect_same: [status, body]
+
+  - name: get_submitted_linked_docs JSON body tanpa ignore
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
+      json: { doctype: KT Submittable, name: "${t}-a" }
+    expect_same: [status, body]
+    unordered: [body.message.docs]
+
+  - name: get_submitted_linked_docs perujuk (tidak dirujuk siapa pun)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
+      form: { doctype: KT Ref Doc, name: "${t}-r1", ignore_doctypes_on_cancel_all: [] }
+    expect_same: [status, body]
+
+  - name: Desk cancel A ditahan perujuk submitted (417)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.cancel
+      form: { doctype: KT Submittable, name: "${t}-a" }
+    expect_same: [status, error_shape, body.exc_type, body._server_messages]
+
+  - name: Cancel All dengan entri basi (R3 draft) dan root A
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      form:
+        docs:
+          - { doctype: KT Ref Doc, name: "${t}-r2", docstatus: 1 }
+          - { doctype: KT Ref Doc, name: "${t}-r1", docstatus: 1 }
+          - { doctype: KT Ref Doc, name: "${t}-r3", docstatus: 1 }
+          - { doctype: KT Ref Doc, name: "${t}-r4", docstatus: 1 }
+          - { doctype: KT Ref Doc, name: "${t}-r1", docstatus: 1 }
+        ignore_doctypes_on_cancel_all: []
+        root_doctype: KT Submittable
+        root_name: "${t}-a"
+    realtime:
+      expect_events: [progress]
+      match: ["Cancelling documents"]
+      within_ms: 3000
+    expect_same: [status, body, realtime]
+    db_check:
+      - { table: tabKT Submittable, where: "name = '${t}-a'", columns: [name, docstatus] }
+      - { table: tabKT Ref Doc, where: "name like '${t}-%'", columns: [name, docstatus] }
+
+  - name: tidak ada lagi dokumen submitted yang merujuk A
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
+      form: { doctype: KT Submittable, name: "${t}-a", ignore_doctypes_on_cancel_all: [] }
+    expect_same: [status, body]
+
+  - name: KT Submittable B submitted
+    request:
+      method: POST
+      path: /api/v2/document/KT Submittable
+      json: { name: "${t}-b", title: "${t}-b", amount: 2, docstatus: 1 }
+    expect_same: [status, body.data.docstatus]
+
+  - name: R5 submitted merujuk B
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json: { name: "${t}-r5", title: "${t}-r5", ref_sub: "${t}-b", docstatus: 1 }
+    expect_same: [status, body.data.docstatus]
+
+  - name: tanpa root, B lebih dulu ditunda sampai R5 batal
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      json:
+        docs:
+          - { doctype: KT Submittable, name: "${t}-b", docstatus: 1 }
+          - { doctype: KT Ref Doc, name: "${t}-r5", docstatus: 1 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Submittable, where: "name = '${t}-b'", columns: [name, docstatus] }
+      - { table: tabKT Ref Doc, where: "name = '${t}-r5'", columns: [name, docstatus] }
+
+  - name: KT Submittable C submitted
+    request:
+      method: POST
+      path: /api/v2/document/KT Submittable
+      json: { name: "${t}-c", title: "${t}-c", amount: 3, docstatus: 1 }
+    expect_same: [status, body.data.docstatus]
+
+  - name: dokumen yang tidak ada menggagalkan semuanya (C tetap submitted)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      form:
+        docs:
+          - { doctype: KT Submittable, name: "${t}-nope", docstatus: 1 }
+          - { doctype: KT Submittable, name: "${t}-c", docstatus: 1 }
+    expect_same: [status, error_shape, body.exc_type, body._server_messages]
+    db_check:
+      - { table: tabKT Submittable, where: "name = '${t}-c'", columns: [name, docstatus] }
+
+  - name: cancel C sendirian
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      form:
+        docs: [{ doctype: KT Submittable, name: "${t}-c", docstatus: 1 }]
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Submittable, where: "name like '${t}-%'", columns: [name, docstatus] }
+
+  - name: bersihkan R1
+    request: { method: DELETE, path: "/api/resource/KT Ref Doc/${t}-r1" }
+    expect_same: [status, body]
+
+  - name: bersihkan R2
+    request: { method: DELETE, path: "/api/resource/KT Ref Doc/${t}-r2" }
+    expect_same: [status, body]
+
+  - name: bersihkan R3
+    request: { method: DELETE, path: "/api/resource/KT Ref Doc/${t}-r3" }
+    expect_same: [status, body]
+
+  - name: bersihkan R4
+    request: { method: DELETE, path: "/api/resource/KT Ref Doc/${t}-r4" }
+    expect_same: [status, body]
+
+  - name: bersihkan R5
+    request: { method: DELETE, path: "/api/resource/KT Ref Doc/${t}-r5" }
+    expect_same: [status, body]
+
+  - name: bersihkan A
+    request: { method: DELETE, path: "/api/resource/KT Submittable/${t}-a" }
+    expect_same: [status, body]
+
+  - name: bersihkan B
+    request: { method: DELETE, path: "/api/resource/KT Submittable/${t}-b" }
+    expect_same: [status, body]
+
+  - name: bersihkan C
+    request: { method: DELETE, path: "/api/resource/KT Submittable/${t}-c" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Submittable, where: "name like '${t}-%'", settle: 5000 }
+      - { table: tabKT Ref Doc, where: "name like '${t}-%'", settle: 5000 }

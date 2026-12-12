@@ -1,0 +1,36 @@
+# Izin dokumen tertaut untuk `user_perm` (User Permission KT Simple = `kt-simple-seed-1`; FR-DESK-3, M4 S8 W11):
+# `get_submitted_linked_docs` memeriksa `frappe.has_permission(doctype, doc=name, throw=True)` atas root saja
+# (telusur `SubmittableDocumentTree` memakai `frappe.get_all` tanpa izin). `cancel_all_linked_docs` jalur sinkron
+# tidak memeriksa izin root (hanya `doc.cancel()` per dokumen), sedangkan `docs=None` (`enqueue_discovery`) memeriksa
+# izin baca root sebelum antre. Tidak ada tulisan: root KT Simple tidak submittable.
+name: write/linked/linked_user_perm
+as: user_perm@example.com
+milestone: M4
+steps:
+  - name: root yang diizinkan User Permission
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
+      form: { doctype: KT Simple, name: kt-simple-seed-1, ignore_doctypes_on_cancel_all: [] }
+    expect_same: [status, body]
+
+  - name: root di luar User Permission (403)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
+      form: { doctype: KT Simple, name: kt-simple-seed-2, ignore_doctypes_on_cancel_all: [] }
+    expect_same: [status, error_shape, body]
+
+  - name: cancel_all sinkron tidak memeriksa izin root
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      form: { docs: [], root_doctype: KT Simple, root_name: kt-simple-seed-2, ignore_doctypes_on_cancel_all: [] }
+    expect_same: [status, body]
+
+  - name: cancel_all tanpa docs memeriksa izin root (403)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
+      form: { root_doctype: KT Simple, root_name: kt-simple-seed-2, ignore_doctypes_on_cancel_all: [] }
+    expect_same: [status, error_shape, body]

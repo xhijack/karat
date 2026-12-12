@@ -90,7 +90,8 @@ impl Translator {
     /// `get_all_translations(frappe.local.lang)`. `what` menamai jalur untuk pesan D-4.
     pub async fn load(ctx: &mut Ctx, what: &str) -> FrappeResult<Self> {
         if ctx.lang != "en" {
-            // STUB S-DESK-07: `_()` atas nilai baris pencarian Link untuk bahasa selain `en` (katalog `.mo` app).
+            // STUB S-DESK-07: `_()` atas nilai baris pencarian Link dan judul progress `cancel_all_linked_docs` untuk
+            // bahasa selain `en` (katalog `.mo` app).
             return Err(ctx.not_implemented(format!("{what}: _() bahasa {}", ctx.lang)));
         }
         let mut map = HashMap::new();
