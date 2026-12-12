@@ -169,11 +169,15 @@ kecuali disebut lain.
 | S-WWW-09 | — | D-4 | Pola redirect Python yang tidak didukung crate `regex`. **Dinilai di rencana M4** |
 | S-WWW-10 | — | D-4 | Website Route Meta ada. **Dinilai di rencana M4** |
 | S-WWW-11 | `SPEC.md:81` (social login, LDAP, M7) | D-4 | Snapshot tanpa Social Login Key aktif, LDAP 0 |
-| S-BOOT-14 | `SPEC.md:80` | D-4 | Guard bersama S-BOOT-01: fingerprint boot berubah → `/desk` D-4 |
-| S-BOOT-16 | `SPEC.md:361` (FR-DESK-13, M6) | D-4 | Guard S-BOOT-01 (Print Settings, Print Style) |
+| S-BOOT-14 | `SPEC.md:80` | D-4 | Guard per key `__messages` (`crates/karat-desk/src/boot/snapshot.rs:recorded`, sejak S6b `7ac5474`; S-BOOT-01 dihapus): bagian `boot-guard.sql` berubah → `/desk` D-4 |
+| S-BOOT-16 | `SPEC.md:361` (FR-DESK-13, M6) | D-4 | Guard per key `print_css` (`boot/snapshot.rs`, sejak S6b `7ac5474`: Print Settings, Print Style, source `standard.css`) |
 | S-BOOT-18 | `SPEC.md:367-369` (FR-JOB, M5 menurut `:363`) | diam | `has_app_updates` selalu `false`; Karat tanpa job update-check, snapshot oracle juga `false` |
 | S-BOOT-19 | `SPEC.md:390` (FR-CLI-3 migrate, M6 menurut `:381`) | D-4 | `change_log` versi berbeda D-4. Kolom registri menulis M5, jangkar SPEC-nya M6 |
-| S-BOOT-22 | M4: `SPEC.md:354` (FR-DESK-6); hook app lain: `SPEC.md:383` (FR-SDK-1, M6); setup wizard, Frappe Cloud, Pulse: — | D-4 | **Pecah di batas M4**; bagian tanpa jangkar **dinilai di rencana M4** |
+| S-BOOT-22 | M4: `SPEC.md:354` (FR-DESK-6); hook app lain: `SPEC.md:383` (FR-SDK-1, M6); setup wizard, Frappe Cloud, Pulse: — | D-4 | **Pecah di batas M4**; bagian tanpa jangkar **dinilai di rencana M4**. *Status G2: baris dihapus S6b (`5ddd310`); bagian M4 nyata, sisanya S-BOOT-27..30 (baris di bawah)* |
+| S-BOOT-27 | `SPEC.md:389` (FR-CLI-2 `new-site`, M6) | D-4 | Dari pemecahan S-BOOT-22 (S6b `5ddd310`): setup wizard belum selesai dan `desktop:home_page` kosong; snapshot setup selesai |
+| S-BOOT-28 | `SPEC.md:383` (FR-SDK-1, M6) | D-4 | S-BOOT-22 (S6b `5ddd310`) menambah hook `extend_bootinfo`/`boot_session`/`filters_config` app selain frappe; manifest frappe dan fixture tanpa hook itu |
+| S-BOOT-29 | — (integrasi vendor Frappe Cloud/Pulse ber-config) | D-4 | Dari pemecahan S-BOOT-22 (S6b `5ddd310`). **Pengecualian biaya bernama** (U4b), diputuskan user di Gate 2; config oracle tanpa key itu |
+| S-BOOT-30 | `SPEC.md:577` (hardening, M7) | D-4 | Baru S6b `5ddd310` (K-G2-5, dicatat G2): Custom Icon dengan subset DTD internal (`<!DOCTYPE svg [...]>`) dijawab D-4 di `boot/custom_icon.rs:to_symbol`/`get_symbols`, karena expat dan `roxmltree` berbeda memproses entitas, ATTLIST, dan normalisasi atribut. Tidak tercapai lewat `CustomIcon.validate` (`sanitize_svg`/nh3 membuang DOCTYPE, diperiksa di container oracle); hanya lewat tulis DB langsung |
 | S-BOOT-26 | — (`/desk` FR-DESK-1, M4 `SPEC.md:349`) | D-4 (501; error DB 500) | `SessionBootFailed` tidak dibungkus. **Tanpa jangkar, masuk rencana M4** |
 | S-META-02 | `SPEC.md:369` (FR-JOB-3, M5) | diam | `sync_user_settings` tidak ada: setelan yang belum tersinkron hilang saat kunci DB di Redis Karat dikosongkan |
 | S-META-05 | `SPEC.md:359` (FR-DESK-11, M6) | D-4 | Snapshot 0 Workflow |

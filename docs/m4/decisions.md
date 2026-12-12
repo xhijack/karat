@@ -122,6 +122,7 @@ dipakai. Deviasi baru di luar tabel ini diusulkan lewat laporan tahap, dan nomor
 | DEV-38 | S12 (cadangan) | Filter `list_update` per penerima dan putus socket saat logout | Hanya bila U6 ditolak |
 | DEV-39 | S11 | Aset `/assets/frappe/node_modules/<pkg>/…` di luar daftar izin enam paket dijawab 404; oracle 200 karena `bundler.py:448-461` men-symlink seluruh `node_modules` (±390 paket). Uji drift menjaga daftar izin = paket yang dirujuk `public/**` | Pasti |
 | DEV-40 | ORCH (sesudah G1, K-G1-3) | Transaksi oracle yang bocor sesudah exception lolos ke gunicorn tidak ditiru: bila `handle_exception` sendiri gagal di `frappe/app.py:application`, `db.rollback` dan `frappe.destroy` tidak berjalan dan transaksi MariaDB terbuka sampai koneksinya dikumpulkan GC. Karat selalu rollback dan melepas koneksi sebelum respons. Sisi harness: `kill_idle_trx` (S2) | Pasti (ditulis ORCH) |
+| DEV-41 | S12 (nomor G2, K-G2-4) | `frappe.realtime.get_user_info` tanpa header `X-Frappe-Socket-Secret` menjawab `{}` tanpa membaca atau membuat kunci Redis `socketio_auth_secret` (upstream `get_socketio_secret()` lebih dulu) | Pasti |
 | DEV-29 (diperluas) | S9; S5b | `delete_items` > 10 dan `submit_cancel_or_update_docs` 20..500 sinkron sebelum respons; event realtime tiba sebelum respons HTTP. S5b menambah job `update_last_synced_on` dari `dashboard_chart.get` (dedup per `job_id`, sinkron setelah commit) | Pasti |
 | DEV-13 (diperluas) | S12 | Detail protokol socket.io baru yang tidak bisa disamakan (misalnya urutan ping sebelum ack CONNECT) | Hanya bila skenario menunjukkannya |
 
@@ -214,6 +215,24 @@ plan bagian 3.2 yang lebih lama.
 | K-G1-5 | **Cookie jar harness** diperbaiki tahap G1-fix: langkah ber-`Cookie: ""` (langkah token) tidak lagi menimpa jar skenario (usulan handoff-s01.md: respons langkah seperti itu tidak memperbarui jar). Sampai perbaikan masuk, konvensi lama tetap berlaku: langkah token ditaruh di akhir skenario | handoff-wave1.md bagian 8 butir 6; handoff-s01.md "Temuan" 2 | G1-fix, penulis skenario gelombang 2 |
 | K-G1-6 | **Diserahkan ke tahap pemilik.** S-AUTH-14 vs S-DESK-05 (e) (`nav/desktop_icons.rs:app_entries`, `AppPermission::Unported`) dan kelas S-DOC-18 (cabang `queue_in_background` menjawab D-4 di baris berkelas `diam`) diputuskan S14 di gelombang 3. Flake E2E `user_limited` (`simultaneous_sessions=2`, handoff-s07.md bagian 8) dikonfirmasi S16 dengan oracle eksklusif. Sementara itu agen memakai API key (`Authorization: token`, CLAUDE.md) untuk `user_limited` dan `user_perm` bila tidak butuh browser, dan me-logout setiap sesi login yang dibuatnya. *Koreksi dasar (review G1 C-5, G1-fix): `frappe/auth.py: LoginManager.clear_active_sessions` langsung kembali bila `deny_multiple_sessions` tidak aktif (conf maupun System Settings), dan oracle `deny_multiple_sessions=0`; Administrator tercatat 4 sesi saat review (101 sesi, `user_limited` 25, pada 12 Desember 2026) walau `simultaneous_sessions=2`, dan Activity Log tanpa "Logged In From Another Session". Jadi `simultaneous_sessions` tidak pernah memangkas sesi di oracle ini, dan sesi browser tidak terusir oleh login agen lain; kandidat penyebab flake untuk S16: pemulihan oracle atau `kill_idle_trx` yang berjalan bersamaan, lockout `LoginAttemptTracker` (10 percobaan per 60 detik), baris Activity Log "logged out", dan `get_logged_user` sebelum langkah yang gagal. Aturan API key dan logout tetap berlaku sebagai kebersihan sesi oracle hidup* | handoff-wave1.md bagian 8 butir 4, 5, dan 7 | S14, S16, semua agen gelombang 2 dan 3 |
 | K-G1-7 | Image `karat-oracle:v16.63.1-v3` (`f70b27728024`, jalan kembali ke fixture v3) dihapus ORCH sesudah review G1 selesai | handoff-wave1.md bagian 11 | ORCH |
+
+## Keputusan orchestrator di G2 (12 Des 2026)
+
+Diputuskan orchestrator atas isu terbuka laporan gelombang 2 (adendum ORCH 12 Des 2026, 13.10 WIB) dan dicatat agen
+gerbang G2. Seperti bagian sesudah G1, butir ini menggantikan teks M4-D* dan plan bagian 3.2 yang lebih lama untuk hal
+yang disebut.
+
+| ID | Keputusan | Rujukan | Terdampak |
+| --- | --- | --- | --- |
+| K-G2-1 | P1 S13: `ControllerRegistry::status` menganggap modul `Karat Fixtures V4` `Plain` seperti `Karat Fixtures` (perbaikan integrasi kecil G2, uji unit `controller.rs:status_modul_fixture_v4_plain`); `desk/docinfo_attachment` dan `desk/attach_sidebar` dijalankan ulang | handoff-s13.md "Isu terbuka" P1 | G2 |
+| K-G2-2 | `e2e/tests/helpers.ts:logout` memakai `POST` bertoken CSRF (upstream `frappe/handler.py:logout` `methods=["POST"]`), dan setiap spec `@M4` yang login menutup sesinya di `afterEach`/`afterAll`, juga sesudah tes yang gagal | handoff-s05b.md "Isu terbuka"; review G1 B-9 | G2, penulis spec |
+| K-G2-3 | `ace-builds` 404 di Karat: `scripts/karat-env.sh` menyalin hanya path `node_modules` yang dirujuk `frappe/public/**` (M4-D9). Uji drift daftar izin dan DEV-39 (paket lain 404) tetap milik S11 | handoff-s08.md "Isu terbuka" | G2, S11 |
+| K-G2-4 | Urutan cek header `get_user_info` (tanpa `X-Frappe-Socket-Secret` menjawab `{}` tanpa menyentuh Redis) diberi nomor **DEV-41** | handoff-s12.md "Isu terbuka" | S12, G2 |
+| K-G2-5 | S-BOOT-30 (Custom Icon dengan subset DTD internal, M7 `SPEC.md:577`) dicatat di tabel [ADR 0003](../adr/0003-stub-m1-melewati-m4.md) | handoff-s06b.md | G2 |
+| K-G2-6 | 38 langkah realtime tanpa asersi per sisi (`require`/`expect_none`) dan `--check` yang fatal untuknya diserahkan ke **S15** (gelombang 3); G2 hanya mencatat daftarnya di handoff-wave2.md | handoff-g1fix.md "Isu terbuka" | S15 |
+| K-G2-7 | Skenario `write/file/settings_reset` (controller System Settings belum di-port) **ditunda ke M5** (port controller inti). Respons D-4 "simpan System Settings (controller Python)" (`guard.rs`, S-DOC-12) dicatat eksplisit di kolom "Dihapus di" S-DOC-12 dengan milestone M5 | handoff-s10.md "Isu terbuka" | S10, M5 |
+| K-G2-8 | `active_sessions`/My Settings (G5, S-DOC-16) menjadi butir keputusan laporan Gate 2 (S18), tidak dikerjakan G2 | handoff-s13.md "Isu terbuka" G5 | S18 |
+| K-G2-9 | Kunci Redis mentah `socketio_auth_secret` (tanpa prefix DB, sama dengan upstream) boleh dihapus G2 dari Redis Karat 6320 (`DEL` kunci itu saja, tanpa `FLUSHALL`). G2 mencatat di handoff-wave2.md apakah `flush_karat_redis` perlu menanganinya | handoff-s12.md "Isu terbuka" | G2, S15/harness |
 
 ## Perubahan keputusan
 
