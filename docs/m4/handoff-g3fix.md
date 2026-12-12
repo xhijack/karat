@@ -27,6 +27,14 @@ Baris produksi Rust yang ditambah (tanpa modul uji, `tests/`, dan data): ±1.240
 `karat-doc/src/file/pdf.rs` (±930, dekoder Flate/AHx/A85/RL/LZW/predictor dan pengurai kamus stream). Plan bagian 8
 tidak punya baris perkiraan G3-fix; K-G3-1 semula hanya Flate, B-4 memperluasnya ke semua filter pypdf.
 
+Pemeriksaan akhir: `cargo fmt --check` dan `cargo clippy --workspace --all-targets -D warnings` hijau; `cargo test
+--workspace` 1.398 lulus, 1 gagal (`karat-difftest guard::tests::jejak_baris_terlarang_ikut_pergeseran`, dari perubahan
+G3-fix-h yang belum di-commit di `crates/karat-difftest/src/guard.rs`, bukan kode G3-fix; ulangi sesudah G3-fix-h
+commit); uji DB `KARAT_TEST_SITES` untuk karat-core/meta/doc/desk/http 838 lulus; `cargo deny check` bersih;
+`KARAT_STUB_GATE=M3` (dan M4) `stub_registry` 13/13, aturan 7-9 0 pelanggaran. Pembersihan: proses, DB, user DB, dan
+kunci Redis `karat_m4g3f` dihapus; `rm -rf var/sites-karat_m4g3f` (60 KB) dan scratch `m4-g3fix/pypdf` ditolak izin,
+perlu dihapus ORCH.
+
 ## Antarmuka nyata
 
 - `karat_doc::file::pdf::pdf_contains_js(&[u8]) -> FrappeResult<bool>` (dulu `bool`): `Err` `LimitReachedError`
