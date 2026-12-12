@@ -1,0 +1,152 @@
+# Acceptance 1a, Desk dimuat sebagai user biasa (FR-DESK-1, FR-DESK-2; docs/m4/acceptance.md 2.2 langkah 1-2 dan 7.2,
+# plan S16): `GET /desk` sebagai user_limited (boot `frappe/www/desk.py:get_context` -> `frappe/boot.py:get_bootinfo`,
+# token CSRF dibuat `frappe/sessions.py:get_csrf_token` dan ditangkap), lalu XHR yang dikirim Desk sesudah load
+# (`frappe/public/js/frappe/desk.js`: `get_session_default_values`, `getpage?name=desktop`, `get_notification_logs`),
+# list `/desk/kt-simple` (`list_view.js`: `getdoctype`, `get_list_settings`, `reportview.get`), dialog lampiran
+# (`FileUploader.vue`: `get_file_picker_settings`, `get_max_file_size`, POST bertoken CSRF), dan XHR yang sama untuk
+# user_perm (token API, tanpa sesi; K-G1-6). Boot lengkap dibandingkan `desk/boot_user_limited` dan
+# `desk/boot_user_perm`; di sini hanya himpunan izin yang menentukan "hanya DocType yang diizinkan yang terlihat".
+# Hanya membaca: list KT Simple dibatasi seed `kt-simple-seed-*` supaya dokumen e2e- agen lain di oracle hidup tidak
+# ikut terbaca.
+name: desk/limited/desk_boot
+as: user_limited@example.com
+milestone: M4
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: GET /desk user_limited (boot, token CSRF)
+    request:
+      method: GET
+      path: /desk
+      headers: { Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", X-Frappe-CMD: "", X-Requested-With: "" }
+    expect_same: [status, headers.content-type, headers.x-page-name, boot.user.name, boot.user.roles, boot.user.can_read, boot.user.can_create, boot.user.can_search, boot.user.can_write, boot.user.can_submit, boot.user.can_cancel, boot.user.can_delete, boot.user.can_get_report, boot.user.allow_modules, boot.home_page, boot.home_shell]
+    unordered: [boot.user.roles, boot.user.can_read, boot.user.can_create, boot.user.can_search, boot.user.can_write, boot.user.can_submit, boot.user.can_cancel, boot.user.can_delete, boot.user.can_get_report, boot.user.allow_modules]
+    capture:
+      csrf: { path: raw, regex: 'frappe.csrf_token = "([0-9a-f]{56})"', secret: CSRF }
+
+  - name: get_session_default_values
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values
+      query: { _: "1796610073854" }
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+
+  - name: getpage desktop
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desk_page.getpage
+      query: { name: desktop, _: "1796610073855" }
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+    # K21 (pola desk/after_desk_load): template HTML page desktop disisipkan menurut os.listdir.
+    listdir_order: [{ path: "body.docs[0].script", form: js_templates, source: "core/doctype/page/page.py:Page.load_assets" }]
+
+  - name: get_notification_logs
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs
+      query: { limit: "20", _: "1796610073856" }
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+
+  - name: getdoctype KT Simple (list /desk/kt-simple)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      headers: { X-Frappe-Doctype: KT%20Simple }
+      query: { doctype: KT Simple, with_parent: "1", _: "1796610075657" }
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+
+  - name: get_list_settings KT Simple
+    request:
+      method: GET
+      path: /api/method/frappe.desk.listview.get_list_settings
+      headers: { X-Frappe-Doctype: KT%20Simple }
+      query: { doctype: KT Simple, _: "1796610075659" }
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+
+  - name: QUERY reportview.get KT Simple seed
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { X-Frappe-Doctype: KT%20Simple, Origin: "${origin}" }
+      form:
+        doctype: KT Simple
+        fields:
+          - '`tabKT Simple`.`name`'
+          - '`tabKT Simple`.`owner`'
+          - '`tabKT Simple`.`creation`'
+          - '`tabKT Simple`.`modified`'
+          - '`tabKT Simple`.`modified_by`'
+          - '`tabKT Simple`.`_user_tags`'
+          - '`tabKT Simple`.`_assign`'
+          - '`tabKT Simple`.`_liked_by`'
+          - '`tabKT Simple`.`docstatus`'
+          - '`tabKT Simple`.`idx`'
+          - '`tabKT Simple`.`title`'
+          - '`tabKT Simple`.`qty`'
+          - '`tabKT Simple`.`rate`'
+          - '`tabKT Simple`.`status`'
+        filters: [[KT Simple, name, like, "kt-simple-seed%"]]
+        order_by: '`tabKT Simple`.`creation` desc'
+        start: 0
+        page_length: 20
+        view: List
+        group_by: ""
+        with_comment_count: 1
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+
+  - name: get_count KT Simple seed
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { X-Frappe-Doctype: KT%20Simple }
+      query: { doctype: KT Simple, filters: '[["KT Simple","name","like","kt-simple-seed%"]]', fields: "[]", distinct: "false", limit: "1001", _: "1796610075661" }
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+
+  - name: get_file_picker_settings bertoken CSRF (dialog lampiran)
+    request:
+      method: POST
+      path: /api/method/frappe.integrations.doctype.google_settings.google_settings.get_file_picker_settings
+      headers: { X-Frappe-CSRF-Token: "${csrf}" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: get_max_file_size bertoken CSRF (dialog lampiran)
+    request:
+      method: POST
+      path: /api/method/frappe.core.api.file.get_max_file_size
+      headers: { X-Frappe-CSRF-Token: "${csrf}" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: user_perm get_session_default_values (token)
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
+      query: { _: "1796610073854" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: user_perm getpage desktop (token)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desk_page.getpage
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
+      query: { name: desktop, _: "1796610073855" }
+    expect_same: [status, headers.content-type, body]
+    listdir_order: [{ path: "body.docs[0].script", form: js_templates, source: "core/doctype/page/page.py:Page.load_assets" }]
+
+  - name: user_perm get_notification_logs (token)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
+      query: { limit: "20", _: "1796610073856" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: user_perm get_list_settings KT Simple (token)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.listview.get_list_settings
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "", X-Frappe-Doctype: KT%20Simple }
+      query: { doctype: KT Simple, _: "1796610075659" }
+    expect_same: [status, headers.content-type, body]

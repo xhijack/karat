@@ -1,0 +1,135 @@
+# Acceptance 1a, bukti negatif "hanya DocType yang diizinkan yang terlihat" (FR-DESK-1..4, FR-API-2; docs/m4/acceptance.md
+# 2.1 dan 7.2, plan S16): XHR Desk sebagai user_limited (role KT User) ke DocType dan Page tanpa izin. Oracle (diperiksa
+# 12 Des 2026, token user_limited):
+# - router Desk memperlakukan `/desk/error-log` sebagai Page karena Error Log bukan `can_read`:
+#   `frappe/desk/desk_page.py:getpage` -> `Page.load_assets`/`check_permission` 403 `PermissionError` "No permission for
+#   Page"; Page sistem ber-role (`permission-manager`) 403 "No read permission for Page ...";
+# - `frappe/desk/form/load.py:getdoctype` tidak memeriksa izin baca (meta Error Log dan KT Restricted terbaca, 200),
+#   sedangkan `getdoc` memeriksa `doc.check_permission("read")` (403 "No permission for <DocType>");
+# - `frappe/desk/reportview.py:get`/`get_list`/`get_count` dan `frappe/desk/search.py:search_link` 403 lewat
+#   `frappe.has_permission`/`check_read_permission` ("Insufficient Permission for <DocType>");
+# - `frappe/desk/listview.py:get_list_settings` tidak memeriksa izin (`{}` tanpa List View Settings);
+# - `frappe/client.py:get_list` dan REST `/api/resource/<DT>` 403 (`frappe/api/v1.py:get_list` -> `frappe.get_list`).
+# KT Restricted (fixture v4) hanya dibaca System Manager. Hanya membaca.
+name: desk/limited/not_permitted
+as: user_limited@example.com
+milestone: M4
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: getpage error-log 403 (route DocType tanpa izin)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desk_page.getpage
+      query: { name: error-log, _: "1796610073901" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: getpage permission-manager 403 (Page ber-role)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desk_page.getpage
+      query: { name: permission-manager, _: "1796610073902" }
+    expect_same: [status, headers.content-type, body.exc_type, body.exception, body._server_messages]
+
+  - name: getdoctype Error Log tanpa cek izin baca (200)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      headers: { X-Frappe-Doctype: Error%20Log }
+      query: { doctype: Error Log, with_parent: "1", _: "1796610073903" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: getdoctype KT Restricted tanpa cek izin baca (200)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      headers: { X-Frappe-Doctype: KT%20Restricted }
+      query: { doctype: KT Restricted, with_parent: "1", _: "1796610073904" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: getdoc KT Restricted 403
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Restricted, name: kt4-restricted-1, _: "1796610073905" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: getdoc Error Log 403 (sebelum cek ada)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Error Log, name: e2e-tidak-ada, _: "1796610073906" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: get_list_settings Error Log tanpa cek izin ({})
+    request:
+      method: GET
+      path: /api/method/frappe.desk.listview.get_list_settings
+      headers: { X-Frappe-Doctype: Error%20Log }
+      query: { doctype: Error Log, _: "1796610073907" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: QUERY reportview.get Error Log 403
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.reportview.get
+      headers: { X-Frappe-Doctype: Error%20Log, Origin: "${origin}" }
+      form:
+        doctype: Error Log
+        fields: ['`tabError Log`.`name`', '`tabError Log`.`method`', '`tabError Log`.`creation`']
+        filters: []
+        order_by: '`tabError Log`.`creation` desc'
+        start: 0
+        page_length: 20
+        view: List
+        group_by: ""
+        with_comment_count: 1
+    expect_same: [status, headers.content-type, body.exc_type, body.exception, body._server_messages]
+
+  - name: reportview.get DocType 403
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query: { doctype: DocType, fields: '["name"]' }
+    expect_same: [status, headers.content-type, body.exc_type, body.exception, body._server_messages]
+
+  - name: reportview.get_list KT Restricted 403
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query: { doctype: KT Restricted, fields: '["name"]' }
+    expect_same: [status, headers.content-type, body.exc_type, body.exception, body._server_messages]
+
+  - name: reportview.get_count Error Log 403
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: Error Log, filters: "[]", fields: "[]", distinct: "false", limit: "1001" }
+    expect_same: [status, headers.content-type, body.exc_type, body.exception, body._server_messages]
+
+  - name: search_link KT Restricted 403 (fixture v4)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query:
+        txt: ""
+        doctype: KT Restricted
+        ignore_user_permissions: "0"
+        reference_doctype: KT Simple
+        page_length: "10"
+    expect_same: [status, headers.content-type, body.exc_type, body.exception, body._server_messages]
+
+  - name: frappe.client.get_list KT Restricted 403
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Restricted }
+    expect_same: [status, headers.content-type, body.exc_type, body.exception, body._server_messages]
+
+  - name: REST /api/resource/KT Restricted 403
+    request:
+      method: GET
+      path: /api/resource/KT Restricted
+    expect_same: [status, headers.content-type, body.exc_type, body.exception, body._server_messages]
