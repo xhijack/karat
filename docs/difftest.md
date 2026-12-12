@@ -103,7 +103,11 @@ dan yang hanya bind `::1`. Chromium Playwright menjangkau `http://karat.localhos
 2. Kirim ke sisi A (oracle), lalu sisi B. Serial, tidak paralel (login paralel Administrator bisa 500 di
    oracle). Satu koneksi TCP per request, header `Host` eksplisit, tanpa `Accept-Encoding`.
 3. `Set-Cookie` diterapkan ke jar sisi itu seperti browser (cookie ber-`Expires` lampau atau `Max-Age<=0`
-   dihapus). Nilai `sid` dicatat sebagai rahasia `<SID>`.
+   dihapus). Nilai `sid` dicatat sebagai rahasia `<SID>`. Kecuali (K-G1-5, sejak G1-fix): langkah yang menulis
+   header `Cookie` sendiri (level skenario atau langkah, termasuk `Cookie: ""`) tidak memakai jar skenario, jadi
+   `Set-Cookie` responsnya **tidak** mengubah jar skenario; akar `cookies` langkah itu tetap jar skenario ditambah
+   `Set-Cookie`-nya (salinan), dan `sid` barunya tetap dimasker. Langkah ber-`Authorization` tanpa `Cookie`
+   eksplisit membawa jar dan tetap memperbaruinya seperti browser (`runner.rs:explicit_cookie`).
 4. `capture` diambil dari respons mentah.
 5. Normalisasi (di bawah), lalu setiap path `expect_same` dibandingkan.
 6. `db_check`: tabel di-dump dari kedua DB, dinormalisasi, dibandingkan.
@@ -236,7 +240,7 @@ diambil sebelum `db_check`, jadi `where` langkah yang sama boleh memakai tangkap
 | --- | --- |
 | `status` | Status HTTP (angka) |
 | `headers.<nama>` | Array nilai header (nama huruf kecil). `set-cookie` diurutkan: dibandingkan sebagai multiset, karena urutan cookie hapus Frappe berasal dari `set()` Python. Token tiap nilai `allow` (dipisah `, `) diurutkan: himpunan, karena werkzeug membentuk `Allow` 405 dari `set` (M2-D11, DEV-18); pemisah lain tidak dipecah, jadi format yang berbeda tetap terlihat |
-| `cookies`, `cookies.<nama>` | Isi jar setelah respons diterapkan (urutan sesuai browser) |
+| `cookies`, `cookies.<nama>` | Isi jar setelah respons diterapkan (urutan sesuai browser). Langkah ber-`Cookie` eksplisit: salinan jar skenario + `Set-Cookie` langkah itu; jar skenario tidak berubah (K-G1-5) |
 | `body`, `body.<path>` | Body JSON (bila `Content-Type` memuat `json`), selain itu string. Segmen `.key`, `[0]`, `["key.titik"]`, `$keys` (daftar key berurutan, mis. `body.errors[0].$keys` untuk v2), `$len` |
 | `raw` | Teks body utuh setelah normalisasi: menangkap urutan key, spasi, escape, dan format angka byte per byte |
 | `error_shape`, `error_shape.<path>` | Bentuk error ADR 0002, dihitung dari body (lihat "error_shape") |
@@ -755,7 +759,9 @@ Suite `write/**` pada penutupan M3: 98 file tanpa `dbdiff.yaml` (97 di 11 subdir
 `modified_v1`, `modified_client`, `docstatus_v2`, `docstatus_client`; celah jalur error per pintu masuk dan user
 terbatas, peta di docs/m3/plan.md bagian 5.2) dan sembilan skenario `review_*.yaml` dari review adversarial K22 (S20,
 S21). Semuanya `isolation: shared`, hanya membuat dokumen `e2e-${uniq}-…` baru, dan lulus self-check oracle hidup.
-Langkah token/Guest ditaruh di akhir skenario (respons token mengganti cookie sesi di jar). Catatan oracle:
+Langkah token/Guest dulu ditaruh di akhir skenario (respons token mengganti cookie sesi di jar); sejak K-G1-5
+langkah token ber-`Cookie: ""` tidak lagi mengubah jar, jadi boleh di tengah (review G1 B-2: `write/api/doc_method`
+langkah 27-55 dulu berjalan sebagai Guest). Catatan oracle:
 REST v2 `POST` ber-`name` pada DocType autoname hash yang namanya sudah ada **tidak** 409 (`model/document.py:
 Document.db_insert` -> `_handle_hash_conflict` mengganti nama), 409 hanya untuk `format:`/Prompt. Skenario
 `write/naming/review_field_autoname_repr` membuat nama KT Tree berbentuk `"['e2e-…-é']"`, jadi cek residu di oracle
@@ -1487,8 +1493,10 @@ Aturan untuk penulis skenario:
 - Setiap bug yang ditemukan menjadi skenario baru sebelum diperbaiki.
 - Ganti user per langkah dengan header `Authorization: token <key>:<secret>` hanya bila sesi langkah itu Guest:
   `auth.py:validate_api_key_secret` memanggil `set_user` hanya untuk `login_manager.user` Guest, jadi token di
-  skenario ber-`as` login berjalan sebagai user sesi. Pakai skenario tanpa `as`, atau taruh langkah token di akhir
-  dengan `Cookie: sid=Guest` (respons Guest mengganti `sid` di jar, jadi langkah sesudahnya tidak lagi login).
+  skenario ber-`as` login berjalan sebagai user sesi. Pakai skenario tanpa `as`, atau tulis `Cookie: ""` (atau
+  `Cookie: sid=Guest`) di langkah token: sejak K-G1-5 respons langkah ber-`Cookie` eksplisit tidak mengubah jar,
+  jadi langkah sesudahnya tetap berjalan sebagai user skenario. Langkah token tanpa `Cookie` eksplisit membawa jar
+  dan memperbaruinya seperti browser.
 
 ## Batasan yang diketahui
 

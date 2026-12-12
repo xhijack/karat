@@ -2,7 +2,7 @@
 //!
 //! Urutan per langkah: render request per sisi (variabel sisi itu), kirim ke sisi A lalu
 //! sisi B (serial, tidak paralel: login paralel Administrator bisa 500 di oracle), terapkan
-//! `Set-Cookie` ke jar, ambil `capture`, masker, normalisasi token bersama, urutkan path
+//! `Set-Cookie` ke jar (kecuali langkah ber-header `Cookie` eksplisit, K-G1-5), ambil `capture`, masker, normalisasi token bersama, urutkan path
 //! `unordered`/`unordered_keys`, bandingkan setiap path `expect_same`, lalu `db_check`.
 //!
 //! `deviation` memaafkan selisih langkah (status `DEV`), kecuali: selisih `error_shape` (ADR 0002),
@@ -429,9 +429,16 @@ impl Side {
 
     /// Terapkan `Set-Cookie` respons ke jar; nilai `sid` menjadi rahasia `<SID>` (dan `sha256`-nya `<SID_HASH>`).
     fn absorb_cookies(&mut self, resp: &HttpResponse) {
+        let mut jar = std::mem::take(&mut self.jar);
+        self.apply_set_cookies(&mut jar, resp);
+        self.jar = jar;
+    }
+
+    /// `Set-Cookie` respons ke `jar`; setiap `sid` menjadi masker `<SID>` sisi ini.
+    fn apply_set_cookies(&mut self, jar: &mut CookieJar, resp: &HttpResponse) {
         for (k, v) in &resp.headers {
             if k.eq_ignore_ascii_case("set-cookie") {
-                self.jar.apply(v);
+                jar.apply(v);
                 if let Some(sid) = v
                     .strip_prefix("sid=")
                     .and_then(|r| r.split(';').next())
@@ -442,6 +449,39 @@ impl Side {
             }
         }
     }
+
+    /// `Set-Cookie` respons langkah skenario; mengembalikan isi akar `cookies` langkah itu.
+    ///
+    /// K-G1-5 (review G1 B-2, handoff-s01.md "Temuan" 2): langkah ber-`Cookie` eksplisit ([`explicit_cookie`]) tidak
+    /// memperbarui jar skenario. Oracle menjawab request token tanpa cookie dengan `Set-Cookie: sid=Guest`; dulu
+    /// cookie itu menimpa sesi skenario sehingga langkah berikutnya berjalan sebagai Guest
+    /// (`write/api/doc_method` langkah 27-55). Akar `cookies` langkah itu tetap jar skenario ditambah `Set-Cookie`
+    /// responsnya (sama dengan sebelum K-G1-5), tetapi hanya sebagai salinan; `sid` baru tetap dimasker.
+    fn absorb_step_cookies(&mut self, resp: &HttpResponse, explicit: bool) -> Value {
+        if explicit {
+            let mut view = self.jar.clone();
+            self.apply_set_cookies(&mut view, resp);
+            view.snapshot()
+        } else {
+            self.absorb_cookies(resp);
+            self.jar.snapshot()
+        }
+    }
+}
+
+/// Langkah membawa header `Cookie` sendiri (level skenario atau langkah, nama tidak peka huruf, termasuk `Cookie: ""`):
+/// request itu tidak memakai jar skenario ([`build_request`] tidak menambahkan jar), jadi `Set-Cookie` responsnya
+/// milik sesi lain dan tidak boleh menimpa sesi skenario (K-G1-5, `docs/m4/decisions.md`).
+///
+/// Langkah ber-`Authorization` tanpa `Cookie` eksplisit tetap membawa jar skenario seperti browser, jadi `Set-Cookie`
+/// responsnya tetap diterapkan seperti browser (mis. `auth/authorization_with_session`: token salah menghapus cookie
+/// sesi lalu langkah berikutnya memakai `Cookie: sid=${sid}` eksplisit). Langkah token yang tidak boleh menyentuh sesi
+/// skenario menulis `Cookie: ""` (konvensi M3, `write/api/doc_method`).
+fn explicit_cookie(sc: &Scenario, step: &Step) -> bool {
+    sc.headers
+        .keys()
+        .chain(step.request.headers.keys())
+        .any(|k| k.eq_ignore_ascii_case("cookie"))
 }
 
 /// Sesi tetap untuk mode `--property` (M2-D15, tahap S10): login sekali per user di kedua sisi, lalu
@@ -1083,9 +1123,8 @@ impl Runner {
                 continue;
             };
             let resp = &x.resp;
-            side.absorb_cookies(resp);
-            if let Ok(doc) = build_doc(resp.status, &resp.headers, &resp.body, side.jar.snapshot())
-            {
+            let jar_view = side.absorb_step_cookies(resp, explicit_cookie(sc, step));
+            if let Ok(doc) = build_doc(resp.status, &resp.headers, &resp.body, jar_view) {
                 for (name, cap) in &step.capture {
                     if let Ok(v) = capture(&doc, cap) {
                         side.vars.insert(name.clone(), v);
@@ -1270,9 +1309,10 @@ impl Runner {
         let mut parsed = Vec::with_capacity(2);
         // H6: body JSON yang gagal di-parse dicatat, tidak lagi diam (tidak menentukan status langkah).
         let mut warnings = Vec::new();
+        let explicit = explicit_cookie(sc, step);
         for ((side, resp), ev) in sides.iter_mut().zip([ra, rb]).zip(&mut events) {
-            side.absorb_cookies(resp);
-            match build_doc_checked(resp.status, &resp.headers, &resp.body, side.jar.snapshot()) {
+            let jar_view = side.absorb_step_cookies(resp, explicit);
+            match build_doc_checked(resp.status, &resp.headers, &resp.body, jar_view) {
                 Ok((mut d, warn)) => {
                     if let Some(w) = warn {
                         warnings.push(format!("PERINGATAN {}: {w}", side.target.label));
@@ -2240,6 +2280,16 @@ steps:
 
     /// Server HTTP/1.1 tiruan di port acak (hanya fitur tokio `net`). Mengembalikan URL-nya.
     async fn fake_server(respond: Respond) -> String {
+        fake_server_head(Arc::new(move |m: &str, t: &str, _: &str| respond(m, t))).await
+    }
+
+    /// Respons tiruan yang juga melihat kepala request mentah (baris request dan header).
+    type RespondHead = std::sync::Arc<
+        dyn Fn(&str, &str, &str) -> (u16, Vec<(String, String)>, String) + Send + Sync,
+    >;
+
+    /// Seperti [`fake_server`], dengan kepala request diteruskan ke `respond`.
+    async fn fake_server_head(respond: RespondHead) -> String {
         use std::io::ErrorKind::WouldBlock;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -2261,7 +2311,7 @@ steps:
                     let mut parts = head.split(' ');
                     let method = parts.next().unwrap_or_default().to_owned();
                     let target = parts.next().unwrap_or_default().to_owned();
-                    let (status, headers, body) = respond(&method, &target);
+                    let (status, headers, body) = respond(&method, &target, &head);
                     let mut out = format!("HTTP/1.1 {status} X\r\n");
                     for (k, v) in headers {
                         out.push_str(&format!("{k}: {v}\r\n"));
@@ -2716,6 +2766,173 @@ steps:
                 json_resp(200, body, &[])
             }
         })
+    }
+
+    /// Nilai header request `name` (tidak peka huruf) dari kepala mentah.
+    fn head_header(head: &str, name: &str) -> Option<String> {
+        head.split("\r\n\r\n")
+            .next()?
+            .lines()
+            .skip(1)
+            .find_map(|l| {
+                let (k, v) = l.split_once(':')?;
+                k.trim()
+                    .eq_ignore_ascii_case(name)
+                    .then(|| v.trim().to_owned())
+            })
+    }
+
+    /// Server bergaya Frappe untuk K-G1-5: login memberi `sid=<sid>`; request ber-`Authorization` (token) dijawab
+    /// `Set-Cookie: sid=Guest` seperti oracle (`curl` token ke `get_logged_user`); `/api/method/logout` memberi
+    /// `sid=Guest`. `get_logged_user` menjawab user dari `Authorization` atau cookie `sid`. Header `Cookie` setiap
+    /// request `get_logged_user` dicatat.
+    fn frappe_like(sid: &'static str, seen: Arc<Mutex<Vec<String>>>) -> RespondHead {
+        Arc::new(move |_: &str, target: &str, head: &str| {
+            let guest = "sid=Guest; Expires=Mon, 14 Dec 2099 07:02:49 GMT; Max-Age=612000; HttpOnly; Path=/";
+            if target == "/api/method/login" {
+                let cookie = format!("sid={sid}; Expires=Mon, 14 Dec 2099 07:02:49 GMT; Path=/");
+                return json_resp(
+                    200,
+                    r#"{"message":"Logged In"}"#,
+                    &[("Set-Cookie", cookie.as_str())],
+                );
+            }
+            if target == "/api/method/logout" {
+                return json_resp(200, "{}", &[("Set-Cookie", guest)]);
+            }
+            let cookie = head_header(head, "cookie").unwrap_or_default();
+            seen.lock().unwrap().push(cookie.clone());
+            if head_header(head, "authorization").is_some() {
+                return json_resp(
+                    200,
+                    r#"{"message":"user_limited@example.com"}"#,
+                    &[("Set-Cookie", guest)],
+                );
+            }
+            let user = if cookie.contains(&format!("sid={sid}")) {
+                "Administrator"
+            } else {
+                "Guest"
+            };
+            json_resp(200, &format!(r#"{{"message":"{user}"}}"#), &[])
+        })
+    }
+
+    /// K-G1-5 (review G1 B-2): `Set-Cookie: sid=Guest` dari langkah ber-`Cookie` eksplisit (langkah token gaya
+    /// `write/api/doc_method`) tidak menimpa jar skenario; langkah berikutnya tetap mengirim `sid` user skenario.
+    /// Langkah tanpa `Cookie` eksplisit (token yang membawa jar, logout) tetap memperbarui jar seperti browser. Akar
+    /// `cookies` langkah eksplisit = jar + `Set-Cookie`.
+    #[tokio::test]
+    async fn explicit_cookie_step_does_not_overwrite_scenario_jar() {
+        const SID_A: &str = "aaaaaaaaaa1111111111aaaaaaaaaa1111111111aaaaaaaaaa111111";
+        const SID_B: &str = "bbbbbbbbbb2222222222bbbbbbbbbb2222222222bbbbbbbbbb222222";
+        let yaml = r#"
+name: read/x
+as: Administrator
+steps:
+  - name: sesi
+    request: { method: GET, path: /api/method/frappe.auth.get_logged_user }
+    expect_same: [status, body]
+  - name: token
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Authorization: "token k:s", Cookie: "" }
+    expect_same: [status, body, headers.set-cookie, cookies]
+  - name: cookie eksplisit saja
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { cookie: "sid=Guest" }
+    expect_same: [status, body]
+  - name: sesi lagi
+    request: { method: GET, path: /api/method/frappe.auth.get_logged_user }
+    expect_same: [status, body, cookies]
+  - name: token tanpa Cookie eksplisit (jar ikut, Set-Cookie diterapkan seperti browser)
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { authorization: "token k:s" }
+    expect_same: [status, body]
+  - name: logout memperbarui jar
+    request: { method: POST, path: /api/method/logout }
+    expect_same: [status, cookies]
+  - name: sesudah logout
+    request: { method: GET, path: /api/method/frappe.auth.get_logged_user }
+    expect_same: [status, body]
+"#;
+        let (seen_a, seen_b) = (Arc::default(), Arc::default());
+        let (ua, ub) = (
+            fake_server_head(frappe_like(SID_A, Arc::clone(&seen_a))).await,
+            fake_server_head(frappe_like(SID_B, Arc::clone(&seen_b))).await,
+        );
+        let cfg = Config {
+            a: Target::new("oracle", &ua, "oracle.localhost").unwrap(),
+            b: Target::new("karat", &ub, "karat.localhost").unwrap(),
+            a_db: None,
+            b_db: None,
+            dump_dir: None,
+            run_id: "1".into(),
+            timeout: Duration::from_secs(10),
+            self_check: false,
+        };
+        let l = Loaded {
+            path: PathBuf::from("scenarios/read/x.yaml"),
+            rel: "read/x".into(),
+            scenario: serde_yaml_ng::from_str(yaml).unwrap(),
+            generated: false,
+        };
+        let r = Runner::new(cfg).run(&l).await;
+        assert!(r.setup_error.is_none(), "{:?}", r.setup_error);
+        for st in &r.steps {
+            assert_eq!(st.status, StepStatus::Pass, "{}: {:?}", st.name, st.lines);
+        }
+        for (seen, sid) in [(&seen_a, SID_A), (&seen_b, SID_B)] {
+            let seen: Vec<String> = seen.lock().unwrap().clone();
+            let own = format!("sid={sid}");
+            // 1 sesi, 2 `Cookie: ""` eksplisit, 3 cookie eksplisit, 4 sesi, 5 token + jar skenario, 7 sesudah logout.
+            assert_eq!(seen.len(), 6, "{seen:?}");
+            assert_eq!(seen[0], own);
+            assert_eq!(seen[1], "");
+            assert_eq!(seen[2], "sid=Guest");
+            assert_eq!(
+                seen[3], own,
+                "sid=Guest langkah ber-Cookie eksplisit tidak menimpa jar"
+            );
+            assert_eq!(
+                seen[4], own,
+                "langkah token tanpa Cookie eksplisit membawa jar skenario"
+            );
+            assert_eq!(
+                seen[5], "sid=Guest",
+                "logout tanpa header eksplisit tetap memperbarui jar"
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_cookie_detects_scenario_and_step_headers() {
+        let sc = scenario(
+            r#"
+name: read/x
+steps:
+  - { name: a, request: { method: GET, path: /a }, expect_same: [status] }
+  - { name: b, request: { method: GET, path: /b, headers: { COOKIE: "" } }, expect_same: [status] }
+  - { name: c, request: { method: GET, path: /c, headers: { Authorization: "token a:b" } }, expect_same: [status] }
+  - { name: d, request: { method: GET, path: /d, headers: { Accept: text/html } }, expect_same: [status] }
+"#,
+        );
+        let got: Vec<bool> = sc.steps.iter().map(|st| explicit_cookie(&sc, st)).collect();
+        assert_eq!(got, [false, true, false, false]);
+        let sc = scenario(
+            r#"
+name: read/x
+headers: { cookie: "" }
+steps:
+  - { name: a, request: { method: GET, path: /a }, expect_same: [status] }
+"#,
+        );
+        assert!(explicit_cookie(&sc, &sc.steps[0]));
     }
 
     #[tokio::test]

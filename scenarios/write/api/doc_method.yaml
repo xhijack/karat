@@ -223,6 +223,9 @@ steps:
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
     expect_same: [status, error_shape, body]
 
+  # Langkah sesudah tiga langkah token di atas berjalan sebagai Administrator (sesi skenario): respons token
+  # ber-`Cookie: ""` (`Set-Cookie: sid=Guest` di oracle) tidak lagi menimpa jar sejak K-G1-5 (review G1 B-2;
+  # dulu langkah 27-55 berjalan sebagai Guest, body 500 tanpa key `exception`).
   - name: "v1 GET run_method atribut Int"
     request:
       method: GET
