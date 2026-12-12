@@ -15,7 +15,10 @@ Penanda setiap bagian:
   `runner.rs` (S3 H7, di luar bagian 9), sehingga tidak ada signature di dokumen ini yang berubah. Diperiksa ulang ORCH
   sesudah G1 (tahap Persiapan, 11 Des 2026) dengan grep `pub fn`/`pub async fn`/`pub struct` pada HEAD `fc76cd4` (kode
   sama dengan `b0e9e4e`): semua signature bertanda [HEAD] di bagian 1–5 dan 7–10 cocok. Bagian 11 baru: antarmuka
-  gelombang 1 lain yang dipakai gelombang 2 (handoff-wave1.md bagian 5).
+  gelombang 1 lain yang dipakai gelombang 2 (handoff-wave1.md bagian 5). Diperiksa ulang G2 (12 Des 2026) pada HEAD
+  `9ef1c19` (seluruh commit gelombang 2 dan G2 sampai verifikasi C-4): semua nama `pub fn`/`pub async fn`/tipe di dokumen
+  ini ada di kode; signature yang berubah gelombang 2 diperbarui di bagian 1, 2, 6, 7, dan bagian 12 baru mencatat
+  antarmuka gelombang 2 yang dipakai gelombang 3 (handoff-wave2.md).
 - **[rencana]**: antarmuka tahap gelombang berikutnya yang belum ada di kode. Bentuknya usulan S1 dari plan dan catatan
   riset. Tahap penyedia meng-commit signature final dalam dua jam pertama tahapnya (M4-D1). Selama itu badan sementara
   memakai jalur D-4 baris stub yang sudah ada. Perbedaan dari usulan dilaporkan ke ORCH, yang memperbarui dokumen ini.
@@ -86,7 +89,7 @@ pub fn install(reg: &Registry, ctx: &mut Ctx);
 
 // crates/karat-http/src/registry.rs (slot pola PermBridge/AuthEvents)
 impl Registry {
-    /// Daftarkan penerbit nyata (S12, dipanggil `karat-cli`).
+    /// Daftarkan penerbit nyata (S12: `karat_realtime::register` memanggil `reg.realtime_sink(redis_sink())`).
     /// Pendaftaran kedua = `RegistryError::DuplicateRealtimeSink`.
     pub fn realtime_sink(&mut self, sink: Arc<dyn RealtimeSink>) -> &mut Self;
     pub fn get_realtime_sink(&self) -> Option<&Arc<dyn RealtimeSink>>;
@@ -94,14 +97,16 @@ impl Registry {
 
 // crates/karat-http/src/after_commit.rs
 #[derive(Debug, Clone, Copy, Default)]
-pub struct DiscardSink;                        // STUB S-DOC-09: publish dan emit dibuang (perilaku M3)
+pub struct DiscardSink;   // bukan stub sejak S12: hanya uji/router tanpa karat-cli (S-DOC-09, S-RT-01 dihapus S12)
 pub fn discard_sink() -> Arc<dyn RealtimeSink>;
 ```
 
 Pembagian kerja:
 
-- S12 menulis implementasi Redis di crate `karat-realtime` dan satu baris registrasi `reg.realtime_sink(..)` di
-  `karat-cli/src/main.rs`.
+- S12 menulis implementasi Redis di crate `karat-realtime` (`publish.rs:RedisSink`, `redis_sink()`,
+  `RedisSink::emit_via_redis`). Registrasinya ada di `karat-realtime/src/lib.rs:register` (dipanggil `karat-cli`
+  bersama method HTTP realtime), bukan baris terpisah di `karat-cli/src/main.rs`; `main.rs` hanya menyalakan
+  `realtime.start_bridge(&state)` [HEAD `9ef1c19`].
 - Resolusi room terjadi di `publish` dengan session user `ctx.user`. `PublishMode::AfterCommit` diantre sebagai
   `ctx.db.after_commit(AfterCommit::Realtime(..))`, lalu diterbitkan oleh `emit` (runner akhir request dan flush per
   commit).
@@ -154,11 +159,14 @@ pub fn job_ctx(ctx: &Ctx, user: &str) -> Ctx;
 pub async fn run_ready(ctx: &mut Ctx, make_ctx: &(dyn Fn(&Ctx, &str) -> Ctx + Send + Sync));
 /// Satu aksi berkas dengan I/O blocking (Remove/Restore/Move seperti di atas).
 pub fn apply_fs(undo: &FsUndo) -> std::io::Result<()>;
-/// Flush per commit bawaan: no-op di gelombang 1 (item siap tetap dijalankan `run_ready`). S12 mengisi badannya:
-/// item `Realtime` dan `Invalidate` yang siap diterbitkan saat commit itu, `Job` tetap di akhir request (DEV-29).
+/// Flush per commit (badan S12, M4-D10): item siap batch commit itu di-dedup (`dedup_realtime`), lalu `Realtime`,
+/// `Invalidate`, dan `Fs` dijalankan saat itu; `Job` ditunda ke `DeferredJobs` di `ctx.ext` dan dijalankan `run_ready`
+/// di akhir request (DEV-29).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CommitFlush;
 pub fn commit_flush() -> Arc<dyn AfterCommitFlush>;
+/// [S12] Dedup `_realtime_log` per batch commit (`database.py:flush_realtime_log`).
+pub fn dedup_realtime(items: Vec<AfterCommit>) -> Vec<AfterCommit>;
 ```
 
 Aturan pakai:
@@ -169,7 +177,8 @@ Aturan pakai:
   `ctx.db.after_commit(AfterCommit::Job(..))` (files.md 5 butir 5, `file.py:on_trash` 319-326 dan
   `_delete_file_on_disk` 709-724). Job itu memeriksa File lain ber-`content_hash` sama sebelum menghapus.
 - `AfterCommit::Fs` juga boleh dipakai langsung untuk aksi berkas sinkron setelah commit.
-- Badan `CommitFlush` milik S12 (hunk di `karat-http/src/after_commit.rs`). Pemanggilnya milik S9.
+- Badan `CommitFlush` sudah diisi S12 (gelombang 2). Pemanggil `ctx.flush_after_commit()` milik S9 (gelombang 3):
+  `delete_bulk` memanggilnya sesudah setiap `commit_and_chain`.
 
 ## 3. Hook izin per submodul: `karat_perm::hooks` [HEAD]
 
@@ -325,58 +334,107 @@ Path website di luar daftar M4-D7 dijawab D-4 `STUB S-WWW-12` `Permanen (SPEC.md
 mengembalikan `ResponseType::Raw` atau `Download`. Hunk `pipeline.rs` dan `response.rs` sesudah gelombang 1 hanya
 lewat `--patch` (plan bagian 9).
 
-## 6. Multipart, controller File, dan Comment lampiran (S10) [rencana]
+## 6. Multipart, controller File, dan Comment lampiran (S10) [HEAD]
 
-Bentuk usulan dari files.md (bagian 5 dan 7) dan plan S10. S10 meng-commit signature final dalam dua jam pertama.
+Signature final S10 (handoff-s10.md "Antarmuka nyata"), dicocokkan G2 pada HEAD `9ef1c19`. Beda dari usulan S1:
+tidak ada `MultipartLimits` (batas `max_content_length` ditegakkan di jalur request, parser hanya menghitung part),
+`field` dan nama field teks `Option<String>` (part tanpa `name` = key `None` Werkzeug), dan `save_file` ada di
+`file/ops.rs`, bukan `file/mod.rs`.
 
 ```rust
 // crates/karat-http/src/multipart.rs — parser gaya werkzeug.formparser, tanpa crate (M4-D9)
-pub struct MultipartLimits {
-    pub max_parts: usize,                       // 1.000 (werkzeug max_form_parts) -> 413
-    pub max_content_length: usize,              // get_max_file_size untuk upload_file, selain itu max_file_size/25 MiB
-}
-pub struct FilePart { pub field: String, pub filename: String, pub content_type: Option<String>, pub bytes: Bytes }
-pub struct FormData { pub fields: Vec<(String, String)>, pub files: Vec<FilePart> }   // urutan kiriman
-pub enum MultipartError { /* TooManyParts (413), TooLarge (413), Malformed (400) */ }
-pub fn parse(content_type: &str, body: &[u8], limits: &MultipartLimits) -> Result<FormData, MultipartError>;
+pub const MAX_FORM_PARTS: usize = 1000;          // werkzeug max_form_parts -> 413
+pub struct FilePart { pub field: Option<String>, pub filename: String, pub content_type: Option<String>,
+    pub bytes: Bytes }
+pub struct FormData { pub fields: Vec<(Option<String>, String)>, pub files: Vec<FilePart> }   // urutan kiriman
+impl FormData { pub fn file(&self, name: &str) -> Option<&FilePart>; }
+pub enum MultipartError { TooManyParts }          // 413; ValueError Werkzeug (silent=True) -> FormData kosong
+pub fn parse(params: &[(String, String)], body: &Bytes, max_parts: usize) -> Result<FormData, MultipartError>;
+pub fn parse_options_header(value: &str) -> (String, Vec<(String, String)>);
+
+// crates/karat-http/src/form.rs
+pub struct RequestFiles(pub Vec<FilePart>);       // `request.files`, di `ctx.ext`
+pub struct FormNoneKey;                           // penanda part multipart tanpa `name`
+pub fn make_form_dict_with_files(content_type: Option<&str>, query: &str, body: &Bytes)
+    -> Result<ParsedForm, FormError>;
+/// `**frappe.form_dict`: TypeError "keywords must be strings" bila ada key None (execute_cmd, call_whitelisted,
+/// REST v1 execute_doc_method, v2 doc_method).
+pub fn splat_form_dict(ctx: &Ctx) -> Result<(), FrappeError>;
 ```
 
 ```rust
-// crates/karat-doc/src/file/mod.rs — controller File `Ported` (SPEC.md:410, M4-D18)
-pub enum FileContent { Bytes(Vec<u8>), Text(String) }        // `content: bytes | str | None`
-#[derive(Default)]
+// crates/karat-doc/src/file/ — controller File `Ported` kecuali rename (SPEC.md:410, M4-D18; rename M7 S-DOC-12)
+pub struct FileController;                        // file/mod.rs; FileFlags di `DocState.flags.file`
+pub enum FileContent { Bytes(Vec<u8>), Text(String) }        // file/content.rs; `content: bytes | str | None`
+#[derive(Debug, Clone, Copy, Default)]
 pub struct SaveFileOpts { pub decode: bool, pub ignore_existing_file_check: bool, pub overwrite: bool }
-/// `core/doctype/file/file.py:File.save_file` (895-975): dedup `content_hash` (md-5), `generate_file_name`,
-/// `.temp-<nama>`, `save_file_on_filesystem`, `flags.new_file` + `AfterRollback::Fs(FsUndo::Remove)`.
+/// file/ops.rs: `File.save_file` (895-975).
 pub async fn save_file(ctx: &mut Ctx, st: &mut DocState, content: Option<FileContent>, opts: SaveFileOpts)
     -> FrappeResult<()>;
+pub async fn get_max_file_size(ctx: &mut Ctx) -> FrappeResult<i64>;
+/// `handler.py:check_write_permission` (doctype/name None atau kosong = lolos).
+pub async fn check_write_permission(ctx: &mut Ctx, doctype: Option<&str>, name: Option<&str>) -> FrappeResult<()>;
+pub async fn validate_protected_file(ctx: &mut Ctx, doc: &Document) -> FrappeResult<()>;
+/// `file/utils.py:setup_folder_path`; folder (rename_doc) = D-4 S-DOC-12 (M7).
+pub async fn setup_folder_path(ctx: &mut Ctx, filename: &Value, new_parent: &str) -> FrappeResult<()>;
+// file/attach.rs
+pub async fn attach_files_to_document(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()>;
+pub async fn remove_all(ctx: &mut Ctx, doctype: &str, name: &Value, delete_permanently: bool) -> FrappeResult<()>;
+pub async fn extract_images_from_html(ctx: &mut Ctx, content: &str, attach_to: (&Value, &Value), is_private: bool)
+    -> FrappeResult<Option<String>>;
+// file/perm.rs: hook `file.py:has_permission` (pendaftaran ke `karat_sdk::perm_hooks` milik S11)
+pub async fn has_permission(ctx: &mut Ctx, doc: &Document, ptype: &str, user: Option<&str>) -> FrappeResult<bool>;
+// file/zip.rs
+pub async fn unzip(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<Vec<DocState>>;
+pub async fn zip_files(ctx: &mut Ctx, files: &[Json]) -> FrappeResult<Vec<u8>>;
+
+// crates/karat-doc/src/lifecycle.rs
+/// `Document.insert(ignore_if_duplicate=)`; `insert` = `insert_with(.., false)`.
+pub async fn insert_with(ctx: &mut Ctx, st: &mut DocState, ignore_if_duplicate: bool) -> FrappeResult<()>;
 
 // crates/karat-doc/src/comment.rs — perluasan controller Comment sempit (M4-D18)
 pub enum AttachmentComment { Attachment, AttachmentRemoved }
-/// `file.py:File.add_comment_in_reference_doc(comment_type, text)` (1034-1040) -> `Document.add_comment`
-/// (`model/document.py` 2066): DoesNotExistError ditelan (`frappe.clear_messages()`); `after_insert`/`on_update`
-/// Comment menerbitkan `docinfo_update` (`add`, lalu `update`) lewat `publish_realtime`.
+/// `file.py:File.add_comment_in_reference_doc` -> `Document.add_comment`; `docinfo_update` (`add` lalu `update`)
+/// terbit ke room dokumen setelah commit.
 pub async fn add_attachment_comment(ctx: &mut Ctx, attached_to_doctype: &str, attached_to_name: &str,
     kind: AttachmentComment, text: &str) -> FrappeResult<()>;
 ```
 
-## 7. Docinfo (S13) [HEAD sebagian, sisanya rencana]
+Insert File dari Rust: `DocState::from_values(ctx, "File", values)`, isi `st.flags.file.content =
+Some(FileContent::Bytes(..))` (atau `Text` + `decode`), lalu `karat_doc::lifecycle::save`. `SiteFiles::of(ctx)`
+(`file/store.rs`) butuh `karat_http::ServerPaths` di `ctx.ext`. Handler HTTP ada di
+`crates/karat-desk/src/file_api.rs` (`upload_file`, `core.api.file.*`, `client.attach_file`,
+`desk.form.utils.remove_attach`, `get_file_picker_settings`; `register(reg)`).
+
+## 7. Docinfo dan viewers (S13) [HEAD]
 
 ```rust
 // crates/karat-desk/src/form/docinfo.rs
-/// [HEAD, M2] `frappe/desk/form/load.py:get_docinfo(doc)` -> nilai `frappe.response["docinfo"]`. S13 menjadikannya
-/// method whitelisted `frappe.desk.form.load.get_docinfo` (pendaftaran di modul yang sama).
+/// `frappe/desk/form/load.py:get_docinfo(doc)` -> nilai `frappe.response["docinfo"]`.
 pub async fn get_docinfo(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> FrappeResult<Json>;
-/// [rencana] `load.py:add_comments(doc, docinfo)` (141-175): membagi Comment tipe non-`Comment` ke `share_logs`,
-/// `assignment_logs`, `attachment_logs`, `info_logs`, `like_logs`, `workflow_logs` (pecahan S-DOC-10). Tipe
-/// `Comment` (`markdown()`) tetap D-4.
+/// `load.py:add_comments(doc, docinfo)` (141-175): Comment tipe non-`Comment` dibagi ke `share_logs`,
+/// `assignment_logs`, `attachment_logs`, `info_logs`, `like_logs`, `workflow_logs`. Tipe `Comment` tetap D-4.
 pub async fn add_comments(ctx: &mut Ctx, doc: &Document, docinfo: &mut Map<String, Json>) -> FrappeResult<()>;
+/// `comment.py:get_document_comments(dt, dn, fields)` untuk session user.
+pub async fn get_document_comments(ctx: &mut Ctx, reference_doctype: &str, reference_name: &str)
+    -> FrappeResult<Vec<karat_db::Row>>;
+pub fn log_key(comment_type: &str) -> Option<&'static str>;
+pub fn register(reg: &mut Registry);              // method whitelisted frappe.desk.form.load.get_docinfo
 
-// crates/karat-desk/src/reportview.rs
-/// [HEAD: privat `async fn`; rencana S8 W4: `pub(crate)`, M4-D11] `add_user_info(user, user_info)` untuk satu user
-/// (`frappe.get_all("User", ..., ["full_name", "user_image", "name", "email", "time_zone"])`). Dipakai ulang S13
-/// `get_user_info_for_viewers` (`form/viewers.rs`) tanpa mengedit `reportview.rs`.
+// crates/karat-desk/src/form/viewers.rs
+pub async fn get_user_info_for_viewers(ctx: &mut Ctx, users: &Json) -> FrappeResult<Map<String, Json>>;
+pub fn register(reg: &mut Registry);              // frappe.desk.form.load.get_user_info_for_viewers
+
+// crates/karat-desk/src/reportview.rs (S8 W4, `100a1fd`, M4-D11)
+/// `add_user_info(user, user_info)` untuk satu user; dipakai ulang `get_user_info_for_viewers`.
 pub(crate) async fn add_user_info(ctx: &mut Ctx, user: &str, user_info: &mut Map<String, Json>) -> FrappeResult<()>;
+
+// crates/karat-perm/src/hooks/comment.rs (submodul `comment` di SUBMODULES)
+pub const MAX_COMMENT_CHAIN_DEPTH: usize = 10;
+pub async fn comment_allows(ctx: &mut Ctx, doc: &Document, ptype: &str, user: &str) -> FrappeResult<bool>;
+pub fn comment_condition(readable: &[String]) -> PermCond;
+pub fn has_permission_hook(path: &str) -> Option<HasPermissionHook>;
+pub fn query_conditions_hook(path: &str) -> Option<QueryConditionHook>;
 ```
 
 ## 8. Shadow method `Document` (S1, K32 L1a-3) [HEAD]
@@ -605,4 +663,32 @@ Skrip dan E2E (bukan Rust):
   `reset_karat_files`, `files_manifest`, `verify_files`, `check_files_tar`, `flush_karat_redis`.
 - `e2e/tests/helpers.ts` (S4): `login`, `loginApi`, `watchErrors`, `recordMethods`, `collectSocketFrames`,
   `parseSocketEvent`, `csrfToken`, `apiAs`, `requireSecondProcess`, `baseUrlFor`, konstanta user `ADMIN`,
-  `USER_LIMITED`, `USER_PERM`, `USER_WEBSITE`.
+  `USER_LIMITED`, `USER_PERM`, `USER_WEBSITE`. Ditambah G1-fix: `logout(page): Promise<number | null>` (POST
+  bertoken CSRF, tidak pernah melempar; status selain 200 dicetak ke stderr sejak G2 K-G2-2) dan `apiToken(user)`
+  (`call`, `deleteDoc`, `cancelAndDelete`, `dispose`; API key `user_limited`/`user_perm`).
+
+## 12. Antarmuka gelombang 2 yang dipakai gelombang 3 [HEAD]
+
+Ringkasan G2 (HEAD `9ef1c19`) dari bagian "Antarmuka nyata" handoff S5b, S6b, S8, S10, S12, S13, dan G1-fix; signature
+lengkap ada di handoff masing-masing dan di bagian 1, 2, 6, dan 7 dokumen ini. Daftar "dipakai oleh" adalah
+perkiraan G2 dari plan bagian 9 untuk S9, S11, S14, S15, dan S17.
+
+| Antarmuka (path:fungsi) | Penyedia | Dipakai oleh |
+| --- | --- | --- |
+| `karat-http/src/bridge.rs:publish_realtime(ctx, RealtimeMsg, PublishMode)` (penerbit Redis `karat-realtime/src/publish.rs:RedisSink`, didaftarkan `karat_realtime::register`) | S12 | S9 (`progress` Now, `list_update` AfterCommit `delete_bulk`), S11 bila perlu |
+| `karat-core/src/ctx.rs:Ctx::flush_after_commit` (badan `karat-http/src/after_commit.rs:CommitFlush::flush`, `dedup_realtime`, Job ditunda ke `run_ready`) | S1 titik, S12 badan | S9: sesudah setiap `commit_and_chain` `delete_bulk` (M4-D10) |
+| `karat-desk/src/search/translate.rs:Translator::{identity, load, tr, tr_cell}` (`load` bahasa ≠ `en` = D-4 S-DESK-07) | S8 | S9 (label Report Builder/list), sudah dipakai S5b `nav/widgets.rs` |
+| `karat-desk/src/reportview.rs`: `get_field_info` dan `add_user_info` (`pub(crate)`); `send_compressed_link_titles`, `get_result_key`, `parse_field` masih privat di modul yang sama (hunk W4) | S8 W4 | S9 (reportview list dan Report Builder; S9 memegang `reportview.rs` sesudah S8, jadi visibilitas boleh dinaikkan di hunk S9) |
+| `karat-desk/src/search/link_title.rs`: `get_link_title_field`, `get_link_titles`, `send_link_titles`, `LinkColumn` | S8 | S9 (`_link_titles` list view) |
+| `karat-desk/src/search/queries.rs:QUERIES` (registri query whitelisted Rust; tambah baris, jangan cabang baru) | S8 | tahap mana pun yang mem-port query (M5/M6) |
+| `karat-desk/src/form/linked_with.rs`: `register`, `MAX_LINKED_DOCUMENTS_LISTED`, `MAX_SYNCHRONOUS_LINKED_DOCS`; `SubmittableDocumentTree` dan fungsi bantu (`cancel_linked_doc`, `publish_progress`, `process_in_dependency_order`, `get_exempted_doctypes`) privat; cabang enqueue `process_linked_docs_in_background` tetap D-4 S-HTTP-02 | S8 | S9 bila aksi massal memakai pembatalan tertaut (menaikkan visibilitas lewat ORCH, file milik S8) |
+| `karat-doc/src/file/mime.rs:{guess_type, guess_mimetype, guess_extension, splitext}` | S10 | S11 (`/files`, `/private/files`): pakai modul ini, jangan tabel kedua |
+| `karat-doc/src/file/perm.rs:has_permission` (port hook `file.py:has_permission`, belum terdaftar) | S10 | S11: daftarkan ke `karat_sdk::perm_hooks` dan pasang PQC File; sampai itu `GET /api/resource/File`, `frappe.client.get_list("File")`, dan `core.api.file` berbasis `get_list` dijawab D-4 bahkan untuk Administrator |
+| `karat-doc/src/file/ops.rs:{validate_private_file_access, get_full_path, full_path_of}`, `file/store.rs:SiteFiles::{of, files_path, abspath, real}` | S10 | S11 (penyajian berkas privat, `SiteFiles::of` butuh `karat_http::ServerPaths` di `ctx.ext`) |
+| `karat-http/src/form.rs:splat_form_dict(ctx)` (TypeError "keywords must be strings" di titik `**frappe.form_dict`) dan `karat-http/src/multipart.rs:parse` | S10 | S14 (pipeline): titik panggil baru `**form_dict` wajib memanggil `splat_form_dict` |
+| `karat-desk/src/nav/widgets.rs:register` (Number Card `get_result`/`get_percentage_difference`, Dashboard Chart `get`, `create_dashboard_settings`), `karat-doc/src/desk_widgets.rs:{DOCTYPES, register, create_dashboard_settings, update_last_synced_on}` | S5b | S9 bila list/Report Builder menampilkan chart; S17 bila bench menyentuh workspace |
+| `karat-desk/src/boot/`: `sessions_get`, `keys.rs:link_settings` (`notification_settings` `pub(super)`, `image_field` privat), `snapshot.rs:{GUARDS, COMPARATOR_KEYS, snapshot, guard_sections, guard_statements(key), guard_fingerprint(ctx, key), recorded}` | S6b | S14 (registri stub boot), S17 (bench `getdoc`/boot) |
+| `karat-desk/src/nav/{layers.rs, dock.rs, apps.rs}` (layer sidebar, Dock, `get_app_data`) | S6b | (tidak ada pemakai gelombang 3 yang direncanakan) |
+| `karat-doc/src/notification_settings.rs:{create_notification_settings, default_email_notification_types, NotificationSettingsController, register}` | S6b | S15 bila menyentuh controller; uji DB Karat-only |
+| `karat-desk/src/form/docinfo.rs:{get_docinfo, add_comments, get_document_comments, log_key}`, `form/viewers.rs:get_user_info_for_viewers`, `karat-perm/src/hooks/comment.rs` | S13 | S9 (`get_list` Comment terfilter PQC Comment), S11 (docinfo `attachment_logs` sesudah berkas privat tersaji) |
+| Harness: `karat-difftest/src/normalize.rs:SideNorm::add_hash_evidence`, `dbdiff.rs:full_hash_evidence`, `runner.rs:Options::{counter_refuse, reset_jobs_settle}`, `scenario.rs:RealtimeStep::{require, expect_none}`, `sio.rs:check_arrivals` | G1-fix, G2 | semua tahap gelombang 3 yang menulis skenario |
