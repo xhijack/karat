@@ -455,4 +455,99 @@ mod tests {
             .is_some()
         );
     }
+
+    /// Ctx DB pribadi (`KARAT_TEST_SITES`, site `karat.localhost` dari snapshot) sebagai `user`.
+    async fn db_ctx(user: &str) -> Option<Ctx> {
+        let sites = std::env::var("KARAT_TEST_SITES").ok()?;
+        let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
+        let site = sites.get("karat.localhost").await.ok()?;
+        let ss = karat_db::singles::get_detached(&site, "System Settings")
+            .await
+            .ok()?;
+        let mut ctx = Ctx::new(
+            site,
+            karat_core::RequestHead::for_test("GET", "/private/files/x", &[]),
+            std::sync::Arc::new(karat_core::SystemClock),
+            ss,
+        );
+        ctx.set_user(user, Some("System User".into()));
+        Some(ctx)
+    }
+
+    /// Usulan DEV keamanan (handoff-s11.md): `find_file_by_url` mencocokkan `file_url` lewat collation MariaDB tanpa
+    /// peka huruf seperti upstream, tetapi `exact` hanya benar bila File yang lolos izin punya `file_url` persis sama.
+    /// File sintetis di transaksi yang di-rollback: berkas privat `user_perm` dan varian hurufnya milik
+    /// `user_limited`.
+    #[tokio::test]
+    async fn varian_huruf_file_url_tidak_membuka_berkas_user_lain_db() {
+        let Some(mut ctx) = db_ctx("user_limited@example.com").await else {
+            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            return;
+        };
+        for (name, owner, url) in [
+            (
+                "s11-case-perm",
+                "user_perm@example.com",
+                "/private/files/s11-case.txt",
+            ),
+            (
+                "s11-case-limited",
+                "user_limited@example.com",
+                "/private/files/S11-CASE.txt",
+            ),
+        ] {
+            karat_db::sql(
+                &mut ctx.db,
+                "INSERT INTO `tabFile` (`name`, `creation`, `modified`, `owner`, `is_private`, `file_name`, \
+                 `file_url`, `folder`) VALUES (?, NOW(6), NOW(6), ?, 1, ?, ?, 'Home')",
+                &[
+                    Value::from(name),
+                    Value::from(owner),
+                    Value::from(url.trim_start_matches("/private/files/")),
+                    Value::from(url),
+                ],
+            )
+            .await
+            .unwrap();
+        }
+        // Upstream: File milik user_limited lolos izin untuk path berkas user_perm.
+        let found = find_file_by_url(&mut ctx, "/private/files/s11-case.txt", None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            found
+                .st
+                .doc
+                .get("name")
+                .map(karat_doc::pyval::cstr)
+                .as_deref(),
+            Some("s11-case-limited")
+        );
+        assert!(!found.exact, "berkas disk user lain tidak boleh disajikan");
+        // Path persis milik sendiri: disajikan.
+        let own = find_file_by_url(&mut ctx, "/private/files/S11-CASE.txt", None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(own.exact);
+        // Spasi akhir (PAD SPACE) cocok di DB tetapi tidak persis.
+        let pad = find_file_by_url(&mut ctx, "/private/files/S11-CASE.txt ", None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!pad.exact);
+        // fid lain: tidak ada File yang lolos.
+        assert!(
+            find_file_by_url(
+                &mut ctx,
+                "/private/files/s11-case.txt",
+                Some("s11-case-perm")
+            )
+            .await
+            .unwrap()
+            .is_none()
+        );
+        ctx.db.rollback_and_chain().await.unwrap();
+    }
 }
