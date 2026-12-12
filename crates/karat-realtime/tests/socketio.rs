@@ -318,8 +318,11 @@ async fn namespace_root_diterima_seperti_node() {
     assert!(pkt.starts_with("40{\"sid\":\""), "{pkt}");
 }
 
+/// Event client diterima (`realtime/handlers.js`): `ping` dijawab `pong` tanpa argumen; subscribe ber-izin lewat
+/// loopback `frappe.realtime.has_permission` yang di uji ini tidak terdaftar dan tanpa DB, jadi tidak ada join dan
+/// tidak ada `doc_viewers`; event lain diabaikan tanpa balasan.
 #[tokio::test]
-async fn event_client_diterima_tanpa_balasan() {
+async fn event_client_ping_pong_dan_subscribe_diam() {
     let (router, _rt) = setup("events").await;
     let h = [("host", SITE), ("cookie", "sid=admin-sid")];
     let (sid, _) = connect(&router, SITE, NS, &[("cookie", "sid=admin-sid")]).await;
@@ -330,6 +333,8 @@ async fn event_client_diterima_tanpa_balasan() {
         r#"42/test.localhost,["doc_close","KT Simple","kt-simple-seed-1"]"#,
         r#"42/test.localhost,["task_subscribe","t1"]"#,
         r#"42/test.localhost,["progress_subscribe","t1"]"#,
+        r#"42/test.localhost,["open_in_editor",{"file":"x"}]"#,
+        r#"42/test.localhost,["tidak_dikenal",1,2]"#,
         r#"42/test.localhost,["ping"]"#,
     ]
     .join("\u{1e}");
@@ -343,20 +348,85 @@ async fn event_client_diterima_tanpa_balasan() {
     .await;
     assert_eq!(post.status, StatusCode::OK);
     assert_eq!(post.body, "ok");
-    // STUB S-RT-01: tidak ada emit; long-poll berikutnya hanya berisi ping engine.io.
-    let poll = send(
+    let packets = poll_until(&router, &sid, &h, r#"42/test.localhost,["pong"]"#).await;
+    assert_eq!(packets, [r#"42/test.localhost,["pong"]"#]);
+}
+
+/// Long-poll berulang sampai paket `want` tiba; semua paket selain ping engine.io (`2`) dikembalikan.
+async fn poll_until(router: &Router, sid: &str, h: &[(&str, &str)], want: &str) -> Vec<String> {
+    let mut packets = Vec::new();
+    for i in 0..20 {
+        let poll = send(
+            router,
+            "GET",
+            &format!("/socket.io/?EIO=4&transport=polling&t=p{i}&sid={sid}"),
+            h,
+            "",
+        )
+        .await;
+        packets.extend(
+            poll.body
+                .split('\u{1e}')
+                .filter(|p| *p != "2" && !p.is_empty())
+                .map(str::to_owned),
+        );
+        if packets.iter().any(|p| p == want) {
+            return packets;
+        }
+    }
+    panic!("paket {want} tidak tiba: {packets:?}");
+}
+
+/// `flow:subscribe` dengan ack dijawab `{"subscribed": false}` (DEV-34); tanpa ack tidak ada balasan.
+#[tokio::test]
+async fn flow_subscribe_ack_false() {
+    let (router, _rt) = setup("flow").await;
+    let h = [("host", SITE), ("cookie", "sid=admin-sid")];
+    let (sid, _) = connect(&router, SITE, NS, &[("cookie", "sid=admin-sid")]).await;
+    let events = [
+        r#"42/test.localhost,["flow:subscribe","sesi-1"]"#,
+        r#"42/test.localhost,7["flow:subscribe","sesi-1","token"]"#,
+        r#"42/test.localhost,["flow:unsubscribe","sesi-1"]"#,
+    ]
+    .join("\u{1e}");
+    let post = send(
         &router,
-        "GET",
-        &format!("/socket.io/?EIO=4&transport=polling&t=e2&sid={sid}"),
+        "POST",
+        &format!("/socket.io/?EIO=4&transport=polling&t=f1&sid={sid}"),
         &h,
-        "",
+        &events,
     )
     .await;
-    assert!(
-        poll.body.split('\u{1e}').all(|p| p == "2"),
-        "{:?}",
-        poll.body
-    );
+    assert_eq!(post.body, "ok");
+    let want = r#"43/test.localhost,7[{"subscribed":false}]"#;
+    assert_eq!(poll_until(&router, &sid, &h, want).await, [want]);
+}
+
+/// R10: CONNECT ke namespace yang bukan site menghapus namespace anak itu; namespace site sah yang ditolak karena
+/// Host lain tetap ada dan socket di dalamnya tidak terputus.
+#[tokio::test]
+async fn namespace_bukan_site_dibersihkan() {
+    let (router, rt) = setup("cleanup").await;
+    let (_sid, pkt) = connect(&router, SITE, NS, &[("cookie", "sid=admin-sid")]).await;
+    assert!(pkt.starts_with("40/test.localhost,"), "{pkt}");
+    let before = rt.io().nsps().len();
+    for i in 0..5 {
+        let ns = format!("/acak-{i}.localhost");
+        let (_sid, pkt) = connect(&router, SITE, &ns, &[("cookie", "sid=admin-sid")]).await;
+        assert_eq!(pkt, format!(r#"44{ns},{{"message":"Invalid namespace"}}"#));
+    }
+    assert_eq!(rt.io().nsps().len(), before);
+    // Host lain (site tidak dikenal) ke namespace site sah: ditolak, namespace site tidak dihapus.
+    let (_sid, pkt) = connect(
+        &router,
+        "lain.localhost",
+        NS,
+        &[("cookie", "sid=admin-sid")],
+    )
+    .await;
+    assert!(pkt.starts_with("44/test.localhost,"), "{pkt}");
+    assert!(rt.io().of(NS).is_some());
+    assert_eq!(rt.io().of(NS).unwrap().sockets().len(), 1);
 }
 
 #[tokio::test]
