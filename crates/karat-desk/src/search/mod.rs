@@ -5,10 +5,12 @@
 //! - [`ignore_perm`]: `validate_ignore_user_permissions`, `can_fill_form`, `get_parent_doctypes`;
 //! - [`translate`]: `_()` bahasa `en` atas nilai baris (Translation `en` + nama negara CLDR; S-DESK-07);
 //! - [`pyfn`]: fungsi murni (`relevance_sorter`, `build_for_autosuggest`, needle relevansi ber-escape, ...);
+//! - [`link_title`]: `desk/link_title.py` (`_link_titles` Report View, `send_compressed_link_titles`);
 //! - [`link`]: handler whitelisted `search_link`, `search_widget`, `get_link_title`, `validate_link_and_fetch`.
 
 pub mod ignore_perm;
 pub mod link;
+pub mod link_title;
 pub mod pyfn;
 pub mod queries;
 pub mod translate;

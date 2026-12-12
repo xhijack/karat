@@ -1,0 +1,92 @@
+# FR-DESK-4 (S8 W4): frappe/desk/reportview.py:get dengan with_link_titles -> send_compressed_link_titles
+# (get_field_info, get_result_key) dan frappe/desk/link_title.py:get_report_link_titles (get_link_title_field,
+# get_link_titles, send_link_titles): kunci _link_titles sebelum message, {} tanpa kolom berjudul, tidak ada untuk
+# hasil kosong, alias, child table, agregat dict, default df owner (Link User), fields tidak ada (TypeError).
+name: read/link/report_view_link_titles
+as: user_limited@example.com
+milestone: M4
+headers:
+  Accept: application/json
+steps:
+  - name: dua DocType berjudul dan owner
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get
+      form:
+        doctype: KT Link V4
+        fields: '["`tabKT Link V4`.`name`","`tabKT Link V4`.`titled`","`tabKT Link V4`.`link_v4`","`tabKT Link V4`.`owner`"]'
+        with_link_titles: "1"
+    expect_same: [status, body, raw]
+
+  - name: alias kolom Link
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get
+      form:
+        doctype: KT Validate
+        fields: '["name","titled as t","`tabKT Validate`.`kt_simple`"]'
+        with_link_titles: "1"
+    expect_same: [status, body]
+
+  - name: child table dan kolom berjudul
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get
+      form:
+        doctype: KT Validate
+        fields: '["`tabKT Validate`.`name`","`tabKT Validate`.`titled`","`tabKT Validate Row`.`simple`"]'
+        with_link_titles: "1"
+    expect_same: [status, body]
+
+  - name: agregat dict dengan group_by
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get
+      form:
+        doctype: KT Validate
+        fields: '["titled",{"COUNT":"name","as":"cnt"}]'
+        group_by: titled
+        with_link_titles: "1"
+    expect_same: [status, body]
+
+  - name: tanpa kolom berjudul memberi objek kosong
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: KT Simple
+        fields: '["name","user"]'
+        filters: '[["name","like","kt-%"]]'
+        page_length: "2"
+        with_link_titles: "true"
+    expect_same: [status, body, raw]
+
+  - name: hasil kosong tanpa _link_titles
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get
+      form:
+        doctype: KT Link V4
+        fields: '["name","titled"]'
+        filters: '[["name","=","x"]]'
+        with_link_titles: "1"
+    expect_same: [status, body, raw]
+
+  - name: with_link_titles 0
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get
+      form:
+        doctype: KT Validate
+        fields: '["name","titled"]'
+        with_link_titles: "0"
+    expect_same: [status, body]
+
+  - name: fields tidak ada TypeError
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get
+      form:
+        doctype: KT Link V4
+        with_link_titles: "1"
+    expect_same: [status, body]

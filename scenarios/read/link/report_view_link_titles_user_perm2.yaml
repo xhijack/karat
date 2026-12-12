@@ -1,0 +1,45 @@
+# FR-DESK-4 (S8 W4): _link_titles frappe/desk/link_title.py:get_link_titles memakai frappe.get_list ber-permission:
+# user_perm2 (User Permission KT Titled kt-titled-1; harness tidak mengenal password-nya, jadi login eksplisit lalu
+# logout) hanya mendapat judul dokumen yang boleh dibaca.
+name: read/link/report_view_link_titles_user_perm2
+milestone: M4
+headers:
+  Accept: application/json
+steps:
+  - name: login user_perm2
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_perm2@example.com, pwd: "Karat#Test1" }
+    expect_same: [status]
+    capture:
+      sid: { path: cookies.sid, secret: SIDPERMB }
+
+  - name: KT Validate kolom titled
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Cookie: "sid=${sid}" }
+      query:
+        doctype: KT Validate
+        fields: '["name","titled","kt_simple"]'
+        with_link_titles: "1"
+    expect_same: [status, body]
+
+  - name: KT Link V4 kolom titled dan link_v4
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Cookie: "sid=${sid}" }
+      query:
+        doctype: KT Link V4
+        fields: '["name","titled","link_v4"]'
+        with_link_titles: "1"
+    expect_same: [status, body]
+
+  - name: logout
+    request:
+      method: POST
+      path: /api/method/logout
+      headers: { Cookie: "sid=${sid}" }
+    expect_same: [status]

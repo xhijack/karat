@@ -8,8 +8,10 @@
 //! `fields *` = `get_permitted_fields`, `validate_fields` membuang field permlevel tinggi yang tidak terbaca session
 //! user. Hook `permission_query_conditions` dijalankan `karat-perm` (port frappe atau D-4 S-PERM-01).
 //!
-//! STUB S-QUERY-03: cabang reportview yang belum di-port (DocType virtual, `with_link_titles` dengan data, field
-//! ekspresi SQL yang butuh `sql_metadata`, nama field filter bukan string, parameter `doctype` bukan string).
+//! `with_link_titles`: `send_compressed_link_titles` + `desk/link_title.py` ([`crate::search::link_title`], S8 W4).
+//!
+//! STUB S-QUERY-03: cabang reportview yang belum di-port (DocType virtual, field ekspresi SQL yang butuh
+//! `sql_metadata`, nama field filter bukan string, parameter `doctype` bukan string).
 
 use axum::http::{HeaderValue, header};
 use karat_core::{BoxFuture, Ctx, DocMeta, ExcType, FrappeError, FrappeResult, Value};
@@ -983,6 +985,190 @@ async fn compress(ctx: &mut Ctx, out: QueryOutput) -> FrappeResult<Json> {
     Ok(Json::Object(out))
 }
 
+/// `parse_field(field)`: `(doctype, fieldname)`; `None` = `ValueError` (dict agregat qb, atau `count(`/`sum(`/`avg(`).
+/// `"`tabX`.`f`"` -> `("X", "f")` (`table[4:-1]`, `column.strip("`")`).
+fn parse_field(field: &str) -> Option<(Option<String>, String)> {
+    let key = field.split(" as ").next().unwrap_or_default();
+    if ["count(", "sum(", "avg("]
+        .iter()
+        .any(|p| key.starts_with(p))
+    {
+        return None;
+    }
+    if key.contains('.') {
+        let mut parts = key.splitn(3, '.');
+        let table = parts.next().unwrap_or_default();
+        let column = parts.next().unwrap_or_default();
+        let chars: Vec<char> = table.chars().collect();
+        let doctype: String = if chars.len() > 5 {
+            chars[4..chars.len() - 1].iter().collect()
+        } else {
+            String::new()
+        };
+        return Some((Some(doctype), column.trim_matches('`').to_owned()));
+    }
+    Some((None, key.trim_matches('`').to_owned()))
+}
+
+/// `str.capitalize()` (huruf pertama besar, sisanya kecil).
+fn py_capitalize(s: &str) -> String {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(first) => first
+            .to_uppercase()
+            .chain(chars.as_str().to_lowercase().chars())
+            .collect(),
+        None => String::new(),
+    }
+}
+
+/// `get_field_info(fields, parent_doctype)` tanpa `label` (label hanya dipakai `export_query`): `fieldname`,
+/// `fieldtype`, `options`, `ignore_user_permissions` per field, termasuk default df (`owner`/`modified_by` Link User)
+/// dan `frappe.get_meta(options)` untuk Link (cek `translated_doctype`, error DocType tak dikenal diteruskan).
+pub(crate) async fn get_field_info(
+    ctx: &mut Ctx,
+    fields: &[Json],
+    parent_doctype: &str,
+) -> FrappeResult<Vec<crate::search::link_title::LinkColumn>> {
+    use crate::search::link_title::LinkColumn;
+    let mut out = Vec::with_capacity(fields.len());
+    for field in fields {
+        let parsed = match field {
+            Json::String(f) => parse_field(f),
+            Json::Object(_) => None,
+            other => {
+                return Err(FrappeError::new(
+                    ExcType::AttributeError,
+                    format!("'{}' object has no attribute 'split'", py::type_name(other)),
+                ));
+            }
+        };
+        let (doctype, fieldname) = match parsed {
+            Some((doctype, fieldname)) => (doctype.filter(|d| !d.is_empty()), fieldname),
+            None => {
+                let fieldname = match field {
+                    // `next(f for f in field if f != "as")`.
+                    Json::Object(m) => m
+                        .keys()
+                        .find(|k| *k != "as")
+                        .cloned()
+                        .ok_or_else(|| FrappeError::new(ExcType::Exception, "StopIteration"))?,
+                    Json::String(f) => f.split('(').next().unwrap_or_default().to_owned(),
+                    _ => String::new(),
+                };
+                (None, py_capitalize(&fieldname))
+            }
+        };
+        let doctype = doctype.unwrap_or_else(|| parent_doctype.to_owned());
+        if doctype == parent_doctype && fieldname == "name" {
+            out.push(LinkColumn {
+                fieldname,
+                fieldtype: "Data".into(),
+                options: None,
+                ignore_user_permissions: false,
+            });
+            continue;
+        }
+        let meta = karat_meta::get_meta(ctx, &doctype).await?;
+        let info = if let Some(df) = meta.get_field(&fieldname) {
+            LinkColumn {
+                fieldname: df.fieldname().unwrap_or_default().to_owned(),
+                fieldtype: df.fieldtype().to_owned(),
+                options: df.options().map(str::to_owned),
+                ignore_user_permissions: df.truthy("ignore_user_permissions"),
+            }
+        } else if let Some(df) = karat_core::model::get_default_df(&fieldname) {
+            LinkColumn {
+                fieldname: df.fieldname,
+                fieldtype: df.fieldtype.to_owned(),
+                options: df.options.map(str::to_owned),
+                ignore_user_permissions: false,
+            }
+        } else {
+            LinkColumn {
+                fieldname,
+                fieldtype: "Data".into(),
+                options: None,
+                ignore_user_permissions: false,
+            }
+        };
+        if info.fieldtype == "Link"
+            && let Some(options) = info.options.as_deref().filter(|o| !o.is_empty())
+        {
+            // `frappe.get_meta(options).translated_doctype` (menentukan `translatable`).
+            karat_meta::get_meta(ctx, options).await?;
+        }
+        out.push(info);
+    }
+    Ok(out)
+}
+
+/// `get_result_key(field, info)`: alias `x as y` (`strip(" '`\"")`), selain itu `info["fieldname"]`.
+fn get_result_key(field: &Json, fieldname: &str) -> String {
+    if let Json::String(f) = field
+        && let Some((_, alias)) = f.split_once(" as ")
+    {
+        return alias
+            .trim_matches(|c| matches!(c, ' ' | '\'' | '`' | '"'))
+            .to_owned();
+    }
+    fieldname.to_owned()
+}
+
+/// `send_compressed_link_titles(args, data)` (FR-DESK-4, S8 W4): hasil `compress` berbaris (dict) mendapat
+/// `_link_titles` (judul kolom Link ke DocType `show_title_field_in_link`); hasil kosong (`[]`) tidak.
+async fn send_compressed_link_titles(ctx: &mut Ctx, data: &Data, out: &Json) -> FrappeResult<()> {
+    let Json::Object(compressed) = out else {
+        return Ok(());
+    };
+    let doctype = doctype_of(data)?;
+    // `zip(args.fields, get_field_info(args.fields, ...))`: `args.fields` diiterasi seperti Python.
+    let fields: Vec<Json> = match data.get("fields") {
+        Some(Json::Array(items)) => items.clone(),
+        Some(Json::String(s)) => s.chars().map(|c| Json::String(c.to_string())).collect(),
+        Some(Json::Object(m)) => m.keys().map(|k| Json::String(k.clone())).collect(),
+        other => {
+            let ty = other.map_or("NoneType", py::type_name);
+            return Err(FrappeError::new(
+                ExcType::TypeError,
+                format!("'{ty}' object is not iterable"),
+            ));
+        }
+    };
+    let infos = get_field_info(ctx, &fields, &doctype).await?;
+    let mut by_key: Vec<(String, crate::search::link_title::LinkColumn)> = Vec::new();
+    for (field, info) in fields.iter().zip(infos) {
+        let key = get_result_key(field, &info.fieldname);
+        match by_key.iter_mut().find(|(k, _)| *k == key) {
+            Some(slot) => slot.1 = info,
+            None => by_key.push((key, info)),
+        }
+    }
+    let columns: Vec<Option<crate::search::link_title::LinkColumn>> = compressed
+        .get("keys")
+        .and_then(Json::as_array)
+        .map(|keys| {
+            keys.iter()
+                .map(|k| {
+                    let k = k.as_str()?;
+                    by_key
+                        .iter()
+                        .find(|(key, _)| key == k)
+                        .map(|(_, i)| i.clone())
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let rows = compressed
+        .get("values")
+        .and_then(Json::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let titles = crate::search::link_title::get_report_link_titles(ctx, &columns, &rows).await?;
+    crate::search::link_title::send_link_titles(ctx, titles);
+    Ok(())
+}
+
 /// `@frappe.whitelist() @frappe.read_only() def get()`.
 fn get<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
@@ -1001,9 +1187,8 @@ fn get<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
             ));
         };
         let out = compress(ctx, rows).await?;
-        if with_link_titles && out.is_object() {
-            // STUB S-QUERY-03: `send_compressed_link_titles` (`_link_titles`).
-            return Err(FrappeError::not_implemented("reportview with_link_titles"));
+        if with_link_titles {
+            send_compressed_link_titles(ctx, &data, &out).await?;
         }
         Ok(Some(out))
     })
@@ -1283,5 +1468,30 @@ mod tests {
         assert_eq!(err.exc, ExcType::JSONDecodeError);
         // Posisi dari serde_json (DEV-12); Python: `line 1 column 1 (char 0)`.
         assert!(err.message.starts_with("Expecting value: line 1 column "));
+    }
+
+    #[test]
+    fn parse_field_dan_result_key() {
+        assert_eq!(
+            parse_field("`tabKT Child`.`item`"),
+            Some((Some("KT Child".into()), "item".into()))
+        );
+        assert_eq!(parse_field("`titled` as t"), Some((None, "titled".into())));
+        assert_eq!(parse_field("count(name) as c"), None);
+        assert_eq!(
+            parse_field("tab.x"),
+            Some((Some(String::new()), "x".into()))
+        );
+        assert_eq!(get_result_key(&json!("titled as `t`"), "titled"), "t");
+        assert_eq!(
+            get_result_key(&json!("`tabKT Validate`.`titled`"), "titled"),
+            "titled"
+        );
+        assert_eq!(
+            get_result_key(&json!({"COUNT": "name", "as": "c"}), "Count"),
+            "Count"
+        );
+        assert_eq!(py_capitalize("COUNT"), "Count");
+        assert_eq!(py_capitalize(""), "");
     }
 }
