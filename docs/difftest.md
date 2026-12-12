@@ -115,7 +115,13 @@ dan yang hanya bind `::1`. Chromium Playwright menjangkau `http://karat.localhos
 
 Sebelum langkah pertama, bila `as` diisi, harness login di kedua sisi (`POST /api/method/login` JSON).
 Login setup dicoba ulang dua kali bila 500/502/503/504 atau gagal koneksi. Setelah langkah terakhir,
-harness logout (hasilnya diabaikan) supaya sesi tidak menumpuk.
+harness logout (hasilnya diabaikan) supaya sesi tidak menumpuk: **setiap** `sid` non-Guest yang pernah diterima sisi
+itu lewat `Set-Cookie` (login setup, login di langkah, termasuk langkah ber-`Cookie` eksplisit dan skenario Guest
+tanpa `as`), satu per satu dengan token CSRF yang terlihat untuknya (`runner.rs:teardown_logout`, review G3 E-1;
+dulu hanya `sid` jar terakhir skenario non-Guest, sehingga `desk/login`, `desk/login_json`, `auth/session_expired`,
+dan `auth/login_variants` meninggalkan 6 sesi Administrator per sisi di oracle hidup). Sesi yang sudah di-logout
+langkah skenario dijawab sebagai Guest tanpa menulis apa pun. Socket `realtime.as` memakai sesi sendiri yang
+di-logout sesudah langkah.
 
 ## Format skenario
 

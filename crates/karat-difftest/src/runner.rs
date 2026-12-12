@@ -378,6 +378,19 @@ struct Side {
     /// Token CSRF sesi jar ini bila terlihat di respons (`frappe.csrf_token = "..."` halaman Desk); dipakai
     /// [`teardown_logout`]. Dikosongkan saat `sid` jar berganti.
     csrf: Option<String>,
+    /// Setiap `sid` non-Guest yang pernah diterima sisi ini lewat `Set-Cookie` (login setup, langkah skenario, termasuk
+    /// langkah ber-`Cookie` eksplisit), urut pertama terlihat, beserta token CSRF terakhir yang terlihat untuknya.
+    /// [`teardown_logout`] me-logout semuanya (review G3 E-1: dulu hanya `sid` jar terakhir skenario non-Guest, jadi
+    /// skenario Guest yang login di langkahnya, mis. `auth/login_variants`, meninggalkan sesi Administrator di
+    /// `tabSessions` kedua sisi; `frappe/sessions.py:Session.start` membuat sesi baru di setiap login).
+    sessions: Vec<SeenSession>,
+}
+
+/// Sesi yang pernah diterima satu sisi (lihat [`Side::sessions`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SeenSession {
+    sid: String,
+    csrf: Option<String>,
 }
 
 /// Bahan [`Side::new`] yang ditentukan runner per eksekusi skenario.
@@ -423,6 +436,7 @@ impl Side {
             value_masks,
             volatile: setup.volatile.clone(),
             csrf: None,
+            sessions: Vec::new(),
         };
         side.reset_norm();
         Ok(side)
@@ -459,8 +473,23 @@ impl Side {
             self.csrf = None;
         }
         if let Some(token) = csrf_in_body(&resp.body) {
+            if let Some(sid) = self.jar.get("sid")
+                && let Some(seen) = self.sessions.iter_mut().find(|s| s.sid == sid)
+            {
+                seen.csrf = Some(token.clone());
+            }
             self.csrf = Some(token);
         }
+    }
+
+    /// Salinan sisi untuk sesi lain (socket `realtime.as`): jar kosong, tanpa token, tanpa daftar sesi skenario, supaya
+    /// [`teardown_logout`] salinan itu hanya me-logout sesinya sendiri.
+    fn fresh_session(&self) -> Self {
+        let mut s = self.clone();
+        s.jar = CookieJar::default();
+        s.csrf = None;
+        s.sessions = Vec::new();
+        s
     }
 
     /// `Set-Cookie` respons ke `jar`; setiap `sid` menjadi masker `<SID>` sisi ini.
@@ -474,6 +503,12 @@ impl Side {
                     .filter(|s| !s.is_empty())
                 {
                     self.norm.add_sid(sid);
+                    if sid != "Guest" && !self.sessions.iter().any(|s| s.sid == sid) {
+                        self.sessions.push(SeenSession {
+                            sid: sid.to_owned(),
+                            csrf: None,
+                        });
+                    }
                 }
             }
         }
@@ -810,10 +845,9 @@ impl Runner {
                 deltas.push(d);
             }
         }
-        if sc.user() != "Guest" {
-            for side in &mut sides {
-                teardown_logout(side, self.cfg.timeout).await;
-            }
+        // Juga skenario Guest: langkah login-nya membuat sesi (review G3 E-1); tanpa sesi teardown tidak mengirim apa pun.
+        for side in &mut sides {
+            teardown_logout(side, self.cfg.timeout).await;
         }
         if dbdiff {
             let rb = deltas.pop().unwrap_or_else(|| Err("-".into()));
@@ -1198,9 +1232,7 @@ impl Runner {
         if dbdiff && rec.delta.is_none() {
             rec.delta = Some(self.dbdiff_end(i, snap).await);
         }
-        if sc.user() != "Guest" {
-            teardown_logout(side, self.cfg.timeout).await;
-        }
+        teardown_logout(side, self.cfg.timeout).await;
         Ok(rec)
     }
 
@@ -1234,10 +1266,8 @@ impl Runner {
 
     /// Logout kedua sisi (hasilnya diabaikan).
     pub async fn close_session(&mut self, mut session: Session) {
-        if session.loaded.scenario.user() != "Guest" {
-            for side in &mut session.sides {
-                teardown_logout(side, self.cfg.timeout).await;
-            }
+        for side in &mut session.sides {
+            teardown_logout(side, self.cfg.timeout).await;
         }
     }
 
@@ -2047,8 +2077,7 @@ async fn exchange(
         Some(u) if u == sc.user() => side.jar.header(),
         Some("Guest") => None,
         Some(u) => {
-            let mut s = side.clone();
-            s.jar = CookieJar::default();
+            let mut s = side.fresh_session();
             login(&mut s, u, timeout)
                 .await
                 .map_err(|e| format!("login socket {u}: {e}"))?;
@@ -2187,6 +2216,13 @@ fn csrf_in_body(body: &[u8]) -> Option<String> {
 
 /// Logout di akhir skenario supaya sesi tidak menumpuk. Hasilnya diabaikan.
 ///
+/// Semua sesi yang pernah diterima sisi ini ([`Side::sessions`]) di-logout satu per satu, termasuk sesi dari langkah
+/// login skenario Guest dan sesi lama yang `sid`-nya sudah diganti login berikutnya (review G3 E-1: `frappe/auth.py:
+/// LoginManager.post_login` -> `frappe/sessions.py:Session.start`/`insert_session_record` membuat baris `tabSessions`
+/// baru di setiap login, dan baris lama bertahan sampai `frappe/handler.py:logout` atau kedaluwarsa). Sesi jar
+/// sekarang dikirim dengan seluruh jar dan token CSRF jar; sesi lain hanya dengan `sid=<sid>`. Sesi yang sudah mati
+/// (di-logout langkah skenario) dijawab sebagai Guest tanpa menulis apa pun. Sisi tanpa sesi tidak mengirim request.
+///
 /// `frappe/handler.py:logout` hanya POST, dan `frappe/auth.py:HTTPRequest.validate_csrf_token` menolaknya
 /// (`CSRFTokenError`) bila sesi sudah punya `csrf_token` (`frappe/sessions.py:get_csrf_token`, dibuat saat `/desk`
 /// dibuka) tetapi header `X-Frappe-CSRF-Token` tidak cocok. Dulu teardown tanpa token meninggalkan sesi di
@@ -2194,16 +2230,42 @@ fn csrf_in_body(body: &[u8]) -> Option<String> {
 /// skenario dikirim; bila logout tetap ditolak `CSRFTokenError` (400), token diambil dari `/desk` lalu dicoba sekali
 /// lagi.
 async fn teardown_logout(side: &mut Side, timeout: Duration) {
-    let Some(cookie) = side.jar.header() else {
-        return;
-    };
-    if side.jar.get("sid").is_none_or(|s| s == "Guest") {
-        return;
+    let mut sessions = std::mem::take(&mut side.sessions);
+    let current = side
+        .jar
+        .get("sid")
+        .filter(|s| *s != "Guest")
+        .map(str::to_owned);
+    if let Some(sid) = &current
+        && !sessions.iter().any(|s| &s.sid == sid)
+    {
+        sessions.push(SeenSession {
+            sid: sid.clone(),
+            csrf: None,
+        });
     }
+    for seen in sessions {
+        let (cookie, csrf) = if current.as_deref() == Some(seen.sid.as_str()) {
+            (
+                side.jar
+                    .header()
+                    .unwrap_or_else(|| format!("sid={}", seen.sid)),
+                side.csrf.clone().or(seen.csrf),
+            )
+        } else {
+            (format!("sid={}", seen.sid), seen.csrf)
+        };
+        logout_session(&side.target, &cookie, csrf.as_deref(), timeout).await;
+    }
+}
+
+/// Satu logout [`teardown_logout`]: POST `logout` dengan `cookie` dan token `csrf`; bila 400 (`CSRFTokenError`), token
+/// diambil dari `/desk` sesi itu lalu dicoba sekali lagi.
+async fn logout_session(target: &Target, cookie: &str, csrf: Option<&str>, timeout: Duration) {
     let logout = |csrf: Option<&str>| {
         let mut headers = vec![
             ("Accept".to_owned(), "application/json".to_owned()),
-            ("Cookie".to_owned(), cookie.clone()),
+            ("Cookie".to_owned(), cookie.to_owned()),
         ];
         if let Some(t) = csrf {
             headers.push(("X-Frappe-CSRF-Token".to_owned(), t.to_owned()));
@@ -2215,7 +2277,7 @@ async fn teardown_logout(side: &mut Side, timeout: Duration) {
             body: Vec::new(),
         }
     };
-    let first = send(&side.target, &logout(side.csrf.as_deref()), timeout).await;
+    let first = send(target, &logout(csrf), timeout).await;
     // Hanya `CSRFTokenError` (400) yang dicoba ulang: `/desk` membuat token sesi bila belum ada (dan untuk
     // `user_nosettings` menulis Notification Settings), jadi tidak dibuka untuk kegagalan lain.
     if !first.as_ref().is_ok_and(|r| r.status == 400) {
@@ -2226,16 +2288,16 @@ async fn teardown_logout(side: &mut Side, timeout: Duration) {
         target: "/desk".into(),
         headers: vec![
             ("Accept".into(), "text/html".into()),
-            ("Cookie".into(), cookie.clone()),
+            ("Cookie".into(), cookie.to_owned()),
         ],
         body: Vec::new(),
     };
-    let token = match send(&side.target, &desk, timeout).await {
+    let token = match send(target, &desk, timeout).await {
         Ok(r) => csrf_in_body(&r.body),
         Err(_) => None,
     };
-    if let Some(t) = token.filter(|t| side.csrf.as_deref() != Some(t.as_str())) {
-        let _ = send(&side.target, &logout(Some(&t)), timeout).await;
+    if let Some(t) = token.filter(|t| csrf != Some(t.as_str())) {
+        let _ = send(target, &logout(Some(&t)), timeout).await;
     }
 }
 
@@ -3085,6 +3147,94 @@ steps:
         assert_eq!(csrf_in_body(b"csrf_token = \"\""), None);
         assert_eq!(csrf_in_body(b"csrf_token = \"a b\""), None);
         assert_eq!(csrf_in_body(b"tanpa"), None);
+    }
+
+    /// Server login bergaya Frappe untuk review G3 E-1: setiap `POST /api/method/login` memberi `sid` baru (`s1`,
+    /// `s2`, ...; `frappe/sessions.py:Session.start`), `/desk` mencetak token CSRF sesi, dan `logout` mencatat `sid` dan
+    /// token yang dikirim.
+    fn multi_login(log: Arc<Mutex<Vec<String>>>) -> RespondHead {
+        let next: Arc<Mutex<u32>> = Arc::default();
+        Arc::new(move |_: &str, target: &str, head: &str| match target {
+            "/api/method/login" => {
+                let mut n = next.lock().unwrap();
+                *n += 1;
+                let cookie = format!("sid=s{}; Path=/", *n);
+                json_resp(
+                    200,
+                    r#"{"message":"Logged In"}"#,
+                    &[("Set-Cookie", cookie.as_str())],
+                )
+            }
+            "/desk" => {
+                let html = "<script>frappe.csrf_token = \"tok2\";</script>".to_owned();
+                (200, vec![("Content-Type".into(), "text/html".into())], html)
+            }
+            "/api/method/logout" => {
+                let cookie = head_header(head, "cookie").unwrap_or_default();
+                let csrf = head_header(head, "x-frappe-csrf-token");
+                log.lock().unwrap().push(format!("{cookie} {csrf:?}"));
+                json_resp(200, "{}", &[("Set-Cookie", "sid=Guest; Path=/")])
+            }
+            _ => json_resp(200, "{}", &[]),
+        })
+    }
+
+    /// Review G3 E-1: skenario Guest (tanpa `as:`) yang login di langkahnya dulu tidak pernah di-logout, dan hanya
+    /// `sid` jar terakhir yang di-logout untuk skenario lain. Sekarang setiap sesi yang diterima sisi itu di-logout
+    /// sekali: sesi lama yang diganti login kedua (`sid=s1`), sesi jar sekarang dengan token CSRF-nya (`s2`), dan sesi
+    /// dari langkah ber-`Cookie: ""` eksplisit yang tidak masuk jar (`s3`). Skenario tanpa login tidak mengirim logout.
+    #[tokio::test]
+    async fn teardown_logout_semua_sesi_juga_skenario_guest() {
+        let yaml_login = r#"
+name: read/x
+steps:
+  - { name: login 1, request: { method: POST, path: /api/method/login, json: { usr: a, pwd: b } }, expect_same: [status] }
+  - { name: login 2, request: { method: POST, path: /api/method/login, json: { usr: a, pwd: b } }, expect_same: [status] }
+  - { name: desk, request: { method: GET, path: /desk }, expect_same: [status] }
+  - name: login eksplisit
+    request: { method: POST, path: /api/method/login, headers: { Cookie: "" }, json: { usr: a, pwd: b } }
+    expect_same: [status]
+"#;
+        let yaml_guest = r#"
+name: read/x
+steps:
+  - { name: ping, request: { method: GET, path: /api/method/ping }, expect_same: [status] }
+"#;
+        for (yaml, want) in [
+            (
+                yaml_login,
+                vec!["sid=s1 None", "sid=s2 Some(\"tok2\")", "sid=s3 None"],
+            ),
+            (yaml_guest, vec![]),
+        ] {
+            let log_a: Arc<Mutex<Vec<String>>> = Arc::default();
+            let log_b: Arc<Mutex<Vec<String>>> = Arc::default();
+            let (ua, ub) = (
+                fake_server_head(multi_login(Arc::clone(&log_a))).await,
+                fake_server_head(multi_login(Arc::clone(&log_b))).await,
+            );
+            let cfg = Config {
+                a: Target::new("oracle", &ua, "oracle.localhost").unwrap(),
+                b: Target::new("karat", &ub, "karat.localhost").unwrap(),
+                a_db: None,
+                b_db: None,
+                dump_dir: None,
+                run_id: "1".into(),
+                timeout: Duration::from_secs(10),
+                self_check: false,
+            };
+            let l = Loaded {
+                path: PathBuf::from("scenarios/read/x.yaml"),
+                rel: "read/x".into(),
+                scenario: serde_yaml_ng::from_str(yaml).unwrap(),
+                generated: false,
+            };
+            let r = Runner::new(cfg).run(&l).await;
+            assert!(r.setup_error.is_none(), "{:?}", r.setup_error);
+            for log in [&log_a, &log_b] {
+                assert_eq!(*log.lock().unwrap(), want);
+            }
+        }
     }
 
     #[test]
