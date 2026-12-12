@@ -5,43 +5,46 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
 
 ## Status
 
-- **M3** (tulis lengkap) selesai 10 Desember 2026, dan tetap selesai setelah gelombang 5 (K25–K27) dan gelombang 6
-  (K28–K31), 11 Desember 2026:
-  - CI: `KARAT_MILESTONE=M3 scripts/ci.sh full` lulus untuk HEAD kode terbaru `7844168` (`target/ci/history.tsv`
-    stempel `20261211T003031Z`). Sebelumnya: Gerbang 5 `ab56efe` `20261210T205459Z` dan commit dokumen `d0b2e03`
-    `20261210T220120Z`; penutupan Gerbang 4 `0e4b029` `20261210T072122Z`. M3 kini gerbang bawaan CI. HEAD akhir
-    gelombang 6 `774ece3` lulus tiga kali berturut-turut (K31): `20261211T012120Z`, `20261211T014313Z`,
-    `20261211T020147Z`.
-  - Nondeterminisme yang menggagalkan run `c6a2beb` dan `8e7d349` Gerbang 5 sudah diperbaiki. `write/perm/mask_restore`
-    dipatok di `ab56efe`, dan normalizer nama hash yang seluruhnya angka atau tanpa angka diperbaiki S23 (`4d50959`,
-    `bccbed5`; G5-INT-2 ditutup, K29). Batas sisa normalizer ada di report bagian 11.
-  - Suite `scenarios/write/**` (121 file; 120 bergerbang M3, `write/api/csrf_user_desk` berlabel M4) berpemulihan lulus
-    dua kali dengan hasil identik: respons sama; dbdiff skenario, dbdiff penuh, dan 11 segmen sebelum reset kosong; P1
-    50/50 di kedua sisi; uji bolak-balik `bench migrate` lulus.
-  - Review L1:
-    - Gelombang 5: diulang dalam lima sub-lensa; 24 temuan, semuanya diperbaiki S22 (`ece49b1`..`38fc557`).
-    - Gelombang 6: putaran 3 dan 4 atas sisa cakupan; 24 temuan, semuanya diperbaiki S24 (`48edf2a`..`7844168`).
-    - Sisa 22 butir daftar periksa setelah putaran 4 dibawa ke rencana M4 dan dipilah ke M4 atau jalur hardening M7
-      (K32, `docs/m3/handoff-keputusan.md` Adendum 6).
-  - Dokumen: laporan penutupan `docs/m3/report.md` (K9; ditulis Gerbang 4, dimutakhirkan Gerbang 5 dan 6); ringkasan FR
-    `CHANGELOG.md` bagian M3; keputusan [docs/m3/decisions.md](docs/m3/decisions.md); kontrak
-    [docs/m3/interfaces.md](docs/m3/interfaces.md) (final); serah terima `docs/m3/handoff-*.md`.
-  - Menunggu user: E-14 dan E-15, pengecualian biaya S-DOC-13/15/20 (Gate 2; S-DOC-20 diperluas gelombang 5 dan 6),
-    laporan GHSA bug `update_child_table` (DEV-25), dan push ke remote.
-  - Kerja paralel M3 (M3-D18): port `182NN`, DB `karat_m3sNN`, commit hanya lewat `scripts/commit-own.sh` dengan
-    kepemilikan `docs/m3/owners.tsv`.
+- **M4** (Desk untuk user biasa, Gate 2): semua tahap dan gerbang G1–G4 selesai; status **menunggu keputusan Gate 2**
+  (laporan [docs/m4/report.md](docs/m4/report.md); status acceptance 3 "lulus bersyarat E-15, E-21, dan U4a/U4b",
+  K-G4-5).
+  - CI: gerbang bawaan `scripts/ci.sh` kini M4 (S18, H8): aturan registri 7–9, H5 (`GAGAL D4-LOG`), H9 kedua proses
+    (8021 dan 8023), dan semua spec termasuk `@M4` bergerbang; tahap `rust` menjalankan `scripts/check-m4-docs.sh`.
+    Gladi resik G4 `KARAT_MILESTONE=M4 scripts/ci.sh full` lulus untuk `65affbf` (`20261212T195456Z`, 41,5 menit;
+    K-G4-2 menerima > 35 menit tanpa memotong suite). Tiga run penutupan berturut-turut (K31) untuk HEAD kode akhir:
+    {{diisi S18b:stempel: HEAD kode akhir dan tiga stempel history.tsv, lalu commit stempel dan `scripts/ci.sh rust`
+    HEAD akhir}}.
+  - Fixture v4 (U1, snapshot sejak G1, rincian di bawah); Karat proses kedua untuk E2E dua proses di port 8023
+    (`KARAT_URL_B`, `scripts/e2e-karat.sh`).
+  - Keputusan [docs/m4/decisions.md](docs/m4/decisions.md) (M4-D1..D24, K-G1..K-G4); kontrak
+    [docs/m4/interfaces.md](docs/m4/interfaces.md); rencana [docs/m4/plan.md](docs/m4/plan.md); serah terima
+    `docs/m4/handoff-*.md`; review `docs/m4/review-g1..g4.md`; ringkasan FR `CHANGELOG.md` bagian M4.
+  - Menunggu user (laporan Gate 2 bagian 11): konfirmasi U1–U7 (diputuskan ORCH atas delegasi, K-G4-5); E-14, E-15,
+    E-16..E-19, E-21, dan E-20 (usulan NFR-2, K-G4-3); 13 pengecualian biaya bernama (S-DOC-13/15/20 dan 10 usulan
+    U4b); U4a; risiko realtime U6; `active_sessions`/My Settings (K-G2-8); laporan GHSA DEV-25, DEV-42, DEV-45; waktu CI
+    41,5 menit (K-G4-2); push ke remote; tindakan manual pembersihan (K-G4-6).
+  - Kerja paralel M4 (M4-D5): port tahap `183NN` (proses kedua `184NN`), gerbang `185N0`, reviewer `186NN`, DB
+    `karat_m4sNN`/`karat_m4gN`/`karat_m4rNN`, `KARAT_DB_MAX_CONNECTIONS=4`; commit hanya lewat `scripts/commit-own.sh`
+    dengan kepemilikan `docs/m4/owners.tsv` (bawaan skrip sejak bootstrap M4). Oracle hidup: hanya baca atau dokumen
+    `e2e-`/`research-m4-` ber-nama hash (M4-D4, M4-D21); jendela eksklusif lewat `scripts/harness.sh`.
+- **M3** (tulis lengkap) selesai 10 Desember 2026 dan tetap selesai setelah gelombang 5 dan 6 (K25–K31): HEAD akhir
+  gelombang 6 `774ece3` lulus `KARAT_MILESTONE=M3 scripts/ci.sh full` tiga kali berturut-turut (`20261211T012120Z`,
+  `20261211T014313Z`, `20261211T020147Z`). Laporan `docs/m3/report.md`; keputusan
+  [docs/m3/decisions.md](docs/m3/decisions.md); kontrak [docs/m3/interfaces.md](docs/m3/interfaces.md); ringkasan FR
+  `CHANGELOG.md` bagian M3. Sisa 22 butir review L1 dipilah ke M4/M7 (K32, `docs/m3/handoff-keputusan.md` Adendum 6).
 - **M2** (baca lengkap) selesai 8 Desember 2026: `KARAT_MILESTONE=M2 scripts/ci.sh full` lulus (baris
   `target/ci/history.tsv`). Laporan [docs/m2/report.md](docs/m2/report.md). Ringkasan FR: `CHANGELOG.md` bagian M2; keputusan
   [docs/m2/decisions.md](docs/m2/decisions.md); kontrak [docs/m2/interfaces.md](docs/m2/interfaces.md); errata SPEC
   [docs/spec-errata.md](docs/spec-errata.md).
 - M1 selesai 7 Desember 2026 (`scripts/ci.sh full` lulus untuk `a769d1d`); Gate 1 diputuskan lanjut
   ([docs/gate1.md](docs/gate1.md) bagian 12). M0 selesai 7 Desember 2026.
-- Stub: [docs/stubs.md](docs/stubs.md) (82 baris; M3 menghapus 12 baris dan menambah 11 ber-milestone M4–M7; tidak
-  ada lagi yang ber-"Dihapus di" M3, diperiksa `KARAT_STUB_GATE=M3 cargo test -p karat-cli --test stub_registry`,
-  aturan E-15/ADR 0003). Deviasi: [docs/deviations.md](docs/deviations.md) (DEV-1..25, DEV-27..30; DEV-26 dicadangkan
-  dan tidak dipakai). Errata SPEC: [docs/spec-errata.md](docs/spec-errata.md) (E-1..E-15).
+- Stub: [docs/stubs.md](docs/stubs.md) (67 baris: kelas D-4 57, diam 6, D-4+diam 4; M4 menghapus 28 baris dan menambah
+  13; tidak ada yang ber-"Dihapus di" M4 atau lebih awal, diperiksa `KARAT_STUB_GATE=M4 cargo test -p karat-cli --test
+  stub_registry` dengan aturan 7–9 tegas; 13 pengecualian biaya bernama di ADR 0003, menunggu Gate 2; aturan E-15/E-21).
+  Deviasi: [docs/deviations.md](docs/deviations.md) (DEV-1..45; DEV-26 tidak dipakai, DEV-38 cadangan U6 yang tidak
+  dipakai). Errata SPEC: [docs/spec-errata.md](docs/spec-errata.md) (E-1..E-21; E-16..E-21 usulan, menunggu Gate 2).
 - Keputusan dan kontrak M1: [docs/m1/decisions.md](docs/m1/decisions.md). Catatan riset per area: `docs/m1/*.md`,
-  `docs/m2/*.md`, `docs/m3/*.md`.
+  `docs/m2/*.md`, `docs/m3/*.md`, `docs/m4/*.md`.
 - Upstream dipatok: lihat [UPSTREAM.md](UPSTREAM.md). Source ada di `reference/frappe` (read-only, di-gitignore).
 
 ## Perintah
@@ -49,12 +52,14 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
 | Perintah | Fungsi |
 | --- | --- |
 | `make check` | fmt, clippy `-D warnings`, test |
-| `make ci` / `make ci-full` | CI lokal (ADR 0001): tahap cepat / plus oracle dan e2e. Wajib bersih untuk HEAD. Gerbang difftest `KARAT_MILESTONE` (bawaan M3 sejak penutupan M3: dbdiff penuh, uji paralel P1–P4 dengan P1 bergerbang, uji bolak-balik `karat_difftest`); tahap `rust` mengekspor `KARAT_STUB_GATE` (bawaan = `KARAT_MILESTONE`) untuk `stub_registry` dan menjalankan uji integrasi DB terhadap DB `karat_citest` yang dipulihkan dari snapshot bila oracle jalan (`KARAT_CI_DB_TESTS=0` mematikan) |
+| `make ci` / `make ci-full` | CI lokal (ADR 0001): tahap cepat / plus oracle dan e2e (`full`: `oracle`, `rust ‖ e2e-oracle`, `audit`, `difftest ‖ e2e-karat`; `CI_SERIAL=1` serial). Wajib bersih untuk HEAD. Gerbang `KARAT_MILESTONE` bawaan M4 sejak penutupan M4 (diekspor ke tahap): dbdiff penuh, uji paralel P1–P4 (P1 bergerbang), uji bolak-balik, H5/H9 tegas, semua spec termasuk `@M4` bergerbang, `KARAT_STUB_GATE` (bawaan = `KARAT_MILESTONE`) dengan aturan 7–9 tegas, `scripts/check-m4-docs.sh`. Tahap `rust` menjalankan uji integrasi DB terhadap `karat_citest` yang dipulihkan dari snapshot; di gerbang M4 `KARAT_CI_DB_TESTS=0` ditolak kecuali `KARAT_CI_ALLOW_NO_DB_TESTS=1` (dicatat `target/ci/history.tsv`). Tahap yang menulis oracle memegang jendela eksklusif |
 | `make redis-up` / `make redis-down` | Redis milik Karat: container `karat-redis` di `127.0.0.1:6320` (M2-D1), dipakai bersama semua instans Karat di server ini |
 | `make hooks` | Pasang hook `pre-push` yang menjalankan `make ci` |
 | `make serve` | `karat serve` di 127.0.0.1:8021 |
 | `KARAT_DB_MAX_CONNECTIONS=N karat serve` (atau `--db-max-connections N`) | Ukuran pool DB per site (bawaan 16, nol/bukan angka ditolak saat start). Harness difftest mengisinya dengan `workers × threads` gunicorn oracle (8, K18) |
-| `KARAT_STUB_GATE=M<n> cargo test -p karat-cli --test stub_registry` | Gerbang registri stub (E-15): gagal bila ada baris `docs/stubs.md` yang "Dihapus di"-nya memuat milestone ≤ n |
+| `KARAT_STUB_GATE=M<n> cargo test -p karat-cli --test stub_registry` | Gerbang registri stub (E-15): gagal bila ada baris `docs/stubs.md` yang "Dihapus di"-nya memuat milestone ≤ n; sejak n ≥ 4 aturan 7–9 (jangkar atau pengecualian biaya bernama, kelas guard, tanpa "dinilai") tegas (di bawahnya hanya dicetak dengan `KARAT_STUB_REPORT=1`) |
+| `scripts/check-m4-docs.sh [--final] [--self-test]` | Pemeriksa dokumen penutupan M4 (M4-D23 b): bagian wajib dan status acceptance 3 `docs/m4/report.md`, angka registri, putusan `docs/bench.md`, errata, `CLAUDE.md`, isian "diisi S18b" menurut baris `Status dokumen` (draf, pra-stempel, final) |
+| `scripts/bench.sh` / `make bench ARGS="--points all"` | Bench NFR-2 oracle vs Karat release (`docs/bench.md`; `oha` terpatok di `target/tools/oha`, binary release di `/mnt/01DBBA1D2B3C1F60/karat-release`, penjaga beban; `--dry-run`) |
 | `make karat-env` | Siapkan `var/`: aset, source app, DB `karat_dev` dari snapshot, config site `karat.localhost` |
 | `make oracle-up` | Build image + jalankan oracle di http://oracle.localhost:8020 (Administrator/admin). Idempoten |
 | `make oracle-down` / `make oracle-reset` | Hentikan oracle / hapus beserta volume |
@@ -62,22 +67,27 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
 | `make record-har` | Rekam HAR Desk dari oracle, tulis ulang `docs/desk-contract.md` |
 | `make difftest` | Oracle vs Karat: pulihkan DB, Karat di :8022, jalankan `scenarios/` (`ARGS=--only ...`) |
 | `make difftest-self` / `make difftest-check` | Self-check skenario terhadap oracle / validasi skema tanpa server |
-| `make e2e-karat` | Pulihkan `karat_dev`, nyalakan Karat :8021, Playwright `TARGET=karat` |
+| `make e2e-karat` | Pulihkan `karat_dev`, nyalakan Karat :8021 (proses A, `KARAT_URL`) dan :8023 (proses B, `KARAT_URL_B`), Playwright `TARGET=karat`, lalu H9 atas log kedua proses. Agen paralel: `E2E_KARAT_PORT`, `E2E_KARAT_PORT_B`, `E2E_KARAT_DB`, `E2E_KARAT_SITES_DIR`, `E2E_KARAT_FORCE=0`, `E2E_KARAT_LOG_DIR` |
+| `scripts/e2e-oracle-local.sh [argumen playwright]` | Playwright `TARGET=oracle` di luar CI: kunci bersama oracle, kunci Playwright, penjaga counter/seed aktif (M4-D21) |
 | `make upstream TAG=v16.x.y` | Patok ulang upstream (naik tag = tugas tersendiri) |
 | `KARAT_DB=karat_x KARAT_SITES_DIR=var/sites-x scripts/karat-env.sh` | DB dan config site pribadi dari snapshot (`FORCE=1` memulihkan ulang); lalu `KARAT_TEST_SITES=$PWD/var/sites-x cargo test -p <crate>` untuk uji integrasi DB |
 | `bash -c 'source scripts/harness.sh; flush_karat_redis <db>'` | Hapus kunci `<db>\|*` di Redis Karat (jangan pernah `FLUSHALL`) |
 | `karat-difftest --property N [--seed HEX] [--property-only]` | Property test filter (M2-D15) oracle vs Karat, atau `--self-check`; seed selalu dicetak |
 | `karat-difftest gen [--check]` | Bangkitkan skenario dari `crates/karat-difftest/matrix/` (`read/filter/`, `read/meta/getdoctype_all_*`, `meta_v2_*`); `--check` dipakai CI |
 | `karat-difftest parallel --target oracle\|karat --variant p1..p4 [--n 50] [--in-flight K]` | Uji paralel H9 (M3-D13 butir 3; dipanggil `scripts/difftest.sh` dengan `DIFFTEST_PARALLEL`); `--in-flight K` (env `DIFFTEST_PARALLEL_IN_FLIGHT`) membatasi request terbuka sekaligus seperti antrean gunicorn oracle (K19) |
+| `karat-difftest counters [--out F \| --compare F]` / `karat-difftest seed-docs [--check]` | Penjaga counter dan seed oracle hidup (M4-D21 c, review G3 A-5): snapshot `tabSeries`, counter Document Naming Rule, sequence, jumlah Dashboard Settings/User Permission, dan ringkasan dokumen seed; `seed-docs` membangkitkan `crates/karat-difftest/data/seed-docs.txt` |
+| `bash -c 'source scripts/harness.sh; oracle_window_begin <nama>'` / `oracle_window_end` / `oracle_lock_shared` | Jendela eksklusif oracle (pemulihan, skenario `reset`, spec ber-seri; hanya agen yang diizinkan) dan kunci bersama (M4-D21 a) |
+| `scripts/commit-own.sh -s <tahap> -m <file-pesan> -- <path>...` | Commit kerja paralel (M4-D5): hanya path milik tahap menurut `docs/m4/owners.tsv`, CAS `update-ref`; `--patch` untuk hunk file bersama |
 
 Buka oracle lewat `oracle.localhost`, bukan `127.0.0.1`: socket.io menolak bila Host beda dari Origin.
 Setelan build per mesin di `oracle/local.env` (contoh: `oracle/local.env.example`). Di server ini
 `ORACLE_BUILD_DIR` menunjuk disk `/mnt/01DBBA1D2B3C1F60` karena disk root sempit; build oracle di
 disk root butuh ~9 GB sementara.
-Port: oracle HTTP 8020, oracle MariaDB 127.0.0.1:3320 (root/karat-oracle), Karat 8021 (`make serve`), Karat difftest
-8022, Redis Karat 127.0.0.1:6320 (container `karat-redis`; `redis_cache` wajib eksplisit di
+Port: oracle HTTP 8020, oracle MariaDB 127.0.0.1:3320 (root/karat-oracle), Karat 8021 (`make serve`, proses A
+`make e2e-karat`), Karat difftest 8022, Karat proses B `make e2e-karat` 8023 (`KARAT_URL_B`, H9), Redis Karat 127.0.0.1:6320 (container `karat-redis`; `redis_cache` wajib eksplisit di
 `common_site_config.json`, ditulis `scripts/karat-env.sh`). Jangan menyentuh Redis lain di server ini (6379, 6380,
-11000, 13000) maupun Redis oracle. Konvensi kerja paralel M2: port `181NN` dan DB `karat_m2sNN` per tahap (M2-D21).
+11000, 13000) maupun Redis oracle. Konvensi kerja paralel: M4 di butir Status M4 (M4-D5); sebelumnya M2 `181NN`/`karat_m2sNN` (M2-D21) dan M3
+`182NN`/`karat_m3sNN`.
 User uji oracle: `user_limited@example.com` dan `user_perm@example.com`, password `Karat#Test1`, role `KT User`.
 `user_perm` dibatasi User Permission ke `KT Simple` = `kt-simple-seed-1` (semua DocType), ditambah fixture v2:
 `kt-simple-seed-3` hanya untuk KT Parent, `kt-m2-002` (`is_default`), KT Tree `tree-a` dan `tree-c` (`hide_descendants`).

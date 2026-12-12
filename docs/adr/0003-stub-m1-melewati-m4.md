@@ -11,6 +11,36 @@ biaya bernama") diputuskan user di Gate 2. Sebelumnya: diterima sementara, opsi 
 orchestrator atas arahan "lanjutkan development"; `docs/m3/plan.md` U6). Draft 8 Desember 2026. Asal: temuan review
 M1 RULE-DOC-6.
 
+## Keadaan akhir M4 (penutupan, S18)
+
+Ditulis tahap S18 (penutupan M4, 13 Desember 2026; K-G4-7). Registri di HEAD penutupan memenuhi keempat syarat E-15
+menurut pemeriksa mesin; persetujuan bunyi E-15, E-21, U4a, dan U4b tetap milik user di Gate 2, jadi laporan Gate 2
+menyatakan acceptance 3 **lulus bersyarat** (K-G4-5; `docs/m4/report.md` bagian 2, dicek `scripts/check-m4-docs.sh`).
+
+- **Registri**: 67 baris (penutupan M3: 82). M4 menghapus 28 baris (S-BOOT-01..13, S-BOOT-22, S-BOOT-26, S-DESK-01,
+  S-DOC-09, S-HTTP-03, S-HTTP-04, S-HTTP-08, S-HTTP-20, S-MISC-02, S-RT-01, S-RT-02, S-WWW-01, S-WWW-04, S-WWW-07,
+  S-WWW-10) dan menambah 13 (S-AUTH-15, S-BOOT-27..30, S-DESK-02..07, S-HTTP-23, S-WWW-12).
+- **Syarat (1)**: tidak ada baris ber-"Dihapus di" M4 atau lebih awal dan tidak ada baris campuran
+  (`KARAT_STUB_GATE=M4 cargo test -p karat-cli --test stub_registry`, aturan 6). Skrip hitung bagian Lampiran: 67 baris,
+  65 lewat M4, 0 campuran, 0 token M3; dua baris yang skrip itu golongkan "semua <= M4" adalah baris permanen E-21
+  (S-WWW-12, S-QUERY-07) yang tidak memuat token milestone (skrip ditulis sebelum E-21).
+- **Syarat (2)**: setiap baris berjangkar `SPEC.md:<n>` di rentang sah, D-12, `Permanen (SPEC.md:73|74|460)` (E-21,
+  enam baris: S-WWW-02, S-WWW-12, S-QUERY-07, S-QUERY-08, S-DOC-08, S-PERM-01), atau menjadi pengecualian biaya bernama
+  (13 baris di bagian "Pengecualian biaya bernama": tiga asal M3 dan sepuluh usulan U4b). Aturan 7 tegas sejak gerbang
+  M4: 0 pelanggaran.
+- **Syarat (3)**: kelas guard di kolom "Kelas" `docs/stubs.md` (sumber kebenaran tunggal sejak bootstrap M4; tabel
+  "Registri yang bertahan melewati M4" di bawah hanya catatan historis): D-4 57, diam 6, D-4+diam 4. Aturan 8 dan 9
+  tegas: 0 pelanggaran.
+- **Syarat (4)** (tafsir E-18): gladi resik G4 `KARAT_MILESTONE=M4 scripts/ci.sh full` lulus (`20261212T195456Z`):
+  501 Karat 9 (semuanya skenario M5 di luar gerbang), 5xx khusus Karat 0, nol baris `Karat M1:` di skenario bergerbang
+  (H5) dan di kedua log E2E (H9); 5xx tiruan oracle 534 langkah di 143 skenario (`docs/m4/handoff-wave4.md` bagian 6).
+  Tiga run penutupan: {{diisi S18b:stempel: tiga stempel run ci.sh full untuk HEAD kode akhir}}.
+- **U4a**: S-WWW-04 (top bar) dihapus G3 (K-W3-5) dan footer/web block S-WWW-02 di-port S14; sisa S-WWW-02 (pemilih
+  bahasa M7 `SPEC.md:80`, Web Template kustom dan sidebar portal `Permanen (SPEC.md:74)`) berjangkar. Keduanya tidak
+  menjadi pengecualian.
+- **Menunggu Gate 2**: E-15, E-21, U4a, U4b, dan ke-13 pengecualian biaya bernama (status "Usulan …, menunggu Gate 2" di
+  tabel bawah). Baris yang ditolak user di-port (perkiraan biaya `docs/m4/plan.md` U4b).
+
 ## Konteks
 
 SPEC bertentangan dengan dirinya sendiri:
@@ -52,6 +82,7 @@ print(len(dih), len(lewat), sum(any(m <= 4 for m in tok(d)) for d in lewat), sum
 | Proyeksi penutupan M3 (`--proyeksi-m3`: baris ber-M3 dihapus menurut plan bagian 4, S-AUTH-09 → M6, tambah S-HTTP-21 dan S-DESK-01) | 82 | **55** | 51 | 4 (S-BOOT-22, S-QUERY-03, S-DOC-12, S-PERM-01) | 27 | 0 |
 | `e641409` (10 Des 2026, penutupan M3 S16/K8: S-DOC-04 dihapus, sisanya ke S-DOC-16; S-AUTH-09 → M6), tanpa `--proyeksi-m3` | 82 | **55** | 51 | 4 (S-BOOT-22, S-QUERY-03, S-DOC-12, S-PERM-01) | 27 | **0** |
 | `0e4b029` (10 Des 2026, HEAD penutupan M3 Gerbang 4; `docs/stubs.md` sama dengan `e81ebc1`), `--rinci` | 82 | **55** | 51 | 4 (S-BOOT-22, S-QUERY-03, S-DOC-12, S-PERM-01) | 27 | **0** |
+| Penutupan M4 (S18, 13 Des 2026; registri sesudah G4), `--rinci` | 67 | **65** | 65 | 0 | 2 (S-WWW-12, S-QUERY-07: `Permanen (SPEC.md:74\|460)`, E-21; skrip tidak mengenal bentuk permanen) | **0** |
 
 Proyeksi 82 baris sama dengan hitungan `docs/m3/plan.md` bagian 4. Tabel di bagian "Registri yang bertahan melewati
 M4" memuat 55 baris proyeksi itu. S16 menjalankan ulang skrip lampiran saat penutupan M3 (tanpa `--proyeksi-m3`,

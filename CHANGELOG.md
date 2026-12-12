@@ -12,6 +12,54 @@
 - Oracle hidup (`make oracle-up`, idempoten), `fixtures/snapshot.sql.gz`, `docs/desk-contract.md`
   dari HAR (208 request, 18 endpoint backend, socket.io). Slice Desk M1 lulus terhadap oracle.
 
+### M4 (Desk untuk user biasa; menunggu keputusan Gate 2)
+
+Semua tahap rencana (S1–S17) dan gerbang G1–G4 selesai; penutupan S18 (S18a dokumen dan CI, S18b bench resmi dan tiga
+run CI). Gerbang CI bawaan kini M4 (`scripts/ci.sh`: aturan registri 7–9, H5 `GAGAL D4-LOG`, H9 dua proses, semua spec
+termasuk `@M4` bergerbang; `scripts/check-m4-docs.sh` di tahap `rust`). Gladi resik `KARAT_MILESTONE=M4 scripts/ci.sh
+full` lulus untuk `65affbf` (`20261212T195456Z`, 41,5 menit); tiga run penutupan untuk HEAD kode akhir:
+{{diisi S18b:stempel: HEAD kode akhir dan tiga stempel target/ci/history.tsv}}. Laporan penutupan dan Gate 2:
+`docs/m4/report.md` (status acceptance 3 "lulus bersyarat E-15, E-21, dan U4a/U4b", K-G4-5). Keputusan dan kontrak:
+[docs/m4/decisions.md](docs/m4/decisions.md), [docs/m4/interfaces.md](docs/m4/interfaces.md). Rentang commit M4:
+`git log 2db826c..HEAD` (rencana diterima di `988e013`). Kolom "Commit" berisi contoh; daftar lengkap
+`git log 988e013..HEAD --grep <FR>`.
+
+| FR | Status M4 | Commit (contoh) |
+| --- | --- | --- |
+| FR-DESK-1 | `/login` dan `/desk` untuk semua user: boot non-Administrator nyata (rekaman S-BOOT-01..13 dihapus saat N5), boot web, `SessionBootFailed`, website minimum (`NotFoundPage`, `NotPermittedPage`, `ErrorPage`, halaman `message`, `/me`, `web_logout`, `TemplatePage` sempit; path lain D-4 permanen S-WWW-12, U3/E-21, DEV-31, DEV-32), Website User `/desk` HTML | `c4d1eb2`, `ab6a83d`, `97a0cb9`, `6f30820` |
+| FR-DESK-2 | Boot payload lengkap untuk user biasa: hook izin Desk tujuh DocType, `NavCtx`/DeskViews, widget workspace Number Card, Dashboard Chart, Dashboard Settings (K-a), Notification Settings untuk user baru; nol error console di E2E kedua target | `6c48a22`, `ddf0b97`, `d0d6ece`, `5308f63` |
+| FR-DESK-3 | Form dan docinfo: `get_docinfo`, Comment non-`Comment` lewat `add_comments`, hook izin Comment, `get_user_info_for_viewers`, `get_submitted_linked_docs`, `cancel_all_linked_docs`, submit/cancel `KT Submittable` sebagai `user_limited` | `6afb2b3`, `9d9118a`, `7860202`, `0e4f059` |
+| FR-DESK-4 | List dan Report Builder: `reportview` sisa cabang, `_link_titles`, hitungan group-by sidebar, aksi massal (`delete_items` > 10, `submit_cancel_or_update_docs`, DEV-29 diperluas, Error Log DEV-37), ekspor CSV (`export_query`; Excel S-DESK-03 U4b), controller Report sempit (Report Builder non-standar) | `77ecfea`, `bd89f4f`, `d3fd353`, `100a1fd` |
+| FR-DESK-5 | `search_link`/`search_widget` penuh (relevansi, `relevance_sorter`, query kustom terdaftar; S-DESK-02 untuk query lain) dan `frappe.client.validate_link_and_fetch` (E-16) | `bd89f4f`, `c0bf525`, `a9d5fc1`, `25082b6` |
+| FR-DESK-6 | Desktop, workspace, sidebar (`Sidebar`/`Custom Sidebar`/layer), dock, shell, Custom Icon (E-17, DEV-43) | `a025a7c`, `ddf0b97`, `d0d6ece`, `5308f63` |
+| FR-API-6 | `/files/**` dan `/private/files/**` dengan cek izin (tiruan X-Accel nginx, tabel `mimetypes` dari oracle dengan uji drift, Access Log `deferred_insert`), aset `node_modules` daftar izin (DEV-39); berkas privat hanya untuk `file_url` persis (DEV-42) | `8a39b61`, `a08b680`, `c25ef9f`, `a957f30` |
+| FR-API-7 | `upload_file` multipart (parser gaya Werkzeug tanpa crate, batas 1.000 bagian dan 413 nginx 50 MiB), controller File `Ported` (`FsUndo` tiga cabang `on_rollback`, hapus berkas sesudah commit, DEV-44), gambar lewat crate `image` (DEV-35), pemindai PDF dan ZIP (DEV-36), Comment `Attachment`/`Attachment Removed` | `c25ef9f`, `9d9118a`, `b02d76c`, `6f30820` |
+| FR-API-8 | Endpoint wajib-POST menolak GET untuk himpunan E-19 (`logout`, `web_logout`, `upload_file`, `send_login_link`, `reset_password`, `update_password`); POST `send_login_link` D-4 S-AUTH-15 | `6785115`, `7e0a3ca`, `bdad223`, `ab6a83d` |
+| FR-RT-1..4 | `/socket.io` (socketioxide) dengan autentikasi `sid`, room dan event upstream (`doc_update`, `list_update`, `docinfo_update`, `doc_viewers` per proses DEV-33, Flow DEV-34), `publish_realtime` sekarang dan sesudah commit (flush per commit), bridge Redis pub/sub antar-proses (uji dua proses `crates/karat-realtime/tests/two_process.rs`, spec `desk-realtime-two` di port 8021/8023), method HTTP `frappe.realtime.has_permission`/`get_user_info` (DEV-41) | `ed23448`, `17f7b2d`, `4b76aac`, `9284c3d`, `7f536a0`, `0127c2a` |
+| Controller File (`SPEC.md:410`) | `Ported` di `karat-doc/src/file/*` beserta hook izin File (`get_permission_query_conditions`, lampiran berlingkup) | lihat FR-API-6/7 |
+| NFR-2 | `scripts/bench.sh` (oha terpatok, O/K/O/K/O/K, akuntansi CPU, memori M1–M4); jalur panas B5, B7, B8, B9, B11 (S17); putusan resmi `docs/bench.md` bagian 10: {{diisi S18b:bench: ringkasan putusan NFR-2 resmi}}; usulan E-20 untuk T3 dan T6 | `8e20f49`, `1a010b2`, `bec157b`, `b81ac89` |
+
+Stub M4: 28 baris dihapus (S-BOOT-01..13, S-BOOT-22, S-BOOT-26, S-DESK-01, S-DOC-09, S-HTTP-03, S-HTTP-04, S-HTTP-08,
+S-HTTP-20, S-MISC-02, S-RT-01, S-RT-02, S-WWW-01, S-WWW-04, S-WWW-07, S-WWW-10), 13 baris baru (S-AUTH-15, S-BOOT-27..30,
+S-DESK-02..07, S-HTTP-23, S-WWW-12); registri 67 baris tanpa token ≤ M4, setiap baris berjangkar, permanen E-21, atau
+pengecualian biaya bernama (13, menunggu Gate 2), dengan kolom "Kelas" (D-4 57, diam 6, D-4+diam 4). Deviasi baru:
+DEV-31..37 dan DEV-39..45 (DEV-38 cadangan U6 tidak dipakai); diperluas: DEV-13, DEV-29, DEV-35, DEV-36. Errata baru:
+E-16..E-19 dan E-21 (usulan U2), E-20 (usulan NFR-2, K-G4-3).
+
+Infrastruktur dan alat uji M4:
+- Fixture v4 (U1): 21 DocType bernama hash, workspace/sidebar/dock/dashboard KT, berkas site `fixtures/files.tar`,
+  `user_perm2`, `user_nosettings`; snapshot v4 sejak G1; `fixtures/verify-v4.sql` (92 cek).
+- Harness: multipart dan `fs_check` (H1, H2), pemulihan berkas (H3), klien socket.io polling dan langkah realtime
+  `require`/`expect_none`/`forbid` (H4), atribusi log D-4 (H5), ringkasan 5xx `desk/` (H11), penjaga counter dan seed
+  oracle hidup, kunci dan jendela oracle (M4-D21), normalizer nama hash seluruhnya angka.
+- E2E: tag `@M4`, proses Karat kedua (port 8023, H9), sembilan spec baru, audit method G12 (`oracle_methods.rs`).
+- CI: `e2e-karat ‖ difftest` dan `rust ‖ e2e-oracle` paralel (K-G2-10, K-G3-6), process group per tahap, gerbang bawaan
+  M4 (S18), `scripts/check-m4-docs.sh`.
+- Registri: aturan 5 (`Permanen (SPEC.md:73|74|460)`), aturan 7–9 (jangkar, kelas guard, tanpa "dinilai"),
+  `todo_registry.rs`, `d4_paths.rs`.
+- Dependency baru (`docs/deps.md`): `sha1` dan `md-5` (S1, M4-D6/M4-D9), `image` dan `zip` (S1, U5), `roxmltree`
+  (K-G1-2), `flate2` langsung di `karat-doc` (K-G3-1).
+
 ### M3 (selesai 10 Desember 2026)
 
 Acceptance M3 lulus di CI lokal (`KARAT_MILESTONE=M3 scripts/ci.sh full`, ADR 0001; gerbang CI kini M3, tahap `rust`
