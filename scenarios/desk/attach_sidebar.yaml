@@ -1,0 +1,100 @@
+# Urutan sidebar lampiran Desk (docs/m4/files.md 2.1 dan 7.2) sebagai user_limited (token API, K-G1-6) pada KT Simple
+# `e2e-${uniq}` miliknya:
+# - `form/sidebar/attachments.js` -> `frappe.ui.FileUploader`: `POST google_settings.get_file_picker_settings`,
+#   `POST frappe.core.api.file.get_max_file_size`, lalu `POST /api/method/upload_file` (`frappe/handler.py:
+#   upload_file`) multipart tanpa `X-Requested-With`, field berurutan `file`, `is_private`, `folder`,
+#   `total_file_size`, `doctype`, `docname`. File `Attachment` menulis Comment `Attachment`
+#   (`file.py:File.add_comment_in_reference_doc`). `total_file_size` 1 (Desk: ukuran berkas) supaya
+#   `f.tell() >= int(total_file_size)` selalu benar walau panjang `${run_id}` berubah; nilai lebih besar dari isi
+#   membuat `upload_file` menjawab `{}` dan meninggalkan `.temp-<nama>` di `private/files`.
+# - `frm.sidebar.reload_docinfo()` -> `QUERY frappe.desk.form.load.get_docinfo` (`load.py:get_docinfo` 93-138):
+#   `attachments` dan `attachment_logs` (`add_comments` 141-175) memuat lampiran baru.
+# - Hapus pill: `DELETE frappe.desk.form.utils.remove_attach` (`utils.py:remove_attach`, `frappe.delete_doc("File")`,
+#   Comment `Attachment Removed`), lalu `QUERY get_docinfo` lagi.
+# Oracle hidup (M4-D4 b, d, M4-D21): KT Simple bernama hash `e2e-${uniq}-…`, berkas privat ber-isi unik per run, File
+# dihapus `remove_attach` (berkas hilang setelah commit, `_delete_file_on_disk`) dan KT Simple dihapus di langkah
+# akhir. Pada self-check sisi B mengunggah isi yang sama, jadi `file_url` sisi B memakai ulang berkas sisi A
+# (duplikat `content_hash`). Gagal terhadap Karat sampai `upload_file`, `remove_attach`, `get_max_file_size`, dan
+# `get_file_picker_settings` S10 masuk (FR-API-7, S-HTTP-02). Tahap S13 (FR-DESK-3, M4-D11).
+name: desk/attach_sidebar
+milestone: M4
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  Authorization: "token ktlimitedkey001:ktlimitedsec001"
+vars:
+  title: "e2e-${uniq}-attach"
+  fname: "e2e-${uniq}-attach.txt"
+steps:
+  - name: buat KT Simple milik user_limited
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      headers: { X-Requested-With: XMLHttpRequest }
+      json: { title: "${title}", qty: 1 }
+    expect_same: [status, body.data.owner, body.data.title]
+    capture: { n: body.data.name }
+
+  - name: get_file_picker_settings
+    request:
+      method: POST
+      path: /api/method/frappe.integrations.doctype.google_settings.google_settings.get_file_picker_settings
+      headers: { X-Requested-With: XMLHttpRequest }
+    expect_same: [status, body]
+
+  - name: get_max_file_size
+    request:
+      method: POST
+      path: /api/method/frappe.core.api.file.get_max_file_size
+      headers: { X-Requested-With: XMLHttpRequest }
+    expect_same: [status, body]
+
+  - name: upload_file multipart privat ke dokumen (tanpa X-Requested-With)
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - field: file
+            filename: "${fname}"
+            content: "karat S13 attach_sidebar ${run_id}\n"
+            content_type: text/plain
+        fields:
+          is_private: 1
+          folder: Home/Attachments
+          total_file_size: 1
+          doctype: KT Simple
+          docname: "${n}"
+    expect_same: [status, body]
+    capture: { f: body.message.name }
+
+  - name: QUERY get_docinfo sesudah upload (attachments, attachment_logs)
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      headers: { X-Requested-With: XMLHttpRequest }
+      form: { doctype: KT Simple, name: "${n}" }
+    expect_same: [status, headers.content-type, body, raw]
+
+  - name: remove_attach DELETE
+    request:
+      method: DELETE
+      path: /api/method/frappe.desk.form.utils.remove_attach
+      headers: { X-Requested-With: XMLHttpRequest }
+      form: { fid: "${f}", dt: KT Simple, dn: "${n}" }
+    expect_same: [status, body]
+
+  - name: QUERY get_docinfo sesudah hapus (Attachment Removed)
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      headers: { X-Requested-With: XMLHttpRequest }
+      form: { doctype: KT Simple, name: "${n}" }
+    expect_same: [status, body, raw]
+
+  - name: hapus KT Simple
+    request:
+      method: DELETE
+      path: "/api/resource/KT Simple/${n}"
+      headers: { X-Requested-With: XMLHttpRequest }
+    expect_same: [status, body]
