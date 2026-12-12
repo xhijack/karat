@@ -8,8 +8,8 @@
 //! | [`PermBridge`] | `karat-perm` (S8), didaftarkan `karat-cli` (S9) | `karat-http` `handle_exception` (`handle_does_not_exist_error`, S11), `karat-meta` kanban dan `masked_fields` form meta (S9) |
 //! | [`AuthEvents`] | `karat-doc/src/activity_log.rs` (S12), didaftarkan `karat-cli` | `karat-auth` (Activity Log login/logout/gagal) |
 //! | [`MethodCaller`] | `karat-http` (S11, di atas registry; pipeline menaruh `Arc<dyn MethodCaller>` di `ctx.ext`) | `karat-desk` REST (`frappe.call` ke `frappe.client.get_list`) |
-//! | [`RealtimeSink`] | bawaan [`crate::after_commit::DiscardSink`] (membuang, S-DOC-09); penerbit Redis S12 (M4), didaftarkan `karat-cli` lewat [`Registry::realtime_sink`] | `karat-doc` `notify_update`, `delete_bulk`, Comment lampiran; runner after-commit |
-//! | `AfterCommitFlush` (`karat-core`) | [`crate::after_commit::CommitFlush`] (no-op sampai S12, M4-D10) | `Ctx::flush_after_commit` (S9 `delete_bulk`) |
+//! | [`RealtimeSink`] | penerbit Redis `karat-realtime` (S12), didaftarkan `karat_realtime::register` lewat [`Registry::realtime_sink`]; tanpa pendaftaran (uji) [`crate::after_commit::DiscardSink`] membuang | `karat-doc` `notify_update`, `delete_bulk`, Comment lampiran; runner after-commit |
+//! | `AfterCommitFlush` (`karat-core`) | [`crate::after_commit::CommitFlush`] (badan S12, M4-D10) | `Ctx::flush_after_commit` (S9 `delete_bulk`) |
 //!
 //! Pipeline memanggil [`install`] di setiap request (setelah `ServerPaths`), sehingga handler yang hanya menerima
 //! `Ctx` membaca jembatan dari `ctx.ext` lewat [`perm_bridge`], [`auth_events`], [`method_caller`],
@@ -103,8 +103,8 @@ pub trait MethodCaller: Send + Sync + 'static {
 /// room saat dipanggil dengan session user `ctx.user`, `PublishMode::Now` terbit langsung ke kanal `<db>|events`
 /// (`redis_queue`), `PublishMode::AfterCommit` diantre di `ctx.db` sebagai `AfterCommit::Realtime` (dedup
 /// `_realtime_log` per transaksi) lalu diterbitkan [`RealtimeSink::emit`] oleh runner after-commit dan flush per
-/// commit. Tanpa pendaftaran, [`crate::after_commit::DiscardSink`] membuang semuanya (S-DOC-09, S-RT-01). Galat
-/// koneksi Redis ditelan seperti `emit_via_redis` (event hilang, request tetap sukses).
+/// commit. Tanpa pendaftaran (uji, router tanpa `karat-cli`), [`crate::after_commit::DiscardSink`] membuang
+/// semuanya. Galat koneksi Redis ditelan seperti `emit_via_redis` (event hilang, request tetap sukses).
 pub trait RealtimeSink: Send + Sync + 'static {
     /// `frappe.publish_realtime(**msg, after_commit=mode == PublishMode::AfterCommit)`.
     fn publish<'a>(
@@ -468,8 +468,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// Tanpa sink terdaftar `publish_realtime` dibuang (`DiscardSink`, S-DOC-09); dengan sink terdaftar,
-    /// `install` memasangnya dan `flush_after_commit` memakai `CommitFlush` yang no-op.
+    /// Tanpa sink terdaftar `publish_realtime` dibuang (`DiscardSink`); dengan sink terdaftar, `install` memasangnya
+    /// dan `flush_after_commit` (`CommitFlush`) menerbitkan item AfterCommit yang siap.
     #[tokio::test]
     async fn realtime_sink_bawaan_dan_terdaftar() {
         let mut c = ctx();

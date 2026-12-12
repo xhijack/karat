@@ -1,5 +1,5 @@
 # CSRF untuk user non-Administrator setelah `/desk` (FR-API-1, FR-AUTH; tahap M3 S13, writeapi.md 4.3 butir 3).
-# Milestone M4: `/desk` non-Administrator di Karat masih D-4 (S-BOOT-01), jadi token tidak bisa diambil. Upstream
+# Milestone M4: sebelum boot S6b (M4-D6) `/desk` non-Administrator di Karat D-4, jadi token tidak bisa diambil. Upstream
 # `frappe/auth.py:HTTPRequest.validate_csrf_token`: setelah `/desk` membuat token, POST/PUT/DELETE tanpa token
 # ditolak 400 `CSRFTokenError`, dengan token di header atau form lolos.
 name: write/api/csrf_user_desk

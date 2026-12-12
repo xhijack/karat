@@ -1,8 +1,8 @@
 //! Kontrak penerbitan realtime M4 (M4-D1, M4-D10; FR-RT-3, FR-RT-4): argumen `frappe.publish_realtime` dan mode
 //! penerbitannya. Tipe di sini tanpa perilaku; penerbitnya adalah trait `karat_http::bridge::RealtimeSink`, yang
 //! implementasi nyatanya ditulis tahap S12 (resolusi room `realtime/__init__.py:publish_realtime` 30-90, dedup
-//! `_realtime_log`, `emit_via_redis` 106-122). Sampai itu implementasi bawaan membuang (S-DOC-09, S-RT-01), sama
-//! dengan perilaku M3.
+//! `_realtime_log`, `emit_via_redis` 106-122) dan didaftarkan `karat_realtime::register`; tanpa pendaftaran (uji)
+//! `DiscardSink` membuang.
 //!
 //! Pemakaian (S9 `delete_bulk`, S10 Comment lampiran, S12 `notify_update`):
 //!

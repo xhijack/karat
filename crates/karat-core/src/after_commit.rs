@@ -6,8 +6,8 @@
 //! [`crate::Tx::rollback_and_chain`] membuangnya (dan menyiapkan item [`AfterRollback`]). Akibatnya commit/rollback di
 //! tengah handler (`delete_bulk`, login, CSRF `/desk`) otomatis benar: item yang sudah commit tetap jalan, item yang
 //! di-rollback hilang. Daftar siap dijalankan runner `karat-http` (`after_commit.rs`) sebelum respons dikirim:
-//! `Invalidate` dan `Job` (DEV-29), aksi berkas `Fs` (M4-D9), `Realtime` lewat `RealtimeSink` (bawaan membuang sampai
-//! S12, S-DOC-09).
+//! `Invalidate` dan `Job` (DEV-29), aksi berkas `Fs` (M4-D9), `Realtime` lewat `RealtimeSink` (penerbit Redis
+//! `karat-realtime` S12; tanpa pendaftaran, di uji, dibuang).
 //!
 //! Kontrak M4 (M4-D1, rencana M4 S1):
 //!
@@ -76,7 +76,7 @@ impl fmt::Debug for Job {
 }
 
 /// `frappe.publish_realtime(..., after_commit=True)` (`realtime/__init__.py`). Diterbitkan runner lewat
-/// `karat_http::bridge::RealtimeSink::emit`; bawaan membuang sampai S12 (S-DOC-09).
+/// `karat_http::bridge::RealtimeSink::emit` (penerbit Redis S12; tanpa pendaftaran dibuang).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Realtime {
     pub event: String,

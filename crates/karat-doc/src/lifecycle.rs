@@ -516,7 +516,7 @@ async fn run_post_save_methods(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult
         }
         Some(Action::Discard) | None => {}
     }
-    // clear_cache: Karat tidak meng-cache dokumen (S-DOC-09); Single dibuang single::update_single.
+    // clear_cache: Karat tidak meng-cache dokumen (bukan stub); Single dibuang single::update_single.
     if st.flags.notify_update {
         notify_update(ctx, st);
     }

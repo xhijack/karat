@@ -9,7 +9,7 @@
 #   `modified` lama (masker `<TSn>` sama dengan body).
 # - `require` (review G1 B-1): kedua event wajib tiba di setiap sisi, jadi `[]` vs `[]` (subscribe gagal, `match`
 #   salah, atau sisi tanpa realtime) FAIL, tidak lulus diam-diam.
-# Gagal terhadap Karat sampai realtime S12 (S-RT-01, S-DOC-09): Karat menerima CONNECT tetapi tidak mengirim event.
+# Sebelum realtime S12 (a64686b) skenario ini gagal terhadap Karat: CONNECT diterima, tidak ada event.
 name: write/harness/realtime_poll
 as: Administrator
 milestone: M4

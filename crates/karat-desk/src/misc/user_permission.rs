@@ -1,7 +1,7 @@
 //! `frappe/core/doctype/user_permission/user_permission.py:get_current_user_permissions` (FR-PERM-3,
 //! docs/m2/perm.md 2.6): User Permission session user sebagai dict per DocType. Dipakai Desk
 //! (`frappe.defaults.load_user_permission_from_boot` fallback, list view "Restrictions") dan menjadi jalur difftest
-//! untuk struktur boot `user.user_permissions` (boot non-Administrator masih tertahan guard S-BOOT-01).
+//! untuk struktur boot `user.user_permissions` (boot non-Administrator sendiri berjalan sejak S6b, M4-D6).
 
 use karat_core::{BoxFuture, Ctx};
 use karat_http::{Args, MethodResult, MethodSpec, Registry};

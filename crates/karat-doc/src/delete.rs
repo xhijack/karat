@@ -434,7 +434,7 @@ async fn delete_one(
         Swallow::MissingColumn,
     )
     .await?;
-    // doc.clear_cache(): Karat tidak meng-cache dokumen (S-DOC-09); Single dibuang di delete_from_table.
+    // doc.clear_cache(): Karat tidak meng-cache dokumen (bukan stub); Single dibuang di delete_from_table.
     let doc_name = st.doc.get("name").cloned().unwrap_or(Value::Null);
     let doc_doctype = Value::from(st.doc.doctype.as_str());
     delete_where(
@@ -530,7 +530,8 @@ pub fn bulk_next(items: &[String], undeleted: &[String]) -> Option<Vec<String>> 
 /// `ignore_missing=True`), commit per item yang sukses, rollback per item yang gagal; bila sebagian gagal, pesan
 /// dibersihkan lalu item gagal dicoba lagi. Mengembalikan item yang gagal (`[]` bila semua sukses). Satu-satunya
 /// fungsi `karat_doc` yang commit sendiri (M3-D4). D-4 (`NotImplementedError`) tidak ditelan: transaksi item itu
-/// di-rollback lalu error diteruskan (fail-closed). msgprint `realtime=True` dan `progress` tidak dikirim (S-DOC-09).
+/// di-rollback lalu error diteruskan (fail-closed). STUB S-DESK-01: msgprint `realtime=True` dan `progress` (>= 5 item)
+/// tidak diterbitkan sampai S9 (M4-D10, `publish_realtime` + `Ctx::flush_after_commit`).
 pub async fn delete_bulk(
     ctx: &mut Ctx,
     doctype: &str,
@@ -579,7 +580,7 @@ pub async fn delete_bulk(
                 items = rest;
             }
             // msgprint(realtime=True) "Failed to delete ..."/"Deleted {n} records from {dt} doctype": realtime saja,
-            // tidak masuk respons (S-DOC-09).
+            // tidak masuk respons; tidak diterbitkan sampai S9 (STUB S-DESK-01).
             None => return Ok(undeleted),
         }
     }

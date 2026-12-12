@@ -4,7 +4,7 @@
 //! `domain_settings.py:get_active_domains`/`get_active_modules`.
 //!
 //! Dipindah dari `karat-desk/src/boot/user.rs` (M1) supaya boot dan pencarian (M4) memakai satu implementasi;
-//! boot non-Administrator masih tertahan guard S-BOOT-01, jadi daftar ini diuji lewat uji DB
+//! boot non-Administrator berjalan sejak S6b (M4-D6), dan daftar ini juga diuji lewat uji DB
 //! (`tests/perm_db.rs`, 17 list sebagai himpunan). Upstream memakai `list(set(...))` sehingga urutan tidak stabil
 //! antar proses; Karat memakai urutan kemunculan pertama.
 

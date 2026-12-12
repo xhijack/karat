@@ -1523,9 +1523,10 @@ Aturan untuk penulis skenario:
 
 ## Batasan yang diketahui
 
-- Boot `/desk` hanya diuji untuk Administrator (`www/desk_boot`): stub S-BOOT-01..16 hanya lolos guard untuk
-  Administrator di keadaan snapshot. Key yang upstream ambil dari cache `bootinfo` (mis. `server_date` basi
-  melewati tengah malam) hanya terlihat bila cache oracle basi.
+- Boot `/desk` diuji untuk Administrator (`www/desk_boot`) dan, sejak S6b (M4-D6), user non-Administrator
+  (`desk/boot_user_limited`, `desk/boot_user_perm`); key rekaman tersisa (`__messages` S-BOOT-14, `print_css`
+  S-BOOT-16) lolos guard selama bagian `boot-guard.sql` sama. Key yang upstream ambil dari cache `bootinfo` (mis.
+  `server_date` basi melewati tengah malam) hanya terlihat bila cache oracle basi.
 - Format teks angka di luar beda int/float hanya terlihat di `raw`.
 - `_server_messages` hanya di-parse di tingkat atas body.
 - `read/meta/meta_v2_links` (DEV-22): worker oracle yang membangun FormMeta DocType ber-`links` (`getdoctype` pertama
