@@ -14,7 +14,7 @@ Port 18305, DB `karat_m4s05` (dibersihkan di akhir tahap, bersama DB pristine pr
 | Aturan dbdiff `tabDashboard Chart` `last_synced_on`; kepemilikan hunk `scenarios/write/dbdiff.yaml` | selesai | `fcdc87f` (ORCH), `36b1387` |
 | Skenario tulis `write/desk/{dashboard_settings_create,workspace_widgets_admin,workspace_system_limited}` (`isolation: reset`) dan perluasan DEV-29 | selesai di Karat vs Karat; self-check oracle menunggu jendela G2 | `36b1387` |
 | Uji unit dan DB widget | selesai (13 uji `nav::widgets`) | `96e0994`, `79cc142` |
-| N8: `e2e/tests/desk-workspace.spec.ts` (@M4) | selesai; lulus terhadap oracle (`scripts/e2e-oracle-local.sh`, counter tetap) dan Karat pribadi | `41f53ef` |
+| N8: `e2e/tests/desk-workspace.spec.ts` (@M4) | selesai; lulus terhadap oracle (`scripts/e2e-oracle-local.sh`, counter tetap) dan Karat pribadi; sesi ditutup di `afterEach` | `41f53ef`, `71ab68d` |
 | Korpus v4 `crates/karat-desk/tests/data/desktop_page*` | tidak berubah: G1 sudah merekam ulang terhadap v4. `scripts/record-nav-corpus.sh` tidak diubah | — |
 | Bagian widget S-DOC-12 | lewat bagian "Registri" di bawah (M4-D22) | — |
 
@@ -263,6 +263,13 @@ Skenario: 4 file YAML (854 baris) ditambah hunk `scenarios/write/dbdiff.yaml`, d
   - `get_result` Number Card bertipe Report dan chart sumber Report/Custom dihitung di klien upstream, jadi tidak
     menyentuh `widgets.rs`.
   - Promosi Error Log tidak mengubah `desk_widgets::DOCTYPES`.
+- **Pemilik `e2e/tests/helpers.ts`** (temuan S5b, belum diperbaiki karena bukan berkas S5b):
+  - `helpers.ts:logout` memanggil `GET /api/method/logout`. Upstream `handler.py:logout` di-whitelist dengan
+    `methods=["POST"]`, jadi GET dijawab 403 di oracle maupun Karat, dan sesi login form tidak tertutup.
+  - Dampaknya, `afterEach` `desk-user-limited.spec.ts` (K-G1-6, review G1 B-9) meninggalkan sesi `user_limited` di
+    oracle hidup.
+  - Perbaikan yang dipakai `desk-workspace.spec.ts`: `(await apiAs(page.context())).call("logout")`, yaitu POST
+    bertoken CSRF sesi, dengan respons diperiksa 200.
 - **S16/E2E**: `desk-workspace.spec.ts` sengaja tidak membuka workspace ber-chart. Workspace KT Workspace Charts dan
   System hanya aman di Karat pribadi atau di jendela gerbang.
 - **Heatmap**: `get_heatmap_chart_config` di-port, tetapi tanpa skenario oracle, karena fixture v4 tidak punya chart
@@ -273,8 +280,11 @@ Skenario: 4 file YAML (854 baris) ditambah hunk `scenarios/write/dbdiff.yaml`, d
 
 - Oracle hidup tidak pernah menerima `dashboard_chart.get` maupun `create_dashboard_settings` dari S5b. Counter
   (termasuk jenis `rows`: Dashboard Settings 0 dan `MAX(last_synced_on)`) tetap sama di setiap run oracle vs Karat.
-- Tidak ada dokumen `e2e-`/`research-m4-` yang dibuat di oracle. Sesi oracle Administrator milik S5b di-logout lewat
-  token CSRF dari `GET /desk` + `POST /api/method/logout`.
+- Tidak ada dokumen `e2e-`/`research-m4-` yang dibuat di oracle.
+- Sesi oracle Administrator curl milik S5b di-logout lewat token CSRF dari `GET /desk` + `POST /api/method/logout`.
+- Run Playwright oracle sebelum `71ab68d` (tiga run spec ini) tidak menutup sesi form Administrator-nya. Sesi itu
+  tidak bisa dibedakan dari sesi Administrator agen lain di `tabSessions`, jadi dibiarkan kedaluwarsa atau hilang
+  saat pemulihan gerbang. Run sesudah `71ab68d` menutup sesinya sendiri.
 - Pembersihan akhir tahap:
   - proses `karat serve` :18305 dihentikan;
   - `DROP DATABASE karat_m4s05`, `karat_m4s05_pristine`, dan `DROP USER karat_m4s05`;
