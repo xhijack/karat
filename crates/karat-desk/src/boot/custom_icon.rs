@@ -3,7 +3,8 @@
 //!
 //! Upstream mem-parse SVG dengan `xml.etree.ElementTree.fromstring` (expat) dan menulis `<symbol>` dengan
 //! `ElementTree.tostring(symbol, encoding="unicode")`. Di sini parsing memakai `roxmltree` (namespace sudah
-//! diresolusi, `xmlns` tidak menjadi atribut, sama dengan expat) dan pohon ElementTree dibangun ulang: komentar dan
+//! diresolusi, `xmlns` tidak menjadi atribut, sama dengan expat) dan pohon roxmltree diserialisasi langsung secara
+//! iteratif (tanpa rekursi, review G2 A-1) dengan model ElementTree: komentar dan
 //! processing instruction dibuang tanpa memutus teks (TreeBuilder tanpa `insert_comments`), jadi `text` elemen =
 //! semua teks sebelum anak elemen pertama dan `tail` = semua teks setelahnya sampai elemen saudara berikutnya.
 //! Serializer meniru `ElementTree._namespaces` dan `_serialize_xml` (Python 3.14 container oracle): deklarasi
@@ -54,27 +55,32 @@ impl QName {
     }
 }
 
-/// Elemen ElementTree setelah `strip_namespaces` (tag = nama lokal).
-#[derive(Debug, Clone, Default)]
-struct Element {
-    tag: String,
-    attrib: Vec<(QName, String)>,
-    text: String,
-    children: Vec<Element>,
-    tail: String,
-}
+/// Kedalaman elemen (akar `<svg>`/`<symbol>` = 1) yang mulai ditolak sebagai `RecursionError`.
+///
+/// Upstream `ElementTree.tostring` -> `_serialize_xml` rekursif satu frame Python per tingkat, sehingga pohon yang
+/// terlalu dalam menaikkan `RecursionError` (batas rekursi 1000). Fungsi murni di Python 3.14.8 container oracle
+/// lolos untuk akar dengan 995 `<g>` bersarang dan gagal mulai 996; di request nyata ambangnya lebih rendah sebanyak
+/// frame di tumpukan gunicorn/frappe. `www/desk.py:get_context` membungkusnya menjadi `SessionBootFailed` per
+/// request. Ambang persis tidak bisa ditiru; Karat menolak mulai kedalaman 990 (kandidat DEV di
+/// `docs/m4/handoff-g2fix.md`, review G2 A-1). Penelusuran dan serialisasi di sini iteratif, jadi kedalaman berapa pun
+/// tidak menghabiskan stack.
+pub const MAX_DEPTH: usize = 990;
 
-/// Teks dan anak elemen `node` seperti TreeBuilder: komentar dan PI dilewati tanpa memutus teks.
-fn content(node: roxmltree::Node<'_, '_>) -> (String, Vec<Element>) {
+/// Teks dan anak elemen `node` (dengan `tail` masing-masing) seperti TreeBuilder: komentar dan PI dilewati tanpa
+/// memutus teks, jadi `text` = semua teks sebelum anak elemen pertama dan `tail` anak = semua teks sesudahnya sampai
+/// elemen saudara berikutnya.
+fn content<'a, 'i>(
+    node: roxmltree::Node<'a, 'i>,
+) -> (String, Vec<(roxmltree::Node<'a, 'i>, String)>) {
     let mut text = String::new();
-    let mut children: Vec<Element> = Vec::new();
+    let mut children: Vec<(roxmltree::Node<'a, 'i>, String)> = Vec::new();
     for child in node.children() {
         if child.is_element() {
-            children.push(element(child));
+            children.push((child, String::new()));
         } else if child.is_text() {
             let t = child.text().unwrap_or_default();
             match children.last_mut() {
-                Some(prev) => prev.tail.push_str(t),
+                Some((_, tail)) => tail.push_str(t),
                 None => text.push_str(t),
             }
         }
@@ -96,15 +102,20 @@ fn attributes(node: roxmltree::Node<'_, '_>) -> Vec<(QName, String)> {
         .collect()
 }
 
-fn element(node: roxmltree::Node<'_, '_>) -> Element {
-    let (text, children) = content(node);
-    Element {
-        tag: node.tag_name().name().to_owned(),
-        attrib: attributes(node),
-        text,
-        children,
-        tail: String::new(),
+/// `true` bila ada jalur elemen sedalam `limit` (akar = 1). Iteratif: stack eksplisit, bukan rekursi.
+fn depth_reaches(root: roxmltree::Node<'_, '_>, limit: usize) -> bool {
+    let mut stack = vec![(root, 1usize)];
+    while let Some((node, depth)) = stack.pop() {
+        if depth >= limit {
+            return true;
+        }
+        stack.extend(
+            node.children()
+                .filter(roxmltree::Node::is_element)
+                .map(|c| (c, depth + 1)),
+        );
     }
+    false
 }
 
 /// Byte ke-`i` dari `s` (0 bila lewat ujung).
@@ -169,6 +180,8 @@ pub enum SymbolError {
     /// mentah sekali dan mengabaikan `ATTLIST`). Tidak tercapai lewat `CustomIcon.validate` (`sanitize_svg` membuang
     /// DOCTYPE), hanya lewat baris yang ditulis tanpa validate.
     InternalDtd,
+    /// Pohon lebih dalam dari [`MAX_DEPTH`] (`RecursionError` dari `_serialize_xml` upstream).
+    Recursion,
 }
 
 impl std::fmt::Display for SymbolError {
@@ -176,6 +189,7 @@ impl std::fmt::Display for SymbolError {
         match self {
             Self::Parse(e) => write!(f, "ParseError: {e}"),
             Self::InternalDtd => f.write_str("Custom Icon SVG dengan subset DTD internal"),
+            Self::Recursion => f.write_str("RecursionError: maximum recursion depth exceeded"),
         }
     }
 }
@@ -195,6 +209,11 @@ pub fn to_symbol(icon_name: &str, svg: &str) -> Result<String, SymbolError> {
     let doc = roxmltree::Document::parse_with_options(svg, options)
         .map_err(|e| SymbolError::Parse(e.to_string()))?;
     let root = doc.root_element();
+    // `ElementTree.tostring` -> `_serialize_xml` rekursif: pohon terlalu dalam -> `RecursionError` (sesudah parse,
+    // sebelum serialisasi, seperti urutan upstream).
+    if depth_reaches(root, MAX_DEPTH) {
+        return Err(SymbolError::Recursion);
+    }
     // `{key: value for key, value in root.attrib.items() if key not in DROPPED_ATTRIBUTES}`, lalu `set("id")` dan
     // `set("stroke", "none")` bila `stroke` tidak ada (key dict = nama tanpa namespace).
     let mut attrib: Vec<(QName, String)> = attributes(root)
@@ -205,41 +224,45 @@ pub fn to_symbol(icon_name: &str, svg: &str) -> Result<String, SymbolError> {
     if !attrib.iter().any(|(k, _)| k.is_plain("stroke")) {
         attrib.push((QName::plain("stroke"), "none".into()));
     }
-    let (text, children) = content(root);
-    let symbol = Element {
-        tag: "symbol".into(),
-        attrib,
-        text,
-        children,
-        tail: String::new(),
-    };
-    Ok(tostring(&symbol))
+    // `symbol.extend(root)` + `symbol.text = root.text` + `strip_namespaces`: anak dan teks `<svg>` dipindah ke
+    // `<symbol>` dengan tag nama lokal.
+    Ok(tostring(&attrib, root))
 }
 
-/// `ElementTree._namespaces`: prefix per URI dalam urutan kemunculan (tag lalu atribut, urutan dokumen).
-fn namespaces(root: &Element) -> Vec<(String, String)> {
-    fn walk(el: &Element, out: &mut Vec<(String, String)>) {
+/// `ElementTree._namespaces`: prefix per URI dalam urutan kemunculan (tag lalu atribut, urutan dokumen `iter()`).
+/// `root_attrib` = atribut `<symbol>`; elemen lain dibaca dari pohon `root` (iteratif, `descendants`).
+fn namespaces(
+    root_attrib: &[(QName, String)],
+    root: roxmltree::Node<'_, '_>,
+) -> Vec<(String, String)> {
+    fn add(k: &QName, out: &mut Vec<(String, String)>) {
         // Tag sudah tanpa namespace (`strip_namespaces`); hanya atribut yang bisa bernamespace.
-        for (k, _) in &el.attrib {
-            let Some(uri) = &k.ns else { continue };
-            if out.iter().any(|(u, _)| u == uri) {
-                continue;
-            }
-            let prefix = NAMESPACE_MAP
-                .iter()
-                .find(|(u, _)| u == uri)
-                .map_or_else(|| format!("ns{}", out.len()), |(_, p)| (*p).to_owned());
-            // `if prefix != "xml": namespaces[uri] = prefix` (xml tidak dihitung dan tidak dideklarasikan).
-            if prefix != "xml" {
-                out.push((uri.clone(), prefix));
-            }
+        let Some(uri) = &k.ns else { return };
+        if out.iter().any(|(u, _)| u == uri) {
+            return;
         }
-        for c in &el.children {
-            walk(c, out);
+        let prefix = NAMESPACE_MAP
+            .iter()
+            .find(|(u, _)| u == uri)
+            .map_or_else(|| format!("ns{}", out.len()), |(_, p)| (*p).to_owned());
+        // `if prefix != "xml": namespaces[uri] = prefix` (xml tidak dihitung dan tidak dideklarasikan).
+        if prefix != "xml" {
+            out.push((uri.clone(), prefix));
         }
     }
     let mut out = Vec::new();
-    walk(root, &mut out);
+    for (k, _) in root_attrib {
+        add(k, &mut out);
+    }
+    for node in root
+        .descendants()
+        .skip(1)
+        .filter(roxmltree::Node::is_element)
+    {
+        for (k, _) in attributes(node) {
+            add(&k, &mut out);
+        }
+    }
     out
 }
 
@@ -279,17 +302,55 @@ fn escape_attrib(text: &str) -> String {
         .replace('\t', "&#09;")
 }
 
-/// `ElementTree.tostring(elem, encoding="unicode")` (`short_empty_elements=True`, tanpa deklarasi XML).
-fn tostring(root: &Element) -> String {
-    let ns = namespaces(root);
+/// Langkah serialisasi iteratif: buka elemen (tag, atribut, teks, lalu anak) atau tulis teks jadi (tag penutup,
+/// `tail`).
+enum Work<'a, 'i> {
+    Open(roxmltree::Node<'a, 'i>),
+    Raw(String),
+}
+
+/// `ElementTree.tostring(symbol, encoding="unicode")` (`short_empty_elements=True`, tanpa deklarasi XML) untuk
+/// `<symbol>` beratribut `root_attrib` dengan teks dan anak `root`. Urutan keluaran sama dengan `_serialize_xml`
+/// rekursif, tetapi memakai stack eksplisit.
+fn tostring(root_attrib: &[(QName, String)], root: roxmltree::Node<'_, '_>) -> String {
+    let ns = namespaces(root_attrib, root);
     let mut out = String::new();
-    serialize(&mut out, root, &ns, true);
+    let mut stack: Vec<Work<'_, '_>> = Vec::new();
+    open(&mut out, &mut stack, "symbol", root_attrib, root, &ns, true);
+    while let Some(work) = stack.pop() {
+        match work {
+            Work::Raw(s) => out.push_str(&s),
+            Work::Open(node) => {
+                let attrib = attributes(node);
+                open(
+                    &mut out,
+                    &mut stack,
+                    node.tag_name().name(),
+                    &attrib,
+                    node,
+                    &ns,
+                    false,
+                );
+            }
+        }
+    }
     out
 }
 
-fn serialize(out: &mut String, el: &Element, ns: &[(String, String)], is_root: bool) {
+/// Satu tingkat `_serialize_xml`: tag pembuka (deklarasi `xmlns:<prefix>` hanya di akar, urut prefix), atribut,
+/// ` />` bila tanpa teks dan anak, selain itu teks lalu anak (masing-masing diikuti `tail`) dan tag penutup lewat
+/// `stack`.
+fn open<'a, 'i>(
+    out: &mut String,
+    stack: &mut Vec<Work<'a, 'i>>,
+    tag: &str,
+    attrib: &[(QName, String)],
+    node: roxmltree::Node<'a, 'i>,
+    ns: &[(String, String)],
+    is_root: bool,
+) {
     out.push('<');
-    out.push_str(&el.tag);
+    out.push_str(tag);
     if is_root {
         let mut decls: Vec<&(String, String)> = ns.iter().collect();
         decls.sort_by(|a, b| a.1.cmp(&b.1));
@@ -297,22 +358,21 @@ fn serialize(out: &mut String, el: &Element, ns: &[(String, String)], is_root: b
             out.push_str(&format!(" xmlns:{prefix}=\"{}\"", escape_attrib(uri)));
         }
     }
-    for (k, v) in &el.attrib {
+    for (k, v) in attrib {
         out.push_str(&format!(" {}=\"{}\"", qname(k, ns), escape_attrib(v)));
     }
-    if el.text.is_empty() && el.children.is_empty() {
+    let (text, children) = content(node);
+    if text.is_empty() && children.is_empty() {
         out.push_str(" />");
-    } else {
-        out.push('>');
-        out.push_str(&escape_cdata(&el.text));
-        for c in &el.children {
-            serialize(out, c, ns, false);
-        }
-        out.push_str("</");
-        out.push_str(&el.tag);
-        out.push('>');
+        return;
     }
-    out.push_str(&escape_cdata(&el.tail));
+    out.push('>');
+    out.push_str(&escape_cdata(&text));
+    stack.push(Work::Raw(format!("</{tag}>")));
+    for (child, tail) in children.into_iter().rev() {
+        stack.push(Work::Raw(escape_cdata(&tail)));
+        stack.push(Work::Open(child));
+    }
 }
 
 /// `get_symbols()`: `{"name": icon_name, "symbol": to_symbol(icon_name, svg)}` untuk setiap Custom Icon dari
@@ -336,7 +396,9 @@ pub async fn get_symbols(ctx: &mut Ctx) -> FrappeResult<Vec<Json>> {
             Err(SymbolError::InternalDtd) => {
                 return Err(ctx.not_implemented(SymbolError::InternalDtd));
             }
-            Err(e @ SymbolError::Parse(_)) => return Err(FrappeError::internal(e.to_string())),
+            Err(e @ (SymbolError::Parse(_) | SymbolError::Recursion)) => {
+                return Err(FrappeError::internal(e.to_string()));
+            }
         };
         out.push(json!({"name": name, "symbol": symbol}));
     }
@@ -361,6 +423,7 @@ mod tests {
             match (c.get("symbol").and_then(Json::as_str), to_symbol(name, svg)) {
                 (Some(want), Ok(got)) if got == want => {}
                 (None, Err(SymbolError::Parse(_))) if c["error"] == json!("ParseError") => {}
+                (None, Err(SymbolError::Recursion)) if c["error"] == json!("RecursionError") => {}
                 // Golden tetap direkam untuk subset DTD internal; Karat menolaknya (S-BOOT-30).
                 (_, Err(SymbolError::InternalDtd)) => dtd.push(name),
                 (want, got) => failures.push(format!("{name}: golden {want:?}, Karat {got:?}")),
@@ -407,37 +470,48 @@ mod tests {
 
     #[test]
     fn prefix_namespace_berurutan() {
-        let el = Element {
-            tag: "symbol".into(),
-            attrib: vec![
-                (
-                    QName {
-                        ns: Some("urn:a".into()),
-                        local: "x".into(),
-                    },
-                    "1".into(),
-                ),
-                (
-                    QName {
-                        ns: Some("http://www.w3.org/XML/1998/namespace".into()),
-                        local: "space".into(),
-                    },
-                    "preserve".into(),
-                ),
-                (
-                    QName {
-                        ns: Some("urn:b".into()),
-                        local: "y".into(),
-                    },
-                    "\"2\"\n".into(),
-                ),
-            ],
-            ..Element::default()
-        };
+        // Prefix `ns<N>` per URI dalam urutan kemunculan, `xml` tidak dideklarasikan, deklarasi urut prefix di akar,
+        // escape atribut `_escape_attrib`.
+        let svg = "<svg xmlns:b=\"urn:b\" xmlns:a=\"urn:a\" a:x=\"1\" xml:space=\"preserve\"><g b:y=\"&quot;2&quot;&#10;\" \
+                   a:z=\"3\"/></svg>";
         assert_eq!(
-            tostring(&el),
-            "<symbol xmlns:ns0=\"urn:a\" xmlns:ns1=\"urn:b\" ns0:x=\"1\" xml:space=\"preserve\" \
-             ns1:y=\"&quot;2&quot;&#10;\" />"
+            to_symbol("t", svg).unwrap(),
+            "<symbol xmlns:ns0=\"urn:a\" xmlns:ns1=\"urn:b\" ns0:x=\"1\" xml:space=\"preserve\" id=\"icon-t\" \
+             stroke=\"none\"><g ns1:y=\"&quot;2&quot;&#10;\" ns0:z=\"3\" /></symbol>"
+        );
+    }
+
+    fn nested(depth: usize) -> String {
+        format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\">{}{}</svg>",
+            "<g>a".repeat(depth),
+            "</g>b".repeat(depth)
+        )
+    }
+
+    /// Review G2 A-1: pohon sedalam apa pun tidak menghabiskan stack (dulu `content`/`serialize` rekursif membuat
+    /// proses abort). Dijalankan di thread ber-stack 256 KiB: penolakan `RecursionError` terjadi tanpa rekursi.
+    #[test]
+    fn bersarang_sangat_dalam_ditolak_tanpa_rekursi() {
+        let handle = std::thread::Builder::new()
+            .stack_size(256 << 10)
+            .spawn(|| {
+                let deep = to_symbol("t", &nested(100_000));
+                // Tepat di bawah ambang: diserialisasi iteratif, juga di stack kecil.
+                let below = to_symbol("t", &nested(MAX_DEPTH - 2)).map(|s| s.len());
+                (deep, below)
+            })
+            .unwrap();
+        let (deep, below) = handle.join().unwrap();
+        assert_eq!(deep, Err(SymbolError::Recursion));
+        assert!(
+            below.as_ref().is_ok_and(|n| *n > 4 * MAX_DEPTH),
+            "{below:?}"
+        );
+        // Akar + MAX_DEPTH - 1 tingkat `<g>` = kedalaman MAX_DEPTH: ditolak.
+        assert_eq!(
+            to_symbol("t", &nested(MAX_DEPTH - 1)),
+            Err(SymbolError::Recursion)
         );
     }
 }

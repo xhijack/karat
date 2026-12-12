@@ -617,7 +617,31 @@ async fn custom_icons_dari_db() {
     .unwrap();
     let err = boot::custom_icon::get_symbols(&mut ctx).await.unwrap_err();
     assert_eq!(err.exc, ExcType::NotImplementedError);
+    // Review G2 A-1: SVG bersarang 5000 tingkat (lolos `CustomIcon.validate` upstream) dulu membuat proses abort
+    // (stack overflow). Kini `RecursionError` seperti `_serialize_xml` upstream, dibungkus `www/desk.py:get_context`
+    // menjadi `SessionBootFailed` per request; request berikutnya di proses yang sama tetap jalan.
+    let deep = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\">{}{}</svg>",
+        "<g>".repeat(5000),
+        "</g>".repeat(5000)
+    );
+    karat_db::execute(
+        &mut ctx.db,
+        "UPDATE `tabCustom Icon` SET `svg` = ? WHERE `name` = 'kt4-icon-plain'",
+        &[Value::Str(deep)],
+    )
+    .await
+    .unwrap();
+    let err = boot::custom_icon::get_symbols(&mut ctx).await.unwrap_err();
+    assert_ne!(err.exc, ExcType::NotImplementedError);
+    assert!(err.message.contains("RecursionError"), "{err}");
+    let err = karat_desk::www::desk::session_boot(&mut ctx)
+        .await
+        .unwrap_err();
+    assert_eq!(err.exc, ExcType::SessionBootFailed);
     ctx.db.rollback_and_chain().await.unwrap();
+    let symbols = boot::custom_icon::get_symbols(&mut ctx).await.unwrap();
+    assert_eq!(symbols.len(), 2);
 }
 
 /// `boot.py:get_link_settings` sama dengan hasil fungsi upstream di oracle per user (dihitung read-only lewat Python
