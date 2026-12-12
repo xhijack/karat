@@ -4,6 +4,7 @@
 // Tanpa error console, tanpa pageerror, tanpa respons >= 500. Tidak membuka workspace (M4-D4 b) dan tidak membuat
 // dokumen, jadi aman untuk oracle hidup.
 import { expect, test, type Page, type Response } from "@playwright/test";
+import { logout } from "./helpers";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 declare const frappe: any;
@@ -42,6 +43,13 @@ async function userMenu(page: Page, item: string) {
   await page.locator(".dropdown-navbar-user").first().click();
   await page.getByRole("menuitem", { name: item, exact: true }).click();
 }
+
+// Tes berakhir dalam sesi login kedua (redirect-to); sesi itu ditutup di afterEach dengan POST logout bertoken CSRF,
+// juga sesudah tes yang gagal (K-G2-2: tanpa ini setiap run meninggalkan satu baris tabSessions user_limited di
+// oracle hidup, teramati G2 dengan --repeat-each=3).
+test.afterEach(async ({ page }) => {
+  await logout(page);
+});
 
 test("user_limited: login, Reload, Logout, login ulang dengan redirect-to, /me", { tag: "@M4" }, async ({ page }) => {
   const errors = watch(page);
