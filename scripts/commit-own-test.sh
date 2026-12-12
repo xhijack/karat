@@ -9,6 +9,7 @@
 # docs/m4/owners.tsv, nama tahap M4 (S5a, S018, B0, G<n>-fix) diterima dan nama tidak sah ditolak, pengecualian `!`,
 # tahap tanpa baris sendiri ditolak, serta tabel M3 lewat COMMIT_OWN_OWNERS. Kasus 9 membaca salinan tabel nyata
 # docs/m4/owners.tsv (gelombang 2: G1-fix tanpa baris G1, pengecualian G1-fix = pola tahap gelombang 2, G2 `*`).
+# Kasus 10 dan 11 (review G1 A-1, A-2): path non-ASCII/ber-kutip dan baris atribusi yang dulu lolos.
 set -euo pipefail
 
 src_dir=$(cd "$(dirname "$0")" && pwd)
@@ -321,6 +322,73 @@ check "tabel nyata: pengecualian G1-fix tidak menyentuh file bersama" test -z "$
     <(printf '%s\n' "$fix_excludes") <(awk -F'\t' '$1 == "*" { print $2 }' "$real" | sort))"
 rm -rf crates zz docs/m4/owners-real.tsv docs/m4/review-g1.md docs/stubs.md
 check "working tree bersih setelah kasus 9" test -z "$(git status --short)"
+
+# 10. Path non-ASCII dan ber-`"` (review G1 A-1): git mengutipnya (core.quotePath) tanpa -z, sehingga pengecualian `!`
+#     dulu meleset untuk tahap ber-`*` (fail-open) dan tahap tanpa `*` menolak path miliknya (fail-closed).
+printf '%s\t%s\t%s\n' \
+    S9 '*' 'tahap ber-bintang' \
+    S9 '!other/boot/*' 'milik S10' \
+    S10 'other/*' 'milik S10' \
+    >docs/m4/owners-quote.tsv
+qt=docs/m4/owners-quote.tsv
+git add -- "$qt"
+git commit -q -m "tabel uji kutip" -- "$qt"
+mkdir -p other/boot
+echo b >other/boot/b.txt
+echo e >"other/boot/é.txt"
+echo q >'other/boot/q"x.txt'
+echo u >"other/ü.txt"
+check "kutip: core.quotePath aktif di repo uji (path ber-kutip tanpa -z)" \
+    bash -c 'git add -N -- "other/boot/é.txt" && git diff --name-only -- other/boot | grep -q "^\"" ; rc=$?; git reset -q -- "other/boot/é.txt"; exit $rc'
+rejected_q() { # rejected_q <tahap> <path>: ditolak dengan pesan kepemilikan, tabel uji kutip
+    local out
+    if out=$(COMMIT_OWN_OWNERS=$qt "$co" -s "$1" -m "$msg" --dry-run -- "$2" 2>&1); then return 1; fi
+    [[ $out == *"di luar kepemilikan $1"* ]] || { echo "     pesan: $out"; return 1; }
+}
+check "kutip: S9 menolak other/boot/b.txt (pengecualian !, ASCII)" rejected_q S9 other/boot/b.txt
+check "kutip: S9 menolak other/boot/é.txt (pengecualian !, non-ASCII)" rejected_q S9 "other/boot/é.txt"
+check "kutip: S9 menolak other/boot/q\"x.txt (pengecualian !, tanda kutip)" rejected_q S9 'other/boot/q"x.txt'
+check "kutip: S9 menolak direktori other/boot berisi nama non-ASCII" rejected_q S9 other/boot
+check "kutip: S10 menerima other/ü.txt miliknya (tanpa pola *)" \
+    bash -c 'COMMIT_OWN_OWNERS=$1 "$2" -s S10 -m "$3" --dry-run -- "other/ü.txt" >/dev/null 2>&1' _ "$qt" "$co" "$msg"
+base=$(git rev-parse HEAD)
+check "kutip: S10 commit nyata other/ü.txt dan other/boot/é.txt" \
+    env COMMIT_OWN_OWNERS=$qt "$co" -s S10 -m "$msg" -- "other/ü.txt" "other/boot/é.txt" >/dev/null
+check "kutip: commit S10 memuat path mentah" test "$(git -c core.quotePath=false show --name-only --format= HEAD | sort | tr '\n' '|')" \
+    = "other/boot/é.txt|other/ü.txt|"
+check "kutip: index utama selaras untuk path non-ASCII" test -z "$(git status --porcelain -- "other/ü.txt" "other/boot/é.txt")"
+# --patch dengan path non-ASCII: kepemilikan dibaca dari path mentah numstat -z.
+echo e2 >"other/boot/é.txt"
+git diff -- "other/boot/é.txt" >"$work/kutip.patch"
+check "kutip: patch S9 ke other/boot/é.txt ditolak" bash -c \
+    'out=$(COMMIT_OWN_OWNERS=$1 "$2" -s S9 -m "$3" --patch "$4" 2>&1); [[ $? -ne 0 && $out == *"di luar kepemilikan S9"* ]]' \
+    _ "$qt" "$co" "$msg" "$work/kutip.patch"
+check "kutip: patch S10 ke other/boot/é.txt diterima (dry-run)" bash -c \
+    'COMMIT_OWN_OWNERS=$1 "$2" -s S10 -m "$3" --dry-run --patch "$4" >/dev/null 2>&1' _ "$qt" "$co" "$msg" "$work/kutip.patch"
+git checkout -q -- "other/boot/é.txt"
+rm -f other/boot/b.txt 'other/boot/q"x.txt'
+check "working tree bersih setelah kasus 10" test -z "$(git status --short)"
+
+# 11. Baris atribusi yang dulu lolos (review G1 A-2) dan kontrol yang harus diterima.
+echo atribusi >a/x.txt
+attrib_rejected() { # attrib_rejected <isi-pesan-printf>
+    printf "$1" >"$work/attr.txt"
+    ! "$co" -s S1 -m "$work/attr.txt" --dry-run -- a/x.txt >/dev/null 2>&1
+}
+check "atribusi: baris PR ber-emoji ditolak" \
+    attrib_rejected 'uji\n\n\xf0\x9f\xa4\x96 Generated with [Claude Code](https://claude.com/claude-code)\n'
+check "atribusi: generated with claude di tengah baris ditolak" attrib_rejected 'uji\n\nbadan ini generated with claude\n'
+check "atribusi: trailer co-author dengan spasi sebelum titik dua ditolak" attrib_rejected 'uji\n\nCo-Authored-By : Claude <c@x>\n'
+check "atribusi: trailer co-author dengan tab sebelum titik dua ditolak" attrib_rejected 'uji\n\nco-authored-by\t: X <x@y>\n'
+check "atribusi: bentuk kanonis tetap ditolak" attrib_rejected 'uji\n\nCo-Authored-By: X <x@y>\n'
+check "kontrol: pesan dengan 'golden generated with Python' diterima" \
+    bash -c 'printf "uji\n\ngolden generated with Python ElementTree\n" >"$1"; "$2" -s S1 -m "$1" --dry-run -- a/x.txt >/dev/null 2>&1' \
+    _ "$work/attr.txt" "$co"
+check "kontrol: pesan yang menyebut co-author tanpa titik dua diterima" \
+    bash -c 'printf "uji\n\ntrailer co-author ditolak\n" >"$1"; "$2" -s S1 -m "$1" --dry-run -- a/x.txt >/dev/null 2>&1' \
+    _ "$work/attr.txt" "$co"
+git checkout -q -- a/x.txt
+check "working tree bersih setelah kasus 11" test -z "$(git status --short)"
 
 echo "commit-own-test: $pass lulus, $fail gagal (repo: $repo)"
 ((fail == 0))

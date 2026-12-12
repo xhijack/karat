@@ -109,8 +109,15 @@ git_dir=$(git rev-parse --absolute-git-dir)
 [[ -f $msg_file ]] || die "file pesan tidak ada: $msg_file"
 msg_file=$(realpath "$msg_file")
 [[ -n $(grep -v '^[[:space:]]*#' "$msg_file" | tr -d '[:space:]') ]] || die "pesan commit kosong"
-# Plan bagian 8: tanpa baris atribusi alat/AI.
-if grep -Eqi '^[[:space:]]*(co-authored-by:|generated with)|noreply@anthropic\.com' "$msg_file"; then
+# Plan bagian 8: tanpa baris atribusi alat/AI. Tidak berjangkar di awal teks (review G1 A-2): baris PR kanonis diawali
+# emoji, dan `git interpret-trailers` membaca `Co-Authored-By : X` (spasi sebelum titik dua) sebagai trailer.
+# - "generated with" didahului hanya karakter non-alfanumerik (emoji, tanda baca, spasi) di awal baris, atau diikuti
+#   "[claude"/"claude" di mana saja;
+# - kunci trailer co-author dengan spasi sebelum titik dua;
+# - alamat noreply Anthropic.
+attrib_re='^[^[:alnum:]]*generated with|generated with[[:space:]]*\[?claude|co-authored-by[[:space:]]*:|noreply@anthropic\.com'
+if grep -Eqi -- "$attrib_re" "$msg_file" ||
+    git interpret-trailers --parse <"$msg_file" 2>/dev/null | grep -Eqi '^co-authored-by[[:space:]]*:'; then
     die "pesan memuat baris atribusi (Co-Authored-By/Generated with); hapus dulu"
 fi
 
@@ -118,7 +125,22 @@ fi
 patch_paths=()
 for pf in "${patches[@]}"; do
     [[ -f $pf ]] || die "patch tidak ada: $pf"
-    mapfile -t pp < <(git apply --numstat "$pf" | cut -f3-) || die "patch tidak sah: $pf"
+    # -z: path apa adanya, tanpa kutip core.quotePath (review G1 A-1). Rekaman: "tambah<TAB>hapus<TAB>path\0", atau
+    # untuk rename "tambah<TAB>hapus<TAB>\0asal\0tujuan\0" (kedua path diperiksa).
+    numstat=$(mktemp "${TMPDIR:-/tmp}/commit-own-numstat.XXXXXX")
+    git apply -z --numstat "$pf" >"$numstat" || { rm -f "$numstat"; die "patch tidak sah: $pf"; }
+    mapfile -d '' -t recs <"$numstat"
+    rm -f "$numstat"
+    pp=()
+    for rec in "${recs[@]}"; do
+        if [[ $rec == *$'\t'*$'\t'* ]]; then
+            rest=${rec#*$'\t'}
+            rest=${rest#*$'\t'}
+            [[ -n $rest ]] && pp+=("$rest")
+        else
+            pp+=("$rec")
+        fi
+    done
     ((${#pp[@]})) || die "patch kosong: $pf"
     patch_paths+=("${pp[@]}")
 done
@@ -191,14 +213,16 @@ while :; do
     done
     TREE=$(GIT_INDEX_FILE=$tmp_index git write-tree)
 
-    mapfile -t changed < <(git diff-tree -r --no-renames --name-only "$OLD" "$TREE")
+    # -z: path mentah. Tanpa -z git mengutip path non-ASCII atau ber-`"` (core.quotePath), sehingga pengecualian `!`
+    # tidak cocok sementara pola `*` tetap cocok (review G1 A-1, fail-open).
+    mapfile -d '' -t changed < <(git diff-tree -z -r --no-renames --name-only "$OLD" "$TREE")
     ((${#changed[@]})) || die "tidak ada perubahan pada path yang disebut"
 
     # Subset pathspec: diff yang dibatasi pathspec harus sama dengan diff penuh.
-    mapfile -t in_spec < <(git diff-tree -r --no-renames --name-only "$OLD" "$TREE" -- "${spec[@]}")
+    mapfile -d '' -t in_spec < <(git diff-tree -z -r --no-renames --name-only "$OLD" "$TREE" -- "${spec[@]}")
     if [[ ${#in_spec[@]} -ne ${#changed[@]} ]]; then
-        die "perubahan di luar pathspec: $(comm -23 <(printf '%s\n' "${changed[@]}" | sort) \
-            <(printf '%s\n' "${in_spec[@]}" | sort) | tr '\n' ' ')"
+        die "perubahan di luar pathspec: $(comm -z -23 <(printf '%s\0' "${changed[@]}" | sort -z) \
+            <(printf '%s\0' "${in_spec[@]}" | sort -z) | tr '\0' ' ')"
     fi
 
     # Subset kepemilikan tahap.
