@@ -617,4 +617,122 @@ mod tests {
         assert_eq!(ok.get("name"), Some(&json!(5)));
         assert_eq!(ok.get("doc"), Some(&json!({"x": 1})));
     }
+
+    /// Ctx DB pribadi (`KARAT_TEST_SITES`) sebagai Administrator.
+    async fn db_ctx() -> Option<Ctx> {
+        let sites = std::env::var("KARAT_TEST_SITES").ok()?;
+        let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
+        let site = sites.get("karat.localhost").await.unwrap();
+        let ss = karat_db::singles::get_detached(&site, "System Settings")
+            .await
+            .unwrap();
+        let mut ctx = Ctx::new(
+            site,
+            karat_core::RequestHead::for_test("GET", "/api/method/x", &[]),
+            std::sync::Arc::new(karat_core::SystemClock),
+            ss,
+        );
+        ctx.set_user("Administrator", Some("System User".into()));
+        Some(ctx)
+    }
+
+    /// `load.py:add_comments` (141-175) atas Comment sintetis di transaksi yang di-rollback: setiap tipe masuk list
+    /// lognya dengan urutan `creation desc` dan kolom `name, creation, content, owner, comment_type, published`;
+    /// tipe di luar `match` (Created, Bot) dan `comment_type` NULL tidak masuk; tipe `Comment` dijawab D-4.
+    #[tokio::test]
+    async fn add_comments_per_tipe_db() {
+        let Some(mut ctx) = db_ctx().await else {
+            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            return;
+        };
+        let types = [
+            Some("Info"),
+            Some("Edit"),
+            Some("Label"),
+            Some("Like"),
+            Some("Workflow"),
+            Some("Unshared"),
+            Some("Assignment Completed"),
+            Some("Attachment Removed"),
+            Some("Info"),
+            Some("Created"),
+            Some("Bot"),
+            None,
+        ];
+        for (i, t) in types.iter().enumerate() {
+            karat_db::sql(
+                &mut ctx.db,
+                "INSERT INTO `tabComment` (`name`, `creation`, `modified`, `owner`, `comment_type`, \
+                 `reference_doctype`, `reference_name`, `content`, `published`) \
+                 VALUES (?, ?, ?, 'Administrator', ?, 'KT Simple', 'kt-simple-seed-1', ?, 0)",
+                &[
+                    Value::from(format!("s13-ac-{i:02}")),
+                    Value::from(format!("2031-01-01 00:00:{i:02}.000000")),
+                    Value::from(format!("2031-01-01 00:00:{i:02}.000000")),
+                    t.map_or(Value::Null, Value::from),
+                    Value::from(format!("isi {i}")),
+                ],
+            )
+            .await
+            .unwrap();
+        }
+        let mut doc = Document::new("KT Simple");
+        doc.set("name", "kt-simple-seed-1");
+        let mut d = Map::new();
+        add_comments(&mut ctx, &doc, &mut d).await.unwrap();
+        let names = |key: &str| -> Vec<String> {
+            d[key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r["name"].as_str().unwrap().to_owned())
+                .filter(|n| n.starts_with("s13-ac-"))
+                .collect()
+        };
+        assert_eq!(
+            d.keys().collect::<Vec<_>>(),
+            LOG_KEYS.iter().collect::<Vec<_>>()
+        );
+        assert_eq!(names("comments"), Vec::<String>::new());
+        assert_eq!(
+            names("info_logs"),
+            ["s13-ac-08", "s13-ac-02", "s13-ac-01", "s13-ac-00"]
+        );
+        assert_eq!(names("like_logs"), ["s13-ac-03"]);
+        assert_eq!(names("workflow_logs"), ["s13-ac-04"]);
+        assert_eq!(names("share_logs"), ["s13-ac-05"]);
+        assert_eq!(names("assignment_logs"), ["s13-ac-06"]);
+        assert_eq!(names("attachment_logs"), ["s13-ac-07"]);
+        let row = d["info_logs"][0].as_object().unwrap();
+        assert_eq!(
+            row.keys().collect::<Vec<_>>(),
+            [
+                "name",
+                "creation",
+                "content",
+                "owner",
+                "comment_type",
+                "published"
+            ]
+        );
+        assert_eq!(row["content"], json!("isi 8"));
+        // Comment tipe `Comment` (markdown) tetap D-4 S-DOC-10.
+        karat_db::sql(
+            &mut ctx.db,
+            "INSERT INTO `tabComment` (`name`, `creation`, `modified`, `comment_type`, `reference_doctype`, \
+             `reference_name`) VALUES ('s13-ac-md', NOW(6), NOW(6), 'Comment', 'KT Simple', 'kt-simple-seed-1')",
+            &[],
+        )
+        .await
+        .unwrap();
+        let e = add_comments(&mut ctx, &doc, &mut Map::new())
+            .await
+            .unwrap_err();
+        assert_eq!(e.exc, ExcType::NotImplementedError);
+        assert_eq!(
+            e.message,
+            "Karat M1: docinfo.comments tipe Comment (markdown)"
+        );
+        ctx.db.rollback_and_chain().await.unwrap();
+    }
 }
