@@ -1185,6 +1185,28 @@ fn file_name_pair(file_ctx: bool, key: Option<&str>, x: &str, y: &str) -> bool {
     file_ctx && key == Some("name") && x != y && hex10(x) && hex10(y) && (digits(x) != digits(y))
 }
 
+/// Nilai parameter `fid` di URL dalam teks (`?fid=` atau `&fid=`, lalu `[0-9a-z]+`): `core/doctype/file/file.py:
+/// File.unique_url` = `quote(file_url) + "?" + urlencode({"fid": self.name})` untuk berkas privat. Nama File
+/// `generate_hash(length=10)` seluruhnya angka (±0,9% per File) yang hanya muncul di sini dipasangkan lewat
+/// [`file_name_pair`] (gladi resik G4 `20261212T182029Z`: `write/file/text_editor_dataurl` langkah 3, oracle
+/// `?fid=3943672559`).
+fn fid_values(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = s;
+    while let Some(i) = rest.find("fid=") {
+        let before = rest[..i].chars().next_back();
+        let tail = &rest[i + 4..];
+        let end = tail
+            .find(|c: char| !(c.is_ascii_digit() || c.is_ascii_lowercase()))
+            .unwrap_or(tail.len());
+        if matches!(before, Some('?' | '&')) && end > 0 {
+            out.push(&tail[..end]);
+        }
+        rest = &tail[end..];
+    }
+    out
+}
+
 /// Bukti `w` di sisinya sendiri untuk pemasangan: sudah dikenali, atau awalan waktunya cocok dengan jendela.
 fn evident(rule: &HashRule<'_>, w: &str) -> bool {
     rule.is_hash(w) || rule.timed(w)
@@ -1208,6 +1230,17 @@ fn pair_walk(
             out.1.insert(y.clone());
         }
         (Value::String(x), Value::String(y)) if x != y => {
+            // `File.unique_url` (`file_url?fid=<nama File>`) di teks, mis. HTML Text Editor sesudah
+            // `extract_images_from_html`: nama File di sana muncul sebelum objek File-nya terlihat.
+            let (fx, fy) = (fid_values(x), fid_values(y));
+            if fx.len() == fy.len() {
+                for (s, t) in fx.into_iter().zip(fy) {
+                    if file_name_pair(true, Some("name"), s, t) {
+                        out.0.insert(s.to_owned());
+                        out.1.insert(t.to_owned());
+                    }
+                }
+            }
             let tx: Vec<&str> = p.token.find_iter(x).map(|m| m.as_str()).collect();
             let ty: Vec<&str> = p.token.find_iter(y).map(|m| m.as_str()).collect();
             if tx.len() != ty.len() {
@@ -2200,6 +2233,53 @@ mod tests {
         let (a, b) = pair.step(
             (200, &row("File", "1765180000"), None),
             (200, &row("File", "1765180001"), None),
+        );
+        assert_ne!(a["body"], b["body"]);
+    }
+
+    /// Gladi resik G4 (`20261212T182029Z`, `write/file/text_editor_dataurl` langkah 3): nama File seluruhnya angka di
+    /// `File.unique_url` (`?fid=`) di teks HTML, sebelum objek File-nya terlihat, dipasangkan dengan 10 hex berhuruf
+    /// sisi lain dan tetap tersamar di langkah berikutnya. Parameter lain dan dua angka tetap literal.
+    #[test]
+    fn nama_file_seluruhnya_angka_di_fid_teks() {
+        assert_eq!(
+            fid_values(
+                "<img src=\"/private/files/a.png?fid=3943672559\"><a href=\"/x?a=1&fid=trr65imahm\">"
+            ),
+            vec!["3943672559", "trr65imahm"]
+        );
+        assert!(fid_values("nofid=1234567890 pfid=0a1b2c3d4e ?fid=").is_empty());
+        let notes = |fid: &str| {
+            json!({"data": {"notes": format!("<p>a <img src=\"/private/files/e2e-te2.png?fid={fid}\"> b</p>")}})
+                .to_string()
+        };
+        let mut pair = Pair::new();
+        let (a, b) = pair.step(
+            (200, &notes("3943672559"), None),
+            (200, &notes("a733dc4884"), None),
+        );
+        assert_eq!(a["body"], b["body"]);
+        assert_eq!(pair.sa.raw_of("<H1>"), Some("3943672559"));
+        let (a, b) = pair.step(
+            (200, &file_upload("3943672559"), None),
+            (200, &file_upload("a733dc4884"), None),
+        );
+        assert_eq!(a["body"], b["body"]);
+        // Parameter selain fid: literal.
+        let other = |v: &str| {
+            json!({"data": {"notes": format!("<img src=\"/files/a.png?v={v}\">")}}).to_string()
+        };
+        let mut pair = Pair::new();
+        let (a, b) = pair.step(
+            (200, &other("3943672559"), None),
+            (200, &other("a733dc4884"), None),
+        );
+        assert_ne!(a["body"], b["body"]);
+        // Dua angka: literal.
+        let mut pair = Pair::new();
+        let (a, b) = pair.step(
+            (200, &notes("3943672559"), None),
+            (200, &notes("3943672558"), None),
         );
         assert_ne!(a["body"], b["body"]);
     }
