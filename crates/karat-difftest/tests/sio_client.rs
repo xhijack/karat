@@ -28,6 +28,8 @@ struct Mode {
     require_cookie: bool,
     /// `pingInterval` (ms): GET tanpa data menunggu selama ini lalu dijawab ping `2`.
     ping_interval_ms: u64,
+    /// Pemicu juga mengirim `doc_update` ganda yang terlambat sekian ms (K-G2-10: event ekstra terlambat).
+    late_dup_ms: Option<u64>,
 }
 
 #[derive(Default)]
@@ -148,6 +150,20 @@ fn immediate(shared: &Shared, req: &Req, mode: Mode) -> Option<(u16, String)> {
                     "42{NS},[\"progress\",{{\"description\":\"e2e-1\"}}]"
                 ));
             }
+        }
+        if let Some(ms) = mode.late_dup_ms {
+            let shared = shared.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(ms));
+                let mut s = shared.lock().unwrap();
+                for sess in s.sessions.values_mut() {
+                    for dt in sess.subscribed.clone() {
+                        sess.outbox.push(format!(
+                            "42{NS},[\"doc_update\",{{\"doctype\":\"{dt}\",\"modified\":\"2026-12-11 09:36:35.000000\",\"name\":\"e2e-1\"}}]"
+                        ));
+                    }
+                }
+            });
         }
         return Some((200, "{\"message\":\"ok\"}".to_owned()));
     }
@@ -311,6 +327,7 @@ const KARAT: Mode = Mode {
     ping_before_ack: true,
     require_cookie: true,
     ping_interval_ms: 250,
+    late_dup_ms: None,
 };
 
 #[tokio::test]
@@ -429,6 +446,7 @@ async fn ping_saat_menunggu_dibalas_dan_socket_tetap_hidup() {
         ping_before_ack: false,
         require_cookie: false,
         ping_interval_ms: 60,
+        late_dup_ms: None,
     };
     let (target, shared) = start(mode).await;
     let socket = Socket::connect(
@@ -504,4 +522,53 @@ async fn expect_none_gagal_bila_ada_event() {
         .await
         .unwrap();
     assert!(out.events.is_empty());
+}
+
+/// K-G2-10 (G2-fix): jendela tenang bawaan ([`sio::DEFAULT_QUIET_MS`] 500 ms) tetap menangkap `doc_update` ganda yang
+/// terlambat 350 ms sesudah event yang diharapkan (di dalam batas lama), sehingga perbandingan antarsisi melihatnya.
+/// Jendela yang dipendekkan (150 ms) kehilangan event itu: alasan bawaan tidak dipendekkan tanpa bukti
+/// (handoff-g2fix.md, latensi terukur oracle dan Karat). Uji ini gagal bila `DEFAULT_QUIET_MS` diturunkan di bawah
+/// ±400 ms (margin 150 ms untuk jitter penjadwalan di kedua arah).
+#[tokio::test]
+async fn jendela_tenang_bawaan_menangkap_event_ganda_terlambat() {
+    let mode = Mode {
+        late_dup_ms: Some(350),
+        ..KARAT
+    };
+    let docs = |out: &karat_difftest::runner::RealtimeOutput| {
+        out.events
+            .iter()
+            .filter(|e| e["event"] == "doc_update")
+            .count()
+    };
+    let bawaan = Pacing {
+        subscribe_gap: Duration::from_millis(20),
+        ..Pacing::default()
+    };
+    assert_eq!(
+        bawaan.quiet,
+        Some(Duration::from_millis(sio::DEFAULT_QUIET_MS))
+    );
+    let (target, _shared) = start(mode).await;
+    let out = sio::run_step_with(
+        &step(&["doc_update"], &["e2e-1"], 5_000),
+        &ctx(&target, Some("sid=abc")),
+        bawaan,
+    )
+    .await
+    .unwrap();
+    assert_eq!(docs(&out), 2, "{:?}", out.events);
+    let (target, _shared) = start(mode).await;
+    let pendek = Pacing {
+        quiet: Some(Duration::from_millis(150)),
+        ..bawaan
+    };
+    let out = sio::run_step_with(
+        &step(&["doc_update"], &["e2e-1"], 5_000),
+        &ctx(&target, Some("sid=abc")),
+        pendek,
+    )
+    .await
+    .unwrap();
+    assert_eq!(docs(&out), 1, "{:?}", out.events);
 }
