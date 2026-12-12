@@ -64,7 +64,9 @@ fi
 # 1b. Aset node_modules yang diminta Desk saat runtime (K-G2-3, M4-D9): hanya path yang dirujuk
 # `frappe/public/**` pada tag terpatok (ace-builds editor kode `form/controls/code.js`, frappe-gantt, html5-qrcode,
 # js-sha256, photoswipe, qz-tray). Oracle menyajikan seluruh `node_modules` (`frappe/bundler.py` 448-461
-# men-symlink-nya); paket lain 404 di Karat (DEV-39, daftar izin + uji drift: S11). Diulang bila daftar atau tag
+# men-symlink-nya); path lain 404 di Karat (DEV-39, skenario `read/file/node_modules`). Uji drift
+# `karat_http::files::tests::daftar_izin_node_modules_sama_dengan_rujukan_public` (S11) membaca array di bawah dan
+# rujukan `assets/frappe/node_modules/<path>` di `reference/frappe/frappe/public/**`. Diulang bila daftar atau tag
 # berubah, tanpa FORCE=1.
 node_modules_paths=(
   ace-builds/src-min-noconflict ace-builds/src-noconflict

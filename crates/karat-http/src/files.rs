@@ -548,4 +548,72 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&site);
     }
+
+    /// Teks semua berkas sumber di bawah `dir` (rekursif).
+    fn source_texts(dir: &Path, out: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                source_texts(&path, out);
+            } else if let Ok(text) = std::fs::read_to_string(&path) {
+                out.push(text);
+            }
+        }
+    }
+
+    /// Uji drift DEV-39 (K-G2-3, M4-D9): daftar izin `node_modules_paths` di `scripts/karat-env.sh` langkah 1b sama
+    /// dengan rujukan runtime `assets/frappe/node_modules/<path>` di `frappe/public/**` pada tag terpatok
+    /// (`reference/frappe`): setiap rujukan tercakup satu entri (sama, atau berkas di bawah direktori entri), dan
+    /// setiap entri dipakai minimal satu rujukan. Rujukan build-time `frappe/public/node_modules/...` di `.scss`
+    /// (di-bundle esbuild) bukan aset runtime dan tidak dihitung.
+    #[test]
+    fn daftar_izin_node_modules_sama_dengan_rujukan_public() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let public = root.join("reference/frappe/frappe/public");
+        if !public.exists() {
+            eprintln!("reference/frappe tidak ada, uji drift node_modules dilewati");
+            return;
+        }
+        let env_sh = std::fs::read_to_string(root.join("scripts/karat-env.sh")).unwrap();
+        let start = env_sh.find("node_modules_paths=(").unwrap() + "node_modules_paths=(".len();
+        let end = start + env_sh[start..].find(')').unwrap();
+        let allow: Vec<&str> = env_sh[start..end].split_whitespace().collect();
+        assert!(!allow.is_empty());
+
+        let mut texts = Vec::new();
+        source_texts(&public, &mut texts);
+        let needle = "assets/frappe/node_modules/";
+        let mut refs: Vec<String> = Vec::new();
+        for text in &texts {
+            let mut rest = text.as_str();
+            while let Some(i) = rest.find(needle) {
+                let tail = &rest[i + needle.len()..];
+                let len = tail
+                    .find(|c: char| {
+                        c == '"' || c == '\'' || c == '`' || c == ')' || c.is_whitespace()
+                    })
+                    .unwrap_or(tail.len());
+                let r = tail[..len].trim_end_matches('/').to_owned();
+                if !refs.contains(&r) {
+                    refs.push(r);
+                }
+                rest = &tail[len..];
+            }
+        }
+        refs.sort();
+        let covers = |entry: &str, r: &str| r == entry || r.starts_with(&format!("{entry}/"));
+        for r in &refs {
+            assert!(
+                allow.iter().any(|a| covers(a, r)),
+                "rujukan node_modules/{r} di frappe/public tidak ada di daftar izin karat-env.sh"
+            );
+        }
+        for a in &allow {
+            assert!(
+                refs.iter().any(|r| covers(a, r)),
+                "entri daftar izin {a} tidak dirujuk frappe/public (hapus dari karat-env.sh dan DEV-39)"
+            );
+        }
+        assert!(refs.len() >= allow.len(), "{refs:?}");
+    }
 }
