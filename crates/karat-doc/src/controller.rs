@@ -260,6 +260,7 @@ impl ControllerRegistry {
                 Arc::new(crate::comment::CommentController),
             );
         crate::doc_events::register(&mut reg);
+        crate::desk_widgets::register(&mut reg);
         reg
     }
 
@@ -683,8 +684,13 @@ mod tests {
                 assert_eq!(reg.status(&m).allows(u), u == Use::InternalInsert, "{dt}");
             }
         }
+        let core: Vec<&str> = reg
+            .internal_doctypes()
+            .into_iter()
+            .filter(|d| !crate::desk_widgets::DOCTYPES.contains(d))
+            .collect();
         assert_eq!(
-            reg.internal_doctypes(),
+            core,
             vec!["Activity Log", "Comment", "Deleted Document", "Version"]
         );
         assert!(matches!(reg.status(&user), Status::Unported));

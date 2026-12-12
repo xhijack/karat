@@ -1,0 +1,1752 @@
+//! Data widget workspace (FR-DESK-2/6, M4-D6 K-a, tahap S5b N7): kartu angka, chart, dan Dashboard Settings yang
+//! dimuat Desk saat workspace ber-widget dibuka (docs/m4/boot.md 5.1 K-a).
+//!
+//! Upstream v16.63.1:
+//!
+//! - `desk/doctype/number_card/number_card.py`: `get_result`, `get_percentage_difference`,
+//!   `calculate_previous_result`.
+//! - `desk/doctype/dashboard_chart/dashboard_chart.py`: `get` (dibungkus `utils/dashboard.py:cache_source` dan
+//!   `generate_and_cache_results`), `get_chart_config`, `get_heatmap_chart_config`, `get_group_by_chart_config`,
+//!   `get_aggregate_function`, `get_result`.
+//! - `desk/doctype/dashboard_settings/dashboard_settings.py:create_dashboard_settings` (badan di
+//!   [`karat_doc::desk_widgets`]).
+//! - `utils/dateutils.py` (`get_dates_from_timegrain`, `get_from_date_from_timespan`, `get_period`,
+//!   `get_period_beginning`, `get_period_ending`) dan `utils/data.py` (`add_to_date`, `getdate`, `get_datetime`,
+//!   `get_first_day_of_week`, `get_last_day_of_week`, `get_first_day`, `get_last_day`, `get_quarter_start`,
+//!   `get_quarter_ending`, `get_year_start`, `get_year_ending`, `format_date`), `locale.py:get_first_day_of_the_week`.
+//!
+//! `cache_source` membaca kunci Redis `chart-data:<chart>` yang di v16.63.1 tidak pernah ditulis, lalu meng-enqueue
+//! `frappe.utils.dashboard.update_last_synced_on` (`synced_on` = waktu enqueue). Karat menjalankan job itu sinkron
+//! setelah commit request (DEV-29, diperluas S5b), dedup per `job_id` dalam satu request, dan menandai request untuk
+//! commit (`flags.commit`) karena GET/QUERY di-rollback sedangkan upstream meng-enqueue langsung ke RQ.
+//!
+//! Validasi tipe parameter (`typing_validations.py:transform_parameter_types`) dijalankan di sini per parameter
+//! sesuai urutan signature, karena sebagian anotasi (`datetime`, `float`, `Document`) tidak punya padanan
+//! [`ParamType`]; parameter wajib yang hilang diperiksa sesudahnya seperti binding CPython.
+
+use indexmap::IndexMap;
+use karat_core::after_commit::{AfterCommit, Job};
+use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Value};
+use karat_db::query::ast::{Dir, Selected, Term};
+use karat_db::query::{Access, GetQuery, QueryMode, QueryOutput, dbutil, get_query, mysqldb};
+use karat_doc::pyval;
+use karat_http::{Args, Atom, MethodResult, MethodSpec, Param, ParamType, Registry};
+use serde_json::{Map, Value as Json, json};
+use std::collections::HashSet;
+use time::{Date, Duration, Month, PrimitiveDateTime};
+
+const GET_RESULT: &str = "frappe.desk.doctype.number_card.number_card.get_result";
+const GET_PERCENTAGE_DIFFERENCE: &str =
+    "frappe.desk.doctype.number_card.number_card.get_percentage_difference";
+const CHART_GET: &str = "frappe.desk.doctype.dashboard_chart.dashboard_chart.get";
+const CREATE_DASHBOARD_SETTINGS: &str =
+    "frappe.desk.doctype.dashboard_settings.dashboard_settings.create_dashboard_settings";
+const UPDATE_LAST_SYNCED_ON: &str = "frappe.utils.dashboard.update_last_synced_on";
+
+// ---------------------------------------------------------------------------------------------------------------
+// Nilai Python
+// ---------------------------------------------------------------------------------------------------------------
+
+/// `type(x).__name__` untuk nilai JSON.
+fn type_name(v: &Json) -> &'static str {
+    karat_db::query::py::type_name(v)
+}
+
+fn attribute_error(type_name: &str, attr: &str) -> FrappeError {
+    FrappeError::new(
+        ExcType::AttributeError,
+        format!("'{type_name}' object has no attribute '{attr}'"),
+    )
+}
+
+fn type_error(msg: impl Into<String>) -> FrappeError {
+    FrappeError::new(ExcType::TypeError, msg)
+}
+
+/// Objek yang dibaca lewat atribut: `frappe._dict` (hasil `parse_json`) atau `Document` (atribut yang tidak ada =
+/// None), atau nilai lain (`str`, `list`, ...; atribut -> `AttributeError`).
+#[derive(Debug, Clone)]
+enum Obj {
+    Dict(IndexMap<String, Value>),
+    Other(Json),
+}
+
+impl Obj {
+    /// `frappe.parse_json(v)` lalu akses atribut.
+    fn parse(v: &Json) -> FrappeResult<Self> {
+        Ok(Self::from_parsed(karat_core::json::parse_json(v)?))
+    }
+
+    fn from_parsed(v: Json) -> Self {
+        match v {
+            Json::Object(m) => Obj::Dict(
+                m.iter()
+                    .map(|(k, v)| (k.clone(), pyval::from_json(v)))
+                    .collect(),
+            ),
+            other => Obj::Other(other),
+        }
+    }
+
+    fn from_doc(doc: &karat_core::Document) -> Self {
+        let mut fields = doc.fields.clone();
+        fields
+            .entry("doctype".to_owned())
+            .or_insert_with(|| Value::from(doc.doctype.as_str()));
+        Obj::Dict(fields)
+    }
+
+    fn attr(&self, name: &str) -> FrappeResult<Value> {
+        match self {
+            Obj::Dict(m) => Ok(m.get(name).cloned().unwrap_or(Value::Null)),
+            Obj::Other(j) => Err(attribute_error(type_name(j), name)),
+        }
+    }
+}
+
+/// `str(x)` Python.
+fn py_str(v: &Value) -> String {
+    karat_doc::validators::py_str(v)
+}
+
+/// Teks bila nilainya `str`.
+fn as_str(v: &Value) -> Option<&str> {
+    pyval::as_str(v)
+}
+
+/// `{...}[key]` dengan key bukan anggota: `KeyError: <repr>`; list/dict -> `TypeError` unhashable.
+fn key_error(key: &Value) -> FrappeError {
+    let j = key.to_json();
+    match &j {
+        Json::Array(_) | Json::Object(_) => {
+            let t = type_name(&j);
+            type_error(format!(
+                "cannot use '{t}' as a dict key (unhashable type: '{t}')"
+            ))
+        }
+        Json::String(s) => FrappeError::new(ExcType::KeyError, karat_core::pyrepr::py_repr_str(s)),
+        other => FrappeError::new(
+            ExcType::KeyError,
+            pyval::py_repr_json(other).unwrap_or_else(|| py_str(key)),
+        ),
+    }
+}
+
+/// Nilai `float(x)` hasil hitungan widget dengan semantik `int`/`float` Python (0 awal `int`, `+= flt(..)` float).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Num {
+    Int(i64),
+    Float(f64),
+}
+
+impl Num {
+    fn as_f64(self) -> f64 {
+        match self {
+            Num::Int(i) => i as f64,
+            Num::Float(f) => f,
+        }
+    }
+
+    fn to_json(self) -> Json {
+        match self {
+            Num::Int(i) => Json::from(i),
+            Num::Float(f) => float_json(f),
+        }
+    }
+}
+
+fn float_json(f: f64) -> Json {
+    serde_json::Number::from_f64(f).map_or(Json::Null, Json::Number)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Validasi parameter (`transform_parameter_types`)
+// ---------------------------------------------------------------------------------------------------------------
+
+fn frappe_type_error(method: &str, arg: &str, ty: &str, got: &Json) -> FrappeError {
+    FrappeError::new(
+        ExcType::FrappeTypeError,
+        format!(
+            "Argument '{arg}' in '{method}' should be of type '{ty}' but got '{}' instead.",
+            type_name(got)
+        ),
+    )
+}
+
+/// Validasi satu parameter bertipe [`ParamType`] lewat binding registri (koersi pydantic sama dengan method lain).
+fn check_typed(path: &str, p: Param, value: &Json) -> FrappeResult<Json> {
+    let spec = MethodSpec::new(path, create_dashboard_settings).params(&[p]);
+    let mut m = Map::new();
+    m.insert(p.name.to_owned(), value.clone());
+    let args = spec.bind(&m)?;
+    Ok(args.get(p.name).cloned().unwrap_or(Json::Null))
+}
+
+/// `TypeError: f() missing N required positional argument(s): ...` (CPython `missing_arguments`).
+fn missing_error(fn_name: &str, names: &[&str]) -> FrappeError {
+    let quoted: Vec<String> = names.iter().map(|n| format!("'{n}'")).collect();
+    let list = match quoted.as_slice() {
+        [one] => one.clone(),
+        [a, b] => format!("{a} and {b}"),
+        [init @ .., last] => format!("{}, and {last}", init.join(", ")),
+        [] => String::new(),
+    };
+    let plural = if names.len() == 1 { "" } else { "s" };
+    type_error(format!(
+        "{fn_name}() missing {} required positional argument{plural}: {list}",
+        names.len()
+    ))
+}
+
+/// `datetime` pydantic mode lax dari bilangan: detik Unix (milidetik bila `|v| > 2e10`), zona UTC. mysqlclient
+/// menulis datetime ber-zona tanpa offset (`times.py:format_TIMESTAMP`), jadi yang dipakai jam dindingnya.
+fn pydantic_datetime(v: f64) -> Option<PrimitiveDateTime> {
+    if !v.is_finite() {
+        return None;
+    }
+    let secs = if v.abs() > 2e10 { v / 1000.0 } else { v };
+    let whole = secs.floor();
+    let micros = ((secs - whole) * 1_000_000.0).round();
+    let base = time::OffsetDateTime::from_unix_timestamp(whole as i64).ok()?;
+    let dt = base.checked_add(Duration::microseconds(micros as i64))?;
+    Some(PrimitiveDateTime::new(dt.date(), dt.time()))
+}
+
+/// `str | datetime | date | None` (`to_date` kartu) atau `str | datetime | None` (`from_date`/`to_date` chart):
+/// `str` apa adanya, bilangan -> datetime UTC, `None`; bool/list/dict ditolak.
+fn check_datetime_arg(method: &str, arg: &str, ty: &str, value: &Json) -> FrappeResult<DateArg> {
+    match value {
+        Json::Null => Ok(DateArg::None),
+        Json::String(s) => Ok(DateArg::Str(s.clone())),
+        Json::Number(n) => n
+            .as_f64()
+            .and_then(pydantic_datetime)
+            .map(DateArg::Datetime)
+            .ok_or_else(|| frappe_type_error(method, arg, ty, value)),
+        _ => Err(frappe_type_error(method, arg, ty, value)),
+    }
+}
+
+/// `str | dict[str, Any] | Document` (`doc` kartu).
+fn check_doc_arg(method: &str, value: &Json) -> FrappeResult<()> {
+    if value.is_string() || value.is_object() {
+        return Ok(());
+    }
+    Err(frappe_type_error(
+        method,
+        "doc",
+        "str | dict[str, typing.Any] | frappe.model.document.Document",
+        value,
+    ))
+}
+
+const FILTERS_TYPE: ParamType = ParamType::Union(&[Atom::Str, Atom::List, Atom::DictStrAny]);
+
+/// `float | int | str` (pydantic smart union: float/int/str apa adanya, bool lax -> float).
+fn check_result_arg(value: &Json) -> FrappeResult<Json> {
+    match value {
+        Json::Number(_) | Json::String(_) => Ok(value.clone()),
+        Json::Bool(b) => Ok(float_json(if *b { 1.0 } else { 0.0 })),
+        _ => Err(frappe_type_error(
+            GET_PERCENTAGE_DIFFERENCE,
+            "result",
+            "float | int | str",
+            value,
+        )),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Number Card
+// ---------------------------------------------------------------------------------------------------------------
+
+/// `sql_function_map[doc.function]`.
+fn sql_function(function: &Value) -> FrappeResult<&'static str> {
+    match as_str(function) {
+        Some("Count") => Ok("COUNT"),
+        Some("Sum") => Ok("SUM"),
+        Some("Average") => Ok("AVG"),
+        Some("Minimum") => Ok("MIN"),
+        Some("Maximum") => Ok("MAX"),
+        _ => Err(key_error(function)),
+    }
+}
+
+/// `filters` setelah `parse_json` di badan fungsi: list (bisa di-`append`), `frappe._dict` (`append` = None),
+/// dict biasa dari argumen, atau nilai lain.
+#[derive(Debug, Clone)]
+enum Filters {
+    List(Vec<Json>),
+    FrappeDict(Map<String, Json>),
+    PlainDict(Map<String, Json>),
+    Other(Json),
+}
+
+impl Filters {
+    /// Nilai `parse_json` (dict -> `frappe._dict`).
+    fn parsed(v: Json) -> Self {
+        match v {
+            Json::Array(a) => Filters::List(a),
+            Json::Object(m) => Filters::FrappeDict(m),
+            other => Filters::Other(other),
+        }
+    }
+
+    /// Argumen tanpa `parse_json` (dict tetap dict biasa).
+    fn raw(v: &Json) -> Self {
+        match v {
+            Json::Array(a) => Filters::List(a.clone()),
+            Json::Object(m) => Filters::PlainDict(m.clone()),
+            other => Filters::Other(other.clone()),
+        }
+    }
+
+    /// `filters.append(item)`: list bertambah; `frappe._dict.append` = None (`TypeError` saat dipanggil);
+    /// selain itu `AttributeError`. Atribut dicari sebelum argumen dievaluasi, jadi `item` lazy.
+    fn append(&mut self, item: impl FnOnce() -> FrappeResult<Json>) -> FrappeResult<()> {
+        match self {
+            Filters::List(v) => {
+                v.push(item()?);
+                Ok(())
+            }
+            Filters::FrappeDict(_) => {
+                item()?;
+                Err(type_error("'NoneType' object is not callable"))
+            }
+            Filters::PlainDict(_) => Err(attribute_error("dict", "append")),
+            Filters::Other(j) => Err(attribute_error(type_name(j), "append")),
+        }
+    }
+
+    fn into_json(self) -> Json {
+        match self {
+            Filters::List(v) => Json::Array(v),
+            Filters::FrappeDict(m) | Filters::PlainDict(m) => Json::Object(m),
+            Filters::Other(j) => j,
+        }
+    }
+}
+
+/// Nama DocType untuk `frappe.get_list(doctype)`: `str(x)` untuk nilai bukan teks (None -> `DocType None not found`).
+fn doctype_name(v: &Value) -> String {
+    as_str(v).map_or_else(|| py_str(v), str::to_owned)
+}
+
+/// `number_card.py:get_result(doc, filters, to_date)` setelah validasi tipe. `to_date` sudah berupa nilai filter
+/// (teks apa adanya, atau datetime dalam bentuk mysqlclient); None/`""` = tanpa batas.
+async fn card_result(
+    ctx: &mut Ctx,
+    doc: &Obj,
+    filters: &Json,
+    to_date: Option<Json>,
+) -> FrappeResult<f64> {
+    let function = sql_function(&doc.attr("function")?)?;
+    let arg = if function == "COUNT" {
+        Json::String("*".to_owned())
+    } else {
+        doc.attr("aggregate_function_based_on")?.to_json()
+    };
+    let mut field = Map::new();
+    field.insert(function.to_owned(), arg);
+    field.insert("as".to_owned(), Json::String("result".to_owned()));
+    let mut filters = if !karat_core::pystr::truthy(filters) {
+        Filters::List(Vec::new())
+    } else if filters.is_string() {
+        Filters::parsed(karat_core::json::parse_json(filters)?)
+    } else {
+        Filters::raw(filters)
+    };
+    if let Some(to_date) = to_date.filter(karat_core::pystr::truthy) {
+        filters.append(|| {
+            Ok(json!([
+                doc.attr("document_type")?.to_json(),
+                "creation",
+                "<",
+                to_date
+            ]))
+        })?;
+    }
+    let doctype = doctype_name(&doc.attr("document_type")?);
+    let mut kwargs = Map::new();
+    kwargs.insert("fields".into(), json!([field]));
+    kwargs.insert("filters".into(), filters.into_json());
+    kwargs.insert(
+        "parent_doctype".into(),
+        doc.attr("parent_document_type")?.to_json(),
+    );
+    kwargs.insert("order_by".into(), Json::Null);
+    let res = crate::client::frappe_get_list(ctx, &doctype, kwargs).await?;
+    let number = match res {
+        QueryOutput::Dicts(rows) => rows
+            .first()
+            .map(|r| r.get("result").cloned().unwrap_or(Value::Null)),
+        QueryOutput::Lists(rows) => rows.first().and_then(|r| r.first().cloned()),
+        QueryOutput::Pluck(vals) => vals.first().cloned(),
+    };
+    Ok(karat_doc::num::flt(&number.unwrap_or(Value::Int(0))))
+}
+
+/// Argumen kartu yang sudah divalidasi.
+struct CardArgs {
+    doc: Json,
+    filters: Json,
+}
+
+/// Validasi `doc`, `filters` (urutan signature) dan parameter ketiga lewat `third`, lalu cek argumen wajib.
+fn bind_card_args<T>(
+    args: &Args,
+    method: &str,
+    fn_name: &str,
+    third: (&str, bool),
+    check_third: impl FnOnce(&Json) -> FrappeResult<T>,
+) -> FrappeResult<(CardArgs, Option<T>)> {
+    let doc = args.get("doc").cloned();
+    if let Some(d) = &doc {
+        if method == GET_RESULT {
+            check_doc_arg(method, d)?;
+        } else {
+            check_typed(
+                method,
+                Param::required("doc", ParamType::Union(&[Atom::Str, Atom::DictStrAny])),
+                d,
+            )?;
+        }
+    }
+    let filters = match args.get("filters") {
+        Some(f) => Some(check_typed(
+            method,
+            Param::required("filters", FILTERS_TYPE),
+            f,
+        )?),
+        None => None,
+    };
+    let third_val = match args.get(third.0) {
+        Some(v) => Some(check_third(v)?),
+        None => None,
+    };
+    let mut missing = Vec::new();
+    if doc.is_none() {
+        missing.push("doc");
+    }
+    if filters.is_none() {
+        missing.push("filters");
+    }
+    if third.1 && third_val.is_none() {
+        missing.push(third.0);
+    }
+    if !missing.is_empty() {
+        return Err(missing_error(fn_name, &missing));
+    }
+    Ok((
+        CardArgs {
+            doc: doc.unwrap_or(Json::Null),
+            filters: filters.unwrap_or(Json::Null),
+        },
+        third_val,
+    ))
+}
+
+/// `@frappe.whitelist() get_result(doc, filters, to_date=None)`.
+fn get_result<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let ty = "str | datetime.datetime | datetime.date | None";
+        let (card, to_date) =
+            bind_card_args(&args, GET_RESULT, "get_result", ("to_date", false), |v| {
+                check_datetime_arg(GET_RESULT, "to_date", ty, v)
+            })?;
+        let doc = Obj::parse(&card.doc)?;
+        let to_date = to_date.and_then(|d| d.filter_value());
+        let n = card_result(ctx, &doc, &card.filters, to_date).await?;
+        Ok(Some(float_json(n)))
+    })
+}
+
+/// `@frappe.whitelist() get_percentage_difference(doc, filters, result)`.
+fn get_percentage_difference<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let (card, result) = bind_card_args(
+            &args,
+            GET_PERCENTAGE_DIFFERENCE,
+            "get_percentage_difference",
+            ("result", true),
+            check_result_arg,
+        )?;
+        let doc = Obj::parse(&card.doc)?;
+        let result = karat_core::json::parse_json(&result.unwrap_or(Json::Null))?;
+        let name = doc.attr("name")?;
+        let loaded = if name.is_null() {
+            None
+        } else {
+            karat_doc::load::get_doc_by(ctx, "Number Card", &name, false).await?
+        };
+        let Some(loaded) = loaded else {
+            return Err(karat_doc::load::not_found(
+                ctx,
+                "Number Card",
+                &py_str(&name),
+            ));
+        };
+        let card_doc = Obj::from_doc(&loaded.doc);
+        if !pyval::truthy(&card_doc.attr("show_percentage_stats")?) {
+            return Ok(None);
+        }
+        let previous_date = previous_date(ctx, &card_doc.attr("stats_time_interval")?)?;
+        let previous = card_result(
+            ctx,
+            &card_doc,
+            &card.filters,
+            Some(Json::String(previous_date)),
+        )
+        .await?;
+        percentage_difference(&result, previous)
+    })
+}
+
+/// `calculate_previous_result`: `add_to_date(frappe.utils.now(), days/weeks/months/years=-1)` sebagai teks
+/// `%Y-%m-%d %H:%M:%S.%f`.
+fn previous_date(ctx: &Ctx, interval: &Value) -> FrappeResult<String> {
+    let now = ctx.now()?;
+    let prev = match as_str(interval) {
+        Some("Daily") => now.checked_sub(Duration::days(1)),
+        Some("Weekly") => now.checked_sub(Duration::weeks(1)),
+        Some("Monthly") => {
+            add_months(now.date(), -1).map(|d| PrimitiveDateTime::new(d, now.time()))
+        }
+        _ => add_months(now.date(), -12).map(|d| PrimitiveDateTime::new(d, now.time())),
+    }
+    .ok_or_else(|| FrappeError::new(ExcType::OverflowError, "date value out of range"))?;
+    Ok(datetime_str(&prev))
+}
+
+/// Badan akhir `get_percentage_difference`: `None` bila hasil sebelumnya 0, `0` bila sama, selain itu
+/// `((result / previous_result) - 1) * 100.0`.
+fn percentage_difference(result: &Json, previous: f64) -> FrappeResult<Option<Json>> {
+    if previous == 0.0 {
+        return Ok(None);
+    }
+    let r = match result {
+        Json::Number(n) => n.as_f64(),
+        Json::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
+        _ => None,
+    };
+    let Some(r) = r else {
+        return Err(type_error(format!(
+            "unsupported operand type(s) for /: '{}' and 'float'",
+            type_name(result)
+        )));
+    };
+    if r == previous {
+        return Ok(Some(Json::from(0)));
+    }
+    Ok(Some(float_json(((r / previous) - 1.0) * 100.0)))
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Tanggal (`utils/data.py`, `utils/dateutils.py`)
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Nilai tanggal Python yang mengalir di `get`/`get_chart_config`.
+#[derive(Debug, Clone, PartialEq)]
+enum DateArg {
+    None,
+    Str(String),
+    /// `datetime` (naif, atau jam dinding datetime ber-zona).
+    Datetime(PrimitiveDateTime),
+    Date(Date),
+    /// Nilai lain (dari chart dict klien).
+    Other(Value),
+}
+
+impl DateArg {
+    fn from_value(v: &Value) -> Self {
+        match v {
+            Value::Null | Value::Json(Json::Null) => DateArg::None,
+            Value::Str(s) | Value::Json(Json::String(s)) => DateArg::Str(s.clone()),
+            Value::Date(d) => DateArg::Date(*d),
+            Value::Datetime(dt) => DateArg::Datetime(*dt),
+            other => DateArg::Other(other.clone()),
+        }
+    }
+
+    fn truthy(&self) -> bool {
+        match self {
+            DateArg::None => false,
+            DateArg::Str(s) => !s.is_empty(),
+            DateArg::Datetime(_) | DateArg::Date(_) => true,
+            DateArg::Other(v) => pyval::truthy(v),
+        }
+    }
+
+    fn type_name(&self) -> &'static str {
+        match self {
+            DateArg::None => "NoneType",
+            DateArg::Str(_) => "str",
+            DateArg::Datetime(_) => "datetime.datetime",
+            DateArg::Date(_) => "datetime.date",
+            DateArg::Other(v) => pyval::py_type_name(v),
+        }
+    }
+
+    /// Nilai filter seperti dikirim mysqlclient (`format_TIMESTAMP`/`format_DATE`); teks apa adanya.
+    fn filter_value(&self) -> Option<Json> {
+        match self {
+            DateArg::None => None,
+            DateArg::Str(s) => Some(Json::String(s.clone())),
+            DateArg::Datetime(dt) => Some(Json::String(mysql_datetime(dt))),
+            DateArg::Date(d) => Some(Json::String(karat_core::value::py_str_date(d))),
+            DateArg::Other(v) => Some(v.to_json()),
+        }
+    }
+
+    /// `x.strftime("%Y-%m-%d")`.
+    fn strftime_date(&self) -> FrappeResult<String> {
+        match self {
+            DateArg::Datetime(dt) => Ok(karat_core::value::py_str_date(&dt.date())),
+            DateArg::Date(d) => Ok(karat_core::value::py_str_date(d)),
+            other => Err(attribute_error(other.type_name(), "strftime")),
+        }
+    }
+}
+
+/// `datetime.strftime("%Y-%m-%d %H:%M:%S.%f")` (`DATETIME_FORMAT`).
+fn datetime_str(dt: &PrimitiveDateTime) -> String {
+    format!(
+        "{} {:02}:{:02}:{:02}.{:06}",
+        karat_core::value::py_str_date(&dt.date()),
+        dt.hour(),
+        dt.minute(),
+        dt.second(),
+        dt.microsecond()
+    )
+}
+
+/// `MySQLdb/times.py:format_TIMESTAMP`: mikrodetik hanya bila tidak nol.
+fn mysql_datetime(dt: &PrimitiveDateTime) -> String {
+    let base = format!(
+        "{} {:02}:{:02}:{:02}",
+        karat_core::value::py_str_date(&dt.date()),
+        dt.hour(),
+        dt.minute(),
+        dt.second()
+    );
+    if dt.microsecond() == 0 {
+        base
+    } else {
+        format!("{base}.{:06}", dt.microsecond())
+    }
+}
+
+/// `relativedelta(months=n)` pada tanggal: tahun/bulan digeser, hari dipotong ke akhir bulan.
+fn add_months(d: Date, months: i32) -> Option<Date> {
+    let total = d.year() * 12 + (i32::from(u8::from(d.month())) - 1) + months;
+    let year = total.div_euclid(12);
+    let month = Month::try_from(u8::try_from(total.rem_euclid(12) + 1).ok()?).ok()?;
+    let day = d.day().min(month.length(year));
+    Date::from_calendar_date(year, month, day).ok()
+}
+
+/// `relativedelta(years=y, months=m, days=n)`: tahun dan bulan dulu (hari dipotong), lalu hari.
+fn add_delta(d: Date, years: i32, months: i32, days: i64) -> Option<Date> {
+    add_months(d, years.checked_mul(12)?.checked_add(months)?)?.checked_add(Duration::days(days))
+}
+
+fn add_delta_dt(
+    dt: PrimitiveDateTime,
+    years: i32,
+    months: i32,
+    days: i64,
+) -> Option<PrimitiveDateTime> {
+    Some(PrimitiveDateTime::new(
+        add_delta(dt.date(), years, months, days)?,
+        dt.time(),
+    ))
+}
+
+fn overflow() -> FrappeError {
+    FrappeError::new(ExcType::OverflowError, "date value out of range")
+}
+
+/// Jam dan tanggal hari ini menurut zona System Settings (`now_datetime()`).
+fn now(ctx: &Ctx) -> FrappeResult<PrimitiveDateTime> {
+    ctx.now()
+}
+
+/// `getdate(x)`: falsy -> hari ini; datetime/date; teks `date.fromisoformat` (atau datetime ISO, padanan hasil
+/// `dateutil`), teks lain `dateutil.parser` (D-4 S-DOC-15 lewat [`karat_doc::validate::get_datetime`]); teks
+/// `0001-01-01...`/`0000-00-00...` dan nilai bukan teks -> None.
+fn getdate(ctx: &Ctx, v: &DateArg) -> FrappeResult<Option<Date>> {
+    if !v.truthy() {
+        return Ok(Some(now(ctx)?.date()));
+    }
+    match v {
+        DateArg::Datetime(dt) => Ok(Some(dt.date())),
+        DateArg::Date(d) => Ok(Some(*d)),
+        DateArg::Str(s) => {
+            if s.starts_with("0001-01-01") || s.starts_with("0000-00-00") {
+                return Ok(None);
+            }
+            if let Some(d) = karat_doc::format::parse_iso_date(s) {
+                return Ok(Some(d));
+            }
+            match karat_doc::validate::get_datetime(&Value::Str(s.clone()))? {
+                Some(karat_doc::validate::PyDatetime::Naive(dt))
+                | Some(karat_doc::validate::PyDatetime::Aware(dt, _)) => Ok(Some(dt.date())),
+                None => Ok(None),
+            }
+        }
+        DateArg::None | DateArg::Other(_) => Ok(None),
+    }
+}
+
+/// `getdate(x)` yang hasilnya dipakai sebagai tanggal (None -> `TypeError` operasi berikutnya).
+fn getdate_some(ctx: &Ctx, v: &DateArg, op: &str) -> FrappeResult<Date> {
+    getdate(ctx, v)?.ok_or_else(|| {
+        type_error(format!(
+            "'{op}' not supported between instances of 'datetime.date' and 'NoneType'"
+        ))
+    })
+}
+
+/// `get_datetime(x)`.
+fn get_datetime(ctx: &Ctx, v: &DateArg) -> FrappeResult<DateArg> {
+    match v {
+        DateArg::None => Ok(DateArg::Datetime(now(ctx)?)),
+        DateArg::Datetime(_) => Ok(v.clone()),
+        DateArg::Date(d) => Ok(DateArg::Datetime(d.midnight())),
+        DateArg::Str(s) => Ok(
+            match karat_doc::validate::get_datetime(&Value::Str(s.clone()))? {
+                Some(karat_doc::validate::PyDatetime::Naive(dt))
+                | Some(karat_doc::validate::PyDatetime::Aware(dt, _)) => DateArg::Datetime(dt),
+                None => DateArg::None,
+            },
+        ),
+        DateArg::Other(o) => Ok(match karat_doc::validate::get_datetime(o)? {
+            Some(karat_doc::validate::PyDatetime::Naive(dt))
+            | Some(karat_doc::validate::PyDatetime::Aware(dt, _)) => DateArg::Datetime(dt),
+            None => DateArg::None,
+        }),
+    }
+}
+
+/// `add_to_date(date, years, months, days, as_datetime=True)` (`get_from_date_from_timespan`).
+fn add_to_date(
+    ctx: &Ctx,
+    v: &DateArg,
+    years: i32,
+    months: i32,
+    days: i64,
+) -> FrappeResult<DateArg> {
+    let unsupported = |t: &str| {
+        type_error(format!(
+            "unsupported operand type(s) for +: '{t}' and 'relativedelta'"
+        ))
+    };
+    match v {
+        DateArg::None => {
+            let dt = now(ctx)?;
+            Ok(DateArg::Datetime(
+                add_delta_dt(dt, years, months, days).ok_or_else(overflow)?,
+            ))
+        }
+        DateArg::Datetime(dt) => Ok(DateArg::Datetime(
+            add_delta_dt(*dt, years, months, days).ok_or_else(overflow)?,
+        )),
+        DateArg::Date(d) => Ok(DateArg::Date(
+            add_delta(*d, years, months, days).ok_or_else(overflow)?,
+        )),
+        DateArg::Str(_) => match get_datetime(ctx, v)? {
+            DateArg::Datetime(dt) => {
+                let dt = add_delta_dt(dt, years, months, days).ok_or_else(overflow)?;
+                Ok(DateArg::Str(datetime_str(&dt)))
+            }
+            other => Err(unsupported(other.type_name())),
+        },
+        DateArg::Other(o) => Err(unsupported(pyval::py_type_name(o))),
+    }
+}
+
+/// Indeks awal minggu (`get_start_of_week_index`, Minggu = 0), dibaca sekali per request.
+struct Week {
+    start: Option<u8>,
+}
+
+impl Week {
+    fn new() -> Self {
+        Self { start: None }
+    }
+
+    /// `Weekday[get_first_day_of_the_week()].value`: field `first_day_of_the_week` Language bahasa request, lalu
+    /// `frappe.db.get_default`, lalu `Sunday`.
+    async fn start(&mut self, ctx: &mut Ctx) -> FrappeResult<u8> {
+        if let Some(s) = self.start {
+            return Ok(s);
+        }
+        let lang = ctx.lang.clone();
+        let rows = karat_db::sql(
+            &mut ctx.db,
+            "select `first_day_of_the_week` from `tabLanguage` where `name` = ?",
+            &[Value::from(lang.as_str())],
+        )
+        .await?;
+        let Some(row) = rows.first() else {
+            return Err(FrappeError::new(
+                ExcType::DoesNotExistError,
+                format!("Language {lang} not found"),
+            ));
+        };
+        let mut day = row
+            .get("first_day_of_the_week")
+            .and_then(as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        if day.is_none() {
+            let rows = karat_db::sql(
+                &mut ctx.db,
+                "select `defvalue` from `tabDefaultValue` where `parent` = '__default' and `defkey` = ? \
+                 order by `creation` limit 1",
+                &[Value::from("first_day_of_the_week")],
+            )
+            .await?;
+            day = rows
+                .first()
+                .and_then(|r| r.get("defvalue"))
+                .and_then(as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+        }
+        let day = day.unwrap_or_else(|| "Sunday".to_owned());
+        let idx = weekday_index(&day).ok_or_else(|| {
+            FrappeError::new(ExcType::KeyError, karat_core::pyrepr::py_repr_str(&day))
+        })?;
+        self.start = Some(idx);
+        Ok(idx)
+    }
+}
+
+fn weekday_index(name: &str) -> Option<u8> {
+    Some(match name {
+        "Sunday" => 0,
+        "Monday" => 1,
+        "Tuesday" => 2,
+        "Wednesday" => 3,
+        "Thursday" => 4,
+        "Friday" => 5,
+        "Saturday" => 6,
+        _ => return None,
+    })
+}
+
+/// `get_first_day_of_week(dt)` dengan indeks awal minggu `start`.
+fn first_day_of_week(d: Date, start: u8) -> Option<Date> {
+    let current = d.weekday().number_days_from_sunday();
+    let offset = if current >= start {
+        current - start
+    } else {
+        7 - (start - current)
+    };
+    d.checked_sub(Duration::days(i64::from(offset)))
+}
+
+fn last_day_of_week(d: Date, start: u8) -> Option<Date> {
+    first_day_of_week(d, start)?.checked_add(Duration::days(6))
+}
+
+fn first_day_of_month(d: Date) -> Date {
+    d.replace_day(1).unwrap_or(d)
+}
+
+fn last_day_of_month(d: Date) -> Date {
+    let last = d.month().length(d.year());
+    d.replace_day(last).unwrap_or(d)
+}
+
+fn quarter_start(d: Date) -> Option<Date> {
+    let q = (u8::from(d.month()) - 1) / 3;
+    Date::from_calendar_date(d.year(), Month::try_from(q * 3 + 1).ok()?, 1).ok()
+}
+
+fn quarter_ending(d: Date) -> Option<Date> {
+    for m in [3u8, 6, 9, 12] {
+        let end = last_day_of_month(
+            Date::from_calendar_date(d.year(), Month::try_from(m).ok()?, 1).ok()?,
+        );
+        if d <= end {
+            return Some(end);
+        }
+    }
+    Some(d)
+}
+
+fn year_start(d: Date) -> Option<Date> {
+    Date::from_calendar_date(d.year(), Month::January, 1).ok()
+}
+
+fn year_ending(d: Date) -> Option<Date> {
+    Date::from_calendar_date(d.year(), Month::December, 31).ok()
+}
+
+/// `timegrain` yang dikenal `get_period_beginning`/`get_period_ending`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Grain {
+    Daily,
+    Weekly,
+    Monthly,
+    Quarterly,
+    Yearly,
+}
+
+impl Grain {
+    /// `{...}[timegrain]`: selain lima nama -> `KeyError`.
+    fn parse(v: &Value) -> FrappeResult<Self> {
+        Ok(match as_str(v) {
+            Some("Daily") => Grain::Daily,
+            Some("Weekly") => Grain::Weekly,
+            Some("Monthly") => Grain::Monthly,
+            Some("Quarterly") => Grain::Quarterly,
+            Some("Yearly") => Grain::Yearly,
+            _ => return Err(key_error(v)),
+        })
+    }
+
+    fn beginning(self, d: Date, week: u8) -> Option<Date> {
+        match self {
+            Grain::Daily => Some(d),
+            Grain::Weekly => first_day_of_week(d, week),
+            Grain::Monthly => Some(first_day_of_month(d)),
+            Grain::Quarterly => quarter_start(d),
+            Grain::Yearly => year_start(d),
+        }
+    }
+
+    fn ending(self, d: Date, week: u8) -> Option<Date> {
+        match self {
+            Grain::Daily => Some(d),
+            Grain::Weekly => last_day_of_week(d, week),
+            Grain::Monthly => Some(last_day_of_month(d)),
+            Grain::Quarterly => quarter_ending(d),
+            Grain::Yearly => year_ending(d),
+        }
+    }
+}
+
+/// `get_dates_from_timegrain(from_date, to_date, timegrain)`.
+fn dates_from_timegrain(from: Date, to: Date, grain: Grain, week: u8) -> FrappeResult<Vec<Date>> {
+    let (months, days) = match grain {
+        Grain::Daily => (0, 1),
+        Grain::Weekly => (0, 7),
+        Grain::Monthly | Grain::Yearly => (1, 0),
+        Grain::Quarterly => (3, 0),
+    };
+    let mut dates = vec![grain.ending(from, week).ok_or_else(overflow)?];
+    while let Some(&last) = dates.last()
+        && last < to
+    {
+        let next = add_delta(last, 0, months, days).ok_or_else(overflow)?;
+        let date = if grain == Grain::Weekly {
+            last_day_of_week(next, week)
+        } else {
+            grain.ending(next, week)
+        }
+        .ok_or_else(overflow)?;
+        dates.push(date);
+    }
+    Ok(dates)
+}
+
+/// `dateutil` `convertyear` untuk tahun dua digit relatif tahun berjalan.
+fn convert_two_digit_year(yy: i32, current_year: i32) -> i32 {
+    let century = current_year / 100 * 100;
+    let mut year = yy + century;
+    if year >= current_year + 50 {
+        year -= 100;
+    } else if year < current_year - 50 {
+        year += 100;
+    }
+    year
+}
+
+/// Tanggal label Daily/Weekly: `getdate(date.strftime("%d-%m-%y"), parse_day_first=True)` (`dateutil` membaca
+/// hari-bulan-tahun dua digit).
+fn day_first_label_date(d: Date, current_year: i32) -> Option<Date> {
+    let year = convert_two_digit_year(d.year().rem_euclid(100), current_year);
+    Date::from_calendar_date(year, d.month(), d.day()).ok()
+}
+
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+// ---------------------------------------------------------------------------------------------------------------
+// Dashboard Chart
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Argumen `get` setelah validasi.
+#[derive(Debug, Clone, Default)]
+struct ChartArgs {
+    chart_name: Option<Json>,
+    chart: Option<Json>,
+    no_cache: Option<Json>,
+    filters: Option<Json>,
+    from_date: Option<DateArg>,
+    to_date: Option<DateArg>,
+    timespan: Option<Json>,
+    time_interval: Option<Json>,
+    heatmap_year: Option<Json>,
+    refresh: Option<Json>,
+}
+
+impl ChartArgs {
+    fn bind(args: &Args) -> FrappeResult<Self> {
+        let opt = |name: &'static str, ty: ParamType| -> FrappeResult<Option<Json>> {
+            match args.get(name) {
+                Some(v) => Ok(Some(check_typed(CHART_GET, Param::optional(name, ty), v)?)),
+                None => Ok(None),
+            }
+        };
+        let date = |name: &'static str| -> FrappeResult<Option<DateArg>> {
+            match args.get(name) {
+                Some(v) => Ok(Some(check_datetime_arg(
+                    CHART_GET,
+                    name,
+                    "str | datetime.datetime | None",
+                    v,
+                )?)),
+                None => Ok(None),
+            }
+        };
+        let bool_int = ParamType::Union(&[Atom::Bool, Atom::Int]);
+        Ok(Self {
+            chart_name: opt("chart_name", ParamType::Str)?,
+            chart: opt("chart", ParamType::Union(&[Atom::Str, Atom::DictStrAny]))?,
+            no_cache: opt("no_cache", bool_int)?,
+            filters: opt("filters", FILTERS_TYPE)?,
+            from_date: date("from_date")?,
+            to_date: date("to_date")?,
+            timespan: opt("timespan", ParamType::Str)?,
+            time_interval: opt("time_interval", ParamType::Str)?,
+            heatmap_year: opt("heatmap_year", ParamType::Union(&[Atom::Str, Atom::Int]))?,
+            refresh: opt("refresh", bool_int)?,
+        })
+    }
+}
+
+/// Parameter fungsi `get` (setelah `x or None` di `generate_and_cache_results`).
+struct ChartCall {
+    chart_name: Value,
+    chart: Option<ChartSource>,
+    filters: Json,
+    from_date: DateArg,
+    to_date: DateArg,
+    timespan: Value,
+    time_interval: Value,
+    heatmap_year: Value,
+}
+
+/// Argumen `chart` jalur `no_cache`: Document (dari `chart_name`) atau nilai klien.
+#[derive(Debug, Clone)]
+enum ChartSource {
+    Doc(Obj),
+    Arg(Json),
+}
+
+fn or_none(v: Option<&Json>) -> Json {
+    v.filter(|j| karat_core::pystr::truthy(j))
+        .cloned()
+        .unwrap_or(Json::Null)
+}
+
+fn date_or_none(v: &Option<DateArg>) -> DateArg {
+    v.clone().filter(DateArg::truthy).unwrap_or(DateArg::None)
+}
+
+/// `frappe._dict(x)` untuk nilai `parse_json` bukan dict (jalur `no_cache` dengan `chart` klien): `dict(iterable)`
+/// CPython.
+fn frappe_dict(v: Json) -> FrappeResult<Obj> {
+    match v {
+        Json::Object(_) => Ok(Obj::from_parsed(v)),
+        Json::String(s) => {
+            let n = s.chars().count();
+            if n == 0 {
+                Ok(Obj::Dict(IndexMap::new()))
+            } else {
+                Err(FrappeError::new(
+                    ExcType::ValueError,
+                    "dictionary update sequence element #0 has length 1; 2 is required",
+                ))
+            }
+        }
+        Json::Array(items) => {
+            let mut out = IndexMap::new();
+            for (i, item) in items.iter().enumerate() {
+                let pair: Vec<Json> = match item {
+                    Json::String(s) => s.chars().map(|c| Json::String(c.to_string())).collect(),
+                    Json::Array(a) => a.clone(),
+                    Json::Object(m) => m.keys().map(|k| Json::String(k.clone())).collect(),
+                    _ => {
+                        return Err(type_error(format!(
+                            "cannot convert dictionary update sequence element #{i} to a sequence"
+                        )));
+                    }
+                };
+                if pair.len() != 2 {
+                    return Err(FrappeError::new(
+                        ExcType::ValueError,
+                        format!(
+                            "dictionary update sequence element #{i} has length {}; 2 is required",
+                            pair.len()
+                        ),
+                    ));
+                }
+                match &pair[0] {
+                    Json::String(k) => {
+                        out.insert(k.clone(), pyval::from_json(&pair[1]));
+                    }
+                    Json::Array(_) | Json::Object(_) => {
+                        let t = type_name(&pair[0]);
+                        return Err(type_error(format!(
+                            "cannot use '{t}' as a dict key (unhashable type: '{t}')"
+                        )));
+                    }
+                    // Key bukan str tidak pernah dibaca lewat atribut.
+                    _ => {}
+                }
+            }
+            Ok(Obj::Dict(out))
+        }
+        other => Err(type_error(format!(
+            "'{}' object is not iterable",
+            type_name(&other)
+        ))),
+    }
+}
+
+/// `dashboard_chart.py:get(...)` (fungsi di dalam `cache_source`). `Err` dengan pesan `'NoneType' object is not
+/// iterable` ditangkap `generate_and_cache_results`.
+async fn chart_get_inner(ctx: &mut Ctx, call: ChartCall) -> FrappeResult<Option<Json>> {
+    let chart = if pyval::truthy(&call.chart_name) {
+        let loaded = load_chart(ctx, &call.chart_name).await?;
+        Obj::from_doc(&loaded)
+    } else {
+        match call.chart {
+            Some(ChartSource::Doc(_)) => {
+                return Err(type_error("'DashboardChart' object is not iterable"));
+            }
+            Some(ChartSource::Arg(j)) => frappe_dict(karat_core::json::parse_json(&j)?)?,
+            None => return Err(type_error("'NoneType' object is not iterable")),
+        }
+    };
+    let heatmap_year = if pyval::truthy(&call.heatmap_year) {
+        call.heatmap_year.clone()
+    } else {
+        chart.attr("heatmap_year")?
+    };
+    let timespan = if pyval::truthy(&call.timespan) {
+        call.timespan.clone()
+    } else {
+        chart.attr("timespan")?
+    };
+    let mut from_date = call.from_date.clone();
+    let mut to_date = call.to_date.clone();
+    if as_str(&timespan) == Some("Select Date Range") {
+        from_date = if from_date.truthy() {
+            if !matches!(from_date, DateArg::Str(_)) {
+                return Err(type_error(format!(
+                    "object of type '{}' has no len()",
+                    from_date.type_name()
+                )));
+            }
+            get_datetime(ctx, &from_date)?
+        } else {
+            DateArg::from_value(&chart.attr("from_date")?)
+        };
+        to_date = if to_date.truthy() {
+            if !matches!(to_date, DateArg::Str(_)) {
+                return Err(type_error(format!(
+                    "object of type '{}' has no len()",
+                    to_date.type_name()
+                )));
+            }
+            get_datetime(ctx, &to_date)?
+        } else {
+            get_datetime(ctx, &DateArg::from_value(&chart.attr("to_date")?))?
+        };
+    }
+    let timegrain = if pyval::truthy(&call.time_interval) {
+        call.time_interval.clone()
+    } else {
+        chart.attr("time_interval")?
+    };
+    let parsed = karat_core::json::parse_json(&call.filters)?;
+    let parsed = if karat_core::pystr::truthy(&parsed) {
+        parsed
+    } else {
+        let fj = chart.attr("filters_json")?.to_json();
+        karat_core::json::parse_json(&fj)?
+    };
+    let mut filters = if karat_core::pystr::truthy(&parsed) {
+        Filters::parsed(parsed)
+    } else {
+        Filters::List(Vec::new())
+    };
+    filters.append(|| {
+        Ok(json!([
+            chart.attr("document_type")?.to_json(),
+            "docstatus",
+            "<",
+            2
+        ]))
+    })?;
+    if as_str(&chart.attr("chart_type")?) == Some("Group By") {
+        return group_by_chart_config(ctx, &chart, filters).await;
+    }
+    if as_str(&chart.attr("type")?) == Some("Heatmap") {
+        return heatmap_chart_config(ctx, &chart, filters, &heatmap_year)
+            .await
+            .map(Some);
+    }
+    let w = ChartWindow {
+        timespan,
+        timegrain,
+        from_date,
+        to_date,
+    };
+    chart_config(ctx, &chart, filters, w).await.map(Some)
+}
+
+/// `frappe.get_doc("Dashboard Chart", chart_name)`.
+async fn load_chart(ctx: &mut Ctx, name: &Value) -> FrappeResult<karat_core::Document> {
+    match karat_doc::load::get_doc_by(ctx, "Dashboard Chart", name, false).await? {
+        Some(l) => Ok(l.doc),
+        None => Err(karat_doc::load::not_found(
+            ctx,
+            "Dashboard Chart",
+            &py_str(name),
+        )),
+    }
+}
+
+struct ChartWindow {
+    timespan: Value,
+    timegrain: Value,
+    from_date: DateArg,
+    to_date: DateArg,
+}
+
+/// `get_chart_config(chart, filters, timespan, timegrain, from_date, to_date)`.
+async fn chart_config(
+    ctx: &mut Ctx,
+    chart: &Obj,
+    mut filters: Filters,
+    w: ChartWindow,
+) -> FrappeResult<Json> {
+    let mut week = Week::new();
+    let mut from_date = w.from_date;
+    let mut to_date = w.to_date;
+    if !from_date.truthy() {
+        // get_from_date_from_timespan(to_date, timespan)
+        let (years, months, days) = match as_str(&w.timespan) {
+            Some("Last Week") => (0, 0, -7),
+            Some("Last Month") => (0, -1, 0),
+            Some("Last Quarter") => (0, -3, 0),
+            Some("Last Year") => (-1, 0, 0),
+            Some("All Time") => (-50, 0, 0),
+            _ => (0, 0, 0),
+        };
+        let shifted = add_to_date(ctx, &to_date, years, months, days)?;
+        // get_period_beginning(from_date, timegrain): semua nilai dict dihitung sebelum `[timegrain]`.
+        let start = week.start(ctx).await?;
+        let d = getdate_some(ctx, &shifted, "-")?;
+        let grain = Grain::parse(&w.timegrain)?;
+        from_date = DateArg::Date(grain.beginning(d, start).ok_or_else(overflow)?);
+    }
+    if !to_date.truthy() {
+        to_date = DateArg::Datetime(now(ctx)?);
+    }
+    let doctype = chart.attr("document_type")?;
+    let datefield = chart.attr("based_on")?;
+    let value_based_on = chart.attr("value_based_on")?;
+    let value_field = if pyval::truthy(&value_based_on) {
+        value_based_on.to_json()
+    } else {
+        Json::String("1".to_owned())
+    };
+    let from_str = from_date.strftime_date()?;
+    let dt_json = doctype.to_json();
+    let df_json = datefield.to_json();
+    filters.append(|| {
+        Ok(json!([
+            dt_json.clone(),
+            df_json.clone(),
+            ">=",
+            from_str.clone()
+        ]))
+    })?;
+    let to_value = to_date.filter_value().unwrap_or(Json::Null);
+    filters.append(|| {
+        Ok(json!([
+            dt_json.clone(),
+            df_json.clone(),
+            "<=",
+            to_value.clone()
+        ]))
+    })?;
+    let mut kwargs = Map::new();
+    kwargs.insert(
+        "fields".into(),
+        json!([df_json.clone(), {"SUM": value_field}, {"COUNT": "*"}]),
+    );
+    kwargs.insert("filters".into(), filters.into_json());
+    kwargs.insert("group_by".into(), df_json.clone());
+    kwargs.insert("order_by".into(), df_json);
+    kwargs.insert("as_list".into(), Json::Bool(true));
+    kwargs.insert(
+        "parent_doctype".into(),
+        chart.attr("parent_document_type")?.to_json(),
+    );
+    let out = crate::client::frappe_get_list(ctx, &doctype_name(&doctype), kwargs).await?;
+    let data: Vec<Vec<Value>> = match out {
+        QueryOutput::Lists(rows) => rows,
+        QueryOutput::Dicts(rows) => rows
+            .into_iter()
+            .map(|r| r.into_values().collect())
+            .collect(),
+        QueryOutput::Pluck(v) => v.into_iter().map(|x| vec![x]).collect(),
+    };
+
+    // get_result(data, timegrain, from_date, to_date, chart_type)
+    let start = week.start(ctx).await?;
+    let from = getdate_some(ctx, &DateArg::Str(from_str), "<")?;
+    let to = getdate_some(ctx, &to_date, "<")?;
+    let grain = Grain::parse(&w.timegrain)?;
+    let dates = dates_from_timegrain(from, to, grain, start)?;
+    let chart_type = chart.attr("chart_type")?;
+    let mut result: Vec<(Date, Num)> = dates.into_iter().map(|d| (d, Num::Int(0))).collect();
+    if !data.is_empty() {
+        let mut i = 0;
+        for (date, value) in &mut result {
+            let mut count = Num::Int(0);
+            while i < data.len() {
+                let row = &data[i];
+                let key = DateArg::from_value(row.first().unwrap_or(&Value::Null));
+                let row_date = getdate_some(ctx, &key, "<=")?;
+                if row_date > *date {
+                    break;
+                }
+                let v = karat_doc::num::flt(row.get(1).unwrap_or(&Value::Null));
+                let c = karat_doc::num::flt(row.get(2).unwrap_or(&Value::Null));
+                *value = Num::Float(value.as_f64() + v);
+                count = Num::Float(count.as_f64() + c);
+                i += 1;
+            }
+            match as_str(&chart_type) {
+                Some("Average") if count.as_f64() != 0.0 => {
+                    *value = Num::Float(value.as_f64() / count.as_f64());
+                }
+                Some("Count") => *value = count,
+                _ => {}
+            }
+        }
+    }
+
+    // `dateutil` membaca tahun berjalan dari `time.localtime()` proses oracle (UTC).
+    let current_year = ctx.clock.now_utc().year();
+    let mut settings = None;
+    let mut labels = Vec::with_capacity(result.len());
+    let mut date_keys = Vec::with_capacity(result.len());
+    let mut values = Vec::with_capacity(result.len());
+    for (d, v) in &result {
+        let label = match grain {
+            Grain::Daily | Grain::Weekly => {
+                let s = match &settings {
+                    Some(s) => s,
+                    None => settings.insert(karat_doc::format::FormatSettings::load(ctx).await?),
+                };
+                let ld = day_first_label_date(*d, current_year).ok_or_else(overflow)?;
+                Json::String(karat_doc::format::format_date(s, &Value::Date(ld))?)
+            }
+            Grain::Monthly => Json::String(format!(
+                "{} {}",
+                MONTHS[usize::from(u8::from(d.month())) - 1],
+                d.year()
+            )),
+            Grain::Quarterly => Json::String(format!(
+                "Quarter {} {}",
+                (u8::from(d.month()) - 1) / 3 + 1,
+                d.year()
+            )),
+            Grain::Yearly => Json::String(d.year().to_string()),
+        };
+        labels.push(label);
+        let b = grain.beginning(*d, start).ok_or_else(overflow)?;
+        date_keys.push(Json::String(karat_core::value::py_str_date(&b)));
+        values.push(v.to_json());
+    }
+    Ok(json!({
+        "labels": labels,
+        "dates": date_keys,
+        "datasets": [{"name": chart.attr("name")?.to_json(), "values": values}],
+    }))
+}
+
+/// `get_aggregate_function(chart_type)`.
+fn aggregate_function(v: &Value) -> FrappeResult<&'static str> {
+    match as_str(v) {
+        Some("Sum") => Ok("SUM"),
+        Some("Count") => Ok("COUNT"),
+        Some("Average") => Ok("AVG"),
+        _ => Err(key_error(v)),
+    }
+}
+
+/// `get_group_by_chart_config(chart, filters)`.
+async fn group_by_chart_config(
+    ctx: &mut Ctx,
+    chart: &Obj,
+    filters: Filters,
+) -> FrappeResult<Option<Json>> {
+    let agg = aggregate_function(&chart.attr("group_by_type")?)?;
+    let based_on = chart.attr("aggregate_function_based_on")?;
+    let value_field = if pyval::truthy(&based_on) {
+        based_on.to_json()
+    } else {
+        Json::String("1".to_owned())
+    };
+    let group_by_field = chart.attr("group_by_based_on")?;
+    let doctype = chart.attr("document_type")?;
+    let doctype_s = doctype_name(&doctype);
+    let gb_str = py_str(&group_by_field);
+    let mut agg_field = Map::new();
+    agg_field.insert(agg.to_owned(), value_field);
+    agg_field.insert("as".to_owned(), Json::String("count".to_owned()));
+    let fields = json!([format!("{gb_str} as name"), agg_field]);
+    let parent_doctype = chart.attr("parent_document_type")?.to_json();
+    let Some(gb_text) = as_str(&group_by_field) else {
+        return Err(type_error(format!(
+            "argument of type '{}' is not a container or iterable",
+            pyval::py_type_name(&group_by_field)
+        )));
+    };
+    let group_by = if gb_text.contains('.') {
+        gb_text.to_owned()
+    } else {
+        format!("`tab{doctype_s}`.`{gb_text}`")
+    };
+    let mut kwargs = Map::new();
+    kwargs.insert("fields".into(), fields);
+    kwargs.insert("filters".into(), filters.into_json());
+    kwargs.insert("parent_doctype".into(), parent_doctype);
+    kwargs.insert("group_by".into(), Json::String(group_by));
+    kwargs.insert("order_by".into(), Json::String("count desc".to_owned()));
+    kwargs.insert("ignore_ifnull".into(), Json::Bool(true));
+    let out = crate::client::frappe_get_list(ctx, &doctype_s, kwargs).await?;
+    let rows = match out {
+        QueryOutput::Dicts(rows) => rows,
+        _ => Vec::new(),
+    };
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    let meta = karat_meta::get_meta(ctx, &doctype_s).await?;
+    let df = meta.get_field(gb_text);
+    let Some(df) = df else {
+        return Err(attribute_error("NoneType", "fieldtype"));
+    };
+    let mut labels = Vec::with_capacity(rows.len());
+    let mut counts = Vec::with_capacity(rows.len());
+    let link_title = if df.fieldtype() == "Link" {
+        let options = df.options().unwrap_or_default().to_owned();
+        let link_meta = karat_meta::get_meta(ctx, &options).await?;
+        link_meta
+            .get_str("title_field")
+            .filter(|t| !t.is_empty())
+            .map(|t| (options.clone(), t.to_owned()))
+    } else {
+        None
+    };
+    for row in &rows {
+        let mut name = row.get("name").cloned().unwrap_or(Value::Null);
+        if let Some((options, title_field)) = &link_title {
+            name = link_title_value(ctx, options, &name, title_field).await?;
+        }
+        labels.push(name.to_json());
+        counts.push(row.get("count").cloned().unwrap_or(Value::Null).to_json());
+    }
+    Ok(Some(json!({
+        "labels": labels,
+        "datasets": [{"name": chart.attr("name")?.to_json(), "values": counts}],
+    })))
+}
+
+/// `frappe.get_value(options, item.name, meta.title_field)`.
+async fn link_title_value(
+    ctx: &mut Ctx,
+    doctype: &str,
+    name: &Value,
+    title_field: &str,
+) -> FrappeResult<Value> {
+    let filters = name.to_json();
+    let fieldname = Json::String(title_field.to_owned());
+    let mut log = Vec::new();
+    let res = {
+        let mut env = karat_meta::query_env::CtxEnv::new(ctx);
+        dbutil::get_value(
+            &mut env,
+            doctype,
+            Some(&filters),
+            &fieldname,
+            &dbutil::ValuesOpts::default(),
+            &mut log,
+        )
+        .await
+    };
+    ctx.debug_log.extend(log);
+    Ok(match res.map_err(FrappeError::from)? {
+        Some(dbutil::OneValue::Scalar(v)) => v,
+        Some(dbutil::OneValue::Tuple(v)) => v.into_iter().next().unwrap_or(Value::Null),
+        Some(dbutil::OneValue::Dict(r)) => r.into_values().next().unwrap_or(Value::Null),
+        None => Value::Null,
+    })
+}
+
+/// `get_heatmap_chart_config(chart, filters, heatmap_year)`: `frappe.qb.get_query` (tanpa izin, mode qb) dengan
+/// kolom `UnixTimestamp(Date(<datefield>))`, `GROUP BY` dan `ORDER BY` kolom itu.
+async fn heatmap_chart_config(
+    ctx: &mut Ctx,
+    chart: &Obj,
+    mut filters: Filters,
+    heatmap_year: &Value,
+) -> FrappeResult<Json> {
+    let agg = aggregate_function(&chart.attr("chart_type")?)?;
+    let based_on = chart.attr("value_based_on")?;
+    let value_field = if pyval::truthy(&based_on) {
+        based_on.to_json()
+    } else {
+        Json::String("1".to_owned())
+    };
+    let doctype = chart.attr("document_type")?;
+    let datefield = chart.attr("based_on")?;
+    let year = if pyval::truthy(heatmap_year) {
+        karat_doc::num::cint(heatmap_year)
+    } else {
+        i64::from(now(ctx)?.year())
+    };
+    let dt_json = doctype.to_json();
+    let df_json = datefield.to_json();
+    filters.append(|| {
+        Ok(json!([
+            dt_json.clone(),
+            df_json.clone(),
+            ">",
+            format!("{year}-01-01")
+        ]))
+    })?;
+    filters.append(|| {
+        Ok(json!([
+            dt_json.clone(),
+            df_json.clone(),
+            "<",
+            format!("{}-01-01", year + 1)
+        ]))
+    })?;
+    let doctype_s = doctype_name(&doctype);
+    let mut agg_field = Map::new();
+    agg_field.insert(agg.to_owned(), value_field);
+    let fields = json!([agg_field]);
+    let filters = filters.into_json();
+    let null = Json::Null;
+    let mut q = GetQuery::new(&doctype_s, &fields);
+    q.filters = Some(&filters).filter(|f| !f.is_null());
+    q.order_by = Some(&null);
+    q.access = Access::Ignore;
+    q.mode = QueryMode::Qb;
+    let built = {
+        let mut env = karat_meta::query_env::CtxEnv::new(ctx);
+        get_query(&q, &mut env).await
+    };
+    let built = built.map_err(FrappeError::from)?;
+    let mut sel = built.ast().clone();
+    let field_name = as_str(&datefield).map_or_else(|| py_str(&datefield), str::to_owned);
+    let day = Term::Func {
+        name: "UNIX_TIMESTAMP",
+        args: vec![Term::Func {
+            name: "DATE",
+            args: vec![Term::col(&sel.from, &field_name)],
+        }],
+    };
+    sel.select.insert(
+        0,
+        Selected {
+            term: day.clone(),
+            alias: None,
+        },
+    );
+    sel.group_by = vec![day.clone()];
+    sel.order_by = vec![(day, Dir::Asc)];
+    let columns = karat_meta::schema::table_columns(ctx, &doctype_s).await?;
+    let mut known = mysqldb::TableColumns::new();
+    known.insert(sel.from.sql_name(), columns);
+    mysqldb::check_columns(&sel, &known).map_err(FrappeError::from)?;
+    let (sql, params) = karat_db::qb::build(&sel.statement())?;
+    let mut log = Vec::new();
+    let rows = dbutil::sql(&mut ctx.db, &sql, &params, &mut log).await;
+    ctx.debug_log.extend(log);
+    let rows = rows?;
+    let mut points = Map::new();
+    for row in rows {
+        let mut vals = row.into_values();
+        let key = vals.next().unwrap_or(Value::Null);
+        let value = vals.next().unwrap_or(Value::Null);
+        let key = match key.to_json() {
+            Json::String(s) => s,
+            Json::Null => "null".to_owned(),
+            other => other.to_string(),
+        };
+        points.insert(key, value.to_json());
+    }
+    Ok(json!({"labels": [], "dataPoints": points}))
+}
+
+/// Job id yang sudah di-enqueue request ini (`deduplicate=True`).
+#[derive(Debug, Clone, Default)]
+struct EnqueuedJobs(HashSet<String>);
+
+/// `frappe.enqueue("frappe.utils.dashboard.update_last_synced_on", chart_name=..., synced_on=frappe.utils.now(),
+/// job_id=f"chart-last-synced:{site}:{chart_name}", deduplicate=True)`: dijalankan sinkron setelah commit request
+/// (DEV-29); request ditandai commit supaya GET/QUERY tidak membuang job.
+fn enqueue_last_synced(ctx: &mut Ctx, chart_name: &Value) -> FrappeResult<()> {
+    let name = py_str(chart_name);
+    let job_id = format!("chart-last-synced:{}:{name}", ctx.site.name);
+    let mut seen = ctx.ext.remove::<EnqueuedJobs>().unwrap_or_default();
+    let fresh = seen.0.insert(job_id);
+    ctx.ext.insert(seen);
+    if !fresh {
+        return Ok(());
+    }
+    let synced_on = karat_doc::defaults::now_str(ctx)?;
+    ctx.db.after_commit(AfterCommit::Job(Job::new(
+        UPDATE_LAST_SYNCED_ON,
+        ctx.user.clone(),
+        move |ctx| {
+            Box::pin(async move {
+                karat_doc::desk_widgets::update_last_synced_on(ctx, &name, &synced_on).await
+            })
+        },
+    )));
+    ctx.flags.commit = true;
+    Ok(())
+}
+
+/// `@frappe.whitelist() @cache_source get(...)`.
+fn chart_get<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let a = ChartArgs::bind(&args)?;
+        let chart_name = a
+            .chart_name
+            .clone()
+            .map(|j| pyval::from_json(&j))
+            .unwrap_or(Value::Null);
+        // cache_source: chart = get_doc(chart_name) atau kwargs["chart"].
+        let source = if pyval::truthy(&chart_name) {
+            ChartSource::Doc(Obj::from_doc(&load_chart(ctx, &chart_name).await?))
+        } else {
+            ChartSource::Arg(a.chart.clone().unwrap_or(Json::Null))
+        };
+        if a.no_cache.as_ref().is_some_and(karat_core::pystr::truthy) {
+            let call = ChartCall {
+                chart_name: Value::Null,
+                chart: Some(source),
+                filters: Json::Null,
+                from_date: DateArg::None,
+                to_date: DateArg::None,
+                timespan: Value::Null,
+                time_interval: Value::Null,
+                heatmap_year: Value::Null,
+            };
+            return chart_get_inner(ctx, call).await;
+        }
+        // chart_name = frappe.parse_json(chart).name
+        let key_name = match &source {
+            ChartSource::Doc(o) => o.attr("name")?,
+            ChartSource::Arg(j) => Obj::parse(j)?.attr("name")?,
+        };
+        let cache_key = format!("chart-data:{}", py_str(&key_name));
+        if !a
+            .refresh
+            .as_ref()
+            .is_some_and(|r| karat_core::pystr::cint(r) != 0)
+        {
+            let cached: Option<Json> = ctx.site.cache.get::<Json>(&cache_key).await.unwrap_or(None);
+            if let Some(c) = cached.filter(karat_core::pystr::truthy) {
+                return Ok(Some(karat_core::json::parse_json(&c)?));
+            }
+        }
+        // generate_and_cache_results
+        let call = ChartCall {
+            chart_name: chart_name.clone(),
+            chart: None,
+            filters: or_none(a.filters.as_ref()),
+            from_date: date_or_none(&a.from_date),
+            to_date: date_or_none(&a.to_date),
+            timespan: pyval::from_json(&or_none(a.timespan.as_ref())),
+            time_interval: pyval::from_json(&or_none(a.time_interval.as_ref())),
+            heatmap_year: pyval::from_json(&or_none(a.heatmap_year.as_ref())),
+        };
+        let results = match chart_get_inner(ctx, call).await {
+            Err(e)
+                if e.exc == ExcType::TypeError
+                    && e.message == "'NoneType' object is not iterable" =>
+            {
+                // frappe.throw(... get_link_to_form(chart.doctype, chart.name)): `chart` = argumen klien.
+                let ChartSource::Arg(j) = &source else {
+                    return Err(e);
+                };
+                return Err(attribute_error(type_name(j), "doctype"));
+            }
+            other => other?,
+        };
+        if !ctx.flags.read_only {
+            enqueue_last_synced(ctx, &chart_name)?;
+        }
+        Ok(results)
+    })
+}
+
+/// `@frappe.whitelist() create_dashboard_settings(user: str)`.
+fn create_dashboard_settings<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let user = args.str("user").unwrap_or_default().to_owned();
+        karat_doc::desk_widgets::create_dashboard_settings(ctx, &user).await
+    })
+}
+
+pub fn register(reg: &mut Registry) {
+    let any = |name: &'static str| Param::with_default(name, ParamType::Any);
+    reg.method(MethodSpec::new(GET_RESULT, get_result).params(&[
+        any("doc"),
+        any("filters"),
+        any("to_date"),
+    ]));
+    reg.method(
+        MethodSpec::new(GET_PERCENTAGE_DIFFERENCE, get_percentage_difference).params(&[
+            any("doc"),
+            any("filters"),
+            any("result"),
+        ]),
+    );
+    reg.method(MethodSpec::new(CHART_GET, chart_get).params(&[
+        any("chart_name"),
+        any("chart"),
+        any("no_cache"),
+        any("filters"),
+        any("from_date"),
+        any("to_date"),
+        any("timespan"),
+        any("time_interval"),
+        any("heatmap_year"),
+        any("refresh"),
+    ]));
+    reg.method(
+        MethodSpec::new(CREATE_DASHBOARD_SETTINGS, create_dashboard_settings)
+            .params(&[Param::required("user", ParamType::Str)]),
+    );
+}

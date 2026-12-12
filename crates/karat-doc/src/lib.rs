@@ -26,6 +26,7 @@ pub mod copy;
 pub mod db;
 pub mod defaults;
 pub mod delete;
+pub mod desk_widgets;
 pub mod dispatch;
 pub mod doc_events;
 pub mod docstatus;

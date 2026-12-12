@@ -21,6 +21,7 @@ pub mod keys;
 pub mod layers;
 pub mod shells;
 pub mod sidebar;
+pub mod widgets;
 pub mod workspaces;
 
 use indexmap::IndexMap;
@@ -259,4 +260,5 @@ impl NavCtx {
 
 pub fn register(reg: &mut karat_http::Registry) {
     desktop_page::register(reg);
+    widgets::register(reg);
 }
