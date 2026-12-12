@@ -195,3 +195,73 @@ async fn is_item_allowed_per_jenis() {
             .unwrap()
     );
 }
+
+/// Review G1 D-2: `desktop.py:get_workspaces` tanpa N+1 per halaman. Upstream membaca dokumen Workspace lewat
+/// `get_cached_doc`; Karat membaca role child semua workspace dalam satu query dan `get_blocked_modules` sekali, jadi
+/// jumlah query tidak tumbuh dengan jumlah halaman. Sisa yang per item hanya `get_shown_customization` (4 query per
+/// Custom Workspace, bukan per halaman). Sebelum perbaikan: ±10 query per halaman (`get_doc` induk + 7 child table,
+/// `blocked_modules`, `Custom Role`).
+#[tokio::test]
+async fn get_workspaces_tanpa_query_per_halaman() {
+    for (_, user) in USERS {
+        let Some(mut ctx) = ctx(user).await else {
+            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            return;
+        };
+        // Panaskan cache situs yang tidak bergantung halaman (meta, installed_apps, domain aktif).
+        NavCtx::new(&ctx).workspaces(&mut ctx).await.unwrap();
+        let mut counts = Vec::new();
+        for table in ["tabWorkspace", "tabCustom Workspace"] {
+            let rows = karat_db::sql(
+                &mut ctx.db,
+                &format!("SELECT COUNT(*) AS n FROM `{table}`"),
+                &[],
+            )
+            .await
+            .unwrap();
+            counts.push(rows[0].get("n").and_then(|v| v.as_i64()).unwrap());
+        }
+        let (total, customized) = (counts[0], counts[1]);
+        let counter = karat_db::QueryCounter::new();
+        let mut nav = NavCtx::new(&ctx);
+        ctx.db.start_recording();
+        let w = counter
+            .clone()
+            .scope(async { nav.workspaces(&mut ctx).await.unwrap() })
+            .await;
+        let statements: Vec<String> = ctx
+            .db
+            .stop_recording()
+            .into_iter()
+            .filter_map(|e| match e {
+                karat_core::tx::TxEvent::Statement { sql, .. } => Some(sql),
+                _ => None,
+            })
+            .collect();
+        let n = i64::try_from(counter.get()).unwrap();
+        eprintln!(
+            "{user}: {n} query, {total} workspace, {customized} Custom Workspace, {} halaman",
+            w.pages.len()
+        );
+        assert!(
+            total >= 10,
+            "fixture v4 punya >= 10 workspace, dapat {total}"
+        );
+        // Domain aktif, `get_all("Workspace")`, nama Custom Workspace, role semua workspace, `block_modules`,
+        // cek `Custom Role` ber-`page`; ditambah 4 per Custom Workspace.
+        let bound = 6 + 4 * customized;
+        let dump = statements.join("\n");
+        assert!(
+            n <= bound,
+            "{user}: {n} query > {bound} untuk {total} workspace (N+1 per halaman kembali?):\n{dump}"
+        );
+        let blocked = statements
+            .iter()
+            .filter(|s| s.contains("`tabBlock Module`"))
+            .count();
+        assert!(
+            blocked <= 1,
+            "{user}: block_modules dibaca {blocked} kali:\n{dump}"
+        );
+    }
+}

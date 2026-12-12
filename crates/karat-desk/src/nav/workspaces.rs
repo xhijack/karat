@@ -9,6 +9,7 @@ use karat_db::query::ExecuteArgs;
 use karat_meta::query_env::CtxEnv;
 use karat_perm::HasPerm;
 use serde_json::{Map, Value as Json, json};
+use std::collections::HashMap;
 
 /// Field `frappe.get_all("Workspace", fields=...)` di `get_workspaces`.
 const WORKSPACE_FIELDS: [&str; 16] = [
@@ -270,10 +271,73 @@ pub async fn is_module_visible(ctx: &mut Ctx, module: Option<&str>) -> FrappeRes
         .any(|m| m == module))
 }
 
+/// Data per request yang dipakai `Workspace.is_permitted()` untuk setiap halaman `get_workspaces` (review G1 D-2).
+/// Upstream membaca dokumen lewat `get_cached_doc` dan `get_blocked_modules(user)` sekali per halaman; Karat tanpa
+/// cache dokumen, jadi keduanya dihitung sekali per panggilan: `get_blocked_modules` hanya membaca
+/// `User.block_modules` session user, dan `Custom Role` ber-`page` diperiksa sekali agar `get_custom_allowed_roles`
+/// per halaman hanya dijalankan bila memang ada Custom Role halaman.
+#[derive(Debug, Default)]
+struct PermitMemo {
+    /// `get_blocked_modules(session.user)`; None = belum dibaca.
+    blocked: Option<Vec<String>>,
+    /// Ada baris `Custom Role` dengan `page` tidak kosong; None = belum diperiksa.
+    page_custom_roles: Option<bool>,
+}
+
+impl PermitMemo {
+    async fn module_visible(&mut self, ctx: &mut Ctx, module: Option<&str>) -> FrappeResult<bool> {
+        let Some(module) = module.filter(|m| !m.is_empty()) else {
+            return Ok(true);
+        };
+        if self.blocked.is_none() {
+            let user = ctx.user.clone();
+            self.blocked = Some(karat_perm::hooks::desk::blocked_modules(ctx, &user).await?);
+        }
+        Ok(!self
+            .blocked
+            .as_ref()
+            .is_some_and(|b| b.iter().any(|m| m == module)))
+    }
+
+    /// `get_custom_allowed_roles("page", name)`. Bila tidak ada satu pun `Custom Role` ber-`page`, setiap
+    /// `frappe.db.get_value("Custom Role", {"page": name})` bernilai None, jadi hasilnya kosong tanpa query per
+    /// halaman; selain itu query per halaman yang sama dengan upstream dijalankan (kolasi MariaDB tetap berlaku).
+    async fn page_roles(&mut self, ctx: &mut Ctx, name: &str) -> FrappeResult<Vec<String>> {
+        if self.page_custom_roles.is_none() {
+            let any = !karat_db::sql(
+                &mut ctx.db,
+                "SELECT 1 FROM `tabCustom Role` WHERE IFNULL(`page`, '') != '' LIMIT 1",
+                &[],
+            )
+            .await?
+            .is_empty();
+            self.page_custom_roles = Some(any);
+        }
+        if self.page_custom_roles == Some(false) {
+            return Ok(Vec::new());
+        }
+        custom_allowed_roles(ctx, CustomRoleField::Page, name).await
+    }
+}
+
 /// `Workspace.is_permitted()` (`desktop.py`) atas dokumen workspace (role efektif sudah termasuk customization).
 pub async fn is_permitted(
     ctx: &mut Ctx,
     nav: &mut NavCtx,
+    name: &str,
+    for_user: Option<&str>,
+    module: Option<&str>,
+    roles: &[String],
+) -> FrappeResult<bool> {
+    let mut memo = PermitMemo::default();
+    permitted_memo(ctx, nav, &mut memo, name, for_user, module, roles).await
+}
+
+/// [`is_permitted`] dengan memo per panggilan `get_workspaces`.
+async fn permitted_memo(
+    ctx: &mut Ctx,
+    nav: &mut NavCtx,
+    memo: &mut PermitMemo,
     name: &str,
     for_user: Option<&str>,
     module: Option<&str>,
@@ -284,16 +348,36 @@ pub async fn is_permitted(
     {
         return Ok(true);
     }
-    if !is_module_visible(ctx, module).await? {
+    if !memo.module_visible(ctx, module).await? {
         return Ok(false);
     }
     let mut allowed: Vec<String> = roles.to_vec();
-    allowed.extend(custom_allowed_roles(ctx, CustomRoleField::Page, name).await?);
+    allowed.extend(memo.page_roles(ctx, name).await?);
     if allowed.is_empty() {
         return Ok(true);
     }
     let mine = nav.roles(ctx).await?;
     Ok(allowed.iter().any(|r| mine.contains(r)))
+}
+
+/// Role child `roles` semua Workspace dalam satu query (pengganti `get_doc("Workspace")` per halaman yang hanya
+/// dibaca `roles`-nya, review G1 D-2): nama workspace -> role urut `idx`.
+async fn workspace_roles(ctx: &mut Ctx) -> FrappeResult<HashMap<String, Vec<String>>> {
+    let rows = karat_db::sql(
+        &mut ctx.db,
+        "SELECT `parent`, `role` FROM `tabHas Role` WHERE `parenttype` = 'Workspace' \
+         AND `parentfield` = 'roles' ORDER BY `parent` ASC, `idx` ASC",
+        &[],
+    )
+    .await?;
+    let mut out: HashMap<String, Vec<String>> = HashMap::new();
+    for r in &rows {
+        let (Some(parent), Some(role)) = (r.get("parent"), r.get("role")) else {
+            continue;
+        };
+        out.entry(py_str(parent)).or_default().push(py_str(role));
+    }
+    Ok(out)
 }
 
 /// `utils/modules.py:get_module_placement(module)`: app dari `modules.txt` (`frappe.local.module_app`), lalu
@@ -434,38 +518,37 @@ pub async fn get_workspaces(ctx: &mut Ctx, nav: &mut NavCtx) -> FrappeResult<Wor
     let session_user = ctx.user.clone();
     let mut pages = Vec::new();
     let mut private_pages = Vec::new();
+    // `Workspace(page, True)` membaca dokumen (dengan customization) hanya untuk `roles` di `is_permitted`, dan
+    // hanya bila user bukan Workspace Manager. Halaman berasal dari `get_all("Workspace")` di transaksi yang sama,
+    // jadi setiap halaman punya dokumen; halaman tanpa baris `Has Role` = tanpa role.
+    let mut base_roles = if has_access {
+        HashMap::new()
+    } else {
+        workspace_roles(ctx).await?
+    };
+    let mut memo = PermitMemo::default();
     for (mut page, customization) in indexed {
         let name = json_text(page.get("name")).unwrap_or_default().to_owned();
-        // `Workspace(page, True)`: dokumen (dengan customization) untuk role dan `is_permitted`.
-        let doc_roles_eff = match karat_doc::get_doc(ctx, "Workspace", &name, false).await? {
-            Some(loaded) => {
-                let base = doc_roles(&loaded.doc);
-                match &customization {
-                    Some(c) => effective_roles(&base, c),
-                    None => base,
-                }
-            }
-            None => {
-                return Err(FrappeError::throw(
-                    ExcType::DoesNotExistError,
-                    format!("Workspace {name} not found"),
-                )
-                .with_doctype("Workspace"));
-            }
-        };
         let public = json_truthy(page.get("public"));
         let for_user = json_text(page.get("for_user")).map(str::to_owned);
         let module = json_text(page.get("module")).map(str::to_owned);
-        let permitted = has_access
-            || is_permitted(
+        let permitted = has_access || {
+            let base = base_roles.remove(&name).unwrap_or_default();
+            let doc_roles_eff = match &customization {
+                Some(c) => effective_roles(&base, c),
+                None => base,
+            };
+            permitted_memo(
                 ctx,
                 nav,
+                &mut memo,
                 &name,
                 for_user.as_deref(),
                 module.as_deref(),
                 &doc_roles_eff,
             )
-            .await?;
+            .await?
+        };
         let mut target: Option<bool> = None; // Some(true) = pages, Some(false) = private_pages
         if permitted {
             if public && (has_access || !json_truthy(page.get("is_hidden"))) {
