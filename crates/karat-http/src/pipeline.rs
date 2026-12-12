@@ -284,14 +284,23 @@ async fn respond(
     process_response(Some(ctx), &mut res, oauth, state.clock.now_utc());
     // `process_response` -> `set_cors_headers` (S-HTTP-13 CORS di-port, S14).
     crate::cors::set_cors_headers(ctx, &mut res);
-    // `X-Accel-Redirect` `send_private_file` dilayani lapisan nginx sesudah respons Frappe lengkap (M4 S11).
-    let res = crate::files::accel_redirect(
-        &state.sites.sites_path().join(site_name),
-        &ctx.request.method,
-        &ctx.request.headers,
-        res,
-    )
-    .await;
+    // `X-Accel-Redirect` `send_private_file` dilayani lapisan nginx sesudah respons Frappe lengkap (M4 S11). Hanya
+    // respons ber-penanda yang menyentuh path site (jalur panas lain tanpa alokasi).
+    let res = if res
+        .extensions()
+        .get::<crate::files::AccelRedirect>()
+        .is_some()
+    {
+        crate::files::accel_redirect(
+            &state.sites.sites_path().join(site_name),
+            &ctx.request.method,
+            &ctx.request.headers,
+            res,
+        )
+        .await
+    } else {
+        res
+    };
     if let Some(task) = after {
         crate::spawn_after_response(site_name, &ctx.user, task);
     }
