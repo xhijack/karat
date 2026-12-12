@@ -345,12 +345,43 @@ pribadi.
 
 ## 5. Status perbaikan G2-fix
 
-Diisi di akhir tahap G2-fix. Rincian antarmuka, cara uji, dan permintaan ke tahap lain ada di
-[handoff-g2fix.md](handoff-g2fix.md).
+Diisi di akhir tahap G2-fix (12 Des 2026). Rincian antarmuka, cara uji, angka pengukuran, dan permintaan ke tahap
+lain ada di [handoff-g2fix.md](handoff-g2fix.md). Semua temuan M4 milik G2-fix diperbaiki; dari temuan M7 milik G2-fix,
+enam ikut diperbaiki karena kecil (A-4, B-1 kalimat registri, C-7, C-8, D-1, D-2), dua tetap M7 (B-4, C-6).
 
 | Temuan | Status | Commit | Bukti |
 | --- | --- | --- | --- |
-| (menyusul) | | | |
+| A-1 (major) | diperbaiki | `e8a2421` | Pohon roxmltree diserialisasi iteratif; kedalaman ≥ `MAX_DEPTH` 990 → `RecursionError` → SessionBootFailed. Unit 100.000 tingkat di thread ber-stack 256 KiB; golden +3 dari `to_symbol` upstream; `boot_db` 5000 tingkat → 500, boot berikutnya jalan. Ambang 990 vs 996 upstream: kandidat DEV (handoff bagian "Registri") |
+| A-3 | bukan G2-fix | - | S14 (tabel ADR 0003) |
+| A-4 (M7) | diperbaiki | `06e7c50` | `expat_namespace_error`: `xmlns:a=""` dan prefix `xmlns` → ParseError; golden +3 direkam dari upstream (gagal sebelum perbaikan) |
+| A-5 | diperbaiki | `b81ac89` | Memo `ModuleAppMemo` per request; `nav_db` `get_workspaces_modul_kustom_tanpa_query_per_halaman` (jumlah query sama untuk 1 vs semua workspace bermodul kustom) |
+| B-1 (M7) | kalimat registri diperbaiki; kode tetap M7 | `a018854` | Baris S-DESK-02 memisahkan `def` tanpa whitelist (404 nyata) dari `Lookup::Other` (D-4 seperti S-HTTP-02); kolom Dihapus di + M7 |
+| B-2 | diperbaiki | `8660ef2` | `rest::get_doc` Single meneruskan nama yang diminta; skenario baru `desk/docinfo_single` (8 langkah, self-check dan oracle vs Karat lulus); uji DB `misc_db`. Jalur tulis Single bernama lain: verifikasi G3 |
+| B-3 | diperbaiki | `eff0f40` | `read/link/get_link_title_user_perm` baru, +1 langkah `get_link_title`, +2 langkah `validate_link_and_fetch` (KT Restricted 403), `write/linked/cancel_linked_denied` baru (KT Validate ber-nama-hash, user_perm 403, docstatus tetap 1). Sisi oracle (c) diverifikasi lewat dokumen e2e- di oracle hidup, tidak perlu jendela G3 |
+| B-4 (M7) | tetap M7 | - | `table_name` tanpa aturan `__` (48 pemanggil); fail-closed di kedua sisi |
+| C-1 (major) | diperbaiki | `96daf76` | Batas piksel PIL (`DecompressionBombError`), `Limits` decoder, dekode di `spawn_blocking`; skenario baru `write/file/image_strip_exif` langkah bom 13500×13500 (500 sama dengan oracle) |
+| C-2 (major) | diperbaiki | `286be96` | `declared_total` `checked_add`; `read_member` `Read::take(deklarasi + 1)`; skenario baru `write/file/zip_limits` (ZIP64 reviewer 417); unit `jumlah_deklarasi_zip64_tidak_overflow`, `anggota_melebihi_deklarasi_ditolak` |
+| C-3 (major) | sebagian | `96daf76` | Nama ber-escape `#xx` didekode (`/J#53`, `/#4AS` → 417 sama dengan oracle; `write/file/pdf` +2 langkah). `/JS` di dalam `/ObjStm` terkompresi **masih negatif palsu**: butuh `flate2` sebagai dependency langsung (permintaan ke ORCH; DEV-36 dipertegas) |
+| C-4 (major) | diperbaiki | `96daf76` | Format dari isi; tanpa EXIF disimpan byte demi byte; isi bukan gambar `UnidentifiedImageError`; langkah PNG/WebP `.jpg` di `write/file/image_strip_exif` (200, hash sama dengan oracle); DEV-35 dimutakhirkan |
+| C-5 (major) | bukan G2-fix | - | S14 (hunk `pipeline.rs`); verifikasi tulis oracle G3 |
+| C-6 (M7) | tetap M7 | - | Butuh verifikasi tulis oracle (G3) sebelum memilih tiru atau DEV |
+| C-7 (M7) | diperbaiki | `8938ef7` | `store::io_error`: path ber-NUL → `ValueError: embedded null byte` tanpa path; unit + manual Karat pribadi |
+| C-8 (M7) | diperbaiki | `f7f03e2` | `attached_to_field` memakai `validators::is_py_word` (`\w` Python); unit dengan U+093E, U+0345, U+24B6 |
+| D-1 (M7) | diperbaiki | `97f1373` | Teks `Unauthorized: TypeError: ... 'installed_apps'` sama dengan Node oracle untuk semua kegagalan lookup; uji DB `socketio_db` (3 kredensial ditolak); probe oracle hidup dan Karat pribadi identik. DEV-13 tidak perlu ditambah |
+| D-2 (M7) | diperbaiki | `3ab3dc4` | `RedisBackend::set_nx` (di luar trait terkunci) dipakai `get_socketio_secret`; uji Redis `set_nx_penulis_pertama_menang` (16 penulis serentak); DEV-41 dikoreksi |
+| E-1 | diperbaiki | `cf4f8e4` | `file_name_pair` hanya untuk objek File (doctype File atau `file_url`/`file_name` sejajar) dan baris `tabFile`; uji normalize + dbdiff negatif; repro server tiruan reviewer kini gagal |
+| E-2 | diperbaiki | `f886a24` | `afterEach` `closeSession` di kedua spec; bukti Karat pribadi spec sengaja gagal: `tabSessions` 0 (kontrol tanpa `afterEach`: 1 sesi tertinggal) |
+
+**Tugas orchestrator lain (K-G2-10, catatan G1 bagian 6, handoff-wave2 bagian 8):**
+
+| Butir | Status | Commit | Bukti |
+| --- | --- | --- | --- |
+| K-G2-10 `scripts/ci.sh`: `e2e-karat` paralel dengan `difftest` | selesai; run pembanding G3 | `84102ff` | `scripts/ci-parallel-test.sh` 24 lulus (gagal terhadap ci.sh lama); `CI_SERIAL=1` kembali serial |
+| K-G2-10 waktu tunggu realtime `sio.rs` | diukur, **tidak diubah** | `74df30f` | Latensi kedua sisi dan uji `jendela_tenang_bawaan_menangkap_event_ganda_terlambat`; angka di handoff |
+| G1 bagian 6: `difftest_bin` dalam konteks `||` | diperbaiki | `84102ff` | Build dicek eksplisit; kasus di `ci-parallel-test.sh` |
+| `get_image_field` tanpa `.quiet()` (S8, handoff-wave2 8.6) | diperbaiki | `581699b` | Langkah baru `read/search/search_link_user_limited#23` (oracle tanpa `_server_messages`) |
+| `--only` substring | opsi baru `--only-exact` | `a5a61b9` | Bawaan `--only` tidak berubah; nama tak ada menggagalkan run; unit + self-check |
+| (temuan G2-fix) teardown logout harness tanpa token CSRF | diperbaiki | `13eb95d` | Sesi skenario yang membuka `/desk` dulu tertinggal di `tabSessions` oracle (kemungkinan sumber sesi "bukan dari reviewer" di bagian 1 dan 4); uji `teardown_logout_membawa_token_csrf`; empat sesi lama G2-fix tidak bisa di-logout (sid tersimpan sebagai hash), lihat handoff |
 
 ## 6. Catatan untuk daftar periksa G3
 
@@ -360,9 +391,12 @@ Diisi di akhir tahap G2-fix. Rincian antarmuka, cara uji, dan permintaan ke taha
   lampiran, urutan dan `attached_to_field`) dibandingkan dengan oracle lewat dbdiff skenario `write/file/*` di jendela
   G3 (butuh unggahan ke oracle).
 
-**Verifikasi tulis untuk jendela G3:** B-3 (c) cancel per dokumen tertaut ditolak di oracle; C-5 batas body dengan
-System Settings `max_file_size`; C-6 berkas yatim sesudah rollback; masukan K-G2-10: latensi event oracle sesudah
-respons HTTP (D11). Lensa C menyebut C-1, C-3, C-4, C-7, C-8 juga sebagai kandidat verifikasi unggahan ke oracle
+**Verifikasi tulis untuk jendela G3:** ~~B-3 (c) cancel per dokumen tertaut ditolak di oracle~~ (sudah diverifikasi
+G2-fix lewat dokumen e2e- ber-nama-hash di oracle hidup, `write/linked/cancel_linked_denied`); B-2 jalur tulis Single
+dengan nama selain nama DocType; C-5 batas body dengan
+System Settings `max_file_size`; C-6 berkas yatim sesudah rollback; ~~masukan K-G2-10: latensi event oracle sesudah
+respons HTTP (D11)~~ (diukur G2-fix dengan dokumen KT Attach `e2e-g2f-*` di oracle hidup, angka di handoff-g2fix.md;
+G3 tetap menjalankan run pembanding CI serial vs paralel). Lensa C menyebut C-1, C-3, C-4, C-7, C-8 juga sebagai kandidat verifikasi unggahan ke oracle
 (semuanya sudah dibuktikan lewat fungsi upstream murni di container).
 
 **Masukan K-G2-10 dari lensa D (D11):** jeda subscribe 400 ms punya margin ±35× terhadap latensi join terukur;
