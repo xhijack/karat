@@ -25,7 +25,7 @@
 #   E2E_KARAT_PORT=8021  E2E_KARAT_PORT_B=8023  E2E_KARAT_DB=karat_dev  E2E_KARAT_SITES_DIR=var/sites
 #   E2E_KARAT_FORCE=1    1: FORCE=1 karat-env.sh (salin ulang aset dan source app juga);
 #                        0: hanya DB dipulihkan (untuk uji harness dengan DB pribadi, bukan karat_dev)
-#   KARAT_MILESTONE      bawaan M3 (sama dengan scripts/ci.sh)
+#   KARAT_MILESTONE      bawaan M4 (sama dengan scripts/ci.sh sejak penutupan M4, S18)
 #   E2E_KARAT_LOG_DIR    bawaan target/e2e-karat (log kedua proses dan m4-report.txt); agen paralel dengan DB
 #                        pribadi memakai direktori sendiri supaya log CI tidak tertimpa
 # Argumen tambahan diteruskan ke `npx playwright test`.
@@ -65,12 +65,26 @@ h9_scan() {
   fi
   return 0
 }
+# h9_verdict MNUM MILESTONE ISSUE...: putusan H9 atas isu dari h9_scan (review G4 C-5). Tanpa isu: status 0. Dengan isu:
+# MNUM >= 4 mencetak `H9 GAGAL: <isu>` ke stderr dan status 1; di bawahnya `H9 (laporan, KARAT_MILESTONE=<m>): <isu>`
+# dan status 0. Diuji scripts/ci-e2e-report-test.sh kasus 5 (diambil apa adanya lewat sed).
+h9_verdict() {
+  local mnum="$1" milestone="$2" i
+  shift 2
+  [ $# -gt 0 ] || return 0
+  if [ "$mnum" -ge 4 ]; then
+    for i in "$@"; do echo "H9 GAGAL: $i" >&2; done
+    return 1
+  fi
+  for i in "$@"; do echo "H9 (laporan, KARAT_MILESTONE=$milestone): $i" >&2; done
+  return 0
+}
 
 port="${E2E_KARAT_PORT:-8021}"
 port_b="${E2E_KARAT_PORT_B:-8023}"
 db="${E2E_KARAT_DB:-karat_dev}"
 sites="${E2E_KARAT_SITES_DIR:-var/sites}"
-milestone="${KARAT_MILESTONE:-M3}"
+milestone="${KARAT_MILESTONE:-M4}"
 mnum="${milestone#M}"
 [[ "$mnum" =~ ^[0-9]+$ ]] || mnum=0
 # Ringkasan lama dihapus sebelum titik keluar mana pun (review G1 B-7): scripts/ci.sh membaca berkas ini sesudah
@@ -157,12 +171,7 @@ h9=()
 mapfile -t h9 < <(h9_scan "$logdir" "$log_a" "$log_b" "$check_b")
 [ "$check_b" = 1 ] || echo "H9: log B dilewati (desk-realtime-two.spec.ts tidak dipilih argumen run: $*)"
 if [ ${#h9[@]} -gt 0 ]; then
-  if [ "$mnum" -ge 4 ]; then
-    for i in "${h9[@]}"; do echo "H9 GAGAL: $i" >&2; done
-    rc=1
-  else
-    for i in "${h9[@]}"; do echo "H9 (laporan, KARAT_MILESTONE=$milestone): $i" >&2; done
-  fi
+  h9_verdict "$mnum" "$milestone" "${h9[@]}" || rc=1
 elif [ "$check_b" = 1 ]; then
   echo "H9: kedua log bersih dari 'Karat M1:', log B memuat /socket.io dan getdoc"
 else

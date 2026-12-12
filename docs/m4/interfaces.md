@@ -764,3 +764,16 @@ oleh" adalah perkiraan G4 untuk S18 (penutupan) dan M5/M7.
 | Harness: `scenario.rs:RealtimeStep.forbid` (bagian 9), `runner.rs` `Side.sessions`/`logout_session` (teardown semua `sid`, review G3 E-1), `guard.rs:{KIND_SEED, SEED_DOCS, SEED_DOCS_PATH, SEED_EXTRA_TABLES, SeedList, is_seed_table, read_seed_digests, read_seed_list}`, CLI `karat-difftest seed-docs [--db URL] [--check]` | G3-fix-h | setiap tahap yang menulis skenario; regenerasi `seed-docs.txt` bila fixture/snapshot berubah |
 | Skrip: `scripts/ci.sh` `start_group`, `wait_group`, `group_alive`, `kill_groups`, `install_traps`, `pair_of`, `pair_stage`, `prepare_pair <tahap>` (urutan `full`: oracle, rust ‖ e2e-oracle, audit, difftest ‖ e2e-karat; `CI_SERIAL=1` serial); `scripts/e2e-karat.sh` `h9_two_process_selected`, `h9_scan`; `e2e/tests/global-setup.ts` `seedDocs`, `seedDigests` | G3-fix-h | S18 (`ci.sh` bawaan M4) |
 | Profil T6: tidak ada antarmuka baru (`authz.rs:{validate_auth, validate_api_key_secret}`, `crypto.rs:get_decrypted_password`, `session.rs:{after_response_update, write_detached}` tidak berubah) | B12 | S18 (bench resmi, E-20) |
+
+## 15. Antarmuka G4-fix yang dipakai S18b dan M5 [HEAD]
+
+Ringkasan dari [handoff-g4fix.md](handoff-g4fix.md) (review G4, K-G4-1). Semuanya aditif atau internal; signature
+terkunci bagian 1–10 tidak berubah.
+
+| Antarmuka (path:fungsi) | Penyedia | Dipakai oleh |
+| --- | --- | --- |
+| `karat_doc::controller::DocController::methods()` kini dipakai: `karat_doc::ops::run_method_on` menjalankan method whitelisted controller yang di-port (pertama: `karat_doc::file::METHODS` = `optimize_file` -> `karat_doc::file::ops::optimize_file`); kwargs tak dikenal `TypeError "<Kelas>.<m>() got an unexpected keyword argument"` | G4-fix (A-1) | M5/M6 (port method controller lain) |
+| `karat_desk::rest::DocAttr::{WhitelistedIn { module }, NotWhitelistedIn { module, name }}`; `rest/mod.rs:controller_attr` membaca atribut kelas controller dari manifest controller inti untuk DocType di `CONTROLLER_ATTRS` (saat ini `File`, penentu nilai `file_value_attr`); DocType `Ported` lain tetap D-4 S-HTTP-21 (a) | G4-fix (A-1) | M6 (tambah DocType ke `CONTROLLER_ATTRS`) |
+| `karat_db::query::exec::mask` (privat) dengan label kolom SQL: aturan nama upstream + kolom sumber (`source_masked`, `result_column`); `run` menyalin `Table.columns` hanya bila ada field ber-mask | G4-fix (DEV-45) | semua jalur mesin query |
+| `karat_doc::file::pdf::scan` (privat): `skip_string -> Option<usize>`, `StreamDict::parse_whole`, `StreamDict::is_objstm -> Result<bool, Fail>`, `has_object_header`, `hidden_region`; `pdf_contains_js` tidak berubah | G4-fix (B-1, B-2) | M7 (pemindai per objek dari xref) |
+| `karat_difftest::sio::check_forbidden_before_trigger(&RealtimeStep, &[&Received])`: `forbid` sejak ack CONNECT (fase subscribe), dipanggil `sio::observe` sebelum `check_arrivals` | G4-fix (C-1) | harness |

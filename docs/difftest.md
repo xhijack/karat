@@ -643,6 +643,8 @@ Tahap S3 (docs/m4/plan.md H5, H11, M4-D3; `crates/karat-difftest/src/logattr.rs`
   D4-LOG: …`; langkah ber-`deviation` tetap DEV dengan baris `D4-LOG (dimaafkan DEV-n): …`; log yang tidak terbaca
   juga menggagalkan langkah pertama. Selain itu (gerbang < M4, atau skenario di atas gerbang) baris `D4-LOG
   (laporan): …` tanpa mengubah status. Uji paralel (`karat-difftest parallel`) dan property test tidak diatribusikan.
+  Run oracle vs Karat dengan `--milestone` ≥ M4 tanpa `--karat-log` (mis. `DIFFTEST_KARAT_LOG=0` terwaris yang dibuang
+  `scripts/difftest.sh`) ditolak sebelum run (exit 2, review G4 C-2), kecuali `--property-only`; self-check tidak.
 - **Ringkasan run** dicetak terpisah dari ringkasan lulus/gagal:
   - `Log D-4 Karat (H5): N baris di M skenario: <skenario> (n), …` (bila `--karat-log` aktif; maksimum antar-putaran);
   - `5xx (H11, E-18): 501 Karat a, 5xx khusus Karat b, 5xx tiruan oracle c`, lalu satu baris per langkah
@@ -651,7 +653,8 @@ Tahap S3 (docs/m4/plan.md H5, H11, M4-D3; `crates/karat-difftest/src/logattr.rs`
   - `Durasi per direktori: <dir> <detik>s (<jumlah>), …; total …` (direktori = nama skenario tanpa segmen terakhir;
     G9, anggaran CI M4-D3). `--only desk/` membatasi run ke suite Desk.
 - `DIFFTEST_SUMMARY_OUT=FILE` menulis ringkasan mesin `kunci<TAB>nilai`: `ok`, `gate`, `scenarios`, `failed_gating`,
-  `above_gate`, `above_gate_passed` (skenario unik di atas gerbang yang lulus di semua putaran), `d4_lines`,
+  `above_gate`, `above_gate_passed` (skenario unik di atas gerbang yang lulus di semua putaran), `d4_mode` (`on` bila
+  atribusi H5 aktif, `off` bila tidak; dibaca `scripts/ci.sh:d4_mode`, review G4 C-2), `d4_lines`,
   `karat_501`, `karat_only_5xx`, `mimic_5xx`, `seconds`, lalu `dir<TAB><direktori><TAB><detik><TAB><jumlah>`.
   Dibaca `scripts/ci.sh` (history `difftest:m4`, `difftest:d4-log`, `difftest:5xx`).
 

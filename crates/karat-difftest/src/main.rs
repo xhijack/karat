@@ -531,6 +531,9 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
             Some(milestone_rank(m).with_context(|| format!("--milestone `{m}` tidak valid"))?)
         }
     };
+    if let Some(m) = require_karat_log(gate, cli.karat_log.is_some(), cli.property_only) {
+        bail!("{m}");
+    }
 
     let sides = &cli.sides;
     let karat_self = cli.self_check && cli.self_check_target == SelfTarget::Karat;
@@ -788,11 +791,31 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
         }
     }
     if let Some(path) = std::env::var_os("DIFFTEST_SUMMARY_OUT").filter(|v| !v.is_empty()) {
-        let text = summary_tsv(&outcome.summary, &exec.durations, gate, outcome.ok() && ok);
+        let text = summary_tsv(
+            &outcome.summary,
+            &exec.durations,
+            gate,
+            karat_log_on,
+            outcome.ok() && ok,
+        );
         std::fs::write(&path, text)
             .with_context(|| format!("gagal menulis {}", PathBuf::from(&path).display()))?;
     }
     Ok(outcome.ok() && ok)
+}
+
+/// Review G4 C-2: run oracle vs Karat dengan gerbang ≥ M4 wajib atribusi log D-4 (H5, `--karat-log` atau
+/// `DIFFTEST_KARAT_LOG`). Tanpanya H5 diam-diam mati (mis. `DIFFTEST_KARAT_LOG=0` terwaris dibuang `scripts/difftest.sh`),
+/// sehingga baris `Karat M1:` pada langkah yang responsnya sama tidak pernah menggagalkan gerbang. `--property-only`
+/// tidak menjalankan skenario, jadi dikecualikan. Pesan galat (exit 2) atau None.
+fn require_karat_log(gate: Option<u32>, karat_log: bool, property_only: bool) -> Option<String> {
+    match gate {
+        Some(g) if g >= 4 && !karat_log && !property_only => Some(format!(
+            "--milestone M{g} terhadap sisi Karat butuh --karat-log (DIFFTEST_KARAT_LOG): atribusi log D-4 H5 wajib di \
+             gerbang >= M4 (review G4 C-2)"
+        )),
+        _ => None,
+    }
 }
 
 /// Ringkasan mesin `DIFFTEST_SUMMARY_OUT` (dibaca `scripts/ci.sh`): `kunci<TAB>nilai`, lalu `dir<TAB>…`.
@@ -800,6 +823,7 @@ fn summary_tsv(
     sum: &karat_difftest::report::Summary,
     dur: &DirDurations,
     gate: Option<u32>,
+    d4_on: bool,
     ok: bool,
 ) -> String {
     let (above, above_ok) = sum.above_gate();
@@ -812,6 +836,8 @@ fn summary_tsv(
         ("failed_gating", sum.failed_gating.to_string()),
         ("above_gate", above.to_string()),
         ("above_gate_passed", above_ok.to_string()),
+        // Review G4 C-2: keadaan H5 sebenarnya (`--karat-log` aktif) untuk `scripts/ci.sh:d4_mode`.
+        ("d4_mode", if d4_on { "on" } else { "off" }.to_owned()),
         ("d4_lines", sum.d4_total().to_string()),
         ("karat_501", h.karat_501.len().to_string()),
         ("karat_only_5xx", h.karat_only.len().to_string()),
@@ -1367,6 +1393,30 @@ fn run_seed_docs(args: &SeedDocsArgs) -> anyhow::Result<bool> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    /// Review G4 C-2: gerbang ≥ M4 terhadap Karat tanpa `--karat-log` ditolak; self-check (gate None), gerbang M3, dan
+    /// `--property-only` tidak.
+    #[test]
+    fn gerbang_m4_wajib_karat_log() {
+        assert!(
+            require_karat_log(Some(4), false, false).is_some_and(|m| m.contains("--karat-log"))
+        );
+        assert!(require_karat_log(Some(5), false, false).is_some());
+        assert_eq!(require_karat_log(Some(4), true, false), None);
+        assert_eq!(require_karat_log(Some(3), false, false), None);
+        assert_eq!(require_karat_log(None, false, false), None);
+        assert_eq!(require_karat_log(Some(4), false, true), None);
+    }
+
+    #[test]
+    fn ringkasan_memuat_d4_mode() {
+        let sum = karat_difftest::report::Summary::default();
+        let dur = DirDurations::default();
+        let on = summary_tsv(&sum, &dur, Some(4), true, true);
+        assert!(on.lines().any(|l| l == "d4_mode\ton"), "{on}");
+        let off = summary_tsv(&sum, &dur, Some(4), false, true);
+        assert!(off.lines().any(|l| l == "d4_mode\toff"), "{off}");
+    }
 
     #[test]
     fn only_substring_tetap_bawaan_dan_only_exact_nama_utuh() {
