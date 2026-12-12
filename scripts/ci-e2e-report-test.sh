@@ -2,13 +2,20 @@
 # Uji ringkasan e2e-karat yang dibaca scripts/ci.sh (review G1 B-7). Tanpa Karat, oracle, atau Playwright:
 #  1. `stage_e2e-karat` (diambil apa adanya dari scripts/ci.sh) dijalankan di direktori sementara dengan
 #     scripts/e2e-karat.sh tiruan. Laporan lama di direktori log tidak boleh terbaca bila skrip keluar dini, dan
-#     E2E_KARAT_LOG_DIR dihormati.
+#     E2E_KARAT_LOG_DIR dihormati. Sejak S18 (H8, gerbang bawaan M4) cabang mode laporan `e2e-karat:m4` tidak ada lagi:
+#     di gerbang >= M4 ringkasan yang tidak bergerbang, H9 yang tidak tegas, atau run lulus tanpa ringkasan
+#     menggagalkan tahap.
 #  2. scripts/e2e-karat.sh asli dipanggil dengan port A = port B (titik keluar paling awal): laporan lama di
 #     E2E_KARAT_LOG_DIR harus sudah terhapus.
-#  3. e2e/scripts/run-tagged.sh dengan `npx` tiruan: mode bergerbang keluar dengan kode Playwright (temuan G3).
+#  3. e2e/scripts/run-tagged.sh dengan `npx` tiruan: satu run Playwright bergerbang (tanpa `--grep @M4` mode laporan)
+#     untuk TARGET dan KARAT_MILESTONE apa pun, exit sama dengan exit Playwright (temuan G3).
 #  4. H9 e2e-karat.sh (review G3 E-4): h9_two_process_selected dan h9_scan diambil apa adanya dengan `npx` tiruan dan
 #     log tiruan. Tanpa argumen dan dengan argumen yang memilih desk-realtime-two.spec.ts (atau `--list` gagal) butir
 #     log B tetap wajib; `--grep www-login` melewatinya, tetapi baris 'Karat M1:' tetap isu.
+#  5. Putusan H9 e2e-karat.sh (review G4 C-5): isu + gerbang >= M4 -> rc 1 dan 'H9 GAGAL'; isu + M3 -> rc 0 dan baris
+#     laporan; tanpa isu -> rc 0. Diambil dari fungsi `h9_verdict MNUM MILESTONE ISSUE...` bila ada (usulan C-5), selain
+#     itu dari blok `if [ ${#h9[@]} -gt 0 ]; then ... fi` badan skrip, apa adanya. Melemahkan ambang (mis. `-ge 4`
+#     menjadi `-ge 99`) membuat kasus ini gagal.
 # Pemakaian: scripts/ci-e2e-report-test.sh (exit 0 = lulus).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -27,48 +34,58 @@ check() {
 }
 
 # --- 1. stage_e2e-karat dari ci.sh -------------------------------------------------------------------------------
-fn="$(sed -n '/^summary_get() {/p; /^stage_e2e-karat() {/,/^}/p' scripts/ci.sh)"
-[ -n "$fn" ] || { echo "stage_e2e-karat tidak ditemukan di scripts/ci.sh" >&2; exit 1; }
+fn="$(sed -n '/^summary_get() {/p; /^milestone_num() {/p; /^stage_e2e-karat() {/,/^}/p' scripts/ci.sh)"
+for f in summary_get milestone_num stage_e2e-karat; do
+  grep -q "^$f() {" <<<"$fn" || { echo "$f tidak ditemukan di scripts/ci.sh" >&2; exit 1; }
+done
 sandbox="$tmp/repo"
 mkdir -p "$sandbox/scripts" "$sandbox/target/e2e-karat" "$sandbox/target/ci"
 cat >"$sandbox/scripts/e2e-karat.sh" <<'EOF'
 #!/usr/bin/env bash
-# Tiruan: FAKE_RC = kode keluar; FAKE_WRITE=1 menulis ringkasan baru ke direktori log.
+# Tiruan: FAKE_RC = kode keluar; FAKE_WRITE=1 menulis ringkasan baru ke direktori log (FAKE_MODE, FAKE_H9_MODE).
 dir="${E2E_KARAT_LOG_DIR:-target/e2e-karat}"
 if [ "${FAKE_WRITE:-0}" = 1 ]; then
   mkdir -p "$dir"
-  printf 'mode\tlaporan\nm4_passed\t3\nm4_failed\t0\n' >"$dir/m4-report.txt"
+  printf 'target\tkarat\nmode\t%s\ngating_rc\t0\nh9_mode\t%s\nh9_issues\t0\n' "${FAKE_MODE:-bergerbang}" \
+    "${FAKE_H9_MODE:-tegas}" >"$dir/m4-report.txt"
 fi
 exit "${FAKE_RC:-0}"
 EOF
 chmod +x "$sandbox/scripts/e2e-karat.sh"
-stale='mode\tlaporan\nm4_passed\t1\nm4_failed\t5\n'
+stale='mode\tlaporan\nm4_passed\t1\nm4_failed\t5\nh9_mode\tlaporan\nh9_issues\t7\n'
+# run_stage: stage_e2e-karat di gerbang FAKE_MILESTONE (bawaan M4, sama dengan bawaan ci.sh); cetak kode keluarnya.
 run_stage() {
   (
     cd "$sandbox"
     eval "$fn"
+    MILESTONE="${FAKE_MILESTONE:-M4}"
     ensure_karat_redis() { :; }
     history_line() { printf '%s\t%s\n' "$1" "$2" >>target/ci/history.tsv; }
     logdir="$sandbox/target/ci"
     rc=0
-    stage_e2e-karat || rc=$?
+    stage_e2e-karat 2>/dev/null || rc=$?
     echo "$rc"
   )
 }
+check "1 bawaan MILESTONE ci.sh" "$(sed -n 's/^MILESTONE="\${KARAT_MILESTONE:-\(M[0-9]*\)}"$/\1/p' scripts/ci.sh)" M4
+check "1 ci.sh mengekspor KARAT_MILESTONE" "$(grep -c '^export KARAT_MILESTONE="\$MILESTONE"$' scripts/ci.sh)" 1
+# Hanya baris kode (komentar boleh menyebut riwayatnya).
+check "1 tanpa cabang e2e-karat:m4 dan difftest:m4" \
+  "$(grep -v '^[[:space:]]*#' scripts/ci.sh | grep -c 'e2e-karat:m4\|difftest:m4' || true)" 0
 
 # 1a. Keluar dini (rc 2) dengan laporan lama di direktori bawaan: tanpa ringkasan, laporan lama terhapus.
 printf "$stale" >"$sandbox/target/e2e-karat/m4-report.txt"
 : >"$sandbox/target/ci/history.tsv"
 rc="$(FAKE_RC=2 run_stage)"
 check "1a rc" "$rc" 2
-check "1a history" "$(cat "$sandbox/target/ci/history.tsv")" "$(printf 'e2e-karat:m4\ttanpa ringkasan')"
+check "1a history" "$(cat "$sandbox/target/ci/history.tsv")" "$(printf 'e2e-karat:ringkasan\ttidak ada')"
 check "1a laporan lama dihapus" "$([ -e "$sandbox/target/e2e-karat/m4-report.txt" ] && echo ada || echo hilang)" hilang
 
 # 1b. Laporan baru ditulis skrip: dibaca.
 : >"$sandbox/target/ci/history.tsv"
 rc="$(FAKE_WRITE=1 run_stage)"
 check "1b rc" "$rc" 0
-check "1b history" "$(cat "$sandbox/target/ci/history.tsv")" "$(printf 'e2e-karat:m4\tlaporan 3 lulus 0 gagal')"
+check "1b history" "$(cat "$sandbox/target/ci/history.tsv")" "$(printf 'e2e-karat:h9\ttegas 0 isu')"
 
 # 1c. E2E_KARAT_LOG_DIR: laporan lama di direktori itu tidak terbaca, laporan baru dibaca dari sana.
 custom="$tmp/log-pribadi"
@@ -77,12 +94,24 @@ printf "$stale" >"$custom/m4-report.txt"
 : >"$sandbox/target/ci/history.tsv"
 rc="$(E2E_KARAT_LOG_DIR="$custom" FAKE_RC=2 run_stage)"
 check "1c rc" "$rc" 2
-check "1c history" "$(cat "$sandbox/target/ci/history.tsv")" "$(printf 'e2e-karat:m4\ttanpa ringkasan')"
+check "1c history" "$(cat "$sandbox/target/ci/history.tsv")" "$(printf 'e2e-karat:ringkasan\ttidak ada')"
 : >"$sandbox/target/ci/history.tsv"
 rm -f "$sandbox/target/e2e-karat/m4-report.txt"
 rc="$(E2E_KARAT_LOG_DIR="$custom" FAKE_WRITE=1 run_stage)"
-check "1c laporan baru" "$(cat "$sandbox/target/ci/history.tsv")" "$(printf 'e2e-karat:m4\tlaporan 3 lulus 0 gagal')"
-check "1c salinan log" "$(cut -f2 "$sandbox/target/ci/e2e-karat-m4-report.txt" | head -1)" laporan
+check "1c laporan baru" "$(cat "$sandbox/target/ci/history.tsv")" "$(printf 'e2e-karat:h9\ttegas 0 isu')"
+check "1c salinan log" "$(awk -F'\t' '$1 == "mode" {print $2}' "$sandbox/target/ci/e2e-karat-m4-report.txt")" bergerbang
+
+# 1d. Gerbang M4: ringkasan yang tidak bergerbang atau H9 yang tidak tegas (e2e-karat.sh/run-tagged.sh dengan milestone
+# lain) menggagalkan tahap walau Playwright lulus; lulus tanpa ringkasan juga gagal.
+: >"$sandbox/target/ci/history.tsv"
+check "1d M4 mode laporan" "$(FAKE_WRITE=1 FAKE_MODE=laporan run_stage)" 1
+check "1d M4 H9 laporan" "$(FAKE_WRITE=1 FAKE_H9_MODE=laporan run_stage)" 1
+check "1d M4 lulus tanpa ringkasan" "$(FAKE_RC=0 run_stage)" 1
+check "1d M4 gagal tanpa ringkasan tetap kode asal" "$(FAKE_RC=3 run_stage)" 3
+# 1e. Gerbang M3 (mengulang run lama): H9 laporan dicatat, tidak menggagalkan.
+: >"$sandbox/target/ci/history.tsv"
+check "1e M3 H9 laporan" "$(FAKE_MILESTONE=M3 FAKE_WRITE=1 FAKE_H9_MODE=laporan run_stage)" 0
+check "1e M3 history" "$(cat "$sandbox/target/ci/history.tsv")" "$(printf 'e2e-karat:h9\tlaporan 0 isu')"
 
 # --- 2. e2e-karat.sh asli: laporan lama terhapus sebelum titik keluar paling awal ----------------------------------
 early="$tmp/log-dini"
@@ -93,21 +122,30 @@ E2E_KARAT_PORT=1 E2E_KARAT_PORT_B=1 E2E_KARAT_LOG_DIR="$early" "$root/scripts/e2
 check "2 rc" "$rc" 2
 check "2 laporan lama dihapus" "$([ -e "$early/m4-report.txt" ] && echo ada || echo hilang)" hilang
 
-# --- 3. e2e/scripts/run-tagged.sh asli dengan `npx` tiruan (temuan G3) ----------------------------------------------
-# Mode bergerbang (TARGET=karat, KARAT_MILESTONE >= M4) dengan E2E_M4_REPORT: exit sama dengan exit Playwright. Dulu
-# write_report gagal (`[ mode = laporan ] && summary` bernilai 1 di bawah `set -e`), sehingga run yang lulus keluar 1.
+# --- 3. e2e/scripts/run-tagged.sh asli dengan `npx` tiruan (temuan G3, S18) ------------------------------------------
+# Satu run bergerbang untuk semua kombinasi TARGET/KARAT_MILESTONE (termasuk TARGET=karat KARAT_MILESTONE=M3, yang dulu
+# menjalankan `--grep @M4` dalam mode laporan dengan exit diabaikan): exit = exit Playwright, argumen diteruskan apa
+# adanya, ringkasan `mode bergerbang`.
 rt="$tmp/rt"
 mkdir -p "$rt/e2e/scripts" "$rt/bin"
 cp "$root/e2e/scripts/run-tagged.sh" "$rt/e2e/scripts/"
-printf '#!/usr/bin/env bash\nexit "${FAKE_NPX_RC:-0}"\n' >"$rt/bin/npx"
+printf '#!/usr/bin/env bash\necho "$*" >>"$RT_CALLS"\nexit "${FAKE_NPX_RC:-0}"\n' >"$rt/bin/npx"
 chmod +x "$rt/bin/npx"
-for want in 0 1; do
-  rc=0
-  PATH="$rt/bin:$PATH" FAKE_NPX_RC="$want" TARGET=karat KARAT_MILESTONE=M4 E2E_M4_REPORT="$rt/m4-report.txt" \
-    bash "$rt/e2e/scripts/run-tagged.sh" >/dev/null 2>&1 || rc=$?
-  check "3 bergerbang npx=$want rc" "$rc" "$want"
-  check "3 bergerbang npx=$want gating_rc" "$(awk -F'\t' '$1 == "gating_rc" {print $2}' "$rt/m4-report.txt")" "$want"
+export RT_CALLS="$rt/calls"
+for combo in karat:M4 karat:M3 oracle:M3 karat:; do
+  for want in 0 1; do
+    : >"$RT_CALLS"
+    rc=0
+    PATH="$rt/bin:$PATH" FAKE_NPX_RC="$want" TARGET="${combo%%:*}" KARAT_MILESTONE="${combo#*:}" \
+      E2E_M4_REPORT="$rt/m4-report.txt" bash "$rt/e2e/scripts/run-tagged.sh" --project=desk >/dev/null 2>&1 || rc=$?
+    check "3 $combo npx=$want rc" "$rc" "$want"
+    check "3 $combo npx=$want satu run tanpa --grep @M4" "$(cat "$RT_CALLS")" "playwright test --project=desk"
+    check "3 $combo npx=$want mode" "$(awk -F'\t' '$1 == "mode" {print $2}' "$rt/m4-report.txt")" bergerbang
+    check "3 $combo npx=$want gating_rc" "$(awk -F'\t' '$1 == "gating_rc" {print $2}' "$rt/m4-report.txt")" "$want"
+  done
 done
+check "3 tanpa cabang mode laporan" \
+  "$(grep -v '^[[:space:]]*#' "$root/e2e/scripts/run-tagged.sh" | grep -c -- '--grep\|@M4' || true)" 0
 
 # --- 4. H9 e2e-karat.sh: butir log B hanya bila spec dua proses terpilih (review G3 E-4) -----------------------------
 h9fn="$(sed -n '/^h9_two_process_selected() {/,/^}/p; /^h9_scan() {/,/^}/p' scripts/e2e-karat.sh)"
@@ -161,6 +199,31 @@ printf '%s\n' '{"path":"/socket.io/"}' '{"path":"/api/method/frappe.desk.form.lo
 check "4 log B lengkap: nol isu" "$(scan 1)" 0
 echo 'Karat M1: x belum didukung' >"$h9/logs/a.log"
 check "4 'Karat M1:' tetap isu walau log B dilewati" "$(scan 0)" 1
+
+# --- 5. Putusan H9 e2e-karat.sh (review G4 C-5) ----------------------------------------------------------------------
+verdict_fn="$(sed -n '/^h9_verdict() {/,/^}/p' scripts/e2e-karat.sh)"
+verdict_block="$(sed -n '/^if \[ \${#h9\[@\]} -gt 0 \]; then$/,/^fi$/p' scripts/e2e-karat.sh)"
+[ -n "$verdict_fn" ] || [ -n "$verdict_block" ] ||
+  { echo "putusan H9 (h9_verdict atau blok if \${#h9[@]}) tidak ditemukan di scripts/e2e-karat.sh" >&2; exit 1; }
+# verdict MNUM ISSUE...: cetak `<rc> <jumlah baris 'H9 GAGAL'> <jumlah baris 'H9 (laporan'>`.
+verdict() {
+  (
+    mnum="$1" milestone="M$1" check_b=1 rc=0 err="$tmp/h9-verdict.err"
+    shift
+    h9=("$@")
+    if [ -n "$verdict_fn" ]; then
+      eval "$verdict_fn"
+      h9_verdict "$mnum" "$milestone" "${h9[@]}" >/dev/null 2>"$err" || rc=1
+    else
+      eval "$verdict_block" >/dev/null 2>"$err"
+    fi
+    echo "$rc $(grep -c '^H9 GAGAL' "$err" || true) $(grep -c '^H9 (laporan' "$err" || true)"
+  )
+}
+check "5 isu + M4: gagal" "$(verdict 4 'a.log: 1 baris Karat M1:')" "1 1 0"
+check "5 dua isu + M5: gagal" "$(verdict 5 'a.log: 1 baris Karat M1:' 'b.log: tanpa getdoc')" "1 2 0"
+check "5 isu + M3: laporan" "$(verdict 3 'a.log: 1 baris Karat M1:')" "0 0 1"
+check "5 tanpa isu + M4: lulus" "$(verdict 4)" "0 0 0"
 
 echo "ci-e2e-report-test: $pass lulus, $fail gagal"
 [ "$fail" = 0 ]

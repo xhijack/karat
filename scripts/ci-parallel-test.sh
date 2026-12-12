@@ -15,6 +15,10 @@
 #  6. Review G3 E-2: `kill -TERM <pid ci.sh>` saat tahap latar depan dan latar belakang berjalan menghentikan seluruh
 #     process group keduanya (cucu ber-penanda hilang dalam ±3 detik, trap EXIT skrip anak berjalan), juga untuk satu
 #     tahap latar depan saja; ci.sh keluar 143.
+#  7. Gerbang M4 (S18, H8; review G4 C-2): bawaan MILESTONE M4; apply_milestone_env menghapus KARAT_STUB_REPORT dan
+#     DIFFTEST_KARAT_LOG yang terwaris di gerbang >= M4 dan menolak KARAT_CI_DB_TESTS=0 tanpa
+#     KARAT_CI_ALLOW_NO_DB_TESTS=1; difftest_history mengambil mode H5 dari keadaan run (`d4_mode` ringkasan, atau baris
+#     `log Karat:` di log tahap) dan gagal di gerbang >= M4 bila H5 mati, ringkasan hilang, atau gerbang ringkasan lain.
 # Pemakaian: scripts/ci-parallel-test.sh (exit 0 = lulus).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -283,6 +287,65 @@ sig_check() {
 }
 sig_check pair "jendela ditutup|trap latar-belakang|trap latar-depan|" difftest e2e-karat
 sig_check serial "jendela ditutup|trap rust|" rust
+
+# --- 7. Gerbang M4: env milestone dan mode H5 nyata (S18, review G4 C-2) ---------------------------------------------
+check "7 bawaan MILESTONE" "$(sed -n 's/^MILESTONE="\${KARAT_MILESTONE:-\(M[0-9]*\)}"$/\1/p' scripts/ci.sh)" M4
+mfn="$(sed -n '/^milestone_num() {/p; /^summary_get() {/p; /^apply_milestone_env() {/,/^}/p; /^d4_mode() {/,/^}/p;
+  /^difftest_history() {/,/^}/p' scripts/ci.sh)"
+for f in milestone_num summary_get apply_milestone_env d4_mode difftest_history; do
+  grep -q "^$f() {" <<<"$mfn" || { echo "$f tidak ditemukan di scripts/ci.sh" >&2; exit 1; }
+done
+# menv MILESTONE: apply_milestone_env dengan env pemanggil; cetak `<status> <KARAT_STUB_REPORT> <DIFFTEST_KARAT_LOG>`
+# (`-` = tidak diset).
+menv() {
+  (
+    eval "$mfn"
+    MILESTONE="$1"
+    st=0
+    apply_milestone_env 2>/dev/null || st=$?
+    echo "$st ${KARAT_STUB_REPORT-"-"} ${DIFFTEST_KARAT_LOG-"-"}"
+  )
+}
+check "7a M4 hapus KARAT_STUB_REPORT dan DIFFTEST_KARAT_LOG=0" "$(KARAT_STUB_REPORT=1 DIFFTEST_KARAT_LOG=0 menv M4)" "0 - -"
+check "7a M5 hapus DIFFTEST_KARAT_LOG berisi path" "$(DIFFTEST_KARAT_LOG=/tmp/x.log menv M5)" "0 - -"
+check "7b M4 KARAT_CI_DB_TESTS=0 ditolak" "$(KARAT_CI_DB_TESTS=0 menv M4 | cut -d' ' -f1)" 2
+check "7b M4 KARAT_CI_DB_TESTS=0 dengan izin" "$(KARAT_CI_DB_TESTS=0 KARAT_CI_ALLOW_NO_DB_TESTS=1 menv M4)" "0 - -"
+check "7c M3 laporan dan env tetap" "$(DIFFTEST_KARAT_LOG=0 KARAT_CI_DB_TESTS=0 menv M3)" "0 1 0"
+# dh MILESTONE SUMMARY LOG: difftest_history; cetak status lalu baris history (nama:hasil) dipisah spasi.
+dh() {
+  (
+    eval "$mfn"
+    MILESTONE="$1"
+    h="$tmp/7-history.tsv"
+    : >"$h"
+    history_line() { printf '%s\t%s\n' "$1" "$2" >>"$h"; }
+    st=0
+    difftest_history "$2" "$3" 2>/dev/null || st=$?
+    echo "$st $(tr '\t\n' ':|' <"$h")"
+  )
+}
+sum="$tmp/7-summary.tsv"
+log_on="$tmp/7-on.log"
+log_off="$tmp/7-off.log"
+printf '%s\n' 'pool DB Karat: 8 koneksi per site (K18)' \
+  'log Karat: target/difftest/karat-serve.log (atribusi D-4 tegas untuk skenario bergerbang)' >"$log_on"
+printf '%s\n' 'pool DB Karat: 8 koneksi per site (K18)' >"$log_off"
+base='gate\tM4\nabove_gate\t6\nabove_gate_passed\t0\nd4_lines\t9\nkarat_501\t9\nkarat_only_5xx\t0\nmimic_5xx\t534\n'
+tail_ok='difftest:di-atas-gerbang:0/6 lulus (tidak bergerbang)|difftest:d4-log:tegas 9 baris|difftest:5xx:501=9 khusus-karat=0 tiruan-oracle=534|'
+printf "${base}d4_mode\ton\n" >"$sum"
+check "7d d4_mode on" "$(dh M4 "$sum" "$log_off")" "0 $tail_ok"
+printf "${base}d4_mode\toff\n" >"$sum"
+check "7d d4_mode off: gagal walau log lama menyebut log Karat" "$(dh M4 "$sum" "$log_on" | cut -d' ' -f1)" 1
+check "7d d4_mode off: history jujur" "$(dh M4 "$sum" "$log_on" | grep -o 'difftest:d4-log:[^|]*')" \
+  "difftest:d4-log:GAGAL H5 mati"
+printf "$base" >"$sum"
+check "7e tanpa d4_mode, log Karat di log tahap" "$(dh M4 "$sum" "$log_on")" "0 $tail_ok"
+check "7e tanpa d4_mode, tanpa log Karat: gagal" "$(dh M4 "$sum" "$log_off" | cut -d' ' -f1)" 1
+check "7e tanpa d4_mode, tanpa log Karat, M3: dicatat mati" "$(dh M3 "$sum" "$log_off" | grep -o 'difftest:d4-log:[^|]*')" \
+  "difftest:d4-log:mati"
+check "7f gerbang ringkasan bukan M4" "$(dh M5 "$sum" "$log_on" | cut -d' ' -f1)" 1
+check "7g ringkasan hilang M4" "$(dh M4 "$tmp/7-tidak-ada.tsv" "$log_on")" "1 difftest:ringkasan:tidak ada|"
+check "7g ringkasan hilang M3" "$(dh M3 "$tmp/7-tidak-ada.tsv" "$log_on")" "0 difftest:ringkasan:tidak ada|"
 
 echo "ci-parallel-test: $pass lulus, $fail gagal"
 [ "$fail" = 0 ]

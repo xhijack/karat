@@ -17,11 +17,18 @@
 # mencoba saat mengembangkan). Log per tahap di target/ci/<waktu>/, ringkasan di
 # target/ci/history.tsv.
 #
-# M4 (docs/m4/plan.md tahap S3, M4-D3, M4-D4, M4-D21, M4-D24):
-# - Ketegasan mengikuti KARAT_MILESTONE (bawaan M3). < M4: KARAT_STUB_REPORT=1 diekspor (aturan registri 7-9 hanya
-#   dicetak), skenario `milestone: M4` dan spec `@M4` dijalankan dalam mode laporan dan dicatat di history.tsv sebagai
-#   `difftest:m4` dan `e2e-karat:m4` hasil `laporan ...`; atribusi log D-4 (H5) dan grep H9 hanya mencetak. >= M4:
-#   KARAT_STUB_REPORT dihapus dari env, H5 (`GAGAL D4-LOG`) dan H9 tegas, spec `@M4` bergerbang.
+# M4 (docs/m4/plan.md tahap S3 dan S18, M4-D3, M4-D4, M4-D21, M4-D23, M4-D24; H8):
+# - Gerbang bawaan M4 sejak penutupan M4 (S18, K-G4-7). Ketegasan mengikuti KARAT_MILESTONE, yang diekspor ke tahap
+#   (scripts/e2e-karat.sh dan e2e/scripts/run-tagged.sh membacanya). >= M4 (apply_milestone_env): KARAT_STUB_REPORT
+#   dihapus dari env (aturan registri 7-9 tegas), DIFFTEST_KARAT_LOG yang terwaris dihapus supaya scripts/difftest.sh
+#   selalu mengisinya dengan log `karat serve` (H5 `GAGAL D4-LOG` tidak bisa dimatikan diam-diam lewat
+#   DIFFTEST_KARAT_LOG=0; review G4 C-2), KARAT_CI_DB_TESTS=0 ditolak (exit 2) kecuali KARAT_CI_ALLOW_NO_DB_TESTS=1,
+#   yang dicatat di history.tsv. H5 dan H9 tegas, semua spec (termasuk `@M4`) bergerbang di kedua target. Mode H5 di
+#   history.tsv diambil dari keadaan run yang sebenarnya (d4_mode), bukan dari nomor milestone. Tahap rust juga
+#   menjalankan scripts/check-m4-docs.sh (M4-D23 b). < M4 (hanya untuk mengulang run lama): KARAT_STUB_REPORT=1
+#   diekspor; cabang mode laporan `@M4` (`difftest:m4`, `e2e-karat:m4`, run-tagged.sh `--grep @M4` dengan exit
+#   diabaikan) sudah dihapus S18, jadi spec dan skenario tetap dinilai seperti biasa. Baris `gerbang` di history.tsv
+#   mencatat milestone setiap run.
 # - Tahap yang menulis atau memulihkan oracle hidup (e2e-oracle, difftest, difftest-self) berjalan di jendela
 #   eksklusif oracle (scripts/harness.sh oracle_window_begin; dibuka sendiri bila belum di dalam jendela, ditutup di
 #   akhir). Langkah terakhirnya (M4-D4 a): restore_oracle (DB snapshot + berkas fixtures/files.tar), verify-v<n>.sql
@@ -66,18 +73,39 @@ stages=("$@")
 # oracle lebih dulu supaya uji integrasi DB di tahap rust selalu punya MariaDB (oracle-up idempoten).
 # K-G3-6: e2e-oracle langsung sesudah rust supaya keduanya berpasangan (run_stages, pair_of).
 [ "${stages[*]}" = full ] && stages=(oracle rust e2e-oracle audit difftest e2e-karat)
-# Milestone gerbang: skenario difftest di atasnya dilaporkan, tetapi tidak menentukan hasil tahap. Bawaan M3 sejak
-# penutupan M3 (Gerbang 4, K23 docs/m3/handoff-keputusan.md; sebelumnya M2 sejak plan M2-D14); naikkan saat
-# acceptance milestone berikutnya menjadi gerbang.
-MILESTONE="${KARAT_MILESTONE:-M3}"
+# Milestone gerbang: skenario difftest di atasnya dilaporkan, tetapi tidak menentukan hasil tahap. Bawaan M4 sejak
+# penutupan M4 (S18, H8, M4-D3, docs/m4/decisions.md K-G4-7; sebelumnya M3 sejak penutupan M3, K23
+# docs/m3/handoff-keputusan.md, dan M2 sejak plan M2-D14); naikkan saat acceptance milestone berikutnya menjadi
+# gerbang. Diekspor supaya scripts/e2e-karat.sh (H9) dan e2e/scripts/run-tagged.sh memakai gerbang yang sama:
+# keduanya punya bawaan sendiri, jadi tanpa ekspor H9 bisa berjalan dengan milestone lain (catatan Persiapan ORCH
+# sesudah G4).
+MILESTONE="${KARAT_MILESTONE:-M4}"
+export KARAT_MILESTONE="$MILESTONE"
 # Nomor milestone gerbang (M3 -> 3).
 milestone_num() { local m="${MILESTONE#M}"; [[ "$m" =~ ^[0-9]+$ ]] && echo "$m" || echo 0; }
-# M4-D3: aturan registri stub 7-9 (stub_registry, S14) hanya dicetak di bawah gerbang M4, tegas sejak M4.
-if [ "$(milestone_num)" -lt 4 ]; then
-  export KARAT_STUB_REPORT=1
-else
-  unset KARAT_STUB_REPORT
-fi
+# apply_milestone_env: env yang ketegasannya mengikuti gerbang (M4-D3). Status 2 bila env meminta pelonggaran yang
+# tidak sah di gerbang ini. Diuji scripts/ci-parallel-test.sh kasus 7.
+#  - Aturan registri stub 7-9 (stub_registry, S14) hanya dicetak di bawah gerbang M4 (KARAT_STUB_REPORT=1), tegas
+#    sejak M4.
+#  - H5 (review G4 C-2): scripts/difftest.sh mematikan atribusi log D-4 bila DIFFTEST_KARAT_LOG=0 dan memakai path
+#    lain bila diisi; di gerbang >= M4 variabel itu dihapus sehingga difftest.sh selalu memakai log `karat serve` run
+#    itu.
+#  - Uji integrasi DB (termasuk crates/karat-realtime/tests/two_process.rs, acceptance 2): KARAT_CI_DB_TESTS=0 di
+#    gerbang >= M4 hanya sah dengan KARAT_CI_ALLOW_NO_DB_TESTS=1 (dicatat di history.tsv oleh stage_rust).
+apply_milestone_env() {
+  if [ "$(milestone_num)" -lt 4 ]; then
+    export KARAT_STUB_REPORT=1
+    return 0
+  fi
+  unset KARAT_STUB_REPORT DIFFTEST_KARAT_LOG
+  if [ "${KARAT_CI_DB_TESTS:-1}" != 1 ] && [ "${KARAT_CI_ALLOW_NO_DB_TESTS:-0}" != 1 ]; then
+    echo "ci: KARAT_CI_DB_TESTS=${KARAT_CI_DB_TESTS} ditolak di gerbang $MILESTONE (uji integrasi DB bagian acceptance;" \
+      "KARAT_CI_ALLOW_NO_DB_TESTS=1 untuk sengaja melewatinya, dicatat di target/ci/history.tsv)" >&2
+    return 2
+  fi
+  return 0
+}
+apply_milestone_env || exit 2
 # Property test filter (M2-D15, `karat-difftest --property N`): jumlah kasus sah untuk self-check (oracle vs oracle)
 # dan oracle vs Karat; 0 mematikan. Jalan di proses karat-difftest yang sama tepat setelah pemulihan DB, sebelum
 # skenario. Gerbangnya mengikuti MILESTONE (property = acceptance M2): selama gerbang M1 kegagalan Karat hanya
@@ -106,6 +134,9 @@ fi
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 logdir="target/ci/$stamp"
 mkdir -p "$logdir"
+# Milestone gerbang dan tahap run ini di history.tsv (S18): stempel penutupan milestone harus bisa dicocokkan dengan
+# gerbangnya, bukan hanya dengan hasil per tahap.
+printf '%s\t%s\t%s\t%s\t%s\n' "$stamp" "$rev" gerbang "$MILESTONE ${stages[*]}" - >>target/ci/history.tsv
 
 stage_rust() {
   # Test integrasi DB memakai site dev bila ada (make karat-env); tanpa itu test tersebut dilewati.
@@ -121,12 +152,23 @@ stage_rust() {
   # dipulihkan dari snapshot setiap run, terpisah dari karat_dev dan karat_difftest. Sebelum penutupan M2
   # KARAT_TEST_SITES tidak diset di sini, jadi uji itu dilewati diam-diam. Uji ini menulis sesi dan Activity Log
   # (auth_db), jadi DB-nya tidak boleh dipakai difftest pada saat yang sama.
-  local ci_db="${KARAT_CI_DB:-karat_citest}" ci_sites="${KARAT_CI_SITES_DIR:-var/sites-citest}"
-  if [ "${KARAT_CI_DB_TESTS:-1}" = 1 ] && [ -n "${KARAT_TEST_REDIS:-}" ] && oracle_running; then
+  local ci_db="${KARAT_CI_DB:-karat_citest}" ci_sites="${KARAT_CI_SITES_DIR:-var/sites-citest}" why=
+  [ "${KARAT_CI_DB_TESTS:-1}" = 1 ] || why="KARAT_CI_DB_TESTS=${KARAT_CI_DB_TESTS}"
+  [ -n "$why" ] || [ -n "${KARAT_TEST_REDIS:-}" ] || why="Redis Karat tidak jalan"
+  [ -n "$why" ] || oracle_running || why="MariaDB oracle tidak jalan"
+  if [ -z "$why" ]; then
     restore_karat_db "$ci_db" "$ci_sites"
     export KARAT_TEST_SITES="$PWD/$ci_sites"
   else
-    echo "PERINGATAN: uji integrasi DB dilewati (oracle atau Redis Karat tidak jalan, atau KARAT_CI_DB_TESTS=0)"
+    echo "PERINGATAN: uji integrasi DB dilewati ($why)"
+    # Review G4 C-2: lewatnya uji DB (termasuk two_process.rs, acceptance 2) tidak lagi hanya peringatan di log.
+    # Di gerbang >= M4 run `full` (oracle dan Redis Karat dinyalakan tahap oracle) gagal; tahap cepat (hook
+    # pre-push) dan KARAT_CI_ALLOW_NO_DB_TESTS=1 hanya mencatatnya di history.tsv.
+    history_line rust:uji-db "dilewati ($why)"
+    if [ "$(milestone_num)" -ge 4 ] && [ "${CI_FULL:-0}" = 1 ] && [ "${KARAT_CI_ALLOW_NO_DB_TESTS:-0}" != 1 ]; then
+      echo "GAGAL: uji integrasi DB wajib di run full gerbang $MILESTONE ($why)" >&2
+      return 1
+    fi
   fi
   cargo fmt --check
   cargo clippy --workspace --all-targets -- -D warnings
@@ -150,6 +192,16 @@ stage_rust() {
   # G1 B-7); tanpa oracle, Karat, atau Playwright.
   scripts/ci-parallel-test.sh
   scripts/ci-e2e-report-test.sh
+  # Dokumen penutupan M4 (M4-D23 b): uji negatif pemeriksa (dokumen palsu ditolak), lalu dokumen repo dengan mode yang
+  # dinyatakan baris "Status dokumen" docs/m4/report.md (draf: isian "diisi S18b" hanya dihitung; pra-stempel: hanya
+  # isian stempel yang boleh tersisa; final: tanpa isian). Hasilnya dicatat di history.tsv.
+  if [ "$(milestone_num)" -ge 4 ]; then
+    local docs_out
+    scripts/check-m4-docs.sh --self-test
+    docs_out="$(scripts/check-m4-docs.sh 2>&1)" || { printf '%s\n' "$docs_out"; history_line rust:m4-docs GAGAL; return 1; }
+    printf '%s\n' "$docs_out"
+    history_line rust:m4-docs "$(printf '%s\n' "$docs_out" | tail -n 1)"
+  fi
   cargo build -q -p karat-cli
   # Smoke: karat serve menjawab ping lalu berhenti rapi saat SIGTERM. Site dipilih dari Host
   # (FR-SITE-2), jadi ping memakai site karat.localhost dari var/sites; tanpa var/sites (belum
@@ -282,7 +334,7 @@ stage_difftest() {
       { rc=1; res=GAGAL; }
     history_line difftest:oracle-vs-karat "$res" "$((SECONDS - t0))s"
   fi
-  difftest_history "$sum"
+  difftest_history "$sum" "$logdir/difftest.log" || rc=1
   # Subshell di luar kondisi supaya `set -e` berlaku di finalize_oracle dan restore_oracle (lihat run_stage).
   local frc
   t0=$SECONDS
@@ -298,19 +350,52 @@ stage_difftest() {
   fi
   return "$rc"
 }
-# difftest_history FILE: baris history.tsv dari ringkasan run oracle vs Karat (M4-D3, H5, H11).
-difftest_history() {
-  local sum="$1" mode
-  [ -s "$sum" ] || { history_line difftest:ringkasan "tidak ada"; return 0; }
-  mode="$([ "$(milestone_num)" -ge 4 ] && echo tegas || echo laporan)"
-  if [ "$(milestone_num)" -lt 4 ]; then
-    history_line difftest:m4 \
-      "laporan $(summary_get "$sum" above_gate_passed)/$(summary_get "$sum" above_gate) lulus"
+# d4_mode SUM LOG: `on` bila atribusi log D-4 (H5, `--karat-log`) aktif di run oracle vs Karat, selain itu `off`.
+# Sumber utama kunci `d4_mode` ringkasan DIFFTEST_SUMMARY_OUT (bila karat-difftest menulisnya); cadangannya baris
+# `log Karat: <path> (atribusi D-4 ...)` yang dicetak karat-difftest saat --karat-log aktif (main.rs, sisi Karat saja;
+# self-check oracle tidak mencetaknya), dibaca dari log tahap LOG.
+d4_mode() {
+  local m
+  m="$(summary_get "$1" d4_mode)"
+  if [ -n "$m" ]; then
+    echo "$m"
+  elif [ -n "${2:-}" ] && grep -q '^log Karat: .*(atribusi D-4 ' "$2" 2>/dev/null; then
+    echo on
+  else
+    echo off
   fi
-  history_line difftest:d4-log "$mode $(summary_get "$sum" d4_lines) baris"
+}
+# difftest_history SUM [LOG]: baris history.tsv dari ringkasan run oracle vs Karat (M4-D3, H5, H11). Status 1 bila di
+# gerbang >= M4 ringkasan tidak ada, gerbang ringkasan bukan gerbang run ini, atau H5 mati (review G4 C-2: mode di
+# history.tsv dulu diturunkan dari nomor milestone, sehingga run dengan DIFFTEST_KARAT_LOG=0 tetap tercatat
+# `tegas 0 baris`). Diuji scripts/ci-parallel-test.sh kasus 7.
+difftest_history() {
+  local sum="$1" log="${2:-}" mode rc=0
+  if [ ! -s "$sum" ]; then
+    history_line difftest:ringkasan "tidak ada"
+    [ "$(milestone_num)" -lt 4 ]
+    return
+  fi
+  history_line difftest:di-atas-gerbang \
+    "$(summary_get "$sum" above_gate_passed)/$(summary_get "$sum" above_gate) lulus (tidak bergerbang)"
+  if [ "$(milestone_num)" -ge 4 ] && [ "$(summary_get "$sum" gate)" != "$MILESTONE" ]; then
+    echo "GAGAL: ringkasan difftest bergerbang '$(summary_get "$sum" gate)', bukan $MILESTONE" >&2
+    rc=1
+  fi
+  if [ "$(d4_mode "$sum" "$log")" = on ]; then
+    mode="$([ "$(milestone_num)" -ge 4 ] && echo tegas || echo laporan)"
+    history_line difftest:d4-log "$mode $(summary_get "$sum" d4_lines) baris"
+  elif [ "$(milestone_num)" -ge 4 ]; then
+    echo "GAGAL: atribusi log D-4 (H5) mati di run oracle vs Karat gerbang $MILESTONE (review G4 C-2)" >&2
+    history_line difftest:d4-log "GAGAL H5 mati"
+    rc=1
+  else
+    history_line difftest:d4-log "mati"
+  fi
   local h5="501=$(summary_get "$sum" karat_501)"
   h5="$h5 khusus-karat=$(summary_get "$sum" karat_only_5xx) tiruan-oracle=$(summary_get "$sum" mimic_5xx)"
   history_line difftest:5xx "$h5"
+  return "$rc"
 }
 stage_e2e-karat() {
   # Ringkasan dari direktori log yang dipakai e2e-karat.sh, dan dihapus dulu supaya keluar dini tidak membaca laporan
@@ -319,17 +404,28 @@ stage_e2e-karat() {
   rm -f "$rep"
   ensure_karat_redis
   E2E_SUBMITTABLE="KT Submittable" scripts/e2e-karat.sh || rc=$?
-  # M4-D3: spec @M4 mode laporan dan H9 di bawah gerbang M4 (ringkasan ditulis e2e-karat.sh/run-tagged.sh).
+  # H9 (ringkasan ditulis e2e-karat.sh dan run-tagged.sh). Cabang mode laporan `@M4` (`e2e-karat:m4`) dihapus S18:
+  # spec `@M4` selalu bergerbang. Di gerbang >= M4 ringkasan wajib ada dan menyatakan spec bergerbang serta H9 tegas;
+  # selain itu e2e-karat.sh atau run-tagged.sh berjalan dengan milestone lain (env tidak terwaris) dan tahap gagal.
   if [ -s "$rep" ]; then
     cp "$rep" "$logdir/e2e-karat-m4-report.txt"
-    if [ "$(summary_get "$rep" mode)" = laporan ]; then
-      history_line e2e-karat:m4 "laporan $(summary_get "$rep" m4_passed) lulus $(summary_get "$rep" m4_failed) gagal"
-    fi
-    if [ "$(summary_get "$rep" h9_mode)" = laporan ]; then
-      history_line e2e-karat:h9 "laporan $(summary_get "$rep" h9_issues) isu"
+    history_line e2e-karat:h9 "$(summary_get "$rep" h9_mode) $(summary_get "$rep" h9_issues) isu"
+    if [ "$(milestone_num)" -ge 4 ]; then
+      if [ "$(summary_get "$rep" mode)" != bergerbang ]; then
+        echo "GAGAL: ringkasan e2e-karat mode '$(summary_get "$rep" mode)', bukan bergerbang (gerbang $MILESTONE)" >&2
+        rc=1
+      fi
+      if [ "$(summary_get "$rep" h9_mode)" != tegas ]; then
+        echo "GAGAL: ringkasan e2e-karat H9 '$(summary_get "$rep" h9_mode)', bukan tegas (gerbang $MILESTONE)" >&2
+        rc=1
+      fi
     fi
   else
-    history_line e2e-karat:m4 "tanpa ringkasan"
+    history_line e2e-karat:ringkasan "tidak ada"
+    if [ "$(milestone_num)" -ge 4 ] && [ "$rc" = 0 ]; then
+      echo "GAGAL: e2e-karat.sh lulus tanpa ringkasan H9 (gerbang $MILESTONE)" >&2
+      rc=1
+    fi
   fi
   return "$rc"
 }
