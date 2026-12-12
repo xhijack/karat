@@ -2,7 +2,9 @@
 # - `File.write_file` (file.py 877-893) memanggil `check_content` (565-569) sebelum menulis: `file_type` PDF dan
 #   `utils/pdf.py:pdf_contains_js` (486-540, pypdf) -> ValidationError "This PDF cannot be uploaded as it contains
 #   unsafe content.", tanpa berkas di disk. Kunci `/JS` di katalog (`/OpenAction`) dan di halaman (`/AA` lewat objek
-#   tidak langsung dengan stream) ditolak; teks "/JS" di dalam string literal bukan kunci dan lolos.
+#   tidak langsung dengan stream) ditolak; teks "/JS" di dalam string literal bukan kunci dan lolos. Nama ber-escape
+#   `#xx` (`/J#53`, `/#4AS`, PDF 1.2+) didekode pypdf (`NameObject.unnumber`) dan juga ditolak (review G2 C-3; berkas
+#   uji reviewer `mkpdf.py`, pypdf 6.21.4 oracle True).
 # - Karat memakai pemindai token minimal `file/pdf.rs` (DEV-36); PDF di sini dibuat tangan (xref benar) dan dicek
 #   dengan pypdf container oracle (clean False, js_root True, js_page True). Baris komentar kedua memuat `${run_id}`
 #   (10 digit, offset xref tetap) supaya isi unik per run.
@@ -57,6 +59,34 @@ steps:
     expect_same: [status, body]
     fs_check:
       - { path: "public/files/e2e-${uniq}-js2.pdf", absent: true }
+
+  - name: PDF dengan nama /J#53 ber-escape ditolak
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - field: file
+            filename: "e2e-${uniq}-js3.pdf"
+            content_type: application/pdf
+            content: "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R /OpenAction 4 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>\nendobj\n4 0 obj\n<< /S /JavaScript /J#53 (app.alert(1)) >>\nendobj\nxref\n0 5\n0000000000 65535 f \n0000000009 00000 n \n0000000076 00000 n \n0000000133 00000 n \n0000000204 00000 n \ntrailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n261\n%%EOF\n"
+    expect_same: [status, body]
+    fs_check:
+      - { path: "public/files/e2e-${uniq}-js3.pdf", absent: true }
+
+  - name: PDF dengan nama /#4AS ber-escape ditolak
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - field: file
+            filename: "e2e-${uniq}-js4.pdf"
+            content_type: application/pdf
+            content: "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R /OpenAction 4 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>\nendobj\n4 0 obj\n<< /S /JavaScript /#4AS (app.alert(1)) >>\nendobj\nxref\n0 5\n0000000000 65535 f \n0000000009 00000 n \n0000000076 00000 n \n0000000133 00000 n \n0000000204 00000 n \ntrailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n261\n%%EOF\n"
+    expect_same: [status, body]
+    fs_check:
+      - { path: "public/files/e2e-${uniq}-js4.pdf", absent: true }
 
   - name: hapus PDF
     request: { method: DELETE, path: "/api/resource/File/${f}" }

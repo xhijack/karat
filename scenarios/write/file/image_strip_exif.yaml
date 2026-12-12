@@ -1,0 +1,86 @@
+# Pemrosesan gambar saat simpan File (FR-API-7, U5 a, DEV-35; review G2 C-1 dan C-4).
+# - `core/doctype/file/file.py: File.save_file` (922-930) memanggil `utils/image.py: strip_exif_data` bila tipe dari
+#   NAMA berkas `image/jpeg` dan `strip_exif_metadata_from_uploaded_images` (fixture 1). `Image.open` mengenali format
+#   dari ISI, menjalankan `_decompression_bomb_check` (> 2 * `MAX_IMAGE_PIXELS` = 178.956.970 piksel ->
+#   `PIL.Image.DecompressionBombError` 500, sebelum piksel didekode), lalu tanpa EXIF (`getexif()` kosong) isi
+#   dikembalikan apa adanya; isi yang bukan gambar -> `PIL.UnidentifiedImageError` 500.
+# - Berkas uji reviewer G2 (`m4-review-g2/C`): JPEG 670 byte ber-EXIF (Orientation 6) dengan SOF ditambal ke
+#   13500x13500 (182.250.000 piksel), PNG 8x8 dan WebP tanpa EXIF (PIL 13 oracle: `ok unchanged`).
+# - `upload_file` (handler.py 132-241) menghapus `.temp-<nama>` sebelum `save()`, jadi langkah gagal tidak
+#   meninggalkan berkas. Oracle hidup (M4-D4 b, d): berkas `e2e-${uniq}-*` tanpa dokumen, dihapus di akhir.
+name: write/file/image_strip_exif
+as: Administrator
+milestone: M4
+steps:
+  - name: JPEG bom dekompresi ditolak sebelum dekode
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - field: file
+            filename: "e2e-${uniq}-bom.jpg"
+            content_type: image/jpeg
+            content_hex: "ffd8ffe000104a46494600010100000100010000ffe100224578696600004d4d002a00000008000101120003000000010006000000000000ffdb0043000302020302020303030304030304050805050404050a070706080c0a0c0c0b0a0b0b0d0e12100d0e110e0b0b1016101113141515150c0f171816141812141514ffdb00430103040405040509050509140d0b0d1414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414ffc000110834bc34bc03012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00f9728a28afca8fefd3ffd9"
+    expect_same: [status, error_shape]
+    fs_check:
+      - { path: "public/files/e2e-${uniq}-bom.jpg", absent: true }
+      - { path: "public/files/.temp-e2e-${uniq}-bom.jpg", absent: true }
+
+  - name: teks bernama .jpg UnidentifiedImageError
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "e2e-${uniq}-teks.jpg", content: "bukan gambar ${run_id}\n", content_type: image/jpeg }
+    expect_same: [status, error_shape]
+    fs_check:
+      - { path: "public/files/e2e-${uniq}-teks.jpg", absent: true }
+      - { path: "public/files/.temp-e2e-${uniq}-teks.jpg", absent: true }
+
+  - name: PNG bernama .jpg disimpan apa adanya
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - field: file
+            filename: "e2e-${uniq}-png.jpg"
+            content_type: image/jpeg
+            content_hex: "89504e470d0a1a0a0000000d49484452000000080000000808020000004b6d29dc0000001449444154789c6364646266c00698b08a0e5a09000baa0016485438e70000000049454e44ae426082"
+    expect_same: [status, body]
+    capture:
+      p: body.message.name
+      pdisk: { path: body.message.file_url, regex: '^/files/(.+)$' }
+    fs_check:
+      - { path: "public/files/${pdisk}" }
+
+  - name: WebP bernama .jpg disimpan apa adanya
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - field: file
+            filename: "e2e-${uniq}-webp.jpg"
+            content_type: image/jpeg
+            content_hex: "52494646240000005745425056503820180000003001009d012a0800080001402625a400037000fefd205000"
+    expect_same: [status, body]
+    capture:
+      w: body.message.name
+      wdisk: { path: body.message.file_url, regex: '^/files/(.+)$' }
+    fs_check:
+      - { path: "public/files/${wdisk}" }
+
+  - name: hapus PNG
+    request: { method: DELETE, path: "/api/resource/File/${p}" }
+    expect_same: [status, body]
+    fs_check:
+      - { path: "public/files/${pdisk}", absent: true }
+
+  - name: hapus WebP
+    request: { method: DELETE, path: "/api/resource/File/${w}" }
+    expect_same: [status, body]
+    fs_check:
+      - { path: "public/files/${wdisk}", absent: true }

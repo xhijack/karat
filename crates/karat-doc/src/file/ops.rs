@@ -648,7 +648,11 @@ pub async fn save_file(
     if content_type.as_deref() == Some("image/jpeg")
         && system_setting_int(ctx, "strip_exif_metadata_from_uploaded_images").await? != 0
     {
-        loaded = FileContent::Bytes(super::image::strip_exif_data(&loaded.to_bytes())?);
+        // Dekode/encode gambar CPU-berat: di thread blocking supaya worker async tidak tertahan (review G2 C-1).
+        let bytes = loaded.to_bytes();
+        let stripped =
+            karat_http::tasks::blocking(move || super::image::strip_exif_data(&bytes)).await??;
+        loaded = FileContent::Bytes(stripped);
         st.flags.file.loaded = Some(loaded.clone());
     }
     let file_size = check_max_file_size(ctx, st, &loaded).await?;

@@ -70,6 +70,18 @@ pub async fn drain(timeout: Duration) -> bool {
     tokio::time::timeout(timeout, wait).await.is_ok()
 }
 
+/// Pekerjaan CPU-berat sinkron (dekode/encode gambar, review G2 C-1) di thread blocking tokio, supaya worker async
+/// yang melayani request lain tidak tertahan. Panic di dalamnya menjadi galat internal (500), bukan abort.
+pub async fn blocking<T, F>(f: F) -> karat_core::FrappeResult<T>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(karat_core::FrappeError::internal)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

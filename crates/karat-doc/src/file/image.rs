@@ -4,11 +4,52 @@
 use image::ImageDecoder;
 use karat_core::{ExcType, FrappeError, FrappeResult};
 
-/// `strip_exif_data(content, "image/jpeg")`: tanpa EXIF dikembalikan apa adanya; selain itu orientasi EXIF
-/// diterapkan ke piksel lalu disimpan ulang tanpa EXIF (kualitas bawaan PIL 75).
-pub fn strip_exif_data(content: &[u8]) -> FrappeResult<Vec<u8>> {
-    let mut decoder = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(content))
+/// `PIL.Image.MAX_IMAGE_PIXELS` (`int(1024 * 1024 * 1024 // 4 // 3)`).
+const MAX_IMAGE_PIXELS: u64 = 1024 * 1024 * 1024 / 4 / 3;
+
+/// `Image._decompression_bomb_check(size)` yang dijalankan `Image.open`: `DecompressionBombError` bila jumlah piksel
+/// header melebihi `2 * MAX_IMAGE_PIXELS` (178.956.970); di atas `MAX_IMAGE_PIXELS` PIL hanya memberi peringatan.
+/// Dicek sebelum piksel didekode, jadi header raksasa tidak pernah dialokasikan (review G2 C-1).
+fn decompression_bomb_check((width, height): (u32, u32)) -> Result<(), String> {
+    let pixels = u64::from(width.max(1)) * u64::from(height.max(1));
+    if pixels > 2 * MAX_IMAGE_PIXELS {
+        return Err(format!(
+            "Image size ({pixels} pixels) exceeds limit of {} pixels, could be decompression bomb DOS attack.",
+            2 * MAX_IMAGE_PIXELS
+        ));
+    }
+    Ok(())
+}
+
+/// `Image.open(io.BytesIO(content))`: format dikenali dari isi (bukan nama berkas), header dibaca, lalu
+/// `_decompression_bomb_check`. Sesudah itu batas alokasi bawaan crate `image` (512 MiB) dipasang untuk dekode
+/// piksel; cek batas itu sendiri menunggu sampai sesudah cek bom supaya galatnya `DecompressionBombError` seperti
+/// PIL, bukan galat batas crate.
+fn open(content: &[u8]) -> FrappeResult<impl ImageDecoder + '_> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(content))
+        .with_guessed_format()
         .map_err(|e| unidentified(&e))?;
+    if reader.format().is_none() {
+        return Err(unidentified(&"format tidak dikenal"));
+    }
+    reader.no_limits();
+    let mut decoder = reader.into_decoder().map_err(|e| unidentified(&e))?;
+    decompression_bomb_check(decoder.dimensions())
+        .map_err(|m| FrappeError::new(ExcType::DecompressionBombError, m))?;
+    decoder
+        .set_limits(image::Limits::default())
+        .map_err(|e| unidentified(&e))?;
+    Ok(decoder)
+}
+
+/// `strip_exif_data(content, "image/jpeg")` (dipanggil `File.save_file` bila nama berkas bertipe `image/jpeg`): isi
+/// tanpa EXIF dikembalikan apa adanya apa pun formatnya (PNG/WebP bernama `.jpg` juga, review G2 C-4); selain itu
+/// orientasi EXIF diterapkan ke piksel, mode beralfa/palet (`RGBA`, `LA`, `P`) dikomposit ke latar putih, lalu
+/// disimpan ulang sebagai JPEG tanpa EXIF (kualitas bawaan PIL 75). Format yang dibuka PIL tetapi tidak ada di fitur
+/// crate (`jpeg`, `png`, `gif`, `webp`) ditolak `UnidentifiedImageError` (DEV-35). CPU-berat: pemanggil async
+/// menjalankannya di `spawn_blocking`.
+pub fn strip_exif_data(content: &[u8]) -> FrappeResult<Vec<u8>> {
+    let mut decoder = open(content)?;
     let has_exif = decoder
         .exif_metadata()
         .map_err(|e| unidentified(&e))?
@@ -21,6 +62,7 @@ pub fn strip_exif_data(content: &[u8]) -> FrappeResult<Vec<u8>> {
     img.apply_orientation(orientation);
     let rgb = match img {
         image::DynamicImage::ImageRgb8(_) | image::DynamicImage::ImageLuma8(_) => img,
+        other if other.color().has_alpha() => on_white(&other),
         other => image::DynamicImage::ImageRgb8(other.to_rgb8()),
     };
     let mut out = Vec::new();
@@ -29,10 +71,25 @@ pub fn strip_exif_data(content: &[u8]) -> FrappeResult<Vec<u8>> {
     Ok(out)
 }
 
-/// `PIL.UnidentifiedImageError` untuk isi yang tidak bisa dibaca.
+/// `Image.alpha_composite(Image.new("RGBA", size, "white"), img.convert("RGBA")).convert("RGB")`.
+fn on_white(img: &image::DynamicImage) -> image::DynamicImage {
+    let mut rgba = img.to_rgba8();
+    for px in rgba.pixels_mut() {
+        let a = u32::from(px.0[3]);
+        for c in &mut px.0[..3] {
+            // c * a / 255 + 255 * (255 - a) / 255, dibulatkan.
+            let v = (u32::from(*c) * a + 255 * (255 - a) + 127) / 255;
+            *c = u8::try_from(v).unwrap_or(u8::MAX);
+        }
+        px.0[3] = 255;
+    }
+    image::DynamicImage::ImageRgb8(image::DynamicImage::ImageRgba8(rgba).to_rgb8())
+}
+
+/// `PIL.UnidentifiedImageError` (subkelas `OSError`) untuk isi yang tidak bisa dibaca.
 fn unidentified(e: &dyn std::fmt::Display) -> FrappeError {
     FrappeError::new(
-        ExcType::OSError,
+        ExcType::UnidentifiedImageError,
         format!("cannot identify image file ({e})"),
     )
 }
@@ -40,7 +97,8 @@ fn unidentified(e: &dyn std::fmt::Display) -> FrappeError {
 /// `optimize_image(content, content_type, max_width, max_height)` (52-84): `thumbnail` (LANCZOS, rasio
 /// dipertahankan, tidak diperbesar) ke `max(min(max, sisi * 0.8), 200)`, simpan ulang (JPEG kualitas 85); hasil
 /// dipakai hanya bila lebih kecil. Gagal = `Err(pesan)` untuk `msgprint("Failed to optimize image: ...")` dan isi
-/// asli dipakai. EXIF tidak disalin (DEV-35); GIF animasi hanya frame pertama (DEV-35).
+/// asli dipakai. EXIF tidak disalin (DEV-35); GIF animasi hanya frame pertama (DEV-35). CPU-berat: pemanggil async
+/// menjalankannya di `spawn_blocking`.
 pub fn optimize_image(
     content: &[u8],
     content_type: &str,
@@ -60,6 +118,14 @@ pub fn optimize_image(
             return Err(format!("'{sub}'"));
         }
     };
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(content))
+        .with_guessed_format()
+        .map_err(|e| format!("cannot identify image file ({e})"))?;
+    reader.no_limits();
+    // `Image.open` -> `_decompression_bomb_check` lebih dulu (review G2 C-1).
+    if let Ok((w, h)) = reader.into_dimensions() {
+        decompression_bomb_check((w, h))?;
+    }
     let img = image::load_from_memory(content)
         .map_err(|e| format!("cannot identify image file ({e})"))?;
     let (w, h) = (f64::from(img.width()), f64::from(img.height()));
@@ -87,4 +153,154 @@ pub fn optimize_image(
     } else {
         content.to_vec()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// JPEG `w`x`h` (RGB abu-abu), opsional dengan APP1 EXIF berisi Orientation (`0x0112`) saja.
+    fn jpeg(w: u32, h: u32, orientation: Option<u16>) -> Vec<u8> {
+        let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            w,
+            h,
+            image::Rgb([200, 100, 50]),
+        ));
+        let mut out = Vec::new();
+        img.write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(
+            &mut out, 90,
+        ))
+        .unwrap();
+        let Some(o) = orientation else { return out };
+        let mut exif = b"Exif\0\0MM\0*\0\0\0\x08\0\x01".to_vec();
+        exif.extend_from_slice(&[0x01, 0x12, 0x00, 0x03, 0, 0, 0, 1]);
+        exif.extend_from_slice(&o.to_be_bytes());
+        exif.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+        let len = u16::try_from(exif.len() + 2).unwrap();
+        let mut seg = vec![0xFF, 0xE1];
+        seg.extend_from_slice(&len.to_be_bytes());
+        seg.extend_from_slice(&exif);
+        out.splice(2..2, seg);
+        out
+    }
+
+    /// Tambal tinggi/lebar di segmen SOF0 (`FFC0 len p h h w w`) seperti berkas uji reviewer (`mkjpeg.py`).
+    fn patch_sof(mut b: Vec<u8>, w: u16, h: u16) -> Vec<u8> {
+        let i = b.windows(2).position(|x| x == [0xFF, 0xC0]).unwrap();
+        b[i + 5..i + 7].copy_from_slice(&h.to_be_bytes());
+        b[i + 7..i + 9].copy_from_slice(&w.to_be_bytes());
+        b
+    }
+
+    fn dims(b: &[u8]) -> (u32, u32) {
+        let img = image::load_from_memory(b).unwrap();
+        (img.width(), img.height())
+    }
+
+    #[test]
+    fn exif_orientasi_diterapkan_lalu_dibuang() {
+        let src = jpeg(8, 4, Some(6));
+        let out = strip_exif_data(&src).unwrap();
+        assert_ne!(out, src);
+        assert_eq!(dims(&out), (4, 8));
+        let mut dec = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(&out)).unwrap();
+        assert!(dec.exif_metadata().unwrap().is_none_or(|x| x.is_empty()));
+        // Tanpa EXIF: byte sama.
+        let plain = jpeg(8, 4, None);
+        assert_eq!(strip_exif_data(&plain).unwrap(), plain);
+    }
+
+    /// Review G2 C-1: header 13500x13500 (182.250.000 piksel) ditolak `DecompressionBombError` dengan teks PIL
+    /// sebelum piksel didekode (tanpa alokasi w*h*3), dengan maupun tanpa EXIF; 65535x65535 juga.
+    #[test]
+    fn bom_dekompresi_ditolak_sebelum_dekode() {
+        for src in [
+            patch_sof(jpeg(16, 16, Some(6)), 13500, 13500),
+            patch_sof(jpeg(16, 16, None), 13500, 13500),
+            patch_sof(jpeg(16, 16, Some(1)), 65535, 65535),
+        ] {
+            let t = std::time::Instant::now();
+            let err = strip_exif_data(&src).unwrap_err();
+            assert!(
+                t.elapsed() < std::time::Duration::from_secs(2),
+                "{:?}",
+                t.elapsed()
+            );
+            assert_eq!(err.exc, ExcType::DecompressionBombError);
+            assert!(
+                err.message.ends_with(
+                    "pixels) exceeds limit of 178956970 pixels, could be decompression bomb DOS attack."
+                ),
+                "{}",
+                err.message
+            );
+        }
+        let err = strip_exif_data(&patch_sof(jpeg(16, 16, None), 13500, 13500)).unwrap_err();
+        assert_eq!(
+            err.message,
+            "Image size (182250000 pixels) exceeds limit of 178956970 pixels, could be decompression bomb DOS \
+             attack."
+        );
+        // Tepat di batas (13377x13378 = 178.957.506 > batas; 13377x13377 = 178.944.129 <= batas): hanya header
+        // yang dibaca untuk isi tanpa EXIF, jadi lolos apa adanya.
+        let ok = patch_sof(jpeg(16, 16, None), 13377, 13377);
+        assert_eq!(strip_exif_data(&ok).unwrap(), ok);
+        assert_eq!(
+            strip_exif_data(&patch_sof(jpeg(16, 16, None), 13377, 13378))
+                .unwrap_err()
+                .exc,
+            ExcType::DecompressionBombError
+        );
+        // optimize_image: `Image.open` di dalam try -> pesan untuk msgprint "Failed to optimize image: ...".
+        let e = optimize_image(
+            &patch_sof(jpeg(16, 16, None), 13500, 13500),
+            "image/jpeg",
+            1024.0,
+            768.0,
+        )
+        .unwrap_err();
+        assert!(e.starts_with("Image size (182250000 pixels)"), "{e}");
+    }
+
+    /// Review G2 C-4: PNG/WebP bernama `.jpg` (format dikenali dari isi seperti `Image.open`) tanpa EXIF dikembalikan
+    /// byte demi byte; isi bukan gambar `UnidentifiedImageError`.
+    #[test]
+    fn format_dari_isi_bukan_nama() {
+        let img = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            8,
+            8,
+            image::Rgba([1, 2, 3, 128]),
+        ));
+        let mut png = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        assert_eq!(strip_exif_data(&png).unwrap(), png);
+        let mut webp = Vec::new();
+        img.write_to(
+            &mut std::io::Cursor::new(&mut webp),
+            image::ImageFormat::WebP,
+        )
+        .unwrap();
+        assert_eq!(strip_exif_data(&webp).unwrap(), webp);
+        for junk in [&b"bukan gambar\n"[..], b"", b"\xFF\xD8\xFF"] {
+            let err = strip_exif_data(junk).unwrap_err();
+            assert_eq!(err.exc, ExcType::UnidentifiedImageError, "{junk:?}");
+            assert_eq!(err.exc.parent(), Some(ExcType::OSError));
+            assert!(err.message.starts_with("cannot identify image file"));
+        }
+    }
+
+    #[test]
+    fn alfa_dikomposit_ke_putih() {
+        let img = image::DynamicImage::ImageRgba8(image::RgbaImage::from_fn(2, 1, |x, _| {
+            if x == 0 {
+                image::Rgba([0, 0, 0, 0])
+            } else {
+                image::Rgba([0, 0, 0, 255])
+            }
+        }));
+        let out = on_white(&img).to_rgb8();
+        assert_eq!(out.get_pixel(0, 0).0, [255, 255, 255]);
+        assert_eq!(out.get_pixel(1, 0).0, [0, 0, 0]);
+    }
 }

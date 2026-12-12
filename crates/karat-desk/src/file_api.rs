@@ -251,12 +251,22 @@ pub async fn upload_file(ctx: &mut Ctx) -> FrappeResult<Option<Json>> {
                 }
             };
             let (mw, mh) = (dim("max_width", 1024.0)?, dim("max_height", 768.0)?);
-            match karat_doc::file::image::optimize_image(&bytes, t, mw, mh) {
-                Ok(b) => bytes = b,
-                Err(e) => ctx.msgprint(karat_core::MsgPrint::new(format!(
-                    "Failed to optimize image: {e}"
-                )))?,
-            }
+            // CPU-berat: di thread blocking (review G2 C-1).
+            let (input, t_owned) = (std::mem::take(&mut bytes), t.to_owned());
+            let (input, optimized) = karat_http::tasks::blocking(move || {
+                let r = karat_doc::file::image::optimize_image(&input, &t_owned, mw, mh);
+                (input, r)
+            })
+            .await?;
+            bytes = match optimized {
+                Ok(b) => b,
+                Err(e) => {
+                    ctx.msgprint(karat_core::MsgPrint::new(format!(
+                        "Failed to optimize image: {e}"
+                    )))?;
+                    input
+                }
+            };
         }
         content = Some(bytes);
     }
