@@ -1,0 +1,19 @@
+# Titik ukur NFR-2 sebagai user_limited (sesi, role KT User; docs/bench.md T4 dan T9): permission penuh di jalur list
+# dan getdoc. Upstream: `frappe/client.py:get_list` (`frappe/model/db_query.py` permission), `frappe/desk/form/load.py:
+# getdoc`.
+name: read/bench/points_limited
+as: user_limited@example.com
+milestone: M4
+steps:
+  - name: T4 list KT Simple user_limited
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+    expect_same: [status, headers.content-type, body, raw]
+
+  - name: T9 getdoc KT Simple kt-simple-seed-1 user_limited
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Simple, name: kt-simple-seed-1 }
+    expect_same: [status, headers.content-type, body, raw]

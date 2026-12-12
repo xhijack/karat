@@ -1,0 +1,52 @@
+# Titik ukur NFR-2 (docs/bench.md, scripts/bench.sh; M4-D15, bench.md riset 5.4 dan 7.3) persis seperti yang dikirim
+# `oha` (GET, hanya Host dan Cookie sesi Administrator, tanpa Accept-Encoding): kedua sisi wajib mengerjakan hal yang
+# sama sebelum diukur. Upstream: `frappe/api/v1.py:document_list` -> `frappe/client.py:get_list` (T1, T2),
+# `frappe/desk/form/load.py:getdoc` (T7, T8; DocType KT tanpa track_seen/track_views, jadi tanpa tulisan),
+# `frappe/handler.py:ping` (T10), `frappe/auth.py:validate_auth` jalur token (T6).
+name: read/bench/points
+as: Administrator
+milestone: M4
+steps:
+  - name: T1 list KT Simple bawaan
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+
+  # Filter seed `kt-` supaya dokumen sisa agen lain di oracle hidup (urut `creation desc`) tidak mengubah himpunan baris.
+  - name: T2 list KT Simple fields * limit 20
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      query: { fields: '["*"]', filters: '[["name","like","kt-%"]]', limit: "20" }
+    expect_same: [status, headers.content-type, body, raw]
+
+  - name: T7 getdoc KT Simple kt-simple-seed-1
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Simple, name: kt-simple-seed-1 }
+    expect_same: [status, headers.content-type, body, raw]
+
+  - name: T8 getdoc KT Parent KTP-00005 (baris child)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Parent, name: KTP-00005 }
+    expect_same: [status, headers.content-type, body, raw]
+
+  - name: T10 ping Guest
+    request:
+      method: GET
+      path: /api/method/ping
+      headers: { Cookie: "" }
+    expect_same: [status, headers.content-type, body, raw]
+
+  # Token menulis tabSessions dan tabUser.last_active/last_ip user_limited di kedua sisi (bench.md riset 2.4), sama
+  # dengan skenario read/token/*; langkah ber-`Cookie: ""` ditaruh di akhir (konvensi lama K-G1-5).
+  - name: T6 list KT Simple user_limited token
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+    expect_same: [status, headers.content-type, body, raw]

@@ -1,0 +1,29 @@
+# Payload besar NFR-2 (docs/bench.md T3; B11, K-G1-1): `DocField` semua kolom 500 baris (±0,75 MB) persis seperti
+# titik ukur, ditambah seluruh tabel (`limit_page_length=0`) dengan urutan eksplisit. Memeriksa bahwa perubahan
+# jalur panas dekode baris, materialisasi hasil query, dan encode respons (B11) tetap menghasilkan body yang identik
+# byte demi byte. Upstream: `frappe/api/v1.py:document_list` -> `frappe/client.py:get_list`, encode
+# `frappe/utils/response.py:as_json` (`orjson_dumps`).
+name: read/bench/payload_big
+as: Administrator
+milestone: M4
+steps:
+  - name: T3 DocField fields * limit 500
+    request:
+      method: GET
+      path: /api/resource/DocField
+      query: { fields: '["*"]', limit: "500" }
+    expect_same: [status, headers.content-type, body, raw]
+
+  - name: DocField semua baris urut name
+    request:
+      method: GET
+      path: /api/resource/DocField
+      query: { fields: '["*"]', limit_page_length: "0", order_by: name asc }
+    expect_same: [status, headers.content-type, body, raw]
+
+  - name: DocField semua baris as_dict=0
+    request:
+      method: GET
+      path: /api/resource/DocField
+      query: { fields: '["*"]', limit_page_length: "0", order_by: name asc, as_dict: "0" }
+    expect_same: [status, headers.content-type, body, raw]

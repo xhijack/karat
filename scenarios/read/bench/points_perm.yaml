@@ -1,0 +1,12 @@
+# Titik ukur NFR-2 sebagai user_perm (sesi; User Permission KT Simple = kt-simple-seed-1; docs/bench.md T5): kondisi
+# User Permission di jalur list. Upstream: `frappe/client.py:get_list`, `frappe/model/db_query.py:
+# DatabaseQuery.add_user_permissions`.
+name: read/bench/points_perm
+as: user_perm@example.com
+milestone: M4
+steps:
+  - name: T5 list KT Simple user_perm
+    request:
+      method: GET
+      path: /api/resource/KT%20Simple
+    expect_same: [status, headers.content-type, body, raw]
