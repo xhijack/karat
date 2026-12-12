@@ -487,3 +487,43 @@ async fn url_tidak_sah_fail_open() {
     assert!(!c.ping().await);
     assert!(ping_url("bukan-url").await.is_err());
 }
+
+/// `RedisBackend::set_nx` (redis-py `set(nx=True)`, frappe/realtime/__init__.py:get_socketio_secret): penulis
+/// pertama menang, kunci yang sudah ada tidak ditimpa, juga bila dua penulis berbalapan (review G2 D-2).
+#[tokio::test]
+async fn set_nx_penulis_pertama_menang() {
+    use karat_core::cache::CacheBackend;
+    let Some(url) = redis_url() else { return };
+    let backend = karat_db::cache::RedisBackend::new(&url);
+    let key = format!("{}|socketio_auth_secret", test_db());
+    assert!(backend.set_nx(&key, b"a".to_vec()).await.unwrap());
+    assert!(!backend.set_nx(&key, b"b".to_vec()).await.unwrap());
+    assert_eq!(backend.get(&key).await.unwrap(), Some(b"a".to_vec()));
+    backend.delete(std::slice::from_ref(&key)).await.unwrap();
+    // Balapan: 16 penulis serentak atas kunci kosong, tepat satu yang tertulis dan semua membaca nilai itu.
+    let tasks: Vec<_> = (0..16u8)
+        .map(|i| {
+            let (url, key) = (url.clone(), key.clone());
+            tokio::spawn(async move {
+                let b = karat_db::cache::RedisBackend::new(&url);
+                let won = b.set_nx(&key, vec![b'0' + i]).await.unwrap();
+                (won, i, b.get(&key).await.unwrap())
+            })
+        })
+        .collect();
+    let mut results = Vec::new();
+    for t in tasks {
+        results.push(t.await.unwrap());
+    }
+    let winners: Vec<u8> = results.iter().filter(|r| r.0).map(|r| r.1).collect();
+    assert_eq!(winners.len(), 1, "{results:?}");
+    let stored = vec![b'0' + winners[0]];
+    assert!(
+        results
+            .iter()
+            .all(|r| r.2.as_deref() == Some(stored.as_slice()))
+    );
+    assert_eq!(backend.get(&key).await.unwrap(), Some(stored));
+    backend.delete(std::slice::from_ref(&key)).await.unwrap();
+    assert_eq!(backend.get(&key).await.unwrap(), None);
+}

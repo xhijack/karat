@@ -51,9 +51,9 @@ fn compare_digest(a: &[u8], b: &[u8]) -> bool {
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// `get_socketio_secret()`: baca `socketio_auth_secret` di `redis_queue`, buat `generate_hash(32)` bila belum ada.
-/// Tanpa `SET NX` di fasad cache Karat: `SET` lalu `GET` ulang, sehingga dua proses yang balapan berakhir dengan
-/// nilai tulisan terakhir (setiap pemanggilan membaca ulang kunci, tidak ada salinan lokal). None: Redis tidak
+/// `get_socketio_secret()`: baca `socketio_auth_secret` di `redis_queue`, buat `generate_hash(32)` bila belum ada
+/// dengan `SET NX` lalu `GET` ulang seperti upstream (penulis pertama menang: dua proses, atau server realtime lain
+/// di `redis_queue` yang sama, tidak menimpa rahasia yang sudah dipakai; review G2 D-2). None: Redis tidak
 /// terjangkau.
 async fn get_socketio_secret(ctx: &Ctx) -> Option<String> {
     let url = ctx
@@ -72,7 +72,7 @@ async fn get_socketio_secret(ctx: &Ctx) -> Option<String> {
     }
     let fresh = karat_core::random::generate_hash(32).ok()?;
     if let Err(e) = backend
-        .set(SOCKETIO_SECRET_KEY, fresh.into_bytes(), None)
+        .set_nx(SOCKETIO_SECRET_KEY, fresh.into_bytes())
         .await
     {
         tracing::warn!(error = %e, "socketio_auth_secret tidak tertulis");

@@ -97,6 +97,15 @@ impl RedisBackend {
         self.down.load(Ordering::Acquire)
     }
 
+    /// `SET key value NX` (redis-py `r.set(key, value, nx=True)`): tulis hanya bila kunci belum ada. `true` bila
+    /// tertulis. Di luar trait `CacheBackend` (kontrak terkunci): hanya dipakai kunci mentah seperti
+    /// `socketio_auth_secret` (frappe/realtime/__init__.py:get_socketio_secret, review G2 D-2).
+    pub async fn set_nx(&self, key: &str, value: Vec<u8>) -> CacheResult<bool> {
+        let mut c = cmd("SET");
+        c.arg(key).arg(value).arg("NX");
+        Ok(self.query::<Option<String>>(c).await?.is_some())
+    }
+
     fn connection(&self) -> CacheResult<ConnectionManager> {
         self.manager
             .as_ref()
