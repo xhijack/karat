@@ -1,0 +1,57 @@
+# U4a (rencana M4 S14): `/login` dengan footer dan top bar Website Settings berisi. Upstream
+# `website_settings.py:get_website_settings` -> `modify_header_footer_items(settings.top_bar_items|footer_items)`,
+# lalu blok `footer` `templates/base.html` = `jinja_globals.web_block("Standard Footer", ...)` ->
+# `web_page.py:get_web_blocks_html` (render `standard_footer.html` + `templates/includes/web_block.html`, lalu
+# BeautifulSoup `html.parser` `str(soup)`). Navbar tidak dirender `/login` tanpa `show_language_picker`, tetapi
+# `top_bar_items` tetap dibangun (dulu D-4 S-WWW-04 di Karat).
+#
+# Menulis Website Settings (Single), jadi `isolation: reset` (M4-D4): hanya di jendela gerbang atau CI, tidak di oracle
+# hidup. `milestone: M5`: menyimpan Website Settings di Karat masih D-4 "simpan Website Settings (controller
+# Python)" (S-DOC-12; padanan K-G2-7 untuk System Settings), jadi langkah 1 gagal 501 di Karat sampai controller itu
+# di-port. Render footer/top bar M4 diuji di luar skenario ini: golden oracle `www::env::tests::
+# web_block_footer_golden_oracle` (konteks yang sama dengan langkah 1) dan uji ujung-ke-ujung Karat pribadi
+# (docs/m4/handoff-s14.md bagian "U4a").
+name: write/www/login_footer_topbar
+milestone: M5
+isolation: reset
+as: Administrator
+headers:
+  Accept: application/json
+steps:
+  - name: simpan footer dan top bar Website Settings
+    request:
+      method: PUT
+      path: /api/resource/Website Settings/Website Settings
+      json:
+        copyright: "Karat & Co <b>2026</b>"
+        address: "Jl. Uji 1<br>Jakarta &amp; sekitarnya"
+        footer_logo: /files/logo.png
+        footer_powered: "<a href='/x' class=\"b a\">Dibuat</a>"
+        footer_items:
+          - { label: Produk }
+          - { label: Karat, parent_label: Produk, url: "https://karat.test/a?b=1&c=2", open_in_new_tab: 1 }
+          - { label: Dokumen, parent_label: Produk, url: /docs }
+          - { label: Tentang, url: /about }
+          - { label: Kontak, url: "mailto:a@b.c", right: 1, open_in_new_tab: 1 }
+          - { label: Tanpa URL }
+        top_bar_items:
+          - { label: Beranda, url: / }
+          - { label: Menu }
+          - { label: Sub, parent_label: Menu, url: /sub }
+    expect_same: [status, "body.data.copyright", "body.data.address", "body.data.footer_powered"]
+
+  - name: GET /login Guest dengan footer berisi
+    request:
+      method: GET
+      path: /login
+      headers:
+        Cookie: ""
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+    expect_same: [status, raw, headers.content-type, headers.x-page-name, headers.x-from-cache]
+
+  - name: website_script.js Guest (konteks get_website_settings yang sama)
+    request:
+      method: GET
+      path: /website_script.js
+      headers: { Cookie: "" }
+    expect_same: [status, raw]
