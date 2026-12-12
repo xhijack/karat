@@ -7,7 +7,8 @@
 //!
 //! DEV-37: kolom `error` berisi teks error gaya Karat (bukan traceback Python), `fingerprint` kosong (upstream: sha1
 //! frame traceback Python), `metadata` hanya bentuk `http_request` (`form_dict`, `method`, `path`, `referrer`,
-//! `type`, `user`; upstream: metadata job RQ di worker, nilai `form_dict` lewat `sanitized_dict`), `trace_id` kosong.
+//! `type`, `user`; `form_dict` lewat `sanitized_dict` seperti upstream; upstream untuk job: metadata job RQ di worker),
+//! `trace_id` kosong.
 
 use crate::DocState;
 use crate::controller::{ControllerRegistry, DocController, Event, Use};
@@ -88,10 +89,31 @@ impl DocController for ErrorLogController {
     }
 }
 
-/// `get_error_metadata()` jalur `http_request` (`frappe.as_json`: indent 1, key terurut).
+/// `utils/logger.py:sanitized_dict(form_dict)`: nilai setiap key top-level yang memuat (peka huruf) salah satu kata
+/// blocklist diganti `"********"`; key bersarang tidak disentuh (review G3 A-2).
+fn sanitized_dict(form_dict: &Map<String, Json>) -> Map<String, Json> {
+    const BLOCKLIST: [&str; 6] = ["password", "passwd", "secret", "token", "key", "pwd"];
+    form_dict
+        .iter()
+        .map(|(k, v)| {
+            let v = if BLOCKLIST.iter().any(|kw| k.contains(kw)) {
+                Json::String("********".into())
+            } else {
+                v.clone()
+            };
+            (k.clone(), v)
+        })
+        .collect()
+}
+
+/// `get_error_metadata()` jalur `http_request` (`frappe.as_json`: indent 1, key terurut); `form_dict` lewat
+/// [`sanitized_dict`].
 fn metadata(ctx: &Ctx) -> String {
     let mut m = Map::new();
-    m.insert("form_dict".into(), Json::Object(ctx.form_dict.clone()));
+    m.insert(
+        "form_dict".into(),
+        Json::Object(sanitized_dict(&ctx.form_dict)),
+    );
     m.insert("method".into(), Json::String(ctx.request.method.clone()));
     m.insert("path".into(), Json::String(ctx.request.path.clone()));
     let referrer = ctx
@@ -137,6 +159,41 @@ mod tests {
         assert_eq!(e, format!("{long}\nerr"));
         assert_eq!(py_str(None), "None");
         assert_eq!(py_str(Some(&Value::Int(5))), "5");
+    }
+
+    #[test]
+    fn form_dict_disanitasi_seperti_logger_sanitized_dict() {
+        let Json::Object(fd) = serde_json::json!({
+            "action": "update",
+            "new_password": "SuperSecret123",
+            "api_secret": "apisecretXYZ",
+            "csrf_token": "t",
+            "api_key": "k",
+            "user_pwd": "p",
+            "passwd": "p",
+            "API_SECRET": "huruf besar tidak dimasker",
+            "data": {"password": "bersarang tidak dimasker"},
+            "cmd": "frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs",
+        }) else {
+            unreachable!()
+        };
+        let out = sanitized_dict(&fd);
+        let masked = Json::String("********".into());
+        for k in [
+            "new_password",
+            "api_secret",
+            "csrf_token",
+            "api_key",
+            "user_pwd",
+            "passwd",
+        ] {
+            assert_eq!(out.get(k), Some(&masked), "{k}");
+        }
+        for k in ["action", "API_SECRET", "data", "cmd"] {
+            assert_eq!(out.get(k), fd.get(k), "{k}");
+        }
+        let keys: Vec<&String> = out.keys().collect();
+        assert_eq!(keys, fd.keys().collect::<Vec<_>>());
     }
 
     /// `log_error` lewat `doc_events["*"]["on_update"]` `clear_doctype_notifications` (Error Log di

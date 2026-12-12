@@ -22,9 +22,15 @@ fn decompression_bomb_check((width, height): (u32, u32)) -> Result<(), String> {
 }
 
 /// `Image.open(io.BytesIO(content))`: format dikenali dari isi (bukan nama berkas), header dibaca, lalu
-/// `_decompression_bomb_check`. Sesudah itu batas alokasi bawaan crate `image` (512 MiB) dipasang untuk dekode
-/// piksel; cek batas itu sendiri menunggu sampai sesudah cek bom supaya galatnya `DecompressionBombError` seperti
-/// PIL, bukan galat batas crate.
+/// `_decompression_bomb_check`. Sesudah itu `Limits` bawaan crate `image` dipasang ke decoder; cek batas itu
+/// menunggu sampai sesudah cek bom supaya galatnya `DecompressionBombError` seperti PIL, bukan galat batas crate.
+///
+/// Review G3 B-3: di image 0.25 `set_limits` PNG/JPEG hanya memeriksa dimensi (`max_image_width`/`height`, tanpa
+/// batas lebar/tinggi di `Limits::default`), dan `DynamicImage::from_decoder` tidak memesan `Limits::reserve`
+/// (hanya `ImageReader::decode` yang memesan). Jadi batas alokasi 512 MiB **tidak** menahan buffer dekode di jalur
+/// ini: di bawah ambang PIL gambar didekode seperti PIL, dengan memori per request sampai ±1,43 GB (`Rgba16` pada
+/// 178,9 juta piksel) ditambah salinan konversi (DEV-35). `optimize_image` (`load_from_memory`) tetap memakai batas
+/// 512 MiB.
 fn open(content: &[u8]) -> FrappeResult<impl ImageDecoder + '_> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(content))
         .with_guessed_format()
@@ -260,6 +266,56 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.starts_with("Image size (182250000 pixels)"), "{e}");
+    }
+
+    /// CRC-32 PNG (ISO-HDLC) untuk chunk uji.
+    fn crc32(data: &[u8]) -> u32 {
+        let mut c = 0xFFFF_FFFFu32;
+        for &b in data {
+            c ^= u32::from(b);
+            for _ in 0..8 {
+                c = if c & 1 == 1 {
+                    (c >> 1) ^ 0xEDB8_8320
+                } else {
+                    c >> 1
+                };
+            }
+        }
+        !c
+    }
+
+    /// PNG `w`x`h` bitdepth 16 RGB hanya sampai header (IHDR, IDAT kosong, IEND): cukup untuk `open`.
+    fn png16_header(w: u32, h: u32) -> Vec<u8> {
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut chunk = |kind: &[u8], data: &[u8]| {
+            out.extend_from_slice(&u32::try_from(data.len()).unwrap().to_be_bytes());
+            let mut body = kind.to_vec();
+            body.extend_from_slice(data);
+            out.extend_from_slice(&body);
+            out.extend_from_slice(&crc32(&body).to_be_bytes());
+        };
+        let mut ihdr = w.to_be_bytes().to_vec();
+        ihdr.extend_from_slice(&h.to_be_bytes());
+        ihdr.extend_from_slice(&[16, 2, 0, 0, 0]);
+        chunk(b"IHDR", &ihdr);
+        chunk(b"IDAT", &[]);
+        chunk(b"IEND", &[]);
+        out
+    }
+
+    /// Review G3 B-3 (DEV-35): di bawah ambang PIL, `open` (jalur `strip_exif_data`) tidak menolak gambar yang buffer
+    /// dekodenya > 512 MiB; `Limits::default` lewat `set_limits` hanya memeriksa dimensi. Seperti PIL, piksel tetap
+    /// didekode (bukti reviewer: PNG 9500x9500 16-bit ber-eXIf 200). Uji ini tidak mendekode piksel.
+    #[test]
+    fn open_tidak_membatasi_buffer_di_bawah_ambang_pil() {
+        let png = png16_header(9500, 9500);
+        let decoder = open(&png).unwrap();
+        assert_eq!(decoder.dimensions(), (9500, 9500));
+        assert!(decoder.total_bytes() > 512 * 1024 * 1024);
+        assert!(decompression_bomb_check((9500, 9500)).is_ok());
+        // Di atas ambang: `DecompressionBombError` sebelum dekode.
+        let err = open(&png16_header(13500, 13500)).err().unwrap();
+        assert_eq!(err.exc, ExcType::DecompressionBombError);
     }
 
     /// Review G2 C-4: PNG/WebP bernama `.jpg` (format dikenali dari isi seperti `Image.open`) tanpa EXIF dikembalikan
