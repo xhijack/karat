@@ -15,7 +15,7 @@ review G3 A-5, B-2, E-1, E-2, E-4 ([review-g3.md](review-g3.md)). Commit hanya l
 | E-4: H9 log B hanya bila spec dua proses terpilih | selesai | `f3e2d66` |
 | K-G3-6 dan E-2: e2e-oracle paralel dengan rust, tahap ber-process group sendiri | selesai (run penuh oleh G4) | `d9fbc0f` |
 | A-5: penjaga seed oracle hidup | selesai | `e2bfae9` |
-| Handoff, pemeriksaan akhir, pembersihan | selesai | (commit ini) |
+| Handoff, dokumen CI, pemeriksaan akhir, pembersihan | selesai | `4746e18`, `docs/difftest.md` (bagian CI), commit pemeriksaan akhir |
 
 ## 1. K-G3-7: `forbid` untuk langkah realtime
 
@@ -249,4 +249,47 @@ Plan bagian 8 tidak memuat perkiraan untuk G3-fix-h (perbaikan gerbang).
 
 ## Pemeriksaan akhir
 
-(diisi di commit terakhir)
+Semua di HEAD sesudah commit kode terakhir G3-fix-h (`e2bfae9`) dan commit dokumen sesudahnya.
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `KARAT_STUB_GATE=M3 KARAT_STUB_REPORT=1 make check` | lulus: 1.402 uji, 0 gagal, 2 diabaikan (tanpa `KARAT_TEST_SITES`) |
+| `cargo deny check` | advisories, bans, licenses, sources ok |
+| `cargo test -p karat-difftest` | 252 lulus, 0 gagal |
+| `karat-difftest --check scenarios` | 533 skenario valid (5.272 langkah) |
+| `scripts/ci-parallel-test.sh` | 55 lulus, 0 gagal |
+| `scripts/ci-e2e-report-test.sh` | 26 lulus, 0 gagal |
+| `scripts/commit-own-test.sh` | 196 lulus, 0 gagal |
+| `KARAT_STUB_GATE=M3 cargo test -p karat-cli --test stub_registry` | 13 lulus |
+| `scripts/ci.sh audit` asli | LULUS (`20261212T152535Z`, `4746e18`) |
+| `scripts/ci.sh audit` asli, `kill -TERM` saat cargo-deny berjalan | rc 143; tidak ada proses cargo-deny yang tersisa; tidak ada baris history |
+
+Bukti tambahan, seluruh suite Karat vs Karat pada `karat_m4g3h` (`--self-check --self-check-target karat`, 533 skenario,
+750 detik):
+
+- 500 lulus. Dari 33 yang gagal:
+  - 31 adalah skenario `isolation: reset` yang `TIDAK-DIJALANKAN` karena tanpa DB pristine;
+  - `write/guard/review_global_search_child` berlabel M5 (501);
+  - `read/bench/points` langkah 6 gagal sekali karena urutan list pada DB bersama. Langkah ini membaca daftar KT
+    Simple tanpa filter, dan dokumen `e2e-` skenario lain berubah di antara sisi A dan B. Diulang langsung: 6/6
+    lulus. Bukan efek perubahan ini.
+- Penjaga seed (`counters --compare` sebelum dan sesudah suite): **0 entri `seed`/`rows` bergeser**. Satu-satunya
+  pergeseran adalah 18 kunci `tabSeries` baru dari skenario warisan ber-counter, yang dijalankan karena self-check
+  Karat tidak menolaknya; di oracle hidup skenario itu ditolak `counter_refuse`. Jadi suite sekarang tidak memicu
+  positif palsu penjaga seed.
+- `tabSessions` DB pribadi sesudah seluruh suite: **0 baris**, membuktikan E-1 pada semua skenario.
+
+Lingkungan dan pembersihan:
+
+- Proses: `karat serve` pribadi 18514 dimatikan; proses kedua 18614 hanya dipakai `scripts/e2e-karat.sh` dan sudah
+  dimatikan skrip itu. Tidak ada proses `ci-sig-*` atau Playwright yang tersisa.
+- DB: `karat_m4g3h` dan user-nya di-DROP (tidak pernah ada `_pristine`). `var/sites-karat_m4g3h` dihapus.
+- Redis: 142 kunci `karat_m4g3h|*` di-flush.
+- Oracle: semua dokumen dan berkas `e2e-` dari run realtime dihapus oleh langkah skenarionya sendiri (dicek: 0 sisa
+  di KT Simple, KT Owned, KT Read Only, KT Attach, KT Types, dan File). `tabSessions` oracle 0 baris saat diperiksa
+  22:34. Oracle tidak dipulihkan dan tidak di-restart.
+- `e2e/test-results` (artefak Playwright run saya) dihapus.
+- Scratch: salinan biner dihapus. `rm -rf` untuk direktori `a5`, `neg`, `dump-self`, `e2e`, dan `sig` di
+  `/tmp/claude-1001/s/655688306844/scratchpad/m4-g3fixh/` ditolak izin. Isinya salinan `scenarios/`, dump JSON, log
+  Karat, dan skrip uji sinyal; tidak ada di repo.
+- Disk: `/` sisa 9,0 GB (di atas batas lapor 8 GB, di bawah anjuran 15 GB); `/home` 76 GB.
