@@ -194,10 +194,41 @@ Catatan pengukuran:
   (B0, G3) lebih lambat per request daripada host yang sibuk agen lain (S17). Mengunci governor `performance` butuh
   root (di luar wewenang agen). Untuk Gate 2, c = 1 sebaiknya dilaporkan sebagai rentang, bukan kriteria 3×.
 - **T6 (token)**: setiap request menulis DB (CPU mariadbd 2,20 ms per request Karat vs 1,26 oracle) dan mendekripsi
-  `api_secret`; Karat 2,97 ms CPU app per request. Belum dianalisis; kandidat B-item untuk G4/S18 (profil
-  `validate_api_key_secret` dan tulisan per request).
+  `api_secret`; Karat 2,97 ms CPU app per request. Diprofil B12 (bagian 7.1): terikat latensi `COMMIT` MariaDB ×
+  ukuran pool, bukan CPU.
 - T3 tidak berubah berarti sejak S17 (1,74× indikatif → 1,73×): CPU Karat 25,7 ms per request di c = 8 (c = 1 S17:
   16,7 ms), gunicorn 16,7 ms. Usulan E-20 di bagian 8 tetap.
+
+### 7.1 Profil T6 (B12, K-G3-9, 12 Desember 2026)
+
+Rincian lengkap ada di [m4/handoff-b12.md](m4/handoff-b12.md). Angka di bagian ini indikatif: agen lain sedang
+berjalan, load 3–9, dan penjaga beban dilonggarkan.
+
+`scripts/bench.sh --points T6` (stempel `b12-20261212T153707Z`, ringkasan
+[bench/b12-20261212T153707Z.tsv](bench/b12-20261212T153707Z.tsv), binary `53d3889`, topologi a, pool 8) mencatat
+oracle 258,5 rps dan Karat 404,7 rps, jadi **1,57×**. p99 70,47 vs 27,24 ms, CPU app 6,40 vs 2,21 ms per request, dan
+body sama (md5).
+
+Run Karat saja dengan pool lebih besar:
+
+| Pool Karat | Karat rps | Rasio thd 258,5 rps oracle | Ringkasan |
+| --- | --- | --- | --- |
+| 16 | 764,4 | 2,96× | [b12-pool16-20261212T153833Z.tsv](bench/b12-pool16-20261212T153833Z.tsv) |
+| 32 | 1.361,9 | 5,27× | [b12-pool32-20261212T153912Z.tsv](bench/b12-pool32-20261212T153912Z.tsv) |
+
+Pengukuran per tahap (binary berinstrumen di luar repo) dan 240 sampel stack gdb menunjukkan hal berikut:
+
+- Dekripsi Fernet hanya 6,5 µs per request.
+- `validate_api_key_secret` memakan 16,6% sampel sibuk, sebagian besar tiga query DB. Bagian yang bisa dibuang hanya
+  bisa dibuang lewat cache rahasia, yang tidak setara upstream untuk perubahan DB di luar Karat; bersama dua
+  `get_user_info`, bagian itu ±10,8%.
+- `COMMIT` tulisan sesudah respons (`Session.update`, `update_user_metadata`) median 14–17 ms. MariaDB melakukan
+  ±100 flush redo log per detik (fsync ±9–10 ms di disk root) dengan group commit ±4 commit per flush pada pool 8.
+- Request menunggu koneksi pool ±18 ms di c = 8. Karena itu rps T6 naik hampir linear dengan pool.
+- Oracle terikat GIL: 258 rps × 6,4 ms ≈ 1,65 core untuk 2 worker.
+
+Putusan B12: tidak ada hotspot CPU ≥ 15% yang bisa diperbaiki tanpa mengubah perilaku, sehingga B12 berhenti dengan
+0 baris produksi. Usulan E-20 di bagian 8.
 
 ## 8. Putusan sementara dan risiko
 
@@ -212,5 +243,10 @@ Catatan pengukuran:
 - **Memori idle**: B0 141,7 MB tanpa E2E; sesudah B11, B7, dan B5 90,9 MB (indikatif S17), 99,8 MB (G3). M4 kasus
   terburuk 150,7 MB (S17) dan 152,1 MB (G3; B0 243,7 MB). M3 (sesudah E2E) belum diukur.
 - **T6 (token) dan T1 c = 1** di bawah 3× pada run G3 (bagian 7); keduanya butir laporan Gate 2 bersama E-20.
+  **Usulan E-20 untuk T6 (B12, bagian 7.1)**: T6 dicatat sebagai titik terikat-DB, seperti T3. Tulisan dan `COMMIT`
+  per request adalah perilaku upstream (`frappe/sessions.py:Session.update`, `update_user_metadata`). Sasaran
+  sementaranya ≥ 1,5× dengan p99 < oracle (G3 dan B12: 1,54–1,57×, p99 27–29 vs 70 ms). Angka pendamping dengan pool
+  16 dan 32 (2,96× dan 5,27×) menyimpang dari paritas K18. Penggabungan tulisan `last_active` tidak disarankan untuk
+  M4 karena mengubah jejak DB dan butuh DEV.
 - **Risiko**: baseline oracle tidak stabil (C11: 263 vs 586–700 rps T1 c=8), margin T1 bergantung topologi, log
   Karat ke disk fuseblk `/mnt` memakan ±4% throughput (B0 4.2).
