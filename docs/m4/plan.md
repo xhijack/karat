@@ -67,6 +67,16 @@ controller File (`SPEC.md:410`), dan penghapusan stub M1. Ditambah sisa 22 butir
   DEV-25/DEV-42 menunggu user. `owners.tsv` diregenerasi untuk gelombang 4 (S16, G3-fix, G3-fix-h, G4; bagian
   "Perubahan keputusan" decisions.md). Keputusan itu berlaku sebagai bagian rencana ini untuk butir yang disebut; isi
   bagian lain dokumen ini tidak diubah.
+- **13 Des 2026, sesudah G4**: keputusan orchestrator K-G4-1 sampai K-G4-8 dicatat di [decisions.md](decisions.md)
+  bagian "Keputusan orchestrator sesudah G4 (13 Des 2026)": review G3 A-6 tidak lagi ditiru (DEV-45, masker menurut
+  kolom sumber juga untuk field ber-alias; kandidat GHSA DEV-25, DEV-42, DEV-45), waktu CI gladi resik M4 41,5 menit
+  diterima untuk penutupan dengan rincian dan usulan sebagai butir Gate 2, E-20 sebagai usulan (T3 dan T6 sasaran
+  sementara ≥ 1,5× dengan p99 < oracle, T1 c=1 rentang), kandidat B12 kecil ke M7, U1–U7 diputuskan ORCH atas delegasi
+  dengan acceptance 3 "lulus bersyarat", sisa artefak yang ditolak izin sebagai tindakan manual user, serta S18 dipecah
+  S18a (paralel dengan G4-fix) dan S18b (bench resmi, tiga run, commit stempel, laporan final) dengan perbaikan
+  integrasi kecil bertag G5. `owners.tsv` diregenerasi untuk gelombang 5 (G4-fix, S18, G5; bagian "Perubahan
+  keputusan" decisions.md). Keputusan itu berlaku sebagai bagian rencana ini untuk butir yang disebut; isi bagian lain
+  dokumen ini tidak diubah.
 
 Acceptance M4 yang dikejar:
 

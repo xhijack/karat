@@ -126,6 +126,7 @@ dipakai. Deviasi baru di luar tabel ini diusulkan lewat laporan tahap, dan nomor
 | DEV-42 | S11 (nomor G3, K-W3-1) | `/private/files` hanya menyajikan berkas disk bila ada File yang lolos izin dengan `file_url` persis sama dengan path request; oracle (`find_file_by_url` collation `utf8mb4_unicode_ci` lalu `send_private_file(path request)`) membocorkan berkas privat user lain lewat varian huruf. Tidak ditiru; usul laporan GHSA bersama DEV-25 | Pasti (keamanan) |
 | DEV-43 | G2-fix (nomor ORCH sesudah G3, K-G3-5; baris ditulis ORCH) | Custom Icon SVG bersarang dalam: Karat menolak kedalaman elemen ≥ 990 (`MAX_DEPTH`, `boot/custom_icon.rs:to_symbol`) sebagai `RecursionError` → `SessionBootFailed`; upstream `to_symbol` → `ElementTree.tostring` gagal di kedalaman ≥ 996 sebagai fungsi murni dan lebih rendah di request nyata (tumpukan frame gunicorn/frappe), jadi pada kedalaman ±960–995 hasilnya bisa berbeda | Pasti (ambang rekursi Python tidak bisa ditiru persis) |
 | DEV-44 | ORCH (sesudah G3, K-G3-4) | Rollback transaksi unggahan menghapus berkas yang ditulis transaksi itu walau `content_hash`-nya sama dengan File lain (`FsUndo::Remove`); oracle (`File.on_rollback` → `_delete_file_on_disk`) meninggalkan berkas yatim. Karat tidak pernah menghapus berkas yang tidak ditulis transaksi yang gagal | Pasti (tiruan setia butuh `FsUndo` yang membaca DB; kontrak `after_commit` terkunci) |
+| DEV-45 | G4-fix (nomor ORCH sesudah G4, K-G4-1) | Nilai field ber-mask dimasker menurut kolom sumber juga bila diminta lewat alias (`exec.rs:mask` untuk `frappe.client.get_list` dan `/api/resource`, `reportview.get`, `export_query` termasuk baris total, `listview.rs:get_group_by_count`); oracle (`frappe/model/db_query.py:DatabaseQuery.mask_fields` memetakan alias, `frappe/model/utils/mask.py:mask_list_results` mencari `field.fieldname`) membocorkan nilai aslinya (review G3 A-6). Tidak ditiru; kandidat GHSA bersama DEV-25 dan DEV-42 | Pasti (keamanan) |
 | DEV-29 (diperluas) | S9; S5b | `delete_items` > 10 dan `submit_cancel_or_update_docs` 20..500 sinkron sebelum respons; event realtime tiba sebelum respons HTTP. S5b menambah job `update_last_synced_on` dari `dashboard_chart.get` (dedup per `job_id`, sinkron setelah commit) | Pasti |
 | DEV-13 (diperluas) | S12 | Detail protokol socket.io baru yang tidak bisa disamakan (misalnya urutan ping sebelum ack CONNECT) | Hanya bila skenario menunjukkannya |
 
@@ -295,6 +296,27 @@ keputusan").
 | K-G3-11 | **Temuan M7 tetap M7**: B-4 (`karat_db::table_name` untuk nama berawalan `__`), kode B-1 (`Lookup::Other`), P4 S13 (`parse_json`, K-G2-13), dan posisi galat `json_loads` (`user_settings.rs`, permintaan 5 S9). Tidak dikerjakan di gelombang 4 | handoff-wave3.md bagian 8 butir 7; handoff-g2fix.md "Permintaan" 5; handoff-s09.md "Permintaan" 5 | M7 |
 | K-G3-12 | **GHSA DEV-25 dan DEV-42** menunggu user; keduanya butir laporan Gate 2 | handoff-wave3.md bagian 8 butir 1; K-W3-1 | S18 |
 
+## Keputusan orchestrator sesudah G4 (13 Des 2026)
+
+Diputuskan orchestrator sesudah gerbang G4 (HEAD `39ba4b0`; gladi resik `KARAT_MILESTONE=M4 scripts/ci.sh full`
+lulus `20261212T195456Z` untuk `65affbf`) atas isu terbuka [handoff-wave4.md](handoff-wave4.md) bagian 8 dan 9, lalu
+dicatat tahap Persiapan ORCH. Keputusan ini menjadi bagian rencana lewat entri "Riwayat revisi" [plan.md](plan.md)
+bertanggal 13 Des 2026 (sesudah G4). Seperti bagian sebelumnya, butir ini menggantikan teks M4-D* dan plan bagian 3.2
+yang lebih lama untuk hal yang disebut. Gelombang 5 berisi **G4-fix** (temuan review G4 dan DEV-45), **S18a**
+(paralel dengan G4-fix), **S18b** (sesudah G4-fix dan S18a), dan **G5** (perbaikan integrasi kecil S18b);
+kepemilikannya di [owners.tsv](owners.tsv) (bagian "Perubahan keputusan").
+
+| ID | Keputusan | Rujukan | Terdampak |
+| --- | --- | --- | --- |
+| K-G4-1 | **Review G3 A-6 tidak lagi ditiru; nomor DEV-45.** Nilai field ber-mask yang bocor lewat alias berasal dari upstream `frappe/model/db_query.py:DatabaseQuery.mask_fields`, yang membangun `field_index_map` dari alias kolom, sedangkan `frappe/model/utils/mask.py:mask_list_results`/`mask_dict_results` mencari `field.fieldname`. Bug ini tidak lagi ditiru. Konsisten dengan DEV-25 dan DEV-42, Karat memilih fail-safe: masker diterapkan menurut kolom **sumber**, juga untuk field ber-alias, di semua jalur: `crates/karat-db/src/query/exec.rs:mask` (`frappe.client.get_list` dan `/api/resource`), `frappe.desk.reportview.get`, `export_query` termasuk baris total, dan `crates/karat-desk/src/listview.rs:get_group_by_count` (`f"{field} as name"`, upstream `frappe/desk/listview.py:get_group_by_count`). Langkah skenario yang kini berbeda dari oracle **ditandai** `deviation: DEV-45`, tidak dihapus. Entri "Nilai field ber-mask bocor lewat alias" di bagian "Bug upstream yang ditiru" `docs/deviations.md` dipindah menjadi baris DEV-45. Daftar kandidat GHSA menjadi DEV-25, DEV-42, dan DEV-45. Catatan path: modul mask upstream pada tag yang dipatok ada di `frappe/model/utils/mask.py`; teks lama "`frappe/utils/mask.py`" di `docs/deviations.md` ikut dikoreksi saat entri dipindah | [review-g3.md](review-g3.md) A-6 (rincian dan status di bagian 5: keputusan konservatif G3-fix `57ba63a`); handoff-wave4.md bagian 8 butir 1 dan bagian 9; K-W3-1 (DEV-42); K-G3-12 | G4-fix, S18 (daftar GHSA laporan Gate 2) |
+| K-G4-2 | **Waktu CI gladi resik M4 41,5 menit** (2.488 dtk, > 35 menit anggaran M4-D3) **diterima** untuk penutupan M4 tanpa memotong suite. S18 menulis rinciannya per tahap (handoff-wave4.md bagian 3.5: `oracle`, pasangan `rust ‖ e2e-oracle`, `audit`, pasangan `difftest ‖ e2e-karat`, dengan self-check dan oracle vs Karat terpisah; kenaikan dari G3 hampir seluruhnya `difftest`, karena skenario M4 masuk 31 segmen dbdiff penuh) dan usulan berupa anggaran baru atau optimasi di M5, sebagai butir keputusan Gate 2. Tiga run penutupan S18b memakai suite penuh yang sama | handoff-wave4.md bagian 3.5 dan bagian 8 butir 2; K-G3-6; K-G2-10 | S18 (S18b) |
+| K-G4-3 | **E-20 (NFR-2, U7) diusulkan, belum diputuskan.** T3 (payload ±745 KB) dan T6 (token, terikat `COMMIT`/fsync MariaDB × pool 8, B12) diberi sasaran sementara **≥ 1,5× dengan p99 < oracle**. Kriteria 3× tetap untuk list baca-saja (T1, T2, T4, T5). T1 c=1 dilaporkan sebagai rentang (governor `schedutil`, K-G3-10). Angka pendamping T6 pool 16/32 hanya informasi, karena menyimpang dari paritas pool K18. S18 menulis E-20 di `docs/spec-errata.md` dengan status "usulan, menunggu Gate 2" memakai angka bench resmi S18b | [handoff-b12.md](handoff-b12.md) "Putusan (K-G3-9)" dan "Usulan untuk E-20"; [docs/bench.md](../bench.md) bagian 8; handoff-wave4.md bagian 8 butir 3 dan bagian 9; K-G3-9, K-G3-10 | S18 |
+| K-G4-4 | **Kandidat B12 kecil ke M7**: `crates/karat-auth/src/authz.rs:validate_auth` memakai `get_user_info` tanpa cache (±3,6% sampel T6). Tidak dikerjakan di gelombang 5 | handoff-b12.md; handoff-wave4.md bagian 8 butir 7 | M7 |
+| K-G4-5 | **U1–U7 diterima ORCH dengan kolom "Usulan"** atas delegasi user ("pilihkan yang terbaik"). Laporan Gate 2 menyebutnya "diputuskan ORCH atas delegasi, menunggu konfirmasi user". Karena user belum memutuskan sendiri, status acceptance 3 di laporan Gate 2 ditulis **"lulus bersyarat E-15, E-21, dan U4a/U4b"** beserta daftar baris registri yang bergantung pada setiap keputusan (plan bagian 11 butir 7; dicek `scripts/check-m4-docs.sh`) | [plan.md](plan.md) bagian 1 dan bagian 11 butir 7; bagian "Keputusan user" dokumen ini | S18 |
+| K-G4-6 | **Sisa artefak yang penghapusannya ditolak izin sesi** dicantumkan di laporan Gate 2 sebagai **tindakan manual user**: container `karat-m4-s02-fx-redis`, `/mnt/01DBBA1D2B3C1F60/karat-m4-s04-spike-target`, `/tmp/commit-own-test.02292V`, dan scratch tahap di `/tmp/claude-1001/s/655688306844/scratchpad/` (handoff-wave4.md bagian 8 butir 8 dan bagian 10). Agen tidak mencari jalan pintas | handoff-wave4.md bagian 8 butir 8 dan bagian 10 | S18 (S18b), user |
+| K-G4-7 | **S18 dipecah.** **S18a** (paralel dengan G4-fix): mengganti bawaan `scripts/ci.sh` ke `KARAT_MILESTONE=M4` dan menghapus cabang mode laporan `@M4`, menulis `scripts/check-m4-docs.sh`, menyiapkan skrip biaya (plan bagian 11, algoritma `docs/m4/bench.md` 7.7, di luar repo), dan menyusun draf semua dokumen penutupan. **S18b** (sesudah G4-fix dan S18a): bench resmi di slot tanpa agen lain, tiga run `KARAT_MILESTONE=M4 scripts/ci.sh full` berturut-turut untuk HEAD kode akhir (K31), commit stempel, dan laporan final. Keduanya memakai baris S18 di owners.tsv (`-s S18`). Perbaikan integrasi kecil yang ditemukan S18b di-commit dengan tag **G5** (`-s G5`) | plan bagian 3.2 S18 dan bagian 11 (prosedur S18); handoff-wave4.md bagian 9 | S18a, S18b, G5 |
+| K-G4-8 | **Rute temuan review G4**: temuan yang mengenai dokumen penutupan (path S18 di owners.tsv: `scripts/ci.sh`, `scripts/check-m4-docs.sh`, `docs/m4/report.md`, `docs/bench*`, ADR 0003, `CHANGELOG.md`, `CLAUDE.md`, `docs/spec-errata.md`, `docs/upstream-map.md`, run-tagged dan uji runner CI) dikerjakan S18 (S18a atau S18b); temuan lain dikerjakan **G4-fix**. Status temuan dicatat di `docs/m4/review-g4.md` | `docs/m4/review-g4.md` (review G4, berjalan paralel dengan Persiapan ini); M4-D20 | G4-fix, S18 |
+
 ## Perubahan keputusan
 
 Diisi orchestrator bila user mengubah butir bagian 1 atau orchestrator mengubah M4-D*, beserta tahap yang terdampak.
@@ -356,3 +378,30 @@ Diisi orchestrator bila user mengubah butir bagian 1 atau orchestrator mengubah 
   (`html2text`, pesan `ValueError` `Filters`, `_csv.Error`, sel list/dict `as_csv`, masukan eksotis `export_query`)
   dijangkarkan ke M7 hardening dan ditulis bertingkat seperti S-QUERY-08. Kelas `ExcType` `_csv.Error` tidak ditambahkan
   di M4. Terdampak: G3-fix (baris S-DESK-03, komentar `STUB`, tabel ADR 0003), S18 (daftar U4b laporan Gate 2).
+- **13 Des 2026, sesudah G4 (K-G4-1)**: keputusan konservatif G3-fix atas review G3 A-6 diganti. Sebelumnya paritas
+  dipertahankan dan kebocoran dicatat di bagian "Bug upstream yang ditiru (bukan deviasi)" `docs/deviations.md`
+  (`57ba63a`). Kini Karat fail-safe: nilai field ber-mask dimasker menurut kolom sumber juga bila diminta lewat alias,
+  di `exec.rs:mask` (`frappe.client.get_list`, `/api/resource`), `reportview.get`, `export_query` (termasuk baris
+  total), dan `listview.rs:get_group_by_count`. Deviasi ini bernomor **DEV-45**. Langkah skenario yang kini berbeda dari
+  oracle ditandai `deviation: DEV-45`, tidak dihapus, dan entri bagian "Bug upstream yang ditiru" dipindah menjadi baris
+  DEV-45. Kandidat GHSA: DEV-25, DEV-42, DEV-45. Terdampak: G4-fix, S18 (laporan Gate 2).
+- **13 Des 2026, sesudah G4 (M4-D22 c)**: [owners.tsv](owners.tsv) diregenerasi untuk gelombang 5 (`6a0820b`). Baris
+  S16, G3-fix, G3-fix-h, dan G4 dihapus (terakhir dimuat `39ba4b0`). Ditambahkan:
+  - S18 dari plan.md bagian 3.2 butir "Pemilik" (`scripts/ci.sh`, `scripts/check-m4-docs.sh`, `docs/m4/report.md`,
+    `docs/bench.md`, `docs/bench/*`, ADR 0003, `CHANGELOG.md`, `CLAUDE.md`, `docs/spec-errata.md`,
+    `docs/upstream-map.md`), diperluas keputusan ORCH: `e2e/scripts/run-tagged.sh` (cabang mode laporan `@M4`),
+    `scripts/ci-e2e-report-test.sh`, `scripts/ci-parallel-test.sh`, `docs/m4/handoff-s18.md`, dan
+    `docs/m4/handoff-keputusan.md`. S18a dan S18b sama-sama commit dengan `-s S18`;
+  - G4-fix (`*` dengan satu pengecualian `!` per pola positif S18, kecuali path yang dicakup baris `*`), ditambah
+    `docs/m4/review-g4.md` dan `docs/m4/handoff-g4fix.md`. Baris G4 sudah dihapus, jadi G4-fix hanya memakai barisnya
+    sendiri;
+  - G5 (`*`) untuk perbaikan integrasi kecil S18b.
+
+  `scripts/commit-own-test.sh` kasus 9 terikat ke tabel gelombang 5. Pada tabel "Satu penulis per file bersama" plan.md
+  bagian 9, `scripts/ci.sh` kembali dipegang S18 (gel. 5), dan `e2e/scripts/run-tagged.sh` serta kedua uji runner CI
+  juga dipegang S18 di gelombang 5. Terdampak: G4-fix, S18 (S18a, S18b), G5.
+- **13 Des 2026, sesudah G4 (K-G4-7)**: S18 (plan.md bagian 3.2 S18 dan prosedur bagian 11) dikerjakan dalam dua tahap.
+  S18a, paralel dengan G4-fix, mengerjakan bawaan CI M4, `scripts/check-m4-docs.sh`, skrip biaya, dan draf dokumen
+  penutupan. S18b, sesudah G4-fix dan S18a, mengerjakan bench resmi, tiga run `ci.sh full` untuk HEAD kode akhir, commit
+  stempel, dan laporan final. Perbaikan integrasi kecil S18b memakai tag G5. Temuan review G4 di dokumen penutupan
+  dirutekan ke S18, sisanya ke G4-fix (K-G4-8). Terdampak: S18, G4-fix, G5.
