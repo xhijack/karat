@@ -49,8 +49,8 @@ const breadcrumb = (page: Page) => page.getByRole("navigation", { name: "Breadcr
 
 test.describe("workspace Administrator", () => {
   // Sesi login form Administrator ditutup juga sesudah tes yang gagal (review G1 B-9, K-G1-6). `handler.py:logout`
-  // hanya menerima POST (`methods=["POST"]`) dengan token CSRF sesi, jadi lewat `apiAs`, bukan `helpers.ts:logout`
-  // (GET, dijawab 403).
+  // hanya menerima POST (`methods=["POST"]`) dengan token CSRF sesi; lewat `apiAs` supaya status logout ditegaskan 200
+  // (`helpers.ts:logout` sejak K-G2-2 juga POST bertoken CSRF, tetapi hanya mencetak status yang bukan 200).
   test.afterEach(async ({ page }, testInfo) => {
     try {
       const res = await (await apiAs(page.context())).call("logout");

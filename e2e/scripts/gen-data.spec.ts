@@ -4,7 +4,7 @@
 // Keluaran deterministik (terurut, tanpa stempel waktu) di e2e/tests/data/.
 import { writeFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import { login, TARGET, USER_LIMITED } from "../tests/helpers";
+import { login, logout, TARGET, USER_LIMITED } from "../tests/helpers";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 declare const frappe: any;
@@ -14,6 +14,12 @@ const out = (file: string) => new URL(`../tests/data/${file}`, import.meta.url);
 function write(file: string, value: unknown) {
   writeFileSync(out(file), `${JSON.stringify(value, null, 2)}\n`);
 }
+
+// Login form ditutup logout bertoken CSRF supaya `npm run gen-data` tidak meninggalkan sesi `user_limited` di oracle
+// (handoff-s16.md batas 6; sid tersimpan ter-hash di tabSessions, jadi sesi tertinggal tidak bisa di-logout dari luar).
+test.afterEach(async ({ page }) => {
+  await logout(page);
+});
 
 test("data user_limited dari oracle", async ({ page }) => {
   test.skip(process.env.E2E_GEN_DATA !== "1", "hanya lewat npm run gen-data (E2E_GEN_DATA=1)");
