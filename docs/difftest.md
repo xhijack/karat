@@ -1159,7 +1159,10 @@ Sejak M4 (tahap S3, M4-D3, M4-D4 a, M4-D21):
   `difftest:d4-log` `<laporan|tegas> N baris`, dan `difftest:5xx`. `e2e-karat` menulis `e2e-karat:m4` (`laporan …`) dan
   `e2e-karat:h9` dari `target/e2e-karat/m4-report.txt` (S4).
 - Gerbang < M4: `KARAT_STUB_REPORT=1` diekspor (aturan registri 7–9 hanya dicetak), H5 dan H9 hanya mencetak.
-  Gerbang ≥ M4: `KARAT_STUB_REPORT` dihapus dari env, `GAGAL D4-LOG` dan H9 tegas.
+  Gerbang ≥ M4: `KARAT_STUB_REPORT` dihapus dari env, `GAGAL D4-LOG` dan H9 tegas. Butir H9 log proses B
+  (`/socket.io` dan getdoc) hanya berlaku bila run memilih `desk-realtime-two.spec.ts`: run `scripts/e2e-karat.sh`
+  berargumen (`--grep …`) diperiksa dengan `npx playwright test --list`, dan bila spec itu tidak terpilih butir log B
+  dilewati (`h9_b_skipped 1` di `m4-report.txt`, review G3 E-4); run tanpa argumen (CI) selalu tegas.
 - `e2e-oracle` dan `e2e-karat` mengekspor `E2E_SUBMITTABLE="KT Submittable"`; `e2e-oracle` memakai `CI=1` dan, bila dari
   `full`, memulihkan oracle lebih dulu.
 - Disk (M4-D24): `scripts/prune-target.sh` hanya dengan `CI_PRUNE=1`. Agen tahap menjalankan `ci.sh rust` dengan DB
@@ -1170,6 +1173,15 @@ Sejak M4 (tahap S3, M4-D3, M4-D4 a, M4-D21):
   tahap tercatat `ok`). Sejak S3 subshell tahap dijalankan di luar kondisi (`run_stage`), begitu juga
   `finalize_oracle` di `stage_difftest`. Pemindaian 25 run terakhir `target/ci/` tidak menemukan tahap `rust`/`audit`
   yang tertutupi bug ini.
+- Tahap paralel (K-G2-10, K-G3-6): urutan `full` adalah `oracle rust e2e-oracle audit difftest e2e-karat`, dan dua
+  pasangan berjalan bersamaan (`run_pair`, `pair_of`): `e2e-oracle` di latar belakang selama `rust`, dan `e2e-karat`
+  (DB `karat_dev`, port 8021/8023) di latar belakang selama `difftest`. Log dan baris history tetap per tahap,
+  kegagalan salah satunya menggagalkan CI, dan `CI_SERIAL=1` kembali serial penuh. Uji runner:
+  `scripts/ci-parallel-test.sh` (dijalankan tahap `rust`).
+- Sinyal (review G3 E-2): setiap tahap berjalan di process group sendiri (`start_group`, stdin `/dev/null`). Saat
+  `ci.sh` keluar (EXIT, INT → 130, TERM → 143), `close_window` mengirim SIGTERM ke seluruh process group tahap yang
+  masih hidup, menunggu paling lama `CI_KILL_GRACE` detik (bawaan 10), lalu SIGKILL; Playwright, `karat serve`, dan
+  `karat-difftest` tidak menjadi yatim, lalu jendela oracle dilepas.
 
 ## Self-check
 
