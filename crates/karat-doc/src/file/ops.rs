@@ -940,6 +940,13 @@ pub async fn validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     Ok(())
 }
 
+/// `SPECIAL_CHAR_PATTERN.search(attached_to_field)` (frappe/database/schema.py:9, `re.compile(r"[\W]", re.UNICODE)`)
+/// di `File.validate_attachment_references`: `\w` Python ([`crate::validators::is_py_word`], tabel dari oracle),
+/// bukan `char::is_alphanumeric` yang ikut menerima tanda kombinasi Mn/Mc dan sebagian So (review G2 C-8).
+fn special_char_in_fieldname(field: &str) -> bool {
+    field.chars().any(|c| !crate::validators::is_py_word(c))
+}
+
 /// `validate_attachment_references` (223-241).
 async fn validate_attachment_references(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     if !tget(st, "attached_to_doctype") {
@@ -957,7 +964,7 @@ async fn validate_attachment_references(ctx: &mut Ctx, st: &mut DocState) -> Fra
         ));
     }
     let field = sget(st, "attached_to_field");
-    if !field.is_empty() && field.chars().any(|c| !(c.is_alphanumeric() || c == '_')) {
+    if special_char_in_fieldname(&field) {
         return Err(throw(
             ctx,
             ExcType::ValidationError,
@@ -1242,4 +1249,30 @@ fn delete_file_on_disk_job(user: &str, doc: &Document) -> Job {
             })
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::special_char_in_fieldname;
+
+    #[test]
+    fn attached_to_field_memakai_w_python() {
+        // Diterima `\w` Python (str.isalnum atau `_`).
+        for ok in ["", "kt_attach", "notes", "\u{e4}1", "_x9"] {
+            assert!(!special_char_in_fieldname(ok), "{ok:?}");
+        }
+        // Ditolak upstream (re `[\W]`), termasuk tanda kombinasi yang lolos `char::is_alphanumeric`:
+        // U+093E (Mc), U+0345 (Mn), U+24B6 (So).
+        for bad in ["a-b", "a b", "a.b"] {
+            assert!(special_char_in_fieldname(bad), "{bad:?}");
+        }
+        for bad in ["a\u{93e}", "a\u{345}b", "a\u{24b6}"] {
+            assert!(special_char_in_fieldname(bad), "{bad:?}");
+            // Predikat lama (`is_alphanumeric`) menerimanya: regresi C-8.
+            assert!(
+                bad.chars().all(|c| c.is_alphanumeric() || c == '_'),
+                "{bad:?}"
+            );
+        }
+    }
 }
