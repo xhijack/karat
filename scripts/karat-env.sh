@@ -61,6 +61,26 @@ if [ "$FORCE" = 1 ] || [ "$(cat var/assets/.tag 2>/dev/null)" != "$tag" ]; then
   rm -rf var/assets && mv var/assets.tmp var/assets
 fi
 
+# 1b. Aset node_modules yang diminta Desk saat runtime (K-G2-3, M4-D9): hanya path yang dirujuk
+# `frappe/public/**` pada tag terpatok (ace-builds editor kode `form/controls/code.js`, frappe-gantt, html5-qrcode,
+# js-sha256, photoswipe, qz-tray). Oracle menyajikan seluruh `node_modules` (`frappe/bundler.py` 448-461
+# men-symlink-nya); paket lain 404 di Karat (DEV-39, daftar izin + uji drift: S11). Diulang bila daftar atau tag
+# berubah, tanpa FORCE=1.
+node_modules_paths=(
+  ace-builds/src-min-noconflict ace-builds/src-noconflict
+  frappe-gantt/dist html5-qrcode/html5-qrcode.min.js js-sha256/build/sha256.min.js
+  photoswipe/src/photoswipe.css qz-tray/qz-tray.js
+)
+node_modules_tag="$tag ${node_modules_paths[*]}"
+if [ "$(cat var/assets/.node_modules 2>/dev/null)" != "$node_modules_tag" ]; then
+  echo "salin ${#node_modules_paths[@]} path node_modules -> var/assets/frappe/node_modules"
+  rm -rf var/assets/frappe/node_modules.tmp && mkdir -p var/assets/frappe/node_modules.tmp
+  "${compose[@]}" exec -T backend tar -chf - -C /home/frappe/frappe-bench/sites/assets/frappe/node_modules \
+    "${node_modules_paths[@]}" | tar -xf - -C var/assets/frappe/node_modules.tmp
+  rm -rf var/assets/frappe/node_modules && mv var/assets/frappe/node_modules.tmp var/assets/frappe/node_modules
+  echo "$node_modules_tag" >var/assets/.node_modules
+fi
+
 # 2. Source app (tanpa node_modules, .git, cache Python, dan dist yang sudah ada di var/assets).
 if [ "$FORCE" = 1 ] || [ "$(cat var/apps/.tag 2>/dev/null)" != "$apps_tag" ]; then
   echo "salin source app $apps_tag -> var/apps"
