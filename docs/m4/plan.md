@@ -1231,7 +1231,7 @@ hanya dengan `E2E_SUBMITTABLE` bawaan (DocType hash) dan tanpa membuka workspace
 | 1d. Upload lampiran | `desk-user-limited` e (pemilik 200, Guest 403), `desk-attach` | `desk/limited/upload_attach`, `write/file/*`, `read/file/*`, `desk/attach_sidebar` |
 | 2a. Perubahan list lintas browser dan proses | `desk-realtime-two` a (`list_update`, browser B di proses B port 8023; log B memuat handshake `/socket.io`) | `desk/limited/realtime_list`, `desk/realtime/doc_list_update`, uji cargo `two_process.rs` |
 | 2b. Perubahan form lintas browser dan proses | `desk-realtime-two` b (`doc_update` lalu `getdoc` di proses B; log B memuat `getdoc`) | `desk/limited/realtime_doc` |
-| 2c. Viewer bersama (satu proses) | `desk-realtime-two` c (`doc_viewers`, `get_user_info_for_viewers` 200) | `desk/realtime/doc_viewers`, `desk/viewers_info` |
+| 2c. Viewer bersama (satu proses) | `desk-realtime-two` c (`doc_viewers`, `get_user_info_for_viewers` 200) | `desk/realtime/doc_viewers`, `desk/viewers_info` (anotasi penutupan M4, review G4 D-4: `desk/realtime/doc_viewers` tidak pernah dibuat, handoff-wave2 bagian 8 butir 3; cakupan nyata `desk/viewers_info`, langkah `doc_viewers` expect/forbid `desk/limited/realtime_doc`, `crates/karat-realtime/tests/two_process.rs`, dan `desk-realtime-two` c, peta di `report.md` bagian 2) |
 | 2d. Lampiran di browser lain | `desk-realtime-two` d (dua `docinfo_update`, timeline `attachment_logs` B) | `desk/realtime/attachment_docinfo` |
 
 Syarat bersama: semua respons < 500, nol error console di luar daftar izin, nol `Karat M1:` di log proses A dan B (H9).

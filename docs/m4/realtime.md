@@ -705,9 +705,9 @@ di atas hyper yang sudah ada.
 | `desk/realtime/if_owner_share.yaml` | `user_limited` + KT Owned: `list_update` bocor untuk dokumen Admin, `doc_subscribe` ditolak; dokumen milik sendiri diterima |
 | `desk/realtime/submit_cancel.yaml` | KT Ref Doc (atau KT Submittable dengan `isolation: reset`, `volatile` KTS-): insert, submit, cancel, delete per transisi |
 | `desk/realtime/delete_items_progress.yaml` | 5 item: `progress` ×5 berselang dengan `list_update`, lalu `msgprint` di dua socket Administrator |
-| `desk/realtime/doc_viewers.yaml` | `doc_open`/`doc_close`/putus, termasuk bug Node A/B (3.5); `users` multiset |
+| `desk/realtime/doc_viewers.yaml` | `doc_open`/`doc_close`/putus, termasuk bug Node A/B (3.5); `users` multiset. Anotasi penutupan M4 (review G4 D-4): tidak dibuat S12 (handoff-wave2 bagian 8 butir 3); cakupan nyata `desk/viewers_info`, `desk/limited/realtime_doc` (`doc_viewers` expect/forbid), `two_process.rs`, `desk-realtime-two` c |
 | `desk/realtime/internal_inserts.yaml` | Update `track_changes` → `list_update` Version; delete → `list_update` Comment (feed); Deleted Document tanpa event |
-| `desk/realtime/after_logout.yaml` | Room lama tetap menerima setelah logout; subscribe baru ditolak |
+| `desk/realtime/after_logout.yaml` | Room lama tetap menerima setelah logout; subscribe baru ditolak. Anotasi penutupan M4: tidak dibuat S12 (handoff-wave2 bagian 8 butir 3; perilakunya risiko diterima U6) |
 | `desk/realtime/attachment_docinfo.yaml` | `upload_file` terlampir → `docinfo_update` add+update `attachment_logs`, `list_update` Comment/File; hapus File → `Attachment Removed` (bergantung tahap File) |
 | `desk/realtime/kt_admin_only.yaml` | Fixture v4: `doctype_subscribe` ditolak untuk `user_limited`, dengan event nyata yang tidak sampai |
 | `read/realtime/has_permission.yaml` | Matriks 3.1 (16 kasus) lewat HTTP, ditambah `get_user_info` tanpa/dengan secret salah → `{}` |
