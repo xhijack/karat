@@ -1,0 +1,103 @@
+# W5 (S9, M4; FR-DESK-4 "hitungan group-by di sidebar"): desk/reportview.py:get_sidebar_stats (is_virtual_doctype ->
+# frappe.get_meta: DocType tak ada 404) dan get_stats (json.loads stats/filters stdlib, frappe.db.get_table_columns,
+# frappe.get_list as_list distinct group_by, `[*filters, [column, "!=", ""]]`, except SQLError/InternalError) plus
+# scrub_user_tags dan baris `_("No Tags")`. Desk memanggilnya GET dengan stats ["_user_tags"]
+# (public/js/frappe/list/base_list.js:get_stats). Seed v4: kt4-simple-tag-1 (kt4-tag-a,kt4-tag-b), kt4-simple-tag-2
+# (kt4-tag-a), kt4-simple-tag-3 (tanpa tag, milik user_limited). Filter nama membatasi ke seed supaya data agen lain
+# di oracle hidup tidak ikut terhitung.
+name: read/list/sidebar_stats
+as: Administrator
+milestone: M4
+headers: { Accept: application/json }
+vars: { f: '[["KT Simple","name","like","kt4-simple%"]]' }
+steps:
+  - name: tag sidebar seperti Desk (GET)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_sidebar_stats
+      query: { stats: '["_user_tags"]', doctype: KT Simple, filters: "${f}" }
+    expect_same: [status, body]
+  - name: tag, owner, dan kolom tak ada (urutan hasil = urutan stats)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_sidebar_stats
+      form: { stats: '["_user_tags", "owner", "nope"]', doctype: KT Simple, filters: "${f}" }
+    expect_same: [status, body]
+  - name: kolom ganda menimpa nilai pada posisi pertama
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_sidebar_stats
+      form: { stats: '["name", "owner", "name"]', doctype: KT Simple, filters: "${f}" }
+    expect_same: [status, body]
+  - name: get_stats langsung dengan filter tiga elemen
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_stats
+      form: { stats: '["_user_tags"]', doctype: KT Simple, filters: '[["name","like","kt4-simple%"]]' }
+    expect_same: [status, body]
+  - name: get_stats DocType tak ada (TableMissingError ditelan)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_stats
+      form: { stats: '["_user_tags"]', doctype: Nope DT }
+    expect_same: [status, body]
+  - name: get_sidebar_stats DocType tak ada (get_meta 404)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_sidebar_stats
+      form: { stats: '["_user_tags"]', doctype: Nope DT }
+    expect_same: [status, error_shape, body]
+  - name: stats list dari body JSON (json.loads TypeError)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_sidebar_stats
+      json: { stats: [_user_tags], doctype: KT Simple }
+    expect_same: [status, error_shape, body]
+  - name: filters list tidak kosong dari body JSON (json.loads TypeError)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_sidebar_stats
+      json: { stats: '["_user_tags"]', doctype: KT Simple, filters: [[KT Simple, name, "=", x]] }
+    expect_same: [status, error_shape, body]
+  - name: filters null (bintang atas None)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_sidebar_stats
+      form: { stats: '["_user_tags"]', doctype: KT Simple, filters: "null" }
+    expect_same: [status, error_shape, body]
+  - name: filters angka (bintang atas int)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_sidebar_stats
+      form: { stats: '["_user_tags"]', doctype: KT Simple, filters: "5" }
+    expect_same: [status, error_shape, body]
+  - name: stats angka (int tidak iterable)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_sidebar_stats
+      form: { stats: "5", doctype: KT Simple }
+    expect_same: [status, error_shape, body]
+  - name: stats dict dan filters dict (key menjadi kolom dan filter)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_sidebar_stats
+      form: { stats: '{"owner": 1}', doctype: KT Simple, filters: '{"name": "kt4-simple-tag-1"}' }
+    expect_same: [status, error_shape, body]
+  - name: stats string (iterasi karakter)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_sidebar_stats
+      form: { stats: '"owner"', doctype: KT Simple }
+    expect_same: [status, body]
+  - name: filter field tak ada (PermissionError get_list tidak ditelan)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_sidebar_stats
+      form: { stats: '["owner"]', doctype: KT Simple, filters: '[["KT Simple","nope","=","x"]]' }
+    expect_same: [status, error_shape, body]
+  - name: stats bertipe int dari body JSON (validasi tipe argumen)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_sidebar_stats
+      json: { stats: 5, doctype: KT Simple }
+    expect_same: [status, error_shape, body]

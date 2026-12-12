@@ -1,0 +1,20 @@
+# W5 (S9, M4): get_sidebar_stats sebagai user_limited (token): DocType tanpa izin baca (KT Restricted) ->
+# frappe.get_list PermissionError (tidak ditelan except SQLError), DocType terbaca (KT Simple seed v4).
+name: read/list/sidebar_stats_limited
+milestone: M4
+headers:
+  Accept: application/json
+  Authorization: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: KT Restricted tanpa izin
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_sidebar_stats
+      query: { stats: '["_user_tags"]', doctype: KT Restricted, filters: "[]" }
+    expect_same: [status, error_shape, body]
+  - name: KT Simple seed bertag
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_sidebar_stats
+      query: { stats: '["_user_tags", "owner"]', doctype: KT Simple, filters: '[["KT Simple","name","like","kt4-simple%"]]' }
+    expect_same: [status, body]

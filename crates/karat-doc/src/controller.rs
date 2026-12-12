@@ -266,6 +266,9 @@ impl ControllerRegistry {
         crate::desk_widgets::register(&mut reg);
         // Error Log `Internal` (sisip dari aksi massal, K-2) (M4-D18, S9).
         crate::error_log::register(&mut reg);
+        // List View Settings `Plain`: kelas `ListViewSettings(Document): pass`, manifest tanpa hook/init (W6
+        // `listview.py:set_list_settings`) (M4-D18, S9).
+        reg.plain("List View Settings");
         reg
     }
 

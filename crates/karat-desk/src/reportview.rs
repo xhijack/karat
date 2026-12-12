@@ -145,7 +145,7 @@ async fn guard_virtual_arg(ctx: &mut Ctx, dt: &DtArg) -> FrappeResult<()> {
     }
     let meta = meta_of_non_str(ctx, v).await?;
     if meta.is_virtual() {
-        // STUB S-QUERY-03: `controller.get_list`/`get_count` DocType virtual.
+        // STUB S-QUERY-03: `controller.get_list`/`get_count`/`get_stats` DocType virtual.
         return Err(FrappeError::not_implemented(format!(
             "reportview DocType virtual {} (doctype {})",
             meta.name,
@@ -1123,11 +1123,12 @@ async fn get_form_params(ctx: &mut Ctx) -> FrappeResult<Data> {
     Ok(data)
 }
 
-/// `is_virtual_doctype(doctype)` (`frappe.get_meta(doctype).is_virtual`).
-async fn guard_virtual(ctx: &mut Ctx, doctype: &str) -> FrappeResult<Arc<DocMeta>> {
+/// `is_virtual_doctype(doctype)` (`frappe.get_meta(doctype).is_virtual`). Juga dipakai
+/// [`crate::listview`] untuk `get_sidebar_stats` (`controller.get_stats` DocType virtual).
+pub(crate) async fn guard_virtual(ctx: &mut Ctx, doctype: &str) -> FrappeResult<Arc<DocMeta>> {
     let meta = karat_meta::get_meta(ctx, doctype).await?;
     if meta.is_virtual() {
-        // STUB S-QUERY-03: `controller.get_list`/`get_count` DocType virtual.
+        // STUB S-QUERY-03: `controller.get_list`/`get_count`/`get_stats` DocType virtual.
         return Err(FrappeError::not_implemented(format!(
             "reportview DocType virtual {doctype}"
         )));

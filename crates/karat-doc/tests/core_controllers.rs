@@ -161,6 +161,22 @@ fn manifest_memuat_kunci_d_plus_untuk_semua_doctype() {
     }
 }
 
+/// Promosi `Plain` S9 (M4-D18, W6): `ListViewSettings(Document)` berbadan `pass`, tanpa hook, `init`, override,
+/// atribut kelas, dan method whitelisted di manifest (fungsi modul `save_listview_settings` dkk. tidak dipanggil
+/// lifecycle).
+#[test]
+fn list_view_settings_plain_tanpa_hook() {
+    let m = core_manifest().expect("manifest");
+    let c = m.get("List View Settings").expect("List View Settings");
+    assert!(c.hooks.is_empty(), "{:?}", c.hooks);
+    assert!(c.init.is_empty(), "{:?}", c.init);
+    assert!(c.overrides.is_empty(), "{:?}", c.overrides);
+    assert!(c.whitelisted.is_empty(), "{:?}", c.whitelisted);
+    assert!(c.class_attrs.is_empty());
+    assert_eq!(c.bases, vec!["Document"]);
+    assert!(!c.perm_log);
+}
+
 /// DocType `Internal` M3 tidak punya `__init__`/`__setup__`, jadi perluasan `has_hook` varian D+ tidak mengubah
 /// perilaku M3. DocType dengan `init` tidak kosong dianggap punya hook di semua event.
 #[test]

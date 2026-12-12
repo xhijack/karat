@@ -1,0 +1,71 @@
+# W5 (S9, M4; FR-DESK-4 "hitungan group-by di sidebar"): desk/listview.py:get_group_by_count. Desk memanggilnya
+# dengan method QUERY (public/js/frappe/list/base_list.js:get_group_by_count). Cabang `assigned_to`: ToDo (bukan
+# Cancelled) ber-allocated_to System User dengan reference_name di subquery frappe.qb.get_query(doctype, filters,
+# ["name"], ignore_permissions=False) (seed kt4-todo-1 Administrator, kt4-todo-2 Website User tidak terhitung).
+# Cabang lain: meta.has_field/is_default_field (ValueError 500), frappe.get_list group_by, reorder owner, judul Link
+# ke DocType show_title_field_in_link (KT Validate.titled -> KT Titled; nama None -> frappe.get_value(dt, None, f)).
+# current_filters bukan JSON tidak diuji: pesan orjson frappe.parse_json beda (P4 S13, dibawa ke M7, K-G2-13).
+name: read/list/group_by_count
+as: Administrator
+milestone: M4
+headers: { Accept: application/json }
+vars:
+  fs: '[["KT Simple","name","like","kt4-simple%"]]'
+  fv: '[["KT Validate","name","in",["ktv-seed-1","ktv-seed-2","kt4-validate-1"]]]'
+steps:
+  - name: owner seed KT Simple (QUERY seperti Desk)
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.listview.get_group_by_count
+      json: { doctype: KT Simple, current_filters: "${fs}", field: owner }
+    expect_same: [status, body]
+  - name: assigned_to KT Simple (ToDo System User saja)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.listview.get_group_by_count
+      form: { doctype: KT Simple, current_filters: "${fs}", field: assigned_to }
+    expect_same: [status, body]
+  - name: assigned_to tanpa baris cocok
+    request:
+      method: POST
+      path: /api/method/frappe.desk.listview.get_group_by_count
+      form: { doctype: KT Simple, current_filters: '[["KT Simple","name","=","kt4-simple-tag-3"]]', field: assigned_to }
+    expect_same: [status, body]
+  - name: Link ber-show_title_field_in_link (judul, nama None)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.listview.get_group_by_count
+      form: { doctype: KT Validate, current_filters: "${fv}", field: titled }
+    expect_same: [status, body]
+    unordered: [body.message]
+  - name: field bawaan name
+    request:
+      method: POST
+      path: /api/method/frappe.desk.listview.get_group_by_count
+      form: { doctype: KT Simple, current_filters: "${fs}", field: name }
+    expect_same: [status, body]
+    unordered: [body.message]
+  - name: field bukan milik DocType (ValueError)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.listview.get_group_by_count
+      form: { doctype: KT Simple, current_filters: "[]", field: _user_tags }
+    expect_same: [status, error_shape, body]
+  - name: DocType tak ada
+    request:
+      method: POST
+      path: /api/method/frappe.desk.listview.get_group_by_count
+      form: { doctype: Nope DT, current_filters: "[]", field: owner }
+    expect_same: [status, error_shape, body]
+  - name: current_filters dict
+    request:
+      method: POST
+      path: /api/method/frappe.desk.listview.get_group_by_count
+      form: { doctype: KT Simple, current_filters: '{"name": "kt4-simple-tag-1"}', field: owner }
+    expect_same: [status, body]
+  - name: field bukan str (validasi tipe argumen)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.listview.get_group_by_count
+      json: { doctype: KT Simple, current_filters: "[]", field: 5 }
+    expect_same: [status, error_shape, body]

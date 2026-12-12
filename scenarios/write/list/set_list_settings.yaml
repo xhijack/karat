@@ -1,0 +1,75 @@
+# W6 (S9, M4; FR-DESK-4 "list settings"): desk/listview.py:set_list_settings (frappe.get_doc List View Settings atau
+# new_doc bernama `doctype` + clear_messages, doc.update(frappe.parse_json(values)) -> AttributeError `.items` untuk
+# nilai bukan dict, doc.save() -> insert/izin create untuk dokumen baru, izin write + Version track_changes untuk yang
+# ada) dan get_list_settings (get_cached_doc tanpa cek izin). Controller ListViewSettings `pass` (Plain, M4-D18).
+# List View Settings ber-autoname Prompt: nama `e2e-${uniq}-lvs` (M4-D4 b), dihapus di langkah terakhir.
+name: write/list/set_list_settings
+as: Administrator
+milestone: M4
+headers: { Accept: application/json }
+vars: { n: "e2e-${uniq}-lvs" }
+steps:
+  - name: get_list_settings belum ada (clear_messages, tanpa message)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.listview.get_list_settings
+      form: { doctype: "${n}" }
+    expect_same: [status, body]
+  - name: values list (AttributeError items)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.listview.set_list_settings
+      form: { doctype: "${n}", values: "[1]" }
+    expect_same: [status, error_shape, body]
+  - name: values null (AttributeError items)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.listview.set_list_settings
+      form: { doctype: "${n}", values: "null" }
+    expect_same: [status, error_shape, body]
+  - name: values str JSON (AttributeError items)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.listview.set_list_settings
+      form: { doctype: "${n}", values: '"abc"' }
+    expect_same: [status, error_shape, body]
+  - name: dokumen baru dari values str
+    request:
+      method: POST
+      path: /api/method/frappe.desk.listview.set_list_settings
+      form: { doctype: "${n}", values: '{"disable_count": 1, "fields": "[]"}' }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabList View Settings, where: "name = '${n}'", columns: [name, owner, disable_count, show_tags, fields, disable_sidebar_stats] }
+  - name: get_list_settings sesudah insert
+    request:
+      method: POST
+      path: /api/method/frappe.desk.listview.get_list_settings
+      form: { doctype: "${n}" }
+    expect_same: [status, body]
+  - name: perbarui dari values dict (body JSON), key tak dikenal diabaikan
+    request:
+      method: POST
+      path: /api/method/frappe.desk.listview.set_list_settings
+      json: { doctype: "${n}", values: { show_tags: 1, nope: 2 } }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabList View Settings, where: "name = '${n}'", columns: [name, disable_count, show_tags, fields] }
+      - { table: tabVersion, where: "ref_doctype = 'List View Settings' and docname = '${n}'", columns: [docname, data] }
+  - name: values bertipe int (validasi tipe argumen)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.listview.set_list_settings
+      json: { doctype: "${n}", values: 5 }
+    expect_same: [status, error_shape, body]
+  - name: get_list_settings sesudah update
+    request:
+      method: GET
+      path: /api/method/frappe.desk.listview.get_list_settings
+      query: { doctype: "${n}" }
+    expect_same: [status, body]
+  - name: hapus List View Settings uji
+    request:
+      method: DELETE
+      path: "/api/resource/List View Settings/${n}"
+    expect_same: [status, body]
