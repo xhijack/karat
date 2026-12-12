@@ -18,6 +18,7 @@ pub mod client;
 pub mod client_write;
 pub mod deferred_insert;
 pub mod delete_items;
+pub mod export;
 pub mod file_api;
 pub mod file_read;
 pub mod form;

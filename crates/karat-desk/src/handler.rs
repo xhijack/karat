@@ -11,8 +11,9 @@
 //!   (`frappe.call(run_doc_method, **frappe.form_dict)`, tanpa validasi tipe pydantic).
 //!
 //! Method yang benar-benar dijalankan hanya `submit`, `cancel`, dan `discard` ([`ops::run_method_on`]); sisanya
-//! (`rename`, `add_comment`, method controller, `as_csv`, key dict klien yang menutupi method `Document`) D-4
-//! S-HTTP-21.
+//! (`rename`, `add_comment`, method controller, key dict klien yang menutupi method `Document`) D-4 S-HTTP-21.
+//! `as_csv` v1 (`build_csv_response`) di-port lewat [`crate::export::to_csv`] (S9 M4); ketiga method yang dijalankan
+//! mengembalikan `None`, jadi cabang itu baru terjangkau bila method lain di-port.
 
 use crate::client_write::{doc_from_dict, first_arg_error, get_doc2};
 use crate::form::load::{push_doc, restore_masked};
@@ -248,10 +249,20 @@ fn run_doc_method_v1<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodRe
             return Ok(None);
         };
         if cint(ctx.form_dict.get("as_csv").unwrap_or(&Json::Null)) != 0 {
-            // STUB S-HTTP-21: `build_csv_response(response, doctype)` untuk `as_csv` run_doc_method v1.
-            return Err(FrappeError::not_implemented(
-                "handler.py:run_doc_method as_csv",
-            ));
+            // `build_csv_response(response, _(doc.doctype).replace(" ", ""))` (`utils/csvutils.py`, S9 M4).
+            let filename = crate::search::translate::Translator::load(ctx, "run_doc_method as_csv")
+                .await?
+                .tr(&st.doc.doctype)
+                .replace(' ', "");
+            let result = crate::export::to_csv(&response)?;
+            karat_http::response::set_response_type(
+                ctx,
+                karat_http::response::ResponseType::Csv(karat_http::response::TextFile {
+                    doctype: filename,
+                    result,
+                }),
+            );
+            return Ok(None);
         }
         Ok(Some(response))
     })
