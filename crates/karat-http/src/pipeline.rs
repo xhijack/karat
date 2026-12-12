@@ -4,7 +4,8 @@
 //!    mode, batas body, `make_form_dict`, lalu (selain OPTIONS) `HTTPRequest` lewat [`SessionLayer::resume`].
 //! 2. `validate_auth`.
 //! 3. Dispatch: OPTIONS -> kosong; `form_dict.cmd` -> RPC lama; `/api/` -> `api.handle`; `/backups`,
-//!    `/private/files/`, `/.well-known/` -> D-4; GET/HEAD/POST -> halaman web; selain itu `NotFound`.
+//!    `/.well-known/` -> D-4; `/private/files/` -> `download_private_file` ([`crate::files`]); GET/HEAD/POST ->
+//!    halaman web; selain itu `NotFound`.
 //! 4. Exception: `handle_exception` (JSON atau HTML) lalu rollback. `HTTPException` Werkzeug (NotFound) dijawab
 //!    halaman Werkzeug.
 //! 5. Sukses: `sync_database` (commit untuk POST/PUT/DELETE/PATCH atau `flags.commit`, selain itu rollback),
@@ -283,6 +284,14 @@ async fn respond(
     process_response(Some(ctx), &mut res, oauth, state.clock.now_utc());
     // `process_response` -> `set_cors_headers` (S-HTTP-13 CORS di-port, S14).
     crate::cors::set_cors_headers(ctx, &mut res);
+    // `X-Accel-Redirect` `send_private_file` dilayani lapisan nginx sesudah respons Frappe lengkap (M4 S11).
+    let res = crate::files::accel_redirect(
+        &state.sites.sites_path().join(site_name),
+        &ctx.request.method,
+        &ctx.request.headers,
+        res,
+    )
+    .await;
     if let Some(task) = after {
         crate::spawn_after_response(site_name, &ctx.user, task);
     }
@@ -425,9 +434,26 @@ async fn run(
     if path.starts_with("/api/") {
         return api_handle(state, ctx, &path).await;
     }
-    if path.starts_with("/backups") || path.starts_with("/private/files/") {
-        // STUB S-HTTP-06: unduh backup dan file privat (FR-API-6, M4).
+    if path.starts_with("/backups") {
+        // STUB S-HTTP-06: unduh backup (`utils/response.py:download_backup`, FR-CLI-9 M5).
         return Err(ctx.not_implemented(format!("route {path}")).into());
+    }
+    if path.starts_with(crate::files::PRIVATE_FILES_PREFIX) {
+        // `utils/response.py:download_private_file` (FR-API-6, M4 S11) untuk semua method: handler
+        // `WebMatch::Prefix("/private/files/")` dari `karat_desk::file_read`. `Forbidden` (penanda
+        // `files::HttpException`) dijawab seperti `HTTPException` (`e.get_response`, lalu rollback).
+        let Some(handler) = state.registry.web_handler(&path) else {
+            return Err(FrappeError::internal(RegistryError::MissingWebRenderer).into());
+        };
+        let res = handler(ctx).await?;
+        if res
+            .extensions()
+            .get::<crate::files::HttpException>()
+            .is_some()
+        {
+            return Err(Failure::Http(res));
+        }
+        return Ok(Outcome::Raw(res));
     }
     if path == "/.well-known/security.txt" && method == "GET" {
         // Hanya dilayani lewat https; Karat selalu http.
