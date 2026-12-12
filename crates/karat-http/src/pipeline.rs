@@ -359,10 +359,7 @@ async fn run(
     }
 
     // request.max_content_length lalu make_form_dict.
-    let limit = match ctx.site.config.int("max_file_size") {
-        Some(n) if n > 0 => usize::try_from(n).unwrap_or(DEFAULT_MAX_CONTENT_LENGTH),
-        _ => DEFAULT_MAX_CONTENT_LENGTH,
-    };
+    let limit = max_content_length(ctx);
     let declared = ctx
         .request
         .header("content-length")
@@ -456,6 +453,36 @@ async fn run(
     Err(Failure::Http(werkzeug::not_found(
         werkzeug::NOT_FOUND_DESCRIPTION,
     )))
+}
+
+/// `request.max_content_length` (`frappe/app.py:init_request` 209-214). Path yang diawali
+/// `/api/method/upload_file` memakai `frappe.core.api.file.get_max_file_size()`: `cint(System Settings
+/// max_file_size) * 1 MiB or cint(conf.max_file_size) or 25 MiB` (temuan review G2 C-5); path lain (termasuk
+/// `/api/v2/method/upload_file` dan `/api/method/frappe.handler.upload_file`) `cint(conf.max_file_size) or 25 MiB`.
+/// System Settings dibaca dari salinan request (`ctx.system_settings`, `frappe.get_system_settings`). Nilai negatif
+/// (truthy di Python) menjadi batas 0: setiap body berisi ditolak 413.
+fn max_content_length(ctx: &Ctx) -> usize {
+    let conf = ctx
+        .site
+        .config
+        .get("max_file_size")
+        .map_or(0, karat_core::pystr::cint);
+    let limit = if ctx.request.path.starts_with("/api/method/upload_file") {
+        match ctx
+            .system_settings
+            .get_int("max_file_size")
+            .saturating_mul(1024 * 1024)
+        {
+            0 => conf,
+            ss => ss,
+        }
+    } else {
+        conf
+    };
+    if limit == 0 {
+        return DEFAULT_MAX_CONTENT_LENGTH;
+    }
+    usize::try_from(limit).unwrap_or(if limit < 0 { 0 } else { usize::MAX })
 }
 
 /// Kegagalan membaca body request.
@@ -1073,6 +1100,67 @@ mod tests {
         );
         ctx.form_dict = form_dict;
         ctx
+    }
+
+    /// Ctx uji untuk `path` dengan config site `conf` dan System Settings `max_file_size` = `ss` (None: tidak ada).
+    fn limit_ctx(path: &str, conf: Json, ss: Option<&str>) -> Ctx {
+        let mut ctx = guest_ctx(path, Map::new());
+        let site = karat_core::Site::with_memory_cache(
+            "test.localhost",
+            karat_core::SiteConfig(form(conf)),
+            ctx.site.pool.clone(),
+        );
+        ctx.site = Arc::new(site);
+        let mut doc = karat_core::SingleDoc::new("System Settings");
+        if let Some(v) = ss {
+            doc.values.insert("max_file_size".into(), Some(v.into()));
+        }
+        ctx.system_settings = Arc::new(doc);
+        ctx
+    }
+
+    /// Temuan review G2 C-5 (`frappe/app.py:init_request` 209-214, `core/api/file.py:get_max_file_size`): hanya
+    /// path yang diawali `/api/method/upload_file` memakai System Settings (MiB), lalu conf, lalu 25 MiB.
+    #[tokio::test]
+    async fn batas_body_upload_file_dari_system_settings() {
+        const MIB: usize = 1024 * 1024;
+        let up = "/api/method/upload_file";
+        let cases: [(&str, Json, Option<&str>, usize); 13] = [
+            (up, json!({}), None, 25 * MIB),
+            (up, json!({}), Some("30"), 30 * MIB),
+            (up, json!({}), Some("1"), MIB),
+            (up, json!({"max_file_size": 1000}), Some("30"), 30 * MIB),
+            (up, json!({"max_file_size": 1000}), Some("0"), 1000),
+            (up, json!({"max_file_size": 1000}), Some(""), 1000),
+            (up, json!({"max_file_size": "2000"}), None, 2000),
+            // `startswith`: path lain yang berawalan sama juga memakai System Settings.
+            ("/api/method/upload_file_x", json!({}), Some("30"), 30 * MIB),
+            (
+                "/api/v2/method/upload_file",
+                json!({}),
+                Some("30"),
+                25 * MIB,
+            ),
+            (
+                "/api/method/frappe.handler.upload_file",
+                json!({}),
+                Some("30"),
+                25 * MIB,
+            ),
+            (
+                "/api/method/ping",
+                json!({"max_file_size": 1000}),
+                Some("30"),
+                1000,
+            ),
+            // cint(-1) truthy: batas negatif berarti setiap body berisi ditolak.
+            (up, json!({}), Some("-1"), 0),
+            ("/api/method/ping", json!({"max_file_size": -5}), None, 0),
+        ];
+        for (path, conf, ss, want) in cases {
+            let ctx = limit_ctx(path, conf.clone(), ss);
+            assert_eq!(max_content_length(&ctx), want, "{path} {conf} {ss:?}");
+        }
     }
 
     fn echo<'a>(_ctx: &'a mut Ctx, args: crate::Args) -> BoxFuture<'a, crate::MethodResult> {
