@@ -1,0 +1,60 @@
+# Realtime lampiran (FR-RT-3, docs/m4/realtime.md 2.4 dan 3.6): `upload_file` (`frappe/handler.py`) ->
+# `File.after_insert` -> `create_attachment_record` membuat Comment `Attachment`, yang `notify_change`
+# (`core/doctype/comment/comment.py` 91-113) menerbitkan `docinfo_update` `add` lalu `update` (key
+# `attachment_logs`, `doc` = `as_dict` Comment dengan `__unsaved: 1`) ke room `doc:<dt>/<dn>` setelah commit
+# (`publish_realtime` menimpa room untuk `docinfo_update`). Penerimanya socket `user_limited` (KT User, read KT Attach)
+# yang `doc_subscribe` lewat cek izin per subscribe; form Desk browser B menambah baris timeline dari event ini.
+# `File.on_trash` membuat Comment `Attachment Removed` dengan pola event yang sama. `list_update` File/Comment tidak
+# dibandingkan: namanya hash dan tidak bisa disaring per skenario di oracle hidup (M4-D14). Isi berkas unik per run,
+# semua dokumen dan berkas dihapus di akhir (M4-D4 b, d).
+name: desk/realtime/attachment_docinfo
+as: Administrator
+milestone: M4
+vars:
+  title: "e2e-${uniq}-rtatt"
+  fname: "e2e-${uniq}-rtatt.txt"
+steps:
+  - name: dokumen KT Attach
+    request:
+      method: POST
+      path: /api/resource/KT Attach
+      json: { title: "${title}" }
+    expect_same: [status]
+    capture: { d: body.data.name }
+
+  - name: unggah lampiran terlihat di form user_limited (docinfo_update add dan update)
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "${fname}", content: "lampiran ${run_id}\n", content_type: text/plain }
+        fields: { doctype: KT Attach, docname: "${d}", is_private: 1 }
+    realtime:
+      as: user_limited@example.com
+      subscribe:
+        - [doc_subscribe, KT Attach, "${d}"]
+      expect_events: [docinfo_update, doc_update]
+      match: ["${d}"]
+      within_ms: 3000
+    expect_same: [status, realtime]
+    capture: { f: body.message.name }
+
+  - name: hapus lampiran terlihat sebagai Attachment Removed
+    request:
+      method: DELETE
+      path: "/api/resource/File/${f}"
+    realtime:
+      as: user_limited@example.com
+      subscribe:
+        - [doc_subscribe, KT Attach, "${d}"]
+      expect_events: [docinfo_update]
+      match: ["${d}"]
+      within_ms: 3000
+    expect_same: [status, realtime]
+
+  - name: hapus dokumen
+    request:
+      method: DELETE
+      path: "/api/resource/KT Attach/${d}"
+    expect_same: [status]
