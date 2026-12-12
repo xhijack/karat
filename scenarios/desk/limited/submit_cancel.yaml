@@ -3,7 +3,8 @@
 # Cancel Desk rusak sejak M3 karena method linked_with jatuh ke S-HTTP-02, V13). Bila ada dokumen submitted yang
 # merujuk, dialog "Cancel All" memanggil `cancel_all_linked_docs(docs, ignore_doctypes_on_cancel_all, root_doctype,
 # root_name)`: perujuk lalu root dibatalkan dalam satu transaksi, event `progress` per dokumen, lalu
-# `reload_doc` (`getdoc`). KT Submittable `KTS-.#####` menaikkan counter bersama, jadi `isolation: reset`
+# `reload_doc` (`getdoc`); form batal memanggil `frappe.client.is_document_amended`, lalu dokumen dihapus (counter
+# `KTS-` mundur, `revert_series_if_last`). KT Submittable `KTS-.#####` menaikkan counter bersama, jadi `isolation: reset`
 # (M4-D4 b, M4-D21 d) dan nomornya `volatile` di self-check.
 name: desk/limited/submit_cancel
 as: user_limited@example.com
@@ -74,6 +75,14 @@ steps:
     expect_same: [status, body.docs, body._server_messages]
     db_check:
       - { table: tabKT Submittable, where: "name = '${a}'", columns: [name, title, docstatus] }
+
+  - name: form batal memeriksa amandemen
+    request:
+      method: GET
+      path: /api/method/frappe.client.is_document_amended
+      headers: { Origin: "${origin}" }
+      query: { doctype: KT Submittable, docname: "${a}" }
+    expect_same: [status, body]
 
   - name: submit KT Submittable kedua langsung dari form baru
     request:
@@ -157,3 +166,24 @@ steps:
       headers: { Origin: "${origin}" }
       query: { doctype: KT Ref Doc, name: "${r}", _: "1" }
     expect_same: [status, body.docs]
+
+  - name: hapus perujuk batal
+    request:
+      method: DELETE
+      path: "/api/resource/KT Ref Doc/${r}"
+    expect_same: [status, body]
+
+  - name: hapus KT Submittable kedua (counter mundur)
+    request:
+      method: DELETE
+      path: "/api/resource/KT Submittable/${b}"
+    expect_same: [status, body]
+
+  - name: hapus KT Submittable pertama (counter mundur)
+    request:
+      method: DELETE
+      path: "/api/resource/KT Submittable/${a}"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Submittable, where: "title like '${t}-%'", settle: 5000 }
+      - { table: tabSeries, where: "name = 'KTS-'", settle: 5000 }

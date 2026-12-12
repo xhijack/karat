@@ -1,0 +1,98 @@
+# Acceptance 1b, Link autocomplete Desk (FR-DESK-5, M4 S8 W1/W3; docs/m4/acceptance.md 2.2 langkah 5-6 dan 2.6):
+# fokus field Link `ref_sub` form KT Ref Doc mengirim `GET frappe.desk.search.search_link` (`ignore_user_permissions=0`,
+# `reference_doctype`, `page_length=10`, `link_fieldname`), mengetik mengirim method `QUERY` dengan body form yang sama
+# (`@frappe.whitelist(methods=["GET", "QUERY"])` di `frappe/desk/search.py:search_link`), dan memilih nilai mengirim
+# `GET frappe.client.validate_link_and_fetch` (`frappe/client.py`, E-16). `user_perm` (token API) melihat KT Simple
+# yang diizinkan User Permission saja, dan nilai di luar izinnya divalidasi `{}` (form menolak nilai itu).
+# Hanya membaca; urutan baris KT Submittable stabil karena tidak ada skenario oracle hidup yang menyisip KT Submittable.
+name: desk/limited/link_search
+as: user_limited@example.com
+milestone: M4
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: fokus field Link ref_sub (GET)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query:
+        txt: ""
+        doctype: KT Submittable
+        ignore_user_permissions: "0"
+        reference_doctype: KT Ref Doc
+        page_length: "10"
+        link_fieldname: ref_sub
+    expect_same: [status, body]
+
+  - name: mengetik KTS-0000 (QUERY)
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.search.search_link
+      headers: { Origin: "${origin}" }
+      form:
+        txt: KTS-0000
+        doctype: KT Submittable
+        ignore_user_permissions: "0"
+        reference_doctype: KT Ref Doc
+        page_length: "10"
+        link_fieldname: ref_sub
+    expect_same: [status, body]
+
+  - name: memilih KTS-00004 (validate_link_and_fetch)
+    request:
+      method: GET
+      path: /api/method/frappe.client.validate_link_and_fetch
+      query: { doctype: KT Submittable, docname: KTS-00004, fields_to_fetch: "[]" }
+    expect_same: [status, body]
+
+  - name: field Link baris child (KT Ref Doc Item.sub)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query:
+        txt: "00005"
+        doctype: KT Submittable
+        ignore_user_permissions: "0"
+        reference_doctype: KT Ref Doc Item
+        page_length: "10"
+        link_fieldname: sub
+    expect_same: [status, body]
+
+  - name: nilai yang tidak ada ditolak validate_link_and_fetch
+    request:
+      method: GET
+      path: /api/method/frappe.client.validate_link_and_fetch
+      query: { doctype: KT Submittable, docname: KTS-99999, fields_to_fetch: "[]" }
+    expect_same: [status, body]
+
+  - name: user_perm Link KT Simple dari form KT Validate
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
+      query:
+        txt: kt-
+        doctype: KT Simple
+        ignore_user_permissions: "0"
+        reference_doctype: KT Validate
+        page_length: "10"
+        link_fieldname: kt_simple
+    expect_same: [status, body]
+
+  - name: user_perm memilih nilai yang diizinkan
+    request:
+      method: GET
+      path: /api/method/frappe.client.validate_link_and_fetch
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
+      query: { doctype: KT Simple, docname: kt-simple-seed-1, fields_to_fetch: '["title"]' }
+    expect_same: [status, body]
+
+  - name: user_perm nilai di luar User Permission menjadi {}
+    request:
+      method: GET
+      path: /api/method/frappe.client.validate_link_and_fetch
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
+      query: { doctype: KT Simple, docname: kt-simple-seed-2, fields_to_fetch: "[]" }
+    expect_same: [status, body]
