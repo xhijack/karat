@@ -155,12 +155,43 @@ pub async fn call_query_conditions(
     }
 }
 
+/// L1 per proses per site (`site.ext`) setara `frappe.client_cache` kunci `server_script_map` (B9, M4-D15), hanya
+/// bagian `permission_query`. Dianggap kosong begitu epoch `CacheKind::Meta` atau `All` naik (`clear_cache`
+/// DocType, `frappe.clear_cache()`, bus invalidasi lintas proses). Upstream membuangnya di `ServerScript.on_update`/
+/// `clear_cache`/`on_trash` (`frappe.client_cache.delete_value("server_script_map")`); di Karat controller Server
+/// Script belum di-port (simpan/hapus dijawab D-4, S-DOC-12; DEV-4), jadi isi tabel hanya berubah lewat migrasi atau
+/// pemulihan DB (proses dinyalakan ulang). TTL lokal 10 menit `ClientCache` tidak ditiru: tanpa penulis, isi tidak
+/// bisa basi di antara invalidasi.
+#[derive(Debug)]
+struct PqScriptCache(karat_core::cache::EpochMap<Arc<HashMap<String, String>>>);
+
+impl Default for PqScriptCache {
+    fn default() -> Self {
+        Self(karat_core::cache::EpochMap::new(
+            karat_core::cache::CacheKind::Meta,
+        ))
+    }
+}
+
+/// Kunci tunggal [`PqScriptCache`] (kunci `client_cache` upstream).
+const PQ_SCRIPTS_KEY: &str = "server_script_map";
+
 /// `get_server_script_map().get("permission_query", {})`: `reference_doctype -> Server Script` aktif (terakhir
-/// menang, seperti assignment dict upstream).
+/// menang, seperti assignment dict upstream). Lewat L1 per proses ([`PqScriptCache`], B9) lalu cache request; miss
+/// dibaca lewat koneksi lepas (`sql::config_select`, M3-D5), atau di transaksi request bila request sudah
+/// `cache::bypass` (tanpa membaca atau mengisi L1).
 async fn permission_query_scripts(ctx: &mut Ctx) -> FrappeResult<Arc<HashMap<String, String>>> {
     if let Some(m) = cache::read(ctx, |c| c.pq_scripts.clone()) {
         return Ok(m);
     }
+    let shared = !cache::bypassed(ctx);
+    let l1 = ctx.site.ext.get_or_default::<PqScriptCache>();
+    if shared && let Some(m) = l1.0.get(&ctx.site.epochs, PQ_SCRIPTS_KEY) {
+        cache::write(ctx, |c| c.pq_scripts = Some(m.clone()));
+        return Ok(m);
+    }
+    // Penanda diambil sebelum memuat (termasuk meta urutan): invalidasi selama memuat membuat nilai tidak disimpan.
+    let stamp = ctx.site.epochs.stamp(karat_core::cache::CacheKind::Meta);
     let order = sql::default_order(ctx, "Server Script").await?;
     let mut stmt = Query::select()
         .columns(["name", "reference_doctype"])
@@ -169,7 +200,7 @@ async fn permission_query_scripts(ctx: &mut Ctx) -> FrappeResult<Arc<HashMap<Str
         .and_where(Expr::col("script_type").eq("Permission Query"))
         .to_owned();
     sql::order_by(&mut stmt, order);
-    let rows = karat_db::qb::select(&mut ctx.db, &stmt).await?;
+    let rows = sql::config_select(ctx, &stmt).await?;
     let mut map = HashMap::new();
     for r in rows {
         let (Some(name), Some(dt)) = (
@@ -181,6 +212,14 @@ async fn permission_query_scripts(ctx: &mut Ctx) -> FrappeResult<Arc<HashMap<Str
         map.insert(dt.to_owned(), name.to_owned());
     }
     let map = Arc::new(map);
+    if shared {
+        l1.0.insert(
+            &ctx.site.epochs,
+            stamp,
+            PQ_SCRIPTS_KEY.to_owned(),
+            map.clone(),
+        );
+    }
     let value = map.clone();
     cache::write(ctx, |c| c.pq_scripts = Some(value));
     Ok(map)
