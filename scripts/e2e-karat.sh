@@ -14,6 +14,11 @@
 #      ringkasan di target/e2e-karat/m4-report.txt untuk scripts/ci.sh.
 #   4. H9: `grep -n 'Karat M1:'` di log KEDUA proses, dan log B wajib memuat handshake `/socket.io` dan `getdoc`.
 #      Tegas (exit 1) bila KARAT_MILESTONE >= M4, hanya dicetak (dan dicatat di m4-report.txt) bila di bawahnya.
+#      Butir log B hanya berlaku bila run memilih desk-realtime-two.spec.ts (satu-satunya spec yang memakai
+#      KARAT_URL_B): run berargumen (`--grep ...`, path spec) diperiksa dulu dengan `npx playwright test --list`, dan
+#      bila spec itu tidak terpilih butir log B dilewati (`h9_b_skipped 1` di m4-report.txt; review G3 E-4: dulu run
+#      `--grep www-login` yang lulus keluar 1 "tanpa handshake /socket.io"). Run tanpa argumen (CI) dan run yang
+#      memilih spec itu tetap tegas; `--list` yang gagal juga tetap tegas. Butir 'Karat M1:' selalu berlaku.
 #   5. Matikan kedua proses (juga lewat trap EXIT).
 #
 # Env (default untuk CI):
@@ -29,6 +34,37 @@ cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
 # shellcheck source=scripts/harness.sh
 source scripts/harness.sh
+
+# h9_two_process_selected ARG...: 0 bila run Playwright dengan argumen ARG... memilih desk-realtime-two.spec.ts (spec
+# dua proses yang mengisi log proses B), 1 bila tidak. Tanpa argumen semua spec dipilih. `--list` hanya mengumpulkan
+# tes (tanpa globalSetup dan tanpa server); bila gagal dianggap terpilih supaya H9 tetap tegas (review G3 E-4).
+h9_two_process_selected() {
+  [ $# -gt 0 ] || return 0
+  local list
+  list="$(cd e2e && TARGET=karat npx playwright test --list --project=reach --project=www --project=desk "$@" 2>/dev/null)" ||
+    return 0
+  grep -q 'desk-realtime-two\.spec\.ts' <<<"$list"
+}
+# h9_scan TMPDIR LOG_A LOG_B CHECK_B: isu H9 satu per baris di stdout (rincian ke stderr): baris 'Karat M1:' di kedua
+# log, dan bila CHECK_B=1 handshake /socket.io serta getdoc di log B. Kedua fungsi diuji tanpa server oleh
+# scripts/ci-e2e-report-test.sh kasus 4 (diambil apa adanya lewat sed).
+h9_scan() {
+  local tmp="$1" log_a="$2" log_b="$3" check_b="$4" log n
+  for log in "$log_a" "$log_b"; do
+    if grep -n 'Karat M1:' "$log" >"$tmp/h9-tmp.txt" 2>/dev/null; then
+      n="$(wc -l <"$tmp/h9-tmp.txt")"
+      echo "H9: $n baris 'Karat M1:' di $log" >&2
+      head -n 20 "$tmp/h9-tmp.txt" >&2
+      echo "$log: $n baris Karat M1:"
+    fi
+  done
+  rm -f "$tmp/h9-tmp.txt"
+  if [ "$check_b" = 1 ]; then
+    grep -q '"path":"/socket.io/"' "$log_b" 2>/dev/null || echo "$log_b: tanpa handshake /socket.io"
+    grep -q '"path":"/api/method/frappe.desk.form.load.getdoc"' "$log_b" 2>/dev/null || echo "$log_b: tanpa getdoc"
+  fi
+  return 0
+}
 
 port="${E2E_KARAT_PORT:-8021}"
 port_b="${E2E_KARAT_PORT_B:-8023}"
@@ -63,6 +99,10 @@ for p in "$port" "$port_b"; do
 done
 build_karat
 make -s e2e/node_modules
+check_b=1
+if ! h9_two_process_selected "$@"; then
+  check_b=0
+fi
 log_a="$logdir/karat-serve.log"
 log_b="$logdir/karat-serve-b.log"
 
@@ -114,17 +154,8 @@ stop_both
 
 # H9 (M4-D2 butir 1-2, M4-D3): log kedua proses.
 h9=()
-for log in "$log_a" "$log_b"; do
-  if grep -n 'Karat M1:' "$log" >"$logdir/h9-tmp.txt"; then
-    n="$(wc -l <"$logdir/h9-tmp.txt")"
-    echo "H9: $n baris 'Karat M1:' di $log" >&2
-    head -n 20 "$logdir/h9-tmp.txt" >&2
-    h9+=("$log: $n baris Karat M1:")
-  fi
-done
-rm -f "$logdir/h9-tmp.txt"
-grep -q '"path":"/socket.io/"' "$log_b" || h9+=("$log_b: tanpa handshake /socket.io")
-grep -q '"path":"/api/method/frappe.desk.form.load.getdoc"' "$log_b" || h9+=("$log_b: tanpa getdoc")
+mapfile -t h9 < <(h9_scan "$logdir" "$log_a" "$log_b" "$check_b")
+[ "$check_b" = 1 ] || echo "H9: log B dilewati (desk-realtime-two.spec.ts tidak dipilih argumen run: $*)"
 if [ ${#h9[@]} -gt 0 ]; then
   if [ "$mnum" -ge 4 ]; then
     for i in "${h9[@]}"; do echo "H9 GAGAL: $i" >&2; done
@@ -132,14 +163,17 @@ if [ ${#h9[@]} -gt 0 ]; then
   else
     for i in "${h9[@]}"; do echo "H9 (laporan, KARAT_MILESTONE=$milestone): $i" >&2; done
   fi
-else
+elif [ "$check_b" = 1 ]; then
   echo "H9: kedua log bersih dari 'Karat M1:', log B memuat /socket.io dan getdoc"
+else
+  echo "H9: kedua log bersih dari 'Karat M1:'"
 fi
 mkdir -p "$(dirname "$report")"
 {
   [ -f "$report" ] || printf 'target\tkarat\nmilestone\t%s\n' "$milestone"
   printf 'h9_mode\t%s\n' "$([ "$mnum" -ge 4 ] && echo tegas || echo laporan)"
   printf 'h9_issues\t%s\n' "${#h9[@]}"
+  [ "$check_b" = 1 ] || printf 'h9_b_skipped\t1\n'
   for i in "${h9[@]}"; do printf 'h9_issue\t%s\n' "$i"; done
 } >>"$report"
 exit "$rc"

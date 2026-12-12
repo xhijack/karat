@@ -5,6 +5,10 @@
 #     E2E_KARAT_LOG_DIR dihormati.
 #  2. scripts/e2e-karat.sh asli dipanggil dengan port A = port B (titik keluar paling awal): laporan lama di
 #     E2E_KARAT_LOG_DIR harus sudah terhapus.
+#  3. e2e/scripts/run-tagged.sh dengan `npx` tiruan: mode bergerbang keluar dengan kode Playwright (temuan G3).
+#  4. H9 e2e-karat.sh (review G3 E-4): h9_two_process_selected dan h9_scan diambil apa adanya dengan `npx` tiruan dan
+#     log tiruan. Tanpa argumen dan dengan argumen yang memilih desk-realtime-two.spec.ts (atau `--list` gagal) butir
+#     log B tetap wajib; `--grep www-login` melewatinya, tetapi baris 'Karat M1:' tetap isu.
 # Pemakaian: scripts/ci-e2e-report-test.sh (exit 0 = lulus).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -104,6 +108,59 @@ for want in 0 1; do
   check "3 bergerbang npx=$want rc" "$rc" "$want"
   check "3 bergerbang npx=$want gating_rc" "$(awk -F'\t' '$1 == "gating_rc" {print $2}' "$rt/m4-report.txt")" "$want"
 done
+
+# --- 4. H9 e2e-karat.sh: butir log B hanya bila spec dua proses terpilih (review G3 E-4) -----------------------------
+h9fn="$(sed -n '/^h9_two_process_selected() {/,/^}/p; /^h9_scan() {/,/^}/p' scripts/e2e-karat.sh)"
+for f in h9_two_process_selected h9_scan; do
+  grep -q "^$f() {" <<<"$h9fn" || { echo "$f tidak ditemukan di scripts/e2e-karat.sh" >&2; exit 1; }
+done
+h9="$tmp/h9"
+mkdir -p "$h9/repo/e2e" "$h9/bin" "$h9/logs"
+# `npx playwright test --list ...` tiruan: daftar menurut argumen --grep; FAKE_LIST_RC menggagalkan; setiap panggilan
+# dicatat.
+cat >"$h9/bin/npx" <<'EOF2'
+#!/usr/bin/env bash
+echo "$*" >>"$H9_CALLS"
+[ "${FAKE_LIST_RC:-0}" = 0 ] || exit "$FAKE_LIST_RC"
+echo "Listing tests:"
+case "$*" in
+  *"dua proses"* | *realtime*) echo "  [desk] › desk-realtime-two.spec.ts:65:1 › dua proses: list_update" ;;
+  *www-login*) echo "  [www] › www-login.spec.ts:7:1 › /login dan asetnya tanpa error" ;;
+esac
+EOF2
+chmod +x "$h9/bin/npx"
+export H9_CALLS="$h9/calls"
+selected() {
+  (
+    cd "$h9/repo"
+    eval "$h9fn"
+    PATH="$h9/bin:$PATH"
+    if h9_two_process_selected "$@"; then echo ya; else echo tidak; fi
+  )
+}
+: >"$H9_CALLS"
+check "4 tanpa argumen: log B wajib" "$(selected)" ya
+check "4 tanpa argumen: tanpa --list" "$(wc -l <"$H9_CALLS" | tr -d ' ')" 0
+check "4 --grep www-login: log B dilewati" "$(selected --grep www-login)" tidak
+check "4 --list memakai argumen run dan project" "$(tail -n 1 "$H9_CALLS")" \
+  "playwright test --list --project=reach --project=www --project=desk --grep www-login"
+check "4 --grep 'dua proses': log B wajib" "$(selected --grep 'dua proses')" ya
+check "4 --grep realtime: log B wajib" "$(selected --grep realtime)" ya
+check "4 --list gagal: log B wajib" "$(FAKE_LIST_RC=1 selected --grep www-login)" ya
+scan() {
+  (
+    eval "$h9fn"
+    h9_scan "$h9/logs" "$h9/logs/a.log" "$h9/logs/b.log" "$1" 2>/dev/null | wc -l | tr -d ' '
+  )
+}
+: >"$h9/logs/a.log"
+: >"$h9/logs/b.log"
+check "4 log B kosong, wajib: dua isu" "$(scan 1)" 2
+check "4 log B kosong, dilewati: nol isu" "$(scan 0)" 0
+printf '%s\n' '{"path":"/socket.io/"}' '{"path":"/api/method/frappe.desk.form.load.getdoc"}' >"$h9/logs/b.log"
+check "4 log B lengkap: nol isu" "$(scan 1)" 0
+echo 'Karat M1: x belum didukung' >"$h9/logs/a.log"
+check "4 'Karat M1:' tetap isu walau log B dilewati" "$(scan 0)" 1
 
 echo "ci-e2e-report-test: $pass lulus, $fail gagal"
 [ "$fail" = 0 ]
