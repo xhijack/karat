@@ -426,3 +426,17 @@ langkah `expect_none` (pemilik `--check` fatal: G3, K-G2-12).
 - Sisa catatan review G1 bagian 6 yang belum ditutup (uji commit DB gagal dan `FsUndo::Move` lintas filesystem,
   `LogTail` per skenario, manifest `files-v4.sha256` tanpa symlink) tetap berlaku; status `difftest_bin` dan
   `get_image_field` ada di bagian 5.
+
+## 7. Verifikasi tulis di jendela G3
+
+Dijalankan agen gerbang G3 di jendela eksklusif `G3-wave3` (12 Des 2026, oracle dipulihkan dari snapshot v4 sebelum
+dan sesudahnya; Karat pribadi `karat_m4g3` port 18530). Probe memakai sesi Administrator yang di-logout di akhir;
+semua tulisan ke oracle hilang di pemulihan akhir jendela (M4-D4 a).
+
+| Temuan | Putusan | Bukti oracle | Tindakan G3 |
+| --- | --- | --- | --- |
+| B-2 jalur tulis Single bernama lain | **CONFIRMED** (sisa tulis) | `PUT /api/resource/KT Single V4/x` menyimpan baris tabSingles `name` = `x` (`Document.__init__` + `update_single`), bacaan sesudahnya `name` `x`; Karat menyimpan `KT Single V4` (`ops.rs:get_doc_for_update` memuat Single dengan nama DocType) | Diperbaiki `1f1cc07`: nama str/int yang diminta dipertahankan; skenario baru `write/lifecycle/single_named_write` (`isolation: reset`): self-check 6/6, oracle vs Karat 6/6, biner lama gagal 5/6 |
+| B-3 (c) cancel tertaut ditolak | **CONFIRMED**, perbaikan G2-fix terverifikasi | `write/linked/cancel_linked_denied` (dan `read/link/get_link_title_user_perm`, langkah baru `validate_link_and_fetch`) lulus `--self-check --repeat 3` berpemulihan (gerbang flake G3, 447/447) dan oracle vs Karat di CI G3 | Tidak ada tindakan; ditutup |
+| C-5 batas body `upload_file` | **CONFIRMED**, perbaikan S14 `36bdcf5` terverifikasi | System Settings `max_file_size` 30 (lewat `PUT /api/resource/System Settings`): unggah 26 MiB privat 200 (`file_size` 27.262.976); `max_file_size` 1: unggah 2 MiB (dan 1 MiB + overhead multipart) 413 HTML Werkzeug | Karat (`tabSingles` lewat SQL karena simpan System Settings D-4, K-G2-7; restart): 30 → 26 MiB 200, 1 → 2 MiB 413 HTML sama. Batas nginx `client_max_body_size 50m` (System Settings > 50) tetap K-W3-8 (G3-fix) |
+| C-6 berkas yatim sesudah rollback unggahan | **CONFIRMED** | Unggah publik `g3-c6-pub.txt` (F1), lalu `frappe.client.attach_file` isi sama `is_private=1` ke `KTS-00004.title` → 417 UpdateAfterSubmitError; `private/files/g3-c6-dupB.txt` **tetap ada** di disk oracle (yatim; `_delete_file_on_disk` melihat F1 ber-`content_hash` sama) | Karat menghapus `dupB` (`FsUndo::Remove` tanpa syarat). Tidak diperbaiki G3: tiruan setia butuh varian `FsUndo` yang membaca DB sesudah rollback (kontrak `karat_core::after_commit` terkunci, interfaces.md bagian 2), bukan perubahan kecil. Tetap M7 hardening, pemilik G3-fix/M7; selama belum ditiru ini kandidat DEV (nomor dari ORCH), handoff-wave3.md |
+| C13 jejak DB unggah/hapus (butir unchecked) | dicakup CI | dbdiff skenario dan dbdiff penuh `write/file/*` oracle vs Karat berpemulihan di `KARAT_MILESTONE=M3 scripts/ci.sh full` G3 (hasil di handoff-wave3.md bagian 3) | — |
