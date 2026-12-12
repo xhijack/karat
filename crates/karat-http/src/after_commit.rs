@@ -418,6 +418,82 @@ mod tests {
         assert!(!dir.0.join("tujuan.txt").exists());
     }
 
+    fn rt_item(event: &str, name: &str) -> AfterCommit {
+        AfterCommit::Realtime(Realtime {
+            event: event.to_owned(),
+            message: serde_json::json!({"doctype": "KT Simple", "name": name}),
+            room: Some("doctype:KT Simple".to_owned()),
+            user: None,
+            doctype: None,
+            docname: None,
+        })
+    }
+
+    /// `_realtime_log`: item `Realtime` yang sama persis dalam satu batch hanya sekali; item lain dan urutan tetap.
+    #[test]
+    fn dedup_realtime_per_batch() {
+        let out = dedup_realtime(vec![
+            rt_item("list_update", "a"),
+            AfterCommit::Invalidate(Invalidate::Keys(vec!["k".into()])),
+            rt_item("list_update", "a"),
+            rt_item("doc_update", "a"),
+            rt_item("list_update", "b"),
+            AfterCommit::Invalidate(Invalidate::Keys(vec!["k".into()])),
+        ]);
+        let shown: Vec<String> = out
+            .iter()
+            .map(|i| match i {
+                AfterCommit::Realtime(r) => format!("{}:{}", r.event, r.message["name"]),
+                other => format!("{other:?}").chars().take(10).collect(),
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                "list_update:\"a\"",
+                "Invalidate",
+                "doc_update:\"a\"",
+                "list_update:\"b\"",
+                "Invalidate"
+            ]
+        );
+    }
+
+    /// M4-D10: `CommitFlush` menerbitkan item `Realtime` siap saat commit itu (dedup), menunda `Job` ke `run_ready`
+    /// akhir request (DEV-29); batch berikutnya di-dedup terpisah (log dikosongkan setiap commit).
+    #[tokio::test]
+    async fn commit_flush_menerbitkan_realtime_dan_menunda_job() {
+        let mut c = ctx();
+        let sink = Arc::new(crate::bridge::tests::CountSink::default());
+        c.ext.insert::<Arc<dyn RealtimeSink>>(sink.clone());
+        let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = ran.clone();
+        c.db.after_commit(rt_item("list_update", "a"));
+        c.db.after_commit(rt_item("list_update", "a"));
+        c.db.after_commit(AfterCommit::Job(karat_core::after_commit::Job::new(
+            "frappe.karat_test.flag",
+            "Guest",
+            move |_ctx: &mut Ctx| {
+                Box::pin(async move {
+                    flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                    Ok(())
+                })
+            },
+        )));
+        c.db.commit_and_chain().await.unwrap();
+        CommitFlush.flush(&mut c).await;
+        assert_eq!(sink.seen.lock().unwrap().len(), 1);
+        assert_eq!(c.db.after_commit_queue().ready_len(), 0);
+        assert!(!ran.load(std::sync::atomic::Ordering::SeqCst));
+
+        c.db.after_commit(rt_item("list_update", "a"));
+        c.db.commit_and_chain().await.unwrap();
+        run_ready(&mut c, &job_ctx).await;
+        assert!(ran.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(sink.seen.lock().unwrap().len(), 2);
+        assert!(c.ext.get::<DeferredJobs>().is_none());
+    }
+
     /// Item `Realtime` siap diteruskan ke `RealtimeSink` request; tanpa sink terpasang dibuang tanpa galat.
     #[tokio::test]
     async fn run_ready_meneruskan_realtime_ke_sink() {
