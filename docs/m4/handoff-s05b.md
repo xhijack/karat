@@ -282,9 +282,9 @@ Skenario: 4 file YAML (854 baris) ditambah hunk `scenarios/write/dbdiff.yaml`, d
   (termasuk jenis `rows`: Dashboard Settings 0 dan `MAX(last_synced_on)`) tetap sama di setiap run oracle vs Karat.
 - Tidak ada dokumen `e2e-`/`research-m4-` yang dibuat di oracle.
 - Sesi oracle Administrator curl milik S5b di-logout lewat token CSRF dari `GET /desk` + `POST /api/method/logout`.
-- Run Playwright oracle sebelum `71ab68d` (tiga run spec ini) tidak menutup sesi form Administrator-nya. Sesi itu
-  tidak bisa dibedakan dari sesi Administrator agen lain di `tabSessions`, jadi dibiarkan kedaluwarsa atau hilang
-  saat pemulihan gerbang. Run sesudah `71ab68d` menutup sesinya sendiri.
+- Run Playwright oracle sebelum `71ab68d` (beberapa run selama pengembangan spec) tidak menutup sesi form
+  Administrator-nya. Sesi itu tidak bisa dibedakan dari sesi Administrator agen lain di `tabSessions`, jadi
+  dibiarkan kedaluwarsa atau hilang saat pemulihan gerbang. Run sesudah `71ab68d` menutup sesinya sendiri.
 - Pembersihan akhir tahap:
   - proses `karat serve` :18305 dihentikan;
   - `DROP DATABASE karat_m4s05`, `karat_m4s05_pristine`, dan `DROP USER karat_m4s05`;
