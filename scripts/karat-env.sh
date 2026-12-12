@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Siapkan lingkungan dev Karat di var/ (di-gitignore), terpisah dari oracle:
-#   var/assets/   salinan /assets hasil bench build dari container oracle (tanpa node_modules)
+#   var/assets/   salinan /assets hasil bench build dari container oracle (tanpa node_modules); disajikan apa adanya
+#                 di /assets (nginx.rs), jadi penandanya disimpan di luar: var/.assets-tag dan
+#                 var/.assets-node_modules-tag (review G3 B-2: dulu var/assets/.tag dan var/assets/.node_modules
+#                 tersaji 200 ke Guest, oracle 404)
 #   var/apps/     source app frappe dan karat_fixtures dari container oracle (template www/, templates/,
 #                 JS/CSS DocType, page.js, hooks.py). Dibaca Karat di runtime (docs/m1/decisions.md D-3).
 #                 reference/ tidak pernah dipakai di runtime.
@@ -51,14 +54,33 @@ fixture_hash="$(docker inspect -f '{{index .Config.Labels "karat.fixture-hash"}}
   "$("${compose[@]}" ps -q backend)" 2>/dev/null || true)"
 apps_tag="$tag${fixture_hash:++$fixture_hash}"
 
+# Penanda salinan aset di luar direktori yang disajikan (review G3 B-2): `/assets/<path>` Karat menyajikan apa pun di
+# bawah var/assets (nginx.rs:assets, setara `location /assets { try_files $uri =404; }` oracle), sedangkan
+# sites/assets oracle hasil bench build tidak memuat berkas penanda, jadi /assets/.tag dan /assets/.node_modules oracle
+# 404. Penanda lama di dalam var/assets dipindahkan sekali tanpa menyalin ulang aset (var/assets dipakai bersama Karat
+# yang sedang jalan; FORCE=1 tidak diperlukan), lalu dihapus.
+assets_marker=var/.assets-tag
+node_modules_marker=var/.assets-node_modules-tag
+migrate_marker() {
+  local old="$1" new="$2"
+  [ -f "$old" ] || return 0
+  [ -f "$new" ] || cp "$old" "$new"
+  rm -f "$old"
+}
+migrate_marker var/assets/.tag "$assets_marker"
+migrate_marker var/assets/.node_modules "$node_modules_marker"
+
 # 1. Aset Desk. Symlink assets/frappe -> apps/frappe/frappe/public diikuti (tar -h).
-if [ "$FORCE" = 1 ] || [ "$(cat var/assets/.tag 2>/dev/null)" != "$tag" ]; then
+if [ "$FORCE" = 1 ] || [ "$(cat "$assets_marker" 2>/dev/null)" != "$tag" ]; then
   echo "salin aset $tag -> var/assets"
   rm -rf var/assets.tmp && mkdir -p var/assets.tmp
   "${compose[@]}" exec -T backend tar -chf - -C /home/frappe/frappe-bench/sites/assets \
     --exclude='./frappe/node_modules' --exclude='*/.cache' . | tar -xf - -C var/assets.tmp
-  echo "$tag" >var/assets.tmp/.tag
+  # Salinan baru tanpa node_modules: penanda 1b dibuang dulu supaya 1b menyalinnya lagi (dulu penanda itu ikut
+  # hilang bersama var/assets lama).
+  rm -f "$assets_marker" "$node_modules_marker"
   rm -rf var/assets && mv var/assets.tmp var/assets
+  echo "$tag" >"$assets_marker"
 fi
 
 # 1b. Aset node_modules yang diminta Desk saat runtime (K-G2-3, M4-D9): hanya path yang dirujuk
@@ -74,13 +96,13 @@ node_modules_paths=(
   photoswipe/src/photoswipe.css qz-tray/qz-tray.js
 )
 node_modules_tag="$tag ${node_modules_paths[*]}"
-if [ "$(cat var/assets/.node_modules 2>/dev/null)" != "$node_modules_tag" ]; then
+if [ "$(cat "$node_modules_marker" 2>/dev/null)" != "$node_modules_tag" ]; then
   echo "salin ${#node_modules_paths[@]} path node_modules -> var/assets/frappe/node_modules"
   rm -rf var/assets/frappe/node_modules.tmp && mkdir -p var/assets/frappe/node_modules.tmp
   "${compose[@]}" exec -T backend tar -chf - -C /home/frappe/frappe-bench/sites/assets/frappe/node_modules \
     "${node_modules_paths[@]}" | tar -xf - -C var/assets/frappe/node_modules.tmp
   rm -rf var/assets/frappe/node_modules && mv var/assets/frappe/node_modules.tmp var/assets/frappe/node_modules
-  echo "$node_modules_tag" >var/assets/.node_modules
+  echo "$node_modules_tag" >"$node_modules_marker"
 fi
 
 # 2. Source app (tanpa node_modules, .git, cache Python, dan dist yang sudah ada di var/assets).
