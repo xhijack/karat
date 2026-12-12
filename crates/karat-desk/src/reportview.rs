@@ -1735,13 +1735,283 @@ fn first_int(rows: &[karat_db::Row]) -> Option<i64> {
         .map(|v| karat_core::meta::value_cint(Some(v)))
 }
 
+/// `SUPPORTED_AGGREGATE_FUNCTIONS`.
+const SUPPORTED_AGGREGATE_FUNCTIONS: [&str; 3] = ["count", "sum", "avg"];
+
+/// `_FIELDNAME_RE = re.compile(r"^[a-zA-Z0-9_]+$")` dengan `re.match` (`$` juga cocok sebelum `\n` terakhir).
+fn fieldname_re_match(s: &str) -> bool {
+    let body = s.strip_suffix('\n').unwrap_or(s);
+    !body.is_empty() && body.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// `_validate_group_by_field(raw, doctype)` (`reportview.py` 239-254): str tidak kosong, `parse_field` (agregat ->
+/// ValueError), `_FIELDNAME_RE`, lalu `frappe.db.has_column(field_doctype or doctype, fieldname)`
+/// (`TableMissingError` ditangkap); semua kegagalan `raise_invalid_field(raw)`.
+async fn validate_group_by_field(
+    ctx: &mut Ctx,
+    raw: Option<&Json>,
+    doctype: &str,
+) -> FrappeResult<()> {
+    let raw_text = match raw {
+        Some(Json::String(s)) if !s.is_empty() => s.as_str(),
+        // `group_by.get("group_by", "")`: key tidak ada -> "".
+        None => return Err(invalid_field("")),
+        other => return Err(invalid_field(&py_str(other))),
+    };
+    let Some((field_doctype, fieldname)) = parse_field(raw_text) else {
+        return Err(invalid_field(raw_text));
+    };
+    let field_doctype = field_doctype
+        .filter(|d| !d.is_empty())
+        .unwrap_or_else(|| doctype.to_owned());
+    if !fieldname_re_match(&fieldname) {
+        return Err(invalid_field(raw_text));
+    }
+    let columns = karat_meta::schema::table_columns(ctx, &field_doctype).await?;
+    if columns.is_empty() || !columns.contains(&fieldname) {
+        return Err(invalid_field(raw_text));
+    }
+    Ok(())
+}
+
+/// `_validate_group_by_args(group_by, doctype)` (`reportview.py` 257-269).
+async fn validate_group_by_args(
+    ctx: &mut Ctx,
+    group_by: &Map<String, Json>,
+    doctype: &str,
+) -> FrappeResult<()> {
+    let raw_func = group_by.get("aggregate_function");
+    let Some(Json::String(raw_func)) = raw_func else {
+        return Err(ctx.throw(
+            ExcType::DataError,
+            format!("Invalid aggregate function: {}", py_str(raw_func)),
+        ));
+    };
+    let func = raw_func.to_lowercase();
+    if !SUPPORTED_AGGREGATE_FUNCTIONS.contains(&func.as_str()) {
+        return Err(ctx.throw(
+            ExcType::DataError,
+            format!("Invalid aggregate function: {func}"),
+        ));
+    }
+    validate_group_by_field(ctx, group_by.get("group_by"), doctype).await?;
+    if func != "count" {
+        validate_group_by_field(ctx, group_by.get("aggregate_on"), doctype).await?;
+    }
+    Ok(())
+}
+
+/// `frappe.db.exists("Report", name)` (`database.py:exists`: `"Report" == name` selalu ada; int dibandingkan
+/// numerik oleh MariaDB).
+async fn report_exists(ctx: &mut Ctx, name: &Json) -> FrappeResult<bool> {
+    let mut log = Vec::new();
+    let res = {
+        let mut env = CtxEnv::new(ctx);
+        karat_db::query::dbutil::exists(
+            &mut env,
+            &Json::String(karat_doc::report::DOCTYPE.into()),
+            Some(name),
+            false,
+            &mut log,
+        )
+        .await
+    };
+    ctx.debug_log.extend(log);
+    Ok(res
+        .map_err(FrappeError::from)?
+        .is_some_and(|v| py::truthy(&v.to_json())))
+}
+
+/// `frappe.get_doc("Report", name)` (DoesNotExistError `Report <name> not found`).
+async fn get_report(ctx: &mut Ctx, name: &Json) -> FrappeResult<karat_doc::DocState> {
+    let key = karat_doc::pyval::from_json(name);
+    match karat_doc::load::get_doc_by(ctx, karat_doc::report::DOCTYPE, &key, false).await? {
+        Some(loaded) => Ok(karat_doc::DocState::from_loaded(loaded.doc, loaded.metas)),
+        None => {
+            let shown = py_str(Some(name));
+            Err(karat_doc::load::not_found(
+                ctx,
+                karat_doc::report::DOCTYPE,
+                &shown,
+            ))
+        }
+    }
+}
+
+/// `report.<field> == "<teks>"`.
+fn report_field_is(st: &karat_doc::DocState, field: &str, text: &str) -> bool {
+    matches!(st.doc.get(field), Some(Value::Str(s)) if s == text)
+}
+
+/// `report.owner != frappe.session.user and not frappe.has_permission("Report", ptype, doc=report)`.
+async fn report_denied(ctx: &mut Ctx, st: &karat_doc::DocState, ptype: &str) -> FrappeResult<bool> {
+    let owner_is_user = matches!(st.doc.get("owner"), Some(Value::Str(o)) if *o == ctx.user);
+    if owner_is_user {
+        return Ok(false);
+    }
+    let allowed = karat_perm::has_permission(
+        ctx,
+        karat_perm::HasPerm::new(karat_doc::report::DOCTYPE, ptype)
+            .doc(&st.doc)
+            .quiet(),
+    )
+    .await?;
+    Ok(!allowed)
+}
+
+/// `frappe.msgprint(_("Report {0} <aksi>").format(frappe.bold(report.name)), indicator="green", alert=True)`.
+fn report_alert(ctx: &mut Ctx, name: &Value, action: &str) -> FrappeResult<()> {
+    let name = karat_doc::pyval::cstr(name);
+    ctx.msgprint(
+        karat_core::messages::MsgPrint::new(format!(
+            "Report {} {action}",
+            karat_doc::validate::bold(&name)
+        ))
+        .indicator("green")
+        .alert(),
+    )
+}
+
+/// `@frappe.whitelist(methods=["POST", "PUT"]) def save_report(name: str | int, doctype: str, report_settings: str)`
+/// (`reportview.py` 395-433, W8, K-1): report yang ada harus non-standar, Report Builder, dan milik session user
+/// atau ber-izin write; report baru butuh izin create Report dan read `doctype`. `json.loads(report_settings)`,
+/// `_validate_group_by_args` untuk `group_by` dict, lalu `report.save(ignore_permissions=True)` lewat controller
+/// Report sempit ([`karat_doc::report`]).
+fn save_report<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let name = args.get("name").cloned().unwrap_or(Json::Null);
+        let doctype = args.str("doctype").unwrap_or_default().to_owned();
+        let report_settings = args.str("report_settings").unwrap_or_default().to_owned();
+        let mut st = if report_exists(ctx, &name).await? {
+            let st = get_report(ctx, &name).await?;
+            if report_field_is(&st, "is_standard", "Yes") {
+                return Err(ctx.throw(
+                    ExcType::ValidationError,
+                    "Standard Reports cannot be edited",
+                ));
+            }
+            if !report_field_is(&st, "report_type", "Report Builder") {
+                return Err(ctx.throw(
+                    ExcType::ValidationError,
+                    "Only reports of type Report Builder can be edited",
+                ));
+            }
+            if report_denied(ctx, &st, "write").await? {
+                return Err(ctx.throw(
+                    ExcType::PermissionError,
+                    "Insufficient Permissions for editing Report",
+                ));
+            }
+            st
+        } else {
+            let can_create = karat_perm::has_permission(
+                ctx,
+                karat_perm::HasPerm::new(karat_doc::report::DOCTYPE, "create").quiet(),
+            )
+            .await?;
+            if !can_create {
+                return Err(ctx.throw(
+                    ExcType::PermissionError,
+                    "You don't have permission to create Report records.",
+                ));
+            }
+            if !karat_perm::has_permission(ctx, karat_perm::HasPerm::new(&doctype, "read").quiet())
+                .await?
+            {
+                let tr = crate::search::translate::Translator::load(ctx, "reportview.save_report")
+                    .await?;
+                return Err(ctx.throw(
+                    ExcType::PermissionError,
+                    format!(
+                        "You don't have permission to create report for {}",
+                        tr.tr(&doctype)
+                    ),
+                ));
+            }
+            let mut st = karat_doc::DocState::new_doc(ctx, karat_doc::report::DOCTYPE).await?;
+            st.doc
+                .set("report_name", karat_doc::pyval::from_json(&name));
+            st.doc.set("ref_doctype", Value::from(doctype.as_str()));
+            st
+        };
+        let settings = karat_meta::user_settings::json_loads_stdlib(&report_settings)?;
+        if let Json::Object(s) = &settings
+            && let Some(Json::Object(group_by)) = s.get("group_by")
+        {
+            let ref_dt = st.doc.get("ref_doctype").map(karat_doc::pyval::cstr);
+            validate_group_by_args(ctx, group_by, &ref_dt.unwrap_or_default()).await?;
+        }
+        st.doc.set("report_type", Value::from("Report Builder"));
+        st.doc.set("json", Value::Str(report_settings));
+        st.flags.ignore_permissions = true;
+        karat_doc::lifecycle::save(ctx, &mut st).await?;
+        let saved = st.doc.get("name").cloned().unwrap_or(Value::Null);
+        report_alert(ctx, &saved, "saved")?;
+        Ok(Some(saved.to_json()))
+    })
+}
+
+/// `@frappe.whitelist(methods=["POST", "DELETE"]) def delete_report(name: str | int)` (`reportview.py` 436-455):
+/// report harus non-standar, Report Builder, dan milik session user atau ber-izin delete; lalu
+/// `report.delete(ignore_permissions=True)` (`frappe.delete_doc`).
+fn delete_report<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let name = args.get("name").cloned().unwrap_or(Json::Null);
+        let st = get_report(ctx, &name).await?;
+        if report_field_is(&st, "is_standard", "Yes") {
+            return Err(ctx.throw(
+                ExcType::ValidationError,
+                "Standard Reports cannot be deleted",
+            ));
+        }
+        if !report_field_is(&st, "report_type", "Report Builder") {
+            return Err(ctx.throw(
+                ExcType::ValidationError,
+                "Only reports of type Report Builder can be deleted",
+            ));
+        }
+        if report_denied(ctx, &st, "delete").await? {
+            return Err(ctx.throw(
+                ExcType::PermissionError,
+                "Insufficient Permissions for deleting Report",
+            ));
+        }
+        let report_name = st.doc.get("name").cloned().unwrap_or(Value::Null);
+        let opts = karat_doc::delete::DeleteOpts {
+            ignore_permissions: true,
+            ..karat_doc::delete::DeleteOpts::default()
+        };
+        karat_doc::delete::delete_doc(ctx, karat_doc::report::DOCTYPE, &report_name, &opts).await?;
+        report_alert(ctx, &report_name, "deleted")?;
+        Ok(None)
+    })
+}
+
 pub fn register(reg: &mut Registry) {
+    use karat_http::{Atom, Param, ParamType};
     reg.method(MethodSpec::new("frappe.desk.reportview.get", get));
     reg.method(MethodSpec::new("frappe.desk.reportview.get_list", get_list));
     reg.method(MethodSpec::new(
         "frappe.desk.reportview.get_count",
         get_count,
     ));
+    reg.method(
+        MethodSpec::new("frappe.desk.reportview.save_report", save_report)
+            .methods(&["POST", "PUT"])
+            .params(&[
+                Param::required("name", ParamType::Union(&[Atom::Str, Atom::Int])),
+                Param::required("doctype", ParamType::Str),
+                Param::required("report_settings", ParamType::Str),
+            ]),
+    );
+    reg.method(
+        MethodSpec::new("frappe.desk.reportview.delete_report", delete_report)
+            .methods(&["POST", "DELETE"])
+            .params(&[Param::required(
+                "name",
+                ParamType::Union(&[Atom::Str, Atom::Int]),
+            )]),
+    );
 }
 
 #[cfg(test)]
@@ -1973,6 +2243,19 @@ mod tests {
         assert_eq!(err.exc, ExcType::JSONDecodeError);
         // Posisi dari serde_json (DEV-12); Python: `line 1 column 1 (char 0)`.
         assert!(err.message.starts_with("Expecting value: line 1 column "));
+    }
+
+    /// `_FIELDNAME_RE.match` (`re`: `$` juga cocok sebelum satu `\n` terakhir; kelas karakter ASCII eksplisit).
+    #[test]
+    fn fieldname_re_seperti_python() {
+        assert!(fieldname_re_match("title"));
+        assert!(fieldname_re_match("Ti_tle9"));
+        assert!(fieldname_re_match("title\n"));
+        for bad in [
+            "", "\n", "ti tle", "a\n\n", "é", "`title`", "a.b", "count(*)",
+        ] {
+            assert!(!fieldname_re_match(bad), "{bad:?}");
+        }
     }
 
     #[test]

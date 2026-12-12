@@ -177,6 +177,33 @@ fn list_view_settings_plain_tanpa_hook() {
     assert!(!c.perm_log);
 }
 
+/// Promosi `Ported` S9 (K-1, M4-D18, W8): Report mengklaim keempat hook manifest, tanpa `init`/kelas dasar lain;
+/// `perm_log` benar (`get_permission_log_options`), jadi `make_perm_log` berlaku untuk Report.
+#[test]
+fn report_ported_sempit_mengklaim_hook_manifest() {
+    let m = core_manifest().expect("manifest");
+    let c = m.get("Report").expect("Report");
+    assert_eq!(
+        c.hooks,
+        vec!["before_insert", "on_trash", "on_update", "validate"]
+    );
+    assert!(c.init.is_empty() && c.overrides.is_empty());
+    assert_eq!(c.bases, vec!["Document"]);
+    assert!(c.perm_log);
+    let reg = ControllerRegistry::builtin();
+    let mut events: Vec<&str> = reg
+        .ported_events()
+        .into_iter()
+        .find(|(dt, _)| *dt == "Report")
+        .map(|(_, evs)| evs.iter().map(|e| e.as_str()).collect())
+        .expect("Report Ported");
+    events.sort_unstable();
+    assert_eq!(
+        events,
+        c.hooks.iter().map(String::as_str).collect::<Vec<_>>()
+    );
+}
+
 /// DocType `Internal` M3 tidak punya `__init__`/`__setup__`, jadi perluasan `has_hook` varian D+ tidak mengubah
 /// perilaku M3. DocType dengan `init` tidak kosong dianggap punya hook di semua event.
 #[test]
@@ -319,6 +346,103 @@ const PINNED: &[(&str, &str, &str, &str)] = &[
         "hook:validate",
         "8dd770efef883599",
         "error_log.rs",
+    ),
+    // Controller Report sempit `Ported` (K-1, M4-D18, S9 W8; `crates/karat-doc/src/report.rs`): hook, `clear_cache`
+    // (`update_report_cache`), `set_doctype_roles`, `update_report_json`, `validate_standard_report`,
+    // `validate_default_print_format`, `export_doc` (no-op non-standar), `get_permission_log_options`, dan
+    // `page.py:delete_custom_role`; Permission Log (`permission_log.py`) untuk `make_perm_log` report.
+    (
+        "Report",
+        "hook:before_insert",
+        "a0213eafaad0a9c6",
+        "report.rs",
+    ),
+    ("Report", "hook:on_trash", "ef2c7f0edba4b3f2", "report.rs"),
+    ("Report", "hook:on_update", "3036f615b169102e", "report.rs"),
+    ("Report", "hook:validate", "2fc6950bb694833a", "report.rs"),
+    (
+        "Report",
+        "method:clear_cache",
+        "eb497ad992c5675c",
+        "report.rs",
+    ),
+    (
+        "Report",
+        "method:update_report_cache",
+        "1e83820f6bf219da",
+        "report.rs",
+    ),
+    (
+        "Report",
+        "method:update_report_json",
+        "1fceeb31c625f5b2",
+        "report.rs",
+    ),
+    (
+        "Report",
+        "method:validate_standard_report",
+        "1eb8d3ce516dff21",
+        "report.rs",
+    ),
+    (
+        "Report",
+        "method:validate_default_print_format",
+        "1fd3d3a9101a32f3",
+        "report.rs",
+    ),
+    (
+        "Report",
+        "method:export_doc",
+        "5351df3111309a0d",
+        "report.rs",
+    ),
+    (
+        "Report",
+        "method:get_permission_log_options",
+        "cb2ac3969351a6d6",
+        "report.rs",
+    ),
+    (
+        "Report",
+        "whitelisted:set_doctype_roles",
+        "ffdda1405f6632fa",
+        "report.rs",
+    ),
+    (
+        "Page",
+        "module:delete_custom_role",
+        "e1e9fe1ba9451626",
+        "report.rs (on_trash)",
+    ),
+    (
+        "Permission Log",
+        "module:make_perm_log",
+        "425057db57ce72fc",
+        "report.rs",
+    ),
+    (
+        "Permission Log",
+        "module:insert_perm_log",
+        "b35855141834d1d0",
+        "report.rs",
+    ),
+    (
+        "Permission Log",
+        "module:get_changes",
+        "34b3880605fd7703",
+        "report.rs",
+    ),
+    (
+        "Permission Log",
+        "module:get_changes_diff",
+        "b69b1a4085856d5a",
+        "report.rs",
+    ),
+    (
+        "Permission Log",
+        "module:get_filtered_changes",
+        "222dda3606c7af8e",
+        "report.rs",
     ),
     // Controller Comment sempit (K6): validate di-port penuh; after_insert/on_update no-op dicek saat runtime
     // (`comment_type` bukan `Comment` dan tidak di `key_map` `notify_change`; `update_comment_in_doc` keluar dini).

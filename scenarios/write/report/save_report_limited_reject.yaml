@@ -1,0 +1,187 @@
+# W8 (S9, M4; FR-DESK-4 Report Builder "Save As"): desk/reportview.py:save_report (POST/PUT, `name: str | int`) sebagai
+# user_limited (token, KT User + Desk User: Report read tanpa create/write). Semua langkah berhenti sebelum
+# `report.save`, jadi tidak ada yang tertulis (isolation shared):
+# - `frappe.db.exists("Report", name)` (`dt == dn` -> "Report" selalu "ada"; int dibandingkan numerik oleh MariaDB);
+# - report standar, report milik Administrator tanpa izin write, nama baru tanpa izin create;
+# - report milik sendiri (`kt4-report-limited`, pemilik boleh menyimpan tanpa izin write): `json.loads(report_settings)`
+#   lalu `_validate_group_by_args` (`aggregate_function` bukan str/tidak didukung, `_validate_group_by_field`:
+#   bukan str/kosong, `parse_field` ValueError, `_FIELDNAME_RE`, `has_column` dengan TableMissingError).
+name: write/report/save_report_limited_reject
+milestone: M4
+headers:
+  Accept: application/json
+  Authorization: "token ktlimitedkey001:ktlimitedsec001"
+vars:
+  n: "e2e-${uniq}-rep"
+steps:
+  - name: nama baru tanpa izin create Report
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.save_report
+      form: { name: "${n}", doctype: KT Simple, report_settings: "{}" }
+    expect_same: [status, error_shape, body]
+    db_check:
+      - { table: tabReport, where: "name = '${n}'", columns: [name] }
+  - name: report standar tidak boleh diubah
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.save_report
+      form: { name: Document Share Report, doctype: KT Simple, report_settings: "{}" }
+    expect_same: [status, error_shape, body]
+  - name: report milik Administrator tanpa izin write
+    request:
+      method: PUT
+      path: /api/method/frappe.desk.reportview.save_report
+      form: { name: kt4-report-admin, doctype: KT Simple, report_settings: "{}" }
+    expect_same: [status, error_shape, body]
+  - name: report tanpa Has Role milik Administrator
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.save_report
+      form: { name: kt4-report-norole, doctype: KT Simple, report_settings: "{}" }
+    expect_same: [status, error_shape, body]
+  - name: nama sama dengan DocType selalu ada lalu tidak ditemukan
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.save_report
+      form: { name: Report, doctype: KT Simple, report_settings: "{}" }
+    expect_same: [status, error_shape, body]
+  - name: nama int 0 cocok numerik dengan report standar pertama
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.save_report
+      json: { name: 0, doctype: KT Simple, report_settings: "{}" }
+    expect_same: [status, error_shape, body]
+  - name: nama list ditolak validasi tipe
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.save_report
+      json: { name: ["kt4-report-limited"], doctype: KT Simple, report_settings: "{}" }
+    expect_same: [status, error_shape, body]
+  - name: GET ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.save_report
+      query: { name: kt4-report-limited, doctype: KT Simple, report_settings: "{}" }
+    expect_same: [status, error_shape, body]
+  - name: report_settings bukan JSON (json.loads Expecting value, kasus umum)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.save_report
+      form: { name: kt4-report-limited, doctype: KT Simple, report_settings: abc }
+    expect_same: [status, error_shape, body]
+  - name: report_settings kosong (posisi decoder Tier B)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.save_report
+      form: { name: kt4-report-limited, doctype: KT Simple, report_settings: "" }
+    expect_same: [status, error_shape, body]
+    deviation: DEV-23
+  - name: report_settings bukan JSON (pesan decoder Tier B)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.save_report
+      form: { name: kt4-report-limited, doctype: KT Simple, report_settings: "{bad" }
+    expect_same: [status, error_shape, body]
+    deviation: DEV-23
+  - name: aggregate_function bukan str
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.save_report
+      form:
+        name: kt4-report-limited
+        doctype: KT Simple
+        report_settings: '{"group_by": {"group_by": "title", "aggregate_function": ["count"]}}'
+    expect_same: [status, error_shape, body]
+  - name: aggregate_function tidak didukung (pesan huruf kecil)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.save_report
+      form:
+        name: kt4-report-limited
+        doctype: KT Simple
+        report_settings: '{"group_by": {"group_by": "title", "aggregate_function": "MAX"}}'
+    expect_same: [status, error_shape, body]
+  - name: aggregate_function tanpa nilai
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.save_report
+      form:
+        name: kt4-report-limited
+        doctype: KT Simple
+        report_settings: '{"group_by": {"group_by": "title"}}'
+    expect_same: [status, error_shape, body]
+  - name: group_by bukan str (dict)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.save_report
+      form:
+        name: kt4-report-limited
+        doctype: KT Simple
+        report_settings: '{"group_by": {"group_by": {"a": 1}, "aggregate_function": "count"}}'
+    expect_same: [status, error_shape, body]
+  - name: group_by list dan angka
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.save_report
+      form:
+        name: kt4-report-limited
+        doctype: KT Simple
+        report_settings: '{"group_by": {"group_by": ["a", 1.5, null, true], "aggregate_function": "count"}}'
+    expect_same: [status, error_shape, body]
+  - name: group_by agregat (parse_field ValueError)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.save_report
+      form:
+        name: kt4-report-limited
+        doctype: KT Simple
+        report_settings: '{"group_by": {"group_by": "count(name) as c", "aggregate_function": "count"}}'
+    expect_same: [status, error_shape, body]
+  - name: group_by nama kolom berspasi
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.save_report
+      form:
+        name: kt4-report-limited
+        doctype: KT Simple
+        report_settings: '{"group_by": {"group_by": "`tabKT Simple`.`ti tle`", "aggregate_function": "count"}}'
+    expect_same: [status, error_shape, body]
+  - name: group_by tabel tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.save_report
+      form:
+        name: kt4-report-limited
+        doctype: KT Simple
+        report_settings: '{"group_by": {"group_by": "`tabNope ${uniq}`.`title`", "aggregate_function": "count"}}'
+    expect_same: [status, error_shape, body]
+  - name: group_by kolom tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.save_report
+      form:
+        name: kt4-report-limited
+        doctype: KT Simple
+        report_settings: '{"group_by": {"group_by": "`tabKT Simple`.`nope`", "aggregate_function": "count"}}'
+    expect_same: [status, error_shape, body]
+  - name: sum tanpa aggregate_on
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.save_report
+      form:
+        name: kt4-report-limited
+        doctype: KT Simple
+        report_settings: '{"group_by": {"group_by": "title", "aggregate_function": "Sum"}}'
+    expect_same: [status, error_shape, body]
+  - name: avg dengan aggregate_on kolom tidak ada di tabel lain
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.save_report
+      form:
+        name: kt4-report-limited
+        doctype: KT Simple
+        report_settings: '{"group_by": {"group_by": "x.title", "aggregate_function": "avg", "aggregate_on": "`tabKT Child`.`nope`"}}'
+    expect_same: [status, error_shape, body]
+    db_check:
+      - { table: tabReport, where: "name like 'kt4-report-%'", columns: [name, owner, modified, json] }

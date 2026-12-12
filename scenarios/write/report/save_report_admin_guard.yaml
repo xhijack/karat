@@ -1,0 +1,31 @@
+# W8 (S9, M4; FR-DESK-4, K-1): jalur tolak Administrator yang di oracle gagal di dalam `report.save` sebelum menulis
+# (isolation shared): `insert` -> `_validate_links` (sebelum `before_insert`/`set_doctype_roles`) untuk `doctype` yang
+# tidak ada, dan `Report.validate` -> `validate_standard_report` (developer_mode 0) untuk `frappe.client.insert` Report
+# `is_standard: Yes`. Di Karat keduanya baru tercapai bila pagar `guard.rs:check_global_search` melewatkan Report
+# (`show_name_in_global_search`; permintaan 4 docs/m4/handoff-s09.md, diterapkan G3); sebelum itu D-4 S-DOC-08.
+name: write/report/save_report_admin_guard
+as: Administrator
+milestone: M4
+headers:
+  Accept: application/json
+vars:
+  n: "e2e-${uniq}-rep"
+steps:
+  - name: DocType rujukan tidak ada (LinkValidationError sebelum before_insert)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.save_report
+      form: { name: "${n}", doctype: "Nope ${uniq}", report_settings: "{}" }
+    expect_same: [status, error_shape, body]
+    db_check:
+      - { table: tabReport, where: "name = '${n}'", columns: [name] }
+      - { table: tabPermission Log, where: "for_document = '${n}'", columns: [name] }
+  - name: insert Report standar di luar developer_mode
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      form:
+        doc: { doctype: Report, report_name: "${n}", ref_doctype: KT Simple, report_type: Report Builder, is_standard: "Yes" }
+    expect_same: [status, error_shape, body]
+    db_check:
+      - { table: tabReport, where: "name = '${n}'", columns: [name] }

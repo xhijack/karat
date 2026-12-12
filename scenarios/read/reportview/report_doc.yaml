@@ -1,0 +1,29 @@
+# W8 (S9, M4; K-1): dokumen Report dimuat lewat controller Report sempit `Ported` (tanpa hook `onload`), seperti
+# Report Builder membuka report tersimpan (`frappe.client.get`, `frappe.desk.form.load.getdoc`). user_limited membaca
+# lewat DocPerm Desk User (read) memakai token. (`kt4-report-limited` tidak dibaca di sini: seed itu sempat berubah di
+# oracle hidup, lihat docs/m4/handoff-s09.md bagian Insiden.)
+name: read/reportview/report_doc
+milestone: M4
+headers:
+  Accept: application/json
+steps:
+  - name: frappe.client.get report standar
+    request:
+      method: GET
+      path: /api/method/frappe.client.get
+      query: { doctype: Report, name: Document Share Report }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, body]
+  - name: REST v2 report milik Administrator
+    request:
+      method: GET
+      path: /api/v2/document/Report/kt4-report-admin
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, body]
+  - name: getdoc report tanpa Has Role
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Report, name: kt4-report-norole }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, body]

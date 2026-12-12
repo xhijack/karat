@@ -44,6 +44,7 @@ pub mod num;
 pub mod ops;
 pub mod perm_write;
 pub mod pyval;
+pub mod report;
 pub mod save;
 pub mod serialize;
 pub mod shadow;

@@ -1,0 +1,71 @@
+# W8 (S9, M4; FR-DESK-4, K-1): jalur tulis save_report/delete_report user_limited atas report miliknya
+# (`kt4-report-limited`, pemilik boleh menyimpan/menghapus tanpa izin write/delete Report):
+# - save_report: `frappe.get_doc` -> `_validate_group_by_args` -> `report.save(ignore_permissions=True)`:
+#   `Report.validate` (module tetap, `is_standard` No, `update_report_json`, default_print_format kosong),
+#   `on_update` (`export_doc` no-op non-standar), `doc_events["*"].on_update` `permission_log.make_perm_log` (roles
+#   tidak berubah -> tidak ada Permission Log), `clear_cache` (`bootinfo` dihapus; `sidebar_computed_base` tidak
+#   di-cache Karat, M4-D6), Version (track_changes), msgprint alert hijau;
+# - delete_report: `report.delete(ignore_permissions=True)` -> `Report.on_trash` (`delete_custom_role`), Deleted
+#   Document, Comment Deleted, `after_delete` `make_perm_log` -> Permission Log `Removed` (`roles`, `as_json`
+#   indent 0).
+# `isolation: reset`: mengubah dan menghapus seed `kt4-report-limited` (jendela G3).
+name: write/report/save_report_limited
+milestone: M4
+isolation: reset
+headers:
+  Accept: application/json
+  Authorization: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: simpan report milik sendiri dengan group_by
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.save_report
+      form:
+        name: kt4-report-limited
+        doctype: KT Simple
+        report_settings: '{"fields": [["name", "KT Simple"]], "group_by": {"group_by": "`tabKT Simple`.`title`", "aggregate_function": "count"}}'
+    expect_same: [status, body]
+    db_check:
+      - table: tabReport
+        where: "name = 'kt4-report-limited'"
+        columns: [name, owner, modified_by, report_name, ref_doctype, is_standard, module, report_type, letter_head, json]
+      - { table: tabHas Role, where: "parent = 'kt4-report-limited'", columns: [parent, parenttype, parentfield, idx, role] }
+      - { table: tabPermission Log, where: "for_document = 'kt4-report-limited'" }
+      - { table: tabVersion, where: "ref_doctype = 'Report' and docname = 'kt4-report-limited'", columns: [owner, ref_doctype, docname, data] }
+  - name: simpan ulang tanpa perubahan lewat PUT
+    request:
+      method: PUT
+      path: /api/method/frappe.desk.reportview.save_report
+      form:
+        name: kt4-report-limited
+        doctype: KT Simple
+        report_settings: '{"fields": [["name", "KT Simple"]], "group_by": {"group_by": "`tabKT Simple`.`title`", "aggregate_function": "count"}}'
+    expect_same: [status, body]
+    db_check:
+      - { table: tabVersion, where: "ref_doctype = 'Report' and docname = 'kt4-report-limited'", columns: [owner, data] }
+      - { table: tabPermission Log, where: "for_document = 'kt4-report-limited'" }
+  - name: hapus report milik sendiri
+    request:
+      method: DELETE
+      path: /api/method/frappe.desk.reportview.delete_report
+      form: { name: kt4-report-limited }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabReport, where: "name = 'kt4-report-limited'", settle: 5000 }
+      - { table: tabHas Role, where: "parent = 'kt4-report-limited'", settle: 5000 }
+      - { table: tabPermission Log, where: "for_document = 'kt4-report-limited'", settle: 5000 }
+      - table: tabDeleted Document
+        where: "deleted_doctype = 'Report' and deleted_name = 'kt4-report-limited'"
+        columns: [owner, deleted_doctype, deleted_name, restored, data]
+        settle: 5000
+      - table: tabComment
+        where: "comment_type = 'Deleted' and subject = 'Report kt4-report-limited'"
+        columns: [owner, comment_type, reference_doctype, reference_name, subject, content]
+        settle: 5000
+      - { table: tabVersion, where: "ref_doctype = 'Report' and docname = 'kt4-report-limited'", columns: [docname], settle: 5000 }
+  - name: report yang sudah dihapus tidak ditemukan
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_report
+      form: { name: kt4-report-limited }
+    expect_same: [status, error_shape, body]

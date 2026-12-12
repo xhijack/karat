@@ -1,0 +1,110 @@
+# W8 (S9, M4; FR-DESK-4, K-1): jalur tulis save_report/delete_report Administrator:
+# - report baru (`frappe.new_doc("Report")`, `report_name = name`): `Report.before_insert` `set_doctype_roles` (DocPerm
+#   permlevel 0 DocType rujukan, urut idx; DocType tabel tanpa roles), `validate` (`module` dari DocType rujukan,
+#   `is_standard` No di luar developer_mode, `update_report_json`), Permission Log `Added` (`roles`, `as_json`
+#   indent 0; `"from": {"roles": ""}`), msgprint alert, nilai kembali `report.name`;
+# - simpan ulang (update): Version, tanpa Permission Log baru (roles sama);
+# - nama int (body JSON): `report_name` int, `field:report_name` -> nama str; `delete_report` dengan nama int
+#   dicocokkan numerik;
+# - `frappe.client.delete` report non-standar: `on_trash` + `after_delete` Permission Log `Removed`.
+# `isolation: reset`: Report bernama field (bukan hash) dan seed `kt4-report-admin` dihapus (jendela G3).
+name: write/report/save_report_admin
+as: Administrator
+milestone: M4
+isolation: reset
+headers:
+  Accept: application/json
+vars:
+  n: "e2e-${uniq}-rep"
+  c: "e2e-${uniq}-repc"
+steps:
+  - name: report baru Report Builder
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.save_report
+      form:
+        name: "${n}"
+        doctype: KT Simple
+        report_settings: '{"group_by": {"group_by": "`tabKT Simple`.`title`", "aggregate_function": "sum", "aggregate_on": "`tabKT Simple`.`qty`"}}'
+    expect_same: [status, body]
+    db_check:
+      - table: tabReport
+        where: "name = '${n}'"
+        columns: [name, owner, modified_by, report_name, ref_doctype, is_standard, module, report_type, disabled, json]
+      - { table: tabHas Role, where: "parent = '${n}'", columns: [owner, modified_by, parent, parenttype, parentfield, idx, role] }
+      - { table: tabPermission Log, where: "for_document = '${n}'" }
+  - name: simpan ulang report yang sama (update)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.save_report
+      form: { name: "${n}", doctype: KT Simple, report_settings: '{"fields": [["name", "KT Simple"]]}' }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabReport, where: "name = '${n}'", columns: [name, json] }
+      - { table: tabVersion, where: "ref_doctype = 'Report' and docname = '${n}'", columns: [owner, data] }
+      - { table: tabPermission Log, where: "for_document = '${n}'", columns: [status, changes] }
+  - name: report baru bernama int
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.save_report
+      json: { name: 424242, doctype: KT Simple, report_settings: "{}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabReport, where: "name = '424242'", columns: [name, report_name, json] }
+  - name: report baru atas DocType tabel (tanpa roles)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.save_report
+      form: { name: "${c}", doctype: KT Child, report_settings: abc }
+    expect_same: [status, error_shape, body]
+  - name: report baru atas DocType tabel dengan settings
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.save_report
+      form: { name: "${c}", doctype: KT Child, report_settings: "[]" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabReport, where: "name = '${c}'", columns: [name, ref_doctype, module, json] }
+      - { table: tabHas Role, where: "parent = '${c}'" }
+      - { table: tabPermission Log, where: "for_document = '${c}'", columns: [status, changes] }
+  - name: hapus report baru
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_report
+      form: { name: "${n}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabReport, where: "name = '${n}'", settle: 5000 }
+      - { table: tabPermission Log, where: "for_document = '${n}'", columns: [status, changes], settle: 5000 }
+      - table: tabDeleted Document
+        where: "deleted_doctype = 'Report' and deleted_name = '${n}'"
+        columns: [owner, deleted_doctype, deleted_name, data]
+        settle: 5000
+      - { table: tabComment, where: "comment_type = 'Deleted' and subject = 'Report ${n}'", columns: [owner, reference_doctype, subject], settle: 5000 }
+  - name: hapus report bernama int lewat nama int
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_report
+      json: { name: 424242 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabReport, where: "name = '424242'", settle: 5000 }
+      - { table: tabPermission Log, where: "for_document = '424242'", columns: [status, changes], settle: 5000 }
+  - name: hapus report DocType tabel
+    request:
+      method: DELETE
+      path: /api/method/frappe.desk.reportview.delete_report
+      form: { name: "${c}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabPermission Log, where: "for_document = '${c}'", columns: [status, changes], settle: 5000 }
+  - name: hapus report seed lewat frappe.client.delete
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      form: { doctype: Report, name: kt4-report-admin }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabReport, where: "name = 'kt4-report-admin'", settle: 5000 }
+      - { table: tabHas Role, where: "parent = 'kt4-report-admin'", settle: 5000 }
+      - { table: tabPermission Log, where: "for_document = 'kt4-report-admin'", settle: 5000 }
