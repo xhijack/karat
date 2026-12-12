@@ -8,8 +8,8 @@ Tahap S6b gelombang 2 rencana M4 ([plan.md](plan.md) bagian 3.2). FR-DESK-1/2/6.
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| N4: `nav/layers.rs` (jalur baca Custom Sidebar termasuk mode anchor), `keys.rs` mode anchor, `nav/dock.rs`, `nav/apps.rs`; uji DB korpus v4 empat user; temuan review G1 D-3 | selesai | (commit N4) |
-| N5: boot diganti, S-BOOT-01..13 dihapus, guard S-BOOT-14/16 dipersempit | belum | |
+| N4: `nav/layers.rs` (jalur baca Custom Sidebar termasuk mode anchor), `keys.rs` mode anchor, `nav/dock.rs`, `nav/apps.rs`; uji DB korpus v4 empat user; temuan review G1 D-3 | selesai | `a136fd1` |
+| N5: boot diganti (`boot/mod.rs:load_desktop_data`), S-BOOT-01..13 dihapus, guard S-BOOT-14/16 dipersempit per key, guard keluar dari jalur cache, `record-boot.sh` menyusut; Letter Head/Web Form request untuk semua user (perlu untuk `desk/boot_user_*`); Desktop Icons dipasang | selesai | `7ac5474` |
 | N6: bagian M4 S-BOOT-22 (home page Page, Notification Settings, Custom Icon, `get_link_settings`, Letter Head/Web Form) | belum | |
 | N8: skenario `desk/boot_fixture_v4_*`, `desk-perm-nav.spec.ts` | belum | |
 
