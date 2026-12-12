@@ -166,3 +166,10 @@ steps:
       path: /api/method/frappe.desk.search.search_link
       query: { txt: "", doctype: KT Tree, ignore_user_permissions: 1, reference_doctype: KT Tree, link_fieldname: parent_kt_tree }
     expect_same: [status, body, raw]
+
+  - name: include_image atas DocType tanpa izin baca tanpa msgprint (get_image_field print_logs False)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { doctype: DocType, txt: KT Simple, include_image: 1, page_length: 2 }
+    expect_same: [status, body]

@@ -119,11 +119,14 @@ fn search_link<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> 
     })
 }
 
-/// `get_image_field(doctype)`: `image_field` DocType bila kolom nyata yang boleh dibaca user.
-async fn get_image_field(ctx: &mut Ctx, doctype: &str) -> FrappeResult<Option<String>> {
+/// `get_image_field(doctype)`: `image_field` DocType bila kolom nyata yang boleh dibaca user. `frappe.has_permission`
+/// meneruskan `print_logs=throw` (False, `frappe/__init__.py:has_permission`), jadi penolakan tidak menulis msgprint
+/// "does not have doctype access" (catatan S6b; dulu bocor ke `_server_messages` `search_link` `include_image` atas
+/// DocType tanpa izin baca, mis. `DocType` untuk user_limited). Dipakai juga boot `link_settings`.
+pub(crate) async fn get_image_field(ctx: &mut Ctx, doctype: &str) -> FrappeResult<Option<String>> {
     let user = ctx.user.clone();
     if karat_perm::role::only_has_select_perm(ctx, doctype, &user).await?
-        || !karat_perm::has_permission(ctx, HasPerm::new(doctype, "read")).await?
+        || !karat_perm::has_permission(ctx, HasPerm::new(doctype, "read").quiet()).await?
     {
         return Ok(None);
     }

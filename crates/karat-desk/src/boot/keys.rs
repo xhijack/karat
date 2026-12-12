@@ -647,7 +647,7 @@ pub async fn link_settings(ctx: &mut Ctx) -> FrappeResult<Map<String, Json>> {
         if *select {
             entry.insert("display_mode".into(), json!("Select"));
         }
-        if *image && let Some(field) = image_field(ctx, dt).await? {
+        if *image && let Some(field) = crate::search::link::get_image_field(ctx, dt).await? {
             entry.insert("image_field".into(), Json::String(field));
         }
         if !entry.is_empty() {
@@ -655,36 +655,6 @@ pub async fn link_settings(ctx: &mut Ctx) -> FrappeResult<Map<String, Json>> {
         }
     }
     Ok(settings)
-}
-
-/// `desk/search.py:get_image_field(doctype)`: `image_field` DocType bila user boleh `read` (bukan hanya `select`;
-/// `frappe.has_permission` tanpa log), field-nya ada dan bukan virtual, serta permlevel-nya terbaca.
-async fn image_field(ctx: &mut Ctx, doctype: &str) -> FrappeResult<Option<String>> {
-    let user = ctx.user.clone();
-    if karat_perm::role::only_has_select_perm(ctx, doctype, &user).await?
-        || !karat_perm::has_permission(ctx, karat_perm::HasPerm::new(doctype, "read").quiet())
-            .await?
-    {
-        return Ok(None);
-    }
-    let meta = karat_meta::get_meta(ctx, doctype).await?;
-    let Some(field) = meta.get_str("image_field").filter(|f| !f.is_empty()) else {
-        return Ok(None);
-    };
-    let Some(df) = meta.get_field(field) else {
-        return Ok(None);
-    };
-    if df.truthy("is_virtual") {
-        return Ok(None);
-    }
-    let permlevel = df.get_int("permlevel");
-    if permlevel != 0 {
-        let access = karat_perm::fields::permlevel_access(ctx, &meta, "read", None, &user).await?;
-        if !access.contains(&Some(permlevel)) {
-            return Ok(None);
-        }
-    }
-    Ok(Some(field.to_owned()))
 }
 
 /// `web_form_request.py:get_request_forms_by_doctype`: kosong bila session user tidak boleh `create` Web Form
