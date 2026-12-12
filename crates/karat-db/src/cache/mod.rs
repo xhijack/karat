@@ -8,6 +8,7 @@
 
 mod backend;
 mod bus;
+pub mod pubsub;
 
 pub use backend::{CONNECT_TIMEOUT, RESPONSE_TIMEOUT, RedisBackend, redact_url};
 pub use bus::{BUS_LIB_NAME, BusStats, EpochRegistry};
