@@ -349,12 +349,44 @@ B hanya bila `desk-realtime-two` terpilih (`--list`), pesan "dilewati" bila tida
 
 ## 5. Status perbaikan G3-fix
 
-Diisi di akhir tahap G3-fix. Rincian antarmuka, cara uji, dan permintaan ke tahap lain ada di
-[handoff-g3fix.md](handoff-g3fix.md).
+Diisi di akhir tahap G3-fix (12 Des 2026). Rincian antarmuka, cara uji, dan catatan untuk G4 ada di
+[handoff-g3fix.md](handoff-g3fix.md). Semua temuan M4 milik G3-fix diperbaiki atau (A-6) diputuskan konservatif;
+temuan M7 milik G3-fix tetap M7 dengan kalimat registri diperbaiki (A-7, B-5). Status G3-fix-h dan S16 diambil dari
+`git log` saat tahap ini selesai; sisanya ditulis G4.
 
 | Temuan | Status | Commit | Bukti |
 | --- | --- | --- | --- |
-| (diisi di akhir tahap) | | | |
+| A-1 | diperbaiki | `bd14205` | `csv_field`: pemisah hanya bila tidak kosong dan bukan `.` (`get_csv_bytes`); unit + langkah `read/reportview/export_query#10` (gagal di Karat lama, lulus oracle vs Karat) |
+| A-2 | diperbaiki | `6a6a5c6` | `error_log.rs:sanitized_dict` (blocklist 6 kata, top-level, peka huruf); unit; DEV-37 dikoreksi (`cmd` ada, metadata job `form_dict` `{}`). Verifikasi tulis oracle opsional di G4 |
+| A-3 | diperbaiki | `bd14205` | `KeyError 'fields'` sebelum `make_access_log`; langkah `export_query#11` (500/500) |
+| A-4 (M7) | tetap M7 | - | Fail-closed di kedua sisi; tidak dikerjakan (K-G3-11 berlaku sama) |
+| A-5 | G3-fix-h | belum terlihat di `git log` | Perubahan `crates/karat-difftest/src/guard.rs` dan `data/seed-docs.txt` milik G3-fix-h masih belum di-commit saat G3-fix selesai; status ditulis G4 |
+| A-6 (major) | keputusan konservatif: paritas dipertahankan, dicatat | `57ba63a` | Bagian baru `docs/deviations.md` "Bug upstream yang ditiru (bukan deviasi)"; kandidat GHSA bersama DEV-25/DEV-42 untuk laporan Gate 2 (S18). Opsi fail-safe (DEV baru) menunggu ORCH/user |
+| A-7 (M7) | kalimat registri diperbaiki; kode tetap M7 | `57ba63a` | S-QUERY-03 (b)/(c) dan S-QUERY-08 (1) menyebut galat yang berbeda (tetap fail-closed, kelas D-4) |
+| A-8 | diperbaiki (registri) | `6a6a5c6` | DEV-29 kalimat M4 `_bulk_action` 20..500 (`frappe.enqueue` langsung), DEV-37 diselaraskan |
+| B-1 | diperbaiki | `d41cee7` | `accel_redirect` tidak menimpa `multipart/byteranges`; tipe upstream untuk tiap bagian (`serve_typed`); unit `.txt`/`.csv`; langkah `read/file/private_serve#6-7` (gagal di Karat lama, lulus) |
+| B-2 | diperbaiki (G3-fix-h `karat-env.sh`) + langkah skenario G3-fix | `32ebc50`, `aa19c45` | Penanda di `var/.assets-*tag`; `read/file/node_modules#13-14` 404 kedua sisi |
+| B-3 | diperbaiki (opsi b, dokumentasi) | `6a6a5c6` | Komentar `image.rs:open` dan DEV-35 dikoreksi (512 MiB hanya di `optimize_image`); uji `open_tidak_membatasi_buffer_di_bawah_ambang_pil` |
+| B-4 (major) | diperbaiki (bersama K-G3-1) | `df5b7ec` | `/ObjStm` didekode untuk semua filter pypdf (none, Flate+predictor, AHx, A85, RL, LZW, Crypt identitas, DCT/JPX identitas, rantai ≤ 16) dengan batas `pypdf/_configuration.py`; filter lain fail-closed; golden 17 PDF dari pypdf oracle (termasuk pesan `LimitReachedError` bom); `write/file/pdf#6-13`; DEV-36 |
+| B-5 (M7) | kalimat DEV-35; kode tetap M7 | `6a6a5c6` | PNG gray 16-bit ber-EXIF `.jpg`: Karat JPEG, PIL `OSError` 500 |
+| C-1 (major) | diperbaiki | `687af89` | `soup::decode`/`find_all`/`tag_string` iteratif; golden tetap lulus; uji 200.000 tingkat di thread 256 KiB dan web block 20.000 tingkat; manual `/login` 200 dengan `address` 20.000 tingkat |
+| C-2 | ditolak | - | Tidak ada perubahan; opsional laporan Gate 2 |
+| D-1 (major) | diperbaiki | `eceac38`, `6a6a5c6` (DEV-22) | Kunci L1 form `meta.name`; uji unit dan DB varian (jumlah entri tetap, Arc meta sama); manual 1.200 varian RSS datar; premis `handoff-b0.md`/`bench.md` B5 dikoreksi |
+| E-1 | diperbaiki G3-fix-h | `51d845e` | Lihat handoff-g3fixh.md |
+| E-2 | diperbaiki G3-fix-h | `d9fbc0f` | Lihat handoff-g3fixh.md |
+| E-3 | ditolak | - | Pengerasan opsional G3-fix-h (A-5) |
+| E-4 | diperbaiki G3-fix-h | `f3e2d66` | Lihat handoff-g3fixh.md |
+
+**Keputusan orchestrator G3 untuk kode (G3-fix):**
+
+| Butir | Status | Commit | Bukti |
+| --- | --- | --- | --- |
+| K-G3-1 `flate2` `/ObjStm` | selesai, diperluas B-4 | `df5b7ec` | `flate2` 1.1 `zlib-rs` di `Cargo.toml` workspace dan `karat-doc` (tanpa crate baru di lock); batas zlib 75.000.000 dari `pypdf/_configuration.py:Configuration.zlib_maximum_output_length`; `cargo deny` bersih |
+| K-G3-2 S-DESK-03 | selesai | `57ba63a` | Bertingkat (1) U4b / (2) M7 `SPEC.md:577`; komentar STUB berlabel bagian; ADR 0003; `stub_registry` M3/M4 13/13, aturan 7-9 0 pelanggaran |
+| K-G3-8 413 nginx 50m | selesai | `892d264` | `nginx.rs:front` dan `pipeline.rs`; uji router; body/header sama dengan oracle kecuali reason phrase (pra-ada) dan `Server` (DEV-10) |
+
+**Status lain gelombang 4 yang terlihat di `git log`:** G3-fix-h K-G3-7 (`4a40fb6`, opsi `forbid`) dan K-G3-6
+(`d9fbc0f`); S16 tidak menerima temuan review G3.
 
 ## 6. Catatan untuk daftar periksa G4
 
