@@ -2,9 +2,11 @@
 //! beserta fungsi turunannya.
 //!
 //! Urutan key mengikuti urutan sisip dict upstream (`boot.py:44-153`, lalu overlay `sessions.py:193-225`), karena
-//! encoder boot adalah `orjson_dumps` (gaps C1). Key dihitung nyata dari DB, hooks, source app, dan aset; key
-//! kompleks yang belum di-port memakai rekaman oracle ber-guard ([`snapshot`], STUB S-BOOT-01..16). Cabang yang
-//! belum di-port dijawab D-4 (STUB S-BOOT-22), bukan nilai diam-diam.
+//! encoder boot adalah `orjson_dumps` (gaps C1). Key dihitung nyata dari DB, hooks, source app, dan aset; navigasi
+//! (`DeskViews.add_to_boot`, `load_desktop_data`) dihitung per user oleh [`crate::nav`] (M4-D6). Yang masih memakai
+//! rekaman oracle hanya `__messages`, `print_css`, dan `custom_icons`, masing-masing dengan guard sendiri yang tidak
+//! bergantung user ([`snapshot`], STUB S-BOOT-14, S-BOOT-16, S-BOOT-22). Cabang yang belum di-port dijawab D-4
+//! (STUB S-BOOT-22), bukan nilai diam-diam.
 //!
 //! Cache `bootinfo` per user di hash Redis Karat (`<db_name>|bootinfo`, field user; docs/m2/infra.md 2.4): yang
 //! disimpan tepat hasil `get_bootinfo()`, sebelum `change_log` dan key `sessions.py:get` lainnya, sehingga boot dari
@@ -23,7 +25,9 @@ pub mod snapshot;
 pub mod user;
 pub mod versions;
 
+use crate::nav::{self, DeskViews, NavCtx};
 use crate::www;
+use indexmap::IndexMap;
 use karat_core::{Ctx, FrappeResult, Value};
 use keys::*;
 use query::{pluck, rows_json};
@@ -183,9 +187,8 @@ pub async fn sessions_get(ctx: &mut Ctx) -> FrappeResult<Json> {
 /// Bila ada: `from_cache = 1` di akhir objek dan `user.recent = json.dumps(hget("user_recent", user))` (selalu
 /// `"null"`: v16 tidak pernah mengisi `user_recent`).
 ///
-/// Guard stub S-BOOT-01..16 diperiksa ulang untuk keadaan DB sekarang: boot yang di-cache memuat nilai rekaman, dan
-/// nilai itu tidak boleh dikirim untuk keadaan yang berbeda dari rekaman (fail-closed D-4; upstream melayani cache
-/// basi sampai `clear_cache`).
+/// Guard rekaman tidak diperiksa di sini (M4-D6): boot yang di-cache sudah lolos guard saat boot segar yang
+/// mengisinya, dan upstream melayani cache itu sampai `clear_cache`.
 async fn cached_bootinfo(ctx: &mut Ctx, st: &BootState) -> FrappeResult<Option<Map<String, Json>>> {
     if ctx.site.config.truthy("disable_session_cache") {
         return Ok(None);
@@ -199,16 +202,6 @@ async fn cached_bootinfo(ctx: &mut Ctx, st: &BootState) -> FrappeResult<Option<M
     else {
         return Ok(None);
     };
-    let version_map = Json::Object(versions::version_map(&st.versions));
-    let sysdefaults = defaults::get_defaults(ctx, &st.user).await?;
-    snapshot::check_guard(
-        ctx,
-        &st.user,
-        &version_map,
-        &st.lang,
-        sysdefaults.get("time_zone"),
-    )
-    .await?;
     b.insert("from_cache".into(), Json::from(1));
     let recent: Option<Json> = ctx.site.cache.hget("user_recent", &st.user).await?;
     if let Some(Json::Object(u)) = b.get_mut("user") {
@@ -292,39 +285,17 @@ async fn get_bootinfo(
         Map::new()
     };
 
-    // Guard stub S-BOOT-01..16 sebelum key rekaman pertama.
-    let version_map = Json::Object(versions::version_map(&st.versions));
-    let snap =
-        snapshot::check_guard(ctx, &user, &version_map, &st.lang, sys_time_zone.as_ref()).await?;
-    // DeskViews.add_to_boot + load_desktop_data.
-    // STUB S-BOOT-01, S-BOOT-02, S-BOOT-03, S-BOOT-04, S-BOOT-05, S-BOOT-06, S-BOOT-07, S-BOOT-08, S-BOOT-09,
-    // S-BOOT-10: page_info, allowed_reports, workspaces, dashboards, app_rail_host, dock, module_sidebars,
-    // entity_module, canonical_shell, home_shell.
-    for key in [
-        "page_info",
-        "allowed_reports",
-        "workspaces",
-        "dashboards",
-        "app_rail_host",
-        "dock",
-        "module_sidebars",
-        "entity_module",
-        "canonical_shell",
-        "home_shell",
-    ] {
-        b.insert(key.into(), snapshot::value(snap, key));
-    }
-    if desktop_page(ctx).await? == "Desktop Icons" {
-        // STUB S-BOOT-22: desktop_icons (Desktop Settings = Desktop Icons).
-        return Err(ctx.not_implemented("boot desktop_icons (Desktop Icons page)"));
-    }
-    // STUB S-BOOT-11, S-BOOT-12
-    b.insert("app_data".into(), snapshot::value(snap, "app_data"));
-    b.insert("studio_apps".into(), snapshot::value(snap, "studio_apps"));
+    // `DeskViews().build_entities()`, `add_to_boot`, lalu `load_desktop_data(bootinfo, desk_views)` dengan konteks
+    // permission navigasi yang sama.
+    let mut nav = NavCtx::new(ctx);
+    let views = DeskViews::build_entities(ctx, &mut nav).await?;
+    views.add_to_boot(b);
+    let heirs = nav::sidebar::code_only_module_heirs(ctx).await?;
+    load_desktop_data(ctx, &mut nav, b, &heirs).await?;
 
     b.insert(
         "letter_heads".into(),
-        Json::Object(letter_heads(ctx, &user).await?),
+        Json::Object(letter_heads(ctx).await?),
     );
     b.insert(
         "active_domains".into(),
@@ -352,10 +323,10 @@ async fn get_bootinfo(
         "module_app".into(),
         Json::Object(module_app(ctx, &st.installed).await?),
     );
-    // STUB S-BOOT-13
+    // `utils/modules.py:get_code_only_module_heirs()` (sama dengan yang dipakai `build_canonical_shells`).
     b.insert(
         "code_only_module_heirs".into(),
-        snapshot::value(snap, "code_only_module_heirs"),
+        Json::Object(heirs.iter().map(|(m, h)| (m.clone(), json!(h))).collect()),
     );
     let singles = pluck(
         ctx,
@@ -381,10 +352,12 @@ async fn get_bootinfo(
 
     let mut docs: Vec<Json> = Vec::new();
     add_home_page(ctx, st, b).await?;
-    // load_translations: bootinfo.lang = frappe.lang; __messages.
+    // load_translations: bootinfo.lang = frappe.lang; __messages (rekaman ber-guard).
     // STUB S-BOOT-14
+    let version_map = Json::Object(versions::version_map(&st.versions));
     b.insert("lang".into(), Json::String(ctx.lang.clone()));
-    b.insert("__messages".into(), snapshot::value(snap, "__messages"));
+    let messages = snapshot::recorded(ctx, "__messages", &version_map, &st.lang).await?;
+    b.insert("__messages".into(), messages);
     // add_timezone_info: `momentjs.update(sysdefaults.time_zone, {"zones": {}, "rules": {}, "links": {}})`.
     b.insert(
         "timezone_info".into(),
@@ -392,11 +365,12 @@ async fn get_bootinfo(
     );
     load_conf_settings(ctx, b);
     // load_print: Print Settings (get_singles_dict mentah) + print_css.
-    // STUB S-BOOT-16 (print_css)
+    // STUB S-BOOT-16 (print_css, rekaman ber-guard)
     let mut print_settings = doc::singles_dict(ctx, "Print Settings").await?;
     print_settings.insert("doctype".into(), Json::String(":Print Settings".into()));
     docs.push(Json::Object(print_settings));
-    b.insert("print_css".into(), snapshot::value(snap, "print_css"));
+    let print_css = snapshot::recorded(ctx, "print_css", &version_map, &st.lang).await?;
+    b.insert("print_css".into(), print_css);
     docs.extend(karat_meta::get_meta_bundle(ctx, "Page").await?);
     let home_folder = query::pluck_json(
         ctx,
@@ -526,7 +500,7 @@ async fn get_bootinfo(
     b.insert("link_settings".into(), json!({}));
     b.insert(
         "web_form_request_forms".into(),
-        Json::Object(web_form_request_forms(ctx, &user).await?),
+        Json::Object(web_form_request_forms(ctx).await?),
     );
     b.insert(
         "translated_doctypes".into(),
@@ -595,19 +569,80 @@ async fn get_bootinfo(
         json!([])
     } else {
         // STUB S-BOOT-22: Custom Icon (`to_symbol` mengubah SVG menjadi <symbol> lewat ElementTree) belum di-port
-        // (S6b N6). Sampai itu, nilai rekaman boot Administrator dipakai di bawah guard S-BOOT-01: baris Custom Icon
-        // (`icon_name`, MD5 `svg`) masuk `boot-guard.sql`, jadi Custom Icon lain menjawab D-4 di guard. Rekaman
-        // tanpa key `custom_icons` tetap D-4.
-        match snap.keys.get("custom_icons") {
-            Some(v) => v.clone(),
-            None => return Err(ctx.not_implemented("boot custom_icons (Custom Icon)")),
-        }
+        // (S6b N6). Sampai itu, nilai rekaman boot Administrator dipakai di bawah guard bagian `custom_icons`
+        // `boot-guard.sql` (baris Custom Icon, MD5 `svg`); Custom Icon lain menjawab D-4 di guard.
+        snapshot::recorded(ctx, "custom_icons", &version_map, &st.lang).await?
     };
     b.insert("custom_icons".into(), custom_icons);
     if fc_site {
         // STUB S-BOOT-22: site_info Frappe Cloud.
         return Err(ctx.not_implemented("boot site_info (Frappe Cloud)"));
     }
+    Ok(())
+}
+
+/// `boot.py:load_desktop_data(bootinfo, desk_views)`: `app_rail_host`, `dock`, `module_sidebars`, `entity_module`,
+/// `canonical_shell`/`home_shell`, `desktop_icons` (hanya bila Desktop Settings = Desktop Icons; dibaca setelah
+/// `module_sidebars`, yang dipakai `is_icon_permitted`), `app_data`, dan `studio_apps`, dengan konteks permission
+/// `nav` yang sama dengan `DeskViews` boot. `heirs` = `get_code_only_module_heirs()` yang juga dibaca
+/// `build_canonical_shells`.
+async fn load_desktop_data(
+    ctx: &mut Ctx,
+    nav: &mut NavCtx,
+    b: &mut Map<String, Json>,
+    heirs: &IndexMap<String, Vec<String>>,
+) -> FrappeResult<()> {
+    let mut dock = nav::dock::DockCtx::load(ctx).await?;
+    let rail_host = dock.mounted_apps(ctx).await?;
+    b.insert(
+        "app_rail_host".into(),
+        Json::Object(
+            rail_host
+                .into_iter()
+                .map(|(app, host)| (app, Json::String(host)))
+                .collect(),
+        ),
+    );
+    let rails = dock.resolve_dock(ctx, nav).await?;
+    b.insert("dock".into(), Json::Object(rails));
+    let module_sidebars = nav::sidebar::get_module_sidebars(ctx, nav).await?;
+    let entity_module = nav::sidebar::build_entity_module_map(ctx, &module_sidebars).await?;
+    // `((bootinfo.get("user") or {}).get("default_workspace") or {}).get("name")`.
+    let default_workspace = b
+        .get("user")
+        .and_then(|u| u.get("default_workspace"))
+        .and_then(|w| w.get("name"))
+        .and_then(Json::as_str)
+        .map(str::to_owned);
+    let (canonical, home) = nav::shells::canonical_shells(
+        ctx,
+        nav,
+        &module_sidebars,
+        &entity_module,
+        heirs,
+        default_workspace.as_deref(),
+    )
+    .await?;
+    b.insert("module_sidebars".into(), Json::Object(module_sidebars));
+    b.insert("entity_module".into(), Json::Object(entity_module));
+    b.insert(
+        "canonical_shell".into(),
+        nav::shells::canonical_json(&canonical),
+    );
+    b.insert("home_shell".into(), home.map_or(Json::Null, Json::String));
+    if nav::desktop_icons::is_desktop_icons_page(ctx).await? {
+        let icons = nav::desktop_icons::get_desktop_icons(ctx, nav, Some(b)).await?;
+        b.insert(
+            "desktop_icons".into(),
+            Json::Array(icons.into_iter().map(Json::Object).collect()),
+        );
+    }
+    let app_data = nav::apps::get_app_data(ctx, nav, &mut dock).await?;
+    b.insert("app_data".into(), Json::Array(app_data));
+    b.insert(
+        "studio_apps".into(),
+        Json::Array(nav::apps::studio_apps(ctx).await?),
+    );
     Ok(())
 }
 

@@ -1,0 +1,35 @@
+# Boot Desk untuk user non-Administrator `user_perm` (FR-DESK-2, FR-DESK-6; docs/m4/boot.md 7.5). `user_perm`
+# dibatasi User Permission: boot.user.user_permissions (hook send_user_permissions) dan default User Permission
+# `is_default` di sysdefaults dan user.defaults. www/desk.py:get_context, sessions.py:get, boot.py:get_bootinfo dan
+# load_desktop_data (navigasi dihitung per user: page_info, allowed_reports, workspaces, dashboards, app_rail_host,
+# dock, module_sidebars, entity_module, canonical_shell, home_shell, app_data, studio_apps, code_only_module_heirs).
+#
+# Normalisasi boot sama dengan www/desk_boot (docs/difftest.md "Boot Desk"): from_cache, change_log, dan user.recent
+# dibuang, metadata_version disamarkan; list yang upstream bentuk dari set(), ORDER BY creation dengan nilai kembar,
+# dan os.listdir dibandingkan sebagai himpunan. Login membersihkan cache bootinfo user (auth.py:LoginManager), jadi
+# langkah pertama boot segar dan langkah kedua dari cache.
+name: desk/boot_user_perm
+as: user_perm@example.com
+milestone: M4
+headers:
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+steps:
+  - name: /desk pertama setelah login (boot segar)
+    request:
+      method: GET
+      path: /desk
+    expect_same: [status, headers.content-type, headers.x-page-name, headers.x-from-cache, headers.cache-control, boot.$keys, boot.user.$keys, boot.sysdefaults.$keys, boot.docs.$len, boot]
+    unordered: &sets [boot.user.can_select, boot.user.can_create, boot.user.can_write, boot.user.can_read, boot.user.can_submit, boot.user.can_cancel, boot.user.can_delete, boot.user.can_get_report, boot.user.allow_modules, boot.user.all_read, boot.user.can_search, boot.user.in_create, boot.user.can_export, boot.user.can_import, boot.user.can_print, boot.user.can_email, boot.user.permitted_modules, boot.single_types, boot.desktop_icon_urls.frappe.subtle, boot.desktop_icon_urls.frappe.solid]
+
+  - name: /desk kedua (oracle dari cache bootinfo)
+    request:
+      method: GET
+      path: /desk
+    expect_same: [status, boot.$keys, boot]
+    unordered: *sets
+
+  - name: /desk/karat-fixtures/kt-simple/new-kt-simple-1 (shell kanonik per user)
+    request:
+      method: GET
+      path: /desk/karat-fixtures/kt-simple/new-kt-simple-1
+    expect_same: [status, headers.x-page-name, boot.$keys, boot.user.roles, boot.canonical_shell, boot.home_shell, boot.module_sidebars, boot.entity_module]

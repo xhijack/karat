@@ -1,24 +1,10 @@
-SELECT `name`, COALESCE(`module`, ''), `istable`, `issingle`, COALESCE(`restrict_to_domain`, ''), CAST(`modified` AS CHAR) FROM `tabDocType` ORDER BY `name`;
-SELECT `name`, COALESCE(`module`, ''), CAST(`modified` AS CHAR) FROM `tabPage` ORDER BY `name`;
-SELECT `name`, COALESCE(`module`, ''), COALESCE(`ref_doctype`, ''), `disabled`, CAST(`modified` AS CHAR) FROM `tabReport` ORDER BY `name`;
-SELECT `name`, CAST(`modified` AS CHAR) FROM `tabWorkspace` ORDER BY `name`;
-SELECT `name`, CAST(`modified` AS CHAR) FROM `tabSidebar` ORDER BY `name`;
-SELECT COUNT(*) FROM `tabSidebar Item`;
-SELECT `name`, COALESCE(`app`, ''), COALESCE(`user`, ''), CAST(`modified` AS CHAR) FROM `tabDock` ORDER BY `name`;
-SELECT COUNT(*) FROM `tabDock Item`;
-SELECT `name`, CAST(`modified` AS CHAR) FROM `tabDashboard` ORDER BY `name`;
-SELECT `name`, COALESCE(`app_name`, '') FROM `tabModule Def` ORDER BY `name`;
-SELECT `name` FROM `tabRole` ORDER BY `name`;
-SELECT `parenttype`, `parent`, `role` FROM `tabHas Role` WHERE `parenttype` IN ('Page', 'Report') ORDER BY `parenttype`, `parent`, `role`;
-SELECT COUNT(*) FROM `tabCustom Role`;
-SELECT COUNT(*) FROM `tabCustom Sidebar`;
-SELECT COUNT(*) FROM `tabCustom Workspace`;
-SELECT COUNT(*) FROM `tabUser Workspaces`;
-SELECT COUNT(*) FROM `tabDesktop Icon`;
-SELECT COUNT(*) FROM `tabStudio App`;
-SELECT COUNT(*) FROM `tabModule Onboarding`;
-SELECT COUNT(*) FROM `tabTranslation`;
-SELECT `name`, COALESCE(`icon_name`, ''), MD5(COALESCE(`svg`, '')), CAST(`modified` AS CHAR) FROM `tabCustom Icon` ORDER BY `name`;
-SELECT `name`, `disabled`, CAST(`modified` AS CHAR) FROM `tabPrint Style` ORDER BY `name`;
+-- Guard rekaman boot (crates/karat-desk/src/boot/snapshot.rs, scripts/record-boot.sh). Satu bagian per key rekaman,
+-- diawali `-- key: <key>`; satu statement per baris. sha256 keluaran `mariadb -N -B -r` setiap bagian disimpan di
+-- data/boot-administrator.json (`guards`) dan dihitung ulang Karat setiap boot segar.
+-- key: __messages
+SELECT COUNT(*) FROM `tabTranslation` WHERE `language` = 'en';
+-- key: print_css
 SELECT `field`, COALESCE(`value`, '') FROM `tabSingles` WHERE `doctype` = 'Print Settings' AND `field` NOT IN ('modified', 'modified_by') ORDER BY `field`;
-SELECT COALESCE(`default_workspace`, '') FROM `tabUser` WHERE `name` = 'Administrator';
+SELECT `name`, `disabled`, CAST(`modified` AS CHAR), MD5(COALESCE(`css`, '')) FROM `tabPrint Style` ORDER BY `name`;
+-- key: custom_icons
+SELECT `name`, COALESCE(`icon_name`, ''), MD5(COALESCE(`svg`, '')), CAST(`modified` AS CHAR) FROM `tabCustom Icon` ORDER BY `name`;

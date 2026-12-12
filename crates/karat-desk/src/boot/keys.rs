@@ -261,31 +261,32 @@ pub(super) async fn add_home_page(
     Ok(())
 }
 
-/// `get_letter_heads`: `{name: {header, footer}}`. Hanya Administrator yang dibaca tanpa permission (bypass M1).
-pub(super) async fn letter_heads(ctx: &mut Ctx, user: &str) -> FrappeResult<Map<String, Json>> {
-    let order = query::default_order(ctx, "Letter Head").await?;
-    let rows = rows_json(
-        ctx,
-        &format!("SELECT `name`, `content`, `footer` FROM `tabLetter Head` ORDER BY {order}"),
-        &[],
-    )
-    .await?;
-    if !rows.is_empty() && user != "Administrator" {
-        // STUB S-BOOT-22: frappe.has_permission/get_list Letter Head untuk user selain Administrator.
-        return Err(ctx.not_implemented("boot letter_heads untuk user selain Administrator"));
-    }
+/// `get_letter_heads`: `{name: {header, footer}}` bila `frappe.has_permission("Letter Head")` (read, tanpa log),
+/// dari `frappe.get_list("Letter Head", fields=["name", "content", "footer"])` ber-permission sebagai session user
+/// (urutan bawaan DocType, tanpa batas); nama kembar memakai baris pertama (`setdefault`).
+pub(super) async fn letter_heads(ctx: &mut Ctx) -> FrappeResult<Map<String, Json>> {
     let mut out = Map::new();
+    if !karat_perm::has_permission(ctx, karat_perm::HasPerm::new("Letter Head", "read").quiet())
+        .await?
+    {
+        return Ok(out);
+    }
+    let args =
+        karat_db::query::ExecuteArgs::new().set("fields", json!(["name", "content", "footer"]));
+    let rows = karat_db::query::DatabaseQuery {
+        doctype: "Letter Head",
+    }
+    .execute_dicts(&mut karat_perm::PermEnv::new(ctx, None), &args)
+    .await?;
     for r in rows {
-        let name = query::json_text(r.get("name").unwrap_or(&Json::Null));
+        let field = |k: &str| r.get(k).map_or(Json::Null, Value::to_json);
+        let name = query::json_text(&field("name"));
         if out.contains_key(&name) {
             continue;
         }
         out.insert(
             name,
-            json!({
-                "header": r.get("content").cloned().unwrap_or(Json::Null),
-                "footer": r.get("footer").cloned().unwrap_or(Json::Null),
-            }),
+            json!({"header": field("content"), "footer": field("footer")}),
         );
     }
     Ok(out)
@@ -550,12 +551,18 @@ pub(super) async fn translated_doctypes(ctx: &mut Ctx) -> FrappeResult<Vec<Strin
     Ok(out)
 }
 
-/// `web_form_request.py:get_request_forms_by_doctype`: Web Form terbit dengan `key_required` dan `allow_edit`,
+/// `web_form_request.py:get_request_forms_by_doctype`: kosong bila session user tidak boleh `create` Web Form
+/// Request (`frappe.has_permission`, tanpa log); selain itu Web Form terbit dengan `key_required` dan `allow_edit`,
 /// per `doc_type`, urut nama.
-pub(super) async fn web_form_request_forms(
-    ctx: &mut Ctx,
-    user: &str,
-) -> FrappeResult<Map<String, Json>> {
+pub(super) async fn web_form_request_forms(ctx: &mut Ctx) -> FrappeResult<Map<String, Json>> {
+    if !karat_perm::has_permission(
+        ctx,
+        karat_perm::HasPerm::new("Web Form Request", "create").quiet(),
+    )
+    .await?
+    {
+        return Ok(Map::new());
+    }
     let order = query::default_order(ctx, "Web Form").await?;
     let rows = rows_json(
         ctx,
@@ -573,15 +580,6 @@ pub(super) async fn web_form_request_forms(
                 && r.get("allow_edit").is_some_and(karat_core::pystr::truthy)
         })
         .collect();
-    if forms.is_empty() {
-        return Ok(Map::new());
-    }
-    if user != "Administrator" {
-        // STUB S-BOOT-22: has_permission("Web Form Request", "create") untuk user selain Administrator.
-        return Err(
-            ctx.not_implemented("boot web_form_request_forms untuk user selain Administrator")
-        );
-    }
     forms.sort_by_key(|f| query::json_text(f.get("name").unwrap_or(&Json::Null)));
     let mut out = Map::new();
     for f in forms {

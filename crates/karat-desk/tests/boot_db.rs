@@ -1,5 +1,6 @@
-//! Boot Desk dari DB nyata (FR-DESK-2, docs/m1/boot.md): urutan key boot segar oracle, isi `user` yang dibaca
-//! router dan form Desk (J5, J6), cabang `last_known_versions` (gaps C6), guard stub S-BOOT-01..16, dan cache
+//! Boot Desk dari DB nyata (FR-DESK-2, FR-DESK-6, docs/m1/boot.md, docs/m4/boot.md): urutan key boot segar oracle,
+//! isi `user` yang dibaca router dan form Desk (J5, J6), cabang `last_known_versions` (gaps C6), navigasi per user
+//! dibanding korpus boot oracle v4 (`tests/data/boot-nav_*.json`), guard rekaman S-BOOT-14/16/22 per key, dan cache
 //! `bootinfo` di Redis Karat (S13; urutan key varian cache, Redis tidak terjangkau).
 //!
 //! Butuh DB pribadi berisi snapshot dan `var/apps` + `var/assets` (`make karat-env`), bukan `karat_dev`:
@@ -121,6 +122,10 @@ fn repo_root() -> PathBuf {
 }
 
 async fn ctx() -> Option<Ctx> {
+    ctx_as("Administrator").await
+}
+
+async fn ctx_as(user: &str) -> Option<Ctx> {
     let sites = std::env::var("KARAT_TEST_SITES").ok()?;
     let root = repo_root();
     if !root.join("var/apps/frappe/frappe/modules.txt").exists()
@@ -140,7 +145,7 @@ async fn ctx() -> Option<Ctx> {
         Arc::new(SystemClock),
         ss,
     );
-    ctx.set_user("Administrator", Some("System User".into()));
+    ctx.set_user(user, Some("System User".into()));
     // Form meta (`__kanban_column_fields`, `masked_fields`) lewat `PermBridge`, dipasang pipeline di produksi.
     ctx.ext
         .insert(Arc::new(karat_perm::Bridge) as Arc<dyn karat_http::PermBridge>);
@@ -150,6 +155,42 @@ async fn ctx() -> Option<Ctx> {
         sites: PathBuf::new(),
     }));
     Some(ctx)
+}
+
+/// Korpus navigasi boot oracle v4 per user (`tests/data/boot-nav-record.sh`).
+fn nav_corpus(file: &str) -> Json {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/data")
+        .join(format!("boot-nav_{file}.json"));
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    serde_json::from_str(&text).unwrap()
+}
+
+/// Selisih pertama dua nilai JSON, termasuk urutan key objek (boot dikirim apa adanya).
+fn first_diff(path: &str, a: &Json, b: &Json) -> Option<String> {
+    match (a, b) {
+        (Json::Object(x), Json::Object(y)) => {
+            let kx: Vec<&String> = x.keys().collect();
+            let ky: Vec<&String> = y.keys().collect();
+            if kx != ky {
+                return Some(format!("{path}: key {kx:?} != {ky:?}"));
+            }
+            x.iter()
+                .find_map(|(k, v)| first_diff(&format!("{path}.{k}"), v, &y[k]))
+        }
+        (Json::Array(x), Json::Array(y)) => {
+            if x.len() != y.len() {
+                return Some(format!("{path}: panjang {} != {}", x.len(), y.len()));
+            }
+            x.iter()
+                .zip(y)
+                .enumerate()
+                .find_map(|(i, (v, w))| first_diff(&format!("{path}[{i}]"), v, w))
+        }
+        (Json::Number(x), Json::Number(y)) if x.as_f64() == y.as_f64() => None,
+        _ if a == b => None,
+        _ => Some(format!("{path}: {a} != {b}")),
+    }
 }
 
 fn strs(v: &Json) -> Vec<&str> {
@@ -356,34 +397,119 @@ async fn boot_redis_tidak_terjangkau() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
+/// Boot `/desk` setiap user korpus v4 (Administrator, user_limited, user_perm, user_perm2): urutan key sama dengan
+/// boot segar Administrator, dan key navigasi `load_desktop_data` + `code_only_module_heirs` sama persis dengan boot
+/// oracle (M4-D6: S-BOOT-01..13 tidak lagi direkam). Pencacah memastikan tidak ada user yang terlewat.
+#[tokio::test]
+async fn boot_navigasi_per_user_seperti_oracle() {
+    const USERS: [(&str, &str); 4] = [
+        ("administrator", "Administrator"),
+        ("user_limited", "user_limited@example.com"),
+        ("user_perm", "user_perm@example.com"),
+        ("user_perm2", "user_perm2@example.com"),
+    ];
+    let mut compared = 0;
+    for (file, user) in USERS {
+        let Some(mut ctx) = ctx_as(user).await else {
+            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            return;
+        };
+        ctx.site.cache.hdel(boot::BOOTINFO, &[user]).await.unwrap();
+        let b = boot::sessions_get(&mut ctx).await.unwrap();
+        let keys: Vec<&str> = b.as_object().unwrap().keys().map(String::as_str).collect();
+        let expected: Vec<&str> = ORACLE_KEYS
+            .iter()
+            .copied()
+            .filter(|k| {
+                !matches!(*k, "developer_mode" | "socketio_port")
+                    || ctx.site.config.get(k).is_some()
+            })
+            .collect();
+        assert_eq!(keys, expected, "{user}");
+        let corpus = nav_corpus(file);
+        for (key, value) in corpus["keys"].as_object().unwrap() {
+            if let Some(d) = first_diff(&format!("{file}.{key}"), value, &b[key]) {
+                panic!("{d}");
+            }
+        }
+        ctx.site.cache.hdel(boot::BOOTINFO, &[user]).await.unwrap();
+        ctx.db.rollback_and_chain().await.unwrap();
+        compared += 1;
+    }
+    assert_eq!(compared, USERS.len());
+}
+
+/// Sidik jari setiap bagian `boot-guard.sql` dan sha256 source sama dengan rekaman untuk DB snapshot, dan nilai
+/// rekaman dilayani untuk keadaan itu.
 #[tokio::test]
 async fn guard_snapshot_cocok_dengan_db_snapshot() {
     let Some(mut ctx) = ctx().await else {
         return;
     };
-    let fp = boot::snapshot::guard_fingerprint(&mut ctx).await.unwrap();
-    assert_eq!(fp, boot::snapshot::snapshot().unwrap().guard_sha256);
+    let snap = boot::snapshot::snapshot().unwrap();
+    for g in &boot::snapshot::GUARDS {
+        let fp = boot::snapshot::guard_fingerprint(&mut ctx, g.key)
+            .await
+            .unwrap();
+        assert_eq!(Some(fp.as_str()), snap.guards[g.key].as_str(), "{}", g.key);
+        let v = boot::snapshot::recorded(&mut ctx, g.key, &snap.versions, "en")
+            .await
+            .unwrap();
+        assert_eq!(v, snap.keys[g.key], "{}", g.key);
+    }
 }
 
+/// Guard per key tidak bergantung user, dan masing-masing hanya menjaga keadaan yang dibaca key itu (M4-D6,
+/// boot.md 7.4).
 #[tokio::test]
 async fn guard_menolak_keadaan_db_lain() {
-    let Some(mut ctx) = ctx().await else {
+    let Some(mut ctx) = ctx_as("user_limited@example.com").await else {
         return;
     };
     let versions = serde_json::json!({"frappe": "16.63.1", "karat_fixtures": "0.0.1"});
-    let tz = Json::String("Asia/Jakarta".into());
-    // User lain: D-4.
-    let err = boot::snapshot::check_guard(
-        &mut ctx,
-        "user_limited@example.com",
-        &versions,
-        "en",
-        Some(&tz),
+    let d4 = |r: karat_core::FrappeResult<Json>| {
+        let err = r.unwrap_err();
+        assert_eq!(err.exc, ExcType::NotImplementedError);
+        assert_eq!(err.http_status_code(), 501);
+    };
+    // User selain Administrator: lolos.
+    for g in &boot::snapshot::GUARDS {
+        boot::snapshot::recorded(&mut ctx, g.key, &versions, "en")
+            .await
+            .unwrap();
+    }
+    // Bahasa lain: hanya `__messages`.
+    d4(boot::snapshot::recorded(&mut ctx, "__messages", &versions, "id").await);
+    boot::snapshot::recorded(&mut ctx, "print_css", &versions, "id")
+        .await
+        .unwrap();
+    // Versi app lain: semua key.
+    let other = serde_json::json!({"frappe": "16.64.0", "karat_fixtures": "0.0.1"});
+    for g in &boot::snapshot::GUARDS {
+        d4(boot::snapshot::recorded(&mut ctx, g.key, &other, "en").await);
+    }
+    // CSS Print Style berubah: hanya `print_css`.
+    karat_db::execute(
+        &mut ctx.db,
+        "UPDATE `tabPrint Style` SET `css` = CONCAT(COALESCE(`css`, ''), ' ') WHERE `name` = 'Redesign'",
+        &[],
     )
     .await
-    .unwrap_err();
-    assert_eq!(err.exc, ExcType::NotImplementedError);
-    // DocType berpindah modul (canonical_shell/module_sidebars rekaman tidak berlaku lagi): D-4.
+    .unwrap();
+    d4(boot::snapshot::recorded(&mut ctx, "print_css", &versions, "en").await);
+    boot::snapshot::recorded(&mut ctx, "__messages", &versions, "en")
+        .await
+        .unwrap();
+    // SVG Custom Icon berubah: hanya `custom_icons`.
+    karat_db::execute(
+        &mut ctx.db,
+        "UPDATE `tabCustom Icon` SET `svg` = CONCAT(`svg`, ' ') WHERE `name` = 'kt4-icon-plain'",
+        &[],
+    )
+    .await
+    .unwrap();
+    d4(boot::snapshot::recorded(&mut ctx, "custom_icons", &versions, "en").await);
+    // DocType berpindah modul tidak lagi menyentuh rekaman (navigasi dihitung nyata).
     karat_db::execute(
         &mut ctx.db,
         "UPDATE `tabDocType` SET `module` = 'Core' WHERE `name` = 'KT Simple'",
@@ -391,16 +517,19 @@ async fn guard_menolak_keadaan_db_lain() {
     )
     .await
     .unwrap();
-    let err = boot::snapshot::check_guard(&mut ctx, "Administrator", &versions, "en", Some(&tz))
+    boot::snapshot::recorded(&mut ctx, "__messages", &versions, "en")
+        .await
+        .unwrap();
+    // Key bukan rekaman.
+    let err = boot::snapshot::recorded(&mut ctx, "page_info", &versions, "en")
         .await
         .unwrap_err();
-    assert_eq!(err.exc, ExcType::NotImplementedError);
-    assert_eq!(err.http_status_code(), 501);
+    assert_eq!(err.http_status_code(), 500);
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
 /// DOC-2, BOOT-1: fingerprint guard dihitung ulang setiap boot. Baris `tabTranslation` yang muncul setelah boot
-/// pertama lolos membuat boot berikutnya D-4 (bukan `__messages` rekaman), dan setelah baris itu hilang boot
+/// pertama lolos membuat boot segar berikutnya D-4 (bukan `__messages` rekaman), dan setelah baris itu hilang boot
 /// lolos lagi (kegagalan tidak di-cache). Semua di transaksi uji yang di-rollback.
 #[tokio::test]
 async fn guard_dihitung_ulang_setiap_boot() {
@@ -408,8 +537,7 @@ async fn guard_dihitung_ulang_setiap_boot() {
         return;
     };
     let versions = serde_json::json!({"frappe": "16.63.1", "karat_fixtures": "0.0.1"});
-    let tz = Json::String("Asia/Jakarta".into());
-    boot::snapshot::check_guard(&mut ctx, "Administrator", &versions, "en", Some(&tz))
+    boot::snapshot::recorded(&mut ctx, "__messages", &versions, "en")
         .await
         .unwrap();
     karat_db::execute(
@@ -421,13 +549,16 @@ async fn guard_dihitung_ulang_setiap_boot() {
     )
     .await
     .unwrap();
-    let err = boot::snapshot::check_guard(&mut ctx, "Administrator", &versions, "en", Some(&tz))
+    let err = boot::snapshot::recorded(&mut ctx, "__messages", &versions, "en")
         .await
         .unwrap_err();
     assert_eq!(err.exc, ExcType::NotImplementedError);
     assert_eq!(err.http_status_code(), 501);
+    boot::snapshot::recorded(&mut ctx, "print_css", &versions, "en")
+        .await
+        .unwrap();
     ctx.db.rollback_and_chain().await.unwrap();
-    boot::snapshot::check_guard(&mut ctx, "Administrator", &versions, "en", Some(&tz))
+    boot::snapshot::recorded(&mut ctx, "__messages", &versions, "en")
         .await
         .unwrap();
     ctx.db.rollback_and_chain().await.unwrap();

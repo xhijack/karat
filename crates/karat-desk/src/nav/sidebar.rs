@@ -25,7 +25,7 @@
 //! Lapisan Custom Sidebar (`custom_sidebar.py:merged_for_viewer`/`merged_arrangement`, `desk/layers.py` termasuk
 //! mode anchor) diterapkan lewat [`super::layers`] (S6b N4). Belum di-port, dijawab D-4 (fail-closed): item type
 //! ber-aturan `Custom` (`can_see` Python milik app; M6 `SPEC.md:383`, D-12; cabang [`D4_CUSTOM_RULE`] bertanda
-//! `STUB S-BOOT-07`).
+//! `STUB S-BOOT-28`).
 
 use indexmap::IndexMap;
 use karat_core::{Ctx, FrappeError, FrappeResult, Value};
@@ -913,9 +913,8 @@ pub async fn visible(
         let rule = known.and_then(|t| t.permission_rule.as_deref());
         let verdict = match rule {
             Some(CUSTOM) => {
-                // STUB S-BOOT-07: aturan `Custom` memanggil `can_see` Python milik app
-                // (`visibility.py:ItemVisibility.ask_the_type`); app code lewat SDK (M6 `SPEC.md:383`, D-12). Saat S6b
-                // N5 menghapus S-BOOT-07, cabang ini pindah ke S-BOOT-28.
+                // STUB S-BOOT-28: aturan `Custom` memanggil `can_see` Python milik app
+                // (`visibility.py:ItemVisibility.ask_the_type`); app code lewat SDK (M6 `SPEC.md:383`, D-12).
                 return Err(ctx.not_implemented(format!(
                     "{D4_CUSTOM_RULE}: {}",
                     item_type.as_str().unwrap_or_default()

@@ -5,8 +5,8 @@
 //! `shell_of_app`, `listed_in`, `resolve`), `home_shell`, `build_canonical_shells`, `routable_entities`,
 //! `app_of_module`, `ROUTABLE_ENTITY_KINDS`. Semua kecuali [`routable_entities`] dan [`canonical_shells`] adalah fungsi
 //! murni atas payload yang sudah tersaring untuk user (tanpa membaca DB), diuji dengan tabel kasus dan korpus boot
-//! oracle (`tests/data/boot-nav_*.json`). Pemasangan ke boot (`canonical_shell`/`home_shell`, S-BOOT-09/10) milik
-//! S6b (N5).
+//! oracle (`tests/data/boot-nav_*.json`). Dipasang ke boot (`canonical_shell`/`home_shell`) oleh
+//! `boot::load_desktop_data` (S6b N5).
 
 use indexmap::IndexMap;
 use karat_core::{Ctx, FrappeResult, Value};
