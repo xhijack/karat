@@ -43,6 +43,7 @@ S5b	e2e/tests/desk-workspace.spec.ts	N8 (@M4)
 S5b	docs/m4/handoff-s05b.md
 S5b	crates/karat-desk/src/nav/mod.rs	hunk: hanya baris mod (plan bagian 9)
 S5b	crates/karat-doc/src/controller.rs	hunk: hanya baris registrasi promosi di ControllerRegistry::builtin (plan bagian 9, M4-D18)
+S5b	scenarios/write/dbdiff.yaml	hunk: aturan tabDashboard Chart last_synced_on (M4-D6); ditambah S5b dengan izin orchestrator
 
 # --- S6b Boot II-b: layer, dock, shell, boot diganti (gelombang 2) ---
 S6b	crates/karat-desk/src/nav/sidebar.rs
