@@ -1,0 +1,136 @@
+# Jalur gagal upload_file Administrator (FR-API-7, M4-D9, S10). Tidak ada berkas atau File yang tertinggal: setiap
+# langkah gagal sebelum commit, dan berkas `.temp-<nama>` dihapus `upload_file` sebelum `save()`.
+# - `frappe/handler.py: upload_file` (132-241) -> `File.validate` / `File.before_insert` (file.py):
+#   tanpa berkas dan tanpa `file_url` -> `MandatoryError` (`validate` 159-160); `file_url` dengan `..` ->
+#   `validate_file_url` ("The File URL you've entered is incorrect"); `file_url` relatif -> `validate_file_path`
+#   ("Cannot access file path"); `file_url` yang tidak ada di disk -> `FileNotFoundError` 500 dari
+#   `get_content` (path relatif cwd `sites`, `./<site>/public/files/...`); berkas kosong -> `validate_file_on_disk`
+#   `OSError: File  does not exist` 500.
+# - `File.validate_attachment_limit` (279-296): `kt4-attach-1` (fixture v4, `max_attachments` 3, sudah penuh) ->
+#   `AttachmentLimitReached` 417; dokumen hanya dibaca.
+# - `check_write_permission` (handler.py 244-258): DocType tidak ada dengan `docname` -> `get_lazy_doc` gagal
+#   (pesan "DocType KT Nope not found" tetap di `_server_messages`), `frappe.new_doc` -> ImportError 500 modul Core;
+#   tanpa `docname` -> `has_permission` lolos, lalu `validate_link` File -> `LinkValidationError` 417.
+# - `library_file_name` yang tidak ada: `frappe.get_value` -> None -> `AttributeError` 500.
+name: write/file/upload_errors
+as: Administrator
+milestone: M4
+vars:
+  title: "e2e-${uniq}-err"
+steps:
+  - name: dokumen KT Attach
+    request:
+      method: POST
+      path: /api/resource/KT Attach
+      json: { title: "${title}" }
+    expect_same: [status]
+    capture: { d: body.data.name }
+
+  - name: tanpa berkas dan tanpa file_url
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        fields: { doctype: KT Attach, docname: "${d}" }
+    expect_same: [status, error_shape, body]
+
+  - name: file_url dengan dua titik
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        fields: { doctype: KT Attach, docname: "${d}", file_url: /files/../../e2e.txt }
+    expect_same: [status, error_shape, body]
+
+  - name: file_url relatif
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        fields: { doctype: KT Attach, docname: "${d}", file_url: files/e2e.txt }
+    expect_same: [status, error_shape, body]
+
+  - name: file_url publik yang tidak ada di disk
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        fields: { doctype: KT Attach, docname: "${d}", file_url: "/files/e2e-${uniq}-nope.txt" }
+    expect_same: [status, error_shape, body]
+
+  - name: file_url privat yang tidak ada di disk
+    request:
+      method: POST
+      path: /api/v2/method/upload_file
+      multipart:
+        fields: { doctype: KT Attach, docname: "${d}", file_url: "/private/files/e2e-${uniq}-nope.txt" }
+    expect_same: [status, error_shape, body]
+
+  - name: berkas kosong
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "e2e-${uniq}-kosong.txt", content: "", content_type: text/plain }
+        fields: { doctype: KT Attach, docname: "${d}" }
+    expect_same: [status, error_shape, body]
+    fs_check:
+      - { path: "public/files/.temp-e2e-${uniq}-kosong.txt", absent: true }
+      - { path: "public/files/e2e-${uniq}-kosong.txt", absent: true }
+
+  - name: batas lampiran kt4-attach-1
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "e2e-${uniq}-batas.txt", content: "batas ${run_id}\n", content_type: text/plain }
+        fields: { doctype: KT Attach, docname: kt4-attach-1 }
+    expect_same: [status, error_shape, body]
+    fs_check:
+      - { path: "public/files/e2e-${uniq}-batas.txt", absent: true }
+      - { path: "public/files/.temp-e2e-${uniq}-batas.txt", absent: true }
+
+  - name: DocType tidak ada dengan docname
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "e2e-${uniq}-dt.txt", content: "dt ${run_id}\n", content_type: text/plain }
+        fields: { doctype: KT Nope, docname: "e2e-${uniq}-nope" }
+    expect_same: [status, error_shape, body]
+
+  - name: DocType tidak ada tanpa docname
+    request:
+      method: POST
+      path: /api/v2/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "e2e-${uniq}-dt.txt", content: "dt ${run_id}\n", content_type: text/plain }
+        fields: { doctype: KT Nope }
+    expect_same: [status, error_shape, body]
+    fs_check:
+      - { path: "public/files/e2e-${uniq}-dt.txt", absent: true }
+
+  - name: library_file_name tidak ada
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        fields: { doctype: KT Attach, docname: "${d}", library_file_name: "e2e-${uniq}-lib" }
+    expect_same: [status, error_shape, body]
+
+  - name: dokumen tanpa lampiran
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Attach, name: "${d}" }
+    expect_same: [status, body]
+
+  - name: hapus dokumen
+    request:
+      method: DELETE
+      path: /api/resource/KT Attach/${d}
+    expect_same: [status, body]

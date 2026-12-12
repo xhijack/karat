@@ -973,7 +973,17 @@ pub async fn check_write_permission(
             .await?;
         return Ok(());
     };
-    match crate::load::get_doc(ctx, doctype, name, false).await? {
+    let found = match crate::load::get_doc(ctx, doctype, name, false).await {
+        Ok(found) => found,
+        Err(mut e) if e.exc.is_a(ExcType::DoesNotExistError) => {
+            ctx.absorb_pending_message(&mut e);
+            // DocType tidak ada: `get_meta` gagal (pesannya tetap di message_log), lalu `frappe.new_doc`
+            // -> `get_controller` -> ImportError modul Core (`modules/utils.py:load_doctype_module`).
+            return Err(crate::non_str_doctype(ctx, &serde_json::Value::from(doctype)).await);
+        }
+        Err(e) => return Err(e),
+    };
+    match found {
         Some(loaded) => karat_perm::check_permission(ctx, &loaded.doc, "write").await,
         None => {
             // `frappe.new_doc(doctype).check_permission("write")`.
