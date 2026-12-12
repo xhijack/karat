@@ -1,0 +1,90 @@
+# Sisa review L1d-2 (K32, plan M4 bagian 7; FR-PERM, FR-API-1, FR-DOC-3): respons tulis user terbatas atas DocType
+# dengan field ber-mask dan permlevel. `api/v1.py:update_doc` mengembalikan
+# `model/document.py:copy_with_fieldlevel_read_permissions` = `get_doc(copy.deepcopy(self.as_dict()))` lalu
+# `apply_fieldlevel_read_permissions` (salinan lewat konstruktor Document, jadi nilai dinormalkan dua kali), sedangkan
+# `api/v2.py:update_doc` memanggil `apply_fieldlevel_read_permissions` pada dokumen itu sendiri dan
+# `frappe/client.py:set_value` memakai salinan seperti v1. `user_limited` (KT User, DocShare write `ktt-shared-1`,
+# tanpa permission `mask` dan tanpa permlevel 2) menulis hampir semua fieldtype KT Types: `masked_note` dipulihkan dari
+# DB (`_restore_masked_fields_from_db`) dan dijawab `XXXXXXXX`, `hidden_amount` (permlevel 2) dipulihkan
+# (`validate_higher_perm_levels`) dan dibuang dari respons, Password dijawab bintang. Field Attach/Attach Image/
+# Signature tidak diisi (efek samping File di luar lingkup butir ini); Phone dan Code Python juga
+# tidak (Karat D-4 `phonenumbers` dan validasi `compile`). `isolation: reset`: menulis seed v3.
+name: write/perm/review_mask_all_fieldtypes
+as: user_limited@example.com
+milestone: M4
+isolation: reset
+vars:
+  t: "e2e-${uniq}-rmaf"
+steps:
+  - name: baca awal
+    request: { method: GET, path: "/api/resource/KT Types/ktt-shared-1" }
+    expect_same: [status, body]
+
+  - name: v1 PUT semua fieldtype
+    request:
+      method: PUT
+      path: "/api/resource/KT Types/ktt-shared-1"
+      json:
+        title: "${t}-v1"
+        kind: Beta
+        flag: 0
+        count: 7
+        ratio: 1.25
+        pct: 50
+        amount: 99.5
+        duration: 3600
+        rating: 0.6
+        posting_date: "2026-12-03"
+        posting_dt: "2026-12-03 11:30:00"
+        end_dt: "2026-12-04 08:00:00.250000"
+        start_time: "09:30:15"
+        ref_simple: kt-simple-seed-2
+        ref_doctype: KT Simple
+        ref_name: kt-simple-seed-1
+        tree_node: tree-a
+        email: "${t}@example.com"
+        color: "#ff8800"
+        icon: star
+        autocomplete: Two
+        read_only_text: ro
+        summary: "ringkas ${t}"
+        body: "isi panjang"
+        text: "baris1\nbaris2"
+        json_data: { a: 1, b: [true, null] }
+        html_editor: "<b>tebal</b>"
+        markdown: "# judul"
+        text_editor: "<p>teks</p>"
+        barcode: "12345"
+        geolocation: '{"type":"FeatureCollection","features":[]}'
+        password: rahasia-baru
+        masked_note: diganti user_limited
+        hidden_amount: 1
+        tags: [{ simple: kt-simple-seed-1 }]
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Types, where: "name = 'ktt-shared-1'" }
+      - { table: tabKT Types Tag, where: "parent = 'ktt-shared-1'", columns: [simple, idx, parentfield, parenttype] }
+
+  - name: v2 PATCH sebagian
+    request:
+      method: PATCH
+      path: "/api/v2/document/KT Types/ktt-shared-1"
+      json: { title: "${t}-v2", count: 8, json_data: { c: [1, 2] }, masked_note: lagi, hidden_amount: 2 }
+    expect_same: [status, body]
+
+  - name: set_value field ber-mask
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: KT Types, name: ktt-shared-1, fieldname: { masked_note: ketiga, ratio: 2.5 } }
+    expect_same: [status, body]
+
+  - name: getdoc Desk sesudahnya
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Types, name: ktt-shared-1, _: "1" }
+    expect_same: [status, body.docs]
+    db_check:
+      - { table: tabKT Types, where: "name = 'ktt-shared-1'" }
+      - { table: __Auth, where: "doctype = 'KT Types' and name = 'ktt-shared-1'", decrypt: [password] }
