@@ -1,0 +1,132 @@
+# Acceptance 1 lampiran (FR-API-7, FR-DESK-3, M4 S10; docs/m4/acceptance.md 7.2, files.md 7.2 `desk/attach_sidebar`):
+# `user_limited` (sesi cookie seperti Desk) menyimpan KT Attach dari form, membuka FileUploader sidebar
+# (`FileUploader.vue`: `google_settings.get_file_picker_settings` dan `frappe.core.api.file.get_max_file_size`),
+# mengunggah lampiran privat lalu publik (`upload_file` multipart, folder `Home/Attachments`), memuat ulang docinfo
+# (`frappe.desk.form.load.get_docinfo` QUERY), membuka berkas privat (pemilik 200, Guest 403), menghapus lampiran
+# publik lewat `frappe.desk.form.utils.remove_attach` (DELETE), lalu menghapus dokumen (lampiran privat ikut terhapus,
+# `file_manager.remove_all`).
+# Ketergantungan Karat: insert/hapus File oleh user non-Administrator memakai hook `has_permission` File
+# (`core/doctype/file/file.py:has_permission`, port `karat_doc::file::perm`, pendaftaran S11) dan `/private/files`
+# (S11). Sebelum S11 langkah itu dijawab D-4 (S-PERM-01, S-HTTP-06) di Karat.
+# Oracle hidup (M4-D4 b, d): KT Attach `e2e-${uniq}` milik skenario, isi berkas memuat `${run_id}` (self-check: sisi B dedup ke berkas sisi A); semua dihapus.
+name: desk/limited/upload_attach
+as: user_limited@example.com
+milestone: M4
+vars:
+  t: "e2e-${uniq}-dua"
+  priv: "e2e-${uniq}-priv.txt"
+  pub: "e2e-${uniq}-pub.txt"
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: simpan KT Attach baru dari form
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: KT Attach
+          name: new-kt-attach-e2edua1
+          __islocal: 1
+          __unsaved: 1
+          title: "${t}"
+        action: Save
+    expect_same: [status, body.docs]
+    capture:
+      d: body.docs[0].name
+
+  - name: FileUploader google drive picker
+    request:
+      method: POST
+      path: /api/method/frappe.integrations.doctype.google_settings.google_settings.get_file_picker_settings
+      headers: { Origin: "${origin}" }
+    expect_same: [status, body]
+
+  - name: FileUploader batas ukuran
+    request:
+      method: POST
+      path: /api/method/frappe.core.api.file.get_max_file_size
+      headers: { Origin: "${origin}" }
+    expect_same: [status, body]
+
+  - name: unggah lampiran privat
+    request:
+      method: POST
+      path: /api/method/upload_file
+      headers: { Origin: "${origin}", X-Requested-With: "" }
+      multipart:
+        files:
+          - { field: file, filename: "${priv}", content: "privat ${run_id}\n", content_type: text/plain }
+        fields: { is_private: 1, folder: Home/Attachments, doctype: KT Attach, docname: "${d}" }
+    expect_same: [status, body]
+    capture:
+      f1: body.message.name
+      disk1: { path: body.message.file_url, regex: '^/private/files/(.+)$' }
+    fs_check:
+      - { path: "private/files/${disk1}" }
+
+  - name: unggah lampiran publik
+    request:
+      method: POST
+      path: /api/method/upload_file
+      headers: { Origin: "${origin}", X-Requested-With: "" }
+      multipart:
+        files:
+          - { field: file, filename: "${pub}", content: "publik ${run_id}\n", content_type: text/plain }
+        fields: { is_private: 0, folder: Home/Attachments, doctype: KT Attach, docname: "${d}" }
+    expect_same: [status, body]
+    capture:
+      f2: body.message.name
+      disk2: { path: body.message.file_url, regex: '^/files/(.+)$' }
+    fs_check:
+      - { path: "public/files/${disk2}" }
+
+  - name: docinfo memuat kedua lampiran
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Attach, name: "${d}" }
+    expect_same: [status, body]
+
+  - name: pemilik membuka berkas privat
+    request:
+      method: GET
+      path: "/private/files/${disk1}"
+      query: { fid: "${f1}" }
+    expect_same: [status, raw]
+
+  - name: Guest tidak bisa membuka berkas privat
+    request:
+      method: GET
+      path: "/private/files/${disk1}"
+      headers: { Cookie: "" }
+    expect_same: [status]
+
+  - name: hapus lampiran publik dari sidebar
+    request:
+      method: DELETE
+      path: /api/method/frappe.desk.form.utils.remove_attach
+      headers: { Origin: "${origin}" }
+      form: { fid: "${f2}", dt: KT Attach, dn: "${d}" }
+    expect_same: [status, body]
+    fs_check:
+      - { path: "public/files/${disk2}", absent: true }
+
+  - name: docinfo sesudah hapus
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Attach, name: "${d}" }
+    expect_same: [status, body]
+
+  - name: hapus dokumen menghapus lampiran privat
+    request: { method: DELETE, path: "/api/resource/KT Attach/${d}" }
+    expect_same: [status, body]
+    fs_check:
+      - { path: "private/files/${disk1}", absent: true }

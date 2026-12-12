@@ -340,6 +340,26 @@ fn get_max_file_size(ctx: &mut Ctx, _args: Args) -> karat_core::BoxFuture<'_, Me
     Box::pin(async move { Ok(Some(Json::from(ops::get_max_file_size(ctx).await?))) })
 }
 
+/// `frappe/integrations/doctype/google_settings/google_settings.py:get_file_picker_settings` (28-40): preflight
+/// FileUploader Desk untuk setiap user login. `frappe.get_cached_doc("Google Settings")`: tanpa `enable` dan
+/// `google_drive_picker_enabled` -> `{}`.
+fn get_file_picker_settings(ctx: &mut Ctx, _args: Args) -> karat_core::BoxFuture<'_, MethodResult> {
+    Box::pin(async move {
+        let gs = karat_db::singles::get(&ctx.site, &mut ctx.db, "Google Settings").await?;
+        let mut out = serde_json::Map::new();
+        if gs.truthy("enable") && gs.truthy("google_drive_picker_enabled") {
+            let s = |k: &str| {
+                gs.get_str(k)
+                    .map_or(Json::Null, |v| Json::String(v.to_owned()))
+            };
+            out.insert("enabled".into(), Json::Bool(true));
+            out.insert("appId".into(), s("app_id"));
+            out.insert("clientId".into(), s("client_id"));
+        }
+        Ok(Some(Json::Object(out)))
+    })
+}
+
 /// `frappe/desk/form/utils.py:remove_attach`: `frappe.delete_doc("File", form_dict.fid)` (izin `delete` File,
 /// `ignore_missing` bawaan; `fid` kosong tidak menghapus apa pun).
 fn remove_attach(ctx: &mut Ctx, _args: Args) -> karat_core::BoxFuture<'_, MethodResult> {
@@ -569,6 +589,10 @@ pub fn register(reg: &mut Registry) {
         MethodSpec::new("frappe.core.api.file.get_max_file_size", get_max_file_size).allow_guest(),
     );
     reg.api_endpoint(Endpoint::V2UploadFile, upload_file_v2);
+    reg.method(MethodSpec::new(
+        "frappe.integrations.doctype.google_settings.google_settings.get_file_picker_settings",
+        get_file_picker_settings,
+    ));
     reg.method(
         MethodSpec::new("frappe.desk.form.utils.remove_attach", remove_attach)
             .methods(&["DELETE", "POST"]),
