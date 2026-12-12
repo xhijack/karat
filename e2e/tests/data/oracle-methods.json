@@ -1,7 +1,22 @@
 {
   "source": "oracle, page.on(response) /api/method/* semua spec @M4 (e2e/tests/helpers.ts recordMethods)",
-  "count": 20,
+  "count": 26,
   "methods": [
+    {
+      "method": "frappe.auth.get_logged_user",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        401
+      ],
+      "users": [
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "www-session-expired.spec.ts"
+      ]
+    },
     {
       "method": "frappe.client.is_document_amended",
       "verbs": [
@@ -47,6 +62,7 @@
         "user_limited@example.com"
       ],
       "specs": [
+        "desk-attach.spec.ts",
         "desk-user-limited.spec.ts"
       ]
     },
@@ -59,12 +75,20 @@
         200
       ],
       "users": [
+        "Administrator",
         "user_limited@example.com",
+        "user_perm2@example.com",
         "user_perm@example.com"
       ],
       "specs": [
+        "desk-attach.spec.ts",
+        "desk-perm-nav.spec.ts",
+        "desk-realtime-two.spec.ts",
         "desk-user-limited.spec.ts",
-        "desk-user-perm.spec.ts"
+        "desk-user-perm.spec.ts",
+        "desk-workspace.spec.ts",
+        "www-session-expired.spec.ts",
+        "www-user-limited.spec.ts"
       ]
     },
     {
@@ -77,12 +101,35 @@
         403
       ],
       "users": [
+        "Administrator",
         "user_limited@example.com",
+        "user_perm2@example.com",
         "user_perm@example.com"
       ],
       "specs": [
+        "desk-attach.spec.ts",
+        "desk-perm-nav.spec.ts",
+        "desk-realtime-two.spec.ts",
         "desk-user-limited.spec.ts",
-        "desk-user-perm.spec.ts"
+        "desk-user-perm.spec.ts",
+        "desk-workspace.spec.ts",
+        "www-session-expired.spec.ts",
+        "www-user-limited.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.desktop.get_desktop_page",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-workspace.spec.ts"
       ]
     },
     {
@@ -94,12 +141,20 @@
         200
       ],
       "users": [
+        "Administrator",
         "user_limited@example.com",
+        "user_perm2@example.com",
         "user_perm@example.com"
       ],
       "specs": [
+        "desk-attach.spec.ts",
+        "desk-perm-nav.spec.ts",
+        "desk-realtime-two.spec.ts",
         "desk-user-limited.spec.ts",
-        "desk-user-perm.spec.ts"
+        "desk-user-perm.spec.ts",
+        "desk-workspace.spec.ts",
+        "www-session-expired.spec.ts",
+        "www-user-limited.spec.ts"
       ]
     },
     {
@@ -129,6 +184,7 @@
         "user_limited@example.com"
       ],
       "specs": [
+        "desk-attach.spec.ts",
         "desk-user-limited.spec.ts"
       ]
     },
@@ -141,10 +197,13 @@
         200
       ],
       "users": [
+        "Administrator",
         "user_limited@example.com",
         "user_perm@example.com"
       ],
       "specs": [
+        "desk-attach.spec.ts",
+        "desk-realtime-two.spec.ts",
         "desk-user-limited.spec.ts",
         "desk-user-perm.spec.ts"
       ]
@@ -158,12 +217,20 @@
         200
       ],
       "users": [
+        "Administrator",
         "user_limited@example.com",
+        "user_perm2@example.com",
         "user_perm@example.com"
       ],
       "specs": [
+        "desk-attach.spec.ts",
+        "desk-perm-nav.spec.ts",
+        "desk-realtime-two.spec.ts",
         "desk-user-limited.spec.ts",
-        "desk-user-perm.spec.ts"
+        "desk-user-perm.spec.ts",
+        "desk-workspace.spec.ts",
+        "www-session-expired.spec.ts",
+        "www-user-limited.spec.ts"
       ]
     },
     {
@@ -193,7 +260,23 @@
         "user_limited@example.com"
       ],
       "specs": [
+        "desk-attach.spec.ts",
         "desk-user-limited.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.form.utils.remove_attach",
+      "verbs": [
+        "DELETE"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-attach.spec.ts"
       ]
     },
     {
@@ -205,10 +288,17 @@
         200
       ],
       "users": [
-        "user_limited@example.com"
+        "Administrator",
+        "user_limited@example.com",
+        "user_perm2@example.com"
       ],
       "specs": [
-        "desk-user-limited.spec.ts"
+        "desk-perm-nav.spec.ts",
+        "desk-realtime-two.spec.ts",
+        "desk-user-limited.spec.ts",
+        "desk-workspace.spec.ts",
+        "www-session-expired.spec.ts",
+        "www-user-limited.spec.ts"
       ]
     },
     {
@@ -220,25 +310,40 @@
         200
       ],
       "users": [
-        "user_limited@example.com"
+        "Administrator",
+        "user_limited@example.com",
+        "user_perm2@example.com"
       ],
       "specs": [
-        "desk-user-limited.spec.ts"
+        "desk-perm-nav.spec.ts",
+        "desk-realtime-two.spec.ts",
+        "desk-user-limited.spec.ts",
+        "desk-workspace.spec.ts",
+        "www-session-expired.spec.ts",
+        "www-user-limited.spec.ts"
       ]
     },
     {
       "method": "frappe.desk.reportview.get_count",
       "verbs": [
-        "GET"
+        "GET",
+        "POST"
       ],
       "statuses": [
         200
       ],
       "users": [
-        "user_limited@example.com"
+        "Administrator",
+        "user_limited@example.com",
+        "user_perm2@example.com"
       ],
       "specs": [
-        "desk-user-limited.spec.ts"
+        "desk-perm-nav.spec.ts",
+        "desk-realtime-two.spec.ts",
+        "desk-user-limited.spec.ts",
+        "desk-workspace.spec.ts",
+        "www-session-expired.spec.ts",
+        "www-user-limited.spec.ts"
       ]
     },
     {
@@ -250,10 +355,17 @@
         200
       ],
       "users": [
-        "user_limited@example.com"
+        "Administrator",
+        "user_limited@example.com",
+        "user_perm2@example.com"
       ],
       "specs": [
-        "desk-user-limited.spec.ts"
+        "desk-perm-nav.spec.ts",
+        "desk-realtime-two.spec.ts",
+        "desk-user-limited.spec.ts",
+        "desk-workspace.spec.ts",
+        "www-session-expired.spec.ts",
+        "www-user-limited.spec.ts"
       ]
     },
     {
@@ -285,7 +397,41 @@
         "user_limited@example.com"
       ],
       "specs": [
+        "desk-attach.spec.ts",
         "desk-user-limited.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.model.utils.user_settings.save",
+      "verbs": [
+        "QUERY"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator",
+        "user_perm2@example.com"
+      ],
+      "specs": [
+        "desk-perm-nav.spec.ts",
+        "desk-realtime-two.spec.ts",
+        "desk-workspace.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.sessions.clear",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "www-user-limited.spec.ts"
       ]
     },
     {
@@ -300,8 +446,30 @@
         "Guest"
       ],
       "specs": [
+        "desk-attach.spec.ts",
+        "desk-perm-nav.spec.ts",
+        "desk-realtime-two.spec.ts",
         "desk-user-limited.spec.ts",
-        "desk-user-perm.spec.ts"
+        "desk-user-perm.spec.ts",
+        "desk-workspace.spec.ts",
+        "www-session-expired.spec.ts",
+        "www-user-limited.spec.ts",
+        "www-website-user.spec.ts"
+      ]
+    },
+    {
+      "method": "logout",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "www-user-limited.spec.ts"
       ]
     },
     {
@@ -316,6 +484,7 @@
         "user_limited@example.com"
       ],
       "specs": [
+        "desk-attach.spec.ts",
         "desk-user-limited.spec.ts"
       ]
     }

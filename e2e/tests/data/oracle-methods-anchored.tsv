@@ -1,0 +1,5 @@
+# Audit G12 (docs/m4/plan.md bagian 3.2 S16, 4.3 syarat 4b): method rekaman oracle (oracle-methods.json) yang
+# tidak terdaftar di registri Karat. Diperiksa crates/karat-cli/tests/oracle_methods.rs (format dan aturan di sana).
+# Jenis: spec (FR > M4, jangkar SPEC.md:<n>), u4b (ID stub di tabel pengecualian ADR 0003), g12-port (FR-DESK-1..6
+# menunggu agen G12-port; tegas sejak KARAT_STUB_GATE=M4).
+method	jenis	jangkar	FR	catatan
