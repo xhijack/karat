@@ -12,7 +12,7 @@
 //! - `frappe/core/api/file.py`: `get_attached_images` (16-38), `get_files_in_folder` (41-60),
 //!   `get_files_by_search_text` (63-80) di atas `frappe.get_list("File")` ber-PQC File.
 //!
-//! Beda dari upstream (keamanan, usulan DEV di `docs/m4/handoff-s11.md`): `find_file_by_url` membandingkan
+//! Beda dari upstream (keamanan, DEV-42, K-W3-1; teks asal `docs/m4/handoff-s11.md`): `find_file_by_url` membandingkan
 //! `file_url` lewat collation MariaDB `utf8mb4_unicode_ci` (tanpa peka huruf, spasi akhir diabaikan), lalu
 //! `send_private_file` menyajikan path **request**, bukan `file_url` File yang lolos izin. Di oracle, user yang
 //! memiliki File `/private/files/A.txt` dapat mengunduh `/private/files/a.txt` milik user lain (diamati 12 Des 2026).
@@ -474,7 +474,7 @@ mod tests {
         Some(ctx)
     }
 
-    /// Usulan DEV keamanan (handoff-s11.md): `find_file_by_url` mencocokkan `file_url` lewat collation MariaDB tanpa
+    /// DEV-42 (keamanan, K-W3-1): `find_file_by_url` mencocokkan `file_url` lewat collation MariaDB tanpa
     /// peka huruf seperti upstream, tetapi `exact` hanya benar bila File yang lolos izin punya `file_url` persis sama.
     /// File sintetis di transaksi yang di-rollback: berkas privat `user_perm` dan varian hurufnya milik
     /// `user_limited`.
