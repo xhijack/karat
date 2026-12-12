@@ -717,7 +717,24 @@ pub async fn run_step(step: &RealtimeStep, ctx: &SideCtx) -> StepResult {
     run_step_with(step, ctx, Pacing::from_env()).await
 }
 
-/// [`run_step`] dengan jeda eksplisit (uji).
+/// Jumlah percobaan CONNECT paling banyak bila penolakannya [`transient_connect_rejection`].
+pub const CONNECT_TRANSIENT_ATTEMPTS: u32 = 3;
+/// Jeda sebelum CONNECT diulang.
+const CONNECT_TRANSIENT_BACKOFF: Duration = Duration::from_millis(300);
+
+/// Penolakan CONNECT yang berasal dari kegagalan transport loopback socket.io oracle ke backend Frappe, bukan dari
+/// keputusan autentikasi: `realtime/middlewares/authenticate.js:authenticate_with_frappe` menjawab
+/// `next(new Error(`Unauthorized: ${e}`))` untuk galat `fetch` apa pun, termasuk `TypeError: fetch failed` undici
+/// (ECONNRESET koneksi keep-alive ke gunicorn; docs/m4/realtime.md bagian 3.2 "Catatan flake"). Teramati sekali di
+/// gladi resik G4 (CI `20261212T164134Z`, `desk/realtime/doc_list_update` langkah 7, sisi oracle). Karat tidak pernah
+/// menghasilkannya (`karat-realtime/src/server.rs` memeriksa sesi di proses). Penolakan lain (Guest tanpa cookie, sesi
+/// tidak sah) tetap gagal pada percobaan pertama.
+pub fn transient_connect_rejection(e: &SioError) -> bool {
+    matches!(e, SioError::ConnectRejected { data, .. } if data.contains("TypeError: fetch failed"))
+}
+
+/// [`run_step`] dengan jeda eksplisit (uji). CONNECT yang ditolak [`transient_connect_rejection`] diulang paling
+/// banyak [`CONNECT_TRANSIENT_ATTEMPTS`] kali (catatan ke stderr).
 pub async fn run_step_with(step: &RealtimeStep, ctx: &SideCtx, pacing: Pacing) -> StepResult {
     let creds = Creds {
         cookie: Some(
@@ -728,9 +745,32 @@ pub async fn run_step_with(step: &RealtimeStep, ctx: &SideCtx, pacing: Pacing) -
         authorization: None,
     };
     let ns = site_namespace(&ctx.target.host);
-    let socket = Socket::connect(&ctx.target, &ns, creds, ctx.timeout, pacing.connect_timeout)
+    let mut attempt = 1;
+    let socket = loop {
+        match Socket::connect(
+            &ctx.target,
+            &ns,
+            creds.clone(),
+            ctx.timeout,
+            pacing.connect_timeout,
+        )
         .await
-        .map_err(|e| format!("socket {}: {e}", ctx.target.label))?;
+        {
+            Ok(s) => break s,
+            // CONNECT terjadi sebelum emit subscribe dan sebelum pemicu dikirim, jadi mengulangnya tidak mengubah apa
+            // yang dibandingkan; hanya galat transport internal oracle yang diulang (lihat `transient_connect_rejection`).
+            Err(e) if attempt < CONNECT_TRANSIENT_ATTEMPTS && transient_connect_rejection(&e) => {
+                eprintln!(
+                    "catatan realtime: socket {}: {e}; CONNECT diulang ({}/{CONNECT_TRANSIENT_ATTEMPTS})",
+                    ctx.target.label,
+                    attempt + 1
+                );
+                attempt += 1;
+                tokio::time::sleep(CONNECT_TRANSIENT_BACKOFF).await;
+            }
+            Err(e) => return Err(format!("socket {}: {e}", ctx.target.label)),
+        }
+    };
     let out = observe(&socket, step, ctx, pacing).await;
     socket.close().await;
     out

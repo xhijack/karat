@@ -33,6 +33,9 @@ struct Mode {
     /// Pemicu juga mengirim event bernama ini (dokumen `e2e-1`) yang terlambat sekian ms (K-G3-7: event terlarang
     /// yang datang sesudah jendela tenang).
     late_event: Option<(u64, &'static str)>,
+    /// Tolak sekian CONNECT pertama dengan `44` "Unauthorized: TypeError: fetch failed" (galat transport loopback
+    /// `authenticate.js` oracle, gladi resik G4).
+    fetch_failed_connects: u32,
 }
 
 #[derive(Default)]
@@ -52,6 +55,8 @@ struct Server {
     /// Header `Origin` dan `Cookie` yang terlihat di request socket.
     origins: Vec<String>,
     cookies: Vec<String>,
+    /// CONNECT yang sudah ditolak "fetch failed".
+    fetch_failed_sent: u32,
 }
 
 type Shared = Arc<Mutex<Server>>;
@@ -206,6 +211,11 @@ fn immediate(shared: &Shared, req: &Req, mode: Mode) -> Option<(u16, String)> {
     if req.method != "POST" {
         return Some((400, String::new()));
     }
+    let fetch_failed = req.body.split('\u{1e}').any(|p| p == format!("40{NS},"))
+        && s.fetch_failed_sent < mode.fetch_failed_connects;
+    if fetch_failed {
+        s.fetch_failed_sent += 1;
+    }
     let Some(sess) = s.sessions.get_mut(&sid) else {
         return Some((
             400,
@@ -218,7 +228,11 @@ fn immediate(shared: &Shared, req: &Req, mode: Mode) -> Option<(u16, String)> {
     for p in req.body.split('\u{1e}') {
         sess.posted.push(p.to_owned());
         if p == format!("40{NS},") {
-            if mode.require_cookie && req.header("cookie").is_none() {
+            if fetch_failed {
+                sess.outbox.push(format!(
+                    "44{NS},{{\"message\":\"Unauthorized: TypeError: fetch failed\"}}"
+                ));
+            } else if mode.require_cookie && req.header("cookie").is_none() {
                 sess.outbox
                     .push(format!("44{NS},{{\"message\":\"Missing cookie\"}}"));
             } else {
@@ -347,6 +361,7 @@ const KARAT: Mode = Mode {
     ping_interval_ms: 250,
     late_dup_ms: None,
     late_event: None,
+    fetch_failed_connects: 0,
 };
 
 #[tokio::test]
@@ -467,6 +482,7 @@ async fn ping_saat_menunggu_dibalas_dan_socket_tetap_hidup() {
         ping_interval_ms: 60,
         late_dup_ms: None,
         late_event: None,
+        fetch_failed_connects: 0,
     };
     let (target, shared) = start(mode).await;
     let socket = Socket::connect(
@@ -668,4 +684,52 @@ async fn forbid_menangkap_event_terlarang_yang_terlambat() {
         err.starts_with("realtime forbid: event terlarang [doc_update]"),
         "{err}"
     );
+}
+
+/// Gladi resik G4: CONNECT oracle ditolak `Unauthorized: TypeError: fetch failed` (galat transport loopback
+/// `realtime/middlewares/authenticate.js`, bukan keputusan autentikasi) diulang paling banyak
+/// `CONNECT_TRANSIENT_ATTEMPTS` kali sebelum subscribe dan pemicu; penolakan lain tidak diulang.
+#[tokio::test]
+async fn connect_fetch_failed_diulang_penolakan_lain_tidak() {
+    let mut st = step(&["list_update"], &["e2e-1"], 1_000);
+    st.require = vec!["list_update".into()];
+    // Dua penolakan transport lalu sukses: langkah lulus dengan event dari satu sesi socket.
+    let mode = Mode {
+        fetch_failed_connects: sio::CONNECT_TRANSIENT_ATTEMPTS - 1,
+        ..KARAT
+    };
+    let (target, shared) = start(mode).await;
+    let out = sio::run_step_with(&st, &ctx(&target, Some("sid=abc")), fast())
+        .await
+        .unwrap();
+    assert!(!out.events.is_empty());
+    assert_eq!(
+        shared.lock().unwrap().fetch_failed_sent,
+        sio::CONNECT_TRANSIENT_ATTEMPTS - 1
+    );
+    // Penolakan transport yang terus-menerus: gagal sesudah batas percobaan.
+    let mode = Mode {
+        fetch_failed_connects: sio::CONNECT_TRANSIENT_ATTEMPTS,
+        ..KARAT
+    };
+    let (target, shared) = start(mode).await;
+    let err = sio::run_step_with(&st, &ctx(&target, Some("sid=abc")), fast())
+        .await
+        .unwrap_err();
+    assert!(err.contains("TypeError: fetch failed"), "{err}");
+    assert_eq!(
+        shared.lock().unwrap().fetch_failed_sent,
+        sio::CONNECT_TRANSIENT_ATTEMPTS
+    );
+    // Penolakan autentikasi bukan galat transport: tidak diulang.
+    let rejected = sio::SioError::ConnectRejected {
+        ns: NS.into(),
+        data: "{\"message\":\"Unauthorized: Error: sesi tidak sah\"}".into(),
+    };
+    assert!(!sio::transient_connect_rejection(&rejected));
+    let transient = sio::SioError::ConnectRejected {
+        ns: NS.into(),
+        data: "{\"message\":\"Unauthorized: TypeError: fetch failed\"}".into(),
+    };
+    assert!(sio::transient_connect_rejection(&transient));
 }
