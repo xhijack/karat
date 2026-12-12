@@ -32,6 +32,9 @@ steps:
         files:
           - { field: lampiran, filename: tidak-dipakai.txt, content: "diabaikan get_list" }
     expect_same: [status, body, raw]
+    # Asersi positif per sisi (review G1 B-3): body multipart yang tidak terurai memberi galat yang sama di kedua sisi
+    # (self-check lulus); capture ber-regex gagal bila field `filters` tidak sampai ke get_list.
+    capture: { seed: { path: "body.message[0].name", regex: '^kt-simple-seed-1$' } }
 
   - name: upload_file privat memantulkan nama dan ukuran berkas
     request:
@@ -47,7 +50,12 @@ steps:
           is_private: 1
           folder: Home
     expect_same: [status, body]
-    capture: { f: body.message.name }
+    # `file_name` didekode Werkzeug (`%22` -> `"`) dan `file_size` = panjang isi (28 + 10 digit run_id + LF); diasersi
+    # per sisi (review G1 B-3), tidak hanya disamakan antarsisi.
+    capture:
+      f: body.message.name
+      echoed: { path: body.message.file_name, regex: '^e2e-[^ ]+ "echo"\.txt$' }
+      size: { path: body.message.file_size, regex: '^39$' }
 
   - name: File tersimpan dengan nama berkas yang sama
     request:
