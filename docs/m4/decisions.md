@@ -103,6 +103,7 @@ bertahan melewati M4, ada di plan.md bagian 4 dan 4.1. Format baris mengikuti D-
 | S-BOOT-27..29 | S6b | Setup wizard / hook app lain / Frappe Cloud dan Pulse | `SPEC.md:389` / M6 `:383` / U4b (S-BOOT-29) |
 | S-HTTP-22 | S10 (cadangan) | PIL/PDF/ZIP, hanya bila U5 ditolak | Pengecualian |
 | S-RT-03 | S12 (cadangan) | Sisa realtime yang ternyata butuh jangkar | Per isi |
+| S-HTTP-23 | S7 (alokasi susulan; dibuat di `ab6a83d` di luar tabel ini, dicatat review G1 A-7) | Nama berkas `Content-Disposition` (`response.rs:content_disposition`) yang memuat escape `\N{nama}` dijawab D-4 (basis data nama Unicode CPython) | M7 hardening; jangkar diputuskan S14 (belum masuk hitungan ±40 baris S14, plan.md bagian 3.2 rincian S14) |
 
 ## Alokasi deviasi dan errata (plan.md bagian 6)
 

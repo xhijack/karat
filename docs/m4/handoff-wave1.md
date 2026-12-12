@@ -456,6 +456,13 @@ G12 wajib hijau di G4.
 - Submodul `hooks/comment.rs` mengikuti kontrak `SUBMODULES` (interfaces.md bagian 3).
 - Data share KT Validate `kt4-validate-1`, KT Owned `kto-admin-4`, dan KT Types `ktt-shared-1`.
 
+**S14** (tambahan G1-fix, review G1 A-7):
+
+- S-HTTP-23 (`response.rs:content_disposition`, escape `\N{nama}`, D-4, "M7 (hardening; jangkar diputuskan S14)")
+  dibuat S7 di `ab6a83d` di luar tabel "Alokasi ID stub baru" dan tidak disebut handoff-s07 maupun handoff ini.
+  Baris itu kini dicatat sebagai alokasi susulan di `decisions.md`, dan ikut daftar baris yang jangkarnya diputuskan
+  S14. Hitungan ±40 baris S14 (plan.md bagian 3.2, rincian S14) dibuat sebelum baris ini ada.
+
 ## 11. Lingkungan dan pembersihan
 
 - **Oracle**: image v4 `karat-oracle:v16.63.1` (`a5e0c81e96d6`, fixture-hash `32b8cad38f699454`). DB dipulihkan dari
