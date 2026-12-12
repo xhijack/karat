@@ -66,25 +66,14 @@ fn oracle() -> Vec<Json> {
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
-/// Hook frappe yang sengaja belum di-port (STUB S-PERM-01, docs/stubs.md): Karat menjawab D-4
-/// (`NotImplementedError`) di tempat oracle menjalankan hook. Hanya path ini yang boleh berbeda.
-const STUB_HOOKS: [&str; 2] = [
-    "hook permission_query_conditions frappe.core.doctype.comment.comment.get_permission_query_conditions",
-    "hook has_permission frappe.core.doctype.comment.comment.has_permission",
-];
-
-/// Pengumpul selisih: semua dicetak lalu uji gagal sekali. Jawaban D-4 untuk [`STUB_HOOKS`] dicatat terpisah.
+/// Pengumpul selisih: semua dicetak lalu uji gagal sekali. Tanpa toleransi D-4: sejak S13 (M4) hook Comment
+/// (`karat_perm::hooks::comment`) nyata, jadi jawaban D-4 (S-PERM-01) untuk DocType mana pun adalah selisih.
 #[derive(Default)]
-struct Diffs(Vec<String>, Vec<String>);
+struct Diffs(Vec<String>);
 
 impl Diffs {
     fn eq(&mut self, what: impl std::fmt::Display, karat: &Json, oracle: &Json) {
         if serde_json::to_string(karat).unwrap() == serde_json::to_string(oracle).unwrap() {
-            return;
-        }
-        let text = serde_json::to_string(karat).unwrap();
-        if text.contains("NotImplementedError") && STUB_HOOKS.iter().any(|h| text.contains(h)) {
-            self.1.push(format!("{what}: {karat}"));
             return;
         }
         self.0
@@ -788,9 +777,6 @@ async fn keputusan_permission_sama_dengan_oracle() {
     let mut diffs = Diffs::default();
     for u in oracle() {
         check_user(&env, &u, &mut diffs).await;
-    }
-    for d in &diffs.1 {
-        eprintln!("D-4 (S-PERM-01): {d}");
     }
     if !diffs.0.is_empty() {
         let n = diffs.0.len();
