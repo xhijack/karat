@@ -202,12 +202,28 @@ Produksi Rust (di luar `#[cfg(test)]`, termasuk komentar): `crates/karat-db/src/
 (0,07–0,23×). Uji di `src`: `singles.rs` +80, `validators.rs` +3, `validate.rs` +162. Skenario: 17 file baru (plan ±17),
 16 file diubah.
 
+## Pemeriksaan akhir
+
+- `cargo clippy --workspace --all-targets -- -D warnings` hijau; `cargo fmt --check` untuk file S15 hijau. `make check`
+  penuh merah **bukan karena S15**: `cargo fmt --check` gagal di `crates/karat-doc/src/delete.rs` (S9, belum commit) dan
+  sempat di `karat-perm/src/hooks/mod.rs` (S11, sudah diperbaiki `e35903d`); `cargo test --workspace --no-fail-fast`
+  hanya gagal `karat-cli --test stub_registry::registri_dan_kode_sinkron_dua_arah` karena perubahan S9 yang belum
+  di-commit (`S-DESK-01`/`S-DESK-06` di `delete_items.rs`/`delete.rs`). Semua uji lain lulus.
+- `cargo deny check`: advisories, bans, licenses, sources ok.
+- Biner Karat dibangun ulang dengan L5-02: subset regresi oracle vs Karat (13 skenario `desk/savedocs_*`,
+  `desk/docinfo_single`, `write/file/{upload_admin,upload_errors,zip_limits,multipart_shape}`,
+  `write/lifecycle/review_load_name_type`, `write/validate/defaults_dynamic`, `desk/realtime/{doc_list_update,no_event}`,
+  `write/validate/review_label_null`) 119/119 langkah lulus, 0 baris D-4; 10 skenario reset Karat vs Karat lulus.
+
 ## Lingkungan dan pembersihan
 
-Lihat bagian akhir laporan S15 (diisi sesudah pembersihan): proses `karat serve` 18315 dimatikan, DB `karat_m4s15` dan
-`karat_m4s15_pristine` serta user MariaDB `karat_m4s15` di-DROP, `var/sites-karat_m4s15` dihapus, kunci Redis
-`karat_m4s15|*` dihapus. Oracle: dokumen `e2e-`/`research-m4-s15-` dibuat dan dihapus skenario/probe (diverifikasi 0
-tersisa), probe konsol di-rollback, counter oracle tetap (18 entri) di setiap run. Tidak ada login browser; sesi
-login skrip probe di-logout.
-
-Disk saat bekerja: `/` 8,6 GB (di atas batas lapor 8 GB, di bawah anjuran 15 GB), `/home` 79 GB.
+- Proses `karat serve` 18315 (biner salinan scratch) dimatikan; tidak ada proses S15 tersisa.
+- DB `karat_m4s15` dan `karat_m4s15_pristine` di-DROP, user MariaDB `karat_m4s15` di-DROP, `var/sites-karat_m4s15`
+  dihapus, 6 kunci `karat_m4s15|*` di Redis Karat dihapus.
+- Oracle: dokumen `e2e-`/`research-m4-s15-` buatan skenario dan probe dihapus (diverifikasi 0 tersisa di DocType yang
+  dipakai; dua KT Types `e2e-…-dm-types` milik agen lain dibiarkan), probe konsol di-rollback, counter tetap
+  (`tabSeries` `''` 12, `KT-` 2, `KT-SER-2026-` 3, `KTS-` 7; DNR `kt-rule-naming` dan `kt4-dnr-*` 0), 0 sesi user uji.
+  Tidak ada login browser; skrip probe ambang login/logout Administrator sendiri.
+- Scratch `/tmp/claude-1001/s/655688306844/scratchpad/m4-s15/`: dump dan biner dihapus; tersisa log, pesan commit, dan
+  skrip probe (±360 KB).
+- Disk: `/` 8,6 GB (di atas batas lapor 8 GB, di bawah anjuran 15 GB), `/home` 79 GB.
