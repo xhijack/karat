@@ -166,7 +166,14 @@ impl SiteFiles {
 }
 
 /// Galat IO Python (`FileNotFoundError: [Errno 2] No such file or directory: '<path>'`, dst.).
+///
+/// Path ber-NUL: CPython menolaknya sebelum syscall dengan `ValueError: embedded null byte` tanpa path (`open()`,
+/// `os.unlink`, `Path.read_bytes`; mis. frappe/handler.py:upload_file `temp_path.open("wb")` dengan filename
+/// multipart ber-NUL yang diloloskan Werkzeug dan `get_safe_file_name`; review G2 C-7).
 pub fn io_error(path: &str, e: &std::io::Error) -> FrappeError {
+    if path.contains('\0') {
+        return FrappeError::new(ExcType::ValueError, "embedded null byte");
+    }
     let exc = match e.kind() {
         std::io::ErrorKind::NotFound => ExcType::FileNotFoundError,
         std::io::ErrorKind::AlreadyExists => ExcType::FileExistsError,
@@ -295,6 +302,21 @@ pub fn pathlib_str(p: &str) -> String {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn io_error_path_nul_valueerror_tanpa_path() {
+        let nul = std::fs::File::create("./s/public/files/.temp-a\0b.txt").unwrap_err();
+        let e = io_error("./s/public/files/.temp-a\0b.txt", &nul);
+        assert_eq!(e.exc, ExcType::ValueError);
+        assert_eq!(e.message, "embedded null byte");
+        let nf = std::io::Error::from(std::io::ErrorKind::NotFound);
+        let e = io_error("./s/x.txt", &nf);
+        assert_eq!(e.exc, ExcType::FileNotFoundError);
+        assert_eq!(
+            e.message,
+            "[Errno 0] No such file or directory: './s/x.txt'"
+        );
+    }
 
     #[test]
     fn os_path_posix() {
