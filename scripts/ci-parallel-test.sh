@@ -12,6 +12,9 @@
 # Pemakaian: scripts/ci-parallel-test.sh (exit 0 = lulus).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Uji ini dijalankan tahap `rust` scripts/ci.sh; `CI_SERIAL=1 scripts/ci.sh full` (run pembanding serial K-G2-10)
+# mewariskan CI_SERIAL ke sini dan membuat kasus paralel berjalan serial (temuan G3). Kasus 3 mengaturnya sendiri.
+unset CI_SERIAL
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/ci-parallel-test.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 pass=0
