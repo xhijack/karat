@@ -1,0 +1,60 @@
+# Dokumen internal yang disisipkan lewat `Document.insert` ikut menerbitkan `list_update` ke room `doctype:<dt>`-nya
+# (FR-RT-1, FR-RT-3; docs/m4/realtime.md 2.1-2.3, tabel skenario): `Document.notify_update` (`model/document.py`
+# 1816-1836) dipanggil `run_post_save_methods` untuk setiap insert/save, termasuk Version dari `save_version`
+# (`track_changes`) dan Comment `Deleted` dari `model/delete_doc.py:insert_feed`. `add_to_deleted_document` memakai
+# `db_insert`, jadi Deleted Document tanpa event. Pesannya `{doctype, name, user}` dengan `user` = user sesi pemicu.
+# Socket Administrator subscribe ke ketiga DocType internal; pemicunya `user_limited` (KT User) atas KT Attach
+# (`track_changes` 1, bernama hash). `match` pada user pemicu menyaring event agen lain di oracle hidup (M4-D14);
+# nama hash Version/Comment dinormalisasi `<H…>`.
+name: desk/realtime/internal_inserts
+as: user_limited@example.com
+milestone: M4
+vars: { title: "e2e-${uniq}-rtii" }
+steps:
+  - name: insert KT Attach tanpa dokumen internal
+    request:
+      method: POST
+      path: /api/resource/KT Attach
+      json: { title: "${title}" }
+    realtime:
+      as: Administrator
+      subscribe:
+        - [doctype_subscribe, Version]
+        - [doctype_subscribe, Comment]
+        - [doctype_subscribe, Deleted Document]
+      expect_events: [list_update]
+      match: ["user_limited@example.com"]
+      within_ms: 2500
+    expect_same: [status, body.data.title, realtime]
+    capture: { d: body.data.name }
+
+  - name: update track_changes menyisipkan Version dan list_update Version
+    request:
+      method: PUT
+      path: "/api/resource/KT Attach/${d}"
+      json: { title: "${title}-2" }
+    realtime:
+      as: Administrator
+      subscribe:
+        - [doctype_subscribe, Version]
+        - [doctype_subscribe, Comment]
+        - [doctype_subscribe, Deleted Document]
+      expect_events: [list_update]
+      match: ["user_limited@example.com"]
+      within_ms: 3000
+    expect_same: [status, body.data.title, realtime]
+
+  - name: delete menyisipkan Comment Deleted (feed), Deleted Document tanpa event
+    request:
+      method: DELETE
+      path: "/api/resource/KT Attach/${d}"
+    realtime:
+      as: Administrator
+      subscribe:
+        - [doctype_subscribe, Version]
+        - [doctype_subscribe, Comment]
+        - [doctype_subscribe, Deleted Document]
+      expect_events: [list_update]
+      match: ["user_limited@example.com"]
+      within_ms: 3000
+    expect_same: [status, body, realtime]
