@@ -4,9 +4,10 @@
 //! Urutan key mengikuti urutan sisip dict upstream (`boot.py:44-153`, lalu overlay `sessions.py:193-225`), karena
 //! encoder boot adalah `orjson_dumps` (gaps C1). Key dihitung nyata dari DB, hooks, source app, dan aset; navigasi
 //! (`DeskViews.add_to_boot`, `load_desktop_data`) dihitung per user oleh [`crate::nav`] (M4-D6). Yang masih memakai
-//! rekaman oracle hanya `__messages`, `print_css`, dan `custom_icons`, masing-masing dengan guard sendiri yang tidak
-//! bergantung user ([`snapshot`], STUB S-BOOT-14, S-BOOT-16, S-BOOT-22). Cabang yang belum di-port dijawab D-4
-//! (STUB S-BOOT-22), bukan nilai diam-diam.
+//! rekaman oracle hanya `__messages` dan `print_css`, masing-masing dengan guard sendiri yang tidak bergantung user
+//! ([`snapshot`], STUB S-BOOT-14, S-BOOT-16). Cabang yang belum di-port dijawab D-4, bukan nilai diam-diam: setup
+//! wizard (STUB S-BOOT-27), hook app lain (STUB S-BOOT-28), Frappe Cloud dan Pulse (STUB S-BOOT-29), Custom Icon
+//! dengan subset DTD internal (S-BOOT-30, [`custom_icon`]).
 //!
 //! Cache `bootinfo` per user di hash Redis Karat (`<db_name>|bootinfo`, field user; docs/m2/infra.md 2.4): yang
 //! disimpan tepat hasil `get_bootinfo()`, sebelum `change_log` dan key `sessions.py:get` lainnya, sehingga boot dari
@@ -16,6 +17,7 @@
 //! `update_last_known_versions` boot segar (gaps C6), yang ikut ter-commit oleh pembuatan token CSRF di
 //! `www/desk.py`.
 
+pub mod custom_icon;
 pub mod defaults;
 pub mod doc;
 mod keys;
@@ -24,6 +26,8 @@ pub mod query;
 pub mod snapshot;
 pub mod user;
 pub mod versions;
+
+pub use keys::link_settings;
 
 use crate::nav::{self, DeskViews, NavCtx};
 use crate::www;
@@ -120,7 +124,7 @@ pub async fn sessions_get(ctx: &mut Ctx) -> FrappeResult<Json> {
                 );
             }
             other => {
-                // STUB S-BOOT-22
+                // STUB S-BOOT-28: hook `extend_bootinfo` app lain memanggil fungsi Python.
                 return Err(ctx.not_implemented(format!("hook extend_bootinfo {other}")));
             }
         }
@@ -270,7 +274,7 @@ async fn get_bootinfo(
     let sys_time_zone = sysdefaults.get("time_zone").cloned();
     b.insert("sysdefaults".into(), Json::Object(sysdefaults));
     if !st.setup_complete {
-        // STUB S-BOOT-22: setup_wizard_url (setup wizard bukan bagian slice).
+        // STUB S-BOOT-27: setup_wizard_url dan setup_wizard_requires (setup wizard belum di-port).
         return Err(ctx.not_implemented("boot Desk sebelum setup wizard selesai"));
     }
     b.insert(
@@ -351,7 +355,7 @@ async fn get_bootinfo(
     b.insert("tree_view_doctypes".into(), json!(tree));
 
     let mut docs: Vec<Json> = Vec::new();
-    add_home_page(ctx, st, b).await?;
+    add_home_page(ctx, st, b, &mut docs).await?;
     // load_translations: bootinfo.lang = frappe.lang; __messages (rekaman ber-guard).
     // STUB S-BOOT-14
     let version_map = Json::Object(versions::version_map(&st.versions));
@@ -428,7 +432,7 @@ async fn get_bootinfo(
     }
     b.insert("docs".into(), Json::Array(docs));
     if !st.hooks.list("boot_session").is_empty() {
-        // STUB S-BOOT-22
+        // STUB S-BOOT-28: hook `boot_session` memanggil fungsi Python.
         return Err(ctx.not_implemented("hook boot_session"));
     }
 
@@ -483,7 +487,7 @@ async fn get_bootinfo(
         json!(link_preview_doctypes(ctx).await?),
     );
     if !st.hooks.list("filters_config").is_empty() {
-        // STUB S-BOOT-22: hook filters_config memanggil fungsi Python.
+        // STUB S-BOOT-28: hook filters_config memanggil fungsi Python.
         return Err(ctx.not_implemented("hook filters_config"));
     }
     b.insert("additional_filters_config".into(), json!({}));
@@ -493,11 +497,12 @@ async fn get_bootinfo(
         "link_title_doctypes".into(),
         json!(link_title_doctypes(ctx).await?),
     );
-    if query::cint(&ss_value(ctx, "enable_combobox_link_field")) != 0 {
-        // STUB S-BOOT-22: get_link_settings (combobox Link field).
-        return Err(ctx.not_implemented("boot link_settings (enable_combobox_link_field)"));
-    }
-    b.insert("link_settings".into(), json!({}));
+    let link_settings = if query::cint(&ss_value(ctx, "enable_combobox_link_field")) != 0 {
+        link_settings(ctx).await?
+    } else {
+        Map::new()
+    };
+    b.insert("link_settings".into(), Json::Object(link_settings));
     b.insert(
         "web_form_request_forms".into(),
         Json::Object(web_form_request_forms(ctx).await?),
@@ -524,7 +529,7 @@ async fn get_bootinfo(
     b.insert("is_fc_site".into(), Json::Bool(fc_site));
     let v2_site = is_v2_site(ctx);
     if v2_site && st.user != karat_core::GUEST && st.has_role("System Manager") {
-        // STUB S-BOOT-22: Cloud Settings aktif (pilot_* di config site).
+        // STUB S-BOOT-29: Cloud Settings aktif (pilot_* di config site).
         return Err(ctx.not_implemented("boot cloud_settings (Frappe Cloud V2)"));
     }
     b.insert("cloud_settings".into(), json!({"enabled": false}));
@@ -562,20 +567,11 @@ async fn get_bootinfo(
         "desktop_page".into(),
         Json::String(desktop_page(ctx).await?),
     );
-    // `custom_icon.py:get_symbols()`: `{"name": icon_name, "symbol": to_symbol(icon_name, svg)}` per Custom Icon,
-    // urut `icon_name`.
-    let icons = pluck(ctx, "SELECT COUNT(*) FROM `tabCustom Icon`", &[]).await?;
-    let custom_icons = if icons.first().map(String::as_str) == Some("0") {
-        json!([])
-    } else {
-        // STUB S-BOOT-22: Custom Icon (`to_symbol` mengubah SVG menjadi <symbol> lewat ElementTree) belum di-port
-        // (S6b N6). Sampai itu, nilai rekaman boot Administrator dipakai di bawah guard bagian `custom_icons`
-        // `boot-guard.sql` (baris Custom Icon, MD5 `svg`); Custom Icon lain menjawab D-4 di guard.
-        snapshot::recorded(ctx, "custom_icons", &version_map, &st.lang).await?
-    };
-    b.insert("custom_icons".into(), custom_icons);
+    // `custom_icon.py:get_symbols()`.
+    let custom_icons = custom_icon::get_symbols(ctx).await?;
+    b.insert("custom_icons".into(), Json::Array(custom_icons));
     if fc_site {
-        // STUB S-BOOT-22: site_info Frappe Cloud.
+        // STUB S-BOOT-29: site_info Frappe Cloud.
         return Err(ctx.not_implemented("boot site_info (Frappe Cloud)"));
     }
     Ok(())

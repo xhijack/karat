@@ -1,0 +1,52 @@
+# Boot Desk membuat Notification Settings user yang belum punya (FR-DESK-2, S6b N6; docs/m1/boot.md J11):
+# boot.py:get_notification_settings -> frappe.get_cached_doc gagal DoesNotExistError -> frappe.clear_last_message,
+# notification_settings.py:create_notification_settings(user) (nama = user, email_notification_types = Notification
+# Type aktif selain hook notification_skip_email_types, insert ignore_permissions), frappe.local.flags.commit = True,
+# lalu dibaca lagi. Tulisan ikut ter-commit di akhir GET /desk.
+#
+# user_nosettings (fixture v4, satu-satunya user tanpa dokumen) dan GET /desk pertamanya menulis oracle, jadi
+# `isolation: reset` (M4-D4 g): dijalankan hanya di jendela gerbang atau terhadap Karat pribadi. Harness tidak
+# mengenal password user ini, jadi login dan logout eksplisit.
+name: write/desk/notification_settings_boot
+milestone: M4
+isolation: reset
+headers:
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+steps:
+  - name: login user_nosettings
+    request:
+      method: POST
+      path: /api/method/login
+      headers: { Accept: application/json }
+      json: { usr: user_nosettings@example.com, pwd: "Karat#Test1" }
+    expect_same: [status]
+    capture:
+      sid: { path: cookies.sid, secret: SIDNOSET }
+
+  - name: /desk pertama membuat Notification Settings
+    request:
+      method: GET
+      path: /desk
+      headers: { Cookie: "sid=${sid}" }
+    expect_same: [status, headers.x-page-name, headers.x-from-cache, boot.home_page, boot.notification_settings]
+    capture:
+      csrf: { path: raw, regex: 'frappe.csrf_token = "([0-9a-f]{56})"', secret: CSRFNOSET }
+    db_check:
+      - { table: tabNotification Settings, where: "name = 'user_nosettings@example.com'" }
+      - { table: tabNotification Type Preference, where: "parent = 'user_nosettings@example.com'" }
+
+  - name: /desk kedua membaca dokumen yang sudah ada
+    request:
+      method: GET
+      path: /desk
+      headers: { Cookie: "sid=${sid}" }
+    expect_same: [status, boot.notification_settings]
+    db_check:
+      - { table: tabNotification Settings, where: "name = 'user_nosettings@example.com'" }
+
+  - name: logout
+    request:
+      method: POST
+      path: /api/method/logout
+      headers: { Accept: application/json, Cookie: "sid=${sid}", X-Frappe-CSRF-Token: "${csrf}" }
+    expect_same: [status]

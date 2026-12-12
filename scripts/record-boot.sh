@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Rekam nilai boot oracle untuk key yang masih memakai rekaman ber-guard (docs/stubs.md S-BOOT-14 `__messages`,
-# S-BOOT-16 `print_css`, S-BOOT-22 `custom_icons` sampai port Custom Icon) ke
-# crates/karat-desk/data/boot-administrator.json, ditambah `timezone_info` sebagai pembanding uji boot::momentjs.
+# Rekam nilai boot oracle untuk dua key yang masih memakai rekaman ber-guard (docs/stubs.md S-BOOT-14 `__messages`,
+# S-BOOT-16 `print_css`) ke crates/karat-desk/data/boot-administrator.json, ditambah `timezone_info` sebagai
+# pembanding uji boot::momentjs.
 #
 # Boot segar Administrator (login lalu GET /desk pertama: LoginManager.login membersihkan cache bootinfo user)
 # diambil dari HTML /desk oracle. Nilai key itu sama untuk semua user (M4-D6, docs/m4/boot.md 7.4); guard-nya:
@@ -90,8 +90,8 @@ def tsv(path):
         return dict(line.rstrip("\n").split("\t", 1) for line in f if line.strip())
 
 
-# Urutan = urutan key di boot (boot.py: load_translations, add_timezone_info, load_print, custom_icons).
-keys = ["__messages", "timezone_info", "print_css", "custom_icons"]
+# Urutan = urutan key di boot (boot.py: load_translations, add_timezone_info, load_print).
+keys = ["__messages", "timezone_info", "print_css"]
 data = {
     "recorded_from": "oracle v" + boot["versions"]["frappe"] + ", boot segar Administrator",
     "guards": tsv(guards_path),

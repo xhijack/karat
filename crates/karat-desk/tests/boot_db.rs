@@ -500,15 +500,6 @@ async fn guard_menolak_keadaan_db_lain() {
     boot::snapshot::recorded(&mut ctx, "__messages", &versions, "en")
         .await
         .unwrap();
-    // SVG Custom Icon berubah: hanya `custom_icons`.
-    karat_db::execute(
-        &mut ctx.db,
-        "UPDATE `tabCustom Icon` SET `svg` = CONCAT(`svg`, ' ') WHERE `name` = 'kt4-icon-plain'",
-        &[],
-    )
-    .await
-    .unwrap();
-    d4(boot::snapshot::recorded(&mut ctx, "custom_icons", &versions, "en").await);
     // DocType berpindah modul tidak lagi menyentuh rekaman (navigasi dihitung nyata).
     karat_db::execute(
         &mut ctx.db,
@@ -520,7 +511,11 @@ async fn guard_menolak_keadaan_db_lain() {
     boot::snapshot::recorded(&mut ctx, "__messages", &versions, "en")
         .await
         .unwrap();
-    // Key bukan rekaman.
+    // Key bukan rekaman (sejak N6 juga `custom_icons`).
+    let err = boot::snapshot::recorded(&mut ctx, "custom_icons", &versions, "en")
+        .await
+        .unwrap_err();
+    assert_eq!(err.http_status_code(), 500);
     let err = boot::snapshot::recorded(&mut ctx, "page_info", &versions, "en")
         .await
         .unwrap_err();
@@ -561,5 +556,235 @@ async fn guard_dihitung_ulang_setiap_boot() {
     boot::snapshot::recorded(&mut ctx, "__messages", &versions, "en")
         .await
         .unwrap();
+    ctx.db.rollback_and_chain().await.unwrap();
+}
+
+/// `custom_icon.py:get_symbols`: Custom Icon fixture v4 sama dengan boot oracle v4 (`kt4-icon-plain`,
+/// `kt4-icon-stroke`, rekaman G1), dan SVG yang berubah di DB langsung terlihat (tanpa rekaman).
+#[tokio::test]
+async fn custom_icons_dari_db() {
+    let Some(mut ctx) = ctx().await else {
+        return;
+    };
+    let symbols = boot::custom_icon::get_symbols(&mut ctx).await.unwrap();
+    assert_eq!(
+        Json::Array(symbols),
+        serde_json::json!([
+            {
+                "name": "kt4-icon-plain",
+                "symbol": "<symbol viewBox=\"0 0 16 16\" id=\"icon-kt4-icon-plain\" stroke=\"none\"><rect x=\"2\" \
+                           y=\"2\" width=\"12\" height=\"12\" fill=\"#2490ef\" /></symbol>"
+            },
+            {
+                "name": "kt4-icon-stroke",
+                "symbol": "<symbol viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" \
+                           stroke-linecap=\"round\" stroke-linejoin=\"round\" id=\"icon-kt4-icon-stroke\"><circle \
+                           cx=\"12\" cy=\"12\" r=\"10\" /><path d=\"M12 8v8\" /></symbol>"
+            }
+        ])
+    );
+    karat_db::execute(
+        &mut ctx.db,
+        "UPDATE `tabCustom Icon` SET `svg` = '<svg xmlns=\"http://www.w3.org/2000/svg\"><g/></svg>' \
+         WHERE `name` = 'kt4-icon-plain'",
+        &[],
+    )
+    .await
+    .unwrap();
+    let symbols = boot::custom_icon::get_symbols(&mut ctx).await.unwrap();
+    assert_eq!(
+        symbols[0]["symbol"],
+        Json::String("<symbol id=\"icon-kt4-icon-plain\" stroke=\"none\"><g /></symbol>".into())
+    );
+    // SVG rusak di DB (melewati validate): error seperti `ParseError` upstream, bukan D-4.
+    karat_db::execute(
+        &mut ctx.db,
+        "UPDATE `tabCustom Icon` SET `svg` = '<svg' WHERE `name` = 'kt4-icon-plain'",
+        &[],
+    )
+    .await
+    .unwrap();
+    let err = boot::custom_icon::get_symbols(&mut ctx).await.unwrap_err();
+    assert_ne!(err.exc, ExcType::NotImplementedError);
+    // Subset DTD internal (juga hanya lewat baris tanpa validate): D-4 S-BOOT-30.
+    karat_db::execute(
+        &mut ctx.db,
+        "UPDATE `tabCustom Icon` SET `svg` = '<!DOCTYPE svg [<!ENTITY e \"x\">]>\
+         <svg xmlns=\"http://www.w3.org/2000/svg\">&e;</svg>' WHERE `name` = 'kt4-icon-plain'",
+        &[],
+    )
+    .await
+    .unwrap();
+    let err = boot::custom_icon::get_symbols(&mut ctx).await.unwrap_err();
+    assert_eq!(err.exc, ExcType::NotImplementedError);
+    ctx.db.rollback_and_chain().await.unwrap();
+}
+
+/// `boot.py:get_link_settings` sama dengan hasil fungsi upstream di oracle per user (dihitung read-only lewat Python
+/// di container backend oracle, lalu rollback; 12 Des 2026): hanya User yang `show_image_in_link`, dan
+/// `get_image_field` menuntut izin `read` (KT User tidak punya). Boot memanggilnya hanya bila
+/// `enable_combobox_link_field` (snapshot 0, jadi `{}`).
+#[tokio::test]
+async fn link_settings_seperti_oracle() {
+    let user_image = serde_json::json!({"User": {"image_field": "user_image"}});
+    let cases = [
+        ("Administrator", "System User", user_image.clone()),
+        (
+            "user_limited@example.com",
+            "System User",
+            serde_json::json!({}),
+        ),
+        (
+            "user_perm@example.com",
+            "System User",
+            serde_json::json!({}),
+        ),
+        (
+            "user_perm2@example.com",
+            "System User",
+            serde_json::json!({}),
+        ),
+        ("user_website@example.com", "Website User", user_image),
+    ];
+    for (user, user_type, want) in cases {
+        let Some(mut ctx) = ctx_as(user).await else {
+            return;
+        };
+        ctx.set_user(user, Some(user_type.into()));
+        let got = boot::link_settings(&mut ctx).await.unwrap();
+        assert_eq!(Json::Object(got), want, "{user}");
+    }
+    // Lewat boot: snapshot `enable_combobox_link_field = 0` -> `{}`; 1 -> get_link_settings.
+    let Some(mut ctx) = ctx().await else {
+        return;
+    };
+    ctx.site
+        .cache
+        .hdel(boot::BOOTINFO, &["Administrator"])
+        .await
+        .unwrap();
+    let b = boot::sessions_get(&mut ctx).await.unwrap();
+    assert_eq!(b["link_settings"], serde_json::json!({}));
+    ctx.site
+        .cache
+        .hdel(boot::BOOTINFO, &["Administrator"])
+        .await
+        .unwrap();
+    let mut ss = (*ctx.system_settings).clone();
+    ss.values
+        .insert("enable_combobox_link_field".into(), Some("1".into()));
+    ctx.system_settings = Arc::new(ss);
+    let b = boot::sessions_get(&mut ctx).await.unwrap();
+    assert_eq!(
+        b["link_settings"],
+        serde_json::json!({"User": {"image_field": "user_image"}})
+    );
+    ctx.site
+        .cache
+        .hdel(boot::BOOTINFO, &["Administrator"])
+        .await
+        .unwrap();
+    ctx.db.rollback_and_chain().await.unwrap();
+}
+
+/// `add_home_page`: `desktop:home_page` snapshot `workspace` bukan Page -> `"desktop"` tanpa dokumen Page. Page yang
+/// boleh dibaca masuk `docs` dan menjadi `home_page`; Page tanpa izin (role System Manager) -> `"desktop"` dan pesan
+/// dibersihkan (`clear_last_message`).
+#[tokio::test]
+async fn home_page_page_dan_desktop() {
+    for (user, page_expected) in [("Administrator", true), ("user_limited@example.com", false)] {
+        let Some(mut ctx) = ctx_as(user).await else {
+            return;
+        };
+        let pages = |b: &Json| -> Vec<String> {
+            b["docs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|d| d["doctype"] == "Page")
+                .map(|d| d["name"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        ctx.site.cache.hdel(boot::BOOTINFO, &[user]).await.unwrap();
+        let b = boot::sessions_get(&mut ctx).await.unwrap();
+        assert_eq!(b["home_page"], "desktop", "{user}");
+        assert!(pages(&b).is_empty(), "{user}");
+        ctx.site.cache.hdel(boot::BOOTINFO, &[user]).await.unwrap();
+        karat_db::execute(
+            &mut ctx.db,
+            "UPDATE `tabDefaultValue` SET `defvalue` = 'permission-manager' \
+             WHERE `parent` = '__default' AND `defkey` = 'desktop:home_page'",
+            &[],
+        )
+        .await
+        .unwrap();
+        let b = boot::sessions_get(&mut ctx).await.unwrap();
+        if page_expected {
+            assert_eq!(b["home_page"], "permission-manager");
+            assert_eq!(pages(&b), ["permission-manager"]);
+        } else {
+            assert_eq!(b["home_page"], "desktop", "{user}");
+            assert!(pages(&b).is_empty(), "{user}");
+            assert!(ctx.message_log.is_empty(), "{:?}", ctx.message_log);
+        }
+        ctx.site.cache.hdel(boot::BOOTINFO, &[user]).await.unwrap();
+        ctx.db.rollback_and_chain().await.unwrap();
+    }
+}
+
+/// `get_notification_settings` untuk `user_nosettings` (fixture v4, satu-satunya user tanpa dokumen): dokumen dibuat
+/// `create_notification_settings` (nama = user, jenis email = Notification Type aktif selain hook
+/// `notification_skip_email_types` `Alert`, urutan bawaan), `flags.commit` dipasang, dan boot memuatnya. Mode
+/// read-only -> `DoesNotExistError`. Transaksi di-rollback.
+#[tokio::test]
+async fn notification_settings_dibuat_untuk_user_baru() {
+    const USER: &str = "user_nosettings@example.com";
+    let Some(mut ctx) = ctx_as(USER).await else {
+        return;
+    };
+    let n = karat_db::sql(
+        &mut ctx.db,
+        "SELECT `name` FROM `tabNotification Settings` WHERE `name` = ?",
+        &[Value::from(USER)],
+    )
+    .await
+    .unwrap()
+    .len();
+    assert_eq!(n, 0, "snapshot v4: {USER} tanpa Notification Settings");
+    ctx.flags.read_only = true;
+    ctx.site.cache.hdel(boot::BOOTINFO, &[USER]).await.unwrap();
+    let err = boot::sessions_get(&mut ctx).await.unwrap_err();
+    assert_eq!(err.exc, ExcType::DoesNotExistError);
+    ctx.flags.read_only = false;
+    ctx.message_log.clear();
+    assert!(!ctx.flags.commit);
+    ctx.site.cache.hdel(boot::BOOTINFO, &[USER]).await.unwrap();
+    let b = boot::sessions_get(&mut ctx).await.unwrap();
+    assert!(ctx.flags.commit);
+    let ns = &b["notification_settings"];
+    assert_eq!(ns["name"], USER);
+    assert_eq!(ns["owner"], USER);
+    assert_eq!(ns["doctype"], "Notification Settings");
+    let types: Vec<&str> = ns["email_notification_types"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["notification_type"].as_str().unwrap())
+        .collect();
+    assert_eq!(types, ["Share", "Assignment", "Energy Point", "Mention"]);
+    let rows = karat_db::sql(
+        &mut ctx.db,
+        "SELECT `notification_type`, `idx`, `parentfield`, `parenttype` FROM `tabNotification Type Preference` \
+         WHERE `parent` = ? ORDER BY `idx`",
+        &[Value::from(USER)],
+    )
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 4);
+    // Boot berikutnya membaca dokumen yang sudah ada (tidak membuat ulang).
+    ctx.site.cache.hdel(boot::BOOTINFO, &[USER]).await.unwrap();
+    let b2 = boot::sessions_get(&mut ctx).await.unwrap();
+    assert_eq!(b2["notification_settings"], b["notification_settings"]);
+    ctx.site.cache.hdel(boot::BOOTINFO, &[USER]).await.unwrap();
     ctx.db.rollback_and_chain().await.unwrap();
 }

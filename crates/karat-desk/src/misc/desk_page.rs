@@ -37,8 +37,8 @@ fn getpage<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     })
 }
 
-/// `desk_page.py:get(name)`.
-async fn get(ctx: &mut Ctx, name: &str) -> FrappeResult<Map<String, Json>> {
+/// `desk_page.py:get(name)` (juga dipakai `boot.py:add_home_page`).
+pub async fn get(ctx: &mut Ctx, name: &str) -> FrappeResult<Map<String, Json>> {
     // `frappe.get_doc("Page", name)` -> `load_from_db`: `get_value("Page", name, "*")` (collation DB: tidak peka
     // huruf besar; `self.name` menjadi nilai DB).
     let Some(row) = karat_db::sql(

@@ -201,7 +201,7 @@ pub(super) async fn telemetry_add_bootinfo(
             || (!conf(ctx, "developer_mode").is_some_and(|v| karat_core::pystr::truthy(&v))
                 && query::cint(&ss_value(ctx, "enable_telemetry")) != 0));
     if pulse {
-        // STUB S-BOOT-22: telemetri Pulse.
+        // STUB S-BOOT-29: telemetri Pulse.
         return Err(ctx.not_implemented("boot telemetri Pulse"));
     }
     Ok(())
@@ -232,32 +232,41 @@ pub(super) fn is_desk_apps(apps: &[Json]) -> bool {
         })
 }
 
-/// `add_home_page`: Page `desktop:home_page`; bila tidak ada, `"desktop"` tanpa pesan (J10).
+/// `add_home_page(bootinfo, docs)`: `frappe.desk.desk_page.get(home_page)` untuk default `desktop:home_page`;
+/// berhasil -> dokumen Page masuk `docs` dan `home_page` = namanya, `DoesNotExistError`/`PermissionError` ->
+/// `frappe.clear_last_message()` dan `"desktop"` (J10). `frappe.response["403"]` yang dipasang `get` untuk Page tanpa
+/// izin tetap terpasang seperti upstream.
 pub(super) async fn add_home_page(
     ctx: &mut Ctx,
     st: &BootState,
     b: &mut Map<String, Json>,
+    docs: &mut Vec<Json>,
 ) -> FrappeResult<()> {
     if st.user == karat_core::GUEST {
         return Ok(());
     }
     let home_page = defaults::get_default(ctx, "desktop:home_page").await?;
     let Some(Json::String(home_page)) = home_page else {
-        // STUB S-BOOT-22: frappe.get_doc("Page", None).
+        // STUB S-BOOT-27: `frappe.get_doc("Page", None)` (default diisi install dan setup wizard).
         return Err(ctx.not_implemented("boot home_page tanpa desktop:home_page"));
     };
-    let found = pluck(
-        ctx,
-        "SELECT `name` FROM `tabPage` WHERE `name` = ?",
-        &[Value::from(home_page.as_str())],
-    )
-    .await?;
-    if !found.is_empty() {
-        // STUB S-BOOT-22: desk_page.get (is_permitted, load_assets) untuk home page Page.
-        return Err(ctx.not_implemented(format!("boot home_page Page {home_page}")));
+    match crate::misc::desk_page::get(ctx, &home_page).await {
+        Ok(page) => {
+            let name = page.get("name").cloned().unwrap_or(Json::Null);
+            docs.push(Json::Object(page));
+            b.insert("home_page".into(), name);
+        }
+        Err(e)
+            if matches!(
+                e.exc,
+                karat_core::ExcType::DoesNotExistError | karat_core::ExcType::PermissionError
+            ) =>
+        {
+            ctx.clear_last_message();
+            b.insert("home_page".into(), Json::String("desktop".into()));
+        }
+        Err(e) => return Err(e),
     }
-    // DoesNotExistError ditelan dengan frappe.clear_last_message().
-    b.insert("home_page".into(), Json::String("desktop".into()));
     Ok(())
 }
 
@@ -349,14 +358,22 @@ pub(super) async fn navbar_settings(ctx: &mut Ctx) -> FrappeResult<Json> {
     )
 }
 
-/// `get_notification_settings()`: doc `Notification Settings/<user>`. Bila belum ada, upstream membuatnya dan
-/// menandai commit (J11); jalur insert belum ada di M1 (STUB S-BOOT-22).
+/// `get_notification_settings()`: `frappe.get_cached_doc("Notification Settings", user)`. Bila belum ada:
+/// `DoesNotExistError` di mode read-only; selain itu `clear_last_message`, `create_notification_settings(user)`
+/// (insert `ignore_permissions`), `frappe.local.flags.commit = True`, lalu dibaca lagi (J11).
 pub(super) async fn notification_settings(ctx: &mut Ctx, user: &str) -> FrappeResult<Json> {
-    match doc::get_doc_as_dict(ctx, "Notification Settings", user).await? {
+    const DOCTYPE: &str = karat_doc::notification_settings::DOCTYPE;
+    if let Some(d) = doc::get_doc_as_dict(ctx, DOCTYPE, user).await? {
+        return Ok(Json::Object(d));
+    }
+    if ctx.flags.read_only {
+        return Err(karat_doc::load::not_found(ctx, DOCTYPE, user));
+    }
+    karat_doc::notification_settings::create_notification_settings(ctx, user).await?;
+    ctx.flags.commit = true;
+    match doc::get_doc_as_dict(ctx, DOCTYPE, user).await? {
         Some(d) => Ok(Json::Object(d)),
-        None => Err(ctx.not_implemented(format!(
-            "boot notification_settings: membuat Notification Settings {user}"
-        ))),
+        None => Err(karat_doc::load::not_found(ctx, DOCTYPE, user)),
     }
 }
 
@@ -549,6 +566,125 @@ pub(super) async fn translated_doctypes(ctx: &mut Ctx) -> FrappeResult<Vec<Strin
         }
     }
     Ok(out)
+}
+
+/// `boot.py:get_link_settings()`: setelan Link non-bawaan per DocType (`link_display_mode = Select`,
+/// `show_image_in_link`), Property Setter `doctype_or_field = DocType` menimpa, DocType yang sudah dihapus dilewati;
+/// `display_mode` dan `image_field` (`desk/search.py:get_image_field`) per DocType dalam urutan kemunculan.
+pub async fn link_settings(ctx: &mut Ctx) -> FrappeResult<Map<String, Json>> {
+    use karat_db::query::ExecuteArgs;
+    use karat_meta::query_env::CtxEnv;
+    // (select, image) per DocType, urutan sisip dict.
+    let mut flags: Vec<(String, bool, bool)> = Vec::new();
+    let args = ExecuteArgs::new()
+        .set(
+            "or_filters",
+            json!({"link_display_mode": "Select", "show_image_in_link": 1}),
+        )
+        .set(
+            "fields",
+            json!(["name", "link_display_mode", "show_image_in_link"]),
+        );
+    for d in karat_db::query::run_list(&mut CtxEnv::new(ctx), "DocType", args).await? {
+        let text = |k: &str| d.get(k).map(karat_doc::pyval::cstr).unwrap_or_default();
+        let name = text("name");
+        let select = text("link_display_mode") == "Select";
+        let image = karat_core::pystr::cint_str(&text("show_image_in_link")) != 0;
+        match flags.iter_mut().find(|(n, _, _)| *n == name) {
+            Some(f) => (f.1, f.2) = (select, image),
+            None => flags.push((name, select, image)),
+        }
+    }
+    let args = ExecuteArgs::new()
+        .set(
+            "filters",
+            json!({
+                "doctype_or_field": "DocType",
+                "property": ["in", ["link_display_mode", "show_image_in_link"]],
+            }),
+        )
+        .set("fields", json!(["doc_type", "property", "value"]));
+    for ps in karat_db::query::run_list(&mut CtxEnv::new(ctx), "Property Setter", args).await? {
+        // `doc_type` NULL tidak pernah cocok dengan DocType yang ada (dilewati di bawah).
+        let Some(Value::Str(doc_type)) = ps.get("doc_type") else {
+            continue;
+        };
+        let text = |k: &str| ps.get(k).map(karat_doc::pyval::cstr).unwrap_or_default();
+        let idx = match flags.iter().position(|(n, _, _)| n == doc_type) {
+            Some(i) => i,
+            None => {
+                flags.push((doc_type.clone(), false, false));
+                flags.len() - 1
+            }
+        };
+        if text("property") == "link_display_mode" {
+            flags[idx].1 = text("value") == "Select";
+        } else {
+            flags[idx].2 = karat_core::pystr::cint_str(&text("value")) != 0;
+        }
+    }
+    let names: Vec<&(String, bool, bool)> = flags.iter().filter(|(_, s, i)| *s || *i).collect();
+    let mut settings = Map::new();
+    if names.is_empty() {
+        return Ok(settings);
+    }
+    let args = ExecuteArgs::new()
+        .set(
+            "filters",
+            json!({"name": ["in", names.iter().map(|(n, _, _)| n).collect::<Vec<_>>()]}),
+        )
+        .set("fields", json!(["name"]));
+    let existing: Vec<String> = karat_db::query::run_list(&mut CtxEnv::new(ctx), "DocType", args)
+        .await?
+        .iter()
+        .filter_map(|r| r.get("name").map(karat_doc::pyval::cstr))
+        .collect();
+    for (dt, select, image) in names {
+        if !existing.contains(dt) {
+            continue;
+        }
+        let mut entry = Map::new();
+        if *select {
+            entry.insert("display_mode".into(), json!("Select"));
+        }
+        if *image && let Some(field) = image_field(ctx, dt).await? {
+            entry.insert("image_field".into(), Json::String(field));
+        }
+        if !entry.is_empty() {
+            settings.insert(dt.clone(), Json::Object(entry));
+        }
+    }
+    Ok(settings)
+}
+
+/// `desk/search.py:get_image_field(doctype)`: `image_field` DocType bila user boleh `read` (bukan hanya `select`;
+/// `frappe.has_permission` tanpa log), field-nya ada dan bukan virtual, serta permlevel-nya terbaca.
+async fn image_field(ctx: &mut Ctx, doctype: &str) -> FrappeResult<Option<String>> {
+    let user = ctx.user.clone();
+    if karat_perm::role::only_has_select_perm(ctx, doctype, &user).await?
+        || !karat_perm::has_permission(ctx, karat_perm::HasPerm::new(doctype, "read").quiet())
+            .await?
+    {
+        return Ok(None);
+    }
+    let meta = karat_meta::get_meta(ctx, doctype).await?;
+    let Some(field) = meta.get_str("image_field").filter(|f| !f.is_empty()) else {
+        return Ok(None);
+    };
+    let Some(df) = meta.get_field(field) else {
+        return Ok(None);
+    };
+    if df.truthy("is_virtual") {
+        return Ok(None);
+    }
+    let permlevel = df.get_int("permlevel");
+    if permlevel != 0 {
+        let access = karat_perm::fields::permlevel_access(ctx, &meta, "read", None, &user).await?;
+        if !access.contains(&Some(permlevel)) {
+            return Ok(None);
+        }
+    }
+    Ok(Some(field.to_owned()))
 }
 
 /// `web_form_request.py:get_request_forms_by_doctype`: kosong bila session user tidak boleh `create` Web Form

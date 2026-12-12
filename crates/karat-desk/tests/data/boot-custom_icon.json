@@ -1,0 +1,217 @@
+[
+ {
+  "name": "kt4-icon-plain",
+  "svg": "<svg id=\"kt4-plain\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" xmlns=\"http://www.w3.org/2000/svg\"><rect x=\"2\" y=\"2\" width=\"12\" height=\"12\" fill=\"#2490ef\"></rect></svg>",
+  "symbol": "<symbol viewBox=\"0 0 16 16\" id=\"icon-kt4-icon-plain\" stroke=\"none\"><rect x=\"2\" y=\"2\" width=\"12\" height=\"12\" fill=\"#2490ef\" /></symbol>"
+ },
+ {
+  "name": "kt4-icon-stroke",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"10\"></circle><path d=\"M12 8v8\"></path></svg>",
+  "symbol": "<symbol viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" id=\"icon-kt4-icon-stroke\"><circle cx=\"12\" cy=\"12\" r=\"10\" /><path d=\"M12 8v8\" /></symbol>"
+ },
+ {
+  "name": "kosong",
+  "svg": "<svg/>",
+  "symbol": "<symbol id=\"icon-kosong\" stroke=\"none\" />"
+ },
+ {
+  "name": "kosong-ns",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1\"></svg>",
+  "symbol": "<symbol id=\"icon-kosong-ns\" stroke=\"none\" />"
+ },
+ {
+  "name": "teks-saja",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\">teks &amp; &lt;x&gt; \"q\" 'a'</svg>",
+  "symbol": "<symbol id=\"icon-teks-saja\" stroke=\"none\">teks &amp; &lt;x&gt; \"q\" 'a'</symbol>"
+ },
+ {
+  "name": "xlink",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\"><defs><path id=\"a\" d=\"M0 0\"/></defs><use xlink:href=\"#a\" x=\"1\"/><image xlink:href=\"x.png\" xlink:title=\"t\" width=\"1\"/></svg>",
+  "symbol": "<symbol xmlns:ns0=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 10 10\" id=\"icon-xlink\" stroke=\"none\"><defs><path id=\"a\" d=\"M0 0\" /></defs><use ns0:href=\"#a\" x=\"1\" /><image ns0:href=\"x.png\" ns0:title=\"t\" width=\"1\" /></symbol>"
+ },
+ {
+  "name": "atribut-escape",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" data-x=\"a &amp; b &lt; c &gt; d &quot;q&quot; e\" data-y='single \"dq\" &apos;sq&apos;' data-cr=\"1&#10;2&#9;3&#13;4\"><g aria-label=\"&lt;&amp;&gt;\"/></svg>",
+  "symbol": "<symbol data-x=\"a &amp; b &lt; c &gt; d &quot;q&quot; e\" data-y=\"single &quot;dq&quot; 'sq'\" data-cr=\"1&#10;2&#09;3&#13;4\" id=\"icon-atribut-escape\" stroke=\"none\"><g aria-label=\"&lt;&amp;&gt;\" /></symbol>"
+ },
+ {
+  "name": "atribut-normalisasi",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" data-ws=\"a\nb\tc\r\nd   e\"><g class=\"  x  y  \"/></svg>",
+  "symbol": "<symbol data-ws=\"a b c d   e\" id=\"icon-atribut-normalisasi\" stroke=\"none\"><g class=\"  x  y  \" /></symbol>"
+ },
+ {
+  "name": "teks-tail",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\">\n  lead\n  <g>in<rect/>tail1</g>tail2 &amp; more\n  <circle r=\"1\"/>\n</svg>",
+  "symbol": "<symbol id=\"icon-teks-tail\" stroke=\"none\">\n  lead\n  <g>in<rect />tail1</g>tail2 &amp; more\n  <circle r=\"1\" />\n</symbol>"
+ },
+ {
+  "name": "cdata",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><style><![CDATA[.a > .b { fill: red; } x < y & z]]></style>after<![CDATA[]]>end</svg>",
+  "symbol": "<symbol id=\"icon-cdata\" stroke=\"none\"><style>.a &gt; .b { fill: red; } x &lt; y &amp; z</style>afterend</symbol>"
+ },
+ {
+  "name": "komentar-pi",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><!-- c1 -->a<!-- c2 -->b<g>x<!--c3-->y<?pi data?>z</g><!--c4-->t<?pi2?>u</svg>",
+  "symbol": "<symbol id=\"icon-komentar-pi\" stroke=\"none\">ab<g>xyz</g>tu</symbol>"
+ },
+ {
+  "name": "entitas",
+  "svg": "<!DOCTYPE svg [<!ENTITY ent \"E&#38;#38;F\"><!ENTITY two \"dua\">]><svg xmlns=\"http://www.w3.org/2000/svg\" data-e=\"&two;\">&ent; &#x263A; &#65; &two;<text>&ent;</text></svg>",
+  "symbol": "<symbol data-e=\"dua\" id=\"icon-entitas\" stroke=\"none\">E&amp;F ☺ A dua<text>E&amp;F</text></symbol>"
+ },
+ {
+  "name": "deklarasi-xml",
+  "svg": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\"><rect/></svg>",
+  "symbol": "<symbol viewBox=\"0 0 1 1\" id=\"icon-deklarasi-xml\" stroke=\"none\"><rect /></symbol>"
+ },
+ {
+  "name": "crlf",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"\r\n  viewBox=\"0 0 2 2\">\r\n  <rect\r\n    x=\"1\"/>\r\n</svg>\r\n",
+  "symbol": "<symbol viewBox=\"0 0 2 2\" id=\"icon-crlf\" stroke=\"none\">\n  <rect x=\"1\" />\n</symbol>"
+ },
+ {
+  "name": "namespace-lain",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:foo=\"urn:foo\" xmlns:bar=\"urn:bar\" foo:a=\"1\" bar:b=\"2\" foo:c=\"3\"><foo:el foo:d=\"4\" bar:e=\"5\"/><g xml:space=\"preserve\" xml:lang=\"id\"> </g></svg>",
+  "symbol": "<symbol xmlns:ns0=\"urn:foo\" xmlns:ns1=\"urn:bar\" ns0:a=\"1\" ns1:b=\"2\" ns0:c=\"3\" id=\"icon-namespace-lain\" stroke=\"none\"><el ns0:d=\"4\" ns1:e=\"5\" /><g xml:space=\"preserve\" xml:lang=\"id\"> </g></symbol>"
+ },
+ {
+  "name": "namespace-terkenal",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:h=\"http://www.w3.org/1999/xhtml\" xmlns:r=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" xmlns:z=\"urn:z\" z:q=\"0\" h:a=\"1\"><foreignObject><h:div h:class=\"x\" r:about=\"y\">t</h:div><div xmlns=\"http://www.w3.org/1999/xhtml\" style=\"c\">u</div></foreignObject></svg>",
+  "symbol": "<symbol xmlns:html=\"http://www.w3.org/1999/xhtml\" xmlns:ns0=\"urn:z\" xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" ns0:q=\"0\" html:a=\"1\" id=\"icon-namespace-terkenal\" stroke=\"none\"><foreignObject><div html:class=\"x\" rdf:about=\"y\">t</div><div style=\"c\">u</div></foreignObject></symbol>"
+ },
+ {
+  "name": "id-tengah",
+  "svg": "<svg viewBox=\"0 0 3 3\" id=\"tengah\" xmlns=\"http://www.w3.org/2000/svg\" height=\"3\" fill=\"red\" stroke=\"blue\"><path d=\"M0\"/></svg>",
+  "symbol": "<symbol viewBox=\"0 0 3 3\" fill=\"red\" stroke=\"blue\" id=\"icon-id-tengah\"><path d=\"M0\" /></symbol>"
+ },
+ {
+  "name": "stroke-namespace",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:s=\"urn:s\" s:stroke=\"x\" s:id=\"y\"/>",
+  "symbol": "<symbol xmlns:ns0=\"urn:s\" ns0:stroke=\"x\" ns0:id=\"y\" id=\"icon-stroke-namespace\" stroke=\"none\" />"
+ },
+ {
+  "name": "unicode",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" aria-label=\"ü ☺ 日本\"><title>日本語 – ok</title></svg>",
+  "symbol": "<symbol aria-label=\"ü ☺ 日本\" id=\"icon-unicode\" stroke=\"none\"><title>日本語 – ok</title></symbol>"
+ },
+ {
+  "name": "tanpa-namespace",
+  "svg": "<svg viewBox=\"0 0 1 1\"><g><rect/></g></svg>",
+  "symbol": "<symbol viewBox=\"0 0 1 1\" id=\"icon-tanpa-namespace\" stroke=\"none\"><g><rect /></g></symbol>"
+ },
+ {
+  "name": "akar-bukan-svg",
+  "svg": "<g xmlns=\"http://www.w3.org/2000/svg\"><rect/></g>",
+  "symbol": "<symbol id=\"icon-akar-bukan-svg\" stroke=\"none\"><rect /></symbol>"
+ },
+ {
+  "name": "prefix-tak-terikat",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><x:rect/></svg>",
+  "error": "ParseError"
+ },
+ {
+  "name": "entitas-tak-dikenal",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\">&nbsp;</svg>",
+  "error": "ParseError"
+ },
+ {
+  "name": "atribut-ganda",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" a=\"1\" a=\"2\"/>",
+  "error": "ParseError"
+ },
+ {
+  "name": "bukan-xml",
+  "svg": "bukan svg",
+  "error": "ParseError"
+ },
+ {
+  "name": "spasi-sebelum-tutup",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" ><rect / ><g\n/></svg >",
+  "error": "ParseError"
+ },
+ {
+  "name": "gt-dalam-atribut",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" d=\"a>b\" e='c\"d'>&gt;]]&gt;</svg>",
+  "symbol": "<symbol d=\"a&gt;b\" e=\"c&quot;d\" id=\"icon-gt-dalam-atribut\" stroke=\"none\">&gt;]]&gt;</symbol>"
+ },
+ {
+  "name": "doctype-publik",
+  "svg": "<?xml version=\"1.0\" standalone=\"no\"?>\n<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\">\n<svg xmlns=\"http://www.w3.org/2000/svg\" version=\"1.1\"><rect/></svg>",
+  "symbol": "<symbol version=\"1.1\" id=\"icon-doctype-publik\" stroke=\"none\"><rect /></symbol>"
+ },
+ {
+  "name": "komentar-luar",
+  "svg": "<!-- dibuat alat --><svg xmlns=\"http://www.w3.org/2000/svg\"><g/></svg>\n<!-- akhir -->\n",
+  "symbol": "<symbol id=\"icon-komentar-luar\" stroke=\"none\"><g /></symbol>"
+ },
+ {
+  "name": "tail-akar-dibuang",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><g/>  </svg>   ",
+  "symbol": "<symbol id=\"icon-tail-akar-dibuang\" stroke=\"none\"><g />  </symbol>"
+ },
+ {
+  "name": "atribut-kosong",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"\" stroke=\"\"><g fill=\"\"/></svg>",
+  "symbol": "<symbol class=\"\" stroke=\"\" id=\"icon-atribut-kosong\"><g fill=\"\" /></symbol>"
+ },
+ {
+  "name": "elemen-bersarang",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><g><g><g id=\"dalam\"><text x=\"0\">a<tspan>b</tspan>c</text></g></g></g></svg>",
+  "symbol": "<symbol id=\"icon-elemen-bersarang\" stroke=\"none\"><g><g><g id=\"dalam\"><text x=\"0\">a<tspan>b</tspan>c</text></g></g></g></symbol>"
+ },
+ {
+  "name": "entitas-amp",
+  "svg": "<!DOCTYPE svg [<!ENTITY a \"x&amp;y\">]><svg xmlns=\"http://www.w3.org/2000/svg\">&a;<g t=\"&a;\"/></svg>",
+  "symbol": "<symbol id=\"icon-entitas-amp\" stroke=\"none\">x&amp;y<g t=\"x&amp;y\" /></symbol>"
+ },
+ {
+  "name": "entitas-charref-tunggal",
+  "svg": "<!DOCTYPE svg [<!ENTITY c \"x&#38;y\">]><svg xmlns=\"http://www.w3.org/2000/svg\">&c;</svg>",
+  "error": "ParseError"
+ },
+ {
+  "name": "entitas-markup",
+  "svg": "<!DOCTYPE svg [<!ENTITY m \"<g a='1'>t</g>u\">]><svg xmlns=\"http://www.w3.org/2000/svg\">s&m;v</svg>",
+  "symbol": "<symbol id=\"icon-entitas-markup\" stroke=\"none\">s<g a=\"1\">t</g>uv</symbol>"
+ },
+ {
+  "name": "entitas-bersarang",
+  "svg": "<!DOCTYPE svg [<!ENTITY a \"A\"><!ENTITY b \"&a;B\">]><svg xmlns=\"http://www.w3.org/2000/svg\" t=\"&b;\">&b;</svg>",
+  "symbol": "<symbol t=\"AB\" id=\"icon-entitas-bersarang\" stroke=\"none\">AB</symbol>"
+ },
+ {
+  "name": "entitas-lt-ganda",
+  "svg": "<!DOCTYPE svg [<!ENTITY l \"&#38;#60;\">]><svg xmlns=\"http://www.w3.org/2000/svg\">&l;</svg>",
+  "symbol": "<symbol id=\"icon-entitas-lt-ganda\" stroke=\"none\">&lt;</symbol>"
+ },
+ {
+  "name": "entitas-kutip",
+  "svg": "<!DOCTYPE svg [<!ENTITY q \"a&#34;b\"><!ENTITY r 'c&#39;d'>]><svg xmlns=\"http://www.w3.org/2000/svg\" t=\"&q;\" u='&r;'>&q;&r;</svg>",
+  "symbol": "<symbol t=\"a&quot;b\" u=\"c'd\" id=\"icon-entitas-kutip\" stroke=\"none\">a\"bc'd</symbol>"
+ },
+ {
+  "name": "entitas-persen",
+  "svg": "<!DOCTYPE svg [<!ENTITY p \"5&#37;\">]><svg xmlns=\"http://www.w3.org/2000/svg\">&p;</svg>",
+  "symbol": "<symbol id=\"icon-entitas-persen\" stroke=\"none\">5%</symbol>"
+ },
+ {
+  "name": "entitas-markup-charref",
+  "svg": "<!DOCTYPE svg [<!ENTITY m \"&#60;g a='1'/>&#x41;\">]><svg xmlns=\"http://www.w3.org/2000/svg\">&m;</svg>",
+  "symbol": "<symbol id=\"icon-entitas-markup-charref\" stroke=\"none\"><g a=\"1\" />A</symbol>"
+ },
+ {
+  "name": "dtd-campuran",
+  "svg": "<?xml version=\"1.0\"?><!-- awal --><!DOCTYPE svg SYSTEM \"x[y].dtd\" [<!-- <!ENTITY z \"&#38;#38;\"> --><?pi [x]?><!ATTLIST svg a CDATA \"&#38;\"><!ELEMENT g ANY><!ENTITY e \"&#38;#38;\">]><svg xmlns=\"http://www.w3.org/2000/svg\">&e;</svg>",
+  "symbol": "<symbol a=\"&amp;\" id=\"icon-dtd-campuran\" stroke=\"none\">&amp;</symbol>"
+ },
+ {
+  "name": "entitas-tak-dirujuk",
+  "svg": "<!DOCTYPE svg [<!ENTITY e \"x&#38;y\">]><svg xmlns=\"http://www.w3.org/2000/svg\">t</svg>",
+  "symbol": "<symbol id=\"icon-entitas-tak-dirujuk\" stroke=\"none\">t</symbol>"
+ },
+ {
+  "name": "entitas-di-atribut-lt",
+  "svg": "<!DOCTYPE svg [<!ENTITY l \"&#38;#60;\">]><svg xmlns=\"http://www.w3.org/2000/svg\" t=\"&l;\"/>",
+  "symbol": "<symbol t=\"&lt;\" id=\"icon-entitas-di-atribut-lt\" stroke=\"none\" />"
+ }
+]

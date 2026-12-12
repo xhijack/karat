@@ -262,6 +262,7 @@ impl ControllerRegistry {
         // Controller File `Ported` (M4-D18, S10).
         reg.port("File", Arc::new(crate::file::FileController));
         crate::doc_events::register(&mut reg);
+        crate::notification_settings::register(&mut reg);
         crate::desk_widgets::register(&mut reg);
         reg
     }

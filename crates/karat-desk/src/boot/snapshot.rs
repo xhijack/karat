@@ -5,9 +5,7 @@
 //!   serta sha256 bagian `__messages` `data/boot-guard.sql` (jumlah baris Translation bahasa `en`);
 //! - `print_css` (STUB S-BOOT-16, `boot.py:load_print_css` -> `printview.py:get_print_style`): `versions` sama,
 //!   sha256 bagian `print_css` (singles Print Settings, baris Print Style beserta MD5 `css`), dan sha256 source
-//!   template `frappe/templates/styles/standard.css` app yang dilayani Karat;
-//! - `custom_icons` (STUB S-BOOT-22, `custom_icon.py:get_symbols`; fixture v4 G1): `versions` sama dan sha256 bagian
-//!   `custom_icons` (baris Custom Icon, MD5 `svg`); dipakai `boot::get_bootinfo` hanya bila tabel Custom Icon berisi.
+//!   template `frappe/templates/styles/standard.css` app yang dilayani Karat.
 //!
 //! Guard dihitung ulang setiap boot segar (tanpa cache per proses), jadi keadaan yang berbeda dari rekaman langsung
 //! D-4 dan keadaan yang kembali sama langsung lolos (temuan review DOC-2, BOOT-1). Boot dari cache `bootinfo` tidak
@@ -40,7 +38,7 @@ pub struct KeyGuard {
 }
 
 /// Key rekaman ber-guard, dalam urutan rekam.
-pub const GUARDS: [KeyGuard; 3] = [
+pub const GUARDS: [KeyGuard; 2] = [
     // STUB S-BOOT-14
     KeyGuard {
         key: "__messages",
@@ -54,13 +52,6 @@ pub const GUARDS: [KeyGuard; 3] = [
         stub: "S-BOOT-16",
         lang: false,
         sources: &[("frappe", "templates/styles/standard.css")],
-    },
-    // STUB S-BOOT-22
-    KeyGuard {
-        key: "custom_icons",
-        stub: "S-BOOT-22",
-        lang: false,
-        sources: &[],
     },
 ];
 
@@ -269,10 +260,7 @@ mod tests {
         assert_eq!(snap.lang, "en");
         // Urutan key rekaman = urutan rekam `scripts/record-boot.sh`; hanya key ber-guard dan pembanding.
         let order: Vec<&str> = snap.keys.keys().map(String::as_str).collect();
-        assert_eq!(
-            order,
-            ["__messages", "timezone_info", "print_css", "custom_icons"]
-        );
+        assert_eq!(order, ["__messages", "timezone_info", "print_css"]);
         for g in &GUARDS {
             let sha = snap.guards[g.key].as_str().unwrap();
             assert_eq!(sha.len(), 64, "{}", g.key);
@@ -300,9 +288,9 @@ mod tests {
     fn rekaman_rusak_ditolak() {
         let base = serde_json::json!({
             "user": "Administrator", "versions": {}, "lang": "en", "time_zone": null,
-            "guards": {"__messages": "a", "print_css": "b", "custom_icons": "c"},
+            "guards": {"__messages": "a", "print_css": "b"},
             "sources": {"frappe/templates/styles/standard.css": "d"},
-            "keys": {"__messages": {}, "print_css": "", "custom_icons": []},
+            "keys": {"__messages": {}, "print_css": ""},
         });
         assert!(parse(&base.to_string()).is_ok());
         for (path, field) in [
