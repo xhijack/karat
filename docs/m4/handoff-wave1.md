@@ -390,10 +390,14 @@ G12 wajib hijau di G4.
   `FORCE`, DB lama v3 tidak dipulihkan.
 - Uji DB dan golden membaca data v4. Bila golden oracle perlu direkam ulang, pakai DB oracle yang baru dipulihkan
   (jendela gerbang), bukan oracle hidup yang sudah ditulisi agen lain.
-- Counter dasar oracle (dijaga `difftest.sh` dan `global-setup.ts`):
+- Counter dasar oracle (dijaga `difftest.sh` lewat `karat-difftest counters` dan `global-setup.ts`):
   - `tabSeries` `''` 12, `KT-` 2, `KT-SER-2026-` 3, `KTS-` 7;
   - DNR `kt-rule-naming` 0 dan `kt4-dnr-*` 0;
   - Dashboard Settings 0.
+  - *Koreksi G1-fix (review G1 B-4)*: sampai `guard.rs` G1-fix, `difftest.sh` hanya menjaga `tabSeries`, DNR, dan
+    sequence; Dashboard Settings hanya dijaga `global-setup.ts`. Sejak G1-fix `counters` juga merekam jenis `rows`:
+    jumlah baris Dashboard Settings (0), Notification Settings `user_nosettings` (0), dan `MAX(last_synced_on)`
+    Dashboard Chart (oracle hidup 12 Desember 2026: `2026-03-06 12:38:48.424157`).
 - `user_nosettings` hanya dipakai di `isolation: reset` atau jendela gerbang (M4-D4 g).
 - `fixtures/files.tar` kini ada, jadi `isolation: reset` dan `karat-env.sh` memulihkan 6 berkas site.
 - Berkas sisa di oracle hidup hanya hilang saat pemulihan gerbang, dan selama itu mengubah nama berkas unggahan

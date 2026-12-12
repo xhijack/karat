@@ -202,8 +202,10 @@ enum Cmd {
     Dbdiff(DbdiffArgs),
     /// Uji naming serentak (H9, M3-D13): N insert bersamaan ke satu kunci seri, periksa nama dan `tabSeries`.
     Parallel(ParallelArgs),
-    /// Penjaga counter oracle (M4-D21 c): rekam `tabSeries`, counter Document Naming Rule, dan sequence
-    /// autoincrement DB `--oracle-db` (`--out`), atau bandingkan dengan rekaman (`--compare`; berbeda = exit 1).
+    /// Penjaga counter oracle (M4-D21 c): rekam `tabSeries`, counter Document Naming Rule, sequence
+    /// autoincrement, dan jejak baris terlarang M4-D4 b/g (Dashboard Settings, Notification Settings
+    /// `user_nosettings`, `last_synced_on` Dashboard Chart) DB `--oracle-db` (`--out`), atau bandingkan dengan
+    /// rekaman (`--compare`; berbeda = exit 1).
     Counters(CountersArgs),
     /// Bangkitkan daftar tolak DocType ber-counter (M4-D21 d) dari DB hasil snapshot (`--db`, bawaan DB Karat).
     CounterDoctypes(CounterDoctypesArgs),

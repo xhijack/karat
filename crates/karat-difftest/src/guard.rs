@@ -202,6 +202,31 @@ fn window_desc(lock: &Path) -> String {
 pub const KIND_SERIES: &str = "tabSeries";
 pub const KIND_DNR: &str = "Document Naming Rule";
 pub const KIND_SEQUENCE: &str = "sequence";
+/// Baris jejak tulis oracle hidup yang dilarang M4-D4 (b, g), bukan counter penamaan (review G1 B-4).
+pub const KIND_ROWS: &str = "rows";
+
+/// Kueri baris jejak [`KIND_ROWS`]: `(nama kunci, SQL satu nilai)`. Semua hanya `SELECT`.
+/// - `Dashboard Settings`: jumlah baris (dasar 0). `desk/desktop.py: get_desktop_page` ->
+///   `dashboard_settings.py: create_dashboard_settings` menyisipkan baris saat workspace ber-chart dibuka.
+/// - `Notification Settings user_nosettings`: ada/tidaknya baris user tanpa Notification Settings (dasar 0;
+///   `GET /desk` pertamanya menulis dan meng-commit baris itu, M4-D4 g).
+/// - `Dashboard Chart last_synced_on`: nilai terbesar; `dashboard_chart.py: get` (lewat `dashboard_chart.get`)
+///   menulis `last_synced_on` saat chart dihitung ulang.
+const ROW_PROBES: &[(&str, &str)] = &[
+    (
+        "Dashboard Settings (jumlah baris)",
+        "SELECT CAST(COUNT(*) AS CHAR) FROM `tabDashboard Settings`",
+    ),
+    (
+        "Notification Settings user_nosettings@example.com (jumlah baris)",
+        "SELECT CAST(COUNT(*) AS CHAR) FROM `tabNotification Settings` \
+         WHERE `name` = 'user_nosettings@example.com'",
+    ),
+    (
+        "Dashboard Chart last_synced_on (maks)",
+        "SELECT CAST(MAX(`last_synced_on`) AS CHAR) FROM `tabDashboard Chart`",
+    ),
+];
 
 /// Snapshot counter oracle: `(jenis, nama) -> nilai`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -310,6 +335,16 @@ pub async fn read_counters(conn: &mut MySqlConnection) -> Result<Counters, Guard
         .map_err(DbError::from)?;
         entries.insert(
             (KIND_SEQUENCE.to_owned(), seq),
+            v.unwrap_or_else(|| "NULL".into()),
+        );
+    }
+    for (name, sql) in ROW_PROBES {
+        let v: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(*sql))
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(DbError::from)?;
+        entries.insert(
+            (KIND_ROWS.to_owned(), (*name).to_owned()),
             v.unwrap_or_else(|| "NULL".into()),
         );
     }
@@ -1007,6 +1042,52 @@ steps:
             ]
         );
         assert!(Counters::parse("a\tb\n").is_err());
+    }
+
+    /// Review G1 B-4: jejak tulis yang dilarang M4-D4 (Dashboard Settings, Notification Settings `user_nosettings`,
+    /// `last_synced_on` Dashboard Chart) ikut snapshot dan terdeteksi sebagai pergeseran.
+    #[test]
+    fn jejak_baris_terlarang_ikut_pergeseran() {
+        let names: Vec<&str> = ROW_PROBES.iter().map(|(n, _)| *n).collect();
+        assert_eq!(
+            names,
+            [
+                "Dashboard Settings (jumlah baris)",
+                "Notification Settings user_nosettings@example.com (jumlah baris)",
+                "Dashboard Chart last_synced_on (maks)",
+            ]
+        );
+        assert!(
+            ROW_PROBES
+                .iter()
+                .all(|(_, sql)| sql.starts_with("SELECT ") && !sql.contains(';'))
+        );
+        let mut a = Counters::default();
+        for (n, v) in [
+            (names[0], "0"),
+            (names[1], "0"),
+            (names[2], "2026-12-11 07:00:00.000000"),
+        ] {
+            a.entries.insert((KIND_ROWS.into(), n.into()), v.into());
+        }
+        assert_eq!(Counters::parse(&a.render()).unwrap(), a);
+        let mut b = a.clone();
+        b.entries
+            .insert((KIND_ROWS.into(), names[0].into()), "1".into());
+        b.entries
+            .insert((KIND_ROWS.into(), names[1].into()), "1".into());
+        b.entries.insert(
+            (KIND_ROWS.into(), names[2].into()),
+            "2026-12-12 09:00:00.000000".into(),
+        );
+        assert_eq!(
+            counter_drift(&a, &b),
+            [
+                "rows `Dashboard Chart last_synced_on (maks)`: 2026-12-11 07:00:00.000000 -> 2026-12-12 09:00:00.000000",
+                "rows `Dashboard Settings (jumlah baris)`: 0 -> 1",
+                "rows `Notification Settings user_nosettings@example.com (jumlah baris)`: 0 -> 1",
+            ]
+        );
     }
 
     #[test]

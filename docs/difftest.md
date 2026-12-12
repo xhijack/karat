@@ -47,7 +47,7 @@ Subperintah tambahan M4 (tahap S3, M4-D21; lihat "Oracle hidup bersama (M4)"):
 
 | Subperintah | Arti |
 | --- | --- |
-| `karat-difftest counters --out FILE` / `--compare FILE` | Rekam / bandingkan counter oracle (`tabSeries.current`, `counter` Document Naming Rule, `next_not_cached_value` sequence autoincrement) dari `--oracle-db`. Berbeda (nilai berubah, kunci hilang, kunci seri baru) = exit 1 "counter oracle bergeser" |
+| `karat-difftest counters --out FILE` / `--compare FILE` | Rekam / bandingkan counter oracle (`tabSeries.current`, `counter` Document Naming Rule, `next_not_cached_value` sequence autoincrement) dan jejak baris terlarang M4-D4 b/g (jenis `rows`: jumlah baris `tabDashboard Settings`, ada/tidaknya Notification Settings `user_nosettings@example.com`, `MAX(last_synced_on)` Dashboard Chart; review G1 B-4) dari `--oracle-db`. Berbeda (nilai berubah, kunci hilang, kunci seri baru) = exit 1 "counter oracle bergeser" |
 | `karat-difftest counter-doctypes [--db URL] [--check]` | Bangkitkan daftar tolak `crates/karat-difftest/data/counter-doctypes.txt` dari DB hasil snapshot (bawaan DB Karat `--karat-sites`); `--check` gagal bila file ter-commit berbeda. Dibangkitkan ulang G1 setelah fixture v4 |
 
 Exit code: 0 semua skenario yang menentukan lulus, 1 ada yang gagal, 2 skenario tidak valid atau konfigurasi
@@ -625,7 +625,8 @@ Agen paralel M4 memakai oracle yang sama (docs/m4/plan.md M4-D4, M4-D21; tahap S
 - **Penjaga counter** (`scripts/difftest.sh`, M4-D21 c): bila oracle tidak dipulihkan run itu (`DIFFTEST_RESTORE=0`
   atau `karat`) dan oracle disentuh (oracle vs Karat, self-check oracle), `karat-difftest counters --out` merekam
   counter sebelum skenario dan `--compare` sesudahnya; bergeser = exit 1 dengan daftar entri (`tabSeries `KT-`: 2 ->
-  3`, `(baru) -> 1` untuk kunci seri baru). Pelanggaran dipulihkan hanya di jendela gerbang berikutnya.
+  3`, `(baru) -> 1` untuk kunci seri baru, `rows `Dashboard Settings (jumlah baris)`: 0 -> 1`). Pelanggaran dipulihkan
+  hanya di jendela gerbang berikutnya.
 - **Daftar tolak `--check`** (M4-D21 d): `crates/karat-difftest/data/counter-doctypes.txt` (dibangkitkan
   `counter-doctypes` dari DB snapshot: autoname `naming_series:`, `format:` ber-`#`, autoname ber-`#`,
   autoincrement, DocType ber-Document Naming Rule, Property Setter `autoname`, induk tabel anak ber-counter, dan
