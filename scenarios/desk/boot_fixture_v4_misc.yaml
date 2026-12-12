@@ -1,0 +1,51 @@
+# Boot Desk lengkap untuk user_perm2 (fixture v4; FR-DESK-2, FR-DESK-6, S6b N8): www/desk.py:get_context,
+# sessions.py:get, boot.py:get_bootinfo. Yang khas user ini: User Permission KT Submittable `KTS-00004` dan KT
+# Titled `kt-titled-1` (user.defaults, user_permissions), `block_modules` Website (allow_modules, page_info,
+# workspaces), `time_zone` Asia/Makassar (time_zone, timezone_info), Notification Settings bertimestamp tetap,
+# layer Custom Sidebar dan Dock sendiri. Key bagian M4 S-BOOT-22 yang kini dihitung dari DB juga ikut dibanding:
+# custom_icons (custom_icon.py:get_symbols/to_symbol, kt4-icon-plain dan kt4-icon-stroke), letter_heads
+# (get_letter_heads, kt4-letter-head lewat has_permission + get_list), web_form_request_forms
+# (web_form_request.py:get_request_forms_by_doctype, kt4-web-form), link_settings, home_page
+# (add_home_page, desktop:home_page = workspace bukan Page -> "desktop").
+#
+# Normalisasi boot sama dengan desk/boot_user_limited. Harness tidak mengenal password user_perm2, jadi login dan
+# logout eksplisit (token CSRF dari /desk). Hanya membaca selain sesi login dan token CSRF, aman di oracle hidup.
+name: desk/boot_fixture_v4_misc
+milestone: M4
+headers:
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+steps:
+  - name: login user_perm2
+    request:
+      method: POST
+      path: /api/method/login
+      headers: { Accept: application/json }
+      json: { usr: user_perm2@example.com, pwd: "Karat#Test1" }
+    expect_same: [status]
+    capture:
+      sid: { path: cookies.sid, secret: SIDPDMISC }
+
+  - name: /desk pertama setelah login (boot segar)
+    request:
+      method: GET
+      path: /desk
+      headers: { Cookie: "sid=${sid}" }
+    expect_same: [status, headers.content-type, headers.x-page-name, headers.x-from-cache, headers.cache-control, boot.$keys, boot.user.$keys, boot.sysdefaults.$keys, boot.docs.$len, boot.custom_icons, boot.letter_heads, boot.web_form_request_forms, boot.link_settings, boot.home_page, boot.notification_settings, boot.time_zone, boot]
+    unordered: &sets [boot.user.can_select, boot.user.can_create, boot.user.can_write, boot.user.can_read, boot.user.can_submit, boot.user.can_cancel, boot.user.can_delete, boot.user.can_get_report, boot.user.allow_modules, boot.user.all_read, boot.user.can_search, boot.user.in_create, boot.user.can_export, boot.user.can_import, boot.user.can_print, boot.user.can_email, boot.user.permitted_modules, boot.single_types, boot.desktop_icon_urls.frappe.subtle, boot.desktop_icon_urls.frappe.solid]
+    capture:
+      csrf: { path: raw, regex: 'frappe.csrf_token = "([0-9a-f]{56})"', secret: CSRFPDMISC }
+
+  - name: /desk kedua (dari cache bootinfo)
+    request:
+      method: GET
+      path: /desk
+      headers: { Cookie: "sid=${sid}" }
+    expect_same: [status, boot.$keys, boot]
+    unordered: *sets
+
+  - name: logout
+    request:
+      method: POST
+      path: /api/method/logout
+      headers: { Accept: application/json, Cookie: "sid=${sid}", X-Frappe-CSRF-Token: "${csrf}" }
+    expect_same: [status]

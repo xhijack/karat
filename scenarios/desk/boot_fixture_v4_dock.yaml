@@ -1,0 +1,46 @@
+# Dock dan app rail boot untuk user_perm2 (fixture v4; FR-DESK-6, S6b N8): boot.py:load_desktop_data ->
+# desk/doctype/dock (resolve_dock: Dock situs kt4-dock menyembunyikan Geo, Dock user_perm2 mengurutkan ulang),
+# app_rail_host (mounted apps), boot.py:get_app_data (add_to_apps_screen, frappe.permissions.check_app_permission),
+# studio_apps, desktop_icon_urls/desktop_icon_style/desktop_page, dan apps_data.
+#
+# Langkah kedua dari cache bootinfo. Login/logout eksplisit (harness tidak mengenal password user_perm2). Hanya
+# membaca selain sesi login dan token CSRF, aman di oracle hidup.
+name: desk/boot_fixture_v4_dock
+milestone: M4
+headers:
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+steps:
+  - name: login user_perm2
+    request:
+      method: POST
+      path: /api/method/login
+      headers: { Accept: application/json }
+      json: { usr: user_perm2@example.com, pwd: "Karat#Test1" }
+    expect_same: [status]
+    capture:
+      sid: { path: cookies.sid, secret: SIDPDDOCK }
+
+  - name: /desk dock dan app rail (boot segar)
+    request:
+      method: GET
+      path: /desk
+      headers: { Cookie: "sid=${sid}" }
+    expect_same: &keys [status, boot.dock, boot.app_rail_host, boot.app_data, boot.studio_apps, boot.apps_data, boot.desktop_icon_urls, boot.desktop_icon_style, boot.desktop_page]
+    unordered: &sets [boot.desktop_icon_urls.frappe.subtle, boot.desktop_icon_urls.frappe.solid]
+    capture:
+      csrf: { path: raw, regex: 'frappe.csrf_token = "([0-9a-f]{56})"', secret: CSRFPDDOCK }
+
+  - name: /desk dock dan app rail (dari cache bootinfo)
+    request:
+      method: GET
+      path: /desk
+      headers: { Cookie: "sid=${sid}" }
+    expect_same: *keys
+    unordered: *sets
+
+  - name: logout
+    request:
+      method: POST
+      path: /api/method/logout
+      headers: { Accept: application/json, Cookie: "sid=${sid}", X-Frappe-CSRF-Token: "${csrf}" }
+    expect_same: [status]

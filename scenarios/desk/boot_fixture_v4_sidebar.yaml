@@ -1,0 +1,62 @@
+# Navigasi sidebar boot untuk user_perm2 (fixture v4; FR-DESK-6, S6b N8): boot.py:load_desktop_data ->
+# desk/doctype/sidebar/sidebar.py:get_module_sidebars (Sidebar `KT Sidebar` 16 item, modul Karat Fixtures V4 tanpa
+# dokumen Sidebar = jalur terhitung), lapisan desk/doctype/custom_sidebar (layer situs kt4-layer: relabel KT
+# Simple dan sembunyikan ToDo; layer user_perm2: relabel, hidden, pindah, baris `added`), build_entity_module_map,
+# build_canonical_shells/home_shell, utils/modules.py:get_code_only_module_heirs, serta DeskViews
+# (page_info, allowed_reports, workspaces, dashboards) dengan `block_modules` Website.
+#
+# Route Desk berbeda (modul yang di-block, DocType yang di-relabel, workspace) memberi boot yang sama; yang
+# dibandingkan header halaman dan key navigasi. Login/logout eksplisit (harness tidak mengenal password user_perm2).
+# Hanya membaca selain sesi login dan token CSRF, aman di oracle hidup.
+name: desk/boot_fixture_v4_sidebar
+milestone: M4
+headers:
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+steps:
+  - name: login user_perm2
+    request:
+      method: POST
+      path: /api/method/login
+      headers: { Accept: application/json }
+      json: { usr: user_perm2@example.com, pwd: "Karat#Test1" }
+    expect_same: [status]
+    capture:
+      sid: { path: cookies.sid, secret: SIDPDSIDEBAR }
+
+  - name: /desk key navigasi sidebar
+    request:
+      method: GET
+      path: /desk
+      headers: { Cookie: "sid=${sid}" }
+    expect_same: [status, headers.x-page-name, boot.module_sidebars, boot.entity_module, boot.canonical_shell, boot.home_shell, boot.code_only_module_heirs, boot.module_app, boot.page_info, boot.allowed_reports, boot.workspaces, boot.dashboards, boot.user.allow_modules, boot.user.permitted_modules]
+    unordered: &sets [boot.user.allow_modules, boot.user.permitted_modules]
+    capture:
+      csrf: { path: raw, regex: 'frappe.csrf_token = "([0-9a-f]{56})"', secret: CSRFPDSIDEBAR }
+
+  - name: /desk/website (modul Website di-block)
+    request:
+      method: GET
+      path: /desk/website
+      headers: { Cookie: "sid=${sid}" }
+    expect_same: [status, headers.x-page-name, boot.module_sidebars, boot.canonical_shell, boot.home_shell]
+
+  - name: /desk/kt-simple (DocType yang di-relabel layer)
+    request:
+      method: GET
+      path: /desk/kt-simple
+      headers: { Cookie: "sid=${sid}" }
+    expect_same: [status, headers.x-page-name, boot.module_sidebars, boot.entity_module]
+
+  - name: /desk/todo (DocType yang disembunyikan layer situs)
+    request:
+      method: GET
+      path: /desk/todo
+      headers: { Cookie: "sid=${sid}" }
+    expect_same: [status, headers.x-page-name, boot.module_sidebars, boot.entity_module, boot.canonical_shell]
+
+  - name: logout
+    request:
+      method: POST
+      path: /api/method/logout
+      headers: { Accept: application/json, Cookie: "sid=${sid}", X-Frappe-CSRF-Token: "${csrf}" }
+    expect_same: [status]
