@@ -1,0 +1,123 @@
+# CORS (S-HTTP-13 dipecah, rencana M4 S14; FR-API-6 `/.well-known/`). Config oracle tanpa `allow_cors`, tetapi hook
+# `before_request` `frappe.integrations.oauth2.set_cors_for_privileged_requests` memasang `frappe.local.allow_cors = "*"`
+# untuk GET/OPTIONS ke `/.well-known/` yang membawa `Origin`, lalu `frappe/app.py:process_response` ->
+# `set_cors_headers` menulis `Access-Control-Allow-Credentials`, `Access-Control-Allow-Origin` (origin request),
+# `Vary: Origin`, dan untuk OPTIONS `Access-Control-Allow-Methods` (nilai `Access-Control-Request-Method`; tanpa header
+# itu werkzeug 3.1.9 `Headers.update` menulis `None`), `Access-Control-Allow-Headers` (bila diminta), serta
+# `Access-Control-Max-Age: 86400` (bukan `developer_mode`). Header juga dipasang pada 404 Werkzeug
+# (`/.well-known/security.txt` lewat http). Path lain tanpa `conf.allow_cors`, request tanpa `Origin`, dan POST ke
+# `/.well-known/` tanpa header CORS; endpoint OAuth `register_client` (OAuth Settings
+# `enable_dynamic_client_registration` = 1) dan `get_token` membaca `allowed_public_client_origins` yang kosong di
+# snapshot (`_set_allowed_cors` tidak memasang apa pun). Hanya membaca; tidak menulis dokumen.
+name: www/cors_well_known
+milestone: M4
+steps:
+  - name: GET security.txt lewat http ber-Origin, 404 Werkzeug dengan header CORS
+    request:
+      method: GET
+      path: /.well-known/security.txt
+      headers: { Origin: "http://contoh.test" }
+    expect_same:
+      - status
+      - raw
+      - headers.content-type
+      - headers.access-control-allow-credentials
+      - headers.access-control-allow-origin
+      - headers.vary
+      - headers.access-control-allow-methods
+      - headers.access-control-max-age
+      - headers.set-cookie
+
+  - name: OPTIONS preflight well-known dengan metode dan header diminta
+    request:
+      method: OPTIONS
+      path: /.well-known/openid-configuration
+      headers:
+        Origin: "http://contoh.test"
+        Access-Control-Request-Method: POST
+        Access-Control-Request-Headers: "x-frappe-csrf-token, content-type"
+    expect_same:
+      - status
+      - raw
+      - headers.content-type
+      - headers.access-control-allow-credentials
+      - headers.access-control-allow-origin
+      - headers.vary
+      - headers.access-control-allow-methods
+      - headers.access-control-allow-headers
+      - headers.access-control-max-age
+      - headers.set-cookie
+
+  - name: OPTIONS well-known tanpa Access-Control-Request-Method (werkzeug menulis None)
+    request:
+      method: OPTIONS
+      path: /.well-known/research-m4-s14-x
+      headers: { Origin: "http://contoh.test" }
+    expect_same:
+      - status
+      - raw
+      - headers.access-control-allow-credentials
+      - headers.access-control-allow-origin
+      - headers.vary
+      - headers.access-control-allow-methods
+      - headers.access-control-allow-headers
+      - headers.access-control-max-age
+
+  - name: OPTIONS well-known tanpa Origin, tanpa header CORS
+    request:
+      method: OPTIONS
+      path: /.well-known/research-m4-s14-x
+      headers: { Access-Control-Request-Method: GET }
+    expect_same:
+      - status
+      - raw
+      - headers.access-control-allow-origin
+      - headers.access-control-allow-methods
+      - headers.vary
+
+  - name: GET security.txt tanpa Origin, tanpa header CORS
+    request:
+      method: GET
+      path: /.well-known/security.txt
+    expect_same: [status, raw, headers.access-control-allow-origin, headers.access-control-allow-credentials, headers.vary]
+
+  - name: Origin kosong tidak dihitung
+    request:
+      method: OPTIONS
+      path: /.well-known/research-m4-s14-x
+      headers: { Origin: "" }
+    expect_same: [status, raw, headers.access-control-allow-origin, headers.vary]
+
+  - name: OPTIONS ke /api tanpa conf.allow_cors, tanpa header CORS
+    request:
+      method: OPTIONS
+      path: /api/method/ping
+      headers:
+        Origin: "http://contoh.test"
+        Access-Control-Request-Method: POST
+    expect_same: [status, raw, headers.access-control-allow-origin, headers.access-control-allow-methods, headers.vary]
+
+  - name: GET ping ber-Origin tanpa conf.allow_cors
+    request:
+      method: GET
+      path: /api/method/ping
+      headers: { Origin: "http://contoh.test" }
+    expect_same: [status, body, headers.access-control-allow-origin, headers.access-control-allow-credentials, headers.vary]
+
+  - name: OPTIONS register_client (dynamic registration aktif, allowed_public_client_origins kosong)
+    request:
+      method: OPTIONS
+      path: /api/method/frappe.integrations.oauth2.register_client
+      headers:
+        Origin: "http://contoh.test"
+        Access-Control-Request-Method: POST
+    expect_same: [status, raw, headers.access-control-allow-origin, headers.access-control-allow-methods, headers.vary]
+
+  - name: OPTIONS get_token (allowed_public_client_origins kosong)
+    request:
+      method: OPTIONS
+      path: /api/method/frappe.integrations.oauth2.get_token
+      headers:
+        Origin: "http://contoh.test"
+        Access-Control-Request-Method: POST
+    expect_same: [status, raw, headers.access-control-allow-origin, headers.access-control-allow-methods, headers.vary]

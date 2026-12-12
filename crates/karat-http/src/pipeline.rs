@@ -9,7 +9,8 @@
 //!    halaman Werkzeug.
 //! 5. Sukses: `sync_database` (commit untuk POST/PUT/DELETE/PATCH atau `flags.commit`, selain itu rollback),
 //!    lalu `SessionLayer::finish` dijadwalkan setelah respons.
-//! 6. `process_response`: Cache-Control default, `WWW-Authenticate`, header kustom, cookie.
+//! 6. `process_response`: Cache-Control default, `WWW-Authenticate`, header kustom, cookie, lalu header CORS
+//!    ([`crate::cors::set_cors_headers`]).
 //!
 //! [`SessionLayer::resume`]: crate::session::SessionLayer::resume
 
@@ -280,6 +281,8 @@ async fn respond(
 
     let oauth = oauth_resource_metadata(site, res.status()).await;
     process_response(Some(ctx), &mut res, oauth, state.clock.now_utc());
+    // `process_response` -> `set_cors_headers` (S-HTTP-13 CORS di-port, S14).
+    crate::cors::set_cors_headers(ctx, &mut res);
     if let Some(task) = after {
         crate::spawn_after_response(site_name, &ctx.user, task);
     }
@@ -406,15 +409,9 @@ async fn run(
     if method != "OPTIONS" {
         state.session.resume(ctx).await?;
     }
-    // Hook `before_request` frappe (`hooks.py`): `frappe.rate_limiter.apply` memasang `RateLimiter` bila
-    // `conf.rate_limit` truthy, menegakkan kuota waktu request per window di Redis (`TooManyRequestsError` 429), dan
-    // header `X-RateLimit-*` di respons (`app.py:process_response`).
-    if ctx.site.config.truthy("rate_limit") {
-        // STUB S-HTTP-13: rate limiter belum di-port; diabaikan berarti site dilayani tanpa batas (RULE-DOC-4).
-        return Err(ctx
-            .not_implemented("rate_limit (frappe.rate_limiter)")
-            .into());
-    }
+    // Hook `before_request` frappe (`hooks.py`, urutan: `recorder.record`, `monitor.start`, `rate_limiter.apply`,
+    // `oauth2.set_cors_for_privileged_requests`).
+    before_request(ctx).await?;
     state.session.validate_auth(ctx).await?;
 
     if method == "OPTIONS" {
@@ -453,6 +450,40 @@ async fn run(
     Err(Failure::Http(werkzeug::not_found(
         werkzeug::NOT_FOUND_DESCRIPTION,
     )))
+}
+
+/// Hook `before_request` frappe (`hooks.py:before_request`) yang dijalankan `init_request` untuk semua method:
+///
+/// - `frappe.monitor.start` (`conf.monitor`: log transaksi `monitor.json.log` dan header `X-Frappe-Request-Id`),
+///   `conf.enable_frappe_logger` (`app.py:log_request`, logger `frappe.web`), dan `conf.read_from_replica`
+///   (`setup_read_only_mode`, `frappe.read_only`: koneksi replika) belum di-port; truthy dijawab D-4 (S-HTTP-13,
+///   pengecualian biaya bernama U4b) karena diabaikan berarti header, log, dan pemisahan baca berbeda diam-diam.
+/// - `frappe.rate_limiter.apply` (`conf.rate_limit`: kuota waktu request per window di Redis,
+///   `TooManyRequestsError` 429, header `X-RateLimit-*`) belum di-port; truthy dijawab D-4 karena diabaikan berarti
+///   site dilayani tanpa batas (RULE-DOC-4; FR-AUTH-7 M5).
+/// - `oauth2.set_cors_for_privileged_requests`: [`crate::cors`].
+async fn before_request(ctx: &mut Ctx) -> FrappeResult<()> {
+    for (key, fitur) in [
+        (
+            "monitor",
+            "monitor (frappe.monitor: monitor.json.log, X-Frappe-Request-Id)",
+        ),
+        ("rate_limit", "rate_limit (frappe.rate_limiter)"),
+        (
+            "enable_frappe_logger",
+            "enable_frappe_logger (app.log_request, logger frappe.web)",
+        ),
+        (
+            "read_from_replica",
+            "read_from_replica (koneksi replika, frappe.read_only)",
+        ),
+    ] {
+        if ctx.site.config.truthy(key) {
+            // STUB S-HTTP-13: monitor, rate limiter, logger request, dan replika belum di-port.
+            return Err(ctx.not_implemented(fitur));
+        }
+    }
+    crate::cors::set_cors_for_privileged_requests(ctx).await
 }
 
 /// `request.max_content_length` (`frappe/app.py:init_request` 209-214). Path yang diawali
@@ -1161,6 +1192,29 @@ mod tests {
             let ctx = limit_ctx(path, conf.clone(), ss);
             assert_eq!(max_content_length(&ctx), want, "{path} {conf} {ss:?}");
         }
+    }
+
+    /// S-HTTP-13 (S14): `monitor`, `rate_limit`, `enable_frappe_logger`, dan `read_from_replica` truthy dijawab D-4
+    /// di `before_request`; nilai falsy (`0`, `""`, `[]`) dan config tanpa key itu lolos.
+    #[tokio::test]
+    async fn before_request_d4_per_key() {
+        for key in [
+            "monitor",
+            "rate_limit",
+            "enable_frappe_logger",
+            "read_from_replica",
+        ] {
+            let mut ctx = limit_ctx("/api/method/ping", json!({ key: 1 }), None);
+            let err = before_request(&mut ctx).await.unwrap_err();
+            assert_eq!(err.exc, ExcType::NotImplementedError, "{key}");
+            assert!(err.to_string().contains(key), "{key}: {err}");
+            for falsy in [json!(0), json!(""), json!([]), json!(null)] {
+                let mut ctx = limit_ctx("/api/method/ping", json!({ key: falsy }), None);
+                assert!(before_request(&mut ctx).await.is_ok(), "{key} {falsy}");
+            }
+        }
+        let mut ctx = limit_ctx("/api/method/ping", json!({}), None);
+        assert!(before_request(&mut ctx).await.is_ok());
     }
 
     fn echo<'a>(_ctx: &'a mut Ctx, args: crate::Args) -> BoxFuture<'a, crate::MethodResult> {

@@ -18,6 +18,7 @@ pub mod after_commit;
 pub mod api;
 pub mod bridge;
 pub mod builtin;
+pub mod cors;
 pub mod form;
 pub mod gunicorn;
 pub mod multipart;
