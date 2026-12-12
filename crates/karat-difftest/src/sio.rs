@@ -782,6 +782,8 @@ async fn observe(
     ctx: &SideCtx,
     pacing: Pacing,
 ) -> StepResult {
+    // Review G4 C-1: `forbid` juga berlaku untuk event fase subscribe (sejak ack CONNECT).
+    let connect_start = socket.event_count();
     for args in &step.subscribe {
         socket
             .emit(args)
@@ -833,9 +835,43 @@ async fn observe(
         .iter()
         .filter(|e| filter.keeps(e))
         .collect();
+    let early: Vec<&Received> = all
+        .get(connect_start..start)
+        .unwrap_or_default()
+        .iter()
+        .filter(|e| filter.keeps(e))
+        .collect();
+    check_forbidden_before_trigger(step, &early)?;
     check_arrivals(step, &kept)?;
     let events = kept.into_iter().map(Received::to_value).collect();
     Ok(RealtimeOutput { response, events })
+}
+
+/// `forbid` atas event yang lolos saringan di fase subscribe, antara ack CONNECT dan pemicu (review G4 C-1): event
+/// terlarang yang lahir dari subscribe itu sendiri (mis. `doc_viewers` dari `doc_open`/`doc_close`,
+/// `realtime/handlers.js:notify_subscribed_doc_users`) tidak pernah terlihat oleh jendela sesudah pemicu. Event fase ini
+/// tidak ikut dibandingkan antarsisi dan tidak memenuhi `require`.
+pub fn check_forbidden_before_trigger(
+    step: &RealtimeStep,
+    early: &[&Received],
+) -> Result<(), String> {
+    let forbidden: Vec<&str> = early
+        .iter()
+        .filter(|e| step.forbid.contains(&e.event))
+        .map(|e| e.event.as_str())
+        .collect();
+    if forbidden.is_empty() {
+        return Ok(());
+    }
+    let wire = early
+        .iter()
+        .map(|e| e.event.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(format!(
+        "realtime forbid: event terlarang [{}] tiba di fase subscribe sebelum pemicu (diterima: [{wire}])",
+        forbidden.join(", ")
+    ))
 }
 
 /// Asersi per sisi atas event yang lolos saringan (review G1 B-1): setiap nama `require` tiba paling sedikit sekali,

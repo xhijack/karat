@@ -256,7 +256,13 @@ diambil sebelum `db_check`, jadi `where` langkah yang sama boleh memakai tangkap
   skema (`--check` dan semua run). Langkah ber-`forbid` tidak berhenti dini sesudah `expect_events` terpenuhi
   (`sio::observe`), jadi event terlarang yang datang terlambat di dalam jendela tetap terdeteksi (uji
   `tests/sio_client.rs:forbid_menangkap_event_terlarang_yang_terlambat`); bila tiba, langkah FAIL di sisi itu dengan
-  pesan `realtime forbid: event terlarang [...]`, walau kedua sisi sama. Dipakai di delapan langkah daftar R2
+  pesan `realtime forbid: event terlarang [...]`, walau kedua sisi sama. Larangan juga berlaku untuk event fase
+  subscribe, sejak ack CONNECT sampai pemicu (review G4 C-1, `sio::check_forbidden_before_trigger`): `doc_viewers`
+  lahir dari `doc_open`/`doc_close` di `subscribe` (`realtime/handlers.js:notify_subscribed_doc_users`), jadi jendela
+  sesudah pemicu saja tidak pernah melihatnya; pesannya `realtime forbid: event terlarang [...] tiba di fase subscribe
+  sebelum pemicu` (uji `tests/sio_client.rs:forbid_menangkap_event_fase_subscribe`; mutasi skip-self
+  `karat-realtime/src/handlers.rs` menggagalkan `desk/limited/realtime_doc` #2/#4). Event fase subscribe tidak memenuhi
+  `require` dan tidak ikut dibandingkan antarsisi. Dipakai di delapan langkah daftar R2
   (`desk/realtime/doc_list_update` #1 dan #4, `if_owner_share` #2, `no_event` #5, `attachment_docinfo` #2,
   `desk/limited/realtime_doc` #2 dan #4, `desk/limited/realtime_list` #2), nilainya dari self-check oracle hidup.
   Perilaku socket (jeda antar-subscribe, ping/pong, cookie Guest): bagian klien socket.io (S4).
@@ -784,7 +790,8 @@ cookie sesi `as` (login runner dengan jar terpisah, logout sesudah langkah):
    berhenti dini bila semua `expect_events` sudah tiba dan selama `DIFFTEST_SIO_QUIET_MS` (bawaan 500; `0` = selalu
    tunggu penuh) tidak ada event cocok baru. Langkah ber-`forbid` tidak pernah berhenti dini (K-G3-7);
 5. asersi per sisi: setiap nama `require` sudah tiba, langkah `expect_none` tidak menerima event apa pun yang lolos
-   saringan, dan tidak ada nama `forbid` yang tiba (`sio::check_arrivals`); bila tidak, langkah gagal di sisi itu
+   saringan, dan tidak ada nama `forbid` yang tiba sejak ack CONNECT (`sio::check_forbidden_before_trigger` untuk fase
+   subscribe, `sio::check_arrivals` sesudah pemicu); bila tidak, langkah gagal di sisi itu
    dengan pesan `realtime require:`, `realtime expect_none:`, atau `realtime forbid:` (review G1 B-1, K-G3-7);
 6. socket ditutup (`41/<ns>,` lalu `1`).
 

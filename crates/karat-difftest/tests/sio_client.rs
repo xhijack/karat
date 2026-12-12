@@ -36,6 +36,9 @@ struct Mode {
     /// Tolak sekian CONNECT pertama dengan `44` "Unauthorized: TypeError: fetch failed" (galat transport loopback
     /// `authenticate.js` oracle, gladi resik G4).
     fetch_failed_connects: u32,
+    /// Jawab `doc_open` dengan `doc_viewers` (regresi "dont send update to self" `realtime/handlers.js:
+    /// notify_subscribed_doc_users`; review G4 C-1): event terlarang yang lahir di fase subscribe.
+    doc_viewers_on_open: bool,
 }
 
 #[derive(Default)]
@@ -250,6 +253,12 @@ fn immediate(shared: &Shared, req: &Req, mode: Mode) -> Option<(u16, String)> {
             let args: Vec<Value> = serde_json::from_str(rest).unwrap();
             match args.first().and_then(Value::as_str) {
                 Some("ping") => sess.outbox.push(format!("42{NS},[\"pong\"]")),
+                Some("doc_open") if mode.doc_viewers_on_open => {
+                    let docname = args.get(2).and_then(Value::as_str).unwrap_or("").to_owned();
+                    sess.outbox.push(format!(
+                        "42{NS},[\"doc_viewers\",{{\"doctype\":\"KT Simple\",\"docname\":\"{docname}\",\"users\":[\"x\"]}}]"
+                    ));
+                }
                 Some("doctype_subscribe") => {
                     let dt = args[1].as_str().unwrap().to_owned();
                     // Event yang tiba sebelum pemicu: harus dibuang klien.
@@ -362,6 +371,7 @@ const KARAT: Mode = Mode {
     late_dup_ms: None,
     late_event: None,
     fetch_failed_connects: 0,
+    doc_viewers_on_open: false,
 };
 
 #[tokio::test]
@@ -483,6 +493,7 @@ async fn ping_saat_menunggu_dibalas_dan_socket_tetap_hidup() {
         late_dup_ms: None,
         late_event: None,
         fetch_failed_connects: 0,
+        doc_viewers_on_open: false,
     };
     let (target, shared) = start(mode).await;
     let socket = Socket::connect(
@@ -684,6 +695,59 @@ async fn forbid_menangkap_event_terlarang_yang_terlambat() {
         err.starts_with("realtime forbid: event terlarang [doc_update]"),
         "{err}"
     );
+}
+
+/// Review G4 C-1: `forbid [doc_viewers]` dengan `doc_open` di `subscribe` (bentuk `desk/limited/realtime_doc` #2/#4).
+/// Server yang menjawab `doc_open` dengan `doc_viewers` (regresi skip-self) kini menggagalkan langkah walau event itu
+/// tiba sebelum pemicu; tanpa event itu langkah lulus dan `require` tetap dihitung dari event sesudah pemicu.
+#[tokio::test]
+async fn forbid_menangkap_event_fase_subscribe() {
+    let viewers_step = || {
+        let mut st = step(&["list_update", "doc_viewers"], &["e2e-1"], 600);
+        st.subscribe = vec![
+            vec![json!("doctype_subscribe"), json!("KT Simple")],
+            vec![json!("doc_open"), json!("KT Simple"), json!("e2e-1")],
+        ];
+        st.require = vec!["list_update".into()];
+        st.forbid = vec!["doc_viewers".into()];
+        st
+    };
+    let regress = Mode {
+        doc_viewers_on_open: true,
+        ..KARAT
+    };
+    let (target, shared) = start(regress).await;
+    let err = sio::run_step_with(&viewers_step(), &ctx(&target, Some("sid=abc")), fast())
+        .await
+        .unwrap_err();
+    assert!(
+        err.starts_with(
+            "realtime forbid: event terlarang [doc_viewers] tiba di fase subscribe sebelum pemicu"
+        ),
+        "{err}"
+    );
+    assert!(
+        shared
+            .lock()
+            .unwrap()
+            .sessions
+            .values()
+            .any(|s| s.posted.iter().any(|p| p.contains("\"doc_open\""))),
+        "doc_open dikirim"
+    );
+
+    // Tanpa regresi: lulus; `list_update` "sebelum" dari doctype_subscribe (fase subscribe) tidak dihitung `require`
+    // maupun dibandingkan.
+    let (target, _shared) = start(KARAT).await;
+    let out = sio::run_step_with(&viewers_step(), &ctx(&target, Some("sid=abc")), fast())
+        .await
+        .unwrap();
+    assert!(
+        out.events.iter().all(|e| e["data"]["user"] != "sebelum"),
+        "{:?}",
+        out.events
+    );
+    assert!(out.events.iter().any(|e| e["event"] == "list_update"));
 }
 
 /// Gladi resik G4: CONNECT oracle ditolak `Unauthorized: TypeError: fetch failed` (galat transport loopback

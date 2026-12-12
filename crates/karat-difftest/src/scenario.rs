@@ -210,7 +210,10 @@ pub struct RealtimeStep {
     /// (lolos saringan `expect_events`/`match`) di sisi mana pun selama `within_ms` penuh. Wajib bersama `require`
     /// (bagian positif), himpunan bagian `expect_events` bila daftar itu diisi, tidak beririsan dengan `require`, dan
     /// `within_ms` ≥ [`crate::sio::DEFAULT_QUIET_MS`] seperti `expect_none`. Langkah ber-`forbid` tidak berhenti dini
-    /// (`sio::observe`), jadi event terlarang yang datang terlambat di dalam jendela tetap terdeteksi.
+    /// (`sio::observe`), jadi event terlarang yang datang terlambat di dalam jendela tetap terdeteksi. Larangan diperiksa
+    /// sejak ack CONNECT (sebelum emit subscribe pertama), bukan hanya sesudah pemicu (review G4 C-1): event seperti
+    /// `doc_viewers` lahir dari `doc_open`/`doc_close` di fase subscribe (`realtime/handlers.js:
+    /// notify_subscribed_doc_users`). `require` dan perbandingan antarsisi tetap atas event sesudah pemicu.
     #[serde(default)]
     pub forbid: Vec<String>,
 }
