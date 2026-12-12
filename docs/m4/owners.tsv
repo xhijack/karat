@@ -106,6 +106,7 @@ S10	crates/karat-doc/src/flags.rs	hunk: hanya field `file` (state controller Fil
 S10	crates/karat-core/src/error.rs	hunk: hanya kelas exception berkas (MaxFileSizeReachedError, FolderNotEmpty, FileTypeNotAllowed, OSError, FileExistsError, binascii.Error); ditambah S10 dengan izin orchestrator
 S10	crates/karat-doc/tests/core_controllers.rs	hunk: hanya pin sidik jari File dan klaim event untuk DocType ber-init yang di-port; ditambah S10 dengan izin orchestrator
 S10	crates/karat-doc/src/guard.rs	hunk: hanya pengecualian File di check_global_search (File Ported disimpan tanpa antrean global search, S-DOC-08 diam); ditambah S10 dengan izin orchestrator
+S10	crates/karat-doc/tests/delete_db.rs	hunk: hanya uji lampiran tabFile saat hapus (S-DOC-17 remove_all, dulu attachments_d4); ditambah S10 dengan izin orchestrator
 
 # --- S12 Realtime (gelombang 2) ---
 S12	crates/karat-realtime/*	Cargo.toml: dependency baru hanya lewat ORCH
@@ -197,6 +198,7 @@ G1-fix	!crates/karat-doc/src/flags.rs	milik S10 (hunk field file)
 G1-fix	!crates/karat-core/src/error.rs	milik S10 (hunk kelas exception berkas)
 G1-fix	!crates/karat-doc/tests/core_controllers.rs	milik S10 (hunk File)
 G1-fix	!crates/karat-doc/src/guard.rs	milik S10 (hunk pengecualian File global search)
+G1-fix	!crates/karat-doc/tests/delete_db.rs	milik S10 (hunk uji lampiran)
 G1-fix	!crates/karat-desk/src/file_api.rs	milik S10
 G1-fix	!crates/karat-desk/src/rest/v1.rs	milik S10 (hunk cek splat)
 G1-fix	!crates/karat-desk/src/rest/v2.rs	milik S10 (hunk cek splat)
