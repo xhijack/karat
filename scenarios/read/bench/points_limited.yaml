@@ -1,9 +1,16 @@
 # Titik ukur NFR-2 sebagai user_limited (sesi, role KT User; docs/bench.md T4 dan T9): permission penuh di jalur list
 # dan getdoc. Upstream: `frappe/client.py:get_list` (`frappe/model/db_query.py` permission), `frappe/desk/form/load.py:
 # getdoc`.
+# `isolation: reset` (G4, gladi resik M4 `20261212T190627Z`): list tanpa `order_by` dikirim kedua sisi sebagai SQL yang
+# sama (`SELECT `name` FROM `tabKT Simple` LIMIT 20`, `frappe/client.py:get_list` tanpa urutan), jadi urutan barisnya
+# urutan indeks yang dipilih optimizer MariaDB (PRIMARY = `name`, atau indeks `creation`). Pilihan itu bergantung
+# statistik InnoDB yang dihitung ulang asinkron sesudah skenario lain menyisip KT Simple (`desk/savedocs_*`), sehingga
+# DB oracle dan DB Karat bisa berbeda rencana di saat yang sama (T6 gagal: Karat urut `name` dengan dokumen hash
+# `i...` di depan, oracle urut `creation`). Dari DB pristine kedua urutan sama untuk 20 baris pertama.
 name: read/bench/points_limited
 as: user_limited@example.com
 milestone: M4
+isolation: reset
 steps:
   - name: T4 list KT Simple user_limited
     request:

@@ -3,9 +3,16 @@
 # sama sebelum diukur. Upstream: `frappe/api/v1.py:document_list` -> `frappe/client.py:get_list` (T1, T2),
 # `frappe/desk/form/load.py:getdoc` (T7, T8; DocType KT tanpa track_seen/track_views, jadi tanpa tulisan),
 # `frappe/handler.py:ping` (T10), `frappe/auth.py:validate_auth` jalur token (T6).
+# `isolation: reset` (G4, gladi resik M4 `20261212T190627Z`): list tanpa `order_by` dikirim kedua sisi sebagai SQL yang
+# sama (`SELECT `name` FROM `tabKT Simple` LIMIT 20`, `frappe/client.py:get_list` tanpa urutan), jadi urutan barisnya
+# urutan indeks yang dipilih optimizer MariaDB (PRIMARY = `name`, atau indeks `creation`). Pilihan itu bergantung
+# statistik InnoDB yang dihitung ulang asinkron sesudah skenario lain menyisip KT Simple (`desk/savedocs_*`), sehingga
+# DB oracle dan DB Karat bisa berbeda rencana di saat yang sama (T6 gagal: Karat urut `name` dengan dokumen hash
+# `i...` di depan, oracle urut `creation`). Dari DB pristine kedua urutan sama untuk 20 baris pertama.
 name: read/bench/points
 as: Administrator
 milestone: M4
+isolation: reset
 steps:
   - name: T1 list KT Simple bawaan
     request:
