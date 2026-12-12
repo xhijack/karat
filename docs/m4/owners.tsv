@@ -97,6 +97,8 @@ S10	scenarios/write/lifecycle/review_shadow_attach_submit.yaml	K32 L1a-2
 S10	e2e/tests/desk-attach.spec.ts	@M4
 S10	docs/m4/handoff-s10.md
 S10	crates/karat-doc/src/controller.rs	hunk: hanya baris registrasi promosi di ControllerRegistry::builtin (plan bagian 9, M4-D18)
+S10	crates/karat-desk/src/rest/v1.rs	hunk: hanya cek splat form_dict di execute_doc_method (S-HTTP-03); ditambah S10 dengan izin orchestrator
+S10	crates/karat-desk/src/rest/v2.rs	hunk: hanya cek splat form_dict di doc_method (S-HTTP-03); ditambah S10 dengan izin orchestrator
 
 # --- S12 Realtime (gelombang 2) ---
 S12	crates/karat-realtime/*	Cargo.toml: dependency baru hanya lewat ORCH
