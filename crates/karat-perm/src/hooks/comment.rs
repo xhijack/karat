@@ -193,4 +193,102 @@ mod tests {
         assert!(query_conditions_hook(COMMENT_QUERY).is_some());
         assert!(query_conditions_hook(COMMENT_HAS_PERMISSION).is_none());
     }
+
+    /// Ctx DB pribadi (`KARAT_TEST_SITES`, site `karat.localhost` dari snapshot) dengan session user `user`.
+    async fn db_ctx(user: &str) -> Option<Ctx> {
+        let sites = std::env::var("KARAT_TEST_SITES").ok()?;
+        let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
+        let site = sites.get("karat.localhost").await.unwrap();
+        let ss = karat_db::singles::get_detached(&site, "System Settings")
+            .await
+            .unwrap();
+        let mut ctx = Ctx::new(
+            site,
+            karat_core::RequestHead::for_test("GET", "/api/method/x", &[]),
+            std::sync::Arc::new(karat_core::SystemClock),
+            ss,
+        );
+        let user_type = crate::roles::user_type(&mut ctx, user).await.unwrap();
+        ctx.set_user(user, user_type);
+        Some(ctx)
+    }
+
+    /// Probe `Comment` seperti dokumen yang dimuat: `name` dan rujukannya.
+    fn probe(name: &str, rdt: &str, rdn: &str) -> Document {
+        let mut d = Document::new("Comment");
+        d.set("name", name);
+        d.set("reference_doctype", rdt);
+        d.set("reference_name", rdn);
+        d
+    }
+
+    /// `comment.py:has_permission` (134-160) atas baris Comment sintetis di transaksi yang di-rollback, sebagai
+    /// user_perm (User Permission KT Simple `kt-simple-seed-1`): rujukan langsung, rantai Comment, rujukan hilang,
+    /// rantai berputar, rujukan kosong, ptype selain read, dan batas MAX_COMMENT_CHAIN_DEPTH (10 lompatan).
+    #[tokio::test]
+    async fn rantai_comment_db() {
+        let user = "user_perm@example.com";
+        let Some(mut ctx) = db_ctx(user).await else {
+            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            return;
+        };
+        let mut rows: Vec<(String, &str, String)> = vec![
+            ("s13-c-ok".into(), "KT Simple", "kt-simple-seed-1".into()),
+            ("s13-c-deny".into(), "KT Simple", "kt-simple-seed-2".into()),
+            ("s13-c-chain1".into(), "Comment", "s13-c-ok".into()),
+            ("s13-c-chain2".into(), "Comment", "s13-c-chain1".into()),
+            ("s13-c-chain-deny".into(), "Comment", "s13-c-deny".into()),
+            ("s13-c-missing".into(), "Comment", "s13-c-tidak-ada".into()),
+            ("s13-c-loop-a".into(), "Comment", "s13-c-loop-b".into()),
+            ("s13-c-loop-b".into(), "Comment", "s13-c-loop-a".into()),
+            ("s13-c-empty".into(), "Comment", String::new()),
+            ("s13-d-0".into(), "KT Simple", "kt-simple-seed-1".into()),
+        ];
+        for i in 1..=10 {
+            rows.push((format!("s13-d-{i}"), "Comment", format!("s13-d-{}", i - 1)));
+        }
+        for (name, rdt, rdn) in &rows {
+            karat_db::sql(
+                &mut ctx.db,
+                "INSERT INTO `tabComment` (`name`, `creation`, `modified`, `comment_type`, `reference_doctype`, \
+                 `reference_name`) VALUES (?, NOW(6), NOW(6), 'Info', ?, ?)",
+                &[
+                    Value::from(name.as_str()),
+                    Value::from(*rdt),
+                    Value::from(rdn.as_str()),
+                ],
+            )
+            .await
+            .unwrap();
+        }
+        let get = |name: &str| {
+            let (_, rdt, rdn) = rows.iter().find(|r| r.0 == name).unwrap();
+            probe(name, rdt, rdn)
+        };
+        for (name, want) in [
+            ("s13-c-ok", true),
+            ("s13-c-deny", false),
+            ("s13-c-chain2", true),
+            ("s13-c-chain-deny", false),
+            ("s13-c-missing", false),
+            ("s13-c-loop-a", false),
+            ("s13-c-empty", true),
+            ("s13-d-9", true),
+            ("s13-d-10", false),
+        ] {
+            let doc = get(name);
+            let got = comment_allows(&mut ctx, &doc, "read", user).await.unwrap();
+            assert_eq!(got, want, "{name}");
+        }
+        // ptype selain read tidak diperiksa; Comment tanpa rujukan boleh dibaca.
+        let deny = get("s13-c-deny");
+        assert!(
+            comment_allows(&mut ctx, &deny, "write", user)
+                .await
+                .unwrap()
+        );
+        let bare = probe("s13-c-bare", "", "");
+        assert!(comment_allows(&mut ctx, &bare, "read", user).await.unwrap());
+        ctx.db.rollback_and_chain().await.unwrap();
+    }
 }
