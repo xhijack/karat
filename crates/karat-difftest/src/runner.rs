@@ -4217,10 +4217,18 @@ steps:
 
     /// Insert gagal (`frappe.client.insert`) yang mencetak nama hash hanya di teks exception, dengan bagian acak huruf
     /// semua. Awalan: `None` = jam saat request ditangani (nama buatan request itu), `Some(p)` = awalan tetap.
-    fn mandatory_named(prefix: Option<String>, suffix: &'static str) -> Respond {
+    ///
+    /// Setiap request memakai bagian acak berikutnya dari `suffixes` (berputar), seperti
+    /// `frappe/model/naming.py:make_autoname` ("hash") yang mengacak ulang per dokumen. Bagian acak yang sama di dua
+    /// request berturut-turut membuat nama langkah 2 identik dengan nama langkah 1 bila keduanya jatuh di desidetik
+    /// yang sama di satu sisi saja, sehingga sisi itu memakai pemetaan langkah 1 dan sisi lain nama baru (flake G4-fix
+    /// isu terbuka 1, bukan perilaku oracle).
+    fn mandatory_named(prefix: Option<String>, suffixes: &'static [&'static str]) -> Respond {
+        let calls = Arc::new(AtomicU64::new(0));
         std::sync::Arc::new(move |_: &str, _: &str| {
             let p = prefix.clone().unwrap_or_else(|| ts_prefix(now_ds()));
-            let name = format!("{p}{suffix}");
+            let i = usize::try_from(calls.fetch_add(1, SeqCst)).unwrap() % suffixes.len();
+            let name = format!("{p}{}", suffixes[i]);
             let body = json!({"exception": format!("frappe.exceptions.MandatoryError: [KT Validate, {name}]: item"),
                               "exc_type": "MandatoryError"})
             .to_string();
@@ -4245,8 +4253,8 @@ steps:
         // K29 (G5-INT-2): nama yang dibuat selama request (awalan = jam saat itu) dikenali walau bagian acaknya huruf
         // semua di kedua sisi; `8e7d349` `write/validate/mandatory` langkah 8.
         let r = run_pair(
-            mandatory_named(None, "vcetbic"),
-            mandatory_named(None, "cksvobd"),
+            mandatory_named(None, &["vcetbic", "qhnkdpa"]),
+            mandatory_named(None, &["cksvobd", "tgmuelr"]),
             MANDATORY_TEXT,
             false,
         )
@@ -4265,8 +4273,8 @@ steps:
             .find(|p| p.bytes().all(|c| c.is_ascii_lowercase()))
             .unwrap();
         let r = run_pair(
-            mandatory_named(Some(far.clone()), "vcetbic"),
-            mandatory_named(Some(far), "cksvobd"),
+            mandatory_named(Some(far.clone()), &["vcetbic", "qhnkdpa"]),
+            mandatory_named(Some(far), &["cksvobd", "tgmuelr"]),
             MANDATORY_TEXT,
             false,
         )
