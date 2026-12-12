@@ -1,11 +1,11 @@
 # Serah terima S14: registri stub, pipeline, dan web block (gelombang 3)
 
-Tahap S14 rencana M4 (`docs/m4/plan.md` bagian 3.2 "S14"), port 18314, DB `karat_m4s14`. Mulai 12 Des 2026
-14:52Z (lihat bagian "Progres").
+Tahap S14 rencana M4 (`docs/m4/plan.md` bagian 3.2 "S14"), port 18314, DB `karat_m4s14`. Mulai 12 Des 2026 14:52 WIB
+(07:52Z).
 
 ## Progres
 
-Selesai dan di-commit:
+Selesai dan di-commit (semua lewat `scripts/commit-own.sh -s S14`, kecuali disebut lain):
 
 | Butir | Commit | Catatan |
 | --- | --- | --- |
@@ -13,9 +13,129 @@ Selesai dan di-commit:
 | Temuan review G2 C-5 (batas body `upload_file`) | `36bdcf5` | `pipeline.rs:max_content_length` |
 | H10 `stub_registry` aturan 7–9, `KARAT_STUB_REPORT` | `27a3979` | Tegas bila gerbang ≥ M4 |
 | Jangkar kolom "Dihapus di" 33 baris, kelas, pengecualian U4b, pembukaan registri, ADR 0003 | `d671709` | K-G1-6 diputuskan (bagian "Keputusan") |
-| `todo_registry` (M4-D23 a) | `2283d2b` | |
-| `owners.tsv` path skenario baru S14 | `11e7e95` (`-s ORCH`) | Izin orchestrator dalam tugas |
+| `todo_registry` (M4-D23 a) | `2283d2b` | Nol pelanggaran di HEAD |
+| `owners.tsv` path skenario baru S14 | `11e7e95` (`-s ORCH`) | Lihat "Isu terbuka" butir 1 |
 | S-HTTP-13 dipecah: CORS di-port, `monitor`/logger/replica D-4 | `519b1c1` | Skenario `www/cors_well_known` |
+| S-HTTP-08 di-port (`log_api_requests`), baris dihapus | `0eba7fe` | Tanpa skenario (tidak teramati HTTP/DB) |
+| Ekor S-MISC-01 (`ref_doctype` NULL) | `8cfc04a` | Uji DB Karat-only |
+| S-PERM-01: hook Notification Settings dan Event (`hooks/misc.rs`) | `a944763` | Skenario `read/perm/hooks_misc{,_admin}` |
 
-Belum (urutan kerja): S-HTTP-08 (`log_api_requests`), ekor S-MISC-01, hook S-PERM-01 Notification Settings dan
-Event, U4a (web block/footer dan top bar, S-WWW-02/04), G4 `d4_paths.rs`.
+Belum: U4a (web block/footer dan top bar, S-WWW-02/04; lihat bagian "U4a"), G4 `crates/karat-doc/tests/d4_paths.rs`.
+
+## Keputusan S14
+
+- **K-G1-6 (a) S-AUTH-14 vs S-DESK-05 (e)**: tidak digabung. Jalur ikon App Desktop
+  (`nav/desktop_icons.rs:get_desktop_icons`, `AppPermission::Unported`) tetap di S-DESK-05 (e), dengan jangkar "Saat app"
+  D-12 yang sama; S-AUTH-14 (jalur `karat-auth/src/apps.rs:app_permission`, hook login, `auth_hooks`) berjangkar M6
+  `SPEC.md:383` dan D-12, dan sel Perilaku-nya merujuk S-DESK-05 (e). Alasan: titik kodenya berbeda (auth vs ikon
+  Desk), `desktop_icons.rs` bukan path S14, dan kedua baris kini berjangkar setara, jadi penggabungan tidak mengubah
+  acceptance.
+- **K-G1-6 (b) kelas S-DOC-18**: `D-4+diam` (cabang `queue_in_background` menjawab D-4; lock tidak diperiksa tetap
+  diam). S-MISC-05 juga dikoreksi ke `D-4+diam` (pola tanggal Babel locale lain dan direktif strftime lain D-4);
+  ditemukan aturan 8 baru.
+- **S-HTTP-23**: M7 hardening `SPEC.md:577`, jangkar sama dengan S-BOOT-30 (K-G2-5). Bagian milestone M5–M7
+  (`SPEC.md:552-580`) dihitung rentang sah aturan 7 karena K-G2-5 sudah memakai `:577`; bila Gate 2 menolak `:577`
+  sebagai jangkar, kedua baris pindah ke pengecualian bernama.
+- **Rentang sah aturan 7** (`stub_registry.rs:SPEC_SAH`): `:34` (D9), `:45` (Q1), `:73-74` dan `:460` (E-21), `:77-83`,
+  `:329-330` (FR-AUTH-6/7 M5), `:355-361`, `:363-370`, `:381-402`, `:404-409` dan `:411-412` (tabel controller tanpa
+  baris M4 `:410`), `:552-580`; D-12 hanya `docs/m1/decisions.md:23`. Rentang `a-b` sah bila kedua ujungnya sah
+  (`:404-412` sah). Baris pengecualian bernama tidak diperiksa rentangnya (label menyebut tepi FR M3 dengan sengaja).
+- **S-HTTP-08**: port tanpa skenario difftest: antrean `deferred_insert` hanya di Redis, job `save_to_db` belum ada
+  di Karat (S-MISC-04) dan scheduler oracle mati, jadi tidak ada beda HTTP maupun DB. Bentuk teks antrean diambil dari
+  oracle (bench console, transaksi di-rollback).
+- **Ekor S-MISC-01**: `frappe.scrub(None)` = `""` (`cstr`), bukan AttributeError seperti teks registri lama; label
+  `"Default None"`. Diperiksa di oracle. Baris NULL tidak bisa dibuat lewat HTTP (Link `reqd`), jadi uji DB Karat-only.
+
+## Temuan review G2
+
+| ID | Status | Bukti |
+| --- | --- | --- |
+| A-3 | Diperbaiki | `fc096f2`; aturan 7 kini memeriksa setiap ID tabel ADR 0003 ada di registri atau bertanda "baris dihapus" (`27a3979`, uji `aturan_7_8_9_registri_uji`) |
+| C-5 | Diperbaiki (sisi Karat) | `36bdcf5`; uji `batas_body_upload_file_dari_system_settings`; Karat pribadi: SS `max_file_size=30` → unggah 27.262.976 byte 200 (dulu 413), SS=1 → 2 MiB 413 Werkzeug. **Verifikasi tulis oracle untuk G3**: set System Settings `max_file_size` di jendela, ulangi kedua unggahan di oracle. Batas nginx `client_max_body_size 50m` belum ditiru (path `nginx.rs` bukan milik S14; `files.md` 2.2) |
+
+## Antarmuka nyata
+
+- `crates/karat-http/src/pipeline.rs`: `max_content_length(ctx)`, `before_request(ctx)` (D-4 `monitor`, `rate_limit`,
+  `enable_frappe_logger`, `read_from_replica`, lalu hook CORS), `log_api_request(ctx)` (di `api_handle`).
+- `crates/karat-http/src/cors.rs`: `AllowCors`, `set_cors_for_privileged_requests(ctx)`, `set_cors_headers(ctx, res)`
+  (dipanggil `pipeline.rs:respond` sesudah `process_response`).
+- `crates/karat-perm/src/hooks/misc.rs`: `has_permission_hook`, `query_conditions_hook`, `PORTED_HAS_PERMISSION`,
+  `PORTED_QUERY` (entri `SUBMODULES` "misc").
+- `crates/karat-desk/src/misc/session_defaults.rs:field(Option<&str>, ..)`.
+- `crates/karat-cli/tests/stub_registry.rs`: `SPEC_SAH`, `check_jangkar`, `check_kelas`, `check_dinilai`, `parse_adr`,
+  `mode_e15`; `crates/karat-cli/tests/todo_registry.rs`.
+
+## Cara uji
+
+- `KARAT_STUB_REPORT=1 KARAT_STUB_GATE=M3 cargo test -p karat-cli --test stub_registry -- --nocapture` (laporan aturan
+  7–9 di stderr); `KARAT_STUB_GATE=M4 ...` tegas. Saat workspace setengah jadi: kompilasi berkas uji sendiri
+  (`CARGO_MANIFEST_DIR=$PWD/crates/karat-cli rustc --edition 2024 --test crates/karat-cli/tests/stub_registry.rs`).
+- `cargo test -p karat-http --lib` (`cors::tests`, `pipeline::tests::{batas_body_*, before_request_d4_per_key,
+  log_api_requests_*}`).
+- `KARAT_TEST_SITES=$PWD/var/sites-<db> cargo test -p karat-perm --lib hooks::misc` dan
+  `... cargo test -p karat-desk --lib misc::session_defaults` (DB, transaksi di-rollback).
+- Difftest oracle hidup baca saja (tanpa pemulihan): `karat-difftest --self-check --only www/cors_well_known --only
+  read/perm/hooks_misc`, lalu `--karat-url http://127.0.0.1:<port> --karat-sites var/sites-<db>`.
+
+## Skenario
+
+| Skenario | Jenis | Hasil |
+| --- | --- | --- |
+| `www/cors_well_known` | oracle hidup, baca saja | self-check 10/10; Karat lama 7/10; Karat baru 10/10 |
+| `read/perm/hooks_misc` | oracle hidup, API key user_limited | self-check 10/10; Karat lama 1/10 (501); Karat baru 10/10 |
+| `read/perm/hooks_misc_admin` | oracle hidup, login Administrator (logout teardown) | self-check 3/3; Karat lama 1/3; Karat baru 3/3 |
+
+Skenario `isolation: reset` untuk jendela G3: lihat bagian "U4a" (`write/www/login_footer_topbar`).
+
+## Registri (baris multi-pemilik, untuk G3; M4-D22 a)
+
+- **S-PERM-01** (Perilaku): pindahkan "Notification Settings" dan "Event" dari daftar "Belum" ke daftar di-port:
+  "Notification Settings, Event (`notification_settings.py`/`event.py` `has_permission` dan
+  `get_permission_query_conditions`; `karat_perm::hooks::misc`, M4 S14)". Kolom "Dihapus di" ditulis per DocType
+  dengan jangkar sah (plan bagian 4.1): Communication dan User Email M6 `SPEC.md:370`, `:412`; Tag Link M5
+  `SPEC.md:411`; Document Follow M5 `SPEC.md:355`; User Invitation M5 `SPEC.md:357`; Attachment Queue M5 `SPEC.md:411`;
+  Workflow Action M6 `SPEC.md:359`; Prepared Report M6 `SPEC.md:360`; DocType virtual M7 `SPEC.md:83`; hook Flow*
+  `Permanen (SPEC.md:73)` (E-21). Hapus token M4 (File/Contact/Address oleh S11/S9).
+- **S-MISC-04**: Perilaku ditambah "API Request Log dari `api/__init__.py:handle` (`log_api_requests`, S14) ikut
+  antrean ini"; kolom "Dihapus di" `M5 (FR-JOB-3 scheduler `SPEC.md:369`; `insert_record` FR-JOB `SPEC.md:367`)`.
+- **S-HTTP-02**: kolom "Dihapus di" `M6 (FR-SDK-3 registry method Rust `SPEC.md:385`; method controller
+  `SPEC.md:404-412`)` (aturan 7: teks sekarang tanpa jangkar).
+- **S-HTTP-21**: bagian (c) menjadi pengecualian biaya bernama (sudah di tabel ADR 0003 oleh S14): kolom "Dihapus di"
+  wajib memuat frasa "pengecualian biaya bernama ADR 0003 (U4b), diputuskan user di Gate 2" untuk bagian (c), dan
+  rujukan `SPEC.md:336` hanya di dalam label bagian itu.
+- **S-DOC-12**: hapus "Bagian File M4 (SPEC.md:410) selesai di S10" (aturan 7: `:410` bukan jangkar > M4).
+- **Komentar `STUB S-HTTP-13` di `crates/karat-http/src/response.rs:process_response`** (path ORCH sejak S7): teksnya
+  basi sejak CORS di-port. Usulan pengganti: `// STUB S-HTTP-13: header X-RateLimit-* dan X-Frappe-Request-Id tidak
+  pernah ditulis: pipeline::before_request menjawab D-4 bila rate_limit atau monitor truthy. CORS: cors::set_cors_headers
+  sesudah fungsi ini.` Sel Lokasi S-HTTP-13 sudah menyebut keadaan ini.
+- **S-DESK-03, S-DESK-06** (S9): kolom "Dihapus di" wajib memuat frasa "pengecualian biaya bernama" (keduanya sudah di
+  tabel ADR 0003); bila S9 tidak membuat salah satunya, tandai barisnya di tabel ADR "baris dihapus" atau hapus.
+
+## Upstream map (untuk `docs/upstream-map.md`)
+
+| Upstream | Karat |
+| --- | --- |
+| `frappe/app.py:init_request` (`max_content_length`, cabang `upload_file`) | `crates/karat-http/src/pipeline.rs:max_content_length` |
+| `frappe/hooks.py:before_request` (`monitor.start`, `rate_limiter.apply`), `app.py:log_request`, `app.py:setup_read_only_mode` | `crates/karat-http/src/pipeline.rs:before_request` (D-4) |
+| `frappe/app.py:set_cors_headers` | `crates/karat-http/src/cors.rs:set_cors_headers` |
+| `frappe/integrations/oauth2.py:set_cors_for_privileged_requests`, `_set_allowed_cors` | `crates/karat-http/src/cors.rs:set_cors_for_privileged_requests`, `allowed_public_origins` |
+| `frappe/api/__init__.py:handle` 47-56, `model/document.py:Document.deferred_insert` | `crates/karat-http/src/pipeline.rs:log_api_request` |
+| `frappe/desk/doctype/notification_settings/notification_settings.py:has_permission`, `get_permission_query_conditions` | `crates/karat-perm/src/hooks/misc.rs:notification_settings_*` |
+| `frappe/desk/doctype/event/event.py:has_permission`, `get_permission_query_conditions` | `crates/karat-perm/src/hooks/misc.rs:event_*` |
+| `frappe/core/doctype/session_default_settings/session_default_settings.py:get_session_default_values` (ekor `ref_doctype` NULL) | `crates/karat-desk/src/misc/session_defaults.rs` |
+
+## Isu terbuka
+
+1. **Baris `owners.tsv` yang saya tambahkan sendiri** (`11e7e95`, `-s ORCH`): empat pola skenario baru S14
+   (`scenarios/www/cors_well_known.yaml`, `scenarios/read/perm/hooks_misc*.yaml`,
+   `scenarios/write/api/log_api_requests*.yaml`, `scenarios/write/desk/session_default_no_ref*.yaml`) beserta
+   pengecualian G2-fix. Path itu baru dan tercakup baris `*` G2-fix; saya memakai izin "file tanpa pemilik" di tugas,
+   tetapi header `owners.tsv` menyebut path baru lewat orchestrator. Dua pola terakhir akhirnya tidak dipakai (tanpa
+   skenario; lihat Keputusan). Mohon ORCH mengesahkan atau menghapus.
+2. **Insiden `crates/karat-perm/src/hooks/mod.rs`**: skrip edit saya sempat mengosongkan berkas ini di working tree
+   (pola Python `open(p,'w').write(edit(open(p).read()))`) sekitar 15:25 WIB. Saya memulihkannya dari HEAD
+   (`fd146e7`, commit S11 15:19:36 yang memuat perubahan S11 di berkas itu) dalam ±1 menit, lalu menerapkan baris
+   registrasi S14. `core.rs` tidak berubah sejak 11 Des (hunk B9 S17 belum dimulai), jadi kemungkinan ada perubahan
+   belum di-commit tahap lain yang hilang kecil, tetapi tidak bisa dipastikan. S11 dan S17 perlu memeriksa.
+3. Workspace sempat tidak terkompilasi karena pekerjaan setengah jadi tahap lain (karat-perm, karat-doc,
+   `karat-desk/tests/nav_db.rs`); `make check` penuh perlu diulang gerbang.
