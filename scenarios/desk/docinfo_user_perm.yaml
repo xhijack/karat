@@ -1,0 +1,110 @@
+# `frappe/desk/form/load.py:get_docinfo` (93-138) whitelisted sebagai user_perm (token API, K-G1-6; User Permission
+# KT Simple): `frappe.get_lazy_doc(doctype, name, check_permission=True)` (`model/document.py:get_lazy_doc` 380-391)
+# untuk dokumen yang diizinkan, ditolak User Permission, tidak ada, DocType tidak dikenal, dan argumen kosong; validasi
+# tipe `typing_validations.py:transform_parameter_types` (`doc: Document | dict | str | None`, `doctype: str | None`,
+# `name: str | int | None`). KT Owned kto-admin-2 dibagikan ke everyone (share_logs). Hanya
+# membaca (tahap S13, FR-DESK-3, M4-D11).
+name: desk/docinfo_user_perm
+milestone: M4
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Authorization: "token ktpermkey000001:ktpermsec000001"
+steps:
+  - name: dokumen yang diizinkan User Permission
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      form: { doctype: KT Simple, name: kt-simple-seed-1 }
+    expect_same: [status, body, raw]
+
+  - name: dokumen di luar User Permission (403)
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      form: { doctype: KT Simple, name: kt-simple-seed-2 }
+    expect_same: [status, body]
+
+  - name: getdoc kt4-simple-tag-1 di luar User Permission (403)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Simple, name: kt4-simple-tag-1, _: "1" }
+    expect_same: [status, body]
+
+  - name: getdoc KT Owned kto-admin-2 share everyone
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Owned, name: kto-admin-2, _: "1" }
+    expect_same: [status, body, raw]
+
+  - name: get_docinfo KT Owned kto-admin-2 share everyone
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      query: { doctype: KT Owned, name: kto-admin-2 }
+    expect_same: [status, body, raw]
+
+  - name: dokumen tidak ada (404)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      query: { doctype: KT Simple, name: e2e-tidak-ada }
+    expect_same: [status, body]
+
+  - name: tanpa name (404 None)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      query: { doctype: KT Simple }
+    expect_same: [status, body]
+
+  - name: tanpa argumen (DocType None, 403)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.get_docinfo
+    expect_same: [status, body]
+
+  - name: DocType tidak dikenal (403)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      query: { doctype: KT Tidak Ada, name: x }
+    expect_same: [status, body]
+
+  - name: name int tidak ada (404)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      json: { doctype: KT Simple, name: 5 }
+    expect_same: [status, body]
+
+  - name: doc int (417)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      json: { doc: 1, doctype: KT Simple, name: kt-simple-seed-1 }
+    expect_same: [status, body]
+
+  - name: doc bool dan doctype int (417 untuk doc lebih dulu)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      json: { doc: false, doctype: 5, name: kt-simple-seed-1 }
+    expect_same: [status, body]
+
+  - name: doctype int (417)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      json: { doctype: 5, name: x }
+    expect_same: [status, body]
+
+  - name: name float (417)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      json: { doctype: KT Simple, name: 1.5 }
+    expect_same: [status, body]

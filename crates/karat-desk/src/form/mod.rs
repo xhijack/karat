@@ -6,6 +6,7 @@ pub mod load;
 pub mod save;
 
 pub fn register(reg: &mut karat_http::Registry) {
+    docinfo::register(reg);
     load::register(reg);
     save::register(reg);
 }

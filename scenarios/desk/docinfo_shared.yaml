@@ -1,0 +1,69 @@
+# Docinfo dokumen ber-Comment `Shared` sebagai user_limited (token API, K-G1-6): `frappe/desk/form/load.py:getdoc`
+# -> `get_docinfo` -> `add_comments` (141-175) -> `core/doctype/comment/comment.py:get_document_comments` (181-219)
+# dengan hook `comment.py:has_permission` (134-160) per tipe Comment; `share_logs` berisi Comment Shared dari
+# fixture v3/v4 (KT Owned kto-admin-4, KT Types ktt-shared-1, KT Validate kt4-validate-1). Method whitelisted
+# `get_docinfo` (93-138) lewat QUERY (Desk `frm.sidebar.reload_docinfo`), GET, dan POST JSON. Hanya membaca
+# (tahap S13, FR-DESK-3, M4-D11).
+name: desk/docinfo_shared
+milestone: M4
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Authorization: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: getdoc KT Owned kto-admin-4 (share_logs)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Owned, name: kto-admin-4, _: "1" }
+    expect_same: [status, headers.content-type, body, raw]
+
+  - name: getdoc KT Types ktt-shared-1 (share_logs, field ber-mask)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Types, name: ktt-shared-1, _: "1" }
+    expect_same: [status, body, raw]
+
+  - name: getdoc KT Validate kt4-validate-1 (share_logs, versi)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Validate, name: kt4-validate-1, _: "1" }
+    expect_same: [status, body, raw]
+
+  - name: getdoc KT Owned kto-admin-2 (share everyone)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Owned, name: kto-admin-2, _: "1" }
+    expect_same: [status, body, raw]
+
+  - name: get_docinfo QUERY seperti Desk
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      form: { doctype: KT Owned, name: kto-admin-4 }
+    expect_same: [status, headers.content-type, body, raw]
+
+  - name: get_docinfo GET
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      query: { doctype: KT Types, name: ktt-shared-1 }
+    expect_same: [status, body, raw]
+
+  - name: get_docinfo POST JSON dengan doc kosong (jalur lazy doc)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      json: { doc: "", doctype: KT Validate, name: kt4-validate-1 }
+    expect_same: [status, body, raw]
+
+  - name: get_docinfo POST JSON dengan doc dict kosong
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      json: { doc: {}, doctype: KT Owned, name: kto-admin-1 }
+    expect_same: [status, body, raw]

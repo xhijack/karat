@@ -1,0 +1,102 @@
+# Docinfo dokumen ber-Comment `Attachment` dan `Assigned` (seed KT Types, KT Attach, KT Restricted, KT Simple
+# fixture v4): `frappe/desk/form/load.py:add_comments` (141-175) membagi Comment ke `attachment_logs` dan
+# `assignment_logs`; `update_user_info` (521-541) memasukkan pemilik log ke `user_info`. Administrator (sesi) lalu
+# user_limited (token API, K-G1-6): hook `core/doctype/comment/comment.py:has_permission` memanggil
+# `frappe.has_permission(reference_doctype, doc=reference_name)` per tipe Comment. Hanya membaca (tahap S13,
+# FR-DESK-3, M4-D11).
+name: desk/docinfo_attachment
+milestone: M4
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: getdoc KT Types ktt-002 Administrator (attachment_logs)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Types, name: ktt-002, _: "1" }
+    expect_same: [status, body, raw]
+
+  - name: getdoc KT Attach kt4-attach-1 Administrator (attachments dan tiga attachment_logs)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Attach, name: kt4-attach-1, _: "1" }
+    expect_same: [status, body, raw]
+
+  - name: getdoc KT Restricted kt4-restricted-1 Administrator
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Restricted, name: kt4-restricted-1, _: "1" }
+    expect_same: [status, body, raw]
+
+  - name: getdoc KT Simple kt4-simple-tag-1 Administrator (assignment_logs, assignments)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Simple, name: kt4-simple-tag-1, _: "1" }
+    expect_same: [status, body, raw]
+
+  - name: get_docinfo QUERY KT Attach kt4-attach-2 Administrator
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      form: { doctype: KT Attach, name: kt4-attach-2 }
+    expect_same: [status, body, raw]
+
+  - name: get_docinfo QUERY KT Attach kt4-attach-1 Administrator (tiga attachment_logs)
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      form: { doctype: KT Attach, name: kt4-attach-1 }
+    expect_same: [status, body, raw]
+
+  - name: get_docinfo QUERY KT Restricted kt4-restricted-1 Administrator
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      form: { doctype: KT Restricted, name: kt4-restricted-1 }
+    expect_same: [status, body, raw]
+
+  - name: get_docinfo QUERY KT Types ktt-002 user_limited
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      form: { doctype: KT Types, name: ktt-002 }
+    expect_same: [status, body, raw]
+
+  - name: getdoc KT Types ktt-013 user_limited
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      query: { doctype: KT Types, name: ktt-013, _: "1" }
+    expect_same: [status, body, raw]
+
+  - name: getdoc KT Attach kt4-attach-2 user_limited
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      query: { doctype: KT Attach, name: kt4-attach-2, _: "1" }
+    expect_same: [status, body, raw]
+
+  - name: getdoc KT Simple kt4-simple-tag-2 user_limited
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      query: { doctype: KT Simple, name: kt4-simple-tag-2, _: "1" }
+    expect_same: [status, body, raw]
+
+  - name: get_docinfo KT Restricted user_limited (403)
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      form: { doctype: KT Restricted, name: kt4-restricted-1 }
+    expect_same: [status, body]

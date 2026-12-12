@@ -1,11 +1,17 @@
 //! `frappe/desk/form/load.py:get_docinfo` (FR-DESK-3): 23 key `docinfo` dalam urutan upstream, dihitung dari
-//! query nyata (document.md §2.4, §4.1). `permissions` dan `shared` dari `karat-perm` (FR-PERM, M2 S9). Bagian yang
-//! butuh kode Python yang belum di-port (Comment dengan hook permission dan `markdown()`, Communication beserta
-//! lampirannya, hook `additional_timeline_content`) dijawab D-4 hanya bila tabelnya berisi baris untuk dokumen itu
-//! (STUB S-DOC-10).
+//! query nyata (document.md §2.4, §4.1). `permissions` dan `shared` dari `karat-perm` (FR-PERM, M2 S9). Comment
+//! dibagi `add_comments` (141-175) lewat `core/doctype/comment/comment.py:get_document_comments` (181-219) dengan hook
+//! `has_permission` Comment (`karat_perm::hooks::comment`, M4 S13). Bagian yang butuh kode Python yang belum di-port
+//! (Comment tipe `Comment` yang isinya lewat `frappe.utils.markdown`, Communication beserta lampirannya, hook
+//! `additional_timeline_content`) dijawab D-4 hanya bila ada barisnya untuk dokumen itu (STUB S-DOC-10).
+//!
+//! Method whitelisted `frappe.desk.form.load.get_docinfo` ([`register`]) memuat dokumen lewat
+//! `frappe.get_lazy_doc(doctype, name, check_permission=True)` (`model/document.py:get_lazy_doc` 380-391) lalu menaruh
+//! hasilnya di `frappe.response["docinfo"]` (respons `{"docinfo": ...}` tanpa `message`).
 
-use karat_core::{Ctx, DocMeta, Document, FrappeError, FrappeResult, Value};
+use karat_core::{BoxFuture, Ctx, DocMeta, Document, ExcType, FrappeError, FrappeResult, Value};
 use karat_doc::pyval;
+use karat_http::{Args, MethodResult, MethodSpec, Param, ParamType, Registry};
 use serde_json::{Map, Value as Json};
 
 fn row_json(row: karat_db::Row) -> Json {
@@ -158,19 +164,10 @@ pub async fn get_docinfo(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> Frapp
         ));
     }
 
-    // add_comments: `get_document_comments` -> tipe komentar ada -> hook has_permission Comment + markdown().
-    let comment_types = query(
-        ctx,
-        "SELECT DISTINCT `comment_type` FROM `tabComment` WHERE `reference_doctype` = ? AND `reference_name` = ?",
-        &[dt.clone(), dn.clone()],
-    )
-    .await?;
-    if !comment_types.is_empty() {
-        // STUB S-DOC-10: Comment (hook has_permission Comment, `markdown()`).
-        return Err(FrappeError::not_implemented(
-            "docinfo.comments berisi baris",
-        ));
-    }
+    // `docinfo = frappe._dict(user_info={})`, lalu `add_comments(doc, docinfo)` (tujuh key log), lalu `update`.
+    let mut d = Map::new();
+    d.insert("user_info".into(), Json::Object(Map::new()));
+    add_comments(ctx, doc, &mut d).await?;
 
     let attachments = rows_json(
         query(
@@ -276,35 +273,6 @@ pub async fn get_docinfo(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> Frapp
     };
     let document_email = document_email(ctx, &doctype, &name).await?;
 
-    // update_user_info: owner, modified_by, lalu pemilik baris setiap list.
-    let mut users: Vec<String> = Vec::new();
-    for field in ["owner", "modified_by"] {
-        if let Some(v) = doc.get(field).filter(|v| pyval::truthy(v)) {
-            let u = pyval::cstr(v);
-            if !users.contains(&u) {
-                users.push(u);
-            }
-        }
-    }
-    collect(&shared, "user", &mut users);
-    collect(&assignments, "owner", &mut users);
-    collect(&views, "owner", &mut users);
-    collect(&versions, "owner", &mut users);
-    let info = user_info(ctx, &users).await?;
-
-    let mut d = Map::new();
-    d.insert("user_info".into(), Json::Object(info));
-    for key in [
-        "comments",
-        "share_logs",
-        "assignment_logs",
-        "attachment_logs",
-        "info_logs",
-        "like_logs",
-        "workflow_logs",
-    ] {
-        d.insert(key.into(), Json::Array(Vec::new()));
-    }
     d.insert("doctype".into(), Json::String(doctype));
     d.insert(
         "name".into(),
@@ -326,5 +294,327 @@ pub async fn get_docinfo(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> Frapp
     d.insert("is_document_followed".into(), followed);
     d.insert("tags".into(), Json::String(tags));
     d.insert("document_email".into(), document_email);
+
+    // update_user_info: owner, modified_by, lalu pemilik baris setiap list (`set`; urutan hasil dari query User).
+    let mut users: Vec<String> = Vec::new();
+    for field in ["owner", "modified_by"] {
+        if let Some(v) = doc.get(field).filter(|v| pyval::truthy(v)) {
+            let u = pyval::cstr(v);
+            if !users.contains(&u) {
+                users.push(u);
+            }
+        }
+    }
+    for (list, key) in [
+        ("shared", "user"),
+        ("assignments", "owner"),
+        ("views", "owner"),
+        ("workflow_logs", "owner"),
+        ("like_logs", "owner"),
+        ("info_logs", "owner"),
+        ("attachment_logs", "owner"),
+        ("assignment_logs", "owner"),
+        ("comments", "owner"),
+        ("versions", "owner"),
+    ] {
+        if let Some(Json::Array(rows)) = d.get(list) {
+            collect(rows, key, &mut users);
+        }
+    }
+    let info = user_info(ctx, &users).await?;
+    d.insert("user_info".into(), Json::Object(info));
     Ok(Json::Object(d))
+}
+
+/// Kunci `docinfo` per tipe Comment di `load.py:add_comments` (141-175), dalam urutan inisialisasi upstream.
+const LOG_KEYS: [&str; 7] = [
+    "comments",
+    "share_logs",
+    "assignment_logs",
+    "attachment_logs",
+    "info_logs",
+    "like_logs",
+    "workflow_logs",
+];
+
+/// Kolom `fields` yang diminta `add_comments` dari `get_document_comments`.
+const COMMENT_FIELDS: &str = "`name`, `creation`, `content`, `owner`, `comment_type`, `published`";
+
+/// Kunci log `add_comments` untuk satu `comment_type` (`match c.comment_type`); None = tidak masuk docinfo
+/// (Created, Submitted, Cancelled, Updated, Deleted, Bot, Relinked, atau tipe lain).
+pub fn log_key(comment_type: &str) -> Option<&'static str> {
+    Some(match comment_type {
+        "Comment" => "comments",
+        "Shared" | "Unshared" => "share_logs",
+        "Assignment Completed" | "Assigned" => "assignment_logs",
+        "Attachment" | "Attachment Removed" => "attachment_logs",
+        "Info" | "Edit" | "Label" => "info_logs",
+        "Like" => "like_logs",
+        "Workflow" => "workflow_logs",
+        _ => return None,
+    })
+}
+
+/// `core/doctype/comment/comment.py:get_document_comments(reference_doctype, reference_name, fields)` (181-219) untuk
+/// session user, dengan kolom `add_comments`:
+///
+/// 1. `comment_types = frappe.get_all("Comment", filters, pluck="comment_type", distinct=True)`;
+/// 2. setiap tipe diperiksa `permissions.py:has_controller_permissions(probe, "read")` dengan probe
+///    `{doctype: Comment, name: None, reference_doctype, reference_name, comment_type}` (hook Comment
+///    `karat_perm::hooks::comment`, lalu hook `*`); tanpa tipe yang lolos -> `[]`;
+/// 3. `frappe.get_all("Comment", fields, filters + comment_type IN allowed)` urut default Comment
+///    (`creation DESC`, sort_field DocType Comment).
+pub async fn get_document_comments(
+    ctx: &mut Ctx,
+    reference_doctype: &str,
+    reference_name: &str,
+) -> FrappeResult<Vec<karat_db::Row>> {
+    let dt = Value::from(reference_doctype);
+    let dn = Value::from(reference_name);
+    let types: Vec<Option<String>> = query(
+        ctx,
+        "SELECT DISTINCT `comment_type` FROM `tabComment` WHERE `reference_doctype` = ? AND `reference_name` = ?",
+        &[dt.clone(), dn.clone()],
+    )
+    .await?
+    .iter()
+    .map(|r| match r.get("comment_type") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(pyval::cstr(v)),
+    })
+    .collect();
+    let user = ctx.user.clone();
+    let mut allowed: Vec<Option<String>> = Vec::new();
+    for comment_type in types {
+        let mut probe = Document::new("Comment");
+        probe.set("name", Value::Null);
+        probe.set("reference_doctype", dt.clone());
+        probe.set("reference_name", dn.clone());
+        probe.set(
+            "comment_type",
+            comment_type.clone().map_or(Value::Null, Value::from),
+        );
+        if karat_perm::check::has_controller_permissions(ctx, &probe, Some("read"), &user).await? {
+            allowed.push(comment_type);
+        }
+    }
+    // `comment_type IN (..., None)` tidak pernah cocok dengan NULL: hanya tipe teks yang ikut disaring.
+    let named: Vec<Value> = allowed.into_iter().flatten().map(Value::from).collect();
+    if named.is_empty() {
+        return Ok(Vec::new());
+    }
+    let placeholders = vec!["?"; named.len()].join(", ");
+    let sql = format!(
+        "SELECT {COMMENT_FIELDS} FROM `tabComment` WHERE `reference_doctype` = ? AND `reference_name` = ? \
+         AND `comment_type` IN ({placeholders}) ORDER BY `creation` DESC"
+    );
+    let mut params = vec![dt, dn];
+    params.extend(named);
+    query(ctx, &sql, &params).await
+}
+
+/// `load.py:add_comments(doc, docinfo)` (141-175): tujuh list log diisi ulang dari [`get_document_comments`] menurut
+/// [`log_key`]. Tipe `Comment` (`c.content = frappe.utils.markdown(c.content)`) dijawab D-4 (STUB S-DOC-10).
+pub async fn add_comments(
+    ctx: &mut Ctx,
+    doc: &Document,
+    docinfo: &mut Map<String, Json>,
+) -> FrappeResult<()> {
+    for key in LOG_KEYS {
+        docinfo.insert(key.into(), Json::Array(Vec::new()));
+    }
+    let name = pyval::cstr(doc.get("name").unwrap_or(&Value::Null));
+    let comments = get_document_comments(ctx, &doc.doctype, &name).await?;
+    for c in comments {
+        let comment_type = c.get("comment_type").map(pyval::cstr).unwrap_or_default();
+        let Some(key) = log_key(&comment_type) else {
+            continue;
+        };
+        if key == "comments" {
+            // STUB S-DOC-10: Comment tipe `Comment` (`frappe.utils.markdown(content)`, timeline M5).
+            return Err(FrappeError::not_implemented(
+                "docinfo.comments tipe Comment (markdown)",
+            ));
+        }
+        if let Some(Json::Array(list)) = docinfo.get_mut(key) {
+            list.push(row_json(c));
+        }
+    }
+    Ok(())
+}
+
+/// `frappe.desk.form.load.get_docinfo`.
+const GET_DOCINFO: &str = "frappe.desk.form.load.get_docinfo";
+
+/// Parameter bertipe `get_docinfo` kecuali `doc` (`doctype: str | None`, `name: str | int | None`), divalidasi
+/// [`MethodSpec::call_bind`] sesudah `doc` supaya urutan pesan `transform_parameter_types` sama.
+const TYPED_PARAMS: [Param; 3] = [
+    Param::optional("doc", ParamType::Any),
+    Param::optional("doctype", ParamType::Str),
+    Param::optional("name", ParamType::StrOrInt),
+];
+
+/// `doc: Document | dict | str | None`: dari JSON hanya string, objek, dan null yang lolos pydantic (Document tidak
+/// pernah datang dari klien). Selain itu `FrappeTypeError` dengan nama tipe nilai (`typing_validations.py:
+/// raise_type_error`).
+fn check_doc_type(v: &Json) -> FrappeResult<()> {
+    let got = match v {
+        Json::Null | Json::String(_) | Json::Object(_) => return Ok(()),
+        Json::Bool(_) => "bool",
+        Json::Number(n) if n.is_f64() => "float",
+        Json::Number(_) => "int",
+        Json::Array(_) => "list",
+    };
+    Err(FrappeError::new(
+        ExcType::FrappeTypeError,
+        format!(
+            "Argument 'doc' in '{GET_DOCINFO}' should be of type 'frappe.model.document.Document | dict | str | None' \
+             but got '{got}' instead."
+        ),
+    ))
+}
+
+/// `@frappe.whitelist() def get_docinfo(doc=None, doctype=None, name=None)` (`load.py` 93-138).
+fn get_docinfo_method<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let raw = args.into_map();
+        // `transform_parameter_types`: dilewati bila tidak ada argumen; urutan signature doc, doctype, name.
+        if !raw.is_empty()
+            && let Some(doc) = raw.get("doc")
+        {
+            check_doc_type(doc)?;
+        }
+        let args = MethodSpec::new(GET_DOCINFO, get_docinfo_method)
+            .params(&TYPED_PARAMS)
+            .call_bind(Vec::new(), &raw)?;
+        match args.get("doc") {
+            // `doc.doctype` pada str/dict yang truthy: AttributeError (500).
+            Some(Json::String(s)) if !s.is_empty() => {
+                return Err(FrappeError::new(
+                    ExcType::AttributeError,
+                    "'str' object has no attribute 'doctype'",
+                ));
+            }
+            Some(Json::Object(m)) if !m.is_empty() => {
+                return Err(FrappeError::new(
+                    ExcType::AttributeError,
+                    "'dict' object has no attribute 'doctype'",
+                ));
+            }
+            _ => {}
+        }
+        // `frappe.get_lazy_doc(doctype, name, check_permission=True)`: doctype None -> `get_meta(None)`
+        // ("DocType None not found", 403 untuk user tanpa hak baca DocType).
+        let doctype = match args.get("doctype") {
+            Some(Json::String(s)) => s.clone(),
+            _ => "None".to_owned(),
+        };
+        let name = args.get("name").cloned().unwrap_or(Json::Null);
+        let doc = crate::rest::get_lazy_doc(ctx, &doctype, &name).await?;
+        karat_perm::check_permission(ctx, &doc, "read").await?;
+        let meta = karat_meta::get_meta(ctx, &doc.doctype)
+            .await
+            .map_err(FrappeError::from)?;
+        let info = get_docinfo(ctx, &doc, &meta).await?;
+        ctx.set_response("docinfo", info);
+        Ok(None)
+    })
+}
+
+/// Daftarkan `frappe.desk.form.load.get_docinfo` (semua parameter divalidasi di handler, lihat [`TYPED_PARAMS`]).
+pub fn register(reg: &mut Registry) {
+    reg.method(MethodSpec::new(GET_DOCINFO, get_docinfo_method).params(&[
+        Param::optional("doc", ParamType::Any),
+        Param::optional("doctype", ParamType::Any),
+        Param::optional("name", ParamType::Any),
+    ]));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn kunci_log_per_tipe_comment() {
+        assert_eq!(log_key("Comment"), Some("comments"));
+        assert_eq!(log_key("Shared"), Some("share_logs"));
+        assert_eq!(log_key("Unshared"), Some("share_logs"));
+        assert_eq!(log_key("Assigned"), Some("assignment_logs"));
+        assert_eq!(log_key("Assignment Completed"), Some("assignment_logs"));
+        assert_eq!(log_key("Attachment"), Some("attachment_logs"));
+        assert_eq!(log_key("Attachment Removed"), Some("attachment_logs"));
+        for t in ["Info", "Edit", "Label"] {
+            assert_eq!(log_key(t), Some("info_logs"));
+        }
+        assert_eq!(log_key("Like"), Some("like_logs"));
+        assert_eq!(log_key("Workflow"), Some("workflow_logs"));
+        for t in [
+            "Created",
+            "Submitted",
+            "Cancelled",
+            "Updated",
+            "Deleted",
+            "Bot",
+            "Relinked",
+            "",
+        ] {
+            assert_eq!(log_key(t), None, "{t}");
+        }
+    }
+
+    /// `doc` hanya str/dict/None; pesan memakai nama tipe Python nilai JSON.
+    #[test]
+    fn validasi_tipe_doc() {
+        for v in [
+            json!(null),
+            json!(""),
+            json!("x"),
+            json!({}),
+            json!({"a": 1}),
+        ] {
+            assert!(check_doc_type(&v).is_ok(), "{v}");
+        }
+        for (v, t) in [
+            (json!(1), "int"),
+            (json!(1.5), "float"),
+            (json!(false), "bool"),
+            (json!([1]), "list"),
+        ] {
+            let e = check_doc_type(&v).unwrap_err();
+            assert_eq!(e.exc, ExcType::FrappeTypeError);
+            assert_eq!(
+                e.message,
+                format!(
+                    "Argument 'doc' in 'frappe.desk.form.load.get_docinfo' should be of type \
+                     'frappe.model.document.Document | dict | str | None' but got '{t}' instead."
+                )
+            );
+        }
+    }
+
+    /// `doctype`/`name` divalidasi sesudah `doc` lewat [`MethodSpec::call_bind`] (pesan tipe pydantic).
+    #[test]
+    fn validasi_tipe_doctype_dan_name() {
+        let spec = MethodSpec::new(GET_DOCINFO, get_docinfo_method).params(&TYPED_PARAMS);
+        let bind = |v: Json| {
+            let Json::Object(m) = v else { unreachable!() };
+            spec.call_bind(Vec::new(), &m)
+        };
+        let e = bind(json!({"doctype": 5, "name": "x"})).unwrap_err();
+        assert_eq!(
+            e.message,
+            "Argument 'doctype' in 'frappe.desk.form.load.get_docinfo' should be of type 'str | None' but got \
+             'int' instead."
+        );
+        let e = bind(json!({"doctype": "KT Simple", "name": 1.5})).unwrap_err();
+        assert_eq!(
+            e.message,
+            "Argument 'name' in 'frappe.desk.form.load.get_docinfo' should be of type 'str | int | None' but got \
+             'float' instead."
+        );
+        let ok = bind(json!({"doctype": "KT Simple", "name": 5, "doc": {"x": 1}})).unwrap();
+        assert_eq!(ok.get("name"), Some(&json!(5)));
+        assert_eq!(ok.get("doc"), Some(&json!({"x": 1})));
+    }
 }
