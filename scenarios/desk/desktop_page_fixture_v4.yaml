@@ -6,7 +6,10 @@
 # - `getdoc` Number Card dan Dashboard Chart (status Internal(Load), M4-D18; manifest tanpa `onload`).
 # - `number_card.py:get_result` dan `get_percentage_difference` (badan fungsi, `calculate_previous_result`,
 #   `utils/data.py:add_to_date`, `flt`), termasuk koersi pydantic `to_date: str | datetime | date | None` (angka ->
-#   datetime UTC; mysqlclient menulisnya tanpa zona), validasi tipe, dan error badan fungsi. Hitungan KT Simple
+#   datetime UTC; mysqlclient menulisnya tanpa zona), validasi tipe, dan error badan fungsi yang bukan 5xx; langkah
+#   5xx tiruan oracle (`get_result` tanpa filters, function tidak dikenal, filters dict dengan `to_date`,
+#   `get_percentage_difference` result/doc teks JSON) dipindah ke `read/desk_5xx/number_card_errors` (S16 `6e6ec6a`,
+#   dihapus dari sini oleh G4; plan M4 bagian 5.1, E-18). Hitungan KT Simple
 #   dibatasi `creation < 2026-12-08` (46 baris fixture) supaya tulisan e2e agen lain tidak terhitung; Error Log
 #   (`kt4-card-errorlog`) hanya diuji jalur tolaknya karena isinya berubah oleh error 500 siapa pun.
 # Langkah token di akhir dengan `Cookie: ""`: `auth.py:validate_api_key_secret` hanya memakai user token bila sesi
@@ -148,12 +151,6 @@ steps:
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
       json: { doc: "${card_simple}", filters: 5 }
     expect_same: [status, body.exc_type, body.exception]
-  - name: get_result tanpa filters
-    request:
-      method: POST
-      path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
-      json: { doc: "${card_simple}" }
-    expect_same: [status, body.exc_type, body.exception]
   - name: get_result tanpa document_type
     request:
       method: POST
@@ -166,24 +163,6 @@ steps:
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
       json: { doc: { function: Sum, document_type: KT Simple }, filters: [] }
     expect_same: [status, body.exc_type, body._server_messages]
-  - name: get_result function tidak dikenal
-    request:
-      method: POST
-      path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
-      json: { doc: { function: Nope, document_type: KT Simple }, filters: [] }
-    expect_same: [status, body.exc_type, body.exception]
-  - name: get_result filters dict dengan to_date
-    request:
-      method: POST
-      path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
-      json: { doc: "${card_simple}", filters: { status: Open }, to_date: "2026-12-08" }
-    expect_same: [status, body.exc_type, body.exception]
-  - name: get_result filters teks dict dengan to_date
-    request:
-      method: POST
-      path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
-      json: { doc: "${card_simple}", filters: "{\"status\":\"Open\"}", to_date: "2026-12-08" }
-    expect_same: [status, body.exc_type, body.exception]
 
   - name: get_percentage_difference seperti Desk
     request:
@@ -214,18 +193,6 @@ steps:
       method: POST
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_percentage_difference
       json: { doc: "${card_simple}", filters: [], result: [1] }
-    expect_same: [status, body.exc_type, body.exception]
-  - name: get_percentage_difference result teks JSON
-    request:
-      method: POST
-      path: /api/method/frappe.desk.doctype.number_card.number_card.get_percentage_difference
-      json: { doc: "${card_simple}", filters: "${seeds}", result: "\"abc\"" }
-    expect_same: [status, body.exc_type, body.exception]
-  - name: get_percentage_difference doc teks JSON
-    request:
-      method: POST
-      path: /api/method/frappe.desk.doctype.number_card.number_card.get_percentage_difference
-      json: { doc: "\"abc\"", filters: [], result: 1 }
     expect_same: [status, body.exc_type, body.exception]
   - name: KT Workspace limited
     request:
