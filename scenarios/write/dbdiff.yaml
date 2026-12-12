@@ -44,3 +44,13 @@ tables:
     # nilainya waktu enqueue yang berbeda per sisi dan per dedup. Ada/tidaknya nilai tetap dibandingkan (M4-D6, S5b).
     mask_columns: [last_synced_on]
     deviation: DEV-29
+  tabError Log:
+    # utils/error.py:log_error (frappe.log_error, mis. desk/doctype/bulk_update/bulk_update.py:_bulk_action "Bulk action
+    # failed"): `error` = frappe.get_traceback() dan `fingerprint` = sha1 frame traceback Python (ErrorLog.validate ->
+    # utils/error.py:get_error_fingerprint). Karat tidak punya traceback Python (D-1): `error` berisi teks error gaya
+    # Karat dan `fingerprint` kosong (DEV-37). Baris tetap dibandingkan (jumlah, method, reference_*, seen, owner,
+    # metadata, trace_id); `error` hanya ada/tidaknya. Muncul di dbdiff penuh segmen sejak skenario M4 bergerbang
+    # (G4: `write/bulk/submit_error_log`, tabel MyISAM sehingga baris bertahan lintas rollback).
+    mask_columns: [error]
+    exclude_columns: [fingerprint]
+    deviation: DEV-37
