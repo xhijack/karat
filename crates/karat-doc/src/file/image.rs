@@ -52,8 +52,9 @@ fn open(content: &[u8]) -> FrappeResult<impl ImageDecoder + '_> {
 /// tanpa EXIF dikembalikan apa adanya apa pun formatnya (PNG/WebP bernama `.jpg` juga, review G2 C-4); selain itu
 /// orientasi EXIF diterapkan ke piksel, mode beralfa/palet (`RGBA`, `LA`, `P`) dikomposit ke latar putih, lalu
 /// disimpan ulang sebagai JPEG tanpa EXIF (kualitas bawaan PIL 75). Format yang dibuka PIL tetapi tidak ada di fitur
-/// crate (`jpeg`, `png`, `gif`, `webp`) ditolak `UnidentifiedImageError` (DEV-35). CPU-berat: pemanggil async
-/// menjalankannya di `spawn_blocking`.
+/// crate (`jpeg`, `png`, `gif`, `webp`) ditolak `UnidentifiedImageError` (DEV-35). PNG grayscale 16-bit (mode PIL
+/// `I;16`) ber-EXIF gagal `OSError` seperti `JpegImagePlugin._save` (review G3 B-5, `pil_mode_not_jpeg_writable`).
+/// CPU-berat: pemanggil async menjalankannya di `spawn_blocking`.
 pub fn strip_exif_data(content: &[u8]) -> FrappeResult<Vec<u8>> {
     let mut decoder = open(content)?;
     let has_exif = decoder
@@ -66,6 +67,12 @@ pub fn strip_exif_data(content: &[u8]) -> FrappeResult<Vec<u8>> {
     let orientation = decoder.orientation().map_err(|e| unidentified(&e))?;
     let mut img = image::DynamicImage::from_decoder(decoder).map_err(|e| unidentified(&e))?;
     img.apply_orientation(orientation);
+    if let Some(mode) = pil_mode_not_jpeg_writable(content) {
+        return Err(FrappeError::new(
+            ExcType::OSError,
+            format!("cannot write mode {mode} as JPEG"),
+        ));
+    }
     let rgb = match img {
         image::DynamicImage::ImageRgb8(_) | image::DynamicImage::ImageLuma8(_) => img,
         other if other.color().has_alpha() => on_white(&other),
@@ -75,6 +82,23 @@ pub fn strip_exif_data(content: &[u8]) -> FrappeResult<Vec<u8>> {
     let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 75);
     rgb.write_with_encoder(enc).map_err(|e| unidentified(&e))?;
     Ok(out)
+}
+
+/// Mode PIL hasil `Image.open` yang tidak bisa ditulis encoder JPEG PIL: `JpegImagePlugin._save` mencari
+/// `RAWMODE[im.mode]` (`1`, `L`, `RGB`, `RGBX`, `CMYK`, `YCbCr`) dan selain itu `OSError(f"cannot write mode
+/// {im.mode} as JPEG")` (Pillow 13.0.0 di oracle; review G3 B-5). `strip_exif_data` hanya mengomposit `RGBA`/`LA`/`P`,
+/// jadi dari format yang dibuka crate (jpeg, png, gif, webp) satu-satunya mode yang gagal adalah PNG grayscale 16-bit:
+/// `PngImagePlugin._MODES[(16, 0)]` = `("I;16", "I;16B")`, juga bila ada `tRNS` (mode tetap `I;16`). Crate `image`
+/// mendekodenya sebagai `Luma16`, atau `LumaA16` bila ada `tRNS` (ekspansi transparansi), jadi mode dibaca dari IHDR
+/// (bit depth, color type), bukan dari `DynamicImage`. PNG RGB/LA/RGBA 16-bit dibuka PIL sebagai `RGB`/`LA`/`RGBA`.
+fn pil_mode_not_jpeg_writable(content: &[u8]) -> Option<&'static str> {
+    // Signature (8), lalu chunk pertama: panjang (4), "IHDR" (4), lebar (4), tinggi (4), bit depth (1), color type (1).
+    let rest = content.strip_prefix(b"\x89PNG\r\n\x1a\n")?;
+    if rest.get(4..8)? != b"IHDR" {
+        return None;
+    }
+    let (depth, color) = (*rest.get(16)?, *rest.get(17)?);
+    (depth == 16 && color == 0).then_some("I;16")
 }
 
 /// `Image.alpha_composite(Image.new("RGBA", size, "white"), img.convert("RGBA")).convert("RGB")`.
@@ -301,6 +325,73 @@ mod tests {
         chunk(b"IDAT", &[]);
         chunk(b"IEND", &[]);
         out
+    }
+
+    /// PNG dari `img` (encoder crate) dengan chunk `extra` (`(jenis, data)`) disisipkan sesudah IHDR (byte 33).
+    fn png_with(img: &image::DynamicImage, extra: &[(&[u8], &[u8])]) -> Vec<u8> {
+        let mut png = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let mut chunks = Vec::new();
+        for (kind, data) in extra {
+            chunks.extend_from_slice(&u32::try_from(data.len()).unwrap().to_be_bytes());
+            let mut body = kind.to_vec();
+            body.extend_from_slice(data);
+            chunks.extend_from_slice(&body);
+            chunks.extend_from_slice(&crc32(&body).to_be_bytes());
+        }
+        png.splice(33..33, chunks);
+        png
+    }
+
+    /// Isi chunk `eXIf` (TIFF big-endian, Orientation 6) seperti berkas uji review G3 B-5.
+    const EXIF_O6: &[u8] = b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+
+    /// Review G3 B-5: PNG grayscale 16-bit ber-EXIF (PIL `I;16`, juga dengan `tRNS`) gagal `OSError: cannot write mode
+    /// I;16 as JPEG` seperti `JpegImagePlugin._save` (diperiksa dengan Pillow 13.0.0 di container oracle); tanpa EXIF
+    /// isinya dikembalikan apa adanya. PNG RGB/LA 16-bit dan gray 8-bit ber-EXIF tetap menjadi JPEG.
+    #[test]
+    fn png_gray16_ber_exif_oserror_seperti_pil() {
+        let gray16 = image::DynamicImage::ImageLuma16(image::ImageBuffer::from_fn(8, 8, |x, y| {
+            image::Luma([u16::try_from(x * 8000 + y * 500).unwrap()])
+        }));
+        for extra in [
+            &[(&b"eXIf"[..], EXIF_O6)][..],
+            &[(&b"eXIf"[..], EXIF_O6), (&b"tRNS"[..], &[0u8, 0][..])][..],
+        ] {
+            let src = png_with(&gray16, extra);
+            assert_eq!(pil_mode_not_jpeg_writable(&src), Some("I;16"));
+            let err = strip_exif_data(&src).unwrap_err();
+            assert_eq!(err.exc, ExcType::OSError);
+            assert_eq!(err.message, "cannot write mode I;16 as JPEG");
+        }
+        let plain = png_with(&gray16, &[]);
+        assert_eq!(strip_exif_data(&plain).unwrap(), plain);
+        for img in [
+            image::DynamicImage::ImageRgb16(image::ImageBuffer::from_pixel(
+                8,
+                8,
+                image::Rgb([1000u16, 20000, 60000]),
+            )),
+            image::DynamicImage::ImageLumaA16(image::ImageBuffer::from_pixel(
+                8,
+                8,
+                image::LumaA([30000u16, 40000]),
+            )),
+            image::DynamicImage::ImageLuma8(image::ImageBuffer::from_pixel(
+                8,
+                8,
+                image::Luma([77u8]),
+            )),
+        ] {
+            let src = png_with(&img, &[(b"eXIf", EXIF_O6)]);
+            assert_eq!(pil_mode_not_jpeg_writable(&src), None, "{:?}", img.color());
+            let out = strip_exif_data(&src).unwrap();
+            assert_eq!(&out[..2], b"\xFF\xD8", "{:?}", img.color());
+        }
+        // Bukan PNG atau IHDR terpotong: bukan urusan cek ini.
+        assert_eq!(pil_mode_not_jpeg_writable(b"\x89PNG\r\n\x1a\n\0\0"), None);
+        assert_eq!(pil_mode_not_jpeg_writable(&jpeg(4, 4, Some(6))), None);
     }
 
     /// Review G3 B-3 (DEV-35): di bawah ambang PIL, `open` (jalur `strip_exif_data`) tidak menolak gambar yang buffer

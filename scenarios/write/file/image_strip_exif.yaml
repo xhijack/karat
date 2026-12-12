@@ -6,6 +6,9 @@
 #   dikembalikan apa adanya; isi yang bukan gambar -> `PIL.UnidentifiedImageError` 500.
 # - Berkas uji reviewer G2 (`m4-review-g2/C`): JPEG 670 byte ber-EXIF (Orientation 6) dengan SOF ditambal ke
 #   13500x13500 (182.250.000 piksel), PNG 8x8 dan WebP tanpa EXIF (PIL 13 oracle: `ok unchanged`).
+# - Review G3 B-5 (G4): PNG 8x8 grayscale 16-bit dengan chunk eXIf (Orientation 6) bernama `.jpg`: PIL membukanya
+#   sebagai mode `I;16`, `ImageOps.exif_transpose` mempertahankan mode, lalu `JpegImagePlugin._save` gagal
+#   `OSError: cannot write mode I;16 as JPEG` (500) sebelum File disimpan.
 # - `upload_file` (handler.py 132-241) menghapus `.temp-<nama>` sebelum `save()`, jadi langkah gagal tidak
 #   meninggalkan berkas. Oracle hidup (M4-D4 b, d): berkas `e2e-${uniq}-*` tanpa dokumen, dihapus di akhir.
 name: write/file/image_strip_exif
@@ -38,6 +41,21 @@ steps:
     fs_check:
       - { path: "public/files/e2e-${uniq}-teks.jpg", absent: true }
       - { path: "public/files/.temp-e2e-${uniq}-teks.jpg", absent: true }
+
+  - name: PNG gray 16-bit ber-EXIF bernama .jpg OSError
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - field: file
+            filename: "e2e-${uniq}-gray16.jpg"
+            content_type: image/jpeg
+            content_hex: "89504e470d0a1a0a0000000d4948445200000008000000081000000000b1f43d140000001a655849664d4d002a00000008000101120003000000010006000000000000d6674b690000009349444154789c01880077ff0000001f403e805dc07d009c40bb80dac00001f4213440745fb47ef49e34bd74dcb40003e82328426861a880e8a028bf68dea80005dc251c445c639c82dca21cc15ce09c0007d027104650659084d0a410c350e2900009c429044844678486c4a604c544e484000bb82af84a38697888b8a7f8c738e678000dac2cec4c2c6b6c8aaca9ecc92ce86c5ead3c6fb2f3dbd50000000049454e44ae426082"
+    expect_same: [status, error_shape, body.exception]
+    fs_check:
+      - { path: "public/files/e2e-${uniq}-gray16.jpg", absent: true }
+      - { path: "public/files/.temp-e2e-${uniq}-gray16.jpg", absent: true }
 
   - name: PNG bernama .jpg disimpan apa adanya
     request:
