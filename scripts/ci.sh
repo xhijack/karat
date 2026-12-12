@@ -128,6 +128,13 @@ stage_rust() {
   cargo run -q -p karat-difftest -- --check scenarios
   # Skenario matriks scenarios/read/filter/ wajib sama dengan hasil generator (docs/m2/plan.md S10).
   cargo run -q -p karat-difftest -- gen --check
+  # Uji drift tabel `mimetypes` Python oracle (S11 `scripts/gen-mimetypes.sh`, K-W3-7): hanya membaca container
+  # backend oracle; tanpa oracle dilewati dengan peringatan, seperti uji integrasi DB.
+  if oracle_running; then
+    scripts/gen-mimetypes.sh --check
+  else
+    echo "PERINGATAN: uji drift mimetypes dilewati (oracle tidak jalan)"
+  fi
   # Uji runner tahap ci.sh sendiri (K-G2-10 paralel e2e-karat/difftest, difftest_bin) dan ringkasan e2e-karat (review
   # G1 B-7); tanpa oracle, Karat, atau Playwright.
   scripts/ci-parallel-test.sh
