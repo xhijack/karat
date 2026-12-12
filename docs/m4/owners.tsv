@@ -81,6 +81,10 @@ S14	crates/karat-perm/src/hooks/misc.rs
 S14	crates/karat-doc/tests/d4_paths.rs	G4
 S14	scenarios/write/www/login_footer_topbar.yaml	isolation: reset (jendela G3)
 S14	docs/m4/handoff-s14.md
+S14	scenarios/www/cors_well_known.yaml	skenario CORS S-HTTP-13 (S14, oracle hidup baca saja); ditambah S14 dengan izin orchestrator
+S14	scenarios/read/perm/hooks_misc*.yaml	skenario hook izin Notification Settings dan Event S-PERM-01 (S14, oracle hidup baca saja); ditambah S14 dengan izin orchestrator
+S14	scenarios/write/api/log_api_requests*.yaml	skenario API Request Log S-HTTP-08 (S14, isolation: reset, jendela G3); ditambah S14 dengan izin orchestrator
+S14	scenarios/write/desk/session_default_no_ref*.yaml	skenario ekor S-MISC-01 (S14, isolation: reset, jendela G3); ditambah S14 dengan izin orchestrator
 
 # --- S15 Sisa review L1 (K32), L5-02, dan asersi realtime K-G2-6 (gelombang 3) ---
 S15	scenarios/write/validate/review_*.yaml	file baru (plan bagian 7); file lama M3 hanya dua baris di bawah
@@ -178,6 +182,10 @@ G2-fix	!crates/karat-perm/src/hooks/misc.rs	milik S14
 G2-fix	!crates/karat-doc/tests/d4_paths.rs	milik S14
 G2-fix	!scenarios/write/www/login_footer_topbar.yaml	milik S14
 G2-fix	!docs/m4/handoff-s14.md	milik S14
+G2-fix	!scenarios/www/cors_well_known.yaml	milik S14
+G2-fix	!scenarios/read/perm/hooks_misc*.yaml	milik S14
+G2-fix	!scenarios/write/api/log_api_requests*.yaml	milik S14
+G2-fix	!scenarios/write/desk/session_default_no_ref*.yaml	milik S14
 G2-fix	!scenarios/write/validate/review_*.yaml	milik S15
 G2-fix	!scenarios/write/naming/review_*.yaml	milik S15
 G2-fix	!scenarios/write/child/review_*.yaml	milik S15
