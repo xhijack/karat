@@ -259,6 +259,8 @@ impl ControllerRegistry {
                 INTERNAL_INSERT,
                 Arc::new(crate::comment::CommentController),
             );
+        // Controller File `Ported` (M4-D18, S10).
+        reg.port("File", Arc::new(crate::file::FileController));
         crate::doc_events::register(&mut reg);
         crate::desk_widgets::register(&mut reg);
         reg
@@ -316,6 +318,8 @@ impl ControllerRegistry {
         }
         if self.plain.contains(&meta.name)
             || meta.module() == Some("Karat Fixtures")
+            // Fixture v4 (M4 U1): controller kosong seperti fixture v1-v3 (S10).
+            || meta.module() == Some("Karat Fixtures V4")
             || (meta.custom() && !meta.truthy("is_tree"))
         {
             return Status::Plain;

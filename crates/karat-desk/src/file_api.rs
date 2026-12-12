@@ -1,0 +1,352 @@
+//! Upload berkas (FR-API-7, M4-D9, S10): `frappe/handler.py:upload_file` (v1 `/api/method/upload_file` dan
+//! `frappe.handler.upload_file`; v2 rule `/api/v2/method/upload_file`, S-HTTP-20), `check_write_permission`, dan
+//! `frappe/core/api/file.py:get_max_file_size`.
+
+use indexmap::IndexMap;
+use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, Value};
+use karat_doc::DocState;
+use karat_doc::file::{FileContent, SiteFiles, mime, ops, store};
+use karat_http::bridge::ApiArgs;
+use karat_http::form::RequestFiles;
+use karat_http::registry::{Args, MethodResult, MethodSpec};
+use karat_http::{Endpoint, Registry};
+use serde_json::Value as Json;
+
+/// `ALLOWED_MIMETYPES` (`handler.py` 28-46): unggahan Guest dan user tanpa akses Desk.
+const ALLOWED_MIMETYPES: [&str; 17] = [
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "application/pdf",
+    "application/msword",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.ms-excel",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.oasis.opendocument.text",
+    "application/vnd.oasis.opendocument.spreadsheet",
+    "text/plain",
+    "video/quicktime",
+    "video/mp4",
+    "text/csv",
+    "audio/mp4",
+    "audio/webm",
+    "audio/ogg",
+];
+
+fn form(ctx: &Ctx, key: &str) -> Option<Json> {
+    ctx.form_dict
+        .get(key)
+        .filter(|v| karat_core::pystr::truthy(v))
+        .cloned()
+}
+
+fn form_str(ctx: &Ctx, key: &str) -> Option<String> {
+    form(ctx, key).map(|v| match v {
+        Json::String(s) => s,
+        other => other.to_string(),
+    })
+}
+
+/// `int(x)` Python untuk nilai form.
+fn py_int(v: &Json) -> FrappeResult<i64> {
+    match v {
+        Json::Number(n) => n.as_i64().ok_or_else(|| {
+            FrappeError::new(
+                ExcType::ValueError,
+                format!("invalid literal for int() with base 10: '{n}'"),
+            )
+        }),
+        Json::Bool(b) => Ok(i64::from(*b)),
+        Json::String(s) => karat_core::pystr::py_int_str(s).ok_or_else(|| {
+            FrappeError::new(
+                ExcType::ValueError,
+                format!("invalid literal for int() with base 10: '{s}'"),
+            )
+        }),
+        Json::Null => Err(FrappeError::new(
+            ExcType::TypeError,
+            "int() argument must be a string, a bytes-like object or a real number, not 'NoneType'",
+        )),
+        other => Err(FrappeError::new(
+            ExcType::TypeError,
+            format!(
+                "int() argument must be a string, a bytes-like object or a real number, not '{}'",
+                json_type(other)
+            ),
+        )),
+    }
+}
+
+fn json_type(v: &Json) -> &'static str {
+    match v {
+        Json::Array(_) => "list",
+        Json::Object(_) => "dict",
+        _ => "str",
+    }
+}
+
+/// `User.has_desk_access()` (`core/doctype/user/user.py` 473-483).
+async fn has_desk_access(ctx: &mut Ctx, user: &str) -> FrappeResult<bool> {
+    let rows = karat_db::sql(
+        &mut ctx.db,
+        "select count(*) as `n` from `tabRole` where `desk_access` = 1 and `name` in \
+         (select `role` from `tabHas Role` where `parent` = ? and `parenttype` = 'User' and `parentfield` = 'roles')",
+        &[Value::from(user)],
+    )
+    .await?;
+    Ok(rows
+        .first()
+        .and_then(|r| r.get("n"))
+        .is_some_and(|v| karat_doc::num::cint(v) > 0))
+}
+
+async fn system_settings(ctx: &mut Ctx) -> FrappeResult<std::sync::Arc<karat_core::SingleDoc>> {
+    Ok(karat_db::singles::get(&ctx.site, &mut ctx.db, "System Settings").await?)
+}
+
+/// `frappe/handler.py:upload_file()` (132-241). `None` = chunk belum lengkap (`return` tanpa nilai).
+pub async fn upload_file(ctx: &mut Ctx) -> FrappeResult<Option<Json>> {
+    let ignore_permissions;
+    let mut desk_user = true;
+    if ctx.is_guest() {
+        let ss = system_settings(ctx).await?;
+        if !ss.truthy("allow_guests_to_upload_files") {
+            return Err(FrappeError::new(ExcType::PermissionError, ""));
+        }
+        ignore_permissions = true;
+        if let Some(allowed) = ss
+            .get_str("allowed_doctypes_for_guest_uploads")
+            .filter(|s| !s.is_empty())
+        {
+            let target = form_str(ctx, "doctype").unwrap_or_default();
+            let docs: Vec<&str> = allowed
+                .lines()
+                .map(str::trim)
+                .filter(|d| !d.is_empty())
+                .collect();
+            if !docs.is_empty() && !docs.contains(&target.as_str()) {
+                let shown = form(ctx, "doctype").map_or_else(
+                    || "None".to_owned(),
+                    |v| match v {
+                        Json::String(s) => s,
+                        other => other.to_string(),
+                    },
+                );
+                return Err(ctx.throw(
+                    ExcType::PermissionError,
+                    format!("Guests are not allowed to upload files for {shown} Doctype"),
+                ));
+            }
+        }
+    } else {
+        ignore_permissions = false;
+        let user = ctx.user.clone();
+        desk_user = has_desk_access(ctx, &user).await?;
+    }
+    let mut is_private = ctx
+        .form_dict
+        .get("is_private")
+        .cloned()
+        .unwrap_or(Json::Null);
+    let doctype = form_str(ctx, "doctype");
+    let docname = form_str(ctx, "docname");
+    let fieldname = ctx
+        .form_dict
+        .get("fieldname")
+        .cloned()
+        .unwrap_or(Json::Null);
+    let mut file_url = ctx.form_dict.get("file_url").cloned().unwrap_or(Json::Null);
+    let folder = form(ctx, "folder").unwrap_or_else(|| Json::String("Home".into()));
+    let method = form_str(ctx, "method");
+    let mut filename = ctx
+        .form_dict
+        .get("file_name")
+        .cloned()
+        .unwrap_or(Json::Null);
+    let mut content: Option<Vec<u8>> = None;
+
+    if let Some(library) = form_str(ctx, "library_file_name") {
+        karat_perm::has_permission_or_throw(
+            ctx,
+            karat_perm::HasPerm::new("File", "read").name(&library),
+        )
+        .await?;
+        let rows = karat_db::sql(
+            &mut ctx.db,
+            "select `is_private`, `file_url`, `file_name` from `tabFile` where `name` = ? limit 1",
+            &[Value::Str(library)],
+        )
+        .await?;
+        let Some(row) = rows.into_iter().next() else {
+            return Err(FrappeError::new(
+                ExcType::AttributeError,
+                "'NoneType' object has no attribute 'is_private'",
+            ));
+        };
+        let j = |k: &str| row.get(k).map(Value::to_json).unwrap_or(Json::Null);
+        is_private = j("is_private");
+        file_url = j("file_url");
+        filename = j("file_name");
+    }
+    if !ignore_permissions {
+        ops::check_write_permission(ctx, doctype.as_deref(), docname.as_deref()).await?;
+    }
+    let file = ctx
+        .ext
+        .get::<RequestFiles>()
+        .and_then(|f| f.get("file").cloned());
+    if let Some(file) = file {
+        filename = Json::String(file.filename.clone());
+        let (offset, current, total) = if ctx
+            .form_dict
+            .get("chunk_index")
+            .is_some_and(|v| !v.is_null())
+        {
+            let current = py_int(ctx.form_dict.get("chunk_index").unwrap_or(&Json::Null))?;
+            let total = py_int(
+                ctx.form_dict
+                    .get("total_chunk_count")
+                    .unwrap_or(&Json::Null),
+            )?;
+            let offset = py_int(
+                ctx.form_dict
+                    .get("chunk_byte_offset")
+                    .unwrap_or(&Json::Null),
+            )?;
+            (offset, current, total)
+        } else {
+            (0, 0, 1)
+        };
+        let sf = SiteFiles::of(ctx)?;
+        let temp = sf.files_path(
+            &[&format!(
+                ".temp-{}",
+                store::get_safe_file_name(&file.filename)
+            )],
+            karat_core::pystr::truthy(&is_private),
+        );
+        let real = sf.real(&temp);
+        let total_size = form(ctx, "total_file_size").unwrap_or(Json::from(0));
+        let size = write_chunk(&real, current > 0, offset, &file.bytes)
+            .map_err(|e| store::io_error(&temp, &e))?;
+        let total_size = py_int(&total_size)?;
+        if !(i64::try_from(size).unwrap_or(i64::MAX) >= total_size) || current != total - 1 {
+            return Ok(None);
+        }
+        let bytes = std::fs::read(&real).map_err(|e| store::io_error(&temp, &e))?;
+        std::fs::remove_file(&real).map_err(|e| store::io_error(&temp, &e))?;
+        let content_type = mime::guess_mimetype(&file.filename)?;
+        let mut bytes = bytes;
+        if let Some(t) = content_type
+            .as_deref()
+            .filter(|t| t.starts_with("image/") && form(ctx, "optimize").is_some())
+        {
+            let dim = |k: &str, d: f64| -> FrappeResult<f64> {
+                match form(ctx, k) {
+                    #[allow(clippy::cast_precision_loss)]
+                    Some(v) => Ok(py_int(&v)? as f64),
+                    None => Ok(d),
+                }
+            };
+            let (mw, mh) = (dim("max_width", 1024.0)?, dim("max_height", 768.0)?);
+            match karat_doc::file::image::optimize_image(&bytes, t, mw, mh) {
+                Ok(b) => bytes = b,
+                Err(e) => ctx.msgprint(karat_core::MsgPrint::new(format!(
+                    "Failed to optimize image: {e}"
+                )))?,
+            }
+        }
+        content = Some(bytes);
+    }
+    if content.is_some() && (ctx.is_guest() || !desk_user) {
+        let name = match &filename {
+            Json::String(s) => s.clone(),
+            _ => String::new(),
+        };
+        let typ = mime::guess_mimetype(&name)?;
+        if !typ
+            .as_deref()
+            .is_some_and(|t| ALLOWED_MIMETYPES.contains(&t))
+        {
+            return Err(ctx.throw(
+                ExcType::ValidationError,
+                "You can only upload JPG, PNG, GIF, PDF, TXT, CSV or Microsoft documents.",
+            ));
+        }
+    }
+    if let Some(m) = method {
+        // STUB S-HTTP-02: `upload_file(method=...)` memanggil method whitelisted lain yang membaca
+        // `frappe.local.uploaded_file` (method unggah app/fitur yang belum di-port).
+        return Err(ctx.not_implemented(format!("upload_file method {m}")));
+    }
+    let mut values: IndexMap<String, Value> = IndexMap::new();
+    let pj = |v: Option<String>| v.map_or(Value::Null, Value::Str);
+    values.insert("attached_to_doctype".into(), pj(doctype));
+    values.insert("attached_to_name".into(), pj(docname));
+    values.insert(
+        "attached_to_field".into(),
+        karat_doc::pyval::from_json(&fieldname),
+    );
+    values.insert("folder".into(), karat_doc::pyval::from_json(&folder));
+    values.insert("file_name".into(), karat_doc::pyval::from_json(&filename));
+    values.insert("file_url".into(), karat_doc::pyval::from_json(&file_url));
+    values.insert(
+        "is_private".into(),
+        Value::Int(karat_core::pystr::cint(&is_private)),
+    );
+    let mut st = DocState::from_values(ctx, "File", values).await?;
+    st.flags.file.content = content.map(FileContent::Bytes);
+    st.flags.ignore_permissions = ignore_permissions;
+    karat_doc::lifecycle::save(ctx, &mut st).await?;
+    let out = karat_doc::as_dict(&st.doc, &st.metas, karat_doc::AsDict { no_nulls: true })?;
+    Ok(Some(Json::Object(out)))
+}
+
+/// `open(temp, "ab" if current_chunk > 0 else "wb")`, `seek(offset)`, `write`, lalu `f.tell()`.
+fn write_chunk(
+    path: &std::path::Path,
+    append: bool,
+    offset: i64,
+    bytes: &[u8],
+) -> std::io::Result<u64> {
+    use std::io::{Seek, SeekFrom, Write};
+    let mut f = if append {
+        std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(path)?
+    } else {
+        std::fs::File::create(path)?
+    };
+    if !append {
+        f.seek(SeekFrom::Start(u64::try_from(offset).unwrap_or(0)))?;
+    }
+    f.write_all(bytes)?;
+    f.stream_position()
+}
+
+fn upload_file_v1(ctx: &mut Ctx, _args: Args) -> karat_core::BoxFuture<'_, MethodResult> {
+    Box::pin(upload_file(ctx))
+}
+
+fn upload_file_v2(ctx: &mut Ctx, _args: ApiArgs) -> karat_core::BoxFuture<'_, MethodResult> {
+    Box::pin(upload_file(ctx))
+}
+
+/// `frappe/core/api/file.py:get_max_file_size` (allow_guest).
+fn get_max_file_size(ctx: &mut Ctx, _args: Args) -> karat_core::BoxFuture<'_, MethodResult> {
+    Box::pin(async move { Ok(Some(Json::from(ops::get_max_file_size(ctx).await?))) })
+}
+
+pub fn register(reg: &mut Registry) {
+    reg.method(
+        MethodSpec::new("frappe.handler.upload_file", upload_file_v1)
+            .allow_guest()
+            .methods(&["POST"]),
+    );
+    reg.alias("upload_file", "frappe.handler.upload_file");
+    reg.method(
+        MethodSpec::new("frappe.core.api.file.get_max_file_size", get_max_file_size).allow_guest(),
+    );
+    reg.api_endpoint(Endpoint::V2UploadFile, upload_file_v2);
+}

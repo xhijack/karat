@@ -135,6 +135,13 @@ exc_types! {
     InvalidNamingSeriesError => ("frappe.model.naming", Some(E::ValidationError), None),
     /// `model/naming.py:InvalidUUIDValue(frappe.ValidationError)` (`set_new_name`, autoname UUID).
     InvalidUUIDValue => ("frappe.model.naming", Some(E::ValidationError), None),
+    /// `core/doctype/file/exceptions.py:MaxFileSizeReachedError(frappe.ValidationError)` (`File.check_max_file_size`,
+    /// S10).
+    MaxFileSizeReachedError => ("frappe.core.doctype.file.exceptions", Some(E::ValidationError), None),
+    /// `core/doctype/file/exceptions.py:FolderNotEmpty` (`File.validate_empty_folder`, S10).
+    FolderNotEmpty => ("frappe.core.doctype.file.exceptions", Some(E::ValidationError), None),
+    /// `core/doctype/file/exceptions.py:FileTypeNotAllowed` (`File.validate_file_extension`, S10).
+    FileTypeNotAllowed => ("frappe.core.doctype.file.exceptions", Some(E::ValidationError), None),
 
     // Builtin Python yang terlihat dari luar.
     /// Akar. Dipakai juga untuk error internal Karat (DB, IO) yang di oracle menjadi exception non-Frappe 500.
@@ -156,6 +163,12 @@ exc_types! {
     /// L1e-33).
     MemoryError => ("builtins", Some(E::Exception), None),
     FileNotFoundError => ("builtins", Some(E::Exception), None),
+    /// `IOError`/`OSError`, mis. `File.validate_file_on_disk` (`frappe.throw(..., IOError)`, S10).
+    OSError => ("builtins", Some(E::Exception), None),
+    /// `File.handle_is_private_changed`: berkas tujuan sudah ada (S10).
+    FileExistsError => ("builtins", Some(E::OSError), None),
+    /// `binascii.Error(ValueError)`: base64 rusak di `safe_b64decode` (`File.get_content` dengan `decode`, S10).
+    BinasciiError as "Error" => ("binascii", Some(E::ValueError), None),
     /// `modules/utils.py:load_doctype_module` (`Module import failed for ...`), DocType tak dikenal di REST v1.
     ImportError => ("builtins", Some(E::Exception), None),
     ModuleNotFoundError => ("builtins", Some(E::ImportError), None),

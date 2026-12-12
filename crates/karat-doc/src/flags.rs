@@ -78,6 +78,8 @@ pub struct DocFlags {
     /// (`save_version`, feed Comment `Deleted`) memasang `Some(Use::InternalInsert)` bersama `ignore_permissions`,
     /// sehingga DocType `Internal` lolos pagar status tanpa daftar nama DocType di `lifecycle.rs`.
     pub internal_use: Option<Use>,
+    /// Atribut instance controller File (`content`, `decode`, `flags.new_file`, `flags.original_*`; S10, M4-D9).
+    pub file: crate::file::FileFlags,
 }
 
 impl Default for DocFlags {
@@ -101,6 +103,7 @@ impl Default for DocFlags {
             via_data_import: None,
             notifications_executed: Vec::new(),
             internal_use: None,
+            file: crate::file::FileFlags::default(),
         }
     }
 }

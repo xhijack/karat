@@ -65,14 +65,25 @@ fn registri_bawaan_hanya_mengklaim_event_manifest() {
     for (dt, events) in reg.ported_events() {
         if let Some(c) = m.get(dt) {
             for ev in events {
+                // `has_hook`: hook tidak kosong, atau `init` (`__init__`/`__setup__`) yang menjadikan semua event
+                // ber-hook (varian D+); controller yang mem-port `init` (File, M4-D18) boleh mengklaim semua event.
                 assert!(
-                    c.hooks.iter().any(|h| h == ev.as_str()),
+                    c.has_hook(*ev),
                     "{dt}.{} diklaim tetapi tidak ada di manifest",
                     ev.as_str()
                 );
             }
         }
     }
+    // File (M4-D18, S10): mengklaim semua event kecuali rename (D-4 M7).
+    let file = reg
+        .ported_events()
+        .into_iter()
+        .find(|(dt, _)| *dt == "File")
+        .map(|(_, evs)| evs)
+        .expect("File Ported");
+    assert!(!file.contains(&Event::AfterRename) && !file.contains(&Event::BeforeRename));
+    assert_eq!(file.len(), Event::ALL.len() - 2);
 }
 
 /// Path controller di manifest ada di checkout upstream (bila `reference/frappe` tersedia).
@@ -316,6 +327,48 @@ const PINNED: &[(&str, &str, &str, &str)] = &[
         "module:update_comment_in_doc",
         "a6ba7dcb37ac49ee",
         "controller Comment sempit (K6)",
+    ),
+    // crates/karat-doc/src/file/ (controller File `Ported`, M4-D18, S10).
+    ("File", "hook:after_insert", "5cf3c4ac26481b05", "file/"),
+    ("File", "hook:autoname", "6e0bfb6cbc982de4", "file/"),
+    ("File", "hook:before_insert", "296f618a26b4bb2e", "file/"),
+    ("File", "hook:before_validate", "3cc5b37cd2cbee85", "file/"),
+    ("File", "hook:on_trash", "9722081e2a5a66f9", "file/"),
+    ("File", "hook:validate", "2cc0b4bd3351e32f", "file/"),
+    ("File", "init:__init__", "8304ff977565aa51", "file/"),
+    (
+        "File",
+        "method:_delete_file_on_disk",
+        "07c6e549d83048af",
+        "file/",
+    ),
+    (
+        "File",
+        "method:add_comment_in_reference_doc",
+        "c57335a8d2de4b5d",
+        "file/",
+    ),
+    (
+        "File",
+        "method:create_attachment_record",
+        "bc5a7605e53abb58",
+        "file/",
+    ),
+    ("File", "method:get_content", "82eab319a5429d79", "file/"),
+    ("File", "method:get_full_path", "e9749262ad86251c", "file/"),
+    (
+        "File",
+        "method:handle_is_private_changed",
+        "4380232c410bcb9a",
+        "file/",
+    ),
+    ("File", "method:on_rollback", "33549f7e9a310109", "file/"),
+    ("File", "method:save_file", "d5218b79f9e23591", "file/"),
+    (
+        "File",
+        "method:save_file_on_filesystem",
+        "63f4d0bbfd0ccabd",
+        "file/",
     ),
     // crates/karat-doc/src/version.rs (`save_version` -> update_version_info/for_insert/set_diff/get_diff).
     (

@@ -603,10 +603,6 @@ fn unported_endpoint(ctx: &mut Ctx, ep: Endpoint) -> FrappeError {
             // STUB S-HTTP-19: server MCP (`frappe/mcp`), keputusan U4 (M7 dinilai).
             ctx.not_implemented("/api/v2/mcp")
         }
-        Endpoint::V2UploadFile => {
-            // STUB S-HTTP-20: `handler.upload_file` lewat v2 (FR-API-7, M4).
-            ctx.not_implemented("/api/v2/method/upload_file")
-        }
         // Endpoint baca didaftarkan `karat-desk` (`karat serve` selalu memasangnya); registry tanpa crate itu adalah
         // kesalahan komposisi, seperti renderer website yang hilang.
         other => FrappeError::internal(RegistryError::MissingApiEndpoint(other)),
