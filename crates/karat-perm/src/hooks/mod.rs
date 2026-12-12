@@ -25,6 +25,7 @@
 //! berkualifikasi tabel seperti string upstream ([`col`]).
 
 pub mod comment;
+pub mod contact;
 pub mod core;
 pub mod desk;
 pub mod file;
@@ -82,6 +83,13 @@ pub const SUBMODULES: &[Submodule] = &[
         query_conditions: self::misc::query_conditions_hook,
         ported_has_permission: &self::misc::PORTED_HAS_PERMISSION,
         ported_query: &self::misc::PORTED_QUERY,
+    },
+    Submodule {
+        name: "contact",
+        has_permission: self::contact::has_permission_hook,
+        query_conditions: self::contact::query_conditions_hook,
+        ported_has_permission: &self::contact::PORTED_HAS_PERMISSION,
+        ported_query: &self::contact::PORTED_QUERY,
     },
     Submodule {
         name: "file",

@@ -1,0 +1,19 @@
+# W13 (S9, M4): hook Contact/Address untuk Administrator (PQC tetap dipanggil; get_doctypes_with_read user sesi,
+# tanpa link Customer/Supplier/Company/Sales Partner -> tanpa kondisi). Contact seed v2/v4 (satu per user uji).
+name: read/list/contact_address_admin
+as: Administrator
+milestone: M4
+headers: { Accept: application/json }
+steps:
+  - name: list Contact
+    request: { method: POST, path: /api/method/frappe.client.get_list, json: { doctype: Contact, fields: [name, user], order_by: "name asc" } }
+    expect_same: [status, body]
+  - name: search_link Contact
+    request: { method: GET, path: /api/method/frappe.desk.search.search_link, query: { doctype: Contact, txt: User } }
+    expect_same: [status, body]
+  - name: getdoc Contact
+    request: { method: GET, path: /api/resource/Contact/User Terbatas }
+    expect_same: [status, body]
+  - name: reportview Address
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, form: { doctype: Address, fields: '["name"]' } }
+    expect_same: [status, body]

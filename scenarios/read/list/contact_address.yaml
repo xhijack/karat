@@ -1,0 +1,26 @@
+# W13 (S9, M4; S-PERM-01 bagian Contact/Address): hook frappe/contacts/address_and_contact.py has_permission dan
+# get_permission_query_conditions_for_contact/_for_address (get_permitted_and_not_permitted_links: hanya Link ke
+# Customer/Supplier/Company/Sales Partner; site frappe tanpa field seperti itu -> kondisi kosong, has_permission
+# True). user_limited (role All: DocPerm read if_owner) tidak memiliki Contact seed (milik Administrator), jadi list
+# kosong dan getdoc 403 lewat jalur if_owner sesudah hook. Address kosong di snapshot.
+name: read/list/contact_address
+milestone: M4
+headers:
+  Accept: application/json
+  Authorization: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: list Contact (if_owner + PQC hook)
+    request: { method: POST, path: /api/method/frappe.client.get_list, json: { doctype: Contact, fields: [name, owner] } }
+    expect_same: [status, body]
+  - name: hitung Address lewat reportview
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get_count, json: { doctype: Address } }
+    expect_same: [status, body]
+  - name: REST list Address
+    request: { method: GET, path: /api/resource/Address }
+    expect_same: [status, body]
+  - name: getdoc Contact milik Administrator (hook has_permission lalu if_owner)
+    request: { method: GET, path: /api/resource/Contact/User Terbatas }
+    expect_same: [status, error_shape, body]
+  - name: search_link Contact
+    request: { method: GET, path: /api/method/frappe.desk.search.search_link, query: { doctype: Contact, txt: User } }
+    expect_same: [status, body]
