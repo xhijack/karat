@@ -340,3 +340,35 @@ async fn getdoc_name_int_dibandingkan_numerik() {
     assert_eq!(getdoc(json!("734190265")).await, (Some(json!([])), None));
     ctx.db.rollback_and_chain().await.unwrap();
 }
+
+/// Review G2 B-2: `frappe.get_doc(<Single>, name)` (`model/document.py:Document.__init__` + `load_from_db` 498-505)
+/// mempertahankan nama yang diminta bila tabSingles tidak punya baris `name` (KT Single V4, fixture v4 F12), nama
+/// None tanpa argumen nama (`get_doc_str(doctype)`), dan baris `name` yang ada tetap menimpa (KT Single). Dulu
+/// `rest::get_doc` selalu memakai nama DocType, sehingga `get_docinfo`, `/api/resource/<Single>/<nama>`, dan
+/// `frappe.client.get` menjawab nama DocType.
+#[tokio::test]
+async fn get_doc_single_mempertahankan_nama_diminta() {
+    use karat_desk::rest::{DocTarget, get_doc};
+    let Some(mut ctx) = ctx().await else {
+        return;
+    };
+    let name = |l: &karat_doc::load::Loaded| l.doc.fields.get("name").cloned();
+    let x = || DocTarget::Name(json!("x"));
+    let got = get_doc(&mut ctx, "KT Single V4", x()).await.unwrap();
+    assert_eq!(name(&got), Some(Value::from("x")));
+    assert_eq!(got.doc.fields.get("title"), Some(&Value::from("Single V4")));
+    let got = get_doc(&mut ctx, "KT Single V4", DocTarget::Single)
+        .await
+        .unwrap();
+    assert_eq!(name(&got), Some(Value::Null));
+    let got = get_doc(&mut ctx, "KT Single", x()).await.unwrap();
+    assert_eq!(name(&got), Some(Value::from("KT Single")));
+    let got = get_doc(
+        &mut ctx,
+        "KT Single V4",
+        DocTarget::Name(json!("KT Single V4")),
+    )
+    .await
+    .unwrap();
+    assert_eq!(name(&got), Some(Value::from("KT Single V4")));
+}

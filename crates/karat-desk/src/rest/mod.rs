@@ -57,7 +57,11 @@ pub fn not_found(doctype: &str, name: &Json) -> FrappeError {
 
 /// `frappe.get_doc(doctype, target)`: `get_controller(doctype)` dulu (DocType tak dikenal -> `ImportError` modul
 /// `frappe.core.doctype.<scrub>`, `model/document.py:import_controller` dengan module default `Core`), lalu
-/// `load_from_db` (tidak ada -> `DoesNotExistError` ber-`doctype`). Single mengabaikan nama.
+/// `load_from_db` (tidak ada -> `DoesNotExistError` ber-`doctype`). Single: nama string/int yang diminta diteruskan
+/// (`Document.__init__` memasang `self.name = args[1]`, lalu `init_from_dict(get_singles_dict)` hanya menimpa key yang
+/// ada, `model/document.py:load_from_db` 498-505), jadi tabSingles tanpa baris `name` mempertahankan nama permintaan
+/// (review G2 B-2; [`karat_doc::load::get_doc_by`], L1e-02); tanpa nama (`get_doc_str(doctype)`) nama None; filter
+/// memakai nama DocType. Baris `name` di tabSingles (Single yang pernah disimpan) tetap menimpa nama itu.
 pub async fn get_doc(ctx: &mut Ctx, doctype: &str, target: DocTarget) -> FrappeResult<Loaded> {
     let meta = match karat_meta::get_meta(ctx, doctype).await {
         Ok(m) => m,
@@ -71,7 +75,18 @@ pub async fn get_doc(ctx: &mut Ctx, doctype: &str, target: DocTarget) -> FrappeR
     };
     let loaded = match &target {
         _ if meta.issingle() => {
-            karat_doc::load::get_doc_by(ctx, doctype, &Value::from(doctype), false).await?
+            let requested = match &target {
+                DocTarget::Name(Json::String(s)) => Value::from(s.as_str()),
+                DocTarget::Name(Json::Number(n)) if n.as_i64().is_some() => {
+                    Value::Int(n.as_i64().unwrap_or_default())
+                }
+                // `get_doc_str(doctype)` = `controller(doctype, None)`: nama None (oracle `frappe.client.get`
+                // tanpa `name` pada KT Single V4 menjawab `name: null`).
+                DocTarget::Single | DocTarget::Name(Json::Null) => Value::Null,
+                // `frappe.get_doc(doctype, {filter})` memasang dict sebagai nama; tidak ditiru (masukan eksotis).
+                _ => Value::from(doctype),
+            };
+            karat_doc::load::get_doc_by(ctx, doctype, &requested, false).await?
         }
         DocTarget::Single => None,
         DocTarget::Name(n) => match n {

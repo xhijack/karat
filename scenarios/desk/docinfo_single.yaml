@@ -1,0 +1,64 @@
+# Docinfo dan REST Single dengan nama selain nama DocType sebagai user_limited (token API, K-G1-6; review G2 B-2,
+# fixture v4 F12). `model/document.py:Document.__init__` memasang `self.name = args[1]` lalu `load_from_db` Single
+# (498-505) memanggil `init_from_dict(get_singles_dict(...))` yang hanya menimpa key yang ada: KT Single V4 (tabSingles
+# hanya `count` dan `title`, tanpa baris `name`) tetap bernama seperti yang diminta, sehingga
+# `desk/form/load.py:get_docinfo` (93-138, semua query memakai `doc.name`), `GET /api/resource/<Single>/<nama>`, dan
+# `client.py:get` menjawab `name` = `x`. KT Single (punya baris `name`) dan nama = DocType sebagai pembanding.
+# Hanya membaca (tahap G2-fix).
+name: desk/docinfo_single
+milestone: M4
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Authorization: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: get_docinfo Single tanpa baris name, nama lain
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      query: { doctype: KT Single V4, name: x }
+    expect_same: [status, body]
+
+  - name: get_docinfo Single tanpa baris name, nama DocType
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      query: { doctype: KT Single V4, name: KT Single V4 }
+    expect_same: [status, body]
+
+  - name: get_docinfo Single ber-baris name, nama lain
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      query: { doctype: KT Single, name: x }
+    expect_same: [status, body]
+
+  - name: REST v1 GET Single tanpa baris name, nama lain
+    request: { method: GET, path: "/api/resource/KT Single V4/x" }
+    expect_same: [status, body]
+
+  - name: REST v2 GET Single tanpa baris name, nama lain
+    request: { method: GET, path: "/api/v2/document/KT Single V4/x" }
+    expect_same: [status, body]
+
+  - name: frappe.client.get Single tanpa baris name, nama lain
+    request:
+      method: GET
+      path: /api/method/frappe.client.get
+      query: { doctype: KT Single V4, name: x }
+    expect_same: [status, body]
+
+  - name: frappe.client.get Single tanpa name (nama DocType)
+    request:
+      method: GET
+      path: /api/method/frappe.client.get
+      query: { doctype: KT Single V4 }
+    expect_same: [status, body]
+
+  - name: getdoc Single tanpa baris name, nama lain
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Single V4, name: x, _: "1" }
+    expect_same: [status, body]
