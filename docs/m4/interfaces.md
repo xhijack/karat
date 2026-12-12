@@ -18,7 +18,9 @@ Penanda setiap bagian:
   gelombang 1 lain yang dipakai gelombang 2 (handoff-wave1.md bagian 5). Diperiksa ulang G2 (12 Des 2026) pada HEAD
   `9ef1c19` (seluruh commit gelombang 2 dan G2 sampai verifikasi C-4): semua nama `pub fn`/`pub async fn`/tipe di dokumen
   ini ada di kode; signature yang berubah gelombang 2 diperbarui di bagian 1, 2, 6, 7, dan bagian 12 baru mencatat
-  antarmuka gelombang 2 yang dipakai gelombang 3 (handoff-wave2.md).
+  antarmuka gelombang 2 yang dipakai gelombang 3 (handoff-wave2.md). Diperiksa ulang G3 (12 Des 2026) pada HEAD
+  gelombang 3 (grep nama `pub fn`/`pub async fn`/`pub struct`/`enum` per baris handoff): bagian 3 (submodul hook kini
+  enam), 9, dan 10 dimutakhirkan, dan bagian 13 baru mencatat antarmuka gelombang 3 (handoff-wave3.md).
 - **[rencana]**: antarmuka tahap gelombang berikutnya yang belum ada di kode. Bentuknya usulan S1 dari plan dan catatan
   riset. Tahap penyedia meng-commit signature final dalam dua jam pertama tahapnya (M4-D1). Selama itu badan sementara
   memakai jalur D-4 baris stub yang sudah ada. Perbedaan dari usulan dilaporkan ke ORCH, yang memperbarui dokumen ini.
@@ -188,12 +190,13 @@ titik.
 
 ```rust
 // crates/karat-perm/src/hooks/mod.rs
-pub mod core;   // M2/M3: User, Notification Log, Kanban Board, ToDo, Note (S1)
-pub mod desk;   // S5a (HEAD)
-// pub mod contact;  S9 (W13: Contact, Address)
-// pub mod file;     S11 (File: has_permission/PQC, klausa EXISTS per DocType)
-// pub mod comment;  S13 (Comment: get_doctypes_with_read)
-// pub mod misc;     S14 (Notification Settings, Event; Flow* tetap D-4 Permanen (SPEC.md:73))
+pub mod comment; // S13 (Comment: get_doctypes_with_read)
+pub mod contact; // S9 (W13: Contact, Address)
+pub mod core;    // M2/M3: User, Notification Log, Kanban Board, ToDo, Note (S1)
+pub mod desk;    // S5a
+pub mod file;    // S11 (File: PQC klausa EXISTS per DocType; has_permission lewat karat_sdk::perm_hooks,
+                 //      didaftarkan karat_desk::file_read::register)
+pub mod misc;    // S14 (Notification Settings, Event; Flow* tetap D-4 Permanen (SPEC.md:73))
 
 #[derive(Debug, Clone, Copy)]
 pub struct Submodule {
@@ -487,7 +490,11 @@ Opsi CLI dan env:
 
 - `--karat-log FILE` (env `DIFFTEST_KARAT_LOG`, S3 H5): baris `Karat M1:` diatribusikan ke langkah. Untuk skenario
   bergerbang hasilnya `GAGAL D4-LOG` bila `--milestone` ≥ M4, selain itu hanya dicetak (M4-D3).
-- `KARAT_STUB_REPORT=1` (S14, [rencana]): aturan 7–9 `stub_registry` hanya dicetak bila `KARAT_MILESTONE` < M4.
+- `KARAT_STUB_REPORT=1` (S14, `27a3979`): aturan 7–9 `stub_registry` hanya dicetak bila `KARAT_MILESTONE` < M4.
+- `--only-exact NAMA` (G2-fix `a5a61b9`): nama skenario utuh; nama yang tidak ada menggagalkan run. `--only` tetap
+  substring.
+- Validasi skema (G3, K-G2-12): langkah `realtime` tanpa `require`/`expect_none` ditolak, dan `expect_none` wajib
+  `within_ms` ≥ `sio::DEFAULT_QUIET_MS` (`scenario.rs:validate_realtime`).
 
 ## 10. Registri stub: `crates/karat-cli/tests/stub_registry.rs` [HEAD]
 
@@ -496,7 +503,10 @@ Opsi CLI dan env:
 - Aturan 5 (S1, `e796b3b`): "Dihapus di" memuat token `M<n>`, "Saat app", atau tepat `Permanen (SPEC.md:<n>)` dengan
   n ∈ {73, 74, 460} (E-21). Setiap kata `Permanen` berbatas kata wajib berbentuk itu. Baris permanen tanpa token
   milestone tidak pernah tertahan aturan 6.
-- Aturan 7–9 dan `KARAT_STUB_REPORT` milik S14 (gelombang 3). Aturan 8 memakai `Row.kelas` (`enum Kelas`).
+- Aturan 7–9 dan `KARAT_STUB_REPORT` milik S14 (gelombang 3, `27a3979`): `SPEC_SAH`, `check_jangkar`, `check_kelas`,
+  `check_dinilai`, `parse_adr`, `mode_e15`. Aturan 7 juga memeriksa setiap ID tabel ADR 0003 ada di registri atau
+  bertanda "baris dihapus" (review G2 A-3). Aturan 8 memakai `Row.kelas` (`enum Kelas`). Uji `todo_registry.rs`
+  (M4-D23 a) menolak penanda TODO tanpa nomor issue.
 
 ## 11. Antarmuka gelombang 1 lain yang dipakai gelombang 2 [HEAD]
 
@@ -692,3 +702,34 @@ perkiraan G2 dari plan bagian 9 untuk S9, S11, S14, S15, dan S17.
 | `karat-doc/src/notification_settings.rs:{create_notification_settings, default_email_notification_types, NotificationSettingsController, register}` | S6b | S15 bila menyentuh controller; uji DB Karat-only |
 | `karat-desk/src/form/docinfo.rs:{get_docinfo, add_comments, get_document_comments, log_key}`, `form/viewers.rs:get_user_info_for_viewers`, `karat-perm/src/hooks/comment.rs` | S13 | S9 (`get_list` Comment terfilter PQC Comment), S11 (docinfo `attachment_logs` sesudah berkas privat tersaji) |
 | Harness: `karat-difftest/src/normalize.rs:SideNorm::add_hash_evidence`, `dbdiff.rs:full_hash_evidence`, `runner.rs:Options::{counter_refuse, reset_jobs_settle}`, `scenario.rs:RealtimeStep::{require, expect_none}`, `sio.rs:check_arrivals` | G1-fix, G2 | semua tahap gelombang 3 yang menulis skenario |
+
+## 13. Antarmuka gelombang 3 yang dipakai gelombang 4–5 [HEAD]
+
+Ringkasan G3 dari bagian "Antarmuka nyata" handoff S9, S11, S14, S15, S17, dan G2-fix, dicocokkan dengan HEAD
+gelombang 3 (nama di kolom pertama ada di kode). Signature lengkap ada di handoff masing-masing. "Dipakai oleh" adalah
+perkiraan G3 untuk S16 (integrasi acceptance) dan S18 (penutupan).
+
+| Antarmuka (path:fungsi) | Penyedia | Dipakai oleh |
+| --- | --- | --- |
+| `karat-desk/src/listview.rs`: `get_list_settings`, `set_list_settings`, `get_group_by_count` (+ `assigned_to_counts`), `get_sidebar_stats`/`get_stats`/`scrub_user_tags` | S9 | S16 (E2E list view) |
+| `karat-desk/src/export.rs`: `CsvWriter`, `Quoting`, `Field`, `escape_formula_injection`, `to_csv` (`pub`; penulis `csv.writer` CPython), `export_query`, `export_csv`, `Filters`/`FilterTuple`/`restrict_to_names`, `can_export`, `make_access_log` | S9 | S16; M7 (Excel, S-DESK-03) |
+| `karat-desk/src/bulk.rs:submit_cancel_or_update_docs` (W9; < 20 sinkron, 20..500 job sinkron DEV-29, `publish_progress`), `karat-desk/src/delete_items.rs`, `karat-doc/src/delete.rs:delete_bulk_items` (W10) | S9 | S16 (aksi massal E2E) |
+| `karat-doc/src/error_log.rs:{register, log_error}` (Error Log `Internal`, K-2, DEV-37) | S9 | pemakai `frappe.log_error` berikutnya (M5 job) |
+| `karat-doc/src/report.rs`: `ReportController`, `register`, `make_perm_log(ctx, &DocState)`, `insert_perm_log(ctx, &DocState, fields)`, `PERMISSION_LOG_FIELDS`, `as_json_indent0`, `DOCTYPE`; titik panggil `doc_events.rs:make_perm_log` (G3) | S9 | DocType lain ber-`get_permission_log_options` (M5/M6: Custom DocPerm, User Permission, Has Role) memakai `insert_perm_log` |
+| `karat-desk/src/reportview.rs`: `save_report`, `delete_report`, `validate_group_by_args`, `validate_group_by_field`; `guard_virtual`, `get_form_params`, `parse_field` `pub(crate)` | S9 | S16 (Report Builder E2E) |
+| `karat-perm/src/hooks/contact.rs`: `has_permission_hook`, `query_conditions_hook`, `split_links`, `link_condition` | S9 | — |
+| `karat-http/src/files.rs`: `PRIVATE_FILES_PREFIX`, `FORBIDDEN_DESCRIPTION`, `PRIVATE_CACHE_CONTROL`, `FORCE_DOWNLOAD_EXTENSIONS`, `HttpException`, `forbidden(desc)`, `AccelRedirect { uri, serve }`, `send_private_file(private_path, path, filename, mimetype, serve)`, `accel_redirect(site_dir, method, req_headers, res)`, `parse_unsafe_uri`, `splitext_ext`; `pipeline.rs:run` (rute `WebMatch::Prefix("/private/files/")`) dan `respond` (lapisan X-Accel hanya untuk respons ber-penanda) | S11 | S16 (E2E lampiran privat); DEV-42 |
+| `karat-perm/src/hooks/file.rs`: `FILE_HAS_PERMISSION`, `PORTED_QUERY`, `query_conditions_hook`, `split_readable(ctx, user) -> ReadableSplit`, `desk_user_condition(ctx, user) -> Condition`, `user_permission_field_conditions` | S11 | — |
+| `karat-desk/src/file_read.rs:register` (hook izin File ke `karat_sdk::perm_hooks`, `/private/files/`, `frappe.handler.download_file` + alias, `frappe.core.api.file.{get_attached_images, get_files_in_folder, get_files_by_search_text}`); privat `find_file_by_url` (`Found::exact`, DEV-42), `make_access_log`, `download_private_file` | S11 | S16 |
+| `scripts/gen-mimetypes.sh [--check]` (tahap `rust` CI sejak G3, K-W3-7) | S11 | naik tag upstream |
+| `karat-http/src/pipeline.rs`: `max_content_length(ctx)` (`upload_file`: `get_max_file_size`), `before_request(ctx)` (D-4 `monitor`, `rate_limit`, `enable_frappe_logger`, `read_from_replica`, lalu hook CORS), `log_api_request(ctx)` | S14 | S16; M5 (rate limit FR-AUTH-7) |
+| `karat-http/src/cors.rs`: `AllowCors`, `set_cors_for_privileged_requests(ctx)`, `set_cors_headers(ctx, res)` | S14 | — |
+| `karat-perm/src/hooks/misc.rs` (Notification Settings, Event: `has_permission_hook`, `query_conditions_hook`) | S14 | — |
+| `karat-desk/src/www/env.rs`: `web_block`, `modify_header_footer_items` (titik panggil `www/settings.rs:header_footer_items`, G3), `mod soup::extract_script_and_style_tags`; `misc/session_defaults.rs:field` | S14 | S18 (laporan U4a) |
+| `karat-db/src/singles.rs:get` (transaksi `Tx::has_writes` membaca Single tanpa L1, M4-D17) | S15 | semua jalur tulis Single |
+| `karat-doc/src/validators.rs:EmailFrames::{RunDocMethod, RunDocMethodV2}` (titik panggil `karat-desk/src/handler.rs`, G3) | S15 | — |
+| `karat-auth/src/user.rs`: `get_user_info_cached(ctx, name)` (B7; titik panggil `login.rs:login_manager` sejak G3), `clear_user_info_cache(cache, name)` (wajib dipanggil controller User M5 sesudah commit/rollback) | S17 | M5 (controller User) |
+| `karat-meta/src/cache.rs:FormEntry::{Shared, Full}` (crate-internal), `FormMeta::from_shared`/`shared_assets` `pub(crate)`; `karat-perm/src/rights.rs:doctype_ptype_map` (L1), `hooks/mod.rs:permission_query_scripts` (L1, B9); `karat-db/src/decode.rs:Table::into_dicts`, `query/exec.rs:QueryOutput::into_json` (B11) | S17 | S18 (bench resmi) |
+| `scripts/bench.sh`, `scripts/bench_summary.py`, `make bench` | S17 | G3 (bench ulang), S18 (angka Gate 2) |
+| API aditif G2-fix: `karat_http::tasks::blocking`, `karat_db::cache::RedisBackend::set_nx` (metode inheren, trait `CacheBackend` tidak berubah), `ExcType::{DecompressionBombError, UnidentifiedImageError}`; `karat-desk/src/boot/custom_icon.rs:{to_symbol, depth_reaches, expat_namespace_error}` (`MAX_DEPTH` 990); `karat-desk/src/nav/workspaces.rs:module_placement` (`ModuleAppMemo`) | G2-fix | — |
+| `karat-doc/src/ops.rs:get_doc_for_update` (Single: nama str/int yang diminta dipertahankan, review G2 B-2, G3); `karat-doc/src/doc_events.rs:clear_doctype_notifications` (Error Log di-port, G3) | G3 | — |
