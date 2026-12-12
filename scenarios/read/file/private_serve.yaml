@@ -52,6 +52,28 @@ steps:
       headers: { Authorization: "${limited}", Range: "bytes=0-3" }
     expect_same: [status, raw, headers.content-type, headers.content-length, headers.content-range, headers.accept-ranges, headers.cache-control, headers.set-cookie]
 
+  # Review G3 B-1: multi-range = nginx ngx_http_range_multipart_header: Content-Type respons diganti
+  # `multipart/byteranges; boundary=<ngx_next_temp_number 20 digit>`, tiap bagian membawa Content-Type upstream
+  # (`response.py:send_private_file` mimetypes dari file_name). Boundary berbeda per proses/sisi: di-capture sebagai
+  # secret supaya raw dan header tetap dibandingkan utuh.
+  - name: Range multi 206 multipart/byteranges
+    request:
+      method: GET
+      path: /private/files/kt4-limited.txt
+      headers: { Authorization: "${limited}", Range: "bytes=0-1,3-4" }
+    capture:
+      mb: { path: headers.content-type, regex: 'boundary=([0-9]+)', secret: BOUNDARY }
+    expect_same: [status, raw, headers.content-type, headers.content-length, headers.content-range, headers.accept-ranges, headers.cache-control, headers.set-cookie]
+
+  - name: Range multi bytes=0-0,-1 HEAD
+    request:
+      method: HEAD
+      path: /private/files/kt4-limited.txt
+      headers: { Authorization: "${limited}", Range: "bytes=0-0,-1" }
+    capture:
+      mbh: { path: headers.content-type, regex: 'boundary=([0-9]+)', secret: BOUNDARYH }
+    expect_same: [status, headers.content-type, headers.content-length, headers.cache-control]
+
   - name: Range tidak terpenuhi 416 tetap membawa Cache-Control dan cookie
     request:
       method: GET

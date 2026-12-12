@@ -194,10 +194,22 @@ pub async fn serve(
     uri_path: &str,
     stamp: FileStamp,
 ) -> Response {
+    serve_typed(method, headers, path, content_type(uri_path), stamp).await
+}
+
+/// [`serve`] dengan `Content-Type` `ty` (`r->headers_out.content_type`): dipakai juga sebagai `Content-Type` tiap
+/// bagian `multipart/byteranges` (`ngx_http_range_multipart_header`). X-Accel-Redirect memakai tipe upstream
+/// (review G3 B-1).
+pub async fn serve_typed(
+    method: &Method,
+    headers: &HeaderMap,
+    path: &Path,
+    ty: &str,
+    stamp: FileStamp,
+) -> Response {
     if method != Method::GET && method != Method::HEAD {
         return nginx::error_page(StatusCode::METHOD_NOT_ALLOWED);
     }
-    let ty = content_type(uri_path);
     let etag = stamp.etag();
 
     // ngx_http_not_modified_filter_module.

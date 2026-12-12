@@ -290,10 +290,23 @@ pub async fn accel_redirect(
     } else {
         Method::GET
     };
-    let mut out = static_files::serve(&method, req_headers, &path, &rel, stamp).await;
+    // nginx: `Content-Type` respons = tipe upstream (MIME ekstensi URI hanya bila upstream tidak mengirimnya), dan
+    // tipe itu juga yang dipakai tiap bagian `multipart/byteranges` (`ngx_http_range_multipart_header` mengganti
+    // `content_type` respons dengan `multipart/byteranges; boundary=...`; review G3 B-1).
+    let upstream_type = carried
+        .iter()
+        .find(|(n, _)| *n == header::CONTENT_TYPE)
+        .and_then(|(_, v)| v.to_str().ok());
+    let ty = upstream_type.unwrap_or_else(|| static_files::content_type(&rel));
+    let mut out = static_files::serve_typed(&method, req_headers, &path, ty, stamp).await;
+    let multipart = out
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("multipart/byteranges"));
     match out.status() {
         StatusCode::OK => apply_carried(&mut out, &carried, true, true),
-        StatusCode::PARTIAL_CONTENT => apply_carried(&mut out, &carried, true, true),
+        StatusCode::PARTIAL_CONTENT => apply_carried(&mut out, &carried, !multipart, true),
         // `ngx_http_filter_finalize_request(r, NULL, NGX_HTTP_PRECONDITION_FAILED)`: header upstream tidak ikut.
         StatusCode::PRECONDITION_FAILED => {}
         _ => apply_carried(&mut out, &carried, false, false),
@@ -451,6 +464,42 @@ mod tests {
         assert_eq!(r.status(), StatusCode::PARTIAL_CONTENT);
         assert_eq!(r.headers().get_all(header::ACCEPT_RANGES).iter().count(), 1);
         assert_eq!(body(r).await, b"isi ");
+
+        // Review G3 B-1: multi-range = `multipart/byteranges; boundary=...` (tidak ditimpa tipe upstream); tiap
+        // bagian memakai tipe upstream, termasuk berkas `.csv` yang MIME ekstensinya di nginx oracle berbeda.
+        std::fs::write(site.join("private/files/y.csv"), b"a,b\n1,2\n").unwrap();
+        for (rel, upstream) in [("/files/x.txt", "text/plain"), ("/files/y.csv", "text/csv")] {
+            let mut res = send_private_file("private", rel, "y.csv", Some(upstream), true);
+            res.headers_mut().append(
+                header::SET_COOKIE,
+                HeaderValue::from_static("sid=Guest; Path=/"),
+            );
+            let mut multi = HeaderMap::new();
+            multi.insert(header::RANGE, HeaderValue::from_static("bytes=0-1,3-4"));
+            let r = accel_redirect(&site, "GET", &multi, res).await;
+            assert_eq!(r.status(), StatusCode::PARTIAL_CONTENT);
+            let ct = r
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .unwrap()
+                .to_str()
+                .unwrap();
+            let boundary = ct
+                .strip_prefix("multipart/byteranges; boundary=")
+                .unwrap()
+                .to_owned();
+            assert_eq!(r.headers().get_all(header::CONTENT_TYPE).iter().count(), 1);
+            assert!(r.headers().get(header::SET_COOKIE).is_some());
+            assert!(r.headers().get(header::CONTENT_RANGE).is_none());
+            let text = String::from_utf8(body(r).await).unwrap();
+            assert_eq!(
+                text.matches(&format!("\r\nContent-Type: {upstream}\r\n"))
+                    .count(),
+                2,
+                "{text}"
+            );
+            assert!(text.ends_with(&format!("\r\n--{boundary}--\r\n")));
+        }
 
         let etag = h.get(header::ETAG).unwrap().clone();
         let mut inm = HeaderMap::new();
