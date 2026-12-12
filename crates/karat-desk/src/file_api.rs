@@ -8,7 +8,7 @@ use karat_doc::DocState;
 use karat_doc::file::{FileContent, SiteFiles, mime, ops, store};
 use karat_http::bridge::ApiArgs;
 use karat_http::form::RequestFiles;
-use karat_http::registry::{Args, MethodResult, MethodSpec};
+use karat_http::registry::{Args, Atom, MethodResult, MethodSpec, Param, ParamType};
 use karat_http::{Endpoint, Registry};
 use serde_json::Value as Json;
 
@@ -338,6 +338,92 @@ fn get_max_file_size(ctx: &mut Ctx, _args: Args) -> karat_core::BoxFuture<'_, Me
     Box::pin(async move { Ok(Some(Json::from(ops::get_max_file_size(ctx).await?))) })
 }
 
+/// `frappe/desk/form/utils.py:remove_attach`: `frappe.delete_doc("File", form_dict.fid)` (izin `delete` File,
+/// `ignore_missing` bawaan; `fid` kosong tidak menghapus apa pun).
+fn remove_attach(ctx: &mut Ctx, _args: Args) -> karat_core::BoxFuture<'_, MethodResult> {
+    Box::pin(async move {
+        let fid = ctx.form_dict.get("fid").cloned().unwrap_or(Json::Null);
+        let name = match &fid {
+            Json::Number(n) if n.as_i64().is_some() => Value::Int(n.as_i64().unwrap_or_default()),
+            other => karat_doc::pyval::from_json(other),
+        };
+        karat_doc::delete::delete_doc(
+            ctx,
+            "File",
+            &name,
+            &karat_doc::delete::DeleteOpts::default(),
+        )
+        .await?;
+        Ok(None)
+    })
+}
+
+const OPT_STR: ParamType = ParamType::Union(&[Atom::Str, Atom::None]);
+const OPT_STR_INT: ParamType = ParamType::Union(&[Atom::Str, Atom::Int, Atom::None]);
+const INT_BOOL: ParamType = ParamType::Union(&[Atom::Int, Atom::Bool]);
+const OPT_INT_BOOL: ParamType = ParamType::Union(&[Atom::Int, Atom::Bool, Atom::None]);
+
+/// `frappe/client.py:attach_file` (379-420): `get_lazy_doc(doctype, docname, check_permission=True)`, File baru
+/// (`content` = `filedata` teks, `decode` = `decode_base64`) di-`save()` dengan izin user, lalu bila `docfield`
+/// field dokumen diisi `file_url` dan dokumen di-`save()`. Respons File `as_dict(no_nulls=True)`.
+fn attach_file(ctx: &mut Ctx, args: Args) -> karat_core::BoxFuture<'_, MethodResult> {
+    Box::pin(async move {
+        let get = |k: &str| args.get(k).cloned().unwrap_or(Json::Null);
+        let doctype = get("doctype");
+        let docname = get("docname");
+        let docfield = get("docfield");
+        let dt = doctype.as_str().unwrap_or_default().to_owned();
+        let dn = match &docname {
+            Json::String(s) => s.clone(),
+            Json::Number(n) => n.to_string(),
+            _ => String::new(),
+        };
+        let Some(loaded) = karat_doc::load::get_doc(ctx, &dt, &dn, false).await? else {
+            return Err(karat_doc::load::not_found(ctx, &dt, &dn));
+        };
+        karat_perm::check_permission(ctx, &loaded.doc, "read").await?;
+        let mut values = IndexMap::new();
+        values.insert(
+            "file_name".into(),
+            karat_doc::pyval::from_json(&get("filename")),
+        );
+        values.insert(
+            "attached_to_doctype".into(),
+            karat_doc::pyval::from_json(&doctype),
+        );
+        values.insert(
+            "attached_to_name".into(),
+            karat_doc::pyval::from_json(&docname),
+        );
+        values.insert(
+            "attached_to_field".into(),
+            karat_doc::pyval::from_json(&docfield),
+        );
+        values.insert("folder".into(), karat_doc::pyval::from_json(&get("folder")));
+        values.insert(
+            "is_private".into(),
+            karat_doc::pyval::from_json(&get("is_private")),
+        );
+        let mut st = DocState::from_values(ctx, "File", values).await?;
+        st.flags.file.content = match get("filedata") {
+            Json::String(s) => Some(FileContent::Text(s)),
+            _ => None,
+        };
+        st.flags.file.decode = karat_core::pystr::cint(&get("decode_base64")) != 0;
+        karat_doc::lifecycle::save(ctx, &mut st).await?;
+        if let Some(field) = docfield.as_str().filter(|f| !f.is_empty())
+            && !dt.is_empty()
+        {
+            let file_url = st.doc.get("file_url").cloned().unwrap_or(Value::Null);
+            let mut doc = DocState::from_loaded(loaded.doc, loaded.metas);
+            doc.doc.set(field, file_url);
+            karat_doc::lifecycle::save(ctx, &mut doc).await?;
+        }
+        let out = karat_doc::as_dict(&st.doc, &st.metas, karat_doc::AsDict { no_nulls: true })?;
+        Ok(Some(Json::Object(out)))
+    })
+}
+
 pub fn register(reg: &mut Registry) {
     reg.method(
         MethodSpec::new("frappe.handler.upload_file", upload_file_v1)
@@ -349,4 +435,22 @@ pub fn register(reg: &mut Registry) {
         MethodSpec::new("frappe.core.api.file.get_max_file_size", get_max_file_size).allow_guest(),
     );
     reg.api_endpoint(Endpoint::V2UploadFile, upload_file_v2);
+    reg.method(
+        MethodSpec::new("frappe.desk.form.utils.remove_attach", remove_attach)
+            .methods(&["DELETE", "POST"]),
+    );
+    reg.method(
+        MethodSpec::new("frappe.client.attach_file", attach_file)
+            .methods(&["POST", "PUT"])
+            .params(&[
+                Param::optional("filename", OPT_STR),
+                Param::optional("filedata", OPT_STR),
+                Param::optional("doctype", OPT_STR),
+                Param::optional("docname", OPT_STR_INT),
+                Param::optional("folder", OPT_STR),
+                Param::optional("decode_base64", INT_BOOL),
+                Param::optional("is_private", OPT_INT_BOOL),
+                Param::optional("docfield", OPT_STR),
+            ]),
+    );
 }
