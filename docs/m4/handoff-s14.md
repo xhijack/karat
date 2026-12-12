@@ -21,31 +21,86 @@ Selesai dan di-commit (semua lewat `scripts/commit-own.sh -s S14`, kecuali diseb
 | S-PERM-01: hook Notification Settings dan Event (`hooks/misc.rs`) | `a944763` | Skenario `read/perm/hooks_misc{,_admin}` |
 | Handoff (progres, keputusan, registri) | `0176466` | |
 | U4a: `web_block` Standard Footer + port BeautifulSoup + `modify_header_footer_items` | `418143e` | Lihat bagian "U4a" |
+| G4 `crates/karat-doc/tests/d4_paths.rs` (29 uji DB Karat-only fail-closed) | `dbf64e9` | Agen lanjutan S14; inventaris 57 titik di bagian "G4" |
 
 Belum:
 
-- **G4 `crates/karat-doc/tests/d4_paths.rs`** (uji DB Karat-only "fail-closed + log" untuk ±21 jalur D-4 `karat-doc`
-  tanpa skenario, `docs/m3/report.md` "Jalur `not_implemented` belum diperiksa", gaps G4) belum dikerjakan. Langkah
-  lanjut: inventaris 58 titik `not_implemented` di `crates/karat-doc/src` (`grep -rn not_implemented
-  crates/karat-doc/src`), coret yang sudah dicapai skenario/uji (cari teks pesan D-4 di `scenarios/` dan `tests/`),
-  lalu satu uji per jalur sisa dengan transaksi uji di-rollback (pola `karat-desk/tests/misc_db.rs`, `KARAT_TEST_SITES`)
-  yang memeriksa `ExcType::NotImplementedError` dan pesan `Karat M1:`. Path pemilik sudah ada di `owners.tsv`.
-  Inventaris awal (heuristik: pesan D-4 tidak ditemukan di `scenarios/` maupun `crates/*/tests`; perlu dicek ulang,
-  sebagian mungkin dicapai uji unit di `src`): `delete.rs:389` hapus DocType; `dispatch.rs:196,227` dan `ops.rs:254`
-  `doc_events` app lain; `ops.rs:43`, `lib.rs:327`, `controller.rs:606,614` modul/DocType kustom; `ops.rs:140`
-  `get_doc for_update`; `format.rs:933,1301` getdate/get_time; `child.rs:216`, `links.rs:262`, `serialize.rs:239` virtual;
-  `shadow.rs:767` key baris child; `comment.rs:191`; `doc_events.rs:183,245,259,272`; `naming/mod.rs:358`,
-  `serialize.rs:130,159`, `lifecycle.rs:255`, `validate.rs:894` angka di luar i64; `lifecycle.rs:323,352,378`
-  `set_title_field`; `lifecycle.rs:923` `db_set` Single; `validate.rs:199` Phone, `:369` kode Python, `:429`, `:466`,
-  `:1001` waktu/zona; `guard.rs:202,264`, `dispatch.rs:165`, `doc_events.rs:137`, `ops.rs:276` pagar konfigurasi.
 - **Titik panggil S-WWW-04** di `crates/karat-desk/src/www/settings.rs` (bukan path S14): patch di bagian "U4a", untuk
   G3/ORCH.
 
 Waktu: 12 Des 2026 14:52–15:58 WIB (±66 menit dinding sampai commit U4a). Baris produksi Rust (tanpa modul
 `#[cfg(test)]`, `tests/`, data): `pipeline.rs` ±128, `cors.rs` 144, `hooks/misc.rs` 222, `hooks/mod.rs` 9,
 `session_defaults.rs` 7, `www/env.rs` 1.005 (web block ±165, port BeautifulSoup ±840) = **±1.515**; uji di `src` ±1.100;
-`stub_registry.rs` +703 dan `todo_registry.rs` +154 (berkas uji). Plan bagian 8: 1.200–1.600 produksi (aturan 7–9
-±300–600 dihitung produksi di plan, di sini berkas uji), 800–1.000 uji: produksi ±1,0× batas atas, uji ±1,9×.
+`stub_registry.rs` +703, `todo_registry.rs` +154, dan `d4_paths.rs` +665 (berkas uji, agen lanjutan; tanpa baris
+produksi). Plan bagian 8: 1.200–1.600 produksi (aturan 7–9 ±300–600 dihitung produksi di plan, di sini berkas uji),
+800–1.000 uji: produksi ±1,0× batas atas, uji ±2,6×.
+
+## G4 (`crates/karat-doc/tests/d4_paths.rs`)
+
+Dikerjakan agen lanjutan S14 (12 Des 2026 ±15:55–16:45 WIB): berkas uji dimulai agen lanjutan pertama (tidak
+di-commit, 7 dari 28 uji gagal), lalu diperbaiki dan dilengkapi. 29 uji (`#[tokio::test]` DB dan dua `#[test]`), semua
+memeriksa `ExcType::NotImplementedError`, status 501, awalan pesan `Karat M1: ` (teks yang dicetak baris log pipeline
+dan dihitung H5), teks D-4 spesifik jalurnya, dan bila jalurnya menulis, bahwa tidak ada efek tersisa sebelum galat.
+Transaksi request di-rollback saat `Ctx` di-drop; hanya `konfigurasi_aktif` meng-commit baris Notification/Milestone
+Tracker uji (dibaca koneksi lepas, M3-D5) lalu menghapusnya lagi (juga di awal uji dan saat panik). Tanpa
+`KARAT_TEST_SITES` semua uji DB dilewati. Lulus 3x berturut-turut terhadap `karat_m4s14`, tanpa residu DB.
+
+Perbaikan atas draf agen lanjutan pertama: KT Types ber-`autoname` Prompt butuh `name`; teks Time non-ISO dan Datetime
+ber-zona tidak pernah dicapai insert (upstream dan Karat meneruskannya ke MariaDB 1292), jadi uji memakai
+`validate_update_after_submit` pada `ktv-seed-2` (docstatus 1, `Document.get_value` -> `cast_fieldtype`,
+`model/document.py` 3656-3663); nama sequence `kt_autoinc_id_seq`; `Version.onload` dari dokumen baru (snapshot tanpa
+baris Version); Int float di atas 2^63 lewat insert dicapai `serialize.rs:cint_exact` (bukan `int_abs_exceeds`);
+`validate_name_value` dipanggil langsung karena pemanggil upstream-nya (`Document.insert(set_name=...)`,
+`rename_doc.py:validate_rename`) belum ada di Karat. Ditambah: `muat_nama_dict_list` (`load.rs:184`), varian
+`{title.upper}`/`{title:>5}` (`lifecycle.rs:352`), dan `get_datetime` teks non-ISO (`validate.rs:1014`).
+
+Inventaris 57 titik `not_implemented(` di `crates/karat-doc/src` (HEAD `581699b` + working tree, baris saat ini):
+
+| Titik | Stub | Bukti |
+| --- | --- | --- |
+| `delete.rs:87`, `:389` | S-DOC-12 | `d4_paths::hapus_virtual_dan_doctype` |
+| `dispatch.rs:109` | S-DOC-12 | `controller_internal_onload` (juga skenario lewat `guard::check_status`) |
+| `dispatch.rs:165` (`after_hooks`) | S-DOC-08 | `konfigurasi_aktif` (`db_set` -> `before_change` dengan Notification) |
+| `serialize.rs:130` | S-DOC-20 | `as_dict_int_teks_besar`, `int_float_besar` |
+| `serialize.rs:159` | S-DOC-20 | `json_angka_besar` |
+| `serialize.rs:239`, `:305` | S-DOC-16 | `as_dict_field_virtual`, `as_dict_child_table_virtual` |
+| `guard.rs:186` (`config_not_implemented`), `:264` (`check_config`) | S-DOC-08 | `konfigurasi_aktif` (simpan dan hapus) |
+| `guard.rs:202` | S-DOC-12 | `simpan_controller_python` |
+| `ops.rs:43`, `lib.rs:327`, `controller.rs:614` | S-DOC-12 | `modul_di_luar_pipeline` |
+| `ops.rs:140` | S-HTTP-21 | `get_doc_for_update_nama_bukan_str` |
+| `ops.rs:229` | S-HTTP-21 | `run_method_lain` |
+| `links.rs:262` | S-DOC-16 | `link_ke_doctype_virtual` |
+| `lifecycle.rs:255` | S-DOC-20 | `docstatus_single_besar` |
+| `lifecycle.rs:323`, `:352`, `:378` | S-DOC-12 | `format_title_field` |
+| `lifecycle.rs:751` | S-DOC-19 | `follow_created_documents` |
+| `lifecycle.rs:923` | S-DOC-12 | `db_set_single` |
+| `load.rs:66`, `:118`, `:184` | S-DOC-12 | `muat_doctype_dan_virtual`, `muat_child_table_virtual`, `muat_nama_dict_list` |
+| `child.rs:216` | S-DOC-16 | `baris_child_table_virtual` |
+| `comment.rs:191` | S-DOC-12 | `comment_bertindak` |
+| `validate.rs:199`, `:369` | S-DOC-13, S-DOC-14 | `validasi_phone_dan_kode_python` |
+| `validate.rs:429`, `:466` | S-DOC-15 | `time_non_iso`, `datetime_berzona` |
+| `validate.rs:1001`, `:1014` | S-DOC-15 | `get_datetime_timedelta` (`:1014` juga korpus `format_oracle.rs`) |
+| `file/ops.rs:1172` | S-DOC-12 | `pindah_folder` |
+| `file/attach.rs:147` | S-DOC-17 | `attach_gagal` |
+| `doc_events.rs:137` (`guarded`) | S-DOC-08 | `konfigurasi_aktif` (Milestone Tracker, `*` `on_change`) |
+| `naming/mod.rs:358` | S-DOC-20 | `nama_autoincrement_besar` (panggilan langsung, sequence tidak bergeser) |
+| `format.rs:933`, `:1301`, `:1480` | S-DOC-15, S-MISC-05 | `tests/format_oracle.rs` (`D4_ALLOWED`, `D4_MAX`) |
+| `guard.rs:247` | S-DOC-08 | `validate::tests::global_search_child_fail_closed_db` (S15) + skenario M5 `write/guard/review_global_search_child` |
+| `shadow.rs:767` | S-HTTP-21 | `validate::tests::client_insert_child_key_method_fail_closed_db` (S15) |
+| `naming/rule.rs:286`, `:366` | S-META-09 | uji unit `rule.rs` (`sanitize_column_field_kondisi`, kasus `get_timedelta`) + skenario M5 `write/naming/review_dnr_sanitize_column_upper` |
+| `naming/series.rs:147` | S-DOC-12 | uji unit `series.rs:hook_naming_series_variables_d4` |
+| `dispatch.rs:196`, `:227`, `ops.rs:254` | S-DOC-12, S-HTTP-21 | Tak terjangkau: semua handler `doc_events` frappe terdaftar kecuali Event/Contact (Google), DocType/Page (cache domain), DocShare `on_trash` (`flow_session.on_share_removed`); DocType itu ditolak `guard::check_status` lebih dulu (dicoba: hapus DocShare -> "hapus DocShare (controller Python)"); `karat_fixtures` tanpa `doc_events` (Saat app) |
+| `ops.rs:276` | S-DOC-08 | Tak terjangkau terpisah: `submit`/`cancel`/`discard` dengan Notification aktif ditolak `guard::check_save`/`check_config` lebih dulu dengan pesan yang sama |
+| `lib.rs:316`, `controller.rs:606` | S-DOC-12 | Tak terjangkau dengan fixture v4: tidak ada DocType `custom = 1`, dan menulis DocType dilarang (M4-D4) |
+| `validate.rs:894` | S-DOC-20 | Tak terjangkau dengan fixture v4: cabang float `int_abs_exceeds` hanya untuk field Long Int (Int sudah `cint_exact`), fixture tanpa Long Int |
+| `doc_events.rs:245` | S-DOC-12 | Tak terjangkau: DocType `perm_log`/basis non-`Document` di manifest semuanya controller belum di-port (ditolak `check_status` lebih dulu) |
+| `doc_events.rs:259` | S-DOC-08 | Tak terjangkau: tidak ada app ber-hook `sqlite_search` (Saat app) |
+| `doc_events.rs:272` | S-DOC-17 | Tak terjangkau: tidak ada DocType `enable_upload_first_workflow` |
+| `doc_events.rs:183` | S-DOC-12 | **Terjangkau lewat `error_log::log_error` (S9, `db9dc96`)**: lihat "Isu terbuka" butir 5; sengaja tidak dikunci di `d4_paths` karena S9/G3 diharapkan mem-port `delete_notification_count_for` |
+
+Ringkas: 37 titik diuji di `d4_paths.rs`, 9 sudah diuji di tempat lain, 11 tidak terjangkau dengan hooks `frappe` +
+`karat_fixtures` dan fixture v4 (satu di antaranya ternyata terjangkau, temuan untuk S9). Jalur tak terjangkau tetap
+fail-closed; kolom registri-nya tidak diubah.
 
 ## Keputusan S14
 
@@ -150,6 +205,7 @@ Waktu: 12 Des 2026 14:52–15:58 WIB (±66 menit dinding sampai commit U4a). Bar
   `... cargo test -p karat-desk --lib misc::session_defaults` (DB, transaksi di-rollback).
 - Difftest oracle hidup baca saja (tanpa pemulihan): `karat-difftest --self-check --only www/cors_well_known --only
   read/perm/hooks_misc`, lalu `--karat-url http://127.0.0.1:<port> --karat-sites var/sites-<db>`.
+- G4: `KARAT_TEST_SITES=$PWD/var/sites-<db> cargo test -p karat-doc --test d4_paths` (29 uji; tanpa env dilewati).
 
 ## Skenario
 
@@ -190,10 +246,10 @@ jendela).
   basi sejak CORS di-port. Usulan pengganti: `// STUB S-HTTP-13: header X-RateLimit-* dan X-Frappe-Request-Id tidak
   pernah ditulis: pipeline::before_request menjawab D-4 bila rate_limit atau monitor truthy. CORS: cors::set_cors_headers
   sesudah fungsi ini.` Sel Lokasi S-HTTP-13 sudah menyebut keadaan ini.
-- **S-DOC-18** (baris S14): working tree S9 (belum di-commit saat S14 selesai) menambah komentar `STUB S-DOC-18` di
-  `crates/karat-desk/src/bulk.rs`, jadi `make check` gagal di `registri_dan_kode_sinkron_dua_arah` sampai sel Lokasi
-  S-DOC-18 ditambah `` `crates/karat-desk/src/bulk.rs` `` (dan Perilaku menyebut cabang `queue_in_background` aksi
-  massal). S9 atau G3 menambahkannya bersama commit `bulk.rs`; kelas `D-4+diam` sudah sesuai.
+- **S-DOC-18** (baris S14): S9 meng-commit komentar `STUB S-DOC-18` di `crates/karat-desk/src/bulk.rs:bulk_one`
+  (`db9dc96`) tanpa memperbarui sel Lokasi, sehingga `make check` gagal di HEAD. Agen lanjutan S14 menambah
+  `` `crates/karat-desk/src/bulk.rs:bulk_one` `` ke sel Lokasi dan cabang aksi massal `submit` ke Perilaku (`fdfa67b`);
+  kelas `D-4+diam` dan kolom "Dihapus di" tidak berubah. Selesai, tidak perlu tindakan G3.
 - **S-DESK-03, S-DESK-06** (S9): kolom "Dihapus di" wajib memuat frasa "pengecualian biaya bernama" (keduanya sudah di
   tabel ADR 0003); bila S9 tidak membuat salah satunya, tandai barisnya di tabel ADR "baris dihapus" atau hapus.
 
@@ -222,6 +278,11 @@ ditulisi: semua pemeriksaan oracle baca saja (skenario baca, bench console denga
 DB tulis); login Administrator skenario `read/perm/hooks_misc_admin` di-logout teardown harness, user_limited lewat API
 key. Tidak ada Playwright.
 
+Agen lanjutan S14 (G4): DB `karat_m4s14` dipulihkan ulang dari snapshot v4 (15:55 WIB) untuk `d4_paths.rs`, lalu
+di-DROP beserta user DB `karat_m4s14`@`%`; `var/sites-karat_m4s14` dihapus; `flush_karat_redis karat_m4s14` (2 kunci).
+Tidak ada `karat serve` yang dinyalakan, oracle tidak disentuh (uji Karat-only), tidak ada login maupun Playwright.
+Baris Error Log MyISAM dari uji sementara `log_error` ikut hilang bersama DB.
+
 ## Isu terbuka
 
 1. **Baris `owners.tsv` yang saya tambahkan sendiri** (`11e7e95`, `-s ORCH`): empat pola skenario baru S14
@@ -236,8 +297,21 @@ key. Tidak ada Playwright.
    registrasi S14. `core.rs` tidak berubah sejak 11 Des (hunk B9 S17 belum dimulai), jadi kemungkinan ada perubahan
    belum di-commit tahap lain yang hilang kecil, tetapi tidak bisa dipastikan. S11 dan S17 perlu memeriksa.
 3. Workspace sempat tidak terkompilasi karena pekerjaan setengah jadi tahap lain (karat-perm, karat-doc,
-   `karat-desk/tests/nav_db.rs`). Pemeriksaan akhir S14 (working tree bersama, 12 Des ±16:10 WIB): `cargo fmt --check`,
-   `cargo clippy --workspace --all-targets -D warnings`, dan `cargo deny check` hijau; `make check` gagal hanya di
-   `stub_registry::registri_dan_kode_sinkron_dua_arah` karena komentar `STUB S-DOC-18` S9 yang belum di-commit (lihat
-   "Registri"). Semua uji lain lulus. Gerbang mengulang `make check` sesudah S9 commit.
+   `karat-desk/tests/nav_db.rs`). Pemeriksaan akhir agen lanjutan S14 (working tree bersama, HEAD `fdfa67b`, 12 Des
+   ±16:40 WIB): `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`, dan `cargo deny check` hijau;
+   `KARAT_STUB_GATE=M3 cargo test -p karat-cli --test stub_registry` 13/13 dan `todo_registry` 2/2 lulus (sinkron
+   S-DOC-18 diperbaiki `fdfa67b`). `cargo test --workspace --no-fail-fast`: 79 biner uji lulus, satu gagal di luar
+   S14: `karat-doc` `controller::tests::status_bawaan_sama_dengan_m2` (`controller.rs:702`, daftar `Internal` kini
+   memuat "Error Log" sejak S9 `db9dc96` mendaftarkan `error_log::register`, uji M2 belum diperbarui; hunk registrasi
+   `controller.rs` milik S9). `make check` berhenti di sana; gerbang mengulang sesudah S9 memperbaikinya.
 4. Disk sesudah pembersihan: `/` 8,9 GB (di atas batas lapor 8 GB, di bawah anjuran 15 GB), `/home` 79 GB.
+5. **Temuan untuk S9/G3 (dari inventaris G4)**: `karat_doc::error_log::log_error` (S9, `db9dc96`, dipanggil
+   `karat-desk/src/bulk.rs:255` dengan `?`) gagal D-4 `Karat M1: clear_doctype_notifications Error Log`
+   (`doc_events.rs:183`, STUB S-DOC-12): insert Error Log menjalankan `doc_events["*"]["on_update"]`
+   `frappe.desk.notifications.clear_doctype_notifications`, dan "Error Log" ada di `get_notification_config().for_doctype`.
+   Akibatnya aksi massal yang satu itemnya gagal menjawab 501 alih-alih daftar gagal, sedangkan baris Error Log
+   (MyISAM) sudah tersisip. Dibuktikan dengan uji sementara di `karat_m4s14` (dihapus lagi). Upstream
+   (`desk/notifications.py:clear_doctype_notifications` 165-176 -> `delete_notification_count_for` 161-162) hanya
+   `frappe.cache.delete_key("notification_count:" + doctype)`; port cabang `for_doctype` frappe (hapus kunci Redis
+   `notification_count:<dt>` berprefiks site) menutupnya. `doc_events.rs` bukan path S14 (gelombang 3: G2-fix lewat
+   `*`). `d4_paths.rs` sengaja tidak mengunci titik ini.
