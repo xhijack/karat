@@ -336,7 +336,8 @@ p99 `getdoc` c=1 lulus (16,60 vs 26,88 ms). Urutan untuk S17: B11, B8+B9, B7. Ke
 6. **Cookie jar harness** (handoff-s01.md "Temuan" 2): langkah ber-`Cookie: ""` menimpa jar skenario. Konvensinya
    masih "langkah token di akhir". Usulan perbaikan runner untuk pemilik harness gelombang berikut.
 7. **Flake E2E `user_limited`** (`simultaneous_sessions=2`, handoff-s07.md bagian 8) perlu dikonfirmasi S16 dengan
-   oracle eksklusif.
+   oracle eksklusif. *Koreksi review G1 C-5 (G1-fix): akar itu tidak berlaku. `frappe/auth.py: LoginManager.clear_active_sessions` langsung kembali bila `deny_multiple_sessions` tidak aktif (conf maupun System Settings), dan oracle `deny_multiple_sessions=0`; Administrator tercatat 4 sesi saat review (101 sesi, `user_limited` 25, pada 12 Desember 2026) walau `simultaneous_sessions=2`, dan Activity Log tanpa "Logged In From Another Session". Jadi `simultaneous_sessions` tidak pernah memangkas sesi di oracle ini, dan sesi browser tidak terusir oleh login agen lain. Kandidat untuk S16:
+   pemulihan oracle atau `kill_idle_trx` yang berjalan bersamaan, lockout `LoginAttemptTracker` (10 percobaan per 60 detik), baris Activity Log "logged out", dan `get_logged_user` sebelum langkah yang gagal.*
 8. **Derau oracle hidup**: `read/perm/limited_select_only` langkah 4 (`last_login`), `user_settings` Administrator,
    dan dokumen `e2e-` agen lain. Semuanya hilang di run berpemulihan; bukan regresi.
 9. **Peringatan `unused dependency`** `image`/`md-5`/`zip` di `karat-doc` sampai S10 memakainya. `clippy -D warnings`
