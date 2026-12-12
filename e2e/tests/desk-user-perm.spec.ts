@@ -6,7 +6,7 @@
 // public/js/frappe/model/create_new.js `get_default_value` (default dari User Permission `is_default`).
 // Hanya membuka form baru tanpa menyimpan: tidak menulis ke oracle.
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { login, USER_PERM, watchErrors } from "./helpers";
+import { login, logout, USER_PERM, watchErrors } from "./helpers";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 declare const cur_frm: any;
@@ -51,6 +51,11 @@ async function linkOptions(page: Page, fieldname: string, referenceDoctype: stri
   expect(titles).toEqual(values);
   return values;
 }
+
+// Sesi login form user_perm ditutup juga sesudah tes yang gagal (K-G2-2, review G1 B-9): POST logout bertoken CSRF.
+test.afterEach(async ({ page }) => {
+  await logout(page);
+});
 
 test("user_perm: Link KT Simple terfilter User Permission per reference_doctype", { tag: "@M4" }, async ({ page }) => {
   const errors = watchErrors(page);

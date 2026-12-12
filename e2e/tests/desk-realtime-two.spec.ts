@@ -14,6 +14,7 @@ import {
   baseUrlFor,
   collectSocketFrames,
   login,
+  logout,
   requireSecondProcess,
   TARGET,
   USER_LIMITED,
@@ -46,12 +47,19 @@ async function openForm(page: Page, name: string) {
   await waitSocket(page);
 }
 
+// Halaman yang sudah login; ditutup sesinya (POST logout bertoken CSRF) di afterAll, juga sesudah tes yang gagal
+// (K-G2-2, review G1 B-9), sebelum konteksnya ditutup.
+const sessions: Page[] = [];
+
 test.afterAll(async () => {
-  if (!cleanup) return;
-  const api = await apiAs(cleanup);
-  for (const f of created.files) await api.deleteDoc("File", f);
-  for (const d of created.docs) await api.deleteDoc(DT, d);
-  await cleanup.close();
+  if (cleanup) {
+    const api = await apiAs(cleanup);
+    for (const f of created.files) await api.deleteDoc("File", f);
+    for (const d of created.docs) await api.deleteDoc(DT, d);
+  }
+  for (const p of sessions) await logout(p);
+  for (const p of sessions.splice(0)) await p.context().close().catch(() => undefined);
+  await cleanup?.close().catch(() => undefined);
 });
 
 test("dua proses: list_update, doc_update, doc_viewers satu proses, lampiran", { tag: "@M4" }, async ({ browser }) => {
@@ -79,6 +87,7 @@ test("dua proses: list_update, doc_update, doc_viewers satu proses, lampiran", {
   });
   pageB.on("websocket", (ws) => socketsB.push(new URL(ws.url()).host));
 
+  sessions.push(pageA, pageB, pageB2);
   await login(pageA);
   await login(pageB, USER_LIMITED);
   const apiB = await apiAs(ctxB);
@@ -158,6 +167,4 @@ test("dua proses: list_update, doc_update, doc_viewers satu proses, lampiran", {
   expect(errorsA).toEqual([]);
   expect(errorsB).toEqual([]);
   expect(errorsB2).toEqual([]);
-  await ctxB.close();
-  await ctxB2.close();
 });

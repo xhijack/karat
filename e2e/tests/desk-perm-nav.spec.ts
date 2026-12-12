@@ -10,7 +10,7 @@
 // menu header sidebar tanpa memilih item, awesomebar tanpa membuka hasil, lalu /logout. Tidak membuka workspace mana
 // pun (System, Users, dan Website ber-chart; M4-D4 b).
 import { expect, test, type Page } from "@playwright/test";
-import { login, watchErrors, type User } from "./helpers";
+import { login, logout, watchErrors, type User } from "./helpers";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 declare const frappe: any;
@@ -25,6 +25,12 @@ async function awesomebar(page: Page, query: string) {
   await expect(items.filter({ hasText: `Search for ${query}` })).toHaveCount(1);
   return (await items.allInnerTexts()).map((t) => t.replace("↵", "").trim());
 }
+
+// Langkah e menutup sesi lewat /logout; bila tes gagal sebelumnya, afterEach menutupnya dengan POST logout bertoken
+// CSRF (K-G2-2, review G1 B-9). Sesudah /logout cookie sid = Guest, jadi afterEach tidak mengirim apa pun.
+test.afterEach(async ({ page }) => {
+  await logout(page);
+});
 
 test("user_perm2: modul Website ter-block, layer sidebar dan Dock sendiri", { tag: "@M4" }, async ({ page }) => {
   const errors = watchErrors(page);

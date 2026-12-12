@@ -73,19 +73,26 @@ export async function login(page: Page, user: User | UserKey = ADMIN) {
  * `LoginManager.logout`), supaya spec tidak meninggalkan baris `tabSessions` di oracle hidup (K-G1-6, review G1 B-9).
  * Sesi yang sudah membuka Desk menyimpan `csrf_token`, jadi header `X-Frappe-CSRF-Token` wajib
  * (`frappe/auth.py: HTTPRequest.validate_csrf_token`). Tanpa sesi (cookie `sid` kosong atau `Guest`) tidak ada yang
- * dikirim. Tidak pernah melempar: dipakai di `afterEach`, juga sesudah tes yang gagal.
+ * dikirim. Tidak pernah melempar: dipakai di `afterEach`, juga sesudah tes yang gagal. Status selain 200 dicetak ke
+ * stderr (K-G2-2: sesi yang tidak tertutup terlihat di log run, bukan diam) dan dikembalikan; `null` bila tidak ada
+ * sesi atau konteks sudah ditutup. Panggil sebelum `context.close()`.
  */
-export async function logout(page: Page): Promise<void> {
+export async function logout(page: Page): Promise<number | null> {
   try {
     const context = page.context();
     const sid = (await context.cookies()).find((c) => c.name === "sid")?.value;
-    if (!sid || sid === "Guest") return;
+    if (!sid || sid === "Guest") return null;
     const csrf = await csrfToken(context).catch(() => undefined);
     const headers: Record<string, string> = { Accept: "application/json" };
     if (csrf) headers["X-Frappe-CSRF-Token"] = csrf;
-    await context.request.post("/api/method/logout", { headers });
+    const res = await context.request.post("/api/method/logout", { headers });
+    if (res.status() !== 200) {
+      console.error(`logout: POST /api/method/logout dijawab ${res.status()}; sesi mungkin tertinggal`);
+    }
+    return res.status();
   } catch {
     // halaman/konteks sudah ditutup: tidak ada sesi yang tersisa di sisi klien.
+    return null;
   }
 }
 
