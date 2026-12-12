@@ -15,7 +15,9 @@ Sudah (semuanya lewat `scripts/commit-own.sh -s S16`):
 | `f29cc58` | Spec `@M4`: daftar izin `watchErrors` eksplisit, tes i workspace System di run berpemulihan, rekaman method di spec `www-*` |
 | `64ce4b7` | Audit G12: `crates/karat-cli/tests/oracle_methods.rs`, `e2e/tests/data/oracle-methods.json` (26 method dari oracle v4), `oracle-methods-anchored.tsv` (kosong) |
 | `6e6ec6a` | `scenarios/read/desk_5xx/{desktop_page_errors,number_card_errors}`: salinan 10 langkah 5xx tiruan dari dua skenario `desk/` M4 (E-18, plan 5.1) |
-| (commit ini) | Dokumen ini |
+| `9166da3` | Dokumen ini (draf) |
+| `5fbf22d` | Audit G12: baris `g12-port` hanya FR-DESK-1..6; uji mutasi |
+| (commit ini) | Dokumen ini: pemeriksaan akhir dan pembersihan |
 
 Belum / untuk G4 (bagian "Untuk G4"):
 
@@ -387,8 +389,31 @@ baris (plan 100-200; ±2,6× batas atas, sebagian besar uji registri palsu dan d
 
 ## Pemeriksaan akhir
 
-Diisi di bawah sesudah `make check` dan `cargo deny check`.
+- `make check` (HEAD `aa19c45` ditambah perubahan belum di-commit G3-fix-h di `scripts/`, `KARAT_TEST_SITES`
+  `var/sites-karat_m4s16`, `KARAT_TEST_REDIS` 6320, `KARAT_STUB_GATE=M3`, `KARAT_STUB_REPORT=1`): **1.399 lulus, 0
+  gagal, 2 diabaikan**; laporan aturan 7-9: 0 pelanggaran, registri 67 baris, 13 pengecualian biaya bernama.
+- `cargo deny check`: advisories, bans, licenses, sources ok (peringatan "unmatched license allowance" `Zlib` di
+  `deny.toml` bukan dari S16).
+- `KARAT_STUB_GATE=M3 cargo test -p karat-cli --test stub_registry`: 13 lulus; `todo_registry` 1, `deps_registry` 2.
+- `KARAT_STUB_GATE=M4 cargo test -p karat-cli --test oracle_methods`: 4 lulus; uji mutasi (method tak terdaftar
+  disisipkan ke `oracle-methods.json`): gagal tanpa baris TSV di semua gerbang; sebagai `g12-port` dicetak "menunggu
+  G12-port" di M3 dan gagal di M4. Berkas data dipulihkan sesudahnya (tidak ada di commit).
+- `karat-difftest --check scenarios`: 533 skenario valid.
+- `cargo fmt -p karat-cli --check` dan `cargo clippy -p karat-cli --tests -- -D warnings` bersih.
 
 ## Lingkungan dan pembersihan
 
-Diisi di akhir tahap.
+- Proses: kedua `karat serve` (18316, 18416) dimatikan skrip/S16; tidak ada Playwright atau `karat-difftest` S16 yang
+  tersisa.
+- DB `karat_m4s16` di-DROP dan user `karat_m4s16`@`%` di-DROP (tidak pernah ada `karat_m4s16_pristine`);
+  `var/sites-karat_m4s16` dihapus; Redis Karat: 21 kunci `karat_m4s16|*` dihapus. `socketio_auth_secret` tidak
+  di-`DEL` (K-G2-9: hanya di pembersihan gerbang, agen lain masih memakai Redis 6320).
+- MariaDB `Max_used_connections` 51 (< 120).
+- Oracle: tidak ada dokumen `e2e-` atau berkas `e2e-` tertinggal (KT Sub Hash, KT Attach, KT Ref Doc, KT Simple,
+  File diperiksa); counter tidak bergeser di semua run (penjaga `globalSetup` dan `karat-difftest counters`). Sesi:
+  satu sesi `user_limited` dari `npm run gen-data` (21.43 WIB) tidak bisa di-logout (batas 6); tiga sesi
+  `user_limited` 21.17 WIB bukan dari S16 (S16 mulai ±21.35).
+- Scratch `/tmp/claude-1001/s/655688306844/scratchpad/m4-s16/` (±280 MB di disk root): penghapusan artefak
+  Playwright (`pw-*`), salinan biner (`karat-head`, `karat-difftest-*`), dan direktori symlink `farm/` **ditolak
+  izin** (`rm`), jadi masih ada; mohon dihapus ORCH. Log teks tetap.
+- Disk: `/` sisa 9,1 GB (di atas batas lapor 8 GB, di bawah anjuran 15 GB), `/home` 78 GB.
