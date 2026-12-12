@@ -1,0 +1,139 @@
+# FR-DESK-5 (S8 W3, E-16): frappe/client.py:validate_link_and_fetch (methods GET/QUERY) sebagai user_limited:
+# search_widget for_link_validation (filter name =, disabled/enabled, query kustom User, filters), get_value nama
+# berhuruf asli, Cache-Control 1800/7200 hanya GET tanpa fields_to_fetch, fields_to_fetch lewat
+# frappe.client.get_value (field ganda, field tak dikenal 417, PermissionError select-only -> msgprint oranye
+# "Cannot Fetch Values"), **search_args tak dikenal dibuang, validasi tipe atas nama search_widget.
+name: read/link/validate_link_and_fetch
+as: user_limited@example.com
+milestone: M4
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: GET huruf besar menjadi nama asli (cache)
+    request:
+      method: GET
+      path: /api/method/frappe.client.validate_link_and_fetch
+      query: { doctype: KT Simple, docname: KT-SIMPLE-SEED-1 }
+    expect_same: [status, headers.cache-control, body]
+
+  - name: QUERY fetch_from saat form dibuat
+    request:
+      method: QUERY
+      path: /api/method/frappe.client.validate_link_and_fetch
+      headers: { X-Frappe-Doctype: KT%20Simple, Origin: "${origin}" }
+      form: { txt: kt-simple-seed-2, doctype: KT Simple, ignore_user_permissions: 0, reference_doctype: KT Validate, page_length: 10, link_fieldname: kt_simple, docname: kt-simple-seed-2, fields_to_fetch: '["title","status","notes","notes"]' }
+    expect_same: [status, headers.cache-control, body]
+
+  - name: GET pilih opsi tanpa fetch
+    request:
+      method: GET
+      path: /api/method/frappe.client.validate_link_and_fetch
+      query: { txt: Two, doctype: KT Titled, ignore_user_permissions: 0, reference_doctype: KT Validate, page_length: 10, link_fieldname: titled, docname: kt-titled-2, fields_to_fetch: "[]" }
+    expect_same: [status, headers.cache-control, body]
+
+  - name: POST ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.client.validate_link_and_fetch
+      form: { doctype: KT Simple, docname: kt-simple-seed-1 }
+    expect_same: [status, body]
+
+  - name: docname kosong
+    request:
+      method: GET
+      path: /api/method/frappe.client.validate_link_and_fetch
+      query: { doctype: KT Simple, docname: "" }
+    expect_same: [status, body]
+
+  - name: dokumen disabled kosong
+    request:
+      method: GET
+      path: /api/method/frappe.client.validate_link_and_fetch
+      query: { doctype: KT Disable, docname: kt-disable-2 }
+    expect_same: [status, headers.cache-control, body]
+
+  - name: User Administrator disaring user_query
+    request:
+      method: GET
+      path: /api/method/frappe.client.validate_link_and_fetch
+      query: { doctype: User, docname: Administrator }
+    expect_same: [status, body]
+
+  - name: User biasa
+    request:
+      method: GET
+      path: /api/method/frappe.client.validate_link_and_fetch
+      query: { doctype: User, docname: user_perm@example.com }
+    expect_same: [status, headers.cache-control, body]
+
+  - name: tersaring filters
+    request:
+      method: GET
+      path: /api/method/frappe.client.validate_link_and_fetch
+      query: { doctype: KT Simple, docname: kt-simple-seed-1, filters: '{"status":"Closed"}' }
+    expect_same: [status, body]
+
+  - name: dokumen tidak ada
+    request:
+      method: GET
+      path: /api/method/frappe.client.validate_link_and_fetch
+      query: { doctype: KT Simple, docname: research-m4-s8-nope }
+    expect_same: [status, body]
+
+  - name: field tak dikenal
+    request:
+      method: GET
+      path: /api/method/frappe.client.validate_link_and_fetch
+      query: { doctype: KT Simple, docname: kt-simple-seed-1, fields_to_fetch: '["nope"]' }
+    expect_same: [status, body]
+
+  - name: select-only msgprint oranye
+    request:
+      method: GET
+      path: /api/method/frappe.client.validate_link_and_fetch
+      query: { doctype: Currency, docname: USD, fields_to_fetch: '["symbol"]' }
+    expect_same: [status, headers.cache-control, body]
+
+  - name: argumen tak dikenal dibuang
+    request:
+      method: GET
+      path: /api/method/frappe.client.validate_link_and_fetch
+      query: { doctype: KT Simple, docname: kt-simple-seed-1, foo: 1 }
+    expect_same: [status, headers.cache-control, body]
+
+  - name: start bukan int atas nama search_widget
+    request:
+      method: GET
+      path: /api/method/frappe.client.validate_link_and_fetch
+      query: { doctype: KT Simple, docname: kt-simple-seed-1, start: abc }
+    expect_same: [status, body]
+
+  - name: docname int di body JSON
+    request:
+      method: QUERY
+      path: /api/method/frappe.client.validate_link_and_fetch
+      json: { doctype: KT Simple, docname: 5 }
+    expect_same: [status, body]
+
+  - name: child table
+    request:
+      method: GET
+      path: /api/method/frappe.client.validate_link_and_fetch
+      query: { doctype: KT Child, docname: nope }
+    expect_same: [status, body]
+
+  - name: Role translated
+    request:
+      method: GET
+      path: /api/method/frappe.client.validate_link_and_fetch
+      query: { doctype: Role, docname: KT User }
+    expect_same: [status, headers.cache-control, body]
+
+  - name: nama lama validate_link 417 (E-16)
+    request:
+      method: GET
+      path: /api/method/frappe.client.validate_link
+      query: { doctype: KT Simple, docname: kt-simple-seed-1 }
+    expect_same: [status, body]

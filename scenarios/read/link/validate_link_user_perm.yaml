@@ -1,0 +1,35 @@
+# FR-DESK-5 (S8 W3): validate_link_and_fetch sebagai user_perm - dokumen di luar User Permission dijawab {}
+# (Desk menandai Link tidak valid), reference_doctype memperluas lewat applicable_for, fetch dalam izin.
+name: read/link/validate_link_user_perm
+as: user_perm@example.com
+milestone: M4
+headers:
+  Accept: application/json
+steps:
+  - name: di luar User Permission
+    request:
+      method: GET
+      path: /api/method/frappe.client.validate_link_and_fetch
+      query: { doctype: KT Simple, docname: kt-simple-seed-2 }
+    expect_same: [status, headers.cache-control, body]
+
+  - name: dalam User Permission
+    request:
+      method: GET
+      path: /api/method/frappe.client.validate_link_and_fetch
+      query: { doctype: KT Simple, docname: kt-simple-seed-1 }
+    expect_same: [status, headers.cache-control, body]
+
+  - name: applicable_for KT Parent
+    request:
+      method: QUERY
+      path: /api/method/frappe.client.validate_link_and_fetch
+      form: { doctype: KT Simple, docname: kt-simple-seed-3, reference_doctype: KT Parent, link_fieldname: simple, fields_to_fetch: '["title"]' }
+    expect_same: [status, headers.cache-control, body]
+
+  - name: tanpa reference_doctype
+    request:
+      method: QUERY
+      path: /api/method/frappe.client.validate_link_and_fetch
+      form: { doctype: KT Simple, docname: kt-simple-seed-3, fields_to_fetch: '["title"]' }
+    expect_same: [status, body]

@@ -1,0 +1,43 @@
+# FR-DESK-5 (S8 W3): frappe/desk/search.py:get_link_title - show_title_field_in_link (judul bila title_field
+# diizinkan dan user punya select atas dokumen), dokumen tidak ada (clear_last_message, nama dikembalikan), DocType
+# tanpa show_title_field_in_link, docname int.
+name: read/link/get_link_title
+as: user_limited@example.com
+milestone: M4
+headers:
+  Accept: application/json
+steps:
+  - name: judul KT Titled
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.get_link_title
+      query: { doctype: KT Titled, docname: kt-titled-1 }
+    expect_same: [status, body]
+
+  - name: dokumen tidak ada
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.get_link_title
+      query: { doctype: KT Titled, docname: research-m4-s8-nope }
+    expect_same: [status, body]
+
+  - name: tanpa show_title_field_in_link
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.get_link_title
+      query: { doctype: KT Simple, docname: kt-simple-seed-1 }
+    expect_same: [status, body]
+
+  - name: KT Link V4
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.get_link_title
+      query: { doctype: KT Link V4, docname: kt4-link-2 }
+    expect_same: [status, body]
+
+  - name: docname int
+    request:
+      method: POST
+      path: /api/method/frappe.desk.search.get_link_title
+      json: { doctype: KT Titled, docname: 5 }
+    expect_same: [status, body]
