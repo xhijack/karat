@@ -54,6 +54,7 @@ S9	scenarios/desk/realtime/delete_items_progress.yaml	file baru, require (handof
 S9	crates/karat-db/src/query/exec.rs	hunk: hanya cabang S-QUERY-03/S-QUERY-09 (W14); QueryOutput::to_json dan materialisasi baris milik S17
 S9	crates/karat-doc/src/controller.rs	hunk: hanya baris registrasi promosi di ControllerRegistry::builtin (plan bagian 9, M4-D18: Report, Error Log, List View Settings)
 S9	crates/karat-doc/tests/core_controllers.rs	hunk: hanya pin sidik jari dan klaim event controller yang dipromosikan S9 (uji manifest, plan bagian 9, M4-D18)
+S9	crates/karat-desk/data/sql_metadata_*	tabel kata kunci sql_metadata (W14, K-4) dan korpus uji oracle; ditambah S9 dengan izin orchestrator
 
 # --- S11 Penyajian berkas, preflight, aset node_modules (gelombang 3) ---
 S11	crates/karat-http/src/files.rs
@@ -156,6 +157,7 @@ G2-fix	!scenarios/desk/realtime/delete_items_progress.yaml	milik S9
 G2-fix	!crates/karat-db/src/query/exec.rs	milik S9, S17
 G2-fix	!crates/karat-doc/src/controller.rs	milik S9
 G2-fix	!crates/karat-doc/tests/core_controllers.rs	milik S9
+G2-fix	!crates/karat-desk/data/sql_metadata_*	milik S9
 G2-fix	!crates/karat-http/src/files.rs	milik S11
 G2-fix	!crates/karat-http/src/mimetypes.rs	milik S11
 G2-fix	!crates/karat-perm/src/hooks/file.rs	milik S11
