@@ -28,6 +28,7 @@ steps:
       match: ["${tname}"]
       within_ms: 3000
       require: [list_update]
+      forbid: [doc_update]   # tanpa doc_subscribe (K-G3-7, R2 handoff-s15.md)
     expect_same: [status, realtime]
 
   - name: insert KT Simple
@@ -68,6 +69,7 @@ steps:
       match: ["${n}"]
       within_ms: 2500
       require: [list_update]
+      forbid: [doc_update]   # doc_subscribe ditolak User Permission (K-G3-7)
     expect_same: [status, realtime]
 
   - name: Guest tidak menerima apa pun

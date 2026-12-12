@@ -38,6 +38,7 @@ steps:
       match: ["${d}"]
       within_ms: 3000
       require: [docinfo_update]
+      forbid: [doc_update]   # unggah tidak menyimpan dokumen induk (K-G3-7)
     expect_same: [status, realtime]
     capture: { f: body.message.name }
 

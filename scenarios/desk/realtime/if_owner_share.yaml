@@ -34,6 +34,7 @@ steps:
       match: ["${a}"]
       within_ms: 2500
       require: [list_update]
+      forbid: [doc_update]   # doc_subscribe dokumen Administrator ditolak if_owner (K-G3-7)
     expect_same: [status, realtime]
 
   - name: insert KT Owned milik user_limited (token)

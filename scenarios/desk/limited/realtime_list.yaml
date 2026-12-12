@@ -30,6 +30,7 @@ steps:
       match: ["${n}"]
       within_ms: 3000
       require: [list_update]
+      forbid: [doc_update]   # tanpa doc_subscribe (K-G3-7)
     expect_same: [status, body.data.qty, realtime]
 
   - name: list view memuat ulang baris yang berubah (reportview.get name in)

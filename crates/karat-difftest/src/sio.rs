@@ -772,7 +772,10 @@ async fn observe(
         if now >= deadline {
             break;
         }
+        // K-G3-7: langkah ber-`forbid` selalu menunggu `within_ms` penuh seperti `expect_none`; berhenti dini setelah
+        // `expect_events` terpenuhi akan memotong jendela deteksi event terlarang yang datang terlambat.
         if let Some(q) = pacing.quiet
+            && step.forbid.is_empty()
             && filter.satisfied(fresh)
             && now.duration_since(quiet_since) >= q
         {
@@ -796,8 +799,9 @@ async fn observe(
 }
 
 /// Asersi per sisi atas event yang lolos saringan (review G1 B-1): setiap nama `require` tiba paling sedikit sekali,
-/// dan langkah `expect_none` tidak menerima apa pun. Perbandingan antarsisi (`expect_same: [realtime]`) tetap
-/// berjalan sesudahnya; asersi ini menutup kasus kedua sisi sama-sama kosong.
+/// langkah `expect_none` tidak menerima apa pun, dan tidak ada nama `forbid` yang tiba (K-G3-7). Perbandingan
+/// antarsisi (`expect_same: [realtime]`) tetap berjalan sesudahnya; asersi ini menutup kasus kedua sisi sama-sama
+/// kosong dan kasus kedua sisi sama-sama menerima event terlarang.
 pub fn check_arrivals(step: &RealtimeStep, kept: &[&Received]) -> Result<(), String> {
     let wire = || {
         kept.iter()
@@ -809,6 +813,19 @@ pub fn check_arrivals(step: &RealtimeStep, kept: &[&Received]) -> Result<(), Str
         return Err(format!(
             "realtime expect_none: {} event lolos saringan dalam {} ms: [{}]",
             kept.len(),
+            step.within().as_millis(),
+            wire()
+        ));
+    }
+    let forbidden: Vec<&str> = kept
+        .iter()
+        .filter(|e| step.forbid.contains(&e.event))
+        .map(|e| e.event.as_str())
+        .collect();
+    if !forbidden.is_empty() {
+        return Err(format!(
+            "realtime forbid: event terlarang [{}] tiba dalam {} ms (diterima: [{}])",
+            forbidden.join(", "),
             step.within().as_millis(),
             wire()
         ));

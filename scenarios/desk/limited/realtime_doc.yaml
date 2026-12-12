@@ -31,6 +31,7 @@ steps:
       match: ["${n}"]
       within_ms: 3000
       require: [doc_update]
+      forbid: [doc_viewers]  # penonton tunggal tidak menerima doc_viewers (K-G3-7)
     expect_same: [status, realtime]
 
   - name: form memuat ulang dokumen (getdoc)
@@ -54,6 +55,7 @@ steps:
       match: ["${n}"]
       within_ms: 3000
       require: [doc_update]
+      forbid: [doc_viewers]  # doc_open/doc_close penonton tunggal (K-G3-7)
     expect_same: [status, realtime]
 
   - name: has_permission dokumen sendiri

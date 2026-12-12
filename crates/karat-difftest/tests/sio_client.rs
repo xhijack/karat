@@ -30,6 +30,9 @@ struct Mode {
     ping_interval_ms: u64,
     /// Pemicu juga mengirim `doc_update` ganda yang terlambat sekian ms (K-G2-10: event ekstra terlambat).
     late_dup_ms: Option<u64>,
+    /// Pemicu juga mengirim event bernama ini (dokumen `e2e-1`) yang terlambat sekian ms (K-G3-7: event terlarang
+    /// yang datang sesudah jendela tenang).
+    late_event: Option<(u64, &'static str)>,
 }
 
 #[derive(Default)]
@@ -150,6 +153,20 @@ fn immediate(shared: &Shared, req: &Req, mode: Mode) -> Option<(u16, String)> {
                     "42{NS},[\"progress\",{{\"description\":\"e2e-1\"}}]"
                 ));
             }
+        }
+        if let Some((ms, name)) = mode.late_event {
+            let shared = shared.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(ms));
+                let mut s = shared.lock().unwrap();
+                for sess in s.sessions.values_mut() {
+                    for dt in sess.subscribed.clone() {
+                        sess.outbox.push(format!(
+                            "42{NS},[\"{name}\",{{\"doctype\":\"{dt}\",\"docname\":\"e2e-1\",\"users\":[\"x\"]}}]"
+                        ));
+                    }
+                }
+            });
         }
         if let Some(ms) = mode.late_dup_ms {
             let shared = shared.clone();
@@ -320,6 +337,7 @@ fn step(expect: &[&str], matches: &[&str], within_ms: u64) -> RealtimeStep {
         within_ms: Some(within_ms),
         require: Vec::new(),
         expect_none: false,
+        forbid: Vec::new(),
     }
 }
 
@@ -328,6 +346,7 @@ const KARAT: Mode = Mode {
     require_cookie: true,
     ping_interval_ms: 250,
     late_dup_ms: None,
+    late_event: None,
 };
 
 #[tokio::test]
@@ -447,6 +466,7 @@ async fn ping_saat_menunggu_dibalas_dan_socket_tetap_hidup() {
         require_cookie: false,
         ping_interval_ms: 60,
         late_dup_ms: None,
+        late_event: None,
     };
     let (target, shared) = start(mode).await;
     let socket = Socket::connect(
@@ -571,4 +591,81 @@ async fn jendela_tenang_bawaan_menangkap_event_ganda_terlambat() {
     .await
     .unwrap();
     assert_eq!(docs(&out), 1, "{:?}", out.events);
+}
+
+/// K-G3-7 (permintaan R2 handoff-s15.md): `forbid` bersama `require`. Event terlarang yang datang terlambat (sesudah
+/// jendela tenang yang biasanya menghentikan pengumpulan, tetapi masih di dalam `within_ms`) tetap terdeteksi dan
+/// menggagalkan langkah di sisi itu; event terlarang sesudah `within_ms` tidak terlihat; tanpa event terlarang langkah
+/// lulus dan menunggu `within_ms` penuh.
+#[tokio::test]
+async fn forbid_menangkap_event_terlarang_yang_terlambat() {
+    let forbid_step = |within_ms: u64| {
+        let mut st = step(&["list_update", "doc_viewers"], &["e2e-1"], within_ms);
+        st.require = vec!["list_update".into()];
+        st.forbid = vec!["doc_viewers".into()];
+        st
+    };
+    // `doc_viewers` 600 ms sesudah pemicu: jauh sesudah jendela tenang 150 ms sejak `list_update` terakhir.
+    let late = Mode {
+        late_event: Some((600, "doc_viewers")),
+        ..KARAT
+    };
+    let (target, _shared) = start(late).await;
+    let err = sio::run_step_with(&forbid_step(1_500), &ctx(&target, Some("sid=abc")), fast())
+        .await
+        .unwrap_err();
+    assert!(
+        err.starts_with("realtime forbid: event terlarang [doc_viewers] tiba dalam 1500 ms"),
+        "{err}"
+    );
+    assert!(
+        err.contains("diterima: [list_update, doc_viewers]"),
+        "{err}"
+    );
+
+    // Event terlarang sesudah `within_ms`: di luar jendela, langkah lulus.
+    let (target, _shared) = start(late).await;
+    let out = sio::run_step_with(&forbid_step(500), &ctx(&target, Some("sid=abc")), fast())
+        .await
+        .unwrap();
+    assert!(
+        out.events.iter().all(|e| e["event"] == "list_update"),
+        "{:?}",
+        out.events
+    );
+
+    // Tanpa event terlarang: lulus, dan pengumpulan tidak berhenti dini walau `require` sudah terpenuhi.
+    let (target, _shared) = start(KARAT).await;
+    let started = Instant::now();
+    let out = sio::run_step_with(&forbid_step(900), &ctx(&target, Some("sid=abc")), fast())
+        .await
+        .unwrap();
+    assert!(started.elapsed() >= Duration::from_millis(900));
+    assert!(!out.events.is_empty());
+
+    // Berhenti dini dimatikan oleh `forbid` sendiri, bukan hanya oleh `expect_events` yang belum lengkap: tanpa
+    // `expect_events` yang memuat nama terlarang (bentuk yang ditolak skema, dibangun langsung di sini) pengumpulan
+    // tetap menunggu penuh, dan larangan yang namanya disaring tidak pernah gagal.
+    let (target, _shared) = start(late).await;
+    let mut st = step(&["list_update"], &["e2e-1"], 900);
+    st.require = vec!["list_update".into()];
+    st.forbid = vec!["doc_viewers".into()];
+    let started = Instant::now();
+    sio::run_step_with(&st, &ctx(&target, Some("sid=abc")), fast())
+        .await
+        .unwrap();
+    assert!(started.elapsed() >= Duration::from_millis(900));
+
+    // Event terlarang yang langsung tiba bersama event wajib (bentuk doc_list_update#4: `doc_update` untuk user_perm).
+    let (target, _shared) = start(KARAT).await;
+    let mut st = step(&["doc_update", "list_update"], &["e2e-1"], 600);
+    st.require = vec!["list_update".into()];
+    st.forbid = vec!["doc_update".into()];
+    let err = sio::run_step_with(&st, &ctx(&target, Some("sid=abc")), fast())
+        .await
+        .unwrap_err();
+    assert!(
+        err.starts_with("realtime forbid: event terlarang [doc_update]"),
+        "{err}"
+    );
 }

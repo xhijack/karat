@@ -61,6 +61,7 @@ steps:
       match: ["${ro}"]
       within_ms: 2000
       require: [doc_update]
+      forbid: [list_update]  # read_only: notify_update tanpa list_update (K-G3-7)
     expect_same: [status, realtime]
 
   - name: hapus KT Read Only

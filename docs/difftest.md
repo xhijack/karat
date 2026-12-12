@@ -241,6 +241,17 @@ diambil sebelum `db_check`, jadi `where` langkah yang sama boleh memakai tangkap
   punya salah satunya: langkah tanpa keduanya ditolak validasi skema (`--check` dan semua run gagal, "realtime tanpa
   asersi per sisi"), dan `expect_none` wajib `within_ms` ≥ jendela tenang bawaan klien (`sio::DEFAULT_QUIET_MS`,
   500 ms; saran review G2 lensa D).
+  **`forbid: [nama…]`** (K-G3-7, permintaan R2 `docs/m4/handoff-s15.md`): bagian negatif langkah positif, "event ini
+  tidak boleh tiba (lolos `expect_events`/`match`) di sisi mana pun dalam `within_ms`". Wajib bersama `require` (larangan
+  saja lulus palsu bila subscribe gagal), tidak boleh bersama `expect_none` (sudah melarang semua), tiap nama tidak
+  kosong/ganda, himpunan bagian `expect_events` bila daftar itu diisi (nama lain dibuang saringan sehingga larangannya
+  kosong), tidak beririsan dengan `require`, dan `within_ms` ≥ 500 seperti `expect_none`; pelanggaran ditolak validasi
+  skema (`--check` dan semua run). Langkah ber-`forbid` tidak berhenti dini sesudah `expect_events` terpenuhi
+  (`sio::observe`), jadi event terlarang yang datang terlambat di dalam jendela tetap terdeteksi (uji
+  `tests/sio_client.rs:forbid_menangkap_event_terlarang_yang_terlambat`); bila tiba, langkah FAIL di sisi itu dengan
+  pesan `realtime forbid: event terlarang [...]`, walau kedua sisi sama. Dipakai di delapan langkah daftar R2
+  (`desk/realtime/doc_list_update` #1 dan #4, `if_owner_share` #2, `no_event` #5, `attachment_docinfo` #2,
+  `desk/limited/realtime_doc` #2 dan #4, `desk/limited/realtime_list` #2), nilainya dari self-check oracle hidup.
   Perilaku socket (jeda antar-subscribe, ping/pong, cookie Guest): bagian klien socket.io (S4).
 
 ### Path
@@ -713,6 +724,7 @@ Tahap S4 M4 (docs/m4/plan.md S4 H4, M4-D1, M4-D12). Kode: `crates/karat-difftest
         - [doctype_subscribe, KT Simple]
       expect_events: [doc_update, list_update]   # nama event yang dikumpulkan; kosong = semua
       require: [doc_update, list_update] # wajib tiba di setiap sisi (B-1); langkah negatif: expect_none: true
+      # forbid: [doc_viewers]           # K-G3-7: tidak boleh tiba (bersama require; tunggu within_ms penuh)
       match: ["${n}"]                   # hanya event yang teks JSON argumennya memuat semua string ini (M4-D14)
       within_ms: 3000                   # 1..15000, bawaan 2000, dihitung sejak respons pemicu
     expect_same: [status, realtime]
@@ -731,10 +743,10 @@ cookie sesi `as` (login runner dengan jar terpisah, logout sesudah langkah):
 3. request langkah dikirim sebagai pemicu. Event yang tiba sebelumnya (balasan subscribe, event agen lain) dibuang;
 4. event sesudah pemicu yang lolos `expect_events` dan `match` dikumpulkan sampai `within_ms` setelah respons, atau
    berhenti dini bila semua `expect_events` sudah tiba dan selama `DIFFTEST_SIO_QUIET_MS` (bawaan 500; `0` = selalu
-   tunggu penuh) tidak ada event cocok baru;
-5. asersi per sisi: setiap nama `require` sudah tiba, dan langkah `expect_none` tidak menerima event apa pun yang
-   lolos saringan (`sio::check_arrivals`); bila tidak, langkah gagal di sisi itu dengan pesan `realtime require:` atau
-   `realtime expect_none:` (review G1 B-1);
+   tunggu penuh) tidak ada event cocok baru. Langkah ber-`forbid` tidak pernah berhenti dini (K-G3-7);
+5. asersi per sisi: setiap nama `require` sudah tiba, langkah `expect_none` tidak menerima event apa pun yang lolos
+   saringan, dan tidak ada nama `forbid` yang tiba (`sio::check_arrivals`); bila tidak, langkah gagal di sisi itu
+   dengan pesan `realtime require:`, `realtime expect_none:`, atau `realtime forbid:` (review G1 B-1, K-G3-7);
 6. socket ditutup (`41/<ns>,` lalu `1`).
 
 Hasilnya akar path `realtime`: array `{"event": <nama>, "data": <argumen>}` urut kedatangan (satu argumen apa

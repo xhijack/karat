@@ -206,6 +206,13 @@ pub struct RealtimeStep {
     /// B-1). Tidak boleh digabung dengan `require`.
     #[serde(default)]
     pub expect_none: bool,
+    /// Bagian negatif langkah positif (K-G3-7, permintaan R2 handoff-s15.md): nama event yang **tidak boleh** tiba
+    /// (lolos saringan `expect_events`/`match`) di sisi mana pun selama `within_ms` penuh. Wajib bersama `require`
+    /// (bagian positif), himpunan bagian `expect_events` bila daftar itu diisi, tidak beririsan dengan `require`, dan
+    /// `within_ms` ≥ [`crate::sio::DEFAULT_QUIET_MS`] seperti `expect_none`. Langkah ber-`forbid` tidak berhenti dini
+    /// (`sio::observe`), jadi event terlarang yang datang terlambat di dalam jendela tetap terdeteksi.
+    #[serde(default)]
+    pub forbid: Vec<String>,
 }
 
 /// Bawaan `realtime.within_ms`.
@@ -1162,6 +1169,7 @@ fn validate_realtime(at: &str, st: &Step, defined: &HashSet<String>, errs: &mut 
             "{at}: realtime: expect_none tidak boleh digabung dengan require"
         ));
     }
+    validate_realtime_forbid(at, rt, errs);
     // K-G2-12 (G3): setiap langkah realtime wajib punya asersi per sisi. Tanpa `require`/`expect_none` perbandingan
     // antarsisi saja meloloskan `[]` vs `[]` (subscribe gagal atau `match` salah di kedua sisi; review G1 B-1).
     if rt.require.is_empty() && !rt.expect_none {
@@ -1191,6 +1199,46 @@ fn validate_realtime(at: &str, st: &Step, defined: &HashSet<String>, errs: &mut 
     {
         errs.push(format!(
             "{at}: realtime.within_ms {ms} di luar 1..={MAX_REALTIME_MS}"
+        ));
+    }
+}
+
+/// `realtime.forbid` (K-G3-7): nama tidak kosong/ganda, himpunan bagian `expect_events` (bila diisi; nama di luarnya
+/// dibuang saringan sehingga larangannya kosong), tidak beririsan dengan `require`, wajib bersama `require` (larangan
+/// saja meloloskan `[]` vs `[]` saat subscribe gagal, K-G2-12) dan tidak bersama `expect_none` (sudah melarang semua),
+/// dan `within_ms` ≥ jendela tenang bawaan seperti `expect_none` (review G2 lensa D).
+fn validate_realtime_forbid(at: &str, rt: &RealtimeStep, errs: &mut Vec<String>) {
+    if rt.forbid.is_empty() {
+        return;
+    }
+    let mut seen = HashSet::new();
+    for f in &rt.forbid {
+        if f.is_empty() || !seen.insert(f.as_str()) {
+            errs.push(format!("{at}: realtime.forbid: `{f}` kosong atau ganda"));
+        } else if !rt.expect_events.is_empty() && !rt.expect_events.contains(f) {
+            errs.push(format!(
+                "{at}: realtime.forbid: `{f}` tidak ada di expect_events (event itu tidak akan pernah dikumpulkan, \
+                 larangannya kosong)"
+            ));
+        } else if rt.require.contains(f) {
+            errs.push(format!(
+                "{at}: realtime.forbid: `{f}` juga ada di require (wajib dan terlarang sekaligus)"
+            ));
+        }
+    }
+    if rt.expect_none {
+        errs.push(format!(
+            "{at}: realtime: expect_none tidak boleh digabung dengan forbid (expect_none sudah melarang semua event)"
+        ));
+    } else if rt.require.is_empty() {
+        errs.push(format!(
+            "{at}: realtime.forbid wajib bersama require (larangan saja lulus palsu bila subscribe gagal, K-G2-12)"
+        ));
+    }
+    if rt.within() < std::time::Duration::from_millis(crate::sio::DEFAULT_QUIET_MS) {
+        errs.push(format!(
+            "{at}: realtime: forbid dengan within_ms < {} (jendela tenang bawaan sio)",
+            crate::sio::DEFAULT_QUIET_MS
         ));
     }
 }
@@ -1718,6 +1766,66 @@ steps:
             ),
             ""
         );
+    }
+
+    /// K-G3-7: `forbid` boleh bersama `require` (dan hanya bersamanya), himpunan bagian `expect_events`, tidak
+    /// beririsan dengan `require`, bukan bersama `expect_none`, dan `within_ms` ≥ 500.
+    #[test]
+    fn realtime_forbid_rules() {
+        let yaml = |rt: &str| {
+            format!(
+                "name: desk/rt\nmilestone: M4\nsteps:\n  - name: a\n    request: {{ method: POST, path: /x }}\n    \
+                 realtime: {rt}\n    expect_same: [status, realtime]\n"
+            )
+        };
+        let ok = |rt: &str| assert_eq!(errors_of("desk/rt", &yaml(rt), DEVS), "", "{rt}");
+        ok(
+            "{ expect_events: [doc_update, list_update], require: [list_update], forbid: [doc_update] }",
+        );
+        // Tanpa expect_events semua event dikumpulkan, jadi nama apa pun bisa dilarang.
+        ok("{ require: [doc_update], forbid: [list_update] }");
+        ok("{ require: [doc_update], forbid: [list_update], within_ms: 500 }");
+        let bad = |rt: &str, needle: &str| {
+            let e = errors_of("desk/rt", &yaml(rt), DEVS);
+            assert!(e.contains(needle), "{rt}: `{needle}` tidak ada di: {e}");
+        };
+        bad(
+            "{ expect_events: [list_update], require: [list_update], forbid: [doc_update] }",
+            "realtime.forbid: `doc_update` tidak ada di expect_events",
+        );
+        bad(
+            "{ require: [list_update], forbid: [list_update] }",
+            "`list_update` juga ada di require",
+        );
+        bad(
+            "{ require: [list_update], forbid: [doc_update, doc_update] }",
+            "realtime.forbid: `doc_update` kosong atau ganda",
+        );
+        bad(
+            "{ require: [list_update], forbid: [\"\"] }",
+            "realtime.forbid: `` kosong atau ganda",
+        );
+        bad(
+            "{ expect_none: true, forbid: [doc_update] }",
+            "expect_none tidak boleh digabung dengan forbid",
+        );
+        // Larangan saja bukan asersi per sisi (K-G2-12): tetap ditolak, dengan pesan forbid dan pesan lama.
+        bad(
+            "{ forbid: [doc_update] }",
+            "realtime.forbid wajib bersama require",
+        );
+        bad("{ forbid: [doc_update] }", "realtime tanpa asersi per sisi");
+        bad(
+            "{ require: [list_update], forbid: [doc_update], within_ms: 499 }",
+            "forbid dengan within_ms < 500",
+        );
+        // Kunci tak dikenal tetap ditolak saat dimuat (salah eja `forbidden` tidak diam-diam diabaikan).
+        let e = serde_yaml_ng::from_str::<Scenario>(&yaml(
+            "{ require: [list_update], forbidden: [doc_update] }",
+        ))
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("forbidden"), "{e}");
     }
 
     #[test]

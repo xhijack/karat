@@ -2097,6 +2097,7 @@ fn render_realtime(rt: &RealtimeStep, vars: &Vars) -> Result<RealtimeStep, Strin
         within_ms: rt.within_ms,
         require: rt.require.clone(),
         expect_none: rt.expect_none,
+        forbid: rt.forbid.clone(),
     })
 }
 
