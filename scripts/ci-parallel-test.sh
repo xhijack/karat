@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
-# Uji runner tahap scripts/ci.sh untuk K-G2-10 (e2e-karat paralel dengan difftest) dan difftest_bin (catatan review
-# G1 bagian 6, B8). Tanpa oracle, Karat, cargo, atau Playwright: fungsi report_stage, run_stage, prepare_pair, run_pair,
-# run_stages, writes_oracle, dan difftest_bin diambil apa adanya dari scripts/ci.sh lalu dijalankan di direktori
-# sementara dengan tahap tiruan.
+# Uji runner tahap scripts/ci.sh untuk K-G2-10 (e2e-karat paralel dengan difftest), K-G3-6 (e2e-oracle paralel dengan
+# rust), review G3 E-2 (process group tahap dan sinyal), dan difftest_bin (catatan review G1 bagian 6, B8). Tanpa
+# oracle, Karat, cargo, atau Playwright: fungsi runner (report_stage, run_stage, pair_of, prepare_pair, pair_stage,
+# run_pair, run_stages, start_group, wait_group, group_alive, kill_groups, close_window, install_traps, writes_oracle,
+# difftest_bin) diambil apa adanya dari scripts/ci.sh lalu dijalankan di direktori sementara dengan tahap tiruan.
 #  1. difftest + e2e-karat berjalan bersamaan (durasi dinding < jumlah keduanya), log masing-masing terpisah, satu
 #     baris history.tsv per tahap, KARAT_NO_BUILD=1 untuk keduanya dan E2E_KARAT_FORCE=0 serta ALLOW_KARAT_DEV=1 (G3)
 #     untuk e2e-karat.
 #  2. Kegagalan salah satu tahap (atau persiapan e2e-karat) menggagalkan CI dan tidak menular ke status tahap lain.
 #  3. CI_SERIAL=1 dan urutan selain `difftest e2e-karat` berjalan serial.
 #  4. difftest_bin dalam konteks `||` gagal bila build gagal, tanpa menjalankan biner lama.
+#  5. K-G3-6: rust + e2e-oracle berjalan bersamaan dengan log dan status terpisah; kegagalan salah satunya
+#     menggagalkan CI tanpa menular; CI_SERIAL=1 serial; `full` memasangkan rust/e2e-oracle dan difftest/e2e-karat.
+#  6. Review G3 E-2: `kill -TERM <pid ci.sh>` saat tahap latar depan dan latar belakang berjalan menghentikan seluruh
+#     process group keduanya (cucu ber-penanda hilang dalam ±3 detik, trap EXIT skrip anak berjalan), juga untuk satu
+#     tahap latar depan saja; ci.sh keluar 143.
 # Pemakaian: scripts/ci-parallel-test.sh (exit 0 = lulus).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -28,9 +34,12 @@ check() {
   fi
 }
 
-fn="$(sed -n '/^writes_oracle() {/p; /^report_stage() {/,/^}/p; /^run_stage() {/,/^}/p; /^prepare_pair() {/,/^}/p;
-  /^run_pair() {/,/^}/p; /^run_stages() {/,/^}/p; /^difftest_bin() {/,/^}/p' scripts/ci.sh)"
-for f in writes_oracle report_stage run_stage prepare_pair run_pair run_stages difftest_bin; do
+fn="$(sed -n '/^writes_oracle() {/p; /^group_alive() {/p; /^report_stage() {/,/^}/p; /^run_stage() {/,/^}/p;
+  /^pair_of() {/,/^}/p; /^prepare_pair() {/,/^}/p; /^pair_stage() {/,/^}/p; /^run_pair() {/,/^}/p;
+  /^run_stages() {/,/^}/p; /^difftest_bin() {/,/^}/p; /^start_group() {/,/^}/p; /^wait_group() {/,/^}/p;
+  /^kill_groups() {/,/^}/p; /^close_window() {/,/^}/p; /^install_traps() {/,/^}/p' scripts/ci.sh)"
+for f in writes_oracle group_alive report_stage run_stage pair_of prepare_pair pair_stage run_pair run_stages \
+  difftest_bin start_group wait_group kill_groups close_window install_traps; do
   grep -q "^$f() {" <<<"$fn" || { echo "$f tidak ditemukan di scripts/ci.sh" >&2; exit 1; }
 done
 
@@ -44,7 +53,8 @@ run_ci() {
     cd "$dir"
     eval "$fn"
     stamp=T rev=R logdir="$dir/target/ci"
-    failed=0 oracle_dirty=0 pair_pid=
+    failed=0 oracle_dirty=0
+    stage_groups=()
     : >target/ci/history.tsv
     ensure_karat_redis() { :; }
     cargo() { :; }
@@ -60,6 +70,9 @@ run_ci() {
     stage_difftest() { stage_fake difftest; }
     stage_e2e-karat() { stage_fake e2e-karat; }
     stage_rust() { stage_fake rust; }
+    stage_e2e-oracle() { stage_fake e2e-oracle; }
+    stage_oracle() { stage_fake oracle; }
+    stage_audit() { stage_fake audit; }
     # prepare_pair asli memanggil ensure_karat_redis, cargo, dan karat-env.sh: diganti karat-env.sh tiruan.
     mkdir -p scripts
     printf '#!/usr/bin/env bash\necho "karat-env FORCE=$FORCE KARAT_DB=$KARAT_DB"\nexit "${FAKE_PREP_RC:-0}"\n' \
@@ -151,6 +164,125 @@ r="$(
   echo "$rc $([ -e "$d/ran" ] && echo jalan || echo tidak)"
 )"
 check "4 build lulus" "$r" "0 jalan"
+
+# --- 5. K-G3-6: e2e-oracle paralel dengan rust ------------------------------------------------------------------------
+d="$tmp/5"
+read -r f dur < <(FAKE_SLEEP=2 run_ci "$d" rust e2e-oracle)
+check "5 failed" "$f" 0
+check "5 tumpang tindih" "$(overlap "$d" rust e2e-oracle)" 1
+check "5 durasi dinding < 4 dtk" "$([ "$dur" -lt 4 ] && echo ya || echo "tidak ($dur)")" ya
+check "5 history" "$(hist "$d")" "rust:ok e2e-oracle:ok"
+check "5 log rust hanya rust" "$(grep -c 'e2e-oracle\|karat-env' "$d/target/ci/rust.log" || true)" 0
+check "5 log e2e-oracle tanpa persiapan e2e-karat" "$(grep -c 'karat-env\|rust' "$d/target/ci/e2e-oracle.log" || true)" 0
+check "5 env e2e-oracle" "$(grep '^mulai' "$d/target/ci/e2e-oracle.log")" \
+  "mulai e2e-oracle KARAT_NO_BUILD= E2E_KARAT_FORCE= ALLOW_KARAT_DEV="
+check "5 env rust" "$(grep '^mulai' "$d/target/ci/rust.log")" "mulai rust KARAT_NO_BUILD= E2E_KARAT_FORCE= ALLOW_KARAT_DEV="
+d="$tmp/5a"
+read -r f _ < <(FAKE_RC_e2e_oracle=4 run_ci "$d" rust e2e-oracle)
+check "5a failed (e2e-oracle gagal)" "$f" 1
+check "5a history" "$(hist "$d")" "rust:ok e2e-oracle:GAGAL"
+d="$tmp/5b"
+read -r f _ < <(FAKE_RC_rust=1 run_ci "$d" rust e2e-oracle)
+check "5b failed (rust gagal)" "$f" 1
+check "5b history" "$(hist "$d")" "rust:GAGAL e2e-oracle:ok"
+d="$tmp/5c"
+read -r f _ < <(FAKE_RC_rust=1 FAKE_RC_e2e_oracle=2 run_ci "$d" rust e2e-oracle)
+check "5c failed (keduanya gagal)" "$f" 1
+check "5c history" "$(hist "$d")" "rust:GAGAL e2e-oracle:GAGAL"
+d="$tmp/5d"
+read -r f _ < <(CI_SERIAL=1 run_ci "$d" rust e2e-oracle)
+check "5d CI_SERIAL failed" "$f" 0
+check "5d CI_SERIAL tidak tumpang tindih" "$(overlap "$d" rust e2e-oracle)" 0
+d="$tmp/5e"
+read -r f _ < <(run_ci "$d" e2e-oracle rust)
+check "5e urutan terbalik serial" "$(overlap "$d" rust e2e-oracle)" 0
+# Urutan `full` di ci.sh (dibaca apa adanya) memasangkan kedua pasangan.
+full="$(sed -n 's/^\[ "\${stages\[\*\]}" = full \] && stages=(\(.*\))$/\1/p' scripts/ci.sh)"
+check "5f urutan full" "$full" "oracle rust e2e-oracle audit difftest e2e-karat"
+d="$tmp/5f"
+# shellcheck disable=SC2086
+read -r f _ < <(run_ci "$d" $full)
+check "5f full failed" "$f" 0
+check "5f full history" "$(hist "$d")" "oracle:ok rust:ok e2e-oracle:ok audit:ok difftest:ok e2e-karat:ok"
+check "5f full rust || e2e-oracle" "$(overlap "$d" rust e2e-oracle)" 1
+check "5f full difftest || e2e-karat" "$(overlap "$d" difftest e2e-karat)" 1
+check "5f full audit sesudah e2e-oracle" "$(overlap "$d" audit e2e-oracle)" 0
+
+# --- 6. Review G3 E-2: SIGTERM ke ci.sh menghentikan seluruh process group tahap -------------------------------------
+# Skrip anak meniru e2e-karat.sh: trap EXIT (stop_both) dan cucu latar belakang ber-penanda unik.
+sig="$tmp/6"
+mkdir -p "$sig/target/ci"
+printf '%s\n' "$fn" >"$sig/fn.sh"
+cat >"$sig/child.sh" <<'EOF2'
+#!/usr/bin/env bash
+trap 'echo "trap $1" >>"$SIG_TRAPLOG"' EXIT
+bash -c "exec -a $SIG_MARK-$1 sleep 300" &
+wait
+EOF2
+cat >"$sig/ci.sh" <<'EOF2'
+#!/usr/bin/env bash
+# ci.sh tiruan: fungsi runner asli, trap asli (install_traps), tahap tiruan yang menjalankan child.sh.
+set -euo pipefail
+cd "$SIG_DIR"
+source ./fn.sh
+stamp=T rev=R logdir="$SIG_DIR/target/ci"
+failed=0 oracle_dirty=0 opened_window=1
+stage_groups=()
+oracle_window_end() { echo "jendela ditutup" >>"$SIG_TRAPLOG"; }
+ensure_karat_redis() { :; }
+cargo() { :; }
+mkdir -p scripts
+printf '#!/usr/bin/env bash\nexit 0\n' >scripts/karat-env.sh
+chmod +x scripts/karat-env.sh
+stage_difftest() { bash "$SIG_DIR/child.sh" latar-depan; }
+stage_e2e-karat() { bash "$SIG_DIR/child.sh" latar-belakang; }
+stage_rust() { bash "$SIG_DIR/child.sh" rust; }
+install_traps
+run_stages "$@"
+EOF2
+chmod +x "$sig/child.sh" "$sig/ci.sh"
+# sig_check NAMA HARAPAN-TRAP TAHAP...: jalankan ci.sh tiruan, tunggu semua penanda cucu muncul, `kill -TERM` pid
+# ci.sh, lalu semua penanda wajib hilang dalam ±3 detik, ci.sh keluar 143, dan trap EXIT skrip anak serta penutupan
+# jendela berjalan.
+sig_check() {
+  local name="$1" want_trap="$2"
+  shift 2
+  local mark="ci-sig-$$-$name" i rc pid
+  : >"$sig/$name.trap"
+  SIG_DIR="$sig" SIG_MARK="$mark" SIG_TRAPLOG="$sig/$name.trap" CI_KILL_GRACE=5 "$sig/ci.sh" "$@" \
+    >"$sig/$name.out" 2>&1 &
+  pid=$!
+  for ((i = 0; i < 50; i++)); do
+    [ "$(pgrep -fc "^$mark-" || true)" -ge "$#" ] && break
+    sleep 0.1
+  done
+  check "6 $name penanda mulai" "$(pgrep -fc "^$mark-" || true)" "$#"
+  kill -TERM "$pid"
+  # ci.sh tiruan wajib keluar sendiri (paling lama CI_KILL_GRACE 5 dtk + sisa); bila tidak, dicatat `macet` dan
+  # dimatikan supaya uji tidak menggantung.
+  for ((i = 0; i < 100; i++)); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  rc=0
+  if kill -0 "$pid" 2>/dev/null; then
+    kill -KILL "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    rc=macet
+  else
+    wait "$pid" || rc=$?
+  fi
+  for ((i = 0; i < 30; i++)); do
+    [ "$(pgrep -fc "^$mark-" || true)" = 0 ] && break
+    sleep 0.1
+  done
+  check "6 $name penanda habis dalam 3 dtk" "$(pgrep -fc "^$mark-" || true)" 0
+  check "6 $name rc ci.sh" "$rc" 143
+  check "6 $name trap EXIT anak dan jendela" "$(sort "$sig/$name.trap" | tr '\n' '|')" "$want_trap"
+  pkill -KILL -f "^$mark-" 2>/dev/null || true
+}
+sig_check pair "jendela ditutup|trap latar-belakang|trap latar-depan|" difftest e2e-karat
+sig_check serial "jendela ditutup|trap rust|" rust
 
 echo "ci-parallel-test: $pass lulus, $fail gagal"
 [ "$fail" = 0 ]

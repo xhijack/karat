@@ -41,6 +41,16 @@
 #   (E2E_KARAT_FORCE=0). Log dan status kedua tahap tetap terpisah ($logdir/<tahap>.log, baris history.tsv masing-masing),
 #   dan kegagalan salah satunya menggagalkan CI. CI_SERIAL=1 kembali serial (mis. bila jitter membuat langkah realtime
 #   flake).
+# - Waktu (K-G3-6, M4-D3): `full` berurutan oracle, rust, e2e-oracle, audit, difftest, e2e-karat, dan e2e-oracle
+#   berjalan paralel dengan rust (run_pair; pasangan ditentukan pair_of). Keduanya tidak berbagi DB site: rust memakai
+#   DB karat_citest (dipulihkan dari snapshot), Redis Karat berprefiks uji, dan port smoke 18021, sedangkan e2e-oracle
+#   memakai oracle hidup di jendela (restore_oracle lalu Playwright TARGET=oracle); sumber bersamanya hanya CPU,
+#   MariaDB, dan pembacaan container oracle (karat-env.sh, gen-mimetypes.sh). Log dan status tetap terpisah, kegagalan
+#   salah satunya menggagalkan CI, CI_SERIAL=1 tetap serial penuh. Diuji scripts/ci-parallel-test.sh.
+# - Sinyal (review G3 E-2): setiap tahap (latar depan dan latar belakang) berjalan di process group sendiri
+#   (start_group), stdin /dev/null. Saat ci.sh keluar (EXIT, juga INT/TERM lewat trap) close_window mengirim SIGTERM ke
+#   seluruh process group tahap yang masih hidup (e2e-karat.sh, Playwright, karat serve, difftest), menunggu paling
+#   lama CI_KILL_GRACE detik (bawaan 10), lalu SIGKILL; tidak ada tahap yang menjadi yatim.
 #
 # Env untuk agen tahap (DB/port pribadi, M4-D5): KARAT_CI_DB (bawaan karat_citest) dan KARAT_CI_SITES_DIR (bawaan
 # var/sites-citest) untuk uji integrasi DB; KARAT_CI_SMOKE_PORT (bawaan 18021) dan KARAT_CI_SMOKE_SITES (bawaan
@@ -54,7 +64,8 @@ source scripts/harness.sh
 stages=("$@")
 [ ${#stages[@]} -eq 0 ] && stages=(rust audit)
 # oracle lebih dulu supaya uji integrasi DB di tahap rust selalu punya MariaDB (oracle-up idempoten).
-[ "${stages[*]}" = full ] && stages=(oracle rust audit e2e-oracle difftest e2e-karat)
+# K-G3-6: e2e-oracle langsung sesudah rust supaya keduanya berpasangan (run_stages, pair_of).
+[ "${stages[*]}" = full ] && stages=(oracle rust e2e-oracle audit difftest e2e-karat)
 # Milestone gerbang: skenario difftest di atasnya dilaporkan, tetapi tidak menentukan hasil tahap. Bawaan M3 sejak
 # penutupan M3 (Gerbang 4, K23 docs/m3/handoff-keputusan.md; sebelumnya M2 sejak plan M2-D14); naikkan saat
 # acceptance milestone berikutnya menjadi gerbang.
@@ -332,19 +343,84 @@ writes_oracle() { case "$1" in e2e-oracle | difftest | difftest-self | oracle-fi
 need_window=0
 for s in "${stages[@]}"; do writes_oracle "$s" && need_window=1; done
 opened_window=0
-close_window() {
-  # Tahap latar belakang run_pair yang masih hidup saat ci.sh keluar tidak dibiarkan menjadi yatim.
-  if [ -n "${pair_pid:-}" ]; then
-    kill -TERM "$pair_pid" 2>/dev/null || true
-    wait "$pair_pid" 2>/dev/null || true
-    pair_pid=
+# --- Process group tahap (review G3 E-2) -----------------------------------------------------------------------------
+# Dulu tahap latar depan berjalan di process group ci.sh dan close_window hanya mengirim SIGTERM ke PID subshell
+# run_pair, sehingga `kill <pid ci.sh>` membiarkan e2e-karat.sh (Playwright, dua karat serve di 8021/8023), difftest,
+# dan anak-anaknya hidup sebagai yatim; run berikutnya bisa bertabrakan port atau pemulihan karat_dev.
+stage_groups=()
+# start_group LOG new|append FN ARG...: `FN ARG...` di subshell ber-`set -euo pipefail` di latar belakang, dengan
+# process group sendiri (`set -m` sesaat; PGID = PID subshell) dan stdin /dev/null. Subshell sengaja tidak ditulis di
+# kondisi `if`/`||` (lihat run_stage). PID di $group_pid, dicatat di stage_groups sampai wait_group.
+start_group() {
+  local log="$1" mode="$2"
+  shift 2
+  set -m
+  if [ "$mode" = append ]; then
+    ( set -euo pipefail; "$@" ) </dev/null >>"$log" 2>&1 &
+  else
+    ( set -euo pipefail; "$@" ) </dev/null >"$log" 2>&1 &
   fi
+  group_pid=$!
+  set +m
+  stage_groups+=("$group_pid")
+}
+# wait_group PID: tunggu tahap PID tanpa memicu `set -e`; status keluarnya di $group_status. Sinyal yang di-trap
+# (INT/TERM) memutus `wait` seketika, lalu trap keluar dan close_window menghentikan group yang masih tercatat.
+wait_group() {
+  local g keep=()
+  set +e
+  wait "$1"
+  group_status=$?
+  set -e
+  for g in "${stage_groups[@]}"; do
+    [ "$g" = "$1" ] || keep+=("$g")
+  done
+  stage_groups=("${keep[@]}")
+}
+# group_alive PGID: masih ada proses (bukan zombie) di process group itu?
+group_alive() { ps -e -o pgid=,stat= | awk -v g="$1" '$1 == g && $2 !~ /^Z/ { f = 1 } END { exit !f }'; }
+# kill_groups: SIGTERM ke setiap process group tahap yang masih tercatat (trap EXIT anak, mis. stop_both di
+# e2e-karat.sh, sempat berjalan), tunggu paling lama CI_KILL_GRACE detik, lalu SIGKILL dan reap.
+kill_groups() {
+  local g i alive
+  [ ${#stage_groups[@]} -gt 0 ] || return 0
+  for g in "${stage_groups[@]}"; do
+    kill -TERM -- "-$g" 2>/dev/null || true
+  done
+  for ((i = 0; i < ${CI_KILL_GRACE:-10} * 5; i++)); do
+    alive=0
+    for g in "${stage_groups[@]}"; do
+      if group_alive "$g"; then alive=1; fi
+    done
+    [ "$alive" = 1 ] || break
+    sleep 0.2
+  done
+  for g in "${stage_groups[@]}"; do
+    # PID pemimpin juga dikirimi SIGKILL: bila subshell ternyata tidak menjadi pemimpin group (job control gagal),
+    # `wait` di bawah tidak boleh menggantung.
+    kill -KILL -- "-$g" 2>/dev/null || true
+    kill -KILL "$g" 2>/dev/null || true
+    wait "$g" 2>/dev/null || true
+  done
+  stage_groups=()
+}
+close_window() {
+  # Tahap latar depan dan latar belakang yang masih hidup saat ci.sh keluar dihentikan beserta seluruh process
+  # group-nya (review G3 E-2), sebelum jendela oracle dilepas.
+  kill_groups
   if [ "$opened_window" = 1 ]; then
     oracle_window_end || true
     opened_window=0
   fi
 }
-trap close_window EXIT
+# install_traps: EXIT -> close_window; INT/TERM -> keluar 130/143 (EXIT ikut berjalan). Dengan trap, `wait` di
+# wait_group terputus seketika saat sinyal datang, bukan menunggu tahap selesai.
+install_traps() {
+  trap close_window EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+}
+install_traps
 if [ "$need_window" = 1 ]; then
   if inside_oracle_window; then
     echo "ci: di dalam jendela oracle $(oracle_window_token)"
@@ -360,7 +436,6 @@ export CI_FULL
 
 failed=0
 oracle_dirty=0
-pair_pid=
 # report_stage TAHAP STATUS DURASI: hasil tahap ke layar dan history.tsv, `failed`, dan penanda oracle kotor.
 report_stage() {
   local s="$1" st="$2" dur="$3" result
@@ -381,66 +456,87 @@ report_stage() {
   fi
   return 0
 }
-# run_stage TAHAP: jalankan stage_<TAHAP> di subshell ber-`set -euo pipefail`. Subshell itu sengaja tidak ditulis di
-# kondisi `if`/`||`: bash mengabaikan `set -e` di seluruh perintah yang dievaluasi sebagai kondisi (termasuk di dalam
-# subshell), sehingga dulu tahap hanya gagal bila perintah TERAKHIRNYA gagal (mis. `cargo test` yang gagal di tengah
-# stage_rust tetap `ok` selama smoke ping lulus).
+# run_stage TAHAP: jalankan stage_<TAHAP> di subshell ber-`set -euo pipefail` (start_group, process group sendiri) lalu
+# tunggu. Subshell itu sengaja tidak ditulis di kondisi `if`/`||`: bash mengabaikan `set -e` di seluruh perintah yang
+# dievaluasi sebagai kondisi (termasuk di dalam subshell), sehingga dulu tahap hanya gagal bila perintah TERAKHIRNYA
+# gagal (mis. `cargo test` yang gagal di tengah stage_rust tetap `ok` selama smoke ping lulus).
 run_stage() {
-  local s="$1" start st
+  local s="$1" start
   start=$SECONDS
   printf 'ci: %-12s ... ' "$s"
   rm -f "$logdir/oracle-restored"
-  set +e
-  ( set -euo pipefail; "stage_$s" ) >"$logdir/$s.log" 2>&1
-  st=$?
-  set -e
-  report_stage "$s" "$st" "$((SECONDS - start))"
+  start_group "$logdir/$s.log" new "stage_$s"
+  wait_group "$group_pid"
+  report_stage "$s" "$group_status" "$((SECONDS - start))"
 }
-# prepare_pair: persiapan serial sebelum `e2e-karat` paralel dengan `difftest` (K-G2-10, lihat kepala berkas): Redis
-# Karat, biner karat-cli dan karat-difftest dari HEAD, lalu aset, source app, dan DB karat_dev (`FORCE=1 karat-env.sh`).
+# pair_of A: tahap latar belakang yang berpasangan dengan A bila langsung mengikutinya di daftar tahap (K-G2-10:
+# e2e-karat dengan difftest; K-G3-6: e2e-oracle dengan rust). Status 1 bila A tidak punya pasangan.
+pair_of() {
+  case "$1" in
+    difftest) echo e2e-karat ;;
+    rust) echo e2e-oracle ;;
+    *) return 1 ;;
+  esac
+}
+# prepare_pair B: persiapan serial sebelum tahap latar belakang B. e2e-karat (K-G2-10, lihat kepala berkas): Redis
+# Karat, biner karat-cli dan karat-difftest dari HEAD, lalu aset, source app, dan DB karat_dev (`FORCE=1
+# karat-env.sh`). e2e-oracle tidak butuh persiapan.
 prepare_pair() {
-  ensure_karat_redis
-  cargo build -q -p karat-cli -p karat-difftest
-  FORCE=1 KARAT_DB="${E2E_KARAT_DB:-karat_dev}" KARAT_SITES_DIR="${E2E_KARAT_SITES_DIR:-var/sites}" scripts/karat-env.sh
+  case "$1" in
+    e2e-karat)
+      ensure_karat_redis
+      cargo build -q -p karat-cli -p karat-difftest
+      FORCE=1 KARAT_DB="${E2E_KARAT_DB:-karat_dev}" KARAT_SITES_DIR="${E2E_KARAT_SITES_DIR:-var/sites}" scripts/karat-env.sh
+      ;;
+    *) : ;;
+  esac
 }
-# run_pair A B: tahap B (e2e-karat) di latar belakang paralel dengan tahap A (difftest) di latar depan, log dan status
-# masing-masing terpisah. Persiapan B (prepare_pair, di log B) serial lebih dulu; bila gagal, B gagal tanpa dijalankan
-# dan A tetap berjalan seperti biasa.
+# pair_stage B: badan tahap latar belakang B dengan env pasangannya. e2e-karat: ALLOW_KARAT_DEV=1 karena dengan
+# E2E_KARAT_FORCE=0 scripts/e2e-karat.sh memulihkan DB-nya lewat restore_karat_db, yang menolak karat_dev tanpa izin
+# itu (temuan G3: run paralel pertama gagal "menolak memulihkan karat_dev"); jalur serial memulihkan karat_dev lewat
+# `FORCE=1 karat-env.sh` tanpa penjaga yang sama.
+pair_stage() {
+  case "$1" in
+    e2e-karat) ALLOW_KARAT_DEV=1 KARAT_NO_BUILD=1 E2E_KARAT_FORCE=0 "stage_$1" ;;
+    *) "stage_$1" ;;
+  esac
+}
+# run_pair A B: tahap B di latar belakang paralel dengan tahap A di latar depan, log dan status masing-masing terpisah
+# (masing-masing process group sendiri). Persiapan B (prepare_pair, di log B) serial lebih dulu; bila gagal, B gagal
+# tanpa dijalankan dan A tetap berjalan seperti biasa. difftest memakai biner yang dibangun prepare_pair
+# (KARAT_NO_BUILD=1).
 run_pair() {
-  local a="$1" b="$2" start st
+  local a="$1" b="$2" start st bpid=
   start=$SECONDS
-  echo "ci: $b paralel dengan $a (K-G2-10; log $logdir/$b.log)"
-  set +e
-  ( set -euo pipefail; prepare_pair ) >"$logdir/$b.log" 2>&1
-  st=$?
-  set -e
-  pair_pid=
+  echo "ci: $b paralel dengan $a (K-G2-10, K-G3-6; log $logdir/$b.log)"
+  start_group "$logdir/$b.log" new prepare_pair "$b"
+  wait_group "$group_pid"
+  st=$group_status
   if [ "$st" = 0 ]; then
-    # ALLOW_KARAT_DEV=1: dengan E2E_KARAT_FORCE=0 scripts/e2e-karat.sh memulihkan DB-nya lewat restore_karat_db, yang
-    # menolak karat_dev tanpa izin itu (temuan G3: run paralel pertama gagal "menolak memulihkan karat_dev"). Jalur
-    # serial memulihkan karat_dev lewat `FORCE=1 karat-env.sh` tanpa penjaga yang sama.
-    ( set -euo pipefail; ALLOW_KARAT_DEV=1 KARAT_NO_BUILD=1 E2E_KARAT_FORCE=0 "stage_$b" ) >>"$logdir/$b.log" 2>&1 &
-    pair_pid=$!
+    start_group "$logdir/$b.log" append pair_stage "$b"
+    bpid=$group_pid
   else
     echo "ci: persiapan $b gagal; $b tidak dijalankan" >>"$logdir/$b.log"
   fi
-  KARAT_NO_BUILD=1 run_stage "$a"
-  if [ -n "$pair_pid" ]; then
-    set +e
-    wait "$pair_pid"
-    st=$?
-    set -e
-    pair_pid=
+  if [ "$a" = difftest ]; then
+    KARAT_NO_BUILD=1 run_stage "$a"
+  else
+    run_stage "$a"
+  fi
+  if [ -n "$bpid" ]; then
+    wait_group "$bpid"
+    st=$group_status
   fi
   printf 'ci: %-12s ... ' "$b"
   report_stage "$b" "$st" "$((SECONDS - start))"
 }
-# run_stages TAHAP...: tahap berurutan; pasangan `difftest e2e-karat` lewat run_pair kecuali CI_SERIAL=1.
+# run_stages TAHAP...: tahap berurutan; pasangan pair_of (`difftest e2e-karat`, `rust e2e-oracle`) lewat run_pair
+# kecuali CI_SERIAL=1.
 run_stages() {
-  local i=0 n=$# all=("$@")
+  local i=0 n=$# all=("$@") b
   while [ "$i" -lt "$n" ]; do
-    if [ "${all[$i]}" = difftest ] && [ "${all[$((i + 1))]:-}" = e2e-karat ] && [ "${CI_SERIAL:-0}" != 1 ]; then
-      run_pair difftest e2e-karat
+    if [ "${CI_SERIAL:-0}" != 1 ] && b="$(pair_of "${all[$i]}")" && [ "${all[$((i + 1))]:-}" = "$b" ]; then
+      run_pair "${all[$i]}" "$b"
       i=$((i + 2))
     else
       run_stage "${all[$i]}"
