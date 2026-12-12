@@ -145,10 +145,59 @@ Run kedua sesudah B7 dan B5 (stempel `s17-20261212T100121Z`, ringkasan
 Memori Karat: M1 19,2 MB; M2 dan idle (diam 60 detik, tanpa E2E) **90,9 MB**; M4 (sesudah semua titik lalu
 `getdoctype` 246 DocType non-child) **150,7 MB** (B0: 141,7 dan 243,7 MB). Body semua titik identik (md5).
 
-## 7. Hasil G3 (diisi G3)
+## 7. Hasil G3 (12 Desember 2026)
 
-Pengukuran ulang `BENCH_BUILD=1 make bench ARGS="--points all --mem-m4"` di slot sepi sesudah titik panggil B7
-dipasang. Tabel, stempel, dan putusan per kriteria NFR-2 ditulis di sini; ringkasan TSV di `docs/bench/<stamp>.tsv`.
+Stempel `20261212T133213Z`, git `74562d8` (HEAD gelombang 3 sesudah G3: titik panggil B7 di `login.rs` aktif sejak
+`d09c44b`), ringkasan [bench/20261212T133213Z.tsv](bench/20261212T133213Z.tsv), data mentah di
+`target/bench/20261212T133213Z/`. Binary release dibangun di `/mnt/01DBBA1D2B3C1F60/karat-release` (`cargo build
+--release --locked -p karat-cli`, sha256 `dc1b4ba0…`), lalu `BENCH_DB=karat_m4g3 BENCH_PORT=18530 scripts/bench.sh
+--points all --mem-m4`: tiga putaran, 10 detik per run, topologi (a), pool 8, penjaga beban 2,5 aktif (beberapa
+putaran ditunda sampai load turun). G3 satu-satunya agen; oracle baru dipulihkan ke snapshot v4 sesudah jendela G3.
+Load 1 menit di dalam putaran naik sampai ±6 karena bench sendiri (8 thread). Body semua titik identik (md5).
+
+| Titik | c | Oracle rps | Karat rps | K/O | p99 O ms | p99 K ms | CPU app O/K ms per request |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| T1 | 1 | 290,9 | 294,9 | **1,01×** | 8,32 | 6,33 | 2,87 / 2,16 |
+| T1 | 8 | 736,8 | 4.377,8 | **5,94×** | 19,90 | 2,98 | 3,44 / 0,76 |
+| T1 | 32 | 475,2 | 5.512,3 | 11,60× | 132,68 | 8,30 | 8,10 / 0,76 |
+| T2 | 8 | 469,3 | 2.921,1 | 6,22× | 31,01 | 4,20 | 5,94 / 1,35 |
+| T3 | 8 | 130,5 | 225,5 | **1,73×** | 115,83 | 49,54 | 16,74 / 25,68 |
+| T4 | 8 | 672,4 | 3.884,5 | 5,78× | 21,25 | 3,25 | 3,83 / 0,83 |
+| T5 | 8 | 480,1 | 3.261,7 | 6,79× | 32,44 | 3,88 | 5,78 / 0,92 |
+| T6 | 8 | 249,1 | 383,2 | **1,54×** | 69,78 | 29,28 | 8,53 / 2,97 (mariadbd 1,26 / 2,20) |
+| T7 | 1 (n = 2.000) | 49,1 | 107,1 | 2,18× | 43,64 | **18,25** | 13,98 / 3,31 |
+| T7 | 8 | 268,2 | 1.245,3 | 4,64× | 54,21 | 9,33 | 8,56 / 1,43 |
+| T8 | 1 | 48,4 | 105,0 | 2,17× | 43,73 | 18,85 | 14,08 / 3,51 |
+| T8 | 8 | 271,1 | 1.195,4 | 4,41× | 53,61 | 9,58 | 8,45 / 1,61 |
+| T9 | 1 | 48,5 | 99,9 | 2,06× | 45,11 | 20,27 | 14,26 / 3,62 |
+| T9 | 8 | 257,1 | 1.143,7 | 4,45× | 56,35 | 10,03 | 8,97 / 1,59 |
+| T10 | 8 | 976,5 | 16.170,2 | 16,56× | 20,60 | 0,91 | 3,05 / 0,25 |
+
+Memori Karat (VmRSS): M1 18,9 MB; M2 99,8 MB; **idle 99,8 MB** (diam 60 detik, tanpa E2E; B0 141,7 MB); **M4 152,1 MB**
+(sesudah semua titik lalu `getdoctype` 246 DocType non-child; B0 243,7 MB). M3 tidak diukur.
+
+Putusan per kriteria NFR-2 (`SPEC.md:461`), angka G3 indikatif untuk Gate 2 (resmi S18):
+
+- **Throughput `GET /api/resource/<DocType>` ≥ 3× oracle**: T1 c = 8 5,94× (B0 3,68×), c = 32 11,60×; list dengan
+  izin T2/T4/T5 5,8–6,8×. **Di bawah 3×**: T3 payload besar 1,73× (B0 0,98×; E-20), T6 token 1,54× (titik baru,
+  belum pernah diukur B0/S17), dan T1 c = 1 1,01×.
+- **p99 `getdoc` tidak lebih lambat dari oracle**: lulus di semua titik getdoc (T7–T9 c = 1 18–20 ms vs 44–45 ms;
+  c = 8 9–10 ms vs 54–56 ms).
+- **Memori idle < 150 MB**: lulus (99,8 MB). Kasus terburuk M4 152,1 MB, sedikit di atas 150 MB (bukan definisi idle
+  M4-D15).
+
+Catatan pengukuran:
+
+- **T1 c = 1 tidak stabil antar-run** (B0 346 rps, S17 indikatif 642–660 rps, G3 295 rps; oracle 271–291 rps di
+  ketiganya). Durasi server per request di log Karat sama di c = 1 dan c = 8 (median 1,5–3,3 ms vs 1,6 ms), jadi
+  c = 1 didominasi latensi bangun CPU: governor `schedutil` (0,8–3,9 GHz) dan `intel_idle` membuat host yang sepi
+  (B0, G3) lebih lambat per request daripada host yang sibuk agen lain (S17). Mengunci governor `performance` butuh
+  root (di luar wewenang agen). Untuk Gate 2, c = 1 sebaiknya dilaporkan sebagai rentang, bukan kriteria 3×.
+- **T6 (token)**: setiap request menulis DB (CPU mariadbd 2,20 ms per request Karat vs 1,26 oracle) dan mendekripsi
+  `api_secret`; Karat 2,97 ms CPU app per request. Belum dianalisis; kandidat B-item untuk G4/S18 (profil
+  `validate_api_key_secret` dan tulisan per request).
+- T3 tidak berubah berarti sejak S17 (1,74× indikatif → 1,73×): CPU Karat 25,7 ms per request di c = 8 (c = 1 S17:
+  16,7 ms), gunicorn 16,7 ms. Usulan E-20 di bagian 8 tetap.
 
 ## 8. Putusan sementara dan risiko
 
@@ -160,7 +209,8 @@ dipasang. Tabel, stempel, dan putusan per kriteria NFR-2 ditulis di sini; ringka
   JSON tanpa pohon perantara (M7: encoder streaming dari baris DB, alokator lain lewat ORCH). Keputusan ada di
   orchestrator/user (Gate 2), bukan di S17.
 - **p99 getdoc (T7 c = 1)**: lulus di B0 dan kedua run indikatif (8,9–16,6 ms vs 18,7–27,2 ms).
-- **Memori idle**: B0 141,7 MB tanpa E2E; sesudah B11, B7, dan B5 90,9 MB (indikatif). M4 kasus terburuk 150,7 MB
-  (B0 243,7 MB). M3 (sesudah E2E) belum diukur.
+- **Memori idle**: B0 141,7 MB tanpa E2E; sesudah B11, B7, dan B5 90,9 MB (indikatif S17), 99,8 MB (G3). M4 kasus
+  terburuk 150,7 MB (S17) dan 152,1 MB (G3; B0 243,7 MB). M3 (sesudah E2E) belum diukur.
+- **T6 (token) dan T1 c = 1** di bawah 3× pada run G3 (bagian 7); keduanya butir laporan Gate 2 bersama E-20.
 - **Risiko**: baseline oracle tidak stabil (C11: 263 vs 586–700 rps T1 c=8), margin T1 bergantung topologi, log
   Karat ke disk fuseblk `/mnt` memakan ±4% throughput (B0 4.2).
