@@ -388,7 +388,12 @@ async fn run(
     if declared.is_some_and(|n| n > limit) {
         return Err(Failure::Http(werkzeug::too_large()));
     }
-    let bytes = match read_body(body, limit, state.timeouts.client_body).await {
+    // nginx oracle `client_max_body_size 50m` lebih dulu: body chunked yang melewatinya dijawab 413 nginx, walau
+    // `max_content_length` (System Settings `max_file_size` > 50) lebih besar (K-G3-8). `Content-Length` > 50 MiB
+    // sudah ditolak `nginx::front`.
+    let nginx_first = limit > crate::nginx::CLIENT_MAX_BODY_SIZE;
+    let read_limit = limit.min(crate::nginx::CLIENT_MAX_BODY_SIZE);
+    let bytes = match read_body(body, read_limit, state.timeouts.client_body).await {
         Ok(b) => b,
         Err(BodyError::Timeout) => {
             // nginx `client_body_timeout`: request diakhiri (oracle menutup koneksi tanpa respons, DEV-17).
@@ -398,6 +403,9 @@ async fn run(
                 axum::http::HeaderValue::from_static("close"),
             );
             return Err(Failure::Http(res));
+        }
+        Err(BodyError::TooLarge) if nginx_first => {
+            return Err(Failure::Http(crate::nginx::too_large()));
         }
         Err(BodyError::TooLarge | BodyError::Read) => {
             return Err(Failure::Http(werkzeug::too_large()));

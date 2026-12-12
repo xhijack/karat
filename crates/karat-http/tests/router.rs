@@ -676,6 +676,76 @@ async fn body_terlalu_besar_413() {
     assert!(res.cookies().is_empty());
 }
 
+/// K-G3-8: nginx oracle `client_max_body_size 50m` (`frappe.conf`). `Content-Length` > 52.428.800 dijawab 413
+/// halaman nginx (176 byte, `text/html`, `Connection: close`, header keamanan) di semua location kecuali
+/// `/protected` (404 lebih dulu), sebelum rewrite 301 dan aset; tepat 50 MiB lolos. Body chunked > 50 MiB dengan
+/// `max_file_size` site 100 MiB: 413 nginx, bukan Werkzeug. Bentuk dari oracle hidup (POST tanpa sesi).
+#[tokio::test]
+async fn body_melebihi_batas_nginx_50m_413() {
+    let (_, r) = common::setup(
+        "nginx413",
+        r#"{"db_name":"karat_nodb","db_password":"x","max_file_size":104857600}"#,
+    )
+    .await;
+    let nginx_413 = "<html>\r\n<head><title>413 Request Entity Too Large</title></head>\r\n<body>\r\n<center><h1>413 \
+                     Request Entity Too Large</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n";
+    for (method, path) in [
+        ("POST", "/api/method/ping"),
+        ("GET", "/api/method/ping"),
+        ("POST", "/api/method/upload_file"),
+        ("POST", "/assets/frappe/x.js"),
+        ("POST", "/login/"),
+        ("POST", "/socket.io/"),
+        ("PUT", "/private/files/x.txt"),
+    ] {
+        let res = send(
+            &r,
+            req(method, path)
+                .header("content-length", "52428801")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status, 413, "{method} {path}");
+        assert_eq!(res.body, nginx_413, "{method} {path}");
+        assert_eq!(res.header("content-type"), Some("text/html"));
+        assert_eq!(res.header("connection"), Some("close"));
+        assert_eq!(res.header("x-frame-options"), Some("SAMEORIGIN"));
+        assert!(res.cookies().is_empty());
+    }
+    let res = send(
+        &r,
+        req("POST", "/protected/x")
+            .header("content-length", "52428801")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(res.status, 404);
+    // Tepat 50 MiB: lolos lapisan nginx (body kosong di uji ini, jadi ping dijawab biasa).
+    let res = send(
+        &r,
+        req("GET", "/api/method/ping")
+            .header("content-length", "52428800")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_ne!(res.status, 413, "{}", res.body);
+    // Body tanpa header Content-Length (chunked) 51 MiB, batas Werkzeug 100 MiB: nginx menolak lebih dulu.
+    let res = send(
+        &r,
+        req("POST", "/api/method/ping")
+            .header("content-type", FORM)
+            .body(Body::from(vec![b'a'; 51 * 1024 * 1024]))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(res.status, 413);
+    assert_eq!(res.body, nginx_413);
+    assert_eq!(res.header("connection"), Some("close"));
+}
+
 #[tokio::test]
 async fn now_di_zona_system_settings() {
     let r = common::router("now").await;

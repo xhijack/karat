@@ -11,6 +11,7 @@
 //! | `location ~ ^/files/.*.(htm\|html\|svg\|xml)`: `Content-disposition: attachment` | idem, tanpa rewrite |
 //! | `try_files /<site>/public/$uri @webserver` | file publik site (`<sites>/<site>/public/...`), selain itu siklus Frappe |
 //! | `include snippets/security_headers.conf` (`add_header ... always`) | [`security_headers`] di semua respons |
+//! | `client_max_body_size 50m;` (tingkat `server`) | `Content-Length` > 50 MiB: 413 halaman nginx + `Connection: close` di semua location kecuali `/protected` (404 lebih dulu); body chunked > 50 MiB ke siklus Frappe: 413 nginx dari [`crate::pipeline`] (K-G3-8) |
 //! | `set_real_ip_from 127.0.0.1; real_ip_header X-Forwarded-For;` + `proxy_set_header X-Forwarded-For $remote_addr` (`@webserver`) / `$proxy_add_x_forwarded_for` (`/socket.io`) | [`remote_addr`], header ditimpa sebelum siklus Frappe |
 //!
 //! URI dinormalisasi seperti `ngx_http_parse_complex_uri` (decode `%XX`, `merge_slashes`, `.`/`..`) hanya
@@ -44,6 +45,20 @@ pub const SECURITY_HEADERS: [(&str, &str); 5] = [
     ),
 ];
 
+/// `client_max_body_size 50m` server oracle (`/etc/nginx/conf.d/frappe.conf`): batas body dalam byte. nginx
+/// (`ngx_http_core_find_config_phase`) menolak `content_length_n > client_max_body_size` dengan 413 sebelum proxy
+/// (K-G3-8; System Settings `max_file_size` > 50 MB tidak menaikkannya).
+pub const CLIENT_MAX_BODY_SIZE: usize = 50 * 1024 * 1024;
+
+/// 413 nginx "client intended to send too large body": halaman error nginx, koneksi ditutup (`Connection: close`,
+/// `r->keepalive = 0`). Bentuk dari oracle (POST `Content-Length: 52428801` tanpa sesi, body 176 byte).
+pub fn too_large() -> Response {
+    let mut res = error_page(StatusCode::PAYLOAD_TOO_LARGE);
+    res.headers_mut()
+        .insert(header::CONNECTION, HeaderValue::from_static("close"));
+    res
+}
+
 /// Halaman error bawaan nginx (`ngx_http_special_response_handler`, `server_tokens off`).
 pub fn error_body(status: StatusCode) -> String {
     let reason = match status.as_u16() {
@@ -53,6 +68,7 @@ pub fn error_body(status: StatusCode) -> String {
         405 => "Not Allowed",
         408 => "Request Time-out",
         412 => "Precondition Failed",
+        413 => "Request Entity Too Large",
         416 => "Requested Range Not Satisfiable",
         504 => "Gateway Time-out",
         _ => status.canonical_reason().unwrap_or(""),
@@ -220,6 +236,17 @@ pub async fn front(State(state): State<AppState>, req: Request, next: Next) -> R
     };
     if uri.starts_with("/protected/") {
         return error_page(StatusCode::NOT_FOUND);
+    }
+    // `client_max_body_size 50m`: diperiksa sesudah pemilihan location (`internal` 404 lebih dulu), sebelum rewrite
+    // 301, aset, dan proxy (K-G3-8).
+    if parts
+        .headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .is_some_and(|n| n > CLIENT_MAX_BODY_SIZE as u64)
+    {
+        return too_large();
     }
     if uri.starts_with("/assets") {
         return assets(&state, &parts, &uri).await;
@@ -438,6 +465,12 @@ mod tests {
         assert_eq!(error_body(StatusCode::MOVED_PERMANENTLY).len(), 162);
         assert_eq!(error_body(StatusCode::METHOD_NOT_ALLOWED).len(), 150);
         assert_eq!(error_body(StatusCode::RANGE_NOT_SATISFIABLE).len(), 190);
+        // K-G3-8: `413 Request Entity Too Large` oracle, Content-Length 176.
+        assert_eq!(error_body(StatusCode::PAYLOAD_TOO_LARGE).len(), 176);
+        assert!(
+            error_body(StatusCode::PAYLOAD_TOO_LARGE)
+                .contains("<title>413 Request Entity Too Large</title>")
+        );
     }
 
     #[test]
