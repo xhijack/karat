@@ -1480,117 +1480,144 @@ mod soup {
             .replace('>', "&gt;")
     }
 
-    fn decode(soup: &Soup, idx: usize, out: &mut String) {
-        match &soup.nodes[idx] {
-            Node::Str { kind, text, parent } => match kind {
-                Kind::Text => {
-                    if matches!(soup.name(*parent), "script" | "style") {
-                        out.push_str(text);
-                    } else {
-                        out.push_str(&minimal(text));
-                    }
+    /// Langkah `Tag._event_stream` bs4 (`bs4/element.py`): `Enter` menulis tag pembuka atau string, `Exit` menulis
+    /// tag penutup. Dipakai [`decode`] supaya kedalaman sarang tidak dibatasi tumpukan thread (review G3 C-1).
+    enum Event {
+        Enter(usize),
+        Exit(usize),
+    }
+
+    /// Tag pembuka `<name a="..">` (atribut terurut, nilai `minimal`, kutip seperti `bs4` `quoted_attribute_value`).
+    fn open_tag(out: &mut String, name: &str, attrs: &[(String, String)]) {
+        out.push('<');
+        out.push_str(name);
+        let mut sorted: Vec<&(String, String)> = attrs.iter().collect();
+        sorted.sort_by(|a, b| a.0.cmp(&b.0));
+        for (k, v) in sorted {
+            let v = if list_attribute(name, k) {
+                v.split(char::is_whitespace)
+                    .filter(|p| !p.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            } else {
+                v.clone()
+            };
+            let v = minimal(&v);
+            out.push(' ');
+            out.push_str(k);
+            out.push('=');
+            if v.contains('"') {
+                if v.contains('\'') {
+                    out.push('"');
+                    out.push_str(&v.replace('"', "&quot;"));
+                    out.push('"');
+                } else {
+                    out.push('\'');
+                    out.push_str(&v);
+                    out.push('\'');
                 }
-                Kind::Comment => {
-                    out.push_str("<!--");
-                    out.push_str(text);
-                    out.push_str("-->");
-                }
-                Kind::Doctype => {
-                    out.push_str("<!DOCTYPE ");
-                    out.push_str(text);
-                    out.push('>');
-                }
-                Kind::Pi => {
-                    out.push_str("<?");
-                    out.push_str(text);
-                    out.push('>');
-                }
-            },
-            Node::Tag {
-                name,
-                attrs,
-                children,
-                parent,
-            } => {
-                if parent.is_none() {
-                    for &c in children {
-                        decode(soup, c, out);
-                    }
-                    return;
-                }
-                out.push('<');
-                out.push_str(name);
-                let mut sorted: Vec<&(String, String)> = attrs.iter().collect();
-                sorted.sort_by(|a, b| a.0.cmp(&b.0));
-                for (k, v) in sorted {
-                    let v = if list_attribute(name, k) {
-                        v.split(char::is_whitespace)
-                            .filter(|p| !p.is_empty())
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    } else {
-                        v.clone()
-                    };
-                    let v = minimal(&v);
-                    out.push(' ');
-                    out.push_str(k);
-                    out.push('=');
-                    if v.contains('"') {
-                        if v.contains('\'') {
-                            out.push('"');
-                            out.push_str(&v.replace('"', "&quot;"));
-                            out.push('"');
-                        } else {
-                            out.push('\'');
-                            out.push_str(&v);
-                            out.push('\'');
-                        }
-                    } else {
-                        out.push('"');
-                        out.push_str(&v);
-                        out.push('"');
-                    }
-                }
-                if children.is_empty() && VOID.contains(&name.as_str()) {
-                    out.push_str("/>");
-                    return;
-                }
-                out.push('>');
-                for &c in children {
-                    decode(soup, c, out);
-                }
-                out.push_str("</");
-                out.push_str(name);
-                out.push('>');
+            } else {
+                out.push('"');
+                out.push_str(&v);
+                out.push('"');
             }
         }
     }
 
-    /// Tag bernama `name` di pohon (urutan dokumen, `find_all`), yang masih tertaut ke akar.
+    /// `str(soup)` (`Tag.decode`, formatter `minimal`) secara iteratif dengan tumpukan eksplisit, seperti
+    /// `_event_stream` bs4 4.13.5 yang tidak bergantung pada kedalaman tumpukan Python.
+    fn decode(soup: &Soup, idx: usize, out: &mut String) {
+        let mut stack = vec![Event::Enter(idx)];
+        while let Some(ev) = stack.pop() {
+            let i = match ev {
+                Event::Exit(i) => {
+                    out.push_str("</");
+                    out.push_str(soup.name(i));
+                    out.push('>');
+                    continue;
+                }
+                Event::Enter(i) => i,
+            };
+            match &soup.nodes[i] {
+                Node::Str { kind, text, parent } => match kind {
+                    Kind::Text => {
+                        if matches!(soup.name(*parent), "script" | "style") {
+                            out.push_str(text);
+                        } else {
+                            out.push_str(&minimal(text));
+                        }
+                    }
+                    Kind::Comment => {
+                        out.push_str("<!--");
+                        out.push_str(text);
+                        out.push_str("-->");
+                    }
+                    Kind::Doctype => {
+                        out.push_str("<!DOCTYPE ");
+                        out.push_str(text);
+                        out.push('>');
+                    }
+                    Kind::Pi => {
+                        out.push_str("<?");
+                        out.push_str(text);
+                        out.push('>');
+                    }
+                },
+                Node::Tag {
+                    name,
+                    attrs,
+                    children,
+                    parent,
+                } => {
+                    if parent.is_some() {
+                        open_tag(out, name, attrs);
+                        if children.is_empty() && VOID.contains(&name.as_str()) {
+                            out.push_str("/>");
+                            continue;
+                        }
+                        out.push('>');
+                        stack.push(Event::Exit(i));
+                    }
+                    stack.extend(children.iter().rev().map(|&c| Event::Enter(c)));
+                }
+            }
+        }
+    }
+
+    /// Tag bernama `name` di pohon (urutan dokumen, `find_all`), yang masih tertaut ke akar. Penelusuran preorder
+    /// dengan tumpukan eksplisit seperti `Tag.descendants` bs4 (review G3 C-1); `idx` sendiri tidak ikut dicocokkan.
     fn find_all(soup: &Soup, idx: usize, name: &str, out: &mut Vec<usize>) {
-        if let Node::Tag { children, .. } = &soup.nodes[idx] {
-            for &c in children {
-                if let Node::Tag { name: n, .. } = &soup.nodes[c]
-                    && n == name
-                {
+        let mut stack: Vec<usize> = match &soup.nodes[idx] {
+            Node::Tag { children, .. } => children.iter().rev().copied().collect(),
+            Node::Str { .. } => return,
+        };
+        while let Some(c) = stack.pop() {
+            if let Node::Tag {
+                name: n, children, ..
+            } = &soup.nodes[c]
+            {
+                if n == name {
                     out.push(c);
                 }
-                find_all(soup, c, name, out);
+                stack.extend(children.iter().rev().copied());
             }
         }
     }
 
-    /// `Tag.string`: satu anak string -> teksnya; satu anak tag -> rekursif; selain itu None.
-    fn tag_string(soup: &Soup, idx: usize) -> Option<String> {
-        let Node::Tag { children, .. } = &soup.nodes[idx] else {
-            return None;
-        };
-        match children.as_slice() {
-            [only] => match &soup.nodes[*only] {
-                Node::Str { text, .. } => Some(text.clone()),
-                Node::Tag { .. } => tag_string(soup, *only),
-            },
-            _ => None,
+    /// `Tag.string`: satu anak string -> teksnya; satu anak tag -> turun ke anak itu; selain itu None (loop, tanpa
+    /// rekursi; review G3 C-1).
+    fn tag_string(soup: &Soup, mut idx: usize) -> Option<String> {
+        loop {
+            let Node::Tag { children, .. } = &soup.nodes[idx] else {
+                return None;
+            };
+            match children.as_slice() {
+                [only] => match &soup.nodes[*only] {
+                    Node::Str { text, .. } => return Some(text.clone()),
+                    Node::Tag { .. } => idx = *only,
+                },
+                _ => return None,
+            }
         }
     }
 
@@ -1947,6 +1974,96 @@ mod tests {
                 .unwrap();
             assert_eq!(html, want, "{name}");
         }
+    }
+
+    /// Review G3 C-1: `extract_script_and_style_tags` atas sarang 200.000 tingkat di thread bertumpukan 256 KiB
+    /// (bs4 4.13.5 iteratif: `_event_stream`/`descendants`). Bentuk keluaran = bs4 di container oracle
+    /// (`'<footer>' + '<div>'*n + 'a' + '</div>'*n + '</footer>'`, scripts `['x']`; `bs4deep.py` reviewer).
+    #[test]
+    fn soup_bersarang_dalam_tanpa_rekursi() {
+        const N: usize = 200_000;
+        let run = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(|| {
+                let input = format!("<footer>{}a<script>x</script>", "<div>".repeat(N));
+                soup::roundtrip(&input)
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        let want = format!(
+            "<footer>{}a{}</footer>",
+            "<div>".repeat(N),
+            "</div>".repeat(N)
+        );
+        assert_eq!(run.0, want);
+        assert_eq!(run.1, vec![Some("x".to_string())]);
+        assert!(run.2.is_empty());
+        // `<style>` di dasar sarang 200.000 `<b>`: `find_all` menemukannya tanpa rekursi.
+        let chain = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(|| {
+                let input = format!("{}<style>{}s</style>", "<b>".repeat(N), "<i>".repeat(3));
+                soup::roundtrip(&input)
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(chain.2, vec![Some("<i><i><i>s".to_string())]);
+    }
+
+    /// Review G3 C-1: web block Standard Footer dengan `footer_address` bersarang 20.000 tingkat (Website Settings
+    /// `address`) dirender di thread bertumpukan 2 MiB (worker tokio bawaan; sebelum perbaikan abort pada 5.000).
+    #[test]
+    fn web_block_footer_alamat_bersarang_dalam() {
+        let apps = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../var/apps");
+        let assets = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../var/assets");
+        if !apps
+            .join("frappe/frappe/templates/includes/footer/footer.html")
+            .is_file()
+            || !assets.join("assets.json").is_file()
+        {
+            eprintln!("var/apps atau var/assets tidak ada (make karat-env), dilewati");
+            return;
+        }
+        let html = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || {
+                let www = build(
+                    AppFiles::new(apps),
+                    assets,
+                    &["frappe".into(), "karat_fixtures".into()],
+                )
+                .unwrap();
+                let vars = crate::www::RenderVars {
+                    user: "Guest".into(),
+                    lang: "en".into(),
+                    socketio_port: None,
+                };
+                let mut map = serde_json::Map::new();
+                map.insert(
+                    "footer_address".into(),
+                    Json::String("<div>".repeat(20_000)),
+                );
+                map.insert("footer_items".into(), Json::Array(Vec::new()));
+                let value = crate::www::template_context(&vars, &map);
+                www.env
+                    .render_str(
+                        "{{ web_block('Standard Footer', values=dict(_context_dict), add_container=0, add_top_padding=0, add_bottom_padding=0) }}",
+                        value,
+                    )
+                    .unwrap()
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        assert!(
+            html.starts_with("<footer class=\"web-footer\">"),
+            "{}",
+            &html[..80]
+        );
+        assert_eq!(html.matches("<div>").count(), 20_000);
+        assert!(html.ends_with("</footer>"));
     }
 
     /// `modify_header_footer_items`: anak ditautkan ke baris pertama berlabel sama (termasuk baris anak lain),
