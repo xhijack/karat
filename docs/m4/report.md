@@ -1,6 +1,6 @@
 # M4: laporan penutupan dan laporan Gate 2
 
-Status dokumen: draf
+Status dokumen: pra-stempel
 
 Tanggal: 13 Desember 2026 (draf S18a). Penulis: S18a (draf, paralel dengan G4-fix) dan S18b (bench resmi, tiga run CI,
 commit stempel, laporan final), menurut K-G4-7 ([decisions.md](decisions.md)). Upstream: frappe v16.63.1. Rentang
@@ -22,9 +22,11 @@ G2-fix, G3-fix, G3-fix-h), B0 dan B12 (bench), lalu gelombang 5 (G4-fix, S18a, S
   di kedua log, uji dua proses `crates/karat-realtime/tests/two_process.rs` hijau.
 - **Acceptance 3 (registri stub)**: 67 baris, tidak ada yang ber-"Dihapus di" ≤ M4, aturan 7–9 tegas tanpa pelanggaran.
   Status: **lulus bersyarat** pada keputusan user E-15, E-21, dan U4a/U4b (bagian 2, K-G4-5).
-- **Acceptance 4 (bench NFR-2)**: throughput list baca-saja ≥ 3× oracle sejak G3 (T1 c = 8 5,94×), p99 getdoc lebih
-  cepat dari oracle, memori idle < 150 MB (G3, indikatif). Di bawah 3×: T3 payload besar dan T6 token (terikat
-  `COMMIT`/fsync MariaDB), dengan usulan E-20 (K-G4-3). Angka resmi: {{diisi S18b:bench: ringkasan putusan resmi bagian 5}}.
+- **Acceptance 4 (bench NFR-2)**: bench resmi S18b (`s18-20261212T225000Z`, bagian 5): throughput list baca-saja
+  ≥ 3× oracle (T1 c = 8 6,01×, c = 32 11,86×, T2/T4/T5 5,8–6,8×), p99 getdoc lebih cepat dari oracle di semua titik
+  (T7 c = 1 18,56 vs 43,78 ms), memori idle 103,3 MB < 150 MB. Di bawah 3×: T3 payload besar 1,71× dan T6 token 1,52×
+  (terikat `COMMIT`/fsync MariaDB), keduanya memenuhi sasaran sementara usulan E-20 (≥ 1,5× dengan p99 < oracle,
+  K-G4-3); T1 c = 1 1,07× dilaporkan sebagai rentang 1,01–2,44×.
 - **Acceptance 5 (laporan Gate 2)**: dokumen ini.
 - **Kecepatan**: 25,50 jam aktif sampai titik potong sementara (4,47 H; H = 5,7 jam), di dalam perkiraan mentah rencana
   (4,1–5,4 H) dan di bawah perkiraan terkoreksi (5,0–7,6 H). Terhadap revisi Gate 1 M4 (2,5–3 H): 1,49–1,79×, di bawah
@@ -43,7 +45,7 @@ G2-fix, G3-fix, G3-fix-h), B0 dan B12 (bench), lalu gelombang 5 (G4-fix, S18a, S
 | Acceptance 1–3 lulus di CI: tiga run `ci.sh full` gerbang M4 berturut-turut untuk HEAD kode akhir (K31, M4-D2 DoD) | Gladi resik G4 lulus (run 5 dari 5; run 1–4 gagal karena nondeterminisme lingkungan/harness yang sudah diperbaiki, bagian 7). Tiga run penutupan: {{diisi S18b:stempel: hasil tiga run untuk HEAD kode akhir}} | Syarat lanjut: ketiganya lulus. Bila ada yang gagal, laporan menyebut tahap dan penyebabnya, dan rekomendasi berubah menjadi "lanjut sesudah perbaikan" |
 | Rasio realisasi terhadap perkiraan terkoreksi plan bagian 8 | Waktu 4,47 H / 5,0–7,6 H = 0,59–0,89×; produksi +36.559 baris bersih / 26–39 ribu = 0,94–1,41×; biaya $1.410 / $1.500–2.250 = 0,63–0,94× | Di dalam perkiraan terkoreksi |
 | Ambang 3× (CLAUDE.md) di tingkat FR/tahap dan milestone | Tahap terbesar terhadap batas atas: S3 2,40× (harness, termasuk uji di src), S8 1,93×, S5b 1,65×, S10 1,64×; milestone 1,49–1,79× revisi Gate 1 | Tidak terlampaui |
-| Putusan NFR-2 | 3× untuk list baca-saja lulus (G3); T3 dan T6 meleset dengan usulan E-20; resmi: {{diisi S18b:bench: putusan resmi}} | Meleset sebagian dengan usulan revisi angka (bukan penghalang Gate 2, K-G1-1) |
+| Putusan NFR-2 | Resmi S18b (`s18-20261212T225000Z`): 3× untuk list baca-saja lulus (T1 c = 8 6,01×); p99 getdoc dan memori idle lulus; T3 1,71× dan T6 1,52× di bawah 3× tetapi memenuhi sasaran E-20 (p99 < oracle) | Meleset sebagian dengan usulan revisi angka (bukan penghalang Gate 2, K-G1-1) |
 | Proyeksi M5–M7 dari rasio M4 | Bagian 3.4: M5 ±4,5–7,2 H, M6 ±7,5–10,8 H | Layak dilanjutkan; rasio realisasi terhadap revisi Gate 1 stabil sejak M3 |
 
 Syarat lanjut yang menunggu user (bagian 11): keputusan E-15, E-21, U4a, U4b (status acceptance 3), laporan GHSA
@@ -223,9 +225,38 @@ dan 1 jam $8 per MTok; semua panggilan bermodel `claude-opus-5-5`, tanpa fast mo
 ## 5. Performa (NFR-2)
 
 Ringkasan [docs/bench.md](../bench.md); protokol `scripts/bench.sh` (`oha` 1.17.0 sha256 terpatok, O/K/O/K/O/K,
-topologi a, pool 8). Angka resmi S18b: {{diisi S18b:bench: tabel ringkas T1–T10 dan M1–M4 dari docs/bench.md bagian 9, dengan stempel, git rev, sha256 binary}}.
+topologi a, pool 8). Angka resmi S18b: stempel `s18-20261212T225000Z`, git `af7961c` (binary HEAD kode akhir; commit
+sesudahnya sampai tiga run CI hanya dokumen), sha256 binary release
+`9c0a7ca3493f386552205e5d3a1df3ee5798154e226ece539e52350ce5746937`, ringkasan `docs/bench/s18-20261212T225000Z.tsv`,
+data mentah `target/bench/s18-20261212T225000Z/`. Tanpa agen lain, penjaga beban 2,5 aktif (13 penundaan), body semua
+titik identik, log Karat 0 respons 5xx.
 
-Angka G3 (`20261212T133213Z`, indikatif untuk Gate 2):
+| Titik | c | Oracle rps | Karat rps | K/O | p99 O / K ms |
+| --- | --- | --- | --- | --- | --- |
+| T1 | 1 | 292,1 | 313,6 | 1,07× | 8,14 / 6,38 |
+| T1 | 8 | 725,7 | 4.360,7 | **6,01×** | 21,01 / 3,00 |
+| T1 | 32 | 467,5 | 5.545,0 | 11,86× | 133,00 / 8,15 |
+| T2 | 8 | 473,0 | 2.900,5 | 6,13× | 30,08 / 4,35 |
+| T3 | 8 | 131,3 | 224,0 | **1,71×** | 112,43 / 51,28 |
+| T4 | 8 | 669,6 | 3.876,2 | 5,79× | 21,33 / 3,33 |
+| T5 | 8 | 476,4 | 3.247,7 | 6,82× | 30,98 / 3,94 |
+| T6 | 8 | 250,9 | 382,0 | **1,52×** | 68,61 / 29,10 |
+| T7 | 1 (n = 2.000) | 48,4 | 110,3 | 2,28× | 43,78 / **18,56** |
+| T7 | 8 | 266,9 | 1.242,9 | 4,66× | 55,12 / 9,28 |
+| T8 | 1 / 8 | 46,6 / 271,0 | 106,6 / 1.183,5 | 2,29× / 4,37× | 43,64 / 19,19; 53,28 / 9,67 |
+| T9 | 1 / 8 | 44,6 / 256,0 | 102,0 / 1.130,8 | 2,29× / 4,42× | 45,75 / 21,15; 56,53 / 9,95 |
+| T10 | 8 | 967,2 | 16.136,9 | 16,68× | 24,25 / 0,94 |
+
+Memori Karat (VmRSS): M1 18,3 MB; M2 103,3 MB; **idle 103,3 MB**; M3 (sesudah E2E `desk-user-limited` `TARGET=karat`,
+pertama kali diukur) 133,8 MB; M4 (sesudah M3 lalu `getdoctype` 246 DocType non-child) 186,5 MB.
+
+| Kriteria `SPEC.md:461` | S18b resmi | Putusan ([bench.md](../bench.md) bagian 10) |
+| --- | --- | --- |
+| Throughput `GET /api/resource` ≥ 3× | T1 c = 8 6,01×, c = 32 11,86×; T2/T4/T5 5,79–6,82×; T3 1,71×; T6 1,52×; T1 c = 1 1,07× (rentang B0/S17/G3/S18b 1,01–2,44×) | Lulus untuk list baca-saja; T3 dan T6 meleset dari 3× tetapi memenuhi sasaran usulan E-20 (≥ 1,5× dengan p99 < oracle) |
+| p99 `getdoc` tidak lebih lambat | T7–T9 c = 1 18,6–21,2 ms vs 43,6–45,8 ms; c = 8 9,3–10,0 ms vs 53,3–56,5 ms | Lulus |
+| Memori idle < 150 MB | 103,3 MB (M3 133,8 MB; M4 kasus terburuk 186,5 MB, bukan definisi idle) | Lulus |
+
+Angka G3 (`20261212T133213Z`, pembanding; sejalan dengan S18b):
 
 | Kriteria `SPEC.md:461` | G3 | Putusan sementara |
 | --- | --- | --- |
@@ -286,7 +317,7 @@ Angka registri: 67 baris stub (D-4 57, diam 6, D-4+diam 4); 13 pengecualian biay
 | G4 | 41 (35) | 22 | 22 CONFIRMED | 4 major (A-1 "Optimize" File 501, B-1/B-2 pemindai PDF, D-1 jalur DEV-45), 18 minor | 16 M4, 6 M7 | 6 → review pembuka M5 |
 
 Tidak ada temuan blocker di keempat gerbang; temuan M4 diperbaiki agen `G<n>-fix` paralel (status per temuan di
-`docs/m4/review-g1..g4.md` bagian "Status perbaikan"; G4-fix: {{diisi S18b:gelombang5: status perbaikan G4-fix dari docs/m4/handoff-g4fix.md}}).
+`docs/m4/review-g1..g4.md` bagian "Status perbaikan"; G4-fix ([handoff-g4fix.md](handoff-g4fix.md), [review-g4.md](review-g4.md) bagian 5): keempat temuan major diperbaiki, yaitu A-1 (`File.optimize_file` di-port, `b750766`, `2a2392c`), B-1 dan B-2 (pemindai PDF fail-closed dan linear, `feddd39`), D-1 (jalur DEV-45 lewat satu titik `exec.rs:mask`, `f55e7d7`); C-1 (`forbid` realtime sejak ack CONNECT, `ba628e5`), A-2 (S-WWW-12 per bagian), D-2, D-3, dan D-7 diperbaiki; D-8 sebagian (data mimetypes di `THIRD_PARTY_NOTICES.md`, kebijakan notice lewat draf ADR 0006); C-2 dan C-5 bersama S18a (`c1165e2`, `b08492a`); D-4, D-5, D-6, D-9 oleh S18 (anotasi D-4 plan 5.3 dan `realtime.md` oleh G5 `af7961c`); B-3..B-6, C-3, C-4 tetap M7. Skenario baru/berubah G4-fix diverifikasi di jendela S18b `S18-final` (bagian 13): self-check oracle berpemulihan `write/file/optimize_file` `--repeat 2` 2/2, oracle vs Karat berpemulihan 11 skenario 11/11 lulus (87 PASS, 10 DEV-45).)
 Jumlah temuan per gerbang 26/21/20/22 tidak turun (M3 L1 13/11/11/13), karena setiap gerbang meninjau kode gelombang
 baru, bukan kode yang sama; aturan berhenti berbasis cakupan (satu putaran per lensa) membatasi biaya review menjadi
 ±$38–47 per gerbang. Temuan berulang: pemindai PDF (G2 C-3, G3 B-4, G4 B-1/B-2) dan port BeautifulSoup (G3 C-1, G4
@@ -351,9 +382,14 @@ Tiga run penutupan S18b memakai suite penuh yang sama: {{diisi S18b:stempel: dur
   File `Ported` sesuai jadwal (`SPEC.md:410`).
 - **Teks SPEC yang dikoreksi lewat errata**: E-16 (`validate_link_and_fetch`), E-17 (Sidebar, bukan Workspace Sidebar),
   E-18 (5xx tiruan), E-19 (himpunan endpoint wajib-POST), E-20 (angka NFR-2), E-21 (jangkar permanen).
-- **Website** (U3): hanya halaman minimum (`SPEC.md:74`); path website lain D-4 permanen (S-WWW-12, DEV-31). Review G4
-  A-2 mencatat bahwa S-WWW-12 juga mencap `/update-password`, `/printview`, dan `/qrcode` sebagai permanen walaupun
-  riset menempatkannya di M5–M7 (dikerjakan G4-fix; perluasan U3 bila ORCH/user menghendakinya, bagian 11).
+- **Website** (U3): hanya halaman minimum (`SPEC.md:74`); path website lain dijawab D-4 (S-WWW-12, DEV-31). Review G4
+  A-2 mencatat bahwa S-WWW-12 dulu mencap `/update-password`, `/printview`, dan `/qrcode` sebagai permanen walaupun
+  riset menempatkannya di M5–M7. G4-fix (`b750766`) memecah S-WWW-12 per bagian: (a) `/update-password` M5
+  (`SPEC.md:357`); (b) PrintPage, `/printview`, `/printpreview` M6 (`SPEC.md:361`) dan `/confirm_workflow_action` M6
+  (`SPEC.md:359`); (c) `/qrcode`, `/third_party_apps`, `/complete_signup` M7 (`SPEC.md:81`); (d) sisanya
+  `Permanen (SPEC.md:74)`. Halaman ber-FR (ganti password, print view, 2FA/OAuth) kini ber-milestone, bukan non-goal;
+  `/me` (M4) menautkan `/update-password` (M5) dan `/third_party_apps` (M7) yang sementara menjawab D-4. Ini menyimpang
+  dari tabel ID stub ORCH (S-WWW-12 seluruhnya permanen); bila ORCH/user tetap ingin permanen, U3 diperluas (bagian 11).
 - **NFR-2**: pembanding oracle apa adanya (U7); Karat build release, pool 8 (K18).
 - **Widget workspace (K-a)** masuk M4 walaupun SPEC tidak menyebutnya, karena workspace user biasa memuatnya (FR-DESK-2).
 
@@ -388,7 +424,7 @@ Tiga run penutupan S18b memakai suite penuh yang sama: {{diisi S18b:stempel: dur
 | U4b | 10 pengecualian biaya bernama usulan M4 (bagian 6), sehingga total 13 dengan asal M3 | Menunggu Gate 2; yang ditolak di-port |
 | U6 | Risiko realtime diterima | Menunggu konfirmasi |
 | K-G2-8 | `active_sessions`/My Settings tidak di-port | Butir keputusan: port di M5 atau tetap batas diketahui |
-| GHSA | Laporan ke upstream untuk DEV-25, DEV-42, DEV-45 (D-1 review G4 memperluas jalur DEV-45; verifikator review G4 juga menyebut B-1 pemindai PDF sebagai kandidat, keputusan ORCH) | Menunggu user (K-G3-12, K-G4-1) |
+| GHSA | Laporan ke upstream untuk DEV-25 (`update_child_table`), DEV-42 (berkas privat lewat varian huruf `file_url`), DEV-45 (nilai ber-mask lewat alias; jalur paling langsung `frappe.client.get_value` v1 dan v2 dengan `fieldname=["masked_note as m"]`, satu dokumen per panggilan lewat `filters`; juga `get_list`, `/api/resource`, `/api/v2/document`, `reportview.get`/`get_list`/`export_query` termasuk baris total, `get_group_by_count`, dan agregat `{"MAX": field}`). B-1/B-2 review G4 (pemindai PDF) adalah bug Karat, bukan kandidat GHSA (handoff-g4fix.md "Registri") | Menunggu user (K-G3-12, K-G4-1) |
 | Waktu CI | 41,5 menit > anggaran 35 menit | Diterima untuk M4 (K-G4-2); pilihan anggaran baru atau optimasi M5 (bagian 8) |
 | Review G4 A-2 | Perluasan U3 bila semua TemplatePage ingin permanen | Keputusan ORCH/user; G4-fix memperbaiki jangkar sesuai riset |
 | Review G4 D-8 | Kebijakan notice untuk port kode non-Frappe (bs4, CPython, pypdf) di `THIRD_PARTY_NOTICES.md` | Keputusan ORCH |

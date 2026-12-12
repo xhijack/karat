@@ -1,8 +1,8 @@
 # Bench NFR-2
 
-Status: **draf S17** (gelombang 3 M4, 12 Desember 2026). Bagian 5 berisi hasil dasar B0, bagian 6 angka indikatif
-S17. Hasil yang dihitung untuk Gate 2 ditulis G3 di bagian 7 (pengukuran ulang di slot sepi) dan S18 (pengukuran resmi
-di slot tanpa agen lain, laporan `docs/m4/report.md`).
+Status: **final penutupan M4** (S18b, 13 Desember 2026). Bagian 5 berisi hasil dasar B0, bagian 6 angka indikatif
+S17, bagian 7 pengukuran ulang G3 di slot sepi, bagian 9 pengukuran resmi S18b di slot tanpa agen lain, dan bagian 10
+putusan NFR-2 untuk Gate 2 (laporan `docs/m4/report.md` bagian 5).
 
 Acuan: SPEC.md:461 (NFR-2: throughput `GET /api/resource/<DocType>` ≥ 3× oracle, p99 `getdoc` < oracle, memori idle
 < 150 MB), SPEC.md:549 (Gate 2), SPEC.md:592 (benchmark per milestone). Keputusan: M4-D15, K-G1-1, K-G2-11
@@ -232,6 +232,10 @@ Putusan B12: tidak ada hotspot CPU ≥ 15% yang bisa diperbaiki tanpa mengubah p
 
 ## 8. Putusan sementara dan risiko
 
+Bagian ini mencatat putusan sementara sampai G3/B12 (dasar usulan E-20). Putusan resmi dari angka S18b ada di
+bagian 10. Angka S18b sejalan dengan G3: selisih rasio ≤ 0,1× di titik yang menentukan putusan (T1 c = 8, T2–T6);
+T1 c = 32 dan getdoc c = 1 sedikit lebih tinggi (+0,1–0,3×); T1 c = 1 tetap dilaporkan sebagai rentang.
+
 - **T1 (titik utama)**: di atas 3× pada c = 8 sejak B0 (topologi a); di c = 1 tidak, dan tidak stabil antar-run:
   rentang B0/S17/G3 1,01–2,3× (G3 1,01×; K-G3-10, dilaporkan sebagai rentang). Topologi (b) tipis (2,73× di B0, sebelum
   B7–B9).
@@ -256,14 +260,51 @@ Putusan B12: tidak ada hotspot CPU ≥ 15% yang bisa diperbaiki tanpa mengubah p
 ## 9. Hasil resmi penutupan M4 (S18b)
 
 Pengukuran resmi M4-D15 di slot tanpa agen lain, dengan prosedur yang sama dengan G3 (bagian 7): build release HEAD
-kode akhir di `/mnt/01DBBA1D2B3C1F60/karat-release`, `scripts/bench.sh --points all --mem-m4`, topologi (a), pool 8,
-penjaga beban 2,5. Catat juga load 1 menit dan kondisi disk root (T6 peka fsync, B12).
+kode akhir di `/mnt/01DBBA1D2B3C1F60/karat-release` (`BENCH_BUILD=1`, `cargo build --release --locked -p karat-cli`,
+2 menit 44 detik), lalu `BENCH_DB=karat_m4s18 BENCH_PORT=18318 BENCH_STAMP=s18-20261212T225000Z scripts/bench.sh
+--points all --mem-m3 --mem-m4`: tiga putaran O/K/O/K/O/K, 10 detik per run, topologi (a), pool 8, penjaga beban 2,5
+aktif. Oracle baru dipulihkan ke snapshot v4 di akhir jendela S18b `S18-final` (counter oracle sama dengan
+`karat_pristine` sebelum dan sesudah bench).
 
-- Stempel, git rev, dan sha256 binary release: {{diisi S18b:bench: stempel s18-<stamp>, git rev HEAD kode akhir, sha256 binary}}
-- Ringkasan TSV: {{diisi S18b:bench: tautan docs/bench/s18-<stamp>.tsv}}; data mentah di `target/bench/s18-<stamp>/`.
-- Tabel titik T1–T10 (rps, K/O, p99, CPU app per request): {{diisi S18b:bench: tabel seperti bagian 7}}
-- Memori M1–M4 (VmRSS; M3 sesudah satu run E2E `user_limited` bila diukur): {{diisi S18b:bench: angka memori}}
-- Kondisi host (load, disk, agen lain): {{diisi S18b:bench: kondisi host}}
+- Stempel, git rev, dan sha256 binary release: `s18-20261212T225000Z`, git `af7961c` (HEAD kode akhir saat itu;
+  commit sesudahnya sampai tiga run CI hanya dokumen, sehingga binary sama dengan HEAD kode akhir), sha256
+  `9c0a7ca3493f386552205e5d3a1df3ee5798154e226ece539e52350ce5746937`, rustc 1.100.1, `oha` 1.17.0 terpatok.
+- Ringkasan TSV: [bench/s18-20261212T225000Z.tsv](bench/s18-20261212T225000Z.tsv); data mentah di
+  `target/bench/s18-20261212T225000Z/` (oha JSON, sampel `/proc`, log Karat `karat.log.gz`, `env.txt`, `summary.md`,
+  `e2e-m3.log`, `m4-getdoctype-codes.txt`). Log Karat: 0 respons 5xx, 0 baris `Karat M1:`. Body semua titik identik
+  (md5, `body-check.tsv`; T3 745.707 byte di kedua sisi).
+- Tabel titik T1–T10 (median tiga run; p99 median tiga run; CPU app per request dari `/proc`):
+
+| Titik | c | Oracle rps | Karat rps | K/O | p99 O ms | p99 K ms | CPU app O/K ms per request |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| T1 | 1 | 292,1 | 313,6 | **1,07×** | 8,14 | 6,38 | 2,85 / 2,05 |
+| T1 | 8 | 725,7 | 4.360,7 | **6,01×** | 21,01 | 3,00 | 3,48 / 0,76 |
+| T1 | 32 | 467,5 | 5.545,0 | 11,86× | 133,00 | 8,15 | 8,40 / 0,77 |
+| T2 | 8 | 473,0 | 2.900,5 | 6,13× | 30,08 | 4,35 | 5,88 / 1,35 |
+| T3 | 8 | 131,3 | 224,0 | **1,71×** | 112,43 | 51,28 | 16,63 / 25,75 |
+| T4 | 8 | 669,6 | 3.876,2 | 5,79× | 21,33 | 3,33 | 3,84 / 0,83 |
+| T5 | 8 | 476,4 | 3.247,7 | 6,82× | 30,98 | 3,94 | 5,86 / 0,93 |
+| T6 | 8 | 250,9 | 382,0 | **1,52×** | 68,61 | 29,10 | 8,60 / 2,96 (mariadbd 1,27 / 2,20) |
+| T7 | 1 (n = 2.000) | 48,4 | 110,3 | 2,28× | 43,78 | **18,56** | 14,16 / 3,19 |
+| T7 | 8 | 266,9 | 1.242,9 | 4,66× | 55,12 | 9,28 | 8,57 / 1,44 |
+| T8 | 1 | 46,6 | 106,6 | 2,29× | 43,64 | 19,19 | 14,70 / 3,46 |
+| T8 | 8 | 271,0 | 1.183,5 | 4,37× | 53,28 | 9,67 | 8,48 / 1,61 |
+| T9 | 1 | 44,6 | 102,0 | 2,29× | 45,75 | 21,15 | 15,49 / 3,52 |
+| T9 | 8 | 256,0 | 1.130,8 | 4,42× | 56,53 | 9,95 | 9,02 / 1,60 |
+| T10 | 8 | 967,2 | 16.136,9 | 16,68× | 24,25 | 0,94 | 3,01 / 0,25 |
+
+- Memori M1–M4 (VmRSS `karat serve`): M1 (baru start + ping) **18,3 MB** (18.348 kB); M2 (sesudah semua titik)
+  **103,3 MB** (103.304 kB); **idle** (M2 lalu diam 60 detik, definisi M4-D15 tanpa E2E) **103,3 MB**; **M3** (sesudah
+  satu run E2E `desk-user-limited.spec.ts` `TARGET=karat` 3/3 lulus, termasuk tes i, lalu diam 60 detik; pertama kali
+  diukur) **133,8 MB** (133.800 kB); **M4** (sesudah M3 lalu `getdoctype` 246 DocType non-child, 246 × 200) **186,5 MB**
+  (186.540 kB). M4 S18b diukur sesudah M3 (E2E menambah DocType dan dokumen yang sudah dimuat), jadi tidak sebanding
+  langsung dengan M4 G3 152,1 MB / S17 150,7 MB / B0 243,7 MB yang diukur tanpa E2E. Oracle (empat proses gunicorn):
+  VmRSS 2,8–358,3 MB per proses, dengan swap 73,6–221,8 MB per proses (`target/bench/s18-20261212T225000Z/mem.tsv`).
+- Kondisi host: tidak ada agen lain (S18b satu-satunya agen; tidak ada `karat serve`, Playwright, atau build lain
+  selama pengukuran); layanan produksi host tetap berjalan (container Postiz, Temporal, n8n, MariaDB oracle, aplikasi
+  Node). Load 1 menit sebelum putaran 1 masih 5,45 (sisa build release) dan turun ke 2,03 sesudah empat penundaan
+  penjaga; total 13 penundaan 15 detik di tiga putaran. Load di dalam putaran 1,7–6,6 (bench sendiri: oha 2 thread
+  pekerja ditambah server). Disk root sisa 11 GB (T6 peka fsync disk root, B12).
 
 ## 10. Putusan NFR-2 (Gate 2)
 
@@ -271,6 +312,19 @@ Putusan per kriteria `SPEC.md:461` dari angka resmi bagian 9, dengan riwayat B0 
 (bagian 7) sebagai rentang. Setiap baris menyebut stempel data mentah. Usulan revisi angka: E-20
 ([spec-errata.md](spec-errata.md); usulan, menunggu Gate 2, K-G4-3). Diperiksa `scripts/check-m4-docs.sh`.
 
-- **Putusan throughput**: {{diisi S18b:bench: T1 c = 8 dan c = 32, T2/T4/T5 terhadap 3×; T3 dan T6 terhadap sasaran sementara E-20 (≥ 1,5× dengan p99 < oracle); T1 c = 1 sebagai rentang yang mencakup G3 1,01× dan angka S18b; stempel `target/bench/s18-<stamp>/`}}
-- **Putusan p99 getdoc**: {{diisi S18b:bench: T7–T9 c = 1 dan c = 8 p99 Karat vs oracle, rentang B0/S17/G3/S18b; stempel `target/bench/s18-<stamp>/`}}
-- **Putusan memori idle**: {{diisi S18b:bench: idle (definisi M4-D15) < 150 MB atau tidak, M4 kasus terburuk sebagai informasi; stempel `target/bench/s18-<stamp>/`}}
+- **Putusan throughput** (`target/bench/s18-20261212T225000Z/`): **lulus untuk list baca-saja** (kriteria 3×
+  `SPEC.md:461`): T1 c = 8 **6,01×** (G3 5,94×, B0 3,68×), c = 32 11,86×; T2 6,13×, T4 5,79×, T5 6,82× (izin penuh dan
+  User Permission). **Di bawah 3×, memenuhi sasaran sementara E-20 (≥ 1,5× dengan p99 < oracle)**: T3 payload ±745 KB
+  **1,71×**, p99 51,28 vs 112,43 ms (G3 1,73×, B0 0,98×); T6 token **1,52×**, p99 29,10 vs 68,61 ms (G3 1,54×, B12
+  1,57×; terikat `COMMIT`/fsync MariaDB × pool 8). T1 c = 1 **1,07×** dilaporkan sebagai rentang (K-G3-10, governor
+  `schedutil`): B0/S17/G3/S18b **1,01–2,44×** (B0 1,21×, S17 2,34–2,44×, G3 1,01×, S18b 1,07×); p99 T1 c = 1 tetap di
+  bawah oracle (6,38 vs 8,14 ms). Ringkasnya NFR-2 throughput **meleset sebagian dengan usulan E-20**, bukan penghalang
+  Gate 2 (K-G1-1).
+- **Putusan p99 getdoc** (`target/bench/s18-20261212T225000Z/`): **lulus** di semua titik getdoc: T7 c = 1 (n = 2.000)
+  **18,56 vs 43,78 ms**, c = 8 9,28 vs 55,12 ms; T8 c = 1 19,19 vs 43,64 ms, c = 8 9,67 vs 53,28 ms; T9 (`user_limited`)
+  c = 1 21,15 vs 45,75 ms, c = 8 9,95 vs 56,53 ms. Rentang T7 c = 1 B0/S17/G3/S18b: Karat 8,9–18,6 ms vs oracle
+  18,7–43,8 ms (B0 16,60 vs 26,88; S17 8,85 vs 18,71; G3 18,25 vs 43,64; S18b 18,56 vs 43,78).
+- **Putusan memori idle** (`target/bench/s18-20261212T225000Z/`): **lulus**: idle (definisi M4-D15: sesudah semua titik
+  lalu diam 60 detik, tanpa E2E) **103,3 MB < 150 MB** (G3 99,8 MB, S17 90,9 MB, B0 141,7 MB). Sebagai informasi: M3
+  (sesudah E2E `user_limited`) 133,8 MB < 150 MB; M4 kasus terburuk (sesudah M3 dan `getdoctype` 246 DocType) 186,5 MB,
+  di atas 150 MB tetapi bukan definisi idle.
