@@ -152,7 +152,14 @@ memilih: port, DEV, atau usul pengecualian bernama ke user di Gate 2), **pengecu
 berikut), **pecah di batas M4** (baris campuran). Bukti merujuk kolom Guard/Perilaku baris itu di `docs/stubs.md`
 kecuali disebut lain.
 
-| ID | Jangkar SPEC | Kelas guard | Bukti dan status |
+**Sejak M4 tabel ini catatan historis penutupan M3.** Sumber kebenaran kelas guard adalah kolom "Kelas" `docs/stubs.md`
+(M4-D13 a; nilai awal disalin dari kolom "Kelas guard" di bawah oleh bootstrap ORCH, dikoreksi S14), dan sumber
+kebenaran jangkar adalah kolom "Dihapus di" registri. Keduanya ditegakkan `crates/karat-cli/tests/stub_registry.rs`
+aturan 7–9 (tegas sejak gerbang M4; laporan `KARAT_STUB_REPORT=1` sebelumnya). Setiap ID di tabel ini wajib ada di
+registri atau bertanda "baris dihapus" (aturan 7, temuan review G2 A-3). Status per baris ditambahkan miring oleh tahap
+M4 yang mengubahnya.
+
+| ID | Jangkar SPEC | Kelas guard (penutupan M3; kini kolom "Kelas") | Bukti dan status |
 | --- | --- | --- | --- |
 | S-HTTP-02 | `SPEC.md:385` (FR-SDK-3, M6 menurut `:381`); method controller `SPEC.md:404-412` | D-4 | Hanya path tak terdaftar. Method yang dipakai Desk user biasa (FR-DESK-1..6, `SPEC.md:349-354`) keluar di M4 dan diuji syarat (4) |
 | S-HTTP-05 | `SPEC.md:397` (FR-CLI-10 `set-maintenance-mode`, M5); `SPEC.md:399` (FR-CLI-12, M6) | D-4 (503 `SessionStopped`, bukan 501) | Di luar guard mode baca-saja `allow_reads_during_maintenance` ditolak; tidak ada data ditulis |
@@ -160,19 +167,19 @@ kecuali disebut lain.
 | S-HTTP-12 | `SPEC.md:411` (controller Error Log, M5); `SPEC.md:368` (FR-JOB-2, M5) | diam | 5xx tidak menulis Error Log/snapshot. Di gerbang tidak terjangkau karena syarat (4) nol 5xx |
 | S-HTTP-13 | rate limit: `SPEC.md:330` (FR-AUTH-7, M5 menurut `:320`); CORS, `monitor`, logger, replica: — | D-4 (`rate_limit`) dan diam (CORS lebih ketat, `X-Frappe-Request-Id`, logger, `read_from_replica`) | Config oracle tanpa key itu. Bagian CORS/monitor/logger/replica **dinilai di rencana M4** |
 | S-HTTP-18 | `SPEC.md:385` (FR-SDK-3, M6) | D-4 | Isi discovery D-4, cek role nyata; tidak dipakai Desk |
-| S-HTTP-19 | — (MCP tidak disebut SPEC; keputusan user M2 U4 `docs/m2/decisions.md:25`, errata E-5) | D-4 | `/api/v2/mcp`. **Dinilai di rencana M4** (DEV non-goal atau pengecualian) |
+| S-HTTP-19 | — (MCP tidak disebut SPEC; keputusan user M2 U4 `docs/m2/decisions.md:25`, errata E-5) | D-4 | `/api/v2/mcp`. **Dinilai di rencana M4** (DEV non-goal atau pengecualian). *Status gel. 3 (S14): pengecualian biaya bernama (U4b), usulan M4 menunggu Gate 2* |
 | S-HTTP-21 | rename `SPEC.md:82` (M7); `add_comment` `SPEC.md:411` (Comment, M5); method controller `SPEC.md:404-412` (M6); `as_csv`: — | D-4 | Dibuat S13. `as_csv` = penundaan tepi FR-API-1 (`SPEC.md:336`, M3), **dinilai di rencana M4** dan dilaporkan di "Beda dari SPEC" laporan M3 |
 | S-WWW-02 | — (halaman login masuk scope `SPEC.md:74`; FR-DESK-1 M4 `SPEC.md:349`) | D-4 | Footer Website Settings berisi → `/login` 501 (`env.rs:595-611`). **Tanpa jangkar, masuk rencana M4** |
 | S-WWW-03 | `SPEC.md:80` (terjemahan, M7) | diam | Bahasa selain `en`: HTML tetap Inggris, dicatat `WARN`; tanpa tulisan data |
 | S-WWW-04 | — (`SPEC.md:74`, `:349`) | D-4 | `top_bar_items`/`footer_items` berisi → `/login` D-4. **Tanpa jangkar, masuk rencana M4** |
-| S-WWW-05 | — | D-4 | Hook `website_context` app terpasang (frappe dan fixture tidak mendefinisikan). **Dinilai di rencana M4** |
-| S-WWW-09 | — | D-4 | Pola redirect Python yang tidak didukung crate `regex`. **Dinilai di rencana M4** |
+| S-WWW-05 | — | D-4 | Hook `website_context` app terpasang (frappe dan fixture tidak mendefinisikan). **Dinilai di rencana M4**. *Status gel. 1: "Saat app" D-12 (S7)* |
+| S-WWW-09 | — | D-4 | Pola redirect Python yang tidak didukung crate `regex`. **Dinilai di rencana M4**. *Status gel. 1–3: pengecualian biaya bernama (U4b; teks baris S7, tabel S14), usulan M4 menunggu Gate 2* |
 | S-WWW-10 | — | D-4 | Website Route Meta ada. **Dinilai di rencana M4**. *Status gel. 1: baris dihapus S7 (`c4d1eb2`): Website Route Meta di-port (`www/template_page.rs`)* |
 | S-WWW-11 | `SPEC.md:81` (social login, LDAP, M7) | D-4 | Snapshot tanpa Social Login Key aktif, LDAP 0 |
 | S-BOOT-14 | `SPEC.md:80` | D-4 | Guard per key `__messages` (`crates/karat-desk/src/boot/snapshot.rs:recorded`, sejak S6b `7ac5474`; S-BOOT-01 dihapus): bagian `boot-guard.sql` berubah → `/desk` D-4 |
 | S-BOOT-16 | `SPEC.md:361` (FR-DESK-13, M6) | D-4 | Guard per key `print_css` (`boot/snapshot.rs`, sejak S6b `7ac5474`: Print Settings, Print Style, source `standard.css`) |
 | S-BOOT-18 | `SPEC.md:367-369` (FR-JOB, M5 menurut `:363`) | diam | `has_app_updates` selalu `false`; Karat tanpa job update-check, snapshot oracle juga `false` |
-| S-BOOT-19 | `SPEC.md:390` (FR-CLI-3 migrate, M6 menurut `:381`) | D-4 | `change_log` versi berbeda D-4. Kolom registri menulis M5, jangkar SPEC-nya M6 |
+| S-BOOT-19 | `SPEC.md:390` (FR-CLI-3 migrate, M6 menurut `:381`) | D-4 | `change_log` versi berbeda D-4. Kolom registri menulis M5, jangkar SPEC-nya M6. *Status gel. 3 (S14): kolom "Dihapus di" diperbaiki ke M6 `SPEC.md:390`* |
 | S-BOOT-22 | M4: `SPEC.md:354` (FR-DESK-6); hook app lain: `SPEC.md:383` (FR-SDK-1, M6); setup wizard, Frappe Cloud, Pulse: — | D-4 | **Pecah di batas M4**; bagian tanpa jangkar **dinilai di rencana M4**. *Status G2: baris dihapus S6b (`5ddd310`); bagian M4 nyata, sisanya S-BOOT-27..30 (baris di bawah)* |
 | S-BOOT-27 | `SPEC.md:389` (FR-CLI-2 `new-site`, M6) | D-4 | Dari pemecahan S-BOOT-22 (S6b `5ddd310`): setup wizard belum selesai dan `desktop:home_page` kosong; snapshot setup selesai |
 | S-BOOT-28 | `SPEC.md:383` (FR-SDK-1, M6) | D-4 | S-BOOT-22 (S6b `5ddd310`) menambah hook `extend_bootinfo`/`boot_session`/`filters_config` app selain frappe; manifest frappe dan fixture tanpa hook itu |
@@ -183,24 +190,24 @@ kecuali disebut lain.
 | S-META-05 | `SPEC.md:359` (FR-DESK-11, M6) | D-4 | Snapshot 0 Workflow |
 | S-META-06 | D-12 (`docs/m1/decisions.md:23`); `SPEC.md:383` (FR-SDK-1, M6) | D-4 | Modul dashboard di luar registry Rust |
 | S-META-07 | D-12 (`docs/m1/decisions.md:23`); `SPEC.md:383` | D-4 | `form_grid_templates` di luar registry Rust |
-| S-META-08 | `SPEC.md:389-390` (FR-CLI-2/3, M6) | D-4 (`DoesNotExistError`, bukan 501) | Hanya saat install/migrate |
-| S-META-09 | — (tepi FR-META, M1/M2) | D-4 | Teks Date/Datetime/Time non-ISO (`dateutil`). **Dinilai di rencana M4** bersama S-QUERY-05 dan S-DOC-15 |
+| S-META-08 | `SPEC.md:389-390` (FR-CLI-2/3, M6) | D-4 (`DoesNotExistError`, bukan 501) | Hanya saat install/migrate. *Status gel. 3 (S14): kolom "Dihapus di" diperbaiki ke M6 `SPEC.md:389-390`* |
+| S-META-09 | — (tepi FR-META, M1/M2) | D-4 | Teks Date/Datetime/Time non-ISO (`dateutil`). **Dinilai di rencana M4** bersama S-QUERY-05 dan S-DOC-15. *Status gel. 3 (S14): pengecualian biaya bernama (U4b, keluarga `dateutil` dan bagian `sqlparse.format`), usulan M4 menunggu Gate 2* |
 | S-QUERY-03 | M4: `SPEC.md:352` (FR-DESK-4); virtual: `SPEC.md:83` (M7) | D-4 | **Pecah di batas M4** |
 | S-QUERY-04 | `SPEC.md:83` (virtual, M7) | D-4 | Snapshot tanpa DocType virtual yang dibaca alur M2 |
-| S-QUERY-05 | — (tepi FR-DB-3, M2 `SPEC.md:285`) | D-4 | `between` non-ISO (`dateutil`). **Dinilai di rencana M4** bersama S-DOC-15 |
+| S-QUERY-05 | — (tepi FR-DB-3, M2 `SPEC.md:285`) | D-4 | `between` non-ISO (`dateutil`). **Dinilai di rencana M4** bersama S-DOC-15. *Status gel. 3 (S14): pengecualian biaya bernama (U4b, keluarga `dateutil`), usulan M4 menunggu Gate 2* |
 | S-QUERY-06 | D-12 (`docs/m1/decisions.md:23`) | D-4 (`KeyError` seperti upstream tanpa hook, bukan 501) | Manifest frappe/fixture tanpa `filters_config` |
-| S-QUERY-07 | `SPEC.md:460` (NFR-1: SQL tidak dirangkai dari input) | D-4 | Jangkar permanen; kandidat DEV saat dinilai |
-| S-QUERY-08 | bagian (2): `SPEC.md:460` (NFR-1); bagian (1): — | D-4 | Bagian (1) (`doctype` dict di filter) **dinilai di rencana M4** |
+| S-QUERY-07 | `SPEC.md:460` (NFR-1: SQL tidak dirangkai dari input) | D-4 | Jangkar permanen; kandidat DEV saat dinilai. *Status gel. 3 (S14): `Permanen (SPEC.md:460)` (NFR-1, E-21)* |
+| S-QUERY-08 | bagian (2): `SPEC.md:460` (NFR-1); bagian (1): — | D-4 | Bagian (1) (`doctype` dict di filter) **dinilai di rencana M4**. *Status gel. 3 (S14): bagian (2) `Permanen (SPEC.md:460)` (E-21); bagian (1) pengecualian biaya bernama (U4b), usulan M4 menunggu Gate 2* |
 | S-AUTH-03 | `SPEC.md:330` (FR-AUTH-7, M5) | diam | `LoginAttemptTracker` tidak pernah mengunci (risiko keamanan diterima sampai M5) |
 | S-AUTH-09 | `SPEC.md:45` (Q1, `safe_eval` kondisi Notification); `SPEC.md:412` (Email Queue, M6) | D-4 | Notification aktif untuk User → login D-4. Teks guard lama ("`tabNotification` kosong") salah: snapshot punya 2 Notification nonaktif (Error Log, Integration Request); baris ditulis ulang S16 (`e641409`) |
 | S-AUTH-10 | `SPEC.md:369` (FR-JOB-3, M5) | diam | Sesi kedaluwarsa dihapus saat dipakai lagi; `setup_boot_cache` tidak dibangun |
 | S-AUTH-11 | `SPEC.md:81` (2FA, M7) | D-4 | `enable_two_factor_auth` = 0 |
 | S-AUTH-12 | `SPEC.md:81` (OAuth provider, M7) | D-4 | `tabOAuth Bearer Token` kosong |
-| S-AUTH-13 | email: `SPEC.md:370` (FR-JOB-4, M6), `SPEC.md:412`; setup wizard: — | D-4 | Bagian setup wizard **dinilai di rencana M4** |
-| S-AUTH-14 | `SPEC.md:383` (FR-SDK-1, M6); D-12 | D-4 | Hook kode app selain frappe |
+| S-AUTH-13 | email: `SPEC.md:370` (FR-JOB-4, M6), `SPEC.md:412`; setup wizard: — | D-4 | Bagian setup wizard **dinilai di rencana M4**. *Status gel. 3 (S14): setup wizard berjangkar FR-CLI-2 M6 `SPEC.md:389`* |
+| S-AUTH-14 | `SPEC.md:383` (FR-SDK-1, M6); D-12 | D-4 | Hook kode app selain frappe. *Status gel. 3 (S14, K-G1-6): jangkar M6 `SPEC.md:383` dan D-12; jalur ikon App Desktop tetap di S-DESK-05 (e) (kode `nav/desktop_icons.rs`, jangkar "Saat app" D-12 yang sama), tidak digabung* |
 | S-MISC-01 | `SPEC.md:80` (terjemahan) | D-4 | Ekor "baris tanpa `ref_doctype`" (M5): **tanpa jangkar, masuk rencana M4** |
 | S-MISC-04 | `SPEC.md:369` (FR-JOB-3 scheduler, M5) | diam (antrean `deferred_insert` tidak pernah sampai DB) dan D-4 (`insert_record`) | Oracle juga scheduler mati; risiko diterima |
-| S-MISC-05 | `SPEC.md:80` | diam | Pesan respons tetap Inggris untuk bahasa selain `en`, dicatat `WARN` |
+| S-MISC-05 | `SPEC.md:80` | diam | Pesan respons tetap Inggris untuk bahasa selain `en`, dicatat `WARN`. *Status gel. 3 (S14): kelas dikoreksi ke `D-4+diam` (pola tanggal Babel locale lain dan direktif strftime lain dijawab D-4)* |
 | S-DOC-08 | D9 `SPEC.md:34`; Q1 `SPEC.md:45`; Workflow `SPEC.md:359` (M6); controller `SPEC.md:411-412` | D-4 | Pagar `GUARD_SQL` per DocType |
 | S-DOC-10 | `SPEC.md:355` (FR-DESK-7, M5) | D-4 | Dokumen dengan Comment/Communication di `docinfo` |
 | S-DOC-12 | `SPEC.md:410-412` (controller M4/M5/M6); Virtual DocType `SPEC.md:83` (M7) | D-4 | Campuran: bagian M4 (File) wajib hilang di M4; bagian M5/M6 per tabel controller. Sejak `dbb2351` juga memuat sisa jalur baca S-DOC-01 (DocType `DocType`, DocType/child table virtual, `getdoc` DocType tidak dikenal = `ImportError` 500 seperti oracle, `onload`); kolom "Dihapus di" menyebut M7 (`SPEC.md:83`) untuk bagian virtual sejak `e641409` (K8) |
@@ -208,7 +215,7 @@ kecuali disebut lain.
 | S-DOC-14 | `SPEC.md:45` (Q1, spike M6) | D-4 | Code Python/PythonExpression terisi |
 | S-DOC-15 | — (tepi FR-DOC-3/FR-DOC-10, M3) | D-4 | Teks tanggal/waktu non-ISO dan timedelta di jalur tulis. **Pengecualian biaya bernama** |
 | S-DOC-16 | `SPEC.md:83` (virtual, M7) | D-4 | Field dan child table virtual; Link ke DocType virtual (pindahan sisa S-DOC-04, `e641409`) |
-| S-DOC-18 | `SPEC.md:367` (FR-JOB-1, M5) | diam | Lock `check_if_locked` tidak diperiksa; Karat tidak membuat lock, satu site satu server (Q3 `SPEC.md:47`) |
+| S-DOC-18 | `SPEC.md:367` (FR-JOB-1, M5) | diam | Lock `check_if_locked` tidak diperiksa; Karat tidak membuat lock, satu site satu server (Q3 `SPEC.md:47`). *Status gel. 3 (S14, K-G1-6): kelas dikoreksi ke `D-4+diam` (cabang `queue_in_background` `savedocs` Submit dan `form.save.cancel` dijawab D-4; lock tidak diperiksa tetap diam)* |
 | S-DOC-19 | `SPEC.md:355` (FR-DESK-7, M5) | D-4 | `follow_created_documents` truthy |
 | S-DOC-20 | — (tepi FR-DOC-10, M3) | D-4 | Angka di luar i64. **Pengecualian biaya bernama** |
 | S-PERM-01 | per DocType `SPEC.md:410-412`; Workflow Action `SPEC.md:359`; virtual `SPEC.md:83` | D-4 | Campuran: bagian M4 (Comment/File/Contact/Address, Dashboard/Number Card/Workspace/Dock) wajib hilang di M4 |
@@ -219,19 +226,35 @@ S-DOC-18) dan 2 baris campuran D-4/diam (S-HTTP-13, S-MISC-04) dicantumkan sebag
 
 ## Pengecualian biaya bernama
 
-Baris tanpa jangkar SPEC yang diusulkan tetap melewati M4 karena biaya port tidak sebanding dengan dampaknya. Ketiganya
-adalah penundaan proyek atas tepi FR yang SPEC tempatkan di M3 (bukan penempatan SPEC), berlabel jujur di registri,
-fail-closed D-4, dan dilaporkan di bagian "Beda dari SPEC" laporan M3. **User memutuskan di Gate 2** apakah ketiganya
-diterima sebagai pengecualian atau harus di-port di M4:
+Baris tanpa jangkar SPEC yang diusulkan tetap melewati M4 karena biaya port tidak sebanding dengan dampaknya. Semuanya
+fail-closed D-4 dan berlabel jujur di kolom "Dihapus di" registri, yang wajib menyebut frasa "pengecualian biaya
+bernama" (sinkron dua arah dengan tabel ini, `stub_registry` aturan 7). Tiga baris pertama adalah penundaan proyek atas
+tepi FR yang SPEC tempatkan di M3 (bukan penempatan SPEC) dan dilaporkan di bagian "Beda dari SPEC" laporan M3. Sisanya
+usulan rencana M4 (U4b, `docs/m4/decisions.md`), dicatat S14 di gelombang 3. **User memutuskan di Gate 2** apakah
+masing-masing diterima sebagai pengecualian atau harus di-port; baris yang ditolak di-port (perkiraan biaya di
+`docs/m4/plan.md` U4b). Untuk baris yang hanya sebagian menjadi pengecualian, kolom "Isi" menyebut bagiannya; bagian
+lain baris itu tetap berjangkar SPEC.
 
-| ID | Isi | Alasan biaya |
-| --- | --- | --- |
-| S-DOC-13 | Fieldtype Phone terisi (`phonenumbers`) | Butuh metadata libphonenumber; tidak ada DocType inti frappe yang memakai Phone |
-| S-DOC-15 | Teks tanggal/waktu non-ISO (`dateutil.parser.parse`) dan timedelta di jalur tulis | Port parser `dateutil` beserta kuirk "hari ini"; Desk dan klien API mengirim ISO |
-| S-DOC-20 | Angka di luar i64 untuk Int/Check/Long Int dan JSON | Butuh aritmetika bilangan besar ala `int` Python di seluruh pipa nilai |
+Satu ID per baris (pengurai `stub_registry`: sel pertama harus satu ID stub).
 
-Baris lain yang bertanda "dinilai di rencana M4" bukan pengecualian. Rencana M4 wajib memilih untuk masing-masing:
-port, deviasi, atau usul tambahan pengecualian bernama yang diajukan ke user di Gate 2.
+| ID | Isi | Alasan biaya | Status |
+| --- | --- | --- | --- |
+| S-DOC-13 | Fieldtype Phone terisi (`phonenumbers`) | Butuh metadata libphonenumber; tidak ada DocType inti frappe yang memakai Phone | Usulan M3, menunggu Gate 2 |
+| S-DOC-15 | Teks tanggal/waktu non-ISO (`dateutil.parser.parse`) dan timedelta di jalur tulis | Port parser `dateutil` beserta kuirk "hari ini"; Desk dan klien API mengirim ISO | Usulan M3, menunggu Gate 2 |
+| S-DOC-20 | Angka di luar i64 untuk Int/Check/Long Int dan JSON | Butuh aritmetika bilangan besar ala `int` Python di seluruh pipa nilai | Usulan M3, menunggu Gate 2 |
+| S-META-09 | Keluarga `dateutil` (Property Setter dan nilai Single `Date`/`Datetime`/`Time` non-ISO, kondisi Document Naming Rule atas Time) dan bagian `sqlparse.format` (nama field kondisi Document Naming Rule) | `dateutil` ±1.500–2.500 baris bersama S-QUERY-05 dan S-DOC-15; `sqlparse` butuh tokenizer SQL Python | Usulan M4 (U4b), menunggu Gate 2 |
+| S-QUERY-05 | Keluarga `dateutil`: teks `between` non-ISO | Satu port `dateutil` dengan S-META-09 dan S-DOC-15; Desk dan klien API mengirim ISO | Usulan M4 (U4b), menunggu Gate 2 |
+| S-QUERY-08 | Bagian (1): `doctype` dict di filter empat elemen (bagian (2) `Permanen (SPEC.md:460)`) | Masukan eksotis yang upstream sendiri jawab dengan `TypeError`/1054 sesudah query `tabDocType` ber-filter dict | Usulan M4 (U4b), menunggu Gate 2 |
+| S-WWW-09 | Pola Website Route Redirect bergaya regex Python di luar crate `regex` | ±200 baris dan dependency baru `fancy-regex`; semantik `$`/`re.match` tetap berbeda; modul website non-goal (`SPEC.md:74`) | Usulan M4 (U4b), menunggu Gate 2 |
+| S-HTTP-13 | Bagian `monitor`, `enable_frappe_logger`, `read_from_replica` truthy di config (dijawab D-4 sejak S14; `rate_limit` berjangkar M5 `SPEC.md:330`, CORS di-port) | Log transaksi `monitor.json.log`, logger `frappe.web`, dan koneksi replika ±150 baris tanpa efek HTTP selain `X-Frappe-Request-Id`; config oracle tanpa key itu | Usulan M4 (U4b), menunggu Gate 2 |
+| S-HTTP-19 | Server MCP `/api/v2/mcp` (`frappe/mcp`, `enable_mcp`) | Tidak disebut SPEC (E-5, keputusan user M2 U4); protokol MCP belum diukur | Usulan M4 (U4b), menunggu Gate 2 |
+| S-HTTP-21 | Bagian (c): `frappe.get_doc` dengan `name` bukan str/int/None (jangkar FR-API-1 M3 `SPEC.md:336` bukan jangkar sah E-15); bagian lain berjangkar M5–M7 | ±50 baris peniruan `TypeError`/kunci dict Python | Usulan M4 (U4b), menunggu Gate 2; teks baris diterapkan G3 dari handoff S14 (baris multi-pemilik) |
+| S-DESK-03 | Ekspor Excel `export_query` dan `export_in_background` | Penulis XLSX ±800 baris | Usulan M4 (U4b), menunggu Gate 2; baris dibuat S9 |
+| S-DESK-06 | Daftar ≥ 64 item bertipe campuran (timsort `merge_at` CPython) | ±400 baris peniruan urutan timsort untuk perbandingan lintas tipe | Usulan M4 (U4b), menunggu Gate 2; baris dibuat S9 |
+| S-BOOT-29 | Integrasi vendor Frappe Cloud/Pulse ber-config (dari pemecahan S-BOOT-22) | ±300 baris integrasi vendor; config oracle tanpa key itu | Usulan M4 (U4b), menunggu Gate 2 |
+
+U4a (S-WWW-02 footer/web block dan S-WWW-04 top bar) tidak menjadi pengecualian: keputusan U4a memindahkan keduanya ke
+port oleh S14 di gelombang 3.
 
 ## Akibat
 
