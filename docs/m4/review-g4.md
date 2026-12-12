@@ -344,33 +344,35 @@ DEV-38/DEV-45 dan tidak menyebut M4-D5, aturan 7–9, perintah baru, serta dafta
 
 ## 5. Status perbaikan G4-fix
 
-Diisi di akhir tahap G4-fix. Rincian antarmuka, cara uji, dan serah terima untuk S18b ada di
-[handoff-g4fix.md](handoff-g4fix.md).
+Diisi di akhir tahap G4-fix (13 Des 2026). Rincian antarmuka, cara uji, skenario untuk jendela S18b, registri, dan
+upstream map ada di [handoff-g4fix.md](handoff-g4fix.md). Semua temuan M4 milik G4-fix diperbaiki (D-8 sebagian:
+bagian data diperbaiki, kebijakan notice port kode lewat draf ADR 0006); temuan M7 tetap M7; status S18 diambil dari
+`git log` dan handoff-s18.md saat tahap ini selesai.
 
 | Temuan | Status | Commit | Bukti |
 | --- | --- | --- | --- |
-| A-1 | dalam pengerjaan | - | - |
-| A-2 | dalam pengerjaan | - | - |
-| B-1 | dalam pengerjaan | - | - |
-| B-2 | dalam pengerjaan | - | - |
+| A-1 (major) | diperbaiki | `b750766`, `2a2392c` | `File.optimize_file` di-port (`karat_doc::file::ops::optimize_file`, `run_method_on`); atribut kelas File dari manifest controller inti (`rest/mod.rs:controller_attr`); `read/file/run_doc_method_file` 15/15 dan `_admin` 4/4 oracle hidup vs Karat (dulu 501), `write/file/optimize_file` (reset; oracle vs Karat lulus dalam mode shared, self-check Karat reset lulus, self-check oracle untuk S18b); E2E `desk-attach` langkah f (tombol Optimize, alert "Image optimized") lulus di kedua target |
+| A-2 | diperbaiki (registri) | `b750766` | S-WWW-12 per bagian: `/update-password` M5 `SPEC.md:357`; PrintPage, `/printview`, `/printpreview` M6 `:361`, `/confirm_workflow_action` M6 `:359`; `/qrcode`, `/third_party_apps`, `/complete_signup` M7 `:81`; sisanya Permanen `:74`; DEV-31. Menyimpang dari tabel ORCH (catatan di handoff-g4fix.md "Untuk ORCH") |
+| B-1 (major) | diperbaiki | `feddd39` | Fail-closed untuk string tak tertutup, `stream` di luar objek/kedua/kamus tak utuh/tanpa `endstream`, kepala `n g obj` di data stream/komentar/string, `/Type` tak langsung, isi object stream bersarang; golden pypdf `g4b1_c0..c7`; `write/file/pdf` langkah 14-19 (417 kedua sisi); DEV-36 |
+| B-2 (major) | diperbaiki | `feddd39` | Kamus objek di-parse paling banyak sekali; berkas 2,1 MB reviewer 417 dalam 0,13 dtk (dulu 117,9 dtk); uji `biaya_pindai_linear` |
 | B-3 (M7) | tetap M7 | - | Fail-closed di kedua sisi (413); tidak dikerjakan (K-G3-11 berlaku sama) |
 | B-4 (M7) | tetap M7 | - | Butuh hak tulis Website Settings; tidak dikerjakan |
 | B-5 (M7) | tetap M7 | - | Eksotis; tidak dikerjakan |
 | B-6 (M7) | tetap M7 | - | Eksotis; byte sudah berbeda karena DEV-35 |
-| C-1 | dalam pengerjaan | - | - |
-| C-2 | S18 | - | Path S18 (`ci.sh`) |
+| C-1 | diperbaiki | `ba628e5` | `sio::check_forbidden_before_trigger` (forbid sejak ack CONNECT); uji mock `forbid_menangkap_event_fase_subscribe`; mutasi skip-self `karat-realtime/src/handlers.rs` menggagalkan `desk/limited/realtime_doc` #2/#4 |
+| C-2 | diperbaiki | `c1165e2` (S18), `b08492a` (G4-fix) | `ci.sh:apply_milestone_env`/`d4_mode` (S18a); `karat-difftest` menulis `d4_mode` dan menolak `--milestone` ≥ M4 tanpa `--karat-log` (exit 2) |
 | C-3 (M7) | tetap M7 | - | Celah atribusi; jendela gerbang memulihkan oracle |
-| C-4 (M7) | tetap M7 | - | Jalur agen yang disetujui memaksa penjaga |
-| C-5 | S18 (+ G5/G4-fix untuk `e2e-karat.sh`) | - | - |
-| D-1 | dalam pengerjaan (bersama K-G4-1) | - | - |
-| D-2 | dalam pengerjaan | - | - |
-| D-3 | dalam pengerjaan | - | - |
-| D-4 | S18 | - | - |
-| D-5 | S18 | - | - |
-| D-6 | S18 (S18b) | - | - |
-| D-7 | dalam pengerjaan | - | - |
-| D-8 | dalam pengerjaan | - | - |
-| D-9 | S18 (S18b) | - | - |
+| C-4 (M7) | tetap M7 | - | Jalur agen yang disetujui (`e2e-oracle-local.sh`) memaksa penjaga |
+| C-5 | diperbaiki | `c1165e2` (S18), `b08492a` (G4-fix) | `ci-e2e-report-test.sh` kasus 5 (S18a); `h9_verdict` dan bawaan M4 di `scripts/e2e-karat.sh` (68/0) |
+| D-1 (major) | diperbaiki (bersama K-G4-1) | `f55e7d7` | `exec.rs:mask` menurut kolom sumber (satu titik untuk `get_value` v1/v2, `get_list`, `/api/resource`, `/api/v2/document`, `reportview.get`/`get_list`/`export_query`, `get_group_by_count`); `read/perm/mask_alias` 4 kontrol identik + 10 langkah DEV-45; baris DEV-45; uji `mask_kolom_sumber_dev45` |
+| D-2 | diperbaiki | `b750766` | S-HTTP-02: `frappe.desk.reportview.get_filter_dashboard_data` (`reportview.py:940`) |
+| D-3 | diperbaiki | `f55e7d7` | Pembuka `deviations.md`: DEV-38 cadangan U6, DEV-46 nomor berikutnya, daftar DEV per langkah saat penutupan M4; `CLAUDE.md` oleh S18a |
+| D-4 | diperbaiki S18a (laporan) | `d5d982c` | Anotasi plan/realtime.md menunggu ORCH (handoff-s18.md) |
+| D-5 | diperbaiki S18a | `d5d982c` | Angka akhir E-18 di draf errata/laporan; tambahan 11 langkah tiruan G4-fix dicatat di handoff-g4fix.md |
+| D-6 | S18b | `d5d982c` (draf) | Bagian 8 `docs/bench.md` ditulis ulang dari bench resmi S18b |
+| D-7 | diperbaiki | `63012a2` | Entri riwayat revisi plan "12 Des 2026, di G2 dan sesudah gelombang 3" |
+| D-8 | sebagian | `63012a2` | `py_mimetypes.json` di paragraf data `THIRD_PARTY_NOTICES.md`; draf ADR 0006 (notice port perilaku pihak ketiga, rekomendasi B) menunggu ORCH/user |
+| D-9 | S18a/S18b | `d5d982c` | Status dan Perintah `CLAUDE.md` (stempel diisi S18b) |
 
 ## 6. Catatan untuk daftar periksa M5 (review pembuka)
 
@@ -418,3 +420,5 @@ Penghapusan berikut ditolak izin sesi (classifier); sesuai aturan tidak dicari j
 - scratch disk root `/tmp/claude-1001/s/655688306844/scratchpad/m4-review-g4/A/run/karat` dan `run/karat-rel` (±160 MB
   salinan biner), isi `m4-review-g4/C/` kecuali `progress.md` (±604 KB), dan `/tmp/claude-1001/s/655688306844/scratchpad/m4-g4rc`
   (±440 KB salinan skrip verifikator C-5).
+- `/home/erpnext/karat/var/sites-karat_m4r50` (config site verifikator D-1; DB `karat_m4r50` sudah tidak ada), terlihat
+  saat G4-fix selesai; tidak disentuh G4-fix.
