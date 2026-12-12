@@ -197,7 +197,7 @@ pub(crate) fn dict_update(row: &mut Row, other: &Json) -> QueryResult<()> {
     let items: Vec<Json> = match other {
         Json::Object(m) => {
             for (k, v) in m {
-                row.insert(k.clone(), json_value(v));
+                py_key_insert(row, &Json::String(k.clone()), json_value(v));
             }
             return Ok(());
         }
@@ -232,28 +232,79 @@ pub(crate) fn dict_update(row: &mut Row, other: &Json) -> QueryResult<()> {
             ));
         }
         match &pair[0] {
-            Json::String(k) => {
-                row.insert(k.clone(), json_value(&pair[1]));
-            }
             Json::Array(_) | Json::Object(_) => {
+                // Pesan Python 3.14 (oracle 12 Des 2026, `update: [[["a"], 1]]`).
+                let t = py::type_name(&pair[0]);
                 return Err(py_err(
                     ExcType::TypeError,
-                    format!("unhashable type: '{}'", py::type_name(&pair[0])),
+                    format!("cannot use '{t}' as a dict key (unhashable type: '{t}')"),
                 ));
             }
-            other => {
-                // STUB S-QUERY-09: key bukan str (int, None, bool, float). Upstream menyimpannya sebagai key Python
-                // (`1 == True == 1.0` satu key): `compress` mengirim nilai aslinya di `keys`, orjson
-                // `OPT_NON_STR_KEYS` menulis "1"/"null"/"true" (bisa kembar dengan key str). Baris Karat hanya berkey
-                // teks. Temuan review RULE2-3.
-                return Err(QueryError::unsupported(format!(
-                    "update dengan key {}",
-                    py::repr(other)
-                )));
-            }
+            key => py_key_insert(row, key, json_value(&pair[1])),
         }
     }
     Ok(())
+}
+
+/// Penanda key baris yang bukan teks biasa (S-QUERY-09 di-port, W14; temuan review RULE2-3). Key `dict` Python
+/// bukan str (int, bool, float, None) disimpan sebagai `"\0<kelas>\0<JSON asli>"`; key str yang kebetulan berawalan
+/// `\0` disimpan sebagai `"\0s\0<key>"`, jadi penyandian satu-satu. Kelas = kesamaan Python (`1 == True == 1.0`:
+/// `n:1`; `None`: `z`). Diurai lagi oleh [`py_key`] (dipakai `reportview.py:compress` dan `get_list`).
+const PY_KEY_MARK: char = '\0';
+
+/// Kelas kesamaan key Python untuk nilai JSON bukan str (`None` untuk list/dict/str).
+fn py_key_class(key: &Json) -> Option<String> {
+    match key {
+        Json::Null => Some("z".into()),
+        Json::Bool(b) => Some(format!("n:{}", u8::from(*b))),
+        Json::Number(n) => match (n.as_i64(), n.as_u64(), n.as_f64()) {
+            (Some(i), _, _) => Some(format!("n:{i}")),
+            (None, Some(u), _) => Some(format!("n:{u}")),
+            // float bulat = int yang sama (`hash(1.0) == hash(1)`).
+            (None, None, Some(f)) if f.fract() == 0.0 && f.abs() < 9.0e15 => {
+                Some(format!("n:{}", f as i64))
+            }
+            (None, None, Some(f)) => Some(format!("n:{f:?}")),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `row[key] = value` dengan semantik key `dict` Python: key yang sama (menurut kelas) mempertahankan objek key
+/// pertama dan posisinya, nilainya diganti.
+fn py_key_insert(row: &mut Row, key: &Json, value: Value) {
+    let encoded = match (key, py_key_class(key)) {
+        (Json::String(k), _) if k.starts_with(PY_KEY_MARK) => {
+            format!("{PY_KEY_MARK}s{PY_KEY_MARK}{k}")
+        }
+        (Json::String(k), _) => k.clone(),
+        (_, Some(class)) => {
+            let prefix = format!("{PY_KEY_MARK}{class}{PY_KEY_MARK}");
+            if let Some(slot) = row
+                .iter_mut()
+                .find_map(|(k, v)| k.starts_with(&prefix).then_some(v))
+            {
+                *slot = value;
+                return;
+            }
+            format!("{prefix}{key}")
+        }
+        // list/dict sudah ditolak pemanggil (unhashable).
+        (_, None) => key.to_string(),
+    };
+    row.insert(encoded, value);
+}
+
+/// Key asli satu key baris: `Some(nilai JSON key Python)` bila key itu disandikan [`py_key_insert`] (bukan str, atau
+/// str berawalan `\0`), `None` untuk key teks biasa.
+pub fn py_key(key: &str) -> Option<Json> {
+    let rest = key.strip_prefix(PY_KEY_MARK)?;
+    let (class, original) = rest.split_once(PY_KEY_MARK)?;
+    if class == "s" {
+        return Some(Json::String(original.to_owned()));
+    }
+    serde_json::from_str(original).ok()
 }
 
 /// `model/utils/mask.py:mask_field_value(field, val)`.
@@ -463,8 +514,42 @@ mod tests {
         );
         assert_eq!(
             msg(json!([[["a"], 1]])),
-            "TypeError: unhashable type: 'list'"
+            "TypeError: cannot use 'list' as a dict key (unhashable type: 'list')"
         );
+    }
+
+    /// Key bukan str (S-QUERY-09, W14): `1 == True == 1.0` satu key (objek key pertama dipertahankan), `None` dan
+    /// float bukan bulat terpisah, str `"1"` beda dari int `1`, str berawalan `\0` tetap satu-satu.
+    #[test]
+    fn update_key_bukan_str_seperti_dict_python() {
+        let mut r = Row::new();
+        r.insert("name".into(), Value::from("a"));
+        dict_update(
+            &mut r,
+            &json!([
+                [1, "x"],
+                [true, "y"],
+                [1.0, "z"],
+                [null, "n"],
+                [1.5, "f"],
+                ["1", "s"]
+            ]),
+        )
+        .unwrap();
+        let keys: Vec<Json> = r
+            .keys()
+            .map(|k| py_key(k).unwrap_or_else(|| Json::String(k.clone())))
+            .collect();
+        assert_eq!(
+            keys,
+            vec![json!("name"), json!(1), json!(null), json!(1.5), json!("1")]
+        );
+        let vals: Vec<&Value> = r.values().collect();
+        assert_eq!(vals[1], &Value::from("z"));
+        dict_update(&mut r, &json!([[false, 0], ["\u{0}x", 1]])).unwrap();
+        let last: Vec<Json> = r.keys().rev().take(2).filter_map(|k| py_key(k)).collect();
+        assert_eq!(last, vec![json!("\u{0}x"), json!(false)]);
+        assert_eq!(py_key("name"), None);
     }
 
     #[test]

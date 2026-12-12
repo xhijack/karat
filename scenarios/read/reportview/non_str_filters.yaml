@@ -1,0 +1,96 @@
+# W14 (S9, M4): sisa S-QUERY-03 reportview untuk nilai bukan str dari body JSON (token user_limited). Upstream
+# desk/reportview.py:validate_filters -> is_standard (`"." in fieldname`: TypeError untuk angka/bool/None; list/dict
+# ber-"." AttributeError split) -> get_parenttype_and_fieldname (`field.strip`: AttributeError) atau
+# frappe.get_meta(condition[0]) (model/meta.py:Meta -> frappe.db.get_value("DocType", x)) -> Meta.get_field (dict.get
+# unhashable). Doctype bukan str dengan field non-standar: validate_fields -> get_meta_and_docfield. Desk selalu
+# mengirim string, jadi skenario ini bermilestone M4.
+name: read/reportview/non_str_filters
+milestone: M4
+headers:
+  Accept: application/json
+  Authorization: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: field filter int
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: KT Simple, fields: [name], filters: [[5, "=", x]] } }
+    expect_same: [status, error_shape, body]
+  - name: field filter None
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: KT Simple, fields: [name], filters: [[null, "=", x]] } }
+    expect_same: [status, error_shape, body]
+  - name: field filter bool
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get_list, json: { doctype: KT Simple, fields: [name], filters: [[true, "=", x]] } }
+    expect_same: [status, error_shape, body]
+  - name: field filter float
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: KT Simple, fields: [name], filters: [[1.5, "=", x]] } }
+    expect_same: [status, error_shape, body]
+  - name: field filter list (strip)
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: KT Simple, fields: [name], filters: [[[a], "=", x]] } }
+    expect_same: [status, error_shape, body]
+  - name: field filter list bertitik (split)
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: KT Simple, fields: [name], filters: [[["."], "=", x]] } }
+    expect_same: [status, error_shape, body]
+  - name: field filter dict (strip)
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get_count, json: { doctype: KT Simple, filters: [[{ a: 1 }, "=", x]] } }
+    expect_same: [status, error_shape, body]
+  - name: field filter empat elemen int
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: KT Simple, fields: [name], filters: [[KT Simple, 5, "=", x]] } }
+    expect_same: [status, error_shape, body]
+  - name: field filter empat elemen list (unhashable)
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: KT Simple, fields: [name], filters: [[KT Simple, [a], "=", x]] } }
+    expect_same: [status, error_shape, body]
+  - name: doctype filter empat elemen int (tidak ada)
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: KT Simple, fields: [name], filters: [[5, title, "=", x]] } }
+    expect_same: [status, error_shape, body]
+  - name: doctype filter empat elemen float
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: KT Simple, fields: [name], filters: [[1.5, title, "=", x]] } }
+    expect_same: [status, error_shape, body]
+  - name: doctype filter empat elemen None
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: KT Simple, fields: [name], filters: [[null, title, "=", x]] } }
+    expect_same: [status, error_shape, body]
+  - name: filter dict key teks
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: KT Simple, fields: [name], filters: { "5": x } } }
+    expect_same: [status, error_shape, body]
+  - name: doctype int dengan field non-standar
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: 5, fields: [title] } }
+    expect_same: [status, error_shape, body]
+  - name: doctype float dengan field non-standar
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get_list, json: { doctype: 1.5, fields: [title] } }
+    expect_same: [status, error_shape, body]
+  - name: doctype list dengan field non-standar (meta lewat name IN)
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: [KT Simple], fields: [title] } }
+    expect_same: [status, error_shape, body]
+  - name: doctype list tanpa baris (DocType tidak ada)
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: [KT Nope], fields: [title] } }
+    expect_same: [status, error_shape, body]
+  - name: doctype dict kolom tak dikenal (1054)
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: { a: 1 }, fields: [title] } }
+    expect_same: [status, error_shape, body]
+  - name: doctype dict tanpa field non-standar (unhashable)
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get_count, json: { doctype: { a: 1 }, fields: [name] } }
+    expect_same: [status, error_shape, body]
+  - name: doctype bool false (TypeError tab + doctype)
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get_count, json: { doctype: false, fields: [name] } }
+    expect_same: [status, error_shape, body]
+  - name: doctype int dengan fields bintang
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: 5, fields: ["*"] } }
+    expect_same: [status, error_shape, body]
+  - name: doctype nol dengan fields bintang
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: 0, fields: ["*"] } }
+    expect_same: [status, error_shape, body]
+  - name: doctype list dengan fields bintang
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: [KT Simple], fields: ["*"] } }
+    expect_same: [status, error_shape, body]
+  - name: doctype int dengan argumen tak dikenal
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: 0, fields: [name], add_total_row: 1 } }
+    expect_same: [status, error_shape, body]
+  - name: doctype dict cocok (meta lewat filter dict, lalu unhashable)
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: { name: KT Simple }, fields: [title] } }
+    expect_same: [status, error_shape, body]
+  - name: doctype dict tanpa baris (pesan DocType not found lalu unhashable)
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: { name: KT Nope }, fields: [title] } }
+    expect_same: [status, error_shape, body]
+  - name: doctype filter empat elemen nol (meta DocType terbaru, lalu mesin query)
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: KT Simple, fields: [name], filters: [[0, title, "=", x]] } }
+    expect_same: [status, error_shape, body]
+  - name: doctype filter empat elemen list tanpa baris
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: KT Simple, fields: [name], filters: [[[KT Nope], title, "=", x]] } }
+    expect_same: [status, error_shape, body]

@@ -1,0 +1,6724 @@
+# Tabel bentuk -> hasil `sql_metadata.Parser(f"select {field} from _dummy").columns` (sql_metadata 3.0.1, sqlglot) untuk
+# field reportview yang memuat kata kunci SQL (reportview.py:extract_fieldnames; W14, K-4 docs/m4/decisions.md).
+# Dibangkitkan S9 (12 Des 2026) dari korpus oracle (Python container oracle, hanya hitung): setiap kata kunci tabel
+# KW_* reportview.rs dengan 17+15 bentuk dan semua pasangan dua kata kunci, masing-masing dengan kolom `status` dan
+# `nope` (bentuk yang hasilnya beda antar kolom dibuang). Kolom 1: tanda bentuk (lihat reportview.rs:signature);
+# kolom 2: E = [] (IndexError atau cek bintang), * = ["*"], A = AttributeError NoneType.find, @i = kolom mulai token i, =teks = kolom teks itu.
+all	E
+all ( c )	@2
+all all c	@0
+all alter c	E
+all and c	@2
+all any c	@2
+all as c	@2
+all b	@1
+all b , c	@1
+all b . b	@1
+all b . c	@1
+all b as c	@1
+all b as c , c	@1
+all between c	@2
+all binary c	@1
+all c	@1
+all c , b	@1
+all c , c	@1
+all c , c , c	@1
+all c . b	@1
+all c . c	@1
+all c as b	@1
+all c as c	@1
+all c as c , c	@1
+all c c	@1
+all c f( * )	E
+all c f( c )	@3
+all c f( c ) , c	@3
+all c f( c ) as c	@3
+all case c	@2
+all charset c	@1
+all create c	E
+all cross c	E
+all current_date c	E
+all current_time c	E
+all current_timestamp c	E
+all current_user c	E
+all distinct c	@2
+all distinctrow c	@1
+all drop c	E
+all else c	E
+all except c	E
+all f( c )	@2
+all false c	E
+all fetch c	E
+all for c	E
+all force c	@1
+all from c	E
+all grant c	E
+all having c	@2
+all high_priority c	@1
+all ignore c	@1
+all in c	@2
+all inner c	E
+all insert c	E
+all intersect c	E
+all interval c	@1
+all into c	E
+all join c	E
+all key c	@1
+all like c	@2
+all localtime c	E
+all localtimestamp c	E
+all mod c	@1
+all not c	@2
+all null c	E
+all on c	E
+all or c	@2
+all outer c	E
+all regexp c	@2
+all returning c	E
+all revoke c	E
+all rlike c	@2
+all rollback c	E
+all select c	E
+all separator c	@1
+all sql_big_result c	@1
+all sql_buffer_result c	@1
+all sql_calc_found_rows c	@1
+all sql_no_cache c	@1
+all sql_small_result c	@1
+all straight_join c	A
+all then c	E
+all true c	E
+all union c	E
+all unique c	@2
+all using c	E
+all values c	@1
+all when c	E
+all where c	@2
+all with c	E
+all xor c	E
+alter	E
+alter ( c )	E
+alter all c	E
+alter alter c	E
+alter and c	E
+alter any c	E
+alter as c	E
+alter b	E
+alter b , c	E
+alter b . b	E
+alter b . c	E
+alter b as c	E
+alter b as c , c	E
+alter between c	E
+alter binary c	E
+alter c	E
+alter c , b	E
+alter c , c	E
+alter c . b	E
+alter c . c	E
+alter c as b	E
+alter c as c	E
+alter c as c , c	E
+alter c c	E
+alter c f( * )	E
+alter c f( c )	E
+alter c f( c ) , c	E
+alter c f( c ) as c	E
+alter case c	E
+alter charset c	E
+alter create c	E
+alter cross c	E
+alter current_date c	E
+alter current_time c	E
+alter current_timestamp c	E
+alter current_user c	E
+alter distinct c	E
+alter distinctrow c	E
+alter drop c	E
+alter else c	E
+alter except c	E
+alter f( c )	E
+alter false c	E
+alter fetch c	E
+alter for c	E
+alter force c	E
+alter from c	E
+alter grant c	E
+alter having c	E
+alter high_priority c	E
+alter ignore c	E
+alter in c	E
+alter inner c	E
+alter insert c	E
+alter intersect c	E
+alter interval c	E
+alter into c	E
+alter join c	E
+alter key c	E
+alter like c	E
+alter localtime c	E
+alter localtimestamp c	E
+alter mod c	E
+alter not c	E
+alter null c	E
+alter on c	E
+alter or c	E
+alter outer c	E
+alter regexp c	E
+alter returning c	E
+alter revoke c	E
+alter rlike c	E
+alter rollback c	E
+alter select c	E
+alter separator c	E
+alter sql_big_result c	E
+alter sql_buffer_result c	E
+alter sql_calc_found_rows c	E
+alter sql_no_cache c	E
+alter sql_small_result c	E
+alter straight_join c	E
+alter then c	E
+alter true c	E
+alter union c	E
+alter unique c	E
+alter using c	E
+alter values c	E
+alter when c	E
+alter where c	E
+alter with c	E
+alter xor c	E
+and	E
+and ( c )	@2
+and all c	@1
+and alter c	E
+and and c	@2
+and any c	@2
+and as c	E
+and b	@1
+and b , c	@1
+and b . b	@1
+and b . c	@1
+and b as c	@1
+and b as c , c	@1
+and between c	@2
+and binary c	@1
+and c	@1
+and c , b	@1
+and c , c	@1
+and c . b	@1
+and c . c	@1
+and c as b	@1
+and c as c	@1
+and c as c , c	@1
+and c c	@1
+and c f( * )	E
+and c f( c )	@3
+and c f( c ) , c	@3
+and c f( c ) as c	@3
+and case c	@2
+and charset c	@1
+and create c	E
+and cross c	E
+and current_date c	E
+and current_time c	E
+and current_timestamp c	E
+and current_user c	E
+and distinct c	E
+and distinctrow c	@1
+and drop c	E
+and else c	E
+and except c	E
+and f( c )	@2
+and false c	E
+and fetch c	E
+and for c	E
+and force c	@1
+and from c	E
+and grant c	E
+and having c	@2
+and high_priority c	@1
+and ignore c	@1
+and in c	@2
+and inner c	E
+and insert c	E
+and intersect c	E
+and interval c	@1
+and into c	E
+and join c	E
+and key c	@1
+and like c	@2
+and localtime c	E
+and localtimestamp c	E
+and mod c	@1
+and not c	@2
+and null c	E
+and on c	E
+and or c	@2
+and outer c	E
+and regexp c	@2
+and returning c	E
+and revoke c	E
+and rlike c	@2
+and rollback c	E
+and select c	E
+and separator c	@1
+and sql_big_result c	@1
+and sql_buffer_result c	@1
+and sql_calc_found_rows c	@1
+and sql_no_cache c	@1
+and sql_small_result c	@1
+and straight_join c	E
+and then c	E
+and true c	E
+and union c	E
+and unique c	@1
+and using c	E
+and values c	@1
+and when c	E
+and where c	@2
+and with c	E
+and xor c	E
+any	E
+any ( c )	@2
+any all c	@1
+any alter c	E
+any and c	@2
+any any c	@2
+any as c	E
+any b	@1
+any b , c	@1
+any b . b	@1
+any b . c	@1
+any b as c	@1
+any b as c , c	@1
+any between c	@2
+any binary c	@1
+any c	@1
+any c , b	@1
+any c , c	@1
+any c . b	@1
+any c . c	@1
+any c as b	@1
+any c as c	@1
+any c as c , c	@1
+any c c	@1
+any c f( * )	E
+any c f( c )	@3
+any c f( c ) , c	@3
+any c f( c ) as c	@3
+any case c	@2
+any charset c	@1
+any create c	E
+any cross c	E
+any current_date c	E
+any current_time c	E
+any current_timestamp c	E
+any current_user c	E
+any distinct c	E
+any distinctrow c	@1
+any drop c	E
+any else c	E
+any except c	E
+any f( c )	@2
+any false c	E
+any fetch c	E
+any for c	E
+any force c	@1
+any from c	E
+any grant c	E
+any having c	@2
+any high_priority c	@1
+any ignore c	@1
+any in c	@2
+any inner c	E
+any insert c	E
+any intersect c	E
+any interval c	@1
+any into c	E
+any join c	E
+any key c	@1
+any like c	@2
+any localtime c	E
+any localtimestamp c	E
+any mod c	@1
+any not c	@2
+any null c	E
+any on c	E
+any or c	@2
+any outer c	E
+any regexp c	@2
+any returning c	E
+any revoke c	E
+any rlike c	@2
+any rollback c	E
+any select c	E
+any separator c	@1
+any sql_big_result c	@1
+any sql_buffer_result c	@1
+any sql_calc_found_rows c	@1
+any sql_no_cache c	@1
+any sql_small_result c	@1
+any straight_join c	E
+any then c	E
+any true c	E
+any union c	E
+any unique c	@1
+any using c	E
+any values c	@1
+any when c	E
+any where c	@2
+any with c	E
+any xor c	E
+as	E
+as ( c )	@2
+as all c	@1
+as alter c	E
+as and c	@2
+as any c	@2
+as as c	A
+as b	@1
+as b , c	@1
+as b . b	@1
+as b . c	@1
+as b as c	@1
+as b as c , c	@1
+as between c	@2
+as binary c	@1
+as c	@1
+as c , b	@1
+as c , c	@1
+as c , c , c	@1
+as c . b	@1
+as c . c	@1
+as c as b	@1
+as c as c	@1
+as c as c , c	@1
+as c c	@1
+as c f( * )	E
+as c f( c )	@3
+as c f( c ) , c	@3
+as c f( c ) as c	@3
+as case c	@2
+as charset c	@1
+as create c	E
+as cross c	E
+as current_date c	E
+as current_time c	E
+as current_timestamp c	E
+as current_user c	E
+as distinct c	E
+as distinctrow c	@1
+as drop c	E
+as else c	E
+as except c	E
+as f( c )	@2
+as false c	E
+as fetch c	E
+as for c	E
+as force c	@1
+as from c	E
+as grant c	E
+as having c	@2
+as high_priority c	@1
+as ignore c	@1
+as in c	@2
+as inner c	E
+as insert c	E
+as intersect c	E
+as interval c	@1
+as into c	E
+as join c	E
+as key c	@1
+as like c	@2
+as localtime c	E
+as localtimestamp c	E
+as mod c	@1
+as not c	@2
+as null c	E
+as on c	E
+as or c	@2
+as outer c	E
+as regexp c	@2
+as returning c	E
+as revoke c	E
+as rlike c	@2
+as rollback c	E
+as select c	E
+as separator c	@1
+as sql_big_result c	@1
+as sql_buffer_result c	@1
+as sql_calc_found_rows c	@1
+as sql_no_cache c	@1
+as sql_small_result c	@1
+as straight_join c	A
+as then c	E
+as true c	E
+as union c	E
+as unique c	@1
+as using c	E
+as values c	@1
+as when c	E
+as where c	@2
+as with c	E
+as xor c	E
+b . b , all c	@0
+b . b , alter c	@0
+b . b , and c	@0
+b . b , any c	@0
+b . b , as c	A
+b . b , between c	@0
+b . b , binary c	@0
+b . b , case c	@0
+b . b , charset c	@0
+b . b , create c	@0
+b . b , cross c	@0
+b . b , current_date c	@0
+b . b , current_time c	@0
+b . b , current_timestamp c	@0
+b . b , current_user c	@0
+b . b , distinct c	@0
+b . b , distinctrow c	@0
+b . b , drop c	@0
+b . b , else c	@0
+b . b , except c	@0
+b . b , false c	@0
+b . b , fetch c	@0
+b . b , for c	@0
+b . b , force c	@0
+b . b , from c	@0
+b . b , grant c	@0
+b . b , having c	@0
+b . b , high_priority c	@0
+b . b , ignore c	@0
+b . b , in c	@0
+b . b , inner c	@0
+b . b , insert c	@0
+b . b , intersect c	@0
+b . b , interval c	@0
+b . b , into c	@0
+b . b , join c	@0
+b . b , key c	@0
+b . b , like c	@0
+b . b , localtime c	@0
+b . b , localtimestamp c	@0
+b . b , mod c	@0
+b . b , not c	@0
+b . b , null c	@0
+b . b , on c	@0
+b . b , or c	@0
+b . b , outer c	@0
+b . b , regexp c	@0
+b . b , returning c	@0
+b . b , revoke c	@0
+b . b , rlike c	@0
+b . b , rollback c	@0
+b . b , select c	@0
+b . b , separator c	@0
+b . b , sql_big_result c	@0
+b . b , sql_buffer_result c	@0
+b . b , sql_calc_found_rows c	@0
+b . b , sql_no_cache c	@0
+b . b , sql_small_result c	@0
+b . b , straight_join c	A
+b . b , then c	@0
+b . b , true c	@0
+b . b , union c	@0
+b . b , unique c	=`
+b . b , using c	@0
+b . b , values c	@0
+b . b , when c	@0
+b . b , where c	@0
+b . b , with c	@0
+b . b , xor c	@0
+between	E
+between ( c )	@2
+between all c	@1
+between alter c	E
+between and c	@2
+between any c	@2
+between as c	E
+between b	@1
+between b , c	@1
+between b . b	@1
+between b . c	@1
+between b as c	@1
+between b as c , c	@1
+between between c	@2
+between binary c	@1
+between c	@1
+between c , b	@1
+between c , c	@1
+between c . b	@1
+between c . c	@1
+between c as b	@1
+between c as c	@1
+between c as c , c	@1
+between c c	@1
+between c f( * )	E
+between c f( c )	@3
+between c f( c ) , c	@3
+between c f( c ) as c	@3
+between case c	@2
+between charset c	@1
+between create c	E
+between cross c	E
+between current_date c	@2
+between current_time c	@2
+between current_timestamp c	@2
+between current_user c	@2
+between distinct c	E
+between distinctrow c	@1
+between drop c	E
+between else c	E
+between except c	E
+between f( c )	@2
+between false c	@2
+between fetch c	E
+between for c	E
+between force c	@1
+between from c	E
+between grant c	E
+between having c	@2
+between high_priority c	@1
+between ignore c	@1
+between in c	@2
+between inner c	E
+between insert c	E
+between intersect c	E
+between interval c	@1
+between into c	E
+between join c	E
+between key c	@1
+between like c	@2
+between localtime c	@2
+between localtimestamp c	@2
+between mod c	@1
+between not c	@2
+between null c	@2
+between on c	E
+between or c	@2
+between outer c	E
+between regexp c	@2
+between returning c	E
+between revoke c	E
+between rlike c	@2
+between rollback c	E
+between select c	E
+between separator c	@1
+between sql_big_result c	@1
+between sql_buffer_result c	@1
+between sql_calc_found_rows c	@1
+between sql_no_cache c	@1
+between sql_small_result c	@1
+between straight_join c	E
+between then c	E
+between true c	@2
+between union c	E
+between unique c	@1
+between using c	E
+between values c	@1
+between when c	E
+between where c	@2
+between with c	E
+between xor c	E
+binary	@0
+binary ( c )	@2
+binary all c	@0
+binary alter c	@0
+binary and c	@0
+binary any c	@0
+binary as c	@0
+binary b	@1
+binary b , c	@1
+binary b . b	@1
+binary b . c	@1
+binary b as c	@1
+binary b as c , c	@1
+binary between c	@0
+binary binary c	@0
+binary c	@0
+binary c , b	@1
+binary c , c	@0
+binary c , c , c	@0
+binary c . b	@1
+binary c . c	@0
+binary c as b	@1
+binary c as c	@0
+binary c as c , c	@0
+binary c c	@0
+binary c f( * )	@0
+binary c f( c )	@0
+binary c f( c ) , c	@0
+binary c f( c ) as c	@0
+binary case c	@0
+binary charset c	@0
+binary create c	@0
+binary cross c	@0
+binary current_date c	@0
+binary current_time c	@0
+binary current_timestamp c	@0
+binary current_user c	@0
+binary distinct c	@0
+binary distinctrow c	@0
+binary drop c	@0
+binary else c	@0
+binary except c	@0
+binary f( c )	@2
+binary false c	@0
+binary fetch c	@0
+binary for c	@0
+binary force c	@0
+binary from c	@0
+binary grant c	@0
+binary having c	@0
+binary high_priority c	@0
+binary ignore c	@0
+binary in c	@0
+binary inner c	@0
+binary insert c	@0
+binary intersect c	@0
+binary interval c	@0
+binary into c	@0
+binary join c	@0
+binary key c	@0
+binary like c	@0
+binary localtime c	@0
+binary localtimestamp c	@0
+binary mod c	@0
+binary not c	@0
+binary null c	@0
+binary on c	@0
+binary or c	@0
+binary outer c	@0
+binary regexp c	@0
+binary returning c	@0
+binary revoke c	@0
+binary rlike c	@0
+binary rollback c	@0
+binary select c	@0
+binary separator c	@0
+binary sql_big_result c	@0
+binary sql_buffer_result c	@0
+binary sql_calc_found_rows c	@0
+binary sql_no_cache c	@0
+binary sql_small_result c	@0
+binary straight_join c	@0
+binary then c	@0
+binary true c	@0
+binary union c	@0
+binary unique c	@0
+binary using c	@0
+binary values c	@0
+binary when c	@0
+binary where c	@0
+binary with c	@0
+binary xor c	@0
+c , ( select n )	@0
+c , all b	@0
+c , all c	@0
+c , all c f( c )	@0
+c , alter b	@0
+c , alter c	@0
+c , alter c f( c )	@0
+c , and b	@0
+c , and c	@0
+c , and c f( c )	@0
+c , any b	@0
+c , any c	@0
+c , any c f( c )	@0
+c , as b	A
+c , as c	A
+c , as c f( c )	A
+c , between b	@0
+c , between c	@0
+c , between c f( c )	@0
+c , binary b	@0
+c , binary c	@0
+c , binary c f( c )	@0
+c , c as b	@0
+c , c f( c ) as c	@0
+c , case b	@0
+c , case c	@0
+c , case c f( c )	@0
+c , case when n then n c	@0
+c , charset b	@0
+c , charset c	@0
+c , charset c f( c )	@0
+c , create b	@0
+c , create c	@0
+c , create c f( c )	@0
+c , cross b	@0
+c , cross c	@0
+c , cross c f( c )	@0
+c , current_date b	@0
+c , current_date c	@0
+c , current_date c f( c )	@0
+c , current_time b	@0
+c , current_time c	@0
+c , current_time c f( c )	@0
+c , current_timestamp b	@0
+c , current_timestamp c	@0
+c , current_timestamp c f( c )	@0
+c , current_user b	@0
+c , current_user c	@0
+c , current_user c f( c )	@0
+c , distinct b	@0
+c , distinct c	@0
+c , distinct c f( c )	@0
+c , distinctrow b	@0
+c , distinctrow c	@0
+c , distinctrow c f( c )	@0
+c , drop b	@0
+c , drop c	@0
+c , drop c f( c )	@0
+c , else b	@0
+c , else c	@0
+c , else c f( c )	@0
+c , except b	@0
+c , except c	@0
+c , except c f( c )	@0
+c , false b	@0
+c , false c	@0
+c , false c f( c )	@0
+c , fetch b	@0
+c , fetch c	@0
+c , fetch c f( c )	@0
+c , for b	@0
+c , for c	@0
+c , for c f( c )	@0
+c , force b	@0
+c , force c	@0
+c , force c f( c )	@0
+c , from b	@0
+c , from c	@0
+c , from c f( c )	@0
+c , grant b	@0
+c , grant c	@0
+c , grant c f( c )	@0
+c , having b	@0
+c , having c	@0
+c , having c f( c )	@0
+c , high_priority b	@0
+c , high_priority c	@0
+c , high_priority c f( c )	@0
+c , ignore b	@0
+c , ignore c	@0
+c , ignore c f( c )	@0
+c , in b	@0
+c , in c	@0
+c , in c f( c )	@0
+c , inner b	@0
+c , inner c	@0
+c , inner c f( c )	@0
+c , insert b	@0
+c , insert c	@0
+c , insert c f( c )	@0
+c , intersect b	@0
+c , intersect c	@0
+c , intersect c f( c )	@0
+c , interval b	@0
+c , interval c	@0
+c , interval c f( c )	@0
+c , into b	@0
+c , into c	@0
+c , into c f( c )	@0
+c , join b	@0
+c , join c	@0
+c , join c f( c )	@0
+c , key b	@0
+c , key c	@0
+c , key c f( c )	@0
+c , like b	@0
+c , like c	@0
+c , like c f( c )	@0
+c , localtime b	@0
+c , localtime c	@0
+c , localtime c f( c )	@0
+c , localtimestamp b	@0
+c , localtimestamp c	@0
+c , localtimestamp c f( c )	@0
+c , mod b	@0
+c , mod c	@0
+c , mod c f( c )	@0
+c , not b	@0
+c , not c	@0
+c , not c f( c )	@0
+c , null b	@0
+c , null c	@0
+c , null c f( c )	@0
+c , on b	@0
+c , on c	@0
+c , on c f( c )	@0
+c , or b	@0
+c , or c	@0
+c , or c f( c )	@0
+c , outer b	@0
+c , outer c	@0
+c , outer c f( c )	@0
+c , regexp b	@0
+c , regexp c	@0
+c , regexp c f( c )	@0
+c , returning b	@0
+c , returning c	@0
+c , returning c f( c )	@0
+c , revoke b	@0
+c , revoke c	@0
+c , revoke c f( c )	@0
+c , rlike b	@0
+c , rlike c	@0
+c , rlike c f( c )	@0
+c , rollback b	@0
+c , rollback c	@0
+c , rollback c f( c )	@0
+c , select b	@0
+c , select c	@0
+c , select c f( c )	@0
+c , separator b	@0
+c , separator c	@0
+c , separator c f( c )	@0
+c , sql_big_result b	@0
+c , sql_big_result c	@0
+c , sql_big_result c f( c )	@0
+c , sql_buffer_result b	@0
+c , sql_buffer_result c	@0
+c , sql_buffer_result c f( c )	@0
+c , sql_calc_found_rows b	@0
+c , sql_calc_found_rows c	@0
+c , sql_calc_found_rows c f( c )	@0
+c , sql_no_cache b	@0
+c , sql_no_cache c	@0
+c , sql_no_cache c f( c )	@0
+c , sql_small_result b	@0
+c , sql_small_result c	@0
+c , sql_small_result c f( c )	@0
+c , straight_join b	A
+c , straight_join c	A
+c , straight_join c f( c )	A
+c , then b	@0
+c , then c	@0
+c , then c f( c )	@0
+c , true b	@0
+c , true c	@0
+c , true c f( c )	@0
+c , union b	@0
+c , union c	@0
+c , union c f( c )	@0
+c , unique b	@0
+c , unique c	@0
+c , unique c f( c )	@0
+c , using b	@0
+c , using c	@0
+c , using c f( c )	@0
+c , values b	@0
+c , values c	@0
+c , values c f( c )	@0
+c , when b	@0
+c , when c	@0
+c , when c f( c )	@0
+c , where b	@0
+c , where c	@0
+c , where c f( c )	@0
+c , with b	@0
+c , with c	@0
+c , with c f( c )	@0
+c , xor b	@0
+c , xor c	@0
+c , xor c f( c )	@0
+case	E
+case ( c )	@2
+case all c	@1
+case alter c	E
+case and c	@2
+case any c	@2
+case as c	E
+case b	@1
+case b , c	@1
+case b . b	@1
+case b . c	@1
+case b as c	@1
+case b as c , c	@1
+case between c	@2
+case binary c	@1
+case c	@1
+case c , b	@1
+case c , c	@1
+case c . b	@1
+case c . c	@1
+case c as b	@1
+case c as c	@1
+case c as c , c	@1
+case c c	@1
+case c f( * )	E
+case c f( c )	@3
+case c f( c ) , c	@3
+case c f( c ) as c	@3
+case case c	@2
+case charset c	@1
+case create c	E
+case cross c	E
+case current_date c	E
+case current_time c	E
+case current_timestamp c	E
+case current_user c	E
+case distinct c	E
+case distinctrow c	@1
+case drop c	E
+case else c	@2
+case except c	E
+case f( c )	@2
+case false c	E
+case fetch c	E
+case for c	E
+case force c	@1
+case from c	E
+case grant c	E
+case having c	@2
+case high_priority c	@1
+case ignore c	@1
+case in c	@2
+case inner c	E
+case insert c	E
+case intersect c	E
+case interval c	@1
+case into c	E
+case join c	E
+case key c	@1
+case like c	@2
+case localtime c	E
+case localtimestamp c	E
+case mod c	@1
+case not c	@2
+case null c	E
+case on c	E
+case or c	@2
+case outer c	E
+case regexp c	@2
+case returning c	E
+case revoke c	E
+case rlike c	@2
+case rollback c	E
+case select c	E
+case separator c	@1
+case sql_big_result c	@1
+case sql_buffer_result c	@1
+case sql_calc_found_rows c	@1
+case sql_no_cache c	@1
+case sql_small_result c	@1
+case straight_join c	E
+case then c	E
+case true c	E
+case union c	E
+case unique c	@1
+case using c	E
+case values c	@1
+case when c	@2
+case where c	@2
+case with c	E
+case xor c	E
+charset	@0
+charset ( c )	@2
+charset all c	@0
+charset alter c	@0
+charset and c	@0
+charset any c	@0
+charset as c	@0
+charset b	E
+charset b , c	E
+charset b . b	E
+charset b . c	E
+charset b as c	E
+charset b as c , c	E
+charset between c	@0
+charset binary c	@0
+charset c	@0
+charset c , b	E
+charset c , c	@0
+charset c , c , c	@0
+charset c . b	E
+charset c . c	@0
+charset c as b	E
+charset c as c	@0
+charset c as c , c	@0
+charset c c	@0
+charset c f( * )	@0
+charset c f( c )	@0
+charset c f( c ) , c	@0
+charset c f( c ) as c	@0
+charset case c	@0
+charset charset c	@0
+charset create c	@0
+charset cross c	@0
+charset current_date c	@0
+charset current_time c	@0
+charset current_timestamp c	@0
+charset current_user c	@0
+charset distinct c	@0
+charset distinctrow c	@0
+charset drop c	@0
+charset else c	@0
+charset except c	@0
+charset f( c )	@2
+charset false c	@0
+charset fetch c	@0
+charset for c	@0
+charset force c	@0
+charset from c	@0
+charset grant c	@0
+charset having c	@0
+charset high_priority c	@0
+charset ignore c	@0
+charset in c	@0
+charset inner c	@0
+charset insert c	@0
+charset intersect c	@0
+charset interval c	@0
+charset into c	@0
+charset join c	@0
+charset key c	@0
+charset like c	@0
+charset localtime c	@0
+charset localtimestamp c	@0
+charset mod c	@0
+charset not c	@0
+charset null c	@0
+charset on c	@0
+charset or c	@0
+charset outer c	@0
+charset regexp c	@0
+charset returning c	@0
+charset revoke c	@0
+charset rlike c	@0
+charset rollback c	@0
+charset select c	@0
+charset separator c	@0
+charset sql_big_result c	@0
+charset sql_buffer_result c	@0
+charset sql_calc_found_rows c	@0
+charset sql_no_cache c	@0
+charset sql_small_result c	@0
+charset straight_join c	@0
+charset then c	@0
+charset true c	@0
+charset union c	@0
+charset unique c	@0
+charset using c	@0
+charset values c	@0
+charset when c	@0
+charset where c	@0
+charset with c	@0
+charset xor c	@0
+create	E
+create ( c )	E
+create all c	E
+create alter c	E
+create and c	E
+create any c	E
+create as c	E
+create b	E
+create b , c	E
+create b . b	E
+create b . c	E
+create b as c	E
+create b as c , c	E
+create between c	E
+create binary c	E
+create c	E
+create c , b	E
+create c , c	E
+create c . b	E
+create c . c	E
+create c as b	E
+create c as c	E
+create c as c , c	E
+create c c	E
+create c f( * )	E
+create c f( c )	E
+create c f( c ) , c	E
+create c f( c ) as c	E
+create case c	E
+create charset c	E
+create create c	E
+create cross c	E
+create current_date c	E
+create current_time c	E
+create current_timestamp c	E
+create current_user c	E
+create distinct c	E
+create distinctrow c	E
+create drop c	E
+create else c	E
+create except c	E
+create f( c )	E
+create false c	E
+create fetch c	E
+create for c	E
+create force c	E
+create from c	E
+create grant c	E
+create having c	E
+create high_priority c	E
+create ignore c	E
+create in c	E
+create inner c	E
+create insert c	E
+create intersect c	E
+create interval c	E
+create into c	E
+create join c	E
+create key c	E
+create like c	E
+create localtime c	E
+create localtimestamp c	E
+create mod c	E
+create not c	E
+create null c	E
+create on c	E
+create or c	E
+create outer c	E
+create regexp c	E
+create returning c	E
+create revoke c	E
+create rlike c	E
+create rollback c	E
+create select c	E
+create separator c	E
+create sql_big_result c	E
+create sql_buffer_result c	E
+create sql_calc_found_rows c	E
+create sql_no_cache c	E
+create sql_small_result c	E
+create straight_join c	E
+create then c	E
+create true c	E
+create union c	E
+create unique c	E
+create using c	E
+create values c	E
+create when c	E
+create where c	E
+create with c	E
+create xor c	E
+cross	E
+cross ( c )	E
+cross all c	E
+cross alter c	E
+cross and c	E
+cross any c	E
+cross as c	E
+cross b	E
+cross b , c	E
+cross b . b	E
+cross b . c	E
+cross b as c	E
+cross b as c , c	E
+cross between c	E
+cross binary c	E
+cross c	E
+cross c , b	E
+cross c , c	E
+cross c . b	E
+cross c . c	E
+cross c as b	E
+cross c as c	E
+cross c as c , c	E
+cross c c	E
+cross c f( * )	E
+cross c f( c )	E
+cross c f( c ) , c	E
+cross c f( c ) as c	E
+cross case c	E
+cross charset c	E
+cross create c	E
+cross cross c	E
+cross current_date c	E
+cross current_time c	E
+cross current_timestamp c	E
+cross current_user c	E
+cross distinct c	E
+cross distinctrow c	E
+cross drop c	E
+cross else c	E
+cross except c	E
+cross f( c )	E
+cross false c	E
+cross fetch c	E
+cross for c	E
+cross force c	E
+cross from c	E
+cross grant c	E
+cross having c	E
+cross high_priority c	E
+cross ignore c	E
+cross in c	E
+cross inner c	E
+cross insert c	E
+cross intersect c	E
+cross interval c	E
+cross into c	E
+cross join c	E
+cross key c	E
+cross like c	E
+cross localtime c	E
+cross localtimestamp c	E
+cross mod c	E
+cross not c	E
+cross null c	E
+cross on c	E
+cross or c	E
+cross outer c	E
+cross regexp c	E
+cross returning c	E
+cross revoke c	E
+cross rlike c	E
+cross rollback c	E
+cross select c	E
+cross separator c	E
+cross sql_big_result c	E
+cross sql_buffer_result c	E
+cross sql_calc_found_rows c	E
+cross sql_no_cache c	E
+cross sql_small_result c	E
+cross straight_join c	E
+cross then c	E
+cross true c	E
+cross union c	E
+cross unique c	E
+cross using c	E
+cross values c	E
+cross when c	E
+cross where c	E
+cross with c	E
+cross xor c	E
+current_date	E
+current_date ( c )	@2
+current_date all c	E
+current_date alter c	E
+current_date and c	@2
+current_date any c	E
+current_date as c	E
+current_date b	E
+current_date b , c	@3
+current_date b . b	E
+current_date b . c	E
+current_date b as c	E
+current_date b as c , c	E
+current_date between c	@2
+current_date binary c	E
+current_date c	E
+current_date c , b	@3
+current_date c , c	@3
+current_date c , c , c	@3
+current_date c . b	E
+current_date c . c	E
+current_date c as b	E
+current_date c as c	E
+current_date c as c , c	E
+current_date c c	E
+current_date c f( * )	E
+current_date c f( c )	E
+current_date c f( c ) , c	E
+current_date c f( c ) as c	E
+current_date case c	E
+current_date charset c	E
+current_date create c	E
+current_date cross c	E
+current_date current_date c	E
+current_date current_time c	E
+current_date current_timestamp c	E
+current_date current_user c	E
+current_date distinct c	E
+current_date distinctrow c	E
+current_date drop c	E
+current_date else c	E
+current_date except c	E
+current_date f( c )	@2
+current_date false c	E
+current_date fetch c	E
+current_date for c	E
+current_date force c	E
+current_date from c	E
+current_date grant c	E
+current_date having c	@2
+current_date high_priority c	E
+current_date ignore c	E
+current_date in c	@2
+current_date inner c	E
+current_date insert c	E
+current_date intersect c	E
+current_date interval c	E
+current_date into c	E
+current_date join c	E
+current_date key c	E
+current_date like c	@2
+current_date localtime c	E
+current_date localtimestamp c	E
+current_date mod c	E
+current_date not c	E
+current_date null c	E
+current_date on c	E
+current_date or c	@2
+current_date outer c	E
+current_date regexp c	@2
+current_date returning c	E
+current_date revoke c	E
+current_date rlike c	@2
+current_date rollback c	E
+current_date select c	E
+current_date separator c	E
+current_date sql_big_result c	E
+current_date sql_buffer_result c	E
+current_date sql_calc_found_rows c	E
+current_date sql_no_cache c	E
+current_date sql_small_result c	E
+current_date straight_join c	E
+current_date then c	E
+current_date true c	E
+current_date union c	E
+current_date unique c	E
+current_date using c	E
+current_date values c	E
+current_date when c	E
+current_date where c	@2
+current_date with c	E
+current_date xor c	E
+current_time	E
+current_time ( c )	@2
+current_time all c	E
+current_time alter c	E
+current_time and c	@2
+current_time any c	E
+current_time as c	E
+current_time b	E
+current_time b , c	@3
+current_time b . b	E
+current_time b . c	E
+current_time b as c	E
+current_time b as c , c	E
+current_time between c	@2
+current_time binary c	E
+current_time c	E
+current_time c , b	@3
+current_time c , c	@3
+current_time c . b	E
+current_time c . c	E
+current_time c as b	E
+current_time c as c	E
+current_time c as c , c	E
+current_time c c	E
+current_time c f( * )	E
+current_time c f( c )	E
+current_time c f( c ) , c	E
+current_time c f( c ) as c	E
+current_time case c	E
+current_time charset c	E
+current_time create c	E
+current_time cross c	E
+current_time current_date c	E
+current_time current_time c	E
+current_time current_timestamp c	E
+current_time current_user c	E
+current_time distinct c	E
+current_time distinctrow c	E
+current_time drop c	E
+current_time else c	E
+current_time except c	E
+current_time f( c )	@2
+current_time false c	E
+current_time fetch c	E
+current_time for c	E
+current_time force c	E
+current_time from c	E
+current_time grant c	E
+current_time having c	@2
+current_time high_priority c	E
+current_time ignore c	E
+current_time in c	@2
+current_time inner c	E
+current_time insert c	E
+current_time intersect c	E
+current_time interval c	E
+current_time into c	E
+current_time join c	E
+current_time key c	E
+current_time like c	@2
+current_time localtime c	E
+current_time localtimestamp c	E
+current_time mod c	E
+current_time not c	E
+current_time null c	E
+current_time on c	E
+current_time or c	@2
+current_time outer c	E
+current_time regexp c	@2
+current_time returning c	E
+current_time revoke c	E
+current_time rlike c	@2
+current_time rollback c	E
+current_time select c	E
+current_time separator c	E
+current_time sql_big_result c	E
+current_time sql_buffer_result c	E
+current_time sql_calc_found_rows c	E
+current_time sql_no_cache c	E
+current_time sql_small_result c	E
+current_time straight_join c	E
+current_time then c	E
+current_time true c	E
+current_time union c	E
+current_time unique c	E
+current_time using c	E
+current_time values c	E
+current_time when c	E
+current_time where c	@2
+current_time with c	E
+current_time xor c	E
+current_timestamp	E
+current_timestamp ( c )	@2
+current_timestamp all c	E
+current_timestamp alter c	E
+current_timestamp and c	@2
+current_timestamp any c	E
+current_timestamp as c	E
+current_timestamp b	E
+current_timestamp b , c	@3
+current_timestamp b . b	E
+current_timestamp b . c	E
+current_timestamp b as c	E
+current_timestamp b as c , c	E
+current_timestamp between c	@2
+current_timestamp binary c	E
+current_timestamp c	E
+current_timestamp c , b	@3
+current_timestamp c , c	@3
+current_timestamp c . b	E
+current_timestamp c . c	E
+current_timestamp c as b	E
+current_timestamp c as c	E
+current_timestamp c as c , c	E
+current_timestamp c c	E
+current_timestamp c f( * )	E
+current_timestamp c f( c )	E
+current_timestamp c f( c ) , c	E
+current_timestamp c f( c ) as c	E
+current_timestamp case c	E
+current_timestamp charset c	E
+current_timestamp create c	E
+current_timestamp cross c	E
+current_timestamp current_date c	E
+current_timestamp current_time c	E
+current_timestamp current_timestamp c	E
+current_timestamp current_user c	E
+current_timestamp distinct c	E
+current_timestamp distinctrow c	E
+current_timestamp drop c	E
+current_timestamp else c	E
+current_timestamp except c	E
+current_timestamp f( c )	@2
+current_timestamp false c	E
+current_timestamp fetch c	E
+current_timestamp for c	E
+current_timestamp force c	E
+current_timestamp from c	E
+current_timestamp grant c	E
+current_timestamp having c	@2
+current_timestamp high_priority c	E
+current_timestamp ignore c	E
+current_timestamp in c	@2
+current_timestamp inner c	E
+current_timestamp insert c	E
+current_timestamp intersect c	E
+current_timestamp interval c	E
+current_timestamp into c	E
+current_timestamp join c	E
+current_timestamp key c	E
+current_timestamp like c	@2
+current_timestamp localtime c	E
+current_timestamp localtimestamp c	E
+current_timestamp mod c	E
+current_timestamp not c	E
+current_timestamp null c	E
+current_timestamp on c	E
+current_timestamp or c	@2
+current_timestamp outer c	E
+current_timestamp regexp c	@2
+current_timestamp returning c	E
+current_timestamp revoke c	E
+current_timestamp rlike c	@2
+current_timestamp rollback c	E
+current_timestamp select c	E
+current_timestamp separator c	E
+current_timestamp sql_big_result c	E
+current_timestamp sql_buffer_result c	E
+current_timestamp sql_calc_found_rows c	E
+current_timestamp sql_no_cache c	E
+current_timestamp sql_small_result c	E
+current_timestamp straight_join c	E
+current_timestamp then c	E
+current_timestamp true c	E
+current_timestamp union c	E
+current_timestamp unique c	E
+current_timestamp using c	E
+current_timestamp values c	E
+current_timestamp when c	E
+current_timestamp where c	@2
+current_timestamp with c	E
+current_timestamp xor c	E
+current_user	E
+current_user ( c )	@2
+current_user all c	E
+current_user alter c	E
+current_user and c	@2
+current_user any c	E
+current_user as c	E
+current_user b	E
+current_user b , c	@3
+current_user b . b	E
+current_user b . c	E
+current_user b as c	E
+current_user b as c , c	E
+current_user between c	@2
+current_user binary c	E
+current_user c	E
+current_user c , b	@3
+current_user c , c	@3
+current_user c , c , c	@3
+current_user c . b	E
+current_user c . c	E
+current_user c as b	E
+current_user c as c	E
+current_user c as c , c	E
+current_user c c	E
+current_user c f( * )	E
+current_user c f( c )	E
+current_user c f( c ) , c	E
+current_user c f( c ) as c	E
+current_user case c	E
+current_user charset c	E
+current_user create c	E
+current_user cross c	E
+current_user current_date c	E
+current_user current_time c	E
+current_user current_timestamp c	E
+current_user current_user c	E
+current_user distinct c	E
+current_user distinctrow c	E
+current_user drop c	E
+current_user else c	E
+current_user except c	E
+current_user f( c )	@2
+current_user false c	E
+current_user fetch c	E
+current_user for c	E
+current_user force c	E
+current_user from c	E
+current_user grant c	E
+current_user having c	@2
+current_user high_priority c	E
+current_user ignore c	E
+current_user in c	@2
+current_user inner c	E
+current_user insert c	E
+current_user intersect c	E
+current_user interval c	E
+current_user into c	E
+current_user join c	E
+current_user key c	E
+current_user like c	@2
+current_user localtime c	E
+current_user localtimestamp c	E
+current_user mod c	E
+current_user not c	E
+current_user null c	E
+current_user on c	E
+current_user or c	@2
+current_user outer c	E
+current_user regexp c	@2
+current_user returning c	E
+current_user revoke c	E
+current_user rlike c	@2
+current_user rollback c	E
+current_user select c	E
+current_user separator c	E
+current_user sql_big_result c	E
+current_user sql_buffer_result c	E
+current_user sql_calc_found_rows c	E
+current_user sql_no_cache c	E
+current_user sql_small_result c	E
+current_user straight_join c	E
+current_user then c	E
+current_user true c	E
+current_user union c	E
+current_user unique c	E
+current_user using c	E
+current_user values c	E
+current_user when c	E
+current_user where c	@2
+current_user with c	E
+current_user xor c	E
+distinct	E
+distinct ( c )	@2
+distinct all c	@1
+distinct alter c	E
+distinct and c	@2
+distinct any c	@2
+distinct as c	@2
+distinct b	@1
+distinct b , c	@1
+distinct b . b	@1
+distinct b . c	@1
+distinct b as c	@1
+distinct b as c , c	@1
+distinct between c	@2
+distinct binary c	@1
+distinct c	@1
+distinct c , b	@1
+distinct c , c	@1
+distinct c , c , c	@1
+distinct c . b	@1
+distinct c . c	@1
+distinct c as b	@1
+distinct c as c	@1
+distinct c as c , c	@1
+distinct c c	@1
+distinct c f( * )	E
+distinct c f( c )	@3
+distinct c f( c ) , c	@3
+distinct c f( c ) as c	@3
+distinct case c	@2
+distinct charset c	@1
+distinct create c	E
+distinct cross c	E
+distinct current_date c	E
+distinct current_time c	E
+distinct current_timestamp c	E
+distinct current_user c	E
+distinct distinct c	E
+distinct distinctrow c	@1
+distinct drop c	E
+distinct else c	E
+distinct except c	E
+distinct f( c )	@2
+distinct false c	E
+distinct fetch c	E
+distinct for c	E
+distinct force c	@1
+distinct from c	E
+distinct grant c	E
+distinct having c	@2
+distinct high_priority c	@1
+distinct ignore c	@1
+distinct in c	@2
+distinct inner c	E
+distinct insert c	E
+distinct intersect c	E
+distinct interval c	@1
+distinct into c	E
+distinct join c	E
+distinct key c	@1
+distinct like c	@2
+distinct localtime c	E
+distinct localtimestamp c	E
+distinct mod c	@1
+distinct not c	@2
+distinct null c	E
+distinct on c	@2
+distinct or c	@2
+distinct outer c	E
+distinct regexp c	@2
+distinct returning c	E
+distinct revoke c	E
+distinct rlike c	@2
+distinct rollback c	E
+distinct select c	E
+distinct separator c	@1
+distinct sql_big_result c	@1
+distinct sql_buffer_result c	@1
+distinct sql_calc_found_rows c	@1
+distinct sql_no_cache c	@1
+distinct sql_small_result c	@1
+distinct straight_join c	A
+distinct then c	E
+distinct true c	E
+distinct union c	E
+distinct unique c	@1
+distinct using c	E
+distinct values c	@1
+distinct when c	E
+distinct where c	@2
+distinct with c	E
+distinct xor c	E
+distinctrow	@0
+distinctrow ( c )	@2
+distinctrow all c	@0
+distinctrow alter c	@0
+distinctrow and c	@0
+distinctrow any c	@0
+distinctrow as c	@0
+distinctrow b	@1
+distinctrow b , c	@1
+distinctrow b . b	@1
+distinctrow b . c	@1
+distinctrow b as c	@1
+distinctrow b as c , c	@1
+distinctrow between c	@0
+distinctrow binary c	@0
+distinctrow c	@0
+distinctrow c , b	@1
+distinctrow c , c	@0
+distinctrow c . b	@1
+distinctrow c . c	@0
+distinctrow c as b	@1
+distinctrow c as c	@0
+distinctrow c as c , c	@0
+distinctrow c c	@0
+distinctrow c f( * )	@0
+distinctrow c f( c )	@0
+distinctrow c f( c ) , c	@0
+distinctrow c f( c ) as c	@0
+distinctrow case c	@0
+distinctrow charset c	@0
+distinctrow create c	@0
+distinctrow cross c	@0
+distinctrow current_date c	@0
+distinctrow current_time c	@0
+distinctrow current_timestamp c	@0
+distinctrow current_user c	@0
+distinctrow distinct c	@0
+distinctrow distinctrow c	@0
+distinctrow drop c	@0
+distinctrow else c	@0
+distinctrow except c	@0
+distinctrow f( c )	@2
+distinctrow false c	@0
+distinctrow fetch c	@0
+distinctrow for c	@0
+distinctrow force c	@0
+distinctrow from c	@0
+distinctrow grant c	@0
+distinctrow having c	@0
+distinctrow high_priority c	@0
+distinctrow ignore c	@0
+distinctrow in c	@0
+distinctrow inner c	@0
+distinctrow insert c	@0
+distinctrow intersect c	@0
+distinctrow interval c	@0
+distinctrow into c	@0
+distinctrow join c	@0
+distinctrow key c	@0
+distinctrow like c	@0
+distinctrow localtime c	@0
+distinctrow localtimestamp c	@0
+distinctrow mod c	@0
+distinctrow not c	@0
+distinctrow null c	@0
+distinctrow on c	@0
+distinctrow or c	@0
+distinctrow outer c	@0
+distinctrow regexp c	@0
+distinctrow returning c	@0
+distinctrow revoke c	@0
+distinctrow rlike c	@0
+distinctrow rollback c	@0
+distinctrow select c	@0
+distinctrow separator c	@0
+distinctrow sql_big_result c	@0
+distinctrow sql_buffer_result c	@0
+distinctrow sql_calc_found_rows c	@0
+distinctrow sql_no_cache c	@0
+distinctrow sql_small_result c	@0
+distinctrow straight_join c	@0
+distinctrow then c	@0
+distinctrow true c	@0
+distinctrow union c	@0
+distinctrow unique c	@0
+distinctrow using c	@0
+distinctrow values c	@0
+distinctrow when c	@0
+distinctrow where c	@0
+distinctrow with c	@0
+distinctrow xor c	@0
+drop	E
+drop ( c )	E
+drop all c	E
+drop alter c	E
+drop and c	E
+drop any c	E
+drop as c	E
+drop b	E
+drop b , c	E
+drop b . b	E
+drop b . c	E
+drop b as c	E
+drop b as c , c	E
+drop between c	E
+drop binary c	E
+drop c	E
+drop c , b	E
+drop c , c	E
+drop c . b	E
+drop c . c	E
+drop c as b	E
+drop c as c	E
+drop c as c , c	E
+drop c c	E
+drop c f( * )	E
+drop c f( c )	E
+drop c f( c ) , c	E
+drop c f( c ) as c	E
+drop case c	E
+drop charset c	E
+drop create c	E
+drop cross c	E
+drop current_date c	E
+drop current_time c	E
+drop current_timestamp c	E
+drop current_user c	E
+drop distinct c	E
+drop distinctrow c	E
+drop drop c	E
+drop else c	E
+drop except c	E
+drop f( c )	E
+drop false c	E
+drop fetch c	E
+drop for c	E
+drop force c	E
+drop from c	E
+drop grant c	E
+drop having c	E
+drop high_priority c	E
+drop ignore c	E
+drop in c	E
+drop inner c	E
+drop insert c	E
+drop intersect c	E
+drop interval c	E
+drop into c	E
+drop join c	E
+drop key c	E
+drop like c	E
+drop localtime c	E
+drop localtimestamp c	E
+drop mod c	E
+drop not c	E
+drop null c	E
+drop on c	E
+drop or c	E
+drop outer c	E
+drop regexp c	E
+drop returning c	E
+drop revoke c	E
+drop rlike c	E
+drop rollback c	E
+drop select c	E
+drop separator c	E
+drop sql_big_result c	E
+drop sql_buffer_result c	E
+drop sql_calc_found_rows c	E
+drop sql_no_cache c	E
+drop sql_small_result c	E
+drop straight_join c	E
+drop then c	E
+drop true c	E
+drop union c	E
+drop unique c	E
+drop using c	E
+drop values c	E
+drop when c	E
+drop where c	E
+drop with c	E
+drop xor c	E
+else	E
+else ( c )	E
+else all c	E
+else alter c	E
+else and c	E
+else any c	E
+else as c	E
+else b	E
+else b , c	E
+else b . b	E
+else b . c	E
+else b as c	E
+else b as c , c	E
+else between c	E
+else binary c	E
+else c	E
+else c , b	E
+else c , c	E
+else c . b	E
+else c . c	E
+else c as b	E
+else c as c	E
+else c as c , c	E
+else c c	E
+else c f( * )	E
+else c f( c )	E
+else c f( c ) , c	E
+else c f( c ) as c	E
+else case c	E
+else charset c	E
+else create c	E
+else cross c	E
+else current_date c	E
+else current_time c	E
+else current_timestamp c	E
+else current_user c	E
+else distinct c	E
+else distinctrow c	E
+else drop c	E
+else else c	E
+else except c	E
+else f( c )	E
+else false c	E
+else fetch c	E
+else for c	E
+else force c	E
+else from c	E
+else grant c	E
+else having c	E
+else high_priority c	E
+else ignore c	E
+else in c	E
+else inner c	E
+else insert c	E
+else intersect c	E
+else interval c	E
+else into c	E
+else join c	E
+else key c	E
+else like c	E
+else localtime c	E
+else localtimestamp c	E
+else mod c	E
+else not c	E
+else null c	E
+else on c	E
+else or c	E
+else outer c	E
+else regexp c	E
+else returning c	E
+else revoke c	E
+else rlike c	E
+else rollback c	E
+else select c	E
+else separator c	E
+else sql_big_result c	E
+else sql_buffer_result c	E
+else sql_calc_found_rows c	E
+else sql_no_cache c	E
+else sql_small_result c	E
+else straight_join c	E
+else then c	E
+else true c	E
+else union c	E
+else unique c	E
+else using c	E
+else values c	E
+else when c	E
+else where c	E
+else with c	E
+else xor c	E
+except	*
+except ( c )	E
+except all c	E
+except alter c	E
+except and c	E
+except any c	E
+except as c	E
+except b	E
+except b , c	E
+except b . b	E
+except b . c	E
+except b as c	E
+except b as c , c	E
+except between c	E
+except binary c	E
+except c	E
+except c , b	E
+except c , c	E
+except c . b	E
+except c . c	E
+except c as b	E
+except c as c	E
+except c as c , c	E
+except c c	E
+except c f( * )	E
+except c f( c )	E
+except c f( c ) , c	E
+except c f( c ) as c	E
+except case c	E
+except charset c	E
+except create c	E
+except cross c	E
+except current_date c	E
+except current_time c	E
+except current_timestamp c	E
+except current_user c	E
+except distinct c	E
+except distinctrow c	E
+except drop c	E
+except else c	E
+except except c	E
+except f( c )	E
+except false c	E
+except fetch c	E
+except for c	E
+except force c	E
+except from c	*
+except grant c	E
+except having c	@2
+except high_priority c	E
+except ignore c	E
+except in c	E
+except inner c	E
+except insert c	E
+except intersect c	E
+except interval c	E
+except into c	E
+except join c	E
+except key c	E
+except like c	E
+except localtime c	E
+except localtimestamp c	E
+except mod c	E
+except not c	E
+except null c	E
+except on c	E
+except or c	E
+except outer c	E
+except regexp c	E
+except returning c	E
+except revoke c	E
+except rlike c	E
+except rollback c	E
+except select c	@2
+except separator c	E
+except sql_big_result c	E
+except sql_buffer_result c	E
+except sql_calc_found_rows c	E
+except sql_no_cache c	E
+except sql_small_result c	E
+except straight_join c	E
+except then c	E
+except true c	E
+except union c	E
+except unique c	E
+except using c	E
+except values c	*
+except when c	E
+except where c	@2
+except with c	*
+except xor c	E
+false	E
+false ( c )	E
+false all c	E
+false alter c	E
+false and c	@2
+false any c	E
+false as c	E
+false b	E
+false b , c	@3
+false b . b	E
+false b . c	E
+false b as c	E
+false b as c , c	E
+false between c	@2
+false binary c	E
+false c	E
+false c , b	@3
+false c , c	@3
+false c . b	E
+false c . c	E
+false c as b	E
+false c as c	E
+false c as c , c	E
+false c c	E
+false c f( * )	E
+false c f( c )	E
+false c f( c ) , c	E
+false c f( c ) as c	E
+false case c	E
+false charset c	E
+false create c	E
+false cross c	E
+false current_date c	E
+false current_time c	E
+false current_timestamp c	E
+false current_user c	E
+false distinct c	E
+false distinctrow c	E
+false drop c	E
+false else c	E
+false except c	E
+false f( c )	E
+false false c	E
+false fetch c	E
+false for c	E
+false force c	E
+false from c	E
+false grant c	E
+false having c	@2
+false high_priority c	E
+false ignore c	E
+false in c	@2
+false inner c	E
+false insert c	E
+false intersect c	E
+false interval c	E
+false into c	E
+false join c	E
+false key c	E
+false like c	@2
+false localtime c	E
+false localtimestamp c	E
+false mod c	E
+false not c	E
+false null c	E
+false on c	E
+false or c	@2
+false outer c	E
+false regexp c	@2
+false returning c	E
+false revoke c	E
+false rlike c	@2
+false rollback c	E
+false select c	E
+false separator c	E
+false sql_big_result c	E
+false sql_buffer_result c	E
+false sql_calc_found_rows c	E
+false sql_no_cache c	E
+false sql_small_result c	E
+false straight_join c	E
+false then c	E
+false true c	E
+false union c	E
+false unique c	E
+false using c	E
+false values c	E
+false when c	E
+false where c	@2
+false with c	E
+false xor c	E
+fetch	E
+fetch ( c )	@2
+fetch all c	@2
+fetch alter c	E
+fetch and c	@2
+fetch any c	@2
+fetch as c	A
+fetch b	E
+fetch b , c	@3
+fetch b . b	E
+fetch b . c	E
+fetch b as c	A
+fetch b as c , c	A
+fetch between c	@2
+fetch binary c	@2
+fetch c	E
+fetch c , b	@3
+fetch c , c	@3
+fetch c , c , c	@3
+fetch c . b	E
+fetch c . c	E
+fetch c as b	A
+fetch c as c	A
+fetch c as c , c	A
+fetch c c	@2
+fetch c f( * )	E
+fetch c f( c )	@3
+fetch c f( c ) , c	@6
+fetch c f( c ) as c	A
+fetch case c	@2
+fetch charset c	@2
+fetch create c	E
+fetch cross c	E
+fetch current_date c	@2
+fetch current_time c	@2
+fetch current_timestamp c	@2
+fetch current_user c	@2
+fetch distinct c	@2
+fetch distinctrow c	@2
+fetch drop c	E
+fetch else c	E
+fetch except c	E
+fetch f( c )	@2
+fetch false c	@2
+fetch fetch c	E
+fetch for c	E
+fetch force c	@2
+fetch from c	E
+fetch grant c	E
+fetch having c	@2
+fetch high_priority c	@2
+fetch ignore c	@2
+fetch in c	@2
+fetch inner c	E
+fetch insert c	E
+fetch intersect c	E
+fetch interval c	@2
+fetch into c	E
+fetch join c	E
+fetch key c	@2
+fetch like c	@2
+fetch localtime c	@2
+fetch localtimestamp c	@2
+fetch mod c	@2
+fetch not c	@2
+fetch null c	@2
+fetch on c	E
+fetch or c	@2
+fetch outer c	E
+fetch regexp c	@2
+fetch returning c	E
+fetch revoke c	E
+fetch rlike c	@2
+fetch rollback c	E
+fetch select c	E
+fetch separator c	@2
+fetch sql_big_result c	@2
+fetch sql_buffer_result c	@2
+fetch sql_calc_found_rows c	@2
+fetch sql_no_cache c	@2
+fetch sql_small_result c	@2
+fetch straight_join c	@2
+fetch then c	E
+fetch true c	@2
+fetch union c	E
+fetch unique c	@2
+fetch using c	E
+fetch values c	@1
+fetch when c	E
+fetch where c	@2
+fetch with c	E
+fetch xor c	E
+for	E
+for ( c )	E
+for all c	E
+for alter c	E
+for and c	E
+for any c	E
+for as c	E
+for b	E
+for b , c	E
+for b . b	E
+for b . c	E
+for b as c	E
+for b as c , c	E
+for between c	E
+for binary c	E
+for c	E
+for c , b	E
+for c , c	E
+for c . b	E
+for c . c	E
+for c as b	E
+for c as c	E
+for c as c , c	E
+for c c	E
+for c f( * )	E
+for c f( c )	E
+for c f( c ) , c	E
+for c f( c ) as c	E
+for case c	E
+for charset c	E
+for create c	E
+for cross c	E
+for current_date c	E
+for current_time c	E
+for current_timestamp c	E
+for current_user c	E
+for distinct c	E
+for distinctrow c	E
+for drop c	E
+for else c	E
+for except c	E
+for f( c )	E
+for false c	E
+for fetch c	E
+for for c	E
+for force c	E
+for from c	E
+for grant c	E
+for having c	E
+for high_priority c	E
+for ignore c	E
+for in c	E
+for inner c	E
+for insert c	E
+for intersect c	E
+for interval c	E
+for into c	E
+for join c	E
+for key c	E
+for like c	E
+for localtime c	E
+for localtimestamp c	E
+for mod c	E
+for not c	E
+for null c	E
+for on c	E
+for or c	E
+for outer c	E
+for regexp c	E
+for returning c	E
+for revoke c	E
+for rlike c	E
+for rollback c	E
+for select c	E
+for separator c	E
+for sql_big_result c	E
+for sql_buffer_result c	E
+for sql_calc_found_rows c	E
+for sql_no_cache c	E
+for sql_small_result c	E
+for straight_join c	E
+for then c	E
+for true c	E
+for union c	E
+for unique c	E
+for using c	E
+for values c	E
+for when c	E
+for where c	E
+for with c	E
+for xor c	E
+force	@0
+force ( c )	@2
+force all c	@0
+force alter c	@0
+force and c	@0
+force any c	@0
+force as c	@0
+force b	E
+force b , c	E
+force b . b	E
+force b . c	E
+force b as c	E
+force b as c , c	E
+force between c	@0
+force binary c	@0
+force c	@0
+force c , b	E
+force c , c	@0
+force c . b	E
+force c . c	@0
+force c as b	E
+force c as c	@0
+force c as c , c	@0
+force c c	@0
+force c f( * )	@0
+force c f( c )	@0
+force c f( c ) , c	@0
+force c f( c ) as c	@0
+force case c	@0
+force charset c	@0
+force create c	@0
+force cross c	@0
+force current_date c	@0
+force current_time c	@0
+force current_timestamp c	@0
+force current_user c	@0
+force distinct c	@0
+force distinctrow c	@0
+force drop c	@0
+force else c	@0
+force except c	@0
+force f( c )	@2
+force false c	@0
+force fetch c	@0
+force for c	@0
+force force c	@0
+force from c	@0
+force grant c	@0
+force having c	@0
+force high_priority c	@0
+force ignore c	@0
+force in c	@0
+force inner c	@0
+force insert c	@0
+force intersect c	@0
+force interval c	@0
+force into c	@0
+force join c	@0
+force key c	@0
+force like c	@0
+force localtime c	@0
+force localtimestamp c	@0
+force mod c	@0
+force not c	@0
+force null c	@0
+force on c	@0
+force or c	@0
+force outer c	@0
+force regexp c	@0
+force returning c	@0
+force revoke c	@0
+force rlike c	@0
+force rollback c	@0
+force select c	@0
+force separator c	@0
+force sql_big_result c	@0
+force sql_buffer_result c	@0
+force sql_calc_found_rows c	@0
+force sql_no_cache c	@0
+force sql_small_result c	@0
+force straight_join c	@0
+force then c	@0
+force true c	@0
+force union c	@0
+force unique c	@0
+force using c	@0
+force values c	@0
+force when c	@0
+force where c	@0
+force with c	@0
+force xor c	@0
+from	*
+from ( c )	E
+from all c	E
+from alter c	E
+from and c	E
+from any c	E
+from as c	E
+from b	E
+from b , c	E
+from b . b	E
+from b . c	E
+from b as c	E
+from b as c , c	E
+from between c	E
+from binary c	E
+from c	E
+from c , b	E
+from c , c	E
+from c , c , c	E
+from c . b	E
+from c . c	E
+from c as b	E
+from c as c	E
+from c as c , c	E
+from c c	E
+from c f( * )	E
+from c f( c )	@3
+from c f( c ) , c	@3
+from c f( c ) as c	@3
+from case c	E
+from charset c	E
+from create c	E
+from cross c	E
+from current_date c	E
+from current_time c	E
+from current_timestamp c	E
+from current_user c	E
+from distinct c	E
+from distinctrow c	E
+from drop c	E
+from else c	E
+from except c	E
+from f( c )	E
+from false c	E
+from fetch c	E
+from for c	E
+from force c	E
+from from c	*
+from grant c	E
+from having c	@2
+from high_priority c	E
+from ignore c	E
+from in c	E
+from inner c	E
+from insert c	E
+from intersect c	E
+from interval c	E
+from into c	E
+from join c	E
+from key c	E
+from like c	E
+from localtime c	E
+from localtimestamp c	E
+from mod c	E
+from not c	E
+from null c	E
+from on c	E
+from or c	E
+from outer c	E
+from regexp c	E
+from returning c	E
+from revoke c	E
+from rlike c	E
+from rollback c	E
+from select c	@2
+from separator c	E
+from sql_big_result c	E
+from sql_buffer_result c	E
+from sql_calc_found_rows c	E
+from sql_no_cache c	E
+from sql_small_result c	E
+from straight_join c	E
+from then c	E
+from true c	E
+from union c	E
+from unique c	E
+from using c	E
+from values c	E
+from when c	E
+from where c	@2
+from with c	*
+from xor c	E
+grant	E
+grant ( c )	E
+grant all c	E
+grant alter c	E
+grant and c	E
+grant any c	E
+grant as c	E
+grant b	E
+grant b , c	E
+grant b . b	E
+grant b . c	E
+grant b as c	E
+grant b as c , c	E
+grant between c	E
+grant binary c	E
+grant c	E
+grant c , b	E
+grant c , c	E
+grant c . b	E
+grant c . c	E
+grant c as b	E
+grant c as c	E
+grant c as c , c	E
+grant c c	E
+grant c f( * )	E
+grant c f( c )	E
+grant c f( c ) , c	E
+grant c f( c ) as c	E
+grant case c	E
+grant charset c	E
+grant create c	E
+grant cross c	E
+grant current_date c	E
+grant current_time c	E
+grant current_timestamp c	E
+grant current_user c	E
+grant distinct c	E
+grant distinctrow c	E
+grant drop c	E
+grant else c	E
+grant except c	E
+grant f( c )	E
+grant false c	E
+grant fetch c	E
+grant for c	E
+grant force c	E
+grant from c	E
+grant grant c	E
+grant having c	E
+grant high_priority c	E
+grant ignore c	E
+grant in c	E
+grant inner c	E
+grant insert c	E
+grant intersect c	E
+grant interval c	E
+grant into c	E
+grant join c	E
+grant key c	E
+grant like c	E
+grant localtime c	E
+grant localtimestamp c	E
+grant mod c	E
+grant not c	E
+grant null c	E
+grant on c	E
+grant or c	E
+grant outer c	E
+grant regexp c	E
+grant returning c	E
+grant revoke c	E
+grant rlike c	E
+grant rollback c	E
+grant select c	E
+grant separator c	E
+grant sql_big_result c	E
+grant sql_buffer_result c	E
+grant sql_calc_found_rows c	E
+grant sql_no_cache c	E
+grant sql_small_result c	E
+grant straight_join c	E
+grant then c	E
+grant true c	E
+grant union c	E
+grant unique c	E
+grant using c	E
+grant values c	E
+grant when c	E
+grant where c	E
+grant with c	E
+grant xor c	E
+having	E
+having ( c )	@2
+having all c	@1
+having alter c	E
+having and c	@2
+having any c	@2
+having as c	E
+having b	@1
+having b , c	@1
+having b . b	@1
+having b . c	@1
+having b as c	@1
+having b as c , c	@1
+having between c	@2
+having binary c	@1
+having c	@1
+having c , b	@1
+having c , c	@1
+having c , c , c	@1
+having c . b	@1
+having c . c	@1
+having c as b	@1
+having c as c	@1
+having c as c , c	@1
+having c c	@1
+having c f( * )	E
+having c f( c )	@3
+having c f( c ) , c	@3
+having c f( c ) as c	@3
+having case c	@2
+having charset c	@1
+having create c	E
+having cross c	E
+having current_date c	E
+having current_time c	E
+having current_timestamp c	E
+having current_user c	E
+having distinct c	E
+having distinctrow c	@1
+having drop c	E
+having else c	E
+having except c	E
+having f( c )	@2
+having false c	E
+having fetch c	E
+having for c	E
+having force c	@1
+having from c	E
+having grant c	E
+having having c	@2
+having high_priority c	@1
+having ignore c	@1
+having in c	@2
+having inner c	E
+having insert c	E
+having intersect c	E
+having interval c	@1
+having into c	E
+having join c	E
+having key c	@1
+having like c	@2
+having localtime c	E
+having localtimestamp c	E
+having mod c	@1
+having not c	@2
+having null c	E
+having on c	E
+having or c	@2
+having outer c	E
+having regexp c	@2
+having returning c	E
+having revoke c	E
+having rlike c	@2
+having rollback c	E
+having select c	E
+having separator c	@1
+having sql_big_result c	@1
+having sql_buffer_result c	@1
+having sql_calc_found_rows c	@1
+having sql_no_cache c	@1
+having sql_small_result c	@1
+having straight_join c	E
+having then c	E
+having true c	E
+having union c	E
+having unique c	@1
+having using c	E
+having values c	@1
+having when c	E
+having where c	@2
+having with c	E
+having xor c	E
+high_priority	@0
+high_priority ( c )	@2
+high_priority all c	@0
+high_priority alter c	@0
+high_priority and c	@0
+high_priority any c	@0
+high_priority as c	@0
+high_priority b	@1
+high_priority b , c	@1
+high_priority b . b	@1
+high_priority b . c	@1
+high_priority b as c	@1
+high_priority b as c , c	@1
+high_priority between c	@0
+high_priority binary c	@0
+high_priority c	@0
+high_priority c , b	@1
+high_priority c , c	@0
+high_priority c . b	@1
+high_priority c . c	@0
+high_priority c as b	@1
+high_priority c as c	@0
+high_priority c as c , c	@0
+high_priority c c	@0
+high_priority c f( * )	@0
+high_priority c f( c )	@0
+high_priority c f( c ) , c	@0
+high_priority c f( c ) as c	@0
+high_priority case c	@0
+high_priority charset c	@0
+high_priority create c	@0
+high_priority cross c	@0
+high_priority current_date c	@0
+high_priority current_time c	@0
+high_priority current_timestamp c	@0
+high_priority current_user c	@0
+high_priority distinct c	@0
+high_priority distinctrow c	@0
+high_priority drop c	@0
+high_priority else c	@0
+high_priority except c	@0
+high_priority f( c )	@2
+high_priority false c	@0
+high_priority fetch c	@0
+high_priority for c	@0
+high_priority force c	@0
+high_priority from c	@0
+high_priority grant c	@0
+high_priority having c	@0
+high_priority high_priority c	@0
+high_priority ignore c	@0
+high_priority in c	@0
+high_priority inner c	@0
+high_priority insert c	@0
+high_priority intersect c	@0
+high_priority interval c	@0
+high_priority into c	@0
+high_priority join c	@0
+high_priority key c	@0
+high_priority like c	@0
+high_priority localtime c	@0
+high_priority localtimestamp c	@0
+high_priority mod c	@0
+high_priority not c	@0
+high_priority null c	@0
+high_priority on c	@0
+high_priority or c	@0
+high_priority outer c	@0
+high_priority regexp c	@0
+high_priority returning c	@0
+high_priority revoke c	@0
+high_priority rlike c	@0
+high_priority rollback c	@0
+high_priority select c	@0
+high_priority separator c	@0
+high_priority sql_big_result c	@0
+high_priority sql_buffer_result c	@0
+high_priority sql_calc_found_rows c	@0
+high_priority sql_no_cache c	@0
+high_priority sql_small_result c	@0
+high_priority straight_join c	@0
+high_priority then c	@0
+high_priority true c	@0
+high_priority union c	@0
+high_priority unique c	@0
+high_priority using c	@0
+high_priority values c	@0
+high_priority when c	@0
+high_priority where c	@0
+high_priority with c	@0
+high_priority xor c	@0
+ignore	@0
+ignore ( c )	@2
+ignore all c	@0
+ignore alter c	@0
+ignore and c	@0
+ignore any c	@0
+ignore as c	@0
+ignore b	E
+ignore b , c	E
+ignore b . b	E
+ignore b . c	E
+ignore b as c	E
+ignore b as c , c	E
+ignore between c	@0
+ignore binary c	@0
+ignore c	@0
+ignore c , b	E
+ignore c , c	@0
+ignore c . b	E
+ignore c . c	@0
+ignore c as b	E
+ignore c as c	@0
+ignore c as c , c	@0
+ignore c c	@0
+ignore c f( * )	@0
+ignore c f( c )	@0
+ignore c f( c ) , c	@0
+ignore c f( c ) as c	@0
+ignore case c	@0
+ignore charset c	@0
+ignore create c	@0
+ignore cross c	@0
+ignore current_date c	@0
+ignore current_time c	@0
+ignore current_timestamp c	@0
+ignore current_user c	@0
+ignore distinct c	@0
+ignore distinctrow c	@0
+ignore drop c	@0
+ignore else c	@0
+ignore except c	@0
+ignore f( c )	@2
+ignore false c	@0
+ignore fetch c	@0
+ignore for c	@0
+ignore force c	@0
+ignore from c	@0
+ignore grant c	@0
+ignore having c	@0
+ignore high_priority c	@0
+ignore ignore c	@0
+ignore in c	@0
+ignore inner c	@0
+ignore insert c	@0
+ignore intersect c	@0
+ignore interval c	@0
+ignore into c	@0
+ignore join c	@0
+ignore key c	@0
+ignore like c	@0
+ignore localtime c	@0
+ignore localtimestamp c	@0
+ignore mod c	@0
+ignore not c	@0
+ignore null c	@0
+ignore on c	@0
+ignore or c	@0
+ignore outer c	@0
+ignore regexp c	@0
+ignore returning c	@0
+ignore revoke c	@0
+ignore rlike c	@0
+ignore rollback c	@0
+ignore select c	@0
+ignore separator c	@0
+ignore sql_big_result c	@0
+ignore sql_buffer_result c	@0
+ignore sql_calc_found_rows c	@0
+ignore sql_no_cache c	@0
+ignore sql_small_result c	@0
+ignore straight_join c	@0
+ignore then c	@0
+ignore true c	@0
+ignore union c	@0
+ignore unique c	@0
+ignore using c	@0
+ignore values c	@0
+ignore when c	@0
+ignore where c	@0
+ignore with c	@0
+ignore xor c	@0
+in	E
+in ( c )	@2
+in all c	@1
+in alter c	E
+in and c	@2
+in any c	@2
+in as c	E
+in b	@1
+in b , c	@1
+in b . b	@1
+in b . c	@1
+in b as c	@1
+in b as c , c	@1
+in between c	@2
+in binary c	@1
+in c	@1
+in c , b	@1
+in c , c	@1
+in c , c , c	@1
+in c . b	@1
+in c . c	@1
+in c as b	@1
+in c as c	@1
+in c as c , c	@1
+in c c	@1
+in c f( * )	E
+in c f( c )	@3
+in c f( c ) , c	@3
+in c f( c ) as c	@3
+in case c	@2
+in charset c	@1
+in create c	E
+in cross c	E
+in current_date c	E
+in current_time c	E
+in current_timestamp c	E
+in current_user c	E
+in distinct c	E
+in distinctrow c	@1
+in drop c	E
+in else c	E
+in except c	E
+in f( c )	@2
+in false c	E
+in fetch c	E
+in for c	E
+in force c	@1
+in from c	E
+in grant c	E
+in having c	@2
+in high_priority c	@1
+in ignore c	@1
+in in c	@2
+in inner c	E
+in insert c	E
+in intersect c	E
+in interval c	@1
+in into c	E
+in join c	E
+in key c	@1
+in like c	@2
+in localtime c	E
+in localtimestamp c	E
+in mod c	@1
+in not c	E
+in null c	E
+in on c	E
+in or c	@2
+in outer c	E
+in regexp c	@2
+in returning c	E
+in revoke c	E
+in rlike c	@2
+in rollback c	E
+in select c	E
+in separator c	@1
+in sql_big_result c	@1
+in sql_buffer_result c	@1
+in sql_calc_found_rows c	@1
+in sql_no_cache c	@1
+in sql_small_result c	@1
+in straight_join c	E
+in then c	E
+in true c	E
+in union c	E
+in unique c	@1
+in using c	E
+in values c	@1
+in when c	E
+in where c	@2
+in with c	E
+in xor c	E
+inner	E
+inner ( c )	E
+inner all c	E
+inner alter c	E
+inner and c	E
+inner any c	E
+inner as c	E
+inner b	E
+inner b , c	E
+inner b . b	E
+inner b . c	E
+inner b as c	E
+inner b as c , c	E
+inner between c	E
+inner binary c	E
+inner c	E
+inner c , b	E
+inner c , c	E
+inner c . b	E
+inner c . c	E
+inner c as b	E
+inner c as c	E
+inner c as c , c	E
+inner c c	E
+inner c f( * )	E
+inner c f( c )	E
+inner c f( c ) , c	E
+inner c f( c ) as c	E
+inner case c	E
+inner charset c	E
+inner create c	E
+inner cross c	E
+inner current_date c	E
+inner current_time c	E
+inner current_timestamp c	E
+inner current_user c	E
+inner distinct c	E
+inner distinctrow c	E
+inner drop c	E
+inner else c	E
+inner except c	E
+inner f( c )	E
+inner false c	E
+inner fetch c	E
+inner for c	E
+inner force c	E
+inner from c	E
+inner grant c	E
+inner having c	E
+inner high_priority c	E
+inner ignore c	E
+inner in c	E
+inner inner c	E
+inner insert c	E
+inner intersect c	E
+inner interval c	E
+inner into c	E
+inner join c	E
+inner key c	E
+inner like c	E
+inner localtime c	E
+inner localtimestamp c	E
+inner mod c	E
+inner not c	E
+inner null c	E
+inner on c	E
+inner or c	E
+inner outer c	E
+inner regexp c	E
+inner returning c	E
+inner revoke c	E
+inner rlike c	E
+inner rollback c	E
+inner select c	E
+inner separator c	E
+inner sql_big_result c	E
+inner sql_buffer_result c	E
+inner sql_calc_found_rows c	E
+inner sql_no_cache c	E
+inner sql_small_result c	E
+inner straight_join c	E
+inner then c	E
+inner true c	E
+inner union c	E
+inner unique c	E
+inner using c	E
+inner values c	E
+inner when c	E
+inner where c	E
+inner with c	E
+inner xor c	E
+insert	E
+insert ( c )	@2
+insert all c	E
+insert alter c	E
+insert and c	E
+insert any c	E
+insert as c	E
+insert b	E
+insert b , c	E
+insert b . b	E
+insert b . c	E
+insert b as c	E
+insert b as c , c	E
+insert between c	E
+insert binary c	E
+insert c	E
+insert c , b	E
+insert c , c	E
+insert c . b	E
+insert c . c	E
+insert c as b	E
+insert c as c	E
+insert c as c , c	E
+insert c c	E
+insert c f( * )	E
+insert c f( c )	E
+insert c f( c ) , c	E
+insert c f( c ) as c	E
+insert case c	E
+insert charset c	E
+insert create c	E
+insert cross c	E
+insert current_date c	E
+insert current_time c	E
+insert current_timestamp c	E
+insert current_user c	E
+insert distinct c	E
+insert distinctrow c	E
+insert drop c	E
+insert else c	E
+insert except c	E
+insert f( c )	@2
+insert false c	E
+insert fetch c	E
+insert for c	E
+insert force c	E
+insert from c	E
+insert grant c	E
+insert having c	E
+insert high_priority c	E
+insert ignore c	E
+insert in c	E
+insert inner c	E
+insert insert c	E
+insert intersect c	E
+insert interval c	E
+insert into c	E
+insert join c	E
+insert key c	E
+insert like c	E
+insert localtime c	E
+insert localtimestamp c	E
+insert mod c	E
+insert not c	E
+insert null c	E
+insert on c	E
+insert or c	E
+insert outer c	E
+insert regexp c	E
+insert returning c	E
+insert revoke c	E
+insert rlike c	E
+insert rollback c	E
+insert select c	E
+insert separator c	E
+insert sql_big_result c	E
+insert sql_buffer_result c	E
+insert sql_calc_found_rows c	E
+insert sql_no_cache c	E
+insert sql_small_result c	E
+insert straight_join c	E
+insert then c	E
+insert true c	E
+insert union c	E
+insert unique c	E
+insert using c	E
+insert values c	E
+insert when c	E
+insert where c	E
+insert with c	E
+insert xor c	E
+intersect	*
+intersect ( c )	E
+intersect all c	E
+intersect alter c	E
+intersect and c	E
+intersect any c	E
+intersect as c	E
+intersect b	E
+intersect b , c	E
+intersect b . b	E
+intersect b . c	E
+intersect b as c	E
+intersect b as c , c	E
+intersect between c	E
+intersect binary c	E
+intersect c	E
+intersect c , b	E
+intersect c , c	E
+intersect c . b	E
+intersect c . c	E
+intersect c as b	E
+intersect c as c	E
+intersect c as c , c	E
+intersect c c	E
+intersect c f( * )	E
+intersect c f( c )	E
+intersect c f( c ) , c	E
+intersect c f( c ) as c	E
+intersect case c	E
+intersect charset c	E
+intersect create c	E
+intersect cross c	E
+intersect current_date c	E
+intersect current_time c	E
+intersect current_timestamp c	E
+intersect current_user c	E
+intersect distinct c	E
+intersect distinctrow c	E
+intersect drop c	E
+intersect else c	E
+intersect except c	E
+intersect f( c )	E
+intersect false c	E
+intersect fetch c	E
+intersect for c	E
+intersect force c	E
+intersect from c	*
+intersect grant c	E
+intersect having c	@2
+intersect high_priority c	E
+intersect ignore c	E
+intersect in c	E
+intersect inner c	E
+intersect insert c	E
+intersect intersect c	E
+intersect interval c	E
+intersect into c	E
+intersect join c	E
+intersect key c	E
+intersect like c	E
+intersect localtime c	E
+intersect localtimestamp c	E
+intersect mod c	E
+intersect not c	E
+intersect null c	E
+intersect on c	E
+intersect or c	E
+intersect outer c	E
+intersect regexp c	E
+intersect returning c	E
+intersect revoke c	E
+intersect rlike c	E
+intersect rollback c	E
+intersect select c	@2
+intersect separator c	E
+intersect sql_big_result c	E
+intersect sql_buffer_result c	E
+intersect sql_calc_found_rows c	E
+intersect sql_no_cache c	E
+intersect sql_small_result c	E
+intersect straight_join c	E
+intersect then c	E
+intersect true c	E
+intersect union c	E
+intersect unique c	E
+intersect using c	E
+intersect values c	*
+intersect when c	E
+intersect where c	@2
+intersect with c	*
+intersect xor c	E
+interval	@0
+interval ( c )	@2
+interval all c	@0
+interval alter c	@0
+interval and c	@0
+interval any c	@2
+interval as c	@0
+interval b	@1
+interval b , c	@1
+interval b . b	@1
+interval b . c	@1
+interval b as c	@1
+interval b as c , c	@1
+interval between c	@0
+interval binary c	@0
+interval c	@0
+interval c , b	@0
+interval c , c	@0
+interval c , c , c	@0
+interval c . b	@1
+interval c . c	@1
+interval c as b	@0
+interval c as c	@0
+interval c as c , c	@0
+interval c c	@1
+interval c f( * )	E
+interval c f( c )	@3
+interval c f( c ) , c	@3
+interval c f( c ) as c	@3
+interval case c	@2
+interval charset c	@0
+interval create c	@0
+interval cross c	@0
+interval current_date c	E
+interval current_time c	E
+interval current_timestamp c	E
+interval current_user c	E
+interval distinct c	@0
+interval distinctrow c	@0
+interval drop c	@0
+interval else c	@0
+interval except c	@0
+interval f( c )	@2
+interval false c	E
+interval fetch c	@0
+interval for c	@0
+interval force c	@0
+interval from c	@0
+interval grant c	@0
+interval having c	@0
+interval high_priority c	@0
+interval ignore c	@0
+interval in c	@0
+interval inner c	@0
+interval insert c	@0
+interval intersect c	@0
+interval interval c	@0
+interval into c	@0
+interval join c	@0
+interval key c	@0
+interval like c	@0
+interval localtime c	E
+interval localtimestamp c	E
+interval mod c	@0
+interval not c	@2
+interval null c	E
+interval on c	@0
+interval or c	@0
+interval outer c	@0
+interval regexp c	@0
+interval returning c	@0
+interval revoke c	@0
+interval rlike c	@0
+interval rollback c	@0
+interval select c	@0
+interval separator c	@0
+interval sql_big_result c	@0
+interval sql_buffer_result c	@0
+interval sql_calc_found_rows c	@0
+interval sql_no_cache c	@0
+interval sql_small_result c	@0
+interval straight_join c	@0
+interval then c	@0
+interval true c	E
+interval union c	@0
+interval unique c	@0
+interval using c	@0
+interval values c	@0
+interval when c	@0
+interval where c	@0
+interval with c	@0
+interval xor c	@0
+into	*
+into ( c )	E
+into all c	E
+into alter c	E
+into and c	E
+into any c	E
+into as c	E
+into b	E
+into b , c	E
+into b . b	E
+into b . c	E
+into b as c	E
+into b as c , c	E
+into between c	E
+into binary c	E
+into c	E
+into c , b	E
+into c , c	E
+into c . b	E
+into c . c	E
+into c as b	E
+into c as c	E
+into c as c , c	E
+into c c	E
+into c f( * )	E
+into c f( c )	E
+into c f( c ) , c	E
+into c f( c ) as c	E
+into case c	E
+into charset c	E
+into create c	E
+into cross c	E
+into current_date c	E
+into current_time c	E
+into current_timestamp c	E
+into current_user c	E
+into distinct c	E
+into distinctrow c	E
+into drop c	E
+into else c	E
+into except c	E
+into f( c )	E
+into false c	E
+into fetch c	E
+into for c	E
+into force c	E
+into from c	*
+into grant c	E
+into having c	@2
+into high_priority c	E
+into ignore c	E
+into in c	E
+into inner c	E
+into insert c	E
+into intersect c	E
+into interval c	E
+into into c	E
+into join c	E
+into key c	E
+into like c	E
+into localtime c	E
+into localtimestamp c	E
+into mod c	E
+into not c	E
+into null c	E
+into on c	E
+into or c	E
+into outer c	E
+into regexp c	E
+into returning c	E
+into revoke c	E
+into rlike c	E
+into rollback c	E
+into select c	@2
+into separator c	E
+into sql_big_result c	E
+into sql_buffer_result c	E
+into sql_calc_found_rows c	E
+into sql_no_cache c	E
+into sql_small_result c	E
+into straight_join c	E
+into then c	E
+into true c	E
+into union c	E
+into unique c	E
+into using c	E
+into values c	E
+into when c	E
+into where c	@2
+into with c	*
+into xor c	E
+join	*
+join ( c )	E
+join all c	E
+join alter c	E
+join and c	E
+join any c	E
+join as c	E
+join b	E
+join b , c	E
+join b . b	E
+join b . c	E
+join b as c	E
+join b as c , c	E
+join between c	E
+join binary c	E
+join c	E
+join c , b	E
+join c , c	E
+join c , c , c	E
+join c . b	E
+join c . c	E
+join c as b	E
+join c as c	E
+join c as c , c	E
+join c c	E
+join c f( * )	E
+join c f( c )	@3
+join c f( c ) , c	@3
+join c f( c ) as c	@3
+join case c	E
+join charset c	E
+join create c	E
+join cross c	E
+join current_date c	E
+join current_time c	E
+join current_timestamp c	E
+join current_user c	E
+join distinct c	E
+join distinctrow c	E
+join drop c	E
+join else c	E
+join except c	E
+join f( c )	E
+join false c	E
+join fetch c	E
+join for c	E
+join force c	E
+join from c	*
+join grant c	E
+join having c	@2
+join high_priority c	E
+join ignore c	E
+join in c	E
+join inner c	E
+join insert c	E
+join intersect c	E
+join interval c	E
+join into c	E
+join join c	E
+join key c	E
+join like c	E
+join localtime c	E
+join localtimestamp c	E
+join mod c	E
+join not c	E
+join null c	E
+join on c	@2
+join or c	E
+join outer c	E
+join regexp c	E
+join returning c	E
+join revoke c	E
+join rlike c	E
+join rollback c	E
+join select c	@2
+join separator c	E
+join sql_big_result c	E
+join sql_buffer_result c	E
+join sql_calc_found_rows c	E
+join sql_no_cache c	E
+join sql_small_result c	E
+join straight_join c	E
+join then c	E
+join true c	E
+join union c	E
+join unique c	E
+join using c	@2
+join values c	E
+join when c	E
+join where c	@2
+join with c	*
+join xor c	E
+key	@0
+key ( c )	@2
+key all c	@0
+key alter c	@0
+key and c	@0
+key any c	@0
+key as c	@0
+key b	E
+key b , c	E
+key b . b	E
+key b . c	E
+key b as c	E
+key b as c , c	E
+key between c	@0
+key binary c	@0
+key c	@0
+key c , b	E
+key c , c	@0
+key c . b	E
+key c . c	@0
+key c as b	E
+key c as c	@0
+key c as c , c	@0
+key c c	@0
+key c f( * )	@0
+key c f( c )	@0
+key c f( c ) , c	@0
+key c f( c ) as c	@0
+key case c	@0
+key charset c	@0
+key create c	@0
+key cross c	@0
+key current_date c	@0
+key current_time c	@0
+key current_timestamp c	@0
+key current_user c	@0
+key distinct c	@0
+key distinctrow c	@0
+key drop c	@0
+key else c	@0
+key except c	@0
+key f( c )	@2
+key false c	@0
+key fetch c	@0
+key for c	@0
+key force c	@0
+key from c	@0
+key grant c	@0
+key having c	@0
+key high_priority c	@0
+key ignore c	@0
+key in c	@0
+key inner c	@0
+key insert c	@0
+key intersect c	@0
+key interval c	@0
+key into c	@0
+key join c	@0
+key key c	@0
+key like c	@0
+key localtime c	@0
+key localtimestamp c	@0
+key mod c	@0
+key not c	@0
+key null c	@0
+key on c	@0
+key or c	@0
+key outer c	@0
+key regexp c	@0
+key returning c	@0
+key revoke c	@0
+key rlike c	@0
+key rollback c	@0
+key select c	@0
+key separator c	@0
+key sql_big_result c	@0
+key sql_buffer_result c	@0
+key sql_calc_found_rows c	@0
+key sql_no_cache c	@0
+key sql_small_result c	@0
+key straight_join c	@0
+key then c	@0
+key true c	@0
+key union c	@0
+key unique c	@0
+key using c	@0
+key values c	@0
+key when c	@0
+key where c	@0
+key with c	@0
+key xor c	@0
+like	E
+like ( c )	@2
+like all c	@1
+like alter c	E
+like and c	@2
+like any c	@2
+like as c	E
+like b	@1
+like b , c	@1
+like b . b	@1
+like b . c	@1
+like b as c	@1
+like b as c , c	@1
+like between c	@2
+like binary c	@1
+like c	@1
+like c , b	@1
+like c , c	@1
+like c . b	@1
+like c . c	@1
+like c as b	@1
+like c as c	@1
+like c as c , c	@1
+like c c	@1
+like c f( * )	E
+like c f( c )	@3
+like c f( c ) , c	@3
+like c f( c ) as c	@3
+like case c	@2
+like charset c	@1
+like create c	E
+like cross c	E
+like current_date c	E
+like current_time c	E
+like current_timestamp c	E
+like current_user c	E
+like distinct c	E
+like distinctrow c	@1
+like drop c	E
+like else c	E
+like except c	E
+like f( c )	@2
+like false c	E
+like fetch c	E
+like for c	E
+like force c	@1
+like from c	E
+like grant c	E
+like having c	@2
+like high_priority c	@1
+like ignore c	@1
+like in c	@2
+like inner c	E
+like insert c	E
+like intersect c	E
+like interval c	@1
+like into c	E
+like join c	E
+like key c	@1
+like like c	@2
+like localtime c	E
+like localtimestamp c	E
+like mod c	@1
+like not c	@2
+like null c	E
+like on c	E
+like or c	@2
+like outer c	E
+like regexp c	@2
+like returning c	E
+like revoke c	E
+like rlike c	@2
+like rollback c	E
+like select c	E
+like separator c	@1
+like sql_big_result c	@1
+like sql_buffer_result c	@1
+like sql_calc_found_rows c	@1
+like sql_no_cache c	@1
+like sql_small_result c	@1
+like straight_join c	E
+like then c	E
+like true c	E
+like union c	E
+like unique c	@1
+like using c	E
+like values c	@1
+like when c	E
+like where c	@2
+like with c	E
+like xor c	E
+localtime	E
+localtime ( c )	@2
+localtime all c	E
+localtime alter c	E
+localtime and c	@2
+localtime any c	E
+localtime as c	E
+localtime b	E
+localtime b , c	@3
+localtime b . b	E
+localtime b . c	E
+localtime b as c	E
+localtime b as c , c	E
+localtime between c	@2
+localtime binary c	E
+localtime c	E
+localtime c , b	@3
+localtime c , c	@3
+localtime c . b	E
+localtime c . c	E
+localtime c as b	E
+localtime c as c	E
+localtime c as c , c	E
+localtime c c	E
+localtime c f( * )	E
+localtime c f( c )	E
+localtime c f( c ) , c	E
+localtime c f( c ) as c	E
+localtime case c	E
+localtime charset c	E
+localtime create c	E
+localtime cross c	E
+localtime current_date c	E
+localtime current_time c	E
+localtime current_timestamp c	E
+localtime current_user c	E
+localtime distinct c	E
+localtime distinctrow c	E
+localtime drop c	E
+localtime else c	E
+localtime except c	E
+localtime f( c )	@2
+localtime false c	E
+localtime fetch c	E
+localtime for c	E
+localtime force c	E
+localtime from c	E
+localtime grant c	E
+localtime having c	@2
+localtime high_priority c	E
+localtime ignore c	E
+localtime in c	@2
+localtime inner c	E
+localtime insert c	E
+localtime intersect c	E
+localtime interval c	E
+localtime into c	E
+localtime join c	E
+localtime key c	E
+localtime like c	@2
+localtime localtime c	E
+localtime localtimestamp c	E
+localtime mod c	E
+localtime not c	E
+localtime null c	E
+localtime on c	E
+localtime or c	@2
+localtime outer c	E
+localtime regexp c	@2
+localtime returning c	E
+localtime revoke c	E
+localtime rlike c	@2
+localtime rollback c	E
+localtime select c	E
+localtime separator c	E
+localtime sql_big_result c	E
+localtime sql_buffer_result c	E
+localtime sql_calc_found_rows c	E
+localtime sql_no_cache c	E
+localtime sql_small_result c	E
+localtime straight_join c	E
+localtime then c	E
+localtime true c	E
+localtime union c	E
+localtime unique c	E
+localtime using c	E
+localtime values c	E
+localtime when c	E
+localtime where c	@2
+localtime with c	E
+localtime xor c	E
+localtimestamp	E
+localtimestamp ( c )	@2
+localtimestamp all c	E
+localtimestamp alter c	E
+localtimestamp and c	@2
+localtimestamp any c	E
+localtimestamp as c	E
+localtimestamp b	E
+localtimestamp b , c	@3
+localtimestamp b . b	E
+localtimestamp b . c	E
+localtimestamp b as c	E
+localtimestamp b as c , c	E
+localtimestamp between c	@2
+localtimestamp binary c	E
+localtimestamp c	E
+localtimestamp c , b	@3
+localtimestamp c , c	@3
+localtimestamp c . b	E
+localtimestamp c . c	E
+localtimestamp c as b	E
+localtimestamp c as c	E
+localtimestamp c as c , c	E
+localtimestamp c c	E
+localtimestamp c f( * )	E
+localtimestamp c f( c )	E
+localtimestamp c f( c ) , c	E
+localtimestamp c f( c ) as c	E
+localtimestamp case c	E
+localtimestamp charset c	E
+localtimestamp create c	E
+localtimestamp cross c	E
+localtimestamp current_date c	E
+localtimestamp current_time c	E
+localtimestamp current_timestamp c	E
+localtimestamp current_user c	E
+localtimestamp distinct c	E
+localtimestamp distinctrow c	E
+localtimestamp drop c	E
+localtimestamp else c	E
+localtimestamp except c	E
+localtimestamp f( c )	@2
+localtimestamp false c	E
+localtimestamp fetch c	E
+localtimestamp for c	E
+localtimestamp force c	E
+localtimestamp from c	E
+localtimestamp grant c	E
+localtimestamp having c	@2
+localtimestamp high_priority c	E
+localtimestamp ignore c	E
+localtimestamp in c	@2
+localtimestamp inner c	E
+localtimestamp insert c	E
+localtimestamp intersect c	E
+localtimestamp interval c	E
+localtimestamp into c	E
+localtimestamp join c	E
+localtimestamp key c	E
+localtimestamp like c	@2
+localtimestamp localtime c	E
+localtimestamp localtimestamp c	E
+localtimestamp mod c	E
+localtimestamp not c	E
+localtimestamp null c	E
+localtimestamp on c	E
+localtimestamp or c	@2
+localtimestamp outer c	E
+localtimestamp regexp c	@2
+localtimestamp returning c	E
+localtimestamp revoke c	E
+localtimestamp rlike c	@2
+localtimestamp rollback c	E
+localtimestamp select c	E
+localtimestamp separator c	E
+localtimestamp sql_big_result c	E
+localtimestamp sql_buffer_result c	E
+localtimestamp sql_calc_found_rows c	E
+localtimestamp sql_no_cache c	E
+localtimestamp sql_small_result c	E
+localtimestamp straight_join c	E
+localtimestamp then c	E
+localtimestamp true c	E
+localtimestamp union c	E
+localtimestamp unique c	E
+localtimestamp using c	E
+localtimestamp values c	E
+localtimestamp when c	E
+localtimestamp where c	@2
+localtimestamp with c	E
+localtimestamp xor c	E
+mod	@0
+mod ( c )	@2
+mod all c	@0
+mod alter c	@0
+mod and c	@0
+mod any c	@0
+mod as c	@0
+mod b	@1
+mod b , c	@1
+mod b . b	@1
+mod b . c	@1
+mod b as c	@1
+mod b as c , c	@1
+mod between c	@0
+mod binary c	@0
+mod c	@0
+mod c , b	@1
+mod c , c	@0
+mod c . b	@1
+mod c . c	@0
+mod c as b	@1
+mod c as c	@0
+mod c as c , c	@0
+mod c c	@0
+mod c f( * )	@0
+mod c f( c )	@0
+mod c f( c ) , c	@0
+mod c f( c ) as c	@0
+mod case c	@0
+mod charset c	@0
+mod create c	@0
+mod cross c	@0
+mod current_date c	@0
+mod current_time c	@0
+mod current_timestamp c	@0
+mod current_user c	@0
+mod distinct c	@0
+mod distinctrow c	@0
+mod drop c	@0
+mod else c	@0
+mod except c	@0
+mod f( c )	@2
+mod false c	@0
+mod fetch c	@0
+mod for c	@0
+mod force c	@0
+mod from c	@0
+mod grant c	@0
+mod having c	@0
+mod high_priority c	@0
+mod ignore c	@0
+mod in c	@0
+mod inner c	@0
+mod insert c	@0
+mod intersect c	@0
+mod interval c	@0
+mod into c	@0
+mod join c	@0
+mod key c	@0
+mod like c	@0
+mod localtime c	@0
+mod localtimestamp c	@0
+mod mod c	@0
+mod not c	@0
+mod null c	@0
+mod on c	@0
+mod or c	@0
+mod outer c	@0
+mod regexp c	@0
+mod returning c	@0
+mod revoke c	@0
+mod rlike c	@0
+mod rollback c	@0
+mod select c	@0
+mod separator c	@0
+mod sql_big_result c	@0
+mod sql_buffer_result c	@0
+mod sql_calc_found_rows c	@0
+mod sql_no_cache c	@0
+mod sql_small_result c	@0
+mod straight_join c	@0
+mod then c	@0
+mod true c	@0
+mod union c	@0
+mod unique c	@0
+mod using c	@0
+mod values c	@0
+mod when c	@0
+mod where c	@0
+mod with c	@0
+mod xor c	@0
+n , all b	@2
+n , all c	@2
+n , alter b	E
+n , alter c	E
+n , and b	@3
+n , and c	@3
+n , any b	@3
+n , any c	@3
+n , as b	A
+n , as c	A
+n , between b	@3
+n , between c	@3
+n , binary b	@3
+n , binary c	@2
+n , case b	@3
+n , case c	@3
+n , charset b	E
+n , charset c	@2
+n , create b	E
+n , create c	E
+n , cross b	E
+n , cross c	E
+n , current_date b	E
+n , current_date c	E
+n , current_time b	E
+n , current_time c	E
+n , current_timestamp b	E
+n , current_timestamp c	E
+n , current_user b	E
+n , current_user c	E
+n , distinct b	E
+n , distinct c	E
+n , distinctrow b	E
+n , distinctrow c	@2
+n , drop b	E
+n , drop c	E
+n , else b	E
+n , else c	E
+n , except b	E
+n , except c	E
+n , false b	E
+n , false c	E
+n , fetch b	E
+n , fetch c	E
+n , for b	E
+n , for c	E
+n , force b	E
+n , force c	@2
+n , from b	E
+n , from c	E
+n , grant b	E
+n , grant c	E
+n , having b	@3
+n , having c	@3
+n , high_priority b	@2
+n , high_priority c	@2
+n , ignore b	E
+n , ignore c	@2
+n , in b	@3
+n , in c	@3
+n , inner b	E
+n , inner c	E
+n , insert b	E
+n , insert c	E
+n , intersect b	E
+n , intersect c	E
+n , interval b	@3
+n , interval c	@2
+n , into b	E
+n , into c	E
+n , join b	E
+n , join c	E
+n , key b	E
+n , key c	@2
+n , like b	@3
+n , like c	@3
+n , localtime b	E
+n , localtime c	E
+n , localtimestamp b	E
+n , localtimestamp c	E
+n , mod b	@3
+n , mod c	@2
+n , not b	@3
+n , not c	@3
+n , null b	E
+n , null c	E
+n , on b	E
+n , on c	E
+n , or b	@3
+n , or c	@3
+n , outer b	E
+n , outer c	E
+n , regexp b	@3
+n , regexp c	@3
+n , returning b	E
+n , returning c	E
+n , revoke b	E
+n , revoke c	E
+n , rlike b	@3
+n , rlike c	@3
+n , rollback b	E
+n , rollback c	E
+n , select b	E
+n , select c	E
+n , separator b	E
+n , separator c	@2
+n , sql_big_result b	@2
+n , sql_big_result c	@2
+n , sql_buffer_result b	@2
+n , sql_buffer_result c	@2
+n , sql_calc_found_rows b	@2
+n , sql_calc_found_rows c	@2
+n , sql_no_cache b	@2
+n , sql_no_cache c	@2
+n , sql_small_result b	@2
+n , sql_small_result c	@2
+n , straight_join b	A
+n , straight_join c	A
+n , then b	E
+n , then c	E
+n , true b	E
+n , true c	E
+n , union b	E
+n , union c	E
+n , unique b	@2
+n , unique c	@2
+n , using b	E
+n , using c	E
+n , values b	E
+n , values c	@2
+n , when b	E
+n , when c	E
+n , where b	@3
+n , where c	@3
+n , with b	E
+n , with c	E
+n , xor b	@3
+n , xor c	E
+not	E
+not ( c )	@2
+not all c	@1
+not alter c	E
+not and c	@2
+not any c	@2
+not as c	E
+not b	@1
+not b , c	@1
+not b . b	@1
+not b . c	@1
+not b as c	@1
+not b as c , c	@1
+not between c	@2
+not binary c	@1
+not c	@1
+not c , b	@1
+not c , c	@1
+not c , c , c	@1
+not c . b	@1
+not c . c	@1
+not c as b	@1
+not c as c	@1
+not c as c , c	@1
+not c c	@1
+not c f( * )	E
+not c f( c )	@3
+not c f( c ) , c	@3
+not c f( c ) as c	@3
+not case c	@2
+not charset c	@1
+not create c	E
+not cross c	E
+not current_date c	E
+not current_time c	E
+not current_timestamp c	E
+not current_user c	E
+not distinct c	E
+not distinctrow c	@1
+not drop c	E
+not else c	E
+not except c	E
+not f( c )	@2
+not false c	E
+not fetch c	E
+not for c	E
+not force c	@1
+not from c	E
+not grant c	E
+not having c	@2
+not high_priority c	@1
+not ignore c	@1
+not in c	@2
+not inner c	E
+not insert c	E
+not intersect c	E
+not interval c	@1
+not into c	E
+not join c	E
+not key c	@1
+not like c	@2
+not localtime c	E
+not localtimestamp c	E
+not mod c	@1
+not not c	@2
+not null c	E
+not on c	E
+not or c	@2
+not outer c	E
+not regexp c	@2
+not returning c	E
+not revoke c	E
+not rlike c	@2
+not rollback c	E
+not select c	E
+not separator c	@1
+not sql_big_result c	@1
+not sql_buffer_result c	@1
+not sql_calc_found_rows c	@1
+not sql_no_cache c	@1
+not sql_small_result c	@1
+not straight_join c	E
+not then c	E
+not true c	E
+not union c	E
+not unique c	@1
+not using c	E
+not values c	@1
+not when c	E
+not where c	@2
+not with c	E
+not xor c	E
+null	E
+null ( c )	E
+null all c	E
+null alter c	E
+null and c	@2
+null any c	E
+null as c	E
+null b	E
+null b , c	@3
+null b . b	E
+null b . c	E
+null b as c	E
+null b as c , c	E
+null between c	@2
+null binary c	E
+null c	E
+null c , b	@3
+null c , c	@3
+null c , c , c	@3
+null c . b	E
+null c . c	E
+null c as b	E
+null c as c	E
+null c as c , c	E
+null c c	E
+null c f( * )	E
+null c f( c )	E
+null c f( c ) , c	E
+null c f( c ) as c	E
+null case c	E
+null charset c	E
+null create c	E
+null cross c	E
+null current_date c	E
+null current_time c	E
+null current_timestamp c	E
+null current_user c	E
+null distinct c	E
+null distinctrow c	E
+null drop c	E
+null else c	E
+null except c	E
+null f( c )	E
+null false c	E
+null fetch c	E
+null for c	E
+null force c	E
+null from c	E
+null grant c	E
+null having c	@2
+null high_priority c	E
+null ignore c	E
+null in c	@2
+null inner c	E
+null insert c	E
+null intersect c	E
+null interval c	E
+null into c	E
+null join c	E
+null key c	E
+null like c	@2
+null localtime c	E
+null localtimestamp c	E
+null mod c	E
+null not c	E
+null null c	E
+null on c	E
+null or c	@2
+null outer c	E
+null regexp c	@2
+null returning c	E
+null revoke c	E
+null rlike c	@2
+null rollback c	E
+null select c	E
+null separator c	E
+null sql_big_result c	E
+null sql_buffer_result c	E
+null sql_calc_found_rows c	E
+null sql_no_cache c	E
+null sql_small_result c	E
+null straight_join c	E
+null then c	E
+null true c	E
+null union c	E
+null unique c	E
+null using c	E
+null values c	E
+null when c	E
+null where c	@2
+null with c	E
+null xor c	E
+on	E
+on ( c )	E
+on all c	E
+on alter c	E
+on and c	E
+on any c	E
+on as c	E
+on b	E
+on b , c	E
+on b . b	E
+on b . c	E
+on b as c	E
+on b as c , c	E
+on between c	E
+on binary c	E
+on c	E
+on c , b	E
+on c , c	E
+on c . b	E
+on c . c	E
+on c as b	E
+on c as c	E
+on c as c , c	E
+on c c	E
+on c f( * )	E
+on c f( c )	E
+on c f( c ) , c	E
+on c f( c ) as c	E
+on case c	E
+on charset c	E
+on create c	E
+on cross c	E
+on current_date c	E
+on current_time c	E
+on current_timestamp c	E
+on current_user c	E
+on distinct c	E
+on distinctrow c	E
+on drop c	E
+on else c	E
+on except c	E
+on f( c )	E
+on false c	E
+on fetch c	E
+on for c	E
+on force c	E
+on from c	E
+on grant c	E
+on having c	E
+on high_priority c	E
+on ignore c	E
+on in c	E
+on inner c	E
+on insert c	E
+on intersect c	E
+on interval c	E
+on into c	E
+on join c	E
+on key c	E
+on like c	E
+on localtime c	E
+on localtimestamp c	E
+on mod c	E
+on not c	E
+on null c	E
+on on c	E
+on or c	E
+on outer c	E
+on regexp c	E
+on returning c	E
+on revoke c	E
+on rlike c	E
+on rollback c	E
+on select c	E
+on separator c	E
+on sql_big_result c	E
+on sql_buffer_result c	E
+on sql_calc_found_rows c	E
+on sql_no_cache c	E
+on sql_small_result c	E
+on straight_join c	E
+on then c	E
+on true c	E
+on union c	E
+on unique c	E
+on using c	E
+on values c	E
+on when c	E
+on where c	E
+on with c	E
+on xor c	E
+or	E
+or ( c )	@2
+or all c	@1
+or alter c	E
+or and c	@2
+or any c	@2
+or as c	E
+or b	@1
+or b , c	@1
+or b . b	@1
+or b . c	@1
+or b as c	@1
+or b as c , c	@1
+or between c	@2
+or binary c	@1
+or c	@1
+or c , b	@1
+or c , c	@1
+or c . b	@1
+or c . c	@1
+or c as b	@1
+or c as c	@1
+or c as c , c	@1
+or c c	@1
+or c f( * )	E
+or c f( c )	@3
+or c f( c ) , c	@3
+or c f( c ) as c	@3
+or case c	@2
+or charset c	@1
+or create c	E
+or cross c	E
+or current_date c	E
+or current_time c	E
+or current_timestamp c	E
+or current_user c	E
+or distinct c	E
+or distinctrow c	@1
+or drop c	E
+or else c	E
+or except c	E
+or f( c )	@2
+or false c	E
+or fetch c	E
+or for c	E
+or force c	@1
+or from c	E
+or grant c	E
+or having c	@2
+or high_priority c	@1
+or ignore c	@1
+or in c	@2
+or inner c	E
+or insert c	E
+or intersect c	E
+or interval c	@1
+or into c	E
+or join c	E
+or key c	@1
+or like c	@2
+or localtime c	E
+or localtimestamp c	E
+or mod c	@1
+or not c	@2
+or null c	E
+or on c	E
+or or c	@2
+or outer c	E
+or regexp c	@2
+or returning c	E
+or revoke c	E
+or rlike c	@2
+or rollback c	E
+or select c	E
+or separator c	@1
+or sql_big_result c	@1
+or sql_buffer_result c	@1
+or sql_calc_found_rows c	@1
+or sql_no_cache c	@1
+or sql_small_result c	@1
+or straight_join c	E
+or then c	E
+or true c	E
+or union c	E
+or unique c	@1
+or using c	E
+or values c	@1
+or when c	E
+or where c	@2
+or with c	E
+or xor c	E
+outer	E
+outer ( c )	E
+outer all c	E
+outer alter c	E
+outer and c	E
+outer any c	E
+outer as c	E
+outer b	E
+outer b , c	E
+outer b . b	E
+outer b . c	E
+outer b as c	E
+outer b as c , c	E
+outer between c	E
+outer binary c	E
+outer c	E
+outer c , b	E
+outer c , c	E
+outer c . b	E
+outer c . c	E
+outer c as b	E
+outer c as c	E
+outer c as c , c	E
+outer c c	E
+outer c f( * )	E
+outer c f( c )	E
+outer c f( c ) , c	E
+outer c f( c ) as c	E
+outer case c	E
+outer charset c	E
+outer create c	E
+outer cross c	E
+outer current_date c	E
+outer current_time c	E
+outer current_timestamp c	E
+outer current_user c	E
+outer distinct c	E
+outer distinctrow c	E
+outer drop c	E
+outer else c	E
+outer except c	E
+outer f( c )	E
+outer false c	E
+outer fetch c	E
+outer for c	E
+outer force c	E
+outer from c	E
+outer grant c	E
+outer having c	E
+outer high_priority c	E
+outer ignore c	E
+outer in c	E
+outer inner c	E
+outer insert c	E
+outer intersect c	E
+outer interval c	E
+outer into c	E
+outer join c	E
+outer key c	E
+outer like c	E
+outer localtime c	E
+outer localtimestamp c	E
+outer mod c	E
+outer not c	E
+outer null c	E
+outer on c	E
+outer or c	E
+outer outer c	E
+outer regexp c	E
+outer returning c	E
+outer revoke c	E
+outer rlike c	E
+outer rollback c	E
+outer select c	E
+outer separator c	E
+outer sql_big_result c	E
+outer sql_buffer_result c	E
+outer sql_calc_found_rows c	E
+outer sql_no_cache c	E
+outer sql_small_result c	E
+outer straight_join c	E
+outer then c	E
+outer true c	E
+outer union c	E
+outer unique c	E
+outer using c	E
+outer values c	E
+outer when c	E
+outer where c	E
+outer with c	E
+outer xor c	E
+regexp	E
+regexp ( c )	@2
+regexp all c	@1
+regexp alter c	E
+regexp and c	@2
+regexp any c	@2
+regexp as c	E
+regexp b	@1
+regexp b , c	@1
+regexp b . b	@1
+regexp b . c	@1
+regexp b as c	@1
+regexp b as c , c	@1
+regexp between c	@2
+regexp binary c	@1
+regexp c	@1
+regexp c , b	@1
+regexp c , c	@1
+regexp c . b	@1
+regexp c . c	@1
+regexp c as b	@1
+regexp c as c	@1
+regexp c as c , c	@1
+regexp c c	@1
+regexp c f( * )	E
+regexp c f( c )	@3
+regexp c f( c ) , c	@3
+regexp c f( c ) as c	@3
+regexp case c	@2
+regexp charset c	@1
+regexp create c	E
+regexp cross c	E
+regexp current_date c	E
+regexp current_time c	E
+regexp current_timestamp c	E
+regexp current_user c	E
+regexp distinct c	E
+regexp distinctrow c	@1
+regexp drop c	E
+regexp else c	E
+regexp except c	E
+regexp f( c )	@2
+regexp false c	E
+regexp fetch c	E
+regexp for c	E
+regexp force c	@1
+regexp from c	E
+regexp grant c	E
+regexp having c	@2
+regexp high_priority c	@1
+regexp ignore c	@1
+regexp in c	@2
+regexp inner c	E
+regexp insert c	E
+regexp intersect c	E
+regexp interval c	@1
+regexp into c	E
+regexp join c	E
+regexp key c	@1
+regexp like c	@2
+regexp localtime c	E
+regexp localtimestamp c	E
+regexp mod c	@1
+regexp not c	@2
+regexp null c	E
+regexp on c	E
+regexp or c	@2
+regexp outer c	E
+regexp regexp c	@2
+regexp returning c	E
+regexp revoke c	E
+regexp rlike c	@2
+regexp rollback c	E
+regexp select c	E
+regexp separator c	@1
+regexp sql_big_result c	@1
+regexp sql_buffer_result c	@1
+regexp sql_calc_found_rows c	@1
+regexp sql_no_cache c	@1
+regexp sql_small_result c	@1
+regexp straight_join c	E
+regexp then c	E
+regexp true c	E
+regexp union c	E
+regexp unique c	@1
+regexp using c	E
+regexp values c	@1
+regexp when c	E
+regexp where c	@2
+regexp with c	E
+regexp xor c	E
+returning	E
+returning ( c )	E
+returning all c	E
+returning alter c	E
+returning and c	E
+returning any c	E
+returning as c	E
+returning b	E
+returning b , c	E
+returning b . b	E
+returning b . c	E
+returning b as c	E
+returning b as c , c	E
+returning between c	E
+returning binary c	E
+returning c	E
+returning c , b	E
+returning c , c	E
+returning c . b	E
+returning c . c	E
+returning c as b	E
+returning c as c	E
+returning c as c , c	E
+returning c c	E
+returning c f( * )	E
+returning c f( c )	E
+returning c f( c ) , c	E
+returning c f( c ) as c	E
+returning case c	E
+returning charset c	E
+returning create c	E
+returning cross c	E
+returning current_date c	E
+returning current_time c	E
+returning current_timestamp c	E
+returning current_user c	E
+returning distinct c	E
+returning distinctrow c	E
+returning drop c	E
+returning else c	E
+returning except c	E
+returning f( c )	E
+returning false c	E
+returning fetch c	E
+returning for c	E
+returning force c	E
+returning from c	E
+returning grant c	E
+returning having c	E
+returning high_priority c	E
+returning ignore c	E
+returning in c	E
+returning inner c	E
+returning insert c	E
+returning intersect c	E
+returning interval c	E
+returning into c	E
+returning join c	E
+returning key c	E
+returning like c	E
+returning localtime c	E
+returning localtimestamp c	E
+returning mod c	E
+returning not c	E
+returning null c	E
+returning on c	E
+returning or c	E
+returning outer c	E
+returning regexp c	E
+returning returning c	E
+returning revoke c	E
+returning rlike c	E
+returning rollback c	E
+returning select c	E
+returning separator c	E
+returning sql_big_result c	E
+returning sql_buffer_result c	E
+returning sql_calc_found_rows c	E
+returning sql_no_cache c	E
+returning sql_small_result c	E
+returning straight_join c	E
+returning then c	E
+returning true c	E
+returning union c	E
+returning unique c	E
+returning using c	E
+returning values c	E
+returning when c	E
+returning where c	E
+returning with c	E
+returning xor c	E
+revoke	E
+revoke ( c )	E
+revoke all c	E
+revoke alter c	E
+revoke and c	E
+revoke any c	E
+revoke as c	E
+revoke b	E
+revoke b , c	E
+revoke b . b	E
+revoke b . c	E
+revoke b as c	E
+revoke b as c , c	E
+revoke between c	E
+revoke binary c	E
+revoke c	E
+revoke c , b	E
+revoke c , c	E
+revoke c . b	E
+revoke c . c	E
+revoke c as b	E
+revoke c as c	E
+revoke c as c , c	E
+revoke c c	E
+revoke c f( * )	E
+revoke c f( c )	E
+revoke c f( c ) , c	E
+revoke c f( c ) as c	E
+revoke case c	E
+revoke charset c	E
+revoke create c	E
+revoke cross c	E
+revoke current_date c	E
+revoke current_time c	E
+revoke current_timestamp c	E
+revoke current_user c	E
+revoke distinct c	E
+revoke distinctrow c	E
+revoke drop c	E
+revoke else c	E
+revoke except c	E
+revoke f( c )	E
+revoke false c	E
+revoke fetch c	E
+revoke for c	E
+revoke force c	E
+revoke from c	E
+revoke grant c	E
+revoke having c	E
+revoke high_priority c	E
+revoke ignore c	E
+revoke in c	E
+revoke inner c	E
+revoke insert c	E
+revoke intersect c	E
+revoke interval c	E
+revoke into c	E
+revoke join c	E
+revoke key c	E
+revoke like c	E
+revoke localtime c	E
+revoke localtimestamp c	E
+revoke mod c	E
+revoke not c	E
+revoke null c	E
+revoke on c	E
+revoke or c	E
+revoke outer c	E
+revoke regexp c	E
+revoke returning c	E
+revoke revoke c	E
+revoke rlike c	E
+revoke rollback c	E
+revoke select c	E
+revoke separator c	E
+revoke sql_big_result c	E
+revoke sql_buffer_result c	E
+revoke sql_calc_found_rows c	E
+revoke sql_no_cache c	E
+revoke sql_small_result c	E
+revoke straight_join c	E
+revoke then c	E
+revoke true c	E
+revoke union c	E
+revoke unique c	E
+revoke using c	E
+revoke values c	E
+revoke when c	E
+revoke where c	E
+revoke with c	E
+revoke xor c	E
+rlike	E
+rlike ( c )	@2
+rlike all c	@1
+rlike alter c	E
+rlike and c	@2
+rlike any c	@2
+rlike as c	E
+rlike b	@1
+rlike b , c	@1
+rlike b . b	@1
+rlike b . c	@1
+rlike b as c	@1
+rlike b as c , c	@1
+rlike between c	@2
+rlike binary c	@1
+rlike c	@1
+rlike c , b	@1
+rlike c , c	@1
+rlike c . b	@1
+rlike c . c	@1
+rlike c as b	@1
+rlike c as c	@1
+rlike c as c , c	@1
+rlike c c	@1
+rlike c f( * )	E
+rlike c f( c )	@3
+rlike c f( c ) , c	@3
+rlike c f( c ) as c	@3
+rlike case c	@2
+rlike charset c	@1
+rlike create c	E
+rlike cross c	E
+rlike current_date c	E
+rlike current_time c	E
+rlike current_timestamp c	E
+rlike current_user c	E
+rlike distinct c	E
+rlike distinctrow c	@1
+rlike drop c	E
+rlike else c	E
+rlike except c	E
+rlike f( c )	@2
+rlike false c	E
+rlike fetch c	E
+rlike for c	E
+rlike force c	@1
+rlike from c	E
+rlike grant c	E
+rlike having c	@2
+rlike high_priority c	@1
+rlike ignore c	@1
+rlike in c	@2
+rlike inner c	E
+rlike insert c	E
+rlike intersect c	E
+rlike interval c	@1
+rlike into c	E
+rlike join c	E
+rlike key c	@1
+rlike like c	@2
+rlike localtime c	E
+rlike localtimestamp c	E
+rlike mod c	@1
+rlike not c	@2
+rlike null c	E
+rlike on c	E
+rlike or c	@2
+rlike outer c	E
+rlike regexp c	@2
+rlike returning c	E
+rlike revoke c	E
+rlike rlike c	@2
+rlike rollback c	E
+rlike select c	E
+rlike separator c	@1
+rlike sql_big_result c	@1
+rlike sql_buffer_result c	@1
+rlike sql_calc_found_rows c	@1
+rlike sql_no_cache c	@1
+rlike sql_small_result c	@1
+rlike straight_join c	E
+rlike then c	E
+rlike true c	E
+rlike union c	E
+rlike unique c	@1
+rlike using c	E
+rlike values c	@1
+rlike when c	E
+rlike where c	@2
+rlike with c	E
+rlike xor c	E
+rollback	E
+rollback ( c )	E
+rollback all c	E
+rollback alter c	E
+rollback and c	E
+rollback any c	E
+rollback as c	E
+rollback b	E
+rollback b , c	E
+rollback b . b	E
+rollback b . c	E
+rollback b as c	E
+rollback b as c , c	E
+rollback between c	E
+rollback binary c	E
+rollback c	E
+rollback c , b	E
+rollback c , c	E
+rollback c . b	E
+rollback c . c	E
+rollback c as b	E
+rollback c as c	E
+rollback c as c , c	E
+rollback c c	E
+rollback c f( * )	E
+rollback c f( c )	E
+rollback c f( c ) , c	E
+rollback c f( c ) as c	E
+rollback case c	E
+rollback charset c	E
+rollback create c	E
+rollback cross c	E
+rollback current_date c	E
+rollback current_time c	E
+rollback current_timestamp c	E
+rollback current_user c	E
+rollback distinct c	E
+rollback distinctrow c	E
+rollback drop c	E
+rollback else c	E
+rollback except c	E
+rollback f( c )	E
+rollback false c	E
+rollback fetch c	E
+rollback for c	E
+rollback force c	E
+rollback from c	E
+rollback grant c	E
+rollback having c	E
+rollback high_priority c	E
+rollback ignore c	E
+rollback in c	E
+rollback inner c	E
+rollback insert c	E
+rollback intersect c	E
+rollback interval c	E
+rollback into c	E
+rollback join c	E
+rollback key c	E
+rollback like c	E
+rollback localtime c	E
+rollback localtimestamp c	E
+rollback mod c	E
+rollback not c	E
+rollback null c	E
+rollback on c	E
+rollback or c	E
+rollback outer c	E
+rollback regexp c	E
+rollback returning c	E
+rollback revoke c	E
+rollback rlike c	E
+rollback rollback c	E
+rollback select c	E
+rollback separator c	E
+rollback sql_big_result c	E
+rollback sql_buffer_result c	E
+rollback sql_calc_found_rows c	E
+rollback sql_no_cache c	E
+rollback sql_small_result c	E
+rollback straight_join c	E
+rollback then c	E
+rollback true c	E
+rollback union c	E
+rollback unique c	E
+rollback using c	E
+rollback values c	E
+rollback when c	E
+rollback where c	E
+rollback with c	E
+rollback xor c	E
+select	E
+select ( c )	E
+select all c	E
+select alter c	E
+select and c	E
+select any c	E
+select as c	E
+select b	E
+select b , c	E
+select b . b	E
+select b . c	E
+select b as c	E
+select b as c , c	E
+select between c	E
+select binary c	E
+select c	E
+select c , b	E
+select c , c	E
+select c , c , c	E
+select c . b	E
+select c . c	E
+select c as b	E
+select c as c	E
+select c as c , c	E
+select c c	E
+select c f( * )	E
+select c f( c )	E
+select c f( c ) , c	E
+select c f( c ) as c	E
+select case c	E
+select charset c	E
+select create c	E
+select cross c	E
+select current_date c	E
+select current_time c	E
+select current_timestamp c	E
+select current_user c	E
+select distinct c	E
+select distinctrow c	E
+select drop c	E
+select else c	E
+select except c	E
+select f( c )	E
+select false c	E
+select fetch c	E
+select for c	E
+select force c	E
+select from c	E
+select grant c	E
+select having c	E
+select high_priority c	E
+select ignore c	E
+select in c	E
+select inner c	E
+select insert c	E
+select intersect c	E
+select interval c	E
+select into c	E
+select join c	E
+select key c	E
+select like c	E
+select localtime c	E
+select localtimestamp c	E
+select mod c	E
+select not c	E
+select null c	E
+select on c	E
+select or c	E
+select outer c	E
+select regexp c	E
+select returning c	E
+select revoke c	E
+select rlike c	E
+select rollback c	E
+select select c	E
+select separator c	E
+select sql_big_result c	E
+select sql_buffer_result c	E
+select sql_calc_found_rows c	E
+select sql_no_cache c	E
+select sql_small_result c	E
+select straight_join c	E
+select then c	E
+select true c	E
+select union c	E
+select unique c	E
+select using c	E
+select values c	E
+select when c	E
+select where c	E
+select with c	E
+select xor c	E
+separator	@0
+separator ( c )	@2
+separator all c	@0
+separator alter c	@0
+separator and c	@0
+separator any c	@0
+separator as c	@0
+separator b	E
+separator b , c	E
+separator b . b	E
+separator b . c	E
+separator b as c	E
+separator b as c , c	E
+separator between c	@0
+separator binary c	@0
+separator c	@0
+separator c , b	E
+separator c , c	@0
+separator c . b	E
+separator c . c	@0
+separator c as b	E
+separator c as c	@0
+separator c as c , c	@0
+separator c c	@0
+separator c f( * )	@0
+separator c f( c )	@0
+separator c f( c ) , c	@0
+separator c f( c ) as c	@0
+separator case c	@0
+separator charset c	@0
+separator create c	@0
+separator cross c	@0
+separator current_date c	@0
+separator current_time c	@0
+separator current_timestamp c	@0
+separator current_user c	@0
+separator distinct c	@0
+separator distinctrow c	@0
+separator drop c	@0
+separator else c	@0
+separator except c	@0
+separator f( c )	@2
+separator false c	@0
+separator fetch c	@0
+separator for c	@0
+separator force c	@0
+separator from c	@0
+separator grant c	@0
+separator having c	@0
+separator high_priority c	@0
+separator ignore c	@0
+separator in c	@0
+separator inner c	@0
+separator insert c	@0
+separator intersect c	@0
+separator interval c	@0
+separator into c	@0
+separator join c	@0
+separator key c	@0
+separator like c	@0
+separator localtime c	@0
+separator localtimestamp c	@0
+separator mod c	@0
+separator not c	@0
+separator null c	@0
+separator on c	@0
+separator or c	@0
+separator outer c	@0
+separator regexp c	@0
+separator returning c	@0
+separator revoke c	@0
+separator rlike c	@0
+separator rollback c	@0
+separator select c	@0
+separator separator c	@0
+separator sql_big_result c	@0
+separator sql_buffer_result c	@0
+separator sql_calc_found_rows c	@0
+separator sql_no_cache c	@0
+separator sql_small_result c	@0
+separator straight_join c	@0
+separator then c	@0
+separator true c	@0
+separator union c	@0
+separator unique c	@0
+separator using c	@0
+separator values c	@0
+separator when c	@0
+separator where c	@0
+separator with c	@0
+separator xor c	@0
+sql_big_result	@0
+sql_big_result ( c )	@2
+sql_big_result all c	@0
+sql_big_result alter c	@0
+sql_big_result and c	@0
+sql_big_result any c	@0
+sql_big_result as c	@0
+sql_big_result b	@1
+sql_big_result b , c	@1
+sql_big_result b . b	@1
+sql_big_result b . c	@1
+sql_big_result b as c	@1
+sql_big_result b as c , c	@1
+sql_big_result between c	@0
+sql_big_result binary c	@0
+sql_big_result c	@0
+sql_big_result c , b	@1
+sql_big_result c , c	@0
+sql_big_result c . b	@1
+sql_big_result c . c	@0
+sql_big_result c as b	@1
+sql_big_result c as c	@0
+sql_big_result c as c , c	@0
+sql_big_result c c	@0
+sql_big_result c f( * )	@0
+sql_big_result c f( c )	@0
+sql_big_result c f( c ) , c	@0
+sql_big_result c f( c ) as c	@0
+sql_big_result case c	@0
+sql_big_result charset c	@0
+sql_big_result create c	@0
+sql_big_result cross c	@0
+sql_big_result current_date c	@0
+sql_big_result current_time c	@0
+sql_big_result current_timestamp c	@0
+sql_big_result current_user c	@0
+sql_big_result distinct c	@0
+sql_big_result distinctrow c	@0
+sql_big_result drop c	@0
+sql_big_result else c	@0
+sql_big_result except c	@0
+sql_big_result f( c )	@2
+sql_big_result false c	@0
+sql_big_result fetch c	@0
+sql_big_result for c	@0
+sql_big_result force c	@0
+sql_big_result from c	@0
+sql_big_result grant c	@0
+sql_big_result having c	@0
+sql_big_result high_priority c	@0
+sql_big_result ignore c	@0
+sql_big_result in c	@0
+sql_big_result inner c	@0
+sql_big_result insert c	@0
+sql_big_result intersect c	@0
+sql_big_result interval c	@0
+sql_big_result into c	@0
+sql_big_result join c	@0
+sql_big_result key c	@0
+sql_big_result like c	@0
+sql_big_result localtime c	@0
+sql_big_result localtimestamp c	@0
+sql_big_result mod c	@0
+sql_big_result not c	@0
+sql_big_result null c	@0
+sql_big_result on c	@0
+sql_big_result or c	@0
+sql_big_result outer c	@0
+sql_big_result regexp c	@0
+sql_big_result returning c	@0
+sql_big_result revoke c	@0
+sql_big_result rlike c	@0
+sql_big_result rollback c	@0
+sql_big_result select c	@0
+sql_big_result separator c	@0
+sql_big_result sql_big_result c	@0
+sql_big_result sql_buffer_result c	@0
+sql_big_result sql_calc_found_rows c	@0
+sql_big_result sql_no_cache c	@0
+sql_big_result sql_small_result c	@0
+sql_big_result straight_join c	@0
+sql_big_result then c	@0
+sql_big_result true c	@0
+sql_big_result union c	@0
+sql_big_result unique c	@0
+sql_big_result using c	@0
+sql_big_result values c	@0
+sql_big_result when c	@0
+sql_big_result where c	@0
+sql_big_result with c	@0
+sql_big_result xor c	@0
+sql_buffer_result	@0
+sql_buffer_result ( c )	@2
+sql_buffer_result all c	@0
+sql_buffer_result alter c	@0
+sql_buffer_result and c	@0
+sql_buffer_result any c	@0
+sql_buffer_result as c	@0
+sql_buffer_result b	@1
+sql_buffer_result b , c	@1
+sql_buffer_result b . b	@1
+sql_buffer_result b . c	@1
+sql_buffer_result b as c	@1
+sql_buffer_result b as c , c	@1
+sql_buffer_result between c	@0
+sql_buffer_result binary c	@0
+sql_buffer_result c	@0
+sql_buffer_result c , b	@1
+sql_buffer_result c , c	@0
+sql_buffer_result c . b	@1
+sql_buffer_result c . c	@0
+sql_buffer_result c as b	@1
+sql_buffer_result c as c	@0
+sql_buffer_result c as c , c	@0
+sql_buffer_result c c	@0
+sql_buffer_result c f( * )	@0
+sql_buffer_result c f( c )	@0
+sql_buffer_result c f( c ) , c	@0
+sql_buffer_result c f( c ) as c	@0
+sql_buffer_result case c	@0
+sql_buffer_result charset c	@0
+sql_buffer_result create c	@0
+sql_buffer_result cross c	@0
+sql_buffer_result current_date c	@0
+sql_buffer_result current_time c	@0
+sql_buffer_result current_timestamp c	@0
+sql_buffer_result current_user c	@0
+sql_buffer_result distinct c	@0
+sql_buffer_result distinctrow c	@0
+sql_buffer_result drop c	@0
+sql_buffer_result else c	@0
+sql_buffer_result except c	@0
+sql_buffer_result f( c )	@2
+sql_buffer_result false c	@0
+sql_buffer_result fetch c	@0
+sql_buffer_result for c	@0
+sql_buffer_result force c	@0
+sql_buffer_result from c	@0
+sql_buffer_result grant c	@0
+sql_buffer_result having c	@0
+sql_buffer_result high_priority c	@0
+sql_buffer_result ignore c	@0
+sql_buffer_result in c	@0
+sql_buffer_result inner c	@0
+sql_buffer_result insert c	@0
+sql_buffer_result intersect c	@0
+sql_buffer_result interval c	@0
+sql_buffer_result into c	@0
+sql_buffer_result join c	@0
+sql_buffer_result key c	@0
+sql_buffer_result like c	@0
+sql_buffer_result localtime c	@0
+sql_buffer_result localtimestamp c	@0
+sql_buffer_result mod c	@0
+sql_buffer_result not c	@0
+sql_buffer_result null c	@0
+sql_buffer_result on c	@0
+sql_buffer_result or c	@0
+sql_buffer_result outer c	@0
+sql_buffer_result regexp c	@0
+sql_buffer_result returning c	@0
+sql_buffer_result revoke c	@0
+sql_buffer_result rlike c	@0
+sql_buffer_result rollback c	@0
+sql_buffer_result select c	@0
+sql_buffer_result separator c	@0
+sql_buffer_result sql_big_result c	@0
+sql_buffer_result sql_buffer_result c	@0
+sql_buffer_result sql_calc_found_rows c	@0
+sql_buffer_result sql_no_cache c	@0
+sql_buffer_result sql_small_result c	@0
+sql_buffer_result straight_join c	@0
+sql_buffer_result then c	@0
+sql_buffer_result true c	@0
+sql_buffer_result union c	@0
+sql_buffer_result unique c	@0
+sql_buffer_result using c	@0
+sql_buffer_result values c	@0
+sql_buffer_result when c	@0
+sql_buffer_result where c	@0
+sql_buffer_result with c	@0
+sql_buffer_result xor c	@0
+sql_calc_found_rows	@0
+sql_calc_found_rows ( c )	@2
+sql_calc_found_rows all c	@0
+sql_calc_found_rows alter c	@0
+sql_calc_found_rows and c	@0
+sql_calc_found_rows any c	@0
+sql_calc_found_rows as c	@0
+sql_calc_found_rows b	@1
+sql_calc_found_rows b , c	@1
+sql_calc_found_rows b . b	@1
+sql_calc_found_rows b . c	@1
+sql_calc_found_rows b as c	@1
+sql_calc_found_rows b as c , c	@1
+sql_calc_found_rows between c	@0
+sql_calc_found_rows binary c	@0
+sql_calc_found_rows c	@0
+sql_calc_found_rows c , b	@1
+sql_calc_found_rows c , c	@0
+sql_calc_found_rows c . b	@1
+sql_calc_found_rows c . c	@0
+sql_calc_found_rows c as b	@1
+sql_calc_found_rows c as c	@0
+sql_calc_found_rows c as c , c	@0
+sql_calc_found_rows c c	@0
+sql_calc_found_rows c f( * )	@0
+sql_calc_found_rows c f( c )	@0
+sql_calc_found_rows c f( c ) , c	@0
+sql_calc_found_rows c f( c ) as c	@0
+sql_calc_found_rows case c	@0
+sql_calc_found_rows charset c	@0
+sql_calc_found_rows create c	@0
+sql_calc_found_rows cross c	@0
+sql_calc_found_rows current_date c	@0
+sql_calc_found_rows current_time c	@0
+sql_calc_found_rows current_timestamp c	@0
+sql_calc_found_rows current_user c	@0
+sql_calc_found_rows distinct c	@0
+sql_calc_found_rows distinctrow c	@0
+sql_calc_found_rows drop c	@0
+sql_calc_found_rows else c	@0
+sql_calc_found_rows except c	@0
+sql_calc_found_rows f( c )	@2
+sql_calc_found_rows false c	@0
+sql_calc_found_rows fetch c	@0
+sql_calc_found_rows for c	@0
+sql_calc_found_rows force c	@0
+sql_calc_found_rows from c	@0
+sql_calc_found_rows grant c	@0
+sql_calc_found_rows having c	@0
+sql_calc_found_rows high_priority c	@0
+sql_calc_found_rows ignore c	@0
+sql_calc_found_rows in c	@0
+sql_calc_found_rows inner c	@0
+sql_calc_found_rows insert c	@0
+sql_calc_found_rows intersect c	@0
+sql_calc_found_rows interval c	@0
+sql_calc_found_rows into c	@0
+sql_calc_found_rows join c	@0
+sql_calc_found_rows key c	@0
+sql_calc_found_rows like c	@0
+sql_calc_found_rows localtime c	@0
+sql_calc_found_rows localtimestamp c	@0
+sql_calc_found_rows mod c	@0
+sql_calc_found_rows not c	@0
+sql_calc_found_rows null c	@0
+sql_calc_found_rows on c	@0
+sql_calc_found_rows or c	@0
+sql_calc_found_rows outer c	@0
+sql_calc_found_rows regexp c	@0
+sql_calc_found_rows returning c	@0
+sql_calc_found_rows revoke c	@0
+sql_calc_found_rows rlike c	@0
+sql_calc_found_rows rollback c	@0
+sql_calc_found_rows select c	@0
+sql_calc_found_rows separator c	@0
+sql_calc_found_rows sql_big_result c	@0
+sql_calc_found_rows sql_buffer_result c	@0
+sql_calc_found_rows sql_calc_found_rows c	@0
+sql_calc_found_rows sql_no_cache c	@0
+sql_calc_found_rows sql_small_result c	@0
+sql_calc_found_rows straight_join c	@0
+sql_calc_found_rows then c	@0
+sql_calc_found_rows true c	@0
+sql_calc_found_rows union c	@0
+sql_calc_found_rows unique c	@0
+sql_calc_found_rows using c	@0
+sql_calc_found_rows values c	@0
+sql_calc_found_rows when c	@0
+sql_calc_found_rows where c	@0
+sql_calc_found_rows with c	@0
+sql_calc_found_rows xor c	@0
+sql_no_cache	@0
+sql_no_cache ( c )	@2
+sql_no_cache all c	@0
+sql_no_cache alter c	@0
+sql_no_cache and c	@0
+sql_no_cache any c	@0
+sql_no_cache as c	@0
+sql_no_cache b	@1
+sql_no_cache b , c	@1
+sql_no_cache b . b	@1
+sql_no_cache b . c	@1
+sql_no_cache b as c	@1
+sql_no_cache b as c , c	@1
+sql_no_cache between c	@0
+sql_no_cache binary c	@0
+sql_no_cache c	@0
+sql_no_cache c , b	@1
+sql_no_cache c , c	@0
+sql_no_cache c . b	@1
+sql_no_cache c . c	@0
+sql_no_cache c as b	@1
+sql_no_cache c as c	@0
+sql_no_cache c as c , c	@0
+sql_no_cache c c	@0
+sql_no_cache c f( * )	@0
+sql_no_cache c f( c )	@0
+sql_no_cache c f( c ) , c	@0
+sql_no_cache c f( c ) as c	@0
+sql_no_cache case c	@0
+sql_no_cache charset c	@0
+sql_no_cache create c	@0
+sql_no_cache cross c	@0
+sql_no_cache current_date c	@0
+sql_no_cache current_time c	@0
+sql_no_cache current_timestamp c	@0
+sql_no_cache current_user c	@0
+sql_no_cache distinct c	@0
+sql_no_cache distinctrow c	@0
+sql_no_cache drop c	@0
+sql_no_cache else c	@0
+sql_no_cache except c	@0
+sql_no_cache f( c )	@2
+sql_no_cache false c	@0
+sql_no_cache fetch c	@0
+sql_no_cache for c	@0
+sql_no_cache force c	@0
+sql_no_cache from c	@0
+sql_no_cache grant c	@0
+sql_no_cache having c	@0
+sql_no_cache high_priority c	@0
+sql_no_cache ignore c	@0
+sql_no_cache in c	@0
+sql_no_cache inner c	@0
+sql_no_cache insert c	@0
+sql_no_cache intersect c	@0
+sql_no_cache interval c	@0
+sql_no_cache into c	@0
+sql_no_cache join c	@0
+sql_no_cache key c	@0
+sql_no_cache like c	@0
+sql_no_cache localtime c	@0
+sql_no_cache localtimestamp c	@0
+sql_no_cache mod c	@0
+sql_no_cache not c	@0
+sql_no_cache null c	@0
+sql_no_cache on c	@0
+sql_no_cache or c	@0
+sql_no_cache outer c	@0
+sql_no_cache regexp c	@0
+sql_no_cache returning c	@0
+sql_no_cache revoke c	@0
+sql_no_cache rlike c	@0
+sql_no_cache rollback c	@0
+sql_no_cache select c	@0
+sql_no_cache separator c	@0
+sql_no_cache sql_big_result c	@0
+sql_no_cache sql_buffer_result c	@0
+sql_no_cache sql_calc_found_rows c	@0
+sql_no_cache sql_no_cache c	@0
+sql_no_cache sql_small_result c	@0
+sql_no_cache straight_join c	@0
+sql_no_cache then c	@0
+sql_no_cache true c	@0
+sql_no_cache union c	@0
+sql_no_cache unique c	@0
+sql_no_cache using c	@0
+sql_no_cache values c	@0
+sql_no_cache when c	@0
+sql_no_cache where c	@0
+sql_no_cache with c	@0
+sql_no_cache xor c	@0
+sql_small_result	@0
+sql_small_result ( c )	@2
+sql_small_result all c	@0
+sql_small_result alter c	@0
+sql_small_result and c	@0
+sql_small_result any c	@0
+sql_small_result as c	@0
+sql_small_result b	@1
+sql_small_result b , c	@1
+sql_small_result b . b	@1
+sql_small_result b . c	@1
+sql_small_result b as c	@1
+sql_small_result b as c , c	@1
+sql_small_result between c	@0
+sql_small_result binary c	@0
+sql_small_result c	@0
+sql_small_result c , b	@1
+sql_small_result c , c	@0
+sql_small_result c . b	@1
+sql_small_result c . c	@0
+sql_small_result c as b	@1
+sql_small_result c as c	@0
+sql_small_result c as c , c	@0
+sql_small_result c c	@0
+sql_small_result c f( * )	@0
+sql_small_result c f( c )	@0
+sql_small_result c f( c ) , c	@0
+sql_small_result c f( c ) as c	@0
+sql_small_result case c	@0
+sql_small_result charset c	@0
+sql_small_result create c	@0
+sql_small_result cross c	@0
+sql_small_result current_date c	@0
+sql_small_result current_time c	@0
+sql_small_result current_timestamp c	@0
+sql_small_result current_user c	@0
+sql_small_result distinct c	@0
+sql_small_result distinctrow c	@0
+sql_small_result drop c	@0
+sql_small_result else c	@0
+sql_small_result except c	@0
+sql_small_result f( c )	@2
+sql_small_result false c	@0
+sql_small_result fetch c	@0
+sql_small_result for c	@0
+sql_small_result force c	@0
+sql_small_result from c	@0
+sql_small_result grant c	@0
+sql_small_result having c	@0
+sql_small_result high_priority c	@0
+sql_small_result ignore c	@0
+sql_small_result in c	@0
+sql_small_result inner c	@0
+sql_small_result insert c	@0
+sql_small_result intersect c	@0
+sql_small_result interval c	@0
+sql_small_result into c	@0
+sql_small_result join c	@0
+sql_small_result key c	@0
+sql_small_result like c	@0
+sql_small_result localtime c	@0
+sql_small_result localtimestamp c	@0
+sql_small_result mod c	@0
+sql_small_result not c	@0
+sql_small_result null c	@0
+sql_small_result on c	@0
+sql_small_result or c	@0
+sql_small_result outer c	@0
+sql_small_result regexp c	@0
+sql_small_result returning c	@0
+sql_small_result revoke c	@0
+sql_small_result rlike c	@0
+sql_small_result rollback c	@0
+sql_small_result select c	@0
+sql_small_result separator c	@0
+sql_small_result sql_big_result c	@0
+sql_small_result sql_buffer_result c	@0
+sql_small_result sql_calc_found_rows c	@0
+sql_small_result sql_no_cache c	@0
+sql_small_result sql_small_result c	@0
+sql_small_result straight_join c	@0
+sql_small_result then c	@0
+sql_small_result true c	@0
+sql_small_result union c	@0
+sql_small_result unique c	@0
+sql_small_result using c	@0
+sql_small_result values c	@0
+sql_small_result when c	@0
+sql_small_result where c	@0
+sql_small_result with c	@0
+sql_small_result xor c	@0
+straight_join	A
+straight_join ( c )	A
+straight_join all c	A
+straight_join alter c	A
+straight_join and c	A
+straight_join any c	A
+straight_join as c	A
+straight_join b	@1
+straight_join b , c	@1
+straight_join b . b	@1
+straight_join b . c	@1
+straight_join b as c	@1
+straight_join b as c , c	@1
+straight_join between c	A
+straight_join binary c	A
+straight_join c	A
+straight_join c , b	@1
+straight_join c , c	A
+straight_join c , c , c	A
+straight_join c . b	@1
+straight_join c . c	A
+straight_join c as b	@1
+straight_join c as c	A
+straight_join c as c , c	A
+straight_join c c	A
+straight_join c f( * )	A
+straight_join c f( c )	A
+straight_join c f( c ) , c	A
+straight_join c f( c ) as c	A
+straight_join case c	A
+straight_join charset c	A
+straight_join create c	A
+straight_join cross c	A
+straight_join current_date c	A
+straight_join current_time c	A
+straight_join current_timestamp c	A
+straight_join current_user c	A
+straight_join distinct c	A
+straight_join distinctrow c	A
+straight_join drop c	A
+straight_join else c	A
+straight_join except c	A
+straight_join f( c )	A
+straight_join false c	A
+straight_join fetch c	A
+straight_join for c	A
+straight_join force c	A
+straight_join from c	A
+straight_join grant c	A
+straight_join having c	A
+straight_join high_priority c	A
+straight_join ignore c	A
+straight_join in c	A
+straight_join inner c	A
+straight_join insert c	A
+straight_join intersect c	A
+straight_join interval c	A
+straight_join into c	A
+straight_join join c	A
+straight_join key c	A
+straight_join like c	A
+straight_join localtime c	A
+straight_join localtimestamp c	A
+straight_join mod c	A
+straight_join not c	A
+straight_join null c	A
+straight_join on c	A
+straight_join or c	A
+straight_join outer c	A
+straight_join regexp c	A
+straight_join returning c	A
+straight_join revoke c	A
+straight_join rlike c	A
+straight_join rollback c	A
+straight_join select c	A
+straight_join separator c	A
+straight_join sql_big_result c	A
+straight_join sql_buffer_result c	A
+straight_join sql_calc_found_rows c	A
+straight_join sql_no_cache c	A
+straight_join sql_small_result c	A
+straight_join straight_join c	A
+straight_join then c	A
+straight_join true c	A
+straight_join union c	A
+straight_join unique c	A
+straight_join using c	A
+straight_join values c	A
+straight_join when c	A
+straight_join where c	A
+straight_join with c	A
+straight_join xor c	A
+then	E
+then ( c )	E
+then all c	E
+then alter c	E
+then and c	E
+then any c	E
+then as c	E
+then b	E
+then b , c	E
+then b . b	E
+then b . c	E
+then b as c	E
+then b as c , c	E
+then between c	E
+then binary c	E
+then c	E
+then c , b	E
+then c , c	E
+then c . b	E
+then c . c	E
+then c as b	E
+then c as c	E
+then c as c , c	E
+then c c	E
+then c f( * )	E
+then c f( c )	E
+then c f( c ) , c	E
+then c f( c ) as c	E
+then case c	E
+then charset c	E
+then create c	E
+then cross c	E
+then current_date c	E
+then current_time c	E
+then current_timestamp c	E
+then current_user c	E
+then distinct c	E
+then distinctrow c	E
+then drop c	E
+then else c	E
+then except c	E
+then f( c )	E
+then false c	E
+then fetch c	E
+then for c	E
+then force c	E
+then from c	E
+then grant c	E
+then having c	E
+then high_priority c	E
+then ignore c	E
+then in c	E
+then inner c	E
+then insert c	E
+then intersect c	E
+then interval c	E
+then into c	E
+then join c	E
+then key c	E
+then like c	E
+then localtime c	E
+then localtimestamp c	E
+then mod c	E
+then not c	E
+then null c	E
+then on c	E
+then or c	E
+then outer c	E
+then regexp c	E
+then returning c	E
+then revoke c	E
+then rlike c	E
+then rollback c	E
+then select c	E
+then separator c	E
+then sql_big_result c	E
+then sql_buffer_result c	E
+then sql_calc_found_rows c	E
+then sql_no_cache c	E
+then sql_small_result c	E
+then straight_join c	E
+then then c	E
+then true c	E
+then union c	E
+then unique c	E
+then using c	E
+then values c	E
+then when c	E
+then where c	E
+then with c	E
+then xor c	E
+true	E
+true ( c )	E
+true all c	E
+true alter c	E
+true and c	@2
+true any c	E
+true as c	E
+true b	E
+true b , c	@3
+true b . b	E
+true b . c	E
+true b as c	E
+true b as c , c	E
+true between c	@2
+true binary c	E
+true c	E
+true c , b	@3
+true c , c	@3
+true c , c , c	@3
+true c . b	E
+true c . c	E
+true c as b	E
+true c as c	E
+true c as c , c	E
+true c c	E
+true c f( * )	E
+true c f( c )	E
+true c f( c ) , c	E
+true c f( c ) as c	E
+true case c	E
+true charset c	E
+true create c	E
+true cross c	E
+true current_date c	E
+true current_time c	E
+true current_timestamp c	E
+true current_user c	E
+true distinct c	E
+true distinctrow c	E
+true drop c	E
+true else c	E
+true except c	E
+true f( c )	E
+true false c	E
+true fetch c	E
+true for c	E
+true force c	E
+true from c	E
+true grant c	E
+true having c	@2
+true high_priority c	E
+true ignore c	E
+true in c	@2
+true inner c	E
+true insert c	E
+true intersect c	E
+true interval c	E
+true into c	E
+true join c	E
+true key c	E
+true like c	@2
+true localtime c	E
+true localtimestamp c	E
+true mod c	E
+true not c	E
+true null c	E
+true on c	E
+true or c	@2
+true outer c	E
+true regexp c	@2
+true returning c	E
+true revoke c	E
+true rlike c	@2
+true rollback c	E
+true select c	E
+true separator c	E
+true sql_big_result c	E
+true sql_buffer_result c	E
+true sql_calc_found_rows c	E
+true sql_no_cache c	E
+true sql_small_result c	E
+true straight_join c	E
+true then c	E
+true true c	E
+true union c	E
+true unique c	E
+true using c	E
+true values c	E
+true when c	E
+true where c	@2
+true with c	E
+true xor c	E
+union	*
+union ( c )	@2
+union all c	E
+union alter c	E
+union and c	E
+union any c	E
+union as c	E
+union b	E
+union b , c	E
+union b . b	E
+union b . c	E
+union b as c	E
+union b as c , c	E
+union between c	E
+union binary c	E
+union c	E
+union c , b	E
+union c , c	E
+union c . b	E
+union c . c	E
+union c as b	E
+union c as c	E
+union c as c , c	E
+union c c	E
+union c f( * )	E
+union c f( c )	E
+union c f( c ) , c	E
+union c f( c ) as c	E
+union case c	E
+union charset c	E
+union create c	E
+union cross c	E
+union current_date c	E
+union current_time c	E
+union current_timestamp c	E
+union current_user c	E
+union distinct c	E
+union distinctrow c	E
+union drop c	E
+union else c	E
+union except c	E
+union f( c )	@2
+union false c	E
+union fetch c	E
+union for c	E
+union force c	E
+union from c	*
+union grant c	E
+union having c	@2
+union high_priority c	E
+union ignore c	E
+union in c	E
+union inner c	E
+union insert c	E
+union intersect c	E
+union interval c	E
+union into c	E
+union join c	E
+union key c	E
+union like c	E
+union localtime c	E
+union localtimestamp c	E
+union mod c	E
+union not c	E
+union null c	E
+union on c	E
+union or c	E
+union outer c	E
+union regexp c	E
+union returning c	E
+union revoke c	E
+union rlike c	E
+union rollback c	E
+union select c	@2
+union separator c	E
+union sql_big_result c	E
+union sql_buffer_result c	E
+union sql_calc_found_rows c	E
+union sql_no_cache c	E
+union sql_small_result c	E
+union straight_join c	E
+union then c	E
+union true c	E
+union union c	E
+union unique c	E
+union using c	E
+union values c	*
+union when c	E
+union where c	@2
+union with c	*
+union xor c	E
+unique	E
+unique ( c )	@2
+unique all c	@1
+unique alter c	E
+unique and c	@2
+unique any c	@2
+unique as c	@2
+unique b	@0
+unique b , c	@0
+unique b . b	@0
+unique b . c	@0
+unique b as c	@0
+unique b as c , c	@0
+unique between c	@2
+unique binary c	@1
+unique c	@1
+unique c , b	@0
+unique c , c	@1
+unique c , c , c	@1
+unique c . b	@0
+unique c . c	@1
+unique c as b	@0
+unique c as c	@1
+unique c as c , c	@1
+unique c c	@1
+unique c f( * )	E
+unique c f( c )	@3
+unique c f( c ) , c	@3
+unique c f( c ) as c	@3
+unique case c	@2
+unique charset c	@1
+unique create c	E
+unique cross c	E
+unique current_date c	E
+unique current_time c	E
+unique current_timestamp c	E
+unique current_user c	E
+unique distinct c	E
+unique distinctrow c	@1
+unique drop c	E
+unique else c	E
+unique except c	E
+unique f( c )	@0
+unique false c	E
+unique fetch c	E
+unique for c	E
+unique force c	@1
+unique from c	E
+unique grant c	E
+unique having c	@2
+unique high_priority c	@1
+unique ignore c	@1
+unique in c	@2
+unique inner c	E
+unique insert c	E
+unique intersect c	E
+unique interval c	@1
+unique into c	E
+unique join c	E
+unique key c	@1
+unique like c	@2
+unique localtime c	@1
+unique localtimestamp c	E
+unique mod c	@1
+unique not c	@2
+unique null c	E
+unique on c	@2
+unique or c	@2
+unique outer c	E
+unique regexp c	@2
+unique returning c	E
+unique revoke c	E
+unique rlike c	@2
+unique rollback c	E
+unique select c	E
+unique separator c	@1
+unique sql_big_result c	@1
+unique sql_buffer_result c	@1
+unique sql_calc_found_rows c	@1
+unique sql_no_cache c	@1
+unique sql_small_result c	@1
+unique straight_join c	@1
+unique then c	E
+unique true c	E
+unique union c	E
+unique unique c	@0
+unique using c	E
+unique values c	E
+unique when c	E
+unique where c	@2
+unique with c	E
+unique xor c	E
+using	E
+using ( c )	E
+using all c	E
+using alter c	E
+using and c	E
+using any c	E
+using as c	E
+using b	E
+using b , c	E
+using b . b	E
+using b . c	E
+using b as c	E
+using b as c , c	E
+using between c	E
+using binary c	E
+using c	E
+using c , b	E
+using c , c	E
+using c . b	E
+using c . c	E
+using c as b	E
+using c as c	E
+using c as c , c	E
+using c c	E
+using c f( * )	E
+using c f( c )	E
+using c f( c ) , c	E
+using c f( c ) as c	E
+using case c	E
+using charset c	E
+using create c	E
+using cross c	E
+using current_date c	E
+using current_time c	E
+using current_timestamp c	E
+using current_user c	E
+using distinct c	E
+using distinctrow c	E
+using drop c	E
+using else c	E
+using except c	E
+using f( c )	E
+using false c	E
+using fetch c	E
+using for c	E
+using force c	E
+using from c	E
+using grant c	E
+using having c	E
+using high_priority c	E
+using ignore c	E
+using in c	E
+using inner c	E
+using insert c	E
+using intersect c	E
+using interval c	E
+using into c	E
+using join c	E
+using key c	E
+using like c	E
+using localtime c	E
+using localtimestamp c	E
+using mod c	E
+using not c	E
+using null c	E
+using on c	E
+using or c	E
+using outer c	E
+using regexp c	E
+using returning c	E
+using revoke c	E
+using rlike c	E
+using rollback c	E
+using select c	E
+using separator c	E
+using sql_big_result c	E
+using sql_buffer_result c	E
+using sql_calc_found_rows c	E
+using sql_no_cache c	E
+using sql_small_result c	E
+using straight_join c	E
+using then c	E
+using true c	E
+using union c	E
+using unique c	E
+using using c	E
+using values c	E
+using when c	E
+using where c	E
+using with c	E
+using xor c	E
+values	@0
+values ( c )	E
+values all c	@0
+values alter c	@0
+values and c	@0
+values any c	@0
+values as c	@0
+values b	E
+values b , c	E
+values b . b	E
+values b . c	E
+values b as c	E
+values b as c , c	E
+values between c	@0
+values binary c	@0
+values c	@0
+values c , b	E
+values c , c	@0
+values c . b	E
+values c . c	@0
+values c as b	E
+values c as c	@0
+values c as c , c	@0
+values c c	@0
+values c f( * )	@0
+values c f( c )	@0
+values c f( c ) , c	@0
+values c f( c ) as c	@0
+values case c	@0
+values charset c	@0
+values create c	@0
+values cross c	@0
+values current_date c	@0
+values current_time c	@0
+values current_timestamp c	@0
+values current_user c	@0
+values distinct c	@0
+values distinctrow c	@0
+values drop c	@0
+values else c	@0
+values except c	@0
+values f( c )	E
+values false c	@0
+values fetch c	@0
+values for c	@0
+values force c	@0
+values from c	@0
+values grant c	@0
+values having c	@0
+values high_priority c	@0
+values ignore c	@0
+values in c	@0
+values inner c	@0
+values insert c	@0
+values intersect c	@0
+values interval c	@0
+values into c	@0
+values join c	@0
+values key c	@0
+values like c	@0
+values localtime c	@0
+values localtimestamp c	@0
+values mod c	@0
+values not c	@0
+values null c	@0
+values on c	@0
+values or c	@0
+values outer c	@0
+values regexp c	@0
+values returning c	@0
+values revoke c	@0
+values rlike c	@0
+values rollback c	@0
+values select c	@0
+values separator c	@0
+values sql_big_result c	@0
+values sql_buffer_result c	@0
+values sql_calc_found_rows c	@0
+values sql_no_cache c	@0
+values sql_small_result c	@0
+values straight_join c	@0
+values then c	@0
+values true c	@0
+values union c	@0
+values unique c	@0
+values using c	@0
+values values c	@0
+values when c	@0
+values where c	@0
+values with c	@0
+values xor c	@0
+when	E
+when ( c )	E
+when all c	E
+when alter c	E
+when and c	E
+when any c	E
+when as c	E
+when b	E
+when b , c	E
+when b . b	E
+when b . c	E
+when b as c	E
+when b as c , c	E
+when between c	E
+when binary c	E
+when c	E
+when c , b	E
+when c , c	E
+when c . b	E
+when c . c	E
+when c as b	E
+when c as c	E
+when c as c , c	E
+when c c	E
+when c f( * )	E
+when c f( c )	E
+when c f( c ) , c	E
+when c f( c ) as c	E
+when case c	E
+when charset c	E
+when create c	E
+when cross c	E
+when current_date c	E
+when current_time c	E
+when current_timestamp c	E
+when current_user c	E
+when distinct c	E
+when distinctrow c	E
+when drop c	E
+when else c	E
+when except c	E
+when f( c )	E
+when false c	E
+when fetch c	E
+when for c	E
+when force c	E
+when from c	E
+when grant c	E
+when having c	E
+when high_priority c	E
+when ignore c	E
+when in c	E
+when inner c	E
+when insert c	E
+when intersect c	E
+when interval c	E
+when into c	E
+when join c	E
+when key c	E
+when like c	E
+when localtime c	E
+when localtimestamp c	E
+when mod c	E
+when not c	E
+when null c	E
+when on c	E
+when or c	E
+when outer c	E
+when regexp c	E
+when returning c	E
+when revoke c	E
+when rlike c	E
+when rollback c	E
+when select c	E
+when separator c	E
+when sql_big_result c	E
+when sql_buffer_result c	E
+when sql_calc_found_rows c	E
+when sql_no_cache c	E
+when sql_small_result c	E
+when straight_join c	E
+when then c	E
+when true c	E
+when union c	E
+when unique c	E
+when using c	E
+when values c	E
+when when c	E
+when where c	E
+when with c	E
+when xor c	E
+where	E
+where ( c )	@2
+where all c	@1
+where alter c	E
+where and c	@2
+where any c	@2
+where as c	E
+where b	@1
+where b , c	@1
+where b . b	@1
+where b . c	@1
+where b as c	@1
+where b as c , c	@1
+where between c	@2
+where binary c	@1
+where c	@1
+where c , b	@1
+where c , c	@1
+where c , c , c	@1
+where c . b	@1
+where c . c	@1
+where c as b	@1
+where c as c	@1
+where c as c , c	@1
+where c c	@1
+where c f( * )	E
+where c f( c )	@3
+where c f( c ) , c	@3
+where c f( c ) as c	@3
+where case c	@2
+where charset c	@1
+where create c	E
+where cross c	E
+where current_date c	E
+where current_time c	E
+where current_timestamp c	E
+where current_user c	E
+where distinct c	E
+where distinctrow c	@1
+where drop c	E
+where else c	E
+where except c	E
+where f( c )	@2
+where false c	E
+where fetch c	E
+where for c	E
+where force c	@1
+where from c	E
+where grant c	E
+where having c	@2
+where high_priority c	@1
+where ignore c	@1
+where in c	@2
+where inner c	E
+where insert c	E
+where intersect c	E
+where interval c	@1
+where into c	E
+where join c	E
+where key c	@1
+where like c	@2
+where localtime c	E
+where localtimestamp c	E
+where mod c	@1
+where not c	@2
+where null c	E
+where on c	E
+where or c	@2
+where outer c	E
+where regexp c	@2
+where returning c	E
+where revoke c	E
+where rlike c	@2
+where rollback c	E
+where select c	E
+where separator c	@1
+where sql_big_result c	@1
+where sql_buffer_result c	@1
+where sql_calc_found_rows c	@1
+where sql_no_cache c	@1
+where sql_small_result c	@1
+where straight_join c	E
+where then c	E
+where true c	E
+where union c	E
+where unique c	@1
+where using c	E
+where values c	@1
+where when c	E
+where where c	@2
+where with c	E
+where xor c	E
+with	E
+with ( c )	E
+with all c	E
+with alter c	E
+with and c	E
+with any c	E
+with as c	E
+with b	E
+with b , c	E
+with b . b	E
+with b . c	E
+with b as c	E
+with b as c , c	E
+with between c	E
+with binary c	E
+with c	E
+with c , b	E
+with c , c	E
+with c . b	E
+with c . c	E
+with c as b	E
+with c as c	E
+with c as c , c	E
+with c c	E
+with c f( * )	E
+with c f( c )	E
+with c f( c ) , c	E
+with c f( c ) as c	E
+with case c	E
+with charset c	E
+with create c	E
+with cross c	E
+with current_date c	E
+with current_time c	E
+with current_timestamp c	E
+with current_user c	E
+with distinct c	E
+with distinctrow c	E
+with drop c	E
+with else c	E
+with except c	E
+with f( c )	E
+with false c	E
+with fetch c	E
+with for c	E
+with force c	E
+with from c	E
+with grant c	E
+with having c	E
+with high_priority c	E
+with ignore c	E
+with in c	E
+with inner c	E
+with insert c	E
+with intersect c	E
+with interval c	E
+with into c	E
+with join c	E
+with key c	E
+with like c	E
+with localtime c	E
+with localtimestamp c	E
+with mod c	E
+with not c	E
+with null c	E
+with on c	E
+with or c	E
+with outer c	E
+with regexp c	E
+with returning c	E
+with revoke c	E
+with rlike c	E
+with rollback c	E
+with select c	E
+with separator c	E
+with sql_big_result c	E
+with sql_buffer_result c	E
+with sql_calc_found_rows c	E
+with sql_no_cache c	E
+with sql_small_result c	E
+with straight_join c	E
+with then c	E
+with true c	E
+with union c	E
+with unique c	E
+with using c	E
+with values c	E
+with when c	E
+with where c	E
+with with c	E
+with xor c	E
+xor	E
+xor ( c )	@2
+xor all c	E
+xor alter c	E
+xor and c	E
+xor any c	E
+xor as c	E
+xor b	@1
+xor b , c	@1
+xor b . b	@1
+xor b . c	@1
+xor b as c	@1
+xor b as c , c	@1
+xor between c	E
+xor binary c	E
+xor c	E
+xor c , b	@1
+xor c , c	E
+xor c , c , c	E
+xor c . b	@1
+xor c . c	E
+xor c as b	@1
+xor c as c	E
+xor c as c , c	E
+xor c c	E
+xor c f( * )	E
+xor c f( c )	E
+xor c f( c ) , c	E
+xor c f( c ) as c	E
+xor case c	E
+xor charset c	E
+xor create c	E
+xor cross c	E
+xor current_date c	E
+xor current_time c	E
+xor current_timestamp c	E
+xor current_user c	E
+xor distinct c	E
+xor distinctrow c	E
+xor drop c	E
+xor else c	E
+xor except c	E
+xor f( c )	@2
+xor false c	E
+xor fetch c	E
+xor for c	E
+xor force c	E
+xor from c	E
+xor grant c	E
+xor having c	E
+xor high_priority c	E
+xor ignore c	E
+xor in c	E
+xor inner c	E
+xor insert c	E
+xor intersect c	E
+xor interval c	E
+xor into c	E
+xor join c	E
+xor key c	E
+xor like c	E
+xor localtime c	E
+xor localtimestamp c	E
+xor mod c	E
+xor not c	E
+xor null c	E
+xor on c	E
+xor or c	E
+xor outer c	E
+xor regexp c	E
+xor returning c	E
+xor revoke c	E
+xor rlike c	E
+xor rollback c	E
+xor select c	E
+xor separator c	E
+xor sql_big_result c	E
+xor sql_buffer_result c	E
+xor sql_calc_found_rows c	E
+xor sql_no_cache c	E
+xor sql_small_result c	E
+xor straight_join c	E
+xor then c	E
+xor true c	E
+xor union c	E
+xor unique c	E
+xor using c	E
+xor values c	E
+xor when c	E
+xor where c	E
+xor with c	E
+xor xor c	E
