@@ -118,6 +118,21 @@ fn depth_reaches(root: roxmltree::Node<'_, '_>, limit: usize) -> bool {
     false
 }
 
+/// Deklarasi namespace yang ditolak expat (`ElementTree.fromstring` -> `ParseError`) tetapi diterima roxmltree
+/// (review G2 A-4): pembatalan prefix `xmlns:a=""` (hanya sah di Namespaces in XML 1.1) dan deklarasi prefix
+/// `xmlns`. `xmlns=""` (namespace bawaan dikosongkan) sah di keduanya. Iteratif (`descendants`), tanpa posisi
+/// baris/kolom expat (pesan hanya masuk log SessionBootFailed).
+fn expat_namespace_error(doc: &roxmltree::Document<'_>) -> Option<&'static str> {
+    doc.descendants()
+        .filter(roxmltree::Node::is_element)
+        .flat_map(|n| n.namespaces())
+        .find_map(|ns| match ns.name() {
+            Some("xmlns") => Some("reserved prefix (xmlns) must not be declared or undeclared"),
+            Some(_) if ns.uri().is_empty() => Some("must not undeclare prefix"),
+            _ => None,
+        })
+}
+
 /// Byte ke-`i` dari `s` (0 bila lewat ujung).
 fn byte_at(s: &[u8], i: usize) -> u8 {
     s.get(i).copied().unwrap_or(0)
@@ -208,6 +223,9 @@ pub fn to_symbol(icon_name: &str, svg: &str) -> Result<String, SymbolError> {
     };
     let doc = roxmltree::Document::parse_with_options(svg, options)
         .map_err(|e| SymbolError::Parse(e.to_string()))?;
+    if let Some(e) = expat_namespace_error(&doc) {
+        return Err(SymbolError::Parse(e.into()));
+    }
     let root = doc.root_element();
     // `ElementTree.tostring` -> `_serialize_xml` rekursif: pohon terlalu dalam -> `RecursionError` (sesudah parse,
     // sebelum serialisasi, seperti urutan upstream).
