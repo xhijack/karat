@@ -1,0 +1,72 @@
+# FR-DESK-5 (S8 W1): jalur translated_doctype frappe/desk/search.py:search_widget -> page_translated (filter_translated
+# re.IGNORECASE Python 3.14: İ/ı setara i/I; teks _(value) nama negara CLDR en), relevance_sorter dengan _(name),
+# build_for_autosuggest (label _()), query kustom atas DocType translated, dan client.py:validate_link_and_fetch
+# (txt=_(docname) bila ada query) sebagai user_limited. Country, Role: translated_doctype.
+name: read/search/search_link_translated
+as: user_limited@example.com
+milestone: M4
+headers:
+  Accept: application/json
+steps:
+  - name: Country İ cocok i, label dan urutan nama CLDR
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { doctype: Country, txt: İsl, page_length: 6 }
+    expect_same: [status, headers.cache-control, body]
+
+  - name: Country ı cocok I dengan start
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { doctype: Country, txt: ıSL, start: 3, page_length: 4 }
+    expect_same: [status, body]
+
+  - name: Country hanya cocok lewat _(value)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { doctype: Country, txt: british }
+    expect_same: [status, body]
+
+  - name: Country tanpa txt diurutkan _(name)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { doctype: Country, txt: "", start: 20, page_length: 8 }
+    expect_same: [status, body]
+
+  - name: Country non-ASCII
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { doctype: Country, txt: CURAÇ }
+    expect_same: [status, body]
+
+  - name: search_widget as_dict Country
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_widget
+      query: { doctype: Country, txt: Virgin, as_dict: 1 }
+    expect_same: [status, body]
+
+  - name: query kustom atas DocType translated
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { doctype: Role, txt: PERM, query: frappe.core.doctype.user.user.user_query }
+    expect_same: [status, body]
+
+  - name: validate_link Country nama asli
+    request:
+      method: GET
+      path: /api/method/frappe.client.validate_link_and_fetch
+      query: { doctype: Country, docname: "Virgin Islands, British" }
+    expect_same: [status, headers.cache-control, body]
+
+  - name: validate_link Country dengan query memakai _(docname)
+    request:
+      method: GET
+      path: /api/method/frappe.client.validate_link_and_fetch
+      query: { doctype: Country, docname: "Virgin Islands, British", query: frappe.core.doctype.user.user.user_query }
+    expect_same: [status, body]

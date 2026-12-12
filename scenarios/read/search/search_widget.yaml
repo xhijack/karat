@@ -1,0 +1,92 @@
+# FR-DESK-5 (S8 W1): frappe/desk/search.py:search_widget whitelisted dipanggil langsung (as_dict, for_link_validation,
+# include_image lewat search_link: get_image_field/add_images KT Link V4, filters skalar hasil json.loads) sebagai
+# user_limited.
+name: read/search/search_widget
+as: user_limited@example.com
+milestone: M4
+headers:
+  Accept: application/json
+steps:
+  - name: as_list dengan kolom _relevance dibuang
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_widget
+      query: { doctype: KT Simple, txt: Alpha }
+    expect_same: [status, body]
+
+  - name: as_dict
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_widget
+      query: { doctype: KT Simple, txt: Alpha, as_dict: 1 }
+    expect_same: [status, body]
+
+  - name: for_link_validation tanpa relevansi dan tanpa urut ulang
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_widget
+      query: { doctype: KT Simple, txt: kt-simple-seed-1, for_link_validation: 1 }
+    expect_same: [status, body]
+
+  - name: show_title_field_in_link
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.search.search_widget
+      form: { doctype: KT Titled, txt: Two }
+    expect_same: [status, body]
+
+  - name: start bukan int pesan search_widget
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_widget
+      query: { doctype: KT Simple, txt: "", start: x }
+    expect_same: [status, body]
+
+  - name: KT Link V4 dengan image
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: KT Link V4, include_image: 1 }
+    expect_same: [status, body]
+
+  - name: KT Link V4 enabled disaring, include_disabled
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: kt4, doctype: KT Link V4, include_image: 1, filters: '{"include_disabled":1}' }
+    expect_same: [status, body]
+
+  - name: filters skalar int jadi filter name
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_widget
+      query: { doctype: KT Simple, txt: a, filters: "5" }
+    expect_same: [status, body]
+
+  - name: filters skalar teks nama dokumen
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_widget
+      query: { doctype: KT Simple, txt: "", filters: '"kt-simple-seed-1"' }
+    expect_same: [status, body]
+
+  - name: filters skalar falsy tanpa filter
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_widget
+      query: { doctype: KT Simple, txt: Alpha, filters: "false" }
+    expect_same: [status, body]
+
+  - name: filters skalar float ValueError get_list
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_widget
+      query: { doctype: KT Simple, txt: "", filters: "1.5" }
+    expect_same: [status, body]
+
+  - name: filters skalar dengan field disabled AttributeError append
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_widget
+      query: { doctype: KT Disable, txt: "", filters: "5" }
+    expect_same: [status, body]

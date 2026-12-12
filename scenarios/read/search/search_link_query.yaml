@@ -1,0 +1,100 @@
+# FR-DESK-5 (S8 W2): query kustom frappe/desk/search.py:search_widget - hook standard_queries User
+# (frappe/core/doctype/user/user.py:user_query + validate_and_sanitize_search_inputs; argumen posisional tidak
+# divalidasi tipe karena wrapper), query eksplisit, method whitelisted lain lewat frappe.call (binding dan pydantic
+# frappe.client.get_list), dan query tidak ada (respond_as_web_page HTML 404 dengan Cache-Control http_cache).
+name: read/search/search_link_query
+as: user_limited@example.com
+milestone: M4
+headers:
+  Accept: application/json
+steps:
+  - name: User standard_queries tanpa filter (Website User ikut)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: User }
+    expect_same: [status, headers.cache-control, body]
+
+  - name: User txt menyaring nama depan
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: perm, doctype: User }
+    expect_same: [status, body]
+
+  - name: User filters menyaring Website User
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: User, filters: '{"user_type":"System User"}' }
+    expect_same: [status, body]
+
+  - name: User ignore_user_type sesi login System User
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: User, filters: '{"ignore_user_type":1}' }
+    expect_same: [status, body]
+
+  - name: User filters list kosong
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: User, filters: "[]" }
+    expect_same: [status, body]
+
+  - name: User filters list berisi
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: User, filters: "[1]" }
+    expect_same: [status, body]
+
+  - name: User searchfield full_name
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: Terbatas, doctype: User, searchfield: full_name }
+    expect_same: [status, body]
+
+  - name: user_query untuk DocType lain
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: adm, doctype: KT Simple, query: frappe.core.doctype.user.user.user_query }
+    expect_same: [status, body]
+
+  - name: user_query DocType tak ada
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: KT Nope, query: frappe.core.doctype.user.user.user_query }
+    expect_same: [status, body]
+
+  - name: method whitelisted bersignature lain
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: KT Simple, query: frappe.client.get_list }
+    expect_same: [status, body]
+
+  - name: query tidak ada (HTML 404)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: KT Simple, query: frappe.nope.fn }
+    expect_same: [status, headers.content-type, headers.cache-control, raw]
+
+  - name: query app tidak terpasang
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.search.search_link
+      form: { txt: "", doctype: KT Simple, query: erpnext.controllers.queries.item_query }
+    expect_same: [status, headers.content-type, headers.cache-control, raw]
+
+  - name: query bukan whitelisted
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: KT Simple, query: frappe.desk.search.get_std_fields_list }
+    expect_same: [status, headers.content-type, raw]

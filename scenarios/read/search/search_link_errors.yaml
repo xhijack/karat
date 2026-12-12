@@ -1,0 +1,94 @@
+# FR-DESK-5 (S8 W1): error frappe/desk/search.py:search_link/search_widget sebagai user_limited (docs/m4/list.md
+# 2.2): validasi tipe pydantic (417 FrappeTypeError), start negatif (pypika TypeError 500), filters bukan JSON
+# (json.loads stdlib 500), list datar (403 field SELECT), sanitize_searchfield (417 DataError), child table (403),
+# Single (500 ProgrammingError get_table_columns), DocType tak dikenal (403 lewat handle_does_not_exist_error).
+# Error tidak memasang Cache-Control http_cache.
+name: read/search/search_link_errors
+as: user_limited@example.com
+milestone: M4
+headers:
+  Accept: application/json
+steps:
+  - name: page_length bukan int
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: KT Simple, page_length: abc }
+    expect_same: [status, headers.cache-control, body]
+
+  - name: start bukan int
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: KT Simple, start: abc }
+    expect_same: [status, body]
+
+  - name: start negatif
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: KT Simple, start: -1 }
+    expect_same: [status, headers.cache-control, body]
+
+  - name: filters bukan JSON
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: KT Simple, filters: x }
+    expect_same: [status, body]
+
+  - name: filters list datar
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: KT Simple, filters: '["status","=","Open"]' }
+    expect_same: [status, body]
+
+  - name: filters JSON angka di body
+    request:
+      method: POST
+      path: /api/method/frappe.desk.search.search_link
+      json: { txt: "", doctype: KT Simple, filters: 5 }
+    expect_same: [status, body]
+
+  - name: searchfield tidak sah
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: KT Simple, searchfield: ti tle }
+    expect_same: [status, body]
+
+  - name: txt wajib
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { doctype: KT Simple }
+    expect_same: [status, body]
+
+  - name: child table
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: KT Child }
+    expect_same: [status, body]
+
+  - name: Single
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: KT Single }
+    expect_same: [status, body]
+
+  - name: DocType tak dikenal
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: KT Nope }
+    expect_same: [status, body]
+
+  - name: DocType tanpa izin
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: KT Restricted }
+    expect_same: [status, body]

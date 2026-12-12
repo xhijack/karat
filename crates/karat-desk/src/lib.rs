@@ -25,6 +25,7 @@ pub mod misc;
 pub mod nav;
 pub mod reportview;
 pub mod rest;
+pub mod search;
 pub mod user_settings;
 pub mod www;
 
@@ -41,6 +42,7 @@ pub fn register(reg: &mut karat_http::Registry) {
     client_write::register(reg);
     delete_items::register(reg);
     rest::register(reg);
+    search::register(reg);
     user_settings::register(reg);
 }
 

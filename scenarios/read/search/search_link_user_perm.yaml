@@ -1,0 +1,99 @@
+# FR-DESK-5 (S8 W1): search_link sebagai user_perm (User Permission KT Simple) - frappe/desk/search.py:
+# search_widget dengan reference_doctype (applicable_for), validate_ignore_user_permissions (field tidak ada, field
+# tanpa flag, field read_only, child Table dan Table MultiSelect KT Link V4, can_fill_form KT Tree).
+name: read/search/search_link_user_perm
+as: user_perm@example.com
+milestone: M4
+headers:
+  Accept: application/json
+steps:
+  - name: dibatasi User Permission
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: KT Simple }
+    expect_same: [status, body]
+
+  - name: reference_doctype KT Parent
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: KT Simple, reference_doctype: KT Parent }
+    expect_same: [status, body]
+
+  - name: link_fieldname tidak ada
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: KT Simple, ignore_user_permissions: 1, reference_doctype: KT Parent, link_fieldname: nope }
+    expect_same: [status, body]
+
+  - name: field tanpa ignore_user_permissions
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: KT Simple, ignore_user_permissions: 1, reference_doctype: KT Parent, link_fieldname: simple }
+    expect_same: [status, body]
+
+  - name: field ber-flag mengabaikan User Permission
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: kt-, doctype: KT Simple, ignore_user_permissions: 1, reference_doctype: KT Link V4, link_fieldname: any_simple, page_length: 5 }
+    expect_same: [status, body]
+
+  - name: field ber-flag read_only tidak bisa dicari
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: KT Simple, ignore_user_permissions: 1, reference_doctype: KT Link V4, link_fieldname: any_simple_ro }
+    expect_same: [status, body]
+
+  - name: Link ke DocType lain ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: KT Titled, ignore_user_permissions: 1, reference_doctype: KT Link V4, link_fieldname: any_simple }
+    expect_same: [status, body]
+
+  - name: KT Tree tanpa can_fill_form
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: KT Tree, ignore_user_permissions: 1, reference_doctype: KT Tree, link_fieldname: parent_kt_tree }
+    expect_same: [status, body]
+
+  - name: Link titled user_perm
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: KT Titled, reference_doctype: KT Validate, link_fieldname: titled }
+    expect_same: [status, body]
+
+  - name: child table KT Link V4 Row
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: kt-, doctype: KT Simple, ignore_user_permissions: 1, reference_doctype: KT Link V4 Row, link_fieldname: any_simple, page_length: 5 }
+    expect_same: [status, body]
+
+  - name: Table MultiSelect tags
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: kt-, doctype: KT Simple, ignore_user_permissions: 1, reference_doctype: KT Link V4, link_fieldname: tags, page_length: 5 }
+    expect_same: [status, body]
+
+  - name: validate_link_and_fetch ber-flag
+    request:
+      method: GET
+      path: /api/method/frappe.client.validate_link_and_fetch
+      query: { doctype: KT Simple, docname: kt-simple-seed-2, ignore_user_permissions: 1, reference_doctype: KT Link V4, link_fieldname: any_simple }
+    expect_same: [status, headers.cache-control, body]
+
+  - name: validate_link_and_fetch tanpa flag
+    request:
+      method: GET
+      path: /api/method/frappe.client.validate_link_and_fetch
+      query: { doctype: KT Simple, docname: kt-simple-seed-2, reference_doctype: KT Link V4, link_fieldname: any_simple }
+    expect_same: [status, headers.cache-control, body]

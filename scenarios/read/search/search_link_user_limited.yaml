@@ -1,0 +1,168 @@
+# FR-DESK-5 (S8 W1): frappe/desk/search.py:search_link + search_widget jalur SQL sebagai user_limited
+# (docs/m4/list.md 2.2). http_cache: Cache-Control hanya GET tanpa error; QUERY no-store. Relevansi LOCATE dengan
+# needle hasil frappe.db.escape (bug escape ditiru: teks berkutip/backslash tidak pernah relevan), relevance_sorter
+# atas satu halaman, or_filters duplikat, enabled/disabled, show_title_field_in_link, translated_doctype (Role),
+# DocType selalu ignore_permissions, searchfield bertipe angka (cstr).
+name: read/search/search_link_user_limited
+as: user_limited@example.com
+milestone: M4
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: fokus Link titled kosong (GET, cache)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      headers: { X-Frappe-Doctype: KT%20Titled }
+      query: { txt: "", doctype: KT Titled, ignore_user_permissions: 0, reference_doctype: KT Validate, page_length: 10, link_fieldname: titled }
+    expect_same: [status, headers.content-type, headers.cache-control, body, raw]
+
+  - name: ketik KTS-0000 (QUERY, no-store)
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.search.search_link
+      headers: { X-Frappe-Doctype: KT%20Submittable, Origin: "${origin}" }
+      form: { txt: KTS-0000, doctype: KT Submittable, ignore_user_permissions: 0, reference_doctype: KT Ref Doc, page_length: 10, link_fieldname: ref_sub }
+    expect_same: [status, headers.cache-control, body, raw]
+
+  - name: relevansi satu halaman diurut ulang
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: Alpha, doctype: KT Simple, page_length: 2 }
+    expect_same: [status, headers.cache-control, body, raw]
+
+  - name: txt di-strip
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "  Alpha ", doctype: KT Simple }
+    expect_same: [status, body, raw]
+
+  - name: needle berkutip tunggal
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "it's", doctype: KT Simple }
+    expect_same: [status, body, raw]
+
+  - name: needle backslash dan kutip ganda
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: 'a\b"', doctype: KT Simple }
+    expect_same: [status, body, raw]
+
+  - name: persen dan at dibuang dari needle
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "e%@d", doctype: KT Simple, page_length: 5 }
+    expect_same: [status, body, raw]
+
+  - name: page_length 0 berarti tanpa batas
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: kt-m2-00, doctype: KT Simple, page_length: 0 }
+    expect_same: [status, body, raw]
+
+  - name: start halaman kedua keep_order
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: kt, doctype: KT Simple, page_length: 3, start: 3, keep_order: 1 }
+    expect_same: [status, body, raw]
+
+  - name: disabled disaring
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: KT Disable }
+    expect_same: [status, body, raw]
+
+  - name: include_disabled
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: KT Disable, filters: '{"include_disabled":1}' }
+    expect_same: [status, body, raw]
+
+  - name: filters dict ke filter tuple
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: KT Simple, filters: '{"status":"Closed","qty":[">",0]}' }
+    expect_same: [status, body, raw]
+
+  - name: filters list bersarang link_filters
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: KT Titled, filters: '[["KT Titled","name","!=","kt-titled-3"]]' }
+    expect_same: [status, body, raw]
+
+  - name: Currency hanya select
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: usd, doctype: Currency }
+    expect_same: [status, body, raw]
+
+  - name: Role translated_doctype halaman 1
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: user, doctype: Role, page_length: 3 }
+    expect_same: [status, body, raw]
+
+  - name: Role translated_doctype start 2
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: USER, doctype: Role, page_length: 3, start: 2 }
+    expect_same: [status, body, raw]
+
+  - name: Role tanpa txt
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: Role }
+    expect_same: [status, body, raw]
+
+  - name: DocType selalu ignore_permissions
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: KT Ti, doctype: DocType }
+    expect_same: [status, body, raw]
+
+  - name: searchfield angka cstr
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: Xi, doctype: KT Simple, searchfield: qty }
+    expect_same: [status, body, raw]
+
+  - name: search_fields KT Types
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "00", doctype: KT Types, page_length: 4 }
+    expect_same: [status, body, raw]
+
+  - name: ignore_user_permissions tanpa reference dibuang
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: kt-, doctype: KT Simple, ignore_user_permissions: 1, page_length: 3 }
+    expect_same: [status, body, raw]
+
+  - name: KT Tree can_fill_form
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: KT Tree, ignore_user_permissions: 1, reference_doctype: KT Tree, link_fieldname: parent_kt_tree }
+    expect_same: [status, body, raw]
