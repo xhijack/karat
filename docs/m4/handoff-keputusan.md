@@ -37,7 +37,9 @@ Sumber dan cara baca:
 label `S18`. Saat Persiapan ditulis, label `S18` belum muncul. Kandidatnya `wf_0636d90d-b18`: direktori terbaru,
 nama script `workflows/scripts/karat-m4-wave5-wf_0636d90d-b18.js`, dan journal yang memuat `Persiapan ORCH` serta
 `review G4 lensa A` sampai `D` (mulai 13 Des 03.49 WIB). S18b memastikan label `S18` ada di journal itu, lalu
-mengisi baris di atas.
+mengisi baris di atas. *Dicek S18a (13 Des 2026, 05.03 WIB): journal `wf_0636d90d-b18` memuat label `S18a dokumen dan CI`
+(fase "Gelombang 5a") di samping `G4-fix`, jadi ID gelombang 5 adalah `wf_0636d90d-b18`; angka sementara sampai titik
+potong `feddd39` (2026-12-12T21:48:50Z): 12 agen, jam aktif 0,98, agen-jam 2,81 (skrip biaya, `docs/m4/handoff-s18.md`).*
 
 **Jumlah sementara M4 sampai G4** (enam workflow pertama tabel di atas, tanpa gelombang 5):
 

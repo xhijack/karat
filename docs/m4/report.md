@@ -403,7 +403,8 @@ Penghapusan berikut ditolak izin sesi agen; agen tidak mencari jalan pintas (K-G
 - `/mnt/01DBBA1D2B3C1F60/karat-m4-s04-spike-target` (target spike S4);
 - `/tmp/commit-own-test.02292V`;
 - scratch tahap di `/tmp/claude-1001/s/655688306844/scratchpad/`: `m4-s16`, `m4-b12`, `m4-review-g3`, `m4-g3fixh`,
-  `m4-orch` (termasuk repo uji `cot*`), `m4-g3fix`, `m4-gate4`, `m4-g4rc`, dan sisa tahap gelombang 5
+  `m4-orch` (termasuk repo uji `cot*`), `m4-g3fix`, `m4-gate4`, `m4-g4rc`, `m4-s18/mut` (salinan skrip uji mutasi
+  S18a), dan sisa tahap gelombang 5
   ({{diisi S18b:stempel: daftar akhir scratch gelombang 5 yang tidak bisa dihapus}});
 - target release `/mnt/01DBBA1D2B3C1F60/karat-release` **disimpan** sampai Gate 2 diputuskan (plan 3.2 S18).
 
