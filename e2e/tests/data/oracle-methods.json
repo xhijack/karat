@@ -1,6 +1,6 @@
 {
   "source": "oracle, page.on(response) /api/method/* semua spec @M4 (e2e/tests/helpers.ts recordMethods)",
-  "count": 26,
+  "count": 29,
   "methods": [
     {
       "method": "frappe.auth.get_logged_user",
@@ -15,6 +15,21 @@
       ],
       "specs": [
         "www-session-expired.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.client.get",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-user-limited.spec.ts"
       ]
     },
     {
@@ -126,10 +141,42 @@
         200
       ],
       "users": [
-        "Administrator"
+        "Administrator",
+        "user_limited@example.com"
       ],
       "specs": [
+        "desk-user-limited.spec.ts",
         "desk-workspace.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.doctype.dashboard_chart.dashboard_chart.get",
+      "verbs": [
+        "QUERY"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-user-limited.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.doctype.dashboard_settings.dashboard_settings.create_dashboard_settings",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-user-limited.spec.ts"
       ]
     },
     {
@@ -411,12 +458,15 @@
       ],
       "users": [
         "Administrator",
+        "user_limited@example.com",
         "user_perm2@example.com"
       ],
       "specs": [
         "desk-perm-nav.spec.ts",
         "desk-realtime-two.spec.ts",
-        "desk-workspace.spec.ts"
+        "desk-workspace.spec.ts",
+        "www-session-expired.spec.ts",
+        "www-user-limited.spec.ts"
       ]
     },
     {
