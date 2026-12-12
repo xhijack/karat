@@ -19,8 +19,25 @@ Selesai dan di-commit (semua lewat `scripts/commit-own.sh -s S14`, kecuali diseb
 | S-HTTP-08 di-port (`log_api_requests`), baris dihapus | `0eba7fe` | Tanpa skenario (tidak teramati HTTP/DB) |
 | Ekor S-MISC-01 (`ref_doctype` NULL) | `8cfc04a` | Uji DB Karat-only |
 | S-PERM-01: hook Notification Settings dan Event (`hooks/misc.rs`) | `a944763` | Skenario `read/perm/hooks_misc{,_admin}` |
+| Handoff (progres, keputusan, registri) | `0176466` | |
+| U4a: `web_block` Standard Footer + port BeautifulSoup + `modify_header_footer_items` | `418143e` | Lihat bagian "U4a" |
 
-Belum: U4a (web block/footer dan top bar, S-WWW-02/04; lihat bagian "U4a"), G4 `crates/karat-doc/tests/d4_paths.rs`.
+Belum:
+
+- **G4 `crates/karat-doc/tests/d4_paths.rs`** (uji DB Karat-only "fail-closed + log" untuk ±21 jalur D-4 `karat-doc`
+  tanpa skenario, `docs/m3/report.md` "Jalur `not_implemented` belum diperiksa", gaps G4) belum dikerjakan. Langkah
+  lanjut: inventaris 58 titik `not_implemented` di `crates/karat-doc/src` (`grep -rn not_implemented
+  crates/karat-doc/src`), coret yang sudah dicapai skenario/uji (cari teks pesan D-4 di `scenarios/` dan `tests/`),
+  lalu satu uji per jalur sisa dengan transaksi uji di-rollback (pola `karat-desk/tests/misc_db.rs`, `KARAT_TEST_SITES`)
+  yang memeriksa `ExcType::NotImplementedError` dan pesan `Karat M1:`. Path pemilik sudah ada di `owners.tsv`.
+- **Titik panggil S-WWW-04** di `crates/karat-desk/src/www/settings.rs` (bukan path S14): patch di bagian "U4a", untuk
+  G3/ORCH.
+
+Waktu: 12 Des 2026 14:52–15:58 WIB (±66 menit dinding sampai commit U4a). Baris produksi Rust (tanpa modul
+`#[cfg(test)]`, `tests/`, data): `pipeline.rs` ±128, `cors.rs` 144, `hooks/misc.rs` 222, `hooks/mod.rs` 9,
+`session_defaults.rs` 7, `www/env.rs` 1.005 (web block ±165, port BeautifulSoup ±840) = **±1.515**; uji di `src` ±1.100;
+`stub_registry.rs` +703 dan `todo_registry.rs` +154 (berkas uji). Plan bagian 8: 1.200–1.600 produksi (aturan 7–9
+±300–600 dihitung produksi di plan, di sini berkas uji), 800–1.000 uji: produksi ±1,0× batas atas, uji ±1,9×.
 
 ## Keputusan S14
 
@@ -45,6 +62,55 @@ Belum: U4a (web block/footer dan top bar, S-WWW-02/04; lihat bagian "U4a"), G4 `
   oracle (bench console, transaksi di-rollback).
 - **Ekor S-MISC-01**: `frappe.scrub(None)` = `""` (`cstr`), bukan AttributeError seperti teks registri lama; label
   `"Default None"`. Diperiksa di oracle. Baris NULL tidak bisa dibuat lewat HTTP (Link `reqd`), jadi uji DB Karat-only.
+
+## U4a (web block/footer dan top bar)
+
+- **Footer di-port penuh** (`418143e`): `www/env.rs:web_block` merender Web Template "Standard Footer"
+  (`standard_footer.html` → `footer/*.html`, `web_block.html`), lalu `mod soup` meniru BeautifulSoup 4.13.5
+  `html.parser` di Python 3.14.8 (versi container oracle) dan `str(soup)`. Bukti: `www::env::tests::soup_golden_oracle`
+  (25 kasus), `web_block_footer_golden_oracle` (5 konteks Website Settings, golden `jinja_globals.web_block` oracle
+  tanpa tulis DB), `tests/www_render.rs` (footer kosong tetap 664 byte oracle). Ujung-ke-ujung di Karat pribadi dengan
+  patch `settings.rs` di bawah (diterapkan sementara, lalu dikembalikan): `/login` 200, footer identik golden.
+- **Top bar**: `www/env.rs:modify_header_footer_items` di-port; **titik panggil di `crates/karat-desk/src/www/settings.rs`
+  (path G2-fix/ORCH, bukan S14)**. Mohon G3/ORCH menerapkan patch ini, lalu menghapus baris S-WWW-04 (kolomnya sudah
+  `M4`) dan komentar `STUB S-WWW-04` hilang bersama patch:
+
+```diff
+-/// `modify_header_footer_items(settings.top_bar_items|footer_items)`: baris `tabTop Bar Item`. Bila ada baris,
+-/// D-4: struktur `child_items` dan render navbar/footer belum di-port.
++/// `modify_header_footer_items(settings.top_bar_items|footer_items)`: baris `tabTop Bar Item` Website Settings urut
++/// `idx` (`Document._load_child_table_from_db`), lalu `child_items` per label induk
++/// ([`super::env::modify_header_footer_items`], U4a S14).
+ async fn header_footer_items(ctx: &mut Ctx, parentfield: &str) -> FrappeResult<Vec<Json>> {
+     let rows = karat_db::sql(
+         &mut ctx.db,
+-        "select `name` from `tabTop Bar Item` where `parent` = 'Website Settings' and `parenttype` = 'Website Settings' and `parentfield` = ? limit 1",
++        "select * from `tabTop Bar Item` where `parent` = 'Website Settings' and `parenttype` = 'Website Settings' and `parentfield` = ? order by `idx` asc",
+         &[Value::from(parentfield)],
+     )
+     .await?;
+-    if !rows.is_empty() {
+-        // STUB S-WWW-04: Top Bar Item (navbar/footer Website Settings) belum di-port.
+-        return Err(ctx.not_implemented(format!("Website Settings {parentfield}")));
+-    }
+-    Ok(Vec::new())
++    let rows: Vec<Map<String, Json>> = rows
++        .into_iter()
++        .map(|r| r.into_iter().map(|(k, v)| (k, v.to_json())).collect())
++        .collect();
++    Ok(super::env::modify_header_footer_items(&rows))
+ }
+```
+
+- **S-WWW-02 dipersempit** (bukan dihapus): Standard Navbar (`/login` hanya saat `show_language_picker=1`; butuh
+  `frappe.get_hooks` dan `frappe.utils.generate_hash` di namespace `frappe` template, `www/mod.rs` bukan path S14)
+  berjangkar terjemahan M7 `SPEC.md:80`; Web Template kustom sebagai `navbar_template`/`footer_template` dan cabang
+  `show_sidebar` `web.html` `Permanen (SPEC.md:74)` (website builder/portal). Laporan Gate 2: U4a "di-port" untuk footer
+  dan top bar; navbar pemilih bahasa ditunda bersama terjemahan.
+- **Skenario `write/www/login_footer_topbar`** (`isolation: reset`, jendela G3): `milestone: M5`, karena menyimpan
+  Website Settings di Karat masih D-4 "simpan Website Settings (controller Python)" (S-DOC-12; padanan K-G2-7 System
+  Settings), jadi langkah 1 gagal 501 di Karat sampai controller itu di-port. G3 menjalankan self-check oracle-nya;
+  sisi Karat dilaporkan, tidak bergerbang. Render M4-nya dibuktikan golden di atas.
 
 ## Temuan review G2
 
@@ -85,7 +151,15 @@ Belum: U4a (web block/footer dan top bar, S-WWW-02/04; lihat bagian "U4a"), G4 `
 | `read/perm/hooks_misc` | oracle hidup, API key user_limited | self-check 10/10; Karat lama 1/10 (501); Karat baru 10/10 |
 | `read/perm/hooks_misc_admin` | oracle hidup, login Administrator (logout teardown) | self-check 3/3; Karat lama 1/3; Karat baru 3/3 |
 
-Skenario `isolation: reset` untuk jendela G3: lihat bagian "U4a" (`write/www/login_footer_topbar`).
+| `write/www/login_footer_topbar` | `isolation: reset`, M5 | Self-check oracle di jendela G3; sisi Karat 501 di langkah 1 (simpan Website Settings, S-DOC-12) |
+
+Skenario `isolation: reset` untuk jendela G3: `write/www/login_footer_topbar` (self-check oracle; Karat-nya non-gerbang
+M5). Regresi baca saja oracle hidup vs Karat pribadi (`read/perm/`, `read/rest_v1`, `read/ping`, `www/login`,
+`www/website_script`, `www/not_found`, `www/assets`, `www/cors_well_known`, `www/redirects`,
+`auth/authorization_errors`): 55/59 lulus; gagal hanya `read/perm/if_owner_shared` dan `read/perm/website_shared` (M5,
+sudah gagal sebelum S14), `read/perm/limited_select_only` langkah `order_by last_login` (data `last_login` oracle hidup
+berubah oleh login agen lain; lulus saat diulang), dan `write/www/login_footer_topbar` (`TIDAK-DIJALANKAN`, butuh
+jendela).
 
 ## Registri (baris multi-pemilik, untuk G3; M4-D22 a)
 
@@ -123,6 +197,10 @@ Skenario `isolation: reset` untuk jendela G3: lihat bagian "U4a" (`write/www/log
 | `frappe/desk/doctype/notification_settings/notification_settings.py:has_permission`, `get_permission_query_conditions` | `crates/karat-perm/src/hooks/misc.rs:notification_settings_*` |
 | `frappe/desk/doctype/event/event.py:has_permission`, `get_permission_query_conditions` | `crates/karat-perm/src/hooks/misc.rs:event_*` |
 | `frappe/core/doctype/session_default_settings/session_default_settings.py:get_session_default_values` (ekor `ref_doctype` NULL) | `crates/karat-desk/src/misc/session_defaults.rs` |
+| `frappe/utils/jinja_globals.py:web_block`, `web_blocks` | `crates/karat-desk/src/www/env.rs:web_block` |
+| `frappe/website/doctype/web_page/web_page.py:get_web_blocks_html`, `extract_script_and_style_tags` | `crates/karat-desk/src/www/env.rs:web_block`, `soup::extract_script_and_style_tags` |
+| `html/parser.py:HTMLParser` (Python 3.14), `bs4/builder/_htmlparser.py:BeautifulSoupHTMLParser`, `bs4/__init__.py:endData`, `_popToTag`, `bs4/element.py:Tag.decode` (formatter `minimal`) | `crates/karat-desk/src/www/env.rs` `mod soup` |
+| `frappe/website/doctype/website_settings/website_settings.py:modify_header_footer_items` | `crates/karat-desk/src/www/env.rs:modify_header_footer_items` |
 
 ## Isu terbuka
 
