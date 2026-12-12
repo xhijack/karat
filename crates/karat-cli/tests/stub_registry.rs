@@ -28,6 +28,22 @@
 //!    token milestone, jadi tidak pernah tertahan gerbang aturan 6.
 //! 6. Dengan env `KARAT_STUB_GATE=M<n>` (diteruskan `scripts/ci.sh` saat penutupan milestone), tidak ada baris yang
 //!    memuat token milestone <= n. Tanpa env (atau kosong) hanya aturan 5.
+//!
+//! Aturan E-15 syarat 2-3 (M4-D13 c, rencana M4 S14; tegas bila `KARAT_STUB_GATE` >= M4, selain itu hanya dicetak
+//! bila `KARAT_STUB_REPORT=1`, yang diekspor `scripts/ci.sh` di bawah gerbang M4):
+//!
+//! 7. **Jangkar.** Setiap baris punya jangkar penahan di kolom "Dihapus di": rujukan `SPEC.md:<n>` (juga lanjutan
+//!    `` `:<n>` ``, rentang `<a>-<b>` dan daftar `<a>/<b>`) di rentang sah [`SPEC_SAH`], atau D-12
+//!    `docs/m1/decisions.md:23`; atau ID-nya terdaftar di tabel ADR 0003 "Pengecualian biaya bernama". Setiap rujukan
+//!    SPEC di baris yang bukan pengecualian wajib jatuh di rentang sah (rentang `<a>-<b>`: kedua ujungnya), dan setiap
+//!    rujukan `docs/m1/decisions.md:<n>` wajib n = 23. Tabel pengecualian sinkron dua arah dengan frasa "pengecualian
+//!    biaya bernama" di kolom "Dihapus di", dan setiap ID tabel itu (juga tabel "Registri yang bertahan melewati M4")
+//!    ada di registri atau bertanda dihapus (temuan review G2 A-3).
+//! 8. **Kelas guard.** Kolom "Kelas" bernilai `D-4`, `diam`, atau `D-4+diam` (selalu tegas lewat
+//!    [`try_parse_registry`]); baris berkelas `diam` tidak boleh menyebut jawaban `D-4` di kolom Perilaku atau Guard
+//!    (kelas yang benar `D-4+diam`).
+//! 9. **Tanpa "dinilai".** Tidak ada sel baris registri yang memuat kata `dinilai` (keputusan port, deviasi, atau
+//!    pengecualian sudah diambil).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -61,17 +77,22 @@ impl Kelas {
     }
 }
 
-/// Satu baris registri: kolom Lokasi, Kelas, dan "Dihapus di".
+/// Satu baris registri: kolom Lokasi, Kelas, dan "Dihapus di", isi kolom Perilaku dan Guard (aturan 8), dan semua
+/// sel (aturan 9).
 struct Row {
     lokasi: String,
     kelas: Kelas,
     dihapus: String,
+    perilaku_guard: String,
+    sel: Vec<String>,
 }
 
 const COL_ID: &str = "ID";
 const COL_LOKASI: &str = "Lokasi kode";
 const COL_KELAS: &str = "Kelas";
 const COL_DIHAPUS: &str = "Dihapus di";
+const COL_PERILAKU: &str = "Perilaku";
+const COL_GUARD: &str = "Guard";
 
 /// Sel satu baris tabel Markdown (`| a | b |` -> `["a", "b"]`), tanpa spasi tepi.
 fn split_cells(line: &str) -> Vec<&str> {
@@ -90,6 +111,8 @@ struct Header {
     lokasi: usize,
     kelas: usize,
     dihapus: usize,
+    /// Kolom Perilaku dan Guard (opsional di registri uji; aturan 8).
+    perilaku_guard: Vec<usize>,
 }
 
 impl Header {
@@ -106,6 +129,10 @@ impl Header {
             lokasi: col(COL_LOKASI)?,
             kelas: col(COL_KELAS)?,
             dihapus: col(COL_DIHAPUS)?,
+            perilaku_guard: [COL_PERILAKU, COL_GUARD]
+                .iter()
+                .filter_map(|c| names.iter().position(|n| n == c))
+                .collect(),
             names,
         })
     }
@@ -162,6 +189,13 @@ fn try_parse_registry(text: &str) -> Result<(Header, BTreeMap<String, Row>), Vec
             lokasi: cells[h.lokasi].to_owned(),
             kelas,
             dihapus: cells[h.dihapus].to_owned(),
+            perilaku_guard: h
+                .perilaku_guard
+                .iter()
+                .map(|&i| cells[i])
+                .collect::<Vec<_>>()
+                .join(" | "),
+            sel: cells.iter().map(|c| (*c).to_owned()).collect(),
         };
         if rows.insert(id.to_owned(), row).is_some() {
             errors.push(format!("{id}: ID ganda"));
@@ -769,4 +803,672 @@ fn kolom_dihapus_di_dan_gerbang_milestone() {
         "kolom \"Dihapus di\" docs/stubs.md melanggar E-15:\n{}",
         errors.join("\n")
     );
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Aturan 7-9 (E-15 syarat 2-3, M4-D13 c, rencana M4 S14).
+
+/// Rentang baris `SPEC.md` yang sah sebagai jangkar penahan (aturan 7; E-15 syarat 2, E-21, M4-D13 c), dengan alasan
+/// dan penanda isi per baris yang dikunci [`rentang_spec_masih_memuat_penandanya`].
+struct Rentang {
+    dari: u32,
+    sampai: u32,
+    alasan: &'static str,
+    penanda: &'static [(u32, &'static str)],
+}
+
+/// Rentang sah, ditulis eksplisit (M4-D13 c): D9/Q1, non-goal E-21, daftar "Ditunda ke M7", FR-AUTH-6/7 (M5), FR
+/// Desk bertanda (M5)/(M6), bagian JOBS (M5/M6), bagian SDK dan CLI (M6/M5), tabel controller kecuali baris M4
+/// (`:410` File), NFR-1 (E-21), dan bagian milestone M5-M7. Baris `:410` (controller M4) dan FR <= M4 tidak sah.
+const SPEC_SAH: &[Rentang] = &[
+    Rentang {
+        dari: 34,
+        sampai: 34,
+        alasan: "D9 Server Script",
+        penanda: &[(34, "| D9 | Server Script")],
+    },
+    Rentang {
+        dari: 45,
+        sampai: 45,
+        alasan: "Q1 runtime Server Script (spike M6)",
+        penanda: &[(45, "| Q1 | Runtime Server Script")],
+    },
+    Rentang {
+        dari: 73,
+        sampai: 74,
+        alasan: "non-goal Studio/Flow dan modul website (E-21)",
+        penanda: &[(73, "Studio"), (73, "Flow"), (74, "Modul website")],
+    },
+    Rentang {
+        dari: 77,
+        sampai: 83,
+        alasan: "Ditunda ke M7",
+        penanda: &[
+            (77, "Ditunda ke M7"),
+            (80, "Terjemahan"),
+            (81, "OAuth provider"),
+            (82, "Rename"),
+            (83, "Virtual DocType"),
+        ],
+    },
+    Rentang {
+        dari: 329,
+        sampai: 330,
+        alasan: "FR-AUTH-6/7 (M5)",
+        penanda: &[
+            (320, "FR-AUTH-6 dan 7 di M5"),
+            (329, "**FR-AUTH-6**"),
+            (330, "**FR-AUTH-7**"),
+        ],
+    },
+    Rentang {
+        dari: 355,
+        sampai: 361,
+        alasan: "FR-DESK-7..13 (M5/M6)",
+        penanda: &[
+            (355, "**FR-DESK-7**"),
+            (355, "(M5)"),
+            (356, "(M5)"),
+            (357, "(M5)"),
+            (358, "(M6)"),
+            (359, "(M6)"),
+            (360, "(M6)"),
+            (361, "**FR-DESK-13**"),
+            (361, "(M6)"),
+        ],
+    },
+    Rentang {
+        dari: 363,
+        sampai: 370,
+        alasan: "JOBS (M5, FR-JOB-4 M6)",
+        penanda: &[
+            (363, "### JOBS"),
+            (363, "(M5, FR-JOB-4 di M6)"),
+            (367, "**FR-JOB-1**"),
+            (370, "**FR-JOB-4**"),
+        ],
+    },
+    Rentang {
+        dari: 381,
+        sampai: 402,
+        alasan: "SDK dan CLI (M6, FR-CLI-5/9/10 M5)",
+        penanda: &[
+            (381, "### SDK dan CLI (M6"),
+            (383, "**FR-SDK-1**"),
+            (402, "**FR-CLI-15**"),
+        ],
+    },
+    Rentang {
+        dari: 404,
+        sampai: 409,
+        alasan: "tabel controller inti (kepala)",
+        penanda: &[
+            (404, "### Controller inti yang di-port"),
+            (410, "| M4 | File |"),
+        ],
+    },
+    Rentang {
+        dari: 411,
+        sampai: 412,
+        alasan: "tabel controller inti M5/M6",
+        penanda: &[(411, "| M5 | User"), (412, "| M6 | DocType")],
+    },
+    Rentang {
+        dari: 460,
+        sampai: 460,
+        alasan: "NFR-1 (E-21)",
+        penanda: &[(460, "| NFR-1 |")],
+    },
+    Rentang {
+        dari: 552,
+        sampai: 580,
+        alasan: "milestone M5-M7",
+        penanda: &[
+            (552, "### M5:"),
+            (564, "### M6:"),
+            (577, "### M7: hardening"),
+            (581, "## Strategi testing"),
+        ],
+    },
+];
+
+/// D-12 (`docs/m1/decisions.md:23`, hook app di luar frappe dan karat_fixtures): satu-satunya baris dokumen keputusan
+/// yang sah sebagai jangkar.
+const D12: &str = "docs/m1/decisions.md:";
+const D12_BARIS: u32 = 23;
+
+/// Rentang sah yang memuat baris `n`, bila ada.
+fn rentang_sah(n: u32) -> Option<&'static Rentang> {
+    SPEC_SAH.iter().find(|r| (r.dari..=r.sampai).contains(&n))
+}
+
+/// Satu rujukan baris SPEC di kolom "Dihapus di": `SPEC.md:<a>`, `SPEC.md:<a>-<b>`, atau lanjutan `` `:<a>` ``.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RujukanSpec {
+    dari: u32,
+    sampai: u32,
+}
+
+/// Angka di awal `s` dan sisanya.
+fn angka_awal(s: &str) -> Option<(u32, &str)> {
+    let n = s.bytes().take_while(u8::is_ascii_digit).count();
+    let v = s[..n].parse().ok()?;
+    Some((v, &s[n..]))
+}
+
+/// Rujukan SPEC dan D-12 di satu sel: `(spec, d12)`. `SPEC.md:542/548` memberi dua rujukan; `SPEC.md:367-369` satu
+/// rentang; `` `:412` `` (lanjutan sesudah rujukan SPEC di sel yang sama) satu rujukan.
+fn rujukan(cell: &str) -> (Vec<RujukanSpec>, Vec<u32>) {
+    let mut spec = Vec::new();
+    let mut d12 = Vec::new();
+    let ambil = |mut rest: &str, out: &mut Vec<RujukanSpec>| {
+        while let Some((a, sisa)) = angka_awal(rest) {
+            let (b, sisa) = match sisa.strip_prefix('-').and_then(angka_awal) {
+                Some((b, s2)) => (b, s2),
+                None => (a, sisa),
+            };
+            out.push(RujukanSpec { dari: a, sampai: b });
+            match sisa.strip_prefix('/') {
+                Some(s2) => rest = s2,
+                None => break,
+            }
+        }
+    };
+    for (i, _) in cell.match_indices("SPEC.md:") {
+        ambil(&cell[i + "SPEC.md:".len()..], &mut spec);
+    }
+    if !spec.is_empty() {
+        for (i, _) in cell.match_indices("`:") {
+            ambil(&cell[i + 2..], &mut spec);
+        }
+    }
+    for (i, _) in cell.match_indices(D12) {
+        if let Some((n, _)) = angka_awal(&cell[i + D12.len()..]) {
+            d12.push(n);
+        }
+    }
+    (spec, d12)
+}
+
+/// Rujukan SPEC sah bila kedua ujungnya di rentang sah (`:404-412` sah walau melewati `:410`; `:410` sendiri tidak).
+fn rujukan_sah(r: RujukanSpec) -> bool {
+    r.dari <= r.sampai && rentang_sah(r.dari).is_some() && rentang_sah(r.sampai).is_some()
+}
+
+fn tampil(r: RujukanSpec) -> String {
+    if r.dari == r.sampai {
+        format!("SPEC.md:{}", r.dari)
+    } else {
+        format!("SPEC.md:{}-{}", r.dari, r.sampai)
+    }
+}
+
+/// Tabel ADR 0003 yang diurai aturan 7.
+struct Adr {
+    /// Bagian "Pengecualian biaya bernama": ID -> isi baris.
+    pengecualian: BTreeMap<String, String>,
+    /// Bagian "Registri yang bertahan melewati M4": ID -> isi baris.
+    bertahan: BTreeMap<String, String>,
+}
+
+/// Baris `| S-... |` di bagian `## <judul>` (sampai `## ` berikutnya) teks ADR: ID (sel pertama) -> baris.
+fn tabel_bagian(text: &str, judul: &str) -> Result<BTreeMap<String, String>, Vec<String>> {
+    let mut out = BTreeMap::new();
+    let mut errors = Vec::new();
+    let mut di_bagian = false;
+    let mut ketemu = false;
+    for line in text.lines() {
+        if let Some(h) = line.strip_prefix("## ") {
+            di_bagian = h.trim() == judul;
+            ketemu |= di_bagian;
+            continue;
+        }
+        if !di_bagian || !line.starts_with("| S-") {
+            continue;
+        }
+        let id = split_cells(line)[0];
+        if !is_id(id) {
+            errors.push(format!(
+                "ADR 0003 \"{judul}\": sel pertama harus satu ID stub, bukan {id:?}"
+            ));
+        } else if out.insert(id.to_owned(), line.to_owned()).is_some() {
+            errors.push(format!("ADR 0003 \"{judul}\": {id} ganda"));
+        }
+    }
+    if !ketemu {
+        errors.push(format!("ADR 0003 tanpa bagian \"## {judul}\""));
+    }
+    if errors.is_empty() {
+        Ok(out)
+    } else {
+        Err(errors)
+    }
+}
+
+const ADR_PENGECUALIAN: &str = "Pengecualian biaya bernama";
+const ADR_BERTAHAN: &str = "Registri yang bertahan melewati M4";
+
+fn parse_adr(text: &str) -> Result<Adr, Vec<String>> {
+    let p = tabel_bagian(text, ADR_PENGECUALIAN);
+    let b = tabel_bagian(text, ADR_BERTAHAN);
+    match (p, b) {
+        (Ok(pengecualian), Ok(bertahan)) => Ok(Adr {
+            pengecualian,
+            bertahan,
+        }),
+        (p, b) => Err(p.err().into_iter().chain(b.err()).flatten().collect()),
+    }
+}
+
+/// Frasa di kolom "Dihapus di" yang menandai pengecualian biaya bernama (harus sinkron dengan tabel ADR 0003).
+const FRASA_PENGECUALIAN: &str = "pengecualian biaya bernama";
+
+/// Baris tabel ADR yang ID-nya sudah tidak ada di registri wajib bertanda status dihapus (A-3).
+fn bertanda_dihapus(line: &str) -> bool {
+    line.to_lowercase().contains("baris dihapus")
+}
+
+/// Aturan 7 untuk semua baris dan kedua tabel ADR 0003: pesan per pelanggaran.
+fn check_jangkar(rows: &BTreeMap<String, Row>, adr: &Adr) -> Vec<String> {
+    let mut errors = Vec::new();
+    for (id, row) in rows {
+        let pengecualian = adr.pengecualian.contains_key(id);
+        let (spec, d12) = rujukan(&row.dihapus);
+        if !pengecualian {
+            for r in spec.iter().copied().filter(|r| !rujukan_sah(*r)) {
+                errors.push(format!(
+                    "{id}: aturan 7: `{}` di kolom \"Dihapus di\" di luar rentang jangkar sah (E-15 syarat 2, \
+                     M4-D13 c: D9/Q1, E-21, Ditunda ke M7, FR M5/M6/M7, tabel controller M5/M6, milestone M5-M7)",
+                    tampil(r)
+                ));
+            }
+        }
+        for n in d12.iter().filter(|n| **n != D12_BARIS) {
+            errors.push(format!(
+                "{id}: aturan 7: `{D12}{n}` bukan jangkar D-12 (hanya `{D12}{D12_BARIS}`)"
+            ));
+        }
+        let berjangkar = spec.iter().copied().any(rujukan_sah) || d12.contains(&D12_BARIS);
+        if !berjangkar && !pengecualian {
+            errors.push(format!(
+                "{id}: aturan 7: kolom \"Dihapus di\" tanpa jangkar `SPEC.md:<n>` sah atau `{D12}{D12_BARIS}`, dan \
+                 tidak terdaftar di tabel ADR 0003 \"{ADR_PENGECUALIAN}\" (E-15 syarat 2): {:?}",
+                row.dihapus
+            ));
+        }
+        let frasa = row.dihapus.to_lowercase().contains(FRASA_PENGECUALIAN);
+        if frasa && !pengecualian {
+            errors.push(format!(
+                "{id}: aturan 7: kolom \"Dihapus di\" menyebut \"{FRASA_PENGECUALIAN}\" tetapi ID tidak ada di \
+                 tabel ADR 0003 \"{ADR_PENGECUALIAN}\""
+            ));
+        }
+        if pengecualian && !frasa {
+            errors.push(format!(
+                "{id}: aturan 7: terdaftar di tabel ADR 0003 \"{ADR_PENGECUALIAN}\" tetapi kolom \"Dihapus di\" \
+                 tidak menyebut \"{FRASA_PENGECUALIAN}\""
+            ));
+        }
+    }
+    for (judul, tabel) in [
+        (ADR_PENGECUALIAN, &adr.pengecualian),
+        (ADR_BERTAHAN, &adr.bertahan),
+    ] {
+        for (id, line) in tabel {
+            if !rows.contains_key(id) && !bertanda_dihapus(line) {
+                errors.push(format!(
+                    "{id}: aturan 7: ada di tabel ADR 0003 \"{judul}\" tetapi tidak ada di docs/stubs.md dan tidak \
+                     bertanda \"baris dihapus\" (temuan review G2 A-3)"
+                ));
+            }
+        }
+    }
+    errors
+}
+
+/// `D-4` sebagai kata (bukan bagian `D-40`, `S-D-4x`, atau `M4-D13`) di teks.
+fn sebut_d4(text: &str) -> bool {
+    text.match_indices("D-4").any(|(i, _)| {
+        let before = text[..i].chars().next_back();
+        let after = text[i + 3..].chars().next();
+        !before.is_some_and(|c| is_word(c) || c == '-')
+            && !after.is_some_and(|c| c.is_ascii_digit())
+    })
+}
+
+/// Aturan 8: baris `diam` yang menyebut D-4 di Perilaku atau Guard (nilai Kelas sendiri ditegakkan saat parse).
+fn check_kelas(rows: &BTreeMap<String, Row>) -> Vec<String> {
+    rows.iter()
+        .filter(|(_, row)| row.kelas == Kelas::Diam && sebut_d4(&row.perilaku_guard))
+        .map(|(id, _)| {
+            format!(
+                "{id}: aturan 8: kelas `diam` tetapi kolom Perilaku/Guard menyebut D-4 (kelasnya `D-4+diam`, \
+                 E-15 syarat 3)"
+            )
+        })
+        .collect()
+}
+
+/// Aturan 9: kata `dinilai` (huruf apa pun, berbatas kata) di sel mana pun.
+fn check_dinilai(rows: &BTreeMap<String, Row>) -> Vec<String> {
+    let mut errors = Vec::new();
+    for (id, row) in rows {
+        for cell in &row.sel {
+            let lower = cell.to_lowercase();
+            let ada = lower.match_indices("dinilai").any(|(i, w)| {
+                !lower[..i].chars().next_back().is_some_and(is_word)
+                    && !lower[i + w.len()..].chars().next().is_some_and(is_word)
+            });
+            if ada {
+                errors.push(format!(
+                    "{id}: aturan 9: sel memuat \"dinilai\" (keputusan M4 belum diambil): {:?}",
+                    cell.chars().take(160).collect::<String>()
+                ));
+                break;
+            }
+        }
+    }
+    errors
+}
+
+/// Aturan 7-9 sekaligus, urut per aturan.
+fn check_e15(rows: &BTreeMap<String, Row>, adr: &Adr) -> Vec<String> {
+    let mut errors = check_jangkar(rows, adr);
+    errors.extend(check_kelas(rows));
+    errors.extend(check_dinilai(rows));
+    errors
+}
+
+fn adr_text() -> String {
+    std::fs::read_to_string(root().join("docs/adr/0003-stub-m1-melewati-m4.md")).unwrap()
+}
+
+/// Mode aturan 7-9: tegas bila gerbang >= M4; laporan bila `KARAT_STUB_REPORT=1`; selain itu tidak dijalankan.
+#[derive(Debug, PartialEq, Eq)]
+enum ModeE15 {
+    Tegas,
+    Laporan,
+    Mati,
+}
+
+fn mode_e15(gate: Option<u32>, report: &str) -> ModeE15 {
+    if gate.is_some_and(|n| n >= 4) {
+        ModeE15::Tegas
+    } else if report.trim() == "1" {
+        ModeE15::Laporan
+    } else {
+        ModeE15::Mati
+    }
+}
+
+/// Ringkasan registri untuk laporan: jumlah baris per kelas dan per bentuk jangkar.
+fn ringkasan(rows: &BTreeMap<String, Row>, adr: &Adr) -> String {
+    let kelas = |k: Kelas| rows.values().filter(|r| r.kelas == k).count();
+    let diam: Vec<&str> = rows
+        .iter()
+        .filter(|(_, r)| r.kelas != Kelas::D4)
+        .map(|(id, _)| id.as_str())
+        .collect();
+    let pengecualian: Vec<&str> = rows
+        .keys()
+        .filter(|id| adr.pengecualian.contains_key(*id))
+        .map(String::as_str)
+        .collect();
+    format!(
+        "registri {} baris; kelas D-4 {}, diam {}, D-4+diam {}; risiko diterima (diam, D-4+diam): {}; pengecualian \
+         biaya bernama ({}): {}",
+        rows.len(),
+        kelas(Kelas::D4),
+        kelas(Kelas::Diam),
+        kelas(Kelas::D4Diam),
+        diam.join(", "),
+        pengecualian.len(),
+        pengecualian.join(", ")
+    )
+}
+
+/// Aturan 7-9 terhadap `docs/stubs.md` dan ADR 0003 (M4-D13 c). Tegas dengan `KARAT_STUB_GATE` >= M4; laporan
+/// (`KARAT_STUB_REPORT=1`) dicetak langsung ke stderr proses (tidak ditangkap libtest) supaya terlihat di log CI.
+#[test]
+fn aturan_7_8_9_registri() {
+    use std::io::Write;
+    let gate = parse_gate(&std::env::var("KARAT_STUB_GATE").unwrap_or_default()).unwrap();
+    let mode = mode_e15(
+        gate,
+        &std::env::var("KARAT_STUB_REPORT").unwrap_or_default(),
+    );
+    let rows = registry();
+    let adr = match parse_adr(&adr_text()) {
+        Ok(a) => a,
+        Err(e) => panic!("tabel ADR 0003 tidak bisa diurai:\n{}", e.join("\n")),
+    };
+    let errors = check_e15(&rows, &adr);
+    match mode {
+        ModeE15::Tegas => assert!(
+            errors.is_empty(),
+            "registri stub melanggar aturan 7-9 (E-15 syarat 2-3, gerbang {gate:?}):\n{}",
+            errors.join("\n")
+        ),
+        ModeE15::Laporan => {
+            let mut err = std::io::stderr().lock();
+            let _ = writeln!(
+                err,
+                "stub_registry aturan 7-9 (KARAT_STUB_REPORT=1, laporan): {} pelanggaran; {}",
+                errors.len(),
+                ringkasan(&rows, &adr)
+            );
+            for e in &errors {
+                let _ = writeln!(err, "  {e}");
+            }
+        }
+        ModeE15::Mati => {}
+    }
+}
+
+/// Isi baris rentang sah [`SPEC_SAH`] masih memuat penandanya, supaya penyuntingan SPEC yang menggeser baris tidak
+/// diam-diam mengubah arti jangkar (M4-D13 c). Rentang tidak tumpang tindih dan `:410` (controller M4) tidak sah.
+#[test]
+fn rentang_spec_masih_memuat_penandanya() {
+    let spec = std::fs::read_to_string(root().join("SPEC.md")).unwrap();
+    let lines: Vec<&str> = spec.lines().collect();
+    let line = |n: u32| lines.get(n as usize - 1).copied().unwrap_or("");
+    for r in SPEC_SAH {
+        assert!(r.dari <= r.sampai, "{}", r.alasan);
+        for (n, p) in r.penanda {
+            assert!(
+                line(*n).contains(p),
+                "SPEC.md:{n} ({}) tidak lagi memuat {p:?}: {:?}",
+                r.alasan,
+                line(*n)
+            );
+        }
+    }
+    for w in SPEC_SAH.windows(2) {
+        assert!(w[0].sampai < w[1].dari, "rentang tumpang tindih");
+    }
+    for n in PERMANEN_SAH {
+        assert!(rentang_sah(n).is_some(), "jangkar E-21 SPEC.md:{n}");
+    }
+    for n in [36, 285, 298, 305, 336, 349, 352, 354, 410, 529, 542, 548] {
+        assert!(rentang_sah(n).is_none(), "SPEC.md:{n} bukan jangkar > M4");
+    }
+    // D-12 masih di baris 23 dokumen keputusan M1.
+    let m1 = std::fs::read_to_string(root().join("docs/m1/decisions.md")).unwrap();
+    let d12 = m1.lines().nth(D12_BARIS as usize - 1).unwrap_or("");
+    assert!(
+        d12.contains("D-12"),
+        "docs/m1/decisions.md:23 bukan D-12: {d12:?}"
+    );
+}
+
+/// Pengurai rujukan aturan 7.
+#[test]
+fn parser_rujukan_jangkar() {
+    let r = |a, b| RujukanSpec { dari: a, sampai: b };
+    assert_eq!(
+        rujukan(
+            "M6 (`SPEC.md:370`, `:412`), M5 `SPEC.md:367-369`; Saat app (D-12, `docs/m1/decisions.md:23`)"
+        ),
+        (vec![r(370, 370), r(367, 369), r(412, 412)], vec![23])
+    );
+    assert_eq!(
+        rujukan("M7; label: (tepi FR-DOC-3, SPEC.md:298/305/529)"),
+        (vec![r(298, 298), r(305, 305), r(529, 529)], vec![])
+    );
+    // Lanjutan `:<n>` hanya dihitung bila sel memuat rujukan SPEC.
+    assert_eq!(rujukan("M5 (lihat `:411`)"), (vec![], vec![]));
+    assert_eq!(rujukan("SPEC.md:"), (vec![], vec![]));
+    assert!(rujukan_sah(r(404, 412)));
+    assert!(rujukan_sah(r(367, 369)));
+    assert!(!rujukan_sah(r(410, 412)));
+    assert!(!rujukan_sah(r(410, 410)));
+    assert!(!rujukan_sah(r(336, 336)));
+    assert!(!rujukan_sah(r(412, 404)));
+    assert!(sebut_d4("dijawab D-4."));
+    assert!(sebut_d4("(D-4)"));
+    assert!(!sebut_d4("DEV-40, D-41, M4-D13, S-D-4"));
+}
+
+/// ADR uji: bagian pengecualian dan bagian registri yang bertahan.
+fn adr_uji(pengecualian: &str, bertahan: &str) -> String {
+    format!(
+        "# ADR\n\n## {ADR_BERTAHAN}\n\n| ID | Jangkar | Kelas | Bukti |\n| --- | --- | --- | --- |\n{bertahan}\n\
+         ## {ADR_PENGECUALIAN}\n\n| ID | Isi | Alasan | Status |\n| --- | --- | --- | --- |\n{pengecualian}\n\
+         ## Akibat\n\n| S-TES-77 | bukan tabel bagian mana pun |\n"
+    )
+}
+
+/// Aturan 7-9 terhadap registri dan ADR uji: setiap jenis pelanggaran gagal dengan pesan ber-ID, baris yang memenuhi
+/// lulus, dan mode mengikuti gerbang.
+#[test]
+fn aturan_7_8_9_registri_uji() {
+    let rows = parse_registry(&format!(
+        "{HEADER}\
+| S-TES-01 | `crates/x/src/a.rs` | a | g | D-4 | M5 (FR-JOB-1 `SPEC.md:367`) |
+| S-TES-02 | `crates/x/src/b.rs` | b | g | diam | M6 (`SPEC.md:370`, `:412`) |
+| S-TES-03 | `crates/x/src/c.rs` | c | g | D-4 | Saat app (D-12, `docs/m1/decisions.md:23`) |
+| S-TES-04 | `crates/x/src/d.rs` | d | g | D-4 | Permanen (SPEC.md:74) (E-21) |
+| S-TES-05 | `crates/x/src/e.rs` | e | g | D-4 | M7; label: tepi FR-DOC-3 (SPEC.md:298), pengecualian biaya bernama ADR 0003 |
+| S-TES-06 | `crates/x/src/f.rs` | f | g | D-4+diam | M6 (`SPEC.md:404-412`) |
+"
+    ));
+    let adr = parse_adr(&adr_uji(
+        "| S-TES-05 | Phone | biaya | usulan M4, menunggu Gate 2 |\n",
+        "| S-TES-01 | x | D-4 | y |\n| S-TES-90 | x | D-4 | *Status gel. 1: baris dihapus S7* |\n",
+    ))
+    .unwrap();
+    assert_eq!(adr.pengecualian.len(), 1);
+    assert_eq!(adr.bertahan.len(), 2);
+    assert!(
+        check_e15(&rows, &adr).is_empty(),
+        "{:?}",
+        check_e15(&rows, &adr)
+    );
+
+    // Satu pelanggaran per baris uji, pesan menyebut ID dan aturannya.
+    for (baris, pola) in [
+        (
+            "| S-TES-09 | `x` | a | g | D-4 | M5 |",
+            "aturan 7: kolom \"Dihapus di\" tanpa jangkar",
+        ),
+        (
+            "| S-TES-09 | `x` | a | g | D-4 | M5 (`SPEC.md:367`; FR-API-1 `SPEC.md:336`) |",
+            "SPEC.md:336` di kolom",
+        ),
+        (
+            "| S-TES-09 | `x` | a | g | D-4 | M6 (`SPEC.md:412`; File `SPEC.md:410`) |",
+            "SPEC.md:410` di kolom",
+        ),
+        (
+            "| S-TES-09 | `x` | a | g | D-4 | M6 (`SPEC.md:410-412`), M7 (`:80`) |",
+            "SPEC.md:410-412`",
+        ),
+        (
+            "| S-TES-09 | `x` | a | g | D-4 | Saat app (`docs/m1/decisions.md:24`), M6 `SPEC.md:383` |",
+            "bukan jangkar D-12",
+        ),
+        (
+            "| S-TES-09 | `x` | a | g | D-4 | M7 (`SPEC.md:80`); pengecualian biaya bernama |",
+            "tetapi ID tidak ada di tabel",
+        ),
+        (
+            "| S-TES-09 | `x` | dijawab D-4 | g | diam | M5 (`SPEC.md:367`) |",
+            "aturan 8",
+        ),
+        (
+            "| S-TES-09 | `x` | a | g | D-4 | M7 (dinilai; `SPEC.md:80`) |",
+            "aturan 9",
+        ),
+        (
+            "| S-TES-09 | `x` | Dinilai nanti | g | D-4 | M7 (`SPEC.md:80`) |",
+            "aturan 9",
+        ),
+    ] {
+        let rows = parse_registry(&format!("{HEADER}{baris}\n"));
+        let errs = check_e15(&rows, &adr);
+        let milik: Vec<&String> = errs.iter().filter(|e| e.starts_with("S-TES-09:")).collect();
+        assert_eq!(milik.len(), 1, "{baris}: {errs:?}");
+        assert!(milik[0].contains(pola), "{baris}: {errs:?}");
+    }
+    // `diam` tanpa D-4, kata yang hanya memuat "dinilai" sebagai bagian kata, dan D-4+diam yang menyebut D-4 lulus.
+    let lulus = parse_registry(&format!(
+        "{HEADER}\
+| S-TES-09 | `x` | log diabaikan; DEV-40 | g | diam | M5 (`SPEC.md:367`) |
+| S-TES-10 | `x` | dijawab D-4 | g | D-4+diam | M5 (`SPEC.md:367`); bukan penilaian, `xdinilaix` |
+"
+    ));
+    let errs = check_e15(&lulus, &adr);
+    assert!(
+        !errs
+            .iter()
+            .any(|e| e.starts_with("S-TES-09:") || e.starts_with("S-TES-10:")),
+        "{errs:?}"
+    );
+
+    // Tabel pengecualian: ID tanpa frasa di registri, dan ID tabel yang sudah tidak ada di registri.
+    let adr2 = parse_adr(&adr_uji(
+        "| S-TES-01 | x | y | z |\n| S-TES-91 | x | y | z |\n",
+        "| S-TES-92 | x | D-4 | **Tanpa jangkar** |\n",
+    ))
+    .unwrap();
+    let errs = check_jangkar(&rows, &adr2);
+    assert!(
+        errs.iter()
+            .any(|e| e.starts_with("S-TES-01:") && e.contains("tidak menyebut")),
+        "{errs:?}"
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.starts_with("S-TES-05:") && e.contains("tetapi ID tidak ada")),
+        "{errs:?}"
+    );
+    for id in ["S-TES-91", "S-TES-92"] {
+        assert!(
+            errs.iter().any(|e| e.starts_with(id) && e.contains("A-3")),
+            "{id}: {errs:?}"
+        );
+    }
+
+    // Pengurai tabel ADR: bagian hilang, ID tidak sah, ID ganda.
+    let errs = parse_adr("# ADR\n\n## Konteks\n").err().unwrap_or_default();
+    assert_eq!(errs.len(), 2, "{errs:?}");
+    let errs = parse_adr(&adr_uji(
+        "| S-TES-01, S-TES-02 | x | y | z |\n| S-TES-03 | a |\n| S-TES-03 | b |\n",
+        "",
+    ))
+    .err()
+    .unwrap_or_default();
+    assert!(errs.iter().any(|e| e.contains("satu ID stub")), "{errs:?}");
+    assert!(
+        errs.iter().any(|e| e.contains("S-TES-03 ganda")),
+        "{errs:?}"
+    );
+
+    // Mode: tegas >= M4, laporan hanya dengan KARAT_STUB_REPORT=1 di bawah M4.
+    assert_eq!(mode_e15(Some(4), ""), ModeE15::Tegas);
+    assert_eq!(mode_e15(Some(5), "1"), ModeE15::Tegas);
+    assert_eq!(mode_e15(Some(3), "1"), ModeE15::Laporan);
+    assert_eq!(mode_e15(None, " 1 "), ModeE15::Laporan);
+    assert_eq!(mode_e15(Some(3), ""), ModeE15::Mati);
+    assert_eq!(mode_e15(None, "0"), ModeE15::Mati);
 }
