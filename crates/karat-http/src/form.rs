@@ -10,10 +10,13 @@
 //! ```
 //!
 //! `dict.update(MultiDict)` memakai nilai **pertama** tiap key, dan key yang sudah ada tetap di posisinya
-//! (urutan sisip dict Python), sama dengan `IndexMap::insert`.
+//! (urutan sisip dict Python), sama dengan `IndexMap::insert`. Body `multipart/form-data` di-parse
+//! [`crate::multipart`] (M4 S10, FR-API-7); bagian ber-`filename` menjadi [`RequestFiles`].
 
+use crate::multipart::{self, FilePart, MAX_FORM_PARTS, MultipartError, parse_options_header};
+use axum::body::Bytes;
 use karat_core::json::DeepError;
-use karat_core::{ExcType, FrappeError};
+use karat_core::{Ctx, ExcType, FrappeError};
 use serde_json::{Map, Value as Json};
 use std::collections::HashSet;
 
@@ -33,14 +36,91 @@ pub fn is_json_mimetype(mt: &str) -> bool {
     mt == "application/json" || (mt.starts_with("application/") && mt.ends_with("+json"))
 }
 
+/// `request.files` (bagian multipart ber-`filename`, urutan kiriman), disimpan pipeline di `ctx.ext` (FR-API-7).
+#[derive(Debug, Clone, Default)]
+pub struct RequestFiles(pub Vec<FilePart>);
+
+impl RequestFiles {
+    /// `frappe.request.files[name]` (nilai pertama).
+    pub fn get(&self, name: &str) -> Option<&FilePart> {
+        self.0.iter().find(|f| f.field.as_deref() == Some(name))
+    }
+}
+
+/// Penanda `ctx.ext`: `request.form` memuat bagian multipart tanpa parameter `name`, jadi `form_dict` Python punya
+/// key `None` (Werkzeug `MultipartDecoder` memberi `Field.name = None`, `dict.update` menerimanya). Key itu tidak
+/// masuk `ctx.form_dict` Karat (key JSON selalu string); akibatnya ditiru pipeline: setiap `frappe.call(...,
+/// **frappe.form_dict)` gagal `TypeError: keywords must be strings`, dan exception 5xx apa pun lolos ke gunicorn
+/// karena `log_error_snapshot` → `SiteContextFilter` → `sanitized_dict` gagal lagi (`secret_kw in None`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FormNoneKey;
+
+/// `frappe.call(fn, **frappe.form_dict)` dan `doc.run_method(method, **frappe.form_dict)`: Python menolak key `None`
+/// ([`FormNoneKey`]) dengan `TypeError: keywords must be strings` sebelum fungsi dipanggil; status 500 itu lalu lolos
+/// ke gunicorn (`pipeline.rs:respond`). Dipanggil tepat di titik splat upstream.
+pub fn splat_form_dict(ctx: &Ctx) -> Result<(), FrappeError> {
+    if ctx.ext.get::<FormNoneKey>().is_some() {
+        return Err(keywords_must_be_strings());
+    }
+    Ok(())
+}
+
+/// `TypeError: keywords must be strings` (CPython `**kwargs` ber-key bukan string).
+pub fn keywords_must_be_strings() -> FrappeError {
+    FrappeError::new(ExcType::TypeError, "keywords must be strings")
+}
+
+/// Hasil [`make_form_dict_with_files`].
+#[derive(Debug, Default)]
+pub struct ParsedForm {
+    /// `frappe.local.form_dict`.
+    pub form_dict: Map<String, Json>,
+    /// `request.files`.
+    pub files: Vec<FilePart>,
+    /// Ada bagian multipart tanpa `name` ([`FormNoneKey`]).
+    pub none_key: bool,
+}
+
+/// Kegagalan [`make_form_dict_with_files`].
+#[derive(Debug)]
+pub enum FormError {
+    /// Exception Frappe (`frappe.throw`, pesan tertunda).
+    Frappe(FrappeError),
+    /// `RequestEntityTooLarge` dari parser multipart (`max_form_parts`): halaman 413 Werkzeug.
+    TooLarge,
+}
+
+impl From<FrappeError> for FormError {
+    fn from(e: FrappeError) -> Self {
+        FormError::Frappe(e)
+    }
+}
+
 /// Bangun `form_dict`. Error dikembalikan sebagai exception Frappe yang dilempar `frappe.throw` (pesan
-/// tertunda, masuk `_server_messages` saat ditangani).
+/// tertunda, masuk `_server_messages` saat ditangani). Body multipart: lihat [`make_form_dict_with_files`]
+/// (`RequestEntityTooLarge` di sini menjadi `FrappeError` internal; pipeline memakai fungsi itu).
 pub fn make_form_dict(
     content_type: Option<&str>,
     query: &str,
     body: &[u8],
 ) -> Result<Map<String, Json>, FrappeError> {
+    match make_form_dict_with_files(content_type, query, &Bytes::copy_from_slice(body)) {
+        Ok(parsed) => Ok(parsed.form_dict),
+        Err(FormError::Frappe(e)) => Err(e),
+        Err(FormError::TooLarge) => Err(FrappeError::internal(MultipartError::TooManyParts)),
+    }
+}
+
+/// [`make_form_dict`] beserta `request.files`. `args.update(request.form)` untuk `multipart/form-data` memakai
+/// parser [`crate::multipart`] (Werkzeug `FormDataParser`, `Request.max_form_parts`).
+pub fn make_form_dict_with_files(
+    content_type: Option<&str>,
+    query: &str,
+    body: &Bytes,
+) -> Result<ParsedForm, FormError> {
     let mt = mimetype(content_type);
+    let mut files = Vec::new();
+    let mut none_key = false;
     // request.get_data(as_text=True): UTF-8 dengan errors="replace".
     let data = String::from_utf8_lossy(body);
     let args: Json = if !data.is_empty() && is_json_mimetype(&mt) {
@@ -48,19 +128,27 @@ pub fn make_form_dict(
         match karat_core::json::loads_depth_limited(&data) {
             Ok(v) => v,
             Err(DeepError::Syntax(_) | DeepError::TooDeep { .. }) => {
-                return Err(FrappeError::throw(
-                    ExcType::DataError,
-                    "Invalid request body",
-                ));
+                return Err(FrappeError::throw(ExcType::DataError, "Invalid request body").into());
             }
-            Err(DeepError::Thread(e)) => return Err(FrappeError::internal(e)),
+            Err(DeepError::Thread(e)) => return Err(FrappeError::internal(e).into()),
         }
     } else {
         let mut args = Map::new();
         update_first_wins(&mut args, parse_qsl(query));
-        if mt == "multipart/form-data" && !body.is_empty() {
-            // STUB S-HTTP-03: parser multipart belum ada (upload FR-API-7, M4).
-            return Err(FrappeError::not_implemented("multipart/form-data"));
+        if mt == "multipart/form-data" {
+            // `Request._load_form_data`: `parse(stream, self.mimetype, content_length, self.mimetype_params)`.
+            let (_, params) = parse_options_header(content_type.unwrap_or(""));
+            let form = multipart::parse(&params, body, MAX_FORM_PARTS)
+                .map_err(|MultipartError::TooManyParts| FormError::TooLarge)?;
+            let mut pairs = Vec::with_capacity(form.fields.len());
+            for (name, value) in form.fields {
+                match name {
+                    Some(name) => pairs.push((name, value)),
+                    None => none_key = true,
+                }
+            }
+            update_first_wins(&mut args, pairs);
+            files = form.files;
         }
         // `formparser._parse_urlencoded`: `stream.read().decode()` ketat. UnicodeDecodeError (ValueError) ditelan
         // `FormDataParser.parse` (`silent=True`), jadi `request.form` kosong dan hanya query yang tersisa (RF2-5).
@@ -74,17 +162,22 @@ pub fn make_form_dict(
     match args {
         Json::Object(mut map) => {
             map.shift_remove("_");
-            Ok(map)
+            Ok(ParsedForm {
+                form_dict: map,
+                files,
+                none_key,
+            })
         }
         Json::Array(items) => {
             let mut map = Map::new();
             map.insert("data".into(), Json::Array(items));
-            Ok(map)
+            Ok(ParsedForm {
+                form_dict: map,
+                files,
+                none_key,
+            })
         }
-        _ => Err(FrappeError::throw(
-            ExcType::ValidationError,
-            "Invalid request arguments",
-        )),
+        _ => Err(FrappeError::throw(ExcType::ValidationError, "Invalid request arguments").into()),
     }
 }
 
@@ -270,5 +363,62 @@ mod tests {
                 ("d".to_owned(), "%2".to_owned()),
             ]
         );
+    }
+
+    const MP: Option<&str> = Some("multipart/form-data; boundary=B");
+
+    fn mp(parts: &[(&str, &str)]) -> Bytes {
+        let mut body = String::new();
+        for (head, value) in parts {
+            body.push_str(&format!(
+                "--B\r\nContent-Disposition: form-data{head}\r\n\r\n{value}\r\n"
+            ));
+        }
+        body.push_str("--B--\r\n");
+        Bytes::from(body)
+    }
+
+    #[test]
+    fn multipart_form_dan_files() {
+        // `args.update(request.form)`: field menimpa query, nilai pertama menang; berkas hanya di `request.files`.
+        let body = mp(&[
+            ("; name=\"file\"; filename=\"a.txt\"", "isi"),
+            ("; name=\"doctype\"", "KT Simple"),
+            ("; name=\"doctype\"", "lain"),
+            ("; name=\"csrf_token\"", "tok"),
+            ("; name=\"_\"", "1"),
+        ]);
+        let p = make_form_dict_with_files(MP, "doctype=User&x=1", &body).unwrap();
+        assert_eq!(
+            Json::Object(p.form_dict),
+            json!({"doctype": "KT Simple", "x": "1", "csrf_token": "tok"})
+        );
+        assert!(!p.none_key);
+        let files = RequestFiles(p.files);
+        let f = files.get("file").unwrap();
+        assert_eq!(
+            (f.filename.as_str(), f.bytes.as_ref()),
+            ("a.txt", &b"isi"[..])
+        );
+        assert!(files.get("doctype").is_none());
+    }
+
+    #[test]
+    fn multipart_tanpa_name_dan_terlalu_banyak_bagian() {
+        let p =
+            make_form_dict_with_files(MP, "", &mp(&[("", "v"), ("; name=\"a\"", "1")])).unwrap();
+        assert!(p.none_key);
+        assert_eq!(Json::Object(p.form_dict), json!({"a": "1"}));
+        let many: Vec<(&str, &str)> = vec![("; name=a", "1"); MAX_FORM_PARTS + 1];
+        assert!(matches!(
+            make_form_dict_with_files(MP, "", &mp(&many)),
+            Err(FormError::TooLarge)
+        ));
+        // `make_form_dict` (tanpa files) memetakan 413 ke galat internal, bukan form kosong.
+        assert!(make_form_dict(MP, "", &mp(&many)).is_err());
+        // Body kosong dan tanpa boundary: form kosong, query tetap.
+        let p =
+            make_form_dict_with_files(Some("multipart/form-data"), "q=1", &Bytes::new()).unwrap();
+        assert_eq!(Json::Object(p.form_dict), json!({"q": "1"}));
     }
 }

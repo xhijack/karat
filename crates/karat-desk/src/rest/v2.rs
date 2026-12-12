@@ -275,6 +275,8 @@ fn doc_method<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodResult
         let mut st = DocState::from_loaded(loaded.doc, loaded.metas);
         let ptype = permission_map(&ctx.request.method);
         lifecycle::check_permission(ctx, &st, ptype).await?;
+        // `doc.run_method(method, **frappe.form_dict)`: key `None` multipart gagal di sini (S10, FR-API-7).
+        karat_http::form::splat_form_dict(ctx)?;
         let kwargs = ctx.form_dict.clone();
         let result = ops::run_method_on(ctx, &mut st, &method, kwargs).await?;
         let masked =

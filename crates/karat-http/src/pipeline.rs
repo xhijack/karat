@@ -15,7 +15,7 @@
 
 use crate::api::route::{self, Matched};
 use crate::bridge::{ApiArgs, Endpoint};
-use crate::form::make_form_dict;
+use crate::form::{FormError, FormNoneKey, RequestFiles, make_form_dict_with_files};
 use crate::gunicorn;
 use crate::pymodule::{self, Lookup};
 use crate::registry::{MethodSpec, RegistryError, WebHandler};
@@ -250,7 +250,13 @@ async fn respond(
             rollback(state, ctx).await;
             (res, None)
         }
-        Err(Failure::Frappe(err)) if err.uncaught => {
+        // `form_dict` ber-key `None` (bagian multipart tanpa `name`): `handle_exception` → `log_error_snapshot`
+        // (status >= 500) → `SiteContextFilter.filter` → `sanitized_dict` melempar `TypeError` lagi dari blok
+        // `except`, jadi exception lolos ke gunicorn seperti cabang `uncaught`.
+        Err(Failure::Frappe(err))
+            if err.uncaught
+                || (ctx.ext.get::<FormNoneKey>().is_some() && err.http_status_code() >= 500) =>
+        {
             // `handle_exception` sendiri gagal (`report_error`): exception lolos dari `application` sebelum
             // `db.rollback`, `log_request`, dan `process_response`; gunicorn menjawab tanpa respons Frappe.
             tracing::error!(exc_type = err.exc.name(), error = %err, path = %ctx.request.path, "exception lolos ke server");
@@ -382,11 +388,22 @@ async fn run(
     let _ = body_read.send(());
     // M3-D11: body mentah untuk `get_request_form_data` v1 dan upload (tanpa salinan, `Bytes` berbagi buffer).
     ctx.ext.insert(RequestBody(bytes.clone()));
-    ctx.form_dict = make_form_dict(
+    // `request.form`/`request.files` (multipart FR-API-7, M4 S10): `RequestEntityTooLarge` (`max_form_parts`) lolos
+    // sebagai halaman 413 Werkzeug dari `init_request`.
+    let parsed = match make_form_dict_with_files(
         ctx.request.header("content-type"),
         &ctx.request.query,
         &bytes,
-    )?;
+    ) {
+        Ok(parsed) => parsed,
+        Err(FormError::Frappe(e)) => return Err(e.into()),
+        Err(FormError::TooLarge) => return Err(Failure::Http(werkzeug::too_large())),
+    };
+    ctx.form_dict = parsed.form_dict;
+    ctx.ext.insert(RequestFiles(parsed.files));
+    if parsed.none_key {
+        ctx.ext.insert(FormNoneKey);
+    }
 
     let method = ctx.request.method.clone();
     if method != "OPTIONS" {
@@ -549,6 +566,24 @@ async fn api_handle(state: &AppState, ctx: &mut Ctx, path: &str) -> Result<Outco
         Endpoint::V2Ping => Some(Json::String("pong".into())),
         // `api/v2.py:login`: login terjadi implisit (`auth.py` hanya untuk `/api/method/login`), tidak berbuat apa pun.
         Endpoint::V2Login => None,
+        // Endpoint yang men-splat `form_dict` sebelum pemeriksaan apa pun: `api/v1.py:document_list`
+        // (`frappe.call(frappe.client.get_list, doctype, **frappe.form_dict)`), `api/v1.py:create_doc`
+        // (`get_request_form_data` jatuh ke `form_dict`, lalu `frappe.get_doc(data)`), `api/v2.py:create_doc`
+        // (`frappe.new_doc(doctype, **data)`), `api/v2.py:count` (`reportview.py:get_count` -> `execute(**args)`), dan
+        // rule `run_doc_method` (`frappe.call(run_doc_method, **frappe.form_dict)`). Dengan key `None` semuanya gagal
+        // `TypeError` sebelum menulis (diverifikasi ke oracle). `execute_doc_method` v1/v2 memeriksa dokumen,
+        // whitelist, dan izin lebih dulu (cek splat di `karat-desk` `rest/v1.rs`/`rest/v2.rs`), `handle_rpc_call`
+        // ber-doctype lewat [`call_whitelisted`]. Batas: untuk `count`, galat `validate_args` (417) yang mendahului
+        // splat di upstream dijawab 500 di sini.
+        Endpoint::V1List
+        | Endpoint::V1Create
+        | Endpoint::V2Create
+        | Endpoint::V2Count
+        | Endpoint::V2RunDocMethod
+            if ctx.ext.get::<FormNoneKey>().is_some() =>
+        {
+            return Err(crate::form::keywords_must_be_strings().into());
+        }
         ep => match state.registry.api_handler(ep) {
             Some(handler) => handler(ctx, args).await?,
             None => return Err(unported_endpoint(ctx, ep).into()),
@@ -599,6 +634,7 @@ async fn execute_cmd(state: &AppState, ctx: &mut Ctx, cmd: &str) -> FrappeResult
     let spec = get_attr(state, ctx, &cmd, Rpc::V1).await?;
     if spec.unchecked {
         // `if method != run_doc_method: is_whitelisted(method); is_valid_http_method(method)`.
+        crate::form::splat_form_dict(ctx)?;
         let args = spec.bind(&ctx.form_dict)?;
         return (spec.handler)(ctx, args).await;
     }
@@ -613,6 +649,7 @@ async fn call_whitelisted(ctx: &mut Ctx, spec: &MethodSpec) -> FrappeResult<Opti
     if !spec.methods.allows(&ctx.request.method) {
         return Err(ctx.permission_error());
     }
+    crate::form::splat_form_dict(ctx)?;
     let args = spec.bind(&ctx.form_dict)?;
     (spec.handler)(ctx, args).await
 }

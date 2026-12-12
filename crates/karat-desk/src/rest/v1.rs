@@ -190,6 +190,8 @@ pub async fn execute_doc_method(
         "read"
     };
     lifecycle::check_permission(ctx, &st, ptype).await?;
+    // `doc.run_method(method, **frappe.form_dict)`: key `None` multipart gagal di sini (S10, FR-API-7).
+    karat_http::form::splat_form_dict(ctx)?;
     let kwargs = ctx.form_dict.clone();
     Ok(
         match ops::run_method_on(ctx, &mut st, &method, kwargs).await? {

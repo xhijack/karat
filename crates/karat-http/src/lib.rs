@@ -20,6 +20,7 @@ pub mod bridge;
 pub mod builtin;
 pub mod form;
 pub mod gunicorn;
+pub mod multipart;
 pub mod nginx;
 pub mod pipeline;
 pub mod pymodule;
