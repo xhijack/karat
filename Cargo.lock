@@ -1474,6 +1474,8 @@ dependencies = [
  "karat-core",
  "karat-db",
  "karat-http",
+ "karat-perm",
+ "serde",
  "serde_json",
  "socketioxide",
  "thiserror",

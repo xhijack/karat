@@ -15,6 +15,9 @@ http.workspace = true
 karat-core = { path = "../karat-core" }
 karat-db = { path = "../karat-db" }
 karat-http = { path = "../karat-http" }
+karat-perm = { path = "../karat-perm" }
+serde.workspace = true
+serde_json.workspace = true
 socketioxide.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
@@ -23,7 +26,6 @@ tracing.workspace = true
 
 [dev-dependencies]
 karat-auth = { path = "../karat-auth" }
-serde_json.workspace = true
 time = { workspace = true, features = ["macros"] }
 tokio = { workspace = true, features = ["io-util"] }
 tracing-subscriber.workspace = true

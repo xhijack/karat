@@ -1,6 +1,7 @@
 //! Server Socket.IO di proses yang sama dengan HTTP (D12 SPEC), padanan `realtime/index.js` oracle:
 //! engine.io v4 (polling + upgrade websocket), namespace dinamis per site (`io.of(/^\/.*$/)`), middleware
-//! `authenticate_with_frappe`, lalu `realtime/handlers.js:frappe_handlers` (room awal).
+//! `authenticate_with_frappe`, lalu `realtime/handlers.js:frappe_handlers` (room awal dan handler event,
+//! [`crate::handlers`]). Event dari Redis diteruskan bridge per proses ([`crate::events`], [`Realtime::start_bridge`]).
 //!
 //! Lookup identitas tidak lewat loopback HTTP `frappe.realtime.get_user_info` + `socketio_auth_secret` seperti
 //! Node: request sintetis `GET /api/method/frappe.realtime.get_user_info` dengan `Cookie: sid=...` (atau
@@ -10,6 +11,8 @@
 //! Route `/socket.io` berada di luar siklus Frappe (tanpa transaksi request, CSRF, refresh cookie, atau 404 site).
 
 use crate::auth::{self, ConnectReject, Credential};
+use crate::events::EventBridge;
+use crate::handlers::{self, SocketEnv};
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Request, State};
@@ -21,6 +24,7 @@ use karat_http::site::{is_valid_site_name, site_name_from_headers};
 use socketioxide::SocketIo;
 use socketioxide::extract::{MaybeExtension, MaybeHttpExtension, SocketRef};
 use socketioxide::handler::ConnectHandler;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tower::ServiceExt;
 use tracing::Instrument;
@@ -85,10 +89,11 @@ enum LookupError {
     Frappe(#[from] FrappeError),
 }
 
-/// Server Socket.IO: route axum `/socket.io` dan pegangan [`SocketIo`] (shutdown, publish di M4).
+/// Server Socket.IO: route axum `/socket.io`, pegangan [`SocketIo`], dan bridge event Redis proses ini.
 pub struct Realtime {
     io: SocketIo,
     router: Router<AppState>,
+    bridge: Mutex<Option<EventBridge>>,
 }
 
 impl std::fmt::Debug for Realtime {
@@ -126,7 +131,30 @@ impl Realtime {
             .route(REQ_PATH, any(handler.clone()))
             .route("/socket.io/", any(handler.clone()))
             .route("/socket.io/{*rest}", any(handler));
-        Ok(Self { io, router })
+        Ok(Self {
+            io,
+            router,
+            bridge: Mutex::new(None),
+        })
+    }
+
+    /// Mulai bridge pelanggan `*|events` (satu per proses, M4-D10); dipanggil `karat-cli` sebelum melayani. Wajib di
+    /// dalam runtime tokio. Pemanggilan ulang mengganti bridge lama.
+    pub fn start_bridge(&self, state: &AppState) {
+        let bridge = crate::events::start(self.io.clone(), state.clone());
+        *self.lock_bridge() = Some(bridge);
+    }
+
+    /// Berapa kali langganan bridge tersambung (0 bila belum dimulai).
+    pub fn bridge_connects(&self) -> u64 {
+        self.lock_bridge().as_ref().map_or(0, EventBridge::connects)
+    }
+
+    fn lock_bridge(&self) -> std::sync::MutexGuard<'_, Option<EventBridge>> {
+        match self.bridge.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        }
     }
 
     /// Route `/socket.io` (di luar siklus Frappe) untuk `karat_http::app`.
@@ -134,13 +162,16 @@ impl Realtime {
         self.router.clone()
     }
 
-    /// Pegangan Socket.IO (M4: `io.of("/<site>").to(room).emit(...)`).
+    /// Pegangan Socket.IO (`io.of("/<site>").to(room).emit(...)`).
     pub fn io(&self) -> &SocketIo {
         &self.io
     }
 
-    /// NFR-3: tutup semua koneksi (long-poll dijawab, websocket ditutup) sebelum server HTTP berhenti.
+    /// NFR-3: hentikan bridge, lalu tutup semua koneksi (long-poll dijawab, websocket ditutup) sebelum server HTTP
+    /// berhenti.
     pub async fn close(&self) {
+        let bridge = self.lock_bridge().take();
+        drop(bridge);
         self.io.close().await;
     }
 }
@@ -153,17 +184,35 @@ fn handshake_site(state: &AppState, req: &Request) -> Option<String> {
     (is_valid_site_name(&site) && state.sites.exists(&site)).then_some(site)
 }
 
+/// Namespace anak yang namanya bukan site di registri (R10, `cleanupEmptyChildNamespaces` Node): dihapus saat
+/// CONNECT-nya ditolak, supaya `io.nsps()` tidak tumbuh oleh namespace acak. Namespace site yang sah dibiarkan (walau
+/// ditolak karena Host lain), karena `delete_ns` memutus semua socket di dalamnya; `/` tidak pernah dihapus.
+fn cleanup_namespace(io: &SocketIo, state: &AppState, ns: &str) {
+    let name = ns.strip_prefix('/').unwrap_or(ns);
+    if name.is_empty() {
+        return;
+    }
+    if is_valid_site_name(name) && state.sites.exists(name) {
+        return;
+    }
+    io.delete_ns(ns);
+}
+
 /// `authenticate_with_frappe`: namespace, Origin, kredensial, lalu identitas. Berhenti di penolakan pertama
 /// (Node tidak `return` setelah `Invalid namespace`, sehingga oracle mengirim `44` lalu `40`; tidak ditiru,
 /// DEV-13).
 async fn authenticate(
     s: SocketRef,
+    io: SocketIo,
     MaybeHttpExtension(env): MaybeHttpExtension<HandshakeEnv>,
 ) -> Result<(), ConnectReject> {
     let Some(env) = env else {
         return Err(ConnectReject::InvalidNamespace);
     };
-    auth::validate_namespace(s.ns(), env.site.as_deref())?;
+    if let Err(e) = auth::validate_namespace(s.ns(), env.site.as_deref()) {
+        cleanup_namespace(&io, &env.state, s.ns());
+        return Err(e);
+    }
     let Some(site) = env.site.clone() else {
         return Err(ConnectReject::InvalidNamespace);
     };
@@ -173,6 +222,12 @@ async fn authenticate(
     let ident = traced_lookup(&env.state, &site, &cred)
         .await
         .map_err(|e| ConnectReject::Unauthorized(e.to_string()))?;
+    s.extensions.insert(SocketEnv::new(
+        env.state.clone(),
+        site,
+        ident.user.clone(),
+        cred,
+    ));
     s.extensions.insert(ident);
     Ok(())
 }
@@ -256,18 +311,17 @@ async fn lookup_identity(
 }
 
 /// `realtime/handlers.js:frappe_handlers`: room `user:<user>`, `website`, dan `all` untuk System User
-/// (`realtime/__init__.py:get_user_room`, `get_website_room`, `get_site_room`).
+/// (`realtime/__init__.py:get_user_room`, `get_website_room`, `get_site_room`), lalu handler event
+/// ([`handlers::install`]).
 async fn on_connect(s: SocketRef, MaybeExtension(ident): MaybeExtension<Identity>) {
     let Some(ident) = ident else {
         return;
     };
     tracing::debug!(site = %ident.site, user = %ident.user, sid = %s.id, "socket.io connect");
-    s.join(format!("user:{}", ident.user));
-    s.join("website");
+    s.join(crate::publish::user_room(&ident.user));
+    s.join(crate::publish::WEBSITE_ROOM);
     if ident.user_type.as_deref() == Some("System User") {
-        s.join("all");
+        s.join(crate::publish::SITE_ROOM);
     }
-    // STUB S-RT-01: event client (`doctype_subscribe`, `doc_subscribe`, `doc_open`, `doc_close`, `task_subscribe`,
-    // `progress_subscribe`, `ping`, `flow:*`, `open_in_editor`, pasangan unsubscribe) diterima tanpa handler dan
-    // diabaikan; server tidak pernah emit (M4: FR-RT-1..4).
+    handlers::install(&s);
 }

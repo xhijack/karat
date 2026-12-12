@@ -234,6 +234,8 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
     // Socket.IO (D12 SPEC) di proses yang sama; koneksinya ditutup lebih dulu saat shutdown supaya long-poll
     // dan websocket tidak menahan graceful shutdown (NFR-3).
     let realtime = karat_realtime::Realtime::new(karat_realtime::RealtimeConfig::default())?;
+    // M4-D10: satu bridge pelanggan `<db>|events` per proses (penerbitnya didaftarkan karat_realtime::register).
+    realtime.start_bridge(&state);
     let router = karat_http::app(state, extra_routes(&realtime));
     let signal = shutdown_signal()?;
     let shutdown = async move {

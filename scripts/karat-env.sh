@@ -103,6 +103,8 @@ encryption_line=
 #    disalin dari oracle: boot Desk mengirim key itu hanya bila ada di frappe.conf (boot.py:load_conf_settings).
 mkdir -p "$SITES_DIR/$SITE"
 #    `redis_cache` wajib eksplisit (M2-D1): default upstream redis://127.0.0.1:13311 tidak dipakai diam-diam.
+#    `redis_queue` (M4-D10, FR-RT-3) menunjuk Redis Karat yang sama: kanal event realtime `<db_name>|events`
+#    (`emit_via_redis` dan bridge pelanggan `karat-realtime`); default upstream redis://127.0.0.1:11311 bukan milik Karat.
 #    Ditulis lewat file sementara + mv: Karat yang sedang jalan membaca ulang config tiap 60 detik
 #    (config.py:_cached_get_site_config) dan tidak boleh melihat file yang baru setengah ditulis.
 cat >"$SITES_DIR/common_site_config.json.tmp" <<EOF
@@ -111,6 +113,7 @@ cat >"$SITES_DIR/common_site_config.json.tmp" <<EOF
  "db_port": 3320,
  "default_site": "$SITE",
  "redis_cache": "$REDIS_CACHE",
+ "redis_queue": "$REDIS_CACHE",
  "socketio_port": 9000
 }
 EOF

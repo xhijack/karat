@@ -463,7 +463,9 @@ async fn run_before_save_methods(ctx: &mut Ctx, st: &mut DocState) -> FrappeResu
 }
 
 /// `Document.notify_update()` (`document.py` 1816–1836): `doc_update` dan `list_update` setelah commit (antrean
-/// M3-D4; pengiriman M4).
+/// M3-D4). Item diterbitkan runner after-commit `karat-http` lewat `RealtimeSink` (FR-RT-3, M4-D10); room diresolusi
+/// penerbit `karat-realtime` seperti `publish_realtime`: `doc:<doctype>/<name>` (`all` bila nama kosong) dan
+/// `doctype:<doctype>`.
 pub fn notify_update(ctx: &mut Ctx, st: &DocState) {
     let meta = st.meta();
     let doctype = st.doc.doctype.clone();
@@ -474,7 +476,6 @@ pub fn notify_update(ctx: &mut Ctx, st: &DocState) {
         .map(Value::to_json)
         .unwrap_or(Json::Null);
     let docname = doc_name(&st.doc);
-    // STUB S-DOC-09: item Realtime diantrekan tetapi dibuang runner sampai M4.
     ctx.db.after_commit(AfterCommit::Realtime(Realtime {
         event: "doc_update".into(),
         message: json!({"modified": modified, "doctype": doctype, "name": name}),

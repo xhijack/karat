@@ -8,16 +8,19 @@
 //!
 //! - `Invalidate::Bus`: naikkan epoch L1 proses ini lalu publish ke `<db>|karat:invalidate` (M2-D4).
 //! - `Invalidate::Keys`: hapus kunci Redis site (`frappe.cache.delete_value`).
-//! - `Realtime`: [`crate::bridge::RealtimeSink::emit`] request ini; bawaan [`DiscardSink`] membuang sampai S12
-//!   (S-DOC-09).
+//! - `Realtime`: [`crate::bridge::RealtimeSink::emit`] request ini (`flush_realtime_log` -> `emit_via_redis`,
+//!   penerbit Redis `karat-realtime` yang didaftarkan `karat-cli`). Item yang sama persis dalam satu batch dibuang
+//!   ([`dedup_realtime`], `_realtime_log` per transaksi `realtime/__init__.py:publish_realtime` 81-88).
 //! - `Fs`: aksi berkas [`FsUndo`] (`File.on_rollback`, M4-D9), sinkron di thread blocking sebelum respons
 //!   ([`apply_fs`]); kegagalan dicatat.
 //! - `Job`: `Ctx` baru ([`job_ctx`]) sebagai user yang meng-enqueue, commit bila sukses, rollback bila gagal; antrean
 //!   siap milik `Ctx` job ikut diproses (FIFO), dibatasi [`MAX_ITEMS`].
 //!
 //! Juga implementasi bawaan dua kontrak M4 (M4-D1, M4-D10) yang dipasang [`crate::bridge::install`]: [`CommitFlush`]
-//! (`Ctx::flush_after_commit`, no-op sampai S12 mengisi badannya) dan [`DiscardSink`] (`RealtimeSink` bila
-//! `karat-cli` tidak mendaftarkan penerbit nyata).
+//! (`Ctx::flush_after_commit`: item siap selain `Job` dijalankan saat commit itu, seperti
+//! `database.py:Database.commit` 1224-1243 yang memanggil `after_commit.run()` dan `flush_realtime_log` tepat setelah
+//! `COMMIT`; `Job` ditunda ke akhir request, DEV-29) dan [`DiscardSink`] (`RealtimeSink` bila komposisi tidak
+//! mendaftarkan penerbit, mis. uji di luar `karat-cli`).
 
 use crate::bridge::RealtimeSink;
 use crate::state::AppState;
@@ -51,9 +54,64 @@ pub fn job_ctx(ctx: &Ctx, user: &str) -> Ctx {
     job
 }
 
-/// Jalankan antrean siap `ctx.db` sampai habis. `make_ctx(ctx, user)` membangun `Ctx` untuk setiap job.
+/// `Job` siap yang ditunda [`CommitFlush`] ke akhir request (DEV-29), disimpan di `ctx.ext` sampai [`run_ready`].
+#[derive(Debug, Default)]
+struct DeferredJobs(Vec<AfterCommit>);
+
+/// Ambil `Job` yang ditunda [`CommitFlush`] di `ctx` (urutan sisip).
+fn take_deferred(ctx: &mut Ctx) -> Vec<AfterCommit> {
+    ctx.ext
+        .remove::<DeferredJobs>()
+        .map(|d| d.0)
+        .unwrap_or_default()
+}
+
+/// Dedup `_realtime_log` (`realtime/__init__.py:publish_realtime` 81-88: `params = [event, message, room]`, ditambah
+/// hanya bila belum ada; log dikosongkan setiap commit dan rollback). Satu batch = item yang menjadi siap sejak flush
+/// terakhir; item `Realtime` yang sama persis dengan item sebelumnya di batch dibuang, item lain tidak tersentuh.
+/// Item dari `karat-realtime` sudah ber-room teresolusi (`user`/`doctype`/`docname` kosong), jadi kesamaan struct
+/// sama dengan kesamaan `[event, message, room]` (`dict ==` Python tidak peduli urutan key, begitu juga `Map`).
+///
+/// Pendekatan: commit tengah request yang tidak disusul `Ctx::flush_after_commit` menggabungkan batch-nya dengan
+/// batch berikutnya, sehingga event identik dari dua transaksi berbeda hanya terbit sekali (upstream dua kali).
+pub fn dedup_realtime(items: Vec<AfterCommit>) -> Vec<AfterCommit> {
+    let mut seen: Vec<Realtime> = Vec::new();
+    items
+        .into_iter()
+        .filter(|item| match item {
+            AfterCommit::Realtime(rt) => {
+                if seen.contains(rt) {
+                    false
+                } else {
+                    seen.push(rt.clone());
+                    true
+                }
+            }
+            _ => true,
+        })
+        .collect()
+}
+
+/// Jalankan satu item selain `Job`.
+async fn run_item(ctx: &mut Ctx, item: AfterCommit) {
+    match item {
+        AfterCommit::Invalidate(inv) => apply_invalidate(&ctx.site, inv).await,
+        AfterCommit::Realtime(rt) => {
+            let sink = crate::bridge::realtime_sink(ctx);
+            sink.emit(&ctx.site, rt).await;
+        }
+        AfterCommit::Fs(undo) => apply_fs_logged(undo).await,
+        AfterCommit::Job(job) => {
+            tracing::error!(method = %job.method(), "job after-commit di luar runner dibuang");
+        }
+    }
+}
+
+/// Jalankan antrean siap `ctx.db` sampai habis, didahului `Job` yang ditunda [`CommitFlush`]. `make_ctx(ctx, user)`
+/// membangun `Ctx` untuk setiap job.
 pub async fn run_ready(ctx: &mut Ctx, make_ctx: &(dyn Fn(&Ctx, &str) -> Ctx + Send + Sync)) {
-    let mut queue: VecDeque<AfterCommit> = ctx.db.take_ready().into();
+    let mut queue: VecDeque<AfterCommit> = take_deferred(ctx).into();
+    queue.extend(dedup_realtime(ctx.db.take_ready()));
     let mut done = 0usize;
     while let Some(item) = queue.pop_front() {
         if done >= MAX_ITEMS {
@@ -65,12 +123,6 @@ pub async fn run_ready(ctx: &mut Ctx, make_ctx: &(dyn Fn(&Ctx, &str) -> Ctx + Se
         }
         done += 1;
         match item {
-            AfterCommit::Invalidate(inv) => apply_invalidate(&ctx.site, inv).await,
-            AfterCommit::Realtime(rt) => {
-                let sink = crate::bridge::realtime_sink(ctx);
-                sink.emit(&ctx.site, rt).await;
-            }
-            AfterCommit::Fs(undo) => apply_fs_logged(undo).await,
             AfterCommit::Job(job) => {
                 let method = job.method().to_owned();
                 let mut jctx = make_ctx(ctx, job.user());
@@ -93,15 +145,17 @@ pub async fn run_ready(ctx: &mut Ctx, make_ctx: &(dyn Fn(&Ctx, &str) -> Ctx + Se
                         }
                     }
                 }
-                queue.extend(jctx.db.take_ready());
+                queue.extend(take_deferred(&mut jctx));
+                queue.extend(dedup_realtime(jctx.db.take_ready()));
             }
+            other => run_item(ctx, other).await,
         }
     }
 }
 
 /// [`run_ready`] dengan `Ctx` job berjembatan `karat-http` (sama dengan `pipeline.rs:cycle`).
 pub(crate) async fn run_ready_in(state: &AppState, ctx: &mut Ctx) {
-    if ctx.db.after_commit_queue().ready_len() == 0 {
+    if ctx.db.after_commit_queue().ready_len() == 0 && ctx.ext.get::<DeferredJobs>().is_none() {
         return;
     }
     let make = |c: &Ctx, user: &str| {
@@ -163,15 +217,33 @@ async fn apply_fs_logged(undo: FsUndo) {
     }
 }
 
-/// Penjalan flush per commit bawaan (`Ctx::flush_after_commit`, M4-D10). Gelombang 1: no-op, item siap tetap
-/// dijalankan [`run_ready`] di akhir request (perilaku M3). S12 mengisi badannya: item `Realtime` dan `Invalidate`
-/// yang sudah siap diterbitkan saat commit itu, `Job` dibiarkan untuk akhir request (DEV-29).
+/// Penjalan flush per commit (`Ctx::flush_after_commit`, M4-D10): `database.py:Database.commit` (1224-1243) memanggil
+/// `after_commit.run()` lalu `flush_realtime_log()` tepat setelah `COMMIT`, sehingga `progress` (langsung) dan
+/// `list_update` (after-commit) `delete_bulk` berselang-seling. Item siap batch ini di-dedup ([`dedup_realtime`]);
+/// `Realtime`, `Invalidate`, dan `Fs` dijalankan saat itu, `Job` ditunda ke [`run_ready`] di akhir request (DEV-29).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CommitFlush;
 
 impl AfterCommitFlush for CommitFlush {
-    fn flush<'a>(&'a self, _ctx: &'a mut Ctx) -> BoxFuture<'a, ()> {
-        Box::pin(async {})
+    fn flush<'a>(&'a self, ctx: &'a mut Ctx) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let mut jobs = Vec::new();
+            for item in dedup_realtime(ctx.db.take_ready()) {
+                match item {
+                    AfterCommit::Job(_) => jobs.push(item),
+                    other => run_item(ctx, other).await,
+                }
+            }
+            if jobs.is_empty() {
+                return;
+            }
+            match ctx.ext.get_mut::<DeferredJobs>() {
+                Some(d) => d.0.extend(jobs),
+                None => {
+                    ctx.ext.insert(DeferredJobs(jobs));
+                }
+            }
+        })
     }
 }
 
@@ -182,8 +254,9 @@ pub fn commit_flush() -> Arc<dyn AfterCommitFlush> {
     COMMIT_FLUSH.clone()
 }
 
-/// [`RealtimeSink`] bawaan bila `karat-cli` tidak mendaftarkan penerbit nyata: semua penerbitan dibuang, sama dengan
-/// perilaku M3 (S-DOC-09, S-RT-01). S12 mendaftarkan penerbit Redis lewat `Registry::realtime_sink`.
+/// [`RealtimeSink`] bawaan bila komposisi tidak mendaftarkan penerbit: semua penerbitan dibuang. Hanya terjangkau
+/// uji dan router yang dirakit tanpa `karat-cli`; `karat-cli` selalu mendaftarkan penerbit Redis `karat-realtime`
+/// lewat `Registry::realtime_sink` (FR-RT-3), jadi bukan stub perilaku upstream.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DiscardSink;
 
@@ -195,14 +268,12 @@ impl RealtimeSink for DiscardSink {
         mode: PublishMode,
     ) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            // STUB S-DOC-09: publish_realtime (langsung maupun after_commit) tidak dikirim sampai M4 (FR-RT, S12).
             tracing::debug!(event = ?msg.event, room = ?msg.room, ?mode, "publish_realtime dibuang");
         })
     }
 
     fn emit<'a>(&'a self, _site: &'a Site, item: Realtime) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            // STUB S-DOC-09: publish_realtime after_commit tidak dikirim sampai M4 (FR-RT, S12).
             tracing::debug!(event = %item.event, doctype = ?item.doctype, "realtime after-commit dibuang");
         })
     }
