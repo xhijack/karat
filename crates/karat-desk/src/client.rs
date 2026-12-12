@@ -144,7 +144,8 @@ pub async fn get_list_impl(ctx: &mut Ctx, args: &Args) -> FrappeResult<Json> {
 
     reportview::validate_args(ctx, &mut data).await?;
     let out = frappe_get_list(ctx, &doctype, data).await?;
-    let mut list = out.to_json();
+    // B11 (K-G1-1): hasil query dipindah ke JSON, tidak disalin (profil S17: salinan key/nilai per sel ±18% CPU T3).
+    let mut list = out.into_json();
 
     if !py::truthy(&expand) {
         return Ok(list);

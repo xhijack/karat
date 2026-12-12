@@ -57,7 +57,13 @@ pub fn build_json(ctx: &mut Ctx) -> Response {
         ApiVersion::V2 => make_logs_v2(ctx),
     }
     let status = ctx.http_status_code.take().unwrap_or(200);
-    let body = orjson_dumps(&Json::Object(ctx.response.clone()));
+    // B11 (K-G1-1): encode tanpa salinan dalam seluruh pohon respons; `frappe.response` dikembalikan utuh sesudahnya
+    // (profil S17: clone ±13% CPU titik T3).
+    let response = Json::Object(std::mem::take(&mut ctx.response));
+    let body = orjson_dumps(&response);
+    if let Json::Object(m) = response {
+        ctx.response = m;
+    }
     let mut res = Response::new(Body::from(body));
     *res.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::OK);
     res.headers_mut().insert(

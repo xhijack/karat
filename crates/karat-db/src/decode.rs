@@ -22,10 +22,30 @@ pub struct Table {
 
 impl Table {
     /// `fetch_as_dict`: `_dict(zip(keys, row))`; key ganda di posisi pertama dengan nilai terakhir.
+    ///
+    /// B11 (K-G1-1): hash nama kolom dihitung sekali per query, bukan sekali per sel. Semua baris memakai satu
+    /// `RandomState` (salinan), sehingga hash itu sah untuk setiap map; pencarian key sesudahnya tetap biasa.
     pub fn into_dicts(self) -> Vec<Row> {
+        use indexmap::map::{RawEntryApiV1, raw_entry_v1::RawEntryMut};
+        use std::hash::BuildHasher;
         let Table { columns, rows } = self;
+        let state = std::hash::RandomState::new();
+        let hashes: Vec<u64> = columns.iter().map(|c| state.hash_one(c)).collect();
         rows.into_iter()
-            .map(|r| columns.iter().cloned().zip(r).collect())
+            .map(|r| {
+                let mut row = Row::with_capacity_and_hasher(columns.len(), state.clone());
+                for ((col, &hash), value) in columns.iter().zip(&hashes).zip(r) {
+                    match row.raw_entry_mut_v1().from_hash(hash, |k| k == col) {
+                        RawEntryMut::Occupied(mut e) => {
+                            *e.get_mut() = value;
+                        }
+                        RawEntryMut::Vacant(e) => {
+                            e.insert_hashed_nocheck(hash, col.clone(), value);
+                        }
+                    }
+                }
+                row
+            })
             .collect()
     }
 }
@@ -54,20 +74,22 @@ pub async fn sql_table(
 }
 
 /// Nilai satu baris dalam urutan kolom.
+///
+/// B11 (K-G1-1): nama tipe kolom dipinjam (`&str`), tidak disalin per sel; salinan hanya dibuat untuk error.
 fn decode_row_values(row: &MySqlRow) -> Result<Vec<Value>, DbError> {
     let mut out = Vec::with_capacity(row.columns().len());
     for (i, col) in row.columns().iter().enumerate() {
-        let ty = col.type_info().name().to_owned();
+        let ty = col.type_info().name();
         let err = |source| DbError::Decode {
             column: col.name().to_owned(),
-            ty: ty.clone(),
+            ty: ty.to_owned(),
             source,
         };
         let raw = row.try_get_raw(i).map_err(err)?;
         out.push(if raw.is_null() {
             Value::Null
         } else {
-            decode_cell(row, i, &ty).map_err(err)?
+            decode_cell(row, i, ty).map_err(err)?
         });
     }
     Ok(out)
@@ -76,17 +98,17 @@ fn decode_row_values(row: &MySqlRow) -> Result<Vec<Value>, DbError> {
 pub fn decode_row(row: &MySqlRow) -> Result<Row, DbError> {
     let mut out = IndexMap::with_capacity(row.columns().len());
     for (i, col) in row.columns().iter().enumerate() {
-        let ty = col.type_info().name().to_owned();
+        let ty = col.type_info().name();
         let err = |source| DbError::Decode {
             column: col.name().to_owned(),
-            ty: ty.clone(),
+            ty: ty.to_owned(),
             source,
         };
         let raw = row.try_get_raw(i).map_err(err)?;
         let value = if raw.is_null() {
             Value::Null
         } else {
-            decode_cell(row, i, &ty).map_err(err)?
+            decode_cell(row, i, ty).map_err(err)?
         };
         out.insert(col.name().to_owned(), value);
     }
@@ -94,10 +116,12 @@ pub fn decode_row(row: &MySqlRow) -> Result<Row, DbError> {
 }
 
 fn decode_cell(row: &MySqlRow, i: usize, ty: &str) -> Result<Value, sqlx::Error> {
-    let base = ty.trim_end_matches(" UNSIGNED");
+    // B11 (K-G1-1): `strip_suffix` membandingkan ekor saja; `trim_end_matches` dengan pola `&str` membangun pencari
+    // two-way per sel (±5% CPU titik T3 menurut profil S17).
+    let (base, unsigned) = split_unsigned(ty);
     Ok(match base {
         "TINYINT" | "SMALLINT" | "MEDIUMINT" | "INT" | "BIGINT" | "YEAR" => {
-            if ty.ends_with("UNSIGNED") {
+            if unsigned {
                 let u: u64 = row.try_get_unchecked(i)?;
                 i64::try_from(u).map_or(Value::Float(u as f64), Value::Int)
             } else {
@@ -141,6 +165,14 @@ fn decode_cell(row: &MySqlRow, i: usize, ty: &str) -> Result<Value, sqlx::Error>
     })
 }
 
+/// Nama tipe sqlx tanpa akhiran ` UNSIGNED` dan apakah akhiran itu ada (`BIGINT UNSIGNED` -> `BIGINT`, true).
+fn split_unsigned(ty: &str) -> (&str, bool) {
+    match ty.strip_suffix(" UNSIGNED") {
+        Some(base) => (base, true),
+        None => (ty, false),
+    }
+}
+
 /// `get_datetime(str)` -> None: tanggal `0001-01-01` jam berapa pun (`0000-00-00` sudah NULL dari driver).
 fn is_invalid_datetime(dt: PrimitiveDateTime) -> bool {
     let d = dt.date();
@@ -165,6 +197,54 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use time::macros::datetime;
+
+    /// `_dict(zip(keys, row))`: key ganda tetap di posisi pertama dengan nilai terakhir; lookup biasa menemukan key
+    /// yang disisip dengan hash yang dihitung di muka.
+    #[test]
+    fn into_dicts_seperti_dict_zip() {
+        let t = Table {
+            columns: vec!["a".into(), "b".into(), "a".into(), "c".into()],
+            rows: vec![
+                vec![Value::Int(1), Value::from("x"), Value::Int(3), Value::Null],
+                vec![
+                    Value::Int(4),
+                    Value::from("y"),
+                    Value::Int(6),
+                    Value::Int(7),
+                ],
+            ],
+        };
+        let rows = t.into_dicts();
+        assert_eq!(rows.len(), 2);
+        let keys: Vec<&str> = rows[0].keys().map(String::as_str).collect();
+        assert_eq!(keys, ["a", "b", "c"]);
+        assert_eq!(rows[0].get("a"), Some(&Value::Int(3)));
+        assert_eq!(rows[1].get("c"), Some(&Value::Int(7)));
+        assert_eq!(rows[1].get("b"), Some(&Value::from("y")));
+        assert_eq!(rows[1].get("z"), None);
+        let expected: Row = [
+            ("a", Value::Int(6)),
+            ("b", Value::from("y")),
+            ("c", Value::Int(7)),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v))
+        .collect();
+        assert_eq!(rows[1], expected);
+        let mut r = rows[0].clone();
+        r.shift_remove("a");
+        r.insert("d".into(), Value::Int(9));
+        assert_eq!(r.get("d"), Some(&Value::Int(9)));
+        assert!(Table::default().into_dicts().is_empty());
+    }
+
+    #[test]
+    fn akhiran_unsigned() {
+        assert_eq!(split_unsigned("BIGINT UNSIGNED"), ("BIGINT", true));
+        assert_eq!(split_unsigned("INT"), ("INT", false));
+        assert_eq!(split_unsigned("VARCHAR"), ("VARCHAR", false));
+        assert_eq!(split_unsigned("UNSIGNED"), ("UNSIGNED", false));
+    }
 
     #[test]
     fn datetime_0001_01_01_tidak_sah() {

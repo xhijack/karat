@@ -81,6 +81,41 @@ impl QueryOutput {
             QueryOutput::Pluck(vals) => Json::Array(vals.iter().map(Value::to_json).collect()),
         }
     }
+
+    /// [`Self::to_json`] yang mengonsumsi hasil: key kolom dan nilai teks dipindah, bukan disalin (B11, K-G1-1).
+    /// Hasilnya sama persis dengan `to_json` (uji `into_json_sama_dengan_to_json`).
+    pub fn into_json(self) -> Json {
+        match self {
+            QueryOutput::Dicts(rows) => Json::Array(
+                rows.into_iter()
+                    .map(|r| {
+                        Json::Object(
+                            r.into_iter()
+                                .map(|(k, v)| (k, value_into_json(v)))
+                                .collect(),
+                        )
+                    })
+                    .collect(),
+            ),
+            QueryOutput::Lists(rows) => Json::Array(
+                rows.into_iter()
+                    .map(|r| Json::Array(r.into_iter().map(value_into_json).collect()))
+                    .collect(),
+            ),
+            QueryOutput::Pluck(vals) => {
+                Json::Array(vals.into_iter().map(value_into_json).collect())
+            }
+        }
+    }
+}
+
+/// [`Value::to_json`] tanpa salinan untuk varian yang memegang data (`Str`, `Json`).
+fn value_into_json(v: Value) -> Json {
+    match v {
+        Value::Str(s) => Json::String(s),
+        Value::Json(j) => j,
+        other => other.to_json(),
+    }
 }
 
 /// `query.run(**opts)`: allowlist kolom, eksekusi, bentuk hasil, masking, buang `name` sisipan.
@@ -468,6 +503,38 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use serde_json::json;
+
+    fn sample_values() -> Vec<Value> {
+        vec![
+            Value::Null,
+            Value::Int(-3),
+            Value::Float(1.5),
+            Value::Float(f64::NAN),
+            Value::from("teks \"x\""),
+            Value::Date(time::macros::date!(2026 - 12 - 12)),
+            Value::Datetime(time::macros::datetime!(2026-12-12 10:11:12.5)),
+            Value::Time(time::Duration::seconds(-90)),
+            Value::Json(json!({"a": [1, null]})),
+        ]
+    }
+
+    #[test]
+    fn into_json_sama_dengan_to_json() {
+        let vals = sample_values();
+        let row: Row = vals
+            .iter()
+            .enumerate()
+            .map(|(i, v)| (format!("k{i}"), v.clone()))
+            .collect();
+        for out in [
+            QueryOutput::Dicts(vec![row.clone(), Row::new()]),
+            QueryOutput::Lists(vec![vals.clone(), Vec::new()]),
+            QueryOutput::Pluck(vals.clone()),
+            QueryOutput::Dicts(Vec::new()),
+        ] {
+            assert_eq!(out.clone().into_json(), out.to_json());
+        }
+    }
 
     #[test]
     fn mogrify_seperti_mysqlclient() {

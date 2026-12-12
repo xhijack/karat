@@ -93,19 +93,32 @@ pub fn orjson_dumps(v: &Json) -> String {
     encode(v, ORJSON)
 }
 
-/// Nilai memuat kontainer (list/dict) bersarang lebih dari `max` tingkat (dipindai iteratif).
+/// Nilai memuat kontainer (list/dict) bersarang lebih dari `max` tingkat (dipindai iteratif). Hanya kontainer yang
+/// masuk tumpukan, karena skalar tidak menambah kedalaman (B11, K-G1-1: tanpa `Box<dyn Iterator>` per kontainer dan
+/// tanpa satu entri tumpukan per sel).
 fn exceeds_depth(v: &Json, max: usize) -> bool {
-    let mut stack: Vec<(&Json, usize)> = vec![(v, 0)];
+    fn is_container(v: &Json) -> bool {
+        matches!(v, Json::Array(_) | Json::Object(_))
+    }
+    let mut stack: Vec<(&Json, usize)> = Vec::new();
+    if is_container(v) {
+        stack.push((v, 0));
+    }
     while let Some((v, depth)) = stack.pop() {
-        let children: Box<dyn Iterator<Item = &Json>> = match v {
-            Json::Array(a) => Box::new(a.iter()),
-            Json::Object(m) => Box::new(m.values()),
-            _ => continue,
-        };
         if depth + 1 > max {
             return true;
         }
-        stack.extend(children.map(|c| (c, depth + 1)));
+        match v {
+            Json::Array(a) => {
+                stack.extend(a.iter().filter(|c| is_container(c)).map(|c| (c, depth + 1)))
+            }
+            Json::Object(m) => stack.extend(
+                m.values()
+                    .filter(|c| is_container(c))
+                    .map(|c| (c, depth + 1)),
+            ),
+            _ => {}
+        }
     }
     false
 }
@@ -484,20 +497,15 @@ fn write_value(out: &mut String, v: &Json, style: Style, level: usize) {
                 out.push_str("{}");
                 return;
             }
-            let mut entries: Vec<(&String, &Json)> = map.iter().collect();
+            out.push('{');
             if style.sort_keys {
+                let mut entries: Vec<(&String, &Json)> = map.iter().collect();
                 // Urutan byte UTF-8 sama dengan urutan code point (perbandingan str Python).
                 entries.sort_by(|a, b| a.0.cmp(b.0));
-            }
-            out.push('{');
-            for (i, (k, item)) in entries.into_iter().enumerate() {
-                if i > 0 {
-                    out.push_str(style.item_sep);
-                }
-                newline_indent(out, style, level + 1);
-                write_str(out, k, style.ensure_ascii);
-                out.push_str(style.key_sep);
-                write_value(out, item, style, level + 1);
+                write_entries(out, entries.into_iter(), style, level);
+            } else {
+                // B11 (K-G1-1): urutan sisip langsung dari map, tanpa Vec entri per objek.
+                write_entries(out, map.iter(), style, level);
             }
             newline_indent(out, style, level);
             out.push('}');
@@ -505,11 +513,31 @@ fn write_value(out: &mut String, v: &Json, style: Style, level: usize) {
     }
 }
 
+/// Isi objek `key<sep>nilai` dipisah `item_sep`, tanpa kurung kurawal.
+fn write_entries<'a>(
+    out: &mut String,
+    entries: impl Iterator<Item = (&'a String, &'a Json)>,
+    style: Style,
+    level: usize,
+) {
+    for (i, (k, item)) in entries.enumerate() {
+        if i > 0 {
+            out.push_str(style.item_sep);
+        }
+        newline_indent(out, style, level + 1);
+        write_str(out, k, style.ensure_ascii);
+        out.push_str(style.key_sep);
+        write_value(out, item, style, level + 1);
+    }
+}
+
 fn write_number(out: &mut String, n: &Number, float: FloatStyle) {
+    use std::fmt::Write as _;
+    // `fmt::Write` untuk `String` tidak pernah gagal; ditulis langsung tanpa `String` sementara (B11).
     if let Some(i) = n.as_i64() {
-        out.push_str(&i.to_string());
+        let _ = write!(out, "{i}");
     } else if let Some(u) = n.as_u64() {
-        out.push_str(&u.to_string());
+        let _ = write!(out, "{u}");
     } else if let Some(f) = n.as_f64() {
         match float {
             FloatStyle::Orjson => out.push_str(&orjson_float(f)),
@@ -520,33 +548,66 @@ fn write_number(out: &mut String, n: &Number, float: FloatStyle) {
 
 /// Escape string seperti orjson (`ensure_ascii = false`) atau `json.dumps` (`ensure_ascii = true`).
 /// Keduanya memakai bentuk pendek `\b \t \n \f \r` dan `\u00XX` huruf kecil untuk kontrol lain.
+///
+/// B11 (K-G1-1): potongan tanpa escape disalin sekaligus (`push_str`), bukan per karakter. Untuk orjson
+/// (`ensure_ascii = false`) pemindaian per byte cukup, karena byte yang perlu escape (`"`, `\`, < 0x20) selalu ASCII
+/// dan tidak pernah muncul di dalam urutan UTF-8 multi-byte.
 fn write_str(out: &mut String, s: &str, ensure_ascii: bool) {
     out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{08}' => out.push_str("\\b"),
-            '\u{0c}' => out.push_str("\\f"),
-            c if (c as u32) < 0x20 => push_u_escape(out, c as u32),
+    let mut start = 0;
+    if ensure_ascii {
+        for (i, c) in s.char_indices() {
             // json.dumps(ensure_ascii=True): semua di luar ' '..'~' di-escape, termasuk DEL (0x7f).
-            c if ensure_ascii && !(' '..='~').contains(&c) => {
+            if c != '"' && c != '\\' && (' '..='~').contains(&c) {
+                continue;
+            }
+            out.push_str(&s[start..i]);
+            start = i + c.len_utf8();
+            if (c as u32) < 0x80 {
+                push_ascii_escape(out, c as u8);
+            } else {
                 let mut buf = [0u16; 2];
                 for unit in c.encode_utf16(&mut buf) {
                     push_u_escape(out, u32::from(*unit));
                 }
             }
-            c => out.push(c),
+        }
+    } else {
+        for (i, &b) in s.as_bytes().iter().enumerate() {
+            if b >= 0x20 && b != b'"' && b != b'\\' {
+                continue;
+            }
+            out.push_str(&s[start..i]);
+            start = i + 1;
+            push_ascii_escape(out, b);
         }
     }
+    out.push_str(&s[start..]);
     out.push('"');
 }
 
+/// Escape satu karakter ASCII yang wajib di-escape: bentuk pendek `\" \\ \b \t \n \f \r`, selain itu `\u00XX`
+/// (kontrol lain dan DEL untuk `ensure_ascii`).
+fn push_ascii_escape(out: &mut String, b: u8) {
+    match b {
+        b'"' => out.push_str("\\\""),
+        b'\\' => out.push_str("\\\\"),
+        b'\n' => out.push_str("\\n"),
+        b'\r' => out.push_str("\\r"),
+        b'\t' => out.push_str("\\t"),
+        0x08 => out.push_str("\\b"),
+        0x0c => out.push_str("\\f"),
+        b => push_u_escape(out, u32::from(b)),
+    }
+}
+
+/// `\uXXXX` huruf kecil untuk satu unit UTF-16 (selalu <= 0xFFFF), tanpa `format!`.
 fn push_u_escape(out: &mut String, unit: u32) {
-    out.push_str(&format!("\\u{unit:04x}"));
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    out.push_str("\\u");
+    for shift in [12, 8, 4, 0] {
+        out.push(char::from(HEX[((unit >> shift) & 0xf) as usize]));
+    }
 }
 
 /// Digit terpendek yang round-trip dan pangkat desimalnya: `v = 0.d1d2… × 10^decpt`.
@@ -655,6 +716,94 @@ mod tests {
 
     fn nest(n: usize) -> Json {
         (0..n).fold(json!(1), |v, _| json!([v]))
+    }
+
+    /// Encoder string per karakter sebelum B11, dipakai sebagai rujukan.
+    fn write_str_rujukan(s: &str, ensure_ascii: bool) -> String {
+        let mut out = String::from('"');
+        for c in s.chars() {
+            match c {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                '\u{08}' => out.push_str("\\b"),
+                '\u{0c}' => out.push_str("\\f"),
+                c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+                c if ensure_ascii && !(' '..='~').contains(&c) => {
+                    let mut buf = [0u16; 2];
+                    for unit in c.encode_utf16(&mut buf) {
+                        out.push_str(&format!("\\u{unit:04x}"));
+                    }
+                }
+                c => out.push(c),
+            }
+        }
+        out.push('"');
+        out
+    }
+
+    /// B11: encoder string berbasis potongan sama dengan rujukan per karakter untuk semua ASCII, DEL, Latin-1, BMP,
+    /// dan di atas BMP, di kedua mode `ensure_ascii`.
+    #[test]
+    fn write_str_sama_dengan_rujukan() {
+        let mut inputs: Vec<String> = (0u32..0x100)
+            .filter_map(char::from_u32)
+            .map(|c| format!("a{c}b{c}"))
+            .collect();
+        inputs.extend(
+            [
+                "",
+                "polos",
+                "\"\\\"",
+                "é€😀\u{7f}\u{1f}x",
+                "\u{ffff}\u{10000}\u{10ffff}",
+                "akhir\n",
+                "\tawal",
+            ]
+            .map(String::from),
+        );
+        for s in &inputs {
+            for ensure_ascii in [false, true] {
+                let mut out = String::new();
+                write_str(&mut out, s, ensure_ascii);
+                assert_eq!(
+                    out,
+                    write_str_rujukan(s, ensure_ascii),
+                    "{s:?} {ensure_ascii}"
+                );
+            }
+        }
+    }
+
+    /// B11: kedalaman hanya dihitung dari kontainer; skalar dan kontainer kosong di tingkat terdalam.
+    #[test]
+    fn exceeds_depth_batas() {
+        assert!(!exceeds_depth(&json!(1), 0));
+        assert!(exceeds_depth(&json!([]), 0));
+        assert!(!exceeds_depth(&json!([]), 1));
+        assert!(!exceeds_depth(&json!({"a": [1, "x", null]}), 2));
+        assert!(exceeds_depth(&json!({"a": [1, {}]}), 2));
+        assert!(!exceeds_depth(&nest(254), ORJSON_DUMPS_MAX_DEPTH));
+        assert!(exceeds_depth(&nest(255), ORJSON_DUMPS_MAX_DEPTH));
+    }
+
+    /// B11: angka bulat ditulis tanpa `String` sementara, hasil sama dengan `to_string`.
+    #[test]
+    fn angka_bulat_orjson() {
+        assert_eq!(
+            orjson_dumps(&json!([0, -1, i64::MIN, i64::MAX, u64::MAX, 1.5])),
+            format!("[0,-1,{},{},{},1.5]", i64::MIN, i64::MAX, u64::MAX)
+        );
+        assert_eq!(
+            orjson_dumps(&json!({"b": 1, "a": {"y": [], "x": {}}})),
+            r#"{"b":1,"a":{"y":[],"x":{}}}"#
+        );
+        assert_eq!(
+            as_json_compact(&json!({"b": 1, "a": {"y": [], "x": {}}})),
+            r#"{"a":{"x":{},"y":[]},"b":1}"#
+        );
     }
 
     /// Temuan review L1d-32: `orjson.dumps` gagal mulai kontainer ke-255, lalu `utils/data.py:orjson_dumps` memakai
