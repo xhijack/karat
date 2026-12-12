@@ -76,6 +76,36 @@ struct Member {
     size: u64,
 }
 
+/// `[file for file in z.filelist if ...]` (741-747): anggota yang diekstrak beserta ukuran deklarasi central
+/// directory (`ZipInfo.file_size`, termasuk nilai ZIP64).
+fn list_members(archive: &mut ::zip::ZipArchive<Cursor<Vec<u8>>>) -> FrappeResult<Vec<Member>> {
+    let mut members = Vec::new();
+    for index in 0..archive.len() {
+        let entry = archive
+            .by_index_data(index)
+            .map_err(|_| bad_zip("File is not a zip file"))?;
+        let name = entry
+            .name()
+            .map_err(|_| bad_zip("File is not a zip file"))?
+            .into_owned();
+        if is_extracted_member(&name) {
+            members.push(Member {
+                index,
+                name,
+                size: entry.size(),
+            });
+        }
+    }
+    Ok(members)
+}
+
+/// `declared_total_size` (758); `None` bila jumlahnya melewati u64.
+fn declared_total(members: &[Member]) -> Option<u64> {
+    members
+        .iter()
+        .try_fold(0u64, |acc, m| acc.checked_add(m.size))
+}
+
 /// `File.unzip()` (726-799): anggota menjadi File baru (folder, `is_private`, dan lampiran dari File ZIP), lalu File
 /// ZIP dihapus. Mengembalikan File baru berurutan seperti central directory.
 pub async fn unzip(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<Vec<DocState>> {
@@ -106,23 +136,7 @@ pub async fn unzip(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<Vec<DocStat
     // rusak) -> `BadZipFile`. Teks Python untuk kerusakan selain EOCD bisa lain (DEV-36).
     let mut archive = ::zip::ZipArchive::new(Cursor::new(bytes))
         .map_err(|_| bad_zip("File is not a zip file"))?;
-    let mut members = Vec::new();
-    for index in 0..archive.len() {
-        let entry = archive
-            .by_index_data(index)
-            .map_err(|_| bad_zip("File is not a zip file"))?;
-        let name = entry
-            .name()
-            .map_err(|_| bad_zip("File is not a zip file"))?
-            .into_owned();
-        if is_extracted_member(&name) {
-            members.push(Member {
-                index,
-                name,
-                size: entry.size(),
-            });
-        }
-    }
+    let members = list_members(&mut archive)?;
     let max_members = get_max_extract_members(ctx);
     if i64::try_from(members.len()).unwrap_or(i64::MAX) > max_members {
         return Err(ctx.throw(
@@ -139,8 +153,12 @@ pub async fn unzip(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<Vec<DocStat
             ),
         )
     };
-    let declared: u64 = members.iter().map(|m| m.size).sum();
-    if i64::try_from(declared).unwrap_or(i64::MAX) > max_extracted_size {
+    // `sum(file.file_size for file in members)` dengan int Python tak terbatas: jumlah yang melewati u64 (ZIP64
+    // berdeklarasi raksasa) pasti melebihi batas (review G2 C-2: dulu panic di debug, wrap di release).
+    let within = declared_total(&members)
+        .and_then(|d| i64::try_from(d).ok())
+        .is_some_and(|d| d <= max_extracted_size);
+    if !within {
         return Err(too_big(ctx));
     }
     let mut files: Vec<DocState> = Vec::new();
@@ -254,16 +272,24 @@ fn read_member(
     index: usize,
     name: &str,
 ) -> Result<Vec<u8>, ReadError> {
-    let encrypted = archive
-        .by_index_data(index)
-        .map_err(|_| ReadError::Bad)?
-        .encrypted();
+    let (encrypted, declared) = {
+        let data = archive.by_index_data(index).map_err(|_| ReadError::Bad)?;
+        (data.encrypted(), data.size())
+    };
     if encrypted {
         return Err(ReadError::Encrypted(name.to_owned()));
     }
-    let mut f = archive.by_index(index).map_err(|_| ReadError::Bad)?;
+    let f = archive.by_index(index).map_err(|_| ReadError::Bad)?;
+    // `ZipExtFile` membaca paling banyak `file_size` byte lalu memeriksa CRC; data yang mengembang melebihi
+    // deklarasinya adalah arsip rusak (`BadZipFile`). Dibatasi eksplisit supaya pemakaian memori per anggota tidak
+    // bergantung pada batas internal crate (review G2 C-2).
     let mut out = Vec::new();
-    f.read_to_end(&mut out).map_err(|_| ReadError::Bad)?;
+    f.take(declared.saturating_add(1))
+        .read_to_end(&mut out)
+        .map_err(|_| ReadError::Bad)?;
+    if u64::try_from(out.len()).unwrap_or(u64::MAX) > declared {
+        return Err(ReadError::Bad);
+    }
     Ok(out)
 }
 
@@ -553,5 +579,145 @@ mod tests {
         assert!(!is_extracted_member(".env"));
         // Garis miring terbalik bukan pemisah di POSIX.
         assert!(is_extracted_member("dir\\.x"));
+    }
+
+    /// ZIP64 seperti `mkzip64.py` reviewer G2 (C-2): anggota stored `e2e-a.txt` berdeklarasi 2^64-1000 byte dan
+    /// `e2e-b.txt` 2000 byte. `zipfile` Python membaca keduanya dan `sum()` > 25 MiB.
+    fn zip64_overflow() -> Vec<u8> {
+        fn put(b: &mut Vec<u8>, parts: &[&[u8]]) {
+            for p in parts {
+                b.extend_from_slice(p);
+            }
+        }
+        let members: [(&[u8], &[u8], u64); 2] = [
+            (b"e2e-a.txt", b"hello zip64\n", u64::MAX - 999),
+            (b"e2e-b.txt", b"b", 2000),
+        ];
+        let (mut body, mut central) = (Vec::new(), Vec::new());
+        for (name, data, declared) in members {
+            let off = u64::try_from(body.len()).unwrap();
+            let nlen = u16::try_from(name.len()).unwrap().to_le_bytes();
+            let dlen = u64::try_from(data.len()).unwrap().to_le_bytes();
+            put(
+                &mut body,
+                &[
+                    &0x0403_4b50u32.to_le_bytes(),
+                    &45u16.to_le_bytes(),
+                    &[0, 0, 0, 0, 0, 0],
+                    &0x21u16.to_le_bytes(),
+                    &[0, 0, 0, 0],
+                    &[0xFF; 8],
+                    &nlen,
+                    &20u16.to_le_bytes(),
+                    name,
+                    &1u16.to_le_bytes(),
+                    &16u16.to_le_bytes(),
+                    &declared.to_le_bytes(),
+                    &dlen,
+                    data,
+                ],
+            );
+            put(
+                &mut central,
+                &[
+                    &0x0201_4b50u32.to_le_bytes(),
+                    &45u16.to_le_bytes(),
+                    &45u16.to_le_bytes(),
+                    &[0, 0, 0, 0, 0, 0],
+                    &0x21u16.to_le_bytes(),
+                    &[0, 0, 0, 0],
+                    &[0xFF; 8],
+                    &nlen,
+                    &28u16.to_le_bytes(),
+                    &[0; 10],
+                    &[0xFF; 4],
+                    name,
+                    &1u16.to_le_bytes(),
+                    &24u16.to_le_bytes(),
+                    &declared.to_le_bytes(),
+                    &dlen,
+                    &off.to_le_bytes(),
+                ],
+            );
+        }
+        let cd_off = u64::try_from(body.len()).unwrap();
+        let cd_size = u64::try_from(central.len()).unwrap();
+        let mut out = body;
+        out.extend_from_slice(&central);
+        let eocd64_off = cd_off + cd_size;
+        put(
+            &mut out,
+            &[
+                &0x0606_4b50u32.to_le_bytes(),
+                &44u64.to_le_bytes(),
+                &45u16.to_le_bytes(),
+                &45u16.to_le_bytes(),
+                &[0; 8],
+                &2u64.to_le_bytes(),
+                &2u64.to_le_bytes(),
+                &cd_size.to_le_bytes(),
+                &cd_off.to_le_bytes(),
+                &0x0706_4b50u32.to_le_bytes(),
+                &[0; 4],
+                &eocd64_off.to_le_bytes(),
+                &1u32.to_le_bytes(),
+                &0x0605_4b50u32.to_le_bytes(),
+                &[0, 0, 0, 0],
+                &[0xFF; 4],
+                &[0xFF; 8],
+                &[0, 0],
+            ],
+        );
+        out
+    }
+
+    /// Review G2 C-2: jumlah ukuran deklarasi ZIP64 yang melewati u64 tidak panic/wrap, tetapi `None` (= lebih
+    /// besar dari batas apa pun, seperti `sum()` Python); arsip biasa tetap dijumlah.
+    #[test]
+    fn jumlah_deklarasi_zip64_tidak_overflow() {
+        let mut archive = ::zip::ZipArchive::new(Cursor::new(zip64_overflow())).expect("zip64");
+        let members = list_members(&mut archive).expect("anggota");
+        let sizes: Vec<u64> = members.iter().map(|m| m.size).collect();
+        assert_eq!(sizes, [u64::MAX - 999, 2000]);
+        assert_eq!(declared_total(&members), None);
+        let buf = write_archive(
+            &[
+                ("a.txt".to_owned(), vec![b'a'; 300]),
+                ("b.txt".to_owned(), vec![b'b'; 40]),
+            ],
+            DosTime::from_parts(2026, 1, 1, 0, 0, 0),
+        )
+        .expect("zip");
+        let mut archive = ::zip::ZipArchive::new(Cursor::new(buf)).expect("arsip");
+        assert_eq!(
+            declared_total(&list_members(&mut archive).expect("anggota")),
+            Some(340)
+        );
+    }
+
+    /// Anggota yang mengembang melebihi ukuran deklarasinya dibaca paling banyak deklarasi + 1 byte lalu ditolak
+    /// sebagai arsip rusak (`ZipExtFile` membaca `file_size` byte, CRC gagal -> `BadZipFile`).
+    #[test]
+    fn anggota_melebihi_deklarasi_ditolak() {
+        let mut buf = write_archive(
+            &[("a.txt".to_owned(), vec![b'x'; 100_000])],
+            DosTime::from_parts(2026, 1, 1, 0, 0, 0),
+        )
+        .expect("zip");
+        let local = buf
+            .windows(4)
+            .position(|w| w == b"PK\x03\x04")
+            .expect("lokal");
+        let central = buf
+            .windows(4)
+            .position(|w| w == b"PK\x01\x02")
+            .expect("central");
+        buf[local + 22..local + 26].copy_from_slice(&5u32.to_le_bytes());
+        buf[central + 24..central + 28].copy_from_slice(&5u32.to_le_bytes());
+        let mut archive = ::zip::ZipArchive::new(Cursor::new(buf)).expect("arsip");
+        assert!(matches!(
+            read_member(&mut archive, 0, "a.txt"),
+            Err(ReadError::Bad)
+        ));
     }
 }

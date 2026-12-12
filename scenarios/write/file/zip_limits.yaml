@@ -1,0 +1,44 @@
+# Batas ukuran ekstrak ZIP (FR-API-7, U5 c, DEV-36; review G2 C-2).
+# - `core/doctype/file/file.py: File.unzip` (756-763) menolak arsip lewat ukuran deklarasi central directory sebelum
+#   membaca anggota: `sum(file.file_size for file in members)` (int Python tak terbatas) > `get_max_extract_size`
+#   (25 MiB) -> ValidationError 417 "Zip file extracts to more than the maximum allowed size of 25 MB".
+# - Arsip ZIP64 rakitan reviewer G2 (`mkzip64.py`): anggota `e2e-r03-a.txt` berdeklarasi 2^64-1000 byte dan
+#   `e2e-r03-b.txt` 2000 byte (data stored 10 byte). Karat dulu menjumlah u64: panic 500 di debug, wrap ke 1000 di
+#   release sehingga cek deklarasi terlewati.
+# Oracle hidup (M4-D4 b, d): File ZIP `e2e-${uniq}-ovf.zip` dihapus di akhir; unzip gagal tidak membuat File.
+name: write/file/zip_limits
+as: Administrator
+milestone: M4
+steps:
+  - name: unggah ZIP64 berdeklarasi raksasa
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - field: file
+            filename: "e2e-${uniq}-ovf.zip"
+            content_type: application/zip
+            content_hex: "504b03042d000000080000002100eae34fedffffffffffffffff0d0014006532652d7230332d612e7478740100100018fcffffffffffff0e00000000000000cb48cdc9c957a8ca2c3033e10200504b03042d00000008000000210068a7df5fffffffffffffffff0d0014006532652d7230332d622e74787401001000d00700000000000011000000000000004b4a1a05a360148c8251300a46c1500700504b01022d002d000000080000002100eae34fedffffffffffffffff0d001c0000000000000000000000ffffffff6532652d7230332d612e7478740100180018fcffffffffffff0e000000000000000000000000000000504b01022d002d00000008000000210068a7df5fffffffffffffffff0d001c0000000000000000000000ffffffff6532652d7230332d622e74787401001800d00700000000000011000000000000004d00000000000000504b06062c000000000000002d002d00000000000000000002000000000000000200000000000000ae000000000000009d00000000000000504b0607000000004b0100000000000001000000504b050600000000ffffffffffffffffffffffff0000"
+    expect_same: [status, body]
+    capture:
+      z: body.message.name
+      zdisk: { path: body.message.file_url, regex: '^/files/(.+)$' }
+    fs_check:
+      - { path: "public/files/${zdisk}" }
+
+  - name: unzip ditolak dari ukuran deklarasi
+    request:
+      method: POST
+      path: /api/method/frappe.core.api.file.unzip_file
+      form: { name: "${z}" }
+    expect_same: [status, error_shape, body]
+    fs_check:
+      - { path: "public/files/${zdisk}" }
+      - { path: "public/files/e2e-r03-b.txt", absent: true }
+
+  - name: hapus ZIP
+    request: { method: DELETE, path: "/api/resource/File/${z}" }
+    expect_same: [status, body]
+    fs_check:
+      - { path: "public/files/${zdisk}", absent: true }
