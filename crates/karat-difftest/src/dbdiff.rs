@@ -1396,6 +1396,56 @@ tables:
         assert!(lines.is_empty(), "{lines:?}");
     }
 
+    /// Review G2 E-1: nama 10 angka vs 10 hex di kolom `name` hanya dipasangkan untuk baris `tabFile` (kolom
+    /// `file_url`/`file_name`); baris tabel lain tetap dilaporkan berbeda.
+    #[test]
+    fn nama_file_angka_hanya_untuk_baris_tabfile() {
+        let delta = |table: &str, cols: &[(&str, Option<&str>)]| {
+            let mut d = Delta::default();
+            d.tables.insert(
+                table.into(),
+                TableDelta {
+                    removed: vec![],
+                    added: vec![row(cols)],
+                },
+            );
+            d
+        };
+        let cfg = Config::default();
+        let lines = cmp(
+            &delta(
+                "tabKontak",
+                &[("name", Some("0812345678")), ("telepon", Some("x"))],
+            ),
+            &delta(
+                "tabKontak",
+                &[("name", Some("0a1b2c3d4e")), ("telepon", Some("x"))],
+            ),
+            &cfg,
+            SideNorm::default(),
+            SideNorm::default(),
+        );
+        assert!(lines.iter().any(|l| l.contains("0812345678")), "{lines:?}");
+        let file = |n: &'static str| {
+            delta(
+                "tabFile",
+                &[
+                    ("name", Some(n)),
+                    ("file_name", Some("e2e-x.txt")),
+                    ("file_url", Some("/files/e2e-x.txt")),
+                ],
+            )
+        };
+        let lines = cmp(
+            &file("9248432372"),
+            &file("06150af581"),
+            &cfg,
+            SideNorm::default(),
+            SideNorm::default(),
+        );
+        assert!(lines.is_empty(), "{lines:?}");
+    }
+
     /// L7-05: datetime berbeda di posisi sejajar sama-sama menjadi `<TSn>`; pergeserannya tetap dilaporkan dari nilai
     /// mentah (seperti `expect_same`/`db_check`), dan selisih dalam batas tidak dilaporkan.
     #[test]
