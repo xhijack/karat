@@ -11,8 +11,10 @@
 //!   berbeda, dengan aturan `scenarios/write/dbdiff.yaml`.
 //! - `karat-difftest parallel --target oracle|karat --variant p1 [--n 50]`: uji naming serentak (H9, M3-D13 butir 3).
 //!
-//! Pemuatan skenario (handoff gelombang 1 ke S4): dengan `--only`, file yang gagal di-parse atau gagal validasi hanya
-//! fatal bila termasuk pilihan; `--check` dan run tanpa `--only` tetap fatal untuk semua file.
+//! Pemuatan skenario (handoff gelombang 1 ke S4): dengan `--only`/`--only-exact`, file yang gagal di-parse atau gagal
+//! validasi hanya fatal bila termasuk pilihan; `--check` dan run tanpa pilihan tetap fatal untuk semua file.
+//! `--only` mencocokkan substring nama (`--only desk/` ikut memilih `write/desk/*`); `--only-exact` mencocokkan nama
+//! utuh dan gagal bila nama itu tidak ada (catatan G1 bagian 6, review G2).
 
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -59,9 +61,14 @@ struct Cli {
     /// Kedua sisi = oracle: membuktikan skenario dan normalisasi lulus dan deterministik.
     #[arg(long)]
     self_check: bool,
-    /// Hanya skenario yang namanya memuat teks ini (boleh diulang).
+    /// Hanya skenario yang namanya memuat teks ini (substring; boleh diulang). `--only desk/` ikut memilih
+    /// `write/desk/*`: untuk oracle hidup pakai `--only-exact`.
     #[arg(long = "only", value_name = "TEKS")]
     only: Vec<String>,
+    /// Hanya skenario yang namanya persis ini (boleh diulang; digabung dengan `--only`). Nama yang tidak ada
+    /// menggagalkan run.
+    #[arg(long = "only-exact", value_name = "NAMA")]
+    only_exact: Vec<String>,
     /// Skenario dengan milestone di atas ini tetap dijalankan dan dilaporkan, tetapi tidak
     /// menentukan exit code. Diabaikan pada --self-check (semua wajib lulus terhadap oracle).
     #[arg(long, value_name = "Mn")]
@@ -392,9 +399,13 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
     let ctx = ValidateCtx {
         deviations_doc: std::fs::read_to_string(&cli.deviations).ok(),
     };
-    // `--only`: hanya file pilihan yang fatal (handoff gelombang 1); `--check` selalu global.
-    let scoped = !cli.only.is_empty() && !cli.check;
-    let picked = |rel: &str| !scoped || cli.only.iter().any(|o| rel.contains(o.as_str()));
+    // `--only`/`--only-exact`: hanya file pilihan yang fatal (handoff gelombang 1); `--check` selalu global.
+    let sel = Selection {
+        substrings: &cli.only,
+        exact: &cli.only_exact,
+    };
+    let scoped = !sel.is_empty() && !cli.check;
+    let picked = |rel: &str| !scoped || sel.matches(rel);
     let mut problems: Vec<String> = broken
         .iter()
         .filter(|(rel, _)| picked(rel))
@@ -480,8 +491,15 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
     }
     let selected: Vec<_> = chosen
         .iter()
-        .filter(|l| cli.only.is_empty() || cli.only.iter().any(|o| l.scenario.name.contains(o)))
+        .filter(|l| sel.is_empty() || sel.matches(&l.scenario.name))
         .collect();
+    let missing = sel.missing_exact(selected.iter().map(|l| l.scenario.name.as_str()));
+    if !missing.is_empty() {
+        bail!(
+            "--only-exact tanpa skenario bernama: {}",
+            missing.join(", ")
+        );
+    }
     if selected.is_empty() && !cli.property_only {
         bail!("tidak ada skenario yang cocok");
     }
@@ -797,6 +815,32 @@ fn realtime_without_assertion(all: &[Loaded]) -> Vec<String> {
 
 /// File skenario yang gagal dimuat: `(path relatif tanpa ekstensi, pesan)`.
 type Broken = Vec<(String, String)>;
+
+/// Pilihan skenario: `--only` (substring nama, perilaku sejak M1) digabung `--only-exact` (nama utuh).
+struct Selection<'a> {
+    substrings: &'a [String],
+    exact: &'a [String],
+}
+
+impl Selection<'_> {
+    fn is_empty(&self) -> bool {
+        self.substrings.is_empty() && self.exact.is_empty()
+    }
+
+    fn matches(&self, name: &str) -> bool {
+        self.substrings.iter().any(|o| name.contains(o.as_str()))
+            || self.exact.iter().any(|e| e == name)
+    }
+
+    /// Nama `--only-exact` yang tidak cocok dengan skenario terpilih mana pun (salah ketik tidak boleh lulus diam).
+    fn missing_exact<'n>(&self, names: impl Iterator<Item = &'n str> + Clone) -> Vec<String> {
+        self.exact
+            .iter()
+            .filter(|e| !names.clone().any(|n| n == e.as_str()))
+            .cloned()
+            .collect()
+    }
+}
 
 /// Muat semua skenario seperti `scenario::load_all`, kecuali aturan dbdiff (`write/dbdiff.yaml`), tanpa berhenti
 /// di file pertama yang gagal: kegagalan dikembalikan sebagai `(path relatif, pesan)`.
@@ -1216,6 +1260,49 @@ fn run_counter_doctypes(args: &CounterDoctypesArgs) -> anyhow::Result<bool> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn only_substring_tetap_bawaan_dan_only_exact_nama_utuh() {
+        let only = vec!["desk/".to_owned()];
+        let none: Vec<String> = Vec::new();
+        let sub = Selection {
+            substrings: &only,
+            exact: &none,
+        };
+        // Perilaku bawaan `--only` tidak berubah: substring ikut memilih write/desk/*.
+        assert!(sub.matches("desk/boot_admin"));
+        assert!(sub.matches("write/desk/savedocs"));
+        let exact = vec!["desk/boot_admin".to_owned()];
+        let ex = Selection {
+            substrings: &none,
+            exact: &exact,
+        };
+        assert!(ex.matches("desk/boot_admin"));
+        assert!(!ex.matches("desk/boot_admin_v4"));
+        assert!(!ex.matches("write/desk/boot_admin"));
+        assert!(!ex.is_empty());
+        assert!(
+            Selection {
+                substrings: &none,
+                exact: &none
+            }
+            .is_empty()
+        );
+        // Gabungan: salah satu cocok sudah cukup.
+        let both = Selection {
+            substrings: &only,
+            exact: &exact,
+        };
+        assert!(both.matches("write/desk/savedocs"));
+        let names = ["desk/boot_admin", "read/a"];
+        assert!(ex.missing_exact(names.iter().copied()).is_empty());
+        let typo = vec!["desk/boot_admn".to_owned(), "read/a".to_owned()];
+        let ty = Selection {
+            substrings: &none,
+            exact: &typo,
+        };
+        assert_eq!(ty.missing_exact(names.iter().copied()), ["desk/boot_admn"]);
+    }
 
     #[test]
     fn loader_skips_dbdiff_rules_and_collects_broken_files() {
