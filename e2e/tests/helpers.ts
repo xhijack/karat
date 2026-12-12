@@ -1,7 +1,15 @@
 // Helper Playwright bersama (docs/m4/plan.md S4, acceptance.md 7.3). Semua spec dijalankan ke kedua target
 // (TARGET=oracle|karat); ekspektasi literal diambil dari oracle.
 import { appendFileSync } from "node:fs";
-import { expect, test, type APIResponse, type BrowserContext, type Page } from "@playwright/test";
+import {
+  expect,
+  request as apiRequest,
+  test,
+  type APIRequestContext,
+  type APIResponse,
+  type BrowserContext,
+  type Page,
+} from "@playwright/test";
 
 export type User = { usr: string; pwd: string };
 
@@ -58,6 +66,27 @@ export async function login(page: Page, user: User | UserKey = ADMIN) {
   await page.click('section.for-login .form-login button[type="submit"]');
   await page.waitForURL(/\/desk/);
   await expect(page.locator("body")).toBeVisible();
+}
+
+/**
+ * Logout sesi konteks halaman (`POST /api/method/logout`, `frappe/handler.py: logout` ber-`methods=["POST"]` ->
+ * `LoginManager.logout`), supaya spec tidak meninggalkan baris `tabSessions` di oracle hidup (K-G1-6, review G1 B-9).
+ * Sesi yang sudah membuka Desk menyimpan `csrf_token`, jadi header `X-Frappe-CSRF-Token` wajib
+ * (`frappe/auth.py: HTTPRequest.validate_csrf_token`). Tanpa sesi (cookie `sid` kosong atau `Guest`) tidak ada yang
+ * dikirim. Tidak pernah melempar: dipakai di `afterEach`, juga sesudah tes yang gagal.
+ */
+export async function logout(page: Page): Promise<void> {
+  try {
+    const context = page.context();
+    const sid = (await context.cookies()).find((c) => c.name === "sid")?.value;
+    if (!sid || sid === "Guest") return;
+    const csrf = await csrfToken(context).catch(() => undefined);
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (csrf) headers["X-Frappe-CSRF-Token"] = csrf;
+    await context.request.post("/api/method/logout", { headers });
+  } catch {
+    // halaman/konteks sudah ditutup: tidak ada sesi yang tersisa di sisi klien.
+  }
 }
 
 /** Login lewat API (`POST /api/method/login`) untuk konteks pembersihan tanpa form. */
@@ -270,5 +299,68 @@ export async function apiAs(context: BrowserContext): Promise<Api> {
         throw new Error(`hapus ${doctype}/${name}: ${res.status()} ${(await res.text()).slice(0, 300)}`);
       }
     },
+  };
+}
+
+/**
+ * API key fixture (CLAUDE.md) untuk pembersihan tanpa sesi: `Authorization: token <key>:<secret>`
+ * (`frappe/auth.py: validate_auth` -> `validate_api_key_secret`) tidak membuat baris `tabSessions` dan tidak butuh
+ * CSRF (review G1 B-9).
+ */
+export const API_KEYS: Readonly<Record<string, string>> = {
+  [USER_LIMITED.usr]: "ktlimitedkey001:ktlimitedsec001",
+  [USER_PERM.usr]: "ktpermkey000001:ktpermsec000001",
+};
+
+export type TokenApi = {
+  call(method: string, args?: Record<string, unknown>): Promise<APIResponse>;
+  /** `DELETE /api/resource/<doctype>/<name>`; 404 dianggap sudah terhapus. */
+  deleteDoc(doctype: string, name: string): Promise<void>;
+  /**
+   * Hapus dokumen submittable: bila masih `docstatus` 1, cancel dulu (`frappe.client.cancel`), karena
+   * `model/delete_doc.py: check_permission_and_not_submitted` menolak menghapus dokumen submitted. 404 = sudah hilang.
+   */
+  cancelAndDelete(doctype: string, name: string): Promise<void>;
+  dispose(): Promise<void>;
+};
+
+/** Klien API ber-API-key untuk `user` (harus ada di [`API_KEYS`]), tanpa login form dan tanpa sesi. */
+export async function apiToken(user: User | UserKey = USER_LIMITED): Promise<TokenApi> {
+  const { usr } = typeof user === "string" ? USERS[user] : user;
+  const key = API_KEYS[usr];
+  if (!key) throw new Error(`API key ${usr} tidak ada di fixture`);
+  const req: APIRequestContext = await apiRequest.newContext({
+    baseURL: baseUrlFor(),
+    extraHTTPHeaders: { Authorization: `token ${key}`, Accept: "application/json" },
+  });
+  const form = (args: Record<string, unknown>) =>
+    Object.fromEntries(Object.entries(args).map(([k, v]) => [k, typeof v === "string" ? v : JSON.stringify(v)]));
+  const path = (doctype: string, name: string) =>
+    `/api/resource/${encodeURIComponent(doctype)}/${encodeURIComponent(name)}`;
+  const deleteDoc = async (doctype: string, name: string) => {
+    const res = await req.delete(path(doctype, name));
+    if (res.status() !== 202 && res.status() !== 200 && res.status() !== 404) {
+      throw new Error(`hapus ${doctype}/${name}: ${res.status()} ${(await res.text()).slice(0, 300)}`);
+    }
+  };
+  return {
+    call: (method, args = {}) => req.post(`/api/method/${method}`, { form: form(args) }),
+    deleteDoc,
+    async cancelAndDelete(doctype, name) {
+      const got = await req.get(path(doctype, name));
+      if (got.status() === 404) return;
+      if (got.status() !== 200) {
+        throw new Error(`baca ${doctype}/${name}: ${got.status()} ${(await got.text()).slice(0, 300)}`);
+      }
+      const docstatus = ((await got.json()) as { data?: { docstatus?: number } }).data?.docstatus;
+      if (docstatus === 1) {
+        const res = await req.post("/api/method/frappe.client.cancel", { form: { doctype, name } });
+        if (res.status() !== 200) {
+          throw new Error(`cancel ${doctype}/${name}: ${res.status()} ${(await res.text()).slice(0, 300)}`);
+        }
+      }
+      await deleteDoc(doctype, name);
+    },
+    dispose: () => req.dispose(),
   };
 }

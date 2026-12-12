@@ -4,10 +4,12 @@
 // Aturan oracle hidup (M4-D4 b, c): DocType submittable lewat E2E_SUBMITTABLE, bawaan `KT Sub Hash` sejak fixture v4
 // (G1; nama hash, tidak menggeser seri; v3: `KT Ref Doc`). `KT Submittable` (seri KTS-) hanya di CI atau jendela
 // gerbang. Spec ini tidak membuka workspace (System ber-chart menulis Dashboard Settings) dan menghapus dokumennya
-// sendiri di afterAll lewat API (urutan wajib: dokumen penaut, File, lalu dokumen submittable; jebakan 6).
+// sendiri di afterAll lewat API key user_limited, tanpa sesi baru (urutan: dokumen KT Ref Doc yang dibuat spec, File,
+// lalu dokumen submittable yang di-cancel dulu bila masih submitted, `delete_doc.py:check_permission_and_not_submitted`;
+// jebakan 6). Sesi login form ditutup di afterEach (K-G1-6, review G1 B-9).
 import { readFileSync } from "node:fs";
 import { expect, test, type Page, type Response } from "@playwright/test";
-import { apiAs, baseUrlFor, login, loginApi, USER_LIMITED, watchErrors } from "./helpers";
+import { apiToken, baseUrlFor, login, logout, USER_LIMITED, watchErrors } from "./helpers";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 declare const frappe: any;
@@ -50,6 +52,11 @@ async function awesomebar(page: Page, query: string) {
 }
 
 test.describe("user_limited", () => {
+  // K-G1-6 (review G1 B-9): setiap tes login lewat form; sesinya ditutup walau tes gagal.
+  test.afterEach(async ({ page }) => {
+    await logout(page);
+  });
+
   test("a-d: boot, awesomebar, sidebar, route tanpa izin", { tag: "@M4" }, async ({ page }) => {
     const errors = watchErrors(page, { allow: [/status of 403 .*getpage\?name=error-log/] });
 
@@ -209,17 +216,15 @@ test.describe("user_limited", () => {
     expect(errors).toEqual([]);
   });
 
-  test.afterAll(async ({ browser }) => {
+  test.afterAll(async () => {
     if (!created.linker && !created.file && !created.sub) return;
-    const context = await browser.newContext({ baseURL: baseUrlFor() });
+    const api = await apiToken(USER_LIMITED);
     try {
-      await loginApi(context, USER_LIMITED);
-      const api = await apiAs(context);
       if (created.linker) await api.deleteDoc(LINKER, created.linker);
       if (created.file) await api.deleteDoc("File", created.file);
-      if (created.sub) await api.deleteDoc(SUB, created.sub);
+      if (created.sub) await api.cancelAndDelete(SUB, created.sub);
     } finally {
-      await context.close();
+      await api.dispose();
     }
   });
 });
