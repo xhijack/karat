@@ -9,6 +9,11 @@
 //!   DocType autoincrement (`frappe/database/sequence.py: create_sequence`, nama `scrub(doctype + "_id_seq")`, tanpa
 //!   cache sehingga `next_not_cached_value` naik di setiap `nextval`; membacanya tidak menaikkan). Dipakai
 //!   `scripts/difftest.sh` saat oracle tidak dipulihkan: berbeda = "counter oracle bergeser".
+//! - (c') **Penjaga seed** (review G3 A-5, insiden S9 `kt4-report-limited`): dokumen seed snapshot (daftar
+//!   `crates/karat-difftest/data/seed-docs.txt`, dibangkitkan `karat-difftest seed-docs`) per tabel diringkas
+//!   `jumlah/terdaftar crc` atas `name|modified`, ikut snapshot counter (jenis [`KIND_SEED`]). Skenario shared yang
+//!   menyimpan atau menghapus seed lewat method apa pun (`save_report`, `delete_items`, `frappe.client.save`, PUT
+//!   resource) membuat ringkasan berbeda, walau kedua sisi menulis hal yang sama: "seed oracle bergeser".
 //! - (d) **Daftar tolak**: DocType yang penamaannya menaikkan counter (`frappe/model/naming.py: set_new_name`,
 //!   `set_name_from_naming_options`, `set_naming_from_document_naming_rule`; `address.py: Address.autoname`). Skenario
 //!   `isolation: shared` tidak boleh menyisipkan langsung ke DocType itu. Daftar dibangkitkan dari DB hasil snapshot
@@ -40,6 +45,23 @@ pub const COUNTER_DOCTYPES: &str = include_str!("../data/counter-doctypes.txt");
 
 /// Path daftar tolak relatif terhadap root repo (tujuan tulis `counter-doctypes`).
 pub const COUNTER_DOCTYPES_PATH: &str = "crates/karat-difftest/data/counter-doctypes.txt";
+
+/// Daftar dokumen seed snapshot ter-commit (dibangkitkan, review G3 A-5).
+pub const SEED_DOCS: &str = include_str!("../data/seed-docs.txt");
+
+/// Path daftar seed relatif terhadap root repo (tujuan tulis `seed-docs`).
+pub const SEED_DOCS_PATH: &str = "crates/karat-difftest/data/seed-docs.txt";
+
+/// Tabel seed selain semua `tabKT %` (fixture `karat_fixtures`): Report `kt4-report-*` (insiden S9), User Permission
+/// dan DocShare fixture (M4-D4 b: tidak ditulis di oracle hidup), Number Card dan Custom Icon v4. Tabel yang ditulis
+/// pemakaian biasa (`tabUser` saat login, `tabDashboard Chart.last_synced_on`, Workspace) tidak dimasukkan.
+pub const SEED_EXTRA_TABLES: [&str; 5] = [
+    "tabCustom Icon",
+    "tabDocShare",
+    "tabNumber Card",
+    "tabReport",
+    "tabUser Permission",
+];
 
 /// DocType yang controller-nya menaikkan counter tanpa autoname ber-counter di meta.
 pub const CONTROLLER_COUNTERS: [(&str, &str); 1] = [(
@@ -204,6 +226,8 @@ pub const KIND_DNR: &str = "Document Naming Rule";
 pub const KIND_SEQUENCE: &str = "sequence";
 /// Baris jejak tulis oracle hidup yang dilarang M4-D4 (b, g), bukan counter penamaan (review G1 B-4).
 pub const KIND_ROWS: &str = "rows";
+/// Ringkasan dokumen seed per tabel (review G3 A-5): `<jumlah ada>/<jumlah terdaftar> <crc>`.
+pub const KIND_SEED: &str = "seed";
 
 /// Kueri baris jejak [`KIND_ROWS`]: `(nama kunci, SQL satu nilai)`. Semua hanya `SELECT`.
 /// - `Dashboard Settings`: jumlah baris (dasar 0). `desk/desktop.py: get_desktop_page` ->
@@ -225,6 +249,12 @@ const ROW_PROBES: &[(&str, &str)] = &[
     (
         "Dashboard Chart last_synced_on (maks)",
         "SELECT CAST(MAX(`last_synced_on`) AS CHAR) FROM `tabDashboard Chart`",
+    ),
+    // Review G3 A-5: User Permission tidak boleh ditulis di oracle hidup sama sekali (M4-D4 b); ringkasan seed hanya
+    // melihat baris snapshot, jadi sisipan baru dihitung di sini.
+    (
+        "User Permission (jumlah baris)",
+        "SELECT CAST(COUNT(*) AS CHAR) FROM `tabUser Permission`",
     ),
 ];
 
@@ -348,7 +378,154 @@ pub async fn read_counters(conn: &mut MySqlConnection) -> Result<Counters, Guard
             v.unwrap_or_else(|| "NULL".into()),
         );
     }
+    let seeds = SeedList::embedded().map_err(GuardError::Format)?;
+    for (table, value) in read_seed_digests(conn, &seeds).await? {
+        entries.insert((KIND_SEED.to_owned(), table), value);
+    }
     Ok(Counters { entries })
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// (c') Penjaga seed (review G3 A-5)
+
+/// Daftar dokumen seed snapshot: tabel -> nama (terurut).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SeedList {
+    pub tables: BTreeMap<String, Vec<String>>,
+}
+
+impl SeedList {
+    /// `tabel<TAB>nama` per baris; komentar `#`. Tabel harus `tabKT %` atau [`SEED_EXTRA_TABLES`], nama tidak kosong
+    /// dan tidak ganda per tabel.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let mut tables: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (i, line) in text.lines().enumerate() {
+            if line.trim().is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some((table, name)) = line.split_once('\t') else {
+                return Err(format!(
+                    "{SEED_DOCS_PATH}:{}: bukan `tabel<TAB>nama`",
+                    i + 1
+                ));
+            };
+            if !is_seed_table(table) {
+                return Err(format!(
+                    "{SEED_DOCS_PATH}:{}: tabel `{table}` bukan tabel seed (tabKT % atau SEED_EXTRA_TABLES)",
+                    i + 1
+                ));
+            }
+            let names = tables.entry(table.to_owned()).or_default();
+            if name.is_empty() || names.iter().any(|n| n == name) {
+                return Err(format!(
+                    "{SEED_DOCS_PATH}:{}: nama kosong atau ganda `{table}` `{name}`",
+                    i + 1
+                ));
+            }
+            names.push(name.to_owned());
+        }
+        for names in tables.values_mut() {
+            names.sort();
+        }
+        Ok(SeedList { tables })
+    }
+
+    /// Daftar ter-commit ([`SEED_DOCS`]).
+    pub fn embedded() -> Result<Self, String> {
+        Self::parse(SEED_DOCS)
+    }
+
+    pub fn len(&self) -> usize {
+        self.tables.values().map(Vec::len).sum()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn render(&self) -> String {
+        let mut out = String::from(
+            "# Dokumen seed snapshot (review G3 A-5): ringkasan `name|modified` per tabel ikut penjaga counter\n\
+             # (`karat-difftest counters`, scripts/difftest.sh tanpa pemulihan oracle, karat-difftest dengan --oracle-db,\n\
+             # globalSetup Playwright TARGET=oracle). Dibangkitkan `karat-difftest seed-docs` dari DB hasil pemulihan\n\
+             # fixtures/snapshot.sql.gz; jangan diedit manual (bangkitkan ulang setelah fixture berubah).\n\
+             # tabel<TAB>nama\n",
+        );
+        for (table, names) in &self.tables {
+            for n in names {
+                out.push_str(&format!("{table}\t{n}\n"));
+            }
+        }
+        out
+    }
+}
+
+/// Tabel seed: semua tabel fixture `tabKT %` dan [`SEED_EXTRA_TABLES`].
+pub fn is_seed_table(table: &str) -> bool {
+    table.starts_with("tabKT ") || SEED_EXTRA_TABLES.contains(&table)
+}
+
+/// Ringkasan seed per tabel: `<jumlah ada>/<jumlah terdaftar> <BIT_XOR(CRC32(name|modified))>`. Seed yang dihapus
+/// menurunkan jumlah; seed yang disimpan mengubah `modified` dan crc. Tabel yang hilang: `tabel tidak ada`.
+pub async fn read_seed_digests(
+    conn: &mut MySqlConnection,
+    seeds: &SeedList,
+) -> Result<Vec<(String, String)>, GuardError> {
+    let mut out = Vec::with_capacity(seeds.tables.len());
+    for (table, names) in &seeds.tables {
+        let exists: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?",
+        )
+        .bind(table)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(DbError::from)?;
+        if exists == 0 {
+            out.push((table.clone(), "tabel tidak ada".to_owned()));
+            continue;
+        }
+        let q = crate::dbdiff::quote(table)?;
+        let marks = vec!["?"; names.len()].join(", ");
+        let sql = format!(
+            "SELECT CAST(COUNT(*) AS CHAR), CAST(COALESCE(BIT_XOR(CRC32(CONCAT_WS('|', `name`, `modified`))), 0) AS CHAR) \
+             FROM {q} WHERE `name` IN ({marks})"
+        );
+        let mut query = sqlx::query_as::<_, (String, String)>(sqlx::AssertSqlSafe(sql));
+        for n in names {
+            query = query.bind(n);
+        }
+        let (count, crc) = query.fetch_one(&mut *conn).await.map_err(DbError::from)?;
+        out.push((table.clone(), format!("{count}/{} {crc}", names.len())));
+    }
+    Ok(out)
+}
+
+/// Bangun daftar seed dari DB hasil pemulihan snapshot (hanya `SELECT`): semua baris tabel seed ([`is_seed_table`])
+/// yang ada; tabel kosong dilewati.
+pub async fn read_seed_list(conn: &mut MySqlConnection) -> Result<SeedList, GuardError> {
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT TABLE_NAME FROM information_schema.TABLES \
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(DbError::from)?;
+    let mut list = SeedList::default();
+    for table in tables.into_iter().filter(|t| is_seed_table(t)) {
+        let q = crate::dbdiff::quote(&table)?;
+        // `CAST`: `name` DocType autoincrement (KT AutoInc) bertipe BIGINT. Urut teks seperti [`SeedList::parse`].
+        let mut names: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT CAST(`name` AS CHAR) FROM {q}"
+        )))
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(DbError::from)?;
+        names.sort();
+        if !names.is_empty() {
+            list.tables.insert(table, names);
+        }
+    }
+    Ok(list)
 }
 
 /// Selisih dua snapshot: nilai berubah, kunci hilang, dan kunci baru (M4-D4 b: oracle hidup tidak boleh
@@ -830,6 +1007,72 @@ mod tests {
         }
     }
 
+    /// Review G3 A-5: daftar seed ter-commit sah (tabel seed saja, nama unik), memuat seed insiden S9
+    /// (`kt4-report-limited`) dan seed yang dipakai review (`kt4-simple-tag-1`), dan bolak-balik render/parse.
+    #[test]
+    fn daftar_seed_ter_commit_sah() {
+        let list = SeedList::embedded().unwrap();
+        assert!(list.len() > 300, "{}", list.len());
+        assert!(
+            list.tables["tabReport"]
+                .iter()
+                .any(|n| n == "kt4-report-limited")
+        );
+        assert!(
+            list.tables["tabKT Simple"]
+                .iter()
+                .any(|n| n == "kt4-simple-tag-1")
+        );
+        assert!(list.tables.contains_key("tabUser Permission"));
+        assert!(list.tables.keys().all(|t| is_seed_table(t)));
+        assert_eq!(SeedList::parse(&list.render()).unwrap(), list);
+        assert_eq!(
+            list.render(),
+            SEED_DOCS,
+            "berkas tidak kanonis: bangkitkan ulang `seed-docs`"
+        );
+    }
+
+    #[test]
+    fn daftar_seed_menolak_baris_salah() {
+        for (text, needle) in [
+            ("tabKT Simple kt-1\n", "bukan `tabel<TAB>nama`"),
+            ("tabUser\tAdministrator\n", "bukan tabel seed"),
+            ("tabKT Simple\t\n", "nama kosong atau ganda"),
+            (
+                "tabKT Simple\ta\ntabKT Simple\ta\n",
+                "nama kosong atau ganda",
+            ),
+        ] {
+            let e = SeedList::parse(text).unwrap_err();
+            assert!(e.contains(needle), "{text:?}: {e}");
+        }
+        let l = SeedList::parse("# k\n\ntabReport\tb\ntabReport\ta\ntabKT X\tz\n").unwrap();
+        assert_eq!(l.tables["tabReport"], ["a", "b"]);
+        assert_eq!(l.len(), 3);
+        assert!(is_seed_table("tabKT Simple") && is_seed_table("tabDocShare"));
+        assert!(!is_seed_table("tabUser") && !is_seed_table("tabKTX"));
+    }
+
+    /// Ringkasan seed yang berubah (jumlah atau crc) adalah pergeseran, seperti counter.
+    #[test]
+    fn pergeseran_seed_terlihat_di_counter_drift() {
+        let mk = |v: &str| Counters {
+            entries: [((KIND_SEED.to_owned(), "tabReport".to_owned()), v.to_owned())]
+                .into_iter()
+                .collect(),
+        };
+        assert!(counter_drift(&mk("12/12 1"), &mk("12/12 1")).is_empty());
+        assert_eq!(
+            counter_drift(&mk("12/12 1"), &mk("12/12 2")),
+            ["seed `tabReport`: 12/12 1 -> 12/12 2"]
+        );
+        assert_eq!(
+            counter_drift(&mk("12/12 1"), &mk("11/12 1")),
+            ["seed `tabReport`: 12/12 1 -> 11/12 1"]
+        );
+    }
+
     #[test]
     fn alasan_autoname_seperti_naming_py() {
         for (a, counted) in [
@@ -1049,7 +1292,8 @@ steps:
     }
 
     /// Review G1 B-4: jejak tulis yang dilarang M4-D4 (Dashboard Settings, Notification Settings `user_nosettings`,
-    /// `last_synced_on` Dashboard Chart) ikut snapshot dan terdeteksi sebagai pergeseran.
+    /// `last_synced_on` Dashboard Chart; review G3 A-5: jumlah User Permission) ikut snapshot dan terdeteksi sebagai
+    /// pergeseran.
     #[test]
     fn jejak_baris_terlarang_ikut_pergeseran() {
         let names: Vec<&str> = ROW_PROBES.iter().map(|(n, _)| *n).collect();
@@ -1059,6 +1303,7 @@ steps:
                 "Dashboard Settings (jumlah baris)",
                 "Notification Settings user_nosettings@example.com (jumlah baris)",
                 "Dashboard Chart last_synced_on (maks)",
+                "User Permission (jumlah baris)",
             ]
         );
         assert!(

@@ -1,0 +1,355 @@
+# Dokumen seed snapshot (review G3 A-5): ringkasan `name|modified` per tabel ikut penjaga counter
+# (`karat-difftest counters`, scripts/difftest.sh tanpa pemulihan oracle, karat-difftest dengan --oracle-db,
+# globalSetup Playwright TARGET=oracle). Dibangkitkan `karat-difftest seed-docs` dari DB hasil pemulihan
+# fixtures/snapshot.sql.gz; jangan diedit manual (bangkitkan ulang setelah fixture berubah).
+# tabel<TAB>nama
+tabCustom Icon	kt4-icon-plain
+tabCustom Icon	kt4-icon-stroke
+tabDocShare	24iajkta13
+tabDocShare	24jfqvcklu
+tabDocShare	kt4-share-1
+tabDocShare	kt4-share-2
+tabDocShare	kt4-share-3
+tabDocShare	rdgjkho35u
+tabDocShare	rdi2b8gao2
+tabDocShare	t62cse4v5i
+tabDocShare	t63grlfqdh
+tabDocShare	t6j6if6094
+tabDocShare	t6jo6f7jfm
+tabKT Attach	kt4-attach-1
+tabKT Attach	kt4-attach-2
+tabKT Attach Public	kt4-attach-public-1
+tabKT Attach Row	v6pnc2i94g
+tabKT AutoInc	1
+tabKT AutoInc	2
+tabKT Child	t6c74ckjgm
+tabKT Child	t6c7ijk9kk
+tabKT Child	t6d0dhknje
+tabKT Child	t6d138qsgk
+tabKT Child	t6d21hr89g
+tabKT Child	t6d3h3b1u0
+tabKT Child	t6d3s3b82l
+tabKT Child	t6d4a0tvmb
+tabKT Child	t6d57j3l7m
+tabKT Child	t6d5crj5gp
+tabKT Child	t6d7ng0vvi
+tabKT Child	t6d9ejnr9g
+tabKT Child	t6dcb8eju5
+tabKT Child	t6dcrt7tk3
+tabKT Child	t6deij38eo
+tabKT Child	t6dg53f3te
+tabKT Child	t6dgg6gnho
+tabKT Child	t6dh2iomb1
+tabKT Child	t6dheu94m7
+tabKT Child	t6djqcsuse
+tabKT Child	t6dnq421pt
+tabKT Child	t6drqkk7ol
+tabKT Child	t6ds5g6qad
+tabKT Child	t6dse1eme2
+tabKT Child	t6dvv222n9
+tabKT Disable	kt-disable-1
+tabKT Disable	kt-disable-2
+tabKT Link V4	kt4-link-1
+tabKT Link V4	kt4-link-2
+tabKT Link V4 Row	v6qalv15fk
+tabKT Link V4 Row	v6qvmv3adk
+tabKT Owned	kto-admin-1
+tabKT Owned	kto-admin-2
+tabKT Owned	kto-admin-3
+tabKT Owned	kto-admin-4
+tabKT Owned	kto-limited-1
+tabKT Owned	kto-limited-2
+tabKT Owned	kto-limited-3
+tabKT Owned	kto-perm-1
+tabKT Owned	kto-perm-2
+tabKT Owned	kto-perm-3
+tabKT Owned Export	kt4-ownexp-admin-1
+tabKT Owned Export	kt4-ownexp-limited-1
+tabKT Parent	KTP-00001
+tabKT Parent	KTP-00002
+tabKT Parent	KTP-00003
+tabKT Parent	KTP-00004
+tabKT Parent	KTP-00005
+tabKT Parent	KTP-00006
+tabKT Parent	KTP-00007
+tabKT Parent	KTP-00008
+tabKT Parent	KTP-00009
+tabKT Parent	KTP-00010
+tabKT Parent	KTP-00011
+tabKT Parent	KTP-00012
+tabKT Public	ktpub-1
+tabKT Public	ktpub-2
+tabKT Public	ktpub-3
+tabKT Read Only	kt4-readonly-1
+tabKT Restricted	kt4-restricted-1
+tabKT Series	KT-0001
+tabKT Series	KT-0002
+tabKT Series	KT-SER-2026-00001
+tabKT Series	KT-SER-2026-00002
+tabKT Series	KT-SER-2026-00003
+tabKT Simple	kt-m2-001
+tabKT Simple	kt-m2-002
+tabKT Simple	kt-m2-003
+tabKT Simple	kt-m2-004
+tabKT Simple	kt-m2-005
+tabKT Simple	kt-m2-006
+tabKT Simple	kt-m2-007
+tabKT Simple	kt-m2-008
+tabKT Simple	kt-m2-009
+tabKT Simple	kt-m2-010
+tabKT Simple	kt-m2-011
+tabKT Simple	kt-m2-012
+tabKT Simple	kt-m2-013
+tabKT Simple	kt-m2-014
+tabKT Simple	kt-m2-015
+tabKT Simple	kt-m2-016
+tabKT Simple	kt-m2-017
+tabKT Simple	kt-m2-018
+tabKT Simple	kt-m2-019
+tabKT Simple	kt-m2-020
+tabKT Simple	kt-m2-021
+tabKT Simple	kt-m2-022
+tabKT Simple	kt-m2-023
+tabKT Simple	kt-m2-024
+tabKT Simple	kt-m2-025
+tabKT Simple	kt-m2-026
+tabKT Simple	kt-m2-027
+tabKT Simple	kt-m2-028
+tabKT Simple	kt-m2-029
+tabKT Simple	kt-m2-030
+tabKT Simple	kt-m2-031
+tabKT Simple	kt-m2-032
+tabKT Simple	kt-m2-033
+tabKT Simple	kt-m2-034
+tabKT Simple	kt-m2-035
+tabKT Simple	kt-m2-036
+tabKT Simple	kt-m2-037
+tabKT Simple	kt-m2-038
+tabKT Simple	kt-m2-039
+tabKT Simple	kt-m2-040
+tabKT Simple	kt-simple-seed-1
+tabKT Simple	kt-simple-seed-2
+tabKT Simple	kt-simple-seed-3
+tabKT Simple	kt4-simple-tag-1
+tabKT Simple	kt4-simple-tag-2
+tabKT Simple	kt4-simple-tag-3
+tabKT Sub Hash	kt4-subhash-1
+tabKT Sub Hash	kt4-subhash-2
+tabKT Sub NoSubmit	kt4-nosubmit-1
+tabKT Sub NoSubmit	kt4-nosubmit-2
+tabKT Sub NoSubmit	kt4-nosubmit-3
+tabKT Submittable	KTS-00001
+tabKT Submittable	KTS-00002
+tabKT Submittable	KTS-00003
+tabKT Submittable	KTS-00004
+tabKT Submittable	KTS-00005
+tabKT Submittable	KTS-00006
+tabKT Submittable	KTS-00007
+tabKT Submittable	KTS-00007-1
+tabKT Titled	kt-titled-1
+tabKT Titled	kt-titled-2
+tabKT Titled	kt-titled-3
+tabKT Tree	tree-a
+tabKT Tree	tree-a-1
+tabKT Tree	tree-a-2
+tabKT Tree	tree-a-3
+tabKT Tree	tree-b
+tabKT Tree	tree-b-1
+tabKT Tree	tree-b-2
+tabKT Tree	tree-c
+tabKT Tree	tree-c-1
+tabKT Tree	tree-c-2
+tabKT Tree	tree-c-3
+tabKT Tree	tree-root
+tabKT Types	ktt-001
+tabKT Types	ktt-002
+tabKT Types	ktt-003
+tabKT Types	ktt-004
+tabKT Types	ktt-005
+tabKT Types	ktt-006
+tabKT Types	ktt-007
+tabKT Types	ktt-008
+tabKT Types	ktt-009
+tabKT Types	ktt-010
+tabKT Types	ktt-011
+tabKT Types	ktt-012
+tabKT Types	ktt-013
+tabKT Types	ktt-014
+tabKT Types	ktt-015
+tabKT Types	ktt-016
+tabKT Types	ktt-017
+tabKT Types	ktt-018
+tabKT Types	ktt-019
+tabKT Types	ktt-020
+tabKT Types	ktt-021
+tabKT Types	ktt-022
+tabKT Types	ktt-023
+tabKT Types	ktt-024
+tabKT Types	ktt-025
+tabKT Types	ktt-026
+tabKT Types	ktt-027
+tabKT Types	ktt-028
+tabKT Types	ktt-029
+tabKT Types	ktt-030
+tabKT Types	ktt-031
+tabKT Types	ktt-032
+tabKT Types	ktt-033
+tabKT Types	ktt-034
+tabKT Types	ktt-035
+tabKT Types	ktt-036
+tabKT Types	ktt-037
+tabKT Types	ktt-038
+tabKT Types	ktt-039
+tabKT Types	ktt-040
+tabKT Types	ktt-041
+tabKT Types	ktt-042
+tabKT Types	ktt-043
+tabKT Types	ktt-044
+tabKT Types	ktt-045
+tabKT Types	ktt-046
+tabKT Types	ktt-047
+tabKT Types	ktt-048
+tabKT Types	ktt-049
+tabKT Types	ktt-050
+tabKT Types	ktt-051
+tabKT Types	ktt-052
+tabKT Types	ktt-053
+tabKT Types	ktt-054
+tabKT Types	ktt-055
+tabKT Types	ktt-056
+tabKT Types	ktt-057
+tabKT Types	ktt-058
+tabKT Types	ktt-059
+tabKT Types	ktt-060
+tabKT Types	ktt-shared-1
+tabKT Types Tag	t672m9peh0
+tabKT Types Tag	t6744f6f49
+tabKT Types Tag	t677av8onm
+tabKT Types Tag	t678tbfi95
+tabKT Types Tag	t67ebirilq
+tabKT Types Tag	t67fi4nbgd
+tabKT Types Tag	t67gi0nlff
+tabKT Types Tag	t67kl25r8b
+tabKT Types Tag	t67omsd896
+tabKT Types Tag	t67sjl97of
+tabKT Types Tag	t67t52fe39
+tabKT Types Tag	t67uvscoo5
+tabKT Types Tag	t67voon11g
+tabKT Types Tag	t67vqg04sk
+tabKT Types Tag	t681e1a37c
+tabKT Types Tag	t6856i0c65
+tabKT Types Tag	t689d3vu0p
+tabKT Types Tag	t68anjga1a
+tabKT Types Tag	t68c0fvtrr
+tabKT Types Tag	t68ded8kjt
+tabKT Types Tag	t68eejo73a
+tabKT Types Tag	t68fk0fl0u
+tabKT Types Tag	t68gue7n91
+tabKT Types Tag	t68h36qdfl
+tabKT Types Tag	t68jumn4h5
+tabKT Types Tag	t68l9lqh2i
+tabKT Types Tag	t68lp8rtc3
+tabKT Types Tag	t68ndd32g9
+tabKT Types Tag	t68pap7jas
+tabKT Types Tag	t68riscpmf
+tabKT Types Tag	t68sumrg4n
+tabKT Types Tag	t68tb5phuh
+tabKT Types Tag	t68vre4nhf
+tabKT Types Tag	t69410a7vg
+tabKT Types Tag	t69490i5ot
+tabKT Types Tag	t695u5pucd
+tabKT Types Tag	t698pkfeh3
+tabKT Types Tag	t69amc693q
+tabKT Types Tag	t69c954n0t
+tabKT Types Tag	t69d6hjp3c
+tabKT Types Tag	t69df8hkgr
+tabKT Types Tag	t69e32ek79
+tabKT Types Tag	t69em9d5cp
+tabKT Types Tag	t69jlcjsb0
+tabKT Types Tag	t69kma6ogk
+tabKT Types Tag	t69kugp3oo
+tabKT Types Tag	t69o94gknc
+tabKT Types Tag	t69uk53vp5
+tabKT Types Tag	t6a1dkit45
+tabKT Types Tag	t6a311nbqr
+tabKT Types Tag	t6a48ju1ll
+tabKT Types Tag	t6a5nk99p6
+tabKT Types Tag	t6a7khqj49
+tabKT Types Tag	t6a7r7g3s0
+tabKT Types Tag	t6a8uk0l5r
+tabKT Types Tag	t6acgbarea
+tabKT Types Tag	t6aesargep
+tabKT Types Tag	t6afsacemj
+tabKT Types Tag	t6agqiqf79
+tabKT Types Tag	t6ai8gc0kj
+tabKT Types Tag	t6aodh78c9
+tabKT Types Tag	t6av5lkcd3
+tabKT Types Tag	t6b0jm0g02
+tabKT Types Tag	t6b2m5q2q3
+tabKT Types Tag	t6b55o0b80
+tabKT Types Tag	t6b6hh03ms
+tabKT Types Tag	t6b9d8008r
+tabKT Types Tag	t6bclm4ghj
+tabKT Types Tag	t6beqlo124
+tabKT Types Tag	t6bh0betsv
+tabKT Types Tag	t6blkjhtu8
+tabKT Types Tag	t6bmp57e4d
+tabKT Types Tag	t6bnhi7r7n
+tabKT Types Tag	t6bohvg094
+tabKT Types Tag	t6bomp7k5p
+tabKT Types Tag	t6bq0e92ml
+tabKT Types Tag	t6bt713k18
+tabKT Types Tag	t6buj994k9
+tabKT Types Tag	t6c23dlnpb
+tabKT Types Tag	t6c672l82k
+tabKT Types Tag	t6c6skk228
+tabKT Types Tag	t6c79eo7c3
+tabKT Types Tag	t6cb1bvpdp
+tabKT Types Tag	t6ccg8grte
+tabKT Types Tag	t6cghg4ada
+tabKT Types Tag	t6chp12thr
+tabKT Types Tag	t6cjqpid2c
+tabKT Types Tag	t6cp2jlbc4
+tabKT Types Tag	t6cqlp5eah
+tabKT Types Tag	t6ct2221q7
+tabKT UUID	01a231e7-bee8-7000-8000-000000000001
+tabKT UUID	01a231e7-c2d0-7000-8000-000000000002
+tabKT Validate	kt4-validate-1
+tabKT Validate	ktv-seed-1
+tabKT Validate	ktv-seed-2
+tabKT Validate Row	24f4ml8rj2
+tabKT Validate Row	24f75pp8s6
+tabKT Validate Row	24fn7rqsqm
+tabKT Validate Tag	24f3msi2s7
+tabKT Validate Tag	24fe62ma2v
+tabNumber Card	Active RQ Worker
+tabNumber Card	Error Logs
+tabNumber Card	Failed Login Attempts
+tabNumber Card	Failed Scheduled Jobs
+tabNumber Card	Published Web Forms
+tabNumber Card	Published Web Pages
+tabNumber Card	Scheduled Jobs
+tabNumber Card	Total Website Users
+tabNumber Card	Users
+tabNumber Card	Website Themes Available
+tabNumber Card	kt4-card-errorlog
+tabNumber Card	kt4-card-simple
+tabReport	Addresses And Contacts
+tabReport	Audit System Hooks
+tabReport	Database Storage Usage By Tables
+tabReport	Document Share Report
+tabReport	Permitted Documents For User
+tabReport	Prepared Report Analytics
+tabReport	ToDo
+tabReport	User Doctype Permissions
+tabReport	Website Analytics
+tabReport	kt4-report-admin
+tabReport	kt4-report-limited
+tabReport	kt4-report-norole
+tabUser Permission	rdjrrcek6d
+tabUser Permission	t6j2pv5434
+tabUser Permission	t6j42j44d9
+tabUser Permission	t6kfv2sunn
+tabUser Permission	t6kpb0ijvg
+tabUser Permission	v6p2bg2pg3
+tabUser Permission	v6pavp4hk4

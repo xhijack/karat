@@ -42,8 +42,9 @@
 #
 # Oracle hidup (M4-D21): run yang menyentuh oracle memegang kunci bersama /tmp/karat-oracle.lock (jendela gerbang
 # memegang kunci eksklusif). Bila oracle TIDAK dipulihkan run ini (DIFFTEST_RESTORE=0 atau karat), counter oracle
-# (`tabSeries`, `counter` Document Naming Rule, sequence autoincrement) direkam sebelum skenario dan dibandingkan
-# sesudahnya (`karat-difftest counters`); bergeser = exit 1 "counter oracle bergeser" (M4-D4 b, M4-D21 c).
+# (`tabSeries`, `counter` Document Naming Rule, sequence autoincrement) dan ringkasan dokumen seed snapshot
+# (`crates/karat-difftest/data/seed-docs.txt`, review G3 A-5) direkam sebelum skenario dan dibandingkan sesudahnya
+# (`karat-difftest counters`); bergeser = exit 1 "counter/seed oracle bergeser" (M4-D4 b, M4-D21 c).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -143,7 +144,7 @@ fi
 check_counters() {
   [ -n "$counter_snap" ] || return 0
   "$bin" counters --compare "$counter_snap" && return 0
-  echo "GAGAL: counter oracle bergeser selama difftest tanpa pemulihan oracle (M4-D4 b, M4-D21 c)" >&2
+  echo "GAGAL: counter/seed oracle bergeser selama difftest tanpa pemulihan oracle (M4-D4 b, M4-D21 c, review G3 A-5)" >&2
   return 1
 }
 if [ "$need_karat" = 0 ]; then

@@ -1,7 +1,11 @@
 // Penjaga counter oracle (docs/m4/plan.md M4-D21 c, M4-D4 b): untuk TARGET=oracle di luar CI (CI != 1), rekam
-// `tabSeries.current`, `tabDocument Naming Rule.counter`, nilai sequence DocType autoincrement, dan jumlah baris
-// `tabDashboard Settings` (jejak workspace ber-chart) sebelum run; teardown (fungsi yang dikembalikan globalSetup)
-// membandingkannya lagi dan menggagalkan run dengan "counter oracle bergeser" bila ada yang berubah.
+// `tabSeries.current`, `tabDocument Naming Rule.counter`, nilai sequence DocType autoincrement, jumlah baris
+// `tabDashboard Settings` (jejak workspace ber-chart) dan `tabUser Permission`, serta ringkasan dokumen seed snapshot
+// per tabel (review G3 A-5: `jumlah/terdaftar crc` atas `name|modified` dokumen di
+// `crates/karat-difftest/data/seed-docs.txt`, sama dengan `karat-difftest counters` jenis `seed`) sebelum run;
+// teardown (fungsi yang dikembalikan globalSetup) membandingkannya lagi dan menggagalkan run dengan "counter oracle
+// bergeser" bila ada yang berubah. Spec yang menyimpan atau menghapus seed (mis. Report `kt4-report-*`) gagal di
+// sini walau tesnya lulus.
 //
 // Hanya membaca: SELECT lewat `docker compose -p karat-oracle exec -T db mariadb` (host MariaDB oracle menolak root
 // dari luar container). Sequence dibaca dari tabelnya (`next_not_cached_value`), bukan NEXTVAL.
@@ -9,6 +13,7 @@
 // Env: E2E_COUNTER_GUARD=1 memaksa aktif (scripts/e2e-oracle-local.sh), 0 mematikan; E2E_ORACLE_DB (bawaan dari
 // site_config.json oracle.localhost); ORACLE_COMPOSE_PROJECT (bawaan karat-oracle); ORACLE_DB_ROOT_PASSWORD.
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 
 export type Counters = Record<string, string>;
 
@@ -71,6 +76,40 @@ export function snapshotCounters(db: string): Counters {
     for (const [t, v] of query(db, union)) c[`sequence ${t}`] = v ?? "";
   }
   c["tabDashboard Settings (jumlah baris)"] = query(db, "SELECT COUNT(*) FROM `tabDashboard Settings`")[0]?.[0] ?? "";
+  c["tabUser Permission (jumlah baris)"] = query(db, "SELECT COUNT(*) FROM `tabUser Permission`")[0]?.[0] ?? "";
+  Object.assign(c, seedDigests(db));
+  return c;
+}
+
+/** Daftar seed `tabel -> nama` dari berkas yang dibangkitkan `karat-difftest seed-docs` (review G3 A-5). */
+export function seedDocs(text: string = readFileSync(new URL("../../crates/karat-difftest/data/seed-docs.txt", import.meta.url), "utf8")): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const line of text.split("\n")) {
+    if (line === "" || line.startsWith("#")) continue;
+    const tab = line.indexOf("\t");
+    if (tab <= 0) throw new Error(`seed-docs.txt: baris bukan tabel<TAB>nama: ${line}`);
+    const table = line.slice(0, tab);
+    if (!/^tab[A-Za-z0-9 ]+$/.test(table)) throw new Error(`seed-docs.txt: nama tabel tak terduga: ${table}`);
+    const names = out.get(table) ?? [];
+    names.push(line.slice(tab + 1));
+    out.set(table, names);
+  }
+  return out;
+}
+
+const sqlString = (v: string): string => `'${v.replace(/\\/g, "\\\\").replace(/'/g, "''")}'`;
+
+/** Ringkasan seed per tabel dalam satu query: `seed <tabel>` -> `<ada>/<terdaftar> <crc>`. */
+export function seedDigests(db: string): Counters {
+  const docs = seedDocs();
+  const parts = [...docs].map(
+    ([table, names]) =>
+      `SELECT '${table}', CONCAT(COUNT(*), '/${names.length} ', COALESCE(BIT_XOR(CRC32(CONCAT_WS('|', name, modified))), 0)) ` +
+      `FROM \`${table}\` WHERE name IN (${names.map(sqlString).join(", ")})`,
+  );
+  const c: Counters = {};
+  if (parts.length === 0) return c;
+  for (const [table, v] of query(db, parts.join(" UNION ALL "))) c[`seed ${table}`] = v ?? "";
   return c;
 }
 

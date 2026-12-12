@@ -216,6 +216,9 @@ enum Cmd {
     Counters(CountersArgs),
     /// Bangkitkan daftar tolak DocType ber-counter (M4-D21 d) dari DB hasil snapshot (`--db`, bawaan DB Karat).
     CounterDoctypes(CounterDoctypesArgs),
+    /// Bangkitkan daftar dokumen seed snapshot (review G3 A-5, penjaga seed ikut `counters`) dari DB hasil
+    /// snapshot (`--db`, bawaan DB Karat).
+    SeedDocs(SeedDocsArgs),
 }
 
 #[derive(Args, Debug)]
@@ -244,6 +247,21 @@ struct CounterDoctypesArgs {
     db: Option<String>,
     /// File tujuan.
     #[arg(long, default_value = guard::COUNTER_DOCTYPES_PATH)]
+    out: PathBuf,
+    /// Jangan menulis: gagal bila file berbeda dari hasil.
+    #[arg(long)]
+    check: bool,
+}
+
+#[derive(Args, Debug)]
+struct SeedDocsArgs {
+    #[command(flatten)]
+    sides: SideArgs,
+    /// URL DB sumber yang baru dipulihkan dari snapshot (bawaan: DB Karat dari `--karat-db`/`--karat-sites`).
+    #[arg(long, value_name = "URL")]
+    db: Option<String>,
+    /// File tujuan.
+    #[arg(long, default_value = guard::SEED_DOCS_PATH)]
     out: PathBuf,
     /// Jangan menulis: gagal bila file berbeda dari hasil.
     #[arg(long)]
@@ -325,6 +343,7 @@ fn dispatch(cli: &Cli) -> ExitCode {
         Some(Cmd::Parallel(args)) => run_parallel(args),
         Some(Cmd::Counters(args)) => run_counters(args),
         Some(Cmd::CounterDoctypes(args)) => run_counter_doctypes(args),
+        Some(Cmd::SeedDocs(args)) => run_seed_docs(args),
         None => run(cli),
     };
     match res {
@@ -637,6 +656,25 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
     }
     let mut runner = Runner::with_options(cfg, opts);
     let mut ok = true;
+    // Review G3 A-5 (penjaga M4-D21 c di runner, bukan hanya scripts/difftest.sh): run yang memakai oracle hidup tanpa
+    // pemulihan (bukan DIFFTEST_RESTORE=all) dan punya --oracle-db merekam counter dan ringkasan seed sebelum
+    // skenario lalu membandingkannya sesudah suite. Skenario shared yang menulis seed (mis. `save_report`
+    // `kt4-report-limited`, insiden S9) lolos perbandingan antarsisi karena kedua sisi menulis hal yang sama; di sini
+    // run gagal "counter/seed oracle bergeser".
+    let live_guard = match (&oracle_db, karat_self || restore_all) {
+        (Some(o), false) => {
+            let before = rt.block_on(async {
+                let mut conn = db::connect(o).await?;
+                guard::read_counters(&mut conn).await
+            })?;
+            println!(
+                "penjaga counter/seed oracle hidup: {} entri direkam (M4-D21 c, review G3 A-5)",
+                before.entries.len()
+            );
+            Some((o.clone(), before))
+        }
+        _ => None,
+    };
 
     if cli.property > 0 {
         let spec = Spec::load(&spec_path)?;
@@ -726,6 +764,29 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
     }
     println!("{}", outcome.summary.render_5xx());
     println!("{}", exec.durations.render());
+    if let Some((o, before)) = &live_guard {
+        let now = rt.block_on(async {
+            let mut conn = db::connect(o).await?;
+            guard::read_counters(&mut conn).await
+        })?;
+        let drift = guard::counter_drift(before, &now);
+        if drift.is_empty() {
+            println!(
+                "penjaga counter/seed oracle hidup: {} entri tetap",
+                now.entries.len()
+            );
+        } else {
+            println!(
+                "GAGAL: counter/seed oracle bergeser selama run tanpa pemulihan oracle ({} entri; M4-D4 b, M4-D21 c, \
+                 review G3 A-5): hentikan kerja yang menulis oracle dan laporkan",
+                drift.len()
+            );
+            for d in &drift {
+                println!("  {d}");
+            }
+            ok = false;
+        }
+    }
     if let Some(path) = std::env::var_os("DIFFTEST_SUMMARY_OUT").filter(|v| !v.is_empty()) {
         let text = summary_tsv(&outcome.summary, &exec.durations, gate, outcome.ok() && ok);
         std::fs::write(&path, text)
@@ -1202,8 +1263,8 @@ fn run_counters(args: &CountersArgs) -> anyhow::Result<bool> {
         return Ok(true);
     }
     println!(
-        "counter oracle bergeser ({} entri; M4-D4 b, M4-D21 c): pulihkan hanya di jendela gerbang berikutnya, \
-         hentikan kerja yang menulis oracle dan laporkan",
+        "counter oracle bergeser ({} entri; M4-D4 b, M4-D21 c; entri `seed` = seed oracle bergeser, review G3 A-5): \
+         pulihkan hanya di jendela gerbang berikutnya, hentikan kerja yang menulis oracle dan laporkan",
         drift.len()
     );
     for d in &drift {
@@ -1251,6 +1312,52 @@ fn run_counter_doctypes(args: &CounterDoctypesArgs) -> anyhow::Result<bool> {
     println!(
         "counter-doctypes: {entries} DocType dari DB {} ke {}",
         db::database_name(&opts).unwrap_or_default(),
+        args.out.display()
+    );
+    Ok(true)
+}
+
+/// `karat-difftest seed-docs` (review G3 A-5).
+fn run_seed_docs(args: &SeedDocsArgs) -> anyhow::Result<bool> {
+    let opts = match &args.db {
+        Some(url) => options_from_url(url)?,
+        None => args
+            .sides
+            .karat_db()?
+            .context("seed-docs butuh --db atau --karat-db/--karat-sites")?,
+    };
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let list = rt.block_on(async {
+        let mut conn = db::connect(&opts).await?;
+        guard::read_seed_list(&mut conn).await
+    })?;
+    let text = list.render();
+    let source = db::database_name(&opts).unwrap_or_default();
+    if args.check {
+        let cur = std::fs::read_to_string(&args.out).unwrap_or_default();
+        if cur == text {
+            println!(
+                "seed-docs --check: {} sama ({} dokumen, {} tabel)",
+                args.out.display(),
+                list.len(),
+                list.tables.len()
+            );
+            return Ok(true);
+        }
+        eprintln!(
+            "seed-docs --check: {} berbeda dari DB {source}; bangkitkan ulang lalu commit",
+            args.out.display()
+        );
+        return Ok(false);
+    }
+    std::fs::write(&args.out, &text)
+        .with_context(|| format!("gagal menulis {}", args.out.display()))?;
+    println!(
+        "seed-docs: {} dokumen dari {} tabel DB {source} ke {}",
+        list.len(),
+        list.tables.len(),
         args.out.display()
     );
     Ok(true)

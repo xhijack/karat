@@ -8,7 +8,8 @@
 #      spec login sebagai user uji yang sama (workers: 1, lihat e2e/playwright.config.ts);
 #   3. `npx playwright test` di e2e/ dengan TARGET=oracle dan penjaga counter globalSetup dipaksa aktif
 #      (E2E_COUNTER_GUARD=1): run gagal "counter oracle bergeser" bila tabSeries, counter Document Naming Rule,
-#      sequence autoincrement, atau jumlah Dashboard Settings berubah.
+#      sequence autoincrement, jumlah Dashboard Settings atau User Permission, atau ringkasan dokumen seed snapshot
+#      (review G3 A-5, crates/karat-difftest/data/seed-docs.txt) berubah.
 #
 # Pakai:  scripts/e2e-oracle-local.sh [argumen npx playwright test ...]
 #   tanpa argumen: --project=desk --grep @M4 (draf spec M4; spec lama desk-slice meninggalkan dokumen e2e-).

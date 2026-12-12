@@ -48,8 +48,9 @@ Subperintah tambahan M4 (tahap S3, M4-D21; lihat "Oracle hidup bersama (M4)"):
 
 | Subperintah | Arti |
 | --- | --- |
-| `karat-difftest counters --out FILE` / `--compare FILE` | Rekam / bandingkan counter oracle (`tabSeries.current`, `counter` Document Naming Rule, `next_not_cached_value` sequence autoincrement) dan jejak baris terlarang M4-D4 b/g (jenis `rows`: jumlah baris `tabDashboard Settings`, ada/tidaknya Notification Settings `user_nosettings@example.com`, `MAX(last_synced_on)` Dashboard Chart; review G1 B-4) dari `--oracle-db`. Berbeda (nilai berubah, kunci hilang, kunci seri baru) = exit 1 "counter oracle bergeser" |
+| `karat-difftest counters --out FILE` / `--compare FILE` | Rekam / bandingkan counter oracle (`tabSeries.current`, `counter` Document Naming Rule, `next_not_cached_value` sequence autoincrement), jejak baris terlarang M4-D4 b/g (jenis `rows`: jumlah baris `tabDashboard Settings` dan `tabUser Permission`, ada/tidaknya Notification Settings `user_nosettings@example.com`, `MAX(last_synced_on)` Dashboard Chart; review G1 B-4), dan ringkasan dokumen seed (jenis `seed`, review G3 A-5, lihat "Penjaga seed") dari `--oracle-db`. Berbeda (nilai berubah, kunci hilang, kunci seri baru) = exit 1 "counter oracle bergeser". Rekaman dari biner sebelum G3-fix-h tidak memuat `seed`: bandingkan hanya rekaman dari biner yang sama |
 | `karat-difftest counter-doctypes [--db URL] [--check]` | Bangkitkan daftar tolak `crates/karat-difftest/data/counter-doctypes.txt` dari DB hasil snapshot (bawaan DB Karat `--karat-sites`); `--check` gagal bila file ter-commit berbeda. Dibangkitkan ulang G1 setelah fixture v4 |
+| `karat-difftest seed-docs [--db URL] [--check]` | Bangkitkan daftar dokumen seed `crates/karat-difftest/data/seed-docs.txt` (penjaga seed, review G3 A-5) dari DB yang **baru** dipulihkan dari snapshot (bawaan DB Karat `--karat-sites`): semua baris tabel `tabKT %` dan Report, User Permission, DocShare, Number Card, Custom Icon; `--check` gagal bila file ter-commit berbeda. Bangkitkan ulang setiap kali fixture/snapshot berubah (jendela gerbang) |
 
 Exit code: 0 semua skenario yang menentukan lulus, 1 ada yang gagal, 2 skenario tidak valid atau konfigurasi
 salah.
@@ -646,7 +647,22 @@ Agen paralel M4 memakai oracle yang sama (docs/m4/plan.md M4-D4, M4-D21; tahap S
   atau `karat`) dan oracle disentuh (oracle vs Karat, self-check oracle), `karat-difftest counters --out` merekam
   counter sebelum skenario dan `--compare` sesudahnya; bergeser = exit 1 dengan daftar entri (`tabSeries `KT-`: 2 ->
   3`, `(baru) -> 1` untuk kunci seri baru, `rows `Dashboard Settings (jumlah baris)`: 0 -> 1`). Pelanggaran dipulihkan
-  hanya di jendela gerbang berikutnya.
+  hanya di jendela gerbang berikutnya. Sejak G3-fix-h penjaga yang sama juga berjalan di `karat-difftest` sendiri: run
+  skenario yang memakai oracle hidup dengan `--oracle-db` (DIFFTEST_ORACLE_DB) dan tanpa `DIFFTEST_RESTORE=all`
+  mencetak "penjaga counter/seed oracle hidup: N entri direkam" lalu gagal "counter/seed oracle bergeser" sesudah suite
+  bila ada yang berubah (agen yang memanggil `karat-difftest --only-exact` langsung ke oracle hidup ikut terjaga bila
+  mengisi `--oracle-db`).
+- **Penjaga seed** (review G3 A-5, insiden S9 `kt4-report-limited`): `counters` juga merekam jenis `seed`, satu entri
+  per tabel seed (`tabKT %`, Report, User Permission, DocShare, Number Card, Custom Icon), bernilai
+  `<ada>/<terdaftar> <BIT_XOR(CRC32(name|modified))>` atas dokumen snapshot di
+  `crates/karat-difftest/data/seed-docs.txt`, ditambah jenis `rows` "User Permission (jumlah baris)". Skenario shared
+  yang menyimpan atau menghapus seed lewat method apa pun (`save_report`, `delete_items`, `frappe.client.save`, PUT
+  resource) lolos perbandingan antarsisi karena kedua sisi menulis hal yang sama, tetapi penjaga melihat `seed
+  `tabReport`: 12/12 449826339 -> 12/12 567471697` atau `seed `tabKT Simple`: 46/46 … -> 45/46 …`. Dokumen `e2e-`
+  dan nama hash buatan agen tidak ada di daftar, jadi tidak memicu penjaga. `--check` tidak menolak bentuk ini secara
+  statis (langkah tulis atas seed yang memang diharapkan DITOLAK, mis. `save_report_limited_reject`, sah); penjaganya
+  saat run. Penjaga counter Playwright (`e2e/tests/global-setup.ts`, `TARGET=oracle` di luar CI) memakai daftar dan
+  rumus yang sama.
 - **Daftar tolak `--check`** (M4-D21 d): `crates/karat-difftest/data/counter-doctypes.txt` (dibangkitkan
   `counter-doctypes` dari DB snapshot: autoname `naming_series:`, `format:` ber-`#`, autoname ber-`#`,
   autoincrement, DocType ber-Document Naming Rule, Property Setter `autoname`, induk tabel anak ber-counter, dan
