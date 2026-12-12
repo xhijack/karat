@@ -1,0 +1,65 @@
+# Temuan review L1c-44 (gelombang 6, K30; skenario end-to-end K32 di M4, fixture v4 F5; FR-DOC-7): kondisi Document
+# Naming Rule membandingkan teks lewat `utils/data.py:cast(fieldtype, value)` = `cstr(value)` = `str()` Python, jadi
+# dict di field Data cocok dengan repr `{'k': 1}` (DNR `kt4-dnr-repr`, `code = "{'k': 1}"`, prioritas 2), bukan JSON.
+# Field JSON (`payload`, DNR `kt4-dnr-json`, prioritas 3) tidak di-cast teks: dict tidak sama dengan teks `{"k": 1}`,
+# teks JSON yang persis sama cocok. Dict di field Data lolos penamaan lalu gagal di `db_insert` (mysqlclient
+# `TypeError: dict can not be used as parameter`); nama hasil DNR terlihat di MandatoryError (`[KT Rule V4, KT4R-0001]`).
+# Diperiksa di konsol oracle dalam transaksi yang di-rollback (S15, 12 Des 2026). `isolation: reset` (counter DNR).
+name: write/naming/review_dnr_json_repr
+as: Administrator
+milestone: M4
+isolation: reset
+vars:
+  t: "e2e-${uniq}-rdjr"
+steps:
+  - name: dict di field Data cocok repr (MandatoryError memuat nama KT4R-)
+    request:
+      method: POST
+      path: /api/resource/KT Rule V4
+      json: { category: Json, code: { k: 1 } }
+    expect_same: [status, body]
+
+  - name: list di field Data tidak cocok (hash)
+    request:
+      method: POST
+      path: /api/resource/KT Rule V4
+      json: { category: Json, code: [k, 1] }
+    expect_same: [status, body]
+
+  - name: dict di field Data dengan judul gagal di db_insert
+    request:
+      method: POST
+      path: /api/resource/KT Rule V4
+      json: { title: "${t}-a", category: Json, code: { k: 1 } }
+    expect_same: [status, body]
+
+  - name: teks repr memberi KT4R-0001
+    request:
+      method: POST
+      path: /api/resource/KT Rule V4
+      json: { title: "${t}-b", category: Json, code: "{'k': 1}" }
+    expect_same: [status, body]
+
+  - name: teks JSON di field JSON memberi KT4J-0001
+    request:
+      method: POST
+      path: /api/resource/KT Rule V4
+      json: { title: "${t}-c", category: Json, payload: '{"k": 1}' }
+    expect_same: [status, body]
+
+  - name: dict di field JSON tidak sama dengan teks (hash)
+    request:
+      method: POST
+      path: /api/resource/KT Rule V4
+      json: { title: "${t}-d", category: Json, payload: { k: 1 } }
+    expect_same: [status, body]
+
+  - name: teks JSON beda spasi tidak cocok (hash)
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: KT Rule V4, title: "${t}-e", category: Json, payload: '{"k":1}' } }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Rule V4, where: "title like '${t}-%'", columns: [name, title, category, payload, code] }
+      - { table: tabDocument Naming Rule, where: "name like 'kt4-dnr-%'", columns: [name, counter] }

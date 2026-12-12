@@ -1,0 +1,22 @@
+# Temuan review L1c-41 (gelombang 6, K30; fixture v4 F7; FR-DOC-7), bagian huruf besar: kondisi DNR `kt4-dnr-upper`
+# atas field `Category`. Oracle: `sanitize_column` (`sqlparse.format(keyword_case="lower")`) tidak mengubah nama itu,
+# meta tidak punya field `Category`, `doc.get("Category")` = None, kondisi tidak cocok, dan KT Rule Col bernama hash
+# (200). Karat menjawab D-4 S-META-09 (lexer dan tabel kata kunci sqlparse belum di-port, `naming/rule.rs:
+# sanitize_column`), jadi skenario ini berlabel M5 (plan M4 bagian 7; bukti M4 = uji unit fail-closed
+# `sanitize_column_field_kondisi` + log `Karat M1:`). `isolation: reset` karena KT Rule Col ber-DNR (M4-D21 d).
+name: write/naming/review_dnr_sanitize_column_upper
+as: Administrator
+milestone: M5
+isolation: reset
+vars:
+  t: "e2e-${uniq}-rdsu"
+steps:
+  - name: insert KT Rule Col kategori Upper
+    request:
+      method: POST
+      path: /api/resource/KT Rule Col
+      json: { title: "${t}-a", category: Upper }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Rule Col, where: "title like '${t}-%'", columns: [title, category] }
+      - { table: tabDocument Naming Rule, where: "name = 'kt4-dnr-upper'", columns: [name, counter] }

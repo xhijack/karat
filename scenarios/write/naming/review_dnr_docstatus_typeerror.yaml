@@ -1,0 +1,45 @@
+# Temuan review L1c-43 (gelombang 6, K30; skenario end-to-end K32 di M4, fixture v4 F6; FR-DOC-7): kondisi Document
+# Naming Rule atas `docstatus` (bukan field meta) membaca `__dict__["docstatus"]` bertipe `DocStatus` (subkelas int),
+# dan `utils/data.py:compare` dengan operator `>` terhadap teks "0" melempar `TypeError: '>' not supported between
+# instances of 'DocStatus' and 'str'` di setiap insert KT Rule Err (DNR `kt4-dnr-err`; kondisi ditulis lewat db oleh
+# seed karena validasi upstream menolaknya). Tidak ada tulisan dan counter tidak maju, tetapi KT Rule Err ber-DNR
+# masuk daftar tolak `--check` (M4-D21 d), jadi `isolation: reset`.
+name: write/naming/review_dnr_docstatus_typeerror
+as: Administrator
+milestone: M4
+isolation: reset
+vars:
+  t: "e2e-${uniq}-rddt"
+steps:
+  - name: REST v1 insert
+    request:
+      method: POST
+      path: /api/resource/KT Rule Err
+      json: { title: "${t}-a" }
+    expect_same: [status, body]
+
+  - name: REST v2 insert
+    request:
+      method: POST
+      path: /api/v2/document/KT Rule Err
+      json: { title: "${t}-b" }
+    expect_same: [status, body]
+
+  - name: frappe.client.insert
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: KT Rule Err, title: "${t}-c" } }
+    expect_same: [status, body]
+
+  - name: savedocs Save dokumen baru
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        doc: { doctype: KT Rule Err, __islocal: 1, name: new-kt-rule-err-1, title: "${t}-d" }
+        action: Save
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Rule Err, where: "title like '${t}-%'" }
+      - { table: tabDocument Naming Rule, where: "name = 'kt4-dnr-err'", columns: [name, counter] }

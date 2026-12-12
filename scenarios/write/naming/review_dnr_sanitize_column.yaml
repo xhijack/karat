@@ -1,0 +1,37 @@
+# Temuan review L1c-41 (gelombang 6, K30; skenario end-to-end K32 di M4, fixture v4 F7; FR-DOC-7), bagian M4: field
+# kondisi Document Naming Rule dilewatkan `utils/data.py:get_filter` -> `sanitize_column` (`_sanitize_column`):
+# nama yang cocok `^.*[,'();\n`].*` ditolak `frappe.throw("Invalid field name a,b", DataError)` di setiap insert KT
+# Rule Comma (DNR `kt4-dnr-comma`, kondisi ditulis lewat db oleh seed). Bagian huruf besar (`Category`, Karat D-4
+# S-META-09) ada di `write/naming/review_dnr_sanitize_column_upper` (M5). KT Rule Comma ber-DNR masuk daftar tolak
+# `--check` (M4-D21 d), jadi `isolation: reset` walau tidak ada tulisan.
+name: write/naming/review_dnr_sanitize_column
+as: Administrator
+milestone: M4
+isolation: reset
+vars:
+  t: "e2e-${uniq}-rdsc"
+steps:
+  - name: REST v1 insert DataError
+    request:
+      method: POST
+      path: /api/resource/KT Rule Comma
+      json: { title: "${t}-a" }
+    expect_same: [status, body]
+
+  - name: frappe.client.insert DataError
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: KT Rule Comma, title: "${t}-b" } }
+    expect_same: [status, body]
+
+  - name: savedocs Save DataError
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        doc: { doctype: KT Rule Comma, __islocal: 1, name: new-kt-rule-comma-1, title: "${t}-c" }
+        action: Save
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Rule Comma, where: "title like '${t}-%'" }

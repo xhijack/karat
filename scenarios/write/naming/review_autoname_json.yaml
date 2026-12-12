@@ -1,0 +1,102 @@
+# Sisa review L1c-4 (K32, plan M4 bagian 7; fixture v4 F10; FR-DOC-7): `format:{field}` dengan field JSON.
+# `model/naming.py:_format_autoname` -> `parse_naming_series([field], doc)` mengambil `doc.get(field)` apa adanya
+# lalu hanya menyambung `str` atau `NAMING_SERIES_PART_TYPES` (int, datetime, date, time, timedelta; bool ikut sebagai
+# subkelas int, `cstr(True)` = "True"); dict, list, dan float dilewati sehingga nama menjadi `KTJ-` saja. Teks JSON
+# sah dipakai apa adanya; teks bukan JSON gagal di CHECK constraint kolom JSON MariaDB (4025). Diperiksa di konsol
+# oracle dalam transaksi yang di-rollback (S15, 12 Des 2026).
+# `isolation: reset`: nama `KTJ-` tetap dan bertabrakan antarsisi pada self-check oracle hidup, jadi skenario ini
+# hanya dijalankan berpemulihan (jendela G3/CI). KT Json Name tidak menyentuh counter (`format:` tanpa `#`).
+name: write/naming/review_autoname_json
+as: Administrator
+milestone: M4
+isolation: reset
+vars:
+  t: "e2e-${uniq}-raj"
+steps:
+  - name: payload dict menjadi KTJ-
+    request:
+      method: POST
+      path: /api/resource/KT Json Name
+      json: { title: "${t}-a", payload: { k: v } }
+    expect_same: [status, body]
+
+  - name: payload dict kedua bertabrakan dengan KTJ-
+    request:
+      method: POST
+      path: /api/resource/KT Json Name
+      json: { title: "${t}-b", payload: { x: 1 } }
+    expect_same: [status, body]
+
+  - name: payload float juga KTJ-
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: KT Json Name, title: "${t}-c", payload: 2.5 } }
+    expect_same: [status, body]
+
+  - name: payload dict tanpa judul (MandatoryError memuat nama KTJ-)
+    request:
+      method: POST
+      path: /api/resource/KT Json Name
+      json: { payload: { k: v } }
+    expect_same: [status, body]
+
+  - name: payload list ditolak get_valid_dict
+    request:
+      method: POST
+      path: /api/resource/KT Json Name
+      json: { title: "${t}-d", payload: [a, 1] }
+    expect_same: [status, body]
+
+  - name: payload teks JSON dipakai apa adanya
+    request:
+      method: POST
+      path: /api/resource/KT Json Name
+      json: { title: "${t}-e", payload: '{"k": "v"}' }
+    expect_same: [status, body]
+
+  - name: payload teks bukan JSON gagal CHECK constraint
+    request:
+      method: POST
+      path: /api/resource/KT Json Name
+      json: { title: "${t}-f", payload: "teks" }
+    expect_same: [status, body]
+
+  - name: payload int
+    request:
+      method: POST
+      path: /api/resource/KT Json Name
+      json: { title: "${t}-g", payload: 42 }
+    expect_same: [status, body]
+
+  - name: payload bool
+    request:
+      method: POST
+      path: /api/v2/document/KT Json Name
+      json: { title: "${t}-h", payload: true }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Json Name, where: "title like '${t}-%'", columns: [name, title, payload] }
+
+  - name: baca KTJ- lewat frappe.client.get
+    request:
+      method: POST
+      path: /api/method/frappe.client.get
+      json: { doctype: KT Json Name, name: KTJ- }
+    expect_same: [status, body]
+
+  - name: hapus KTJ-
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      json: { doctype: KT Json Name, name: KTJ- }
+    expect_same: [status, body]
+
+  - name: hapus KTJ- teks JSON
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      json: { doctype: KT Json Name, name: 'KTJ-{"k": "v"}' }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Json Name, where: "title like '${t}-%'", columns: [name, title, payload] }
