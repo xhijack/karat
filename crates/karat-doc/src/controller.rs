@@ -716,6 +716,27 @@ mod tests {
         assert!(is_plain(&version, Use::InternalInsert));
     }
 
+    /// K-G2-1 (G2): modul fixture v4 `Karat Fixtures V4` (M4 U1, controller kosong) `Plain` seperti `Karat Fixtures`,
+    /// sehingga `getdoc` KT Attach/KT Restricted tidak jatuh ke D-4 S-DOC-12; nama modul lain yang mirip tetap
+    /// `Unported`.
+    #[test]
+    fn status_modul_fixture_v4_plain() {
+        let reg = ControllerRegistry::builtin();
+        for dt in ["KT Attach", "KT Restricted", "KT Sub Hash"] {
+            let m = meta(dt, "Karat Fixtures V4", false, false);
+            assert!(matches!(reg.status(&m), Status::Plain), "{dt}");
+            assert!(is_plain(&m, Use::Save), "{dt}");
+        }
+        for module in [
+            "Karat Fixtures V5",
+            "karat fixtures v4",
+            "Karat Fixtures V4 ",
+        ] {
+            let m = meta("KT Lain", module, false, false);
+            assert!(matches!(reg.status(&m), Status::Unported), "{module}");
+        }
+    }
+
     /// Varian D+: `init` tidak kosong membuat semua event ber-hook; kelas dasar selain `Document` juga;
     /// `no_feed_on_delete` hanya untuk nilai `True`.
     #[test]
