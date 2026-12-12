@@ -21,7 +21,9 @@ Mulai 12 Des 2026 dari tree bersih (HEAD `b32005c`), tanpa pekerjaan S11 sebelum
 | (4) DEV-39, uji drift daftar izin `node_modules`, skenario `read/file/node_modules` | selesai (10 PASS + 2 DEV) | `c1dc5f3` |
 | `scripts/gen-mimetypes.sh` (`--check` = uji drift tabel `mimetypes` Python oracle) | selesai, `--check` lulus | `af37d44` |
 | Urutan `pub mod file`/`pub mod misc` (fmt) | selesai | `e35903d` |
-| Handoff ini | selesai | commit handoff |
+| Uji DB `find_file_by_url` (varian huruf/spasi akhir/`fid`, usulan DEV keamanan) | selesai | `455eec1` |
+| Lapisan X-Accel hanya untuk respons ber-penanda (tanpa alokasi path di jalur panas, S17) | selesai | `bec157b` |
+| Handoff ini | selesai | `8861e9a`, commit penutup |
 
 ## Antarmuka nyata (path:fungsi)
 
@@ -180,7 +182,10 @@ Baris untuk `docs/upstream-map.md` (digabung gerbang):
    `disable_symlinks off` (paritas oracle, dan menjaga deployment yang men-symlink `private/files` ke disk lain).
    Symlink hanya bisa dibuat lewat akses filesystem (unzip Karat tidak membuat symlink). Bila ORCH ingin menolak
    symlink yang keluar dari site, itu DEV baru.
-5. `WebMatch::Prefix("/private/files/")`: bila komposisi tidak mendaftarkannya, `Registry::web_handler` jatuh ke
+5. **G2-fix** (pemilik `crates/karat-desk/src/file_api.rs` sesudah S10): komentar kepala `file_api.rs` (baris 4-5)
+   masih menyebut `get_attached_images`, `get_files_in_folder`, `get_files_by_search_text` di jalur S-HTTP-02; kini
+   ketiganya ada di `karat_desk::file_read` (S11). Komentar `karat-doc/src/file/perm.rs` sudah benar.
+6. `WebMatch::Prefix("/private/files/")`: bila komposisi tidak mendaftarkannya, `Registry::web_handler` jatuh ke
    renderer `WebMatch::Any` (404 website, bukan 403). `karat-cli` selalu memanggil `karat_desk::register`; uji
    `file_read::tests::route_dan_method_terdaftar` menjaganya. Registry tidak punya cara membedakan prefix dari `Any`
    tanpa mengubah `registry.rs` (bukan milik S11).
@@ -193,8 +198,12 @@ Baris untuk `docs/upstream-map.md` (digabung gerbang):
    (`last_ip` tanpa `<CLIENT_IP>` karena skenario token tanpa login setup, `last_known_versions` dari sesi browser
    agen lain di oracle) berbeda; respons 11/11 sama. Sesuai docs/difftest.md "dbdiff", gerbangnya run berpemulihan CI
    (G3). Bukan perubahan S11.
-4. `cargo fmt --check` workspace sempat gagal karena kode tahap lain yang setengah jadi (`karat-doc/src/delete.rs`);
-   baris `pub mod` S11/S14 dirapikan S11.
+4. Status cek workspace saat serah terima (tree berisi pekerjaan tahap lain yang belum di-commit):
+   `cargo clippy --workspace --all-targets -- -D warnings` hijau; `cargo deny check` hijau; `cargo test --workspace
+   --no-fail-fast` hanya gagal di `stub_registry` karena S-DESK-01/S-DESK-06 (kode S9 setengah jadi, bukan S11);
+   `cargo fmt --check` gagal hanya di `karat-doc/src/delete.rs` (S9, belum di-commit). Baris `pub mod` S11/S14
+   dirapikan S11 (`e35903d`). Uji crate S11 (`karat-http` 96, `karat-perm` hooks, `karat-desk file_read` dengan DB)
+   hijau.
 5. Access Log diantrekan tetapi tidak pernah ditulis ke DB (S-MISC-04, M5), sama dengan oracle.
 
 ## Jumlah baris produksi
@@ -206,9 +215,12 @@ produksi** (sedikit di bawah perkiraan, karena tabel `mimetypes` dan `mime.rs` s
 
 ## Lingkungan dan pembersihan
 
-- Proses `karat serve` 18311/18411 dimatikan; DB `karat_m4s11` dan user MariaDB-nya di-DROP; `var/sites-karat_m4s11`
-  dihapus; `flush_karat_redis karat_m4s11`.
+- Proses `karat serve` 18311/18411 (termasuk dua proses `e2e-karat.sh`) sudah berhenti; tidak ada listener di port itu.
+- DB `karat_m4s11` (tanpa `_pristine`) dan user MariaDB `karat_m4s11` di-DROP; `var/sites-karat_m4s11` dihapus;
+  `flush_karat_redis karat_m4s11` (108 kunci). `socketio_auth_secret` tidak disentuh (K-G2-9).
 - Oracle: File probe `e2e-s11-case-*`/`e2e-s11-CASE-*` dihapus lewat `DELETE /api/resource/File` (berkas disk ikut
-  terhapus `on_trash`); semua akses lain hanya baca atau token (tanpa sesi login baru selain login/logout harness
-  `perm_list_website`). Counter tidak disentuh.
-- Scratch `/tmp/claude-1001/s/655688306844/scratchpad/m4-s11/`: log dan artefak Playwright dihapus.
+  terhapus `on_trash`); dokumen `e2e-` skenario S10 yang dijalankan ulang dihapus skenarionya sendiri (dicek: tidak ada
+  File/KT Attach `e2e-` tersisa dari run S11). Sesi login: hanya login/logout harness `perm_list_website` dan skenario
+  `as:`; akses lain lewat token. Counter tidak disentuh (skenario S11 hanya baca).
+- Scratch `/tmp/claude-1001/s/655688306844/scratchpad/m4-s11/`: biner salinan dan log Playwright dihapus; tersisa log
+  teks kecil dan skrip probe (±0,5 MB).
