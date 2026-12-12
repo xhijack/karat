@@ -1,0 +1,54 @@
+# Upload berpotongan (chunked) `upload_file` (FR-API-7, S10): `handler.py: upload_file` (180-202) menulis potongan ke
+# `<files>/.temp-<get_safe_file_name(filename)>` (`ab` untuk potongan > 0, `seek(chunk_byte_offset)`), mengembalikan
+# None (respons `{}`) selama `f.tell() < total_file_size` atau bukan potongan terakhir; potongan terakhir membaca
+# berkas sementara, menghapusnya, lalu menyimpan File seperti unggahan biasa.
+# Oracle hidup (M4-D4 b, d): nama `e2e-${uniq}`, isi per run (`${run_id}`), File dan dokumen dihapus di akhir.
+name: write/file/chunked
+as: Administrator
+milestone: M4
+vars:
+  title: "e2e-${uniq}-ch"
+  fname: "e2e-${uniq}-ch.txt"
+steps:
+  - name: dokumen KT Attach
+    request:
+      method: POST
+      path: /api/resource/KT Attach
+      json: { title: "${title}" }
+    expect_same: [status]
+    capture: { d: body.data.name }
+
+  - name: potongan pertama ditulis ke berkas sementara
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "${fname}", content: "c0-${run_id}\n", content_type: text/plain }
+        fields: { doctype: KT Attach, docname: "${d}", chunk_index: 0, total_chunk_count: 2, chunk_byte_offset: 0, total_file_size: 28 }
+    expect_same: [status, body]
+    fs_check:
+      - { path: "public/files/.temp-${fname}" }
+      - { path: "public/files/${fname}", absent: true }
+
+  - name: potongan terakhir menyimpan File
+    request:
+      method: POST
+      path: /api/v2/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "${fname}", content: "c1-${run_id}\n", content_type: text/plain }
+        fields: { doctype: KT Attach, docname: "${d}", chunk_index: 1, total_chunk_count: 2, chunk_byte_offset: 14, total_file_size: 28 }
+    expect_same: [status, body]
+    capture:
+      f: body.data.name
+      disk: { path: body.data.file_url, regex: '^/files/(.+)$' }
+    fs_check:
+      - { path: "public/files/.temp-${fname}", absent: true }
+      - { path: "public/files/${disk}" }
+
+  - name: hapus dokumen menghapus File dan berkas
+    request: { method: DELETE, path: "/api/resource/KT Attach/${d}" }
+    expect_same: [status, body]
+    fs_check:
+      - { path: "public/files/${disk}", absent: true }

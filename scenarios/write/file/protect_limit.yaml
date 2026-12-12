@@ -1,0 +1,108 @@
+# Lampiran terlindungi dan batas lampiran (FR-API-7, S10). KT Attach (fixture v4 F2) ber-`protect_attached_files` dan
+# `max_attachments` 3.
+# - `File.validate_protected_file` (file.py 672-705): File terlampir ke dokumen submitted milik DocType
+#   ber-`protect_attached_files` tidak boleh dihapus (`on_trash`) atau dipindah (`validate_attachment_change`,
+#   `before_validate`): `frappe.throw(..., title="Protected File")` 417. Dokumen cancelled hanya butuh izin `delete`
+#   dokumen acuan (Administrator: boleh).
+# - `File.validate_attachment_limit` (279-296): lampiran ke-4 ditolak `AttachmentLimitReached`.
+# - Hapus dokumen yang sudah dibatalkan: baris dokumen sudah terhapus saat `remove_all`, jadi `validate_protected_file`
+#   melewatinya (dokumen acuan tidak ada) dan File sisanya ikut terhapus.
+# Oracle hidup (M4-D4 b, d): dokumen `e2e-${uniq}`, isi per run, semua dihapus di akhir.
+name: write/file/protect_limit
+as: Administrator
+milestone: M4
+vars:
+  title: "e2e-${uniq}-pl"
+steps:
+  - name: dokumen KT Attach
+    request:
+      method: POST
+      path: /api/resource/KT Attach
+      json: { title: "${title}" }
+    expect_same: [status]
+    capture: { d: body.data.name }
+
+  - name: lampiran pertama
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "e2e-${uniq}-pl1.txt", content: "pl1 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: KT Attach, docname: "${d}" }
+    expect_same: [status, body]
+    capture:
+      f1: body.message.name
+      disk: { path: body.message.file_url, regex: '^/files/(.+)$' }
+
+  - name: lampiran kedua
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "e2e-${uniq}-pl2.txt", content: "pl2 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: KT Attach, docname: "${d}" }
+    expect_same: [status, body]
+
+  - name: lampiran ketiga
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "e2e-${uniq}-pl3.txt", content: "pl3 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: KT Attach, docname: "${d}" }
+    expect_same: [status, body]
+
+  - name: lampiran keempat melewati batas
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "e2e-${uniq}-pl4.txt", content: "pl4 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: KT Attach, docname: "${d}" }
+    expect_same: [status, error_shape, body]
+    fs_check:
+      - { path: "public/files/e2e-${uniq}-pl4.txt", absent: true }
+
+  - name: submit dokumen
+    request:
+      method: PUT
+      path: /api/resource/KT Attach/${d}
+      json: { docstatus: 1 }
+    expect_same: [status, body]
+
+  - name: hapus File lampiran dokumen submitted ditolak
+    request: { method: DELETE, path: "/api/resource/File/${f1}" }
+    expect_same: [status, error_shape, body]
+    fs_check:
+      - { path: "public/files/${disk}" }
+
+  - name: pindah File ke dokumen lain ditolak
+    request:
+      method: PUT
+      path: /api/resource/File/${f1}
+      json: { attached_to_name: "e2e-${uniq}-lain" }
+    expect_same: [status, error_shape, body]
+
+  - name: cancel
+    request:
+      method: POST
+      path: /api/method/frappe.client.cancel
+      json: { doctype: KT Attach, name: "${d}" }
+    expect_same: [status, body]
+
+  - name: hapus File lampiran dokumen cancelled diizinkan
+    request: { method: DELETE, path: "/api/resource/File/${f1}" }
+    expect_same: [status, body]
+    fs_check:
+      - { path: "public/files/${disk}", absent: true }
+
+  - name: hapus dokumen cancelled menghapus lampiran sisanya
+    request: { method: DELETE, path: "/api/resource/KT Attach/${d}" }
+    expect_same: [status, body]
+    fs_check:
+      - { path: "public/files/e2e-${uniq}-pl2.txt", absent: true }
+      - { path: "public/files/e2e-${uniq}-pl3.txt", absent: true }
