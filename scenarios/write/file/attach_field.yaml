@@ -1,0 +1,99 @@
+# Field Attach/Attach Image dan lampiran dokumen (S-DOC-17, FR-API-7, S10).
+# - `core/doctype/file/utils.py: attach_files_to_document` (339-405, hook `on_update` semua dokumen): nilai field
+#   Attach yang berubah dan berupa URL file; File tak terlampir milik user dipakai ulang lewat `frappe.db.set_value`
+#   (`attached_to_*`, `is_private` dari prefiks URL, `modified`), selain itu File baru `Home/Attachments` di-insert
+#   `ignore_permissions` (URL remote tanpa berkas; URL yang sudah terlampir ke field lain menjadi File kedua ber-
+#   `file_url` sama).
+# - `delete_doc` -> `utils/file_manager.py: remove_all(from_delete=True)` (250-268): setiap File terlampir dihapus
+#   lewat controller File (urut `creation desc`); berkas di disk hilang setelah File terakhir ber-`content_hash` sama
+#   terhapus. File dibaca per nama (daftar REST File butuh hook `get_permission_query_conditions`, S11).
+# - Oracle hidup (M4-D4 b, d): isi memuat `${uniq}` agar self-check tidak berbagi File lewat dedup `content_hash`
+#   (query File tak terlampir tanpa ORDER BY akan memilih File sisi lain); `content_hash` disamarkan `secret`. Semua
+#   dihapus lewat hapus dokumen di akhir.
+name: write/file/attach_field
+as: Administrator
+milestone: M4
+vars:
+  title: "e2e-${uniq}-af"
+  fname: "e2e-${uniq}-af.txt"
+  remote: "https://example.com/e2e-${uniq}-remote.png"
+steps:
+  - name: unggah berkas publik tanpa dokumen
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "${fname}", content: "attach ${uniq}\n", content_type: text/plain }
+        fields: { is_private: 0 }
+    expect_same: [status, body]
+    capture:
+      f: body.message.name
+      furl: body.message.file_url
+      hash: { path: body.message.content_hash, secret: HASH }
+      disk: { path: body.message.file_url, regex: '^/files/(.+)$' }
+
+  - name: dokumen baru dengan field attach menautkan File tak terlampir
+    request:
+      method: POST
+      path: /api/resource/KT Attach
+      json: { title: "${title}", attach: "${furl}" }
+    expect_same: [status, body]
+    capture: { d: body.data.name }
+
+  - name: File kini terlampir ke field attach
+    request: { method: GET, path: "/api/resource/File/${f}" }
+    expect_same: [status, body]
+
+  - name: URL yang sama di attach_image membuat File kedua
+    request:
+      method: PUT
+      path: /api/resource/KT Attach/${d}
+      json: { attach_image: "${furl}" }
+    expect_same: [status, body]
+
+  - name: URL remote di attach membuat File remote
+    request:
+      method: PUT
+      path: /api/resource/KT Attach/${d}
+      json: { attach: "${remote}" }
+    expect_same: [status, body]
+
+  - name: simpan ulang tanpa perubahan attach tidak menambah File
+    request:
+      method: PUT
+      path: /api/resource/KT Attach/${d}
+      json: { notes: "<p>e2e</p>" }
+    expect_same: [status, body]
+
+  - name: getdoc attachments dan attachment_logs
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Attach, name: "${d}" }
+    expect_same: [status, body]
+    capture:
+      a0: body.docinfo.attachments[0].name
+      a1: body.docinfo.attachments[1].name
+
+  - name: File kedua Home/Attachments
+    request: { method: GET, path: "/api/resource/File/${a1}" }
+    expect_same: [status, body]
+
+  - name: File remote
+    request: { method: GET, path: "/api/resource/File/${a0}" }
+    expect_same: [status, body]
+
+  - name: hapus dokumen menghapus semua File terlampir dan berkas
+    request: { method: DELETE, path: "/api/resource/KT Attach/${d}" }
+    expect_same: [status, body]
+    fs_check:
+      - { path: "public/files/${disk}", absent: true }
+
+  - name: File pertama sudah tidak ada
+    request: { method: GET, path: "/api/resource/File/${f}" }
+    expect_same: [status, error_shape, body]
+
+  - name: File remote sudah tidak ada
+    request: { method: GET, path: "/api/resource/File/${a0}" }
+    expect_same: [status, error_shape, body]

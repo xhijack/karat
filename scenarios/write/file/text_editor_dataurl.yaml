@@ -1,0 +1,72 @@
+# Gambar data URL di field Text Editor (S-DOC-17, FR-API-7, S10).
+# - `Document._validate` -> `_extract_images_from_text_editor` (document.py 3665-3670) -> `extract_images_from_doc`
+#   (file/utils.py 246-252, privat kecuali `make_attachments_public`) -> `extract_images_from_html` (255-312): setiap
+#   `<img src="data:...">` disimpan sebagai File (`file_name` dari `filename=` header, `decode: False`,
+#   `save(ignore_permissions=True)`) dan tag diganti `<img src="<unique_url>"` (privat: `file_url?fid=<name>`).
+#   Saat insert dokumen belum ada di DB, jadi Comment `Attachment` dilewati (`add_comment_in_reference_doc` menelan
+#   `DoesNotExistError`); saat update Comment ditulis.
+# - Isi kosong sesudah koma: tag dibiarkan; base64 rusak (`binascii.Error`): `<img src="#broken-image" alt="Image:
+#   Corrupted Data Stream"`; koma lebih dari satu: `ValueError` unpack 500.
+# - Oracle hidup (M4-D4 b, d): nama berkas memuat `${uniq}`; isi tetap (self-check: sisi B memakai `file_url` sisi A
+#   lewat dedup `content_hash`). Dokumen dan File-nya dihapus di akhir (`remove_all`).
+name: write/file/text_editor_dataurl
+as: Administrator
+milestone: M4
+vars:
+  title: "e2e-${uniq}-te"
+  img: "e2e-${uniq}-te.png"
+  img2: "e2e-${uniq}-te2.png"
+steps:
+  - name: insert dengan data URL di notes
+    request:
+      method: POST
+      path: /api/resource/KT Attach
+      json:
+        title: "${title}"
+        notes: "<p>a <img src=\"data:image/png;filename=${img};base64,ZTJlIGRhdGEgdXJsCg==\"> b <img src=\"data:image/png;base64,\"></p>"
+    expect_same: [status, body]
+    capture:
+      d: body.data.name
+      fid: { path: body.data.notes, regex: 'fid=([0-9a-z]+)' }
+      disk: { path: body.data.notes, regex: 'src="/private/files/([^"?]+)\?' }
+    fs_check:
+      - { path: "private/files/${disk}" }
+
+  - name: File privat terlampir
+    request: { method: GET, path: "/api/resource/File/${fid}" }
+    expect_same: [status, body]
+
+  - name: update dengan data URL kedua dan base64 rusak
+    request:
+      method: PUT
+      path: /api/resource/KT Attach/${d}
+      json:
+        notes: "<p><img src=\"data:image/png;filename=${img2};base64,ZTJlIGRhdGEgdXJsMgo=\"><img src='data:image/png;base64,A' alt=x></p>"
+    expect_same: [status, body]
+    capture:
+      fid2: { path: body.data.notes, regex: 'fid=([0-9a-z]+)' }
+
+  - name: data URL dengan dua koma
+    request:
+      method: PUT
+      path: /api/resource/KT Attach/${d}
+      json:
+        notes: "<p><img src=\"data:image/png;base64,ZTJl,ZTJl\"></p>"
+    expect_same: [status, error_shape, body]
+
+  - name: getdoc memuat Comment Attachment untuk update
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Attach, name: "${d}" }
+    expect_same: [status, body]
+
+  - name: hapus dokumen menghapus File data URL
+    request: { method: DELETE, path: "/api/resource/KT Attach/${d}" }
+    expect_same: [status, body]
+    fs_check:
+      - { path: "private/files/${disk}", absent: true }
+
+  - name: File sudah tidak ada
+    request: { method: GET, path: "/api/resource/File/${fid2}" }
+    expect_same: [status, error_shape, body]
