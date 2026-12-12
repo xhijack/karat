@@ -129,20 +129,21 @@ pub async fn active_theme(
     }))
 }
 
-/// `modify_header_footer_items(settings.top_bar_items|footer_items)`: baris `tabTop Bar Item`. Bila ada baris,
-/// D-4: struktur `child_items` dan render navbar/footer belum di-port.
+/// `modify_header_footer_items(settings.top_bar_items|footer_items)`: baris `tabTop Bar Item` Website Settings urut
+/// `idx` (`Document._load_child_table_from_db`), lalu `child_items` per label induk
+/// ([`super::env::modify_header_footer_items`], U4a S14; titik panggil dipasang G3).
 async fn header_footer_items(ctx: &mut Ctx, parentfield: &str) -> FrappeResult<Vec<Json>> {
     let rows = karat_db::sql(
         &mut ctx.db,
-        "select `name` from `tabTop Bar Item` where `parent` = 'Website Settings' and `parenttype` = 'Website Settings' and `parentfield` = ? limit 1",
+        "select * from `tabTop Bar Item` where `parent` = 'Website Settings' and `parenttype` = 'Website Settings' and `parentfield` = ? order by `idx` asc",
         &[Value::from(parentfield)],
     )
     .await?;
-    if !rows.is_empty() {
-        // STUB S-WWW-04: Top Bar Item (navbar/footer Website Settings) belum di-port.
-        return Err(ctx.not_implemented(format!("Website Settings {parentfield}")));
-    }
-    Ok(Vec::new())
+    let rows: Vec<Map<String, Json>> = rows
+        .into_iter()
+        .map(|r| r.into_iter().map(|(k, v)| (k, v.to_json())).collect())
+        .collect();
+    Ok(super::env::modify_header_footer_items(&rows))
 }
 
 /// `{k}_values` untuk `navbar_template`/`footer_template`: JSON Website Settings yang key-nya ada di field Web
