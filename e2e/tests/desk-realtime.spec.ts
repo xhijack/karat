@@ -3,7 +3,10 @@ import { login, watchErrors } from "./helpers";
 
 // Realtime M1 (docs/m1/misc-realtime.md §2.5-2.7, §5.1): client Desk asli (socketio_client.js) konek ke
 // namespace /<boot.sitename>, upgrade ke websocket, mengirim event (doctype_subscribe, doc_subscribe, ping)
-// tanpa error console, dan reconnect bersih. Server tidak wajib emit apa pun (stub S-RT-01).
+// tanpa error console, dan reconnect bersih. Spec ini tidak memeriksa balasan server: sejak M4 (S12, FR-RT-2) server
+// membalas `ping` dengan `pong`, memeriksa izin tiap subscribe, dan mengirim `doc_viewers`/`list_update`/`doc_update`;
+// perilaku itu diperiksa `desk-realtime-two.spec.ts` (@M4), `scenarios/desk/realtime/`, dan
+// crates/karat-realtime/tests/two_process.rs.
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 declare const frappe: any;
@@ -44,7 +47,7 @@ test("socket.io: konek, websocket, event client, idle, reconnect tanpa error con
   await expect(page.locator(".list-row-container").first()).toBeVisible();
   await waitConnected(page);
 
-  // Event client lain yang dipakai Desk; tanpa ack dan tanpa balasan wajib.
+  // Event client lain yang dipakai Desk; tanpa ack (balasan server tidak diperiksa di sini).
   await page.evaluate(() => {
     frappe.realtime.doc_subscribe("KT Simple", "kt-simple-seed-1");
     frappe.realtime.doc_open("KT Simple", "kt-simple-seed-1");
