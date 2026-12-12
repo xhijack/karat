@@ -121,3 +121,6 @@ Tidak ada baris dari S18 (tidak memporting perilaku upstream). Baris gelombang 5
   dokumen draf, salinan skrip uji mutasi `mut/`); tanpa binary dan artefak Playwright. `cost.py` dan `loc.py` dibiarkan
   untuk S18b. Penghapusan `mut/` (salinan teks `scripts/` dan `e2e/scripts/` untuk uji mutasi C-5) **ditolak izin
   sesi**, jadi tetap ada; tindakan manual user bersama daftar K-G4-6 (laporan bagian 12).
+- `scripts/commit-own-test.sh` (syarat selesai) membiarkan direktori kerjanya; `/tmp/commit-own-test.Hf0WGB` dari run
+  S18a tidak bisa dihapus (izin sesi ditolak) dan masuk daftar tindakan manual laporan bagian 12. Usul untuk ORCH/G5:
+  `trap` pembersihan di `scripts/commit-own-test.sh` bila argumen direktori tidak diberikan.

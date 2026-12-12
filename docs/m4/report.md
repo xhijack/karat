@@ -401,7 +401,8 @@ Penghapusan berikut ditolak izin sesi agen; agen tidak mencari jalan pintas (K-G
 
 - container `karat-m4-s02-fx-redis` (dari S2, masih berjalan);
 - `/mnt/01DBBA1D2B3C1F60/karat-m4-s04-spike-target` (target spike S4);
-- `/tmp/commit-own-test.02292V`;
+- `/tmp/commit-own-test.02292V` dan direktori kerja `/tmp/commit-own-test.*` lain (11–13 Des, 15 direktori saat S18a,
+  termasuk `Hf0WGB` dari run S18a; `scripts/commit-own-test.sh` sengaja tidak menghapus direktori kerjanya);
 - scratch tahap di `/tmp/claude-1001/s/655688306844/scratchpad/`: `m4-s16`, `m4-b12`, `m4-review-g3`, `m4-g3fixh`,
   `m4-orch` (termasuk repo uji `cot*`), `m4-g3fix`, `m4-gate4`, `m4-g4rc`, `m4-s18/mut` (salinan skrip uji mutasi
   S18a), dan sisa tahap gelombang 5
