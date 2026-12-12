@@ -1,0 +1,175 @@
+# W9 (S9, M4; FR-DESK-3/4 aksi list Submit/Cancel/Edit): desk/doctype/bulk_update/bulk_update.py:
+# submit_cancel_or_update_docs (< 20 sinkron, 20..500 enqueue + msgprint alert, > 500 ValidationError "Too Many
+# Documents", POST saja, validasi tipe `docnames: str | list[str]`) dan `_bulk_action` (`frappe.get_doc` di luar
+# `try`, submit draft/cancel submitted/update bukan cancelled, aksi/status lain masuk daftar gagal tanpa error, commit
+# lalu `publish_progress` ke `task_progress:<task_id>`). KT Sub Hash (submittable bernama hash, KT User submit/cancel),
+# nama eksplisit `${t}-n` lewat v2 (M4-D4 c, M4-D14). Jalur gagal dengan Error Log ada di write/bulk/submit_error_log
+# (`isolation: reset`, tabel Error Log MyISAM).
+name: write/bulk/submit_cancel
+as: user_limited@example.com
+milestone: M4
+vars: { t: "e2e-${uniq}-bsc", tid: "e2e${uniq}bsc" }
+steps:
+  - name: buat KT Sub Hash ${t}-1
+    request:
+      method: POST
+      path: /api/v2/document/KT Sub Hash
+      json: { name: "${t}-1", title: "${t}-1" }
+    expect_same: [status]
+
+  - name: buat KT Sub Hash ${t}-2
+    request:
+      method: POST
+      path: /api/v2/document/KT Sub Hash
+      json: { name: "${t}-2", title: "${t}-2" }
+    expect_same: [status]
+
+  - name: buat KT Sub Hash ${t}-3
+    request:
+      method: POST
+      path: /api/v2/document/KT Sub Hash
+      json: { name: "${t}-3", title: "${t}-3" }
+    expect_same: [status]
+
+  - name: buat KT Sub Hash ${t}-4
+    request:
+      method: POST
+      path: /api/v2/document/KT Sub Hash
+      json: { name: "${t}-4", title: "${t}-4" }
+    expect_same: [status]
+
+  - name: bulk submit dua draft, progress ke room task_progress
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs
+      form: { doctype: KT Sub Hash, action: submit, docnames: '["${t}-1", "${t}-2"]', task_id: "${tid}" }
+    realtime:
+      subscribe:
+        - [task_subscribe, "${tid}"]
+      expect_events: [progress]
+      match: ["${t}-"]
+      within_ms: 3000
+      require: [progress]
+    expect_same: [status, body, realtime]
+    db_check:
+      - { table: tabKT Sub Hash, where: "name in ('${t}-1', '${t}-2')", columns: [name, docstatus] }
+
+  - name: bulk submit dokumen yang sudah submitted masuk daftar gagal tanpa error
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs
+      form: { doctype: KT Sub Hash, action: submit, docnames: '["${t}-1"]' }
+    expect_same: [status, body]
+
+  - name: bulk cancel
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs
+      form: { doctype: KT Sub Hash, action: cancel, docnames: '["${t}-2", "${t}-1"]', task_id: "${tid}" }
+    realtime:
+      subscribe:
+        - [task_subscribe, "${tid}"]
+      expect_events: [progress]
+      match: ["${t}-"]
+      within_ms: 3000
+      require: [progress]
+    expect_same: [status, body, realtime]
+    db_check:
+      - { table: tabKT Sub Hash, where: "name in ('${t}-1', '${t}-2')", columns: [name, docstatus] }
+
+  - name: bulk update dokumen cancelled masuk daftar gagal, progress berjudul kosong
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs
+      form: { doctype: KT Sub Hash, action: update, docnames: '["${t}-1"]', data: '{"amount": 5}', task_id: "${tid}" }
+    realtime:
+      subscribe:
+        - [task_subscribe, "${tid}"]
+      expect_events: [progress]
+      match: ["${t}-1"]
+      within_ms: 3000
+      require: [progress]
+    expect_same: [status, body, realtime]
+
+  - name: bulk update draft dengan data
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs
+      form: { doctype: KT Sub Hash, action: update, docnames: '["${t}-4"]', data: '{"amount": 7}' }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Sub Hash, where: "name = '${t}-4'", columns: [name, docstatus, amount] }
+
+  - name: aksi tak dikenal masuk daftar gagal
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs
+      form: { doctype: KT Sub Hash, action: noop, docnames: '["${t}-4"]' }
+    expect_same: [status, body]
+
+  - name: nama tidak ada di tengah menghentikan request (dokumen pertama sudah ter-commit)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs
+      form: { doctype: KT Sub Hash, action: submit, docnames: '["${t}-3", "${t}-nope"]' }
+    expect_same: [status, error_shape, body]
+    db_check:
+      - { table: tabKT Sub Hash, where: "name = '${t}-3'", columns: [name, docstatus] }
+
+  - name: dua puluh nama di-enqueue (msgprint alert, tanpa message; aksi tak dikenal atas seed, tanpa tulisan)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs
+      form: { doctype: KT Sub Hash, action: noop, docnames: '["kt4-subhash-1", "kt4-subhash-1", "kt4-subhash-1", "kt4-subhash-1", "kt4-subhash-1", "kt4-subhash-1", "kt4-subhash-1", "kt4-subhash-1", "kt4-subhash-1", "kt4-subhash-1", "kt4-subhash-1", "kt4-subhash-1", "kt4-subhash-1", "kt4-subhash-1", "kt4-subhash-1", "kt4-subhash-1", "kt4-subhash-1", "kt4-subhash-1", "kt4-subhash-1", "kt4-subhash-1"]' }
+    expect_same: [status, body]
+
+  - name: lebih dari 500 nama ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs
+      form: { doctype: KT Sub Hash, action: submit, docnames: '["x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x"]' }
+    expect_same: [status, error_shape, body]
+
+  - name: GET ditolak (methods POST)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs
+      query: { doctype: KT Sub Hash, docnames: '["${t}-4"]' }
+    expect_same: [status, error_shape, body]
+
+  - name: docnames bukan list/str ditolak validasi tipe
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs
+      json: { doctype: KT Sub Hash, docnames: 5 }
+    expect_same: [status, error_shape, body]
+
+  - name: docnames teks JSON angka (len TypeError)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs
+      form: { doctype: KT Sub Hash, docnames: "5" }
+    expect_same: [status, error_shape, body]
+
+  - name: data list (AttributeError get di luar try)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs
+      form: { doctype: KT Sub Hash, action: update, docnames: '["${t}-4"]', data: '[1]' }
+    expect_same: [status, error_shape, body]
+
+  - name: cancel ${t}-3 sebelum dibersihkan
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs
+      form: { doctype: KT Sub Hash, action: cancel, docnames: '["${t}-3"]' }
+    expect_same: [status, body]
+
+  - name: bersihkan dokumen e2e
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      form: { doctype: KT Sub Hash, items: '["${t}-1", "${t}-2", "${t}-3", "${t}-4"]' }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Sub Hash, where: "name like '${t}-%'", settle: 5000 }

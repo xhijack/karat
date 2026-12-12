@@ -296,6 +296,14 @@ const PINNED: &[(&str, &str, &str, &str)] = &[
         "792f0cfa10ac89ff",
         "activity_log.rs",
     ),
+    // Controller Error Log sempit (K-2, M4-D18, S9): validate di-port penuh (`crates/karat-doc/src/error_log.rs`);
+    // badan `log_error` (`utils/error.py`) bukan bagian manifest controller.
+    (
+        "Error Log",
+        "hook:validate",
+        "8dd770efef883599",
+        "error_log.rs",
+    ),
     // Controller Comment sempit (K6): validate di-port penuh; after_insert/on_update no-op dicek saat runtime
     // (`comment_type` bukan `Comment` dan tidak di `key_map` `notify_change`; `update_comment_in_doc` keluar dini).
     (

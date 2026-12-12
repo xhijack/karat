@@ -13,6 +13,7 @@
 //! dan [`rest`] (handler endpoint `/api/resource` dan `/api/v2`, didaftarkan lewat `Registry::api_endpoint`).
 
 pub mod boot;
+pub mod bulk;
 pub mod client;
 pub mod client_write;
 pub mod deferred_insert;
@@ -43,6 +44,7 @@ pub fn register(reg: &mut karat_http::Registry) {
     client::register(reg);
     client_write::register(reg);
     delete_items::register(reg);
+    bulk::register(reg);
     file_api::register(reg);
     file_read::register(reg);
     rest::register(reg);

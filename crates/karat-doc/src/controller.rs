@@ -264,6 +264,8 @@ impl ControllerRegistry {
         crate::doc_events::register(&mut reg);
         crate::notification_settings::register(&mut reg);
         crate::desk_widgets::register(&mut reg);
+        // Error Log `Internal` (sisip dari aksi massal, K-2) (M4-D18, S9).
+        crate::error_log::register(&mut reg);
         reg
     }
 

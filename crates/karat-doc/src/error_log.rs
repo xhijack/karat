@@ -1,0 +1,141 @@
+//! Error Log yang disisipkan Karat sendiri (K-2, M4-D18, DEV-37): `frappe/utils/error.py:log_error` dan controller
+//! sempit `core/doctype/error_log/error_log.py:ErrorLog.validate`.
+//!
+//! Dipakai aksi massal Desk (`desk/doctype/bulk_update/bulk_update.py:_bulk_action`: `frappe.log_error("Bulk action
+//! failed")` untuk dokumen yang gagal). `tabError Log` di skema frappe ber-engine MyISAM (snapshot fixture), jadi
+//! barisnya tetap ada walau transaksi item itu di-rollback sesudahnya, sama dengan oracle.
+//!
+//! DEV-37: kolom `error` berisi teks error gaya Karat (bukan traceback Python), `fingerprint` kosong (upstream: sha1
+//! frame traceback Python), `metadata` hanya bentuk `http_request` (`form_dict`, `method`, `path`, `referrer`,
+//! `type`, `user`; upstream: metadata job RQ di worker, nilai `form_dict` lewat `sanitized_dict`), `trace_id` kosong.
+
+use crate::DocState;
+use crate::controller::{ControllerRegistry, DocController, Event, Use};
+use crate::lifecycle;
+use indexmap::IndexMap;
+use karat_core::{BoxFuture, Ctx, FrappeError, FrappeResult, Value};
+use serde_json::{Map, Value as Json};
+use std::sync::Arc;
+
+pub const DOCTYPE: &str = "Error Log";
+
+/// Pemakaian internal Error Log: hanya insert dari [`log_error`].
+const INTERNAL_INSERT: &[Use] = &[Use::InternalInsert];
+
+/// Event yang diklaim controller sempit (manifest: `onload`, `validate`; `onload` tetap D-4 S-DOC-12).
+pub const EVENTS: &[Event] = &[Event::Validate];
+
+/// Controller sempit Error Log (ADR 0004 varian D+).
+pub struct ErrorLogController;
+
+/// Daftarkan Error Log `Internal(InternalInsert)` dengan controller sempit di registri bawaan.
+pub fn register(reg: &mut ControllerRegistry) {
+    reg.internal_with(DOCTYPE, INTERNAL_INSERT, Arc::new(ErrorLogController));
+}
+
+/// `str(x)` Python untuk nilai kolom (`None` -> `"None"`).
+fn py_str(v: Option<&Value>) -> String {
+    match v {
+        None | Some(Value::Null) => "None".to_owned(),
+        Some(v) => crate::pyval::cstr(v),
+    }
+}
+
+/// `ErrorLog.validate`: `method` dan `error` di-`str()`; `method` lebih dari 140 karakter dipindah ke awal `error`
+/// lalu dipotong 140 karakter.
+fn validate(st: &mut DocState) {
+    let method = py_str(st.doc.get("method"));
+    let error = py_str(st.doc.get("error"));
+    let (method, error) = split_method(method, error);
+    st.doc.set("method", Value::Str(method));
+    st.doc.set("error", Value::Str(error));
+}
+
+/// Inti [`validate`] (panjang dalam code point, seperti `len(str)` Python).
+fn split_method(method: String, error: String) -> (String, String) {
+    if method.chars().count() > 140 {
+        let error = format!("{method}\n{error}");
+        let method = method.chars().take(140).collect();
+        (method, error)
+    } else {
+        (method, error)
+    }
+}
+
+impl DocController for ErrorLogController {
+    fn events(&self) -> &'static [Event] {
+        EVENTS
+    }
+
+    fn run<'a>(
+        &'a self,
+        _ctx: &'a mut Ctx,
+        st: &'a mut DocState,
+        ev: Event,
+    ) -> BoxFuture<'a, FrappeResult<Option<Json>>> {
+        Box::pin(async move {
+            match ev {
+                Event::Validate => validate(st),
+                other => {
+                    return Err(FrappeError::internal(format!(
+                        "ErrorLogController tidak mengklaim {}",
+                        other.as_str()
+                    )));
+                }
+            }
+            Ok(None)
+        })
+    }
+}
+
+/// `get_error_metadata()` jalur `http_request` (`frappe.as_json`: indent 1, key terurut).
+fn metadata(ctx: &Ctx) -> String {
+    let mut m = Map::new();
+    m.insert("form_dict".into(), Json::Object(ctx.form_dict.clone()));
+    m.insert("method".into(), Json::String(ctx.request.method.clone()));
+    m.insert("path".into(), Json::String(ctx.request.path.clone()));
+    let referrer = ctx
+        .request
+        .headers
+        .get("referer")
+        .and_then(|v| v.to_str().ok())
+        .map_or(Json::Null, |r| Json::String(r.to_owned()));
+    m.insert("referrer".into(), referrer);
+    m.insert("type".into(), Json::String("http_request".into()));
+    m.insert("user".into(), Json::String(ctx.user.clone()));
+    karat_core::json::as_json(&Json::Object(m))
+}
+
+/// `frappe.log_error(title)` dari dalam `except` (`utils/error.py:log_error`): `traceback` = galat yang ditangkap
+/// (teks gaya Karat, DEV-37), `method` = judul, lalu `error_log.insert(ignore_permissions=True)`.
+pub async fn log_error(ctx: &mut Ctx, title: &str, err: &FrappeError) -> FrappeResult<()> {
+    let mut values = IndexMap::new();
+    values.insert("error".to_owned(), Value::Str(err.to_string()));
+    values.insert("method".to_owned(), Value::from(title));
+    values.insert("reference_doctype".to_owned(), Value::Null);
+    values.insert("reference_name".to_owned(), Value::Null);
+    values.insert("trace_id".to_owned(), Value::Null);
+    values.insert("metadata".to_owned(), Value::Str(metadata(ctx)));
+    values.insert("fingerprint".to_owned(), Value::Null);
+    let mut st = DocState::from_values(ctx, DOCTYPE, values).await?;
+    st.flags.ignore_permissions = true;
+    st.flags.internal_use = Some(Use::InternalInsert);
+    lifecycle::insert(ctx, &mut st).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn method_panjang_dipindah_ke_error() {
+        let (m, e) = split_method("Bulk action failed".into(), "x".into());
+        assert_eq!((m.as_str(), e.as_str()), ("Bulk action failed", "x"));
+        let long = "é".repeat(141);
+        let (m, e) = split_method(long.clone(), "err".into());
+        assert_eq!(m.chars().count(), 140);
+        assert_eq!(e, format!("{long}\nerr"));
+        assert_eq!(py_str(None), "None");
+        assert_eq!(py_str(Some(&Value::Int(5))), "5");
+    }
+}

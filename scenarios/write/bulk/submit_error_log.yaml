@@ -1,0 +1,45 @@
+# W9 + K-2 (S9, M4): `desk/doctype/bulk_update/bulk_update.py:_bulk_action` saat aksi gagal di dalam `try`:
+# `frappe.log_error("Bulk action failed")` (`utils/error.py:log_error` -> Error Log `insert(ignore_permissions=True)`,
+# `ErrorLog.validate`), nama masuk daftar gagal, `frappe.db.rollback()`. `tabError Log` ber-engine MyISAM, jadi barisnya
+# bertahan walau di-rollback. user_limited (KT User) tidak punya izin submit KT Sub NoSubmit: `doc.submit()` ->
+# PermissionError (pesan izin tetap di `_server_messages`). Satu dokumen lain di batch yang sama tetap ter-submit
+# (KT Sub Hash tidak dicampur: satu DocType per panggilan), jadi kedua dokumen NoSubmit gagal dan dua Error Log tertulis.
+# Kolom `error`, `metadata`, `fingerprint`, `trace_id` berbeda (DEV-37): db_check hanya membaca kolom lain.
+# `isolation: reset`: Error Log tidak bisa dihapus user biasa dan bertahan lintas rollback (jendela G3).
+name: write/bulk/submit_error_log
+as: user_limited@example.com
+milestone: M4
+isolation: reset
+vars: { t: "e2e-${uniq}-bel", tid: "e2e${uniq}bel" }
+steps:
+  - name: buat KT Sub NoSubmit pertama
+    request:
+      method: POST
+      path: /api/v2/document/KT Sub NoSubmit
+      json: { name: "${t}-1", title: "${t}-1" }
+    expect_same: [status]
+
+  - name: buat KT Sub NoSubmit kedua
+    request:
+      method: POST
+      path: /api/v2/document/KT Sub NoSubmit
+      json: { name: "${t}-2", title: "${t}-2" }
+    expect_same: [status]
+
+  - name: bulk submit tanpa izin submit (Error Log per dokumen, daftar gagal, progress tetap tidak terbit)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs
+      form: { doctype: KT Sub NoSubmit, action: submit, docnames: '["${t}-1", "${t}-2"]', task_id: "${tid}" }
+    realtime:
+      subscribe:
+        - [task_subscribe, "${tid}"]
+      expect_events: [progress]
+      within_ms: 2000
+      expect_none: true
+    expect_same: [status, body, realtime]
+    db_check:
+      - { table: tabKT Sub NoSubmit, where: "name like '${t}-%'", columns: [name, docstatus] }
+      - table: tabError Log
+        where: "method = 'Bulk action failed'"
+        columns: [method, reference_doctype, reference_name, owner, seen]

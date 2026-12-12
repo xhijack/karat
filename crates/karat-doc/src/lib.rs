@@ -30,6 +30,7 @@ pub mod desk_widgets;
 pub mod dispatch;
 pub mod doc_events;
 pub mod docstatus;
+pub mod error_log;
 pub mod file;
 pub mod flags;
 pub mod format;
