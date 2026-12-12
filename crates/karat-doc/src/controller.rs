@@ -698,6 +698,8 @@ mod tests {
             .internal_doctypes()
             .into_iter()
             .filter(|d| !crate::desk_widgets::DOCTYPES.contains(d))
+            // Error Log `Internal` (K-2, S9 M4) diuji di `error_log.rs` dan `tests/core_controllers.rs`.
+            .filter(|d| *d != crate::error_log::DOCTYPE)
             .collect();
         assert_eq!(
             core,
