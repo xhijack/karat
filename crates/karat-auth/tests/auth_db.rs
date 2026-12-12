@@ -1304,5 +1304,25 @@ async fn user_info_resume_lewat_koneksi_lepas() {
         .await
         .unwrap();
     assert_eq!(tidak_ada, None);
+    // B7 (titik panggil `login.rs:login_manager` sejak G3): `get_user_info_cached` sama dengan bacaan lepas; hit
+    // berikutnya tanpa event `Tx` sama sekali. User yang tidak dipakai uji lain di berkas ini; kunci dibuang lagi.
+    let u = "user_perm2@example.com";
+    karat_auth::user::clear_user_info_cache(&ctx.site.cache, Some(u)).await;
+    let lepas_u = karat_auth::user::get_user_info_detached(&mut ctx, u)
+        .await
+        .unwrap();
+    let miss = karat_auth::user::get_user_info_cached(&mut ctx, u)
+        .await
+        .unwrap();
+    ctx.db.start_recording();
+    let hit = karat_auth::user::get_user_info_cached(&mut ctx, u)
+        .await
+        .unwrap();
+    let ev = ctx.db.stop_recording();
+    karat_auth::user::clear_user_info_cache(&ctx.site.cache, Some(u)).await;
+    assert!(lepas_u.is_some());
+    assert_eq!(miss, lepas_u);
+    assert_eq!(hit, lepas_u);
+    assert!(ev.is_empty(), "hit cache info User menyentuh DB: {ev:?}");
     ctx.db.rollback_and_chain().await.unwrap();
 }

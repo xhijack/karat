@@ -92,7 +92,8 @@ async fn login_manager(ctx: &mut Ctx) -> FrappeResult<LoginManager> {
     let session_user = s.user.clone();
     install_session(ctx, s, None);
     // `set_user_info(resume=True)` membaca `get_cached_value("User", ...)`: di luar transaksi (M3-D5).
-    let info = user::get_user_info_detached(ctx, &session_user).await?;
+    // B7 (S17, titik panggil dipasang G3): cache Redis Karat ber-TTL 3600 detik seperti `get_cached_doc`.
+    let info = user::get_user_info_cached(ctx, &session_user).await?;
     ctx.user_type = info.as_ref().and_then(|i| i.user_type.clone());
     validate_ip_address(ctx, info.as_ref())?;
     if sid != session::GUEST_SID {

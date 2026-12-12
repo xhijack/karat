@@ -6,8 +6,7 @@
 //! `model/document.py:get_cached_doc` (`document_cache::User::<user>`, `_set_document_in_cache(...,
 //! expires_in_sec=3600)`). Isinya hanya kolom [`UserInfo`], bukan dokumen utuh, jadi kunci dan formatnya milik Karat
 //! (versi `v1` di kunci; isi rusak diperlakukan sebagai miss lalu ditimpa). Titik panggilnya `Session.resume` ->
-//! `set_user_info(resume=True)` (`login.rs:login_manager`, sekarang masih [`get_user_info_detached`]; penggantian titik
-//! panggil itu milik pemegang `login.rs`, docs/m4/handoff-s17.md).
+//! `set_user_info(resume=True)` (`login.rs:login_manager`; titik panggil dipasang G3 dari docs/m4/handoff-s17.md).
 //!
 //! - Invalidasi: padanan bagian User dari `model/document.py:clear_document_cache("User", name)` adalah
 //!   [`clear_user_info_cache`]. User belum di-port di karat-doc (`Status::Unported`, simpan/hapus/rename D-4, S-DOC-12;
