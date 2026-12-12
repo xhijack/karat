@@ -1,0 +1,42 @@
+# Langkah 5xx tiruan oracle dari `desk/desktop_page_errors` (S5a N2), dipindah ke `read/` menurut plan M4 bagian 5.1
+# dan E-18 (docs/m4/plan.md U2): skenario yang meniru 5xx oracle tidak ditaruh di `desk/` kecuali sudah ada di sana
+# sejak M1-M3, supaya syarat (4) E-15 untuk suite `desk/` (nol 501, nol 5xx khusus Karat, nol log `Karat M1:`) dan
+# daftar 5xx tiruan laporan Gate 2 terpisah jelas (S16, H11). Langkah 417 dan 403 tetap di `desk/desktop_page_errors`.
+# Upstream `frappe/desk/desktop.py:get_desktop_page(page: str)`: argumen wajib hilang (TypeError Python di
+# `frappe.call`, 500), teks bukan JSON (`json.loads` -> JSONDecodeError, 500), JSON bukan dict (`page.get` ->
+# AttributeError, 500). 500 oracle hanya mengantrekan Error Log lewat `deferred_insert` (`app.py:handle_exception` ->
+# `utils/error.py:log_error_snapshot`), tidak menulis DB. Hanya membaca.
+name: read/desk_5xx/desktop_page_errors
+as: Administrator
+milestone: M4
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: tanpa page
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: page bukan JSON
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      query: { page: bukan-json }
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: page list JSON
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      query: { page: "[]" }
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: page string JSON
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      query: { page: '"Build"' }
+    expect_same: [status, body.exc_type, body.exception]
