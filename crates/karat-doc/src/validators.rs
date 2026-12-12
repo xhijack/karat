@@ -125,6 +125,16 @@ pub fn split_emails(txt: &str) -> Vec<String> {
 /// 486/486, `frappe.client.submit` 484/485, REST v1/v2 create 489/489, update 488/489. Parser Karat memakai 4 + 2n
 /// dan 3 + 2n frame untuk kedua bentuk (`getaddrlist`, `getaddress`, `getaddrspec`/`gotonext`, lalu `getcomment` +
 /// `getdelimited` per tingkat), jadi batasnya 974 (acuan), 973, 971, 970, dan 980/979.
+///
+/// Kalibrasi sisa review L1b-1 (K32, tahap S15 M4; diukur 12 Des 2026 di oracle hidup, KT Validate hash, request gagal
+/// tanpa tulisan): `run_doc_method` v1 `docs` + `submit` 483/483 (= 968, [`EmailFrames::RunDocMethod`]),
+/// `/api/v2/method/run_doc_method` `document` + `submit` 484/484 (= 970, [`EmailFrames::RunDocMethodV2`]), UAS REST v1
+/// PUT dan v2 PATCH dokumen submitted 488/489 (= `RestUpdate`: `_validate` berjalan sebelum
+/// `validate_update_after_submit`), savedocs `Update` 484/485 (= `Submit`). Desk cancel
+/// (`frappe.desk.form.save.cancel`, savedocs `Cancel`, `run_doc_method` `cancel`) dan `run_doc_method` dt/dn memuat
+/// dokumen dari DB dan `Document._save` melewati `_validate` untuk `_action == "cancel"` (`model/document.py` 835),
+/// jadi parser email tidak terjangkau dari klien di jalur itu: tidak ada ambang. Angka lama "948" di rencana M4
+/// (`docs/m4/acceptance.md` 5.6) adalah perkiraan sebelum L1b-31 dan sudah digantikan konstanta ini.
 pub const EMAIL_PARSER_MAX_FRAMES: usize = 974;
 
 /// Kedalaman pemanggil `_validate` per jalur masuk, sebagai batas frame parser alamat email ([`EMAIL_PARSER_MAX_FRAMES`]
@@ -145,8 +155,13 @@ pub enum EmailFrames {
     SubmitNew,
     /// REST v1/v2 `create_doc` (`new_doc(...).insert()`).
     RestCreate,
-    /// REST v1/v2 `update_doc` (`doc.save()`).
+    /// REST v1/v2 `update_doc` (`doc.save()`), termasuk dokumen submitted (UAS).
     RestUpdate,
+    /// `frappe/handler.py:run_doc_method` dengan `docs` klien dan method `submit`: `doc.run_method` ->
+    /// `Document.hook` -> `fn` -> `submit` -> `_submit` -> `save` -> `_save` (L1b-1).
+    RunDocMethod,
+    /// `frappe/api/v2.py:run_doc_method` dengan `document` klien dan method `submit` (L1b-1).
+    RunDocMethodV2,
 }
 
 impl EmailFrames {
@@ -158,6 +173,8 @@ impl EmailFrames {
             EmailFrames::SubmitNew => EMAIL_PARSER_MAX_FRAMES - 4,
             EmailFrames::RestCreate => EMAIL_PARSER_MAX_FRAMES + 6,
             EmailFrames::RestUpdate => EMAIL_PARSER_MAX_FRAMES + 5,
+            EmailFrames::RunDocMethod => EMAIL_PARSER_MAX_FRAMES - 6,
+            EmailFrames::RunDocMethodV2 => EMAIL_PARSER_MAX_FRAMES - 4,
         }
     }
 }
@@ -1326,6 +1343,9 @@ mod tests {
             (EmailFrames::SubmitNew, 484, 484),
             (EmailFrames::RestCreate, 489, 489),
             (EmailFrames::RestUpdate, 488, 489),
+            // L1b-1 (S15 M4, 12 Des 2026).
+            (EmailFrames::RunDocMethod, 483, 483),
+            (EmailFrames::RunDocMethodV2, 484, 484),
         ] {
             assert_eq!(
                 (first(frames, 1), first(frames, 2)),

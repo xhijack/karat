@@ -1552,4 +1552,166 @@ mod tests {
         sanitize_content_doc(&mut d, &meta, Some(Action::Submit)).unwrap();
         assert_eq!(field(&d, "title"), CLEAN);
     }
+
+    /// Uji DB S15 M4 (K32): `Ctx` Administrator atas DB pribadi (`KARAT_TEST_SITES`, snapshot v4); None = dilewati.
+    async fn db_ctx() -> Option<Ctx> {
+        let sites = std::env::var("KARAT_TEST_SITES").ok()?;
+        let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
+        let site = sites.get("karat.localhost").await.ok()?;
+        let ss = karat_db::singles::get_detached(&site, "System Settings")
+            .await
+            .ok()?;
+        let mut ctx = Ctx::new(
+            site,
+            karat_core::RequestHead::for_test("POST", "/api/method/run_doc_method", &[]),
+            std::sync::Arc::new(karat_core::SystemClock),
+            ss,
+        );
+        ctx.set_user("Administrator", Some("System User".into()));
+        Some(ctx)
+    }
+
+    fn obj(v: Json) -> serde_json::Map<String, Json> {
+        match v {
+            Json::Object(m) => m,
+            _ => panic!("bukan objek"),
+        }
+    }
+
+    async fn count(ctx: &mut Ctx, table: &str, title: &str) -> usize {
+        karat_db::sql(
+            &mut ctx.db,
+            &format!("select name from `{table}` where title = ?"),
+            &[Value::from(title)],
+        )
+        .await
+        .unwrap()
+        .len()
+    }
+
+    /// K32 L1b-1 (S15 M4): `frappe/handler.py:run_doc_method` (`docs`) dan `frappe/api/v2.py:run_doc_method`
+    /// (`document`) dengan `submit` lewat jalur submit Karat sungguhan (`ops::run_method_on` -> `lifecycle::submit`
+    /// -> `_validate`): ambang `RecursionError` parser email sama dengan oracle (12 Des 2026: 483/483 dan 484/484),
+    /// n-1 jatuh ke `CharacterLengthExceededError`. Titik panggil `email_frames` di handler `run_doc_method` milik
+    /// `karat-desk/src/handler.rs` (permintaan di docs/m4/handoff-s15.md). Transaksi di-rollback.
+    #[tokio::test]
+    async fn email_rekursi_run_doc_method_db() {
+        use serde_json::json;
+        let Some(mut ctx) = db_ctx().await else {
+            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            return;
+        };
+        let base = json!({"doctype": "KT Validate", "title": "e2e-s15-l1b1", "posting_date": "2026-12-01",
+            "posting_dt": "2026-12-01 10:00:00", "start_time": "10:00:00"});
+        let mut st = DocState::from_dict(&mut ctx, obj(base.clone()))
+            .await
+            .unwrap();
+        crate::lifecycle::insert(&mut ctx, &mut st).await.unwrap();
+        let name = st.doc.get("name").map(pyval::cstr).unwrap();
+        let modified = st.doc.get("modified").map(pyval::cstr).unwrap();
+        let email = |shape: u8, n: usize| {
+            if shape == 1 {
+                format!("a{}{}@b.co", "(".repeat(n), ")".repeat(n))
+            } else {
+                format!("{}{}a@b.co", "(".repeat(n), ")".repeat(n))
+            }
+        };
+        for (frames, first) in [
+            (validators::EmailFrames::RunDocMethod, 483),
+            (validators::EmailFrames::RunDocMethodV2, 484),
+        ] {
+            for shape in [1u8, 2] {
+                for (n, want) in [
+                    (first - 1, ExcType::CharacterLengthExceededError),
+                    (first, ExcType::RecursionError),
+                ] {
+                    let mut doc = base.clone();
+                    doc["name"] = json!(name);
+                    doc["modified"] = json!(modified);
+                    doc["docstatus"] = json!(0);
+                    doc["email"] = json!(email(shape, n));
+                    let mut st = DocState::from_dict(&mut ctx, obj(doc)).await.unwrap();
+                    st.email_frames = frames;
+                    let err = crate::ops::run_method_on(
+                        &mut ctx,
+                        &mut st,
+                        "submit",
+                        serde_json::Map::new(),
+                    )
+                    .await
+                    .err()
+                    .unwrap_or_else(|| panic!("{frames:?} bentuk {shape} n={n} lolos"));
+                    assert_eq!(err.exc, want, "{frames:?} bentuk {shape} n={n}");
+                }
+            }
+        }
+        ctx.db.rollback_and_chain().await.unwrap();
+    }
+
+    /// K32 L1a-21 (S15 M4, skenario `write/guard/review_global_search_child` berlabel M5): child ber-`in_global_search`
+    /// (fixture v4 KT Search Row) membuat simpan KT Search Parent dijawab D-4 S-DOC-08 (`guard::check_save`), bukan 200
+    /// diam tanpa indeks global search; tidak ada baris yang tertulis sebelum galat.
+    #[tokio::test]
+    async fn global_search_child_fail_closed_db() {
+        use serde_json::json;
+        let Some(mut ctx) = db_ctx().await else {
+            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            return;
+        };
+        let doc = json!({"doctype": "KT Search Parent", "title": "e2e-s15-l1a21", "rows": [{"note": "e2e-s15-n"}]});
+        let mut st = DocState::from_dict(&mut ctx, obj(doc)).await.unwrap();
+        let err = crate::lifecycle::insert(&mut ctx, &mut st)
+            .await
+            .unwrap_err();
+        assert_eq!(err.exc, ExcType::NotImplementedError);
+        assert!(
+            err.exception_line().contains("Karat M1:") && err.message.contains("global search"),
+            "{}",
+            err.exception_line()
+        );
+        assert_eq!(
+            count(&mut ctx, "tabKT Search Parent", "e2e-s15-l1a21").await,
+            0
+        );
+        ctx.db.rollback_and_chain().await.unwrap();
+    }
+
+    /// K32 L1a-4 (S15 M4, butir M7: bukti fail-closed): `frappe.client.insert` dengan baris child yang memuat key
+    /// bernama method `Document` (`save`) berhenti di `shadow::reach` (D-4 S-HTTP-21, temuan L1a-31) sebelum tulisan
+    /// apa pun, termasuk untuk jalur `ClientInsert`.
+    #[tokio::test]
+    async fn client_insert_child_key_method_fail_closed_db() {
+        use serde_json::json;
+        let Some(mut ctx) = db_ctx().await else {
+            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            return;
+        };
+        for key in ["save", "insert", "run_method"] {
+            let doc = json!({"doctype": "KT Validate", "title": "e2e-s15-l1a4", "posting_date": "2026-12-01",
+                "posting_dt": "2026-12-01 10:00:00", "start_time": "10:00:00",
+                "items": [{"item": "a", key: 1}]});
+            let err = match DocState::from_dict(&mut ctx, obj(doc)).await {
+                Err(e) => e,
+                Ok(mut st) => {
+                    st.shadow_path = Some(shadow::Path::ClientInsert);
+                    st.shadow_tail = shadow::Tail::CopyAsDict;
+                    crate::lifecycle::insert(&mut ctx, &mut st)
+                        .await
+                        .unwrap_err()
+                }
+            };
+            assert_eq!(err.exc, ExcType::NotImplementedError, "{key}");
+            assert!(
+                err.message.contains("menutupi method Document"),
+                "{key}: {}",
+                err.message
+            );
+            assert_eq!(
+                count(&mut ctx, "tabKT Validate", "e2e-s15-l1a4").await,
+                0,
+                "{key}"
+            );
+        }
+        ctx.db.rollback_and_chain().await.unwrap();
+    }
 }
