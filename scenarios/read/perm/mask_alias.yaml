@@ -1,0 +1,140 @@
+# DEV-45 (K-G4-1, review G3 A-6, review G4 D-1): field ber-mask (KT Types `masked_note` Data, KT Attach
+# `masked_amount` Currency; izin `mask` hanya System Manager) yang diminta lewat alias, fungsi, atau alias `name`
+# (`desk/listview.py:get_group_by_count` `f"{field} as name"`).
+# Upstream `model/utils/mask.py:mask_dict_results` mencari `field.fieldname` di key baris dan `query_builder/utils.py:
+# mask_fields` membangun `field_index_map` (as_list) dari alias, jadi oracle membocorkan nilai aslinya ("catatan
+# rahasia", 1234.5, baris total CSV). Karat fail-safe: `crates/karat-db/src/query/exec.rs:mask` juga memasker menurut
+# kolom sumber, sehingga langkah ber-alias ber-`deviation: DEV-45` (Karat `XXXXXXXX`, oracle nilai asli; laporan
+# difftest mencetak kedua nilai). Langkah kontrol tanpa alias, dan alias yang sama dengan nama field ber-mask (sudah
+# dimasker aturan nama upstream), identik dengan oracle.
+# Jalur: frappe.client.get_value v1/v2 (jalur paling langsung: satu panggilan per dokumen lewat filters),
+# frappe.client.get_list, /api/resource, /api/v2/document, frappe.desk.reportview.get/get_list/export_query (termasuk
+# baris total), dan get_group_by_count. Hanya baca; export_query menambah entri antrean Redis `insert_queue_for_Access
+# Log` di masing-masing sisi seperti read/reportview/export_query.
+name: read/perm/mask_alias
+milestone: M4
+headers:
+  Authorization: "token ktlimitedkey001:ktlimitedsec001"
+vars:
+  one: '{"name": "ktt-003"}'
+  two: '[["name", "in", ["ktt-003", "ktt-004"]]]'
+steps:
+  - name: kontrol get_value masked_note tanpa alias di-mask di kedua sisi
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_value
+      query: { doctype: KT Types, filters: "${one}", fieldname: '["name", "masked_note"]' }
+    expect_same: [status, body]
+
+  - name: kontrol get_list alias sama dengan nama field ber-mask di-mask di kedua sisi
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Types, filters: "${two}", fields: '["name", "name as masked_note"]', order_by: name asc }
+    expect_same: [status, body]
+
+  - name: kontrol reportview.get masked_note tanpa alias
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query: { doctype: KT Types, filters: "${two}", fields: '["name", "masked_note"]', order_by: name asc }
+    expect_same: [status, raw]
+
+  - name: kontrol export_query masked_amount tanpa alias dengan baris total
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.export_query
+      form:
+        doctype: KT Attach
+        fields: '["`tabKT Attach`.`name`", "`tabKT Attach`.`masked_amount`"]'
+        order_by: "`tabKT Attach`.`name` asc"
+        file_format_type: CSV
+        title: Mask
+        add_totals_row: "1"
+    expect_same: [status, headers.content-type, headers.content-disposition, raw]
+
+  - name: get_value v1 masked_note as m (oracle bocor, Karat di-mask)
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_value
+      query: { doctype: KT Types, filters: "${one}", fieldname: '["name", "masked_note as m"]' }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: get_value v2 masked_note as m (oracle bocor, Karat di-mask)
+    request:
+      method: GET
+      path: /api/v2/method/frappe.client.get_value
+      query: { doctype: KT Types, filters: "${one}", fieldname: '["masked_note as m"]' }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: frappe.client.get_list masked_note as m
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Types, filters: "${two}", fields: '["name", "masked_note as m"]', order_by: name asc }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: frappe.client.get_list fungsi MAX atas masked_note
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Types, filters: "${two}", fields: '[{"MAX": "masked_note", "as": "m"}]' }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: /api/resource masked_note as m
+    request:
+      method: GET
+      path: /api/resource/KT Types
+      query: { filters: "${two}", fields: '["name", "masked_note as m"]', order_by: name asc }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: /api/v2/document masked_note as m
+    request:
+      method: GET
+      path: /api/v2/document/KT Types
+      query: { filters: "${two}", fields: '["name", "masked_note as m"]', order_by: name asc }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: reportview.get masked_note as m
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query: { doctype: KT Types, filters: "${two}", fields: '["name", "masked_note as m"]', order_by: name asc }
+    expect_same: [status, raw]
+    deviation: DEV-45
+
+  - name: reportview.get_list masked_note as m
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query: { doctype: KT Types, filters: "${two}", fields: '["name", "masked_note as m"]', order_by: name asc }
+    expect_same: [status, raw]
+    deviation: DEV-45
+
+  - name: export_query masked_amount ber-alias dengan baris total
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.export_query
+      form:
+        doctype: KT Attach
+        fields: '["`tabKT Attach`.`name`", "`tabKT Attach`.`masked_amount` as m"]'
+        order_by: "`tabKT Attach`.`name` asc"
+        file_format_type: CSV
+        title: Mask
+        add_totals_row: "1"
+    expect_same: [status, headers.content-type, headers.content-disposition, raw]
+    deviation: DEV-45
+
+  - name: get_group_by_count field masked_note (alias name)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.listview.get_group_by_count
+      form: { doctype: KT Types, current_filters: '[["KT Types","name","in",["ktt-003","ktt-005"]]]', field: masked_note }
+    expect_same: [status, body]
+    deviation: DEV-45

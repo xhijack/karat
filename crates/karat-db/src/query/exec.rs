@@ -144,6 +144,12 @@ pub async fn run(
         ));
     }
 
+    // Label kolom SQL untuk masker kolom sumber (DEV-45); hanya disalin bila ada field ber-mask.
+    let labels = if !opts.pluck && q.mask_doctype.is_some() && !q.masked.is_empty() {
+        table.columns.clone()
+    } else {
+        Vec::new()
+    };
     let mut out = if opts.pluck {
         QueryOutput::Pluck(
             table
@@ -168,7 +174,7 @@ pub async fn run(
         super::child_query::execute(q, env, &mut out, log).await?;
     }
     if !out.is_empty() {
-        mask(q, &mut out);
+        mask(q, &mut out, &labels);
     }
     if q.name_field_injected && !opts.pluck {
         match &mut out {
@@ -369,8 +375,21 @@ pub fn mask_field_value(field: &MaskedField, val: &Value) -> Value {
     Value::Str(masked)
 }
 
-/// `query_builder/utils.py:mask_fields` (hanya bila permission diterapkan; `CORE_DOCTYPES` dikecualikan).
-fn mask(q: &SelectQuery, out: &mut QueryOutput) {
+/// `query_builder/utils.py:mask_fields` (hanya bila permission diterapkan; `CORE_DOCTYPES` dikecualikan), ditambah
+/// masker menurut kolom **sumber** (DEV-45, K-G4-1, review G3 A-6 dan review G4 D-1).
+///
+/// Upstream memasker hasil list/dict menurut nama key: `model/utils/mask.py:mask_dict_results` mencari
+/// `field.fieldname` di key baris, dan untuk `as_list` `mask_fields` membangun `field_index_map` dari alias (lalu nama
+/// kolom). Akibatnya field ber-mask yang diminta lewat alias (`masked_note as m`), dibungkus fungsi (`{"MAX":
+/// "masked_note"}`), atau ber-alias nama lain (`f"{field} as name"` di `desk/listview.py:get_group_by_count`) tidak
+/// dimasker untuk user tanpa izin unmask. Karat fail-safe: aturan nama upstream tetap dijalankan apa adanya (paritas
+/// untuk semua kasus yang sudah dimasker oracle, termasuk spesifikasi field yang dipakai), lalu setiap select field yang
+/// merujuk kolom ber-mask (langsung, ber-alias, atau di dalam ekspresi; seperti `mask_pluck_results` upstream yang
+/// memakai `Term.fields_()`) ikut dimasker bila kolom hasilnya belum dimasker aturan nama. Untuk `as_list`, kolom hasil
+/// yang labelnya nama field ber-mask (mis. hasil ekspansi `*`) juga dimasker. Satu titik ini menutup semua jalur
+/// engine: `frappe.client.get_list`/`get_value` v1/v2, `/api/resource`, `/api/v2/document`, `frappe.desk.reportview`
+/// (`get`, `get_list`, `export_query` termasuk baris total), dan `get_group_by_count`.
+fn mask(q: &SelectQuery, out: &mut QueryOutput, labels: &[String]) {
     let Some(doctype) = q.mask_doctype.as_deref() else {
         return;
     };
@@ -378,36 +397,44 @@ fn mask(q: &SelectQuery, out: &mut QueryOutput) {
         return;
     }
     let fields = &q.ast().select;
+    let by_name = |n: &str| q.masked.iter().find(|m| m.fieldname == n);
     match out {
         QueryOutput::Pluck(vals) => {
             // `mask_pluck_results`: field pertama merujuk field ber-mask (langsung atau di dalam ekspresi).
-            let Some(first) = fields.first() else {
+            let Some(m) = fields.first().and_then(|f| source_masked(q, f)) else {
                 return;
             };
-            let mut cols = Vec::new();
-            first.term.columns(&mut cols);
-            let hit = cols
-                .iter()
-                .find_map(|c| q.masked.iter().find(|m| m.fieldname == c.name));
-            if let Some(m) = hit {
-                for v in vals.iter_mut() {
-                    *v = mask_field_value(m, v);
-                }
+            for v in vals.iter_mut() {
+                *v = mask_field_value(m, v);
             }
         }
         QueryOutput::Lists(rows) => {
-            // `mask_list_results` dengan `field_index_map` (alias, lalu nama kolom).
-            let mut index = Vec::new();
+            // 1. `mask_list_results` dengan `field_index_map` upstream (alias, lalu nama kolom; indeks = posisi field).
+            let mut index: Vec<(usize, &MaskedField)> = Vec::new();
             for (i, f) in fields.iter().enumerate() {
                 let name = match (&f.alias, &f.term) {
                     (Some(a), _) => Some(a.as_str()),
                     (None, super::ast::Term::Col(c)) => Some(c.name.as_str()),
                     _ => None,
                 };
-                if let Some(n) = name
-                    && let Some(m) = q.masked.iter().find(|m| m.fieldname == n)
-                {
+                if let Some(m) = name.and_then(by_name) {
                     index.push((i, m));
+                }
+            }
+            // 2. DEV-45: kolom hasil berlabel nama field ber-mask (ekspansi `*`), lalu kolom sumber tiap select field.
+            for (k, label) in labels.iter().enumerate() {
+                if let Some(m) = by_name(label)
+                    && !index.iter().any(|(i, _)| *i == k)
+                {
+                    index.push((k, m));
+                }
+            }
+            for (i, f) in fields.iter().enumerate() {
+                if let Some(m) = source_masked(q, f)
+                    && let Some(k) = result_column(fields, labels.len(), i)
+                    && !index.iter().any(|(j, _)| *j == k)
+                {
+                    index.push((k, m));
                 }
             }
             for row in rows.iter_mut() {
@@ -419,15 +446,67 @@ fn mask(q: &SelectQuery, out: &mut QueryOutput) {
             }
         }
         QueryOutput::Dicts(rows) => {
+            // DEV-45: key hasil (label kolom SQL) tiap select field yang merujuk kolom ber-mask, kecuali key yang sudah
+            // nama field ber-mask (dimasker aturan upstream di bawah dengan spesifikasi field itu).
+            let mut extra: Vec<(&str, &MaskedField)> = Vec::new();
+            for (i, f) in fields.iter().enumerate() {
+                let Some(m) = source_masked(q, f) else {
+                    continue;
+                };
+                let key = result_column(fields, labels.len(), i)
+                    .and_then(|k| labels.get(k))
+                    .map(String::as_str)
+                    .or(f.alias.as_deref())
+                    .or(match &f.term {
+                        super::ast::Term::Col(c) => Some(c.name.as_str()),
+                        _ => None,
+                    });
+                if let Some(key) = key
+                    && by_name(key).is_none()
+                    && !extra.iter().any(|(k, _)| *k == key)
+                {
+                    extra.push((key, m));
+                }
+            }
             for row in rows.iter_mut() {
+                // `mask_dict_results`.
                 for m in &q.masked {
                     if let Some(v) = row.get_mut(&m.fieldname) {
+                        *v = mask_field_value(m, v);
+                    }
+                }
+                for (key, m) in &extra {
+                    if let Some(v) = row.get_mut(*key) {
                         *v = mask_field_value(m, v);
                     }
                 }
             }
         }
     }
+}
+
+/// Field ber-mask pertama yang dirujuk select field `f` lewat kolom sumbernya (langsung, ber-alias, atau di dalam
+/// fungsi/aritmetika; padanan `Term.fields_()` di `mask_pluck_results`). `*` tidak merujuk kolom bernama.
+fn source_masked<'a>(q: &'a SelectQuery, f: &super::ast::Selected) -> Option<&'a MaskedField> {
+    let mut cols = Vec::new();
+    f.term.columns(&mut cols);
+    cols.iter()
+        .find_map(|c| q.masked.iter().find(|m| m.fieldname == c.name))
+}
+
+/// Indeks kolom hasil SQL untuk select field ke-`i` dari `n` kolom hasil: posisinya sendiri bila tidak ada `*`
+/// sebelumnya, dihitung dari belakang bila tidak ada `*` sesudahnya; None di antara dua `*` (lebarnya tidak diketahui)
+/// atau bila jumlah kolom tidak cocok.
+fn result_column(fields: &[super::ast::Selected], n: usize, i: usize) -> Option<usize> {
+    let is_star = |f: &super::ast::Selected| matches!(f.term, super::ast::Term::Star(_));
+    if !fields[..i].iter().any(is_star) {
+        return (i < n).then_some(i);
+    }
+    if !fields[i + 1..].iter().any(is_star) {
+        let from_end = fields.len() - i;
+        return n.checked_sub(from_end);
+    }
+    None
 }
 
 /// `connection.literal(v)` mysqlclient untuk teks `debug`.
@@ -617,6 +696,249 @@ mod tests {
         let last: Vec<Json> = r.keys().rev().take(2).filter_map(|k| py_key(k)).collect();
         assert_eq!(last, vec![json!("\u{0}x"), json!(false)]);
         assert_eq!(py_key("name"), None);
+    }
+
+    /// DEV-45 (K-G4-1, review G3 A-6, review G4 D-1): `user_limited` tanpa izin unmask atas `title` (Data) dan
+    /// `posting_date` (Date) KT Simple. Aturan nama upstream (`mask_dict_results`, `field_index_map`) tetap berlaku
+    /// apa adanya; field yang merujuk kolom ber-mask lewat alias, fungsi, atau ekspansi `*` (list) ikut dimasker menurut
+    /// kolom sumbernya; field tanpa kolom ber-mask tidak berubah.
+    #[tokio::test]
+    async fn mask_kolom_sumber_dev45() {
+        use super::super::engine::{GetQuery, get_query};
+        use super::super::env::FixedPermission;
+        use super::super::perm::tests::kt_simple;
+        use super::super::plan::{CondPlan, DocPlan, PermPlan, PermTable, PlanType};
+        use super::super::testenv::TestEnv;
+        use std::collections::HashMap;
+        use std::sync::Arc;
+
+        let permitted: Vec<String> = [
+            "name",
+            "owner",
+            "creation",
+            "modified",
+            "modified_by",
+            "docstatus",
+            "idx",
+            "title",
+            "qty",
+            "rate",
+            "amount",
+            "status",
+            "posting_date",
+            "user",
+            "notes",
+            "secret_note",
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        let masked = vec![
+            MaskedField {
+                fieldname: "title".into(),
+                fieldtype: "Data".into(),
+                options: None,
+            },
+            MaskedField {
+                fieldname: "posting_date".into(),
+                fieldtype: "Date".into(),
+                options: None,
+            },
+        ];
+        let plan = Arc::new(DocPlan {
+            doctype: "KT Simple".into(),
+            parenttype: None,
+            ptype: PlanType::Read,
+            has_permissions: true,
+            permitted: permitted.clone(),
+            filterable: permitted.clone(),
+            permlevel_access: vec![Some(0)],
+            readable: true,
+            masked,
+        });
+        let mut docs = HashMap::new();
+        docs.insert(
+            ("KT Simple".to_owned(), None, Some(PlanType::Read)),
+            plan.clone(),
+        );
+        docs.insert(("KT Simple".to_owned(), None, None), plan);
+        let mut conds = HashMap::new();
+        conds.insert(
+            ("KT Simple".to_owned(), "tabKT Simple".to_owned()),
+            CondPlan::Unrestricted,
+        );
+        let user = "user_limited@example.com";
+        let fixed = FixedPermission {
+            user: user.into(),
+            plan: PermPlan {
+                user: user.into(),
+                doctype: "KT Simple".into(),
+                parent_doctype: None,
+                has_select: true,
+                permission_doctype: "KT Simple".into(),
+                permission_table: PermTable::Own,
+                ptype: PlanType::Read,
+                ignore_user_permissions: false,
+                reference_doctype: None,
+            },
+            docs,
+            conds,
+        };
+        let mut env = TestEnv::new(vec![kt_simple()]).fixed(fixed);
+        let value_of = |label: &str| match label {
+            "name" => Value::from("kt-simple-seed-1"),
+            "qty" => Value::Int(3),
+            l if l.contains("posting_date") || l == "d" => Value::from("2026-12-07"),
+            _ => Value::from("rahasia"),
+        };
+
+        // (fields, label kolom hasil SQL, harapan per label untuk dict dan list)
+        let cases: Vec<(Json, Vec<(&str, Value)>)> = vec![
+            (
+                json!(["name", "title", "qty"]),
+                vec![
+                    ("name", value_of("name")),
+                    ("title", "XXXXXXXX".into()),
+                    ("qty", Value::Int(3)),
+                ],
+            ),
+            (
+                json!(["name", "title as m"]),
+                vec![("name", value_of("name")), ("m", "XXXXXXXX".into())],
+            ),
+            (json!(["name as title"]), vec![("title", "XXXXXXXX".into())]),
+            (
+                json!(["title as name", "qty"]),
+                vec![("name", "XXXXXXXX".into()), ("qty", Value::Int(3))],
+            ),
+            (
+                json!(["posting_date as d"]),
+                vec![("d", "XX-XX-XXXX".into())],
+            ),
+            // Key = nama field ber-mask lain: spesifikasi upstream (Date), tanpa masker ganda.
+            (
+                json!(["title as posting_date"]),
+                vec![("posting_date", "XX-XX-XXXX".into())],
+            ),
+            (
+                json!([{"MAX": "title"}]),
+                vec![("MAX(`title`)", "XXXXXXXX".into())],
+            ),
+            (
+                json!([{"MAX": "title", "as": "m"}]),
+                vec![("m", "XXXXXXXX".into())],
+            ),
+            (
+                json!(["name", "qty"]),
+                vec![("name", value_of("name")), ("qty", Value::Int(3))],
+            ),
+        ];
+        for (fields, want) in cases {
+            let gq = GetQuery::new("KT Simple", &fields);
+            let q = get_query(&gq, &mut env).await.unwrap();
+            let labels: Vec<String> = want.iter().map(|(l, _)| (*l).to_owned()).collect();
+            let raw: Vec<Value> = labels.iter().map(|l| value_of(l)).collect();
+            let expect: Vec<Value> = want.iter().map(|(_, v)| v.clone()).collect();
+            // Dict.
+            let mut row = crate::Row::default();
+            for (l, v) in labels.iter().zip(&raw) {
+                row.insert(l.clone(), v.clone());
+            }
+            let mut out = QueryOutput::Dicts(vec![row]);
+            mask(&q, &mut out, &labels);
+            let QueryOutput::Dicts(rows) = &out else {
+                unreachable!()
+            };
+            let got: Vec<Value> = labels.iter().map(|l| rows[0][l.as_str()].clone()).collect();
+            assert_eq!(got, expect, "dict {fields}");
+            // List.
+            let mut out = QueryOutput::Lists(vec![raw.clone()]);
+            mask(&q, &mut out, &labels);
+            let QueryOutput::Lists(rows) = &out else {
+                unreachable!()
+            };
+            assert_eq!(rows[0], expect, "list {fields}");
+        }
+
+        // `*` dengan permission diterapkan diperluas engine menjadi kolom yang diizinkan (`get_permitted_fields`);
+        // kolom `title` dan `posting_date` hasil ekspansi dimasker menurut nama, alias sesudahnya menurut sumber.
+        let fields = json!(["*", "title as m"]);
+        let gq = GetQuery::new("KT Simple", &fields);
+        let q = get_query(&gq, &mut env).await.unwrap();
+        let labels: Vec<String> = q
+            .ast()
+            .select
+            .iter()
+            .map(|x| match (&x.alias, &x.term) {
+                (Some(a), _) => a.clone(),
+                (None, super::super::ast::Term::Col(c)) => c.name.clone(),
+                _ => String::new(),
+            })
+            .collect();
+        assert!(labels.iter().any(|l| l == "title") && labels.last().is_some_and(|l| l == "m"));
+        let raw: Vec<Value> = labels.iter().map(|l| value_of(l)).collect();
+        for dicts in [false, true] {
+            let mut out = if dicts {
+                let mut row = crate::Row::default();
+                for (l, v) in labels.iter().zip(&raw) {
+                    row.insert(l.clone(), v.clone());
+                }
+                QueryOutput::Dicts(vec![row])
+            } else {
+                QueryOutput::Lists(vec![raw.clone()])
+            };
+            mask(&q, &mut out, &labels);
+            let got: Vec<Value> = match &out {
+                QueryOutput::Dicts(rows) => {
+                    labels.iter().map(|l| rows[0][l.as_str()].clone()).collect()
+                }
+                QueryOutput::Lists(rows) => rows[0].clone(),
+                QueryOutput::Pluck(_) => unreachable!(),
+            };
+            for (k, l) in labels.iter().enumerate() {
+                let want = match l.as_str() {
+                    "title" | "m" => Value::from("XXXXXXXX"),
+                    "posting_date" => Value::from("XX-XX-XXXX"),
+                    _ => raw[k].clone(),
+                };
+                assert_eq!(got[k], want, "* kolom {l} (dict {dicts})");
+            }
+        }
+
+        // Pluck (`mask_pluck_results`): ekspresi ber-alias.
+        let fields = json!(["title as m"]);
+        let gq = GetQuery::new("KT Simple", &fields);
+        let q = get_query(&gq, &mut env).await.unwrap();
+        let mut out = QueryOutput::Pluck(vec![Value::from("rahasia")]);
+        mask(&q, &mut out, &[]);
+        let QueryOutput::Pluck(vals) = &out else {
+            unreachable!()
+        };
+        assert_eq!(vals[0], Value::from("XXXXXXXX"));
+    }
+
+    #[test]
+    fn kolom_hasil_dengan_bintang() {
+        use super::super::ast::{Column, Selected, Term};
+        let col = |n: &str| Selected {
+            term: Term::Col(Column {
+                table: None,
+                name: n.into(),
+            }),
+            alias: None,
+        };
+        let star = Selected {
+            term: Term::Star(None),
+            alias: None,
+        };
+        let f = vec![col("a"), star.clone(), col("b"), col("c")];
+        assert_eq!(result_column(&f, 10, 0), Some(0));
+        assert_eq!(result_column(&f, 10, 2), Some(8));
+        assert_eq!(result_column(&f, 10, 3), Some(9));
+        let f = vec![star.clone(), col("a"), star, col("b")];
+        assert_eq!(result_column(&f, 10, 1), None);
+        assert_eq!(result_column(&f, 10, 3), Some(9));
+        assert_eq!(result_column(&[col("a")], 0, 0), None);
     }
 
     #[test]
