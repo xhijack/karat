@@ -1,0 +1,66 @@
+# PDF dengan dan tanpa JavaScript (FR-API-7, U5 b, DEV-36, S10).
+# - `File.write_file` (file.py 877-893) memanggil `check_content` (565-569) sebelum menulis: `file_type` PDF dan
+#   `utils/pdf.py:pdf_contains_js` (486-540, pypdf) -> ValidationError "This PDF cannot be uploaded as it contains
+#   unsafe content.", tanpa berkas di disk. Kunci `/JS` di katalog (`/OpenAction`) dan di halaman (`/AA` lewat objek
+#   tidak langsung dengan stream) ditolak; teks "/JS" di dalam string literal bukan kunci dan lolos.
+# - Karat memakai pemindai token minimal `file/pdf.rs` (DEV-36); PDF di sini dibuat tangan (xref benar) dan dicek
+#   dengan pypdf container oracle (clean False, js_root True, js_page True). Baris komentar kedua memuat `${run_id}`
+#   (10 digit, offset xref tetap) supaya isi unik per run.
+# Oracle hidup (M4-D4 b, d): berkas `e2e-${uniq}-*.pdf` tanpa dokumen, dihapus di akhir.
+name: write/file/pdf
+as: Administrator
+milestone: M4
+steps:
+  - name: PDF tanpa JavaScript diterima
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - field: file
+            filename: "e2e-${uniq}-bersih.pdf"
+            content_type: application/pdf
+            content: "%PDF-1.4\n%e2e ${run_id}\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [4 0 R] >>\nendobj\n4 0 obj\n<< /Type /Annot /Subtype /Text /Rect [0 0 10 10] /Contents (teks /JS bukan kunci) >>\nendobj\nxref\n0 5\n0000000000 65535 f \n0000000025 00000 n \n0000000074 00000 n \n0000000131 00000 n \n0000000218 00000 n \ntrailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n318\n%%EOF\n"
+        fields: { is_private: 1 }
+    expect_same: [status, body]
+    capture:
+      f: body.message.name
+      disk: { path: body.message.file_url, regex: '^/private/files/(.+)$' }
+    fs_check:
+      - { path: "private/files/${disk}" }
+
+  - name: PDF dengan JavaScript di katalog ditolak
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - field: file
+            filename: "e2e-${uniq}-js1.pdf"
+            content_type: application/pdf
+            content: "%PDF-1.4\n%e2e ${run_id}\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R /OpenAction << /S /JavaScript /JS (app.alert\\(1\\)) >> >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>\nendobj\nxref\n0 4\n0000000000 65535 f \n0000000025 00000 n \n0000000128 00000 n \n0000000185 00000 n \ntrailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n256\n%%EOF\n"
+        fields: { is_private: 1 }
+    expect_same: [status, body]
+    fs_check:
+      - { path: "private/files/e2e-${uniq}-js1.pdf", absent: true }
+
+  - name: PDF dengan JavaScript di aksi halaman ditolak
+    request:
+      method: POST
+      path: /api/v2/method/upload_file
+      multipart:
+        files:
+          - field: file
+            filename: "e2e-${uniq}-js2.pdf"
+            content_type: application/pdf
+            content: "%PDF-1.4\n%e2e ${run_id}\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /AA << /O 4 0 R >> >>\nendobj\n4 0 obj\n<< /S /JavaScript /JS 5 0 R >>\nendobj\n5 0 obj\n<< /Length 11 >>\nstream\napp.alert()\nendstream\nendobj\nxref\n0 6\n0000000000 65535 f \n0000000025 00000 n \n0000000074 00000 n \n0000000131 00000 n \n0000000221 00000 n \n0000000267 00000 n \ntrailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n328\n%%EOF\n"
+    expect_same: [status, body]
+    fs_check:
+      - { path: "public/files/e2e-${uniq}-js2.pdf", absent: true }
+
+  - name: hapus PDF
+    request: { method: DELETE, path: "/api/resource/File/${f}" }
+    expect_same: [status, body]
+    fs_check:
+      - { path: "private/files/${disk}", absent: true }
+

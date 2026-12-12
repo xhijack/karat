@@ -42,6 +42,7 @@ steps:
       subscribe:
         - [doc_subscribe, KT Attach, "${d}"]
       expect_events: [docinfo_update]
+      require: [docinfo_update]
       match: ["${d}"]
       within_ms: 3000
     expect_same: [status, body, realtime]
