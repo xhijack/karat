@@ -1,0 +1,77 @@
+# Sisa review L1c-2 (K32, plan M4 bagian 7; FR-DOC-5, FR-DB-4; fixture v4 F9): field Link ke DocType UUID. Upstream
+# membuat kolom bertipe `uuid` untuk Link yang menunjuk DocType ber-autoname UUID
+# (`frappe/database/schema.py:get_definition` 424-432); `SHOW COLUMNS` oracle dan DB Karat sama
+# (`tabKT V4 Misc`.`uuid_ref` = `uuid`, dari snapshot). Validasi Link (`model/base_document.py:get_invalid_links` ->
+# `_get_link_values` -> `frappe.db.get_value` WHERE `name` = nilai) membandingkan kolom `uuid` KT UUID dengan nilai
+# klien: UUID sah lolos, int menjadi literal teks mysqlclient (`Connection.literal`) dan teks bukan UUID menjadi
+# galat/kosong MariaDB. Semua dokumen KT V4 Misc (hash) dibuat dan dihapus di skenario ini.
+name: write/naming/review_link_uuid
+as: Administrator
+milestone: M4
+isolation: shared
+vars:
+  t: "e2e-${uniq}-rlu"
+  u1: "01a231e7-bee8-7000-8000-000000000001"
+steps:
+  - name: Link UUID sah
+    request:
+      method: POST
+      path: /api/resource/KT V4 Misc
+      json: { title: "${t}-a", uuid_ref: "${u1}" }
+    expect_same: [status, body]
+    capture: { a: body.data.name }
+
+  - name: Link UUID huruf besar
+    request:
+      method: POST
+      path: /api/resource/KT V4 Misc
+      json: { title: "${t}-b", uuid_ref: "01A231E7-BEE8-7000-8000-000000000001" }
+    expect_same: [status, body]
+    capture: { b: body.data.name }
+
+  - name: Link int 5
+    request:
+      method: POST
+      path: /api/resource/KT V4 Misc
+      json: { title: "${t}-c", uuid_ref: 5 }
+    expect_same: [status, body]
+
+  - name: Link teks bukan UUID
+    request:
+      method: POST
+      path: /api/resource/KT V4 Misc
+      json: { title: "${t}-d", uuid_ref: "bukan-uuid" }
+    expect_same: [status, body]
+
+  - name: Link UUID sah yang tidak ada
+    request:
+      method: POST
+      path: /api/resource/KT V4 Misc
+      json: { title: "${t}-e", uuid_ref: "01a231e7-0000-7000-8000-00000000ffff" }
+    expect_same: [status, body]
+
+  - name: update Link ke UUID kedua
+    request:
+      method: PUT
+      path: "/api/resource/KT V4 Misc/${a}"
+      json: { uuid_ref: "01a231e7-c2d0-7000-8000-000000000002" }
+    expect_same: [status, body]
+
+  - name: baca ulang lewat getdoc
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT V4 Misc, name: "${b}", _: "1" }
+    expect_same: [status, body.docs]
+    db_check:
+      - { table: tabKT V4 Misc, where: "title like '${t}-%'", columns: [title, uuid_ref] }
+
+  - name: hapus a
+    request: { method: DELETE, path: "/api/resource/KT V4 Misc/${a}" }
+    expect_same: [status, body]
+
+  - name: hapus b
+    request: { method: DELETE, path: "/api/resource/KT V4 Misc/${b}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT V4 Misc, where: "title like '${t}-%'" }

@@ -1,0 +1,56 @@
+# Temuan review L1b-04 (gelombang 5, K26; skenario end-to-end K32 di M4, fixture v4 F9; FR-DOC-5):
+# `model/document.py:_get_link_values` -> `frappe.db.get_value(doctype, docname, ...)`; untuk Link ke Single dengan
+# nilai persis nama DocType, `database/database.py:get_values` memanggil `get_values_from_single` yang meng-`cast`
+# nilai tabSingles menurut fieldtype Single, jadi `fetch_from` KT V4 Misc `single_int` <- `kt_single.max_items`
+# menjadi int 25, bukan teks. Nilai Link selain nama DocType persis (`filters != doctype`) menjadi query tabel biasa.
+# Sebelumnya hanya uji DB `nilai_link_lewat_get_values` (`6178ce8`). Dokumen KT V4 Misc dibuat dan dihapus di sini.
+name: write/validate/review_fetch_from_single
+as: Administrator
+milestone: M4
+isolation: shared
+vars:
+  t: "e2e-${uniq}-rffs"
+steps:
+  - name: insert Link ke Single, fetch_from di-cast
+    request:
+      method: POST
+      path: /api/resource/KT V4 Misc
+      json: { title: "${t}-a", kt_single: KT Single }
+    expect_same: [status, body]
+    capture: { a: body.data.name }
+
+  - name: update mengirim single_int teks, fetch menimpa
+    request:
+      method: PUT
+      path: "/api/resource/KT V4 Misc/${a}"
+      json: { single_int: "7", kt_single: KT Single }
+    expect_same: [status, body]
+
+  - name: Link huruf kecil bukan nama DocType persis
+    request:
+      method: POST
+      path: /api/resource/KT V4 Misc
+      json: { title: "${t}-b", kt_single: kt single }
+    expect_same: [status, body]
+
+  - name: validate_link_and_fetch Desk ke Single
+    request:
+      method: GET
+      path: /api/method/frappe.client.validate_link_and_fetch
+      query: { doctype: KT Single, docname: KT Single, fields_to_fetch: '["max_items", "rate", "enabled"]' }
+    expect_same: [status, body]
+
+  - name: getdoc
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT V4 Misc, name: "${a}", _: "1" }
+    expect_same: [status, body.docs]
+    db_check:
+      - { table: tabKT V4 Misc, where: "title like '${t}-%'", columns: [title, kt_single, single_int] }
+
+  - name: hapus
+    request: { method: DELETE, path: "/api/resource/KT V4 Misc/${a}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT V4 Misc, where: "title like '${t}-%'" }

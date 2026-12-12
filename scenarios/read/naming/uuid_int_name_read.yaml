@@ -1,0 +1,49 @@
+# Sisa review L1c-1 (K32, plan M4 bagian 7; FR-DB-4, FR-API-1): akar L1c-42 di jalur baca M2, nama int pada DocType
+# UUID (KT UUID, kolom `name` bertipe `uuid`). mysqlclient merender int sebagai literal teks
+# (`MySQLdb/connections.py:Connection.literal`) sehingga MariaDB membandingkan `uuid` dengan `int`:
+# - `frappe.client.get_value` dengan `filters` int 5: 417 FrappeTypeError sebelum query (docs/m4/acceptance.md 3.6);
+#   dengan `filters` dict `{name: 5}`: WHERE `name` = 5 -> 500 OperationalError 4078 `uuid and int`;
+# - `frappe.client.get` nama int: `frappe.get_doc` -> `Document.load_from_db` -> WHERE `name` = 5: 500 4078;
+# - REST v1/v2 GET `/KT UUID/5`: nama dari path selalu str, `'5'` tidak cocok baris mana pun -> 404;
+# - Desk `getdoc` nama `"5"` (str dari query string): `desk/form/load.py:getdoc` menelan DoesNotExistError ->
+#   200 `{"message": []}`.
+# Kunci "tutup" (sama di kedua sisi), tanpa tulisan.
+name: read/naming/uuid_int_name_read
+as: Administrator
+milestone: M4
+steps:
+  - name: get_value filters int
+    request:
+      method: POST
+      path: /api/method/frappe.client.get_value
+      json: { doctype: KT UUID, filters: 5, fieldname: title }
+    expect_same: [status, body]
+
+  - name: frappe.client.get nama int
+    request:
+      method: POST
+      path: /api/method/frappe.client.get
+      json: { doctype: KT UUID, name: 5 }
+    expect_same: [status, body]
+
+  - name: frappe.client.get_value nama int lewat filters dict
+    request:
+      method: POST
+      path: /api/method/frappe.client.get_value
+      json: { doctype: KT UUID, filters: { name: 5 }, fieldname: title }
+    expect_same: [status, body]
+
+  - name: REST v1 GET nama 5
+    request: { method: GET, path: "/api/resource/KT UUID/5" }
+    expect_same: [status, body]
+
+  - name: REST v2 GET nama 5
+    request: { method: GET, path: "/api/v2/document/KT UUID/5" }
+    expect_same: [status, body]
+
+  - name: Desk getdoc nama 5
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT UUID, name: "5", _: "1" }
+    expect_same: [status, body]
