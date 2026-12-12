@@ -161,7 +161,7 @@ fn float_json(f: f64) -> Json {
 }
 
 /// `_(value)` (`translate.py:_`): kunci `as_unicode(value).strip()` (None -> `""`), hasil terjemahan bila ada, selain
-/// itu nilai asli. Bahasa selain `en` sudah D-4 di [`Translator::load`] (STUB S-DESK-07).
+/// itu nilai asli. Bahasa selain `en` sudah D-4 di [`Translator::load`] (registri S-DESK-07).
 fn tr_value(tr: &Translator, v: &Value) -> Json {
     if let Some(s) = as_str(v) {
         return Json::String(tr.tr(s));
@@ -2281,7 +2281,7 @@ mod tests {
         assert_eq!(ctx.db.after_commit_queue().pending_len(), 2);
         assert!(ctx.flags.commit);
 
-        // `_()` label bahasa selain `en`: D-4 (STUB S-DESK-07, terjemahan M7).
+        // `_()` label bahasa selain `en`: D-4 (registri S-DESK-07, terjemahan M7).
         ctx.lang = "id".to_owned();
         let e = chart_get(
             &mut ctx,
