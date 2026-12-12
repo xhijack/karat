@@ -12,7 +12,12 @@ menjalankannya).
 
 ## 1. Syarat lanjut G2
 
-STATUS_SYARAT
+| Syarat (plan 3.3) | Hasil |
+| --- | --- |
+| `KARAT_MILESTONE=M3 scripts/ci.sh full` lulus | **Lulus pada percobaan pertama**, `23909e3`, stempel `20261212T061211Z`, "ci: LULUS untuk 23909e3" (bagian 3.5). Aturan ulang K-G1-4 tidak dipakai. Commit sesudahnya hanya dokumen dan spec E2E (`c3e1f1c`, `b1f32ec`, handoff) |
+| S-BOOT-01..13 hilang dari `docs/stubs.md` dan kode | **Ya.** Dihapus S6b `7ac5474`. Sisa teks hanya literal uji parser `karat-cli/tests/stub_registry.rs` (`stub_ids("// STUB S-BOOT-11, S-BOOT-12")`) dan satu komentar sejarah `karat-desk/tests/boot_db.rs:402`; komentar basi lain dibersihkan `27b543c` |
+| `write/api/csrf_user_desk` lulus | **Ya**, `LULUS` di `difftest:self-check` dan `difftest:oracle-vs-karat` CI `20261212T061211Z` (skenario berlabel M4, dijalankan dalam mode laporan) |
+| Tidak ada hasil berbeda antar-ulangan yang belum punya pemilik | **Ya.** Skenario M4 `--self-check --repeat 3` berpemulihan: percobaan pertama 277/282 (lima kegagalan dari dua sebab harness, diperbaiki `4c04f49`, pemilik G2), ulangan di HEAD **282/282**. Spec @M4 `--repeat-each=3`: oracle 30/30 (dua run), Karat 24/30 dengan enam kegagalan yang sama di setiap ulangan (dua spec, sebab tunggal hook izin File, pemilik S11). Bagian 3.3 |
 
 Pemeriksaan awal (langkah 0–1), agen lanjutan:
 
@@ -44,10 +49,10 @@ Semua lewat `scripts/commit-own.sh -s G2` (baris `G2 *` di `owners.tsv`).
 | `980ac67` | K-G2-1..9 di `decisions.md`, DEV-41, S-BOOT-27..30 di ADR 0003, simpan System Settings ke M5 di S-DOC-12 |
 | `23909e3` | `interfaces.md` dicocokkan dengan HEAD gelombang 2 (bagian 12 baru) |
 | `c3e1f1c` | Status review G1 B-9/D-3/A-5 di `review-g1.md` |
-| (commit ini) | `docs/m4/handoff-wave2.md` |
-
-Sesudah draf handoff: `b1f32ec` (K-G2-2: `www-user-limited.spec.ts` menutup sesi login kedua di `afterEach`;
-temuan gerbang flake, bagian 3.3).
+| `a5988ff` | Draf `docs/m4/handoff-wave2.md` |
+| `b1f32ec` | K-G2-2: `www-user-limited.spec.ts` menutup sesi login kedua di `afterEach` (temuan gerbang flake, bagian 3.3) |
+| `5c39166` | `handoff-wave2.md`: hasil CI penuh, kerangka berjalan, proyeksi waktu CI |
+| (commit ini) | `handoff-wave2.md` final: gerbang flake, langkah akhir M4-D4 (a), pembersihan |
 
 ## 3. Jendela G2 (`G2-wave2`)
 
@@ -78,7 +83,36 @@ opsional, argumen hilang dijawab D-4 S-AUTH-15 dengan log `Karat M1:`, uji unit)
 
 ### 3.3 Gerbang flake (langkah 2c, M4-D3)
 
-GERBANG_FLAKE
+Skenario M4 (94 skenario berlabel M4, `DIFFTEST_RESTORE=all scripts/difftest.sh --self-check --repeat 3`):
+
+| Run | HEAD | Hasil | Durasi |
+| --- | --- | --- | --- |
+| 1 (percobaan pertama) | `1c66a4b` | 277/282 lulus; 5 gagal | 13 menit 56 detik |
+| 2 (sesudah perbaikan, hanya `write/linked/` dan `write/file/`) | `4c04f49` (WIP) | 57/57 | 3 menit 10 detik |
+| 3 (agen lanjutan, semua 94) | `c3e1f1c` | **282/282 lulus, 2.733 PASS, 0 FAIL, 0 DEV** | 14 menit 24 detik |
+
+Dua sebab kegagalan run 1, keduanya di harness (tidak ada perbandingan yang dilonggarkan), diperbaiki G2 `4c04f49`:
+
+1. Reset `isolation: reset` (`runner.rs:reset_side`) menunggu antrean RQ oracle idle paling lama 5 detik (batas settle
+   dbdiff). Self-check `write/linked/cancel_all_hash` meninggalkan ±20 job `delete_dynamic_links`, sehingga reset
+   `write/linked/cancel_all_submittable` sesudahnya gagal "belum idle" di ketiga ulangan. Kini
+   `Options::reset_jobs_settle` 60 detik; uji `isolation_reset_waits_reset_jobs_settle`.
+2. Nama File `generate_hash(10)` heksadesimal yang kebetulan seluruhnya angka (±0,9% per File) dibandingkan literal
+   (`write/file/upload_limited_private#3`, `write/file/zip_unzip#4`; juga P3 handoff-s13 dan isu handoff-s10).
+   `normalize.rs:file_name_pair` memasangkan nilai utuh key `name` 10 hex berhuruf dengan 10 angka; uji negatif
+   `nama_file_generate_hash_negatif` dan regresi `regresi_g2_nama_file_generate_hash_seluruhnya_angka`.
+
+Spec @M4 (`--project=www --project=desk --grep @M4 --repeat-each=3`; 10 tes × 3):
+
+| Target | Run | Hasil |
+| --- | --- | --- |
+| oracle (`scripts/e2e-oracle-local.sh`) | percobaan pertama | 30/30, penjaga counter tidak bergeser |
+| oracle | agen lanjutan, sesudah K-G2-2 | 30/30, penjaga counter tidak bergeser; 3 sesi `user_limited` tertinggal → `b1f32ec` (bagian 4) |
+| Karat (`scripts/e2e-karat.sh`, `karat_m4g2`, 18520/18521, `KARAT_MILESTONE=M4`) | percobaan pertama | terputus di tengah (agen mati); `desk-user-perm` gagal karena ace-builds 404 (K-G2-3) |
+| Karat | agen lanjutan, sesudah K-G2-3 | 24/30; gagal 3/3 `desk-attach.spec.ts` dan 3/3 `desk-user-limited.spec.ts` e–h, keduanya `upload_file` user_limited 501 (H9: 6 baris `Karat M1: hook has_permission frappe.core.doctype.file.file.has_permission`). `desk-user-perm` kini 3/3 |
+
+Tidak ada hasil yang berbeda antar-ulangan di run terakhir mana pun. Kegagalan Karat yang konsisten bukan flake;
+pemiliknya **S11** (hook izin File, PQC File, rute `/private/files`).
 
 ### 3.4 Kerangka berjalan (langkah 2d)
 
@@ -130,7 +164,18 @@ keduanya.
 
 ### 3.6 Langkah akhir M4-D4 (a) (langkah 2g)
 
-AKHIR
+Dijalankan G2 sesudah semua run oracle, di jendela yang sama, 07:12–07:15Z:
+
+- `restore_oracle` (DB dari `fixtures/snapshot.sql.gz` dan 6 berkas dari `fixtures/files.tar`) 31 detik;
+- `fixtures/verify-v4.sql`: 92 cek, **`JUMLAH BEDA 0`**;
+- `karat-difftest counters` oracle = `karat_pristine` = rekaman sebelum jendela (18 entri): `tabSeries` `''` 12,
+  `KT-` 2, `KT-SER-2026-` 3, `KTS-` 7; DNR `kt-rule-naming` dan ketujuh `kt4-dnr-*` 0; Dashboard Settings 0;
+  Notification Settings `user_nosettings` 0; `MAX(Dashboard Chart.last_synced_on)` `2026-03-06 12:38:48.424157`;
+  sequence `kt_autoinc_id_seq` 3, `flow_knowledge_chunk_id_seq` 1, `web_form_list_column_id_seq` 1;
+- `verify_files oracle`: cocok; `files_manifest oracle | sha256sum` = sha256 `fixtures/files-v4.sha256`
+  (`dd91a9f7…`); `tabSessions` 0 baris;
+- `oracle_window_end` rc 0, 07:15:18Z (penahan pid 4168227 berhenti sendiri setelah berkas `.hold` dihapus; token
+  diambil alih lewat `oracle_window_token`, pid tidak dimatikan dari luar).
 
 ## 4. Perbaikan integrasi G2 dan keputusan K-G2
 
@@ -144,7 +189,7 @@ AKHIR
 | K-G2-6 | Daftar 37 langkah realtime tanpa asersi per sisi di bagian 8 butir 1 (untuk S15) |
 | K-G2-7 | `write/file/settings_reset` ditunda ke M5; respons D-4 "simpan System Settings (controller Python)" (`guard.rs`) dicatat eksplisit di kolom "Dihapus di" S-DOC-12 ber-milestone M5 |
 | K-G2-8 | `active_sessions`/My Settings (G5, S-DOC-16) dibawa ke laporan Gate 2 (S18) |
-| K-G2-9 | REDIS_SECRET |
+| K-G2-9 | Kunci mentah `socketio_auth_secret` di Redis Karat 6320 ada (dibuat ulang oleh run Karat sesudah percobaan pertama); G2 menghapusnya dengan `DEL` saja di akhir (07:16Z, sesudah semua proses Karat berhenti). `flush_karat_redis <db>` tidak menanganinya dan **tidak perlu**: kunci itu global untuk semua site yang memakai `redis_queue` 6320 (sama dengan upstream satu bench), dibuat ulang saat dibutuhkan oleh `methods.rs:get_socketio_secret`, dan server Socket.IO Karat tidak menyimpannya (lookup identitas in-process, `server.rs`). Menghapusnya per DB malah bisa mengganti rahasia di tengah run agen lain. Bila S15/harness ingin kebersihan, cukup `DEL` di pembersihan gerbang |
 
 Perbaikan integrasi lain: rujukan basi stub di berkas tahap lain (`27b543c`), dan sisa perilaku S-DOC-09 yang belum
 punya baris (`delete_bulk` tidak menerbitkan `progress` dan msgprint `realtime=True`) dicatat sebagai bagian diam
@@ -327,7 +372,10 @@ Usulan untuk ORCH (M4-D3 memberi keputusan ke orchestrator bila proyeksi G2 > 35
 10. **Catatan reviewer G1 bagian 6** (tanpa temuan) tetap untuk daftar periksa review gelombang 2: uji commit DB gagal
     dan `FsUndo::Move` lintas filesystem, `difftest_bin` di `finalize_oracle` dalam konteks `||`, `LogTail` per
     skenario, `files-v4.sha256` tanpa symlink, dan lainnya ([review-g1.md](review-g1.md) bagian 6).
-ISU_LAIN
+11. **Disk**: `/` sisa 11 GB (di atas batas laporan 8 GB, tetapi di bawah 15 GB anjuran build), `/home` 82 GB.
+    `prune-target.sh` tidak dijalankan agen lanjutan (percobaan pertama sudah memangkas di awal).
+12. **`e2e/test-results`** berisi artefak dua spec Karat yang gagal dari tahap `e2e-karat` CI (gitignored, ditimpa run
+    berikut).
 
 ## 9. Untuk gelombang 3 (S9, S11, S14, S15, S17)
 
@@ -371,4 +419,14 @@ bench realtime jangan berbagi prefix DB dengan agen lain.
 
 ## 10. Lingkungan dan pembersihan
 
-PEMBERSIHAN
+- Proses: tidak ada `karat serve` atau Playwright yang tersisa (kedua proses e2e-karat 18520/18521 dimatikan skrip).
+- DB `karat_m4g2` dan `karat_m4g2_pristine` di-DROP, user `karat_m4g2` di-DROP; `var/sites-karat_m4g2` dihapus.
+  Tidak ada DB/sites `karat_m4s*`, `karat_m4r*`, atau `karat_m4g1f` sisa gelombang 2 (sudah dibersihkan tahapnya;
+  `var/sites-karat_m4s05` sudah tidak ada saat agen lanjutan mulai). `karat_dev`, `karat_difftest`, `karat_citest`,
+  `karat_pristine` tidak disentuh selain oleh CI.
+- Redis Karat: 52 kunci `karat_m4g2|*` dihapus; tidak ada kunci `karat_m4*` lain; `socketio_auth_secret` di-`DEL`
+  (K-G2-9).
+- Oracle: dipulihkan ke snapshot v4 (bagian 3.6), 0 sesi; jendela ditutup.
+- MariaDB `Max_used_connections` 51 (< 120; `max_connections` 151).
+- Scratch: artefak Playwright, salinan biner, dan cadangan `normalize.rs` dihapus; log G2 (±1 MB) tetap di
+  `/tmp/claude-1001/s/655688306844/scratchpad/m4-gate2/`.
