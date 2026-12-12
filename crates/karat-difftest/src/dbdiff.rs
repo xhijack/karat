@@ -31,7 +31,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::Row;
 use sqlx::mysql::{MySqlConnectOptions, MySqlConnection};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 /// Path aturan dbdiff relatif terhadap direktori skenario (bukan skenario: dilewati pemuat skenario).
@@ -746,11 +746,12 @@ pub async fn full_side_norms(
 }
 
 /// Bandingkan dua DB utuh: checksum semua tabel, lalu isi tabel yang berbeda (aturan `cfg`, batas pergeseran
-/// timestamp `tol` detik).
+/// timestamp `tol` detik). Semua tabel yang berbeda dibaca dulu, supaya bukti nama hash lintas tabel
+/// ([`full_hash_evidence`]) terkumpul sebelum tabel pertama dinormalisasi ([`full_tables`]).
 pub async fn full(
     conns: [&mut MySqlConnection; 2],
     cfg: &Config,
-    mut norms: [SideNorm; 2],
+    norms: [SideNorm; 2],
     key: Option<&str>,
     labels: Labels<'_>,
     tol: f64,
@@ -762,6 +763,7 @@ pub async fn full(
         tables: sa.tables.len().max(sb.tables.len()),
         ..FullReport::default()
     };
+    let mut tables = Vec::new();
     for t in sa.changed(&sb) {
         if cfg.excluded(&t) {
             rep.excluded.push(t);
@@ -781,9 +783,35 @@ pub async fn full(
                 .push(format!("dbdiff[{t}]: tabel hanya ada di {}", labels.a));
             continue;
         };
+        tables.push((t, [ra, rb]));
+    }
+    full_tables(&tables, cfg, norms, key, labels, tol, &mut rep)?;
+    Ok(rep)
+}
+
+/// Bagian dbdiff penuh tanpa DB: bukti nama hash lintas tabel dari semua `tables` (pasangan baris sisi A dan B tabel
+/// yang checksum-nya berbeda) dipasang ke `norms`, lalu tiap tabel dibandingkan ([`full_table`]) dan hasilnya
+/// ditambahkan ke `rep`. Urutan `tables` tidak memengaruhi bukti (K-G1-4).
+pub fn full_tables(
+    tables: &[(String, [Vec<DumpRow>; 2])],
+    cfg: &Config,
+    mut norms: [SideNorm; 2],
+    key: Option<&str>,
+    labels: Labels<'_>,
+    tol: f64,
+    rep: &mut FullReport,
+) -> Result<(), DbError> {
+    let pairs: Vec<[&[DumpRow]; 2]> = tables
+        .iter()
+        .map(|(_, [a, b])| [a.as_slice(), b.as_slice()])
+        .collect();
+    let [ea, eb] = full_hash_evidence(&pairs);
+    norms[0].add_hash_evidence(ea);
+    norms[1].add_hash_evidence(eb);
+    for (t, [ra, rb]) in tables {
         let d = full_table(
-            &t,
-            [&ra, &rb],
+            t,
+            [ra, rb],
             cfg,
             &mut norms,
             key,
@@ -796,7 +824,84 @@ pub async fn full(
             rep.lines.extend(d);
         }
     }
-    Ok(rep)
+    Ok(())
+}
+
+/// Kolom yang memuat nama dokumen di tabel bawaan Frappe: `name`, `parent` (baris anak), dan kolom rujukan nama
+/// (`tabDeleted Document.deleted_name`, `reference_name` Comment/Communication/Activity Log/View Log/ToDo,
+/// `tabVersion.docname`, `tabNotification Log.document_name`, `tabFile.attached_to_name`, `tabDocShare.share_name`,
+/// `tabDynamic Link.link_name`, `timeline_name`). Kolom teks lain (`fieldname`, `subject`, `defkey`, `field`) tidak
+/// pernah menjadi bukti, walau isinya kata 10 huruf `a-v` (B-6: `references`, `parameters`, `dashboards`).
+const NAME_COLUMNS: &[&str] = &[
+    "name",
+    "parent",
+    "deleted_name",
+    "reference_name",
+    "docname",
+    "document_name",
+    "attached_to_name",
+    "share_name",
+    "link_name",
+    "timeline_name",
+];
+
+/// Bukti nama hash lintas tabel untuk dbdiff penuh (K-G1-4; temuan G1-INT-1, saran B-6 review G1).
+///
+/// Masalahnya: nama `make_autoname("hash")` tanpa angka (±2,4% nama, `normalize::paired_hashes`) hanya dikenali
+/// dengan bukti, dan dbdiff penuh tidak punya jendela request. Nama dokumen yang dihapus hanya muncul utuh di
+/// `tabDeleted Document.deleted_name`, sedangkan `tabComment.subject` (`delete_doc.py: insert_feed`, `"{doctype}
+/// {name}"`) memuatnya di dalam teks. `HashRule::of` hanya melihat tabel yang sedang dibandingkan, jadi token itu tetap
+/// literal dan dbdiff gagal palsu (run CI G1 `20261211T131807Z`).
+///
+/// Bukti per sisi dipersempit supaya kata biasa tidak ikut (B-6):
+/// - hanya nilai utuh kolom nama ([`NAME_COLUMNS`]) yang berbentuk nama 10 karakter dan memuat huruf
+///   (`normalize::is_hash_like`; angka 10 digit tetap literal);
+/// - hanya dari baris baru sisi itu, yaitu baris yang tidak ada persis sama di sisi lain (kedua DB dimulai dari
+///   snapshot yang sama, jadi baris pristine yang tidak berubah sama di kedua sisi);
+/// - dikurangi token yang muncul literal (kata `[0-9A-Za-z_]+`) di mana pun di dump sisi lain, termasuk kolom
+///   bukan nama. Nama pristine yang masih ada di sisi lain, fieldname skema, dan nama yang dibuat sama di kedua sisi
+///   (mis. Workspace bernama tetap) gugur di sini. Pengganti "dikurangi token pristine": dbdiff penuh tidak membaca DB
+///   pristine; baris pristine yang hanya terhapus di satu sisi tetap terlihat sebagai beda jumlah baris.
+///
+/// Bukti hanya membuat token itu dikenali sebagai hash di sisinya ([`SideNorm::add_hash_evidence`]); pasangan dua
+/// token tetap harus sejajar dan masing-masing berbukti di sisinya sendiri, sehingga kata yang hanya ada di satu sisi
+/// tetap literal dan bedanya terlihat.
+pub fn full_hash_evidence(tables: &[[&[DumpRow]; 2]]) -> [BTreeSet<String>; 2] {
+    let mut literal: [HashSet<String>; 2] = [HashSet::new(), HashSet::new()];
+    for pair in tables {
+        for (side, rows) in pair.iter().enumerate() {
+            for row in rows.iter() {
+                for v in row.values.values() {
+                    if let Value::String(s) = v {
+                        literal[side].extend(
+                            s.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                                .filter(|w| w.len() == 10)
+                                .map(str::to_owned),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    let mut out: [BTreeSet<String>; 2] = [BTreeSet::new(), BTreeSet::new()];
+    for pair in tables {
+        for side in 0..2 {
+            let other = 1 - side;
+            let fresh = TableDelta::between(pair[other].to_vec(), pair[side].to_vec()).added;
+            for row in &fresh {
+                for col in NAME_COLUMNS {
+                    if let Some(Value::String(s)) = row.values.get(*col)
+                        && s.len() == 10
+                        && crate::normalize::is_hash_like(s)
+                        && !literal[other].contains(s.as_str())
+                    {
+                        out[side].insert(s.clone());
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Isi satu tabel dbdiff penuh kedua sisi: aturan `cfg` (termasuk [`TableRule::full`]), lalu token berpasangan dan cek
@@ -1371,6 +1476,287 @@ tables:
             "{d:?}"
         );
         assert!(run("2026-12-07 11:39:21", "2026-12-07 11:39:23").is_empty());
+    }
+
+    // --- K-G1-4: bukti nama hash lintas tabel dbdiff penuh (gaya K29) -------------------------------------------
+
+    /// Baris Comment `Deleted` (`delete_doc.py: insert_feed`): nama dokumen terhapus hanya di dalam `subject`.
+    fn deleted_comment(name: &str, subject: &str) -> DumpRow {
+        row(&[
+            ("name", Some(name)),
+            ("creation", Some("2026-12-11 13:20:00.000001")),
+            ("comment_type", Some("Deleted")),
+            ("reference_doctype", Some("KT Owned")),
+            ("subject", Some(subject)),
+        ])
+    }
+
+    /// Baris `tabDeleted Document` (`delete_doc.py: add_to_deleted_document`): `deleted_name` = nama utuh.
+    fn deleted_document(name: &str, deleted: &str) -> DumpRow {
+        let data = format!(r#"{{"doctype": "KT Owned", "name": "{deleted}"}}"#);
+        row(&[
+            ("name", Some(name)),
+            ("creation", Some("2026-12-11 13:20:00.000002")),
+            ("deleted_name", Some(deleted)),
+            ("deleted_doctype", Some("KT Owned")),
+            ("data", Some(&data)),
+        ])
+    }
+
+    /// Baris `tabDocField` skema (sama di kedua sisi kecuali `extra`).
+    fn docfields(extra: &str) -> Vec<DumpRow> {
+        let f = |name: &str, fieldname: &str| {
+            row(&[
+                ("name", Some(name)),
+                ("creation", Some("2026-01-01 00:00:00")),
+                ("parent", Some("KT Validate")),
+                ("fieldname", Some(fieldname)),
+            ])
+        };
+        vec![
+            f("0ab1cd2ef3", "references"),
+            f("0ab1cd2ef4", "parameters"),
+            f("0ab1cd2ef5", "navigation"),
+            f(extra, "kt_extra"),
+        ]
+    }
+
+    /// dbdiff penuh tanpa DB (bukti lintas tabel + [`full_table`] per tabel, urutan `tables` dipertahankan).
+    fn full_run(tables: Vec<(&str, Vec<DumpRow>, Vec<DumpRow>)>) -> FullReport {
+        let tables: Vec<(String, [Vec<DumpRow>; 2])> = tables
+            .into_iter()
+            .map(|(t, a, b)| (t.to_owned(), [a, b]))
+            .collect();
+        let mut rep = FullReport::default();
+        full_tables(
+            &tables,
+            &Config::default(),
+            [SideNorm::default(), SideNorm::default()],
+            None,
+            labels(),
+            crate::runner::DEFAULT_TS_TOLERANCE as f64,
+            &mut rep,
+        )
+        .unwrap();
+        rep
+    }
+
+    /// (b) Kegagalan CI G1 `20261211T131807Z`: dua nama tanpa angka yang hanya muncul di `tabComment.subject` dikenali
+    /// lewat `tabDeleted Document.deleted_name`, juga bila `tabComment` diproses lebih dulu. Tanpa bukti lintas tabel
+    /// (`full_table` saja) beda palsunya muncul.
+    #[test]
+    fn full_dbdiff_cross_table_evidence_pairs_deleted_names() {
+        let comments = |n: &str, d: &str| vec![deleted_comment(n, &format!("KT Owned {d}"))];
+        let deleted = |n: &str, d: &str| vec![deleted_document(n, d)];
+        let comment_first = vec![
+            (
+                "tabComment",
+                comments("0c1d2e3f4g", "mrihimbndg"),
+                comments("0c1d2e3f5h", "mrihfidtaj"),
+            ),
+            (
+                "tabDeleted Document",
+                deleted("1a2b3c4d5e", "mrihimbndg"),
+                deleted("1a2b3c4d6f", "mrihfidtaj"),
+            ),
+        ];
+        let mut deleted_first = comment_first.clone();
+        deleted_first.reverse();
+        for tables in [comment_first.clone(), deleted_first] {
+            let rep = full_run(tables);
+            assert!(rep.ok(), "{:?}", rep.lines);
+        }
+        let mut norms = [SideNorm::default(), SideNorm::default()];
+        let mut notes = Vec::new();
+        let (_, a, b) = &comment_first[0];
+        let lone = full_table(
+            "tabComment",
+            [a, b],
+            &Config::default(),
+            &mut norms,
+            None,
+            labels(),
+            &mut notes,
+            crate::runner::DEFAULT_TS_TOLERANCE as f64,
+        )
+        .unwrap();
+        assert!(
+            lone.iter().any(|l| l.contains("mrihimbndg")),
+            "tanpa bukti lintas tabel: {lone:?}"
+        );
+    }
+
+    /// (a) Kata skema 10 huruf `a-v` (fieldname `references`/`parameters` di `tabDocField` kedua sisi) bukan bukti:
+    /// "Missing references" vs "Missing parameters" tetap beda, juga bila kata itu menjadi nama baris baru di satu sisi
+    /// (literal di sisi lain).
+    #[test]
+    fn full_dbdiff_schema_words_are_not_evidence() {
+        let missing = |n: &str, w: &str| vec![deleted_comment(n, &format!("Missing {w}"))];
+        let rep = full_run(vec![
+            (
+                "tabComment",
+                missing("0c1d2e3f4g", "references"),
+                missing("0c1d2e3f5h", "parameters"),
+            ),
+            (
+                "tabDocField",
+                docfields("0ab1cd2ef6"),
+                docfields("0ab1cd2ef7"),
+            ),
+        ]);
+        assert!(
+            rep.differing.iter().any(|t| t == "tabComment"),
+            "{:?}",
+            rep.lines
+        );
+        assert!(
+            rep.lines
+                .iter()
+                .any(|l| l.contains("Missing references") && l.contains("Missing parameters")),
+            "{:?}",
+            rep.lines
+        );
+        // Kata itu menjadi nama utuh baris baru di satu sisi: tetap literal di sisi lain, jadi bukan bukti.
+        let renamed = |n: &str| {
+            vec![row(&[
+                ("name", Some(n)),
+                ("creation", Some("2026-12-11 13:20:00.000003")),
+                ("parent", Some(n)),
+            ])]
+        };
+        let rep = full_run(vec![
+            (
+                "tabComment",
+                missing("0c1d2e3f4g", "references"),
+                missing("0c1d2e3f5h", "parameters"),
+            ),
+            (
+                "tabDocField",
+                docfields("0ab1cd2ef6"),
+                docfields("0ab1cd2ef7"),
+            ),
+            (
+                "tabKT V4 Misc",
+                renamed("references"),
+                renamed("parameters"),
+            ),
+        ]);
+        assert!(
+            rep.lines
+                .iter()
+                .any(|l| l.contains("Missing references") && l.contains("Missing parameters")),
+            "{:?}",
+            rep.lines
+        );
+        let pairs: Vec<[&[DumpRow]; 2]> = Vec::new();
+        assert_eq!(
+            full_hash_evidence(&pairs),
+            [BTreeSet::new(), BTreeSet::new()]
+        );
+    }
+
+    /// (c) Nama baru hanya di satu sisi, sisi lain punya kata kamus 10 huruf di posisi yang sama (nilai utuh di tabel
+    /// lain, tetapi bukan kolom nama baris baru): bedanya tetap terlihat.
+    #[test]
+    fn full_dbdiff_one_sided_evidence_keeps_dictionary_word() {
+        let rep = full_run(vec![
+            (
+                "tabComment",
+                vec![deleted_comment("0c1d2e3f4g", "KT Owned mrihimbndg")],
+                vec![deleted_comment("0c1d2e3f5h", "KT Owned navigation")],
+            ),
+            (
+                "tabDeleted Document",
+                vec![deleted_document("1a2b3c4d5e", "mrihimbndg")],
+                vec![deleted_document("1a2b3c4d6f", "k4m5n6p7q8")],
+            ),
+            (
+                "tabDocField",
+                docfields("0ab1cd2ef6"),
+                docfields("0ab1cd2ef7"),
+            ),
+        ]);
+        assert!(
+            rep.lines
+                .iter()
+                .any(|l| l.starts_with("dbdiff[tabComment]") && l.contains("navigation")),
+            "{:?}",
+            rep.lines
+        );
+    }
+
+    /// (d) Angka 10 digit di kolom nama baris baru bukan bukti: tetap literal, bedanya terlihat.
+    #[test]
+    fn full_dbdiff_ten_digit_numbers_stay_literal() {
+        let tables = vec![
+            (
+                "tabComment",
+                vec![deleted_comment("0c1d2e3f4g", "KT Owned 1765400000")],
+                vec![deleted_comment("0c1d2e3f5h", "KT Owned 1765400001")],
+            ),
+            (
+                "tabDeleted Document",
+                vec![deleted_document("1a2b3c4d5e", "1765400000")],
+                vec![deleted_document("1a2b3c4d6f", "1765400001")],
+            ),
+        ];
+        let rep = full_run(tables.clone());
+        assert!(
+            rep.lines
+                .iter()
+                .any(|l| l.starts_with("dbdiff[tabComment]") && l.contains("1765400000")),
+            "{:?}",
+            rep.lines
+        );
+        let pairs: Vec<[&[DumpRow]; 2]> = tables
+            .iter()
+            .map(|(_, a, b)| [a.as_slice(), b.as_slice()])
+            .collect();
+        let [ea, eb] = full_hash_evidence(&pairs);
+        assert!(
+            ea.iter()
+                .chain(&eb)
+                .all(|t| t.bytes().any(|c| c.is_ascii_lowercase())),
+            "{ea:?} {eb:?}"
+        );
+        assert!(!ea.contains("1765400000") && !eb.contains("1765400001"));
+    }
+
+    /// Bukti hanya dari kolom nama baris baru, dikurangi token literal sisi lain.
+    #[test]
+    fn full_hash_evidence_narrows_to_fresh_name_columns() {
+        let shared = row(&[
+            ("name", Some("kvjdeghbac")),
+            ("creation", Some("2026-01-01 00:00:00")),
+        ]);
+        let a = vec![
+            shared.clone(),
+            deleted_document("1a2b3c4d5e", "mrihimbndg"),
+            row(&[
+                ("name", Some("0b0b0b0b0b")),
+                ("subject", Some("lonelyword")),
+            ]),
+        ];
+        let b = vec![
+            shared,
+            deleted_document("1a2b3c4d6f", "mrihfidtaj"),
+            row(&[
+                ("name", Some("0b0b0b0b0c")),
+                ("subject", Some("mrihimbndg plus")),
+            ]),
+        ];
+        let [ea, eb] = full_hash_evidence(&[[a.as_slice(), b.as_slice()]]);
+        // `mrihimbndg` muncul literal di sisi B (subject), jadi bukan bukti di A; `kvjdeghbac` baris yang sama di kedua
+        // sisi; `lonelyword` bukan kolom nama.
+        assert!(
+            !ea.contains("mrihimbndg") && !ea.contains("kvjdeghbac") && !ea.contains("lonelyword"),
+            "{ea:?}"
+        );
+        assert!(eb.contains("mrihfidtaj"), "{eb:?}");
+        assert!(
+            ea.contains("1a2b3c4d5e") && ea.contains("0b0b0b0b0b"),
+            "{ea:?}"
+        );
     }
 
     #[test]

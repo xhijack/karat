@@ -380,6 +380,15 @@ Tiga tahap, sama untuk respons dan dump tabel:
         skenario tidak memakai jendela; self-check berurutan memutar ulang jendela rekaman.
      5. Aturan lama tetap berlaku: token tanpa angka dipasangkan dengan hash berangka-berhuruf di posisi yang sama
         di sisi lain (tanpa syarat waktu).
+     6. Khusus dbdiff penuh (K-G1-4, G1-INT-1; `dbdiff.rs: full_hash_evidence`): sebelum tabel pertama
+        dinormalisasi, tiap sisi mengumpulkan bukti dari semua tabel yang checksum-nya berbeda. Bukti = nilai utuh
+        kolom nama (`name`, `parent`, `deleted_name`, `reference_name`, `docname`, `document_name`,
+        `attached_to_name`, `share_name`, `link_name`, `timeline_name`) yang berbentuk nama 10 karakter dan memuat
+        huruf, hanya dari baris yang tidak ada persis sama di sisi lain, dikurangi token yang muncul literal di mana
+        pun di dump sisi lain. Dengan begitu `tabDeleted Document.deleted_name` menjadi bukti untuk nama yang sama di
+        `tabComment.subject` (`delete_doc.py: insert_feed`), apa pun urutan tabelnya. Fieldname skema (`references`,
+        `parameters`), `tabSingles.field`, dan `defkey` tidak pernah menjadi bukti; angka 10 digit tetap literal.
+        Uji negatif: `dbdiff.rs` `full_dbdiff_*` dan `full_hash_evidence_narrows_to_fresh_name_columns`.
 
      Yang tetap dibandingkan literal:
      - Dua angka 10 digit di posisi yang sama (epoch detik, `_version_number`, counter, `(3000000000)`) tidak

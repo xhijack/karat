@@ -287,6 +287,8 @@ struct HashRule<'a> {
     whole: HashSet<String>,
     /// Hash yang sudah dipetakan di langkah sebelumnya.
     known: &'a IndexMap<String, String>,
+    /// Bukti lintas tabel dbdiff penuh ([`SideNorm::add_hash_evidence`], K-G1-4); kosong di tempat lain.
+    evidence: &'a HashSet<String>,
     /// Jendela request langkah ini di sisi ini (bukti awalan waktu, hanya dipakai [`paired_hashes`]).
     window: Option<ReqWindow>,
 }
@@ -299,13 +301,17 @@ impl<'a> HashRule<'a> {
         Self {
             whole,
             known: &side.hashes,
+            evidence: &side.evidence,
             window: side.window,
         }
     }
 
     fn is_hash(&self, w: &str) -> bool {
         is_hash_like_embedded(w)
-            || (is_hash_shape(w) && (self.whole.contains(w) || self.known.contains_key(w)))
+            || (is_hash_shape(w)
+                && (self.whole.contains(w)
+                    || self.known.contains_key(w)
+                    || self.evidence.contains(w)))
     }
 
     /// Nama 10 karakter yang awalan waktunya cocok dengan jendela request sisi ini.
@@ -387,6 +393,9 @@ pub struct SideNorm {
     /// Jendela request langkah yang sedang dibandingkan (bukti awalan waktu nama hash, [`ReqWindow`]). Dipasang runner
     /// untuk respons dan `db_check` langkah itu, lalu dilepas; `None` = tanpa bukti waktu.
     window: Option<ReqWindow>,
+    /// Nama hash yang dibuktikan dari luar dokumen yang dibandingkan: hanya dbdiff penuh
+    /// (`dbdiff::full_hash_evidence`, K-G1-4), yaitu nama 10 karakter berhuruf di kolom nama baris baru sisi ini.
+    evidence: HashSet<String>,
 }
 
 impl SideNorm {
@@ -400,6 +409,16 @@ impl SideNorm {
     /// Pasang (atau lepas dengan `None`) jendela request langkah yang sedang dibandingkan.
     pub fn set_window(&mut self, window: Option<ReqWindow>) {
         self.window = window;
+    }
+
+    /// Tambahkan bukti nama hash lintas tabel (K-G1-4, dbdiff penuh). Hanya token berbentuk nama 10 karakter yang
+    /// memuat huruf ([`is_hash_like`]) yang diterima, supaya angka 10 digit (epoch, `_version_number`) tetap literal.
+    pub fn add_hash_evidence<I: IntoIterator<Item = String>>(&mut self, tokens: I) {
+        self.evidence.extend(
+            tokens
+                .into_iter()
+                .filter(|t| t.len() == 10 && is_hash_like(t)),
+        );
     }
 
     /// Daftarkan nilai rahasia (sid, CSRF). `Guest` dan string kosong bukan rahasia.
