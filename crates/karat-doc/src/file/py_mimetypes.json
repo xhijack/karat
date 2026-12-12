@@ -1,0 +1,5855 @@
+{
+"python": "3.14.8",
+"knownfiles": [
+"/etc/mime.types"
+],
+"suffix_map": {
+".svgz": ".svg.gz",
+".tgz": ".tar.gz",
+".taz": ".tar.gz",
+".tz": ".tar.gz",
+".tbz2": ".tar.bz2",
+".txz": ".tar.xz"
+},
+"encodings_map": {
+".gz": "gzip",
+".Z": "compress",
+".bz2": "bzip2",
+".xz": "xz",
+".br": "br"
+},
+"types_map": {
+".js": "text/javascript",
+".mjs": "text/javascript",
+".epub": "application/epub+zip",
+".gz": "application/gzip",
+".json": "application/json",
+".webmanifest": "application/manifest+json",
+".doc": "application/msword",
+".dot": "text/vnd.graphviz",
+".wiz": "application/msword",
+".nq": "application/n-quads",
+".nt": "application/n-triples",
+".bin": "application/octet-stream",
+".a": "text/vnd.a",
+".dll": "application/x-msdos-program",
+".exe": "application/x-msdos-program",
+".o": "application/x-object",
+".obj": "model/obj",
+".so": "application/octet-stream",
+".oda": "application/ODA",
+".ogx": "application/ogg",
+".pdf": "application/pdf",
+".p7c": "application/pkcs7-mime",
+".ps": "application/postscript",
+".ai": "application/postscript",
+".eps": "application/postscript",
+".trig": "application/trig",
+".m3u": "audio/mpegurl",
+".m3u8": "application/vnd.apple.mpegurl",
+".xls": "application/vnd.ms-excel",
+".xlb": "application/vnd.ms-excel",
+".eot": "application/vnd.ms-fontobject",
+".ppt": "application/vnd.ms-powerpoint",
+".pot": "text/plain",
+".ppa": "application/vnd.ms-powerpoint",
+".pps": "application/vnd.ms-powerpoint",
+".pwz": "application/vnd.ms-powerpoint",
+".odg": "application/vnd.oasis.opendocument.graphics",
+".odp": "application/vnd.oasis.opendocument.presentation",
+".ods": "application/vnd.oasis.opendocument.spreadsheet",
+".odt": "application/vnd.oasis.opendocument.text",
+".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+".rar": "application/vnd.rar",
+".wasm": "application/wasm",
+".7z": "application/x-7z-compressed",
+".bcpio": "application/x-bcpio",
+".cpio": "application/x-cpio",
+".csh": "text/x-csh",
+".deb": "application/vnd.debian.binary-package",
+".dvi": "application/x-dvi",
+".gtar": "application/x-gtar",
+".hdf": "application/x-hdf",
+".h5": "application/x-hdf5",
+".latex": "application/x-latex",
+".mif": "application/vnd.mif",
+".cdf": "application/x-cdf",
+".nc": "application/x-netcdf",
+".p12": "application/pkcs12",
+".php": "application/x-httpd-php",
+".pfx": "application/pkcs12",
+".ram": "audio/x-pn-realaudio",
+".pyc": "application/x-python-code",
+".pyo": "application/x-python-code",
+".rpm": "application/x-redhat-package-manager",
+".sh": "text/x-sh",
+".shar": "application/x-shar",
+".swf": "application/vnd.adobe.flash.movie",
+".sv4cpio": "application/x-sv4cpio",
+".sv4crc": "application/x-sv4crc",
+".tar": "application/x-tar",
+".tcl": "text/x-tcl",
+".tex": "text/x-tex",
+".texi": "application/x-texinfo",
+".texinfo": "application/x-texinfo",
+".roff": "text/troff",
+".t": "text/troff",
+".tr": "text/troff",
+".man": "application/x-troff-man",
+".me": "application/x-troff-me",
+".ms": "application/x-troff-ms",
+".ustar": "application/x-ustar",
+".src": "application/x-wais-source",
+".xsl": "application/xslt+xml",
+".rdf": "application/rdf+xml",
+".wsdl": "application/wsdl+xml",
+".xpdl": "application/xml",
+".yaml": "application/yaml",
+".yml": "application/yaml",
+".zip": "application/zip",
+".3gp": "audio/3gpp",
+".3gpp": "audio/3gpp",
+".3g2": "audio/3gpp2",
+".3gpp2": "audio/3gpp2",
+".aac": "audio/aac",
+".adts": "audio/aac",
+".loas": "audio/usac",
+".ass": "audio/aac",
+".au": "audio/basic",
+".snd": "audio/basic",
+".flac": "audio/flac",
+".mka": "audio/matroska",
+".m4a": "audio/mp4",
+".mp3": "audio/mpeg",
+".mp2": "audio/mpeg",
+".ogg": "audio/ogg",
+".opus": "audio/ogg",
+".aif": "audio/x-aiff",
+".aifc": "audio/x-aiff",
+".aiff": "audio/x-aiff",
+".ra": "audio/x-pn-realaudio",
+".wav": "audio/x-wav",
+".otf": "font/otf",
+".ttf": "font/ttf",
+".weba": "audio/webm",
+".woff": "font/woff",
+".woff2": "font/woff2",
+".avif": "image/avif",
+".bmp": "image/bmp",
+".emf": "image/emf",
+".fits": "image/fits",
+".g3": "image/g3fax",
+".gif": "image/gif",
+".ief": "image/ief",
+".jp2": "image/jp2",
+".jpg": "image/jpeg",
+".jpe": "image/jpeg",
+".jpeg": "image/jpeg",
+".jpm": "image/jpm",
+".jpx": "image/jpx",
+".heic": "image/heic",
+".heif": "image/heif",
+".png": "image/png",
+".svg": "image/svg+xml",
+".t38": "image/t38",
+".tiff": "image/tiff",
+".tif": "image/tiff",
+".tfx": "image/tiff-fx",
+".ico": "image/vnd.microsoft.icon",
+".webp": "image/webp",
+".wmf": "image/wmf",
+".ras": "image/x-cmu-raster",
+".pnm": "image/x-portable-anymap",
+".pbm": "image/x-portable-bitmap",
+".pgm": "image/x-portable-graymap",
+".ppm": "image/x-portable-pixmap",
+".rgb": "image/x-rgb",
+".xbm": "image/x-xbitmap",
+".xpm": "image/x-xpixmap",
+".xwd": "image/x-xwindowdump",
+".eml": "message/rfc822",
+".mht": "message/rfc822",
+".mhtml": "message/rfc822",
+".nws": "message/rfc822",
+".gltf": "model/gltf+json",
+".glb": "model/gltf-binary",
+".stl": "model/stl",
+".css": "text/css",
+".csv": "text/csv",
+".html": "text/html",
+".htm": "text/html",
+".md": "text/markdown",
+".markdown": "text/markdown",
+".n3": "text/n3",
+".txt": "text/plain",
+".bat": "application/x-msdos-program",
+".c": "text/x-csrc",
+".h": "text/x-chdr",
+".ksh": "text/plain",
+".pl": "text/x-perl",
+".srt": "text/plain",
+".rtx": "text/richtext",
+".rtf": "application/rtf",
+".tsv": "text/tab-separated-values",
+".vtt": "text/vtt",
+".py": "text/x-python",
+".rst": "text/prs.fallenstein.rst",
+".etx": "text/x-setext",
+".sgm": "text/SGML",
+".sgml": "text/SGML",
+".vcf": "text/vcard",
+".xml": "application/xml",
+".mkv": "video/matroska",
+".mk3d": "video/matroska-3d",
+".mp4": "video/mp4",
+".mpeg": "video/mpeg",
+".m1v": "video/mpeg",
+".mpa": "video/mpeg",
+".mpe": "video/mpeg",
+".mpg": "video/mpeg",
+".ogv": "video/ogg",
+".mov": "video/quicktime",
+".qt": "video/quicktime",
+".webm": "video/webm",
+".avi": "video/x-msvideo",
+".m4v": "video/mp4",
+".wmv": "video/x-ms-wmv",
+".movie": "video/x-sgi-movie",
+".a2l": "application/A2L",
+".aml": "application/AML",
+".ez": "application/andrew-inset",
+".anx": "application/annodex",
+".atf": "application/ATF",
+".atfx": "application/ATFX",
+".atom": "application/atom+xml",
+".atomcat": "application/atomcat+xml",
+".atomdeleted": "application/atomdeleted+xml",
+".atomsrv": "application/atomserv+xml",
+".atomsvc": "application/atomsvc+xml",
+".dwd": "application/atsc-dwd+xml",
+".held": "application/atsc-held+xml",
+".rsat": "application/atsc-rsat+xml",
+".atxml": "application/ATXML",
+".apxml": "application/auth-policy+xml",
+".amlx": "application/automationml-amlx+zip",
+".xdd": "application/bacnet-xdd+zip",
+".lin": "application/bbolin",
+".c2pa": "application/c2pa",
+".xcs": "application/calendar+xml",
+".cbor": "application/cbor",
+".c3ex": "application/cccex",
+".ccmp": "application/ccmp+xml",
+".ccxml": "application/ccxml+xml",
+".cdfx": "application/CDFX+XML",
+".cdmia": "application/cdmi-capability",
+".cdmic": "application/cdmi-container",
+".cdmid": "application/cdmi-domain",
+".cdmio": "application/cdmi-object",
+".cdmiq": "application/cdmi-queue",
+".cea": "application/CEA",
+".cellml": "application/cellml+xml",
+".cml": "chemical/x-cml",
+".1clr": "application/clr",
+".clue": "application/clue_info+xml",
+".cmsc": "application/cms",
+".cpl": "application/cpl+xml",
+".csrattrs": "application/csrattrs",
+".cu": "application/cu-seeme",
+".cwl": "application/cwl",
+".cwl.json": "application/cwl+json",
+".cwl.yaml": "application/cwl+yaml",
+".mpd": "application/dash+xml",
+".mpdd": "application/dashdelta",
+".davmount": "application/davmount+xml",
+".dcd": "application/DCD",
+".dcm": "application/dicom",
+".dii": "application/DII",
+".dit": "application/DIT",
+".xmls": "application/dskpp+xml",
+".tsp": "application/dsptype",
+".dssc": "application/dssc+der",
+".xdssc": "application/dssc+xml",
+".dvc": "application/dvcs",
+".efi": "application/efi",
+".emma": "application/emma+xml",
+".emotionml": "application/emotionml+xml",
+".exi": "application/exi",
+".exp": "application/express",
+".finf": "application/fastinfoset",
+".fdf": "application/fdf",
+".fdt": "application/fdt+xml",
+".pfr": "application/font-tdpfr",
+".spl": "application/futuresplash",
+".geojson": "application/geo+json",
+".gpkg": "application/geopackage+sqlite3",
+".glbin": "application/gltf-buffer",
+".glbuf": "application/gltf-buffer",
+".gml": "application/gml+xml",
+".hta": "application/hta",
+".stk": "application/hyperstudio",
+".ink": "application/inkml+xml",
+".inkml": "application/inkml+xml",
+".ipfix": "application/ipfix",
+".its": "application/its+xml",
+".jar": "application/java-archive",
+".ser": "application/java-serialized-object",
+".class": "application/java-vm",
+".jrd": "application/jrd+json",
+".json-patch": "application/json-patch+json",
+".jsonld": "application/ld+json",
+".lgr": "application/lgr+xml",
+".wlnk": "application/link-format",
+".lostxml": "application/lost+xml",
+".lostsyncxml": "application/lostsync+xml",
+".lpf": "application/lpf+zip",
+".lxf": "application/LXF",
+".m3g": "application/m3g",
+".hqx": "application/mac-binhex40",
+".mads": "application/mads+xml",
+".mrc": "application/marc",
+".mrcx": "application/marcxml+xml",
+".ma": "application/mathematica",
+".mb": "application/mathematica",
+".mml": "application/mathml+xml",
+".mbox": "application/mbox",
+".meta4": "application/metalink4+xml",
+".mets": "application/mets+xml",
+".mf4": "application/MF4",
+".maei": "application/mmt-aei+xml",
+".musd": "application/mmt-usd+xml",
+".mods": "application/mods+xml",
+".m21": "application/mp21",
+".mp21": "application/mp21",
+".mdb": "application/msaccess",
+".mxf": "application/mxf",
+".orq": "application/ocsp-request",
+".ors": "application/ocsp-response",
+".deploy": "application/octet-stream",
+".msu": "application/octet-stream",
+".msp": "application/octet-stream",
+".odx": "application/ODX",
+".opf": "application/oebps-package+xml",
+".one": "application/onenote",
+".onetoc2": "application/onenote",
+".onetmp": "application/onenote",
+".onepkg": "application/onenote",
+".oxps": "application/oxps",
+".p21": "application/p21",
+".stpnc": "application/p21",
+".210": "application/p21",
+".ifc": "application/p21",
+".relo": "application/p2p-overlay+xml",
+".pdx": "application/PDX",
+".pem": "application/pem-certificate-chain",
+".pgp": "application/pgp-encrypted",
+".asc": "application/pgp-keys",
+".key": "application/pgp-keys",
+".sig": "application/pgp-signature",
+".prf": "application/pics-rules",
+".p10": "application/pkcs10",
+".p7m": "application/pkcs7-mime",
+".p7z": "application/pkcs7-mime",
+".p7s": "application/pkcs7-signature",
+".p8": "application/pkcs8",
+".p8e": "application/pkcs8-encrypted",
+".ac": "application/pkix-attr-cert",
+".cer": "application/pkix-cert",
+".crl": "application/pkix-crl",
+".pkipath": "application/pkix-pkipath",
+".pki": "application/pkixcmp",
+".epsi": "application/postscript",
+".epsf": "application/postscript",
+".eps2": "application/postscript",
+".eps3": "application/postscript",
+".provx": "application/provenance+xml",
+".cw": "application/prs.cww",
+".cww": "application/prs.cww",
+".hpub": "application/prs.hpub+zip",
+".mayf": "application/prs.mayfile",
+".rnd": "application/prs.nprend",
+".rct": "application/prs.nprend",
+".rdf-crypt": "application/prs.rdf-xml-crypt",
+".vcf.bz2": "application/prs.vcfbzip2",
+".vcfbzip2": "application/prs.vcfbzip2",
+".vcfbz2": "application/prs.vcfbzip2",
+".xsf": "application/prs.xsf+xml",
+".pskcxml": "application/pskc+xml",
+".rif": "application/reginfo+xml",
+".rnc": "application/relax-ng-compact-syntax",
+".rl": "application/resource-lists+xml",
+".rld": "application/resource-lists-diff+xml",
+".rfcxml": "application/rfc+xml",
+".rs": "application/rls-services+xml",
+".rapd": "application/route-apd+xml",
+".sls": "application/route-s-tsid+xml",
+".rusd": "application/route-usd+xml",
+".gbr": "application/rpki-ghostbusters",
+".mft": "application/rpki-manifest",
+".roa": "application/rpki-roa",
+".tak": "application/rpki-signed-tal",
+".sarif": "application/sarif+json",
+".sarif.json": "application/sarif+json",
+".sarif-external-properties": "application/sarif-external-properties+json",
+".sarif-external-properties.json": "application/sarif-external-properties+json",
+".scim": "application/scim+json",
+".scq": "application/scvp-cv-request",
+".scs": "application/scvp-cv-response",
+".spq": "application/scvp-vp-request",
+".spp": "application/scvp-vp-response",
+".sdp": "application/sdp",
+".senmlc": "application/senml+cbor",
+".senml": "application/senml+json",
+".senmlx": "application/senml+xml",
+".senml-etchc": "application/senml-etch+cbor",
+".senml-etchj": "application/senml-etch+json",
+".senmle": "application/senml-exi",
+".sensmlc": "application/sensml+cbor",
+".sensml": "application/sensml+json",
+".sensmlx": "application/sensml+xml",
+".sensmle": "application/sensml-exi",
+".soc": "application/sgml-open-catalog",
+".shf": "application/shf+xml",
+".siv": "application/sieve",
+".sieve": "application/sieve",
+".cl": "application/simple-filter+xml",
+".smil": "application/smil+xml",
+".smi": "application/smil+xml",
+".sml": "application/smil+xml",
+".rq": "application/sparql-query",
+".srx": "application/sparql-results+xml",
+".spdx.json": "application/spdx+json",
+".sql": "application/sql",
+".gram": "application/srgs",
+".grxml": "application/srgs+xml",
+".sru": "application/sru+xml",
+".ssml": "application/ssml+xml",
+".stix": "application/stix+json",
+".coswid": "application/swid+cbor",
+".swidtag": "application/swid+xml",
+".tau": "application/tamp-apex-update",
+".auc": "application/tamp-apex-update-confirm",
+".tcu": "application/tamp-community-update",
+".cuc": "application/tamp-community-update-confirm",
+".ter": "application/tamp-error",
+".tsa": "application/tamp-sequence-adjust",
+".sac": "application/tamp-sequence-adjust-confirm",
+".tur": "application/tamp-update",
+".tuc": "application/tamp-update-confirm",
+".jsontd": "application/td+json",
+".tei": "application/tei+xml",
+".teiCorpus": "application/tei+xml",
+".odd": "application/tei+xml",
+".tfi": "application/thraud+xml",
+".tsq": "application/timestamp-query",
+".tsr": "application/timestamp-reply",
+".tsd": "application/timestamped-data",
+".tm.jsonld": "application/tm+json",
+".tm.json": "application/tm+json",
+".jsontm": "application/tm+json",
+".toml": "application/toml",
+".ttml": "application/ttml+xml",
+".uccs": "application/uccs+cbor",
+".ujcs": "application/ujcs+json",
+".gsheet": "application/urc-grpsheet+xml",
+".rsheet": "application/urc-ressheet+xml",
+".td": "application/urc-targetdesc+xml",
+".uis": "application/urc-uisocketdesc+xml",
+".vc": "application/vc",
+".1km": "application/vnd.1000minds.decision-model+xml",
+".ob": "application/vnd.1ob",
+".plb": "application/vnd.3gpp.pic-bw-large",
+".psb": "application/vnd.3gpp.pic-bw-small",
+".pvb": "application/vnd.3gpp.pic-bw-var",
+".sms": "application/vnd.3gpp2.sms",
+".tcap": "application/vnd.3gpp2.tcap",
+".imgcal": "application/vnd.3lightssoftware.imagescal",
+".pwn": "application/vnd.3M.Post-it-Notes",
+".aso": "chemical/x-ncbi-asn1-binary",
+".imp": "application/vnd.accpac.simply.imp",
+".acu": "application/vnd.acucobol",
+".atc": "application/vnd.acucorp",
+".acutc": "application/vnd.acucorp",
+".fcdt": "application/vnd.adobe.formscentral.fcdt",
+".fxp": "application/vnd.adobe.fxp",
+".fxpl": "application/vnd.adobe.fxp",
+".xdp": "application/vnd.adobe.xdp+xml",
+".list3820": "application/vnd.afpc.modca",
+".listafp": "application/vnd.afpc.modca",
+".afp": "application/vnd.afpc.modca",
+".pseg3820": "application/vnd.afpc.modca",
+".ovl": "application/vnd.afpc.modca-overlay",
+".psg": "application/vnd.afpc.modca-pagesegment",
+".age": "application/vnd.age",
+".ahead": "application/vnd.ahead.space",
+".azf": "application/vnd.airzip.filesecure.azf",
+".azs": "application/vnd.airzip.filesecure.azs",
+".azw3": "application/vnd.amazon.mobi8-ebook",
+".acc": "application/vnd.americandynamics.acc",
+".ami": "application/vnd.amiga.ami",
+".ota": "application/vnd.android.ota",
+".apk": "application/vnd.android.package-archive",
+".apkg": "application/vnd.anki",
+".cii": "application/vnd.anser-web-certificate-issue-initiation",
+".fti": "application/vnd.anser-web-funds-transfer-initiation",
+".arrow": "application/vnd.apache.arrow.file",
+".arrows": "application/vnd.apache.arrow.stream",
+".parquet": "application/vnd.apache.parquet",
+".apexlang": "application/vnd.apexlang",
+".apex": "application/vnd.apexlang",
+".dist": "application/vnd.apple.installer+xml",
+".distz": "application/vnd.apple.installer+xml",
+".pkg": "application/vnd.apple.installer+xml",
+".mpkg": "application/vnd.apple.installer+xml",
+".keynote": "application/vnd.apple.keynote",
+".numbers": "application/vnd.apple.numbers",
+".pages": "application/vnd.apple.pages",
+".swi": "application/vnd.aristanetworks.swi",
+".artisan": "application/vnd.artisan+json",
+".iota": "application/vnd.astraea-software.iota",
+".aep": "application/vnd.audiograph",
+".package": "application/vnd.autopackage",
+".bmml": "application/vnd.balsamiq.bmml+xml",
+".bmpr": "application/vnd.balsamiq.bmpr",
+".ac2": "application/vnd.banana-accounting",
+".lhzd": "application/vnd.belightsoft.lhzd+zip",
+".lhzl": "application/vnd.belightsoft.lhzl+zip",
+".mpm": "application/vnd.blueice.multipass",
+".ep": "application/vnd.bluetooth.ep.oob",
+".le": "application/vnd.bluetooth.le.oob",
+".bmi": "application/vnd.bmi",
+".rep": "application/vnd.businessobjects",
+".bz3": "application/vnd.bzip3",
+".tlclient": "application/vnd.cendio.thinlinc.clientconf",
+".cdxml": "application/vnd.chemdraw+xml",
+".pgn": "application/vnd.chess-pgn",
+".mmd": "application/vnd.chipnuts.karaoke-mmd",
+".cdy": "application/vnd.cinderella",
+".csl": "application/vnd.citationstyles.style+xml",
+".cla": "application/vnd.claymore",
+".rp9": "application/vnd.cloanto.rp9",
+".c4g": "application/vnd.clonk.c4group",
+".c4d": "application/vnd.clonk.c4group",
+".c4f": "application/vnd.clonk.c4group",
+".c4p": "application/vnd.clonk.c4group",
+".c4u": "application/vnd.clonk.c4group",
+".c11amc": "application/vnd.cluetrust.cartomobile-config",
+".c11amz": "application/vnd.cluetrust.cartomobile-config-pkg",
+".coffee": "application/vnd.coffeescript",
+".xodt": "application/vnd.collabio.xodocuments.document",
+".xott": "application/vnd.collabio.xodocuments.document-template",
+".xodp": "application/vnd.collabio.xodocuments.presentation",
+".xotp": "application/vnd.collabio.xodocuments.presentation-template",
+".xods": "application/vnd.collabio.xodocuments.spreadsheet",
+".xots": "application/vnd.collabio.xodocuments.spreadsheet-template",
+".cbz": "application/vnd.comicbook+zip",
+".cbr": "application/vnd.comicbook-rar",
+".icf": "application/vnd.commerce-battelle",
+".icd": "application/vnd.commerce-battelle",
+".ic0": "application/vnd.commerce-battelle",
+".ic1": "application/vnd.commerce-battelle",
+".ic2": "application/vnd.commerce-battelle",
+".ic3": "application/vnd.commerce-battelle",
+".ic4": "application/vnd.commerce-battelle",
+".ic5": "application/vnd.commerce-battelle",
+".ic6": "application/vnd.commerce-battelle",
+".ic7": "application/vnd.commerce-battelle",
+".ic8": "application/vnd.commerce-battelle",
+".csp": "application/vnd.commonspace",
+".cst": "application/vnd.commonspace",
+".cdbcmsg": "application/vnd.contact.cmsg",
+".ign": "application/vnd.coreos.ignition+json",
+".ignition": "application/vnd.coreos.ignition+json",
+".cmc": "application/vnd.cosmocaller",
+".clkx": "application/vnd.crick.clicker",
+".clkk": "application/vnd.crick.clicker.keyboard",
+".clkp": "application/vnd.crick.clicker.palette",
+".clkt": "application/vnd.crick.clicker.template",
+".clkw": "application/vnd.crick.clicker.wordbank",
+".wbs": "application/vnd.criticaltools.wbs+xml",
+".ssvc": "application/vnd.crypto-shade-file",
+".c9r": "application/vnd.cryptomator.encrypted",
+".c9s": "application/vnd.cryptomator.encrypted",
+".cryptomator": "application/vnd.cryptomator.vault",
+".pml": "application/vnd.ctc-posml",
+".ppd": "application/vnd.cups-ppd",
+".dart": "application/vnd.dart",
+".rdz": "application/vnd.data-vision.rdz",
+".dl": "application/vnd.datalog",
+".dbf": "application/vnd.dbf",
+".dcmp": "application/vnd.dcmp+xml",
+".ddeb": "application/vnd.debian.binary-package",
+".udeb": "application/vnd.debian.binary-package",
+".uvf": "application/vnd.dece.data",
+".uvvf": "application/vnd.dece.data",
+".uvd": "application/vnd.dece.data",
+".uvvd": "application/vnd.dece.data",
+".uvt": "application/vnd.dece.ttml+xml",
+".uvvt": "application/vnd.dece.ttml+xml",
+".uvx": "application/vnd.dece.unspecified",
+".uvvx": "application/vnd.dece.unspecified",
+".uvz": "application/vnd.dece.zip",
+".uvvz": "application/vnd.dece.zip",
+".fe_launch": "application/vnd.denovo.fcselayout-link",
+".dsm": "application/vnd.desmume.movie",
+".dna": "application/vnd.dna",
+".docjson": "application/vnd.document+json",
+".scld": "application/vnd.doremir.scorecloud-binary-document",
+".dpg": "application/vnd.dpgraph",
+".mwc": "application/vnd.dpgraph",
+".dpgraph": "application/vnd.dpgraph",
+".dfac": "application/vnd.dreamfactory",
+".fla": "application/vnd.dtg.local.flash",
+".ait": "application/vnd.dvb.ait",
+".svc": "application/vnd.dvb.service",
+".geo": "application/vnd.dynageo",
+".dzr": "application/vnd.dzr",
+".mag": "application/vnd.ecowin.chart",
+".ELN": "application/vnd.eln+zip",
+".nml": "application/vnd.enliven",
+".esf": "application/vnd.epson.esf",
+".msf": "application/vnd.epson.msf",
+".qam": "application/vnd.epson.quickanime",
+".slt": "application/vnd.epson.salt",
+".ssf": "application/vnd.epson.ssf",
+".qcall": "application/vnd.ericsson.quickcall",
+".qca": "application/vnd.ericsson.quickcall",
+".erofs": "application/vnd.erofs",
+".0fs": "application/vnd.erofs",
+".espass": "application/vnd.espass-espass+zip",
+".es3": "application/vnd.eszigno3+xml",
+".et3": "application/vnd.eszigno3+xml",
+".asice": "application/vnd.etsi.asic-e+zip",
+".sce": "application/x-scilab",
+".asics": "application/vnd.etsi.asic-s+zip",
+".tst": "application/vnd.etsi.timestamp-token",
+".carjson": "application/vnd.eu.kasparian.car+json",
+".ecigprofile": "application/vnd.evolv.ecig.profile",
+".ecig": "application/vnd.evolv.ecig.settings",
+".ecigtheme": "application/vnd.evolv.ecig.theme",
+".mpw": "application/vnd.exstream-empower+zip",
+".pub": "application/vnd.exstream-package",
+".ez2": "application/vnd.ezpix-album",
+".ez3": "application/vnd.ezpix-package",
+".gdz": "application/vnd.familysearch.gedcom+zip",
+".dim": "application/vnd.fastcopy-disk-image",
+".mseed": "application/vnd.fdsn.mseed",
+".mseed3": "application/vnd.fdsn.mseed",
+".seed": "application/vnd.fdsn.seed",
+".dataless": "application/vnd.fdsn.seed",
+".flb": "application/vnd.ficlab.flb+zip",
+".zfc": "application/vnd.filmit.zfc",
+".gph": "application/vnd.FloGraphIt",
+".ftc": "application/vnd.fluxtime.clip",
+".sfd": "application/vnd.font-fontforge-sfd",
+".fm": "application/x-maker",
+".fsc": "application/vnd.fsc.weblaunch",
+".oas": "application/vnd.fujitsu.oasys",
+".oa2": "application/vnd.fujitsu.oasys2",
+".oa3": "application/vnd.fujitsu.oasys3",
+".fg5": "application/vnd.fujitsu.oasysgp",
+".bh2": "application/vnd.fujitsu.oasysprs",
+".ddd": "application/vnd.fujixerox.ddd",
+".xdw": "application/vnd.fujixerox.docuworks",
+".xbd": "application/vnd.fujixerox.docuworks.binder",
+".xct": "application/vnd.fujixerox.docuworks.container",
+".fzs": "application/vnd.fuzzysheet",
+".txd": "application/vnd.genomatix.tuxedo",
+".genozip": "application/vnd.genozip",
+".grd": "application/vnd.gentics.grd+json",
+".ebuild": "application/vnd.gentoo.ebuild",
+".eclass": "application/vnd.gentoo.eclass",
+".gpkg.tar": "application/vnd.gentoo.gpkg",
+".xpak": "application/vnd.gentoo.xpak",
+".ggb": "application/vnd.geogebra.file",
+".ggp": "application/vnd.geogebra.pinboard",
+".ggs": "application/vnd.geogebra.slides",
+".ggt": "application/vnd.geogebra.tool",
+".gex": "application/vnd.geometry-explorer",
+".gre": "application/vnd.geometry-explorer",
+".gxt": "application/vnd.geonext",
+".g2w": "application/vnd.geoplan",
+".g3w": "application/vnd.geospace",
+".kml": "application/vnd.google-earth.kml+xml",
+".kmz": "application/vnd.google-earth.kmz",
+".gqf": "application/vnd.grafeq",
+".gqs": "application/vnd.grafeq",
+".gac": "application/vnd.groove-account",
+".ghf": "application/vnd.groove-help",
+".gim": "application/vnd.groove-identity-message",
+".grv": "application/vnd.groove-injector",
+".gtm": "application/vnd.groove-tool-message",
+".tpl": "application/vnd.groove-tool-template",
+".vcg": "application/vnd.groove-vcard",
+".hal": "application/vnd.hal+xml",
+".zmm": "application/vnd.HandHeld-Entertainment+xml",
+".hbci": "application/vnd.hbci",
+".hbc": "application/vnd.hbci",
+".kom": "application/vnd.hbci",
+".upa": "application/vnd.hbci",
+".pkd": "application/vnd.hbci",
+".bpd": "application/vnd.hbci",
+".hdt": "application/vnd.hdt",
+".les": "application/vnd.hhe.lesson-player",
+".hpgl": "application/vnd.hp-HPGL",
+".hpi": "application/vnd.hp-hpid",
+".hpid": "application/vnd.hp-hpid",
+".hps": "application/vnd.hp-hps",
+".jlt": "application/vnd.hp-jlyt",
+".pcl": "application/vnd.hp-PCL",
+".hsl": "application/vnd.hsl",
+".sfd-hdstx": "application/vnd.hydrostatix.sof-data",
+".emm": "application/vnd.ibm.electronic-media",
+".mpy": "application/vnd.ibm.MiniPay",
+".irm": "application/vnd.ibm.rights-management",
+".sc": "application/vnd.ibm.secure-container",
+".icc": "application/vnd.iccprofile",
+".icm": "application/vnd.iccprofile",
+".1905.1": "application/vnd.ieee.1905",
+".igl": "application/vnd.igloader",
+".imf": "application/vnd.imagemeter.folder+zip",
+".imi": "application/vnd.imagemeter.image+zip",
+".ivp": "application/vnd.immervision-ivp",
+".ivu": "application/vnd.immervision-ivu",
+".imscc": "application/vnd.ims.imsccv1p1",
+".igm": "application/vnd.insors.igm",
+".xpw": "application/vnd.intercon.formnet",
+".xpx": "application/vnd.intercon.formnet",
+".i2g": "application/vnd.intergeo",
+".qbo": "application/vnd.intu.qbo",
+".qfx": "application/vnd.intu.qfx",
+".ipns-record": "application/vnd.ipfs.ipns-record",
+".car": "application/vnd.ipld.car",
+".rcprofile": "application/vnd.ipunplugged.rcprofile",
+".irp": "application/vnd.irepository.package+xml",
+".xpr": "application/vnd.is-xpr",
+".fcs": "application/vnd.isac.fcs",
+".jam": "application/vnd.jam",
+".rms": "application/vnd.jcp.javame.midlet-rms",
+".jisp": "application/vnd.jisp",
+".joda": "application/vnd.joost.joda-archive",
+".ktz": "application/vnd.kahootz",
+".ktr": "application/vnd.kahootz",
+".karbon": "application/vnd.kde.karbon",
+".chrt": "application/vnd.kde.kchart",
+".kfo": "application/vnd.kde.kformula",
+".flw": "application/vnd.kde.kivio",
+".kon": "application/vnd.kde.kontour",
+".kpr": "application/vnd.kde.kpresenter",
+".kpt": "application/vnd.kde.kpresenter",
+".ksp": "application/vnd.kde.kspread",
+".kwd": "application/vnd.kde.kword",
+".kwt": "application/vnd.kde.kword",
+".kdl": "application/vnd.kdl",
+".htke": "application/vnd.kenameaapp",
+".kmp": "application/vnd.keyman.kmp+zip",
+".kmx": "application/vnd.keyman.kmx",
+".kia": "application/vnd.kidspiration",
+".kne": "application/vnd.Kinar",
+".knp": "application/vnd.Kinar",
+".sdf": "chemical/x-mdl-sdfile",
+".skp": "application/vnd.koan",
+".skd": "application/vnd.koan",
+".skm": "application/vnd.koan",
+".skt": "application/vnd.koan",
+".sse": "application/vnd.kodak-descriptor",
+".las": "application/vnd.las",
+".lasjson": "application/vnd.las.las+json",
+".lasxml": "application/vnd.las.las+xml",
+".laz": "application/vnd.laszip",
+".lbd": "application/vnd.llamagraphics.life-balance.desktop",
+".lbe": "application/vnd.llamagraphics.life-balance.exchange+xml",
+".lcs": "application/vnd.logipipe.circuit+zip",
+".lca": "application/vnd.logipipe.circuit+zip",
+".loom": "application/vnd.loom",
+".123": "application/vnd.lotus-1-2-3",
+".wk4": "application/vnd.lotus-1-2-3",
+".wk3": "application/vnd.lotus-1-2-3",
+".wk1": "application/vnd.lotus-1-2-3",
+".apr": "application/vnd.lotus-approach",
+".vew": "application/vnd.lotus-approach",
+".prz": "application/vnd.lotus-freelance",
+".pre": "application/vnd.lotus-freelance",
+".nsf": "application/vnd.lotus-notes",
+".ntf": "application/vnd.lotus-notes",
+".ndl": "application/vnd.lotus-notes",
+".ns4": "application/vnd.lotus-notes",
+".ns3": "application/vnd.lotus-notes",
+".ns2": "application/vnd.lotus-notes",
+".nsh": "application/vnd.lotus-notes",
+".nsg": "application/vnd.lotus-notes",
+".or3": "application/vnd.lotus-organizer",
+".or2": "application/vnd.lotus-organizer",
+".org": "application/vnd.lotus-organizer",
+".scm": "application/vnd.lotus-screencam",
+".lwp": "application/vnd.lotus-wordpro",
+".sam": "application/vnd.lotus-wordpro",
+".portpkg": "application/vnd.macports.portpkg",
+".mvt": "application/vnd.mapbox-vector-tile",
+".mdc": "application/vnd.marlin.drm.mdcf",
+".3tz": "application/vnd.maxar.archive.3tz+zip",
+".mmdb": "application/vnd.maxmind.maxmind-db",
+".mcd": "application/vnd.mcd",
+".mdl": "application/vnd.mdl",
+".mbsdf": "application/vnd.mdl-mbsdf",
+".mc1": "application/vnd.medcalcdata",
+".cdkey": "application/vnd.mediastation.cdkey",
+".rxt": "application/vnd.medicalholodeck.recordxr",
+".mermaid": "application/vnd.mermaid",
+".mwf": "application/vnd.MFER",
+".mfm": "application/vnd.mfmp",
+".flo": "application/vnd.micrografx.flo",
+".igx": "application/vnd.micrografx.igx",
+".daf": "application/vnd.Mobius.DAF",
+".dis": "application/vnd.Mobius.DIS",
+".mbk": "application/vnd.Mobius.MBK",
+".mqy": "application/vnd.Mobius.MQY",
+".msl": "application/vnd.Mobius.MSL",
+".plc": "application/vnd.Mobius.PLC",
+".txf": "application/vnd.Mobius.TXF",
+".modl": "application/vnd.modl",
+".mpn": "application/vnd.mophun.application",
+".mpc": "chemical/x-mopac-input",
+".xul": "application/vnd.mozilla.xul+xml",
+".3mf": "application/vnd.ms-3mfdocument",
+".cil": "application/vnd.ms-artgalry",
+".asf": "application/vnd.ms-asf",
+".cab": "application/vnd.ms-cab-compressed",
+".xlm": "application/vnd.ms-excel",
+".xla": "application/vnd.ms-excel",
+".xlc": "application/vnd.ms-excel",
+".xlt": "application/vnd.ms-excel",
+".xlw": "application/vnd.ms-excel",
+".xlam": "application/vnd.ms-excel.addin.macroEnabled.12",
+".xlsb": "application/vnd.ms-excel.sheet.binary.macroEnabled.12",
+".xlsm": "application/vnd.ms-excel.sheet.macroEnabled.12",
+".xltm": "application/vnd.ms-excel.template.macroEnabled.12",
+".chm": "chemical/x-chemdraw",
+".ims": "application/vnd.ms-ims",
+".lrm": "application/vnd.ms-lrm",
+".thmx": "application/vnd.ms-officetheme",
+".cat": "application/vnd.ms-pki.seccat",
+".ppam": "application/vnd.ms-powerpoint.addin.macroEnabled.12",
+".pptm": "application/vnd.ms-powerpoint.presentation.macroEnabled.12",
+".sldm": "application/vnd.ms-powerpoint.slide.macroEnabled.12",
+".ppsm": "application/vnd.ms-powerpoint.slideshow.macroEnabled.12",
+".potm": "application/vnd.ms-powerpoint.template.macroEnabled.12",
+".mpp": "application/vnd.ms-project",
+".mpt": "application/vnd.ms-project",
+".tnef": "application/vnd.ms-tnef",
+".tnf": "application/vnd.ms-tnef",
+".docm": "application/vnd.ms-word.document.macroEnabled.12",
+".dotm": "application/vnd.ms-word.template.macroEnabled.12",
+".wcm": "application/vnd.ms-works",
+".wdb": "application/vnd.ms-works",
+".wks": "application/vnd.ms-works",
+".wps": "application/vnd.ms-works",
+".wpl": "application/vnd.ms-wpl",
+".xps": "application/vnd.ms-xpsdocument",
+".msa": "application/vnd.msa-disk-image",
+".mseq": "application/vnd.mseq",
+".crtr": "application/vnd.multiad.creator",
+".cif": "chemical/x-cif",
+".mus": "application/vnd.musician",
+".msty": "application/vnd.muvee.style",
+".taglet": "application/vnd.mynfc",
+".bdob": "application/vnd.nato.bindingdataobject+cbor",
+".bdoj": "application/vnd.nato.bindingdataobject+json",
+".bdo": "application/vnd.nato.bindingdataobject+xml",
+".iepd": "application/vnd.nato.openxmlformats-package.iepd+zip",
+".nebul": "application/vnd.nebumind.line",
+".line": "application/vnd.nebumind.line",
+".entity": "application/vnd.nervana",
+".request": "application/vnd.nervana",
+".bkm": "application/vnd.nervana",
+".kcm": "application/vnd.nervana",
+".nlu": "application/vnd.neurolanguage.nlu",
+".nimn": "application/vnd.nimn",
+".nds": "application/vnd.nintendo.nitro.rom",
+".sfc": "application/vnd.nintendo.snes.rom",
+".smc": "application/vnd.nintendo.snes.rom",
+".nitf": "application/vnd.nitf",
+".nnd": "application/vnd.noblenet-directory",
+".nns": "application/vnd.noblenet-sealer",
+".nnw": "application/vnd.noblenet-web",
+".ngdat": "application/vnd.nokia.n-gage.data",
+".rpst": "application/vnd.nokia.radio-preset",
+".rpss": "application/vnd.nokia.radio-presets",
+".edm": "application/vnd.novadigm.EDM",
+".edx": "application/vnd.novadigm.EDX",
+".ext": "application/vnd.novadigm.EXT",
+".odb": "application/vnd.oasis.opendocument.base",
+".odc": "application/vnd.oasis.opendocument.chart",
+".otc": "application/vnd.oasis.opendocument.chart-template",
+".odf": "application/vnd.oasis.opendocument.formula",
+".otg": "application/vnd.oasis.opendocument.graphics-template",
+".odi": "application/vnd.oasis.opendocument.image",
+".oti": "application/vnd.oasis.opendocument.image-template",
+".otp": "application/vnd.oasis.opendocument.presentation-template",
+".ots": "application/vnd.oasis.opendocument.spreadsheet-template",
+".odm": "application/vnd.oasis.opendocument.text-master",
+".otm": "application/vnd.oasis.opendocument.text-master-template",
+".ott": "application/vnd.oasis.opendocument.text-template",
+".oth": "application/vnd.oasis.opendocument.text-web",
+".xo": "application/vnd.olpc-sugar",
+".dd2": "application/vnd.oma.dd2+xml",
+".tam": "application/vnd.onepager",
+".tamp": "application/vnd.onepagertamp",
+".tamx": "application/vnd.onepagertamx",
+".tat": "application/vnd.onepagertat",
+".tatp": "application/vnd.onepagertatp",
+".tatx": "application/vnd.onepagertatx",
+".obgx": "application/vnd.openblox.game+xml",
+".obg": "application/vnd.openblox.game-binary",
+".oeb": "application/vnd.openeye.oeb",
+".oxt": "application/vnd.openofficeorg.extension",
+".osm": "application/vnd.openstreetmap.data+xml",
+".dspx": "application/vnd.openvpi.dspx+json",
+".sldx": "application/vnd.openxmlformats-officedocument.presentationml.slide",
+".ppsx": "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
+".potx": "application/vnd.openxmlformats-officedocument.presentationml.template",
+".xltx": "application/vnd.openxmlformats-officedocument.spreadsheetml.template",
+".dotx": "application/vnd.openxmlformats-officedocument.wordprocessingml.template",
+".ndc": "application/vnd.osa.netdeploy",
+".mgp": "application/vnd.osgeo.mapguide.package",
+".dp": "application/vnd.osgi.dp",
+".esa": "application/vnd.osgi.subsystem",
+".oxlicg": "application/vnd.oxli.countgraph",
+".pdb": "chemical/x-pdb",
+".pqa": "application/vnd.palm",
+".oprc": "application/vnd.palm",
+".plp": "application/vnd.panoply",
+".dive": "application/vnd.patentdive",
+".paw": "application/vnd.pawaafile",
+".str": "application/vnd.pg.format",
+".ei6": "application/vnd.pg.osasli",
+".pil": "application/vnd.piaccess.application-licence",
+".efif": "application/vnd.picsel",
+".wg": "application/vnd.pmi.widget",
+".plf": "application/vnd.pocketlearn",
+".pbd": "application/vnd.powerbuilder6",
+".preminet": "application/vnd.preminet",
+".box": "application/vnd.previewsystems.box",
+".vbox": "application/vnd.previewsystems.box",
+".mgz": "application/vnd.proteus.magazine",
+".psfs": "application/vnd.psfs",
+".qps": "application/vnd.publishare-delta-tree",
+".ptid": "application/vnd.pvi.ptid1",
+".bar": "application/vnd.qualcomm.brew-app-res",
+".qxd": "application/vnd.Quark.QuarkXPress",
+".qxt": "application/vnd.Quark.QuarkXPress",
+".qwd": "application/vnd.Quark.QuarkXPress",
+".qwt": "application/vnd.Quark.QuarkXPress",
+".qxl": "application/vnd.Quark.QuarkXPress",
+".qxb": "application/vnd.Quark.QuarkXPress",
+".quox": "application/vnd.quobject-quoxdocument",
+".quiz": "application/vnd.quobject-quoxdocument",
+".tree": "application/vnd.rainstor.data",
+".bed": "application/vnd.realvnc.bed",
+".mxl": "application/vnd.recordare.musicxml",
+".rp": "application/vnd.relpipe",
+".rlm": "application/vnd.resilient.logic",
+".reload": "application/vnd.resilient.logic",
+".cryptonote": "application/vnd.rig.cryptonote",
+".cod": "application/vnd.rim.cod",
+".link66": "application/vnd.route66.link66+xml",
+".st": "application/vnd.sailingtracker.track",
+".SAR": "application/vnd.sar",
+".scd": "application/vnd.scribus",
+".sla": "application/vnd.scribus",
+".slaz": "application/vnd.scribus",
+".s3df": "application/vnd.sealed.3df",
+".scsf": "application/vnd.sealed.csf",
+".sdoc": "application/vnd.sealed.doc",
+".sdo": "application/vnd.sealed.doc",
+".s1w": "application/vnd.sealed.doc",
+".seml": "application/vnd.sealed.eml",
+".sem": "application/vnd.sealed.eml",
+".smht": "application/vnd.sealed.mht",
+".smh": "application/vnd.sealed.mht",
+".sppt": "application/vnd.sealed.ppt",
+".s1p": "application/vnd.sealed.ppt",
+".stif": "application/vnd.sealed.tiff",
+".sxls": "application/vnd.sealed.xls",
+".sxl": "application/vnd.sealed.xls",
+".s1e": "application/vnd.sealed.xls",
+".stml": "application/vnd.sealedmedia.softseal.html",
+".s1h": "application/vnd.sealedmedia.softseal.html",
+".spdf": "application/vnd.sealedmedia.softseal.pdf",
+".spd": "application/vnd.sealedmedia.softseal.pdf",
+".s1a": "application/vnd.sealedmedia.softseal.pdf",
+".see": "application/vnd.seemail",
+".sema": "application/vnd.sema",
+".semd": "application/vnd.semd",
+".semf": "application/vnd.semf",
+".ssv": "application/vnd.shade-save-file",
+".ifm": "application/vnd.shana.informed.formdata",
+".itp": "application/vnd.shana.informed.formtemplate",
+".iif": "application/vnd.shana.informed.interchange",
+".ipk": "application/vnd.shana.informed.package",
+".shp": "application/vnd.shp",
+".shx": "application/vnd.shx",
+".sr": "application/vnd.sigrok.session",
+".twd": "application/vnd.SimTech-MindMapper",
+".twds": "application/vnd.SimTech-MindMapper",
+".sketcho": "application/vnd.sketchometry",
+".sketch": "application/vnd.sketchometry",
+".mmf": "application/vnd.smaf",
+".notebook": "application/vnd.smart.notebook",
+".teacher": "application/vnd.smart.teacher",
+".sipa": "application/vnd.smintio.portals.archive",
+".ptrom": "application/vnd.snesdev-page-table",
+".pt": "application/vnd.snesdev-page-table",
+".fo": "application/vnd.software602.filler.form+xml",
+".zfo": "application/vnd.software602.filler.form-xml-zip",
+".sdkm": "application/vnd.solent.sdkm+xml",
+".sdkd": "application/vnd.solent.sdkm+xml",
+".dxp": "application/vnd.spotfire.dxp",
+".sfs": "application/vnd.spotfire.sfs",
+".sqlite": "application/vnd.sqlite3",
+".sqlite3": "application/vnd.sqlite3",
+".sdc": "application/vnd.stardivision.calc",
+".sds": "application/vnd.stardivision.chart",
+".sda": "application/vnd.stardivision.draw",
+".sdd": "application/vnd.stardivision.impress",
+".smf": "application/vnd.stardivision.math",
+".sdw": "application/vnd.stardivision.writer",
+".sgl": "application/vnd.stardivision.writer-global",
+".smzip": "application/vnd.stepmania.package",
+".sm": "application/vnd.stepmania.stepchart",
+".wadl": "application/vnd.sun.wadl+xml",
+".sxc": "application/vnd.sun.xml.calc",
+".stc": "application/vnd.sun.xml.calc.template",
+".sxd": "application/vnd.sun.xml.draw",
+".std": "application/vnd.sun.xml.draw.template",
+".sxi": "application/vnd.sun.xml.impress",
+".sti": "application/vnd.sun.xml.impress.template",
+".sxm": "application/vnd.sun.xml.math",
+".sxw": "application/vnd.sun.xml.writer",
+".sxg": "application/vnd.sun.xml.writer.global",
+".stw": "application/vnd.sun.xml.writer.template",
+".sus": "application/vnd.sus-calendar",
+".susp": "application/vnd.sus-calendar",
+".ml2": "application/vnd.sybyl.mol2",
+".mol2": "application/vnd.sybyl.mol2",
+".sy2": "application/vnd.sybyl.mol2",
+".scl": "application/vnd.sycle+xml",
+".syft.json": "application/vnd.syft+json",
+".sis": "application/vnd.symbian.install",
+".xsm": "application/vnd.syncml+xml",
+".bdm": "application/vnd.syncml.dm+wbxml",
+".xdm": "application/vnd.syncml.dm+xml",
+".ddf": "application/vnd.syncml.dmddf+xml",
+".tao": "application/vnd.tao.intent-module-archive",
+".pcap": "application/vnd.tcpdump.pcap",
+".cap": "application/vnd.tcpdump.pcap",
+".dmp": "application/vnd.tcpdump.pcap",
+".qvd": "application/vnd.theqvd",
+".ppttc": "application/vnd.think-cell.ppttc+json",
+".vfr": "application/vnd.tml",
+".viaframe": "application/vnd.tml",
+".tmo": "application/vnd.tmobile-livetv",
+".tpt": "application/vnd.trid.tpt",
+".mxs": "application/vnd.triscape.mxs",
+".tra": "application/vnd.trueapp",
+".ufdl": "application/vnd.ufdl",
+".ufd": "application/vnd.ufdl",
+".frm": "application/x-maker",
+".utz": "application/vnd.uiq.theme",
+".umj": "application/vnd.umajin",
+".unityweb": "application/vnd.unity",
+".uoml": "application/vnd.uoml+xml",
+".uo": "application/vnd.uoml+xml",
+".urim": "application/vnd.uri-map",
+".urimap": "application/vnd.uri-map",
+".vmt": "application/vnd.valve.source.material",
+".vcx": "application/vnd.vcx",
+".mxi": "application/vnd.vd-study",
+".study-inter": "application/vnd.vd-study",
+".model-inter": "application/vnd.vd-study",
+".vwx": "application/vnd.vectorworks",
+".aion": "application/vnd.veritone.aion+json",
+".vtnstd": "application/vnd.veritone.aion+json",
+".istc": "application/vnd.veryant.thin",
+".isws": "application/vnd.veryant.thin",
+".VES": "application/vnd.ves.encrypted",
+".vsc": "application/vnd.vidsoft.vidconference",
+".vsd": "application/vnd.visio",
+".vst": "application/vnd.visio",
+".vsw": "application/vnd.visio",
+".vss": "application/vnd.visio",
+".vis": "application/vnd.visionary",
+".vsp4": "application/vnd.vocalshaper.vsp4",
+".vsf": "application/vnd.vsf",
+".sic": "application/vnd.wap.sic",
+".slc": "application/vnd.wap.slc",
+".wbxml": "application/vnd.wap.wbxml",
+".wmlc": "application/vnd.wap.wmlc",
+".wmlsc": "application/vnd.wap.wmlscriptc",
+".wafl": "application/vnd.wasmflow.wafl",
+".wtb": "application/vnd.webturbo",
+".p2p": "application/vnd.wfa.p2p",
+".wsc": "application/vnd.wfa.wsc",
+".wmc": "application/vnd.wmc",
+".nb": "application/vnd.wolfram.mathematica",
+".m": "application/vnd.wolfram.mathematica.package",
+".nbp": "application/vnd.wolfram.player",
+".wpd": "application/vnd.wordperfect",
+".wqd": "application/vnd.wqd",
+".stf": "application/vnd.wt.stf",
+".wv": "application/vnd.wv.csp+wbxml",
+".xar": "application/vnd.xara",
+".cpj": "application/vnd.xarin.cpj",
+".axx": "application/vnd.xecrets-encrypted",
+".xfdl": "application/vnd.xfdl",
+".xfd": "application/vnd.xfdl",
+".cpkg": "application/vnd.xmpie.cpkg",
+".dpkg": "application/vnd.xmpie.dpkg",
+".ppkg": "application/vnd.xmpie.ppkg",
+".xlim": "application/vnd.xmpie.xlim",
+".hvd": "application/vnd.yamaha.hv-dic",
+".hvs": "application/vnd.yamaha.hv-script",
+".hvp": "application/vnd.yamaha.hv-voice",
+".osf": "application/vnd.yamaha.openscoreformat",
+".saf": "application/vnd.yamaha.smaf-audio",
+".spf": "application/vnd.yamaha.smaf-phrase",
+".yme": "application/vnd.yaoweme",
+".cmp": "application/vnd.yellowriver-custom-menu",
+".zir": "application/vnd.zul",
+".zirz": "application/vnd.zul",
+".zaz": "application/vnd.zzazz.deck+xml",
+".vxml": "application/voicexml+xml",
+".vcj": "application/voucher-cms+json",
+".vjj": "application/voucher-jws+json",
+".vp": "application/vp",
+".wif": "application/watcherinfo+xml",
+".wgt": "application/widget",
+".wspolicy": "application/wspolicy+xml",
+".wk": "application/x-123",
+".abw": "application/x-abiword",
+".dmg": "application/x-apple-diskimage",
+".torrent": "application/x-bittorrent",
+".cda": "application/x-cdf",
+".vcd": "application/x-cdlink",
+".mph": "application/x-comsol",
+".dcr": "application/x-director",
+".dir": "application/x-director",
+".dxr": "application/x-director",
+".wad": "application/x-doom",
+".pfa": "application/x-font",
+".pfb": "application/x-font",
+".gsf": "application/x-font",
+".pcf": "application/x-font-pcf",
+".pcf.Z": "application/x-font-pcf",
+".mm": "application/x-freemind",
+".gan": "application/x-ganttproject",
+".gnumeric": "application/x-gnumeric",
+".sgf": "application/x-go-sgf",
+".gcf": "application/x-graphing-calculator",
+".tgz": "application/x-gtar-compressed",
+".taz": "application/x-gtar-compressed",
+".hwp": "application/x-hwp",
+".ica": "application/x-ica",
+".info": "application/x-info",
+".ins": "application/x-internet-signup",
+".isp": "application/x-internet-signup",
+".iii": "application/x-iphone",
+".iso": "application/x-iso9660-image",
+".jnlp": "application/x-java-jnlp-file",
+".jmz": "application/x-jmol",
+".kil": "application/x-killustrator",
+".lha": "application/x-lha",
+".lyx": "application/x-lyx",
+".lzh": "application/x-lzh",
+".lzx": "application/x-lzx",
+".maker": "application/x-maker",
+".frame": "application/x-maker",
+".fb": "application/x-maker",
+".book": "application/x-maker",
+".fbdoc": "application/x-maker",
+".wmd": "application/x-ms-wmd",
+".wmz": "application/x-ms-wmz",
+".com": "application/x-msdos-program",
+".msi": "application/x-msi",
+".pac": "application/x-ns-proxy-autoconfig",
+".nwc": "application/x-nwc",
+".oza": "application/x-oz-application",
+".p7r": "application/x-pkcs7-certreqresp",
+".qgs": "application/x-qgis",
+".qtl": "application/x-quicktimeplayer",
+".rdp": "application/x-rdp",
+".rss": "application/x-rss+xml",
+".rb": "application/x-ruby",
+".sci": "application/x-scilab",
+".xcos": "application/x-scilab-xcos",
+".scr": "application/x-silverlight",
+".sit": "application/x-stuffit",
+".sitx": "application/x-stuffit",
+".gf": "application/x-tex-gf",
+".pk": "application/x-tex-pk",
+".~": "application/x-trash",
+".%": "application/x-trash",
+".bak": "application/x-trash",
+".old": "application/x-trash",
+".sik": "application/x-trash",
+".wz": "application/x-wingz",
+".crt": "application/x-x509-ca-cert",
+".fig": "application/x-xfig",
+".xpi": "application/x-xpinstall",
+".xz": "application/x-xz",
+".xav": "application/xcap-att+xml",
+".xca": "application/xcap-caps+xml",
+".xdf": "application/xcap-diff+xml",
+".xel": "application/xcap-el+xml",
+".xer": "application/xcap-error+xml",
+".xns": "application/xcap-ns+xml",
+".xfdf": "application/xfdf",
+".xhtml": "application/xhtml+xml",
+".xhtm": "application/xhtml+xml",
+".xht": "application/xhtml+xml",
+".xlf": "application/xliff+xml",
+".dtd": "application/xml-dtd",
+".mod": "application/xml-dtd",
+".ent": "application/xml-external-parsed-entity",
+".xop": "application/xop+xml",
+".xslt": "application/xslt+xml",
+".xspf": "application/xspf+xml",
+".mxml": "application/xv+xml",
+".xhvml": "application/xv+xml",
+".xvml": "application/xv+xml",
+".xvm": "application/xv+xml",
+".yang": "application/yang",
+".sid": "application/yang-sid+json",
+".yin": "application/yin+xml",
+".zst": "application/zstd",
+".726": "audio/32kadpcm",
+".ac3": "audio/ac3",
+".amr": "audio/AMR",
+".AMR": "audio/AMR",
+".awb": "audio/AMR-WB",
+".AWB": "audio/AMR-WB",
+".axa": "audio/annodex",
+".acn": "audio/asc",
+".aal": "audio/ATRAC-ADVANCED-LOSSLESS",
+".atx": "audio/ATRAC-X",
+".at3": "audio/ATRAC3",
+".aa3": "audio/ATRAC3",
+".omg": "audio/ATRAC3",
+".csd": "audio/csound",
+".orc": "audio/csound",
+".sco": "audio/csound",
+".dls": "audio/dls",
+".evc": "audio/EVRC",
+".qcp": "audio/EVRC-QCP",
+".QCP": "audio/EVRC-QCP",
+".evb": "audio/EVRCB",
+".enw": "audio/EVRCNW",
+".evw": "audio/EVRCWB",
+".lbc": "audio/iLBC",
+".l16": "audio/L16",
+".mhas": "audio/mhas",
+".midi2": "audio/midi-clip",
+".mxmf": "audio/mobile-xmf",
+".mpga": "audio/mpeg",
+".mpega": "audio/mpeg",
+".mp1": "audio/mpeg",
+".oga": "audio/ogg",
+".spx": "audio/ogg",
+".psid": "audio/prs.sid",
+".smv": "audio/SMV",
+".sofa": "audio/sofa",
+".mid": "audio/sp-midi",
+".xhe": "audio/usac",
+".koz": "audio/vnd.audiokoz",
+".uva": "audio/vnd.dece.audio",
+".uvva": "audio/vnd.dece.audio",
+".eol": "audio/vnd.digital-winds",
+".mlp": "audio/vnd.dolby.mlp",
+".dts": "audio/vnd.dts",
+".dtshd": "audio/vnd.dts.hd",
+".plj": "audio/vnd.everad.plj",
+".lvp": "audio/vnd.lucent.voice",
+".pya": "audio/vnd.ms-playready.media.pya",
+".vbk": "audio/vnd.nortel.vbk",
+".ecelp4800": "audio/vnd.nuera.ecelp4800",
+".ecelp7470": "audio/vnd.nuera.ecelp7470",
+".ecelp9600": "audio/vnd.nuera.ecelp9600",
+".multitrack": "audio/vnd.presonus.multitrack",
+".rip": "audio/vnd.rip",
+".smp3": "audio/vnd.sealedmedia.softseal.mpeg",
+".smp": "audio/vnd.sealedmedia.softseal.mpeg",
+".s1m": "audio/vnd.sealedmedia.softseal.mpeg",
+".gsm": "model/vnd.gdl",
+".wax": "audio/x-ms-wax",
+".wma": "audio/x-ms-wma",
+".rm": "audio/x-pn-realaudio",
+".pls": "audio/x-scpls",
+".sd2": "audio/x-sd2",
+".alc": "chemical/x-alchemy",
+".cac": "chemical/x-cache",
+".cache": "chemical/x-cache",
+".csf": "chemical/x-cache-csf",
+".cbin": "chemical/x-cactvs-binary",
+".cascii": "chemical/x-cactvs-binary",
+".ctab": "chemical/x-cactvs-binary",
+".cdx": "chemical/x-cdx",
+".c3d": "chemical/x-chem3d",
+".cmdf": "chemical/x-cmdf",
+".cpa": "chemical/x-compass",
+".bsd": "chemical/x-crossfire",
+".csml": "chemical/x-csml",
+".csm": "chemical/x-csml",
+".ctx": "chemical/x-ctx",
+".cxf": "chemical/x-cxf",
+".cef": "chemical/x-cxf",
+".emb": "chemical/x-embl-dl-nucleotide",
+".embl": "chemical/x-embl-dl-nucleotide",
+".spc": "chemical/x-galactic-spc",
+".inp": "chemical/x-gamess-input",
+".gam": "chemical/x-gamess-input",
+".gamin": "chemical/x-gamess-input",
+".fch": "chemical/x-gaussian-checkpoint",
+".fchk": "chemical/x-gaussian-checkpoint",
+".cub": "chemical/x-gaussian-cube",
+".gau": "chemical/x-gaussian-input",
+".gjc": "chemical/x-gaussian-input",
+".gjf": "chemical/x-gaussian-input",
+".gal": "chemical/x-gaussian-log",
+".gcg": "chemical/x-gcg8-sequence",
+".gen": "chemical/x-genbank",
+".hin": "chemical/x-hin",
+".istr": "chemical/x-isostar",
+".ist": "chemical/x-isostar",
+".jdx": "chemical/x-jcamp-dx",
+".dx": "chemical/x-jcamp-dx",
+".kin": "chemical/x-kinemage",
+".mcm": "chemical/x-macmolecule",
+".mmod": "chemical/x-macromodel-input",
+".mol": "chemical/x-mdl-molfile",
+".rd": "chemical/x-mdl-rdfile",
+".rxn": "chemical/x-mdl-rxnfile",
+".sd": "chemical/x-mdl-sdfile",
+".tgf": "chemical/x-mdl-tgf",
+".mcif": "chemical/x-mmcif",
+".b": "chemical/x-molconn-Z",
+".gpt": "chemical/x-mopac-graph",
+".mop": "chemical/x-mopac-input",
+".mopcrt": "chemical/x-mopac-input",
+".zmt": "chemical/x-mopac-input",
+".moo": "chemical/x-mopac-out",
+".mvb": "chemical/x-mopac-vib",
+".asn": "chemical/x-ncbi-asn1-spec",
+".prt": "chemical/x-ncbi-asn1-ascii",
+".val": "chemical/x-ncbi-asn1-binary",
+".ros": "chemical/x-rosdal",
+".sw": "chemical/x-swissprot",
+".vms": "chemical/x-vamas-iso14976",
+".vmd": "chemical/x-vmd",
+".xtel": "chemical/x-xtel",
+".xyz": "chemical/x-xyz",
+".ttc": "font/collection",
+".exr": "image/aces",
+".apng": "image/apng",
+".avci": "image/avci",
+".avcs": "image/avcs",
+".hif": "image/avif",
+".cgm": "image/cgm",
+".drle": "image/dicom-rle",
+".dpx": "image/dpx",
+".fit": "image/fits",
+".fts": "image/fits",
+".heics": "image/heic-sequence",
+".heifs": "image/heif-sequence",
+".hej2": "image/hej2k",
+".hsj2": "image/hsj2",
+".j2c": "image/j2c",
+".J2C": "image/j2c",
+".j2k": "image/j2c",
+".J2K": "image/j2c",
+".jaii": "image/jaii",
+".jais": "image/jais",
+".jls": "image/jls",
+".jpg2": "image/jp2",
+".jfif": "image/jpeg",
+".jph": "image/jph",
+".jhc": "image/jphc",
+".jphc": "image/jphc",
+".jpgm": "image/jpm",
+".jpf": "image/jpx",
+".jxl": "image/jxl",
+".jxr": "image/jxr",
+".jxra": "image/jxrA",
+".jxrs": "image/jxrS",
+".jxs": "image/jxs",
+".jxsc": "image/jxsc",
+".jxsi": "image/jxsi",
+".jxss": "image/jxss",
+".ktx": "image/ktx",
+".ktx2": "image/ktx2",
+".btif": "image/prs.btif",
+".btf": "image/prs.btif",
+".pti": "image/prs.pti",
+".svgz": "image/svg+xml",
+".psd": "image/vnd.adobe.photoshop",
+".azv": "image/vnd.airzip.accelerator.azv",
+".clip": "image/vnd.clip",
+".uvi": "image/vnd.dece.graphic",
+".uvvi": "image/vnd.dece.graphic",
+".uvg": "image/vnd.dece.graphic",
+".uvvg": "image/vnd.dece.graphic",
+".djvu": "image/vnd.djvu",
+".djv": "image/vnd.djvu",
+".dwg": "image/vnd.dwg",
+".dxf": "image/vnd.dxf",
+".fbs": "image/vnd.fastbidsheet",
+".fpx": "image/vnd.fpx",
+".fst": "image/vnd.fst",
+".mmr": "image/vnd.fujixerox.edmics-mmr",
+".rlc": "image/vnd.fujixerox.edmics-rlc",
+".PGB": "image/vnd.globalgraphics.pgb",
+".pgb": "image/vnd.globalgraphics.pgb",
+".mdi": "image/vnd.ms-modi",
+".b16": "image/vnd.pco.b16",
+".hdr": "image/vnd.radiance",
+".rgbe": "image/vnd.radiance",
+".xyze": "image/vnd.radiance",
+".spng": "image/vnd.sealed.png",
+".spn": "image/vnd.sealed.png",
+".s1n": "image/vnd.sealed.png",
+".sgif": "image/vnd.sealedmedia.softseal.gif",
+".sgi": "image/vnd.sealedmedia.softseal.gif",
+".s1g": "image/vnd.sealedmedia.softseal.gif",
+".sjpg": "image/vnd.sealedmedia.softseal.jpg",
+".sjp": "image/vnd.sealedmedia.softseal.jpg",
+".s1j": "image/vnd.sealedmedia.softseal.jpg",
+".tap": "image/vnd.tencent.tap",
+".vtf": "image/vnd.valve.source.texture",
+".wbmp": "image/vnd.wap.wbmp",
+".xif": "image/vnd.xiff",
+".pcx": "image/vnd.zbrush.pcx",
+".cr2": "image/x-canon-cr2",
+".crw": "image/x-canon-crw",
+".cdr": "image/x-coreldraw",
+".pat": "image/x-coreldrawpattern",
+".cdt": "image/x-coreldrawtemplate",
+".cpt": "image/x-corelphotopaint",
+".erf": "image/x-epson-erf",
+".jng": "image/x-jng",
+".nef": "image/x-nikon-nef",
+".orf": "image/x-olympus-orf",
+".xcf": "image/x-xcf",
+".u8msg": "message/global",
+".u8dsn": "message/global-delivery-status",
+".u8mdn": "message/global-disposition-notification",
+".u8hdr": "message/global-headers",
+".mail": "message/rfc822",
+".art": "message/rfc822",
+".igs": "model/iges",
+".iges": "model/iges",
+".jt": "model/JT",
+".msh": "model/mesh",
+".mesh": "model/mesh",
+".silo": "model/mesh",
+".mtl": "model/mtl",
+".prc": "model/prc",
+".stp": "model/step",
+".step": "model/step",
+".stpx": "model/step+xml",
+".stpz": "model/step+zip",
+".stpxz": "model/step-xml+zip",
+".u3d": "model/u3d",
+".bary": "model/vnd.bary",
+".cld": "model/vnd.cld",
+".dae": "model/vnd.collada+xml",
+".dwf": "model/vnd.dwf",
+".gdl": "model/vnd.gdl",
+".win": "model/vnd.gdl",
+".dor": "model/vnd.gdl",
+".lmp": "model/vnd.gdl",
+".rsm": "model/vnd.gdl",
+".msm": "model/vnd.gdl",
+".ism": "model/vnd.gdl",
+".gtw": "model/vnd.gtw",
+".moml": "model/vnd.moml+xml",
+".mts": "model/vnd.mts",
+".ogex": "model/vnd.opengex",
+".x_b": "model/vnd.parasolid.transmit.binary",
+".xmt_bin": "model/vnd.parasolid.transmit.binary",
+".x_t": "model/vnd.parasolid.transmit.text",
+".xmt_txt": "model/vnd.parasolid.transmit.text",
+".pyox": "model/vnd.pytha.pyox",
+".vds": "model/vnd.sap.vds",
+".usda": "model/vnd.usda",
+".usdz": "model/vnd.usdz+zip",
+".bsp": "model/vnd.valve.source.compiled-map",
+".vtu": "model/vnd.vtu",
+".wrl": "model/vrml",
+".vrm": "model/vrml",
+".vrml": "model/vrml",
+".x3db": "model/x3d+fastinfoset",
+".x3d": "model/x3d+xml",
+".x3dz": "model/x3d+xml",
+".x3dv": "model/x3d-vrml",
+".x3dvz": "model/x3d-vrml",
+".bmed": "multipart/vnd.bint.med-plus",
+".vpm": "multipart/voice-message",
+".appcache": "text/cache-manifest",
+".manifest": "text/cache-manifest",
+".ics": "text/calendar",
+".ifb": "text/calendar",
+".CQL": "text/cql",
+".csvs": "text/csv-schema",
+".soa": "text/dns",
+".zone": "text/dns",
+".gff3": "text/gff3",
+".shtml": "text/html",
+".es": "text/javascript",
+".cnd": "text/jcr-cnd",
+".miz": "text/mizar",
+".text": "text/plain",
+".brf": "text/plain",
+".provn": "text/provenance-notation",
+".tag": "text/prs.lines.tag",
+".dsc": "text/prs.lines.tag",
+".shaclc": "text/shaclc",
+".shc": "text/shaclc",
+".shex": "text/shex",
+".spdx": "text/spdx",
+".tm": "text/texmacs",
+".ttl": "text/turtle",
+".uris": "text/uri-list",
+".uri": "text/uri-list",
+".vcard": "text/vcard",
+".abc": "text/vnd.abc",
+".ascii": "text/vnd.ascii-art",
+".curl": "text/vnd.curl",
+".copyright": "text/vnd.debian.copyright",
+".dms": "text/vnd.DMClientScript",
+".jtd": "text/vnd.esmertec.theme-descriptor",
+".VFK": "text/vnd.exchangeable",
+".ged": "text/vnd.familysearch.gedcom",
+".flt": "text/vnd.ficlab.flt",
+".fly": "text/vnd.fly",
+".flx": "text/vnd.fmi.flexstor",
+".gv": "text/vnd.graphviz",
+".hans": "text/vnd.hans",
+".hgl": "text/vnd.hgl",
+".3dml": "text/vnd.in3d.3dml",
+".3dm": "text/vnd.in3d.3dml",
+".spot": "text/vnd.in3d.spot",
+".spo": "text/vnd.in3d.spot",
+".mpf": "text/vnd.ms-mediapackage",
+".ccc": "text/vnd.net2phone.commcenter.command",
+".mc2": "text/vnd.senx.warpscript",
+".sos": "text/vnd.sosi",
+".jad": "text/vnd.sun.j2me.app-descriptor",
+".ts": "text/vnd.trolltech.linguist",
+".si": "text/vnd.wap.si",
+".sl": "text/vnd.wap.sl",
+".wml": "text/vnd.wap.wml",
+".wmls": "text/vnd.wap.wmlscript",
+".kcl": "text/vnd.zoo.kcl",
+".wgsl": "text/wgsl",
+".bib": "text/x-bibtex",
+".boo": "text/x-boo",
+".h++": "text/x-c++hdr",
+".hpp": "text/x-c++hdr",
+".hxx": "text/x-c++hdr",
+".hh": "text/x-c++hdr",
+".c++": "text/x-c++src",
+".cpp": "text/x-c++src",
+".cxx": "text/x-c++src",
+".cc": "text/x-c++src",
+".htc": "text/x-component",
+".diff": "text/x-diff",
+".patch": "text/x-diff",
+".d": "text/x-dsrc",
+".hs": "text/x-haskell",
+".java": "text/x-java",
+".ly": "text/x-lilypond",
+".lhs": "text/x-literate-haskell",
+".moc": "text/x-moc",
+".p": "text/x-pascal",
+".pas": "text/x-pascal",
+".gcd": "text/x-pcs-gcd",
+".pm": "text/x-perl",
+".scala": "text/x-scala",
+".sfv": "text/x-sfv",
+".tk": "text/x-tcl",
+".ltx": "text/x-tex",
+".sty": "text/x-tex",
+".cls": "text/x-tex",
+".vcs": "text/x-vcalendar",
+".axv": "video/annodex",
+".dif": "video/dv",
+".dv": "video/dv",
+".fli": "video/fli",
+".gl": "video/gl",
+".m4s": "video/iso.segment",
+".lot": "video/lottie+json",
+".mj2": "video/mj2",
+".mjp2": "video/mj2",
+".mpg4": "video/mp4",
+".m2v": "video/mpeg",
+".uvh": "video/vnd.dece.hd",
+".uvvh": "video/vnd.dece.hd",
+".uvm": "video/vnd.dece.mobile",
+".uvvm": "video/vnd.dece.mobile",
+".uvu": "video/vnd.dece.mp4",
+".uvvu": "video/vnd.dece.mp4",
+".uvp": "video/vnd.dece.pd",
+".uvvp": "video/vnd.dece.pd",
+".uvs": "video/vnd.dece.sd",
+".uvvs": "video/vnd.dece.sd",
+".uvv": "video/vnd.dece.video",
+".uvvv": "video/vnd.dece.video",
+".dvb": "video/vnd.dvb.file",
+".fvt": "video/vnd.fvt",
+".mxu": "video/vnd.mpegurl",
+".m4u": "video/vnd.mpegurl",
+".pyv": "video/vnd.ms-playready.media.pyv",
+".nim": "video/vnd.nokia.interleaved-multimedia",
+".yuv": "video/vnd.planar",
+".bik": "video/vnd.radgamettools.bink",
+".bk2": "video/vnd.radgamettools.bink",
+".smk": "video/vnd.radgamettools.smacker",
+".smpg": "video/vnd.sealed.mpeg1",
+".s11": "video/vnd.sealed.mpeg1",
+".s14": "video/vnd.sealed.mpeg4",
+".sswf": "video/vnd.sealed.swf",
+".ssw": "video/vnd.sealed.swf",
+".smov": "video/vnd.sealedmedia.softseal.mov",
+".smo": "video/vnd.sealedmedia.softseal.mov",
+".s1q": "video/vnd.sealedmedia.softseal.mov",
+".viv": "video/vnd.vivo",
+".yt": "video/vnd.youtube.yt",
+".flv": "video/x-flv",
+".lsf": "video/x-la-asf",
+".lsx": "video/x-la-asf",
+".mng": "video/x-mng",
+".wm": "video/x-ms-wm",
+".wmx": "video/x-ms-wmx",
+".wvx": "video/x-ms-wvx"
+},
+"types_map_inv": {
+"text/javascript": [
+".js",
+".mjs",
+".es"
+],
+"application/epub+zip": [
+".epub"
+],
+"application/gzip": [
+".gz"
+],
+"application/json": [
+".json"
+],
+"application/manifest+json": [
+".webmanifest"
+],
+"application/msword": [
+".doc",
+".dot",
+".wiz"
+],
+"application/n-quads": [
+".nq"
+],
+"application/n-triples": [
+".nt"
+],
+"application/octet-stream": [
+".bin",
+".a",
+".dll",
+".exe",
+".o",
+".obj",
+".so",
+".deploy",
+".msu",
+".msp"
+],
+"application/oda": [
+".oda"
+],
+"application/ogg": [
+".ogx"
+],
+"application/pdf": [
+".pdf"
+],
+"application/pkcs7-mime": [
+".p7c",
+".p7m",
+".p7z"
+],
+"application/postscript": [
+".ps",
+".ai",
+".eps",
+".epsi",
+".epsf",
+".eps2",
+".eps3"
+],
+"application/trig": [
+".trig"
+],
+"application/vnd.apple.mpegurl": [
+".m3u",
+".m3u8"
+],
+"application/vnd.ms-excel": [
+".xls",
+".xlb",
+".xlm",
+".xla",
+".xlc",
+".xlt",
+".xlw"
+],
+"application/vnd.ms-fontobject": [
+".eot"
+],
+"application/vnd.ms-powerpoint": [
+".ppt",
+".pot",
+".ppa",
+".pps",
+".pwz"
+],
+"application/vnd.oasis.opendocument.graphics": [
+".odg"
+],
+"application/vnd.oasis.opendocument.presentation": [
+".odp"
+],
+"application/vnd.oasis.opendocument.spreadsheet": [
+".ods"
+],
+"application/vnd.oasis.opendocument.text": [
+".odt"
+],
+"application/vnd.openxmlformats-officedocument.presentationml.presentation": [
+".pptx"
+],
+"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [
+".xlsx"
+],
+"application/vnd.openxmlformats-officedocument.wordprocessingml.document": [
+".docx"
+],
+"application/vnd.rar": [
+".rar"
+],
+"application/wasm": [
+".wasm"
+],
+"application/x-7z-compressed": [
+".7z"
+],
+"application/x-bcpio": [
+".bcpio"
+],
+"application/x-cpio": [
+".cpio"
+],
+"application/x-csh": [
+".csh"
+],
+"application/x-debian-package": [
+".deb"
+],
+"application/x-dvi": [
+".dvi"
+],
+"application/x-gtar": [
+".gtar"
+],
+"application/x-hdf": [
+".hdf"
+],
+"application/x-hdf5": [
+".h5"
+],
+"application/x-latex": [
+".latex"
+],
+"application/x-mif": [
+".mif"
+],
+"application/x-netcdf": [
+".cdf",
+".nc"
+],
+"application/x-pkcs12": [
+".p12",
+".pfx"
+],
+"application/x-httpd-php": [
+".php"
+],
+"application/x-pn-realaudio": [
+".ram"
+],
+"application/x-python-code": [
+".pyc",
+".pyo"
+],
+"application/x-rpm": [
+".rpm"
+],
+"application/x-sh": [
+".sh"
+],
+"application/x-shar": [
+".shar"
+],
+"application/x-shockwave-flash": [
+".swf"
+],
+"application/x-sv4cpio": [
+".sv4cpio"
+],
+"application/x-sv4crc": [
+".sv4crc"
+],
+"application/x-tar": [
+".tar"
+],
+"application/x-tcl": [
+".tcl"
+],
+"application/x-tex": [
+".tex"
+],
+"application/x-texinfo": [
+".texi",
+".texinfo"
+],
+"application/x-troff": [
+".roff",
+".t",
+".tr"
+],
+"application/x-troff-man": [
+".man"
+],
+"application/x-troff-me": [
+".me"
+],
+"application/x-troff-ms": [
+".ms"
+],
+"application/x-ustar": [
+".ustar"
+],
+"application/x-wais-source": [
+".src"
+],
+"application/xml": [
+".xsl",
+".rdf",
+".wsdl",
+".xpdl",
+".xml"
+],
+"application/yaml": [
+".yaml",
+".yml"
+],
+"application/zip": [
+".zip"
+],
+"audio/3gpp": [
+".3gp",
+".3gpp"
+],
+"audio/3gpp2": [
+".3g2",
+".3gpp2"
+],
+"audio/aac": [
+".aac",
+".adts",
+".loas",
+".ass"
+],
+"audio/basic": [
+".au",
+".snd"
+],
+"audio/flac": [
+".flac"
+],
+"audio/matroska": [
+".mka"
+],
+"audio/mp4": [
+".m4a"
+],
+"audio/mpeg": [
+".mp3",
+".mp2",
+".mpga",
+".mpega",
+".mp1"
+],
+"audio/ogg": [
+".ogg",
+".oga",
+".opus",
+".spx"
+],
+"audio/opus": [
+".opus"
+],
+"audio/x-aiff": [
+".aif",
+".aifc",
+".aiff"
+],
+"audio/x-pn-realaudio": [
+".ra",
+".rm",
+".ram"
+],
+"audio/vnd.wave": [
+".wav"
+],
+"font/otf": [
+".otf"
+],
+"font/ttf": [
+".ttf"
+],
+"audio/webm": [
+".weba"
+],
+"font/woff": [
+".woff"
+],
+"font/woff2": [
+".woff2"
+],
+"image/avif": [
+".avif",
+".hif"
+],
+"image/bmp": [
+".bmp"
+],
+"image/emf": [
+".emf"
+],
+"image/fits": [
+".fits",
+".fit",
+".fts"
+],
+"image/g3fax": [
+".g3"
+],
+"image/gif": [
+".gif"
+],
+"image/ief": [
+".ief"
+],
+"image/jp2": [
+".jp2",
+".jpg2"
+],
+"image/jpeg": [
+".jpg",
+".jpe",
+".jpeg",
+".jfif"
+],
+"image/jpm": [
+".jpm",
+".jpgm"
+],
+"image/jpx": [
+".jpx",
+".jpf"
+],
+"image/heic": [
+".heic"
+],
+"image/heif": [
+".heif"
+],
+"image/png": [
+".png"
+],
+"image/svg+xml": [
+".svg",
+".svgz"
+],
+"image/t38": [
+".t38"
+],
+"image/tiff": [
+".tiff",
+".tif"
+],
+"image/tiff-fx": [
+".tfx"
+],
+"image/vnd.microsoft.icon": [
+".ico"
+],
+"image/webp": [
+".webp"
+],
+"image/wmf": [
+".wmf"
+],
+"image/x-cmu-raster": [
+".ras"
+],
+"image/x-portable-anymap": [
+".pnm"
+],
+"image/x-portable-bitmap": [
+".pbm"
+],
+"image/x-portable-graymap": [
+".pgm"
+],
+"image/x-portable-pixmap": [
+".ppm"
+],
+"image/x-rgb": [
+".rgb"
+],
+"image/x-xbitmap": [
+".xbm"
+],
+"image/x-xpixmap": [
+".xpm"
+],
+"image/x-xwindowdump": [
+".xwd"
+],
+"message/rfc822": [
+".eml",
+".mht",
+".mhtml",
+".nws",
+".mail",
+".art"
+],
+"model/gltf+json": [
+".gltf"
+],
+"model/gltf-binary": [
+".glb"
+],
+"model/stl": [
+".stl"
+],
+"text/css": [
+".css"
+],
+"text/csv": [
+".csv"
+],
+"text/html": [
+".html",
+".htm",
+".shtml"
+],
+"text/markdown": [
+".md",
+".markdown"
+],
+"text/n3": [
+".n3"
+],
+"text/plain": [
+".txt",
+".bat",
+".c",
+".h",
+".ksh",
+".pl",
+".srt",
+".text",
+".pot",
+".brf"
+],
+"text/richtext": [
+".rtx"
+],
+"text/rtf": [
+".rtf"
+],
+"text/tab-separated-values": [
+".tsv"
+],
+"text/vtt": [
+".vtt"
+],
+"text/x-python": [
+".py"
+],
+"text/x-rst": [
+".rst"
+],
+"text/x-setext": [
+".etx"
+],
+"text/x-sgml": [
+".sgm",
+".sgml"
+],
+"text/x-vcard": [
+".vcf"
+],
+"text/xml": [
+".xml"
+],
+"video/matroska": [
+".mkv"
+],
+"video/matroska-3d": [
+".mk3d"
+],
+"video/mp4": [
+".mp4",
+".mpg4",
+".m4v"
+],
+"video/mpeg": [
+".mpeg",
+".m1v",
+".mpa",
+".mpe",
+".mpg",
+".m2v"
+],
+"video/ogg": [
+".ogv"
+],
+"video/quicktime": [
+".mov",
+".qt"
+],
+"video/webm": [
+".webm"
+],
+"video/vnd.avi": [
+".avi"
+],
+"video/x-m4v": [
+".m4v"
+],
+"video/x-ms-wmv": [
+".wmv"
+],
+"video/x-sgi-movie": [
+".movie"
+],
+"application/A2L": [
+".a2l"
+],
+"application/AML": [
+".aml"
+],
+"application/andrew-inset": [
+".ez"
+],
+"application/annodex": [
+".anx"
+],
+"application/ATF": [
+".atf"
+],
+"application/ATFX": [
+".atfx"
+],
+"application/atom+xml": [
+".atom"
+],
+"application/atomcat+xml": [
+".atomcat"
+],
+"application/atomdeleted+xml": [
+".atomdeleted"
+],
+"application/atomserv+xml": [
+".atomsrv"
+],
+"application/atomsvc+xml": [
+".atomsvc"
+],
+"application/atsc-dwd+xml": [
+".dwd"
+],
+"application/atsc-held+xml": [
+".held"
+],
+"application/atsc-rsat+xml": [
+".rsat"
+],
+"application/ATXML": [
+".atxml"
+],
+"application/auth-policy+xml": [
+".apxml"
+],
+"application/automationml-amlx+zip": [
+".amlx"
+],
+"application/bacnet-xdd+zip": [
+".xdd"
+],
+"application/bbolin": [
+".lin"
+],
+"application/c2pa": [
+".c2pa"
+],
+"application/calendar+xml": [
+".xcs"
+],
+"application/cbor": [
+".cbor"
+],
+"application/cccex": [
+".c3ex"
+],
+"application/ccmp+xml": [
+".ccmp"
+],
+"application/ccxml+xml": [
+".ccxml"
+],
+"application/CDFX+XML": [
+".cdfx"
+],
+"application/cdmi-capability": [
+".cdmia"
+],
+"application/cdmi-container": [
+".cdmic"
+],
+"application/cdmi-domain": [
+".cdmid"
+],
+"application/cdmi-object": [
+".cdmio"
+],
+"application/cdmi-queue": [
+".cdmiq"
+],
+"application/CEA": [
+".cea"
+],
+"application/cellml+xml": [
+".cellml",
+".cml"
+],
+"application/clr": [
+".1clr"
+],
+"application/clue_info+xml": [
+".clue"
+],
+"application/cms": [
+".cmsc"
+],
+"application/cpl+xml": [
+".cpl"
+],
+"application/csrattrs": [
+".csrattrs"
+],
+"application/cu-seeme": [
+".cu"
+],
+"application/cwl": [
+".cwl"
+],
+"application/cwl+json": [
+".cwl.json"
+],
+"application/cwl+yaml": [
+".cwl.yaml"
+],
+"application/dash+xml": [
+".mpd"
+],
+"application/dashdelta": [
+".mpdd"
+],
+"application/davmount+xml": [
+".davmount"
+],
+"application/DCD": [
+".dcd"
+],
+"application/dicom": [
+".dcm"
+],
+"application/DII": [
+".dii"
+],
+"application/DIT": [
+".dit"
+],
+"application/dskpp+xml": [
+".xmls"
+],
+"application/dsptype": [
+".tsp"
+],
+"application/dssc+der": [
+".dssc"
+],
+"application/dssc+xml": [
+".xdssc"
+],
+"application/dvcs": [
+".dvc"
+],
+"application/efi": [
+".efi"
+],
+"application/emma+xml": [
+".emma"
+],
+"application/emotionml+xml": [
+".emotionml"
+],
+"application/exi": [
+".exi"
+],
+"application/express": [
+".exp"
+],
+"application/fastinfoset": [
+".finf"
+],
+"application/fdf": [
+".fdf"
+],
+"application/fdt+xml": [
+".fdt"
+],
+"application/font-tdpfr": [
+".pfr"
+],
+"application/futuresplash": [
+".spl"
+],
+"application/geo+json": [
+".geojson"
+],
+"application/geopackage+sqlite3": [
+".gpkg"
+],
+"application/gltf-buffer": [
+".glbin",
+".glbuf"
+],
+"application/gml+xml": [
+".gml"
+],
+"application/hta": [
+".hta"
+],
+"application/hyperstudio": [
+".stk"
+],
+"application/inkml+xml": [
+".ink",
+".inkml"
+],
+"application/ipfix": [
+".ipfix"
+],
+"application/its+xml": [
+".its"
+],
+"application/java-archive": [
+".jar"
+],
+"application/java-serialized-object": [
+".ser"
+],
+"application/java-vm": [
+".class"
+],
+"application/jrd+json": [
+".jrd"
+],
+"application/json-patch+json": [
+".json-patch"
+],
+"application/ld+json": [
+".jsonld"
+],
+"application/lgr+xml": [
+".lgr"
+],
+"application/link-format": [
+".wlnk"
+],
+"application/lost+xml": [
+".lostxml"
+],
+"application/lostsync+xml": [
+".lostsyncxml"
+],
+"application/lpf+zip": [
+".lpf"
+],
+"application/LXF": [
+".lxf"
+],
+"application/m3g": [
+".m3g"
+],
+"application/mac-binhex40": [
+".hqx"
+],
+"application/mads+xml": [
+".mads"
+],
+"application/marc": [
+".mrc"
+],
+"application/marcxml+xml": [
+".mrcx"
+],
+"application/mathematica": [
+".ma",
+".mb"
+],
+"application/mathml+xml": [
+".mml"
+],
+"application/mbox": [
+".mbox"
+],
+"application/metalink4+xml": [
+".meta4"
+],
+"application/mets+xml": [
+".mets"
+],
+"application/MF4": [
+".mf4"
+],
+"application/mmt-aei+xml": [
+".maei"
+],
+"application/mmt-usd+xml": [
+".musd"
+],
+"application/mods+xml": [
+".mods"
+],
+"application/mp21": [
+".m21",
+".mp21"
+],
+"application/msaccess": [
+".mdb"
+],
+"application/mxf": [
+".mxf"
+],
+"application/ocsp-request": [
+".orq"
+],
+"application/ocsp-response": [
+".ors"
+],
+"application/ODA": [
+".oda"
+],
+"application/ODX": [
+".odx"
+],
+"application/oebps-package+xml": [
+".opf"
+],
+"application/onenote": [
+".one",
+".onetoc2",
+".onetmp",
+".onepkg"
+],
+"application/oxps": [
+".oxps"
+],
+"application/p21": [
+".p21",
+".stpnc",
+".210",
+".ifc"
+],
+"application/p2p-overlay+xml": [
+".relo"
+],
+"application/PDX": [
+".pdx"
+],
+"application/pem-certificate-chain": [
+".pem"
+],
+"application/pgp-encrypted": [
+".pgp"
+],
+"application/pgp-keys": [
+".asc",
+".key"
+],
+"application/pgp-signature": [
+".sig"
+],
+"application/pics-rules": [
+".prf"
+],
+"application/pkcs10": [
+".p10"
+],
+"application/pkcs12": [
+".p12",
+".pfx"
+],
+"application/pkcs7-signature": [
+".p7s"
+],
+"application/pkcs8": [
+".p8"
+],
+"application/pkcs8-encrypted": [
+".p8e"
+],
+"application/pkix-attr-cert": [
+".ac"
+],
+"application/pkix-cert": [
+".cer"
+],
+"application/pkix-crl": [
+".crl"
+],
+"application/pkix-pkipath": [
+".pkipath"
+],
+"application/pkixcmp": [
+".pki"
+],
+"application/provenance+xml": [
+".provx"
+],
+"application/prs.cww": [
+".cw",
+".cww"
+],
+"application/prs.hpub+zip": [
+".hpub"
+],
+"application/prs.mayfile": [
+".mayf"
+],
+"application/prs.nprend": [
+".rnd",
+".rct"
+],
+"application/prs.rdf-xml-crypt": [
+".rdf-crypt"
+],
+"application/prs.vcfbzip2": [
+".vcf.bz2",
+".vcfbzip2",
+".vcfbz2"
+],
+"application/prs.xsf+xml": [
+".xsf"
+],
+"application/pskc+xml": [
+".pskcxml"
+],
+"application/rdf+xml": [
+".rdf"
+],
+"application/reginfo+xml": [
+".rif"
+],
+"application/relax-ng-compact-syntax": [
+".rnc"
+],
+"application/resource-lists+xml": [
+".rl"
+],
+"application/resource-lists-diff+xml": [
+".rld"
+],
+"application/rfc+xml": [
+".rfcxml"
+],
+"application/rls-services+xml": [
+".rs"
+],
+"application/route-apd+xml": [
+".rapd"
+],
+"application/route-s-tsid+xml": [
+".sls"
+],
+"application/route-usd+xml": [
+".rusd"
+],
+"application/rpki-ghostbusters": [
+".gbr"
+],
+"application/rpki-manifest": [
+".mft"
+],
+"application/rpki-roa": [
+".roa"
+],
+"application/rpki-signed-tal": [
+".tak"
+],
+"application/rtf": [
+".rtf"
+],
+"application/sarif+json": [
+".sarif",
+".sarif.json"
+],
+"application/sarif-external-properties+json": [
+".sarif-external-properties",
+".sarif-external-properties.json"
+],
+"application/scim+json": [
+".scim"
+],
+"application/scvp-cv-request": [
+".scq"
+],
+"application/scvp-cv-response": [
+".scs"
+],
+"application/scvp-vp-request": [
+".spq"
+],
+"application/scvp-vp-response": [
+".spp"
+],
+"application/sdp": [
+".sdp"
+],
+"application/senml+cbor": [
+".senmlc"
+],
+"application/senml+json": [
+".senml"
+],
+"application/senml+xml": [
+".senmlx"
+],
+"application/senml-etch+cbor": [
+".senml-etchc"
+],
+"application/senml-etch+json": [
+".senml-etchj"
+],
+"application/senml-exi": [
+".senmle"
+],
+"application/sensml+cbor": [
+".sensmlc"
+],
+"application/sensml+json": [
+".sensml"
+],
+"application/sensml+xml": [
+".sensmlx"
+],
+"application/sensml-exi": [
+".sensmle"
+],
+"application/sgml-open-catalog": [
+".soc"
+],
+"application/shf+xml": [
+".shf"
+],
+"application/sieve": [
+".siv",
+".sieve"
+],
+"application/simple-filter+xml": [
+".cl"
+],
+"application/smil+xml": [
+".smil",
+".smi",
+".sml"
+],
+"application/sparql-query": [
+".rq"
+],
+"application/sparql-results+xml": [
+".srx"
+],
+"application/spdx+json": [
+".spdx.json"
+],
+"application/sql": [
+".sql"
+],
+"application/srgs": [
+".gram"
+],
+"application/srgs+xml": [
+".grxml"
+],
+"application/sru+xml": [
+".sru"
+],
+"application/ssml+xml": [
+".ssml"
+],
+"application/stix+json": [
+".stix"
+],
+"application/swid+cbor": [
+".coswid"
+],
+"application/swid+xml": [
+".swidtag"
+],
+"application/tamp-apex-update": [
+".tau"
+],
+"application/tamp-apex-update-confirm": [
+".auc"
+],
+"application/tamp-community-update": [
+".tcu"
+],
+"application/tamp-community-update-confirm": [
+".cuc"
+],
+"application/tamp-error": [
+".ter"
+],
+"application/tamp-sequence-adjust": [
+".tsa"
+],
+"application/tamp-sequence-adjust-confirm": [
+".sac"
+],
+"application/tamp-update": [
+".tur"
+],
+"application/tamp-update-confirm": [
+".tuc"
+],
+"application/td+json": [
+".jsontd"
+],
+"application/tei+xml": [
+".tei",
+".teiCorpus",
+".odd"
+],
+"application/thraud+xml": [
+".tfi"
+],
+"application/timestamp-query": [
+".tsq"
+],
+"application/timestamp-reply": [
+".tsr"
+],
+"application/timestamped-data": [
+".tsd"
+],
+"application/tm+json": [
+".tm.jsonld",
+".tm.json",
+".jsontm"
+],
+"application/toml": [
+".toml"
+],
+"application/ttml+xml": [
+".ttml"
+],
+"application/uccs+cbor": [
+".uccs"
+],
+"application/ujcs+json": [
+".ujcs"
+],
+"application/urc-grpsheet+xml": [
+".gsheet"
+],
+"application/urc-ressheet+xml": [
+".rsheet"
+],
+"application/urc-targetdesc+xml": [
+".td"
+],
+"application/urc-uisocketdesc+xml": [
+".uis"
+],
+"application/vc": [
+".vc"
+],
+"application/vnd.1000minds.decision-model+xml": [
+".1km"
+],
+"application/vnd.1ob": [
+".ob"
+],
+"application/vnd.3gpp.pic-bw-large": [
+".plb"
+],
+"application/vnd.3gpp.pic-bw-small": [
+".psb"
+],
+"application/vnd.3gpp.pic-bw-var": [
+".pvb"
+],
+"application/vnd.3gpp2.sms": [
+".sms"
+],
+"application/vnd.3gpp2.tcap": [
+".tcap"
+],
+"application/vnd.3lightssoftware.imagescal": [
+".imgcal"
+],
+"application/vnd.3M.Post-it-Notes": [
+".pwn"
+],
+"application/vnd.accpac.simply.aso": [
+".aso"
+],
+"application/vnd.accpac.simply.imp": [
+".imp"
+],
+"application/vnd.acucobol": [
+".acu"
+],
+"application/vnd.acucorp": [
+".atc",
+".acutc"
+],
+"application/vnd.adobe.flash.movie": [
+".swf"
+],
+"application/vnd.adobe.formscentral.fcdt": [
+".fcdt"
+],
+"application/vnd.adobe.fxp": [
+".fxp",
+".fxpl"
+],
+"application/vnd.adobe.xdp+xml": [
+".xdp"
+],
+"application/vnd.afpc.modca": [
+".list3820",
+".listafp",
+".afp",
+".pseg3820"
+],
+"application/vnd.afpc.modca-overlay": [
+".ovl"
+],
+"application/vnd.afpc.modca-pagesegment": [
+".psg"
+],
+"application/vnd.age": [
+".age"
+],
+"application/vnd.ahead.space": [
+".ahead"
+],
+"application/vnd.airzip.filesecure.azf": [
+".azf"
+],
+"application/vnd.airzip.filesecure.azs": [
+".azs"
+],
+"application/vnd.amazon.mobi8-ebook": [
+".azw3"
+],
+"application/vnd.americandynamics.acc": [
+".acc"
+],
+"application/vnd.amiga.ami": [
+".ami"
+],
+"application/vnd.android.ota": [
+".ota"
+],
+"application/vnd.android.package-archive": [
+".apk"
+],
+"application/vnd.anki": [
+".apkg"
+],
+"application/vnd.anser-web-certificate-issue-initiation": [
+".cii"
+],
+"application/vnd.anser-web-funds-transfer-initiation": [
+".fti"
+],
+"application/vnd.apache.arrow.file": [
+".arrow"
+],
+"application/vnd.apache.arrow.stream": [
+".arrows"
+],
+"application/vnd.apache.parquet": [
+".parquet"
+],
+"application/vnd.apexlang": [
+".apexlang",
+".apex"
+],
+"application/vnd.apple.installer+xml": [
+".dist",
+".distz",
+".pkg",
+".mpkg"
+],
+"application/vnd.apple.keynote": [
+".keynote"
+],
+"application/vnd.apple.numbers": [
+".numbers"
+],
+"application/vnd.apple.pages": [
+".pages"
+],
+"application/vnd.aristanetworks.swi": [
+".swi"
+],
+"application/vnd.artisan+json": [
+".artisan"
+],
+"application/vnd.astraea-software.iota": [
+".iota"
+],
+"application/vnd.audiograph": [
+".aep"
+],
+"application/vnd.autopackage": [
+".package"
+],
+"application/vnd.balsamiq.bmml+xml": [
+".bmml"
+],
+"application/vnd.balsamiq.bmpr": [
+".bmpr"
+],
+"application/vnd.banana-accounting": [
+".ac2"
+],
+"application/vnd.belightsoft.lhzd+zip": [
+".lhzd"
+],
+"application/vnd.belightsoft.lhzl+zip": [
+".lhzl"
+],
+"application/vnd.blueice.multipass": [
+".mpm"
+],
+"application/vnd.bluetooth.ep.oob": [
+".ep"
+],
+"application/vnd.bluetooth.le.oob": [
+".le"
+],
+"application/vnd.bmi": [
+".bmi"
+],
+"application/vnd.businessobjects": [
+".rep"
+],
+"application/vnd.bzip3": [
+".bz3"
+],
+"application/vnd.cendio.thinlinc.clientconf": [
+".tlclient"
+],
+"application/vnd.chemdraw+xml": [
+".cdxml"
+],
+"application/vnd.chess-pgn": [
+".pgn"
+],
+"application/vnd.chipnuts.karaoke-mmd": [
+".mmd"
+],
+"application/vnd.cinderella": [
+".cdy"
+],
+"application/vnd.citationstyles.style+xml": [
+".csl"
+],
+"application/vnd.claymore": [
+".cla"
+],
+"application/vnd.cloanto.rp9": [
+".rp9"
+],
+"application/vnd.clonk.c4group": [
+".c4g",
+".c4d",
+".c4f",
+".c4p",
+".c4u"
+],
+"application/vnd.cluetrust.cartomobile-config": [
+".c11amc"
+],
+"application/vnd.cluetrust.cartomobile-config-pkg": [
+".c11amz"
+],
+"application/vnd.coffeescript": [
+".coffee"
+],
+"application/vnd.collabio.xodocuments.document": [
+".xodt"
+],
+"application/vnd.collabio.xodocuments.document-template": [
+".xott"
+],
+"application/vnd.collabio.xodocuments.presentation": [
+".xodp"
+],
+"application/vnd.collabio.xodocuments.presentation-template": [
+".xotp"
+],
+"application/vnd.collabio.xodocuments.spreadsheet": [
+".xods"
+],
+"application/vnd.collabio.xodocuments.spreadsheet-template": [
+".xots"
+],
+"application/vnd.comicbook+zip": [
+".cbz"
+],
+"application/vnd.comicbook-rar": [
+".cbr"
+],
+"application/vnd.commerce-battelle": [
+".icf",
+".icd",
+".ic0",
+".ic1",
+".ic2",
+".ic3",
+".ic4",
+".ic5",
+".ic6",
+".ic7",
+".ic8"
+],
+"application/vnd.commonspace": [
+".csp",
+".cst"
+],
+"application/vnd.contact.cmsg": [
+".cdbcmsg"
+],
+"application/vnd.coreos.ignition+json": [
+".ign",
+".ignition"
+],
+"application/vnd.cosmocaller": [
+".cmc"
+],
+"application/vnd.crick.clicker": [
+".clkx"
+],
+"application/vnd.crick.clicker.keyboard": [
+".clkk"
+],
+"application/vnd.crick.clicker.palette": [
+".clkp"
+],
+"application/vnd.crick.clicker.template": [
+".clkt"
+],
+"application/vnd.crick.clicker.wordbank": [
+".clkw"
+],
+"application/vnd.criticaltools.wbs+xml": [
+".wbs"
+],
+"application/vnd.crypto-shade-file": [
+".ssvc"
+],
+"application/vnd.cryptomator.encrypted": [
+".c9r",
+".c9s"
+],
+"application/vnd.cryptomator.vault": [
+".cryptomator"
+],
+"application/vnd.ctc-posml": [
+".pml"
+],
+"application/vnd.cups-ppd": [
+".ppd"
+],
+"application/vnd.dart": [
+".dart"
+],
+"application/vnd.data-vision.rdz": [
+".rdz"
+],
+"application/vnd.datalog": [
+".dl"
+],
+"application/vnd.dbf": [
+".dbf"
+],
+"application/vnd.dcmp+xml": [
+".dcmp"
+],
+"application/vnd.debian.binary-package": [
+".deb",
+".ddeb",
+".udeb"
+],
+"application/vnd.dece.data": [
+".uvf",
+".uvvf",
+".uvd",
+".uvvd"
+],
+"application/vnd.dece.ttml+xml": [
+".uvt",
+".uvvt"
+],
+"application/vnd.dece.unspecified": [
+".uvx",
+".uvvx"
+],
+"application/vnd.dece.zip": [
+".uvz",
+".uvvz"
+],
+"application/vnd.denovo.fcselayout-link": [
+".fe_launch"
+],
+"application/vnd.desmume.movie": [
+".dsm"
+],
+"application/vnd.dna": [
+".dna"
+],
+"application/vnd.document+json": [
+".docjson"
+],
+"application/vnd.doremir.scorecloud-binary-document": [
+".scld"
+],
+"application/vnd.dpgraph": [
+".dpg",
+".mwc",
+".dpgraph"
+],
+"application/vnd.dreamfactory": [
+".dfac"
+],
+"application/vnd.dtg.local.flash": [
+".fla"
+],
+"application/vnd.dvb.ait": [
+".ait"
+],
+"application/vnd.dvb.service": [
+".svc"
+],
+"application/vnd.dynageo": [
+".geo"
+],
+"application/vnd.dzr": [
+".dzr"
+],
+"application/vnd.ecowin.chart": [
+".mag"
+],
+"application/vnd.eln+zip": [
+".ELN"
+],
+"application/vnd.enliven": [
+".nml"
+],
+"application/vnd.epson.esf": [
+".esf"
+],
+"application/vnd.epson.msf": [
+".msf"
+],
+"application/vnd.epson.quickanime": [
+".qam"
+],
+"application/vnd.epson.salt": [
+".slt"
+],
+"application/vnd.epson.ssf": [
+".ssf"
+],
+"application/vnd.ericsson.quickcall": [
+".qcall",
+".qca"
+],
+"application/vnd.erofs": [
+".erofs",
+".0fs"
+],
+"application/vnd.espass-espass+zip": [
+".espass"
+],
+"application/vnd.eszigno3+xml": [
+".es3",
+".et3"
+],
+"application/vnd.etsi.asic-e+zip": [
+".asice",
+".sce"
+],
+"application/vnd.etsi.asic-s+zip": [
+".asics"
+],
+"application/vnd.etsi.timestamp-token": [
+".tst"
+],
+"application/vnd.eu.kasparian.car+json": [
+".carjson"
+],
+"application/vnd.evolv.ecig.profile": [
+".ecigprofile"
+],
+"application/vnd.evolv.ecig.settings": [
+".ecig"
+],
+"application/vnd.evolv.ecig.theme": [
+".ecigtheme"
+],
+"application/vnd.exstream-empower+zip": [
+".mpw"
+],
+"application/vnd.exstream-package": [
+".pub"
+],
+"application/vnd.ezpix-album": [
+".ez2"
+],
+"application/vnd.ezpix-package": [
+".ez3"
+],
+"application/vnd.familysearch.gedcom+zip": [
+".gdz"
+],
+"application/vnd.fastcopy-disk-image": [
+".dim"
+],
+"application/vnd.fdsn.mseed": [
+".mseed",
+".mseed3"
+],
+"application/vnd.fdsn.seed": [
+".seed",
+".dataless"
+],
+"application/vnd.ficlab.flb+zip": [
+".flb"
+],
+"application/vnd.filmit.zfc": [
+".zfc"
+],
+"application/vnd.FloGraphIt": [
+".gph"
+],
+"application/vnd.fluxtime.clip": [
+".ftc"
+],
+"application/vnd.font-fontforge-sfd": [
+".sfd"
+],
+"application/vnd.framemaker": [
+".fm"
+],
+"application/vnd.fsc.weblaunch": [
+".fsc"
+],
+"application/vnd.fujitsu.oasys": [
+".oas"
+],
+"application/vnd.fujitsu.oasys2": [
+".oa2"
+],
+"application/vnd.fujitsu.oasys3": [
+".oa3"
+],
+"application/vnd.fujitsu.oasysgp": [
+".fg5"
+],
+"application/vnd.fujitsu.oasysprs": [
+".bh2"
+],
+"application/vnd.fujixerox.ddd": [
+".ddd"
+],
+"application/vnd.fujixerox.docuworks": [
+".xdw"
+],
+"application/vnd.fujixerox.docuworks.binder": [
+".xbd"
+],
+"application/vnd.fujixerox.docuworks.container": [
+".xct"
+],
+"application/vnd.fuzzysheet": [
+".fzs"
+],
+"application/vnd.genomatix.tuxedo": [
+".txd"
+],
+"application/vnd.genozip": [
+".genozip"
+],
+"application/vnd.gentics.grd+json": [
+".grd"
+],
+"application/vnd.gentoo.ebuild": [
+".ebuild"
+],
+"application/vnd.gentoo.eclass": [
+".eclass"
+],
+"application/vnd.gentoo.gpkg": [
+".gpkg.tar"
+],
+"application/vnd.gentoo.xpak": [
+".xpak"
+],
+"application/vnd.geogebra.file": [
+".ggb"
+],
+"application/vnd.geogebra.pinboard": [
+".ggp"
+],
+"application/vnd.geogebra.slides": [
+".ggs"
+],
+"application/vnd.geogebra.tool": [
+".ggt"
+],
+"application/vnd.geometry-explorer": [
+".gex",
+".gre"
+],
+"application/vnd.geonext": [
+".gxt"
+],
+"application/vnd.geoplan": [
+".g2w"
+],
+"application/vnd.geospace": [
+".g3w"
+],
+"application/vnd.google-earth.kml+xml": [
+".kml"
+],
+"application/vnd.google-earth.kmz": [
+".kmz"
+],
+"application/vnd.grafeq": [
+".gqf",
+".gqs"
+],
+"application/vnd.groove-account": [
+".gac"
+],
+"application/vnd.groove-help": [
+".ghf"
+],
+"application/vnd.groove-identity-message": [
+".gim"
+],
+"application/vnd.groove-injector": [
+".grv"
+],
+"application/vnd.groove-tool-message": [
+".gtm"
+],
+"application/vnd.groove-tool-template": [
+".tpl"
+],
+"application/vnd.groove-vcard": [
+".vcg"
+],
+"application/vnd.hal+xml": [
+".hal"
+],
+"application/vnd.HandHeld-Entertainment+xml": [
+".zmm"
+],
+"application/vnd.hbci": [
+".hbci",
+".hbc",
+".kom",
+".upa",
+".pkd",
+".bpd"
+],
+"application/vnd.hdt": [
+".hdt"
+],
+"application/vnd.hhe.lesson-player": [
+".les"
+],
+"application/vnd.hp-HPGL": [
+".hpgl"
+],
+"application/vnd.hp-hpid": [
+".hpi",
+".hpid"
+],
+"application/vnd.hp-hps": [
+".hps"
+],
+"application/vnd.hp-jlyt": [
+".jlt"
+],
+"application/vnd.hp-PCL": [
+".pcl"
+],
+"application/vnd.hsl": [
+".hsl"
+],
+"application/vnd.hydrostatix.sof-data": [
+".sfd-hdstx"
+],
+"application/vnd.ibm.electronic-media": [
+".emm"
+],
+"application/vnd.ibm.MiniPay": [
+".mpy"
+],
+"application/vnd.ibm.rights-management": [
+".irm"
+],
+"application/vnd.ibm.secure-container": [
+".sc"
+],
+"application/vnd.iccprofile": [
+".icc",
+".icm"
+],
+"application/vnd.ieee.1905": [
+".1905.1"
+],
+"application/vnd.igloader": [
+".igl"
+],
+"application/vnd.imagemeter.folder+zip": [
+".imf"
+],
+"application/vnd.imagemeter.image+zip": [
+".imi"
+],
+"application/vnd.immervision-ivp": [
+".ivp"
+],
+"application/vnd.immervision-ivu": [
+".ivu"
+],
+"application/vnd.ims.imsccv1p1": [
+".imscc"
+],
+"application/vnd.insors.igm": [
+".igm"
+],
+"application/vnd.intercon.formnet": [
+".xpw",
+".xpx"
+],
+"application/vnd.intergeo": [
+".i2g"
+],
+"application/vnd.intu.qbo": [
+".qbo"
+],
+"application/vnd.intu.qfx": [
+".qfx"
+],
+"application/vnd.ipfs.ipns-record": [
+".ipns-record"
+],
+"application/vnd.ipld.car": [
+".car"
+],
+"application/vnd.ipunplugged.rcprofile": [
+".rcprofile"
+],
+"application/vnd.irepository.package+xml": [
+".irp"
+],
+"application/vnd.is-xpr": [
+".xpr"
+],
+"application/vnd.isac.fcs": [
+".fcs"
+],
+"application/vnd.jam": [
+".jam"
+],
+"application/vnd.jcp.javame.midlet-rms": [
+".rms"
+],
+"application/vnd.jisp": [
+".jisp"
+],
+"application/vnd.joost.joda-archive": [
+".joda"
+],
+"application/vnd.kahootz": [
+".ktz",
+".ktr"
+],
+"application/vnd.kde.karbon": [
+".karbon"
+],
+"application/vnd.kde.kchart": [
+".chrt"
+],
+"application/vnd.kde.kformula": [
+".kfo"
+],
+"application/vnd.kde.kivio": [
+".flw"
+],
+"application/vnd.kde.kontour": [
+".kon"
+],
+"application/vnd.kde.kpresenter": [
+".kpr",
+".kpt"
+],
+"application/vnd.kde.kspread": [
+".ksp"
+],
+"application/vnd.kde.kword": [
+".kwd",
+".kwt"
+],
+"application/vnd.kdl": [
+".kdl"
+],
+"application/vnd.kenameaapp": [
+".htke"
+],
+"application/vnd.keyman.kmp+zip": [
+".kmp"
+],
+"application/vnd.keyman.kmx": [
+".kmx"
+],
+"application/vnd.kidspiration": [
+".kia"
+],
+"application/vnd.Kinar": [
+".kne",
+".knp",
+".sdf"
+],
+"application/vnd.koan": [
+".skp",
+".skd",
+".skm",
+".skt"
+],
+"application/vnd.kodak-descriptor": [
+".sse"
+],
+"application/vnd.las": [
+".las"
+],
+"application/vnd.las.las+json": [
+".lasjson"
+],
+"application/vnd.las.las+xml": [
+".lasxml"
+],
+"application/vnd.laszip": [
+".laz"
+],
+"application/vnd.llamagraphics.life-balance.desktop": [
+".lbd"
+],
+"application/vnd.llamagraphics.life-balance.exchange+xml": [
+".lbe"
+],
+"application/vnd.logipipe.circuit+zip": [
+".lcs",
+".lca"
+],
+"application/vnd.loom": [
+".loom"
+],
+"application/vnd.lotus-1-2-3": [
+".123",
+".wk4",
+".wk3",
+".wk1"
+],
+"application/vnd.lotus-approach": [
+".apr",
+".vew"
+],
+"application/vnd.lotus-freelance": [
+".prz",
+".pre"
+],
+"application/vnd.lotus-notes": [
+".nsf",
+".ntf",
+".ndl",
+".ns4",
+".ns3",
+".ns2",
+".nsh",
+".nsg"
+],
+"application/vnd.lotus-organizer": [
+".or3",
+".or2",
+".org"
+],
+"application/vnd.lotus-screencam": [
+".scm"
+],
+"application/vnd.lotus-wordpro": [
+".lwp",
+".sam"
+],
+"application/vnd.macports.portpkg": [
+".portpkg"
+],
+"application/vnd.mapbox-vector-tile": [
+".mvt"
+],
+"application/vnd.marlin.drm.mdcf": [
+".mdc"
+],
+"application/vnd.maxar.archive.3tz+zip": [
+".3tz"
+],
+"application/vnd.maxmind.maxmind-db": [
+".mmdb"
+],
+"application/vnd.mcd": [
+".mcd"
+],
+"application/vnd.mdl": [
+".mdl"
+],
+"application/vnd.mdl-mbsdf": [
+".mbsdf"
+],
+"application/vnd.medcalcdata": [
+".mc1"
+],
+"application/vnd.mediastation.cdkey": [
+".cdkey"
+],
+"application/vnd.medicalholodeck.recordxr": [
+".rxt"
+],
+"application/vnd.mermaid": [
+".mermaid"
+],
+"application/vnd.MFER": [
+".mwf"
+],
+"application/vnd.mfmp": [
+".mfm"
+],
+"application/vnd.micrografx.flo": [
+".flo"
+],
+"application/vnd.micrografx.igx": [
+".igx"
+],
+"application/vnd.mif": [
+".mif"
+],
+"application/vnd.Mobius.DAF": [
+".daf"
+],
+"application/vnd.Mobius.DIS": [
+".dis"
+],
+"application/vnd.Mobius.MBK": [
+".mbk"
+],
+"application/vnd.Mobius.MQY": [
+".mqy"
+],
+"application/vnd.Mobius.MSL": [
+".msl"
+],
+"application/vnd.Mobius.PLC": [
+".plc"
+],
+"application/vnd.Mobius.TXF": [
+".txf"
+],
+"application/vnd.modl": [
+".modl"
+],
+"application/vnd.mophun.application": [
+".mpn"
+],
+"application/vnd.mophun.certificate": [
+".mpc"
+],
+"application/vnd.mozilla.xul+xml": [
+".xul"
+],
+"application/vnd.ms-3mfdocument": [
+".3mf"
+],
+"application/vnd.ms-artgalry": [
+".cil"
+],
+"application/vnd.ms-asf": [
+".asf"
+],
+"application/vnd.ms-cab-compressed": [
+".cab"
+],
+"application/vnd.ms-excel.addin.macroEnabled.12": [
+".xlam"
+],
+"application/vnd.ms-excel.sheet.binary.macroEnabled.12": [
+".xlsb"
+],
+"application/vnd.ms-excel.sheet.macroEnabled.12": [
+".xlsm"
+],
+"application/vnd.ms-excel.template.macroEnabled.12": [
+".xltm"
+],
+"application/vnd.ms-htmlhelp": [
+".chm"
+],
+"application/vnd.ms-ims": [
+".ims"
+],
+"application/vnd.ms-lrm": [
+".lrm"
+],
+"application/vnd.ms-officetheme": [
+".thmx"
+],
+"application/vnd.ms-pki.seccat": [
+".cat"
+],
+"application/vnd.ms-powerpoint.addin.macroEnabled.12": [
+".ppam"
+],
+"application/vnd.ms-powerpoint.presentation.macroEnabled.12": [
+".pptm"
+],
+"application/vnd.ms-powerpoint.slide.macroEnabled.12": [
+".sldm"
+],
+"application/vnd.ms-powerpoint.slideshow.macroEnabled.12": [
+".ppsm"
+],
+"application/vnd.ms-powerpoint.template.macroEnabled.12": [
+".potm"
+],
+"application/vnd.ms-project": [
+".mpp",
+".mpt"
+],
+"application/vnd.ms-tnef": [
+".tnef",
+".tnf"
+],
+"application/vnd.ms-word.document.macroEnabled.12": [
+".docm"
+],
+"application/vnd.ms-word.template.macroEnabled.12": [
+".dotm"
+],
+"application/vnd.ms-works": [
+".wcm",
+".wdb",
+".wks",
+".wps"
+],
+"application/vnd.ms-wpl": [
+".wpl"
+],
+"application/vnd.ms-xpsdocument": [
+".xps"
+],
+"application/vnd.msa-disk-image": [
+".msa"
+],
+"application/vnd.mseq": [
+".mseq"
+],
+"application/vnd.multiad.creator": [
+".crtr"
+],
+"application/vnd.multiad.creator.cif": [
+".cif"
+],
+"application/vnd.musician": [
+".mus"
+],
+"application/vnd.muvee.style": [
+".msty"
+],
+"application/vnd.mynfc": [
+".taglet"
+],
+"application/vnd.nato.bindingdataobject+cbor": [
+".bdob"
+],
+"application/vnd.nato.bindingdataobject+json": [
+".bdoj"
+],
+"application/vnd.nato.bindingdataobject+xml": [
+".bdo"
+],
+"application/vnd.nato.openxmlformats-package.iepd+zip": [
+".iepd"
+],
+"application/vnd.nebumind.line": [
+".nebul",
+".line"
+],
+"application/vnd.nervana": [
+".entity",
+".request",
+".bkm",
+".kcm"
+],
+"application/vnd.neurolanguage.nlu": [
+".nlu"
+],
+"application/vnd.nimn": [
+".nimn"
+],
+"application/vnd.nintendo.nitro.rom": [
+".nds"
+],
+"application/vnd.nintendo.snes.rom": [
+".sfc",
+".smc"
+],
+"application/vnd.nitf": [
+".nitf"
+],
+"application/vnd.noblenet-directory": [
+".nnd"
+],
+"application/vnd.noblenet-sealer": [
+".nns"
+],
+"application/vnd.noblenet-web": [
+".nnw"
+],
+"application/vnd.nokia.n-gage.data": [
+".ngdat"
+],
+"application/vnd.nokia.radio-preset": [
+".rpst"
+],
+"application/vnd.nokia.radio-presets": [
+".rpss"
+],
+"application/vnd.novadigm.EDM": [
+".edm"
+],
+"application/vnd.novadigm.EDX": [
+".edx"
+],
+"application/vnd.novadigm.EXT": [
+".ext"
+],
+"application/vnd.oasis.opendocument.base": [
+".odb"
+],
+"application/vnd.oasis.opendocument.chart": [
+".odc"
+],
+"application/vnd.oasis.opendocument.chart-template": [
+".otc"
+],
+"application/vnd.oasis.opendocument.formula": [
+".odf"
+],
+"application/vnd.oasis.opendocument.graphics-template": [
+".otg"
+],
+"application/vnd.oasis.opendocument.image": [
+".odi"
+],
+"application/vnd.oasis.opendocument.image-template": [
+".oti"
+],
+"application/vnd.oasis.opendocument.presentation-template": [
+".otp"
+],
+"application/vnd.oasis.opendocument.spreadsheet-template": [
+".ots"
+],
+"application/vnd.oasis.opendocument.text-master": [
+".odm"
+],
+"application/vnd.oasis.opendocument.text-master-template": [
+".otm"
+],
+"application/vnd.oasis.opendocument.text-template": [
+".ott"
+],
+"application/vnd.oasis.opendocument.text-web": [
+".oth"
+],
+"application/vnd.olpc-sugar": [
+".xo"
+],
+"application/vnd.oma.dd2+xml": [
+".dd2"
+],
+"application/vnd.onepager": [
+".tam"
+],
+"application/vnd.onepagertamp": [
+".tamp"
+],
+"application/vnd.onepagertamx": [
+".tamx"
+],
+"application/vnd.onepagertat": [
+".tat"
+],
+"application/vnd.onepagertatp": [
+".tatp"
+],
+"application/vnd.onepagertatx": [
+".tatx"
+],
+"application/vnd.openblox.game+xml": [
+".obgx"
+],
+"application/vnd.openblox.game-binary": [
+".obg"
+],
+"application/vnd.openeye.oeb": [
+".oeb"
+],
+"application/vnd.openofficeorg.extension": [
+".oxt"
+],
+"application/vnd.openstreetmap.data+xml": [
+".osm"
+],
+"application/vnd.openvpi.dspx+json": [
+".dspx"
+],
+"application/vnd.openxmlformats-officedocument.presentationml.slide": [
+".sldx"
+],
+"application/vnd.openxmlformats-officedocument.presentationml.slideshow": [
+".ppsx"
+],
+"application/vnd.openxmlformats-officedocument.presentationml.template": [
+".potx"
+],
+"application/vnd.openxmlformats-officedocument.spreadsheetml.template": [
+".xltx"
+],
+"application/vnd.openxmlformats-officedocument.wordprocessingml.template": [
+".dotx"
+],
+"application/vnd.osa.netdeploy": [
+".ndc"
+],
+"application/vnd.osgeo.mapguide.package": [
+".mgp"
+],
+"application/vnd.osgi.dp": [
+".dp"
+],
+"application/vnd.osgi.subsystem": [
+".esa"
+],
+"application/vnd.oxli.countgraph": [
+".oxlicg"
+],
+"application/vnd.palm": [
+".pdb",
+".pqa",
+".oprc"
+],
+"application/vnd.panoply": [
+".plp"
+],
+"application/vnd.patentdive": [
+".dive"
+],
+"application/vnd.pawaafile": [
+".paw"
+],
+"application/vnd.pg.format": [
+".str"
+],
+"application/vnd.pg.osasli": [
+".ei6"
+],
+"application/vnd.piaccess.application-licence": [
+".pil"
+],
+"application/vnd.picsel": [
+".efif"
+],
+"application/vnd.pmi.widget": [
+".wg"
+],
+"application/vnd.pocketlearn": [
+".plf"
+],
+"application/vnd.powerbuilder6": [
+".pbd"
+],
+"application/vnd.preminet": [
+".preminet"
+],
+"application/vnd.previewsystems.box": [
+".box",
+".vbox"
+],
+"application/vnd.proteus.magazine": [
+".mgz"
+],
+"application/vnd.psfs": [
+".psfs"
+],
+"application/vnd.publishare-delta-tree": [
+".qps"
+],
+"application/vnd.pvi.ptid1": [
+".ptid"
+],
+"application/vnd.qualcomm.brew-app-res": [
+".bar"
+],
+"application/vnd.Quark.QuarkXPress": [
+".qxd",
+".qxt",
+".qwd",
+".qwt",
+".qxl",
+".qxb"
+],
+"application/vnd.quobject-quoxdocument": [
+".quox",
+".quiz"
+],
+"application/vnd.rainstor.data": [
+".tree"
+],
+"application/vnd.realvnc.bed": [
+".bed"
+],
+"application/vnd.recordare.musicxml": [
+".mxl"
+],
+"application/vnd.relpipe": [
+".rp"
+],
+"application/vnd.resilient.logic": [
+".rlm",
+".reload"
+],
+"application/vnd.rig.cryptonote": [
+".cryptonote"
+],
+"application/vnd.rim.cod": [
+".cod"
+],
+"application/vnd.route66.link66+xml": [
+".link66"
+],
+"application/vnd.sailingtracker.track": [
+".st"
+],
+"application/vnd.sar": [
+".SAR"
+],
+"application/vnd.scribus": [
+".scd",
+".sla",
+".slaz"
+],
+"application/vnd.sealed.3df": [
+".s3df"
+],
+"application/vnd.sealed.csf": [
+".scsf"
+],
+"application/vnd.sealed.doc": [
+".sdoc",
+".sdo",
+".s1w"
+],
+"application/vnd.sealed.eml": [
+".seml",
+".sem"
+],
+"application/vnd.sealed.mht": [
+".smht",
+".smh"
+],
+"application/vnd.sealed.ppt": [
+".sppt",
+".s1p"
+],
+"application/vnd.sealed.tiff": [
+".stif"
+],
+"application/vnd.sealed.xls": [
+".sxls",
+".sxl",
+".s1e"
+],
+"application/vnd.sealedmedia.softseal.html": [
+".stml",
+".s1h"
+],
+"application/vnd.sealedmedia.softseal.pdf": [
+".spdf",
+".spd",
+".s1a"
+],
+"application/vnd.seemail": [
+".see"
+],
+"application/vnd.sema": [
+".sema"
+],
+"application/vnd.semd": [
+".semd"
+],
+"application/vnd.semf": [
+".semf"
+],
+"application/vnd.shade-save-file": [
+".ssv"
+],
+"application/vnd.shana.informed.formdata": [
+".ifm"
+],
+"application/vnd.shana.informed.formtemplate": [
+".itp"
+],
+"application/vnd.shana.informed.interchange": [
+".iif"
+],
+"application/vnd.shana.informed.package": [
+".ipk"
+],
+"application/vnd.shp": [
+".shp"
+],
+"application/vnd.shx": [
+".shx"
+],
+"application/vnd.sigrok.session": [
+".sr"
+],
+"application/vnd.SimTech-MindMapper": [
+".twd",
+".twds"
+],
+"application/vnd.sketchometry": [
+".sketcho",
+".sketch"
+],
+"application/vnd.smaf": [
+".mmf"
+],
+"application/vnd.smart.notebook": [
+".notebook"
+],
+"application/vnd.smart.teacher": [
+".teacher"
+],
+"application/vnd.smintio.portals.archive": [
+".sipa"
+],
+"application/vnd.snesdev-page-table": [
+".ptrom",
+".pt"
+],
+"application/vnd.software602.filler.form+xml": [
+".fo"
+],
+"application/vnd.software602.filler.form-xml-zip": [
+".zfo"
+],
+"application/vnd.solent.sdkm+xml": [
+".sdkm",
+".sdkd"
+],
+"application/vnd.spotfire.dxp": [
+".dxp"
+],
+"application/vnd.spotfire.sfs": [
+".sfs"
+],
+"application/vnd.sqlite3": [
+".sqlite",
+".sqlite3"
+],
+"application/vnd.stardivision.calc": [
+".sdc"
+],
+"application/vnd.stardivision.chart": [
+".sds"
+],
+"application/vnd.stardivision.draw": [
+".sda"
+],
+"application/vnd.stardivision.impress": [
+".sdd"
+],
+"application/vnd.stardivision.math": [
+".smf"
+],
+"application/vnd.stardivision.writer": [
+".sdw"
+],
+"application/vnd.stardivision.writer-global": [
+".sgl"
+],
+"application/vnd.stepmania.package": [
+".smzip"
+],
+"application/vnd.stepmania.stepchart": [
+".sm"
+],
+"application/vnd.sun.wadl+xml": [
+".wadl"
+],
+"application/vnd.sun.xml.calc": [
+".sxc"
+],
+"application/vnd.sun.xml.calc.template": [
+".stc"
+],
+"application/vnd.sun.xml.draw": [
+".sxd"
+],
+"application/vnd.sun.xml.draw.template": [
+".std"
+],
+"application/vnd.sun.xml.impress": [
+".sxi"
+],
+"application/vnd.sun.xml.impress.template": [
+".sti"
+],
+"application/vnd.sun.xml.math": [
+".sxm"
+],
+"application/vnd.sun.xml.writer": [
+".sxw"
+],
+"application/vnd.sun.xml.writer.global": [
+".sxg"
+],
+"application/vnd.sun.xml.writer.template": [
+".stw"
+],
+"application/vnd.sus-calendar": [
+".sus",
+".susp"
+],
+"application/vnd.sybyl.mol2": [
+".ml2",
+".mol2",
+".sy2"
+],
+"application/vnd.sycle+xml": [
+".scl"
+],
+"application/vnd.syft+json": [
+".syft.json"
+],
+"application/vnd.symbian.install": [
+".sis"
+],
+"application/vnd.syncml+xml": [
+".xsm"
+],
+"application/vnd.syncml.dm+wbxml": [
+".bdm"
+],
+"application/vnd.syncml.dm+xml": [
+".xdm"
+],
+"application/vnd.syncml.dmddf+xml": [
+".ddf"
+],
+"application/vnd.tao.intent-module-archive": [
+".tao"
+],
+"application/vnd.tcpdump.pcap": [
+".pcap",
+".cap",
+".dmp"
+],
+"application/vnd.theqvd": [
+".qvd"
+],
+"application/vnd.think-cell.ppttc+json": [
+".ppttc"
+],
+"application/vnd.tml": [
+".vfr",
+".viaframe"
+],
+"application/vnd.tmobile-livetv": [
+".tmo"
+],
+"application/vnd.trid.tpt": [
+".tpt"
+],
+"application/vnd.triscape.mxs": [
+".mxs"
+],
+"application/vnd.trueapp": [
+".tra"
+],
+"application/vnd.ufdl": [
+".ufdl",
+".ufd",
+".frm"
+],
+"application/vnd.uiq.theme": [
+".utz"
+],
+"application/vnd.umajin": [
+".umj"
+],
+"application/vnd.unity": [
+".unityweb"
+],
+"application/vnd.uoml+xml": [
+".uoml",
+".uo"
+],
+"application/vnd.uri-map": [
+".urim",
+".urimap"
+],
+"application/vnd.valve.source.material": [
+".vmt"
+],
+"application/vnd.vcx": [
+".vcx"
+],
+"application/vnd.vd-study": [
+".mxi",
+".study-inter",
+".model-inter"
+],
+"application/vnd.vectorworks": [
+".vwx"
+],
+"application/vnd.veritone.aion+json": [
+".aion",
+".vtnstd"
+],
+"application/vnd.veryant.thin": [
+".istc",
+".isws"
+],
+"application/vnd.ves.encrypted": [
+".VES"
+],
+"application/vnd.vidsoft.vidconference": [
+".vsc"
+],
+"application/vnd.visio": [
+".vsd",
+".vst",
+".vsw",
+".vss"
+],
+"application/vnd.visionary": [
+".vis"
+],
+"application/vnd.vocalshaper.vsp4": [
+".vsp4"
+],
+"application/vnd.vsf": [
+".vsf"
+],
+"application/vnd.wap.sic": [
+".sic"
+],
+"application/vnd.wap.slc": [
+".slc"
+],
+"application/vnd.wap.wbxml": [
+".wbxml"
+],
+"application/vnd.wap.wmlc": [
+".wmlc"
+],
+"application/vnd.wap.wmlscriptc": [
+".wmlsc"
+],
+"application/vnd.wasmflow.wafl": [
+".wafl"
+],
+"application/vnd.webturbo": [
+".wtb"
+],
+"application/vnd.wfa.p2p": [
+".p2p"
+],
+"application/vnd.wfa.wsc": [
+".wsc"
+],
+"application/vnd.wmc": [
+".wmc"
+],
+"application/vnd.wolfram.mathematica": [
+".nb"
+],
+"application/vnd.wolfram.mathematica.package": [
+".m"
+],
+"application/vnd.wolfram.player": [
+".nbp"
+],
+"application/vnd.wordperfect": [
+".wpd"
+],
+"application/vnd.wqd": [
+".wqd"
+],
+"application/vnd.wt.stf": [
+".stf"
+],
+"application/vnd.wv.csp+wbxml": [
+".wv"
+],
+"application/vnd.xara": [
+".xar"
+],
+"application/vnd.xarin.cpj": [
+".cpj"
+],
+"application/vnd.xecrets-encrypted": [
+".axx"
+],
+"application/vnd.xfdl": [
+".xfdl",
+".xfd"
+],
+"application/vnd.xmpie.cpkg": [
+".cpkg"
+],
+"application/vnd.xmpie.dpkg": [
+".dpkg"
+],
+"application/vnd.xmpie.ppkg": [
+".ppkg"
+],
+"application/vnd.xmpie.xlim": [
+".xlim"
+],
+"application/vnd.yamaha.hv-dic": [
+".hvd"
+],
+"application/vnd.yamaha.hv-script": [
+".hvs"
+],
+"application/vnd.yamaha.hv-voice": [
+".hvp"
+],
+"application/vnd.yamaha.openscoreformat": [
+".osf"
+],
+"application/vnd.yamaha.smaf-audio": [
+".saf"
+],
+"application/vnd.yamaha.smaf-phrase": [
+".spf"
+],
+"application/vnd.yaoweme": [
+".yme"
+],
+"application/vnd.yellowriver-custom-menu": [
+".cmp"
+],
+"application/vnd.zul": [
+".zir",
+".zirz"
+],
+"application/vnd.zzazz.deck+xml": [
+".zaz"
+],
+"application/voicexml+xml": [
+".vxml"
+],
+"application/voucher-cms+json": [
+".vcj"
+],
+"application/voucher-jws+json": [
+".vjj"
+],
+"application/vp": [
+".vp"
+],
+"application/watcherinfo+xml": [
+".wif"
+],
+"application/widget": [
+".wgt"
+],
+"application/wsdl+xml": [
+".wsdl"
+],
+"application/wspolicy+xml": [
+".wspolicy"
+],
+"application/x-123": [
+".wk"
+],
+"application/x-abiword": [
+".abw"
+],
+"application/x-apple-diskimage": [
+".dmg"
+],
+"application/x-bittorrent": [
+".torrent"
+],
+"application/x-cdf": [
+".cdf",
+".cda"
+],
+"application/x-cdlink": [
+".vcd"
+],
+"application/x-comsol": [
+".mph"
+],
+"application/x-director": [
+".dcr",
+".dir",
+".dxr"
+],
+"application/x-doom": [
+".wad"
+],
+"application/x-font": [
+".pfa",
+".pfb",
+".gsf"
+],
+"application/x-font-pcf": [
+".pcf",
+".pcf.Z"
+],
+"application/x-freemind": [
+".mm"
+],
+"application/x-ganttproject": [
+".gan"
+],
+"application/x-gnumeric": [
+".gnumeric"
+],
+"application/x-go-sgf": [
+".sgf"
+],
+"application/x-graphing-calculator": [
+".gcf"
+],
+"application/x-gtar-compressed": [
+".tgz",
+".taz"
+],
+"application/x-hwp": [
+".hwp"
+],
+"application/x-ica": [
+".ica"
+],
+"application/x-info": [
+".info"
+],
+"application/x-internet-signup": [
+".ins",
+".isp"
+],
+"application/x-iphone": [
+".iii"
+],
+"application/x-iso9660-image": [
+".iso"
+],
+"application/x-java-jnlp-file": [
+".jnlp"
+],
+"application/x-jmol": [
+".jmz"
+],
+"application/x-killustrator": [
+".kil"
+],
+"application/x-lha": [
+".lha"
+],
+"application/x-lyx": [
+".lyx"
+],
+"application/x-lzh": [
+".lzh"
+],
+"application/x-lzx": [
+".lzx"
+],
+"application/x-maker": [
+".frm",
+".maker",
+".frame",
+".fm",
+".fb",
+".book",
+".fbdoc"
+],
+"application/x-ms-wmd": [
+".wmd"
+],
+"application/x-ms-wmz": [
+".wmz"
+],
+"application/x-msdos-program": [
+".com",
+".exe",
+".bat",
+".dll"
+],
+"application/x-msi": [
+".msi"
+],
+"application/x-ns-proxy-autoconfig": [
+".pac"
+],
+"application/x-nwc": [
+".nwc"
+],
+"application/x-object": [
+".o"
+],
+"application/x-oz-application": [
+".oza"
+],
+"application/x-pkcs7-certreqresp": [
+".p7r"
+],
+"application/x-qgis": [
+".qgs"
+],
+"application/x-quicktimeplayer": [
+".qtl"
+],
+"application/x-rdp": [
+".rdp"
+],
+"application/x-redhat-package-manager": [
+".rpm"
+],
+"application/x-rss+xml": [
+".rss"
+],
+"application/x-ruby": [
+".rb"
+],
+"application/x-scilab": [
+".sci",
+".sce"
+],
+"application/x-scilab-xcos": [
+".xcos"
+],
+"application/x-silverlight": [
+".scr"
+],
+"application/x-stuffit": [
+".sit",
+".sitx"
+],
+"application/x-tex-gf": [
+".gf"
+],
+"application/x-tex-pk": [
+".pk"
+],
+"application/x-trash": [
+".~",
+".%",
+".bak",
+".old",
+".sik"
+],
+"application/x-wingz": [
+".wz"
+],
+"application/x-x509-ca-cert": [
+".crt"
+],
+"application/x-xfig": [
+".fig"
+],
+"application/x-xpinstall": [
+".xpi"
+],
+"application/x-xz": [
+".xz"
+],
+"application/xcap-att+xml": [
+".xav"
+],
+"application/xcap-caps+xml": [
+".xca"
+],
+"application/xcap-diff+xml": [
+".xdf"
+],
+"application/xcap-el+xml": [
+".xel"
+],
+"application/xcap-error+xml": [
+".xer"
+],
+"application/xcap-ns+xml": [
+".xns"
+],
+"application/xfdf": [
+".xfdf"
+],
+"application/xhtml+xml": [
+".xhtml",
+".xhtm",
+".xht"
+],
+"application/xliff+xml": [
+".xlf"
+],
+"application/xml-dtd": [
+".dtd",
+".mod"
+],
+"application/xml-external-parsed-entity": [
+".ent"
+],
+"application/xop+xml": [
+".xop"
+],
+"application/xslt+xml": [
+".xsl",
+".xslt"
+],
+"application/xspf+xml": [
+".xspf"
+],
+"application/xv+xml": [
+".mxml",
+".xhvml",
+".xvml",
+".xvm"
+],
+"application/yang": [
+".yang"
+],
+"application/yang-sid+json": [
+".sid"
+],
+"application/yin+xml": [
+".yin"
+],
+"application/zstd": [
+".zst"
+],
+"audio/32kadpcm": [
+".726"
+],
+"audio/ac3": [
+".ac3"
+],
+"audio/AMR": [
+".amr",
+".AMR"
+],
+"audio/AMR-WB": [
+".awb",
+".AWB"
+],
+"audio/annodex": [
+".axa"
+],
+"audio/asc": [
+".acn"
+],
+"audio/ATRAC-ADVANCED-LOSSLESS": [
+".aal"
+],
+"audio/ATRAC-X": [
+".atx"
+],
+"audio/ATRAC3": [
+".at3",
+".aa3",
+".omg"
+],
+"audio/csound": [
+".csd",
+".orc",
+".sco"
+],
+"audio/dls": [
+".dls"
+],
+"audio/EVRC": [
+".evc"
+],
+"audio/EVRC-QCP": [
+".qcp",
+".QCP"
+],
+"audio/EVRCB": [
+".evb"
+],
+"audio/EVRCNW": [
+".enw"
+],
+"audio/EVRCWB": [
+".evw"
+],
+"audio/iLBC": [
+".lbc"
+],
+"audio/L16": [
+".l16"
+],
+"audio/mhas": [
+".mhas"
+],
+"audio/midi-clip": [
+".midi2"
+],
+"audio/mobile-xmf": [
+".mxmf"
+],
+"audio/mpegurl": [
+".m3u"
+],
+"audio/prs.sid": [
+".psid"
+],
+"audio/SMV": [
+".smv"
+],
+"audio/sofa": [
+".sofa"
+],
+"audio/sp-midi": [
+".mid"
+],
+"audio/usac": [
+".loas",
+".xhe"
+],
+"audio/vnd.audiokoz": [
+".koz"
+],
+"audio/vnd.dece.audio": [
+".uva",
+".uvva"
+],
+"audio/vnd.digital-winds": [
+".eol"
+],
+"audio/vnd.dolby.mlp": [
+".mlp"
+],
+"audio/vnd.dts": [
+".dts"
+],
+"audio/vnd.dts.hd": [
+".dtshd"
+],
+"audio/vnd.everad.plj": [
+".plj"
+],
+"audio/vnd.lucent.voice": [
+".lvp"
+],
+"audio/vnd.ms-playready.media.pya": [
+".pya"
+],
+"audio/vnd.nortel.vbk": [
+".vbk"
+],
+"audio/vnd.nuera.ecelp4800": [
+".ecelp4800"
+],
+"audio/vnd.nuera.ecelp7470": [
+".ecelp7470"
+],
+"audio/vnd.nuera.ecelp9600": [
+".ecelp9600"
+],
+"audio/vnd.presonus.multitrack": [
+".multitrack"
+],
+"audio/vnd.rip": [
+".rip"
+],
+"audio/vnd.sealedmedia.softseal.mpeg": [
+".smp3",
+".smp",
+".s1m"
+],
+"audio/x-gsm": [
+".gsm"
+],
+"audio/x-ms-wax": [
+".wax"
+],
+"audio/x-ms-wma": [
+".wma"
+],
+"audio/x-scpls": [
+".pls"
+],
+"audio/x-sd2": [
+".sd2"
+],
+"audio/x-wav": [
+".wav"
+],
+"chemical/x-alchemy": [
+".alc"
+],
+"chemical/x-cache": [
+".cac",
+".cache"
+],
+"chemical/x-cache-csf": [
+".csf"
+],
+"chemical/x-cactvs-binary": [
+".cbin",
+".cascii",
+".ctab"
+],
+"chemical/x-cdx": [
+".cdx"
+],
+"chemical/x-chem3d": [
+".c3d"
+],
+"chemical/x-chemdraw": [
+".chm"
+],
+"chemical/x-cif": [
+".cif"
+],
+"chemical/x-cmdf": [
+".cmdf"
+],
+"chemical/x-cml": [
+".cml"
+],
+"chemical/x-compass": [
+".cpa"
+],
+"chemical/x-crossfire": [
+".bsd"
+],
+"chemical/x-csml": [
+".csml",
+".csm"
+],
+"chemical/x-ctx": [
+".ctx"
+],
+"chemical/x-cxf": [
+".cxf",
+".cef"
+],
+"chemical/x-embl-dl-nucleotide": [
+".emb",
+".embl"
+],
+"chemical/x-galactic-spc": [
+".spc"
+],
+"chemical/x-gamess-input": [
+".inp",
+".gam",
+".gamin"
+],
+"chemical/x-gaussian-checkpoint": [
+".fch",
+".fchk"
+],
+"chemical/x-gaussian-cube": [
+".cub"
+],
+"chemical/x-gaussian-input": [
+".gau",
+".gjc",
+".gjf"
+],
+"chemical/x-gaussian-log": [
+".gal"
+],
+"chemical/x-gcg8-sequence": [
+".gcg"
+],
+"chemical/x-genbank": [
+".gen"
+],
+"chemical/x-hin": [
+".hin"
+],
+"chemical/x-isostar": [
+".istr",
+".ist"
+],
+"chemical/x-jcamp-dx": [
+".jdx",
+".dx"
+],
+"chemical/x-kinemage": [
+".kin"
+],
+"chemical/x-macmolecule": [
+".mcm"
+],
+"chemical/x-macromodel-input": [
+".mmod"
+],
+"chemical/x-mdl-molfile": [
+".mol"
+],
+"chemical/x-mdl-rdfile": [
+".rd"
+],
+"chemical/x-mdl-rxnfile": [
+".rxn"
+],
+"chemical/x-mdl-sdfile": [
+".sd",
+".sdf"
+],
+"chemical/x-mdl-tgf": [
+".tgf"
+],
+"chemical/x-mmcif": [
+".mcif"
+],
+"chemical/x-molconn-Z": [
+".b"
+],
+"chemical/x-mopac-graph": [
+".gpt"
+],
+"chemical/x-mopac-input": [
+".mop",
+".mopcrt",
+".mpc",
+".zmt"
+],
+"chemical/x-mopac-out": [
+".moo"
+],
+"chemical/x-mopac-vib": [
+".mvb"
+],
+"chemical/x-ncbi-asn1": [
+".asn"
+],
+"chemical/x-ncbi-asn1-ascii": [
+".prt"
+],
+"chemical/x-ncbi-asn1-binary": [
+".val",
+".aso"
+],
+"chemical/x-ncbi-asn1-spec": [
+".asn"
+],
+"chemical/x-pdb": [
+".pdb"
+],
+"chemical/x-rosdal": [
+".ros"
+],
+"chemical/x-swissprot": [
+".sw"
+],
+"chemical/x-vamas-iso14976": [
+".vms"
+],
+"chemical/x-vmd": [
+".vmd"
+],
+"chemical/x-xtel": [
+".xtel"
+],
+"chemical/x-xyz": [
+".xyz"
+],
+"font/collection": [
+".ttc"
+],
+"image/aces": [
+".exr"
+],
+"image/apng": [
+".apng"
+],
+"image/avci": [
+".avci"
+],
+"image/avcs": [
+".avcs"
+],
+"image/cgm": [
+".cgm"
+],
+"image/dicom-rle": [
+".drle"
+],
+"image/dpx": [
+".dpx"
+],
+"image/heic-sequence": [
+".heics"
+],
+"image/heif-sequence": [
+".heifs"
+],
+"image/hej2k": [
+".hej2"
+],
+"image/hsj2": [
+".hsj2"
+],
+"image/j2c": [
+".j2c",
+".J2C",
+".j2k",
+".J2K"
+],
+"image/jaii": [
+".jaii"
+],
+"image/jais": [
+".jais"
+],
+"image/jls": [
+".jls"
+],
+"image/jph": [
+".jph"
+],
+"image/jphc": [
+".jhc",
+".jphc"
+],
+"image/jxl": [
+".jxl"
+],
+"image/jxr": [
+".jxr"
+],
+"image/jxrA": [
+".jxra"
+],
+"image/jxrS": [
+".jxrs"
+],
+"image/jxs": [
+".jxs"
+],
+"image/jxsc": [
+".jxsc"
+],
+"image/jxsi": [
+".jxsi"
+],
+"image/jxss": [
+".jxss"
+],
+"image/ktx": [
+".ktx"
+],
+"image/ktx2": [
+".ktx2"
+],
+"image/prs.btif": [
+".btif",
+".btf"
+],
+"image/prs.pti": [
+".pti"
+],
+"image/vnd.adobe.photoshop": [
+".psd"
+],
+"image/vnd.airzip.accelerator.azv": [
+".azv"
+],
+"image/vnd.clip": [
+".clip"
+],
+"image/vnd.dece.graphic": [
+".uvi",
+".uvvi",
+".uvg",
+".uvvg"
+],
+"image/vnd.djvu": [
+".djvu",
+".djv"
+],
+"image/vnd.dwg": [
+".dwg"
+],
+"image/vnd.dxf": [
+".dxf"
+],
+"image/vnd.fastbidsheet": [
+".fbs"
+],
+"image/vnd.fpx": [
+".fpx"
+],
+"image/vnd.fst": [
+".fst"
+],
+"image/vnd.fujixerox.edmics-mmr": [
+".mmr"
+],
+"image/vnd.fujixerox.edmics-rlc": [
+".rlc"
+],
+"image/vnd.globalgraphics.pgb": [
+".PGB",
+".pgb"
+],
+"image/vnd.ms-modi": [
+".mdi"
+],
+"image/vnd.pco.b16": [
+".b16"
+],
+"image/vnd.radiance": [
+".hdr",
+".rgbe",
+".xyze"
+],
+"image/vnd.sealed.png": [
+".spng",
+".spn",
+".s1n"
+],
+"image/vnd.sealedmedia.softseal.gif": [
+".sgif",
+".sgi",
+".s1g"
+],
+"image/vnd.sealedmedia.softseal.jpg": [
+".sjpg",
+".sjp",
+".s1j"
+],
+"image/vnd.tencent.tap": [
+".tap"
+],
+"image/vnd.valve.source.texture": [
+".vtf"
+],
+"image/vnd.wap.wbmp": [
+".wbmp"
+],
+"image/vnd.xiff": [
+".xif"
+],
+"image/vnd.zbrush.pcx": [
+".pcx"
+],
+"image/x-canon-cr2": [
+".cr2"
+],
+"image/x-canon-crw": [
+".crw"
+],
+"image/x-coreldraw": [
+".cdr"
+],
+"image/x-coreldrawpattern": [
+".pat"
+],
+"image/x-coreldrawtemplate": [
+".cdt"
+],
+"image/x-corelphotopaint": [
+".cpt"
+],
+"image/x-epson-erf": [
+".erf"
+],
+"image/x-jng": [
+".jng"
+],
+"image/x-nikon-nef": [
+".nef"
+],
+"image/x-olympus-orf": [
+".orf"
+],
+"image/x-xcf": [
+".xcf"
+],
+"message/global": [
+".u8msg"
+],
+"message/global-delivery-status": [
+".u8dsn"
+],
+"message/global-disposition-notification": [
+".u8mdn"
+],
+"message/global-headers": [
+".u8hdr"
+],
+"model/iges": [
+".igs",
+".iges"
+],
+"model/JT": [
+".jt"
+],
+"model/mesh": [
+".msh",
+".mesh",
+".silo"
+],
+"model/mtl": [
+".mtl"
+],
+"model/obj": [
+".obj"
+],
+"model/prc": [
+".prc"
+],
+"model/step": [
+".stp",
+".step"
+],
+"model/step+xml": [
+".stpx"
+],
+"model/step+zip": [
+".stpz"
+],
+"model/step-xml+zip": [
+".stpxz"
+],
+"model/u3d": [
+".u3d"
+],
+"model/vnd.bary": [
+".bary"
+],
+"model/vnd.cld": [
+".cld"
+],
+"model/vnd.collada+xml": [
+".dae"
+],
+"model/vnd.dwf": [
+".dwf"
+],
+"model/vnd.gdl": [
+".gdl",
+".gsm",
+".win",
+".dor",
+".lmp",
+".rsm",
+".msm",
+".ism"
+],
+"model/vnd.gtw": [
+".gtw"
+],
+"model/vnd.moml+xml": [
+".moml"
+],
+"model/vnd.mts": [
+".mts"
+],
+"model/vnd.opengex": [
+".ogex"
+],
+"model/vnd.parasolid.transmit.binary": [
+".x_b",
+".xmt_bin"
+],
+"model/vnd.parasolid.transmit.text": [
+".x_t",
+".xmt_txt"
+],
+"model/vnd.pytha.pyox": [
+".pyox"
+],
+"model/vnd.sap.vds": [
+".vds"
+],
+"model/vnd.usda": [
+".usda"
+],
+"model/vnd.usdz+zip": [
+".usdz"
+],
+"model/vnd.valve.source.compiled-map": [
+".bsp"
+],
+"model/vnd.vtu": [
+".vtu"
+],
+"model/vrml": [
+".wrl",
+".vrm",
+".vrml"
+],
+"model/x3d+fastinfoset": [
+".x3db"
+],
+"model/x3d+xml": [
+".x3d",
+".x3dz"
+],
+"model/x3d-vrml": [
+".x3dv",
+".x3dvz"
+],
+"multipart/vnd.bint.med-plus": [
+".bmed"
+],
+"multipart/voice-message": [
+".vpm"
+],
+"text/cache-manifest": [
+".appcache",
+".manifest"
+],
+"text/calendar": [
+".ics",
+".ifb"
+],
+"text/cql": [
+".CQL"
+],
+"text/csv-schema": [
+".csvs"
+],
+"text/dns": [
+".soa",
+".zone"
+],
+"text/gff3": [
+".gff3"
+],
+"text/jcr-cnd": [
+".cnd"
+],
+"text/mizar": [
+".miz"
+],
+"text/provenance-notation": [
+".provn"
+],
+"text/prs.fallenstein.rst": [
+".rst"
+],
+"text/prs.lines.tag": [
+".tag",
+".dsc"
+],
+"text/SGML": [
+".sgml",
+".sgm"
+],
+"text/shaclc": [
+".shaclc",
+".shc"
+],
+"text/shex": [
+".shex"
+],
+"text/spdx": [
+".spdx"
+],
+"text/texmacs": [
+".tm"
+],
+"text/troff": [
+".t",
+".tr",
+".roff"
+],
+"text/turtle": [
+".ttl"
+],
+"text/uri-list": [
+".uris",
+".uri"
+],
+"text/vcard": [
+".vcf",
+".vcard"
+],
+"text/vnd.a": [
+".a"
+],
+"text/vnd.abc": [
+".abc"
+],
+"text/vnd.ascii-art": [
+".ascii"
+],
+"text/vnd.curl": [
+".curl"
+],
+"text/vnd.debian.copyright": [
+".copyright"
+],
+"text/vnd.DMClientScript": [
+".dms"
+],
+"text/vnd.esmertec.theme-descriptor": [
+".jtd"
+],
+"text/vnd.exchangeable": [
+".VFK"
+],
+"text/vnd.familysearch.gedcom": [
+".ged"
+],
+"text/vnd.ficlab.flt": [
+".flt"
+],
+"text/vnd.fly": [
+".fly"
+],
+"text/vnd.fmi.flexstor": [
+".flx"
+],
+"text/vnd.graphviz": [
+".gv",
+".dot"
+],
+"text/vnd.hans": [
+".hans"
+],
+"text/vnd.hgl": [
+".hgl"
+],
+"text/vnd.in3d.3dml": [
+".3dml",
+".3dm"
+],
+"text/vnd.in3d.spot": [
+".spot",
+".spo"
+],
+"text/vnd.ms-mediapackage": [
+".mpf"
+],
+"text/vnd.net2phone.commcenter.command": [
+".ccc"
+],
+"text/vnd.senx.warpscript": [
+".mc2"
+],
+"text/vnd.sosi": [
+".sos"
+],
+"text/vnd.sun.j2me.app-descriptor": [
+".jad"
+],
+"text/vnd.trolltech.linguist": [
+".ts"
+],
+"text/vnd.wap.si": [
+".si"
+],
+"text/vnd.wap.sl": [
+".sl"
+],
+"text/vnd.wap.wml": [
+".wml"
+],
+"text/vnd.wap.wmlscript": [
+".wmls"
+],
+"text/vnd.zoo.kcl": [
+".kcl"
+],
+"text/wgsl": [
+".wgsl"
+],
+"text/x-bibtex": [
+".bib"
+],
+"text/x-boo": [
+".boo"
+],
+"text/x-c++hdr": [
+".h++",
+".hpp",
+".hxx",
+".hh"
+],
+"text/x-c++src": [
+".c++",
+".cpp",
+".cxx",
+".cc"
+],
+"text/x-chdr": [
+".h"
+],
+"text/x-component": [
+".htc"
+],
+"text/x-csh": [
+".csh"
+],
+"text/x-csrc": [
+".c"
+],
+"text/x-diff": [
+".diff",
+".patch"
+],
+"text/x-dsrc": [
+".d"
+],
+"text/x-haskell": [
+".hs"
+],
+"text/x-java": [
+".java"
+],
+"text/x-lilypond": [
+".ly"
+],
+"text/x-literate-haskell": [
+".lhs"
+],
+"text/x-moc": [
+".moc"
+],
+"text/x-pascal": [
+".p",
+".pas"
+],
+"text/x-pcs-gcd": [
+".gcd"
+],
+"text/x-perl": [
+".pl",
+".pm"
+],
+"text/x-scala": [
+".scala"
+],
+"text/x-sfv": [
+".sfv"
+],
+"text/x-sh": [
+".sh"
+],
+"text/x-tcl": [
+".tcl",
+".tk"
+],
+"text/x-tex": [
+".tex",
+".ltx",
+".sty",
+".cls"
+],
+"text/x-vcalendar": [
+".vcs"
+],
+"video/annodex": [
+".axv"
+],
+"video/dv": [
+".dif",
+".dv"
+],
+"video/fli": [
+".fli"
+],
+"video/gl": [
+".gl"
+],
+"video/iso.segment": [
+".m4s"
+],
+"video/lottie+json": [
+".lot"
+],
+"video/mj2": [
+".mj2",
+".mjp2"
+],
+"video/vnd.dece.hd": [
+".uvh",
+".uvvh"
+],
+"video/vnd.dece.mobile": [
+".uvm",
+".uvvm"
+],
+"video/vnd.dece.mp4": [
+".uvu",
+".uvvu"
+],
+"video/vnd.dece.pd": [
+".uvp",
+".uvvp"
+],
+"video/vnd.dece.sd": [
+".uvs",
+".uvvs"
+],
+"video/vnd.dece.video": [
+".uvv",
+".uvvv"
+],
+"video/vnd.dvb.file": [
+".dvb"
+],
+"video/vnd.fvt": [
+".fvt"
+],
+"video/vnd.mpegurl": [
+".mxu",
+".m4u"
+],
+"video/vnd.ms-playready.media.pyv": [
+".pyv"
+],
+"video/vnd.nokia.interleaved-multimedia": [
+".nim"
+],
+"video/vnd.planar": [
+".yuv"
+],
+"video/vnd.radgamettools.bink": [
+".bik",
+".bk2"
+],
+"video/vnd.radgamettools.smacker": [
+".smk"
+],
+"video/vnd.sealed.mpeg1": [
+".smpg",
+".s11"
+],
+"video/vnd.sealed.mpeg4": [
+".s14"
+],
+"video/vnd.sealed.swf": [
+".sswf",
+".ssw"
+],
+"video/vnd.sealedmedia.softseal.mov": [
+".smov",
+".smo",
+".s1q"
+],
+"video/vnd.vivo": [
+".viv"
+],
+"video/vnd.youtube.yt": [
+".yt"
+],
+"video/x-flv": [
+".flv"
+],
+"video/x-la-asf": [
+".lsf",
+".lsx"
+],
+"video/x-mng": [
+".mng"
+],
+"video/x-ms-wm": [
+".wm"
+],
+"video/x-ms-wmx": [
+".wmx"
+],
+"video/x-ms-wvx": [
+".wvx"
+],
+"video/x-msvideo": [
+".avi"
+]
+}
+}

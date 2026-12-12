@@ -29,6 +29,7 @@ pub mod delete;
 pub mod dispatch;
 pub mod doc_events;
 pub mod docstatus;
+pub mod file;
 pub mod flags;
 pub mod format;
 pub mod guard;
