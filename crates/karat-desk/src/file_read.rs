@@ -158,7 +158,7 @@ async fn find_file_by_url(
 
 /// `make_access_log(doctype, document, file_type)`: `frappe.get_doc({...})` Access Log lalu `deferred_insert()`
 /// (`set_user_and_timestamp`, `get_valid_dict(convert_dates_to_str=True, ignore_virtual=True)`, `RPUSH` antrean
-/// `insert_queue_for_Access Log`; ke DB oleh job `save_to_db` M5, STUB S-MISC-04).
+/// `insert_queue_for_Access Log`; ke DB oleh job `save_to_db` M5: registri S-MISC-04, guard di `deferred_insert`).
 async fn make_access_log(
     ctx: &mut Ctx,
     doctype: &str,

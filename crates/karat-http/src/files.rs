@@ -97,7 +97,8 @@ pub fn splitext_ext(p: &str) -> &str {
 }
 
 /// `send_private_file(path, filename)` cabang X-Accel: `path` = bagian path request sesudah `/private` pertama,
-/// `private_path` = `frappe.local.conf.get("private_path", "private")`, `mimetype` = `mimetypes.guess_type(filename)[0]`.
+/// `private_path` = `frappe.local.conf.get("private_path", "private")`,
+/// `mimetype` = `mimetypes.guess_type(filename)[0]`.
 pub fn send_private_file(
     private_path: &str,
     path: &str,
