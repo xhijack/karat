@@ -6,7 +6,7 @@ G3-fix, commit dengan tag `G3-fix`. Port pribadi 18515, DB `karat_m4b12` (dibers
 
 ## Progres
 
-- **Mulai 22:21:48 WIB, selesai ±23:05 WIB, 12 Des 2026** (±45 menit dari batas 2 jam). **0 baris produksi** dari
+- **Mulai 22:21:48 WIB, selesai 22:48 WIB, 12 Des 2026** (±26 menit dari batas 2 jam). **0 baris produksi** dari
   batas ±300.
 - Langkah 1 (instrumentasi dan profil per tahap) selesai. Langkah 2 tidak dikerjakan: tidak ada hotspot ≥ 15% CPU per
   request yang bisa diperbaiki tanpa mengubah perilaku. Langkah 3 (berhenti dan mencatat angka untuk E-20) selesai.
@@ -15,7 +15,12 @@ G3-fix, commit dengan tag `G3-fix`. Port pribadi 18515, DB `karat_m4b12` (dibers
   `authz.rs:validate_auth`, `authz.rs:validate_api_key_secret`, `crypto.rs:get_decrypted_password`,
   `session.rs:write_detached`, serta `pipeline.rs:run`/`respond`. Instrumentasi hanya dipasang di salinan `git archive`
   di scratch (`m4-b12/src`) dan dibangun ke target release `/mnt`. Working tree bersama tidak disentuh.
-- Commit: satu commit dokumen (handoff ini, TSV bench `docs/bench/b12-*.tsv`, dan bagian 7.1 `docs/bench.md`).
+- Commit:
+  - `0c04d10`: handoff ini, TSV bench `docs/bench/b12-*.tsv`, dan bagian 7.1 serta usulan E-20 di `docs/bench.md`;
+  - commit kedua: pembersihan dan catatan target release di bagian "Lingkungan dan pembersihan".
+- Pemeriksaan akhir:
+  - `make check` hijau: fmt, clippy `-D warnings`, dan `cargo test --workspace` 1.402 lulus, 0 gagal;
+  - `cargo deny check` hijau: advisories, bans, licenses, dan sources ok.
 
 ## Hasil
 
@@ -211,6 +216,21 @@ Tidak ada port baru. Rujukan perilaku yang membuat tulisan per request wajib:
 - Oracle: hanya GET T6 (c = 8, 3 × 10 dtk + pemanasan) lewat bench.sh dengan `oracle_lock_shared`. Efek tulisnya hanya
   `last_active`/`last_ip` `user_limited`, sama dengan request API key mana pun. Selebihnya hanya `SHOW GLOBAL STATUS`,
   `information_schema.processlist`/`innodb_trx`, dan `SHOW CREATE TABLE` (baca).
-- DB `karat_m4b12` dan user DB-nya di-DROP, `var/sites-karat_m4b12` dihapus, prefix Redis dikosongkan. Hasilnya ada di
-  laporan akhir.
-- Disk saat mulai: `/` sisa 9,2 GB (di atas batas lapor 8 GB), `/home` 75 GB.
+- DB `karat_m4b12` dan user DB `karat_m4b12`@`%` di-DROP (dicek: 0 user, 0 DB). `var/sites-karat_m4b12` dihapus, dan
+  `flush_karat_redis karat_m4b12` menghapus 5 kunci.
+- Scratch `/tmp/claude-1001/s/655688306844/scratchpad/m4-b12` (±398 MB di disk root) tidak bisa dihapus: `rm -rf`
+  dan `rm` ditolak izin (classifier). Isinya salinan source, dua binary 60 MB, `gdb.out`, dan log run. **Perlu dihapus
+  ORCH.**
+- **Target release bersama `/mnt/01DBBA1D2B3C1F60/karat-release`:**
+  - Masalah: hash unit crate workspace tidak bergantung pada path source (dep-info memakai path relatif). Akibatnya
+    build berinstrumen dari salinan scratch menimpa artefak `karat-auth`, `karat-http`, dan `karat-cli` milik tree
+    utama, dan build tree utama berikutnya menganggap artefak itu segar (`Finished` 0,27 dtk, `release/karat` masih
+    memuat string `b12_api_key`).
+  - Perbaikan: mtime empat berkas yang diinstrumen di tree utama di-`touch` (isi tidak berubah: `authz.rs`,
+    `crypto.rs`, `session.rs`, `pipeline.rs`), lalu dibangun ulang. `release/karat` kini sha256 `b864aceb…`, sama dengan
+    binary yang diukur, dan tanpa string `b12_`.
+  - Untuk agen berikutnya: salinan berinstrumen harus memakai `CARGO_TARGET_DIR` sendiri, bukan target release
+    bersama.
+- `target/bench/b12-20261212T153707Z/` (data mentah bench, gitignored) dibiarkan seperti stempel G3.
+- Disk: saat mulai `/` sisa 9,2 GB dan `/home` 75 GB; saat selesai `/` sisa 9,0 GB (di atas batas lapor 8 GB) dan
+  `/home` 76 GB.
