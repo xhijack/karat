@@ -1,0 +1,28 @@
+# Hook permission Notification Settings dan Event (S-PERM-01, S14) untuk Administrator: tanpa kondisi
+# `permission_query_conditions` dan `has_permission` selalu True (`notification_settings.py`); lihat
+# `read/perm/hooks_misc` untuk user_limited. Baca saja; login skenario di-logout teardown harness.
+name: read/perm/hooks_misc_admin
+as: Administrator
+milestone: M4
+headers:
+  Accept: application/json
+steps:
+  - name: Administrator list Notification Settings (tanpa kondisi)
+    request:
+      method: GET
+      path: /api/resource/Notification Settings
+      query: { fields: '["name"]', order_by: name asc, limit_page_length: "0" }
+    expect_same: [status, raw]
+
+  - name: Administrator baca Notification Settings Administrator
+    request:
+      method: GET
+      path: /api/resource/Notification Settings/Administrator
+    expect_same: [status, "body.data.name", "body.data.doctype"]
+
+  - name: Administrator get_list Event
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: Event, fields: '["name"]' }
+    expect_same: [status, raw]

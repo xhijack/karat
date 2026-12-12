@@ -1,0 +1,90 @@
+# Hook permission Notification Settings dan Event (S-PERM-01, rencana M4 S14, `karat_perm::hooks::misc`):
+# - `desk/doctype/notification_settings/notification_settings.py:has_permission`: Administrator semua; System Manager
+#   semua kecuali dokumen `Administrator`; user lain hanya dokumen bernama dirinya. `get_permission_query_conditions`:
+#   Administrator tanpa kondisi; System Manager `name != 'Administrator'`; lain `name = <user>`.
+# - `desk/doctype/event/event.py:get_permission_query_conditions`: `event_type = 'Public' or owner = <user>`, plus
+#   Event yang di-share ke user dan `exists` peserta `tabEvent Participants`. Snapshot tanpa Event (seri `EV.#####`
+#   tidak boleh ditulis di oracle hidup), jadi langkah Event hanya melewati kondisi itu; `has_permission` Event diuji
+#   DB Karat-only (`hooks::misc::tests`).
+# user_limited (KT User, bukan System Manager) lewat API key (K-G1-6); langkah Administrator di
+# `read/perm/hooks_misc_admin`. Baca saja.
+name: read/perm/hooks_misc
+milestone: M4
+headers:
+  Accept: application/json
+steps:
+  - name: user_limited list Notification Settings (hanya miliknya)
+    request:
+      method: GET
+      path: /api/resource/Notification Settings
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { fields: '["name", "enabled"]', order_by: name asc, limit_page_length: "0" }
+    expect_same: [status, raw]
+
+  - name: user_limited reportview Notification Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: Notification Settings, fields: '["`tabNotification Settings`.`name`"]', order_by: name asc }
+    expect_same: [status, raw]
+
+  - name: user_limited get_count Notification Settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: Notification Settings }
+    expect_same: [status, raw]
+
+  - name: user_limited baca Notification Settings miliknya
+    request:
+      method: GET
+      path: /api/resource/Notification Settings/user_limited@example.com
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, body]
+
+  - name: user_limited baca Notification Settings Administrator 403
+    request:
+      method: GET
+      path: /api/resource/Notification Settings/Administrator
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, body]
+
+  - name: user_limited baca Notification Settings user lain 403
+    request:
+      method: GET
+      path: /api/resource/Notification Settings/user_perm@example.com
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, body]
+
+  - name: user_limited getdoc Desk Notification Settings miliknya
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: Notification Settings, name: user_limited@example.com }
+    expect_same: [status, "body.docs"]
+
+  - name: user_limited frappe.client.get_list Event (kondisi hook, tanpa baris)
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: Event, fields: '["name", "subject", "event_type"]' }
+    expect_same: [status, raw]
+
+  - name: user_limited get_count Event
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: Event }
+    expect_same: [status, raw]
+
+  - name: user_limited Event tidak ada 404
+    request:
+      method: GET
+      path: /api/resource/Event/EV-research-m4-s14
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, "body.exc_type"]

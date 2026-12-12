@@ -18,6 +18,7 @@
 //! | [`core`] | User, Notification Log, Kanban Board, ToDo, Note | M2/M3 |
 //! | [`desk`] | Workspace, Dock, Custom Sidebar, Dashboard, Dashboard Chart, Number Card, Dashboard Settings | M4 S5a |
 //! | [`comment`] | Comment | M4 S13 |
+//! | [`misc`] | Notification Settings, Event | M4 S14 |
 //! | [`file`] | File (`permission_query_conditions`; `has_permission` lewat `karat_sdk::perm_hooks`) | M4 S11 |
 //!
 //! Port frappe menulis string SQL upstream sebagai `sea_query::Condition` dengan nilai bind (D-6); kolom selalu
@@ -26,6 +27,7 @@
 pub mod comment;
 pub mod core;
 pub mod desk;
+pub mod misc;
 pub mod file;
 
 use crate::{cache, sql};
@@ -73,6 +75,13 @@ pub const SUBMODULES: &[Submodule] = &[
         query_conditions: self::comment::query_conditions_hook,
         ported_has_permission: &self::comment::PORTED_HAS_PERMISSION,
         ported_query: &self::comment::PORTED_QUERY,
+    },
+    Submodule {
+        name: "misc",
+        has_permission: self::misc::has_permission_hook,
+        query_conditions: self::misc::query_conditions_hook,
+        ported_has_permission: &self::misc::PORTED_HAS_PERMISSION,
+        ported_query: &self::misc::PORTED_QUERY,
     },
     Submodule {
         name: "file",
