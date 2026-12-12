@@ -32,6 +32,15 @@
 # - Waktu per tahap ditulis ke history.tsv; tahap difftest juga mencatat waktu bagiannya dan durasi per direktori
 #   skenario ($logdir/difftest-summary.tsv, G9).
 # - Disk (M4-D24): scripts/prune-target.sh hanya bila CI_PRUNE=1 (ORCH di gerbang, saat tidak ada build lain).
+# - Waktu (K-G2-10, M4-D3): bila `difftest` langsung diikuti `e2e-karat` (urutan `full`), e2e-karat berjalan paralel
+#   dengan difftest (run_pair). e2e-karat tidak menyentuh oracle (DB karat_dev, port 8021/8023, prefix Redis karat_dev)
+#   dan difftest memakai oracle, karat_difftest, dan port 8022, jadi sumber bersamanya hanya CPU dan MariaDB. Sumber
+#   bersama lain disiapkan serial lebih dulu: biner karat-cli dan karat-difftest dibangun sekali (lalu
+#   KARAT_NO_BUILD=1), dan `FORCE=1 karat-env.sh` untuk karat_dev (menulis ulang var/assets dan var/apps yang juga
+#   dibaca Karat difftest) dijalankan sebelum difftest mulai, sehingga e2e-karat cukup memulihkan DB-nya
+#   (E2E_KARAT_FORCE=0). Log dan status kedua tahap tetap terpisah ($logdir/<tahap>.log, baris history.tsv masing-masing),
+#   dan kegagalan salah satunya menggagalkan CI. CI_SERIAL=1 kembali serial (mis. bila jitter membuat langkah realtime
+#   flake).
 #
 # Env untuk agen tahap (DB/port pribadi, M4-D5): KARAT_CI_DB (bawaan karat_citest) dan KARAT_CI_SITES_DIR (bawaan
 # var/sites-citest) untuk uji integrasi DB; KARAT_CI_SMOKE_PORT (bawaan 18021) dan KARAT_CI_SMOKE_SITES (bawaan
@@ -119,6 +128,10 @@ stage_rust() {
   cargo run -q -p karat-difftest -- --check scenarios
   # Skenario matriks scenarios/read/filter/ wajib sama dengan hasil generator (docs/m2/plan.md S10).
   cargo run -q -p karat-difftest -- gen --check
+  # Uji runner tahap ci.sh sendiri (K-G2-10 paralel e2e-karat/difftest, difftest_bin) dan ringkasan e2e-karat (review
+  # G1 B-7); tanpa oracle, Karat, atau Playwright.
+  scripts/ci-parallel-test.sh
+  scripts/ci-e2e-report-test.sh
   cargo build -q -p karat-cli
   # Smoke: karat serve menjawab ping lalu berhenti rapi saat SIGTERM. Site dipilih dari Host
   # (FR-SITE-2), jadi ping memakai site karat.localhost dari var/sites; tanpa var/sites (belum
@@ -175,9 +188,11 @@ stage_difftest-self() {
 history_line() { printf '%s\t%s\t%s\t%s\t%s\n' "$stamp" "$rev" "$1" "$2" "${3:--}" >>target/ci/history.tsv; }
 # summary_get FILE KUNCI: nilai baris `kunci<TAB>nilai` (ringkasan DIFFTEST_SUMMARY_OUT dan m4-report.txt e2e-karat).
 summary_get() { awk -F'\t' -v k="$2" '$1 == k { print $2; exit }' "$1" 2>/dev/null || true; }
-# difftest_bin ARG...: karat-difftest dari HEAD (dibangun difftest.sh atau di sini).
+# difftest_bin ARG...: karat-difftest dari HEAD (dibangun difftest.sh atau di sini). Gagal build dicek eksplisit:
+# pemanggil memakainya dalam konteks `||` (finalize_oracle), tempat `set -e` mati, sehingga dulu build yang gagal
+# diabaikan dan biner lama dijalankan (catatan review G1 bagian 6, B8; diuji scripts/ci-parallel-test.sh).
 difftest_bin() {
-  cargo build -q -p karat-difftest
+  cargo build -q -p karat-difftest || { echo "ci: build karat-difftest gagal" >&2; return 1; }
   target/debug/karat-difftest "$@"
 }
 
@@ -311,6 +326,12 @@ need_window=0
 for s in "${stages[@]}"; do writes_oracle "$s" && need_window=1; done
 opened_window=0
 close_window() {
+  # Tahap latar belakang run_pair yang masih hidup saat ci.sh keluar tidak dibiarkan menjadi yatim.
+  if [ -n "${pair_pid:-}" ]; then
+    kill -TERM "$pair_pid" 2>/dev/null || true
+    wait "$pair_pid" 2>/dev/null || true
+    pair_pid=
+  fi
   if [ "$opened_window" = 1 ]; then
     oracle_window_end || true
     opened_window=0
@@ -332,26 +353,16 @@ export CI_FULL
 
 failed=0
 oracle_dirty=0
-# run_stage TAHAP: jalankan stage_<TAHAP> di subshell ber-`set -euo pipefail`. Subshell itu sengaja tidak ditulis di
-# kondisi `if`/`||`: bash mengabaikan `set -e` di seluruh perintah yang dievaluasi sebagai kondisi (termasuk di dalam
-# subshell), sehingga dulu tahap hanya gagal bila perintah TERAKHIRNYA gagal (mis. `cargo test` yang gagal di tengah
-# stage_rust tetap `ok` selama smoke ping lulus).
-run_stage() {
-  local s="$1" start result dur st
-  start=$SECONDS
-  printf 'ci: %-12s ... ' "$s"
-  rm -f "$logdir/oracle-restored"
-  set +e
-  ( set -euo pipefail; "stage_$s" ) >"$logdir/$s.log" 2>&1
-  st=$?
-  set -e
+pair_pid=
+# report_stage TAHAP STATUS DURASI: hasil tahap ke layar dan history.tsv, `failed`, dan penanda oracle kotor.
+report_stage() {
+  local s="$1" st="$2" dur="$3" result
   if [ "$st" = 0 ]; then
     result=ok
   else
     result=GAGAL
     failed=1
   fi
-  dur=$((SECONDS - start))
   echo "$result (${dur}s, log $logdir/$s.log)"
   printf '%s\t%s\t%s\t%s\t%ss\n' "$stamp" "$rev" "$s" "$result" "$dur" >>target/ci/history.tsv
   [ "$result" = GAGAL ] && tail -n 30 "$logdir/$s.log" | sed 's/^/    /'
@@ -361,10 +372,73 @@ run_stage() {
   elif writes_oracle "$s"; then
     oracle_dirty=1
   fi
+  return 0
 }
-for s in "${stages[@]}"; do
-  run_stage "$s"
-done
+# run_stage TAHAP: jalankan stage_<TAHAP> di subshell ber-`set -euo pipefail`. Subshell itu sengaja tidak ditulis di
+# kondisi `if`/`||`: bash mengabaikan `set -e` di seluruh perintah yang dievaluasi sebagai kondisi (termasuk di dalam
+# subshell), sehingga dulu tahap hanya gagal bila perintah TERAKHIRNYA gagal (mis. `cargo test` yang gagal di tengah
+# stage_rust tetap `ok` selama smoke ping lulus).
+run_stage() {
+  local s="$1" start st
+  start=$SECONDS
+  printf 'ci: %-12s ... ' "$s"
+  rm -f "$logdir/oracle-restored"
+  set +e
+  ( set -euo pipefail; "stage_$s" ) >"$logdir/$s.log" 2>&1
+  st=$?
+  set -e
+  report_stage "$s" "$st" "$((SECONDS - start))"
+}
+# prepare_pair: persiapan serial sebelum `e2e-karat` paralel dengan `difftest` (K-G2-10, lihat kepala berkas): Redis
+# Karat, biner karat-cli dan karat-difftest dari HEAD, lalu aset, source app, dan DB karat_dev (`FORCE=1 karat-env.sh`).
+prepare_pair() {
+  ensure_karat_redis
+  cargo build -q -p karat-cli -p karat-difftest
+  FORCE=1 KARAT_DB="${E2E_KARAT_DB:-karat_dev}" KARAT_SITES_DIR="${E2E_KARAT_SITES_DIR:-var/sites}" scripts/karat-env.sh
+}
+# run_pair A B: tahap B (e2e-karat) di latar belakang paralel dengan tahap A (difftest) di latar depan, log dan status
+# masing-masing terpisah. Persiapan B (prepare_pair, di log B) serial lebih dulu; bila gagal, B gagal tanpa dijalankan
+# dan A tetap berjalan seperti biasa.
+run_pair() {
+  local a="$1" b="$2" start st
+  start=$SECONDS
+  echo "ci: $b paralel dengan $a (K-G2-10; log $logdir/$b.log)"
+  set +e
+  ( set -euo pipefail; prepare_pair ) >"$logdir/$b.log" 2>&1
+  st=$?
+  set -e
+  pair_pid=
+  if [ "$st" = 0 ]; then
+    ( set -euo pipefail; KARAT_NO_BUILD=1 E2E_KARAT_FORCE=0 "stage_$b" ) >>"$logdir/$b.log" 2>&1 &
+    pair_pid=$!
+  else
+    echo "ci: persiapan $b gagal; $b tidak dijalankan" >>"$logdir/$b.log"
+  fi
+  KARAT_NO_BUILD=1 run_stage "$a"
+  if [ -n "$pair_pid" ]; then
+    set +e
+    wait "$pair_pid"
+    st=$?
+    set -e
+    pair_pid=
+  fi
+  printf 'ci: %-12s ... ' "$b"
+  report_stage "$b" "$st" "$((SECONDS - start))"
+}
+# run_stages TAHAP...: tahap berurutan; pasangan `difftest e2e-karat` lewat run_pair kecuali CI_SERIAL=1.
+run_stages() {
+  local i=0 n=$# all=("$@")
+  while [ "$i" -lt "$n" ]; do
+    if [ "${all[$i]}" = difftest ] && [ "${all[$((i + 1))]:-}" = e2e-karat ] && [ "${CI_SERIAL:-0}" != 1 ]; then
+      run_pair difftest e2e-karat
+      i=$((i + 2))
+    else
+      run_stage "${all[$i]}"
+      i=$((i + 1))
+    fi
+  done
+}
+run_stages "${stages[@]}"
 # Langkah akhir jendela (M4-D4 a) bila tahap terakhir yang menulis oracle tidak menutup dirinya.
 [ "$oracle_dirty" = 1 ] && run_stage oracle-final
 close_window
