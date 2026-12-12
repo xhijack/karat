@@ -170,6 +170,15 @@ const NOTIFICATION_FOR_DOCTYPE: [&str; 5] = [
     "Workflow Action",
 ];
 
+/// DocType `for_doctype` yang cabang `delete_notification_count_for`-nya di-port (G3, permintaan 1 S9: insert Error Log
+/// aksi massal K-2). DocType `for_doctype` lain tetap D-4 S-DOC-12.
+const NOTIFICATION_COUNT_PORTED: [&str; 1] = ["Error Log"];
+
+/// `desk/notifications.py:clear_doctype_notifications` (165-176): DocType di `get_notification_config().for_doctype`
+/// -> `delete_notification_count_for` (161-162) = `frappe.cache.delete_key("notification_count:<dt>")`. Karat tidak
+/// pernah menulis kunci itu (`get_notification_info` belum di-port), jadi penghapusan kunci berprefiks site di Redis
+/// Karat setara; saringan `subscribed_documents` (`get_notification_config` per user) hanya menentukan apakah kunci
+/// yang tidak ada itu dihapus, tanpa beda terlihat.
 fn clear_doctype_notifications<'a>(ctx: &'a mut Ctx, st: &'a mut DocState, _ev: Event) -> Out<'a> {
     Box::pin(async move {
         let hooks = guard::hooks(ctx).await?;
@@ -177,7 +186,13 @@ fn clear_doctype_notifications<'a>(ctx: &'a mut Ctx, st: &'a mut DocState, _ev: 
             .strs("notification_config")
             .into_iter()
             .any(|p| p != "frappe.core.notifications.get_notification_config");
-        if foreign || NOTIFICATION_FOR_DOCTYPE.contains(&st.doc.doctype.as_str()) {
+        let doctype = st.doc.doctype.as_str();
+        if !foreign && NOTIFICATION_COUNT_PORTED.contains(&doctype) {
+            let key = format!("notification_count:{doctype}");
+            ctx.site.cache.delete(&[key.as_str()]).await?;
+            return Ok(None);
+        }
+        if foreign || NOTIFICATION_FOR_DOCTYPE.contains(&doctype) {
             // STUB S-DOC-12: `delete_notification_count_for` (Redis `notification_count:<dt>`) dan
             // `notification_config` app lain.
             return Err(FrappeError::not_implemented(format!(
@@ -228,13 +243,19 @@ fn apply_permissions_for_non_standard_user_type<'a>(
 
 /// `make_perm_log`: `hasattr(doc, "get_permission_log_options")`. Key klien bernama sama ada di `__dict__`, jadi
 /// `hasattr` benar dan pemanggilannya `TypeError`.
-fn make_perm_log<'a>(_ctx: &'a mut Ctx, st: &'a mut DocState, _ev: Event) -> Out<'a> {
+fn make_perm_log<'a>(ctx: &'a mut Ctx, st: &'a mut DocState, _ev: Event) -> Out<'a> {
     Box::pin(async move {
         if let Some(v) = st.doc.fields.get("get_permission_log_options") {
             return Err(FrappeError::new(
                 ExcType::TypeError,
                 format!("'{}' object is not callable", pyval::py_type_name(v)),
             ));
+        }
+        // Report (controller sempit `Ported`, K-1, S9 W8): `get_permission_log_options` -> `{"fields": ["roles"]}`
+        // (`core/doctype/permission_log/permission_log.py:make_perm_log`; permintaan 2 S9, dipasang G3).
+        if st.doc.doctype == crate::report::DOCTYPE {
+            crate::report::make_perm_log(ctx, st).await?;
+            return Ok(None);
         }
         let manifest = crate::controller::core_manifest()?;
         if manifest

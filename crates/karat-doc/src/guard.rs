@@ -228,9 +228,10 @@ pub async fn check_save(ctx: &mut Ctx, metas: &Metas, use_: Use) -> FrappeResult
 /// Bagian global search [`check_save`]: induk, lalu meta child setiap field tabel non-computed.
 fn check_global_search(metas: &Metas) -> FrappeResult<()> {
     let meta = metas.parent.as_ref();
-    if meta.name == "File" {
-        // STUB S-DOC-08: File (controller `Ported`, M4-D18, S10) disimpan tanpa `update_global_search`; antrean
-        // Redis `global_search_queue` tidak diisi (diam; pengindeks `sync_global_search` belum di-port).
+    if meta.name == "File" || meta.name == crate::report::DOCTYPE {
+        // STUB S-DOC-08: File (controller `Ported`, M4-D18, S10) dan Report (`show_name_in_global_search`, controller
+        // sempit K-1, S9 W8; permintaan 4 S9, dipasang G3) disimpan tanpa `update_global_search`; antrean Redis
+        // `global_search_queue` tidak diisi (diam; pengindeks `sync_global_search` belum di-port).
         return Ok(());
     }
     let mut searchable = has_global_search(meta);

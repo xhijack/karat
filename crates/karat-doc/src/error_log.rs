@@ -138,4 +138,47 @@ mod tests {
         assert_eq!(py_str(None), "None");
         assert_eq!(py_str(Some(&Value::Int(5))), "5");
     }
+
+    /// `log_error` lewat `doc_events["*"]["on_update"]` `clear_doctype_notifications` (Error Log di
+    /// `notification_config.for_doctype` frappe): `delete_notification_count_for("Error Log")` menghapus kunci
+    /// `notification_count:Error Log` site, tidak lagi D-4 (permintaan 1 S9, G3). Baris Error Log (MyISAM, tidak ikut
+    /// rollback) dihapus lagi di akhir.
+    #[tokio::test]
+    async fn log_error_membersihkan_notification_count_db() {
+        let Some(sites) = std::env::var("KARAT_TEST_SITES").ok() else {
+            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            return;
+        };
+        let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
+        let site = sites.get("karat.localhost").await.unwrap();
+        let ss = karat_db::singles::get_detached(&site, "System Settings")
+            .await
+            .unwrap();
+        let mut ctx = Ctx::new(
+            site,
+            karat_core::RequestHead::for_test("POST", "/api/method/ping", &[]),
+            Arc::new(karat_core::SystemClock),
+            ss,
+        );
+        ctx.set_user("Administrator", Some("System User".into()));
+        let key = "notification_count:Error Log";
+        ctx.site.cache.set(key, &Json::from(3), None).await.unwrap();
+        assert!(ctx.site.cache.exists(key).await.unwrap());
+        let title = "g3-log-error-notification-count";
+        let err = FrappeError::not_implemented("uji");
+        let hasil = log_error(&mut ctx, title, &err).await;
+        let n = karat_db::sql(
+            &mut ctx.db,
+            "DELETE FROM `tabError Log` WHERE `method` = ?",
+            &[Value::from(title)],
+        )
+        .await;
+        ctx.db.rollback_and_chain().await.unwrap();
+        hasil.unwrap();
+        n.unwrap();
+        assert!(
+            !ctx.site.cache.exists(key).await.unwrap(),
+            "kunci notification_count:Error Log tidak dihapus"
+        );
+    }
 }
