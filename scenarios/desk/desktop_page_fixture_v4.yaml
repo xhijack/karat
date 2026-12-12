@@ -1,0 +1,340 @@
+# Workspace fixture v4 (S5b N8) dan data kartu angka (S5b N7), hanya membaca sehingga aman di oracle hidup.
+# - `frappe.desk.desktop.get_desktop_page` (desk/desktop.py:get_desktop_page, Workspace.build_workspace) untuk KT
+#   Workspace (dua Number Card), KT Workspace Charts (dua Dashboard Chart), KT Role Workspace (role KT User), dan
+#   workspace pribadi `KT Private-user_limited@example.com`, sebagai Administrator, user_limited, dan user_perm (token).
+#   Chart dan kartu hanya diperiksa izinnya (`get_charts`, `get_number_cards`), datanya tidak dihitung.
+# - `getdoc` Number Card dan Dashboard Chart (status Internal(Load), M4-D18; manifest tanpa `onload`).
+# - `number_card.py:get_result` dan `get_percentage_difference` (badan fungsi, `calculate_previous_result`,
+#   `utils/data.py:add_to_date`, `flt`), termasuk koersi pydantic `to_date: str | datetime | date | None` (angka ->
+#   datetime UTC; mysqlclient menulisnya tanpa zona), validasi tipe, dan error badan fungsi. Hitungan KT Simple
+#   dibatasi `creation < 2026-12-08` (46 baris fixture) supaya tulisan e2e agen lain tidak terhitung; Error Log
+#   (`kt4-card-errorlog`) hanya diuji jalur tolaknya karena isinya berubah oleh error 500 siapa pun.
+# Tidak memanggil `dashboard_chart.get` maupun `create_dashboard_settings` (menulis oracle, M4-D4 b): keduanya di
+# skenario `write/desk/*` (`isolation: reset`).
+name: desk/desktop_page_fixture_v4
+as: Administrator
+milestone: M4
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+vars:
+  card_simple: "{\"name\":\"kt4-card-simple\",\"type\":\"Document Type\",\"function\":\"Count\",\"document_type\":\"KT Simple\",\"show_percentage_stats\":1,\"stats_time_interval\":\"Daily\"}"
+  card_errorlog: "{\"name\":\"kt4-card-errorlog\",\"type\":\"Document Type\",\"function\":\"Count\",\"document_type\":\"Error Log\",\"show_percentage_stats\":1,\"stats_time_interval\":\"Daily\"}"
+  seeds: "[[\"KT Simple\",\"creation\",\"<\",\"2026-12-08\"]]"
+steps:
+  - name: KT Workspace Administrator
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      query: { page: "{\"name\":\"KT Workspace\",\"title\":\"KT Workspace\",\"public\":1}" }
+    expect_same: [status, body]
+  - name: KT Workspace Charts Administrator
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      query: { page: "{\"name\":\"KT Workspace Charts\",\"title\":\"KT Workspace Charts\",\"public\":1}" }
+    expect_same: [status, body]
+  - name: KT Role Workspace Administrator
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      query: { page: "{\"name\":\"KT Role Workspace\",\"title\":\"KT Role Workspace\",\"public\":1}" }
+    expect_same: [status, body]
+  - name: KT Private Administrator
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      query: { page: "{\"name\":\"KT Private-user_limited@example.com\",\"title\":\"KT Private\",\"public\":0}" }
+    expect_same: [status, body]
+  - name: KT Workspace limited
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { page: "{\"name\":\"KT Workspace\",\"title\":\"KT Workspace\",\"public\":1}" }
+    expect_same: [status, body]
+  - name: KT Workspace Charts limited
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { page: "{\"name\":\"KT Workspace Charts\",\"title\":\"KT Workspace Charts\",\"public\":1}" }
+    expect_same: [status, body]
+  - name: KT Role Workspace limited
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { page: "{\"name\":\"KT Role Workspace\",\"title\":\"KT Role Workspace\",\"public\":1}" }
+    expect_same: [status, body]
+  - name: KT Private limited
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { page: "{\"name\":\"KT Private-user_limited@example.com\",\"title\":\"KT Private\",\"public\":0}" }
+    expect_same: [status, body]
+  - name: KT Workspace perm
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { page: "{\"name\":\"KT Workspace\",\"title\":\"KT Workspace\",\"public\":1}" }
+    expect_same: [status, body]
+  - name: KT Workspace Charts perm
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { page: "{\"name\":\"KT Workspace Charts\",\"title\":\"KT Workspace Charts\",\"public\":1}" }
+    expect_same: [status, body]
+  - name: KT Private perm
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { page: "{\"name\":\"KT Private-user_limited@example.com\",\"title\":\"KT Private\",\"public\":0}" }
+    expect_same: [status, body]
+
+  - name: getdoc Number Card Administrator
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Number Card, name: kt4-card-simple }
+    expect_same: [status, body]
+  - name: getdoc Dashboard Chart Administrator
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Dashboard Chart, name: kt4-chart-errorlog }
+    expect_same: [status, body]
+  - name: getdoc Number Card limited
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: Number Card, name: kt4-card-simple }
+    expect_same: [status, body]
+  - name: getdoc Number Card Error Log limited ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: Number Card, name: kt4-card-errorlog }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: get_result seperti Desk Administrator
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
+      form: { doc: "${card_simple}", filters: "${seeds}" }
+    expect_same: [status, raw]
+  - name: get_result filters kosong limited
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form: { doc: "${card_simple}", filters: "${seeds}" }
+    expect_same: [status, raw]
+  - name: get_result user permission perm
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      form: { doc: "${card_simple}", filters: "${seeds}" }
+    expect_same: [status, raw]
+  - name: get_result Error Log limited ditolak
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form: { doc: "${card_errorlog}", filters: "[]" }
+    expect_same: [status, body.exc_type, body._server_messages]
+  - name: get_result Sum
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
+      json:
+        doc: { function: Sum, aggregate_function_based_on: rate, document_type: KT Simple }
+        filters: [[KT Simple, creation, "<", "2026-12-08"]]
+    expect_same: [status, raw]
+  - name: get_result Average
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
+      json:
+        doc: { function: Average, aggregate_function_based_on: qty, document_type: KT Simple }
+        filters: { status: Open, creation: ["<", "2026-12-08"] }
+    expect_same: [status, raw]
+  - name: get_result Maximum teks
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
+      json:
+        doc: "{\"function\":\"Maximum\",\"aggregate_function_based_on\":\"rate\",\"document_type\":\"KT Simple\"}"
+        filters: "{\"status\":\"Closed\",\"creation\":[\"<\",\"2026-12-08\"]}"
+    expect_same: [status, raw]
+  - name: get_result Minimum tanpa baris
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
+      json:
+        doc: { function: Minimum, aggregate_function_based_on: rate, document_type: KT Simple }
+        filters: [[KT Simple, name, "=", tidak-ada]]
+    expect_same: [status, raw]
+  - name: get_result to_date teks
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
+      json: { doc: "${card_simple}", filters: [], to_date: "2026-12-01 01:00:20" }
+    expect_same: [status, raw]
+  - name: get_result to_date angka epoch
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
+      json: { doc: "${card_simple}", filters: [], to_date: 1796086820 }
+    expect_same: [status, raw]
+  - name: get_result to_date float epoch
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
+      json: { doc: "${card_simple}", filters: "[]", to_date: 1796086820.5 }
+    expect_same: [status, raw]
+  - name: get_result to_date nol
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
+      json: { doc: "${card_simple}", filters: "${seeds}", to_date: 0 }
+    expect_same: [status, raw]
+  - name: get_result to_date kosong
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
+      json: { doc: "${card_simple}", filters: "${seeds}", to_date: "" }
+    expect_same: [status, raw]
+  - name: get_result to_date bool ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
+      json: { doc: "${card_simple}", filters: [], to_date: true }
+    expect_same: [status, body.exc_type, body.exception]
+  - name: get_result doc list ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
+      json: { doc: [1], filters: [] }
+    expect_same: [status, body.exc_type, body.exception]
+  - name: get_result filters angka ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
+      json: { doc: "${card_simple}", filters: 5 }
+    expect_same: [status, body.exc_type, body.exception]
+  - name: get_result tanpa filters
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
+      json: { doc: "${card_simple}" }
+    expect_same: [status, body.exc_type, body.exception]
+  - name: get_result tanpa document_type
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
+      json: { doc: { function: Count }, filters: [] }
+    expect_same: [status, body.exc_type, body._server_messages]
+  - name: get_result Sum tanpa field
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
+      json: { doc: { function: Sum, document_type: KT Simple }, filters: [] }
+    expect_same: [status, body.exc_type, body._server_messages]
+  - name: get_result function tidak dikenal
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
+      json: { doc: { function: Nope, document_type: KT Simple }, filters: [] }
+    expect_same: [status, body.exc_type, body.exception]
+  - name: get_result filters dict dengan to_date
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
+      json: { doc: "${card_simple}", filters: { status: Open }, to_date: "2026-12-08" }
+    expect_same: [status, body.exc_type, body.exception]
+  - name: get_result filters teks dict dengan to_date
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
+      json: { doc: "${card_simple}", filters: "{\"status\":\"Open\"}", to_date: "2026-12-08" }
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: get_percentage_difference seperti Desk
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_percentage_difference
+      form: { doc: "${card_simple}", filters: "${seeds}", result: "5" }
+    expect_same: [status, raw]
+  - name: get_percentage_difference sama dengan hasil sebelumnya
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_percentage_difference
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form: { doc: "${card_simple}", filters: "${seeds}", result: "46" }
+    expect_same: [status, raw]
+  - name: get_percentage_difference float JSON
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_percentage_difference
+      json: { doc: { name: kt4-card-simple }, filters: [[KT Simple, creation, "<", "2026-12-08"]], result: 50.5 }
+    expect_same: [status, raw]
+  - name: get_percentage_difference perm
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_percentage_difference
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+      form: { doc: "${card_simple}", filters: "${seeds}", result: "3" }
+    expect_same: [status, raw]
+  - name: get_percentage_difference Error Log limited ditolak
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_percentage_difference
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form: { doc: "${card_errorlog}", filters: "[]", result: "1" }
+    expect_same: [status, body.exc_type, body._server_messages]
+  - name: get_percentage_difference tanpa name
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_percentage_difference
+      json: { doc: {}, filters: [], result: 1 }
+    expect_same: [status, body.exc_type, body._server_messages]
+  - name: get_percentage_difference kartu tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_percentage_difference
+      json: { doc: "{\"name\":\"tidak-ada\"}", filters: [], result: 1 }
+    expect_same: [status, body.exc_type, body._server_messages]
+  - name: get_percentage_difference result list ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_percentage_difference
+      json: { doc: "${card_simple}", filters: [], result: [1] }
+    expect_same: [status, body.exc_type, body.exception]
+  - name: get_percentage_difference result teks JSON
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_percentage_difference
+      json: { doc: "${card_simple}", filters: "${seeds}", result: "\"abc\"" }
+    expect_same: [status, body.exc_type, body.exception]
+  - name: get_percentage_difference doc teks JSON
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_percentage_difference
+      json: { doc: "\"abc\"", filters: [], result: 1 }
+    expect_same: [status, body.exc_type, body.exception]
+  - name: get_result Guest ditolak
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
+      headers: { Cookie: "sid=Guest" }
+      form: { doc: "${card_simple}", filters: "[]" }
+    expect_same: [status, body.exc_type]
