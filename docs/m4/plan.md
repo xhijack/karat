@@ -51,6 +51,15 @@ controller File (`SPEC.md:410`), dan penghapusan stub M1. Ditambah sisa 22 butir
   untuk Custom Icon S6b, DEV-40, perbaikan G1-fix (normalizer nama hash dbdiff penuh dan cookie jar harness),
   penyerahan S-AUTH-14/S-DESK-05 (e) dan S-DOC-18 ke S14, serta `owners.tsv` gelombang 2. Keputusan itu berlaku sebagai
   bagian rencana ini untuk butir yang disebut; isi bagian lain dokumen ini tidak diubah.
+- **12 Des 2026, di G2 dan sesudah gelombang 3**: keputusan orchestrator K-G2-1 sampai K-G2-9 (bagian "di G2") dan
+  K-W3-1 sampai K-W3-9 (bagian "sesudah gelombang 3") di [decisions.md](decisions.md) berlaku sebagai bagian rencana
+  ini untuk butir yang disebut (entri ini ditambahkan G4-fix, review G4 D-7; sebelumnya kedua bagian itu hanya
+  menyatakan menggantikan teks M4-D* dan bagian 3.2 tanpa entri riwayat revisi, padahal [decisions.md](decisions.md)
+  menyatakan plan.md menang bila berbeda). Teks lama yang digantikan antara lain: skenario `write/file/settings_reset`
+  S10 (bagian 3.2) ditunda ke M5 (K-G2-7); `crates/karat-http/src/mimetypes.rs` pemilik S11 tidak dibuat, tabel
+  `mimetypes` dari `scripts/gen-mimetypes.sh` (K-W3-2); urutan cek header `get_user_info` menjadi DEV-41 (K-G2-4) dan
+  kebocoran berkas privat lewat varian huruf `file_url` menjadi DEV-42 (K-W3-1); asersi realtime `require`/`expect_none`
+  ke S15 (K-G2-6) dan opsi `forbid` ke G3-fix-h (K-W3-8). Isi bagian lain dokumen ini tidak diubah.
 - **12 Des 2026, sesudah G2**: keputusan orchestrator K-G2-10 sampai K-G2-13 dicatat di [decisions.md](decisions.md)
   bagian "Keputusan orchestrator sesudah G2 (12 Des 2026)": `e2e-karat` paralel dengan `difftest` di `scripts/ci.sh`
   dan waktu tunggu realtime yang hanya boleh dipendekkan dengan bukti (G2-fix, run pembanding G3; M4-D3), batas waktu

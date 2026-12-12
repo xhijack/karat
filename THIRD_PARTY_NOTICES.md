@@ -90,3 +90,10 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 Tabel entitas HTML5 (`crates/karat-core/src/html/entities.tsv`) dan rentang `str.isprintable()`
 (`crates/karat-core/src/pyrepr.rs`) adalah data yang dibangkitkan dari interpreter Python 3.14 oracle
 (`html.entities.html5`, basis data Unicode 16.0.0); keduanya fakta standar WHATWG/Unicode, bukan kode yang disalin.
+Tabel ekstensi berkas ke tipe MIME (`crates/karat-doc/src/file/py_mimetypes.json`) juga data yang dibangkitkan
+(`scripts/gen-mimetypes.sh`, `crates/karat-doc/src/file/gen_py_mimetypes.py`) dari keadaan modul `mimetypes` Python
+3.14.8 di container oracle sesudah membaca `/etc/mime.types` image oracle (`suffix_map`, `encodings_map`,
+`types_map`, `common_types`): pemetaan ekstensi registri IANA/distribusi, bukan kode yang disalin (review G4 D-8).
+Port perilaku kode pustaka pihak ketiga selain Frappe (mis. BeautifulSoup `html.parser`, modul `csv`/`html.parser`
+CPython, pypdf/PDFsharp `LZWDecode`) menunggu keputusan kebijakan notice (draf
+[ADR 0006](docs/adr/0006-notice-port-perilaku-pihak-ketiga.md)).
