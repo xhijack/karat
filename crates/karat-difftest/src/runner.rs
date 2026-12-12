@@ -375,6 +375,9 @@ struct Side {
     /// Masker nilai sisi (`<UNIQ>`, `<DB>`, `<CLIENT_IP>`) yang dipasang ulang oleh [`Side::reset_norm`].
     value_masks: Vec<(String, &'static str, Bound)>,
     volatile: Option<Regex>,
+    /// Token CSRF sesi jar ini bila terlihat di respons (`frappe.csrf_token = "..."` halaman Desk); dipakai
+    /// [`teardown_logout`]. Dikosongkan saat `sid` jar berganti.
+    csrf: Option<String>,
 }
 
 /// Bahan [`Side::new`] yang ditentukan runner per eksekusi skenario.
@@ -419,6 +422,7 @@ impl Side {
             norm: SideNorm::default(),
             value_masks,
             volatile: setup.volatile.clone(),
+            csrf: None,
         };
         side.reset_norm();
         Ok(side)
@@ -444,10 +448,19 @@ impl Side {
     }
 
     /// Terapkan `Set-Cookie` respons ke jar; nilai `sid` menjadi rahasia `<SID>` (dan `sha256`-nya `<SID_HASH>`).
+    ///
+    /// Token CSRF di body respons sesi jar ini disimpan untuk [`teardown_logout`] (sesi baru: token lama dibuang).
     fn absorb_cookies(&mut self, resp: &HttpResponse) {
+        let before = self.jar.get("sid").map(str::to_owned);
         let mut jar = std::mem::take(&mut self.jar);
         self.apply_set_cookies(&mut jar, resp);
         self.jar = jar;
+        if self.jar.get("sid") != before.as_deref() {
+            self.csrf = None;
+        }
+        if let Some(token) = csrf_in_body(&resp.body) {
+            self.csrf = Some(token);
+        }
     }
 
     /// `Set-Cookie` respons ke `jar`; setiap `sid` menjadi masker `<SID>` sisi ini.
@@ -2161,7 +2174,24 @@ async fn login(side: &mut Side, user: &str, timeout: Duration) -> Result<HttpRes
     Err(last)
 }
 
+/// Token CSRF di halaman Desk (`frappe/www/desk.html`: `frappe.csrf_token = "{{ csrf_token }}";`), atau None.
+fn csrf_in_body(body: &[u8]) -> Option<String> {
+    const MARK: &[u8] = b"csrf_token = \"";
+    let start = body.windows(MARK.len()).position(|w| w == MARK)? + MARK.len();
+    let len = body[start..].iter().position(|b| *b == b'"')?;
+    let token = std::str::from_utf8(&body[start..start + len]).ok()?;
+    (!token.is_empty() && token.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .then(|| token.to_owned())
+}
+
 /// Logout di akhir skenario supaya sesi tidak menumpuk. Hasilnya diabaikan.
+///
+/// `frappe/handler.py:logout` hanya POST, dan `frappe/auth.py:HTTPRequest.validate_csrf_token` menolaknya
+/// (`CSRFTokenError`) bila sesi sudah punya `csrf_token` (`frappe/sessions.py:get_csrf_token`, dibuat saat `/desk`
+/// dibuka) tetapi header `X-Frappe-CSRF-Token` tidak cocok. Dulu teardown tanpa token meninggalkan sesi di
+/// `tabSessions` oracle hidup untuk setiap skenario yang membuka `/desk` (G2-fix). Token yang terlihat di respons
+/// skenario dikirim; bila logout tetap ditolak `CSRFTokenError` (400), token diambil dari `/desk` lalu dicoba sekali
+/// lagi.
 async fn teardown_logout(side: &mut Side, timeout: Duration) {
     let Some(cookie) = side.jar.header() else {
         return;
@@ -2169,16 +2199,43 @@ async fn teardown_logout(side: &mut Side, timeout: Duration) {
     if side.jar.get("sid").is_none_or(|s| s == "Guest") {
         return;
     }
-    let req = HttpRequest {
-        method: "POST".into(),
-        target: "/api/method/logout".into(),
+    let logout = |csrf: Option<&str>| {
+        let mut headers = vec![
+            ("Accept".to_owned(), "application/json".to_owned()),
+            ("Cookie".to_owned(), cookie.clone()),
+        ];
+        if let Some(t) = csrf {
+            headers.push(("X-Frappe-CSRF-Token".to_owned(), t.to_owned()));
+        }
+        HttpRequest {
+            method: "POST".into(),
+            target: "/api/method/logout".into(),
+            headers,
+            body: Vec::new(),
+        }
+    };
+    let first = send(&side.target, &logout(side.csrf.as_deref()), timeout).await;
+    // Hanya `CSRFTokenError` (400) yang dicoba ulang: `/desk` membuat token sesi bila belum ada (dan untuk
+    // `user_nosettings` menulis Notification Settings), jadi tidak dibuka untuk kegagalan lain.
+    if !first.as_ref().is_ok_and(|r| r.status == 400) {
+        return;
+    }
+    let desk = HttpRequest {
+        method: "GET".into(),
+        target: "/desk".into(),
         headers: vec![
-            ("Accept".into(), "application/json".into()),
-            ("Cookie".into(), cookie),
+            ("Accept".into(), "text/html".into()),
+            ("Cookie".into(), cookie.clone()),
         ],
         body: Vec::new(),
     };
-    let _ = send(&side.target, &req, timeout).await;
+    let token = match send(&side.target, &desk, timeout).await {
+        Ok(r) => csrf_in_body(&r.body),
+        Err(_) => None,
+    };
+    if let Some(t) = token.filter(|t| side.csrf.as_deref() != Some(t.as_str())) {
+        let _ = send(&side.target, &logout(Some(&t)), timeout).await;
+    }
 }
 
 fn dump_step(
@@ -2938,6 +2995,95 @@ steps:
                 "logout tanpa header eksplisit tetap memperbarui jar"
             );
         }
+    }
+
+    /// Server bergaya Frappe untuk CSRF teardown: login memberi `sid`; `/desk` (dan `/app/tanpa-token`, yang membuat
+    /// token tanpa mencetaknya) memberi sesi `csrf_token`; logout POST ditolak 400 bila sesi bertoken dan header
+    /// `X-Frappe-CSRF-Token` tidak cocok (`frappe/auth.py:validate_csrf_token`). `log` mencatat hasil logout.
+    fn csrf_like(log: Arc<Mutex<Vec<String>>>) -> RespondHead {
+        let token: Arc<Mutex<Option<&'static str>>> = Arc::default();
+        Arc::new(move |_: &str, target: &str, head: &str| {
+            const TOKEN: &str = "c0ffee11deadbeef";
+            match target {
+                "/api/method/login" => json_resp(
+                    200,
+                    r#"{"message":"Logged In"}"#,
+                    &[("Set-Cookie", "sid=s1; Path=/")],
+                ),
+                "/desk" => {
+                    *token.lock().unwrap() = Some(TOKEN);
+                    let html = format!("<script>frappe.csrf_token = \"{TOKEN}\";</script>");
+                    (200, vec![("Content-Type".into(), "text/html".into())], html)
+                }
+                "/app/tanpa-token" => {
+                    *token.lock().unwrap() = Some(TOKEN);
+                    json_resp(200, "{}", &[])
+                }
+                "/api/method/logout" => {
+                    let sent = head_header(head, "x-frappe-csrf-token");
+                    let saved = *token.lock().unwrap();
+                    if saved.is_some_and(|t| sent.as_deref() != Some(t)) {
+                        log.lock().unwrap().push(format!("400 {sent:?}"));
+                        return json_resp(400, r#"{"exc_type":"CSRFTokenError"}"#, &[]);
+                    }
+                    log.lock().unwrap().push(format!("200 {sent:?}"));
+                    json_resp(200, "{}", &[("Set-Cookie", "sid=Guest; Path=/")])
+                }
+                _ => json_resp(200, "{}", &[]),
+            }
+        })
+    }
+
+    /// Teardown logout membawa token CSRF sesi (dulu sesi yang membuka `/desk` tertinggal di `tabSessions` oracle):
+    /// token dari respons skenario dipakai langsung; token yang tidak terlihat diambil dari `/desk` sesudah 400.
+    #[tokio::test]
+    async fn teardown_logout_membawa_token_csrf() {
+        for (path, want) in [
+            ("/desk", vec!["200 Some(\"c0ffee11deadbeef\")"]),
+            (
+                "/app/tanpa-token",
+                vec!["400 None", "200 Some(\"c0ffee11deadbeef\")"],
+            ),
+            ("/api/method/ping", vec!["200 None"]),
+        ] {
+            let yaml = format!(
+                "name: read/x\nas: Administrator\nsteps:\n  - name: a\n    request: {{ method: GET, path: {path} }}\n    expect_same: [status]\n"
+            );
+            let log_a: Arc<Mutex<Vec<String>>> = Arc::default();
+            let log_b: Arc<Mutex<Vec<String>>> = Arc::default();
+            let (ua, ub) = (
+                fake_server_head(csrf_like(Arc::clone(&log_a))).await,
+                fake_server_head(csrf_like(Arc::clone(&log_b))).await,
+            );
+            let cfg = Config {
+                a: Target::new("oracle", &ua, "oracle.localhost").unwrap(),
+                b: Target::new("karat", &ub, "karat.localhost").unwrap(),
+                a_db: None,
+                b_db: None,
+                dump_dir: None,
+                run_id: "1".into(),
+                timeout: Duration::from_secs(10),
+                self_check: false,
+            };
+            let l = Loaded {
+                path: PathBuf::from("scenarios/read/x.yaml"),
+                rel: "read/x".into(),
+                scenario: serde_yaml_ng::from_str(&yaml).unwrap(),
+                generated: false,
+            };
+            let r = Runner::new(cfg).run(&l).await;
+            assert!(r.setup_error.is_none(), "{:?}", r.setup_error);
+            for log in [&log_a, &log_b] {
+                assert_eq!(*log.lock().unwrap(), want, "{path}");
+            }
+        }
+        assert_eq!(
+            csrf_in_body(b"x frappe.csrf_token = \"ab12\"; y").as_deref(),
+            Some("ab12")
+        );
+        assert_eq!(csrf_in_body(b"csrf_token = \"\""), None);
+        assert_eq!(csrf_in_body(b"csrf_token = \"a b\""), None);
+        assert_eq!(csrf_in_body(b"tanpa"), None);
     }
 
     #[test]
