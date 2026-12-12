@@ -135,7 +135,7 @@ data mentah reviewer ada di catatan progres scratch reviewer (`m4-review-g1/{A,B
 | C-1 | Garis miring ganda di awal path tidak diringkas seperti werkzeug | C12 | CONFIRMED | minor | M7 | G1-fix | M7 hardening |
 | C-2 | `striptags` minijinja-contrib beda dari MarkupSafe | C9 | CONFIRMED | minor | M7 | G1-fix | M7 hardening |
 | C-3 | Request line panjang: oracle 400/414, Karat 404; tanpa DEV | C10 | CONFIRMED | minor | M7 | G1-fix | M7 hardening |
-| C-4 | `send_login_link` tanpa email: 500 diam tanpa counter `@rate_limit` | C6 | CONFIRMED | minor | M7 | G1-fix | M7 hardening; verifikasi 429 oracle hanya di jendela G2 |
+| C-4 | `send_login_link` tanpa email: 500 diam tanpa counter `@rate_limit` | C6 | CONFIRMED | minor | M7 | G1-fix | M7 hardening; verifikasi 429 oracle di jendela G2: CONFIRMED, diperbaiki G2 `20cc5a8` (bagian 5) |
 | C-5 | Akar flake E2E `user_limited` (`simultaneous_sessions=2`) dibantah kode dan konfigurasi | C14 | CONFIRMED | minor | M4 | G1-fix | G1-fix (dokumen); S16 menyelidiki akar |
 | C-6 | Baris S-WWW-03 tidak mencakup halaman website M4 | C15 | CONFIRMED | minor | M7 | G1-fix | M7 hardening (bisa diambil S14) |
 | D-1 | Replikasi bug 1064 PQC Number Card tidak teruji difftest di v4 | D1 | CONFIRMED | minor | M4 | G1-fix | G1-fix (digabung A-3) |
@@ -309,7 +309,8 @@ Diperbarui di akhir tahap G1-fix, 12 Des 2026. Rincian antarmuka, cara uji, dan 
 | B-9 | Diperbaiki untuk berkas G1-fix; hunk S8 menunggu | `e54a92a` | `helpers.ts` `logout(page)` (POST + CSRF) dan `apiToken(user)` (`cancelAndDelete`); `desk-user-limited.spec.ts` logout di `afterEach`. `desk-user-perm.spec.ts` (S8) belum memakai keduanya |
 | C-5 | Diperbaiki (dokumen) | `bc18c20` | Koreksi `handoff-s07.md`, `handoff-wave1.md`, `decisions.md` K-G1-6: `deny_multiple_sessions=0` membuat `clear_active_sessions` keluar awal; kandidat akar flake untuk S16 |
 | D-2 | Diperbaiki | `a038760` | Role Workspace satu query, `block_modules` dan cek Custom Role sekali; `nav_db.rs: get_workspaces_tanpa_query_per_halaman` (Administrator 114 → 10 query, user biasa 14, 13 workspace) |
-| B-8, C-1, C-2, C-3, C-4, C-6 | Tidak dikerjakan (M7) | - | Dicatat saja (bagian 1) |
+| C-4 | Verifikasi tulis G2: CONFIRMED; diperbaiki G2 | `20cc5a8` | Jendela G2 (`G2-wave2`, oracle eksklusif): `POST /api/method/frappe.www.login.send_login_link` tanpa `email` 7x dari IP yang sama -> `500 TypeError` x5 lalu `429 RateLimitExceededError` x2 (counter `@rate_limit` naik sebelum `TypeError`, batas `rate_limit_email_link_login` 5); `email: null` -> 417 `FrappeTypeError` di kedua sisi. Perbaikan pilihan (a): `login.rs:register_web_methods` mendaftarkan `email` `Param::with_default`, sehingga argumen yang hilang dijawab D-4 S-AUTH-15 (`Karat M1:` tercatat) dan nilai yang dikirim tetap divalidasi `str`; uji `login::tests::send_login_link_tanpa_email_d4`; baris S-AUTH-15 mencatat cabang itu. Counter oracle hilang saat pemulihan akhir jendela |
+| B-8, C-1, C-2, C-3, C-6 | Tidak dikerjakan (M7) | - | Dicatat saja (bagian 1) |
 | A-5 | Di luar G1-fix | `5000383` (S10) | - |
 | D-3 | Di luar G1-fix | S6b | - |
 
