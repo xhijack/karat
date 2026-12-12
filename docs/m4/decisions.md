@@ -275,9 +275,10 @@ yang lebih lama untuk hal yang disebut. Pelaksanaan per butir ada di [handoff-wa
 Diputuskan orchestrator sesudah gerbang G3 (HEAD `2104d06`) atas isu terbuka [handoff-wave3.md](handoff-wave3.md)
 bagian 6 dan 8, lalu dicatat tahap Persiapan ORCH. Keputusan ini menjadi bagian rencana lewat entri "Riwayat revisi"
 [plan.md](plan.md) bertanggal 12 Des 2026 (sesudah G3). Seperti bagian sebelumnya, butir ini menggantikan teks M4-D*
-dan plan bagian 3.2 yang lebih lama untuk hal yang disebut. Gelombang 4 berisi S16 dan tiga jalur perbaikan:
-**G3-fix** (temuan review G3 dan keputusan di bawah; B12 lalu port audit G12 memakai tag `G3-fix` secara berurutan),
-**G3-fix-h** (harness dan CI), dan gerbang **G4** ([owners.tsv](owners.tsv), bagian "Perubahan keputusan").
+dan plan bagian 3.2 yang lebih lama untuk hal yang disebut. Gelombang 4 berisi S16, dua jalur perbaikan paralel,
+yaitu **G3-fix** (temuan review G3 dan keputusan di bawah; B12 lalu port audit G12 memakai tag `G3-fix` secara
+berurutan) dan **G3-fix-h** (harness dan CI), lalu gerbang **G4** ([owners.tsv](owners.tsv), bagian "Perubahan
+keputusan").
 
 | ID | Keputusan | Rujukan | Terdampak |
 | --- | --- | --- | --- |
