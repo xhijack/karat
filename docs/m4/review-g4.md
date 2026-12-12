@@ -367,9 +367,9 @@ bagian data diperbaiki, kebijakan notice port kode lewat draf ADR 0006); temuan 
 | D-1 (major) | diperbaiki (bersama K-G4-1) | `f55e7d7` | `exec.rs:mask` menurut kolom sumber (satu titik untuk `get_value` v1/v2, `get_list`, `/api/resource`, `/api/v2/document`, `reportview.get`/`get_list`/`export_query`, `get_group_by_count`); `read/perm/mask_alias` 4 kontrol identik + 10 langkah DEV-45; baris DEV-45; uji `mask_kolom_sumber_dev45` |
 | D-2 | diperbaiki | `b750766` | S-HTTP-02: `frappe.desk.reportview.get_filter_dashboard_data` (`reportview.py:940`) |
 | D-3 | diperbaiki | `f55e7d7` | Pembuka `deviations.md`: DEV-38 cadangan U6, DEV-46 nomor berikutnya, daftar DEV per langkah saat penutupan M4; `CLAUDE.md` oleh S18a |
-| D-4 | diperbaiki S18a (laporan) | `d5d982c` | Anotasi plan/realtime.md menunggu ORCH (handoff-s18.md) |
+| D-4 | diperbaiki S18a (laporan), G5 (anotasi) | `d5d982c`, `af7961c` | Peta acceptance laporan bagian 2 memakai cakupan nyata (S18a); anotasi plan.md 5.3 baris 2c dan `realtime.md` (doc_viewers, after_logout tidak dibuat) oleh G5 di S18b |
 | D-5 | diperbaiki S18a | `d5d982c` | Angka akhir E-18 di draf errata/laporan; tambahan 11 langkah tiruan G4-fix dicatat di handoff-g4fix.md |
-| D-6 | S18b | `d5d982c` (draf) | Bagian 8 `docs/bench.md` ditulis ulang dari bench resmi S18b |
+| D-6 | diperbaiki S18a/S18b | `d5d982c` (draf), commit pra-stempel S18b | Bagian 8 `docs/bench.md` konsisten dengan G3 (S18a) dan merujuk putusan resmi; bench resmi S18b `s18-20261212T225000Z` di bagian 9, putusan per kriteria di bagian 10 (T1 c = 1 sebagai rentang 1,01–2,44×) |
 | D-7 | diperbaiki | `63012a2` | Entri riwayat revisi plan "12 Des 2026, di G2 dan sesudah gelombang 3" |
 | D-8 | sebagian | `63012a2` | `py_mimetypes.json` di paragraf data `THIRD_PARTY_NOTICES.md`; draf ADR 0006 (notice port perilaku pihak ketiga, rekomendasi B) menunggu ORCH/user |
 | D-9 | S18a/S18b | `d5d982c` | Status dan Perintah `CLAUDE.md` (stempel diisi S18b) |
