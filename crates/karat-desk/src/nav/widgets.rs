@@ -24,6 +24,7 @@
 //! sesuai urutan signature, karena sebagian anotasi (`datetime`, `float`, `Document`) tidak punya padanan
 //! [`ParamType`]; parameter wajib yang hilang diperiksa sesudahnya seperti binding CPython.
 
+use crate::search::translate::Translator;
 use indexmap::IndexMap;
 use karat_core::after_commit::{AfterCommit, Job};
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Value};
@@ -157,6 +158,25 @@ impl Num {
 
 fn float_json(f: f64) -> Json {
     serde_json::Number::from_f64(f).map_or(Json::Null, Json::Number)
+}
+
+/// `_(value)` (`translate.py:_`): kunci `as_unicode(value).strip()` (None -> `""`), hasil terjemahan bila ada, selain
+/// itu nilai asli. Bahasa selain `en` sudah D-4 di [`Translator::load`] (STUB S-DESK-07).
+fn tr_value(tr: &Translator, v: &Value) -> Json {
+    if let Some(s) = as_str(v) {
+        return Json::String(tr.tr(s));
+    }
+    let key = if v.is_null() {
+        String::new()
+    } else {
+        py_str(v)
+    };
+    let t = tr.tr(&key);
+    if t == key {
+        v.to_json()
+    } else {
+        Json::String(t)
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1348,6 +1368,13 @@ async fn chart_config(
         }
     }
 
+    // `get_period` membangun `_("Jan")`..`_("Dec")` dan `_("Quarter {0} {1}")` di setiap panggilan, lalu
+    // `_(chart.name)`: `get_all_translations(lang)` (bahasa selain `en` D-4).
+    let tr = Translator::load(
+        ctx,
+        "frappe.desk.doctype.dashboard_chart.dashboard_chart.get",
+    )
+    .await?;
     // `dateutil` membaca tahun berjalan dari `time.localtime()` proses oracle (UTC).
     let current_year = ctx.clock.now_utc().year();
     let mut settings = None;
@@ -1366,14 +1393,14 @@ async fn chart_config(
             }
             Grain::Monthly => Json::String(format!(
                 "{} {}",
-                MONTHS[usize::from(u8::from(d.month())) - 1],
+                tr.tr(MONTHS[usize::from(u8::from(d.month())) - 1]),
                 d.year()
             )),
-            Grain::Quarterly => Json::String(format!(
-                "Quarter {} {}",
-                (u8::from(d.month()) - 1) / 3 + 1,
-                d.year()
-            )),
+            Grain::Quarterly => Json::String(
+                tr.tr("Quarter {0} {1}")
+                    .replace("{0}", &((u8::from(d.month()) - 1) / 3 + 1).to_string())
+                    .replace("{1}", &d.year().to_string()),
+            ),
             Grain::Yearly => Json::String(d.year().to_string()),
         };
         labels.push(label);
@@ -1384,7 +1411,7 @@ async fn chart_config(
     Ok(json!({
         "labels": labels,
         "dates": date_keys,
-        "datasets": [{"name": chart.attr("name")?.to_json(), "values": values}],
+        "datasets": [{"name": tr_value(&tr, &chart.attr("name")?), "values": values}],
     }))
 }
 
@@ -1453,28 +1480,53 @@ async fn group_by_chart_config(
     };
     let mut labels = Vec::with_capacity(rows.len());
     let mut counts = Vec::with_capacity(rows.len());
-    let link_title = if df.fieldtype() == "Link" {
-        let options = df.options().unwrap_or_default().to_owned();
-        let link_meta = karat_meta::get_meta(ctx, &options).await?;
-        link_meta
-            .get_str("title_field")
-            .filter(|t| !t.is_empty())
-            .map(|t| (options.clone(), t.to_owned()))
-    } else {
-        None
-    };
-    for row in &rows {
-        let mut name = row.get("name").cloned().unwrap_or(Value::Null);
-        if let Some((options, title_field)) = &link_title {
-            name = link_title_value(ctx, options, &name, title_field).await?;
+    // Label: Link ber-`title_field` -> nilai judul; Link `translated_doctype` -> `_(name)`; Select -> `_(name)` bila
+    // truthy; selain itu apa adanya.
+    let label_mode = match df.fieldtype() {
+        "Link" => {
+            let options = df.options().unwrap_or_default().to_owned();
+            let link_meta = karat_meta::get_meta(ctx, &options).await?;
+            match link_meta.get_str("title_field").filter(|t| !t.is_empty()) {
+                Some(t) => LabelMode::Title(options.clone(), t.to_owned()),
+                None if link_meta.truthy("translated_doctype") => LabelMode::Translate,
+                None => LabelMode::Plain,
+            }
         }
-        labels.push(name.to_json());
+        "Select" => LabelMode::TranslateTruthy,
+        _ => LabelMode::Plain,
+    };
+    let tr = Translator::load(
+        ctx,
+        "frappe.desk.doctype.dashboard_chart.dashboard_chart.get",
+    )
+    .await?;
+    for row in &rows {
+        let name = row.get("name").cloned().unwrap_or(Value::Null);
+        let label = match &label_mode {
+            LabelMode::Title(options, title_field) => {
+                link_title_value(ctx, options, &name, title_field)
+                    .await?
+                    .to_json()
+            }
+            LabelMode::Translate => tr_value(&tr, &name),
+            LabelMode::TranslateTruthy if pyval::truthy(&name) => tr_value(&tr, &name),
+            LabelMode::TranslateTruthy | LabelMode::Plain => name.to_json(),
+        };
+        labels.push(label);
         counts.push(row.get("count").cloned().unwrap_or(Value::Null).to_json());
     }
     Ok(Some(json!({
         "labels": labels,
-        "datasets": [{"name": chart.attr("name")?.to_json(), "values": counts}],
+        "datasets": [{"name": tr_value(&tr, &chart.attr("name")?), "values": counts}],
     })))
+}
+
+/// Cara label Group By diganti (`get_group_by_chart_config`).
+enum LabelMode {
+    Title(String, String),
+    Translate,
+    TranslateTruthy,
+    Plain,
 }
 
 /// `frappe.get_value(options, item.name, meta.title_field)`.
@@ -1636,6 +1688,18 @@ fn enqueue_last_synced(ctx: &mut Ctx, chart_name: &Value) -> FrappeResult<()> {
     Ok(())
 }
 
+/// `frappe.throw(..., title=_("Invalid Filter Value"))` (`ValidationError`, `_` identitas S-MISC-05).
+fn invalid_filter_value(link: &str) -> FrappeError {
+    let mut e = FrappeError::throw(
+        ExcType::ValidationError,
+        format!("Please check the filter values set for Dashboard Chart: {link}"),
+    );
+    if let Some(m) = e.pending_message.as_mut() {
+        m.title = "Invalid Filter Value".to_owned();
+    }
+    e
+}
+
 /// `@frappe.whitelist() @cache_source get(...)`.
 fn chart_get<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
@@ -1696,11 +1760,16 @@ fn chart_get<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
                 if e.exc == ExcType::TypeError
                     && e.message == "'NoneType' object is not iterable" =>
             {
-                // frappe.throw(... get_link_to_form(chart.doctype, chart.name)): `chart` = argumen klien.
-                let ChartSource::Arg(j) = &source else {
-                    return Err(e);
+                // frappe.throw(_("Please check the filter values set for Dashboard Chart: {}").format(
+                //     get_link_to_form(chart.doctype, chart.name)), title=_("Invalid Filter Value"))
+                let name = match &source {
+                    ChartSource::Doc(o) => o.attr("name")?,
+                    // `chart` argumen klien (str/dict): tidak punya atribut `doctype`.
+                    ChartSource::Arg(j) => return Err(attribute_error(type_name(j), "doctype")),
                 };
-                return Err(attribute_error(type_name(j), "doctype"));
+                let link =
+                    karat_core::urls::get_link_to_form(ctx, "Dashboard Chart", as_str(&name), None);
+                return Err(invalid_filter_value(&link));
             }
             other => other?,
         };
@@ -2073,6 +2142,28 @@ mod tests {
         assert_eq!(e.message, "'str' object has no attribute 'name'");
     }
 
+    #[test]
+    fn terjemahan_label_dan_filter_tidak_valid() {
+        let tr = Translator::from_pairs(&[("Jan", "Januari"), ("Open", "Buka"), ("5", "lima")]);
+        assert_eq!(tr_value(&tr, &Value::from("Open")), json!("Buka"));
+        // Kunci `strip()`; tanpa terjemahan nilai asli (bukan teks tetap bukan teks, None tetap None).
+        assert_eq!(tr_value(&tr, &Value::from(" Open ")), json!("Buka"));
+        assert_eq!(tr_value(&tr, &Value::from("Closed")), json!("Closed"));
+        assert_eq!(tr_value(&tr, &Value::Null), Json::Null);
+        assert_eq!(tr_value(&tr, &Value::Int(5)), json!("lima"));
+        assert_eq!(tr_value(&tr, &Value::Int(6)), json!(6));
+        let e = invalid_filter_value("<a href=\"x\">c</a>");
+        assert_eq!(e.exc, ExcType::ValidationError);
+        assert_eq!(
+            e.message,
+            "Please check the filter values set for Dashboard Chart: <a href=\"x\">c</a>"
+        );
+        assert_eq!(
+            e.pending_message.as_ref().map(|m| m.title.as_str()),
+            Some("Invalid Filter Value")
+        );
+    }
+
     // --- Uji DB: butuh DB pribadi dari snapshot (`KARAT_TEST_SITES`, lihat tests/nav_db.rs); tanpa commit ---
 
     async fn db_ctx(user: &str) -> Option<Ctx> {
@@ -2189,6 +2280,17 @@ mod tests {
         .unwrap();
         assert_eq!(ctx.db.after_commit_queue().pending_len(), 2);
         assert!(ctx.flags.commit);
+
+        // `_()` label bahasa selain `en`: D-4 (STUB S-DESK-07, terjemahan M7).
+        ctx.lang = "id".to_owned();
+        let e = chart_get(
+            &mut ctx,
+            args(json!({"chart_name": "kt4-chart-errorlog", "refresh": 1})),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(e.exc, ExcType::NotImplementedError, "{}", e.message);
+        ctx.lang = "en".to_owned();
 
         // `frappe.db.exists(dt, dt)`: Single dianggap ada, tanpa insert.
         let r = karat_doc::desk_widgets::create_dashboard_settings(&mut ctx, "Dashboard Settings")
