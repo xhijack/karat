@@ -1116,6 +1116,12 @@ pub fn normalize_pair(
 /// Kegagalan CI Gerbang 5 yang ditutup (G5-INT-2): `desk/savedocs_errors` langkah 5 (`c6a2beb`, oracle
 /// `4818540434` vs Karat `481gk7vrfm` di teks `CharacterLengthExceededError`) dan `write/validate/mandatory` langkah 8
 /// (`8e7d349`, `gkmvcetbic` vs `gkmcksvobd` di teks `MandatoryError`, keduanya tanpa angka).
+///
+/// Nama File (G2, flake gerbang M4-D3): `core/doctype/file/file.py: File.autoname` = `frappe.generate_hash(length=10)`
+/// (`utils/__init__.py: generate_hash` = `secrets.token_hex(5)[:10]`), 10 hex acak tanpa awalan waktu, jadi seluruhnya
+/// angka dengan peluang `(10/16)^10` ≈ 0,9% per File dan tidak pernah lolos bukti waktu. Aturan sempit
+/// [`file_name_pair`]: nilai utuh di key `name` yang di satu sisi 10 hex berhuruf dan di sisi lain 10 angka dipasangkan.
+/// Dua angka 10 digit tetap tidak pernah dipasangkan.
 fn paired_hashes(
     a: &Value,
     b: &Value,
@@ -1123,8 +1129,21 @@ fn paired_hashes(
     rules: (&HashRule<'_>, &HashRule<'_>),
 ) -> (HashSet<String>, HashSet<String>) {
     let mut out = (HashSet::new(), HashSet::new());
-    pair_walk(a, b, p, rules, &mut out);
+    pair_walk(a, b, None, p, rules, &mut out);
     out
+}
+
+/// Nama File `generate_hash(length=10)` sebagai nilai utuh key `name` (lihat [`paired_hashes`]): `x` dan `y` berbeda,
+/// keduanya tepat 10 hex huruf kecil, salah satu berhuruf dan yang lain seluruhnya angka. Pasangan dua angka, dua
+/// berhuruf (sudah ditangani aturan lain), key lain, panjang lain, atau huruf di luar `a-f` bukan bukti.
+fn file_name_pair(key: Option<&str>, x: &str, y: &str) -> bool {
+    let hex10 = |w: &str| {
+        w.len() == 10
+            && w.bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    };
+    let digits = |w: &str| w.bytes().all(|c| c.is_ascii_digit());
+    key == Some("name") && x != y && hex10(x) && hex10(y) && (digits(x) != digits(y))
 }
 
 /// Bukti `w` di sisinya sendiri untuk pemasangan: sudah dikenali, atau awalan waktunya cocok dengan jendela.
@@ -1135,12 +1154,17 @@ fn evident(rule: &HashRule<'_>, w: &str) -> bool {
 fn pair_walk(
     a: &Value,
     b: &Value,
+    key: Option<&str>,
     p: &Patterns,
     rules: (&HashRule<'_>, &HashRule<'_>),
     out: &mut (HashSet<String>, HashSet<String>),
 ) {
     let (ra, rb) = rules;
     match (a, b) {
+        (Value::String(x), Value::String(y)) if file_name_pair(key, x, y) => {
+            out.0.insert(x.clone());
+            out.1.insert(y.clone());
+        }
         (Value::String(x), Value::String(y)) if x != y => {
             let tx: Vec<&str> = p.token.find_iter(x).map(|m| m.as_str()).collect();
             let ty: Vec<&str> = p.token.find_iter(y).map(|m| m.as_str()).collect();
@@ -1178,13 +1202,13 @@ fn pair_walk(
         }
         (Value::Array(x), Value::Array(y)) => {
             for (v, w) in x.iter().zip(y) {
-                pair_walk(v, w, p, rules, out);
+                pair_walk(v, w, None, p, rules, out);
             }
         }
         (Value::Object(x), Value::Object(y)) => {
             for (k, v) in x {
                 if let Some(w) = y.get(k) {
-                    pair_walk(v, w, p, rules, out);
+                    pair_walk(v, w, Some(k), p, rules, out);
                 }
             }
         }
@@ -2036,6 +2060,106 @@ mod tests {
             "_server_messages": json!([inner]).to_string(),
         })
         .to_string()
+    }
+
+    /// Respons `upload_file` (`handler.py: upload_file` -> `File.as_dict`) dengan nama File `generate_hash(10)`.
+    fn file_upload(name: &str) -> String {
+        json!({"message": {"name": name, "file_name": "e2e-x.txt", "is_private": 1,
+                           "file_url": "/private/files/e2e-x.txt", "attached_to_name": null}})
+        .to_string()
+    }
+
+    /// Flake gerbang G2 (`write/file/upload_limited_private` langkah 3 dan `write/file/zip_unzip` langkah 4, self-check
+    /// `--repeat 3`): nama File seluruhnya angka (`9248432372`, `8624689029`) dibandingkan literal, lalu nomor `<Hn>`
+    /// langkah berikutnya bergeser. Nilai utuh key `name` 10 hex berhuruf vs 10 angka kini dipasangkan, dan nama itu
+    /// tetap tersamar di teks langkah berikutnya.
+    #[test]
+    fn regresi_g2_nama_file_generate_hash_seluruhnya_angka() {
+        let mut pair = Pair::new();
+        let (a, b) = pair.step(
+            (200, &file_upload("06150af581"), None),
+            (200, &file_upload("9248432372"), None),
+        );
+        assert_eq!(a["body"], b["body"]);
+        assert_eq!(a["body"]["message"]["name"], "<H1>");
+        assert_eq!(pair.sb.raw_of("<H1>"), Some("9248432372"));
+        // Sisi angka di kiri juga dipasangkan.
+        let (a, b) = pair.step(
+            (200, &file_upload("8624689029"), None),
+            (200, &file_upload("ddbbf56e11"), None),
+        );
+        assert_eq!(a["body"], b["body"]);
+        assert_eq!(pair.sa.raw_of("<H2>"), Some("8624689029"));
+        // Langkah berikutnya: nama hanya di teks pesan izin (sudah dipetakan).
+        let perm = |n: &str| {
+            json!({"exc_type": "PermissionError",
+                   "_error_message": format!("You need the 'read' permission on <strong>File</strong> {n} to perform this action.")})
+            .to_string()
+        };
+        let (a, b) = pair.step(
+            (403, &perm("06150af581"), None),
+            (403, &perm("9248432372"), None),
+        );
+        assert_eq!(a["body"], b["body"]);
+        assert!(
+            a["body"]["_error_message"]
+                .as_str()
+                .unwrap()
+                .contains("File</strong> <H1> to")
+        );
+    }
+
+    /// Batas aturan nama File: dua angka 10 digit, key selain `name`, huruf di luar hex, panjang lain, dan nilai di
+    /// dalam teks tetap literal (beda tetap terlihat).
+    #[test]
+    fn nama_file_generate_hash_negatif() {
+        assert!(file_name_pair(Some("name"), "06150af581", "9248432372"));
+        assert!(file_name_pair(Some("name"), "9248432372", "06150af581"));
+        assert!(
+            !file_name_pair(Some("name"), "1765180000", "1765180001"),
+            "dua angka"
+        );
+        assert!(
+            !file_name_pair(Some("modified"), "06150af581", "9248432372"),
+            "key lain"
+        );
+        assert!(
+            !file_name_pair(None, "06150af581", "9248432372"),
+            "elemen array"
+        );
+        assert!(
+            !file_name_pair(Some("name"), "06150gv581", "9248432372"),
+            "huruf di luar hex"
+        );
+        assert!(
+            !file_name_pair(Some("name"), "06150af58", "924843237"),
+            "panjang 9"
+        );
+        assert!(
+            !file_name_pair(Some("name"), "06150af581", "06150af581"),
+            "sama"
+        );
+        // Epoch 10 digit di key lain vs hash: tetap beda.
+        let mut pair = Pair::new();
+        let doc = |k: &str, v: &str| json!({"message": {k: v}}).to_string();
+        let (a, b) = pair.step(
+            (200, &doc("version", "1765180000"), None),
+            (200, &doc("version", "06150af581"), None),
+        );
+        assert_ne!(a["body"], b["body"]);
+        // Dua nama seluruhnya angka di key `name`: tidak dipasangkan.
+        let (a, b) = pair.step(
+            (200, &file_upload("1765180000"), None),
+            (200, &file_upload("9248432372"), None),
+        );
+        assert_ne!(a["body"], b["body"]);
+        // Nama angka hanya di teks (belum pernah jadi nilai utuh `name`): tetap literal.
+        let text = |n: &str| json!({"message": format!("File {n} dihapus")}).to_string();
+        let (a, b) = pair.step(
+            (200, &text("06150af581"), None),
+            (200, &text("5550001112"), None),
+        );
+        assert_ne!(a["body"], b["body"]);
     }
 
     #[test]

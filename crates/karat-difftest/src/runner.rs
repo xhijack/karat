@@ -63,8 +63,16 @@ pub const DEFAULT_TS_TOLERANCE: u64 = 300;
 /// Jeda antar dump saat `settle` mengulang.
 pub const DEFAULT_SETTLE_POLL: Duration = Duration::from_millis(250);
 
-/// Batas tunggu antrean job oracle idle sebelum checksum akhir dbdiff dan sebelum reset (M3-D12: `settle` ≤ 5 s).
+/// Batas tunggu antrean job oracle idle sebelum checksum akhir dbdiff (M3-D12: `settle` ≤ 5 s).
 pub const DEFAULT_JOBS_SETTLE: Duration = Duration::from_millis(5000);
+
+/// Batas tunggu antrean job oracle idle sebelum reset `isolation: reset` (H8). Bukan `settle` skenario M3-D12: reset
+/// hanya sah bila tidak ada job yang menulis sesudah tabel dipulihkan (gaps V12), dan antrean sisa skenario shared
+/// sebelumnya bisa lebih dari 5 s. Contoh gerbang G2: self-check `write/linked/cancel_all_hash` (dua sisi oracle, tanpa
+/// dbdiff yang menunggu antrean) meninggalkan ±20 job `model/delete_doc.py:delete_dynamic_links` (±0,27 s per job,
+/// satu worker RQ), sehingga reset `write/linked/cancel_all_submittable` sesudahnya gagal "belum idle" dengan batas 5 s.
+/// Menunggu lebih lama tidak melonggarkan perbandingan apa pun.
+pub const DEFAULT_RESET_JOBS_SETTLE: Duration = Duration::from_secs(60);
 
 pub use crate::oracle_jobs::DEFAULT_ORACLE_COMPOSE;
 
@@ -252,8 +260,10 @@ pub struct Options {
     pub fake_delta: Option<FakeDelta>,
     /// `isolation: reset`; `None` = tidak dikonfigurasi (skenario reset `TIDAK-DIJALANKAN`).
     pub reset: Option<ResetSetup>,
-    /// Batas tunggu job oracle sebelum checksum akhir dbdiff dan sebelum reset.
+    /// Batas tunggu job oracle sebelum checksum akhir dbdiff.
     pub jobs_settle: Duration,
+    /// Batas tunggu job oracle sebelum reset `isolation: reset` ([`DEFAULT_RESET_JOBS_SETTLE`]).
+    pub reset_jobs_settle: Duration,
     /// Sumber berkas `fs_check` per sisi (H2, dipasang `main.rs`); `None` = langkah ber-`fs_check` gagal dengan pesan.
     pub fs: [Option<FsSource>; 2],
     /// Atribusi log D-4 Karat per langkah (H5, `--karat-log`); `None` = mati.
@@ -293,6 +303,7 @@ impl Options {
             fake_delta: None,
             reset: None,
             jobs_settle: DEFAULT_JOBS_SETTLE,
+            reset_jobs_settle: DEFAULT_RESET_JOBS_SETTLE,
             fs: [None, None],
             karat_log: None,
             counter_refuse: Default::default(),
@@ -847,7 +858,7 @@ impl Runner {
         let side = r.sides[i].clone()?;
         if self.is_oracle_side(i) {
             // Job oracle yang masih jalan bisa menulis setelah reset (gaps V12).
-            self.wait_oracle_jobs(Instant::now() + self.opts.jobs_settle)
+            self.wait_oracle_jobs(Instant::now() + self.opts.reset_jobs_settle)
                 .await?;
         }
         let summary = match &r.admin {
@@ -2410,6 +2421,7 @@ steps:
             fake_delta: None,
             reset: None,
             jobs_settle: Duration::from_millis(200),
+            reset_jobs_settle: Duration::from_millis(200),
             fs: [None, None],
             karat_log: None,
             counter_refuse: Default::default(),
@@ -3322,6 +3334,54 @@ steps:
         );
         assert_eq!(log[4..], ["A POST 1", "B POST 2", "A POST 3", "B POST 4"]);
         assert_eq!(statuses(&r), [StepStatus::Fail, StepStatus::Fail]);
+    }
+
+    /// G2: reset menunggu antrean job oracle sampai `reset_jobs_settle`, bukan `jobs_settle` dbdiff. Antrean yang baru
+    /// idle sesudah batas dbdiff tetap menghasilkan reset yang sah; antrean yang tidak pernah idle tetap gagal.
+    #[tokio::test]
+    async fn isolation_reset_waits_reset_jobs_settle() {
+        let n = Arc::new(AtomicU64::new(5));
+        let log = Arc::new(Mutex::new(Vec::new()));
+        // Empat pembacaan pertama masih ada job (±800 ms dengan jeda 200 ms), sesudahnya idle.
+        let calls = Arc::new(AtomicU64::new(0));
+        let c = calls.clone();
+        let jobs: FakeJobs = Arc::new(move || Ok(u64::from(c.fetch_add(1, SeqCst) < 4)));
+        let mut opts = test_opts(None, Some(jobs));
+        opts.reset = Some(reset_setup(&n, &log, Ok(())));
+        opts.reset_jobs_settle = Duration::from_secs(10);
+        let (_, r) = run_with(
+            counter_server("A", n.clone(), log.clone()),
+            counter_server("B", n.clone(), log.clone()),
+            "write/naming/x",
+            RESET_YAML,
+            false,
+            opts,
+        )
+        .await;
+        assert!(r.setup_error.is_none(), "{:?}", r.setup_error);
+        assert_eq!(log.lock().unwrap()[0], "reset-db 0");
+        // Batas reset sama dengan batas dbdiff uji (200 ms): antrean yang sama gagal sebelum reset.
+        let log2 = Arc::new(Mutex::new(Vec::new()));
+        let calls = Arc::new(AtomicU64::new(0));
+        let c = calls.clone();
+        let jobs: FakeJobs = Arc::new(move || Ok(u64::from(c.fetch_add(1, SeqCst) < 4)));
+        let mut opts = test_opts(None, Some(jobs));
+        opts.reset = Some(reset_setup(&n, &log2, Ok(())));
+        let (_, r) = run_with(
+            counter_server("A", n.clone(), log2.clone()),
+            counter_server("B", n.clone(), log2.clone()),
+            "write/naming/x",
+            RESET_YAML,
+            false,
+            opts,
+        )
+        .await;
+        let e = r.setup_error.unwrap_or_default();
+        assert!(
+            e.contains("belum idle saat batas waktu habis (1 job)"),
+            "{e}"
+        );
+        assert!(log2.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
