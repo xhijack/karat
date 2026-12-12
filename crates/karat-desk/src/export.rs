@@ -787,7 +787,9 @@ fn csv_field(c: Cell, decimal_sep: &str) -> Field {
         Cell::Int(i) => Field::Num(i.to_string()),
         Cell::Float(f) => {
             let s = karat_core::pyrepr::py_float_repr(f);
-            if decimal_sep != "." {
+            // `get_csv_bytes`: `if decimal_sep:` (string kosong falsy, jadi no-op), lalu
+            // `apply_csv_decimal_sep`: `if decimal_sep == ".": return data` (review G3 A-1).
+            if !decimal_sep.is_empty() && decimal_sep != "." {
                 // `str(value).replace(".", decimal_sep, 1)`: menjadi str.
                 return Field::Str(s.replacen('.', decimal_sep, 1));
             }
@@ -868,8 +870,12 @@ async fn export_csv(
         }
     };
     let owner_field = format!("`tab{doctype}`.`owner`");
-    if let Some(Json::Array(fields)) = form.get_mut("fields") {
-        fields.push(Json::String(owner_field));
+    // `if isinstance(form_params["fields"], list)`: key yang tidak ada → `KeyError` sebelum `make_access_log`
+    // (`reportview.py:_export_query`; review G3 A-3). `get_form_params` tidak pernah menambah key `fields`.
+    match form.get_mut("fields") {
+        Some(Json::Array(fields)) => fields.push(Json::String(owner_field)),
+        None => return Err(FrappeError::new(ExcType::KeyError, "'fields'")),
+        Some(_) => {}
     }
     let Some(file_format_type) = form.shift_remove("file_format_type") else {
         return Err(FrappeError::new(ExcType::KeyError, "'file_format_type'"));
@@ -911,6 +917,7 @@ async fn export_csv(
     // `DatabaseQuery(doctype).execute(**form_params)`; `db_query.fields` = argumen `fields` (atau `["name"]`).
     let db_fields: Vec<Json> = match form.get("fields") {
         Some(Json::Array(f)) if !f.is_empty() => f.clone(),
+        // `fields: null` (key ada): `DatabaseQuery.execute(fields=None)` → `["name"]`.
         Some(Json::Array(_)) | None | Some(Json::Null) => vec![json!("name")],
         Some(_) => {
             // STUB S-DESK-03: `fields` bukan list (str berkoma/dict tertukar dengan filters) di `export_query`.
@@ -1147,6 +1154,13 @@ mod tests {
         assert_eq!(csv_field(Cell::Float(1.5), ","), Field::Str("1,5".into()));
         assert_eq!(csv_field(Cell::Float(-1.5), "."), Field::Num("-1.5".into()));
         assert_eq!(csv_field(Cell::Str("=x".into()), "."), s("'=x"));
+        // `csv_decimal_sep` kosong: `if decimal_sep:` falsy, angka tetap angka (review G3 A-1).
+        assert_eq!(
+            csv_field(Cell::Float(1000.5), ""),
+            Field::Num("1000.5".into())
+        );
+        assert_eq!(csv_field(Cell::Float(-1.0), ""), Field::Num("-1.0".into()));
+        assert_eq!(csv_field(Cell::Float(0.5), "ab"), Field::Str("0ab5".into()));
         assert!(handle_html("a < b".into()).is_ok());
         assert!(handle_html("<b>x</b>".into()).is_err());
         let ret = vec![

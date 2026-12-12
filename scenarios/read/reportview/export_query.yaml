@@ -100,3 +100,30 @@ steps:
       path: /api/method/frappe.desk.reportview.export_query
       form: { doctype: KT Simple, fields: '["`tabKT Simple`.`name`"]', file_format_type: CSV, export_in_background: abc }
     expect_same: [status, error_shape, body]
+  # Review G3 A-1: desk/utils.py:get_csv_bytes `if decimal_sep:` (string kosong falsy, jadi no-op) dan
+  # apply_csv_decimal_sep `if decimal_sep == "."`: angka Float tetap angka, tidak menjadi str tanpa titik.
+  - name: csv_decimal_sep kosong (no-op seperti titik), baris total, QUOTE_NONNUMERIC
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.export_query
+      form:
+        doctype: KT Types
+        fields: '["`tabKT Types`.`name`", "`tabKT Types`.`amount`", "`tabKT Types`.`ratio`"]'
+        filters: '[["KT Types","name","in",["ktt-002","ktt-003"]]]'
+        order_by: "`tabKT Types`.`name` asc"
+        file_format_type: CSV
+        add_totals_row: "1"
+        csv_quoting: "2"
+        csv_decimal_sep: ""
+    expect_same: [status, headers.content-type, headers.content-disposition, raw]
+  # Review G3 A-3: reportview.py:_export_query `form_params["fields"]` tanpa key -> KeyError 'fields' sebelum
+  # make_access_log (tanpa entri Access Log di kedua sisi).
+  - name: tanpa fields (KeyError fields)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.export_query
+      form:
+        doctype: KT Simple
+        filters: '{"name": "kt4-simple-tag-1"}'
+        file_format_type: CSV
+    expect_same: [status, error_shape, body]
