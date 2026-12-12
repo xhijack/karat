@@ -34,7 +34,10 @@ async function formLogin(page: Page, url: string, expectUrl: RegExp) {
   await page.fill("#login_email", USR);
   await page.fill("#login_password", PWD);
   await page.click('section.for-login .form-login button[type="submit"]');
-  await page.waitForURL(expectUrl);
+  // Dicocokkan dengan pathname, bukan URL utuh: `/login?redirect-to=/desk/kt-simple` sendiri sudah memuat
+  // `/desk/...kt-simple` di query, sehingga regex atas URL utuh lolos sebelum POST login terkirim dan `/me` sesudahnya
+  // terbuka sebagai Guest (403; temuan gerbang flake G3, Karat repeat 3).
+  await page.waitForURL((u) => expectUrl.test(u.pathname));
 }
 
 const isMethod = (r: Response, m: string) => new URL(r.url()).pathname === `/api/method/${m}`;
