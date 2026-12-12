@@ -69,3 +69,7 @@ karat-env: ## Siapkan var/ untuk Karat: aset Desk, DB karat_dev dari snapshot, c
 
 serve: ## karat serve di 127.0.0.1:8021
 	cargo run -q -p karat-cli -- serve
+
+.PHONY: bench
+bench: ## Bench NFR-2 oracle vs Karat release (docs/bench.md; ARGS="--points all", "--polite", "--dry-run")
+	scripts/bench.sh $(ARGS)
