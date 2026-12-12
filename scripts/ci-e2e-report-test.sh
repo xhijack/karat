@@ -89,5 +89,21 @@ E2E_KARAT_PORT=1 E2E_KARAT_PORT_B=1 E2E_KARAT_LOG_DIR="$early" "$root/scripts/e2
 check "2 rc" "$rc" 2
 check "2 laporan lama dihapus" "$([ -e "$early/m4-report.txt" ] && echo ada || echo hilang)" hilang
 
+# --- 3. e2e/scripts/run-tagged.sh asli dengan `npx` tiruan (temuan G3) ----------------------------------------------
+# Mode bergerbang (TARGET=karat, KARAT_MILESTONE >= M4) dengan E2E_M4_REPORT: exit sama dengan exit Playwright. Dulu
+# write_report gagal (`[ mode = laporan ] && summary` bernilai 1 di bawah `set -e`), sehingga run yang lulus keluar 1.
+rt="$tmp/rt"
+mkdir -p "$rt/e2e/scripts" "$rt/bin"
+cp "$root/e2e/scripts/run-tagged.sh" "$rt/e2e/scripts/"
+printf '#!/usr/bin/env bash\nexit "${FAKE_NPX_RC:-0}"\n' >"$rt/bin/npx"
+chmod +x "$rt/bin/npx"
+for want in 0 1; do
+  rc=0
+  PATH="$rt/bin:$PATH" FAKE_NPX_RC="$want" TARGET=karat KARAT_MILESTONE=M4 E2E_M4_REPORT="$rt/m4-report.txt" \
+    bash "$rt/e2e/scripts/run-tagged.sh" >/dev/null 2>&1 || rc=$?
+  check "3 bergerbang npx=$want rc" "$rc" "$want"
+  check "3 bergerbang npx=$want gating_rc" "$(awk -F'\t' '$1 == "gating_rc" {print $2}' "$rt/m4-report.txt")" "$want"
+done
+
 echo "ci-e2e-report-test: $pass lulus, $fail gagal"
 [ "$fail" = 0 ]

@@ -50,7 +50,9 @@ write_report() {
   mkdir -p "$(dirname "$report")"
   {
     printf 'target\t%s\nmilestone\t%s\nmode\t%s\ngating_rc\t%s\nm4_rc\t%s\n' "$target" "$milestone" "$1" "$2" "$3"
-    [ "$1" = laporan ] && summary "$json"
+    # `if`, bukan `[ ... ] && summary`: pada mode bergerbang ekspresi itu bernilai 1, sehingga write_report gagal dan
+    # `set -e` menghentikan skrip dengan exit 1 walau semua tes lulus (temuan G3, TARGET=karat KARAT_MILESTONE=M4).
+    if [ "$1" = laporan ]; then summary "$json"; fi
   } >"$report"
 }
 
