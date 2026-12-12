@@ -306,13 +306,13 @@ Diperbarui di akhir tahap G1-fix, 12 Des 2026. Rincian antarmuka, cara uji, dan 
 | B-5 | Diperbaiki | `2ac612a` | `Options::counter_refuse`: skenario shared ber-counter jadi `TIDAK-DIJALANKAN` di oracle hidup tanpa `DIFFTEST_RESTORE=all`; uji `counter_legacy_refused_without_oracle_restore` |
 | B-6 | Diperbaiki (K-G1-4) | `65e37f3` | Bukti hash lintas tabel dari kolom nama baris yang tidak identik di sisi lain (`dbdiff::full_hash_evidence`); 5 uji dbdiff, uji mutasi bukti seluruh dump gagal (a) dan (c) |
 | B-7 | Diperbaiki | `862daf6` | `ci.sh` dan `e2e-karat.sh` membaca dan menghapus `m4-report.txt` di `E2E_KARAT_LOG_DIR`; `scripts/ci-e2e-report-test.sh` 11 lulus (5 gagal terhadap skrip lama), belum dipasang di CI |
-| B-9 | Diperbaiki untuk berkas G1-fix; hunk S8 menunggu | `e54a92a` | `helpers.ts` `logout(page)` (POST + CSRF) dan `apiToken(user)` (`cancelAndDelete`); `desk-user-limited.spec.ts` logout di `afterEach`. `desk-user-perm.spec.ts` (S8) belum memakai keduanya |
+| B-9 | Diperbaiki (G1-fix untuk berkasnya; hunk S8 `desk-user-perm.spec.ts` dan spec @M4 lain diselesaikan G2 `1446ace`, K-G2-2) | `e54a92a` | `helpers.ts` `logout(page)` (POST + CSRF) dan `apiToken(user)` (`cancelAndDelete`); `desk-user-limited.spec.ts` logout di `afterEach`. `desk-user-perm.spec.ts` (S8) belum memakai keduanya |
 | C-5 | Diperbaiki (dokumen) | `bc18c20` | Koreksi `handoff-s07.md`, `handoff-wave1.md`, `decisions.md` K-G1-6: `deny_multiple_sessions=0` membuat `clear_active_sessions` keluar awal; kandidat akar flake untuk S16 |
 | D-2 | Diperbaiki | `a038760` | Role Workspace satu query, `block_modules` dan cek Custom Role sekali; `nav_db.rs: get_workspaces_tanpa_query_per_halaman` (Administrator 114 → 10 query, user biasa 14, 13 workspace) |
 | C-4 | Verifikasi tulis G2: CONFIRMED; diperbaiki G2 | `20cc5a8` | Jendela G2 (`G2-wave2`, oracle eksklusif): `POST /api/method/frappe.www.login.send_login_link` tanpa `email` 7x dari IP yang sama -> `500 TypeError` x5 lalu `429 RateLimitExceededError` x2 (counter `@rate_limit` naik sebelum `TypeError`, batas `rate_limit_email_link_login` 5); `email: null` -> 417 `FrappeTypeError` di kedua sisi. Perbaikan pilihan (a): `login.rs:register_web_methods` mendaftarkan `email` `Param::with_default`, sehingga argumen yang hilang dijawab D-4 S-AUTH-15 (`Karat M1:` tercatat) dan nilai yang dikirim tetap divalidasi `str`; uji `login::tests::send_login_link_tanpa_email_d4`; baris S-AUTH-15 mencatat cabang itu. Counter oracle hilang saat pemulihan akhir jendela |
 | B-8, C-1, C-2, C-3, C-6 | Tidak dikerjakan (M7) | - | Dicatat saja (bagian 1) |
-| A-5 | Di luar G1-fix | `5000383` (S10) | - |
-| D-3 | Di luar G1-fix | S6b | - |
+| A-5 | Diperbaiki S10 (dicek G2) | `5000383` (S10) | Panic di siklus request tidak lagi membuang `AfterRollback::Fs` (handoff-s10.md "Temuan review G1") |
+| D-3 | Diperbaiki S6b (dicek G2) | `a136fd1` (S6b N4) | `sidebar_db.rs:module_sidebars_sama_dengan_korpus` membandingkan penuh keempat user, pencacah `compared` wajib sama dengan jumlah user (handoff-s06b.md "Temuan review G1") |
 
 ## 6. Catatan tanpa temuan untuk daftar periksa G2
 
