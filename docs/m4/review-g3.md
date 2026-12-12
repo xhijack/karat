@@ -360,7 +360,7 @@ temuan M7 milik G3-fix tetap M7 dengan kalimat registri diperbaiki (A-7, B-5). S
 | A-2 | diperbaiki | `6a6a5c6` | `error_log.rs:sanitized_dict` (blocklist 6 kata, top-level, peka huruf); unit; DEV-37 dikoreksi (`cmd` ada, metadata job `form_dict` `{}`). Verifikasi tulis oracle opsional di G4 |
 | A-3 | diperbaiki | `bd14205` | `KeyError 'fields'` sebelum `make_access_log`; langkah `export_query#11` (500/500) |
 | A-4 (M7) | tetap M7 | - | Fail-closed di kedua sisi; tidak dikerjakan (K-G3-11 berlaku sama) |
-| A-5 | G3-fix-h | belum terlihat di `git log` | Perubahan `crates/karat-difftest/src/guard.rs` dan `data/seed-docs.txt` milik G3-fix-h masih belum di-commit saat G3-fix selesai; status ditulis G4 |
+| A-5 | diperbaiki G3-fix-h (status ditulis G4) | `e2bfae9` | Penjaga seed (`counters` jenis `seed`, `data/seed-docs.txt` 350 dokumen dari 32 tabel + jumlah User Permission) di `scripts/difftest.sh`, `karat-difftest` (`--oracle-db` tanpa `DIFFTEST_RESTORE=all`), dan `global-setup.ts`; repro reviewer kini gagal "seed tabKT Simple 46/46 -> 45/46". Di G4: rekaman sebelum jendela sama dengan `karat_pristine` (51 entri), dan `e2e-oracle-local.sh` `--repeat-each=3` "tidak ada counter yang bergeser" |
 | A-6 (major) | keputusan konservatif: paritas dipertahankan, dicatat | `57ba63a` | Bagian baru `docs/deviations.md` "Bug upstream yang ditiru (bukan deviasi)"; kandidat GHSA bersama DEV-25/DEV-42 untuk laporan Gate 2 (S18). Opsi fail-safe (DEV baru) menunggu ORCH/user |
 | A-7 (M7) | kalimat registri diperbaiki; kode tetap M7 | `57ba63a` | S-QUERY-03 (b)/(c) dan S-QUERY-08 (1) menyebut galat yang berbeda (tetap fail-closed, kelas D-4) |
 | A-8 | diperbaiki (registri) | `6a6a5c6` | DEV-29 kalimat M4 `_bulk_action` 20..500 (`frappe.enqueue` langsung), DEV-37 diselaraskan |
@@ -368,7 +368,7 @@ temuan M7 milik G3-fix tetap M7 dengan kalimat registri diperbaiki (A-7, B-5). S
 | B-2 | diperbaiki (G3-fix-h `karat-env.sh`) + langkah skenario G3-fix | `32ebc50`, `aa19c45` | Penanda di `var/.assets-*tag`; `read/file/node_modules#13-14` 404 kedua sisi |
 | B-3 | diperbaiki (opsi b, dokumentasi) | `6a6a5c6` | Komentar `image.rs:open` dan DEV-35 dikoreksi (512 MiB hanya di `optimize_image`); uji `open_tidak_membatasi_buffer_di_bawah_ambang_pil` |
 | B-4 (major) | diperbaiki (bersama K-G3-1) | `df5b7ec` | `/ObjStm` didekode untuk semua filter pypdf (none, Flate+predictor, AHx, A85, RL, LZW, Crypt identitas, DCT/JPX identitas, rantai ≤ 16) dengan batas `pypdf/_configuration.py`; filter lain fail-closed; golden 17 PDF dari pypdf oracle (termasuk pesan `LimitReachedError` bom); `write/file/pdf#6-13`; DEV-36 |
-| B-5 (M7) | kalimat DEV-35; kode tetap M7 | `6a6a5c6` | PNG gray 16-bit ber-EXIF `.jpg`: Karat JPEG, PIL `OSError` 500 |
+| B-5 (M7) | kalimat DEV-35 (`6a6a5c6`); **diperbaiki G4** sesudah verifikasi tulis (bagian 8) | `6a6a5c6`, `abc0c12` | Kini OSError 500 di kedua sisi; DEV-35 kalimatnya diganti |
 | C-1 (major) | diperbaiki | `687af89` | `soup::decode`/`find_all`/`tag_string` iteratif; golden tetap lulus; uji 200.000 tingkat di thread 256 KiB dan web block 20.000 tingkat; manual `/login` 200 dengan `address` 20.000 tingkat |
 | C-2 | ditolak | - | Tidak ada perubahan; opsional laporan Gate 2 |
 | D-1 (major) | diperbaiki | `eceac38`, `6a6a5c6` (DEV-22) | Kunci L1 form `meta.name`; uji unit dan DB varian (jumlah entri tetap, Arc meta sama); manual 1.200 varian RSS datar; premis `handoff-b0.md`/`bench.md` B5 dikoreksi |
@@ -440,3 +440,20 @@ Penghapusan berikut ditolak izin (classifier) bagi reviewer lensa E; sesuai atur
 
 Persiapan ORCH juga melaporkan scratch `m4-orch/{cot,cot2,cot3,mut}` yang tidak bisa dihapus. Di working tree saat
 G3-fix mulai masih ada `var/sites-karat_m4r50` (verifikator D-1).
+
+## 8. Verifikasi tulis dan status G4
+
+Ditulis agen gerbang G4 (12 Des 2026) di jendela `G4-wave4` (M4-D20: jalur yang butuh tulis diverifikasi agen gerbang;
+rincian di [handoff-wave4.md](handoff-wave4.md)).
+
+| Temuan | Putusan G4 | Tindakan |
+| --- | --- | --- |
+| B-5 (`needs_write_verification`) | **CONFIRMED** | Unggahan `upload_file` PNG 8x8 gray 16-bit dengan chunk `eXIf` (Orientation 6) bernama `.jpg` ke oracle (Administrator, oracle dipulihkan): 500 `OSError` "cannot write mode I;16 as JPEG", File dan `.temp-*` tidak tersimpan; fungsi murni Pillow 13.0.0 di container memberi galat yang sama. Karat lama 200 (JPEG RGB tersimpan). Kecil, jadi diperbaiki G4 `abc0c12` (opsi 1 tanpa menunggu M7): `image.rs:pil_mode_not_jpeg_writable` membaca mode PIL dari IHDR (gray 16-bit = `I;16`, juga dengan `tRNS`, karena crate `image` mendekodenya `Luma16`/`LumaA16`), `strip_exif_data` mengembalikan `OSError` dengan teks Pillow. Uji unit `png_gray16_ber_exif_oserror_seperti_pil`; langkah 3 `write/file/image_strip_exif` (`status`, `error_shape`, `body.exception`) lulus self-check berpemulihan dan oracle vs Karat, gagal [500/200] dengan cek dimatikan; DEV-35 dikoreksi |
+| A-2 (verifikasi tulis opsional, handoff-g3fix.md) | tidak dibandingkan kolom per kolom | `write/bulk/submit_error_log` (`isolation: reset`) lulus self-check dan oracle vs Karat berpemulihan di jendela G4; kolom `metadata` Error Log tidak dibandingkan skenario (tetap catatan G3-fix) |
+| B-4 (langkah 417 `/ObjStm`, bagian 6) | terverifikasi | `write/file/pdf` langkah 6-13 lulus self-check dan oracle vs Karat berpemulihan di jendela G4 |
+
+Butir bagian 6 yang dicakup run G4: suite S9 dan `write/file/*` lengkap serta skenario `isolation: reset` S15 berjalan
+terhadap oracle di gerbang flake (`--self-check --repeat 3` berpemulihan) dan gladi resik `ci.sh full` (handoff-wave4.md
+bagian 3). Butir C5 (unchecked) dan butir daftar periksa lain di bagian 6 tetap untuk review gelombang 4 yang
+dijalankan orchestrator.
+
