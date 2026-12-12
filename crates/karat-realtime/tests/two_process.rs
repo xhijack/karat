@@ -7,6 +7,7 @@
 //! - Pesan tanpa room sampai ke semua namespace ber-DB sama; kanal DB lain dibuang.
 //! - Cek izin per subscribe (`user_perm` ditolak untuk dokumen di luar User Permission).
 //! - `doc_viewers` hanya menghitung socket proses yang sama (DEV-33), urutan koneksi, dan "dont send update to self".
+//! - Setelah logout socket lama tetap menerima event room lamanya; subscribe baru diperiksa sebagai Guest.
 //!
 //! ```text
 //! KARAT_DB=karat_x KARAT_SITES_DIR=var/sites-x scripts/karat-env.sh
@@ -449,9 +450,8 @@ async fn event_lintas_proses_dan_site() {
     );
     lim_a1.until(|p| p == only).await;
 
-    for s in [&lim_a2, &lim_b2, &perm_a2, &lim_a1, &adm_a2, &adm_a1] {
-        s.close().await;
-    }
+    // --- Setelah logout (U6, risiko diterima): socket lama tetap di room-nya (`all`) dan tetap menerima; subscribe
+    // baru membaca ulang identitas dari sid yang sudah mati = Guest: KT Simple ditolak, KT Public (Guest read) lolos.
     let (status, _, _) = http(
         p1.port,
         "POST",
@@ -461,6 +461,24 @@ async fn event_lintas_proses_dan_site() {
     )
     .await;
     assert_eq!(status, 200);
+    adm_a2.emit(json!(["doctype_subscribe", "KT Simple"])).await;
+    adm_a2
+        .emit(json!(["doc_subscribe", "KT Public", "ktpub-1"]))
+        .await;
+    lim_a2
+        .emit(json!(["doc_subscribe", "KT Public", "ktpub-1"]))
+        .await;
+    wait_room(&p2.rt, &ns_a, "doc:KT Public/ktpub-1", 2).await;
+    // Hanya lim_a2 di room doctype (adm_a2 ditolak sebagai Guest; KT Simple tanpa izin Guest).
+    wait_room(&p2.rt, &ns_a, "doctype:KT Simple", 1).await;
+    sink.emit_via_redis(&site1, "eval_js", &json!({"m": marker}), "all")
+        .await;
+    let got = adm_a2.until(|p| p.contains("eval_js")).await;
+    assert_eq!(events(&got, &ns_a, "eval_js").len(), 1, "{got:?}");
+
+    for s in [&lim_a2, &lim_b2, &perm_a2, &lim_a1, &adm_a2, &adm_a1] {
+        s.close().await;
+    }
     p1.rt.close().await;
     p2.rt.close().await;
     let _ = std::fs::remove_dir_all(&dir);
