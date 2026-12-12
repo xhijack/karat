@@ -14,10 +14,11 @@
 # - Satu path boleh dimiliki lebih dari satu tahap (pemilik utama dan baris `mod`). Skrip hanya memeriksa path;
 #   aturan hunk (baris mod, baris registrasi, baris ID stub/DEV, bagian docs/difftest.md) tetap tanggung jawab tahap.
 #   Baris bercatatan "hunk" berarti hanya hunk yang disebut milik tahap itu (file bersama, `--patch`).
-# - Isi tabel ini: gelombang 4 (S16), perbaikan review G3 (G3-fix; B12 dan port audit G12 memakai tag G3-fix secara
-#   berurutan), harness dan CI (G3-fix-h), dan gerbang G4 (M4-D22 c; regenerasi ORCH sesudah G3, 12 Des 2026,
-#   docs/m4/decisions.md bagian "Keputusan orchestrator sesudah G3"). Di setiap gerbang ORCH meregenerasinya untuk
-#   gelombang berikutnya lewat commit `-s ORCH`. Path baru untuk suatu tahap juga lewat orchestrator.
+# - Isi tabel ini: gelombang 5 (M4-D22 c; regenerasi ORCH sesudah G4, 13 Des 2026, docs/m4/decisions.md bagian
+#   "Keputusan orchestrator sesudah G4"): S18 penutupan M4 (dipecah S18a dan S18b, K-G4-7; keduanya commit dengan
+#   `-s S18`, karena nama S18a/S18b tidak punya baris sendiri), G4-fix (temuan review G4 dan DEV-45, K-G4-1), dan G5
+#   (perbaikan integrasi kecil S18b, K-G4-7). Di setiap gerbang ORCH meregenerasinya untuk gelombang berikutnya lewat
+#   commit `-s ORCH`. Path baru untuk suatu tahap juga lewat orchestrator.
 
 # --- File bersama (plan bagian 9 "Satu penulis per file bersama") ---
 *	crates/*/src/lib.rs	hanya baris mod/pub use/register milik tahap
@@ -34,60 +35,50 @@ B0	docs/m4/handoff-b0.md	ringkasan dan putusan B7-B10/B5 (plan menyebut commit -
 # Baris S1, S2, S3, S4, S5a, S6a, S7, dan G1 (gelombang 1, ditutup G1) dihapus; terakhir dimuat b0e9e4e (git show b0e9e4e:docs/m4/owners.tsv).
 # Baris S5b, S6b, S8, S10, S12, S13, G1-fix, dan G2 (gelombang 2, ditutup G2) dihapus; terakhir dimuat 6b84ef1 (git show 6b84ef1:docs/m4/owners.tsv).
 # Baris S9, S11, S14, S15, S17, G2-fix, dan G3 (gelombang 3, ditutup G3) dihapus; terakhir dimuat 2104d06 (git show 2104d06:docs/m4/owners.tsv).
+# Baris S16, G3-fix, G3-fix-h, dan G4 (gelombang 4, ditutup G4) dihapus; terakhir dimuat 39ba4b0 (git show 39ba4b0:docs/m4/owners.tsv).
 
-# --- S16 Integrasi acceptance (gelombang 4; plan bagian 3.2 S16 butir "Pemilik", diperluas keputusan ORCH sesudah G3) ---
-S16	scenarios/desk/limited/desk_boot.yaml	plan bagian 3.2 S16
-S16	scenarios/desk/limited/not_permitted.yaml	plan bagian 3.2 S16
-S16	e2e/tests/desk-user-limited.spec.ts	gel. 4 (plan bagian 3.2 S16)
-S16	e2e/tests/data/*	gel. 4 (plan bagian 3.2 S16): ekspektasi spec @M4 dari oracle v4, oracle-methods.json, oracle-methods-anchored.tsv
-S16	crates/karat-cli/tests/oracle_methods.rs	audit G12 (plan bagian 3.2 S16, bagian 4.3 syarat 4b)
-S16	docs/m4/handoff-s16.md
-S16	e2e/tests/*.spec.ts	keputusan ORCH sesudah G3: ekspektasi spec @M4 dari oracle v4; tidak mencakup e2e/tests/helpers.ts dan e2e/tests/global-setup.ts (milik G3-fix-h)
-S16	scenarios/read/desk_5xx/*	keputusan ORCH sesudah G3: pemindahan langkah 5xx tiruan oracle bila perlu (E-18)
+# --- S18 Penutupan M4 dan laporan Gate 2 (gelombang 5; plan bagian 3.2 S18 butir "Pemilik", diperluas keputusan ORCH
+# sesudah G4). S18a (paralel dengan G4-fix) dan S18b (sesudah G4-fix dan S18a) memakai baris ini dengan `-s S18`
+# (K-G4-7) ---
+S18	scripts/ci.sh	plan bagian 3.2 S18: bawaan KARAT_MILESTONE=M4, cabang mode laporan @M4 dihapus (H8)
+S18	scripts/check-m4-docs.sh	plan bagian 3.2 S18 (M4-D23 b)
+S18	docs/m4/report.md	plan bagian 3.2 S18: laporan Gate 2 (plan bagian 11)
+S18	docs/bench.md	plan bagian 3.2 S18: bench resmi
+S18	docs/bench/*	plan bagian 3.2 S18: ringkasan TSV bench
+S18	docs/adr/0003-stub-m1-melewati-m4.md	plan bagian 3.2 S18 (gel. 5)
+S18	CHANGELOG.md	plan bagian 3.2 S18
+S18	CLAUDE.md	plan bagian 3.2 S18
+S18	docs/spec-errata.md	plan bagian 3.2 S18: E-16..E-19, E-21, E-20 usulan (K-G4-3)
+S18	docs/upstream-map.md	plan bagian 3.2 S18: gabungan upstream map gelombang 5
+S18	e2e/scripts/run-tagged.sh	keputusan ORCH sesudah G4: cabang mode laporan @M4 (handoff-wave4.md bagian 9); prompt ORCH menulis scripts/run-tagged.sh, path nyatanya di e2e/scripts/
+S18	scripts/ci-e2e-report-test.sh	keputusan ORCH sesudah G4: uji runner mode laporan disesuaikan
+S18	scripts/ci-parallel-test.sh	keputusan ORCH sesudah G4: uji urutan paralel disesuaikan
+S18	docs/m4/handoff-s18.md	keputusan ORCH sesudah G4
+S18	docs/m4/handoff-keputusan.md	keputusan ORCH sesudah G4: catatan workflow orchestrator (plan bagian 11 butir 1), baris gelombang 5 diisi S18b
 
-# --- G3-fix-h: harness dan CI (gelombang 4, paralel dengan G3-fix; K-G3-6, K-G3-7) ---
-G3-fix-h	scripts/*	harness dan CI (K-G3-6 e2e-oracle paralel dengan rust, scripts/ci-parallel-test.sh)
-G3-fix-h	crates/karat-difftest/*	harness difftest (K-G3-7 opsi skema forbid untuk langkah realtime, uji negatif)
-G3-fix-h	e2e/tests/helpers.ts	helper Playwright bersama
-G3-fix-h	e2e/tests/global-setup.ts	setup Playwright bersama
-G3-fix-h	e2e/playwright.config.ts
-G3-fix-h	e2e/package.json
-G3-fix-h	Makefile
-G3-fix-h	docs/difftest.md
-G3-fix-h	scenarios/desk/realtime/*	K-G3-7: forbid di langkah daftar handoff-s15.md R2
-G3-fix-h	scenarios/desk/limited/realtime_*	K-G3-7: forbid di langkah daftar handoff-s15.md R2
-G3-fix-h	docs/m4/handoff-g3fixh.md
+# --- G4-fix: perbaikan temuan review integrasi G4 dan DEV-45 (M4-D20, K-G4-1; temuan di dokumen penutupan dirutekan ke
+# S18, K-G4-8) ---
+# Semua path kecuali path milik S18: satu pengecualian `!` per pola positif S18. Path yang dicakup baris `*`
+# (crates/*/src/lib.rs, crates/karat-perm/src/hooks/mod.rs, docs/stubs.md, docs/deviations.md) tidak dikecualikan.
+# Baris G4 sudah dihapus, jadi G4-fix hanya memakai barisnya sendiri. Dicek scripts/commit-own-test.sh kasus 9.
+G4-fix	*	perbaikan temuan review integrasi G4 dan DEV-45 (K-G4-1)
+G4-fix	!scripts/ci.sh	milik S18
+G4-fix	!scripts/check-m4-docs.sh	milik S18
+G4-fix	!docs/m4/report.md	milik S18
+G4-fix	!docs/bench.md	milik S18
+G4-fix	!docs/bench/*	milik S18
+G4-fix	!docs/adr/0003-stub-m1-melewati-m4.md	milik S18
+G4-fix	!CHANGELOG.md	milik S18
+G4-fix	!CLAUDE.md	milik S18
+G4-fix	!docs/spec-errata.md	milik S18
+G4-fix	!docs/upstream-map.md	milik S18
+G4-fix	!e2e/scripts/run-tagged.sh	milik S18
+G4-fix	!scripts/ci-e2e-report-test.sh	milik S18
+G4-fix	!scripts/ci-parallel-test.sh	milik S18
+G4-fix	!docs/m4/handoff-s18.md	milik S18
+G4-fix	!docs/m4/handoff-keputusan.md	milik S18
+G4-fix	docs/m4/review-g4.md
+G4-fix	docs/m4/handoff-g4fix.md
 
-# --- G3-fix: perbaikan temuan review G3 dan keputusan K-G3 (M4-D20; K-G3-1, K-G3-2, K-G3-8), lalu B12 (K-G3-9) dan
-# port audit G12 secara berurutan dengan tag yang sama ---
-# Semua path kecuali path milik S16 dan G3-fix-h: satu pengecualian `!` per pola positif kedua tahap itu. Path yang
-# dicakup baris `*` (crates/*/src/lib.rs, crates/karat-perm/src/hooks/mod.rs, docs/stubs.md, docs/deviations.md) tidak
-# dikecualikan, kecuali yang juga jatuh di pola G3-fix-h (crates/karat-difftest/src/lib.rs). Dicek
-# scripts/commit-own-test.sh kasus 9.
-G3-fix	*	perbaikan temuan review G3 di kode, keputusan K-G3 (flate2 ObjStm, S-DESK-03, nginx 50m), B12 dan port audit G12 memakai tag ini secara berurutan
-G3-fix	!scenarios/desk/limited/desk_boot.yaml	milik S16
-G3-fix	!scenarios/desk/limited/not_permitted.yaml	milik S16
-G3-fix	!e2e/tests/desk-user-limited.spec.ts	milik S16
-G3-fix	!e2e/tests/data/*	milik S16
-G3-fix	!crates/karat-cli/tests/oracle_methods.rs	milik S16
-G3-fix	!docs/m4/handoff-s16.md	milik S16
-G3-fix	!e2e/tests/*.spec.ts	milik S16
-G3-fix	!scenarios/read/desk_5xx/*	milik S16
-G3-fix	!scripts/*	milik G3-fix-h
-G3-fix	!crates/karat-difftest/*	milik G3-fix-h
-G3-fix	!e2e/tests/helpers.ts	milik G3-fix-h
-G3-fix	!e2e/tests/global-setup.ts	milik G3-fix-h
-G3-fix	!e2e/playwright.config.ts	milik G3-fix-h
-G3-fix	!e2e/package.json	milik G3-fix-h
-G3-fix	!Makefile	milik G3-fix-h
-G3-fix	!docs/difftest.md	milik G3-fix-h
-G3-fix	!scenarios/desk/realtime/*	milik G3-fix-h
-G3-fix	!scenarios/desk/limited/realtime_*	milik G3-fix-h
-G3-fix	!docs/m4/handoff-g3fixh.md	milik G3-fix-h
-G3-fix	docs/m4/review-g3.md
-G3-fix	docs/m4/handoff-g3fix.md
-G3-fix	docs/m4/handoff-b12.md
-G3-fix	docs/m4/handoff-g12port.md
-
-# --- Gerbang integrasi (tahap G<N>, scripts/commit-own.sh -s G<N>) ---
-G4	*	integrasi gerbang 4, penerapan registri dan upstream-map dari handoff, interfaces.md
+# --- Gerbang integrasi penutupan (tahap G5, scripts/commit-own.sh -s G5) ---
+G5	*	perbaikan integrasi penutupan S18b (K-G4-7)

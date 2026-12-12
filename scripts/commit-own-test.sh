@@ -9,7 +9,7 @@
 # docs/m4/owners.tsv, nama tahap M4 (S5a, S018, B0, G<n>-fix) diterima dan nama tidak sah ditolak, pengecualian `!`,
 # tahap tanpa baris sendiri ditolak, serta tabel M3 lewat COMMIT_OWN_OWNERS. Sejak sesudah G3: nama G<n>-fix-<huruf>
 # (G3-fix-h) memakai barisnya sendiri dan baris G<n>, bukan baris G<n>-fix. Kasus 9 membaca salinan tabel nyata
-# docs/m4/owners.tsv (gelombang 4: S16, G3-fix-h, G3-fix `*` dengan pengecualian = pola S16 + G3-fix-h, G4 `*`).
+# docs/m4/owners.tsv (gelombang 5: S18, G4-fix `*` dengan pengecualian = pola S18, G5 `*`).
 # Kasus 10 dan 11 (review G1 A-1, A-2): path non-ASCII/ber-kutip dan baris atribusi yang dulu lolos.
 set -euo pipefail
 
@@ -272,35 +272,37 @@ check "commit S5a hanya memuat n5a/f.txt" \
 rm -rf n6b n18 bench x3 g/fix.txt shared/kunci.txt
 check "working tree bersih setelah kasus 8" test -z "$(git status --short)"
 
-# 9. Tabel nyata docs/m4/owners.tsv gelombang 4 (regenerasi ORCH sesudah G3, M4-D22 c): S16, G3-fix-h (harness dan
-#    CI), G3-fix (baris `*` dengan pengecualian `!` per pola positif S16 dan G3-fix-h; B12 dan port G12 memakai tag
-#    yang sama), dan G4 `*`. Baris gelombang 3 (S9, S11, S14, S15, S17), G2-fix, dan G3 sudah dihapus, begitu pula
-#    gelombang 1-2. Kasus ini terikat ke isi tabel gelombang 4; perbarui bersama regenerasi tabel di gerbang berikutnya.
+# 9. Tabel nyata docs/m4/owners.tsv gelombang 5 (regenerasi ORCH sesudah G4, M4-D22 c, K-G4-7): S18 (pemilik plan
+#    bagian 3.2 S18 ditambah run-tagged.sh, uji runner CI, handoff-s18.md, dan handoff-keputusan.md; S18a dan S18b
+#    commit dengan `-s S18`), G4-fix (baris `*` dengan pengecualian `!` per pola positif S18; DEV-45 K-G4-1), dan G5
+#    `*`. Baris gelombang 4 (S16, G3-fix, G3-fix-h, G4) sudah dihapus, begitu pula gelombang 1-3. Kasus ini terikat ke
+#    isi tabel gelombang 5; perbarui bersama regenerasi tabel berikutnya.
 cp "$src_dir/../docs/m4/owners.tsv" docs/m4/owners-real.tsv
 real=docs/m4/owners-real.tsv
-mkdir -p crates/karat-cli/tests crates/karat-difftest/src crates/karat-doc/src/file crates/karat-auth/src \
-    crates/karat-http/src crates/karat-desk/src/boot e2e/tests/data scenarios/desk/realtime scenarios/desk/limited \
-    scenarios/write/file zz
-echo audit >crates/karat-cli/tests/oracle_methods.rs
-echo sio >crates/karat-difftest/src/sio.rs
-echo lib >crates/karat-difftest/src/lib.rs
-echo pdf >crates/karat-doc/src/file/pdf.rs
-echo user >crates/karat-auth/src/user.rs
+mkdir -p crates/karat-db/src/query crates/karat-http/src crates/karat-difftest/src e2e/scripts e2e/tests \
+    docs/bench docs/adr scenarios/read/list zz
+echo exec >crates/karat-db/src/query/exec.rs
 echo lib >crates/karat-http/src/lib.rs
-echo boot >crates/karat-desk/src/boot/mod.rs
-echo perm >e2e/tests/desk-user-perm.spec.ts
-echo limited >e2e/tests/desk-user-limited.spec.ts
+echo sio >crates/karat-difftest/src/sio.rs
+echo tagged >e2e/scripts/run-tagged.sh
 echo helpers >e2e/tests/helpers.ts
-echo setup >e2e/tests/global-setup.ts
-echo data >e2e/tests/data/limited-can-read.json
 echo ci >scripts/ci.sh
-echo connect >scenarios/desk/realtime/connect.yaml
-echo boot >scenarios/desk/limited/desk_boot.yaml
-echo rt >scenarios/desk/limited/realtime_doc.yaml
-echo upload >scenarios/desk/limited/upload_attach.yaml
-echo pdf >scenarios/write/file/pdf.yaml
-echo review >docs/m4/review-g3.md
+echo docs >scripts/check-m4-docs.sh
+echo e2e >scripts/e2e-karat.sh
+echo par >scripts/ci-parallel-test.sh
+echo log >CHANGELOG.md
+echo status >CLAUDE.md
+echo laporan >docs/m4/report.md
+echo wf >docs/m4/handoff-keputusan.md
+echo s18 >docs/m4/handoff-s18.md
+echo review >docs/m4/review-g4.md
+echo g4fix >docs/m4/handoff-g4fix.md
+echo tsv >docs/bench/stempel.tsv
+echo adr >docs/adr/0003-stub-m1-melewati-m4.md
+echo errata >docs/spec-errata.md
+echo dev >docs/deviations.md
 echo stubs >docs/stubs.md
+echo mask >scenarios/read/list/group_by_count.yaml
 echo acak >zz/acak.txt
 dry_real() { # dry_real <tahap> <path>: seperti dry, dengan tabel nyata
     COMMIT_OWN_OWNERS=$real "$co" -s "$1" -m "$msg" --dry-run -- "$2" 2>/dev/null |
@@ -311,85 +313,57 @@ rejected_real() { # rejected_real <pola-pesan> <tahap> <path>: seperti rejected,
     if out=$(COMMIT_OWN_OWNERS=$real "$co" -s "$2" -m "$msg" --dry-run -- "$3" 2>&1); then return 1; fi
     [[ $out == *"$1"* ]] || { echo "     pesan: $out"; return 1; }
 }
-check "tabel nyata: tanpa baris G3 lagi" test -z "$(awk -F'\t' '$1 == "G3"' "$real")"
-for gone in S9 S11 S14 S15 S17 G2-fix G3 G1 G2 G1-fix S5b S6b S8 S10 S12 S13; do
+check "tabel nyata: tanpa baris G4 lagi" test -z "$(awk -F'\t' '$1 == "G4"' "$real")"
+for gone in S16 G3-fix G3-fix-h G4 S9 S11 S14 S15 S17 G2-fix G3 G1 G2 G1-fix S5b S6b S8 S10 S12 S13; do
     check "tabel nyata: $gone ditolak (tanpa baris)" rejected_real "tahap $gone tidak punya baris" "$gone" zz/acak.txt
 done
-# S16: pemilik plan bagian 3.2 ditambah spec @M4 dan data ekspektasinya, kecuali helper Playwright bersama.
-check "tabel nyata: S16 diterima untuk crates/karat-cli/tests/oracle_methods.rs" \
-    test "$(dry_real S16 crates/karat-cli/tests/oracle_methods.rs)" = S16
-check "tabel nyata: S16 diterima untuk e2e/tests/desk-user-perm.spec.ts" \
-    test "$(dry_real S16 e2e/tests/desk-user-perm.spec.ts)" = S16
-check "tabel nyata: S016 diterima untuk e2e/tests/data/limited-can-read.json" \
-    test "$(dry_real S016 e2e/tests/data/limited-can-read.json)" = S16
-check "tabel nyata: S16 diterima untuk scenarios/desk/limited/desk_boot.yaml" \
-    test "$(dry_real S16 scenarios/desk/limited/desk_boot.yaml)" = S16
-check "tabel nyata: S16 ditolak untuk e2e/tests/helpers.ts (milik G3-fix-h)" \
-    rejected_real "di luar kepemilikan S16" S16 e2e/tests/helpers.ts
-check "tabel nyata: S16 ditolak untuk e2e/tests/global-setup.ts (milik G3-fix-h)" \
-    rejected_real "di luar kepemilikan S16" S16 e2e/tests/global-setup.ts
-check "tabel nyata: S16 ditolak untuk scenarios/desk/limited/realtime_doc.yaml (milik G3-fix-h)" \
-    rejected_real "di luar kepemilikan S16" S16 scenarios/desk/limited/realtime_doc.yaml
-check "tabel nyata: S16 ditolak untuk crates/karat-doc/src/file/pdf.rs" \
-    rejected_real "di luar kepemilikan S16" S16 crates/karat-doc/src/file/pdf.rs
-# G3-fix-h: harness dan CI; tidak mewarisi baris G3-fix.
-check "tabel nyata: G3-fix-h diterima untuk scripts/ci.sh" test "$(dry_real G3-fix-h scripts/ci.sh)" = G3-fix-h
-check "tabel nyata: G03-FIX-H diterima untuk crates/karat-difftest/src/sio.rs" \
-    test "$(dry_real G03-FIX-H crates/karat-difftest/src/sio.rs)" = G3-fix-h
-check "tabel nyata: G3-fix-h diterima untuk e2e/tests/helpers.ts" \
-    test "$(dry_real G3-fix-h e2e/tests/helpers.ts)" = G3-fix-h
-check "tabel nyata: G3-fix-h diterima untuk scenarios/desk/realtime/connect.yaml (K-G3-7)" \
-    test "$(dry_real G3-fix-h scenarios/desk/realtime/connect.yaml)" = G3-fix-h
-check "tabel nyata: G3-fix-h diterima untuk scenarios/desk/limited/realtime_doc.yaml (K-G3-7)" \
-    test "$(dry_real G3-fix-h scenarios/desk/limited/realtime_doc.yaml)" = G3-fix-h
-check "tabel nyata: G3-fix-h tetap mendapat file bersama docs/stubs.md" \
-    test "$(dry_real G3-fix-h docs/stubs.md)" = G3-fix-h
-check "tabel nyata: G3-fix-h ditolak untuk crates/karat-doc/src/file/pdf.rs" \
-    rejected_real "di luar kepemilikan G3-fix-h" G3-fix-h crates/karat-doc/src/file/pdf.rs
-check "tabel nyata: G3-fix-h ditolak untuk e2e/tests/desk-user-perm.spec.ts (milik S16)" \
-    rejected_real "di luar kepemilikan G3-fix-h" G3-fix-h e2e/tests/desk-user-perm.spec.ts
-check "tabel nyata: G3-fix-h ditolak untuk docs/m4/review-g3.md (milik G3-fix)" \
-    rejected_real "di luar kepemilikan G3-fix-h" G3-fix-h docs/m4/review-g3.md
-# G3-fix: `*` kecuali path S16 dan G3-fix-h (B12 dan port G12 memakai tag ini).
-check "tabel nyata: G3-fix diterima untuk crates/karat-doc/src/file/pdf.rs (K-G3-1)" \
-    test "$(dry_real G3-fix crates/karat-doc/src/file/pdf.rs)" = G3-fix
-check "tabel nyata: G3-fix diterima untuk crates/karat-auth/src/user.rs (B12)" \
-    test "$(dry_real G3-fix crates/karat-auth/src/user.rs)" = G3-fix
-check "tabel nyata: G3-fix diterima untuk scenarios/write/file/pdf.yaml (K-G3-1)" \
-    test "$(dry_real G3-fix scenarios/write/file/pdf.yaml)" = G3-fix
-check "tabel nyata: G3-fix diterima untuk scenarios/desk/limited/upload_attach.yaml" \
-    test "$(dry_real G3-fix scenarios/desk/limited/upload_attach.yaml)" = G3-fix
-check "tabel nyata: G3-fix diterima untuk crates/karat-desk/src/boot/mod.rs" \
-    test "$(dry_real G3-fix crates/karat-desk/src/boot/mod.rs)" = G3-fix
-check "tabel nyata: G3-fix diterima untuk docs/m4/review-g3.md" test "$(dry_real G3-fix docs/m4/review-g3.md)" = G3-fix
-check "tabel nyata: G3-fix tetap mendapat file bersama docs/stubs.md" test "$(dry_real G3-fix docs/stubs.md)" = G3-fix
-check "tabel nyata: G3-fix tetap mendapat file bersama crates/karat-http/src/lib.rs (baris *)" \
-    test "$(dry_real G3-fix crates/karat-http/src/lib.rs)" = G3-fix
-check "tabel nyata: G3-fix ditolak untuk scripts/ci.sh (milik G3-fix-h)" \
-    rejected_real "di luar kepemilikan G3-fix" G3-fix scripts/ci.sh
-check "tabel nyata: G3-fix ditolak untuk crates/karat-difftest/src/lib.rs (pola G3-fix-h menang atas baris *)" \
-    rejected_real "di luar kepemilikan G3-fix" G3-fix crates/karat-difftest/src/lib.rs
-check "tabel nyata: G3-fix ditolak untuk e2e/tests/desk-user-limited.spec.ts (milik S16)" \
-    rejected_real "di luar kepemilikan G3-fix" G3-fix e2e/tests/desk-user-limited.spec.ts
-check "tabel nyata: G3-fix ditolak untuk crates/karat-cli/tests/oracle_methods.rs (milik S16)" \
-    rejected_real "di luar kepemilikan G3-fix" G3-fix crates/karat-cli/tests/oracle_methods.rs
-# G4: gerbang integrasi `*`.
-for p in crates/karat-cli/tests/oracle_methods.rs e2e/tests/desk-user-perm.spec.ts e2e/tests/helpers.ts scripts/ci.sh \
-    crates/karat-difftest/src/sio.rs crates/karat-doc/src/file/pdf.rs crates/karat-auth/src/user.rs \
-    scenarios/desk/realtime/connect.yaml docs/m4/review-g3.md docs/stubs.md zz/acak.txt; do
-    check "tabel nyata: G4 diterima untuk $p" test "$(dry_real G4 "$p")" = G4
+check "tabel nyata: S18a ditolak (tanpa baris; S18a dan S18b commit dengan -s S18)" \
+    rejected_real "tahap S18a tidak punya baris" S18a scripts/ci.sh
+# S18: pemilik plan bagian 3.2 S18 ditambah perluasan ORCH sesudah G4.
+for p in scripts/ci.sh CHANGELOG.md CLAUDE.md scripts/check-m4-docs.sh docs/m4/report.md docs/bench/stempel.tsv \
+    docs/adr/0003-stub-m1-melewati-m4.md docs/spec-errata.md e2e/scripts/run-tagged.sh scripts/ci-parallel-test.sh \
+    docs/m4/handoff-keputusan.md docs/m4/handoff-s18.md; do
+    check "tabel nyata: S18 diterima untuk $p" test "$(dry_real S18 "$p")" = S18
 done
-check "tabel nyata: S16 memiliki docs/m4/handoff-s16.md" \
-    test -n "$(awk -F'\t' '$1 == "S16" && $2 == "docs/m4/handoff-s16.md"' "$real")"
-check "tabel nyata: G3-fix-h memiliki docs/m4/handoff-g3fixh.md" \
-    test -n "$(awk -F'\t' '$1 == "G3-fix-h" && $2 == "docs/m4/handoff-g3fixh.md"' "$real")"
-for h in docs/m4/review-g3.md docs/m4/handoff-g3fix.md docs/m4/handoff-b12.md docs/m4/handoff-g12port.md; do
-    check "tabel nyata: G3-fix punya baris $h" test -n "$(awk -F'\t' -v h="$h" '$1 == "G3-fix" && $2 == h' "$real")"
+check "tabel nyata: S018 diterima untuk scripts/ci.sh" test "$(dry_real S018 scripts/ci.sh)" = S18
+check "tabel nyata: S18 tetap mendapat file bersama docs/stubs.md" test "$(dry_real S18 docs/stubs.md)" = S18
+check "tabel nyata: S18 ditolak untuk crates/karat-db/src/query/exec.rs" \
+    rejected_real "di luar kepemilikan S18" S18 crates/karat-db/src/query/exec.rs
+check "tabel nyata: S18 ditolak untuk scripts/e2e-karat.sh (bukan pemilik S18)" \
+    rejected_real "di luar kepemilikan S18" S18 scripts/e2e-karat.sh
+check "tabel nyata: S18 ditolak untuk docs/m4/review-g4.md (milik G4-fix)" \
+    rejected_real "di luar kepemilikan S18" S18 docs/m4/review-g4.md
+# G4-fix: `*` kecuali path S18 (baris G4 sudah dihapus, jadi hanya barisnya sendiri).
+for p in crates/karat-db/src/query/exec.rs scripts/e2e-karat.sh scenarios/read/list/group_by_count.yaml \
+    e2e/tests/helpers.ts crates/karat-difftest/src/sio.rs docs/m4/review-g4.md docs/m4/handoff-g4fix.md \
+    docs/deviations.md docs/stubs.md crates/karat-http/src/lib.rs zz/acak.txt; do
+    check "tabel nyata: G4-fix diterima untuk $p" test "$(dry_real G4-fix "$p")" = G4-fix
 done
-# Setiap pola positif S16 dan G3-fix-h yang tidak dicakup baris `*` (glob bash, seperti commit-own.sh) punya tepat satu
-# pengecualian G3-fix, dan G3-fix tidak mengecualikan pola lain.
+check "tabel nyata: G04-FIX diterima untuk crates/karat-db/src/query/exec.rs" \
+    test "$(dry_real G04-FIX crates/karat-db/src/query/exec.rs)" = G4-fix
+for p in scripts/ci.sh docs/m4/report.md CHANGELOG.md docs/bench/stempel.tsv e2e/scripts/run-tagged.sh \
+    docs/m4/handoff-keputusan.md docs/spec-errata.md; do
+    check "tabel nyata: G4-fix ditolak untuk $p (milik S18)" rejected_real "di luar kepemilikan G4-fix" G4-fix "$p"
+done
+# G5: perbaikan integrasi penutupan S18b, `*` tanpa pengecualian.
+for p in scripts/ci.sh CHANGELOG.md docs/m4/report.md crates/karat-db/src/query/exec.rs scripts/e2e-karat.sh \
+    e2e/scripts/run-tagged.sh docs/m4/review-g4.md docs/stubs.md zz/acak.txt; do
+    check "tabel nyata: G5 diterima untuk $p" test "$(dry_real G5 "$p")" = G5
+done
+# S18 memuat persis daftar plan bagian 3.2 S18 butir "Pemilik" ditambah perluasan ORCH sesudah G4.
+s18_expected=$(printf '%s\n' scripts/ci.sh scripts/check-m4-docs.sh docs/m4/report.md docs/bench.md 'docs/bench/*' \
+    docs/adr/0003-stub-m1-melewati-m4.md CHANGELOG.md CLAUDE.md docs/spec-errata.md docs/upstream-map.md \
+    e2e/scripts/run-tagged.sh scripts/ci-e2e-report-test.sh scripts/ci-parallel-test.sh docs/m4/handoff-s18.md \
+    docs/m4/handoff-keputusan.md | sort)
+check "tabel nyata: pola S18 = plan bagian 3.2 S18 + perluasan ORCH sesudah G4" \
+    test "$(awk -F'\t' '$1 == "S18" { print $2 }' "$real" | sort)" = "$s18_expected"
+for h in docs/m4/review-g4.md docs/m4/handoff-g4fix.md; do
+    check "tabel nyata: G4-fix punya baris $h" test -n "$(awk -F'\t' -v h="$h" '$1 == "G4-fix" && $2 == h' "$real")"
+done
+# Setiap pola positif S18 yang tidak dicakup baris `*` (glob bash, seperti commit-own.sh) punya tepat satu
+# pengecualian G4-fix, dan G4-fix tidak mengecualikan pola lain.
 mapfile -t shared_pats < <(awk -F'\t' '$1 == "*" { print $2 }' "$real")
-wave4_patterns=$(awk -F'\t' '$1 ~ /^(S16|G3-fix-h)$/ && $2 !~ /^!/ { print $2 }' "$real" | sort -u |
+wave5_patterns=$(awk -F'\t' '$1 == "S18" && $2 !~ /^!/ { print $2 }' "$real" | sort -u |
     while IFS= read -r p; do
         for s in "${shared_pats[@]}"; do
             # shellcheck disable=SC2053  # pola glob disengaja
@@ -397,18 +371,21 @@ wave4_patterns=$(awk -F'\t' '$1 ~ /^(S16|G3-fix-h)$/ && $2 !~ /^!/ { print $2 }'
         done
         printf '%s\n' "$p"
     done)
-fix_excludes=$(awk -F'\t' '$1 == "G3-fix" && $2 ~ /^!/ { print substr($2, 2) }' "$real" | sort)
-check "tabel nyata: pola S16 + G3-fix-h tidak kosong" test -n "$wave4_patterns"
-check "tabel nyata: pengecualian G3-fix = pola S16 + G3-fix-h" test "$wave4_patterns" = "$fix_excludes"
-check "tabel nyata: pengecualian G3-fix tanpa duplikat" \
+fix_excludes=$(awk -F'\t' '$1 == "G4-fix" && $2 ~ /^!/ { print substr($2, 2) }' "$real" | sort)
+check "tabel nyata: pola S18 tidak kosong" test -n "$wave5_patterns"
+check "tabel nyata: pengecualian G4-fix = pola S18" test "$wave5_patterns" = "$fix_excludes"
+check "tabel nyata: pengecualian G4-fix tanpa duplikat" \
     test "$(printf '%s\n' "$fix_excludes" | uniq -d | wc -l)" -eq 0
-check "tabel nyata: pengecualian G3-fix tidak menyentuh file bersama" test -z "$(comm -12 \
+check "tabel nyata: pengecualian G4-fix tidak menyentuh file bersama" test -z "$(comm -12 \
     <(printf '%s\n' "$fix_excludes") <(printf '%s\n' "${shared_pats[@]}" | sort))"
-check "tabel nyata: S16 dan G3-fix-h tanpa pengecualian sendiri" \
-    test -z "$(awk -F'\t' '$1 ~ /^(S16|G3-fix-h)$/ && $2 ~ /^!/' "$real")"
-check "tabel nyata: G3-fix dan G4 punya baris *" \
-    test "$(awk -F'\t' '($1 == "G3-fix" || $1 == "G4") && $2 == "*" { print $1 }' "$real" | sort | tr '\n' ' ')" = "G3-fix G4 "
-rm -rf crates scenarios zz e2e scripts/ci.sh docs/m4/owners-real.tsv docs/m4/review-g3.md docs/stubs.md
+check "tabel nyata: S18 dan G5 tanpa pengecualian sendiri" \
+    test -z "$(awk -F'\t' '$1 ~ /^(S18|G5)$/ && $2 ~ /^!/' "$real")"
+check "tabel nyata: G4-fix dan G5 punya baris *" \
+    test "$(awk -F'\t' '($1 == "G4-fix" || $1 == "G5") && $2 == "*" { print $1 }' "$real" | sort | tr '\n' ' ')" = "G4-fix G5 "
+rm -rf crates scenarios zz e2e docs/bench docs/adr scripts/ci.sh scripts/check-m4-docs.sh scripts/e2e-karat.sh \
+    scripts/ci-parallel-test.sh CHANGELOG.md CLAUDE.md docs/m4/owners-real.tsv docs/m4/report.md \
+    docs/m4/handoff-keputusan.md docs/m4/handoff-s18.md docs/m4/review-g4.md docs/m4/handoff-g4fix.md \
+    docs/spec-errata.md docs/deviations.md docs/stubs.md
 check "working tree bersih setelah kasus 9" test -z "$(git status --short)"
 
 # 10. Path non-ASCII dan ber-`"` (review G1 A-1): git mengutipnya (core.quotePath) tanpa -z, sehingga pengecualian `!`
