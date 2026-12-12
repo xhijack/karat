@@ -4,7 +4,8 @@
 # run_stages, writes_oracle, dan difftest_bin diambil apa adanya dari scripts/ci.sh lalu dijalankan di direktori
 # sementara dengan tahap tiruan.
 #  1. difftest + e2e-karat berjalan bersamaan (durasi dinding < jumlah keduanya), log masing-masing terpisah, satu
-#     baris history.tsv per tahap, KARAT_NO_BUILD=1 untuk keduanya dan E2E_KARAT_FORCE=0 untuk e2e-karat.
+#     baris history.tsv per tahap, KARAT_NO_BUILD=1 untuk keduanya dan E2E_KARAT_FORCE=0 serta ALLOW_KARAT_DEV=1 (G3)
+#     untuk e2e-karat.
 #  2. Kegagalan salah satu tahap (atau persiapan e2e-karat) menggagalkan CI dan tidak menular ke status tahap lain.
 #  3. CI_SERIAL=1 dan urutan selain `difftest e2e-karat` berjalan serial.
 #  4. difftest_bin dalam konteks `||` gagal bila build gagal, tanpa menjalankan biner lama.
@@ -46,7 +47,7 @@ run_ci() {
     cargo() { :; }
     stage_fake() {
       local name="$1" rc_var="FAKE_RC_${1//-/_}"
-      echo "mulai $name KARAT_NO_BUILD=${KARAT_NO_BUILD:-} E2E_KARAT_FORCE=${E2E_KARAT_FORCE:-}"
+      echo "mulai $name KARAT_NO_BUILD=${KARAT_NO_BUILD:-} E2E_KARAT_FORCE=${E2E_KARAT_FORCE:-} ALLOW_KARAT_DEV=${ALLOW_KARAT_DEV:-}"
       date +%s.%N >"$logdir/$name.start"
       sleep "${FAKE_SLEEP:-1}"
       date +%s.%N >"$logdir/$name.end"
@@ -86,8 +87,9 @@ check "1 log difftest hanya difftest" "$(grep -c 'e2e-karat\|karat-env' "$d/targ
 check "1 log e2e-karat: persiapan lalu tahap" "$(grep -o '^karat-env FORCE=1 KARAT_DB=karat_dev\|^selesai e2e-karat' \
   "$d/target/ci/e2e-karat.log" | tr '\n' '|')" "karat-env FORCE=1 KARAT_DB=karat_dev|selesai e2e-karat|"
 check "1 env e2e-karat" "$(grep '^mulai' "$d/target/ci/e2e-karat.log")" \
-  "mulai e2e-karat KARAT_NO_BUILD=1 E2E_KARAT_FORCE=0"
-check "1 env difftest" "$(grep '^mulai' "$d/target/ci/difftest.log")" "mulai difftest KARAT_NO_BUILD=1 E2E_KARAT_FORCE="
+  "mulai e2e-karat KARAT_NO_BUILD=1 E2E_KARAT_FORCE=0 ALLOW_KARAT_DEV=1"
+check "1 env difftest" "$(grep '^mulai' "$d/target/ci/difftest.log")" \
+  "mulai difftest KARAT_NO_BUILD=1 E2E_KARAT_FORCE= ALLOW_KARAT_DEV="
 
 # --- 2. Kegagalan salah satu tahap -----------------------------------------------------------------------------
 d="$tmp/2a"

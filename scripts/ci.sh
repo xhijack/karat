@@ -416,7 +416,10 @@ run_pair() {
   set -e
   pair_pid=
   if [ "$st" = 0 ]; then
-    ( set -euo pipefail; KARAT_NO_BUILD=1 E2E_KARAT_FORCE=0 "stage_$b" ) >>"$logdir/$b.log" 2>&1 &
+    # ALLOW_KARAT_DEV=1: dengan E2E_KARAT_FORCE=0 scripts/e2e-karat.sh memulihkan DB-nya lewat restore_karat_db, yang
+    # menolak karat_dev tanpa izin itu (temuan G3: run paralel pertama gagal "menolak memulihkan karat_dev"). Jalur
+    # serial memulihkan karat_dev lewat `FORCE=1 karat-env.sh` tanpa penjaga yang sama.
+    ( set -euo pipefail; ALLOW_KARAT_DEV=1 KARAT_NO_BUILD=1 E2E_KARAT_FORCE=0 "stage_$b" ) >>"$logdir/$b.log" 2>&1 &
     pair_pid=$!
   else
     echo "ci: persiapan $b gagal; $b tidak dijalankan" >>"$logdir/$b.log"
