@@ -11,7 +11,7 @@
 // Website) karena widget chart menulis Dashboard Settings dan `last_synced_on`; penjaga counter globalSetup ikut
 // memeriksa jumlah Dashboard Settings.
 import { expect, test, type Page, type Response } from "@playwright/test";
-import { login, watchErrors } from "./helpers";
+import { apiAs, login, watchErrors } from "./helpers";
 
 const isMethod = (r: Response, method: string) => new URL(r.url()).pathname === `/api/method/${method}`;
 
@@ -48,6 +48,19 @@ async function sidebar(page: Page) {
 const breadcrumb = (page: Page) => page.getByRole("navigation", { name: "Breadcrumb" });
 
 test.describe("workspace Administrator", () => {
+  // Sesi login form Administrator ditutup juga sesudah tes yang gagal (review G1 B-9, K-G1-6). `handler.py:logout`
+  // hanya menerima POST (`methods=["POST"]`) dengan token CSRF sesi, jadi lewat `apiAs`, bukan `helpers.ts:logout`
+  // (GET, dijawab 403).
+  test.afterEach(async ({ page }, testInfo) => {
+    try {
+      const res = await (await apiAs(page.context())).call("logout");
+      expect(res.status(), "logout").toBe(200);
+    } catch (e) {
+      // Tes yang sudah gagal (mis. sebelum login selesai) tidak ditutupi galat pembersihan.
+      if (testInfo.status === testInfo.expectedStatus) throw e;
+    }
+  });
+
   test("tile Framework ke /desk/build, navigasi sidebar Build", { tag: "@M4" }, async ({ page }) => {
     const errors = watchErrors(page);
     const methods: string[] = [];
