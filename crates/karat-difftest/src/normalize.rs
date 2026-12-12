@@ -217,7 +217,24 @@ fn is_hash_shape(w: &str) -> bool {
 }
 
 /// Satu putaran awalan waktu nama hash: tiga karakter base32hex = 15 bit desidetik (`32**3`).
-const TS_PREFIX_PERIOD: i64 = 32 * 32 * 32;
+pub(crate) const TS_PREFIX_PERIOD: i64 = 32 * 32 * 32;
+
+/// Awalan waktu nama 10 karakter base32hex ([`is_name10_shape`]): tiga karakter pertama sebagai desidetik modulo
+/// [`TS_PREFIX_PERIOD`] (`model/naming.py: _get_timestamp_prefix`). `None` untuk bentuk lain.
+pub(crate) fn name_ts_prefix(w: &str) -> Option<i64> {
+    if !is_name10_shape(w) {
+        return None;
+    }
+    let digit = |c: u8| -> i64 {
+        if c.is_ascii_digit() {
+            i64::from(c - b'0')
+        } else {
+            i64::from(c - b'a') + 10
+        }
+    };
+    let b = w.as_bytes();
+    Some(digit(b[0]) * 1024 + digit(b[1]) * 32 + digit(b[2]))
+}
 
 /// Kelonggaran (desidetik) di kedua ujung [`ReqWindow`]. Oracle (container) dan Karat memakai jam host yang sama
 /// (`CLOCK_REALTIME`), jadi nama yang dibuat selama request selalu di dalam `[mulai, selesai]`; kelonggaran hanya
@@ -258,18 +275,9 @@ impl ReqWindow {
     /// Benar bila tiga karakter pertama `w` (nama 10 karakter base32hex) adalah awalan waktu yang mungkin dibuat di
     /// dalam jendela. Jendela terbalik atau selebar satu putaran penuh (54,6 menit) bukan bukti.
     fn admits(&self, w: &str) -> bool {
-        if !is_name10_shape(w) {
+        let Some(v) = name_ts_prefix(w) else {
             return false;
-        }
-        let digit = |c: u8| -> i64 {
-            if c.is_ascii_digit() {
-                i64::from(c - b'0')
-            } else {
-                i64::from(c - b'a') + 10
-            }
         };
-        let b = w.as_bytes();
-        let v = digit(b[0]) * 1024 + digit(b[1]) * 32 + digit(b[2]);
         let lo = self.start_ds.saturating_sub(WINDOW_SLACK_DS);
         let hi = self.end_ds.saturating_add(WINDOW_SLACK_DS);
         let span = hi.saturating_sub(lo);
@@ -411,13 +419,24 @@ impl SideNorm {
         self.window = window;
     }
 
-    /// Tambahkan bukti nama hash lintas tabel (K-G1-4, dbdiff penuh). Hanya token berbentuk nama 10 karakter yang
-    /// memuat huruf ([`is_hash_like`]) yang diterima, supaya angka 10 digit (epoch, `_version_number`) tetap literal.
+    /// Tambahkan bukti nama hash lintas tabel (K-G1-4, dbdiff penuh). Token berbentuk nama 10 karakter yang memuat
+    /// huruf ([`is_hash_like`]) yang diterima, supaya angka 10 digit (epoch, `_version_number`) tetap literal; angka
+    /// berbukti awalan waktu lewat [`SideNorm::add_timed_digit_evidence`].
     pub fn add_hash_evidence<I: IntoIterator<Item = String>>(&mut self, tokens: I) {
         self.evidence.extend(
             tokens
                 .into_iter()
                 .filter(|t| t.len() == 10 && is_hash_like(t)),
+        );
+    }
+
+    /// Bukti nama hash seluruhnya angka yang awalan waktunya cocok dengan `creation` barisnya (dbdiff penuh,
+    /// `dbdiff::timed_digit_names`, gladi resik G4). Token yang bukan 10 angka diabaikan.
+    pub fn add_timed_digit_evidence<I: IntoIterator<Item = String>>(&mut self, tokens: I) {
+        self.evidence.extend(
+            tokens
+                .into_iter()
+                .filter(|t| t.len() == 10 && t.bytes().all(|c| c.is_ascii_digit())),
         );
     }
 

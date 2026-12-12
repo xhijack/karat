@@ -808,6 +808,9 @@ pub fn full_tables(
     let [ea, eb] = full_hash_evidence(&pairs);
     norms[0].add_hash_evidence(ea);
     norms[1].add_hash_evidence(eb);
+    let [ta, tb] = full_timed_digit_evidence(&pairs);
+    norms[0].add_timed_digit_evidence(ta);
+    norms[1].add_timed_digit_evidence(tb);
     for (t, [ra, rb]) in tables {
         let d = full_table(
             t,
@@ -902,6 +905,110 @@ pub fn full_hash_evidence(tables: &[[&[DumpRow]; 2]]) -> [BTreeSet<String>; 2] {
         }
     }
     out
+}
+
+/// Bukti nama hash seluruhnya angka per sisi untuk dbdiff penuh ([`timed_digit_names`] atas baris baru tiap tabel),
+/// dikurangi token yang muncul literal di dump sisi lain seperti [`full_hash_evidence`]. Dipasang lewat
+/// [`SideNorm::add_timed_digit_evidence`].
+pub fn full_timed_digit_evidence(tables: &[[&[DumpRow]; 2]]) -> [BTreeSet<String>; 2] {
+    let mut literal: [HashSet<String>; 2] = [HashSet::new(), HashSet::new()];
+    for pair in tables {
+        for (side, rows) in pair.iter().enumerate() {
+            for row in rows.iter() {
+                for v in row.values.values() {
+                    if let Value::String(s) = v {
+                        literal[side].extend(
+                            s.split(|c: char| !c.is_ascii_alphanumeric())
+                                .filter(|w| w.len() == 10)
+                                .map(str::to_owned),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    let mut out: [BTreeSet<String>; 2] = [BTreeSet::new(), BTreeSet::new()];
+    for pair in tables {
+        for side in 0..2 {
+            let other = 1 - side;
+            let fresh = TableDelta::between(pair[other].to_vec(), pair[side].to_vec()).added;
+            out[side].extend(
+                timed_digit_names(&fresh)
+                    .into_iter()
+                    .filter(|s| !literal[other].contains(s.as_str())),
+            );
+        }
+    }
+    out
+}
+
+/// Kelonggaran (desidetik) selisih awalan waktu nama terhadap `creation` baris ([`timed_digit_names`]).
+const TIMED_NAME_SLACK_DS: i64 = 2;
+/// Jumlah nama berhuruf sebaris tabel yang selisihnya harus cocok ([`timed_digit_names`]).
+const TIMED_NAME_MIN_VOTES: usize = 3;
+
+/// `creation` `YYYY-MM-DD HH:MM:SS[.ffffff]` sebagai desidetik sejak epoch dengan jam dinding dibaca sebagai UTC. Zona
+/// situs (`System Settings.time_zone`) tidak dibaca: selisihnya konstan per sisi dan hilang karena
+/// [`timed_digit_names`] membandingkan dengan nama berhuruf di tabel dan sisi yang sama.
+fn creation_ds(s: &str) -> Option<i64> {
+    let (date, time) = s.split_once(' ')?;
+    let mut d = date.splitn(3, '-').map(str::parse::<i32>);
+    let (y, m, day) = (d.next()?.ok()?, d.next()?.ok()?, d.next()?.ok()?);
+    let month = time::Month::try_from(u8::try_from(m).ok()?).ok()?;
+    let date = time::Date::from_calendar_date(y, month, u8::try_from(day).ok()?).ok()?;
+    let (hms, frac) = time.split_once('.').unwrap_or((time, ""));
+    let mut t = hms.splitn(3, ':').map(str::parse::<i64>);
+    let (hh, mm, ss) = (t.next()?.ok()?, t.next()?.ok()?, t.next()?.ok()?);
+    let tenth = frac
+        .bytes()
+        .next()
+        .map_or(Some(0), |c| c.is_ascii_digit().then(|| i64::from(c - b'0')))?;
+    let days = i64::from(date.to_julian_day()) - 2_440_588;
+    Some(((days * 86_400) + hh * 3_600 + mm * 60 + ss) * 10 + tenth)
+}
+
+/// Nama `make_autoname("hash")` yang kebetulan seluruhnya angka (≈ 8,9e-6 per nama, 3,0e-4 saat awalan waktu angka
+/// semua) di kolom `name` baris baru satu sisi. dbdiff penuh tidak punya jendela request (bukti K29), jadi buktinya
+/// `creation` baris itu sendiri: awalan waktu nama (`_get_timestamp_prefix`, epoch) dikurangi `creation` (jam dinding
+/// zona situs) adalah selisih zona yang sama untuk setiap nama hash tabel itu. Angka 10 digit diterima bila
+/// selisihnya cocok (±[`TIMED_NAME_SLACK_DS`]) dengan paling sedikit [`TIMED_NAME_MIN_VOTES`] nama berhuruf baris baru
+/// di tabel dan sisi yang sama. Peluang angka bukan nama lolos ≈ 5/32768 per token, setara bukti jendela K29; pasangan
+/// tetap wajib berhuruf di sisi lain (dua angka tidak pernah dipasangkan). Gladi resik G4 `20261212T173313Z`: oracle
+/// `tabActivity Log` bernama `3902533522` membuat nomor `<Hn>` bergeser di segmen sebelum `write/naming/series_default`.
+fn timed_digit_names(fresh: &[DumpRow]) -> Vec<String> {
+    let period = crate::normalize::TS_PREFIX_PERIOD;
+    let delta = |row: &DumpRow| -> Option<(String, i64)> {
+        let Some(Value::String(name)) = row.values.get("name") else {
+            return None;
+        };
+        let Some(Value::String(creation)) = row.values.get("creation") else {
+            return None;
+        };
+        let p = crate::normalize::name_ts_prefix(name)?;
+        Some((
+            name.clone(),
+            (p - creation_ds(creation)?).rem_euclid(period),
+        ))
+    };
+    let votes: Vec<i64> = fresh
+        .iter()
+        .filter_map(delta)
+        .filter(|(n, _)| crate::normalize::is_hash_like(n))
+        .map(|(_, d)| d)
+        .collect();
+    let near = |a: i64, b: i64| {
+        let x = (a - b).rem_euclid(period);
+        x.min(period - x) <= TIMED_NAME_SLACK_DS
+    };
+    fresh
+        .iter()
+        .filter_map(delta)
+        .filter(|(n, d)| {
+            n.bytes().all(|c| c.is_ascii_digit())
+                && votes.iter().filter(|v| near(**v, *d)).count() >= TIMED_NAME_MIN_VOTES
+        })
+        .map(|(n, _)| n)
+        .collect()
 }
 
 /// Isi satu tabel dbdiff penuh kedua sisi: aturan `cfg` (termasuk [`TableRule::full`]), lalu token berpasangan dan cek
@@ -1770,6 +1877,100 @@ tables:
             "{ea:?} {eb:?}"
         );
         assert!(!ea.contains("1765400000") && !eb.contains("1765400001"));
+    }
+
+    /// Nama `make_autoname("hash")` untuk baris ber-`creation` `c` (jam dinding zona situs, `offset_ds` dari UTC):
+    /// awalan waktu dari epoch seperti `_get_timestamp_prefix`, lalu `rest` (7 karakter).
+    fn hash_name_at(c: &str, offset_ds: i64, rest: &str) -> String {
+        const B32: &[u8] = b"0123456789abcdefghijklmnopqrstuv";
+        let v = (creation_ds(c).unwrap() - offset_ds).rem_euclid(32_768);
+        let mut n: String = [v >> 10, (v >> 5) & 31, v & 31]
+            .iter()
+            .map(|&i| char::from(B32[usize::try_from(i).unwrap()]))
+            .collect();
+        n.push_str(rest);
+        n
+    }
+
+    /// Gladi resik G4 (`20261212T173313Z`): nama hash oracle seluruhnya angka (`tabActivity Log` `3902533522`) di dbdiff
+    /// penuh dipasangkan bila awalan waktunya cocok dengan `creation` barisnya seperti nama berhuruf di tabel yang sama
+    /// (Asia/Jakarta, UTC+7); tanpa bukti itu nomor `<Hn>` sesudahnya bergeser.
+    #[test]
+    fn full_dbdiff_timed_digit_hash_name() {
+        let jkt = 7 * 36_000;
+        assert_eq!(creation_ds("1970-01-01 00:00:01.25"), Some(12));
+        assert_eq!(
+            creation_ds("2026-12-12 17:40:01"),
+            creation_ds("2026-12-12 17:40:01.0")
+        );
+        assert_eq!(creation_ds("bukan tanggal"), None);
+        // Detik pertama sesudah 17:40 yang awalan waktunya seluruhnya angka.
+        let digit_c = (0..3_600)
+            .map(|i| format!("2026-12-12 17:{:02}:{:02}.100000", 40 + i / 60 % 20, i % 60))
+            .find(|c| hash_name_at(c, jkt, "").bytes().all(|b| b.is_ascii_digit()))
+            .unwrap();
+        let al = |name: &str, c: &str| {
+            row(&[
+                ("name", Some(name)),
+                ("creation", Some(c)),
+                ("subject", Some("login")),
+            ])
+        };
+        let times = [
+            "2026-12-12 17:39:01.100000",
+            "2026-12-12 17:39:02.200000",
+            "2026-12-12 17:39:03.300000",
+        ];
+        let mk = |rests: [&str; 3], last: &str| {
+            let mut v: Vec<DumpRow> = times
+                .iter()
+                .zip(rests)
+                .map(|(c, r)| al(&hash_name_at(c, jkt, r), c))
+                .collect();
+            v.push(al(last, &digit_c));
+            v
+        };
+        let oracle_digit = hash_name_at(&digit_c, jkt, "2533522");
+        assert!(
+            oracle_digit.bytes().all(|b| b.is_ascii_digit()),
+            "{oracle_digit}"
+        );
+        let a = mk(["k1m2n3p", "q4r5s6t", "u7v8a9b"], &oracle_digit);
+        let b = mk(
+            ["c1d2e3f", "g4h5i6j", "k7l8m9n"],
+            &hash_name_at(&digit_c, jkt, "abcdefg"),
+        );
+        let [ea, _] = full_timed_digit_evidence(&[[a.as_slice(), b.as_slice()]]);
+        assert!(ea.contains(&oracle_digit), "{ea:?}");
+        // Bukti huruf tidak berubah: angka tidak masuk full_hash_evidence.
+        let [eh, _] = full_hash_evidence(&[[a.as_slice(), b.as_slice()]]);
+        assert!(!eh.contains(&oracle_digit), "{eh:?}");
+        let rep = full_run(vec![("tabActivity Log", a.clone(), b.clone())]);
+        assert!(rep.lines.is_empty(), "{:?}", rep.lines);
+
+        // Awalan tidak cocok dengan creation: tetap literal dan berbeda.
+        let off = format!(
+            "{}2533522",
+            if oracle_digit.starts_with('0') {
+                "999"
+            } else {
+                "000"
+            }
+        );
+        let a2 = mk(["k1m2n3p", "q4r5s6t", "u7v8a9b"], &off);
+        let [ea, _] = full_timed_digit_evidence(&[[a2.as_slice(), b.as_slice()]]);
+        assert!(!ea.contains(&off), "{ea:?}");
+        assert!(
+            !full_run(vec![("tabActivity Log", a2, b.clone())])
+                .lines
+                .is_empty()
+        );
+
+        // Kurang dari tiga nama berhuruf sebagai pembanding: bukan bukti.
+        let a3: Vec<DumpRow> = a.iter().skip(1).cloned().collect();
+        let b3: Vec<DumpRow> = b.iter().skip(1).cloned().collect();
+        let [ea, _] = full_timed_digit_evidence(&[[a3.as_slice(), b3.as_slice()]]);
+        assert!(!ea.contains(&oracle_digit), "{ea:?}");
     }
 
     /// Bukti hanya dari kolom nama baris baru, dikurangi token literal sisi lain.

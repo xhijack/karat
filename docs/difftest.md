@@ -416,6 +416,12 @@ Tiga tahap, sama untuk respons dan dump tabel:
         `tabComment.subject` (`delete_doc.py: insert_feed`), apa pun urutan tabelnya. Fieldname skema (`references`,
         `parameters`), `tabSingles.field`, dan `defkey` tidak pernah menjadi bukti; angka 10 digit tetap literal.
         Uji negatif: `dbdiff.rs` `full_dbdiff_*` dan `full_hash_evidence_narrows_to_fresh_name_columns`.
+        Nama hash seluruhnya angka di kolom `name` baris baru (gladi resik G4, oracle `tabActivity Log` `3902533522`)
+        menjadi bukti bila awalan waktunya dikurangi `creation` baris itu (jam dinding zona situs) cocok ±2 desidetik
+        dengan selisih yang sama dari paling sedikit tiga nama berhuruf baris baru di tabel dan sisi yang sama
+        (`dbdiff.rs: timed_digit_names`, `full_timed_digit_evidence`; peluang angka bukan nama lolos ≈ 5/32768 per
+        token, setara bukti jendela butir 4). Dua angka tetap tidak dipasangkan. Uji:
+        `full_dbdiff_timed_digit_hash_name` (awalan tidak cocok dan pembanding kurang dari tiga tetap literal).
      7. Nama File (`core/doctype/file/file.py: File.autoname` = `frappe.generate_hash(length=10)`, 10 hex acak tanpa
         awalan waktu, seluruhnya angka ±0,9% per File; flake G2, review G2 E-1, gladi resik G4): nilai utuh key `name`
         objek File (`doctype` File atau key `file_url`/`file_name` sejajar, termasuk baris dbdiff `tabFile`) dan key
