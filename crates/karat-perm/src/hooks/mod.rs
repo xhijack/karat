@@ -27,8 +27,8 @@
 pub mod comment;
 pub mod core;
 pub mod desk;
-pub mod misc;
 pub mod file;
+pub mod misc;
 
 use crate::{cache, sql};
 use karat_core::{Ctx, Document, FrappeResult, Value};
