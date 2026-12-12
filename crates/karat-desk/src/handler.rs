@@ -241,6 +241,8 @@ fn run_doc_method_v1<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodRe
             let stored = is_stored(ctx, &st).await?;
             check_doc_permission(ctx, &st, stored, "read").await?;
             check_if_latest(ctx, &mut st).await?;
+            // K32 L1b-1 (S15 R1): kedalaman `doc.run_method` -> `Document.hook` -> `submit` (oracle 483/483).
+            st.email_frames = karat_doc::validators::EmailFrames::RunDocMethod;
             st
         };
         let method = whitelisted_method(ctx, &st, &arg(&args, "method"))?;
@@ -306,6 +308,8 @@ fn run_doc_method_v2_bound<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Me
         }
         check_doc_permission(ctx, &st, stored, ptype).await?;
         check_if_latest(ctx, &mut st).await?;
+        // K32 L1b-1 (S15 R1): `api/v2.py:run_doc_method` (oracle 484/484).
+        st.email_frames = karat_doc::validators::EmailFrames::RunDocMethodV2;
         let method = whitelisted_method(ctx, &st, &arg(&args, "method"))?;
         let new_kwargs = v2_newargs(&kwargs)?;
         let result = ops::run_method_on(ctx, &mut st, &method, new_kwargs).await?;
