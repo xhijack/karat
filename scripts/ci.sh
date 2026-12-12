@@ -280,7 +280,10 @@ difftest_history() {
   history_line difftest:5xx "$h5"
 }
 stage_e2e-karat() {
-  local rc=0 rep=target/e2e-karat/m4-report.txt
+  # Ringkasan dari direktori log yang dipakai e2e-karat.sh, dan dihapus dulu supaya keluar dini tidak membaca laporan
+  # run lama (review G1 B-7; diuji scripts/ci-e2e-report-test.sh).
+  local rc=0 rep="${E2E_KARAT_LOG_DIR:-target/e2e-karat}/m4-report.txt"
+  rm -f "$rep"
   ensure_karat_redis
   E2E_SUBMITTABLE="KT Submittable" scripts/e2e-karat.sh || rc=$?
   # M4-D3: spec @M4 mode laporan dan H9 di bawah gerbang M4 (ringkasan ditulis e2e-karat.sh/run-tagged.sh).

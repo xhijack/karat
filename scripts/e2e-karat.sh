@@ -37,6 +37,13 @@ sites="${E2E_KARAT_SITES_DIR:-var/sites}"
 milestone="${KARAT_MILESTONE:-M3}"
 mnum="${milestone#M}"
 [[ "$mnum" =~ ^[0-9]+$ ]] || mnum=0
+# Ringkasan lama dihapus sebelum titik keluar mana pun (review G1 B-7): scripts/ci.sh membaca berkas ini sesudah
+# skrip selesai, jadi keluar dini tidak boleh meninggalkan laporan run sebelumnya.
+logdir="${E2E_KARAT_LOG_DIR:-target/e2e-karat}"
+mkdir -p "$logdir"
+# Absolut: run-tagged.sh berjalan di e2e/.
+report="$(cd "$logdir" && pwd)/m4-report.txt"
+rm -f "$report"
 
 [ "$port" != "$port_b" ] || { echo "E2E_KARAT_PORT dan E2E_KARAT_PORT_B harus berbeda ($port)" >&2; exit 2; }
 oracle_running || { echo "MariaDB oracle belum jalan: make oracle-up" >&2; exit 2; }
@@ -56,13 +63,8 @@ for p in "$port" "$port_b"; do
 done
 build_karat
 make -s e2e/node_modules
-logdir="${E2E_KARAT_LOG_DIR:-target/e2e-karat}"
-mkdir -p "$logdir"
 log_a="$logdir/karat-serve.log"
 log_b="$logdir/karat-serve-b.log"
-# Absolut: run-tagged.sh berjalan di e2e/.
-report="$(cd "$logdir" && pwd)/m4-report.txt"
-rm -f "$report"
 
 pid_a=
 pid_b=
