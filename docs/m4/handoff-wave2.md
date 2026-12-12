@@ -46,7 +46,8 @@ Semua lewat `scripts/commit-own.sh -s G2` (baris `G2 *` di `owners.tsv`).
 | `c3e1f1c` | Status review G1 B-9/D-3/A-5 di `review-g1.md` |
 | (commit ini) | `docs/m4/handoff-wave2.md` |
 
-COMMIT_LANJUT
+Sesudah draf handoff: `b1f32ec` (K-G2-2: `www-user-limited.spec.ts` menutup sesi login kedua di `afterEach`;
+temuan gerbang flake, bagian 3.3).
 
 ## 3. Jendela G2 (`G2-wave2`)
 
@@ -81,11 +82,51 @@ GERBANG_FLAKE
 
 ### 3.4 Kerangka berjalan (langkah 2d)
 
-KERANGKA
+`desk-user-limited` langkah a–d (`desk-user-limited.spec.ts:60` "a-d: boot, awesomebar, sidebar, route tanpa izin")
+dengan `TARGET=karat` dalam mode laporan: **lulus** di tahap `e2e-karat` CI `20261212T061211Z` (`e2e-karat:m4 laporan 8
+lulus 2 gagal`) dan 3/3 di gerbang flake Karat (bagian 3.3). Langkah e–h gagal karena `upload_file` user_limited
+dijawab 501 (`NotImplementedError: Karat M1: hook has_permission frappe.core.doctype.file.file.has_permission`,
+S-PERM-01 bagian File), pemilik **S11**.
 
 ### 3.5 CI penuh (langkah 2e)
 
-CI_FULL
+**Lulus pada percobaan pertama** (aturan ulang K-G1-4 tidak dipakai): `KARAT_MILESTONE=M3 scripts/ci.sh full` untuk
+`23909e3` di dalam jendela, stempel `20261212T061211Z`, "ci: LULUS untuk 23909e3". Baris `target/ci/history.tsv`:
+
+| Tahap | Hasil | Durasi |
+| --- | --- | --- |
+| `oracle` | ok | 9 dtk |
+| `rust` | ok | 125 dtk |
+| `audit` | ok | 3 dtk |
+| `e2e-oracle` | ok (15 tes) | 128 dtk |
+| `difftest:self-check` | ok (471 skenario lulus) | 674 dtk |
+| `difftest:oracle-vs-karat` | ok (462 lulus, 0 gagal bergerbang, 9 gagal di luar milestone gerbang; dbdiff penuh 337 tabel beda 0; 11 segmen sebelum reset LULUS) | 954 dtk |
+| `difftest:roundtrip` | ok | 16 dtk |
+| `difftest:m4` | laporan 88/97 lulus | – |
+| `difftest:d4-log` | laporan 30 baris | – |
+| `difftest:5xx` | 501=30, khusus-karat=0, tiruan-oracle=447 | – |
+| `difftest:oracle-final` | ok | 33 dtk |
+| `difftest` | ok | 1.677 dtk |
+| `e2e-karat:m4` | laporan 8 lulus 2 gagal | – |
+| `e2e-karat:h9` | laporan 1 isu (2 baris `Karat M1:` hook `has_permission` File) | – |
+| `e2e-karat` | ok | 133 dtk |
+
+Sembilan skenario yang gagal di luar milestone gerbang (laporan, pemilik):
+
+| Skenario | Milestone | Sebab | Pemilik |
+| --- | --- | --- | --- |
+| `desk/attach_sidebar` (langkah 4–7) | M4 | `upload_file` user_limited 501, hook `has_permission` File belum terdaftar (S-PERM-01) | S11 |
+| `desk/limited/upload_attach` (4–11) | M4 | sama | S11 |
+| `write/file/upload_limited_private` (2–12) | M4 | sama | S11 |
+| `read/fields/edge_keywords_irregular` | M4 | sisa S-QUERY-03 (W14) | S9 |
+| `read/reportview/doctype_non_str` | M4 | sisa S-QUERY-03 (W14) | S9 |
+| `read/reportview/update_non_str_keys` | M4 | sisa S-QUERY-03 (W14) | S9 |
+| `read/filter_shape/between_non_ascii` | M5 | S-QUERY-05/S-DOC-15 (`dateutil`) | M5 |
+| `read/perm/if_owner_shared` langkah 3 | M5 | form User (G5) | M5 |
+| `read/perm/website_shared` langkah 2 | M5 | form User (G5) | M5 |
+
+`desk/docinfo_attachment` (K-G2-1) lulus 12/12 di self-check dan oracle vs Karat; `write/api/csrf_user_desk` lulus di
+keduanya.
 
 ### 3.6 Langkah akhir M4-D4 (a) (langkah 2g)
 
@@ -95,8 +136,8 @@ AKHIR
 
 | Butir | Tindakan G2 |
 | --- | --- |
-| K-G2-1 (P1 S13) | `ControllerRegistry::status` sudah menganggap `Karat Fixtures V4` Plain sejak S10 `c25ef9f` (hunk ORCH `23fc4eb`). G2 menambah uji unit `status_modul_fixture_v4_plain` (`771ecd8`). `desk/docinfo_attachment` dan `desk/attach_sidebar`: DOCINFO_RERUN |
-| K-G2-2 | `helpers.ts:logout` sudah POST bertoken CSRF sejak G1-fix `e54a92a`. G2 (`1446ace`): status selain 200 dicetak ke stderr dan dikembalikan; `afterEach` logout di `desk-user-perm.spec.ts` dan `desk-perm-nav.spec.ts`; `desk-realtime-two.spec.ts` me-logout tiga halaman yang login di `afterAll` sebelum menutup konteks. Bukti sesi: LOGOUT_BUKTI |
+| K-G2-1 (P1 S13) | `ControllerRegistry::status` sudah menganggap `Karat Fixtures V4` Plain sejak S10 `c25ef9f` (hunk ORCH `23fc4eb`). G2 menambah uji unit `status_modul_fixture_v4_plain` (`771ecd8`). `desk/docinfo_attachment` dan `desk/attach_sidebar`: `desk/docinfo_attachment` kini lulus 12/12 oracle vs Karat (CI `20261212T061211Z`); `desk/attach_sidebar` lulus self-check, langkah 4–7 masih gagal terhadap Karat karena `upload_file` user_limited menunggu hook izin File **S11** (bukan lagi S10) |
+| K-G2-2 | `helpers.ts:logout` sudah POST bertoken CSRF sejak G1-fix `e54a92a`. G2 (`1446ace`): status selain 200 dicetak ke stderr dan dikembalikan; `afterEach` logout di `desk-user-perm.spec.ts` dan `desk-perm-nav.spec.ts`; `desk-realtime-two.spec.ts` me-logout tiga halaman yang login di `afterAll` sebelum menutup konteks. Bukti sesi: oracle baru dipulihkan (0 baris `tabSessions`), `--grep @M4 --repeat-each=3` di project `www` dan `desk` (30 lulus) menyisakan tepat 3 baris `user_limited`, satu per ulangan; sumbernya `www-user-limited.spec.ts` (berakhir dalam sesi login kedua). Diperbaiki `b1f32ec` (`afterEach` logout); ulangan spec itu 3× tidak menambah baris. Spec desk @M4 tidak meninggalkan sesi Administrator, user_perm, user_perm2, maupun user_limited |
 | K-G2-3 | `karat-env.sh` langkah 1b (`0b56e71`) menyalin hanya path `node_modules` yang dirujuk `frappe/public/**` (ace-builds `src-min-noconflict` dan `src-noconflict`, frappe-gantt `dist`, html5-qrcode, js-sha256, photoswipe css, qz-tray; ±30 MB) ke `var/assets/frappe/node_modules`, dengan penanda `var/assets/.node_modules`. Uji drift daftar izin dan DEV-39 (paket lain 404) tetap milik **S11** |
 | K-G2-4 | DEV-41 (`get_user_info` tanpa header tidak menyentuh Redis) di `docs/deviations.md` dan tabel alokasi |
 | K-G2-5 | Tabel ADR 0003: baris S-BOOT-27..30 baru, S-BOOT-22 berstatus dihapus/dipecah, guard S-BOOT-14/16 per key |
@@ -222,7 +263,35 @@ selesai) dan S8 terhadap batas bawah. Tidak perlu ADR. Proyeksi: sisa gelombang 
 
 ## 7. Proyeksi waktu CI (langkah 2f)
 
-PROYEKSI
+Durasi run CI penuh (jumlah tahap di `target/ci/history.tsv`, tanpa jeda antartahap):
+
+| Run | HEAD | oracle | rust | audit | e2e-oracle | difftest (self-check + oracle vs Karat) | e2e-karat | Total |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| G1 `20261211T134747Z` | `060f712` | 8 | 104 | 3 | 94 | 1.356 (512 + 795) | 195 | **1.760 dtk (29,3 menit)** |
+| G2 `20261212T061211Z` | `23909e3` | 9 | 125 | 3 | 128 | 1.677 (674 + 954) | 133 | **2.075 dtk (34,6 menit)** |
+
+Kenaikan +315 dtk hampir seluruhnya di `difftest` (+321 dtk). Waktu skenario per direktori (self-check + oracle vs
+Karat, "Durasi per direktori"): skenario baru gelombang 2 memakan ±510 dtk, terbesar `desk/realtime` 256 dtk untuk 10
+skenario (±12,8 dtk per skenario per sisi: jeda subscribe `sio.rs:DEFAULT_SUBSCRIBE_GAP_MS` 400 ms dan jendela tenang
+`DEFAULT_QUIET_MS` 500 ms per langkah), `desk/limited` 84 dtk (5), `write/file` 75 dtk (15), `write/desk` 40 dtk (4),
+dan `write/linked` 39 dtk (4).
+
+Proyeksi gelombang 3 (plan bagian 8: S9 ±15, S11 ±5, S14 1–3, S15 ±17, S16 2, S17 2 skenario; spec S16): `difftest`
++250–400 dtk (rata-rata gelombang 2 ±5 dtk per skenario per run untuk skenario tulis, lebih untuk realtime/progress
+S9), `e2e-oracle` dan `e2e-karat` masing-masing +30–60 dtk, `rust` +15–30 dtk. **Proyeksi G3/G4: ±2.350–2.600 dtk
+(±39–43 menit), di atas anggaran 35 menit (G9, M4-D3).**
+
+Usulan untuk ORCH (M4-D3 memberi keputusan ke orchestrator bila proyeksi G2 > 35 menit):
+
+1. **Ya, jalankan `e2e-karat` (DB `karat_dev`, port 8021/8023) paralel dengan `difftest` (`karat_difftest`, port
+   8022).** Hemat ±130–200 dtk. `e2e-karat` tidak menyentuh oracle; satu-satunya sumber bersama adalah CPU dan
+   MariaDB (pool Karat 16 + `difftest` 8). Risiko: beban CPU menambah jitter langkah realtime; perlu satu run
+   pembanding di G3.
+2. Sendiri saja belum cukup (±36–40 menit). Tambahan yang tidak melonggarkan perbandingan: langkah realtime yang
+   memakai `require` boleh berhenti menunggu begitu semua event wajib tiba (bukan jendela tenang penuh), dan jeda
+   subscribe diukur ulang (H4, pemilik harness/S15). Potensi ±100–150 dtk dari `desk/realtime` dan
+   `desk/limited/realtime_*`.
+3. `e2e-oracle` dan kedua putaran `difftest` tidak bisa paralel satu sama lain (semuanya menulis/memulihkan oracle).
 
 ## 8. Isu terbuka
 
