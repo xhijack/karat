@@ -7,9 +7,13 @@
 # - Dock, Custom Sidebar: hanya layer milik user (`tabDock`.`user` = user).
 # - Dashboard: modul app user atau module kosong; Dashboard Settings: name = user.
 # - Dashboard Chart: chart Count/Group By atas DocType ber-read (Notifications By Type).
-# - Number Card: bug upstream ditiru: pypika `isin([])` menulis `report_name IN ()` untuk user tanpa report
-#   (docs/m4/boot.md bagian 6 butir 10), MariaDB menolak 1064 ProgrammingError. Teks `near '...'` memuat urutan
-#   set Python yang tidak stabil (DEV-23); bentuk error tetap dibandingkan.
+# - Number Card: kartu Document Type ber-read, atau kartu Report yang report_name-nya diizinkan
+#   (number_card.py:get_permission_query_conditions -> get_allowed_report_names). Semua user uji fixture v4 memegang
+#   KT User dan kt4-report-norole tanpa Has Role tetap diizinkan (desk_views.py:_build_user_pages_or_reports, cabang
+#   rows_with_no_roles), jadi daftar report tidak pernah kosong dan langkah Number Card di sini 200 biasa. Cabang bug
+#   upstream `report_name IN ()` (pypika `isin([])`, MariaDB 1064; docs/m4/boot.md bagian 6 butir 10) hanya bisa
+#   dicapai dengan menonaktifkan semua report, jadi diuji DB ber-rollback crates/karat-perm/tests/perm_db.rs
+#   (review G1 A-3/D-1), bukan di sini.
 name: read/perm/desk_doctypes_list
 milestone: M4
 headers:
@@ -61,22 +65,20 @@ steps:
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
     expect_same: [status, raw]
 
-  - name: REST Number Card user_limited 1064
+  - name: REST Number Card user_limited
     request:
       method: GET
       path: /api/resource/Number Card
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
-    expect_same: [error_shape, body]
-    deviation: DEV-23
+    expect_same: [status, raw]
 
-  - name: REST Number Card dengan filter tetap 1064
+  - name: REST Number Card dengan filter tetap
     request:
       method: GET
       path: /api/resource/Number Card
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
       query: { filters: '[["type", "=", "Document Type"]]' }
-    expect_same: [error_shape, body]
-    deviation: DEV-23
+    expect_same: [status, raw]
 
   - name: client.get_list Workspace user_perm
     request:
@@ -102,14 +104,13 @@ steps:
       query: { doctype: Dock, fields: '["name", "user"]' }
     expect_same: [status, raw]
 
-  - name: client.get_list Number Card user_perm 1064
+  - name: client.get_list Number Card user_perm
     request:
       method: GET
       path: /api/method/frappe.client.get_list
       headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
       query: { doctype: Number Card }
-    expect_same: [error_shape, body]
-    deviation: DEV-23
+    expect_same: [status, raw]
 
   - name: reportview.get Workspace user_perm
     request:
@@ -143,11 +144,10 @@ steps:
       query: { doctype: Dashboard, fields: '["name", "module"]' }
     expect_same: [status, raw]
 
-  - name: reportview.get Number Card user_perm 1064
+  - name: reportview.get Number Card user_perm
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
       headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
       query: { doctype: Number Card, fields: '["name"]' }
-    expect_same: [error_shape, body]
-    deviation: DEV-23
+    expect_same: [status, raw]

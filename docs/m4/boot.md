@@ -825,7 +825,10 @@ Semua lewat app `karat_fixtures`; agen riset tidak menulis Workspace/Sidebar/Doc
 10. **Bug PQC Number Card** [O]. `report_name IN ()` dengan `allowed_reports` kosong menghasilkan 500
     `ProgrammingError` 1064. Pesannya memuat potongan SQL setelah titik error, sekitar 80 karakter dari MariaDB.
     Tiruan yang setia: kirim SQL dengan bentuk sama ke MariaDB (nilai di-escape, D-6 aman karena bukan teks klien),
-    seperti tiruan 1054 M2-D8. Alternatifnya DEV, tetapi pesannya terlihat.
+    seperti tiruan 1054 M2-D8. Alternatifnya DEV, tetapi pesannya terlihat. *Koreksi review G1 A-3/D-1:
+    diamati di fixture v3. Sejak fixture v4 daftar report semua user uji tidak pernah kosong (`kt4-report-limited`
+    ber-Has Role KT User, `kt4-report-norole` tanpa Has Role diizinkan), jadi jalur HTTP menjawab 200; cabang `IN ()`
+    diuji `crates/karat-perm/tests/perm_db.rs: number_card_tanpa_report_diizinkan_1064`.*
 11. **Route yang error di oracle sendiri** [O]: `/desk/users` dan `/desk/karat-fixtures` sebagai `user_limited` (403
     getpage), dan `/desk/karat-fixtures` sebagai Administrator (404). E2E "nol error console" harus menghindari route
     ini, atau memperlakukannya sebagai paritas.

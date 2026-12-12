@@ -93,7 +93,7 @@ Rekam ulang korpus (hanya membaca oracle, memegang kunci bersama `oracle_lock_sh
 
 | Skenario | Langkah | Hasil terhadap Karat pribadi |
 | --- | --- | --- |
-| `read/perm/desk_doctypes_{list,count,doc,admin}` | 45 | lulus (5 langkah DEV-23 Number Card 1064) |
+| `read/perm/desk_doctypes_{list,count,doc,admin}` | 45 | lulus (5 langkah Number Card kini 200 biasa tanpa DEV-23, koreksi review G1 A-3/D-1: daftar report fixture v4 tidak pernah kosong; cabang `IN ()` 1064 diuji `perm_db.rs: number_card_tanpa_report_diizinkan_1064`) |
 | `desk/desktop_page_{admin,limited,perm,errors}`, `desk/desktop_installed_apps` | 32 | lulus |
 | `desk/getpage_desktop_users` (Administrator, user_limited, user_perm GET/POST, Guest 403) | 5 | lulus (render Jinja nyata) |
 | `desk/getpage_workspace_routes` (users, karat-fixtures, build: 404 Administrator, 403 user terbatas) | 6 | lulus |

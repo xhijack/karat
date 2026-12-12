@@ -981,3 +981,79 @@ async fn nama_falsy_dan_single_nama_bebas() {
         .unwrap();
     assert!(!got, "user_perm KT Owned \"\" write");
 }
+
+/// Cabang bug upstream `report_name IN ()` PQC Number Card (review G1 A-3/D-1; `number_card.py:
+/// get_permission_query_conditions`, pypika `isin([])`). Di fixture v4 daftar report user_limited tidak pernah
+/// kosong (`kt4-report-limited` ber-Has Role KT User, `kt4-report-norole` tanpa Has Role tetap diizinkan lewat
+/// `desk_views.py: DeskViews._build_user_pages_or_reports` cabang `rows_with_no_roles`), jadi skenario
+/// `read/perm/desk_doctypes_*` menjawab 200. Cabang `IN ()` hanya tercapai bila semua report nonaktif
+/// (`exclude_disabled_reports`), dan menghapus Has Role tidak cukup.
+///
+/// Golden oracle (bench console, `UPDATE tabReport SET disabled=1 WHERE name LIKE 'kt4-report%'` lalu
+/// `frappe.db.rollback()`, 12 Desember 2026): `DeskViews.get_allowed_report_names` = `[]`, PQC diawali
+/// `` ((`type`='Report' AND `report_name` IN ()) OR (`type`='Custom' AND `document_type` IN ( ``, dan
+/// `frappe.get_list("Number Card")` sebagai user_limited melempar `MySQLdb.ProgrammingError` args[0] 1064 dengan
+/// pesan `You have an error in your SQL syntax; ... near ')) OR (`type`='Custom' AND `document_type` IN ('KT UUID',
+/// ...` (sisa teks `near` memuat urutan set Python). Karat: kelas, kode, dan pesan sampai awal teks `near` sama;
+/// teks SQL sesudahnya memuat placeholder bind (`` `type` = ? ``), Tier B DEV-23. Update hanya di transaksi ctx,
+/// tidak di-commit.
+#[tokio::test]
+async fn number_card_tanpa_report_diizinkan_1064() {
+    use karat_db::query::{DatabaseQuery, ExecuteArgs};
+    let Some(env) = Env::new().await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let mut c = env.ctx("user_limited@example.com").await;
+    karat_db::sql(
+        &mut c.db,
+        "UPDATE `tabReport` SET `disabled` = 1 WHERE `name` LIKE 'kt4-report%'",
+        &[],
+    )
+    .await
+    .unwrap();
+    karat_perm::cache::clear(&mut c);
+    let args = ExecuteArgs::new().set("fields", json!(["name"]));
+    let result = {
+        let mut penv = karat_perm::PermEnv::new(&mut c, None);
+        DatabaseQuery {
+            doctype: "Number Card",
+        }
+        .execute_dicts(&mut penv, &args)
+        .await
+    };
+    let e =
+        karat_core::FrappeError::from(result.expect_err("report_name IN () harus ditolak MariaDB"));
+    assert_eq!(e.exc, karat_core::ExcType::ProgrammingError, "{e:?}");
+    // Bentuk pesan sama dengan oracle sampai awal teks `near`; sisanya teks SQL yang dirender berbeda (oracle: nilai
+    // literal pypika + mogrify, Karat: placeholder bind `?` dan kurung WHERE tambahan), Tier B DEV-23.
+    assert!(
+        e.message.starts_with(
+            "(1064, \"You have an error in your SQL syntax; check the manual that corresponds to your MariaDB \
+             server version for the right syntax to use near '"
+        ),
+        "{}",
+        e.message
+    );
+    assert!(
+        e.message.contains("`report_name`") || e.message.contains("OR (`type`"),
+        "{}",
+        e.message
+    );
+    // Kendali: tanpa update (transaksi baru), daftar report tidak kosong dan list berhasil.
+    let mut c = env.ctx("user_limited@example.com").await;
+    let rows = {
+        let mut penv = karat_perm::PermEnv::new(&mut c, None);
+        DatabaseQuery {
+            doctype: "Number Card",
+        }
+        .execute_dicts(&mut penv, &args)
+        .await
+        .unwrap()
+    };
+    let names: Vec<&str> = rows
+        .iter()
+        .filter_map(|r| r.get("name").and_then(Value::as_str))
+        .collect();
+    assert_eq!(names, ["kt4-card-simple"]);
+}

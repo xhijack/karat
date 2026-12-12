@@ -42,7 +42,9 @@ Dokumen ini melengkapi `docs/m4/boot.md` dan `docs/m4/www.md` (ditulis paralel).
    terjadi di Karat. 5xx yang meniru oracle didaftar di laporan Gate 2. Perlu keputusan user (Q-A1).
 4. **Bug upstream yang memberi 5xx di jalur user terbatas** [O]: `GET /api/resource/Number Card` sebagai `user_limited`
    menjawab 500 `ProgrammingError` 1064 (PQC Number Card merender `IN ()`). E2E user terbatas tidak boleh menyentuh
-   jalur ini. Skenario yang menirunya ditempatkan di `read/`, bukan `desk/` (lihat bagian 6).
+   jalur ini. Skenario yang menirunya ditempatkan di `read/`, bukan `desk/` (lihat bagian 6). *Koreksi review G1
+   A-3/D-1: berlaku di fixture v3; sejak fixture v4 jalur ini 200 untuk semua user uji, dan cabang `IN ()` diuji DB
+   (`perm_db.rs: number_card_tanpa_report_diizinkan_1064`).*
 5. **Fixture v3 cukup untuk inti acceptance 1 dan 2** [O DB]:
    - KT User punya `create`/`submit`/`cancel`/`delete` atas KT Submittable.
    - Role `All` punya `create`/`write`/`delete` atas File.

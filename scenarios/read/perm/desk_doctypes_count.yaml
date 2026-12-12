@@ -1,6 +1,7 @@
 # reportview.get_count atas tujuh DocType navigasi Desk sebagai user_limited (token API): PQC lewat jalur count
-# (desk/reportview.py:get_count -> frappe.get_list(..., fields=["count(*)"])), S5a N1. Number Card 1064
-# (`report_name IN ()`, bug upstream ditiru; teks `near` DEV-23).
+# (desk/reportview.py:get_count -> frappe.get_list(..., fields=["count(*)"])), S5a N1. Number Card 200 biasa: daftar
+# report user_limited tidak pernah kosong di fixture v4; cabang `report_name IN ()` (1064) diuji DB ber-rollback
+# crates/karat-perm/tests/perm_db.rs (review G1 A-3/D-1).
 name: read/perm/desk_doctypes_count
 milestone: M4
 headers:
@@ -64,11 +65,10 @@ steps:
       query: { doctype: Dashboard Settings }
     expect_same: [status, raw]
 
-  - name: get_count Number Card 1064
+  - name: get_count Number Card
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
       query: { doctype: Number Card }
-    expect_same: [error_shape, body]
-    deviation: DEV-23
+    expect_same: [status, raw]

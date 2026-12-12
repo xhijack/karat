@@ -19,11 +19,15 @@
 //! namespace (`` `type` ``, `` `report_name` ``).
 //!
 //! Bug upstream yang ditiru (docs/m4/boot.md bagian 6 butir 10): `isin([])` pypika menulis `IN ()`, yang ditolak
-//! parser MariaDB dengan 1064 `ProgrammingError`. PQC Number Card untuk user tanpa report yang diizinkan (semua
-//! user uji selain Administrator) menghasilkan `` `report_name` IN () ``, jadi `GET /api/resource/Number Card`
-//! oracle 500. Karat mengirim teks `IN ()` yang sama ke MariaDB (teks statis tanpa nilai klien, D-6 aman), sehingga
-//! status, kelas, dan bentuk error sama; teks `near '...'` mengikuti DEV-23. Daftar kosong di PQC Dashboard Chart
-//! upstream menjadi literal `False` (bukan `IN ()`), dan itu juga ditiru.
+//! parser MariaDB dengan 1064 `ProgrammingError`. PQC Number Card untuk user tanpa report yang diizinkan
+//! menghasilkan `` `report_name` IN () ``, jadi `GET /api/resource/Number Card` oracle 500. Di fixture v4 cabang ini
+//! tidak tercapai lewat HTTP: semua user uji memegang KT User, dan `kt4-report-norole` tanpa Has Role tetap diizinkan
+//! (`desk_views.py: DeskViews._build_user_pages_or_reports`, cabang `rows_with_no_roles`), sehingga skenario
+//! `read/perm/desk_doctypes_*` menjawab 200 (review G1 A-3/D-1). Cabang `IN ()` diuji `tests/perm_db.rs:
+//! number_card_tanpa_report_diizinkan_1064` (semua report dinonaktifkan di transaksi yang di-rollback; golden bench
+//! console oracle). Karat mengirim teks `IN ()` yang sama ke MariaDB (teks statis tanpa nilai klien, D-6 aman),
+//! sehingga kelas, kode, dan pesan sampai awal teks `near '...'` sama; sisa teks `near` mengikuti DEV-23. Daftar
+//! kosong di PQC Dashboard Chart upstream menjadi literal `False` (bukan `IN ()`), dan itu juga ditiru.
 
 use super::{col, text};
 use crate::query::PermEnv;
