@@ -23,6 +23,7 @@ steps:
       query:
         doctype: KT Validate
         fields: '["name","titled","kt_simple"]'
+        filters: '[["name","like","kt%-%"]]'
         with_link_titles: "1"
     expect_same: [status, body]
 
@@ -34,6 +35,7 @@ steps:
       query:
         doctype: KT Link V4
         fields: '["name","titled","link_v4"]'
+        filters: '[["name","like","kt4-%"]]'
         with_link_titles: "1"
     expect_same: [status, body]
 

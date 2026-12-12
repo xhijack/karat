@@ -15,6 +15,7 @@ steps:
       form:
         doctype: KT Link V4
         fields: '["`tabKT Link V4`.`name`","`tabKT Link V4`.`titled`","`tabKT Link V4`.`link_v4`","`tabKT Link V4`.`owner`"]'
+        filters: '[["name","like","kt4-%"]]'
         with_link_titles: "1"
     expect_same: [status, body, raw]
 
@@ -25,6 +26,7 @@ steps:
       form:
         doctype: KT Validate
         fields: '["name","titled as t","`tabKT Validate`.`kt_simple`"]'
+        filters: '[["name","like","kt%-%"]]'
         with_link_titles: "1"
     expect_same: [status, body]
 
@@ -35,6 +37,7 @@ steps:
       form:
         doctype: KT Validate
         fields: '["`tabKT Validate`.`name`","`tabKT Validate`.`titled`","`tabKT Validate Row`.`simple`"]'
+        filters: '[["name","like","kt%-%"]]'
         with_link_titles: "1"
     expect_same: [status, body]
 
@@ -45,6 +48,7 @@ steps:
       form:
         doctype: KT Validate
         fields: '["titled",{"COUNT":"name","as":"cnt"}]'
+        filters: '[["name","like","kt%-%"]]'
         group_by: titled
         with_link_titles: "1"
     expect_same: [status, body]
@@ -79,6 +83,7 @@ steps:
       form:
         doctype: KT Validate
         fields: '["name","titled"]'
+        filters: '[["name","like","kt%-%"]]'
         with_link_titles: "0"
     expect_same: [status, body]
 

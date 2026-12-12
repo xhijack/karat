@@ -94,7 +94,7 @@ steps:
     request:
       method: GET
       path: /api/method/frappe.desk.search.search_link
-      query: { txt: "", doctype: KT Simple, filters: '{"status":"Closed","qty":[">",0]}' }
+      query: { txt: "", doctype: KT Simple, filters: '{"status":"Closed","qty":[">",0],"name":["like","kt-%"]}' }
     expect_same: [status, body, raw]
 
   - name: filters list bersarang link_filters
