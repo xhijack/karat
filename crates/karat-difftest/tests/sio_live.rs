@@ -76,7 +76,8 @@ fn json_body(resp: &HttpResponse) -> Value {
     serde_json::from_slice(&resp.body).unwrap_or(Value::Null)
 }
 
-fn step(n: &str, within_ms: u64) -> RealtimeStep {
+/// `positive`: kedua event wajib tiba (`require`); selain itu langkah negatif (`expect_none`), review G1 B-1.
+fn step(n: &str, within_ms: u64, positive: bool) -> RealtimeStep {
     RealtimeStep {
         as_user: None,
         subscribe: vec![
@@ -86,6 +87,12 @@ fn step(n: &str, within_ms: u64) -> RealtimeStep {
         expect_events: vec!["doc_update".into(), "list_update".into()],
         matches: vec![n.to_owned()],
         within_ms: Some(within_ms),
+        require: if positive {
+            vec!["doc_update".into(), "list_update".into()]
+        } else {
+            Vec::new()
+        },
+        expect_none: !positive,
     }
 }
 
@@ -148,14 +155,14 @@ async fn realtime_poll_terhadap_server_hidup() {
     // Semua langkah dikumpulkan dulu supaya dokumen tetap dihapus walau asersi gagal.
     let admin_cookie = live.jar.header();
     let put = live.request("PUT", &doc_path, Some(json!({"qty": 2})));
-    let updated = sio::run_step(&step(&n, 3_000), &live.ctx(admin_cookie.clone(), put)).await;
+    let updated = sio::run_step(&step(&n, 3_000, true), &live.ctx(admin_cookie.clone(), put)).await;
 
     // Guest: CONNECT diterima (cookie `sid=Guest`), subscribe KT Simple ditolak, jadi tidak ada event.
     let put = live.request("PUT", &doc_path, Some(json!({"qty": 3})));
-    let guest = sio::run_step(&step(&n, 1_500), &live.ctx(None, put)).await;
+    let guest = sio::run_step(&step(&n, 1_500, false), &live.ctx(None, put)).await;
 
     let del = live.request("DELETE", &doc_path, None);
-    let deleted = sio::run_step(&step(&n, 3_000), &live.ctx(admin_cookie, del)).await;
+    let deleted = sio::run_step(&step(&n, 3_000, true), &live.ctx(admin_cookie, del)).await;
     if deleted.as_ref().map_or(true, |o| o.response.status != 202) {
         // Langkah hapus gagal: pastikan dokumen uji tidak tertinggal di server.
         let again = live.call("DELETE", &doc_path, None).await;

@@ -441,6 +441,16 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
         for (dev, steps) in deviation_refs(&all) {
             println!("{dev}: {} langkah ({})", steps.len(), steps.join(", "));
         }
+        let loose = realtime_without_assertion(&all);
+        println!(
+            "realtime tanpa asersi per sisi (review G1 B-1; tambahkan `require` atau `expect_none`): {} langkah{}",
+            loose.len(),
+            if loose.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", loose.join(", "))
+            }
+        );
         println!(
             "daftar tolak counter (M4-D21 d): {} DocType; {} skenario shared sebelum M4 menyisip ke DocType \
              ber-counter (ke oracle hanya dalam pemulihan){}",
@@ -757,6 +767,24 @@ impl suite::Exec for LiveExec<'_> {
             .await
             .map_err(|e| format!("{e:#}"))
     }
+}
+
+/// Langkah `realtime` tanpa `require` dan tanpa `expect_none` (`<skenario>#<langkah>`): hanya dibandingkan antarsisi,
+/// jadi kedua sisi yang sama-sama tidak menerima event tetap lulus (review G1 B-1). Dilaporkan `--check`; pemilik
+/// skenario menambah asersi per sisi.
+fn realtime_without_assertion(all: &[Loaded]) -> Vec<String> {
+    let mut out = Vec::new();
+    for l in all {
+        for (i, st) in l.scenario.steps.iter().enumerate() {
+            if let Some(rt) = &st.realtime
+                && rt.require.is_empty()
+                && !rt.expect_none
+            {
+                out.push(format!("{}#{}", l.scenario.name, i + 1));
+            }
+        }
+    }
+    out
 }
 
 /// File skenario yang gagal dimuat: `(path relatif tanpa ekstensi, pesan)`.

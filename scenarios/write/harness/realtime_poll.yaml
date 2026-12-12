@@ -7,6 +7,8 @@
 #   `frappe.realtime.has_permission`); jeda antar-subscribe dipusatkan di `sio.rs` (`Pacing`, flake `ECONNRESET`).
 # - `match: ["${n}"]` menyaring event dokumen agen lain di oracle hidup (M4-D14); `doc_update` delete membawa
 #   `modified` lama (masker `<TSn>` sama dengan body).
+# - `require` (review G1 B-1): kedua event wajib tiba di setiap sisi, jadi `[]` vs `[]` (subscribe gagal, `match`
+#   salah, atau sisi tanpa realtime) FAIL, tidak lulus diam-diam.
 # Gagal terhadap Karat sampai realtime S12 (S-RT-01, S-DOC-09): Karat menerima CONNECT tetapi tidak mengirim event.
 name: write/harness/realtime_poll
 as: Administrator
@@ -31,6 +33,7 @@ steps:
         - [doc_subscribe, KT Simple, "${n}"]
         - [doctype_subscribe, KT Simple]
       expect_events: [doc_update, list_update]
+      require: [doc_update, list_update]
       match: ["${n}"]
       within_ms: 3000
     expect_same: [status, body.data.qty, realtime]
@@ -42,6 +45,7 @@ steps:
         - [doc_subscribe, KT Simple, "${n}"]
         - [doctype_subscribe, KT Simple]
       expect_events: [doc_update, list_update]
+      require: [doc_update, list_update]
       match: ["${n}"]
       within_ms: 3000
     expect_same: [status, body, realtime]

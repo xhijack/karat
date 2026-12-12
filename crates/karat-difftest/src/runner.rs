@@ -2056,6 +2056,8 @@ fn render_realtime(rt: &RealtimeStep, vars: &Vars) -> Result<RealtimeStep, Strin
             .map(|m| str_(m))
             .collect::<Result<_, _>>()?,
         within_ms: rt.within_ms,
+        require: rt.require.clone(),
+        expect_none: rt.expect_none,
     })
 }
 

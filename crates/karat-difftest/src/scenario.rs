@@ -196,6 +196,16 @@ pub struct RealtimeStep {
     /// [`DEFAULT_REALTIME_MS`]).
     #[serde(default)]
     pub within_ms: Option<u64>,
+    /// Nama event yang wajib tiba (lolos saringan `expect_events`/`match`) di **setiap** sisi dalam `within_ms`;
+    /// bila tidak, langkah FAIL di sisi itu, apa pun hasil perbandingan antarsisi (review G1 B-1: `[]` vs `[]`
+    /// karena subscribe gagal atau `match` salah tidak boleh lulus). Harus himpunan bagian `expect_events` bila
+    /// daftar itu diisi.
+    #[serde(default)]
+    pub require: Vec<String>,
+    /// Langkah negatif: tidak boleh ada event yang lolos saringan di sisi mana pun selama `within_ms` penuh (review G1
+    /// B-1). Tidak boleh digabung dengan `require`.
+    #[serde(default)]
+    pub expect_none: bool,
 }
 
 /// Bawaan `realtime.within_ms`.
@@ -1137,6 +1147,21 @@ fn validate_realtime(at: &str, st: &Step, defined: &HashSet<String>, errs: &mut 
             ));
         }
     }
+    let mut seen_req = HashSet::new();
+    for r in &rt.require {
+        if r.is_empty() || !seen_req.insert(r.as_str()) {
+            errs.push(format!("{at}: realtime.require: `{r}` kosong atau ganda"));
+        } else if !rt.expect_events.is_empty() && !rt.expect_events.contains(r) {
+            errs.push(format!(
+                "{at}: realtime.require: `{r}` tidak ada di expect_events (event itu tidak akan pernah dikumpulkan)"
+            ));
+        }
+    }
+    if rt.expect_none && !rt.require.is_empty() {
+        errs.push(format!(
+            "{at}: realtime: expect_none tidak boleh digabung dengan require"
+        ));
+    }
     for m in &rt.matches {
         if m.is_empty() {
             errs.push(format!("{at}: realtime.match: string kosong"));
@@ -1605,6 +1630,52 @@ steps:
         ] {
             assert!(all.contains(needle), "tidak ada `{needle}` di:\n{all}");
         }
+    }
+
+    /// Review G1 B-1: `require` himpunan bagian `expect_events`, tidak kosong/ganda, dan tidak digabung `expect_none`.
+    #[test]
+    fn realtime_require_and_expect_none_rules() {
+        let yaml = |rt: &str| {
+            format!(
+                "name: desk/rt\nmilestone: M4\nsteps:\n  - name: a\n    request: {{ method: POST, path: /x }}\n    \
+                 realtime: {rt}\n    expect_same: [status, realtime]\n"
+            )
+        };
+        let ok = errors_of(
+            "desk/rt",
+            &yaml("{ expect_events: [doc_update, list_update], require: [list_update] }"),
+            DEVS,
+        );
+        assert_eq!(ok, "");
+        assert_eq!(
+            errors_of("desk/rt", &yaml("{ expect_none: true }"), DEVS),
+            ""
+        );
+        // Tanpa expect_events: require boleh nama apa pun.
+        assert_eq!(
+            errors_of("desk/rt", &yaml("{ require: [progress] }"), DEVS),
+            ""
+        );
+        let e = errors_of(
+            "desk/rt",
+            &yaml("{ expect_events: [doc_update], require: [list_update] }"),
+            DEVS,
+        );
+        assert!(
+            e.contains("`list_update` tidak ada di expect_events"),
+            "{e}"
+        );
+        let e = errors_of("desk/rt", &yaml("{ require: [a, a] }"), DEVS);
+        assert!(e.contains("realtime.require: `a` kosong atau ganda"), "{e}");
+        let e = errors_of(
+            "desk/rt",
+            &yaml("{ require: [a], expect_none: true }"),
+            DEVS,
+        );
+        assert!(
+            e.contains("expect_none tidak boleh digabung dengan require"),
+            "{e}"
+        );
     }
 
     #[test]

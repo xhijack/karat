@@ -783,15 +783,51 @@ async fn observe(
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    let events = socket
-        .events()
+    let all = socket.events();
+    let kept: Vec<&Received> = all
         .get(start..)
         .unwrap_or_default()
         .iter()
         .filter(|e| filter.keeps(e))
-        .map(Received::to_value)
         .collect();
+    check_arrivals(step, &kept)?;
+    let events = kept.into_iter().map(Received::to_value).collect();
     Ok(RealtimeOutput { response, events })
+}
+
+/// Asersi per sisi atas event yang lolos saringan (review G1 B-1): setiap nama `require` tiba paling sedikit sekali,
+/// dan langkah `expect_none` tidak menerima apa pun. Perbandingan antarsisi (`expect_same: [realtime]`) tetap
+/// berjalan sesudahnya; asersi ini menutup kasus kedua sisi sama-sama kosong.
+pub fn check_arrivals(step: &RealtimeStep, kept: &[&Received]) -> Result<(), String> {
+    let wire = || {
+        kept.iter()
+            .map(|e| e.event.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    if step.expect_none && !kept.is_empty() {
+        return Err(format!(
+            "realtime expect_none: {} event lolos saringan dalam {} ms: [{}]",
+            kept.len(),
+            step.within().as_millis(),
+            wire()
+        ));
+    }
+    let missing: Vec<&str> = step
+        .require
+        .iter()
+        .filter(|r| !kept.iter().any(|e| &e.event == *r))
+        .map(String::as_str)
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!(
+            "realtime require: event [{}] tidak tiba dalam {} ms (diterima: [{}])",
+            missing.join(", "),
+            step.within().as_millis(),
+            wire()
+        ));
+    }
+    Ok(())
 }
 
 /// Event bentuk wire `["event", arg…]` (diagnosis dan uji).

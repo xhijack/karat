@@ -183,6 +183,7 @@ steps:
       as: Administrator        # kosong: user skenario; Guest: tanpa sesi; user lain: login terpisah lalu logout
       subscribe: [[doc_subscribe, KT Simple, "${n}"], [doctype_subscribe, KT Simple]]
       expect_events: [doc_update, list_update]
+      require: [doc_update, list_update]  # wajib tiba di SETIAP sisi (review G1 B-1); atau expect_none: true
       match: ["${n}"]          # hanya event yang teks argumennya memuat semua string ini
       within_ms: 3000          # 1..15000, bawaan 2000
     expect_same: [status, realtime]
@@ -232,6 +233,11 @@ diambil sebelum `db_check`, jadi `where` langkah yang sama boleh memakai tangkap
   `realtime` (dinormalisasi seperti body). `--check`: bukan langkah `HEAD`; `as` user dikenal, `Guest`, atau variabel;
   setiap entri `subscribe` diawali nama event (string); `expect_events` tanpa nama kosong atau ganda; `match` tanpa string kosong;
   `within_ms` 1..15000; variabel terdefinisi; akar `realtime` hanya boleh di langkah ber-`realtime`.
+  Asersi per sisi (review G1 B-1): `require: [nama…]` (tidak kosong/ganda, himpunan bagian `expect_events` bila
+  daftar itu diisi) wajib tiba di setiap sisi dalam `within_ms`, dan `expect_none: true` (tidak boleh digabung
+  `require`) menolak event apa pun yang lolos saringan. Pelanggaran membuat langkah FAIL di sisi itu (tidak dimaafkan
+  `deviation`), walau hasil kedua sisi sama-sama `[]`. Langkah tanpa keduanya hanya dibandingkan antarsisi;
+  `--check` mendaftarnya ("realtime tanpa asersi per sisi") supaya pemilik skenario menambahkannya.
   Perilaku socket (jeda antar-subscribe, ping/pong, cookie Guest): bagian klien socket.io (S4).
 
 ### Path
@@ -699,6 +705,7 @@ Tahap S4 M4 (docs/m4/plan.md S4 H4, M4-D1, M4-D12). Kode: `crates/karat-difftest
         - [doc_subscribe, KT Simple, "${n}"]
         - [doctype_subscribe, KT Simple]
       expect_events: [doc_update, list_update]   # nama event yang dikumpulkan; kosong = semua
+      require: [doc_update, list_update] # wajib tiba di setiap sisi (B-1); langkah negatif: expect_none: true
       match: ["${n}"]                   # hanya event yang teks JSON argumennya memuat semua string ini (M4-D14)
       within_ms: 3000                   # 1..15000, bawaan 2000, dihitung sejak respons pemicu
     expect_same: [status, realtime]
@@ -718,7 +725,10 @@ cookie sesi `as` (login runner dengan jar terpisah, logout sesudah langkah):
 4. event sesudah pemicu yang lolos `expect_events` dan `match` dikumpulkan sampai `within_ms` setelah respons, atau
    berhenti dini bila semua `expect_events` sudah tiba dan selama `DIFFTEST_SIO_QUIET_MS` (bawaan 500; `0` = selalu
    tunggu penuh) tidak ada event cocok baru;
-5. socket ditutup (`41/<ns>,` lalu `1`).
+5. asersi per sisi: setiap nama `require` sudah tiba, dan langkah `expect_none` tidak menerima event apa pun yang
+   lolos saringan (`sio::check_arrivals`); bila tidak, langkah gagal di sisi itu dengan pesan `realtime require:` atau
+   `realtime expect_none:` (review G1 B-1);
+6. socket ditutup (`41/<ns>,` lalu `1`).
 
 Hasilnya akar path `realtime`: array `{"event": <nama>, "data": <argumen>}` urut kedatangan (satu argumen apa
 adanya, tanpa argumen `null`, lebih dari satu sebagai array). Normalisasinya sama dengan body (nama hash `<Hn>`,

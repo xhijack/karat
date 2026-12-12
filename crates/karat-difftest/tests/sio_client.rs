@@ -302,6 +302,8 @@ fn step(expect: &[&str], matches: &[&str], within_ms: u64) -> RealtimeStep {
         expect_events: expect.iter().map(|s| (*s).to_owned()).collect(),
         matches: matches.iter().map(|s| (*s).to_owned()).collect(),
         within_ms: Some(within_ms),
+        require: Vec::new(),
+        expect_none: false,
     }
 }
 
@@ -451,4 +453,55 @@ async fn ping_saat_menunggu_dibalas_dan_socket_tetap_hidup() {
     let sess = s.sessions.get("S1").unwrap();
     assert!(sess.pongs >= 3, "pong {}", sess.pongs);
     assert!(sess.closed);
+}
+
+/// Review G1 B-1: `require` gagal per sisi bila event tidak tiba dalam `within_ms`, walau hasilnya kosong yang "sama";
+/// lulus bila semua nama tiba.
+#[tokio::test]
+async fn require_gagal_bila_event_tidak_tiba() {
+    let (target, _shared) = start(KARAT).await;
+    let mut st = step(&["doc_update", "list_update"], &["e2e-1"], 600);
+    st.require = vec!["doc_update".into(), "list_update".into()];
+    let out = sio::run_step_with(&st, &ctx(&target, Some("sid=abc")), fast())
+        .await
+        .unwrap();
+    assert_eq!(out.events.len(), 2);
+    // `match` salah: tidak ada event yang lolos saringan -> Err, bukan `[]`.
+    let mut st = step(&["doc_update", "list_update"], &["bukan-dokumen-ini"], 400);
+    st.require = vec!["list_update".into()];
+    let started = Instant::now();
+    let err = sio::run_step_with(&st, &ctx(&target, Some("sid=abc")), fast())
+        .await
+        .unwrap_err();
+    assert!(started.elapsed() >= Duration::from_millis(400));
+    assert!(
+        err.contains("realtime require: event [list_update] tidak tiba dalam 400 ms"),
+        "{err}"
+    );
+    // Sebagian tiba: nama yang hilang saja yang disebut.
+    let mut st = step(&["doc_update", "docinfo_update"], &["e2e-1"], 400);
+    st.require = vec!["doc_update".into(), "docinfo_update".into()];
+    let err = sio::run_step_with(&st, &ctx(&target, Some("sid=abc")), fast())
+        .await
+        .unwrap_err();
+    assert!(err.contains("event [docinfo_update] tidak tiba"), "{err}");
+    assert!(err.contains("diterima: [doc_update]"), "{err}");
+}
+
+/// Review G1 B-1: langkah negatif `expect_none` gagal bila ada event yang lolos saringan, lulus bila tidak ada.
+#[tokio::test]
+async fn expect_none_gagal_bila_ada_event() {
+    let (target, _shared) = start(KARAT).await;
+    let mut st = step(&[], &["e2e-1"], 400);
+    st.expect_none = true;
+    let err = sio::run_step_with(&st, &ctx(&target, Some("sid=abc")), fast())
+        .await
+        .unwrap_err();
+    assert!(err.starts_with("realtime expect_none:"), "{err}");
+    let mut st = step(&[], &["bukan-dokumen-ini"], 400);
+    st.expect_none = true;
+    let out = sio::run_step_with(&st, &ctx(&target, Some("sid=abc")), fast())
+        .await
+        .unwrap();
+    assert!(out.events.is_empty());
 }
