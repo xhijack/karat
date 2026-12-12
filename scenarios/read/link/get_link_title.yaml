@@ -41,3 +41,10 @@ steps:
       path: /api/method/frappe.desk.search.get_link_title
       json: { doctype: KT Titled, docname: 5 }
     expect_same: [status, body]
+
+  - name: Scheduled Job Type tanpa izin baca (nama, bukan judul method; review G2 B-3)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.get_link_title
+      query: { doctype: Scheduled Job Type, docname: rcpc8lmf2v }
+    expect_same: [status, body]

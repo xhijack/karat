@@ -137,3 +137,17 @@ steps:
       path: /api/method/frappe.client.validate_link
       query: { doctype: KT Simple, docname: kt-simple-seed-1 }
     expect_same: [status, body]
+
+  - name: DocType tanpa izin baca (KT Restricted; review G2 B-3)
+    request:
+      method: GET
+      path: /api/method/frappe.client.validate_link_and_fetch
+      query: { doctype: KT Restricted, docname: kt4-restricted-1 }
+    expect_same: [status, error_shape, body]
+
+  - name: DocType tanpa izin baca dengan fields_to_fetch (KT Restricted; review G2 B-3)
+    request:
+      method: GET
+      path: /api/method/frappe.client.validate_link_and_fetch
+      query: { doctype: KT Restricted, docname: kt4-restricted-1, fields_to_fetch: '["title"]' }
+    expect_same: [status, error_shape, body]
