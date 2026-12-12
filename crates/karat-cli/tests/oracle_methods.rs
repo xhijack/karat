@@ -260,7 +260,11 @@ fn audit(reg: &Registry, rec: &[Recorded], anchored: &[Anchored], spec: &str, ad
             Jenis::Spec => check_spec_anchor(a, &spec_lines),
             Jenis::U4b => check_u4b_anchor(a, adr),
             Jenis::G12Port => {
-                if a.fr.starts_with("FR-DESK-") {
+                // Hanya FR acceptance M4 (FR-DESK-1..6, `SPEC.md:349-354`); FR-DESK-7..13 milik M5/M6.
+                let n =
+                    a.fr.strip_prefix("FR-DESK-")
+                        .and_then(|n| n.parse::<u32>().ok());
+                if n.is_some_and(|n| (1..=6).contains(&n)) {
                     Ok(())
                 } else {
                     Err(format!(
@@ -440,6 +444,10 @@ fn audit_registri_palsu() {
         ),
         (
             "karat.uji.spec\tg12-port\tx\tFR-API-6\tc\n",
+            "hanya untuk FR-DESK",
+        ),
+        (
+            "karat.uji.spec\tg12-port\tx\tFR-DESK-7\tc\n",
             "hanya untuk FR-DESK",
         ),
     ] {
