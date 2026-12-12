@@ -8,7 +8,9 @@
 //   (`utils/response.py: download_private_file`);
 // - hapus pill (`frappe.confirm` -> `frappe.desk.form.utils.remove_attach`, DELETE);
 // - field Attach (`form/controls/attach.js`): unggah lewat tombol `.btn-attach`, form tersimpan otomatis
-//   (`on_upload_complete` -> `frm.save`), lalu Clear (`clear_attachment` -> `remove_attach` -> `frm.save`).
+//   (`on_upload_complete` -> `frm.save`), lalu Clear (`clear_attachment` -> `remove_attach` -> `frm.save`);
+// - form File gambar (review G4 A-1): tombol "Optimize" (`core/doctype/file/file.js:24-28`, `:119-121`
+//   `frm.call("optimize_file")` -> `File.optimize_file`), alert "Image optimized", berkas ditulis ulang lebih kecil.
 // Karat: unggah oleh user non-Administrator butuh hook `has_permission` File dan rute `/private/files` (S11); sebelum
 // itu langkah b-e dijawab D-4 (S-PERM-01, S-HTTP-06) dan spec ini hanya lulus terhadap oracle.
 // Aturan oracle hidup (M4-D4 b, d): KT Attach bernama hash `e2e-s10-*` milik spec, lampirannya ikut terhapus saat
@@ -25,6 +27,7 @@ const stamp = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6
 const TITLE = `e2e-s10-attach-${stamp}`;
 const SIDEBAR_FILE = `e2e-s10-${stamp}-sidebar.csv`;
 const FIELD_FILE = `e2e-s10-${stamp}-field.txt`;
+const IMAGE_FILE = `e2e-s10-${stamp}-gambar.jpg`;
 
 // Dokumen yang dibuat spec ini, dihapus di afterAll.
 const created: { name?: string } = {};
@@ -34,17 +37,18 @@ const isUpload = (r: Response) => isMethod(r, "upload_file") && r.request().meth
 const isSave = (r: Response) => isMethod(r, "frappe.desk.form.save.savedocs") && r.request().method() === "POST";
 const isRemove = (r: Response) =>
   isMethod(r, "frappe.desk.form.utils.remove_attach") && r.request().method() === "DELETE";
+const isRunDocMethod = (r: Response) => isMethod(r, "run_doc_method") && r.request().method() === "POST";
 
-type UploadedFile = { name: string; file_name: string; file_url: string; is_private: number };
+type UploadedFile = { name: string; file_name: string; file_url: string; is_private: number; file_size: number };
 
 /** Pilih satu berkas di dialog FileUploader yang terbuka, klik Upload, kembalikan dokumen File dari respons. */
-async function uploadInDialog(page: Page, file: { name: string; mimeType: string; body: string }) {
+async function uploadInDialog(page: Page, file: { name: string; mimeType: string; body: string | Buffer }) {
   const dialog = page.locator(".modal.show").filter({ has: page.locator('input[type="file"]') });
   await expect(dialog).toHaveCount(1);
   await dialog.locator('input[type="file"]').setInputFiles({
     name: file.name,
     mimeType: file.mimeType,
-    buffer: Buffer.from(file.body),
+    buffer: typeof file.body === "string" ? Buffer.from(file.body) : file.body,
   });
   await expect(dialog.locator(".file-preview-area")).toContainText(file.name);
   const uploaded = page.waitForResponse(isUpload);
@@ -171,6 +175,43 @@ test.describe("lampiran user_limited", () => {
       await expect(control.locator("button.btn-attach")).toBeVisible();
       await expect(control.locator("a.attached-file-link")).toBeHidden();
       await expect(page.locator(".form-attachments .attachment-row", { hasText: FIELD_FILE })).toHaveCount(0);
+    });
+
+    await test.step("f. form File gambar: tombol Optimize (File.optimize_file, review G4 A-1)", async () => {
+      // JPEG 320x240 gradien kualitas 0.95 dari canvas browser; `optimize_image` (thumbnail ke 256x192, kualitas 85)
+      // menghasilkan berkas lebih kecil di kedua target (byte berbeda, DEV-35).
+      const b64 = await page.evaluate(() => {
+        const c = document.createElement("canvas");
+        c.width = 320;
+        c.height = 240;
+        const g = c.getContext("2d") as CanvasRenderingContext2D;
+        const img = g.createImageData(c.width, c.height);
+        for (let i = 0; i < c.width * c.height; i++) {
+          const x = i % c.width;
+          const y = Math.floor(i / c.width);
+          img.data.set([Math.floor((x * 255) / c.width), Math.floor((y * 255) / c.height), ((x + y) * 3) % 256, 255], 4 * i);
+        }
+        g.putImageData(img, 0, 0);
+        return c.toDataURL("image/jpeg", 0.95).split(",")[1];
+      });
+      await page.locator(".form-attachments .add-attachment-btn").click();
+      const image = await uploadInDialog(page, { name: IMAGE_FILE, mimeType: "image/jpeg", body: Buffer.from(b64, "base64") });
+      expect(image).toMatchObject({ file_name: IMAGE_FILE, is_private: 1 });
+      expect(image.file_size).toBeGreaterThan(0);
+
+      // `file.js:24-28`: tombol Optimize untuk berkas raster `file_size > 0`; `:119-121` `frm.call("optimize_file")`.
+      await page.goto(`/desk/file/${image.name}`);
+      const optimize = page.getByRole("button", { name: "Optimize", exact: true });
+      await expect(optimize).toBeVisible();
+      const called = page.waitForResponse(isRunDocMethod);
+      await optimize.click();
+      const res = await called;
+      expect(res.status(), "run_doc_method optimize_file").toBe(200);
+      await expect(page.getByRole("status").filter({ hasText: "Image optimized" })).toBeVisible();
+      const doc = ((await res.json()).docs as { name: string; file_size: number; file_url: string }[])[0];
+      expect(doc.name).toBe(image.name);
+      expect(doc.file_url, "ditulis ulang di tempat").toBe(image.file_url);
+      expect(doc.file_size, "berkas lebih kecil sesudah optimasi").toBeLessThan(image.file_size);
     });
 
     expect(errors).toEqual([]);
