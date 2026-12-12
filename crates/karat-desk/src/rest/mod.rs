@@ -251,6 +251,134 @@ pub enum DocAttr {
     NotWhitelisted(&'static str),
     /// Method `Document` yang di-whitelist (`submit`, `cancel`, `discard`, `rename`, `add_comment`).
     Whitelisted,
+    /// Method whitelisted kelas controller yang di-port (`DocController::methods`, mis. `File.optimize_file`;
+    /// `fn.__module__` untuk pesan 403 Guest).
+    WhitelistedIn { module: String },
+    /// Fungsi kelas controller yang tidak di-whitelist (`fn.__module__`, `fn.__name__`), mis.
+    /// `frappe.core.doctype.file.file.unzip` (review G4 A-1).
+    NotWhitelistedIn { module: String, name: String },
+}
+
+/// DocType `Ported` yang atribut kelas controllernya dibaca dari manifest controller inti (`fingerprints`,
+/// `whitelisted`, `properties`, `class_attrs`), beserta penentu nilai atribut non-fungsi (properti, atribut kelas, dan
+/// atribut instance yang dipasang `__init__`, bukan field). DocType `Ported` lain tetap D-4 untuk atribut kelas
+/// controller (S-HTTP-21 bagian (a), M6).
+type ValueAttrs = fn(&Document, &str) -> FrappeResult<Option<DocAttr>>;
+const CONTROLLER_ATTRS: &[(&str, ValueAttrs)] = &[("File", file_value_attr)];
+
+/// Atribut non-fungsi kelas `File` (review G4 A-1; nilai dibaca `is_whitelisted(<nilai>)`, pesan per tipe Python
+/// diamati di oracle 13 Des 2026): `__init__` (80-87) memasang `content` (`self.get("content") or b""`) dan `decode`
+/// (`self.get("decode", False)`, di oracle `None`), properti `is_remote_file` (bool) dan `unique_url` (`file_url` +
+/// `?fid=` untuk privat), atribut kelas `no_feed_on_delete = True`. Key dokumen bernama sama sudah ditangani lebih dulu
+/// (instance `__dict__`).
+fn file_value_attr(doc: &Document, method: &str) -> FrappeResult<Option<DocAttr>> {
+    let value = |truthy: bool, err: FrappeError| Ok(Some(DocAttr::Value { truthy, err }));
+    let file_url = doc.get("file_url").filter(|v| karat_doc::pyval::truthy(v));
+    match method {
+        "content" => value(
+            false,
+            FrappeError::new(
+                ExcType::AttributeError,
+                "'bytes' object has no attribute '__module__'. Did you mean: '__mod__'?",
+            ),
+        ),
+        "decode" => value(false, attr_not_function(method, &Value::Null)),
+        "is_remote_file" => {
+            let remote = file_url.is_none_or(|u| {
+                let u = karat_doc::pyval::cstr(u);
+                karat_doc::file::ops::URL_PREFIXES
+                    .iter()
+                    .any(|p| u.starts_with(p))
+            });
+            value(
+                remote,
+                attr_not_function(method, &Value::Json(Json::Bool(remote))),
+            )
+        }
+        "no_feed_on_delete" => value(
+            true,
+            attr_not_function(method, &Value::Json(Json::Bool(true))),
+        ),
+        "unique_url" => {
+            let private = doc.get("is_private").is_some_and(karat_doc::pyval::truthy);
+            match (private, doc.get("file_url")) {
+                (true, Some(Value::Str(_))) => {
+                    value(true, attr_not_function(method, &Value::from("x")))
+                }
+                (true, _) => Err(FrappeError::new(
+                    ExcType::TypeError,
+                    "unsupported operand type(s) for +: 'NoneType' and 'str'",
+                )),
+                (false, Some(v)) => {
+                    value(karat_doc::pyval::truthy(v), attr_not_function(method, v))
+                }
+                (false, None) => value(false, attr_not_function(method, &Value::Null)),
+            }
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Hasil pencarian atribut di kelas controller (lihat [`controller_attr`]).
+enum ControllerAttr {
+    /// Atribut kelas controller yang sudah diputuskan.
+    Attr(DocAttr),
+    /// Atribut controller yang belum bisa dibaca: D-4 (S-HTTP-21) bila tidak ditemukan di `Document`.
+    Stub,
+    /// Bukan atribut kelas controller (kelas `Plain`, atau controller manifest-lengkap yang tidak mendefinisikannya):
+    /// lanjut ke atribut `Document`, lalu `Missing`.
+    Absent,
+}
+
+/// Atribut kelas controller `meta.name` (kelas controller ada di depan `Document` pada MRO). Untuk DocType di
+/// [`CONTROLLER_ATTRS`] (kelas dasar hanya `Document`): method whitelisted yang di-port -> [`DocAttr::WhitelistedIn`];
+/// fungsi lain yang didefinisikan di kelas (`hook:`/`override:`/`init:`/`method:` di manifest) ->
+/// [`DocAttr::NotWhitelistedIn`] dengan modul controller; properti, atribut kelas, dan atribut instance `__init__` lewat
+/// penentu nilai DocType itu (yang belum ditentukan, dan method whitelisted yang belum di-port, ->
+/// [`ControllerAttr::Stub`]); selain itu [`ControllerAttr::Absent`].
+fn controller_attr(doc: &Document, meta: &DocMeta, method: &str) -> FrappeResult<ControllerAttr> {
+    use karat_doc::controller::{Status, core_manifest, registry};
+    let ported = match registry().status(meta) {
+        Status::Plain => return Ok(ControllerAttr::Absent),
+        Status::Ported(c) => c,
+        _ => return Ok(ControllerAttr::Stub),
+    };
+    let Some((_, value_attr)) = CONTROLLER_ATTRS.iter().find(|(d, _)| *d == meta.name) else {
+        return Ok(ControllerAttr::Stub);
+    };
+    let Some(m) = core_manifest()?
+        .get(&meta.name)
+        .filter(|m| m.class_found && m.bases.iter().all(|b| b == "Document"))
+    else {
+        return Ok(ControllerAttr::Stub);
+    };
+    let module = m
+        .path
+        .strip_suffix(".py")
+        .unwrap_or(&m.path)
+        .replace('/', ".");
+    if ported.methods().iter().any(|(n, _)| *n == method) {
+        return Ok(ControllerAttr::Attr(DocAttr::WhitelistedIn { module }));
+    }
+    if let Some(attr) = value_attr(doc, method)? {
+        return Ok(ControllerAttr::Attr(attr));
+    }
+    if m.whitelisted.iter().any(|w| w == method)
+        || m.properties.iter().any(|p| p == method)
+        || m.class_attrs.contains_key(method)
+    {
+        return Ok(ControllerAttr::Stub);
+    }
+    let defined = ["hook", "override", "init", "method"]
+        .iter()
+        .any(|k| m.fingerprints.contains_key(&format!("{k}:{method}")));
+    if defined {
+        return Ok(ControllerAttr::Attr(DocAttr::NotWhitelistedIn {
+            module,
+            name: method.to_owned(),
+        }));
+    }
+    Ok(ControllerAttr::Absent)
 }
 
 /// `getattr(doc, method)` untuk `Document.is_whitelisted` dan `run_doc_method`. Urutan Python: properti kelas (data
@@ -323,6 +451,10 @@ pub fn doc_attr(doc: &Document, meta: &DocMeta, method: &str) -> FrappeResult<Do
         // Field tanpa nilai di `__dict__` (mis. Table yang belum dimuat): `getattr` memberi None.
         return value(false, attr_not_function(method, &Value::Null));
     }
+    let controller = controller_attr(doc, meta, method)?;
+    if let ControllerAttr::Attr(attr) = controller {
+        return Ok(attr);
+    }
     if let Some((_, qual)) = document_methods::NOT_WHITELISTED
         .iter()
         .find(|(n, _)| *n == method)
@@ -338,11 +470,9 @@ pub fn doc_attr(doc: &Document, meta: &DocMeta, method: &str) -> FrappeResult<Do
             "execute_doc_method atribut {method}"
         )));
     }
-    if !matches!(
-        karat_doc::controller::registry().status(meta),
-        karat_doc::controller::Status::Plain
-    ) {
-        // STUB S-HTTP-21: atribut kelas controller (method whitelisted maupun tidak) belum dibaca dari controller.
+    if matches!(controller, ControllerAttr::Stub) {
+        // STUB S-HTTP-21: atribut kelas controller (method whitelisted maupun tidak) belum dibaca dari controller
+        // (DocType `Ported` selain File; File dibaca dari manifest sejak review G4 A-1).
         return Err(FrappeError::not_implemented(format!(
             "execute_doc_method {}.{method} (controller)",
             meta.name
@@ -357,7 +487,8 @@ pub fn doc_attr(doc: &Document, meta: &DocMeta, method: &str) -> FrappeResult<Do
 fn is_whitelisted_fn(ctx: &mut Ctx, attr: DocAttr, method: &str) -> FrappeResult<()> {
     match attr {
         DocAttr::NotWhitelisted(qual) => Err(not_whitelisted(ctx, "frappe.model.document", qual)),
-        DocAttr::Whitelisted if ctx.is_guest() => {
+        DocAttr::NotWhitelistedIn { module, name } => Err(not_whitelisted(ctx, &module, &name)),
+        DocAttr::Whitelisted | DocAttr::WhitelistedIn { .. } if ctx.is_guest() => {
             if ctx
                 .response
                 .get("session_expired")
@@ -365,9 +496,13 @@ fn is_whitelisted_fn(ctx: &mut Ctx, attr: DocAttr, method: &str) -> FrappeResult
             {
                 return Err(FrappeError::new(ExcType::SessionExpired, ""));
             }
-            Err(not_whitelisted(ctx, "frappe.model.document", method))
+            let module = match &attr {
+                DocAttr::WhitelistedIn { module } => module.as_str(),
+                _ => "frappe.model.document",
+            };
+            Err(not_whitelisted(ctx, module, method))
         }
-        DocAttr::Whitelisted => Ok(()),
+        DocAttr::Whitelisted | DocAttr::WhitelistedIn { .. } => Ok(()),
         DocAttr::Value { err, .. } => Err(err),
         DocAttr::Missing => Err(FrappeError::http_not_found(format!(
             "Method {method} not found"
@@ -435,6 +570,70 @@ pub fn register(reg: &mut karat_http::Registry) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Review G4 A-1: atribut kelas controller File dari manifest controller inti (pesan per tipe diamati di oracle,
+    /// `read/file/run_doc_method_file`).
+    #[test]
+    fn atribut_kelas_controller_file() {
+        let mut meta = DocMeta::new("File");
+        meta.set_attr("module", Value::from("Core"));
+        let mut doc = Document::new("File".to_owned());
+        doc.set("name", Value::from("f1"));
+        doc.set("file_url", Value::from("/private/files/a.png"));
+        doc.set("is_private", Value::Int(1));
+        let attr = |m: &str| doc_attr(&doc, &meta, m).unwrap();
+        assert!(matches!(
+            attr("optimize_file"),
+            DocAttr::WhitelistedIn { module } if module == "frappe.core.doctype.file.file"
+        ));
+        for m in [
+            "unzip",
+            "get_content",
+            "validate",
+            "_delete_file_on_disk",
+            "__init__",
+        ] {
+            assert!(
+                matches!(
+                    attr(m),
+                    DocAttr::NotWhitelistedIn { module, name }
+                        if module == "frappe.core.doctype.file.file" && name == m
+                ),
+                "{m}"
+            );
+        }
+        assert!(matches!(attr("save"), DocAttr::NotWhitelisted("save")));
+        assert!(matches!(attr("nonexistent_xyz"), DocAttr::Missing));
+        let value = |m: &str| match attr(m) {
+            DocAttr::Value { truthy, err } => (truthy, err.message),
+            _ => panic!("{m} bukan nilai"),
+        };
+        let msg = |t: &str, hint: &str| {
+            format!("'{t}' object has no attribute '__module__'. Did you mean: '{hint}'?")
+        };
+        assert_eq!(value("content"), (false, msg("bytes", "__mod__")));
+        assert_eq!(value("decode"), (false, msg("NoneType", "__reduce__")));
+        assert_eq!(value("unique_url"), (true, msg("str", "__mod__")));
+        assert_eq!(value("is_remote_file"), (false, msg("bool", "__mod__")));
+        assert_eq!(value("no_feed_on_delete"), (true, msg("bool", "__mod__")));
+        let mut remote = doc.clone();
+        remote.set("file_url", Value::from("https://example.com/x.pdf"));
+        assert!(matches!(
+            doc_attr(&remote, &meta, "is_remote_file").unwrap(),
+            DocAttr::Value { truthy: true, .. }
+        ));
+        // DocType `Ported` lain (Report) tetap D-4 untuk atribut kelas controller.
+        let mut report = DocMeta::new("Report");
+        report.set_attr("module", Value::from("Core"));
+        let err = doc_attr(
+            &Document::new("Report".to_owned()),
+            &report,
+            "toggle_disable",
+        )
+        .err()
+        .unwrap();
+        assert_eq!(err.exc, ExcType::NotImplementedError);
+    }
 
     #[test]
     fn sbool_seperti_python() {

@@ -1260,6 +1260,147 @@ fn delete_file_on_disk_job(user: &str, doc: &Document) -> Job {
     )
 }
 
+/// `validate_file_url_matches_record` (1049-1056): `file_url` dokumen di memori harus sama dengan `file_url` baris File
+/// bernama sama di DB (`frappe.db.get_value("File", self.name, "file_url")`), selain itu PermissionError.
+async fn validate_file_url_matches_record(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
+    if !tget(st, "file_url") {
+        return Ok(());
+    }
+    let actual = match st.doc.get("name").filter(|v| pyval::truthy(v)) {
+        Some(name) => karat_db::sql(
+            &mut ctx.db,
+            "select `file_url` from `tabFile` where `name` = ? order by `creation` desc limit 1",
+            std::slice::from_ref(name),
+        )
+        .await?
+        .into_iter()
+        .next()
+        .and_then(|r| r.get("file_url").cloned()),
+        None => None,
+    };
+    if actual.as_ref() != st.doc.get("file_url") {
+        return Err(throw(
+            ctx,
+            ExcType::PermissionError,
+            "The File URL does not belong to this File record",
+        ));
+    }
+    Ok(())
+}
+
+/// `File.optimize_file` (1058-1089, `@frappe.whitelist()`): method controller yang dipanggil tombol "Optimize" form
+/// File (`file.js:24-28` untuk berkas raster `file_size > 0`, `:119-121` `frm.call("optimize_file")` = POST
+/// `run_doc_method`; review G4 A-1). Urutan upstream: `frappe.has_permission("File", "write", self.name, throw=True)`,
+/// folder `TypeError`, [`validate_file_url_matches_record`], `mimetypes.guess_type(file_name)`, hanya gambar lokal
+/// (`NotImplementedError` builtin 500, bukan D-4), SVG `TypeError`, `get_content`, `utils/image.py:optimize_image`
+/// (gagal: `msgprint("Failed to optimize image: ...")` lalu isi asli), isi sama -> selesai tanpa simpan, selain itu
+/// `save_file(content, overwrite=True)` lalu `save()`. Byte hasil `optimize_image` berbeda dari PIL (DEV-35).
+pub fn optimize_file<'a>(
+    ctx: &'a mut Ctx,
+    st: &'a mut DocState,
+    _kwargs: serde_json::Map<String, serde_json::Value>,
+) -> karat_core::BoxFuture<'a, FrappeResult<Option<serde_json::Value>>> {
+    Box::pin(async move {
+        init_state(st);
+        let name = sget(st, "name");
+        let req = karat_perm::HasPerm::new("File", "write");
+        let req = if tget(st, "name") {
+            req.name(&name)
+        } else {
+            req
+        };
+        karat_perm::has_permission_or_throw(ctx, req).await?;
+        if tget(st, "is_folder") {
+            return Err(FrappeError::new(
+                ExcType::TypeError,
+                "Folders cannot be optimized",
+            ));
+        }
+        validate_file_url_matches_record(ctx, st).await?;
+        let file_name = match st.doc.get("file_name") {
+            None | Some(Value::Null) => {
+                return Err(FrappeError::new(
+                    ExcType::TypeError,
+                    "expected str, bytes or os.PathLike object, not NoneType",
+                ));
+            }
+            Some(v) => pyval::cstr(v),
+        };
+        let Some(content_type) = mime::guess_mimetype(&file_name)? else {
+            return Err(FrappeError::new(
+                ExcType::AttributeError,
+                "'NoneType' object has no attribute 'startswith'",
+            ));
+        };
+        // `content_type.startswith("image/") and self.file_size > 0`.
+        let is_local_image = content_type.starts_with("image/") && {
+            match st.doc.get("file_size") {
+                None | Some(Value::Null) => {
+                    return Err(FrappeError::new(
+                        ExcType::TypeError,
+                        "'>' not supported between instances of 'NoneType' and 'int'",
+                    ));
+                }
+                Some(Value::Int(n)) => *n > 0,
+                Some(Value::Float(f)) => *f > 0.0,
+                Some(v) => pyval::truthy(v),
+            }
+        };
+        if !is_local_image {
+            // `raise NotImplementedError(...)` builtin Python: 500 tiruan oracle (E-18), bukan D-4 501.
+            let mut e = FrappeError::new(
+                ExcType::NotImplementedError,
+                "Only local image files can be optimized",
+            );
+            e.status_override = Some(500);
+            return Err(e);
+        }
+        if content_type == "image/svg+xml" {
+            return Err(FrappeError::new(
+                ExcType::TypeError,
+                "Optimization of SVG images is not supported",
+            ));
+        }
+        let original = get_content(ctx, st).await?;
+        let FileContent::Bytes(input) = original else {
+            // `Image.open(io.BytesIO(<str>))` gagal di dalam `try` `optimize_image`, isi asli dikembalikan.
+            ctx.msgprint(MsgPrint::new(
+                "Failed to optimize image: a bytes-like object is required, not 'str'",
+            ))?;
+            return Ok(None);
+        };
+        // CPU-berat: di thread blocking (review G2 C-1), seperti `upload_file` `optimize`.
+        let ct = content_type.clone();
+        let (input, optimized) = karat_http::tasks::blocking(move || {
+            let r = super::image::optimize_image(&input, &ct, 1024.0, 768.0);
+            (input, r)
+        })
+        .await?;
+        let optimized = match optimized {
+            Ok(b) => b,
+            Err(e) => {
+                ctx.msgprint(MsgPrint::new(format!("Failed to optimize image: {e}")))?;
+                return Ok(None);
+            }
+        };
+        if optimized == input {
+            return Ok(None);
+        }
+        save_file(
+            ctx,
+            st,
+            Some(FileContent::Bytes(optimized)),
+            SaveFileOpts {
+                overwrite: true,
+                ..SaveFileOpts::default()
+            },
+        )
+        .await?;
+        crate::lifecycle::save(ctx, st).await?;
+        Ok(None)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::special_char_in_fieldname;

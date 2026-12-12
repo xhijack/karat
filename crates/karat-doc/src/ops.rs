@@ -204,7 +204,8 @@ pub enum RunResult {
 }
 
 /// `Document.run_method(method, **kwargs)` (`model/document.py` 1562–1584) untuk method `Document` yang
-/// di-whitelist dan sudah di-port: `submit`, `cancel` (mengembalikan `self`), `discard` (`None`).
+/// di-whitelist dan sudah di-port: `submit`, `cancel` (mengembalikan `self`), `discard` (`None`), serta method
+/// whitelisted kelas controller yang di-port (`DocController::methods`, mis. `File.optimize_file`).
 ///
 /// - binding argumen lebih dulu ([`run_method_binding_error`]): kwargs `self`/`method` bentrok dengan parameter
 ///   posisi `run_method`;
@@ -228,18 +229,33 @@ pub async fn run_method_on(
             "Run method is for hooks, avoid usage on internal methods",
         ));
     }
-    if !matches!(method, "submit" | "cancel" | "discard") {
+    // Method whitelisted kelas controller yang di-port (`DocController::methods`, mis. `File.optimize_file`, review
+    // G4 A-1); kelas controller menimpa `Document` di MRO.
+    let controller_method = match crate::controller::registry().status(st.meta()) {
+        crate::controller::Status::Ported(c) => c
+            .methods()
+            .iter()
+            .find(|(n, _)| *n == method)
+            .map(|(_, f)| *f),
+        _ => None,
+    };
+    if controller_method.is_none() && !matches!(method, "submit" | "cancel" | "discard") {
         // STUB S-HTTP-21: method `Document` whitelisted lain (`rename` M7, `add_comment` M5) dan method controller
-        // (M6) belum dijalankan.
+        // yang belum di-port (M6) belum dijalankan.
         return Err(FrappeError::not_implemented(format!(
             "run_method {}.{method}",
             st.doc.doctype
         )));
     }
     if let Some(key) = kwargs.keys().next() {
+        let class = if controller_method.is_some() {
+            st.doc.doctype.replace([' ', '-'], "")
+        } else {
+            "Document".to_owned()
+        };
         return Err(FrappeError::new(
             ExcType::TypeError,
-            format!("Document.{method}() got an unexpected keyword argument '{key}'"),
+            format!("{class}.{method}() got an unexpected keyword argument '{key}'"),
         ));
     }
     // `Document.hook(fn)`: handler `doc_events` untuk nama method ini dijalankan setelah method-nya.
@@ -260,16 +276,20 @@ pub async fn run_method_on(
             "doc_events {doctype}.{method}: {h}"
         )));
     }
-    let out = match method {
-        "submit" => {
+    let out = match (controller_method, method) {
+        (Some(f), _) => match f(ctx, st, Map::new()).await? {
+            Some(v) => RunResult::Value(v),
+            None => RunResult::None,
+        },
+        (None, "submit") => {
             lifecycle::submit(ctx, st).await?;
             RunResult::SelfDoc
         }
-        "cancel" => {
+        (None, "cancel") => {
             lifecycle::cancel(ctx, st).await?;
             RunResult::SelfDoc
         }
-        _ => {
+        (None, _) => {
             lifecycle::discard(ctx, st).await?;
             RunResult::None
         }

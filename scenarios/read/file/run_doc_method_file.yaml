@@ -1,0 +1,121 @@
+# Method dokumen File lewat `run_doc_method` (FR-API-7, controller File `SPEC.md:410`, review G4 A-1):
+# `frappe/handler.py:run_doc_method` (dt/dn: `frappe.get_doc(dt, dn, check_permission=True)`, `getattr(doc, method)`,
+# `frappe/__init__.py:is_whitelisted(fn)`), `frappe/model/document.py:Document.run_method`. Kelas
+# `frappe/core/doctype/file/file.py:File`: `optimize_file` (1058-1089, `@frappe.whitelist()`, tombol "Optimize" form
+# File `file.js:24-28`/`:119-121`) memanggil `frappe.has_permission("File", "write", self.name, throw=True)` lebih dulu;
+# fungsi kelas lain (`unzip`, `get_content`, hook `validate`, `_delete_file_on_disk`, `__init__`) 403 "Function
+# frappe.core.doctype.file.file.<x> is not whitelisted"; atribut non-fungsi (`content`/`decode` dari `__init__`, properti
+# `is_remote_file`/`unique_url`, atribut kelas `no_feed_on_delete`) 500 AttributeError dari `is_whitelisted(<nilai>)`;
+# nama yang tidak ada 500 AttributeError `getattr`. Sebelum G4-fix Karat menjawab semuanya 501 `Karat M1:` (S-HTTP-21).
+# Hanya baca: semua langkah berhenti sebelum `save_file`/`save` (izin, folder, bukan gambar, atau hasil optimasi tidak
+# lebih kecil: `kt4-pixel.png` 1x1 RGBA 68 byte, PIL 13.0.0 di container oracle menghasilkan 70 byte, jadi isi asli
+# dipertahankan tanpa simpan). Jalur yang benar-benar menyimpan ada di `write/file/optimize_file` (`isolation: reset`).
+name: read/file/run_doc_method_file
+milestone: M4
+headers:
+  Authorization: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: "optimize_file berkas Administrator ditolak izin controller (403)"
+    request:
+      method: GET
+      path: /api/method/run_doc_method
+      query: { dt: File, dn: kt4-file-pixel, method: optimize_file }
+    expect_same: [status, error_shape, body]
+
+  - name: "unzip tidak di-whitelist (403)"
+    request:
+      method: GET
+      path: /api/method/run_doc_method
+      query: { dt: File, dn: kt4-file-pixel, method: unzip }
+    expect_same: [status, error_shape, body]
+
+  - name: "get_content tidak di-whitelist (403)"
+    request:
+      method: GET
+      path: /api/method/run_doc_method
+      query: { dt: File, dn: kt4-file-pixel, method: get_content }
+    expect_same: [status, error_shape, body]
+
+  - name: "hook validate tidak di-whitelist (403)"
+    request:
+      method: GET
+      path: /api/method/run_doc_method
+      query: { dt: File, dn: kt4-file-pixel, method: validate }
+    expect_same: [status, error_shape, body]
+
+  - name: "_delete_file_on_disk tidak di-whitelist (403)"
+    request:
+      method: GET
+      path: /api/method/run_doc_method
+      query: { dt: File, dn: kt4-file-pixel, method: _delete_file_on_disk }
+    expect_same: [status, error_shape, body]
+
+  - name: "__init__ File tidak di-whitelist (403)"
+    request:
+      method: GET
+      path: /api/method/run_doc_method
+      query: { dt: File, dn: kt4-file-pixel, method: __init__ }
+    expect_same: [status, error_shape, body]
+
+  - name: "save Document tidak di-whitelist (403, kontrol)"
+    request:
+      method: GET
+      path: /api/method/run_doc_method
+      query: { dt: File, dn: kt4-file-pixel, method: save }
+    expect_same: [status, error_shape, body]
+
+  - name: "atribut tidak ada (AttributeError getattr)"
+    request:
+      method: GET
+      path: /api/method/run_doc_method
+      query: { dt: File, dn: kt4-file-pixel, method: nonexistent_xyz }
+    expect_same: [status, error_shape, body]
+
+  - name: "atribut instance content dari __init__ (bytes)"
+    request:
+      method: GET
+      path: /api/method/run_doc_method
+      query: { dt: File, dn: kt4-file-pixel, method: content }
+    expect_same: [status, error_shape, body]
+
+  - name: "atribut instance decode dari __init__ (None)"
+    request:
+      method: GET
+      path: /api/method/run_doc_method
+      query: { dt: File, dn: kt4-file-pixel, method: decode }
+    expect_same: [status, error_shape, body]
+
+  - name: "properti unique_url (str)"
+    request:
+      method: GET
+      path: /api/method/run_doc_method
+      query: { dt: File, dn: kt4-file-pixel, method: unique_url }
+    expect_same: [status, error_shape, body]
+
+  - name: "properti is_remote_file (bool)"
+    request:
+      method: GET
+      path: /api/method/run_doc_method
+      query: { dt: File, dn: kt4-file-pixel, method: is_remote_file }
+    expect_same: [status, error_shape, body]
+
+  - name: "atribut kelas no_feed_on_delete (bool)"
+    request:
+      method: GET
+      path: /api/method/run_doc_method
+      query: { dt: File, dn: kt4-file-pixel, method: no_feed_on_delete }
+    expect_same: [status, error_shape, body]
+
+  - name: "optimize_file berkas teks milik sendiri: hanya gambar lokal (NotImplementedError 500)"
+    request:
+      method: GET
+      path: /api/method/run_doc_method
+      query: { dt: File, dn: kt4-file-limited, method: optimize_file }
+    expect_same: [status, error_shape, body]
+
+  - name: "execute_doc_method v1 run_method=optimize_file berkas teks milik sendiri (NotImplementedError 500)"
+    request:
+      method: GET
+      path: /api/resource/File/kt4-file-limited
+      query: { run_method: optimize_file }
+    expect_same: [status, error_shape, body]

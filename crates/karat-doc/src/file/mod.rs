@@ -84,9 +84,18 @@ pub const EVENTS: &[Event] = &[
     Event::Onload,
 ];
 
+/// Method kelas `File` berdekorator `@frappe.whitelist()` (manifest `whitelisted`) yang di-port: dijalankan
+/// `run_doc_method` (`karat_doc::ops::run_method_on`).
+pub const METHODS: &[(&str, crate::controller::DocMethod)] =
+    &[("optimize_file", ops::optimize_file)];
+
 impl DocController for FileController {
     fn events(&self) -> &'static [Event] {
         EVENTS
+    }
+
+    fn methods(&self) -> &'static [(&'static str, crate::controller::DocMethod)] {
+        METHODS
     }
 
     fn run<'a>(
