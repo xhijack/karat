@@ -147,6 +147,15 @@ Tidak ada baris baru. Perilaku yang disentuh sudah dipetakan di `docs/upstream-m
 - Pesan commit `4006037` menyebut FR-WWW-1 yang tidak ada di SPEC; FR yang benar FR-DESK-1. Tidak bisa diperbaiki
   tanpa amend (dilarang); dicatat di sini dan di review bagian 5.
 - `--check` belum fatal untuk langkah realtime tanpa asersi (lihat permintaan S12).
+- Pemeriksaan akhir 12 Des 2026 (HEAD `780e1e4` + perubahan tahap lain yang belum di-commit di working tree):
+  `cargo clippy --workspace --all-targets -D warnings` bersih, `cargo deny check` bersih, `cargo test --workspace
+  --no-fail-fast` 77 target lulus, `karat-difftest --check scenarios` rc 0 (467 skenario). Dua kegagalan bukan milik
+  G1-fix:
+  - `cargo fmt --check` gagal hanya di `crates/karat-doc/src/file/zip.rs` (berkas S10 yang belum di-commit);
+    `cargo fmt --check` pada worktree bersih HEAD lulus.
+  - `stub_registry::registri_dan_kode_sinkron_dua_arah` (juga dengan `KARAT_STUB_GATE=M3`) gagal di HEAD: penanda
+    `STUB S-DOC-12` di `crates/karat-doc/src/file/ops.rs` dan `STUB S-HTTP-02` di `crates/karat-desk/src/file_api.rs`
+    (commit S10 `c25ef9f` dan sesudahnya) belum ada di kolom Lokasi `docs/stubs.md`. Untuk S10 atau agen gerbang.
 
 ## Tindakan ke oracle (untuk ORCH)
 
