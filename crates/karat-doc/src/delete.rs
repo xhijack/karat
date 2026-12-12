@@ -518,7 +518,7 @@ pub enum BulkStep {
 
 /// Rencana putaran `delete_bulk` setelah satu lintasan: `Some(sisa)` = rekursi dengan item gagal (pesan dibersihkan
 /// dulu), `None` = selesai (`undeleted` dikembalikan apa adanya, kosong bila semua sukses).
-pub fn bulk_next(items: &[String], undeleted: &[String]) -> Option<Vec<String>> {
+pub fn bulk_next<T: Clone>(items: &[T], undeleted: &[T]) -> Option<Vec<T>> {
     if !undeleted.is_empty() && items.len() != undeleted.len() {
         Some(undeleted.to_vec())
     } else {
@@ -526,34 +526,168 @@ pub fn bulk_next(items: &[String], undeleted: &[String]) -> Option<Vec<String>> 
     }
 }
 
-/// `frappe.desk.reportview.delete_bulk(doctype, items)`: `frappe.delete_doc(doctype, d)` per item (default
-/// `ignore_missing=True`), commit per item yang sukses, rollback per item yang gagal; bila sebagian gagal, pesan
-/// dibersihkan lalu item gagal dicoba lagi. Mengembalikan item yang gagal (`[]` bila semua sukses). Satu-satunya
-/// fungsi `karat_doc` yang commit sendiri (M3-D4). D-4 (`NotImplementedError`) tidak ditelan: transaksi item itu
-/// di-rollback lalu error diteruskan (fail-closed). STUB S-DESK-01: msgprint `realtime=True` dan `progress` (>= 5 item)
-/// tidak diterbitkan sampai S9 (M4-D10, `publish_realtime` + `Ctx::flush_after_commit`).
-pub async fn delete_bulk(
-    ctx: &mut Ctx,
-    doctype: &str,
-    items: Vec<String>,
-) -> FrappeResult<Vec<String>> {
-    let mut items = items;
-    loop {
-        let mut undeleted: Vec<String> = Vec::new();
-        for d in &items {
-            let step = match delete_doc(
+/// Target `frappe.delete_doc(doctype, d)` untuk satu item `delete_bulk` (W10, S9).
+#[derive(Debug, Clone, PartialEq)]
+pub enum BulkTarget {
+    /// DocType teks dan argumen `name` apa adanya (str, int/bool, None, list, dict, float).
+    Doc { doctype: String, name: Json },
+    /// Galat yang dilempar `frappe.delete_doc` sebelum dokumen disentuh (`is_virtual_doctype(doctype)` untuk DocType
+    /// yang tidak dikenal atau bukan teks). `thrown`: lewat `frappe.throw` (pesan masuk `message_log`).
+    Fail {
+        exc: ExcType,
+        message: String,
+        thrown: bool,
+    },
+}
+
+impl BulkTarget {
+    fn error(exc: ExcType, message: &str, thrown: bool) -> FrappeError {
+        if thrown {
+            FrappeError::throw(exc, message)
+        } else {
+            FrappeError::new(exc, message)
+        }
+    }
+}
+
+/// `frappe.delete_doc(doctype, name)` untuk argumen `name` JSON apa pun (`model/delete_doc.py:delete_doc`): str/int
+/// dibungkus list, None tidak menghapus apa pun, list per elemen, dict per key, float `TypeError` (tidak iterable).
+/// `is_virtual_doctype(doctype)` (meta) selalu lebih dulu.
+async fn delete_doc_json(ctx: &mut Ctx, doctype: &str, name: &Json) -> FrappeResult<()> {
+    let is_float =
+        |v: &Json| matches!(v, Json::Number(n) if n.as_i64().is_none() && n.as_u64().is_none());
+    let names: Vec<Json> = match name {
+        Json::Object(m) => m.keys().map(|k| Json::String(k.clone())).collect(),
+        Json::Array(items) => items.clone(),
+        v if is_float(v) => {
+            karat_meta::get_meta(ctx, doctype).await?;
+            return Err(FrappeError::new(
+                ExcType::TypeError,
+                "'float' object is not iterable",
+            ));
+        }
+        other => {
+            delete_doc(
                 ctx,
                 doctype,
-                &Value::from(d.as_str()),
+                &pyval::from_json(other),
                 &DeleteOpts::default(),
             )
-            .await
-            {
-                // Commit yang gagal juga tertangkap `except Exception` upstream.
-                Ok(_) => match ctx.db.commit_and_chain().await {
-                    Ok(()) => BulkStep::Deleted,
-                    Err(_) => BulkStep::Failed,
-                },
+            .await?;
+            return Ok(());
+        }
+    };
+    karat_meta::get_meta(ctx, doctype).await?;
+    // `for name in names`: nama yang tidak ada menghentikan loop (`return False`); nama float gagal di
+    // `frappe.db.exists` (`get_values`: `Unsupported filters type: float`).
+    for n in &names {
+        if is_float(n) {
+            return Err(FrappeError::new(
+                ExcType::ValueError,
+                "Unsupported filters type: float",
+            ));
+        }
+        let single = match n {
+            Json::Array(_) | Json::Object(_) => Value::Json(Json::Array(vec![n.clone()])),
+            other => pyval::from_json(other),
+        };
+        if delete_doc(ctx, doctype, &single, &DeleteOpts::default()).await? == Deleted::Missing {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// `", ".join(items)` Python: elemen pertama yang bukan `str` -> `TypeError: sequence item {i}: expected str instance,
+/// {tipe} found` (`Objects/unicodeobject.c:PyUnicode_Join`; cabang `elif undeleted_items:` `delete_bulk`).
+pub fn py_join(items: &[Json]) -> FrappeResult<String> {
+    if let Some(i) = items.iter().position(|v| !v.is_string()) {
+        return Err(FrappeError::new(
+            ExcType::TypeError,
+            format!(
+                "sequence item {i}: expected str instance, {} found",
+                karat_db::query::py::type_name(&items[i])
+            ),
+        ));
+    }
+    Ok(items.iter().map(py_str).collect::<Vec<_>>().join(", "))
+}
+
+/// `str(x)` Python untuk teks pesan `delete_bulk` (`description`, `", ".join`).
+fn py_str(v: &Json) -> String {
+    match v {
+        Json::String(s) => s.clone(),
+        other => pyval::cstr(&pyval::from_json(other)),
+    }
+}
+
+/// `frappe.msgprint(msg, realtime=True, title=...)` (`utils/messages.py:msgprint`): diterbitkan sebagai event
+/// `msgprint` ke room user sesi (`publish_realtime`), tidak masuk `message_log`; `flags.mute_messages` membungkamnya.
+async fn msgprint_realtime(ctx: &mut Ctx, text: String, title: &str) {
+    if ctx.flags.mute_messages {
+        return;
+    }
+    let message = MsgPrint::new(text).title(title).build().to_json();
+    karat_http::bridge::publish_realtime(
+        ctx,
+        karat_core::realtime::RealtimeMsg::new("msgprint", message),
+        karat_core::realtime::PublishMode::Now,
+    )
+    .await;
+}
+
+/// `frappe.desk.reportview.delete_bulk(doctype, items)` (`desk/reportview.py:delete_bulk` 819-859) untuk item JSON
+/// apa pun: `frappe.delete_doc` per item (default `ignore_missing=True`); bila `len(items) >= 5`, event `progress`
+/// (`{"description": d, "progress": [i+1, n], "title": "Deleting <doctype>"}`, room user sesi) terbit sebelum commit;
+/// commit per item yang sukses diikuti [`Ctx::flush_after_commit`] (M4-D10: `list_update` item itu terbit sebelum
+/// `progress` berikutnya), rollback per item yang gagal; bila sebagian gagal, pesan dibersihkan lalu item gagal dicoba
+/// lagi. Akhirnya msgprint `realtime=True` "Bulk Operation Failed"/"Bulk Operation Successful". Mengembalikan item yang
+/// gagal (`[]` bila semua sukses); item gagal yang bukan teks membuat `", ".join(...)` `TypeError` sebelum msgprint.
+/// `doctype` = argumen `doctype` asli sebagai teks (`str(doctype)`, judul dan pesan). Satu-satunya fungsi `karat_doc`
+/// yang commit sendiri (M3-D4). D-4 tidak ditelan: transaksi item itu di-rollback lalu error diteruskan.
+pub async fn delete_bulk_items(
+    ctx: &mut Ctx,
+    doctype: &str,
+    items: Vec<(Json, BulkTarget)>,
+) -> FrappeResult<Vec<Json>> {
+    let mut items = items;
+    loop {
+        let n = items.len();
+        let mut undeleted: Vec<(Json, BulkTarget)> = Vec::new();
+        for (i, (d, target)) in items.iter().enumerate() {
+            let res = match target {
+                BulkTarget::Doc { doctype: dt, name } => delete_doc_json(ctx, dt, name).await,
+                BulkTarget::Fail {
+                    exc,
+                    message,
+                    thrown,
+                } => Err(BulkTarget::error(*exc, message, *thrown)),
+            };
+            let step = match res {
+                Ok(()) => {
+                    if n >= 5 {
+                        let msg = serde_json::json!({
+                            "progress": [i + 1, n],
+                            "title": format!("Deleting {doctype}"),
+                            "description": d,
+                        });
+                        let user = ctx.user.clone();
+                        karat_http::bridge::publish_realtime(
+                            ctx,
+                            karat_core::realtime::RealtimeMsg::new("progress", msg).user(user),
+                            karat_core::realtime::PublishMode::Now,
+                        )
+                        .await;
+                    }
+                    // Commit yang gagal juga tertangkap `except Exception` upstream.
+                    match ctx.db.commit_and_chain().await {
+                        Ok(()) => {
+                            ctx.flush_after_commit().await;
+                            BulkStep::Deleted
+                        }
+                        Err(_) => BulkStep::Failed,
+                    }
+                }
                 Err(mut e) => {
                     ctx.absorb_pending_message(&mut e);
                     if e.exc == ExcType::NotImplementedError {
@@ -567,28 +701,63 @@ pub async fn delete_bulk(
                 }
             };
             if step == BulkStep::Failed {
-                undeleted.push(d.clone());
+                undeleted.push((d.clone(), target.clone()));
                 ctx.db
                     .rollback_and_chain()
                     .await
                     .map_err(FrappeError::from)?;
             }
         }
-        match bulk_next(&items, &undeleted) {
-            Some(rest) => {
-                ctx.clear_messages();
-                items = rest;
-            }
-            // msgprint(realtime=True) "Failed to delete ..."/"Deleted {n} records from {dt} doctype": realtime saja,
-            // tidak masuk respons; tidak diterbitkan sampai S9 (STUB S-DESK-01).
-            None => return Ok(undeleted),
+        if let Some(rest) = bulk_next(&items, &undeleted) {
+            ctx.clear_messages();
+            items = rest;
+            continue;
         }
+        if undeleted.is_empty() {
+            msgprint_realtime(
+                ctx,
+                format!("Deleted {n} records from {doctype} doctype"),
+                "Bulk Operation Successful",
+            )
+            .await;
+            return Ok(Vec::new());
+        }
+        let failed: Vec<Json> = undeleted.into_iter().map(|(d, _)| d).collect();
+        let joined = py_join(&failed)?;
+        msgprint_realtime(
+            ctx,
+            format!("Failed to delete {} documents: {joined}", failed.len()),
+            "Bulk Operation Failed",
+        )
+        .await;
+        return Ok(failed);
     }
+}
+
+/// [`delete_bulk_items`] untuk DocType teks dan nama teks (kontrak M3, `docs/m3/interfaces.md`).
+pub async fn delete_bulk(
+    ctx: &mut Ctx,
+    doctype: &str,
+    items: Vec<String>,
+) -> FrappeResult<Vec<String>> {
+    let targets = items
+        .into_iter()
+        .map(|d| {
+            let target = BulkTarget::Doc {
+                doctype: doctype.to_owned(),
+                name: Json::String(d.clone()),
+            };
+            (Json::String(d), target)
+        })
+        .collect();
+    let failed = delete_bulk_items(ctx, doctype, targets).await?;
+    Ok(failed.iter().map(py_str).collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn opsi_default_seperti_upstream() {
@@ -615,6 +784,25 @@ mod tests {
 
     fn v(xs: &[&str]) -> Vec<String> {
         xs.iter().map(|x| (*x).to_owned()).collect()
+    }
+
+    /// `", ".join(undeleted_items)` (`reportview.py:delete_bulk` cabang `elif undeleted_items:`).
+    #[test]
+    fn join_item_bukan_str() {
+        assert_eq!(py_join(&[json!("a"), json!("b")]).unwrap(), "a, b");
+        assert_eq!(py_join(&[]).unwrap(), "");
+        assert_eq!(
+            py_join(&[json!(7), json!(3)])
+                .err()
+                .map(|e| e.exception_line()),
+            Some("TypeError: sequence item 0: expected str instance, int found".into())
+        );
+        assert_eq!(
+            py_join(&[json!("a"), json!(3)])
+                .err()
+                .map(|e| e.exception_line()),
+            Some("TypeError: sequence item 1: expected str instance, int found".into())
+        );
     }
 
     #[test]

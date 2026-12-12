@@ -1,13 +1,16 @@
 //! `frappe/desk/reportview.py:delete_items` (hapus massal Desk, docs/m3/delete.md 2.13): `items` (JSON) diurutkan
-//! terbalik; lebih dari 10 item di-enqueue ke `delete_bulk` (D-4 S-DESK-01 sampai M4), selain itu `delete_bulk`
-//! langsung lewat [`karat_doc::delete::delete_bulk`] (commit per item, rekursi untuk yang gagal). `doctype` kosong dan
-//! item selain teks/bilangan bulat juga D-4 S-DESK-01 (Desk selalu mengirim `doctype` dan daftar nama). Urutan
-//! `sorted(..., reverse=True)` meniru CPython 3.14 (`Objects/listobject.c`) sampai `TypeError`-nya; item bilangan bulat
-//! yang akhirnya gagal dihapus menjadi `TypeError` dari `", ".join(undeleted_items)` seperti upstream (temuan review
-//! L2-02/L3-03/L3-04/L6-02, K22).
+//! terbalik; lebih dari 10 item di-enqueue ke `delete_bulk` (job sinkron setelah commit request, DEV-29, body `{}`),
+//! selain itu `delete_bulk` langsung lewat [`karat_doc::delete::delete_bulk_items`] (commit per item dengan flush
+//! after-commit, event `progress` bila >= 5 item, msgprint `realtime=True`, rekursi untuk yang gagal; W10, M4-D10).
+//! `doctype` falsy membaca `dt`/`dn` dari `form_dict` (`frappe.delete_doc(None, d)`), DocType dan item bukan teks
+//! mengikuti `model/delete_doc.py:delete_doc`. Urutan `sorted(..., reverse=True)` meniru CPython 3.14
+//! (`Objects/listobject.c`) sampai `TypeError`-nya; item gagal yang bukan teks menjadi `TypeError` dari
+//! `", ".join(undeleted_items)` seperti upstream (temuan review L2-02/L3-03/L3-04/L6-02, K22). Daftar >= 64 item
+//! bertipe campuran (merge timsort) dijawab D-4 S-DESK-06.
 
+use karat_core::after_commit::{AfterCommit, Job};
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult};
-use karat_doc::delete;
+use karat_doc::delete::{self, BulkTarget};
 use karat_http::{Args, MethodResult, MethodSpec, Registry};
 use serde_json::Value as Json;
 use std::cmp::Ordering;
@@ -268,44 +271,105 @@ fn sorted_reverse(items: &Json) -> Result<Vec<Json>, SortError> {
     Ok(list)
 }
 
-/// Nama item untuk `delete_bulk`: teks apa adanya, bilangan bulat lewat `str()` (DocType autoincrement; nama di kolom
-/// `bigint` cocok dengan teks). Tipe lain (None, float, bool, list, dict) `None`: `frappe.delete_doc(doctype, d)`
-/// memperlakukannya khusus (None = tanpa hapus, list = beberapa nama, float tidak bisa diiterasi).
-fn bulk_name(item: &Json) -> Option<String> {
-    match item {
-        Json::String(s) => Some(s.clone()),
-        Json::Number(n) if n.is_i64() || n.is_u64() => Some(n.to_string()),
-        _ => None,
-    }
-}
-
-/// Item yang gagal dihapus dikembalikan dengan nilai aslinya (`undeleted_items.append(d)`).
-fn original_items(undeleted: &[String], items: &[(String, Json)]) -> Vec<Json> {
-    undeleted
-        .iter()
-        .map(|u| {
-            items
-                .iter()
-                .find(|(n, _)| n == u)
-                .map_or_else(|| Json::String(u.clone()), |(_, j)| j.clone())
+/// Target `frappe.delete_doc(doctype, d)` per item (`model/delete_doc.py:delete_doc`): `doctype` falsy membaca `dt` dan
+/// `dn` dari `frappe.form_dict` (nama item diganti `dn`). DocType teks diteruskan ke [`delete::delete_bulk_items`]
+/// (`is_virtual_doctype` di sana: DocType tak dikenal `DoesNotExistError`); DocType bukan teks gagal di
+/// `is_virtual_doctype` (`@site_cache`: list/dict unhashable; float `ValueError`; int/bool tanpa baris tabDocType
+/// `DoesNotExistError`; int/bool yang cocok lanjut sebagai DocType bukan teks dan gagal tanpa pesan).
+async fn bulk_targets(
+    ctx: &mut Ctx,
+    doctype: &Json,
+    items: Vec<Json>,
+) -> FrappeResult<Vec<(Json, BulkTarget)>> {
+    let (dt, dn) = if karat_db::query::py::truthy(doctype) {
+        (doctype.clone(), None)
+    } else {
+        (
+            ctx.form_dict.get("dt").cloned().unwrap_or(Json::Null),
+            Some(ctx.form_dict.get("dn").cloned().unwrap_or(Json::Null)),
+        )
+    };
+    let fail = |exc, message: String, thrown| BulkTarget::Fail {
+        exc,
+        message,
+        thrown,
+    };
+    // `None`: DocType teks (`None` -> "None", seperti `frappe.get_meta(None)`); `Some`: galat setiap item.
+    let failure = match &dt {
+        Json::String(_) | Json::Null => None,
+        _ if static_failure(&dt).is_some() => static_failure(&dt),
+        _ => {
+            let key = match &dt {
+                Json::Bool(b) => karat_core::Value::Int(i64::from(*b)),
+                other => karat_doc::pyval::from_json(other),
+            };
+            let rows = karat_db::sql(
+                &mut ctx.db,
+                "SELECT `name` FROM `tabDocType` WHERE `name` = ? LIMIT 1",
+                &[key],
+            )
+            .await?;
+            Some(if rows.is_empty() {
+                fail(
+                    ExcType::DoesNotExistError,
+                    format!("DocType {} not found", karat_db::query::py::str_of(&dt)),
+                    true,
+                )
+            } else {
+                // `frappe.db.exists(<angka>, name)` -> `frappe.qb.DocType(<angka>)`: TypeError, ditangkap tanpa pesan.
+                fail(
+                    ExcType::TypeError,
+                    format!(
+                        "expected string or bytes-like object, got '{}'",
+                        karat_db::query::py::type_name(&dt)
+                    ),
+                    false,
+                )
+            })
+        }
+    };
+    let doctype = match &dt {
+        Json::String(s) => s.clone(),
+        _ => "None".to_owned(),
+    };
+    Ok(items
+        .into_iter()
+        .map(|d| {
+            let target = failure.clone().unwrap_or_else(|| BulkTarget::Doc {
+                doctype: doctype.clone(),
+                name: dn.clone().unwrap_or_else(|| d.clone()),
+            });
+            (d, target)
         })
-        .collect()
+        .collect())
 }
 
-/// `", ".join(items)` Python: elemen pertama yang bukan `str` -> `TypeError: sequence item {i}: expected str instance,
-/// {tipe} found` (`Objects/unicodeobject.c:PyUnicode_Join`).
-fn join_str(items: &[Json]) -> FrappeResult<()> {
-    match items.iter().position(|v| !v.is_string()) {
-        Some(i) => Err(FrappeError::new(
-            ExcType::TypeError,
-            format!(
-                "sequence item {i}: expected str instance, {} found",
-                karat_db::query::py::type_name(&items[i])
-            ),
-        )),
-        None => Ok(()),
-    }
+/// Galat `is_virtual_doctype(dt)` yang tidak butuh DB: list/dict (`@site_cache` unhashable) dan float
+/// (`frappe.db.get_value("DocType", <float>)`: `ValueError`). Keduanya ditangkap `except Exception` tanpa pesan.
+fn static_failure(dt: &Json) -> Option<BulkTarget> {
+    let (exc, message) = match dt {
+        Json::Array(_) | Json::Object(_) => {
+            let t = karat_db::query::py::type_name(dt);
+            (
+                ExcType::TypeError,
+                format!("cannot use 'tuple' as a dict key (unhashable type: '{t}')"),
+            )
+        }
+        Json::Number(n) if n.as_i64().is_none() && n.as_u64().is_none() => (
+            ExcType::ValueError,
+            "Unsupported filters type: float".to_owned(),
+        ),
+        _ => return None,
+    };
+    Some(BulkTarget::Fail {
+        exc,
+        message,
+        thrown: false,
+    })
 }
+
+/// Path job `frappe.enqueue("frappe.desk.reportview.delete_bulk", doctype=doctype, items=items)`.
+const DELETE_BULK: &str = "frappe.desk.reportview.delete_bulk";
 
 /// `@frappe.whitelist(methods=["POST", "DELETE"]) def delete_items()` (argumen dari `frappe.form_dict`).
 fn delete_items<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
@@ -315,47 +379,33 @@ fn delete_items<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult
             Ok(items) => items,
             Err(SortError::Py(e)) => return Err(e),
             Err(SortError::Merge(n)) => {
-                // STUB S-DESK-01: lebih dari 10 item (di sini >= 64 bertipe campuran): `sorted` CPython menempuh merge
-                // timsort yang tidak di-port, jadi perbandingan yang gagal (atau tidak) tidak bisa ditiru; tanpa
-                // `TypeError` upstream lanjut ke `frappe.enqueue(delete_bulk)`.
+                // STUB S-DESK-06: >= 64 item bertipe campuran: `sorted` CPython menempuh merge timsort
+                // (`Objects/listobject.c:merge_at`) yang tidak di-port, jadi perbandingan yang gagal (atau tidak)
+                // tidak bisa ditiru; tanpa `TypeError` upstream lanjut ke `frappe.enqueue(delete_bulk)`.
                 return Err(FrappeError::not_implemented(format!(
                     "delete_items {n} item bertipe campuran (urutan merge sorted)"
                 )));
             }
         };
         let doctype = ctx.form_dict.get("doctype").cloned().unwrap_or(Json::Null);
+        // `str(doctype)` untuk judul `progress` dan pesan msgprint `delete_bulk`.
+        let label = karat_db::query::py::str_of(&doctype);
         if items.len() > DIRECT_LIMIT {
-            // STUB S-DESK-01: `frappe.enqueue("frappe.desk.reportview.delete_bulk", ...)` lalu `return None`.
-            return Err(FrappeError::not_implemented(format!(
-                "delete_items {} item (enqueue delete_bulk)",
-                items.len()
-            )));
+            // `frappe.enqueue(...)` lalu `return None` (body `{}`): job dijalankan sinkron setelah commit request,
+            // sebelum respons (DEV-29), sebagai user sesi dengan `form_dict` job kosong.
+            let user = ctx.user.clone();
+            ctx.db
+                .after_commit(AfterCommit::Job(Job::new(DELETE_BULK, user, move |ctx| {
+                    Box::pin(async move {
+                        let targets = bulk_targets(ctx, &doctype, items).await?;
+                        delete::delete_bulk_items(ctx, &label, targets).await?;
+                        Ok(())
+                    })
+                })));
+            return Ok(None);
         }
-        let Some(doctype) = doctype.as_str().filter(|d| !d.is_empty()) else {
-            // STUB S-DESK-01: `doctype` kosong: `frappe.delete_doc(None, d)` membaca `dt`/`dn` dari `form_dict`.
-            return Err(FrappeError::not_implemented(
-                "delete_items tanpa doctype (frappe.delete_doc membaca dt/dn dari form_dict)",
-            ));
-        };
-        let mut named = Vec::with_capacity(items.len());
-        for item in items {
-            let Some(name) = bulk_name(&item) else {
-                // STUB S-DESK-01: item bukan teks/bilangan bulat (`frappe.delete_doc(doctype, d)` dengan None, float,
-                // bool, list, atau dict).
-                return Err(FrappeError::not_implemented(format!(
-                    "delete_items item bertipe {}",
-                    karat_db::query::py::type_name(&item)
-                )));
-            };
-            named.push((name, item));
-        }
-        let names = named.iter().map(|(n, _)| n.clone()).collect();
-        // `delete_bulk(doctype, items)`: commit per item, item gagal di-rollback lalu dicoba ulang (`karat_doc::delete`).
-        let undeleted = delete::delete_bulk(ctx, doctype, names).await?;
-        let undeleted = original_items(&undeleted, &named);
-        // Cabang `elif undeleted_items:` menyusun pesan `msgprint` "Failed to delete ..." lebih dulu; item bilangan
-        // bulat membuat `", ".join(undeleted_items)` melempar (item yang sudah sukses tetap ter-commit).
-        join_str(&undeleted)?;
+        let targets = bulk_targets(ctx, &doctype, items).await?;
+        let undeleted = delete::delete_bulk_items(ctx, &label, targets).await?;
         Ok(Some(Json::Array(undeleted)))
     })
 }
@@ -515,39 +565,36 @@ mod tests {
         assert!(!py_eq(&json!("1"), &json!(1)));
     }
 
-    /// `", ".join(undeleted_items)` (`reportview.py:delete_bulk` cabang `elif undeleted_items:`).
     #[test]
-    fn join_item_bukan_str() {
-        assert!(join_str(&[json!("a"), json!("b")]).is_ok());
-        assert!(join_str(&[]).is_ok());
+    fn galat_doctype_bukan_teks_tanpa_db() {
+        let msg = |v: Json| match static_failure(&v) {
+            Some(BulkTarget::Fail {
+                exc,
+                message,
+                thrown,
+            }) => Some(format!("{}: {message} {thrown}", exc.name())),
+            _ => None,
+        };
         assert_eq!(
-            join_str(&[json!(7), json!(3)])
-                .err()
-                .map(|e| e.exception_line()),
-            Some("TypeError: sequence item 0: expected str instance, int found".into())
+            msg(json!(["KT Simple"])),
+            Some(
+                "TypeError: cannot use 'tuple' as a dict key (unhashable type: 'list') false"
+                    .into()
+            )
         );
         assert_eq!(
-            join_str(&[json!("a"), json!(3)])
-                .err()
-                .map(|e| e.exception_line()),
-            Some("TypeError: sequence item 1: expected str instance, int found".into())
+            msg(json!({"a": 1})),
+            Some(
+                "TypeError: cannot use 'tuple' as a dict key (unhashable type: 'dict') false"
+                    .into()
+            )
         );
-    }
-
-    #[test]
-    fn nama_item_bulk() {
-        assert_eq!(bulk_name(&json!("a")), Some("a".into()));
-        assert_eq!(bulk_name(&json!(5)), Some("5".into()));
-        assert_eq!(bulk_name(&json!(5.0)), None);
-        assert_eq!(bulk_name(&json!(true)), None);
-        assert_eq!(bulk_name(&Json::Null), None);
-        assert_eq!(bulk_name(&json!(["a"])), None);
-        let named = vec![("7".to_owned(), json!(7)), ("x".to_owned(), json!("x"))];
         assert_eq!(
-            original_items(&["7".to_owned(), "x".to_owned()], &named),
-            vec![json!(7), json!("x")]
+            msg(json!(1.5)),
+            Some("ValueError: Unsupported filters type: float false".into())
         );
-        assert!(original_items(&[], &named).is_empty());
+        assert_eq!(msg(json!(5)), None);
+        assert_eq!(msg(json!("KT Simple")), None);
     }
 
     #[test]

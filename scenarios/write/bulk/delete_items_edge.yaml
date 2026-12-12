@@ -1,0 +1,171 @@
+# W10 (S9, M4): bagian <= 10 item S-DESK-01 (`desk/reportview.py:delete_items` -> `delete_bulk` ->
+# `model/delete_doc.py:delete_doc`): `doctype` falsy membaca `dt`/`dn` dari `frappe.form_dict`; DocType bukan teks gagal
+# di `is_virtual_doctype` (`@site_cache` unhashable, `frappe.get_meta`: float ValueError, int tanpa baris
+# DoesNotExistError) dan ditangkap `except Exception` per item; item None/bool/list/dict/float mengikuti `names = name`
+# (`for name in names or []`); item gagal yang bukan str membuat `", ".join(undeleted_items)` TypeError. Semua nama
+# dokumen tidak ada (tanpa hapus), kecuali langkah dt/dn terakhir yang menghapus dokumen e2e buatannya sendiri.
+# Token user_limited (K-G1-6).
+name: write/bulk/delete_items_edge
+milestone: M4
+headers:
+  Accept: application/json
+  Authorization: "token ktlimitedkey001:ktlimitedsec001"
+vars:
+  t: "e2e-${uniq}-die"
+steps:
+  - name: doctype kosong, dt/dn dari form_dict (None)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      json: {"doctype": "", "items": "[\"e2e-${uniq}-die-x\"]"}
+    expect_same: [status, error_shape, body]
+
+  - name: doctype tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      json: {"items": "[\"e2e-${uniq}-die-x\", \"e2e-${uniq}-die-x2\"]"}
+    expect_same: [status, error_shape, body]
+
+  - name: doctype int tanpa baris DocType
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      json: {"doctype": 5, "items": "[\"e2e-${uniq}-die-x\"]"}
+    expect_same: [status, error_shape, body]
+
+  - name: doctype list (is_virtual_doctype unhashable, tanpa pesan)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      json: {"doctype": ["KT Simple"], "items": "[\"e2e-${uniq}-die-x\"]"}
+    expect_same: [status, error_shape, body]
+
+  - name: doctype dict
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      json: {"doctype": {"a": 1}, "items": "[\"e2e-${uniq}-die-x\"]"}
+    expect_same: [status, error_shape, body]
+
+  - name: dt DocType tak dikenal
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      json: {"doctype": "", "dt": "KT Nope", "dn": "e2e-${uniq}-die-x", "items": "[\"a\"]"}
+    expect_same: [status, error_shape, body]
+
+  - name: dt teks kosong
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      json: {"doctype": "", "dt": "", "dn": "e2e-${uniq}-die-x", "items": "[\"a\"]"}
+    expect_same: [status, error_shape, body]
+
+  - name: dt float
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      json: {"doctype": "", "dt": 1.5, "dn": "e2e-${uniq}-die-x", "items": "[\"a\"]"}
+    expect_same: [status, error_shape, body]
+
+  - name: dt list
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      json: {"doctype": "", "dt": ["KT Simple"], "dn": "e2e-${uniq}-die-x", "items": "[\"a\"]"}
+    expect_same: [status, error_shape, body]
+
+  - name: dt nol (cocok DocType, gagal tanpa pesan)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      json: {"doctype": "", "dt": 0, "dn": "e2e-${uniq}-die-x", "items": "[\"a\"]"}
+    expect_same: [status, error_shape, body]
+
+  - name: dt KT Simple, dn list nama tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      json: {"doctype": null, "dt": "KT Simple", "dn": ["e2e-${uniq}-die-x", "e2e-${uniq}-die-xy"], "items": "[\"a\"]"}
+    expect_same: [status, error_shape, body]
+
+  - name: doctype nol, dt KT Simple, dn None
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      json: {"doctype": 0, "dt": "KT Simple", "dn": null, "items": "[\"a\"]"}
+    expect_same: [status, error_shape, body]
+
+  - name: item None (tanpa hapus)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      json: {"doctype": "KT Simple", "items": "[null]"}
+    expect_same: [status, error_shape, body]
+
+  - name: item float (TypeError lalu join)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      json: {"doctype": "KT Simple", "items": "[1.5]"}
+    expect_same: [status, error_shape, body]
+
+  - name: item bool
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      json: {"doctype": "KT Simple", "items": "[true]"}
+    expect_same: [status, error_shape, body]
+
+  - name: item list nama
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      json: {"doctype": "KT Simple", "items": "[[\"e2e-${uniq}-die-x\", \"e2e-${uniq}-die-xy\"]]"}
+    expect_same: [status, error_shape, body]
+
+  - name: item dict (iterasi key)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      json: {"doctype": "KT Simple", "items": "[{\"a\": 1}]"}
+    expect_same: [status, error_shape, body]
+
+  - name: item list berisi float (join list)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      json: {"doctype": "KT Simple", "items": "[[1.5]]"}
+    expect_same: [status, error_shape, body]
+
+  - name: item list berisi None
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      json: {"doctype": "KT Simple", "items": "[[null]]"}
+    expect_same: [status, error_shape, body]
+
+  - name: DocType tak dikenal dengan item float
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      json: {"doctype": "KT Nope", "items": "[1.5]"}
+    expect_same: [status, error_shape, body]
+
+  - name: buat KT Simple e2e untuk jalur dt/dn
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-d", title: "${t}-d" }
+    expect_same: [status]
+
+  - name: doctype kosong dengan dt/dn menghapus dokumen form (dua kali, kedua tidak ada lagi)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      json: { doctype: "", dt: KT Simple, dn: "${t}-d", items: '["a", "b"]' }
+    expect_same: [status, error_shape, body]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${t}-d'", settle: 5000 }
+      - { table: tabDeleted Document, where: "deleted_doctype = 'KT Simple' and deleted_name = '${t}-d'", columns: [deleted_name, deleted_doctype], settle: 5000 }

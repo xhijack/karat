@@ -1,0 +1,227 @@
+# W10 (S9, M4; FR-DESK-4 aksi list, FR-RT): `desk/reportview.py:delete_items` -> `delete_bulk` (819-859) sebagai
+# user_limited. Bila >= 5 item, `progress` `{"description": d, "progress": [i, n], "title": "Deleting KT Simple"}`
+# terbit ke room user sebelum `frappe.db.commit()`, dan `list_update` dokumen itu (after_commit, `notify_update`) terbit
+# saat commit, jadi urutannya progress(1), list_update(1), ... (M4-D10: Karat `Ctx::flush_after_commit`). Akhirnya
+# `msgprint(realtime=True)` "Bulk Operation Successful"/"Bulk Operation Failed" ke room user. Lebih dari 10 item:
+# `frappe.enqueue(delete_bulk)` lalu body `{}`; oracle menjalankannya di worker RQ, Karat sinkron sebelum respons
+# (DEV-29). Nama eksplisit `${t}-...` (KT Simple bernama hash, v2 `name`) supaya urutan `sorted(reverse=True)` dan
+# `match` per langkah deterministik di oracle hidup (M4-D14).
+name: desk/realtime/delete_items_progress
+as: user_limited@example.com
+milestone: M4
+vars: { t: "e2e-${uniq}-dip" }
+steps:
+  - name: buat ${t}-a1
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-a1", title: "${t}-a1" }
+    expect_same: [status]
+
+  - name: buat ${t}-a2
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-a2", title: "${t}-a2" }
+    expect_same: [status]
+
+  - name: buat ${t}-a3
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-a3", title: "${t}-a3" }
+    expect_same: [status]
+
+  - name: buat ${t}-a4
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-a4", title: "${t}-a4" }
+    expect_same: [status]
+
+  - name: buat ${t}-a5
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-a5", title: "${t}-a5" }
+    expect_same: [status]
+
+  - name: buat ${t}-a6
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-a6", title: "${t}-a6" }
+    expect_same: [status]
+
+  - name: hapus 6 item, progress per item lalu list_update (urut nama menurun)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      form: { doctype: KT Simple, items: '["${t}-a1", "${t}-a2", "${t}-a3", "${t}-a4", "${t}-a5", "${t}-a6"]' }
+    realtime:
+      subscribe:
+        - [doctype_subscribe, KT Simple]
+      expect_events: [progress, list_update]
+      match: ["${t}-a"]
+      within_ms: 3000
+      require: [progress, list_update]
+    expect_same: [status, body, realtime]
+    db_check:
+      - { table: tabKT Simple, where: "name like '${t}-a%'", settle: 5000 }
+
+  - name: buat ${t}-b1
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-b1", title: "${t}-b1" }
+    expect_same: [status]
+
+  - name: buat ${t}-b2
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-b2", title: "${t}-b2" }
+    expect_same: [status]
+
+  - name: buat ${t}-b3
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-b3", title: "${t}-b3" }
+    expect_same: [status]
+
+  - name: buat ${t}-b4
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-b4", title: "${t}-b4" }
+    expect_same: [status]
+
+  - name: buat ${t}-b5
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-b5", title: "${t}-b5" }
+    expect_same: [status]
+
+  - name: hapus 5 item, msgprint realtime Bulk Operation Successful ke room user
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      form: { doctype: KT Simple, items: '["${t}-b1", "${t}-b2", "${t}-b3", "${t}-b4", "${t}-b5"]' }
+    realtime:
+      expect_events: [msgprint]
+      match: ["Deleted 5 records from KT Simple doctype"]
+      within_ms: 3000
+      require: [msgprint]
+    expect_same: [status, body, realtime]
+    db_check:
+      - { table: tabKT Simple, where: "name like '${t}-b%'", settle: 5000 }
+
+  - name: buat ${t}-c01
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-c01", title: "${t}-c01" }
+    expect_same: [status]
+
+  - name: buat ${t}-c02
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-c02", title: "${t}-c02" }
+    expect_same: [status]
+
+  - name: buat ${t}-c03
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-c03", title: "${t}-c03" }
+    expect_same: [status]
+
+  - name: buat ${t}-c04
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-c04", title: "${t}-c04" }
+    expect_same: [status]
+
+  - name: buat ${t}-c05
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-c05", title: "${t}-c05" }
+    expect_same: [status]
+
+  - name: buat ${t}-c06
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-c06", title: "${t}-c06" }
+    expect_same: [status]
+
+  - name: buat ${t}-c07
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-c07", title: "${t}-c07" }
+    expect_same: [status]
+
+  - name: buat ${t}-c08
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-c08", title: "${t}-c08" }
+    expect_same: [status]
+
+  - name: buat ${t}-c09
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-c09", title: "${t}-c09" }
+    expect_same: [status]
+
+  - name: buat ${t}-c10
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-c10", title: "${t}-c10" }
+    expect_same: [status]
+
+  - name: buat ${t}-c11
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-c11", title: "${t}-c11" }
+    expect_same: [status]
+
+  - name: hapus 11 item lewat job delete_bulk (body kosong), progress dan list_update dari job
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      form: { doctype: KT Simple, items: '["${t}-c01", "${t}-c02", "${t}-c03", "${t}-c04", "${t}-c05", "${t}-c06", "${t}-c07", "${t}-c08", "${t}-c09", "${t}-c10", "${t}-c11"]' }
+    realtime:
+      subscribe:
+        - [doctype_subscribe, KT Simple]
+      expect_events: [progress, list_update]
+      match: ["${t}-c"]
+      within_ms: 8000
+      require: [progress, list_update]
+    expect_same: [status, body, realtime]
+    db_check:
+      - { table: tabKT Simple, where: "name like '${t}-c%'", settle: 5000 }
+      - { table: tabDeleted Document, where: "deleted_doctype = 'KT Simple' and deleted_name like '${t}-%'", columns: [deleted_name], settle: 5000 }
+
+  - name: hapus dokumen tanpa izin, msgprint realtime Bulk Operation Failed
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      form: { doctype: KT Owned, items: '["kto-admin-1"]' }
+    realtime:
+      expect_events: [msgprint]
+      match: ["Failed to delete 1 documents: kto-admin-1"]
+      within_ms: 3000
+      require: [msgprint]
+    expect_same: [status, error_shape, body, realtime]
+    db_check:
+      - { table: tabKT Owned, where: "name = 'kto-admin-1'", columns: [name, owner] }
