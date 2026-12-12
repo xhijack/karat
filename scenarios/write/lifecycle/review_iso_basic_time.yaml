@@ -73,6 +73,33 @@ steps:
     db_check:
       - { table: tabVersion, where: "docname = '${n2}'", columns: [ref_doctype, data] }
 
+  # Sisa review L1b-2 (K32, plan M4 bagian 7, tahap S15 M4): offset dengan komponen ketiga (`+05:30:xx` sampah,
+  # `+05:30:15` detik). `fromisoformat` menolak sampah dan menerima detik offset, tetapi MariaDB menolak keduanya saat
+  # insert (1292 Incorrect datetime value), sama di kedua sisi (docs/m4/acceptance.md 3.6). Tanpa tulisan.
+  - name: insert posting_dt offset +05:30:xx (L1b-2)
+    request:
+      method: POST
+      path: /api/resource/KT Validate
+      json:
+        title: "${t}-3"
+        posting_date: "2026-12-01"
+        posting_dt: "2026-01-01 10:00:00+05:30:xx"
+        start_time: "10:00:00"
+    expect_same: [status, body]
+
+  - name: insert posting_dt offset +05:30:15 (L1b-2)
+    request:
+      method: POST
+      path: /api/resource/KT Validate
+      json:
+        title: "${t}-4"
+        posting_date: "2026-12-01"
+        posting_dt: "2026-01-01 10:00:00+05:30:15"
+        start_time: "10:00:00"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Validate, where: "title in ('${t}-3', '${t}-4')", columns: [title, posting_dt] }
+
   - name: batalkan 1
     request:
       method: POST
