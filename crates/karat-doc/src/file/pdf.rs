@@ -16,7 +16,11 @@
 //!
 //! Beda lain dari pypdf (DEV-36): pemindai tidak mengikuti xref, jadi objek (dan object stream) yang tidak terjangkau
 //! dari `/Root` atau halaman ikut dipindai; pengecualian `/Parent` tidak berlaku; PDF terenkripsi tidak dikenali;
-//! xref stream (`/Type /XRef`) tidak didekode.
+//! xref stream (`/Type /XRef`) tidak didekode. Karena pypdf membaca objek di offset xref, struktur yang bisa
+//! menyembunyikan objek dari pemindaian linear (string tak tertutup, `stream` di luar objek, kepala objek `n g obj` di
+//! dalam data stream/komentar/string, `/Type` stream tak langsung, kata kunci objek/stream di isi object stream)
+//! dijawab fail-closed (review G4 B-1; rincian di [`scan`]). Pemindaian linear terhadap ukuran berkas (review G4 B-2).
+//! Pemindai per objek dari xref tetap rencana M7 (`docs/m4/interfaces.md` bagian 14).
 
 use karat_core::{ExcType, FrappeError, FrappeResult};
 
@@ -62,25 +66,62 @@ pub fn pdf_contains_js(bytes: &[u8]) -> FrappeResult<bool> {
     }
 }
 
-/// Pemindai token. `top`: tingkat berkas (melacak kata kunci `obj`, mendekode object stream); `false` untuk isi
+/// Pemindai token. `top`: tingkat berkas (melacak objek `obj` .. `endobj`, mendekode object stream); `false` untuk isi
 /// object stream yang sudah didekode (tanpa object stream bersarang, jadi kedalaman pemanggilan paling banyak 2).
+///
+/// Pemindai ini linear, tidak mengikuti xref seperti pypdf (`_reader.py:PdfReader.get_object` membaca objek di offset
+/// xref). Supaya tidak ada objek yang terlihat oleh pypdf tetapi tersembunyi dari pemindai (negatif palsu, review G4
+/// B-1), struktur yang bisa menyembunyikan teks dari pemindaian linear dijawab fail-closed (`Fail::Unsupported`,
+/// DEV-36):
+/// - string literal `(` yang tidak tertutup sampai akhir data (kedua tingkat);
+/// - kata kunci `stream` di luar objek, stream kedua dalam satu objek, atau kamus stream yang tidak terbaca utuh
+///   (ada token selain whitespace/komentar antara `>>` dan `stream`);
+/// - `stream` tanpa `endstream`;
+/// - data stream biasa (bukan object stream), komentar, atau string literal yang memuat kepala objek `n g obj`: pypdf
+///   bisa membaca objek di offset xref yang menunjuk ke dalamnya; di isi object stream (objek tanpa kepala, ditemukan
+///   lewat offset) token `/JS` di dalam komentar/string dianggap JavaScript;
+/// - `/Type` kamus stream berupa referensi tak langsung atau bukan nama (pypdf me-resolve `obj_stm["/Type"]`, jadi
+///   bisa saja object stream);
+/// - di isi object stream: kata kunci `obj`, `endobj`, `stream`, `endstream`, atau nama `/ObjStm` (object stream tidak
+///   boleh memuat stream, dan isi bersarang tidak didekode).
+///
+/// Biaya linear terhadap ukuran berkas (review G4 B-2): kamus objek di-parse paling banyak sekali, yaitu oleh `stream`
+/// pertama sesudah `obj` (sebelumnya setiap `stream` mem-parse ulang region dari `obj` terakhir, kuadratik untuk kamus
+/// yang tidak tertutup).
 fn scan(b: &[u8], top: bool) -> Result<bool, Fail> {
     let n = b.len();
     let mut i = 0usize;
-    // Awal kamus objek terakhir (sesudah kata kunci `obj`).
-    let mut obj_start = 0usize;
+    // Di dalam objek tingkat berkas (`obj` .. `endobj`), dan awal kamusnya selama belum dipakai `stream`.
+    let mut in_obj = false;
+    let mut dict_start: Option<usize> = None;
     let mut objstm_names = 0usize;
     let mut objstm_scanned = 0usize;
     while i < n {
         match b[i] {
             b'%' => {
+                let start = i;
                 while i < n && b[i] != b'\n' && b[i] != b'\r' {
                     i += 1;
+                }
+                if hidden_region(&b[start..i], top) {
+                    return if top {
+                        Err(Fail::Unsupported)
+                    } else {
+                        Ok(true)
+                    };
                 }
             }
             b'(' => {
                 // Tanpa `i += 1` sesudahnya: karakter tepat sesudah `)` (mis. `/` dari `(x)/JS`) ikut dipindai.
-                i = skip_string(b, i);
+                let e = skip_string(b, i).ok_or(Fail::Unsupported)?;
+                if hidden_region(&b[i..e], top) {
+                    return if top {
+                        Err(Fail::Unsupported)
+                    } else {
+                        Ok(true)
+                    };
+                }
+                i = e;
                 continue;
             }
             b'/' => {
@@ -93,39 +134,55 @@ fn scan(b: &[u8], top: bool) -> Result<bool, Fail> {
                 if name == b"JS" {
                     return Ok(true);
                 }
-                if top && name == b"ObjStm" {
+                if name == b"ObjStm" {
+                    if !top {
+                        return Err(Fail::Unsupported);
+                    }
                     objstm_names += 1;
                 }
                 i = j;
                 continue;
             }
-            b'o' if top && is_keyword(b, i, b"obj") => {
-                obj_start = i + 3;
+            b'o' if is_keyword(b, i, b"obj") => {
+                if !top {
+                    return Err(Fail::Unsupported);
+                }
+                in_obj = true;
+                dict_start = Some(i + 3);
                 i += 3;
                 continue;
             }
+            b'e' if is_keyword(b, i, b"endobj") => {
+                if !top {
+                    return Err(Fail::Unsupported);
+                }
+                in_obj = false;
+                dict_start = None;
+                i += 6;
+                continue;
+            }
+            b'e' if !top && is_keyword(b, i, b"endstream") => return Err(Fail::Unsupported),
             b's' if b[i..].starts_with(b"stream") && (i == 0 || is_delim(b[i - 1])) => {
+                if !top || !in_obj {
+                    return Err(Fail::Unsupported);
+                }
+                let ds = dict_start.take().ok_or(Fail::Unsupported)?;
+                let dict = StreamDict::parse_whole(&b[ds..i]).ok_or(Fail::Unsupported)?;
                 let data_start = after_eol(b, i + 6);
-                let dict = if top {
-                    StreamDict::parse(&b[obj_start.min(i)..i])
-                } else {
-                    None
-                };
-                let Some(data_end) = stream_end(b, data_start, dict.as_ref()) else {
-                    return Ok(objstm_names > objstm_scanned);
-                };
-                if let Some(d) = dict.filter(StreamDict::is_objstm) {
-                    let decoded = decode_stream(&d, &b[data_start..data_end])?;
+                let data_end = stream_end(b, data_start, Some(&dict)).ok_or(Fail::Unsupported)?;
+                let data = &b[data_start..data_end];
+                if dict.is_objstm()? {
+                    let decoded = decode_stream(&dict, data)?;
                     objstm_scanned += 1;
                     if scan(&decoded, false)? {
                         return Ok(true);
                     }
+                } else if has_object_header(data) {
+                    return Err(Fail::Unsupported);
                 }
                 // Lompati isi stream sampai sesudah `endstream`.
-                match find(b, data_end, b"endstream") {
-                    Some(e) => i = e + 9,
-                    None => return Ok(objstm_names > objstm_scanned),
-                }
+                let e = find(b, data_end, b"endstream").ok_or(Fail::Unsupported)?;
+                i = e + 9;
                 continue;
             }
             _ => {}
@@ -133,6 +190,63 @@ fn scan(b: &[u8], top: bool) -> Result<bool, Fail> {
         i += 1;
     }
     Ok(objstm_names > objstm_scanned)
+}
+
+/// Komentar atau string literal yang dilompati pemindai tetapi bisa dibaca pypdf sebagai objek, karena pypdf membaca
+/// objek di offset (xref di tingkat berkas, `/First` + offset di header object stream) tanpa peduli bahwa offset itu
+/// jatuh di dalam komentar/string (review G4 B-1, kelas overlap c4). Tingkat berkas: objek butuh kepala `n g obj`, jadi
+/// region yang memuat kepala objek fail-closed (string berisi teks `/JS` tanpa kepala objek tetap bukan kunci, seperti
+/// pypdf). Isi object stream: objek tidak berkepala, jadi token nama `/JS` di dalam komentar/string dianggap JavaScript.
+fn hidden_region(region: &[u8], top: bool) -> bool {
+    if top {
+        return has_object_header(region);
+    }
+    let mut from = 0usize;
+    while let Some(p) = region[from..].iter().position(|&c| c == b'/') {
+        let start = from + p + 1;
+        let mut j = start;
+        while j < region.len() && !is_delim(region[j]) {
+            j += 1;
+        }
+        if unnumber(&region[start..j]) == b"JS" {
+            return true;
+        }
+        from = j.max(start);
+    }
+    false
+}
+
+/// Kepala objek `n g obj` (`_reader.py:PdfReader.read_object_header`: bilangan, whitespace, bilangan, lalu `obj`) di
+/// mana pun di `data`. Superset yang longgar: tanpa syarat pembatas sebelum bilangan atau sesudah `obj`, karena pypdf
+/// membaca dari offset xref persis. Linear: setiap kemunculan `obj` hanya memeriksa run whitespace/digit tepat
+/// sebelumnya.
+fn has_object_header(data: &[u8]) -> bool {
+    let mut from = 0usize;
+    while let Some(p) = find(data, from, b"obj") {
+        from = p + 3;
+        let mut k = p;
+        while k > 0 && PDF_WS.contains(&data[k - 1]) {
+            k -= 1;
+        }
+        let gen_end = k;
+        while k > 0 && data[k - 1].is_ascii_digit() {
+            k -= 1;
+        }
+        if k == gen_end {
+            continue;
+        }
+        let ws_end = k;
+        while k > 0 && PDF_WS.contains(&data[k - 1]) {
+            k -= 1;
+        }
+        if k == ws_end {
+            continue;
+        }
+        if k > 0 && data[k - 1].is_ascii_digit() {
+            return true;
+        }
+    }
+    false
 }
 
 /// Kata kunci `kw` di `i` dengan pembatas di kedua sisinya.
@@ -191,8 +305,16 @@ struct StreamDict<'a> {
 }
 
 impl<'a> StreamDict<'a> {
-    /// Kamus `<< ... >>` di awal `region` (teks antara `obj` dan `stream`). None bila bukan kamus yang terbaca.
-    fn parse(region: &'a [u8]) -> Option<Self> {
+    /// Kamus `<< ... >>` yang mengisi seluruh `region` (teks antara `obj` dan `stream`; sesudah `>>` hanya
+    /// whitespace dan komentar). None bila bukan kamus yang terbaca utuh (review G4 B-1: token di antara `>>` dan
+    /// `stream` bisa menyembunyikan teks dari pemindai linear).
+    fn parse_whole(region: &'a [u8]) -> Option<Self> {
+        let (d, end) = Self::parse(region)?;
+        (skip_ws(region, end) == region.len()).then_some(d)
+    }
+
+    /// Kamus `<< ... >>` di awal `region` beserta indeks sesudah `>>`. None bila bukan kamus yang terbaca.
+    fn parse(region: &'a [u8]) -> Option<(Self, usize)> {
         let mut i = skip_ws(region, 0);
         if !region[i..].starts_with(b"<<") {
             return None;
@@ -205,7 +327,7 @@ impl<'a> StreamDict<'a> {
                 return None;
             }
             if region[i..].starts_with(b">>") {
-                return Some(d);
+                return Some((d, i + 2));
             }
             if region[i] != b'/' {
                 return None;
@@ -235,9 +357,14 @@ impl<'a> StreamDict<'a> {
         }
     }
 
-    /// `/Type /ObjStm` (nama sesudah `unnumber`).
-    fn is_objstm(&self) -> bool {
-        self.ty.and_then(name_of).is_some_and(|n| n == b"ObjStm")
+    /// `/Type /ObjStm` (nama sesudah `unnumber`). `/Type` yang bukan satu token nama (referensi tak langsung `n g R`,
+    /// larik, dll.) fail-closed: pypdf me-resolve `obj_stm["/Type"]` (`_reader.py:_get_object_from_stream`), jadi stream
+    /// itu bisa saja object stream (review G4 B-1, kasus c5).
+    fn is_objstm(&self) -> Result<bool, Fail> {
+        match self.ty {
+            None => Ok(false),
+            Some(v) => name_of(v).map(|n| n == b"ObjStm").ok_or(Fail::Unsupported),
+        }
     }
 
     /// `/Length` bilangan bulat langsung (bukan referensi tak langsung).
@@ -950,10 +1077,7 @@ fn skip_value(b: &[u8], i: usize) -> Option<usize> {
             }
             Some(j)
         }
-        b'(' => {
-            let e = skip_string(b, i);
-            (e <= n && b.get(e - 1) == Some(&b')')).then_some(e)
-        }
+        b'(' => skip_string(b, i),
         b'<' if b.get(i + 1) != Some(&b'<') => {
             b[i..].iter().position(|&c| c == b'>').map(|p| i + p + 1)
         }
@@ -963,7 +1087,7 @@ fn skip_value(b: &[u8], i: usize) -> Option<usize> {
             while j < n {
                 match b[j] {
                     b'(' => {
-                        j = skip_string(b, j);
+                        j = skip_string(b, j)?;
                         continue;
                     }
                     b'%' => {
@@ -1029,8 +1153,9 @@ fn skip_value(b: &[u8], i: usize) -> Option<usize> {
     }
 }
 
-/// Indeks setelah string literal `( ... )` (kurung bersarang, escape `\`).
-fn skip_string(b: &[u8], start: usize) -> usize {
+/// Indeks setelah string literal `( ... )` (kurung bersarang, escape `\`); None bila tidak tertutup sampai akhir `b`
+/// (review G4 B-1: dulu `b.len()`, sehingga sisa berkas diam-diam dianggap isi string).
+fn skip_string(b: &[u8], start: usize) -> Option<usize> {
     let mut depth = 0usize;
     let mut i = start;
     while i < b.len() {
@@ -1040,14 +1165,14 @@ fn skip_string(b: &[u8], start: usize) -> usize {
             b')' => {
                 depth = depth.saturating_sub(1);
                 if depth == 0 {
-                    return i + 1;
+                    return Some(i + 1);
                 }
             }
             _ => {}
         }
         i += 1;
     }
-    b.len()
+    None
 }
 
 fn find(hay: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
@@ -1205,6 +1330,153 @@ mod tests {
             "<< /Type /ObjStm /N 1 /First 4 /Filter [/AHx /FooDecode] /DecodeParms null >>",
             &[hex.as_slice(), b">"].concat()
         )));
+    }
+
+    /// Review G4 B-1: struktur yang bisa menyembunyikan objek dari pemindai linear (sementara pypdf membacanya lewat
+    /// xref) dijawab fail-closed (dianggap memuat JavaScript, DEV-36). Kasus PDF utuh c0-c7 ada di golden pypdf
+    /// (`g4b1_*`); di sini bentuk minimal per cabang, ditambah kontrol yang tetap bersih.
+    #[test]
+    fn struktur_penyembunyi_fail_closed() {
+        // String literal tak tertutup sampai akhir berkas (c2).
+        assert!(js(
+            b"%PDF-1.4\njunk ( tak seimbang\n6 0 obj << /S /JavaScript >> endobj\n"
+        ));
+        assert!(js(b"%PDF-1.4\n1 0 obj << /T ((x) >> endobj\n"));
+        // `stream` di luar objek (c3), stream kedua dalam satu objek, stream tanpa `endstream`.
+        assert!(js(
+            b"%PDF-1.4\n1 0 obj << >> endobj\nstream\n6 0 obj << /S /URI >> endobj\nendstream\n"
+        ));
+        assert!(js(
+            b"%PDF-1.4\n1 0 obj << /Length 1 >> stream\nx\nendstream stream\ny\nendstream endobj"
+        ));
+        assert!(js(b"%PDF-1.4\n1 0 obj << /Length 1 >> stream\nx"));
+        // Kamus stream tidak terbaca utuh: token di antara `>>` dan `stream`, kamus tak tertutup, bukan kamus.
+        assert!(js(
+            b"%PDF-1.4\n1 0 obj << /Length 1 >> sampah stream\nx\nendstream endobj"
+        ));
+        assert!(js(b"%PDF-1.4\n1 0 obj << /K [ stream\nx\nendstream endobj"));
+        assert!(js(b"%PDF-1.4\n1 0 obj 12 stream\nx\nendstream endobj"));
+        // Kepala objek di dalam data stream biasa (c4: offset xref objek 6 menunjuk ke dalam data objek 5).
+        assert!(js(
+            b"%PDF-1.4\n5 0 obj << /Length 22 >> stream\n6 0 obj << >> endobj\n\nendstream endobj"
+        ));
+        // `/Type` kamus stream referensi tak langsung atau bukan nama (c5).
+        let objstm = |dict: &str, data: &[u8]| {
+            let mut v = format!("%PDF-1.7\n5 0 obj\n{dict}\nstream\n").into_bytes();
+            v.extend_from_slice(data);
+            v.extend_from_slice(b"\nendstream\nendobj\n");
+            v
+        };
+        let clean = b"4 0 << /S /URI /URI (x) >>";
+        assert!(js(&objstm("<< /Type 9 0 R /N 1 /First 4 >>", clean)));
+        assert!(js(&objstm("<< /Type [/ObjStm] /N 1 /First 4 >>", clean)));
+        // Isi object stream: `(` tak seimbang (c6), `stream` (c7), `endstream`, `obj`, `endobj`, `/ObjStm` bersarang.
+        for junk in [
+            "4 0 ( << /S /JavaScript >>",
+            "4 0 stream << /S /URI >>",
+            "4 0 endstream << /S /URI >>",
+            "4 0 4 0 obj << /S /URI >>",
+            "4 0 << /S /URI >> endobj",
+            "4 0 << /Type /ObjStm >>",
+        ] {
+            let dict = format!("<< /Type /ObjStm /N 1 /First 4 /Length {} >>", junk.len());
+            assert!(js(&objstm(&dict, junk.as_bytes())), "{junk}");
+        }
+        // Objek di dalam komentar atau string literal yang dijangkau lewat offset: kepala `n g obj` di tingkat berkas,
+        // token `/JS` di isi object stream.
+        assert!(js(
+            b"%PDF-1.4\n% 6 0 obj << /S /JavaScript /JS (x) >> endobj\n1 0 obj << >> endobj\n"
+        ));
+        assert!(js(
+            b"%PDF-1.4\n1 0 obj << /T (6 0 obj << /S /JavaScript /JS 7 0 R >> endobj) >> endobj\n"
+        ));
+        assert!(js(&objstm(
+            "<< /Type /ObjStm /N 1 /First 4 >>",
+            b"4 0 << /T (<< /S /JavaScript /JS (x) >>) >>"
+        )));
+        assert!(js(&objstm(
+            "<< /Type /ObjStm /N 1 /First 4 >>",
+            b"4 0 << /T 1 >> % << /J#53 (x) >>\n"
+        )));
+        // Kontrol bersih: komentar di antara `>>` dan `stream`, `stream\r\n`, `/Type` nama selain ObjStm, data
+        // stream berisi bilangan dan operator tanpa kepala objek, referensi `n g R` di kamus.
+        assert!(!js(
+            b"%PDF-1.4\n1 0 obj << /Length 3 >> % komentar\nstream\r\nabc\r\nendstream\r\nendobj\n"
+        ));
+        assert!(!js(&objstm(
+            "<< /Type /XRef /N 1 /First 4 >>",
+            b"\x01\x00\x0f"
+        )));
+        assert!(!js(
+            b"%PDF-1.4\n4 0 obj << /Length 5 0 R >> stream\nBT 1 0 0 1 72 720 Tm (1 0 R) Tj ET\nendstream\nendobj\n"
+        ));
+        assert!(!js(&objstm("<< /Type /ObjStm /N 1 /First 4 >>", clean)));
+    }
+
+    #[test]
+    fn kepala_objek_di_data() {
+        for (data, want) in [
+            (&b"6 0 obj"[..], true),
+            (b"x6 0 obj", true),
+            (b"6 0obj<<", true),
+            (b"1  2\r\n obj", true),
+            (b"BT 1 0 0 1 72 720 Tm (12 0 obj) Tj", true),
+            (b"60 obj", false),
+            (b"0 obj", false),
+            (b"obj", false),
+            (b"6 x obj", false),
+            (b"1 0 R 2 0 R", false),
+            (b"", false),
+        ] {
+            assert_eq!(
+                has_object_header(data),
+                want,
+                "{:?}",
+                String::from_utf8_lossy(data)
+            );
+        }
+    }
+
+    /// Review G4 B-2: biaya pemindaian linear. Berkas reviewer (`1 0 obj << /K [ ` + `stream\nendstream\n` × 128000,
+    /// ±2,1 MB) dulu 88,5 dtk di release karena kamus di-parse ulang untuk setiap `stream`; kini kamus objek di-parse
+    /// paling banyak sekali. Juga varian banyak objek dengan region kamus panjang tak tertutup tanpa `stream`, dan
+    /// banyak stream sah (ukuran setara), masing-masing harus selesai jauh di bawah batas uji debug.
+    #[test]
+    fn biaya_pindai_linear() {
+        let n = 128_000;
+        let mut cases: Vec<Vec<u8>> = Vec::new();
+        let mut a = b"%PDF-1.4\n1 0 obj\n<< /K [ ".to_vec();
+        a.extend(b"stream\nendstream\n".repeat(n));
+        a.extend_from_slice(b"]>>\nendobj\n%%EOF\n");
+        cases.push(a);
+        let mut b = b"%PDF-1.4\n1 0 obj\n<< /K << ".to_vec();
+        b.extend(b"stream\nendstream\n".repeat(n));
+        cases.push(b);
+        let mut c = b"%PDF-1.4\n".to_vec();
+        for k in 0..n {
+            c.extend_from_slice(format!("{k} 0 obj << /K [ 1 2 ").as_bytes());
+        }
+        cases.push(c);
+        let mut d = b"%PDF-1.4\n".to_vec();
+        for k in 0..n / 2 {
+            d.extend_from_slice(
+                format!("{k} 0 obj << /Length 1 /K [1 2] >> stream\nx\nendstream endobj\n")
+                    .as_bytes(),
+            );
+        }
+        cases.push(d);
+        for (idx, pdf) in cases.iter().enumerate() {
+            let t = std::time::Instant::now();
+            let _ = pdf_contains_js(pdf);
+            let secs = t.elapsed().as_secs_f64();
+            assert!(
+                secs < 10.0,
+                "kasus {idx} ({} byte): {secs:.2} dtk",
+                pdf.len()
+            );
+        }
+        assert!(js(&cases[0]));
+        assert!(!js(&cases[3]));
     }
 
     #[test]
