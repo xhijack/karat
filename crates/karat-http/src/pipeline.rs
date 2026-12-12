@@ -596,7 +596,7 @@ fn form_cmd(ctx: &Ctx) -> Option<String> {
 /// `MethodNotAllowed` lolos sebagai halaman werkzeug 405, lalu `data = endpoint(**arguments)` ->
 /// `frappe.response["data"]` bila bukan `None`.
 async fn api_handle(state: &AppState, ctx: &mut Ctx, path: &str) -> Result<Outcome, Failure> {
-    // STUB S-HTTP-08: System Settings `log_api_requests` tidak menulis API Request Log.
+    log_api_request(ctx).await?;
     let method = ctx.request.method.clone();
     let (endpoint, args) = match route::match_api(path, &method) {
         Matched::Hit { endpoint, args } => (endpoint, ApiArgs(args)),
@@ -655,6 +655,61 @@ async fn api_handle(state: &AppState, ctx: &mut Ctx, path: &str) -> Result<Outco
 }
 
 /// Endpoint REST tanpa handler terdaftar (D-4 sempit, routing tetap nyata).
+/// Kunci antrean `deferred_insert` API Request Log (`frappe/deferred_insert.py:queue_prefix` + doctype).
+const API_REQUEST_LOG_QUEUE: &str = "insert_queue_for_API Request Log";
+
+/// `frappe/api/__init__.py:handle` 47-56: bila `frappe.get_system_settings("log_api_requests")`, dokumen
+/// `API Request Log` baru (`path`, `user` sesi, `method`) dikirim lewat `Document.deferred_insert`: sesudah
+/// `set_user_and_timestamp`, `json.dumps(doc.get_valid_dict(convert_dates_to_str=True, ignore_virtual=True))` di-`RPUSH`
+/// ke `insert_queue_for_API Request Log` (urutan kunci meta oracle: kolom bawaan lalu `path`, `method`, `user`;
+/// `modified`/`creation` = `frappe.utils.now()` zona System Settings, enam digit mikrodetik). Job `save_to_db` yang
+/// memindahkannya ke DB belum ada (S-MISC-04, M5); oracle juga scheduler mati, jadi tidak ada beda DB maupun HTTP.
+/// Redis tidak terjangkau: upstream `deferred_insert` mengiterasi key dict (str), `insert_record` gagal
+/// `record.update` dan hanya mencatat log, request berlanjut.
+async fn log_api_request(ctx: &mut Ctx) -> FrappeResult<()> {
+    if !ctx.system_settings.truthy("log_api_requests") {
+        return Ok(());
+    }
+    let now = ctx.now()?;
+    let ts = format!(
+        "{} {:02}:{:02}:{:02}.{:06}",
+        karat_core::value::py_str_date(&now.date()),
+        now.hour(),
+        now.minute(),
+        now.second(),
+        now.microsecond()
+    );
+    let user = Json::String(ctx.user.clone());
+    let doc = serde_json::json!({
+        "name": null,
+        "owner": user,
+        "creation": ts,
+        "modified": ts,
+        "modified_by": user,
+        "docstatus": 0,
+        "idx": 0,
+        "path": ctx.request.path,
+        "method": ctx.request.method,
+        "user": user,
+    });
+    let text = karat_core::json::py_json_dumps(&doc);
+    match ctx.site.cache.rpush_raw(API_REQUEST_LOG_QUEUE, &text).await {
+        Ok(_) => Ok(()),
+        Err(karat_core::cache::CacheError::Connection(e)) => {
+            tracing::warn!(error = %e, "Redis Karat tidak terjangkau saat deferred_insert API Request Log");
+            if let Json::Object(m) = &doc {
+                for _ in m.keys() {
+                    tracing::error!(
+                        "Error while inserting deferred API Request Log record: 'str' object has no attribute 'update'"
+                    );
+                }
+            }
+            Ok(())
+        }
+        Err(e) => Err(FrappeError::from(e)),
+    }
+}
+
 fn unported_endpoint(ctx: &mut Ctx, ep: Endpoint) -> FrappeError {
     match ep {
         Endpoint::V2Mcp => {
@@ -1215,6 +1270,63 @@ mod tests {
         }
         let mut ctx = limit_ctx("/api/method/ping", json!({}), None);
         assert!(before_request(&mut ctx).await.is_ok());
+    }
+
+    /// S-HTTP-08 (S14, `api/__init__.py:handle` 47-56): `log_api_requests` System Settings mengantrekan satu
+    /// API Request Log per request `/api` ke `insert_queue_for_API Request Log` (teks `json.dumps` urutan oracle);
+    /// tanpa setelan tidak ada antrean.
+    #[tokio::test]
+    async fn log_api_requests_mengantre_deferred_insert() {
+        let queued = |ctx: &Ctx| {
+            let cache = ctx.site.cache.clone();
+            async move {
+                cache
+                    .lrange_raw(API_REQUEST_LOG_QUEUE, 0, -1)
+                    .await
+                    .unwrap()
+            }
+        };
+        let mut ctx = limit_ctx("/api/method/ping", json!({}), None);
+        log_api_request(&mut ctx).await.unwrap();
+        assert!(queued(&ctx).await.is_empty());
+
+        let mut ctx = limit_ctx("/api/resource/KT Simple", json!({}), None);
+        let mut ss = karat_core::SingleDoc::new("System Settings");
+        ss.values
+            .insert("log_api_requests".into(), Some("1".into()));
+        ss.values.insert("time_zone".into(), Some("UTC".into()));
+        ctx.system_settings = Arc::new(ss);
+        ctx.set_user("user_limited@example.com", Some("System User".into()));
+        log_api_request(&mut ctx).await.unwrap();
+        log_api_request(&mut ctx).await.unwrap();
+        let q = queued(&ctx).await;
+        assert_eq!(q.len(), 2);
+        let v: Json = serde_json::from_str(&q[0]).unwrap();
+        let keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(
+            keys,
+            [
+                "name",
+                "owner",
+                "creation",
+                "modified",
+                "modified_by",
+                "docstatus",
+                "idx",
+                "path",
+                "method",
+                "user"
+            ]
+        );
+        assert_eq!(v["name"], Json::Null);
+        assert_eq!(v["owner"], "user_limited@example.com");
+        assert_eq!(v["user"], "user_limited@example.com");
+        assert_eq!(v["path"], "/api/resource/KT Simple");
+        assert_eq!(v["method"], "POST");
+        assert_eq!(v["creation"], v["modified"]);
+        let ts = v["modified"].as_str().unwrap();
+        assert_eq!(ts.len(), 26, "{ts}");
+        assert!(q[0].starts_with("{\"name\": null, \"owner\": "), "{}", q[0]);
     }
 
     fn echo<'a>(_ctx: &'a mut Ctx, args: crate::Args) -> BoxFuture<'a, crate::MethodResult> {
