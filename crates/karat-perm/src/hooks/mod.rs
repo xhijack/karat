@@ -17,10 +17,12 @@
 //! | --- | --- | --- |
 //! | [`core`] | User, Notification Log, Kanban Board, ToDo, Note | M2/M3 |
 //! | [`desk`] | Workspace, Dock, Custom Sidebar, Dashboard, Dashboard Chart, Number Card, Dashboard Settings | M4 S5a |
+//! | [`comment`] | Comment | M4 S13 |
 //!
 //! Port frappe menulis string SQL upstream sebagai `sea_query::Condition` dengan nilai bind (D-6); kolom selalu
 //! berkualifikasi tabel seperti string upstream ([`col`]).
 
+pub mod comment;
 pub mod core;
 pub mod desk;
 
@@ -62,6 +64,13 @@ pub const SUBMODULES: &[Submodule] = &[
         query_conditions: self::desk::query_conditions_hook,
         ported_has_permission: &self::desk::PORTED_HAS_PERMISSION,
         ported_query: &self::desk::PORTED_QUERY,
+    },
+    Submodule {
+        name: "comment",
+        has_permission: self::comment::has_permission_hook,
+        query_conditions: self::comment::query_conditions_hook,
+        ported_has_permission: &self::comment::PORTED_HAS_PERMISSION,
+        ported_query: &self::comment::PORTED_QUERY,
     },
 ];
 
