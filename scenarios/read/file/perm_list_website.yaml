@@ -1,0 +1,29 @@
+# Website User dan File (FR-API-6, FR-PERM-6, S11): `core/doctype/file/file.py:get_permission_query_conditions` tanpa
+# role `Desk User` hanya `` `tabFile`.`owner` = <user> `` (user_website tidak punya File di seed), dan
+# `has_permission` publik `read` tetap boleh, privat milik orang lain 403.
+name: read/file/perm_list_website
+as: user_website@example.com
+milestone: M4
+steps:
+  - name: daftar File seed kosong
+    request:
+      method: GET
+      path: /api/resource/File
+      query: { filters: '[["name", "like", "kt4-file-%"]]', order_by: name asc }
+    expect_same: [status, body]
+
+  - name: GET File publik boleh
+    request: { method: GET, path: /api/resource/File/kt4-file-public }
+    expect_same: [status, body.data.name, body.data.file_url]
+
+  - name: GET File privat 403
+    request: { method: GET, path: /api/resource/File/kt4-file-limited }
+    expect_same: [status, body.exc_type]
+
+  - name: berkas privat lewat /private/files 403
+    request: { method: GET, path: /private/files/kt4-private.txt }
+    expect_same: [status, raw]
+
+  - name: download_file berkas publik
+    request: { method: GET, path: /api/method/download_file, query: { file_url: /files/kt4-public.txt } }
+    expect_same: [status, raw, headers.content-type]
