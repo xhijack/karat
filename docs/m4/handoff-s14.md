@@ -30,6 +30,14 @@ Belum:
   crates/karat-doc/src`), coret yang sudah dicapai skenario/uji (cari teks pesan D-4 di `scenarios/` dan `tests/`),
   lalu satu uji per jalur sisa dengan transaksi uji di-rollback (pola `karat-desk/tests/misc_db.rs`, `KARAT_TEST_SITES`)
   yang memeriksa `ExcType::NotImplementedError` dan pesan `Karat M1:`. Path pemilik sudah ada di `owners.tsv`.
+  Inventaris awal (heuristik: pesan D-4 tidak ditemukan di `scenarios/` maupun `crates/*/tests`; perlu dicek ulang,
+  sebagian mungkin dicapai uji unit di `src`): `delete.rs:389` hapus DocType; `dispatch.rs:196,227` dan `ops.rs:254`
+  `doc_events` app lain; `ops.rs:43`, `lib.rs:327`, `controller.rs:606,614` modul/DocType kustom; `ops.rs:140`
+  `get_doc for_update`; `format.rs:933,1301` getdate/get_time; `child.rs:216`, `links.rs:262`, `serialize.rs:239` virtual;
+  `shadow.rs:767` key baris child; `comment.rs:191`; `doc_events.rs:183,245,259,272`; `naming/mod.rs:358`,
+  `serialize.rs:130,159`, `lifecycle.rs:255`, `validate.rs:894` angka di luar i64; `lifecycle.rs:323,352,378`
+  `set_title_field`; `lifecycle.rs:923` `db_set` Single; `validate.rs:199` Phone, `:369` kode Python, `:429`, `:466`,
+  `:1001` waktu/zona; `guard.rs:202,264`, `dispatch.rs:165`, `doc_events.rs:137`, `ops.rs:276` pagar konfigurasi.
 - **Titik panggil S-WWW-04** di `crates/karat-desk/src/www/settings.rs` (bukan path S14): patch di bagian "U4a", untuk
   G3/ORCH.
 
