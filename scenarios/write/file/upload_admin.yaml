@@ -1,0 +1,119 @@
+# Upload berkas Administrator (FR-API-7, M4-D9, S10), v1 dan v2, dengan lampiran ke dokumen.
+# - `frappe/handler.py: upload_file` (v1 `/api/method/upload_file`, v2 rule `/api/v2/method/upload_file` yang
+#   memanggil fungsi yang sama tanpa cek whitelist) -> `frappe.get_doc({...}).save()`; respons `message`/`data` =
+#   `File.as_dict(no_nulls=True)` (tanpa `attached_to_field` bila None).
+# - `File.before_insert` (file.py 105-146): `folder` dari form (`Home`), `set_file_type` lewat `mimetypes`,
+#   `save_file` (895-975): `content_hash` md5, dedup per `is_private` (unggahan kedua isi sama memakai `file_url`
+#   yang ada), `generate_file_name`.
+# - `File.after_insert` -> `create_attachment_record` (1024-1032): Comment `Attachment` (ikon gembok untuk privat),
+#   isi disanitasi `Comment.validate`; `Comment.notify_change` menerbitkan `docinfo_update` `add` lalu `update`
+#   setelah commit (comment.py 59-113), terlihat di `getdoc` `docinfo.attachment_logs` dan `attachments`.
+# - `File.on_trash` (319-326): Comment `Attachment Removed` (isi `file_name`), berkas dihapus setelah commit hanya
+#   bila tidak ada File lain ber-`content_hash` sama (`_delete_file_on_disk` 709-724).
+# - Oracle hidup (M4-D4 b, d): dokumen KT Attach berjudul `e2e-${uniq}`, isi berkas unik per run (`${run_id}`),
+#   isi publik dan privat berbeda agar tidak ada berkas yatim (`_delete_file_on_disk` tidak memfilter
+#   `is_private`); semua dihapus di akhir. Self-check: sisi B mengunggah isi sama pada langkah sama, jadi dedup
+#   memakai `file_url` sisi A (lihat `write/harness/fs_check`).
+name: write/file/upload_admin
+as: Administrator
+milestone: M4
+vars:
+  title: "e2e-${uniq}-up"
+  priv: "e2e-${uniq}-priv.txt"
+  pub: "e2e-${uniq}-pub.csv"
+steps:
+  - name: dokumen KT Attach
+    request:
+      method: POST
+      path: /api/resource/KT Attach
+      json: { title: "${title}" }
+    expect_same: [status]
+    capture: { d: body.data.name }
+
+  - name: v1 upload privat terlampir menulis private/files
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "${priv}", content: "privat ${run_id}\n", content_type: text/plain }
+        fields: { doctype: KT Attach, docname: "${d}", is_private: 1 }
+    realtime:
+      subscribe:
+        - [doc_subscribe, KT Attach, "${d}"]
+      expect_events: [docinfo_update]
+      match: ["${d}"]
+      within_ms: 3000
+    expect_same: [status, body, realtime]
+    capture:
+      f1: body.message.name
+      disk: { path: body.message.file_url, regex: '^/private/files/(.+)$' }
+    fs_check:
+      - { path: "private/files/${disk}" }
+      - { path: "public/files/${disk}", absent: true }
+
+  - name: v2 upload publik dengan fieldname
+    request:
+      method: POST
+      path: /api/v2/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "${pub}", content: "a,b\n1,${run_id}\n", content_type: text/csv }
+        fields: { doctype: KT Attach, docname: "${d}", fieldname: attach, folder: Home }
+    expect_same: [status, body]
+    capture:
+      f2: body.data.name
+      pubdisk: { path: body.data.file_url, regex: '^/files/(.+)$' }
+    fs_check:
+      - { path: "public/files/${pubdisk}" }
+
+  - name: unggahan privat kedua isi sama memakai file_url yang ada
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "${priv}", content: "privat ${run_id}\n", content_type: text/plain }
+        fields: { doctype: KT Attach, docname: "${d}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f3: body.message.name }
+
+  - name: getdoc memuat attachment_logs dan attachments
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Attach, name: "${d}" }
+    expect_same: [status, body]
+
+  - name: File tersimpan
+    request: { method: GET, path: "/api/resource/File/${f1}" }
+    expect_same: [status, body]
+
+  - name: hapus File pertama, berkas tetap karena File kedua
+    request: { method: DELETE, path: "/api/resource/File/${f1}" }
+    expect_same: [status, body]
+    fs_check:
+      - { path: "private/files/${disk}" }
+
+  - name: hapus File kedua menghapus berkas
+    request: { method: DELETE, path: "/api/resource/File/${f3}" }
+    expect_same: [status, body]
+    fs_check:
+      - { path: "private/files/${disk}", absent: true }
+
+  - name: hapus File publik
+    request: { method: DELETE, path: "/api/resource/File/${f2}" }
+    expect_same: [status, body]
+    fs_check:
+      - { path: "public/files/${pubdisk}", absent: true }
+
+  - name: getdoc memuat Attachment Removed
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Attach, name: "${d}" }
+    expect_same: [status, body]
+
+  - name: hapus dokumen
+    request: { method: DELETE, path: "/api/resource/KT Attach/${d}" }
+    expect_same: [status, body]
