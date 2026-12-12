@@ -30,6 +30,7 @@ steps:
       expect_events: [doc_update, doc_viewers, list_update]
       match: ["${n}"]
       within_ms: 3000
+      require: [doc_update]
     expect_same: [status, realtime]
 
   - name: form memuat ulang dokumen (getdoc)
@@ -52,6 +53,7 @@ steps:
       expect_events: [doc_update, doc_viewers]
       match: ["${n}"]
       within_ms: 3000
+      require: [doc_update]
     expect_same: [status, realtime]
 
   - name: has_permission dokumen sendiri
@@ -78,4 +80,5 @@ steps:
       expect_events: [doc_update]
       match: ["${n}"]
       within_ms: 3000
+      require: [doc_update]
     expect_same: [status, realtime]

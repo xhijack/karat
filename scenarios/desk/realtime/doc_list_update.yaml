@@ -27,6 +27,7 @@ steps:
       expect_events: [doc_update, list_update]
       match: ["${tname}"]
       within_ms: 3000
+      require: [list_update]
     expect_same: [status, realtime]
 
   - name: insert KT Simple
@@ -50,6 +51,7 @@ steps:
       expect_events: [doc_update, list_update]
       match: ["${n}"]
       within_ms: 3000
+      require: [doc_update, list_update]
     expect_same: [status, body.data.qty, realtime]
 
   - name: user_perm hanya list_update (doc_subscribe ditolak User Permission)
@@ -65,6 +67,7 @@ steps:
       expect_events: [doc_update, list_update]
       match: ["${n}"]
       within_ms: 2500
+      require: [list_update]
     expect_same: [status, realtime]
 
   - name: Guest tidak menerima apa pun
@@ -80,6 +83,7 @@ steps:
       expect_events: [doc_update, list_update]
       match: ["${n}"]
       within_ms: 1500
+      expect_none: true
     expect_same: [status, realtime]
 
   - name: set_value mengirim doc_update dan list_update
@@ -94,6 +98,7 @@ steps:
       expect_events: [doc_update, list_update]
       match: ["${n}"]
       within_ms: 3000
+      require: [doc_update, list_update]
     expect_same: [status, realtime]
 
   - name: PUT kosong tetap mengirim keduanya, doctype_subscribe ganda satu event
@@ -109,6 +114,7 @@ steps:
       expect_events: [doc_update, list_update]
       match: ["${n}"]
       within_ms: 3000
+      require: [doc_update, list_update]
     expect_same: [status, realtime]
 
   - name: delete mengirim doc_update modified lama lalu list_update
@@ -120,6 +126,7 @@ steps:
       expect_events: [doc_update, list_update]
       match: ["${n}"]
       within_ms: 3000
+      require: [doc_update, list_update]
     expect_same: [status, body, realtime]
 
   - name: hapus KT Types

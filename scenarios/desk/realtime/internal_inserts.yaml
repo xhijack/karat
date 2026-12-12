@@ -25,6 +25,7 @@ steps:
       expect_events: [list_update]
       match: ["user_limited@example.com"]
       within_ms: 2500
+      expect_none: true
     expect_same: [status, body.data.title, realtime]
     capture: { d: body.data.name }
 
@@ -42,6 +43,7 @@ steps:
       expect_events: [list_update]
       match: ["user_limited@example.com"]
       within_ms: 3000
+      require: [list_update]
     expect_same: [status, body.data.title, realtime]
 
   - name: delete menyisipkan Comment Deleted (feed), Deleted Document tanpa event
@@ -57,4 +59,5 @@ steps:
       expect_events: [list_update]
       match: ["user_limited@example.com"]
       within_ms: 3000
+      require: [list_update]
     expect_same: [status, body, realtime]

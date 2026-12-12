@@ -37,6 +37,7 @@ steps:
       expect_events: [docinfo_update, doc_update]
       match: ["${d}"]
       within_ms: 3000
+      require: [docinfo_update]
     expect_same: [status, realtime]
     capture: { f: body.message.name }
 
@@ -51,6 +52,7 @@ steps:
       expect_events: [docinfo_update]
       match: ["${d}"]
       within_ms: 3000
+      require: [docinfo_update]
     expect_same: [status, realtime]
 
   - name: hapus dokumen

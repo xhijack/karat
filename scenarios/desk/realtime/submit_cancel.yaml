@@ -27,6 +27,7 @@ steps:
       expect_events: [doc_update, list_update]
       match: ["${s}"]
       within_ms: 3000
+      require: [doc_update, list_update]
     expect_same: [status, realtime]
 
   - name: cancel lewat Desk
@@ -41,6 +42,7 @@ steps:
       expect_events: [doc_update, list_update]
       match: ["${s}"]
       within_ms: 3000
+      require: [doc_update, list_update]
     expect_same: [status, realtime]
 
   - name: hapus dokumen batal
@@ -52,4 +54,5 @@ steps:
       expect_events: [doc_update, list_update]
       match: ["${s}"]
       within_ms: 3000
+      require: [doc_update, list_update]
     expect_same: [status, body, realtime]

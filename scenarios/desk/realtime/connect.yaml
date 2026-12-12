@@ -27,6 +27,7 @@ steps:
       expect_events: [list_update]
       match: ["${p}"]
       within_ms: 3000
+      require: [list_update]
     expect_same: [status, realtime]
 
   - name: Website User menerima list_update KT Public
@@ -41,6 +42,7 @@ steps:
       expect_events: [list_update]
       match: ["${p}"]
       within_ms: 3000
+      require: [list_update]
     expect_same: [status, realtime]
 
   - name: insert KT Simple
@@ -63,6 +65,7 @@ steps:
         - [doc_subscribe, KT Simple, "${n}"]
       match: ["${n}"]
       within_ms: 1500
+      expect_none: true
     expect_same: [status, realtime]
 
   - name: hapus KT Simple

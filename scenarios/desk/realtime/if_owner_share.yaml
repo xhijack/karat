@@ -3,7 +3,10 @@
 # `name=""`), yang lolos untuk `if_owner`, jadi `user_limited` menerima `list_update` dokumen milik Administrator
 # tanpa share (kebocoran nama, ditiru). `doc_subscribe` memeriksa dokumen (`has_permission(doctype, doc=name)`), jadi
 # dokumen Administrator ditolak (hanya `list_update`), sedangkan dokumen milik `user_limited` sendiri diterima.
-# Dokumen `user_limited` dibuat dengan token API (K-G1-6).
+# Dokumen `user_limited` dibuat dengan token API (K-G1-6) tanpa jar sesi Administrator (`Cookie: ""`, K-G1-5): sesi
+# cookie mengalahkan token (`auth.py:validate_api_key_secret` hanya `set_user` bila `login_manager.user` Guest), jadi
+# sebelum S15 dokumen ini milik Administrator dan langkah 4 tidak menguji `doc_subscribe` pemilik.
+# Asersi per sisi (K-G2-6, S15): `require` untuk event yang wajib tiba, nilai dari self-check oracle hidup.
 name: desk/realtime/if_owner_share
 as: Administrator
 milestone: M4
@@ -30,13 +33,14 @@ steps:
       expect_events: [doc_update, list_update]
       match: ["${a}"]
       within_ms: 2500
+      require: [list_update]
     expect_same: [status, realtime]
 
   - name: insert KT Owned milik user_limited (token)
     request:
       method: POST
       path: /api/resource/KT Owned
-      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
       json: { title: "${title}-l" }
     expect_same: [status, body.data.owner]
     capture: { l: body.data.name }
@@ -54,6 +58,7 @@ steps:
       expect_events: [doc_update, list_update]
       match: ["${l}"]
       within_ms: 3000
+      require: [doc_update, list_update]
     expect_same: [status, realtime]
 
   - name: hapus KT Owned user_limited

@@ -27,6 +27,7 @@ steps:
         - [doctype_subscribe, KT Simple]
       match: ["${n}"]
       within_ms: 1500
+      expect_none: true
     expect_same: [status, error_shape, realtime]
 
   - name: GET tanpa event
@@ -37,6 +38,7 @@ steps:
         - [doctype_subscribe, KT Simple]
       match: ["${n}"]
       within_ms: 1500
+      expect_none: true
     expect_same: [status, realtime]
 
   - name: insert KT Read Only
@@ -58,6 +60,7 @@ steps:
         - [doctype_subscribe, KT Read Only]
       match: ["${ro}"]
       within_ms: 2000
+      require: [doc_update]
     expect_same: [status, realtime]
 
   - name: hapus KT Read Only

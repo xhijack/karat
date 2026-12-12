@@ -119,6 +119,7 @@ steps:
       expect_events: [progress]
       match: ["Cancelling documents"]
       within_ms: 3000
+      require: [progress]
     expect_same: [status, body, realtime]
     db_check:
       - { table: tabKT Submittable, where: "name = '${t}-a'", columns: [name, docstatus] }
