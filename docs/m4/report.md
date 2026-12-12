@@ -41,7 +41,7 @@ G2-fix, G3-fix, G3-fix-h), B0 dan B12 (bench), lalu gelombang 5 (G4-fix, S18a, S
 | Kriteria | Keadaan | Penilaian |
 | --- | --- | --- |
 | Acceptance 1–3 lulus di CI: tiga run `ci.sh full` gerbang M4 berturut-turut untuk HEAD kode akhir (K31, M4-D2 DoD) | Gladi resik G4 lulus (run 5 dari 5; run 1–4 gagal karena nondeterminisme lingkungan/harness yang sudah diperbaiki, bagian 7). Tiga run penutupan: {{diisi S18b:stempel: hasil tiga run untuk HEAD kode akhir}} | Syarat lanjut: ketiganya lulus. Bila ada yang gagal, laporan menyebut tahap dan penyebabnya, dan rekomendasi berubah menjadi "lanjut sesudah perbaikan" |
-| Rasio realisasi terhadap perkiraan terkoreksi plan bagian 8 | Jam aktif 25,50 / 28–43 = 0,59–0,91×; produksi +36.559 baris bersih / 26–39 ribu = 0,94–1,41× | Di dalam perkiraan terkoreksi |
+| Rasio realisasi terhadap perkiraan terkoreksi plan bagian 8 | Waktu 4,47 H / 5,0–7,6 H = 0,59–0,89×; produksi +36.559 baris bersih / 26–39 ribu = 0,94–1,41×; biaya $1.410 / $1.500–2.250 = 0,63–0,94× | Di dalam perkiraan terkoreksi |
 | Ambang 3× (CLAUDE.md) di tingkat FR/tahap dan milestone | Tahap terbesar terhadap batas atas: S3 2,40× (harness, termasuk uji di src), S8 1,93×, S5b 1,65×, S10 1,64×; milestone 1,49–1,79× revisi Gate 1 | Tidak terlampaui |
 | Putusan NFR-2 | 3× untuk list baca-saja lulus (G3); T3 dan T6 meleset dengan usulan E-20; resmi: {{diisi S18b:bench: putusan resmi}} | Meleset sebagian dengan usulan revisi angka (bukan penghalang Gate 2, K-G1-1) |
 | Proyeksi M5–M7 dari rasio M4 | Bagian 3.4: M5 ±4,5–7,2 H, M6 ±7,5–10,8 H | Layak dilanjutkan; rasio realisasi terhadap revisi Gate 1 stabil sejak M3 |
