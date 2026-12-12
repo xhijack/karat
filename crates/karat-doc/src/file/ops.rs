@@ -1138,6 +1138,31 @@ pub async fn on_trash(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     Ok(())
 }
 
+/// `core/doctype/file/utils.py:setup_folder_path` (42-50): `file.folder = new_parent; file.save()`, lalu folder yang
+/// dipindah di-`rename_doc` ke `<new_parent>/<file_name>` (`get_name_based_on_parent_folder`).
+pub async fn setup_folder_path(
+    ctx: &mut Ctx,
+    filename: &Value,
+    new_parent: &str,
+) -> FrappeResult<()> {
+    let Some(loaded) = crate::load::get_doc_by(ctx, "File", filename, false).await? else {
+        let shown = match filename {
+            Value::Null => "None".to_owned(),
+            v => pyval::cstr(v),
+        };
+        return Err(crate::load::not_found(ctx, "File", &shown));
+    };
+    let mut st = DocState::from_loaded(loaded.doc, loaded.metas);
+    set(&mut st, "folder", Value::from(new_parent));
+    crate::lifecycle::save(ctx, &mut st).await?;
+    if tget(&st, "is_folder") {
+        // STUB S-DOC-12: `rename_doc("File", folder, ...)` folder yang dipindah `move_file` (beserta
+        // `File.after_rename` -> `setup_folder_path` anak); rename belum ada di Karat (M7 SPEC.md:82).
+        return Err(ctx.not_implemented("move_file folder (rename_doc File)"));
+    }
+    Ok(())
+}
+
 /// `validate_protected_file` (672-707).
 pub async fn validate_protected_file(ctx: &mut Ctx, doc: &Document) -> FrappeResult<()> {
     let get = |f: &str| doc.get(f).filter(|v| pyval::truthy(v)).map(pyval::cstr);

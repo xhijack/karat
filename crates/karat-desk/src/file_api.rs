@@ -1,6 +1,8 @@
 //! Upload berkas (FR-API-7, M4-D9, S10): `frappe/handler.py:upload_file` (v1 `/api/method/upload_file` dan
 //! `frappe.handler.upload_file`; v2 rule `/api/v2/method/upload_file`, S-HTTP-20), `check_write_permission`, dan
-//! `frappe/core/api/file.py:get_max_file_size`.
+//! `frappe/core/api/file.py` (`get_max_file_size`, `create_new_folder`, `move_file`, `unzip_file`, `zip_files`).
+//! `get_attached_images`, `get_files_in_folder`, dan `get_files_by_search_text` memakai `frappe.get_list("File")`
+//! yang butuh hook `permission_query_conditions` File (S11), jadi tetap di jalur S-HTTP-02.
 
 use indexmap::IndexMap;
 use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, Value};
@@ -424,6 +426,138 @@ fn attach_file(ctx: &mut Ctx, args: Args) -> karat_core::BoxFuture<'_, MethodRes
     })
 }
 
+fn file_dict(st: &DocState) -> FrappeResult<Json> {
+    let out = karat_doc::as_dict(&st.doc, &st.metas, karat_doc::AsDict { no_nulls: true })?;
+    Ok(Json::Object(out))
+}
+
+/// `frappe.get_doc("File", name)`.
+async fn get_file(ctx: &mut Ctx, name: &str) -> FrappeResult<DocState> {
+    let Some(loaded) = karat_doc::load::get_doc(ctx, "File", name, false).await? else {
+        return Err(karat_doc::load::not_found(ctx, "File", name));
+    };
+    Ok(DocState::from_loaded(loaded.doc, loaded.metas))
+}
+
+/// `frappe/core/api/file.py:create_new_folder` (109-117): File `is_folder` baru lewat
+/// `insert(ignore_if_duplicate=True)`; folder yang sudah ada tidak gagal dan responsnya dokumen baru.
+fn create_new_folder(ctx: &mut Ctx, args: Args) -> karat_core::BoxFuture<'_, MethodResult> {
+    Box::pin(async move {
+        let get = |k: &str| args.get(k).map_or(Value::Null, karat_doc::pyval::from_json);
+        let mut values: IndexMap<String, Value> = IndexMap::new();
+        values.insert("file_name".into(), get("file_name"));
+        values.insert("is_folder".into(), Value::Int(1));
+        values.insert("folder".into(), get("folder"));
+        let mut st = DocState::from_values(ctx, "File", values).await?;
+        karat_doc::lifecycle::insert_with(ctx, &mut st, true).await?;
+        Ok(Some(file_dict(&st)?))
+    })
+}
+
+/// `type(x).__name__` untuk pesan `AttributeError`.
+fn py_type_name(v: &Json) -> &'static str {
+    match v {
+        Json::Null => "NoneType",
+        Json::Bool(_) => "bool",
+        Json::Number(n) if n.is_f64() => "float",
+        Json::Number(_) => "int",
+        Json::String(_) => "str",
+        Json::Array(_) => "list",
+        Json::Object(_) => "dict",
+    }
+}
+
+/// `frappe/core/api/file.py:move_file` (120-131): `file_list` string di-`json.loads`, `setup_folder_path` tiap
+/// `file_obj.get("name")` (izin `write` lewat `save()`), lalu `save()` folder lama dan baru. Tanpa `message`.
+fn move_file(ctx: &mut Ctx, args: Args) -> karat_core::BoxFuture<'_, MethodResult> {
+    Box::pin(async move {
+        let new_parent = args.str("new_parent").unwrap_or_default().to_owned();
+        let old_parent = args.str("old_parent").unwrap_or_default().to_owned();
+        let file_list = match args.get("file_list").cloned().unwrap_or(Json::Null) {
+            Json::String(s) => karat_meta::user_settings::json_loads_stdlib(&s)?,
+            other => other,
+        };
+        // `for file_obj in file_list`: dict diiterasi per key, string per karakter.
+        let items: Vec<Json> = match file_list {
+            Json::Array(a) => a,
+            Json::Object(m) => m.into_iter().map(|(k, _)| Json::String(k)).collect(),
+            Json::String(s) => s.chars().map(|c| Json::String(c.to_string())).collect(),
+            other => {
+                return Err(FrappeError::new(
+                    ExcType::TypeError,
+                    format!("'{}' object is not iterable", py_type_name(&other)),
+                ));
+            }
+        };
+        for item in items {
+            let Json::Object(obj) = &item else {
+                return Err(FrappeError::new(
+                    ExcType::AttributeError,
+                    format!("'{}' object has no attribute 'get'", py_type_name(&item)),
+                ));
+            };
+            let name = obj
+                .get("name")
+                .map_or(Value::Null, karat_doc::pyval::from_json);
+            ops::setup_folder_path(ctx, &name, &new_parent).await?;
+        }
+        for parent in [&old_parent, &new_parent] {
+            let mut st = get_file(ctx, parent).await?;
+            karat_doc::lifecycle::save(ctx, &mut st).await?;
+        }
+        Ok(None)
+    })
+}
+
+/// `frappe/core/api/file.py:unzip_file` (9-13, `methods=["POST"]`): `frappe.get_doc("File", name).unzip()`.
+fn unzip_file(ctx: &mut Ctx, args: Args) -> karat_core::BoxFuture<'_, MethodResult> {
+    Box::pin(async move {
+        let name = args.str("name").unwrap_or_default().to_owned();
+        let mut st = get_file(ctx, &name).await?;
+        let files = karat_doc::file::zip::unzip(ctx, &mut st).await?;
+        let out = files
+            .iter()
+            .map(file_dict)
+            .collect::<FrappeResult<Vec<_>>>()?;
+        Ok(Some(Json::Array(out)))
+    })
+}
+
+/// `frappe/core/api/file.py:zip_files` (134-139): `frappe.response["filename"]` diisi sebelum `File.zip_files`,
+/// jadi galatnya (mis. File tidak ada) tetap membawa key `filename`; sukses -> respons `download` `files.zip`.
+fn zip_files(ctx: &mut Ctx, args: Args) -> karat_core::BoxFuture<'_, MethodResult> {
+    Box::pin(async move {
+        let files = karat_core::json::parse_json(args.get("files").unwrap_or(&Json::Null))?;
+        ctx.response
+            .insert("filename".into(), Json::String("files.zip".into()));
+        let items: Vec<Json> = match files {
+            Json::Array(a) => a,
+            Json::Object(m) => m.into_iter().map(|(k, _)| Json::String(k)).collect(),
+            Json::String(s) => s.chars().map(|c| Json::String(c.to_string())).collect(),
+            other => {
+                return Err(FrappeError::new(
+                    ExcType::TypeError,
+                    format!("'{}' object is not iterable", py_type_name(&other)),
+                ));
+            }
+        };
+        let content = karat_doc::file::zip::zip_files(ctx, &items).await?;
+        let mimetype = mime::guess_type("files.zip")?
+            .0
+            .unwrap_or_else(|| "application/unknown".to_owned());
+        karat_http::response::set_response_type(
+            ctx,
+            karat_http::response::ResponseType::Download(karat_http::response::Download {
+                filename: "files.zip".into(),
+                content: content.into(),
+                mimetype,
+                display_content_as: None,
+            }),
+        );
+        Ok(None)
+    })
+}
+
 pub fn register(reg: &mut Registry) {
     reg.method(
         MethodSpec::new("frappe.handler.upload_file", upload_file_v1)
@@ -438,6 +572,29 @@ pub fn register(reg: &mut Registry) {
     reg.method(
         MethodSpec::new("frappe.desk.form.utils.remove_attach", remove_attach)
             .methods(&["DELETE", "POST"]),
+    );
+    reg.method(
+        MethodSpec::new("frappe.core.api.file.create_new_folder", create_new_folder).params(&[
+            Param::required("file_name", ParamType::Str),
+            Param::required("folder", ParamType::Str),
+        ]),
+    );
+    reg.method(
+        MethodSpec::new("frappe.core.api.file.move_file", move_file).params(&[
+            // `list[File | dict] | str`: nilai JSON tidak pernah `File`, jadi tidak divalidasi di sini.
+            Param::required("file_list", ParamType::Any),
+            Param::required("new_parent", ParamType::Str),
+            Param::required("old_parent", ParamType::Str),
+        ]),
+    );
+    reg.method(
+        MethodSpec::new("frappe.core.api.file.unzip_file", unzip_file)
+            .methods(&["POST"])
+            .params(&[Param::required("name", ParamType::Str)]),
+    );
+    reg.method(
+        MethodSpec::new("frappe.core.api.file.zip_files", zip_files)
+            .params(&[Param::required("files", ParamType::Str)]),
     );
     reg.method(
         MethodSpec::new("frappe.client.attach_file", attach_file)

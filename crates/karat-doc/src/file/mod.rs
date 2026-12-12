@@ -19,6 +19,7 @@ pub mod pdf;
 pub mod perm;
 pub mod private;
 pub mod store;
+pub mod zip;
 
 use crate::DocState;
 use crate::controller::{DocController, Event};

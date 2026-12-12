@@ -1,0 +1,110 @@
+# Folder File dan pindah berkas (FR-API-7, S10): `frappe/core/api/file.py`.
+# - `create_new_folder` (109-117): `frappe.new_doc("File")` ber-`is_folder` lalu `insert(ignore_if_duplicate=True)`.
+#   `File.autoname` (94-103): nama folder = `os.path.join(folder, file_name)`. Folder yang sudah ada tidak gagal:
+#   `db_insert(ignore_if_duplicate=True)` menelan tabrakan PK, sisa siklus insert tetap jalan, dan responsnya dokumen
+#   baru (bukan baris DB). Induk yang tidak ada ditolak `_validate_links` (Link `folder` -> File).
+# - `move_file` (120-131): `setup_folder_path` (utils.py 42-50) untuk tiap `{"name": ...}` (`file.folder =
+#   new_parent; file.save()`, Version karena `track_changes`), lalu `save()` folder lama dan baru. Respons tanpa
+#   `message`. Folder yang dipindah memanggil `rename_doc` (M7 `SPEC.md:82`), tidak diskenariokan.
+# - `File.on_trash` (319-326): folder berisi ditolak `FolderNotEmpty` (`validate_empty_folder` 667-670).
+# Oracle hidup (M4-D4 b, d): hanya folder `Home/e2e-${uniq}-*` milik skenario ini yang disimpan (folder lama dan baru
+# `move_file`), bukan `Home`; semua dihapus di akhir.
+name: write/file/folder_move
+as: Administrator
+milestone: M4
+vars:
+  a: "e2e-${uniq}-fa"
+  b: "e2e-${uniq}-fb"
+steps:
+  - name: folder baru di Home
+    request:
+      method: POST
+      path: /api/method/frappe.core.api.file.create_new_folder
+      form: { file_name: "${a}", folder: Home }
+    expect_same: [status, body]
+    capture: { fa: body.message.name }
+
+  - name: folder yang sama lagi tidak gagal
+    request:
+      method: POST
+      path: /api/method/frappe.core.api.file.create_new_folder
+      form: { file_name: "${a}", folder: Home }
+    expect_same: [status, body]
+
+  - name: folder bertingkat
+    request:
+      method: POST
+      path: /api/method/frappe.core.api.file.create_new_folder
+      json: { file_name: "${b}", folder: "${fa}" }
+    expect_same: [status, body]
+    capture: { fb: body.message.name }
+
+  - name: induk tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.core.api.file.create_new_folder
+      form: { file_name: "${b}", folder: "Home/${a}-tidak-ada" }
+    expect_same: [status, body]
+
+  - name: unggah ke folder
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "e2e-${uniq}-isi.txt", content: "folder ${run_id}\n", content_type: text/plain }
+        fields: { folder: "${fa}", is_private: 1 }
+    expect_same: [status, body]
+    capture:
+      f: body.message.name
+      disk: { path: body.message.file_url, regex: '^/private/files/(.+)$' }
+    fs_check:
+      - { path: "private/files/${disk}" }
+
+  - name: pindah berkas ke folder bertingkat
+    request:
+      method: POST
+      path: /api/method/frappe.core.api.file.move_file
+      form:
+        file_list: [{ name: "${f}" }]
+        new_parent: "${fb}"
+        old_parent: "${fa}"
+    expect_same: [status, body]
+    fs_check:
+      - { path: "private/files/${disk}" }
+
+  - name: berkas di folder baru
+    request: { method: GET, path: "/api/resource/File/${f}" }
+    expect_same: [status, body]
+
+  - name: folder ke induk tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.core.api.file.move_file
+      form:
+        file_list: '[{"name": "${f}"}]'
+        new_parent: "Home/${a}-tidak-ada"
+        old_parent: "${fb}"
+    expect_same: [status, body]
+
+  - name: folder berisi tidak bisa dihapus
+    request: { method: DELETE, path: "/api/resource/File/${fb}" }
+    expect_same: [status, body]
+
+  - name: Home tidak bisa dihapus
+    request: { method: DELETE, path: "/api/resource/File/Home" }
+    expect_same: [status, body]
+
+  - name: hapus berkas
+    request: { method: DELETE, path: "/api/resource/File/${f}" }
+    expect_same: [status, body]
+    fs_check:
+      - { path: "private/files/${disk}", absent: true }
+
+  - name: hapus folder bertingkat
+    request: { method: DELETE, path: "/api/resource/File/${fb}" }
+    expect_same: [status, body]
+
+  - name: hapus folder
+    request: { method: DELETE, path: "/api/resource/File/${fa}" }
+    expect_same: [status, body]

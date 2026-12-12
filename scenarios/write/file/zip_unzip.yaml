@@ -1,0 +1,149 @@
+# Ekstrak dan bungkus ZIP (FR-API-7, U5 c, DEV-36, S10): `frappe/core/api/file.py`.
+# - `unzip_file` (9-13, `methods=["POST"]`) -> `File.unzip` (file.py 726-799): hanya `file_url` berakhiran `.zip`
+#   (ValidationError), `check_permission("read")`, anggota direktori, `__MACOSX/`, dan nama dasar berawalan titik
+#   dilewati; batas `get_max_extract_members`/`get_max_extract_size`; tiap anggota jadi File baru (`file_name` =
+#   nama dasar, `folder`/`is_private`/lampiran dari ZIP), lalu File ZIP dihapus. Arsip rusak: `zipfile.BadZipFile`
+#   500 dari `zipfile.ZipFile(zip_path)`.
+# - `zip_files` (134-139) -> `File.zip_files` (1101-1121): nama ganda dan folder dilewati, respons `download`
+#   `files.zip`. Byte ZIP (timestamp, deflate) berbeda dari `zipfile` (DEV-36), jadi yang dibandingkan status dan
+#   header saja; isi arsip Karat diuji unit `file::zip`.
+# Isi ZIP tetap (`content_hex`, dibuat `zipfile` Python dengan `date_time` 2026-01-01): anggota
+# `e2e-s10-unzip-a.txt` (deflate), `sub/`, `sub/e2e-s10-unzip-b.txt` (stored), `__MACOSX/._e2e-s10-unzip-a.txt`,
+# `sub/.tersembunyi`. Self-check: sisi B mengekstrak isi yang sama sehingga dedup `save_file` memakai `file_url`
+# sisi A. Oracle hidup (M4-D4 b, d): folder `Home/e2e-${uniq}-z` milik skenario; semua File dihapus di akhir.
+name: write/file/zip_unzip
+as: Administrator
+milestone: M4
+vars:
+  zipname: "e2e-${uniq}.zip"
+steps:
+  - name: folder tujuan
+    request:
+      method: POST
+      path: /api/method/frappe.core.api.file.create_new_folder
+      form: { file_name: "e2e-${uniq}-z", folder: Home }
+    expect_same: [status, body]
+    capture: { fz: body.message.name }
+
+  - name: unggah ZIP ke folder
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - field: file
+            filename: "${zipname}"
+            content_type: application/zip
+            content_hex: "504b03041400000008000000215c8c0112b51200000010000000130000006532652d7331302d756e7a69702d612e747874cb2cce54485428cdabca2c50283634e00200504b03041400000000000000215c000000000000000000000000040000007375622f504b03041400000000000000215c7cd38cc21000000010000000170000007375622f6532652d7331302d756e7a69702d622e747874697369206220756e7a6970207331300a504b03041400000000000000215c65eb131703000000030000001e0000005f5f4d41434f53582f2e5f6532652d7331302d756e7a69702d612e7478746d6163504b03041400000000000000215cbde95d880600000006000000100000007375622f2e74657273656d62756e796968696464656e504b010214031400000008000000215c8c0112b512000000100000001300000000000000000000008001000000006532652d7331302d756e7a69702d612e747874504b010214031400000000000000215c0000000000000000000000000400000000000000000000008001430000007375622f504b010214031400000000000000215c7cd38cc210000000100000001700000000000000000000008001650000007375622f6532652d7331302d756e7a69702d622e747874504b010214031400000000000000215c65eb131703000000030000001e00000000000000000000008001aa0000005f5f4d41434f53582f2e5f6532652d7331302d756e7a69702d612e747874504b010214031400000000000000215cbde95d8806000000060000001000000000000000000000008001e90000007375622f2e74657273656d62756e7969504b05060000000005000500420100001d0100000000"
+        fields: { folder: "${fz}" }
+    expect_same: [status, body]
+    capture:
+      z: body.message.name
+      zdisk: { path: body.message.file_url, regex: '^/files/(.+)$' }
+    fs_check:
+      - { path: "public/files/${zdisk}" }
+
+  - name: unggah teks bukan ZIP
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "e2e-${uniq}-bukan.txt", content: "bukan zip ${run_id}\n", content_type: text/plain }
+        fields: { folder: "${fz}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { t: body.message.name }
+
+  - name: unggah ZIP rusak
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "e2e-${uniq}-rusak.zip", content: "rusak ${run_id}\n", content_type: application/zip }
+        fields: { folder: "${fz}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { r: body.message.name }
+
+  - name: unzip_file GET ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.core.api.file.unzip_file
+      query: { name: "${z}" }
+    expect_same: [status, body]
+
+  - name: unzip berkas bukan ZIP
+    request:
+      method: POST
+      path: /api/method/frappe.core.api.file.unzip_file
+      form: { name: "${t}" }
+    expect_same: [status, body]
+
+  - name: unzip ZIP rusak
+    request:
+      method: POST
+      path: /api/method/frappe.core.api.file.unzip_file
+      form: { name: "${r}" }
+    expect_same: [status, body]
+
+  - name: unzip File tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.core.api.file.unzip_file
+      form: { name: "e2e-${uniq}-tidak-ada" }
+    expect_same: [status, body]
+
+  - name: unzip ZIP menjadi dua File
+    request:
+      method: POST
+      path: /api/method/frappe.core.api.file.unzip_file
+      form: { name: "${z}" }
+    expect_same: [status, body]
+    capture:
+      a: body.message[0].name
+      b: body.message[1].name
+    fs_check:
+      - { path: "public/files/e2e-s10-unzip-a.txt" }
+      - { path: "public/files/e2e-s10-unzip-b.txt" }
+      - { path: "public/files/${zdisk}", absent: true }
+
+  - name: ZIP sudah dihapus
+    request: { method: GET, path: "/api/resource/File/${z}" }
+    expect_same: [status, body]
+
+  - name: zip_files bungkus berkas
+    request:
+      method: GET
+      path: /api/method/frappe.core.api.file.zip_files
+      query: { files: '["${a}", "${b}", "${a}", "${fz}", "${t}"]' }
+    expect_same: [status, headers.content-type, headers.content-disposition]
+
+  - name: zip_files File tidak ada
+    request:
+      method: GET
+      path: /api/method/frappe.core.api.file.zip_files
+      query: { files: '["e2e-${uniq}-tidak-ada"]' }
+    expect_same: [status, body]
+
+  - name: hapus hasil ekstrak
+    request: { method: DELETE, path: "/api/resource/File/${a}" }
+    expect_same: [status, body]
+
+  - name: hapus hasil ekstrak kedua
+    request: { method: DELETE, path: "/api/resource/File/${b}" }
+    expect_same: [status, body]
+    fs_check:
+      - { path: "public/files/e2e-s10-unzip-a.txt", absent: true }
+      - { path: "public/files/e2e-s10-unzip-b.txt", absent: true }
+
+  - name: hapus teks dan ZIP rusak
+    request: { method: DELETE, path: "/api/resource/File/${t}" }
+    expect_same: [status, body]
+
+  - name: hapus ZIP rusak
+    request: { method: DELETE, path: "/api/resource/File/${r}" }
+    expect_same: [status, body]
+
+  - name: hapus folder
+    request: { method: DELETE, path: "/api/resource/File/${fz}" }
+    expect_same: [status, body]

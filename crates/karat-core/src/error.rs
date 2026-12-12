@@ -167,6 +167,8 @@ exc_types! {
     OSError => ("builtins", Some(E::Exception), None),
     /// `File.handle_is_private_changed`: berkas tujuan sudah ada (S10).
     FileExistsError => ("builtins", Some(E::OSError), None),
+    /// `zipfile.BadZipFile(Exception)`: `File.unzip` membuka arsip rusak (`core/api/file.py:unzip_file`, S10).
+    BadZipFile => ("zipfile", Some(E::Exception), None),
     /// `binascii.Error(ValueError)`: base64 rusak di `safe_b64decode` (`File.get_content` dengan `decode`, S10).
     BinasciiError as "Error" => ("binascii", Some(E::ValueError), None),
     /// `modules/utils.py:load_doctype_module` (`Module import failed for ...`), DocType tak dikenal di REST v1.

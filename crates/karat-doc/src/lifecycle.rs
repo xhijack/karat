@@ -683,6 +683,16 @@ async fn check_child_naming(ctx: &mut Ctx, st: &DocState, only_unnamed: bool) ->
 
 /// `Document.insert()` (`document.py` 677–766).
 pub async fn insert(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
+    insert_with(ctx, st, false).await
+}
+
+/// `Document.insert(ignore_if_duplicate=...)`: tabrakan primary key induk ditelan `db_insert(ignore_if_duplicate)`
+/// dan sisa siklus insert tetap jalan (mis. `core/api/file.py:create_new_folder`, S10).
+pub async fn insert_with(
+    ctx: &mut Ctx,
+    st: &mut DocState,
+    ignore_if_duplicate: bool,
+) -> FrappeResult<()> {
     // ADR 0004 varian D+ (K6): insert internal (`save_version`, feed Comment `Deleted`) memasang
     // `flags.internal_use`; tanpa itu pemakaian registri adalah `Save`.
     let use_ = st.flags.internal_use.unwrap_or(Use::Save);
@@ -718,7 +728,7 @@ pub async fn insert(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     } else {
         shadow::reach(st, "db_insert")?;
         // M3 S7: db::db_insert (DuplicateEntryError/UniqueValidationError, M3-D9).
-        db::db_insert(ctx, &mut st.doc, &meta).await?;
+        db::db_insert_opts(ctx, &mut st.doc, &meta, ignore_if_duplicate).await?;
     }
     // `d.db_insert()` tiap baris child (juga untuk Single), kecuali induk virtual; baris yang belum bernama
     // (cabang Prompt `__newname`, REST v2 ber-`name`) dinamai `set_new_name(d)` di sana.
