@@ -288,11 +288,30 @@ tidak bergantung lapisan. Dirutekan ke S6b (pemilik `sidebar_db.rs`).
 
 ## 5. Status perbaikan G1-fix
 
-Diperbarui di akhir tahap G1-fix (lihat [handoff-g1fix](#) bila ada; ringkasan per temuan di bawah).
+Diperbarui di akhir tahap G1-fix, 12 Des 2026. Rincian antarmuka, cara uji, dan permintaan ke tahap lain ada di
+[handoff-g1fix.md](handoff-g1fix.md).
 
 | Temuan | Status | Commit | Bukti |
 | --- | --- | --- | --- |
-| (diisi di akhir tahap) | | | |
+| A-1 | Diperbaiki | `946aeba` | `commit-own.sh` membaca `git diff-tree -z` dengan `mapfile -d ''`; `scripts/commit-own-test.sh` kasus 10 (path non-ASCII dan ber-`"` di bawah pengecualian `!`) |
+| A-2 | Diperbaiki | `946aeba` | Pola atribusi tidak berjangkar (awalan emoji, kunci co-author ber-spasi) ditambah pemeriksaan `git interpret-trailers --parse`; `commit-own-test.sh` kasus 11 (137 lulus) |
+| A-3, D-1 | Diperbaiki | `600df23` | `read/perm/desk_doctypes_list` dan `desk_doctypes_count` kini langkah 200 biasa tanpa DEV-23 (oracle vs Karat 4 skenario 45 PASS); cabang `IN ()` diuji DB `perm_db.rs: number_card_tanpa_report_diizinkan_1064` (golden 1064 dari bench console oracle dalam transaksi yang di-rollback) |
+| A-4 | Diperbaiki | `4006037` | DEV-32 mencakup status `/404` tercache; `www/not_found` langkah 3 `/404` langsung `deviation: DEV-32` (DEV 200/404). Pesan commit salah menyebut FR-WWW-1 (tidak ada di SPEC); FR yang benar FR-DESK-1, seperti commit asal `97a0cb9`. Tidak di-amend (dilarang) |
+| A-7 | Diperbaiki | `601d7c2` | Baris S-HTTP-23 di `decisions.md` "Alokasi ID stub baru"; blok S14 di `handoff-wave1.md` |
+| A-8 | Diperbaiki | `601d7c2` | Lisensi crate image/zip di `deps.md` disamakan dengan `cargo metadata` |
+| B-1 | Diperbaiki (alat); asersi skenario milik tahap lain menyusul | `faa2bef` | `RealtimeStep.require`/`expect_none` + `sio::check_arrivals`; uji `sio_client` (dua kasus gagal), `sio_live`, `scenario`; `write/harness/realtime_poll` memakai `require`. `--check` mencetak 38 langkah realtime tanpa asersi per sisi (milik S12, S8, S10; informatif, belum fatal) |
+| B-2 | Diperbaiki (K-G1-5) | `f23d700` | Respons langkah ber-header `Cookie` eksplisit tidak memperbarui jar skenario (`runner::explicit_cookie`, `Side::absorb_step_cookies`); uji `explicit_cookie_step_does_not_overwrite_scenario_jar` |
+| B-3 | Diperbaiki | `8a39b61` | `write/harness/multipart_echo` capture ber-regex (`seed`, `echoed`, `size`); sisi oracle lulus, File oracle dihapus |
+| B-4 | Diperbaiki | `885d0c9` | `guard::KIND_ROWS` (Dashboard Settings, Notification Settings `user_nosettings`, `MAX(Dashboard Chart.last_synced_on)`); uji `jejak_baris_terlarang_ikut_pergeseran`; `counters` oracle hidup 18 entri tidak bergeser |
+| B-5 | Diperbaiki | `2ac612a` | `Options::counter_refuse`: skenario shared ber-counter jadi `TIDAK-DIJALANKAN` di oracle hidup tanpa `DIFFTEST_RESTORE=all`; uji `counter_legacy_refused_without_oracle_restore` |
+| B-6 | Diperbaiki (K-G1-4) | `65e37f3` | Bukti hash lintas tabel dari kolom nama baris yang tidak identik di sisi lain (`dbdiff::full_hash_evidence`); 5 uji dbdiff, uji mutasi bukti seluruh dump gagal (a) dan (c) |
+| B-7 | Diperbaiki | `862daf6` | `ci.sh` dan `e2e-karat.sh` membaca dan menghapus `m4-report.txt` di `E2E_KARAT_LOG_DIR`; `scripts/ci-e2e-report-test.sh` 11 lulus (5 gagal terhadap skrip lama), belum dipasang di CI |
+| B-9 | Diperbaiki untuk berkas G1-fix; hunk S8 menunggu | `e54a92a` | `helpers.ts` `logout(page)` (POST + CSRF) dan `apiToken(user)` (`cancelAndDelete`); `desk-user-limited.spec.ts` logout di `afterEach`. `desk-user-perm.spec.ts` (S8) belum memakai keduanya |
+| C-5 | Diperbaiki (dokumen) | `bc18c20` | Koreksi `handoff-s07.md`, `handoff-wave1.md`, `decisions.md` K-G1-6: `deny_multiple_sessions=0` membuat `clear_active_sessions` keluar awal; kandidat akar flake untuk S16 |
+| D-2 | Diperbaiki | `a038760` | Role Workspace satu query, `block_modules` dan cek Custom Role sekali; `nav_db.rs: get_workspaces_tanpa_query_per_halaman` (Administrator 114 → 10 query, user biasa 14, 13 workspace) |
+| B-8, C-1, C-2, C-3, C-4, C-6 | Tidak dikerjakan (M7) | - | Dicatat saja (bagian 1) |
+| A-5 | Di luar G1-fix | `5000383` (S10) | - |
+| D-3 | Di luar G1-fix | S6b | - |
 
 ## 6. Catatan tanpa temuan untuk daftar periksa G2
 
