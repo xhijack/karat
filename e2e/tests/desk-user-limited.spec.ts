@@ -1,21 +1,31 @@
-// Acceptance 1 M4 (docs/m4/acceptance.md 7.3 butir 1, koreksi gaps C7/C8; plan S4): Desk sebagai user_limited
-// (role KT User). Ekspektasi literal dari oracle; daftar panjang dibangkitkan `npm run gen-data` ke tests/data/.
+// Acceptance 1 M4 (docs/m4/acceptance.md 7.3 butir 1 langkah a-i, koreksi gaps C7/C8; plan S4, integrasi S16): Desk
+// sebagai user_limited (role KT User). Ekspektasi literal dari oracle v4 (fixture-hash 32b8cad38f699454); daftar
+// panjang dibangkitkan `npm run gen-data` ke tests/data/ (S16 membangkitkan ulang 12 Des 2026 dari oracle hidup, baca
+// saja: isinya sama dengan G1).
 //
 // Aturan oracle hidup (M4-D4 b, c): DocType submittable lewat E2E_SUBMITTABLE, bawaan `KT Sub Hash` sejak fixture v4
 // (G1; nama hash, tidak menggeser seri; v3: `KT Ref Doc`). `KT Submittable` (seri KTS-) hanya di CI atau jendela
-// gerbang. Spec ini tidak membuka workspace (System ber-chart menulis Dashboard Settings) dan menghapus dokumennya
-// sendiri di afterAll lewat API key user_limited, tanpa sesi baru (urutan: dokumen KT Ref Doc yang dibuat spec, File,
-// lalu dokumen submittable yang di-cancel dulu bila masih submitted, `delete_doc.py:check_permission_and_not_submitted`;
-// jebakan 6). Sesi login form ditutup di afterEach (K-G1-6, review G1 B-9).
+// gerbang. Tes a-h tidak membuka workspace; tes i membuka workspace System ber-chart (menulis Dashboard Settings
+// `create_dashboard_settings` dan `last_synced_on` lewat `update_last_synced_on`, `utils/dashboard.py:cache_source`)
+// dan hanya berjalan di run berpemulihan: TARGET=karat (scripts/e2e-karat.sh memulihkan DB-nya) atau TARGET=oracle
+// dengan CI=1 (scripts/ci.sh e2e-oracle dan jendela gerbang G4, oracle dipulihkan sesudahnya). Dokumen spec dihapus di
+// afterAll lewat API key user_limited, tanpa sesi baru (urutan: dokumen KT Ref Doc yang dibuat spec, File, lalu dokumen
+// submittable yang di-cancel dulu bila masih submitted, `delete_doc.py:check_permission_and_not_submitted`; jebakan 6).
+// Sesi login form ditutup di afterEach (K-G1-6, review G1 B-9).
+//
+// Daftar izin error console (watchErrors `allow`) eksplisit per tes: a-d tepat satu 403 `getpage?name=error-log`
+// (acceptance.md 2.1, router Desk memperlakukan DocType tanpa izin sebagai Page); e-h dan i kosong.
 import { readFileSync } from "node:fs";
 import { expect, test, type Page, type Response } from "@playwright/test";
-import { apiToken, baseUrlFor, login, logout, USER_LIMITED, watchErrors } from "./helpers";
+import { apiToken, baseUrlFor, login, logout, TARGET, USER_LIMITED, watchErrors } from "./helpers";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 declare const frappe: any;
 declare const cur_frm: any;
 
 const SUB = process.env.E2E_SUBMITTABLE ?? "KT Sub Hash";
+// M4-D4 b: workspace ber-chart hanya di run yang memulihkan DB target sesudahnya (lihat komentar berkas).
+const RESTORED_RUN = TARGET === "karat" || process.env.CI === "1";
 const LINKER = "KT Ref Doc"; // Link `ref_sub` -> KT Submittable (fixture v3)
 const slug = (doctype: string) => doctype.toLowerCase().replace(/ /g, "-");
 
@@ -27,6 +37,20 @@ function data<T>(file: string): T {
 const created: { linker?: string; file?: string; sub?: string } = {};
 
 const isMethod = (r: Response, method: string) => new URL(r.url()).pathname === `/api/method/${method}`;
+
+/** Parameter request Frappe dari query string atau body form (GET maupun QUERY/POST). */
+function formParam(r: Response, name: string): string | null {
+  const q = new URL(r.url()).searchParams.get(name);
+  if (q !== null) return q;
+  const body = r.request().postData();
+  return body ? new URLSearchParams(body).get(name) : null;
+}
+
+/** Nama workspace dari query `page` `get_desktop_page`. */
+function desktopPageName(r: Response): string | undefined {
+  const p = formParam(r, "page");
+  return p ? (JSON.parse(p) as { name?: string }).name : undefined;
+}
 
 async function save(page: Page, action = "Save") {
   const saved = page.waitForResponse(
@@ -112,10 +136,12 @@ test.describe("user_limited", () => {
     });
 
     expect(errors).toEqual([]);
+    expect(errors.allowed).toHaveLength(1);
   });
 
   test("e-h: submittable, lampiran privat, Link, submit, cancel", { tag: "@M4" }, async ({ page, playwright }) => {
-    const errors = watchErrors(page);
+    // Tanpa error console yang diizinkan: alur submittable, lampiran, Link, submit, dan cancel bersih di oracle.
+    const errors = watchErrors(page, { allow: [] });
     const uniq = `${Date.now()}`;
     const title = `e2e-${uniq}`;
     let sub = "";
@@ -211,6 +237,47 @@ test.describe("user_limited", () => {
       await dialog.locator(".btn-modal-primary").click();
       expect((await cancelled).status()).toBe(200);
       await expect.poll(() => docstatus(page)).toBe(2);
+    });
+
+    expect(errors).toEqual([]);
+  });
+
+  test("i: workspace System ber-chart (run berpemulihan)", { tag: "@M4" }, async ({ page }) => {
+    test.skip(!RESTORED_RUN, "M4-D4 b: workspace System menulis Dashboard Settings; hanya TARGET=karat atau CI=1");
+    // Tanpa error console yang diizinkan: chart Notification Log tersaring `for_user` (badan `{}`) tetap dirender.
+    const errors = watchErrors(page, { allow: [] });
+    const charts: { chart: string; status: number }[] = [];
+    page.on("response", (r) => {
+      if (!isMethod(r, "frappe.desk.doctype.dashboard_chart.dashboard_chart.get")) return;
+      charts.push({ chart: formParam(r, "chart_name") ?? "", status: r.status() });
+    });
+    await login(page, USER_LIMITED);
+    await page.waitForLoadState("networkidle");
+
+    await test.step("get_desktop_page System hanya menyisakan chart yang DocType-nya terbaca", async () => {
+      const ws = page.waitForResponse(
+        (r) => isMethod(r, "frappe.desk.desktop.get_desktop_page") && desktopPageName(r) === "System",
+      );
+      const chart = page.waitForResponse(
+        (r) =>
+          isMethod(r, "frappe.desk.doctype.dashboard_chart.dashboard_chart.get") &&
+          formParam(r, "chart_name") === "Notifications By Type",
+      );
+      await page.goto("/desk/system");
+      const res = await ws;
+      expect(res.status()).toBe(200);
+      const body = (await res.json()) as { message: { charts: { items: { chart_name: string }[] } } };
+      // `desk/desktop.py:get_desktop_page` -> `Workspace.get_charts`: hanya chart atas DocType yang terbaca user
+      // (Notification Log); "Background Job Activity" (Scheduled Job Type) dibuang.
+      expect(body.message.charts.items.map((c) => c.chart_name)).toEqual(["Notifications By Type"]);
+      expect((await chart).status()).toBe(200);
+    });
+
+    await test.step("widget chart dirender tanpa 5xx dan tanpa error console", async () => {
+      await expect(page.locator(".widget.dashboard-widget-box").filter({ hasText: "Notifications By Type" })).toBeVisible();
+      await page.waitForLoadState("networkidle");
+      expect(charts.length).toBeGreaterThan(0);
+      expect(charts.every((c) => c.chart === "Notifications By Type" && c.status === 200)).toBe(true);
     });
 
     expect(errors).toEqual([]);

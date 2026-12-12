@@ -4,7 +4,7 @@
 // Tanpa error console, tanpa pageerror, tanpa respons >= 500. Tidak membuka workspace (M4-D4 b) dan tidak membuat
 // dokumen, jadi aman untuk oracle hidup.
 import { expect, test, type Page, type Response } from "@playwright/test";
-import { logout } from "./helpers";
+import { logout, recordMethods } from "./helpers";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 declare const frappe: any;
@@ -14,6 +14,8 @@ const PWD = process.env.TEST_PASSWORD ?? "Karat#Test1";
 
 /** Error console, pageerror, dan respons >= 500 (acceptance: ketiganya nol). */
 function watch(page: Page): string[] {
+  // Audit G12 (plan S16): method yang dipanggil halaman direkam bila E2E_RECORD_METHODS diisi (helpers.ts).
+  recordMethods(page);
   const errors: string[] = [];
   page.on("console", (m) => m.type() === "error" && errors.push(`console: ${m.text()} (${m.location()?.url ?? ""})`));
   page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));

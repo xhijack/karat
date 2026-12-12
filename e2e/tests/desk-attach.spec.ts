@@ -79,7 +79,8 @@ test.describe("lampiran user_limited", () => {
   });
 
   test("sidebar FileUploader, buka berkas privat, hapus, field Attach", { tag: "@M4" }, async ({ page, playwright }) => {
-    const errors = watchErrors(page);
+    // Tanpa error console yang diizinkan: pratinjau CSV, hapus pill, dan field Attach bersih di oracle.
+    const errors = watchErrors(page, { allow: [] });
     await login(page, USER_LIMITED);
 
     await test.step("a. simpan KT Attach baru dari form", async () => {

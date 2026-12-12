@@ -58,7 +58,8 @@ test.afterEach(async ({ page }) => {
 });
 
 test("user_perm: Link KT Simple terfilter User Permission per reference_doctype", { tag: "@M4" }, async ({ page }) => {
-  const errors = watchErrors(page);
+  // Tanpa error console yang diizinkan: nilai Link yang ditolak dikosongkan tanpa error (link.js).
+  const errors = watchErrors(page, { allow: [] });
   await login(page, USER_PERM);
 
   await test.step("KT Validate: default kt-m2-002, opsi hanya kt-m2-002 dan kt-simple-seed-1", async () => {

@@ -3,13 +3,15 @@
 // resource 403 untuk dokumen itu juga muncul di oracle, jebakan 20, diizinkan eksplisit), `/message`, lalu
 // `/logout` (`logout.html` -> `frappe.logout()` -> POST `logout` -> /login). Aman untuk oracle hidup.
 import { expect, test, type Page } from "@playwright/test";
-import { closeSession } from "./helpers";
+import { closeSession, recordMethods } from "./helpers";
 
 const USR = "user_website@example.com";
 const PWD = process.env.TEST_PASSWORD ?? "Karat#Test1";
 
 /** Error console di luar `allow` (RegExp atas teks + URL), pageerror, dan respons >= 500. */
 function watch(page: Page, allow: RegExp[] = []): { errors: string[]; allowed: string[] } {
+  // Audit G12 (plan S16): method yang dipanggil halaman direkam bila E2E_RECORD_METHODS diisi (helpers.ts).
+  recordMethods(page);
   const errors: string[] = [];
   const allowed: string[] = [];
   const push = (t: string) => (allow.some((a) => a.test(t)) ? allowed : errors).push(t);

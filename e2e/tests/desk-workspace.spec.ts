@@ -62,7 +62,8 @@ test.describe("workspace Administrator", () => {
   });
 
   test("tile Framework ke /desk/build, navigasi sidebar Build", { tag: "@M4" }, async ({ page }) => {
-    const errors = watchErrors(page);
+    // Tanpa error console yang diizinkan: workspace Build tanpa chart, list DocType dan Report bersih di oracle.
+    const errors = watchErrors(page, { allow: [] });
     const methods: string[] = [];
     page.on("request", (r) => {
       const m = /^\/api\/method\/([^/?#]+)/.exec(new URL(r.url()).pathname);

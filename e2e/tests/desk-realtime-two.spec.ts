@@ -74,9 +74,10 @@ test("dua proses: list_update, doc_update, doc_viewers satu proses, lampiran", {
   const pageA = await ctxA.newPage();
   const pageB = await ctxB.newPage();
   const pageB2 = await ctxB2.newPage();
-  const errorsA = watchErrors(pageA);
-  const errorsB = watchErrors(pageB);
-  const errorsB2 = watchErrors(pageB2);
+  // Tanpa error console yang diizinkan di ketiga browser (socket.io polling lalu websocket bersih di oracle).
+  const errorsA = watchErrors(pageA, { allow: [] });
+  const errorsB = watchErrors(pageB, { allow: [] });
+  const errorsB2 = watchErrors(pageB2, { allow: [] });
   const framesA = collectSocketFrames(pageA);
   const framesB = collectSocketFrames(pageB);
   const framesB2 = collectSocketFrames(pageB2);

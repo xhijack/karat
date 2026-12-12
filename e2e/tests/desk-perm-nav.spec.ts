@@ -33,7 +33,8 @@ test.afterEach(async ({ page }) => {
 });
 
 test("user_perm2: modul Website ter-block, layer sidebar dan Dock sendiri", { tag: "@M4" }, async ({ page }) => {
-  const errors = watchErrors(page);
+  // Tanpa error console yang diizinkan: tidak ada route tanpa izin yang dibuka.
+  const errors = watchErrors(page, { allow: [] });
 
   await test.step("a. boot: Website tidak ada di module_sidebars, Dock user_perm2", async () => {
     await login(page, USER_PERM2);

@@ -4,7 +4,7 @@
 // "Session Expired", dan menutupnya memanggil `redirect_to_login` ke `/login?redirect-to=<path>`. Error console 401
 // untuk panggilan itu juga muncul di oracle (jebakan 20) dan diizinkan eksplisit. Aman untuk oracle hidup.
 import { expect, request as pwRequest, test, type Page } from "@playwright/test";
-import { closeSession } from "./helpers";
+import { closeSession, recordMethods } from "./helpers";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 declare const frappe: any;
@@ -13,6 +13,8 @@ const USR = "user_limited@example.com";
 const PWD = process.env.TEST_PASSWORD ?? "Karat#Test1";
 
 function watch(page: Page, allow: RegExp[] = []): { errors: string[]; allowed: string[] } {
+  // Audit G12 (plan S16): method yang dipanggil halaman direkam bila E2E_RECORD_METHODS diisi (helpers.ts).
+  recordMethods(page);
   const errors: string[] = [];
   const allowed: string[] = [];
   const push = (t: string) => (allow.some((a) => a.test(t)) ? allowed : errors).push(t);
