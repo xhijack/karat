@@ -205,7 +205,7 @@ M4 yang mengubahnya.
 | S-AUTH-12 | `SPEC.md:81` (OAuth provider, M7) | D-4 | `tabOAuth Bearer Token` kosong |
 | S-AUTH-13 | email: `SPEC.md:370` (FR-JOB-4, M6), `SPEC.md:412`; setup wizard: — | D-4 | Bagian setup wizard **dinilai di rencana M4**. *Status gel. 3 (S14): setup wizard berjangkar FR-CLI-2 M6 `SPEC.md:389`* |
 | S-AUTH-14 | `SPEC.md:383` (FR-SDK-1, M6); D-12 | D-4 | Hook kode app selain frappe. *Status gel. 3 (S14, K-G1-6): jangkar M6 `SPEC.md:383` dan D-12; jalur ikon App Desktop tetap di S-DESK-05 (e) (kode `nav/desktop_icons.rs`, jangkar "Saat app" D-12 yang sama), tidak digabung* |
-| S-MISC-01 | `SPEC.md:80` (terjemahan) | D-4 | Ekor "baris tanpa `ref_doctype`" (M5): **tanpa jangkar, masuk rencana M4** |
+| S-MISC-01 | `SPEC.md:80` (terjemahan) | D-4 | Ekor "baris tanpa `ref_doctype`" (M5): **tanpa jangkar, masuk rencana M4**. *Status gel. 3 (S14): ekor di-port (`frappe.scrub(None)` = `""` lewat `cstr`, bukan AttributeError: label `"Default None"`, diperiksa di oracle); sisa terjemahan M7 `SPEC.md:80`* |
 | S-MISC-04 | `SPEC.md:369` (FR-JOB-3 scheduler, M5) | diam (antrean `deferred_insert` tidak pernah sampai DB) dan D-4 (`insert_record`) | Oracle juga scheduler mati; risiko diterima |
 | S-MISC-05 | `SPEC.md:80` | diam | Pesan respons tetap Inggris untuk bahasa selain `en`, dicatat `WARN`. *Status gel. 3 (S14): kelas dikoreksi ke `D-4+diam` (pola tanggal Babel locale lain dan direktif strftime lain dijawab D-4)* |
 | S-DOC-08 | D9 `SPEC.md:34`; Q1 `SPEC.md:45`; Workflow `SPEC.md:359` (M6); controller `SPEC.md:411-412` | D-4 | Pagar `GUARD_SQL` per DocType |
