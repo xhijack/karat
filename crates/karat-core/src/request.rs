@@ -20,9 +20,34 @@ pub struct RequestHead {
     /// Alamat peer TCP (`request.remote_addr`).
     pub remote_addr: Option<IpAddr>,
     cookies: IndexMap<String, String>,
+    /// `frappe.request` = None: `Ctx` latar tanpa request HTTP (job, CLI), lihat [`RequestHead::none`].
+    absent: bool,
 }
 
 impl RequestHead {
+    /// `frappe.request` = None (M5-D9 c, docs/m5/interfaces.md bagian 1): `Ctx` job (`execute_job` memanggil
+    /// `frappe.init(site, force=True, is_job=True)` tanpa `frappe.local.request`, `utils/background_jobs.py:execute_job`)
+    /// dan `Ctx` CLI (`frappe.init` + `frappe.connect` di `commands/*`). Method, path, query, header, dan cookie
+    /// kosong; kode yang meniru `if frappe.request:` memeriksa [`RequestHead::is_none`].
+    pub fn none() -> Self {
+        Self {
+            method: String::new(),
+            path: String::new(),
+            query: String::new(),
+            headers: http::HeaderMap::new(),
+            scheme: "http".to_owned(),
+            remote_addr: None,
+            cookies: IndexMap::new(),
+            absent: true,
+        }
+    }
+
+    /// `not frappe.request` (`getattr(frappe.local, "request", None) is None`): `true` hanya untuk
+    /// [`RequestHead::none`].
+    pub fn is_none(&self) -> bool {
+        self.absent
+    }
+
     pub fn new(
         method: &str,
         raw_path: &str,
@@ -39,6 +64,7 @@ impl RequestHead {
             scheme: "http".to_owned(),
             remote_addr,
             cookies,
+            absent: false,
         }
     }
 
@@ -164,5 +190,20 @@ mod tests {
         assert_eq!(r.query, "x=1");
         assert_eq!(r.cookie("sid"), Some("abc"));
         assert_eq!(r.cookie("full_name"), Some("A B"));
+        assert!(!r.is_none());
+    }
+
+    /// `frappe.request` = None untuk `Ctx` job/CLI: kosong, tanpa header/cookie, dan dikenali `is_none`.
+    #[test]
+    fn request_none_job() {
+        let r = RequestHead::none();
+        assert!(r.is_none());
+        assert!(r.clone().is_none());
+        assert!(r.method.is_empty() && r.path.is_empty() && r.query.is_empty());
+        assert!(r.headers.is_empty() && r.cookies().is_empty());
+        assert_eq!(r.header("host"), None);
+        assert_eq!(r.netloc(), None);
+        assert!(!r.is_ajax());
+        assert!(r.remote_addr.is_none());
     }
 }
