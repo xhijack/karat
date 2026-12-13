@@ -1,8 +1,18 @@
 # ADR 0006: Notice untuk port perilaku kode pihak ketiga selain Frappe
 
-Status: **draf, menunggu keputusan ORCH/user** (G4-fix, 13 Des 2026; review G4 D-8). Terkait: aturan "Gaya port"
-CLAUDE.md (lisensi Frappe di `THIRD_PARTY_NOTICES.md`), `docs/deps.md`, [docs/m4/review-g4.md](../m4/review-g4.md)
-temuan D-8.
+Status: **diterima, opsi B** (Gate 2, 13 Desember 2026: user menjawab "ya" atas tabel usulan orchestrator yang memuat
+butir review G4 D-8, [docs/m4/report.md](../m4/report.md) bagian 14 butir 14). Draf ditulis G4-fix (13 Des 2026;
+review G4 D-8). Terkait: aturan "Gaya port" CLAUDE.md (lisensi Frappe di `THIRD_PARTY_NOTICES.md`), `docs/deps.md`,
+[docs/m4/review-g4.md](../m4/review-g4.md) temuan D-8.
+
+Pelaksanaan (ORCH, 13 Des 2026): `THIRD_PARTY_NOTICES.md` mendapat bagian BeautifulSoup4 4.13.5 (MIT), CPython 3.14.8
+(PSF License Version 2, dengan ringkasan perubahan menurut butir 3 lisensi itu), dan pypdf 6.21.4 (BSD-3-Clause,
+beserta notice MIT PDFsharp yang dimuat pypdf untuk `LzwCodec.decode`), sesuai butir keputusan Gate 2 "notice
+bs4/CPython/pypdf". Teks lisensi disalin verbatim dari berkas yang terpasang di container backend oracle (baca saja):
+`beautifulsoup4-4.13.5.dist-info/licenses/LICENSE`, `/usr/local/lib/python3.14/LICENSE.txt`,
+`pypdf-6.21.4.dist-info/licenses/LICENSE`, dan komentar `pypdf/_codecs/_codecs.py`. werkzeug 3.1.9 (BSD-3-Clause,
+`werkzeug.urls` di `crates/karat-desk/src/www/urlparse.rs`) termasuk cakupan opsi B di bawah tetapi tidak disebut di
+butir keputusan Gate 2, jadi bagiannya belum ditambahkan; penambahannya menunggu keputusan ORCH.
 
 ## Konteks
 
