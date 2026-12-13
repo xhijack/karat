@@ -121,6 +121,14 @@ fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// Cache `bootinfo` (Redis Karat, `boot::BOOTINFO` per user) dipakai bersama semua tes di biner ini yang berjalan
+/// paralel. Tes yang menghapus entri user lalu memanggil `sessions_get` bisa membaca bootinfo yang baru saja ditulis tes
+/// lain untuk user yang sama dari keadaan DB-nya sendiri (run penutupan S18b `20261213T035846Z`:
+/// `home_page_page_dan_desktop` mendapat `home_page` "desktop" milik `boot_administrator_seperti_oracle` sesudah
+/// UPDATE `desktop:home_page` di transaksinya). Tes yang memakai `sessions_get` memegang kunci ini (pola `SERIAL`
+/// `pool_db.rs`, `auth_db.rs`).
+static BOOT_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn ctx() -> Option<Ctx> {
     ctx_as("Administrator").await
 }
@@ -203,6 +211,7 @@ fn strs(v: &Json) -> Vec<&str> {
 
 #[tokio::test]
 async fn boot_administrator_seperti_oracle() {
+    let _serial = BOOT_SERIAL.lock().await;
     let Some(mut ctx) = ctx().await else {
         eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
         return;
@@ -353,6 +362,7 @@ async fn boot_administrator_seperti_oracle() {
 /// `change_log`, dan `metadata_version` baru setiap boot (get/set ditelan).
 #[tokio::test]
 async fn boot_redis_tidak_terjangkau() {
+    let _serial = BOOT_SERIAL.lock().await;
     let Some(ctx0) = ctx().await else {
         return;
     };
@@ -402,6 +412,7 @@ async fn boot_redis_tidak_terjangkau() {
 /// oracle (M4-D6: S-BOOT-01..13 tidak lagi direkam). Pencacah memastikan tidak ada user yang terlewat.
 #[tokio::test]
 async fn boot_navigasi_per_user_seperti_oracle() {
+    let _serial = BOOT_SERIAL.lock().await;
     const USERS: [(&str, &str); 4] = [
         ("administrator", "Administrator"),
         ("user_limited", "user_limited@example.com"),
@@ -650,6 +661,7 @@ async fn custom_icons_dari_db() {
 /// `enable_combobox_link_field` (snapshot 0, jadi `{}`).
 #[tokio::test]
 async fn link_settings_seperti_oracle() {
+    let _serial = BOOT_SERIAL.lock().await;
     let user_image = serde_json::json!({"User": {"image_field": "user_image"}});
     let cases = [
         ("Administrator", "System User", user_image.clone()),
@@ -716,6 +728,7 @@ async fn link_settings_seperti_oracle() {
 /// dibersihkan (`clear_last_message`).
 #[tokio::test]
 async fn home_page_page_dan_desktop() {
+    let _serial = BOOT_SERIAL.lock().await;
     for (user, page_expected) in [("Administrator", true), ("user_limited@example.com", false)] {
         let Some(mut ctx) = ctx_as(user).await else {
             return;
@@ -762,6 +775,7 @@ async fn home_page_page_dan_desktop() {
 /// read-only -> `DoesNotExistError`. Transaksi di-rollback.
 #[tokio::test]
 async fn notification_settings_dibuat_untuk_user_baru() {
+    let _serial = BOOT_SERIAL.lock().await;
     const USER: &str = "user_nosettings@example.com";
     let Some(mut ctx) = ctx_as(USER).await else {
         return;
