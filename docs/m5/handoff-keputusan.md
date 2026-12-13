@@ -81,3 +81,20 @@ Butir dari prompt ORCH (plan bagian 3.2 "Pra-gelombang: bootstrap ORCH"). Bootst
 sebelum commit) meninggalkan direktori kerja bawaan `/tmp/commit-own-test.jR3ySn`. Skrip hanya menghapusnya sendiri
 bila semua kasus lulus, dan perintah `rm -rf` agen untuk direktori itu ditolak izin, jadi direktori itu masuk daftar
 tindakan manual (pola K-G4-6). Run berikutnya memakai `TMPDIR` scratch, dan direktorinya terhapus sendiri.
+
+## 6. Progres Bootstrap ORCH bagian B (14 Des 2026)
+
+Butir dari prompt ORCH (plan bagian 3.2 "Pra-gelombang: bootstrap ORCH"), berjalan paralel dengan dua reviewer review
+pembuka (baca saja, port 19601/19602, DB `karat_m5r01`/`karat_m5r02`) dan S4. Mulai 05.08 WIB (13 Des 22:08Z).
+
+- [x] **2. `scripts/res-lock.sh`** (commit yang sama dengan butir ini): semafor `flock` di `target/locks/`
+  (`res-<kelas>-<n>.lock`): `oe` 2 slot, `playwright` 2 slot, `release` 1 slot. Sebelum memberi slot (semua kelas)
+  skrip memeriksa `MemAvailable` ≥ 3 GiB dan swap terpakai < 6 GiB dari `/proc/meminfo`, menunggu ≤ 900 detik
+  (`RES_LOCK_WAIT`), lalu gagal kode 3 dengan penyebab terakhir (pemegang slot atau angka memori). Mode `run` (slot
+  selama perintah; fd tidak diwariskan), `hold`/`release <token>` (penahan `setsid` di latar untuk slot lintas
+  panggilan shell, umur maksimum bawaan 4 jam), `status`, `mem`, dan `source` (`res_lock_acquire`/`res_lock_release`).
+  Ambang tidak bisa diubah lewat env. `--self-test` 32 lulus, 0 gagal (tiga run berturut-turut; meminfo palsu dan
+  direktori kunci sementara). Baris tabel Perintah di `CLAUDE.md`.
+- [ ] **1. `scripts/report/{cost.py,loc.py,test-cost.sh}`**.
+- [ ] **3. Pembersihan sisa riset G11** dan container `karat-m4-s02-fx-redis`.
+- [ ] **4. Cek bersih plan bagian 9** ("Mulai dari tree bersih").
