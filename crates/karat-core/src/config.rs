@@ -24,6 +24,21 @@ pub enum ConfigError {
     /// `frappe.exceptions.IncorrectSitePath`
     #[error("{0} does not exist.")]
     IncorrectSitePath(String),
+    /// Tulis berkas config gagal (`open(temp_file, "w")`, `shutil.copymode`, `os.replace` di
+    /// `installer.py:_update_config_file`).
+    #[error("{path} tidak bisa ditulis: {source}")]
+    Write {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    /// `frappe.utils.file_lock.LockTimeoutError` dari `utils/synchronization.py:filelock` (kunci tidak didapat dalam
+    /// 30 detik); pesan persis upstream.
+    #[error(
+        "Failed to aquire lock: {lock_name}. Lock may be held by another process.<br>Wait for it to finish. \
+         Deleting the lock file {} will not release the lock.",
+        path.display()
+    )]
+    LockTimeout { lock_name: String, path: PathBuf },
 }
 
 /// Port default `MariaDBDatabase.default_port`.
@@ -206,6 +221,161 @@ fn site_config_with_env(
     Ok(SiteConfig(config))
 }
 
+/// Nama kunci `filelock("site_config", ...)` di `installer.py:update_site_config`.
+const SITE_CONFIG_LOCK: &str = "site_config";
+
+/// `filelock(..., timeout=30)` (`utils/synchronization.py:filelock`).
+const FILELOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// `poll_interval` bawaan `filelock.FileLock.acquire` (0,05 detik).
+const FILELOCK_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// `installer.py:update_site_config(key, value, validate=False)` untuk site di `site_dir`
+/// (`frappe.local.site_path`): di bawah kunci berkas `<site_dir>/locks/site_config.lock`
+/// (`filelock("site_config", is_global=False)` -> `get_site_path("locks", "site_config.lock")`), baca
+/// `site_config.json`, koersi nilai lalu tulis atomik ([`update_config_file`]). `clear_site_config_cache()` tidak
+/// punya padanan di sini: proses Karat lain membaca ulang config sesudah TTL `karat_db::Sites` (60 detik, sama dengan
+/// `site_cache(ttl=60)` upstream). Fungsi blocking (kunci ditunggu sampai 30 detik); pemanggil async memakai
+/// `spawn_blocking`.
+pub fn update_site_config(site_dir: &Path, key: &str, value: Json) -> Result<(), ConfigError> {
+    let lock = site_dir
+        .join("locks")
+        .join(format!("{SITE_CONFIG_LOCK}.lock"));
+    with_filelock(SITE_CONFIG_LOCK, &lock, || {
+        update_config_file(key, value, &site_dir.join("site_config.json"))
+    })
+}
+
+/// Varian global `update_site_config(key, value, site_config_path=<sites>/common_site_config.json)` (`bench
+/// set-config -g`, `commands/utils.py:set_config`): `"common_site_config" in site_config_path` membuat kuncinya
+/// global, `{bench}/config/site_config.lock` (`filelock(..., is_global=True)`). Bench = induk direktori sites
+/// (`var/sites` -> `var/config/site_config.lock`). Berkas yang belum ada adalah galat, seperti `open(config_file)`
+/// upstream.
+pub fn update_common_site_config(
+    sites_dir: &Path,
+    key: &str,
+    value: Json,
+) -> Result<(), ConfigError> {
+    let bench = match sites_dir.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_owned(),
+        _ => PathBuf::from("."),
+    };
+    let lock = bench
+        .join("config")
+        .join(format!("{SITE_CONFIG_LOCK}.lock"));
+    with_filelock(SITE_CONFIG_LOCK, &lock, || {
+        update_config_file(key, value, &sites_dir.join("common_site_config.json"))
+    })
+}
+
+/// `with filelock(lock_name, timeout=30)`: `flock` eksklusif atas `lock_path` (sama dengan `filelock.UnixFileLock`
+/// upstream, jadi Karat dan bench yang berbagi direktori sites saling mengunci), ditunggu dengan polling 50 ms sampai
+/// 30 detik, lalu [`ConfigError::LockTimeout`]. Direktori induk dibuat seperti `filelock` 3.x; berkas kunci dibiarkan
+/// sesudah dilepas (perilaku `UnixFileLock`). Upstream juga menulis Error Log saat timeout (`frappe.log_error`); jalur
+/// CLI Karat tanpa koneksi DB hanya mengembalikan galatnya.
+fn with_filelock<T>(
+    lock_name: &str,
+    lock_path: &Path,
+    f: impl FnOnce() -> Result<T, ConfigError>,
+) -> Result<T, ConfigError> {
+    with_filelock_timeout(lock_name, lock_path, FILELOCK_TIMEOUT, f)
+}
+
+/// [`with_filelock`] dengan batas tunggu sendiri (uji).
+fn with_filelock_timeout<T>(
+    lock_name: &str,
+    lock_path: &Path,
+    timeout: std::time::Duration,
+    f: impl FnOnce() -> Result<T, ConfigError>,
+) -> Result<T, ConfigError> {
+    let io_err = |source| ConfigError::Write {
+        path: lock_path.to_owned(),
+        source,
+    };
+    if let Some(dir) = lock_path.parent() {
+        std::fs::create_dir_all(dir).map_err(io_err)?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock_path)
+        .map_err(io_err)?;
+    let started = std::time::Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => break,
+            Err(std::fs::TryLockError::WouldBlock) if started.elapsed() < timeout => {
+                std::thread::sleep(FILELOCK_POLL);
+            }
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err(ConfigError::LockTimeout {
+                    lock_name: lock_name.to_owned(),
+                    path: std::path::absolute(lock_path).unwrap_or_else(|_| lock_path.to_owned()),
+                });
+            }
+            Err(std::fs::TryLockError::Error(e)) => return Err(io_err(e)),
+        }
+    }
+    let out = f();
+    // Kunci juga lepas saat `file` ditutup; galat unlock tidak mengubah hasil penulisan.
+    let _ = file.unlock();
+    out
+}
+
+/// Koersi nilai `installer.py:_update_config_file`: `"0"`/`"1"` -> int, `"false"`/`"true"` -> bool, `"None"` ->
+/// `None` (kunci dihapus); nilai lain apa adanya (`"2"` tetap string, `bench set-config -p` sudah memberi nilai hasil
+/// `ast.literal_eval`).
+fn coerce_config_value(value: Json) -> Option<Json> {
+    match value {
+        Json::String(s) => match s.as_str() {
+            "0" => Some(Json::from(0)),
+            "1" => Some(Json::from(1)),
+            "false" => Some(Json::Bool(false)),
+            "true" => Some(Json::Bool(true)),
+            "None" => None,
+            _ => Some(Json::String(s)),
+        },
+        other => Some(other),
+    }
+}
+
+/// `installer.py:_update_config_file(key, value, config_file)`: baca JSON berkas, koersi nilai
+/// ([`coerce_config_value`]; `"None"` menghapus kunci, tidak ada pun tetap ditulis ulang), tulis ke
+/// `<config_file>.<pid>.tmp` dengan `json.dumps(site_config, indent=1, sort_keys=True)` (= [`crate::json::as_json`]:
+/// `ensure_ascii`, separator `", "`/`": "`, tanpa newline akhir), salin mode berkas lama (`shutil.copymode`), lalu
+/// `os.replace`. Berkas sementara dihapus bila langkah sesudahnya gagal (upstream meninggalkannya; tidak terlihat
+/// dari luar).
+fn update_config_file(key: &str, value: Json, config_file: &Path) -> Result<(), ConfigError> {
+    let mut site_config = read_json(config_file)?;
+    match coerce_config_value(value) {
+        Some(v) => {
+            site_config.insert(key.to_owned(), v);
+        }
+        None => {
+            site_config.shift_remove(key);
+        }
+    }
+    let text = crate::json::as_json(&Json::Object(site_config));
+    let mut temp = config_file.as_os_str().to_owned();
+    temp.push(format!(".{}.tmp", std::process::id()));
+    let temp = PathBuf::from(temp);
+    let write_err = |source| ConfigError::Write {
+        path: config_file.to_owned(),
+        source,
+    };
+    std::fs::write(&temp, text).map_err(write_err)?;
+    let finish = std::fs::metadata(config_file)
+        .and_then(|m| std::fs::set_permissions(&temp, m.permissions()))
+        .and_then(|()| std::fs::rename(&temp, config_file));
+    if let Err(e) = finish {
+        let _ = std::fs::remove_file(&temp);
+        return Err(write_err(e));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -274,5 +444,155 @@ mod tests {
         let dir = tmp_sites("{}", None);
         let err = site_config_with_env(&dir, Some("x.localhost"), &|_| None).unwrap_err();
         assert!(matches!(err, ConfigError::IncorrectSitePath(_)));
+    }
+
+    /// Golden `json.dumps(indent=1, sort_keys=True)` Python 3 stdlib untuk urutan `set-config` di bawah (docs/m5/cli.md
+    /// 3.4 [C]: `"1"` -> 1, `"true"` -> true, `"2"` tetap string, `-p` objek indent 1, `-p 1.5`, `"None"` menghapus).
+    const GOLDEN_SET_CONFIG: &str = "{\n \"db_name\": \"_x\",\n \"db_password\": \"p\",\n \"maintenance_mode\": 0,\n \
+        \"research_a\": 1,\n \"research_b\": true,\n \"research_c\": \"2\",\n \"research_d\": {\n  \"x\": [\n   1,\n   \
+        2\n  ],\n  \"y\": {},\n  \"z\": []\n },\n \"research_e\": \"caf\\u00e9\",\n \"research_f\": false,\n \
+        \"research_g\": 1.5,\n \"research_h\": 1e+20,\n \"research_i\": null\n}";
+
+    fn set_config_sequence(site: &Path) {
+        for (k, v) in [
+            ("research_a", Json::from("1")),
+            ("research_b", Json::from("true")),
+            ("research_c", Json::from("2")),
+            (
+                "research_d",
+                serde_json::json!({"x": [1, 2], "y": {}, "z": []}),
+            ),
+            ("research_g", serde_json::json!(1.5)),
+            ("research_e", Json::from("caf\u{e9}")),
+            ("research_f", Json::from("false")),
+            ("research_h", serde_json::json!(1e20)),
+            ("research_i", Json::Null),
+        ] {
+            update_site_config(site, k, v).unwrap();
+        }
+    }
+
+    /// `installer.py:_update_config_file`: koersi, kunci terurut, indent 1, `ensure_ascii`, tanpa newline akhir; mode
+    /// berkas dipertahankan (`shutil.copymode`); tanpa sisa berkas sementara; kunci di `<site>/locks/site_config.lock`.
+    #[test]
+    fn update_site_config_golden_cli() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tmp_sites(
+            "{}",
+            Some((
+                "usc.localhost",
+                r#"{"db_password":"p","db_name":"_x","maintenance_mode":0}"#,
+            )),
+        );
+        let site = dir.join("usc.localhost");
+        let file = site.join("site_config.json");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        set_config_sequence(&site);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), GOLDEN_SET_CONFIG);
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        assert!(site.join("locks").join("site_config.lock").is_file());
+
+        // "None" menghapus kunci; kunci yang tidak ada tetap menulis ulang tanpa galat.
+        update_site_config(&site, "research_a", Json::from("None")).unwrap();
+        update_site_config(&site, "tidak_ada", Json::from("None")).unwrap();
+        let expected = GOLDEN_SET_CONFIG.replace(" \"research_a\": 1,\n", "");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), expected);
+
+        let leftovers: Vec<_> = std::fs::read_dir(&site)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+
+    /// Koersi persis upstream: hanya string `"0"`, `"1"`, `"false"`, `"true"`, `"None"`; angka/bool/null apa adanya.
+    #[test]
+    fn koersi_nilai_config() {
+        assert_eq!(coerce_config_value(Json::from("0")), Some(Json::from(0)));
+        assert_eq!(coerce_config_value(Json::from("1")), Some(Json::from(1)));
+        assert_eq!(coerce_config_value(Json::from("2")), Some(Json::from("2")));
+        assert_eq!(
+            coerce_config_value(Json::from("True")),
+            Some(Json::from("True"))
+        );
+        assert_eq!(
+            coerce_config_value(Json::from("false")),
+            Some(Json::Bool(false))
+        );
+        assert_eq!(coerce_config_value(Json::from("None")), None);
+        assert_eq!(
+            coerce_config_value(Json::from("none")),
+            Some(Json::from("none"))
+        );
+        assert_eq!(coerce_config_value(Json::Null), Some(Json::Null));
+        assert_eq!(coerce_config_value(Json::from(0)), Some(Json::from(0)));
+        assert_eq!(
+            coerce_config_value(Json::Bool(true)),
+            Some(Json::Bool(true))
+        );
+    }
+
+    /// `bench set-config -g`: `common_site_config.json` di direktori sites, kunci global `<bench>/config/`; berkas
+    /// yang belum ada = galat (`open(config_file)`).
+    #[test]
+    fn update_common_site_config_global() {
+        // Bench sementara sendiri: kunci global ada di induk direktori sites, bukan di temp_dir bersama.
+        let bench = tmp_sites("{}", Some(("g.localhost", "{}")));
+        let sites = bench.join("sites");
+        std::fs::create_dir_all(&sites).unwrap();
+        std::fs::write(
+            sites.join("common_site_config.json"),
+            r#"{"redis_cache":"redis://127.0.0.1:6320"}"#,
+        )
+        .unwrap();
+        update_common_site_config(&sites, "research_glob", Json::from("0")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(sites.join("common_site_config.json")).unwrap(),
+            "{\n \"redis_cache\": \"redis://127.0.0.1:6320\",\n \"research_glob\": 0\n}"
+        );
+        assert!(bench.join("config").join("site_config.lock").is_file());
+        let missing = bench.join("g.localhost");
+        let err = update_common_site_config(&missing, "k", Json::from("v")).unwrap_err();
+        assert!(matches!(err, ConfigError::Io { .. }), "{err}");
+        let _ = std::fs::remove_dir_all(&bench);
+    }
+
+    /// `filelock` ditahan proses/handle lain: menunggu, lalu `LockTimeoutError` dengan pesan upstream; sesudah dilepas
+    /// penulisan berhasil.
+    #[test]
+    fn kunci_berkas_menunggu_lalu_timeout() {
+        let dir = tmp_sites("{}", Some(("lock.localhost", "{}")));
+        let lock = dir
+            .join("lock.localhost")
+            .join("locks")
+            .join("site_config.lock");
+        std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+        let holder = std::fs::File::create(&lock).unwrap();
+        holder.lock().unwrap();
+        let started = std::time::Instant::now();
+        let err = with_filelock_timeout(
+            SITE_CONFIG_LOCK,
+            &lock,
+            std::time::Duration::from_millis(200),
+            || Ok(()),
+        )
+        .unwrap_err();
+        assert!(started.elapsed() >= std::time::Duration::from_millis(200));
+        let msg = err.to_string();
+        assert!(
+            msg.starts_with(
+                "Failed to aquire lock: site_config. Lock may be held by another process.<br>Wait for it to \
+                 finish. Deleting the lock file /"
+            ),
+            "{msg}"
+        );
+        assert!(
+            msg.ends_with("site_config.lock will not release the lock."),
+            "{msg}"
+        );
+        holder.unlock().unwrap();
+        update_site_config(&dir.join("lock.localhost"), "k", Json::from("1")).unwrap();
     }
 }
