@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Commit aman untuk kerja paralel (M3: docs/m3/plan.md bagian 8, M3-D18; M4: docs/m4/plan.md bagian 9, M4-D5).
+# Commit aman untuk kerja paralel (M3: docs/m3/plan.md bagian 8, M3-D18; M4: docs/m4/plan.md bagian 9, M4-D5;
+# M5: docs/m5/plan.md bagian 9, M5-D6).
 #
 #   scripts/commit-own.sh -s <tahap> -m <file-pesan> [--dry-run] [--patch <file.patch>]... [-- <path>...]
 #
@@ -11,7 +12,7 @@
 # sementara, lalu HEAD dimajukan dengan compare-and-swap (`git update-ref <ref> <baru> <lama>`). Bila HEAD bergeser
 # di antaranya, langkah 2-8 diulang otomatis.
 #
-# Langkah (docs/m3/plan.md bagian 8, diwarisi docs/m4/plan.md bagian 9):
+# Langkah (docs/m3/plan.md bagian 8, diwarisi docs/m4/plan.md dan docs/m5/plan.md bagian 9):
 #  1. flock .git/karat-commit.lock (tunggu <= 120 detik)
 #  2. OLD=HEAD, REF=symbolic-ref HEAD
 #  3. index sementara: git read-tree OLD
@@ -26,21 +27,23 @@
 # Variabel lingkungan:
 #   COMMIT_OWN_LOCK_TIMEOUT  detik menunggu kunci (bawaan 120)
 #   COMMIT_OWN_RETRIES       jumlah ulang bila HEAD bergeser (bawaan 20)
-#   COMMIT_OWN_OWNERS        path tabel kepemilikan (bawaan <repo>/docs/m4/owners.tsv sejak bootstrap M4, M4-D5;
-#                            tabel M3: COMMIT_OWN_OWNERS=docs/m3/owners.tsv). Path relatif dibaca dari akar repo.
+#   COMMIT_OWN_OWNERS        path tabel kepemilikan (bawaan <repo>/docs/m5/owners.tsv sejak bootstrap ORCH M5, M5-D6;
+#                            tabel lama: COMMIT_OWN_OWNERS=docs/m4/owners.tsv atau docs/m3/owners.tsv). Path relatif
+#                            dibaca dari akar repo.
 #   COMMIT_OWN_TEST_DELAY    (hanya uji) jeda detik antara write-tree dan update-ref
 #
 # Nama tahap (-s) dinormalkan sebelum dicocokkan dengan kolom pertama tabel:
-#   S<n>[a|b]  n = 1..99, nol di depan boleh, sufiks a/b untuk tahap terbelah: S01 -> S1, S05A -> S5a
-#              (rencana M4 memakai S1..S18; nomor lebih besar tetap diterima untuk tabel M3, mis. S24)
-#   B0         pengukuran dasar bench (M4-D15)
-#   G<n>       gerbang integrasi n = 1..9 (G01 -> G1)
+#   S<n>[a|b]  n = 1..99, nol di depan boleh, sufiks a/b: S01 -> S1, S05A -> S5a, S03B -> S3b (rencana M5 memakai
+#              S1..S26 dan S3b untuk O4 di gelombang 2; M4 memakai S1..S18 dengan S5a/S5b/S6a/S6b; M3 sampai S24)
+#   B0         pengukuran dasar bench (M4-D15; tabel M5 tidak punya baris B0)
+#   G<n>       gerbang integrasi n = 1..9 (G01 -> G1; M5 memakai G1..G5)
 #   G<n>-fix   agen perbaikan gerbang (M4-D20): baris G<n> ditambah baris G<n>-fix bila ada. Sesudah gerbang
 #              ditutup baris G<n> dihapus dari tabel; G<n>-fix lalu hanya memakai barisnya sendiri (cukup satu
 #              baris G<n>-fix, termasuk pengecualian `!`), dan G<n> sendiri ditolak karena tanpa baris
 #   G<n>-fix-<huruf>  agen perbaikan gerbang kedua yang berjalan paralel dengan G<n>-fix (mis. G3-fix-h untuk
 #              harness/CI, keputusan ORCH sesudah G3): barisnya sendiri ditambah baris G<n> bila ada, tidak pernah
-#              baris G<n>-fix (pengecualian `!` G<n>-fix justru mengecualikan path tahap ini). G03-FIX-H -> G3-fix-h
+#              baris G<n>-fix (pengecualian `!` G<n>-fix justru mengecualikan path tahap ini). G03-FIX-H -> G3-fix-h;
+#              M5 menyediakan nama ini untuk agen perbaikan paralel seperti G2-fix-c (O4, M5-D6)
 #   ORCH       orchestrator
 # Tahap tanpa baris sendiri di tabel ditolak (baris `*` saja tidak cukup). Pola berawalan `!` di tabel mengecualikan
 # path dari kepemilikan tahap itu dan menang atas pola positif tahap itu maupun baris `*`.
@@ -49,9 +52,9 @@ set -euo pipefail
 usage() {
     cat >&2 <<'EOF'
 Pemakaian: scripts/commit-own.sh -s <tahap> -m <file-pesan> [--dry-run] [--patch FILE]... [-- <path>...]
-  -s TAHAP      S1..S18 (nol di depan boleh: S01; sufiks a/b: S5a, S6b), B0, gerbang G1..G9, G<n>-fix,
-                G<n>-fix-<huruf> (mis. G3-fix-h), atau ORCH;
-                kepemilikan dari docs/m4/owners.tsv (env COMMIT_OWN_OWNERS menimpa, mis. docs/m3/owners.tsv)
+  -s TAHAP      S1..S26 (nol di depan boleh: S01; sufiks a/b: S3b, S5a), B0, gerbang G1..G9, G<n>-fix,
+                G<n>-fix-<huruf> (mis. G2-fix-c), atau ORCH;
+                kepemilikan dari docs/m5/owners.tsv (env COMMIT_OWN_OWNERS menimpa, mis. docs/m4/owners.tsv)
   -m FILE       file pesan commit (Bahasa Indonesia, ID FR, path:fungsi upstream, tanpa baris atribusi)
   --patch FILE  hunk milik tahap untuk file bersama (git diff), diterapkan ke index tanpa membaca working tree
   --dry-run     periksa saja, tanpa membuat commit
@@ -107,7 +110,7 @@ elif [[ $stage =~ ^[Bb]0$ ]]; then
 elif [[ $stage == ORCH ]]; then
     stage_rows=("$stage")
 else
-    die "tahap tidak dikenal: '$stage' (pakai S1..S18 dengan sufiks a/b bila terbelah, B0, G1..G9, G<n>-fix, G<n>-fix-<huruf>, atau ORCH)"
+    die "tahap tidak dikenal: '$stage' (pakai S1..S26 dengan sufiks a/b bila terbelah, mis. S3b, B0, G1..G9, G<n>-fix, G<n>-fix-<huruf>, atau ORCH)"
 fi
 
 top=$(git rev-parse --show-toplevel) || die "bukan repo git"
@@ -154,8 +157,8 @@ for pf in "${patches[@]}"; do
 done
 spec=("${paths[@]}" "${patch_paths[@]}")
 
-# Bawaan M4 (M4-D5): variabel lingkungan yang lupa diisi tidak boleh diam-diam memakai tabel M3.
-owners=${COMMIT_OWN_OWNERS:-docs/m4/owners.tsv}
+# Bawaan M5 (M5-D6): variabel lingkungan yang lupa diisi tidak boleh diam-diam memakai tabel M4 atau M3.
+owners=${COMMIT_OWN_OWNERS:-docs/m5/owners.tsv}
 [[ $owners == /* ]] || owners=$top/$owners
 [[ -f $owners ]] || die "tabel kepemilikan tidak ada: $owners"
 owners_label=${owners#"$top"/}
