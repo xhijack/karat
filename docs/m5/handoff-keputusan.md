@@ -96,5 +96,44 @@ pembuka (baca saja, port 19601/19602, DB `karat_m5r01`/`karat_m5r02`) dan S4. Mu
   Ambang tidak bisa diubah lewat env. `--self-test` 32 lulus, 0 gagal (tiga run berturut-turut; meminfo palsu dan
   direktori kunci sementara). Baris tabel Perintah di `CLAUDE.md`.
 - [ ] **1. `scripts/report/{cost.py,loc.py,test-cost.sh}`**.
-- [ ] **3. Pembersihan sisa riset G11** dan container `karat-m4-s02-fx-redis`.
-- [ ] **4. Cek bersih plan bagian 9** ("Mulai dari tree bersih").
+- [x] **3. Pembersihan sisa riset G11** (M5-D8; 14 Des 05.12–05.16 WIB). Hanya sisa riset; DB, `var/sites`, kunci
+  Redis, dan proses reviewer review pembuka (`karat_m5r01`, `karat_m5r02`) yang sedang berjalan tidak disentuh.
+  - Dihapus: `var/sites-karat_m5r5`, `var/sites-karat_m5r6`, `var/sites-m5orchci` (masing-masing 60 KB), dan
+    `target/m5r8-pbk` (65 MB).
+  - Redis Karat DB 2: tiga kunci probe riset (`rq:job:karat.localhost||dcd2cc20-…` bertanggal 13 Des 15:17Z,
+    `rq:queue:home-frappe-frappe-bench:default`, `rq:queues`) dihapus dengan `DEL` per kunci. DB 2 kini kosong.
+  - Tidak ada sisa lain: DB dan user MariaDB `karat_m5r[1-9]*`/`karat_m5orch*` (termasuk `@'10.0.2.1'`), kunci Redis
+    `karat_m5r[1-9]*|*`/`karat_m5orch*|*`, dan DB situs `rt*.localhost` di MariaDB oracle semuanya tidak ada.
+  - Container `karat-m5r6-rt`, `karat-m5r6-rt-redis`, `karat-m5r7-oe`, dan `karat-m5r7-oe-redis` sudah tidak ada
+    (`docker ps -a`). Port 18798/18799 tidak lagi mendengar, jadi salinan oracle di `0.0.0.0:18798` tidak perlu
+    dilaporkan sebagai tindakan segera.
+  - Ditolak izin (bagian 7): `docker stop karat-m4-s02-fx-redis` (dicoba sekali), dan penghapusan scratch riset
+    `m5-plan/cli/rt/`.
+- [x] **4. Cek bersih plan bagian 9** ("Mulai dari tree bersih"), 14 Des 05.18 WIB, sesudah butir 3:
+  - `SHOW DATABASES LIKE 'karat%'`: `karat_citest`, `karat_dev`, `karat_difftest`, `karat_pristine`, ditambah
+    `karat_m5r01`/`karat_m5r02` milik reviewer yang berjalan. User MariaDB `karat_m5*` hanya `karat_m5r01@'%'` dan
+    `karat_m5r02@'%'` (reviewer); tidak ada `@'10.0.2.1'`.
+  - `var/sites-*`: `citest`, `difftest`, `karat_m5r01`, `karat_m5r02` (reviewer). Kunci Redis `karat_m5*|*` hanya
+    milik `karat_m5r01` dan `karat_m5r02`.
+  - Counter oracle (kueri baca saja ke `_3e181f3821d6dfc2`): `tabSeries` `'' 12`, `KT- 2`, `KT-SER-2026- 3`,
+    `KTS- 7`; DNR `kt-rule-naming` dan tujuh `kt4-dnr-*` 0; Dashboard Settings 0 (cocok dengan snapshot). Tidak ada
+    penanda `/tmp/karat-oracle.lock.dirty` atau `.window`.
+  - Proses: tidak ada `karat (worker|schedule|dev)`. Yang berjalan hanya `karat serve` dua reviewer (port 19601,
+    19602). Port 8024, 8025, dan 16398 bebas.
+  - Container: `docker ps --filter name=karat-m` masih memuat `karat-m4-s02-fx-redis` (Up 2 hari, tindakan manual
+    bagian 7). Tidak ada `karat-m5-*`.
+  - `free -m`: available 6.370 MiB (≥ 3 GiB), swap terpakai 5.617 MiB (< 6 GiB, sisa ±0,5 GiB). `df -h /` 11 GB
+    (≥ 8 GB). `git worktree list` hanya worktree utama.
+
+## 7. Tindakan manual user (ditolak izin agen, pola K-G4-6)
+
+Daftar ini ditambah ORCH dan agen gerbang. Pembersihan yang ditolak izin sesi agen tidak dicarikan jalan pintas
+(M5-D8).
+
+| Sisa | Asal | Isi dan risiko | Status |
+| --- | --- | --- | --- |
+| Container `karat-m4-s02-fx-redis` | S2 M4 (laporan M4 bagian 12) | Redis sementara, masih berjalan sejak 11 Des. Tidak ada port host. Membuat cek `docker ps --filter name=karat-m` tidak kosong | `docker stop` ditolak izin (Bootstrap B, 14 Des) |
+| `/tmp/commit-own-test.jR3ySn` | Bootstrap ORCH A | Repo uji `commit-own-test.sh` dari run dengan ekspektasi salah | `rm -rf` ditolak izin (Bootstrap A) |
+| `/tmp/res-lock-test.GLsyL1` | Bootstrap ORCH B | Direktori uji `res-lock.sh --self-test` dari run pertama yang gagal (berkas kunci dan meminfo palsu, tanpa proses) | `rm -rf` ditolak izin (Bootstrap B) |
+| Scratch `m5-plan/cli/rt/` (732 KB) | Riset `riset5:cli` (gaps G11) | `site_config.json` situs sandbox `rt*.localhost` yang sudah dihapus: `db_password` DB sandbox dan `encryption_key` yang sama dengan kunci fixture publik di `CLAUDE.md`. Tidak ada rahasia produksi | `rm -rf` ditolak izin (Bootstrap B) |
+| Scratch tahap M4 dan sisa lain laporan M4 bagian 12 | M4 | Lihat `docs/m4/report.md` bagian 12 | Masih terbuka (keputusan Gate 2 butir 16) |
