@@ -1,0 +1,104 @@
+# Fixture v5 (docs/m5/plan.md U1 F3/F9, M5-D5 h; acceptance.md 5.3.1): login pertama user v5 bersama memakai password
+# buatan oracle, sesi dipakai, `/desk` dirender tanpa menulis Notification Settings (seed_v5_users membuatnya lebih
+# dulu; boot.py:get_notification_settings hanya menyisipkan bila tidak ada), token API user_sysmgr, lalu logout.
+# Activity Log login/logout dibandingkan seperti auth/login_users (auth.py:LoginManager.login, post_login;
+# activity_log/feed.py:login_feed, logout_feed). user_lockout tidak dipakai di sini: menurut M5-D5 (c) user itu hanya
+# untuk skenario `isolation: reset` dan jendela gerbang (login pertamanya diperiksa uji kering S4 dan jendela G1).
+# Hanya berarti sesudah snapshot v5 (jendela G1); sebelum itu ketiga user belum ada dan login ditolak di kedua sisi.
+name: read/fixture/v5_users
+milestone: M5
+headers:
+  Accept: application/json
+steps:
+  - name: login user_sysmgr
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_sysmgr@example.com, pwd: "Karat#Test1" }
+    expect_same: [status, raw, headers.content-type, headers.set-cookie, cookies]
+    db_check:
+      - table: tabActivity Log
+        where: "name in (select name from (select name from `tabActivity Log` where user = 'user_sysmgr@example.com' order by creation desc limit 1) t)"
+        columns: [subject, operation, status, user, full_name, owner, modified_by]
+
+  - name: sesi user_sysmgr dipakai
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+    expect_same: [status, raw]
+
+  - name: /desk user_sysmgr tanpa menulis Notification Settings
+    request:
+      method: GET
+      path: /desk
+      headers: { Accept: "text/html,application/xhtml+xml", X-Requested-With: "" }
+    expect_same: [status]
+    db_check:
+      - table: tabNotification Settings
+        where: "name = 'user_sysmgr@example.com'"
+        columns: [name, enabled, seen, creation, modified, modified_by, owner]
+
+  - name: logout user_sysmgr
+    request:
+      method: POST
+      path: /api/method/logout
+    expect_same: [status, raw, headers.set-cookie, cookies]
+
+  - name: token API user_sysmgr
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: login user_follow
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_follow@example.com, pwd: "Karat#Test1" }
+    expect_same: [status, raw, headers.content-type, headers.set-cookie, cookies]
+    db_check:
+      - table: tabActivity Log
+        where: "name in (select name from (select name from `tabActivity Log` where user = 'user_follow@example.com' order by creation desc limit 1) t)"
+        columns: [subject, operation, status, user, full_name, owner, modified_by]
+
+  - name: /desk user_follow tanpa menulis Notification Settings
+    request:
+      method: GET
+      path: /desk
+      headers: { Accept: "text/html,application/xhtml+xml", X-Requested-With: "" }
+    expect_same: [status]
+    db_check:
+      - table: tabNotification Settings
+        where: "name = 'user_follow@example.com'"
+        columns: [name, enabled, seen, creation, modified, modified_by, owner]
+
+  - name: logout user_follow
+    request:
+      method: POST
+      path: /api/method/logout
+    expect_same: [status, raw, headers.set-cookie, cookies]
+
+  - name: login user_nonotif
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_nonotif@example.com, pwd: "Karat#Test1" }
+    expect_same: [status, raw, headers.content-type, headers.set-cookie, cookies]
+
+  - name: /desk user_nonotif (Notification Settings enabled 0 tetap)
+    request:
+      method: GET
+      path: /desk
+      headers: { Accept: "text/html,application/xhtml+xml", X-Requested-With: "" }
+    expect_same: [status]
+    db_check:
+      - table: tabNotification Settings
+        where: "name = 'user_nonotif@example.com'"
+        columns: [name, enabled, seen, creation, modified, modified_by, owner]
+
+  - name: logout user_nonotif
+    request:
+      method: POST
+      path: /api/method/logout
+    expect_same: [status, raw, headers.set-cookie, cookies]
