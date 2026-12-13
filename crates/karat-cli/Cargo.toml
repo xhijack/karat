@@ -17,6 +17,8 @@ workspace = true
 anyhow.workspace = true
 axum.workspace = true
 clap.workspace = true
+# M5 (S1 untuk S21): berkas backup gzip dua member (`MultiGzDecoder`, docs/m5/cli.md D-CLI-1).
+flate2.workspace = true
 karat-auth = { path = "../karat-auth" }
 karat-core = { path = "../karat-core" }
 karat-db = { path = "../karat-db" }
@@ -27,6 +29,8 @@ karat-meta = { path = "../karat-meta" }
 karat-perm = { path = "../karat-perm" }
 karat-realtime = { path = "../karat-realtime" }
 karat-sdk = { path = "../karat-sdk" }
+# M5 U6 b (S1 untuk S21/S22): prompt password tanpa echo (docs/m5/cli.md D-CLI-4).
+rpassword.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

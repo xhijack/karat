@@ -90,7 +90,15 @@ walkdir = "2"
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # K-G3-1 (docs/m4/decisions.md, docs/deps.md): inflate `/ObjStm` FlateDecode di `karat-doc/src/file/pdf.rs`
 # (`utils/pdf.py:pdf_contains_js` lewat pypdf). Backend zlib-rs sama dengan zip; sudah ada di Cargo.lock.
+# M5 (S1, cli.md D-CLI-1): juga `karat-cli` untuk berkas backup gzip dua member (`MultiGzDecoder`, S21).
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+# M5 U6 b (S1; docs/m5/cli.md D-CLI-4): prompt password tanpa echo untuk perintah admin `karat set-admin-password` dan
+# prompt kredensial `restore` di TTY (S21, S22; padanan `click.prompt(hide_input=True)`/`getpass`). Fitur bawaan.
+rpassword = "7.5"
+# M5 U3/U6 b (S1; S23, S-WWW-09): regex Python (`re.match` berjangkar awal, `$` sebelum `\n` akhir, lookaround dan
+# backreference yang tidak didukung `regex`) untuk `website_redirects`/`route_redirects`
+# (`website/path_resolver.py:resolve_redirect`). Fitur bawaan (std, unicode, perf).
+fancy-regex = "0.21"
 
 # Disk server dev sempit (dipakai bersama layanan lain): debuginfo penuh membuat target/ mencapai 14 GB.
 # line-tables-only tetap memberi backtrace bernomor baris untuk crate sendiri.

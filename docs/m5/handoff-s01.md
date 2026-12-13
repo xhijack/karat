@@ -11,11 +11,11 @@ DEV-46 (U5 K1), O2, dependency (U6), inventaris notice (K-GATE2-14), dan verifik
 | --- | --- | --- |
 | Kerangka handoff, anggota workspace `crates/karat-zxcvbn` (kosong, diisi S6) | selesai | `3835075` |
 | Kerangka lintas tahap M5-D1 (`AfterCommit::Enqueue`, `Invalidate::{UserCache, DoctypeCache}`, `karat_core::jobs`, `Ctx::enqueue`, `JobSpec`, `MethodSpec::rate_limit`, `DocController::{init, perm_log_options, db_insert}`, `karat_doc::virtuals`, `DocFlags::ignore_save_passwords`). **S5, S7, S8 boleh mulai menyunting berkasnya** | selesai | `d71f456` |
-| `docs/m5/decisions.md` (bagian 1, 2, 4.2, 6 plan; K-M5-1..3; Gate 2 yang berlaku; kontrak antar-tahap) | selesai | `1c3dbd4` |
-| `docs/m5/interfaces.md` (M5-D1 a-g; [HEAD] kerangka dan DEV-46, [penyedia gel. 1] S2/S3/S5/S6/S7/S8, [teks gel. 2]) | selesai | `1c3dbd4` |
+| `docs/m5/decisions.md` (bagian 1, 2, 4.2, 6 plan; K-M5-1..3; Gate 2 yang berlaku; kontrak antar-tahap) | selesai | `8e362fd` |
+| `docs/m5/interfaces.md` (M5-D1 a-g; [HEAD] kerangka dan DEV-46, [penyedia gel. 1] S2/S3/S5/S6/S7/S8, [teks gel. 2]) | selesai | `8e362fd` |
 | DEV-46 `name_comparable` (delete, `delete_doc_json`, `__Auth`), uji DB, skenario. Kode, uji unit/DB, `docs/deviations.md`, skenario ditulis; **verifikasi skenario terhadap OE menunggu commit pertama S2/S3** | sebagian | `7d23230` |
-| O2 profil dev kripto (opt-level 3: sha2, hmac, pbkdf2, digest, block-buffer, crypto-common, hybrid-array, cpufeatures, typenum; opt-level 2: karat-auth), uji hash pbkdf2 (`password::tests::pbkdf2_vektor_passlib`, `hash_default_seperti_passlib`) hijau; login debug ±300 ms -> ±65-100 ms (bagian 2) | selesai | (commit ini) |
-| Dependency `rpassword`, `fancy-regex`, `docs/deps.md` "Biner eksternal", `deny.toml` | belum | |
+| O2 profil dev kripto (opt-level 3: sha2, hmac, pbkdf2, digest, block-buffer, crypto-common, hybrid-array, cpufeatures, typenum; opt-level 2: karat-auth), uji hash pbkdf2 (`password::tests::pbkdf2_vektor_passlib`, `hash_default_seperti_passlib`) hijau; login debug ±300 ms -> ±65-100 ms (bagian 2) | selesai | `22d8fcd` |
+| Dependency: `rpassword` 7.5 (karat-cli), `fancy-regex` 0.21 (karat-desk), `flate2` untuk karat-cli; `docs/deps.md` baris baru dan bagian "Biner eksternal" (`mariadb-dump`/`mysqldump`, `mariadb`/`mysql`, `tar`, `gpg`); `deny.toml` tidak berubah (lisensi baru sudah di allowlist, `cargo deny check` ok); `deps_registry` hijau | selesai | (commit ini) |
 | Inventaris notice pihak ketiga (bagian "Notice") | belum | |
 | Verifikasi review pembuka (`review-g0.md` "Temuan mentah", "Verifikasi") | belum | |
 | Pembersihan | belum | |
@@ -84,6 +84,11 @@ ber-`deviation` tetap benar (Karat selalu `DoesNotExistError`), tetapi komentar 
 (diisi)
 
 ## Lingkungan
+
+- Sesudah commit dependency (14 Des 2026 06.08 WIB): `cargo build --workspace --all-targets` 2 menit 22 detik
+  (`CARGO_BUILD_JOBS=4`); `du -sh target` = 23G; `df -h /` sisa 11G dari 103G (90% terpakai). cargo 1.100 memberi
+  peringatan manifest `unused dependency` untuk `rpassword` (karat-cli) dan `fancy-regex` (karat-desk) sampai S21/S22
+  dan S23 memakainya (pola M4 `image`/`zip`/`md-5`); tidak memengaruhi `clippy -D warnings`.
 
 - 14 Des 2026 05:34 WIB, awal tahap: `df -h /` 11 GB tersedia; swap terpakai 6.868 MiB dari 8.191 MiB (di atas
   ambang 6 GiB `scripts/res-lock.sh`, jadi slot OE/Playwright akan ditahan untuk semua agen sampai swap turun).

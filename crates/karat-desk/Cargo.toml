@@ -11,6 +11,8 @@ workspace = true
 
 [dependencies]
 axum.workspace = true
+# M5 U3/U6 b (S1 untuk S23, S-WWW-09): regex Python redirect (`www/redirect.rs`).
+fancy-regex.workspace = true
 indexmap.workspace = true
 karat-auth = { path = "../karat-auth" }
 karat-core = { path = "../karat-core" }
