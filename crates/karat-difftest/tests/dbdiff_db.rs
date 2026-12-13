@@ -132,6 +132,81 @@ async fn reset_restores_changed_tables_and_sequences() {
     exec(&mut conn, &format!("DROP DATABASE `{pristine}`")).await;
 }
 
+/// `SchemaDump::load` (S2, M5-D18): dua DB berskema sama memberi dump sama; index baru, `MODIFY`, dan `ADD COLUMN`
+/// terlihat di skema walau `CHECKSUM TABLE` index tidak berubah (customize.md H-C2); MyISAM terdeteksi (W4).
+#[tokio::test]
+async fn schema_dump_detects_index_modify_add_column() {
+    use karat_difftest::schema::SchemaDump;
+    let Some((opts, base)) = admin() else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let (a, b) = (format!("{base}_s2sa"), format!("{base}_s2sb"));
+    let mut conn = db::connect(&opts).await.unwrap();
+    create(&mut conn, &a).await;
+    create(&mut conn, &b).await;
+    let da = SchemaDump::load(&mut conn, &a).await.unwrap();
+    let db_ = SchemaDump::load(&mut conn, &b).await.unwrap();
+    assert_eq!(da, db_, "nama DB tidak ikut dump");
+    assert_eq!(da.tables.len(), 5);
+    assert_eq!(da.tables["kt_seq"].table_type, "SEQUENCE");
+    assert!(da.objects.is_empty());
+    assert!(da.non_transactional().is_empty());
+    let parent = &da.tables["tabParent"];
+    assert_eq!(parent.columns.len(), 3);
+    assert_eq!(parent.columns[0].name, "name");
+    assert_eq!(parent.columns[0].key, "PRI");
+    assert!(!parent.columns[0].nullable);
+    assert_eq!(parent.indexes["PRIMARY"][0].column, "name");
+
+    let sums = checksum_all(&mut conn, Some(&b)).await.unwrap();
+    exec(
+        &mut conn,
+        &format!(
+            "ALTER TABLE `{b}`.`tabQuiet` ADD INDEX `qi` (name); \
+             ALTER TABLE `{b}`.`tabSeries` MODIFY current BIGINT NOT NULL DEFAULT 0;"
+        ),
+    )
+    .await;
+    // Index saja: checksum tabQuiet tetap, skema berubah.
+    let sums2 = checksum_all(&mut conn, Some(&b)).await.unwrap();
+    assert_eq!(sums.tables["tabQuiet"], sums2.tables["tabQuiet"]);
+    exec(
+        &mut conn,
+        &format!("ALTER TABLE `{b}`.`tabQuiet` ENGINE=MyISAM"),
+    )
+    .await;
+    let d2 = SchemaDump::load(&mut conn, &b).await.unwrap();
+    let text: Vec<String> = da.diff(&d2).iter().map(ToString::to_string).collect();
+    assert!(
+        text.iter().any(|t| t == "index `tabQuiet`.`qi` hanya di B"),
+        "{text:?}"
+    );
+    assert!(
+        text.iter().any(
+            |t| t.starts_with("kolom `tabSeries`.`current`: A `int(11) NOT NULL")
+                && t.contains("B `bigint(20) NOT NULL")
+        ),
+        "{text:?}"
+    );
+    assert!(
+        text.iter()
+            .any(|t| t.starts_with("tabel `tabQuiet` engine: A `InnoDB`, B `MyISAM`")),
+        "{text:?}"
+    );
+    assert_eq!(
+        d2.non_transactional().into_iter().collect::<Vec<_>>(),
+        ["tabQuiet"]
+    );
+    assert_ne!(da.fingerprints()["tabQuiet"], d2.fingerprints()["tabQuiet"]);
+    assert_eq!(
+        da.fingerprints()["tabParent"],
+        d2.fingerprints()["tabParent"]
+    );
+    exec(&mut conn, &format!("DROP DATABASE `{a}`")).await;
+    exec(&mut conn, &format!("DROP DATABASE `{b}`")).await;
+}
+
 #[tokio::test]
 async fn snapshot_delta_sees_only_changes_since_begin() {
     let Some((opts, base)) = admin() else {

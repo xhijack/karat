@@ -9,9 +9,9 @@ seed/counter, `scripts/oracle-sandbox.sh` (OE), dan `scripts/roundtrip.sh`. Port
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| Pagar oracle hidup M5-D18 h butir 1: `restore_oracle`, `reset_oracle_files`, `flush_oracle_cache` `return 1` (`TIDAK-DIJALANKAN`) di luar jendela (`scripts/harness.sh: require_oracle_window`); `fsrestore::{LiveOracleTarget, live_oracle_guard, guard_live_oracle}`; `reset_files` sisi `karat-oracle` dan `dbdiff::reset_db` DB oracle hidup ditolak tanpa token jendela | selesai | (commit ini) |
-| Penanda kotor M5-D5 k: `oracle_window_begin` menulis `<kunci>.dirty`; `oracle_dirty_clear` (hanya di jendela) menghapusnya; `oracle_lock_shared` dan `guard::acquire_shared` gagal selama penanda ada; `oracle_window_end` memperingatkan tanpa menghapus. Uji `tests/fsrestore_lock.rs` (5) dan `guard::tests::kunci_bersama_dan_jendela` | selesai | (commit ini) |
-| Tipe `SchemaDump`/`SchemaDelta` (`crates/karat-difftest/src/schema.rs`) | belum | |
+| Pagar oracle hidup M5-D18 h butir 1: `restore_oracle`, `reset_oracle_files`, `flush_oracle_cache` `return 1` (`TIDAK-DIJALANKAN`) di luar jendela (`scripts/harness.sh: require_oracle_window`); `fsrestore::{LiveOracleTarget, live_oracle_guard, guard_live_oracle}`; `reset_files` sisi `karat-oracle` dan `dbdiff::reset_db` DB oracle hidup ditolak tanpa token jendela | selesai | `a17cbc3` |
+| Penanda kotor M5-D5 k: `oracle_window_begin` menulis `<kunci>.dirty`; `oracle_dirty_clear` (hanya di jendela) menghapusnya; `oracle_lock_shared` dan `guard::acquire_shared` gagal selama penanda ada; `oracle_window_end` memperingatkan tanpa menghapus. Uji `tests/fsrestore_lock.rs` (5) dan `guard::tests::kunci_bersama_dan_jendela` | selesai | `a17cbc3` |
+| `SchemaDump::load` (TABLES, COLUMNS, STATISTICS, objek non-tabel; nama DB dinormalisasi), `SchemaDump::diff -> Vec<SchemaDelta>`, sidik per tabel FNV-1a 64-bit, `combined_fingerprint(prefix)`, `non_transactional()`. **S3 boleh menyambung `SchemaDiffer` ke `schema::SchemaDump::diff`** | selesai | (commit ini) |
 | `scripts/oracle-sandbox.sh` v0 (`serve` gunicorn 127.0.0.1, `heartbeat`, `down`, regex DB, `port_in_use`) | belum | |
 | Reset sadar-skema `plan_reset` + eksekutor, subperintah `reset-db`, `schema` | belum | |
 | dbdiff skema, W4 MyISAM (mode laporan) | belum | |
@@ -28,13 +28,16 @@ seed/counter, `scripts/oracle-sandbox.sh` (OE), dan `scripts/roundtrip.sh`. Port
 | `live_oracle_guard(target, what, inside_window: bool) -> Result<(), String>`, `guard_live_oracle(target, what)` (jendela dari env, `inside_oracle_window()`) | `crates/karat-difftest/src/fsrestore.rs` | galat diawali `TIDAK-DIJALANKAN: <what>`; **S3**: panggil `guard_live_oracle(&LiveOracleTarget::Compose(project), "FLUSHALL redis-cache oracle")` di `oracle_jobs::flush_oracle_cache` dan di jalur reset runner |
 | `oracle_dirty_path()`, `dirty_path_of(lock: &Path)` | `crates/karat-difftest/src/fsrestore.rs` | `<kunci>.dirty` |
 | `GuardError::Dirty(String)` | `crates/karat-difftest/src/guard.rs` | `acquire_shared` sesudah kunci bersama didapat |
+| `SchemaDump { tables: BTreeMap<String, TableSchema>, objects: BTreeSet<String> }`, `SchemaDump::load(conn: &mut MySqlConnection, db: &str) -> Result<SchemaDump, DbError>`, `diff(&self, other) -> Vec<SchemaDelta>` (A = `self`), `fingerprints() -> BTreeMap<String, String>`, `combined_fingerprint(prefix) -> Option<String>`, `lines()`, `non_transactional() -> BTreeSet<String>`; `TableSchema { table_type, engine, row_format, collation, create_options, comment, columns, indexes }` + `fingerprint()` (tanpa nama tabel), `non_transactional()`; `enum SchemaDelta { TableOnly, TableAttr, ColumnOnly, ColumnDef, ColumnOrder, IndexOnly, IndexDef, ObjectOnly }` + `Display` + `table()`; `enum Side { A, B }` | `crates/karat-difftest/src/schema.rs` | beda dari teks indikatif interfaces.md bagian 9 (`read(db) -> Result<_, HarnessError>`, `diff -> SchemaDelta`): bentuk plan bagian 3.2 S2 dipakai (`load(conn, db)`, `diff -> Vec<SchemaDelta>`, galat `DbError` yang sudah ada) |
 | `require_oracle_window WHAT`, `oracle_is_dirty`, `oracle_dirty_desc`, `oracle_dirty_clear` | `scripts/harness.sh` | **S3**: `scripts/ci.sh: finalize_oracle` wajib memanggil `oracle_dirty_clear` bila semua langkah akhirnya lulus (sebelum `oracle_window_end`); tanpa itu setiap `ci.sh full` meninggalkan oracle "kotor" dan semua pemakai kunci bersama ditolak sampai jendela berikutnya |
 
 ## 2. Cara uji
 
 - `cargo test -p karat-difftest --test fsrestore_lock` (kunci sementara `KARAT_ORACLE_LOCK`, aman saat agen lain
   memegang kunci oracle sungguhan; program `docker` tiruan di `PATH` untuk pagar).
-- `cargo test -p karat-difftest --lib fsrestore guard::tests::kunci_bersama_dan_jendela`.
+- `cargo test -p karat-difftest --lib fsrestore guard::tests::kunci_bersama_dan_jendela schema`.
+- `KARAT_TEST_SITES=$PWD/var/sites-karat_m5s02 cargo test -p karat-difftest --test dbdiff_db` (DB sementara
+  `<db>_s2sa`/`_s2sb`/`_s4t`/`_s4p`, dihapus sesudahnya).
 
 ## 3. Skenario
 
