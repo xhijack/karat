@@ -14,9 +14,9 @@ DEV-46 (U5 K1), O2, dependency (U6), inventaris notice (K-GATE2-14), dan verifik
 | `docs/m5/decisions.md` (bagian 1, 2, 4.2, 6 plan; K-M5-1..3; Gate 2 yang berlaku; kontrak antar-tahap) | selesai | `8e362fd` |
 | `docs/m5/interfaces.md` (M5-D1 a-g; [HEAD] kerangka dan DEV-46, [penyedia gel. 1] S2/S3/S5/S6/S7/S8, [teks gel. 2]) | selesai | `8e362fd` |
 | DEV-46 `name_comparable` (delete, `delete_doc_json`, `__Auth`), uji DB, skenario. Kode, uji unit/DB, `docs/deviations.md`, skenario ditulis; **verifikasi skenario terhadap OE menunggu commit pertama S2/S3** | sebagian | `7d23230` |
-| O2 profil dev kripto (opt-level 3: sha2, hmac, pbkdf2, digest, block-buffer, crypto-common, hybrid-array, cpufeatures, typenum; opt-level 2: karat-auth), uji hash pbkdf2 (`password::tests::pbkdf2_vektor_passlib`, `hash_default_seperti_passlib`) hijau; login debug ±300 ms -> ±65-100 ms (bagian 2) | selesai | `22d8fcd` |
-| Dependency: `rpassword` 7.5 (karat-cli), `fancy-regex` 0.21 (karat-desk), `flate2` untuk karat-cli; `docs/deps.md` baris baru dan bagian "Biner eksternal" (`mariadb-dump`/`mysqldump`, `mariadb`/`mysql`, `tar`, `gpg`); `deny.toml` tidak berubah (lisensi baru sudah di allowlist, `cargo deny check` ok); `deps_registry` hijau | selesai | (commit ini) |
-| Inventaris notice pihak ketiga (bagian "Notice") | belum | |
+| O2 profil dev kripto (opt-level 3: sha2, hmac, pbkdf2, digest, block-buffer, crypto-common, hybrid-array, cpufeatures, typenum; opt-level 2: karat-auth), uji hash pbkdf2 (`password::tests::pbkdf2_vektor_passlib`, `hash_default_seperti_passlib`) hijau; login debug ±300 ms -> ±65-100 ms (bagian 2) | selesai | `d188806` |
+| Dependency: `rpassword` 7.5 (karat-cli), `fancy-regex` 0.21 (karat-desk), `flate2` untuk karat-cli; `docs/deps.md` baris baru dan bagian "Biner eksternal" (`mariadb-dump`/`mysqldump`, `mariadb`/`mysql`, `tar`, `gpg`); `deny.toml` tidak berubah (lisensi baru sudah di allowlist, `cargo deny check` ok); `deps_registry` hijau | selesai | `3042431` |
+| Inventaris notice pihak ketiga (bagian "Notice", 20 butir dengan usulan per butir; penerapan G1) | selesai | (commit ini) |
 | Verifikasi review pembuka (`review-g0.md` "Temuan mentah", "Verifikasi") | belum | |
 | Pembersihan | belum | |
 
@@ -77,7 +77,39 @@ ber-`deviation` tetap benar (Karat selalu `DoesNotExistError`), tetapi komentar 
 
 ## Notice
 
-(diisi)
+Inventaris K-GATE2-14 (ADR 0006 opsi B diperluas): pustaka yang perilakunya ditiru, atau datanya dipakai, tetapi belum
+punya bagian di `THIRD_PARTY_NOTICES.md` (yang sudah ada: Frappe, allowlist html5lib/bleach-allowlist, BeautifulSoup4,
+CPython, pypdf/PDFsharp, Werkzeug). Disusun dari grep `crates/**/*.rs` (14 Des 2026, HEAD `d188806`) dan pin
+`reference/frappe/pyproject.toml`. **Lisensi di kolom ketiga menurut metadata paket yang umum diketahui dan wajib
+diverifikasi G1 dari `*.dist-info/licenses` di container sandbox image oracle** (bukan container oracle hidup, M5-D21),
+bersama versi terpasang. Penerapan oleh G1 dalam satu commit `-s G1` (M5-D22 a); S26 memeriksa.
+
+| Pustaka (pin upstream) | Jejak di Karat | Lisensi (verifikasi G1) | Jenis | Usulan |
+| --- | --- | --- | --- | --- |
+| gunicorn (fork frappe `54b59ca`, basis 23.0.0) | `karat-http/src/gunicorn.rs` (halaman error `util.py:write_error`, `Worker.handle_error`), batas header/`form.rs`, `tasks.rs` | MIT | perilaku + teks halaman error | Bagian baru (teks HTML error ditiru verbatim) |
+| nginx 1.26.3 (konfigurasi `frappe.conf` oracle) | `karat-http/src/nginx.rs`, `static_files.rs`, `files.rs`, `site.rs` (halaman 404/301/403 nginx, `try_files`, rewrite) | BSD-2-Clause | perilaku + teks halaman error | Bagian baru (halaman error nginx ditiru verbatim) |
+| MarkupSafe ~3.0.3 | `karat-http/src/werkzeug.rs` (`markupsafe.escape`), `karat-desk/src/www/env.rs` (`escape`, `Markup`) | BSD-3-Clause | terjemahan dekat fungsi kecil | Bagian baru |
+| PyPika (fork frappe `7ef6e40`) | `karat-db/src/qb.rs`, `karat-db/src/query/{engine.rs,labels.rs}` (render SQL, kutip, literal) | Apache-2.0 | perilaku keluaran SQL | Bagian baru; Apache-2.0 butir 4 (sertakan teks lisensi; NOTICE bila paket punya) |
+| RQ ==2.6.1 | jobs M5 (S10: registry started/finished/failed, `AbandonedJobError`, id job), `karat-difftest/src/oracle_jobs.rs` | BSD-2-Clause | perilaku (S10) | Ditambahkan saat S10 mem-port (handoff S10 bagian "Notice"); S1 tidak menambah sekarang |
+| PyMySQL ==1.1.2 | `karat-desk/src/search/pyfn.rs` (`converters.escape_string`), `karat-doc/src/delete.rs` (`escape_bool` DEV-46), `listview.rs` | MIT | terjemahan dekat fungsi kecil | Bagian baru |
+| mysqlclient ==2.2.7 | `karat-db/src/lib.rs` (render literal, `max_allowed_packet`), `karat-doc/src/{load,child,db}.rs`; M5-D10 b escape `frappe.db.escape` | GPL-2.0 (perlu konfirmasi) | **hanya perilaku teramati** | **Jangan** menerjemahkan kode C `MySQLdb`/`_mysql`; rujuk aturan escape MariaDB yang terdokumentasi dan `frappe/database/mariadb/mysqlclient.py` (MIT). Tanpa notice (tidak ada kode yang diturunkan); dicatat agar S12 (escape DDL) tidak mengutip kode mysqlclient (CLAUDE.md: tanpa salinan kode GPL) |
+| passlib ~1.7.4 | `karat-auth/src/password.rs` (format `$pbkdf2-sha256$`, base64 "ab64", `needs_update`) | BSD-3-Clause | terjemahan dekat format | Bagian baru |
+| pydantic ~2.12.5 (pydantic-core) | `karat-http/src/registry.rs` (mode lax `transform_parameter_types`, pesan validasi), `karat-desk/src/{handler,client,client_write}.rs` | MIT | perilaku + teks pesan | Bagian baru |
+| orjson ~3.11.5 | `karat-core/src/json*`, `karat-doc/src/serialize.rs`, `karat-http/src/response.rs` (bentuk float, batas kedalaman 1024, `OPT_*`) | Apache-2.0 OR MIT | perilaku keluaran | Bagian baru (pilih MIT) |
+| Babel ~2.18.0 + data CLDR `en` | `karat-doc/src/format.rs` (`babel/dates.py` pola, `format_date`/`format_time`), `karat-desk/src/search/translate.rs` | BSD-3-Clause; data CLDR: Unicode-3.0 | terjemahan dekat + data | Bagian baru Babel dan bagian data Unicode CLDR (pola `en` yang disalin) |
+| Jinja2 ~3.1.6 | `karat-desk/src/www/env.rs`, `karat-desk/src/misc/desk_page.rs` (filter/`escape` di atas minijinja) | BSD-3-Clause | perilaku filter | Bagian baru (minijinja sendiri crate Apache-2.0, cukup lewat `docs/deps.md`) |
+| Pillow ~13.0.0 | `karat-doc/src/file/{image,ops,store}.rs` (EXIF, thumbnail, optimize; DEV-35) | MIT-CMU (HPND) | perilaku teramati | Bagian baru singkat (perilaku ukuran/orientasi ditiru, byte berbeda DEV-35) |
+| filetype ~1.2.0 | `karat-doc/src/file/content.rs` (`filetype.guess`, tabel signature) | MIT | terjemahan dekat tabel | Bagian baru |
+| redis-py ~7.1.0 | `karat-db/src/cache/backend.rs` (perilaku sambung ulang, `can_read`, timeout) | MIT | perilaku teramati | Bagian baru singkat atau tidak perlu (keputusan G1); tidak ada kode yang diterjemahkan |
+| cryptography ~50.0.0 (Fernet) | `karat-auth/src/crypto.rs` (format token Fernet) | Apache-2.0 OR BSD-3-Clause | spesifikasi publik Fernet | Opsional; usul catat di bagian ringkas "spesifikasi" tanpa teks lisensi |
+| moment-timezone (lewat `frappe/utils/momentjs.py`) | `karat-desk/data/momentjs.json` (dibangkitkan `gen_momentjs.py`) | MIT (data IANA tz domain publik) | data | Paragraf data (pola M3 `entities.tsv`) |
+| sql-metadata ~3.0.1 | `karat-desk/data/sql_metadata_keywords.tsv`, `karat-desk/src/reportview.rs` | MIT | data + perilaku | Paragraf data + bagian lisensi |
+| CPython 3.14.8 (tambahan) | `email.utils.getaddresses`/`email._parseaddr` (`karat-doc/src/validators.rs`), `zipfile` (`karat-doc/src/file/zip.rs`), `textwrap.dedent`/`html.escape` (`karat-http/src/gunicorn.rs`), `unicodedata` (`karat-core/src/pystr.rs`), repr float (`karat-doc/src/pyval.rs`), `str.format` (`karat-doc/src/{lifecycle,validate}.rs`) | PSF-2.0 (bagian sudah ada) | perilaku | Perluas daftar modul di bagian CPython |
+| Sudah direncanakan tahap M5 | zxcvbn-python 4.5.0 dan zxcvbn Dropbox (S6), croniter 6.0.0 (S11), markdown2 2.5.x (S19), pytz `common_timezones` (S15 data), python-dateutil 2.9.0 dan sqlparse 0.6.x (S23), RQ (S10) | MIT; dateutil Apache-2.0/BSD-3; sqlparse BSD-3 | port | Lewat bagian "Notice" handoff tahap masing-masing (plan bagian 3.2) |
+
+Tidak perlu notice terpisah (dependency crate, lisensinya lewat `cargo deny`/`docs/deps.md`): socket.io/engine.io
+(socketioxide), nh3/ammonia, minijinja. Bila G1 memutuskan perluasan opsi B tidak mencakup pustaka berbasis "perilaku
+teramati" saja (redis-py, cryptography, Pillow), keputusan itu dicatat di decisions.md bagian "Perubahan keputusan".
 
 ## Upstream map
 
