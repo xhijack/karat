@@ -1243,6 +1243,47 @@ semua; oracle vs Karat lulus untuk semua skenario M1 (skenario M2/M3 `read/as_us
 `read/lifecycle_type_errors`, `write/insert_simple_mandatory` dilaporkan di luar gerbang). Angka per run ada di
 `docs/gate1.md` dan `target/ci/history.tsv`.
 
+## Data fixture (snapshot v5)
+
+**Draf (tahap S4 M5).** Fixture v5 (docs/m5/plan.md U1 F1-F12 dan tahap S4) ada di app `karat_fixtures` sejak gelombang
+1 M5: modul baru `Karat Fixtures V5` (`oracle/apps/karat_fixtures/karat_fixtures/karat_fixtures_v5/doctype/*`, JSON
+`creation` 2026-12-14 12:00, semua bernama hash, controller `pass`) dan `seed.py:seed_v5` (patch
+`karat_fixtures.patches.seed_v5` untuk `bench migrate`, `setup.after_install` untuk site baru). **`fixtures/snapshot.sql.gz`
+tetap v4 dan oracle hidup tetap image v4 sampai jendela G1** (prosedur `docs/m5/handoff-s04.md` bagian 4); sampai saat
+itu nama di bawah belum ada di oracle maupun DB Karat, dan skenario yang memakainya hanya berarti sesudah G1. Isi
+diverifikasi `fixtures/verify-v5.sql` (132 cek: 92 cek v1-v4 dengan harapan `verify-v4.sql`, empat cek v2 seluruh tabel
+kini juga mengecualikan baris v5, ditambah 40 cek v5; `JUMLAH BEDA` harus 0). Fixture v5 tidak menambah berkas di disk
+(lampiran Communication = URL remote), jadi `fixtures/files.tar` dan `fixtures/files-v4.sha256` tetap. Uji kering S4
+(image kandidat, DB `karat_m5s04_fx` dari snapshot v4) lulus dua kali independen dengan `JUMLAH BEDA 0`, Error Log baru
+0, `files.tar` identik byte dengan v4, dan `counter-doctypes.txt` tetap 19 DocType.
+
+Aturan yang dijaga: seed v1-v4, User Permission, counter `tabSeries` (`""` 12, `KT-` 2, `KT-SER-2026-` 3, `KTS-` 7),
+sequence, dan counter DNR (`kt-rule-naming`, `kt4-dnr-*`) tidak disentuh; tidak ada seri, DNR, atau autoincrement
+baru; tanpa `scheduler_events`, Email Account, perubahan nilai System Settings, atau Tag baru. Satu-satunya dokumen
+baru di DocType v1-v4 adalah KT Types `kt5-badtoken` (nama Prompt). Nama seed berawalan `kt5-`, kecuali yang namanya
+ditentukan upstream (User, Role, Role Profile, Notification Settings, Custom Field `<dt>-<fieldname>`, Property Setter
+`<dt>-<field>-<property>`, Module Def). `creation` seed tetap (2 Des 2026 jam 0-13). Baris efek samping upstream
+(Comment Assigned/Assignment Completed/Shared/Attachment, DocShare, DefaultValue `time_zone`) diganti nama `kt5-comment-*`,
+`kt5-share-*`, `kt5-default-*` dan bertimestamp 2 Des 2026 jam 23 (`fix_v5_side_rows`); child ikut timestamp induk
+(`fix_v5_children`). Nama baris child (KT Customize Row, Has Role, Communication Link, ...) tetap hash. Yang tetap
+bertimestamp waktu pasang: Contact empat user v5 (job `create_contact`) dan baris yang ditulis ulang setiap `bench
+migrate`.
+
+| DocType / data | Baris | Isi dan gunanya |
+| --- | --- | --- |
+| KT Customize `kt5-cust-1..3` + KT Customize Row | 3 + 3 | F1, acceptance 1 (Customize Form pada DocType khusus, bukan KT Simple): Data `title`/`code`, Int, Currency `precision` 3, Select `Open/Closed`, Link KT Simple, Check, Date, Small Text, Text Editor, Table. `kt5-cust-1` dan `-2` ber-`code` sama `KT5-DUP` (unique gagal), `kt5-cust-1.description` 175 karakter (ubah ke Data gagal). DocPerm KT User read/write/create/report |
+| KT Customized `kt5-customized-1..3` + KT Customized Row | 3 + 1 | F2, kustomisasi bawaan untuk jalur baca meta gabungan tanpa DDL di uji. Custom Field `custom_note` (Data, `in_list_view`, sesudah `title`), `custom_score` (Int, `search_index`, kolom `int(11)` + index `custom_score_index`), `custom_grade` (Select `A/B/C`), `KT Customized Row-custom_row_note` (Data). Property Setter: label `title` = "Judul Kustom", `description` hidden, `category` reqd, options `status` + `Custom`, default `status` = Active (kolom ber-default `'Active'`), DocType `field_order` (JSON seperti Customize Form), `search_fields` = `category,status`, `sort_field` = `title`, `sort_order` = ASC, `title_field` = `category`; semua `is_system_generated` 0. DocPerm KT User read/write/create/report |
+| KT Perm Target `kt5-permtarget-1..2` | 2 | F5 (+ F10 tanpa `track_changes`): DocPerm hanya System Manager (permlevel 0 penuh, permlevel 1 read/write untuk `secret`), Link KT Simple; skenario Role Permission Manager `isolation: reset` |
+| KT Timeline `kt5-timeline-1`, `kt5-timeline-2` | 2 | F8/F10 (`track_changes`, field `assigned_to` Link User). `kt5-timeline-1`: Comment `kt5-cmt-html` (HTML Quill, `user_limited`), `kt5-cmt-markdown` (Administrator), `kt5-cmt-published` (`published` 1), Like `kt5-cmt-like` + `_liked_by` `user_limited`; ToDo `kt5-todo-1` Open (`user_limited`, `assigned_to` dan `_assign`), `-2` Closed (`user_perm`), `-3` Cancelled (Administrator) beserta Comment Assigned/Assignment Completed; DocShare `everyone`; Version `kt5-version-1` (stage) dan `-2` (title, `user_limited`); Document Follow `kt5-follow-1` (`user_follow`). `kt5-timeline-2` (milik `user_limited`): Communication `kt5-comm-1` (Email Received, Communication Link ke `kt5-timeline-1`, File `kt5-file-comm-1` URL remote `kt5-surat.txt`), `kt5-comm-2` (Sent, balasan), `kt5-comm-3` (Automated Message). Dipilih DocType baru, bukan KT Simple: DocShare `everyone` di KT Simple akan menambah dokumen ke daftar dan opsi Link `user_perm` |
+| KT Queued Submit `kt5-queued-1` | 1 | F12: submittable `queue_in_background` (Submission Queue), draf |
+| KT Types `kt5-badtoken` | 1 | F7: kolom `password` `*****`, baris `__Auth` terenkripsi key Fernet lain: `frappe.client.get_password` 417 (InvalidToken, "Encryption key is invalid!") tanpa menulis |
+| User `user_sysmgr@example.com` | 1 | F3: System Manager + KT User, API key `ktsysmgrkey0001:ktsysmgrsec0001`; cabang non-Administrator Permission Manager dan Customize Form. Login pertama dan `/desk` tidak menulis selain sesi, Activity Log, dan kolom login `tabUser` (sama dengan `user_limited`) |
+| User `user_lockout@example.com` | 1 | F6: KT User tanpa API key; hanya skenario `isolation: reset` dan jendela (penguncian login, `change_password`; M5-D5 c) |
+| User `user_follow@example.com`, `user_nonotif@example.com` | 2 | F9: `user_follow` `document_follow_notify` 1 (Daily) dan semua `follow_*_documents` 1; `user_nonotif` Notification Settings `enabled` 0. Keduanya KT User |
+| Notification Settings empat user v5 | 4 | Dibuat `User.after_insert` (timestamp = user), supaya `/desk` pertama tidak menulis (beda dengan `user_nosettings`) |
+| Role `KT Manager`, `KT Custom Role` | 2 | F4: `desk_access` 1, tanpa user dan DocPerm; `KT Custom Role` `is_custom` 1 |
+| Role Profile `KT Profile`, User Group `kt5-group`, Session Default | 1 + 1 + 1 | F11: profil ber-role KT User; grup ber-anggota `user_limited` dan `user_follow`; baris `kt5-session-default-1` (`KT Simple`) di Single Session Default Settings (`get_session_default_values` tidak lagi `"[]"`; `clear_session_defaults` saat logout) |
+
 ## Data fixture (snapshot v4)
 
 Fixture v4 (docs/m4/plan.md U1 dan tahap S2) ada di app `karat_fixtures` sejak gelombang 1 M4: modul baru `Karat
