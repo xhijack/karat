@@ -95,7 +95,25 @@ pembuka (baca saja, port 19601/19602, DB `karat_m5r01`/`karat_m5r02`) dan S4. Mu
   panggilan shell, umur maksimum bawaan 4 jam), `status`, `mem`, dan `source` (`res_lock_acquire`/`res_lock_release`).
   Ambang tidak bisa diubah lewat env. `--self-test` 32 lulus, 0 gagal (tiga run berturut-turut; meminfo palsu dan
   direktori kunci sementara). Baris tabel Perintah di `CLAUDE.md`.
-- [ ] **1. `scripts/report/{cost.py,loc.py,test-cost.sh}`**.
+- [x] **1. `scripts/report/`** (commit yang sama dengan butir ini). Dipindah dari skrip S18 M4 dan gerbang M4 di scratch
+  (`m4-s18/cost.py`, `m4-s18/loc.py`, `m4-gate4/loc2.py`), tanpa nilai lokal tertanam:
+  - `cost.py`: path transkrip lewat `--session-jsonl` (atau env `KARAT_COST_SESSION_JSONL`), harga lewat `--prices`
+    (berkas JSON bertanggal, `scripts/report/prices-20261103.json` dari skill `claude-api` cache 3 Nov 2026), peta
+    workflow dari `docs/m5/workflows.tsv` (label override), batas sesi orchestrator lewat `--orch-period ISO=LABEL`.
+    Keluaran: Markdown, TSV per tahap, dan `--json`. Kode 2 untuk model tanpa harga atau workflow aktif tanpa peta.
+  - `loc.py snapshot [REV]` dan `loc.py stages RANGE`. `--repo` bawaannya repo skrip. Tahap dibaca dari judul commit,
+    dan `stages` membandingkan tanpa deteksi rename.
+  - `test-cost.sh` (66 lulus): JSONL sintetis (dedupe `message.id` dan `tool_use.id`, kompaksi per `requestId`, titik
+    potong, gabungan interval, `<synthetic>`, harga fast, label override, periode orchestrator, kegagalan bertipe),
+    repo git sintetis untuk `loc.py`, dan grep tanpa path home, UUID sesi, alamat email, atau nama pengguna host.
+  - Verifikasi atas data nyata (baca saja, keluaran di scratch): angka laporan M4 bagian 3–4 terulang persis.
+    - Workflow M4: 118 agen, 17.316 panggilan, 17.859 tool call, jam aktif 36,13, agen-jam 68,98, $1.591.
+    - Orchestrator M4: 219 panggilan, $40. Kompaksi M4: 42 panggilan, $13. M0–M3: $2.340.
+    - `loc.py snapshot ede91dd`: produksi 114.719, uji 58.297, uji Rust 1.420, skenario 540, spec 14 (sama dengan
+      skrip S18). `loc.py stages 2db826c..9f123c9` sama per tahap dengan `m4-gate4/loc2.py`.
+    - Perintah M4: `--cutoff 2026-12-13T08:26:31Z --orch-first M0-M3 --orch-period 2026-12-11T02:32:00Z=M4`.
+  - Usulan argumen untuk S26 (batas bagian 3): `--orch-first M0-M3 --orch-period 2026-12-11T02:32:00Z=M4
+    --orch-period 2026-12-13T08:26:31Z=Gate2 --orch-period 2026-12-13T09:03:52Z=M5 --focus M5`.
 - [x] **3. Pembersihan sisa riset G11** (M5-D8; 14 Des 05.12–05.16 WIB). Hanya sisa riset; DB, `var/sites`, kunci
   Redis, dan proses reviewer review pembuka (`karat_m5r01`, `karat_m5r02`) yang sedang berjalan tidak disentuh.
   - Dihapus: `var/sites-karat_m5r5`, `var/sites-karat_m5r6`, `var/sites-m5orchci` (masing-masing 60 KB), dan
