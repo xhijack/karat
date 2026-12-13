@@ -28,6 +28,7 @@ pub mod multipart;
 pub mod nginx;
 pub mod pipeline;
 pub mod pymodule;
+pub mod rate_limit;
 pub mod registry;
 pub mod response;
 pub mod session;

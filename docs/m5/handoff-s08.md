@@ -12,10 +12,10 @@ S8 mengerjakan auth II M5 ([plan.md](plan.md) bagian 3.2 S8, M5-D1 e, M5-D14, U5
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| Kerangka handoff | selesai | (commit ini) |
-| Tracker login `karat-auth/src/tracker.rs` (`get_login_attempt_tracker`, `add_failure_attempt`, `add_success_attempt`, `is_user_allowed`, `delete_login_failed_cache`), urutan `login.rs:authenticate` persis auth.md 2.6, uji `FixedClock` | belum | |
-| Perintah cache mentah (`set_nx_ex`, `incrby`, `ttl`, `expire`) di `karat_core::cache` dan backend Redis | belum | |
-| Dekorator `rate_limit` (`karat-http/src/rate_limit.rs`, `call_bind` dipecah), `send_login_link` (S-AUTH-15 dipecah) | belum | |
+| Kerangka handoff | selesai | `fb99c1d` |
+| Tracker login `karat-auth/src/tracker.rs` (`get_login_attempt_tracker`, `add_failure_attempt`, `add_success_attempt`, `is_user_allowed`, `delete_login_failed_cache`), urutan `login.rs:authenticate` persis auth.md 2.6, uji `FixedClock`; baris S-AUTH-03 dihapus | selesai | `225712f` |
+| Perintah cache mentah (`set_nx_ex`, `incrby`, `ttl`, `expire`) di `karat_core::cache` dan backend Redis (baris owners `backend.rs` lewat ORCH `7c097a4`) | selesai | `5e3f6b8` |
+| Dekorator `rate_limit` (`karat-http/src/rate_limit.rs`, `call_bind` dipecah `prepare_call`/`finish_call`, `pipeline.rs:call_whitelisted`), `send_login_link` (S-AUTH-15 dipecah) | selesai | (commit ini) |
 | `conf.rate_limit` (`karat-http/src/rate_limiter.rs`, S-HTTP-13 dipecah) | belum | |
 | Password field: `ignore_save_passwords`, `get_decrypted_password(raise_exception=True)`, `karat_doc::password::get_password`, `frappe.client.get_password`, `karat_auth::password::update_password` | belum | |
 | Skenario `read/auth/get_password`, `write/auth/login_lockout`, `write/auth/send_login_link_rate` | belum | |

@@ -802,7 +802,8 @@ async fn call_whitelisted(ctx: &mut Ctx, spec: &MethodSpec) -> FrappeResult<Opti
         return Err(ctx.permission_error());
     }
     crate::form::splat_form_dict(ctx)?;
-    let args = spec.bind(&ctx.form_dict)?;
+    // `frappe.call(method, **form_dict)`: validasi tipe, `@rate_limit` (M5 S8, FR-AUTH-7), lalu binding argumen.
+    let args = crate::rate_limit::bind_checked(ctx, spec).await?;
     (spec.handler)(ctx, args).await
 }
 

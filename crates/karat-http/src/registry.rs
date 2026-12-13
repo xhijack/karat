@@ -411,6 +411,19 @@ impl MethodSpec {
         args: Vec<Json>,
         kwargs: &Map<String, Json>,
     ) -> Result<Args, FrappeError> {
+        let prepared = self.prepare_call(args, kwargs)?;
+        self.finish_call(prepared)
+    }
+
+    /// Fase 1 [`MethodSpec::call_bind`]: `get_newargs` lalu wrapper `validate_argument_types`
+    /// (`typing_validations.py:transform_parameter_types`). Dekorator `@rate_limit` (M5 S8,
+    /// [`crate::rate_limit::bind_checked`]) memeriksa counter di antara fase ini dan [`MethodSpec::finish_call`],
+    /// karena `whitelist` memasang validasi tipe di luar `rate_limit.wrapper` (`frappe/__init__.py:whitelist.innerfn`).
+    pub fn prepare_call(
+        &self,
+        args: Vec<Json>,
+        kwargs: &Map<String, Json>,
+    ) -> Result<PreparedCall, FrappeError> {
         let mut newargs: Map<String, Json> = if self.kwargs {
             kwargs.clone()
         } else {
@@ -468,7 +481,14 @@ impl MethodSpec {
                 }
             }
         }
+        Ok(PreparedCall { pos_args, newargs })
+    }
 
+    /// Fase 2 [`MethodSpec::call_bind`]: binding CPython `fn(*args, **newargs)` (`got multiple values for argument`,
+    /// lalu argumen wajib yang hilang). Di upstream berjalan di dalam `rate_limit.wrapper`, sesudah counter naik.
+    pub fn finish_call(&self, prepared: PreparedCall) -> Result<Args, FrappeError> {
+        let PreparedCall { pos_args, newargs } = prepared;
+        let positional: Vec<&Param> = self.params.iter().filter(|p| !p.keyword_only).collect();
         // Binding CPython: posisional dulu, lalu keyword.
         let mut bound: Map<String, Json> = Map::new();
         for (p, v) in positional.iter().zip(pos_args) {
@@ -742,6 +762,14 @@ pub struct RateLimit {
     pub user_based: bool,
     /// `endpoint`: nama counter bila bukan `"<fn.__module__>.<fn.__qualname__>"`.
     pub endpoint: Option<&'static str>,
+}
+
+/// Hasil fase 1 [`MethodSpec::prepare_call`] (argumen posisional dan `newargs` yang sudah divalidasi tipenya), masukan
+/// fase 2 [`MethodSpec::finish_call`]. M5 S8.
+#[derive(Debug, Clone)]
+pub struct PreparedCall {
+    pos_args: Vec<Json>,
+    newargs: Map<String, Json>,
 }
 
 impl Default for RateLimit {

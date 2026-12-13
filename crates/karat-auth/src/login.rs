@@ -11,6 +11,7 @@ use crate::user::{self, Password, UserInfo};
 use crate::{csrf, feed, home, hooks, lang, tracker};
 use karat_core::cookies::SetCookie;
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, GUEST, Value};
+use karat_http::registry::{Limit, RateLimit};
 use karat_http::{Args, Atom, MethodResult, MethodSpec, Param, ParamType, Registry};
 use serde_json::Value as Json;
 
@@ -649,15 +650,30 @@ pub async fn web_logout(ctx: &mut Ctx) -> FrappeResult<()> {
 
 /// `frappe/www/login.py:send_login_link(email: str, redirect_to: str | None = None)`
 /// (`@whitelist(allow_guest=True, methods=["POST"])`, `@rate_limit(limit=get_login_with_email_link_ratelimit,
-/// seconds=3600)`): argumen bertipe yang dikirim sudah divalidasi registry sebelum badan ini (dekorator `whitelist`
-/// terluar, `typing_validations.py:transform_parameter_types`). Argumen `email` yang hilang juga sampai ke sini:
-/// upstream `rate_limiter.py:rate_limit.wrapper(*args, **kwargs)` menaikkan counter lebih dulu dan baru
-/// `fn(*args, **kwargs)` yang melempar `TypeError` (500; 429 sesudah kuota), jadi cabang itu ikut D-4 (review G1 C-4).
-pub fn send_login_link(ctx: &mut Ctx) -> FrappeError {
-    // STUB S-AUTH-15: POST dijawab D-4 di kedua cabang `login_with_email_link` dan untuk `email` yang hilang:
-    // dekorator `@rate_limit` (counter `rl:frappe.www.login.send_login_link:<ip>:3600` naik sebelum badan fungsi, 429
-    // sesudah kuota) belum di-port, dan cabang hidup mengantre email tautan login (`_send_login_link`).
-    ctx.not_implemented("frappe.www.login.send_login_link (rate_limit dan email tautan login)")
+/// seconds=60 * 60)`). Validasi tipe, counter `@rate_limit`, dan `TypeError` argumen `email` yang hilang (500, 429
+/// sesudah kuota) dikerjakan registry sebelum badan ini (`karat_http::rate_limit::bind_checked`, M5 S8). System Settings
+/// `login_with_email_link` mati: `return` (200 tanpa `message`).
+pub fn send_login_link(ctx: &mut Ctx) -> FrappeResult<()> {
+    if !ctx.system_settings.truthy("login_with_email_link") {
+        return Ok(());
+    }
+    // STUB S-AUTH-15: cabang aktif `frappe.enqueue(_send_login_link, queue="short", ...)` (kunci `login_token:*` dan
+    // `frappe.sendmail` tautan login, M6) dijawab D-4 di request, sesudah counter `@rate_limit` naik seperti upstream.
+    Err(ctx
+        .not_implemented("frappe.www.login.send_login_link (email tautan login _send_login_link)"))
+}
+
+/// `frappe/www/login.py:get_login_with_email_link_ratelimit`: `get_system_settings("rate_limit_email_link_login") or
+/// 5` (nilai negatif: setiap request melewati kuota, seperti `value > limit` negatif di upstream).
+fn get_login_with_email_link_ratelimit<'a>(ctx: &'a mut Ctx) -> BoxFuture<'a, FrappeResult<u64>> {
+    Box::pin(async move {
+        let n = ctx.system_settings.get_int("rate_limit_email_link_login");
+        Ok(if n == 0 {
+            5
+        } else {
+            u64::try_from(n).unwrap_or(0)
+        })
+    })
 }
 
 /// `frappe/sessions.py:clear` (`@whitelist()`): `session_obj.update(force=True)` (menulis `tabSessions` dan
@@ -684,7 +700,10 @@ fn web_logout_method<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodR
 
 /// `frappe/www/login.py:send_login_link`: `@whitelist(allow_guest=True, methods=["POST"])`.
 fn send_login_link_method<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
-    Box::pin(async move { Err(send_login_link(ctx)) })
+    Box::pin(async move {
+        send_login_link(ctx)?;
+        Ok(None)
+    })
 }
 
 /// `frappe/sessions.py:clear`: `@whitelist()`.
@@ -697,9 +716,9 @@ fn sessions_clear_method<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, Met
 
 /// Daftarkan `frappe.handler.web_logout` (alias `web_logout`), `frappe.www.login.send_login_link`, dan
 /// `frappe.sessions.clear` (FR-API-8, M4-D7). Batas method dan `allow_guest` mengikuti dekorator `@whitelist`
-/// upstream; parameter `send_login_link` yang dikirim divalidasi bertipe (`email: str`, `redirect_to: str | None`)
-/// sebelum badan. `email` tidak ditandai wajib di registry: `TypeError` argumen hilang upstream terjadi di dalam
-/// `@rate_limit` sesudah counter naik, jadi badan menjawabnya D-4 (S-AUTH-15), bukan 500 diam dari registry.
+/// upstream; `send_login_link` memakai `@rate_limit(limit=get_login_with_email_link_ratelimit, seconds=3600)`: tipe
+/// argumen yang dikirim (`email: str`, `redirect_to: str | None`) divalidasi sebelum counter, `email` yang hilang
+/// menjadi `TypeError` 500 sesudah counter naik (429 sesudah kuota), seperti upstream (M5 S8).
 pub fn register_web_methods(reg: &mut Registry) {
     reg.method(
         MethodSpec::new("frappe.handler.web_logout", web_logout_method)
@@ -713,11 +732,14 @@ pub fn register_web_methods(reg: &mut Registry) {
             .methods(&["POST"])
             .allow_guest()
             .params(&[
-                // Tanpa default di upstream; `with_default` hanya supaya argumen yang hilang sampai ke badan (D-4),
-                // nilai yang dikirim tetap divalidasi `str` (None ditolak FrappeTypeError).
-                Param::with_default("email", ParamType::Str),
+                Param::required("email", ParamType::Str),
                 Param::with_default("redirect_to", ParamType::Union(&[Atom::Str, Atom::None])),
-            ]),
+            ])
+            .rate_limit(RateLimit {
+                limit: Limit::Dynamic(get_login_with_email_link_ratelimit),
+                seconds: 60 * 60,
+                ..RateLimit::default()
+            }),
     );
     reg.method(MethodSpec::new(
         "frappe.sessions.clear",
@@ -777,33 +799,57 @@ mod tests {
         );
     }
 
-    /// Review G1 C-4: `email` yang hilang tidak lagi 500 `TypeError` dari registry (upstream menaikkan counter
-    /// `@rate_limit` lebih dulu, lalu 429 sesudah kuota), melainkan D-4 S-AUTH-15 dari badan; `email` yang dikirim
-    /// tetap divalidasi bertipe `str`.
+    /// M5 S8 (FR-AUTH-7): `@rate_limit` (`get_login_with_email_link_ratelimit`, 3600 detik) terpasang; `email` yang
+    /// hilang = `TypeError` 500 dari fase 2 binding (sesudah counter, `karat_http::rate_limit::bind_checked`), tipe
+    /// salah = `FrappeTypeError` dari fase 1. Badan: `login_with_email_link` mati -> 200 tanpa `message`, hidup -> D-4
+    /// (S-AUTH-15, `_send_login_link` M6).
     #[tokio::test]
-    async fn send_login_link_tanpa_email_d4() {
+    async fn send_login_link_rate_limit_dan_badan() {
         let mut reg = Registry::new();
         register_web_methods(&mut reg);
         let spec = reg.get("frappe.www.login.send_login_link").unwrap().clone();
-        let args = spec.bind(&serde_json::Map::new()).unwrap();
+        let rl = spec.rate_limit.unwrap();
+        assert_eq!(rl.seconds, 3600);
+        assert!(rl.ip_based && !rl.user_based && rl.key.is_none() && rl.methods.is_none());
+        let err = spec.bind(&serde_json::Map::new()).err().unwrap();
+        assert_eq!(err.exc, ExcType::TypeError);
+        assert_eq!(
+            err.message,
+            "send_login_link() missing 1 required positional argument: 'email'"
+        );
+        for v in [Json::Null, Json::from(5)] {
+            let mut m = serde_json::Map::new();
+            m.insert("email".into(), v);
+            assert_eq!(
+                spec.prepare_call(Vec::new(), &m).err().map(|e| e.exc),
+                Some(ExcType::FrappeTypeError)
+            );
+        }
+        let mut ok = serde_json::Map::new();
+        ok.insert("email".into(), Json::from("a@example.com"));
         let path = "/api/method/frappe.www.login.send_login_link";
         let Some(mut ctx) = ctx_for(RequestHead::for_test("POST", path, &[])) else {
             return;
         };
-        let err = (spec.handler)(&mut ctx, args).await.err().unwrap();
+        // Limit: bawaan 5 bila System Settings 0.
+        let karat_http::registry::Limit::Dynamic(f) = rl.limit else {
+            panic!("limit callable")
+        };
+        assert_eq!(f(&mut ctx).await.unwrap(), 5);
+        let res = (spec.handler)(&mut ctx, spec.bind(&ok).unwrap()).await;
+        assert_eq!(res.ok(), Some(None), "login_with_email_link mati");
+        let mut ss = karat_core::SingleDoc::new("System Settings");
+        ss.values
+            .insert("login_with_email_link".into(), Some("1".into()));
+        ss.values
+            .insert("rate_limit_email_link_login".into(), Some("7".into()));
+        ctx.system_settings = std::sync::Arc::new(ss);
+        assert_eq!(f(&mut ctx).await.unwrap(), 7);
+        let err = (spec.handler)(&mut ctx, spec.bind(&ok).unwrap())
+            .await
+            .err()
+            .unwrap();
         assert_eq!(err.exc, ExcType::NotImplementedError);
-        let mut none = serde_json::Map::new();
-        none.insert("email".into(), Json::Null);
-        assert_eq!(
-            spec.bind(&none).err().map(|e| e.exc),
-            Some(ExcType::FrappeTypeError)
-        );
-        let mut num = serde_json::Map::new();
-        num.insert("email".into(), Json::from(5));
-        assert_eq!(
-            spec.bind(&num).err().map(|e| e.exc),
-            Some(ExcType::FrappeTypeError)
-        );
     }
 
     fn ctx_for(head: RequestHead) -> Option<Ctx> {
