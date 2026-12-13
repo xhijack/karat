@@ -1,0 +1,50 @@
+# Serah terima M5 tahap S1 (gelombang 1): kontrak, kerangka lintas tahap, DEV-46, O2, dependency, review pembuka
+
+S1 mengerjakan kontrak M5 dan pekerjaan fondasi gelombang 1 ([plan.md](plan.md) bagian 3.2 S1, M5-D1, M5-D4 O2,
+M5-D20, M5-D22 e, K-M5-1..3): `docs/m5/decisions.md`, `docs/m5/interfaces.md`, kerangka lintas tahap (M5-D1),
+DEV-46 (U5 K1), O2, dependency (U6), inventaris notice (K-GATE2-14), dan verifikasi review pembuka
+([review-g0.md](review-g0.md)). Port 19301, DB `karat_m5s01`.
+
+## Progres
+
+| Butir | Status | Commit |
+| --- | --- | --- |
+| Kerangka handoff, anggota workspace `crates/karat-zxcvbn` (kosong, diisi S6) | selesai | (commit ini) |
+| Kerangka lintas tahap M5-D1 (`AfterCommit::Enqueue`, `Invalidate::{UserCache, DoctypeCache}`, `karat_core::jobs`, `Ctx::enqueue`, `JobSpec`, `MethodSpec::rate_limit`, `DocController::{init, perm_log_options, db_insert}`, `karat_doc::virtuals`, `DocFlags::ignore_save_passwords`) | berjalan | |
+| `docs/m5/decisions.md` | belum | |
+| `docs/m5/interfaces.md` | belum | |
+| DEV-46 `name_comparable` (delete, `delete_doc_json`, `__Auth`), uji DB, skenario | belum | |
+| O2 profil dev kripto, uji hash pbkdf2 | belum | |
+| Dependency `rpassword`, `fancy-regex`, `docs/deps.md` "Biner eksternal", `deny.toml` | belum | |
+| Inventaris notice pihak ketiga (bagian "Notice") | belum | |
+| Verifikasi review pembuka (`review-g0.md` "Temuan mentah", "Verifikasi") | belum | |
+| Pembersihan | belum | |
+
+## 1. Antarmuka nyata
+
+(diisi)
+
+## 2. Cara uji
+
+(diisi)
+
+## 3. Skenario
+
+(diisi)
+
+## Registri
+
+(diisi)
+
+## Notice
+
+(diisi)
+
+## Upstream map
+
+(diisi)
+
+## Lingkungan
+
+- 14 Des 2026 05:34 WIB, awal tahap: `df -h /` 11 GB tersedia; swap terpakai 6.868 MiB dari 8.191 MiB (di atas
+  ambang 6 GiB `scripts/res-lock.sh`, jadi slot OE/Playwright akan ditahan untuk semua agen sampai swap turun).
