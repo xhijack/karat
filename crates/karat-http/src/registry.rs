@@ -319,6 +319,9 @@ pub struct MethodSpec {
     /// `is_whitelisted`/`is_valid_http_method` bila `method == run_doc_method`. Jalur lain (v2 `handle_rpc_call`)
     /// menolaknya dengan 403 `not whitelisted` untuk semua user.
     pub unchecked: bool,
+    /// Dekorator `@rate_limit(...)` (`frappe/rate_limiter.py:rate_limit` 104-191, M5-D14). Kerangka S1: bawaan
+    /// `None` dan belum dibaca pipeline; penegakan (`call_bind` dipecah, counter Redis) milik S8.
+    pub rate_limit: Option<RateLimit>,
 }
 
 impl std::fmt::Debug for MethodSpec {
@@ -345,7 +348,14 @@ impl MethodSpec {
             py_module: module.to_owned(),
             py_name: name.to_owned(),
             unchecked: false,
+            rate_limit: None,
         }
+    }
+
+    /// `@rate_limit(...)` (lihat [`RateLimit`]).
+    pub fn rate_limit(mut self, rl: RateLimit) -> Self {
+        self.rate_limit = Some(rl);
+        self
     }
 
     /// Lihat [`MethodSpec::unchecked`] (`handler.py:execute_cmd`: `if method != run_doc_method`).
@@ -698,6 +708,88 @@ fn coerce_int_or_bool(v: &Json) -> Result<Json, ()> {
     }
 }
 
+/// `limit` yang callable (`limit()` dipanggil setiap request, mis. `get_password_reset_limit`).
+pub type RateLimitFn = for<'a> fn(&'a mut Ctx) -> BoxFuture<'a, Result<u64, FrappeError>>;
+
+/// Argumen `limit` dekorator `rate_limit`: `int | Callable`.
+#[derive(Clone, Copy)]
+pub enum Limit {
+    Fixed(u64),
+    Dynamic(RateLimitFn),
+}
+
+impl std::fmt::Debug for Limit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Limit::Fixed(n) => f.debug_tuple("Fixed").field(n).finish(),
+            Limit::Dynamic(_) => f.write_str("Dynamic(..)"),
+        }
+    }
+}
+
+/// Argumen dekorator `rate_limit(key=None, limit=5, seconds=24*60*60, methods="ALL", ip_based=True, endpoint=None,
+/// user_based=False)` (`frappe/rate_limiter.py` 104-112). Kerangka S1 (M5-D1 e); penegakan S8.
+#[derive(Debug, Clone, Copy)]
+pub struct RateLimit {
+    /// `key`: nama argumen `form_dict` yang ikut membentuk identitas.
+    pub key: Option<&'static str>,
+    pub limit: Limit,
+    /// `seconds` (jendela, juga akhiran kunci cache).
+    pub seconds: u64,
+    /// `methods`: `None` = `"ALL"`, selain itu daftar method HTTP huruf besar.
+    pub methods: Option<&'static [&'static str]>,
+    pub ip_based: bool,
+    pub user_based: bool,
+    /// `endpoint`: nama counter bila bukan `"<fn.__module__>.<fn.__qualname__>"`.
+    pub endpoint: Option<&'static str>,
+}
+
+impl Default for RateLimit {
+    /// Nilai bawaan signature `rate_limit` (`limit=5`, `seconds=86400`, `methods="ALL"`, `ip_based=True`).
+    fn default() -> Self {
+        Self {
+            key: None,
+            limit: Limit::Fixed(5),
+            seconds: 24 * 60 * 60,
+            methods: None,
+            ip_based: true,
+            user_based: false,
+            endpoint: None,
+        }
+    }
+}
+
+/// Handler job antrean: `frappe.call(method, **kwargs)` di `execute_job` (`utils/background_jobs.py` 179-261).
+/// `Some(v)` = nilai kembali (hasil RQ, juga nilai `enqueue(now=True)`).
+pub type JobHandler =
+    for<'a> fn(&'a mut Ctx, Map<String, Json>) -> BoxFuture<'a, Result<Option<Json>, FrappeError>>;
+
+/// Spesifikasi satu job yang boleh dijalankan worker (M5-D1 a; padanan path bertitik yang diimpor `execute_job`).
+/// Kerangka S1; pemakai pertama S5.
+#[derive(Clone)]
+pub struct JobSpec {
+    /// Path bertitik method, mis. `frappe.desk.reportview.delete_bulk`.
+    pub method: String,
+    pub handler: JobHandler,
+}
+
+impl JobSpec {
+    pub fn new(method: &str, handler: JobHandler) -> Self {
+        Self {
+            method: method.to_owned(),
+            handler,
+        }
+    }
+}
+
+impl std::fmt::Debug for JobSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JobSpec")
+            .field("method", &self.method)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Pencocok path halaman web.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WebMatch {
@@ -713,6 +805,8 @@ pub enum WebMatch {
 pub enum RegistryError {
     #[error("method {0} didaftarkan dua kali")]
     DuplicateMethod(String),
+    #[error("job {0} didaftarkan dua kali")]
+    DuplicateJob(String),
     #[error("SessionLayer dipasang dua kali")]
     DuplicateSessionLayer,
     /// Tanpa `SessionLayer` tidak ada sesi, cookie, maupun login; `karat serve` memasang `karat_auth::AuthLayer`.
@@ -748,6 +842,7 @@ pub struct Registry {
     auth_events: Option<Arc<dyn AuthEvents>>,
     realtime_sink: Option<Arc<dyn RealtimeSink>>,
     api_endpoints: HashMap<Endpoint, ApiHandler>,
+    jobs: HashMap<String, Arc<JobSpec>>,
     errors: Vec<RegistryError>,
 }
 
@@ -761,6 +856,7 @@ impl std::fmt::Debug for Registry {
             .field("auth_events", &self.auth_events.is_some())
             .field("realtime_sink", &self.realtime_sink.is_some())
             .field("api_endpoints", &self.api_endpoints.len())
+            .field("jobs", &self.jobs.len())
             .finish()
     }
 }
@@ -934,6 +1030,22 @@ impl Registry {
         v
     }
 
+    /// Daftarkan job antrean (M5-D1 a). Duplikat dicatat dan menggagalkan [`crate::AppState::new`].
+    pub fn job(&mut self, spec: JobSpec) -> &mut Self {
+        if self.jobs.contains_key(&spec.method) {
+            self.errors
+                .push(RegistryError::DuplicateJob(spec.method.clone()));
+        } else {
+            self.jobs.insert(spec.method.clone(), Arc::new(spec));
+        }
+        self
+    }
+
+    /// Job terdaftar untuk path bertitik `method` (dipakai pelaksana job dan `enqueue(now=True)`).
+    pub fn get_job(&self, method: &str) -> Option<&Arc<JobSpec>> {
+        self.jobs.get(method)
+    }
+
     /// Error pendaftaran yang tertunda.
     pub fn take_errors(&mut self) -> Vec<RegistryError> {
         std::mem::take(&mut self.errors)
@@ -948,6 +1060,41 @@ mod tests {
 
     fn noop<'a>(_ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
         Box::pin(async { Ok(None) })
+    }
+
+    fn job_noop<'a>(
+        _ctx: &'a mut Ctx,
+        _kwargs: Map<String, Json>,
+    ) -> BoxFuture<'a, Result<Option<Json>, FrappeError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// Kerangka M5-D1: registri job kosong, duplikat dicatat; `rate_limit` bawaan `None` dan nilai bawaan dekorator.
+    #[test]
+    fn kerangka_job_dan_rate_limit() {
+        let mut reg = Registry::default();
+        assert!(reg.get_job("frappe.x.job").is_none());
+        reg.job(JobSpec::new("frappe.x.job", job_noop));
+        reg.job(JobSpec::new("frappe.x.job", job_noop));
+        assert_eq!(reg.get_job("frappe.x.job").unwrap().method, "frappe.x.job");
+        assert_eq!(
+            reg.take_errors(),
+            [RegistryError::DuplicateJob("frappe.x.job".into())]
+        );
+        assert!(spec().rate_limit.is_none());
+        let rl = RateLimit::default();
+        assert!(matches!(rl.limit, Limit::Fixed(5)));
+        assert_eq!(
+            (rl.seconds, rl.ip_based, rl.user_based),
+            (86400, true, false)
+        );
+        let s = spec().rate_limit(RateLimit {
+            limit: Limit::Fixed(10),
+            seconds: 3600,
+            methods: Some(&["POST"]),
+            ..RateLimit::default()
+        });
+        assert_eq!(s.rate_limit.map(|r| r.seconds), Some(3600));
     }
 
     fn spec() -> MethodSpec {

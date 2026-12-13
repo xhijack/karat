@@ -52,6 +52,7 @@ pub mod single;
 pub mod validate;
 pub mod validators;
 pub mod version;
+pub mod virtuals;
 
 use indexmap::IndexMap;
 use karat_core::{Ctx, DocMeta, Document, ExcType, FrappeError, FrappeResult, Value};

@@ -5,6 +5,7 @@ use crate::after_commit::AfterCommitFlush;
 use crate::clock::Clock;
 use crate::cookies::CookieManager;
 use crate::error::{ExcType, FrappeError, FrappeResult};
+use crate::jobs::{EnqueueRequest, JobId, JobInfo, JobQueue};
 use crate::messages::{Message, MsgPrint};
 use crate::request::RequestHead;
 use crate::settings::SingleDoc;
@@ -261,6 +262,22 @@ impl Ctx {
         if let Some(f) = flusher {
             f.flush(self).await;
         }
+    }
+
+    /// `frappe.enqueue(...)` (`utils/background_jobs.py:enqueue` 42-176, M5-D1 a): diteruskan ke [`JobQueue`] di
+    /// `self.ext` (dipasang komposisi `karat-http`/`karat-cli`; badan langkah 1-13 milik penyedia antrean S5/S10).
+    /// Tanpa antrean terpasang: galat komposisi [`crate::jobs::queue_missing`] (tidak pernah fail-open).
+    pub async fn enqueue(&mut self, req: EnqueueRequest) -> FrappeResult<Option<JobId>> {
+        let queue = self.ext.get::<Arc<dyn JobQueue>>().cloned();
+        match queue {
+            Some(q) => q.enqueue(self, req).await,
+            None => Err(crate::jobs::queue_missing(&req.method)),
+        }
+    }
+
+    /// `frappe.local.job`: info job bila `Ctx` ini dibangun pelaksana job (`execute_job`), selain itu `None`.
+    pub fn job(&self) -> Option<&JobInfo> {
+        self.ext.get::<JobInfo>()
     }
 
     /// Masukkan pesan tertunda milik error yang dibuat tanpa `Ctx` ([`FrappeError::throw`]).

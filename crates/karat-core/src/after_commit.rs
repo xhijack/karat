@@ -22,6 +22,7 @@ use crate::BoxFuture;
 use crate::cache::Invalidation;
 use crate::ctx::Ctx;
 use crate::error::FrappeResult;
+use crate::jobs::JobEnvelope;
 use serde_json::Value as Json;
 use std::borrow::Cow;
 use std::fmt;
@@ -94,6 +95,14 @@ pub enum Invalidate {
     Bus(Invalidation),
     /// `frappe.cache.delete_value(keys)`: hapus kunci Redis site (tanpa prefix `<db>|`).
     Keys(Vec<String>),
+    /// Pengulangan `frappe.cache_manager.clear_user_cache(user)` (`cache_manager.py` 92-106) sesudah commit dan
+    /// sesudah rollback (M5-D11 a); `None` = semua user (`clear_user_cache()` tanpa argumen, `clear_user_cache_all`).
+    /// Dijalankan runner `karat-http` lewat `after_commit_cache::clear_user_cache` (badan S7).
+    UserCache(Option<String>),
+    /// Pengulangan `frappe.cache_manager.clear_doctype_cache(doctype)` (`cache_manager.py` 132-144) sesudah commit
+    /// dan sesudah rollback (M5-D11 a); `None` = semua DocType. Lewat `after_commit_cache::clear_doctype_cache`
+    /// (badan S7).
+    DoctypeCache(Option<String>),
 }
 
 /// Aksi berkas yang mengembalikan disk ke keadaan sebelum transaksi (`File.on_rollback`,
@@ -116,7 +125,13 @@ pub enum FsUndo {
 #[derive(Debug)]
 pub enum AfterCommit {
     Realtime(Realtime),
+    /// Callback in-process sesudah commit (DEV-29; `frappe.db.after_commit.add(fn)`). Tetap ada di M5 supaya
+    /// pemakainya tidak disentuh di gelombang 1 (M5-D1 a); job antrean nyata memakai [`AfterCommit::Enqueue`].
     Job(Job),
+    /// `frappe.enqueue(..., enqueue_after_commit=True)` (`background_jobs.py:enqueue` langkah 13, M5-D1 a): envelope
+    /// yang sudah divalidasi saat enqueue dipanggil, didorong ke antrean sesudah commit tanpa cek ulang (V1); dibuang
+    /// saat rollback. Runner `karat-http` meneruskannya ke `after_commit_jobs::push_after_commit` (badan S5).
+    Enqueue(JobEnvelope),
     Invalidate(Invalidate),
     /// Aksi berkas (M4-D9): hasil [`AfterRollback::Fs`] saat rollback, atau aksi berkas setelah commit.
     Fs(FsUndo),
@@ -218,6 +233,9 @@ mod tests {
                 AfterCommit::Job(j) => j.method().to_owned(),
                 AfterCommit::Invalidate(Invalidate::Bus(b)) => format!("bus:{:?}", b.kind),
                 AfterCommit::Invalidate(Invalidate::Keys(k)) => format!("keys:{}", k.join(",")),
+                AfterCommit::Invalidate(Invalidate::UserCache(u)) => format!("user:{u:?}"),
+                AfterCommit::Invalidate(Invalidate::DoctypeCache(d)) => format!("doctype:{d:?}"),
+                AfterCommit::Enqueue(e) => format!("enqueue:{}", e.method),
                 AfterCommit::Realtime(r) => format!("rt:{}", r.event),
                 AfterCommit::Fs(FsUndo::Remove(p)) => format!("rm:{}", p.display()),
                 AfterCommit::Fs(FsUndo::Restore { path, bytes }) => {
@@ -320,6 +338,43 @@ mod tests {
         q.on_commit();
         assert_eq!(names(&q.take_ready()), ["rm:/s/public/files/d.txt"]);
         assert_eq!(q.pending_len(), 0);
+    }
+
+    /// M5-D1 a, M5-D11 a: `Enqueue` ikut aturan `after_commit` (siap saat commit, dibuang saat rollback);
+    /// `UserCache`/`DoctypeCache` boleh diantre untuk kedua sisi.
+    #[test]
+    fn enqueue_dan_invalidasi_cache_m5() {
+        use crate::jobs::{JobId, QueueName};
+        let env = || JobEnvelope {
+            id: JobId("s||j".into()),
+            site: "s".into(),
+            method: "frappe.x.job".into(),
+            queue: QueueName::Default,
+            timeout: 300,
+            event: None,
+            job_name: None,
+            is_async: true,
+            at_front: false,
+            user: "Administrator".into(),
+            kwargs: serde_json::Map::new(),
+        };
+        let mut q = AfterCommitQueue::default();
+        q.push(AfterCommit::Enqueue(env()));
+        q.push(AfterCommit::Invalidate(Invalidate::UserCache(Some(
+            "u@example.com".into(),
+        ))));
+        q.push_rollback(AfterRollback::Invalidate(Invalidate::DoctypeCache(Some(
+            "KT Simple".into(),
+        ))));
+        q.on_rollback();
+        assert_eq!(names(&q.take_ready()), ["doctype:Some(\"KT Simple\")"]);
+        q.push(AfterCommit::Enqueue(env()));
+        q.push(AfterCommit::Invalidate(Invalidate::UserCache(None)));
+        q.on_commit();
+        assert_eq!(
+            names(&q.take_ready()),
+            ["enqueue:frappe.x.job", "user:None"]
+        );
     }
 
     #[test]

@@ -15,6 +15,11 @@
 //!   ([`apply_fs`]); kegagalan dicatat.
 //! - `Job`: `Ctx` baru ([`job_ctx`]) sebagai user yang meng-enqueue, commit bila sukses, rollback bila gagal; antrean
 //!   siap milik `Ctx` job ikut diproses (FIFO), dibatasi [`MAX_ITEMS`].
+//! - `Enqueue` (M5-D1 a): envelope `enqueue_after_commit` didorong ke antrean lewat
+//!   [`crate::after_commit_jobs::push_after_commit`] (badan S5/S10); seperti `Invalidate`, dijalankan juga di flush per
+//!   commit ([`CommitFlush`]), sama dengan callback `frappe.db.after_commit` upstream.
+//! - `Invalidate::UserCache`/`DoctypeCache` (M5-D11 a): pengulangan pembuangan cache sesudah commit/rollback lewat
+//!   [`crate::after_commit_cache`] (badan S7).
 //!
 //! Juga implementasi bawaan dua kontrak M4 (M4-D1, M4-D10) yang dipasang [`crate::bridge::install`]: [`CommitFlush`]
 //! (`Ctx::flush_after_commit`: item siap selain `Job` dijalankan saat commit itu, seperti
@@ -95,7 +100,8 @@ pub fn dedup_realtime(items: Vec<AfterCommit>) -> Vec<AfterCommit> {
 /// Jalankan satu item selain `Job`.
 async fn run_item(ctx: &mut Ctx, item: AfterCommit) {
     match item {
-        AfterCommit::Invalidate(inv) => apply_invalidate(&ctx.site, inv).await,
+        AfterCommit::Invalidate(inv) => apply_invalidate(ctx, inv).await,
+        AfterCommit::Enqueue(env) => crate::after_commit_jobs::push_after_commit(ctx, env).await,
         AfterCommit::Realtime(rt) => {
             let sink = crate::bridge::realtime_sink(ctx);
             sink.emit(&ctx.site, rt).await;
@@ -286,8 +292,15 @@ pub fn discard_sink() -> Arc<dyn RealtimeSink> {
     DISCARD_SINK.clone()
 }
 
-async fn apply_invalidate(site: &Site, inv: Invalidate) {
+async fn apply_invalidate(ctx: &mut Ctx, inv: Invalidate) {
+    let site = &ctx.site;
     match inv {
+        Invalidate::UserCache(user) => {
+            crate::after_commit_cache::clear_user_cache(ctx, user.as_deref()).await
+        }
+        Invalidate::DoctypeCache(doctype) => {
+            crate::after_commit_cache::clear_doctype_cache(ctx, doctype.as_deref()).await
+        }
         Invalidate::Bus(msg) => {
             site.epochs.bump(msg.kind);
             if let Err(e) = site.cache.publish_invalidate(&msg).await {

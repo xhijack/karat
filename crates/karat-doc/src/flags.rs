@@ -80,6 +80,22 @@ pub struct DocFlags {
     pub internal_use: Option<Use>,
     /// Atribut instance controller File (`content`, `decode`, `flags.new_file`, `flags.original_*`; S10, M4-D9).
     pub file: crate::file::FileFlags,
+    /// `flags.ignore_save_passwords` (`model/document.py:_save_passwords` 3479-3484). Kerangka M5-D1 e (S1): bawaan
+    /// [`IgnoreSavePasswords::No`] dan belum dibaca `validate.rs:save_passwords_doc`; penegakan milik S8.
+    pub ignore_save_passwords: IgnoreSavePasswords,
+}
+
+/// Nilai `flags.ignore_save_passwords`: `True` (tidak ada field Password yang disimpan) atau daftar fieldname yang
+/// dilewati (mis. `User.__setup__`: `["new_password"]`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum IgnoreSavePasswords {
+    /// Tanpa flag (bawaan): semua field Password disimpan.
+    #[default]
+    No,
+    /// `flags.ignore_save_passwords is True`.
+    All,
+    /// `flags.ignore_save_passwords = [fieldname, ...]`.
+    Fields(Vec<String>),
 }
 
 impl Default for DocFlags {
@@ -104,6 +120,7 @@ impl Default for DocFlags {
             notifications_executed: Vec::new(),
             internal_use: None,
             file: crate::file::FileFlags::default(),
+            ignore_save_passwords: IgnoreSavePasswords::No,
         }
     }
 }
@@ -133,5 +150,6 @@ mod tests {
         assert!(!f.ignore_permissions && !f.name_set && !f.in_insert);
         assert!(f.ignore_children_type.is_empty() && f.updater_reference.is_none());
         assert_eq!(f.internal_use, None);
+        assert_eq!(f.ignore_save_passwords, IgnoreSavePasswords::No);
     }
 }

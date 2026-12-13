@@ -174,6 +174,47 @@ pub trait DocController: Send + Sync + 'static {
     fn methods(&self) -> &'static [(&'static str, DocMethod)] {
         &[]
     }
+    /// `__setup__` (`model/document.py:Document.init_from_dict` 478 dan `load_from_db` 546): dipanggil setiap
+    /// `DocState` dibangun (dokumen baru, dari dict, dimuat), mis. `User.__setup__` memasang
+    /// `flags.ignore_save_passwords = ["new_password"]` (`core/doctype/user/user.py` 197-199). Kerangka M5-D1 c
+    /// (S1): bawaan kosong dan belum dipanggil; pemanggilan dipasang S7.
+    fn init(&self, _st: &mut DocState) {}
+    /// `get_permission_log_options(event)` (`core/doctype/permission_log/permission_log.py:make_perm_log` 34-40):
+    /// `None` = tidak ada log (kelas tanpa method itu, atau `self._no_perm_log = True`); `Some(opsi)` = panggil
+    /// `insert_perm_log(doc, doc_before_save, **opsi)` (`Some(PermLogOptions::default())` untuk method yang
+    /// mengembalikan `None`, mis. User Permission). Kerangka M5-D1 c (S1): bawaan `None`; dibaca
+    /// `doc_events.rs:make_perm_log` sejak S7.
+    fn perm_log_options(&self, _st: &DocState, _ev: Event) -> Option<PermLogOptions> {
+        None
+    }
+    /// `Document.db_insert(ignore_if_duplicate)` (`model/document.py` 2830-2918) yang boleh di-override controller
+    /// (mis. `User.db_insert` dengan savepoint `user_username` dan 5 percobaan, `user.py`). Bawaan = jalur Karat
+    /// [`crate::db::db_insert_opts`] dengan meta induk. Kerangka M5-D1 c (S1): belum dipanggil lifecycle; kait
+    /// dipasang S7.
+    fn db_insert<'a>(
+        &'a self,
+        ctx: &'a mut Ctx,
+        st: &'a mut DocState,
+        ignore_if_duplicate: bool,
+    ) -> BoxFuture<'a, FrappeResult<()>> {
+        Box::pin(async move {
+            let meta = st.metas.parent.clone();
+            crate::db::db_insert_opts(ctx, &mut st.doc, &meta, ignore_if_duplicate).await
+        })
+    }
+}
+
+/// Argumen `insert_perm_log(doc, doc_before_save, for_doctype=None, for_document=None, fields=None)`
+/// (`permission_log.py` 43-68) yang dikembalikan `get_permission_log_options` (M5-D1 c; dipakai `perm_log.rs` S7,
+/// yang boleh me-re-export tipe ini sebagai `karat_doc::perm_log::PermLogOptions`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PermLogOptions {
+    /// `for_doctype` (mis. `"DocType"` untuk Custom DocPerm, Custom Field, Property Setter).
+    pub for_doctype: Option<&'static str>,
+    /// `for_document`: nilai dari dokumen (mis. `self.parent`, `self.dt`, `self.doc_type`).
+    pub for_document: Option<String>,
+    /// `fields`: `None` = semua field (`get_changes` tanpa batas).
+    pub fields: Option<&'static [&'static str]>,
 }
 
 /// Status controller satu DocType (ADR 0004 butir 2).
