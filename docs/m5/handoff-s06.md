@@ -1,0 +1,52 @@
+# Serah terima M5 tahap S6 (gelombang 1): zxcvbn, kebijakan password, `test_password_strength`
+
+S6 mem-port zxcvbn-python 4.5.0 (MIT) ke crate `karat-zxcvbn`, kebijakan password Frappe
+(`frappe/utils/password_strength.py`, `frappe/core/doctype/user/user.py:test_password_strength` dan
+`handle_password_test_fail`) ke `crates/karat-auth/src/password_policy.rs`, property test
+`karat-difftest --property-password N`, skenario `read/auth/password_strength`, dan spec
+`e2e/tests/desk-password.spec.ts` ([plan.md](plan.md) bagian 3.2 S6, M5-D14). Port 19306, DB `karat_m5s06`.
+Kontrak signature: [interfaces.md](interfaces.md) bagian 6.
+
+## Progres
+
+| Butir | Status | Commit |
+| --- | --- | --- |
+| Kerangka handoff | selesai | (commit ini) |
+| `scripts/gen-zxcvbn-data.sh` dan data terbangkit (`frequency_lists`, `adjacency_graphs`, sha256) | berjalan | |
+| `karat-zxcvbn`: desimal Python (prec 28), matching, scoring, time_estimates, feedback, `Strength::to_python_json` | belum | |
+| Vektor emas dari container sandbox image oracle (uji unit crate) | belum | |
+| `password_policy.rs`: `test_password_strength`, `get_feedback` frappe, `handle_password_test_fail`, method allow_guest | belum | |
+| Skenario `read/auth/password_strength` (self-check oracle, gagal di Karat lama, lulus sesudah kode) | belum | |
+| `karat-difftest --property-password N [--seed HEX]` (`property_password.rs`, baris registrasi `main.rs`) | belum | |
+| `--property-password 300` terhadap oracle hidup | belum | |
+| `e2e/tests/desk-password.spec.ts` (`@M5`, kedua target) | belum | |
+| Pembersihan | belum | |
+
+## 1. Antarmuka nyata
+
+Diisi sesudah commit antarmuka.
+
+## 2. Cara uji
+
+Diisi sesudah commit antarmuka.
+
+## 3. Skenario
+
+Diisi sesudah skenario masuk. Semua langkah S6 baca saja (`isolation: shared`); daftar reset/ddl untuk jendela gerbang:
+kosong.
+
+## Registri
+
+Diisi di akhir tahap.
+
+## Notice
+
+Diisi di akhir tahap.
+
+## Upstream map
+
+Diisi di akhir tahap.
+
+## Lingkungan
+
+Diisi di akhir tahap.
