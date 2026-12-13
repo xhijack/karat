@@ -11,10 +11,10 @@ DEV-46 (U5 K1), O2, dependency (U6), inventaris notice (K-GATE2-14), dan verifik
 | --- | --- | --- |
 | Kerangka handoff, anggota workspace `crates/karat-zxcvbn` (kosong, diisi S6) | selesai | `3835075` |
 | Kerangka lintas tahap M5-D1 (`AfterCommit::Enqueue`, `Invalidate::{UserCache, DoctypeCache}`, `karat_core::jobs`, `Ctx::enqueue`, `JobSpec`, `MethodSpec::rate_limit`, `DocController::{init, perm_log_options, db_insert}`, `karat_doc::virtuals`, `DocFlags::ignore_save_passwords`). **S5, S7, S8 boleh mulai menyunting berkasnya** | selesai | `d71f456` |
-| `docs/m5/decisions.md` (bagian 1, 2, 4.2, 6 plan; K-M5-1..3; Gate 2 yang berlaku; kontrak antar-tahap) | selesai | (commit ini) |
-| `docs/m5/interfaces.md` (M5-D1 a-g; [HEAD] kerangka dan DEV-46, [penyedia gel. 1] S2/S3/S5/S6/S7/S8, [teks gel. 2]) | selesai | (commit ini) |
+| `docs/m5/decisions.md` (bagian 1, 2, 4.2, 6 plan; K-M5-1..3; Gate 2 yang berlaku; kontrak antar-tahap) | selesai | `1c3dbd4` |
+| `docs/m5/interfaces.md` (M5-D1 a-g; [HEAD] kerangka dan DEV-46, [penyedia gel. 1] S2/S3/S5/S6/S7/S8, [teks gel. 2]) | selesai | `1c3dbd4` |
 | DEV-46 `name_comparable` (delete, `delete_doc_json`, `__Auth`), uji DB, skenario. Kode, uji unit/DB, `docs/deviations.md`, skenario ditulis; **verifikasi skenario terhadap OE menunggu commit pertama S2/S3** | sebagian | `7d23230` |
-| O2 profil dev kripto, uji hash pbkdf2 | belum | |
+| O2 profil dev kripto (opt-level 3: sha2, hmac, pbkdf2, digest, block-buffer, crypto-common, hybrid-array, cpufeatures, typenum; opt-level 2: karat-auth), uji hash pbkdf2 (`password::tests::pbkdf2_vektor_passlib`, `hash_default_seperti_passlib`) hijau; login debug ±300 ms -> ±65-100 ms (bagian 2) | selesai | (commit ini) |
 | Dependency `rpassword`, `fancy-regex`, `docs/deps.md` "Biner eksternal", `deny.toml` | belum | |
 | Inventaris notice pihak ketiga (bagian "Notice") | belum | |
 | Verifikasi review pembuka (`review-g0.md` "Temuan mentah", "Verifikasi") | belum | |
@@ -49,6 +49,12 @@ memasang antrean bawaan. `RequestHead::none()` tidak dibuat S1 karena `crates/ka
   (`dev46_nama_bukan_str`; bukti "tanpa query": baris `1-dev46-a` dikunci koneksi lain dan `delete_doc(Int(1))` tetap
   `DoesNotExistError`, bukan `LOCKED_MESSAGE`). Dibuktikan gagal tanpa pagar: dengan pagar dimatikan sementara, uji
   gagal di kasus pertama (`QueryTimeoutError`, bukan `DoesNotExistError`) tanpa menghapus apa pun.
+- O2 (M5-D4): `scratchpad/m5-S1/bin/login-time.sh <binary> <label>` (karat serve debug di 127.0.0.1:19301, DB
+  `karat_m5s01`, 8 login Administrator `POST /api/method/login`, logout per sesi). 14 Des 2026 06.05 WIB, host
+  bersama (swap ±6,8/8 GB, informatif): sebelum O2 0,404/0,329/0,326/0,288/0,292/0,291/0,321/0,303 detik (median
+  ±0,31); sesudah O2 0,168 (pertama, pemanasan)/0,070/0,062/0,066/0,082/0,080/0,101/0,073 detik (median ±0,077).
+  Sasaran plan ≤ 70 ms dari 292 ms tercapai di batas bawah; angka otoritatif diukur G1 (W7) di host tanpa beban
+  agen tahap. Build ulang `karat-cli` sesudah perubahan profil: 45 detik.
 - Kerangka: `cargo test -p karat-core --lib` (`jobs::tests`, `after_commit::tests::enqueue_dan_invalidasi_cache_m5`),
   `cargo test -p karat-http --lib registry::tests::kerangka_job_dan_rate_limit`, `cargo test -p karat-doc --lib
   virtuals`.

@@ -116,3 +116,37 @@ opt-level = 2
 
 [profile.dev.package.indexmap]
 opt-level = 2
+
+# O2 (M5-D4, K-GATE2-12, docs/m5/ci.md 7): login debug memverifikasi pbkdf2_sha256 29.000 putaran
+# (`frappe/utils/password.py:check_password` lewat passlib) dan tanpa optimasi memakan ±0,3 detik per login, dikali
+# ratusan login per run CI. Dependency kripto opt-level 3, `karat-auth` opt-level 2; crate lain tetap opt-level 0.
+# Hash identik dijaga uji `karat-auth` `password::tests::pbkdf2_vektor_passlib` dan `hash_default_seperti_passlib`.
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.hmac]
+opt-level = 3
+
+[profile.dev.package.pbkdf2]
+opt-level = 3
+
+[profile.dev.package.digest]
+opt-level = 3
+
+[profile.dev.package.block-buffer]
+opt-level = 3
+
+[profile.dev.package.crypto-common]
+opt-level = 3
+
+[profile.dev.package.hybrid-array]
+opt-level = 3
+
+[profile.dev.package.cpufeatures]
+opt-level = 3
+
+[profile.dev.package.typenum]
+opt-level = 3
+
+[profile.dev.package.karat-auth]
+opt-level = 2
