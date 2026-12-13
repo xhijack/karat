@@ -13,8 +13,11 @@
 #
 # Sejak M5 (S1, DEV-46, K-GATE2-10) Karat tidak meniru penghapusan massal ini: item `true` pada DocType ber-`name` teks
 # diperlakukan sebagai dokumen yang tidak ada tanpa query (`crates/karat-doc/src/naming/mod.rs:name_comparable`),
-# jadi langkah 4 menjadi deviasi (respons sama, `1-...` tetap ada di Karat). Langkah terakhir menghapus `1-...` lewat
-# nama teks supaya DB kedua sisi sama untuk dbdiff (oracle 404 karena sudah terhapus di langkah 4).
+# jadi hasil DB langkah 4 menjadi deviasi: respons langkah 4 tetap dibandingkan tegas (sama-sama `{}`), lalu langkah
+# baca sesudahnya (`deviation: DEV-46`) mencatat selisihnya (oracle 404, Karat `1-...` masih ada). Langkah terakhir
+# menghapus `1-...` lewat nama teks supaya DB kedua sisi sama untuk dbdiff (oracle 404 karena sudah terhapus di
+# langkah 4). Langkah ber-`deviation: DEV-46` tidak memakai `error_shape`: selisih status adalah isi deviasi, dan
+# runner tidak pernah memaafkan selisih `error_shape` (ADR 0002).
 name: write/bulk/delete_items_bool_name
 milestone: M4
 isolation: reset
@@ -51,6 +54,12 @@ steps:
       path: /api/method/frappe.desk.reportview.delete_items
       json: {"doctype": "KT Simple", "items": "[true]"}
     expect_same: [status, error_shape, body]
+
+  - name: 1-... sesudah item true (oracle 404 karena terhapus di langkah 4, Karat masih ada)
+    request:
+      method: GET
+      path: /api/v2/document/KT Simple/1-${t}
+    expect_same: [status]
     deviation: DEV-46
     db_check:
       - { table: tabKT Simple, where: "name in ('1-${t}', '2-${t}')", columns: [name, title], settle: 5000 }
@@ -67,7 +76,7 @@ steps:
     request:
       method: DELETE
       path: /api/v2/document/KT Simple/1-${t}
-    expect_same: [status, error_shape]
+    expect_same: [status]
     deviation: DEV-46
     db_check:
       - { table: tabKT Simple, where: "name in ('1-${t}', '2-${t}')", columns: [name, title], settle: 5000 }
