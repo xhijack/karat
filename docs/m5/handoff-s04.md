@@ -13,13 +13,13 @@ boot belum ada di repo**: semuanya dibuat agen gerbang G1 dengan prosedur di bag
 | Butir | Status | Commit |
 | --- | --- | --- |
 | Kerangka handoff | selesai | `a1580c2` |
-| Pilihan rincian F1-F12 dicocokkan ke catatan pemilik (bagian 1) | selesai | (commit ini) |
+| Pilihan rincian F1-F12 dicocokkan ke catatan pemilik (bagian 1) | selesai | `b447963` |
 | Modul `Karat Fixtures V5` (7 DocType), `seed.py:seed_v5`, patch `seed_v5`, `setup.after_install` | selesai | `99527f7` |
 | `fixtures/verify-v5.sql` (92 cek v1-v4 + 40 cek v5) | selesai | `cf8ab3f` |
 | `docs/difftest.md` bagian "Data fixture (snapshot v5)" (draf) | selesai | `79cf9cc` |
-| Uji kering run 1 (eksplorasi), run 2 (sumber harapan), run 3 (independen) | selesai, run 2 dan 3 `JUMLAH BEDA 0` | (commit ini, bagian 5) |
-| Skenario `read/fixture/v5_users.yaml` | selesai (`--check` lulus; berarti sesudah G1) | (commit ini) |
-| Prosedur jendela G1, jalan kembali, ulang uji kering (bagian 4) | selesai | (commit ini) |
+| Uji kering run 1 (eksplorasi), run 2 (sumber harapan), run 3 (independen) | selesai, run 2 dan 3 `JUMLAH BEDA 0` | `b447963` (bagian 5) |
+| Skenario `read/fixture/v5_users.yaml` | selesai: `--check` lulus, self-check `--repeat 2` lulus terhadap instans v5 uji kering; logout ber-CSRF | `b447963`, (commit ini) |
+| Prosedur jendela G1, jalan kembali, ulang uji kering (bagian 4) | selesai | `b447963` |
 | Pembersihan | lihat bagian "Lingkungan" | (commit ini) |
 
 ## 1. Pilihan rincian F1-F12
@@ -313,8 +313,9 @@ Pemeriksaan tambahan:
 | `read/fixture/v5_users` (M5) | Login JSON `user_sysmgr`, `user_follow`, `user_nonotif` (Activity Log), `get_logged_user`, `GET /desk` dengan `db_check` Notification Settings user itu, logout; token API `user_sysmgr` | shared | Sesudah snapshot v5 (G1). Sebelum itu ketiga user belum ada dan login ditolak sama di kedua sisi; terhadap Karat dengan DB v4 skenario ini gagal sebagai harapan |
 
 `user_lockout` sengaja tidak dipakai di skenario shared (M5-D5 c). Daftar `reset`/`ddl` untuk jendela gerbang dari S4:
-tidak ada. Self-check `read/fixture/v5_users` terhadap oracle v5 dijalankan G1 (langkah 10); uji kering S4 sudah
-memeriksa alur yang sama dengan curl (bagian 5).
+tidak ada. Self-check `read/fixture/v5_users` `--repeat 2` lulus (22 langkah) terhadap instans v5 uji kering
+(gunicorn 127.0.0.1:19704 atas DB run 3, `--oracle-db` DB itu); Notification Settings ketiga user tetap dan tidak
+ada sesi tersisa sesudahnya. Self-check terhadap oracle hidup v5 dan run oracle vs Karat dijalankan G1 (langkah 10).
 
 Data v5 untuk tahap berikut (nama di `docs/difftest.md` bagian "Data fixture (snapshot v5)"):
 
@@ -327,6 +328,16 @@ Data v5 untuk tahap berikut (nama di `docs/difftest.md` bagian "Data fixture (sn
   KT Perm Target untuk toast follow tanpa `track_changes`.
 - S20 (Submission Queue): KT Queued Submit `kt5-queued-1`.
 - S9 (global search) dan S25 (bench T11/T12): KT Customized.
+
+## Ukuran dibanding plan bagian 8
+
+| | Plan (S4) | Nyata |
+| --- | --- | --- |
+| Rust produksi | 0 | 0 |
+| Shell | 100-200 | 0 di repo; skrip uji kering ±180 baris tetap di scratch (langkahnya ditulis di bagian 4.4), karena `scripts/` bukan path S4 |
+| Python/JSON fixture | 0,8-1,2 ribu | ±1,2 ribu (`seed.py` +±640, 7 DocType JSON 525, sisanya `__init__`/controller/patch/setup) |
+| SQL | 250-350 | 237 baris cek v5 baru (+ ±480 baris v1-v4 yang disalin dari `verify-v4.sql`, empat cek diberi pengecualian v5) |
+| Skenario | 1 | 1 (`read/fixture/v5_users`) |
 
 ## Registri
 
@@ -369,6 +380,20 @@ Usulan baris `docs/upstream-map.md` (digabung gerbang, M5-D22 b):
   uji kering) dan 19804 (Redis), serta 19404 sekali di run 1 untuk gunicorn kedua lewat `docker exec` (perbaikan
   `--chdir sites`). Port 19304 dipakai gunicorn uji kering, bukan Karat; G1-fix yang mengulang sebaiknya memakai 19704
   (OE tahap, M5-D6).
-- Memori: swap terpakai naik ke ±6,8 GB di tengah kerja (di atas ambang 6 GB res-lock) sesudah run 3; tidak ada run baru
-  dimulai sesudahnya.
-- Pembersihan: diisi di commit penutup S4.
+- Memori: swap terpakai naik ke ±6,8-7,8 GB sesudah run 3 (di atas ambang 6 GB res-lock; MemAvailable tetap ±8 GB).
+  Sesudahnya tidak ada migrate baru; hanya satu container gunicorn ringan (port 19704, DB run 3) untuk self-check
+  skenario dengan slot `oe` yang masih dipegang sejak awal.
+- Self-check skenario memakai `KARAT_ORACLE_LOCK=<scratch>/fake-oracle.lock` karena targetnya instans uji kering
+  (19704, DB `karat_m5s04_fx`), bukan oracle hidup; kunci oracle bersama yang asli tidak diambil untuk run itu.
+- Pembersihan selesai: container `karat-m5-s04-*` berhenti sendiri lewat berkas kendali (`docker ps -a --filter
+  name=karat-m5-s04` kosong); image kandidat `karat-oracle:v16.63.1-fx5rc` dihapus (run 1 sebelum run 2, run 2/3
+  di akhir); DB `karat_m5s04_fx` dan `karat_m5s04` di-`DROP` (tanpa user DB tahap: uji kering memakai root, dan
+  `karat-env.sh` tidak dijalankan, jadi tidak ada `var/sites-karat_m5s04`); `flush_karat_redis` `karat_m5s04` dan
+  `karat_m5s04_fx` (0 kunci); slot `oe` dilepas. Oracle hidup hanya dibaca (`verify-v4.sql` dan bagian v1-v4
+  `verify-v5.sql` di bawah `oracle_lock_shared`), tanpa dokumen `research-m5-`/`e2e-` dan tanpa sesi.
+- **Ditolak izin**: `rm -rf` direktori run uji kering di scratch tahap
+  (`/tmp/claude-1001/s/655688306844/scratchpad/m5-s04/run1`, `run2`, `run3`, beserta `ck-*.tsv`,
+  `counter-run3.txt`, `seed-docs-run3.txt`, `fake-oracle.lock`; total scratch ±4,3 MB). Isinya dump DB uji kering
+  (data fixture saja), direktori sites sementara dengan `encryption_key` fixture (nilai publik di
+  `karat_fixtures.seed.ENCRYPTION_KEY`), log, dan skrip kecil; tidak ada rahasia nyata. Perlu dihapus pihak berizin
+  (pola K-G4-6).

@@ -1,6 +1,7 @@
 # Fixture v5 (docs/m5/plan.md U1 F3/F9, M5-D5 h; acceptance.md 5.3.1): login pertama user v5 bersama memakai password
 # buatan oracle, sesi dipakai, `/desk` dirender tanpa menulis Notification Settings (seed_v5_users membuatnya lebih
-# dulu; boot.py:get_notification_settings hanya menyisipkan bila tidak ada), token API user_sysmgr, lalu logout.
+# dulu; boot.py:get_notification_settings hanya menyisipkan bila tidak ada), token API user_sysmgr, lalu logout
+# dengan token CSRF dari HTML /desk (auth.py:HTTPRequest.validate_csrf_token, seperti auth/csrf).
 # Activity Log login/logout dibandingkan seperti auth/login_users (auth.py:LoginManager.login, post_login;
 # activity_log/feed.py:login_feed, logout_feed). user_lockout tidak dipakai di sini: menurut M5-D5 (c) user itu hanya
 # untuk skenario `isolation: reset` dan jendela gerbang (login pertamanya diperiksa uji kering S4 dan jendela G1).
@@ -33,6 +34,8 @@ steps:
       path: /desk
       headers: { Accept: "text/html,application/xhtml+xml", X-Requested-With: "" }
     expect_same: [status]
+    capture:
+      csrf1: { path: raw, regex: 'frappe.csrf_token = "([0-9a-f]{56})"', secret: CSRFA }
     db_check:
       - table: tabNotification Settings
         where: "name = 'user_sysmgr@example.com'"
@@ -42,6 +45,7 @@ steps:
     request:
       method: POST
       path: /api/method/logout
+      headers: { X-Frappe-CSRF-Token: "${csrf1}" }
     expect_same: [status, raw, headers.set-cookie, cookies]
 
   - name: token API user_sysmgr
@@ -68,6 +72,8 @@ steps:
       path: /desk
       headers: { Accept: "text/html,application/xhtml+xml", X-Requested-With: "" }
     expect_same: [status]
+    capture:
+      csrf2: { path: raw, regex: 'frappe.csrf_token = "([0-9a-f]{56})"', secret: CSRFB }
     db_check:
       - table: tabNotification Settings
         where: "name = 'user_follow@example.com'"
@@ -77,6 +83,7 @@ steps:
     request:
       method: POST
       path: /api/method/logout
+      headers: { X-Frappe-CSRF-Token: "${csrf2}" }
     expect_same: [status, raw, headers.set-cookie, cookies]
 
   - name: login user_nonotif
@@ -92,6 +99,8 @@ steps:
       path: /desk
       headers: { Accept: "text/html,application/xhtml+xml", X-Requested-With: "" }
     expect_same: [status]
+    capture:
+      csrf3: { path: raw, regex: 'frappe.csrf_token = "([0-9a-f]{56})"', secret: CSRFC }
     db_check:
       - table: tabNotification Settings
         where: "name = 'user_nonotif@example.com'"
@@ -101,4 +110,5 @@ steps:
     request:
       method: POST
       path: /api/method/logout
+      headers: { X-Frappe-CSRF-Token: "${csrf3}" }
     expect_same: [status, raw, headers.set-cookie, cookies]
