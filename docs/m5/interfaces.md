@@ -1,0 +1,410 @@
+# M5: antarmuka publik baru
+
+Padanan [docs/m4/interfaces.md](../m4/interfaces.md) untuk M5: "panggil apa, di mana" untuk antarmuka yang dipakai
+lintas tahap (M5-D1). Keputusan di [decisions.md](decisions.md), urutan kerja dan path pemilik di [plan.md](plan.md)
+bagian 3 dan 9, kepemilikan yang dibaca alat commit di [owners.tsv](owners.tsv).
+
+**Status: terkunci S1 (gelombang 1, 14 Desember 2026).** Sejak S1 selesai dokumen ini milik ORCH (M5-D1, M5-D22 d).
+Perubahan signature hanya lewat orchestrator (permintaan di handoff tahap). Setiap gerbang mencocokkannya dengan HEAD
+(grep `pub fn`/`pub async fn`/`pub struct`/`enum`, bukan ingatan) dan memperbaikinya lewat commit `-s G<n>` (pelajaran
+K16).
+
+Penanda setiap bagian:
+
+- **[HEAD]**: signature ada di kode pada HEAD `7d23230` (kerangka S1 `d71f456` dan DEV-46 `7d23230`).
+- **[penyedia gel. 1]**: dikunci sebagai teks; tahap penyedia meng-commit signature ini di commit pertamanya (≤ 30
+  menit, M5-D7 a) dengan badan sementara (jalur D-4 baris stub yang ada, atau galat bertipe), lalu mengisi badannya.
+  Penyedia boleh menambah field/varian/method ber-bawaan secara aditif; mengubah nama, urutan argumen, atau tipe
+  kembali lewat ORCH.
+- **[teks gel. 2]**: antarmuka gelombang 2 yang dikunci sebagai teks tanpa kode (M5-D1 g), karena path-nya milik tahap
+  penyedia gelombang 2. Aturan sama dengan [penyedia gel. 1].
+
+Konvensi umum: semua fungsi async memakai `&mut Ctx` (`karat_core::Ctx`) dan mengembalikan `FrappeResult<_>`
+(`karat_core::FrappeResult`) kecuali disebut lain; nama konsep mengikuti Frappe; setiap fungsi menyebut padanan
+`path:fungsi` upstream di dok komentarnya.
+
+## 1. Antrean job: `karat_core::jobs` (M5-D1 a, M5-D9) [HEAD], badan S5/S10
+
+Berkas `crates/karat-core/src/jobs.rs` (kerangka S1, badan S5; antrean Redis S10).
+
+```rust
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum QueueName { Short, Default, Long }
+impl QueueName {
+    pub const ALL: [QueueName; 3];
+    pub fn as_str(self) -> &'static str;
+    pub fn parse(name: &str) -> Option<QueueName>;   // None = ditolak `validate_queue`
+    pub fn default_timeout(self) -> u64;             // 300/300/1500 (`get_queues_timeout`)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct JobId(pub String);                        // `create_job_id`: "<site>||<job_id ':'->'|'>" atau "<site>||<uuid4>"
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnqueueRequest {                          // argumen `frappe.enqueue(...)`
+    pub method: Cow<'static, str>,
+    pub queue: QueueName,
+    pub timeout: Option<u64>,
+    pub event: Option<String>,
+    pub is_async: bool,
+    pub job_name: Option<String>,
+    pub now: bool,
+    pub enqueue_after_commit: bool,
+    pub at_front: bool,
+    pub job_id: Option<String>,                      // mentah, sebelum `create_job_id`
+    pub deduplicate: bool,
+    pub at_front_when_starved: bool,
+    pub kwargs: Map<String, Json>,
+}
+impl EnqueueRequest { pub fn new(method: impl Into<Cow<'static, str>>) -> Self; } // nilai bawaan signature upstream
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JobEnvelope {                             // isi hash `<db>|karat:jobs:job:<id>` field `envelope`
+    pub id: JobId, pub site: String, pub method: String, pub queue: QueueName, pub timeout: u64,
+    pub event: Option<String>, pub job_name: Option<String>, pub is_async: bool, pub at_front: bool,
+    pub user: String, pub kwargs: Map<String, Json>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct JobInfo {                                 // `frappe.local.job`, di `ctx.ext` Ctx job
+    pub id: JobId, pub site: String, pub method: String, pub job_name: Option<String>,
+    pub queue: QueueName, pub kwargs: Map<String, Json>, pub user: String,
+}
+
+pub trait JobQueue: Send + Sync + 'static {          // `Arc<dyn JobQueue>` di `ctx.ext` (pola RealtimeSink)
+    /// Langkah 1-13 jobs.md 2.1 (dedup, create_job_id, now/call_directly, _check_queue_size -> QueueOverloaded 503,
+    /// enqueue_after_commit -> AfterCommit::Enqueue lalu Ok(None)).
+    fn enqueue<'a>(&'a self, ctx: &'a mut Ctx, req: EnqueueRequest)
+        -> BoxFuture<'a, FrappeResult<Option<JobId>>>;
+    /// Dorong envelope tervalidasi tanpa cek ulang (enqueue_after_commit sesudah commit; job_id sama menimpa, V1).
+    fn push<'a>(&'a self, site: &'a Site, env: JobEnvelope) -> BoxFuture<'a, FrappeResult<()>>;
+}
+
+pub fn queue_missing(method: &str) -> FrappeError;   // galat komposisi bila JobQueue tidak terpasang
+```
+
+`Ctx` (`crates/karat-core/src/ctx.rs`):
+
+```rust
+impl Ctx {
+    pub async fn enqueue(&mut self, req: EnqueueRequest) -> FrappeResult<Option<JobId>>; // -> JobQueue di ctx.ext
+    pub fn job(&self) -> Option<&JobInfo>;                                               // frappe.local.job
+}
+```
+
+Tanpa `JobQueue` terpasang `Ctx::enqueue` gagal dengan `queue_missing` (galat komposisi bertipe, tidak pernah
+fail-open). S5 memasang antrean bawaan lewat komposisi (`KARAT_JOBS_BACKEND=inline`, eksekusi in-process sesudah commit
+seperti DEV-29 sekarang); S10 membalik bawaan ke `redis` dalam satu commit peralihan (M5-D9 g).
+
+[penyedia gel. 1] S5, `crates/karat-core/src/request.rs`: `impl RequestHead { pub fn none() -> Self; pub fn is_none(&self)
+-> bool; }` (Ctx job tanpa request; `frappe.request` = None).
+
+[penyedia gel. 1] S5, `crates/karat-jobs/src/testing.rs`: `pub async fn drain(ctx: &mut Ctx) -> FrappeResult<usize>`
+(jalankan semua job antrean Inline milik site `ctx` sampai kosong, kembalikan jumlah job; untuk uji).
+
+## 2. Antrean after-commit M5 (M5-D1 a, M5-D11 a) [HEAD]
+
+`crates/karat-core/src/after_commit.rs`:
+
+```rust
+pub enum AfterCommit {
+    Realtime(Realtime),
+    Job(Job),               // tetap: callback in-process (DEV-29; dipersempit S10)
+    Enqueue(JobEnvelope),   // M5: enqueue_after_commit; dibuang saat rollback
+    Invalidate(Invalidate),
+    Fs(FsUndo),
+}
+pub enum Invalidate {
+    Bus(Invalidation),
+    Keys(Vec<String>),
+    UserCache(Option<String>),     // M5: ulang clear_user_cache(user) sesudah commit/rollback; None = semua user
+    DoctypeCache(Option<String>),  // M5: ulang clear_doctype_cache(doctype) sesudah commit/rollback; None = semua
+}
+```
+
+Pemakaian: pembuangan cache dipanggil di titik upstream (sebelum commit) **dan** diantre dua kali:
+`ctx.db.after_commit(AfterCommit::Invalidate(Invalidate::UserCache(Some(u))))` dan
+`ctx.db.after_rollback(AfterRollback::Invalidate(Invalidate::UserCache(Some(u))))` (M5-D11 a).
+
+Lengan runner `crates/karat-http/src/after_commit.rs` (juga di flush per commit `CommitFlush`, sama dengan callback
+`frappe.db.after_commit` upstream):
+
+```rust
+// crates/karat-http/src/after_commit_jobs.rs (badan S5, lalu S10)
+pub async fn push_after_commit(ctx: &mut Ctx, env: JobEnvelope);       // -> JobQueue::push; galat dicatat
+// crates/karat-http/src/after_commit_cache.rs (badan S7)
+pub async fn clear_user_cache(ctx: &mut Ctx, user: Option<&str>);       // kerangka: no-op
+pub async fn clear_doctype_cache(ctx: &mut Ctx, doctype: Option<&str>); // kerangka: no-op
+```
+
+`karat-http` tidak bergantung pada `karat-auth`/`karat-meta`; S7 memakai jembatan (pola `PermBridge`/`AuthEvents`)
+atau fungsi tingkat `karat-db`/`karat-core` untuk badan kedua fungsi itu, tanpa mengubah signature di atas.
+
+## 3. Registri job dan rate limit: `karat_http::registry` (M5-D1 a, e) [HEAD]
+
+```rust
+pub type JobHandler =
+    for<'a> fn(&'a mut Ctx, Map<String, Json>) -> BoxFuture<'a, Result<Option<Json>, FrappeError>>;
+#[derive(Clone)]
+pub struct JobSpec { pub method: String, pub handler: JobHandler }
+impl JobSpec { pub fn new(method: &str, handler: JobHandler) -> Self; }
+impl Registry {
+    pub fn job(&mut self, spec: JobSpec) -> &mut Self;                  // duplikat -> RegistryError::DuplicateJob
+    pub fn get_job(&self, method: &str) -> Option<&Arc<JobSpec>>;
+}
+
+pub type RateLimitFn = for<'a> fn(&'a mut Ctx) -> BoxFuture<'a, Result<u64, FrappeError>>;
+#[derive(Clone, Copy)]
+pub enum Limit { Fixed(u64), Dynamic(RateLimitFn) }
+#[derive(Debug, Clone, Copy)]
+pub struct RateLimit {           // `frappe/rate_limiter.py:rate_limit(key, limit, seconds, methods, ip_based,
+    pub key: Option<&'static str>,                                     //   endpoint, user_based)`
+    pub limit: Limit,
+    pub seconds: u64,
+    pub methods: Option<&'static [&'static str]>,                      // None = "ALL"
+    pub ip_based: bool,
+    pub user_based: bool,
+    pub endpoint: Option<&'static str>,
+}
+impl Default for RateLimit { /* limit 5, seconds 86400, methods ALL, ip_based true */ }
+pub struct MethodSpec { /* ..., */ pub rate_limit: Option<RateLimit> } // bawaan None
+impl MethodSpec { pub fn rate_limit(self, rl: RateLimit) -> Self; }
+```
+
+Penegakan `rate_limit` (S8): `call_bind` dipecah (fase 1 `get_newargs` + `transform_parameter_types` -> cek rate limit
+-> fase 2 binding CPython -> handler); tanpa request HTTP (job) cek dilewati; kunci `<db>|rl:<counter>:<identity>:<seconds>`.
+[penyedia gel. 1] S8, `crates/karat-http/src/rate_limit.rs`: `pub async fn check(ctx: &mut Ctx, spec: &MethodSpec, rl:
+&RateLimit) -> FrappeResult<()>`; `crates/karat-http/src/rate_limiter.rs`: `pub struct RateLimiter` dengan `pub fn
+from_conf(conf: &Json, now: ...) -> FrappeResult<Option<RateLimiter>>`, `apply`, `update`, `headers` (`conf.rate_limit`,
+`frappe/rate_limiter.py:RateLimiter`).
+
+## 4. Controller dokumen dan child/field virtual (M5-D1 c, M5-D12) [HEAD], badan S7
+
+`crates/karat-doc/src/controller.rs`:
+
+```rust
+pub trait DocController: Send + Sync + 'static {
+    // ... events, run, storage, methods (M3) ...
+    fn init(&self, _st: &mut DocState) {}                                   // `__setup__` (init_from_dict, load_from_db)
+    fn perm_log_options(&self, _st: &DocState, _ev: Event) -> Option<PermLogOptions> { None }
+    fn db_insert<'a>(&'a self, ctx: &'a mut Ctx, st: &'a mut DocState, ignore_if_duplicate: bool)
+        -> BoxFuture<'a, FrappeResult<()>>;                                 // bawaan: db::db_insert_opts(meta induk)
+}
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PermLogOptions {      // `insert_perm_log(..., for_doctype, for_document, fields)`
+    pub for_doctype: Option<&'static str>,
+    pub for_document: Option<String>,
+    pub fields: Option<&'static [&'static str]>,                            // None = semua field
+}
+```
+
+S7 memasang pemanggilan `init` (`DocState::new_doc`/`from_values`/`from_dict`/`load`), kait `db_insert` di
+lifecycle insert induk, dan pembacaan `perm_log_options` di `doc_events.rs:make_perm_log` (juga `after_delete`).
+`perm_log_options` mengembalikan `None` untuk kelas tanpa `get_permission_log_options` maupun bila upstream memasang
+`self._no_perm_log = True`.
+
+`crates/karat-doc/src/virtuals.rs`:
+
+```rust
+pub type VirtualChildFn =
+    for<'a> fn(&'a mut Ctx, &'a Document) -> BoxFuture<'a, FrappeResult<Vec<Document>>>;
+pub type VirtualFieldFn = for<'a> fn(&'a mut Ctx, &'a Document) -> BoxFuture<'a, FrappeResult<Value>>;
+#[derive(Default, Clone)]
+pub struct VirtualRegistry { /* (doctype, fieldname) -> fn */ }
+impl VirtualRegistry {
+    pub fn builtin() -> Self;
+    pub fn child(&mut self, doctype: &str, fieldname: &str, f: VirtualChildFn) -> &mut Self;
+    pub fn field(&mut self, doctype: &str, fieldname: &str, f: VirtualFieldFn) -> &mut Self;
+    pub fn get_child(&self, doctype: &str, fieldname: &str) -> Option<VirtualChildFn>;
+    pub fn get_field(&self, doctype: &str, fieldname: &str) -> Option<VirtualFieldFn>;
+}
+```
+
+Pemakai: S7 (`User.active_sessions`, child `User Session Display`; diabaikan saat simpan), S11 (`Scheduled Job
+Type.next_execution`). Field/child virtual lain tetap D-4 (S-DOC-16).
+
+[penyedia gel. 1] S7:
+
+```rust
+// crates/karat-doc/src/perm_log.rs (dipindah dari report.rs; boleh `pub use crate::controller::PermLogOptions`)
+pub async fn insert_perm_log(ctx: &mut Ctx, st: &DocState, before: Option<&Document>, opts: &PermLogOptions)
+    -> FrappeResult<()>;                                  // `permission_log.py:insert_perm_log`
+// crates/karat-desk/src/misc/notifications.rs (method whitelisted, MethodHandler)
+fn get_open_count<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult>; // `desk/notifications.py:get_open_count`
+pub fn register(reg: &mut Registry);
+```
+
+`get_open_count` memakai `karat_doc::naming::name_comparable` atas argumen `name` sebelum memuat dokumen (DEV-46,
+review pembuka R0A-3).
+
+## 5. Cache dan invalidasi (M5-D1 d, M5-D11) [penyedia gel. 1] S7
+
+```rust
+// crates/karat-auth/src/session.rs (sudah ada: clear_user_cache(ctx, user))
+pub async fn clear_user_cache_all(ctx: &mut Ctx) -> FrappeResult<()>; // `clear_user_cache()` tanpa user: 17 hash utuh,
+                                                                      // defaults::*, lalu clear_global_cache
+// crates/karat-meta/src/cache.rs (sudah ada: clear_doctype_cache(ctx, doctype) -> Result<(), MetaError>)
+pub async fn clear_global_cache(ctx: &mut Ctx) -> Result<(), MetaError>; // `cache_manager.py:clear_global_cache`
+// crates/karat-core/src/cache.rs
+impl SiteCache {
+    /// `frappe.clear_cache()` penuh: hapus semua `<db>|*` kecuali `persistent` (pola glob padanan
+    /// `persistent_cache_keys` + `karat:jobs:*`/`karat:sched:*`); tidak pernah FLUSHALL.
+    pub async fn clear_site(&self, persistent: &[&str]) -> Result<u64, CacheError>;
+}
+pub const PERSISTENT_CACHE_KEYS: &[&str];                             // daftar pola persisten Karat (satu sumber)
+```
+
+Pemanggil pertama `clear_doctype_cache` di jalur tulis: S7 (C14). L1 meta: subscriber yang tersambung ulang membuang
+seluruh L1; TTL 600 detik dan batas 1.024 kunci (M5-D11 c).
+
+## 6. Password dan pembatasan login (M5-D1 e, M5-D14)
+
+[HEAD] `crates/karat-doc/src/flags.rs`:
+
+```rust
+pub struct DocFlags { /* ..., */ pub ignore_save_passwords: IgnoreSavePasswords }
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum IgnoreSavePasswords { #[default] No, All, Fields(Vec<String>) }
+```
+
+Kerangka: bawaan `No`, belum dibaca `validate.rs:save_passwords_doc`; penegakan (induk dan child) S8.
+
+[penyedia gel. 1] S6:
+
+```rust
+// crates/karat-zxcvbn/src/lib.rs (port zxcvbn-python 4.5.0)
+pub fn zxcvbn(password: &str, user_inputs: &[String]) -> Strength;
+pub struct Strength { /* score, guesses, guesses_log10, sequence, crack_times_seconds, crack_times_display,
+                         feedback, calc_time */ }
+impl Strength { pub fn to_python_json(&self) -> serde_json::Value; } // bentuk dict Python, repr float
+// crates/karat-auth/src/password_policy.rs
+pub async fn test_password_strength(ctx: &mut Ctx, password: &str, user_inputs: Option<&[Json]>)
+    -> FrappeResult<Json>;                         // `utils/password_strength.py:test_password_strength` (+ feedback)
+pub fn handle_password_test_fail(ctx: &mut Ctx, feedback: &Json) -> FrappeError; // `user.py:handle_password_test_fail`
+// method `frappe.core.doctype.user.user.test_password_strength` (allow_guest) didaftarkan S6
+```
+
+[penyedia gel. 1] S8:
+
+```rust
+// crates/karat-auth/src/tracker.rs (`auth.py:LoginAttemptTracker`)
+pub struct LoginAttemptTracker { /* key, max_failed, lock_interval */ }
+impl LoginAttemptTracker {
+    pub async fn for_user_and_ip(ctx: &mut Ctx, user: &str) -> FrappeResult<Vec<LoginAttemptTracker>>;
+    pub async fn is_user_allowed(&self, ctx: &mut Ctx) -> FrappeResult<bool>;
+    pub async fn add_failure_attempt(&self, ctx: &mut Ctx) -> FrappeResult<()>;
+    pub async fn add_success_attempt(&self, ctx: &mut Ctx) -> FrappeResult<()>;
+}
+// crates/karat-doc/src/password.rs
+pub async fn get_password(ctx: &mut Ctx, doc: &Document, fieldname: &str, raise_exception: bool)
+    -> FrappeResult<Option<String>>;               // `Document.get_password` (is_dummy_password, InvalidToken)
+// crates/karat-auth/src/password.rs
+pub async fn update_password(ctx: &mut Ctx, user: &str, pwd: &str, logout_all_sessions: bool)
+    -> FrappeResult<()>;                           // `utils/password.py:update_password` (hash + upsert __Auth)
+```
+
+`karat_auth::user::update_password(ctx, user, hash)` (M2, hash yang sudah dihitung) tetap ada; versi baru di atas
+menghitung hash sendiri.
+
+## 7. Nama bukan str (DEV-46) [HEAD]
+
+`crates/karat-doc/src/naming/mod.rs`:
+
+```rust
+pub fn name_comparable(meta: &DocMeta, name: &Value) -> bool; // Str sah; Int/Float/Json(Bool) hanya autoincrement
+pub fn auth_name(meta: &DocMeta, name: &Value) -> Value;      // angka -> teks untuk query `__Auth` (DocType ber-name teks)
+```
+
+Dipakai `delete::delete_doc` (per nama, sebelum `exists`), `validate.rs:save_passwords_doc` (`DELETE __Auth`). Tahap
+yang menulis jalur baru dengan argumen `name` dari klien memakainya: S7 `get_open_count`, S14
+`assign_to.remove`/`remove_multiple` (DEV-46 diperluas, plan bagian 6).
+
+## 8. CLI dan config site (M5-D1 b, M5-D15) [penyedia gel. 1] S5
+
+```rust
+// crates/karat-cli/src/lib.rs (karat-cli menjadi lib + bin)
+pub struct GlobalOpts { pub site: Option<String>, pub sites: PathBuf, pub apps: PathBuf, pub verbose: bool, pub force: bool }
+// crates/karat-cli/src/sites.rs
+pub fn get_sites(opts: &GlobalOpts) -> Result<Vec<String>, CliError>; // `bench_helper.py:get_sites`: all/nama/FRAPPE_SITE/default_site
+pub struct SiteRunner { /* Sites, Registry komposisi karat serve, clock */ }
+impl SiteRunner {
+    pub async fn new(opts: &GlobalOpts) -> Result<SiteRunner, CliError>;
+    /// Ctx latar Administrator (`RequestHead::none()`), bridge dan Dispatcher terpasang; commit bila Ok, rollback bila Err.
+    pub async fn run<T, F>(&self, site: &str, f: F) -> Result<T, CliError>
+    where F: for<'a> FnOnce(&'a mut Ctx) -> BoxFuture<'a, FrappeResult<T>> + Send, T: Send;
+}
+// crates/karat-core/src/config.rs
+pub fn update_site_config(site_dir: &Path, key: &str, value: Json) -> Result<(), ConfigError>;
+    // `installer.py:update_site_config` (kunci berkas locks/site_config.lock, "None" -> hapus, tulis atomik)
+```
+
+Dipakai S10 (`karat worker`), S11/S20 (scheduler, `activate_scheduler`), S21/S22 (backup, restore, perintah admin).
+
+## 9. Harness gelombang 1 (M5-D1 f) [penyedia gel. 1] S2, S3
+
+```rust
+// crates/karat-difftest/src/schema.rs (S2)
+pub struct SchemaDump { /* per tabel: kolom (nama, tipe, null, default, extra), index, engine, collation */ }
+pub struct SchemaDelta { /* tabel tambah/hapus, kolom/index berubah */ }
+impl SchemaDump { pub async fn read(db: &str) -> Result<SchemaDump, HarnessError>; pub fn diff(&self, other: &SchemaDump) -> SchemaDelta; }
+// crates/karat-difftest/src/dbdiff.rs (S2)
+pub enum TableAction { Keep, Restore, Recreate }
+pub fn plan_reset(target: &SchemaDump, pristine: &SchemaDump, checksums: &Checksums) -> Vec<(String, TableAction)>;
+// crates/karat-difftest/src/oracle_jobs.rs atau jobs_karat.rs (S3)
+pub trait KaratJobsProbe { fn idle<'a>(&'a self) -> BoxFuture<'a, Result<bool, HarnessError>>; }
+```
+
+Subperintah `karat-difftest reset-db [--verify-only]` dan `karat-difftest schema`; field skenario `ddl: bool` dan langkah
+`dbdiff (skema)`; target OE runner `DIFFTEST_ORACLE_KIND=oe` dengan `DIFFTEST_ORACLE_DB`/`_REDIS`/`_FILES` (M5-D18 h);
+pagar oracle hidup (tanpa token jendela -> TIDAK-DIJALANKAN). E2E (`e2e/tests/helpers.ts`, S3): `requireRestoredRun()`,
+`secondBrowser()`, `eventually(fn, ms)`, `waitListLoaded(page, doctype)`. `scripts/oracle-sandbox.sh
+{serve,worker,socketio,exec,backup,restore,heartbeat,down}` (S2; port dari `SANDBOX_HTTP_PORT`/`SANDBOX_REDIS_PORT`/
+`SANDBOX_SOCKETIO_PORT`, bind 127.0.0.1). `KARAT_JOBS_BACKEND={inline,redis}` (S5, dibalik S10). Semafor
+`scripts/res-lock.sh` (bootstrap ORCH, [HEAD]). Bentuk Rust di bagian ini indikatif: penyedia menetapkan signature
+tepat di commit pertama dan mencatatnya di handoff; konsumen (S1, S8, gelombang 2) membaca handoff penyedia, bukan
+menebak.
+
+## 10. Antarmuka gelombang 2 [teks gel. 2] (M5-D1 g)
+
+Dikunci sebagai teks; penyedia meng-commit signature di commit pertamanya, badan sementara lewat jalur D-4 baris stub
+yang ada.
+
+```rust
+// S9: crates/karat-doc/src/error_log.rs (perluasan; log_error(ctx, title, err) M4 tetap ada)
+pub struct LogErrorArgs<'a> {           // `utils/error.py:log_error(title, message, reference_doctype, reference_name,
+    pub title: Option<&'a str>,         //   *, defer_insert)`; metadata http_request/background_job DEV-37
+    pub message: Option<String>,
+    pub reference_doctype: Option<&'a str>,
+    pub reference_name: Option<&'a str>,
+    pub defer_insert: bool,
+}
+pub async fn log_error_with(ctx: &mut Ctx, args: LogErrorArgs<'_>) -> FrappeResult<Option<String>>; // nama Error Log
+// S9: crates/karat-doc/src/global_search.rs
+pub async fn update_global_search(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()>; // `global_search.py:update_global_search`
+// S14: crates/karat-doc/src/share.rs
+pub struct DocShareArgs { pub read: bool, pub write: bool, pub submit: bool, pub share: bool, pub everyone: bool, pub notify: bool }
+pub async fn add_docshare(ctx: &mut Ctx, doctype: &str, name: &str, user: Option<&str>, args: DocShareArgs,
+    ignore_permissions: bool) -> FrappeResult<Document>;   // `share.py:add_docshare`
+// S14: crates/karat-doc/src/collab/notification.rs dan collab/follow.rs
+pub async fn enqueue_create_notification(ctx: &mut Ctx, users: &[String], doc: &Json) -> FrappeResult<()>;
+                                                           // `notification_log.py:enqueue_create_notification`
+pub async fn follow_document(ctx: &mut Ctx, doctype: &str, doc_name: &str, user: &str) -> FrappeResult<Option<Document>>;
+                                                           // `document_follow.py:follow_document`
+// S12: crates/karat-db/src/schema/
+pub fn get_definition(fieldtype: &str, precision: Option<&str>, length: Option<i64>, options: Option<&str>)
+    -> Option<String>;                                     // `database/schema.py:get_definition`
+pub struct DbTable { /* doctype, meta kolom, kolom DB terbaca, perubahan */ }
+pub async fn sql_ddl(ctx: &mut Ctx, sql: &str) -> FrappeResult<()>;   // commit, after-commit, lalu DDL (M5-D10 b)
+// S12: crates/karat-meta/src/schema.rs
+pub async fn updatedb(ctx: &mut Ctx, doctype: &str) -> FrappeResult<()>; // `mariadb/database.py:updatedb`
+// S13: crates/karat-doc/src/doctype_validate.rs
+pub async fn validate_fields_for_doctype(ctx: &mut Ctx, doctype: &str) -> FrappeResult<()>;
+                                                           // `doctype.py:validate_fields_for_doctype` (30 pemeriksaan)
+```
+
+Pemakai lintas tahap gelombang 2–3: `log_error_with` (S10 job gagal, S11 SJT, S17 email selamat datang, S20),
+`update_global_search` (S14 ToDo, S17 User/Contact, S16), `add_docshare` (S17 `share_with_self`, S19),
+`enqueue_create_notification` (S14 assign, S19 mention), `follow_document` (S14, S19), `get_definition`/`DbTable`/
+`sql_ddl`/`updatedb` (S16 Customize Form, Custom Field, Property Setter), `validate_fields_for_doctype` (S16).
