@@ -130,6 +130,20 @@ pub trait CacheBackend: Send + Sync + fmt::Debug + 'static {
     /// `PUBLISH channel payload`; jumlah penerima.
     fn publish<'a>(&'a self, channel: &'a str, payload: &'a str)
     -> BoxFuture<'a, CacheResult<u64>>;
+    /// `SET key value EX secs NX` (redis-py `set(name, value, ex=secs, nx=True)`); `true` bila tertulis. M5 S8
+    /// (`frappe/rate_limiter.py:rate_limit`).
+    fn set_nx_ex<'a>(
+        &'a self,
+        key: &'a str,
+        value: Vec<u8>,
+        secs: u64,
+    ) -> BoxFuture<'a, CacheResult<bool>>;
+    /// `INCRBY key by`; nilai sesudahnya (kunci baru mulai dari 0, expiry kunci lama dipertahankan).
+    fn incrby<'a>(&'a self, key: &'a str, by: i64) -> BoxFuture<'a, CacheResult<i64>>;
+    /// `TTL key`: detik tersisa (dibulatkan seperti Redis), -1 tanpa expiry, -2 bila kunci tidak ada.
+    fn ttl<'a>(&'a self, key: &'a str) -> BoxFuture<'a, CacheResult<i64>>;
+    /// `EXPIRE key secs`; `true` bila kunci ada.
+    fn expire<'a>(&'a self, key: &'a str, secs: u64) -> BoxFuture<'a, CacheResult<bool>>;
 }
 
 /// Fasad cache satu site (`frappe.cache` dengan `conf.db_name` site itu). Murah di-clone.
@@ -333,6 +347,49 @@ impl SiteCache {
     pub async fn llen(&self, key: &str) -> CacheResult<u64> {
         let key = self.make_key(key);
         self.backend.llen(&key).await
+    }
+
+    /// Perintah mentah `frappe.cache.<redis-py>` atas kunci `<db_name>|key` (`frappe/rate_limiter.py` memanggil
+    /// `make_key` lalu `set(..., ex=, nx=True)`, `incrby`, `ttl`, `get`, `expire` milik redis-py langsung). Berbeda
+    /// dari method `RedisWrapper` di atas, galat apa pun termasuk Redis yang tidak terjangkau **diteruskan** (500),
+    /// seperti upstream (perintah ini tidak dibungkus `suppress`). M5 S8.
+    pub async fn raw_set_nx_ex(&self, key: &str, value: &str, secs: u64) -> CacheResult<bool> {
+        let key = self.make_key(key);
+        self.backend
+            .set_nx_ex(&key, value.as_bytes().to_vec(), secs)
+            .await
+    }
+
+    /// `INCRBY <db_name>|key by` mentah (lihat [`SiteCache::raw_set_nx_ex`]).
+    pub async fn raw_incrby(&self, key: &str, by: i64) -> CacheResult<i64> {
+        let key = self.make_key(key);
+        self.backend.incrby(&key, by).await
+    }
+
+    /// `TTL <db_name>|key` mentah (lihat [`SiteCache::raw_set_nx_ex`]).
+    pub async fn raw_ttl(&self, key: &str) -> CacheResult<i64> {
+        let key = self.make_key(key);
+        self.backend.ttl(&key).await
+    }
+
+    /// `EXPIRE <db_name>|key secs` mentah (lihat [`SiteCache::raw_set_nx_ex`]).
+    pub async fn raw_expire(&self, key: &str, secs: u64) -> CacheResult<bool> {
+        let key = self.make_key(key);
+        self.backend.expire(&key, secs).await
+    }
+
+    /// `GET <db_name>|key` mentah sebagai teks (redis-py `get`, tanpa `pickle`; lihat [`SiteCache::raw_set_nx_ex`]).
+    pub async fn raw_get(&self, key: &str) -> CacheResult<Option<String>> {
+        let key = self.make_key(key);
+        match self.backend.get(&key).await? {
+            Some(bytes) => String::from_utf8(bytes)
+                .map(Some)
+                .map_err(|e| CacheError::Serde {
+                    key,
+                    message: e.to_string(),
+                }),
+            None => Ok(None),
+        }
     }
 
     /// `RedisWrapper.connected()`: PING berhasil.
@@ -854,6 +911,90 @@ impl CacheBackend for MemoryBackend {
         });
         Box::pin(std::future::ready(res))
     }
+
+    fn set_nx_ex<'a>(
+        &'a self,
+        key: &'a str,
+        value: Vec<u8>,
+        secs: u64,
+    ) -> BoxFuture<'a, CacheResult<bool>> {
+        let key = key.to_owned();
+        self.run(move |data| {
+            if secs == 0 {
+                return Err(CacheError::Protocol(
+                    "ERR invalid expire time in 'set' command".to_owned(),
+                ));
+            }
+            if data.contains_key(&key) {
+                return Ok(false);
+            }
+            let expires = Some(Instant::now() + Duration::from_secs(secs));
+            data.insert(key, Entry::Str { value, expires });
+            Ok(true)
+        })
+    }
+
+    fn incrby<'a>(&'a self, key: &'a str, by: i64) -> BoxFuture<'a, CacheResult<i64>> {
+        let key = key.to_owned();
+        self.run(move |data| {
+            let not_int =
+                || CacheError::Protocol("ERR value is not an integer or out of range".into());
+            let (current, expires) = match data.get(&key) {
+                None => (0, None),
+                Some(Entry::Str { value, expires }) => (
+                    std::str::from_utf8(value)
+                        .ok()
+                        .and_then(|s| s.parse::<i64>().ok())
+                        .ok_or_else(not_int)?,
+                    *expires,
+                ),
+                Some(_) => return Err(CacheError::Protocol(WRONGTYPE.to_owned())),
+            };
+            let next = current.checked_add(by).ok_or_else(|| {
+                CacheError::Protocol("ERR increment or decrement would overflow".into())
+            })?;
+            data.insert(
+                key,
+                Entry::Str {
+                    value: next.to_string().into_bytes(),
+                    expires,
+                },
+            );
+            Ok(next)
+        })
+    }
+
+    fn ttl<'a>(&'a self, key: &'a str) -> BoxFuture<'a, CacheResult<i64>> {
+        let key = key.to_owned();
+        self.run(move |data| {
+            Ok(match data.get(&key) {
+                None => -2,
+                Some(Entry::Str {
+                    expires: Some(t), ..
+                }) => {
+                    // Redis `ttlGenericCommand`: `(ttl_ms + 500) / 1000`.
+                    let ms = t.saturating_duration_since(Instant::now()).as_millis();
+                    i64::try_from((ms + 500) / 1000).unwrap_or(i64::MAX)
+                }
+                Some(_) => -1,
+            })
+        })
+    }
+
+    fn expire<'a>(&'a self, key: &'a str, secs: u64) -> BoxFuture<'a, CacheResult<bool>> {
+        let key = key.to_owned();
+        self.run(move |data| match data.get_mut(&key) {
+            None => Ok(false),
+            Some(Entry::Str { expires, .. }) => {
+                *expires = Some(Instant::now() + Duration::from_secs(secs));
+                Ok(true)
+            }
+            // Backend uji: expiry hanya untuk string (pemakai M5 hanya counter rate limit).
+            Some(_) => Err(CacheError::Protocol(
+                "MemoryBackend: EXPIRE hanya untuk kunci string".to_owned(),
+            )),
+        })
+    }
 }
 
 /// Pencocokan glob Redis (`util.c:stringmatchlen`): `*`, `?`, `[abc]`, `[^a]`, `[a-z]`, dan `\` untuk escape.
@@ -1249,5 +1390,52 @@ mod tests {
         for (p, s, want) in cases {
             assert_eq!(glob_match(p.as_bytes(), s.as_bytes()), *want, "{p} ~ {s}");
         }
+    }
+
+    /// M5 S8 (`frappe/rate_limiter.py`): `SET NX EX` hanya menulis kunci baru, `INCRBY` mempertahankan expiry dan
+    /// menolak nilai bukan bilangan bulat, `TTL` -2/-1/sisa detik, `EXPIRE` hanya kunci yang ada; Redis mati
+    /// diteruskan (tidak ditelan) di semua perintah mentah.
+    #[test]
+    fn perintah_mentah_rate_limit() {
+        let (c, b) = cache();
+        assert!(block(Box::pin(c.raw_set_nx_ex("rl:a", "0", 60))).unwrap());
+        assert!(!block(Box::pin(c.raw_set_nx_ex("rl:a", "0", 60))).unwrap());
+        assert_eq!(block(Box::pin(c.raw_incrby("rl:a", 1))).unwrap(), 1);
+        assert_eq!(block(Box::pin(c.raw_incrby("rl:a", 1))).unwrap(), 2);
+        assert_eq!(block(Box::pin(c.raw_ttl("rl:a"))).unwrap(), 60);
+        assert_eq!(
+            block(Box::pin(c.raw_get("rl:a"))).unwrap().as_deref(),
+            Some("2")
+        );
+        // Kunci baru dari INCRBY: tanpa expiry; EXPIRE memasangnya.
+        assert_eq!(block(Box::pin(c.raw_incrby("rl:b", 0))).unwrap(), 0);
+        assert_eq!(block(Box::pin(c.raw_ttl("rl:b"))).unwrap(), -1);
+        assert!(block(Box::pin(c.raw_expire("rl:b", 30))).unwrap());
+        assert_eq!(block(Box::pin(c.raw_ttl("rl:b"))).unwrap(), 30);
+        assert!(!block(Box::pin(c.raw_expire("rl:none", 30))).unwrap());
+        assert_eq!(block(Box::pin(c.raw_ttl("rl:none"))).unwrap(), -2);
+        assert_eq!(block(Box::pin(c.raw_get("rl:none"))).unwrap(), None);
+        assert_eq!(b.all_keys(), vec!["_abc|rl:a", "_abc|rl:b"]);
+        // Nilai bukan bilangan bulat dan tipe salah.
+        block(Box::pin(c.set("rl:j", &json!("x"), None))).unwrap();
+        assert!(matches!(
+            block(Box::pin(c.raw_incrby("rl:j", 1))),
+            Err(CacheError::Protocol(_))
+        ));
+        block(Box::pin(c.hset("rl:h", "f", &json!(1)))).unwrap();
+        assert!(matches!(
+            block(Box::pin(c.raw_incrby("rl:h", 1))),
+            Err(CacheError::Protocol(_))
+        ));
+        assert!(matches!(
+            block(Box::pin(c.raw_set_nx_ex("rl:z", "0", 0))),
+            Err(CacheError::Protocol(_))
+        ));
+        b.set_unreachable(true);
+        assert!(block(Box::pin(c.raw_incrby("rl:a", 1))).is_err_and(|e| e.is_connection()));
+        assert!(block(Box::pin(c.raw_set_nx_ex("rl:c", "0", 5))).is_err_and(|e| e.is_connection()));
+        assert!(block(Box::pin(c.raw_ttl("rl:a"))).is_err_and(|e| e.is_connection()));
+        assert!(block(Box::pin(c.raw_expire("rl:a", 5))).is_err_and(|e| e.is_connection()));
+        assert!(block(Box::pin(c.raw_get("rl:a"))).is_err_and(|e| e.is_connection()));
     }
 }

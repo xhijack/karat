@@ -385,6 +385,44 @@ impl CacheBackend for RedisBackend {
             self.query(c).await
         })
     }
+
+    fn set_nx_ex<'a>(
+        &'a self,
+        key: &'a str,
+        value: Vec<u8>,
+        secs: u64,
+    ) -> BoxFuture<'a, CacheResult<bool>> {
+        Box::pin(async move {
+            // redis-py `set(name, value, ex=secs, nx=True)`: `SET name value EX secs NX` (M5 S8, rate_limit).
+            let mut c = cmd("SET");
+            c.arg(key).arg(value).arg("EX").arg(secs).arg("NX");
+            Ok(self.query::<Option<String>>(c).await?.is_some())
+        })
+    }
+
+    fn incrby<'a>(&'a self, key: &'a str, by: i64) -> BoxFuture<'a, CacheResult<i64>> {
+        Box::pin(async move {
+            let mut c = cmd("INCRBY");
+            c.arg(key).arg(by);
+            self.query(c).await
+        })
+    }
+
+    fn ttl<'a>(&'a self, key: &'a str) -> BoxFuture<'a, CacheResult<i64>> {
+        Box::pin(async move {
+            let mut c = cmd("TTL");
+            c.arg(key);
+            self.query(c).await
+        })
+    }
+
+    fn expire<'a>(&'a self, key: &'a str, secs: u64) -> BoxFuture<'a, CacheResult<bool>> {
+        Box::pin(async move {
+            let mut c = cmd("EXPIRE");
+            c.arg(key).arg(secs);
+            Ok(self.query::<i64>(c).await? == 1)
+        })
+    }
 }
 
 #[cfg(test)]
