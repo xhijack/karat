@@ -1,13 +1,15 @@
 # ADR 0003: Stub M1 yang dijadwalkan melewati M4
 
-Status: **diterima, B+ (E-15)**. Diputuskan 8 Desember 2026 atas delegasi user ("yang M3 pilihkan yang terbaik"):
+Status: **diterima, B+ (E-15); dikonfirmasi user di Gate 2, 13 Desember 2026** ([docs/m4/report.md](../m4/report.md)
+bagian 14): E-15 dan E-21 diterima user, dan ke-13 pengecualian biaya bernama (bagian "Pengecualian biaya bernama")
+disetujui. Diputuskan 8 Desember 2026 atas delegasi user ("yang M3 pilihkan yang terbaik"):
 panel juri independen (lensa kesetaraan dan lensa biaya) sama-sama memilih arah B tetapi menolak syarat dan hitungan
 versi draft, lalu sintesis menetapkan B yang diperketat (B+; `docs/m3/decisions.md` bagian "Catatan keputusan
 8 Desember 2026"). SPEC.md hanya diubah user (`docs/spec-errata.md:4`), jadi bunyi acceptance baru dituangkan sebagai
-errata **E-15** di `docs/spec-errata.md` (ditulis tahap S16 M3, `3a302f9`). Status E-15 **"menunggu keputusan
-user"**, sama seperti errata E-1..E-14 (E-11..E-14 ditulis S16 bersama E-15, M3-D15), dan tidak memblokir
-M3 maupun M4. Pengecualian biaya bernama (bagian "Pengecualian
-biaya bernama") diputuskan user di Gate 2. Sebelumnya: diterima sementara, opsi B (8 Desember 2026, default
+errata **E-15** di `docs/spec-errata.md` (ditulis tahap S16 M3, `3a302f9`). Sampai Gate 2 status E-15 **"menunggu
+keputusan user"**, sama seperti errata E-1..E-14 (E-11..E-14 ditulis S16 bersama E-15, M3-D15), dan tidak memblokir
+M3 maupun M4; sejak 13 Desember 2026 E-14 dan E-15 **diterima user (Gate 2)**. Pengecualian biaya bernama (bagian
+"Pengecualian biaya bernama") disetujui user di Gate 2, 13 Desember 2026. Sebelumnya: diterima sementara, opsi B (8 Desember 2026, default
 orchestrator atas arahan "lanjutkan development"; `docs/m3/plan.md` U6). Draft 8 Desember 2026. Asal: temuan review
 M1 RULE-DOC-6.
 
@@ -15,7 +17,9 @@ M1 RULE-DOC-6.
 
 Ditulis tahap S18 (penutupan M4, 13 Desember 2026; K-G4-7). Registri di HEAD penutupan memenuhi keempat syarat E-15
 menurut pemeriksa mesin; persetujuan bunyi E-15, E-21, U4a, dan U4b tetap milik user di Gate 2, jadi laporan Gate 2
-menyatakan acceptance 3 **lulus bersyarat** (K-G4-5; `docs/m4/report.md` bagian 2, dicek `scripts/check-m4-docs.sh`).
+semula menyatakan acceptance 3 **lulus bersyarat** (K-G4-5; `docs/m4/report.md` bagian 2, dicek
+`scripts/check-m4-docs.sh`). Di Gate 2 (13 Desember 2026) user memutuskan keempatnya, sehingga acceptance 3 **lulus**
+(`docs/m4/report.md` bagian 2 dan 14).
 
 - **Registri**: 67 baris (penutupan M3: 82). M4 menghapus 28 baris (S-BOOT-01..13, S-BOOT-22, S-BOOT-26, S-DESK-01,
   S-DOC-09, S-HTTP-03, S-HTTP-04, S-HTTP-08, S-HTTP-20, S-MISC-02, S-RT-01, S-RT-02, S-WWW-01, S-WWW-04, S-WWW-07,
@@ -40,8 +44,9 @@ menyatakan acceptance 3 **lulus bersyarat** (K-G4-5; `docs/m4/report.md` bagian 
 - **U4a**: S-WWW-04 (top bar) dihapus G3 (K-W3-5) dan footer/web block S-WWW-02 di-port S14; sisa S-WWW-02 (pemilih
   bahasa M7 `SPEC.md:80`, Web Template kustom dan sidebar portal `Permanen (SPEC.md:74)`) berjangkar. Keduanya tidak
   menjadi pengecualian.
-- **Menunggu Gate 2**: E-15, E-21, U4a, U4b, dan ke-13 pengecualian biaya bernama (status "Usulan …, menunggu Gate 2" di
-  tabel bawah). Baris yang ditolak user di-port (perkiraan biaya `docs/m4/plan.md` U4b).
+- **Diputuskan Gate 2 (13 Desember 2026)**: E-15, E-21, U4a, U4b, dan ke-13 pengecualian biaya bernama disetujui user
+  (status "Usulan …, disetujui Gate 2 (13 Des 2026)" di tabel bawah; `docs/m4/report.md` bagian 14). Tidak ada baris
+  yang ditolak, jadi tidak ada port tambahan karena keputusan ini (perkiraan biaya penolakan `docs/m4/plan.md` U4b).
 
 ## Konteks
 
@@ -200,13 +205,13 @@ M4 yang mengubahnya.
 | S-HTTP-12 | `SPEC.md:411` (controller Error Log, M5); `SPEC.md:368` (FR-JOB-2, M5) | diam | 5xx tidak menulis Error Log/snapshot. Di gerbang tidak terjangkau karena syarat (4) nol 5xx |
 | S-HTTP-13 | rate limit: `SPEC.md:330` (FR-AUTH-7, M5 menurut `:320`); CORS, `monitor`, logger, replica: — | D-4 (`rate_limit`) dan diam (CORS lebih ketat, `X-Frappe-Request-Id`, logger, `read_from_replica`) | Config oracle tanpa key itu. Bagian CORS/monitor/logger/replica **dinilai di rencana M4**. *Status gel. 3 (S14): dipecah. CORS di-port (`karat-http/src/cors.rs`, skenario `www/cors_well_known`); `monitor`, `enable_frappe_logger`, dan `read_from_replica` truthy kini D-4 lalu diusulkan sebagai pengecualian biaya bernama (U4b); `rate_limit` berjangkar M5 `SPEC.md:330`; kelas kini `D-4`* |
 | S-HTTP-18 | `SPEC.md:385` (FR-SDK-3, M6) | D-4 | Isi discovery D-4, cek role nyata; tidak dipakai Desk |
-| S-HTTP-19 | — (MCP tidak disebut SPEC; keputusan user M2 U4 `docs/m2/decisions.md:25`, errata E-5) | D-4 | `/api/v2/mcp`. **Dinilai di rencana M4** (DEV non-goal atau pengecualian). *Status gel. 3 (S14): pengecualian biaya bernama (U4b), usulan M4 menunggu Gate 2* |
+| S-HTTP-19 | — (MCP tidak disebut SPEC; keputusan user M2 U4 `docs/m2/decisions.md:25`, errata E-5) | D-4 | `/api/v2/mcp`. **Dinilai di rencana M4** (DEV non-goal atau pengecualian). *Status gel. 3 (S14): pengecualian biaya bernama (U4b), usulan M4, disetujui Gate 2 (13 Des 2026)* |
 | S-HTTP-21 | rename `SPEC.md:82` (M7); `add_comment` `SPEC.md:411` (Comment, M5); method controller `SPEC.md:404-412` (M6); `as_csv`: — | D-4 | Dibuat S13. `as_csv` = penundaan tepi FR-API-1 (`SPEC.md:336`, M3), **dinilai di rencana M4** dan dilaporkan di "Beda dari SPEC" laporan M3 |
 | S-WWW-02 | — (halaman login masuk scope `SPEC.md:74`; FR-DESK-1 M4 `SPEC.md:349`) | D-4 | Footer Website Settings berisi → `/login` 501 (`env.rs:595-611`). **Tanpa jangkar, masuk rencana M4**. *Status gel. 3 (S14, U4a): footer `Standard Footer` di-port penuh (render template + port BeautifulSoup, golden oracle); baris dipersempit ke Standard Navbar (`show_language_picker`, terjemahan M7 `SPEC.md:80`) dan Web Template kustom/`show_sidebar` (`Permanen (SPEC.md:74)`)* |
 | S-WWW-03 | `SPEC.md:80` (terjemahan, M7) | diam | Bahasa selain `en`: HTML tetap Inggris, dicatat `WARN`; tanpa tulisan data |
 | S-WWW-04 | — (`SPEC.md:74`, `:349`) | D-4 | `top_bar_items`/`footer_items` berisi → `/login` D-4. **Tanpa jangkar, masuk rencana M4**. *Status gel. 3: baris dihapus G3 (K-W3-5): `modify_header_footer_items` di-port S14 (`www/env.rs`, U4a), titik panggil `www/settings.rs:header_footer_items` dipasang G3 dari `docs/m4/handoff-s14.md` bagian "U4a"* |
 | S-WWW-05 | — | D-4 | Hook `website_context` app terpasang (frappe dan fixture tidak mendefinisikan). **Dinilai di rencana M4**. *Status gel. 1: "Saat app" D-12 (S7)* |
-| S-WWW-09 | — | D-4 | Pola redirect Python yang tidak didukung crate `regex`. **Dinilai di rencana M4**. *Status gel. 1–3: pengecualian biaya bernama (U4b; teks baris S7, tabel S14), usulan M4 menunggu Gate 2* |
+| S-WWW-09 | — | D-4 | Pola redirect Python yang tidak didukung crate `regex`. **Dinilai di rencana M4**. *Status gel. 1–3: pengecualian biaya bernama (U4b; teks baris S7, tabel S14), usulan M4, disetujui Gate 2 (13 Des 2026)* |
 | S-WWW-10 | — | D-4 | Website Route Meta ada. **Dinilai di rencana M4**. *Status gel. 1: baris dihapus S7 (`c4d1eb2`): Website Route Meta di-port (`www/template_page.rs`)* |
 | S-WWW-11 | `SPEC.md:81` (social login, LDAP, M7) | D-4 | Snapshot tanpa Social Login Key aktif, LDAP 0 |
 | S-BOOT-14 | `SPEC.md:80` | D-4 | Guard per key `__messages` (`crates/karat-desk/src/boot/snapshot.rs:recorded`, sejak S6b `7ac5474`; S-BOOT-01 dihapus): bagian `boot-guard.sql` berubah → `/desk` D-4 |
@@ -216,7 +221,7 @@ M4 yang mengubahnya.
 | S-BOOT-22 | M4: `SPEC.md:354` (FR-DESK-6); hook app lain: `SPEC.md:383` (FR-SDK-1, M6); setup wizard, Frappe Cloud, Pulse: — | D-4 | **Pecah di batas M4**; bagian tanpa jangkar **dinilai di rencana M4**. *Status G2: baris dihapus S6b (`5ddd310`); bagian M4 nyata, sisanya S-BOOT-27..30 (baris di bawah)* |
 | S-BOOT-27 | `SPEC.md:389` (FR-CLI-2 `new-site`, M6) | D-4 | Dari pemecahan S-BOOT-22 (S6b `5ddd310`): setup wizard belum selesai dan `desktop:home_page` kosong; snapshot setup selesai |
 | S-BOOT-28 | `SPEC.md:383` (FR-SDK-1, M6) | D-4 | S-BOOT-22 (S6b `5ddd310`) menambah hook `extend_bootinfo`/`boot_session`/`filters_config` app selain frappe; manifest frappe dan fixture tanpa hook itu |
-| S-BOOT-29 | — (integrasi vendor Frappe Cloud/Pulse ber-config) | D-4 | Dari pemecahan S-BOOT-22 (S6b `5ddd310`). **Pengecualian biaya bernama** (U4b), diputuskan user di Gate 2; config oracle tanpa key itu |
+| S-BOOT-29 | — (integrasi vendor Frappe Cloud/Pulse ber-config) | D-4 | Dari pemecahan S-BOOT-22 (S6b `5ddd310`). **Pengecualian biaya bernama** (U4b), disetujui user di Gate 2 (13 Des 2026); config oracle tanpa key itu |
 | S-BOOT-30 | `SPEC.md:577` (hardening, M7) | D-4 | Baru S6b `5ddd310` (K-G2-5, dicatat G2): Custom Icon dengan subset DTD internal (`<!DOCTYPE svg [...]>`) dijawab D-4 di `boot/custom_icon.rs:to_symbol`/`get_symbols`, karena expat dan `roxmltree` berbeda memproses entitas, ATTLIST, dan normalisasi atribut. Tidak tercapai lewat `CustomIcon.validate` (`sanitize_svg`/nh3 membuang DOCTYPE, diperiksa di container oracle); hanya lewat tulis DB langsung |
 | S-BOOT-26 | — (`/desk` FR-DESK-1, M4 `SPEC.md:349`) | D-4 (501; error DB 500) | `SessionBootFailed` tidak dibungkus. **Tanpa jangkar, masuk rencana M4**. *Status gel. 1: baris dihapus S7 (`c4d1eb2`): `SessionBootFailed` dibungkus (`www/desk.rs:session_boot`)* |
 | S-META-02 | `SPEC.md:369` (FR-JOB-3, M5) | diam | `sync_user_settings` tidak ada: setelan yang belum tersinkron hilang saat kunci DB di Redis Karat dikosongkan |
@@ -224,13 +229,13 @@ M4 yang mengubahnya.
 | S-META-06 | D-12 (`docs/m1/decisions.md:23`); `SPEC.md:383` (FR-SDK-1, M6) | D-4 | Modul dashboard di luar registry Rust |
 | S-META-07 | D-12 (`docs/m1/decisions.md:23`); `SPEC.md:383` | D-4 | `form_grid_templates` di luar registry Rust |
 | S-META-08 | `SPEC.md:389-390` (FR-CLI-2/3, M6) | D-4 (`DoesNotExistError`, bukan 501) | Hanya saat install/migrate. *Status gel. 3 (S14): kolom "Dihapus di" diperbaiki ke M6 `SPEC.md:389-390`* |
-| S-META-09 | — (tepi FR-META, M1/M2) | D-4 | Teks Date/Datetime/Time non-ISO (`dateutil`). **Dinilai di rencana M4** bersama S-QUERY-05 dan S-DOC-15. *Status gel. 3 (S14): pengecualian biaya bernama (U4b, keluarga `dateutil` dan bagian `sqlparse.format`), usulan M4 menunggu Gate 2* |
+| S-META-09 | — (tepi FR-META, M1/M2) | D-4 | Teks Date/Datetime/Time non-ISO (`dateutil`). **Dinilai di rencana M4** bersama S-QUERY-05 dan S-DOC-15. *Status gel. 3 (S14): pengecualian biaya bernama (U4b, keluarga `dateutil` dan bagian `sqlparse.format`), usulan M4, disetujui Gate 2 (13 Des 2026)* |
 | S-QUERY-03 | M4: `SPEC.md:352` (FR-DESK-4); virtual: `SPEC.md:83` (M7) | D-4 | **Pecah di batas M4** |
 | S-QUERY-04 | `SPEC.md:83` (virtual, M7) | D-4 | Snapshot tanpa DocType virtual yang dibaca alur M2 |
-| S-QUERY-05 | — (tepi FR-DB-3, M2 `SPEC.md:285`) | D-4 | `between` non-ISO (`dateutil`). **Dinilai di rencana M4** bersama S-DOC-15. *Status gel. 3 (S14): pengecualian biaya bernama (U4b, keluarga `dateutil`), usulan M4 menunggu Gate 2* |
+| S-QUERY-05 | — (tepi FR-DB-3, M2 `SPEC.md:285`) | D-4 | `between` non-ISO (`dateutil`). **Dinilai di rencana M4** bersama S-DOC-15. *Status gel. 3 (S14): pengecualian biaya bernama (U4b, keluarga `dateutil`), usulan M4, disetujui Gate 2 (13 Des 2026)* |
 | S-QUERY-06 | D-12 (`docs/m1/decisions.md:23`) | D-4 (`KeyError` seperti upstream tanpa hook, bukan 501) | Manifest frappe/fixture tanpa `filters_config` |
 | S-QUERY-07 | `SPEC.md:460` (NFR-1: SQL tidak dirangkai dari input) | D-4 | Jangkar permanen; kandidat DEV saat dinilai. *Status gel. 3 (S14): `Permanen (SPEC.md:460)` (NFR-1, E-21)* |
-| S-QUERY-08 | bagian (2): `SPEC.md:460` (NFR-1); bagian (1): — | D-4 | Bagian (1) (`doctype` dict di filter) **dinilai di rencana M4**. *Status gel. 3 (S14): bagian (2) `Permanen (SPEC.md:460)` (E-21); bagian (1) pengecualian biaya bernama (U4b), usulan M4 menunggu Gate 2* |
+| S-QUERY-08 | bagian (2): `SPEC.md:460` (NFR-1); bagian (1): — | D-4 | Bagian (1) (`doctype` dict di filter) **dinilai di rencana M4**. *Status gel. 3 (S14): bagian (2) `Permanen (SPEC.md:460)` (E-21); bagian (1) pengecualian biaya bernama (U4b), usulan M4, disetujui Gate 2 (13 Des 2026)* |
 | S-AUTH-03 | `SPEC.md:330` (FR-AUTH-7, M5) | diam | `LoginAttemptTracker` tidak pernah mengunci (risiko keamanan diterima sampai M5) |
 | S-AUTH-09 | `SPEC.md:45` (Q1, `safe_eval` kondisi Notification); `SPEC.md:412` (Email Queue, M6) | D-4 | Notification aktif untuk User → login D-4. Teks guard lama ("`tabNotification` kosong") salah: snapshot punya 2 Notification nonaktif (Error Log, Integration Request); baris ditulis ulang S16 (`e641409`) |
 | S-AUTH-10 | `SPEC.md:369` (FR-JOB-3, M5) | diam | Sesi kedaluwarsa dihapus saat dipakai lagi; `setup_boot_cache` tidak dibangun |
@@ -265,26 +270,27 @@ bernama" (sinkron dua arah dengan tabel ini, `stub_registry` aturan 7). Tiga bar
 tepi FR yang SPEC tempatkan di M3 (bukan penempatan SPEC) dan dilaporkan di bagian "Beda dari SPEC" laporan M3. Sisanya
 usulan rencana M4 (U4b, `docs/m4/decisions.md`), dicatat S14 di gelombang 3. **User memutuskan di Gate 2** apakah
 masing-masing diterima sebagai pengecualian atau harus di-port; baris yang ditolak di-port (perkiraan biaya di
-`docs/m4/plan.md` U4b). Untuk baris yang hanya sebagian menjadi pengecualian, kolom "Isi" menyebut bagiannya; bagian
+`docs/m4/plan.md` U4b). **Keputusan Gate 2 (13 Desember 2026): ke-13 baris disetujui user** (`docs/m4/report.md`
+bagian 14); pengecualian baru sesudah Gate 2 butuh keputusan user tersendiri. Untuk baris yang hanya sebagian menjadi pengecualian, kolom "Isi" menyebut bagiannya; bagian
 lain baris itu tetap berjangkar SPEC.
 
 Satu ID per baris (pengurai `stub_registry`: sel pertama harus satu ID stub).
 
 | ID | Isi | Alasan biaya | Status |
 | --- | --- | --- | --- |
-| S-DOC-13 | Fieldtype Phone terisi (`phonenumbers`) | Butuh metadata libphonenumber; tidak ada DocType inti frappe yang memakai Phone | Usulan M3, menunggu Gate 2 |
-| S-DOC-15 | Teks tanggal/waktu non-ISO (`dateutil.parser.parse`) dan timedelta di jalur tulis | Port parser `dateutil` beserta kuirk "hari ini"; Desk dan klien API mengirim ISO | Usulan M3, menunggu Gate 2 |
-| S-DOC-20 | Angka di luar i64 untuk Int/Check/Long Int dan JSON | Butuh aritmetika bilangan besar ala `int` Python di seluruh pipa nilai | Usulan M3, menunggu Gate 2 |
-| S-META-09 | Keluarga `dateutil` (Property Setter dan nilai Single `Date`/`Datetime`/`Time` non-ISO, kondisi Document Naming Rule atas Time) dan bagian `sqlparse.format` (nama field kondisi Document Naming Rule) | `dateutil` ±1.500–2.500 baris bersama S-QUERY-05 dan S-DOC-15; `sqlparse` butuh tokenizer SQL Python | Usulan M4 (U4b), menunggu Gate 2 |
-| S-QUERY-05 | Keluarga `dateutil`: teks `between` non-ISO | Satu port `dateutil` dengan S-META-09 dan S-DOC-15; Desk dan klien API mengirim ISO | Usulan M4 (U4b), menunggu Gate 2 |
-| S-QUERY-08 | Bagian (1): `doctype` dict di filter empat elemen (bagian (2) `Permanen (SPEC.md:460)`) | Masukan eksotis yang upstream sendiri jawab dengan `TypeError`/1054 sesudah query `tabDocType` ber-filter dict | Usulan M4 (U4b), menunggu Gate 2 |
-| S-WWW-09 | Pola Website Route Redirect bergaya regex Python di luar crate `regex` | ±200 baris dan dependency baru `fancy-regex`; semantik `$`/`re.match` tetap berbeda; modul website non-goal (`SPEC.md:74`) | Usulan M4 (U4b), menunggu Gate 2 |
-| S-HTTP-13 | Bagian `monitor`, `enable_frappe_logger`, `read_from_replica` truthy di config (dijawab D-4 sejak S14; `rate_limit` berjangkar M5 `SPEC.md:330`, CORS di-port) | Log transaksi `monitor.json.log`, logger `frappe.web`, dan koneksi replika ±150 baris tanpa efek HTTP selain `X-Frappe-Request-Id`; config oracle tanpa key itu | Usulan M4 (U4b), menunggu Gate 2 |
-| S-HTTP-19 | Server MCP `/api/v2/mcp` (`frappe/mcp`, `enable_mcp`) | Tidak disebut SPEC (E-5, keputusan user M2 U4); protokol MCP belum diukur | Usulan M4 (U4b), menunggu Gate 2 |
-| S-HTTP-21 | Bagian (c): `frappe.get_doc` dengan `name` bukan str/int/None (jangkar FR-API-1 M3 `SPEC.md:336` bukan jangkar sah E-15); bagian lain berjangkar M5–M7 | ±50 baris peniruan `TypeError`/kunci dict Python | Usulan M4 (U4b), menunggu Gate 2; teks baris diterapkan G3 dari handoff S14 (baris multi-pemilik) |
-| S-DESK-03 | Bagian (1): ekspor Excel `export_query` dan `export_in_background` (bagian (2), masukan CSV eksotis, berjangkar M7 hardening `SPEC.md:577`, K-G3-2) | Penulis XLSX ±800 baris | Usulan M4 (U4b), menunggu Gate 2; baris dibuat S9, dipersempit G3-fix (K-G3-2) |
-| S-DESK-06 | Daftar ≥ 64 item bertipe campuran (timsort `merge_at` CPython) | ±400 baris peniruan urutan timsort untuk perbandingan lintas tipe | Usulan M4 (U4b), menunggu Gate 2; baris dibuat S9 |
-| S-BOOT-29 | Integrasi vendor Frappe Cloud/Pulse ber-config (dari pemecahan S-BOOT-22) | ±300 baris integrasi vendor; config oracle tanpa key itu | Usulan M4 (U4b), menunggu Gate 2 |
+| S-DOC-13 | Fieldtype Phone terisi (`phonenumbers`) | Butuh metadata libphonenumber; tidak ada DocType inti frappe yang memakai Phone | Usulan M3, disetujui Gate 2 (13 Des 2026) |
+| S-DOC-15 | Teks tanggal/waktu non-ISO (`dateutil.parser.parse`) dan timedelta di jalur tulis | Port parser `dateutil` beserta kuirk "hari ini"; Desk dan klien API mengirim ISO | Usulan M3, disetujui Gate 2 (13 Des 2026) |
+| S-DOC-20 | Angka di luar i64 untuk Int/Check/Long Int dan JSON | Butuh aritmetika bilangan besar ala `int` Python di seluruh pipa nilai | Usulan M3, disetujui Gate 2 (13 Des 2026) |
+| S-META-09 | Keluarga `dateutil` (Property Setter dan nilai Single `Date`/`Datetime`/`Time` non-ISO, kondisi Document Naming Rule atas Time) dan bagian `sqlparse.format` (nama field kondisi Document Naming Rule) | `dateutil` ±1.500–2.500 baris bersama S-QUERY-05 dan S-DOC-15; `sqlparse` butuh tokenizer SQL Python | Usulan M4 (U4b), disetujui Gate 2 (13 Des 2026) |
+| S-QUERY-05 | Keluarga `dateutil`: teks `between` non-ISO | Satu port `dateutil` dengan S-META-09 dan S-DOC-15; Desk dan klien API mengirim ISO | Usulan M4 (U4b), disetujui Gate 2 (13 Des 2026) |
+| S-QUERY-08 | Bagian (1): `doctype` dict di filter empat elemen (bagian (2) `Permanen (SPEC.md:460)`) | Masukan eksotis yang upstream sendiri jawab dengan `TypeError`/1054 sesudah query `tabDocType` ber-filter dict | Usulan M4 (U4b), disetujui Gate 2 (13 Des 2026) |
+| S-WWW-09 | Pola Website Route Redirect bergaya regex Python di luar crate `regex` | ±200 baris dan dependency baru `fancy-regex`; semantik `$`/`re.match` tetap berbeda; modul website non-goal (`SPEC.md:74`) | Usulan M4 (U4b), disetujui Gate 2 (13 Des 2026) |
+| S-HTTP-13 | Bagian `monitor`, `enable_frappe_logger`, `read_from_replica` truthy di config (dijawab D-4 sejak S14; `rate_limit` berjangkar M5 `SPEC.md:330`, CORS di-port) | Log transaksi `monitor.json.log`, logger `frappe.web`, dan koneksi replika ±150 baris tanpa efek HTTP selain `X-Frappe-Request-Id`; config oracle tanpa key itu | Usulan M4 (U4b), disetujui Gate 2 (13 Des 2026) |
+| S-HTTP-19 | Server MCP `/api/v2/mcp` (`frappe/mcp`, `enable_mcp`) | Tidak disebut SPEC (E-5, keputusan user M2 U4); protokol MCP belum diukur | Usulan M4 (U4b), disetujui Gate 2 (13 Des 2026) |
+| S-HTTP-21 | Bagian (c): `frappe.get_doc` dengan `name` bukan str/int/None (jangkar FR-API-1 M3 `SPEC.md:336` bukan jangkar sah E-15); bagian lain berjangkar M5–M7 | ±50 baris peniruan `TypeError`/kunci dict Python | Usulan M4 (U4b), disetujui Gate 2 (13 Des 2026); teks baris diterapkan G3 dari handoff S14 (baris multi-pemilik) |
+| S-DESK-03 | Bagian (1): ekspor Excel `export_query` dan `export_in_background` (bagian (2), masukan CSV eksotis, berjangkar M7 hardening `SPEC.md:577`, K-G3-2) | Penulis XLSX ±800 baris | Usulan M4 (U4b), disetujui Gate 2 (13 Des 2026); baris dibuat S9, dipersempit G3-fix (K-G3-2) |
+| S-DESK-06 | Daftar ≥ 64 item bertipe campuran (timsort `merge_at` CPython) | ±400 baris peniruan urutan timsort untuk perbandingan lintas tipe | Usulan M4 (U4b), disetujui Gate 2 (13 Des 2026); baris dibuat S9 |
+| S-BOOT-29 | Integrasi vendor Frappe Cloud/Pulse ber-config (dari pemecahan S-BOOT-22) | ±300 baris integrasi vendor; config oracle tanpa key itu | Usulan M4 (U4b), disetujui Gate 2 (13 Des 2026) |
 
 U4a (S-WWW-02 footer/web block dan S-WWW-04 top bar) tidak menjadi pengecualian: keputusan U4a memindahkan keduanya ke
 port oleh S14 di gelombang 3.
