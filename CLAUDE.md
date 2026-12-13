@@ -5,26 +5,35 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
 
 ## Status
 
-- **M4** (Desk untuk user biasa, Gate 2): semua tahap dan gerbang G1–G4 selesai; status **menunggu keputusan Gate 2**
-  (laporan [docs/m4/report.md](docs/m4/report.md); status acceptance 3 "lulus bersyarat E-15, E-21, dan U4a/U4b",
-  K-G4-5).
+- **M5** (kustomisasi dan kolaborasi, `SPEC.md:552-562`) dimulai 13 Desember 2026 sesudah Gate 2: riset paralel di
+  `docs/m5/`, rencana `docs/m5/plan.md` menyusul. Sampai M5 site tetap dibuat oracle (`bench new-site`, `SPEC.md:133`);
+  Q1–Q5 tetap default. Pekerjaan M5 yang sudah diputuskan Gate 2: DEV-46 di awal M5 (fail-safe `delete_items` untuk
+  item yang bukan str), port `active_sessions`/My Settings (K-G2-8), dan optimasi CI dengan anggaran 45 menit (revisi
+  M4-D3).
+- **M4** (Desk untuk user biasa, Gate 2) selesai 13 Desember 2026: tiga run `KARAT_MILESTONE=M4 scripts/ci.sh full`
+  berturut-turut untuk HEAD kode akhir `ede91dd` lulus (`20261213T062100Z`, `20261213T070415Z`, `20261213T074624Z`),
+  commit stempel `9f123c9`, `scripts/ci.sh rust` untuk commit stempel lulus (`20261213T082820Z`). Laporan
+  [docs/m4/report.md](docs/m4/report.md); acceptance 3 **lulus**. **Gate 2 diputuskan user 13 Desember 2026: lanjut ke
+  M5** (laporan bagian 14): U1–U7 dikonfirmasi; errata E-14..E-21 diterima, termasuk E-20 (NFR-2); 13 pengecualian
+  biaya bernama disetujui; U4a dikonfirmasi; risiko realtime U6 diterima; `delete_items` item `true` tidak ditiru lagi
+  (DEV-46, awal M5); anggaran CI 45 menit ditambah tugas optimasi CI di M5; review G4 A-2 tidak diperluas; ADR 0006
+  diterima. Push `main` `9f123c9` ke remote dilakukan orchestrator 13 Desember 2026 (hook `pre-push` lulus).
   - CI: gerbang bawaan `scripts/ci.sh` kini M4 (S18, H8): aturan registri 7–9, H5 (`GAGAL D4-LOG`), H9 kedua proses
     (8021 dan 8023), dan semua spec termasuk `@M4` bergerbang; tahap `rust` menjalankan `scripts/check-m4-docs.sh`.
     Gladi resik G4 `KARAT_MILESTONE=M4 scripts/ci.sh full` lulus untuk `65affbf` (`20261212T195456Z`, 41,5 menit;
-    K-G4-2 menerima > 35 menit tanpa memotong suite). Tiga run penutupan berturut-turut (K31) untuk HEAD kode akhir
+    K-G4-2 menerima > 35 menit tanpa memotong suite; anggaran sejak Gate 2: 45 menit). Tiga run penutupan berturut-turut (K31) untuk HEAD kode akhir
     `ede91dd` lulus (`20261213T062100Z`, `20261213T070415Z`, `20261213T074624Z`); commit stempel sesudahnya hanya
     menyentuh `docs/`, `CHANGELOG.md`, dan `CLAUDE.md`, lalu `scripts/ci.sh rust` untuk HEAD akhir (M4-D23 c,
     `target/ci/history.tsv`).
   - Fixture v4 (U1, snapshot sejak G1, rincian di bawah); Karat proses kedua untuk E2E dua proses di port 8023
     (`KARAT_URL_B`, `scripts/e2e-karat.sh`).
-  - Keputusan [docs/m4/decisions.md](docs/m4/decisions.md) (M4-D1..D24, K-G1..K-G4); kontrak
+  - Keputusan [docs/m4/decisions.md](docs/m4/decisions.md) (M4-D1..D24, K-G1..K-G4, bagian "Keputusan Gate 2"); kontrak
     [docs/m4/interfaces.md](docs/m4/interfaces.md); rencana [docs/m4/plan.md](docs/m4/plan.md); serah terima
     `docs/m4/handoff-*.md`; review `docs/m4/review-g1..g4.md`; ringkasan FR `CHANGELOG.md` bagian M4.
-  - Menunggu user (laporan Gate 2 bagian 11): konfirmasi U1–U7 (diputuskan ORCH atas delegasi, K-G4-5); E-14, E-15,
-    E-16..E-19, E-21, dan E-20 (usulan NFR-2, K-G4-3); 13 pengecualian biaya bernama (S-DOC-13/15/20 dan 10 usulan
-    U4b); U4a; risiko realtime U6; `active_sessions`/My Settings (K-G2-8); laporan GHSA DEV-25, DEV-42, DEV-45 (dan
-    kandidat `delete_items` item `true`, ditiru Karat); waktu CI 41,5 menit (K-G4-2); push ke remote; tindakan manual
-    pembersihan (K-G4-6).
+  - Masih terbuka sesudah Gate 2 (laporan bagian 14): pengiriman laporan GHSA ke Frappe oleh user (DEV-25, DEV-42,
+    DEV-45, dan bug `delete_items` item `true`/DEV-46; draf disiapkan orchestrator di luar repo); visibilitas repo
+    GitHub (terbaca publik, padahal default Q4 repo privat; tidak ada push berikutnya sampai user mengonfirmasi);
+    tindakan manual pembersihan (K-G4-6, laporan bagian 12); Q2 (pilot) dengan default SPEC (`SPEC.md:705`).
   - Kerja paralel M4 (M4-D5): port tahap `183NN` (proses kedua `184NN`), gerbang `185N0`, reviewer `186NN`, DB
     `karat_m4sNN`/`karat_m4gN`/`karat_m4rNN`, `KARAT_DB_MAX_CONNECTIONS=4`; commit hanya lewat `scripts/commit-own.sh`
     dengan kepemilikan `docs/m4/owners.tsv` (bawaan skrip sejak bootstrap M4). Oracle hidup: hanya baca atau dokumen
@@ -42,9 +51,11 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
   ([docs/gate1.md](docs/gate1.md) bagian 12). M0 selesai 7 Desember 2026.
 - Stub: [docs/stubs.md](docs/stubs.md) (67 baris: kelas D-4 57, diam 6, D-4+diam 4; M4 menghapus 28 baris dan menambah
   13; tidak ada yang ber-"Dihapus di" M4 atau lebih awal, diperiksa `KARAT_STUB_GATE=M4 cargo test -p karat-cli --test
-  stub_registry` dengan aturan 7–9 tegas; 13 pengecualian biaya bernama di ADR 0003, menunggu Gate 2; aturan E-15/E-21).
+  stub_registry` dengan aturan 7–9 tegas; 13 pengecualian biaya bernama di ADR 0003, disetujui Gate 2 13 Des 2026;
+  aturan E-15/E-21).
   Deviasi: [docs/deviations.md](docs/deviations.md) (DEV-1..45; DEV-26 tidak dipakai, DEV-38 cadangan U6 yang tidak
-  dipakai). Errata SPEC: [docs/spec-errata.md](docs/spec-errata.md) (E-1..E-21; E-16..E-21 usulan, menunggu Gate 2).
+  dipakai). Errata SPEC: [docs/spec-errata.md](docs/spec-errata.md) (E-1..E-21; E-14..E-21 diterima user di Gate 2,
+  E-1..E-13 menunggu user).
 - Keputusan dan kontrak M1: [docs/m1/decisions.md](docs/m1/decisions.md). Catatan riset per area: `docs/m1/*.md`,
   `docs/m2/*.md`, `docs/m3/*.md`, `docs/m4/*.md`.
 - Upstream dipatok: lihat [UPSTREAM.md](UPSTREAM.md). Source ada di `reference/frappe` (read-only, di-gitignore).
@@ -60,7 +71,7 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
 | `make serve` | `karat serve` di 127.0.0.1:8021 |
 | `KARAT_DB_MAX_CONNECTIONS=N karat serve` (atau `--db-max-connections N`) | Ukuran pool DB per site (bawaan 16, nol/bukan angka ditolak saat start). Harness difftest mengisinya dengan `workers × threads` gunicorn oracle (8, K18) |
 | `KARAT_STUB_GATE=M<n> cargo test -p karat-cli --test stub_registry` | Gerbang registri stub (E-15): gagal bila ada baris `docs/stubs.md` yang "Dihapus di"-nya memuat milestone ≤ n; sejak n ≥ 4 aturan 7–9 (jangkar atau pengecualian biaya bernama, kelas guard, tanpa "dinilai") tegas (di bawahnya hanya dicetak dengan `KARAT_STUB_REPORT=1`) |
-| `scripts/check-m4-docs.sh [--final] [--self-test]` | Pemeriksa dokumen penutupan M4 (M4-D23 b): bagian wajib dan status acceptance 3 `docs/m4/report.md`, angka registri, putusan `docs/bench.md`, errata, `CLAUDE.md`, isian "diisi S18b" menurut baris `Status dokumen` (draf, pra-stempel, final) |
+| `scripts/check-m4-docs.sh [--final] [--self-test]` | Pemeriksa dokumen penutupan M4 (M4-D23 b): bagian wajib dan status acceptance 3 `docs/m4/report.md`, angka registri, putusan `docs/bench.md`, errata, `CLAUDE.md`, isian "diisi S18b" menurut baris `Status dokumen` (draf, pra-stempel, final), dan keputusan Gate 2 (bagian 14 laporan, sel bagian 11, errata, ADR 0003, `CLAUDE.md`) |
 | `scripts/bench.sh` / `make bench ARGS="--points all"` | Bench NFR-2 oracle vs Karat release (`docs/bench.md`; `oha` terpatok di `target/tools/oha`, binary release di `/mnt/01DBBA1D2B3C1F60/karat-release`, penjaga beban; `--dry-run`) |
 | `make karat-env` | Siapkan `var/`: aset, source app, DB `karat_dev` dari snapshot, config site `karat.localhost` |
 | `make oracle-up` | Build image + jalankan oracle di http://oracle.localhost:8020 (Administrator/admin). Idempoten |

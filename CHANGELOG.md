@@ -12,14 +12,15 @@
 - Oracle hidup (`make oracle-up`, idempoten), `fixtures/snapshot.sql.gz`, `docs/desk-contract.md`
   dari HAR (208 request, 18 endpoint backend, socket.io). Slice Desk M1 lulus terhadap oracle.
 
-### M4 (Desk untuk user biasa; menunggu keputusan Gate 2)
+### M4 (Desk untuk user biasa; selesai 13 Des 2026, Gate 2 diputuskan lanjut ke M5)
 
 Semua tahap rencana (S1–S17) dan gerbang G1–G4 selesai; penutupan S18 (S18a dokumen dan CI, S18b bench resmi dan tiga
 run CI). Gerbang CI bawaan kini M4 (`scripts/ci.sh`: aturan registri 7–9, H5 `GAGAL D4-LOG`, H9 dua proses, semua spec
 termasuk `@M4` bergerbang; `scripts/check-m4-docs.sh` di tahap `rust`). Gladi resik `KARAT_MILESTONE=M4 scripts/ci.sh
 full` lulus untuk `65affbf` (`20261212T195456Z`, 41,5 menit); tiga run penutupan untuk HEAD kode akhir:
 HEAD kode akhir `ede91dd`, `20261213T062100Z`, `20261213T070415Z`, `20261213T074624Z` (`target/ci/history.tsv`). Laporan penutupan dan Gate 2:
-`docs/m4/report.md` (status acceptance 3 "lulus bersyarat E-15, E-21, dan U4a/U4b", K-G4-5). Keputusan dan kontrak:
+`docs/m4/report.md` (status acceptance 3 "lulus" sesudah keputusan user di Gate 2 13 Des 2026, bagian 14; sebelumnya
+"lulus bersyarat E-15, E-21, dan U4a/U4b", K-G4-5). Keputusan dan kontrak:
 [docs/m4/decisions.md](docs/m4/decisions.md), [docs/m4/interfaces.md](docs/m4/interfaces.md). Rentang commit M4:
 `git log 2db826c..HEAD` (rencana diterima di `988e013`). Kolom "Commit" berisi contoh; daftar lengkap
 `git log 988e013..HEAD --grep <FR>`.
@@ -42,9 +43,9 @@ HEAD kode akhir `ede91dd`, `20261213T062100Z`, `20261213T070415Z`, `20261213T074
 Stub M4: 28 baris dihapus (S-BOOT-01..13, S-BOOT-22, S-BOOT-26, S-DESK-01, S-DOC-09, S-HTTP-03, S-HTTP-04, S-HTTP-08,
 S-HTTP-20, S-MISC-02, S-RT-01, S-RT-02, S-WWW-01, S-WWW-04, S-WWW-07, S-WWW-10), 13 baris baru (S-AUTH-15, S-BOOT-27..30,
 S-DESK-02..07, S-HTTP-23, S-WWW-12); registri 67 baris tanpa token ≤ M4, setiap baris berjangkar, permanen E-21, atau
-pengecualian biaya bernama (13, menunggu Gate 2), dengan kolom "Kelas" (D-4 57, diam 6, D-4+diam 4). Deviasi baru:
+pengecualian biaya bernama (13, disetujui Gate 2), dengan kolom "Kelas" (D-4 57, diam 6, D-4+diam 4). Deviasi baru:
 DEV-31..37 dan DEV-39..45 (DEV-38 cadangan U6 tidak dipakai); diperluas: DEV-13, DEV-29, DEV-35, DEV-36. Errata baru:
-E-16..E-19 dan E-21 (usulan U2), E-20 (usulan NFR-2, K-G4-3).
+E-16..E-19 dan E-21 (usulan U2), E-20 (usulan NFR-2, K-G4-3); E-14..E-21 diterima user di Gate 2 (13 Des 2026).
 
 Infrastruktur dan alat uji M4:
 - Fixture v4 (U1): 21 DocType bernama hash, workspace/sidebar/dock/dashboard KT, berkas site `fixtures/files.tar`,
