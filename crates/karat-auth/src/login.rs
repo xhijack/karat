@@ -8,7 +8,7 @@
 
 use crate::session::{self, Session};
 use crate::user::{self, Password, UserInfo};
-use crate::{csrf, feed, home, hooks, lang};
+use crate::{csrf, feed, home, hooks, lang, tracker};
 use karat_core::cookies::SetCookie;
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, GUEST, Value};
 use karat_http::{Args, Atom, MethodResult, MethodSpec, Param, ParamType, Registry};
@@ -245,17 +245,33 @@ async fn authenticate(
         Json::String(s) => Password::Text(s),
         other => Password::Other(crate::util::py_type_name(other)),
     };
-    // STUB S-AUTH-03: LoginAttemptTracker (per IP dan per user) tidak dihitung dan tidak pernah mengunci.
-    match user::find_by_credentials(ctx, usr_text, password).await? {
-        None => Err(fail(ctx, "Invalid login credentials", &usr).await),
-        Some(c) if !c.is_authenticated => {
-            Err(fail(ctx, "Invalid login credentials", &Json::String(c.name)).await)
-        }
-        Some(c) if !(c.name == "Administrator" || c.enabled) => {
-            Err(fail(ctx, "User disabled or missing", &Json::String(c.name)).await)
-        }
-        Some(c) => Ok(c.name),
+    // FR-AUTH-7 (`docs/m5/auth.md` 2.6): password diverifikasi lebih dulu (`find_by_credentials`), lalu tracker IP
+    // request (bisa melempar `SecurityException` walau password benar), tracker user sesudah user ditemukan (juga
+    // untuk user nonaktif). Incomplete dan password terlalu panjang di atas tidak menyentuh tracker.
+    let found = user::find_by_credentials(ctx, usr_text, password).await?;
+    let request_ip = ctx.request_ip.clone();
+    let ip_tracker = tracker::get_login_attempt_tracker(ctx, request_ip.as_deref(), true).await?;
+    let Some(c) = found else {
+        ip_tracker.add_failure_attempt(ctx).await?;
+        return Err(fail(ctx, "Invalid login credentials", &usr).await);
+    };
+    let user_tracker = tracker::get_login_attempt_tracker(ctx, Some(&c.name), true).await?;
+    if !c.is_authenticated {
+        user_tracker.add_failure_attempt(ctx).await?;
+        ip_tracker.add_failure_attempt(ctx).await?;
+        return Err(fail(ctx, "Invalid login credentials", &Json::String(c.name)).await);
     }
+    if !(c.name == "Administrator" || c.enabled) {
+        user_tracker.add_failure_attempt(ctx).await?;
+        ip_tracker.add_failure_attempt(ctx).await?;
+        return Err(fail(ctx, "User disabled or missing", &Json::String(c.name)).await);
+    }
+    // `if not should_run_2fa(user.name): user_tracker.add_success_attempt()`; tracker IP selalu direset.
+    if !should_run_2fa(ctx, &c.name).await? {
+        user_tracker.add_success_attempt(ctx).await?;
+    }
+    ip_tracker.add_success_attempt(ctx).await?;
+    Ok(c.name)
 }
 
 /// `LoginManager.fail(message, user)`: `response.message`, Activity Log `Failed` (user kosong = `"Unknown User"`,

@@ -25,6 +25,7 @@ pub mod layer;
 pub mod login;
 pub mod password;
 pub mod session;
+pub mod tracker;
 pub mod user;
 mod util;
 
