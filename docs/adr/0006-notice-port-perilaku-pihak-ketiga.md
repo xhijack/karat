@@ -10,9 +10,13 @@ Pelaksanaan (ORCH, 13 Des 2026): `THIRD_PARTY_NOTICES.md` mendapat bagian Beauti
 beserta notice MIT PDFsharp yang dimuat pypdf untuk `LzwCodec.decode`), sesuai butir keputusan Gate 2 "notice
 bs4/CPython/pypdf". Teks lisensi disalin verbatim dari berkas yang terpasang di container backend oracle (baca saja):
 `beautifulsoup4-4.13.5.dist-info/licenses/LICENSE`, `/usr/local/lib/python3.14/LICENSE.txt`,
-`pypdf-6.21.4.dist-info/licenses/LICENSE`, dan komentar `pypdf/_codecs/_codecs.py`. werkzeug 3.1.9 (BSD-3-Clause,
-`werkzeug.urls` di `crates/karat-desk/src/www/urlparse.rs`) termasuk cakupan opsi B di bawah tetapi tidak disebut di
-butir keputusan Gate 2, jadi bagiannya belum ditambahkan; penambahannya menunggu keputusan ORCH.
+`pypdf-6.21.4.dist-info/licenses/LICENSE`, dan komentar `pypdf/_codecs/_codecs.py`. Lanjutan pencatatan Gate 2
+(ORCH, 13 Des 2026): bagian Werkzeug 3.1.9 (BSD-3-Clause) ikut ditambahkan karena werkzeug disebut opsi B yang
+diterima; selain `werkzeug.urls` (`crates/karat-desk/src/www/urlparse.rs`) bagian itu mencakup port `exceptions`,
+parser multipart, helper `werkzeug.http`/`werkzeug.utils`, dan pencocok rule `/api`, dengan teks dari
+`werkzeug-3.1.9.dist-info/licenses/LICENSE.txt` (dibandingkan byte demi byte). Pustaka lain yang perilakunya juga
+ditiru tetapi tidak disebut ADR ini (antara lain gunicorn, nginx, MarkupSafe, PyPika) belum diinventarisasi; perluasan
+cakupan opsi B ke pustaka itu butir terbuka M5 (keputusan ORCH/user).
 
 ## Konteks
 
