@@ -97,6 +97,14 @@ test("dua proses: list_update, doc_update, doc_viewers satu proses, lampiran", {
     await pageA.goto(`/desk/${SLUG}`);
     await waitSocket(pageA);
     await framesA.waitFor("doctype_subscribe", { dir: "out", where: (f) => f.args[0] === DT });
+    // `doctype_subscribe` dikirim `ListView.setup_events` -> `setup_realtime_updates` sebelum muatan list pertama
+    // (`BaseList.refresh`, `frappe.desk.reportview.get`) selesai. Bila muatan pertama itu dimulai sebelum insert B
+    // ter-commit tetapi jawabannya tiba sesudah `process_document_refreshes` (debounce 2 dtk) merender baris baru,
+    // `prepare_data` (`start === 0`) mengganti `this.data` dan baris baru hilang (`frappe/public/js/frappe/list/
+    // list_view.js`, `base_list.js`). Flake run penutupan S18b `20261213T005408Z` (`e2e-oracle`, oracle dingin sesudah
+    // pemulihan, paralel dengan tahap `rust`): `list_update` diterima, baris tidak pernah tampil. Insert baru dikirim
+    // sesudah muatan pertama dirender, seperti `desk-realtime.spec.ts`.
+    await expect(pageA.locator(".list-row-container, .no-result").first()).toBeVisible({ timeout: 15_000 });
     const title = `e2e-${uniq}-list`;
     const res = await apiB.call("frappe.client.insert", { doc: { doctype: DT, title } });
     expect(res.status()).toBe(200);
