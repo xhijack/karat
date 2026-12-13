@@ -4,3 +4,4 @@
 karat_fixtures.patches.seed_v2
 karat_fixtures.patches.seed_v3
 karat_fixtures.patches.seed_v4
+karat_fixtures.patches.seed_v5

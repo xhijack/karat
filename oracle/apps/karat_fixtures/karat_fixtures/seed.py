@@ -1,10 +1,10 @@
 """Fixture v2: data uji M2 (docs/m2/plan.md M2-D13, docs/m2/infra.md 5.3, perm.md 7.7, auth.md 5.4).
 Fixture v3: data uji M3 (docs/m3/plan.md M3-D16), fungsi `seed_v3`.
-Fixture v4: data uji M4 (docs/m4/plan.md tahap S2, U1), fungsi `seed_v4` di bagian akhir.
+Fixture v4: data uji M4 (docs/m4/plan.md tahap S2, U1), fungsi `seed_v4`.
+Fixture v5: data uji M5 (docs/m5/plan.md tahap S4, U1), fungsi `seed_v5` di bagian akhir.
 
 Idempoten. Dipanggil `setup.after_install` (site baru, `bench new-site`) dan patch
-`karat_fixtures.patches.seed_v2`/`seed_v3`/`seed_v4` (site lama, `bench migrate`), jadi kedua jalur memberi isi yang
-sama.
+`karat_fixtures.patches.seed_v2`..`seed_v5` (site lama, `bench migrate`), jadi kedua jalur memberi isi yang sama.
 
 Aturan:
 - `kt-simple-seed-1..3`, password user uji, dan User Permission yang sudah ada tidak disentuh. Nama baru di luar
@@ -18,6 +18,7 @@ Aturan:
 - Nama berpola tahun (`KT-SER-.YYYY.-`) ditulis eksplisit untuk 2026 beserta penghitung `tabSeries`-nya.
 """
 
+import json
 from datetime import datetime, timedelta
 
 import frappe
@@ -1692,6 +1693,636 @@ V4_CHILD_PARENTS = [
 
 def fix_v4_children():
 	for parent_doctype, where in V4_CHILD_PARENTS:
+		for df in frappe.get_meta(parent_doctype).get_table_fields():
+			frappe.db.sql(
+				f"""update `tab{df.options}` c join `tab{parent_doctype}` p on p.name = c.parent
+				set c.creation = p.creation, c.modified = p.modified
+				where c.parenttype = %s and c.parentfield = %s and ({where})""",
+				(parent_doctype, df.fieldname),
+			)
+
+
+# ===============================================================================================================
+# Fixture v5: data uji M5 (docs/m5/plan.md U1 F1-F12 dan tahap S4; acceptance.md 5.3.1, customize.md 5.4, users.md
+# 5.4, timeline.md 5.4, auth.md 5.4, jobs.md 5.4). DocType baru di modul `Karat Fixtures V5`
+# (`karat_fixtures_v5/doctype/*`, semua bernama hash, controller `pass`). Pilihan rincian dan alasannya:
+# docs/m5/handoff-s04.md bagian 1.
+#
+# Seed v1-v4 tidak disentuh: nama, isi, creation, counter tabSeries (`""` 12, `KT-` 2, `KT-SER-2026-` 3, `KTS-` 7),
+# sequence `kt_autoinc_id_seq`, dan counter DNR (`kt-rule-naming`, `kt4-dnr-*`). Tidak ada dokumen baru di DocType
+# v1-v4 kecuali KT Types `kt5-badtoken` (F7, nama Prompt). Tanpa `scheduler_events`, Email Account, perubahan System
+# Settings, Tag baru, seri, DNR, atau autoincrement baru. Semua nama seed berawalan `kt5-`, kecuali dokumen yang namanya
+# ditentukan upstream (User = email, Role = role_name, Role Profile = role_profile, Notification Settings = user,
+# Custom Field = `<dt>-<fieldname>`, Property Setter = `<dt>-<field>-<property>`, Module Def). Timestamp kelompok
+# 0-23 pada 2 Des 2026 (`ts5`), unik per dokumen induk. Baris efek samping upstream (Comment Assigned/Assignment
+# Completed/Shared/Attachment, DocShare, DefaultValue `time_zone`, Module Def) diberi nama dan timestamp tetap sesudahnya
+# (`fix_v5_side_rows`, `fix_v5_children`). Like, Version, dan Session Default ditulis langsung (bentuk sama dengan jalur
+# upstream yang disebut di masing-masing fungsi) supaya tanpa Notification Log dan sama di jalur patch maupun install.
+
+V5_MODULE = "Karat Fixtures V5"
+SYSMGR = "user_sysmgr@example.com"
+LOCKOUT = "user_lockout@example.com"
+FOLLOW = "user_follow@example.com"
+NONOTIF = "user_nonotif@example.com"
+V5_USERS = (SYSMGR, LOCKOUT, FOLLOW, NONOTIF)
+V5_API_KEYS = {SYSMGR: ("ktsysmgrkey0001", "ktsysmgrsec0001")}
+BASE5 = datetime(2026, 12, 2)
+
+# F7: token Fernet untuk teks `kt5 sandi kunci lain` dengan key LAIN (urlsafe base64 dari
+# b"karat-fixture-v5-other-fernetkey", waktu 1764633600, IV nol; dibuat sekali dengan cryptography
+# `Fernet._encrypt_from_parts`). Dekripsi dengan ENCRYPTION_KEY gagal InvalidToken
+# (utils/password.py:decrypt -> frappe.throw, auth.md 5.4 butir 2).
+BADTOKEN = (
+	"gAAAAABpLiwAAAAAAAAAAAAAAAAAAAAAABvOxqql6glKC3nYSR_dSWFpp3hY5QDzeYspJ4YmfBqnB9C2_fxGaDsvJeCNenZrFjOXW_LPvUmrX2gOgJJJ5oc="
+)
+
+
+def ts5(group: int, n: int) -> str:
+	"""Timestamp unik fixture v5: kelompok = jam pada 2 Des 2026, n = detik dan mikrodetik."""
+	return (BASE5 + timedelta(hours=group, seconds=n, microseconds=n)).strftime("%Y-%m-%d %H:%M:%S.%f")
+
+
+def seed_v5():
+	ensure_encryption_key()
+	seed_v5_roles()
+	seed_v5_users()
+	seed_v5_groups()
+	seed_v5_customize()
+	seed_v5_customized()
+	seed_v5_docs()
+	seed_v5_badtoken()
+	seed_v5_timeline()
+	seed_v5_communications()
+	fix_v5_side_rows()
+	fix_v5_children()
+	frappe.db.commit()
+	# Nama Comment/DocShare diganti lewat SQL dan meta KT Customized berubah (Custom Field, Property Setter): cache
+	# dokumen dan meta di Redis dibuang supaya boot dan getdoctype pertama membaca keadaan baru.
+	frappe.clear_cache()
+
+
+def seed_v5_roles():
+	"""F4: `KT Manager` (desk_access, tanpa user dan DocPerm) dan `KT Custom Role` (`is_custom`), users.md 5.4 butir 2."""
+	for n, (role, extra) in enumerate([("KT Manager", {}), ("KT Custom Role", {"is_custom": 1})], start=1):
+		if frappe.db.exists("Role", role):
+			continue
+		insert({"doctype": "Role", "role_name": role, "desk_access": 1, **extra}, ts5(0, n), reqd=())
+
+
+V5_USER_ROWS = [
+	# (email, first_name, roles, extra)
+	(SYSMGR, "User SysMgr", ["System Manager", ROLE], {}),
+	(LOCKOUT, "User Lockout", [ROLE], {}),
+	(
+		FOLLOW,
+		"User Follow",
+		[ROLE],
+		{
+			"document_follow_notify": 1,
+			"document_follow_frequency": "Daily",
+			"follow_created_documents": 1,
+			"follow_commented_documents": 1,
+			"follow_liked_documents": 1,
+			"follow_shared_documents": 1,
+			"follow_assigned_documents": 1,
+		},
+	),
+	(NONOTIF, "User NoNotif", [ROLE], {}),
+]
+
+
+def seed_v5_users():
+	"""F3 `user_sysmgr` (System Manager + KT User, API key), F6 `user_lockout` (KT User, tanpa API key), F9
+	`user_follow` (follow aktif) dan `user_nonotif` (Notification Settings `enabled` 0).
+
+	User.after_insert membuat Notification Settings (core/doctype/user/user.py:after_insert ->
+	create_notification_settings); semua user v5 memilikinya (timestamp tetap), supaya `/desk` pertama tidak menulis
+	(boot.py:get_notification_settings, M5-D5 h). Contact dibuat job `create_contact` sesudah commit (user.py:on_update)."""
+	for n, (email, first_name, roles, extra) in enumerate(V5_USER_ROWS, start=1):
+		when = ts5(1, n)
+		if frappe.db.exists("User", email):
+			continue
+		insert(
+			{
+				"doctype": "User",
+				"email": email,
+				"first_name": first_name,
+				"send_welcome_email": 0,
+				"new_password": PASSWORD,
+				"roles": [{"role": r} for r in roles],
+				**extra,
+			},
+			when,
+			reqd=(),
+		)
+		if frappe.db.exists("Notification Settings", email):
+			values = {"creation": when, "modified": when}
+			if email == NONOTIF:
+				# notification_settings.py:is_notifications_enabled membaca kolom ini (timeline.md 5.4 butir 4).
+				values["enabled"] = 0
+			db_set("Notification Settings", email, values)
+
+	for user, (api_key, api_secret) in V5_API_KEYS.items():
+		if frappe.db.get_value("User", user, "api_key"):
+			continue
+		# Sama dengan seed_users (v2): hasil generate_keys + Document._save_passwords tanpa efek samping on_update.
+		db_set("User", user, {"api_key": api_key, "api_secret": "*" * len(api_secret)})
+		set_encrypted_password("User", user, api_secret, "api_secret")
+
+
+def seed_v5_groups():
+	"""F11: Role Profile `KT Profile` (role KT User; role_profile.py:on_update mengantre update_all_users yang tanpa
+	user), User Group `kt5-group` (anggota user_limited dan user_follow; mention grup), dan satu baris Session Default
+	`KT Simple` di Single Session Default Settings (session_default_settings.py:get_session_default_values,
+	clear_session_defaults saat logout). Baris Session Default disisipkan langsung (Single tanpa controller) supaya
+	`tabSingles` tidak mendapat `modified` waktu pasang."""
+	if not frappe.db.exists("Role Profile", "KT Profile"):
+		insert({"doctype": "Role Profile", "role_profile": "KT Profile", "roles": [{"role": ROLE}]}, ts5(2, 1), reqd=())
+	if not frappe.db.exists("User Group", "kt5-group"):
+		insert(
+			{"doctype": "User Group", "user_group_members": [{"user": LIMITED}, {"user": FOLLOW}]},
+			ts5(2, 2),
+			name="kt5-group",
+			reqd=(),
+		)
+	if not frappe.db.exists("Session Default", "kt5-session-default-1"):
+		row = frappe.get_doc(
+			{
+				"doctype": "Session Default",
+				"parent": "Session Default Settings",
+				"parenttype": "Session Default Settings",
+				"parentfield": "session_defaults",
+				"idx": 1,
+				"ref_doctype": "KT Simple",
+			}
+		)
+		row.name = "kt5-session-default-1"
+		row.creation = row.modified = ts5(2, 3)
+		row.owner = row.modified_by = "Administrator"
+		row.db_insert()
+
+
+KT5_LONG_TEXT = (
+	"Deskripsi panjang kt5 untuk uji perubahan tipe kolom: teks ini sengaja lebih dari seratus empat puluh karakter "
+	"supaya varchar(140) menolak nilai yang sudah tersimpan di tabel."
+)
+
+
+def seed_v5_customize():
+	"""F1: KT Customize (acceptance 1; customize.md 5.4 butir 1). `kt5-cust-1` dan `-2` ber-`code` sama (unique gagal),
+	`kt5-cust-1.description` > 140 karakter (perubahan ke Data gagal "Data Too Long")."""
+	docs = [
+		(
+			"kt5-cust-1",
+			"Administrator",
+			{
+				"title": "Customize satu",
+				"code": "KT5-DUP",
+				"qty": 1,
+				"rate": 10.125,
+				"status": "Open",
+				"simple": "kt-simple-seed-1",
+				"flag": 1,
+				"posting_date": "2026-12-02",
+				"description": KT5_LONG_TEXT,
+				"rows": [{"item": "baris 1", "qty": 1}, {"item": "baris 2", "qty": 2}],
+			},
+		),
+		(
+			"kt5-cust-2",
+			LIMITED,
+			{"title": "Customize dua", "code": "KT5-DUP", "qty": 2, "status": "Closed", "rows": []},
+		),
+		(
+			"kt5-cust-3",
+			"Administrator",
+			{"title": "Customize tiga", "code": "KT5-UNIK", "qty": 0, "description": "pendek", "rows": [{"item": "baris 3"}]},
+		),
+	]
+	for n, (name, owner, values) in enumerate(docs, start=1):
+		if not frappe.db.exists("KT Customize", name):
+			insert({"doctype": "KT Customize", **values}, ts5(3, n), owner=owner, name=name)
+	db_set("KT Customize", "kt5-cust-3", {"notes": "<p>Catatan <b>kustom</b></p>"})
+
+
+# F2: kustomisasi bawaan KT Customized (customize.md 3.1: snapshot v4 tanpa kustomisasi KT). Property Setter ditulis
+# lebih dulu, lalu Custom Field (custom_field.py:CustomField.on_update -> frappe.db.updatedb), jadi tabel disinkronkan
+# terhadap meta gabungan termasuk Property Setter; schema sync Karat atas DocType ini seharusnya tanpa perubahan.
+# (field_name, property, value, property_type); field_name None = properti DocType.
+V5_PROPERTY_SETTERS = [
+	("title", "label", "Judul Kustom", "Data"),
+	("description", "hidden", "1", "Check"),
+	("category", "reqd", "1", "Check"),
+	("status", "options", "Draft\nActive\nArchived\nCustom", "Text"),
+	("status", "default", "Active", "Text"),
+	(None, "search_fields", "category,status", "Data"),
+	(None, "sort_field", "title", "Data"),
+	(None, "sort_order", "ASC", "Data"),
+	(None, "title_field", "category", "Data"),
+]
+# (dt, fieldname, label, fieldtype, extra)
+V5_CUSTOM_FIELDS = [
+	("KT Customized", "custom_note", "Note", "Data", {"insert_after": "title", "in_list_view": 1}),
+	("KT Customized", "custom_score", "Score", "Int", {"insert_after": "amount", "search_index": 1}),
+	("KT Customized", "custom_grade", "Grade", "Select", {"insert_after": "custom_score", "options": "A\nB\nC"}),
+	("KT Customized Row", "custom_row_note", "Row Note", "Data", {"insert_after": "item"}),
+]
+# Urutan dari Customize Form (customize_form.py:set_property_setter_for_field_order, JSON semua fieldname).
+V5_FIELD_ORDER = [
+	"title",
+	"custom_note",
+	"category",
+	"status",
+	"amount",
+	"custom_score",
+	"custom_grade",
+	"column_break_1",
+	"simple",
+	"description",
+	"rows",
+]
+
+
+def seed_v5_customized():
+	"""F2: Property Setter (label, hidden, reqd, options Select, default, field_order, search_fields, sort_field,
+	sort_order, title_field) dan Custom Field (Data `in_list_view`, Int `search_index`, Select, Data di child) seperti
+	hasil Customize Form (`is_system_generated` 0), lalu tiga dokumen `kt5-customized-*` bernilai kolom kustom."""
+	from frappe.custom.doctype.property_setter.property_setter import make_property_setter
+
+	n = 0
+	for field_name, prop, value, prop_type in V5_PROPERTY_SETTERS:
+		n += 1
+		name = f"KT Customized-{field_name or 'main'}-{prop}"
+		if frappe.db.exists("Property Setter", name):
+			continue
+		make_property_setter(
+			"KT Customized",
+			field_name,
+			prop,
+			value,
+			prop_type,
+			for_doctype=field_name is None,
+			is_system_generated=False,
+		)
+		db_set("Property Setter", name, {"creation": ts5(4, n), "modified": ts5(4, n)})
+
+	for dt, fieldname, label, fieldtype, extra in V5_CUSTOM_FIELDS:
+		n += 1
+		if frappe.db.exists("Custom Field", f"{dt}-{fieldname}"):
+			continue
+		insert(
+			{
+				"doctype": "Custom Field",
+				"dt": dt,
+				"fieldname": fieldname,
+				"label": label,
+				"fieldtype": fieldtype,
+				"is_system_generated": 0,
+				**extra,
+			},
+			ts5(4, n),
+			reqd=(),
+		)
+
+	n += 1
+	name = "KT Customized-main-field_order"
+	if not frappe.db.exists("Property Setter", name):
+		make_property_setter(
+			"KT Customized",
+			None,
+			"field_order",
+			json.dumps(V5_FIELD_ORDER),
+			"Data",
+			for_doctype=True,
+			is_system_generated=False,
+		)
+		db_set("Property Setter", name, {"creation": ts5(4, n), "modified": ts5(4, n)})
+	frappe.clear_cache(doctype="KT Customized")
+
+	docs = [
+		(
+			"kt5-customized-1",
+			"Administrator",
+			{
+				"title": "Customized satu",
+				"category": "Alpha",
+				"status": "Active",
+				"amount": 100.5,
+				"simple": "kt-simple-seed-1",
+				"description": "tersembunyi lewat Property Setter",
+				"custom_note": "catatan kustom 1",
+				"custom_score": 10,
+				"custom_grade": "A",
+				"rows": [{"item": "isi 1", "qty": 1, "custom_row_note": "catatan baris 1"}],
+			},
+		),
+		(
+			"kt5-customized-2",
+			LIMITED,
+			{
+				"title": "Customized dua",
+				"category": "Beta",
+				"status": "Custom",
+				"amount": 0,
+				"simple": "kt-simple-seed-2",
+				"custom_note": "catatan kustom 2",
+				"custom_score": 20,
+				"custom_grade": "B",
+				"rows": [],
+			},
+		),
+		(
+			"kt5-customized-3",
+			"Administrator",
+			{"title": "Customized tiga", "category": "Gamma", "custom_score": 0, "rows": []},
+		),
+	]
+	for k, (name, owner, values) in enumerate(docs, start=1):
+		if not frappe.db.exists("KT Customized", name):
+			insert({"doctype": "KT Customized", **values}, ts5(5, k), owner=owner, name=name)
+
+
+V5_DOCS = [
+	# (doctype, name, owner, values)
+	# F5: Role Permission Manager `isolation: reset` (users.md 5.4 butir 3); DocPerm hanya System Manager.
+	("KT Perm Target", "kt5-permtarget-1", "Administrator", {"title": "Target satu", "simple": "kt-simple-seed-1", "secret": "rahasia satu"}),
+	("KT Perm Target", "kt5-permtarget-2", "Administrator", {"title": "Target dua", "secret": "rahasia dua"}),
+	# F12: Submission Queue (`queue_in_background`), draf untuk form dan get_latest_submissions (jobs.md 5.4).
+	("KT Queued Submit", "kt5-queued-1", "Administrator", {"title": "Queued draft 1", "amount": 5}),
+]
+
+
+def seed_v5_docs():
+	for n, (doctype, name, owner, values) in enumerate(V5_DOCS, start=1):
+		if not frappe.db.exists(doctype, name):
+			insert({"doctype": doctype, **values}, ts5(6, n), owner=owner, name=name)
+
+
+def seed_v5_badtoken():
+	"""F7: KT Types `kt5-badtoken`: kolom `password` berisi `*****` dan baris `__Auth` terenkripsi key lain (BADTOKEN),
+	jadi `frappe.client.get_password` membaca jalur InvalidToken tanpa menulis (auth.md 5.4 butir 2)."""
+	name = "kt5-badtoken"
+	if not frappe.db.exists("KT Types", name):
+		insert({"doctype": "KT Types", "title": "Types bad token", "tags": []}, ts5(7, 1), name=name)
+	db_set("KT Types", name, {"password": "*****"})
+	frappe.db.sql(
+		"""insert into `__Auth` (`doctype`, `name`, `fieldname`, `password`, `encrypted`)
+		values ('KT Types', %s, 'password', %s, 1)
+		on duplicate key update `password` = values(`password`), `encrypted` = 1""",
+		(name, BADTOKEN),
+	)
+
+
+def seed_v5_timeline():
+	"""F8 (timeline.md 5.4 butir 1) di KT Timeline (bukan KT Simple: DocShare `everyone` di KT Simple akan menambah
+	dokumen di daftar dan opsi Link `user_perm`, db_query.py:build_match_conditions `shared`), ditambah F9 Document
+	Follow `user_follow` atas `kt5-timeline-1`.
+
+	`kt5-timeline-1`: Comment `Comment` HTML Quill milik user_limited, markdown milik Administrator, `published` 1; Like
+	user_limited (`_liked_by` + Comment `Like` "Liked", bentuk desk/like.py:_toggle_like dan add_comment tanpa Notification
+	Log); ToDo Open (user_limited), Closed (user_perm), Cancelled (Administrator) lewat todo.py:ToDo.validate/on_update
+	(Comment Assigned/Assignment Completed dan `_assign`); DocShare `everyone` (share.py:add_docshare, Comment Shared); dua
+	Version (version.py:Version.update_version_info atas salinan dokumen). `kt5-timeline-2` milik user_limited untuk
+	Communication (seed_v5_communications)."""
+	from frappe.share import add_docshare
+
+	docs = [
+		("kt5-timeline-1", "Administrator", {"title": "Timeline satu", "stage": "Draft"}),
+		("kt5-timeline-2", LIMITED, {"title": "Timeline dua", "stage": "Draft"}),
+	]
+	for n, (name, owner, values) in enumerate(docs, start=1):
+		if not frappe.db.exists("KT Timeline", name):
+			insert({"doctype": "KT Timeline", **values}, ts5(8, n), owner=owner, name=name)
+	db_set("KT Timeline", "kt5-timeline-1", {"description": "<p>Deskripsi <em>timeline</em> satu</p>"})
+
+	comments = [
+		(
+			"kt5-cmt-html",
+			LIMITED,
+			{
+				"comment_type": "Comment",
+				"comment_email": LIMITED,
+				"comment_by": "User Terbatas",
+				"content": '<div class="ql-editor read-mode"><p>Komentar <strong>HTML</strong> dari user_limited</p></div>',
+			},
+		),
+		(
+			"kt5-cmt-markdown",
+			"Administrator",
+			{
+				"comment_type": "Comment",
+				"comment_email": "Administrator",
+				"content": "## Judul komentar\n\nParagraf *miring* dan **tebal**.\n\n- butir satu\n- butir dua",
+			},
+		),
+		(
+			"kt5-cmt-published",
+			"Administrator",
+			{"comment_type": "Comment", "comment_email": "Administrator", "content": "Komentar terbit kt5", "published": 1},
+		),
+		("kt5-cmt-like", LIMITED, {"comment_type": "Like", "comment_email": LIMITED, "content": "Liked"}),
+	]
+	for n, (name, owner, values) in enumerate(comments, start=1):
+		if frappe.db.exists("Comment", name):
+			continue
+		insert(
+			{"doctype": "Comment", "reference_doctype": "KT Timeline", "reference_name": "kt5-timeline-1", **values},
+			ts5(9, n),
+			owner=owner,
+			name=name,
+			reqd=(),
+			keep=("content",),
+		)
+	db_set("KT Timeline", "kt5-timeline-1", {"_liked_by": json.dumps([LIMITED])})
+
+	todos = [
+		("kt5-todo-1", LIMITED, "Open", "kt5 tugas terbuka"),
+		("kt5-todo-2", PERM, "Closed", "kt5 tugas selesai"),
+		("kt5-todo-3", "Administrator", "Cancelled", "kt5 tugas batal"),
+	]
+	for n, (name, allocated_to, status, description) in enumerate(todos, start=1):
+		if frappe.db.exists("ToDo", name):
+			continue
+		insert(
+			{
+				"doctype": "ToDo",
+				"allocated_to": allocated_to,
+				"assigned_by": "Administrator",
+				"reference_type": "KT Timeline",
+				"reference_name": "kt5-timeline-1",
+				"description": description,
+				"status": "Open",
+				"priority": "Medium",
+				"date": "2026-12-31",
+			},
+			ts5(10, n),
+			name=name,
+			reqd=(),
+		)
+		if status != "Open":
+			todo = frappe.get_doc("ToDo", name)
+			todo.status = status
+			# Version ToDo ditulis saat patch tetapi tidak saat install (document.py:save_version); tidak diperlukan.
+			# Document._save menimpa flags.ignore_version dari argumennya, jadi lewat argumen.
+			todo.save(ignore_permissions=True, ignore_version=True)
+			db_set("ToDo", name, {"modified": ts5(10, 10 + n)})
+	# assign_to.py:add mengisi field `assigned_to` bila ada (F10); ToDo terbuka satu-satunya milik user_limited.
+	db_set("KT Timeline", "kt5-timeline-1", {"assigned_to": LIMITED})
+
+	if not frappe.db.exists("DocShare", {"share_doctype": "KT Timeline", "share_name": "kt5-timeline-1", "everyone": 1}):
+		add_docshare("KT Timeline", "kt5-timeline-1", None, read=1, everyone=1, flags={"ignore_share_permission": True})
+
+	versions = [
+		("kt5-version-1", "Administrator", {"stage": "Review"}),
+		("kt5-version-2", LIMITED, {"title": "Timeline satu (revisi)"}),
+	]
+	for n, (name, owner, change) in enumerate(versions, start=1):
+		when = ts5(11, n)
+		if not frappe.db.exists("Version", name):
+			new = frappe.get_doc("KT Timeline", "kt5-timeline-1")
+			old = frappe.get_doc(new.as_dict())
+			new.update(change)
+			version = frappe.new_doc("Version")
+			version.update_version_info(old, new)
+			version.creation = version.modified = when
+			version.owner = version.modified_by = owner
+			version.flags.keep_user_and_timestamp = True
+			version.insert(ignore_permissions=True, set_name=name)
+		db_set("KT Timeline", "kt5-timeline-1", {**change, "modified": when, "modified_by": owner})
+
+	if not frappe.db.exists("Document Follow", "kt5-follow-1"):
+		insert(
+			{"doctype": "Document Follow", "ref_doctype": "KT Timeline", "ref_docname": "kt5-timeline-1", "user": FOLLOW},
+			ts5(12, 1),
+			owner=FOLLOW,
+			name="kt5-follow-1",
+			reqd=(),
+		)
+
+
+def seed_v5_communications():
+	"""F8 (timeline.md 5.4 butir 2): Communication email masuk `kt5-comm-1` (lampiran File URL remote `kt5-file-comm-1`,
+	bukan PDF, tanpa berkas di disk), balasan keluar `kt5-comm-2`, dan Automated Message `kt5-comm-3`, semuanya
+	ber-referensi `kt5-timeline-2`; `kt5-comm-1` juga punya Communication Link ke `kt5-timeline-1`
+	(communication.py:add_link). Alamat pengirim/penerima bukan Contact, jadi set_timeline_links tidak menambah link.
+	Tidak ada email yang dikirim (insert langsung, bukan email.py:make)."""
+	comms = [
+		(
+			"kt5-comm-1",
+			{
+				"communication_type": "Communication",
+				"communication_medium": "Email",
+				"sent_or_received": "Received",
+				"sender": "kt5.sender@example.com",
+				"sender_full_name": "Pengirim KT5",
+				"recipients": "kt5.recipient@example.com",
+				"subject": "kt5 email masuk",
+				"content": "<p>Isi email masuk kt5</p>",
+				"communication_date": "2026-12-02 13:00:01",
+				"has_attachment": 1,
+			},
+		),
+		(
+			"kt5-comm-2",
+			{
+				"communication_type": "Communication",
+				"communication_medium": "Email",
+				"sent_or_received": "Sent",
+				"sender": "admin@example.com",
+				"sender_full_name": "Administrator",
+				"recipients": "kt5.sender@example.com",
+				"subject": "Re: kt5 email masuk",
+				"content": "<p>Balasan kt5</p>",
+				"communication_date": "2026-12-02 13:00:02",
+				"in_reply_to": "kt5-comm-1",
+			},
+		),
+		(
+			"kt5-comm-3",
+			{
+				"communication_type": "Automated Message",
+				"communication_medium": "Email",
+				"sent_or_received": "Sent",
+				"sender": "admin@example.com",
+				"recipients": "kt5.recipient@example.com",
+				"subject": "kt5 pesan otomatis",
+				"content": "<p>Pesan otomatis kt5</p>",
+				"communication_date": "2026-12-02 13:00:03",
+			},
+		),
+	]
+	for n, (name, values) in enumerate(comms, start=1):
+		if frappe.db.exists("Communication", name):
+			continue
+		doc = frappe.get_doc(
+			{"doctype": "Communication", "reference_doctype": "KT Timeline", "reference_name": "kt5-timeline-2", **values}
+		)
+		if name == "kt5-comm-1":
+			doc.add_link("KT Timeline", "kt5-timeline-1")
+		doc.creation = doc.modified = ts5(13, n)
+		doc.owner = doc.modified_by = "Administrator"
+		doc.flags.keep_user_and_timestamp = True
+		doc.insert(ignore_permissions=True, set_name=name)
+
+	if not frappe.db.exists("File", "kt5-file-comm-1"):
+		insert(
+			{
+				"doctype": "File",
+				"file_name": "kt5-surat.txt",
+				"file_url": "https://example.com/files/kt5-surat.txt",
+				"is_private": 0,
+				"attached_to_doctype": "Communication",
+				"attached_to_name": "kt5-comm-1",
+			},
+			ts5(13, 10),
+			name="kt5-file-comm-1",
+			reqd=(),
+		)
+
+
+# Baris efek samping v5: (DocType, filter SQL, prefix nama baru atau None bila nama tetap). Urutan (creation, name).
+V5_USERS_SQL = "(" + ", ".join(f"'{u}'" for u in V5_USERS) + ")"
+V5_SIDE_ROWS = [
+	# Comment Assigned/Assignment Completed/Shared/Attachment atas dokumen kt5- dan Comment Shared user ke dirinya.
+	(
+		"Comment",
+		f"name not like 'kt5-cmt-%%' and (reference_name like 'kt5-%%' "
+		f"or (reference_doctype = 'User' and reference_name in {V5_USERS_SQL}))",
+		"kt5-comment-",
+	),
+	(
+		"DocShare",
+		f"share_name like 'kt5-%%' or (share_doctype = 'User' and share_name in {V5_USERS_SQL})",
+		"kt5-share-",
+	),
+	("Module Def", f"name = '{V5_MODULE}'", None),
+	("DefaultValue", f"parent in {V5_USERS_SQL} and defkey = 'time_zone'", "kt5-default-"),
+]
+
+
+def fix_v5_side_rows():
+	for k, (doctype, where, prefix) in enumerate(V5_SIDE_ROWS):
+		rows = frappe.db.sql(f"select name from `tab{doctype}` where {where} order by creation, name", pluck=True)
+		for n, name in enumerate(rows, start=1):
+			when = ts5(23, k * 100 + n)
+			new = f"{prefix}{n}" if prefix and not name.startswith(prefix) else name
+			frappe.db.sql(
+				f"update `tab{doctype}` set name=%s, creation=%s, modified=%s where name=%s", (new, when, when, name)
+			)
+
+
+# Induk v5 yang child-nya ditambahkan hook upstream atau ditulis bersama induk: creation/modified child disamakan.
+V5_CHILD_PARENTS = [
+	("User", f"p.name in {V5_USERS_SQL}"),
+	("Notification Settings", f"p.name in {V5_USERS_SQL}"),
+	("Role Profile", "p.name = 'KT Profile'"),
+	("User Group", "p.name = 'kt5-group'"),
+	("Communication", "p.name like 'kt5-%%'"),
+]
+
+
+def fix_v5_children():
+	for parent_doctype, where in V5_CHILD_PARENTS:
 		for df in frappe.get_meta(parent_doctype).get_table_fields():
 			frappe.db.sql(
 				f"""update `tab{df.options}` c join `tab{parent_doctype}` p on p.name = c.parent
