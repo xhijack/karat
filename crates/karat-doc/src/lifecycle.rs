@@ -7,7 +7,7 @@
 //! [`naming`], [`version`], [`db`], [`single`]); titik yang diisi tahap M3 lain ditandai `// M3 <tahap>: <fungsi>`
 //! (daftar di `docs/m3/interfaces.md` bagian 10). File ini milik S6 sejak gelombang 2.
 
-use crate::controller::{Event, Use};
+use crate::controller::{self, Event, Use};
 use crate::dispatch::{self, run_method};
 use crate::flags::Action;
 use crate::shadow;
@@ -727,8 +727,12 @@ pub async fn insert_with(
         single::update_single(ctx, st).await?;
     } else {
         shadow::reach(st, "db_insert")?;
-        // M3 S7: db::db_insert (DuplicateEntryError/UniqueValidationError, M3-D9).
-        db::db_insert_opts(ctx, &mut st.doc, &meta, ignore_if_duplicate).await?;
+        // M3 S7: db::db_insert (DuplicateEntryError/UniqueValidationError, M3-D9). M5 S7: `self.db_insert()` lewat
+        // kelas controller (`DocController::db_insert`, mis. `User.db_insert`), bawaan `db::db_insert_opts`.
+        match controller::controller_of(&meta) {
+            Some(c) => c.db_insert(ctx, st, ignore_if_duplicate).await?,
+            None => db::db_insert_opts(ctx, &mut st.doc, &meta, ignore_if_duplicate).await?,
+        }
     }
     // `d.db_insert()` tiap baris child (juga untuk Single), kecuali induk virtual; baris yang belum bernama
     // (cabang Prompt `__newname`, REST v2 ber-`name`) dinamai `set_new_name(d)` di sana.

@@ -182,9 +182,10 @@ impl DocState {
     }
 
     /// Dokumen yang sudah ada di memori (mis. hasil [`get_doc`]) dengan state lifecycle awal: tanpa `_action`,
-    /// `flags` default, bukan dari klien.
+    /// `flags` default, bukan dari klien. Lalu `self.__setup__()` kelas controller (`model/document.py:
+    /// Document.init_from_dict` 477, `load_from_db` 545; [`controller::run_init`], M5-D1 c).
     pub fn from_loaded(doc: Document, metas: Metas) -> Self {
-        Self {
+        let mut st = Self {
             doc,
             metas,
             action: None,
@@ -196,7 +197,9 @@ impl DocState {
             shadow_tail: shadow::Tail::Savedocs,
             shadow_calls: Vec::new(),
             email_frames: validators::EmailFrames::Save,
-        }
+        };
+        controller::run_init(&mut st);
+        st
     }
 
     /// `frappe.get_doc(dict)` (`get_doc_from_dict`): `Document(**data)` = `init_from_dict`, `init_child_tables`,

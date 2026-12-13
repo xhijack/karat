@@ -176,8 +176,9 @@ pub trait DocController: Send + Sync + 'static {
     }
     /// `__setup__` (`model/document.py:Document.init_from_dict` 478 dan `load_from_db` 546): dipanggil setiap
     /// `DocState` dibangun (dokumen baru, dari dict, dimuat), mis. `User.__setup__` memasang
-    /// `flags.ignore_save_passwords = ["new_password"]` (`core/doctype/user/user.py` 197-199). Kerangka M5-D1 c
-    /// (S1): bawaan kosong dan belum dipanggil; pemanggilan dipasang S7.
+    /// `flags.ignore_save_passwords = ["new_password"]` (`core/doctype/user/user.py` 197-199). Bawaan kosong;
+    /// dipanggil [`run_init`] dari `DocState::from_loaded` (jadi juga `from_values`, `from_dict`, `new_doc`, dan
+    /// setiap dokumen hasil `get_doc` yang dijadikan `DocState`) sejak S7.
     fn init(&self, _st: &mut DocState) {}
     /// `get_permission_log_options(event)` (`core/doctype/permission_log/permission_log.py:make_perm_log` 34-40):
     /// `None` = tidak ada log (kelas tanpa method itu, atau `self._no_perm_log = True`); `Some(opsi)` = panggil
@@ -189,8 +190,8 @@ pub trait DocController: Send + Sync + 'static {
     }
     /// `Document.db_insert(ignore_if_duplicate)` (`model/document.py` 2830-2918) yang boleh di-override controller
     /// (mis. `User.db_insert` dengan savepoint `user_username` dan 5 percobaan, `user.py`). Bawaan = jalur Karat
-    /// [`crate::db::db_insert_opts`] dengan meta induk. Kerangka M5-D1 c (S1): belum dipanggil lifecycle; kait
-    /// dipasang S7.
+    /// [`crate::db::db_insert_opts`] dengan meta induk. Dipanggil `lifecycle.rs:insert` untuk induk bukan Single
+    /// sejak S7 (child tetap `db_insert` dasar, seperti `d.db_insert()` upstream untuk kelas child tanpa override).
     fn db_insert<'a>(
         &'a self,
         ctx: &'a mut Ctx,
@@ -618,6 +619,27 @@ pub fn install(reg: ControllerRegistry) -> Result<(), Box<ControllerRegistry>> {
 /// Registri terpasang, atau [`ControllerRegistry::builtin`] bila belum ada yang dipasang (uji, alat).
 pub fn registry() -> &'static ControllerRegistry {
     REGISTRY.get_or_init(ControllerRegistry::builtin)
+}
+
+/// Kelas controller Rust DocType ini: controller `Ported`, atau controller sempit `Internal`
+/// ([`ControllerRegistry::internal_with`]). Padanan `get_controller(doctype)` untuk method kelas di luar event
+/// (`__setup__`, `db_insert`, `get_permission_log_options`); `None` = kelas `Document` dasar (atau belum di-port, yang
+/// dipagari per event oleh dispatcher).
+pub fn controller_of(meta: &DocMeta) -> Option<Arc<dyn DocController>> {
+    let reg = registry();
+    match reg.status(meta) {
+        Status::Ported(c) => Some(c),
+        Status::Internal(_) => reg.internal_controller(&meta.name),
+        Status::Plain | Status::Unported => None,
+    }
+}
+
+/// `self.__setup__()` (`model/document.py:Document.init_from_dict` 477, `load_from_db` 545) untuk `DocState` yang
+/// baru dibangun: [`DocController::init`] kelas controller (M5-D1 c, S7).
+pub fn run_init(st: &mut DocState) {
+    if let Some(c) = controller_of(&st.metas.parent) {
+        c.init(st);
+    }
 }
 
 /// Controller DocType ini setara `Document` dasar untuk pemakaian `use_`.
