@@ -54,3 +54,13 @@ tables:
     mask_columns: [error]
     exclude_columns: [fingerprint]
     deviation: DEV-37
+  tabDeleted Document:
+    # File hasil File.optimize_file (`write/file/optimize_file`, berkas `e2e-<uniq>-opt.jpg`): byte encoder PIL vs crate
+    # `image` berbeda (DEV-35), jadi `content_hash` dan `file_size` di JSON `data` Deleted Document File itu berbeda
+    # (oracle 6.463 byte, Karat 11.158 byte). Skenarionya `db_diff: off` (DEV-35), tetapi tulisannya ikut dbdiff penuh
+    # segmen sebelum reset berikutnya (L7-04; ditemukan run penutupan S18b `20261212T232153Z`). Pola hanya cocok untuk
+    # rentang `content_hash` .. `file_size` (kunci terurut `frappe.as_json`, indent 1) baris File bernama `e2e-*-opt.jpg`;
+    # Deleted Document lain (dedup `content_hash`, unggahan biasa, DocType lain) tetap dibandingkan utuh.
+    mask_patterns:
+      data: ['"content_hash": "[0-9a-f]{32}",\n "creation": "[^"]*",\n "docstatus": 0,\n "doctype": "File",\n "file_name": "e2e-[^"]*-opt\.jpg",\n "file_size": [0-9]+']
+    deviation: DEV-35

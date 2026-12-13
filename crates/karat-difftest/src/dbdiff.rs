@@ -1413,6 +1413,45 @@ tables:
         assert_eq!(notes.len(), 2, "{notes:?}");
     }
 
+    #[test]
+    fn aturan_repo_deleted_document_file_optimasi_dev35_sempit() {
+        // G5 (S18b, run `20261212T232153Z`): `scenarios/write/dbdiff.yaml` `tabDeleted Document` hanya menyamarkan
+        // rentang `content_hash`..`file_size` File `e2e-*-opt.jpg` (`write/file/optimize_file`, DEV-35); Deleted
+        // Document File lain tetap dibandingkan utuh.
+        let cfg: Config =
+            serde_yaml_ng::from_str(include_str!("../../../scenarios/write/dbdiff.yaml")).unwrap();
+        let dev = include_str!("../../../docs/deviations.md");
+        assert!(
+            cfg.problems(Some(dev)).is_empty(),
+            "{:?}",
+            cfg.problems(Some(dev))
+        );
+        let r = &cfg.tables["tabDeleted Document"];
+        let data = |file: &str, hash: &str, size: u32| {
+            format!(
+                "{{\n \"attached_to_name\": null,\n \"content_hash\": \"{hash}\",\n \"creation\": \"2026-12-13 07:05:43.145762\",\n \
+                 \"docstatus\": 0,\n \"doctype\": \"File\",\n \"file_name\": \"{file}\",\n \"file_size\": {size},\n \
+                 \"file_type\": \"JPG\"\n}}"
+            )
+        };
+        let o = data("e2e-abc-opt.jpg", "f652e143b2b7c869379e9cf3d94c7b8d", 6463);
+        let k = data("e2e-xyz-opt.jpg", "4e253450e3820bda77c953c6db7d5f80", 11158);
+        let other = data("e2e-abc-a.jpg", "f652e143b2b7c869379e9cf3d94c7b8d", 6463);
+        let mut rows = vec![
+            row(&[("data", Some(o.as_str()))]),
+            row(&[("data", Some(k.as_str()))]),
+            row(&[("data", Some(other.as_str()))]),
+        ];
+        apply_rule(&mut rows, r, None, |m| panic!("{m}"));
+        assert_eq!(rows[0].values, rows[1].values);
+        let masked = rows[0].values["data"].as_str().unwrap();
+        assert!(
+            masked.contains(MASK) && masked.contains("\"file_type\": \"JPG\""),
+            "{masked}"
+        );
+        assert_eq!(rows[2].values["data"], Value::String(other));
+    }
+
     fn labels() -> Labels<'static> {
         Labels {
             a: "oracle",
