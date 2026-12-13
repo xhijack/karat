@@ -72,7 +72,8 @@ pub const LOCKED_MESSAGE: &str = "This document can not be deleted right now as 
 pub const DELETE_DYNAMIC_LINKS: &str = "frappe.model.delete_doc.delete_dynamic_links";
 
 /// `frappe.delete_doc(doctype, name, ...)`. `name` list diproses berurutan (upstream `names`); nama yang tidak ada
-/// dengan `ignore_missing` menghentikan loop dengan `Missing` seperti `return False`.
+/// dengan `ignore_missing` menghentikan loop dengan `Missing` seperti `return False`. DEV-46: nama yang tidak
+/// [`naming::name_comparable`] diperlakukan sebagai tidak ada sebelum `exists` (tanpa query).
 pub async fn delete_doc(
     ctx: &mut Ctx,
     doctype: &str,
@@ -95,6 +96,20 @@ pub async fn delete_doc(
         other => vec![other.clone()],
     };
     for name in &names {
+        if !naming::name_comparable(&meta, name) {
+            // DEV-46 (U5 K1): nama bukan `str` pada DocType ber-`name` teks = dokumen yang tidak ada, tanpa query
+            // (cabang `if not frappe.db.exists(doctype, name)` upstream). Upstream mengikat angka sehingga MariaDB
+            // membandingkan `name` secara numerik dan menghapus massal ([`naming::name_comparable`]).
+            tracing::warn!(
+                doctype,
+                name = ?name,
+                "DEV-46: nama bukan str pada DocType ber-name teks diperlakukan sebagai dokumen tidak ada"
+            );
+            if !opts.ignore_missing {
+                return Err(FrappeError::new(ExcType::DoesNotExistError, "").with_doctype(doctype));
+            }
+            return Ok(Deleted::Missing);
+        }
         if delete_one(ctx, doctype, name, opts).await? == Deleted::Missing {
             return Ok(Deleted::Missing);
         }
@@ -551,14 +566,14 @@ impl BulkTarget {
 }
 
 /// Nama `delete_doc` dari nilai JSON item: `bool` Python adalah `int` (`isinstance(True, int)`, cabang `names =
-/// [name]`), dan pymysql mengirimnya sebagai angka (`converters.escape_bool`: `True` -> `1`). Semua query nama
-/// (`frappe.db.exists`, `get_doc`, `delete_from_table` `frappe.db.delete(doctype, {"name": name})`, child
-/// `parent = name`, `__Auth`, lampiran) lalu membandingkan kolom teks `name` dengan angka, sehingga MariaDB
-/// mengubah nama ke angka: nama hash berawalan waktu `1` diikuti huruf (`1eho6p11c9`) atau nama `1-...` sama dengan
-/// `1`. Satu item `true` di `delete_items` menghapus dokumen pertama yang cocok (Deleted Document untuk dokumen itu)
-/// lalu SEMUA baris yang namanya bernilai `1`. Dulu Karat mengikat `true` sebagai teks JSON `'true'` (tidak cocok
-/// apa pun); beda ini muncul acak di CI saat nama hash ber-awalan `1` ada di tabel (run penutupan S18b
-/// `20261213T005408Z` dan `20261213T052655Z`, `write/bulk/delete_items_edge` langkah 15).
+/// [name]`), jadi `true`/`false` menjadi `Int` 1/0 seperti yang dikirim pymysql (`converters.escape_bool`). Upstream
+/// lalu membandingkan kolom teks `name` dengan angka di semua query nama (`frappe.db.exists`, `get_doc`,
+/// `delete_from_table` `frappe.db.delete(doctype, {"name": name})`, child `parent = name`, `__Auth`, lampiran):
+/// MariaDB mengubah nama ke angka, sehingga satu item `true` menghapus dokumen pertama yang cocok (Deleted Document
+/// hanya untuk dokumen itu) lalu SEMUA baris yang namanya bernilai `1` (`1-...`, nama hash berawalan `1`), dan
+/// `false`/`0` hampir semua nama berawalan huruf, tanpa cek izin selain dokumen pertama. Sejak M5 Karat tidak meniru
+/// ini (DEV-46, K-GATE2-10): [`delete_doc`] memperlakukan `Int` pada DocType ber-`name` teks sebagai dokumen yang
+/// tidak ada ([`naming::name_comparable`]); untuk DocType autoincrement (kolom bigint) angka tetap diteruskan.
 fn delete_name(j: &Json) -> Value {
     match j {
         Json::Bool(b) => Value::Int(i64::from(*b)),

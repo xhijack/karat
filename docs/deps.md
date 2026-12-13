@@ -14,7 +14,7 @@ Setiap dependency baru wajib punya baris di sini. Timbang terhadap NFR-6 (waktu 
 | clap | karat-cli, karat-difftest | CLI (FR-CLI) |
 | anyhow | karat-cli, bin karat-difftest | Error di binary saja (NFR-5) |
 | thiserror | karat-core, karat-db, karat-http, karat-auth, karat-difftest (lib), karat-meta, karat-desk, karat-realtime, karat-sdk | Error bertipe di library (NFR-5) |
-| tracing | karat-core, karat-db, karat-http, karat-cli, karat-auth, karat-desk, karat-realtime, karat-sdk | Span per request, log query lambat > 200 ms (NFR-4) |
+| tracing | karat-core, karat-db, karat-http, karat-cli, karat-auth, karat-desk, karat-realtime, karat-sdk, karat-doc | Span per request, log query lambat > 200 ms (NFR-4). karat-doc (M5 S1): peringatan DEV-46 saat `delete_doc` mengabaikan nama bukan str |
 | tracing-subscriber | karat-cli, karat-http (dev), karat-realtime (dev) | Log JSON (NFR-4). Dev: uji span NFR-4 menangkap log JSON yang sama dengan `karat serve` (`tests/observe.rs`, `db_pipeline.rs`, `socketio_db.rs`) |
 | time | karat-core, karat-db, karat-http, karat-difftest, karat-auth, karat-meta, karat-doc, karat-desk, karat-perm, karat-realtime (dev) | Date, Datetime, Time (Duration) presisi mikrodetik. `chrono` ditolak: unmaintained (RUSTSEC-2026-0543), dan sqlx tidak mendukung jiff |
 | indexmap | karat-core, karat-db, karat-difftest, karat-desk, karat-meta, karat-doc, karat-perm | Urutan field dokumen dan kolom hasil query tetap stabil. karat-difftest: fitur `serde` untuk map skenario YAML berurutan. karat-desk: konteks template berurutan (urutan dict Python) untuk minijinja |

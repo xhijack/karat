@@ -10,6 +10,11 @@
 # snapshot tidak punya baris KT Simple bernilai `1`, jadi langkah pertama sama dengan langkah lama (tanpa hapus) dan
 # langkah ketiga menghapus tepat satu dokumen buatan skenario ini; dokumen `2-...` tetap ada.
 # Token user_limited (K-G1-6), seperti `write/bulk/delete_items_edge`.
+#
+# Sejak M5 (S1, DEV-46, K-GATE2-10) Karat tidak meniru penghapusan massal ini: item `true` pada DocType ber-`name` teks
+# diperlakukan sebagai dokumen yang tidak ada tanpa query (`crates/karat-doc/src/naming/mod.rs:name_comparable`),
+# jadi langkah 4 menjadi deviasi (respons sama, `1-...` tetap ada di Karat). Langkah terakhir menghapus `1-...` lewat
+# nama teks supaya DB kedua sisi sama untuk dbdiff (oracle 404 karena sudah terhapus di langkah 4).
 name: write/bulk/delete_items_bool_name
 milestone: M4
 isolation: reset
@@ -46,6 +51,7 @@ steps:
       path: /api/method/frappe.desk.reportview.delete_items
       json: {"doctype": "KT Simple", "items": "[true]"}
     expect_same: [status, error_shape, body]
+    deviation: DEV-46
     db_check:
       - { table: tabKT Simple, where: "name in ('1-${t}', '2-${t}')", columns: [name, title], settle: 5000 }
       - { table: tabDeleted Document, where: "deleted_doctype = 'KT Simple' and deleted_name like '%-${t}'", columns: [deleted_name, deleted_doctype], settle: 5000 }
@@ -56,3 +62,13 @@ steps:
       path: /api/method/frappe.desk.reportview.delete_items
       json: {"doctype": "KT Simple", "items": "[[true]]"}
     expect_same: [status, error_shape, body]
+
+  - name: bersihkan 1-... lewat nama teks (Karat menghapus, oracle 404 karena sudah terhapus di langkah 4)
+    request:
+      method: DELETE
+      path: /api/v2/document/KT Simple/1-${t}
+    expect_same: [status, error_shape]
+    deviation: DEV-46
+    db_check:
+      - { table: tabKT Simple, where: "name in ('1-${t}', '2-${t}')", columns: [name, title], settle: 5000 }
+      - { table: tabDeleted Document, where: "deleted_doctype = 'KT Simple' and deleted_name like '%-${t}'", columns: [deleted_name, deleted_doctype], settle: 5000 }

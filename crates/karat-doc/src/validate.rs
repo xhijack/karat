@@ -677,13 +677,14 @@ async fn save_passwords_doc(
             if !write_auth {
                 continue;
             }
-            // `remove_encrypted_password` = `frappe.db.delete("__Auth", {...})`.
+            // `remove_encrypted_password` = `frappe.db.delete("__Auth", {...})`. DEV-46: nama angka pada DocType
+            // ber-`name` teks diikat sebagai teks (upstream mengikat angka, MariaDB membandingkan numerik).
             karat_db::execute(
                 &mut ctx.db,
                 "delete from `__Auth` where `doctype` = ? and `name` = ? and `fieldname` = ?",
                 &[
                     Value::from(doc.doctype.as_str()),
-                    name,
+                    crate::naming::auth_name(meta, &name),
                     Value::from(fieldname),
                 ],
             )

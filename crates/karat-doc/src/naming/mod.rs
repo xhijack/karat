@@ -112,6 +112,43 @@ pub fn is_autoincremented(meta: &DocMeta) -> bool {
     !meta.issingle() && meta.get_str("autoname") == Some("autoincrement")
 }
 
+/// DEV-46 (U5 K1, K-GATE2-10): nama yang boleh sampai ke query hapus `WHERE name = ?`. Upstream meneruskan nama
+/// apa adanya (`frappe/client.py:delete` `name: str | int`, pydantic mengubah `True` menjadi `1`; `bool` hasil
+/// `json.loads` di `desk/reportview.py:delete_items`), lalu pymysql mengirim angka, sehingga MariaDB membandingkan
+/// kolom teks `name` secara numerik: `0`/`False` cocok dengan hampir semua nama berawalan huruf, `1`/`True` dengan
+/// nama `1-...` atau nama hash berawalan `1` (`frappe.db.exists`, `delete_from_table` `frappe.db.delete(doctype,
+/// {"name": name})`, child `parent = name`, `frappe/utils/password.py:delete_all_passwords_for`). Karat hanya
+/// menganggap sebanding `str`, serta angka (`int`, `bool`, float) untuk DocType autoincrement yang kolom `name`-nya
+/// bigint (perbandingan numerik di sana tepat satu baris). Nilai lain diperlakukan sebagai dokumen yang tidak ada,
+/// tanpa query. Dipakai `delete::delete_doc` (S1), `assign_to.remove`/`remove_multiple` (S14), dan
+/// `get_open_count` (S7).
+pub fn name_comparable(meta: &DocMeta, name: &Value) -> bool {
+    match name {
+        Value::Str(_) => true,
+        Value::Int(_) | Value::Float(_) | Value::Json(Json::Bool(_)) => is_autoincremented(meta),
+        _ => false,
+    }
+}
+
+/// DEV-46: nilai `name` untuk query `__Auth` (kolom `name` varchar) pada DocType ber-`name` teks: angka diikat
+/// sebagai teks yang sama dengan yang disimpan INSERT (`int` desimal, float bulat tanpa pecahan, lainnya `str()`
+/// Python), sehingga MariaDB membandingkan teks, bukan angka. Upstream (`frappe/utils/password.py:
+/// remove_encrypted_password` 79-80, `delete_all_passwords_for` 180) mengikat angka mentah. DocType autoincrement dan
+/// nilai bukan angka dikembalikan apa adanya.
+pub fn auth_name(meta: &DocMeta, name: &Value) -> Value {
+    if is_autoincremented(meta) {
+        return name.clone();
+    }
+    match name {
+        Value::Int(i) => Value::Str(i.to_string()),
+        Value::Float(f) if f.is_finite() && f.fract() == 0.0 && f.abs() < 9.0e15 => {
+            Value::Str(format!("{}", *f as i64))
+        }
+        Value::Float(_) => Value::Str(pyval::cstr(name)),
+        other => other.clone(),
+    }
+}
+
 /// `naming.set_new_name(doc)` (naming.py 141–198), urutan naming.md 2.3. `run_method("before_naming")` dan
 /// `run_method("autoname")` milik dispatch controller (S6, marker `// M3 S6:` di `lifecycle.rs`); DocType fixture
 /// tidak punya controller.
@@ -492,6 +529,73 @@ pub async fn update_naming_series(ctx: &mut Ctx, st: &DocState) -> FrappeResult<
 mod tests {
     use super::*;
     use time::macros::datetime;
+
+    fn meta_autoname(autoname: &str, single: bool) -> DocMeta {
+        let mut m = DocMeta::new("KT Uji");
+        m.set_attr("autoname", Value::from(autoname));
+        m.set_attr("issingle", Value::Int(i64::from(single)));
+        m
+    }
+
+    /// DEV-46: hanya `str` (dan angka untuk DocType autoincrement) yang sebanding dengan kolom `name`.
+    #[test]
+    fn name_comparable_dev46() {
+        let text = meta_autoname("hash", false);
+        let auto = meta_autoname("autoincrement", false);
+        let single_auto = meta_autoname("autoincrement", true);
+        let cases = [
+            Value::from("kt-simple-seed-1"),
+            Value::Int(0),
+            Value::Int(1),
+            Value::Float(1.0),
+            Value::Json(Json::Bool(true)),
+            Value::Json(Json::Bool(false)),
+            Value::Null,
+            Value::Json(serde_json::json!(["a"])),
+            Value::Json(serde_json::json!({"a": 1})),
+        ];
+        let got: Vec<(bool, bool, bool)> = cases
+            .iter()
+            .map(|v| {
+                (
+                    name_comparable(&text, v),
+                    name_comparable(&auto, v),
+                    name_comparable(&single_auto, v),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (true, true, true),
+                (false, true, false),
+                (false, true, false),
+                (false, true, false),
+                (false, true, false),
+                (false, true, false),
+                (false, false, false),
+                (false, false, false),
+                (false, false, false),
+            ]
+        );
+    }
+
+    /// DEV-46: `__Auth` mengikat teks untuk DocType ber-`name` teks, apa adanya untuk autoincrement.
+    #[test]
+    fn auth_name_dev46() {
+        let text = meta_autoname("hash", false);
+        let auto = meta_autoname("autoincrement", false);
+        assert_eq!(auth_name(&text, &Value::Int(1)), Value::from("1"));
+        assert_eq!(auth_name(&text, &Value::Int(-3)), Value::from("-3"));
+        assert_eq!(auth_name(&text, &Value::Float(1.0)), Value::from("1"));
+        assert_eq!(auth_name(&text, &Value::Float(1.5)), Value::from("1.5"));
+        assert_eq!(auth_name(&text, &Value::from("x")), Value::from("x"));
+        assert_eq!(
+            auth_name(&text, &Value::Json(Json::Bool(true))),
+            Value::Json(Json::Bool(true))
+        );
+        assert_eq!(auth_name(&auto, &Value::Int(1)), Value::Int(1));
+    }
 
     /// L6-06: `str()` list/dict di `_field_autoname` (oracle: `"['é']"`, `"{'é': 'ü\\u200b'}"`).
     #[test]

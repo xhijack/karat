@@ -714,6 +714,196 @@ async fn super_ctx() -> Ctx {
     ctx().await.expect("KARAT_TEST_SITES")
 }
 
+/// Nama uji DEV-46: MariaDB membandingkan `1-dev46-a`/`1dev46b` dengan `1` dan `dev46-x` dengan `0` secara numerik
+/// (tanpa huruf `e` sesudah angka, yang dibaca sebagai eksponen).
+const DEV46_NAMES: [&str; 3] = ["1-dev46-a", "1dev46b", "dev46-x"];
+
+async fn dev46_cleanup(ctx: &mut Ctx) {
+    for n in DEV46_NAMES {
+        karat_db::execute(
+            &mut ctx.db,
+            "DELETE FROM `tabKT Simple` WHERE `name`=?",
+            &[Value::from(n)],
+        )
+        .await
+        .unwrap();
+    }
+    karat_db::execute(
+        &mut ctx.db,
+        "DELETE FROM `__Auth` WHERE `doctype`='KT Types' AND `name` IN ('1', '1-dev46-t')",
+        &[],
+    )
+    .await
+    .unwrap();
+    ctx.db.commit_and_chain().await.unwrap();
+}
+
+async fn dev46_left(ctx: &mut Ctx) -> i64 {
+    count(
+        ctx,
+        "tabKT Simple",
+        "`name` IN ('1-dev46-a', '1dev46b', 'dev46-x', 'kt-simple-seed-1')",
+        &[],
+    )
+    .await
+}
+
+/// DEV-46 (U5 K1, K-GATE2-10): nama bukan `str` pada DocType ber-`name` teks diperlakukan sebagai dokumen yang tidak
+/// ada, tanpa query; upstream (`model/delete_doc.py:delete_doc` lewat `frappe/client.py:delete` dan
+/// `desk/reportview.py:delete_items`/`delete_bulk`) menghapus massal semua baris yang bernilai numerik sama. Juga
+/// `__Auth` (`utils/password.py:remove_encrypted_password`) mengikat teks, dan DocType autoincrement tetap menerima
+/// nama int (tepat satu baris).
+#[tokio::test]
+async fn dev46_nama_bukan_str() {
+    let Some(mut ctx) = ctx().await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let ctx = &mut ctx;
+    dev46_cleanup(ctx).await;
+    for n in DEV46_NAMES {
+        karat_db::execute(
+            &mut ctx.db,
+            "INSERT INTO `tabKT Simple` (`name`, `title`, `creation`, `modified`, `owner`, `modified_by`, \
+             `docstatus`, `idx`) VALUES (?, ?, NOW(6), NOW(6), 'Administrator', 'Administrator', 0, 0)",
+            &[Value::from(n), Value::from(n)],
+        )
+        .await
+        .unwrap();
+    }
+    ctx.db.commit_and_chain().await.unwrap();
+    assert_eq!(dev46_left(ctx).await, 4);
+
+    // frappe.client.delete (ignore_missing=False): DoesNotExistError tanpa pesan, tanpa query. Bukti tanpa query:
+    // baris `1-dev46-a` dikunci koneksi lain, tetapi tidak ada `LOCKED_MESSAGE` (lock `NOWAIT` tidak dicoba).
+    let mut other = super_ctx().await;
+    karat_db::sql(
+        &mut other.db,
+        "SELECT `name` FROM `tabKT Simple` WHERE `name`='1-dev46-a' FOR UPDATE",
+        &[],
+    )
+    .await
+    .unwrap();
+    for name in [
+        Value::Int(1),
+        Value::Int(0),
+        Value::Float(1.0),
+        Value::Json(json!(true)),
+    ] {
+        ctx.message_log.clear();
+        let e = delete_doc(ctx, "KT Simple", &name, &strict())
+            .await
+            .unwrap_err();
+        assert_eq!(e.exc, ExcType::DoesNotExistError, "{name:?}");
+        assert_eq!(e.message, "");
+        assert!(ctx.message_log.is_empty(), "{name:?}");
+        assert_eq!(
+            delete_doc(ctx, "KT Simple", &name, &DeleteOpts::default())
+                .await
+                .unwrap(),
+            Deleted::Missing,
+            "{name:?}"
+        );
+    }
+    other.db.rollback_and_chain().await.unwrap();
+    ctx.db.rollback_and_chain().await.unwrap();
+    assert_eq!(dev46_left(ctx).await, 4);
+
+    // delete_items/job delete_bulk (`delete_bulk_items` -> `delete_doc_json`): item true, 0, false, [0], [true] sukses
+    // tanpa menghapus apa pun (commit per item), hasil `[]`.
+    let items: Vec<(Json, delete::BulkTarget)> = [
+        json!(true),
+        json!(0),
+        json!(false),
+        json!([0]),
+        json!([true, false]),
+    ]
+    .into_iter()
+    .map(|d| {
+        let target = delete::BulkTarget::Doc {
+            doctype: "KT Simple".into(),
+            name: d.clone(),
+        };
+        (d, target)
+    })
+    .collect();
+    let failed = delete::delete_bulk_items(ctx, "KT Simple", items)
+        .await
+        .unwrap();
+    assert_eq!(failed, Vec::<Json>::new());
+    ctx.db.commit_and_chain().await.unwrap();
+    let _ = ctx.db.take_ready();
+    assert_eq!(dev46_left(ctx).await, 4);
+    let deleted = count(
+        ctx,
+        "tabDeleted Document",
+        "`deleted_doctype`='KT Simple' AND `deleted_name` IN ('1-dev46-a', '1dev46b', 'dev46-x')",
+        &[],
+    )
+    .await;
+    assert_eq!(deleted, 0);
+
+    // `__Auth`: password kosong untuk dokumen bernama int 1 hanya menghapus baris bernama persis '1'.
+    for n in ["1", "1-dev46-t"] {
+        karat_db::execute(
+            &mut ctx.db,
+            "INSERT INTO `__Auth` (`doctype`, `name`, `fieldname`, `password`, `encrypted`) \
+             VALUES ('KT Types', ?, 'password', 'x', 1)",
+            &[Value::from(n)],
+        )
+        .await
+        .unwrap();
+    }
+    let Json::Object(m) = json!({"doctype": "KT Types", "title": "dev46"}) else {
+        unreachable!()
+    };
+    let mut st = DocState::from_dict(ctx, m).await.unwrap();
+    st.doc.set("name", Value::Int(1));
+    st.doc.set("password", Value::Null);
+    karat_doc::validate::save_passwords(ctx, &mut st)
+        .await
+        .unwrap();
+    let left = count(
+        ctx,
+        "__Auth",
+        "`doctype`='KT Types' AND `name` IN ('1', '1-dev46-t')",
+        &[],
+    )
+    .await;
+    assert_eq!(left, 1, "hanya '1' yang terhapus");
+    let kept = count(
+        ctx,
+        "__Auth",
+        "`doctype`='KT Types' AND `name`='1-dev46-t'",
+        &[],
+    )
+    .await;
+    assert_eq!(kept, 1);
+    ctx.db.rollback_and_chain().await.unwrap();
+
+    // DocType autoincrement (kolom bigint): nama int tetap sah, tepat satu baris (di-rollback).
+    let st = insert(
+        ctx,
+        json!({"doctype": "KT AutoInc", "title": "e2e-dev46-auto"}),
+    )
+    .await
+    .unwrap();
+    let Some(Value::Int(n)) = st.doc.get("name").cloned() else {
+        panic!("nama autoincrement bukan int: {:?}", st.doc.get("name"))
+    };
+    assert_eq!(
+        delete_doc(ctx, "KT AutoInc", &Value::Int(n), &strict())
+            .await
+            .unwrap(),
+        Deleted::Done
+    );
+    let left = count(ctx, "tabKT AutoInc", "`name`=?", &[Value::Int(n)]).await;
+    assert_eq!(left, 0);
+    ctx.db.rollback_and_chain().await.unwrap();
+    let _ = ctx.db.take_ready();
+    dev46_cleanup(ctx).await;
+}
+
 /// Satu uji berurutan: kasus golden memakai seed yang juga dikunci/dihapus bagian lain.
 #[tokio::test]
 async fn hapus_dan_cek_link() {

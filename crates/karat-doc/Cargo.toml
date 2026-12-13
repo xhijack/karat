@@ -30,6 +30,8 @@ sea-query.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 time.workspace = true
+# M5 S1 (DEV-46): `tracing::warn!` saat nama bukan str diabaikan `delete_doc`; dipakai juga tahap M5 berikutnya.
+tracing.workspace = true
 # M4 U5 c: `File.unzip`/`zip_files` (S10, DEV-36).
 zip.workspace = true
 

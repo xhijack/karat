@@ -9,11 +9,11 @@ DEV-46 (U5 K1), O2, dependency (U6), inventaris notice (K-GATE2-14), dan verifik
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| Kerangka handoff, anggota workspace `crates/karat-zxcvbn` (kosong, diisi S6) | selesai | (commit ini) |
-| Kerangka lintas tahap M5-D1 (`AfterCommit::Enqueue`, `Invalidate::{UserCache, DoctypeCache}`, `karat_core::jobs`, `Ctx::enqueue`, `JobSpec`, `MethodSpec::rate_limit`, `DocController::{init, perm_log_options, db_insert}`, `karat_doc::virtuals`, `DocFlags::ignore_save_passwords`). **S5, S7, S8 boleh mulai menyunting berkasnya** | selesai | (commit ini) |
+| Kerangka handoff, anggota workspace `crates/karat-zxcvbn` (kosong, diisi S6) | selesai | `3835075` |
+| Kerangka lintas tahap M5-D1 (`AfterCommit::Enqueue`, `Invalidate::{UserCache, DoctypeCache}`, `karat_core::jobs`, `Ctx::enqueue`, `JobSpec`, `MethodSpec::rate_limit`, `DocController::{init, perm_log_options, db_insert}`, `karat_doc::virtuals`, `DocFlags::ignore_save_passwords`). **S5, S7, S8 boleh mulai menyunting berkasnya** | selesai | `d71f456` |
 | `docs/m5/decisions.md` | belum | |
 | `docs/m5/interfaces.md` | belum | |
-| DEV-46 `name_comparable` (delete, `delete_doc_json`, `__Auth`), uji DB, skenario | belum | |
+| DEV-46 `name_comparable` (delete, `delete_doc_json`, `__Auth`), uji DB, skenario. Kode, uji unit/DB, `docs/deviations.md`, skenario ditulis; **verifikasi skenario terhadap OE menunggu commit pertama S2/S3** | sebagian | (commit ini) |
 | O2 profil dev kripto, uji hash pbkdf2 | belum | |
 | Dependency `rpassword`, `fancy-regex`, `docs/deps.md` "Biner eksternal", `deny.toml` | belum | |
 | Inventaris notice pihak ketiga (bagian "Notice") | belum | |
@@ -44,11 +44,26 @@ memasang antrean bawaan. `RequestHead::none()` tidak dibuat S1 karena `crates/ka
 
 ## 2. Cara uji
 
-(diisi)
+- DEV-46 unit: `cargo test -p karat-doc --lib naming` (`name_comparable_dev46`, `auth_name_dev46`).
+- DEV-46 DB: `KARAT_TEST_SITES=$PWD/var/sites-karat_m5s01 cargo test -p karat-doc --test delete_db`
+  (`dev46_nama_bukan_str`; bukti "tanpa query": baris `1-dev46-a` dikunci koneksi lain dan `delete_doc(Int(1))` tetap
+  `DoesNotExistError`, bukan `LOCKED_MESSAGE`). Dibuktikan gagal tanpa pagar: dengan pagar dimatikan sementara, uji
+  gagal di kasus pertama (`QueryTimeoutError`, bukan `DoesNotExistError`) tanpa menghapus apa pun.
+- Kerangka: `cargo test -p karat-core --lib` (`jobs::tests`, `after_commit::tests::enqueue_dan_invalidasi_cache_m5`),
+  `cargo test -p karat-http --lib registry::tests::kerangka_job_dan_rate_limit`, `cargo test -p karat-doc --lib
+  virtuals`.
 
 ## 3. Skenario
 
-(diisi)
+| Skenario | Isolasi | Status |
+| --- | --- | --- |
+| `write/delete/non_str_name` (baru, `milestone: M5`) | `reset` | `--check` lulus; self-check OE dan oracle vs Karat pribadi menunggu OE (S2/S3). Jendela gerbang: daftar reset |
+| `write/bulk/delete_items_bool_name` (langkah 4 dan langkah baru 6 `deviation: DEV-46`) | `reset` | `--check` lulus; sama |
+
+DocType `KT V4 Misc` (nama hash, kosong di snapshot) dipakai `non_str_name` supaya hapus massal upstream hanya
+mengenai dokumen skenario; langkah "bersihkan" menyamakan DB kedua sisi sehingga dbdiff tetap aktif. Bila self-check
+OE menunjukkan perilaku oracle lain dari analisis source (mis. `client.delete name: 0` ditolak lebih awal), langkah
+ber-`deviation` tetap benar (Karat selalu `DoesNotExistError`), tetapi komentar langkah perlu disesuaikan.
 
 ## Registri
 

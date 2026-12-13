@@ -1,0 +1,139 @@
+# DEV-46 (U5 K1, K-GATE2-10, M5 S1): nama bukan `str` di `frappe/client.py:delete` (`name: str | int`; pydantic mode
+# lax mengubah `1.0` dan `True` menjadi `1`) dan `desk/reportview.py:delete_items` -> `delete_bulk` (`bool` hasil
+# `json.loads` adalah `int`) sampai ke `model/delete_doc.py:delete_doc`. pymysql mengirim angka, jadi
+# `frappe.db.exists`, `get_doc`, `delete_from_table` (`frappe.db.delete(doctype, {"name": name})`), child
+# `parent = name`, dan `utils/password.py:delete_all_passwords_for` membandingkan kolom teks `name` secara numerik:
+# `0`/`false` cocok dengan nama berawalan huruf, `1` dengan `1-...`. Upstream menghapus dokumen pertama yang cocok
+# (Deleted Document hanya untuk dokumen itu) lalu SEMUA baris yang bernilai sama, tanpa cek izin selain dokumen pertama.
+# Karat (DEV-46): nama bukan str pada DocType ber-`name` teks = dokumen tidak ada, tanpa query
+# (`crates/karat-doc/src/naming/mod.rs:name_comparable`, `crates/karat-doc/src/delete.rs:delete_doc`): `client.delete`
+# menjawab `DoesNotExistError`, `delete_items` sukses tanpa menghapus apa pun.
+#
+# DocType `KT V4 Misc` (nama hash, kosong di snapshot) supaya himpunan baris yang bernilai numerik sama hanya berisi
+# dokumen buatan skenario ini: hapus massal upstream = tepat satu dokumen, sehingga langkah "bersihkan" menyamakan DB
+# kedua sisi (Karat menghapus dokumen yang sama dengan nama teks; oracle menjawab 404 karena sudah terhapus) dan dbdiff
+# penuh tetap aktif. KT AutoInc (kolom `name` bigint): nama int tetap sah dan identik dengan oracle.
+# `isolation: reset` karena hasil upstream bergantung pada semua baris tabel (bukan hanya baris skenario).
+name: write/delete/non_str_name
+as: Administrator
+milestone: M5
+isolation: reset
+vars:
+  t: "e2e-${uniq}-nsn"
+steps:
+  - name: buat KT V4 Misc bernilai 0 (berawalan huruf)
+    request:
+      method: POST
+      path: /api/v2/document/KT V4 Misc
+      json: { name: "x-${t}", title: "x-${t}" }
+    expect_same: [status]
+
+  - name: buat KT V4 Misc bernilai 0 kedua
+    request:
+      method: POST
+      path: /api/v2/document/KT V4 Misc
+      json: { name: "y-${t}", title: "y-${t}" }
+    expect_same: [status]
+
+  - name: buat KT V4 Misc bernilai 1
+    request:
+      method: POST
+      path: /api/v2/document/KT V4 Misc
+      json: { name: "1-${t}", title: "1-${t}" }
+    expect_same: [status]
+
+  - name: client.delete name 0 (oracle menghapus dokumen bernilai 0 pertama dan semua yang bernilai 0)
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      json: { doctype: "KT V4 Misc", name: 0 }
+    expect_same: [status, error_shape, body]
+    deviation: DEV-46
+    db_check:
+      - { table: tabKT V4 Misc, where: "title like '%-${t}'", columns: [name, title], settle: 5000 }
+      - { table: tabDeleted Document, where: "deleted_doctype = 'KT V4 Misc' and deleted_name like '%-${t}'", columns: [deleted_name, deleted_doctype], settle: 5000 }
+
+  - name: bersihkan x lewat nama teks (Karat menghapus, oracle 404 karena sudah terhapus)
+    request:
+      method: DELETE
+      path: /api/v2/document/KT V4 Misc/x-${t}
+    expect_same: [status, error_shape]
+    deviation: DEV-46
+
+  - name: bersihkan y lewat nama teks
+    request:
+      method: DELETE
+      path: /api/v2/document/KT V4 Misc/y-${t}
+    expect_same: [status, error_shape]
+    deviation: DEV-46
+    db_check:
+      - { table: tabKT V4 Misc, where: "title like '%-${t}'", columns: [name, title], settle: 5000 }
+
+  - name: buat lagi KT V4 Misc bernilai 0
+    request:
+      method: POST
+      path: /api/v2/document/KT V4 Misc
+      json: { name: "z-${t}", title: "z-${t}" }
+    expect_same: [status]
+
+  - name: delete_items false (oracle menghapus semua yang bernilai 0)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      json: { doctype: "KT V4 Misc", items: "[false]" }
+    expect_same: [status, error_shape, body]
+    deviation: DEV-46
+    db_check:
+      - { table: tabKT V4 Misc, where: "title like '%-${t}'", columns: [name, title], settle: 5000 }
+
+  - name: bersihkan z lewat nama teks
+    request:
+      method: DELETE
+      path: /api/v2/document/KT V4 Misc/z-${t}
+    expect_same: [status, error_shape]
+    deviation: DEV-46
+
+  - name: client.delete name 1.0 (pydantic str | int menjadi 1; oracle menghapus 1-...)
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      json: { doctype: "KT V4 Misc", name: 1.0 }
+    expect_same: [status, error_shape, body]
+    deviation: DEV-46
+    db_check:
+      - { table: tabKT V4 Misc, where: "title like '%-${t}'", columns: [name, title], settle: 5000 }
+
+  - name: bersihkan 1 lewat nama teks
+    request:
+      method: DELETE
+      path: /api/v2/document/KT V4 Misc/1-${t}
+    expect_same: [status, error_shape]
+    deviation: DEV-46
+    db_check:
+      - { table: tabKT V4 Misc, where: "title like '%-${t}'", columns: [name, title], settle: 5000 }
+      - { table: tabDeleted Document, where: "deleted_doctype = 'KT V4 Misc' and deleted_name like '%-${t}'", columns: [deleted_name, deleted_doctype], settle: 5000 }
+
+  - name: KT AutoInc baru
+    request:
+      method: POST
+      path: /api/v2/document/KT AutoInc
+      json: { title: "${t}-auto" }
+    expect_same: [status, body.data.name]
+    capture: { auto: "body.data.name" }
+
+  - name: client.delete KT AutoInc nama int identik dengan oracle
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      json: { doctype: "KT AutoInc", name: "${auto}" }
+    expect_same: [status, error_shape, body]
+    db_check:
+      - { table: tabKT AutoInc, where: "title = '${t}-auto'", settle: 5000 }
+      - { table: tabDeleted Document, where: "deleted_doctype = 'KT AutoInc' and deleted_name = '${auto}'", columns: [deleted_name, deleted_doctype], settle: 5000 }
+
+  - name: client.delete KT AutoInc nama int yang sudah tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      json: { doctype: "KT AutoInc", name: "${auto}" }
+    expect_same: [status, error_shape, body]
