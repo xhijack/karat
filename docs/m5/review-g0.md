@@ -104,10 +104,202 @@ Lensa B juga menulis tabel peta kerja B15. Bagian ini di-commit S1.
 
 ### Lensa A
 
+Reviewer lensa A (pra-gelombang, Karat pribadi `karat_m5r01` :19601, baca saja terhadap oracle hidup, ±112 panggilan
+alat; dicatat S1 dari laporan reviewer, path scratch reviewer disingkat `m5-review-g0/A/`). HEAD saat review `ea88a55`,
+isi `crates/` = `ede91dd`.
+
+Status butir:
+
+| Butir | Status | Catatan reviewer (ringkas, bukti di scratch reviewer) |
+| --- | --- | --- |
+| A1 | checked | Inventaris jalur nama bukan str di HEAD (diuji di :19601, dibaca dari source upstream). (1) `frappe.client.delete` (`client.py:297`, `name: str \| int`): Param STR_INT mengubah bool jadi int seperti pydantic; cabang non-child `client_write.rs:544` -> `delete.rs:76 delete_doc` mengikat Int; cabang child `child_row_parent` memakai `name_value` (`client_write.rs:438`), juga Int. Bukti: Admin `{name:true}` menghapus 3 baris `1-review-a`, `1-review-b`, `1review-c`, Deleted Document hanya untuk `1-review-a`. Nama 0/false ditolak lebih awal karena falsy (PermissionError tingkat DocType). (2) `delete_items` langsung dan lewat job `delete_bulk`: `delete_doc_json` -> `delete_name` (`delete.rs:562`; bool -> Int 0/1, elemen list/dict per item); `[0]`/`[false]` lolos dan menghapus massal (R0A-1). (3) `frappe.client.get`: `true` diikat 1, memuat `1-review-a`; izin atas dokumen termuat, tidak bocor. (4) `get_value` filters int/bool: FrappeTypeError di kedua sisi. (5) `set_value`: memuat dokumen pertama yang cocok (urutan PK); `db_update` mengikat `cstr(nama asli)` (`db.rs:858-883`), tanpa update massal. (6) `getdoc`: int diikat angka, bool jadi int (`read/getdoc_name_types`). (7) `savedocs`: nama 0/false dianggap dokumen baru; int truthy memuat dokumen pertama yang cocok (`load.rs:95`), `db_update` mengikat teks; `save_passwords_doc` mengikat Int mentah (`validate.rs:680-690`, lihat A3). (8) `run_doc_method` dn bool: 501; dn int: dokumen pertama yang cocok, izin atas dokumen itu. (9) `remove_encrypted_password` tidak di-whitelist; satu-satunya pemanggil `document.py:3488 _save_passwords`. (10) `assign_to.remove`/`remove_multiple`: 501 (S14); `set_status` tidak di-whitelist (paritas); risiko di R0A-4. (11) `/api/resource` dan `/api/v2/document` nama dari path selalu str. Oracle: pydantic `str \| int` (`typing_validations.py:171`) mengubah True jadi 1, pymysql mengirim angka; `SELECT count(*) FROM tabKT Owned WHERE name = 0` -> 10/10; `__Auth WHERE name=0` -> 16/16. Pemanggil `name_comparable` untuk S1: `delete_doc` (termasuk elemen `delete_doc_json`), exists/lock/`delete_from_table`/child `parent=?`/`__Auth`, `load::get_doc_by`, `save_passwords_doc`, getdoc/get/set_value/run_doc_method, serta `get_open_count` (R0A-3) dan `assign_to` (R0A-4) saat di-port |
+| A2 | checked | Probe baca `user_perm` (KT Simple) dan `user_limited` (KT Owned, if_owner + DocShare) di reportview.get/get_count, client.get_list/get_value/get, reportview.get `in` [true,0,1], get_group_by_count, search_link dengan nilai 0, 1, true, false, "0", 0.0: Karat = oracle sesudah normalisasi exc/exc_id (diff kosong). Kondisi izin tetap di WHERE yang sama; tidak ada kebocoran |
+| A3 | checked | Jalur hapus: `__Auth` dokumen lain ikut terhapus (`delete.rs:428-434` mengikat Int, setara `password.py:180`); Admin `delete_items KT Types '[0]'` -> KT Types 61 -> 0, `__Auth` KT Types 6 -> 0, KT Types Tag 90 -> 0, Deleted Document hanya `ktt-001`. Jalur simpan: `save_passwords_doc` juga mengikat Int mentah (setara `password.py:79-80`); nama 0 tidak sampai ke sana, int truthy hanya bila ada dokumen bernama numerik cocok dan `modified` cocok (fixture: tidak ada). Usul: DEV-46 mengikat teks untuk DELETE `__Auth` di kedua jalur |
+| A4 | checked | KT AutoInc (bigint): getdoc/client.get/get_list dengan 1, "1", true, "1abc", 1.0 sebagai user_limited dan `/api/resource/KT AutoInc/1`: oracle = Karat (semua memuat 1; "1abc" lewat cast bigint). Tepat satu baris, tanpa risiko massal. `name_comparable` harus meneruskan int/str angka/bool/float bulat untuk autoincrement |
+| A5 | checked | Oracle (token user_limited) `get_open_count doctype=User name=<dirinya>`: `external_links_found` dengan Activity Log `count` 45, `open_count` 0, sementara `reportview.get_count`/`client.get_count` Activity Log PermissionError; atas User Administrator: PermissionError. Karat HEAD 501. Masukan S7 di R0A-3 |
+| A6 | checked | Karat HEAD 501 untuk ketujuh method. Oracle: K5 `get_all_roles`/`get_perm_info` terbuka; K9 `get_fields_label`, `get_link_filters_from_doc_without_customisations` -> `{}`, `get_scheduler_status` -> inactive; K2 `get_tagged_docs` (user_perm, `kt4-tag-a`) -> `kt4-simple-tag-2` di luar User Permission-nya (kebutuhan DEV-50 S19 terkonfirmasi). Jalur M4 `getdoctype Error Log` untuk user_limited sudah membuka label field dan DocPerm (paritas), jadi K5/K9 per DocType sudah terbuka; K5 memperluas ke matriks per role |
+| A7 | checked | Satu titik `exec.rs:392 mask`; child query `child_query.rs:129`. Regresi di :19601: get_value v1/v2 alias, reportview.get, search_link memasker. DEV-25 dan DEV-42 masih ada. Celah di luar DEV-45: filter atas field ber-mask (R0A-2) |
+| A8 | checked | `publish.rs:106-150` setara `realtime/__init__.py:55-75`; izin hanya saat subscribe (`handlers.rs:5-6, 258`). Peta room M5: `docinfo_update` Comment/Communication ke `doc:<dt>/<name>` (S14/S19), Notification Log ke `user:`, `update_user_permissions` ke `user:` (S15/S18). Assign/Share/Follow tidak mem-publish docinfo_update. Perluasan U6: R0A-5 |
+| A9 | checked | Uji DB yang menyentuh kunci cache bersama: `karat-db/tests/cache_redis.rs` prefix acak (pola acuan); `boot_db.rs` serial; `karat-meta/tests/cache_redis.rs`, `karat-http/tests/after_commit.rs` serial; `perm_write_db.rs` flush prefix site; pembaca saja: `perm_db.rs`, `core_controllers.rs`, `naming_db.rs`, `query_db.rs`; `meta_db.rs:kustomisasi_dalam_transaksi` mengisi L1 dari transaksi belum commit (L1 per instance Site). Usulan aturan M5: uji yang MENULIS Has Role/User Permission/Custom DocPerm/DefaultValue atau menghapus kunci roles/bootinfo/user_permissions/defaults/masked_fields wajib prefix acak per uji atau serial, dan tidak mengisi Redis dari transaksi belum commit |
+| A10 | checked | `clear_user_cache` Karat (`session.rs:228-264`) setara `cache_manager.py:59-75` kecuali `clear_notifications(user)` (Karat belum menyimpan hitungan notifikasi; S14/S19 wajib menambah bila di-cache). Jalur M4 tidak mengubah Has Role/User Permission/Custom DocPerm/DocShare (insert -> 501). Masukan M5-D11 S7: invalidasi user_permissions, roles/bootinfo, masked_fields/meta belum punya jalur. Uji dua proses tidak dijalankan |
+| A11 | checked | Kode pemindai PDF tidak berubah sejak `ede91dd`; linearitas tidak diukur ulang (bersandar pada uji G4-fix). Tidak ada tahap M5 yang menyentuh PDF. Tetap M7 |
+| A12 | checked | B4 (413 chunked) dan B8 (PIL `strip_exif_data`) tetap M7; unggah `user_image` My Settings memakai jalur yang sama; `/backups` hanya unduhan |
+| A13 | checked | Kunci L1 singles (`singles.rs:48, 65, 88, 92`): varian huruf bisa basi sampai epoch naik, keputusan izin memakai nama kanonik; tidak bocor (M7). Soup footer: paritas bs4. Tidak ada temuan M5 |
+| A14 | checked | `git diff --stat ede91dd..HEAD -- crates/ scripts/ e2e/ scenarios/`: hanya tiga skrip (`check-m4-docs.sh`, `commit-own*.sh`); `crates/` kosong |
+| A15 | checked | `karat-difftest counters --compare`: 51 entri sama; tabSessions sebelum = sesudah (Administrator 5, user_limited 3, sisa riset M5, dicatat untuk ORCH, tidak dihapus); review tanpa login oracle |
+
+Temuan:
+
+- **R0A-1** (A1, A3; usulan blocker, security). K1 terkonfirmasi di HEAD: nama int/bool/0 di delete menghapus massal
+  lintas pemilik tanpa cek izin, termasuk `__Auth` dan baris child. Path: `karat-doc/src/delete.rs`,
+  `karat-desk/src/client_write.rs`, `karat-desk/src/delete_items.rs`, `karat-doc/src/validate.rs`. Upstream:
+  `model/delete_doc.py:delete_doc`, `delete_from_table`, `utils/password.py:180 delete_all_passwords_for`,
+  `client.py:297 delete(name: str | int)`, `utils/typing_validations.py:171`, `document.py:3488` ->
+  `password.py:79 remove_encrypted_password`. Bukti (:19601): (a) user_limited `frappe.client.delete {doctype: KT
+  Owned, name: 1}` -> `{}`, menghapus `1-a-own` (miliknya, pertama menurut PK), `1-admin-secret` (Administrator),
+  `1perm-x` (user_perm); Deleted Document hanya `1-a-own`; bila dokumen pertama bukan miliknya: PermissionError
+  (`load.rs:95` tanpa ORDER BY). (b) user_limited `delete_items KT Owned '[0]'` lalu `'[false]'` -> 11/11 KT Owned
+  terhapus. (c) Administrator `delete_items KT Types '[0]'` -> KT Types, `__Auth` KT Types, KT Types Tag kosong. (d)
+  Administrator `client.delete KT Simple {name: true}` -> tiga baris `1...` terhapus. Oracle (baca saja): `tabKT Owned
+  WHERE name = 0` -> 10/10; `__Auth WHERE name = 0` -> 16/16. Usulan: DEV-46 `name_comparable` di `delete::delete_doc`
+  dan elemen `delete_doc_json`; teks untuk `__Auth`; uji DB dan skenario reset `deviation: DEV-46`.
+  `needs_write_verification: true`.
+- **R0A-2** (A7; usulan major, security). Nilai field ber-mask bisa dipulihkan lewat filter LIKE (DEV-45 hanya menutup
+  kolom select). Path: `karat-db/src/query/exec.rs`, `engine.rs`, `docs/deviations.md`. Upstream:
+  `model/utils/mask.py:mask_dict_results`, `query_builder/utils.py:mask_fields` (hanya hasil); filter tidak diperiksa
+  di `database/query.py:Engine.apply_filters` dan `model/db_query.py`. Bukti (user_limited, baca saja):
+  `reportview.get_count` KT Types `masked_note like '0812%'` -> 15/15, `'0813%'` -> 0/0; `client.get_value
+  {fieldname: name, filters: {masked_note: [like, '0812-3456-78%']}}` -> `ktt-004` di kedua sisi; pencarian prefiks
+  per karakter memulihkan nilai utuh. Usulan: keputusan ORCH, (a) perluas DEV-45 fail-safe (filter/order_by/group_by
+  atas field ber-mask untuk user tanpa hak mask ditolak atau diperlakukan seperti field permlevel tak terbaca, satu
+  titik di engine) atau (b) tiru lalu masuk draf GHSA. `needs_write_verification: false`.
+- **R0A-3** (A5; usulan minor, security). `get_open_count` menerima name int: izin dicek atas dokumen pertama yang
+  cocok, hitungan memakai int mentah lintas induk (K11 digabung K1). Upstream: `desk/notifications.py:243
+  get_open_count(name: str | int)`, `:264 get_lazy_doc(check_permission=True)`, `:383 filters[fieldname] = name` ->
+  `get_doc_count` (`frappe.get_all` tanpa cek izin, limit 100). Karat HEAD 501, belum terdampak. Repro (OE): KT Simple
+  `1-a` (terbaca) dan `1-b` (tidak) beserta dokumen tertaut, lalu `get_open_count doctype=KT Simple name=1`. Usulan:
+  S7 memasang `name_comparable` sebelum `get_lazy_doc`. `needs_write_verification: true`.
+- **R0A-4** (A1; usulan minor, security). `assign_to.remove`/`remove_multiple` dengan nama int: ToDo dokumen lain
+  dibatalkan dengan `ignore_permissions` dan `allocated_to` bocor. Upstream: `desk/form/assign_to.py:199
+  remove(name: str | int)`, `:208 remove_multiple(names: str)`, `:229-262 set_status` (`get_doc(...).check_permission()`
+  atas dokumen pertama yang cocok, `get_value('ToDo', {reference_name: name})` int mentah, `todo.save(
+  ignore_permissions=True)`, `set_value(doctype, name, 'assigned_to', None)`, `return get()` tanpa izin). Karat HEAD
+  501. Repro (OE): user dengan read atas KT Simple `1-a`, ToDo terbuka milik `1-b`. Usulan: S14 `name_comparable` di
+  `remove` dan setiap elemen `remove_multiple`, skenario negatif int/bool/0. `needs_write_verification: true`.
+- **R0A-5** (A8; usulan minor, security). Risiko U6 meluas di M5: `docinfo_update` membawa isi Comment ke room doc yang
+  keanggotaannya tidak dicek ulang. Path: `karat-realtime/src/{publish.rs,handlers.rs}`. Upstream:
+  `core/doctype/comment/comment.py:107-113` (`publish_realtime('docinfo_update', {doc: self.as_dict(), ...})`),
+  `realtime/__init__.py:62, 171 get_doc_room`, `handlers.js has_permission` hanya saat subscribe. Penerimaan U6 di
+  Gate 2 hanya menyebut `list_update` (nama) dan socket sesudah logout; di M5 isi komentar (Comment, Like, Attachment,
+  Communication) terkirim ke socket yang dulu subscribe, termasuk sesudah DocShare dicabut, User Permission berubah,
+  atau logout. Usulan: ORCH memutuskan sebelum S14: perluas penerimaan U6 eksplisit atau fail-safe (DEV-38 cadangan,
+  cek ulang `has_permission` per penerima). `needs_write_verification: false`.
+
+Catatan reviewer: `frappe.client.delete` 0/false ditolak karena falsy, tetapi `delete_items` `[0]`/`[false]` menghapus
+semua nama berawalan huruf, jadi DEV-46 wajib menutup elemen `delete_doc_json`; dokumen yang dicek izinnya adalah
+dokumen pertama menurut urutan PK (`load.rs:95` tanpa ORDER BY); K2 terkonfirmasi di oracle; `getdoctype` M4 sudah
+membuka label field dan DocPerm per DocType (paritas). Oracle hanya baca di bawah `oracle_lock_shared`, hanya API key
+(tanpa login); counter oracle sebelum = sesudah (51 entri); tabSessions sisa riset (Administrator 5, user_limited 3).
+
 ### Lensa B
+
+Reviewer lensa B (pra-gelombang, Karat pribadi `karat_m5r02` :19602, baca saja terhadap oracle hidup, ±115 panggilan
+alat; dicatat S1 dari laporan reviewer, path scratch reviewer disingkat `m5-review-g0/B/`). HEAD saat mulai `ea88a55`,
+saat selesai `3716bca`; `git diff ede91dd..HEAD -- crates` kosong. Peta lengkap 342 baris ada di scratch reviewer
+(`b15-map.tsv`; tidak di-commit).
+
+Status butir:
+
+| Butir | Status | Catatan reviewer (ringkas) |
+| --- | --- | --- |
+| B1 | checked | Form User (Administrator): getdoc User Karat 501 `child table virtual User.active_sessions` (`load.rs:115-120`; S7+S17), oracle 200. `get_timezones`, `get_module_profile`, `frappe.apps.get_apps`, `get_all_roles`, `get_perm_info`, `has_email_account`: 501 S-HTTP-02 (S15); oracle 200 (`get_module_profile` 404 untuk profil fiktif). `get_open_count` 501 (S7). Generate Keys, Reset Password, Impersonate, `clear_session`, `change_password`, `bulk_add_roles`: 501 (S17/S18; tidak diklik di oracle). Reset OTP Secret tersembunyi selama 2FA mati (M7). View Permitted Documents/Doctype Permissions -> `query_report.get_script` 501 (M6). Role Profile -> `populate_role_profile_roles` (S17) |
+| B2 | checked | My Settings v16.63.1 adalah dialog (`sidebar.js:55-66, 397-401`, `ui/user_settings_dialog.js`). `get_timezones` 501 (S15); simpan lewat `client.set_value User` Karat 501 `active_sessions` (S17+S7); `switch_theme`, `set_session_default_values` 501 (S18); `change_password` 501 (S18). getdoc User sendiri oracle 200/Karat 501 (S7); User lain oracle 403/Karat 501 (sudah tercatat: `read/user/getdoc_user_forbidden` S7). Generate Keys permlevel 1 + `only_for` (tidak tampil untuk user biasa). `has_access_to_edit_user` di `user.js:470-481` |
+| B3 | checked | List Role 200 di kedua sisi; getdoc Role Admin Karat 501 (S17), L/P 403 di kedua sisi. Tab Permissions -> `permission_manager.*` 501 (S15). Tab Users/Role Profiles -> `reportview.get_list` Has Role 200 di kedua sisi. Tambah/hapus user -> `client.save User` 501 (S17). Replicate Role 501 (S17). Role Profile/Module Profile Admin 200, L/P 403 |
+| B4 | checked | `getpage permission-manager` Admin 200, L/P 403 di kedua sisi; delapan method Permission Manager Karat 501 untuk semua peran (S15); oracle Admin 200, L/P 403. Untuk user biasa Karat 501 di tempat oracle 403 (D-4 S-HTTP-02 sebelum cek izin) |
+| B5 | checked | List User Permission Admin 200, L/P 403; getdoc Karat 501 (S18); `get_applicable_for_doctype_list` 501 untuk semua peran (S15), oracle 200; `add_user_permissions`, `clear_user_permissions` 501 (S18); `check_applicable_doc_perm`, `linked_with.get_linked_doctypes` 501 (S15). Nama method v16.63.1 dicatat (lihat R0B-4) |
+| B6 | checked | getdoc Customize Form dan `fetch_to_customize` Karat 501 (S16), oracle 200; L/P 403 di kedua sisi (paritas K3). `get_row_size_utilization`, `get_orphaned_columns`, `get_link_filters_from_doc_without_customisations`, `get_fields_label` 501 (S16); oracle untuk L: dua yang terakhir 200 (K9). Update/Reset 501 (S16). Export Customizations tersembunyi (developer_mode=0) |
+| B7 | checked | List SJT 200; getdoc SJT Karat 501 (S11), oracle 200; `execute_event`, `skip_next_execution` 501 (S11/S20). `get_scheduler_status`/Enable Scheduler ada di list RQ Job (`rq_job_list.js:29-42`), 501 (S11). List RQ Job Karat 501 (M7) juga untuk L/P padahal oracle 403 (R0B-5) |
+| B8 | checked | List Error Log Admin 200, L/P 403; Clear Error Logs, `get_fingerprint_stats` 501 (S9); getdoc Error Log jalur D-4 onload sesudah cek izin (`form/load.rs:141-148`); `seen` tidak diuji (tabel kosong) |
+| B9 | checked | getdoc/get_docinfo KT Simple 200 di kedua sisi; `add_comment`, `toggle_like`, `update_comment`, `assign_to.*`, `share.*`, `follow_document`, tag: 501 (S14/S19). Metode baca `get_next`, `get_names_for_mentions`, `share.get_users`, tag: Karat 501, oracle 200. Sidebar Tags memakai `get_sidebar_stats` (200); `get_group_by_count _user_tags` 500 ValueError di kedua sisi (`listview.py:67-68`) |
+| B10 | checked | `get_notification_logs` 200 di kedua sisi; `mark_all_as_read`, `mark_as_read`, `set_seen_value`, `trigger_indicator_hide` 501 (S19). Tab Events lonceng `get_events` Karat 501, oracle 200, tanpa pemilik (R0B-1); `get_notification_info` 501 tanpa pemilik (R0B-2). Notification Settings sendiri 200; ToDo dan filter Assigned To 200 |
+| B11 | checked | `getpage backups` Admin 200, L/P 403; `get_backup_files` 501 (S22), oracle Admin 200, L/P 403; `schedule_files_backup`, `get_backup_encryption_key` 501 (S22); `/backups/<berkas>` Guest/L: oracle 403, Karat 501 (S-HTTP-06, S22) |
+| B12 | **unchecked** | Desk user dan Guest diperiksa; Website User belum (user_website tanpa API key; login non-Administrator di oracle tidak diizinkan tugas) -> G1. `/me` Guest 403, L/A 200 di kedua sisi; `/update-password` oracle 200, Karat 501 (S-WWW-12 a, S18); `/third_party_apps` oracle Guest 403/L/A 200, Karat 501 (S-WWW-12 c, M7) -> R0B-6 |
+| B13 | checked | Menu avatar v16.63.1: My Space, My Settings (dialog), Manage Dock, Reload, Logout (`sidebar.js:383-450`). Toggle Theme di My Settings dan `shift+ctrl+g` (`switch_theme` 501, S18); Full Width klien saja; Session Defaults get 200, set 501 (S18); Manage Dock/Edit Sidebar 501 untuk A dan L, oracle 200/417, K-b M6 (R0B-3). Awesomebar `global_search.search`/`web_search` 501 (S9); `awesomebar_search` 501 tetapi tidak terpicu selama `boot.has_awesomebar_search` palsu |
+| B14 | **unchecked** | Hanya tingkat API: `test_password_strength` oracle 200, Karat 501 untuk semua peran (S6); dipicu keyup setiap kontrol Password (`password.js:28-35, 61-85`). Indikator dan konsol browser belum dibandingkan (tanpa Playwright) -> G1. Lihat R0B-7 |
+| B15 | checked | Peta 342 baris (butir, layar, tombol, method, peran, oracle, Karat, pesan, pemilik). Karat HEAD 501: Administrator 90 baris (88 endpoint unik), user_limited 82 (80), user_perm 74 (72); semua membawa `Karat M1:`; 5xx selain 501 satu per peran (`_user_tags`, identik oracle). Jalur baca: oracle 200 -> Karat 501 sebanyak 46 (A), 28 (L), 21 (P); oracle 403 -> Karat 501 sebanyak 14 (L), 16 (P), sebagian besar D-4 S-HTTP-02 sebelum cek izin. Pemilik per tombol sesuai plan bagian 3.2; ke M6/M7: `query_report.get_script` M6, `reset_otp_secret` M7, RQ Job M7, `/third_party_apps` M7, dock/sidebar editor M6 (K-b). Celah tanpa pemilik: `get_events` (R0B-1), `get_notification_info` (R0B-2), `awesomebar_search` (tidak terpicu). Belum di spec sapuan S24: Manage Dock/Edit Sidebar (R0B-3), mengetik di field Password (R0B-7), `/third_party_apps` (R0B-6) |
+
+Temuan:
+
+- **R0B-1** (B10; usulan major, correctness). Panel lonceng memanggil `get_events` (tab Events) setiap kali dibuka;
+  Karat 501 dan tanpa pemilik di rencana M5. Upstream: `desk/doctype/event/event.py:get_events` (342-344,
+  `@frappe.whitelist`, `@http_cache max_age=300`); `notifications.js:on_open` meneruskan ke semua tab (80-83, 145-160).
+  Bukti: GET `get_events?start=end=2026-12-14` oracle A/L 200, Karat A/L 501. Plan S19 mewajibkan
+  `desk-timeline-two` membuka panel lonceng, tetapi daftar method lonceng tidak memuat `get_events`; dengan HEAD spec
+  itu dan sapuan A7 melanggar M5-D2 dan E-15. Usulan: ORCH menetapkan pemilik sebelum gelombang 3 (S19 mem-port jalur
+  baca `get_events`, atau baris D-4 berjangkar baru plus pengecualian spec); tambahkan ke `read/timeline` dan audit
+  `oracle_methods` (S24).
+- **R0B-2** (B10; usulan minor, correctness). `get_notification_info` (klik open count di dashboard form) Karat 501
+  tanpa pemilik, padahal S7 menghidupkan `get_open_count`. Upstream: `desk/notifications.py:get_notification_info`
+  (179-180); pemanggil `notifications.js:show_open_count_list` (205-218) dari `dashboard.js:392-393`. Bukti: oracle A/L
+  200, Karat A/L 501. Usulan: tambahkan ke S7 atau D-4 berjangkar dan dikecualikan di sapuan; verifikasi pemicu Desk di
+  OE.
+- **R0B-3** (B13; usulan minor, registry-docs). Manage Dock (menu avatar) dan Edit Sidebar (header sidebar) Karat 501
+  untuk semua Desk user; K-b M6 tidak tercantum di butir B13 maupun daftar sapuan S24. Upstream:
+  `desk/doctype/dock/dock.py:get_user_dock_layer` (1273), `get_app_dock_layer` (1317), `save_user_dock` (1201);
+  `custom_sidebar.py:get_sidebar_layer` (493); `sidebar.py:get_app_sidebar_layer` (895). Bukti: oracle 200 (A, L),
+  `get_app_sidebar_layer` 417 dengan argumen uji; Karat 501. Keputusan M4: K-b editor navigasi tetap S-HTTP-02 (M6)
+  (`docs/m4/report.md:474`, M4-D19). Usulan: S24 mendaftarkan keduanya di `desk-sweep-m5.spec.ts` sebagai D-4
+  berjangkar K-b; ORCH memutuskan apakah jangkar generik S-HTTP-02 cukup menurut aturan 7b; teks B13 dikoreksi.
+- **R0B-4** (B2, B3, B5, B7, B13; usulan minor, registry-docs). Beberapa butir daftar periksa lensa B tidak cocok
+  dengan v16.63.1: (a) B2 menyebut `user.js:480-492`, padahal `has_access_to_edit_user` di 470 dan
+  `get_roles_for_editing_user` 474-481; (b) Generate Keys permlevel 1 + `only_for`, tidak tampil untuk user biasa;
+  (c) B5 `get_user_permissions` tidak ada (dialog list memanggil `check_applicable_doc_perm` dan
+  `linked_with.get_linked_doctypes`, `user_permission_list.js:212, 230`); (d) B7 indikator scheduler ada di list RQ
+  Job (`rq_job_list.js:29, 36-42`), bukan di SJT; (e) B3 form Role v16 punya tab Permissions dan tab Users/Role
+  Profiles; (f) B13 item avatar v16.63.1 adalah My Space, My Settings (dialog), Manage Dock, Reload, Logout. Usulan:
+  S1 mengoreksi teks butir di bagian 1 review-g0 atau mencatat koreksi di handoff; pemilik tahap memakai nama method
+  v16.63.1.
+- **R0B-5** (B7, B3; usulan minor, correctness). D-4 dijawab sebelum cek izin: list RQ Job dan simpan User orang lain
+  memberi 501 kepada user biasa, padahal oracle 403. Path: `karat-desk/src/reportview.rs:1129-1137, 146-153`.
+  Upstream: `desk/reportview.py:get` (controller `get_list` DocType virtual, 403 tanpa izin RQ Job); `client.py:save` ->
+  `Document.save` `check_permission write`. Fail-closed, tanpa data bocor. Usulan: K32 M7 untuk RQ Job; simpan User
+  selesai dengan controller User S17; catat sebagai pengecualian 501-vs-403 bila sapuan menyentuhnya.
+- **R0B-6** (B12, B11; usulan minor, registry-docs). `/third_party_apps` (ditautkan dari `/me`) dan `/backups/<berkas>`:
+  Karat 501 untuk Guest dan user, oracle 403/200. Upstream: `www/third_party_apps.py:get_context` (8-10: Guest ->
+  PermissionError, lalu daftar OAuth Bearer Token); `www/me.html`. Bukti: `/third_party_apps` oracle Guest 403, L/A
+  200; Karat 501; `/backups/zz.sql.gz` Guest/L oracle 403, Karat 501. Usulan: S24 mendaftarkan `/third_party_apps` di
+  `desk-sweep-m5` sebagai D-4 berjangkar M7 (S-WWW-12 c); opsi murah S18: Guest 403 sebelum D-4; `/backups` milik S22
+  (S-HTTP-06).
+- **R0B-7** (B14; usulan minor, harness-false-pass). `test_password_strength` terpicu setiap keyup di kontrol Password
+  apa pun (termasuk KT Types untuk user_limited); belum masuk daftar sapuan S24. Upstream:
+  `core/doctype/user/user.py:test_password_strength` (1186, allow_guest); `password.js:28-35, 61-85`. Bukti: oracle
+  A/L/P 200, Karat 501. Usulan: S6 port; S24 menambah langkah mengetik di field Password KT Types (user_limited) dan
+  dialog Change Password (Administrator) ke `desk-sweep-m5.spec.ts`.
+
+Catatan reviewer: oracle hanya baca di bawah kunci bersama (method baca, `run_doc_method fetch_to_customize`, halaman
+www); login Administrator oracle selalu diakhiri logout (200); method tulis tidak dipanggil di oracle. Counter oracle
+dan tabel terkait sama sebelum, di tengah, dan sesudah review. Pembersihan: proses dihentikan, DB dan user DB
+`karat_m5r02` di-DROP, `flush_karat_redis` 33 kunci; **ditolak izin**: `rm -rf var/sites-karat_m5r02` (60K, di `var/`
+yang di-gitignore) -> tindakan ORCH/user.
 
 ## 3. Verifikasi
 
-Diisi S1: putusan per temuan (CONFIRMED, PLAUSIBLE, atau ditolak, dengan bukti ulang), severity akhir, milestone,
-tahap pemilik atau M7, perbaikan kecil yang dikerjakan S1 di path miliknya (commit), dan butir unchecked yang dibawa
-ke G1.
+Diisi S1 (14 Des 2026, 06.10-06.30 WIB). Bukti ulang baca saja terhadap oracle hidup di bawah `oracle_lock_shared`
+(token `user_limited` dan Guest, tanpa login, tanpa method tulis; query DB oracle hanya `SELECT`) dan terhadap Karat
+pribadi S1 (`karat_m5s01`, :19301, binary sesudah `7d23230`). Skrip ulang: scratch S1 `bin/verif-ro.sh` (baca saja)
+dan `bin/verif-r0a1.sh` (tulis hanya DB pribadi); keluaran diringkas di tabel. Jalur yang butuh tulis ke oracle
+diverifikasi di OE; OE (commit pertama S2/S3) belum tersedia saat S1 selesai, jadi diserahkan ke G1 atau tahap pemilik.
+
+| Temuan | Putusan | Bukti ulang S1 | Severity akhir | Milestone (K32) | Pemilik / tindakan |
+| --- | --- | --- | --- | --- | --- |
+| R0A-1 | **CONFIRMED** | DB oracle (baca): `tabKT Owned WHERE name = 0` -> 10 dari 10, `__Auth WHERE name = 0` -> 16 dari 16 (perbandingan numerik kolom teks). Karat sebelum perbaikan: uji `delete_db.rs:dev46_nama_bukan_str` dengan pagar dimatikan sementara gagal di kasus pertama (`delete_doc(Int(1))` mencapai lock `FOR UPDATE NOWAIT`, `QueryTimeoutError`), jadi query nama angka memang dijalankan; bukti hapus massal reviewer (a)-(d). Karat sesudah perbaikan: keempat repro (a) user_limited `client.delete KT Owned name=1` -> `DoesNotExistError`; (b) `delete_items KT Owned [0]`/`[false]` -> `[]`; (c) Administrator `delete_items KT Types [0]` -> `[]`; (d) `client.delete KT Simple name=true` -> `DoesNotExistError`; jumlah KT Owned 10, KT Types 61, `__Auth` KT Types 6, KT Types Tag 90, KT Simple 46, Deleted Document 0 sebelum = sesudah; 5 baris log `DEV-46` | blocker (keamanan) | M5 | **Diperbaiki S1** `7d23230` (DEV-46: `naming::name_comparable` di `delete::delete_doc` per nama, termasuk elemen `delete_doc_json` dan job `delete_bulk`; `naming::auth_name` untuk `DELETE __Auth` di `save_passwords_doc`; baris `docs/deviations.md`; uji unit dan DB; skenario `write/delete/non_str_name`, `write/bulk/delete_items_bool_name`). Cabang child `frappe.client.delete` (`client_write.rs:child_row_parent`) tidak diubah: upstream `row.name == name` (str vs int) selalu salah sehingga tidak ada baris yang dihapus, dan Karat (`row_name_is`) sama. Sisa: self-check kedua skenario di OE -> G1 bila OE belum ada saat S1 selesai |
+| R0A-2 | **CONFIRMED** | Diulang baca saja: `reportview.get_count` KT Types `masked_note like '0812%'` oracle 15 / Karat 15, `'0813%'` 0 / 0; `client.get_value {fieldname: name, filters: {masked_note: [like, '0812-3456-78%']}}` -> `ktt-004` di kedua sisi; kontrol `fieldname: masked_note` -> `XXXXXXXX` di kedua sisi. Tambahan S1: `reportview.get order_by: "masked_note asc"` memberi urutan yang sama di kedua sisi (urutan berdasarkan nilai ber-mask juga terbuka) | major (keamanan: nilai ber-mask bisa dipulihkan per karakter oleh user tanpa hak unmask) | M5 (keamanan) | **Keputusan ORCH** (di luar wewenang S1, pola U5): (a) perluas DEV-45 secara fail-safe di satu titik mesin query (`karat-db/src/query`): filter, `order_by`, `group_by` atas field ber-mask untuk user tanpa hak mask ditolak atau diperlakukan seperti field permlevel tak terbaca; atau (b) tiru dan masukkan ke draf GHSA bersama DEV-25/42/45/46. Rekomendasi S1: (a), konsisten dengan DEV-45 dan K-GATE2-10; pemilik usulan G1-fix (path `karat-db/src/query/*` tidak dimiliki tahap gelombang 1) dengan skenario `read/perm/mask_filter` |
+| R0A-3 | **PLAUSIBLE** | Source dicek: `desk/notifications.py:243` `get_open_count(doctype: str, name: str \| int, ...)`, `:264` `get_lazy_doc(doctype, name, check_permission=True)`, `:383` `filters[fieldname] = name` (argumen mentah) -> `get_doc_count`. Karat HEAD 501. Repro butuh dokumen bernama digit (tulis) -> OE | minor (keamanan, metadata jumlah) | M5 | **S7**: `name_comparable` atas `name` sebelum memuat dokumen (sudah di `docs/m5/interfaces.md` bagian 4 dan 7); skenario negatif di OE. Verifikasi oracle di OE oleh S7 atau G1 |
+| R0A-4 | **PLAUSIBLE** | Source dicek: `desk/form/assign_to.py:199` `remove(doctype, name: str \| int, assign_to)`, `:208` `remove_multiple(doctype, names: str)` (`json.loads`), `set_status` (`:229-262`): `frappe.get_doc(doctype, name).check_permission()`, `frappe.db.get_value("ToDo", {... reference_name: name ...})`, `todo.save(ignore_permissions=True)`, `frappe.db.set_value(doctype, name, "assigned_to", None)`, `return get(...)`. Karat HEAD 501. Repro butuh tulis -> OE | minor (keamanan) | M5 | **S14** (DEV-46 diperluas, plan bagian 6): `name_comparable` di `remove` dan setiap elemen `remove_multiple`; skenario negatif int/bool/0; verifikasi OE oleh S14 |
+| R0A-5 | **CONFIRMED** (desain) | Source dicek: `core/doctype/comment/comment.py:107-113` mem-publish `docinfo_update` dengan `self.as_dict()` ke room dokumen; Karat `karat-realtime/src/publish.rs` meneruskan ke `doc:<dt>/<name>` dan izin hanya dicek saat `doc_subscribe` (`handlers.rs`), setara upstream. Beda dengan risiko yang diterima Gate 2 (K-GATE2-8): muatan M5 berisi isi komentar, bukan hanya nama | minor (risiko yang perlu diterima eksplisit) | M5 | **Keputusan ORCH sebelum S14**: perluas penerimaan U6 ke `docinfo_update` (dicatat di laporan) atau fail-safe dengan cek ulang `has_permission` per penerima (DEV-38 cadangan). Spec realtime S14/S19 memetakan room yang dipakai |
+| R0B-1 | **CONFIRMED** | Diulang: GET `frappe.desk.doctype.event.event.get_events?start=end=2026-12-14` (user_limited) oracle 200 `[]`, Karat 501 `Karat M1:`. `notifications.js:81-83` `on_open` memanggil `on_open` setiap tab (Notifications dan Events) | major (acceptance 4 `desk-timeline-two` membuka lonceng; sapuan E-15 M5-D2) | M5 | **ORCH menetapkan pemilik** sebelum gelombang 3; usulan S1: S19 mem-port jalur baca `get_events` (bersama method lonceng lain), ditambah ke `read/timeline` dan audit `oracle_methods` (S24) |
+| R0B-2 | **CONFIRMED** | Diulang: GET `frappe.desk.notifications.get_notification_info` (user_limited) oracle 200 (`open_count_doctype`, `targets`, `conditions`), Karat 501 | minor | M5 | **ORCH**; usulan S1: S7 (bersama `get_open_count`, satu modul `misc/notifications.rs`), atau D-4 berjangkar plus pengecualian sapuan |
+| R0B-3 | **CONFIRMED** | Diulang (user_limited): `dock.get_user_dock_layer app=frappe` oracle 200 `[]`, Karat 501; `custom_sidebar.get_sidebar_layer module=Core` oracle 200, Karat 501 | minor | M6 (K-b, M4-D19) | **S24**: daftarkan Manage Dock dan Edit Sidebar di `desk-sweep-m5.spec.ts` sebagai D-4 berjangkar K-b; **ORCH** memutuskan cukup tidaknya jangkar generik S-HTTP-02 menurut aturan 7b |
+| R0B-4 | **CONFIRMED** dengan koreksi | grep `reference/frappe`: `user.js:470` `has_access_to_edit_user`, `:474` `get_roles_for_editing_user`. Koreksi (c): `get_user_permissions` **ada** di `core/doctype/user_permission/user_permission.py:95` tetapi tidak di-whitelist (yang di-whitelist `get_current_user_permissions`, `:89-90`). (a), (b), (d), (e), (f) cocok | minor (teks daftar periksa) | – | Bagian 1 milik ORCH: S1 tidak menyunting teks butir; koreksi dicatat di sini. Pemilik tahap (S15, S17, S18, S11) memakai nama method v16.63.1 |
+| R0B-5 | **CONFIRMED** | Diulang (user_limited): `reportview.get doctype=RQ Job` oracle 403 `PermissionError`, Karat 501 `reportview DocType virtual RQ Job`. Fail-closed | minor | M7 (RQ Job, masukan fail-closed; U5 K6) | Tanpa tindakan M5 untuk RQ Job; simpan User selesai dengan controller User **S17**; **S24** mencatat pengecualian 501-vs-403 bila sapuan menyentuhnya |
+| R0B-6 | **CONFIRMED** | Diulang (Guest): `/third_party_apps` oracle 403, Karat 501 (`Karat M1: halaman web /third_party_apps`); `/backups/zz.sql.gz` oracle 403 ("You need to be logged in and have System Manager Role..."), Karat 501 | minor | `/third_party_apps` M7 (S-WWW-12 c); `/backups` M5 | **S24** mendaftarkan `/third_party_apps` di sapuan (D-4 berjangkar M7); opsi Guest 403 sebelum D-4 di **S18** atas keputusan ORCH; `/backups` milik **S22** (S-HTTP-06) |
+| R0B-7 | **CONFIRMED** | Diulang (Guest): `test_password_strength?new_password=abc` oracle 200 (hasil zxcvbn), Karat 501 | minor | M5 | **S6** (port, sudah direncanakan); **S24** menambah langkah mengetik di field Password KT Types (user_limited) dan dialog Change Password (Administrator) ke `desk-sweep-m5.spec.ts` |
+
+Butir unchecked yang dibawa ke G1 (sekali, M5-D20): **B12** (Website User belum diprobe: `user_website` tanpa API key,
+login non-Administrator di oracle tidak diizinkan reviewer) dan **B14** (indikator kekuatan password dan konsol browser
+belum dibandingkan; butuh Playwright dan slot `res-lock.sh`). Butir checked dengan batas: A11 (linearitas pemindai PDF
+tidak diukur ulang; tetap M7).
+
+Catatan reviewer yang dirutekan:
+
+- A9 (aturan uji DB yang menyentuh kunci cache bersama: prefix acak per uji atau serial, tanpa mengisi Redis dari
+  transaksi belum commit): usulan aturan kerja paralel untuk **ORCH** (plan bagian 9 / decisions "Perubahan
+  keputusan"); relevan bagi S7 (`perm_two_appstate.rs`), S15, S17, S18.
+- A10 (`clear_notifications(user)` belum punya padanan karena hitungan notifikasi tidak di-cache): **S14/S19** wajib
+  menambah invalidasi bila hitungan notifikasi di-cache; invalidasi `user_permissions`, `roles`/`bootinfo`,
+  `masked_fields`/meta di jalur tulis M5: **S7** (M5-D11).
+- A15 dan catatan lensa B: sesi sisa riset M5 di oracle hidup (Administrator 5, `user_limited` 3) hilang di pemulihan
+  G1; `var/sites-karat_m5r02` (60K) gagal dihapus reviewer B (izin ditolak): tindakan **ORCH/user**.
+- R0A-2 dan R0A-5 menunggu keputusan ORCH; kandidat GHSA baru (bersama K11 `get_open_count`): R0A-2 bila opsi (b).
+
+Perbaikan S1 dari review ini: R0A-1 (`7d23230`). Tidak ada temuan CONFIRMED kecil lain di path S1.

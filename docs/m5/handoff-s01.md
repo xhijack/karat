@@ -16,8 +16,8 @@ DEV-46 (U5 K1), O2, dependency (U6), inventaris notice (K-GATE2-14), dan verifik
 | DEV-46 `name_comparable` (delete, `delete_doc_json`, `__Auth`), uji DB, skenario. Kode, uji unit/DB, `docs/deviations.md`, skenario ditulis; **verifikasi skenario terhadap OE menunggu commit pertama S2/S3** | sebagian | `7d23230` |
 | O2 profil dev kripto (opt-level 3: sha2, hmac, pbkdf2, digest, block-buffer, crypto-common, hybrid-array, cpufeatures, typenum; opt-level 2: karat-auth), uji hash pbkdf2 (`password::tests::pbkdf2_vektor_passlib`, `hash_default_seperti_passlib`) hijau; login debug ±300 ms -> ±65-100 ms (bagian 2) | selesai | `d188806` |
 | Dependency: `rpassword` 7.5 (karat-cli), `fancy-regex` 0.21 (karat-desk), `flate2` untuk karat-cli; `docs/deps.md` baris baru dan bagian "Biner eksternal" (`mariadb-dump`/`mysqldump`, `mariadb`/`mysql`, `tar`, `gpg`); `deny.toml` tidak berubah (lisensi baru sudah di allowlist, `cargo deny check` ok); `deps_registry` hijau | selesai | `3042431` |
-| Inventaris notice pihak ketiga (bagian "Notice", 20 butir dengan usulan per butir; penerapan G1) | selesai | (commit ini) |
-| Verifikasi review pembuka (`review-g0.md` "Temuan mentah", "Verifikasi") | belum | |
+| Inventaris notice pihak ketiga (bagian "Notice", 20 butir dengan usulan per butir; penerapan G1) | selesai | `6123535` |
+| Verifikasi review pembuka (`review-g0.md` bagian 2 "Temuan mentah" lensa A/B dan bagian 3 "Verifikasi"): R0A-1 CONFIRMED dan diperbaiki (`7d23230`); R0A-2, R0A-5, R0B-1..7 CONFIRMED (dirutekan); R0A-3, R0A-4 PLAUSIBLE (OE: S7, S14); B12, B14 unchecked -> G1 | selesai | (commit ini) |
 | Pembersihan | belum | |
 
 ## 1. Antarmuka nyata
