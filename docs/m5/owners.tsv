@@ -182,3 +182,6 @@ S8	docs/m5/handoff-s08.md
 G1	*	Gerbang 1: semua path, khusus perbaikan integrasi gerbang 1, jendela fixture v5 (handoff-s04.md), penerapan baris registri dan notice dari handoff, penggabungan upstream-map (M5-D22 a, b)
 S3	crates/karat-difftest/src/property.rs	hunk: field `ddl` di literal Scenario session_scenario; ditambah S3 dengan izin orchestrator (file tanpa pemilik, perubahan kecil tak terhindarkan)
 S8	crates/karat-db/src/cache/backend.rs	hunk: perintah mentah SET NX EX, INCRBY, TTL, EXPIRE di RedisBackend untuk trait CacheBackend (rate_limit M5-D14); ditambah S8 dengan izin orchestrator (file tanpa pemilik, perubahan kecil tak terhindarkan)
+S5	crates/karat-http/src/bridge.rs	hunk: bridge::install memasang Arc<dyn JobQueue> dari Registry::get_job_queue (antrean bawaan KARAT_JOBS_BACKEND=inline, M5-D9 g); ditambah S5 dengan izin orchestrator (file tanpa pemilik, perubahan kecil tak terhindarkan)
+S5	crates/karat-cli/Cargo.toml	hunk: baris dependency path karat-jobs untuk komposisi antrean (tanpa crate baru); ditambah S5 dengan izin orchestrator (S1 selesai, perubahan kecil tak terhindarkan)
+S5	Cargo.lock	hunk: daftar dependency paket karat-jobs dan karat-cli (path workspace dan dependency workspace yang sudah ada, tanpa crate baru); ditambah S5 dengan izin orchestrator (S1 selesai, perubahan kecil tak terhindarkan)
