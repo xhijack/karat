@@ -26,6 +26,7 @@ pub mod property;
 pub mod report;
 pub mod runner;
 pub mod scenario;
+pub mod schema;
 pub mod sio;
 pub mod suite;
 pub mod template;
