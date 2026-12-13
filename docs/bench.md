@@ -309,8 +309,9 @@ aktif. Oracle baru dipulihkan ke snapshot v4 di akhir jendela S18b `S18-final` (
 ## 10. Putusan NFR-2 (Gate 2)
 
 Putusan per kriteria `SPEC.md:461` dari angka resmi bagian 9, dengan riwayat B0 (bagian 5), S17 (bagian 6), dan G3
-(bagian 7) sebagai rentang. Setiap baris menyebut stempel data mentah. Usulan revisi angka: E-20
-([spec-errata.md](spec-errata.md); usulan, menunggu Gate 2, K-G4-3). Diperiksa `scripts/check-m4-docs.sh`.
+(bagian 7) sebagai rentang. Setiap baris menyebut stempel data mentah. Revisi angka: E-20
+([spec-errata.md](spec-errata.md); diusulkan K-G4-3, diterima user 13 Des 2026 di Gate 2, `docs/m4/report.md`
+bagian 14), sehingga T3 dan T6 dinilai dengan kriteria E-20. Diperiksa `scripts/check-m4-docs.sh`.
 
 - **Putusan throughput** (`target/bench/s18-20261212T225000Z/`): **lulus untuk list baca-saja** (kriteria 3×
   `SPEC.md:461`): T1 c = 8 **6,01×** (G3 5,94×, B0 3,68×), c = 32 11,86×; T2 6,13×, T4 5,79×, T5 6,82× (izin penuh dan
