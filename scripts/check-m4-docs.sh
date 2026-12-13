@@ -32,13 +32,20 @@
 #  4. Setiap path skenario ber-backtick di laporan (`desk/...`, `read/...`, `write/...`, `auth/...`, `www/...`) ada
 #     sebagai scenarios/<path>.yaml atau direktori (review G4 D-4). Teks "7 dari 17" tidak ada di laporan dan errata
 #     (review G4 D-5).
-#  5. docs/spec-errata.md memuat E-16..E-21; E-20 berstatus usulan menunggu Gate 2 (K-G4-3).
+#  5. docs/spec-errata.md memuat E-16..E-21; E-20 berstatus usulan menunggu Gate 2 (K-G4-3) selama laporan belum punya
+#     bagian "## 14. Keputusan Gate 2", dan berstatus "diterima user" sesudahnya.
 #  6. docs/bench.md memuat baris putusan throughput, p99 getdoc, dan memori idle (M4-D23 b). Di mode pra-stempel dan
 #     final setiap baris menyebut stempel data mentah `target/bench/<stempel>/` yang ringkasannya ada di
 #     docs/bench/*<stempel>*.tsv.
 #  7. CLAUDE.md bagian Status (review G4 D-9): status M4, port 8023, tanpa `M3-D18`.
 #  8. Isian `{{diisi S18b:...}}` di laporan, bench.md, CHANGELOG.md, CLAUDE.md, spec-errata.md, upstream-map.md,
 #     ADR 0003, dan handoff-keputusan.md menurut mode.
+#  9. Keputusan Gate 2 (sesudah user memutuskan, 13 Des 2026): keputusan acceptance 3 berstatus "diputuskan user ..."
+#     hanya sah bila laporan punya bagian "## 14. Keputusan Gate 2" berisi baris "Diputuskan user <tanggal>." dan tabel
+#     yang menyebut E-15, E-20, E-21, U4a, dan U4b. Bila bagian itu ada: keempat keputusan acceptance 3 diputuskan user;
+#     setiap sel status tabel bagian 11 berawalan "diputuskan user"; baris E-14..E-21 docs/spec-errata.md berstatus
+#     "diterima user" tanpa "menunggu Gate 2/keputusan/user"; tabel "Pengecualian biaya bernama" ADR 0003 tanpa
+#     "menunggu Gate 2"; CLAUDE.md bagian Status tanpa "menunggu keputusan Gate 2".
 # Baris terakhir keluaran: ringkasan satu baris (dicatat scripts/ci.sh di target/ci/history.tsv).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -86,6 +93,10 @@ SECTIONS = [
 ]
 SUBSECTIONS = ["### Rekomendasi", "### Status acceptance 3"]
 DECISIONS = ("E-15", "E-21", "U4a", "U4b")
+GATE2 = "## 14. Keputusan Gate 2"
+GATE2_IDS = ("E-15", "E-20", "E-21", "U4a", "U4b")
+GATE2_ERRATA = ("E-14", "E-15", "E-16", "E-17", "E-18", "E-19", "E-20", "E-21")
+PENDING = re.compile(r"menunggu (Gate 2|keputusan|user)", re.I)
 SCANNED = [
     "docs/m4/report.md",
     "docs/bench.md",
@@ -205,6 +216,9 @@ def check(root, mode_arg):
             errors.append(f"report.md: tabel 'Status acceptance 3' tanpa baris {d}")
     decided = {d for d, s in status.items() if s.lower().startswith("diputuskan user")}
     pending = [d for d in DECISIONS if d in status and d not in decided]
+    gate2 = any(h.startswith(GATE2) for h in heads)
+    if decided and not gate2:
+        errors.append(f"report.md: {', '.join(sorted(decided))} berstatus 'diputuskan user' tanpa bagian {GATE2!r}")
     sm = re.search(r"^Status acceptance 3: \*\*(.+?)\*\*", acc, re.M)
     if not sm:
         errors.append("report.md: pernyataan 'Status acceptance 3: **...**' tidak ada")
@@ -300,8 +314,9 @@ def check(root, mode_arg):
         row = next((l for l in errata.splitlines() if l.startswith(f"| {e} |")), None)
         if row is None:
             errors.append(f"docs/spec-errata.md: baris {e} tidak ada")
-        elif e == "E-20" and not re.search(r"usulan, menunggu Gate 2", row):
-            errors.append("docs/spec-errata.md: E-20 harus berstatus 'usulan, menunggu Gate 2' (K-G4-3)")
+        elif e == "E-20" and not gate2 and not re.search(r"usulan, menunggu Gate 2", row):
+            errors.append("docs/spec-errata.md: E-20 harus berstatus 'usulan, menunggu Gate 2' (K-G4-3) selama laporan "
+                          f"belum punya bagian {GATE2!r}")
 
     # 6. putusan bench
     for label in ("Putusan throughput", "Putusan p99 getdoc", "Putusan memori idle"):
@@ -321,6 +336,39 @@ def check(root, mode_arg):
         if not ok:
             errors.append(f"docs/bench.md: '{label}' tanpa stempel data mentah target/bench/<stempel>/ yang "
                           f"ringkasannya ada di docs/bench/")
+
+    # 9. keputusan Gate 2
+    if gate2:
+        g2 = section(report, GATE2)
+        if not re.search(r"^Diputuskan user \d{1,2} \S+ \d{4}\b", g2, re.M):
+            errors.append(f"report.md {GATE2!r}: baris 'Diputuskan user <tanggal>.' tidak ada")
+        g2rows = [l for l in g2.splitlines() if l.startswith("| ") and not l.startswith("| ---")]
+        if len(g2rows) < 2:
+            errors.append(f"report.md {GATE2!r}: tabel keputusan kosong")
+        g2text = "\n".join(g2rows)
+        for d in GATE2_IDS:
+            if not re.search(rf"(?<![\w-]){re.escape(d)}\b", g2text):
+                errors.append(f"report.md {GATE2!r}: tabel tidak menyebut {d}")
+        for d in pending:
+            errors.append(f"report.md: bagian {GATE2!r} ada, tetapi keputusan acceptance 3 {d} belum 'diputuskan user'")
+        for line in section(report, "## 11. Keputusan user yang menunggu").splitlines():
+            if line.startswith("| ") and not line.startswith("| ---") and not line.startswith("| Butir"):
+                c = cells(line)
+                if not c[-1].lower().startswith("diputuskan user"):
+                    errors.append(f"report.md bagian 11: sel status {c[0]!r} tidak berawalan 'diputuskan user' "
+                                  f"padahal bagian {GATE2!r} ada")
+        for e in GATE2_ERRATA:
+            row = next((l for l in errata.splitlines() if l.startswith(f"| {e} |")), None)
+            if row is None:
+                errors.append(f"docs/spec-errata.md: baris {e} tidak ada")
+            elif "diterima user" not in row or PENDING.search(row):
+                errors.append(f"docs/spec-errata.md: {e} harus berstatus 'diterima user' (tanpa 'menunggu ...') "
+                              f"sesudah Gate 2")
+        for i, line in exc.items():
+            if "menunggu Gate 2" in line:
+                errors.append(f"ADR 0003 'Pengecualian biaya bernama': {i} masih 'menunggu Gate 2' sesudah Gate 2")
+        if re.search(r"menunggu keputusan Gate 2", st or "", re.I):
+            errors.append("CLAUDE.md Status: masih 'menunggu keputusan Gate 2' padahal laporan memuat keputusan Gate 2")
 
     # 8. isian
     counts = {}
@@ -390,7 +438,7 @@ FAKE = {
     "docs/deviations.md": "| ID | Deviasi | Alasan | Sejak |\n| --- | --- | --- | --- |\n| DEV-1 | a | b | M1 |\n"
                           "| DEV-3 | a | b | M4 |\n",
     "docs/spec-errata.md": "".join(f"| {e} | x | y | z | w | menunggu keputusan user |\n" for e in
-                                   ("E-15", "E-16", "E-17", "E-18", "E-19", "E-21"))
+                                   ("E-14", "E-15", "E-16", "E-17", "E-18", "E-19", "E-21"))
                            + "| E-20 | NFR-2 | x | y | z | usulan, menunggu Gate 2 |\n",
     "CLAUDE.md": "# C\n\n## Status\n\n- **M4** menunggu keputusan Gate 2; registri 5 baris; DEV-1..3; port 8023.\n\n"
                  "## Perintah\n",
@@ -447,6 +495,7 @@ Angka registri: {angka}.
 ## 9. Beda dari SPEC
 ## 10. Risiko dan batas yang diketahui
 ## 11. Keputusan user yang menunggu
+{s11}
 ## 12. Tindakan manual user
 ## 13. Stempel penutupan
 {extra}
@@ -455,7 +504,40 @@ GOOD = dict(mode="draf", stmt="lulus bersyarat E-15, E-21, dan U4a/U4b", s15="me
             s21="menunggu user", s4a="menunggu user (diterapkan ORCH atas delegasi)", s4b="menunggu user",
             e21="S-WWW-02, S-WWW-12", u4b="S-QUERY-05", bench="Angka bench resmi diisi S18b.",
             angka="5 baris stub (D-4 4, diam 1, D-4+diam 0); 2 pengecualian biaya bernama (1 asal M3, 1 U4b); "
-                  "2 baris DEV (DEV-1..DEV-3; DEV-2 tidak dipakai)", extra="")
+                  "2 baris DEV (DEV-1..DEV-3; DEV-2 tidak dipakai)", extra="", s11="")
+# Keadaan sah sesudah Gate 2 (13 Des 2026): bagian 14, keempat keputusan acceptance 3 diputuskan user, sel bagian 11
+# diputuskan user, errata E-14..E-21 diterima user, ADR 0003 tanpa "menunggu Gate 2", CLAUDE.md tanpa "menunggu
+# keputusan Gate 2".
+SEC14 = """
+## 14. Keputusan Gate 2
+
+Diputuskan user 13 Desember 2026.
+
+| # | Keputusan | Oleh | Isi |
+| --- | --- | --- | --- |
+| 1 | Lanjut ke M5 | User | Ya |
+| 2 | E-14, E-15 | User | Diterima |
+| 3 | E-16..E-19, E-21 | User | Diterima |
+| 4 | E-20 (NFR-2) | User | Diterima |
+| 5 | U4a | User | Dikonfirmasi |
+| 6 | Pengecualian (U4b) | User | Disetujui |
+"""
+S11_DONE = """
+| Butir | Isi | Usulan / status |
+| --- | --- | --- |
+| E-20 | NFR-2 | diputuskan user 13 Des 2026 (Gate 2): diterima. Semula: usulan, menunggu Gate 2 |
+| Push | Push | diputuskan user 13 Des 2026 (Gate 2): dilakukan. Semula: menunggu user |
+"""
+D = "diputuskan user 13 Des 2026 (Gate 2)"
+G2_ERRATA = "".join(f"| {e} | x | y | z | w | Status: diterima user 13 Des 2026 (Gate 2) |\n" for e in
+                    ("E-14", "E-15", "E-16", "E-17", "E-18", "E-19", "E-20", "E-21"))
+G2_FILES = {
+    "docs/spec-errata.md": G2_ERRATA,
+    "docs/adr/0003-stub-m1-melewati-m4.md": FAKE["docs/adr/0003-stub-m1-melewati-m4.md"].replace(
+        "menunggu Gate 2", "disetujui Gate 2 (13 Des 2026)"),
+    "CLAUDE.md": FAKE["CLAUDE.md"].replace("menunggu keputusan Gate 2", "Gate 2 diputuskan 13 Des 2026"),
+}
+G2_KW = dict(stmt="lulus", s15=D, s21=D, s4a=D, s4b=D, s11=S11_DONE, extra=SEC14)
 
 
 def self_test(script):
@@ -477,11 +559,34 @@ def self_test(script):
     case("status dokumen tidak sah", 1, mode="selesai")
     case("lulus padahal keputusan menunggu", 1, stmt="lulus")
     case("lulus bersyarat tanpa E-21", 1, stmt="lulus bersyarat E-15 dan U4a/U4b")
-    case("semua diputuskan user dan lulus", 0, stmt="lulus", s15="diputuskan user (14 Des 2026)",
-         s21="diputuskan user (14 Des 2026)", s4a="diputuskan user (14 Des 2026)", s4b="diputuskan user (14 Des 2026)",
-         files={"docs/spec-errata.md": FAKE["docs/spec-errata.md"].replace("menunggu keputusan user", "diterima user"),
-                "docs/adr/0003-stub-m1-melewati-m4.md": FAKE["docs/adr/0003-stub-m1-melewati-m4.md"].replace(
-                    "menunggu Gate 2", "diterima user")})
+    case("Gate 2 sah: semua diputuskan user, bagian 14, dan lulus", 0, files=G2_FILES, **G2_KW)
+    case("Gate 2 sah di mode final", 0, files=dict(G2_FILES, **final_files), **dict(G2_KW, mode="final"))
+    case("diputuskan user tanpa bagian 14", 1, files=G2_FILES, **dict(G2_KW, extra=""))
+    case("Gate 2 tetapi pernyataan lulus bersyarat", 1, files=G2_FILES, **dict(G2_KW, stmt="lulus bersyarat E-15"))
+    case("bagian 14 tanpa baris tanggal", 1, files=G2_FILES,
+         **dict(G2_KW, extra=SEC14.replace("Diputuskan user 13 Desember 2026.", "Diputuskan nanti.")))
+    case("bagian 14 tanpa E-20 di tabel", 1, files=G2_FILES,
+         **dict(G2_KW, extra=SEC14.replace("| 4 | E-20 (NFR-2) | User | Diterima |\n", "")))
+    case("bagian 14 tetapi U4b masih menunggu", 1, files=G2_FILES,
+         **dict(G2_KW, stmt="lulus bersyarat U4b", s4b="menunggu user"))
+    case("bagian 14 tetapi E-20 masih usulan", 1, files=dict(G2_FILES, **{"docs/spec-errata.md": G2_ERRATA.replace(
+        "| E-20 | x | y | z | w | Status: diterima user 13 Des 2026 (Gate 2) |",
+        "| E-20 | x | y | z | w | usulan, menunggu Gate 2 |")}), **G2_KW)
+    case("bagian 14 tetapi E-16 masih menunggu", 1, files=dict(G2_FILES, **{"docs/spec-errata.md": G2_ERRATA.replace(
+        "| E-16 | x | y | z | w | Status: diterima user 13 Des 2026 (Gate 2) |",
+        "| E-16 | x | y | z | w | diterima user; usulan, menunggu Gate 2 |")}), **G2_KW)
+    case("bagian 14 tetapi errata tanpa E-14", 1, files=dict(G2_FILES, **{"docs/spec-errata.md": G2_ERRATA.replace(
+        "| E-14 | x | y | z | w | Status: diterima user 13 Des 2026 (Gate 2) |\n", "")}), **G2_KW)
+    case("bagian 14 tetapi sel bagian 11 masih menunggu", 1, files=G2_FILES,
+         **dict(G2_KW, s11=S11_DONE.replace("diputuskan user 13 Des 2026 (Gate 2): dilakukan. Semula: menunggu user",
+                                            "Menunggu user")))
+    case("bagian 14 tetapi pengecualian M3 ADR masih menunggu Gate 2", 1, files=dict(G2_FILES, **{
+        "docs/adr/0003-stub-m1-melewati-m4.md": FAKE["docs/adr/0003-stub-m1-melewati-m4.md"].replace(
+            "Usulan M4 (U4b), menunggu Gate 2", "Usulan M4 (U4b), disetujui Gate 2 (13 Des 2026)")}), **G2_KW)
+    case("bagian 14 tetapi CLAUDE.md masih menunggu keputusan Gate 2", 1,
+         files=dict(G2_FILES, **{"CLAUDE.md": FAKE["CLAUDE.md"]}), **G2_KW)
+    case("E-20 diterima tanpa bagian 14", 1, files={"docs/spec-errata.md": FAKE["docs/spec-errata.md"].replace(
+        "usulan, menunggu Gate 2", "Status: diterima user 13 Des 2026 (Gate 2)")})
     case("semua diputuskan user tetapi lulus bersyarat", 1, s15="diputuskan user", s21="diputuskan user",
          s4a="diputuskan user", s4b="diputuskan user")
     case("E-15 diputuskan user tetapi errata masih menunggu", 1, stmt="lulus bersyarat E-21 dan U4a/U4b",

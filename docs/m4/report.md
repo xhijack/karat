@@ -10,7 +10,9 @@ commit M4: `git log 2db826c..HEAD` (rencana diterima di `988e013`). Kerangka: [b
 `gelombang5`, atau
 `stempel` di dalam kurung kurawal ganda; baris
 `Status dokumen` di atas menentukan mode `scripts/check-m4-docs.sh` (draf, pra-stempel, final). Path upstream di
-dokumen ini ditulis dengan awalan `frappe/`.
+dokumen ini ditulis dengan awalan `frappe/`. Sesudah Gate 2 (13 Desember 2026) orchestrator menambah bagian 14
+"Keputusan Gate 2" dan memperbarui status keputusan di bagian 1, 2, 5, 6, 8, 9, 10, 11, dan 12; angka, stempel, dan
+rekomendasi tidak berubah.
 
 ## 1. Ringkasan dan rekomendasi
 
@@ -23,12 +25,13 @@ G2-fix, G3-fix, G3-fix-h), B0 dan B12 (bench), lalu gelombang 5 (G4-fix, S18a, S
   `desk-user-perm`, `desk-attach`, dan `desk-realtime-two` (browser B di proses kedua port 8023) bergerbang, H9 bersih
   di kedua log, uji dua proses `crates/karat-realtime/tests/two_process.rs` hijau.
 - **Acceptance 3 (registri stub)**: 67 baris, tidak ada yang ber-"Dihapus di" ≤ M4, aturan 7–9 tegas tanpa pelanggaran.
-  Status: **lulus bersyarat** pada keputusan user E-15, E-21, dan U4a/U4b (bagian 2, K-G4-5).
+  Status: **lulus**; keputusan user E-15, E-21, U4a, dan U4b diambil di Gate 2, 13 Des 2026 (bagian 2 dan 14;
+  sebelum Gate 2 "lulus bersyarat", K-G4-5).
 - **Acceptance 4 (bench NFR-2)**: bench resmi S18b (`s18-20261212T225000Z`, bagian 5): throughput list baca-saja
   ≥ 3× oracle (T1 c = 8 6,01×, c = 32 11,86×, T2/T4/T5 5,8–6,8×), p99 getdoc lebih cepat dari oracle di semua titik
   (T7 c = 1 18,56 vs 43,78 ms), memori idle 103,3 MB < 150 MB. Di bawah 3×: T3 payload besar 1,71× dan T6 token 1,52×
-  (terikat `COMMIT`/fsync MariaDB), keduanya memenuhi sasaran sementara usulan E-20 (≥ 1,5× dengan p99 < oracle,
-  K-G4-3); T1 c = 1 1,07× dilaporkan sebagai rentang 1,01–2,44×.
+  (terikat `COMMIT`/fsync MariaDB), keduanya memenuhi kriteria E-20 (≥ 1,5× dengan p99 < oracle, K-G4-3; diterima
+  user di Gate 2, bagian 14); T1 c = 1 1,07× dilaporkan sebagai rentang 1,01–2,44×.
 - **Acceptance 5 (laporan Gate 2)**: dokumen ini.
 - **Kecepatan**: 36,13 jam aktif sampai titik potong commit stempel (6,34 H; H = 5,7 jam), di dalam perkiraan terkoreksi
   rencana (5,0–7,6 H) dan di atas perkiraan mentah (4,1–5,4 H). Terhadap revisi Gate 1 M4 (2,5–3 H): 2,11–2,54×, di
@@ -38,7 +41,8 @@ G2-fix, G3-fix, G3-fix-h), B0 dan B12 (bench), lalu gelombang 5 (G4-fix, S18a, S
 - **Biaya** (rencana ±$1.500–2.250; titik potong sementara S18a ±$1.410): $1.644 sampai titik potong commit stempel
   2026-12-13T08:26:31Z (workflow $1.591, orchestrator $40, kompaksi $13); perkiraan ekor ±$5–10 (bagian 4).
 - **Waktu CI** gerbang M4 41,5 menit, di atas anggaran 35 menit (M4-D3); diterima untuk penutupan tanpa memotong suite
-  (K-G4-2), usulan di bagian 8.
+  (K-G4-2), usulan di bagian 8. Gate 2: anggaran baru 45 menit (revisi M4-D3) ditambah tugas optimasi CI di M5
+  (bagian 14).
 
 ### Rekomendasi
 
@@ -53,7 +57,8 @@ G2-fix, G3-fix, G3-fix-h), B0 dan B12 (bench), lalu gelombang 5 (G4-fix, S18a, S
 | Proyeksi M5–M7 dari rasio M4 | Bagian 3.4: M5 ±5,1–10,1 H, M6 ±8,5–15,2 H | Layak dilanjutkan; rasio realisasi terhadap revisi Gate 1 stabil sejak M3 |
 
 Syarat lanjut yang menunggu user (bagian 11): keputusan E-15, E-21, U4a, U4b (status acceptance 3), laporan GHSA
-DEV-25/DEV-42/DEV-45, E-20, dan anggaran waktu CI. **Kriteria berhenti** yang diusulkan: tiga run penutupan tidak bisa
+DEV-25/DEV-42/DEV-45, E-20, dan anggaran waktu CI. Semuanya diputuskan user di Gate 2, 13 Desember 2026: lanjut ke
+M5 dan semua usulan disetujui (bagian 14). **Kriteria berhenti** yang diusulkan: tiga run penutupan tidak bisa
 dibuat lulus tanpa melonggarkan suite; atau user menolak cukup banyak pengecualian U4b sehingga biaya port (plan U4b:
 `dateutil` ±1.500–2.500 baris, Excel ±800, dan lain-lain) melebihi ±1 H; atau proyeksi M5–M6 melewati 3× revisi Gate 1.
 
@@ -63,7 +68,7 @@ dibuat lulus tanpa melonggarkan suite; atau user menolak cukup banyak pengecuali
 | --- | --- | --- | --- |
 | 1 | E2E user terbatas: hanya DocType yang diizinkan terlihat, Link autocomplete, submit dan cancel `KT Submittable`, upload lampiran | `desk-user-limited.spec.ts` langkah a–i (termasuk tes i workspace System di run berpemulihan), `desk-user-perm.spec.ts`, `desk-attach.spec.ts`, `desk-perm-nav.spec.ts`; `TARGET=oracle` dan `TARGET=karat` di gladi resik G4 (16 tes per target) dan gerbang flake G4 (`--repeat-each=3`: oracle 33/33, Karat 33/33); skenario `desk/limited`; nol respons ≥ 500, nol error console di luar daftar izin, nol `Karat M1:` di log kedua proses (H9) | Lulus (gladi resik G4 dan tiga run penutupan `20261213T062100Z`, `20261213T070415Z`, `20261213T074624Z`, 16/16 spec per target) |
 | 2 | Dua browser: perubahan dokumen di satu sisi muncul di sisi lain lewat realtime | `desk-realtime-two.spec.ts` (browser B di proses kedua port 8023, `requireSecondProcess`), uji dua proses `crates/karat-realtime/tests/two_process.rs` (R12/R13), skenario `desk/realtime` | Lulus (gladi resik G4 dan tiga run penutupan `20261213T062100Z`, `20261213T070415Z`, `20261213T074624Z`; `two_process.rs` di tahap `rust`) |
-| 3 | `docs/stubs.md` tidak lagi memuat stub dari M1 (tafsir E-15) | `stub_registry` `KARAT_STUB_GATE=M4` aturan 1–9 tegas; H5, H9, H11 (E-18); audit G12 `crates/karat-cli/tests/oracle_methods.rs` (29 method, semua terdaftar) | Lulus bersyarat (subbagian di bawah) |
+| 3 | `docs/stubs.md` tidak lagi memuat stub dari M1 (tafsir E-15) | `stub_registry` `KARAT_STUB_GATE=M4` aturan 1–9 tegas; H5, H9, H11 (E-18); audit G12 `crates/karat-cli/tests/oracle_methods.rs` (29 method, semua terdaftar) | Lulus (subbagian di bawah; keputusan Gate 2 bagian 14) |
 | 4 | `docs/bench.md` berisi hasil NFR-2 terhadap oracle | `docs/bench.md` bagian 5–10, `scripts/bench.sh`, data mentah `target/bench/<stamp>/`, ringkasan `docs/bench/*.tsv` | Lulus untuk kriteria dokumen; putusan per kriteria di bagian 5 |
 | 5 | Laporan Gate 2: kecepatan aktual, biaya, daftar deviasi, rekomendasi lanjut atau berhenti | Dokumen ini; diperiksa `scripts/check-m4-docs.sh` (M4-D23 b) | Final (commit stempel; mode final di `scripts/ci.sh rust` HEAD akhir) |
 
@@ -88,19 +93,21 @@ Peta acceptance butir 1–2 (plan bagian 5.3, dikoreksi review G4 D-4):
 
 ### Status acceptance 3
 
-Status acceptance 3: **lulus bersyarat E-15, E-21, dan U4a/U4b**
+Status acceptance 3: **lulus**
 
-Syarat E-15 (1)–(4) dipenuhi menurut pemeriksa mesin (bagian 6 dan ADR 0003 "Keadaan akhir M4"), tetapi bunyi E-15,
-perluasan jangkar E-21, port U4a, dan pengecualian U4b belum diputuskan user sendiri: U1–U7 diterapkan ORCH atas
-delegasi ("pilihkan yang terbaik"), menunggu konfirmasi user (K-G4-5). Baris yang bergantung pada setiap keputusan
-(dicek `scripts/check-m4-docs.sh` terhadap `docs/stubs.md` dan ADR 0003):
+Syarat E-15 (1)–(4) dipenuhi menurut pemeriksa mesin (bagian 6 dan ADR 0003 "Keadaan akhir M4"). Sampai Gate 2 bunyi
+E-15, perluasan jangkar E-21, port U4a, dan pengecualian U4b belum diputuskan user sendiri (U1–U7 diterapkan ORCH atas
+delegasi, K-G4-5), jadi status semula **lulus bersyarat E-15, E-21, dan U4a/U4b**. User memutuskan keempatnya di
+Gate 2, 13 Desember 2026 (bagian 14): E-15 dan E-21 diterima, U4a dikonfirmasi, dan ke-13 pengecualian biaya bernama
+(termasuk 10 baris U4b) disetujui; errata dan ADR 0003 mencatat status yang sama. Baris yang bergantung pada setiap
+keputusan (dicek `scripts/check-m4-docs.sh` terhadap `docs/stubs.md` dan ADR 0003 selama keputusannya menunggu):
 
 | Keputusan | Status | Baris yang bergantung |
 | --- | --- | --- |
-| E-15 | menunggu user (diterapkan ORCH atas delegasi sejak M3, 8 Des 2026) | semua 67 baris registri: tafsir "tidak memuat stub dari M1" menjadi aturan 1–9 `stub_registry` |
-| E-21 | menunggu user (U2, diterapkan ORCH atas delegasi, K-G4-5) | S-WWW-02, S-WWW-12, S-QUERY-07, S-QUERY-08, S-DOC-08, S-PERM-01 (bagian `Permanen (SPEC.md:73\|74\|460)`) |
-| U4a | menunggu user (port, diterapkan ORCH atas delegasi, K-G4-5) | S-WWW-02 (footer/web block di-port S14), S-WWW-04 (top bar di-port, baris dihapus G3 K-W3-5); bila ditolak keduanya kembali sebagai pengecualian biaya bernama |
-| U4b | menunggu user (usulan M4, menunggu Gate 2) | S-META-09, S-QUERY-05, S-QUERY-08, S-WWW-09, S-HTTP-13, S-HTTP-19, S-HTTP-21, S-DESK-03, S-DESK-06, S-BOOT-29 |
+| E-15 | diputuskan user 13 Des 2026 (Gate 2); sebelumnya diterapkan ORCH atas delegasi sejak M3, 8 Des 2026 | semua 67 baris registri: tafsir "tidak memuat stub dari M1" menjadi aturan 1–9 `stub_registry` |
+| E-21 | diputuskan user 13 Des 2026 (Gate 2); sebelumnya U2, diterapkan ORCH atas delegasi, K-G4-5 | S-WWW-02, S-WWW-12, S-QUERY-07, S-QUERY-08, S-DOC-08, S-PERM-01 (bagian `Permanen (SPEC.md:73\|74\|460)`) |
+| U4a | diputuskan user 13 Des 2026 (Gate 2); port, sebelumnya diterapkan ORCH atas delegasi, K-G4-5 | S-WWW-02 (footer/web block di-port S14), S-WWW-04 (top bar di-port, baris dihapus G3 K-W3-5); bila ditolak keduanya kembali sebagai pengecualian biaya bernama |
+| U4b | diputuskan user 13 Des 2026 (Gate 2); ke-10 baris disetujui sebagai pengecualian biaya bernama | S-META-09, S-QUERY-05, S-QUERY-08, S-WWW-09, S-HTTP-13, S-HTTP-19, S-HTTP-21, S-DESK-03, S-DESK-06, S-BOOT-29 |
 
 ## 3. Kecepatan aktual
 
@@ -278,9 +285,9 @@ Angka G3 (`20261212T133213Z`, pembanding; sejalan dengan S18b):
 | p99 `getdoc` tidak lebih lambat | T7–T9 c = 1 18–20 ms vs 44–45 ms; c = 8 9–10 ms vs 54–56 ms | Lulus |
 | Memori idle < 150 MB | 99,8 MB (M4 kasus terburuk 152,1 MB, bukan definisi idle) | Lulus |
 
-Usulan E-20 ([spec-errata.md](../spec-errata.md), usulan menunggu Gate 2, K-G4-3): kriteria 3× tetap untuk T1, T2, T4,
-T5; T3 dan T6 ≥ 1,5× dengan p99 < oracle; T1 c = 1 sebagai rentang. Kandidat optimasi kecil T6 (`authz.rs:validate_auth`
-tanpa cache `get_user_info`, ±3,6% sampel) dibawa ke M7 (K-G4-4).
+E-20 ([spec-errata.md](../spec-errata.md), diusulkan K-G4-3, diterima user 13 Des 2026 di Gate 2, bagian 14): kriteria
+3× tetap untuk T1, T2, T4, T5; T3 dan T6 ≥ 1,5× dengan p99 < oracle; T1 c = 1 sebagai rentang. Kandidat optimasi kecil
+T6 (`authz.rs:validate_auth` tanpa cache `get_user_info`, ±3,6% sampel) dibawa ke M7 (K-G4-4).
 
 ## 6. Deviasi, errata, dan stub
 
@@ -291,8 +298,8 @@ Angka registri: 67 baris stub (D-4 57, diam 6, D-4+diam 4); 13 pengecualian biay
   S-WWW-01/04/07/10); baru 13 (S-AUTH-15, S-BOOT-27..30, S-DESK-02..07, S-HTTP-23, S-WWW-12). Tabel E-15 akhir (plan
   4.3): syarat (1) aturan 6 `KARAT_STUB_GATE=M4`, (1b) aturan 5, (2) aturan 7, (3) aturan 8, (3b) aturan 9 tegas;
   (4) H5/H9/H11 tegas di gerbang M4; (4b) audit G12 hijau.
-- **Pengecualian biaya bernama** (ADR 0003, semuanya fail-closed D-4, diputuskan user di Gate 2): asal M3 S-DOC-13
-  (Phone), S-DOC-15 (`dateutil` jalur tulis), S-DOC-20 (angka di luar i64); usulan U4b M4 S-META-09, S-QUERY-05
+- **Pengecualian biaya bernama** (ADR 0003, semuanya fail-closed D-4, disetujui user di Gate 2, 13 Des 2026): asal M3
+  S-DOC-13 (Phone), S-DOC-15 (`dateutil` jalur tulis), S-DOC-20 (angka di luar i64); usulan U4b M4 S-META-09, S-QUERY-05
   (keluarga `dateutil`, `sqlparse.format`), S-QUERY-08 bagian (1), S-WWW-09 (regex Python), S-HTTP-13 (`monitor`,
   logger, replica), S-HTTP-19 (MCP), S-HTTP-21 bagian (c), S-DESK-03 bagian (1) (Excel, K-G3-2), S-DESK-06 (timsort
   campuran), S-BOOT-29 (Frappe Cloud/Pulse). U4a (S-WWW-02/04) di-port, bukan pengecualian.
@@ -306,10 +313,10 @@ Angka registri: 67 baris stub (D-4 57, diam 6, D-4+diam 4); 13 pengecualian biay
   (Error Log gaya Karat); pipeline DEV-40 (transaksi oracle yang bocor tidak ditiru); boot DEV-43 (ambang kedalaman
   Custom Icon); query DEV-45 (masker menurut kolom sumber untuk alias, keamanan, K-G4-1). Diperluas: DEV-13, DEV-29,
   DEV-35, DEV-36. DEV-38 (cadangan U6) tidak dipakai karena U6 menerima tiruan.
-- **Errata** ([spec-errata.md](../spec-errata.md)): E-1..E-21. Baru M4: E-16 (FR-DESK-5 `validate_link_and_fetch`),
-  E-17 (FR-DESK-6 Sidebar/Custom Sidebar/Dock), E-18 (tafsir syarat 4 E-15), E-19 (himpunan FR-API-8), E-21 (jangkar
-  permanen), semuanya usulan menunggu Gate 2 (U2); E-20 (NFR-2) usulan menunggu Gate 2 (K-G4-3). Catatan E-15: kelas
-  guard di kolom "Kelas" `docs/stubs.md`, tabel ADR 0003 hanya merujuk (R14).
+- **Errata** ([spec-errata.md](../spec-errata.md)): E-1..E-21. Baru M4: E-16 (FR-DESK-5 `validate_link_and_fetch`), E-17
+  (FR-DESK-6 Sidebar/Custom Sidebar/Dock), E-18 (tafsir syarat 4 E-15), E-19 (himpunan FR-API-8), E-21 (jangkar
+  permanen), semuanya usulan U2; E-20 (NFR-2) usulan K-G4-3; E-14..E-21 diterima user 13 Des 2026 (Gate 2). Catatan
+  E-15: kelas guard di kolom "Kelas" `docs/stubs.md`, tabel ADR 0003 hanya merujuk (R14).
 - **5xx tiruan oracle (E-18)**: 545 langkah di 145 skenario di tiga run penutupan (534/143 gladi resik G4, daftar per
   skenario dan nomor langkah di [handoff-wave4.md](handoff-wave4.md) bagian 6, ditambah 11 langkah G4-fix di
   `read/file/run_doc_method_file` #8–#15 dan `read/file/run_doc_method_file_admin` #1–#3). Suite `desk/`: 33 langkah
@@ -391,8 +398,9 @@ review G3). S18b menambah empat: race list view Desk (`list_view.js` mengirim `d
 pertama selesai, sehingga baris dari `list_update` bisa tertimpa jawaban muatan pertama; spec kini menunggu muatan
 pertama), nama baris child seluruhnya huruf di JSON Deleted Document (kini dikenali lewat bukti struktur baris child,
 `docs/difftest.md` aturan normalizer butir 8), race antar-tes cache bootinfo di uji integrasi `boot_db.rs`, dan hasil
-`delete_items` item `true` yang bergantung pada baris global (`True` = `1` di MariaDB; kini ditiru dan diuji di
-skenario reset) Batas yang tersisa dicatat di handoff-wave4.md bagian 8 butir 6.
+`delete_items` item `true` yang bergantung pada baris global (`True` = `1` di MariaDB; ditiru dan diuji di skenario
+reset; Gate 2 memutuskan tidak ditiru lagi, DEV-46 di awal M5). Batas yang tersisa dicatat di handoff-wave4.md bagian 8
+butir 6.
 
 ## 8. Waktu CI
 
@@ -414,6 +422,9 @@ sudah dipakai. **Diterima untuk penutupan M4 tanpa memotong suite (K-G4-2).** Us
 2. optimasi di awal M5 tanpa mengurangi cakupan, misalnya pemulihan DB pristine sekali per segmen dbdiff (bukan per
    skenario `reset`) dan pembagian sisi Karat oracle vs Karat ke dua proses/DB. Perkiraan hemat ±5–8 menit; butuh ADR
    karena menyentuh harness bersama dan jendela oracle.
+
+**Keputusan Gate 2 (13 Des 2026)**: keduanya. Anggaran `ci.sh full` gerbang M4/M5 menjadi 45 menit (revisi M4-D3,
+dievaluasi ulang di setiap penutupan milestone), ditambah tugas optimasi CI di M5 tanpa mengurangi cakupan (bagian 14).
 
 Tiga run penutupan S18b memakai suite penuh yang sama (tanpa skenario yang dilewati, K-G4-2):
 
@@ -444,6 +455,7 @@ gagal, empat lulus untuk HEAD sebelum perbaikan G5) ada di bagian 7.2.
   `Permanen (SPEC.md:74)`. Halaman ber-FR (ganti password, print view, 2FA/OAuth) kini ber-milestone, bukan non-goal;
   `/me` (M4) menautkan `/update-password` (M5) dan `/third_party_apps` (M7) yang sementara menjawab D-4. Ini menyimpang
   dari tabel ID stub ORCH (S-WWW-12 seluruhnya permanen); bila ORCH/user tetap ingin permanen, U3 diperluas (bagian 11).
+  Gate 2 (13 Des 2026): A-2 tidak diperluas; pemecahan per bagian G4-fix tetap (bagian 14).
 - **NFR-2**: pembanding oracle apa adanya (U7); Karat build release, pool 8 (K18).
 - **Widget workspace (K-a)** masuk M4 walaupun SPEC tidak menyebutnya, karena workspace user biasa memuatnya
   (FR-DESK-2).
@@ -451,12 +463,14 @@ gagal, empat lulus untuk HEAD sebelum perbaikan G5) ada di bagian 7.2.
 ## 10. Risiko dan batas yang diketahui
 
 - **Risiko realtime yang diterima (U6)**: `list_update` membocorkan nama dokumen ke subscriber yang hanya punya read
-  level DocType; socket tetap di room lama setelah logout sampai terputus. Ditiru dari upstream; DEV-38 cadangan bila
-  user menolak.
+  level DocType; socket tetap di room lama setelah logout sampai terputus. Ditiru dari upstream; risiko diterima user
+  di Gate 2, 13 Des 2026, jadi DEV-38 tetap tidak dipakai.
 - **Keamanan upstream yang tidak ditiru** (kandidat GHSA): DEV-25 (`update_child_table`), DEV-42 (berkas privat lewat
   varian huruf `file_url`), DEV-45 (nilai ber-mask lewat alias, termasuk jalur `frappe.client.get_value` v1/v2,
-  `/api/v2/document`, dan `reportview.get_list` menurut review G4 D-1).
+  `/api/v2/document`, dan `reportview.get_list` menurut review G4 D-1). Gate 2: orchestrator menyiapkan draf laporan
+  di luar repo, user yang mengirim ke Frappe (bagian 14).
 - **My Settings / `active_sessions`** (K-G2-8): child table virtual tidak di-port; spec tidak membukanya (S-DOC-16).
+  Gate 2: di-port di M5.
 - **K-b editor navigasi** tetap S-HTTP-02 (M6); `doc_viewers` per proses (DEV-33).
 - **Batas harness** (handoff-wave4.md bagian 8 butir 6): galat transport socket.io oracle di luar CONNECT tidak terlihat
   klien; dua nama hash seluruhnya angka di posisi sama tetap literal; `read/bench/points` dan
@@ -467,7 +481,8 @@ gagal, empat lulus untuk HEAD sebelum perbaikan G5) ada di bagian 7.2.
   yang cocok dicek izinnya dan mendapat Deleted Document, lalu **semua** baris yang namanya bernilai 1 (nama hash
   berawalan `1` + huruf, nama `1-…`) terhapus tanpa cek izin dan tanpa Deleted Document
   (`frappe/model/delete_doc.py:delete_from_table`). Karat meniru (bukan DEV); kandidat laporan upstream dan pilihan
-  fail-safe (perlu nomor DEV) ada di bagian 11.
+  fail-safe (perlu nomor DEV) ada di bagian 11. Gate 2: tidak ditiru; fail-safe DEV-46 dikerjakan di awal M5, dan
+  bug ini menjadi kandidat GHSA keempat (bagian 14).
 - **Ketidakstabilan baseline oracle dan T1 c = 1** (governor CPU, beban host); T6 peka fsync disk root yang dipakai
   layanan produksi.
 - **Disk root** ±11–12 GB bersama layanan produksi; build release hanya di `/mnt`.
@@ -475,23 +490,26 @@ gagal, empat lulus untuk HEAD sebelum perbaikan G5) ada di bagian 7.2.
 
 ## 11. Keputusan user yang menunggu
 
+Semua butir di tabel ini diputuskan user 13 Desember 2026 di Gate 2 (bagian 14). Kolom terakhir memuat putusannya
+(rincian di bagian 14), diikuti usulan atau status semula.
+
 | Butir | Isi | Usulan / status |
 | --- | --- | --- |
-| U1–U7 | Fixture v4, errata U2, lingkup website, U4a, U4b, dependency berkas (U5), risiko realtime (U6), pembanding NFR-2 (U7) | Diputuskan ORCH atas delegasi ("pilihkan yang terbaik"), menunggu konfirmasi user (K-G4-5) |
-| E-14, E-15 | Enkripsi Password di M3; tafsir acceptance 3 (ADR 0003 B+) | Menunggu user sejak M3; E-15 menentukan status acceptance 3 |
-| E-16..E-19, E-21 | Errata U2 | Usulan, menunggu Gate 2 |
-| E-20 | Angka NFR-2 untuk T3 dan T6 (≥ 1,5× dengan p99 < oracle), T1 c = 1 sebagai rentang | Usulan, menunggu Gate 2 (K-G4-3) |
-| Pengecualian S-DOC-13/15/20 | Pengecualian biaya bernama asal M3 | Menunggu Gate 2 |
-| U4a | Footer dan top bar di-port (S-WWW-02/04) | Menunggu konfirmasi |
-| U4b | 10 pengecualian biaya bernama usulan M4 (bagian 6), sehingga total 13 dengan asal M3 | Menunggu Gate 2; yang ditolak di-port |
-| U6 | Risiko realtime diterima | Menunggu konfirmasi |
-| K-G2-8 | `active_sessions`/My Settings tidak di-port | Butir keputusan: port di M5 atau tetap batas diketahui |
-| GHSA | Laporan ke upstream untuk DEV-25 (`update_child_table`), DEV-42 (berkas privat lewat varian huruf `file_url`), DEV-45 (nilai ber-mask lewat alias; jalur paling langsung `frappe.client.get_value` v1 dan v2 dengan `fieldname=["masked_note as m"]`, satu dokumen per panggilan lewat `filters`; juga `get_list`, `/api/resource`, `/api/v2/document`, `reportview.get`/`get_list`/`export_query` termasuk baris total, `get_group_by_count`, dan agregat `{"MAX": field}`). B-1/B-2 review G4 (pemindai PDF) adalah bug Karat, bukan kandidat GHSA (handoff-g4fix.md "Registri"). Kandidat baru S18b (ditiru Karat, belum ber-DEV): `delete_items` item `true` menghapus semua baris yang namanya bernilai 1 di MariaDB tanpa cek izin selain dokumen pertama (`frappe/model/delete_doc.py:delete_from_table`, G5 `ede91dd`); pilihan fail-safe butuh nomor DEV (DEV-46) | Menunggu user (K-G3-12, K-G4-1) |
-| Waktu CI | 41,5 menit > anggaran 35 menit | Diterima untuk M4 (K-G4-2); pilihan anggaran baru atau optimasi M5 (bagian 8) |
-| Review G4 A-2 | Perluasan U3 bila semua TemplatePage ingin permanen | Keputusan ORCH/user; G4-fix memperbaiki jangkar sesuai riset |
-| Review G4 D-8 | Kebijakan notice untuk port kode non-Frappe (bs4, CPython, pypdf) di `THIRD_PARTY_NOTICES.md` | Keputusan ORCH |
-| Push | Push ke remote | Menunggu user |
-| Tindakan manual | Pembersihan artefak yang ditolak izin sesi agen (bagian 12) | Menunggu user (K-G4-6) |
+| U1–U7 | Fixture v4, errata U2, lingkup website, U4a, U4b, dependency berkas (U5), risiko realtime (U6), pembanding NFR-2 (U7) | diputuskan user 13 Des 2026 (Gate 2): dikonfirmasi (bagian 14 butir 2). Semula: Diputuskan ORCH atas delegasi ("pilihkan yang terbaik"), menunggu konfirmasi user (K-G4-5) |
+| E-14, E-15 | Enkripsi Password di M3; tafsir acceptance 3 (ADR 0003 B+) | diputuskan user 13 Des 2026 (Gate 2): diterima; acceptance 3 lulus (bagian 14 butir 3). Semula: Menunggu user sejak M3; E-15 menentukan status acceptance 3 |
+| E-16..E-19, E-21 | Errata U2 | diputuskan user 13 Des 2026 (Gate 2): diterima (bagian 14 butir 4). Semula: Usulan, menunggu Gate 2 |
+| E-20 | Angka NFR-2 untuk T3 dan T6 (≥ 1,5× dengan p99 < oracle), T1 c = 1 sebagai rentang | diputuskan user 13 Des 2026 (Gate 2): diterima (bagian 14 butir 5). Semula: Usulan, menunggu Gate 2 (K-G4-3) |
+| Pengecualian S-DOC-13/15/20 | Pengecualian biaya bernama asal M3 | diputuskan user 13 Des 2026 (Gate 2): disetujui (bagian 14 butir 6). Semula: Menunggu Gate 2 |
+| U4a | Footer dan top bar di-port (S-WWW-02/04) | diputuskan user 13 Des 2026 (Gate 2): dikonfirmasi (bagian 14 butir 7). Semula: Menunggu konfirmasi |
+| U4b | 10 pengecualian biaya bernama usulan M4 (bagian 6), sehingga total 13 dengan asal M3 | diputuskan user 13 Des 2026 (Gate 2): ke-10 disetujui, tidak ada yang di-port (bagian 14 butir 6). Semula: Menunggu Gate 2; yang ditolak di-port |
+| U6 | Risiko realtime diterima | diputuskan user 13 Des 2026 (Gate 2): risiko diterima (bagian 14 butir 8). Semula: Menunggu konfirmasi |
+| K-G2-8 | `active_sessions`/My Settings tidak di-port | diputuskan user 13 Des 2026 (Gate 2): di-port di M5 (bagian 14 butir 9). Semula: Butir keputusan: port di M5 atau tetap batas diketahui |
+| GHSA | Laporan ke upstream untuk DEV-25 (`update_child_table`), DEV-42 (berkas privat lewat varian huruf `file_url`), DEV-45 (nilai ber-mask lewat alias; jalur paling langsung `frappe.client.get_value` v1 dan v2 dengan `fieldname=["masked_note as m"]`, satu dokumen per panggilan lewat `filters`; juga `get_list`, `/api/resource`, `/api/v2/document`, `reportview.get`/`get_list`/`export_query` termasuk baris total, `get_group_by_count`, dan agregat `{"MAX": field}`). B-1/B-2 review G4 (pemindai PDF) adalah bug Karat, bukan kandidat GHSA (handoff-g4fix.md "Registri"). Kandidat baru S18b (ditiru Karat, belum ber-DEV): `delete_items` item `true` menghapus semua baris yang namanya bernilai 1 di MariaDB tanpa cek izin selain dokumen pertama (`frappe/model/delete_doc.py:delete_from_table`, G5 `ede91dd`); pilihan fail-safe butuh nomor DEV (DEV-46) | diputuskan user 13 Des 2026 (Gate 2): orchestrator menyiapkan draf untuk keempatnya (termasuk `delete_items`, DEV-46) di luar repo, user yang mengirim; pengiriman masih terbuka (bagian 14 butir 10 dan 11). Semula: Menunggu user (K-G3-12, K-G4-1) |
+| Waktu CI | 41,5 menit > anggaran 35 menit | diputuskan user 13 Des 2026 (Gate 2): anggaran 45 menit (revisi M4-D3) dan tugas optimasi CI di M5 (bagian 14 butir 12). Semula: Diterima untuk M4 (K-G4-2); pilihan anggaran baru atau optimasi M5 (bagian 8) |
+| Review G4 A-2 | Perluasan U3 bila semua TemplatePage ingin permanen | diputuskan user 13 Des 2026 (Gate 2): tidak diperluas (bagian 14 butir 13). Semula: Keputusan ORCH/user; G4-fix memperbaiki jangkar sesuai riset |
+| Review G4 D-8 | Kebijakan notice untuk port kode non-Frappe (bs4, CPython, pypdf) di `THIRD_PARTY_NOTICES.md` | diputuskan user 13 Des 2026 (Gate 2): ADR 0006 diterima, notice bs4/CPython/pypdf ditambahkan (bagian 14 butir 14). Semula: Keputusan ORCH |
+| Push | Push ke remote | diputuskan user 13 Des 2026 (Gate 2): push dilakukan orchestrator 13 Des 2026; visibilitas repo masih terbuka (bagian 14 butir 15). Semula: Menunggu user |
+| Tindakan manual | Pembersihan artefak yang ditolak izin sesi agen (bagian 12) | diputuskan user 13 Des 2026 (Gate 2): tetap tindakan manual user, masih terbuka (bagian 14 butir 16, bagian 12). Semula: Menunggu user (K-G4-6) |
 
 ## 12. Tindakan manual user
 
@@ -506,7 +524,9 @@ Penghapusan berikut ditolak izin sesi agen; agen tidak mencari jalan pintas (K-G
   S18a), dan sisa tahap gelombang 5
   `m4-s18b` (skrip, log, pesan commit, salinan dokumen; salinan binary dan artefak Playwright sudah dihapus bila izin
   mengizinkan, lihat laporan akhir S18b), `m4-g4fix`, `m4-review-g4`, `m4-s18`);
-- target release `/mnt/01DBBA1D2B3C1F60/karat-release` **disimpan** sampai Gate 2 diputuskan (plan 3.2 S18).
+- target release `/mnt/01DBBA1D2B3C1F60/karat-release` **disimpan** sampai Gate 2 diputuskan (plan 3.2 S18). Gate 2
+  diputuskan 13 Des 2026; langkah pencatatan Gate 2 tidak menghapusnya, dan pemakaiannya untuk bench M5 ditentukan
+  rencana M5.
 
 ## 13. Stempel penutupan
 
@@ -534,3 +554,35 @@ Diisi S18b (M4-D23 c):
   commit stempel) dan di laporan akhir S18b ke orchestrator, karena tidak bisa dimuat di commit yang diperiksanya
 - Titik potong biaya: stempel UTC commit stempel 2026-12-13T08:26:31Z (tanggal author dan committer commit stempel
   di-set ke titik potong saat angka dihitung; kerja sesudahnya, termasuk menulis commit itu, masuk perkiraan ekor)
+
+## 14. Keputusan Gate 2
+
+Diputuskan user 13 Desember 2026. Orchestrator menyajikan tabel usulan (bagian 11 dan rekomendasi bagian 1) dan
+bertanya "Apakah Anda menyetujui semua usulan di tabel itu dan meminta saya lanjut ke M5?"; user menjawab "ya". Butir
+di bawah dicatat orchestrator sesudah jawaban itu (keputusan kerja turunannya di [decisions.md](decisions.md) bagian
+"Keputusan Gate 2 (13 Des 2026)").
+
+| # | Keputusan | Oleh | Isi |
+| --- | --- | --- | --- |
+| 1 | Lanjut ke M5 | User ("ya") | Ya. Rekomendasi bagian 1 ("Lanjut ke M5") diterima tanpa perubahan. M5 (`SPEC.md:552-562`) dimulai; rencananya di `docs/m5/plan.md` (menyusul) |
+| 2 | U1–U7 | User (konfirmasi delegasi) | Dikonfirmasi. Butir yang dijalankan ORCH atas delegasi (K-G4-5) tetap berlaku |
+| 3 | E-14, E-15 | User | Diterima. E-15 menentukan status acceptance 3, yang kini **lulus** (bagian 2) |
+| 4 | E-16..E-19, E-21 | User | Diterima (errata U2) |
+| 5 | E-20 (NFR-2) | User | Diterima: T3 payload besar dan T6 token ≥ 1,5× dengan p99 lebih cepat dari oracle; T1 c = 1 dilaporkan sebagai rentang; kriteria 3× tetap untuk list baca-saja (bagian 5, [bench.md](../bench.md) bagian 10) |
+| 6 | 13 pengecualian biaya bernama | User | Disetujui: asal M3 S-DOC-13, S-DOC-15, S-DOC-20 dan 10 usulan U4b M4 (S-META-09, S-QUERY-05, S-QUERY-08 bagian (1), S-WWW-09, S-HTTP-13, S-HTTP-19, S-HTTP-21 bagian (c), S-DESK-03 bagian (1), S-DESK-06, S-BOOT-29). Tidak ada yang harus di-port; ADR 0003 dan `docs/stubs.md` mencatat "disetujui Gate 2 (13 Des 2026)" |
+| 7 | U4a | User | Dikonfirmasi: footer dan top bar website di-port (S-WWW-02 sebagian, S-WWW-04 dihapus) |
+| 8 | U6 | User | Risiko realtime yang ditiru diterima (`list_update` ke subscriber read level DocType, socket di room lama sesudah logout); DEV-38 tetap tidak dipakai |
+| 9 | K-G2-8 | User | `active_sessions`/My Settings di-port di M5 |
+| 10 | `delete_items` item `true` | User | Bug upstream (menghapus semua dokumen yang namanya bernilai 1 tanpa cek izin selain dokumen pertama, `frappe/model/delete_doc.py:delete_from_table`) **tidak ditiru**: menjadi **DEV-46** (fail-safe untuk item yang bukan str) yang dikerjakan di awal M5. Sampai itu Karat masih meniru (`ede91dd`) |
+| 11 | GHSA | User | Orchestrator menyiapkan draf laporan untuk DEV-25, DEV-42, DEV-45, dan bug `delete_items` (DEV-46) di luar repo; user yang mengirim ke Frappe. Pengiriman masih terbuka |
+| 12 | Waktu CI | User | Anggaran `ci.sh full` baru 45 menit (revisi M4-D3), ditambah tugas optimasi CI di M5 tanpa mengurangi cakupan (bagian 8) |
+| 13 | Review G4 A-2 | User | Tidak diperluas: U3 tetap, S-WWW-12 tetap dipecah per bagian seperti G4-fix (bagian 9) |
+| 14 | Review G4 D-8 | User | ADR 0006 diterima (opsi B): notice port perilaku BeautifulSoup4, CPython, dan pypdf ditambahkan ke `THIRD_PARTY_NOTICES.md` |
+| 15 | Push | Orchestrator, 13 Des 2026 | Sudah dilakukan: `main` `9f123c9` ke remote GitHub; hook `pre-push` (`make ci`) lulus. Repo itu terbaca publik tanpa login, padahal default SPEC Q4 "repo privat"; orchestrator menyarankan user mengubahnya ke privat, dan tidak ada push berikutnya sampai user mengonfirmasi |
+| 16 | Tindakan manual (K-G4-6) | User | Tetap tindakan manual user (bagian 12); masih terbuka |
+
+Yang masih terbuka sesudah Gate 2: pengiriman GHSA oleh user (butir 11), visibilitas repo dan konfirmasi push
+berikutnya (butir 15, Q4), tindakan manual bagian 12 (butir 16), dan Q2 (pilot): `SPEC.md:705` menyarankan Q2 dijawab
+sebelum M5, jadi tetap dicatat sebagai pertanyaan user dengan default SPEC "tidak ada pilot; uji memakai DocType
+fixture generik". Q1, Q3, dan Q5 tetap memakai default SPEC; Q4 (default "Codename Karat, repo privat") ikut
+terbuka lewat visibilitas repo (butir 15).
