@@ -333,9 +333,49 @@ fn whole_values(v: &Value, out: &mut HashSet<String>) {
         Value::String(s) if is_hash_like(s) => {
             out.insert(s.clone());
         }
+        Value::String(s) => embedded_child_names(s, out),
         Value::Array(a) => a.iter().for_each(|x| whole_values(x, out)),
         Value::Object(o) => o.values().for_each(|x| whole_values(x, out)),
         _ => {}
+    }
+}
+
+/// Batas panjang teks JSON tertanam yang diurai [`embedded_child_names`] (`data` Deleted Document dokumen besar tetap
+/// di bawahnya; teks lebih panjang dilewati, tanpa bukti).
+const EMBEDDED_JSON_MAX: usize = 1 << 20;
+
+/// Nama baris child di JSON tertanam (mis. kolom `data` Deleted Document = `doc.as_json()`,
+/// `frappe/model/delete_doc.py:add_to_deleted_document`): objek yang memuat `parent`, `parenttype`, dan
+/// `parentfield` adalah baris child, dan namanya selalu `make_autoname("hash", doctype)` (`frappe/model/naming.py:
+/// set_new_name`, cabang `istable`/tanpa aturan), jadi nilai `name` 10 karakter base32hex di sana adalah nama hash
+/// walau seluruhnya huruf atau seluruhnya angka. Bukti struktur ini setara nilai utuh ([`whole_values`]). Run penutupan
+/// S18b `20261213T030527Z` (`write/report/save_report_admin` langkah 6, dbdiff, dan dbdiff penuh): nama baris child
+/// Report oracle `jlipdgsejv` vs Karat `jlkutbqsjt` (keduanya tanpa angka, dibuat langkah sebelumnya sehingga tidak
+/// lolos bukti jendela request) tetap literal. Objek lain di JSON tertanam tidak memberi bukti.
+fn embedded_child_names(s: &str, out: &mut HashSet<String>) {
+    let t = s.trim_start();
+    if !(t.starts_with('{') || t.starts_with('[')) || s.len() > EMBEDDED_JSON_MAX {
+        return;
+    }
+    fn walk(v: &Value, out: &mut HashSet<String>) {
+        match v {
+            Value::Object(o) => {
+                if ["parent", "parenttype", "parentfield"]
+                    .iter()
+                    .all(|k| o.contains_key(*k))
+                    && let Some(Value::String(n)) = o.get("name")
+                    && is_name10_shape(n)
+                {
+                    out.insert(n.clone());
+                }
+                o.values().for_each(|x| walk(x, out));
+            }
+            Value::Array(a) => a.iter().for_each(|x| walk(x, out)),
+            _ => {}
+        }
+    }
+    if let Ok(v) = serde_json::from_str::<Value>(s) {
+        walk(&v, out);
     }
 }
 
@@ -2235,6 +2275,50 @@ mod tests {
             (200, &row("File", "1765180001"), None),
         );
         assert_ne!(a["body"], b["body"]);
+    }
+
+    /// Run penutupan S18b `20261213T030527Z` (`write/report/save_report_admin` langkah 6): nama baris child di JSON
+    /// `data` Deleted Document yang seluruhnya huruf di kedua sisi dikenali lewat bukti struktur baris child
+    /// (`parent`/`parenttype`/`parentfield`); objek tanpa ketiganya tetap literal.
+    #[test]
+    fn nama_child_seluruhnya_huruf_di_json_deleted_document() {
+        let row = |child: &str, other: &str| {
+            let data = serde_json::to_string_pretty(&json!({
+                "doctype": "Report",
+                "name": "e2e-1-rep",
+                "columns": [{"doctype": "Report Column", "name": child, "parent": "e2e-1-rep",
+                             "parentfield": "columns", "parenttype": "Report", "fieldname": "title"}],
+                "lain": {"name": other, "parent": "e2e-1-rep"},
+            }))
+            .unwrap();
+            json!({"message": [{"deleted_doctype": "Report", "deleted_name": "e2e-1-rep", "data": data}]}).to_string()
+        };
+        let mut pair = Pair::new();
+        let (a, b) = pair.step(
+            (200, &row("jlipdgsejv", "sama"), None),
+            (200, &row("jlkutbqsjt", "sama"), None),
+        );
+        assert_eq!(a["body"], b["body"]);
+        assert!(
+            a["body"]["message"][0]["data"]
+                .as_str()
+                .unwrap()
+                .contains("\"name\": \"<H1>\"")
+        );
+        assert_eq!(pair.sb.raw_of("<H1>"), Some("jlkutbqsjt"));
+        // Objek tanpa `parenttype`/`parentfield` bukan baris child: kata 10 huruf yang berbeda tetap literal.
+        let mut pair = Pair::new();
+        let (a, b) = pair.step(
+            (200, &row("jlipdgsejv", "navigation"), None),
+            (200, &row("jlkutbqsjt", "navigatios"), None),
+        );
+        assert_ne!(a["body"], b["body"]);
+        assert!(
+            b["body"]["message"][0]["data"]
+                .as_str()
+                .unwrap()
+                .contains("navigatios")
+        );
     }
 
     /// Gladi resik G4 (`20261212T182029Z`, `write/file/text_editor_dataurl` langkah 3): nama File seluruhnya angka di

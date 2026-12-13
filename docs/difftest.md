@@ -439,6 +439,13 @@ Tiga tahap, sama untuk respons dan dump tabel:
         Uji: `regresi_g2_nama_file_generate_hash_seluruhnya_angka`, `nama_file_hanya_untuk_objek_file`,
         `nama_file_generate_hash_negatif`, `nama_file_seluruhnya_angka_di_deleted_document`,
         `nama_file_seluruhnya_angka_di_fid_teks`.
+     8. Nama baris child di JSON tertanam (G5 di S18b, run `20261213T030527Z` `write/report/save_report_admin`): string
+        yang diawali `{`/`[` (≤ 1 MiB, mis. `data` Deleted Document = `doc.as_json()`) diurai, dan nilai `name` 10
+        karakter `[0-9a-v]` di objek yang memuat `parent`, `parenttype`, dan `parentfield` menjadi bukti setara nilai
+        utuh (butir 1), termasuk yang seluruhnya huruf atau angka: nama baris child selalu `make_autoname("hash")`
+        (`model/naming.py: set_new_name`). Dulu nama child tanpa angka yang dibuat langkah sebelumnya dan baru tampil di
+        Deleted Document tetap literal (batas di bawah). Objek lain di JSON tertanam tidak memberi bukti. Uji:
+        `nama_child_seluruhnya_huruf_di_json_deleted_document`.
 
      Yang tetap dibandingkan literal:
      - Dua angka 10 digit di posisi yang sama (epoch detik, `_version_number`, counter, `(3000000000)`) tidak
@@ -453,7 +460,8 @@ Tiga tahap, sama untuk respons dan dump tabel:
      - Dua nama seluruhnya angka di posisi yang sama tetap literal. Peluangnya `(3,0e-4)^2` ≈ 9e-8 per pasangan
        saat awalan waktu angka semua.
      - Nama tanpa bukti komposisi yang pertama kali muncul di teks pada langkah **sesudah** langkah
-       pembuatannya, tanpa pernah tampil sebagai nilai utuh, tetap literal.
+       pembuatannya, tanpa pernah tampil sebagai nilai utuh, tetap literal (kecuali nama baris child di JSON
+       tertanam, butir 8).
      - Dua kata biasa berbeda yang berbagi awalan tiga huruf (`navigation`/`navigating`) dan kebetulan cocok
        dengan jendela kedua sisi (≈ 2e-4 per langkah) tersamarkan.
      - Kunci urut dump (`hashless`, urutan H1) tetap hanya mengganti token yang memuat huruf. Nama seluruhnya
