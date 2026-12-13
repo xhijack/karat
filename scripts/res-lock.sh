@@ -175,11 +175,11 @@ res_lock_acquire() {
   start="$(date +%s)"
   local announced=0
   while :; do
-    _res_mem
-    rc=$?
+    # `|| rc=$?`: aman di skrip pemanggil yang memakai `set -e` (kode bukan nol di sini bukan galat).
+    rc=0
+    _res_mem || rc=$?
     if [ "$rc" -eq 0 ]; then
-      _res_try "$cls"
-      rc=$?
+      _res_try "$cls" || rc=$?
       if [ "$rc" -eq 0 ]; then
         _RES_HELD_FD[$cls]=$_RES_TRY_FD
         _RES_HELD_SLOT[$cls]=$_RES_TRY_SLOT
@@ -551,7 +551,17 @@ _res_self_test() {
   [ "$rc" -eq 0 ] && [ "$out" = selesai ]
   ok $? "source: res_lock_acquire menahan slot, ganda ditolak, res_lock_release melepas" "rc=$rc out=$out"
 
-  # 18-22. Pemakaian salah: kode 2.
+  # 18. Mode source di skrip `set -euo pipefail`: slot penuh -> tetap menunggu lalu kode 3 dengan pesan, bukan keluar
+  # di tengah fungsi.
+  tok="$(bash "$self" hold release --label penuh 2>/dev/null)"
+  out="$(bash -c 'set -euo pipefail; source "$1"; RES_LOCK_WAIT=1 res_lock_acquire release skrip; echo dapat' _ \
+    "$self" 2>&1)"
+  rc=$?
+  bash "$self" release "$tok" 2>/dev/null
+  [ "$rc" -eq 3 ] && [[ "$out" == *"tidak didapat dalam 1 detik"* ]] && [[ "$out" != *dapat$'\n'* ]]
+  ok $? "source di bawah set -e: menunggu lalu kode 3 dengan pesan" "rc=$rc out=$out"
+
+  # 19-24. Pemakaian salah: kode 2.
   bash "$self" run gpu -- true 2>/dev/null
   [ $? -eq 2 ]
   ok $? "kelas tidak dikenal ditolak kode 2"
@@ -571,7 +581,7 @@ _res_self_test() {
   [ $? -eq 2 ]
   ok $? "subperintah tidak dikenal ditolak kode 2"
 
-  # 23. Tidak ada penahan tersisa dan direktori kunci bawaan tidak disentuh.
+  # 25. Tidak ada penahan tersisa dan direktori kunci bawaan tidak disentuh.
   [ -z "$(ls "$RES_LOCK_DIR" | grep '^hold-.*\.hold$')" ]
   ok $? "tidak ada berkas .hold tersisa" "$(ls "$RES_LOCK_DIR")"
 

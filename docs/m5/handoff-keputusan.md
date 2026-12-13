@@ -93,8 +93,8 @@ pembuka (baca saja, port 19601/19602, DB `karat_m5r01`/`karat_m5r02`) dan S4. Mu
   (`RES_LOCK_WAIT`), lalu gagal kode 3 dengan penyebab terakhir (pemegang slot atau angka memori). Mode `run` (slot
   selama perintah; fd tidak diwariskan), `hold`/`release <token>` (penahan `setsid` di latar untuk slot lintas
   panggilan shell, umur maksimum bawaan 4 jam), `status`, `mem`, dan `source` (`res_lock_acquire`/`res_lock_release`).
-  Ambang tidak bisa diubah lewat env. `--self-test` 32 lulus, 0 gagal (tiga run berturut-turut; meminfo palsu dan
-  direktori kunci sementara). Baris tabel Perintah di `CLAUDE.md`.
+  Ambang tidak bisa diubah lewat env. Mode `source` aman di skrip `set -euo pipefail` (perbaikan commit kedua).
+  `--self-test` 33 lulus, 0 gagal (meminfo palsu dan direktori kunci sementara). Baris tabel Perintah di `CLAUDE.md`.
 - [x] **1. `scripts/report/`** (commit yang sama dengan butir ini). Dipindah dari skrip S18 M4 dan gerbang M4 di scratch
   (`m4-s18/cost.py`, `m4-s18/loc.py`, `m4-gate4/loc2.py`), tanpa nilai lokal tertanam:
   - `cost.py`: path transkrip lewat `--session-jsonl` (atau env `KARAT_COST_SESSION_JSONL`), harga lewat `--prices`
@@ -127,6 +127,9 @@ pembuka (baca saja, port 19601/19602, DB `karat_m5r01`/`karat_m5r02`) dan S4. Mu
     dilaporkan sebagai tindakan segera.
   - Ditolak izin (bagian 7): `docker stop karat-m4-s02-fx-redis` (dicoba sekali), dan penghapusan scratch riset
     `m5-plan/cli/rt/`.
+- Syarat selesai (14 Des, sesudah `562c30c`): `make check` hijau (1.419 lulus, 0 gagal, 2 diabaikan), `cargo deny
+  check` ok, `scripts/report/test-cost.sh` 66/0, `scripts/res-lock.sh --self-test` 33/0. Tree bersih untuk path yang
+  disentuh (sisa working tree milik S4).
 - [x] **4. Cek bersih plan bagian 9** ("Mulai dari tree bersih"), 14 Des 05.18 WIB, sesudah butir 3:
   - `SHOW DATABASES LIKE 'karat%'`: `karat_citest`, `karat_dev`, `karat_difftest`, `karat_pristine`, ditambah
     `karat_m5r01`/`karat_m5r02` milik reviewer yang berjalan. User MariaDB `karat_m5*` hanya `karat_m5r01@'%'` dan
