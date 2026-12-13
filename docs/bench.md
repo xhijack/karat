@@ -266,8 +266,8 @@ kode akhir di `/mnt/01DBBA1D2B3C1F60/karat-release` (`BENCH_BUILD=1`, `cargo bui
 aktif. Oracle baru dipulihkan ke snapshot v4 di akhir jendela S18b `S18-final` (counter oracle sama dengan
 `karat_pristine` sebelum dan sesudah bench).
 
-- Stempel, git rev, dan sha256 binary release: `s18-20261212T225000Z`, git `af7961c` (HEAD kode akhir saat itu;
-  commit sesudahnya sampai tiga run CI hanya dokumen, sehingga binary sama dengan HEAD kode akhir), sha256
+- Stempel, git rev, dan sha256 binary release: `s18-20261212T225000Z`, git `af7961c` (perubahan kode server sesudahnya
+  sampai HEAD kode akhir `ede91dd` hanya `karat-doc/src/delete.rs:delete_name` (`ede91dd`, jalur `delete_items` item `bool`) yang tidak dilewati titik T1–T10; sisanya dokumen, aturan dbdiff, harness `karat-difftest`, uji, dan spec E2E), sha256
   `9c0a7ca3493f386552205e5d3a1df3ee5798154e226ece539e52350ce5746937`, rustc 1.100.1, `oha` 1.17.0 terpatok.
 - Ringkasan TSV: [bench/s18-20261212T225000Z.tsv](bench/s18-20261212T225000Z.tsv); data mentah di
   `target/bench/s18-20261212T225000Z/` (oha JSON, sampel `/proc`, log Karat `karat.log.gz`, `env.txt`, `summary.md`,

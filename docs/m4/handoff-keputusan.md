@@ -31,7 +31,7 @@ Sumber dan cara baca:
 | `wf_800efa49-24f` | Review G1 (empat lensa dan verifikasi), gelombang 2 (S5b, S6b, S8, S10, S12, S13, G1-fix), G2 | Task `wz7x24iu8`: tujuh agen gelombang 2 berhenti karena batas 5 jam 11 Des 22.14; resume task `worg9u2hy` 12 Des 10.05; G2 percobaan pertama mati 12.52; resume task `ww8kmhziy` 13.05 (orchestrator: 13.10) dengan adendum `G2_RESUME` | 11 Des 21.31 (14:31Z) | 12 Des 14.17 (07:17Z) | 28 (20) | 4,71 | 14,73 | G2 lulus `ci.sh full` M3 `20261212T061211Z` (`23909e3`), HEAD akhir `6b84ef1` |
 | `wf_17e62f81-b76` | Review G2 (lima lensa dan verifikasi), gelombang 3 (S9, S11, S14, S15, S17, G2-fix), G3 | Task `wfvp4jza1`: empat agen (S9, S17, G2-fix, lanjutan 2 S14) mati karena batas 5 jam pukul 16.00; resume task `wdlbjegi8` 16.06 (orchestrator: 16.08) dengan adendum `G3_ORCH` | 12 Des 14.25 (07:25Z) | 12 Des 21.04 (14:04Z) | 25 (21) | 6,56 | 14,92 | G3 lulus `ci.sh full` M3 `20261212T120745Z` (`185344f`), HEAD akhir `2104d06` |
 | `wf_eec14750-c71` | Review G3 (lima lensa dan verifikasi), gelombang 4 (S16, G3-fix, G3-fix-h, lalu B12), G4 | Task `w0rekx3ag`, tanpa jeda | 12 Des 21.12 (14:12Z) | 13 Des 03.43 (20:43Z) | 17 (17) | 6,53 | 9,88 | G4 gladi resik M4 `20261212T195456Z` (`65affbf`), HEAD akhir `39ba4b0` |
-| Gelombang 5 (workflow ini) | Persiapan ORCH, review G4 (lensa A–D), G4-fix, S18a, S18b (perbaikan integrasi G5) | Diisi S18b | 13 Des 03.49 (20:49Z) | Diisi S18b | Diisi S18b | Diisi S18b | Diisi S18b | Diisi S18b (tiga run `KARAT_MILESTONE=M4 scripts/ci.sh full`, commit stempel) |
+| `wf_0636d90d-b18` (gelombang 5) | Persiapan ORCH, review G4 (lensa A–D) dan verifikasi, G4-fix dan S18a paralel, S18b (bench resmi, tiga run CI, perbaikan integrasi G5, commit stempel) | Dari transkrip: tanpa terputus batas pemakaian; S18b mulai 13 Des 05.32 WIB (22:32Z) sesudah G4-fix dan S18a selesai | 13 Des 03.49 (20:49Z) | 13 Des 15.26 (08:26Z, titik potong commit stempel; S18b masih menjalankan `scripts/ci.sh rust` dan pembersihan) | 13 (12; S18b belum ber-hasil saat titik potong) | 11,61 | 13,81 | G4-fix dan S18a selesai; bench resmi `s18-20261212T225000Z`; tiga run `KARAT_MILESTONE=M4 scripts/ci.sh full` lulus untuk `ede91dd` (`20261213T062100Z`, `20261213T070415Z`, `20261213T074624Z`); commit stempel |
 
 **ID workflow gelombang 5.** Aturannya: direktori terbaru di `subagents/workflows/` yang `journal.jsonl`-nya memuat
 label `S18`. Saat Persiapan ditulis, label `S18` belum muncul. Kandidatnya `wf_0636d90d-b18`: direktori terbaru,
@@ -40,6 +40,8 @@ nama script `workflows/scripts/karat-m4-wave5-wf_0636d90d-b18.js`, dan journal y
 mengisi baris di atas. *Dicek S18a (13 Des 2026, 05.03 WIB): journal `wf_0636d90d-b18` memuat label `S18a dokumen dan CI`
 (fase "Gelombang 5a") di samping `G4-fix`, jadi ID gelombang 5 adalah `wf_0636d90d-b18`; angka sementara sampai titik
 potong `feddd39` (2026-12-12T21:48:50Z): 12 agen, jam aktif 0,98, agen-jam 2,81 (skrip biaya, `docs/m4/handoff-s18.md`).*
+
+**Jumlah akhir M4 sampai titik potong commit stempel 2026-12-13T08:26:31Z** (skrip biaya S18b, termasuk gelombang 5): 118 entri agen, jam aktif 36,13, agen-jam 68,98, biaya setara API $1.644 (laporan bagian 3–4).
 
 **Jumlah sementara M4 sampai G4** (enam workflow pertama tabel di atas, tanpa gelombang 5):
 

@@ -18,7 +18,7 @@ Semua tahap rencana (S1–S17) dan gerbang G1–G4 selesai; penutupan S18 (S18a 
 run CI). Gerbang CI bawaan kini M4 (`scripts/ci.sh`: aturan registri 7–9, H5 `GAGAL D4-LOG`, H9 dua proses, semua spec
 termasuk `@M4` bergerbang; `scripts/check-m4-docs.sh` di tahap `rust`). Gladi resik `KARAT_MILESTONE=M4 scripts/ci.sh
 full` lulus untuk `65affbf` (`20261212T195456Z`, 41,5 menit); tiga run penutupan untuk HEAD kode akhir:
-{{diisi S18b:stempel: HEAD kode akhir dan tiga stempel target/ci/history.tsv}}. Laporan penutupan dan Gate 2:
+HEAD kode akhir `ede91dd`, `20261213T062100Z`, `20261213T070415Z`, `20261213T074624Z` (`target/ci/history.tsv`). Laporan penutupan dan Gate 2:
 `docs/m4/report.md` (status acceptance 3 "lulus bersyarat E-15, E-21, dan U4a/U4b", K-G4-5). Keputusan dan kontrak:
 [docs/m4/decisions.md](docs/m4/decisions.md), [docs/m4/interfaces.md](docs/m4/interfaces.md). Rentang commit M4:
 `git log 2db826c..HEAD` (rencana diterima di `988e013`). Kolom "Commit" berisi contoh; daftar lengkap
@@ -54,7 +54,12 @@ Infrastruktur dan alat uji M4:
   oracle hidup, kunci dan jendela oracle (M4-D21), normalizer nama hash seluruhnya angka.
 - E2E: tag `@M4`, proses Karat kedua (port 8023, H9), sembilan spec baru, audit method G12 (`oracle_methods.rs`).
 - CI: `e2e-karat ‖ difftest` dan `rust ‖ e2e-oracle` paralel (K-G2-10, K-G3-6), process group per tahap, gerbang bawaan
-  M4 (S18), `scripts/check-m4-docs.sh`.
+  M4 (S18), `scripts/check-m4-docs.sh`. Perbaikan integrasi G5 (S18b): aturan dbdiff `tabDeleted Document` sempit untuk
+  File hasil `optimize_file` (DEV-35), spec `desk-realtime-two` menunggu muatan list pertama, nama baris child
+  seluruhnya huruf di JSON tertanam dikenali normalizer, tes `boot_db` ber-cache bootinfo berurutan, item `true`
+  `delete_items` bernilai 1 seperti pymysql (skenario reset baru), flake uji runner
+  nama hash, `commit-own-test.sh` menghapus
+  direktori kerja bawaannya, dokumentasi kunci `history.tsv`.
 - Registri: aturan 5 (`Permanen (SPEC.md:73|74|460)`), aturan 7–9 (jangkar, kelas guard, tanpa "dinilai"),
   `todo_registry.rs`, `d4_paths.rs`.
 - Dependency baru (`docs/deps.md`): `sha1` dan `md-5` (S1, M4-D6/M4-D9), `image` dan `zip` (S1, U5), `roxmltree`

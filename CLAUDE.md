@@ -11,9 +11,10 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
   - CI: gerbang bawaan `scripts/ci.sh` kini M4 (S18, H8): aturan registri 7–9, H5 (`GAGAL D4-LOG`), H9 kedua proses
     (8021 dan 8023), dan semua spec termasuk `@M4` bergerbang; tahap `rust` menjalankan `scripts/check-m4-docs.sh`.
     Gladi resik G4 `KARAT_MILESTONE=M4 scripts/ci.sh full` lulus untuk `65affbf` (`20261212T195456Z`, 41,5 menit;
-    K-G4-2 menerima > 35 menit tanpa memotong suite). Tiga run penutupan berturut-turut (K31) untuk HEAD kode akhir:
-    {{diisi S18b:stempel: HEAD kode akhir dan tiga stempel history.tsv, lalu commit stempel dan `scripts/ci.sh rust`
-    HEAD akhir}}.
+    K-G4-2 menerima > 35 menit tanpa memotong suite). Tiga run penutupan berturut-turut (K31) untuk HEAD kode akhir
+    `ede91dd` lulus (`20261213T062100Z`, `20261213T070415Z`, `20261213T074624Z`); commit stempel sesudahnya hanya
+    menyentuh `docs/`, `CHANGELOG.md`, dan `CLAUDE.md`, lalu `scripts/ci.sh rust` untuk HEAD akhir (M4-D23 c,
+    `target/ci/history.tsv`).
   - Fixture v4 (U1, snapshot sejak G1, rincian di bawah); Karat proses kedua untuk E2E dua proses di port 8023
     (`KARAT_URL_B`, `scripts/e2e-karat.sh`).
   - Keputusan [docs/m4/decisions.md](docs/m4/decisions.md) (M4-D1..D24, K-G1..K-G4); kontrak
@@ -21,8 +22,9 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
     `docs/m4/handoff-*.md`; review `docs/m4/review-g1..g4.md`; ringkasan FR `CHANGELOG.md` bagian M4.
   - Menunggu user (laporan Gate 2 bagian 11): konfirmasi U1–U7 (diputuskan ORCH atas delegasi, K-G4-5); E-14, E-15,
     E-16..E-19, E-21, dan E-20 (usulan NFR-2, K-G4-3); 13 pengecualian biaya bernama (S-DOC-13/15/20 dan 10 usulan
-    U4b); U4a; risiko realtime U6; `active_sessions`/My Settings (K-G2-8); laporan GHSA DEV-25, DEV-42, DEV-45; waktu CI
-    41,5 menit (K-G4-2); push ke remote; tindakan manual pembersihan (K-G4-6).
+    U4b); U4a; risiko realtime U6; `active_sessions`/My Settings (K-G2-8); laporan GHSA DEV-25, DEV-42, DEV-45 (dan
+    kandidat `delete_items` item `true`, ditiru Karat); waktu CI 41,5 menit (K-G4-2); push ke remote; tindakan manual
+    pembersihan (K-G4-6).
   - Kerja paralel M4 (M4-D5): port tahap `183NN` (proses kedua `184NN`), gerbang `185N0`, reviewer `186NN`, DB
     `karat_m4sNN`/`karat_m4gN`/`karat_m4rNN`, `KARAT_DB_MAX_CONNECTIONS=4`; commit hanya lewat `scripts/commit-own.sh`
     dengan kepemilikan `docs/m4/owners.tsv` (bawaan skrip sejak bootstrap M4). Oracle hidup: hanya baca atau dokumen

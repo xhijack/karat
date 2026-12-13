@@ -24,6 +24,33 @@ Catatan alat: Write tool sesi menolak menulis path bernama `report.md` (aturan u
 laporan"); karena `docs/m4/report.md` adalah keluaran repo yang diwajibkan plan dan dibaca `scripts/check-m4-docs.sh`,
 isinya ditulis ke scratch lalu disalin dengan `cp`.
 
+## Progres S18b (13 Desember 2026)
+
+S18b satu-satunya agen (port 18318/18418, DB `karat_m4s18`). Urutan: pemeriksaan awal, perbaikan integrasi G5, jendela
+`S18-final`, bench resmi, run CI, perbaikan G5 dari run yang gagal, tiga run penutupan, commit stempel.
+
+| Butir | Hasil | Commit |
+| --- | --- | --- |
+| 0. Tree bersih, sisa tahap lain | Tree bersih di `aaa4d02`; tidak ada proses agen; `var/sites-karat_m4r50` (verifikator review G4) dihapus; `FORCE=1 PRUNE_HARD_GB=0 scripts/prune-target.sh` (`target/` 17 → 6,8 GB) | – |
+| Permintaan handoff-g4fix/handoff-s18 | Flake `runner::tests::window_request_bukti_awalan_waktu_nama_hash` (G4-fix isu 1: server palsu memakai bagian acak yang sama di dua request); `commit-own-test.sh` menghapus direktori kerja bawaannya; kunci `history.tsv` baru di `docs/difftest.md` (S18a butir 3); anotasi D-4 plan 5.3 baris 2c dan `realtime.md` (S18a butir 4) | `dcade46`, `f26e5a4`, `984ce67`, `af7961c` (G5) |
+| 1. Pemeriksaan awal | `make check` 1.416 lulus, 0 gagal, 2 diabaikan (DB `karat_m4s18`, `KARAT_STUB_GATE=M4`); `cargo deny check` ok; `commit-own-test.sh` 203/0; `stub_registry` 13/13, `todo_registry` 2/2; `karat-difftest --check` 537 skenario (5.306 langkah); `check-m4-docs.sh` draf LULUS | – |
+| 2. Jendela `S18-final` (22:43:47–22:49:14Z) | Self-check oracle berpemulihan `write/file/optimize_file` `--repeat 2` 2/2 (8 PASS); oracle vs Karat berpemulihan 11 skenario G4-fix 11/11 (87 PASS, 10 DEV-45, 5xx tiruan 12, 501/khusus Karat 0, D-4 0); langkah akhir M4-D4 (a): `JUMLAH BEDA` 0, counter 51 entri = `karat_pristine` = rekaman sebelum jendela, berkas = `files-v4.sha256`, `tabSessions` 0. Temuan review G4 yang butuh verifikasi tulis: tidak ada | – |
+| 3. Bench resmi | `s18-20261212T225000Z` (git `af7961c`, sha256 `9c0a7ca3…46937`): T1 c=8 6,01×, T3 1,71×, T6 1,52×, T7 c=1 p99 18,56 vs 43,78 ms, idle 103,3 MB, M3 133,8 MB, M4 186,5 MB; `docs/bench.md` bagian 9–10, E-20 | `b8bf7c9` |
+| Run `20261212T232153Z` (`3d46a81`) | GAGAL: dbdiff penuh segmen sesudah `write/file/optimize_file` (DEV-35 di `tabDeleted Document`); diperbaiki aturan dbdiff sempit + uji unit, diverifikasi jendela `S18-G5-verify` (00:06:40–00:08:56Z, langkah akhir bersih) | `4815cf3` (G5) |
+| Run `20261213T001124Z` (`4815cf3`) | LULUS (2.537 dtk) | – |
+| Run `20261213T005408Z` (`4815cf3`) | GAGAL: (a) race spec `desk-realtime-two` langkah a di `e2e-oracle`, diperbaiki dan diverifikasi `--repeat-each=3` di Karat pribadi dan oracle hidup; (b) `write/bulk/delete_items_edge` item `true`: oracle menghapus 7 KT Simple bernama `1…` (`True` = `1` di MariaDB), beda Karat yang baru dipahami di run `20261213T052655Z` | `ec8d148` (G5), (b) `ede91dd` |
+| Run `20261213T014134Z`, `20261213T022340Z` (`ec8d148`) | LULUS (2.512 dan 2.495 dtk) | – |
+| Run `20261213T030527Z` (`ec8d148`) | GAGAL: nama baris child Report seluruhnya huruf di JSON Deleted Document (`write/report/save_report_admin`), batas K29; diperbaiki bukti struktur baris child + uji (mutasi tertangkap), diverifikasi jendela `S18-G5-verify2` (03:51:06–03:57:59Z; 52/53, satu gagal artefak subset `last_ip`; langkah akhir bersih) | `52bd9db` (G5) |
+| Run `20261213T035846Z` (`52bd9db`) | GAGAL di tahap `rust` saja: race antar-tes cache bootinfo di `crates/karat-desk/tests/boot_db.rs` (`home_page_page_dan_desktop`); tes ber-`sessions_get` kini berurutan, lulus 3/3 terhadap DB pribadi | `2942af9` (G5) |
+| Run `20261213T044452Z` (`2942af9`) | LULUS (2.505 dtk) | – |
+| Run `20261213T052655Z` (`2942af9`) | GAGAL: item `true` `delete_items` menghapus 17 KT Simple bernama `1…` di oracle (`True` -> `1`, MariaDB menyamakan nama hash berawalan `1` + huruf dengan 1); Karat kini mengikat `bool` sebagai angka, langkah dipindah ke skenario reset `write/bulk/delete_items_bool_name` (dokumen `1-…` yang cocok), binding lama tertangkap skenario baru; jendela `S18-G5-verify3` (06:13:01–06:19:59Z) bersih | `ede91dd` (G5) |
+| 4. Tiga run penutupan (`ede91dd`) | `20261213T062100Z`, `20261213T070415Z`, `20261213T074624Z`: semuanya LULUS, gerbang `M4 oracle rust e2e-oracle audit difftest e2e-karat`, `difftest:5xx` `501=9 khusus-karat=0 tiruan-oracle=545` (daftar identik), H9 `tegas 0 isu` | – |
+| 5. Commit stempel | Isian `stempel` terisi, `Status dokumen: final`, biaya sampai titik potong 2026-12-13T08:26:31Z | commit stempel |
+
+Isu terbuka S18b: perilaku upstream `delete_items` item `true` yang ditiru (menghapus semua baris bernama bernilai 1
+tanpa cek izin) menunggu keputusan user (laporan bagian 10–11); bench resmi memakai binary `af7961c` (perubahan server
+sesudahnya hanya `delete_name`); penghapusan scratch yang ditolak izin sesi (laporan bagian 12).
+
 ## Mode dokumen dan isian S18b
 
 Baris `Status dokumen: <mode>` di `docs/m4/report.md` menentukan mode `scripts/check-m4-docs.sh` di tahap `rust`
@@ -43,7 +70,8 @@ Isian berbentuk kurung kurawal ganda `diisi S18b:<kategori>: keterangan` dengan 
 1. **Bench resmi** (slot tanpa agen lain): build release HEAD kode akhir di `/mnt/01DBBA1D2B3C1F60/karat-release`,
    `BENCH_DB=karat_m4s18 BENCH_PORT=18318 scripts/bench.sh --points all --mem-m4` (prosedur `docs/bench.md` bagian 7;
    catat load dan disk). Isi `docs/bench.md` bagian 9–10 (setiap baris putusan menyebut `target/bench/<stamp>/` dan
-   ringkasan `docs/bench/<stamp>.tsv` yang di-commit), E-20 di `docs/spec-errata.md`, laporan bagian 1, 5, dan CHANGELOG.
+   ringkasan `docs/bench/<stamp>.tsv` yang di-commit), E-20 di `docs/spec-errata.md`, laporan bagian 1, 5, dan
+   CHANGELOG.
 2. **Gabung gelombang 5**: bagian "Upstream map" `docs/m4/handoff-g4fix.md` ke baris gelombang 5
    `docs/upstream-map.md`; status perbaikan G4-fix ke laporan bagian 7.1; periksa ulang `docs/stubs.md` dan
    `docs/deviations.md` sesudah G4-fix (angka registri di laporan bagian 6 dan CLAUDE.md dicek `check-m4-docs.sh`).
@@ -103,7 +131,8 @@ Di luar repo (bench.md 7.7; transkrip tidak disalin ke repo):
   `scripts/ci.sh` dan `e2e/scripts/run-tagged.sh` milik S18 dan berubah di `c1165e2`.
 - `scripts/ci.sh rust` di gerbang M4 kini menjalankan `check-m4-docs.sh` (mode draf → lulus dengan isian). Run `full`
   di gerbang M4 gagal bila uji integrasi DB dilewati (oracle/Redis mati) kecuali `KARAT_CI_ALLOW_NO_DB_TESTS=1`.
-- Plan bagian 11 butir 7 menyebut "DEV-1..25, DEV-27..30, dan DEV-31..39"; keadaan akhir DEV-1..45 (DEV-26 tidak dipakai,
+- Plan bagian 11 butir 7 menyebut "DEV-1..25, DEV-27..30, dan DEV-31..39"; keadaan akhir DEV-1..45 (DEV-26 tidak
+  dipakai,
   DEV-38 cadangan U6 tidak dipakai), dicek `check-m4-docs.sh` terhadap `docs/deviations.md`.
 - Review G4 A-1 ("Optimize" File 501) dan D-1 (jalur DEV-45) dikerjakan G4-fix; laporan bagian 7.1/10 menyebutnya.
   Perbarui bila G4-fix menutup atau tidak menutupnya.

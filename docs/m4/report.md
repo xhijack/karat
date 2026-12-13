@@ -1,11 +1,13 @@
 # M4: laporan penutupan dan laporan Gate 2
 
-Status dokumen: pra-stempel
+Status dokumen: final
 
-Tanggal: 13 Desember 2026 (draf S18a). Penulis: S18a (draf, paralel dengan G4-fix) dan S18b (bench resmi, tiga run CI,
+Tanggal: 13 Desember 2026 (final S18b, commit stempel). Penulis: S18a (draf, paralel dengan G4-fix) dan S18b (bench
+resmi, tiga run CI,
 commit stempel, laporan final), menurut K-G4-7 ([decisions.md](decisions.md)). Upstream: frappe v16.63.1. Rentang
 commit M4: `git log 2db826c..HEAD` (rencana diterima di `988e013`). Kerangka: [bench.md](bench.md) 7.6 dan
-[plan.md](plan.md) bagian 11. Isian yang hanya bisa diisi S18b ditandai "diisi S18b" dengan kategori `bench`, `gelombang5`, atau
+[plan.md](plan.md) bagian 11. Isian yang hanya bisa diisi S18b ditandai "diisi S18b" dengan kategori `bench`,
+`gelombang5`, atau
 `stempel` di dalam kurung kurawal ganda; baris
 `Status dokumen` di atas menentukan mode `scripts/check-m4-docs.sh` (draf, pra-stempel, final). Path upstream di
 dokumen ini ditulis dengan awalan `frappe/`.
@@ -28,11 +30,13 @@ G2-fix, G3-fix, G3-fix-h), B0 dan B12 (bench), lalu gelombang 5 (G4-fix, S18a, S
   (terikat `COMMIT`/fsync MariaDB), keduanya memenuhi sasaran sementara usulan E-20 (≥ 1,5× dengan p99 < oracle,
   K-G4-3); T1 c = 1 1,07× dilaporkan sebagai rentang 1,01–2,44×.
 - **Acceptance 5 (laporan Gate 2)**: dokumen ini.
-- **Kecepatan**: 25,50 jam aktif sampai titik potong sementara (4,47 H; H = 5,7 jam), di dalam perkiraan mentah rencana
-  (4,1–5,4 H) dan di bawah perkiraan terkoreksi (5,0–7,6 H). Terhadap revisi Gate 1 M4 (2,5–3 H): 1,49–1,79×, di bawah
-  ambang 3×. Tidak ada tahap yang melewati 3× batas atas perkiraan produksinya.
-- **Biaya**: ±$1.410 setara API sampai titik potong sementara (rencana ±$1.500–2.250); angka sampai commit stempel:
-  {{diisi S18b:stempel: biaya M4 sampai titik potong commit stempel dan perkiraan ekor}}.
+- **Kecepatan**: 36,13 jam aktif sampai titik potong commit stempel (6,34 H; H = 5,7 jam), di dalam perkiraan terkoreksi
+  rencana (5,0–7,6 H) dan di atas perkiraan mentah (4,1–5,4 H). Terhadap revisi Gate 1 M4 (2,5–3 H): 2,11–2,54×, di
+  bawah ambang 3×. Sesudah titik potong sementara S18a (`feddd39`: 25,50 jam, 4,47 H, 1,49–1,79×) bertambah ±10,63 jam
+  aktif, sebagian besar S18b menunggu dua belas run `ci.sh full` (±42 menit per run) dan jendela verifikasi. Tidak ada
+  tahap yang melewati 3× batas atas perkiraan produksinya.
+- **Biaya** (rencana ±$1.500–2.250; titik potong sementara S18a ±$1.410): $1.644 sampai titik potong commit stempel
+  2026-12-13T08:26:31Z (workflow $1.591, orchestrator $40, kompaksi $13); perkiraan ekor ±$5–10 (bagian 4).
 - **Waktu CI** gerbang M4 41,5 menit, di atas anggaran 35 menit (M4-D3); diterima untuk penutupan tanpa memotong suite
   (K-G4-2), usulan di bagian 8.
 
@@ -42,11 +46,11 @@ G2-fix, G3-fix, G3-fix-h), B0 dan B12 (bench), lalu gelombang 5 (G4-fix, S18a, S
 
 | Kriteria | Keadaan | Penilaian |
 | --- | --- | --- |
-| Acceptance 1–3 lulus di CI: tiga run `ci.sh full` gerbang M4 berturut-turut untuk HEAD kode akhir (K31, M4-D2 DoD) | Gladi resik G4 lulus (run 5 dari 5; run 1–4 gagal karena nondeterminisme lingkungan/harness yang sudah diperbaiki, bagian 7). Tiga run penutupan: {{diisi S18b:stempel: hasil tiga run untuk HEAD kode akhir}} | Syarat lanjut: ketiganya lulus. Bila ada yang gagal, laporan menyebut tahap dan penyebabnya, dan rekomendasi berubah menjadi "lanjut sesudah perbaikan" |
-| Rasio realisasi terhadap perkiraan terkoreksi plan bagian 8 | Waktu 4,47 H / 5,0–7,6 H = 0,59–0,89×; produksi +36.559 baris bersih / 26–39 ribu = 0,94–1,41×; biaya $1.410 / $1.500–2.250 = 0,63–0,94× | Di dalam perkiraan terkoreksi |
-| Ambang 3× (CLAUDE.md) di tingkat FR/tahap dan milestone | Tahap terbesar terhadap batas atas: S3 2,40× (harness, termasuk uji di src), S8 1,93×, S5b 1,65×, S10 1,64×; milestone 1,49–1,79× revisi Gate 1 | Tidak terlampaui |
+| Acceptance 1–3 lulus di CI: tiga run `ci.sh full` gerbang M4 berturut-turut untuk HEAD kode akhir (K31, M4-D2 DoD) | Gladi resik G4 lulus (run 5 dari 5; run 1–4 gagal karena nondeterminisme lingkungan/harness yang sudah diperbaiki, bagian 7). Tiga run penutupan: tiga run `KARAT_MILESTONE=M4 scripts/ci.sh full` berturut-turut untuk `ede91dd` lulus (`20261213T062100Z`, `20261213T070415Z`, `20261213T074624Z`); sebelumnya S18b menjalankan sembilan run lain, lima gagal dan empat lulus untuk HEAD sebelum perbaikan G5 (penyebab, pemilik, dan perbaikan di bagian 7.2) | Syarat lanjut: ketiganya lulus. Bila ada yang gagal, laporan menyebut tahap dan penyebabnya, dan rekomendasi berubah menjadi "lanjut sesudah perbaikan" |
+| Rasio realisasi terhadap perkiraan terkoreksi plan bagian 8 | Waktu 6,34 H / 5,0–7,6 H = 0,83–1,27×; produksi +37.058 baris bersih / 26–39 ribu = 0,95–1,43×; biaya $1.644 / $1.500–2.250 = 0,73–1,10× | Di dalam perkiraan terkoreksi |
+| Ambang 3× (CLAUDE.md) di tingkat FR/tahap dan milestone | Tahap terbesar terhadap batas atas: S3 2,40× (harness, termasuk uji di src), S8 1,93×, S5b 1,65×, S10 1,64×; milestone 2,11–2,54× revisi Gate 1 | Tidak terlampaui |
 | Putusan NFR-2 | Resmi S18b (`s18-20261212T225000Z`): 3× untuk list baca-saja lulus (T1 c = 8 6,01×); p99 getdoc dan memori idle lulus; T3 1,71× dan T6 1,52× di bawah 3× tetapi memenuhi sasaran E-20 (p99 < oracle) | Meleset sebagian dengan usulan revisi angka (bukan penghalang Gate 2, K-G1-1) |
-| Proyeksi M5–M7 dari rasio M4 | Bagian 3.4: M5 ±4,5–7,2 H, M6 ±7,5–10,8 H | Layak dilanjutkan; rasio realisasi terhadap revisi Gate 1 stabil sejak M3 |
+| Proyeksi M5–M7 dari rasio M4 | Bagian 3.4: M5 ±5,1–10,1 H, M6 ±8,5–15,2 H | Layak dilanjutkan; rasio realisasi terhadap revisi Gate 1 stabil sejak M3 |
 
 Syarat lanjut yang menunggu user (bagian 11): keputusan E-15, E-21, U4a, U4b (status acceptance 3), laporan GHSA
 DEV-25/DEV-42/DEV-45, E-20, dan anggaran waktu CI. **Kriteria berhenti** yang diusulkan: tiga run penutupan tidak bisa
@@ -57,13 +61,14 @@ dibuat lulus tanpa melonggarkan suite; atau user menolak cukup banyak pengecuali
 
 | # | Acceptance (`SPEC.md:546-550`) | Bukti | Status |
 | --- | --- | --- | --- |
-| 1 | E2E user terbatas: hanya DocType yang diizinkan terlihat, Link autocomplete, submit dan cancel `KT Submittable`, upload lampiran | `desk-user-limited.spec.ts` langkah a–i (termasuk tes i workspace System di run berpemulihan), `desk-user-perm.spec.ts`, `desk-attach.spec.ts`, `desk-perm-nav.spec.ts`; `TARGET=oracle` dan `TARGET=karat` di gladi resik G4 (16 tes per target) dan gerbang flake G4 (`--repeat-each=3`: oracle 33/33, Karat 33/33); skenario `desk/limited`; nol respons ≥ 500, nol error console di luar daftar izin, nol `Karat M1:` di log kedua proses (H9) | Lulus (gladi resik G4); tiga run: {{diisi S18b:stempel: tiga run}} |
-| 2 | Dua browser: perubahan dokumen di satu sisi muncul di sisi lain lewat realtime | `desk-realtime-two.spec.ts` (browser B di proses kedua port 8023, `requireSecondProcess`), uji dua proses `crates/karat-realtime/tests/two_process.rs` (R12/R13), skenario `desk/realtime` | Lulus (gladi resik G4); tiga run: {{diisi S18b:stempel: tiga run}} |
+| 1 | E2E user terbatas: hanya DocType yang diizinkan terlihat, Link autocomplete, submit dan cancel `KT Submittable`, upload lampiran | `desk-user-limited.spec.ts` langkah a–i (termasuk tes i workspace System di run berpemulihan), `desk-user-perm.spec.ts`, `desk-attach.spec.ts`, `desk-perm-nav.spec.ts`; `TARGET=oracle` dan `TARGET=karat` di gladi resik G4 (16 tes per target) dan gerbang flake G4 (`--repeat-each=3`: oracle 33/33, Karat 33/33); skenario `desk/limited`; nol respons ≥ 500, nol error console di luar daftar izin, nol `Karat M1:` di log kedua proses (H9) | Lulus (gladi resik G4 dan tiga run penutupan `20261213T062100Z`, `20261213T070415Z`, `20261213T074624Z`, 16/16 spec per target) |
+| 2 | Dua browser: perubahan dokumen di satu sisi muncul di sisi lain lewat realtime | `desk-realtime-two.spec.ts` (browser B di proses kedua port 8023, `requireSecondProcess`), uji dua proses `crates/karat-realtime/tests/two_process.rs` (R12/R13), skenario `desk/realtime` | Lulus (gladi resik G4 dan tiga run penutupan `20261213T062100Z`, `20261213T070415Z`, `20261213T074624Z`; `two_process.rs` di tahap `rust`) |
 | 3 | `docs/stubs.md` tidak lagi memuat stub dari M1 (tafsir E-15) | `stub_registry` `KARAT_STUB_GATE=M4` aturan 1–9 tegas; H5, H9, H11 (E-18); audit G12 `crates/karat-cli/tests/oracle_methods.rs` (29 method, semua terdaftar) | Lulus bersyarat (subbagian di bawah) |
 | 4 | `docs/bench.md` berisi hasil NFR-2 terhadap oracle | `docs/bench.md` bagian 5–10, `scripts/bench.sh`, data mentah `target/bench/<stamp>/`, ringkasan `docs/bench/*.tsv` | Lulus untuk kriteria dokumen; putusan per kriteria di bagian 5 |
-| 5 | Laporan Gate 2: kecepatan aktual, biaya, daftar deviasi, rekomendasi lanjut atau berhenti | Dokumen ini; diperiksa `scripts/check-m4-docs.sh` (M4-D23 b) | Draf S18a; final S18b |
+| 5 | Laporan Gate 2: kecepatan aktual, biaya, daftar deviasi, rekomendasi lanjut atau berhenti | Dokumen ini; diperiksa `scripts/check-m4-docs.sh` (M4-D23 b) | Final (commit stempel; mode final di `scripts/ci.sh rust` HEAD akhir) |
 
-DoD milestone (CLAUDE.md): acceptance lulus di CI ({{diisi S18b:stempel: tiga stempel}}); `docs/stubs.md`,
+DoD milestone (CLAUDE.md): acceptance lulus di CI (tiga run `KARAT_MILESTONE=M4 scripts/ci.sh full` berturut-turut
+untuk `ede91dd` lulus (`20261213T062100Z`, `20261213T070415Z`, `20261213T074624Z`)); `docs/stubs.md`,
 `docs/deviations.md`, dan `docs/upstream-map.md` mutakhir (pemeriksaan S18, bagian 6 dan
 [upstream-map.md](../upstream-map.md) "Pemeriksaan G13"); `CHANGELOG.md` bagian M4; tanpa `TODO` tanpa issue
 (`crates/karat-cli/tests/todo_registry.rs` hijau di tahap `rust`); laporan singkat = dokumen ini.
@@ -102,7 +107,10 @@ delegasi ("pilihkan yang terbaik"), menunggu konfirmasi user (K-G4-5). Baris yan
 Metode: jam aktif = gabungan interval [timestamp pertama, terakhir] per agen di transkrip workflow (plan bagian 11
 butir 1, bench.md 7.7); agen-jam = jumlah durasi agen; H = 5,7 jam dinding (M1). Skrip biaya dan waktu di luar repo
 (`docs/m4/handoff-s18.md` bagian "Skrip biaya dan waktu"). Titik potong sementara S18a: commit `feddd39`
-(2026-12-12T21:48:50Z). Angka sampai titik potong commit stempel: {{diisi S18b:stempel: tabel ulang sampai commit stempel, dengan ekor S18b berlabel "perkiraan ekor"}}.
+(2026-12-12T21:48:50Z). Angka sampai titik potong commit stempel: tabel di bawah. Jumlah akhir M4 sampai titik potong
+2026-12-13T08:26:31Z: 118 entri agen, 17.577 panggilan API, jam aktif 36,13 (6,34 H), agen-jam 68,98, biaya $1.644;
+baris M4 tabel 3.1, baris gelombang 5 tabel 3.2, baris S18 tabel 3.3, dan bagian 4 memakai angka akhir ini, sedangkan
+baris tahap lain (semuanya selesai sebelum `feddd39`) tidak berubah. Sesudah titik potong: "perkiraan ekor" (bagian 4).
 
 ### 3.1 Per milestone
 
@@ -112,17 +120,18 @@ butir 1, bench.md 7.7); agen-jam = jumlah durasi agen; H = 5,7 jam dinding (M1).
 | M1 | 7 Des | 3 | 19 | 5,61 | 9,77 | 1,0 | 50 | 29.432 | 10.133 | 53 | 4 (2) |
 | M2 (+ review M1) | 7–8 Des | 4 | 51 | 8,08 | 19,70 | 1,4 | 123 (+21 review M2) | 53.776 | 21.536 | 248 | 11 (10) |
 | M3 (+ review M2) | 8–11 Des (2,9 hari) | 9 | 171 | 24,17 (gabungan seluruh milestone 22,93) | 51,40 | 4,2 | 222 | 77.661 | 38.899 | 383 | 25 (19) |
-| M4 (sampai titik potong) | 11 Des 09.32 – 13 Des 04.48 WIB (±1,8 hari) | 7 | 117 | 25,50 | 57,98 | 4,47 | 354 (`2db826c..feddd39`) | 114.220 | 57.786 | 535 | 11 (4) |
+| M4 (sampai titik potong commit stempel) | 11 Des 09.32 – 13 Des 15.26 WIB (±2,1 hari) | 7 | 118 | 36,13 | 68,98 | 6,34 | 377 (`2db826c..` commit stempel) | 114.719 | 58.297 | 540 | 23 (11) |
 
 Angka M0–M3 dari [bench.md](bench.md) 3.2 dan [handoff-keputusan.md](handoff-keputusan.md) bagian 2, dihitung ulang
 dengan skrip yang sama (selisih ≤ 0,01 jam). Jam aktif M3 24,17 adalah jumlah per workflow seperti dasar laju plan
 bagian 8; workflow M3 sebagian tumpang tindih, jadi gabungan seluruh milestone 22,93. Workflow M4 berurutan, jadi
-keduanya sama. Ukuran kode dihitung di `2db826c` dan `feddd39` (produksi = baris sebelum `#[cfg(test)]` pertama di
-`src/`, termasuk harness `karat-difftest`). Uji Rust (`#[test]`/`#[tokio::test]`): 989 → 1.411. Spec Playwright:
+keduanya sama. Ukuran kode dihitung di `2db826c` dan `ede91dd` (S18a: `feddd39`) (produksi = baris sebelum
+`#[cfg(test)]` pertama di
+`src/`, termasuk harness `karat-difftest`). Uji Rust (`#[test]`/`#[tokio::test]`): 989 → 1.420. Spec Playwright:
 5 → 14.
 
-Keluaran M4: produksi +36.559 baris bersih, uji +18.887, skenario +152 (desk +38, read +40, write +60, www +14), spec
-+9. Laju: ±8,2 ribu baris produksi per H (M3 ±5,5 ribu).
+Keluaran M4: produksi +37.058 baris bersih, uji +19.398, skenario +157 (desk +38, read +43, write +62, www +14), spec
++9. Laju: ±5,8 ribu baris produksi per H (M3 ±5,5 ribu).
 
 ### 3.2 Per gelombang
 
@@ -134,7 +143,7 @@ Keluaran M4: produksi +36.559 baris bersih, uji +18.887, skenario +152 (desk +38
 | `wf_800efa49-24f` | Review G1, gelombang 2, G2 | 28 | 4,71 | 14,73 | $355 | G2 `20261212T061211Z` |
 | `wf_17e62f81-b76` | Review G2, gelombang 3, G3 | 25 | 6,56 | 14,92 | $365 | G3 `20261212T120745Z` |
 | `wf_eec14750-c71` | Review G3, gelombang 4, G4 | 17 | 6,53 | 9,88 | $202 | Gladi resik `20261212T195456Z` |
-| `wf_0636d90d-b18` | Persiapan, review G4, G4-fix, S18a (sampai titik potong) | 12 | 0,98 | 2,81 | $58 | {{diisi S18b:stempel: angka akhir gelombang 5 dan hasil tiga run}} |
+| `wf_0636d90d-b18` | Persiapan, review G4, G4-fix, S18a (sampai titik potong) | 12 | 0,98 | 2,81 | $58 | 13 entri agen, jam aktif 11,61, agen-jam 13,81; G4-fix selesai, bench resmi `s18-20261212T225000Z`, tiga run `ci.sh full` gerbang M4 lulus untuk `ede91dd` (`20261213T062100Z`, `20261213T070415Z`, `20261213T074624Z`), commit stempel |
 
 Empat workflow terputus batas pemakaian 5 jam (handoff-keputusan.md bagian 4); token percobaan pertama ikut terhitung.
 
@@ -165,7 +174,7 @@ terputus).
 | S15 | 150–500 | 35 | 0,07× | 0,84 | $21 |
 | S17 | 450–800 skrip + 0–600 Rust | 819 skrip + 516 Rust | 1,02× (skrip) | 2,16 | $31 |
 | S16 | 300–800 | 0 (uji `oracle_methods.rs` 521 baris) | 0× | 0,68 | $15 |
-| S18 | ±100 | {{diisi S18b:stempel: baris skrip S18 (ci.sh, check-m4-docs.sh) dan agen-jam S18a dan S18b}} | – | 0,23 (S18a sampai titik potong) | $7 |
+| S18 | ±100 | skrip CI dan pemeriksa +852/−117 (`check-m4-docs.sh` 560, `ci.sh` +130/−34, uji runner +149/−23, `run-tagged.sh` +13/−60); perbaikan integrasi G5 S18b +178/−6 di luar docs/ (aturan dbdiff, normalizer, uji harness, spec E2E, `commit-own-test.sh`) | – (skrip, bukan produksi Rust) | 10,51 (S18a 0,61, S18b 9,90 sampai titik potong) | $206 |
 
 Di luar tahap rencana: perencanaan 18 agen 5,70 agen-jam $173; review dan verifikasi gerbang 41 agen 7,40 agen-jam $173
 (G1 $41, G2 $46, G3 $47, G4 $38, review rencana $23); agen gerbang G1–G4 12,16 agen-jam $205 (G3 $72 dan G4 $78
@@ -174,22 +183,23 @@ terbesar: jendela, gerbang flake, lima gladi resik); perbaikan G1-fix, G2-fix, G
 
 ### 3.4 Perbandingan perkiraan dan proyeksi M5–M7
 
-| Perkiraan M4 | Angka | Realisasi (sampai titik potong) | Rasio |
+| Perkiraan M4 | Angka | Realisasi (sampai titik potong commit stempel) | Rasio |
 | --- | --- | --- | --- |
-| SPEC | 2–3 minggu | ±1,8 hari kalender, 25,50 jam aktif | – |
-| Gate 1 bagian 9 (revisi) | 2,5–3 H (14,3–17,1 jam aktif) | 4,47 H | 1,49–1,79× |
+| SPEC | 2–3 minggu | ±2,1 hari kalender, 36,13 jam aktif | – |
+| Gate 1 bagian 9 (revisi) | 2,5–3 H (14,3–17,1 jam aktif) | 6,34 H | 2,11–2,54× |
 | Laporan M3 | tidak merevisi M4 secara terpisah (plan memakai revisi Gate 1) | – | – |
-| Plan bagian 8 mentah | 4,1–5,4 H (23,4–30,8 jam); produksi ±21–27 ribu | 4,47 H; +36.559 | 0,83–1,09× waktu; 1,35–1,74× baris |
-| Plan bagian 8 terkoreksi (galat M3 1,22–1,44×) | 5,0–7,6 H (28–43 jam); produksi ±26–39 ribu; ±$1.500–2.250 | 4,47 H; +36.559; $1.410 | 0,59–0,89× waktu; 0,94–1,41× baris; 0,63–0,94× biaya |
-| Skenario dan spec | ±135–155 skenario + 9 spec | +152 skenario, +9 spec | sesuai |
+| Plan bagian 8 mentah | 4,1–5,4 H (23,4–30,8 jam); produksi ±21–27 ribu | 6,34 H; +37.058 | 1,17–1,55× waktu; 1,37–1,76× baris |
+| Plan bagian 8 terkoreksi (galat M3 1,22–1,44×) | 5,0–7,6 H (28–43 jam); produksi ±26–39 ribu; ±$1.500–2.250 | 6,34 H; +37.058; $1.644 | 0,83–1,27× waktu; 0,95–1,43× baris; 0,73–1,10× biaya |
+| Skenario dan spec | ±135–155 skenario + 9 spec | +157 skenario, +9 spec | sesuai |
 
-Rasio realisasi terhadap revisi Gate 1: M3 1,7–2,1× (4,2 H vs 2–2,5 H), M4 1,49–1,79×. Proyeksi dengan faktor
-1,5–1,8× atas revisi Gate 1 bagian 9, dan biaya ±$55 per jam aktif (M4: $1.410 / 25,50):
+Rasio realisasi terhadap revisi Gate 1: M3 1,7–2,1× (4,2 H vs 2–2,5 H), M4 2,11–2,54× (sampai titik potong sementara
+S18a 1,49–1,79×). Proyeksi dengan faktor 1,70–2,54× (gabungan rentang M3 dan M4) atas revisi Gate 1 bagian 9, dan biaya
+±$46 per jam aktif (M4: $1.644 / 36,13):
 
 | Milestone | Revisi Gate 1 | Proyeksi | Jam aktif | Biaya setara API |
 | --- | --- | --- | --- | --- |
-| M5 Kustomisasi dan kolaborasi | 3–4 H | 4,5–7,2 H | ±26–41 | ±$1.400–2.300 |
-| M6 Mandiri tanpa oracle | 5–6 H | 7,5–10,8 H | ±43–62 | ±$2.400–3.400 |
+| M5 Kustomisasi dan kolaborasi | 3–4 H | 5,1–10,1 H | ±29–58 | ±$1.300–2.600 |
+| M6 Mandiri tanpa oracle | 5–6 H | 8,5–15,2 H | ±48–87 | ±$2.200–3.900 |
 | M7 Hardening | berkelanjutan | per butir (daftar M7 di review G1–G4 dan K-G3-11) | – | – |
 
 Catatan proyeksi: M6 memuat port controller dan `after_install` inti (`new-site` tanpa oracle), yang belum punya
@@ -199,34 +209,38 @@ pembanding laju; ujung atas lebih mungkin. Waktu CI yang naik per milestone (bag
 
 Metode bench.md 7.7: `usage` dibaca sekali per `message.id` (kompaksi per `requestId`); harga setara API resmi dari
 skill `claude-api` (cache 3 Nov 2026), Claude Opus 5.5: input $4, output $20, cache read $0,20, cache write 5 menit $5
-dan 1 jam $8 per MTok; semua panggilan bermodel `claude-opus-5-5`, tanpa fast mode. Titik potong sementara
-2026-12-12T21:48:50Z (`feddd39`).
+dan 1 jam $8 per MTok; semua panggilan bermodel `claude-opus-5-5`, tanpa fast mode. Titik potong akhir
+2026-12-13T08:26:31Z (commit stempel; S18a memakai titik potong sementara 2026-12-12T21:48:50Z, `feddd39`). Harga
+dibaca ulang dari skill `claude-api` saat commit stempel (tidak berubah).
 
 | Komponen | Panggilan API | Tool call | Input | Cache write 5m | Cache write 1j | Cache read | Output | Biaya |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Workflow M4 (117 agen) | 16.645 | 17.178 | 0,03 jt | 66,63 jt | 0 | 3.805,87 jt | 13,64 jt | $1.367 |
-| Orchestrator M4 (sesi utama sejak 11 Des 02.32Z) | 200 | – | 0,00 jt | 0 | 2,06 jt | 31,32 jt | 0,34 jt | $30 |
-| Panggilan kompaksi M4 (`subagents/model-calls`) | 42 | – | 0,14 jt | 0,05 jt | 0 | 14,79 jt | 0,47 jt | $13 |
-| **Total M4 sampai titik potong** | 16.887 | | | | | | | **$1.410** |
+| Workflow M4 (118 agen) | 17.316 | 17.859 | 0,03 jt | 97,30 jt | 0,00 jt | 4.101,87 jt | 14,20 jt | $1.591 |
+| Orchestrator M4 (sesi utama sejak 11 Des 02.32Z) | 219 | – | 0,00 jt | 0,00 jt | 3,14 jt | 37,39 jt | 0,35 jt | $40 |
+| Panggilan kompaksi M4 (`subagents/model-calls`) | 42 | – | 0,14 jt | 0,05 jt | 0,00 jt | 14,79 jt | 0,47 jt | $13 |
+| **Total M4 sampai titik potong commit stempel** | 17.577 | | | | | | | **$1.644** |
 | M0–M3 (workflow, orchestrator, kompaksi, subagen lepas) | | | | | | | | $2.340 |
 
-- Per milestone: M0 $27, M1 $303, M2 $635, M3 $1.265 (workflow saja, sama dengan bench.md 3.2), M4 $1.367 (workflow)
-  ditambah $43 (orchestrator dan kompaksi). Subagen lepas: tidak ada di M4.
-- Komposisi biaya M4: cache read ±$770 (55%), cache write ±$350 (25%), output ±$289 (20%), input ±$1.
-- Angka "token subagen" orchestrator (konteks panggilan terakhir, **bukan konsumsi**): Σ per workflow M4 ±25,4 jt
-  (perencanaan 5,27, gelombang 1 2,02, gelombang 2 4,12, gelombang 3 6,56, gelombang 4 4,66, gelombang 5 sampai titik
-  potong 2,71), sedangkan token yang benar-benar diproses ±3.886 jt.
-- Waktu mesin CI M4: 11 run penuh, ±23.766 detik (±6,6 jam mesin) ditambah 6 run tahap cepat.
-- Jam review manusia: {{diisi S18b:stempel: diisi user, atau "tidak dicatat"}}.
+- Per milestone: M0 $27, M1 $303, M2 $635, M3 $1.265 (workflow saja, sama dengan bench.md 3.2), M4 $1.591 (workflow)
+  ditambah $53 (orchestrator dan kompaksi). Subagen lepas: tidak ada di M4.
+- Komposisi biaya M4: input $1 (0%), cache write $512 (31%), cache read $831 (51%), output $300 (18%).
+- Angka "token subagen" orchestrator (konteks panggilan terakhir, **bukan konsumsi**): Σ per workflow M4 ±26,6 jt
+  (perencanaan 5,27, gelombang 1 2,02, gelombang 2 4,12, gelombang 3 6,56, gelombang 4 4,66, gelombang 5 3,95),
+  sedangkan token yang benar-benar diproses ±4.270 jt.
+- Waktu mesin CI M4: 23 run penuh, ±53.758 detik (±14,9 jam mesin) ditambah 6 run tahap cepat.
+- Jam review manusia: tidak dicatat (user belum memberi angka; bisa ditambahkan saat keputusan Gate 2).
 - Tagihan langganan per akun bisa berbeda dari harga API; akun berganti dua kali pada 12 Des (handoff-keputusan.md
   bagian 4).
-- Perkiraan ekor sesudah commit stempel: {{diisi S18b:stempel: perkiraan ekor S18b berlabel "perkiraan ekor"}}.
+- Perkiraan ekor sesudah commit stempel: **perkiraan ekor**: `scripts/ci.sh rust` untuk HEAD akhir (±3–4 menit mesin),
+  pembersihan DB/`var/sites`/Redis, dan laporan akhir S18b ke orchestrator, ±0,3 agen-jam dan ±$5–10 setara API dengan
+  laju S18b; tidak dihitung di angka di atas.
 
 ## 5. Performa (NFR-2)
 
-Ringkasan [docs/bench.md](../bench.md); protokol `scripts/bench.sh` (`oha` 1.17.0 sha256 terpatok, O/K/O/K/O/K,
-topologi a, pool 8). Angka resmi S18b: stempel `s18-20261212T225000Z`, git `af7961c` (binary HEAD kode akhir; commit
-sesudahnya sampai tiga run CI hanya dokumen), sha256 binary release
+Ringkasan [docs/bench.md](../bench.md); protokol `scripts/bench.sh` (`oha` 1.17.0 sha256 terpatok, O/K/O/K/O/K, topologi
+a, pool 8). Angka resmi S18b: stempel `s18-20261212T225000Z`, git `af7961c` (perubahan kode server sesudahnya sampai
+HEAD kode akhir `ede91dd` hanya `karat-doc/src/delete.rs:delete_name`, jalur `delete_items` item `bool` yang tidak
+dilewati titik T1–T10; sisanya dokumen, aturan dbdiff, harness, uji, dan spec E2E), sha256 binary release
 `9c0a7ca3493f386552205e5d3a1df3ee5798154e226ece539e52350ce5746937`, ringkasan `docs/bench/s18-20261212T225000Z.tsv`,
 data mentah `target/bench/s18-20261212T225000Z/`. Tanpa agen lain, penjaga beban 2,5 aktif (13 penundaan), body semua
 titik identik, log Karat 0 respons 5xx.
@@ -286,7 +300,8 @@ Angka registri: 67 baris stub (D-4 57, diam 6, D-4+diam 4); 13 pengecualian biay
   (hook Flow*).
 - **Deviasi baru M4** ([deviations.md](../deviations.md)): website DEV-31 (path di luar M4-D7 D-4 permanen, merujuk
   S-WWW-12), DEV-32 (HTML website tidak di-cache); realtime DEV-33 (`doc_viewers` per proses), DEV-34 (Flow/esbuild
-  socket), DEV-41 (`get_user_info` tanpa secret); berkas DEV-35 (crate `image`), DEV-36 (PDF/ZIP), DEV-39 (`node_modules`
+  socket), DEV-41 (`get_user_info` tanpa secret); berkas DEV-35 (crate `image`), DEV-36 (PDF/ZIP), DEV-39
+  (`node_modules`
   daftar izin), DEV-42 (berkas privat hanya `file_url` persis, keamanan), DEV-44 (rollback unggahan); aksi massal DEV-37
   (Error Log gaya Karat); pipeline DEV-40 (transaksi oracle yang bocor tidak ditiru); boot DEV-43 (ambang kedalaman
   Custom Icon); query DEV-45 (masker menurut kolom sumber untuk alias, keamanan, K-G4-1). Diperluas: DEV-13, DEV-29,
@@ -295,14 +310,22 @@ Angka registri: 67 baris stub (D-4 57, diam 6, D-4+diam 4); 13 pengecualian biay
   E-17 (FR-DESK-6 Sidebar/Custom Sidebar/Dock), E-18 (tafsir syarat 4 E-15), E-19 (himpunan FR-API-8), E-21 (jangkar
   permanen), semuanya usulan menunggu Gate 2 (U2); E-20 (NFR-2) usulan menunggu Gate 2 (K-G4-3). Catatan E-15: kelas
   guard di kolom "Kelas" `docs/stubs.md`, tabel ADR 0003 hanya merujuk (R14).
-- **5xx tiruan oracle (E-18)**: 534 langkah di 143 skenario, daftar per skenario dan nomor langkah di
-  [handoff-wave4.md](handoff-wave4.md) bagian 6, identik di lima gladi resik G4. Suite `desk/`: 33 langkah tiruan di 7
+- **5xx tiruan oracle (E-18)**: 545 langkah di 145 skenario di tiga run penutupan (534/143 gladi resik G4, daftar per
+  skenario dan nomor langkah di [handoff-wave4.md](handoff-wave4.md) bagian 6, ditambah 11 langkah G4-fix di
+  `read/file/run_doc_method_file` #8–#15 dan `read/file/run_doc_method_file_admin` #1–#3). Suite `desk/`: 33 langkah
+  tiruan di 7
   dari 55 skenario (warisan M1–M3: `desk/route_history` 11, `desk/savedocs_shadow_keys` 7, `desk/savedocs_errors` 4,
   `desk/savedocs_link_types` 4, `desk/savedocs_numbers` 4, `desk/savedocs_db_errors` 2, `desk/savedocs_datetime_types`
   1); langkah 5xx asal M4 dipindah ke `read/desk_5xx`. 501 Karat 9, semuanya skenario berlabel M5 di luar gerbang
   (`read/filter_shape/between_non_ascii`, `read/perm/if_owner_shared`, `read/perm/website_shared`,
   `write/guard/review_global_search_child`, `write/naming/review_dnr_sanitize_column_upper`,
-  `write/www/login_footer_topbar#1`); 5xx khusus Karat 0. Konfirmasi dari tiga run penutupan: {{diisi S18b:stempel: daftar 5xx tiga run penutupan sama atau berbeda}}.
+  `write/www/login_footer_topbar#1`); 5xx khusus Karat 0. Konfirmasi dari tiga run penutupan: ketiga run
+  (`20261213T062100Z`, `20261213T070415Z`, `20261213T074624Z`) mencatat `difftest:5xx` `501=9 khusus-karat=0
+  tiruan-oracle=545`; daftar per langkah identik di ketiganya (dibanding run S18b sebelum `ede91dd` hanya nomor langkah
+  `write/bulk/delete_items_edge` #18/#20 menjadi #17/#19 karena langkah item `bool` dipindah): 545 langkah tiruan di
+  145 skenario, yaitu daftar G4 534/143 ditambah 11 langkah G4-fix (`read/file/run_doc_method_file` #8–#15 dan
+  `read/file/run_doc_method_file_admin` #1–#3: AttributeError, NotImplementedError, dan TypeError builtin seperti
+  oracle); suite `desk/` tetap 33 langkah di 7 dari 55 skenario.
 - **Bug upstream yang ditiru**: entri keamanan A-6 review G3 dipindah menjadi DEV-45 (K-G4-1, G4-fix).
 
 ## 7. Mutu
@@ -317,7 +340,15 @@ Angka registri: 67 baris stub (D-4 57, diam 6, D-4+diam 4); 13 pengecualian biay
 | G4 | 41 (35) | 22 | 22 CONFIRMED | 4 major (A-1 "Optimize" File 501, B-1/B-2 pemindai PDF, D-1 jalur DEV-45), 18 minor | 16 M4, 6 M7 | 6 → review pembuka M5 |
 
 Tidak ada temuan blocker di keempat gerbang; temuan M4 diperbaiki agen `G<n>-fix` paralel (status per temuan di
-`docs/m4/review-g1..g4.md` bagian "Status perbaikan"; G4-fix ([handoff-g4fix.md](handoff-g4fix.md), [review-g4.md](review-g4.md) bagian 5): keempat temuan major diperbaiki, yaitu A-1 (`File.optimize_file` di-port, `b750766`, `2a2392c`), B-1 dan B-2 (pemindai PDF fail-closed dan linear, `feddd39`), D-1 (jalur DEV-45 lewat satu titik `exec.rs:mask`, `f55e7d7`); C-1 (`forbid` realtime sejak ack CONNECT, `ba628e5`), A-2 (S-WWW-12 per bagian), D-2, D-3, dan D-7 diperbaiki; D-8 sebagian (data mimetypes di `THIRD_PARTY_NOTICES.md`, kebijakan notice lewat draf ADR 0006); C-2 dan C-5 bersama S18a (`c1165e2`, `b08492a`); D-4, D-5, D-6, D-9 oleh S18 (anotasi D-4 plan 5.3 dan `realtime.md` oleh G5 `af7961c`); B-3..B-6, C-3, C-4 tetap M7. Skenario baru/berubah G4-fix diverifikasi di jendela S18b `S18-final` (bagian 13): self-check oracle berpemulihan `write/file/optimize_file` `--repeat 2` 2/2, oracle vs Karat berpemulihan 11 skenario 11/11 lulus (87 PASS, 10 DEV-45).)
+`docs/m4/review-g1..g4.md` bagian "Status perbaikan"; G4-fix ([handoff-g4fix.md](handoff-g4fix.md),
+[review-g4.md](review-g4.md) bagian 5): keempat temuan major diperbaiki, yaitu A-1 (`File.optimize_file` di-port,
+`b750766`, `2a2392c`), B-1 dan B-2 (pemindai PDF fail-closed dan linear, `feddd39`), D-1 (jalur DEV-45 lewat satu titik
+`exec.rs:mask`, `f55e7d7`); C-1 (`forbid` realtime sejak ack CONNECT, `ba628e5`), A-2 (S-WWW-12 per bagian), D-2, D-3,
+dan D-7 diperbaiki; D-8 sebagian (data mimetypes di `THIRD_PARTY_NOTICES.md`, kebijakan notice lewat draf ADR 0006);
+C-2 dan C-5 bersama S18a (`c1165e2`, `b08492a`); D-4, D-5, D-6, D-9 oleh S18 (anotasi D-4 plan 5.3 dan `realtime.md`
+oleh G5 `af7961c`); B-3..B-6, C-3, C-4 tetap M7. Skenario baru/berubah G4-fix diverifikasi di jendela S18b `S18-final`
+(bagian 13): self-check oracle berpemulihan `write/file/optimize_file` `--repeat 2` 2/2, oracle vs Karat berpemulihan
+11 skenario 11/11 lulus (87 PASS, 10 DEV-45).)
 Jumlah temuan per gerbang 26/21/20/22 tidak turun (M3 L1 13/11/11/13), karena setiap gerbang meninjau kode gelombang
 baru, bukan kode yang sama; aturan berhenti berbasis cakupan (satu putaran per lensa) membatasi biaya review menjadi
 ±$38–47 per gerbang. Temuan berulang: pemindai PDF (G2 C-3, G3 B-4, G4 B-1/B-2) dan port BeautifulSoup (G3 C-1, G4
@@ -328,7 +359,9 @@ skenario `review_*`, 10 butir M7 (M4-D16).
 
 ### 7.2 Run CI gagal per penyebab
 
-11 run penuh di M4, 4 lulus (G1, G2, G3, gladi resik G4 run 5). Tujuh yang gagal:
+23 run penuh di M4, 11 lulus (G1, G2, G3, gladi resik G4 run 5, S18b `20261213T001124Z` untuk `4815cf3`,
+`20261213T014134Z` dan `20261213T022340Z` untuk `ec8d148`, `20261213T044452Z` untuk `2942af9`, dan tiga run penutupan
+untuk `ede91dd`). 12 yang gagal:
 
 | Run | Tahap | Penyebab | Perbaikan |
 | --- | --- | --- | --- |
@@ -339,16 +372,27 @@ skenario `review_*`, 10 butir M7 (M4-D16).
 | `20261212T173313Z` (G4 run 2) | difftest | Nama hash Activity Log seluruhnya angka di dbdiff penuh | G4 `1682332` |
 | `20261212T182029Z` (G4 run 3) | difftest | Nama File seluruhnya angka di `?fid=` teks | G4 `4fd162c` |
 | `20261212T190627Z` (G4 run 4) | difftest | Urutan rencana MariaDB tanpa `ORDER BY` (`read/bench/points`) | G4 `65affbf` (`isolation: reset`) |
+| `20261212T232153Z` (S18b, `3d46a81`) | difftest | dbdiff penuh segmen sesudah `write/file/optimize_file` (reset, baru G4-fix): `content_hash`/`file_size` File hasil optimasi di `tabDeleted Document` berbeda (DEV-35, PIL vs crate `image`); celah aturan dbdiff, bukan perilaku baru | G5 `4815cf3` (aturan dbdiff sempit, deviation DEV-35) |
+| `20261213T005408Z` (S18b, `4815cf3`) | e2e-oracle, difftest | (a) race spec `desk-realtime-two` langkah a: insert sebelum muatan list pertama selesai (oracle dingin, paralel dengan `rust`); (b) `write/bulk/delete_items_edge` langkah item `true`: oracle menghapus 7 dokumen KT Simple sisa skenario lain (satu dengan Deleted Document) karena `True` dikirim pymysql sebagai `1` dan MariaDB menyamakan nama hash berawalan `1` + huruf dengan `1`; Karat mengikat `'true'` (beda perilaku, muncul hanya bila nama seperti itu ada) | (a) G5 `ec8d148`; (b) G5 `ede91dd` (sesudah terulang di `20261213T052655Z`) |
+| `20261213T030527Z` (S18b, `ec8d148`, sesudah dua run lulus) | difftest | Nama baris child Report seluruhnya huruf di JSON `data` Deleted Document (`write/report/save_report_admin` langkah 6, dbdiff, dbdiff penuh): `jlipdgsejv` vs `jlkutbqsjt`, dibuat langkah sebelumnya sehingga tanpa bukti jendela (batas K29 yang sudah tercatat) | G5 `52bd9db` (bukti struktur baris child di JSON tertanam) |
+| `20261213T035846Z` (S18b, `52bd9db`) | rust | Race antar-tes `crates/karat-desk/tests/boot_db.rs` `home_page_page_dan_desktop`: cache bootinfo Redis per user dipakai bersama tes paralel di biner yang sama (difftest dan kedua E2E lulus di run ini) | G5 `2942af9` (tes boot ber-`sessions_get` berurutan) |
+| `20261213T052655Z` (S18b, `2942af9`) | difftest | Sama dengan run `20261213T005408Z` (b): item `true` `delete_items` menghapus 17 baris KT Simple bernama `1…` di oracle | G5 `ede91dd` (`karat-doc/src/delete.rs:delete_name`: `bool` diikat sebagai angka; langkah dipindah ke skenario reset `write/bulk/delete_items_bool_name` dengan dokumen `1-…` yang cocok) |
 
-Semua kegagalan adalah nondeterminisme lingkungan/harness atau bug runner, bukan perilaku Karat; tidak ada skenario
-yang dilewati atau dilonggarkan (perbaikan dengan bukti struktural setara K29).
+Semua kegagalan adalah nondeterminisme lingkungan/harness, celah aturan harness, atau bug runner, bukan perilaku Karat;
+tidak ada skenario yang dilewati atau dilonggarkan (perbaikan dengan bukti struktural setara K29; aturan dbdiff S18b
+hanya untuk baris File hasil optimasi yang sudah tercatat DEV-35).
 
 ### 7.3 Nondeterminisme yang ditemukan
 
 Nama hash acak yang kebetulan seluruhnya angka (File ±0,9% per berkas, nama ber-awalan waktu ±8,9e-6), urutan rencana
 optimizer MariaDB untuk query tanpa `ORDER BY`, galat transport loopback socket.io oracle saat CONNECT, flake login
 paralel Playwright di oracle (dikunci `flock`), dan sesi oracle yang tertinggal dari skenario Guest yang login (E-1
-review G3). Batas yang tersisa dicatat di handoff-wave4.md bagian 8 butir 6.
+review G3). S18b menambah empat: race list view Desk (`list_view.js` mengirim `doctype_subscribe` sebelum muatan list
+pertama selesai, sehingga baris dari `list_update` bisa tertimpa jawaban muatan pertama; spec kini menunggu muatan
+pertama), nama baris child seluruhnya huruf di JSON Deleted Document (kini dikenali lewat bukti struktur baris child,
+`docs/difftest.md` aturan normalizer butir 8), race antar-tes cache bootinfo di uji integrasi `boot_db.rs`, dan hasil
+`delete_items` item `true` yang bergantung pada baris global (`True` = `1` di MariaDB; kini ditiru dan diuji di
+skenario reset) Batas yang tersisa dicatat di handoff-wave4.md bagian 8 butir 6.
 
 ## 8. Waktu CI
 
@@ -371,7 +415,17 @@ sudah dipakai. **Diterima untuk penutupan M4 tanpa memotong suite (K-G4-2).** Us
    skenario `reset`) dan pembagian sisi Karat oracle vs Karat ke dua proses/DB. Perkiraan hemat ±5–8 menit; butuh ADR
    karena menyentuh harness bersama dan jendela oracle.
 
-Tiga run penutupan S18b memakai suite penuh yang sama: {{diisi S18b:stempel: durasi tiga run per tahap}}.
+Tiga run penutupan S18b memakai suite penuh yang sama (tanpa skenario yang dilewati, K-G4-2):
+
+| Run | oracle | rust | e2e-oracle | audit | difftest (self-check + oracle vs Karat) | e2e-karat | Total |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| S18b A `20261213T062100Z` (M4, `ede91dd`) | 8 | 214 | paralel | 3 | 2.322 (1016 + 1.257) | paralel (dinding 2.364) | **2.589 (43,1 menit)** |
+| S18b B `20261213T070415Z` (M4, `ede91dd`) | 8 | 180 | paralel | 3 | 2.280 (971 + 1.260) | paralel (dinding 2.318) | **2.509 (41,8 menit)** |
+| S18b C `20261213T074624Z` (M4, `ede91dd`) | 8 | 180 | paralel | 2 | 2.126 (947 + 1.129) | paralel (dinding 2.163) | **2.353 (39,2 menit)** |
+
+Rata-rata 41,4 menit, sejalan dengan gladi resik G4 (41,5 menit); kenaikan tipis berasal dari 4 skenario baru G4-fix
+(`write/file/optimize_file` reset menambah satu segmen dbdiff penuh) dan beban host. Sembilan run S18b sebelumnya (lima
+gagal, empat lulus untuk HEAD sebelum perbaikan G5) ada di bagian 7.2.
 
 ## 9. Beda dari SPEC
 
@@ -391,7 +445,8 @@ Tiga run penutupan S18b memakai suite penuh yang sama: {{diisi S18b:stempel: dur
   `/me` (M4) menautkan `/update-password` (M5) dan `/third_party_apps` (M7) yang sementara menjawab D-4. Ini menyimpang
   dari tabel ID stub ORCH (S-WWW-12 seluruhnya permanen); bila ORCH/user tetap ingin permanen, U3 diperluas (bagian 11).
 - **NFR-2**: pembanding oracle apa adanya (U7); Karat build release, pool 8 (K18).
-- **Widget workspace (K-a)** masuk M4 walaupun SPEC tidak menyebutnya, karena workspace user biasa memuatnya (FR-DESK-2).
+- **Widget workspace (K-a)** masuk M4 walaupun SPEC tidak menyebutnya, karena workspace user biasa memuatnya
+  (FR-DESK-2).
 
 ## 10. Risiko dan batas yang diketahui
 
@@ -404,8 +459,15 @@ Tiga run penutupan S18b memakai suite penuh yang sama: {{diisi S18b:stempel: dur
 - **My Settings / `active_sessions`** (K-G2-8): child table virtual tidak di-port; spec tidak membukanya (S-DOC-16).
 - **K-b editor navigasi** tetap S-HTTP-02 (M6); `doc_viewers` per proses (DEV-33).
 - **Batas harness** (handoff-wave4.md bagian 8 butir 6): galat transport socket.io oracle di luar CONNECT tidak terlihat
-  klien; dua nama hash seluruhnya angka di posisi sama tetap literal; `read/bench/points` dan `read/bench/points_limited`
+  klien; dua nama hash seluruhnya angka di posisi sama tetap literal; `read/bench/points` dan
+  `read/bench/points_limited`
   TIDAK-DIJALANKAN di oracle hidup tanpa pemulihan.
+- **Perilaku upstream yang ditiru dan berisiko** (G5 `ede91dd`): `delete_items` dengan item `true` (`bool` = `int`,
+  pymysql `True` -> `1`) membuat MariaDB menyamakan kolom teks `name` dengan angka 1, sehingga dokumen pertama
+  yang cocok dicek izinnya dan mendapat Deleted Document, lalu **semua** baris yang namanya bernilai 1 (nama hash
+  berawalan `1` + huruf, nama `1-…`) terhapus tanpa cek izin dan tanpa Deleted Document
+  (`frappe/model/delete_doc.py:delete_from_table`). Karat meniru (bukan DEV); kandidat laporan upstream dan pilihan
+  fail-safe (perlu nomor DEV) ada di bagian 11.
 - **Ketidakstabilan baseline oracle dan T1 c = 1** (governor CPU, beban host); T6 peka fsync disk root yang dipakai
   layanan produksi.
 - **Disk root** ±11–12 GB bersama layanan produksi; build release hanya di `/mnt`.
@@ -424,7 +486,7 @@ Tiga run penutupan S18b memakai suite penuh yang sama: {{diisi S18b:stempel: dur
 | U4b | 10 pengecualian biaya bernama usulan M4 (bagian 6), sehingga total 13 dengan asal M3 | Menunggu Gate 2; yang ditolak di-port |
 | U6 | Risiko realtime diterima | Menunggu konfirmasi |
 | K-G2-8 | `active_sessions`/My Settings tidak di-port | Butir keputusan: port di M5 atau tetap batas diketahui |
-| GHSA | Laporan ke upstream untuk DEV-25 (`update_child_table`), DEV-42 (berkas privat lewat varian huruf `file_url`), DEV-45 (nilai ber-mask lewat alias; jalur paling langsung `frappe.client.get_value` v1 dan v2 dengan `fieldname=["masked_note as m"]`, satu dokumen per panggilan lewat `filters`; juga `get_list`, `/api/resource`, `/api/v2/document`, `reportview.get`/`get_list`/`export_query` termasuk baris total, `get_group_by_count`, dan agregat `{"MAX": field}`). B-1/B-2 review G4 (pemindai PDF) adalah bug Karat, bukan kandidat GHSA (handoff-g4fix.md "Registri") | Menunggu user (K-G3-12, K-G4-1) |
+| GHSA | Laporan ke upstream untuk DEV-25 (`update_child_table`), DEV-42 (berkas privat lewat varian huruf `file_url`), DEV-45 (nilai ber-mask lewat alias; jalur paling langsung `frappe.client.get_value` v1 dan v2 dengan `fieldname=["masked_note as m"]`, satu dokumen per panggilan lewat `filters`; juga `get_list`, `/api/resource`, `/api/v2/document`, `reportview.get`/`get_list`/`export_query` termasuk baris total, `get_group_by_count`, dan agregat `{"MAX": field}`). B-1/B-2 review G4 (pemindai PDF) adalah bug Karat, bukan kandidat GHSA (handoff-g4fix.md "Registri"). Kandidat baru S18b (ditiru Karat, belum ber-DEV): `delete_items` item `true` menghapus semua baris yang namanya bernilai 1 di MariaDB tanpa cek izin selain dokumen pertama (`frappe/model/delete_doc.py:delete_from_table`, G5 `ede91dd`); pilihan fail-safe butuh nomor DEV (DEV-46) | Menunggu user (K-G3-12, K-G4-1) |
 | Waktu CI | 41,5 menit > anggaran 35 menit | Diterima untuk M4 (K-G4-2); pilihan anggaran baru atau optimasi M5 (bagian 8) |
 | Review G4 A-2 | Perluasan U3 bila semua TemplatePage ingin permanen | Keputusan ORCH/user; G4-fix memperbaiki jangkar sesuai riset |
 | Review G4 D-8 | Kebijakan notice untuk port kode non-Frappe (bs4, CPython, pypdf) di `THIRD_PARTY_NOTICES.md` | Keputusan ORCH |
@@ -442,18 +504,33 @@ Penghapusan berikut ditolak izin sesi agen; agen tidak mencari jalan pintas (K-G
 - scratch tahap di `/tmp/claude-1001/s/655688306844/scratchpad/`: `m4-s16`, `m4-b12`, `m4-review-g3`, `m4-g3fixh`,
   `m4-orch` (termasuk repo uji `cot*`), `m4-g3fix`, `m4-gate4`, `m4-g4rc`, `m4-s18/mut` (salinan skrip uji mutasi
   S18a), dan sisa tahap gelombang 5
-  ({{diisi S18b:stempel: daftar akhir scratch gelombang 5 yang tidak bisa dihapus}});
+  `m4-s18b` (skrip, log, pesan commit, salinan dokumen; salinan binary dan artefak Playwright sudah dihapus bila izin
+  mengizinkan, lihat laporan akhir S18b), `m4-g4fix`, `m4-review-g4`, `m4-s18`);
 - target release `/mnt/01DBBA1D2B3C1F60/karat-release` **disimpan** sampai Gate 2 diputuskan (plan 3.2 S18).
 
 ## 13. Stempel penutupan
 
 Diisi S18b (M4-D23 c):
 
-- HEAD kode akhir (`rev_ci`): {{diisi S18b:stempel: hash}}
+- HEAD kode akhir (`rev_ci`): `ede91dd`
 - Tiga run `KARAT_MILESTONE=M4 scripts/ci.sh full` berturut-turut (baris `gerbang` dan tahap di
-  `target/ci/history.tsv`): {{diisi S18b:stempel: tiga stempel dan hasil}}
-- Bench resmi: {{diisi S18b:stempel: stempel s18-<stamp> dan sha256 binary}}
-- Commit stempel: {{diisi S18b:stempel: hash commit stempel}}; `git diff --name-only <rev_ci>..HEAD` (hanya `docs/`,
-  `CHANGELOG.md`, `CLAUDE.md`): {{diisi S18b:stempel: daftar path}}
-- `scripts/ci.sh rust` untuk HEAD akhir (termasuk `scripts/check-m4-docs.sh` mode final): {{diisi S18b:stempel: stempel}}
-- Titik potong biaya: stempel UTC commit stempel {{diisi S18b:stempel: waktu UTC}}
+  `target/ci/history.tsv`): `20261213T062100Z` LULUS (gerbang `M4 oracle rust e2e-oracle audit difftest e2e-karat`,
+  2.589 dtk, `difftest:5xx` `501=9 khusus-karat=0 tiruan-oracle=545`, `d4-log` `tegas 9 baris`, `e2e-karat:h9` `tegas 0
+  isu`); `20261213T070415Z` LULUS (gerbang `M4 oracle rust e2e-oracle audit difftest e2e-karat`, 2.509 dtk,
+  `difftest:5xx` `501=9 khusus-karat=0 tiruan-oracle=545`, `d4-log` `tegas 9 baris`, `e2e-karat:h9` `tegas 0 isu`);
+  `20261213T074624Z` LULUS (gerbang `M4 oracle rust e2e-oracle audit difftest e2e-karat`, 2.353 dtk, `difftest:5xx`
+  `501=9 khusus-karat=0 tiruan-oracle=545`, `d4-log` `tegas 9 baris`, `e2e-karat:h9` `tegas 0 isu`)
+- Bench resmi: `s18-20261212T225000Z`, git `af7961c`, sha256 binary release
+  `9c0a7ca3493f386552205e5d3a1df3ee5798154e226ece539e52350ce5746937`; perubahan kode server sesudahnya sampai `ede91dd`
+  hanya `karat-doc/src/delete.rs:delete_name` (`ede91dd`, jalur `delete_items` item `bool`, tidak dilewati titik
+  T1–T10); sisanya dokumen, aturan dbdiff, harness, uji, dan spec E2E
+- Commit stempel: commit yang memuat baris ini (judul berawalan `M4-D23 c` dan bertag `(S18)`; hash sebuah commit tidak
+  bisa dimuat di dalam commit itu sendiri, jadi dicatat di laporan akhir S18b ke orchestrator dan `git log -1 --
+  docs/m4/report.md`); `git diff --name-only <rev_ci>..HEAD` (hanya `docs/`, `CHANGELOG.md`, `CLAUDE.md`):
+  `CHANGELOG.md`, `CLAUDE.md`, `docs/adr/0003-stub-m1-melewati-m4.md`, `docs/bench.md`, `docs/m4/handoff-keputusan.md`,
+  `docs/m4/handoff-s18.md`, `docs/m4/report.md`, `docs/spec-errata.md`, `docs/upstream-map.md`
+- `scripts/ci.sh rust` untuk HEAD akhir (termasuk `scripts/check-m4-docs.sh` mode final): dijalankan sesudah commit
+  stempel (M4-D23 c); stempel dan hasilnya ada di `target/ci/history.tsv` (baris `rust` dan `rust:m4-docs` untuk hash
+  commit stempel) dan di laporan akhir S18b ke orchestrator, karena tidak bisa dimuat di commit yang diperiksanya
+- Titik potong biaya: stempel UTC commit stempel 2026-12-13T08:26:31Z (tanggal author dan committer commit stempel
+  di-set ke titik potong saat angka dihitung; kerja sesudahnya, termasuk menulis commit itu, masuk perkiraan ekor)

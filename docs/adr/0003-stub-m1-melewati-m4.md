@@ -34,7 +34,9 @@ menyatakan acceptance 3 **lulus bersyarat** (K-G4-5; `docs/m4/report.md` bagian 
 - **Syarat (4)** (tafsir E-18): gladi resik G4 `KARAT_MILESTONE=M4 scripts/ci.sh full` lulus (`20261212T195456Z`):
   501 Karat 9 (semuanya skenario M5 di luar gerbang), 5xx khusus Karat 0, nol baris `Karat M1:` di skenario bergerbang
   (H5) dan di kedua log E2E (H9); 5xx tiruan oracle 534 langkah di 143 skenario (`docs/m4/handoff-wave4.md` bagian 6).
-  Tiga run penutupan: {{diisi S18b:stempel: tiga stempel run ci.sh full untuk HEAD kode akhir}}.
+  Tiga run penutupan untuk `ede91dd`: `20261213T062100Z`, `20261213T070415Z`, `20261213T074624Z`, semuanya lulus dengan
+  501 Karat 9 (M5 di luar gerbang), 5xx khusus Karat 0, 5xx tiruan oracle 545 langkah di 145 skenario (534/143 G4
+  ditambah 11 langkah `read/file/run_doc_method_file` dan `_admin` dari G4-fix), H5 dan H9 tegas.
 - **U4a**: S-WWW-04 (top bar) dihapus G3 (K-W3-5) dan footer/web block S-WWW-02 di-port S14; sisa S-WWW-02 (pemilih
   bahasa M7 `SPEC.md:80`, Web Template kustom dan sidebar portal `Permanen (SPEC.md:74)`) berjangkar. Keduanya tidak
   menjadi pengecualian.
