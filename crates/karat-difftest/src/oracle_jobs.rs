@@ -9,7 +9,11 @@
 //! [`DOCKER_TIMEOUT`]. Pembaca antrean hanya memakai perintah baca (`SCAN`, `TYPE`, `LLEN`, `ZCARD`).
 //! [`flush_oracle_cache`] (`FLUSHALL` `redis-cache`, sama dengan `scripts/harness.sh: restore_oracle`) hanya dipanggil
 //! runner bila pemulihan oracle diizinkan (`DIFFTEST_RESET=all`, diset `scripts/difftest.sh` saat
-//! `DIFFTEST_RESTORE=all`).
+//! `DIFFTEST_RESTORE=all`) dan, sejak M5 (M5-D18 h butir 1), hanya di dalam jendela oracle.
+//!
+//! Oracle efemeral (OE, `scripts/oracle-sandbox.sh`, M5-D18 h butir 2): satu Redis sementara milik tahap di
+//! `127.0.0.1:198NN` untuk cache dan antrean, diakses lewat TCP ([`pending_jobs_tcp`] `EVAL_RO`, [`flush_oe_cache`]
+//! semua kunci selain `rq:*`), tanpa `docker compose`.
 
 use std::time::{Duration, Instant};
 
@@ -75,13 +79,157 @@ where
 }
 
 /// `FLUSHALL` di `redis-cache` oracle: sesi, `user_settings`, cache dokumen/meta, dan `ClientCache` worker (lewat
-/// `CLIENT TRACKING`) ikut kosong (suite.md 2.3 opsi C). **Memutus semua sesi oracle**: hanya di jendela pemulihan.
+/// `CLIENT TRACKING`) ikut kosong (suite.md 2.3 opsi C). **Memutus semua sesi oracle**: hanya di jendela pemulihan;
+/// di luar jendela ditolak tanpa menjalankan apa pun (M5-D18 h butir 1).
 pub async fn flush_oracle_cache(project: &str) -> Result<(), String> {
+    if !crate::fsrestore::inside_oracle_window() {
+        return Err(format!(
+            "TIDAK-DIJALANKAN: FLUSHALL redis-cache proyek `{project}` di luar jendela oracle (M5-D18 h)"
+        ));
+    }
     let out = docker_exec(project, "redis-cache", "redis-cli FLUSHALL").await?;
     if out.trim() == "OK" {
         Ok(())
     } else {
         Err(format!("FLUSHALL redis-cache oracle: {:?}", out.trim()))
+    }
+}
+
+/// Rentang port Redis OE (M5-D6: tahap `198NN`, gerbang `1989N`, reviewer `1987L`).
+pub const OE_REDIS_PORTS: std::ops::RangeInclusive<u16> = 19800..=19899;
+
+/// Alamat Redis OE dari `DIFFTEST_ORACLE_REDIS` (`127.0.0.1:198NN` atau `localhost:198NN`, opsional berawalan
+/// `redis://`): host lokal dan port di [`OE_REDIS_PORTS`], supaya Redis oracle hidup, Redis Karat 6320, dan Redis
+/// layanan lain (6379, 6380, 11000, 13000) tidak pernah menjadi sasaran flush.
+pub fn oe_redis_addr(value: &str) -> Result<String, String> {
+    let v = value.trim();
+    let v = v
+        .strip_prefix("redis://")
+        .unwrap_or(v)
+        .trim_end_matches('/');
+    let (host, port) = v
+        .rsplit_once(':')
+        .ok_or_else(|| format!("DIFFTEST_ORACLE_REDIS `{value}`: format host:port"))?;
+    let port: u16 = port
+        .parse()
+        .map_err(|_| format!("DIFFTEST_ORACLE_REDIS `{value}`: port bukan angka"))?;
+    if !matches!(host, "127.0.0.1" | "localhost") {
+        return Err(format!(
+            "DIFFTEST_ORACLE_REDIS `{value}`: hanya 127.0.0.1 (Redis OE milik tahap, M5-D18)"
+        ));
+    }
+    if !OE_REDIS_PORTS.contains(&port) {
+        return Err(format!(
+            "DIFFTEST_ORACLE_REDIS `{value}`: port di luar {}-{} (Redis OE M5-D6; Redis oracle hidup dan Karat ditolak)",
+            OE_REDIS_PORTS.start(),
+            OE_REDIS_PORTS.end()
+        ));
+    }
+    Ok(format!("127.0.0.1:{port}"))
+}
+
+/// Lua baca saja: jumlah `LLEN` list `rq:queue:*` dan `ZCARD` zset `rq:wip:*` (isi [`JOBS_SCRIPT`] dalam satu
+/// `EVAL_RO`; Redis 7 menolak perintah tulis di skrip `EVAL_RO`).
+pub const JOBS_LUA: &str = "local n=0 for _,p in ipairs({{'rq:queue:*','list','LLEN'},{'rq:wip:*','zset','ZCARD'}}) do local c='0' repeat local r=redis.call('SCAN',c,'MATCH',p[1],'COUNT',1000) c=r[1] for _,k in ipairs(r[2]) do if redis.call('TYPE',k)['ok']==p[2] then n=n+redis.call(p[3],k) end end until c=='0' end return n";
+
+/// Jumlah job tertunda di Redis OE lewat TCP (`EVAL_RO` [`JOBS_LUA`]); `addr` dari [`oe_redis_addr`].
+pub async fn pending_jobs_tcp(addr: &str) -> Result<u64, String> {
+    let mut c = resp::Conn::connect(addr).await?;
+    let n = c.int(&["EVAL_RO", JOBS_LUA, "0"]).await?;
+    u64::try_from(n).map_err(|_| format!("redis {addr}: jumlah job negatif {n}"))
+}
+
+/// Lua: hapus semua kunci selain antrean RQ (`rq:*`), setara `FLUSHALL` `redis-cache` oracle hidup ketika cache dan
+/// antrean OE berbagi satu Redis. Mengembalikan jumlah kunci dihapus.
+const OE_FLUSH_LUA: &str = "local n=0 local c='0' repeat local r=redis.call('SCAN',c,'COUNT',1000) c=r[1] for _,k in ipairs(r[2]) do if string.sub(k,1,3)~='rq:' then redis.call('UNLINK',k) n=n+1 end end until c=='0' return n";
+
+/// Kosongkan cache OE ([`OE_FLUSH_LUA`]) lewat TCP; `addr` divalidasi ulang dengan [`oe_redis_addr`].
+pub async fn flush_oe_cache(addr: &str) -> Result<i64, String> {
+    let addr = oe_redis_addr(addr)?;
+    let mut c = resp::Conn::connect(&addr).await?;
+    c.int(&["EVAL", OE_FLUSH_LUA, "0"]).await
+}
+
+/// Klien RESP2 minimal (pola `dbdiff.rs` modul `resp`, tanpa dependency Redis baru; hanya fitur tokio `net`).
+mod resp {
+    use std::io::ErrorKind::WouldBlock;
+    use std::time::Duration;
+    use tokio::net::TcpStream;
+
+    const TIMEOUT: Duration = Duration::from_secs(10);
+
+    pub struct Conn {
+        s: TcpStream,
+        buf: Vec<u8>,
+    }
+
+    impl Conn {
+        pub async fn connect(addr: &str) -> Result<Self, String> {
+            let s = tokio::time::timeout(TIMEOUT, TcpStream::connect(addr))
+                .await
+                .map_err(|_| format!("redis {addr}: batas waktu koneksi"))?
+                .map_err(|e| format!("redis {addr}: {e}"))?;
+            Ok(Self { s, buf: Vec::new() })
+        }
+
+        /// Kirim perintah, harapkan balasan integer.
+        pub async fn int(&mut self, args: &[&str]) -> Result<i64, String> {
+            let mut out = format!("*{}\r\n", args.len()).into_bytes();
+            for a in args {
+                out.extend_from_slice(format!("${}\r\n", a.len()).as_bytes());
+                out.extend_from_slice(a.as_bytes());
+                out.extend_from_slice(b"\r\n");
+            }
+            tokio::time::timeout(TIMEOUT, self.write_all(&out))
+                .await
+                .map_err(|_| "redis: batas waktu kirim".to_owned())??;
+            let line = tokio::time::timeout(TIMEOUT, self.line())
+                .await
+                .map_err(|_| "redis: batas waktu balasan".to_owned())??;
+            super::parse_int_reply(&line)
+        }
+
+        async fn write_all(&mut self, mut data: &[u8]) -> Result<(), String> {
+            while !data.is_empty() {
+                self.s.writable().await.map_err(|e| format!("redis: {e}"))?;
+                match self.s.try_write(data) {
+                    Ok(n) => data = &data[n..],
+                    Err(e) if e.kind() == WouldBlock => {}
+                    Err(e) => return Err(format!("redis: {e}")),
+                }
+            }
+            Ok(())
+        }
+
+        async fn line(&mut self) -> Result<String, String> {
+            loop {
+                if let Some(i) = self.buf.windows(2).position(|w| w == b"\r\n") {
+                    let l = String::from_utf8_lossy(&self.buf[..i]).into_owned();
+                    self.buf.drain(..i + 2);
+                    return Ok(l);
+                }
+                self.s.readable().await.map_err(|e| format!("redis: {e}"))?;
+                let mut tmp = [0u8; 512];
+                match self.s.try_read(&mut tmp) {
+                    Ok(0) => return Err("redis: koneksi ditutup".to_owned()),
+                    Ok(n) => self.buf.extend_from_slice(&tmp[..n]),
+                    Err(e) if e.kind() == WouldBlock => {}
+                    Err(e) => return Err(format!("redis: {e}")),
+                }
+            }
+        }
+    }
+}
+
+/// Balasan integer RESP2 (`:n`) atau galat (`-ERR …`).
+fn parse_int_reply(line: &str) -> Result<i64, String> {
+    match line.split_at_checked(1) {
+        Some((":", n)) => n
+            .trim()
+            .parse()
+            .map_err(|_| format!("redis: balasan `{line}`")),
+        Some(("-", e)) => Err(format!("redis: {e}")),
+        _ => Err(format!("redis: balasan tak terduga `{line}`")),
     }
 }
 
@@ -181,6 +329,44 @@ mod tests {
         )
         .await;
         assert_eq!(r.unwrap_err(), "oracle_jobs_idle: docker: tidak ada");
+    }
+
+    /// M5-D18 h butir 2: hanya Redis OE lokal di 198NN; Redis Karat, oracle, dan layanan lain ditolak.
+    #[test]
+    fn alamat_redis_oe() {
+        assert_eq!(oe_redis_addr("127.0.0.1:19803").unwrap(), "127.0.0.1:19803");
+        assert_eq!(
+            oe_redis_addr("redis://localhost:19899/").unwrap(),
+            "127.0.0.1:19899"
+        );
+        for bad in [
+            "127.0.0.1:6320",
+            "127.0.0.1:6379",
+            "127.0.0.1:13000",
+            "0.0.0.0:19803",
+            "x",
+            "1.2.3.4:19803",
+        ] {
+            assert!(oe_redis_addr(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn balasan_integer_resp() {
+        assert_eq!(parse_int_reply(":12").unwrap(), 12);
+        assert!(parse_int_reply("-ERR x").unwrap_err().contains("ERR x"));
+        assert!(parse_int_reply("+OK").is_err());
+    }
+
+    #[tokio::test]
+    async fn flush_oracle_hidup_di_luar_jendela_ditolak() {
+        // Tanpa KARAT_ORACLE_WINDOW (uji tidak pernah membawa token): ditolak sebelum `docker compose` dijalankan.
+        if std::env::var_os("KARAT_ORACLE_WINDOW").is_none() {
+            let e = flush_oracle_cache("karat-oracle").await.unwrap_err();
+            assert!(e.starts_with("TIDAK-DIJALANKAN"), "{e}");
+        }
+        // Flush OE menolak alamat di luar 198NN sebelum koneksi.
+        assert!(flush_oe_cache("127.0.0.1:6320").await.is_err());
     }
 
     #[tokio::test]

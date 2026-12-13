@@ -34,8 +34,8 @@ use karat_difftest::runner::{
     ResetSide, Runner, ScenarioReport,
 };
 use karat_difftest::scenario::{
-    GENERATED_MARK, Loaded, PROPERTY_DIR, Scenario, ValidateCtx, deviation_refs, milestone_rank,
-    validate,
+    GENERATED_MARK, Loaded, PROPERTY_DIR, RISK_FROM_MILESTONE, Scenario, ValidateCtx,
+    deviation_refs, milestone_rank, risk_legacy, validate,
 };
 use karat_difftest::suite::{self, FullDbdiff};
 use sqlx::mysql::MySqlConnectOptions;
@@ -494,6 +494,31 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
                 format!(": {}", deny_rep.legacy.join(", "))
             }
         );
+        let risky = risk_legacy(&all);
+        println!(
+            "langkah berisiko M5-D5 c di skenario sebelum M{RISK_FROM_MILESTONE} (warisan, dicatat tanpa ditolak): \
+             {} langkah{}",
+            risky.len(),
+            if risky.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", risky.join("; "))
+            }
+        );
+        let ddl: Vec<&str> = all
+            .iter()
+            .filter(|l| l.scenario.ddl)
+            .map(|l| l.scenario.name.as_str())
+            .collect();
+        println!(
+            "skenario ddl: true (jendela gerbang/OE, M5-D5 c): {}{}",
+            ddl.len(),
+            if ddl.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", ddl.join(", "))
+            }
+        );
         if spec_path.exists() {
             let spec = Spec::load(&spec_path)?;
             let p = spec.problems();
@@ -537,12 +562,12 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
 
     let sides = &cli.sides;
     let karat_self = cli.self_check && cli.self_check_target == SelfTarget::Karat;
-    // M4-D21 a: run yang memanggil oracle memegang kunci bersama sampai selesai.
-    let _oracle_lock = if karat_self {
-        None
-    } else {
-        Some(oracle_lock()?)
-    };
+    // M5-D18 h butir 2: sisi oracle = oracle hidup (bawaan) atau OE eksplisit (`DIFFTEST_ORACLE_KIND=oe`).
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let kind = oracle_kind(&env, sides).map_err(anyhow::Error::msg)?;
+    let live = !karat_self && kind == OracleKind::Live;
+    // M4-D21 a: run yang memanggil oracle hidup memegang kunci bersama sampai selesai; OE tidak (M5-D21).
+    let _oracle_lock = if live { Some(oracle_lock()?) } else { None };
     let oracle_db = sides.oracle_db()?;
     let (oracle, a_db) = if karat_self {
         (sides.karat("karat")?, sides.karat_db()?)
@@ -581,7 +606,17 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
     {
         println!("milestone gerbang: {m} (skenario di atasnya tidak menentukan exit code)");
     }
-    let reset = reset_setup(cli, karat_self, &oracle_db, &a_db, &karat_db)?;
+    if let OracleKind::Oe(oe) = &kind
+        && !karat_self
+    {
+        println!(
+            "sisi oracle: OE (M5-D18 h): DB {}, Redis {}, berkas {}; tanpa kunci oracle hidup dan penjaga counter",
+            oe.db,
+            oe.redis,
+            oe.files.display()
+        );
+    }
+    let reset = reset_setup(cli, karat_self, &kind, &oracle_db, &a_db, &karat_db)?;
     match &reset {
         Some(r) => println!(
             "isolation: reset: pristine {} (sisi A: {}, sisi B: {})",
@@ -613,16 +648,21 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
     let karat_fs = || FsSource::Local {
         site_dir: sides.karat_sites.join(&sides.karat_host),
     };
-    let oracle_fs = || FsSource::OracleCompose {
-        project: opts
-            .oracle_compose
-            .clone()
-            .unwrap_or_else(|| karat_difftest::oracle_jobs::DEFAULT_ORACLE_COMPOSE.to_owned()),
-        site_dir: format!(
-            "{}/{}",
-            karat_difftest::fsrestore::ORACLE_SITES_DIR,
-            sides.oracle_host
-        ),
+    let oracle_fs = || match &kind {
+        OracleKind::Oe(oe) => FsSource::Local {
+            site_dir: oe.files.clone(),
+        },
+        OracleKind::Live => FsSource::OracleCompose {
+            project: opts
+                .oracle_compose
+                .clone()
+                .unwrap_or_else(|| karat_difftest::oracle_jobs::DEFAULT_ORACLE_COMPOSE.to_owned()),
+            site_dir: format!(
+                "{}/{}",
+                karat_difftest::fsrestore::ORACLE_SITES_DIR,
+                sides.oracle_host
+            ),
+        },
     };
     // H5: atribusi log D-4 hanya bila ada sisi Karat.
     opts.karat_log = cli
@@ -650,11 +690,24 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
         if opts.encryption_key.is_none() {
             opts.encryption_key = sides.karat_site_value("encryption_key");
         }
+    } else if let OracleKind::Oe(oe) = &kind {
+        // OE: antrean RQ lewat TCP ke Redis OE, tanpa docker compose; kunci enkripsi dari `site_config.json` OE.
+        if !matches!(opts.jobs, JobsProbe::Off) {
+            opts.jobs = JobsProbe::Redis(oe.redis.clone());
+        }
+        opts.oracle_compose = None;
+        if opts.encryption_key.is_none()
+            && let (Some(sites), Some(site)) = (oe.files.parent(), oe.files.file_name())
+        {
+            opts.encryption_key = db::encryption_key_from_site(sites, &site.to_string_lossy())
+                .ok()
+                .flatten();
+        }
     }
     // Review G1 B-5: skenario shared warisan yang menyisip ke DocType ber-counter tidak dikirim ke oracle hidup yang
     // tidak dipulihkan run ini (sama dengan `isolation: reset`); daftar dari `guard::deny_check` di atas.
     let restore_all = std::env::var("DIFFTEST_RESTORE").is_ok_and(|v| v == "all");
-    if !karat_self && !restore_all {
+    if live && !restore_all {
         opts.counter_refuse = deny_rep.legacy_rels.iter().cloned().collect();
     }
     let mut runner = Runner::with_options(cfg, opts);
@@ -664,7 +717,7 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
     // skenario lalu membandingkannya sesudah suite. Skenario shared yang menulis seed (mis. `save_report`
     // `kt4-report-limited`, insiden S9) lolos perbandingan antarsisi karena kedua sisi menulis hal yang sama; di sini
     // run gagal "counter/seed oracle bergeser".
-    let live_guard = match (&oracle_db, karat_self || restore_all) {
+    let live_guard = match (&oracle_db, !live || restore_all) {
         (Some(o), false) => {
             let before = rt.block_on(async {
                 let mut conn = db::connect(o).await?;
@@ -987,6 +1040,7 @@ const FILES_TAR: &str = "fixtures/files.tar";
 fn reset_setup(
     cli: &Cli,
     karat_self: bool,
+    kind: &OracleKind,
     oracle_db: &Option<MySqlConnectOptions>,
     a_db: &Option<MySqlConnectOptions>,
     b_db: &Option<MySqlConnectOptions>,
@@ -1035,6 +1089,7 @@ fn reset_setup(
                 host: cli.sides.karat_host.clone(),
                 tar,
             }),
+            live_oracle: false,
         })
     };
     let oracle_side = |o: &Option<MySqlConnectOptions>| -> Result<ResetSide, String> {
@@ -1051,6 +1106,25 @@ fn reset_setup(
             );
         }
         let db = db::database_name(o).ok_or("nama DB oracle tidak ada")?;
+        if let OracleKind::Oe(oe) = kind {
+            // M5-D18 h butir 2: OE milik tahap, di luar kunci dan jendela oracle hidup.
+            return Ok(ResetSide {
+                db,
+                files: files_tar.clone().map(|tar| FilesReset::Local {
+                    site_dir: oe.files.clone(),
+                    tar,
+                }),
+                flush: CacheFlush::OeRedis(oe.redis.clone()),
+                live_oracle: false,
+            });
+        }
+        // M5-D18 h butir 1: oracle hidup hanya di dalam jendela (pagar kedua di `Runner::reset_side`).
+        if !karat_difftest::fsrestore::inside_oracle_window() {
+            return Err(
+                "oracle hidup di luar jendela oracle (M5-D18 h: oracle_window_begin, lalu export KARAT_ORACLE_WINDOW)"
+                    .to_owned(),
+            );
+        }
         let project = env("DIFFTEST_ORACLE_COMPOSE")
             .unwrap_or_else(|| karat_difftest::oracle_jobs::DEFAULT_ORACLE_COMPOSE.to_owned());
         Ok(ResetSide {
@@ -1061,6 +1135,7 @@ fn reset_setup(
                 tar,
             }),
             flush: CacheFlush::OracleCompose(project),
+            live_oracle: true,
         })
     };
     let sides = if karat_self {
@@ -1073,6 +1148,127 @@ fn reset_setup(
         pristine,
         sides,
     }))
+}
+
+/// Sisi oracle run skenario (M5-D18 h butir 2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum OracleKind {
+    /// Oracle hidup (`karat-oracle`, port 8020): kunci bersama, penjaga counter/seed, reset hanya di jendela.
+    Live,
+    /// Oracle efemeral (`scripts/oracle-sandbox.sh`, M5-D5 d): DB, Redis, dan direktori site milik tahap.
+    Oe(OeTarget),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OeTarget {
+    /// DB site OE (`karat_m5<s|g|r>NN_oe`).
+    db: String,
+    /// Redis OE `127.0.0.1:198NN` (cache dan antrean).
+    redis: String,
+    /// Direktori site OE di host (`site_config.json`, `public/files`, `private/files`).
+    files: PathBuf,
+}
+
+/// Rentang port HTTP OE (M5-D6: tahap `197NN`, gerbang `1979N`, reviewer `1977L`).
+const OE_HTTP_PORTS: std::ops::RangeInclusive<u16> = 19700..=19799;
+
+/// Nama DB OE yang diterima (M5-D18: pola `oracle-sandbox.sh` dibatasi akhiran `_oe`). Nama DB oracle hidup
+/// (`_<hex>` buatan `bench new-site`) tidak pernah cocok.
+fn is_oe_db_name(db: &str) -> bool {
+    let Some(rest) = db.strip_prefix("karat_m5") else {
+        return false;
+    };
+    let mut it = rest.chars();
+    let class_ok = matches!(it.next(), Some('s' | 'g' | 'r'));
+    let rest: String = it.collect();
+    let Some(num) = rest.strip_suffix("_oe") else {
+        return false;
+    };
+    class_ok && (1..=2).contains(&num.len()) && num.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Port URL `http://host:port[/…]` (tanpa port: 80).
+fn url_port(url: &str) -> Option<u16> {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let authority = rest.split('/').next().unwrap_or("");
+    match authority.rsplit_once(':') {
+        Some((_, p)) => p.parse().ok(),
+        None => Some(80),
+    }
+}
+
+/// `DIFFTEST_ORACLE_KIND` (M5-D18 h butir 2): kosong/`live` = oracle hidup; `oe` wajib `DIFFTEST_ORACLE_DB` ber-DB
+/// OE, `DIFFTEST_ORACLE_REDIS=127.0.0.1:198NN`, `DIFFTEST_ORACLE_FILES=<direktori site OE>`, dan URL oracle di port
+/// `197NN`; DB, proyek compose, Redis, dan port oracle hidup ditolak. Variabel OE tanpa `kind=oe` juga ditolak.
+fn oracle_kind(
+    env: &dyn Fn(&str) -> Option<String>,
+    sides: &SideArgs,
+) -> Result<OracleKind, String> {
+    let kind = env("DIFFTEST_ORACLE_KIND").unwrap_or_else(|| "live".to_owned());
+    match kind.as_str() {
+        "live" => {
+            for k in ["DIFFTEST_ORACLE_REDIS", "DIFFTEST_ORACLE_FILES"] {
+                if env(k).is_some() {
+                    return Err(format!(
+                        "{k} hanya untuk DIFFTEST_ORACLE_KIND=oe (M5-D18 h)"
+                    ));
+                }
+            }
+            Ok(OracleKind::Live)
+        }
+        "oe" => {
+            let url = sides
+                .oracle_db
+                .as_deref()
+                .ok_or("DIFFTEST_ORACLE_KIND=oe butuh DIFFTEST_ORACLE_DB (DB OE karat_m5sNN_oe)")?;
+            let db = options_from_url(url)
+                .ok()
+                .as_ref()
+                .and_then(db::database_name)
+                .unwrap_or_default();
+            if !is_oe_db_name(&db) {
+                return Err(format!(
+                    "DIFFTEST_ORACLE_KIND=oe: DB `{db}` bukan DB OE (karat_m5<s|g|r>NN_oe); DB oracle hidup ditolak \
+                     (M5-D18 h)"
+                ));
+            }
+            if env("DIFFTEST_ORACLE_COMPOSE").as_deref()
+                == Some(karat_difftest::oracle_jobs::DEFAULT_ORACLE_COMPOSE)
+            {
+                return Err(
+                    "DIFFTEST_ORACLE_KIND=oe: proyek compose oracle hidup `karat-oracle` ditolak (M5-D18 h)"
+                        .to_owned(),
+                );
+            }
+            let redis = env("DIFFTEST_ORACLE_REDIS")
+                .ok_or("DIFFTEST_ORACLE_KIND=oe butuh DIFFTEST_ORACLE_REDIS=127.0.0.1:198NN")?;
+            let redis = karat_difftest::oracle_jobs::oe_redis_addr(&redis)?;
+            let files = PathBuf::from(env("DIFFTEST_ORACLE_FILES").ok_or(
+                "DIFFTEST_ORACLE_KIND=oe butuh DIFFTEST_ORACLE_FILES (direktori site OE)",
+            )?);
+            if !files.is_dir() {
+                return Err(format!(
+                    "DIFFTEST_ORACLE_FILES `{}` bukan direktori site OE",
+                    files.display()
+                ));
+            }
+            match url_port(&sides.oracle_url) {
+                Some(p) if OE_HTTP_PORTS.contains(&p) => {}
+                _ => {
+                    return Err(format!(
+                        "DIFFTEST_ORACLE_KIND=oe: URL oracle `{}` di luar port OE {}-{} (oracle hidup 8020 ditolak)",
+                        sides.oracle_url,
+                        OE_HTTP_PORTS.start(),
+                        OE_HTTP_PORTS.end()
+                    ));
+                }
+            }
+            Ok(OracleKind::Oe(OeTarget { db, redis, files }))
+        }
+        other => Err(format!(
+            "DIFFTEST_ORACLE_KIND=`{other}` tidak dikenal (live, oe)"
+        )),
+    }
 }
 
 fn describe_side(s: &Result<ResetSide, String>) -> String {
@@ -1393,6 +1589,109 @@ fn run_seed_docs(args: &SeedDocsArgs) -> anyhow::Result<bool> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    fn sides_with(oracle_url: &str, oracle_db: Option<&str>) -> SideArgs {
+        SideArgs {
+            oracle_url: oracle_url.into(),
+            oracle_host: "oe.localhost".into(),
+            oracle_db: oracle_db.map(str::to_owned),
+            karat_url: "http://127.0.0.1:19303".into(),
+            karat_host: "karat.localhost".into(),
+            karat_db: None,
+            karat_sites: PathBuf::from("var/sites-karat_m5s03"),
+        }
+    }
+
+    /// M5-D18 h butir 2: `DIFFTEST_ORACLE_KIND=oe` wajib DB/Redis/berkas OE eksplisit; DB, proyek compose, Redis, dan
+    /// port oracle hidup ditolak; variabel OE tanpa `kind=oe` ditolak.
+    #[test]
+    fn target_oe_eksplisit_dan_oracle_hidup_ditolak() {
+        let dir = std::env::temp_dir();
+        let files = dir.to_string_lossy().into_owned();
+        let oe_db = "mysql://karat_m5s03_oe:x@127.0.0.1:3320/karat_m5s03_oe";
+        let env_of = |pairs: Vec<(&'static str, String)>| {
+            move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone())
+        };
+        let base = || {
+            vec![
+                ("DIFFTEST_ORACLE_KIND", "oe".to_owned()),
+                ("DIFFTEST_ORACLE_REDIS", "127.0.0.1:19803".to_owned()),
+                ("DIFFTEST_ORACLE_FILES", files.clone()),
+            ]
+        };
+        let good = sides_with("http://127.0.0.1:19703", Some(oe_db));
+        let k = oracle_kind(&env_of(base()), &good).unwrap();
+        assert_eq!(
+            k,
+            OracleKind::Oe(OeTarget {
+                db: "karat_m5s03_oe".into(),
+                redis: "127.0.0.1:19803".into(),
+                files: dir.clone(),
+            })
+        );
+        // Bawaan: oracle hidup; variabel OE tanpa kind ditolak.
+        assert_eq!(
+            oracle_kind(&env_of(vec![]), &good).unwrap(),
+            OracleKind::Live
+        );
+        let e = oracle_kind(
+            &env_of(vec![("DIFFTEST_ORACLE_REDIS", "127.0.0.1:19803".into())]),
+            &good,
+        )
+        .unwrap_err();
+        assert!(e.contains("hanya untuk DIFFTEST_ORACLE_KIND=oe"), "{e}");
+        // DB oracle hidup.
+        let live_db = sides_with(
+            "http://127.0.0.1:19703",
+            Some("mysql://root:karat-oracle@127.0.0.1:3320/_3e181f3821d6dfc2"),
+        );
+        let e = oracle_kind(&env_of(base()), &live_db).unwrap_err();
+        assert!(e.contains("bukan DB OE"), "{e}");
+        assert!(oracle_kind(&env_of(base()), &sides_with("http://127.0.0.1:19703", None)).is_err());
+        // Proyek compose oracle hidup.
+        let mut v = base();
+        v.push(("DIFFTEST_ORACLE_COMPOSE", "karat-oracle".into()));
+        assert!(
+            oracle_kind(&env_of(v), &good)
+                .unwrap_err()
+                .contains("karat-oracle")
+        );
+        // Redis di luar 198NN (Karat 6320, layanan lain 6379).
+        for bad in [
+            "127.0.0.1:6320",
+            "127.0.0.1:6379",
+            "10.0.0.5:19803",
+            "19803",
+        ] {
+            let mut v = base();
+            v[1].1 = bad.into();
+            assert!(oracle_kind(&env_of(v), &good).is_err(), "{bad}");
+        }
+        // URL oracle hidup 8020.
+        let e = oracle_kind(
+            &env_of(base()),
+            &sides_with("http://127.0.0.1:8020", Some(oe_db)),
+        )
+        .unwrap_err();
+        assert!(e.contains("8020"), "{e}");
+        // Direktori berkas tidak ada.
+        let mut v = base();
+        v[2].1 = "/tidak/ada/oe-s03".into();
+        assert!(oracle_kind(&env_of(v), &good).is_err());
+        // Nama DB OE.
+        for ok in ["karat_m5s03_oe", "karat_m5g1_oe", "karat_m5r12_oe"] {
+            assert!(is_oe_db_name(ok), "{ok}");
+        }
+        for bad in [
+            "_3e181f3821d6dfc2",
+            "karat_m5s03",
+            "karat_m5x03_oe",
+            "karat_m5s123_oe",
+            "karat_dev",
+        ] {
+            assert!(!is_oe_db_name(bad), "{bad}");
+        }
+    }
 
     /// Review G4 C-2: gerbang ≥ M4 terhadap Karat tanpa `--karat-log` ditolak; self-check (gate None), gerbang M3, dan
     /// `--property-only` tidak.

@@ -53,6 +53,12 @@ pub struct Scenario {
     /// S4). Skema divalidasi di sini; runner belum menjalankan skenario `reset` (dilaporkan, bukan lulus).
     #[serde(default)]
     pub isolation: Option<Isolation>,
+    /// Skenario DDL (M5-D5 c, customize.md H-C1/H-C3, docs/m5/plan.md tahap S3): langkahnya mengubah skema tabel
+    /// (Custom Field, Property Setter properti kolom, `save_customization`, `reset_to_defaults`, `trim_table`,
+    /// `rename_fieldname`). Wajib `isolation: reset`; `--check` menolak langkah DDL di skenario tanpa `ddl: true`
+    /// ([`step_risks`]). Runner menambah langkah `dbdiff (skema)` ([`crate::runner::SchemaDiffer`]).
+    #[serde(default)]
+    pub ddl: bool,
     /// Regex nilai yang wajar berbeda antar sisi **hanya pada self-check** karena kedua sisi memakai counter yang
     /// sama (nomor seri `KTS-\d{5}`). Kecocokan dipetakan ke `<Sn>` per sisi menurut urutan kemunculan; oracle vs Karat
     /// membandingkannya literal (H4, M3-D12).
@@ -578,6 +584,7 @@ fn validate_one(l: &Loaded, ctx: &ValidateCtx) -> Vec<String> {
         defined.insert(name.clone());
     }
     validate_m3_schema(l, ctx, &mut errs);
+    validate_risks(l, &mut errs);
     for (name, value) in &sc.headers {
         check_vars(&format!("headers.{name}"), value, &defined, &mut errs);
     }
@@ -738,6 +745,410 @@ fn validate_m3_schema(l: &Loaded, ctx: &ValidateCtx, errs: &mut Vec<String>) {
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Langkah berisiko (M5-D5 c, customize.md H-C3, docs/m5/plan.md tahap S3)
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Milestone pertama yang tunduk ke aturan langkah berisiko di skenario `shared` (M5-D5 c). Skenario sebelumnya
+/// dicatat sebagai warisan oleh [`risk_legacy`] (pola `guard::DENY_FROM_MILESTONE`), bukan ditolak.
+pub const RISK_FROM_MILESTONE: u32 = 5;
+
+/// Satu langkah berisiko: `ddl` = mengubah skema tabel (wajib `ddl: true`), selain itu hanya boleh di
+/// `isolation: reset` atau jendela gerbang (M5-D5 c).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Risk {
+    pub ddl: bool,
+    pub what: String,
+}
+
+/// DocType yang tulisannya hanya boleh di skenario `reset` (M5-D5 b/c): user dan izin, kustomisasi, scheduler,
+/// Settings, dan Tag (`autoname` Prompt; Tag seed `kt*` boleh dipakai lewat `add_tag`).
+const RESET_ONLY_DOCTYPES: &[&str] = &[
+    "User",
+    "Role",
+    "Has Role",
+    "User Permission",
+    "Custom DocPerm",
+    "DocPerm",
+    "Scheduled Job Type",
+    "System Settings",
+    "Website Settings",
+    "Tag",
+    "Customize Form",
+    "Session Default Settings",
+];
+
+/// DocType yang tulisannya selalu DDL: `custom_field.py: CustomField.on_update` (`frappe.db.updatedb`),
+/// `doctype.py: DocType.on_update` (`sync_doctype`/`updatedb`).
+const DDL_DOCTYPES: &[&str] = &["Custom Field", "DocType"];
+
+/// Properti Property Setter yang mengubah kolom (`database/schema.py: DbColumn.build_for_alter_table`:
+/// tipe, panjang, presisi, default, unique, index, `not_nullable`). Property Setter tanpa properti yang terbaca
+/// (hapus, `set_value` kolom lain) dianggap DDL.
+const DDL_PROPERTIES: &[&str] = &[
+    "fieldtype",
+    "length",
+    "precision",
+    "default",
+    "unique",
+    "search_index",
+    "not_nullable",
+];
+
+/// Method dokumen Customize Form yang menjalankan DDL (`customize_form.py: CustomizeForm.save_customization`,
+/// `reset_to_defaults`, `trim_table`).
+const DDL_DOC_METHODS: &[&str] = &["save_customization", "reset_to_defaults", "trim_table"];
+
+/// Method whitelist (path `/api/method/<dotted>`) DDL: `custom_field.py: rename_fieldname`.
+const DDL_METHODS: &[&str] = &["frappe.custom.doctype.custom_field.custom_field.rename_fieldname"];
+
+/// Method whitelist yang hanya boleh di `reset` (M5-D5 c), dengan path upstream-nya.
+const RESET_ONLY_METHODS: &[&str] = &[
+    // `core/page/permission_manager/permission_manager.py: add/update/remove/reset` (baca tetap boleh).
+    "frappe.core.page.permission_manager.permission_manager.add",
+    "frappe.core.page.permission_manager.permission_manager.update",
+    "frappe.core.page.permission_manager.permission_manager.remove",
+    "frappe.core.page.permission_manager.permission_manager.reset",
+    // `utils/scheduler.py: activate_scheduler`; `scheduled_job_type.py: execute_event/skip_next_execution`.
+    "frappe.utils.scheduler.activate_scheduler",
+    "frappe.core.doctype.scheduled_job_type.scheduled_job_type.execute_event",
+    "frappe.core.doctype.scheduled_job_type.scheduled_job_type.skip_next_execution",
+    // `error_log.py: clear_error_logs` (TRUNCATE).
+    "frappe.core.doctype.error_log.error_log.clear_error_logs",
+    // `notification_log.py: mark_all_as_read/mark_as_read`; `notification_settings.py: set_seen_value`.
+    "frappe.desk.doctype.notification_log.notification_log.mark_all_as_read",
+    "frappe.desk.doctype.notification_log.notification_log.mark_as_read",
+    "frappe.desk.doctype.notification_settings.notification_settings.set_seen_value",
+    // `user.py: clear_session/switch_theme/update_password/change_password/reset_password/bulk_*_roles`.
+    "frappe.core.doctype.user.user.clear_session",
+    "frappe.core.doctype.user.user.switch_theme",
+    "frappe.core.doctype.user.user.update_password",
+    "frappe.core.doctype.user.user.change_password",
+    "frappe.core.doctype.user.user.reset_password",
+    "frappe.core.doctype.user.user.bulk_add_roles",
+    "frappe.core.doctype.user.user.bulk_remove_roles",
+    // `session_default_settings.py: set_session_default_values/clear_session_defaults`.
+    "frappe.core.doctype.session_default_settings.session_default_settings.set_session_default_values",
+];
+
+/// Method ber-`@frappe.whitelist(methods=["POST"])`: request selain POST ditolak 403 sebelum method berjalan
+/// (`frappe/handler.py: is_valid_http_method`), jadi hanya POST yang berisiko.
+const POST_ONLY_METHODS: &[&str] = &[
+    "frappe.core.doctype.user.user.update_password",
+    "frappe.core.doctype.user.user.change_password",
+    "frappe.core.doctype.user.user.reset_password",
+    "frappe.core.doctype.user.user.bulk_add_roles",
+    "frappe.core.doctype.user.user.bulk_remove_roles",
+    "frappe.custom.doctype.custom_field.custom_field.rename_fieldname",
+];
+
+/// Method `tag.py: add_tag/add_tags`: membuat Tag baru bila belum ada (`DocTags.add`, `frappe.get_doc("Tag")`).
+const TAG_METHODS: &[&str] = &[
+    "frappe.desk.doctype.tag.tag.add_tag",
+    "frappe.desk.doctype.tag.tag.add_tags",
+];
+
+/// User fixture yang login pertamanya menulis seed (M4-D4 g `user_nosettings`; v5 `user_lockout`, M5-D5 c).
+const RESET_ONLY_USERS: &[&str] = &["user_nosettings@example.com", "user_lockout@example.com"];
+
+/// Argumen request bernama `key` dari `json`, `form`, `query`, atau body JSON mentah.
+fn request_arg(req: &Request, key: &str) -> Option<Value> {
+    for src in [&req.json, &req.form, &req.query] {
+        if let Some(Value::Object(m)) = src
+            && let Some(v) = m.get(key)
+        {
+            return Some(v.clone());
+        }
+    }
+    if let Some(m) = &req.multipart
+        && let Some(v) = m.fields.get(key)
+    {
+        return Some(v.clone());
+    }
+    match req.body.as_deref().map(serde_json::from_str::<Value>) {
+        Some(Ok(Value::Object(m))) => m.get(key).cloned(),
+        _ => None,
+    }
+}
+
+/// Dokumen di argumen `doc`/`docs` (objek, larik, atau string JSON). String yang bukan JSON utuh (templat di posisi
+/// angka) dibaca dengan regex `"doctype": "…"` dan `"property": "…"`.
+fn arg_docs(v: Option<Value>) -> Vec<serde_json::Map<String, Value>> {
+    let v = match v {
+        Some(Value::String(s)) => match serde_json::from_str::<Value>(&s) {
+            Ok(parsed) => parsed,
+            Err(_) => {
+                let grab = |key: &str| {
+                    regex::Regex::new(&format!(r#""{key}"\s*:\s*"([^"\\]+)""#))
+                        .ok()
+                        .and_then(|re| re.captures(&s))
+                        .and_then(|c| c.get(1).map(|m| m.as_str().to_owned()))
+                };
+                let mut m = serde_json::Map::new();
+                for key in ["doctype", "property"] {
+                    if let Some(val) = grab(key) {
+                        m.insert(key.to_owned(), Value::String(val));
+                    }
+                }
+                return if m.is_empty() { Vec::new() } else { vec![m] };
+            }
+        },
+        Some(v) => v,
+        None => return Vec::new(),
+    };
+    let docs = match v {
+        Value::Array(a) => a,
+        o => vec![o],
+    };
+    docs.into_iter()
+        .filter_map(|d| match d {
+            Value::Object(m) => Some(m),
+            _ => None,
+        })
+        .collect()
+}
+
+fn str_of(v: Option<&Value>) -> Option<String> {
+    match v? {
+        Value::String(s) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+/// Tulisan dokumen oleh satu request: `(DocType, properti Property Setter bila terbaca, bentuk)`. Bentuk yang
+/// dikenali: `/api/resource/<DT>[/<name>]` dan `/api/v2/document/<DT>[/<name>[/method/<m>]]` selain GET/HEAD,
+/// `frappe.client.{insert,insert_many,save,set_value,delete,rename_doc,submit,cancel,bulk_update}`
+/// (`frappe/client.py`), `frappe.desk.form.save.{savedocs,cancel}`, `frappe.desk.reportview.delete_items`, dan
+/// `run_doc_method` (`frappe/handler.py: run_doc_method`, `dt` atau `docs`).
+fn doc_writes(req: &Request) -> Vec<(String, Option<String>, String)> {
+    let method = req.method.to_ascii_uppercase();
+    let raw = req.path.split('?').next().unwrap_or("");
+    let path = crate::guard::percent_decode(raw);
+    let mut out = Vec::new();
+    if !matches!(method.as_str(), "GET" | "HEAD" | "OPTIONS") {
+        for prefix in ["/api/resource/", "/api/v2/document/"] {
+            if let Some(rest) = path.strip_prefix(prefix) {
+                let dt = rest.split('/').next().unwrap_or("");
+                if !dt.is_empty() {
+                    let prop = str_of(request_arg(req, "property").as_ref());
+                    out.push((dt.to_owned(), prop, format!("{method} {prefix}{dt}")));
+                }
+            }
+        }
+    }
+    let Some(called) = ["/api/method/", "/api/v2/method/"]
+        .iter()
+        .find_map(|p| path.strip_prefix(p))
+    else {
+        return out;
+    };
+    let from_docs = |v: Option<Value>, form: &str, out: &mut Vec<_>| {
+        for d in arg_docs(v) {
+            if let Some(dt) = str_of(d.get("doctype")) {
+                out.push((dt, str_of(d.get("property")), form.to_owned()));
+            }
+        }
+    };
+    match called {
+        "frappe.client.insert" | "frappe.client.save" | "frappe.desk.form.save.savedocs" => {
+            from_docs(request_arg(req, "doc"), called, &mut out);
+        }
+        "frappe.client.insert_many" | "frappe.client.bulk_update" => {
+            from_docs(request_arg(req, "docs"), called, &mut out);
+        }
+        "frappe.client.set_value"
+        | "frappe.client.delete"
+        | "frappe.client.rename_doc"
+        | "frappe.client.submit"
+        | "frappe.client.cancel"
+        | "frappe.desk.form.save.cancel"
+        | "frappe.desk.reportview.delete_items" => {
+            if let Some(dt) = str_of(request_arg(req, "doctype").as_ref()) {
+                let prop = (dt == "Property Setter" && called == "frappe.client.set_value")
+                    .then(|| str_of(request_arg(req, "fieldname").as_ref()))
+                    .flatten()
+                    .filter(|f| f == "property")
+                    .and_then(|_| str_of(request_arg(req, "value").as_ref()));
+                out.push((dt, prop, called.to_owned()));
+            }
+            if called == "frappe.client.submit" || called == "frappe.client.cancel" {
+                from_docs(request_arg(req, "doc"), called, &mut out);
+            }
+        }
+        "run_doc_method" => {
+            if let Some(dt) = str_of(request_arg(req, "dt").as_ref()) {
+                out.push((dt, None, called.to_owned()));
+            }
+            from_docs(request_arg(req, "docs"), called, &mut out);
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Method dokumen yang dipanggil request: `run_doc_method` (`method`), `/api/v2/document/<DT>/<n>/method/<m>`, dan
+/// v1 `POST /api/resource/<DT>/<n>?run_method=<m>`.
+fn doc_method(req: &Request) -> Option<String> {
+    let path = crate::guard::percent_decode(req.path.split('?').next().unwrap_or(""));
+    if let Some(rest) = path.strip_prefix("/api/v2/document/") {
+        let parts: Vec<&str> = rest.split('/').collect();
+        if parts.len() == 4 && parts[2] == "method" {
+            return Some(parts[3].to_owned());
+        }
+    }
+    let called = ["/api/method/", "/api/v2/method/"]
+        .iter()
+        .find_map(|p| path.strip_prefix(p));
+    match called {
+        Some("run_doc_method") => str_of(request_arg(req, "method").as_ref()),
+        Some(_) => None,
+        None if path.starts_with("/api/resource/") => {
+            str_of(request_arg(req, "run_method").as_ref()).or_else(|| {
+                req.path.split_once('?').and_then(|(_, q)| {
+                    q.split('&')
+                        .find_map(|kv| kv.strip_prefix("run_method="))
+                        .map(crate::guard::percent_decode)
+                })
+            })
+        }
+        None => None,
+    }
+}
+
+/// Langkah berisiko (M5-D5 c, H-C3): DDL dan tulisan yang hanya boleh di `isolation: reset` atau jendela gerbang.
+/// Pemeriksaan statis atas request (path dan argumen); `${var}` tidak diisi, jadi bentuk yang tidak terbaca tidak
+/// dilaporkan (penjaga counter dan seed runtime M5-D21 tetap berlaku).
+pub fn step_risks(step: &Step) -> Vec<Risk> {
+    let req = &step.request;
+    let mut out = Vec::new();
+    let mut push = |ddl: bool, what: String| {
+        let r = Risk { ddl, what };
+        if !out.contains(&r) {
+            out.push(r);
+        }
+    };
+    for (dt, prop, form) in doc_writes(req) {
+        if DDL_DOCTYPES.contains(&dt.as_str()) {
+            push(true, format!("{form}: tulis {dt}"));
+        } else if dt == "Property Setter" {
+            match prop.as_deref() {
+                Some(p) if !DDL_PROPERTIES.contains(&p) => {
+                    push(false, format!("{form}: Property Setter `{p}`"));
+                }
+                Some(p) => push(true, format!("{form}: Property Setter `{p}` (kolom)")),
+                None => push(
+                    true,
+                    format!("{form}: Property Setter (properti tidak terbaca)"),
+                ),
+            }
+        } else if RESET_ONLY_DOCTYPES.contains(&dt.as_str()) {
+            push(false, format!("{form}: tulis {dt}"));
+        }
+    }
+    if let Some(m) = doc_method(req)
+        && DDL_DOC_METHODS.contains(&m.as_str())
+    {
+        push(true, format!("method dokumen `{m}`"));
+    }
+    let path = crate::guard::percent_decode(req.path.split('?').next().unwrap_or(""));
+    if let Some(called) = ["/api/method/", "/api/v2/method/"]
+        .iter()
+        .find_map(|p| path.strip_prefix(p))
+        && (req.method.eq_ignore_ascii_case("POST") || !POST_ONLY_METHODS.contains(&called))
+    {
+        if DDL_METHODS.contains(&called) {
+            push(true, format!("`{called}`"));
+        } else if RESET_ONLY_METHODS.contains(&called) {
+            push(false, format!("`{called}`"));
+        } else if TAG_METHODS.contains(&called) {
+            let tags = match request_arg(req, "tag").or_else(|| request_arg(req, "tags")) {
+                Some(Value::Array(a)) => a.iter().filter_map(|v| str_of(Some(v))).collect(),
+                Some(Value::String(s)) => match serde_json::from_str::<Vec<String>>(&s) {
+                    Ok(list) => list,
+                    Err(_) => vec![s],
+                },
+                _ => vec![String::new()],
+            };
+            // Tag seed (`kt4-tag-*`, `kt5-*`) boleh di oracle hidup (M5-D2 butir 4); selain itu Tag baru.
+            if tags
+                .iter()
+                .any(|t| !t.starts_with("kt") || t.contains("${"))
+            {
+                push(false, format!("`{called}`: Tag baru"));
+            }
+        } else if called == "login" {
+            let usr = str_of(request_arg(req, "usr").as_ref()).unwrap_or_default();
+            if RESET_ONLY_USERS.contains(&usr.as_str()) {
+                push(false, format!("login `{usr}` (login pertama menulis seed)"));
+            }
+        }
+    }
+    out
+}
+
+/// Pelanggaran langkah berisiko satu skenario: `(ddl wajib, pesan)`. `ddl: true` tanpa `reset`, langkah DDL tanpa
+/// `ddl: true`, dan langkah berisiko di skenario `shared` (M5-D5 c), termasuk `as` user fixture penulis seed.
+fn risk_problems(sc: &Scenario) -> Vec<String> {
+    let mut errs = Vec::new();
+    let shared = sc.isolation() == Isolation::Shared;
+    if sc.ddl && shared {
+        errs.push(
+            "ddl: true wajib `isolation: reset` (M5-D5 c, H-C3: DDL hanya di skenario reset atau jendela gerbang)"
+                .to_owned(),
+        );
+    }
+    if shared && RESET_ONLY_USERS.contains(&sc.user()) {
+        errs.push(format!(
+            "as `{}` hanya di `isolation: reset` (M4-D4 g, M5-D5 c: login pertama menulis seed)",
+            sc.user()
+        ));
+    }
+    for (i, st) in sc.steps.iter().enumerate() {
+        let at = format!("langkah {} `{}`", i + 1, st.name);
+        for r in step_risks(st) {
+            if r.ddl && !sc.ddl {
+                errs.push(format!(
+                    "{at}: langkah DDL ({}) butuh `ddl: true` dan `isolation: reset` (H-C3)",
+                    r.what
+                ));
+            } else if shared {
+                errs.push(format!(
+                    "{at}: {} hanya di `isolation: reset` atau jendela gerbang (M5-D5 c)",
+                    r.what
+                ));
+            }
+        }
+    }
+    errs
+}
+
+/// Aturan langkah berisiko untuk `--check`. Skenario sebelum [`RISK_FROM_MILESTONE`] tidak ditolak (lihat
+/// [`risk_legacy`]); `ddl: true` tetap divalidasi di semua milestone.
+fn validate_risks(l: &Loaded, errs: &mut Vec<String>) {
+    let sc = &l.scenario;
+    let modern = milestone_rank(sc.milestone()).is_some_and(|r| r >= RISK_FROM_MILESTONE);
+    if modern || sc.ddl {
+        errs.extend(risk_problems(sc));
+    }
+}
+
+/// Skenario sebelum [`RISK_FROM_MILESTONE`] yang memuat langkah berisiko M5-D5 c (dicetak `--check`, pola
+/// `guard::DenyReport::legacy`): `skenario: pesan`.
+pub fn risk_legacy(all: &[Loaded]) -> Vec<String> {
+    let mut out = Vec::new();
+    for l in all {
+        let sc = &l.scenario;
+        let modern = milestone_rank(sc.milestone()).is_some_and(|r| r >= RISK_FROM_MILESTONE);
+        if modern || sc.ddl {
+            continue;
+        }
+        for p in risk_problems(sc) {
+            out.push(format!("{}: {p}", sc.name));
+        }
+    }
+    out
 }
 
 /// String berisi `e2e-` (tanpa peduli huruf) yang tidak memuat `${uniq}`: nama/judul tetap bertabrakan antar sisi
@@ -1379,6 +1790,68 @@ mod tests {
 | DEV-3 | **Dicabut di M1.** Semula: x | y | M0 |\n\
 | DEV-9 | Flow launcher | D-9 | M1 |\n\
 | DEV-23 | Teks Tier B ADR 0002; langkah wajib memuat `error_shape` | biaya | M2 |\n";
+
+    /// `--check` dengan registri skenario palsu (docs/m5/plan.md S3, M5-D5 c, H-C3): `ddl` wajib `reset`, langkah DDL
+    /// wajib `ddl: true`, langkah berisiko ditolak di `shared` M5+, warisan sebelum M5 hanya dicatat.
+    #[test]
+    fn langkah_berisiko_dan_ddl_di_check() {
+        let sc = |iso: &str, ddl: bool, ms: &str, step: &str| {
+            format!(
+                "name: write/x\nmilestone: {ms}\nisolation: {iso}\nddl: {ddl}\nas: Administrator\nsteps:\n  - name: a\n    request: {step}\n    expect_same: [status]\n"
+            )
+        };
+        let cf = r#"{ method: POST, path: /api/resource/Custom%20Field, json: { dt: KT Customize, fieldname: x } }"#;
+        let save = r#"{ method: POST, path: /api/method/run_doc_method, form: { method: save_customization, docs: "{\"doctype\": \"Customize Form\"}" } }"#;
+        let ps_label = r#"{ method: POST, path: /api/method/frappe.client.insert, json: { doc: { doctype: Property Setter, property: label } } }"#;
+        let ps_len = r#"{ method: POST, path: /api/method/frappe.client.insert, json: { doc: { doctype: Property Setter, property: length } } }"#;
+        let perm = r#"{ method: POST, path: /api/method/frappe.core.page.permission_manager.permission_manager.add, form: { parent: KT Simple, role: KT User, permlevel: 1 } }"#;
+        let perm_read = r#"{ method: GET, path: /api/method/frappe.core.page.permission_manager.permission_manager.get_permissions }"#;
+        let tag_seed = r#"{ method: POST, path: /api/method/frappe.desk.doctype.tag.tag.add_tag, form: { tag: kt4-tag-a, dt: KT Simple, dn: x } }"#;
+        let tag_new = r#"{ method: POST, path: /api/method/frappe.desk.doctype.tag.tag.add_tag, form: { tag: "e2e-${uniq}", dt: KT Simple, dn: x } }"#;
+        let upd_get =
+            r#"{ method: GET, path: /api/method/frappe.core.doctype.user.user.update_password }"#;
+        let user_put = r#"{ method: PUT, path: /api/resource/User/user_limited@example.com, json: { enabled: 0 } }"#;
+        let rename = r#"{ method: POST, path: /api/method/frappe.custom.doctype.custom_field.custom_field.rename_fieldname, form: { custom_field: x, fieldname: y } }"#;
+        let ok = |y: String| assert_eq!(errors_of("write/x", &y, DEVS), "", "{y}");
+        let bad = |y: String, want: &str| {
+            let e = errors_of("write/x", &y, DEVS);
+            assert!(e.contains(want), "{want} tidak ada di: {e}\n{y}");
+        };
+        // DDL: wajib ddl + reset.
+        ok(sc("reset", true, "M5", cf));
+        ok(sc("reset", true, "M5", save));
+        ok(sc("reset", true, "M5", rename));
+        bad(sc("reset", false, "M5", cf), "butuh `ddl: true`");
+        bad(sc("reset", false, "M5", save), "save_customization");
+        bad(
+            sc("shared", true, "M5", cf),
+            "ddl: true wajib `isolation: reset`",
+        );
+        // `ddl: true` tanpa reset ditolak di semua milestone.
+        bad(sc("shared", true, "M3", perm_read), "ddl: true wajib");
+        // Property Setter: properti kolom = DDL; properti lain = hanya reset.
+        ok(sc("reset", false, "M5", ps_label));
+        bad(sc("shared", false, "M5", ps_label), "M5-D5 c");
+        bad(sc("reset", false, "M5", ps_len), "butuh `ddl: true`");
+        // Langkah M5-D5 c di shared ditolak; baca permission_manager dan Tag seed boleh.
+        bad(sc("shared", false, "M5", perm), "permission_manager.add");
+        ok(sc("reset", false, "M5", perm));
+        ok(sc("shared", false, "M5", perm_read));
+        ok(sc("shared", false, "M5", tag_seed));
+        bad(sc("shared", false, "M5", tag_new), "Tag baru");
+        bad(sc("shared", false, "M5", user_put), "tulis User");
+        // Method POST saja: GET ditolak 403 upstream sebelum berjalan.
+        ok(sc("shared", false, "M5", upd_get));
+        // Warisan sebelum M5: tidak ditolak, dicatat `risk_legacy`.
+        let legacy = sc("shared", false, "M4", perm);
+        ok(legacy.clone());
+        let notes = risk_legacy(&[loaded("write/x", &legacy)]);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].starts_with("write/x: langkah 1"), "{notes:?}");
+        // User fixture penulis seed hanya di reset (as dan login).
+        let lockout = "name: write/x\nmilestone: M5\nsteps:\n  - name: a\n    request: { method: POST, path: /api/method/login, form: { usr: user_lockout@example.com, pwd: x } }\n    expect_same: [status]\n";
+        bad(lockout.to_owned(), "login `user_lockout@example.com`");
+    }
 
     #[test]
     fn deviation_rows_revoked_and_error_shape_rule() {

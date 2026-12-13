@@ -1248,6 +1248,7 @@ fn session_scenario(spec: &Spec, user: &str) -> Scenario {
         vars: IndexMap::new(),
         ts_tolerance: None,
         isolation: None,
+        ddl: false,
         volatile: Vec::new(),
         db_diff: None,
         steps: Vec::new(),

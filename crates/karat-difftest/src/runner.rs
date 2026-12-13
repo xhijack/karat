@@ -127,6 +127,26 @@ pub struct ResetSide {
     pub flush: CacheFlush,
     /// Pemulihan berkas site sisi ini (H3, M4-D1): `None` = tidak dikonfigurasi (sebelum `fixtures/files.tar` ada).
     pub files: Option<FilesReset>,
+    /// Sisi ini oracle hidup (DB site `oracle.localhost` proyek compose `karat-oracle`): reset DB, `FLUSHALL`, dan
+    /// pemulihan berkas hanya di dalam jendela oracle (M5-D18 h butir 1, [`live_oracle_fence`]).
+    pub live_oracle: bool,
+}
+
+/// Pagar oracle hidup (M5-D18 h butir 1, M5-D5 l): reset DB, `FLUSHALL` `redis-cache`, dan pemulihan berkas sisi
+/// oracle hidup hanya bila proses ini membawa token jendela yang aktif (`fsrestore::inside_oracle_window`). Sisi
+/// yang memakai proyek compose oracle (pengosong cache atau berkas lewat `docker compose`) dianggap oracle hidup
+/// walau `live_oracle` salah. Pesan galat diawali `TIDAK-DIJALANKAN`.
+pub fn live_oracle_fence(side: &ResetSide, inside_window: bool) -> Result<(), String> {
+    let compose = matches!(side.flush, CacheFlush::OracleCompose(_))
+        || matches!(side.files, Some(FilesReset::Oracle { .. }));
+    if (side.live_oracle || compose) && !inside_window {
+        return Err(format!(
+            "TIDAK-DIJALANKAN: reset/flush oracle hidup ({}) di luar jendela oracle (M5-D18 h, M5-D5 l: \
+             oracle_window_begin dulu, lalu export KARAT_ORACLE_WINDOW)",
+            side.db
+        ));
+    }
+    Ok(())
 }
 
 /// Pemulihan direktori berkas site satu sisi dari `fixtures/files.tar` sebelum skenario `isolation: reset` (H3).
@@ -143,6 +163,12 @@ pub enum FilesReset {
     Oracle {
         project: String,
         host: String,
+        tar: PathBuf,
+    },
+    /// Direktori site lokal lain: site oracle efemeral (OE, `DIFFTEST_ORACLE_FILES`, M5-D18 h butir 2), berisi
+    /// `site_config.json`, `public/files`, `private/files`.
+    Local {
+        site_dir: PathBuf,
         tar: PathBuf,
     },
     Fake(FakeReset),
@@ -186,6 +212,7 @@ pub async fn reset_files(files: &FilesReset) -> Result<String, String> {
     let (side, site_dir, tar) = match files {
         FilesReset::Fake(f) => return f(usize::MAX).map(|()| "berkas: tiruan".to_owned()),
         FilesReset::Karat { sites, host, tar } => (FsSide::Local, sites.join(host), tar.clone()),
+        FilesReset::Local { site_dir, tar } => (FsSide::Local, site_dir.clone(), tar.clone()),
         FilesReset::Oracle { project, host, tar } => (
             FsSide::OracleCompose {
                 project: project.clone(),
@@ -211,6 +238,9 @@ pub async fn reset_files(files: &FilesReset) -> Result<String, String> {
 pub enum CacheFlush {
     /// `FLUSHALL` `redis-cache` oracle di proyek compose ini (hanya bila `DIFFTEST_RESET=all`).
     OracleCompose(String),
+    /// Redis OE lewat TCP (`DIFFTEST_ORACLE_REDIS`, M5-D18 h butir 2): semua kunci selain antrean RQ `rq:*`
+    /// ([`oracle_jobs::flush_oe_cache`]); OE memakai satu Redis untuk cache dan antrean.
+    OeRedis(String),
     /// Kunci `<db>|*` di Redis Karat + `PUBLISH <db>|karat:invalidate {"kind":"all"}`.
     KaratRedis {
         addr: String,
@@ -234,8 +264,47 @@ pub enum JobsProbe {
     Off,
     /// `docker compose -p <Options::oracle_compose> exec -T redis-queue sh -c …` (hanya baca).
     Docker,
+    /// Redis OE lewat TCP (`DIFFTEST_ORACLE_REDIS`, M5-D18 h butir 2): `EVAL_RO` `LLEN rq:queue:*` + `ZCARD rq:wip:*`
+    /// ([`oracle_jobs::pending_jobs_tcp`]).
+    Redis(String),
     Fake(FakeJobs),
 }
+
+/// Masa depan ber-`Box` (tanpa dependency `futures`).
+pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+
+/// dbdiff skema skenario `ddl: true` (docs/m5/plan.md tahap S3, M5-D18; implementasi S2 `schema::diff`). Dipanggil
+/// per sisi sesudah langkah skenario, sebelum logout teardown: selisih skema DB `target` terhadap DB `pristine`
+/// (keduanya di server koneksi admin reset) sebagai baris ternormalisasi tanpa nama DB, lalu runner membandingkan
+/// baris kedua sisi di langkah [`SCHEMA_STEP`].
+pub trait SchemaDiffer: Send + Sync {
+    fn delta<'a>(
+        &'a self,
+        admin: &'a MySqlConnectOptions,
+        pristine: &'a str,
+        target: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<String>, String>>;
+}
+
+/// Bawaan sebelum `schema::diff` S2 tersambung: tidak membaca DB. Skenario `ddl: true` gagal di langkah
+/// [`SCHEMA_STEP`] (bukan lulus diam) sampai penyambungnya terpasang di `main.rs`.
+pub struct NoSchemaDiff;
+
+impl SchemaDiffer for NoSchemaDiff {
+    fn delta<'a>(
+        &'a self,
+        _admin: &'a MySqlConnectOptions,
+        _pristine: &'a str,
+        _target: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<String>, String>> {
+        Box::pin(async {
+            Err("dbdiff skema belum tersambung (SchemaDiffer bawaan; schema::diff S2)".to_owned())
+        })
+    }
+}
+
+/// Nama langkah laporan dbdiff skema skenario `ddl: true`.
+pub const SCHEMA_STEP: &str = "dbdiff (skema)";
 
 /// Opsi runner di luar [`Config`] (dibaca dari env oleh [`Options::from_env`]; uji memasang tiruan).
 #[derive(Clone)]
@@ -272,6 +341,11 @@ pub struct Options {
     /// M4-D21 d). Diisi `main.rs` hanya bila oracle hidup ikut run dan tidak dipulihkan (`DIFFTEST_RESTORE` bukan
     /// `all`); skenario ini lalu `TIDAK-DIJALANKAN` seperti `isolation: reset` tanpa pemulihan (review G1 B-5).
     pub counter_refuse: std::collections::BTreeSet<String>,
+    /// dbdiff skema skenario `ddl: true` ([`NoSchemaDiff`] sampai `schema::diff` S2 tersambung).
+    pub schema: Arc<dyn SchemaDiffer>,
+    /// Pemeriksa token jendela oracle untuk [`live_oracle_fence`] (bawaan `fsrestore::inside_oracle_window`; uji
+    /// memasang tiruan).
+    pub inside_window: fn() -> bool,
 }
 
 impl Options {
@@ -307,6 +381,8 @@ impl Options {
             fs: [None, None],
             karat_log: None,
             counter_refuse: Default::default(),
+            schema: Arc::new(NoSchemaDiff),
+            inside_window: crate::fsrestore::inside_oracle_window,
         }
     }
 }
@@ -903,6 +979,8 @@ impl Runner {
             return Err("reset tidak dikonfigurasi".to_owned());
         };
         let side = r.sides[i].clone()?;
+        // M5-D18 h butir 1: pagar kedua di titik eksekusi (yang pertama di `main.rs:reset_setup`).
+        live_oracle_fence(&side, (self.opts.inside_window)())?;
         if self.is_oracle_side(i) {
             // Job oracle yang masih jalan bisa menulis setelah reset (gaps V12).
             self.wait_oracle_jobs(Instant::now() + self.opts.reset_jobs_settle)
@@ -945,6 +1023,9 @@ impl Runner {
         };
         match &side.flush {
             CacheFlush::OracleCompose(project) => oracle_jobs::flush_oracle_cache(project).await?,
+            CacheFlush::OeRedis(addr) => {
+                oracle_jobs::flush_oe_cache(addr).await?;
+            }
             CacheFlush::KaratRedis { addr, db } => {
                 dbdiff::flush_karat_redis(addr, db).await?;
             }
@@ -1881,6 +1962,10 @@ impl Runner {
                 };
                 oracle_jobs::wait_idle(|| oracle_jobs::pending_jobs(&project), deadline).await
             }
+            JobsProbe::Redis(addr) => {
+                let addr = addr.clone();
+                oracle_jobs::wait_idle(|| oracle_jobs::pending_jobs_tcp(&addr), deadline).await
+            }
         }
     }
 
@@ -2545,6 +2630,9 @@ steps:
             fs: [None, None],
             karat_log: None,
             counter_refuse: Default::default(),
+            schema: Arc::new(NoSchemaDiff),
+            // Tanpa token jendela: pagar oracle hidup M5-D18 h aktif di semua uji.
+            inside_window: || false,
         }
     }
 
@@ -3468,6 +3556,7 @@ steps:
             db: db.to_owned(),
             flush: CacheFlush::Fake(fake_reset(n.clone(), log.clone(), "cache")),
             files: None,
+            live_oracle: false,
         };
         ResetSetup {
             admin: ResetDb::Fake(fake_reset(n.clone(), log.clone(), "db")),
@@ -3605,6 +3694,110 @@ steps:
         };
         r.run(&l).await;
         assert!(r.secret_masks().iter().all(Vec::is_empty));
+    }
+
+    /// M5-D18 h butir 1: sisi oracle hidup tanpa token jendela tidak di-reset, tidak di-flush, dan skenario
+    /// `TIDAK-DIJALANKAN` tanpa request apa pun; dengan token jendela yang aktif reset berjalan.
+    #[tokio::test]
+    async fn pagar_oracle_hidup_reset_tanpa_token_tidak_dijalankan() {
+        let n = Arc::new(AtomicU64::new(5));
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let mut opts = test_opts(None, None);
+        let mut setup = reset_setup(&n, &log, Ok(()));
+        if let Ok(side) = &mut setup.sides[0] {
+            side.live_oracle = true;
+        }
+        opts.reset = Some(setup);
+        let (_, r) = run_with(
+            counter_server("A", n.clone(), log.clone()),
+            counter_server("B", n.clone(), log.clone()),
+            "write/naming/x",
+            RESET_YAML,
+            false,
+            opts.clone(),
+        )
+        .await;
+        let e = r.setup_error.clone().unwrap_or_default();
+        assert!(
+            e.contains("TIDAK-DIJALANKAN") && e.contains("jendela oracle"),
+            "{e}"
+        );
+        assert!(r.failed());
+        assert!(log.lock().unwrap().is_empty(), "{:?}", log.lock().unwrap());
+        assert_eq!(n.load(SeqCst), 5);
+        // Self-check (kedua sisi oracle hidup) juga ditolak sebelum fase sisi A.
+        let (_, r) = run_with(
+            counter_server("A", n.clone(), log.clone()),
+            counter_server("B", n.clone(), log.clone()),
+            "write/naming/x",
+            RESET_YAML,
+            true,
+            opts.clone(),
+        )
+        .await;
+        assert!(
+            r.setup_error
+                .unwrap_or_default()
+                .contains("TIDAK-DIJALANKAN")
+        );
+        assert!(log.lock().unwrap().is_empty());
+        // Di dalam jendela: reset sisi oracle hidup berjalan.
+        opts.inside_window = || true;
+        let (_, r) = run_with(
+            counter_server("A", n.clone(), log.clone()),
+            counter_server("B", n.clone(), log.clone()),
+            "write/naming/x",
+            RESET_YAML,
+            false,
+            opts,
+        )
+        .await;
+        assert!(r.setup_error.is_none(), "{:?}", r.setup_error);
+        assert_eq!(log.lock().unwrap()[..2], ["reset-db 0", "reset-cache 0"]);
+    }
+
+    #[test]
+    fn pagar_oracle_hidup_mengenali_proyek_compose() {
+        let side = |flush: CacheFlush, files: Option<FilesReset>, live: bool| ResetSide {
+            db: "x".into(),
+            flush,
+            files,
+            live_oracle: live,
+        };
+        let fake: FakeReset = Arc::new(|_| Ok(()));
+        // Pengosong cache lewat compose oracle = oracle hidup walau `live_oracle` salah.
+        let compose = side(
+            CacheFlush::OracleCompose("karat-oracle".into()),
+            None,
+            false,
+        );
+        assert!(
+            live_oracle_fence(&compose, false)
+                .unwrap_err()
+                .starts_with("TIDAK-DIJALANKAN")
+        );
+        assert!(live_oracle_fence(&compose, true).is_ok());
+        let files = side(
+            CacheFlush::Fake(fake.clone()),
+            Some(FilesReset::Oracle {
+                project: "lain".into(),
+                host: "oracle.localhost".into(),
+                tar: "f.tar".into(),
+            }),
+            false,
+        );
+        assert!(live_oracle_fence(&files, false).is_err());
+        // OE dan Karat: tidak terkena pagar.
+        let oe = side(
+            CacheFlush::OeRedis("127.0.0.1:19803".into()),
+            Some(FilesReset::Local {
+                site_dir: "/tmp/oe".into(),
+                tar: "f.tar".into(),
+            }),
+            false,
+        );
+        assert!(live_oracle_fence(&oe, false).is_ok());
+        assert!(live_oracle_fence(&side(CacheFlush::Fake(fake), None, true), false).is_err());
     }
 
     #[tokio::test]

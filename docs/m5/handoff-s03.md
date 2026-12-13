@@ -10,8 +10,9 @@ mode laporan `@M5` di `run-tagged.sh` (M5-D3), helper E2E, `scripts/report/ci-st
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| Kerangka handoff | selesai | (commit ini) |
-| Commit pertama: `ddl`, `--check`, `SchemaDiffer`, pagar runner, target OE, `requireRestoredRun()` token jendela | berjalan | |
+| Kerangka handoff | selesai | `b9855ae` |
+| Baris owners.tsv S3 untuk hunk `property.rs` (literal `Scenario`) | selesai (ORCH atas permintaan S3) | `3276594` |
+| Commit pertama: `ddl`, `--check`, `SchemaDiffer`, pagar runner, target OE, `requireRestoredRun()` token jendela | selesai (`SchemaDiffer` belum tersambung ke `schema::diff` S2) | (commit ini) |
 | O3: `JobsProbe::Persistent` + memo `jobs_idle_valid`, hook `KaratJobsProbe` | belum | |
 | O7, O8, W7: `prepare_pair`, `run_pair` N latar, ringkasan TSV self-check, baris `history.tsv` | belum | |
 | Mode laporan `@M5` dan `ci-e2e-report-test.sh` | belum | |
@@ -22,11 +23,74 @@ mode laporan `@M5` di `run-tagged.sh` (M5-D3), helper E2E, `scripts/report/ci-st
 
 ## 1. Antarmuka nyata
 
-(diisi per commit)
+### 1.1 Skema skenario dan `--check` (`crates/karat-difftest/src/scenario.rs`)
+
+- `Scenario::ddl: bool` (YAML `ddl: true`, bawaan `false`). Literal `Scenario` di luar berkas ini wajib mengisinya
+  (`property.rs:session_scenario` sudah; **S6**: literal `Scenario` di `property_password.rs` juga).
+- `pub fn step_risks(step: &Step) -> Vec<Risk>`; `pub struct Risk { pub ddl: bool, pub what: String }`. Pemeriksaan
+  statis request (path dan argumen, `${var}` tidak diisi):
+  - DDL: tulis Custom Field atau DocType (semua bentuk tulis), Property Setter dengan properti kolom (`fieldtype`,
+    `length`, `precision`, `default`, `unique`, `search_index`, `not_nullable`) atau properti tak terbaca, method
+    dokumen `save_customization`/`reset_to_defaults`/`trim_table` (`run_doc_method`, v2 `.../method/<m>`, v1
+    `run_method`), `custom_field.rename_fieldname` (POST).
+  - Hanya `reset` (M5-D5 c): tulis User, Role, Has Role, User Permission, Custom DocPerm, DocPerm, Scheduled Job
+    Type, System/Website Settings, Tag, Customize Form, Session Default Settings, Property Setter properti lain;
+    `permission_manager.{add,update,remove,reset}`, `activate_scheduler`, `execute_event`, `skip_next_execution`,
+    `clear_error_logs`, `mark_all_as_read`, `notification_log.mark_as_read`, `set_seen_value`, `user.clear_session`,
+    `switch_theme`, `update_password`/`change_password`/`reset_password`/`bulk_add_roles`/`bulk_remove_roles` (POST saja,
+    `methods=["POST"]` upstream), `set_session_default_values`, `add_tag`/`add_tags` dengan Tag selain seed `kt*`,
+    `as`/login `user_nosettings`/`user_lockout`.
+  - Bentuk tulis yang dikenali: `/api/resource/<DT>[/<n>]` dan `/api/v2/document/<DT>[...]` selain GET/HEAD/OPTIONS,
+    `frappe.client.{insert,insert_many,save,set_value,delete,rename_doc,submit,cancel,bulk_update}`,
+    `frappe.desk.form.save.{savedocs,cancel}`, `frappe.desk.reportview.delete_items`, `run_doc_method`.
+- Aturan `--check` (`validate_risks`): `ddl: true` wajib `isolation: reset` (semua milestone); langkah DDL wajib
+  `ddl: true`; langkah berisiko di `shared` ditolak untuk milestone >= `RISK_FROM_MILESTONE` (M5). Skenario sebelum M5
+  dicatat `pub fn risk_legacy(&[Loaded]) -> Vec<String>` (saat ini 0) dan baris `--check` "langkah berisiko ...".
+  Pemeriksaan login lockout/rate limit tidak statis (penjaga runtime M5-D21 tetap).
+
+### 1.2 Runner (`crates/karat-difftest/src/runner.rs`)
+
+- `ResetSide::live_oracle: bool`; `pub fn live_oracle_fence(side: &ResetSide, inside_window: bool) -> Result<(),
+  String>`: reset DB, `FLUSHALL`, dan pemulihan berkas sisi oracle hidup (atau sisi apa pun yang memakai
+  `CacheFlush::OracleCompose`/`FilesReset::Oracle`) hanya di dalam jendela; galat diawali `TIDAK-DIJALANKAN`.
+  Dipanggil di `Runner::reset_side` sebelum menunggu job, reset, dan flush. `Options::inside_window: fn() -> bool`
+  (bawaan `fsrestore::inside_oracle_window`).
+- Target OE: `CacheFlush::OeRedis(addr)` (semua kunci selain `rq:*`), `JobsProbe::Redis(addr)` (`EVAL_RO`),
+  `FilesReset::Local { site_dir, tar }`.
+- `pub trait SchemaDiffer: Send + Sync { fn delta<'a>(&'a self, admin: &'a MySqlConnectOptions, pristine: &'a str,
+  target: &'a str) -> BoxFuture<'a, Result<Vec<String>, String>>; }`, `pub struct NoSchemaDiff` (bawaan: galat
+  "belum tersambung"), `Options::schema: Arc<dyn SchemaDiffer>`, `pub const SCHEMA_STEP = "dbdiff (skema)"`,
+  `pub type BoxFuture`. **Belum dipanggil runner**: langkah `dbdiff (skema)` disambung sesudah `schema.rs` S2 ada.
+
+### 1.3 `main.rs` dan `oracle_jobs.rs`
+
+- `DIFFTEST_ORACLE_KIND` (`main.rs:oracle_kind`): kosong/`live` = oracle hidup; `oe` wajib `DIFFTEST_ORACLE_DB`
+  dengan DB `karat_m5<s|g|r>NN_oe`, `DIFFTEST_ORACLE_REDIS=127.0.0.1:198NN`, `DIFFTEST_ORACLE_FILES=<direktori site OE>`
+  (berisi `site_config.json`, `public/files`, `private/files`), dan `DIFFTEST_ORACLE_URL` di port `197NN`. Ditolak: DB
+  oracle hidup, `DIFFTEST_ORACLE_COMPOSE=karat-oracle`, Redis di luar 19800-19899, port 8020, variabel OE tanpa
+  `kind=oe`. Kind `oe`: tanpa kunci oracle bersama, tanpa penjaga counter/seed, tanpa `counter_refuse`, `fs_check`
+  dan pemulihan berkas lokal di `DIFFTEST_ORACLE_FILES`, `encryption_key` dari `site_config.json` OE, reset diizinkan
+  dengan `DIFFTEST_RESET=all`.
+- Oracle hidup: `reset_setup` menolak sisi oracle di luar jendela (pesan skenario `TIDAK-DIJALANKAN: isolation:
+  reset di oracle: oracle hidup di luar jendela oracle ...`).
+- `oracle_jobs::{oe_redis_addr, pending_jobs_tcp, flush_oe_cache, JOBS_LUA, OE_REDIS_PORTS}`;
+  `flush_oracle_cache` menolak di luar jendela (`TIDAK-DIJALANKAN`, pagar ketiga).
+
+### 1.4 E2E (`e2e/tests/helpers.ts`)
+
+- `requireRestoredRun(reason?)`: Karat dan OE (`E2E_TARGET_KIND=oe`) lolos; oracle hidup (`oracle.localhost:8020`)
+  wajib token jendela aktif (`insideOracleWindow()`: `KARAT_ORACLE_WINDOW` = `token=` di
+  `${KARAT_ORACLE_LOCK:-/tmp/karat-oracle.lock}.window` dan `/proc/<pid>` ada); di luar jendela `test.skip`, dan
+  `CI=1` tanpa token melempar galat. Juga `isLiveOracle(url?)`, `insideOracleWindow(env?)`.
 
 ## 2. Cara uji
 
-(diisi per commit)
+- Uji unit: `cargo test -p karat-difftest --lib --bins` (scenario `langkah_berisiko_dan_ddl_di_check`; runner
+  `pagar_oracle_hidup_reset_tanpa_token_tidak_dijalankan`, `pagar_oracle_hidup_mengenali_proyek_compose`; main
+  `target_oe_eksplisit_dan_oracle_hidup_ditolak`; oracle_jobs `alamat_redis_oe`, `flush_oracle_hidup_di_luar_jendela_ditolak`).
+- `karat-difftest --check`: 0 langkah berisiko warisan, 0 skenario `ddl: true` (sebelum S2/S12/S16 menambah).
+- Build selama WIP tahap lain merah: worktree `target/wt-s03` (HEAD) dengan `CARGO_TARGET_DIR=target/wt-s03-target`;
+  berkas S3 disalin dari working tree utama ke worktree, tidak sebaliknya.
 
 ## 3. Skenario
 

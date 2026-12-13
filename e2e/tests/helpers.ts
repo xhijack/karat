@@ -1,6 +1,6 @@
 // Helper Playwright bersama (docs/m4/plan.md S4, acceptance.md 7.3). Semua spec dijalankan ke kedua target
 // (TARGET=oracle|karat); ekspektasi literal diambil dari oracle.
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import {
   expect,
   request as apiRequest,
@@ -53,6 +53,63 @@ export function requireSecondProcess(): string {
     throw new Error(`KARAT_URL_B (${b}) menunjuk proses yang sama dengan KARAT_URL (${a})`);
   }
   return b;
+}
+
+/** Port URL (`http:` tanpa port = 80). */
+function portOf(u: URL): string {
+  return effectivePort(u);
+}
+
+/**
+ * Oracle hidup = `oracle.localhost:8020` (oracle/compose.yaml, CLAUDE.md "Port"). OE (`E2E_TARGET_KIND=oe`,
+ * scripts/oracle-sandbox.sh, port 197NN) dan Karat (DB pribadi yang dipulihkan) bukan oracle hidup.
+ */
+export function isLiveOracle(url: string = baseUrlFor()): boolean {
+  if (TARGET === "karat" || process.env.E2E_TARGET_KIND === "oe") return false;
+  const u = new URL(url);
+  return u.hostname === "oracle.localhost" && portOf(u) === "8020";
+}
+
+/**
+ * Token jendela oracle aktif (docs/m5/plan.md M5-D18 h butir 3, pola `scripts/harness.sh: inside_oracle_window` dan
+ * `karat_difftest::fsrestore::inside_oracle_window`): env `KARAT_ORACLE_WINDOW` sama dengan `token=` di
+ * `<kunci>.window` (`KARAT_ORACLE_LOCK`, bawaan `/tmp/karat-oracle.lock`) dan proses penahan `pid=` masih hidup.
+ */
+export function insideOracleWindow(env: Record<string, string | undefined> = process.env): boolean {
+  const want = env.KARAT_ORACLE_WINDOW ?? "";
+  if (!want) return false;
+  const lock = env.KARAT_ORACLE_LOCK || "/tmp/karat-oracle.lock";
+  let state: string;
+  try {
+    state = readFileSync(`${lock}.window`, "utf8");
+  } catch {
+    return false;
+  }
+  const get = (k: string) =>
+    state
+      .split("\n")
+      .map((l) => (l.startsWith(`${k}=`) ? l.slice(k.length + 1) : undefined))
+      .find((v) => v !== undefined);
+  const token = get("token");
+  const pid = get("pid") ?? "";
+  return token === want && /^[0-9]+$/.test(pid) && existsSync(`/proc/${pid}`);
+}
+
+/**
+ * Langkah yang menulis data admin atau seed (M5-D5 c dan i): hanya di run berpemulihan. Karat dan OE selalu boleh.
+ * Oracle hidup (`oracle.localhost:8020`) wajib token jendela yang aktif ([`insideOracleWindow`]), bukan hanya env:
+ * di luar jendela tes dilewati (`test.skip`), dan `CI=1` tanpa token jendela melempar galat supaya run CI yang mengaku
+ * berpemulihan tidak diam-diam melewati langkahnya. Panggil di awal tes (atau sebelum langkah penulis).
+ */
+export function requireRestoredRun(reason = "menulis data admin (M5-D5 c)"): void {
+  if (!isLiveOracle()) return;
+  if (insideOracleWindow()) return;
+  if (process.env.CI === "1") {
+    throw new Error(
+      `requireRestoredRun: CI=1 terhadap oracle hidup tanpa token jendela oracle yang aktif (KARAT_ORACLE_WINDOW); ${reason}`,
+    );
+  }
+  test.skip(true, `oracle hidup di luar jendela berpemulihan: ${reason}`);
 }
 
 /** Bagian 2.2 butir 1: form /login lalu tunggu /desk. `user` boleh objek `{usr, pwd}` atau kunci `USERS`. */
