@@ -212,7 +212,23 @@ Diisi S1 selama tahap; rincian dan hash commit di [handoff-s01.md](handoff-s01.m
   perubahan perilaku. Beda kecil dari teks plan: tanpa `JobQueue` terpasang `Ctx::enqueue` memberi galat komposisi
   bertipe (`karat_core::jobs::queue_missing`), bukan D-4, karena tidak ada perilaku upstream yang di-stub dan tidak ada
   pemanggil produksi sebelum S5; `RequestHead::none()` dibuat S5 (hunk `request.rs` milik S5).
-- **DEV-46** (K-GATE2-10, U5 K1): commit `7d23230`. Skenario menunggu verifikasi OE (commit pertama S2/S3).
+- **DEV-46** (K-GATE2-10, U5 K1): commit `7d23230` (`naming::name_comparable` di `delete::delete_doc`,
+  `naming::auth_name` untuk `DELETE __Auth`). Self-check Karat vs Karat kedua skenario lulus; sisi oracle (OE) menunggu
+  commit pertama S2/S3 dan diserahkan ke G1. Perluasan ke `assign_to.remove`/`remove_multiple` (S14) dan
+  `get_open_count` (S7) memakai helper yang sama (interfaces.md bagian 7).
+- **O2** (M5-D4): commit `d188806`; login debug median ±0,31 detik menjadi ±0,077 detik di host bersama (informatif;
+  G1 mengukur ulang dengan W7).
+- **Dependency** (U6, M5-D22 e): commit `3042431`: `rpassword` 7.5 (karat-cli), `fancy-regex` 0.21 (karat-desk),
+  `flate2` untuk karat-cli, bagian "Biner eksternal" di `docs/deps.md`; `deny.toml` tidak berubah. Sesudah itu
+  `du -sh target` 23G, `df -h /` sisa 11G. Peringatan manifest `unused dependency` (cargo 1.100) untuk `rpassword` dan
+  `fancy-regex` sampai S21/S22 dan S23 memakainya.
+- **Notice** (K-GATE2-14): inventaris 20 butir di [handoff-s01.md](handoff-s01.md) bagian "Notice" (commit
+  `6123535`); penerapan G1.
+- **Review pembuka** (M5-D20): `review-g0.md` bagian 2 dan 3 (commit `7a79a99`). Butir yang menunggu keputusan ORCH:
+  R0A-2 (filter/urutan atas field ber-mask: perluas DEV-45 fail-safe atau tiru + GHSA; rekomendasi S1 fail-safe), R0A-5
+  (`docinfo_update` membawa isi Comment ke room doc: perluas penerimaan U6 atau fail-safe DEV-38), R0B-1 (pemilik
+  `get_events`, usul S19), R0B-2 (pemilik `get_notification_info`, usul S7), R0B-3 (jangkar K-b sapuan S24), dan aturan
+  uji DB cache bersama (A9). B12 dan B14 dibawa ke G1.
 
 ## Perubahan keputusan
 

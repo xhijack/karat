@@ -17,8 +17,9 @@ DEV-46 (U5 K1), O2, dependency (U6), inventaris notice (K-GATE2-14), dan verifik
 | O2 profil dev kripto (opt-level 3: sha2, hmac, pbkdf2, digest, block-buffer, crypto-common, hybrid-array, cpufeatures, typenum; opt-level 2: karat-auth), uji hash pbkdf2 (`password::tests::pbkdf2_vektor_passlib`, `hash_default_seperti_passlib`) hijau; login debug ±300 ms -> ±65-100 ms (bagian 2) | selesai | `d188806` |
 | Dependency: `rpassword` 7.5 (karat-cli), `fancy-regex` 0.21 (karat-desk), `flate2` untuk karat-cli; `docs/deps.md` baris baru dan bagian "Biner eksternal" (`mariadb-dump`/`mysqldump`, `mariadb`/`mysql`, `tar`, `gpg`); `deny.toml` tidak berubah (lisensi baru sudah di allowlist, `cargo deny check` ok); `deps_registry` hijau | selesai | `3042431` |
 | Inventaris notice pihak ketiga (bagian "Notice", 20 butir dengan usulan per butir; penerapan G1) | selesai | `6123535` |
-| Verifikasi review pembuka (`review-g0.md` bagian 2 "Temuan mentah" lensa A/B dan bagian 3 "Verifikasi"): R0A-1 CONFIRMED dan diperbaiki (`7d23230`); R0A-2, R0A-5, R0B-1..7 CONFIRMED (dirutekan); R0A-3, R0A-4 PLAUSIBLE (OE: S7, S14); B12, B14 unchecked -> G1 | selesai | (commit ini) |
-| Pembersihan | belum | |
+| Verifikasi review pembuka (`review-g0.md` bagian 2 "Temuan mentah" lensa A/B dan bagian 3 "Verifikasi"): R0A-1 CONFIRMED dan diperbaiki (`7d23230`); R0A-2, R0A-5, R0B-1..7 CONFIRMED (dirutekan); R0A-3, R0A-4 PLAUSIBLE (OE: S7, S14); B12, B14 unchecked -> G1 | selesai | `7a79a99` |
+| `make check` hijau (1.428 lulus, 0 gagal, 2 diabaikan), `cargo deny check` ok, `KARAT_STUB_GATE=M4 stub_registry` 13/13, `karat-difftest --check` lulus | selesai | (commit ini) |
+| Pembersihan: proses Karat dihentikan, DROP DATABASE `karat_m5s01` dan `karat_m5s01_pristine`, DROP USER `karat_m5s01`@`'%'` dan `@'10.0.2.1'` (IF EXISTS), `flush_karat_redis karat_m5s01` (7 kunci), `rm -rf var/sites-karat_m5s01`, log `target/difftest/karat-serve-19301.log`, salinan binary di scratch. Tanpa OE, tanpa slot `res-lock.sh`, tanpa dokumen atau sesi di oracle hidup | selesai | (commit ini) |
 
 ## 1. Antarmuka nyata
 
@@ -63,8 +64,18 @@ memasang antrean bawaan. `RequestHead::none()` tidak dibuat S1 karena `crates/ka
 
 | Skenario | Isolasi | Status |
 | --- | --- | --- |
-| `write/delete/non_str_name` (baru, `milestone: M5`) | `reset` | `--check` lulus; self-check OE dan oracle vs Karat pribadi menunggu OE (S2/S3). Jendela gerbang: daftar reset |
-| `write/bulk/delete_items_bool_name` (langkah 4 dan langkah baru 6 `deviation: DEV-46`) | `reset` | `--check` lulus; sama |
+| `write/delete/non_str_name` (baru, `milestone: M5`) | `reset` | `--check` lulus; self-check Karat vs Karat (`DIFFTEST_RESTORE=karat`, reset dengan pristine `karat_m5s01_pristine`) **lulus** 15/15 termasuk dbdiff; self-check OE dan oracle vs Karat menunggu OE (S2/S3) -> G1. Jendela gerbang: daftar reset |
+| `write/bulk/delete_items_bool_name` (langkah 4 dan langkah baru 6 `deviation: DEV-46`) | `reset` | `--check` lulus; self-check Karat vs Karat **lulus** 7/7 termasuk dbdiff; sisi oracle sama dengan di atas |
+
+Perintah self-check Karat vs Karat (14 Des 2026 06.20 WIB, 6,3 detik untuk dua skenario):
+`KARAT_NO_BUILD=1 KARAT_DB_MAX_CONNECTIONS=4 DIFFTEST_PORT=19301 DIFFTEST_DB=karat_m5s01
+DIFFTEST_SITES_DIR=var/sites-karat_m5s01 DIFFTEST_RESTORE=karat DIFFTEST_PRISTINE_DB=karat_m5s01_pristine
+scripts/difftest.sh --self-check --self-check-target karat --only-exact write/delete/non_str_name --only-exact
+write/bulk/delete_items_bool_name`. Untuk G1 (sisi oracle, OE atau jendela): `--self-check` kedua skenario di OE
+dengan dbdiff OE vs pristine hanya dokumen `e2e-`, lalu oracle vs Karat; harapan: langkah ber-`deviation: DEV-46`
+dilaporkan DEV (oracle menghapus, Karat tidak), langkah lain PASS, dbdiff skenario PASS (langkah "bersihkan"
+menyamakan DB). Bila oracle ternyata menolak `client.delete name: 0` lebih awal (analisis source: `frappe.db.exists`
+-> `get_values(filters=0)` numerik), langkah 4-6 `non_str_name` tetap DEV atau PASS tanpa melonggarkan apa pun.
 
 DocType `KT V4 Misc` (nama hash, kosong di snapshot) dipakai `non_str_name` supaya hapus massal upstream hanya
 mengenai dokumen skenario; langkah "bersihkan" menyamakan DB kedua sisi sehingga dbdiff tetap aktif. Bila self-check
@@ -73,7 +84,9 @@ ber-`deviation` tetap benar (Karat selalu `DoesNotExistError`), tetapi komentar 
 
 ## Registri
 
-(diisi)
+Tidak ada baris `docs/stubs.md` yang berubah di S1 (kerangka tanpa D-4 baru; `queue_missing` adalah galat komposisi,
+bukan stub perilaku upstream). Baris `docs/deviations.md`: DEV-46 baru (`7d23230`). Tidak ada baris multi-tahap
+(M5-D19 b) untuk agen gerbang.
 
 ## Notice
 
@@ -113,9 +126,32 @@ teramati" saja (redis-py, cryptography, Pillow), keputusan itu dicatat di decisi
 
 ## Upstream map
 
-(diisi)
+Untuk digabung agen gerbang ke `docs/upstream-map.md` (M5-D22 b):
+
+- Baris "Hapus dokumen dan link balik": tambahkan "M5 S1 (DEV-46): `model/delete_doc.py::delete_doc` nama bukan str
+  pada DocType ber-`name` teks diperlakukan sebagai tidak ada sebelum `frappe.db.exists`
+  (`karat-doc::naming::name_comparable`); `utils/password.py::remove_encrypted_password` mengikat teks
+  (`naming::auth_name`, dipakai `validate.rs:save_passwords_doc`); `client.py::delete` (`name: str | int`) dan
+  `desk/reportview.py::delete_items`/`delete_bulk` tertutup lewat `delete_doc`".
+- Baris "Job dan scheduler" (`utils/background_jobs.py`): tambahkan "M5 S1 kerangka `karat_core::jobs`
+  (`EnqueueRequest` = argumen `enqueue`, `JobEnvelope` = `queue_args`, `JobInfo` = `frappe.local.job`, `JobId` =
+  `create_job_id`), `AfterCommit::Enqueue` = `enqueue_after_commit`, `karat_http::registry::JobSpec`; badan S5/S10".
+- Baris baru atau perluasan "Auth dan session": "`rate_limiter.py::rate_limit` -> kerangka
+  `karat_http::registry::RateLimit` dan `MethodSpec::rate_limit` (M5 S1; penegakan S8)".
+- Baris "Siklus hidup dokumen dan controller": tambahkan "M5 S1 kerangka `DocController::init` (`__setup__` dari
+  `Document.init_from_dict`/`load_from_db`), `perm_log_options`
+  (`core/doctype/permission_log/permission_log.py::make_perm_log`/`get_permission_log_options`), `db_insert`
+  (`Document.db_insert`), `karat_doc::virtuals` (child/field virtual `User.active_sessions`,
+  `Scheduled Job Type.next_execution`), `DocFlags::ignore_save_passwords` (`Document._save_passwords`); badan S7/S8".
 
 ## Lingkungan
+
+- Akhir tahap (14 Des 2026 ±06.25 WIB): `df -h /` sisa 11G; **swap terpakai 7.999 MiB dari 8.191 MiB** (di atas ambang
+  6 GiB `res-lock.sh`; proses S1 sudah tidak ada). ORCH perlu memantau sebelum agen berikutnya memakai OE/Playwright.
+- Tidak ada penghapusan yang ditolak izin. Scratch S1 (`m5-S1/`) hanya berisi skrip kecil, log, dan berkas pesan commit.
+- Ukuran: produksi Rust ±610 baris (kerangka lintas tahap ±530 termasuk dok komentar, DEV-46 ±75; plan bagian 8
+  memperkirakan S1 150-300 baris untuk DEV-46, `name_comparable`, dan O2 tanpa menghitung kerangka), uji Rust ±410
+  baris (plan 200-300), dua skenario YAML. O2 dan dependency di `Cargo.toml` (tidak dihitung).
 
 - Sesudah commit dependency (14 Des 2026 06.08 WIB): `cargo build --workspace --all-targets` 2 menit 22 detik
   (`CARGO_BUILD_JOBS=4`); `du -sh target` = 23G; `df -h /` sisa 11G dari 103G (90% terpakai). cargo 1.100 memberi
