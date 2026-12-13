@@ -2,6 +2,11 @@
 //! (`oracle_window_begin`) menahan kunci bersama (`oracle_lock_shared`) dan sebaliknya; dua kunci bersama boleh
 //! serentak; perintah yang membawa token jendela tidak menunggu jendelanya sendiri.
 //!
+//! Sejak M5 (docs/m5/plan.md M5-D5 k, M5-D18 h butir 1): penanda kotor `<kunci>.dirty` yang ditulis
+//! `oracle_window_begin` dan hanya dihapus `oracle_dirty_clear` menolak kunci bersama walau penahan jendela sudah mati,
+//! dan `restore_oracle`/`reset_oracle_files`/`flush_oracle_cache` di luar jendela gagal `TIDAK-DIJALANKAN` tanpa
+//! memanggil `docker`.
+//!
 //! Memakai file kunci sementara (`KARAT_ORACLE_LOCK`), bukan `/tmp/karat-oracle.lock`, jadi aman dijalankan saat agen
 //! lain memegang kunci oracle sungguhan. Butuh `bash`, `flock`, dan `setsid` (util-linux).
 
@@ -69,6 +74,12 @@ impl Env {
             .unwrap();
         wait_for(|| ready.exists(), "pemegang kunci bersama siap");
         (child, hold)
+    }
+
+    fn dirty(&self) -> PathBuf {
+        let mut p = self.lock.as_os_str().to_owned();
+        p.push(".dirty");
+        PathBuf::from(p)
     }
 
     fn token(&self) -> String {
@@ -147,6 +158,20 @@ fn jendela_menahan_kunci_bersama() {
     assert!(inside.status.success(), "{}", stderr(&inside));
     assert!(stderr(&inside).contains("kunci bersama oracle tidak diambil"));
 
+    // M5-D5 k: penanda kotor ditulis saat jendela dibuka; menghapusnya butuh token jendela.
+    let dirty = env.dirty();
+    let text = std::fs::read_to_string(&dirty).unwrap();
+    assert!(text.contains("label=uji-excl\n"), "{text}");
+    assert!(text.contains(&format!("token={token}\n")), "{text}");
+    let clear = env.run("oracle_dirty_clear");
+    assert_eq!(clear.status.code(), Some(1));
+    assert!(
+        stderr(&clear).contains("TIDAK-DIJALANKAN"),
+        "{}",
+        stderr(&clear)
+    );
+    assert!(dirty.exists());
+
     // Token salah tidak boleh menutup jendela.
     let wrong = env
         .cmd("oracle_window_end")
@@ -156,16 +181,143 @@ fn jendela_menahan_kunci_bersama() {
     assert_eq!(wrong.status.code(), Some(1));
     assert_eq!(env.token(), token);
 
-    // Tutup; kunci bersama langsung tersedia.
+    // Langkah akhir jendela lulus: penanda dihapus, lalu tutup; kunci bersama langsung tersedia.
+    let close = env
+        .cmd("oracle_dirty_clear && oracle_window_end")
+        .env("KARAT_ORACLE_WINDOW", &token)
+        .output()
+        .unwrap();
+    assert!(close.status.success(), "{}", stderr(&close));
+    assert!(!stderr(&close).contains("PERINGATAN"), "{}", stderr(&close));
+    assert!(!dirty.exists());
+    assert_eq!(env.token(), "");
+    let after = env.run("ORACLE_LOCK_WAIT=0 oracle_lock_shared && ! inside_oracle_window");
+    assert!(after.status.success(), "{}", stderr(&after));
+}
+
+/// M5-D5 k: jendela yang ditutup tanpa `oracle_dirty_clear` meninggalkan penanda; kunci bersama (dengan atau tanpa
+/// tunggu) ditolak sampai jendela berikutnya menyelesaikan pemulihan.
+#[test]
+fn penanda_kotor_menolak_kunci_bersama() {
+    let env = Env::new("dirty");
+    let open = env.run("oracle_window_begin uji-dirty");
+    assert!(open.status.success(), "{}", stderr(&open));
+    let token = env.token();
     let close = env
         .cmd("oracle_window_end")
         .env("KARAT_ORACLE_WINDOW", &token)
         .output()
         .unwrap();
     assert!(close.status.success(), "{}", stderr(&close));
-    assert_eq!(env.token(), "");
-    let after = env.run("ORACLE_LOCK_WAIT=0 oracle_lock_shared && ! inside_oracle_window");
+    assert!(
+        stderr(&close).contains("PERINGATAN: jendela ditutup dengan penanda kotor"),
+        "{}",
+        stderr(&close)
+    );
+    assert!(env.dirty().exists());
+    for wait in ["0", "2"] {
+        let t0 = Instant::now();
+        let o = env.run(&format!("ORACLE_LOCK_WAIT={wait} oracle_lock_shared"));
+        assert_eq!(o.status.code(), Some(1), "wait {wait}: {}", stderr(&o));
+        assert!(stderr(&o).contains("oracle kotor"), "{}", stderr(&o));
+        assert!(stderr(&o).contains("'uji-dirty'"), "{}", stderr(&o));
+        assert!(
+            t0.elapsed() < Duration::from_secs(2),
+            "penanda kotor harus gagal tanpa menunggu"
+        );
+    }
+    // Kunci bersama yang ditolak tidak tertinggal: jendela berikutnya langsung terbuka dan mencatat penanda lama.
+    let open = env.run("ORACLE_WINDOW_WAIT=1 oracle_window_begin uji-pulih");
+    assert!(open.status.success(), "{}", stderr(&open));
+    assert!(
+        stderr(&open).contains("masih ada; mulai dari langkah pemulihan"),
+        "{}",
+        stderr(&open)
+    );
+    let text = std::fs::read_to_string(env.dirty()).unwrap();
+    assert!(text.contains("label=uji-pulih\n"), "{text}");
+    assert!(text.contains("prev=uji-dirty\n"), "{text}");
+    let token = env.token();
+    let done = env
+        .cmd("oracle_dirty_clear && oracle_window_end")
+        .env("KARAT_ORACLE_WINDOW", &token)
+        .output()
+        .unwrap();
+    assert!(done.status.success(), "{}", stderr(&done));
+    assert!(!env.dirty().exists());
+    let after = env.run("ORACLE_LOCK_WAIT=0 oracle_lock_shared");
     assert!(after.status.success(), "{}", stderr(&after));
+}
+
+/// M5-D18 h butir 1: tanpa token jendela, pemulihan, reset berkas, dan FLUSHALL oracle gagal `TIDAK-DIJALANKAN`
+/// sebelum `docker` dipanggil (program `docker` tiruan di PATH mencatat setiap panggilan).
+#[test]
+fn pagar_oracle_hidup_tanpa_token() {
+    let env = Env::new("pagar");
+    let bin = env.dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let calls = env.dir.join("docker-calls");
+    let docker = bin.join("docker");
+    std::fs::write(
+        &docker,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >>'{}'\nexit 0\n",
+            calls.display()
+        ),
+    )
+    .unwrap();
+    assert!(
+        Command::new("chmod")
+            .arg("+x")
+            .arg(&docker)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    for f in ["restore_oracle", "reset_oracle_files", "flush_oracle_cache"] {
+        // Token palsu dan tanpa token: sama-sama ditolak.
+        for token in [None, Some("w-palsu")] {
+            let mut c = env.cmd(&format!("{f}; echo rc=$?"));
+            c.env("PATH", &path);
+            if let Some(t) = token {
+                c.env("KARAT_ORACLE_WINDOW", t);
+            }
+            let o = c.output().unwrap();
+            let out = String::from_utf8_lossy(&o.stdout).into_owned();
+            assert!(out.contains("rc=1"), "{f} {token:?}: {out} {}", stderr(&o));
+            assert!(
+                stderr(&o).contains("TIDAK-DIJALANKAN"),
+                "{f}: {}",
+                stderr(&o)
+            );
+        }
+    }
+    assert!(
+        !calls.exists(),
+        "docker terpanggil tanpa jendela: {}",
+        std::fs::read_to_string(&calls).unwrap_or_default()
+    );
+    // Di dalam jendela sendiri pagar terbuka: flush_oracle_cache sampai ke docker (tiruan).
+    let open = env.run("oracle_window_begin uji-pagar");
+    assert!(open.status.success(), "{}", stderr(&open));
+    let token = env.token();
+    let o = env
+        .cmd("flush_oracle_cache && oracle_dirty_clear && oracle_window_end")
+        .env("PATH", &path)
+        .env("KARAT_ORACLE_WINDOW", &token)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", stderr(&o));
+    let log = std::fs::read_to_string(&calls).unwrap();
+    assert!(
+        log.contains("exec -T redis-cache redis-cli FLUSHALL"),
+        "{log}"
+    );
 }
 
 #[test]
@@ -217,7 +369,7 @@ fn kunci_bersama_menahan_jendela() {
     let fast = env.run("ORACLE_LOCK_WAIT=0 oracle_lock_shared");
     assert_eq!(fast.status.code(), Some(1));
     let close = env
-        .cmd("oracle_window_end")
+        .cmd("oracle_dirty_clear && oracle_window_end")
         .env("KARAT_ORACLE_WINDOW", &token)
         .output()
         .unwrap();
@@ -231,12 +383,9 @@ fn penahan_jendela_berumur_terbatas() {
     assert!(open.status.success(), "{}", stderr(&open));
     // Penahan keluar sendiri sesudah umur maksimum (penjaga bila agen gerbang mati tanpa oracle_window_end).
     wait_for(|| env.token().is_empty(), "penahan jendela keluar sendiri");
-    wait_for(
-        || {
-            env.run("ORACLE_LOCK_WAIT=0 oracle_lock_shared")
-                .status
-                .success()
-        },
-        "kunci bersama tersedia lagi",
-    );
+    // Kunci eksklusif lepas, tetapi penanda kotor tetap (M5-D5 k): kunci bersama ditolak, bukan "tersedia lagi".
+    let o = env.run("ORACLE_LOCK_WAIT=0 oracle_lock_shared");
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    assert!(stderr(&o).contains("oracle kotor"), "{}", stderr(&o));
+    assert!(env.dirty().exists());
 }

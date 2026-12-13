@@ -1082,12 +1082,18 @@ pub struct ResetStats {
 }
 
 /// Pulihkan tabel `target` yang berbeda dari pristine. Gagal bila himpunan tabel berbeda (ada DDL) atau checksum
-/// setelah reset masih berbeda.
+/// setelah reset masih berbeda. DB oracle hidup (bukan `karat_…`) di luar jendela sendiri ditolak `TIDAK-DIJALANKAN`
+/// sebelum query apa pun (M5-D18 h butir 1, [`crate::fsrestore::guard_live_oracle`]).
 pub async fn reset_db(
     admin: &mut MySqlConnection,
     target: &str,
     p: &Pristine,
 ) -> Result<ResetStats, DbError> {
+    crate::fsrestore::guard_live_oracle(
+        &crate::fsrestore::LiveOracleTarget::Db(target),
+        "reset-db",
+    )
+    .map_err(|e| DbError::Sql(sqlx::Error::Configuration(e.into())))?;
     if target == p.db {
         return Err(DbError::BadTable(format!(
             "target reset sama dengan DB pristine `{target}`"

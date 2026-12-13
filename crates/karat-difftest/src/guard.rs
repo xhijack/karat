@@ -83,6 +83,12 @@ pub enum GuardError {
     },
     #[error("kunci oracle {path}: {err}")]
     LockIo { path: String, err: std::io::Error },
+    /// Penanda kotor `<kunci>.dirty` ada (M5-D5 k): jendela terakhir tidak menyelesaikan langkah akhirnya.
+    #[error(
+        "oracle kotor: {0}; kunci bersama ditolak sampai langkah pemulihan jendela selesai (M5-D5 k; ORCH/agen \
+         gerbang: oracle_window_begin, pemulihan, oracle_dirty_clear)"
+    )]
+    Dirty(String),
     #[error(transparent)]
     Db(#[from] DbError),
     #[error("{0}")]
@@ -119,7 +125,10 @@ pub fn lock_wait_secs(raw: Option<&str>) -> Result<u64, GuardError> {
 }
 
 /// Ambil kunci bersama dengan aturan `oracle_lock_shared`: di dalam jendela tidak diambil; bila jendela aktif,
-/// `wait` nol gagal cepat, selain itu tunggu paling lama `wait` (pesan tunggu dikirim ke `notice` sekali).
+/// `wait` nol gagal cepat, selain itu tunggu paling lama `wait` (pesan tunggu dikirim ke `notice` sekali). Sesudah
+/// kunci didapat, penanda kotor `<kunci>.dirty` (M5-D5 k) membuat panggilan gagal [`GuardError::Dirty`] walau
+/// penahan jendela sudah mati (penanda ditulis dan dihapus pemegang kunci eksklusif, jadi keadaannya tetap selama
+/// kunci bersama dipegang).
 pub fn acquire_shared(
     path: &Path,
     wait: Duration,
@@ -149,6 +158,11 @@ pub fn acquire_shared(
     loop {
         match file.try_lock_shared() {
             Ok(()) => {
+                let dirty = crate::fsrestore::dirty_path_of(path);
+                if dirty.exists() {
+                    // `file` di-drop: kunci bersama lepas.
+                    return Err(GuardError::Dirty(dirty_desc(&dirty)));
+                }
                 return Ok(OracleLock {
                     file: Some(file),
                     note: format!("kunci bersama oracle {}", path.display()),
@@ -188,6 +202,24 @@ pub fn acquire_from_env(notice: &mut dyn FnMut(String)) -> Result<OracleLock, Gu
         Duration::from_secs(wait),
         crate::fsrestore::inside_oracle_window(),
         notice,
+    )
+}
+
+/// Ringkasan penanda kotor seperti `scripts/harness.sh: oracle_dirty_desc`.
+fn dirty_desc(dirty: &Path) -> String {
+    let text = std::fs::read_to_string(dirty).unwrap_or_default();
+    let get = |k: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(k).and_then(|r| r.strip_prefix('=')))
+            .filter(|v| !v.is_empty())
+            .unwrap_or("?")
+            .to_owned()
+    };
+    format!(
+        "penanda kotor {} dari jendela '{}' sejak {}",
+        dirty.display(),
+        get("label"),
+        get("since")
     )
 }
 
@@ -1396,6 +1428,30 @@ steps:
         .unwrap();
         assert!(got.held());
         t.join().unwrap();
+        drop(got);
+        // M5-D5 k: penanda kotor menolak kunci bersama walau tidak ada penahan; di dalam jendela tetap boleh.
+        let dirty = crate::fsrestore::dirty_path_of(&path);
+        std::fs::write(
+            &dirty,
+            "label=G1-uji\ntoken=w1\nsince=2026-12-14T00:00:00Z\n",
+        )
+        .unwrap();
+        let e = acquire_shared(&path, Duration::from_secs(5), false, &mut |m| notes.push(m))
+            .unwrap_err();
+        assert!(matches!(e, GuardError::Dirty(_)), "{e}");
+        assert!(e.to_string().contains("'G1-uji'"), "{e}");
+        assert!(e.to_string().contains("oracle_dirty_clear"), "{e}");
+        let inside = acquire_shared(&path, Duration::ZERO, true, &mut |m| notes.push(m)).unwrap();
+        assert!(!inside.held());
+        // Kunci bersama yang ditolak sudah lepas: kunci eksklusif langsung didapat.
+        let excl = OpenOptions::new().append(true).open(&path).unwrap();
+        assert!(
+            excl.try_lock().is_ok(),
+            "kunci bersama tertinggal sesudah Dirty"
+        );
+        drop(excl);
+        std::fs::remove_file(&dirty).unwrap();
+        assert!(acquire_shared(&path, Duration::ZERO, false, &mut |m| notes.push(m)).is_ok());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

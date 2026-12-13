@@ -44,6 +44,14 @@ _check_db_name() {
 #   di shell berikutnya: `export KARAT_ORACLE_WINDOW="$(oracle_window_token)"`). `oracle_lock_shared` dengan token
 #   yang cocok tidak mengambil kunci (tidak menunggu jendelanya sendiri). Pemakai Rust (`File::lock_shared`) memakai
 #   aturan yang sama lewat `karat_difftest::fsrestore::inside_oracle_window`.
+# - Penanda kotor (docs/m5/plan.md M5-D5 k): `oracle_window_begin` menulis `<kunci>.dirty` (label, token, waktu) sebelum
+#   tulisan pertama ke oracle; penanda hanya dihapus `oracle_dirty_clear` di langkah akhir jendela (M5-D5 a: pemulihan,
+#   verify-v<n>.sql, counter, sha256 berkas, `karat-difftest reset-db --verify-only` lulus), bukan oleh
+#   `oracle_window_end`. Selama penanda ada, `oracle_lock_shared` (dan `karat_difftest::guard::acquire_shared`) gagal
+#   walau penahan jendela sudah mati: oracle mungkin setengah dipulihkan. Agen yang melanjutkan memulai dari langkah
+#   pemulihan di jendela baru.
+# - Pagar oracle hidup (M5-D18 h butir 1, M5-D5 l): `restore_oracle`, `reset_oracle_files`, dan `flush_oracle_cache`
+#   gagal (`return 1`, pesan `TIDAK-DIJALANKAN`) di luar jendela sendiri (`require_oracle_window`).
 #
 # Env: ORACLE_LOCK_WAIT (detik tunggu kunci bersama, bawaan 600; 0 = gagal cepat), ORACLE_WINDOW_WAIT (detik tunggu
 # kunci eksklusif, bawaan 600 = M4-D21 "tunggu paling lama 10 menit lalu gagal"), ORACLE_WINDOW_MAX (umur maksimum
@@ -85,6 +93,39 @@ inside_oracle_window() {
   [ -n "$token" ] && [ "$token" = "$KARAT_ORACLE_WINDOW" ]
 }
 
+# oracle_is_dirty: benar bila penanda kotor `<kunci>.dirty` ada (M5-D5 k).
+oracle_is_dirty() {
+  [ -e "$ORACLE_LOCK.dirty" ]
+}
+
+# oracle_dirty_desc: ringkasan penanda kotor (label, token, waktu) untuk pesan.
+oracle_dirty_desc() {
+  local label since
+  label="$(sed -n 's/^label=//p' "$ORACLE_LOCK.dirty" 2>/dev/null | head -n 1)"
+  since="$(sed -n 's/^since=//p' "$ORACLE_LOCK.dirty" 2>/dev/null | head -n 1)"
+  echo "penanda kotor $ORACLE_LOCK.dirty dari jendela '${label:-?}' sejak ${since:-?}"
+}
+
+# oracle_dirty_clear: hapus penanda kotor. Hanya di dalam jendela sendiri dan hanya sesudah langkah akhir M5-D5 (a)
+# lulus (pemulihan, verify-v<n>.sql = 0, counter = snapshot, sha256 berkas, `reset-db --verify-only`).
+oracle_dirty_clear() {
+  if ! inside_oracle_window; then
+    echo "TIDAK-DIJALANKAN: oracle_dirty_clear di luar jendela oracle (M5-D5 k)" >&2
+    return 1
+  fi
+  if oracle_is_dirty; then
+    echo "$(oracle_dirty_desc) dihapus (langkah akhir jendela lulus)" >&2
+    rm -f "$ORACLE_LOCK.dirty"
+  fi
+}
+
+# require_oracle_window WHAT: pagar oracle hidup (M5-D18 h butir 1, M5-D5 l). Gagal di luar jendela sendiri.
+require_oracle_window() {
+  inside_oracle_window && return 0
+  echo "TIDAK-DIJALANKAN: $1 di luar jendela oracle (M5-D18 h; oracle_window_begin dulu, hanya agen gerbang)" >&2
+  return 1
+}
+
 # oracle_lock_shared: ambil kunci bersama oracle untuk sisa umur shell ini. Bila jendela aktif: tunggu paling lama
 # ORACLE_LOCK_WAIT detik, atau gagal cepat dengan pesan "jendela oracle aktif" bila ORACLE_LOCK_WAIT=0. Di dalam
 # jendela sendiri (token KARAT_ORACLE_WINDOW cocok) tidak mengambil kunci. Idempoten per shell.
@@ -97,15 +138,26 @@ oracle_lock_shared() {
   fi
   [ -z "$_ORACLE_SHARED_FD" ] || return 0
   exec {_ORACLE_SHARED_FD}>>"$ORACLE_LOCK" || { _ORACLE_SHARED_FD=; return 1; }
-  flock -s -n "$_ORACLE_SHARED_FD" && return 0
+  flock -s -n "$_ORACLE_SHARED_FD" && { _oracle_shared_clean; return; }
   if [ "$wait" = 0 ]; then
     echo "jendela oracle aktif ($(_oracle_window_desc)); gagal cepat (ORACLE_LOCK_WAIT=0)" >&2
     oracle_lock_release
     return 1
   fi
   echo "jendela oracle aktif ($(_oracle_window_desc)); menunggu kunci bersama paling lama $wait detik" >&2
-  flock -s -w "$wait" "$_ORACLE_SHARED_FD" && return 0
+  flock -s -w "$wait" "$_ORACLE_SHARED_FD" && { _oracle_shared_clean; return; }
   echo "jendela oracle aktif: kunci bersama $ORACLE_LOCK tidak didapat dalam $wait detik" >&2
+  oracle_lock_release
+  return 1
+}
+
+# _oracle_shared_clean: dipanggil sesudah kunci bersama didapat. Penanda kotor ditulis dan dihapus pemegang kunci
+# eksklusif, jadi sesudah kunci bersama didapat keadaannya tetap: penanda ada = jendela terakhir tidak menyelesaikan
+# langkah akhirnya (penahan mati atau pemulihan gagal), oracle mungkin setengah dipulihkan (M5-D5 k).
+_oracle_shared_clean() {
+  oracle_is_dirty || return 0
+  echo "oracle kotor: $(oracle_dirty_desc); kunci bersama ditolak sampai langkah pemulihan jendela selesai" \
+    "(M5-D5 k; ORCH/agen gerbang: oracle_window_begin, pemulihan, oracle_dirty_clear)" >&2
   oracle_lock_release
   return 1
 }
@@ -157,6 +209,15 @@ oracle_window_begin() {
     if [ "$(_oracle_state token)" = "$token" ] && _oracle_window_alive; then
       export KARAT_ORACLE_WINDOW="$token"
       echo "jendela oracle '$label' dibuka: pid $(_oracle_state pid), kunci eksklusif $ORACLE_LOCK" >&2
+      # M5-D5 k: penanda kotor sebelum tulisan pertama. Penanda jendela sebelumnya yang tidak selesai dicatat ulang
+      # (`prev=`): langkah pertama jendela ini wajib pemulihan.
+      local prev=
+      if oracle_is_dirty; then
+        prev="$(sed -n 's/^label=//p' "$ORACLE_LOCK.dirty" | head -n 1)"
+        echo "PERINGATAN: $(oracle_dirty_desc) masih ada; mulai dari langkah pemulihan (M5-D5 k)" >&2
+      fi
+      printf "label=%s\ntoken=%s\nsince=%s\nprev=%s\n" "$label" "$token" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$prev" \
+        >"$ORACLE_LOCK.dirty.tmp" && mv "$ORACLE_LOCK.dirty.tmp" "$ORACLE_LOCK.dirty"
       echo "export KARAT_ORACLE_WINDOW=$token"
       return 0
     fi
@@ -172,7 +233,8 @@ oracle_window_begin() {
 }
 
 # oracle_window_end: tutup jendela yang tokennya dibawa shell ini (KARAT_ORACLE_WINDOW). Langkah akhir M4-D4 (a)
-# (restore_oracle, pemulihan berkas, verify, counter, sha256 berkas) wajib sudah lulus sebelum ini dipanggil.
+# (restore_oracle, pemulihan berkas, verify, counter, sha256 berkas) wajib sudah lulus sebelum ini dipanggil, diakhiri
+# oracle_dirty_clear (M5-D5 k); penanda kotor yang tersisa tidak dihapus di sini.
 oracle_window_end() {
   local token pid i
   token="$(oracle_window_token)"
@@ -197,6 +259,10 @@ oracle_window_end() {
   fi
   unset KARAT_ORACLE_WINDOW
   echo "jendela oracle ditutup (pid $pid)" >&2
+  if oracle_is_dirty; then
+    echo "PERINGATAN: jendela ditutup dengan $(oracle_dirty_desc): kunci bersama oracle ditolak sampai jendela" \
+      "berikutnya menyelesaikan pemulihan dan oracle_dirty_clear (M5-D5 k)" >&2
+  fi
 }
 
 # --- Redis milik Karat (docs/m2/decisions.md M2-D1, M2-D2) ---------------------------------------------------
@@ -294,6 +360,7 @@ flush_karat_redis() {
 # worker lewat CLIENT TRACKING). Memutus semua sesi oracle: hanya di jendela pemulihan (restore_oracle, atau runner
 # difftest untuk `isolation: reset` bila DIFFTEST_RESET=all).
 flush_oracle_cache() {
+  require_oracle_window "FLUSHALL redis-cache oracle (flush_oracle_cache)" || return 1
   "${compose[@]}" exec -T redis-cache redis-cli FLUSHALL >/dev/null
 }
 
@@ -316,13 +383,13 @@ kill_idle_trx() {
 
 # SPEC "Cara kerja difftest" langkah 2: snapshot ke DB oracle, lalu redis-cache oracle dikosongkan
 # (sesi, user_settings, dan cache meta Frappe hidup di sana). Sejak M4 (H3) berkas site oracle ikut dipulihkan dari
-# fixtures/files.tar (reset_oracle_files). Hanya di jendela pemulihan (M4-D4 a): di luar jendela dicetak peringatan.
+# fixtures/files.tar (reset_oracle_files). Hanya di jendela pemulihan (M4-D4 a); sejak M5 (M5-D18 h butir 1) di luar
+# jendela `return 1` tanpa menyentuh oracle (sebelumnya hanya peringatan).
 restore_oracle() {
   local db
+  require_oracle_window restore_oracle || return 1
   db="$(oracle_db_name)"
-  _check_db_name "$db"
-  inside_oracle_window ||
-    echo "PERINGATAN: restore_oracle di luar jendela oracle (M4-D4 a, M4-D21 a: oracle_window_begin dulu)" >&2
+  _check_db_name "$db" || return 1
   echo "pulihkan fixtures/snapshot.sql.gz -> DB oracle $db"
   kill_idle_trx "$db"
   # lock_wait_timeout server oracle 86400 detik: DROP yang tertahan MDL gagal dalam ORACLE_DROP_WAIT detik, bukan
@@ -404,6 +471,7 @@ _files_tar_arg() {
 # jendela pemulihan; dipanggil restore_oracle.
 reset_oracle_files() {
   local has n
+  require_oracle_window "reset berkas oracle (reset_oracle_files)" || return 1
   has="$(_files_tar_arg)" || return 1
   if [ "$has" = 1 ]; then
     n="$("${compose[@]}" exec -T -u frappe backend sh -c "$_FILES_RESET_SH" sh "$ORACLE_SITE_DIR" 1 <"$FILES_TAR")"

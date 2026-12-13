@@ -1,0 +1,59 @@
+# Serah terima M5 tahap S2 (gelombang 1): harness I
+
+S2 mengerjakan harness I ([plan.md](plan.md) bagian 3.2 S2, M5-D5 k/l, M5-D18, M5-D21, K-GATE2-12 O1/W4): pagar
+oracle hidup dan penanda kotor, reset sadar-skema, dbdiff skema, celah MyISAM (W4), pemulihan cepat (O1), penjaga
+seed/counter, `scripts/oracle-sandbox.sh` (OE), dan `scripts/roundtrip.sh`. Port 19302 (OE 19702/19802/19902), DB
+`karat_m5s02`, `karat_m5s02_pristine`, `karat_m5s02_oe`.
+
+## Progres
+
+| Butir | Status | Commit |
+| --- | --- | --- |
+| Pagar oracle hidup M5-D18 h butir 1: `restore_oracle`, `reset_oracle_files`, `flush_oracle_cache` `return 1` (`TIDAK-DIJALANKAN`) di luar jendela (`scripts/harness.sh: require_oracle_window`); `fsrestore::{LiveOracleTarget, live_oracle_guard, guard_live_oracle}`; `reset_files` sisi `karat-oracle` dan `dbdiff::reset_db` DB oracle hidup ditolak tanpa token jendela | selesai | (commit ini) |
+| Penanda kotor M5-D5 k: `oracle_window_begin` menulis `<kunci>.dirty`; `oracle_dirty_clear` (hanya di jendela) menghapusnya; `oracle_lock_shared` dan `guard::acquire_shared` gagal selama penanda ada; `oracle_window_end` memperingatkan tanpa menghapus. Uji `tests/fsrestore_lock.rs` (5) dan `guard::tests::kunci_bersama_dan_jendela` | selesai | (commit ini) |
+| Tipe `SchemaDump`/`SchemaDelta` (`crates/karat-difftest/src/schema.rs`) | belum | |
+| `scripts/oracle-sandbox.sh` v0 (`serve` gunicorn 127.0.0.1, `heartbeat`, `down`, regex DB, `port_in_use`) | belum | |
+| Reset sadar-skema `plan_reset` + eksekutor, subperintah `reset-db`, `schema` | belum | |
+| dbdiff skema, W4 MyISAM (mode laporan) | belum | |
+| O1 `restore_oracle`/`restore_karat_db` lewat `reset-db`, `fixtures/pristine-v4.sums` | belum | |
+| Penjaga M5-D21 (seed `_liked_by`/`_comments`/`_user_tags`/`_assign`, counters tambahan, sidik `tabKT*`) | belum | |
+| Sandbox lengkap (`worker`, `socketio`, `exec`, `backup`, `restore`), self-test; `roundtrip.sh` memakai sandbox | belum | |
+| Skenario `write/harness/ddl_*` (4) | belum | |
+
+## 1. Antarmuka nyata
+
+| Antarmuka | Path | Catatan |
+| --- | --- | --- |
+| `LIVE_ORACLE_PROJECT = "karat-oracle"`, `KARAT_DB_PREFIX = "karat_"`, `enum LiveOracleTarget<'a> { Db(&str), Compose(&str) }` + `is_live()`, `is_live_oracle_db(db) -> bool` | `crates/karat-difftest/src/fsrestore.rs` | DB bukan `karat_…` = DB site oracle hidup (nama acak `bench new-site`); proyek compose `karat-oracle` (tanpa beda huruf besar/kecil dan spasi tepi) = oracle hidup |
+| `live_oracle_guard(target, what, inside_window: bool) -> Result<(), String>`, `guard_live_oracle(target, what)` (jendela dari env, `inside_oracle_window()`) | `crates/karat-difftest/src/fsrestore.rs` | galat diawali `TIDAK-DIJALANKAN: <what>`; **S3**: panggil `guard_live_oracle(&LiveOracleTarget::Compose(project), "FLUSHALL redis-cache oracle")` di `oracle_jobs::flush_oracle_cache` dan di jalur reset runner |
+| `oracle_dirty_path()`, `dirty_path_of(lock: &Path)` | `crates/karat-difftest/src/fsrestore.rs` | `<kunci>.dirty` |
+| `GuardError::Dirty(String)` | `crates/karat-difftest/src/guard.rs` | `acquire_shared` sesudah kunci bersama didapat |
+| `require_oracle_window WHAT`, `oracle_is_dirty`, `oracle_dirty_desc`, `oracle_dirty_clear` | `scripts/harness.sh` | **S3**: `scripts/ci.sh: finalize_oracle` wajib memanggil `oracle_dirty_clear` bila semua langkah akhirnya lulus (sebelum `oracle_window_end`); tanpa itu setiap `ci.sh full` meninggalkan oracle "kotor" dan semua pemakai kunci bersama ditolak sampai jendela berikutnya |
+
+## 2. Cara uji
+
+- `cargo test -p karat-difftest --test fsrestore_lock` (kunci sementara `KARAT_ORACLE_LOCK`, aman saat agen lain
+  memegang kunci oracle sungguhan; program `docker` tiruan di `PATH` untuk pagar).
+- `cargo test -p karat-difftest --lib fsrestore guard::tests::kunci_bersama_dan_jendela`.
+
+## 3. Skenario
+
+Belum ada.
+
+## Registri
+
+Tidak ada baris stub atau deviasi milik S2 sejauh ini.
+
+## Notice
+
+Tidak ada.
+
+## Upstream map
+
+Tidak ada (harness).
+
+## Lingkungan
+
+- Build dan uji S2 memakai worktree `target/wt-s02` (`CARGO_TARGET_DIR=target/wt-s02-target`, di `/home`), karena
+  `crates/karat-difftest/src/scenario.rs` milik S3 sedang tidak terkompilasi di working tree utama (14 Des 06.47).
+  Dihapus di akhir.

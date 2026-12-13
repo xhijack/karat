@@ -18,6 +18,15 @@
 //! [`manifest`] memberi daftar `sha256sum` berkas kedua direktori (format `fixtures/files-v4.sha256`, urut path,
 //! `.temp-*` diabaikan karena `frappe/handler.py:upload_file` menulis lalu menghapusnya, docs/m4/acceptance.md jebakan
 //! 3).
+//!
+//! **Pagar oracle hidup** (docs/m5/plan.md M5-D18 h butir 1, M5-D5 l): tulisan harness ke oracle hidup (reset DB
+//! `reset-db`, `FLUSHALL` cache, reset berkas) hanya di dalam jendela pemulihan sendiri ([`inside_oracle_window`]);
+//! di luar jendela [`guard_live_oracle`] menolak dengan pesan `TIDAK-DIJALANKAN` sebelum perintah apa pun dijalankan.
+//! Sasaran dianggap oracle hidup bila proyek compose = [`LIVE_ORACLE_PROJECT`] atau nama DB tidak berawalan `karat_`
+//! (DB site oracle dibuat `bench new-site` dengan nama acak `_<hex>`; DB Karat, pristine, dan OE selalu `karat_…`,
+//! M5-D6). **Penanda kotor** (M5-D5 k): [`oracle_dirty_path`] (`<kunci>.dirty`) ditulis `oracle_window_begin` dan
+//! dihapus `oracle_dirty_clear` di langkah akhir jendela; selama ada, kunci bersama ditolak
+//! (`crate::guard::acquire_shared`).
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -81,17 +90,28 @@ find public/files private/files -type f ! -name '.temp-*' -print0 2>/dev/null | 
 ///
 /// Dipanggil runner untuk `isolation: reset` (`runner.rs: reset_side`, tahap S3) sesudah `dbdiff::reset_db`, dengan
 /// `site_dir` = `--karat-sites/<karat-host>` untuk sisi Karat dan `ORACLE_SITES_DIR/<oracle-host>` untuk oracle.
+///
+/// Sisi oracle hidup ([`LIVE_ORACLE_PROJECT`]) di luar jendela sendiri ditolak `TIDAK-DIJALANKAN` sebelum `docker`
+/// dipanggil (M5-D18 h butir 1).
 pub fn reset_files(side: &FsSide, site_dir: &Path, tar: Option<&Path>) -> Result<FsReset, String> {
-    reset_files_with("docker", side, site_dir, tar)
+    reset_files_with("docker", side, site_dir, tar, inside_oracle_window())
 }
 
-/// Seperti [`reset_files`] dengan program `docker` yang bisa diganti (uji).
+/// Seperti [`reset_files`] dengan program `docker` dan keadaan jendela yang bisa diganti (uji).
 fn reset_files_with(
     docker: &str,
     side: &FsSide,
     site_dir: &Path,
     tar: Option<&Path>,
+    inside_window: bool,
 ) -> Result<FsReset, String> {
+    if let FsSide::OracleCompose { project } = side {
+        live_oracle_guard(
+            &LiveOracleTarget::Compose(project),
+            "reset berkas oracle",
+            inside_window,
+        )?;
+    }
     let members = match tar {
         Some(t) => check_tar(t)?,
         None => 0,
@@ -297,6 +317,75 @@ pub fn inside_oracle_window() -> bool {
     })
 }
 
+/// Proyek compose oracle hidup (`oracle/compose.yaml`, `scripts/harness.sh: compose`).
+pub const LIVE_ORACLE_PROJECT: &str = "karat-oracle";
+
+/// Awalan nama DB milik Karat (DB tahap, gerbang, CI, pristine, OE; M5-D6). DB lain di server MariaDB 3320 dianggap
+/// DB site oracle hidup.
+pub const KARAT_DB_PREFIX: &str = "karat_";
+
+/// Sasaran tulis harness yang mungkin oracle hidup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiveOracleTarget<'a> {
+    /// Nama DB di server MariaDB oracle (`reset-db`, pemulihan DB).
+    Db(&'a str),
+    /// Proyek `docker compose -p` (`FLUSHALL` `redis-cache`, reset berkas `backend`).
+    Compose(&'a str),
+}
+
+impl LiveOracleTarget<'_> {
+    /// Benar bila sasaran ini oracle hidup.
+    pub fn is_live(&self) -> bool {
+        match self {
+            LiveOracleTarget::Db(db) => is_live_oracle_db(db),
+            LiveOracleTarget::Compose(p) => p.trim().eq_ignore_ascii_case(LIVE_ORACLE_PROJECT),
+        }
+    }
+}
+
+/// Benar bila `db` bukan DB milik Karat ([`KARAT_DB_PREFIX`]), jadi diperlakukan sebagai DB site oracle hidup
+/// (nama acak `bench new-site`, mis. `_3e18…`). Nama kosong juga dianggap hidup (tidak pernah boleh ditulis).
+pub fn is_live_oracle_db(db: &str) -> bool {
+    !db.starts_with(KARAT_DB_PREFIX)
+}
+
+/// Pagar oracle hidup (M5-D18 h butir 1): `what` terhadap `target` hanya boleh di dalam jendela sendiri. Galat memuat
+/// `TIDAK-DIJALANKAN`; pemanggil wajib berhenti sebelum menjalankan perintah apa pun.
+pub fn live_oracle_guard(
+    target: &LiveOracleTarget<'_>,
+    what: &str,
+    inside_window: bool,
+) -> Result<(), String> {
+    if !target.is_live() || inside_window {
+        return Ok(());
+    }
+    let t = match target {
+        LiveOracleTarget::Db(db) => format!("DB oracle hidup `{db}`"),
+        LiveOracleTarget::Compose(p) => format!("proyek compose oracle hidup `{p}`"),
+    };
+    Err(format!(
+        "TIDAK-DIJALANKAN: {what} terhadap {t} di luar jendela oracle (M5-D18 h; hanya agen gerbang di dalam \
+         oracle_window_begin, token KARAT_ORACLE_WINDOW)"
+    ))
+}
+
+/// [`live_oracle_guard`] dengan keadaan jendela proses ini ([`inside_oracle_window`]).
+pub fn guard_live_oracle(target: &LiveOracleTarget<'_>, what: &str) -> Result<(), String> {
+    live_oracle_guard(target, what, inside_oracle_window())
+}
+
+/// Penanda kotor oracle (`<kunci>.dirty`, M5-D5 k), sama dengan `scripts/harness.sh: oracle_is_dirty`.
+pub fn oracle_dirty_path() -> PathBuf {
+    dirty_path_of(&oracle_lock_path())
+}
+
+/// `<kunci>.dirty` untuk file kunci `lock`.
+pub fn dirty_path_of(lock: &Path) -> PathBuf {
+    let mut p = lock.as_os_str().to_owned();
+    p.push(".dirty");
+    PathBuf::from(p)
+}
+
 /// Isi `<kunci>.window` cocok dengan token `want` dan pid penahannya hidup menurut `alive`.
 fn window_matches(state: &str, want: &str, alive: impl Fn(&str) -> bool) -> bool {
     let get = |k: &str| {
@@ -367,6 +456,36 @@ mod tests {
         assert!(!window_matches("pid=1;x\ntoken=a\n", "a", |_| true));
     }
 
+    #[test]
+    fn pagar_oracle_hidup() {
+        let live = [
+            LiveOracleTarget::Db("_3e181f3821d6dfc2"),
+            LiveOracleTarget::Db(""),
+            LiveOracleTarget::Db("oracle"),
+            LiveOracleTarget::Compose("karat-oracle"),
+            LiveOracleTarget::Compose(" KARAT-ORACLE "),
+        ];
+        for t in live {
+            assert!(t.is_live(), "{t:?}");
+            let e = live_oracle_guard(&t, "reset-db", false).unwrap_err();
+            assert!(e.starts_with("TIDAK-DIJALANKAN: reset-db"), "{e}");
+            assert!(live_oracle_guard(&t, "reset-db", true).is_ok(), "{t:?}");
+        }
+        for t in [
+            LiveOracleTarget::Db("karat_m5s02_oe"),
+            LiveOracleTarget::Db("karat_difftest"),
+            LiveOracleTarget::Db("karat_m5s02_s4t"),
+            LiveOracleTarget::Compose("karat-m5-s02-oe"),
+        ] {
+            assert!(!t.is_live(), "{t:?}");
+            assert!(live_oracle_guard(&t, "reset-db", false).is_ok(), "{t:?}");
+        }
+        assert_eq!(
+            dirty_path_of(Path::new("/tmp/x.lock")),
+            PathBuf::from("/tmp/x.lock.dirty")
+        );
+    }
+
     /// Sisi oracle lewat program `docker` tiruan yang menjalankan `sh -c` lokal: susunan argumen
     /// `compose -p <proyek> exec -T -u frappe backend sh -c …` dan stdin tar diuji tanpa menyentuh oracle.
     #[test]
@@ -410,7 +529,13 @@ mod tests {
         let side = FsSide::OracleCompose {
             project: "karat-oracle".into(),
         };
-        let r = reset_files_with(docker.to_str().unwrap(), &side, &site, None).unwrap();
+        // Tanpa token jendela: TIDAK-DIJALANKAN, docker tidak pernah dipanggil (M5-D18 h butir 1).
+        let e = reset_files_with(docker.to_str().unwrap(), &side, &site, None, false).unwrap_err();
+        assert!(e.contains("TIDAK-DIJALANKAN"), "{e}");
+        assert!(!log.exists(), "docker terpanggil tanpa jendela");
+        assert!(local.join("public/files/sisa.txt").exists());
+
+        let r = reset_files_with(docker.to_str().unwrap(), &side, &site, None, true).unwrap();
         assert_eq!(
             r,
             FsReset {
@@ -427,8 +552,14 @@ mod tests {
         );
 
         // Path di luar ORACLE_SITES_DIR ditolak sebelum docker dipanggil.
-        let e = reset_files_with(docker.to_str().unwrap(), &side, Path::new("/tmp/x"), None)
-            .unwrap_err();
+        let e = reset_files_with(
+            docker.to_str().unwrap(),
+            &side,
+            Path::new("/tmp/x"),
+            None,
+            true,
+        )
+        .unwrap_err();
         assert!(e.contains("di luar"), "{e}");
         std::fs::remove_dir_all(&base).unwrap();
     }
