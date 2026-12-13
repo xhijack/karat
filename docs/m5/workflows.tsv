@@ -1,0 +1,48 @@
+# Peta workflow -> milestone untuk alat biaya dan waktu (docs/m5/plan.md bagian 3.2 "Pra-gelombang" dan bagian 11
+# butir 1-2, U9/K-M5-2: scripts/report/ tanpa nilai lokal tertanam; peta ini data, bukan konfigurasi mesin).
+# Ditulis Bootstrap ORCH bagian A, 14 Des 2026; diperbarui ORCH setiap ada workflow baru (plan bagian 9: milik ORCH).
+#
+# Format: lima kolom dipisah TAB, baris pertama non-komentar adalah header. Baris kosong dan baris berawalan #
+# diabaikan.
+# - workflow : ID direktori subagents/workflows/<id> sesi orchestrator (wf_xxxxxxxx-xxx).
+# - milestone: M0..M5, atau Gate2 (bukan milestone: pencatatan keputusan Gate 2 sesudah titik potong biaya M4,
+#              dilaporkan terpisah dan tidak dijumlahkan ke M4 maupun M5; docs/m4/handoff-keputusan.md baris Gate 2,
+#              docs/m5/plan.md bagian 11 butir 1).
+# - agen     : `*` untuk semua agen workflow itu, atau label agen persis dari journal.jsonl (`started`.label). Baris
+#              berlabel menimpa baris `*` workflow yang sama untuk agen berlabel itu.
+# - isi      : ringkasan isi (fase dan label journal).
+# - script   : nama berkas di workflows/scripts/ sesi orchestrator, atau `-` bila direktori itu peluncuran ulang script
+#              lain (nama script asal disebut di kolom isi).
+# Sumber baris M0-M4: docs/m4/handoff-keputusan.md bagian 1-2 (dicocokkan dengan peta skrip biaya S18 M4). Jumlah
+# direktori per milestone: M0 1, M1 4 (satu tanpa agen), M2 4, M3 9, M4 7, M5 2 sampai Bootstrap ORCH M5.
+# Batas sesi orchestrator untuk membagi <sesi>.jsonl tidak ditulis di sini (diberikan lewat argumen alat); usulannya
+# ada di docs/m5/handoff-keputusan.md bagian 3.
+workflow	milestone	agen	isi	script
+wf_8bbf82cf-738	M0	*	review scaffold M0 (review:fixture-app, oracle-infra, rust-and-docs, verifikasi)	karat-m0-scaffold-review-wf_8bbf82cf-738.js
+wf_99ff1b9a-a00	M1	*	riset M1 dan kritik	karat-m1-research-wf_99ff1b9a-a00.js
+wf_b4483d58-591	M1	*	gelombang 1 M1 (S0-S4)	karat-m1-wave1-wf_b4483d58-591.js
+wf_cf219d88-447	M1	*	peluncuran pertama gelombang 2 M1, tanpa agen	karat-m1-wave2-wf_cf219d88-447.js
+wf_4b2f3d4c-348	M1	*	gelombang 2 M1 (S5-S9), peluncuran ulang karat-m1-wave2-wf_cf219d88-447.js	-
+wf_a5f6ef82-0ff	M2	*	review M1 dan verifikasi, riset M2, sintesis M2, fix:batch1..4	karat-m1review-m2research-wf_a5f6ef82-0ff.js
+wf_525c060c-83e	M2	*	gelombang 1-2 M2	karat-m2-wave1-2-wf_525c060c-83e.js
+wf_c873b9cf-9d7	M2	*	peluncuran pertama gelombang 3-6 M2, sembilan agen tanpa hasil	karat-m2-wave3-6-wf_c873b9cf-9d7.js
+wf_90197e32-532	M2	*	gelombang 3-6 M2, peluncuran ulang karat-m2-wave3-6-wf_c873b9cf-9d7.js	-
+wf_f4f28e95-b3e	M3	*	review M2 dan verifikasi, riset M3, fix2:batch1..3, sintesis M3	karat-m2review-m3research-wf_f4f28e95-b3e.js
+wf_03ea0e02-6cc	M3	*	peluncuran pertama gelombang 1-2 M3, satu agen tanpa hasil	karat-m3-wave1-2-wf_03ea0e02-6cc.js
+wf_c2d999f3-532	M3	*	gelombang 1-2 M3 dan Gerbang 1-2, peluncuran ulang karat-m3-wave1-2-wf_03ea0e02-6cc.js	-
+wf_48da2967-d68	M3	*	penilaian keputusan M3 (adr3/adr4/adr5, u45, sintesis)	karat-m3-keputusan-wf_48da2967-d68.js
+wf_cca8a142-79b	M3	*	penerapan keputusan final M3	karat-m3-keputusan-final-wf_cca8a142-79b.js
+wf_8480f32a-a08	M3	*	gelombang 3 dan Gerbang 3 M3	karat-m3-wave3-wf_8480f32a-a08.js
+wf_96b7b86f-50c	M3	*	gelombang 4 dan Gerbang 4 M3	karat-m3-wave4-wf_96b7b86f-50c.js
+wf_f4387ad5-289	M3	*	gelombang 5 M3 (review L1, S22, Gerbang 5)	karat-m3-wave5-l1-wf_f4387ad5-289.js
+wf_23322fe5-925	M3	*	gelombang 6 M3 (S23, review L1 putaran 3-4, S24, Gerbang 6)	karat-m3-wave6-wf_23322fe5-925.js
+wf_9e5086f3-939	M4	*	perencanaan M4 (riset4:*, kritik, rencana, review, revisi)	karat-m4-plan-wf_9e5086f3-939.js
+wf_c5a54edf-c8a	M4	*	peluncuran pertama gelombang 1 M4, satu agen tanpa hasil	karat-m4-wave1-wf_c5a54edf-c8a.js
+wf_42a51043-8cf	M4	*	Bootstrap ORCH, B0, gelombang 1 M4, G1; peluncuran ulang karat-m4-wave1-wf_c5a54edf-c8a.js	-
+wf_800efa49-24f	M4	*	review G1, gelombang 2 M4, G2	karat-m4-wave2-wf_800efa49-24f.js
+wf_17e62f81-b76	M4	*	review G2, gelombang 3 M4, G3	karat-m4-wave3-wf_17e62f81-b76.js
+wf_eec14750-c71	M4	*	review G3, gelombang 4 M4, G4	karat-m4-wave4-wf_eec14750-c71.js
+wf_0636d90d-b18	M4	*	gelombang 5 M4 (Persiapan ORCH, review G4, G4-fix, S18a, S18b); biaya M4 sampai titik potong 2026-12-13T08:26:31Z	karat-m4-wave5-wf_0636d90d-b18.js
+wf_ce175b7a-ff8	M5	*	perencanaan M5 (riset5:*, kritik M5, rencana M5, review:acceptance/feasibility/fidelity, revisi M5)	karat-gate2-m5-plan-wf_ce175b7a-ff8.js
+wf_ce175b7a-ff8	Gate2	catat Gate 2	pencatatan keputusan Gate 2 (fase "Gate 2"), tidak dihitung ke M4 maupun M5	karat-gate2-m5-plan-wf_ce175b7a-ff8.js
+wf_85420bf3-f50	M5	*	gelombang 1 M5 (Bootstrap ORCH bagian A dan B, review pembuka lensa A dan B, S1-S8, Gerbang 1)	karat-m5-wave1-wf_85420bf3-f50.js
