@@ -4,6 +4,8 @@
 # DoesNotExistError) dan ditangkap `except Exception` per item; item None/bool/list/dict/float mengikuti `names = name`
 # (`for name in names or []`); item gagal yang bukan str membuat `", ".join(undeleted_items)` TypeError. Semua nama
 # dokumen tidak ada (tanpa hapus), kecuali langkah dt/dn terakhir yang menghapus dokumen e2e buatannya sendiri.
+# Langkah item `bool` dipindah ke `write/bulk/delete_items_bool_name` (`isolation: reset`): `True` bernilai `1` di
+# MariaDB sehingga hasilnya bergantung pada baris global yang namanya bernilai `1` (run penutupan S18b).
 # Token user_limited (K-G1-6).
 name: write/bulk/delete_items_edge
 milestone: M4
@@ -109,13 +111,6 @@ steps:
       method: POST
       path: /api/method/frappe.desk.reportview.delete_items
       json: {"doctype": "KT Simple", "items": "[1.5]"}
-    expect_same: [status, error_shape, body]
-
-  - name: item bool
-    request:
-      method: POST
-      path: /api/method/frappe.desk.reportview.delete_items
-      json: {"doctype": "KT Simple", "items": "[true]"}
     expect_same: [status, error_shape, body]
 
   - name: item list nama

@@ -1,0 +1,58 @@
+# W10 (S9, M4): item `bool` di `desk/reportview.py:delete_items` -> `delete_bulk` -> `model/delete_doc.py:delete_doc`.
+# `bool` Python adalah `int` (`isinstance(True, int)` -> `names = [name]`) dan pymysql mengirim `True` sebagai `1`
+# (`converters.escape_bool`), jadi `frappe.db.exists`, `get_doc`, dan `delete_from_table`
+# (`frappe.db.delete(doctype, {"name": name})`) membandingkan kolom teks `name` dengan angka: MariaDB mengubah nama ke
+# angka, sehingga nama `1-...` atau nama hash berawalan waktu `1` diikuti huruf (`1eho6p11c9`) sama dengan `1`.
+# Dokumen pertama yang cocok mendapat Deleted Document, lalu SEMUA baris yang namanya bernilai `1` terhapus.
+# Langkah ini dipindah dari `write/bulk/delete_items_edge` (shared) karena hasilnya bergantung pada baris global:
+# di run penutupan S18b `20261213T005408Z` dan `20261213T052655Z` nama hash berawalan `1` dari skenario lain ada di
+# `tabKT Simple`, oracle menghapusnya dan Karat (yang dulu mengikat `true` sebagai teks) tidak. `isolation: reset`:
+# snapshot tidak punya baris KT Simple bernilai `1`, jadi langkah pertama sama dengan langkah lama (tanpa hapus) dan
+# langkah ketiga menghapus tepat satu dokumen buatan skenario ini; dokumen `2-...` tetap ada.
+# Token user_limited (K-G1-6), seperti `write/bulk/delete_items_edge`.
+name: write/bulk/delete_items_bool_name
+milestone: M4
+isolation: reset
+headers:
+  Accept: application/json
+  Authorization: "token ktlimitedkey001:ktlimitedsec001"
+vars:
+  t: "e2e-${uniq}-dib"
+steps:
+  - name: item bool tanpa baris bernilai 1 (tanpa hapus)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      json: {"doctype": "KT Simple", "items": "[true]"}
+    expect_same: [status, error_shape, body]
+
+  - name: buat KT Simple bernama 1-... (bernilai 1 untuk MariaDB) dan 2-... (kontrol)
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "1-${t}", title: "1-${t}" }
+    expect_same: [status]
+
+  - name: buat KT Simple kontrol bernilai 2
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "2-${t}", title: "2-${t}" }
+    expect_same: [status]
+
+  - name: item bool menghapus dokumen yang namanya bernilai 1
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      json: {"doctype": "KT Simple", "items": "[true]"}
+    expect_same: [status, error_shape, body]
+    db_check:
+      - { table: tabKT Simple, where: "name in ('1-${t}', '2-${t}')", columns: [name, title], settle: 5000 }
+      - { table: tabDeleted Document, where: "deleted_doctype = 'KT Simple' and deleted_name like '%-${t}'", columns: [deleted_name, deleted_doctype], settle: 5000 }
+
+  - name: item true di dalam list juga bernilai 1 (tidak ada lagi yang cocok)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      json: {"doctype": "KT Simple", "items": "[[true]]"}
+    expect_same: [status, error_shape, body]

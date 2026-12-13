@@ -550,9 +550,25 @@ impl BulkTarget {
     }
 }
 
+/// Nama `delete_doc` dari nilai JSON item: `bool` Python adalah `int` (`isinstance(True, int)`, cabang `names =
+/// [name]`), dan pymysql mengirimnya sebagai angka (`converters.escape_bool`: `True` -> `1`). Semua query nama
+/// (`frappe.db.exists`, `get_doc`, `delete_from_table` `frappe.db.delete(doctype, {"name": name})`, child
+/// `parent = name`, `__Auth`, lampiran) lalu membandingkan kolom teks `name` dengan angka, sehingga MariaDB
+/// mengubah nama ke angka: nama hash berawalan waktu `1` diikuti huruf (`1eho6p11c9`) atau nama `1-...` sama dengan
+/// `1`. Satu item `true` di `delete_items` menghapus dokumen pertama yang cocok (Deleted Document untuk dokumen itu)
+/// lalu SEMUA baris yang namanya bernilai `1`. Dulu Karat mengikat `true` sebagai teks JSON `'true'` (tidak cocok
+/// apa pun); beda ini muncul acak di CI saat nama hash ber-awalan `1` ada di tabel (run penutupan S18b
+/// `20261213T005408Z` dan `20261213T052655Z`, `write/bulk/delete_items_edge` langkah 15).
+fn delete_name(j: &Json) -> Value {
+    match j {
+        Json::Bool(b) => Value::Int(i64::from(*b)),
+        other => pyval::from_json(other),
+    }
+}
+
 /// `frappe.delete_doc(doctype, name)` untuk argumen `name` JSON apa pun (`model/delete_doc.py:delete_doc`): str/int
-/// dibungkus list, None tidak menghapus apa pun, list per elemen, dict per key, float `TypeError` (tidak iterable).
-/// `is_virtual_doctype(doctype)` (meta) selalu lebih dulu.
+/// (termasuk `bool`, [`delete_name`]) dibungkus list, None tidak menghapus apa pun, list per elemen, dict per key,
+/// float `TypeError` (tidak iterable). `is_virtual_doctype(doctype)` (meta) selalu lebih dulu.
 async fn delete_doc_json(ctx: &mut Ctx, doctype: &str, name: &Json) -> FrappeResult<()> {
     let is_float =
         |v: &Json| matches!(v, Json::Number(n) if n.as_i64().is_none() && n.as_u64().is_none());
@@ -567,13 +583,7 @@ async fn delete_doc_json(ctx: &mut Ctx, doctype: &str, name: &Json) -> FrappeRes
             ));
         }
         other => {
-            delete_doc(
-                ctx,
-                doctype,
-                &pyval::from_json(other),
-                &DeleteOpts::default(),
-            )
-            .await?;
+            delete_doc(ctx, doctype, &delete_name(other), &DeleteOpts::default()).await?;
             return Ok(());
         }
     };
@@ -589,7 +599,7 @@ async fn delete_doc_json(ctx: &mut Ctx, doctype: &str, name: &Json) -> FrappeRes
         }
         let single = match n {
             Json::Array(_) | Json::Object(_) => Value::Json(Json::Array(vec![n.clone()])),
-            other => pyval::from_json(other),
+            other => delete_name(other),
         };
         if delete_doc(ctx, doctype, &single, &DeleteOpts::default()).await? == Deleted::Missing {
             break;
@@ -758,6 +768,17 @@ pub async fn delete_bulk(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// `bool` item `delete_items` adalah `int` Python dan dikirim pymysql sebagai angka (`True` -> `1`), bukan teks
+    /// JSON `true`; str/int/None tetap seperti `pyval::from_json`.
+    #[test]
+    fn nama_bool_diikat_sebagai_angka() {
+        assert_eq!(delete_name(&json!(true)), Value::Int(1));
+        assert_eq!(delete_name(&json!(false)), Value::Int(0));
+        assert_eq!(delete_name(&json!("x")), Value::Str("x".into()));
+        assert_eq!(delete_name(&json!(7)), Value::Int(7));
+        assert_eq!(delete_name(&json!(null)), Value::Null);
+    }
 
     #[test]
     fn opsi_default_seperti_upstream() {
