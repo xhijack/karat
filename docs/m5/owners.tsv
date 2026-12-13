@@ -155,6 +155,8 @@ S7	scenarios/read/perm/if_owner_shared.yaml	sudah ada, milestone M5
 S7	scenarios/read/perm/website_shared.yaml	sudah ada, milestone M5
 S7	scenarios/read/user/getdoc_user_forbidden.yaml
 S7	docs/m5/handoff-s07.md
+S7	crates/karat-doc/src/lifecycle.rs	hunk kait DocController::db_insert di insert induk (interfaces.md bagian 4, M5-D1 c); ditambah S7 dengan izin orchestrator
+S7	crates/karat-doc/src/lib.rs	hunk DocState::from_loaded memanggil controller::run_init (__setup__, M5-D1 c); ditambah S7 dengan izin orchestrator
 
 # --- S8 Auth II: tracker login, rate limit, Password field (slot S1) ---
 S8	crates/karat-auth/src/tracker.rs
