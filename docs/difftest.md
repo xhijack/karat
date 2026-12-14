@@ -1299,24 +1299,31 @@ statis path dan argumen request):
 
 ## Uji bolak-balik
 
-Tahap S4 (H10, M3-D13 butir 4, docs/m3/suite.md 2.6). `scripts/roundtrip.sh <db> [--copy]`:
+Tahap S4 (H10, M3-D13 butir 4, docs/m3/suite.md 2.6); diperluas M5 S2 (customize.md H-C4/H-C5, M5-D18).
+`scripts/roundtrip.sh <db> [--copy]`:
 
-1. skema `information_schema` (TABLES, COLUMNS, STATISTICS, tanpa nama DB) DB sumber dibandingkan dengan DB pristine:
-   Karat M3 tidak menjalankan DDL;
+1. skema `information_schema` (TABLES, COLUMNS, STATISTICS, tanpa nama DB) DB sumber dibandingkan dengan skema DB
+   oracle sesudah suite yang sama (H-C5; bawaan `oracle_db_name`, atau `ROUNDTRIP_SCHEMA_BASE=<db>|pristine`): DDL
+   skenario Karat wajib sama dengan DDL Frappe, bukan dilarang. Beda terhadap pristine dicatat informatif
+   (`schema-pristine.diff`);
 2. tabel yang checksum-nya berbeda dari pristine menentukan DocType yang dicek (`changed.txt`);
-3. Redis sementara `karat-rt-[<ROUNDTRIP_STAGE>-]<pid>-redis` (redis:7.2, `--rm`, 127.0.0.1:16380-16399). Container ini
-   berhenti sendiri saat file penjaganya dihapus trap (atau setelah 30 menit) lalu terhapus oleh `--rm`;
+3. Redis sementara `karat-rt-[<ROUNDTRIP_STAGE>-]<pid>-redis` (redis:7.2, `--rm`, 127.0.0.1:16380-16389, M5-D6). Penjaga
+   detak seperti `scripts/oracle-sandbox.sh`: container berhenti sendiri bila isi berkas penjaga bukan `run` (trap
+   menghapusnya) atau mtime-nya > 900 detik (skrip menyentuhnya tiap 60 detik), lalu terhapus oleh `--rm`;
 4. container `…-migrate` (`--rm`, image oracle) dengan direktori sites sementara (`apps.txt`, config, site
-   `rt.localhost` dengan `logs`, `locks`, `private/files`, `public/files`): `bench --site rt.localhost migrate`, lalu
-   `get_doc` + `as_dict()` setiap dokumen DocType yang berubah (child lewat induk, Single lewat `tabSingles`, Version
-   dan Deleted Document juga `json.loads(data)`, di-rollback), lalu file buatan container dibuka `a+rwX`;
+   `rt.localhost` dengan `logs`, `locks`, `private/files`, `public/files`): lebih dulu **schema-noop** (H-C4:
+   `MariaDBTable(dt).validate(); alter()` untuk semua DocType non-Single non-virtual dengan `frappe.db.sql_ddl` direkam
+   tanpa dieksekusi, transaksi di-rollback; lulus bila tidak ada DDL dan tidak ada galat, `schema-noop.json`), lalu
+   `bench --site rt.localhost migrate`, lalu `get_doc` + `as_dict()` setiap dokumen DocType yang berubah (child lewat
+   induk, Single lewat `tabSingles`, Version dan Deleted Document juga `json.loads(data)`, di-rollback), lalu file buatan
+   container dibuka `a+rwX`;
 5. skema sesudah migrate harus sama dengan sebelum. Isi data sesudah migrate tidak dibandingkan.
 
 Jaringan `--network host` (DB lewat 127.0.0.1:3320), bukan jaringan compose oracle (`ROUNDTRIP_NETWORK=compose` untuk
 cara pilot). Tanpa `--copy` DB asli ikut dimigrate dan skrip menolak bila masih ada koneksi lain ke DB itu
 (`kill_idle_connections`): hentikan Karat dulu. `--copy` memigrate salinan `<db>_rt<pid>` lalu membuangnya. Log di
 `ROUNDTRIP_LOG_DIR` (bawaan `target/roundtrip/<waktu>/`): `roundtrip.log`, `migrate.log`, `schema-*.tsv`, `*.diff`,
-`get_doc.json`. 8 Des 2026 (salinan DB pribadi berisi tulisan Karat): migrate 16 detik, skema identik 6.989 baris,
+`get_doc.json`, `schema-noop.json`. 8 Des 2026 (salinan DB pribadi berisi tulisan Karat): migrate 16 detik, skema identik 6.989 baris,
 `get_doc` 26 dokumen tanpa gagal.
 
 ## Tahap CI difftest sejak M3

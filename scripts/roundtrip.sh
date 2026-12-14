@@ -10,15 +10,23 @@
 #         memanggil `kill_idle_connections` (koneksi tidur > 30 detik ke DB yang sama). Hentikan Karat dulu.
 #
 # Langkah:
-#  1. skema `information_schema` (TABLES, COLUMNS, STATISTICS) DB sumber dibandingkan dengan DB pristine
-#     (DIFFTEST_PRISTINE_DB, bawaan karat_pristine, disiapkan ensure_pristine_db): Karat M3 tidak menjalankan DDL;
+#  1. skema `information_schema` (TABLES, COLUMNS, STATISTICS) DB sumber dibandingkan dengan skema DB oracle sesudah
+#     suite yang sama (M5 S2, customize.md H-C5: DDL skenario dibandingkan dengan DDL Frappe, bukan dilarang). DB
+#     pembanding: ROUNDTRIP_SCHEMA_BASE (nama DB, atau `pristine` = DIFFTEST_PRISTINE_DB), bawaan DB site oracle
+#     (`oracle_db_name`; di CI tahap difftest oracle baru menjalankan suite yang sama). Skema pristine tetap dicatat
+#     (`schema-pristine.diff`, informatif);
 #  2. tabel yang berubah dari pristine (CHECKSUM TABLE) menentukan DocType yang dicek;
-#  3. Redis sementara `<tag>-redis` (image redis:7.2, 127.0.0.1:<port bebas 16380-16399>, --rm). Container ini
-#     berhenti sendiri saat file penjaga dihapus trap (atau setelah 30 menit), lalu terhapus oleh --rm;
+#  3. Redis sementara `<tag>-redis` (image redis:7.2, 127.0.0.1:<port bebas 16380-16389>, M5-D6, --rm). Penjaga detak
+#     seperti scripts/oracle-sandbox.sh (M5-D18): container berhenti sendiri bila isi berkas penjaga bukan `run` (trap
+#     menghapusnya) atau mtime-nya lebih tua dari 900 detik (skrip ini menyentuhnya setiap 60 detik selama berjalan),
+#     lalu terhapus oleh --rm;
 #  4. satu container `<tag>-migrate` (--rm) dari image oracle (oracle/image.sh) dengan direktori sites sementara
-#     (apps.txt, common_site_config.json, site rt.localhost beserta logs/locks/files): `bench --site rt.localhost
-#     migrate`, lalu skrip Python `get_doc` + `as_dict()` (Version dan Deleted Document juga `json.loads(data)`;
-#     child dibaca lewat induk; transaksi di-rollback), lalu `chmod -R a+rwX sites` supaya host bisa menghapusnya;
+#     (apps.txt, common_site_config.json, site rt.localhost beserta logs/locks/files): lebih dulu `schema-noop`
+#     (customize.md H-C4: `MariaDBTable(dt).validate(); alter()` untuk semua DocType non-Single dengan
+#     `frappe.db.sql_ddl` direkam tanpa dieksekusi, transaksi di-rollback; lulus bila tidak ada DDL, yaitu skema DB
+#     sumber sudah sama dengan yang dibangun Frappe dari meta), lalu `bench --site rt.localhost migrate`, lalu skrip
+#     Python `get_doc` + `as_dict()` (Version dan Deleted Document juga `json.loads(data)`; child dibaca lewat induk;
+#     transaksi di-rollback), lalu `chmod -R a+rwX sites` supaya host bisa menghapusnya;
 #  5. skema sesudah migrate dibandingkan dengan sebelum. Isi data sesudah migrate tidak dibandingkan (migrate menulis
 #     ulang Workspace, Has Role, Tag, dsb. dengan nama hash baru).
 #
@@ -32,6 +40,7 @@
 #   ROUNDTRIP_SITES     direktori sites Karat untuk kredensial DB dan encryption_key (bawaan: dicari di var/sites-*)
 #   ROUNDTRIP_IMAGE     image oracle (bawaan oracle/image.sh)
 #   ROUNDTRIP_TIMEOUT   batas detik migrate (bawaan 900)
+#   ROUNDTRIP_SCHEMA_BASE  DB pembanding skema langkah 1 (bawaan DB site oracle; `pristine` = DB pristine)
 # Exit 0 = lulus, 1 = skema berbeda / migrate gagal / get_doc gagal, 2 = salah pakai atau prasyarat tidak ada.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -63,9 +72,11 @@ target="$src"
 [ "$copy" = 1 ] && target="${src}_rt$$"
 exec > >(tee -a "$log") 2>&1
 
+toucher=
 cleanup() {
   local rc=$?
   # Redis sementara berhenti sendiri saat penjaga hilang; --rm menghapus container-nya.
+  [ -z "$toucher" ] || kill "$toucher" 2>/dev/null || true
   rm -f "$work/ctl/alive"
   if [ "$copy" = 1 ] && [ "$target" != "$src" ]; then
     _mariadb_root -e "DROP DATABASE IF EXISTS \`$target\`;" || true
@@ -136,13 +147,25 @@ if [ "$copy" = 0 ]; then
 fi
 
 mkdir -p "$work/ctl" "$work/sites/$site"/{logs,locks,private/files,public/files}
+# H-C5: pembanding skema = DB oracle sesudah suite yang sama (bawaan), atau DB yang diminta.
+base="${ROUNDTRIP_SCHEMA_BASE:-}"
+[ -n "$base" ] || base="$(oracle_db_name)"
+[ "$base" = pristine ] && base="$pristine"
+_check_db_name "$base" || exit 2
+db_exists "$base" || { echo "roundtrip: DB pembanding skema $base tidak ada" >&2; exit 2; }
 schema_dump "$src" >"$logdir/schema-before.tsv"
+schema_dump "$base" >"$logdir/schema-base.tsv"
 schema_dump "$pristine" >"$logdir/schema-pristine.tsv"
 fail=0
-if ! diff -u "$logdir/schema-pristine.tsv" "$logdir/schema-before.tsv" >"$logdir/schema-pristine.diff"; then
-  echo "GAGAL: skema $src berbeda dari pristine $pristine (Karat menjalankan DDL?):"
-  head -n 40 "$logdir/schema-pristine.diff"
+if ! diff -u "$logdir/schema-base.tsv" "$logdir/schema-before.tsv" >"$logdir/schema-base.diff"; then
+  echo "GAGAL: skema $src berbeda dari skema $base (DDL Karat tidak sama dengan DDL Frappe untuk suite yang sama):"
+  head -n 40 "$logdir/schema-base.diff"
   fail=1
+else
+  echo "skema $src sama dengan skema $base ($(wc -l <"$logdir/schema-before.tsv") baris)"
+fi
+if ! diff -u "$logdir/schema-pristine.tsv" "$logdir/schema-before.tsv" >"$logdir/schema-pristine.diff"; then
+  echo "catatan: skema $src berbeda dari pristine $pristine ($(grep -c '^[-+][^-+]' "$logdir/schema-pristine.diff") baris; informatif)"
 fi
 checksums "$pristine" >"$logdir/checksum-pristine.tsv"
 checksums "$src" >"$logdir/checksum-src.tsv"
@@ -198,10 +221,10 @@ if [ "${ROUNDTRIP_NETWORK:-host}" = compose ]; then
   rbind=0.0.0.0
 fi
 rport=
-for p in $(seq 16380 16399); do
+for p in $(seq 16380 16389); do
   port_in_use "$p" || { rport="$p"; break; }
 done
-[ -n "$rport" ] || { echo "roundtrip: tidak ada port bebas 16380-16399 untuk Redis sementara" >&2; exit 2; }
+[ -n "$rport" ] || { echo "roundtrip: tidak ada port bebas 16380-16389 untuk Redis sementara" >&2; exit 2; }
 [ "${ROUNDTRIP_NETWORK:-host}" = compose ] && rport=6379
 
 printf 'frappe\nkarat_fixtures\n' >"$work/sites/apps.txt"
@@ -214,6 +237,39 @@ common = {"db_host": host, "db_port": int(port), "redis_cache": redis, "redis_qu
 conf = {"db_name": db, "db_user": user, "db_password": pw, "db_type": "mariadb", "encryption_key": key}
 json.dump(common, open(f"{sites}/common_site_config.json", "w"), indent=1)
 json.dump(conf, open(f"{sites}/{site}/site_config.json", "w"), indent=1)
+PY
+cat >"$work/sites/rt_noop.py" <<'PY'
+# schema-noop (customize.md H-C4): DDL yang akan dijalankan Frappe untuk menyamakan skema DB dengan meta
+# (frappe/database/mariadb/schema.py: MariaDBTable.alter lewat frappe/database/mariadb/database.py: updatedb), direkam
+# tanpa dieksekusi; transaksi di-rollback.
+import json
+
+import frappe
+from frappe.database.mariadb.schema import MariaDBTable
+
+SITES = "/home/frappe/frappe-bench/sites"
+frappe.init(site="rt.localhost", sites_path=SITES)
+frappe.connect()
+ddl, errors, checked = [], [], 0
+orig = frappe.db.sql_ddl
+try:
+    frappe.db.sql_ddl = lambda query, *a, **k: ddl.append([current, " ".join(str(query).split())])
+    for current in frappe.get_all("DocType", filters={"issingle": 0, "is_virtual": 0}, pluck="name", order_by="name"):
+        try:
+            table = MariaDBTable(current)
+            if table.is_new():
+                ddl.append([current, "CREATE TABLE (tabel tidak ada)"])
+                continue
+            table.validate()
+            table.alter()
+            checked += 1
+        except Exception as e:  # noqa: BLE001 - semua kegagalan dilaporkan
+            errors.append([current, repr(e)[:300]])
+finally:
+    frappe.db.sql_ddl = orig
+    frappe.db.rollback()
+    frappe.destroy()
+print(json.dumps({"noop_checked": checked, "ddl": ddl, "errors": errors}, default=str))
 PY
 cat >"$work/sites/rt_check.py" <<'PY'
 # get_doc setiap dokumen DocType yang tabelnya berubah (suite.md 2.6 langkah 7); transaksi di-rollback.
@@ -266,12 +322,21 @@ print(json.dumps({"checked": checked, "bad": bad, "skipped": skipped}, default=s
 sys.exit(1 if bad else 0)
 PY
 chmod -R a+rwX "$work"
-: >"$work/ctl/alive"
+printf run >"$work/ctl/alive"
+# Penjaga detak (M5-D18, sama dengan scripts/oracle-sandbox.sh): sentuh berkas penjaga selama skrip hidup.
+(
+  while [ -e "$work/ctl/alive" ]; do
+    touch "$work/ctl/alive" 2>/dev/null || exit 0
+    sleep 60
+  done
+) </dev/null >/dev/null 2>&1 &
+toucher=$!
 
 echo "Redis sementara $tag-redis ($rhost:$rport)"
 docker run -d --rm --name "$tag-redis" "${network[@]}" -v "$work/ctl:/rt:ro" redis:7.2 sh -c \
   "redis-server --bind $rbind --protected-mode no --port $rport --save '' --appendonly no --daemonize yes && \
-   i=0; while [ -e /rt/alive ] && [ \$i -lt 1800 ]; do sleep 1; i=\$((i + 1)); done" >/dev/null
+   while [ \"\$(cat /rt/alive 2>/dev/null)\" = run ] && \
+     [ \$((\$(date +%s) - \$(stat -c %Y /rt/alive))) -le 900 ]; do sleep 5; done" >/dev/null
 for _ in $(seq 1 50); do
   docker exec "$tag-redis" redis-cli -p "$rport" ping 2>/dev/null | grep -q PONG && break
   sleep 0.2
@@ -284,6 +349,8 @@ docker run --rm --name "$tag-migrate" "${network[@]}" -v "$work/sites:/home/frap
   --entrypoint bash "$image" -c "
     cd /home/frappe/frappe-bench
     rc=0
+    echo '--- schema-noop'
+    (cd sites && timeout 600 /home/frappe/frappe-bench/env/bin/python rt_noop.py) || echo 'schema-noop rc gagal'
     timeout ${ROUNDTRIP_TIMEOUT:-900} bench --site $site migrate || rc=1
     if [ \$rc = 0 ]; then
       echo '--- get_doc'
@@ -294,6 +361,17 @@ docker run --rm --name "$tag-migrate" "${network[@]}" -v "$work/sites:/home/frap
     exit \$rc" >"$logdir/migrate.log" 2>&1 || mrc=$?
 echo "container selesai rc=$mrc ($((SECONDS - start)) dtk, log $logdir/migrate.log)"
 grep -E '^\{"checked"' "$logdir/migrate.log" | tail -n 1 >"$logdir/get_doc.json" || true
+grep -E '^\{"noop_checked"' "$logdir/migrate.log" | tail -n 1 >"$logdir/schema-noop.json" || true
+# H-C4: lulus bila schema-noop jalan untuk semua DocType tanpa DDL dan tanpa galat.
+if python3 -I -c 'import json,sys
+d = json.load(open(sys.argv[1]))
+sys.exit(0 if d["noop_checked"] > 0 and not d["ddl"] and not d["errors"] else 1)' "$logdir/schema-noop.json" 2>/dev/null; then
+  echo "schema-noop: $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["noop_checked"])' \
+    "$logdir/schema-noop.json") DocType tanpa DDL"
+else
+  echo "GAGAL: schema-noop: $(head -c 2000 "$logdir/schema-noop.json" 2>/dev/null || echo 'tanpa keluaran')"
+  fail=1
+fi
 case "$mrc" in
   0) echo "get_doc: $(cat "$logdir/get_doc.json")" ;;
   3) echo "GAGAL: get_doc: $(cat "$logdir/get_doc.json")"; fail=1 ;;
