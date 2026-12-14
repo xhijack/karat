@@ -112,6 +112,30 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+/// `utils/password.py:update_password(user, pwd, doctype="User", fieldname="password", logout_all_sessions=False)`
+/// (137-177; M5-D1 e, S8): `passlibctx.hash(pwd)` (pbkdf2_sha256 29000 putaran, di thread blocking), upsert `__Auth`
+/// (`doctype`, `name`, `fieldname`) `encrypted = 0` lewat [`crate::user::update_password`], lalu bila
+/// `logout_all_sessions`: `clear_sessions(user=user, keep_current=True, force=True)` (alasan Activity Log "Force Logged
+/// out by the user"; menghapus sesi dan meng-commit per sesi seperti `delete_session`). Pemakai: controller User
+/// (`set_new_password`, `update_password` endpoint; gelombang 3).
+pub async fn update_password(
+    ctx: &mut karat_core::Ctx,
+    user: &str,
+    pwd: &str,
+    logout_all_sessions: bool,
+) -> karat_core::FrappeResult<()> {
+    let salt = new_salt()?;
+    let pwd = pwd.to_owned();
+    let hash = tokio::task::spawn_blocking(move || hash_default(&pwd, &salt))
+        .await
+        .map_err(karat_core::FrappeError::internal)?;
+    crate::user::update_password(ctx, user, &hash).await?;
+    if logout_all_sessions {
+        crate::session::clear_sessions(ctx, user, true, true).await?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,5 +255,71 @@ mod tests {
             verify("x", "$pbkdf2-sha256$29000$!!$??"),
             Err(HashError::Malformed)
         );
+    }
+
+    mod db {
+        #![allow(clippy::unwrap_used, clippy::expect_used)]
+        use super::super::*;
+        use karat_core::{Ctx, RequestHead, SystemClock, Value};
+        use std::path::PathBuf;
+        use std::sync::Arc;
+
+        /// `update_password(user, pwd)`: hash pbkdf2 baru di `__Auth` (`encrypted = 0`) yang diverifikasi
+        /// `check_password`, password lama tidak lagi cocok; transaksi di-rollback.
+        #[tokio::test]
+        async fn update_password_hash_dan_upsert() {
+            let Some(sites) = std::env::var("KARAT_TEST_SITES").ok() else {
+                eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+                return;
+            };
+            let sites = karat_db::Sites::new(PathBuf::from(sites));
+            let site = sites.get("karat.localhost").await.unwrap();
+            let ss = karat_db::singles::get_detached(&site, "System Settings")
+                .await
+                .unwrap();
+            let mut ctx = Ctx::new(
+                site,
+                RequestHead::for_test("POST", "/api/method/x", &[]),
+                Arc::new(SystemClock),
+                ss,
+            );
+            let user = "user_perm2@example.com";
+            let pw = |p: &'static str| crate::user::Password::Text(p);
+            assert!(
+                crate::user::check_password(&mut ctx, user, pw("Karat#Test1"))
+                    .await
+                    .unwrap()
+            );
+            update_password(&mut ctx, user, "Kuda Liar Biru 77", false)
+                .await
+                .unwrap();
+            let rows = karat_db::sql(
+                &mut ctx.db,
+                "select `password`, `encrypted` from `__Auth` where `doctype` = 'User' and `name` = ? \
+                 and `fieldname` = 'password'",
+                &[Value::from(user)],
+            )
+            .await
+            .unwrap();
+            assert_eq!(rows.len(), 1);
+            let hash = rows[0]
+                .get("password")
+                .and_then(Value::as_str)
+                .unwrap()
+                .to_owned();
+            assert!(hash.starts_with("$pbkdf2-sha256$29000$"), "{hash}");
+            assert_eq!(rows[0].get("encrypted").and_then(Value::as_i64), Some(0));
+            assert!(
+                crate::user::check_password(&mut ctx, user, pw("Kuda Liar Biru 77"))
+                    .await
+                    .unwrap()
+            );
+            assert!(
+                !crate::user::check_password(&mut ctx, user, pw("Karat#Test1"))
+                    .await
+                    .unwrap()
+            );
+            ctx.db.rollback_and_chain().await.unwrap();
+        }
     }
 }

@@ -8,6 +8,7 @@
 //! child (`get_all_children()`: field Table non-computed dalam urutan meta) dengan langkah yang sama tanpa mandatory,
 //! lalu `optional_fields` (dokumen baru) atau `validate_set_only_once`. Validator nilai Data ada di [`validators`].
 
+use crate::flags::IgnoreSavePasswords;
 use crate::serialize::{ValidDict, get_valid_dict};
 use crate::validators::{self, py_cstr, py_str};
 use crate::{Action, DocState, num, pyval, shadow};
@@ -666,11 +667,23 @@ async fn save_passwords_doc(
     doc: &mut Document,
     meta: &DocMeta,
     write_auth: bool,
+    ignore: &IgnoreSavePasswords,
 ) -> FrappeResult<()> {
+    // `if self.flags.ignore_save_passwords is True: return` (M5 S8, `document.py:_save_passwords` 3479-3484).
+    if *ignore == IgnoreSavePasswords::All {
+        return Ok(());
+    }
     for df in meta.fields.iter().filter(|f| f.fieldtype() == "Password") {
         let Some(fieldname) = df.fieldname() else {
             continue;
         };
+        // `if self.flags.ignore_save_passwords and df.fieldname in self.flags.ignore_save_passwords: continue`
+        // (`User.__setup__`: `["new_password"]`, karena `new_password` di-hash controller lewat `update_password`).
+        if let IgnoreSavePasswords::Fields(skip) = ignore
+            && skip.iter().any(|f| f == fieldname)
+        {
+            continue;
+        }
         let value = doc.get(fieldname).cloned().unwrap_or(Value::Null);
         let name = doc.get("name").cloned().unwrap_or(Value::Null);
         if !pyval::truthy(&value) {
@@ -764,7 +777,8 @@ fn encrypt(ctx: &mut Ctx, pwd: &str) -> FrappeResult<String> {
 /// `_save_passwords()` induk.
 pub async fn save_passwords(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let meta = st.metas.parent.clone();
-    save_passwords_doc(ctx, &mut st.doc, &meta, true).await
+    let ignore = st.flags.ignore_save_passwords.clone();
+    save_passwords_doc(ctx, &mut st.doc, &meta, true, &ignore).await
 }
 
 /// `name` baris child sebagai nilai bind untuk [`foreign_child_rows`]: teks atau int (diikat apa adanya, sama dengan
@@ -1202,7 +1216,9 @@ async fn validate_child_row(
     sync_autoname_field_doc(ctx, row, &meta)?;
     extract_images_from_text_editor_doc(ctx, row, &meta).await?;
     sanitize_content_doc(row, &meta, action)?;
-    save_passwords_doc(ctx, row, &meta, write_auth).await?;
+    // Baris child memakai `flags` miliknya sendiri (`d._save_passwords()`), bukan flag induk: Karat tidak punya flag per
+    // baris, jadi tidak ada field yang dilewati (bawaan upstream).
+    save_passwords_doc(ctx, row, &meta, write_auth, &IgnoreSavePasswords::No).await?;
     validate_length_doc(ctx, row, &meta)
 }
 
@@ -1232,7 +1248,8 @@ pub async fn run_validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> 
     shadow::reach(st, "get_valid_dict")?;
     sanitize_content_doc(&mut st.doc, &meta, st.action)?;
     shadow::reach(st, "_save_passwords")?;
-    save_passwords_doc(ctx, &mut st.doc, &meta, true).await?;
+    let ignore = st.flags.ignore_save_passwords.clone();
+    save_passwords_doc(ctx, &mut st.doc, &meta, true, &ignore).await?;
     // validate_workflow: Workflow aktif ditolak guard (S-DOC-08).
     shadow::reach(st, "_validate_length")?;
     validate_length_doc(ctx, &st.doc, &meta)?;

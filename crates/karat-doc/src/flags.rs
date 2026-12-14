@@ -80,8 +80,9 @@ pub struct DocFlags {
     pub internal_use: Option<Use>,
     /// Atribut instance controller File (`content`, `decode`, `flags.new_file`, `flags.original_*`; S10, M4-D9).
     pub file: crate::file::FileFlags,
-    /// `flags.ignore_save_passwords` (`model/document.py:_save_passwords` 3479-3484). Kerangka M5-D1 e (S1): bawaan
-    /// [`IgnoreSavePasswords::No`] dan belum dibaca `validate.rs:save_passwords_doc`; penegakan milik S8.
+    /// `flags.ignore_save_passwords` (`model/document.py:_save_passwords` 3479-3484). Kerangka M5-D1 e (S1), ditegakkan
+    /// S8 di `validate.rs:save_passwords_doc` untuk dokumen induk; baris child memakai flag miliknya sendiri di upstream
+    /// (`d._save_passwords()`), jadi di Karat selalu [`IgnoreSavePasswords::No`].
     pub ignore_save_passwords: IgnoreSavePasswords,
 }
 

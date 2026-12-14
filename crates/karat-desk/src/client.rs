@@ -481,6 +481,22 @@ fn get_doc_permissions<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Method
     })
 }
 
+/// `@frappe.whitelist() def get_password(doctype: str, name: str | int, fieldname: str)` (`frappe/client.py` 356-364;
+/// FR-AUTH-6 dekripsi, M5 S8): `frappe.only_for("System Manager")` (403 tanpa `_server_messages`), `get_lazy_doc`
+/// (404 bila tidak ada; nama int dibandingkan seperti jalur cepat `load_from_db`), lalu `Document.get_password(
+/// fieldname)` dengan `raise_exception=True` (`karat_doc::password::get_password`).
+fn get_password<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        karat_perm::roles::only_for(ctx, &["System Manager"], false).await?;
+        let doctype = args.str("doctype").unwrap_or_default().to_owned();
+        let name = args.get("name").cloned().unwrap_or(Json::Null);
+        let fieldname = args.str("fieldname").unwrap_or_default().to_owned();
+        let doc = rest::get_lazy_doc(ctx, &doctype, &name).await?;
+        let pwd = karat_doc::password::get_password(ctx, &doc, &fieldname, true).await?;
+        Ok(pwd.map(Json::String))
+    })
+}
+
 /// `@frappe.whitelist(allow_guest=True) def get_time_zone()`.
 fn get_time_zone<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
@@ -597,6 +613,13 @@ pub fn register(reg: &mut Registry) {
         MethodSpec::new("frappe.client.get_doc_permissions", get_doc_permissions).params(&[
             Param::required("doctype", ParamType::Str),
             Param::required("docname", STR_INT),
+        ]),
+    );
+    reg.method(
+        MethodSpec::new("frappe.client.get_password", get_password).params(&[
+            Param::required("doctype", ParamType::Str),
+            Param::required("name", STR_INT),
+            Param::required("fieldname", ParamType::Str),
         ]),
     );
     reg.method(MethodSpec::new("frappe.client.get_time_zone", get_time_zone).allow_guest());

@@ -13,7 +13,7 @@ use crate::b64::py_urlsafe_b64decode;
 use cbc::cipher::block_padding::Pkcs7;
 use cbc::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit};
 use hmac::{KeyInit, Mac};
-use karat_core::{Ctx, ExcType, FrappeResult, MsgPrint, Value};
+use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, MsgPrint, Value};
 
 /// Kegagalan dekripsi menurut kelas exception upstream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -145,38 +145,10 @@ pub async fn get_decrypted_password(
     name: &str,
     fieldname: &str,
 ) -> FrappeResult<Result<String, Decrypted>> {
-    let rows = karat_db::sql(
-        &mut ctx.db,
-        "select `password` from `__Auth` where `doctype` = ? and `name` = ? and `fieldname` = ? \
-         and `encrypted` = 1 limit 1",
-        &[
-            Value::from(doctype),
-            Value::from(name),
-            Value::from(fieldname),
-        ],
-    )
-    .await?;
-    let token = match rows
-        .into_iter()
-        .next()
-        .and_then(|r| r.get("password").cloned())
-    {
-        Some(Value::Str(s)) if !s.is_empty() => s,
-        _ => return Ok(Err(Decrypted::None)),
+    let Some(token) = auth_token(ctx, doctype, &Value::from(name), fieldname).await? else {
+        return Ok(Err(Decrypted::None));
     };
-    // get_encryption_key(): Karat tidak membuat dan menulis key baru (DEV-21); tanpa key, dekripsi gagal seperti
-    // key yang berbeda (upstream: key baru yang tidak cocok dengan token lama -> InvalidToken).
-    let key = ctx
-        .site
-        .config
-        .get("encryption_key")
-        .and_then(|v| v.as_str())
-        .map(str::to_owned);
-    let result = match key {
-        Some(key) => fernet_decrypt(&token, &key),
-        None => Err(DecryptError::InvalidToken),
-    };
-    match result {
+    match decrypt_token(ctx, &token) {
         Ok(plain) => Ok(Ok(plain)),
         Err(DecryptError::InvalidToken) => {
             // frappe.throw(...) masuk message_log sebelum ValidationError ditangkap get_decrypted_password.
@@ -189,6 +161,93 @@ pub async fn get_decrypted_password(
             Ok(Err(Decrypted::None))
         }
         Err(DecryptError::BadKey | DecryptError::NotUtf8) => Ok(Err(Decrypted::ValueError)),
+    }
+}
+
+/// `utils/password.py:get_decrypted_password(doctype, name, fieldname, raise_exception=True)` (FR-AUTH-6, M5 S8;
+/// dipakai `Document.get_password`, `frappe.client.get_password`). `name` diikat apa adanya seperti `Auth.name ==
+/// name` upstream (`self.name` dokumen: teks, atau int untuk DocType autoincrement).
+///
+/// - Tidak ada baris `encrypted = 1` atau token kosong: `frappe.throw("Password not found for {doctype} {name}
+///   {fieldname}")` (`ValidationError` 417).
+/// - `InvalidToken` (termasuk tanpa `encryption_key`, DEV-21): `frappe.throw` pesan panjang [`invalid_token_message`]
+///   (`ValidationError` 417, dilempar ulang karena `raise_exception`).
+/// - Key bukan format Fernet atau plaintext bukan UTF-8: `ValueError` 500 (tidak ditangkap upstream).
+pub async fn get_decrypted_password_strict(
+    ctx: &mut Ctx,
+    doctype: &str,
+    name: &Value,
+    fieldname: &str,
+) -> FrappeResult<String> {
+    let name_text = py_str(name);
+    let Some(token) = auth_token(ctx, doctype, name, fieldname).await? else {
+        return Err(ctx.throw(
+            ExcType::ValidationError,
+            format!("Password not found for {doctype} {name_text} {fieldname}"),
+        ));
+    };
+    match decrypt_token(ctx, &token) {
+        Ok(plain) => Ok(plain),
+        Err(DecryptError::InvalidToken) => Err(ctx.throw(
+            ExcType::ValidationError,
+            invalid_token_message(&format!("{doctype}.{name_text}.{fieldname}")),
+        )),
+        Err(e @ DecryptError::BadKey) => Err(FrappeError::new(ExcType::ValueError, e.to_string())),
+        // `cstr(bytes)` -> `UnicodeDecodeError` (turunan `ValueError`; Karat tidak punya kelas itu di `ExcType`, jadi
+        // `exc_type` menjadi `ValueError`). Hanya mungkin untuk token yang dibuat di luar `set_encrypted_password`.
+        Err(e @ DecryptError::NotUtf8) => Err(FrappeError::new(ExcType::ValueError, e.to_string())),
+    }
+}
+
+/// `str(name)` untuk pesan dan kunci `decrypt(..., key=f"{doctype}.{name}.{fieldname}")`.
+fn py_str(v: &Value) -> String {
+    match v {
+        Value::Str(s) => s.clone(),
+        Value::Int(i) => i.to_string(),
+        Value::Null => "None".to_owned(),
+        other => other.to_json().to_string(),
+    }
+}
+
+/// `SELECT password FROM __Auth WHERE doctype, name, fieldname, encrypted = 1 LIMIT 1`; `None` bila tidak ada atau
+/// kosong (`if result and result[0][0]`).
+async fn auth_token(
+    ctx: &mut Ctx,
+    doctype: &str,
+    name: &Value,
+    fieldname: &str,
+) -> FrappeResult<Option<String>> {
+    let rows = karat_db::sql(
+        &mut ctx.db,
+        "select `password` from `__Auth` where `doctype` = ? and `name` = ? and `fieldname` = ? \
+         and `encrypted` = 1 limit 1",
+        &[Value::from(doctype), name.clone(), Value::from(fieldname)],
+    )
+    .await?;
+    Ok(
+        match rows
+            .into_iter()
+            .next()
+            .and_then(|r| r.get("password").cloned())
+        {
+            Some(Value::Str(s)) if !s.is_empty() => Some(s),
+            _ => None,
+        },
+    )
+}
+
+/// `decrypt(token)` dengan `encryption_key` site. get_encryption_key(): Karat tidak membuat dan menulis key baru
+/// (DEV-21); tanpa key, dekripsi gagal seperti key yang berbeda (upstream: key baru yang tidak cocok dengan token lama
+/// -> InvalidToken).
+fn decrypt_token(ctx: &Ctx, token: &str) -> Result<String, DecryptError> {
+    match ctx
+        .site
+        .config
+        .get("encryption_key")
+        .and_then(|v| v.as_str())
+    {
+        Some(key) => fernet_decrypt(token, key),
+        None => Err(DecryptError::InvalidToken),
     }
 }
 
