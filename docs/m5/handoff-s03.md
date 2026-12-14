@@ -24,6 +24,30 @@ mode laporan `@M5` di `run-tagged.sh` (M5-D3), helper E2E, `scripts/report/ci-st
 | `docs/difftest.md`: `ddl` di format skenario, bagian "Target OE dan pagar oracle hidup di runner", "Langkah berisiko dan `ddl`", "Helper E2E dan mode laporan `@M5`" | selesai | `e689f1a` |
 | Pengukuran `jobs_wait_seconds`/`prepare:e2e-karat` | sebagian: DB pribadi dan oracle hidup (baca/e2e- hash); OE tertahan swap (bagian 4) | `e689f1a` |
 | Pembersihan (DB, user DB, `var/sites-karat_m5s03`, Redis prefix, worktree, biner scratch) | selesai, lihat "Lingkungan" | `f998b2c` |
+| Penutupan (1): pagar cakupan oracle hidup `write/`, `desk/`, `auth/` tanpa token jendela di runner (`main.rs:live_scope_fence`, `--fence-check`) dan `scripts/difftest.sh`; uji unit + `tests/live_fence.rs` (oracle tiruan); baris owners.tsv lewat ORCH `ab9feb8` | selesai | (commit ini) |
+
+## Penutupan 14 Des (K-M5-8, K-M5-14)
+
+Agen penutupan S3 (workflow `wf_af18f0f5-f41`), port 19303, DB `karat_m5s03`. Lingkup: butir K-M5-8 milik S3 tanpa
+memperluas tahap.
+
+1. **Pagar cakupan oracle hidup** (K-M5-8, K-M5-14, M5-D21). `main.rs:live_scope_fence(selected, live,
+   inside_window)`: sisi oracle = oracle hidup (bukan OE, bukan Karat vs Karat) dan tanpa token jendela valid
+   (`fsrestore::inside_oracle_window`) -> run yang memilih skenario di bawah `write/`, `desk/`, `auth/` (termasuk tanpa
+   `--only`) gagal exit 2 sebelum `oracle_lock()` dan sebelum request apa pun; galat diawali `TIDAK-DIJALANKAN: pagar
+   oracle hidup (M5-D21, K-M5-8)`, menyebut jumlah dan contoh nama, `scripts/difftest.sh --self-check --only read/`,
+   `--only-exact www/<nama>` (karena `--only www/` ikut memilih `write/www/*`), OE/Karat vs Karat, dan token jendela.
+   `read/`/`www/` boleh; skenario reset/ddl di dalamnya dicetak di awal run dan tetap `TIDAK-DIJALANKAN` (gagal, tanpa
+   request) lewat jalur lama `reset_setup`/`Runner::reset_side`. Property-only dan `--property-password` tidak
+   menjalankan skenario terpilih (tidak dipagari). Flag tersembunyi `--fence-check`: menilai pilihan yang sama lalu
+   keluar 0/2 tanpa kunci dan request; `scripts/difftest.sh` memanggilnya tepat sesudah build (sebelum `oracle_lock_shared`,
+   `restore_*`, penjaga counter, dan `start_karat`). Bukti: `cargo test -p karat-difftest --bin karat-difftest
+   pagar_cakupan` dan `cargo test -p karat-difftest --test live_fence` (biner terhadap listener TCP tiruan: tanpa token
+   0 koneksi untuk run penuh, `--only-exact write/x`, dan `--fence-check`; `--only read/` dan token jendela valid
+   mengirim request; token palsu tetap ditolak); `KARAT_NO_BUILD=1 scripts/difftest.sh --self-check --only-exact
+   write/harness/settle_job` -> exit 2 tanpa menyentuh oracle hidup (14 Des 09.28 WIB), `--self-check --milestone M4`
+   -> exit 2 (265 skenario dipagari). `ci.sh full` tidak terkena: `oracle_window_begin` mengekspor
+   `KARAT_ORACLE_WINDOW` ke semua tahap.
 
 ## 1. Antarmuka nyata
 

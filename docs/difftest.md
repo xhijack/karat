@@ -1241,6 +1241,25 @@ docs/m5/plan.md M5-D18 h butir 1-3, M5-D5 l. Pelengkap bagian "Oracle efemeral" 
   (`KARAT_ORACLE_WINDOW`, `fsrestore::inside_oracle_window`). Di luar jendela skenario `isolation: reset` dilaporkan
   `TIDAK-DIJALANKAN` tanpa request apa pun (`main.rs:reset_setup`, `runner.rs:live_oracle_fence` di
   `Runner::reset_side`, `oracle_jobs::flush_oracle_cache`).
+- **Pagar cakupan oracle hidup** (K-M5-8, K-M5-14, M5-D21; penutupan S3 14 Des 2026): tanpa token jendela, run yang
+  memilih skenario di bawah `write/`, `desk/`, atau `auth/` (termasuk run tanpa `--only`, mis. `--milestone M4` atau
+  `make difftest-self`) ditolak seluruhnya terhadap oracle hidup sebelum kunci oracle dan sebelum request apa pun
+  (exit 2, galat `TIDAK-DIJALANKAN: pagar oracle hidup (M5-D21, K-M5-8)` yang menyebut cara menjalankan `--only read/`).
+  `read/` dan `www/` tetap boleh; skenario `isolation: reset`/`ddl: true` di dalamnya dicetak di awal run dan tetap
+  dilaporkan `TIDAK-DIJALANKAN` (gagal, tanpa request). `--only www/` ikut memilih `write/www/*` (substring), jadi untuk
+  www/ pakai `--only-exact`. OE (`DIFFTEST_ORACLE_KIND=oe`), self-check Karat vs Karat, dan proses ber-token jendela
+  (`ci.sh full`, agen gerbang) tidak terkena. Property (`--property-only`, `--property-password`) tidak menjalankan
+  skenario terpilih, jadi tidak dipagari. `scripts/difftest.sh` memanggil `karat-difftest --fence-check ARG...`
+  (penilaian pilihan yang sama, tanpa kunci dan request) sebelum pemulihan, penjaga counter, dan menyalakan Karat.
+  Kode: `main.rs:live_scope_fence`; uji `pagar_cakupan_oracle_hidup_write_desk_auth` dan `tests/live_fence.rs`
+  (biner terhadap oracle tiruan yang menghitung koneksi: ditolak = 0 koneksi; `--only read/` dan token jendela =
+  request terkirim).
+
+```text
+scripts/difftest.sh --self-check --only read/            # oracle hidup di luar jendela: boleh
+scripts/difftest.sh --self-check --only-exact write/x    # ditolak (exit 2); pakai OE atau Karat vs Karat
+```
+
 - **Target OE** (`DIFFTEST_ORACLE_KIND=oe`, dicetak `scripts/oracle-sandbox.sh serve`): wajib `DIFFTEST_ORACLE_DB`
   (DB `karat_m5<s|g|r>NN_oe`), `DIFFTEST_ORACLE_REDIS=127.0.0.1:198NN`, `DIFFTEST_ORACLE_FILES=<direktori site OE>`, dan
   `DIFFTEST_ORACLE_URL` di port `197NN`; DB, proyek compose (`DIFFTEST_ORACLE_COMPOSE=karat-oracle`), Redis, dan port

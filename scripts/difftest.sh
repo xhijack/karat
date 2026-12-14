@@ -48,8 +48,10 @@
 #                          Karat, reset skenario sisi OE oleh runner (DIFFTEST_RESET=all); pool Karat bawaan 4 (M5-D6)
 #
 # Oracle hidup (M4-D21): run yang menyentuh oracle memegang kunci bersama /tmp/karat-oracle.lock (jendela gerbang
-# memegang kunci eksklusif). Bila oracle TIDAK dipulihkan run ini (DIFFTEST_RESTORE=0 atau karat), counter oracle
-# (`tabSeries`, `counter` Document Naming Rule, sequence autoincrement) dan ringkasan dokumen seed snapshot
+# memegang kunci eksklusif). Di luar jendela hanya skenario read/ dan www/ (pagar cakupan K-M5-8, M5-D21:
+# `karat-difftest --fence-check`; contoh `scripts/difftest.sh --self-check --only read/`). Bila oracle TIDAK
+# dipulihkan run ini (DIFFTEST_RESTORE=0 atau karat), counter oracle (`tabSeries`, `counter` Document Naming Rule,
+# sequence autoincrement) dan ringkasan dokumen seed snapshot
 # (`crates/karat-difftest/data/seed-docs.txt`, review G3 A-5) direkam sebelum skenario dan dibandingkan sesudahnya
 # (`karat-difftest counters`); bergeser = exit 1 "counter/seed oracle bergeser" (M4-D4 b, M4-D21 c).
 set -euo pipefail
@@ -99,6 +101,11 @@ if [ "${KARAT_NO_BUILD:-0}" != 1 ] || [ ! -x target/debug/karat-difftest ]; then
 fi
 bin="${DIFFTEST_BIN:-target/debug/karat-difftest}"
 [ "$mode" = check ] && exec "$bin" "$@"
+# K-M5-8, K-M5-14 (M5-D21): pagar cakupan oracle hidup sebelum kunci, pemulihan, penjaga counter, dan Karat. Skenario
+# di bawah write/, desk/, auth/ (juga run tanpa --only) ditolak terhadap oracle hidup tanpa token jendela eksklusif
+# (KARAT_ORACLE_WINDOW); read/ dan www/ boleh. karat-difftest menilai pilihan yang sama dengan run sebenarnya
+# (`--fence-check`: tanpa kunci, tanpa request); OE (DIFFTEST_ORACLE_KIND=oe) dan Karat vs Karat tidak terkena.
+"$bin" --fence-check "$@" || exit 2
 
 oe=0
 [ "${DIFFTEST_ORACLE_KIND:-live}" = oe ] && oe=1

@@ -34,7 +34,7 @@ use karat_difftest::runner::{
     ResetSide, Runner, ScenarioReport,
 };
 use karat_difftest::scenario::{
-    GENERATED_MARK, Loaded, PROPERTY_DIR, RISK_FROM_MILESTONE, Scenario, ValidateCtx,
+    GENERATED_MARK, Isolation, Loaded, PROPERTY_DIR, RISK_FROM_MILESTONE, Scenario, ValidateCtx,
     deviation_refs, milestone_rank, risk_legacy, validate,
 };
 use karat_difftest::suite::{self, FullDbdiff};
@@ -118,6 +118,10 @@ struct Cli {
     /// skenario bergerbang bila `--milestone` ≥ M4, selain itu hanya dicetak (M4-D3). Diabaikan pada self-check oracle.
     #[arg(long, env = "DIFFTEST_KARAT_LOG", value_name = "FILE")]
     karat_log: Option<PathBuf>,
+    /// Hanya periksa pagar oracle hidup (K-M5-8, M5-D21; [`live_scope_fence`]) atas pilihan skenario lalu keluar
+    /// tanpa kunci dan tanpa request: 0 = diizinkan, 2 = ditolak. Dipakai `scripts/difftest.sh` sebelum pemulihan.
+    #[arg(long, hide = true)]
+    fence_check: bool,
 }
 
 /// Alamat dan database kedua sisi (dipakai run skenario, `dbdiff`, dan `parallel`).
@@ -562,6 +566,45 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
     if cli.property_only && cli.property == 0 {
         bail!("--property-only butuh --property N");
     }
+
+    let sides = &cli.sides;
+    let karat_self = cli.self_check && cli.self_check_target == SelfTarget::Karat;
+    // M5-D18 h butir 2: sisi oracle = oracle hidup (bawaan) atau OE eksplisit (`DIFFTEST_ORACLE_KIND=oe`).
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let kind = oracle_kind(&env, sides).map_err(anyhow::Error::msg)?;
+    let live = !karat_self && kind == OracleKind::Live;
+    // K-M5-8, K-M5-14 (M5-D21): pagar cakupan oracle hidup, sebelum kunci oracle dan sebelum request apa pun.
+    // Property (`--property-only`, `--property-password`) tidak menjalankan skenario terpilih.
+    let runs_scenarios = !cli.property_only && cli.property_password == 0;
+    let fenced: Vec<&Loaded> = if runs_scenarios {
+        selected.clone()
+    } else {
+        Vec::new()
+    };
+    let inside_window = karat_difftest::fsrestore::inside_oracle_window();
+    let not_run = live_scope_fence(&fenced, live, inside_window).map_err(anyhow::Error::msg)?;
+    if cli.fence_check {
+        println!(
+            "pagar oracle hidup (M5-D21): diizinkan ({}; {} skenario terpilih)",
+            if !live {
+                "sisi oracle bukan oracle hidup"
+            } else if inside_window {
+                "di dalam jendela oracle"
+            } else {
+                "hanya read/ dan www/"
+            },
+            fenced.len()
+        );
+        return Ok(true);
+    }
+    if !not_run.is_empty() {
+        println!(
+            "pagar oracle hidup (M5-D21): {} skenario isolation: reset/ddl TIDAK-DIJALANKAN di luar jendela oracle \
+             (tanpa request; dilaporkan gagal): {}",
+            not_run.len(),
+            not_run.join(", ")
+        );
+    }
     let gate = match (&cli.milestone, cli.self_check) {
         (_, true) | (None, _) => None,
         (Some(m), false) => {
@@ -572,12 +615,6 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
         bail!("{m}");
     }
 
-    let sides = &cli.sides;
-    let karat_self = cli.self_check && cli.self_check_target == SelfTarget::Karat;
-    // M5-D18 h butir 2: sisi oracle = oracle hidup (bawaan) atau OE eksplisit (`DIFFTEST_ORACLE_KIND=oe`).
-    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-    let kind = oracle_kind(&env, sides).map_err(anyhow::Error::msg)?;
-    let live = !karat_self && kind == OracleKind::Live;
     // M4-D21 a: run yang memanggil oracle hidup memegang kunci bersama sampai selesai; OE tidak (M5-D21).
     let _oracle_lock = if live { Some(oracle_lock()?) } else { None };
     let oracle_db = sides.oracle_db()?;
@@ -1167,6 +1204,66 @@ fn load_scenarios(root: &Path) -> anyhow::Result<(Vec<Loaded>, Broken)> {
 
 /// Arsip berkas site snapshot (H3, dibuat jendela G1 dengan `scripts/snapshot.sh`).
 const FILES_TAR: &str = "fixtures/files.tar";
+
+/// Awalan nama skenario yang tidak pernah dikirim ke oracle hidup di luar jendela eksklusif (K-M5-8, K-M5-14,
+/// M5-D21): skenario tulis, Desk, dan auth meninggalkan jejak di oracle hidup walau `isolation: shared` dan walau
+/// counternya tetap (sesi, Deleted Document, Comment, Version, cache Redis `_user_settings`; insiden S7 14 Des 2026,
+/// docs/m5/handoff-s07.md bagian Lingkungan).
+const LIVE_FENCED_PREFIXES: &[&str] = &["write/", "desk/", "auth/"];
+
+/// Contoh nama skenario di pesan tolak [`live_scope_fence`].
+const LIVE_FENCE_EXAMPLES: usize = 5;
+
+/// Pagar cakupan oracle hidup (K-M5-8, M5-D21, M5-D18 h). `selected` = skenario yang akan dijalankan run ini,
+/// `live` = sisi oracle adalah oracle hidup (bukan OE, bukan self-check Karat vs Karat), `inside_window` = token
+/// jendela eksklusif valid (`fsrestore::inside_oracle_window`).
+///
+/// - Bukan oracle hidup, atau di dalam jendela: diizinkan, `Ok(vec![])`.
+/// - Ada skenario di bawah [`LIVE_FENCED_PREFIXES`] (termasuk run tanpa `--only`): seluruh run ditolak sebelum kunci
+///   dan request apa pun (`Err`, galat diawali `TIDAK-DIJALANKAN`).
+/// - Selain itu (read/, www/): diizinkan; skenario `isolation: reset` atau `ddl: true` di dalamnya dikembalikan
+///   namanya: runner melaporkannya `TIDAK-DIJALANKAN` (gagal, tanpa request; `reset_setup` dan
+///   `Runner::reset_side`), jadi tidak pernah lulus diam-diam.
+fn live_scope_fence(
+    selected: &[&Loaded],
+    live: bool,
+    inside_window: bool,
+) -> Result<Vec<String>, String> {
+    if !live || inside_window {
+        return Ok(Vec::new());
+    }
+    let refused: Vec<&str> = selected
+        .iter()
+        .map(|l| l.scenario.name.as_str())
+        .filter(|n| LIVE_FENCED_PREFIXES.iter().any(|p| n.starts_with(p)))
+        .collect();
+    if !refused.is_empty() {
+        let mut shown = refused
+            .iter()
+            .take(LIVE_FENCE_EXAMPLES)
+            .copied()
+            .collect::<Vec<_>>()
+            .join(", ");
+        if refused.len() > LIVE_FENCE_EXAMPLES {
+            shown.push_str(&format!(", … (+{})", refused.len() - LIVE_FENCE_EXAMPLES));
+        }
+        return Err(format!(
+            "TIDAK-DIJALANKAN: pagar oracle hidup (M5-D21, K-M5-8): {} skenario di bawah {} tidak dikirim ke oracle \
+             hidup tanpa token jendela eksklusif (KARAT_ORACLE_WINDOW): {shown}. Di luar jendela oracle hidup hanya \
+             untuk read/ dan www/, mis. `scripts/difftest.sh --self-check --only read/` (www/: `--only-exact www/<nama>`, \
+             karena `--only www/` ikut memilih write/www/*). Jalur tulis: OE (`DIFFTEST_ORACLE_KIND=oe`, \
+             scripts/oracle-sandbox.sh) atau Karat vs Karat (`--self-check --self-check-target karat`); agen gerbang \
+             di jendela: `export KARAT_ORACLE_WINDOW=\"$(oracle_window_token)\"`",
+            refused.len(),
+            LIVE_FENCED_PREFIXES.join(", ")
+        ));
+    }
+    Ok(selected
+        .iter()
+        .filter(|l| l.scenario.ddl || l.scenario.isolation() == Isolation::Reset)
+        .map(|l| l.scenario.name.clone())
+        .collect())
+}
 
 /// `isolation: reset` dari env (H8): `DIFFTEST_RESET=all` (pemulihan oracle diizinkan, diset `scripts/difftest.sh`
 /// saat `DIFFTEST_RESTORE=all`), `karat` (hanya sisi Karat; sisi oracle `TIDAK-DIJALANKAN`), kosong/`0` = tidak.
@@ -1913,6 +2010,92 @@ mod tests {
             exact: &typo,
         };
         assert_eq!(ty.missing_exact(names.iter().copied()), ["desk/boot_admn"]);
+    }
+
+    /// K-M5-8 (M5-D21): oracle hidup tanpa token jendela menolak run yang memuat write/, desk/, auth/ (termasuk run
+    /// tanpa `--only`); read/ dan www/ boleh dengan skenario reset/ddl dicatat TIDAK-DIJALANKAN; jendela, OE, dan Karat
+    /// vs Karat tidak terkena.
+    #[test]
+    fn pagar_cakupan_oracle_hidup_write_desk_auth() {
+        let dir = std::env::temp_dir().join(format!("karat-difftest-fence-{}", std::process::id()));
+        let step = "steps:\n  - name: x\n    request: { method: GET, path: /x }\n    expect_same: [status]\n";
+        let files = [
+            ("read/a", ""),
+            ("read/bench/r", "isolation: reset\n"),
+            ("www/w", ""),
+            ("write/www/f", ""),
+            ("write/x", ""),
+            ("desk/d", ""),
+            ("auth/l", ""),
+            ("write/harness/ddl", "isolation: reset\nddl: true\n"),
+        ];
+        for (name, extra) in files {
+            let path = dir.join(format!("{name}.yaml"));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, format!("name: {name}\n{extra}{step}")).unwrap();
+        }
+        let (all, broken) = load_scenarios(&dir).unwrap();
+        assert!(broken.is_empty(), "{broken:?}");
+        let pick = |only: &[&str], exact: &[&str]| -> Vec<Loaded> {
+            let only: Vec<String> = only.iter().map(|s| (*s).to_owned()).collect();
+            let exact: Vec<String> = exact.iter().map(|s| (*s).to_owned()).collect();
+            let sel = Selection {
+                substrings: &only,
+                exact: &exact,
+            };
+            all.iter()
+                .filter(|l| sel.is_empty() || sel.matches(&l.scenario.name))
+                .cloned()
+                .collect()
+        };
+        let fence = |v: &[Loaded], live: bool, window: bool| {
+            let r: Vec<&Loaded> = v.iter().collect();
+            live_scope_fence(&r, live, window)
+        };
+
+        // Run tanpa `--only` (mis. `--milestone M4` atau `make difftest-self`): ditolak, pesan menyebut M5-D21 dan
+        // cara menjalankan `--only read/`.
+        let full = pick(&[], &[]);
+        let e = fence(&full, true, false).unwrap_err();
+        assert!(e.starts_with("TIDAK-DIJALANKAN"), "{e}");
+        assert!(e.contains("M5-D21"), "{e}");
+        assert!(e.contains("--only read/"), "{e}");
+        assert!(e.contains("5 skenario"), "{e}");
+        for n in ["write/x", "desk/d", "auth/l", "write/www/f"] {
+            assert!(e.contains(n), "{n}: {e}");
+        }
+        // Satu skenario di tiap direktori yang dipagari cukup untuk menolak.
+        for one in ["write/x", "desk/d", "auth/l", "write/harness/ddl"] {
+            assert!(fence(&pick(&[], &[one]), true, false).is_err(), "{one}");
+        }
+        // `--only www/` ikut memilih write/www/*: ditolak; `--only-exact www/w` boleh.
+        assert!(fence(&pick(&["www/"], &[]), true, false).is_err());
+        assert_eq!(
+            fence(&pick(&[], &["www/w"]), true, false).unwrap(),
+            Vec::<String>::new()
+        );
+        // `--only read/`: diizinkan; skenario reset di read/ dicatat TIDAK-DIJALANKAN (bukan lulus diam-diam).
+        let read = pick(&["read/"], &[]);
+        assert_eq!(read.len(), 2);
+        assert_eq!(fence(&read, true, false).unwrap(), ["read/bench/r"]);
+        // Token jendela valid: semua boleh (ci.sh full, agen gerbang).
+        assert_eq!(fence(&full, true, true).unwrap(), Vec::<String>::new());
+        // OE dan Karat vs Karat (live = false): tidak terkena, dengan atau tanpa token.
+        assert_eq!(fence(&full, false, false).unwrap(), Vec::<String>::new());
+        assert_eq!(fence(&full, false, true).unwrap(), Vec::<String>::new());
+        // Property saja: tanpa skenario yang dijalankan, tidak ada yang dipagari.
+        assert_eq!(fence(&[], true, false).unwrap(), Vec::<String>::new());
+        // Daftar contoh dipotong.
+        let many: Vec<Loaded> = (0..7)
+            .map(|i| {
+                let mut l = full[0].clone();
+                l.scenario.name = format!("write/m{i}");
+                l
+            })
+            .collect();
+        let e = fence(&many, true, false).unwrap_err();
+        assert!(e.contains("7 skenario") && e.contains("(+2)"), "{e}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
