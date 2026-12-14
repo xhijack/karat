@@ -19,7 +19,8 @@ S8 mengerjakan auth II M5 ([plan.md](plan.md) bagian 3.2 S8, M5-D1 e, M5-D14, U5
 | `conf.rate_limit` (`karat-http/src/rate_limiter.rs`: `from_conf`, `load`, `apply`, `headers`, `update`, `respond`; `pipeline.rs:before_request`, `respond`, `html_error_page` 429; `response.rs:process_response`), S-HTTP-13 dipecah | selesai | `6a08b98` |
 | ADR 0003 menandai S-AUTH-03 "baris dihapus" (aturan 7 `stub_registry`; `KARAT_STUB_GATE=M4` merah antara `225712f` dan perbaikan ini), baris owners lewat ORCH `68b78a5` | selesai | `ab5659d` |
 | Uji tracker dua `Site` berbagi Redis Karat nyata (`KARAT_TEST_REDIS`), uji manual dua proses Karat 19308/19408, isi handoff (antarmuka, cara uji, registri, notice, upstream map, lingkungan) | selesai | `152308d` |
-| Uji router lama `rate_limit_di_config_dijawab_d4` diperbarui (owners lewat ORCH), regresi `auth/` + `www/login` oracle vs Karat, cek HEAD di worktree bersih | selesai | (commit ini) |
+| Uji router lama `rate_limit_di_config_dijawab_d4` diperbarui (owners lewat ORCH `7f6b00d`), regresi `auth/` + `www/login` oracle vs Karat, cek HEAD di worktree bersih | selesai | `daf6e9b` |
+| Uji DB pribadi `karat-auth` (dua kali berturut-turut, tracker tetap di Redis), `karat-http`, `karat-doc` hijau; pembersihan tahap; ukuran | selesai | (commit ini) |
 | Password field: `ignore_save_passwords` (`validate.rs:save_passwords_doc`), `crypto::get_decrypted_password_strict` (`raise_exception=True`), `karat_doc::password::get_password`, `frappe.client.get_password`, `karat_auth::password::update_password`; skenario `read/auth/get_password` (shared): self-check oracle hidup 15/15, oracle vs Karat 15/15 (baris `pub mod perm_log;` milik S7 yang ikut terbawa di `1051386` dibuang `24f4dce`, lihat Lingkungan) | selesai | `1051386` |
 | Skenario `write/auth/login_lockout`, `write/auth/send_login_link_rate` (`reset`): `--check` lulus, self-check Karat vs Karat lulus (19/19 dan 10/10 termasuk dbdiff); self-check OE belum (slot `res-lock.sh` ditolak: swap > 6 GiB), lihat bagian 3 | sebagian (OE) | `37b811b` |
 
@@ -137,7 +138,19 @@ redis-py S1 "perilaku teramati"):
 | `frappe/www/login.py:send_login_link`, `get_login_with_email_link_ratelimit` (134-151) | `crates/karat-auth/src/login.rs` |
 | redis-py `set(nx=True, ex=)`, `incrby`, `ttl`, `expire`, `get` (mentah) | `crates/karat-core/src/cache.rs:SiteCache::raw_*`, `crates/karat-db/src/cache/backend.rs` |
 
+## Ukuran
+
+`python3 -I scripts/report/loc.py stages 481c844..HEAD` (11 commit S8): produksi Rust +1.237/-81, uji +1.157/-26;
+rencana bagian 8: produksi 800-1.050, uji 900-1.100. Lebih besar karena `conf.rate_limit` (±250 baris dengan
+bentuk config salah dan header), split `call_bind`, dan helper strict `get_decrypted_password`.
+
 ## Lingkungan
+
+- Pembersihan (14 Des 2026): DB `karat_m5s08` dan `karat_m5s08_pristine` di-DROP, user DB `karat_m5s08`@`'%'`
+  di-DROP (`@'10.0.2.1'` tidak pernah dibuat), `flush_karat_redis karat_m5s08`, `var/sites-karat_m5s08` dan log
+  `target/difftest/karat-serve-19308.log` dihapus, worktree `target/wt-s08` dan `target/s08-copy` (6,7 GB, di /home)
+  dihapus, salinan binary dan log serve di scratch dihapus. Tidak ada proses S8 yang tersisa (proses `karat serve`
+  19305/19307 yang terlihat milik S5/S7), tidak ada slot `res-lock.sh` atau OE yang dipegang.
 
 - Port 19308 (Karat pribadi; proses kedua 19408 hanya untuk uji manual dua proses), DB `karat_m5s08` dan
   `karat_m5s08_pristine` (pristine dibangun harness reset). Redis Karat hanya prefix `karat_m5s08|` dan prefix uji
