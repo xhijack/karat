@@ -1,0 +1,92 @@
+# frappe.desk.notifications.get_open_count (desk/notifications.py 241-438): dashboard form (jumlah dokumen tertaut,
+# links User: Contact, Access Log, Activity Log, Route History, User Permission, Document Follow, Communication,
+# ToDo, Token Cache). Izin hanya atas dokumen induk (get_lazy_doc check_permission=True); hitungan tautan lewat
+# frappe.get_all tanpa cek izin (get_doc_count, limit 100), jadi user_perm melihat jumlah User Permission miliknya
+# walau reportview.get_count User Permission ditolak (U5 K11, ditiru; kandidat GHSA). Karat dulu 501 (S-HTTP-02).
+# Dokumen User yang dipakai punya hitungan stabil di oracle hidup dan snapshot (Activity Log user_nosettings 0;
+# Activity Log user_perm berubah karena login riset, jadi langkah user_perm memakai `items` tanpa Activity Log).
+# Nama int 1 pada User: dokumen tidak ada di kedua sisi (oracle WHERE name = 1 numerik; Karat DEV-46 tanpa query).
+# Baca saja, aman di oracle hidup.
+name: read/misc/get_open_count
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: User user_nosettings semua links (Administrator)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.notifications.get_open_count
+      query: { doctype: User, name: user_nosettings@example.com }
+    expect_same: [status, body]
+
+  - name: items list (User Permission, Contact, ToDo) atas user_perm
+    request:
+      method: POST
+      path: /api/method/frappe.desk.notifications.get_open_count
+      headers: { Origin: "${origin}" }
+      json: { doctype: User, name: user_perm@example.com, items: [User Permission, Contact, ToDo, Contact] }
+    expect_same: [status, body]
+
+  - name: items string JSON
+    request:
+      method: GET
+      path: /api/method/frappe.desk.notifications.get_open_count
+      query: { doctype: User, name: user_perm2@example.com, items: '["User Permission", "Token Cache"]' }
+    expect_same: [status, body]
+
+  - name: ToDo tanpa links dashboard
+    request:
+      method: GET
+      path: /api/method/frappe.desk.notifications.get_open_count
+      query: { doctype: ToDo, name: kt4-todo-1 }
+    expect_same: [status, body]
+
+  - name: User yang tidak ada 404
+    request:
+      method: GET
+      path: /api/method/frappe.desk.notifications.get_open_count
+      query: { doctype: User, name: tidak-ada-s7@example.com }
+    expect_same: [status, body]
+
+  - name: nama int 1 pada User (tidak ada di kedua sisi)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.notifications.get_open_count
+      headers: { Origin: "${origin}" }
+      json: { doctype: User, name: 1 }
+    expect_same: [status, body]
+
+  - name: user_limited atas User Administrator 403
+    request:
+      method: GET
+      path: /api/method/frappe.desk.notifications.get_open_count
+      query: { doctype: User, name: Administrator }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: user_limited atas ToDo orang lain 403 (has_permission ToDo)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.notifications.get_open_count
+      query: { doctype: ToDo, name: kt4-todo-1 }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: user_perm atas User sendiri, hitungan User Permission tanpa izin baca (U5 K11)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.notifications.get_open_count
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
+      json: { doctype: User, name: user_perm@example.com, items: [User Permission, Contact, ToDo] }
+    expect_same: [status, body]
+
+  - name: user_perm reportview.get_count User Permission ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: User Permission }
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
+    expect_same: [status, body]

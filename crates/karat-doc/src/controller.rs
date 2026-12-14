@@ -645,6 +645,23 @@ pub fn run_init(st: &mut DocState) {
     }
 }
 
+/// `hasattr(frappe.get_meta_module(doctype), function)` untuk fungsi tingkat modul controller yang dipanggil kode
+/// Desk (mis. `get_timeline_data` di `desk/notifications.py:_get_linked_document_counts`): manifest controller inti
+/// (`module_functions`) mencatat fungsi itu -> D-4 (logika Python belum di-port); DocType tanpa entri manifest
+/// (karat_fixtures, kustom) tidak punya modul ber-fungsi itu. `Ok(())` = fungsi tidak ada.
+pub fn check_module_function(doctype: &str, function: &str) -> FrappeResult<()> {
+    if core_manifest()?
+        .get(doctype)
+        .is_some_and(|c| c.module_functions.iter().any(|f| f == function))
+    {
+        // STUB S-DOC-12: fungsi modul controller Python (`get_timeline_data`, ...) belum di-port.
+        return Err(karat_core::FrappeError::not_implemented(format!(
+            "fungsi modul {doctype}.{function}"
+        )));
+    }
+    Ok(())
+}
+
 /// Controller DocType ini setara `Document` dasar untuk pemakaian `use_`.
 pub fn is_plain(meta: &DocMeta, use_: Use) -> bool {
     registry().status(meta).allows(use_)

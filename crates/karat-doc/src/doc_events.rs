@@ -193,6 +193,36 @@ const NOTIFICATION_FOR_DOCTYPE: [&str; 5] = [
     "Workflow Action",
 ];
 
+/// `desk/notifications.py:get_filters_for(doctype)` (234-238) atas `get_notification_config()` frappe
+/// (`frappe/core/notifications.py` 7-16): filter "open" per DocType; nilai string (nama fungsi) -> None. Hook
+/// `notification_config` app lain (digabung upstream) dijawab D-4. Dipakai `get_open_count` (M5 S7).
+pub async fn notification_filters_for(
+    ctx: &mut Ctx,
+    doctype: &str,
+) -> FrappeResult<Option<serde_json::Map<String, Json>>> {
+    let hooks = guard::hooks(ctx).await?;
+    if hooks
+        .strs("notification_config")
+        .into_iter()
+        .any(|p| p != "frappe.core.notifications.get_notification_config")
+    {
+        // STUB S-DOC-12: `notification_config` app lain (`get_notification_config` menggabungkan hook semua app).
+        return Err(FrappeError::not_implemented(format!(
+            "get_filters_for {doctype}: notification_config app lain"
+        )));
+    }
+    Ok(match doctype {
+        "Error Log" => Some(serde_json::json!({"seen": 0})),
+        "Communication" => {
+            Some(serde_json::json!({"status": "Open", "communication_type": "Communication"}))
+        }
+        "Workflow Action" => Some(serde_json::json!({"status": "Open"})),
+        // ToDo/Event: nama fungsi (`get_things_todo`, `get_todays_events`) -> None; DocType lain: `{}` -> falsy.
+        _ => None,
+    }
+    .and_then(|v| v.as_object().cloned()))
+}
+
 /// DocType `for_doctype` yang cabang `delete_notification_count_for`-nya di-port (G3, permintaan 1 S9: insert Error Log
 /// aksi massal K-2; M5 S7: ToDo, pagar `doc_events` DocType M5). Communication, Event, dan Workflow Action tetap D-4
 /// S-DOC-12 (controller M6).
