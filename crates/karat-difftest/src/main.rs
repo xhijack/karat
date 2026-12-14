@@ -219,6 +219,12 @@ enum Cmd {
     /// Bangkitkan daftar dokumen seed snapshot (review G3 A-5, penjaga seed ikut `counters`) dari DB hasil
     /// snapshot (`--db`, bawaan DB Karat).
     SeedDocs(SeedDocsArgs),
+    /// Reset sadar-skema DB target dari DB pristine (S2 M5, ci.md 7.2 O1): DML untuk isi beda, rebuild `CREATE TABLE
+    /// … LIKE` untuk skema beda, sequence; `--verify-only` hanya memeriksa checksum dan sidik skema; `--manifest` /
+    /// `--write-manifest` untuk `fixtures/pristine-v<n>.sums`. DB oracle hidup hanya di dalam jendela (M5-D18 h).
+    ResetDb(karat_difftest::cmd_db::ResetDbArgs),
+    /// Skema `information_schema` satu DB (dump) atau bedanya terhadap DB lain (`--against`), S2 M5.
+    Schema(karat_difftest::cmd_db::SchemaArgs),
 }
 
 #[derive(Args, Debug)]
@@ -344,6 +350,8 @@ fn dispatch(cli: &Cli) -> ExitCode {
         Some(Cmd::Counters(args)) => run_counters(args),
         Some(Cmd::CounterDoctypes(args)) => run_counter_doctypes(args),
         Some(Cmd::SeedDocs(args)) => run_seed_docs(args),
+        Some(Cmd::ResetDb(args)) => karat_difftest::cmd_db::run_reset_db(args),
+        Some(Cmd::Schema(args)) => karat_difftest::cmd_db::run_schema(args),
         None => run(cli),
     };
     match res {
@@ -704,6 +712,14 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
                 .flatten();
         }
     }
+    // W5: antrean job sisi Karat (`jobs_karat::select`, badan S10) ditunggu serentak dengan antrean oracle.
+    if !cli.self_check || karat_self {
+        opts.karat_jobs =
+            karat_difftest::jobs_karat::select(&karat_difftest::jobs_karat::KaratJobsTarget {
+                db: cfg.b_db.as_ref().and_then(db::database_name),
+                redis_url: sides.karat_site_value("redis_cache"),
+            });
+    }
     // Review G1 B-5: skenario shared warisan yang menyisip ke DocType ber-counter tidak dikirim ke oracle hidup yang
     // tidak dipulihkan run ini (sama dengan `isolation: reset`); daftar dari `guard::deny_check` di atas.
     let restore_all = std::env::var("DIFFTEST_RESTORE").is_ok_and(|v| v == "all");
@@ -820,6 +836,15 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
     }
     println!("{}", outcome.summary.render_5xx());
     println!("{}", exec.durations.render());
+    // W7, O3: rincian tunggu antrean job (memo idle, probe persisten, jatuh ke probe lama).
+    let jobs = exec.runner.jobs_stats();
+    println!(
+        "tunggu antrean job: {} tunggu {:.1} dtk, {} dari memo idle (O3), pembacaan persisten {} / probe lama {}",
+        jobs.waits, jobs.seconds, jobs.memo_hits, jobs.persistent_reads, jobs.fallback_reads
+    );
+    for n in &jobs.notes {
+        println!("  {n}");
+    }
     if let Some((o, before)) = &live_guard {
         let now = rt.block_on(async {
             let mut conn = db::connect(o).await?;
@@ -847,6 +872,7 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
         let text = summary_tsv(
             &outcome.summary,
             &exec.durations,
+            &jobs,
             gate,
             karat_log_on,
             outcome.ok() && ok,
@@ -875,6 +901,7 @@ fn require_karat_log(gate: Option<u32>, karat_log: bool, property_only: bool) ->
 fn summary_tsv(
     sum: &karat_difftest::report::Summary,
     dur: &DirDurations,
+    jobs: &karat_difftest::runner::JobsStats,
     gate: Option<u32>,
     d4_on: bool,
     ok: bool,
@@ -896,6 +923,11 @@ fn summary_tsv(
         ("karat_only_5xx", h.karat_only.len().to_string()),
         ("mimic_5xx", h.mimic.len().to_string()),
         ("seconds", format!("{:.1}", dur.total().as_secs_f64())),
+        // W7 (docs/m5/ci.md 7.7): tunggu antrean job.
+        ("jobs_wait_count", jobs.waits.to_string()),
+        ("jobs_wait_seconds", format!("{:.1}", jobs.seconds)),
+        ("jobs_memo_hits", jobs.memo_hits.to_string()),
+        ("jobs_fallback_reads", jobs.fallback_reads.to_string()),
     ] {
         out.push_str(&format!("{k}\t{v}\n"));
     }
@@ -1711,9 +1743,9 @@ mod tests {
     fn ringkasan_memuat_d4_mode() {
         let sum = karat_difftest::report::Summary::default();
         let dur = DirDurations::default();
-        let on = summary_tsv(&sum, &dur, Some(4), true, true);
+        let on = summary_tsv(&sum, &dur, &Default::default(), Some(4), true, true);
         assert!(on.lines().any(|l| l == "d4_mode\ton"), "{on}");
-        let off = summary_tsv(&sum, &dur, Some(4), false, true);
+        let off = summary_tsv(&sum, &dur, &Default::default(), Some(4), false, true);
         assert!(off.lines().any(|l| l == "d4_mode\toff"), "{off}");
     }
 

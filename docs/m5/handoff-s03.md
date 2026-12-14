@@ -14,7 +14,7 @@ mode laporan `@M5` di `run-tagged.sh` (M5-D3), helper E2E, `scripts/report/ci-st
 | Baris owners.tsv S3 untuk hunk `property.rs` (literal `Scenario`) | selesai (ORCH atas permintaan S3) | `3276594` |
 | Commit pertama: `ddl`, `--check`, `SchemaDiffer`, pagar runner, target OE, `requireRestoredRun()` token jendela | selesai (`SchemaDiffer` belum tersambung ke `schema::diff` S2) | (commit ini) |
 | `SchemaDiffer` tersambung ke `schema::SchemaDump::diff` (S2 `334411a`); langkah `dbdiff (skema)` dan dbdiff isi `ddl: true` dengan "sebelum" tabel ber-DDL dari pristine (`DdlSnapshot`); pagar memakai `fsrestore::is_live_oracle_db` | selesai (belum diuji terhadap DB nyata: belum ada skenario `ddl: true`) | (commit ini) |
-| O3: `JobsProbe::Persistent` + memo `jobs_idle_valid`, hook `KaratJobsProbe` | belum | |
+| O3: `JobsProbe::Persistent` (bawaan) + memo `jobs_idle_valid`, hook `KaratJobsProbe` (`jobs_karat.rs`, `tokio::join!`), `jobs_wait_*` di ringkasan TSV | selesai | (commit ini) |
 | O7, O8, W7: `prepare_pair`, `run_pair` N latar, ringkasan TSV self-check, baris `history.tsv` | belum | |
 | Mode laporan `@M5` dan `ci-e2e-report-test.sh` | belum | |
 | Helper E2E (`secondBrowser`, `eventually`, `waitListLoaded`, `allowSocketIo404`, `dbQuery`) | belum | |
@@ -91,11 +91,37 @@ mode laporan `@M5` di `run-tagged.sh` (M5-D3), helper E2E, `scripts/report/ci-st
   `${KARAT_ORACLE_LOCK:-/tmp/karat-oracle.lock}.window` dan `/proc/<pid>` ada); di luar jendela `test.skip`, dan
   `CI=1` tanpa token melempar galat. Juga `isLiveOracle(url?)`, `insideOracleWindow(env?)`.
 
+### 1.5 O3 dan W5 (`oracle_jobs.rs`, `runner.rs`, `jobs_karat.rs`)
+
+- `JobsProbe::Persistent` (bawaan; `DIFFTEST_ORACLE_JOBS=docker` = probe lama per pembacaan, `off` = tanpa tunggu):
+  `oracle_jobs::QueueProbe::docker(project)` membuat sekali `docker compose -p <proyek> exec -T redis-queue
+  redis-cli` (pipa), per pembacaan `EVAL_RO "<JOBS_LUA>" 0` dan satu baris angka; proses gagal dibuat, mati, macet >
+  `DOCKER_TIMEOUT`, atau membalas bukan angka = jatuh ke `pending_jobs` (probe lama) sampai akhir run, dicatat
+  (`QueueProbe::notes`, stderr, baris "tunggu antrean job" di log difftest). `wait_idle_on(&mut dyn Pending, deadline)`
+  memakai aturan dua nol berjarak `JOBS_IDLE_GAP` (200 ms, tidak diubah).
+- Pengukuran terhadap oracle hidup (14 Des 2026, di bawah `oracle_lock_shared`, baca saja): probe lama 135 ms per
+  pembacaan; probe persisten 0,2-0,5 ms per pembacaan sesudah start 114 ms sekali per run.
+- Memo `Runner::jobs_idle_valid`: diset sesudah tunggu sukses (oracle dan Karat), dibatalkan `Runner::touch()` di awal
+  setiap langkah (request dan realtime), sebelum login dan logout teardown (skenario, fase self-check, sesi
+  property), per request fase self-check berurutan, dan sesudah reset. `pub struct JobsStats { waits, memo_hits,
+  seconds, persistent_reads, fallback_reads, notes }`, `Runner::jobs_stats()`; ringkasan TSV menambah
+  `jobs_wait_count`, `jobs_wait_seconds`, `jobs_memo_hits`, `jobs_fallback_reads`.
+- **S10**: `crates/karat-difftest/src/jobs_karat.rs`: `pub trait KaratJobsProbe: Send + Sync { fn pending<'a>(&'a
+  self) -> BoxFuture<'a, Result<u64, String>>; fn label(&self) -> String; }`, `NoKaratJobs` (bawaan, 0), `pub struct
+  KaratJobsTarget { db: Option<String>, redis_url: Option<String> }` (diisi `main.rs` dari DB sisi Karat dan
+  `redis_cache` config site), `pub fn select(&KaratJobsTarget) -> Arc<dyn KaratJobsProbe>` (S10 mengganti badannya).
+  Runner menunggu `pending` Karat dengan aturan dua nol yang sama, serentak dengan antrean oracle (`tokio::join!` di
+  `Runner::wait_oracle_jobs`), di semua titik tunggu (settle, akhir dbdiff, sebelum reset, sebelum dbdiff penuh);
+  keduanya wajib idle. Tidak perlu menyunting `runner.rs`.
+
 ## 2. Cara uji
 
 - Uji unit: `cargo test -p karat-difftest --lib --bins` (scenario `langkah_berisiko_dan_ddl_di_check`; runner
   `pagar_oracle_hidup_reset_tanpa_token_tidak_dijalankan`, `pagar_oracle_hidup_mengenali_proyek_compose`; main
   `target_oe_eksplisit_dan_oracle_hidup_ditolak`; oracle_jobs `alamat_redis_oe`, `flush_oracle_hidup_di_luar_jendela_ditolak`).
+- O3/W5: `oracle_jobs::tests::{probe_persisten_membaca_per_baris, probe_persisten_macet_atau_mati_jatuh_ke_probe_lama}`
+  (tiruan `sh`), `runner::tests::memo_idle_dibatalkan_request_dan_job_baru_tetap_ditunggu` (pembacaan dihitung, kontrol
+  tanpa memo, antrean Karat sibuk = gagal), `jobs_karat::tests::bawaan_tanpa_antrean`.
 - `karat-difftest --check`: 0 langkah berisiko warisan, 0 skenario `ddl: true` (sebelum S2/S12/S16 menambah).
 - Build selama WIP tahap lain merah: worktree `target/wt-s03` (HEAD) dengan `CARGO_TARGET_DIR=target/wt-s03-target`;
   berkas S3 disalin dari working tree utama ke worktree, tidak sebaliknya.

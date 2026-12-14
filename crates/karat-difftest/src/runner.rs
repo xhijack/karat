@@ -264,8 +264,12 @@ pub enum DbSource {
 pub enum JobsProbe {
     /// Tidak menunggu (`DIFFTEST_ORACLE_JOBS=off`): `settle` hanya mengulang dump sampai sama.
     Off,
-    /// `docker compose -p <Options::oracle_compose> exec -T redis-queue sh -c …` (hanya baca).
+    /// `docker compose -p <Options::oracle_compose> exec -T redis-queue sh -c …` per pembacaan (hanya baca;
+    /// `DIFFTEST_ORACLE_JOBS=docker`, jalan kembali O3).
     Docker,
+    /// O3 (bawaan): satu proses `redis-cli` persisten di `redis-queue` (`EVAL_RO`), jatuh ke [`JobsProbe::Docker`]
+    /// bila mati atau macet ([`oracle_jobs::QueueProbe`]).
+    Persistent,
     /// Redis OE lewat TCP (`DIFFTEST_ORACLE_REDIS`, M5-D18 h butir 2): `EVAL_RO` `LLEN rq:queue:*` + `ZCARD rq:wip:*`
     /// ([`oracle_jobs::pending_jobs_tcp`]).
     Redis(String),
@@ -466,10 +470,28 @@ pub struct Options {
     /// Pemeriksa token jendela oracle untuk [`live_oracle_fence`] (bawaan `fsrestore::inside_oracle_window`; uji
     /// memasang tiruan).
     pub inside_window: fn() -> bool,
+    /// Antrean job sisi Karat (W5, `jobs_karat::select`, dipasang `main.rs`), ditunggu serentak dengan antrean oracle.
+    pub karat_jobs: Arc<dyn crate::jobs_karat::KaratJobsProbe>,
+}
+
+/// Rincian tunggu antrean job satu run (W7, `jobs_wait_*` ringkasan TSV).
+#[derive(Debug, Clone, Default)]
+pub struct JobsStats {
+    /// Tunggu yang benar-benar membaca antrean.
+    pub waits: u64,
+    /// Tunggu yang langsung kembali karena memo idle masih sah (O3).
+    pub memo_hits: u64,
+    /// Detik dinding tunggu yang membaca antrean.
+    pub seconds: f64,
+    /// Pembacaan lewat proses persisten dan lewat probe lama (`docker compose exec`).
+    pub persistent_reads: u64,
+    pub fallback_reads: u64,
+    /// Catatan jatuh ke probe lama.
+    pub notes: Vec<String>,
 }
 
 impl Options {
-    /// Dari env: `DIFFTEST_ORACLE_JOBS` (`off`), `DIFFTEST_ORACLE_COMPOSE` (bawaan `karat-oracle`),
+    /// Dari env: `DIFFTEST_ORACLE_JOBS` (`off`, `docker` = probe lama per pembacaan, bawaan probe persisten O3), `DIFFTEST_ORACLE_COMPOSE` (bawaan `karat-oracle`),
     /// `DIFFTEST_ENCRYPTION_KEY`, `DIFFTEST_VOLATILE` (`always`), `DIFFTEST_DBDIFF` (`off`/`all`). Aturan dbdiff dan
     /// reset dipasang `main.rs`.
     pub fn from_env(run_id: &str) -> Self {
@@ -477,10 +499,10 @@ impl Options {
         Self {
             uniq_base: uniq_base(run_id, std::process::id()),
             db: DbSource::Mysql,
-            jobs: if env("DIFFTEST_ORACLE_JOBS").as_deref() == Some("off") {
-                JobsProbe::Off
-            } else {
-                JobsProbe::Docker
+            jobs: match env("DIFFTEST_ORACLE_JOBS").as_deref() {
+                Some("off") => JobsProbe::Off,
+                Some("docker") => JobsProbe::Docker,
+                _ => JobsProbe::Persistent,
             },
             oracle_compose: Some(
                 env("DIFFTEST_ORACLE_COMPOSE").unwrap_or_else(|| DEFAULT_ORACLE_COMPOSE.to_owned()),
@@ -503,6 +525,7 @@ impl Options {
             counter_refuse: Default::default(),
             schema: Arc::new(SchemaDumpDiff),
             inside_window: crate::fsrestore::inside_oracle_window,
+            karat_jobs: Arc::new(crate::jobs_karat::NoKaratJobs),
         }
     }
 }
@@ -789,6 +812,13 @@ pub struct Runner {
     /// Selisih skema per sisi yang sudah dibaca `dbdiff_end` skenario `ddl: true` (dipakai lagi oleh
     /// [`SCHEMA_STEP`]; dikosongkan per fase).
     schema_cache: [Option<Result<SchemaReport, String>>; 2],
+    /// Memo O3: antrean job (oracle dan Karat) terbukti idle dan belum ada request, login/logout, reset, atau langkah
+    /// realtime sesudahnya; tunggu berikutnya langsung kembali. Job tidak bisa muncul sendiri sesudah idle (docs/m5/
+    /// ci.md 6.1 butir 6), jadi memo hanya sah sampai interaksi berikutnya dengan server.
+    jobs_idle_valid: bool,
+    /// Probe persisten antrean oracle (dibuat saat tunggu pertama, [`JobsProbe::Persistent`]).
+    queue_probe: Option<oracle_jobs::QueueProbe>,
+    jobs_stats: JobsStats,
 }
 
 /// Keadaan atribusi log satu eksekusi skenario (H5).
@@ -849,7 +879,26 @@ impl Runner {
             log: None,
             ddl_run: false,
             schema_cache: [None, None],
+            jobs_idle_valid: false,
+            queue_probe: None,
+            jobs_stats: JobsStats::default(),
         }
+    }
+
+    /// Rincian tunggu antrean job sejauh ini (W7).
+    pub fn jobs_stats(&self) -> JobsStats {
+        let mut st = self.jobs_stats.clone();
+        if let Some(p) = &self.queue_probe {
+            st.persistent_reads = p.persistent_reads;
+            st.fallback_reads = p.fallback_reads;
+            st.notes = p.notes.clone();
+        }
+        st
+    }
+
+    /// Batalkan memo idle O3: dipanggil sebelum setiap interaksi dengan server (request, login/logout, reset, realtime).
+    fn touch(&mut self) {
+        self.jobs_idle_valid = false;
     }
 
     /// Masker `secret` per sisi sejak reset terakhir, untuk dbdiff penuh (lihat field `secrets`).
@@ -1015,6 +1064,7 @@ impl Runner {
             }
         }
         if sc.user() != "Guest" {
+            self.touch();
             let mut errs = Vec::new();
             for side in &mut sides {
                 if let Err(e) = login(side, sc.user(), self.cfg.timeout).await {
@@ -1068,6 +1118,7 @@ impl Runner {
             None
         };
         // Juga skenario Guest: langkah login-nya membuat sesi (review G3 E-1); tanpa sesi teardown tidak mengirim apa pun.
+        self.touch();
         for side in &mut sides {
             teardown_logout(side, self.cfg.timeout).await;
         }
@@ -1246,6 +1297,8 @@ impl Runner {
         };
         // DB sisi ini kembali pristine: nilai `secret` skenario sebelumnya tidak ada lagi di DB.
         self.secrets[i].clear();
+        // O3: reset (DB, cache, berkas) membatalkan memo antrean idle.
+        self.touch();
         Ok(summary)
     }
 
@@ -1485,6 +1538,7 @@ impl Runner {
         let sc = &l.scenario;
         let mut rec = SideRecord::default();
         if sc.user() != "Guest" {
+            self.touch();
             let resp = login(side, sc.user(), self.cfg.timeout)
                 .await
                 .map_err(|e| format!("login {} di {}: {e}", sc.user(), side.target.label))?;
@@ -1514,6 +1568,7 @@ impl Runner {
                     continue;
                 }
             };
+            self.touch();
             let res = exchange(sc, step, side, req, self.cfg.timeout).await;
             let Ok(x) = &res else {
                 rec.resps.push(res);
@@ -1562,6 +1617,7 @@ impl Runner {
                 None => self.schema_delta(i).await,
             });
         }
+        self.touch();
         teardown_logout(side, self.cfg.timeout).await;
         Ok(rec)
     }
@@ -1570,6 +1626,7 @@ impl Runner {
     pub async fn open_session(&mut self, loaded: Loaded) -> Result<Session, String> {
         let sc = &loaded.scenario;
         let mut sides = self.new_sides(sc)?;
+        self.touch();
         if sc.user() != "Guest" {
             for side in &mut sides {
                 login(side, sc.user(), self.cfg.timeout)
@@ -1596,6 +1653,7 @@ impl Runner {
 
     /// Logout kedua sisi (hasilnya diabaikan).
     pub async fn close_session(&mut self, mut session: Session) {
+        self.touch();
         for side in &mut session.sides {
             teardown_logout(side, self.cfg.timeout).await;
         }
@@ -1608,6 +1666,8 @@ impl Runner {
         step: &Step,
         sides: &mut [Side; 2],
     ) -> StepReport {
+        // O3: request (dan langkah realtime) langkah ini membatalkan memo antrean idle.
+        self.touch();
         // H5: baris sejak langkah sebelumnya (atau persiapan skenario) milik langkah sebelumnya.
         if let Some(run) = &mut self.log {
             let lines = run.tail.read_new();
@@ -2197,8 +2257,33 @@ impl Runner {
             .await
     }
 
-    /// Tunggu antrean job RQ oracle idle (dua pembacaan nol berturut-turut) sampai `deadline`.
+    /// Tunggu antrean job RQ oracle dan antrean job Karat idle (masing-masing dua pembacaan nol berturut-turut) sampai
+    /// `deadline`, serentak (`tokio::join!`, W5); keduanya wajib sukses. Memo O3: bila antrean sudah terbukti idle dan
+    /// belum ada interaksi dengan server sesudahnya ([`Runner::touch`]), langsung kembali.
     async fn wait_oracle_jobs(&mut self, deadline: Instant) -> Result<(), String> {
+        if self.jobs_idle_valid {
+            self.jobs_stats.memo_hits += 1;
+            return Ok(());
+        }
+        let start = Instant::now();
+        let karat = self.opts.karat_jobs.clone();
+        let karat_wait = async move {
+            let label = karat.label();
+            oracle_jobs::wait_idle(|| karat.pending(), deadline)
+                .await
+                .map_err(|e| format!("{label}: {e}"))
+        };
+        let (a, b) = tokio::join!(self.wait_oracle_queue(deadline), karat_wait);
+        self.jobs_stats.waits += 1;
+        self.jobs_stats.seconds += start.elapsed().as_secs_f64();
+        a?;
+        b?;
+        self.jobs_idle_valid = true;
+        Ok(())
+    }
+
+    /// Tunggu antrean RQ oracle saja (lihat [`Runner::wait_oracle_jobs`]).
+    async fn wait_oracle_queue(&mut self, deadline: Instant) -> Result<(), String> {
         match &self.opts.jobs {
             JobsProbe::Off => Ok(()),
             JobsProbe::Fake(f) => {
@@ -2214,6 +2299,15 @@ impl Runner {
             JobsProbe::Redis(addr) => {
                 let addr = addr.clone();
                 oracle_jobs::wait_idle(|| oracle_jobs::pending_jobs_tcp(&addr), deadline).await
+            }
+            JobsProbe::Persistent => {
+                let Some(project) = self.opts.oracle_compose.clone() else {
+                    return Ok(());
+                };
+                let probe = self
+                    .queue_probe
+                    .get_or_insert_with(|| oracle_jobs::QueueProbe::docker(&project));
+                oracle_jobs::wait_idle_on(probe, deadline).await
             }
         }
     }
@@ -2882,6 +2976,7 @@ steps:
             schema: Arc::new(NoSchemaDiff),
             // Tanpa token jendela: pagar oracle hidup M5-D18 h aktif di semua uji.
             inside_window: || false,
+            karat_jobs: Arc::new(crate::jobs_karat::NoKaratJobs),
         }
     }
 
@@ -2949,6 +3044,123 @@ steps:
     db_check:
       - { table: tabVersion, where: "docname = 'x'", settle: 2000 }
 "#;
+
+    /// Pembaca antrean Karat tiruan (W5): jumlah job dari fungsi, pembacaan dihitung.
+    struct FakeKaratJobs(FakeJobs);
+
+    impl crate::jobs_karat::KaratJobsProbe for FakeKaratJobs {
+        fn pending<'a>(&'a self) -> crate::jobs_karat::BoxFuture<'a, Result<u64, String>> {
+            let r = (self.0)();
+            Box::pin(async move { r })
+        }
+
+        fn label(&self) -> String {
+            "karat_m5s03|karat:jobs".into()
+        }
+    }
+
+    const TWO_STEPS_TWO_CHECKS: &str = r#"
+name: write/harness/x
+milestone: M3
+steps:
+  - name: hapus
+    request: { method: DELETE, path: /api/resource/KT Simple/x }
+    expect_same: [status]
+    db_check:
+      - { table: tabVersion, where: "docname = 'x'", settle: 2000 }
+      - { table: tabComment, where: "reference_name = 'x'", settle: 2000 }
+  - name: hapus lagi
+    request: { method: DELETE, path: /api/resource/KT Simple/y }
+    expect_same: [status]
+    db_check:
+      - { table: tabVersion, where: "docname = 'y'", settle: 2000 }
+"#;
+
+    /// O3: memo antrean idle. Tunggu kedua di langkah yang sama tidak membaca antrean lagi; request langkah berikutnya
+    /// membatalkan memo; job yang muncul sesudah request tetap ditunggu. W5: antrean Karat dibaca serentak dan wajib
+    /// idle juga.
+    #[tokio::test]
+    async fn memo_idle_dibatalkan_request_dan_job_baru_tetap_ditunggu() {
+        use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+        let probes = Arc::new(AtomicU64::new(0));
+        let p = probes.clone();
+        // Pembacaan ke-3 (tunggu langkah kedua, sesudah request baru) melihat satu job baru.
+        let jobs: FakeJobs = Arc::new(move || Ok(if p.fetch_add(1, SeqCst) == 2 { 1 } else { 0 }));
+        let karat = Arc::new(AtomicU64::new(0));
+        let k = karat.clone();
+        let mut opts = test_opts(Some(Arc::new(|_, _, _| Ok(Vec::new()))), Some(jobs));
+        opts.karat_jobs = Arc::new(FakeKaratJobs(Arc::new(move || {
+            k.fetch_add(1, SeqCst);
+            Ok(0)
+        })));
+        let (runner, r) = run_with(
+            fixed(202, "{}", &[]),
+            fixed(202, "{}", &[]),
+            "write/harness/x",
+            TWO_STEPS_TWO_CHECKS,
+            false,
+            opts,
+        )
+        .await;
+        assert_eq!(statuses(&r), [StepStatus::Pass, StepStatus::Pass]);
+        // Langkah 1: 2 pembacaan (nol, nol), db_check kedua dari memo. Langkah 2: 1 (job), 0, 0 = 3 pembacaan.
+        assert_eq!(probes.load(SeqCst), 5);
+        assert_eq!(karat.load(SeqCst), 4, "antrean Karat dua nol per tunggu");
+        let st = runner.jobs_stats();
+        assert_eq!((st.waits, st.memo_hits), (2, 1));
+
+        // Tanpa memo (kontrol mutasi): setiap db_check membaca ulang, jadi pembacaan bertambah.
+        let probes = Arc::new(AtomicU64::new(0));
+        let p = probes.clone();
+        let jobs: FakeJobs = Arc::new(move || {
+            p.fetch_add(1, SeqCst);
+            Ok(0)
+        });
+        let (_, r) = run_with(
+            fixed(202, "{}", &[]),
+            fixed(202, "{}", &[]),
+            "write/harness/x",
+            &TWO_STEPS_TWO_CHECKS.replace(
+                "      - { table: tabComment, where: \"reference_name = 'x'\", settle: 2000 }\n",
+                "",
+            ),
+            false,
+            test_opts(Some(Arc::new(|_, _, _| Ok(Vec::new()))), Some(jobs)),
+        )
+        .await;
+        assert_eq!(statuses(&r), [StepStatus::Pass, StepStatus::Pass]);
+        assert_eq!(
+            probes.load(SeqCst),
+            4,
+            "dua tunggu, masing-masing dua pembacaan"
+        );
+
+        // Antrean Karat sibuk: tunggu gagal walau antrean oracle idle.
+        let mut opts = test_opts(
+            Some(Arc::new(|_, _, _| Ok(Vec::new()))),
+            Some(Arc::new(|| Ok(0))),
+        );
+        opts.karat_jobs = Arc::new(FakeKaratJobs(Arc::new(|| Ok(2))));
+        opts.jobs_settle = Duration::from_millis(100);
+        let (_, r) = run_with(
+            fixed(202, "{}", &[]),
+            fixed(202, "{}", &[]),
+            "write/harness/x",
+            ONE_CHECK,
+            false,
+            opts,
+        )
+        .await;
+        assert_eq!(statuses(&r), [StepStatus::Fail]);
+        assert!(
+            r.steps[0]
+                .lines
+                .iter()
+                .any(|l| l.contains("karat_m5s03|karat:jobs")),
+            "{:?}",
+            r.steps[0].lines
+        );
+    }
 
     #[tokio::test]
     async fn settle_waits_for_oracle_jobs_then_redumps_until_equal() {

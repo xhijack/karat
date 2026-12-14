@@ -46,6 +46,223 @@ pub async fn pending_jobs(project: &str) -> Result<u64, String> {
         .map_err(|_| format!("keluaran pembaca antrean tidak berupa angka: {out:?}"))
 }
 
+/// Masa depan ber-`Box` (tanpa dependency `futures`).
+type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+
+/// Pembacaan jumlah job tertunda yang menyimpan keadaan (probe persisten O3).
+pub trait Pending: Send {
+    fn pending(&mut self) -> BoxFuture<'_, Result<u64, String>>;
+}
+
+/// [`wait_idle`] untuk probe berkeadaan: dua pembacaan nol berturut-turut berjarak [`JOBS_IDLE_GAP`].
+pub async fn wait_idle_on(probe: &mut dyn Pending, deadline: Instant) -> Result<(), String> {
+    let mut streak = 0;
+    let mut last = 0;
+    loop {
+        match probe.pending().await {
+            Ok(0) => {
+                streak += 1;
+                if streak >= 2 {
+                    return Ok(());
+                }
+            }
+            Ok(n) => {
+                streak = 0;
+                last = n;
+            }
+            Err(e) => return Err(format!("oracle_jobs_idle: {e}")),
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "oracle_jobs_idle: antrean job oracle belum idle saat batas waktu habis ({last} job)"
+            ));
+        }
+        tokio::time::sleep(JOBS_IDLE_GAP).await;
+    }
+}
+
+/// Proses `redis-cli` persisten (O3, docs/m5/ci.md 7.4): satu `docker compose -p <proyek> exec -T redis-queue
+/// redis-cli` dengan stdin/stdout pipa. Per probe satu baris `EVAL_RO "<JOBS_LUA>" 0` dikirim dan satu baris angka
+/// dibaca (mode non-tty `redis-cli` membaca perintah per baris dan mencetak balasan mentah). `EVAL_RO` menjamin skrip
+/// tidak bisa menulis (Redis 7.2 menolak perintah tulis di skrip baca saja).
+pub struct PersistentProbe {
+    child: std::process::Child,
+    stdin: std::process::ChildStdin,
+    lines: std::sync::mpsc::Receiver<String>,
+    timeout: Duration,
+}
+
+impl PersistentProbe {
+    /// Proses `program args…` dengan pipa; pembaca stdout di thread sendiri (baris dikirim lewat kanal).
+    pub fn spawn(program: &str, args: &[&str], timeout: Duration) -> Result<Self, String> {
+        use std::io::BufRead;
+        use std::process::{Command, Stdio};
+        let mut child = Command::new(program)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("{program}: {e}"))?;
+        let stdin = child.stdin.take().ok_or("stdin probe tidak ada")?;
+        let stdout = child.stdout.take().ok_or("stdout probe tidak ada")?;
+        let (tx, lines) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(Self {
+            child,
+            stdin,
+            lines,
+            timeout,
+        })
+    }
+
+    /// `docker compose -p <project> exec -T redis-queue redis-cli`.
+    pub fn docker(project: &str) -> Result<Self, String> {
+        Self::spawn(
+            "docker",
+            &[
+                "compose",
+                "-p",
+                project,
+                "exec",
+                "-T",
+                "redis-queue",
+                "redis-cli",
+            ],
+            DOCKER_TIMEOUT,
+        )
+    }
+
+    /// Satu pembacaan (blocking; dipanggil lewat `spawn_blocking`).
+    pub fn probe(&mut self) -> Result<u64, String> {
+        use std::io::Write;
+        let cmd = format!("EVAL_RO \"{JOBS_LUA}\" 0\n");
+        self.stdin
+            .write_all(cmd.as_bytes())
+            .and_then(|()| self.stdin.flush())
+            .map_err(|e| format!("probe persisten: tulis: {e}"))?;
+        let line = match self.lines.recv_timeout(self.timeout) {
+            Ok(l) => l,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                return Err(format!(
+                    "probe persisten: tanpa balasan {} dtk",
+                    self.timeout.as_secs_f64()
+                ));
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err("probe persisten: proses berhenti".to_owned());
+            }
+        };
+        line.trim()
+            .parse::<u64>()
+            .map_err(|_| format!("probe persisten: balasan `{}`", line.trim()))
+    }
+}
+
+impl Drop for PersistentProbe {
+    fn drop(&mut self) {
+        // Klien `docker`/`redis-cli` lokal milik proses ini (bukan container): dihentikan saat probe dibuang.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Pembuat proses probe persisten.
+pub type SpawnProbe = Box<dyn Fn() -> Result<PersistentProbe, String> + Send>;
+/// Probe cadangan satu kali baca (probe lama `docker compose exec … sh -c JOBS_SCRIPT`).
+pub type FallbackProbe = Box<dyn Fn() -> BoxFuture<'static, Result<u64, String>> + Send>;
+
+/// Probe antrean oracle O3: proses persisten (dibuat saat pertama dipakai), lalu probe lama bila proses gagal dibuat,
+/// mati, atau macet melewati batas waktu. Sesudah gagal, probe lama dipakai sampai akhir run (dicatat di `notes`).
+pub struct QueueProbe {
+    spawn: SpawnProbe,
+    fallback: FallbackProbe,
+    child: Option<PersistentProbe>,
+    failed: bool,
+    /// Catatan jatuh ke probe lama (dicetak `main.rs` di akhir run).
+    pub notes: Vec<String>,
+    /// Jumlah pembacaan lewat proses persisten dan lewat probe lama.
+    pub persistent_reads: u64,
+    pub fallback_reads: u64,
+}
+
+impl QueueProbe {
+    pub fn new(spawn: SpawnProbe, fallback: FallbackProbe) -> Self {
+        Self {
+            spawn,
+            fallback,
+            child: None,
+            failed: false,
+            notes: Vec::new(),
+            persistent_reads: 0,
+            fallback_reads: 0,
+        }
+    }
+
+    /// Probe persisten `redis-queue` proyek compose oracle dengan cadangan [`pending_jobs`].
+    pub fn docker(project: &str) -> Self {
+        let p1 = project.to_owned();
+        let p2 = project.to_owned();
+        Self::new(
+            Box::new(move || PersistentProbe::docker(&p1)),
+            Box::new(move || {
+                let p = p2.clone();
+                Box::pin(async move { pending_jobs(&p).await })
+            }),
+        )
+    }
+
+    fn fail(&mut self, why: String) {
+        let note = format!(
+            "probe antrean persisten gagal ({why}); kembali ke probe docker exec lama (O3)"
+        );
+        eprintln!("karat-difftest: {note}");
+        self.notes.push(note);
+        self.failed = true;
+        self.child = None;
+    }
+}
+
+impl Pending for QueueProbe {
+    fn pending(&mut self) -> BoxFuture<'_, Result<u64, String>> {
+        Box::pin(async move {
+            if !self.failed {
+                if self.child.is_none() {
+                    match (self.spawn)() {
+                        Ok(c) => self.child = Some(c),
+                        Err(e) => self.fail(e),
+                    }
+                }
+                if let Some(mut child) = self.child.take() {
+                    let res = tokio::task::spawn_blocking(move || {
+                        let r = child.probe();
+                        (child, r)
+                    })
+                    .await;
+                    match res {
+                        Ok((child, Ok(n))) => {
+                            self.child = Some(child);
+                            self.persistent_reads += 1;
+                            return Ok(n);
+                        }
+                        Ok((_child, Err(e))) => self.fail(e),
+                        Err(e) => self.fail(format!("thread probe: {e}")),
+                    }
+                }
+            }
+            self.fallback_reads += 1;
+            (self.fallback)().await
+        })
+    }
+}
+
 /// Tunggu sampai `probe` membaca nol dua kali berturut-turut (jeda [`JOBS_IDLE_GAP`]) atau `deadline` lewat.
 /// `probe` mengembalikan jumlah job tertunda.
 pub async fn wait_idle<F, Fut>(mut probe: F, deadline: Instant) -> Result<(), String>
@@ -367,6 +584,80 @@ mod tests {
         }
         // Flush OE menolak alamat di luar 198NN sebelum koneksi.
         assert!(flush_oe_cache("127.0.0.1:6320").await.is_err());
+    }
+
+    fn sh_probe(script: &'static str, timeout_ms: u64) -> SpawnProbe {
+        Box::new(move || {
+            PersistentProbe::spawn("sh", &["-c", script], Duration::from_millis(timeout_ms))
+        })
+    }
+
+    fn counting_fallback(n: Arc<AtomicU64>, value: u64) -> FallbackProbe {
+        Box::new(move || {
+            n.fetch_add(1, SeqCst);
+            Box::pin(async move { Ok(value) })
+        })
+    }
+
+    /// O3: proses persisten melayani banyak pembacaan tanpa probe lama; balasan dibaca per baris.
+    #[tokio::test]
+    async fn probe_persisten_membaca_per_baris() {
+        let fb = Arc::new(AtomicU64::new(0));
+        // Tiruan redis-cli: satu balasan per baris perintah (1, lalu 0 seterusnya).
+        let mut p = QueueProbe::new(
+            sh_probe(
+                "i=0; while read l; do if [ $i -eq 0 ]; then echo 1; else echo 0; fi; i=1; done",
+                5000,
+            ),
+            counting_fallback(fb.clone(), 9),
+        );
+        assert_eq!(p.pending().await.unwrap(), 1);
+        assert_eq!(p.pending().await.unwrap(), 0);
+        wait_idle_on(&mut p, Instant::now() + Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(p.persistent_reads, 4);
+        assert_eq!(fb.load(SeqCst), 0);
+        assert!(p.notes.is_empty());
+    }
+
+    /// O3: proses macet (tanpa balasan sampai batas waktu), mati, atau gagal dibuat jatuh ke probe lama, sekali catat,
+    /// lalu probe lama dipakai sampai akhir run.
+    #[tokio::test]
+    async fn probe_persisten_macet_atau_mati_jatuh_ke_probe_lama() {
+        for (script, why) in [("sleep 30", "tanpa balasan"), ("exit 0", "proses berhenti")] {
+            let fb = Arc::new(AtomicU64::new(0));
+            let mut p = QueueProbe::new(sh_probe(script, 300), counting_fallback(fb.clone(), 0));
+            let t = Instant::now();
+            assert_eq!(p.pending().await.unwrap(), 0);
+            assert!(t.elapsed() < Duration::from_secs(5));
+            assert_eq!(p.pending().await.unwrap(), 0);
+            assert_eq!(fb.load(SeqCst), 2, "{why}");
+            assert_eq!(p.notes.len(), 1);
+            assert!(
+                p.notes[0].contains(why) || why == "proses berhenti",
+                "{:?}",
+                p.notes
+            );
+        }
+        let fb = Arc::new(AtomicU64::new(0));
+        let mut p = QueueProbe::new(
+            Box::new(|| {
+                PersistentProbe::spawn("/tidak/ada/redis-cli", &[], Duration::from_secs(1))
+            }),
+            counting_fallback(fb.clone(), 3),
+        );
+        assert_eq!(p.pending().await.unwrap(), 3);
+        assert_eq!(p.persistent_reads, 0);
+        assert_eq!(p.notes.len(), 1);
+        // Balasan galat Redis (bukan angka) juga jatuh ke probe lama.
+        let fb = Arc::new(AtomicU64::new(0));
+        let mut p = QueueProbe::new(
+            sh_probe("while read l; do echo 'ERR unknown command'; done", 5000),
+            counting_fallback(fb.clone(), 0),
+        );
+        assert_eq!(p.pending().await.unwrap(), 0);
+        assert!(p.notes[0].contains("ERR unknown command"), "{:?}", p.notes);
     }
 
     #[tokio::test]
