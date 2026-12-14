@@ -281,7 +281,16 @@ async fn respond(
     };
 
     let oauth = oauth_resource_metadata(site, res.status()).await;
-    process_response(Some(ctx), &mut res, oauth, state.clock.now_utc());
+    let now = state.clock.now_utc();
+    process_response(Some(ctx), &mut res, oauth, now);
+    // `DEFAULT_AFTER_RESPONSE_CALLBACKS`: `frappe.rate_limiter.update` (`conf.rate_limit`, M5 S8). Upstream berjalan
+    // sesudah respons terkirim dan galatnya hanya dicatat; Karat menjalankannya sebelum respons dikembalikan (satu
+    // `INCRBY`, hanya bila limiter terpasang) dengan durasi yang sama dengan header (`record_request_end` sekali).
+    if let Some(limiter) = ctx.ext.get::<crate::rate_limiter::RateLimiter>()
+        && let Err(e) = limiter.update(&ctx.site.cache, now).await
+    {
+        tracing::error!(error = %e, "rate_limiter.update gagal");
+    }
     // `process_response` -> `set_cors_headers` (S-HTTP-13 CORS di-port, S14).
     crate::cors::set_cors_headers(ctx, &mut res);
     // `X-Accel-Redirect` `send_private_file` dilayani lapisan nginx sesudah respons Frappe lengkap (M4 S11). Hanya
@@ -502,16 +511,26 @@ async fn run(
 ///   (`setup_read_only_mode`, `frappe.read_only`: koneksi replika) belum di-port; truthy dijawab D-4 (S-HTTP-13,
 ///   pengecualian biaya bernama U4b) karena diabaikan berarti header, log, dan pemisahan baca berbeda diam-diam.
 /// - `frappe.rate_limiter.apply` (`conf.rate_limit`: kuota waktu request per window di Redis,
-///   `TooManyRequestsError` 429, header `X-RateLimit-*`) belum di-port; truthy dijawab D-4 karena diabaikan berarti
-///   site dilayani tanpa batas (RULE-DOC-4; FR-AUTH-7 M5).
+///   `TooManyRequestsError` 429, header `X-RateLimit-*`): [`crate::rate_limiter`] (M5 S8, FR-AUTH-7). Limiter yang
+///   berhasil dibuat dipasang di `ctx.ext` sebelum `apply` menolak, seperti `frappe.local.rate_limiter`.
 /// - `oauth2.set_cors_for_privileged_requests`: [`crate::cors`].
 async fn before_request(ctx: &mut Ctx) -> FrappeResult<()> {
+    if ctx.site.config.truthy("monitor") {
+        // STUB S-HTTP-13: monitor, logger request, dan replika belum di-port.
+        return Err(
+            ctx.not_implemented("monitor (frappe.monitor: monitor.json.log, X-Frappe-Request-Id)")
+        );
+    }
+    if let Some(conf) = ctx.site.config.get("rate_limit") {
+        let now = ctx.clock.now_utc();
+        if let Some(mut limiter) = crate::rate_limiter::RateLimiter::from_conf(conf, now)? {
+            limiter.load(&ctx.site.cache).await?;
+            let applied = limiter.apply();
+            ctx.ext.insert(limiter);
+            applied?;
+        }
+    }
     for (key, fitur) in [
-        (
-            "monitor",
-            "monitor (frappe.monitor: monitor.json.log, X-Frappe-Request-Id)",
-        ),
-        ("rate_limit", "rate_limit (frappe.rate_limiter)"),
         (
             "enable_frappe_logger",
             "enable_frappe_logger (app.log_request, logger frappe.web)",
@@ -522,7 +541,7 @@ async fn before_request(ctx: &mut Ctx) -> FrappeResult<()> {
         ),
     ] {
         if ctx.site.config.truthy(key) {
-            // STUB S-HTTP-13: monitor, rate limiter, logger request, dan replika belum di-port.
+            // STUB S-HTTP-13: monitor, logger request, dan replika belum di-port.
             return Err(ctx.not_implemented(fitur));
         }
     }
@@ -1040,8 +1059,9 @@ async fn handle_exception(
 /// Cabang non-JSON `app.py:handle_exception`: `utils/response.py:handle_session_stopped` (halaman `message` 503
 /// lewat `respond_as_web_page`) atau `ErrorPage(http_status_code, title, message).render()` dengan judul dan pesan
 /// per status (401, 403, 404, selain itu "Server Error"/"Uncaught Exception"). 429: `rate_limiter.respond()`
-/// mengembalikan None tanpa rate limiter (Karat tidak punya, S-HTTP-13), jadi exception lolos ke server. Render yang
-/// gagal karena D-4 dijawab halaman 501 minimal dengan pesan `Karat M1:` supaya tetap terlihat.
+/// (`Response("Too Many Requests", status=429)` bila limiter `conf.rate_limit` menolak request ini; M5 S8), selain
+/// itu None, jadi exception lolos ke server (mis. `@rate_limit` tanpa `conf.rate_limit`). Render yang gagal karena
+/// D-4 dijawab halaman 501 minimal dengan pesan `Karat M1:` supaya tetap terlihat.
 async fn html_error_page(
     state: &AppState,
     ctx: &mut Ctx,
@@ -1081,6 +1101,13 @@ async fn html_error_page(
                 "The resource you are looking for is not available",
             ),
             429 => {
+                if let Some(res) = ctx
+                    .ext
+                    .get::<crate::rate_limiter::RateLimiter>()
+                    .and_then(crate::rate_limiter::RateLimiter::respond)
+                {
+                    return Ok(res);
+                }
                 return Err(FrappeError::uncaught(
                     ExcType::TypeError,
                     "rate_limiter.respond() None: 'NoneType' object is not callable",
@@ -1293,16 +1320,12 @@ mod tests {
         }
     }
 
-    /// S-HTTP-13 (S14): `monitor`, `rate_limit`, `enable_frappe_logger`, dan `read_from_replica` truthy dijawab D-4
-    /// di `before_request`; nilai falsy (`0`, `""`, `[]`) dan config tanpa key itu lolos.
+    /// S-HTTP-13 (S14): `monitor`, `enable_frappe_logger`, dan `read_from_replica` truthy dijawab D-4 di
+    /// `before_request`; nilai falsy (`0`, `""`, `[]`) dan config tanpa key itu lolos. `rate_limit` di-port M5 S8
+    /// ([`before_request_conf_rate_limit`]).
     #[tokio::test]
     async fn before_request_d4_per_key() {
-        for key in [
-            "monitor",
-            "rate_limit",
-            "enable_frappe_logger",
-            "read_from_replica",
-        ] {
+        for key in ["monitor", "enable_frappe_logger", "read_from_replica"] {
             let mut ctx = limit_ctx("/api/method/ping", json!({ key: 1 }), None);
             let err = before_request(&mut ctx).await.unwrap_err();
             assert_eq!(err.exc, ExcType::NotImplementedError, "{key}");
@@ -1314,6 +1337,51 @@ mod tests {
         }
         let mut ctx = limit_ctx("/api/method/ping", json!({}), None);
         assert!(before_request(&mut ctx).await.is_ok());
+    }
+
+    /// M5 S8 (`frappe/rate_limiter.py:apply`): `conf.rate_limit` truthy memasang `RateLimiter` di `ctx.ext`; bentuk salah
+    /// menjadi exception Python (`KeyError`/`TypeError`) tanpa limiter; request yang ditolak tetap meninggalkan limiter
+    /// (header `Retry-After` di `process_response`) dan menjawab `TooManyRequestsError` 429.
+    #[tokio::test]
+    async fn before_request_conf_rate_limit() {
+        use crate::rate_limiter::RateLimiter;
+        let conf = json!({"rate_limit": {"limit": 1, "window": 3600}});
+        let mut ctx = limit_ctx("/api/method/ping", conf.clone(), None);
+        assert!(before_request(&mut ctx).await.is_ok());
+        let key = ctx
+            .ext
+            .get::<RateLimiter>()
+            .map(|l| l.key().to_owned())
+            .unwrap();
+        // Jumlah durasi di jendela ini melewati 1 detik: request berikutnya (cache yang sama) ditolak.
+        ctx.site.cache.raw_incrby(&key, 1_000_001).await.unwrap();
+        let site = ctx.site.clone();
+        let mut next = limit_ctx("/api/method/ping", conf, None);
+        next.site = site;
+        let err = before_request(&mut next).await.unwrap_err();
+        assert_eq!(err.exc, ExcType::TooManyRequestsError);
+        assert!(
+            next.ext
+                .get::<RateLimiter>()
+                .is_some_and(RateLimiter::rejected)
+        );
+        let mut res = Response::new(Body::empty());
+        process_response(Some(&next), &mut res, false, next.clock.now_utc());
+        assert!(res.headers().contains_key("retry-after"));
+        assert!(res.headers().contains_key("x-ratelimit-limit"));
+        for (bad, exc) in [
+            (json!({"rate_limit": {"window": 60}}), ExcType::KeyError),
+            (json!({"rate_limit": 1}), ExcType::TypeError),
+        ] {
+            let mut ctx = limit_ctx("/api/method/ping", bad, None);
+            assert_eq!(before_request(&mut ctx).await.unwrap_err().exc, exc);
+            assert!(ctx.ext.get::<RateLimiter>().is_none());
+        }
+        for falsy in [json!({}), json!(0), json!(null)] {
+            let mut ctx = limit_ctx("/api/method/ping", json!({ "rate_limit": falsy }), None);
+            assert!(before_request(&mut ctx).await.is_ok());
+            assert!(ctx.ext.get::<RateLimiter>().is_none());
+        }
     }
 
     /// S-HTTP-08 (S14, `api/__init__.py:handle` 47-56): `log_api_requests` System Settings mengantrekan satu

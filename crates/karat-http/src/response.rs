@@ -210,9 +210,14 @@ pub fn process_response(
     let Some(ctx) = ctx else {
         return;
     };
-    // STUB S-HTTP-13: header `X-RateLimit-*` dan `X-Frappe-Request-Id` tidak pernah ditulis:
-    // `pipeline::before_request` menjawab D-4 bila `rate_limit` atau `monitor` truthy. CORS:
-    // `cors::set_cors_headers` sesudah fungsi ini.
+    // `response.headers.update(frappe.local.rate_limiter.headers())` (`conf.rate_limit`, M5 S8).
+    if let Some(limiter) = ctx.ext.get::<crate::rate_limiter::RateLimiter>() {
+        for (name, value) in limiter.headers(now_utc) {
+            res.headers_mut().insert(name, value);
+        }
+    }
+    // STUB S-HTTP-13: header `X-Frappe-Request-Id` tidak pernah ditulis: `pipeline::before_request` menjawab D-4
+    // bila `monitor` truthy. CORS: `cors::set_cors_headers` sesudah fungsi ini.
     let status = res.status().as_u16();
     if (status == 401 || status == 403)
         && oauth_resource_metadata
