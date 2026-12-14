@@ -51,6 +51,7 @@ S3b	docs/difftest.md	hunk: bagian O4
 S3b	docs/m5/handoff-s03b.md
 S3b	crates/karat-difftest/src/main.rs	gel. 2, O4 (plan bagian 9 "Satu penulis per file bersama": runner.rs, main.rs, scenario.rs S3b; butir Pemilik hanya menyebut runner.rs)
 S3b	crates/karat-difftest/src/scenario.rs	gel. 2, O4 (plan bagian 9, idem)
+S3b	scripts/ci-parallel-test.sh	kasus 9 (O4 difftest:sisi, G1B-5, tahap latar rust-db O8, durasi latar) dan penyesuaian kasus 5f bersama hunk ci.sh S3b; baca-ubah-mv di bawah flock; ditambah S3b dengan izin orchestrator
 
 # --- S9 Error Log, log_error, global search, Settings (plan bagian 3.2 S9) ---
 S9	crates/karat-doc/src/error_log.rs
