@@ -18,6 +18,10 @@ export default defineConfig({
   workers: 1,
   // Penjaga counter oracle untuk TARGET=oracle di luar CI (M4-D21 c); teardown = fungsi yang dikembalikannya.
   globalSetup: "./tests/global-setup.ts",
+  // Laporan JSON untuk baris acceptance scripts/ci.sh (E2E_JSON_REPORT, docs/m5/plan.md S3); tanpa env: reporter bawaan.
+  reporter: process.env.E2E_JSON_REPORT
+    ? [[process.env.CI ? "dot" : "list"], ["json", { outputFile: process.env.E2E_JSON_REPORT }]]
+    : undefined,
   use: { baseURL: targets[target], trace: "retain-on-failure" },
   projects: [
     { name: "reach", testMatch: /reach\.spec\.ts/ },

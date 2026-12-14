@@ -31,7 +31,9 @@ if [ "$target" = karat ] && [ "$mnum" -lt 5 ]; then
   m5_mode=laporan
   npx playwright test --grep-invert @M5 "$@" || rc=$?
   m5_rc=0
-  npx playwright test --grep @M5 --pass-with-no-tests "$@" || m5_rc=$?
+  # Laporan JSON run laporan terpisah (`<E2E_JSON_REPORT tanpa .json>.m5.json`) supaya tidak menimpa run bergerbang.
+  E2E_JSON_REPORT="${E2E_JSON_REPORT:+${E2E_JSON_REPORT%.json}.m5.json}" \
+    npx playwright test --grep @M5 --pass-with-no-tests "$@" || m5_rc=$?
   echo "run-tagged: spec @M5 TARGET=karat mode laporan (KARAT_MILESTONE=$milestone < M5, M5-D3): exit $m5_rc tidak menentukan hasil"
 else
   npx playwright test "$@" || rc=$?

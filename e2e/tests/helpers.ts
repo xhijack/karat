@@ -1,5 +1,6 @@
 // Helper Playwright bersama (docs/m4/plan.md S4, acceptance.md 7.3). Semua spec dijalankan ke kedua target
 // (TARGET=oracle|karat); ekspektasi literal diambil dari oracle.
+import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import {
   expect,
@@ -7,6 +8,7 @@ import {
   test,
   type APIRequestContext,
   type APIResponse,
+  type Browser,
   type BrowserContext,
   type Page,
 } from "@playwright/test";
@@ -110,6 +112,103 @@ export function requireRestoredRun(reason = "menulis data admin (M5-D5 c)"): voi
     );
   }
   test.skip(true, `oracle hidup di luar jendela berpemulihan: ${reason}`);
+}
+
+/**
+ * Browser kedua (konteks baru, `baseURL` = `url`) yang sudah login sebagai `user` lewat form, untuk spec dua proses M5
+ * (acceptance 1, 2, 4; docs/m5/plan.md tahap S3). Bawaan `url`: proses Karat kedua (`KARAT_URL_B`,
+ * [`requireSecondProcess`]) atau URL target yang sama untuk oracle/OE. `close()` logout ([`closeSession`]) lalu menutup
+ * konteks; panggil di `finally`/`afterEach`.
+ */
+export async function secondBrowser(
+  browser: Browser,
+  user: User | UserKey = ADMIN,
+  url: string = requireSecondProcess(),
+): Promise<{ context: BrowserContext; page: Page; close: () => Promise<void> }> {
+  const context = await browser.newContext({ baseURL: url });
+  const page = await context.newPage();
+  await login(page, user);
+  return {
+    context,
+    page,
+    close: async () => {
+      await closeSession(page).catch((e: unknown) => console.error(`secondBrowser: ${String(e)}`));
+      await context.close();
+    },
+  };
+}
+
+/**
+ * Ulangi `fn` sampai tidak melempar (asersi di dalamnya lulus) atau `timeout` habis (bawaan 2000 ms, acceptance 2
+ * `eventually(2000 ms)`, M5-D2), jeda `interval` (bawaan 50 ms). Latensi (ms sejak panggilan sampai `fn` lulus)
+ * dicatat ke `test.info().annotations` jenis `eventually` dengan `label` (dibaca baris acceptance `scripts/ci.sh`);
+ * angka tingkat tahap informatif, otoritatif hanya di jendela gerbang atau CI (M5-D11 e). Gagal = galat terakhir `fn`.
+ */
+export async function eventually<T>(
+  fn: () => Promise<T> | T,
+  { timeout = 2000, interval = 50, label = "eventually" }: { timeout?: number; interval?: number; label?: string } = {},
+): Promise<T> {
+  const start = Date.now();
+  let last: unknown;
+  for (;;) {
+    try {
+      const v = await fn();
+      const ms = Date.now() - start;
+      test.info().annotations.push({ type: "eventually", description: `${label}\t${ms}` });
+      return v;
+    } catch (e) {
+      last = e;
+    }
+    if (Date.now() - start >= timeout) break;
+    await new Promise((r) => setTimeout(r, interval));
+  }
+  test.info().annotations.push({ type: "eventually", description: `${label}\tGAGAL>${timeout}` });
+  throw last instanceof Error ? last : new Error(`eventually ${label}: ${String(last)}`);
+}
+
+/**
+ * Buka list view `doctype` (`/desk/<slug>`) dan tunggu muatan pertama selesai: baris (`.list-row-container`) atau
+ * keadaan kosong (`.no-result`) tampil (pola desk-slice/desk-perm-nav M4).
+ */
+export async function waitListLoaded(page: Page, doctype: string, { open = true }: { open?: boolean } = {}) {
+  const slug = doctype.toLowerCase().replace(/ /g, "-");
+  if (open) await page.goto(`/desk/${slug}`);
+  await expect(page).toHaveURL(new RegExp(`/desk/${slug}(\\?|/view/list|$)`));
+  await expect(page.locator(".list-row-container:visible, .no-result:visible").first()).toBeVisible({ timeout: 15_000 });
+}
+
+/**
+ * Pola error yang diizinkan [`watchErrors`] hanya untuk OE tanpa proses socket.io (`E2E_TARGET_KIND=oe`,
+ * scripts/oracle-sandbox.sh `serve` tanpa `socketio`): permintaan `/socket.io/` dijawab 404. Target lain: kosong.
+ */
+export function allowSocketIo404(env: Record<string, string | undefined> = process.env): Allow[] {
+  if (env.E2E_TARGET_KIND !== "oe") return [];
+  return [/socket\.io.*404|404.*socket\.io/i, /\/socket\.io\/.*(Failed to load resource|ERR_)/];
+}
+
+/**
+ * Query baca saja ke DB Karat run ini (hanya `TARGET=karat`; DB `E2E_KARAT_DB` yang diekspor scripts/e2e-karat.sh,
+ * MariaDB 127.0.0.1:3320). Baris dipisah TAB seperti `mariadb -N -B`. Pernyataan selain SELECT ditolak.
+ */
+export function dbQuery(sql: string, env: Record<string, string | undefined> = process.env): string[][] {
+  if (TARGET !== "karat") throw new Error("dbQuery hanya untuk TARGET=karat (DB oracle hidup tidak dibaca spec)");
+  const db = env.E2E_KARAT_DB ?? "";
+  if (!/^karat_[A-Za-z0-9_]+$/.test(db)) throw new Error(`dbQuery: E2E_KARAT_DB tidak valid: '${db}'`);
+  if (!/^\s*select\b/i.test(sql)) throw new Error("dbQuery: hanya SELECT");
+  const out = execFileSync(
+    "mariadb",
+    ["-h", "127.0.0.1", "-P", env.ORACLE_DB_PORT ?? "3320", "-uroot", "-N", "-B", db, "-e", sql],
+    {
+      encoding: "utf8",
+      env: { ...process.env, MYSQL_PWD: env.ORACLE_DB_ROOT_PASSWORD ?? "karat-oracle" },
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 30_000,
+    },
+  );
+  return out
+    .split("\n")
+    .filter((l) => l !== "")
+    .map((l) => l.split("\t"));
 }
 
 /** Bagian 2.2 butir 1: form /login lalu tunggu /desk. `user` boleh objek `{usr, pwd}` atau kunci `USERS`. */

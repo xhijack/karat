@@ -1,0 +1,434 @@
+#!/usr/bin/env python3
+"""Statistik CI lokal Karat dari target/ci/history.tsv (docs/m5/plan.md tahap S3, M5-D4 W7, docs/m5/ci.md 7.8).
+
+Pemakaian (jalankan dengan `python3 -I`):
+
+  scripts/report/ci-stats.py [--history target/ci/history.tsv] [--ci-dir target/ci] [--milestone M5] [--full-only]
+                             [--since STAMP] [--until STAMP] [--last N] [--budget 2700] [--add DETIK] [--json FILE]
+  scripts/report/ci-stats.py acceptance --map scripts/ci-acceptance-map.tsv [--report FILE.json --target karat|oracle
+                             [--mode bergerbang|laporan]] [--log FILE]...
+  scripts/report/ci-stats.py --self-test
+
+Laporan utama (Markdown ke stdout): jumlah run per milestone gerbang (baris `gerbang` history.tsv), lulus/gagal per
+tahap, median/maks durasi per tahap dan per bagian tahap (`difftest:self-check`, `prepare:e2e-karat`, ...), durasi
+badan skenario per direktori (`dir` di `<stamp>/difftest-summary.tsv` oracle vs Karat dan
+`<stamp>/difftest-self-summary.tsv` self-check), dan total dinding run `full` terhadap anggaran 45 menit (K-GATE2-12,
+M5-D4: dinilai terhadap run terlama, bukan rata-rata). Total dinding diambil dari baris `total` (ci.sh sejak M5 S3);
+untuk run lama diperkirakan dari durasi tahap dengan pasangan `pair_of` ci.sh (tahap latar dihitung dari awal
+pasangan, jadi total = jumlah maks tiap kelompok). `--add` menambah detik rencana (skenario baru) ke proyeksi.
+
+Subperintah `acceptance` (data laporan M5 bagian 11): baris `acceptance:<n><TAB><hasil><TAB><metrik>` dari peta
+`scripts/ci-acceptance-map.tsv` (`<n><TAB>spec|log<TAB><sumber><TAB><catatan>`). Jenis `spec`: hasil test spec di laporan
+JSON Playwright (`E2E_JSON_REPORT`), latensi p50/maks dari annotation `eventually` (`<label>\\t<ms>`). Jenis `log`:
+baris `acceptance:<n>\\t<ok|GAGAL>\\t<metrik>` yang dicetak uji (S20 acceptance 3, S22 acceptance 5) di log tahap.
+Hasil `belum ada` bila sumbernya tidak muncul di laporan/log (spec atau uji belum ditulis).
+
+Tanpa dependency di luar pustaka standar; tanpa nilai lokal tertanam (path dari argumen, K-M5-2).
+"""
+
+import argparse
+import json
+import os
+import re
+import statistics
+import sys
+import tempfile
+
+BUDGET = 2700  # 45 menit (K-GATE2-12, M5-D4)
+WARN = 2520  # 42 menit: ambang O2b/ADR O6 (M5-D4)
+# Pasangan tahap depan -> tahap latar, sama dengan scripts/ci.sh: pair_of.
+PAIRS = {"difftest": ["e2e-karat", "backup-rt"], "rust": ["e2e-oracle"]}
+FULL_CORE = {"oracle", "rust", "e2e-oracle", "audit", "difftest", "e2e-karat"}
+SECS = re.compile(r"^(\d+(?:\.\d+)?)s$")
+
+
+def secs(v):
+    m = SECS.match(v or "")
+    return float(m.group(1)) if m else None
+
+
+def read_history(path):
+    runs = {}
+    order = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            cols = line.rstrip("\n").split("\t")
+            if len(cols) < 5:
+                continue
+            stamp, rev, name, result, dur = cols[:5]
+            if stamp not in runs:
+                runs[stamp] = {"stamp": stamp, "rev": rev, "milestone": None, "stages": None, "lines": []}
+                order.append(stamp)
+            r = runs[stamp]
+            if name == "gerbang":
+                parts = result.split()
+                r["milestone"] = parts[0] if parts else None
+                r["stages"] = parts[1:]
+            else:
+                r["lines"].append((name, result, dur))
+    return [runs[s] for s in order]
+
+
+def stage_results(run):
+    """Baris tahap tingkat atas (nama tanpa `:`) -> (hasil, detik)."""
+    out = {}
+    for name, result, dur in run["lines"]:
+        if ":" in name or name == "total":
+            continue
+        out[name] = (result, secs(dur))
+    return out
+
+
+def run_total(run):
+    for name, result, dur in run["lines"]:
+        if name == "total":
+            return secs(dur), "total"
+    st = stage_results(run)
+    stages = run["stages"] or list(st)
+    total = 0.0
+    i = 0
+    while i < len(stages):
+        s = stages[i]
+        group = [s]
+        j = i + 1
+        for c in PAIRS.get(s, []):
+            if j < len(stages) and stages[j] == c:
+                group.append(c)
+                j += 1
+        vals = [st.get(g, (None, None))[1] for g in group]
+        if any(v is None for v in vals):
+            return None, "tidak lengkap"
+        total += max(vals)
+        i = j
+    return total, "perkiraan"
+
+
+def is_full(run):
+    return run["stages"] is not None and FULL_CORE.issubset(set(run["stages"]))
+
+
+def run_ok(run):
+    st = stage_results(run)
+    return all(r == "ok" for r, _ in st.values()) and bool(st)
+
+
+def dir_durations(ci_dir, stamp, name):
+    path = os.path.join(ci_dir, stamp, name)
+    out = {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                cols = line.rstrip("\n").split("\t")
+                if len(cols) >= 3 and cols[0] == "dir":
+                    try:
+                        out[cols[1]] = float(cols[2])
+                    except ValueError:
+                        pass
+    except OSError:
+        pass
+    return out
+
+
+def med_max(vals):
+    vals = [v for v in vals if v is not None]
+    if not vals:
+        return None, None, 0
+    return statistics.median(vals), max(vals), len(vals)
+
+
+def fmt(v):
+    return "-" if v is None else f"{v:.1f}"
+
+
+def select(runs, a):
+    out = []
+    for r in runs:
+        if a.milestone and r["milestone"] != a.milestone:
+            continue
+        if a.since and r["stamp"] < a.since:
+            continue
+        if a.until and r["stamp"] > a.until:
+            continue
+        if a.full_only and not is_full(r):
+            continue
+        out.append(r)
+    if a.last:
+        out = out[-a.last :]
+    return out
+
+
+def report(a):
+    runs = select(read_history(a.history), a)
+    data = {"runs": len(runs), "per_milestone": {}, "stages": {}, "parts": {}, "dirs": {}, "totals": []}
+    lines = [f"# Statistik CI ({len(runs)} run terpilih dari {a.history})", ""]
+    lines += ["## Run per milestone gerbang", "", "| Milestone | Run | Full | Lulus | Gagal |", "| --- | --- | --- | --- | --- |"]
+    per = {}
+    for r in runs:
+        m = r["milestone"] or "?"
+        p = per.setdefault(m, [0, 0, 0, 0])
+        p[0] += 1
+        p[1] += is_full(r)
+        p[2] += run_ok(r)
+        p[3] += not run_ok(r)
+    for m, (n, full, ok, bad) in sorted(per.items()):
+        lines.append(f"| {m} | {n} | {full} | {ok} | {bad} |")
+        data["per_milestone"][m] = {"runs": n, "full": full, "ok": ok, "failed": bad}
+    lines += ["", "## Tahap", "", "| Tahap | Lulus | Gagal | Median (dtk) | Maks (dtk) |", "| --- | --- | --- | --- | --- |"]
+    stage_vals = {}
+    part_vals = {}
+    for r in runs:
+        for name, result, dur in r["lines"]:
+            if name == "total":
+                continue
+            target = part_vals if ":" in name else stage_vals
+            e = target.setdefault(name, {"ok": 0, "bad": 0, "secs": []})
+            if result.split()[0] in ("ok",) or ":" in name:
+                e["ok"] += result.split()[0] == "ok"
+            if result.startswith("GAGAL"):
+                e["bad"] += 1
+            e["secs"].append(secs(dur))
+    for name, e in sorted(stage_vals.items()):
+        md, mx, _ = med_max(e["secs"])
+        lines.append(f"| {name} | {e['ok']} | {e['bad']} | {fmt(md)} | {fmt(mx)} |")
+        data["stages"][name] = {"ok": e["ok"], "failed": e["bad"], "median": md, "max": mx}
+    timed = {k: v for k, v in part_vals.items() if any(s is not None for s in v["secs"])}
+    if timed:
+        lines += ["", "## Bagian tahap (berdurasi)", "", "| Bagian | n | Median (dtk) | Maks (dtk) |", "| --- | --- | --- | --- |"]
+        for name, e in sorted(timed.items()):
+            md, mx, n = med_max(e["secs"])
+            lines.append(f"| {name} | {n} | {fmt(md)} | {fmt(mx)} |")
+            data["parts"][name] = {"n": n, "median": md, "max": mx}
+    dirs = {}
+    for r in runs:
+        for label, fname in (("self", "difftest-self-summary.tsv"), ("ovk", "difftest-summary.tsv")):
+            for d, v in dir_durations(a.ci_dir, r["stamp"], fname).items():
+                dirs.setdefault(d, {"self": [], "ovk": []})[label].append(v)
+    if dirs:
+        lines += ["", "## Durasi badan skenario per direktori (dtk)", "",
+                  "| Direktori | self median | self maks | ovk median | ovk maks |", "| --- | --- | --- | --- | --- |"]
+        for d, v in sorted(dirs.items(), key=lambda kv: -(max(kv[1]["ovk"] or [0]) + max(kv[1]["self"] or [0]))):
+            sm, sx, _ = med_max(v["self"])
+            om, ox, _ = med_max(v["ovk"])
+            lines.append(f"| {d} | {fmt(sm)} | {fmt(sx)} | {fmt(om)} | {fmt(ox)} |")
+            data["dirs"][d] = {"self_median": sm, "self_max": sx, "ovk_median": om, "ovk_max": ox}
+    lines += ["", f"## Total dinding run `full` terhadap anggaran {a.budget} dtk ({a.budget / 60:.0f} menit)", ""]
+    totals = []
+    for r in runs:
+        if not is_full(r):
+            continue
+        t, how = run_total(r)
+        if t is None:
+            continue
+        totals.append(t)
+        data["totals"].append({"stamp": r["stamp"], "rev": r["rev"], "seconds": t, "source": how, "ok": run_ok(r)})
+        lines.append(f"- {r['stamp']} {r['rev']}: {t:.0f} dtk ({t / 60:.1f} menit, {how}, {'lulus' if run_ok(r) else 'GAGAL'})")
+    if totals:
+        md, mx, n = med_max(totals)
+        proj = mx + a.add
+        data["projection"] = {"median": md, "max": mx, "add": a.add, "projected": proj, "budget": a.budget,
+                              "within": proj <= a.budget}
+        lines += ["", f"Median {md:.0f} dtk, maks {mx:.0f} dtk dari {n} run; proyeksi = maks + {a.add:.0f} = {proj:.0f} dtk "
+                  f"({proj / 60:.1f} menit): {'di dalam' if proj <= a.budget else 'MELEBIHI'} anggaran, sisa "
+                  f"{a.budget - proj:.0f} dtk" + (" (di atas ambang 42 menit M5-D4)" if proj > WARN else "")]
+    else:
+        lines.append("Tidak ada run `full` lengkap terpilih.")
+    print("\n".join(lines))
+    if a.json:
+        with open(a.json, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+    return 0
+
+
+def read_map(path):
+    rows = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            if not line.strip() or line.startswith("#"):
+                continue
+            cols = line.rstrip("\n").split("\t")
+            if len(cols) < 3 or cols[1] not in ("spec", "log") or not cols[0].isdigit():
+                raise SystemExit(f"ci-stats: baris peta tidak valid: {line.rstrip()}")
+            rows.append((int(cols[0]), cols[1], cols[2]))
+    return rows
+
+
+def walk_specs(report):
+    """(berkas spec, status hasil, annotations) per test dari laporan JSON Playwright."""
+    out = []
+
+    def suite(s, file_hint):
+        f = s.get("file") or file_hint
+        for spec in s.get("specs", []):
+            sf = spec.get("file") or f
+            for t in spec.get("tests", []):
+                results = t.get("results", [])
+                status = t.get("status") or (results[-1].get("status") if results else None)
+                ann = list(t.get("annotations", []))
+                for r in results:
+                    ann += r.get("annotations", [])
+                out.append((os.path.basename(sf or ""), status, ann))
+        for c in s.get("suites", []):
+            suite(c, f)
+
+    for s in report.get("suites", []):
+        suite(s, None)
+    return out
+
+
+def acceptance(a):
+    rows = read_map(a.map)
+    tests = []
+    if a.report:
+        try:
+            with open(a.report, encoding="utf-8") as f:
+                tests = walk_specs(json.load(f))
+        except (OSError, ValueError) as e:
+            print(f"ci-stats: laporan {a.report} tidak terbaca: {e}", file=sys.stderr)
+    logged = {}
+    for path in a.log or []:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    m = re.match(r"^acceptance:(\d+)\t(ok|GAGAL)\t?(.*)$", line.rstrip("\n"))
+                    if m:
+                        logged.setdefault(int(m.group(1)), []).append((m.group(2), m.group(3)))
+        except OSError:
+            pass
+    out = []
+    for n in sorted({r[0] for r in rows}):
+        specs = [src for k, kind, src in rows if k == n and kind == "spec"]
+        logs = [src for k, kind, src in rows if k == n and kind == "log"]
+        if specs and a.report:
+            mine = [t for t in tests if t[0] in specs]
+            if not mine:
+                out.append((n, "belum ada", f"{a.target}: spec {','.join(specs)} tidak ada di laporan"))
+            else:
+                bad = [t for t in mine if t[1] not in ("expected", "skipped", "passed")]
+                skipped = sum(1 for t in mine if t[1] == "skipped")
+                lat = []
+                for _, _, ann in mine:
+                    for x in ann:
+                        if x.get("type") == "eventually":
+                            parts = str(x.get("description", "")).split("\t")
+                            if len(parts) == 2 and parts[1].isdigit():
+                                lat.append(int(parts[1]))
+                metric = f"{a.target} {len(mine)} test, {skipped} dilewati"
+                if lat:
+                    metric += f", latensi p50 {statistics.median(lat):.0f} ms maks {max(lat)} ms"
+                if a.mode == "laporan":
+                    metric += " (laporan)"
+                out.append((n, "GAGAL" if bad else "ok", metric))
+        if logs and a.log:
+            got = logged.get(n, [])
+            if not got:
+                out.append((n, "belum ada", f"log: tanpa baris acceptance:{n}"))
+            else:
+                res = "GAGAL" if any(r == "GAGAL" for r, _ in got) else "ok"
+                out.append((n, res, "; ".join(m for _, m in got if m)))
+    for n, res, metric in out:
+        print(f"acceptance:{n}\t{res}\t{metric}")
+    return 0
+
+
+def self_test():
+    fails = []
+
+    def check(name, got, want):
+        if got != want:
+            fails.append(f"{name}: dapat {got!r}, harap {want!r}")
+
+    with tempfile.TemporaryDirectory() as d:
+        hist = os.path.join(d, "history.tsv")
+        full = "oracle rust e2e-oracle audit difftest e2e-karat"
+        rows = [
+            ("A", "r1", "gerbang", f"M4 {full}", "-"), ("A", "r1", "oracle", "ok", "8s"), ("A", "r1", "rust", "ok", "180s"),
+            ("A", "r1", "e2e-oracle", "ok", "200s"), ("A", "r1", "audit", "ok", "3s"),
+            ("A", "r1", "difftest:self-check", "ok", "900s"), ("A", "r1", "difftest", "ok", "2000s"),
+            ("A", "r1", "e2e-karat", "ok", "190s"),
+            ("B", "r2", "gerbang", f"M5 {full} backup-rt", "-"), ("B", "r2", "oracle", "ok", "8s"),
+            ("B", "r2", "rust", "GAGAL", "100s"), ("B", "r2", "e2e-oracle", "ok", "90s"), ("B", "r2", "audit", "ok", "3s"),
+            ("B", "r2", "prepare:e2e-karat", "ok", "5s"), ("B", "r2", "difftest", "ok", "1500s"),
+            ("B", "r2", "e2e-karat", "ok", "1600s"), ("B", "r2", "backup-rt", "ok", "300s"), ("B", "r2", "total", "GAGAL", "1711s"),
+            ("C", "r3", "gerbang", "M5 rust audit", "-"), ("C", "r3", "rust", "ok", "150s"), ("C", "r3", "audit", "ok", "4s"),
+        ]
+        with open(hist, "w") as f:
+            for r in rows:
+                f.write("\t".join(r) + "\n")
+        os.makedirs(os.path.join(d, "A"))
+        with open(os.path.join(d, "A", "difftest-summary.tsv"), "w") as f:
+            f.write("ok\t1\ndir\tdesk/realtime\t143.800\t11\ndir\tread\t31.400\t38\n")
+        runs = read_history(hist)
+        check("jumlah run", len(runs), 3)
+        check("full", [is_full(r) for r in runs], [True, True, False])
+        check("total A perkiraan", run_total(runs[0]), (8 + 200 + 3 + 2000, "perkiraan"))
+        check("total B dari baris total", run_total(runs[1]), (1711.0, "total"))
+        runs[1]["lines"] = [x for x in runs[1]["lines"] if x[0] != "total"]
+        check("total B perkiraan tiga tahap", run_total(runs[1])[0], 8 + 100 + 3 + 1600)
+        check("lulus", [run_ok(r) for r in runs], [True, False, True])
+        check("dir", dir_durations(d, "A", "difftest-summary.tsv"), {"desk/realtime": 143.8, "read": 31.4})
+        m = os.path.join(d, "map.tsv")
+        with open(m, "w") as f:
+            f.write("# n\tjenis\tsumber\n2\tspec\tdesk-user-role.spec.ts\tS18\n3\tlog\tscheduler_two_procs\tS20\n"
+                    "4\tspec\tdesk-timeline.spec.ts\tS19\n")
+        rep = {"suites": [{"file": "desk-user-role.spec.ts", "specs": [
+            {"file": "desk-user-role.spec.ts", "tests": [
+                {"status": "expected", "results": [{"status": "passed", "annotations": [
+                    {"type": "eventually", "description": "grant\t120"}, {"type": "eventually", "description": "revoke\t340"}]}]},
+                {"status": "skipped", "results": []}]}]}]}
+        rp = os.path.join(d, "r.json")
+        with open(rp, "w") as f:
+            json.dump(rep, f)
+        lg = os.path.join(d, "rust.log")
+        with open(lg, "w") as f:
+            f.write("x\nacceptance:3\tok\tI0 pengalihan 11,2 dtk\n")
+        import contextlib
+        import io
+
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            acceptance(argparse.Namespace(map=m, report=rp, target="karat", mode="laporan", log=[lg]))
+        check("acceptance", buf.getvalue().splitlines(), [
+            "acceptance:2\tok\tkarat 2 test, 1 dilewati, latensi p50 230 ms maks 340 ms (laporan)",
+            "acceptance:3\tok\tI0 pengalihan 11,2 dtk",
+            "acceptance:4\tbelum ada\tkarat: spec desk-timeline.spec.ts tidak ada di laporan",
+        ])
+        rep["suites"][0]["specs"][0]["tests"][0]["status"] = "unexpected"
+        with open(rp, "w") as f:
+            json.dump(rep, f)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            acceptance(argparse.Namespace(map=m, report=rp, target="oracle", mode="bergerbang", log=None))
+        check("acceptance gagal", buf.getvalue().splitlines()[0].split("\t")[1], "GAGAL")
+    for f in fails:
+        print("GAGAL:", f, file=sys.stderr)
+    print(f"ci-stats --self-test: {'0 gagal' if not fails else str(len(fails)) + ' gagal'}")
+    return 1 if fails else 0
+
+
+def main(argv):
+    if argv[:1] == ["--self-test"]:
+        return self_test()
+    if argv[:1] == ["acceptance"]:
+        p = argparse.ArgumentParser(prog="ci-stats.py acceptance")
+        p.add_argument("--map", required=True)
+        p.add_argument("--report")
+        p.add_argument("--target", default="karat")
+        p.add_argument("--mode", default="bergerbang", choices=["bergerbang", "laporan"])
+        p.add_argument("--log", action="append")
+        return acceptance(p.parse_args(argv[1:]))
+    p = argparse.ArgumentParser(prog="ci-stats.py")
+    p.add_argument("--history", default="target/ci/history.tsv")
+    p.add_argument("--ci-dir", default="target/ci")
+    p.add_argument("--milestone")
+    p.add_argument("--full-only", action="store_true")
+    p.add_argument("--since")
+    p.add_argument("--until")
+    p.add_argument("--last", type=int)
+    p.add_argument("--budget", type=float, default=BUDGET)
+    p.add_argument("--add", type=float, default=0.0)
+    p.add_argument("--json")
+    return report(p.parse_args(argv))
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

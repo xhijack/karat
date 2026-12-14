@@ -83,6 +83,8 @@ h9_verdict() {
 port="${E2E_KARAT_PORT:-8021}"
 port_b="${E2E_KARAT_PORT_B:-8023}"
 db="${E2E_KARAT_DB:-karat_dev}"
+# `dbQuery` e2e/tests/helpers.ts (TARGET=karat, docs/m5/plan.md S3) membaca DB run ini.
+export E2E_KARAT_DB="$db"
 sites="${E2E_KARAT_SITES_DIR:-var/sites}"
 milestone="${KARAT_MILESTONE:-M4}"
 mnum="${milestone#M}"

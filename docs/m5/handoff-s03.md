@@ -17,8 +17,8 @@ mode laporan `@M5` di `run-tagged.sh` (M5-D3), helper E2E, `scripts/report/ci-st
 | O3: `JobsProbe::Persistent` (bawaan) + memo `jobs_idle_valid`, hook `KaratJobsProbe` (`jobs_karat.rs`, `tokio::join!`), `jobs_wait_*` di ringkasan TSV | selesai | (commit ini) |
 | O7, O8, W7: `prepare_pair` tanpa FORCE, `run_pair` 1 depan + N latar, ringkasan TSV self-check, `DIFFTEST_TIMING_OUT`, baris `history.tsv` (`prepare:e2e-karat`, `difftest:restore-*`, `difftest:jobs-wait`), `oracle_dirty_clear` di `finalize_oracle`, mode OE `difftest.sh` | selesai | (commit ini) |
 | Mode laporan `@M5` (`run-tagged.sh`) dan `ci-e2e-report-test.sh` | selesai | (commit ini) |
-| Helper E2E (`secondBrowser`, `eventually`, `waitListLoaded`, `allowSocketIo404`, `dbQuery`) | belum | |
-| `scripts/report/ci-stats.py`, `scripts/ci-acceptance-map.tsv`, baris acceptance | belum | |
+| Helper E2E (`secondBrowser`, `eventually`, `waitListLoaded`, `allowSocketIo404`, `dbQuery`), reporter JSON (`E2E_JSON_REPORT`), `E2E_KARAT_DB` diekspor e2e-karat.sh | selesai | (commit ini) |
+| `scripts/report/ci-stats.py` (+ `--self-test`), `scripts/ci-acceptance-map.tsv`, baris `acceptance:<n>` dan `total` di `history.tsv` | selesai | (commit ini) |
 | Pengukuran `jobs_wait_seconds`/`prepare:e2e-karat` (OE + DB pribadi) | belum | |
 | Pembersihan | belum | |
 
@@ -135,6 +135,27 @@ mode laporan `@M5` di `run-tagged.sh` (M5-D3), helper E2E, `scripts/report/ci-st
   --pass-with-no-tests` laporan; ringkasan menambah `m5_mode` (`laporan`/`bergerbang`) dan `m5_rc`. S26b menghapus
   cabang laporan.
 
+### 1.7 Helper E2E dan data laporan
+
+- `e2e/tests/helpers.ts`: `secondBrowser(browser, user = ADMIN, url = requireSecondProcess())` -> `{ context, page,
+  close }` (konteks baru `baseURL` = `url`, login form; `close()` logout lalu tutup); `eventually(fn, { timeout = 2000,
+  interval = 50, label })` (ulang sampai `fn` tidak melempar; annotation `eventually` `<label>\t<ms>` atau
+  `<label>\tGAGAL><timeout>`); `waitListLoaded(page, doctype, { open = true })`; `allowSocketIo404(env?)` (pola izin
+  `watchErrors` hanya `E2E_TARGET_KIND=oe`); `dbQuery(sql)` (hanya `TARGET=karat`, hanya SELECT, DB `E2E_KARAT_DB`
+  yang kini diekspor `scripts/e2e-karat.sh`, MariaDB 3320). Semua spec M5 memakai `{ tag: '@M5' }`.
+- `e2e/playwright.config.ts`: reporter JSON ke `E2E_JSON_REPORT` bila diisi (ci.sh mengisinya untuk e2e-oracle dan
+  e2e-karat; run laporan `@M5` menulis `<nama>.m5.json`).
+- `scripts/ci-acceptance-map.tsv`: `<n><TAB>spec|log<TAB><sumber><TAB><catatan>`; baris awal: 1 `desk-customize`, 2
+  `desk-user-role` dan `desk-my-settings`, 3 log `scheduler_two_procs`, 4 `desk-timeline` dan `desk-timeline-two`, 5 log
+  `acceptance5`. **S20/S22**: uji mencetak baris `acceptance:<n><TAB><ok|GAGAL><TAB><metrik>` ke stdout tahap (rust,
+  backup-rt); S22 memanggil `acceptance_history karat "" bergerbang "$logdir/backup-rt.log"` di tahapnya.
+- `scripts/ci.sh`: `acceptance_history TARGET LAPORAN MODE [LOG...]` (e2e-oracle, e2e-karat bergerbang dan laporan,
+  akhir `stage_rust`), baris `total ok|GAGAL <detik>s` di akhir run.
+- `scripts/report/ci-stats.py` (Python stdlib, `python3 -I`): laporan Markdown (run per milestone, lulus/gagal dan
+  median/maks per tahap dan bagian tahap, durasi per direktori self/ovk, total dinding run `full` vs 2700 dtk, proyeksi
+  `--add`, `--json`), subperintah `acceptance`, `--self-test`. Total run lama diperkirakan dari pasangan `pair_of`;
+  terhadap tiga run penutupan M4 hasilnya 2589/2509/2353 dtk, sama dengan docs/m5/ci.md 2.1.
+
 ## 2. Cara uji
 
 - Uji unit: `cargo test -p karat-difftest --lib --bins` (scenario `langkah_berisiko_dan_ddl_di_check`; runner
@@ -144,7 +165,9 @@ mode laporan `@M5` di `run-tagged.sh` (M5-D3), helper E2E, `scripts/report/ci-st
   (tiruan `sh`), `runner::tests::memo_idle_dibatalkan_request_dan_job_baru_tetap_ditunggu` (pembacaan dihitung, kontrol
   tanpa memo, antrean Karat sibuk = gagal), `jobs_karat::tests::bawaan_tanpa_antrean`.
 - `scripts/ci-parallel-test.sh` (88 lulus; kasus 8: tiga tahap, prepare, W7, `oracle_dirty_clear`) dan
-  `scripts/ci-e2e-report-test.sh` (103 lulus; kasus 1f dan 3 mode laporan `@M5`).
+  `scripts/ci-e2e-report-test.sh` (105 lulus; kasus 1f dan 3 mode laporan `@M5`, 1g baris acceptance).
+- `python3 -I scripts/report/ci-stats.py --self-test`; `python3 -I scripts/report/ci-stats.py --milestone M4 --full-only`.
+- `cd e2e && npx playwright test --list` (helper dan config termuat).
 - `karat-difftest --check`: 0 langkah berisiko warisan, 0 skenario `ddl: true` (sebelum S2/S12/S16 menambah).
 - Build selama WIP tahap lain merah: worktree `target/wt-s03` (HEAD) dengan `CARGO_TARGET_DIR=target/wt-s03-target`;
   berkas S3 disalin dari working tree utama ke worktree, tidak sebaliknya.

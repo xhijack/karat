@@ -36,8 +36,9 @@ check() {
 }
 
 # --- 1. stage_e2e-karat dari ci.sh -------------------------------------------------------------------------------
-fn="$(sed -n '/^summary_get() {/p; /^milestone_num() {/p; /^stage_e2e-karat() {/,/^}/p' scripts/ci.sh)"
-for f in summary_get milestone_num stage_e2e-karat; do
+fn="$(sed -n '/^summary_get() {/p; /^milestone_num() {/p; /^stage_e2e-karat() {/,/^}/p;
+  /^acceptance_history() {/,/^}/p' scripts/ci.sh)"
+for f in summary_get milestone_num stage_e2e-karat acceptance_history; do
   grep -q "^$f() {" <<<"$fn" || { echo "$f tidak ditemukan di scripts/ci.sh" >&2; exit 1; }
 done
 sandbox="$tmp/repo"
@@ -130,6 +131,27 @@ check "1f M5 laporan history" "$(cut -f1,2 "$sandbox/target/ci/history.tsv" | tr
 : >"$sandbox/target/ci/history.tsv"
 check "1f M5 bergerbang tanpa baris m5" "$(FAKE_M5_MODE=bergerbang FAKE_M5_RC=- run_stage)" 0
 check "1f M5 bergerbang history" "$(cut -f1 "$sandbox/target/ci/history.tsv" | tr '\n' '|')" "e2e-karat:h9|"
+# 1g. Baris acceptance (data laporan M5): laporan JSON Playwright (E2E_JSON_REPORT dari tahap) dipetakan lewat
+# scripts/ci-acceptance-map.tsv; spec @M5 laporan ditandai `(laporan)`; spec yang belum ada = `belum ada`.
+mkdir -p "$sandbox/scripts/report"
+cp "$root/scripts/report/ci-stats.py" "$sandbox/scripts/report/"
+printf '2\tspec\tdesk-user-role.spec.ts\tS18\n4\tspec\tdesk-timeline.spec.ts\tS19\n' >"$sandbox/scripts/ci-acceptance-map.tsv"
+cat >"$sandbox/scripts/e2e-karat.sh" <<'EOF'
+#!/usr/bin/env bash
+dir="${E2E_KARAT_LOG_DIR:-target/e2e-karat}"
+mkdir -p "$dir"
+printf 'target\tkarat\nmode\tbergerbang\ngating_rc\t0\nm5_mode\tlaporan\nm5_rc\t0\nh9_mode\ttegas\nh9_issues\t0\n' \
+  >"$dir/m4-report.txt"
+printf '{"suites":[]}' >"$E2E_JSON_REPORT"
+printf '{"suites":[{"file":"desk-user-role.spec.ts","specs":[{"tests":[{"status":"expected","results":[{"annotations":[{"type":"eventually","description":"grant\\t150"}]}]}]}]}]}' \
+  >"${E2E_JSON_REPORT%.json}.m5.json"
+exit 0
+EOF
+: >"$sandbox/target/ci/history.tsv"
+check "1g rc" "$(run_stage)" 0
+check "1g acceptance" "$(grep '^acceptance' "$sandbox/target/ci/history.tsv" | tr '\t\n' ':|')" \
+  "acceptance:2:belum ada karat: spec desk-user-role.spec.ts tidak ada di laporan|acceptance:4:belum ada karat: spec desk-timeline.spec.ts tidak ada di laporan|acceptance:2:ok karat 1 test, 0 dilewati, latensi p50 150 ms maks 150 ms (laporan)|acceptance:4:belum ada karat: spec desk-timeline.spec.ts tidak ada di laporan|"
+rm -f "$sandbox/scripts/ci-acceptance-map.tsv"
 
 # --- 2. e2e-karat.sh asli: laporan lama terhapus sebelum titik keluar paling awal ----------------------------------
 early="$tmp/log-dini"

@@ -69,6 +69,10 @@
 #   TSV juga untuk self-check ($logdir/difftest-self-summary.tsv) dan kunci tunggu job -> `difftest:jobs-wait`.
 # - M5-D3: spec `@M5` TARGET=karat dalam mode laporan selama gerbang < M5 (e2e/scripts/run-tagged.sh), dicatat
 #   `e2e-karat:m5 laporan rc=<n>`.
+# - Baris acceptance (data laporan M5 bagian 11): e2e-oracle/e2e-karat menulis laporan JSON Playwright
+#   (E2E_JSON_REPORT) dan tahap rust/backup-rt mencetak baris `acceptance:<n>`; acceptance_history memetakan keduanya
+#   lewat scripts/ci-acceptance-map.tsv ke baris `acceptance:<n> <ok|GAGAL|belum ada> <metrik>`. Baris `total` mencatat
+#   durasi dinding run (scripts/report/ci-stats.py).
 # - M5-D5 k: finalize_oracle menghapus penanda kotor oracle (`oracle_dirty_clear`, scripts/harness.sh S2) hanya bila
 #   semua langkah akhirnya lulus.
 #
@@ -237,6 +241,8 @@ stage_rust() {
   wait "$pid"
   echo "ping: $body"
   test "$body" = "$expect"
+  # Acceptance 3 (S20, scheduler_two_procs) mencetak baris `acceptance:3` di log tahap ini.
+  acceptance_history karat "" bergerbang "$logdir/rust.log"
 }
 
 stage_audit() {
@@ -258,7 +264,26 @@ stage_e2e-oracle() {
   if [ "${CI_FULL:-0}" = 1 ]; then
     restore_oracle
   fi
-  E2E_SUBMITTABLE="KT Submittable" CI=1 make e2e TARGET=oracle
+  local rc=0 json
+  json="$(cd "$logdir" && pwd)/e2e-oracle.json"
+  E2E_JSON_REPORT="$json" E2E_SUBMITTABLE="KT Submittable" CI=1 make e2e TARGET=oracle || rc=$?
+  acceptance_history oracle "$json" bergerbang
+  return "$rc"
+}
+# acceptance_history TARGET LAPORAN MODE [LOG...]: baris `acceptance:<n>` history.tsv dari laporan JSON Playwright dan
+# baris `acceptance:<n>` di LOG (scripts/report/ci-stats.py acceptance, peta scripts/ci-acceptance-map.tsv). Data
+# laporan, tidak menentukan hasil tahap (spec dan uji sendiri bergerbang).
+acceptance_history() {
+  local target="$1" report="$2" mode="$3" args=() n res metric
+  shift 3
+  [ -f scripts/ci-acceptance-map.tsv ] || return 0
+  [ -s "$report" ] && args+=(--report "$report" --target "$target" --mode "$mode")
+  for l in "$@"; do args+=(--log "$l"); done
+  [ ${#args[@]} -gt 0 ] || return 0
+  python3 -I scripts/report/ci-stats.py acceptance --map scripts/ci-acceptance-map.tsv "${args[@]}" |
+    while IFS=$'\t' read -r n res metric; do
+      history_line "$n" "$res $metric"
+    done || true
 }
 # Skenario wajib lulus terhadap oracle (self-check) dan dipakai menilai Karat (oracle vs Karat).
 # Self-check memulihkan oracle dan menyiapkan DB pristine lebih dulu (DIFFTEST_RESTORE=all): skenario
@@ -445,10 +470,13 @@ difftest_history() {
 stage_e2e-karat() {
   # Ringkasan dari direktori log yang dipakai e2e-karat.sh, dan dihapus dulu supaya keluar dini tidak membaca laporan
   # run lama (review G1 B-7; diuji scripts/ci-e2e-report-test.sh).
-  local rc=0 rep="${E2E_KARAT_LOG_DIR:-target/e2e-karat}/m4-report.txt"
-  rm -f "$rep"
+  local rc=0 rep="${E2E_KARAT_LOG_DIR:-target/e2e-karat}/m4-report.txt" json
+  json="$(cd "$logdir" && pwd)/e2e-karat.json"
+  rm -f "$rep" "$json" "${json%.json}.m5.json"
   ensure_karat_redis
-  E2E_SUBMITTABLE="KT Submittable" scripts/e2e-karat.sh || rc=$?
+  E2E_JSON_REPORT="$json" E2E_SUBMITTABLE="KT Submittable" scripts/e2e-karat.sh || rc=$?
+  acceptance_history karat "$json" bergerbang
+  acceptance_history karat "${json%.json}.m5.json" laporan
   # H9 (ringkasan ditulis e2e-karat.sh dan run-tagged.sh). Cabang mode laporan `@M4` (`e2e-karat:m4`) dihapus S18:
   # spec `@M4` selalu bergerbang. Di gerbang >= M4 ringkasan wajib ada dan menyatakan spec bergerbang serta H9 tegas;
   # selain itu e2e-karat.sh atau run-tagged.sh berjalan dengan milestone lain (env tidak terwaris) dan tahap gagal.
@@ -716,10 +744,13 @@ run_stages() {
     fi
   done
 }
+ci_t0=$SECONDS
 run_stages "${stages[@]}"
 # Langkah akhir jendela (M4-D4 a) bila tahap terakhir yang menulis oracle tidak menutup dirinya.
 [ "$oracle_dirty" = 1 ] && run_stage oracle-final
 close_window
+# Durasi dinding run (W7, anggaran 45 menit; scripts/report/ci-stats.py).
+history_line total "$([ "$failed" = 0 ] && echo ok || echo GAGAL)" "$((SECONDS - ci_t0))s"
 
 if [ "$failed" = 0 ]; then echo "ci: LULUS untuk $rev"; else echo "ci: GAGAL untuk $rev"; fi
 exit "$failed"

@@ -45,7 +45,7 @@ e2e/node_modules: e2e/package.json
 	cd e2e && npm install && npx playwright install chromium
 	touch $@
 
-e2e: e2e/node_modules ## Playwright Desk terhadap server yang sudah jalan (TARGET=oracle|karat; @M4: e2e/scripts/run-tagged.sh)
+e2e: e2e/node_modules ## Playwright Desk terhadap server yang sudah jalan (TARGET=oracle|karat; @M5 TARGET=karat laporan s/d gerbang M5: e2e/scripts/run-tagged.sh)
 	cd e2e && bash scripts/run-tagged.sh --project=reach --project=www --project=desk
 
 e2e-karat: e2e/node_modules ## Pulihkan karat_dev, nyalakan Karat :8021, Playwright TARGET=karat
