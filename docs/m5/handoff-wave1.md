@@ -1,6 +1,7 @@
 # Serah terima gelombang 1 M5 (gerbang G1)
 
-Agen gerbang G1 (workflow `wf_af18f0f5-f41`), 14 Desember 2026, mulai 10.21 WIB. Port 19510 (proses kedua
+Agen gerbang G1 (workflow `wf_af18f0f5-f41`), 14 Desember 2026, mulai 10.21 WIB; agen G1 pertama terputus batas
+pemakaian ±12.01, agen G1 pengganti mulai 18.04 WIB. Port 19510 (proses kedua
 19511/19610; OE 19791/19891/19991 dengan DB `karat_m5g01_oe`), DB `karat_m5g1`. Acuan: [plan.md](plan.md) bagian 3.3
 baris G1, prosedur jendela [handoff-s04.md](handoff-s04.md) bagian 4, M5-D5 (a, h, k), M5-D7 d, M5-D22, dan keputusan
 K-M5-1..K-M5-14 ([decisions.md](decisions.md)).
@@ -15,7 +16,7 @@ ada di `handoff-sNN.md`. Review adversarial G1 dan regenerasi `owners.tsv` dijal
 | --- | --- | --- |
 | (0) Tree bersih, tanpa agen tahap, tanpa `.dirty`, cek "Mulai dari tree bersih" | selesai (bagian 1) | `f80e59b` |
 | (1) `make check`, `cargo deny`, `commit-own-test`, `stub_registry`, `res-lock --self-test`, `test-cost.sh` | selesai; sidik kasus 9 `commit-own-test` diperbaiki | `f60e2b2` |
-| (2) Jendela `G1-fixture-v5`: fixture v5, rekaman, data uji v5, `ci.sh full` | langkah 1-17 selesai, `ci.sh full` run kedua berjalan (bagian "Progres jendela") | `d6d54ba`, `78f5b41`, `80a13cb` |
+| (2) Jendela `G1-fixture-v5`: fixture v5, rekaman, data uji v5, `ci.sh full` | langkah 1-17 selesai; run 4 gagal `difftest` (2 sebab, diperbaiki agen pengganti 19b-19c); jendela kedua `G1-fixture-v5-2` dibuka 18.14, `ci.sh full` run 5 berikutnya (bagian "Progres jendela") | `d6d54ba`, `78f5b41`, `80a13cb`, `d702512`, `aa209ea`, `05eb310` |
 | (3) Notice dan baris registri multi-tahap, "Upstream map" | selesai | `9173af7` |
 | (4) `interfaces.md` dicocokkan dengan HEAD | selesai (K-M5-10, bagian 9, bagian 11 tambahan) | `d47e71b` |
 | (5) Pemantauan ambang 3x dan proyeksi | belum | |
@@ -54,6 +55,10 @@ penanda `/tmp/karat-oracle.lock.dirty` memulai dari langkah pemulihan (handoff-s
 | 18d Perbaikan H9 | 11.15 | 11.16 | H9 gerbang < M5 hanya memindai bagian log sebelum run laporan `@M5` (M5-D3): `e2e/scripts/run-tagged.sh` menulis batas ukuran log (`E2E_H9_MARK`/`E2E_H9_LOGS`), `scripts/e2e-karat.sh` memutus H9 atas bagian sebelum batas dan mencetak bagian sesudahnya sebagai `H9 (laporan @M5, M5-D3)` (baris `h9_m5_issues` di ringkasan). Diuji dengan log tiruan (baris sebelum batas = isu gerbang, sesudah = laporan); `ci-e2e-report-test.sh` 105/0 |
 | 18e `ci.sh full` M4 run 3 | 11.17 | 11.24 | `20261214T041653Z`: `oracle` ok 9 dtk, `rust` ok 168 dtk, `e2e-oracle` ok (Playwright 111 dtk, 17/17), `audit` ok; `e2e-karat` bergerbang 16 passed tetapi H9 GAGAL karena perbaikan 18d menghitung path log absolut sesudah `cd e2e` (batas tercatat `/karat-serve.log 0`, log gerbang kosong: "tanpa handshake /socket.io"). Dihentikan G1 di tengah `difftest` |
 | 18f Perbaikan H9 kedua | 11.24 | 11.27 | path absolut dihitung sebelum `cd e2e`; batas hanya dipakai bila path persis sama dan ukuran > 0, selain itu seluruh log dipindai (tegas). Diuji dengan `npx` tiruan atas `run-tagged.sh` asli dari akar repo tiruan: D-4 di run @M5 = laporan (rc 0), D-4 di run bergerbang = `H9 GAGAL` (rc 1) |
+| 18g `ci.sh full` M4 run 4 | 11.23 | ±11.56 | `20261214T042332Z` (HEAD `3d91405`): `oracle`, `rust`, `e2e-oracle`, `audit`, `e2e-karat` ok; `difftest` GAGAL (`failed_gating` 1, total 1.982 dtk): (a) `write/delete/review_items_int_join` langkah 5, 6, 10 dan dbdiff (oracle 500 `TypeError` join, Karat 200) karena DEV-46, ikutannya dbdiff penuh segmen sebelum reset `write/desk/dashboard_settings_create` (10 tabel); (b) dbdiff penuh segmen sebelum reset `write/perm/share_write`: `__Auth: decrypt password baris 1: InvalidToken` (2 kali) dari token kunci lain fixture v5 `kt5-badtoken`. `finalize_oracle` LULUS (reset-db 9 DML, `verify-v5` 0, counter 86 sama, berkas cocok, `--verify-only` sama, `.dirty` dihapus). Agen G1 pertama terputus batas pemakaian ±12.01; pid penahan jendela 3197610 mati, kunci bebas |
+| 19a Jendela kedua dibuka (agen G1 pengganti) | 18.14 | 18.15 | `oracle_window_begin G1-fixture-v5-2`: pid 146937, token di scratch `m5-g1b/window.env`, `.dirty` ditulis. Pembuka: `restore_oracle` cepat 1,87 dtk (reset-db 0 DML), `verify-v5` `JUMLAH BEDA 0`, counter 86 entri sama dengan `karat_pristine`, berkas oracle cocok `files-v4.sha256`, `reset-db --verify-only --manifest fixtures/pristine-v5.sums` sama, `tabSessions` 0 |
+| 19b Perbaikan (b) dbdiff `__Auth` | 18.05 | 18.12 | aturan sempit `decrypt_invalid` (hanya token persis `seed.py:BADTOKEN` literal; token gagal lain tetap dilaporkan; token terdaftar yang bisa didekripsi = aturan basi). Alternatif G1 pertama ("lapor hanya bila semua token kolom gagal") ditolak karena lebih longgar (`d702512`) |
+| 19c K-M5-16 dan K-M5-15 diterapkan | 18.12 | 18.20 | `review_items_int_join` di KT AutoInc + langkah KT Simple DEV-46 (`aa209ea`); ADR 0008 B2, DEV-54, pemanasan `login_lockout`, skenario baru `login_fail_cold_cache` (`05eb310`). Self-check oracle berpemulihan 3/3, 45 PASS. Oracle vs Karat (`karat_m5g1`, 19510): `login_lockout` 20/20, `login_fail_cold_cache` 3 PASS + 1 DEV-54, `review_items_int_join` 18 PASS + 3 DEV-46, dbdiff skenario PASS. Dua run subset pertama gagal hanya `ip_address` 10.0.2.1 vs 127.0.0.1 di dbdiff `login_lockout` karena belum ada skenario ber-login dengan `db_check` sebelumnya (isu runner bagian 8 butir 5); dengan `write/api/commit_rollback` di depan lulus |
 
 ## 1. Pemeriksaan awal (langkah 0)
 
