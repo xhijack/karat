@@ -260,6 +260,18 @@ pub const KIND_SEQUENCE: &str = "sequence";
 pub const KIND_ROWS: &str = "rows";
 /// Ringkasan dokumen seed per tabel (review G3 A-5): `<jumlah ada>/<jumlah terdaftar> <crc>`.
 pub const KIND_SEED: &str = "seed";
+/// Nilai informatif (M5-D21): dicetak bila berubah ([`info_drift`]) tetapi tidak menggagalkan ([`counter_drift`]
+/// melewatinya). Lonceng, Notification Log, tema, dan sesi user seed berubah oleh pemakaian baca biasa.
+pub const KIND_INFO: &str = "info";
+
+/// Kolom meta standar yang ditulis tanpa mengubah `modified` (`like.py: _toggle_like`, `comment.py:
+/// update_comments_in_parent`, `tag.py: DocTags.update`, `assign_to.py: add` lewat `frappe.db.set_value(...,
+/// update_modified=False)`), sehingga ikut ringkasan seed (review G4 C-3, M5-D21). Hanya kolom yang ada di tabel
+/// (tabel anak tidak punya).
+pub const SEED_META_COLUMNS: [&str; 4] = ["_liked_by", "_comments", "_user_tags", "_assign"];
+
+/// User seed fixture (v1-v5) untuk nilai informatif per user.
+const SEED_USER_FILTER: &str = "(`name` = 'Administrator' OR `name` LIKE 'user\\_%@example.com')";
 
 /// Kueri baris jejak [`KIND_ROWS`]: `(nama kunci, SQL satu nilai)`. Semua hanya `SELECT`.
 /// - `Dashboard Settings`: jumlah baris (dasar 0). `desk/desktop.py: get_desktop_page` ->
@@ -287,6 +299,48 @@ const ROW_PROBES: &[(&str, &str)] = &[
     (
         "User Permission (jumlah baris)",
         "SELECT CAST(COUNT(*) AS CHAR) FROM `tabUser Permission`",
+    ),
+    // M5-D21 (H-C8, M5-D5 b): DocType kustomisasi dan user/role tidak ditulis di oracle hidup.
+    (
+        "Custom Field (jumlah baris)",
+        "SELECT CAST(COUNT(*) AS CHAR) FROM `tabCustom Field`",
+    ),
+    (
+        "Property Setter (jumlah baris)",
+        "SELECT CAST(COUNT(*) AS CHAR) FROM `tabProperty Setter`",
+    ),
+    (
+        "User (jumlah baris)",
+        "SELECT CAST(COUNT(*) AS CHAR) FROM `tabUser`",
+    ),
+    (
+        "Role (jumlah baris)",
+        "SELECT CAST(COUNT(*) AS CHAR) FROM `tabRole`",
+    ),
+    (
+        "Has Role (jumlah baris)",
+        "SELECT CAST(COUNT(*) AS CHAR) FROM `tabHas Role`",
+    ),
+    (
+        "Custom DocPerm (jumlah baris)",
+        "SELECT CAST(COUNT(*) AS CHAR) FROM `tabCustom DocPerm`",
+    ),
+];
+
+/// Kunci [`KIND_ROWS`] sidik skema tabel `tabKT*` (H-C8): DDL tak sengaja di oracle hidup (Custom Field, Property
+/// Setter kolom, Customize Form) mengubah kolom atau index tabel fixture tanpa mengubah counter mana pun.
+pub const SCHEMA_KT_KEY: &str = "skema tabKT* (sidik)";
+
+/// Kueri nilai informatif [`KIND_INFO`]: `(awalan kunci, SQL dua kolom kunci-nilai)`. Semua hanya `SELECT`.
+const INFO_PROBES: &[(&str, &str)] = &[
+    (
+        "Notification Settings seen",
+        "SELECT `name`, CAST(`seen` AS CHAR) FROM `tabNotification Settings` WHERE `name` = 'Administrator' \
+         OR `name` LIKE 'user\\_%@example.com'",
+    ),
+    (
+        "Notification Log for_user (jumlah)",
+        "SELECT IFNULL(`for_user`, ''), CAST(COUNT(*) AS CHAR) FROM `tabNotification Log` GROUP BY `for_user`",
     ),
 ];
 
@@ -414,6 +468,55 @@ pub async fn read_counters(conn: &mut MySqlConnection) -> Result<Counters, Guard
     for (table, value) in read_seed_digests(conn, &seeds).await? {
         entries.insert((KIND_SEED.to_owned(), table), value);
     }
+    let db: Option<String> = sqlx::query_scalar("SELECT DATABASE()")
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(DbError::from)?;
+    let db = db.ok_or_else(|| GuardError::Format("koneksi counter tanpa database".into()))?;
+    let schema = crate::schema::SchemaDump::load(conn, &db).await?;
+    entries.insert(
+        (KIND_ROWS.to_owned(), SCHEMA_KT_KEY.to_owned()),
+        schema
+            .combined_fingerprint("tabKT")
+            .unwrap_or_else(|| "tanpa tabel".into()),
+    );
+    for (prefix, sql) in INFO_PROBES {
+        let rows: Vec<(Option<String>, Option<String>)> = sqlx::query_as(sqlx::AssertSqlSafe(*sql))
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(DbError::from)?;
+        for (k, v) in rows {
+            entries.insert(
+                (
+                    KIND_INFO.to_owned(),
+                    format!("{prefix} {}", k.unwrap_or_default()),
+                ),
+                v.unwrap_or_else(|| "NULL".into()),
+            );
+        }
+    }
+    let users: Vec<(String, Option<String>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT `name`, `desk_theme` FROM `tabUser` WHERE {SEED_USER_FILTER}"
+    )))
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(DbError::from)?;
+    for (u, theme) in users {
+        entries.insert(
+            (KIND_INFO.to_owned(), format!("User desk_theme {u}")),
+            theme.unwrap_or_else(|| "NULL".into()),
+        );
+    }
+    let sessions: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT `user`, CAST(COUNT(*) AS CHAR) FROM `tabSessions` WHERE {} GROUP BY `user`",
+        SEED_USER_FILTER.replace("`name`", "`user`")
+    )))
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(DbError::from)?;
+    for (u, n) in sessions {
+        entries.insert((KIND_INFO.to_owned(), format!("Sessions (jumlah) {u}")), n);
+    }
     Ok(Counters { entries })
 }
 
@@ -497,8 +600,10 @@ pub fn is_seed_table(table: &str) -> bool {
     table.starts_with("tabKT ") || SEED_EXTRA_TABLES.contains(&table)
 }
 
-/// Ringkasan seed per tabel: `<jumlah ada>/<jumlah terdaftar> <BIT_XOR(CRC32(name|modified))>`. Seed yang dihapus
-/// menurunkan jumlah; seed yang disimpan mengubah `modified` dan crc. Tabel yang hilang: `tabel tidak ada`.
+/// Ringkasan seed per tabel: `<jumlah ada>/<jumlah terdaftar> <BIT_XOR(CRC32(name|modified[|kolom meta]))>`. Seed yang
+/// dihapus menurunkan jumlah; seed yang disimpan mengubah `modified` dan crc; like, komentar, tag, dan assign yang
+/// menulis kolom [`SEED_META_COLUMNS`] tanpa `modified` (M5-D21) juga mengubah crc. Tabel yang hilang: `tabel tidak
+/// ada`.
 pub async fn read_seed_digests(
     conn: &mut MySqlConnection,
     seeds: &SeedList,
@@ -517,9 +622,18 @@ pub async fn read_seed_digests(
             continue;
         }
         let q = crate::dbdiff::quote(table)?;
+        let meta: Vec<String> = sqlx::query_scalar(
+            "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? \
+             AND COLUMN_NAME IN ('_liked_by', '_comments', '_user_tags', '_assign') ORDER BY COLUMN_NAME",
+        )
+        .bind(table)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(DbError::from)?;
+        let cols = seed_crc_columns(&meta);
         let marks = vec!["?"; names.len()].join(", ");
         let sql = format!(
-            "SELECT CAST(COUNT(*) AS CHAR), CAST(COALESCE(BIT_XOR(CRC32(CONCAT_WS('|', `name`, `modified`))), 0) AS CHAR) \
+            "SELECT CAST(COUNT(*) AS CHAR), CAST(COALESCE(BIT_XOR(CRC32(CONCAT_WS('|', {cols}))), 0) AS CHAR) \
              FROM {q} WHERE `name` IN ({marks})"
         );
         let mut query = sqlx::query_as::<_, (String, String)>(sqlx::AssertSqlSafe(sql));
@@ -530,6 +644,18 @@ pub async fn read_seed_digests(
         out.push((table.clone(), format!("{count}/{} {crc}", names.len())));
     }
     Ok(out)
+}
+
+/// Kolom crc ringkasan seed: `name`, `modified`, lalu kolom meta yang ada (urut [`SEED_META_COLUMNS`] yang diketahui,
+/// `IFNULL` supaya posisi tetap; nama lain diabaikan).
+fn seed_crc_columns(present: &[String]) -> String {
+    let mut cols = vec!["`name`".to_owned(), "`modified`".to_owned()];
+    for c in SEED_META_COLUMNS {
+        if present.iter().any(|p| p == c) {
+            cols.push(format!("IFNULL(`{c}`, '')"));
+        }
+    }
+    cols.join(", ")
 }
 
 /// Bangun daftar seed dari DB hasil pemulihan snapshot (hanya `SELECT`): semua baris tabel seed ([`is_seed_table`])
@@ -563,15 +689,24 @@ pub async fn read_seed_list(conn: &mut MySqlConnection) -> Result<SeedList, Guar
 /// Selisih dua snapshot: nilai berubah, kunci hilang, dan kunci baru (M4-D4 b: oracle hidup tidak boleh
 /// menyisipkan ke DocType ber-seri sama sekali, jadi kunci seri baru juga pergeseran).
 pub fn counter_drift(before: &Counters, after: &Counters) -> Vec<String> {
+    drift_of(before, after, |k| k != KIND_INFO)
+}
+
+/// Perubahan nilai informatif [`KIND_INFO`] (M5-D21): dicetak, tidak menggagalkan.
+pub fn info_drift(before: &Counters, after: &Counters) -> Vec<String> {
+    drift_of(before, after, |k| k == KIND_INFO)
+}
+
+fn drift_of(before: &Counters, after: &Counters, keep: impl Fn(&str) -> bool) -> Vec<String> {
     let mut out = Vec::new();
-    for ((kind, name), v) in &before.entries {
+    for ((kind, name), v) in before.entries.iter().filter(|((k, _), _)| keep(k)) {
         match after.entries.get(&(kind.clone(), name.clone())) {
             Some(w) if w == v => {}
             Some(w) => out.push(format!("{kind} `{name}`: {v} -> {w}")),
             None => out.push(format!("{kind} `{name}`: {v} -> (hilang)")),
         }
     }
-    for ((kind, name), w) in &after.entries {
+    for ((kind, name), w) in after.entries.iter().filter(|((k, _), _)| keep(k)) {
         if !before.entries.contains_key(&(kind.clone(), name.clone())) {
             out.push(format!("{kind} `{name}`: (baru) -> {w}"));
         }
@@ -1324,8 +1459,8 @@ steps:
     }
 
     /// Review G1 B-4: jejak tulis yang dilarang M4-D4 (Dashboard Settings, Notification Settings `user_nosettings`,
-    /// `last_synced_on` Dashboard Chart; review G3 A-5: jumlah User Permission) ikut snapshot dan terdeteksi sebagai
-    /// pergeseran.
+    /// `last_synced_on` Dashboard Chart; review G3 A-5: jumlah User Permission; M5-D21: jumlah Custom Field, Property
+    /// Setter, User, Role, Has Role, Custom DocPerm) ikut snapshot dan terdeteksi sebagai pergeseran.
     #[test]
     fn jejak_baris_terlarang_ikut_pergeseran() {
         let names: Vec<&str> = ROW_PROBES.iter().map(|(n, _)| *n).collect();
@@ -1336,7 +1471,18 @@ steps:
                 "Notification Settings user_nosettings@example.com (jumlah baris)",
                 "Dashboard Chart last_synced_on (maks)",
                 "User Permission (jumlah baris)",
+                "Custom Field (jumlah baris)",
+                "Property Setter (jumlah baris)",
+                "User (jumlah baris)",
+                "Role (jumlah baris)",
+                "Has Role (jumlah baris)",
+                "Custom DocPerm (jumlah baris)",
             ]
+        );
+        assert!(
+            INFO_PROBES
+                .iter()
+                .all(|(_, sql)| sql.starts_with("SELECT ") && !sql.contains(';'))
         );
         assert!(
             ROW_PROBES
@@ -1368,6 +1514,61 @@ steps:
                 "rows `Dashboard Settings (jumlah baris)`: 0 -> 1",
                 "rows `Notification Settings user_nosettings@example.com (jumlah baris)`: 0 -> 1",
             ]
+        );
+    }
+
+    #[test]
+    fn info_tidak_menggagalkan_dan_kolom_meta_seed() {
+        let mut a = Counters::default();
+        a.entries
+            .insert((KIND_SERIES.into(), "KT-".into()), "2".into());
+        a.entries.insert(
+            (
+                KIND_INFO.into(),
+                "Sessions (jumlah) user_limited@example.com".into(),
+            ),
+            "3".into(),
+        );
+        a.entries
+            .insert((KIND_ROWS.into(), SCHEMA_KT_KEY.into()), "aa".into());
+        let mut b = a.clone();
+        b.entries.insert(
+            (
+                KIND_INFO.into(),
+                "Sessions (jumlah) user_limited@example.com".into(),
+            ),
+            "4".into(),
+        );
+        b.entries.insert(
+            (
+                KIND_INFO.into(),
+                "Notification Settings seen user_perm@example.com".into(),
+            ),
+            "1".into(),
+        );
+        assert!(counter_drift(&a, &b).is_empty());
+        assert_eq!(
+            info_drift(&a, &b),
+            [
+                "info `Sessions (jumlah) user_limited@example.com`: 3 -> 4",
+                "info `Notification Settings seen user_perm@example.com`: (baru) -> 1",
+            ]
+        );
+        b.entries
+            .insert((KIND_ROWS.into(), SCHEMA_KT_KEY.into()), "bb".into());
+        assert_eq!(
+            counter_drift(&a, &b),
+            ["rows `skema tabKT* (sidik)`: aa -> bb"]
+        );
+        assert_eq!(seed_crc_columns(&[]), "`name`, `modified`");
+        assert_eq!(
+            seed_crc_columns(&[
+                "_user_tags".into(),
+                "_assign".into(),
+                "_liked_by".into(),
+                "x".into()
+            ]),
+            "`name`, `modified`, IFNULL(`_liked_by`, ''), IFNULL(`_user_tags`, ''), IFNULL(`_assign`, '')"
         );
     }
 
