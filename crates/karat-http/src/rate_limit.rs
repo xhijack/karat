@@ -11,13 +11,15 @@
 //! `Retry-After = max(TTL, 1)` ke `frappe.local.response_headers` dan melempar `RateLimitExceededError` 429. Counter
 //! tetap naik pada request yang ditolak. Galat Redis tidak ditelan (perintah redis-py mentah, bukan `RedisWrapper`).
 //!
-//! Batas yang diketahui: `frappe.call` di dalam request (`api::Dispatcher`, bukan jalur HTTP whitelisted) belum
-//! memeriksa rate limit; upstream memeriksanya selama `frappe.request` ada. Tidak ada pemakai M5 yang memanggil
-//! fungsi ber-`@rate_limit` lewat `frappe.call` di dalam proses.
+//! `frappe.call` di dalam proses (`api::Dispatcher`, mis. `search_widget` dengan `query` method ber-`@rate_limit`)
+//! memakai [`call_checked`]: wrapper `rate_limit` adalah bagian fungsi itu sendiri, jadi counter juga naik di sana
+//! selama `frappe.request` ada (job dan CLI tanpa request dilewati). Untuk spec ber-`@rate_limit`, argumen posisional
+//! tidak divalidasi tipenya dan kelebihannya baru menjadi `TypeError` sesudah counter (lihat
+//! [`MethodSpec::prepare_call`]).
 
 use crate::registry::{Args, Limit, MethodSpec, RateLimit};
 use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, GUEST};
-use serde_json::Value as Json;
+use serde_json::{Map, Value as Json};
 
 /// Pesan `frappe.throw` saat kuota habis (`rate_limiter.py` 186-189).
 pub const RATE_LIMIT_MESSAGE: &str =
@@ -28,6 +30,23 @@ pub const RATE_LIMIT_MESSAGE: &str =
 /// [`MethodSpec::bind`].
 pub async fn bind_checked(ctx: &mut Ctx, spec: &MethodSpec) -> FrappeResult<Args> {
     let prepared = spec.prepare_call(Vec::new(), &ctx.form_dict)?;
+    if let Some(rl) = spec.rate_limit {
+        check(ctx, spec, &rl).await?;
+    }
+    spec.finish_call(prepared)
+}
+
+/// `frappe.call(fn, *args, **kwargs)` di dalam proses (`frappe/__init__.py:call`, dipakai `api::Dispatcher`):
+/// `get_newargs` dan `validate_argument_types` ([`MethodSpec::prepare_call`]), `rate_limit.wrapper` ([`check`]) bila
+/// spec memakai `@rate_limit`, lalu binding CPython ([`MethodSpec::finish_call`]). Tanpa `@rate_limit` sama dengan
+/// [`MethodSpec::call_bind`].
+pub async fn call_checked(
+    ctx: &mut Ctx,
+    spec: &MethodSpec,
+    args: Vec<Json>,
+    kwargs: &Map<String, Json>,
+) -> FrappeResult<Args> {
+    let prepared = spec.prepare_call(args, kwargs)?;
     if let Some(rl) = spec.rate_limit {
         check(ctx, spec, &rl).await?;
     }
@@ -296,6 +315,98 @@ mod tests {
         assert!(bind_checked(&mut c, &plain).await.is_ok());
         assert_eq!(
             s.cache.raw_get("rl:x.y.g:10.0.0.1:3600").await.unwrap(),
+            None
+        );
+    }
+
+    /// `frappe.call` di dalam proses ([`call_checked`], `api::Dispatcher`): bentuk panggilan `search_widget` (enam
+    /// argumen posisional) ke fungsi ber-`@rate_limit` menaikkan counter lalu `TypeError` binding, sampai 429;
+    /// argumen posisional tidak divalidasi tipenya (`rate_limit.wrapper` `co_argcount` 0), kwargs divalidasi sebelum
+    /// counter; tanpa request (job) tidak menghitung.
+    #[tokio::test]
+    async fn frappe_call_di_dalam_proses() {
+        let s = site();
+        let sp = MethodSpec::new("frappe.www.login.send_login_link", noop)
+            .params(&[
+                Param::required("email", ParamType::Str),
+                Param::optional("redirect_to", ParamType::Str),
+            ])
+            .rate_limit(rl(2));
+        let six = || {
+            vec![
+                json!("User"),
+                json!("txt"),
+                json!("name"),
+                json!(0),
+                json!(10),
+                Json::Null,
+            ]
+        };
+        let key = "rl:frappe.www.login.send_login_link:10.2.2.2:3600";
+        for i in 1..=2 {
+            let mut c = ctx(&s, "GET", Some("10.2.2.2"));
+            let e = call_checked(&mut c, &sp, six(), &form(json!({"as_dict": false})))
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(e.exc, ExcType::TypeError);
+            assert_eq!(
+                e.message,
+                "send_login_link() takes from 1 to 2 positional arguments but 6 were given"
+            );
+            assert_eq!(
+                s.cache.raw_get(key).await.unwrap().as_deref(),
+                Some(i.to_string().as_str())
+            );
+        }
+        let mut c = ctx(&s, "GET", Some("10.2.2.2"));
+        let e = call_checked(&mut c, &sp, six(), &Map::new())
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(e.exc, ExcType::RateLimitExceededError);
+        assert_eq!(s.cache.raw_get(key).await.unwrap().as_deref(), Some("3"));
+
+        // Posisional bukan str diteruskan apa adanya; kwarg salah tipe ditolak sebelum counter.
+        let mut c = ctx(&s, "POST", Some("10.2.2.3"));
+        let a = call_checked(&mut c, &sp, vec![json!(5)], &Map::new())
+            .await
+            .unwrap();
+        assert_eq!(a.get("email"), Some(&json!(5)));
+        let mut c = ctx(&s, "POST", Some("10.2.2.4"));
+        let e = call_checked(&mut c, &sp, Vec::new(), &form(json!({"email": 5})))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(e.exc, ExcType::FrappeTypeError);
+        assert_eq!(
+            s.cache
+                .raw_get("rl:frappe.www.login.send_login_link:10.2.2.4:3600")
+                .await
+                .unwrap(),
+            None
+        );
+
+        // Job/CLI (`frappe.request` None): tanpa counter.
+        for _ in 0..4 {
+            let mut job = Ctx::new(
+                s.clone(),
+                RequestHead::none(),
+                Arc::new(karat_core::SystemClock),
+                Arc::new(SingleDoc::new("System Settings")),
+            );
+            job.request_ip = Some("10.2.2.5".into());
+            assert!(
+                call_checked(&mut job, &sp, Vec::new(), &form(json!({"email": "a@b.c"})))
+                    .await
+                    .is_ok()
+            );
+        }
+        assert_eq!(
+            s.cache
+                .raw_get("rl:frappe.www.login.send_login_link:10.2.2.5:3600")
+                .await
+                .unwrap(),
             None
         );
     }

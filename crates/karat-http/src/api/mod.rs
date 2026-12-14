@@ -35,7 +35,8 @@ impl Dispatcher {
 
 impl MethodCaller for Dispatcher {
     /// `frappe.call(fn, *args, **kwargs)` dengan `fn` path method terdaftar: binding [`crate::MethodSpec::call_bind`]
-    /// tanpa cek whitelist, Guest, dan metode HTTP. Path yang tidak terdaftar di registry: D-4.
+    /// tanpa cek whitelist, Guest, dan metode HTTP, dengan `@rate_limit` di antara kedua fasenya
+    /// ([`crate::rate_limit::call_checked`], M5 S8). Path yang tidak terdaftar di registry: D-4.
     fn call<'a>(
         &'a self,
         ctx: &'a mut Ctx,
@@ -50,7 +51,7 @@ impl MethodCaller for Dispatcher {
                     "frappe.call {method}"
                 )));
             };
-            let bound = spec.call_bind(args, &kwargs)?;
+            let bound = crate::rate_limit::call_checked(ctx, &spec, args, &kwargs).await?;
             (spec.handler)(ctx, bound).await
         })
     }

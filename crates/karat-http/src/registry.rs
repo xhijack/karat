@@ -319,8 +319,9 @@ pub struct MethodSpec {
     /// `is_whitelisted`/`is_valid_http_method` bila `method == run_doc_method`. Jalur lain (v2 `handle_rpc_call`)
     /// menolaknya dengan 403 `not whitelisted` untuk semua user.
     pub unchecked: bool,
-    /// Dekorator `@rate_limit(...)` (`frappe/rate_limiter.py:rate_limit` 104-191, M5-D14). Kerangka S1: bawaan
-    /// `None` dan belum dibaca pipeline; penegakan (`call_bind` dipecah, counter Redis) milik S8.
+    /// Dekorator `@rate_limit(...)` (`frappe/rate_limiter.py:rate_limit` 104-191, M5-D14), bawaan `None`. Ditegakkan
+    /// [`crate::rate_limit`] di antara [`MethodSpec::prepare_call`] dan [`MethodSpec::finish_call`], baik dari HTTP
+    /// (`pipeline.rs:call_whitelisted`) maupun `frappe.call` di dalam proses (`api::Dispatcher`).
     pub rate_limit: Option<RateLimit>,
 }
 
@@ -405,7 +406,8 @@ impl MethodSpec {
     /// `frappe.call(fn, *args, **kwargs)` (`frappe/__init__.py:call`): `get_newargs` atas `kwargs`, lalu wrapper
     /// `validate_argument_types` (`typing_validations.py:transform_parameter_types`: posisional digabung kwargs,
     /// kwargs menang, divalidasi sesuai urutan signature), lalu binding CPython `fn(*args, **newargs)`: `got
-    /// multiple values for argument` untuk kwarg yang sudah terikat posisional, lalu argumen wajib yang hilang.
+    /// multiple values for argument` untuk kwarg yang sudah terikat posisional, lalu kelebihan argumen posisional,
+    /// lalu argumen wajib yang hilang.
     pub fn call_bind(
         &self,
         args: Vec<Json>,
@@ -419,6 +421,11 @@ impl MethodSpec {
     /// (`typing_validations.py:transform_parameter_types`). Dekorator `@rate_limit` (M5 S8,
     /// [`crate::rate_limit::bind_checked`]) memeriksa counter di antara fase ini dan [`MethodSpec::finish_call`],
     /// karena `whitelist` memasang validasi tipe di luar `rate_limit.wrapper` (`frappe/__init__.py:whitelist.innerfn`).
+    ///
+    /// Argumen posisional dipetakan ke nama lewat `func.__code__.co_varnames[:co_argcount]` dengan `zip(...,
+    /// strict=False)`: kelebihan argumen posisional tidak divalidasi di sini (TypeError CPython-nya di fase 2). Bila
+    /// spec ber-`@rate_limit`, `func` adalah `rate_limit.wrapper(*args, **kwargs)` (`co_argcount` 0, `functools.wraps`
+    /// tidak menyalin `__code__`), sehingga hanya kwargs yang divalidasi dan argumen posisional diteruskan apa adanya.
     pub fn prepare_call(
         &self,
         args: Vec<Json>,
@@ -438,18 +445,8 @@ impl MethodSpec {
         newargs.shift_remove("flags");
 
         let positional: Vec<&Param> = self.params.iter().filter(|p| !p.keyword_only).collect();
-        if args.len() > positional.len() {
-            return Err(FrappeError::new(
-                ExcType::TypeError,
-                format!(
-                    "{}() takes {} positional argument{} but {} were given",
-                    self.py_name,
-                    positional.len(),
-                    if positional.len() == 1 { "" } else { "s" },
-                    args.len()
-                ),
-            ));
-        }
+        // `arg_names` kosong untuk `rate_limit.wrapper` (lihat dok di atas).
+        let map_positional = self.rate_limit.is_none();
         let mut pos_args = args;
         if !(pos_args.is_empty() && newargs.is_empty()) {
             for p in &self.params {
@@ -460,7 +457,7 @@ impl MethodSpec {
                 let pos_idx = positional
                     .iter()
                     .position(|q| q.name == p.name)
-                    .filter(|i| *i < pos_args.len());
+                    .filter(|i| map_positional && *i < pos_args.len());
                 let value = match (in_kwargs, pos_idx) {
                     (true, _) => newargs.get(p.name),
                     (false, Some(i)) => pos_args.get(i),
@@ -484,12 +481,14 @@ impl MethodSpec {
         Ok(PreparedCall { pos_args, newargs })
     }
 
-    /// Fase 2 [`MethodSpec::call_bind`]: binding CPython `fn(*args, **newargs)` (`got multiple values for argument`,
-    /// lalu argumen wajib yang hilang). Di upstream berjalan di dalam `rate_limit.wrapper`, sesudah counter naik.
+    /// Fase 2 [`MethodSpec::call_bind`]: binding CPython `fn(*args, **newargs)` dengan urutan
+    /// `ceval.c:initialize_locals` (`got multiple values for argument`, lalu kelebihan argumen posisional, lalu
+    /// argumen wajib yang hilang). Di upstream berjalan di dalam `rate_limit.wrapper`, sesudah counter naik.
     pub fn finish_call(&self, prepared: PreparedCall) -> Result<Args, FrappeError> {
         let PreparedCall { pos_args, newargs } = prepared;
         let positional: Vec<&Param> = self.params.iter().filter(|p| !p.keyword_only).collect();
-        // Binding CPython: posisional dulu, lalu keyword.
+        let given = pos_args.len();
+        // Binding CPython: posisional dulu (kelebihannya dilaporkan sesudah keyword), lalu keyword.
         let mut bound: Map<String, Json> = Map::new();
         for (p, v) in positional.iter().zip(pos_args) {
             bound.insert(p.name.to_owned(), v);
@@ -502,6 +501,19 @@ impl MethodSpec {
                 ));
             }
             bound.insert(k, v);
+        }
+        if given > positional.len() {
+            let kwonly_given = self
+                .params
+                .iter()
+                .filter(|p| p.keyword_only && bound.contains_key(p.name))
+                .count();
+            return Err(too_many_positional(
+                &self.py_name,
+                &positional,
+                given,
+                kwonly_given,
+            ));
         }
 
         let missing_pos: Vec<&str> = self
@@ -545,6 +557,48 @@ impl MethodSpec {
     pub fn param(&self, name: &str) -> Option<&Param> {
         self.params.iter().find(|p| p.name == name)
     }
+}
+
+/// `TypeError: f() takes 2 positional arguments but 3 were given` (CPython `ceval.c:too_many_positional`): `from A
+/// to N` bila ada parameter posisional ber-default, ` (and K keyword-only argument[s])` bila keyword-only sudah terikat,
+/// `was` hanya untuk satu argumen tanpa keyword-only.
+fn too_many_positional(
+    fn_name: &str,
+    positional: &[&Param],
+    given: usize,
+    kwonly_given: usize,
+) -> FrappeError {
+    let argcount = positional.len();
+    let defcount = positional.iter().filter(|p| !p.required).count();
+    let (sig, plural) = if defcount > 0 {
+        (
+            format!("from {} to {argcount}", argcount.saturating_sub(defcount)),
+            true,
+        )
+    } else {
+        (argcount.to_string(), argcount != 1)
+    };
+    let kwonly_sig = if kwonly_given > 0 {
+        format!(
+            " positional argument{} (and {kwonly_given} keyword-only argument{})",
+            if given != 1 { "s" } else { "" },
+            if kwonly_given != 1 { "s" } else { "" }
+        )
+    } else {
+        String::new()
+    };
+    FrappeError::new(
+        ExcType::TypeError,
+        format!(
+            "{fn_name}() takes {sig} positional argument{} but {given}{kwonly_sig} {} given",
+            if plural { "s" } else { "" },
+            if given == 1 && kwonly_given == 0 {
+                "was"
+            } else {
+                "were"
+            }
+        ),
+    )
 }
 
 /// `TypeError: f() missing 2 required positional arguments: 'a' and 'b'` (CPython `missing_arguments`).
@@ -1471,6 +1525,63 @@ mod tests {
         assert_eq!(
             e.message,
             "Argument 'doctype' in 'frappe.client.get_list' should be of type 'str' but got 'int' instead."
+        );
+    }
+
+    /// Kelebihan argumen posisional: `zip(arg_names, args, strict=False)` di validasi tipe, lalu urutan
+    /// `ceval.c:initialize_locals` (`multiple values` -> `too_many_positional` -> argumen hilang) dan teks
+    /// `too_many_positional` CPython.
+    #[test]
+    fn call_bind_kelebihan_posisional() {
+        let sp = MethodSpec::new("frappe.client.get_list", noop).params(&[
+            Param::required("doctype", ParamType::Str),
+            Param::with_default("limit_page_length", ParamType::Int),
+        ]);
+        let e = sp
+            .call_bind(vec![json!(5), json!(1), json!(2)], &Map::new())
+            .unwrap_err();
+        assert_eq!(e.exc, ExcType::FrappeTypeError, "tipe dulu");
+        let e = sp
+            .call_bind(
+                vec![json!("a"), json!(1), json!(2)],
+                &form(json!({"doctype": "b"})),
+            )
+            .unwrap_err();
+        assert_eq!(
+            e.message,
+            "get_list() got multiple values for argument 'doctype'"
+        );
+        let e = sp
+            .call_bind(vec![json!("a"), json!(1), json!(2)], &Map::new())
+            .unwrap_err();
+        assert_eq!(e.exc, ExcType::TypeError);
+        assert_eq!(
+            e.message,
+            "get_list() takes from 1 to 2 positional arguments but 3 were given"
+        );
+        let one = MethodSpec::new("x.y.f", noop).params(&[Param::required("a", ParamType::Any)]);
+        assert_eq!(
+            one.call_bind(vec![json!(1), json!(2)], &Map::new())
+                .unwrap_err()
+                .message,
+            "f() takes 1 positional argument but 2 were given"
+        );
+        let none = MethodSpec::new("x.y.g", noop);
+        assert_eq!(
+            none.call_bind(vec![json!(1)], &Map::new())
+                .unwrap_err()
+                .message,
+            "g() takes 0 positional arguments but 1 was given"
+        );
+        let kw = MethodSpec::new("x.y.h", noop).params(&[
+            Param::required("a", ParamType::Any),
+            Param::with_default("k", ParamType::Any).keyword_only(),
+        ]);
+        assert_eq!(
+            kw.call_bind(vec![json!(1), json!(2)], &form(json!({"k": 1})))
+                .unwrap_err()
+                .message,
+            "h() takes 1 positional argument but 2 positional arguments (and 1 keyword-only argument) were given"
         );
     }
 
