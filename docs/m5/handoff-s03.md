@@ -19,6 +19,7 @@ mode laporan `@M5` di `run-tagged.sh` (M5-D3), helper E2E, `scripts/report/ci-st
 | Mode laporan `@M5` (`run-tagged.sh`) dan `ci-e2e-report-test.sh` | selesai | (commit ini) |
 | Helper E2E (`secondBrowser`, `eventually`, `waitListLoaded`, `allowSocketIo404`, `dbQuery`), reporter JSON (`E2E_JSON_REPORT`), `E2E_KARAT_DB` diekspor e2e-karat.sh | selesai | (commit ini) |
 | `scripts/report/ci-stats.py` (+ `--self-test`), `scripts/ci-acceptance-map.tsv`, baris `acceptance:<n>` dan `total` di `history.tsv` | selesai | (commit ini) |
+| W7 sisi karat-difftest: `=> LULUS (2,3 dtk)`, kunci TSV `reset_count`, `reset_seconds`, `end_pause_seconds`, `full_dbdiff_seconds`, `property_seconds`, baris `difftest:rincian` | selesai | (commit ini) |
 | Pengukuran `jobs_wait_seconds`/`prepare:e2e-karat` (OE + DB pribadi) | belum | |
 | Pembersihan | belum | |
 
@@ -134,6 +135,14 @@ mode laporan `@M5` di `run-tagged.sh` (M5-D3), helper E2E, `scripts/report/ci-st
 - `run-tagged.sh` (M5-D3): `TARGET=karat` dan `KARAT_MILESTONE` < M5 = `--grep-invert @M5` bergerbang lalu `--grep @M5
   --pass-with-no-tests` laporan; ringkasan menambah `m5_mode` (`laporan`/`bergerbang`) dan `m5_rc`. S26b menghapus
   cabang laporan.
+
+### 1.6a W7 sisi karat-difftest
+
+- `report::render_timed(r, gating, elapsed)`: baris putusan `  => LULUS (2,3 dtk)` (dipakai `suite::drive`).
+- `runner::HarnessStats { reset_count, reset_seconds, end_pause_seconds }`, `Runner::harness_stats()`; `main.rs`
+  mencatat detik dbdiff penuh (`LiveExec::full_dbdiff_seconds`) dan property; baris log "rincian waktu (W7)" dan kunci
+  ringkasan TSV `reset_count`, `reset_seconds`, `end_pause_seconds`, `full_dbdiff_seconds`, `property_seconds`
+  (ci.sh: baris `difftest:rincian <bagian> reset=<n>x/<s>s end_pause=<s>s full_dbdiff=<s>s property=<s>s`).
 
 ### 1.7 Helper E2E dan data laporan
 

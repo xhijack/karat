@@ -474,6 +474,18 @@ pub struct Options {
     pub karat_jobs: Arc<dyn crate::jobs_karat::KaratJobsProbe>,
 }
 
+/// Rincian waktu harness satu run selain tunggu job (W7, docs/m5/ci.md 7.7): reset `isolation: reset` dan jeda
+/// `END_PAUSE` H5.
+#[derive(Debug, Clone, Default)]
+pub struct HarnessStats {
+    /// Reset sisi (setiap `reset_side`, termasuk dua fase self-check berurutan) dan detik dindingnya (termasuk tunggu
+    /// antrean sebelum reset).
+    pub reset_count: u64,
+    pub reset_seconds: f64,
+    /// Detik jeda `logattr::END_PAUSE` di akhir skenario (hanya dengan `--karat-log`).
+    pub end_pause_seconds: f64,
+}
+
 /// Rincian tunggu antrean job satu run (W7, `jobs_wait_*` ringkasan TSV).
 #[derive(Debug, Clone, Default)]
 pub struct JobsStats {
@@ -819,6 +831,7 @@ pub struct Runner {
     /// Probe persisten antrean oracle (dibuat saat tunggu pertama, [`JobsProbe::Persistent`]).
     queue_probe: Option<oracle_jobs::QueueProbe>,
     jobs_stats: JobsStats,
+    harness_stats: HarnessStats,
 }
 
 /// Keadaan atribusi log satu eksekusi skenario (H5).
@@ -882,7 +895,13 @@ impl Runner {
             jobs_idle_valid: false,
             queue_probe: None,
             jobs_stats: JobsStats::default(),
+            harness_stats: HarnessStats::default(),
         }
+    }
+
+    /// Rincian reset dan `END_PAUSE` sejauh ini (W7).
+    pub fn harness_stats(&self) -> HarnessStats {
+        self.harness_stats.clone()
     }
 
     /// Rincian tunggu antrean job sejauh ini (W7).
@@ -973,6 +992,7 @@ impl Runner {
         });
         let mut report = self.run_scenario(l).await;
         tokio::time::sleep(logattr::END_PAUSE).await;
+        self.harness_stats.end_pause_seconds += logattr::END_PAUSE.as_secs_f64();
         let Some(mut run) = self.log.take() else {
             return report;
         };
@@ -1232,8 +1252,17 @@ impl Runner {
         Ok(())
     }
 
-    /// H8: tunggu job oracle, pulihkan tabel sisi `i` dari pristine, lalu kosongkan cache sisi itu.
+    /// [`Runner::reset_side_inner`] dengan rincian waktu W7.
     async fn reset_side(&mut self, i: usize) -> Result<String, String> {
+        let start = Instant::now();
+        let r = self.reset_side_inner(i).await;
+        self.harness_stats.reset_count += 1;
+        self.harness_stats.reset_seconds += start.elapsed().as_secs_f64();
+        r
+    }
+
+    /// H8: tunggu job oracle, pulihkan tabel sisi `i` dari pristine, lalu kosongkan cache sisi itu.
+    async fn reset_side_inner(&mut self, i: usize) -> Result<String, String> {
         let Some(r) = self.opts.reset.clone() else {
             return Err("reset tidak dikonfigurasi".to_owned());
         };

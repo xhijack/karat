@@ -15,7 +15,7 @@
 //! skenario) dan tulisan tertunda skenario `write/**` sebelum reset ikut dibandingkan.
 
 use crate::dbdiff::FullReport;
-use crate::report::{Summary, is_gating, render};
+use crate::report::{Summary, is_gating, render_timed};
 use crate::runner::ScenarioReport;
 use crate::scenario::{Isolation, Loaded, milestone_rank};
 use std::future::Future;
@@ -261,9 +261,10 @@ pub async fn drive<E: Exec>(
                 }
                 since_from = executed;
             }
+            let started = std::time::Instant::now();
             let report = exec.scenario(l).await;
             let gating = is_gating(&report.milestone, gate);
-            out(&render(&report, gating));
+            out(&render_timed(&report, gating, started.elapsed()));
             outcome.summary.add(&report, gating);
             executed += 1;
             last = Some(report.name);

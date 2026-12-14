@@ -257,10 +257,12 @@ w7() {
     eval "$wfn"
     h="$tmp/8-history.tsv"
     : >"$h"
-    history_line() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$h"; }
+    history_line() { printf '%s\t%s\t%s\n' "$1" "$2" "${3:-}" >>"$h"; }
     printf 'restore-oracle\t12.5\treset\nrestore-karat\t3.0\tcadangan\n' >"$tmp/8-timing.tsv"
     printf 'ok\t1\njobs_wait_count\t42\njobs_wait_seconds\t9.5\njobs_memo_hits\t17\njobs_fallback_reads\t0\n' \
       >"$tmp/8-sum.tsv"
+    printf 'reset_count\t70\nreset_seconds\t30.2\nend_pause_seconds\t107.6\nfull_dbdiff_seconds\t20.1\nproperty_seconds\t35.0\n' \
+      >>"$tmp/8-sum.tsv"
     timing_history "$tmp/8-timing.tsv" self-check
     timing_history "$tmp/8-tidak-ada.tsv" self-check
     jobs_history "$tmp/8-sum.tsv" oracle-vs-karat
@@ -269,7 +271,7 @@ w7() {
   )
 }
 check "8g W7 history" "$(w7)" \
-  "difftest:restore-oracle:reset self-check:12.5s|difftest:restore-karat:cadangan self-check:3.0s|difftest:jobs-wait:oracle-vs-karat 42 tunggu, memo 17, probe lama 0:9.5s|"
+  "difftest:restore-oracle:reset self-check:12.5s|difftest:restore-karat:cadangan self-check:3.0s|difftest:jobs-wait:oracle-vs-karat 42 tunggu, memo 17, probe lama 0:9.5s|difftest:rincian:oracle-vs-karat reset=70x/30.2s end_pause=107.6s full_dbdiff=20.1s property=35.0s:|"
 # M5-D5 k: oracle_dirty_clear hanya bila semua langkah akhir lulus.
 check "8h finalize_oracle memanggil oracle_dirty_clear bersyarat rc" \
   "$(sed -n '/^finalize_oracle() {/,/^}/p' scripts/ci.sh | grep -c 'if \[ "\$rc" = 0 \] && declare -F oracle_dirty_clear')" 1

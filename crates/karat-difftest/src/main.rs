@@ -748,6 +748,7 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
         _ => None,
     };
 
+    let property_start = std::time::Instant::now();
     if cli.property > 0 {
         let spec = Spec::load(&spec_path)?;
         let opts_db = oracle_db
@@ -807,6 +808,7 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
             return Ok(ok);
         }
     }
+    let property_seconds = property_start.elapsed().as_secs_f64();
 
     // Urutan (bergerbang dulu) dan titik dbdiff penuh K17: `suite::drive`.
     let mut exec = LiveExec {
@@ -814,6 +816,7 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
         sides,
         cfg: &opts_cfg,
         durations: DirDurations::default(),
+        full_dbdiff_seconds: 0.0,
     };
     let outcome = rt.block_on(suite::drive(
         &mut exec,
@@ -845,6 +848,22 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
     for n in &jobs.notes {
         println!("  {n}");
     }
+    let harness = exec.runner.harness_stats();
+    let times = RunTimes {
+        reset_count: harness.reset_count,
+        reset_seconds: harness.reset_seconds,
+        end_pause_seconds: harness.end_pause_seconds,
+        full_dbdiff_seconds: exec.full_dbdiff_seconds,
+        property_seconds,
+    };
+    println!(
+        "rincian waktu (W7): reset {} kali {:.1} dtk, END_PAUSE {:.1} dtk, dbdiff penuh {:.1} dtk, property {:.1} dtk",
+        times.reset_count,
+        times.reset_seconds,
+        times.end_pause_seconds,
+        times.full_dbdiff_seconds,
+        times.property_seconds
+    );
     if let Some((o, before)) = &live_guard {
         let now = rt.block_on(async {
             let mut conn = db::connect(o).await?;
@@ -873,6 +892,7 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
             &outcome.summary,
             &exec.durations,
             &jobs,
+            &times,
             gate,
             karat_log_on,
             outcome.ok() && ok,
@@ -898,10 +918,21 @@ fn require_karat_log(gate: Option<u32>, karat_log: bool, property_only: bool) ->
 }
 
 /// Ringkasan mesin `DIFFTEST_SUMMARY_OUT` (dibaca `scripts/ci.sh`): `kunci<TAB>nilai`, lalu `dir<TAB>…`.
+/// Rincian waktu run untuk ringkasan TSV (W7, docs/m5/ci.md 7.7).
+#[derive(Debug, Clone, Default)]
+struct RunTimes {
+    reset_count: u64,
+    reset_seconds: f64,
+    end_pause_seconds: f64,
+    full_dbdiff_seconds: f64,
+    property_seconds: f64,
+}
+
 fn summary_tsv(
     sum: &karat_difftest::report::Summary,
     dur: &DirDurations,
     jobs: &karat_difftest::runner::JobsStats,
+    times: &RunTimes,
     gate: Option<u32>,
     d4_on: bool,
     ok: bool,
@@ -928,6 +959,17 @@ fn summary_tsv(
         ("jobs_wait_seconds", format!("{:.1}", jobs.seconds)),
         ("jobs_memo_hits", jobs.memo_hits.to_string()),
         ("jobs_fallback_reads", jobs.fallback_reads.to_string()),
+        ("reset_count", times.reset_count.to_string()),
+        ("reset_seconds", format!("{:.1}", times.reset_seconds)),
+        (
+            "end_pause_seconds",
+            format!("{:.1}", times.end_pause_seconds),
+        ),
+        (
+            "full_dbdiff_seconds",
+            format!("{:.1}", times.full_dbdiff_seconds),
+        ),
+        ("property_seconds", format!("{:.1}", times.property_seconds)),
     ] {
         out.push_str(&format!("{k}\t{v}\n"));
     }
@@ -944,6 +986,8 @@ struct LiveExec<'a> {
     cfg: &'a dbdiff::Config,
     /// Durasi skenario per direktori (M4-D3).
     durations: DirDurations,
+    /// Detik dinding dbdiff penuh (titik K17 dan segmen L7-04), W7.
+    full_dbdiff_seconds: f64,
 }
 
 impl suite::Exec for LiveExec<'_> {
@@ -955,15 +999,18 @@ impl suite::Exec for LiveExec<'_> {
     }
 
     async fn full_dbdiff(&mut self) -> Result<FullDbdiff, String> {
+        let start = std::time::Instant::now();
         // Job RQ oracle (enqueue_after_commit) skenario terakhir harus selesai sebelum checksum, seperti dbdiff
         // skenario. Batas tunggu lewat hanya dicatat; selisih yang tersisa tetap terlihat di laporan.
         if let Err(e) = self.runner.settle_oracle_jobs().await {
             println!("  peringatan: antrean job oracle belum idle sebelum dbdiff penuh: {e}");
         }
         let secrets = self.runner.secret_masks();
-        full_dbdiff(self.sides, self.cfg, &secrets)
+        let r = full_dbdiff(self.sides, self.cfg, &secrets)
             .await
-            .map_err(|e| format!("{e:#}"))
+            .map_err(|e| format!("{e:#}"));
+        self.full_dbdiff_seconds += start.elapsed().as_secs_f64();
+        r
     }
 }
 
@@ -1743,9 +1790,25 @@ mod tests {
     fn ringkasan_memuat_d4_mode() {
         let sum = karat_difftest::report::Summary::default();
         let dur = DirDurations::default();
-        let on = summary_tsv(&sum, &dur, &Default::default(), Some(4), true, true);
+        let on = summary_tsv(
+            &sum,
+            &dur,
+            &Default::default(),
+            &Default::default(),
+            Some(4),
+            true,
+            true,
+        );
         assert!(on.lines().any(|l| l == "d4_mode\ton"), "{on}");
-        let off = summary_tsv(&sum, &dur, &Default::default(), Some(4), false, true);
+        let off = summary_tsv(
+            &sum,
+            &dur,
+            &Default::default(),
+            &Default::default(),
+            Some(4),
+            false,
+            true,
+        );
         assert!(off.lines().any(|l| l == "d4_mode\toff"), "{off}");
     }
 

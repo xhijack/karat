@@ -115,6 +115,17 @@ pub fn is_gating(milestone: &str, gate: Option<u32>) -> bool {
     }
 }
 
+/// [`render`] dengan durasi skenario di baris putusan (`  => LULUS (2,3 dtk)`, W7 docs/m5/ci.md 7.7).
+pub fn render_timed(r: &ScenarioReport, gating: bool, elapsed: std::time::Duration) -> String {
+    let mut s = render(r, gating);
+    if s.ends_with('\n') {
+        s.pop();
+    }
+    let secs = format!("{:.1}", elapsed.as_secs_f64()).replace('.', ",");
+    let _ = writeln!(s, " ({secs} dtk)");
+    s
+}
+
 pub fn render(r: &ScenarioReport, gating: bool) -> String {
     let mut s = String::new();
     let _ = writeln!(
@@ -400,6 +411,16 @@ mod tests {
         assert!(is_gating("M1", None));
         assert!(is_gating("M1", Some(1)));
         assert!(!is_gating("M3", Some(1)));
+    }
+
+    /// W7: baris putusan membawa durasi skenario (koma desimal), sisa laporan sama dengan `render`.
+    #[test]
+    fn render_timed_menambah_durasi() {
+        let r = rep(StepStatus::Pass, "M1");
+        let plain = render(&r, true);
+        let timed = render_timed(&r, true, std::time::Duration::from_millis(2_340));
+        assert!(timed.ends_with("  => LULUS (2,3 dtk)\n"), "{timed}");
+        assert_eq!(timed.replace(" (2,3 dtk)", ""), plain);
     }
 
     #[test]

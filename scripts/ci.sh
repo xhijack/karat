@@ -366,6 +366,10 @@ jobs_history() {
   history_line difftest:jobs-wait \
     "$part $(summary_get "$sum" jobs_wait_count) tunggu, memo $(summary_get "$sum" jobs_memo_hits), probe lama $(summary_get "$sum" jobs_fallback_reads)" \
     "$(summary_get "$sum" jobs_wait_seconds)s"
+  # Rincian waktu harness lain (W7): reset, END_PAUSE, dbdiff penuh, property (detik).
+  [ -n "$(summary_get "$sum" reset_count)" ] || return 0
+  history_line difftest:rincian \
+    "$part reset=$(summary_get "$sum" reset_count)x/$(summary_get "$sum" reset_seconds)s end_pause=$(summary_get "$sum" end_pause_seconds)s full_dbdiff=$(summary_get "$sum" full_dbdiff_seconds)s property=$(summary_get "$sum" property_seconds)s"
 }
 stage_difftest() {
   local rc=0 t0 sum="$logdir/difftest-summary.tsv" res
