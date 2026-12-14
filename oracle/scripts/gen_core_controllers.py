@@ -1,10 +1,12 @@
 """Pembangkit manifest controller inti frappe (ADR 0004 butir 3, M3-D2).
 
-Hanya baca: source di-parse dengan `ast` tanpa meng-import modul controller, jadi aman dijalankan di container
-oracle hidup. Python host (3.10) tidak bisa mem-parse f-string PEP 701 upstream, jadi pakai Python bench oracle:
+Hanya baca. Kunci di bawah berasal dari source yang di-parse dengan `ast`; kunci `dir_*` (M5 S13) meng-import modul
+controller untuk `dir()` kelas, jadi generator dijalankan di container sandbox sekali pakai dari image oracle yang
+sama, bukan di container oracle hidup (docs/m5/plan.md bagian 9 "Oracle"). Python host (3.10) tidak bisa mem-parse
+f-string PEP 701 upstream, jadi pakai Python bench oracle:
 
-    docker compose -p karat-oracle exec -T backend \
-      /home/frappe/frappe-bench/env/bin/python -I - /home/frappe/frappe-bench/apps/frappe \
+    docker run --rm --network none -i --entrypoint /home/frappe/frappe-bench/env/bin/python \
+      karat-oracle:v16.63.1 -I - /home/frappe/frappe-bench/apps/frappe \
       < oracle/scripts/gen_core_controllers.py > crates/karat-doc/data/core_controllers.v16.63.1.json
 
 Isi per DocType (kunci terurut):
@@ -38,6 +40,23 @@ Kunci varian D+ (ADR 0004 bagian "Varian D+" butir 2, docs/m3/handoff-keputusan.
   posisi, jadi memindah baris tidak mengubah sidik jari, tetapi format `ast.dump` bergantung versi Python: kunci
   `generator` mencatat versi Python yang membangkitkan manifest. Uji `crates/karat-doc/tests/core_controllers.rs`
   mem-pin sidik jari logika yang di-port Karat, jadi perubahan badan fungsi upstream saat naik tag menggagalkan uji.
+
+Kunci atribut kelas `dir()` (M5 S13, `core/doctype/doctype/doctype.py:check_fieldname_conflicts` 2140-2150): upstream
+membuat `doc = frappe.get_doc({"doctype": dt})`, lalu `property_list` = nama di `dir(doc)` yang
+`is_a_property(getattr(type(doc), x, None))` (`property`/`functools.cached_property`) dan `method_list` = nama lain
+yang `callable(getattr(doc, x))`. Klasifikasi dihitung di tingkat kelas (`getattr(kelas, x)`, tanpa DB); atribut
+instans (kolom valid meta bernilai None, field Table `[]`, `doctype`/`name`/`flags`/`dont_update_if_missing`/
+`docstatus`/`idx` dari `Document.__init__`, `init_from_dict`, `init_valid_columns`) dan property field Table virtual
+(`_update_computed_ct_props`) bergantung meta, jadi dihitung Karat (`karat_doc::doctype_validate`):
+
+- `dir_base` (tingkat atas): `Document` (`frappe.model.document.Document`, kelas DocType kustom non-tree dan kelas
+  fixture `pass`) dengan `properties` dan `callables` lengkap, serta `NestedSet` (`frappe.utils.nestedset`, DocType
+  kustom tree) sebagai `delta` terhadap `Document`.
+- `dir_delta` per DocType: nama yang klasifikasinya di kelas controller beda dari `Document`: `"p"` property, `"c"`
+  callable bukan property, `"-"` bukan keduanya (mis. method `Document` yang ditimpa atribut biasa).
+- `dir_init_attrs`: atribut `self.<nama> = ...` di `__init__`/`__setup__` kelas-kelas MRO di luar `Document`/
+  `BaseDocument` (atribut instans yang menutupi method kelas).
+- `dir_error`: modul tidak bisa di-import atau kelas tidak ditemukan/bukan subclass `Document` (Karat fail-closed).
 """
 
 import ast
@@ -225,12 +244,117 @@ def version(root):
 	return "v" + m.group(1) if m else None
 
 
+def classify(cls):
+	"""Nama `dir(cls)` -> "p" (property) atau "c" (callable bukan property), seperti `check_fieldname_conflicts`
+	tetapi di tingkat kelas. Nama yang `getattr`-nya melempar dicatat "?" (Karat fail-closed)."""
+	from frappe.utils import is_a_property
+
+	out = {}
+	for x in dir(cls):
+		if not isinstance(x, str):
+			continue
+		try:
+			if is_a_property(getattr(cls, x, None)):
+				out[x] = "p"
+			elif callable(getattr(cls, x)):
+				out[x] = "c"
+		except Exception:
+			out[x] = "?"
+	return out
+
+
+def delta(base, cls_map):
+	out = {}
+	for name in sorted(set(base) | set(cls_map)):
+		a, b = base.get(name), cls_map.get(name)
+		if a != b:
+			out[name] = b or "-"
+	return out
+
+
+SELF_ATTR_METHODS = ("__init__", "__setup__")
+
+
+def init_attrs(cls):
+	"""`self.<nama> = ...` di `__init__`/`__setup__` kelas MRO di luar Document/BaseDocument/object."""
+	import inspect
+	import textwrap
+
+	from frappe.model.base_document import BaseDocument
+	from frappe.model.document import Document
+
+	skip = {Document, BaseDocument, object}
+	skip.update(Document.__mro__)
+	names = set()
+	for klass in cls.__mro__:
+		if klass in skip:
+			continue
+		for meth in SELF_ATTR_METHODS:
+			fn = klass.__dict__.get(meth)
+			if fn is None:
+				continue
+			tree = ast.parse(textwrap.dedent(inspect.getsource(fn)))
+			for node in ast.walk(tree):
+				targets = []
+				if isinstance(node, ast.Assign):
+					targets = node.targets
+				elif isinstance(node, (ast.AugAssign, ast.AnnAssign)):
+					targets = [node.target]
+				stack = list(targets)
+				while stack:
+					t = stack.pop()
+					if isinstance(t, (ast.Tuple, ast.List)):
+						stack.extend(t.elts)
+					elif isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) and t.value.id == "self":
+						names.add(t.attr)
+	return sorted(names)
+
+
+def scan_dir(doctypes):
+	"""Isi kunci `dir_*` (lihat docstring modul); import modul controller tanpa koneksi DB."""
+	import importlib
+
+	from frappe.model.document import Document
+	from frappe.utils.nestedset import NestedSet
+
+	base = classify(Document)
+	for dt, entry in doctypes.items():
+		entry["dir_delta"] = {}
+		entry["dir_init_attrs"] = []
+		entry["dir_error"] = None
+		module_name = entry["path"][: -len(".py")].replace("/", ".")
+		classname = re.sub(r"[ -]", "", dt)
+		try:
+			module = importlib.import_module(module_name)
+		except Exception as e:
+			entry["dir_error"] = "import: " + type(e).__name__
+			continue
+		cls = getattr(module, classname, None)
+		if cls is None or not isinstance(cls, type) or not issubclass(cls, Document):
+			entry["dir_error"] = "kelas tidak ditemukan atau bukan subclass Document"
+			continue
+		entry["dir_delta"] = delta(base, classify(cls))
+		entry["dir_init_attrs"] = init_attrs(cls)
+	return {
+		"Document": {
+			"properties": sorted(k for k, v in base.items() if v == "p"),
+			"callables": sorted(k for k, v in base.items() if v == "c"),
+			"unknown": sorted(k for k, v in base.items() if v == "?"),
+		},
+		"NestedSet": {"delta": delta(base, classify(NestedSet)), "init_attrs": init_attrs(NestedSet)},
+	}
+
+
 def main():
 	root = sys.argv[1]
+	doctypes = scan(os.path.join(root, "frappe"))
+	sys.path.insert(0, root)
+	dir_base = scan_dir(doctypes)
 	data = {
 		"upstream": version(root),
 		"generator": "oracle/scripts/gen_core_controllers.py (Python " + platform.python_version() + ")",
-		"doctypes": scan(os.path.join(root, "frappe")),
+		"dir_base": dir_base,
+		"doctypes": doctypes,
 	}
 	json.dump(data, sys.stdout, indent=1, ensure_ascii=False)
 	sys.stdout.write("\n")

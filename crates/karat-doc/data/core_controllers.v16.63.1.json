@@ -1,6 +1,227 @@
 {
  "upstream": "v16.63.1",
  "generator": "oracle/scripts/gen_core_controllers.py (Python 3.14.8)",
+ "dir_base": {
+  "Document": {
+   "properties": [
+    "_Document__onload",
+    "_non_computed_table_fieldnames",
+    "_table_fieldnames",
+    "_weakref",
+    "docstatus",
+    "is_locked",
+    "meta",
+    "parent_doc",
+    "permitted_fieldnames"
+   ],
+   "callables": [
+    "__annotate_func__",
+    "__class__",
+    "__delattr__",
+    "__dir__",
+    "__eq__",
+    "__format__",
+    "__ge__",
+    "__getattribute__",
+    "__getstate__",
+    "__gt__",
+    "__hash__",
+    "__init__",
+    "__init_subclass__",
+    "__json__",
+    "__le__",
+    "__lt__",
+    "__ne__",
+    "__new__",
+    "__reduce__",
+    "__reduce_ex__",
+    "__repr__",
+    "__setattr__",
+    "__sizeof__",
+    "__str__",
+    "__subclasshook__",
+    "_cancel",
+    "_check_transition_permission",
+    "_evaluate_virtual_field_options",
+    "_extract_images_from_text_editor",
+    "_fix_numeric_types",
+    "_fix_rating_value",
+    "_get_link_doctype",
+    "_get_link_names_to_prefetch",
+    "_get_link_values",
+    "_get_link_values_to_fetch",
+    "_get_missing_mandatory_fields",
+    "_get_table_fields",
+    "_handle_hash_conflict",
+    "_handle_permission_failure",
+    "_has_fieldlevel_read_restrictions",
+    "_init_child",
+    "_load_child_table_from_db",
+    "_prefetch_link_values",
+    "_rename",
+    "_restore_masked_fields_from_db",
+    "_sanitize_content",
+    "_save",
+    "_save_passwords",
+    "_set_defaults",
+    "_submit",
+    "_sync_autoname_field",
+    "_validate",
+    "_validate_code_fields",
+    "_validate_constants",
+    "_validate_data_fields",
+    "_validate_length",
+    "_validate_links",
+    "_validate_mandatory",
+    "_validate_non_negative",
+    "_validate_selects",
+    "_validate_update_after_submit",
+    "add_comment",
+    "add_seen",
+    "add_tag",
+    "add_viewed",
+    "append",
+    "apply_fieldlevel_read_permissions",
+    "as_dict",
+    "as_json",
+    "cancel",
+    "cast",
+    "check_docstatus_transition",
+    "check_if_latest",
+    "check_if_locked",
+    "check_no_back_links_exist",
+    "check_permission",
+    "clear_cache",
+    "copy_attachments_from_amended_from",
+    "copy_with_fieldlevel_read_permissions",
+    "db_get",
+    "db_insert",
+    "db_set",
+    "db_update",
+    "db_update_all",
+    "deferred_insert",
+    "delete",
+    "delete_key",
+    "discard",
+    "extend",
+    "get",
+    "get_all_children",
+    "get_assigned_users",
+    "get_db_value",
+    "get_doc_before_save",
+    "get_document_share_key",
+    "get_field_name_by_key_name",
+    "get_formatted",
+    "get_invalid_links",
+    "get_label_from_fieldname",
+    "get_latest",
+    "get_liked_by",
+    "get_onload",
+    "get_parentfield_of_doctype",
+    "get_password",
+    "get_permissions",
+    "get_permlevel_access",
+    "get_signature",
+    "get_table_field_doctype",
+    "get_tags",
+    "get_title",
+    "get_url",
+    "get_valid_columns",
+    "get_valid_dict",
+    "get_value",
+    "get_value_before_save",
+    "getone",
+    "has_permission",
+    "has_permlevel_access_to",
+    "has_value_changed",
+    "hook",
+    "in_format_data",
+    "init_child_tables",
+    "init_from_dict",
+    "init_valid_columns",
+    "insert",
+    "is_child_table_same",
+    "is_dummy_password",
+    "is_new",
+    "is_print_hide",
+    "is_whitelisted",
+    "load_children_from_db",
+    "load_doc_before_save",
+    "load_from_db",
+    "lock",
+    "log_error",
+    "mask_fields",
+    "notify_update",
+    "precision",
+    "queue_action",
+    "raise_no_permission_to",
+    "reload",
+    "remove",
+    "remove_tag",
+    "remove_unpicklable_values",
+    "rename",
+    "reset_computed_child_tables",
+    "reset_seen",
+    "reset_values_if_no_permlevel_access",
+    "round_floats_in",
+    "run_before_save_methods",
+    "run_method",
+    "run_notifications",
+    "run_post_save_methods",
+    "run_trigger",
+    "save",
+    "save_version",
+    "set",
+    "set_docstatus",
+    "set_fetch_from_value",
+    "set_name_in_children",
+    "set_new_name",
+    "set_onload",
+    "set_parent_in_children",
+    "set_title_field",
+    "set_user_and_timestamp",
+    "show_unique_validation_message",
+    "submit",
+    "throw_length_exceeded_error",
+    "unlock",
+    "update",
+    "update_child_table",
+    "update_children",
+    "update_if_missing",
+    "update_modified",
+    "update_single",
+    "validate_amended_from",
+    "validate_from_to_dates",
+    "validate_higher_perm_levels",
+    "validate_set_only_once",
+    "validate_table_has_rows",
+    "validate_update_after_submit",
+    "validate_value",
+    "validate_workflow"
+   ],
+   "unknown": []
+  },
+  "NestedSet": {
+   "delta": {
+    "__setup__": "c",
+    "after_insert": "c",
+    "after_rename": "c",
+    "before_rename": "c",
+    "get_ancestors": "c",
+    "get_children": "c",
+    "get_parent": "c",
+    "get_root_node_count": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "validate_if_child_exists": "c",
+    "validate_ledger": "c",
+    "validate_one_root": "c"
+   },
+   "init_attrs": [
+    "nsm_parent_field"
+   ]
+  }
+ },
  "doctypes": {
   "API Request Log": {
    "module": "Core",
@@ -24,7 +245,12 @@
    "properties": [],
    "fingerprints": {
     "method:clear_old_logs": "88c410c8dfcadbdc"
-   }
+   },
+   "dir_delta": {
+    "clear_old_logs": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "About Us Settings": {
    "module": "Website",
@@ -51,7 +277,12 @@
    "fingerprints": {
     "hook:on_update": "23c1874cd4093250",
     "module:get_args": "552019eade542b46"
-   }
+   },
+   "dir_delta": {
+    "on_update": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "About Us Team Member": {
    "module": "Website",
@@ -73,7 +304,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Access Log": {
    "module": "Core",
@@ -98,7 +332,12 @@
    "fingerprints": {
     "method:clear_old_logs": "7bb303b40d15d0cd",
     "module:make_access_log": "e6148f10d11b12f0"
-   }
+   },
+   "dir_delta": {
+    "clear_old_logs": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Activity Log": {
    "module": "Core",
@@ -133,7 +372,16 @@
     "method:set_status": "30ab0134f8e46c8a",
     "module:add_authentication_log": "792f0cfa10ac89ff",
     "module:on_doctype_update": "766cd6af55ae77be"
-   }
+   },
+   "dir_delta": {
+    "before_insert": "c",
+    "clear_old_logs": "c",
+    "set_ip_address": "c",
+    "set_status": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Address": {
    "module": "Contacts",
@@ -187,7 +435,19 @@
     "module:has_website_permission": "1a470f70f4466cbc",
     "module:render_address": "a6e8f0e858bb8154",
     "module:update_preferred_address": "79f173178d4054f9"
-   }
+   },
+   "dir_delta": {
+    "__setup__": "c",
+    "autoname": "c",
+    "get_display": "c",
+    "has_common_link": "c",
+    "has_link": "c",
+    "link_address": "c",
+    "validate": "c",
+    "validate_preferred_address": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Address Template": {
    "module": "Contacts",
@@ -219,7 +479,15 @@
     "hook:validate": "fe0847e02404dbc9",
     "method:_get_previous_default": "40817270be8681b8",
     "module:get_default_address_template": "cc3f6e2ac86dbe1c"
-   }
+   },
+   "dir_delta": {
+    "_get_previous_default": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Amended Document Naming Settings": {
    "module": "Core",
@@ -241,7 +509,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Assignment Rule": {
    "module": "Automation",
@@ -290,7 +561,27 @@
     "module:get_repeated": "9fbce849bd37a142",
     "module:reopen_closed_assignment": "9f951a3aa6d2db26",
     "module:update_due_date": "1097ba969418be91"
-   }
+   },
+   "dir_delta": {
+    "apply_assign": "c",
+    "apply_unassign": "c",
+    "clear_assignment": "c",
+    "close_assignments": "c",
+    "do_assignment": "c",
+    "get_assignment_days": "c",
+    "get_user": "c",
+    "get_user_based_on_field": "c",
+    "get_user_load_balancing": "c",
+    "get_user_round_robin": "c",
+    "get_weighted_user": "c",
+    "is_rule_not_applicable_today": "c",
+    "safe_eval": "c",
+    "validate": "c",
+    "validate_assignment_days": "c",
+    "validate_document_types": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Assignment Rule Day": {
    "module": "Automation",
@@ -312,7 +603,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Assignment Rule User": {
    "module": "Automation",
@@ -334,7 +628,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Attachment Queue": {
    "module": "Core",
@@ -378,7 +675,17 @@
     "module:unlink_deleted_document": "aed7071910615b07",
     "override:notify_update": "130208331afdfbd8",
     "whitelisted:link_to_document": "e6f19020d8e729fa"
-   }
+   },
+   "dir_delta": {
+    "attach_source_file_to": "c",
+    "clear_old_logs": "c",
+    "link_to_document": "c",
+    "validate": "c",
+    "validate_document_type": "c",
+    "validate_source_file_type": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Audit Trail": {
    "module": "Core",
@@ -415,7 +722,19 @@
     "module:filter_fields_for_gridview": "8186a35771d9761a",
     "module:get_field_label": "3bc9122ae7a2c18c",
     "whitelisted:compare_document": "c510aefc48749f81"
-   }
+   },
+   "dir_delta": {
+    "compare_document": "c",
+    "get_amended_documents": "c",
+    "get_diff_grid": "c",
+    "get_rows_added_removed_grid": "c",
+    "get_rows_updated_grid": "c",
+    "validate": "c",
+    "validate_document": "c",
+    "validate_fields": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Auto Email Report": {
    "module": "Email",
@@ -465,7 +784,25 @@
     "module:send_monthly": "ef805d766a555ffa",
     "module:send_now": "f75556c12180e906",
     "module:update_field_types": "a088379fae223941"
-   }
+   },
+   "dir_delta": {
+    "autoname": "c",
+    "dynamic_date_filters_set": "c",
+    "get_file_name": "c",
+    "get_html_table": "c",
+    "get_report_content": "c",
+    "prepare_dynamic_filters": "c",
+    "send": "c",
+    "sender_email": "p",
+    "set_date_filters": "c",
+    "validate": "c",
+    "validate_emails": "c",
+    "validate_mandatory_fields": "c",
+    "validate_report_count": "c",
+    "validate_report_format": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Auto Repeat": {
    "module": "Automation",
@@ -535,7 +872,40 @@
     "module:update_reference": "c4c41fc5cc67fd7b",
     "whitelisted:fetch_linked_contacts": "c94bdf74ebe312ab",
     "whitelisted:get_auto_repeat_schedule": "62595c0325c80530"
-   }
+   },
+   "dir_delta": {
+    "before_insert": "c",
+    "create_documents": "c",
+    "disable_auto_repeat": "c",
+    "fetch_linked_contacts": "c",
+    "get_auto_repeat_days": "c",
+    "get_auto_repeat_schedule": "c",
+    "get_days": "c",
+    "get_next_schedule_date": "c",
+    "get_offset_for_weekly_frequency": "c",
+    "is_completed": "c",
+    "make_new_document": "c",
+    "make_new_documents": "c",
+    "notify_error_to_user": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "send_notification": "c",
+    "set_auto_repeat_period": "c",
+    "set_dates": "c",
+    "unlink_if_applicable": "c",
+    "update_auto_repeat_id": "c",
+    "update_doc": "c",
+    "update_status": "c",
+    "validate": "c",
+    "validate_auto_repeat_days": "c",
+    "validate_dates": "c",
+    "validate_email_id": "c",
+    "validate_reference_doctype": "c",
+    "validate_reference_permission": "c",
+    "validate_submit_on_creation": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Auto Repeat Day": {
    "module": "Automation",
@@ -557,7 +927,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Auto Repeat User": {
    "module": "Automation",
@@ -579,7 +952,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Automation Action": {
    "module": "Automation",
@@ -601,7 +977,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Automation Event Subscription": {
    "module": "Automation",
@@ -630,7 +1009,12 @@
    "fingerprints": {
     "hook:autoname": "002526bfaec076a6",
     "module:on_doctype_update": "e11975f1babbc840"
-   }
+   },
+   "dir_delta": {
+    "autoname": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Automation Flow": {
    "module": "Automation",
@@ -678,7 +1062,32 @@
     "method:validate_step": "e759f1ddadd44b2d",
     "method:validate_trigger_config": "0b7c4b5fd076c529",
     "method:validate_wait": "4606ea19570782d5"
-   }
+   },
+   "dir_delta": {
+    "get_action_targets": "c",
+    "if_step_at": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "set_next_run": "c",
+    "set_step_key": "c",
+    "validate": "c",
+    "validate_action_aliases": "c",
+    "validate_action_context": "c",
+    "validate_action_params": "c",
+    "validate_actions": "c",
+    "validate_branch": "c",
+    "validate_cron": "c",
+    "validate_document_type": "c",
+    "validate_event_wait": "c",
+    "validate_execution_identity": "c",
+    "validate_field_exists": "c",
+    "validate_ready_to_enable": "c",
+    "validate_step": "c",
+    "validate_trigger_config": "c",
+    "validate_wait": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Automation Run": {
    "module": "Automation",
@@ -707,7 +1116,12 @@
    "fingerprints": {
     "method:clear_old_logs": "cf19b431c98e937c",
     "module:on_doctype_update": "779a83a172615485"
-   }
+   },
+   "dir_delta": {
+    "clear_old_logs": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Automation Run Step": {
    "module": "Automation",
@@ -731,7 +1145,10 @@
     "_DOCTYPE_NAME": "'Automation Run Step'"
    },
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Automation Settings": {
    "module": "Automation",
@@ -753,7 +1170,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Automation Trigger Queue": {
    "module": "Automation",
@@ -784,7 +1204,10 @@
     "module:_waiting_states_sql": "881413d3e0ecb68b",
     "module:ensure_dedup_indexes": "76aa3c77732585fd",
     "module:on_doctype_update": "f61966e4f35129a2"
-   }
+   },
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Block Module": {
    "module": "Core",
@@ -806,7 +1229,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Bulk Update": {
    "module": "Desk",
@@ -834,7 +1260,12 @@
     "module:_bulk_action": "7a5d08f59b9355a3",
     "module:submit_cancel_or_update_docs": "9a4bb4eaf5ec016a",
     "whitelisted:bulk_update": "057f1c24b45f9e53"
-   }
+   },
+   "dir_delta": {
+    "bulk_update": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Calendar View": {
    "module": "Desk",
@@ -856,7 +1287,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Client Script": {
    "module": "Custom",
@@ -884,7 +1318,13 @@
    "fingerprints": {
     "hook:on_trash": "e155ef4f0cb410ac",
     "hook:on_update": "ab7da0a605892466"
-   }
+   },
+   "dir_delta": {
+    "on_trash": "c",
+    "on_update": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Color": {
    "module": "Website",
@@ -906,7 +1346,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Comment": {
    "module": "Core",
@@ -953,7 +1396,17 @@
     "module:on_doctype_update": "1e4fdde1fe0e9a0b",
     "module:update_comment_in_doc": "a6ba7dcb37ac49ee",
     "module:update_comments_in_parent": "40067bb4e2d16f7c"
-   }
+   },
+   "dir_delta": {
+    "after_insert": "c",
+    "notify_change": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "remove_comment_from_cache": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Communication": {
    "module": "Core",
@@ -1032,7 +1485,67 @@
     "module:set_avg_response_time": "d9062845057db67b",
     "module:update_first_response_time": "8536a786061fbdf0",
     "module:update_parent_document_on_communication": "ae7a5b8998ade2d5"
-   }
+   },
+   "dir_delta": {
+    "_get_emails_list": "c",
+    "add_link": "c",
+    "after_insert": "c",
+    "bcc_list": "c",
+    "before_save": "c",
+    "cc_list": "c",
+    "deduplicate_timeline_links": "c",
+    "exclude_emails_list": "c",
+    "filter_disabled_users": "c",
+    "filter_thread_notification_disbled_users": "c",
+    "find": "c",
+    "find_one_by_filters": "c",
+    "get_all_email_addresses": "c",
+    "get_assignees": "c",
+    "get_attach_link": "c",
+    "get_attachments": "c",
+    "get_content": "c",
+    "get_email_with_displayname": "c",
+    "get_inbound_notification": "c",
+    "get_incoming_email_account": "c",
+    "get_links": "c",
+    "get_mail_bcc_with_displayname": "c",
+    "get_mail_cc_with_displayname": "c",
+    "get_mail_recipients_with_displayname": "c",
+    "get_mail_sender_with_displayname": "c",
+    "get_notification_recipient": "c",
+    "get_outgoing_email_account": "c",
+    "get_owner": "c",
+    "get_unsubscribe_message": "c",
+    "is_email_communication": "c",
+    "mail_attachments": "c",
+    "mail_bcc": "c",
+    "mail_cc": "c",
+    "mail_recipients": "c",
+    "mail_sender": "c",
+    "mail_sender_fullname": "c",
+    "mark_email_as_spam": "c",
+    "notify_change": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "onload": "c",
+    "parse_email_for_timeline_links": "c",
+    "remove_link": "c",
+    "send_email": "c",
+    "sender_mailid": "p",
+    "sendmail_input_dict": "c",
+    "set_delivery_status": "c",
+    "set_sender_full_name": "c",
+    "set_signature_in_email_content": "c",
+    "set_standard_user_sender": "c",
+    "set_status": "c",
+    "set_timeline_links": "c",
+    "to_list": "c",
+    "update_db": "c",
+    "validate": "c",
+    "validate_reference": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Communication Link": {
    "module": "Core",
@@ -1058,7 +1571,10 @@
    "properties": [],
    "fingerprints": {
     "module:on_doctype_update": "d1c1de496a358257"
-   }
+   },
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Company History": {
    "module": "Website",
@@ -1080,7 +1596,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Connected App": {
    "module": "Integrations",
@@ -1121,7 +1640,10 @@
     "module:has_token": "33f0bb4528643ba4",
     "whitelisted:get_openid_configuration": "6ff7ef437488e2e0",
     "whitelisted:initiate_web_application_flow": "cf6df01b3b441ad2"
-   }
+   },
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": "import: RuntimeError"
   },
   "Console Log": {
    "module": "Desk",
@@ -1147,7 +1669,12 @@
    "properties": [],
    "fingerprints": {
     "hook:after_delete": "52160d1fde5b9415"
-   }
+   },
+   "dir_delta": {
+    "after_delete": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Contact": {
    "module": "Contacts",
@@ -1202,7 +1729,26 @@
     "module:get_full_name": "d478b162345d34a2",
     "module:invite_user": "7309daf3ea1a45a2",
     "module:update_contact": "10da92fb4b39397e"
-   }
+   },
+   "dir_delta": {
+    "_get_full_name": "c",
+    "_get_linked_primary_contacts": "c",
+    "_lock_linked_documents": "c",
+    "add_email": "c",
+    "add_phone": "c",
+    "autoname": "c",
+    "get_link_for": "c",
+    "get_vcard": "c",
+    "has_common_link": "c",
+    "has_link": "c",
+    "set_primary": "c",
+    "set_primary_email": "c",
+    "set_user": "c",
+    "validate": "c",
+    "validate_primary_contact": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Contact Email": {
    "module": "Contacts",
@@ -1224,7 +1770,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Contact Phone": {
    "module": "Contacts",
@@ -1246,7 +1795,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Contact Us Settings": {
    "module": "Website",
@@ -1272,7 +1824,12 @@
    "properties": [],
    "fingerprints": {
     "hook:on_update": "861168a1286b511f"
-   }
+   },
+   "dir_delta": {
+    "on_update": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Country": {
    "module": "Geo",
@@ -1300,7 +1857,12 @@
     "hook:validate": "dc710c0ac1689aa7",
     "module:get_countries_and_currencies": "18c42b7bf4696f6b",
     "module:import_country_and_currency": "bcc8fa1ac29de7e7"
-   }
+   },
+   "dir_delta": {
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Currency": {
    "module": "Geo",
@@ -1327,7 +1889,12 @@
    "fingerprints": {
     "hook:validate": "6fe98792659b17b6",
     "module:enable_default_currencies": "5d66847b8f0a089f"
-   }
+   },
+   "dir_delta": {
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Custom DocPerm": {
    "module": "Core",
@@ -1355,7 +1922,13 @@
     "hook:on_update": "14cff8639f80be2d",
     "method:get_permission_log_options": "5ea3a0451c055977",
     "module:update_custom_docperm": "10f091e23f2584d6"
-   }
+   },
+   "dir_delta": {
+    "get_permission_log_options": "c",
+    "on_update": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Custom Field": {
    "module": "Custom",
@@ -1400,7 +1973,19 @@
     "module:get_existing_custom_fields": "d3ea670bc62593ca",
     "module:get_fields_label": "bad034f8d0efdb24",
     "module:rename_fieldname": "be92e38cee78b7be"
-   }
+   },
+   "dir_delta": {
+    "autoname": "c",
+    "before_insert": "c",
+    "get_permission_log_options": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "set_fieldname": "c",
+    "validate": "c",
+    "validate_insert_after": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Custom HTML Block": {
    "module": "Desk",
@@ -1428,7 +2013,13 @@
     "hook:validate": "0c9cb1a406e13968",
     "method:validate_private": "0a6613014fba41c1",
     "module:get_custom_blocks_for_user": "16bdead74e7a76c7"
-   }
+   },
+   "dir_delta": {
+    "validate": "c",
+    "validate_private": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Custom Icon": {
    "module": "Core",
@@ -1463,7 +2054,14 @@
     "module:is_single_svg": "b2a52a11a7811e73",
     "module:strip_namespaces": "7df70205b77d6ef1",
     "module:to_symbol": "7bfdb61f041929f4"
-   }
+   },
+   "dir_delta": {
+    "on_trash": "c",
+    "on_update": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Custom Role": {
    "module": "Core",
@@ -1491,7 +2089,13 @@
     "hook:validate": "066233d29cc0bd86",
     "method:get_permission_log_options": "eea226f2e086da9d",
     "module:get_custom_allowed_roles": "5ac0ae74d72d1a03"
-   }
+   },
+   "dir_delta": {
+    "get_permission_log_options": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Custom Sidebar": {
    "module": "Desk",
@@ -1591,7 +2195,26 @@
     "module:without_hidden": "d764a35ad0f357c7",
     "module:without_hidden_sections": "3dcaf6c63b4cd6e1",
     "module:write_layer": "3e56dffe764a4230"
-   }
+   },
+   "dir_delta": {
+    "anchor_the_items": "c",
+    "before_validate": "c",
+    "check_site_layer_stays": "c",
+    "clear_customization_cache": "c",
+    "drop_private_workspaces": "c",
+    "fixed_keys": "c",
+    "fixed_keys_named_by": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "validate": "c",
+    "validate_added_item_types": "c",
+    "validate_item_routes": "c",
+    "validate_one_row_per_item": "c",
+    "validate_target": "c",
+    "validate_unique": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Custom Workspace": {
    "module": "Desk",
@@ -1638,7 +2261,15 @@
     "module:upsert_content_customization": "297daec4af0199e0",
     "module:upsert_property_customization": "cca01cd881f5a3f7",
     "module:upsert_settings_customization": "78ad0f9591c0bdf4"
-   }
+   },
+   "dir_delta": {
+    "before_validate": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Customize Form": {
    "module": "Custom",
@@ -1702,7 +2333,40 @@
     "whitelisted:reset_to_defaults": "4c715f7786571cbe",
     "whitelisted:save_customization": "e21641bed0a1665c",
     "whitelisted:trim_table": "49e27241145d11c2"
-   }
+   },
+   "dir_delta": {
+    "add_custom_field": "c",
+    "allow_fieldtype_change": "c",
+    "allow_property_change": "c",
+    "clear_existing_doc": "c",
+    "clear_removed_items": "c",
+    "create_auto_repeat_custom_field_if_required": "c",
+    "delete_custom_fields": "c",
+    "fetch_to_customize": "c",
+    "get_existing_property_value": "c",
+    "get_name_translation": "c",
+    "load_properties": "c",
+    "make_property_setter": "c",
+    "on_update": "c",
+    "reset_layout": "c",
+    "reset_to_defaults": "c",
+    "save_customization": "c",
+    "set_name_translation": "c",
+    "set_property_setter_for_field_order": "c",
+    "set_property_setters": "c",
+    "set_property_setters_for_actions_and_links": "c",
+    "set_property_setters_for_docfield": "c",
+    "set_property_setters_for_doctype": "c",
+    "trim_table": "c",
+    "update_custom_fields": "c",
+    "update_in_custom_field": "c",
+    "update_order_property_setter": "c",
+    "validate_doctype": "c",
+    "validate_fieldtype_change": "c",
+    "validate_fieldtype_length": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Customize Form Field": {
    "module": "Custom",
@@ -1724,7 +2388,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Dashboard": {
    "module": "Desk",
@@ -1769,7 +2436,16 @@
     "module:get_permitted_charts": "9b7c4f72345a6fa0",
     "module:should_show_insights_dashboards_prompt": "748f895a55cad425",
     "module:submit_insights_dashboards_prompt": "a70e452cd39f9b7a"
-   }
+   },
+   "dir_delta": {
+    "has_insights_version": "c",
+    "on_update": "c",
+    "onload": "c",
+    "validate": "c",
+    "validate_custom_options": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Dashboard Chart": {
    "module": "Desk",
@@ -1816,7 +2492,16 @@
     "module:get_permission_query_conditions": "94f1d08b8e5e5a86",
     "module:get_result": "7daee85f9d43c4d6",
     "module:has_permission": "ea0ccf59466478b7"
-   }
+   },
+   "dir_delta": {
+    "check_document_type": "c",
+    "check_required_field": "c",
+    "on_update": "c",
+    "validate": "c",
+    "validate_custom_options": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Dashboard Chart Field": {
    "module": "Desk",
@@ -1838,7 +2523,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Dashboard Chart Link": {
    "module": "Desk",
@@ -1860,7 +2548,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Dashboard Chart Source": {
    "module": "Desk",
@@ -1892,7 +2583,16 @@
     "method:get_folder_path": "be29327cea7976d8",
     "method:read_config": "fac0b9ce230b2b99",
     "module:get_config": "9eaa6beb26878779"
-   }
+   },
+   "dir_delta": {
+    "delete_folder": "c",
+    "get_folder_path": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "read_config": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Dashboard Settings": {
    "module": "Desk",
@@ -1922,7 +2622,10 @@
     "module:get_permission_query_conditions": "1b77b2c52f0756dc",
     "module:has_permission": "3333e2534bd7873a",
     "module:save_chart_config": "db1bbd1a25d43bdf"
-   }
+   },
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Data Export": {
    "module": "Core",
@@ -1944,7 +2647,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Data Import": {
    "module": "Core",
@@ -2006,7 +2712,26 @@
     "module:start_import": "4dbc1e544da484eb",
     "module:stop_data_import": "e51bcc3bbee38ade",
     "whitelisted:get_preview_from_template": "4a98e4675b971b1b"
-   }
+   },
+   "dir_delta": {
+    "clear_stale_template_warnings": "c",
+    "download_import_log": "c",
+    "export_errored_rows": "c",
+    "export_skipped_rows": "c",
+    "get_importer": "c",
+    "get_preview_from_template": "c",
+    "on_trash": "c",
+    "set_delimiters_flag": "c",
+    "set_payload_count": "c",
+    "start_import": "c",
+    "sync_value_mappings_from_import": "c",
+    "validate": "c",
+    "validate_doctype": "c",
+    "validate_google_sheets_url": "c",
+    "warn_if_no_column_matches": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Data Import Log": {
    "module": "Core",
@@ -2030,7 +2755,10 @@
     "no_feed_on_delete": "True"
    },
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Data Import Skipped Row": {
    "module": "Core",
@@ -2052,7 +2780,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Data Import Value Mapping": {
    "module": "Core",
@@ -2074,7 +2805,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "DefaultValue": {
    "module": "Core",
@@ -2100,7 +2834,10 @@
    "properties": [],
    "fingerprints": {
     "module:on_doctype_update": "6c8945fb08261c3d"
-   }
+   },
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Deleted Document": {
    "module": "Core",
@@ -2128,7 +2865,12 @@
     "method:clear_old_logs": "21636edeb99640a5",
     "module:bulk_restore": "40603408367f09da",
     "module:restore": "ebf1c00f232b3238"
-   }
+   },
+   "dir_delta": {
+    "clear_old_logs": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Desktop Icon": {
    "module": "Desk",
@@ -2181,7 +2923,18 @@
     "module:is_desk_link": "535dbd058a0196ae",
     "module:is_icon_permitted": "2d13e67940bc9f55",
     "module:is_shared_icon": "1e326c39c13ccb1b"
-   }
+   },
+   "dir_delta": {
+    "after_rename": "c",
+    "check_for_restrict_removal": "c",
+    "delete_desktop_icon_file": "c",
+    "export_desktop_icon": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Desktop Layout": {
    "module": "Desk",
@@ -2206,7 +2959,10 @@
    "fingerprints": {
     "module:delete_layout": "b51347e73b84e905",
     "module:save_layout": "648dbdabefdb7bb4"
-   }
+   },
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Desktop Settings": {
    "module": "Desk",
@@ -2237,7 +2993,12 @@
     "module:get_desktop_page": "3a4a5928724d725c",
     "module:is_desktop_icons_page": "852280f0a419e4e6",
     "module:seed_desktop_icons": "bac363bc2dee1887"
-   }
+   },
+   "dir_delta": {
+    "on_update": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Discussion Reply": {
    "module": "Website",
@@ -2268,7 +3029,14 @@
     "hook:after_insert": "90b8c294c6f7872b",
     "hook:on_update": "10f908d3adc95a8d",
     "module:delete_message": "ecce71c69096f046"
-   }
+   },
+   "dir_delta": {
+    "after_delete": "c",
+    "after_insert": "c",
+    "on_update": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Discussion Topic": {
    "module": "Website",
@@ -2293,7 +3061,10 @@
    "fingerprints": {
     "module:save_message": "8279f82d75442805",
     "module:submit_discussion": "4ba3261bc3a67c8d"
-   }
+   },
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "DocField": {
    "module": "Core",
@@ -2319,7 +3090,13 @@
     "method:__repr__": "5fab3b134cf63382",
     "method:get_link_doctype": "50df4e59fd78824b",
     "method:get_select_options": "6b43a36521555123"
-   }
+   },
+   "dir_delta": {
+    "get_link_doctype": "c",
+    "get_select_options": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "DocPerm": {
    "module": "Core",
@@ -2341,7 +3118,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "DocShare": {
    "module": "Core",
@@ -2381,7 +3161,19 @@
     "method:get_doc": "885192433ff03688",
     "method:validate_user": "d7f7241cfc468aea",
     "module:on_doctype_update": "b36bf9322c78aafc"
-   }
+   },
+   "dir_delta": {
+    "after_insert": "c",
+    "cascade_permissions_downwards": "c",
+    "check_is_submittable": "c",
+    "check_share_permission": "c",
+    "get_doc": "c",
+    "on_trash": "c",
+    "validate": "c",
+    "validate_user": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "DocType": {
    "module": "Core",
@@ -2481,7 +3273,58 @@
     "module:validate_permissions_for_doctype": "6de3fb39b735831b",
     "module:validate_series": "92c6a0edbf0b87a8",
     "whitelisted:check_pending_migration": "cb83f60f3ac502c2"
-   }
+   },
+   "dir_delta": {
+    "add_child_table_fields": "c",
+    "add_nestedset_fields": "c",
+    "after_delete": "c",
+    "after_rename": "c",
+    "before_export": "c",
+    "before_insert": "c",
+    "before_reload": "c",
+    "before_rename": "c",
+    "change_modified_of_parent": "c",
+    "check_developer_mode": "c",
+    "check_indexing_for_dashboard_links": "c",
+    "check_pending_migration": "c",
+    "ensure_minimum_max_attachment_limit": "c",
+    "export_doc": "c",
+    "export_types_to_controller": "c",
+    "get_max_idx": "c",
+    "get_permission_log_options": "c",
+    "make_amendable": "c",
+    "make_controller_template": "c",
+    "make_repeatable": "c",
+    "on_update": "c",
+    "patch_old_naming_expressions": "c",
+    "prepare_for_import": "c",
+    "preserve_naming_series_options_in_property_setter": "c",
+    "rename_files_and_folders": "c",
+    "rename_inside_controller": "c",
+    "run_module_method": "c",
+    "scrub_field_names": "c",
+    "set_base_class_for_controller": "c",
+    "set_default_in_list_view": "c",
+    "set_default_translatable": "c",
+    "set_defaults_for_single_and_table": "c",
+    "setup_autoincrement_and_sequence": "c",
+    "setup_fields_to_fetch": "c",
+    "sync_doctype_layouts": "c",
+    "sync_global_search": "c",
+    "update_fields_to_fetch": "c",
+    "validate": "c",
+    "validate_child_table": "c",
+    "validate_decimal_lengths": "c",
+    "validate_document_type": "c",
+    "validate_field_name_conflicts": "c",
+    "validate_name": "c",
+    "validate_nestedset": "c",
+    "validate_virtual_doctype_methods": "c",
+    "validate_website": "c",
+    "warn_on_module_change": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "DocType Action": {
    "module": "Core",
@@ -2503,7 +3346,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "DocType Layout": {
    "module": "Custom",
@@ -2534,7 +3380,15 @@
     "method:add_fields": "c0e837f44ba1ba2b",
     "method:remove_fields": "974bcf09338f7983",
     "whitelisted:sync_fields": "eeb73cd385a917ed"
-   }
+   },
+   "dir_delta": {
+    "add_fields": "c",
+    "remove_fields": "c",
+    "sync_fields": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "DocType Layout Field": {
    "module": "Custom",
@@ -2556,7 +3410,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "DocType Link": {
    "module": "Core",
@@ -2578,7 +3435,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "DocType Settings Map": {
    "module": "Core",
@@ -2620,7 +3480,24 @@
     "method:delete_export_file": "b7ff32f314528fe1",
     "method:export_doc": "44e931d1968e6a70",
     "method:get_export_path": "f64c6cbda3b7e3c1"
-   }
+   },
+   "dir_delta": {
+    "_enforce_single_active": "c",
+    "_guard_standard": "c",
+    "_set_default_module": "c",
+    "_set_sibling_active": "c",
+    "_validate_unique_per_doctype": "c",
+    "autoname": "c",
+    "before_naming": "c",
+    "delete_export_file": "c",
+    "export_doc": "c",
+    "get_export_path": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "DocType Settings Map Item": {
    "module": "Core",
@@ -2642,7 +3519,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "DocType State": {
    "module": "Core",
@@ -2664,7 +3544,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Dock": {
    "module": "Desk",
@@ -2760,7 +3643,24 @@
     "module:shell_exists": "4ccd7a0f424ba7d0",
     "module:stored_row": "8ac7514f06869655",
     "module:unmark_as_standard": "afd9f4440a55c744"
-   }
+   },
+   "dir_delta": {
+    "anchor_the_items": "c",
+    "autoname": "c",
+    "blank_the_mount": "c",
+    "clear_dock_cache": "c",
+    "export_dock": "c",
+    "exported_file_path": "c",
+    "is_exported": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "validate": "c",
+    "validate_added_rows": "c",
+    "validate_app_content": "c",
+    "validate_standard": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Dock Item": {
    "module": "Desk",
@@ -2784,7 +3684,10 @@
     "_DOCTYPE_NAME": "'Dock Item'"
    },
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Doctype To Sync": {
    "module": "Core",
@@ -2808,7 +3711,10 @@
     "_DOCTYPE_NAME": "'Synced Report Doctype Table'"
    },
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Document Follow": {
    "module": "Email",
@@ -2836,7 +3742,10 @@
    "fingerprints": {
     "module:get_permission_query_conditions": "c342858a153b2b34",
     "module:has_permission": "7aeb95253db2a209"
-   }
+   },
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Document Naming Rule": {
    "module": "Core",
@@ -2870,7 +3779,18 @@
     "method:clear_doctype_map": "74adecded3e42ab9",
     "method:validate_duplicate": "0025b4fec8fcd146",
     "method:validate_fields_in_conditions": "80286e97762e4024"
-   }
+   },
+   "dir_delta": {
+    "apply": "c",
+    "clear_doctype_map": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "validate": "c",
+    "validate_duplicate": "c",
+    "validate_fields_in_conditions": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Document Naming Rule Condition": {
    "module": "Core",
@@ -2892,7 +3812,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Document Naming Settings": {
    "module": "Core",
@@ -2941,7 +3864,29 @@
     "whitelisted:update_amendment_rule": "c89fdba9af4513b0",
     "whitelisted:update_series": "243b239ef8f3a60b",
     "whitelisted:update_series_start": "d7908fa706a5f800"
-   }
+   },
+   "dir_delta": {
+    "_evaluate_and_clean_templates": "c",
+    "_fetch_last_doc_if_available": "c",
+    "_get_prefixes": "c",
+    "_get_transactions": "c",
+    "check_duplicate": "c",
+    "create_version_log_for_change": "c",
+    "get_current": "c",
+    "get_options": "c",
+    "get_options_list": "c",
+    "get_transactions_and_prefixes": "c",
+    "preview_series": "c",
+    "set_series_options_in_meta": "c",
+    "update_amendment_rule": "c",
+    "update_naming_series_property_setter": "c",
+    "update_series": "c",
+    "update_series_start": "c",
+    "validate_series_name": "c",
+    "validate_set_series": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Document Share Key": {
    "module": "Core",
@@ -2968,7 +3913,12 @@
    "fingerprints": {
     "hook:before_insert": "fda7180808348554",
     "module:is_expired": "8354b9c5f3131f68"
-   }
+   },
+   "dir_delta": {
+    "before_insert": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Domain": {
    "module": "Core",
@@ -3001,7 +3951,21 @@
     "method:setup_properties": "a62c3154695dc59a",
     "method:setup_roles": "22f0332ed479f3b6",
     "method:setup_sidebar_items": "542eb5f97667c693"
-   }
+   },
+   "dir_delta": {
+    "get_domain_data": "c",
+    "remove_custom_field": "c",
+    "remove_domain": "c",
+    "set_default_portal_role": "c",
+    "set_values": "c",
+    "setup_data": "c",
+    "setup_domain": "c",
+    "setup_properties": "c",
+    "setup_roles": "c",
+    "setup_sidebar_items": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Domain Settings": {
    "module": "Core",
@@ -3031,7 +3995,14 @@
     "method:set_active_domains": "f36370f2dcb9151a",
     "module:get_active_domains": "92beba46f5a7c026",
     "module:get_active_modules": "1205b0158f98755a"
-   }
+   },
+   "dir_delta": {
+    "on_update": "c",
+    "restrict_roles_and_modules": "c",
+    "set_active_domains": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "DuckDB Sync": {
    "module": "Core",
@@ -3073,7 +4044,18 @@
     "module:sync_data_to_duckdb": "ae4f9b7a8407dad0",
     "module:sync_using_extension": "41a473d066088704",
     "module:sync_using_pyarrow": "529c083091c24969"
-   }
+   },
+   "dir_delta": {
+    "before_save": "c",
+    "clear_old_logs": "c",
+    "get_duckdb_conn": "c",
+    "on_cancel": "c",
+    "on_submit": "c",
+    "on_trash": "c",
+    "sync_schema": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "DuckDB Sync Item": {
    "module": "Core",
@@ -3097,7 +4079,10 @@
     "_DOCTYPE_NAME": "'DuckDB Sync Log Item'"
    },
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Dynamic Link": {
    "module": "Core",
@@ -3124,7 +4109,10 @@
    "fingerprints": {
     "module:deduplicate_dynamic_links": "38fef286f0f87877",
     "module:on_doctype_update": "ff540db905680d9c"
-   }
+   },
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Email Account": {
    "module": "Email",
@@ -3229,7 +4217,59 @@
     "module:setup_user_email_inbox": "4844fe9c8e53e7fc",
     "whitelisted:get_domain_values": "40a97e14f4a29c51",
     "whitelisted:validate_frappe_mail_settings": "122d109c06e95b8a"
-   }
+   },
+   "dir_delta": {
+    "_disable_broken_incoming_account": "c",
+    "_frappe_mail_client": "p",
+    "_password": "p",
+    "_smtp_server_instance": "p",
+    "after_delete": "c",
+    "after_rename": "c",
+    "append_email_to_sent_folder": "c",
+    "autoname": "c",
+    "before_save": "c",
+    "build_email_sync_rule": "c",
+    "check_automatic_linking_email_account": "c",
+    "check_email_server_connection": "c",
+    "create_dummy": "c",
+    "default_sender": "p",
+    "find": "c",
+    "find_default_incoming": "c",
+    "find_default_outgoing": "c",
+    "find_from_config": "c",
+    "find_incoming": "c",
+    "find_one_by_filters": "c",
+    "find_outgoing": "c",
+    "from_record": "c",
+    "get_access_token": "c",
+    "get_account_details_from_site_config": "c",
+    "get_domain_values": "c",
+    "get_failed_attempts_count": "c",
+    "get_frappe_mail_client": "c",
+    "get_inbound_mails": "c",
+    "get_incoming_server": "c",
+    "get_oauth_token": "c",
+    "get_smtp_server": "c",
+    "get_unreplied_notification_emails": "c",
+    "handle_bad_emails": "c",
+    "handle_incoming_connect_error": "c",
+    "is_exists_in_db": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "receive": "c",
+    "send_auto_reply": "c",
+    "sendmail_config": "c",
+    "set_failed_attempts_count": "c",
+    "there_must_be_only_one_default": "c",
+    "validate": "c",
+    "validate_dsn": "c",
+    "validate_frappe_mail_settings": "c",
+    "validate_imap_folders_exist": "c",
+    "validate_reply_to_addresses": "c",
+    "validate_smtp_conn": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Email Domain": {
    "module": "Email",
@@ -3261,7 +4301,15 @@
     "method:validate_outgoing_server_conn": "66b9ba88c4b7b8cc",
     "module:get_error_message": "c3a3eefc654862b5",
     "module:handle_error": "147c3d29ded261d6"
-   }
+   },
+   "dir_delta": {
+    "on_update": "c",
+    "validate": "c",
+    "validate_incoming_server_conn": "c",
+    "validate_outgoing_server_conn": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Email Flag Queue": {
    "module": "Email",
@@ -3283,7 +4331,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Email Group": {
    "module": "Email",
@@ -3322,7 +4373,18 @@
     "module:import_from": "3b4a4fc4f9ca7e2f",
     "module:send_welcome_email": "4e11ce78a5f1fc8d",
     "whitelisted:preview_welcome_url": "247840eb403a8584"
-   }
+   },
+   "dir_delta": {
+    "get_total_subscribers": "c",
+    "get_welcome_url": "c",
+    "import_from": "c",
+    "on_trash": "c",
+    "onload": "c",
+    "preview_welcome_url": "c",
+    "update_total_subscribers": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Email Group Member": {
    "module": "Email",
@@ -3351,7 +4413,13 @@
     "hook:after_delete": "1d316be9ae70d29a",
     "hook:after_insert": "97539d5234449798",
     "module:after_doctype_insert": "a9550a967912d5e4"
-   }
+   },
+   "dir_delta": {
+    "after_delete": "c",
+    "after_insert": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Email Queue": {
    "module": "Email",
@@ -3410,7 +4478,31 @@
     "module:retry_sending": "786fbbd1456df25b",
     "module:send_now": "4d36388c9a6b43da",
     "module:toggle_sending": "27121a1bddbba471"
-   }
+   },
+   "dir_delta": {
+    "attachments_list": "p",
+    "can_send_now": "c",
+    "cc": "p",
+    "claim": "c",
+    "clear_old_logs": "c",
+    "find": "c",
+    "find_one_by_filters": "c",
+    "get_duplicate": "c",
+    "get_email_account": "c",
+    "is_to_be_sent": "c",
+    "new": "c",
+    "on_trash": "c",
+    "onload": "c",
+    "prevent_email_queue_delete": "c",
+    "redact_message": "c",
+    "send": "c",
+    "set_recipients": "c",
+    "to": "p",
+    "update_db": "c",
+    "update_status": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Email Queue Recipient": {
    "module": "Email",
@@ -3441,7 +4533,14 @@
     "method:is_mail_to_be_sent": "a979df12efbe97c4",
     "method:update_db": "55cb819676761193",
     "module:on_doctype_update": "c846bee71d46aa17"
-   }
+   },
+   "dir_delta": {
+    "is_mail_sent": "c",
+    "is_mail_to_be_sent": "c",
+    "update_db": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Email Rule": {
    "module": "Email",
@@ -3463,7 +4562,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Email Template": {
    "module": "Email",
@@ -3498,7 +4600,17 @@
     "method:response_": "fe81db4d6cfd7800",
     "module:get_email_template": "c202a0f19e4d57c4",
     "module:get_email_templates": "bf69ef85225335f7"
-   }
+   },
+   "dir_delta": {
+    "get_formatted_email": "c",
+    "get_formatted_response": "c",
+    "get_formatted_subject": "c",
+    "inject_email_account": "c",
+    "response_": "p",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Email Unsubscribe": {
    "module": "Email",
@@ -3526,7 +4638,13 @@
    "fingerprints": {
     "hook:on_update": "3bac95bdd75a6866",
     "hook:validate": "e469dc5d95a6dc83"
-   }
+   },
+   "dir_delta": {
+    "on_update": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Error Log": {
    "module": "Core",
@@ -3557,7 +4675,14 @@
     "method:clear_old_logs": "a634da7d9f835629",
     "module:clear_error_logs": "659c07ff9dfb5eb7",
     "module:get_fingerprint_stats": "9377e04ca750c356"
-   }
+   },
+   "dir_delta": {
+    "clear_old_logs": "c",
+    "onload": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Event": {
    "module": "Desk",
@@ -3607,7 +4732,22 @@
     "module:send_event_digest": "3bba4ef799c96fc5",
     "module:set_status_of_events": "9bc1511cd84730a0",
     "module:update_attending_status": "7814dfe9250deae1"
-   }
+   },
+   "dir_delta": {
+    "add_participant": "c",
+    "add_participants": "c",
+    "before_save": "c",
+    "create_communication": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "remove_event_from_user_settings": "c",
+    "set_participants_email": "c",
+    "sync_communication": "c",
+    "update_communication": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Event Notifications": {
    "module": "Desk",
@@ -3629,7 +4769,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Event Participants": {
    "module": "Desk",
@@ -3651,7 +4794,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "File": {
    "module": "Core",
@@ -3758,7 +4904,69 @@
     "module:has_permission": "ee81587eae797d85",
     "module:on_doctype_update": "2ee88a0b2045440b",
     "whitelisted:optimize_file": "cf39c4fbb6319722"
-   }
+   },
+   "dir_delta": {
+    "_delete_file_on_disk": "c",
+    "add_comment_in_reference_doc": "c",
+    "after_insert": "c",
+    "after_rename": "c",
+    "autoname": "c",
+    "before_insert": "c",
+    "before_validate": "c",
+    "check_content": "c",
+    "check_max_file_size": "c",
+    "create_attachment_copy": "c",
+    "create_attachment_record": "c",
+    "delete_file_data_content": "c",
+    "delete_file_from_filesystem": "c",
+    "enforce_public_file_restrictions": "c",
+    "exists_on_disk": "c",
+    "fetch_attached_to_field": "c",
+    "generate_content_hash": "c",
+    "get_content": "c",
+    "get_extension": "c",
+    "get_full_path": "c",
+    "get_name_based_on_parent_folder": "c",
+    "get_site_url_prefix": "c",
+    "get_successors": "c",
+    "handle_is_private_changed": "c",
+    "is_downloadable": "c",
+    "is_remote_file": "p",
+    "make_thumbnail": "c",
+    "normalize_file_url": "c",
+    "on_rollback": "c",
+    "on_trash": "c",
+    "optimize_file": "c",
+    "save_file": "c",
+    "save_file_on_filesystem": "c",
+    "set_file_name": "c",
+    "set_file_type": "c",
+    "set_folder_name": "c",
+    "set_is_private": "c",
+    "unique_url": "p",
+    "unzip": "c",
+    "validate": "c",
+    "validate_attachment_change": "c",
+    "validate_attachment_limit": "c",
+    "validate_attachment_references": "c",
+    "validate_duplicate_entry": "c",
+    "validate_empty_folder": "c",
+    "validate_file_extension": "c",
+    "validate_file_on_disk": "c",
+    "validate_file_path": "c",
+    "validate_file_url": "c",
+    "validate_file_url_matches_record": "c",
+    "validate_private_file_access": "c",
+    "validate_protected_file": "c",
+    "validate_remote_file": "c",
+    "write_file": "c",
+    "zip_files": "c"
+   },
+   "dir_init_attrs": [
+    "content",
+    "decode"
+   ],
+   "dir_error": null
   },
   "Flow Agent": {
    "module": "Flow",
@@ -3818,7 +5026,39 @@
     "method:visible_skills": "2bdb1c0a8ea90c03",
     "module:_escape": "91702eed5321c0e3",
     "module:_one_line": "ede2bd1d05abac16"
-   }
+   },
+   "dir_delta": {
+    "_enabled_tool_docs": "c",
+    "_ensure_knowledge_search_tool": "c",
+    "_ensure_skill_tool": "c",
+    "_ensure_subagent_tool": "c",
+    "_skills": "c",
+    "_validate_max_iterations": "c",
+    "_validate_skills": "c",
+    "_validate_sub_agents": "c",
+    "_validate_token_budget": "c",
+    "after_rename": "c",
+    "before_insert": "c",
+    "before_rename": "c",
+    "client_tool_config": "c",
+    "client_tools": "c",
+    "extension_tools": "c",
+    "has_tool": "c",
+    "invocable_skills": "c",
+    "new_session": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "render_instructions": "c",
+    "run": "c",
+    "server_tools": "c",
+    "session_tool_config": "c",
+    "skill_index": "c",
+    "subagent_configs": "c",
+    "validate": "c",
+    "visible_skills": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Flow Agent Knowledge Base": {
    "module": "Flow",
@@ -3840,7 +5080,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Flow Agent Memory": {
    "module": "Flow",
@@ -3870,7 +5113,14 @@
     "hook:on_trash": "04d5dbdab4854146",
     "hook:on_update": "fc6a77745c3eb54d",
     "hook:validate": "662e24f28d78e993"
-   }
+   },
+   "dir_delta": {
+    "on_trash": "c",
+    "on_update": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Flow Agent Skill": {
    "module": "Flow",
@@ -3892,7 +5142,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Flow Agent Sub Agent": {
    "module": "Flow",
@@ -3914,7 +5167,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Flow Agent Tool": {
    "module": "Flow",
@@ -3936,7 +5192,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Flow Knowledge Base": {
    "module": "Flow",
@@ -3968,7 +5227,15 @@
     "hook:before_rename": "31d45dff96157b5c",
     "hook:on_trash": "dcca94ed4ab00206",
     "hook:validate": "0ce4b34c044b452c"
-   }
+   },
+   "dir_delta": {
+    "after_rename": "c",
+    "before_rename": "c",
+    "on_trash": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Flow Knowledge Chunk": {
    "module": "Flow",
@@ -3990,7 +5257,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Flow Knowledge Settings": {
    "module": "Flow",
@@ -4023,7 +5293,16 @@
     "method:_validate_chunking": "85c6b726bb97d7c9",
     "module:embeddings_configured": "d45498ee65845d82",
     "module:require_embedding_model": "64b05ecd85a687b6"
-   }
+   },
+   "dir_delta": {
+    "_guard_model_change": "c",
+    "_sync_embedding_dimension": "c",
+    "_validate_chunking": "c",
+    "on_update": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Flow Knowledge Source": {
    "module": "Flow",
@@ -4061,7 +5340,18 @@
     "method:_validate_chunking": "2819f98dcb4660ef",
     "whitelisted:reconcile": "598a5d56027e7ff0",
     "whitelisted:resync": "92a19f0bc2ec5847"
-   }
+   },
+   "dir_delta": {
+    "_validate_chunking": "c",
+    "after_insert": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "reconcile": "c",
+    "resync": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Flow Model": {
    "module": "Flow",
@@ -4109,7 +5399,25 @@
     "module:_live_models": "cab27eab67dd63f9",
     "module:get_provider_models": "77383d3e32a70c6e",
     "whitelisted:test_connection": "c75d468e276b132e"
-   }
+   },
+   "dir_delta": {
+    "_apply_provider": "c",
+    "_normalize": "c",
+    "_resolve_context_window": "c",
+    "_validate_base_url": "c",
+    "_validate_extra_params": "c",
+    "_validate_model_id": "c",
+    "_validate_provider_known": "c",
+    "after_insert": "c",
+    "before_rename": "c",
+    "model_params": "c",
+    "on_change": "c",
+    "on_trash": "c",
+    "test_connection": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Flow Provider": {
    "module": "Flow",
@@ -4144,7 +5452,18 @@
     "method:_normalize": "549c99e9963a4c7b",
     "method:_validate_base_url": "24d2f9b12e157fa9",
     "method:_validate_provider_known": "d51bc97bf19a98fa"
-   }
+   },
+   "dir_delta": {
+    "_normalize": "c",
+    "_validate_base_url": "c",
+    "_validate_provider_known": "c",
+    "autoname": "c",
+    "on_change": "c",
+    "on_trash": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Flow Run": {
    "module": "Flow",
@@ -4176,7 +5495,16 @@
     "method:_validate_status_invariants": "26e2e91f29a7d584",
     "method:mark_failed": "d7084484b22eedfd",
     "module:_json_has_items": "aead384e1071133d"
-   }
+   },
+   "dir_delta": {
+    "_validate_json_fields": "c",
+    "_validate_status_invariants": "c",
+    "mark_failed": "c",
+    "on_trash": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Flow Session": {
    "module": "Flow",
@@ -4240,7 +5568,38 @@
     "module:_row_to_message": "39e3905adc715f9c",
     "module:on_share_removed": "19a9357a16317832",
     "module:recheck_live_access": "47110cffadbf6d6e"
-   }
+   },
+   "dir_delta": {
+    "_active_run": "c",
+    "_assert_can_run": "c",
+    "_lock": "c",
+    "_paused_run": "c",
+    "_send_model": "c",
+    "_validate_agent_unchanged": "c",
+    "_validate_model_enabled": "c",
+    "abort": "c",
+    "before_insert": "c",
+    "cancel_pending": "c",
+    "chat": "c",
+    "clear_old_logs": "c",
+    "compact": "c",
+    "entries": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "resume": "c",
+    "rewind": "c",
+    "server_config": "c",
+    "set_approval_mode": "c",
+    "set_model": "c",
+    "set_title": "c",
+    "sync": "c",
+    "system_prompt": "c",
+    "transcript": "c",
+    "validate": "c",
+    "validate_share": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Flow Session Attachment": {
    "module": "Flow",
@@ -4292,7 +5651,10 @@
     "module:release_sent_files": "c1fb77552d0d0f31",
     "module:stage_attachment": "8395c85795920511",
     "module:staged_attachment": "30c0796ba69edfa7"
-   }
+   },
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Flow Session Message": {
    "module": "Flow",
@@ -4314,7 +5676,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Flow Settings": {
    "module": "Flow",
@@ -4340,7 +5705,12 @@
    "properties": [],
    "fingerprints": {
     "hook:validate": "45d275ed04dca163"
-   }
+   },
+   "dir_delta": {
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Flow Skill": {
    "module": "Flow",
@@ -4382,7 +5752,18 @@
     "module:skill_command": "5f439d6c3de50b05",
     "module:skill_file": "faca0456560d4d3f",
     "module:sync_skills": "5503230a17284331"
-   }
+   },
+   "dir_delta": {
+    "_validate_command": "c",
+    "_validate_description": "c",
+    "_validate_global_limit": "c",
+    "before_insert": "c",
+    "before_rename": "c",
+    "on_trash": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Flow Tool": {
    "module": "Flow",
@@ -4423,7 +5804,22 @@
     "method:to_tool": "339848c6733bdcde",
     "module:sync_server_tools": "438a624f31587910",
     "module:unavailable_tools": "ab1b2085b975628a"
-   }
+   },
+   "dir_delta": {
+    "_normalize": "c",
+    "_validate_code": "c",
+    "_validate_reserved_name": "c",
+    "_validate_slug": "c",
+    "_validate_type_fields": "c",
+    "_warn_if_server_scripts_disabled": "c",
+    "before_rename": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "to_tool": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Flow Trigger": {
    "module": "Flow",
@@ -4462,7 +5858,21 @@
     "method:_validate_event_fields": "b2d9211be71d1277",
     "method:_validate_run_as": "9a052143f964eaba",
     "method:_validate_template": "1fa0451851caa39a"
-   }
+   },
+   "dir_delta": {
+    "_validate_condition": "c",
+    "_validate_cron": "c",
+    "_validate_event_fields": "c",
+    "_validate_run_as": "c",
+    "_validate_template": "c",
+    "before_insert": "c",
+    "before_rename": "c",
+    "on_change": "c",
+    "on_trash": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Form Tour": {
    "module": "Desk",
@@ -4495,7 +5905,14 @@
     "module:get_onboarding_ui_tours": "f2b8df1149799402",
     "module:reset_tour": "8792731fbca25074",
     "module:update_user_status": "479aa3fc3a514a08"
-   }
+   },
+   "dir_delta": {
+    "before_save": "c",
+    "on_trash": "c",
+    "on_update": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Form Tour Step": {
    "module": "Desk",
@@ -4517,7 +5934,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Gender": {
    "module": "Contacts",
@@ -4539,7 +5959,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Geolocation Settings": {
    "module": "Integrations",
@@ -4563,7 +5986,10 @@
    "properties": [],
    "fingerprints": {
     "module:autocomplete": "f2a01a457d0ccdbf"
-   }
+   },
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Global Search DocType": {
    "module": "Desk",
@@ -4585,7 +6011,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Global Search Settings": {
    "module": "Desk",
@@ -4620,7 +6049,12 @@
     "module:show_message": "317ccb94cfd89781",
     "module:update_global_search_doctypes": "5990b81922e5f649",
     "module:update_global_search_fields": "422d1afe4f88f176"
-   }
+   },
+   "dir_delta": {
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Google Calendar": {
    "module": "Integrations",
@@ -4669,7 +6103,13 @@
     "module:update_event_in_calendar": "41abf2ed6d2be4f7",
     "module:update_event_in_google_calendar": "eda85568c918fd1c",
     "module:update_participants_in_event": "c4319f908080b19c"
-   }
+   },
+   "dir_delta": {
+    "get_access_token": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Google Contacts": {
    "module": "Integrations",
@@ -4703,7 +6143,13 @@
     "module:sync": "757fa144b9713eca",
     "module:sync_contacts_from_google_contacts": "deed98d312720c7f",
     "module:update_contacts_to_google_contacts": "940f1660aee21230"
-   }
+   },
+   "dir_delta": {
+    "get_access_token": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Google Settings": {
    "module": "Integrations",
@@ -4727,7 +6173,10 @@
    "properties": [],
    "fingerprints": {
     "module:get_file_picker_settings": "b20b938d78fbb8bf"
-   }
+   },
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Has Domain": {
    "module": "Core",
@@ -4749,7 +6198,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Has Role": {
    "module": "Core",
@@ -4775,7 +6227,12 @@
    "properties": [],
    "fingerprints": {
     "hook:before_insert": "243836382ac8e04a"
-   }
+   },
+   "dir_delta": {
+    "before_insert": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Help Article": {
    "module": "Website",
@@ -4815,7 +6272,35 @@
     "module:get_level_class": "e58e3c48dab24ee4",
     "module:get_list_context": "d3e90ca54f959d29",
     "module:get_sidebar_items": "0986f49f19ebf283"
-   }
+   },
+   "dir_delta": {
+    "allow_website_search_indexing": "c",
+    "autoname": "c",
+    "get_condition_field": "c",
+    "get_context": "c",
+    "get_page_info": "c",
+    "get_parents": "c",
+    "get_title_field": "c",
+    "get_website_properties": "c",
+    "is_website_published": "c",
+    "make_route": "c",
+    "on_change": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "onload": "c",
+    "remove_old_route_from_index": "c",
+    "scrub": "c",
+    "scrubbed_title": "c",
+    "send_indexing_request": "c",
+    "set_route": "c",
+    "update_category": "c",
+    "update_website_search_index": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [
+    "route"
+   ],
+   "dir_error": null
   },
   "Help Category": {
    "module": "Website",
@@ -4849,7 +6334,34 @@
     "hook:validate": "98a11c856b6777e1",
     "method:clear_cache": "c28ca0df8e3feba0",
     "method:set_route": "d9421707f10262ad"
-   }
+   },
+   "dir_delta": {
+    "allow_website_search_indexing": "c",
+    "autoname": "c",
+    "before_insert": "c",
+    "get_condition_field": "c",
+    "get_page_info": "c",
+    "get_parents": "c",
+    "get_title_field": "c",
+    "get_website_properties": "c",
+    "is_website_published": "c",
+    "make_route": "c",
+    "on_change": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "onload": "c",
+    "remove_old_route_from_index": "c",
+    "scrub": "c",
+    "scrubbed_title": "c",
+    "send_indexing_request": "c",
+    "set_route": "c",
+    "update_website_search_index": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [
+    "route"
+   ],
+   "dir_error": null
   },
   "IMAP Folder": {
    "module": "Email",
@@ -4871,7 +6383,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Installed Application": {
    "module": "Core",
@@ -4893,7 +6408,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Installed Applications": {
    "module": "Core",
@@ -4928,7 +6446,14 @@
     "module:has_company": "91ee483625ec9cc7",
     "module:has_non_admin_user": "57c23a38cee6819c",
     "module:update_installed_apps_order": "5983201cd4377bb9"
-   }
+   },
+   "dir_delta": {
+    "get_app_wise_setup_details": "c",
+    "reload_doc_if_required": "c",
+    "update_versions": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Integration Request": {
    "module": "Integrations",
@@ -4958,7 +6483,16 @@
     "method:handle_failure": "f05e873da753b3a7",
     "method:handle_success": "5d2f4fa0cb17de60",
     "method:update_status": "37c96408fba4aa48"
-   }
+   },
+   "dir_delta": {
+    "autoname": "c",
+    "clear_old_logs": "c",
+    "handle_failure": "c",
+    "handle_success": "c",
+    "update_status": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Kanban Board": {
    "module": "Desk",
@@ -5041,7 +6575,28 @@
     "module:update_order": "b0e418b13790539d",
     "module:update_order_for_single_card": "75d8c27f769cdf2f",
     "module:validate_kanban_group_by": "25d71513c42fd128"
-   }
+   },
+   "dir_delta": {
+    "_seed_field_table": "c",
+    "_was_standard": "c",
+    "before_insert": "c",
+    "before_rename": "c",
+    "export_board": "c",
+    "get_export_path": "c",
+    "on_change": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "remove_export": "c",
+    "seed_card_fields": "c",
+    "seed_group_by_fields": "c",
+    "seed_preview_fields": "c",
+    "seed_title_and_image_fields": "c",
+    "validate": "c",
+    "validate_column_name": "c",
+    "validate_standard": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Kanban Board Column": {
    "module": "Desk",
@@ -5063,7 +6618,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Kanban Board Field": {
    "module": "Desk",
@@ -5085,7 +6643,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Kanban Board Group Field": {
    "module": "Desk",
@@ -5107,7 +6668,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "LDAP Group Mapping": {
    "module": "Integrations",
@@ -5129,7 +6693,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "LDAP Settings": {
    "module": "Integrations",
@@ -5167,7 +6734,22 @@
     "method:update_user_fields": "c12a0c226b69f351",
     "module:login": "926a082ff2088d33",
     "module:reset_password": "2ef4092b5b7bc9e8"
-   }
+   },
+   "dir_delta": {
+    "authenticate": "c",
+    "connect_to_ldap": "c",
+    "convert_ldap_entry_to_dict": "c",
+    "create_or_update_user": "c",
+    "fetch_ldap_groups": "c",
+    "get_ldap_attributes": "c",
+    "get_ldap_client_settings": "c",
+    "reset_password": "c",
+    "sync_roles": "c",
+    "update_user_fields": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Language": {
    "module": "Core",
@@ -5200,7 +6782,15 @@
     "method:update_user_defaults": "902e68d59c53af79",
     "module:sync_languages": "457941852e8a58fe",
     "module:validate_with_regex": "316857095be49010"
-   }
+   },
+   "dir_delta": {
+    "before_rename": "c",
+    "on_update": "c",
+    "update_user_defaults": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Letter Head": {
    "module": "Printing",
@@ -5236,7 +6826,19 @@
     "method:set_image": "747e37f9341ef151",
     "method:set_image_as_html": "7d7a7a3398817b4f",
     "method:validate_disabled_and_default": "7e0035d3ee4bc1ce"
-   }
+   },
+   "dir_delta": {
+    "before_insert": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "set_as_default": "c",
+    "set_image": "c",
+    "set_image_as_html": "c",
+    "validate": "c",
+    "validate_disabled_and_default": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "List Filter": {
    "module": "Desk",
@@ -5288,7 +6890,21 @@
     "module:delete_list_layout": "892fe789e34aac7e",
     "module:update_list_filter": "b11a0b0394028569",
     "module:update_list_layout": "85a281a771d5391a"
-   }
+   },
+   "dir_delta": {
+    "_was_standard": "c",
+    "autoname": "c",
+    "before_insert": "c",
+    "before_save": "c",
+    "export_layout": "c",
+    "get_export_path": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "validate": "c",
+    "validate_standard": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "List View Settings": {
    "module": "Desk",
@@ -5315,7 +6931,10 @@
     "module:save_listview_settings": "749f318641d9e49a",
     "module:set_in_list_view_property": "fd153418964e41a1",
     "module:set_listview_fields": "12016beec62d13b7"
-   }
+   },
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Log Setting User": {
    "module": "Core",
@@ -5337,7 +6956,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Log Settings": {
    "module": "Core",
@@ -5373,7 +6995,17 @@
     "module:get_log_doctypes": "b531417c8b62868c",
     "module:has_unseen_error_log": "08ff82046d9fe549",
     "module:run_log_clean_up": "9e9d4f22d0a50d9d"
-   }
+   },
+   "dir_delta": {
+    "_deduplicate_entries": "c",
+    "add_default_logtypes": "c",
+    "clear_logs": "c",
+    "register_doctype": "c",
+    "remove_unsupported_doctypes": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Logs To Clear": {
    "module": "Core",
@@ -5395,7 +7027,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "MCP Access Role": {
    "module": "Core",
@@ -5419,7 +7054,10 @@
     "_DOCTYPE_NAME": "'MCP Access Role'"
    },
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Milestone": {
    "module": "Automation",
@@ -5445,7 +7083,10 @@
    "properties": [],
    "fingerprints": {
     "module:on_doctype_update": "b54806b2dfd3cfbe"
-   }
+   },
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Milestone Tracker": {
    "module": "Automation",
@@ -5476,7 +7117,14 @@
     "method:apply": "ca728b136420c4ae",
     "module:evaluate_milestone": "25859c45b8915a1b",
     "module:get_milestone_trackers": "72bb84b8b6d706a0"
-   }
+   },
+   "dir_delta": {
+    "apply": "c",
+    "on_trash": "c",
+    "on_update": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Module Def": {
    "module": "Core",
@@ -5515,7 +7163,20 @@
     "method:delete_module_from_file": "ba8ba9b855c31544",
     "method:validate_placement": "ba2710ea248be749",
     "module:get_installed_apps": "712d5eda59d07703"
-   }
+   },
+   "dir_delta": {
+    "add_to_modules_txt": "c",
+    "after_insert": "c",
+    "before_rename": "c",
+    "create_modules_folder": "c",
+    "delete_module_from_file": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "validate": "c",
+    "validate_placement": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Module Onboarding": {
    "module": "Desk",
@@ -5556,7 +7217,20 @@
     "module:get_permitted_onboardings": "56cebf0b1ecc9ff5",
     "module:update_completion": "10687ccf9e49c390",
     "whitelisted:reset_progress": "8a134251e3d788dc"
-   }
+   },
+   "dir_delta": {
+    "before_export": "c",
+    "check_completion": "c",
+    "get_allowed_roles": "c",
+    "get_steps": "c",
+    "mark_as_completed": "c",
+    "on_update": "c",
+    "required_steps_done": "c",
+    "reset_onboarding": "c",
+    "reset_progress": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Module Profile": {
    "module": "Core",
@@ -5586,7 +7260,15 @@
     "hook:onload": "bd60b7126b8e6688",
     "method:get_permission_log_options": "c23f6cd309a29267",
     "method:update_all_users": "d581ef296e6d9c5b"
-   }
+   },
+   "dir_delta": {
+    "get_permission_log_options": "c",
+    "on_update": "c",
+    "onload": "c",
+    "update_all_users": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Navbar Item": {
    "module": "Core",
@@ -5608,7 +7290,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Navbar Settings": {
    "module": "Core",
@@ -5635,7 +7320,10 @@
     "module:get_navbar_settings": "e387ba9e7b561208",
     "module:sync_standard_items": "e6539d0c2bf2cdcb",
     "module:sync_table": "6b8869ef3ccc2ebe"
-   }
+   },
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Network Printer Settings": {
    "module": "Printing",
@@ -5662,7 +7350,12 @@
    "fingerprints": {
     "module:get_network_printer_settings": "e701e8befe65dafb",
     "whitelisted:get_printers_list": "0098f1cd8c458b92"
-   }
+   },
+   "dir_delta": {
+    "get_printers_list": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Note": {
    "module": "Desk",
@@ -5700,7 +7393,14 @@
     "module:has_permission": "47e882dbe57371a3",
     "module:mark_as_seen": "b3490ad40c69cb11",
     "module:reset_notes": "925a3ff9d24adba5"
-   }
+   },
+   "dir_delta": {
+    "before_print": "c",
+    "mark_seen_by": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Note Seen By": {
    "module": "Desk",
@@ -5722,7 +7422,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Notification": {
    "module": "Email",
@@ -5807,7 +7510,43 @@
     "whitelisted:preview_meets_condition": "367c597b438467e4",
     "whitelisted:preview_message": "9d89298b3d15f248",
     "whitelisted:preview_subject": "69ea5efd8bb6a548"
-   }
+   },
+   "dir_delta": {
+    "autoname": "c",
+    "before_save": "c",
+    "create_system_notification": "c",
+    "delete_notification_folder": "c",
+    "get_attachment": "c",
+    "get_documents_for_this_moment": "c",
+    "get_documents_for_today": "c",
+    "get_email_template_content": "c",
+    "get_list_of_recipients": "c",
+    "get_mobile_no": "c",
+    "get_print": "c",
+    "get_receiver_list": "c",
+    "get_template": "c",
+    "load_standard_properties": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "onload": "c",
+    "preview_meets_condition": "c",
+    "preview_message": "c",
+    "preview_subject": "c",
+    "queue_send": "c",
+    "remove_invalid_condition": "c",
+    "send": "c",
+    "send_a_slack_msg": "c",
+    "send_an_email": "c",
+    "send_notification_by_channel": "c",
+    "send_sms": "c",
+    "validate": "c",
+    "validate_condition": "c",
+    "validate_filters": "c",
+    "validate_forbidden_document_types": "c",
+    "validate_standard": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Notification Log": {
    "module": "Desk",
@@ -5859,7 +7598,14 @@
     "module:send_notification_email": "9237edd6ed65495f",
     "module:set_notifications_as_unseen": "1947e6d0b4d55f2c",
     "module:trigger_indicator_hide": "71a24951f6b618ae"
-   }
+   },
+   "dir_delta": {
+    "after_insert": "c",
+    "before_insert": "c",
+    "clear_old_logs": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Notification Recipient": {
    "module": "Email",
@@ -5881,7 +7627,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Notification Settings": {
    "module": "Desk",
@@ -5922,7 +7671,12 @@
     "module:is_notifications_enabled": "6287ce6981625224",
     "module:set_seen_value": "973943969bbaabe2",
     "module:toggle_notifications": "25d7939add7f67bf"
-   }
+   },
+   "dir_delta": {
+    "on_update": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Notification Subscribed Document": {
    "module": "Desk",
@@ -5944,7 +7698,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Notification Type": {
    "module": "Desk",
@@ -5974,7 +7731,12 @@
     "module:get_notification_types": "7611177fc59d497e",
     "module:install_notification_types": "701a0aa66c3de1d7",
     "module:seed_type_into_settings": "bd2644e03b023bde"
-   }
+   },
+   "dir_delta": {
+    "on_trash": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Notification Type Preference": {
    "module": "Desk",
@@ -5998,7 +7760,10 @@
     "_DOCTYPE_NAME": "'Notification Type Preference'"
    },
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Number Card": {
    "module": "Desk",
@@ -6040,7 +7805,14 @@
     "module:get_permission_query_conditions": "9a80f07bb94954bf",
     "module:get_result": "8ea9804ec8771888",
     "module:has_permission": "7a0d2a2e88211bb4"
-   }
+   },
+   "dir_delta": {
+    "autoname": "c",
+    "on_update": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Number Card Link": {
    "module": "Desk",
@@ -6062,7 +7834,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "OAuth Authorization Code": {
    "module": "Integrations",
@@ -6084,7 +7859,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "OAuth Bearer Token": {
    "module": "Integrations",
@@ -6111,7 +7889,13 @@
    "fingerprints": {
     "hook:validate": "613c64920dfb50b6",
     "method:clear_old_logs": "e3b5a212538025a5"
-   }
+   },
+   "dir_delta": {
+    "clear_old_logs": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "OAuth Client": {
    "module": "Integrations",
@@ -6142,7 +7926,17 @@
     "method:is_public_client": "6474ac54f7de9200",
     "method:user_has_allowed_role": "e0cc0fe50ed4faa2",
     "method:validate_grant_and_response": "746294af458df392"
-   }
+   },
+   "dir_delta": {
+    "add_default_role": "c",
+    "client_id_issued_at": "c",
+    "is_public_client": "c",
+    "user_has_allowed_role": "c",
+    "validate": "c",
+    "validate_grant_and_response": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "OAuth Client Role": {
    "module": "Integrations",
@@ -6164,7 +7958,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "OAuth Provider Settings": {
    "module": "Integrations",
@@ -6186,7 +7983,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "OAuth Scope": {
    "module": "Integrations",
@@ -6208,7 +8008,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "OAuth Settings": {
    "module": "Integrations",
@@ -6230,7 +8033,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Onboarding Permission": {
    "module": "Desk",
@@ -6252,7 +8058,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Onboarding Step": {
    "module": "Desk",
@@ -6284,7 +8093,17 @@
     "module:can_import": "4977ad41f7f38934",
     "module:get_onboarding_steps": "f7b8274d3ac817d5",
     "module:get_step_details": "03ed5643e1e2151d"
-   }
+   },
+   "dir_delta": {
+    "before_export": "c",
+    "get_record_filters": "c",
+    "is_done": "c",
+    "is_onboarding_done": "c",
+    "is_work_done": "c",
+    "throw_if_unfinished": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Onboarding Step Map": {
    "module": "Desk",
@@ -6306,7 +8125,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Package": {
    "module": "Core",
@@ -6333,7 +8155,12 @@
    "fingerprints": {
     "hook:validate": "e6b0965c3b2d41da",
     "module:get_license_text": "1797b6d8d372cb72"
-   }
+   },
+   "dir_delta": {
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Package Import": {
    "module": "Core",
@@ -6360,7 +8187,13 @@
    "fingerprints": {
     "hook:validate": "c8cab3abe17ea66e",
     "method:import_package": "b472d5b4a72efd7b"
-   }
+   },
+   "dir_delta": {
+    "import_package": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Package Release": {
    "module": "Core",
@@ -6393,7 +8226,18 @@
     "method:export_package_files": "2e3699e7a762f28d",
     "method:make_tarfile": "e3a79ef9af676a79",
     "method:set_version": "b919f903b8ed603f"
-   }
+   },
+   "dir_delta": {
+    "autoname": "c",
+    "export_files": "c",
+    "export_modules": "c",
+    "export_package_files": "c",
+    "make_tarfile": "c",
+    "set_version": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Page": {
    "module": "Core",
@@ -6440,7 +8284,24 @@
     "module:as_js_string": "ad6e72b5886f2586",
     "module:delete_custom_role": "e1e9fe1ba9451626",
     "override:as_dict": "3c81114186c9e08c"
-   }
+   },
+   "dir_delta": {
+    "autoname": "c",
+    "delete_folder_with_contents": "c",
+    "get_folder_path": "c",
+    "get_island_name": "c",
+    "get_permission_log_options": "c",
+    "is_permitted": "c",
+    "load_assets": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "validate": "c",
+    "validate_island": "c",
+    "validate_shell": "c",
+    "write_island_boilerplate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Patch Log": {
    "module": "Core",
@@ -6464,7 +8325,10 @@
    "properties": [],
    "fingerprints": {
     "module:before_migrate": "ab12fd8f83e7249f"
-   }
+   },
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Permission Inspector": {
    "module": "Core",
@@ -6502,7 +8366,16 @@
     "method:get_stats": "8ae9b637f8ac5068",
     "override:load_from_db": "8710235b1513b1b8",
     "whitelisted:debug": "0c7e6cbdb2851827"
-   }
+   },
+   "dir_delta": {
+    "debug": "c",
+    "get_count": "c",
+    "get_list": "c",
+    "get_stats": "c",
+    "onload": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Permission Log": {
    "module": "Core",
@@ -6533,7 +8406,12 @@
     "module:get_filtered_changes": "222dda3606c7af8e",
     "module:insert_perm_log": "b35855141834d1d0",
     "module:make_perm_log": "425057db57ce72fc"
-   }
+   },
+   "dir_delta": {
+    "changed_at": "p"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Permission Type": {
    "module": "Core",
@@ -6575,7 +8453,23 @@
     "method:get_folder_path": "83bcb0185fc4a290",
     "method:should_export": "94ebbffdde7ac773",
     "module:get_doctype_ptype_map": "c69380c9779b96b4"
-   }
+   },
+   "dir_delta": {
+    "autoname": "c",
+    "before_export": "c",
+    "before_insert": "c",
+    "can_write": "c",
+    "create_custom_field": "c",
+    "custom_field_exists": "c",
+    "delete_custom_field": "c",
+    "get_folder_path": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "should_export": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Personal Data Deletion Request": {
    "module": "Website",
@@ -6632,7 +8526,37 @@
     "module:remove_unverified_record": "a17577a3afeb7a43",
     "whitelisted:put_on_hold": "2ca4eb50dedaeb9a",
     "whitelisted:trigger_data_deletion": "8083945df2bc0008"
-   }
+   },
+   "dir_delta": {
+    "_PersonalDataDeletionRequest__redact_partial_match_data": "c",
+    "_PersonalDataDeletionRequest__set_anonymization_data": "c",
+    "_anonymize_data": "c",
+    "add_deletion_steps": "c",
+    "after_insert": "c",
+    "anonymize_data": "c",
+    "autoname": "c",
+    "disable_user": "c",
+    "generate_anonymization_dict": "c",
+    "generate_url_for_confirmation": "c",
+    "notify_system_managers": "c",
+    "notify_user_after_deletion": "c",
+    "put_on_hold": "c",
+    "redact_doc": "c",
+    "redact_full_match_data": "c",
+    "redact_partial_match_data": "c",
+    "rename_documents": "c",
+    "send_verification_mail": "c",
+    "set_step_status": "c",
+    "trigger_data_deletion": "c",
+    "validate_data_anonymization": "c"
+   },
+   "dir_init_attrs": [
+    "anonymization_value_map",
+    "full_match_privacy_docs",
+    "partial_privacy_docs",
+    "user_data_fields"
+   ],
+   "dir_error": null
   },
   "Personal Data Deletion Step": {
    "module": "Website",
@@ -6654,7 +8578,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Personal Data Download Request": {
    "module": "Website",
@@ -6687,7 +8614,13 @@
     "module:get_user_data": "a4d4640e48936529",
     "override:as_dict": "d36a550bd7e5efd5",
     "override:insert": "844bf4ebab73cd18"
-   }
+   },
+   "dir_delta": {
+    "after_insert": "c",
+    "generate_file_and_send_mail": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Portal Menu Item": {
    "module": "Website",
@@ -6709,7 +8642,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Portal Settings": {
    "module": "Website",
@@ -6746,7 +8682,19 @@
     "method:remove_deleted_doctype_items": "ff71abba7f1ee6ab",
     "method:sync_menu": "6d6dc9766b52b354",
     "whitelisted:reset": "051735925f921125"
-   }
+   },
+   "dir_delta": {
+    "add_item": "c",
+    "get_all_menu_items": "c",
+    "init_menu_tables": "c",
+    "on_update": "c",
+    "remove_deleted_doctype_items": "c",
+    "reset": "c",
+    "sync_menu": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Prepared Report": {
    "module": "Core",
@@ -6803,7 +8751,18 @@
     "module:process_filters_for_prepared_report": "d0683bab828a1baa",
     "module:stop_prepared_report": "b609fb4918b3a996",
     "module:update_job_id": "9bc35ba7d21f402c"
-   }
+   },
+   "dir_delta": {
+    "after_insert": "c",
+    "before_insert": "c",
+    "clear_old_logs": "c",
+    "get_prepared_data": "c",
+    "on_trash": "c",
+    "queued_at": "p",
+    "queued_by": "p"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Print Format": {
    "module": "Printing",
@@ -6878,7 +8837,31 @@
     "module:restore_version": "c4b9f2e79160d380",
     "module:save_draft": "a9c5697776ca4c37",
     "module:save_version": "c7867cd75bac1156"
-   }
+   },
+   "dir_delta": {
+    "_typst_sample_doc": "c",
+    "_validate_typst_block_markup": "c",
+    "after_rename": "c",
+    "before_save": "c",
+    "download_pdf": "c",
+    "enqueue_preview_generation": "c",
+    "export_doc": "c",
+    "extract_images": "c",
+    "get_html": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "onload": "c",
+    "validate": "c",
+    "validate_colors": "c",
+    "validate_conditions": "c",
+    "validate_no_classic_layout": "c",
+    "validate_plutoprint_renderer": "c",
+    "validate_typst_renderer": "c",
+    "validate_weasyprint_choice": "c",
+    "validate_weasyprint_layout": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Print Format Field Template": {
    "module": "Printing",
@@ -6910,7 +8893,16 @@
     "hook:validate": "870e70e525b79774",
     "method:export_doc": "07cece6a25cfc1b7",
     "method:validate_duplicate": "720b685a08dc130a"
-   }
+   },
+   "dir_delta": {
+    "before_insert": "c",
+    "export_doc": "c",
+    "on_update": "c",
+    "validate": "c",
+    "validate_duplicate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Print Format Snippet": {
    "module": "Printing",
@@ -6940,7 +8932,15 @@
     "hook:validate": "0f6229ec927fff33",
     "method:export_doc": "07cece6a25cfc1b7",
     "method:validate_content": "98c94537cc064f41"
-   }
+   },
+   "dir_delta": {
+    "export_doc": "c",
+    "on_update": "c",
+    "validate": "c",
+    "validate_content": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Print Heading": {
    "module": "Printing",
@@ -6962,7 +8962,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Print Settings": {
    "module": "Printing",
@@ -6994,7 +8997,14 @@
     "hook:validate": "52ab941fc1b2cf20",
     "module:follow_print_settings_pdf_generator": "a2347aea92098108",
     "module:is_print_server_enabled": "2328250dc554b281"
-   }
+   },
+   "dir_delta": {
+    "on_update": "c",
+    "onload": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Print Style": {
    "module": "Printing",
@@ -7023,7 +9033,14 @@
     "hook:on_update": "3036f615b169102e",
     "hook:validate": "729dc98e9edc830e",
     "method:export_doc": "69252e39c1ba2a34"
-   }
+   },
+   "dir_delta": {
+    "export_doc": "c",
+    "on_update": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Property Setter": {
    "module": "Custom",
@@ -7062,7 +9079,18 @@
     "module:bulk_delete_property_setters": "b9b9edd3b3b83800",
     "module:delete_property_setter": "b271e5bf2ad0475e",
     "module:make_property_setter": "3483219971867660"
-   }
+   },
+   "dir_delta": {
+    "autoname": "c",
+    "get_permission_log_options": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "validate": "c",
+    "validate_decimal_length": "c",
+    "validate_fieldtype_change": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Push Notification Settings": {
    "module": "Integrations",
@@ -7089,7 +9117,13 @@
    "fingerprints": {
     "hook:validate": "210c04c684ec03b5",
     "method:validate_relay_server_setup": "c4572f81ca006a3a"
-   }
+   },
+   "dir_delta": {
+    "validate": "c",
+    "validate_relay_server_setup": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Query Parameters": {
    "module": "Integrations",
@@ -7111,7 +9145,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "RQ Job": {
    "module": "Core",
@@ -7168,7 +9205,17 @@
     "override:get_list": "3b4bb09c1ba43f6f",
     "override:get_stats": "38be39a3406966f9",
     "override:load_from_db": "162b352b477e9976"
-   }
+   },
+   "dir_delta": {
+    "get_count": "c",
+    "get_list": "c",
+    "get_matching_job_ids": "c",
+    "get_stats": "c",
+    "job": "p",
+    "stop_job": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "RQ Worker": {
    "module": "Core",
@@ -7205,7 +9252,14 @@
     "override:get_list": "09304d0002fa0c41",
     "override:get_stats": "38be39a3406966f9",
     "override:load_from_db": "94be4df5b82ea053"
-   }
+   },
+   "dir_delta": {
+    "get_count": "c",
+    "get_list": "c",
+    "get_stats": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Recorder": {
    "module": "Core",
@@ -7249,7 +9303,15 @@
     "override:get_count": "28c93b8c886230cf",
     "override:get_list": "d34dd9b650301612",
     "override:load_from_db": "66f883405736cfd5"
-   }
+   },
+   "dir_delta": {
+    "get_count": "c",
+    "get_filtered_requests": "c",
+    "get_list": "c",
+    "get_stats": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Recorder Event": {
    "module": "Core",
@@ -7271,7 +9333,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Recorder Query": {
    "module": "Core",
@@ -7301,7 +9366,14 @@
     "method:get_list": "f59b38be5cf3dfd4",
     "method:get_stats": "100e6fbae1481e40",
     "method:load_from_db": "4dd8ab495632fba6"
-   }
+   },
+   "dir_delta": {
+    "get_count": "c",
+    "get_list": "c",
+    "get_stats": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Recorder Suggested Index": {
    "module": "Core",
@@ -7336,7 +9408,14 @@
     "override:db_update": "dbca96fe808b84f1",
     "override:delete": "ed79eab6416c72d8",
     "override:load_from_db": "309772468d8f0891"
-   }
+   },
+   "dir_delta": {
+    "get_count": "c",
+    "get_list": "c",
+    "get_stats": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Reminder": {
    "module": "Automation",
@@ -7366,7 +9445,14 @@
     "method:send_reminder": "9b04fb372e66927b",
     "module:create_new_reminder": "2bd231751c015d6d",
     "module:send_reminders": "21ce65c92c914904"
-   }
+   },
+   "dir_delta": {
+    "clear_old_logs": "c",
+    "send_reminder": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Reply To Address": {
    "module": "Email",
@@ -7388,7 +9474,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Report": {
    "module": "Core",
@@ -7460,7 +9549,45 @@
     "whitelisted:set_doctype_roles": "ffdda1405f6632fa",
     "whitelisted:set_print_defaults": "e9920b90546c6403",
     "whitelisted:toggle_disable": "98ee6fcc2c163cfd"
-   }
+   },
+   "dir_delta": {
+    "_format": "c",
+    "before_export": "c",
+    "before_insert": "c",
+    "build_data_dict": "c",
+    "build_standard_report_columns": "c",
+    "create_report_py": "c",
+    "delete_report_folder": "c",
+    "execute_module": "c",
+    "execute_query_report": "c",
+    "execute_script": "c",
+    "execute_script_report": "c",
+    "execute_snapshot_report": "c",
+    "export_doc": "c",
+    "get_columns": "c",
+    "get_data": "c",
+    "get_module_method": "c",
+    "get_permission_log_options": "c",
+    "get_standard_report_columns": "c",
+    "get_standard_report_filters": "c",
+    "get_standard_report_order_by": "c",
+    "get_xlsx_styles_from_module": "c",
+    "is_permitted": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "run_query_report": "c",
+    "run_standard_report": "c",
+    "set_doctype_roles": "c",
+    "set_print_defaults": "c",
+    "toggle_disable": "c",
+    "update_report_cache": "c",
+    "update_report_json": "c",
+    "validate": "c",
+    "validate_default_print_format": "c",
+    "validate_standard_report": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Report Column": {
    "module": "Core",
@@ -7482,7 +9609,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Report Filter": {
    "module": "Core",
@@ -7504,7 +9634,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Role": {
    "module": "Core",
@@ -7548,7 +9681,21 @@
     "module:get_users": "e97ee445f36c3e82",
     "module:role_query": "b461586f2f41e774",
     "whitelisted:replicate_role": "25157b13d06579d6"
-   }
+   },
+   "dir_delta": {
+    "after_insert": "c",
+    "before_rename": "c",
+    "disable_role": "c",
+    "on_update": "c",
+    "remove_roles": "c",
+    "replicate_role": "c",
+    "set_desk_properties": "c",
+    "update_user_type_on_change": "c",
+    "validate": "c",
+    "validate_homepage": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Role Permission for Page and Report": {
    "module": "Core",
@@ -7586,7 +9733,22 @@
     "whitelisted:reset_roles": "d341beb8fe1292a5",
     "whitelisted:set_report_page_data": "b44a4a55928183e9",
     "whitelisted:update_report_page_data": "6a5f2450a3980206"
-   }
+   },
+   "dir_delta": {
+    "check_prepared_report_disabled": "c",
+    "get_args": "c",
+    "get_roles": "c",
+    "get_standard_roles": "c",
+    "reset_roles": "c",
+    "set_custom_roles": "c",
+    "set_report_page_data": "c",
+    "update_custom_roles": "c",
+    "update_disable_prepared_report": "c",
+    "update_report_page_data": "c",
+    "update_status": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Role Profile": {
    "module": "Core",
@@ -7616,7 +9778,15 @@
     "hook:on_update": "96f19b0b2990074f",
     "method:get_permission_log_options": "cb2ac3969351a6d6",
     "method:update_all_users": "e76161538e1096f9"
-   }
+   },
+   "dir_delta": {
+    "autoname": "c",
+    "get_permission_log_options": "c",
+    "on_update": "c",
+    "update_all_users": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Route History": {
    "module": "Desk",
@@ -7642,7 +9812,12 @@
     "method:clear_old_logs": "862a085f511198bb",
     "module:deferred_insert": "55ac1daf560285de",
     "module:frequently_visited_links": "d7c2f62ab93352bc"
-   }
+   },
+   "dir_delta": {
+    "clear_old_logs": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "SMS Log": {
    "module": "Core",
@@ -7664,7 +9839,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "SMS Parameter": {
    "module": "Core",
@@ -7686,7 +9864,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "SMS Settings": {
    "module": "Core",
@@ -7718,7 +9899,10 @@
     "module:send_sms": "6090c72cf27e1cb7",
     "module:send_via_gateway": "106e4a56f55e7141",
     "module:validate_receiver_nos": "254cbeab15775455"
-   }
+   },
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Salutation": {
    "module": "Contacts",
@@ -7740,7 +9924,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Scheduled Job Log": {
    "module": "Core",
@@ -7764,7 +9951,12 @@
    "properties": [],
    "fingerprints": {
     "method:clear_old_logs": "b1a61558eede70a2"
-   }
+   },
+   "dir_delta": {
+    "clear_old_logs": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Scheduled Job Type": {
    "module": "Core",
@@ -7817,7 +10009,23 @@
     "module:run_scheduled_job": "49de3c84874d12a1",
     "module:skip_next_execution": "fd0bd2b4af695901",
     "module:sync_jobs": "1325d27347b41efe"
-   }
+   },
+   "dir_delta": {
+    "enqueue": "c",
+    "execute": "c",
+    "get_next_execution": "c",
+    "get_queue_name": "c",
+    "is_event_due": "c",
+    "is_job_in_queue": "c",
+    "log_status": "c",
+    "next_execution": "p",
+    "on_trash": "c",
+    "rq_job_id": "p",
+    "update_scheduler_log": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Scheduler Event": {
    "module": "Core",
@@ -7839,7 +10047,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Security Settings": {
    "module": "Core",
@@ -7880,7 +10091,21 @@
     "method:validate_public_contacts": "884f2c1a53650a73",
     "method:validate_public_policy": "019a47bac2c91a51",
     "method:with_protocol": "c03935ce38e8e47e"
-   }
+   },
+   "dir_delta": {
+    "public_contacts_section": "p",
+    "public_expires_section": "p",
+    "public_languages_section": "p",
+    "public_policy_section": "p",
+    "security_txt": "p",
+    "validate": "c",
+    "validate_expires": "c",
+    "validate_public_contacts": "c",
+    "validate_public_policy": "c",
+    "with_protocol": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Security Settings Contact": {
    "module": "Core",
@@ -7902,7 +10127,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Security Settings Language": {
    "module": "Core",
@@ -7924,7 +10152,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Server Script": {
    "module": "Core",
@@ -7969,7 +10200,23 @@
     "module:enabled": "6e946c58cbb0ef2f",
     "module:execute_api_server_script": "9f848cf831dc94cd",
     "module:get_autocompletion_items": "eee5070d6049cfbd"
-   }
+   },
+   "dir_delta": {
+    "check_if_compilable_in_restricted_context": "c",
+    "execute_doc": "c",
+    "execute_method": "c",
+    "execute_scheduled_method": "c",
+    "execute_workflow_task": "c",
+    "get_code_fields": "c",
+    "get_permission_query_conditions": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "scheduled_jobs": "p",
+    "sync_scheduled_job_type": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Session Default": {
    "module": "Core",
@@ -7991,7 +10238,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Session Default Settings": {
    "module": "Core",
@@ -8017,7 +10267,10 @@
     "module:clear_session_defaults": "5cbd85d8fed12f9f",
     "module:get_session_default_values": "feb81f11e3e65d76",
     "module:set_session_default_values": "219073a873ad4f1d"
-   }
+   },
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Sidebar": {
    "module": "Desk",
@@ -8133,7 +10386,56 @@
     "module:unmark_as_standard": "e0f67832f5e82f2c",
     "module:unroutable_characters": "2092ea9e12c91a03",
     "module:validate_item_route": "262160c697224816"
-   }
+   },
+   "dir_delta": {
+    "_allowed_entity_cache": "c",
+    "_build_user_pages_or_reports": "c",
+    "add_to_boot": "c",
+    "after_rename": "c",
+    "allowed_dashboards": "p",
+    "allowed_pages": "p",
+    "allowed_reports": "p",
+    "allowed_workspaces": "p",
+    "before_naming": "c",
+    "before_save": "c",
+    "before_validate": "c",
+    "build_entities": "c",
+    "can_read": "p",
+    "clear_layer_columns": "c",
+    "export_sidebar": "c",
+    "exported_file_path": "c",
+    "get_allowed_dashboards": "c",
+    "get_allowed_pages": "c",
+    "get_allowed_report_names": "c",
+    "get_allowed_reports": "c",
+    "get_cached_allowed_report_names": "c",
+    "get_user_pages_or_reports": "c",
+    "is_exported": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "prepare_for_import": "c",
+    "remove_previous_export": "c",
+    "rename_to_title": "c",
+    "restricted_doctypes": "p",
+    "restricted_pages": "p",
+    "set_default_title": "c",
+    "validate": "c",
+    "validate_app_content": "c",
+    "validate_fixed_keys": "c",
+    "validate_item_routes": "c",
+    "validate_item_types": "c",
+    "validate_standard": "c",
+    "validate_title_has_its_own_url": "c",
+    "validate_title_is_its_own": "c",
+    "validate_title_is_routable": "c"
+   },
+   "dir_init_attrs": [
+    "dashboards",
+    "pages",
+    "reports",
+    "workspaces"
+   ],
+   "dir_error": null
   },
   "Sidebar Allowed Item Type": {
    "module": "Desk",
@@ -8155,7 +10457,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Sidebar Item": {
    "module": "Desk",
@@ -8192,7 +10497,12 @@
     "module:set_item_columns": "932e742f41b54994",
     "module:set_item_type": "67b8db76af0a57fe",
     "module:set_legacy_columns": "9364e9f6e35a64ba"
-   }
+   },
+   "dir_delta": {
+    "__setup__": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Sidebar Item Group": {
    "module": "Desk",
@@ -8216,7 +10526,10 @@
    "properties": [],
    "fingerprints": {
     "module:get_reports": "e728a6ee4e68ab62"
-   }
+   },
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Sidebar Item Group Link": {
    "module": "Desk",
@@ -8238,7 +10551,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Sidebar Item Type": {
    "module": "Desk",
@@ -8276,7 +10592,16 @@
     "module:load_item_types": "136dfecb7420816b",
     "module:offered_item_types": "34bfd8246ac5d93a",
     "module:sidebar_scope": "13cfc53e1bd1d9e9"
-   }
+   },
+   "dir_delta": {
+    "export_type": "c",
+    "on_update": "c",
+    "validate": "c",
+    "validate_app_content": "c",
+    "validate_type_name": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Slack Webhook URL": {
    "module": "Integrations",
@@ -8300,7 +10625,10 @@
    "properties": [],
    "fingerprints": {
     "module:send_slack_message": "5f83f103db54b3ae"
-   }
+   },
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Social Link Settings": {
    "module": "Website",
@@ -8322,7 +10650,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Social Login Key": {
    "module": "Integrations",
@@ -8355,7 +10686,15 @@
     "method:set_icon": "1bd7990ebb5eac97",
     "module:provider_allows_signup": "9e15020fe204bc57",
     "whitelisted:get_social_login_provider": "5e6510cb9f4c8f05"
-   }
+   },
+   "dir_delta": {
+    "autoname": "c",
+    "get_social_login_provider": "c",
+    "set_icon": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Studio App": {
    "module": "Studio",
@@ -8448,7 +10787,67 @@
     "whitelisted:get_discarded_export_files": "0e675618a05fe7d9",
     "whitelisted:publish_app": "48399e00567ee8eb",
     "whitelisted:unpublish_app": "a11921a17c992afc"
-   }
+   },
+   "dir_delta": {
+    "after_rename": "c",
+    "allow_website_search_indexing": "c",
+    "autoname": "c",
+    "before_insert": "c",
+    "before_rename": "c",
+    "build_app_bundle": "c",
+    "collect_files": "c",
+    "components": "p",
+    "create_app_folder": "c",
+    "delete_app_build": "c",
+    "delete_app_folder": "c",
+    "disable_app_export": "c",
+    "enable_app_export": "c",
+    "export_app": "c",
+    "export_studio_pages": "c",
+    "find_vue_component": "c",
+    "folder_name": "p",
+    "generate_app_build": "c",
+    "get_assets_from_manifest": "c",
+    "get_boot": "c",
+    "get_build_path": "c",
+    "get_condition_field": "c",
+    "get_context": "c",
+    "get_discarded_export_files": "c",
+    "get_folder_path": "c",
+    "get_page_info": "c",
+    "get_parents": "c",
+    "get_router_file": "c",
+    "get_title_field": "c",
+    "get_website_properties": "c",
+    "is_published": "p",
+    "is_website_published": "c",
+    "make_route": "c",
+    "move_export_to": "c",
+    "on_change": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "onload": "c",
+    "pages": "p",
+    "publish_app": "c",
+    "read_exported_file": "c",
+    "remove_old_route_from_index": "c",
+    "resolve_file_path": "c",
+    "scrub": "c",
+    "scrubbed_title": "c",
+    "send_indexing_request": "c",
+    "set_route": "c",
+    "standard_pages": "p",
+    "unpublish_app": "c",
+    "update_website_search_index": "c",
+    "validate": "c",
+    "write_exported_files": "c",
+    "write_files": "c",
+    "write_tsconfig": "c"
+   },
+   "dir_init_attrs": [
+    "route"
+   ],
+   "dir_error": null
   },
   "Studio App File": {
    "module": "Studio",
@@ -8482,7 +10881,15 @@
     "hook:validate": "d55dee96bf8316f4",
     "method:validate_unique_path": "f4de24c9959eaa72",
     "module:on_doctype_update": "5edc7727fa8d5986"
-   }
+   },
+   "dir_delta": {
+    "after_delete": "c",
+    "on_update": "c",
+    "validate": "c",
+    "validate_unique_path": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Studio Component": {
    "module": "Studio",
@@ -8552,7 +10959,33 @@
     "module:validate_component_id": "dd48984c9630ac7e",
     "whitelisted:get_usages": "015f7e9caef7cc8d",
     "whitelisted:set_app": "c8fa2143052bde9c"
-   }
+   },
+   "dir_delta": {
+    "after_rename": "c",
+    "autoname": "c",
+    "before_export": "c",
+    "before_rename": "c",
+    "before_validate": "c",
+    "delete_files": "c",
+    "export_to_folder": "c",
+    "get_export_folders": "c",
+    "get_file_stem": "c",
+    "get_referencing_docs": "c",
+    "get_script_file_path": "c",
+    "get_usages": "c",
+    "is_in_blocks": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "rename_references": "c",
+    "set_app": "c",
+    "validate": "c",
+    "validate_legacy_inputs": "c",
+    "validate_no_app_dependencies": "c",
+    "validate_not_used": "c",
+    "write_script_file": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Studio Component Input": {
    "module": "Studio",
@@ -8574,7 +11007,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Studio Page": {
    "module": "Studio",
@@ -8663,7 +11099,54 @@
     "whitelisted:save_draft": "b3f5b13f36ff267f",
     "whitelisted:save_page_field": "e8dd93b5338b8dc9",
     "whitelisted:unpublish": "86c7ad93ce1f2e8f"
-   }
+   },
+   "dir_delta": {
+    "after_insert": "c",
+    "autoname": "c",
+    "before_export": "c",
+    "before_import": "c",
+    "before_insert": "c",
+    "before_validate": "c",
+    "delete_unused_component_files": "c",
+    "export_components": "c",
+    "export_page": "c",
+    "export_script_to_file": "c",
+    "get_app": "c",
+    "get_app_files": "c",
+    "get_component_folder_path": "c",
+    "get_components": "c",
+    "get_copy": "c",
+    "get_dependencies": "c",
+    "get_export_docname": "c",
+    "get_file_name": "c",
+    "get_folder_path": "c",
+    "get_script_file_path": "c",
+    "get_script_source": "c",
+    "get_unresolved_variants": "c",
+    "has_blocks": "c",
+    "has_script_file": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "process_resources": "c",
+    "publish": "c",
+    "reject_if_stale": "c",
+    "relocate_on_retitle": "c",
+    "restore_script_from_file": "c",
+    "revert": "c",
+    "save_draft": "c",
+    "save_page_field": "c",
+    "set_resource_json_fields": "c",
+    "unpublish": "c",
+    "validate": "c",
+    "validate_export_stem_is_free": "c",
+    "validate_page_title": "c",
+    "validate_resources": "c",
+    "validate_route_is_free": "c",
+    "validate_variables": "c",
+    "write_script_file": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Studio Page Resource": {
    "module": "Studio",
@@ -8685,7 +11168,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Studio Page Variable": {
    "module": "Studio",
@@ -8707,7 +11193,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Submission Queue": {
    "module": "Core",
@@ -8755,7 +11244,20 @@
     "module:queue_submission": "bf91af0c47441821",
     "override:insert": "0943cad2239a11a8",
     "whitelisted:unlock_doc": "6bd970595b830633"
-   }
+   },
+   "dir_delta": {
+    "after_insert": "c",
+    "background_submission": "c",
+    "clear_old_logs": "c",
+    "created_at": "p",
+    "enqueued_by": "p",
+    "notify": "c",
+    "queued_doc": "p",
+    "unlock_doc": "c",
+    "update_job_id": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Success Action": {
    "module": "Core",
@@ -8777,7 +11279,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "System Console": {
    "module": "Desk",
@@ -8804,7 +11309,12 @@
     "module:_show_processlist": "9050434a11bb9b0f",
     "module:execute_code": "694a6d5f39137fd2",
     "module:show_processlist": "aeeea00c68ec5631"
-   }
+   },
+   "dir_delta": {
+    "run": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "System Health Report": {
    "module": "Desk",
@@ -8855,7 +11365,22 @@
     "override:get_list": "393432d6dd9c0038",
     "override:get_stats": "7f2c3f7acfff8681",
     "override:load_from_db": "36c35af5042ed170"
-   }
+   },
+   "dir_delta": {
+    "fetch_background_jobs": "c",
+    "fetch_cache_details": "c",
+    "fetch_database_details": "c",
+    "fetch_email_stats": "c",
+    "fetch_errors": "c",
+    "fetch_scheduler": "c",
+    "fetch_storage_details": "c",
+    "fetch_user_stats": "c",
+    "get_count": "c",
+    "get_list": "c",
+    "get_stats": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "System Health Report Errors": {
    "module": "Desk",
@@ -8890,7 +11415,14 @@
     "override:db_update": "dbca96fe808b84f1",
     "override:delete": "ed79eab6416c72d8",
     "override:load_from_db": "309772468d8f0891"
-   }
+   },
+   "dir_delta": {
+    "get_count": "c",
+    "get_list": "c",
+    "get_stats": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "System Health Report Failing Jobs": {
    "module": "Desk",
@@ -8925,7 +11457,14 @@
     "override:db_update": "dbca96fe808b84f1",
     "override:delete": "ed79eab6416c72d8",
     "override:load_from_db": "309772468d8f0891"
-   }
+   },
+   "dir_delta": {
+    "get_count": "c",
+    "get_list": "c",
+    "get_stats": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "System Health Report Queue": {
    "module": "Desk",
@@ -8960,7 +11499,14 @@
     "override:db_update": "dbca96fe808b84f1",
     "override:delete": "ed79eab6416c72d8",
     "override:load_from_db": "309772468d8f0891"
-   }
+   },
+   "dir_delta": {
+    "get_count": "c",
+    "get_list": "c",
+    "get_stats": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "System Health Report Tables": {
    "module": "Desk",
@@ -8995,7 +11541,14 @@
     "override:db_update": "dbca96fe808b84f1",
     "override:delete": "ed79eab6416c72d8",
     "override:load_from_db": "309772468d8f0891"
-   }
+   },
+   "dir_delta": {
+    "get_count": "c",
+    "get_list": "c",
+    "get_stats": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "System Health Report Workers": {
    "module": "Desk",
@@ -9030,7 +11583,14 @@
     "override:db_update": "dbca96fe808b84f1",
     "override:delete": "ed79eab6416c72d8",
     "override:load_from_db": "309772468d8f0891"
-   }
+   },
+   "dir_delta": {
+    "get_count": "c",
+    "get_list": "c",
+    "get_stats": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "System Settings": {
    "module": "Core",
@@ -9073,7 +11633,20 @@
     "module:snapshot_report_scheduler": "d456e4627316c787",
     "module:sync_system_settings": "e99320f65ac125be",
     "module:update_last_reset_password_date": "9db1362deed46da0"
-   }
+   },
+   "dir_delta": {
+    "on_update": "c",
+    "set_defaults": "c",
+    "validate": "c",
+    "validate_backup_limit": "c",
+    "validate_file_extensions": "c",
+    "validate_otp_sms_template": "c",
+    "validate_snapshot_reports": "c",
+    "validate_submission_queue_timeout": "c",
+    "validate_user_pass_login": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Tag": {
    "module": "Desk",
@@ -9106,7 +11679,10 @@
     "module:get_tags_list_for_awesomebar": "d11929190fcd7c57",
     "module:remove_tag": "a42b948677560416",
     "module:update_tags": "8aa2c31ec82eaf16"
-   }
+   },
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Tag Link": {
    "module": "Desk",
@@ -9136,7 +11712,10 @@
     "module:get_permission_query_conditions": "e389ff03df827363",
     "module:has_tags": "15ee3729a3852ec6",
     "module:on_doctype_update": "de9e01a48c66a3ba"
-   }
+   },
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "ToDo": {
    "module": "Desk",
@@ -9180,7 +11759,18 @@
     "module:has_permission": "5eb894b4ce994750",
     "module:new_todo": "e144359675f01d49",
     "module:on_doctype_update": "707304f3d0287bac"
-   }
+   },
+   "dir_delta": {
+    "add_assign_comment": "c",
+    "delete_communication_links": "c",
+    "get_owners": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "update_in_reference": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Token Cache": {
    "module": "Integrations",
@@ -9208,7 +11798,16 @@
     "method:get_json": "b8d52d243d807787",
     "method:is_expired": "c3b7d4727538e07e",
     "method:update_data": "711e74bede726a49"
-   }
+   },
+   "dir_delta": {
+    "get_auth_header": "c",
+    "get_expires_in": "c",
+    "get_json": "c",
+    "is_expired": "c",
+    "update_data": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Top Bar Item": {
    "module": "Website",
@@ -9230,7 +11829,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Translation": {
    "module": "Core",
@@ -9261,7 +11863,14 @@
     "hook:on_update": "ae2beed94f48a5ce",
     "hook:validate": "603c0351c5a418ea",
     "module:clear_user_translation_cache": "b873cdfa94df5fd8"
-   }
+   },
+   "dir_delta": {
+    "on_trash": "c",
+    "on_update": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "UTM Campaign": {
    "module": "Website",
@@ -9287,7 +11896,12 @@
    "properties": [],
    "fingerprints": {
     "hook:before_save": "b23819b806770aee"
-   }
+   },
+   "dir_delta": {
+    "before_save": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "UTM Medium": {
    "module": "Website",
@@ -9313,7 +11927,12 @@
    "properties": [],
    "fingerprints": {
     "hook:before_save": "b23819b806770aee"
-   }
+   },
+   "dir_delta": {
+    "before_save": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "UTM Source": {
    "module": "Website",
@@ -9339,7 +11958,12 @@
    "properties": [],
    "fingerprints": {
     "hook:before_save": "b23819b806770aee"
-   }
+   },
+   "dir_delta": {
+    "before_save": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Unhandled Email": {
    "module": "Email",
@@ -9363,7 +11987,12 @@
    "properties": [],
    "fingerprints": {
     "method:clear_old_logs": "1f8aea7a55537c6d"
-   }
+   },
+   "dir_delta": {
+    "clear_old_logs": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "User": {
    "module": "Core",
@@ -9515,7 +12144,72 @@
     "module:verify_password": "8292a5c09fc02ad0",
     "override:db_insert": "a78f50433e338456",
     "whitelisted:populate_role_profile_roles": "030d6fd927ada285"
-   }
+   },
+   "dir_delta": {
+    "__setup__": "c",
+    "_reset_password": "c",
+    "active_sessions": "p",
+    "add_roles": "c",
+    "after_insert": "c",
+    "after_rename": "c",
+    "append_roles": "c",
+    "autoname": "c",
+    "before_insert": "c",
+    "before_naming": "c",
+    "before_rename": "c",
+    "check_enable_disable": "c",
+    "check_roles_added": "c",
+    "clean_name": "c",
+    "disable_email_fields_if_user_disabled": "c",
+    "ensure_unique_role_profiles": "c",
+    "ensure_unique_roles": "c",
+    "find_by_credentials": "c",
+    "free_username": "c",
+    "get_blocked_modules": "c",
+    "get_fullname": "c",
+    "get_permission_log_options": "c",
+    "get_restricted_ip_list": "c",
+    "get_social_login_userid": "c",
+    "has_desk_access": "c",
+    "has_website_permission": "c",
+    "move_role_profile_name_to_role_profiles": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "onload": "c",
+    "password_reset_mail": "c",
+    "password_strength_test": "c",
+    "populate_role_profile_roles": "c",
+    "remove_all_roles_for_guest": "c",
+    "remove_disabled_roles": "c",
+    "remove_roles": "c",
+    "send_login_mail": "c",
+    "send_password_notification": "c",
+    "send_welcome_mail_to_user": "c",
+    "set_frappe_social_login_userid": "c",
+    "set_full_name": "c",
+    "set_new_password": "c",
+    "set_roles_and_modules_based_on_user_type": "c",
+    "set_social_login_userid": "c",
+    "set_system_user": "c",
+    "set_time_zone": "c",
+    "share_with_self": "c",
+    "suggest_username": "c",
+    "sync_role_profile_name": "c",
+    "username_exists": "c",
+    "validate": "c",
+    "validate_allowed_modules": "c",
+    "validate_email_domain": "c",
+    "validate_email_type": "c",
+    "validate_ip_addr": "c",
+    "validate_no_pending_owner_sweep": "c",
+    "validate_rename": "c",
+    "validate_reset_password": "c",
+    "validate_user_email_inbox": "c",
+    "validate_user_image": "c",
+    "validate_username": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "User Document Type": {
    "module": "Core",
@@ -9537,7 +12231,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "User Email": {
    "module": "Core",
@@ -9559,7 +12256,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "User Group": {
    "module": "Core",
@@ -9587,7 +12287,13 @@
    "fingerprints": {
     "hook:after_insert": "77094954f8a0dc2f",
     "hook:on_trash": "9e8e4e1d1714b31b"
-   }
+   },
+   "dir_delta": {
+    "after_insert": "c",
+    "on_trash": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "User Group Member": {
    "module": "Core",
@@ -9609,7 +12315,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "User Invitation": {
    "module": "Core",
@@ -9665,7 +12374,29 @@
     "module:mark_expired_invitations": "3325cff577e161bf",
     "whitelisted:cancel_invite": "338588c86ea867e2",
     "whitelisted:expire": "7ef0fe82e67c2c07"
-   }
+   },
+   "dir_delta": {
+    "_accept": "c",
+    "_get_allowed_roles": "c",
+    "_get_email_title": "c",
+    "_run_after_accept_hooks": "c",
+    "_upsert_user": "c",
+    "_validate_app_name": "c",
+    "_validate_email": "c",
+    "_validate_invite": "c",
+    "_validate_roles": "c",
+    "accept": "c",
+    "after_insert": "c",
+    "before_insert": "c",
+    "cancel_invite": "c",
+    "expire": "c",
+    "get_redirect_to_path": "c",
+    "send_invitation_mail": "c",
+    "validate_app_name": "c",
+    "validate_role": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "User Permission": {
    "module": "Core",
@@ -9712,7 +12443,17 @@
     "module:send_user_permissions": "b04fba69afe84bdd",
     "module:update_applicable": "3e0d2a4c5d3ebea5",
     "module:user_permission_exists": "a932beae819cc20d"
-   }
+   },
+   "dir_delta": {
+    "get_permission_log_options": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "validate": "c",
+    "validate_default_permission": "c",
+    "validate_user_permission": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "User Role": {
    "module": "Core",
@@ -9734,7 +12475,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "User Role Profile": {
    "module": "Core",
@@ -9756,7 +12500,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "User Select Document Type": {
    "module": "Core",
@@ -9778,7 +12525,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "User Session Display": {
    "module": "Core",
@@ -9810,7 +12560,10 @@
     "override:db_update": "05fbb0549554838a",
     "override:delete": "3f0e6f6a198498a0",
     "override:load_from_db": "796fb3c74be3a239"
-   }
+   },
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "User Social Login": {
    "module": "Core",
@@ -9837,7 +12590,13 @@
    "fingerprints": {
     "hook:validate": "f235b83ab5d046b8",
     "method:disallow_frappe_userid_change": "f31d5f667d20d134"
-   }
+   },
+   "dir_delta": {
+    "disallow_frappe_userid_change": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "User Type": {
    "module": "Core",
@@ -9884,7 +12643,24 @@
     "module:get_user_id": "31f316577723c11c",
     "module:get_user_linked_doctypes": "327a7ddf5a51ceb1",
     "module:user_linked_with_permission_on_doctype": "08a11fc1078c0d4d"
-   }
+   },
+   "dir_delta": {
+    "add_role_permissions_for_file": "c",
+    "add_role_permissions_for_select_doctypes": "c",
+    "add_role_permissions_for_user_doctypes": "c",
+    "add_select_perm_doctypes": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "prepare_select_perm_doctypes": "c",
+    "remove_permission_for_deleted_doctypes": "c",
+    "set_modules": "c",
+    "update_modules_in_user": "c",
+    "update_roles_in_user": "c",
+    "update_users": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "User Type Module": {
    "module": "Core",
@@ -9906,7 +12682,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "User Workspaces": {
    "module": "Core",
@@ -9930,7 +12709,10 @@
     "_DOCTYPE_NAME": "'User Workspaces'"
    },
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Version": {
    "module": "Core",
@@ -9968,7 +12750,17 @@
     "module:_should_generate_html_diff": "a44327313f167329",
     "module:get_diff": "74136f4e19cb74c6",
     "module:on_doctype_update": "bbcd6677a04e6fca"
-   }
+   },
+   "dir_delta": {
+    "for_insert": "c",
+    "get_data": "c",
+    "onload": "c",
+    "set_diff": "c",
+    "set_impersonator": "c",
+    "update_version_info": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "View Log": {
    "module": "Core",
@@ -9992,7 +12784,12 @@
    "properties": [],
    "fingerprints": {
     "method:clear_old_logs": "ac5c17ed18475a19"
-   }
+   },
+   "dir_delta": {
+    "clear_old_logs": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Web Form": {
    "module": "Website",
@@ -10065,7 +12862,55 @@
     "module:has_link_option": "5ec42cfadae93ebe",
     "module:is_guest_key_web_form": "99e583511b59041b",
     "module:process_link_field": "8ca26f2122a0aa5b"
-   }
+   },
+   "dir_delta": {
+    "add_custom_context_and_script": "c",
+    "add_metatags": "c",
+    "allow_website_search_indexing": "c",
+    "autoname": "c",
+    "check_permitted_link": "c",
+    "get_condition_field": "c",
+    "get_context": "c",
+    "get_empty_pages": "c",
+    "get_page_info": "c",
+    "get_parents": "c",
+    "get_title_field": "c",
+    "get_web_form_request": "c",
+    "get_webform_attachments": "c",
+    "get_website_properties": "c",
+    "has_web_form_permission": "c",
+    "is_website_published": "c",
+    "load_form_data": "c",
+    "load_list_data": "c",
+    "load_translations": "c",
+    "make_route": "c",
+    "on_change": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "onload": "c",
+    "raise_if_unpublished": "c",
+    "redirect_to": "c",
+    "remove_old_route_from_index": "c",
+    "reset_field_parent": "c",
+    "scrub": "c",
+    "scrubbed_title": "c",
+    "send_indexing_request": "c",
+    "set_route": "c",
+    "update_website_search_index": "c",
+    "validate": "c",
+    "validate_data_field_options": "c",
+    "validate_fields": "c",
+    "validate_guest_key_link_fields": "c",
+    "validate_hidden_and_mandatory": "c",
+    "validate_mandatory": "c",
+    "validate_submission": "c",
+    "validate_user_permitted_links": "c",
+    "warn_about_empty_pages": "c"
+   },
+   "dir_init_attrs": [
+    "route"
+   ],
+   "dir_error": null
   },
   "Web Form Field": {
    "module": "Website",
@@ -10087,7 +12932,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Web Form List Column": {
    "module": "Website",
@@ -10109,7 +12957,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Web Form Request": {
    "module": "Website",
@@ -10156,7 +13007,18 @@
     "module:validate_json_object": "367014f948395fe4",
     "module:validate_value_fields": "489db7b037dff732",
     "module:validate_web_form_values": "19cb40b4841204c7"
-   }
+   },
+   "dir_delta": {
+    "before_insert": "c",
+    "find_reference": "c",
+    "get_doc_values": "c",
+    "get_web_form_values": "c",
+    "has_reference": "c",
+    "validate": "c",
+    "validate_key": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Web Page": {
    "module": "Website",
@@ -10195,7 +13057,42 @@
     "module:extract_script_and_style_tags": "57420959ebdf4703",
     "module:get_dynamic_web_pages": "b2616a2c08453da0",
     "module:get_web_blocks_html": "9ebb2450e49db201"
-   }
+   },
+   "dir_delta": {
+    "add_hero": "c",
+    "allow_website_search_indexing": "c",
+    "autoname": "c",
+    "check_for_redirect": "c",
+    "get_condition_field": "c",
+    "get_context": "c",
+    "get_page_info": "c",
+    "get_parents": "c",
+    "get_title_field": "c",
+    "get_website_properties": "c",
+    "is_website_published": "c",
+    "make_route": "c",
+    "on_change": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "onload": "c",
+    "remove_old_route_from_index": "c",
+    "render_dynamic": "c",
+    "scrub": "c",
+    "scrubbed_title": "c",
+    "send_indexing_request": "c",
+    "set_breadcrumbs": "c",
+    "set_metatags": "c",
+    "set_page_blocks": "c",
+    "set_route": "c",
+    "set_title_and_header": "c",
+    "update_website_search_index": "c",
+    "validate": "c",
+    "validate_dates": "c"
+   },
+   "dir_init_attrs": [
+    "route"
+   ],
+   "dir_error": null
   },
   "Web Page Block": {
    "module": "Website",
@@ -10217,7 +13114,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Web Page View": {
    "module": "Website",
@@ -10244,7 +13144,12 @@
     "module:get_page_view_count": "d47da3ce80637908",
     "module:is_tracking_enabled": "aaf4c190588a1ba3",
     "module:make_view_log": "0e5672318bbbab2f"
-   }
+   },
+   "dir_delta": {
+    "clear_old_logs": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Web Template": {
    "module": "Website",
@@ -10283,7 +13188,22 @@
     "method:get_template_path": "3c56a42ef7eec585",
     "method:import_from_files": "5415de7ade27c843",
     "method:render": "f60215ddc2eb3a84"
-   }
+   },
+   "dir_delta": {
+    "before_save": "c",
+    "create_template_file": "c",
+    "export_to_files": "c",
+    "get_template": "c",
+    "get_template_folder": "c",
+    "get_template_path": "c",
+    "import_from_files": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "render": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Web Template Field": {
    "module": "Website",
@@ -10305,7 +13225,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Webhook": {
    "module": "Integrations",
@@ -10354,7 +13277,23 @@
     "module:log_request": "808f2bae5254939b",
     "whitelisted:preview_meets_condition": "49c5c52677f579b7",
     "whitelisted:preview_request_body": "b79ee7d00bbc306a"
-   }
+   },
+   "dir_delta": {
+    "after_delete": "c",
+    "execute_for_doc": "c",
+    "on_update": "c",
+    "preview_meets_condition": "c",
+    "preview_request_body": "c",
+    "validate": "c",
+    "validate_condition": "c",
+    "validate_docevent": "c",
+    "validate_repeating_fields": "c",
+    "validate_request_body": "c",
+    "validate_request_url": "c",
+    "validate_secret": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Webhook Data": {
    "module": "Integrations",
@@ -10376,7 +13315,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Webhook Header": {
    "module": "Integrations",
@@ -10398,7 +13340,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Webhook Request Log": {
    "module": "Integrations",
@@ -10422,7 +13367,12 @@
    "properties": [],
    "fingerprints": {
     "method:clear_old_logs": "5a7e73b5ddd2b622"
-   }
+   },
+   "dir_delta": {
+    "clear_old_logs": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Website Meta Tag": {
    "module": "Website",
@@ -10448,7 +13398,14 @@
     "method:get_content": "d327e9c18bdad2e8",
     "method:get_meta_dict": "d24ea9b840af8d17",
     "method:set_in_context": "55db9d61f3139733"
-   }
+   },
+   "dir_delta": {
+    "get_content": "c",
+    "get_meta_dict": "c",
+    "set_in_context": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Website Route Meta": {
    "module": "Website",
@@ -10475,7 +13432,12 @@
    "fingerprints": {
     "hook:autoname": "b675ad0be6ac7b93",
     "method:clear_cache": "8444d1eeba3ca852"
-   }
+   },
+   "dir_delta": {
+    "autoname": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Website Route Redirect": {
    "module": "Website",
@@ -10497,7 +13459,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Website Script": {
    "module": "Website",
@@ -10523,7 +13488,12 @@
    "properties": [],
    "fingerprints": {
     "hook:on_update": "7868ff8ae13e1fbe"
-   }
+   },
+   "dir_delta": {
+    "on_update": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Website Settings": {
    "module": "Website",
@@ -10562,7 +13532,19 @@
     "module:get_items": "eead48f3d2c4e4f8",
     "module:get_website_settings": "410caefd0b6dd104",
     "module:modify_header_footer_items": "15abfe8e7f9a6e53"
-   }
+   },
+   "dir_delta": {
+    "get_access_token": "c",
+    "on_update": "c",
+    "validate": "c",
+    "validate_footer_items": "c",
+    "validate_google_settings": "c",
+    "validate_home_page": "c",
+    "validate_redirects": "c",
+    "validate_top_bar_items": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Website Sidebar": {
    "module": "Website",
@@ -10586,7 +13568,12 @@
    "properties": [],
    "fingerprints": {
     "method:get_items": "b9289bf2fff6afff"
-   }
+   },
+   "dir_delta": {
+    "get_items": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Website Sidebar Item": {
    "module": "Website",
@@ -10608,7 +13595,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Website Slideshow": {
    "module": "Website",
@@ -10638,7 +13628,14 @@
     "hook:validate": "2f86acdac29cd7c1",
     "method:validate_images": "d8f861fdad5a6d6f",
     "module:get_slideshow": "3330acd3e6019268"
-   }
+   },
+   "dir_delta": {
+    "on_update": "c",
+    "validate": "c",
+    "validate_images": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Website Slideshow Item": {
    "module": "Website",
@@ -10660,7 +13657,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Website Theme": {
    "module": "Website",
@@ -10705,7 +13705,22 @@
     "module:get_scss_paths": "49ffb4c99d3b25fe",
     "whitelisted:get_apps": "b27343c8bc9a4eb4",
     "whitelisted:set_as_default": "41fb5215538634d8"
-   }
+   },
+   "dir_delta": {
+    "clear_cache_if_current_theme": "c",
+    "delete_old_theme_files": "c",
+    "export_doc": "c",
+    "generate_bootstrap_theme": "c",
+    "get_apps": "c",
+    "is_standard_and_not_valid_user": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "set_as_default": "c",
+    "validate": "c",
+    "validate_if_customizable": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Website Theme Ignore App": {
    "module": "Website",
@@ -10727,7 +13742,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Workflow": {
    "module": "Workflow",
@@ -10763,7 +13781,18 @@
     "method:validate_docstatus": "13465b92f3216e27",
     "module:get_workflow_methods": "3a701fa81839b073",
     "module:get_workflow_state_count": "93427cad24d48ac1"
-   }
+   },
+   "dir_delta": {
+    "create_custom_field_for_workflow_state": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "set_active": "c",
+    "update_default_workflow_status": "c",
+    "validate": "c",
+    "validate_docstatus": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Workflow Action": {
    "module": "Workflow",
@@ -10817,7 +13846,10 @@
     "module:send_workflow_action_email": "0e3082627edace63",
     "module:update_completed_workflow_actions": "370deacda18ca965",
     "module:update_completed_workflow_actions_using_role": "aee8118ec468c0c4"
-   }
+   },
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Workflow Action Master": {
    "module": "Workflow",
@@ -10839,7 +13871,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Workflow Action Permitted Role": {
    "module": "Workflow",
@@ -10861,7 +13896,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Workflow Document State": {
    "module": "Workflow",
@@ -10883,7 +13921,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Workflow State": {
    "module": "Workflow",
@@ -10905,7 +13946,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Workflow Transition": {
    "module": "Workflow",
@@ -10927,7 +13971,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Workflow Transition Task": {
    "module": "Workflow",
@@ -10949,7 +13996,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Workflow Transition Tasks": {
    "module": "Workflow",
@@ -10971,7 +14021,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Workspace": {
    "module": "Desk",
@@ -11065,7 +14118,55 @@
     "module:validate_assignable_module": "668a6b488d4e1166",
     "module:welcome_blocks": "d8662d059b109d90",
     "module:workspace_payload": "5ef1eaeac56c20bb"
-   }
+   },
+   "dir_delta": {
+    "_allowed_entity_cache": "c",
+    "_build_user_pages_or_reports": "c",
+    "add_to_boot": "c",
+    "after_delete": "c",
+    "after_insert": "c",
+    "allowed_dashboards": "p",
+    "allowed_pages": "p",
+    "allowed_reports": "p",
+    "allowed_workspaces": "p",
+    "before_export": "c",
+    "before_rename": "c",
+    "before_validate": "c",
+    "build_entities": "c",
+    "build_links_table_from_card": "c",
+    "can_export": "c",
+    "can_read": "p",
+    "delete_desktop_icon": "c",
+    "drop_sidebar_rows": "c",
+    "export_workspace": "c",
+    "get_allowed_dashboards": "c",
+    "get_allowed_pages": "c",
+    "get_allowed_report_names": "c",
+    "get_allowed_reports": "c",
+    "get_cached_allowed_report_names": "c",
+    "get_link_groups": "c",
+    "get_user_pages_or_reports": "c",
+    "get_widget_label_counts": "c",
+    "keep_copy_for_restore": "c",
+    "on_trash": "c",
+    "on_update": "c",
+    "relabel_sidebar_rows": "c",
+    "rename_private_workspaces": "c",
+    "resettle_sidebar_rows": "c",
+    "restricted_doctypes": "p",
+    "restricted_pages": "p",
+    "validate": "c",
+    "validate_duplicate_widget_labels": "c",
+    "validate_private_page_is_yours": "c",
+    "validate_shared_page_has_a_module": "c"
+   },
+   "dir_init_attrs": [
+    "dashboards",
+    "pages",
+    "reports",
+    "workspaces"
+   ],
+   "dir_error": null
   },
   "Workspace Chart": {
    "module": "Desk",
@@ -11087,7 +14188,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Workspace Custom Block": {
    "module": "Desk",
@@ -11109,7 +14213,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Workspace Link": {
    "module": "Desk",
@@ -11131,7 +14238,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Workspace Number Card": {
    "module": "Desk",
@@ -11153,7 +14263,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Workspace Quick List": {
    "module": "Desk",
@@ -11175,7 +14288,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Workspace Shortcut": {
    "module": "Desk",
@@ -11197,7 +14313,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Workspace Sidebar": {
    "module": "Desk",
@@ -11226,7 +14345,13 @@
    "fingerprints": {
     "hook:validate": "a80ae342d34ce57a",
     "method:refuse_new_rows": "13fb8d4aec9d0ea8"
-   }
+   },
+   "dir_delta": {
+    "refuse_new_rows": "c",
+    "validate": "c"
+   },
+   "dir_init_attrs": [],
+   "dir_error": null
   },
   "Workspace Sidebar Item": {
    "module": "Desk",
@@ -11248,7 +14373,10 @@
    "init": [],
    "class_attrs": {},
    "properties": [],
-   "fingerprints": {}
+   "fingerprints": {},
+   "dir_delta": {},
+   "dir_init_attrs": [],
+   "dir_error": null
   }
  }
 }
