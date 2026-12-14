@@ -126,7 +126,9 @@ async fn settings_value(ctx: &mut Ctx, user: &str, field: &str) -> FrappeResult<
         karat_db::quote_ident(field)
     );
     let rows = karat_db::sql(&mut ctx.db, &sql, &[Value::from(user)]).await?;
-    Ok(rows.first().map(|r| r.get(field).cloned().unwrap_or(Value::Null)))
+    Ok(rows
+        .first()
+        .map(|r| r.get(field).cloned().unwrap_or(Value::Null)))
 }
 
 /// `notification_settings.py:is_notifications_enabled(user)` (41-45): `enabled` None (tanpa dokumen) -> True.
@@ -238,7 +240,10 @@ pub async fn get_user_ids(ctx: &mut Ctx, user_emails: &[String]) -> FrappeResult
     let sql = format!(
         "SELECT `name` FROM `tabUser` WHERE `enabled` = 1 AND `email` IN ({marks}) ORDER BY `creation` DESC"
     );
-    let params: Vec<Value> = user_emails.iter().map(|u| Value::from(u.as_str())).collect();
+    let params: Vec<Value> = user_emails
+        .iter()
+        .map(|u| Value::from(u.as_str()))
+        .collect();
     let rows = karat_db::sql(&mut ctx.db, &sql, &params).await?;
     let mut out = Vec::new();
     for r in rows {

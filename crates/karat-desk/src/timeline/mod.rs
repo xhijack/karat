@@ -1,11 +1,13 @@
 //! Method whitelisted timeline I (M5 S14, FR-DESK-7, `docs/m5/plan.md` bagian 3.2 S14), satu modul per file upstream:
 //!
 //! - [`follow`]: `frappe/desk/form/document_follow.py` (`update_follow`, `follow_document`, `unfollow_document`).
+//! - [`share`]: `frappe/share.py` (`add`, `set_permission`, `get_users`).
 //!
 //! Job antrean: `frappe.desk.doctype.notification_log.notification_log.make_notification_logs`
 //! ([`karat_doc::notification_log::make_notification_logs`], di-enqueue `enqueue_create_notification`).
 
 pub mod follow;
+pub mod share;
 
 use karat_core::{BoxFuture, Ctx, FrappeError};
 use karat_doc::collab::notification::MAKE_NOTIFICATION_LOGS;
@@ -26,5 +28,6 @@ fn make_notification_logs<'a>(
 
 pub fn register(reg: &mut karat_http::Registry) {
     follow::register(reg);
+    share::register(reg);
     reg.job(JobSpec::new(MAKE_NOTIFICATION_LOGS, make_notification_logs));
 }

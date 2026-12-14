@@ -31,6 +31,7 @@ pub mod delete;
 pub mod desk_widgets;
 pub mod dispatch;
 pub mod doc_events;
+pub mod docshare;
 pub mod docstatus;
 pub mod error_log;
 pub mod file;

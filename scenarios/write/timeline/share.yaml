@@ -1,0 +1,187 @@
+# frappe.share.add / set_permission dan controller DocShare (FR-DESK-7, M5 S14, C1; frappe/share.py add 21-47,
+# add_docshare 60-101, set_permission 111-123, set_docshare_permission 126-160, check_share_permission 244-278,
+# notify_assignment 281-302; core/doctype/docshare/docshare.py; timeline.md 2.9, T-1, T-2). DocShare baru:
+# validate (validate_user, cek share, is_submittable, cascade read/write), after_insert Comment `Shared` dengan
+# fullname owner DocShare; on_trash Comment `Unshared` (share everyone: get_fullname(None) = user sesi, T-1);
+# Version untuk perubahan izin (track_changes); Notification Log `Share` lewat job make_notification_logs sesudah
+# commit bila notify (settle); follow_shared_documents user_follow membuat Document Follow dan toast di respons.
+# Dokumen e2e- bernama hash; DocShare, Comment, Document Follow, Notification Log dihapus delete_dynamic_links saat
+# dokumen dihapus di akhir (job, settle). Notification Settings `seen` user_perm sudah 0 di seed (set_value 0 tanpa
+# perubahan).
+name: write/timeline/share
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+vars:
+  title: "e2e-${uniq}-share"
+steps:
+  - name: dokumen KT Simple
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${title}" }
+    expect_same: [status]
+    capture: { n: body.data.name }
+
+  - name: share ke user_perm read+write dengan notifikasi
+    request:
+      method: POST
+      path: /api/method/frappe.share.add
+      form: { doctype: KT Simple, name: "${n}", user: user_perm@example.com, read: "1", write: "1", share: "0", notify: "1" }
+    expect_same: [status, body]
+    capture: { s: body.message.name }
+    db_check:
+      - { table: tabDocShare, where: "share_name = '${n}'", columns: [user, share_doctype, share_name, read, write, share, submit, everyone, notify_by_email, owner, modified_by] }
+      - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type, comment_email, comment_by, content, owner] }
+      - { table: tabNotification Log, where: "document_name = '${n}'", columns: [type, for_user, from_user, subject, title, email_content, description, document_type, document_name, app, read, owner], settle: 5000 }
+
+  - name: get_users sesudah share
+    request:
+      method: GET
+      path: /api/method/frappe.share.get_users
+      query: { doctype: KT Simple, name: "${n}" }
+    expect_same: [status, body]
+
+  - name: set_permission write 0 (DocShare diperbarui, Version)
+    request:
+      method: POST
+      path: /api/method/frappe.share.set_permission
+      form: { doctype: KT Simple, name: "${n}", user: user_perm@example.com, permission_to: write, value: "0" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocShare, where: "share_name = '${n}'", columns: [user, read, write, share, submit] }
+      - { table: tabVersion, where: "ref_doctype = 'DocShare' and docname = '${s}'", columns: [ref_doctype, data, owner] }
+
+  - name: set_permission read 0 menghapus share (Comment Unshared, Deleted Document)
+    request:
+      method: POST
+      path: /api/method/frappe.share.set_permission
+      form: { doctype: KT Simple, name: "${n}", user: user_perm@example.com, permission_to: read, value: "0" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocShare, where: "share_name = '${n}'", columns: [user, read, write] }
+      - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type, content, owner] }
+      - { table: tabDeleted Document, where: "deleted_name = '${s}'", columns: [deleted_doctype, deleted_name, owner] }
+
+  - name: set_permission read 0 tanpa share ({})
+    request:
+      method: POST
+      path: /api/method/frappe.share.set_permission
+      form: { doctype: KT Simple, name: "${n}", user: user_perm@example.com, permission_to: read, value: "0" }
+    expect_same: [status, body]
+
+  - name: set_permission write 1 tanpa share membuat share baru (read cascade)
+    request:
+      method: POST
+      path: /api/method/frappe.share.set_permission
+      form: { doctype: KT Simple, name: "${n}", user: user_perm@example.com, permission_to: write, value: "1" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocShare, where: "share_name = '${n}'", columns: [user, read, write, share, submit, everyone] }
+
+  - name: set_permission value bukan int (ValueError sesudah cek izin)
+    request:
+      method: POST
+      path: /api/method/frappe.share.set_permission
+      form: { doctype: KT Simple, name: "${n}", user: user_perm@example.com, permission_to: share, value: "true" }
+    expect_same: [status, body.exc_type]
+    db_check:
+      - { table: tabDocShare, where: "share_name = '${n}'", columns: [user, read, write, share] }
+
+  - name: share everyone (tanpa key user di respons)
+    request:
+      method: POST
+      path: /api/method/frappe.share.add
+      form: { doctype: KT Simple, name: "${n}", everyone: "1" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocShare, where: "share_name = '${n}' and everyone = 1", columns: [user, read, everyone] }
+      - { table: tabComment, where: "reference_name = '${n}' and comment_type = 'Shared'", columns: [content, owner] }
+
+  - name: unshare everyone (T-1 "un-shared this document with Administrator")
+    request:
+      method: POST
+      path: /api/method/frappe.share.set_permission
+      form: { doctype: KT Simple, name: "${n}", user: "", everyone: "1", permission_to: read, value: "0" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabComment, where: "reference_name = '${n}' and comment_type = 'Unshared'", columns: [content, owner] }
+
+  - name: share tanpa user (ke diri sendiri)
+    request:
+      method: POST
+      path: /api/method/frappe.share.add
+      form: { doctype: KT Simple, name: "${n}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocShare, where: "share_name = '${n}' and user = 'Administrator'", columns: [user, read, write] }
+
+  - name: share submit oleh Administrator ke DocType tidak submittable (417)
+    request:
+      method: POST
+      path: /api/method/frappe.share.add
+      form: { doctype: KT Simple, name: "${n}", user: user_limited@example.com, submit: "1" }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: user tidak ada (LinkValidationError)
+    request:
+      method: POST
+      path: /api/method/frappe.share.add
+      form: { doctype: KT Simple, name: "${n}", user: "e2e-${uniq}-tidak-ada" }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: user_limited share submit tanpa hak submit (403)
+    request:
+      method: POST
+      path: /api/method/frappe.share.add
+      form: { doctype: KT Simple, name: "${n}", user: user_perm@example.com, submit: "1" }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: user_limited tanpa hak share KT Owned (403)
+    request:
+      method: POST
+      path: /api/method/frappe.share.add
+      form: { doctype: KT Owned, name: kto-admin-4, user: user_perm@example.com }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body.exc_type, body._server_messages]
+    db_check:
+      - { table: tabDocShare, where: "share_name = 'kto-admin-4'", columns: [user, read, write] }
+
+  - name: user_limited share read ke user_perm (Comment memakai owner DocShare)
+    request:
+      method: POST
+      path: /api/method/frappe.share.add
+      form: { doctype: KT Simple, name: "${n}", user: user_perm@example.com, write: "0" }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocShare, where: "share_name = '${n}' and user = 'user_perm@example.com'", columns: [user, read, write, owner, modified_by] }
+
+  - name: share ke user_follow (follow_shared_documents, toast)
+    request:
+      method: POST
+      path: /api/method/frappe.share.add
+      form: { doctype: KT Simple, name: "${n}", user: user_follow@example.com }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocument Follow, where: "ref_docname = '${n}'", columns: [ref_doctype, ref_docname, user, owner] }
+
+  - name: get_users akhir
+    request:
+      method: GET
+      path: /api/method/frappe.share.get_users
+      query: { doctype: KT Simple, name: "${n}" }
+    expect_same: [status, body]
+
+  - name: hapus dokumen (DocShare, Comment, Document Follow, Notification Log ikut terhapus)
+    request:
+      method: DELETE
+      path: "/api/resource/KT Simple/${n}"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocShare, where: "share_name = '${n}'", columns: [user], settle: 5000 }
+      - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type], settle: 5000 }
+      - { table: tabDocument Follow, where: "ref_docname = '${n}'", columns: [user], settle: 5000 }
+      - { table: tabNotification Log, where: "document_name = '${n}'", columns: [for_user], settle: 5000 }

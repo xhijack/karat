@@ -1,0 +1,92 @@
+# frappe.share.get_users (FR-DESK-7, M5 S14; frappe/share.py:get_users 163-167, _get_users 170-180; timeline.md 2.9,
+# K-5): frappe.get_lazy_doc(doctype, name) tanpa cek izin (dokumen tidak ada = 404 DoesNotExistError, pesan
+# "<DocType> <name> not found"), lalu has_permission(read, print_logs=False): tanpa read `[]`, selain itu semua kolom
+# DocShare dokumen itu (`fields=["*"]`, urutan bawaan creation desc, nilai None ikut). Sidebar Share form Desk
+# memanggilnya (`form/sidebar/share.js` 73). Data seed: DocShare fixture v3 (`kto-admin-4` write untuk user_limited,
+# `kto-admin-1` read user_limited, `kto-admin-2` everyone) dan v5 (`kt5-share-5` everyone di KT Timeline). Baca saja.
+name: read/timeline/share_get_users
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+steps:
+  - name: Administrator KT Owned kto-admin-4 (share user_limited)
+    request:
+      method: GET
+      path: /api/method/frappe.share.get_users
+      query: { doctype: KT Owned, name: kto-admin-4 }
+    expect_same: [status, body]
+
+  - name: Administrator KT Owned kto-admin-2 (share everyone, user null)
+    request:
+      method: GET
+      path: /api/method/frappe.share.get_users
+      query: { doctype: KT Owned, name: kto-admin-2 }
+    expect_same: [status, body]
+
+  - name: Administrator KT Timeline kt5-timeline-1 (fixture v5)
+    request:
+      method: GET
+      path: /api/method/frappe.share.get_users
+      query: { doctype: KT Timeline, name: kt5-timeline-1 }
+    expect_same: [status, body]
+
+  - name: dokumen tanpa share ([])
+    request:
+      method: GET
+      path: /api/method/frappe.share.get_users
+      query: { doctype: KT Simple, name: kt-simple-seed-1 }
+    expect_same: [status, body]
+
+  - name: POST juga diterima (whitelist tanpa batas method)
+    request:
+      method: POST
+      path: /api/method/frappe.share.get_users
+      form: { doctype: KT Owned, name: kto-admin-1 }
+    expect_same: [status, body]
+
+  - name: user_limited membaca lewat share (kto-admin-4)
+    request:
+      method: GET
+      path: /api/method/frappe.share.get_users
+      query: { doctype: KT Owned, name: kto-admin-4 }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: user_limited tanpa read (if_owner, tanpa share) -> []
+    request:
+      method: GET
+      path: /api/method/frappe.share.get_users
+      query: { doctype: KT Owned, name: kto-admin-3 }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: user_perm ditolak User Permission KT Simple -> []
+    request:
+      method: GET
+      path: /api/method/frappe.share.get_users
+      query: { doctype: KT Simple, name: kt-simple-seed-2 }
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: dokumen tidak ada (404, oracle keberadaan nama K-5)
+    request:
+      method: GET
+      path: /api/method/frappe.share.get_users
+      query: { doctype: KT Owned, name: tidak-ada-share-s14 }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: DocType tidak ada
+    request:
+      method: GET
+      path: /api/method/frappe.share.get_users
+      query: { doctype: KT Tidak Ada S14, name: x }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: name bukan str ditolak pydantic (FrappeTypeError)
+    request:
+      method: POST
+      path: /api/method/frappe.share.get_users
+      json: { doctype: KT Owned, name: 4 }
+    expect_same: [status, body.exc_type, body._server_messages]

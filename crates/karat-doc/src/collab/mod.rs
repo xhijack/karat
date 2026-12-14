@@ -16,4 +16,5 @@ pub fn register(reg: &mut ControllerRegistry) {
     // disisipkan `document_follow.py:_follow_document` (M5-D17).
     reg.plain("Document Follow");
     crate::notification_log::register(reg);
+    crate::docshare::register(reg);
 }

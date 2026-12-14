@@ -16,6 +16,14 @@
 //!   `notify_change("add")` di `after_insert` dan `notify_change("update")` di `on_update` (`is_new()` selalu False
 //!   setelah `db_insert`) menerbitkan `docinfo_update` setelah commit.
 //!   Selain itu D-4 (STUB S-DOC-12).
+//! - M5 S14 (M5-D13, K-M5-7): `notify_change` dengan `key_map` penuh (`Like` -> `like_logs`, `Assigned`/`Assignment
+//!   Completed` -> `assignment_logs`, `Attachment`/`Attachment Removed` -> `attachment_logs`; `Comment` -> `comments`
+//!   tetap D-4 sampai `update_comment_in_doc` di-port S19) untuk semua tipe yang isinya tidak mungkin memuat mention
+//!   ([`may_mention`]); `docinfo_update` membawa isi Comment ke room dokumen tanpa cek ulang keanggotaan, seperti
+//!   upstream (K-M5-7, perluasan risiko K-GATE2-8). Tipe di luar `key_map` (`Shared`, `Unshared`, `Info`, ...) tanpa
+//!   mention: no-op. [`add_comment`] generik = `Document.add_comment(comment_type, text, comment_email, comment_by)`
+//!   (`model/document.py` 2065-2087), dipakai ToDo (`add_assign_comment`), DocShare (`Shared`/`Unshared`), dan
+//!   lampiran.
 //!
 //! Event lain yang hook-nya tidak kosong di manifest (`on_trash`) tetap D-4 lewat dispatcher.
 
@@ -38,6 +46,26 @@ pub const NOTIFY_CHANGE_TYPES: [&str; 6] = [
     "Attachment Removed",
 ];
 
+/// `key_map.get(self.comment_type)` (`comment.py:notify_change` 95-102).
+pub fn notify_change_key(comment_type: &str) -> Option<&'static str> {
+    Some(match comment_type {
+        "Like" => "like_logs",
+        "Assigned" | "Assignment Completed" => "assignment_logs",
+        "Comment" => "comments",
+        "Attachment" | "Attachment Removed" => "attachment_logs",
+        _ => return None,
+    })
+}
+
+/// Isi yang mungkin memuat mention untuk `desk/notifications.py:extract_mentions` (BeautifulSoup `html.parser`,
+/// `find_all(class_="mention")`): sesudah entitas HTML diurai, teks memuat `class` dan `mention` (tak peka huruf).
+/// Penyaring konservatif: isi tanpa keduanya pasti tanpa elemen ber-kelas `mention`, jadi `notify_mentions` tidak
+/// bertindak; selebihnya D-4 sampai mention di-port (S19).
+pub fn may_mention(content: &str) -> bool {
+    let text = karat_core::html::unescape_html(content).to_lowercase();
+    text.contains("class") && text.contains("mention")
+}
+
 /// Controller sempit `Comment` (lihat dokumentasi modul).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct CommentController;
@@ -46,8 +74,9 @@ pub struct CommentController;
 pub const EVENTS: &[Event] = &[Event::Validate, Event::AfterInsert, Event::OnUpdate];
 
 /// Badan `after_insert`/`on_update` tidak melakukan apa pun untuk nilai ini: tipe di luar `key_map` (termasuk
-/// `Comment`, satu-satunya tipe yang ditulis `update_comment_in_doc`), dan `notify_mentions` keluar dini karena salah
-/// satu dari `reference_doctype`, `reference_name`, `content` falsy.
+/// `Comment`, satu-satunya tipe yang ditulis `update_comment_in_doc`), dan `notify_mentions` tidak bertindak karena
+/// salah satu dari `reference_doctype`, `reference_name`, `content` falsy atau isinya tanpa mention
+/// ([`may_mention`]).
 pub fn post_insert_is_noop(
     comment_type: &Value,
     reference_doctype: &Value,
@@ -56,9 +85,19 @@ pub fn post_insert_is_noop(
 ) -> bool {
     let typ = pyval::cstr(comment_type);
     let notifies = NOTIFY_CHANGE_TYPES.contains(&typ.as_str());
-    let mentions =
-        pyval::truthy(reference_doctype) && pyval::truthy(reference_name) && pyval::truthy(content);
-    !notifies && !mentions
+    !notifies && !mentions_possible(reference_doctype, reference_name, content)
+}
+
+/// `notify_mentions` bisa bertindak: rujukan dan isi truthy dan isi [`may_mention`] (nilai bukan string: dianggap
+/// mungkin).
+fn mentions_possible(reference_doctype: &Value, reference_name: &Value, content: &Value) -> bool {
+    pyval::truthy(reference_doctype)
+        && pyval::truthy(reference_name)
+        && pyval::truthy(content)
+        && match content {
+            Value::Str(c) => may_mention(c),
+            _ => true,
+        }
 }
 
 /// `Comment.validate()`.
@@ -119,47 +158,90 @@ pub async fn add_attachment_comment(
         }
         Err(e) => return Err(e),
     };
+    let name = loaded.doc.get("name").cloned().unwrap_or(Value::Null);
+    let text = (!text.is_empty()).then_some(text);
+    add_comment(
+        ctx,
+        &loaded.doc.doctype,
+        &name,
+        kind.as_str(),
+        text,
+        None,
+        None,
+    )
+    .await?;
+    Ok(())
+}
+
+/// `Document.add_comment(comment_type="Comment", text=None, comment_email=None, comment_by=None)`
+/// (`model/document.py` 2065-2087) untuk dokumen `reference_doctype`/`reference_name` yang sudah dimuat pemanggil:
+/// `frappe.get_doc({"doctype": "Comment", "comment_type", "comment_email": comment_email or frappe.session.user,
+/// "comment_by", "reference_doctype", "reference_name", "content": text or comment_type}).insert(
+/// ignore_permissions=True)`. Insert lewat jalur internal Comment (`Use::InternalInsert`, controller sempit).
+pub async fn add_comment(
+    ctx: &mut Ctx,
+    reference_doctype: &str,
+    reference_name: &Value,
+    comment_type: &str,
+    text: Option<&str>,
+    comment_email: Option<&str>,
+    comment_by: Option<&str>,
+) -> FrappeResult<DocState> {
     let mut values = IndexMap::new();
-    values.insert("comment_type".to_owned(), Value::from(kind.as_str()));
-    values.insert("comment_email".to_owned(), Value::from(ctx.user.as_str()));
-    values.insert("comment_by".to_owned(), Value::Null);
+    values.insert("comment_type".to_owned(), Value::from(comment_type));
+    let email = comment_email
+        .filter(|e| !e.is_empty())
+        .map_or_else(|| ctx.user.clone(), str::to_owned);
+    values.insert("comment_email".to_owned(), Value::from(email.as_str()));
+    values.insert(
+        "comment_by".to_owned(),
+        comment_by.map_or(Value::Null, Value::from),
+    );
     values.insert(
         "reference_doctype".to_owned(),
-        Value::from(loaded.doc.doctype.as_str()),
+        Value::from(reference_doctype),
     );
-    values.insert(
-        "reference_name".to_owned(),
-        loaded.doc.get("name").cloned().unwrap_or(Value::Null),
-    );
-    let content = if text.is_empty() { kind.as_str() } else { text };
+    values.insert("reference_name".to_owned(), reference_name.clone());
+    let content = text.filter(|t| !t.is_empty()).unwrap_or(comment_type);
     values.insert("content".to_owned(), Value::from(content));
     let mut st = DocState::from_values(ctx, "Comment", values).await?;
     st.flags.ignore_permissions = true;
     st.flags.internal_use = Some(Use::InternalInsert);
-    crate::lifecycle::insert(ctx, &mut st).await
+    crate::lifecycle::insert(ctx, &mut st).await?;
+    Ok(st)
 }
 
-/// Comment lampiran yang `after_insert`/`on_update`-nya di-port: `notify_mentions` tidak bertindak (tanpa penanda
-/// `mention` di isi; `extract_mentions` mencari `span.mention`).
-fn is_attachment_notify(st: &DocState) -> bool {
+/// Comment yang `after_insert`/`on_update`-nya di-port (M4 S10 lampiran, M5 S14 `key_map` penuh): tipe di
+/// `key_map` selain `Comment` (yang juga menulis `_comments` lewat `update_comment_in_doc`, S19) dan `notify_mentions`
+/// tidak bertindak ([`mentions_possible`]).
+fn is_ported_notify(st: &DocState) -> bool {
+    let get = |f: &str| st.doc.get(f).cloned().unwrap_or(Value::Null);
+    let typ = pyval::cstr(&get("comment_type"));
+    notify_change_key(&typ).is_some_and(|k| k != "comments")
+        && !mentions_possible(
+            &get("reference_doctype"),
+            &get("reference_name"),
+            &get("content"),
+        )
+}
+
+/// `Comment.notify_change(action)` (94-113): `docinfo_update` `{"doc": as_dict(), "key": key_map[comment_type],
+/// "action": action}` ke room dokumen rujukan, `after_commit=True`; tipe di luar `key_map` tidak menerbitkan apa pun.
+async fn notify_change(ctx: &mut Ctx, st: &DocState, action: &str) -> FrappeResult<()> {
     let typ = st
         .doc
         .get("comment_type")
         .map(pyval::cstr)
         .unwrap_or_default();
-    let content = st.doc.get("content").map(pyval::cstr).unwrap_or_default();
-    matches!(typ.as_str(), "Attachment" | "Attachment Removed") && !content.contains("mention")
-}
-
-/// `Comment.notify_change(action)` (91-113) untuk tipe lampiran: `docinfo_update` `{"doc": as_dict(), "key":
-/// "attachment_logs", "action": action}` ke room dokumen rujukan, `after_commit=True`.
-async fn notify_change(ctx: &mut Ctx, st: &DocState, action: &str) -> FrappeResult<()> {
+    let Some(key) = notify_change_key(&typ) else {
+        return Ok(());
+    };
     let mut doc = crate::as_dict(&st.doc, &st.metas, crate::AsDict::default())?;
     // `__islocal` sudah False setelah `db_insert` (`as_dict` hanya menyalin properti privat yang truthy).
     doc.shift_remove("__islocal");
     let msg = RealtimeMsg::new(
         "docinfo_update",
-        json!({"doc": doc, "key": "attachment_logs", "action": action}),
+        json!({"doc": doc, "key": key, "action": action}),
     )
     .doc(
         st.doc
@@ -209,10 +291,10 @@ impl DocController for CommentController {
         Box::pin(async move {
             match ev {
                 Event::Validate => validate(ctx, st)?,
-                Event::AfterInsert if is_attachment_notify(st) => {
+                Event::AfterInsert if is_ported_notify(st) => {
                     notify_change(ctx, st, "add").await?;
                 }
-                Event::OnUpdate if is_attachment_notify(st) => {
+                Event::OnUpdate if is_ported_notify(st) => {
                     notify_change(ctx, st, "update").await?;
                 }
                 Event::AfterInsert | Event::OnUpdate => post_insert(st, ev)?,
@@ -246,12 +328,19 @@ mod tests {
         for t in NOTIFY_CHANGE_TYPES {
             assert!(!post_insert_is_noop(&s(t), &n, &n, &n), "{t}");
         }
-        // notify_mentions bertindak (extract_mentions tidak di-port): D-4.
+        // notify_mentions mungkin bertindak (extract_mentions tidak di-port): D-4.
         assert!(!post_insert_is_noop(
             &s("Info"),
             &s("KT Simple"),
             &s("x1"),
-            &s("halo")
+            &s("<span class=\"mention\" data-id=\"a@b.c\">@a</span>")
+        ));
+        // Isi tanpa kelas mention: notify_mentions tidak bertindak (M5 S14).
+        assert!(post_insert_is_noop(
+            &s("Shared"),
+            &s("KT Simple"),
+            &s("x1"),
+            &s("Administrator shared this document with everyone")
         ));
         assert!(post_insert_is_noop(
             &s("Info"),
@@ -261,6 +350,25 @@ mod tests {
         ));
         // comment_type kosong/None: bukan key_map.
         assert!(post_insert_is_noop(&n, &n, &n, &n));
+    }
+
+    #[test]
+    fn mention_konservatif() {
+        assert!(may_mention("<span class=\"mention\">x</span>"));
+        assert!(may_mention("<span CLASS='x MENTION'>x</span>"));
+        // Entitas diurai sebelum diperiksa.
+        assert!(may_mention("<span class=\"&#109;ention\">x</span>"));
+        assert!(!may_mention("tolong mention ini"));
+        assert!(!may_mention(
+            "<div class=\"ql-editor read-mode\"><p>tugas</p></div>"
+        ));
+        assert_eq!(notify_change_key("Assigned"), Some("assignment_logs"));
+        assert_eq!(
+            notify_change_key("Assignment Completed"),
+            Some("assignment_logs")
+        );
+        assert_eq!(notify_change_key("Like"), Some("like_logs"));
+        assert_eq!(notify_change_key("Shared"), None);
     }
 
     #[test]

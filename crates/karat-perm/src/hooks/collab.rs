@@ -14,7 +14,8 @@ use karat_sdk::perm_hooks::{HasPermissionHook, QueryConditionHook};
 use sea_query::{Alias, Asterisk, Condition, Expr, ExprTrait, Query};
 use std::collections::BTreeSet;
 
-const TAG_LINK_QUERY: &str = "frappe.desk.doctype.tag_link.tag_link.get_permission_query_conditions";
+const TAG_LINK_QUERY: &str =
+    "frappe.desk.doctype.tag_link.tag_link.get_permission_query_conditions";
 const DF_HAS_PERMISSION: &str =
     "frappe.email.doctype.document_follow.document_follow.has_permission";
 const DF_QUERY: &str =
@@ -80,9 +81,8 @@ fn document_follow_has_permission<'a>(
 /// `document_follow.py:get_permission_query_conditions(user)`: System Manager tanpa kondisi; selain itu
 /// `` `tabDocument Follow`.`user` = <user> ``.
 fn document_follow_condition(system_manager: bool, user: &str) -> Option<PermCond> {
-    (!system_manager).then(|| {
-        PermCond::Expr(Condition::all().add(col("Document Follow", "user").eq(user)))
-    })
+    (!system_manager)
+        .then(|| PermCond::Expr(Condition::all().add(col("Document Follow", "user").eq(user))))
 }
 
 fn document_follow_query<'a>(
@@ -199,9 +199,21 @@ mod tests {
 
     #[test]
     fn document_follow_izin_per_user() {
-        assert!(document_follow_allows(true, &df(Some("a@x.com")), "b@x.com"));
-        assert!(document_follow_allows(false, &df(Some("a@x.com")), "a@x.com"));
-        assert!(!document_follow_allows(false, &df(Some("a@x.com")), "b@x.com"));
+        assert!(document_follow_allows(
+            true,
+            &df(Some("a@x.com")),
+            "b@x.com"
+        ));
+        assert!(document_follow_allows(
+            false,
+            &df(Some("a@x.com")),
+            "a@x.com"
+        ));
+        assert!(!document_follow_allows(
+            false,
+            &df(Some("a@x.com")),
+            "b@x.com"
+        ));
         assert!(!document_follow_allows(false, &df(None), "b@x.com"));
         assert!(document_follow_condition(true, "a@x.com").is_none());
         assert!(document_follow_condition(false, "a@x.com").is_some());

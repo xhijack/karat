@@ -194,8 +194,18 @@ mod tests {
 
     #[test]
     fn log_types_dan_doctype_tak_diikuti() {
-        for dt in ["ToDo", "Comment", "File", "DocShare", "Document Follow", "Version"] {
-            assert!(NOT_FOLLOWED.contains(&dt) || LOG_TYPES.contains(&dt), "{dt}");
+        for dt in [
+            "ToDo",
+            "Comment",
+            "File",
+            "DocShare",
+            "Document Follow",
+            "Version",
+        ] {
+            assert!(
+                NOT_FOLLOWED.contains(&dt) || LOG_TYPES.contains(&dt),
+                "{dt}"
+            );
         }
         assert!(!LOG_TYPES.contains(&"KT Simple"));
         assert_eq!(values("KT Simple", "x", "u").len(), 3);

@@ -92,12 +92,10 @@ pub fn register(reg: &mut Registry) {
         Param::required("doc_name", ParamType::Str),
         Param::required("following", ParamType::Union(BOOL_OR_STR)),
     ]));
-    reg.method(
-        MethodSpec::new(FOLLOW_DOCUMENT, follow_document).params(&[
-            Param::required("doctype", ParamType::Str),
-            Param::required("doc_name", ParamType::Str),
-        ]),
-    );
+    reg.method(MethodSpec::new(FOLLOW_DOCUMENT, follow_document).params(&[
+        Param::required("doctype", ParamType::Str),
+        Param::required("doc_name", ParamType::Str),
+    ]));
     reg.method(
         MethodSpec::new(UNFOLLOW_DOCUMENT, unfollow_document).params(&[
             Param::required("doctype", ParamType::Any),
