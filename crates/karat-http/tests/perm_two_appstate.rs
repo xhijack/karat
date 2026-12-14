@@ -306,3 +306,261 @@ async fn role_user_permission_dan_meta_lintas_proses() {
     // Informatif (M5-D11 e): latensi pub/sub lintas proses di host ini.
     eprintln!("latensi invalidasi meta A -> B: {} ms", latency.as_millis());
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// M5 S15: Custom DocPerm lewat `permission_manager` (jalur controller nyata) di A, B benar sesudah pesan invalidasi
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Proses uji S15 dengan registri komposisi `karat serve` (`karat_cli::composed_registry`: antrean job terpasang,
+/// karena `delete_doc` meng-enqueue `delete_dynamic_links` sejak M5 S10).
+fn s15_start(sites: &Path) -> Proc {
+    let apps = sites
+        .parent()
+        .map_or_else(|| "var/apps".into(), |v| v.join("apps"));
+    let opts = karat_cli::GlobalOpts {
+        site: None,
+        sites: sites.to_owned(),
+        apps: apps.clone(),
+        verbose: false,
+        force: false,
+    };
+    let state = AppState::new(
+        AppConfig {
+            sites: sites.to_owned(),
+            apps,
+            assets: sites
+                .parent()
+                .map_or_else(|| "var/assets".into(), |v| v.join("assets")),
+            db_max_connections: 4,
+            ..AppConfig::default()
+        },
+        karat_cli::composed_registry(&opts).unwrap(),
+    )
+    .unwrap();
+    let router = karat_http::app(state.clone(), Vec::new());
+    Proc { state, router }
+}
+
+/// POST form ber-token di proses `p`: (status, body JSON).
+async fn post_form(p: &Proc, path: &str, token: &str, form: &[(&str, &str)]) -> (u16, Json) {
+    let body = form
+        .iter()
+        .map(|(k, v)| format!("{}={}", urlencode(k), urlencode(v)))
+        .collect::<Vec<_>>()
+        .join("&");
+    let req = Request::builder()
+        .method("POST")
+        .uri(path)
+        .header("host", SITE)
+        .header("accept", "application/json")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .header("authorization", format!("token {token}"))
+        .body(Body::from(body))
+        .unwrap();
+    let res = p.router.clone().oneshot(req).await.unwrap();
+    let status = res.status().as_u16();
+    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Json::Null))
+}
+
+/// `encodeURIComponent` sempit untuk nilai uji (huruf, angka, spasi).
+fn urlencode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => (b as char).to_string(),
+            b' ' => "+".to_owned(),
+            other => format!("%{other:02X}"),
+        })
+        .collect()
+}
+
+/// User uji S15 dengan satu role (`api_secret` salinan `user_limited`, seperti [`create_user`]).
+async fn s15_create_user(ctx: &mut Ctx, user: &str, key: &str, role: &str) {
+    delete_user(ctx, user).await;
+    exec(
+        ctx,
+        "INSERT INTO `tabUser` (`name`, `email`, `first_name`, `enabled`, `user_type`, `api_key`, `creation`, `modified`) \
+         VALUES (?, ?, 'S15 PM', 1, 'System User', ?, NOW(6), NOW(6))",
+        &[Value::from(user), Value::from(user), Value::from(key)],
+    )
+    .await;
+    exec(
+        ctx,
+        "INSERT INTO `__Auth` (`doctype`, `name`, `fieldname`, `password`, `encrypted`) \
+         SELECT 'User', ?, 'api_secret', `password`, `encrypted` FROM `__Auth` \
+         WHERE `doctype` = 'User' AND `name` = 'user_limited@example.com' AND `fieldname` = 'api_secret'",
+        &[Value::from(user)],
+    )
+    .await;
+    exec(
+        ctx,
+        "INSERT INTO `tabHas Role` (`name`, `parent`, `parenttype`, `parentfield`, `role`, `idx`, `creation`, `modified`) \
+         VALUES (?, ?, 'User', 'roles', ?, 1, NOW(6), NOW(6))",
+        &[
+            Value::from(format!("{user}-role")),
+            Value::from(user),
+            Value::from(role),
+        ],
+    )
+    .await;
+    commit(ctx).await;
+}
+
+/// Jejak tulis `permission_manager` milik user System Manager uji: Custom DocPerm `KT Perm Target` (kembali ke
+/// DocPerm standar), Permission Log, dan Deleted Document yang ditulisnya.
+async fn s15_cleanup(ctx: &mut Ctx, sysmgr: &str) {
+    exec(
+        ctx,
+        "DELETE FROM `tabCustom DocPerm` WHERE `parent` = 'KT Perm Target'",
+        &[],
+    )
+    .await;
+    exec(
+        ctx,
+        "DELETE FROM `tabPermission Log` WHERE `owner` = ?",
+        &[Value::from(sysmgr)],
+    )
+    .await;
+    exec(
+        ctx,
+        "DELETE FROM `tabDeleted Document` WHERE `owner` = ? AND `deleted_doctype` = 'Custom DocPerm'",
+        &[Value::from(sysmgr)],
+    )
+    .await;
+    karat_meta::cache::clear_doctype_cache(ctx, "KT Perm Target")
+        .await
+        .unwrap();
+    commit(ctx).await;
+}
+
+/// Tunggu sampai status GET `path` di B = `want` (≤ 10 detik); latensi sejak respons A dicetak (informatif, M5-D11 e).
+async fn s15_eventually(b: &Proc, path: &str, token: &str, want: u16, what: &str) {
+    let t0 = Instant::now();
+    loop {
+        let (status, body) = get(b, path, token).await;
+        if status == want {
+            eprintln!(
+                "latensi Custom DocPerm A -> B ({what}): {} ms",
+                t0.elapsed().as_millis()
+            );
+            return;
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(10),
+            "{what}: B tidak pernah {want} dalam 10 detik (terakhir {status} {body})"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// `permission_manager.add/update/remove` di A (HTTP, user System Manager, controller Custom DocPerm `on_update` ->
+/// `frappe.clear_cache(doctype=parent)` dan `clear_permissions_cache`) mengubah izin user ber-role KT Manager atas
+/// `KT Perm Target` di B sesudah pesan invalidasi meta (plan bagian 3.2 S15, M5-D2 butir 2, M5-D11).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn custom_docperm_permission_manager_lintas_proses() {
+    let Some(sites) = std::env::var("KARAT_TEST_SITES").ok().map(PathBuf::from) else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let tag = karat_core::random::generate_hash(8).unwrap();
+    let sysmgr = format!("s15pm{tag}@example.com");
+    let target = format!("s15tg{tag}@example.com");
+    let sys_token = format!("s15pm{tag}:ktlimitedsec001");
+    let tg_token = format!("s15tg{tag}:ktlimitedsec001");
+    let a = s15_start(&sites);
+    let b = s15_start(&sites);
+    let mut ctx = admin_ctx(&a).await;
+    let stale = karat_db::sql(
+        &mut ctx.db,
+        "SELECT `name` FROM `tabUser` WHERE (`name` LIKE 's15pm%@example.com' OR `name` LIKE 's15tg%@example.com') \
+         AND `creation` < NOW() - INTERVAL 1 HOUR",
+        &[],
+    )
+    .await
+    .unwrap();
+    for row in stale {
+        if let Some(Value::Str(old)) = row.get("name") {
+            let old = old.clone();
+            s15_cleanup(&mut ctx, &old).await;
+            delete_user(&mut ctx, &old).await;
+        }
+    }
+    // Pristine tidak punya Custom DocPerm `KT Perm Target`; sisa run yang gagal di tengah dibuang dulu (aturan dari
+    // run itu akan memberi KT Manager akses sebelum `add`).
+    s15_cleanup(&mut ctx, &sysmgr).await;
+    s15_create_user(&mut ctx, &sysmgr, &format!("s15pm{tag}"), "System Manager").await;
+    s15_create_user(&mut ctx, &target, &format!("s15tg{tag}"), "KT Manager").await;
+    let list = "/api/resource/KT%20Perm%20Target?limit_page_length=0";
+    let pm = "/api/method/frappe.core.page.permission_manager.permission_manager";
+
+    // B menghangatkan meta KT Perm Target (tanpa aturan KT Manager: 403).
+    let (status, body) = get(&b, list, &tg_token).await;
+    assert_eq!(status, 403, "sebelum add: {body}");
+
+    let (status, body) = post_form(
+        &a,
+        &format!("{pm}.add"),
+        &sys_token,
+        &[("parent", "KT Perm Target"), ("role", "KT Manager"), ("permlevel", "0")],
+    )
+    .await;
+    assert_eq!(status, 200, "add: {body}");
+    s15_eventually(&b, list, &tg_token, 200, "add read").await;
+
+    let (status, body) = post_form(
+        &a,
+        &format!("{pm}.update"),
+        &sys_token,
+        &[
+            ("doctype", "KT Perm Target"),
+            ("role", "KT Manager"),
+            ("permlevel", "0"),
+            ("ptype", "read"),
+            ("value", "0"),
+        ],
+    )
+    .await;
+    assert_eq!(status, 200, "update read 0: {body}");
+    s15_eventually(&b, list, &tg_token, 403, "update read 0").await;
+
+    let (status, body) = post_form(
+        &a,
+        &format!("{pm}.update"),
+        &sys_token,
+        &[
+            ("doctype", "KT Perm Target"),
+            ("role", "KT Manager"),
+            ("permlevel", "0"),
+            ("ptype", "read"),
+            ("value", "1"),
+        ],
+    )
+    .await;
+    assert_eq!(status, 200, "update read 1: {body}");
+    s15_eventually(&b, list, &tg_token, 200, "update read 1").await;
+
+    let (status, body) = post_form(
+        &a,
+        &format!("{pm}.remove"),
+        &sys_token,
+        &[("doctype", "KT Perm Target"), ("role", "KT Manager"), ("permlevel", "0")],
+    )
+    .await;
+    assert_eq!(status, 200, "remove: {body}");
+    s15_eventually(&b, list, &tg_token, 403, "remove").await;
+
+    let (status, body) = post_form(
+        &a,
+        &format!("{pm}.reset"),
+        &sys_token,
+        &[("doctype", "KT Perm Target")],
+    )
+    .await;
+    assert_eq!(status, 200, "reset: {body}");
+
+    s15_cleanup(&mut ctx, &sysmgr).await;
+    delete_user(&mut ctx, &sysmgr).await;
+    delete_user(&mut ctx, &target).await;
+}

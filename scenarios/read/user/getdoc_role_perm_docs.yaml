@@ -1,0 +1,82 @@
+# getdoc dokumen administrasi izin (M5 S15, FR-DESK-9; docs/m5/users.md bagian 3): Role (KT User, System Manager,
+# All; controller Role tanpa onload), Custom DocPerm seed t6jo83rihn (controller Ported S15), User Permission seed
+# t6j42j44d9, dan DocShare seed; docinfo standar, _link_titles, tanpa __onload. Karat dulu 501 untuk Custom DocPerm
+# (S-DOC-12). user_limited ditolak. Baca saja (getdoc DocType tanpa track_seen/track_views tidak menulis).
+name: read/user/getdoc_role_perm_docs
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: getdoc Role KT User
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Role, name: KT User }
+    expect_same: [status, body.docs, body._link_titles, body.docinfo.permissions]
+
+  - name: getdoc Role System Manager
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Role, name: System Manager }
+    expect_same: [status, body.docs, body._link_titles]
+
+  - name: getdoc Role All
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Role, name: All }
+    expect_same: [status, body.docs]
+
+  - name: getdoc Role KT Custom Role
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Role, name: KT Custom Role }
+    expect_same: [status, body.docs]
+
+  - name: getdoc Custom DocPerm t6jo83rihn
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Custom DocPerm, name: t6jo83rihn }
+    expect_same: [status, body.docs, body._link_titles, body.docinfo.permissions]
+
+  - name: getdoc User Permission t6j42j44d9
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: User Permission, name: t6j42j44d9 }
+    expect_same: [status, body.docs, body._link_titles, body.docinfo.permissions]
+
+  - name: REST GET Custom DocPerm t6jmlib31n
+    request:
+      method: GET
+      path: /api/resource/Custom DocPerm/t6jmlib31n
+    expect_same: [status, body]
+
+  - name: frappe.client.get User Permission rdjrrcek6d
+    request:
+      method: GET
+      path: /api/method/frappe.client.get
+      query: { doctype: User Permission, name: rdjrrcek6d }
+    expect_same: [status, body]
+
+  - name: getdoc Custom DocPerm sebagai user_limited ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Custom DocPerm, name: t6jo83rihn }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: getdoc Role sebagai user_limited ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Role, name: KT User }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]

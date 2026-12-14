@@ -1,0 +1,148 @@
+# Request tab form Role v16 (frappe/core/doctype/role/role.js: RoleProfilesTab/UsersTab.get_data, fetch_users,
+# RoleAccessTab.get_data Report/Page/Workspace, PermissionsTab permission_manager.get_permissions, dialog edit
+# frappe.db.get_list/get_value Custom DocPerm) untuk role KT User, System Manager, dan KT Manager (M5 S15,
+# FR-DESK-9; docs/m5/users.md 2.1 B). Semua lewat frappe.desk.reportview.get_list (parent_doctype untuk child
+# Has Role/User Role Profile) dan frappe.client.get_value. Baca saja; di bawah desk/ jadi self-check di OE dan
+# oracle hidup hanya di jendela gerbang (pagar cakupan M5-D21).
+name: desk/user/role_form_lists
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: tab Role Profiles (Has Role parent_doctype Role Profile)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: Has Role
+        filters: '{"role":"KT User","parenttype":"Role Profile"}'
+        fields: '["parent"]'
+        limit: 0
+        parent_doctype: Role Profile
+    expect_same: [status, body]
+
+  - name: tab Users (Has Role parent_doctype User)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: Has Role
+        filters: '{"role":"KT User","parenttype":"User"}'
+        fields: '["parent"]'
+        limit: 0
+        parent_doctype: User
+    expect_same: [status, body]
+    unordered: [body.message]
+
+  - name: fetch_users (User name in, enabled, urut full_name)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: User
+        filters: '{"name":["in",["user_limited@example.com","user_perm@example.com","user_perm2@example.com","user_disabled@example.com"]],"enabled":1}'
+        fields: '["name","full_name","email"]'
+        order_by: full_name asc
+        limit: 0
+    expect_same: [status, body]
+
+  - name: tab Reports (Has Role role System Manager)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: Report
+        filters: '[["Has Role","role","=","System Manager"]]'
+        fields: '["name","module","report_type","ref_doctype"]'
+        order_by: name asc
+        distinct: true
+        limit: 0
+    expect_same: [status, body]
+
+  - name: tab Pages (Has Role role System Manager)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: Page
+        filters: '[["Has Role","role","=","System Manager"]]'
+        fields: '["name","title","module"]'
+        order_by: name asc
+        distinct: true
+        limit: 0
+    expect_same: [status, body]
+
+  - name: tab Workspaces (Has Role role KT User)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: Workspace
+        filters: '[["Has Role","role","=","KT User"]]'
+        fields: '["name","title","module"]'
+        order_by: name asc
+        distinct: true
+        limit: 0
+    expect_same: [status, body]
+
+  - name: tab Permissions (get_permissions role KT Manager)
+    request:
+      method: POST
+      path: /api/method/frappe.core.page.permission_manager.permission_manager.get_permissions
+      headers: { Origin: "${origin}" }
+      form: { role: KT Manager }
+    expect_same: [status, body]
+
+  - name: tab Permissions role KT User
+    request:
+      method: POST
+      path: /api/method/frappe.core.page.permission_manager.permission_manager.get_permissions
+      headers: { Origin: "${origin}" }
+      form: { role: KT User }
+    expect_same: [status, body]
+    unordered: ["body.message[*].linked_doctypes"]
+
+  - name: dialog edit Custom DocPerm (get_list creation desc limit 1)
+    request:
+      method: POST
+      path: /api/method/frappe.client.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: Custom DocPerm
+        filters: '{"parent":"KT Series","role":"KT User","permlevel":0,"if_owner":0}'
+        fields: '["name"]'
+        order_by: creation desc
+        limit_page_length: 1
+    expect_same: [status, body]
+
+  - name: dialog edit Custom DocPerm (get_value)
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_value
+      query:
+        doctype: Custom DocPerm
+        filters: '{"parent":"KT Series","role":"System Manager","permlevel":0,"if_owner":0}'
+        fieldname: name
+    expect_same: [status, body]
+
+  - name: User Role Profile user_perm (parent_doctype User)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_list
+      headers: { Origin: "${origin}" }
+      form:
+        doctype: User Role Profile
+        filters: '{"parenttype":"User","parent":"user_perm@example.com"}'
+        fields: '["role_profile"]'
+        limit: 0
+        parent_doctype: User
+    expect_same: [status, body]

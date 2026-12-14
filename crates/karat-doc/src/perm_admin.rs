@@ -665,6 +665,129 @@ mod tests {
         assert_eq!(v.messages.len(), 1);
     }
 
+    /// Ctx Administrator atas DB pribadi (`KARAT_TEST_SITES`); None = dilewati.
+    async fn db_ctx() -> Option<Ctx> {
+        let sites = std::env::var("KARAT_TEST_SITES").ok()?;
+        let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
+        let site = sites.get("karat.localhost").await.ok()?;
+        let ss = karat_db::singles::get_detached(&site, "System Settings")
+            .await
+            .ok()?;
+        let mut ctx = Ctx::new(
+            site,
+            karat_core::RequestHead::for_test("POST", "/api/method/x", &[]),
+            std::sync::Arc::new(karat_core::SystemClock),
+            ss,
+        );
+        ctx.set_user("Administrator", Some("System User".into()));
+        // `delete_doc` meng-enqueue `delete_dynamic_links` (M5 S10): antrean uji Inline berisi job karat-doc.
+        let mut jobs = karat_http::Registry::default();
+        crate::delete::register_jobs(&mut jobs);
+        karat_jobs::testing::install(&mut ctx, &jobs);
+        Some(ctx)
+    }
+
+    async fn count(ctx: &mut Ctx, sql: &str) -> i64 {
+        let rows = karat_db::sql(&mut ctx.db, sql, &[]).await.unwrap();
+        rows.first()
+            .and_then(|r| r.values().next())
+            .map(|v| karat_core::meta::value_cint(Some(v)))
+            .unwrap_or_default()
+    }
+
+    /// `setup_custom_perms` menyalin setiap DocPerm `KT Perm Target` ke Custom DocPerm (nama hash baru, `idx`, role,
+    /// permlevel, hak, `if_owner`, `mask` ikut; Permission Log `Added` per baris), kedua kali tidak menyalin lagi.
+    /// Tidak membaca meta `KT Perm Target` di transaksi yang belum commit (aturan A9: cache hanya dibuang).
+    /// Transaksi di-rollback.
+    #[tokio::test]
+    async fn setup_custom_perms_menyalin_kolom_db() {
+        let Some(mut ctx) = db_ctx().await else {
+            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            return;
+        };
+        let logs = "SELECT COUNT(*) FROM `tabPermission Log` WHERE `for_document` = 'KT Perm Target' \
+                    AND `status` = 'Added' AND `reference_type` = 'Custom DocPerm'";
+        let logs_before = count(&mut ctx, logs).await;
+        assert!(setup_custom_perms(&mut ctx, "KT Perm Target").await.unwrap());
+        assert!(!setup_custom_perms(&mut ctx, "KT Perm Target").await.unwrap());
+        let cols = "`role`, `permlevel`, `idx`, `read`, `write`, `create`, `delete`, `submit`, `cancel`, `amend`, \
+                    `report`, `export`, `import`, `share`, `print`, `email`, `if_owner`, `select`, `mask`, `impersonate`";
+        let standard = karat_db::sql(
+            &mut ctx.db,
+            &format!("SELECT {cols} FROM `tabDocPerm` WHERE `parent` = 'KT Perm Target' ORDER BY `idx`"),
+            &[],
+        )
+        .await
+        .unwrap();
+        let custom = karat_db::sql(
+            &mut ctx.db,
+            &format!("SELECT {cols} FROM `tabCustom DocPerm` WHERE `parent` = 'KT Perm Target' ORDER BY `idx`"),
+            &[],
+        )
+        .await
+        .unwrap();
+        assert_eq!(standard.len(), 2);
+        assert_eq!(custom, standard);
+        assert_eq!(
+            count(
+                &mut ctx,
+                "SELECT COUNT(*) FROM `tabCustom DocPerm` c JOIN `tabDocPerm` d ON c.`name` = d.`name` \
+                 WHERE c.`parent` = 'KT Perm Target'"
+            )
+            .await,
+            0,
+            "nama DocPerm tidak dipakai ulang"
+        );
+        assert_eq!(count(&mut ctx, logs).await - logs_before, 2);
+        ctx.db.rollback_and_chain().await.unwrap();
+        assert_eq!(
+            count(&mut ctx, "SELECT COUNT(*) FROM `tabCustom DocPerm` WHERE `parent` = 'KT Perm Target'").await,
+            0
+        );
+    }
+
+    /// `permission_manager.remove` atas aturan terakhir (KT Restricted punya satu DocPerm): salinan
+    /// `setup_custom_perms` dan hapus terjadi dulu, lalu `ValidationError` "There must be atleast one permission rule."
+    /// berjudul "Cannot Remove" (J11); sesudah rollback tidak tersisa Custom DocPerm, Deleted Document, maupun
+    /// Permission Log.
+    #[tokio::test]
+    async fn remove_aturan_terakhir_rollback_db() {
+        let Some(mut ctx) = db_ctx().await else {
+            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            return;
+        };
+        let e = remove_permission(
+            &mut ctx,
+            "KT Restricted",
+            &json!("System Manager"),
+            &json!(0),
+            &json!(0),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(e.exc, ExcType::ValidationError);
+        assert_eq!(e.message, "There must be atleast one permission rule.");
+        let last = ctx.message_log.last().map(|m| m.to_json()).unwrap();
+        assert_eq!(last["title"], json!("Cannot Remove"));
+        // Sebelum rollback: aturan salinan sudah terhapus, Deleted Document dan Permission Log `Removed` tertulis.
+        assert_eq!(
+            count(&mut ctx, "SELECT COUNT(*) FROM `tabCustom DocPerm` WHERE `parent` = 'KT Restricted'").await,
+            0
+        );
+        let removed = "SELECT COUNT(*) FROM `tabPermission Log` WHERE `for_document` = 'KT Restricted' \
+                       AND `status` = 'Removed'";
+        assert_eq!(count(&mut ctx, removed).await, 1);
+        ctx.db.rollback_and_chain().await.unwrap();
+        for sql in [
+            "SELECT COUNT(*) FROM `tabCustom DocPerm` WHERE `parent` = 'KT Restricted'",
+            "SELECT COUNT(*) FROM `tabPermission Log` WHERE `for_document` = 'KT Restricted'",
+            "SELECT COUNT(*) FROM `tabDeleted Document` WHERE `deleted_doctype` = 'Custom DocPerm' \
+             AND `data` LIKE '%KT Restricted%'",
+        ] {
+            assert_eq!(count(&mut ctx, sql).await, 0, "{sql}");
+        }
+    }
+
     #[test]
     fn role_otomatis_di_doctype_kustom_untuk_non_admin() {
         let h = DocTypeHeader {

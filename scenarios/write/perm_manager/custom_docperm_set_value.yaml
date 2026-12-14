@@ -1,0 +1,85 @@
+# Jalur form Role v16 (role.js): frappe.client.set_value Custom DocPerm (M5 S15, FR-DESK-9; docs/m5/users.md 2.1 B,
+# 2.5): controller Custom DocPerm Ported (custom_docperm.py:on_update -> frappe.clear_cache(doctype=parent);
+# get_permission_log_options for_doctype DocType, for_document parent, reference_type/reference Custom DocPerm).
+# Efek langsung pada meta: user_limited (KT User) mendapat write KT Series sesudah set_value (get_doc_permissions
+# membaca meta yang sudah dibuang). Karat dulu 501 (S-DOC-12 controller Custom DocPerm). reset: menulis Custom
+# DocPerm seed t6jo83rihn dan Permission Log.
+name: write/perm_manager/custom_docperm_set_value
+as: Administrator
+milestone: M5
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: izin user_limited atas KT Series sebelum (write 0)
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_doc_permissions
+      query: { doctype: KT Series, docname: KT-SER-2026-00001 }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: set_value write 1 pada Custom DocPerm KT User (KT Series)
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      headers: { Origin: "${origin}" }
+      form: { doctype: Custom DocPerm, name: t6jo83rihn, fieldname: write, value: "1" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCustom DocPerm, where: "name = 't6jo83rihn'" }
+      - { table: tabPermission Log, where: "reference = 't6jo83rihn'" }
+
+  - name: izin user_limited atas KT Series sesudah (write 1, meta dibuang)
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_doc_permissions
+      query: { doctype: KT Series, docname: KT-SER-2026-00001 }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: getdoc Custom DocPerm t6jo83rihn
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Custom DocPerm, name: t6jo83rihn }
+    expect_same: [status, body.docs, body._link_titles]
+
+  - name: set_value dict (write 0, export 1)
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      headers: { Origin: "${origin}" }
+      json: { doctype: Custom DocPerm, name: t6jo83rihn, fieldname: { write: 0, export: 1 } }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCustom DocPerm, where: "name = 't6jo83rihn'", columns: [name, write, export, modified_by] }
+      - { table: tabPermission Log, where: "reference = 't6jo83rihn'" }
+
+  - name: set_value tanpa perubahan (tanpa Permission Log baru)
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      headers: { Origin: "${origin}" }
+      form: { doctype: Custom DocPerm, name: t6jo83rihn, fieldname: export, value: "1" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabPermission Log, where: "reference = 't6jo83rihn'", columns: [name, status] }
+
+  - name: set_value role tidak ada (validasi Link)
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      headers: { Origin: "${origin}" }
+      form: { doctype: Custom DocPerm, name: t6jo83rihn, fieldname: role, value: Role Tidak Ada S15 }
+    expect_same: [status, body]
+
+  - name: set_value oleh user_limited ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+      form: { doctype: Custom DocPerm, name: t6jo83rihn, fieldname: write, value: "1" }
+    expect_same: [status, body]
