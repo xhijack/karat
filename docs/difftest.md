@@ -1446,6 +1446,47 @@ Sejak M4 (tahap S3, M4-D3, M4-D4 a, M4-D21):
   masih hidup, menunggu paling lama `CI_KILL_GRACE` detik (bawaan 10), lalu SIGKILL; Playwright, `karat serve`, dan
   `karat-difftest` tidak menjadi yatim, lalu jendela oracle dilepas.
 
+## Konkurensi sisi A/B (O4, M5 tahap S3b)
+
+Tahap S3b (docs/m5/plan.md bagian 3.2 S3b, M5-D4, docs/m5/ci.md 6.1 butir 9 dan 7.5; serah terima
+docs/m5/handoff-s03b.md). Di oracle vs Karat, isi setiap tahap per skenario dijalankan serentak di kedua sisi
+(`tokio::join!` di runtime `current_thread`, jadi I/O kedua sisi saling menyela):
+
+- reset `isolation: reset`: pemeriksaan tanpa efek kedua sisi dulu (konfigurasi sisi, pagar oracle hidup M5-D18 h;
+  satu gagal = tidak ada sisi yang direset), antrean job oracle dan Karat ditunggu idle sekali, lalu DB, cache, dan
+  berkas tiap sisi dipulihkan serentak lewat koneksi admin sendiri;
+- login setup, snapshot dbdiff "sebelum", request setiap langkah (termasuk langkah `realtime`: socket, `subscribe`,
+  pemicu, dan jeda per sisi), akhir dbdiff (tunggu antrean sekali lalu `Snapshot::finish` serentak), logout teardown,
+  dan sesi property.
+
+Yang tidak berubah: batas antartahap dan antarlangkah tetap serial, jadi urutan request per sisi, atribusi log D-4 H5
+per langkah (ekor log dibaca sebelum dan sesudah langkah, sesudah kedua sisi selesai), memo antrean O3, `db_check`,
+`fs_check`, dan seluruh perbandingan sama seperti sebelumnya. Kegagalan satu sisi tidak menutupi sisi lain: galat
+kirim atau galat reset kedua sisi dilaporkan (jalur lama berhenti di sisi A). dbdiff akhir skenario `ddl: true` tetap
+berurutan (snapshot skema dan pristine). Self-check selalu berurutan: satu oracle melayani kedua sisinya, dan login
+paralel Administrator ke oracle yang sama bisa 500.
+
+Jalan kembali: `DIFFTEST_SERIAL_SIDES=1` (atau `karat-difftest --serial-sides`) mengembalikan perilaku berurutan lama
+persis (sisi A dikirim dan dijawab dulu, lalu sisi B; satu koneksi admin reset). Mode yang benar-benar berjalan
+dicetak `sisi A/B: ...` di awal dan akhir run, ditulis ke ringkasan `DIFFTEST_SUMMARY_OUT` (`sides_mode`
+`serentak`/`berurutan`/`self-check`, `concurrent_steps`), dan dicatat `scripts/ci.sh` sebagai baris history
+`difftest:sisi <mode> <n> langkah serentak` (ditandai `(DIFFTEST_SERIAL_SIDES=…)` bila datang dari env).
+
+Uji: `cargo test -p karat-difftest --test runner_o4` (server tiruan yang menahan request ke-n sampai sisi lain
+menerima request ke-n: O4 saling melihat di login, langkah, dan logout, jalur berurutan tidak; urutan request per sisi
+sama di kedua mode; galat kedua sisi dilaporkan; beda yang disuntik terdeteksi) dan `runner::tests::o4_*` (korpus
+laporan identik di kedua mode, atribusi H5 saat sisi oracle ditahan 300 ms, reset dulu lalu urutan per sisi,
+self-check tetap berurutan). Gerbang flake: `--repeat 3` dengan O4 dan dengan `DIFFTEST_SERIAL_SIDES=1` terhadap OE +
+Karat pribadi di tahap (langkah realtime tidak bisa terhadap OE, lihat handoff-s03b), lalu `desk/realtime` dan
+`desk/limited` `--repeat 3` di jendela G2 sebelum angka CI otoritatif.
+
+Tahap CI terkait (S3b): tahap latar `rust-db` (O8, M5-D4) menjalankan uji DB berat `CI_HEAVY_DB_TESTS`
+(`karat-db:schema_db`, `karat-cli:scheduler_two_procs`, `karat-cli:backup_restore`, yang ada di workspace) bersamaan
+dengan `difftest` dan `e2e-karat`; tahap `rust` di run yang memuat `rust-db` menjalankan `cargo test --workspace --lib
+--bins --test <semua uji lain>` lalu `--doc` (`heavy_test_plan`, tanpa uji yang terlewat). Tahap latar mencatat
+durasinya sendiri `latar:<tahap>`. `ROUNDTRIP_SCHEMA_BASE` dari env ditolak `scripts/ci.sh` kecuali
+`KARAT_CI_ALLOW_ROUNDTRIP_SCHEMA_BASE=1`, yang dicatat `difftest:roundtrip-base` (G1B-5).
+
 ## Self-check
 
 `--self-check` menjalankan setiap langkah dua kali ke oracle (sisi A lalu B) dengan dua sesi terpisah.

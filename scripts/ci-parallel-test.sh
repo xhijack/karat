@@ -23,6 +23,12 @@
 #     serentak, log dan status terpisah, kegagalan tidak menular, hanya tahap yang langsung mengikuti dengan urutan
 #     pair_of yang dipasangkan); O7 persiapan e2e-karat tanpa FORCE dan baris `prepare:e2e-karat`; W7 timing_history
 #     dan jobs_history; finalize_oracle memanggil oracle_dirty_clear hanya bila semua langkah akhir lulus (M5-D5 k).
+#  9. M5 tahap S3b (docs/m5/plan.md bagian 3.2 S3b, M5-D4 O4/O8, K-M5-23): tahap latar rust-db berpasangan dengan
+#     difftest dan e2e-karat; tahap latar mencatat durasinya sendiri `latar:<tahap>` (juga saat gagal); G1B-5
+#     check_roundtrip_base menolak ROUNDTRIP_SCHEMA_BASE dari env tanpa izin dan roundtrip_base_history mencatatnya;
+#     sides_history mencatat mode sisi O4 dari ringkasan; heavy_test_plan, rust_cargo_test, dan stage_rust-db dengan
+#     `cargo` tiruan (uji berat ditunda hanya bila rust-db ikut run, tanpa uji yang terlewat; rencana yang tidak setara
+#     ditolak).
 # Pemakaian: scripts/ci-parallel-test.sh (exit 0 = lulus).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -43,10 +49,12 @@ check() {
 }
 
 fn="$(sed -n '/^writes_oracle() {/p; /^group_alive() {/p; /^history_line() {/p; /^report_stage() {/,/^}/p; /^run_stage() {/,/^}/p;
-  /^pair_of() {/,/^}/p; /^prepare_pair() {/,/^}/p; /^pair_stage() {/,/^}/p; /^run_pair() {/,/^}/p;
+  /^pair_of() {/,/^}/p; /^prepare_pair() {/,/^}/p; /^timed_pair_stage() {/,/^}/p; /^pair_stage() {/,/^}/p;
+  /^run_pair() {/,/^}/p;
   /^run_stages() {/,/^}/p; /^difftest_bin() {/,/^}/p; /^start_group() {/,/^}/p; /^wait_group() {/,/^}/p;
   /^kill_groups() {/,/^}/p; /^close_window() {/,/^}/p; /^install_traps() {/,/^}/p' scripts/ci.sh)"
-for f in writes_oracle group_alive history_line report_stage run_stage pair_of prepare_pair pair_stage run_pair run_stages \
+for f in writes_oracle group_alive history_line report_stage run_stage pair_of prepare_pair timed_pair_stage pair_stage \
+  run_pair run_stages \
   difftest_bin start_group wait_group kill_groups close_window install_traps; do
   grep -q "^$f() {" <<<"$fn" || { echo "$f tidak ditemukan di scripts/ci.sh" >&2; exit 1; }
 done
@@ -82,6 +90,7 @@ run_ci() {
     stage_oracle() { stage_fake oracle; }
     stage_audit() { stage_fake audit; }
     stage_backup-rt() { stage_fake backup-rt; }
+    stage_rust-db() { stage_fake rust-db; }
     # prepare_pair asli memanggil ensure_karat_redis, cargo, dan karat-env.sh: diganti karat-env.sh tiruan.
     mkdir -p scripts
     printf '#!/usr/bin/env bash\necho "karat-env FORCE=$FORCE KARAT_DB=$KARAT_DB"\nexit "${FAKE_PREP_RC:-0}"\n' \
@@ -93,8 +102,8 @@ run_ci() {
     echo "$failed $(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%d", b - a }')"
   )
 }
-# Baris `prepare:` (W7) diperiksa terpisah di kasus 8.
-hist() { cut -f3,4 "$1/target/ci/history.tsv" | grep -v '^prepare:' | tr '\t\n' ': ' | sed 's/ $//'; }
+# Baris `prepare:` (W7) diperiksa terpisah di kasus 8, baris `latar:` (durasi tahap latar, S3b) di kasus 9.
+hist() { cut -f3,4 "$1/target/ci/history.tsv" | grep -v '^prepare:\|^latar:' | tr '\t\n' ': ' | sed 's/ $//'; }
 overlap() {
   # 1 bila kedua tahap tumpang tindih waktunya.
   awk -v s1="$(cat "$1/target/ci/$2.start")" -v e1="$(cat "$1/target/ci/$2.end")" \
@@ -208,14 +217,15 @@ read -r f _ < <(run_ci "$d" e2e-oracle rust)
 check "5e urutan terbalik serial" "$(overlap "$d" rust e2e-oracle)" 0
 # Urutan `full` di ci.sh (dibaca apa adanya) memasangkan kedua pasangan.
 full="$(sed -n 's/^\[ "\${stages\[\*\]}" = full \] && stages=(\(.*\))$/\1/p' scripts/ci.sh)"
-check "5f urutan full" "$full" "oracle rust e2e-oracle audit difftest e2e-karat"
+check "5f urutan full" "$full" "oracle rust e2e-oracle audit difftest e2e-karat rust-db"
 d="$tmp/5f"
 # shellcheck disable=SC2086
 read -r f _ < <(run_ci "$d" $full)
 check "5f full failed" "$f" 0
-check "5f full history" "$(hist "$d")" "oracle:ok rust:ok e2e-oracle:ok audit:ok difftest:ok e2e-karat:ok"
+check "5f full history" "$(hist "$d")" "oracle:ok rust:ok e2e-oracle:ok audit:ok difftest:ok e2e-karat:ok rust-db:ok"
 check "5f full rust || e2e-oracle" "$(overlap "$d" rust e2e-oracle)" 1
 check "5f full difftest || e2e-karat" "$(overlap "$d" difftest e2e-karat)" 1
+check "5f full difftest || rust-db (O8, S3b)" "$(overlap "$d" difftest rust-db)" 1
 check "5f full audit sesudah e2e-oracle" "$(overlap "$d" audit e2e-oracle)" 0
 
 # --- 8. M5: O8 tiga tahap, O7, W7 ---------------------------------------------------------------------------------
@@ -291,6 +301,141 @@ check "8i restore_history" "$(
 # M5-D5 k: oracle_dirty_clear hanya bila semua langkah akhir lulus.
 check "8h finalize_oracle memanggil oracle_dirty_clear bersyarat rc" \
   "$(sed -n '/^finalize_oracle() {/,/^}/p' scripts/ci.sh | grep -c 'if \[ "\$rc" = 0 \] && declare -F oracle_dirty_clear')" 1
+
+# --- 9. M5 S3b: tahap latar rust-db (O8), durasi tahap latar, G1B-5, mode sisi O4, rencana uji DB berat -------------
+d="$tmp/9a"
+read -r f _ < <(FAKE_SLEEP=1 run_ci "$d" difftest e2e-karat rust-db)
+check "9a failed" "$f" 0
+check "9a difftest || rust-db" "$(overlap "$d" difftest rust-db)" 1
+check "9a e2e-karat || rust-db" "$(overlap "$d" e2e-karat rust-db)" 1
+check "9a history" "$(hist "$d")" "difftest:ok e2e-karat:ok rust-db:ok"
+check "9a latar" "$(cut -f3,4 "$d/target/ci/history.tsv" | grep '^latar:' | tr '\t\n' ':|')" \
+  "latar:e2e-karat:ok|latar:rust-db:ok|"
+check "9a durasi latar sendiri" \
+  "$(awk -F'\t' '$3 == "latar:rust-db" { print ($5 == "1s" || $5 == "2s") ? "ya" : "tidak " $5 }' "$d/target/ci/history.tsv")" ya
+d="$tmp/9b"
+read -r f _ < <(FAKE_RC_rust_db=3 run_ci "$d" difftest e2e-karat rust-db)
+check "9b rust-db gagal" "$f" 1
+check "9b tidak menular" "$(hist "$d")" "difftest:ok e2e-karat:ok rust-db:GAGAL"
+check "9b latar GAGAL tetap tercatat" "$(cut -f3,4 "$d/target/ci/history.tsv" | grep -c '^latar:rust-db	GAGAL$')" 1
+d="$tmp/9c"
+read -r f _ < <(CI_SERIAL=1 FAKE_SLEEP=1 run_ci "$d" difftest e2e-karat rust-db)
+check "9c CI_SERIAL serial, tanpa latar" \
+  "$(overlap "$d" difftest rust-db)$(cut -f3 "$d/target/ci/history.tsv" | grep -c '^latar:' || true)" 00
+check "9c penundaan uji berat hanya bila rust-db di daftar tahap" \
+  "$(grep -c '^for s in "\${stages\[@\]}"; do \[ "\$s" = rust-db \] && CI_HEAVY_DEFER=1; done$' scripts/ci.sh)" 1
+# G1B-5: ROUNDTRIP_SCHEMA_BASE.
+gfn="$(sed -n '/^check_roundtrip_base() {/,/^}/p; /^roundtrip_base_history() {/,/^}/p; /^sides_history() {/,/^}/p;
+  /^summary_get() {/p' scripts/ci.sh)"
+for f in check_roundtrip_base roundtrip_base_history sides_history summary_get; do
+  grep -q "^$f() {" <<<"$gfn" || { echo "$f tidak ditemukan di scripts/ci.sh" >&2; exit 1; }
+done
+# rb: check_roundtrip_base dengan env pemanggil; cetak `<status> <nilai di proses anak>` dan baris history.
+rb() {
+  (
+    eval "$gfn"
+    h="$tmp/9-history.tsv"
+    : >"$h"
+    history_line() { printf '%s\t%s\n' "$1" "$2" >>"$h"; }
+    st=0
+    check_roundtrip_base 2>"$tmp/9-err.txt" || st=$?
+    [ "$st" = 0 ] && roundtrip_base_history
+    echo "$st $(bash -c 'echo "${ROUNDTRIP_SCHEMA_BASE-"-"}"') $(tr '\t\n' ':|' <"$h")"
+  )
+}
+check "9d tanpa ROUNDTRIP_SCHEMA_BASE" "$(env -u ROUNDTRIP_SCHEMA_BASE bash -c "$(declare -f rb); gfn=\$1 tmp=\$2 rb" _ "$gfn" "$tmp")" \
+  "0 - "
+check "9d nilai kosong dibuang" "$(ROUNDTRIP_SCHEMA_BASE= rb)" "0 - "
+check "9d pristine ditolak" "$(ROUNDTRIP_SCHEMA_BASE=pristine rb)" "2 pristine "
+check "9d pesan menyebut G1B-5" "$(grep -c 'G1B-5' "$tmp/9-err.txt")" 1
+check "9d nama DB lain juga ditolak" "$(ROUNDTRIP_SCHEMA_BASE=karat_pristine rb | cut -d' ' -f1)" 2
+check "9d izin darurat: diteruskan dan dicatat" \
+  "$(ROUNDTRIP_SCHEMA_BASE=pristine KARAT_CI_ALLOW_ROUNDTRIP_SCHEMA_BASE=1 rb)" \
+  "0 pristine difftest:roundtrip-base:pristine (KARAT_CI_ALLOW_ROUNDTRIP_SCHEMA_BASE=1, G1B-5)|"
+check "9d stage_difftest memanggil roundtrip_base_history sebelum roundtrip.sh" \
+  "$(sed -n '/^stage_difftest() {/,/^}/p' scripts/ci.sh | grep -A1 '^    roundtrip_base_history$' | grep -c 'scripts/roundtrip.sh')" 1
+# O4: sides_history.
+sh9() {
+  (
+    eval "$gfn"
+    h="$tmp/9s-history.tsv"
+    : >"$h"
+    history_line() { printf '%s\t%s\n' "$1" "$2" >>"$h"; }
+    sides_history "$1"
+    tr '\t\n' ':|' <"$h"
+  )
+}
+printf 'ok\t1\nsides_mode\tserentak\nconcurrent_steps\t2345\n' >"$tmp/9-sum.tsv"
+check "9e mode serentak" "$(sh9 "$tmp/9-sum.tsv")" "difftest:sisi:serentak 2345 langkah serentak|"
+printf 'ok\t1\nsides_mode\tberurutan\nconcurrent_steps\t0\n' >"$tmp/9-sum.tsv"
+check "9e jalan kembali dari env ditandai" "$(DIFFTEST_SERIAL_SIDES=1 sh9 "$tmp/9-sum.tsv")" \
+  "difftest:sisi:berurutan 0 langkah serentak (DIFFTEST_SERIAL_SIDES=1)|"
+printf 'ok\t1\n' >"$tmp/9-sum.tsv"
+check "9e ringkasan lama tanpa sides_mode" "$(sh9 "$tmp/9-sum.tsv")" ""
+check "9e ringkasan hilang" "$(sh9 "$tmp/9-tidak-ada.tsv")" ""
+check "9e stage_difftest memanggil sides_history" \
+  "$(sed -n '/^stage_difftest() {/,/^}/p' scripts/ci.sh | grep -c '^    sides_history "\$sum"$')" 1
+# Rencana uji DB berat dengan `cargo` tiruan (executable di PATH: nice dan env memanggilnya juga).
+hfn="$(sed -n '/^heavy_test_plan() {/,/^}/p; /^rust_cargo_test() {/,/^}/p; /^stage_rust-db() {/,/^}/p' scripts/ci.sh)"
+for f in heavy_test_plan rust_cargo_test stage_rust-db; do
+  grep -q "^$f() {" <<<"$hfn" || { echo "$f tidak ditemukan di scripts/ci.sh" >&2; exit 1; }
+done
+mkdir -p "$tmp/9bin"
+cat >"$tmp/9bin/cargo" <<'EOF2'
+#!/usr/bin/env bash
+echo "$*" >>"$FAKE_CARGO_LOG"
+[ "$1" = metadata ] && cat "$FAKE_CARGO_META"
+exit 0
+EOF2
+chmod +x "$tmp/9bin/cargo"
+meta() { # meta TARGET-TAMBAHAN-JSON: metadata tiruan karat-cli (bin + uji) dan karat-db (lib + uji + schema_db)
+  printf '{"packages":[{"name":"karat-db","targets":[{"kind":["lib"],"name":"karat_db","test":true,"doctest":true},'
+  printf '{"kind":["test"],"name":"query_db","test":true},{"kind":["test"],"name":"schema_db","test":true}%s]},' "$1"
+  printf '{"name":"karat-cli","targets":[{"kind":["bin"],"name":"karat","test":true},'
+  printf '{"kind":["test"],"name":"stub_registry","test":true}]}]}\n'
+}
+# hp FUNGSI ARG...: jalankan fungsi rencana dengan cargo tiruan; cetak `<status>|<log cargo>|<history>`.
+hp() {
+  (
+    eval "$hfn"
+    export PATH="$tmp/9bin:$PATH" FAKE_CARGO_LOG="$tmp/9-cargo.log" FAKE_CARGO_META="$tmp/9-meta.json"
+    : >"$FAKE_CARGO_LOG"
+    h="$tmp/9h-history.tsv"
+    : >"$h"
+    history_line() { printf '%s\t%s\n' "$1" "$2" >>"$h"; }
+    ci_db_test_env() { echo "ci_db_test_env $1" >>"$FAKE_CARGO_LOG"; }
+    acceptance_history() { echo "acceptance_history $*" >>"$FAKE_CARGO_LOG"; }
+    CI_HEAVY_DB_TESTS="karat-db:schema_db karat-cli:scheduler_two_procs karat-cli:backup_restore"
+    logdir="$tmp" MILESTONE=M4
+    st=0
+    "$@" >"$tmp/9-out.txt" 2>&1 || st=$?
+    echo "$st|$(tr '\n' ';' <"$FAKE_CARGO_LOG")|$(tr '\t\n' ':;' <"$h")"
+  )
+}
+meta "" >"$tmp/9-meta.json"
+check "9f rencana: uji berat dan sisa uji" "$(hp heavy_test_plan | cut -d'|' -f1); $(cat "$tmp/9-out.txt" | tr '\n' ';')" \
+  "0; heavy karat-db:schema_db;tests stub_registry query_db;"
+check "9f tahap rust ditunda: --lib --bins --test sisa, lalu --doc" "$(CI_HEAVY_DEFER=1 hp rust_cargo_test)" \
+  "0|metadata --no-deps --format-version 1;test --workspace --lib --bins --test stub_registry --test query_db;test --workspace --doc;|rust:uji-berat:ditunda ke rust-db: karat-db:schema_db;"
+check "9f tahap rust tanpa rust-db: semua uji di sini" "$(CI_HEAVY_DEFER=0 hp rust_cargo_test)" "0|test --workspace;|"
+check "9f rust-db: kompilasi nice lalu uji berat" "$(hp stage_rust-db)" \
+  "0|metadata --no-deps --format-version 1;ci_db_test_env rust-db;test -q --workspace --test schema_db --no-run;test --workspace --test schema_db;acceptance_history karat  bergerbang $tmp/rust-db.log;|rust-db:uji:karat-db:schema_db;"
+printf '{"packages":[{"name":"karat-db","targets":[{"kind":["test"],"name":"query_db","test":true}]}]}\n' >"$tmp/9-meta.json"
+check "9g tanpa uji berat: tahap rust seperti biasa" "$(CI_HEAVY_DEFER=1 hp rust_cargo_test)" \
+  "0|metadata --no-deps --format-version 1;test --workspace;|"
+check "9g tanpa uji berat: rust-db hanya mencatat" "$(hp stage_rust-db)" \
+  "0|metadata --no-deps --format-version 1;acceptance_history karat  bergerbang $tmp/rust-db.log;|rust-db:uji:tidak ada di HEAD;"
+meta ',{"kind":["example"],"name":"contoh","test":true}' >"$tmp/9-meta.json"
+check "9h example ber-test ditolak (cakupan berubah)" "$(CI_HEAVY_DEFER=1 hp rust_cargo_test | cut -d'|' -f1,2)" \
+  "1|metadata --no-deps --format-version 1;"
+meta ',{"kind":["bin"],"name":"alat","test":false}' >"$tmp/9-meta.json"
+check "9h target test = false ditolak" "$(hp stage_rust-db | cut -d'|' -f1)" 1
+printf '{"packages":[{"name":"karat-db","targets":[{"kind":["test"],"name":"schema_db","test":true}]},
+{"name":"karat-meta","targets":[{"kind":["test"],"name":"schema_db","test":true}]}]}\n' >"$tmp/9-meta.json"
+check "9h nama sama dengan uji berat di crate lain ditolak" "$(hp heavy_test_plan | cut -d'|' -f1)" 1
+check "9h pesan menyebut crate lain" "$(grep -c 'karat-meta:schema_db' "$tmp/9-out.txt")" 1
+check "9i stage_rust memakai rust_cargo_test dan self-test pagar E2E" \
+  "$(sed -n '/^stage_rust() {/,/^}/p' scripts/ci.sh | grep -c '^  rust_cargo_test$\|^  node e2e/scripts/target-kind-selftest.ts$')" 2
 
 # --- 6. Review G3 E-2: SIGTERM ke ci.sh menghentikan seluruh process group tahap -------------------------------------
 # Skrip anak meniru e2e-karat.sh: trap EXIT (stop_both) dan cucu latar belakang ber-penanda unik.

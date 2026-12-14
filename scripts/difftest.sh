@@ -46,6 +46,10 @@
 #                          DIFFTEST_ORACLE_DB/_URL/_HOST/_REDIS/_FILES dari pemanggil (divalidasi karat-difftest). Tanpa
 #                          kunci, pemulihan, dan penjaga counter oracle hidup; DIFFTEST_RESTORE=all hanya memulihkan DB
 #                          Karat, reset skenario sisi OE oleh runner (DIFFTEST_RESET=all); pool Karat bawaan 4 (M5-D6)
+#   DIFFTEST_SERIAL_SIDES  O4 (docs/m5/plan.md tahap S3b, docs/m5/ci.md 7.5): oracle vs Karat menjalankan request, login,
+#                          reset, snapshot dbdiff, langkah realtime, dan logout kedua sisi serentak (bawaan); 1 = berurutan
+#                          seperti sebelum O4 (jalan kembali; dibaca karat-difftest `--serial-sides`, mode tercatat
+#                          `sides_mode` di DIFFTEST_SUMMARY_OUT). Self-check selalu berurutan
 #
 # Oracle hidup (M4-D21): run yang menyentuh oracle memegang kunci bersama /tmp/karat-oracle.lock (jendela gerbang
 # memegang kunci eksklusif). Di luar jendela hanya skenario read/ dan www/ (pagar cakupan K-M5-8, M5-D21:
@@ -242,6 +246,11 @@ karat_args=(--karat-url "http://127.0.0.1:$port" --karat-host karat.localhost --
 # sebelum skenario di atas gerbang; tanpa --milestone setelah semua skenario.
 full_args=()
 [ "$mode" = karat ] && [ "${DIFFTEST_FULL_DBDIFF:-0}" = 1 ] && full_args=(--full-dbdiff)
+# O4 (S3b): jalan kembali berurutan terlihat di log tahap (karat-difftest mencetak mode sisinya sendiri).
+if [ "$mode" = karat ] && [ -n "${DIFFTEST_SERIAL_SIDES:-}" ]; then
+  export DIFFTEST_SERIAL_SIDES
+  echo "difftest: DIFFTEST_SERIAL_SIDES=$DIFFTEST_SERIAL_SIDES (O4: 1 = sisi oracle dan Karat berurutan)"
+fi
 "$bin" "${karat_args[@]}" "${full_args[@]}" "$@" || rc=$?
 if [ "$mode" = karat ] && [ -n "${DIFFTEST_PARALLEL:-}" ]; then
   # Setelah dbdiff penuh: dokumen uji paralel tidak ikut dibandingkan, tetapi ikut uji bolak-balik.

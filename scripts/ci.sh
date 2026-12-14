@@ -3,7 +3,7 @@
 #
 #   scripts/ci.sh            tahap cepat: rust + audit (dipanggil hook pre-push)
 #   scripts/ci.sh full       oracle-up (+ Redis Karat) lebih dulu, lalu tahap cepat + e2e oracle + difftest + e2e Karat
-#   scripts/ci.sh <tahap>... tahap tertentu: rust audit oracle e2e-oracle difftest difftest-self e2e-karat
+#   scripts/ci.sh <tahap>... tahap tertentu: rust audit oracle e2e-oracle difftest difftest-self e2e-karat rust-db
 #
 # Tahap rust menjalankan uji integrasi DB (`KARAT_TEST_SITES`) terhadap DB `karat_citest` yang dipulihkan dari
 # snapshot setiap run, bila MariaDB oracle dan Redis Karat jalan (KARAT_CI_DB_TESTS=0 mematikan).
@@ -76,6 +76,17 @@
 # - M5-D5 k: finalize_oracle menghapus penanda kotor oracle (`oracle_dirty_clear`, scripts/harness.sh S2) hanya bila
 #   semua langkah akhirnya lulus.
 #
+# M5 tahap S3b (docs/m5/plan.md bagian 3.2 S3b, M5-D4 O4/O8, K-M5-23; docs/m5/handoff-s03b.md):
+# - O4: karat-difftest menjalankan sisi oracle dan Karat serentak di oracle vs Karat (DIFFTEST_SERIAL_SIDES=1 kembali
+#   berurutan); mode yang benar-benar berjalan dicatat `difftest:sisi` dari ringkasan (sides_history).
+# - O8 (M5-D4, G1: tahap rust lebih lama dari e2e-oracle): uji DB berat CI_HEAVY_DB_TESTS berjalan di tahap latar
+#   `rust-db` yang berpasangan dengan difftest bila tahap itu ada di daftar tahap (`full`); tanpanya (tahap cepat, `ci.sh
+#   rust`) tahap rust tetap menjalankan semuanya. Tidak ada uji yang dilewati (heavy_test_plan).
+# - Tahap latar mencatat durasinya sendiri `latar:<tahap>` (history.tsv baris tahap latar memuat durasi pasangan).
+# - G1B-5 (review G1): ROUNDTRIP_SCHEMA_BASE dari env ditolak kecuali KARAT_CI_ALLOW_ROUNDTRIP_SCHEMA_BASE=1, yang
+#   dicatat `difftest:roundtrip-base` (check_roundtrip_base).
+# - Tahap rust menjalankan self-test pagar target E2E e2e/scripts/target-kind-selftest.ts (K-M5-20).
+#
 # Env untuk agen tahap (DB/port pribadi, M4-D5): KARAT_CI_DB (bawaan karat_citest) dan KARAT_CI_SITES_DIR (bawaan
 # var/sites-citest) untuk uji integrasi DB; KARAT_CI_SMOKE_PORT (bawaan 18021) dan KARAT_CI_SMOKE_SITES (bawaan
 # var/sites) untuk smoke `karat serve`.
@@ -89,7 +100,8 @@ stages=("$@")
 [ ${#stages[@]} -eq 0 ] && stages=(rust audit)
 # oracle lebih dulu supaya uji integrasi DB di tahap rust selalu punya MariaDB (oracle-up idempoten).
 # K-G3-6: e2e-oracle langsung sesudah rust supaya keduanya berpasangan (run_stages, pair_of).
-[ "${stages[*]}" = full ] && stages=(oracle rust e2e-oracle audit difftest e2e-karat)
+# O8 (S3b): rust-db (uji DB berat) berpasangan dengan difftest sesudah e2e-karat (pair_of).
+[ "${stages[*]}" = full ] && stages=(oracle rust e2e-oracle audit difftest e2e-karat rust-db)
 # Milestone gerbang: skenario difftest di atasnya dilaporkan, tetapi tidak menentukan hasil tahap. Bawaan M4 sejak
 # penutupan M4 (S18, H8, M4-D3, docs/m4/decisions.md K-G4-7; sebelumnya M3 sejak penutupan M3, K23
 # docs/m3/handoff-keputusan.md, dan M2 sejak plan M2-D14); naikkan saat acceptance milestone berikutnya menjadi
@@ -123,12 +135,44 @@ apply_milestone_env() {
   return 0
 }
 apply_milestone_env || exit 2
+# check_roundtrip_base (G1B-5 review G1, K-M5-23; S3b): ROUNDTRIP_SCHEMA_BASE (scripts/roundtrip.sh: DB pembanding skema
+# `bench migrate`) tidak diteruskan diam-diam ke tahap difftest. Bawaan tanpa env = DB site oracle sesudah suite yang
+# sama (H-C5, keputusan G1 docs/m5/handoff-wave1.md bagian 6); `pristine` meloloskan DDL oracle yang tidak dibuat Karat
+# (S2 R3b). Nilai apa pun dari env ditolak (status 2) kecuali KARAT_CI_ALLOW_ROUNDTRIP_SCHEMA_BASE=1 (kenop darurat atas
+# keputusan ORCH/gerbang), yang dicatat `difftest:roundtrip-base` di history.tsv oleh stage_difftest; nilai kosong
+# dibuang. Diuji scripts/ci-parallel-test.sh kasus 9.
+check_roundtrip_base() {
+  if [ -z "${ROUNDTRIP_SCHEMA_BASE:-}" ]; then
+    unset ROUNDTRIP_SCHEMA_BASE
+    return 0
+  fi
+  if [ "${KARAT_CI_ALLOW_ROUNDTRIP_SCHEMA_BASE:-0}" != 1 ]; then
+    echo "ci: ROUNDTRIP_SCHEMA_BASE=${ROUNDTRIP_SCHEMA_BASE} ditolak (G1B-5: pembanding skema roundtrip bawaan = DB oracle" \
+      "sesudah suite, H-C5; KARAT_CI_ALLOW_ROUNDTRIP_SCHEMA_BASE=1 untuk kenop darurat, dicatat di target/ci/history.tsv)" >&2
+    return 2
+  fi
+  export ROUNDTRIP_SCHEMA_BASE
+  return 0
+}
+check_roundtrip_base || exit 2
+# roundtrip_base_history: basis skema roundtrip bukan bawaan (hanya lewat izin check_roundtrip_base) selalu tercatat
+# `difftest:roundtrip-base` di history.tsv sebelum scripts/roundtrip.sh (stage_difftest).
+roundtrip_base_history() {
+  [ -z "${ROUNDTRIP_SCHEMA_BASE:-}" ] ||
+    history_line difftest:roundtrip-base "$ROUNDTRIP_SCHEMA_BASE (KARAT_CI_ALLOW_ROUNDTRIP_SCHEMA_BASE=1, G1B-5)"
+}
 # Property test filter (M2-D15, `karat-difftest --property N`): jumlah kasus sah untuk self-check (oracle vs oracle)
 # dan oracle vs Karat; 0 mematikan. Jalan di proses karat-difftest yang sama tepat setelah pemulihan DB, sebelum
 # skenario. Gerbangnya mengikuti MILESTONE (property = acceptance M2): selama gerbang M1 kegagalan Karat hanya
 # dilaporkan, kegagalan self-check selalu menggagalkan tahap.
 PROPERTY_SELF_CASES="${KARAT_PROPERTY_SELF_CASES:-200}"
 PROPERTY_CASES="${KARAT_PROPERTY_CASES:-1000}"
+# O8 (M5-D4, S3b): uji DB berat `<crate>:<target uji>` yang dipindah dari tahap rust ke tahap latar rust-db (berpasangan
+# dengan difftest) karena tahap rust lebih lama dari e2e-oracle di G1 (167-206 vs +-113-122 dtk, docs/m5/handoff-s03b.md).
+# Hanya target yang ada di workspace (cargo metadata) yang dipindah; penundaan hanya bila rust-db ikut run ini.
+CI_HEAVY_DB_TESTS="karat-db:schema_db karat-cli:scheduler_two_procs karat-cli:backup_restore"
+CI_HEAVY_DEFER=0
+for s in "${stages[@]}"; do [ "$s" = rust-db ] && CI_HEAVY_DEFER=1; done
 
 if [ -n "$(git status --porcelain)" ] && [ "${CI_ALLOW_DIRTY:-0}" != 1 ]; then
   echo "ci: working tree tidak bersih; commit dulu atau CI_ALLOW_DIRTY=1" >&2
@@ -158,7 +202,11 @@ export KARAT_RESTORE_LOG="$PWD/$logdir/restore.tsv"
 # gerbangnya, bukan hanya dengan hasil per tahap.
 printf '%s\t%s\t%s\t%s\t%s\n' "$stamp" "$rev" gerbang "$MILESTONE ${stages[*]}" - >>target/ci/history.tsv
 
-stage_rust() {
+# ci_db_test_env TAHAP: env uji integrasi Redis dan DB tahap rust dan rust-db (dipisah dari stage_rust oleh S3b, isi
+# sama): KARAT_SITES, KARAT_TEST_REDIS, DB karat_citest dipulihkan dari snapshot dan KARAT_TEST_SITES. Uji DB yang
+# dilewati dicatat `<TAHAP>:uji-db dilewati (<alasan>)` di history.tsv dan menggagalkan run full gerbang >= M4.
+ci_db_test_env() {
+  local stage="$1"
   # Test integrasi DB memakai site dev bila ada (make karat-env); tanpa itu test tersebut dilewati.
   [ -d var/sites ] && export KARAT_SITES="$PWD/var/sites"
   # Uji integrasi Redis (prefix acak `karat_test_<pid>_<n>|`, dihapus sesudahnya) memakai Redis Karat. Tanpa
@@ -184,12 +232,81 @@ stage_rust() {
     # Review G4 C-2: lewatnya uji DB (termasuk two_process.rs, acceptance 2) tidak lagi hanya peringatan di log.
     # Di gerbang >= M4 run `full` (oracle dan Redis Karat dinyalakan tahap oracle) gagal; tahap cepat (hook
     # pre-push) dan KARAT_CI_ALLOW_NO_DB_TESTS=1 hanya mencatatnya di history.tsv.
-    history_line rust:uji-db "dilewati ($why)"
+    history_line "$stage:uji-db" "dilewati ($why)"
     if [ "$(milestone_num)" -ge 4 ] && [ "${CI_FULL:-0}" = 1 ] && [ "${KARAT_CI_ALLOW_NO_DB_TESTS:-0}" != 1 ]; then
       echo "GAGAL: uji integrasi DB wajib di run full gerbang $MILESTONE ($why)" >&2
       return 1
     fi
   fi
+  return 0
+}
+# heavy_test_plan: rencana `cargo test` tahap rust dan rust-db dari `cargo metadata --no-deps` (O8 M5-D4, S3b). Baris:
+#   heavy <crate>:<target>  uji DB berat CI_HEAVY_DB_TESTS yang ada di workspace (dijalankan tahap rust-db);
+#   tests <target>...       semua target uji integrasi lain (tahap rust: `--lib --bins --test ...` lalu `--doc`).
+# Semua pemanggilan tetap `--workspace`, jadi fitur dependency sama dengan `cargo test --workspace` (tanpa kompilasi
+# ulang). Rencana gagal (status 1) bila pemilihan per target tidak lagi setara cakupan bawaan `cargo test`: target lain
+# bernama sama dengan uji berat, target ber-`test = false`, atau example/bench ber-`test = true`. Diuji
+# scripts/ci-parallel-test.sh kasus 9.
+heavy_test_plan() {
+  local meta
+  meta="$(cargo metadata --no-deps --format-version 1)" || return 1
+  python3 -I -c '
+import json, sys
+want = {}
+for e in sys.argv[1].split():
+    c, _, t = e.partition(":")
+    want.setdefault(t, set()).add(c)
+meta = json.load(sys.stdin)
+heavy, tests, bad = [], [], []
+for p in sorted(meta["packages"], key=lambda p: p["name"]):
+    for t in p["targets"]:
+        kind, name, tested = t["kind"], t["name"], t.get("test", True)
+        where = "%s:%s" % (p["name"], name)
+        if "test" in kind:
+            if name not in want:
+                if name not in tests:
+                    tests.append(name)
+            elif p["name"] in want[name]:
+                heavy.append(where)
+            else:
+                bad.append(where + " (nama sama dengan uji DB berat)")
+        elif "custom-build" in kind:
+            continue
+        elif "example" in kind or "bench" in kind:
+            if tested:
+                bad.append(where + " (example/bench test = true)")
+        elif not tested:
+            bad.append(where + " (test = false)")
+if bad:
+    sys.exit("heavy_test_plan: pemilihan per target tidak setara cargo test --workspace: " + ", ".join(bad))
+for h in heavy:
+    print("heavy " + h)
+print("tests " + " ".join(tests))
+' "$CI_HEAVY_DB_TESTS" <<<"$meta"
+}
+# rust_cargo_test: `cargo test --workspace` tahap rust (tanpa token jendela, lihat stage_rust). Bila rust-db ikut run ini
+# (CI_HEAVY_DEFER=1) dan ada uji DB berat di workspace, tahap ini menjalankan `cargo test --workspace --lib --bins
+# --test <semua uji lain>` lalu `--doc` (heavy_test_plan); uji beratnya dijalankan stage_rust-db.
+rust_cargo_test() {
+  local plan heavy tests
+  if [ "${CI_HEAVY_DEFER:-0}" = 1 ]; then
+    plan="$(heavy_test_plan)" || { echo "GAGAL: rencana uji DB berat (heavy_test_plan) tidak bisa dibuat" >&2; return 1; }
+    heavy="$(awk '$1 == "heavy" { printf "%s%s", s, $2; s = " " }' <<<"$plan")"
+  fi
+  if [ -z "${heavy:-}" ]; then
+    env -u KARAT_ORACLE_WINDOW cargo test --workspace
+    return 0
+  fi
+  read -r -a tests <<<"$(awk '$1 == "tests" { $1 = ""; print }' <<<"$plan")"
+  local targs=()
+  for t in "${tests[@]}"; do targs+=(--test "$t"); done
+  env -u KARAT_ORACLE_WINDOW cargo test --workspace --lib --bins "${targs[@]}"
+  env -u KARAT_ORACLE_WINDOW cargo test --workspace --doc
+  echo "uji DB berat ditunda ke tahap rust-db (O8): $heavy"
+  history_line rust:uji-berat "ditunda ke rust-db: $heavy"
+}
+stage_rust() {
+  ci_db_test_env rust
   cargo fmt --check
   cargo clippy --workspace --all-targets -- -D warnings
   # Gerbang registri stub (K8, errata E-15): crates/karat-cli/tests/stub_registry.rs gagal bila ada baris
@@ -200,7 +317,8 @@ stage_rust() {
   # diekspor oracle_window_begin), padahal uji pagar oracle hidup (mis. dbdiff_db.rs
   # `reset_schema_aware_rebuild_and_mutation`: `reset_db` ke DB bukan `karat_*` wajib TIDAK-DIJALANKAN) mengandaikan
   # proses di luar jendela; uji DB hanya memakai karat_citest, jadi wewenang jendela tidak diperlukan di sini.
-  env -u KARAT_ORACLE_WINDOW cargo test --workspace
+  # O8 (S3b): uji DB berat ditunda ke tahap rust-db bila tahap itu ikut run ini (rust_cargo_test, heavy_test_plan).
+  rust_cargo_test
   # Validasi skema skenario saja; perbandingan dengan server ada di tahap difftest.
   cargo run -q -p karat-difftest -- --check scenarios
   # Skenario matriks scenarios/read/filter/ wajib sama dengan hasil generator (docs/m2/plan.md S10).
@@ -216,6 +334,8 @@ stage_rust() {
   # G1 B-7); tanpa oracle, Karat, atau Playwright.
   scripts/ci-parallel-test.sh
   scripts/ci-e2e-report-test.sh
+  # Pagar target E2E (review G1 G1B-2/G1B-4, K-M5-20; permintaan ORCH pra-gelombang 2): tanpa jaringan dan DB.
+  node e2e/scripts/target-kind-selftest.ts
   # Dokumen penutupan M4 (M4-D23 b): uji negatif pemeriksa (dokumen palsu ditolak), lalu dokumen repo dengan mode yang
   # dinyatakan baris "Status dokumen" docs/m4/report.md (draf: isian "diisi S18b" hanya dihitung; pra-stempel: hanya
   # isian stempel yang boleh tersisa; final: tanpa isian). Hasilnya dicatat di history.tsv.
@@ -248,8 +368,32 @@ stage_rust() {
   wait "$pid"
   echo "ping: $body"
   test "$body" = "$expect"
-  # Acceptance 3 (S20, scheduler_two_procs) mencetak baris `acceptance:3` di log tahap ini.
-  ACCEPTANCE_ONLY=3 acceptance_history karat "" bergerbang "$logdir/rust.log"
+  # Acceptance 3 (S20, scheduler_two_procs) mencetak baris `acceptance:3` di log tahap ini, kecuali uji itu ditunda ke
+  # tahap rust-db (O8, S3b), yang lalu mencatatnya dari lognya sendiri.
+  [ "${CI_HEAVY_DEFER:-0}" = 1 ] || ACCEPTANCE_ONLY=3 acceptance_history karat "" bergerbang "$logdir/rust.log"
+}
+# Tahap latar O8 (M5-D4, S3b): uji DB berat CI_HEAVY_DB_TESTS, berpasangan dengan difftest (pair_of). Env uji DB sama
+# dengan tahap rust (DB karat_citest dipulihkan lagi; tahap rust sudah selesai sebelum pasangan difftest mulai). Uji ini
+# berjalan bersamaan dengan difftest dan e2e-karat, jadi wajib memakai DB, port, dan prefix Redis sendiri (bukan
+# karat_dev/karat_difftest, 8021-8023). Kompilasi `nice` dengan CARGO_BUILD_JOBS bawaan 4 supaya tidak merebut CPU
+# difftest; uji sendiri berjalan tanpa nice (acceptance 3 berbasis waktu). Tanpa uji berat di HEAD: ok dengan catatan.
+# Acceptance 3 (S20, scheduler_two_procs) dicatat dari log tahap ini.
+stage_rust-db() {
+  local plan heavy=() item targs=()
+  plan="$(heavy_test_plan)" || { echo "GAGAL: rencana uji DB berat (heavy_test_plan) tidak bisa dibuat" >&2; return 1; }
+  mapfile -t heavy < <(awk '$1 == "heavy" { print $2 }' <<<"$plan")
+  if [ ${#heavy[@]} -eq 0 ]; then
+    echo "rust-db: tidak ada uji DB berat di workspace (CI_HEAVY_DB_TESTS: $CI_HEAVY_DB_TESTS)"
+    history_line rust-db:uji "tidak ada di HEAD"
+  else
+    ci_db_test_env rust-db
+    export KARAT_STUB_GATE="${KARAT_STUB_GATE:-$MILESTONE}"
+    for item in "${heavy[@]}"; do targs+=(--test "${item#*:}"); done
+    CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" nice -n 10 cargo test -q --workspace "${targs[@]}" --no-run </dev/null
+    env -u KARAT_ORACLE_WINDOW cargo test --workspace "${targs[@]}" </dev/null
+    history_line rust-db:uji "${heavy[*]}"
+  fi
+  ACCEPTANCE_ONLY=3 acceptance_history karat "" bergerbang "$logdir/rust-db.log"
 }
 
 stage_audit() {
@@ -392,6 +536,17 @@ jobs_history() {
   history_line difftest:rincian \
     "$part reset=$(summary_get "$sum" reset_count)x/$(summary_get "$sum" reset_seconds)s end_pause=$(summary_get "$sum" end_pause_seconds)s full_dbdiff=$(summary_get "$sum" full_dbdiff_seconds)s property=$(summary_get "$sum" property_seconds)s"
 }
+# sides_history SUM: baris `difftest:sisi <serentak|berurutan> <n> langkah serentak` dari kunci sides_mode dan
+# concurrent_steps ringkasan oracle vs Karat (O4, S3b), ditandai bila DIFFTEST_SERIAL_SIDES datang dari env (jalan
+# kembali O4). Data laporan, tidak menentukan hasil tahap. Diuji scripts/ci-parallel-test.sh kasus 9.
+sides_history() {
+  local sum="$1" mode
+  [ -s "$sum" ] || return 0
+  mode="$(summary_get "$sum" sides_mode)"
+  [ -n "$mode" ] || return 0
+  history_line difftest:sisi \
+    "$mode $(summary_get "$sum" concurrent_steps) langkah serentak${DIFFTEST_SERIAL_SIDES:+ (DIFFTEST_SERIAL_SIDES=$DIFFTEST_SERIAL_SIDES)}"
+}
 stage_difftest() {
   local rc=0 t0 sum="$logdir/difftest-summary.tsv" res
   ensure_karat_redis
@@ -414,10 +569,12 @@ stage_difftest() {
     history_line difftest:oracle-vs-karat "$res" "$((SECONDS - t0))s"
     timing_history "$logdir/difftest-timing.tsv" oracle-vs-karat
     jobs_history "$sum" oracle-vs-karat
+    sides_history "$sum"
     while IFS=$'\t' read -r v t r; do
       history_line "difftest:parallel-$v-$t" "$([ "$r" = LULUS ] && echo ok || echo GAGAL)"
     done <"$par"
     t0=$SECONDS
+    roundtrip_base_history
     if ROUNDTRIP_LOG_DIR="$logdir/roundtrip" scripts/roundtrip.sh "${DIFFTEST_DB:-karat_difftest}"; then
       history_line difftest:roundtrip ok "$((SECONDS - t0))s"
     else
@@ -672,7 +829,7 @@ run_stage() {
 # mengikuti A di daftar tahap dengan urutan ini. Status 1 bila A tidak punya pasangan.
 pair_of() {
   case "$1" in
-    difftest) echo e2e-karat backup-rt ;;
+    difftest) echo e2e-karat backup-rt rust-db ;;
     rust) echo e2e-oracle ;;
     *) return 1 ;;
   esac
@@ -695,6 +852,14 @@ prepare_pair() {
 # E2E_KARAT_FORCE=0 scripts/e2e-karat.sh memulihkan DB-nya lewat restore_karat_db, yang menolak karat_dev tanpa izin
 # itu (temuan G3: run paralel pertama gagal "menolak memulihkan karat_dev"); jalur serial memulihkan karat_dev lewat
 # `FORCE=1 karat-env.sh` tanpa penjaga yang sama.
+# timed_pair_stage B: pair_stage B, lalu durasi sendiri tahap latar ke $logdir/B.secs lewat trap EXIT subshell
+# start_group (juga saat gagal); run_pair mencatatnya `latar:<B>` (S3b: baris tahap latar memuat durasi pasangan).
+timed_pair_stage() {
+  pair_t0=$SECONDS
+  pair_name="$1"
+  trap 'echo "$((SECONDS - pair_t0))" >"$logdir/$pair_name.secs"' EXIT
+  pair_stage "$1"
+}
 pair_stage() {
   case "$1" in
     e2e-karat) ALLOW_KARAT_DEV=1 KARAT_NO_BUILD=1 E2E_KARAT_FORCE=0 "stage_$1" ;;
@@ -720,7 +885,7 @@ run_pair() {
     st=$group_status
     [ "$b" = e2e-karat ] && history_line "prepare:$b" "$([ "$st" = 0 ] && echo ok || echo GAGAL)" "$((SECONDS - t0))s"
     if [ "$st" = 0 ]; then
-      start_group "$logdir/$b.log" append pair_stage "$b"
+      start_group "$logdir/$b.log" append timed_pair_stage "$b"
       pids[i]=$group_pid
     else
       echo "ci: persiapan $b gagal; $b tidak dijalankan" >>"$logdir/$b.log"
@@ -740,8 +905,12 @@ run_pair() {
     fi
   done
   for ((i = 0; i < ${#bs[@]}; i++)); do
-    printf 'ci: %-12s ... ' "${bs[$i]}"
-    report_stage "${bs[$i]}" "${sts[$i]}" "$((SECONDS - start))"
+    b="${bs[$i]}"
+    if [ -s "$logdir/$b.secs" ]; then
+      history_line "latar:$b" "$([ "${sts[$i]}" = 0 ] && echo ok || echo GAGAL)" "$(cat "$logdir/$b.secs")s"
+    fi
+    printf 'ci: %-12s ... ' "$b"
+    report_stage "$b" "${sts[$i]}" "$((SECONDS - start))"
   done
 }
 # run_stages TAHAP...: tahap berurutan; tahap latar pair_of yang langsung mengikuti tahap depannya (urutan pair_of,
