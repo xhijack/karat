@@ -8,9 +8,11 @@
 //! M5 S10 (gelombang 2): antrean Redis [`RedisJobQueue`] (`queue`, skrip Lua `lua/*`), worker at-least-once
 //! (`worker`), dan eksekusi job (`execute`, port `utils/background_jobs.py:execute_job`).
 
+pub mod execute;
 pub mod inline;
 pub mod queue;
 pub mod testing;
+pub mod worker;
 
 pub use inline::InlineQueue;
 pub use queue::RedisJobQueue;

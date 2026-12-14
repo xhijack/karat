@@ -23,4 +23,6 @@ tokio = { workspace = true, features = ["sync", "time"] }
 tracing.workspace = true
 
 [dev-dependencies]
+# Uji worker membangun AppState (renderer web wajib; tipe respons axum).
+axum.workspace = true
 tokio.workspace = true

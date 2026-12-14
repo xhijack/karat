@@ -24,6 +24,7 @@ pub mod cors;
 pub mod files;
 pub mod form;
 pub mod gunicorn;
+pub mod jobs_bridge;
 pub mod multipart;
 pub mod nginx;
 pub mod pipeline;

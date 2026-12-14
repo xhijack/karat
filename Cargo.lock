@@ -1462,6 +1462,7 @@ dependencies = [
 name = "karat-jobs"
 version = "0.0.0"
 dependencies = [
+ "axum",
  "karat-core",
  "karat-http",
  "redis",
