@@ -163,14 +163,40 @@ for p in "$port" "$port_b"; do
 done
 
 rc=0
+# G1 M5: run-tagged.sh mencatat ukuran kedua log tepat sebelum run laporan `@M5` (gerbang < M5, M5-D3). Baris log
+# sesudah batas itu milik spec `@M5` mode laporan: dilaporkan, tetapi tidak menentukan putusan H9 gerbang.
+h9_mark="$(cd "$logdir" && pwd)/h9-m5-mark.txt"
+rm -f "$h9_mark"
 (cd e2e && TARGET=karat KARAT_URL="http://karat.localhost:$port" KARAT_URL_B="http://karat.localhost:$port_b" \
-  KARAT_MILESTONE="$milestone" E2E_M4_REPORT="$report" \
+  KARAT_MILESTONE="$milestone" E2E_M4_REPORT="$report" E2E_H9_MARK="$h9_mark" \
+  E2E_H9_LOGS="$(cd "$(dirname "$log_a")" && pwd)/$(basename "$log_a") $(cd "$(dirname "$log_b")" && pwd)/$(basename "$log_b")" \
   bash scripts/run-tagged.sh --project=reach --project=www --project=desk "$@") || rc=$?
 stop_both
 
-# H9 (M4-D2 butir 1-2, M4-D3): log kedua proses.
+# H9 (M4-D2 butir 1-2, M4-D3): log kedua proses. Dengan batas `@M5` (h9_mark) putusan memakai bagian log sebelum
+# batas; bagian sesudahnya dipindai terpisah dan hanya dicetak `H9 (laporan @M5)`.
+h9_gate_a="$log_a"
+h9_gate_b="$log_b"
+h9_m5=()
+if [ -s "$h9_mark" ]; then
+  h9_cut() { awk -F'\t' -v f="$1" '$1 ~ ("/" f "$") { print $2; exit }' "$h9_mark"; }
+  na="$(h9_cut "$(basename "$log_a")")"
+  nb="$(h9_cut "$(basename "$log_b")")"
+  if [[ "$na" =~ ^[0-9]+$ ]] && [[ "$nb" =~ ^[0-9]+$ ]]; then
+    h9_gate_a="$logdir/h9-gated-a.log"
+    h9_gate_b="$logdir/h9-gated-b.log"
+    head -c "$na" "$log_a" >"$h9_gate_a"
+    head -c "$nb" "$log_b" >"$h9_gate_b"
+    tail -c +"$((na + 1))" "$log_a" >"$logdir/h9-m5-a.log"
+    tail -c +"$((nb + 1))" "$log_b" >"$logdir/h9-m5-b.log"
+    mapfile -t h9_m5 < <(h9_scan "$logdir" "$logdir/h9-m5-a.log" "$logdir/h9-m5-b.log" 0 2>/dev/null)
+    for i in "${h9_m5[@]}"; do echo "H9 (laporan @M5, M5-D3): $i" >&2; done
+  else
+    echo "PERINGATAN: batas @M5 $h9_mark tidak terbaca; H9 memindai seluruh log" >&2
+  fi
+fi
 h9=()
-mapfile -t h9 < <(h9_scan "$logdir" "$log_a" "$log_b" "$check_b")
+mapfile -t h9 < <(h9_scan "$logdir" "$h9_gate_a" "$h9_gate_b" "$check_b")
 [ "$check_b" = 1 ] || echo "H9: log B dilewati (desk-realtime-two.spec.ts tidak dipilih argumen run: $*)"
 if [ ${#h9[@]} -gt 0 ]; then
   h9_verdict "$mnum" "$milestone" "${h9[@]}" || rc=1
@@ -186,5 +212,6 @@ mkdir -p "$(dirname "$report")"
   printf 'h9_issues\t%s\n' "${#h9[@]}"
   [ "$check_b" = 1 ] || printf 'h9_b_skipped\t1\n'
   for i in "${h9[@]}"; do printf 'h9_issue\t%s\n' "$i"; done
+  printf 'h9_m5_issues\t%s\n' "${#h9_m5[@]}"
 } >>"$report"
 exit "$rc"

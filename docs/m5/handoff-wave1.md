@@ -17,7 +17,7 @@ ada di `handoff-sNN.md`. Review adversarial G1 dan regenerasi `owners.tsv` dijal
 | (1) `make check`, `cargo deny`, `commit-own-test`, `stub_registry`, `res-lock --self-test`, `test-cost.sh` | selesai; sidik kasus 9 `commit-own-test` diperbaiki | `f60e2b2` |
 | (2) Jendela `G1-fixture-v5`: fixture v5, rekaman, data uji v5, `ci.sh full` | langkah 1-17 selesai, `ci.sh full` run kedua berjalan (bagian "Progres jendela") | `d6d54ba`, `78f5b41`, `80a13cb` |
 | (3) Notice dan baris registri multi-tahap, "Upstream map" | selesai | `9173af7` |
-| (4) `interfaces.md` dicocokkan dengan HEAD | selesai (K-M5-10, bagian 9, bagian 11 tambahan) | (commit ini) |
+| (4) `interfaces.md` dicocokkan dengan HEAD | selesai (K-M5-10, bagian 9, bagian 11 tambahan) | `d47e71b` |
 | (5) Pemantauan ambang 3x dan proyeksi | belum | |
 | (6) Handoff gelombang 1 lengkap | belum | |
 | (7) Pembersihan | belum | |
@@ -50,7 +50,8 @@ penanda `/tmp/karat-oracle.lock.dirty` memulai dari langkah pemulihan (handoff-s
 | Tambahan [GERBANG] | 10.45 | 10.50 | Harness `DIFFTEST_RESTORE=all … --self-check --only write/harness/ --repeat 2`: 20/20, 86 PASS, 0 FAIL (termasuk `ddl_*` terhadap oracle hidup). Meta oracle sesudah reset skema: 12 kali `getdoctype KT V4 Misc` tanpa `custom_e2e_ddl`/`company_name_index`, meta v2 hanya field dasar. Self-check 15 skenario gelombang 1 (M5 + DEV-46): 15/15, 153 PASS. Oracle vs Karat G1: bagian 3 |
 | 18a `ci.sh full` M4 run 1 | 10.53 | 10.59 | `20261214T035312Z` GAGAL di `rust` (uji DB `misc::session_defaults` membaca `karat_citest` v5 dengan harapan v4); dihentikan G1 (TERM) di tengah `difftest` sesudah `e2e-oracle` ok dan `audit` ok, untuk memperbaiki semua uji DB v5 sekaligus. Jendela tetap dipegang G1 (`ci.sh` tidak membuka jendela sendiri) |
 | 18b Perbaikan data uji v5 | 10.59 | 11.09 | Uji DB penuh terhadap `karat_m5g1` menemukan 11 gagal karena rekaman/harapan v4: perekam `boot-nav-record.sh`, `boot-nav-variants-record.sh` (berubah), `boot-custom_icon-record.sh` (tetap), `gen_perm_oracle.py`, `gen_perm_write_oracle.py`, `gen_dbutil_oracle.py` dijalankan ulang di oracle v5 (nol tulis/rollback); harapan `boot_db` (KT Queued Submit), `misc_db` dan `misc::session_defaults` (Session Default v5) diperbarui; `nav::widgets` dan `custom_icons_dari_db` hanya gagal karena DB uji tercemar run serentak (lulus di DB yang dipulihkan). Satu-satunya gagal tersisa: `dbdiff_db.rs:reset_schema_aware_rebuild_and_mutation` gagal bila token jendela terekspor (uji pagar oracle hidup); `ci.sh` tahap rust kini `env -u KARAT_ORACLE_WINDOW cargo test --workspace` (bagian 4) |
-| 18c `ci.sh full` M4 run 2 | 11.09 | | `20261214T040911Z`: `oracle` ok 9 dtk, `rust` ok 174 dtk (1.567 lulus, 0 gagal, 2 diabaikan), `e2e-oracle` ok (17 passed), `audit` ok; `difftest` ‖ `e2e-karat` berjalan |
+| 18c `ci.sh full` M4 run 2 | 11.09 | 11.17 | `20261214T040911Z`: `oracle` ok 9 dtk, `rust` ok 174 dtk (1.567 lulus, 0 gagal, 2 diabaikan), `e2e-oracle` ok (17 passed, termasuk `desk-password.spec.ts` @M5), `audit` ok; `e2e-karat` bergerbang 16 passed tetapi H9 GAGAL oleh satu baris `Karat M1: method frappe.geo.country_info.get_country_timezone_info` dari spec @M5 mode laporan `desk-password.spec.ts` (form KT Types). Dihentikan G1 (TERM) di tengah self-check `difftest` (94 skenario) |
+| 18d Perbaikan H9 | 11.17 | 11.22 | H9 gerbang < M5 hanya memindai bagian log sebelum run laporan `@M5` (M5-D3): `e2e/scripts/run-tagged.sh` menulis batas ukuran log (`E2E_H9_MARK`/`E2E_H9_LOGS`), `scripts/e2e-karat.sh` memutus H9 atas bagian sebelum batas dan mencetak bagian sesudahnya sebagai `H9 (laporan @M5, M5-D3)` (baris `h9_m5_issues` di ringkasan). Diuji dengan log tiruan (baris sebelum batas = isu gerbang, sesudah = laporan); `ci-e2e-report-test.sh` 105/0 |
 
 ## 1. Pemeriksaan awal (langkah 0)
 
@@ -63,3 +64,52 @@ penanda `/tmp/karat-oracle.lock.dirty` memulai dari langkah pemulihan (handoff-s
   MemAvailable 7.384 MiB, laju swap-in 0 halaman/detik, swap terpakai 8.177 MiB (informasi).
 - Port `193xx`-`199xx`, `8021`-`8025`, `16398` bebas (hanya oracle 8020).
 - `FORCE=1 PRUNE_HARD_GB=0 scripts/prune-target.sh`: `target/` 43 GB -> 7,2 GB (disk `/home`); `df -h /` 11 GB.
+- Semua langkah "(1)" diulang di HEAD akhir sebelum serah terima (bagian 2).
+
+## 2. Syarat lanjut G1 (plan bagian 3.3)
+
+| Syarat | Hasil |
+| --- | --- |
+| `ci.sh full` M4 lulus di v5 | (menunggu run 2 `20261214T040911Z`; bagian 6) |
+| `verify-v5.sql` = 0 | **Lulus.** 132 cek `JUMLAH BEDA 0` di DB oracle sesudah migrate (langkah 8), sesudah uji pemulihan (langkah 9), dan di `karat_m5g1` (langkah 11); `finalize_oracle` run 2 (bagian 6) |
+| Self-test harness `--repeat 2` stabil | **Stabil.** `DIFFTEST_RESTORE=all scripts/difftest.sh --self-check --only write/harness/ --repeat 2` di jendela: 20/20 (10 skenario x 2, termasuk `ddl_index`, `ddl_modify`, `ddl_reset`, `ddl_reset_after` terhadap oracle hidup), 86 PASS, 0 FAIL, 0 DEV, 0 5xx, 64 dtk |
+| `reset-db --verify-only` lulus di DB oracle | **Lulus.** Kode 0 di DB oracle v4 terhadap `pristine-v4.sums` (langkah 3) dan di DB oracle v5 terhadap `pristine-v5.sums` (langkah 9); juga di `finalize_oracle` run 2 |
+| Signature M5-D1 cocok dengan HEAD | **Cocok** dengan dua perubahan tercatat: `zxcvbn -> Result` (K-M5-10) dan bentuk nyata harness bagian 9 (teks lama indikatif); bagian 11 tambahan aditif (`docs/m5/interfaces.md`, commit `d47e71b`) |
+
+## 3. Skenario `reset`/`ddl` gelombang 1 terhadap oracle hidup (jendela G1)
+
+Self-check terhadap oracle hidup v5 berpemulihan (`DIFFTEST_RESTORE=all`, 10.47): 15 skenario gelombang 1 (semua M5
+ditambah `write/bulk/delete_items_bool_name` DEV-46) **15/15, 153 PASS, 0 FAIL**, dan `write/harness/` `--repeat 2`
+20/20 (bagian 2). Oracle hidup vs Karat G1 (`karat_m5g1`, 19510, `--milestone M4`, 10.49):
+
+| Skenario | Hasil | Catatan |
+| --- | --- | --- |
+| `read/fixture/v5_users` (S4) | LULUS | user v5 login/`/desk`/logout dan token `user_sysmgr` sama di kedua sisi |
+| `read/auth/get_password`, `read/auth/password_strength` (S8, S6) | LULUS | `kt5-badtoken` 417 di kedua sisi |
+| `read/misc/get_open_count` (S7), `read/perm/if_owner_shared`, `read/user/getdoc_user_forbidden` | LULUS | |
+| `write/delete/non_str_name` (S1, DEV-46) | LULUS (langkah DEV dilaporkan DEV) | |
+| `write/timeline/getdoc_seen` (S7) | LULUS | `_seen` sama |
+| `write/auth/send_login_link_rate` (S8) | LULUS | Retry-After bertoleransi |
+| `write/harness/ddl_reset_after` (S2) | LULUS | meta oracle segar sesudah reset skema |
+| `write/harness/ddl_index`, `ddl_modify`, `ddl_reset` (S2) | gagal di luar gerbang | Karat 501 tulis Custom Field/Property Setter (S12/S16), seperti diharapkan |
+| `write/auth/login_lockout` (S8) | gagal di luar gerbang: **16 PASS / 3 FAIL persis** seperti handoff-s08 (langkah 1 raw `exception`/`exc`, langkah 16 owner Activity Log, dbdiff owner/modified_by) | menunggu keputusan draft ADR 0008 (isu terbuka); dbdiff juga menunjukkan `ip_address` 10.0.2.1 vs 127.0.0.1 karena masker `<CLIENT_IP>` belum dipelajari di run subset (bagian 8) |
+| `read/filter_shape/between_non_ascii` (S23), `read/perm/website_shared` langkah 2 (S17), `write/guard/review_global_search_child` (S9), `write/naming/review_dnr_sanitize_column_upper` | gagal di luar gerbang | pemilik gelombang berikutnya, tidak berubah oleh G1 |
+| `write/bulk/delete_items_bool_name` (M4, DEV-46) | gagal di run subset: dbdiff `tabUser.last_ip` 10.0.2.1 vs 127.0.0.1 | artefak run subset (skenario token/Guest tanpa IP klien yang sudah dipelajari runner); di run penuh lulus (bagian 6) |
+
+Website: `www/` 22/22 bergerbang lulus (langkah 17). Meta oracle sesudah reset skema: lihat langkah "Tambahan".
+
+## 4. Perbaikan integrasi G1
+
+1. `scripts/commit-own-test.sh` kasus 9: sidik baris S3 24 (ab9feb8 menambah 2 baris tanpa memperbarui uji) (`f60e2b2`).
+2. Data E2E dan dua spec @M4 mengikuti oracle v5 (`d6d54ba`): `desk-perm-nav.spec.ts` modul `Karat Fixtures V5`
+   (module_sidebars dan menu Modules `user_perm2`); `desk-user-limited.spec.ts` awesomebar "KT" menunggu `KT Simple
+   List` karena `Search for KT` (index 100) terdorong keluar `maxItems: 99` oleh opsi KT berskor fuzzy > 100. Isi yang
+   diperiksa tidak dilonggarkan; yang berubah hanya item penanda tunggu untuk satu kueri.
+3. Rekaman oracle uji DB dibangkitkan ulang terhadap v5 dan harapan v4 diperbarui (`80a13cb`, langkah 18b).
+4. `scripts/ci.sh` tahap rust: `env -u KARAT_ORACLE_WINDOW cargo test --workspace` (`80a13cb`). Tanpa ini setiap
+   `ci.sh full` (yang selalu berjalan di jendela) gagal di uji pagar `dbdiff_db.rs`, karena uji mewarisi token jendela.
+   Belum pernah terlihat karena `ci.sh full` belum dijalankan sejak pagar S2 masuk.
+5. Registri multi-tahap, notice, upstream-map (`9173af7`) dan `interfaces.md` (`d47e71b`).
+6. H9 `scripts/e2e-karat.sh` + `e2e/scripts/run-tagged.sh` (langkah 18d, commit ini): baris `Karat M1:` dari spec `@M5`
+   mode laporan tidak lagi menggagalkan H9 gerbang < M5. Tanpa ini setiap spec `@M5` yang menyentuh D-4 di Karat
+   (pasti terjadi sepanjang M5) menggagalkan `e2e-karat` gerbang M4, bertentangan dengan M5-D3 ("mode laporan").

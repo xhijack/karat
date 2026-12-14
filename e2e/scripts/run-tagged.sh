@@ -31,6 +31,15 @@ if [ "$target" = karat ] && [ "$mnum" -lt 5 ]; then
   m5_mode=laporan
   npx playwright test --grep-invert @M5 "$@" || rc=$?
   m5_rc=0
+  # G1 M5: batas run bergerbang di log Karat untuk H9 (scripts/e2e-karat.sh). E2E_H9_LOGS = path log Karat (dipisah
+  # spasi), E2E_H9_MARK = berkas `<log><TAB><ukuran byte>`: baris log sesudah ukuran ini milik run laporan `@M5` dan
+  # tidak menentukan putusan H9 gerbang < M5 (M5-D3), tetapi tetap dilaporkan.
+  if [ -n "${E2E_H9_MARK:-}" ] && [ -n "${E2E_H9_LOGS:-}" ]; then
+    : >"$E2E_H9_MARK"
+    for h9_log in $E2E_H9_LOGS; do
+      printf '%s\t%s\n' "$h9_log" "$(wc -c <"$h9_log" 2>/dev/null || echo 0)" >>"$E2E_H9_MARK"
+    done
+  fi
   # Laporan JSON run laporan terpisah (`<E2E_JSON_REPORT tanpa .json>.m5.json`) supaya tidak menimpa run bergerbang.
   E2E_JSON_REPORT="${E2E_JSON_REPORT:+${E2E_JSON_REPORT%.json}.m5.json}" \
     npx playwright test --grep @M5 --pass-with-no-tests "$@" || m5_rc=$?
