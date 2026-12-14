@@ -19,6 +19,19 @@ Permission Log umum, cache dan invalidasi, uji dua `AppState`, dan `frappe.desk.
 | Bukti suite M2-M4 (oracle hidup `read/`+`www/` 278/287, Karat vs Karat `write/`+`desk/`+`auth/` 265/267, sisa bukan dari S7), `make check` (1.558/0/2), `cargo deny`, uji DB crate tersentuh; insiden oracle hidup dan pembersihan (bagian Lingkungan) | selesai | (commit ini) |
 | `frappe.desk.notifications.get_open_count` (`misc/notifications.rs`; DEV-46 `name_comparable` sebelum muat, U5 K11 ditiru, `execution_timeout(1)`), helper `karat_doc::doc_events::notification_filters_for` dan `karat_doc::controller::check_module_function`; skenario `read/misc/get_open_count` (oracle vs Karat lulus 10/10) | selesai | `0ec7594` |
 
+## Penutupan 14 Des
+
+Agen penutupan S7 (workflow `wf_af18f0f5-f41`, mulai 14 Des 09.47 WIB) menutup syarat selesai yang tertahan semafor
+swap, tanpa memperluas lingkup. Pemeriksaan pertama `scripts/res-lock.sh mem` 09.48 WIB kode 0: `MemAvailable` 8.191
+MiB, laju swap-in 231,5 halaman/detik, swap terpakai 7.758 MiB (informasi, K-M5-4). OE memakai prosedur
+`handoff-s02.md` bagian "Prosedur OE terbukti" (skrip HEAD >= `bcab93c`): port 19707/19807/19907, DB OE
+`karat_m5s07_oe`, Karat pribadi 19307 (`karat_m5s07`).
+
+| Butir penutupan | Status | Commit |
+| --- | --- | --- |
+| (1) Sisi oracle `write/timeline/getdoc_seen` (`reset`) di OE: self-check OE, lalu OE vs Karat pribadi termasuk `db_check` `_seen`/`modified`; skenario disesuaikan bila OE berbeda | berjalan | |
+| (2) Paritas timeout `get_open_count` (`{"count": []}` untuk timeout pernyataan di luar hitungan) bila kecil dan seluruhnya di path S7; bila tidak, catatan untuk G1-fix (K-M5-8) | berjalan | |
+
 ## 1. Antarmuka nyata
 
 Semua aditif terhadap [interfaces.md](interfaces.md) bagian 2, 4, 5, dan 7 (tidak ada signature terkunci yang berubah).
