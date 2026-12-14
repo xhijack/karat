@@ -25,8 +25,8 @@ Kontrak signature: [interfaces.md](interfaces.md) bagian 6.
 | Uji unit `password_policy.rs` (feedback Frappe, kebijakan mati, `handle_password_test_fail`); isi handoff bagian 1-3, Registri, Notice, Upstream map | selesai | `ab652f2` |
 | `docs/deps.md` kolom "Dipakai di" karat-zxcvbn (uji `deps_registry`); baris owners.tsv lewat ORCH `2d7b085` | selesai | `9ca0e0f` |
 | `e2e/tests/desk-password.spec.ts` (`@M5`, kedua target) | ditulis, belum dijalankan (lihat Lingkungan) | `4416d38` |
-| Spec diperketat (lanjutan ke-2): `afterEach` logout (K-G1-6, K-G2-2; sebelumnya sesi Administrator tertinggal di `tabSessions` oracle hidup), respons dicocokkan dengan `new_password` lengkap (bukan panggilan debounce atas nilai parsial), dialog realtime job agen lain ditutup sebelum mengetik, cek dialog dibatasi ke galat method ini; `--list` lulus | selesai, belum dijalankan | (commit ini) |
-| Pembersihan: Karat 19306 dimatikan, `DROP DATABASE karat_m5s06`, `DROP USER 'karat_m5s06'@'%'` (dan `@'10.0.2.1'`, tidak ada), `var/sites-karat_m5s06` dihapus, `flush_karat_redis karat_m5s06` (12 kunci); tanpa OE, tanpa slot res-lock tertahan, tanpa dokumen e2e-/research-m5- di oracle. `rm -rf` scratch ditolak izin (lihat Lingkungan) | selesai | (commit ini) |
+| Spec diperketat (lanjutan ke-2): `afterEach` logout (K-G1-6, K-G2-2; sebelumnya sesi Administrator tertinggal di `tabSessions` oracle hidup), respons dicocokkan dengan `new_password` lengkap (bukan panggilan debounce atas nilai parsial), dialog realtime job agen lain ditutup sebelum mengetik, cek dialog dibatasi ke galat method ini; `--list` lulus | selesai, belum dijalankan (semafor res-lock kode 3 lagi 08.05-08.20 WIB) | `f831a20` |
+| Pembersihan: Karat 19306 dimatikan, `DROP DATABASE karat_m5s06`, `DROP USER 'karat_m5s06'@'%'` (dan `@'10.0.2.1'`, tidak ada), `var/sites-karat_m5s06` dihapus, `flush_karat_redis karat_m5s06` (12 kunci); tanpa OE, tanpa slot res-lock tertahan, tanpa dokumen e2e-/research-m5- di oracle. `rm -rf` scratch ditolak izin (lihat Lingkungan) | selesai | `4416d38` |
 
 ## 1. Antarmuka nyata
 
@@ -218,6 +218,13 @@ emas 164 baris; property `property_password.rs` ±560 (plan ±200); skenario 135
   `--grep @M5 tests/desk-password.spec.ts`; harapan: indikator "Weak" (skor 0, `admin`) lalu "Excellent" (skor 4,
   frasa panjang), nol 5xx/console error, tanpa dialog galat. Spec ditulis menurut `password.js` v16.63.1; selektor
   `.password-strength-indicator .progress-text` dan `.progress-bar-success` belum diamati di browser.
+  Percobaan kedua (agen lanjutan ke-2, sesudah `f831a20`): perintah yang sama 08.05-08.20 WIB kembali gagal kode 3,
+  swap terpakai 8.116-8.128 MiB (`SwapFree` ±1 MiB, MemAvailable 7,9-9,2 GiB). Swap yang sudah penuh tidak turun
+  sendiri tanpa `swapoff`/`swapon` (root), jadi spec ini terhalang sampai ORCH/user menurunkan swap atau G1
+  menjalankannya di jendela gerbang. Selektor sudah dicocokkan ulang dengan `password.js:make_input`/
+  `set_strength_indicator` (kelas `password-strength-indicator hidden`, `progress-text`, `progress-bar
+  progress-bar-success`) dan `ktt-001` memang ber-password (`seed.py:seed_kt_types`, `i % 10 == 0`); `npx playwright
+  test --list` lulus. TypeScript tidak diperiksa tipe (paket `typescript` tidak terpasang di `e2e/`).
 - Oracle hidup dipakai hanya baca di bawah kunci bersama (karat-difftest mengambilnya): self-check skenario, run
   oracle vs Karat, dan property (login Administrator/user_limited lewat runner, logout di akhir). Tanpa OE, tanpa
   DDL, tanpa jendela eksklusif. Counter sesudah semua run: `tabSeries` '' 12, KT- 2, KT-SER-2026- 3, KTS- 7; DNR 0;
@@ -232,6 +239,11 @@ emas 164 baris; property `property_password.rs` ±560 (plan ±200); skenario 135
 - Kepemilikan: baris owners.tsv S6 tambahan lewat `-s ORCH` (`80bc31d`: karat-auth/Cargo.toml, Cargo.lock,
   normalize.rs; docs/deps.md ikut masuk `bf63fb3` milik S7 karena commit itu membawa hunk owners.tsv S6 yang belum
   di-commit; jumlah baris kasus 9 diselaraskan di commit ORCH sesudahnya).
+- Lanjutan ke-2 (08.05-08.30 WIB): `make check` hijau di tree bersama (1.560 lulus, 0 gagal, 2 diabaikan; tree memuat
+  hunk `crates/karat-http/src/registry.rs` tahap lain yang belum di-commit), `cargo deny check` ok,
+  `KARAT_STUB_GATE=M4 stub_registry` 13/13, `cargo test -p karat-zxcvbn` (18 unit + vektor emas) dan uji
+  `password_policy`/`property_password`/`calc_time` hijau. Tanpa Karat pribadi, DB, OE, atau sesi oracle (spec tidak
+  sempat login). `rm -rf` scratch `m5-s06/{bin,self,zx}` ditolak izin lagi.
 - `make check` di tree bersama (07.58-08.01 WIB): `cargo fmt --check` gagal hanya untuk
   `crates/karat-http/src/after_commit_cache.rs` (perubahan belum di-commit milik S7, bukan S6); langkah berikutnya
   dijalankan terpisah: `cargo clippy --workspace --all-targets -- -D warnings` rc=0, `cargo test --workspace` 1.558
