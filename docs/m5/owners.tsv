@@ -121,6 +121,7 @@ S10	crates/karat-doc/tests/hook_order.rs	hunk: antrean uji karat_jobs::testing (
 S10	crates/karat-doc/tests/doc_db.rs	hunk: antrean uji karat_jobs::testing (delete_doc meng-enqueue delete_dynamic_links); ditambah S10 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
 S10	crates/karat-desk/tests/boot_db.rs	hunk: antrean uji karat_jobs::testing (boot is_job_enqueued nyata, legacy_gravatar_cleanup); ditambah S10 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
 S10	crates/karat-desk/tests/pool_db.rs	hunk: antrean job di registri uji (boot is_job_enqueued nyata); ditambah S10 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
+S10	docs/deps.md	hunk: kolom "Dipakai di" karat-jobs untuk redis dan axum (dev), tanpa dependency baru; ditambah S10 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 34f3d8b)
 S10	docs/m5/handoff-s10.md
 
 # --- S11 Jobs III: cron, Scheduled Job Type, metode scheduler (plan bagian 3.2 S11) ---
