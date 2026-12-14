@@ -4,8 +4,9 @@
 //!   boleh dipakai untuk pemakaian itu dijawab D-4 (STUB S-DOC-12).
 //! - Konfigurasi otomasi (STUB S-DOC-08): upstream menjalankannya dari `Document.run_method`
 //!   (`run_notifications`, `run_webhooks`, `run_server_script_for_doc_event`, `run_automations`) dan dari handler
-//!   `doc_events["*"]` frappe ([`crate::doc_events`]), plus `update_global_search`. Semuanya no-op bila tidak ada
-//!   baris konfigurasi untuk DocType itu; Karat menolak (D-4) bila ada, sebelum menulis apa pun.
+//!   `doc_events["*"]` frappe ([`crate::doc_events`]). Semuanya no-op bila tidak ada baris konfigurasi untuk DocType
+//!   itu; Karat menolak (D-4) bila ada, sebelum menulis apa pun. `update_global_search` di-port sejak M5 S9
+//!   ([`crate::global_search`], dipanggil `lifecycle::run_post_save_methods`), jadi tidak lagi dipagari di sini.
 //!
 //! Bacaan konfigurasi tidak boleh menjadi consistent read pertama transaksi request sebelum `getseries` (M3-D5):
 //! hasil [`GUARD_SQL`] per DocType disimpan di cache L1 ber-epoch ([`EpochMap`], jenis `CacheKind::Meta`: ikut
@@ -205,52 +206,13 @@ pub fn check_status(meta: &DocMeta, use_: Use) -> FrappeResult<()> {
     )))
 }
 
-/// Meta punya field global search (`in_global_search`, atau `show_name_in_global_search`).
-fn has_global_search(meta: &DocMeta) -> bool {
-    meta.truthy("show_name_in_global_search")
-        || meta.fields.iter().any(|f| f.truthy("in_global_search"))
-}
-
-/// Periksa sebelum insert/update/submit/cancel/discard: status controller, global search, dan konfigurasi
-/// otomasi di DB. `doc_events` khusus DocType dan handler `*` diperiksa per event oleh [`crate::dispatch`];
-/// lampiran Attach oleh handler `attach_files_to_document` ([`crate::doc_events`], S-DOC-17).
-///
-/// Global search: `utils/global_search.py:update_global_search` (dari `run_post_save_methods`) mengumpulkan field
-/// global search induk DAN setiap baris child (`for child in doc.meta.get_table_fields(): ...
-/// d.meta.get_global_search_fields()`), jadi meta child (non-computed, dari `metas`) ikut diperiksa (temuan review
-/// L1a-21).
+/// Periksa sebelum insert/update/submit/cancel/discard: status controller dan konfigurasi otomasi di DB.
+/// `doc_events` khusus DocType dan handler `*` diperiksa per event oleh [`crate::dispatch`]; lampiran Attach oleh
+/// handler `attach_files_to_document` ([`crate::doc_events`], S-DOC-17). Global search tidak lagi dipagari (M5 S9,
+/// M5-D16 b): `update_global_search` nyata untuk induk dan setiap baris child (temuan review L1a-21).
 pub async fn check_save(ctx: &mut Ctx, metas: &Metas, use_: Use) -> FrappeResult<()> {
     check_status(&metas.parent, use_)?;
-    check_global_search(metas)?;
     check_config(ctx, &metas.parent).await
-}
-
-/// Bagian global search [`check_save`]: induk, lalu meta child setiap field tabel non-computed.
-fn check_global_search(metas: &Metas) -> FrappeResult<()> {
-    let meta = metas.parent.as_ref();
-    if meta.name == "File" || meta.name == crate::report::DOCTYPE {
-        // STUB S-DOC-08: File (controller `Ported`, M4-D18, S10) dan Report (`show_name_in_global_search`, controller
-        // sempit K-1, S9 W8; permintaan 4 S9, dipasang G3) disimpan tanpa `update_global_search`; antrean Redis
-        // `global_search_queue` tidak diisi (diam; pengindeks `sync_global_search` belum di-port).
-        return Ok(());
-    }
-    let mut searchable = has_global_search(meta);
-    for (_, child) in meta.table_doctypes(false) {
-        if searchable {
-            break;
-        }
-        if !child.is_empty() {
-            searchable = has_global_search(metas.meta_of(&child)?);
-        }
-    }
-    if searchable {
-        // STUB S-DOC-08: update_global_search (`run_post_save_methods`).
-        return Err(FrappeError::not_implemented(format!(
-            "simpan {} (global search)",
-            meta.name
-        )));
-    }
-    Ok(())
 }
 
 /// Periksa sebelum `delete_doc` (dipakai S12): status controller untuk `Use::Delete` dan konfigurasi otomasi.
@@ -270,53 +232,6 @@ async fn check_config(ctx: &mut Ctx, meta: &DocMeta) -> FrappeResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// L1a-21: field `in_global_search`/`show_name_in_global_search` di DocType child juga D-4 (oracle:
-    /// `update_global_search(ktv-seed-1)` dengan `KT Validate Row.item` ber-`in_global_search` mengantrekan
-    /// `'Item : row-1 ||| Item : row-2'`).
-    #[test]
-    fn global_search_child_dipagari() {
-        let field = |name: &str, extra: Option<(&str, Value)>| {
-            let mut v = indexmap::IndexMap::new();
-            v.insert("fieldname".to_owned(), Value::from(name));
-            v.insert(
-                "fieldtype".to_owned(),
-                Value::from(if name == "items" { "Table" } else { "Data" }),
-            );
-            if name == "items" {
-                v.insert("options".to_owned(), Value::from("KT Uji Row"));
-            }
-            if let Some((k, val)) = extra {
-                v.insert(k.to_owned(), val);
-            }
-            karat_core::MetaRow::new("DocField", v)
-        };
-        let mut parent = DocMeta::new("KT Uji");
-        parent.fields = vec![field("title", None), field("items", None)];
-        let child = |extra: Option<(&str, Value)>, show_name: bool| {
-            let mut c = DocMeta::new("KT Uji Row");
-            c.fields = vec![field("item", extra)];
-            if show_name {
-                c.attrs
-                    .insert("show_name_in_global_search".into(), Value::Int(1));
-            }
-            Arc::new(c)
-        };
-        let metas_with = |c: Arc<DocMeta>| {
-            let mut m = Metas::single(parent.clone());
-            m.set_meta(c);
-            m
-        };
-        assert!(check_global_search(&metas_with(child(None, false))).is_ok());
-        for c in [
-            child(Some(("in_global_search", Value::Int(1))), false),
-            child(None, true),
-        ] {
-            let e = check_global_search(&metas_with(c)).unwrap_err();
-            assert_eq!(e.exc, karat_core::ExcType::NotImplementedError);
-            assert!(e.message.contains("(global search)"), "{}", e.message);
-        }
-    }
 
     #[test]
     fn sumber_bolak_balik_dan_sql() {

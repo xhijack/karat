@@ -520,7 +520,8 @@ async fn run_post_save_methods(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult
     if st.flags.notify_update {
         notify_update(ctx, st);
     }
-    // update_global_search: DocType dengan field global search dijaga guard (S-DOC-08).
+    // M5 S9: `utils/global_search.py:update_global_search` (LPUSH `global_search_queue` sebelum commit).
+    crate::global_search::update_global_search(ctx, st).await?;
     shadow::reach(st, "save_version")?;
     // M3 S11: version::save_version (diff child, amend, judul Link).
     version::save_version(ctx, st).await?;

@@ -1666,34 +1666,6 @@ mod tests {
         ctx.db.rollback_and_chain().await.unwrap();
     }
 
-    /// K32 L1a-21 (S15 M4, skenario `write/guard/review_global_search_child` berlabel M5): child ber-`in_global_search`
-    /// (fixture v4 KT Search Row) membuat simpan KT Search Parent dijawab D-4 S-DOC-08 (`guard::check_save`), bukan 200
-    /// diam tanpa indeks global search; tidak ada baris yang tertulis sebelum galat.
-    #[tokio::test]
-    async fn global_search_child_fail_closed_db() {
-        use serde_json::json;
-        let Some(mut ctx) = db_ctx().await else {
-            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
-            return;
-        };
-        let doc = json!({"doctype": "KT Search Parent", "title": "e2e-s15-l1a21", "rows": [{"note": "e2e-s15-n"}]});
-        let mut st = DocState::from_dict(&mut ctx, obj(doc)).await.unwrap();
-        let err = crate::lifecycle::insert(&mut ctx, &mut st)
-            .await
-            .unwrap_err();
-        assert_eq!(err.exc, ExcType::NotImplementedError);
-        assert!(
-            err.exception_line().contains("Karat M1:") && err.message.contains("global search"),
-            "{}",
-            err.exception_line()
-        );
-        assert_eq!(
-            count(&mut ctx, "tabKT Search Parent", "e2e-s15-l1a21").await,
-            0
-        );
-        ctx.db.rollback_and_chain().await.unwrap();
-    }
-
     /// K32 L1a-4 (S15 M4, butir M7: bukti fail-closed): `frappe.client.insert` dengan baris child yang memuat key
     /// bernama method `Document` (`save`) berhenti di `shadow::reach` (D-4 S-HTTP-21, temuan L1a-31) sebelum tulisan
     /// apa pun, termasuk untuk jalur `ClientInsert`.

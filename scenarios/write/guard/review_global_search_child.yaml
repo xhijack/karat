@@ -2,9 +2,13 @@
 # `utils/global_search.py:update_global_search` (dari `model/document.py:run_post_save_methods`) mengumpulkan field
 # global search induk dan setiap baris child (`for child in doc.meta.get_table_fields(): ...
 # get_global_search_fields()`), lalu mengantrekan `global_search_queue` (Redis). KT Search Parent (`title`
-# `in_global_search`) + KT Search Row (`note` `in_global_search`). Karat menjawab D-4 S-DOC-08 (pagar
-# `guard::check_save` memeriksa meta child, `29f66d9`) sedangkan oracle 200, jadi skenario berlabel M5 (plan M4 bagian 7;
-# bukti M4 = uji DB fail-closed + log `Karat M1:`). Dokumen KT Search Parent (hash) dibuat dan dihapus di sini.
+# `in_global_search`) + KT Search Row (`note` `in_global_search`). Sejak M5 S9 (M5-D16 b, FR-JOB-1) Karat meng-port
+# `update_global_search` (pagar D-4 S-DOC-08 `guard::check_global_search` dicabut), jadi kedua sisi 200. Isi antrean
+# (`"Title : <t>-a ||| Note : <t>-n1"`, lalu `n2` sesudah update; LPUSH sebelum commit) dibandingkan manual OE vs
+# Karat (handoff-s09 bagian 3; runner belum punya langkah baca Redis) dan uji DB
+# `global_search::tests::update_global_search_antre_sebelum_commit_db`; isi `__global_search` sesudah
+# `sync_global_search` diuji `write/global_search/sync` (jendela G2). Dokumen KT Search Parent (hash) dibuat dan dihapus
+# di sini.
 name: write/guard/review_global_search_child
 as: Administrator
 milestone: M5

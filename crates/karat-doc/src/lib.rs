@@ -35,6 +35,7 @@ pub mod error_log;
 pub mod file;
 pub mod flags;
 pub mod format;
+pub mod global_search;
 pub mod guard;
 pub mod lifecycle;
 pub mod links;

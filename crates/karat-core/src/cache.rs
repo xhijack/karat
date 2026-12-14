@@ -170,6 +170,11 @@ pub trait CacheBackend: Send + Sync + fmt::Debug + 'static {
     ) -> BoxFuture<'a, CacheResult<Vec<Vec<u8>>>>;
     /// `LLEN`.
     fn llen<'a>(&'a self, key: &'a str) -> BoxFuture<'a, CacheResult<u64>>;
+    /// `LPUSH key value`; panjang list sesudahnya. M5 S9 (`utils/global_search.py:sync_value_in_queue`).
+    fn lpush<'a>(&'a self, key: &'a str, value: Vec<u8>) -> BoxFuture<'a, CacheResult<u64>>;
+    /// `RPOP key`: elemen terakhir, `None` bila list kosong atau tidak ada (list kosong dihapus seperti Redis). M5 S9
+    /// (`utils/global_search.py:sync_global_search`).
+    fn rpop<'a>(&'a self, key: &'a str) -> BoxFuture<'a, CacheResult<Option<Vec<u8>>>>;
     /// `PING`.
     fn ping(&self) -> BoxFuture<'_, CacheResult<()>>;
     /// `PUBLISH channel payload`; jumlah penerima.
@@ -415,6 +420,27 @@ impl SiteCache {
     pub async fn llen(&self, key: &str) -> CacheResult<u64> {
         let key = self.make_key(key);
         self.backend.llen(&key).await
+    }
+
+    /// `lpush(key, value)` dengan teks apa adanya (`frappe.cache.lpush`, `global_search_queue`). Tidak ditelan:
+    /// `utils/global_search.py:sync_value_in_queue` menangkap `ConnectionError` sendiri. M5 S9.
+    pub async fn lpush_raw(&self, key: &str, value: &str) -> CacheResult<u64> {
+        let key = self.make_key(key);
+        self.backend.lpush(&key, value.as_bytes().to_vec()).await
+    }
+
+    /// `rpop(key)` sebagai teks (`frappe.cache.rpop`, `sync_global_search`). Tidak ditelan. M5 S9.
+    pub async fn rpop_raw(&self, key: &str) -> CacheResult<Option<String>> {
+        let key = self.make_key(key);
+        match self.backend.rpop(&key).await? {
+            Some(b) => String::from_utf8(b)
+                .map(Some)
+                .map_err(|e| CacheError::Serde {
+                    key,
+                    message: e.to_string(),
+                }),
+            None => Ok(None),
+        }
     }
 
     /// Perintah mentah `frappe.cache.<redis-py>` atas kunci `<db_name>|key` (`frappe/rate_limiter.py` memanggil
@@ -1024,6 +1050,35 @@ impl CacheBackend for MemoryBackend {
         self.run(move |data| Ok(list_ref(data, &key)?.len() as u64))
     }
 
+    fn lpush<'a>(&'a self, key: &'a str, value: Vec<u8>) -> BoxFuture<'a, CacheResult<u64>> {
+        let key = key.to_owned();
+        self.run(move |data| {
+            let entry = data.entry(key).or_insert_with(|| Entry::List(Vec::new()));
+            match entry {
+                Entry::List(l) => {
+                    l.insert(0, value);
+                    Ok(l.len() as u64)
+                }
+                _ => Err(CacheError::Protocol(WRONGTYPE.to_owned())),
+            }
+        })
+    }
+
+    fn rpop<'a>(&'a self, key: &'a str) -> BoxFuture<'a, CacheResult<Option<Vec<u8>>>> {
+        let key = key.to_owned();
+        self.run(move |data| {
+            let (popped, empty) = match data.get_mut(&key) {
+                None => return Ok(None),
+                Some(Entry::List(l)) => (l.pop(), l.is_empty()),
+                Some(_) => return Err(CacheError::Protocol(WRONGTYPE.to_owned())),
+            };
+            if empty {
+                data.remove(&key);
+            }
+            Ok(popped)
+        })
+    }
+
     fn ping(&self) -> BoxFuture<'_, CacheResult<()>> {
         self.run(|_| Ok(()))
     }
@@ -1406,6 +1461,23 @@ mod tests {
         );
         assert_eq!(block(Box::pin(c.lrange_raw(q, -1, -1))).unwrap(), ["[2]"]);
         assert!(block(Box::pin(c.lrange_raw(q, 5, 9))).unwrap().is_empty());
+
+        // `global_search_queue` (M5 S9): LPUSH di kepala, RPOP dari ekor (FIFO), list kosong hilang.
+        let g = "global_search_queue";
+        assert_eq!(block(Box::pin(c.lpush_raw(g, "a"))).unwrap(), 1);
+        assert_eq!(block(Box::pin(c.lpush_raw(g, "b"))).unwrap(), 2);
+        assert_eq!(block(Box::pin(c.lrange_raw(g, 0, -1))).unwrap(), ["b", "a"]);
+        assert_eq!(
+            block(Box::pin(c.rpop_raw(g))).unwrap().as_deref(),
+            Some("a")
+        );
+        assert_eq!(
+            block(Box::pin(c.rpop_raw(g))).unwrap().as_deref(),
+            Some("b")
+        );
+        assert_eq!(block(Box::pin(c.rpop_raw(g))).unwrap(), None);
+        assert!(!block(Box::pin(c.exists(g))).unwrap());
+        assert!(block(Box::pin(c.lpush_raw("roles", "x"))).is_err());
     }
 
     #[test]

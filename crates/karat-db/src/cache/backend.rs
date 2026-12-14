@@ -363,6 +363,22 @@ impl CacheBackend for RedisBackend {
         })
     }
 
+    fn lpush<'a>(&'a self, key: &'a str, value: Vec<u8>) -> BoxFuture<'a, CacheResult<u64>> {
+        Box::pin(async move {
+            let mut c = cmd("LPUSH");
+            c.arg(key).arg(value);
+            self.query(c).await
+        })
+    }
+
+    fn rpop<'a>(&'a self, key: &'a str) -> BoxFuture<'a, CacheResult<Option<Vec<u8>>>> {
+        Box::pin(async move {
+            let mut c = cmd("RPOP");
+            c.arg(key);
+            self.query(c).await
+        })
+    }
+
     fn ping(&self) -> BoxFuture<'_, CacheResult<()>> {
         Box::pin(async move {
             let pong: String = self.query(cmd("PING")).await?;
