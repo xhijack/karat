@@ -22,6 +22,7 @@ seed/counter, `scripts/oracle-sandbox.sh` (OE), dan `scripts/roundtrip.sh`. Port
 | `roundtrip.sh` memakai sandbox; skema vs DB oracle (H-C5); `schema-noop` (H-C4) | belum | |
 | Skenario `write/harness/ddl_reset` (Custom Field Data: ADD COLUMN), `ddl_reset_after` (reset: Custom Field/Property Setter hilang, dokumen tanpa kolom kustom, getdoctype segar), `ddl_index` (Property Setter `search_index` + Custom Field Column Break: ADD INDEX saja), `ddl_modify` (Property Setter `length` 200 dan `fieldtype` Small Text + Column Break: MODIFY bangun ulang; judul 168 karakter diterima); semua M5, `isolation: reset`, tiga `ddl: true`, DocType v4 KT V4 Misc. `karat-difftest --check` lulus (548 skenario). **Self-check OE belum** (slot OE ditolak; juga menunggu langkah `dbdiff (skema)` runner S3) | sebagian | `e910ee5` |
 | `dbdiff::kill_idle_trx` (padanan `harness.sh: kill_idle_trx`) dipanggil `execute_reset` sebelum DML/rebuild, jadi juga sebelum setiap skenario reset/`ddl: true`; uji `reset_kills_idle_transaction_holding_locks` | selesai | (commit ini) |
+| Self-check Karat vs Karat empat skenario `ddl_*` (harness reset + `dbdiff (skema)` jalan; Karat 501 untuk tulis Custom Field/Property Setter) | selesai | (commit ini) |
 | `docs/difftest.md`: reset sadar-skema, `reset-db`/`schema`, manifest, W4, dbdiff penuh skema, penanda kotor/pagar/penjaga M5-D21, bagian "Oracle efemeral (OE, M5)" | selesai | `e689f1a` |
 
 ## 1. Antarmuka nyata
@@ -67,7 +68,25 @@ jendela gerbang (reset/ddl): `ddl_index` (ddl), `ddl_modify` (ddl), `ddl_reset` 
 | `ddl_index` | Property Setter `search_index` + Column Break: `ADD INDEX company_name_index` saja (checksum `tabKT V4 Misc` tetap) | gagal (tanpa DDL) |
 | `ddl_modify` | `MODIFY title varchar(200)`, `MODIFY company_name text` (bangun ulang; isi "sebelum" dari pristine, tanpa ERROR 1412); judul 168 karakter diterima | gagal (panjang 140, tanpa DDL) |
 
-Belum dijalankan terhadap oracle mana pun (lihat "Lingkungan").
+Belum dijalankan terhadap oracle mana pun (lihat "Lingkungan"). Self-check Karat vs Karat (14 Des 07.44, biner HEAD
+`65bd879` di scratch, Karat pribadi 127.0.0.1:19302 DB `karat_m5s02`, `DIFFTEST_RESET=karat`,
+`DIFFTEST_PRISTINE_DB=karat_m5s02_pristine`): 4 skenario, 22 PASS, 1 FAIL; reset 8 kali 7,3 detik; langkah `dbdiff
+(skema)` runner S3 (`SchemaDumpDiff` atas `schema.rs`) PASS di ketiga skenario `ddl: true`. Tulis Custom Field dan
+Property Setter di Karat = 501 (D-4, belum diport S12/S16), jadi Karat tidak menjalankan DDL; satu FAIL =
+`ddl_modify#4` (Karat menolak judul 168 karakter dengan 417 di kedua fase, sehingga `capture n` tidak ada). Itu bukti
+"gagal di Karat"; harapan oracle di tabel di atas.
+
+Perintah self-check OE untuk G1 (atau S2 bila slot tersedia):
+
+```text
+export SANDBOX_STAGE=s02 SANDBOX_DB=karat_m5s02_oe SANDBOX_HTTP_PORT=19702 SANDBOX_REDIS_PORT=19802
+eval "$(scripts/oracle-sandbox.sh serve)"
+DIFFTEST_RESET=all DIFFTEST_PRISTINE_DB=karat_m5s02_pristine DIFFTEST_ADMIN_DB=mysql://root:karat-oracle@127.0.0.1:3320 \
+  DIFFTEST_ORACLE_HOST=oracle.localhost target/debug/karat-difftest --self-check \
+  --only write/harness/ddl_index --only write/harness/ddl_modify --only write/harness/ddl_reset \
+  --only write/harness/ddl_reset_after
+scripts/oracle-sandbox.sh down --drop
+```
 
 ## Registri
 
