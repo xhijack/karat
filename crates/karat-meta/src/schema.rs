@@ -130,3 +130,15 @@ fn text(v: Value) -> Option<String> {
         _ => None,
     }
 }
+
+/// `frappe.db.updatedb(doctype)` (`frappe/database/mariadb/mysqlclient.py:MariaDBDatabase.updatedb` 492-508): sinkron
+/// tabel DocType dengan meta (kolom, index, unique), lalu commit (M5-D10 b, FR-DB-8).
+///
+/// Badan sementara commit pertama S12 (interfaces.md bagian 10, M5-D7 a): galat bertipe sampai badan
+/// `validate`/`sync` masuk di commit berikutnya tahap S12. Belum ada pemanggil (S16 Custom Field/Property Setter).
+pub async fn updatedb(ctx: &mut Ctx, doctype: &str) -> karat_core::FrappeResult<()> {
+    let _ = ctx;
+    Err(karat_core::FrappeError::not_implemented(format!(
+        "updatedb {doctype} (badan S12 belum masuk)"
+    )))
+}
