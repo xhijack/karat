@@ -270,3 +270,14 @@ Keputusan yang diterapkan: M5-D22 c, K-M5-12, K-M5-8.
   - S9, S11, S14, S15: pin sidik jari `crates/karat-doc/tests/core_controllers.rs` untuk controller yang dipromosikan
     (pola M4 S9); berkas uji DB di `crates/*/tests/` (S14 alur assign, S15 `setup_custom_perms`).
   - Dependency baru: lewat ORCH (M5-D22 e).
+
+## 10. Progres ORCH pra-gelombang 2 (14 Des 2026 malam)
+
+Agen "ORCH pra-gelombang 2" (workflow `wf_fdc86ea9-766`, mulai 19.59 WIB), berjalan sendirian sebelum gelombang 2;
+port 19500 (proses kedua 19505, OE 19790/19890/19990), DB `karat_m5g1o`. Keputusan yang diterapkan: `decisions.md`
+bagian "Keputusan ORCH sesudah review G1 (14 Des 2026 malam)" (K-M5-20..K-M5-29), atas [review-g1.md](review-g1.md).
+
+- [x] **1. `decisions.md` dan `plan.md`** (commit yang sama dengan butir ini): bagian baru K-M5-20..K-M5-29 dengan
+  rujukan temuan review-g1; tiga entri "Perubahan keputusan" (K-M5-23, K-M5-24, K-M5-29); M5-D11 (d) di kedua dokumen
+  (pemanggil pertama `clear_doctype_cache` di jalur tulis: S16, K-M5-24); plan tabel U5 K1 menyebut `remove_attach`
+  (K-M5-23), syarat selesai S16 memuat kewajiban M5-D11 (d), dan entri "Riwayat revisi" K-M5-20..29.
