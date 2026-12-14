@@ -387,8 +387,112 @@ async fn snapshot_delta_sees_only_changes_since_begin() {
     .unwrap();
     assert!(rep.ok(), "{:?}", rep.lines);
     assert_eq!(rep.excluded, ["kt_seq", "tabParent"]);
+    // M5 S2: index saja (checksum sama) tetap terlihat di dbdiff penuh lewat skema.
+    exec(
+        &mut admin,
+        &format!("ALTER TABLE `{fresh}`.`tabQuiet` ADD INDEX `qi` (name)"),
+    )
+    .await;
+    let rep = dbdiff::full(
+        [&mut conn, &mut other],
+        &cfg,
+        [SideNorm::default(), SideNorm::default()],
+        None,
+        labels,
+        karat_difftest::runner::DEFAULT_TS_TOLERANCE as f64,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        rep.lines,
+        ["dbdiff skema (A = uji, B = segar): index `tabQuiet`.`qi` hanya di B"]
+    );
     exec(&mut admin, &format!("DROP DATABASE `{fresh}`")).await;
 
+    exec(&mut admin, &format!("DROP DATABASE `{db_name}`")).await;
+}
+
+/// W4 (ci.md 2.4/7.6): tabel MyISAM tidak tunduk ke snapshot konsisten, jadi isi "sebelum"-nya dibaca saat `begin`.
+/// Mode `Report`: selisihnya benar tetapi di `Delta::report` (compare_report memberi baris laporan); mode `Gate`: ikut
+/// `Delta::tables`. Tanpa pembacaan saat `begin` selisih MyISAM selalu kosong (ci.md 3.6).
+#[tokio::test]
+async fn snapshot_myisam_report_and_gate() {
+    use karat_difftest::dbdiff::{Delta, MyisamMode, compare_report};
+    let Some((opts, base)) = admin() else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let db_name = format!("{base}_s2my");
+    let mut admin = db::connect(&opts).await.unwrap();
+    create(&mut admin, &db_name).await;
+    exec(
+        &mut admin,
+        &format!(
+            "CREATE TABLE `{db_name}`.`tabError Log` (name VARCHAR(40) PRIMARY KEY, error TEXT) ENGINE=MyISAM"
+        ),
+    )
+    .await;
+    let target = opts.clone().database(&db_name);
+    let mut deltas: Vec<Delta> = Vec::new();
+    for (mode, n) in [(MyisamMode::Report, "e1"), (MyisamMode::Gate, "e2")] {
+        let snap = dbdiff::Snapshot::begin_with(&target, mode).await.unwrap();
+        assert!(snap.non_transactional().contains("tabError Log"));
+        let mut conn = db::connect(&target).await.unwrap();
+        exec(
+            &mut conn,
+            &format!(
+                "INSERT INTO `tabError Log` VALUES ('{n}', 'x'); INSERT INTO `tabQuiet` VALUES ('{n}');"
+            ),
+        )
+        .await;
+        let d = snap.finish(&mut conn).await.unwrap();
+        assert!(d.tables.contains_key("tabQuiet"));
+        let (inside, other) = match mode {
+            MyisamMode::Report => (&d.report, &d.tables),
+            MyisamMode::Gate => (&d.tables, &d.report),
+        };
+        let e = &inside["tabError Log"];
+        assert!(e.removed.is_empty(), "{mode:?}");
+        assert_eq!(e.added.len(), 1, "{mode:?}: baris MyISAM terlihat");
+        assert_eq!(e.added[0].values["name"], json!(n));
+        assert!(!other.contains_key("tabError Log"), "{mode:?}");
+        deltas.push(d);
+    }
+    // Laporan: dua sisi dengan baris MyISAM berbeda memberi baris `myisam laporan`, sisi sama tidak.
+    let mut report = Delta::default();
+    report.report = deltas[0].report.clone();
+    let mut report_b = Delta::default();
+    report_b.report.insert(
+        "tabError Log".into(),
+        deltas[1].tables["tabError Log"].clone(),
+    );
+    let labels = Labels { a: "A", b: "B" };
+    let cfg = dbdiff::Config::default();
+    let (mut na, mut nb) = (SideNorm::default(), SideNorm::default());
+    let lines = compare_report(
+        [&report, &report_b],
+        &cfg,
+        [&mut na, &mut nb],
+        None,
+        labels,
+        karat_difftest::runner::DEFAULT_TS_TOLERANCE as f64,
+    );
+    assert!(
+        !lines.is_empty() && lines.iter().all(|l| l.starts_with("myisam laporan: ")),
+        "{lines:?}"
+    );
+    let (mut na, mut nb) = (SideNorm::default(), SideNorm::default());
+    assert!(
+        compare_report(
+            [&report, &report],
+            &cfg,
+            [&mut na, &mut nb],
+            None,
+            labels,
+            karat_difftest::runner::DEFAULT_TS_TOLERANCE as f64,
+        )
+        .is_empty()
+    );
     exec(&mut admin, &format!("DROP DATABASE `{db_name}`")).await;
 }
 

@@ -362,21 +362,71 @@ pub async fn checksum_all(
 
 // --- dbdiff skenario -------------------------------------------------------------------------------------------------
 
-/// Keadaan "sebelum" satu sisi: checksum, baris sequence, dan koneksi bertransaksi snapshot konsisten.
+/// Perlakuan tabel non-transaksional (MyISAM, Aria; W4, ci.md 2.4/7.6) di dbdiff skenario: `DIFFTEST_MYISAM`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MyisamMode {
+    /// Bawaan sampai G2: selisih tabel non-transaksional dihitung dengan benar tetapi hanya dilaporkan
+    /// ([`Delta::report`], [`compare_report`]; baris `difftest:myisam laporan` ditulis runner/CI S3), tidak menggagalkan.
+    #[default]
+    Report,
+    /// Sesudah aturan Error Log S9: selisihnya ikut [`Delta::tables`] dan [`compare`] (bergerbang).
+    Gate,
+}
+
+impl MyisamMode {
+    /// `DIFFTEST_MYISAM` (`report`/kosong = [`MyisamMode::Report`], `gate`); nilai lain galat.
+    pub fn from_env() -> Result<MyisamMode, DbError> {
+        Self::parse(std::env::var("DIFFTEST_MYISAM").ok().as_deref())
+    }
+
+    pub fn parse(raw: Option<&str>) -> Result<MyisamMode, DbError> {
+        match raw.map(str::trim).unwrap_or("") {
+            "" | "report" => Ok(MyisamMode::Report),
+            "gate" => Ok(MyisamMode::Gate),
+            other => Err(DbError::SiteConfig {
+                path: "DIFFTEST_MYISAM".into(),
+                msg: format!("nilai `{other}` tidak dikenal (report, gate)"),
+            }),
+        }
+    }
+}
+
+/// Keadaan "sebelum" satu sisi: checksum, baris sequence dan tabel non-transaksional, dan koneksi bertransaksi
+/// snapshot konsisten.
 pub struct Snapshot {
     conn: MySqlConnection,
     before: Checksums,
-    seq_rows: BTreeMap<String, Vec<DumpRow>>,
+    /// Isi "sebelum" yang dibaca saat `begin`, di luar transaksi snapshot: sequence (non-transaksional) dan tabel dasar
+    /// ber-engine selain InnoDB (W4: `START TRANSACTION WITH CONSISTENT SNAPSHOT` tidak berlaku untuk MyISAM, jadi
+    /// dibaca dari snapshot pun isinya "sesudah", ci.md 3.6).
+    pre_rows: BTreeMap<String, Vec<DumpRow>>,
+    /// Tabel dasar non-transaksional (subset `pre_rows`).
+    non_tx: BTreeSet<String>,
+    mode: MyisamMode,
 }
 
 impl Snapshot {
-    /// Checksum awal, baris sequence, lalu `START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY`.
+    /// Checksum awal, baris sequence dan tabel non-transaksional, lalu `START TRANSACTION WITH CONSISTENT SNAPSHOT,
+    /// READ ONLY`. Mode tabel non-transaksional dari `DIFFTEST_MYISAM` ([`MyisamMode::from_env`]).
     pub async fn begin(opts: &MySqlConnectOptions) -> Result<Self, DbError> {
+        Self::begin_with(opts, MyisamMode::from_env()?).await
+    }
+
+    /// [`Snapshot::begin`] dengan mode eksplisit.
+    pub async fn begin_with(opts: &MySqlConnectOptions, mode: MyisamMode) -> Result<Self, DbError> {
         let mut conn = db::connect(opts).await?;
         let before = checksum_all(&mut conn, None).await?;
-        let mut seq_rows = BTreeMap::new();
-        for s in &before.sequences {
-            seq_rows.insert(s.clone(), db::fetch_rows(&mut conn, s, None, None).await?);
+        let non_tx: BTreeSet<String> = sqlx::query_scalar::<_, String>(
+            "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() \
+             AND TABLE_TYPE = 'BASE TABLE' AND IFNULL(ENGINE, '') <> 'InnoDB'",
+        )
+        .fetch_all(&mut conn)
+        .await?
+        .into_iter()
+        .collect();
+        let mut pre_rows = BTreeMap::new();
+        for s in before.sequences.iter().chain(non_tx.iter()) {
+            pre_rows.insert(s.clone(), db::fetch_rows(&mut conn, s, None, None).await?);
         }
         sqlx::raw_sql("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
             .execute(&mut conn)
@@ -384,16 +434,24 @@ impl Snapshot {
         Ok(Self {
             conn,
             before,
-            seq_rows,
+            pre_rows,
+            non_tx,
+            mode,
         })
     }
 
+    /// Tabel non-transaksional yang isinya dibaca saat `begin`.
+    pub fn non_transactional(&self) -> &BTreeSet<String> {
+        &self.non_tx
+    }
+
     /// Selisih "sebelum" → keadaan sekarang di `after` (koneksi autocommit ke DB yang sama). Snapshot ditutup.
+    /// Tabel non-transaksional masuk [`Delta::tables`] (mode `Gate`) atau [`Delta::report`] (mode `Report`).
     pub async fn finish(mut self, after: &mut MySqlConnection) -> Result<Delta, DbError> {
         let now = checksum_all(after, None).await?;
         let mut delta = Delta::default();
         for t in self.before.changed(&now) {
-            let before = match self.seq_rows.remove(&t) {
+            let before = match self.pre_rows.remove(&t) {
                 Some(rows) => rows,
                 None if self.before.tables.contains_key(&t) => {
                     db::fetch_rows(&mut self.conn, &t, None, None).await?
@@ -405,9 +463,12 @@ impl Snapshot {
             } else {
                 Vec::new()
             };
-            delta
-                .tables
-                .insert(t, TableDelta::between(before, after_rows));
+            let td = TableDelta::between(before, after_rows);
+            if self.non_tx.contains(&t) && self.mode == MyisamMode::Report {
+                delta.report.insert(t, td);
+            } else {
+                delta.tables.insert(t, td);
+            }
         }
         let _ = sqlx::raw_sql("ROLLBACK").execute(&mut self.conn).await;
         Ok(delta)
@@ -418,6 +479,9 @@ impl Snapshot {
 #[derive(Debug, Clone, Default)]
 pub struct Delta {
     pub tables: BTreeMap<String, TableDelta>,
+    /// Tabel non-transaksional dalam mode [`MyisamMode::Report`]: selisihnya benar tetapi hanya dilaporkan
+    /// ([`compare_report`]), tidak ikut [`compare`].
+    pub report: BTreeMap<String, TableDelta>,
 }
 
 /// Multiset baris yang hilang dan yang muncul (baris yang diubah = satu `removed` + satu `added`).
@@ -515,6 +579,34 @@ pub fn compare(
         Err(e) => lines.push(format!("dbdiff: {e}")),
     }
     lines
+}
+
+/// Mode laporan W4 ([`MyisamMode::Report`]): bandingkan [`Delta::report`] kedua sisi dengan aturan yang sama dengan
+/// [`compare`]. Baris yang dihasilkan informatif (runner/CI S3 mencatatnya sebagai `difftest:myisam laporan`), tidak
+/// menggagalkan skenario. Kosong bila tidak ada tabel non-transaksional yang berubah atau selisihnya sama.
+pub fn compare_report(
+    deltas: [&Delta; 2],
+    cfg: &Config,
+    norms: [&mut SideNorm; 2],
+    key: Option<&str>,
+    labels: Labels<'_>,
+    tol: f64,
+) -> Vec<String> {
+    if deltas
+        .iter()
+        .all(|d| d.report.values().all(TableDelta::is_empty))
+    {
+        return Vec::new();
+    }
+    let as_tables = |d: &Delta| Delta {
+        tables: d.report.clone(),
+        report: BTreeMap::new(),
+    };
+    let (a, b) = (as_tables(deltas[0]), as_tables(deltas[1]));
+    compare([&a, &b], cfg, norms, key, labels, tol)
+        .into_iter()
+        .map(|l| format!("myisam laporan: {l}"))
+        .collect()
 }
 
 /// Token berpasangan ([`normalize_pair`]) lalu bandingkan; bila isinya sama, periksa pergeseran timestamp pada nilai
@@ -790,7 +882,28 @@ pub async fn full(
         tables.push((t, [ra, rb]));
     }
     full_tables(&tables, cfg, norms, key, labels, tol, &mut rep)?;
+    // M5 S2: index, `MODIFY`, dan engine tidak mengubah `CHECKSUM TABLE` (customize.md H-C2), jadi dbdiff penuh juga
+    // membandingkan skema kedua DB (nama DB dinormalisasi).
+    let (dba, dbb) = (current_db(ca).await?, current_db(cb).await?);
+    let (xa, xb) = (
+        SchemaDump::load(ca, &dba).await?,
+        SchemaDump::load(cb, &dbb).await?,
+    );
+    for d in xa.diff(&xb) {
+        rep.lines.push(format!(
+            "dbdiff skema (A = {}, B = {}): {d}",
+            labels.a, labels.b
+        ));
+    }
     Ok(rep)
+}
+
+/// `DATABASE()` koneksi.
+async fn current_db(conn: &mut MySqlConnection) -> Result<String, DbError> {
+    sqlx::query_scalar::<_, Option<String>>("SELECT DATABASE()")
+        .fetch_one(&mut *conn)
+        .await?
+        .ok_or_else(|| DbError::NoTable("(koneksi tanpa database)".into()))
 }
 
 /// Bagian dbdiff penuh tanpa DB: bukti nama hash lintas tabel dari semua `tables` (pasangan baris sisi A dan B tabel
@@ -1628,6 +1741,18 @@ mod tests {
             );
         }
         f
+    }
+
+    #[test]
+    fn mode_myisam_dari_env() {
+        assert_eq!(MyisamMode::parse(None).unwrap(), MyisamMode::Report);
+        assert_eq!(MyisamMode::parse(Some("")).unwrap(), MyisamMode::Report);
+        assert_eq!(
+            MyisamMode::parse(Some("report")).unwrap(),
+            MyisamMode::Report
+        );
+        assert_eq!(MyisamMode::parse(Some(" gate ")).unwrap(), MyisamMode::Gate);
+        assert!(MyisamMode::parse(Some("off")).is_err());
     }
 
     /// `plan_reset` (ci.md 7.2 O1): enam kasus (sama, isi beda, skema beda, tabel ekstra, tabel hilang, sequence)
