@@ -660,6 +660,61 @@ mod tests {
         assert!(p.notes[0].contains("ERR unknown command"), "{:?}", p.notes);
     }
 
+    /// Uji integrasi Redis OE (M5-D18 h butir 2): `KARAT_TEST_OE_REDIS=127.0.0.1:198NN` menunjuk Redis sementara KOSONG
+    /// milik tahap (mis. `docker run --rm -p 127.0.0.1:19803:6379 redis:7.2 timeout 300 redis-server`). Probe `EVAL_RO`
+    /// menghitung list `rq:queue:*` dan zset `rq:wip:*` saja; flush OE menghapus semua kunci selain `rq:*`. Tanpa env
+    /// dilewati. Menolak Redis yang tidak kosong supaya tidak pernah menghapus data lain.
+    #[tokio::test]
+    async fn redis_oe_tcp_probe_dan_flush() {
+        let Ok(raw) = std::env::var("KARAT_TEST_OE_REDIS") else {
+            eprintln!("dilewati: KARAT_TEST_OE_REDIS tidak diset");
+            return;
+        };
+        let addr = oe_redis_addr(&raw).unwrap();
+        let mut c = resp::Conn::connect(&addr).await.unwrap();
+        assert_eq!(
+            c.int(&["DBSIZE"]).await.unwrap(),
+            0,
+            "Redis uji harus kosong"
+        );
+        assert_eq!(pending_jobs_tcp(&addr).await.unwrap(), 0);
+        assert_eq!(
+            c.int(&["RPUSH", "rq:queue:default", "j1", "j2"])
+                .await
+                .unwrap(),
+            2
+        );
+        assert_eq!(
+            c.int(&["ZADD", "rq:wip:default", "1", "j3"]).await.unwrap(),
+            1
+        );
+        // Bukan antrean: string rq:job:* (TYPE hash/string) dan kunci cache site tidak dihitung.
+        assert_eq!(
+            c.int(&["HSET", "rq:job:j1", "status", "queued"])
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(c.int(&["RPUSH", "oe_db|cache_list", "x"]).await.unwrap(), 1);
+        assert_eq!(
+            c.int(&["HSET", "oe_db|user_settings", "a", "b"])
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(pending_jobs_tcp(&addr).await.unwrap(), 3);
+        assert_eq!(flush_oe_cache(&addr).await.unwrap(), 2);
+        assert_eq!(c.int(&["DBSIZE"]).await.unwrap(), 3);
+        assert_eq!(pending_jobs_tcp(&addr).await.unwrap(), 3);
+        assert_eq!(
+            c.int(&["DEL", "rq:queue:default", "rq:wip:default", "rq:job:j1"])
+                .await
+                .unwrap(),
+            3
+        );
+        assert_eq!(pending_jobs_tcp(&addr).await.unwrap(), 0);
+    }
+
     #[tokio::test]
     async fn backend_path_with_quote_is_rejected() {
         let r = read_backend_file("x", "/a'b").await;

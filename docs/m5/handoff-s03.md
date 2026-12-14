@@ -193,6 +193,10 @@ mode laporan `@M5` di `run-tagged.sh` (M5-D3), helper E2E, `scripts/report/ci-st
 - Uji DB `runner::tests::ddl_snapshot_dan_skema_terhadap_db_nyata`: `KARAT_TEST_SITES=$PWD/var/sites-<db> cargo test
   -p karat-difftest --lib ddl_snapshot` (DB sementara `<db>_s3p`/`<db>_s3t`, dihapus sesudahnya; lulus terhadap
   `karat_m5s03`).
+- Uji Redis OE `oracle_jobs::tests::redis_oe_tcp_probe_dan_flush`: `KARAT_TEST_OE_REDIS=127.0.0.1:198NN cargo test -p
+  karat-difftest --lib redis_oe_tcp` terhadap Redis sementara KOSONG (`docker run --rm -d -p 127.0.0.1:19803:6379
+  redis:7.2 timeout 300 redis-server --save '' --appendonly no`); lulus 14 Des (probe `EVAL_RO` hanya menghitung list
+  `rq:queue:*` dan zset `rq:wip:*`, flush menghapus kunci selain `rq:*`).
 - `python3 -I scripts/report/ci-stats.py --self-test`; `python3 -I scripts/report/ci-stats.py --milestone M4 --full-only`.
 - `cd e2e && npx playwright test --list` (helper dan config termuat).
 - `karat-difftest --check`: 0 langkah berisiko warisan, 0 skenario `ddl: true` (sebelum S2/S12/S16 menambah).
@@ -225,11 +229,34 @@ Tidak ada baris `docs/stubs.md` milik S3 (harness bukan respons Karat).
 
 ## Notice
 
-(belum ada)
+Tidak ada (S3 tidak meniru kode pustaka pihak ketiga; klien RESP minimal ditulis ulang mengikuti pola `dbdiff.rs`).
 
 ## Upstream map
 
-(belum ada)
+Tidak ada (harness). Daftar method upstream yang dikenali `scenario.rs:step_risks` menyebut path:fungsi di komentar.
+
+## Permintaan dan catatan untuk tahap lain
+
+- **S6**: literal `Scenario` di luar `scenario.rs` wajib mengisi `ddl` (sudah diisi di `property.rs`; bila
+  `property_password.rs` membangun `Scenario` dengan literal, tambahkan `ddl: false`). Temuan cek workspace HEAD
+  (worktree S3, 14 Des): `cargo test -p karat-cli --test deps_registry` gagal, `serde_json` dan `thiserror` dipakai
+  `karat-zxcvbn` tetapi kolom "Dipakai di" `docs/deps.md` belum menyebutnya (ORCH/S1 pemilik `docs/deps.md`).
+- **S7**: `cargo fmt --check` HEAD gagal di `crates/karat-http/src/after_commit_cache.rs:14` (commit `1306bd0`).
+- **S2**: `restore_oracle`/`restore_karat_db` mengisi variabel global `RESTORE_METHOD=reset|cadangan` supaya baris W7
+  `difftest:restore-*` memuat cara pemulihan (kini bawaan `penuh`). `scripts/oracle-sandbox.sh serve` sebaiknya juga
+  mencetak `E2E_TARGET_KIND=oe` dan `ORACLE_URL=http://oracle.localhost:<port>` untuk Playwright terhadap OE.
+- **S10**: isi `jobs_karat::select` dan implementasi `KaratJobsProbe` (bagian 1.5); tanpa menyunting `runner.rs`.
+- **S16/S12 dan penulis skenario DDL**: skenario DDL wajib `ddl: true` + `isolation: reset`; langkah `dbdiff (skema)`
+  ditambahkan otomatis. Langkah M5-D5 c di skenario `shared` M5+ ditolak `--check`.
+- **S18/S19/S16 (spec)**: pakai `requireRestoredRun()` untuk langkah penulis data admin, `secondBrowser`,
+  `eventually` (label annotation dibaca baris acceptance), `waitListLoaded`; semua test `{ tag: '@M5' }`.
+- **S20/S22**: cetak `acceptance:<n><TAB><ok|GAGAL><TAB><metrik>`; S22 menambah `stage_backup-rt` (O8 sudah memasangkan
+  `difftest e2e-karat backup-rt`) dan `ACCEPTANCE_ONLY=5 acceptance_history ...`.
+- **G1**: ukur `jobs_wait_seconds`, `prepare:e2e-karat`, `difftest:restore-*`, dan total dengan
+  `python3 -I scripts/report/ci-stats.py --milestone M4 --full-only`; jalankan self-check OE (`DIFFTEST_ORACLE_KIND=oe`)
+  yang tertahan swap di tingkat tahap.
+- **ORCH**: `scripts/check-m4-docs.sh` (tahap `rust`) gagal sejak `7d23230` (temuan S1) belum diubah S3 (berkas tanpa
+  pemilik, keputusan desain gerbang).
 
 ## Lingkungan
 
