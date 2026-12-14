@@ -22,9 +22,10 @@
 #   bercatatan "hunk" menurut tabel bagian 9) ditambah handoff-sNN.md (S3b: handoff-s03b.md), hunk K-M5-8 S14, dan G2.
 #   Baris bercatatan "plan bagian 9" atau "plan bagian 5.1"/"bagian 6" adalah path yang tabel itu berikan ke tahap
 #   gelombang 2 di luar butir Pemilik (baris tambahan gelombang 1 bercatatan "gel. 2: S<n>" yang disebut plan). S13,
-#   lalu G1-fix, mengambil slot pertama yang kosong (plan bagian 3.1). Baris G1-fix belum ada: ORCH menambahkannya saat
-#   rute temuan review G1 diputuskan, tanpa path milik tahap gelombang 2 (M5-D22 c). Reviewer G1 baca saja dan tidak
-#   punya baris. Di setiap gerbang ORCH meregenerasi tabel ini untuk gelombang berikutnya lewat commit `-s ORCH` (hanya
+#   lalu G1-fix, mengambil slot pertama yang kosong (plan bagian 3.1). Baris G1-fix dan G1-fix-b ditambahkan ORCH
+#   pra-gelombang 2 (K-M5-21, rute review-g1.md bagian 4.2 dan K-M5-6/8/17/19/26/27/28) tanpa path milik tahap
+#   gelombang 2 (M5-D22 c): berkas yang juga disentuh tahap gelombang 2 hanya sebagai hunk bercatatan "hunk". Reviewer
+#   G1 baca saja dan tidak punya baris. Di setiap gerbang ORCH meregenerasi tabel ini untuk gelombang berikutnya lewat commit `-s ORCH` (hanya
 #   tahap gelombang aktif ditambah G<n>). Path baru untuk suatu tahap juga lewat orchestrator.
 
 # --- File bersama (plan bagian 9 "Satu penulis per file bersama") ---
@@ -197,6 +198,61 @@ S15	scenarios/desk/user/role_form_lists.yaml
 S15	scenarios/write/perm_manager/add_update_remove.yaml	reset
 S15	scenarios/write/perm_manager/custom_docperm_set_value.yaml	reset
 S15	docs/m5/handoff-s15.md
+
+# --- G1-fix: keamanan dan paritas (K-M5-21; K-M5-6, K-M5-27; review-g1 G1D-1, G1D-2, G1D-3, bagian 4.4 find_by_credentials) ---
+G1-fix	crates/karat-db/src/query/*	K-M5-6 R0A-2: field ber-mask di filter/order_by/group_by, satu titik mesin query (review-g0.md R0A-2; exec.rs mask DEV-45)
+G1-fix	crates/karat-db/tests/query_db.rs	hunk: kasus mask filter/order_by/group_by (K-M5-6)
+G1-fix	crates/karat-db/tests/query_mask*	baru: uji DB mask (K-M5-6), aturan A9
+G1-fix	crates/karat-perm/src/query.rs	hunk: pemanggil mesin query untuk hak unmask (K-M5-6), bila perlu
+G1-fix	docs/deviations.md	hunk: baris DEV-45 (K-M5-6 diperluas)
+G1-fix	scenarios/read/perm/mask_filter*	baru (K-M5-6); langkah negatif di-self-check di OE dulu
+G1-fix	scenarios/write/perm/mask_filter*	baru, hanya bila langkah tulis dibutuhkan (OE dulu)
+G1-fix	crates/karat-zxcvbn/*	G1D-1 casing Unicode CPython (K-M5-27, terpisah dari tabel S13), G1D-2, G1D-3; termasuk data/ dan berkas keterangan lisensi data (K-M5-18)
+G1-fix	scripts/gen-zxcvbn-data.sh	G1D-1: tabel Lowercase/Uppercase/Cased/Case_Ignorable dan lower() dari CPython oracle, perbandingan eksaustif di --check
+G1-fix	crates/karat-auth/src/password_policy.rs	G1D-2 batas orjson 2^64-1 (has_big_int)
+G1-fix	scenarios/read/auth/password_strength*	G1D-1 (U+0295, sigma akhir), G1D-2 (19 dan 20 karakter)
+G1-fix	crates/karat-core/src/json.rs	G1D-3 repr float terpendek half-even (shortest_digits), satu implementasi
+G1-fix	crates/karat-core/src/pyrepr.rs	G1D-3 py_float_repr memakai implementasi yang sama
+G1-fix	crates/karat-core/tests/json_oracle.rs	hunk: vektor tie float G1D-3
+G1-fix	crates/karat-core/tests/data/json_fixtures.json	hunk: vektor tie float G1D-3 (dibangkitkan gen_json_fixtures.py)
+G1-fix	crates/karat-core/tests/data/gen_json_fixtures.py	hunk: vektor tie float G1D-3
+G1-fix	crates/karat-realtime/src/handlers.rs	hunk: repr float Number.toString (G1D-3; tie-break V8 dicek terpisah dulu)
+G1-fix	crates/karat-auth/src/user.rs	hunk: find_by_credentials strip()/lower() Python untuk U+001C-U+001F (verifikasi OE dulu; review-g1 bagian 4.4)
+G1-fix	crates/karat-auth/tests/auth_db.rs	hunk: uji find_by_credentials (review-g1 bagian 4.4)
+G1-fix	THIRD_PARTY_NOTICES.md	hunk: bagian zxcvbn-python dan tabel Unicode CPython karat-zxcvbn (K-M5-18, K-M5-27); hunk filelock: G1-fix-b
+G1-fix	docs/m5/handoff-g1fix.md
+
+# --- G1-fix-b: harness, registri, port kecil (K-M5-21; K-M5-8, K-M5-17, K-M5-19, K-M5-26, K-M5-28; review-g1 G1A-1, G1A-2, G1B-1, G1C-2, G1C-3, G1D-5, G1E-2, G1E-3, bagian 4.4) ---
+G1-fix-b	crates/karat-http/src/registry.rs	hunk: Atom::Tuple (K-M5-8)
+G1-fix-b	crates/karat-http/tests/db_pipeline.rs	K-M5-17: tabel probe dibuang di akhir uji
+G1-fix-b	crates/karat-http/tests/after_commit.rs	K-M5-17: tabel probe dibuang di akhir uji
+G1-fix-b	crates/karat-db/tests/lock_db.rs	K-M5-17: tabel probe dibuang di akhir uji
+G1-fix-b	crates/karat-db/tests/detached_db.rs	K-M5-17: tabel probe dibuang di akhir uji
+G1-fix-b	crates/karat-desk/src/misc/country_info.rs	baru, K-M5-19 port frappe/geo/country_info.py:get_country_timezone_info; baris registrasi di crates/karat-desk/src/misc/mod.rs lewat baris *
+G1-fix-b	crates/karat-desk/data/country_info*	K-M5-19: salinan frappe/geo/country_info.json (MIT) atau turunannya
+G1-fix-b	crates/karat-desk/data/all_timezones*	K-M5-19: get_all_timezones dibangkitkan dari container sandbox image oracle (bukan common_timezones.txt milik S15)
+G1-fix-b	oracle/scripts/gen_all_timezones*	K-M5-19: generator (pola oracle/scripts/gen_*.py)
+G1-fix-b	scenarios/read/misc/country_timezone_info*	baru, K-M5-19 (Guest, baca)
+G1-fix-b	crates/karat-desk/src/misc/notifications.rs	hunk: get_open_count/get_external_links (G1A-1, paritas timeout K-M5-8); hunk get_notification_info: S14
+G1-fix-b	scenarios/read/misc/get_open_count.yaml	G1A-1: fieldname None (TypeError) dan DocType tidak ada (404)
+G1-fix-b	scenarios/write/file/remove_attach_non_str.yaml	baru, reset, G1A-2 (bukti OE; baris DEV-46: S14, K-M5-23)
+G1-fix-b	scripts/report/ci-stats.py	G1B-1: spec peta hilang atau semua skipped bukan ok
+G1-fix-b	scripts/report/test-ci-stats*	baru: self-test G1B-1 bila tidak di dalam ci-stats.py
+G1-fix-b	THIRD_PARTY_NOTICES.md	hunk: entri filelock 4.2.12 MIT di bagian yang ada (G1C-2, K-M5-26); hunk zxcvbn: G1-fix
+G1-fix-b	docs/adr/0006-notice-port-perilaku-pihak-ketiga.md	hunk: filelock (G1C-2, K-M5-26)
+G1-fix-b	docs/m5/handoff-s05.md	hunk: bagian Notice filelock (G1C-2)
+G1-fix-b	crates/karat-cli/src/lib.rs	hunk: badan CliError (G1C-3); baris mod/registrasi perintah tahap lain lewat baris *
+G1-fix-b	crates/karat-cli/src/main.rs	hunk: cetak galat tunggal bila perlu (G1C-3); baris registrasi perintah: S10
+G1-fix-b	scenarios/write/auth/login_fail_cold_cache.yaml	G1D-5: komentar dan db_check langkah 2-4 (bukti OE)
+G1-fix-b	docs/deviations.md	hunk: baris DEV-54 (G1D-5, hanya bila teks perlu)
+G1-fix-b	docs/stubs.md	hunk: baris S-META-09 guard Property Setter v5 (G1E-2)
+G1-fix-b	crates/karat-difftest/src/guard.rs	K-M5-28 (G1E-3): penjaga seed v5 di luar tabKT*
+G1-fix-b	crates/karat-difftest/data/seed-docs.txt	K-M5-28: dibangkitkan ulang dari DB pristine v5
+G1-fix-b	docs/difftest.md	hunk: bagian penjaga counter/seed (K-M5-28)
+G1-fix-b	scripts/check-m4-docs.sh	--stamp-rev hanya untuk --self-test (review-g1 bagian 4.4 B11); baca-ubah-mv di bawah flock (M5-D22 f)
+G1-fix-b	CLAUDE.md	hunk: baris fixture v5 (kt5-comm-1..3, review-g1 bagian 4.4 E15)
+G1-fix-b	crates/karat-http/tests/perm_two_appstate.rs	hunk: dok kepala (review-g1 bagian 4.4 A10); kasus Custom DocPerm: S15
+G1-fix-b	docs/m5/handoff-g1fixb.md
 
 # --- Gerbang integrasi (tahap G<N>, scripts/commit-own.sh -s G<N>) ---
 G2	*	Gerbang 2: semua path, khusus perbaikan integrasi gerbang 2, jendela G2 (skenario reset/ddl gelombang 2), penerapan baris registri multi-tahap dan notice dari handoff, penggabungan upstream-map (M5-D22 a, b)

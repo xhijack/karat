@@ -281,3 +281,24 @@ bagian "Keputusan ORCH sesudah review G1 (14 Des 2026 malam)" (K-M5-20..K-M5-29)
   rujukan temuan review-g1; tiga entri "Perubahan keputusan" (K-M5-23, K-M5-24, K-M5-29); M5-D11 (d) di kedua dokumen
   (pemanggil pertama `clear_doctype_cache` di jalur tulis: S16, K-M5-24); plan tabel U5 K1 menyebut `remove_attach`
   (K-M5-23), syarat selesai S16 memuat kewajiban M5-D11 (d), dan entri "Riwayat revisi" K-M5-20..29.
+- [x] **2. `owners.tsv` G1-fix dan G1-fix-b, `commit-own-test.sh` kasus 9** (commit yang sama dengan butir ini; K-M5-21):
+  baris G1-fix (21: mesin query mask `crates/karat-db/src/query/*` + uji DB, hunk DEV-45, skenario `mask_filter*`,
+  `crates/karat-zxcvbn/*`, `gen-zxcvbn-data.sh`, `password_policy.rs`, `password_strength*`, `karat-core`
+  `json.rs`/`pyrepr.rs` + hunk uji JSON, hunk `handlers.rs` realtime, hunk `find_by_credentials` di
+  `crates/karat-auth/src/user.rs` + `auth_db.rs`, hunk notice zxcvbn, `handoff-g1fix.md`) dan G1-fix-b (30:
+  `Atom::Tuple` hunk `registry.rs`, empat uji tabel probe, modul baru `country_info.rs` + data + generator + skenario,
+  hunk `get_open_count`/`get_external_links` `notifications.rs`, `get_open_count.yaml`, `remove_attach_non_str.yaml`,
+  `ci-stats.py`, hunk notice/ADR 0006/handoff-s05 filelock, hunk `CliError` `karat-cli` lib/main, `login_fail_cold_cache`,
+  hunk DEV-54 dan S-META-09, `guard.rs` + `seed-docs.txt` + hunk penjaga `difftest.md`, `check-m4-docs.sh`, hunk
+  `CLAUDE.md` fixture v5, hunk dok kepala `perm_two_appstate.rs`, `handoff-g1fixb.md`). Konflik dengan S3b/S9..S15:
+  tidak ada path bersama tanpa catatan hunk; berkas bersama dengan tahap gelombang 2 hanya sebagai hunk
+  (`notifications.rs` bersama S14 `get_notification_info`, `perm_two_appstate.rs` bersama S15, `docs/difftest.md`
+  bersama S3b/S10, `karat-cli/src/main.rs` bersama S10). `crates/karat-core/src/pystr.rs` dan `data/unicode_*` tetap
+  S13 (K-M5-27: tabel zxcvbn terpisah di `crates/karat-zxcvbn/data/`). `inline.rs`/`testing.rs` (G1C-1) dan
+  `interfaces.md` dikerjakan ORCH, tidak diberikan. Kasus 9 `commit-own-test.sh` (berkas baru lalu `mv` atomik di bawah
+  `flock target/locks/commit-own-test.sh.lock`): sidik tabel (tahap, jumlah baris per tahap 21/30), G1-fix/G1-fix-b
+  diterima di path-nya (49 kasus), ditolak di 35 path S3b/S9..S15/ORCH masing-masing dan di path satu sama lain,
+  tahap gelombang 2 ditolak di path baru G1-fix, normalisasi `G01-FIX-B`, baris hunk wajib bercatatan hunk, cek konflik
+  kini mencakup G1-fix/G1-fix-b. Hasil: 495 lulus, 0 gagal (run pertama 494/1 karena `crates/*/src/lib.rs` adalah
+  baris bersama; contoh negatif diganti `pystr.rs`, direktori uji run gagal `/tmp/commit-own-test.J7LXQL` tertinggal,
+  `rm -rf` ditolak izin, lihat bagian 7).
