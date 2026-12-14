@@ -385,21 +385,73 @@ kill_idle_trx() {
 # (sesi, user_settings, dan cache meta Frappe hidup di sana). Sejak M4 (H3) berkas site oracle ikut dipulihkan dari
 # fixtures/files.tar (reset_oracle_files). Hanya di jendela pemulihan (M4-D4 a); sejak M5 (M5-D18 h butir 1) di luar
 # jendela `return 1` tanpa menyentuh oracle (sebelumnya hanya peringatan).
+# O1 (docs/m5/ci.md 7.2, M5 S2): DB dipulihkan cepat dari DB pristine (`karat-difftest reset-db`: DML untuk isi beda,
+# rebuild untuk skema beda, verifikasi checksum + sidik skema); bila gagal (tabel di luar pristine, objek non-tabel,
+# biner tidak tersedia, verifikasi gagal) jatuh ke impor penuh lama dengan baris `restore:cadangan <alasan>`.
 restore_oracle() {
   local db
   require_oracle_window restore_oracle || return 1
   db="$(oracle_db_name)"
   _check_db_name "$db" || return 1
-  echo "pulihkan fixtures/snapshot.sql.gz -> DB oracle $db"
   kill_idle_trx "$db"
-  # lock_wait_timeout server oracle 86400 detik: DROP yang tertahan MDL gagal dalam ORACLE_DROP_WAIT detik, bukan
-  # menggantung sehari.
-  _mariadb_root -e "SET SESSION lock_wait_timeout = ${ORACLE_DROP_WAIT:-300};
-    DROP DATABASE IF EXISTS \`$db\`;
-    CREATE DATABASE \`$db\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
-  gunzip -c fixtures/snapshot.sql.gz | _mariadb_root "$db"
+  if ! restore_db_fast "$db"; then
+    echo "pulihkan fixtures/snapshot.sql.gz -> DB oracle $db (impor penuh)"
+    # lock_wait_timeout server oracle 86400 detik: DROP yang tertahan MDL gagal dalam ORACLE_DROP_WAIT detik, bukan
+    # menggantung sehari.
+    _mariadb_root -e "SET SESSION lock_wait_timeout = ${ORACLE_DROP_WAIT:-300};
+      DROP DATABASE IF EXISTS \`$db\`;
+      CREATE DATABASE \`$db\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+    gunzip -c fixtures/snapshot.sql.gz | _mariadb_root "$db"
+  fi
   reset_oracle_files
   flush_oracle_cache
+}
+
+# --- Pemulihan cepat O1 (docs/m5/ci.md 7.2, M5 S2) ---------------------------------------------------------------
+# _difftest_bin: biner karat-difftest untuk reset-db. KARAT_DIFFTEST_BIN (mis. salinan di scratch tahap) atau
+# target/debug/karat-difftest yang dibangun di sini; gagal build = tanpa jalur cepat (pemanggil jatuh ke impor penuh).
+_difftest_bin() {
+  if [ -n "${KARAT_DIFFTEST_BIN:-}" ]; then
+    [ -x "$KARAT_DIFFTEST_BIN" ] || { echo "KARAT_DIFFTEST_BIN tidak bisa dijalankan: $KARAT_DIFFTEST_BIN" >&2; return 1; }
+    echo "$KARAT_DIFFTEST_BIN"
+    return 0
+  fi
+  cargo build -q -p karat-difftest >&2 || { echo "build karat-difftest gagal" >&2; return 1; }
+  echo target/debug/karat-difftest
+}
+
+# restore_fallback_note DB ALASAN: baris `restore:cadangan` (stderr, dan KARAT_RESTORE_LOG bila diset: berkas TSV
+# `restore:cadangan<TAB>DB<TAB>alasan` yang disalin scripts/ci.sh ke target/ci/history.tsv).
+restore_fallback_note() {
+  echo "restore:cadangan $1: $2" >&2
+  [ -z "${KARAT_RESTORE_LOG:-}" ] || printf 'restore:cadangan\t%s\t%s\n' "$1" "$2" >>"$KARAT_RESTORE_LOG"
+}
+
+# restore_db_fast DB: `karat-difftest reset-db --target DB` dari DB pristine ($PRISTINE_DB, disiapkan dan dicek
+# manifest-nya oleh ensure_pristine_db). Gagal = alasan dicatat (restore_fallback_note), pemanggil memakai impor penuh.
+# KARAT_RESTORE_FULL=1 memaksa impor penuh (uji, atau bila jalur cepat dicurigai).
+restore_db_fast() {
+  local db="$1" bin out
+  _check_db_name "$db" || return 1
+  if [ "${KARAT_RESTORE_FULL:-0}" = 1 ]; then
+    restore_fallback_note "$db" "KARAT_RESTORE_FULL=1"
+    return 1
+  fi
+  if ! out="$(ensure_pristine_db "$PRISTINE_DB" 2>&1)"; then
+    printf '%s\n' "$out" >&2
+    restore_fallback_note "$db" "DB pristine $PRISTINE_DB tidak siap"
+    return 1
+  fi
+  printf '%s\n' "$out"
+  bin="$(_difftest_bin)" || { restore_fallback_note "$db" "biner karat-difftest tidak tersedia"; return 1; }
+  if out="$("$bin" reset-db --admin-db "mysql://root:${ORACLE_DB_ROOT_PASSWORD}@127.0.0.1:${ORACLE_DB_PORT}" \
+    --target "$db" --pristine "$PRISTINE_DB" 2>&1)"; then
+    printf '%s\n' "$out"
+    return 0
+  fi
+  printf '%s\n' "$out" >&2
+  restore_fallback_note "$db" "$(printf '%s' "$out" | grep -m1 -E 'GAGAL|TIDAK-DIJALANKAN|karat-difftest:' | cut -c1-300)"
+  return 1
 }
 
 # --- Berkas site (H3, docs/m4/plan.md tahap S2, M4-D4 a/d) -----------------------------------------------------
@@ -527,9 +579,45 @@ snapshot_sha() {
   sha256sum fixtures/snapshot.sql.gz | cut -d' ' -f1
 }
 
-# ensure_pristine_db [DB]: pastikan DB pristine (bawaan $PRISTINE_DB) berisi snapshot saat ini.
+# pristine_manifest_file: manifest checksum + sidik skema DB pristine untuk snapshot saat ini
+# (`fixtures/pristine-v<n>.sums` terbaru, docs/m5/ci.md 6.1 butir 2; KARAT_PRISTINE_SUMS menimpanya). Kosong bila
+# tidak ada atau header-nya untuk snapshot lain (manifest basi: dibangkitkan ulang di jendela fixture, mis. G1 v5).
+pristine_manifest_file() {
+  local f="${KARAT_PRISTINE_SUMS:-}"
+  if [ -z "$f" ]; then
+    f="$(ls fixtures/pristine-v*.sums 2>/dev/null | sort -V | tail -n 1)"
+  fi
+  [ -n "$f" ] && [ -f "$f" ] || return 0
+  if [ "$(head -n 1 "$f")" = "# pristine snapshot:$(snapshot_sha)" ]; then
+    echo "$f"
+  else
+    echo "PERINGATAN: $f untuk snapshot lain; manifest pristine tidak dicek (bangkitkan ulang: reset-db --write-manifest)" >&2
+  fi
+}
+
+# _pristine_matches_manifest DB MANIFEST: DB pristine cocok dengan manifest (karat-difftest reset-db --manifest).
+_pristine_matches_manifest() {
+  local bin
+  bin="$(_difftest_bin)" || return 2
+  "$bin" reset-db --admin-db "mysql://root:${ORACLE_DB_ROOT_PASSWORD}@127.0.0.1:${ORACLE_DB_PORT}" \
+    --pristine "$1" --manifest "$2"
+}
+
+# _build_pristine_db DB WANT: impor snapshot ke DB pristine; komentar WANT baru ditulis setelah impor selesai (impor
+# yang terputus tidak pernah dianggap pristine).
+_build_pristine_db() {
+  echo "bangun DB pristine $1 dari fixtures/snapshot.sql.gz ($2)"
+  _mariadb_root -e "DROP DATABASE IF EXISTS \`$1\`;
+    CREATE DATABASE \`$1\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci COMMENT 'impor';" || return 1
+  gunzip -c fixtures/snapshot.sql.gz | _mariadb_root "$1" || return 1
+  _mariadb_root -e "ALTER DATABASE \`$1\` COMMENT '$2';"
+}
+
+# ensure_pristine_db [DB]: pastikan DB pristine (bawaan $PRISTINE_DB) berisi snapshot saat ini. Sejak M5 (O1) DB
+# pristine juga dicek terhadap manifest (pristine_manifest_file): tidak cocok = tercemar, dibangun ulang sekali; masih
+# tidak cocok = gagal (manifest salah atau server berbeda).
 ensure_pristine_db() {
-  local db="${1:-$PRISTINE_DB}" want have
+  local db="${1:-$PRISTINE_DB}" want have manifest rc
   _check_db_name "$db" || return 1
   case "$db" in
     *pristine*) ;;
@@ -540,28 +628,50 @@ ensure_pristine_db() {
     WHERE SCHEMA_NAME = '$db'")" || return 1
   if [ "$have" = "$want" ]; then
     echo "DB pristine $db sesuai snapshot ($want)"
-    return 0
+  else
+    _build_pristine_db "$db" "$want" || return 1
   fi
-  echo "bangun DB pristine $db dari fixtures/snapshot.sql.gz ($want)"
-  # Komentar baru ditulis setelah impor selesai: impor yang terputus tidak pernah dianggap pristine.
-  _mariadb_root -e "DROP DATABASE IF EXISTS \`$db\`;
-    CREATE DATABASE \`$db\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci COMMENT 'impor';" || return 1
-  gunzip -c fixtures/snapshot.sql.gz | _mariadb_root "$db" || return 1
-  _mariadb_root -e "ALTER DATABASE \`$db\` COMMENT '$want';"
+  manifest="$(pristine_manifest_file)"
+  [ -n "$manifest" ] || return 0
+  rc=0
+  _pristine_matches_manifest "$db" "$manifest" >/dev/null || rc=$?
+  case "$rc" in
+    0) echo "DB pristine $db cocok dengan $manifest" ;;
+    1)
+      echo "DB pristine $db tidak cocok dengan $manifest (tercemar?): bangun ulang" >&2
+      _build_pristine_db "$db" "$want" || return 1
+      _pristine_matches_manifest "$db" "$manifest" || {
+        echo "GAGAL: DB pristine $db tetap tidak cocok dengan $manifest sesudah dibangun ulang" >&2
+        return 1
+      }
+      ;;
+    *) echo "PERINGATAN: manifest pristine tidak bisa dicek (karat-difftest tidak tersedia)" >&2 ;;
+  esac
 }
 
-# restore_karat_db DB SITES_DIR: hapus DB lalu biarkan scripts/karat-env.sh memulihkannya dari
-# snapshot (tanpa FORCE: aset dan source app di var/ tidak disalin ulang). karat-env.sh juga mengosongkan
-# `<DB>|*` di Redis Karat setelah DB dipulihkan (flush_karat_redis). karat_dev ditolak
-# kecuali ALLOW_KARAT_DEV=1, karena dipakai bersama saat mengembangkan.
+# restore_karat_db DB SITES_DIR: pulihkan DB Karat ke snapshot. Sejak M5 (O1) DB yang sudah ada beserta config site-nya
+# dipulihkan cepat (restore_db_fast dari DB pristine, lalu `<DB>|*` Redis Karat dan berkas site); selain itu (DB atau
+# config belum ada, jalur cepat gagal) DB dihapus lalu scripts/karat-env.sh memulihkannya dari snapshot (tanpa FORCE:
+# aset dan source app di var/ tidak disalin ulang; karat-env.sh juga mengosongkan `<DB>|*`). karat_dev ditolak kecuali
+# ALLOW_KARAT_DEV=1, karena dipakai bersama saat mengembangkan.
 restore_karat_db() {
-  local db="$1" sites="$2"
-  _check_db_name "$db"
+  local db="$1" sites="$2" exists
+  _check_db_name "$db" || return 1
   if [ "$db" = karat_dev ] && [ "${ALLOW_KARAT_DEV:-0}" != 1 ]; then
     echo "menolak memulihkan karat_dev (ALLOW_KARAT_DEV=1 untuk memaksa)" >&2
     return 1
   fi
-  _mariadb_root -e "DROP DATABASE IF EXISTS \`$db\`;"
+  exists="$(_mariadb_root -N -B -e "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '$db'")" ||
+    return 1
+  if [ "$exists" = 1 ] && [ -f "$sites/${KARAT_SITE:-karat.localhost}/site_config.json" ]; then
+    if restore_db_fast "$db"; then
+      flush_karat_redis "$db" "$sites" || return 1
+      reset_karat_files "$sites" "${KARAT_SITE:-karat.localhost}" || return 1
+      return 0
+    fi
+  fi
+  echo "pulihkan DB Karat $db lewat impor penuh (scripts/karat-env.sh)"
+  _mariadb_root -e "DROP DATABASE IF EXISTS \`$db\`;" || return 1
   KARAT_DB="$db" KARAT_SITES_DIR="$sites" scripts/karat-env.sh
 }
 
