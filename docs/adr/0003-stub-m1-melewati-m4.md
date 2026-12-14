@@ -236,7 +236,7 @@ M4 yang mengubahnya.
 | S-QUERY-06 | D-12 (`docs/m1/decisions.md:23`) | D-4 (`KeyError` seperti upstream tanpa hook, bukan 501) | Manifest frappe/fixture tanpa `filters_config` |
 | S-QUERY-07 | `SPEC.md:460` (NFR-1: SQL tidak dirangkai dari input) | D-4 | Jangkar permanen; kandidat DEV saat dinilai. *Status gel. 3 (S14): `Permanen (SPEC.md:460)` (NFR-1, E-21)* |
 | S-QUERY-08 | bagian (2): `SPEC.md:460` (NFR-1); bagian (1): — | D-4 | Bagian (1) (`doctype` dict di filter) **dinilai di rencana M4**. *Status gel. 3 (S14): bagian (2) `Permanen (SPEC.md:460)` (E-21); bagian (1) pengecualian biaya bernama (U4b), usulan M4, disetujui Gate 2 (13 Des 2026)* |
-| S-AUTH-03 | `SPEC.md:330` (FR-AUTH-7, M5) | diam | `LoginAttemptTracker` tidak pernah mengunci (risiko keamanan diterima sampai M5) |
+| S-AUTH-03 | `SPEC.md:330` (FR-AUTH-7, M5) | diam | `LoginAttemptTracker` tidak pernah mengunci (risiko keamanan diterima sampai M5). *Status M5 gel. 1: baris dihapus S8 (`225712f`): `LoginAttemptTracker` per IP dan per user di-port (`crates/karat-auth/src/tracker.rs`, urutan `login.rs:authenticate` = `auth.py:LoginManager.authenticate`)* |
 | S-AUTH-09 | `SPEC.md:45` (Q1, `safe_eval` kondisi Notification); `SPEC.md:412` (Email Queue, M6) | D-4 | Notification aktif untuk User → login D-4. Teks guard lama ("`tabNotification` kosong") salah: snapshot punya 2 Notification nonaktif (Error Log, Integration Request); baris ditulis ulang S16 (`e641409`) |
 | S-AUTH-10 | `SPEC.md:369` (FR-JOB-3, M5) | diam | Sesi kedaluwarsa dihapus saat dipakai lagi; `setup_boot_cache` tidak dibangun |
 | S-AUTH-11 | `SPEC.md:81` (2FA, M7) | D-4 | `enable_two_factor_auth` = 0 |
