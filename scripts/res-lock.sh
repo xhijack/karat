@@ -1,16 +1,24 @@
 #!/usr/bin/env bash
 # Semafor sumber daya host untuk kerja paralel M5 (docs/m5/plan.md bagian 9 "Sumber daya host", M5-D24). Ditulis
-# Bootstrap ORCH M5 bagian B; penulisnya hanya ORCH (plan bagian 9 "Satu penulis per file bersama").
+# Bootstrap ORCH M5 bagian B, kriteria memori diganti ORCH pasca-gelombang 1 (K-M5-4, 14 Des 2026); penulisnya hanya
+# ORCH (plan bagian 9 "Satu penulis per file bersama").
 #
 # Kelas dan kapasitas (flock per slot di target/locks/res-<kelas>-<n>.lock):
 #   oe          salinan oracle sekali pakai (scripts/oracle-sandbox.sh)      2 slot
 #   playwright  satu run Playwright (TARGET=oracle atau TARGET=karat)        2 slot
 #   release     build release di /mnt (cargo build --release, bench)         1 slot (eksklusif)
-# Sebelum memberi slot (semua kelas) skrip membaca /proc/meminfo: MemAvailable >= 3 GiB dan swap terpakai
-# (SwapTotal - SwapFree) < 6 GiB, satuan sama dengan `free -m`. Bila slot penuh atau memori di bawah ambang, skrip
-# menunggu dan memeriksa ulang setiap RES_LOCK_POLL detik, paling lama RES_LOCK_WAIT detik (bawaan 900 = 15 menit).
-# Sesudah itu skrip gagal dengan kode 3 dan pesan yang menyebut penyebab terakhir: siapa pemegang slot, atau angka
-# memori. Agen yang gagal melapor ke ORCH, tanpa melonggarkan ambang (plan bagian 9).
+# Sebelum memberi slot (semua kelas) skrip memeriksa dua hal (kriteria K-M5-4, docs/m5/decisions.md "Keputusan ORCH
+# sesudah gelombang 1"):
+#   - MemAvailable /proc/meminfo >= 3 GiB (satuan sama dengan `free -m`);
+#   - laju swap-in <= 512 halaman/detik: selisih `pswpin` /proc/vmstat antara dua sampel berjarak 2 detik, dibagi 2.
+# Swap terpakai (SwapTotal - SwapFree) hanya dicetak di pesan dan tidak menahan slot: swap host bisa penuh oleh halaman
+# dingin layanan lain tanpa thrash (14 Des 2026: 7,5 dari 8 GiB terpakai, swap-in ±4 halaman/detik, MemAvailable
+# ±7,8 GiB), sedangkan thrash terlihat dari laju swap-in. Satu pemeriksaan memakan ±2 detik karena sampel vmstat.
+# Bila slot penuh atau ambang memori tidak terpenuhi, skrip menunggu dan memeriksa ulang setiap RES_LOCK_POLL detik,
+# paling lama RES_LOCK_WAIT detik (bawaan 900 = 15 menit). Sesudah itu skrip gagal dengan kode 3 dan pesan yang
+# menyebut penyebab terakhir: siapa pemegang slot, atau angka memori. Agen yang gagal melapor ke ORCH, tanpa
+# melonggarkan ambang (plan bagian 9). Meminfo tanpa MemAvailable atau vmstat tanpa `pswpin` = galat kode 1, bukan
+# lulus diam-diam.
 #
 # Pemakaian:
 #   scripts/res-lock.sh run <kelas> [--label L] -- <perintah> [argumen...]
@@ -27,9 +35,9 @@
 #   scripts/res-lock.sh status
 #       Direktori kunci, keadaan memori, dan setiap slot (bebas, atau dipegang: pid, mode, label, sejak, token).
 #   scripts/res-lock.sh mem
-#       Cek ambang memori sekali (kode 0 memenuhi, 3 tidak).
+#       Cek ambang memori sekali (kode 0 memenuhi, 3 tidak, 1 meminfo/vmstat tak terbaca); angka dicetak ke stderr.
 #   scripts/res-lock.sh --self-test
-#       Uji kecil di direktori sementara dengan meminfo palsu (tidak menyentuh target/locks).
+#       Uji kecil di direktori sementara dengan meminfo dan vmstat palsu (tidak menyentuh target/locks).
 #   source scripts/res-lock.sh; res_lock_acquire <kelas> [label]; ...; res_lock_release [kelas]
 #       Di dalam satu skrip bash: slot dipegang fd shell itu sampai res_lock_release atau shell keluar. Satu slot per
 #       kelas per shell. Fd ini diwarisi proses anak skrip; tutup untuk proses latar yang hidup lebih lama
@@ -45,14 +53,20 @@
 #   RES_LOCK_WAIT     detik tunggu paling lama (bawaan 900; 0 = gagal cepat sesudah satu percobaan)
 #   RES_LOCK_POLL     detik antar-pemeriksaan (bawaan 10; pecahan boleh)
 #   RES_LOCK_MEMINFO  berkas format /proc/meminfo (bawaan /proc/meminfo; untuk uji)
-# Ambang memori sengaja tidak bisa diubah lewat env.
+#   RES_LOCK_VMSTAT   berkas format /proc/vmstat untuk sampel pertama (bawaan /proc/vmstat; untuk uji)
+#   RES_LOCK_VMSTAT2  berkas sampel kedua (untuk uji). Bila diisi, sampel kedua dibaca dari berkas ini tanpa tidur dan
+#                     jarak sampel tetap dihitung 2 detik; bila kosong, skrip tidur 2 detik lalu membaca ulang
+#                     RES_LOCK_VMSTAT.
+# Ambang memori (3 GiB, 512 halaman/detik) dan jarak sampel (2 detik) sengaja tidak bisa diubah lewat env; env di atas
+# hanya mengganti berkas sumber.
 #
 # Kode keluar: 0 berhasil, 2 pemakaian salah, 3 slot tidak didapat dalam RES_LOCK_WAIT, 1 galat lain.
 
 _RES_SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 _RES_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 _RES_MIN_AVAIL_KB=$((3 * 1024 * 1024))
-_RES_MAX_SWAP_KB=$((6 * 1024 * 1024))
+_RES_MAX_SWPIN_RATE=512 # halaman/detik
+_RES_SWPIN_SAMPLE_S=2   # jarak dua sampel pswpin, detik
 declare -gA _RES_HELD_FD=() _RES_HELD_SLOT=() _RES_HELD_TOKEN=()
 
 _res_dir() { printf '%s\n' "${RES_LOCK_DIR:-$_RES_REPO/target/locks}"; }
@@ -87,18 +101,44 @@ _res_check_int() {
   esac
 }
 
-# _res_mem: isi _RES_MEM_MSG dan kembalikan 0 bila ambang memori terpenuhi, 3 bila tidak, 1 bila meminfo tak terbaca.
+# _res_pswpin BERKAS: cetak nilai `pswpin` berkas format /proc/vmstat; kode 1 bila tidak terbaca atau bukan angka.
+_res_pswpin() {
+  awk '$1 == "pswpin" && $2 ~ /^[0-9]+$/ {v = $2; found = 1} END {if (!found) exit 1; print v}' "$1" 2>/dev/null
+}
+
+# _res_mem: isi _RES_MEM_MSG dan kembalikan 0 bila ambang memori terpenuhi (MemAvailable >= 3 GiB dan laju swap-in
+# <= 512 halaman/detik, K-M5-4), 3 bila tidak, 1 bila meminfo atau vmstat tak terbaca. Swap terpakai hanya dicetak.
 _res_mem() {
-  local f="${RES_LOCK_MEMINFO:-/proc/meminfo}" vals avail used
+  local f="${RES_LOCK_MEMINFO:-/proc/meminfo}" vf="${RES_LOCK_VMSTAT:-/proc/vmstat}" vf2="${RES_LOCK_VMSTAT2:-}"
+  local vals avail used p1 p2 delta rate
   if ! vals="$(awk '/^MemAvailable:/ {a = $2} /^SwapTotal:/ {t = $2} /^SwapFree:/ {f = $2}
       END {if (a == "") exit 1; printf "%d %d\n", a, t - f}' "$f" 2>/dev/null)"; then
     _RES_MEM_MSG="MemAvailable tidak terbaca dari $f"
     return 1
   fi
   read -r avail used <<<"$vals"
-  _RES_MEM_MSG="MemAvailable $((avail / 1024)) MiB (ambang >= $((_RES_MIN_AVAIL_KB / 1024))), swap terpakai \
-$((used / 1024)) MiB (ambang < $((_RES_MAX_SWAP_KB / 1024)))"
-  [ "$avail" -ge "$_RES_MIN_AVAIL_KB" ] && [ "$used" -lt "$_RES_MAX_SWAP_KB" ] && return 0
+  if ! p1="$(_res_pswpin "$vf")"; then
+    _RES_MEM_MSG="pswpin tidak terbaca dari $vf"
+    return 1
+  fi
+  if [ -n "$vf2" ]; then
+    p2="$(_res_pswpin "$vf2")" || { _RES_MEM_MSG="pswpin tidak terbaca dari $vf2"; return 1; }
+  else
+    sleep "$_RES_SWPIN_SAMPLE_S"
+    p2="$(_res_pswpin "$vf")" || { _RES_MEM_MSG="pswpin tidak terbaca dari $vf (sampel kedua)"; return 1; }
+  fi
+  delta=$((p2 - p1))
+  if [ "$delta" -lt 0 ]; then
+    _RES_MEM_MSG="pswpin menurun antara dua sampel ($p1 lalu $p2)"
+    return 1
+  fi
+  # Laju = delta / 2 detik; dibandingkan sebagai delta <= 512 * 2 supaya 512,5 ditolak.
+  rate="$((delta / _RES_SWPIN_SAMPLE_S))"
+  [ $((delta % _RES_SWPIN_SAMPLE_S)) -eq 0 ] || rate="$rate,5"
+  _RES_MEM_MSG="MemAvailable $((avail / 1024)) MiB (ambang >= $((_RES_MIN_AVAIL_KB / 1024))), laju swap-in $rate \
+halaman/detik (sampel $_RES_SWPIN_SAMPLE_S detik, ambang <= $_RES_MAX_SWPIN_RATE), swap terpakai $((used / 1024)) MiB \
+(informasi, tidak menahan slot)"
+  [ "$avail" -ge "$_RES_MIN_AVAIL_KB" ] && [ "$delta" -le $((_RES_MAX_SWPIN_RATE * _RES_SWPIN_SAMPLE_S)) ] && return 0
   return 3
 }
 
@@ -192,7 +232,7 @@ res_lock_acquire() {
       [ "$rc" -eq 4 ] || return "$rc"
       reason="semua $cap slot $cls dipegang: $(_res_holders "$cls")"
     elif [ "$rc" -eq 3 ]; then
-      reason="memori di bawah ambang: $_RES_MEM_MSG"
+      reason="ambang memori tidak terpenuhi: $_RES_MEM_MSG"
     else
       echo "res-lock: $_RES_MEM_MSG" >&2
       return 1
@@ -381,9 +421,11 @@ _res_cmd_status() {
 
 # ===== --self-test =====================================================================================
 _res_self_test() {
-  local tmp pass=0 fail=0 out rc tok tok2 tok3 t0 t1 bgpid self="$_RES_SELF"
+  local tmp pass=0 fail=0 out out2 rc rc2 rc3 tok tok2 tok3 t0 t1 bgpid self="$_RES_SELF"
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/res-lock-test.XXXXXX")" || return 1
   export RES_LOCK_DIR="$tmp/locks" RES_LOCK_MEMINFO="$tmp/meminfo" RES_LOCK_POLL=0.1 RES_LOCK_WAIT=0
+  # Dua sampel vmstat palsu: sampel kedua dari RES_LOCK_VMSTAT2 tanpa tidur (jarak tetap dihitung 2 detik).
+  export RES_LOCK_VMSTAT="$tmp/vmstat1" RES_LOCK_VMSTAT2="$tmp/vmstat2"
   mem() { # AVAIL_MiB SWAPTOTAL_MiB SWAPFREE_MiB (kosong = baris swap tidak ada)
     {
       echo "MemTotal:       16326656 kB"
@@ -393,6 +435,12 @@ _res_self_test() {
         echo "SwapFree:       $(($3 * 1024)) kB"
       fi
     } >"$RES_LOCK_MEMINFO.tmp" && mv "$RES_LOCK_MEMINFO.tmp" "$RES_LOCK_MEMINFO"
+  }
+  swpin() { # DELTA_PSWPIN_DALAM_2_DETIK: tulis dua sampel vmstat dengan selisih pswpin itu
+    printf 'nr_free_pages 51234\npswpin %d\npswpout 9869806\n' 8025682 >"$RES_LOCK_VMSTAT.tmp" &&
+      mv "$RES_LOCK_VMSTAT.tmp" "$RES_LOCK_VMSTAT"
+    printf 'nr_free_pages 51234\npswpin %d\npswpout 9869806\n' $((8025682 + $1)) >"$RES_LOCK_VMSTAT2.tmp" &&
+      mv "$RES_LOCK_VMSTAT2.tmp" "$RES_LOCK_VMSTAT2"
   }
   ok() {
     if [ "$1" -eq 0 ]; then
@@ -407,24 +455,44 @@ _res_self_test() {
   free_slot() { # KELAS: 0 bila satu slot kelas itu bisa diambil segera
     RES_LOCK_WAIT=0 bash "$self" run "$1" -- true 2>/dev/null
   }
-  mem 6514 8191 2497
+  mem 7987 8191 518
+  swpin 8
 
-  # 1-4. Ambang memori (satuan MiB seperti free -m): batas tepat.
-  bash "$self" mem >/dev/null 2>&1
-  ok $? "memori host 14 Des (available 6514, swap terpakai 5694) memenuhi"
-  mem 3072 8192 2049
-  bash "$self" mem >/dev/null 2>&1
-  ok $? "available tepat 3072 MiB dan swap terpakai 6143 MiB memenuhi"
+  # 1-10. Ambang memori K-M5-4 (MiB seperti free -m; laju swap-in = selisih pswpin / 2 detik): batas tepat.
+  out="$(bash "$self" mem 2>&1)"
+  rc=$?
+  [ "$rc" -eq 0 ] && [[ "$out" == *"laju swap-in 4 halaman/detik"* ]] && [[ "$out" == *"swap terpakai 7673 MiB"* ]]
+  ok $? "memori host 14 Des (available 7987, swap terpakai 7673, swap-in 4/detik) memenuhi; swap dicetak" \
+    "rc=$rc out=$out"
+  mem 3072 8192 0
+  swpin 1024
+  out="$(bash "$self" mem 2>&1)"
+  rc=$?
+  [ "$rc" -eq 0 ] && [[ "$out" == *"laju swap-in 512 halaman/detik"* ]]
+  ok $? "available tepat 3072 MiB dan laju tepat 512 halaman/detik memenuhi" "rc=$rc out=$out"
   mem 3071 8192 4096
+  swpin 0
   out="$(bash "$self" mem 2>&1)"
   rc=$?
   [ "$rc" -eq 3 ] && [[ "$out" == *"MemAvailable 3071 MiB"* ]]
   ok $? "available 3071 MiB ditolak (kode 3, angka disebut)" "rc=$rc out=$out"
-  mem 8000 8192 2048
+  mem 8000 8192 4096
+  swpin 1026
   out="$(bash "$self" mem 2>&1)"
   rc=$?
-  [ "$rc" -eq 3 ] && [[ "$out" == *"swap terpakai 6144 MiB"* ]]
-  ok $? "swap terpakai tepat 6144 MiB ditolak" "rc=$rc out=$out"
+  [ "$rc" -eq 3 ] && [[ "$out" == *"laju swap-in 513 halaman/detik"* ]]
+  ok $? "laju swap-in 513 halaman/detik ditolak (kode 3, angka disebut)" "rc=$rc out=$out"
+  swpin 1025
+  out="$(bash "$self" mem 2>&1)"
+  rc=$?
+  [ "$rc" -eq 3 ] && [[ "$out" == *"laju swap-in 512,5 halaman/detik"* ]]
+  ok $? "laju swap-in 512,5 halaman/detik ditolak (tanpa pembulatan ke bawah)" "rc=$rc out=$out"
+  mem 8000 8192 0
+  swpin 0
+  out="$(bash "$self" mem 2>&1)"
+  rc=$?
+  [ "$rc" -eq 0 ] && [[ "$out" == *"swap terpakai 8192 MiB (informasi"* ]]
+  ok $? "swap penuh (8192 dari 8192 MiB) dengan laju 0 memenuhi" "rc=$rc out=$out"
   mem 4000
   bash "$self" mem >/dev/null 2>&1
   ok $? "meminfo tanpa baris swap: swap terpakai 0, memenuhi"
@@ -432,7 +500,33 @@ _res_self_test() {
   bash "$self" mem >/dev/null 2>&1
   [ $? -eq 1 ]
   ok $? "meminfo tanpa MemAvailable: galat (kode 1), bukan lulus diam-diam"
-  mem 6514 8191 2497
+  mem 7987 8191 518
+  out="$(RES_LOCK_VMSTAT="$tmp/tidak-ada" bash "$self" mem 2>&1)"
+  rc=$?
+  out2="$(RES_LOCK_WAIT=1 RES_LOCK_VMSTAT="$tmp/tidak-ada" bash "$self" run oe -- true 2>&1)"
+  rc2=$?
+  printf 'nr_free_pages 1\npswpout 2\n' >"$tmp/vmstat-tanpa-pswpin"
+  RES_LOCK_VMSTAT2="$tmp/vmstat-tanpa-pswpin" bash "$self" mem >/dev/null 2>&1
+  rc3=$?
+  [ "$rc" -eq 1 ] && [[ "$out" == *"pswpin tidak terbaca dari $tmp/tidak-ada"* ]] && [ "$rc2" -eq 1 ] && [ "$rc3" -eq 1 ]
+  ok $? "vmstat tidak terbaca atau tanpa pswpin: galat (kode 1) untuk mem dan run, bukan lulus atau menunggu" \
+    "rc=$rc out=$out rc2=$rc2 out2=$out2 rc3=$rc3"
+  swpin 8
+  printf 'pswpin 100\n' >"$tmp/vmstat-turun"
+  RES_LOCK_VMSTAT2="$tmp/vmstat-turun" bash "$self" mem >/dev/null 2>&1
+  [ $? -eq 1 ]
+  ok $? "pswpin menurun antara dua sampel: galat (kode 1)"
+  out="$(RES_LOCK_VMSTAT2='' bash -c 'source "$1"; RES_LOCK_VMSTAT="$2"; t0=$SECONDS; _res_mem; rc=$?
+    echo "rc=$rc dt=$((SECONDS - t0)) $_RES_MEM_MSG"' _ "$self" "$tmp/vmstat1" 2>&1)"
+  [[ "$out" == "rc=0 dt="[23]" "*"laju swap-in 0 halaman/detik (sampel 2 detik"* ]]
+  ok $? "tanpa RES_LOCK_VMSTAT2: tidur 2 detik lalu membaca ulang berkas yang sama (laju 0)" "$out"
+  # Ambang tidak bisa diubah lewat env: variabel internal dari lingkungan diabaikan.
+  swpin 2000
+  out="$(_RES_MAX_SWPIN_RATE=99999 _RES_SWPIN_SAMPLE_S=60 _RES_MIN_AVAIL_KB=1 bash "$self" mem 2>&1)"
+  rc=$?
+  [ "$rc" -eq 3 ] && [[ "$out" == *"laju swap-in 1000 halaman/detik (sampel 2 detik, ambang <= 512)"* ]]
+  ok $? "ambang dan jarak sampel tidak bisa diubah lewat env" "rc=$rc out=$out"
+  swpin 8
 
   # 5-6. run: kode keluar diteruskan, slot lepas sesudahnya, perintah tidak mewarisi fd kunci.
   bash "$self" run release --label uji -- sh -c 'exit 7' 2>/dev/null
@@ -503,13 +597,20 @@ _res_self_test() {
   rm -f "$tmp/ran"
   out="$(RES_LOCK_WAIT=1 bash "$self" run oe -- touch "$tmp/ran" 2>&1)"
   rc=$?
-  [ "$rc" -eq 3 ] && [ ! -e "$tmp/ran" ] && [[ "$out" == *"memori di bawah ambang: MemAvailable 2048 MiB"* ]]
+  [ "$rc" -eq 3 ] && [ ! -e "$tmp/ran" ] && [[ "$out" == *"ambang memori tidak terpenuhi: MemAvailable 2048 MiB"* ]]
   ok $? "available kurang: slot oe tidak diberi, perintah tidak dijalankan, angka disebut" "rc=$rc out=$out"
   mem 8000 8192 1024
+  swpin 4000
   out="$(RES_LOCK_WAIT=0 bash "$self" hold playwright 2>&1)"
   rc=$?
-  [ "$rc" -eq 3 ] && [[ "$out" == *"swap terpakai 7168 MiB"* ]]
-  ok $? "swap terpakai berlebih: hold playwright ditolak dengan angka swap" "rc=$rc out=$out"
+  [ "$rc" -eq 3 ] && [[ "$out" == *"laju swap-in 2000 halaman/detik"* ]]
+  ok $? "swap thrash (laju 2000/detik): hold playwright ditolak dengan angka laju" "rc=$rc out=$out"
+  mem 8000 8192 0
+  swpin 8
+  out="$(RES_LOCK_WAIT=0 bash "$self" hold playwright 2>/dev/null)"
+  rc=$?
+  [ "$rc" -eq 0 ] && [[ "$out" == playwright-* ]] && bash "$self" release "$out" 2>/dev/null
+  ok $? "swap penuh tanpa thrash: hold playwright diberi" "rc=$rc out=$out"
   mem 2048 8192 4096
   RES_LOCK_WAIT=20 bash "$self" run oe -- touch "$tmp/ran" 2>/dev/null &
   bgpid=$!

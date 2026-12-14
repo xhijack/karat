@@ -110,6 +110,37 @@ Sampai M5 site tetap dibuat oracle (`SPEC.md:133`); `karat new-site` baru M6.
     di M5 (S18); inventaris notice pihak ketiga ADR 0006 yang belum tercatat (gunicorn, nginx, MarkupSafe, PyPika) menjadi
     butir S1.
 
+- **14 Des 2026, keputusan ORCH sesudah gelombang 1** (dicatat agen "ORCH pasca-gelombang 1" di workflow
+  `wf_af18f0f5-f41`; rincian, rujukan temuan, dan handoff di `docs/m5/decisions.md` bagian "Keputusan ORCH sesudah
+  gelombang 1 (14 Des 2026)"). Isi dokumen di luar entri ini berubah hanya di bagian 9 "Sumber daya host" dan "Mulai
+  dari tree bersih", M5-D24, butir bootstrap `res-lock.sh` bagian 3.2, dan baris risiko RAM bagian 10 (K-M5-4), serta
+  butir baru "Uji DB dan kunci cache bersama" di bagian 9 (K-M5-9).
+  - **K-M5-4**: kriteria memori `scripts/res-lock.sh` diganti. Lama: swap terpakai < 6 GiB. Baru: `MemAvailable`
+    ≥ 3 GiB dan laju swap-in ≤ 512 halaman/detik (selisih `pswpin` `/proc/vmstat` dalam sampel 2 detik). Swap terpakai
+    hanya dicetak. Alasannya, swap host terisi 7,5 dari 8 GiB oleh halaman dingin layanan lama dengan swap-in ±4
+    halaman/detik, sehingga slot OE dan Playwright tertahan sepanjang gelombang 1 tanpa thrash. Ambang tetap tidak bisa
+    diubah lewat env.
+  - **K-M5-5**: `scripts/check-m4-docs.sh` membaca angka registri dan status `CLAUDE.md` pada commit stempel M4
+    `9f123c9` sesudah laporan M4 punya bagian "## 14. Keputusan Gate 2", supaya baris DEV/stub M5 tidak menggagalkan
+    tahap `rust` `ci.sh`.
+  - **K-M5-6**: R0A-2 (filter LIKE dan `order_by` atas field ber-mask) fail-safe; DEV-45 diperluas; dikerjakan G1-fix.
+  - **K-M5-7**: R0A-5 (`docinfo_update` membawa isi Comment ke room dokumen) ditiru; perluasan risiko K-GATE2-8, tanpa
+    DEV; S14 meniru.
+  - **K-M5-8**: pemilik R0B-1 (`get_events`) S19, R0B-2 (`get_notification_info`) S14, R0B-3 (Manage Dock/Edit Sidebar)
+    S24; `savedocs` ke `run_onload_dispatch` S17; `Atom::Tuple` dan paritas timeout `get_open_count` G1-fix; pagar
+    oracle hidup untuk `write/`, `desk/`, `auth/`, normalisasi `Retry-After` (M5-D18 h), dan rumus seed penjaga counter
+    `e2e/tests/global-setup.ts` (M5-D21) S3 di penutupan gelombang 1.
+  - **K-M5-9**: aturan A9 review pembuka (bagian 9 "Uji DB dan kunci cache bersama"): uji DB yang menulis atau
+    menghapus kunci cache bersama memakai prefix acak per uji atau berjalan serial, dan tidak mengisi Redis dari
+    transaksi yang belum commit.
+  - **K-M5-10**: `karat_zxcvbn::zxcvbn` mengembalikan `Result<Strength, ZxcvbnError>`; G1 memperbarui `interfaces.md`.
+  - **K-M5-11**: tafsir M5-D5 h (S4): login pertama user v5 boleh menulis jejak yang sama dengan `user_limited` v1.
+  - **K-M5-12**: baris `owners.tsv` tambahan di tengah gelombang 1 dikonfirmasi; tabel diregenerasi sesudah G1.
+  - **K-M5-13**: usulan teks DEV-29, DEV-46 `get_open_count`, guard S-MISC-01/S-DOC-10/S-DOC-18, dan daftar
+    S-HTTP-02/S-DOC-08/12/16 dari handoff S4–S8 diterapkan G1.
+  - **K-M5-14**: insiden oracle hidup S7 (14 Des ±08.01–08.12 WIB) dibersihkan pemulihan G1; pencegahannya pagar
+    K-M5-8 di S3.
+
 Acceptance M5 yang dikejar (`SPEC.md:556-562`; definisi mesin di M5-D2, peta uji di bagian 5.3):
 
 1. **Customize Form** (`SPEC.md:558`): Admin menambah Custom Field lewat Customize Form; field muncul di form dan
@@ -267,7 +298,7 @@ bagian 1.
 | M5-D21 | **Kunci oracle dan penjaga** (pola M4-D21). Kunci bersama, jendela eksklusif, penjaga counter, dan daftar tolak `--check` tetap. Diperluas (S2): ringkasan seed memuat kolom `_liked_by`, `_comments`, `_user_tags`, `_assign` (review G4 C-3, ditarik ke M5); `karat-difftest counters` menambah jumlah Custom Field, Property Setter, User, Role, Has Role, User Permission, Custom DocPerm, dan sidik skema tabel `tabKT*` (H-C8). Ringkasan seed juga memuat `tabNotification Settings.seen` per user, jumlah Notification Log per `for_user`, `tabUser.desk_theme` user seed, dan jumlah `tabSessions` per user seed (informatif, tidak menggagalkan). OE tidak memegang kunci oracle (DB dan container sendiri) tetapi tetap memakai server MariaDB 3320 bersama |
 | M5-D22 | **File bersama per gerbang** (pola M4-D22). (a) Baris registri multi-tahap (M5-D19 b) dan teks `THIRD_PARTY_NOTICES.md` ditulis tahap di bagian "Registri" dan "Notice" handoff, lalu diterapkan agen gerbang dalam satu commit `-s G<n>`. (b) Baris `docs/upstream-map.md` ditulis di bagian "Upstream map" handoff, digabung gerbang (gelombang 1–4) dan S26 (gelombang 5). (c) ORCH meregenerasi `docs/m5/owners.tsv` di setiap gerbang, hanya berisi tahap gelombang aktif ditambah `G<n>`. Path yang dimiliki tahap gelombang aktif tidak diberikan ke `G<n>-fix`: temuan di path itu ditulis sebagai permintaan di handoff tahap pemilik (masuk syarat selesainya) atau dikerjakan `G<n+1>`. (d) `docs/m5/interfaces.md` milik ORCH sesudah S1. (e) `Cargo.toml`, `Cargo.lock`, `deny.toml`, `docs/deps.md` hanya S1 di gelombang 1, lalu ORCH (permintaan lewat handoff). (f) Skrip bersama yang mungkin sedang dijalankan agen lain (bagian 9) disunting baca-ubah-`mv` di dalam `flock target/locks/<nama>.lock`: berkas working tree dibaca ulang di dalam kunci dan hanya hunk sendiri yang diterapkan |
 | M5-D23 | **DoD dicek mesin.** (a) S24 menulis `scripts/check-m5-docs.sh [--final] [--self-test]` (pola `check-m4-docs.sh`): bagian wajib `docs/m5/report.md`, status acceptance 1–5, angka registri dan aturan 7b, errata E-22, ADR 0003 (pengecualian baru bila U4 a diterima), `CLAUDE.md`, isian "diisi S26b" menurut baris `Status dokumen` (draf, pra-stempel, final); dipasang di tahap `rust` bila `MILESTONE ≥ M5`. Tambahan: **mode kerangka** selama `report.md` belum ada (M5-D3; baris `rust:check-m5-docs kerangka`, ditolak `--final`); `--final` mencocokkan tiga stempel di laporan dengan tiga baris `full ok` berturut-turut di `target/ci/history.tsv` untuk rev yang sama, masing-masing ≤ 2.700 detik, `KARAT_MILESTONE=M5`, tanpa baris `rust:uji-db dilewati`, dan dengan baris `acceptance:<n> ok` untuk 1–5 di ketiga run; bagian M5 `CHANGELOG.md` memuat setiap ID FR M5 (FR-DESK-7..9, FR-DB-8, FR-JOB-1..3, FR-AUTH-6/7, FR-CLI-1 (U7), FR-CLI-5/9/10); `docs/upstream-map.md` memuat path upstream daftar gaps G8; selama U8 b–d belum dijawab, status acceptance 2/3/5 wajib ditulis "lulus menurut tafsir U8 b–d, menunggu user". (b) `todo_registry` diperluas S24 ke `oracle/scripts`, `oracle/apps/karat_fixtures`, dan `e2e/scripts`. (c) Commit stempel S26b sesudah tiga run hanya menyentuh `docs/`, `CHANGELOG.md`, dan `CLAUDE.md`; laporan mencatat `git diff --name-only <rev_ci>..HEAD`, lalu `scripts/ci.sh rust` untuk HEAD akhir |
-| M5-D24 | **Disk, build, binary, memori** (pola M4-D24; disk root ±11 GB bersama Postiz, n8n, dtamu; RAM 15,9 GB dengan swap ±5,7 GB sudah terpakai sebelum M5). Memori: semafor `scripts/res-lock.sh` (OE ≤ 2 serentak, Playwright ≤ 2, build release `/mnt` eksklusif) dengan ambang available ≥ 3 GB dan swap terpakai < 6 GB, `CARGO_BUILD_JOBS=4` bagi agen tahap, dan batas 7 agen pelaksana per gelombang termasuk `G<n>-fix` (bagian 9 "Sumber daya host"). Agen tahap tidak menjalankan `scripts/prune-target.sh` atau `cargo clean`; bila `df -h /` < 8 GB lapor ke ORCH, bila < 6 GB berhenti membangun; ORCH memangkas hanya di gerbang tanpa build berjalan. Tidak ada target dir, `target/release`, atau salinan repo di disk root; build release hanya di `/mnt/01DBBA1D2B3C1F60/karat-release` (S25, S26b). Binary yang dipakai uji panjang disalin ke scratch tahap (bila `df -h /` < 8 GB: ke `target/run-<tahap>/` di `/home`) supaya build agen lain tidak menggantinya di tengah run; salinan dihapus di akhir. Bila agen bekerja pada salinan source, `CARGO_TARGET_DIR` terpisah di bawah `/home/erpnext/karat/target/<tahap>-copy`, dihapus di akhir. Data terbangkit besar (zxcvbn ±800 KB) di-commit sekali, bukan dibangkitkan di CI |
+| M5-D24 | **Disk, build, binary, memori** (pola M4-D24; disk root ±11 GB bersama Postiz, n8n, dtamu; RAM 15,9 GB dengan swap ±5,7 GB sudah terpakai sebelum M5). Memori: semafor `scripts/res-lock.sh` (OE ≤ 2 serentak, Playwright ≤ 2, build release `/mnt` eksklusif) dengan ambang available ≥ 3 GiB dan laju swap-in ≤ 512 halaman/detik (selisih `pswpin` `/proc/vmstat` dalam sampel 2 detik; swap terpakai hanya dicetak, K-M5-4 14 Des 2026 menggantikan ambang awal "swap terpakai < 6 GB"), `CARGO_BUILD_JOBS=4` bagi agen tahap, dan batas 7 agen pelaksana per gelombang termasuk `G<n>-fix` (bagian 9 "Sumber daya host"). Agen tahap tidak menjalankan `scripts/prune-target.sh` atau `cargo clean`; bila `df -h /` < 8 GB lapor ke ORCH, bila < 6 GB berhenti membangun; ORCH memangkas hanya di gerbang tanpa build berjalan. Tidak ada target dir, `target/release`, atau salinan repo di disk root; build release hanya di `/mnt/01DBBA1D2B3C1F60/karat-release` (S25, S26b). Binary yang dipakai uji panjang disalin ke scratch tahap (bila `df -h /` < 8 GB: ke `target/run-<tahap>/` di `/home`) supaya build agen lain tidak menggantinya di tengah run; salinan dihapus di akhir. Bila agen bekerja pada salinan source, `CARGO_TARGET_DIR` terpisah di bawah `/home/erpnext/karat/target/<tahap>-copy`, dihapus di akhir. Data terbangkit besar (zxcvbn ±800 KB) di-commit sekali, bukan dibangkitkan di CI |
 
 ## 3. Tahap
 
@@ -365,7 +396,8 @@ sana meminta lewat orchestrator, kecuali baris registrasi, baris `mod`, dan hunk
   - temuan mentah ditulis ke `review-g0.md` bagian "Temuan mentah" dan diverifikasi S1.
 - `scripts/res-lock.sh` dan uji kecilnya (bagian 9 "Sumber daya host"): semafor `flock` di `target/locks/` untuk OE ≤ 2,
   Playwright ≤ 2, dan build release eksklusif. Sebelum memberi slot, skrip memeriksa `available` ≥ 3 GB dan swap
-  terpakai < 6 GB.
+  terpakai < 6 GB (kriteria bootstrap; sejak 14 Des 2026 diganti K-M5-4: available ≥ 3 GiB dan laju swap-in ≤ 512
+  halaman/detik, bagian 9 "Sumber daya host").
 - `commit-own.sh` menerima nama tahap `S3b` dan `G<n>-fix-<huruf>` (kasus uji di `commit-own-test.sh`).
 - Pembersihan sisa riset G11 dan container `karat-m4-s02-fx-redis` (M5-D8); yang ditolak izin masuk daftar tindakan
   manual. Bila `karat-m5r7-oe` masih mendengar di `0.0.0.0:18798` (salinan oracle terbuka ke semua antarmuka host;
@@ -1595,8 +1627,8 @@ dengan CAS `update-ref`, daftar larangan git, dan aturan file bersama. Tambahan 
   - tidak ada penanda `$ORACLE_LOCK.dirty` (M5-D5 k); bila ada, pemulihan jendela dulu;
   - `docker ps --filter name=karat-m` kosong selain container oracle dan `karat-redis`; `pgrep -af 'karat
     (worker|schedule|dev)'` tanpa proses untuk `var/sites` di luar CI;
-  - `free -m`: available ≥ 3 GB dan swap terpakai < 6 GB; bila tidak, gelombang ditunda atau dimulai dengan slot lebih
-    sedikit;
+  - `scripts/res-lock.sh mem` memenuhi (available ≥ 3 GiB dan laju swap-in ≤ 512 halaman/detik, K-M5-4; swap
+    terpakai hanya dicatat); bila tidak, gelombang ditunda atau dimulai dengan slot lebih sedikit;
   - `df -h /` ≥ 8 GB; port `193xx`–`199xx` dan port CI `8024`, `8025`, `16398` bebas.
 
 ### Commit dan koordinasi
@@ -1695,13 +1727,20 @@ dengan CAS `update-ref`, daftar larangan git, dan aturan file bersama. Tambahan 
 
 ### Sumber daya host
 
-Host bersama layanan produksi sudah tertekan memori sebelum M5. Keadaan 14 Des 2026: RAM 15,9 GB, available ±6,3 GB,
-swap terpakai ±5,7 dari 8 GB, 8 CPU, `mariadbd` ±4 GB RSS. Saat swap thrash, uji berbasis waktu gagal palsu: acceptance
-2 `eventually` 2000 ms, lease acceptance 3, dan `within_ms` realtime.
+Host bersama layanan produksi sudah tertekan memori sebelum M5. Keadaan 14 Des 2026 pagi: RAM 15,9 GB, available
+±6,3 GB, swap terpakai ±5,7 dari 8 GB, 8 CPU, `mariadbd` ±4 GB RSS. Saat swap thrash, uji berbasis waktu gagal palsu:
+acceptance 2 `eventually` 2000 ms, lease acceptance 3, dan `within_ms` realtime. Sesudah gelombang 1 swap terisi ±7,5
+dari 8 GB oleh halaman dingin layanan lama (`mariadbd` oracle ±1,4 GB, `mariadbd` sistem ±1,1 GB, Postiz ±1 GB, gunicorn
+produksi) dengan laju swap-in ±4 halaman/detik dan available ±7,8 GB. `swapoff` butuh root. Swap terpakai karena itu
+bukan ukuran thrash, sedangkan laju swap-in adalah ukuran thrash (K-M5-4).
 
 - Semafor `scripts/res-lock.sh` (bootstrap ORCH; `flock` di `target/locks/`): OE ≤ 2 serentak, run Playwright ≤ 2
-  serentak, build release `/mnt` eksklusif. Sebelum mengambil slot OE atau Playwright: available ≥ 3 GB dan swap
-  terpakai < 6 GB. Bila tidak, agen menunggu (≤ 15 menit) lalu melapor ke ORCH.
+  serentak, build release `/mnt` eksklusif. Sebelum memberi slot (semua kelas) skrip memeriksa dua hal (K-M5-4):
+  - `MemAvailable` ≥ 3 GiB;
+  - laju swap-in ≤ 512 halaman/detik, yaitu selisih `pswpin` `/proc/vmstat` dalam sampel 2 detik dibagi 2.
+  Swap terpakai hanya dicetak di pesan dan tidak menahan slot. Ambang dan jarak sampel tidak bisa diubah lewat env (env
+  uji hanya mengganti berkas sumber). Bila tidak memenuhi, agen menunggu (≤ 15 menit) lalu melapor ke ORCH.
+  Pemeriksaan sekali: `scripts/res-lock.sh mem`.
 - Agen tahap memakai `CARGO_BUILD_JOBS=4`.
 - Maksimum 7 agen pelaksana per gelombang, termasuk `G<n>-fix` dan `G<n>-fix-<huruf>` (bagian 3.1).
 - Latensi acceptance 2 dan invarian waktu acceptance 3 hanya otoritatif di jendela gerbang atau CI tanpa agen tahap; di
@@ -1722,6 +1761,10 @@ swap terpakai ±5,7 dari 8 GB, 8 CPU, `mariadbd` ±4 GB RSS. Saat swap thrash, u
 - **Redis**: hanya Redis Karat 6320 dan hanya prefix DB sendiri (`flush_karat_redis <db>`, termasuk kunci antrean
   `<db>|karat:jobs:*`). Jangan pernah `FLUSHALL`; jangan menyentuh Redis 6379/6380/11000/13000, Redis oracle, atau DB 2
   Redis Karat (sisa probe G11, dibersihkan ORCH). Redis OE adalah container sementara milik tahap di port `198NN`.
+- **Uji DB dan kunci cache bersama** (aturan A9 review pembuka, `review-g0.md`; K-M5-9): uji DB yang menulis atau
+  menghapus kunci cache bersama (`roles`, `user_permissions`, `defaults`, `masked_fields`, `bootinfo`, meta) memakai
+  prefix site acak per uji (pola `crates/karat-db/tests/cache_redis.rs`) atau berjalan serial, dan tidak mengisi Redis
+  dari transaksi yang belum commit.
 - **Port dan DB**: M5-D6. Port 8020–8023 dan DB `karat_dev`, `karat_difftest`, `karat_citest`, `karat_pristine` (serta
   turunan CI `*_a5*`, `*_sched`) hanya untuk harness CI. Instans pribadi `KARAT_DB_MAX_CONNECTIONS=4`.
 - **OE**: `scripts/oracle-sandbox.sh` dengan port dari env tahap; image `karat-oracle:v16.63.1` (sesudah G1 tag v5)
@@ -1772,7 +1815,7 @@ swap terpakai ±5,7 dari 8 GB, 8 CPU, `mariadbd` ±4 GB RSS. Saat swap thrash, u
 | Agen gerbang terputus di tengah jendela sehingga oracle setengah-DDL atau setengah-migrate | Penanda `.dirty` ada sesudah penahan kunci mati | M5-D5 k: kunci bersama ditolak selama `.dirty` ada; resume dimulai dari langkah pemulihan |
 | Interop dump `mariadb-dump` 10.6 (host) ↔ server 11.8 dan restore saat `karat serve` hidup | `acceptance5.sh` gagal impor di satu arah; `DROP DATABASE` menunggu kunci | Restore di uji memakai klien image oracle untuk arah Karat → oracle; restore ke DB uji baru, bukan DB yang dilayani; saran `set-maintenance-mode on` di dokumentasi |
 | Penutupan celah MyISAM memunculkan selisih Error Log yang selama ini tidak terlihat | Skenario M3/M4 lama gagal di dbdiff skenario sesudah S2 | Bukan pelonggaran: aturan DEV-37 yang ada dipakai; selisih baru menjadi isu pemilik S9 |
-| RAM host (swap ±5,7 GB sudah terpakai sebelum M5) dengan 7 agen, worker, OE, dan Playwright | available < 3 GB, swap > 6 GB, OOM, uji waktu gagal palsu | Bagian 9 "Sumber daya host": semafor OE ≤ 2 dan Playwright ≤ 2, `CARGO_BUILD_JOBS=4`, batas 7 agen termasuk `G<n>-fix`; angka waktu otoritatif hanya di gerbang/CI; OE dimatikan sesudah dipakai (penjaga detak) |
+| RAM host (swap ±5,7 GB sudah terpakai sebelum M5, ±7,5 dari 8 GB halaman dingin sesudah gelombang 1) dengan 7 agen, worker, OE, dan Playwright | available < 3 GiB, laju swap-in > 512 halaman/detik (thrash), OOM, uji waktu gagal palsu. Swap terpakai sendiri bukan gejala (K-M5-4) | Bagian 9 "Sumber daya host": semafor OE ≤ 2 dan Playwright ≤ 2 dengan kriteria K-M5-4, `CARGO_BUILD_JOBS=4`, batas 7 agen termasuk `G<n>-fix`; angka waktu otoritatif hanya di gerbang/CI; OE dimatikan sesudah dipakai (penjaga detak) |
 | Disk root penuh | `df -h /` < 8 GB | M5-D24; ORCH memangkas di gerbang; image kandidat dan container sementara dihapus |
 | Batas pemakaian 5 jam memutus agen (empat kali di M4) | Agen berhenti tanpa hasil | M5-D7 (commit sering, "Progres", resume idempoten); token percobaan pertama ikut biaya |
 | Izin `rm`/`docker stop` ditolak bagi agen | Sisa scratch, target, container | M5-D8; penjaga detak OE tidak butuh `rm`/`docker stop`; ORCH/gerbang membersihkan; sisanya "Tindakan manual user" |

@@ -158,3 +158,22 @@ Daftar ini ditambah ORCH dan agen gerbang. Pembersihan yang ditolak izin sesi ag
 | `/tmp/res-lock-test.GLsyL1` | Bootstrap ORCH B | Direktori uji `res-lock.sh --self-test` dari run pertama yang gagal (berkas kunci dan meminfo palsu, tanpa proses) | `rm -rf` ditolak izin (Bootstrap B) |
 | Scratch `m5-plan/cli/rt/` (732 KB) | Riset `riset5:cli` (gaps G11) | `site_config.json` situs sandbox `rt*.localhost` yang sudah dihapus: `db_password` DB sandbox dan `encryption_key` yang sama dengan kunci fixture publik di `CLAUDE.md`. Tidak ada rahasia produksi | `rm -rf` ditolak izin (Bootstrap B) |
 | Scratch tahap M4 dan sisa lain laporan M4 bagian 12 | M4 | Lihat `docs/m4/report.md` bagian 12 | Masih terbuka (keputusan Gate 2 butir 16) |
+
+## 8. Progres ORCH pasca-gelombang 1 (14 Des 2026)
+
+Agen "ORCH pasca-gelombang 1" (workflow `wf_af18f0f5-f41`, mulai 09.06 WIB), berjalan sendirian sebelum penutupan
+gelombang 1 dan G1. Keputusan yang diterapkan: `decisions.md` bagian "Keputusan ORCH sesudah gelombang 1 (14 Des
+2026)" (K-M5-4..K-M5-14).
+
+- [x] **1. K-M5-4 `scripts/res-lock.sh`** (commit yang sama dengan butir ini): kriteria memori kini `MemAvailable`
+  ≥ 3 GiB dan laju swap-in ≤ 512 halaman/detik (selisih `pswpin` `/proc/vmstat` dalam sampel 2 detik, dibandingkan
+  sebagai selisih ≤ 1.024 supaya 512,5 ditolak). Swap terpakai hanya dicetak. Env uji `RES_LOCK_VMSTAT` dan
+  `RES_LOCK_VMSTAT2` hanya mengganti berkas sumber; ambang dan jarak sampel tetap. Vmstat tak terbaca, tanpa `pswpin`,
+  atau `pswpin` menurun = galat kode 1. Skrip ditulis ke berkas baru lalu `mv` atomik di bawah `flock
+  target/locks/res-lock.sh.lock` (plan bagian 9). `--self-test` 40 lulus, 0 gagal (kasus baru: avail 3071/3072, laju
+  512/513 dan 512,5, swap penuh laju 0 lulus, vmstat tak terbaca, tanpa RES_LOCK_VMSTAT2 tidur 2 detik, ambang kebal
+  env, swap thrash menolak `hold`). Host nyata 14 Des 09.11 WIB: `scripts/res-lock.sh mem` kode 0, "MemAvailable 8331
+  MiB (ambang >= 3072), laju swap-in 7 halaman/detik (sampel 2 detik, ambang <= 512), swap terpakai 7691 MiB
+  (informasi, tidak menahan slot)"; `status` semua slot bebas. Teks diperbarui: plan bagian 9 ("Sumber daya host",
+  "Mulai dari tree bersih", butir baru A9 K-M5-9), M5-D24 (plan dan `decisions.md`), butir bootstrap bagian 3.2, baris
+  risiko RAM bagian 10, "Riwayat revisi" (K-M5-4..K-M5-14), dan baris `res-lock.sh` tabel Perintah `CLAUDE.md`.
