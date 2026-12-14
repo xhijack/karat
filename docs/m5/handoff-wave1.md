@@ -16,12 +16,12 @@ ada di `handoff-sNN.md`. Review adversarial G1 dan regenerasi `owners.tsv` dijal
 | --- | --- | --- |
 | (0) Tree bersih, tanpa agen tahap, tanpa `.dirty`, cek "Mulai dari tree bersih" | selesai (bagian 1) | `f80e59b` |
 | (1) `make check`, `cargo deny`, `commit-own-test`, `stub_registry`, `res-lock --self-test`, `test-cost.sh` | selesai; sidik kasus 9 `commit-own-test` diperbaiki | `f60e2b2` |
-| (2) Jendela `G1-fixture-v5`: fixture v5, rekaman, data uji v5, `ci.sh full` | langkah 1-17 selesai; run 4 gagal `difftest` (2 sebab, diperbaiki agen pengganti 19b-19c); jendela kedua `G1-fixture-v5-2` dibuka 18.14, `ci.sh full` run 5 berikutnya (bagian "Progres jendela") | `d6d54ba`, `78f5b41`, `80a13cb`, `d702512`, `aa209ea`, `05eb310` |
+| (2) Jendela `G1-fixture-v5`: fixture v5, rekaman, data uji v5, `ci.sh full` | selesai: langkah 1-17; run 4 gagal `difftest` (2 sebab, diperbaiki agen pengganti 19b-19c); jendela kedua `G1-fixture-v5-2` 18.14-19.01, `ci.sh full` run 5 LULUS, langkah akhir M5-D5 (a) lulus (bagian "Progres jendela") | `d6d54ba`, `78f5b41`, `80a13cb`, `d702512`, `aa209ea`, `05eb310` |
 | (3) Notice dan baris registri multi-tahap, "Upstream map" | selesai | `9173af7` |
 | (4) `interfaces.md` dicocokkan dengan HEAD | selesai (K-M5-10, bagian 9, bagian 11 tambahan) | `d47e71b` |
 | (5) Pemantauan ambang 3x dan proyeksi | selesai (bagian 7; proyeksi CI M5-D4 bagian 6) | `a1218d7`, commit ini |
-| (6) Handoff gelombang 1 lengkap | selesai kecuali langkah akhir jendela dan pembersihan (bagian 6, 8, 10) | commit ini |
-| (7) Pembersihan | berjalan (bagian 10) | |
+| (6) Handoff gelombang 1 lengkap | selesai (bagian 2-10) | `fe9d9eb`, commit ini |
+| (7) Pembersihan | selesai (bagian 10); `docker rm romantic_pasteur` ditolak izin (tindakan manual) | commit ini |
 
 ## Progres jendela
 
@@ -61,6 +61,7 @@ penanda `/tmp/karat-oracle.lock.dirty` memulai dari langkah pemulihan (handoff-s
 | 19c K-M5-16 dan K-M5-15 diterapkan | 18.12 | 18.20 | `review_items_int_join` di KT AutoInc + langkah KT Simple DEV-46 (`aa209ea`); ADR 0008 B2, DEV-54, pemanasan `login_lockout`, skenario baru `login_fail_cold_cache` (`05eb310`). Self-check oracle berpemulihan 3/3, 45 PASS. Oracle vs Karat (`karat_m5g1`, 19510): `login_lockout` 20/20, `login_fail_cold_cache` 3 PASS + 1 DEV-54, `review_items_int_join` 18 PASS + 3 DEV-46, dbdiff skenario PASS. Dua run subset pertama gagal hanya `ip_address` 10.0.2.1 vs 127.0.0.1 di dbdiff `login_lockout` karena belum ada skenario ber-login dengan `db_check` sebelumnya (isu runner bagian 8 butir 5); dengan `write/api/commit_rollback` di depan lulus |
 | 19d `ci.sh full` M4 run 5 | 18.21 | 18.58 | `20261214T112128Z` HEAD `226dcdf`: **LULUS**, `total ok 2222s`; semua tahap ok, `finalize_oracle` ok (verify-v5 0, counter sama, berkas cocok, `--verify-only` sama, `.dirty` dihapus). Rincian bagian 6 |
 | 19e Self-test harness `--repeat 2` ulang | 18.58 | 19.00 | `dbdiff.rs` berubah sejak 10.45, jadi diulang: `DIFFTEST_RESTORE=all … --self-check --only write/harness/ --repeat 2` 20/20, 86 PASS, 0 FAIL, 0 5xx, 73 dtk. Menulis oracle sesudah `finalize_oracle`, jadi langkah akhir diulang (19f) |
+| 19f Langkah akhir M5-D5 (a) dan tutup jendela | 19.01 | 19.01 | `KARAT_MILESTONE=M4 scripts/ci.sh oracle-final` `20261214T120131Z` LULUS untuk `fe9d9eb`: reset-db oracle <- `karat_pristine` 8 DML, `verify-v5` `JUMLAH BEDA 0`, counter 86 entri sama dengan pristine snapshot (`tabSeries` '' 12, KT- 2, KT-SER-2026- 3, KTS- 7; DNR `kt-rule-naming` dan `kt4-dnr-*` 0; Dashboard Settings 0), berkas oracle cocok `files-v4.sha256`, `reset-db --verify-only --manifest fixtures/pristine-v5.sums` sama; diperiksa ulang: `tabSessions` 0, Redis cache oracle `DBSIZE` 0 (tidak ada `_user_settings`). `oracle_window_end` (pid 146937), tidak ada `.dirty`/`.window`; berkas token jendela kedua dan sisa token jendela pertama di scratch dihapus |
 
 ## 1. Pemeriksaan awal (langkah 0)
 
@@ -321,5 +322,23 @@ ditambah ±0,5-0,8 H jendela/CI = **±10,5-10,8 H**, di atas 9 H: **ORCH membawa
   tidak ada container `karat-m5-*` yang dibuat G1.
 - Redis oracle hanya disentuh `restore_oracle` (FLUSHALL redis-cache di jendela) dan `INFO commandstats` redis-queue
   (baca). Perekam uji DB berjalan di backend oracle lewat stdin Python (nol tulis, rollback), di dalam jendela.
-- Sampler `Threads_connected` MariaDB 3320 per 10 dtk selama `ci.sh full` run 3 (scratch `m5-g1/threads.log`;
-  bagian 6). Gelombang 1 sendiri berjalan tanpa agen gerbang, jadi tidak ada sampler gelombang 1 (bagian 6).
+- Sampler `Threads_connected` MariaDB 3320 per 10 dtk selama `ci.sh full` run 3-4 (scratch `m5-g1/threads.log`) dan
+  run 5 (scratch `m5-g1b/threads.log`); ringkasan di bagian 6. Gelombang 1 sendiri berjalan tanpa agen gerbang, jadi
+  tidak ada sampler gelombang 1.
+- **Agen G1 pengganti (18.04-19.05)**: jendela kedua `G1-fixture-v5-2` 18.14-19.01 (pid penahan 146937, token di
+  scratch `m5-g1b/window.env`, dihapus sesudah `oracle_window_end`); pembuka dan penutup jendela memulihkan dan
+  memverifikasi oracle (19a, 19f). Karat G1 di 19510 hanya lewat `scripts/difftest.sh` (dimatikan skrip). Tidak ada
+  OE, tidak ada container baru, tidak ada slot `res-lock` yang dipegang; Redis oracle hanya `restore_oracle` (FLUSHALL
+  redis-cache di jendela) dan `INFO commandstats`/`DBSIZE` (baca).
+- **Pembersihan akhir (19.05)**: tidak ada proses `karat`/`karat-difftest`/Playwright atau port 193xx-199xx dan
+  8021-8025 tersisa; DB `karat_m5g1` dan user `karat_m5g1`@`'%'` di-DROP (`@'10.0.2.1'` tidak ada), tidak ada DB/user
+  `karat_m5s*`/`karat_m5r*`; `var/sites-karat_m5g1` dihapus; `flush_karat_redis karat_m5g1` (4 kunci), tidak ada kunci
+  `karat_m5*` di Redis Karat; `DEL socketio_auth_secret` (1). Tidak ada container `karat-m5-*`. `df -h /` 11 GB bebas
+  (90% terpakai), `/home` 79 GB bebas; `target/` 16 GB. `Max_used_connections` MariaDB oracle 54 (kumulatif sejak
+  server mulai). DB dan berkas yang tersisa milik CI bersama: `karat_citest`, `karat_dev`, `karat_difftest`,
+  `karat_pristine`, `var/sites-citest`, `var/sites-difftest`.
+- **Tindakan manual** (izin sesi ditolak): `docker rm romantic_pasteur` (container `Created` sisa S2, image oracle,
+  tidak pernah start; sudah tercatat di handoff-s02); sisa lama di `handoff-keputusan.md` bagian 7 tetap. Scratch G1
+  (`m5-g1/`, `m5-g1b/`) hanya log, pesan commit, skrip kecil, keluaran `cost.py`, dan `snapshot-v4.sql.gz` (salinan
+  snapshot v4 untuk jalan kembali sampai review G1); tanpa rahasia dan tanpa salinan biner.
+- **Image `karat-oracle:v16.63.1-v4`** tetap disimpan sampai review G1 (bagian 8 butir 10).
