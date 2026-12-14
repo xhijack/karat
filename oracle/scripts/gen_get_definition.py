@@ -10,6 +10,14 @@ hidup) karena bagian `--ddl` menjalankan DDL atas tabel probe di DB OE dan `get_
     scripts/oracle-sandbox.sh exec env/bin/python -I - ddl < oracle/scripts/gen_get_definition.py \
       > crates/karat-db/tests/data/get_definition.ddl.v16.63.1.json
 
+Golden v16.63.1 di repo dibangkitkan 14 Des 2026 dengan cara kedua yang setara (kedua slot OE dipegang tahap lain):
+container sekali pakai `docker run --rm --network host` dari image `karat-oracle:v16.63.1` dengan direktori sites
+sementara (`apps.txt` frappe + karat_fixtures, site `oracle.localhost` ber-`db_name`/`db_user`/`db_password`/
+`encryption_key` dari config Karat pribadi S12 `var/sites-karat_m5s12`, DB `karat_m5s12` hasil
+`scripts/karat-env.sh` dari snapshot yang sama, `db_host` 127.0.0.1:3320) dan Redis sementara `redis:7.2 --rm` di
+127.0.0.1:19812 (port OE S12, berhenti sendiri <= 900 detik); perintahnya `env/bin/python -I - <mode>` dengan
+`-w /home/frappe/frappe-bench` dan stdin skrip ini. Tabel probe dibuat dan di-DROP di DB pribadi itu.
+
 Mode `unit` (tanpa tulisan): matriks `get_definition(fieldtype, precision, length)` 37 fieldtype x 10 length x 4
 precision (1.480 kasus), Link dengan `options` (UUID lewat tabDocType), `DbColumn.get_definition(for_modification)`,
 `frappe.db.escape`, `DbColumn.default_changed` (termasuk decimal dan Time), dan `validate_column_name`.
@@ -28,6 +36,9 @@ import frappe
 
 MODE = sys.argv[1] if len(sys.argv) > 1 else "unit"
 SITE = "oracle.localhost"
+# `MariaDBTable.run_alter` mencetak "Failed to alter schema ..." ke stdout: keluaran JSON ditulis ke stdout asli.
+OUT = sys.stdout
+sys.stdout = sys.stderr
 
 frappe.init(site=SITE, sites_path="sites")
 frappe.connect()
@@ -211,6 +222,10 @@ def unit():
 
 class FakeMeta(frappe._dict):
     """Meta tiruan untuk MariaDBTable: field dict, `get_fieldnames_with_value(with_field_meta=True)`."""
+
+    def get(self, key, default=None):
+        # `Document.get(key, default=...)` (MariaDBTable.create memakai argumen kata kunci).
+        return dict.get(self, key, default)
 
     def get_fieldnames_with_value(self, with_field_meta=False, with_virtual_fields=False):
         no_value = frappe.model.no_value_fields
@@ -483,8 +498,8 @@ def ddl():
 
 try:
     result = unit() if MODE == "unit" else ddl()
-    json.dump(result, sys.stdout, indent=1, ensure_ascii=False, sort_keys=False, default=str)
-    sys.stdout.write("\n")
+    json.dump(result, OUT, indent=1, ensure_ascii=False, sort_keys=False, default=str)
+    OUT.write("\n")
 finally:
     frappe.db.rollback()
     frappe.destroy()

@@ -1,0 +1,6040 @@
+{
+ "generator": "oracle/scripts/gen_get_definition.py ddl",
+ "frappe": "16.63.1",
+ "creates": {
+  "Karat Schema Probe": {
+   "ddl": [
+    "create table `tabKarat Schema Probe` (\n\t\t\tname varchar(140) primary key,\n\t\t\tcreation datetime(6),\n\t\t\tmodified datetime(6),\n\t\t\tmodified_by varchar(140),\n\t\t\towner varchar(140),\n\t\t\tdocstatus tinyint not null default '0',\n\t\t\tidx int not null default '0',\n\t\t\t`_user_tags` text,\n`_comments` text,\n`_assign` text,\n`_liked_by` text,\nindex creation(creation))\n\t\t\tENGINE=InnoDB\n\t\t\tROW_FORMAT=DYNAMIC\n\t\t\tCHARACTER SET=utf8mb4\n\t\t\tCOLLATE=utf8mb4_unicode_ci"
+   ],
+   "schema": {
+    "columns": [
+     [
+      "name",
+      1,
+      null,
+      "NO",
+      "varchar(140)",
+      "PRI",
+      "",
+      "NEVER",
+      "utf8mb4_unicode_ci"
+     ],
+     [
+      "creation",
+      2,
+      "NULL",
+      "YES",
+      "datetime(6)",
+      "MUL",
+      "",
+      "NEVER",
+      null
+     ],
+     [
+      "modified",
+      3,
+      "NULL",
+      "YES",
+      "datetime(6)",
+      "",
+      "",
+      "NEVER",
+      null
+     ],
+     [
+      "modified_by",
+      4,
+      "NULL",
+      "YES",
+      "varchar(140)",
+      "",
+      "",
+      "NEVER",
+      "utf8mb4_unicode_ci"
+     ],
+     [
+      "owner",
+      5,
+      "NULL",
+      "YES",
+      "varchar(140)",
+      "",
+      "",
+      "NEVER",
+      "utf8mb4_unicode_ci"
+     ],
+     [
+      "docstatus",
+      6,
+      "0",
+      "NO",
+      "tinyint(4)",
+      "",
+      "",
+      "NEVER",
+      null
+     ],
+     [
+      "idx",
+      7,
+      "0",
+      "NO",
+      "int(11)",
+      "",
+      "",
+      "NEVER",
+      null
+     ],
+     [
+      "_user_tags",
+      8,
+      "NULL",
+      "YES",
+      "text",
+      "",
+      "",
+      "NEVER",
+      "utf8mb4_unicode_ci"
+     ],
+     [
+      "_comments",
+      9,
+      "NULL",
+      "YES",
+      "text",
+      "",
+      "",
+      "NEVER",
+      "utf8mb4_unicode_ci"
+     ],
+     [
+      "_assign",
+      10,
+      "NULL",
+      "YES",
+      "text",
+      "",
+      "",
+      "NEVER",
+      "utf8mb4_unicode_ci"
+     ],
+     [
+      "_liked_by",
+      11,
+      "NULL",
+      "YES",
+      "text",
+      "",
+      "",
+      "NEVER",
+      "utf8mb4_unicode_ci"
+     ]
+    ],
+    "statistics": [
+     [
+      "creation",
+      1,
+      "creation",
+      1,
+      "BTREE"
+     ],
+     [
+      "PRIMARY",
+      1,
+      "name",
+      0,
+      "BTREE"
+     ]
+    ]
+   }
+  },
+  "Karat Schema Probe Err": {
+   "ddl": [
+    "create table `tabKarat Schema Probe Err` (\n\t\t\tname varchar(140) primary key,\n\t\t\tcreation datetime(6),\n\t\t\tmodified datetime(6),\n\t\t\tmodified_by varchar(140),\n\t\t\towner varchar(140),\n\t\t\tdocstatus tinyint not null default '0',\n\t\t\tidx int not null default '0',\n\t\t\t`_user_tags` text,\n`_comments` text,\n`_assign` text,\n`_liked_by` text,\nindex creation(creation))\n\t\t\tENGINE=InnoDB\n\t\t\tROW_FORMAT=DYNAMIC\n\t\t\tCHARACTER SET=utf8mb4\n\t\t\tCOLLATE=utf8mb4_unicode_ci"
+   ],
+   "schema": {
+    "columns": [
+     [
+      "name",
+      1,
+      null,
+      "NO",
+      "varchar(140)",
+      "PRI",
+      "",
+      "NEVER",
+      "utf8mb4_unicode_ci"
+     ],
+     [
+      "creation",
+      2,
+      "NULL",
+      "YES",
+      "datetime(6)",
+      "MUL",
+      "",
+      "NEVER",
+      null
+     ],
+     [
+      "modified",
+      3,
+      "NULL",
+      "YES",
+      "datetime(6)",
+      "",
+      "",
+      "NEVER",
+      null
+     ],
+     [
+      "modified_by",
+      4,
+      "NULL",
+      "YES",
+      "varchar(140)",
+      "",
+      "",
+      "NEVER",
+      "utf8mb4_unicode_ci"
+     ],
+     [
+      "owner",
+      5,
+      "NULL",
+      "YES",
+      "varchar(140)",
+      "",
+      "",
+      "NEVER",
+      "utf8mb4_unicode_ci"
+     ],
+     [
+      "docstatus",
+      6,
+      "0",
+      "NO",
+      "tinyint(4)",
+      "",
+      "",
+      "NEVER",
+      null
+     ],
+     [
+      "idx",
+      7,
+      "0",
+      "NO",
+      "int(11)",
+      "",
+      "",
+      "NEVER",
+      null
+     ],
+     [
+      "_user_tags",
+      8,
+      "NULL",
+      "YES",
+      "text",
+      "",
+      "",
+      "NEVER",
+      "utf8mb4_unicode_ci"
+     ],
+     [
+      "_comments",
+      9,
+      "NULL",
+      "YES",
+      "text",
+      "",
+      "",
+      "NEVER",
+      "utf8mb4_unicode_ci"
+     ],
+     [
+      "_assign",
+      10,
+      "NULL",
+      "YES",
+      "text",
+      "",
+      "",
+      "NEVER",
+      "utf8mb4_unicode_ci"
+     ],
+     [
+      "_liked_by",
+      11,
+      "NULL",
+      "YES",
+      "text",
+      "",
+      "",
+      "NEVER",
+      "utf8mb4_unicode_ci"
+     ]
+    ],
+    "statistics": [
+     [
+      "creation",
+      1,
+      "creation",
+      1,
+      "BTREE"
+     ],
+     [
+      "PRIMARY",
+      1,
+      "name",
+      0,
+      "BTREE"
+     ]
+    ]
+   }
+  }
+ },
+ "phases": [
+  {
+   "name": "p1_add",
+   "doctype": "Karat Schema Probe",
+   "fields": [
+    {
+     "fieldname": "d_data",
+     "fieldtype": "Data"
+    },
+    {
+     "fieldname": "d_len10",
+     "fieldtype": "Data",
+     "length": 10
+    },
+    {
+     "fieldname": "d_len255",
+     "fieldtype": "Data",
+     "length": 255
+    },
+    {
+     "fieldname": "d_def_pct",
+     "fieldtype": "Data",
+     "default": "10%"
+    },
+    {
+     "fieldname": "d_def_tick",
+     "fieldtype": "Data",
+     "default": "a`b'c\"d\\e"
+    },
+    {
+     "fieldname": "d_uniq",
+     "fieldtype": "Data",
+     "unique": 1
+    },
+    {
+     "fieldname": "d_idx",
+     "fieldtype": "Data",
+     "search_index": 1
+    },
+    {
+     "fieldname": "d_nn",
+     "fieldtype": "Data",
+     "not_nullable": 1
+    },
+    {
+     "fieldname": "i_int",
+     "fieldtype": "Int"
+    },
+    {
+     "fieldname": "i_len5",
+     "fieldtype": "Int",
+     "length": 5
+    },
+    {
+     "fieldname": "i_len15",
+     "fieldtype": "Int",
+     "length": 15
+    },
+    {
+     "fieldname": "i_def",
+     "fieldtype": "Int",
+     "default": "7"
+    },
+    {
+     "fieldname": "i_uniq_idx",
+     "fieldtype": "Int",
+     "unique": 1,
+     "search_index": 1
+    },
+    {
+     "fieldname": "l_int",
+     "fieldtype": "Long Int"
+    },
+    {
+     "fieldname": "c_check",
+     "fieldtype": "Check",
+     "default": "1"
+    },
+    {
+     "fieldname": "cur",
+     "fieldtype": "Currency",
+     "precision": "2"
+    },
+    {
+     "fieldname": "flt",
+     "fieldtype": "Float",
+     "length": 25,
+     "precision": "4"
+    },
+    {
+     "fieldname": "pct",
+     "fieldtype": "Percent",
+     "default": "12.5"
+    },
+    {
+     "fieldname": "dur",
+     "fieldtype": "Duration"
+    },
+    {
+     "fieldname": "rat",
+     "fieldtype": "Rating"
+    },
+    {
+     "fieldname": "dt",
+     "fieldtype": "Date",
+     "default": "Today"
+    },
+    {
+     "fieldname": "dtt",
+     "fieldtype": "Datetime"
+    },
+    {
+     "fieldname": "tm",
+     "fieldtype": "Time",
+     "default": "10:30"
+    },
+    {
+     "fieldname": "txt",
+     "fieldtype": "Text",
+     "unique": 1
+    },
+    {
+     "fieldname": "stxt",
+     "fieldtype": "Small Text"
+    },
+    {
+     "fieldname": "ltxt",
+     "fieldtype": "Long Text"
+    },
+    {
+     "fieldname": "code",
+     "fieldtype": "Code"
+    },
+    {
+     "fieldname": "ted",
+     "fieldtype": "Text Editor"
+    },
+    {
+     "fieldname": "md",
+     "fieldtype": "Markdown Editor"
+    },
+    {
+     "fieldname": "html_ed",
+     "fieldtype": "HTML Editor"
+    },
+    {
+     "fieldname": "pwd",
+     "fieldtype": "Password"
+    },
+    {
+     "fieldname": "att",
+     "fieldtype": "Attach"
+    },
+    {
+     "fieldname": "atti",
+     "fieldtype": "Attach Image"
+    },
+    {
+     "fieldname": "sig",
+     "fieldtype": "Signature"
+    },
+    {
+     "fieldname": "bar",
+     "fieldtype": "Barcode"
+    },
+    {
+     "fieldname": "geo",
+     "fieldtype": "Geolocation"
+    },
+    {
+     "fieldname": "js",
+     "fieldtype": "JSON"
+    },
+    {
+     "fieldname": "lnk",
+     "fieldtype": "Link",
+     "options": "KT Simple"
+    },
+    {
+     "fieldname": "lnk_uuid",
+     "fieldtype": "Link",
+     "options": "KT UUID"
+    },
+    {
+     "fieldname": "dyn",
+     "fieldtype": "Dynamic Link",
+     "options": "lnk"
+    },
+    {
+     "fieldname": "sel",
+     "fieldtype": "Select",
+     "default": "A",
+     "options": "A\nB"
+    },
+    {
+     "fieldname": "ro",
+     "fieldtype": "Read Only"
+    },
+    {
+     "fieldname": "col",
+     "fieldtype": "Color"
+    },
+    {
+     "fieldname": "ico",
+     "fieldtype": "Icon"
+    },
+    {
+     "fieldname": "ph",
+     "fieldtype": "Phone"
+    },
+    {
+     "fieldname": "auto",
+     "fieldtype": "Autocomplete"
+    },
+    {
+     "fieldname": "sb",
+     "fieldtype": "Section Break"
+    },
+    {
+     "fieldname": "tbl",
+     "fieldtype": "Table",
+     "options": "KT Child"
+    },
+    {
+     "fieldname": "virt",
+     "fieldtype": "Data",
+     "is_virtual": 1
+    },
+    {
+     "fieldname": "d_colon",
+     "fieldtype": "Data",
+     "default": ":Company"
+    }
+   ],
+   "sort_field": "creation",
+   "track_seen": 1,
+   "result": {
+    "name": "p1_add",
+    "error": null,
+    "ddl": [
+     "ALTER TABLE `tabKarat Schema Probe` ADD COLUMN `d_data` varchar(140), ADD COLUMN `d_len10` varchar(64), ADD COLUMN `d_len255` varchar(255), ADD COLUMN `d_def_pct` varchar(140) DEFAULT '10%%', ADD COLUMN `d_def_tick` varchar(140) DEFAULT 'a\\`b\\'c\\\"d\\\\e', ADD COLUMN `d_uniq` varchar(140) UNIQUE, ADD COLUMN `d_idx` varchar(140), ADD COLUMN `d_nn` varchar(140) NOT NULL DEFAULT '', ADD COLUMN `i_int` int(11) NOT NULL DEFAULT 0, ADD COLUMN `i_len5` int(5) NOT NULL DEFAULT 0, ADD COLUMN `i_len15` bigint(20) NOT NULL DEFAULT 0, ADD COLUMN `i_def` int(11) NOT NULL DEFAULT 7, ADD COLUMN `i_uniq_idx` int(11) NOT NULL DEFAULT 0 UNIQUE, ADD COLUMN `l_int` bigint(20), ADD COLUMN `c_check` tinyint(4) NOT NULL DEFAULT 1, ADD COLUMN `cur` decimal(21,2) NOT NULL DEFAULT 0.0, ADD COLUMN `flt` decimal(25,4) NOT NULL DEFAULT 0.0, ADD COLUMN `pct` decimal(21,9) NOT NULL DEFAULT 12.5, ADD COLUMN `dur` decimal(21,9), ADD COLUMN `rat` decimal(3,2), ADD COLUMN `dt` date, ADD COLUMN `dtt` datetime(6), ADD COLUMN `tm` time(6) DEFAULT '10:30', ADD COLUMN `txt` text, ADD COLUMN `stxt` text, ADD COLUMN `ltxt` longtext, ADD COLUMN `code` longtext, ADD COLUMN `ted` longtext, ADD COLUMN `md` longtext, ADD COLUMN `html_ed` longtext, ADD COLUMN `pwd` text, ADD COLUMN `att` text, ADD COLUMN `atti` text, ADD COLUMN `sig` longtext, ADD COLUMN `bar` longtext, ADD COLUMN `geo` longtext, ADD COLUMN `js` json, ADD COLUMN `lnk` varchar(140), ADD COLUMN `lnk_uuid` uuid, ADD COLUMN `dyn` varchar(140), ADD COLUMN `sel` varchar(140) DEFAULT 'A', ADD COLUMN `ro` varchar(140), ADD COLUMN `col` varchar(140), ADD COLUMN `ico` varchar(140), ADD COLUMN `ph` varchar(140), ADD COLUMN `auto` varchar(140), ADD COLUMN `d_colon` varchar(140), ADD COLUMN `_seen` text",
+     "ALTER TABLE `tabKarat Schema Probe` ADD UNIQUE INDEX IF NOT EXISTS `d_uniq` (`d_uniq`), ADD UNIQUE INDEX IF NOT EXISTS `i_uniq_idx` (`i_uniq_idx`)",
+     "ALTER TABLE `tabKarat Schema Probe` ADD INDEX `d_idx_index`(`d_idx`), ADD INDEX `i_uniq_idx_index`(`i_uniq_idx`)"
+    ],
+    "messages": [],
+    "schema": {
+     "columns": [
+      [
+       "name",
+       1,
+       null,
+       "NO",
+       "varchar(140)",
+       "PRI",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "creation",
+       2,
+       "NULL",
+       "YES",
+       "datetime(6)",
+       "MUL",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "modified",
+       3,
+       "NULL",
+       "YES",
+       "datetime(6)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "modified_by",
+       4,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "owner",
+       5,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "docstatus",
+       6,
+       "0",
+       "NO",
+       "tinyint(4)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "idx",
+       7,
+       "0",
+       "NO",
+       "int(11)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "_user_tags",
+       8,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_comments",
+       9,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_assign",
+       10,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_liked_by",
+       11,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_data",
+       12,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_len10",
+       13,
+       "NULL",
+       "YES",
+       "varchar(64)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_len255",
+       14,
+       "NULL",
+       "YES",
+       "varchar(255)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_def_pct",
+       15,
+       "'10%%'",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_def_tick",
+       16,
+       "'a`b''c\"d\\\\e'",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_uniq",
+       17,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "UNI",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_idx",
+       18,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "MUL",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_nn",
+       19,
+       "''",
+       "NO",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "i_int",
+       20,
+       "0",
+       "NO",
+       "int(11)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "i_len5",
+       21,
+       "0",
+       "NO",
+       "int(5)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "i_len15",
+       22,
+       "0",
+       "NO",
+       "bigint(20)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "i_def",
+       23,
+       "7",
+       "NO",
+       "int(11)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "i_uniq_idx",
+       24,
+       "0",
+       "NO",
+       "int(11)",
+       "UNI",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "l_int",
+       25,
+       "NULL",
+       "YES",
+       "bigint(20)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "c_check",
+       26,
+       "1",
+       "NO",
+       "tinyint(4)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "cur",
+       27,
+       "0.00",
+       "NO",
+       "decimal(21,2)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "flt",
+       28,
+       "0.0000",
+       "NO",
+       "decimal(25,4)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "pct",
+       29,
+       "12.500000000",
+       "NO",
+       "decimal(21,9)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "dur",
+       30,
+       "NULL",
+       "YES",
+       "decimal(21,9)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "rat",
+       31,
+       "NULL",
+       "YES",
+       "decimal(3,2)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "dt",
+       32,
+       "NULL",
+       "YES",
+       "date",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "dtt",
+       33,
+       "NULL",
+       "YES",
+       "datetime(6)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "tm",
+       34,
+       "'10:30:00.000000'",
+       "YES",
+       "time(6)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "txt",
+       35,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "stxt",
+       36,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "ltxt",
+       37,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "code",
+       38,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "ted",
+       39,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "md",
+       40,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "html_ed",
+       41,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "pwd",
+       42,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "att",
+       43,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "atti",
+       44,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "sig",
+       45,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "bar",
+       46,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "geo",
+       47,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "js",
+       48,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_bin"
+      ],
+      [
+       "lnk",
+       49,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "lnk_uuid",
+       50,
+       "NULL",
+       "YES",
+       "uuid",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "dyn",
+       51,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "sel",
+       52,
+       "'A'",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "ro",
+       53,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "col",
+       54,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "ico",
+       55,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "ph",
+       56,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "auto",
+       57,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_colon",
+       58,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_seen",
+       59,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ]
+     ],
+     "statistics": [
+      [
+       "creation",
+       1,
+       "creation",
+       1,
+       "BTREE"
+      ],
+      [
+       "d_idx_index",
+       1,
+       "d_idx",
+       1,
+       "BTREE"
+      ],
+      [
+       "d_uniq",
+       1,
+       "d_uniq",
+       0,
+       "BTREE"
+      ],
+      [
+       "i_uniq_idx",
+       1,
+       "i_uniq_idx",
+       0,
+       "BTREE"
+      ],
+      [
+       "i_uniq_idx_index",
+       1,
+       "i_uniq_idx",
+       1,
+       "BTREE"
+      ],
+      [
+       "PRIMARY",
+       1,
+       "name",
+       0,
+       "BTREE"
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "name": "p2_modify",
+   "doctype": "Karat Schema Probe",
+   "fields": [
+    {
+     "fieldname": "d_data",
+     "fieldtype": "Small Text"
+    },
+    {
+     "fieldname": "d_len10",
+     "fieldtype": "Data",
+     "length": 10
+    },
+    {
+     "fieldname": "d_len255",
+     "fieldtype": "Data",
+     "length": 100,
+     "search_index": 1
+    },
+    {
+     "fieldname": "d_def_pct",
+     "fieldtype": "Data",
+     "default": "20%"
+    },
+    {
+     "fieldname": "d_def_tick",
+     "fieldtype": "Data",
+     "default": "a`b'c\"d\\e"
+    },
+    {
+     "fieldname": "d_uniq",
+     "fieldtype": "Data",
+     "unique": 0
+    },
+    {
+     "fieldname": "d_idx",
+     "fieldtype": "Data",
+     "search_index": 0
+    },
+    {
+     "fieldname": "d_nn",
+     "fieldtype": "Data",
+     "not_nullable": 0
+    },
+    {
+     "fieldname": "i_int",
+     "fieldtype": "Int",
+     "length": 15
+    },
+    {
+     "fieldname": "i_len5",
+     "fieldtype": "Int",
+     "length": 5
+    },
+    {
+     "fieldname": "i_len15",
+     "fieldtype": "Int",
+     "length": 15
+    },
+    {
+     "fieldname": "i_def",
+     "fieldtype": "Int",
+     "default": "7"
+    },
+    {
+     "fieldname": "i_uniq_idx",
+     "fieldtype": "Int",
+     "unique": 1,
+     "search_index": 1
+    },
+    {
+     "fieldname": "l_int",
+     "fieldtype": "Long Int"
+    },
+    {
+     "fieldname": "c_check",
+     "fieldtype": "Check",
+     "default": "0"
+    },
+    {
+     "fieldname": "cur",
+     "fieldtype": "Currency",
+     "precision": "3"
+    },
+    {
+     "fieldname": "flt",
+     "fieldtype": "Float",
+     "length": 25,
+     "precision": "4"
+    },
+    {
+     "fieldname": "pct",
+     "fieldtype": "Percent",
+     "default": "12.50"
+    },
+    {
+     "fieldname": "dur",
+     "fieldtype": "Duration"
+    },
+    {
+     "fieldname": "rat",
+     "fieldtype": "Rating"
+    },
+    {
+     "fieldname": "dt",
+     "fieldtype": "Date",
+     "default": "Today"
+    },
+    {
+     "fieldname": "dtt",
+     "fieldtype": "Datetime"
+    },
+    {
+     "fieldname": "tm",
+     "fieldtype": "Time",
+     "default": "10:30:00"
+    },
+    {
+     "fieldname": "txt",
+     "fieldtype": "Text",
+     "unique": 1
+    },
+    {
+     "fieldname": "stxt",
+     "fieldtype": "Small Text"
+    },
+    {
+     "fieldname": "ltxt",
+     "fieldtype": "Long Text"
+    },
+    {
+     "fieldname": "code",
+     "fieldtype": "Code"
+    },
+    {
+     "fieldname": "ted",
+     "fieldtype": "Text Editor"
+    },
+    {
+     "fieldname": "md",
+     "fieldtype": "Markdown Editor"
+    },
+    {
+     "fieldname": "html_ed",
+     "fieldtype": "HTML Editor"
+    },
+    {
+     "fieldname": "pwd",
+     "fieldtype": "Password"
+    },
+    {
+     "fieldname": "att",
+     "fieldtype": "Attach"
+    },
+    {
+     "fieldname": "atti",
+     "fieldtype": "Attach Image"
+    },
+    {
+     "fieldname": "sig",
+     "fieldtype": "Signature"
+    },
+    {
+     "fieldname": "bar",
+     "fieldtype": "Barcode"
+    },
+    {
+     "fieldname": "geo",
+     "fieldtype": "Geolocation"
+    },
+    {
+     "fieldname": "js",
+     "fieldtype": "Long Text"
+    },
+    {
+     "fieldname": "lnk",
+     "fieldtype": "Link",
+     "options": "KT Simple"
+    },
+    {
+     "fieldname": "lnk_uuid",
+     "fieldtype": "Link",
+     "options": "KT UUID"
+    },
+    {
+     "fieldname": "dyn",
+     "fieldtype": "Dynamic Link",
+     "options": "lnk"
+    },
+    {
+     "fieldname": "sel",
+     "fieldtype": "Select",
+     "default": "A",
+     "options": "A\nB",
+     "unique": 1
+    },
+    {
+     "fieldname": "ro",
+     "fieldtype": "Read Only"
+    },
+    {
+     "fieldname": "col",
+     "fieldtype": "Color"
+    },
+    {
+     "fieldname": "ico",
+     "fieldtype": "Icon"
+    },
+    {
+     "fieldname": "ph",
+     "fieldtype": "Phone",
+     "not_nullable": 1
+    },
+    {
+     "fieldname": "auto",
+     "fieldtype": "Autocomplete"
+    },
+    {
+     "fieldname": "sb",
+     "fieldtype": "Section Break"
+    },
+    {
+     "fieldname": "tbl",
+     "fieldtype": "Table",
+     "options": "KT Child"
+    },
+    {
+     "fieldname": "virt",
+     "fieldtype": "Data",
+     "is_virtual": 1
+    },
+    {
+     "fieldname": "d_colon",
+     "fieldtype": "Data",
+     "default": ":Company"
+    },
+    {
+     "fieldname": "n_new",
+     "fieldtype": "Data",
+     "unique": 1
+    },
+    {
+     "fieldname": "n_clash",
+     "fieldtype": "Data"
+    }
+   ],
+   "sort_field": "modified",
+   "track_seen": 1,
+   "result": {
+    "name": "p2_modify",
+    "error": null,
+    "ddl": [
+     "ALTER TABLE `tabKarat Schema Probe` ADD COLUMN `n_new` varchar(140) UNIQUE, ADD COLUMN `n_clash` varchar(140)",
+     "ALTER TABLE `tabKarat Schema Probe` DROP INDEX `d_idx_index`, DROP INDEX `d_uniq`",
+     "ALTER TABLE `tabKarat Schema Probe` MODIFY `d_def_pct` varchar(140) DEFAULT '20%%', MODIFY `d_nn` varchar(140), MODIFY `d_def_tick` varchar(140) DEFAULT 'a\\`b\\'c\\\"d\\\\e', MODIFY `d_data` text, MODIFY `c_check` tinyint(4) NOT NULL DEFAULT 0, MODIFY `i_int` bigint(20) NOT NULL DEFAULT 0, MODIFY `cur` decimal(21,3) NOT NULL DEFAULT 0.0, MODIFY `d_len255` varchar(100), MODIFY `ph` varchar(140) NOT NULL DEFAULT '', ADD UNIQUE INDEX IF NOT EXISTS `sel` (`sel`), ADD UNIQUE INDEX IF NOT EXISTS `n_new` (`n_new`)",
+     "ALTER TABLE `tabKarat Schema Probe` ADD INDEX `d_len255_index`(`d_len255`), ADD INDEX `modified`(`modified`)"
+    ],
+    "messages": [],
+    "schema": {
+     "columns": [
+      [
+       "name",
+       1,
+       null,
+       "NO",
+       "varchar(140)",
+       "PRI",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "creation",
+       2,
+       "NULL",
+       "YES",
+       "datetime(6)",
+       "MUL",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "modified",
+       3,
+       "NULL",
+       "YES",
+       "datetime(6)",
+       "MUL",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "modified_by",
+       4,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "owner",
+       5,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "docstatus",
+       6,
+       "0",
+       "NO",
+       "tinyint(4)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "idx",
+       7,
+       "0",
+       "NO",
+       "int(11)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "_user_tags",
+       8,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_comments",
+       9,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_assign",
+       10,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_liked_by",
+       11,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_data",
+       12,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_len10",
+       13,
+       "NULL",
+       "YES",
+       "varchar(64)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_len255",
+       14,
+       "NULL",
+       "YES",
+       "varchar(100)",
+       "MUL",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_def_pct",
+       15,
+       "'20%%'",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_def_tick",
+       16,
+       "'a`b''c\"d\\\\e'",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_uniq",
+       17,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_idx",
+       18,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_nn",
+       19,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "i_int",
+       20,
+       "0",
+       "NO",
+       "bigint(20)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "i_len5",
+       21,
+       "0",
+       "NO",
+       "int(5)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "i_len15",
+       22,
+       "0",
+       "NO",
+       "bigint(20)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "i_def",
+       23,
+       "7",
+       "NO",
+       "int(11)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "i_uniq_idx",
+       24,
+       "0",
+       "NO",
+       "int(11)",
+       "UNI",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "l_int",
+       25,
+       "NULL",
+       "YES",
+       "bigint(20)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "c_check",
+       26,
+       "0",
+       "NO",
+       "tinyint(4)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "cur",
+       27,
+       "0.000",
+       "NO",
+       "decimal(21,3)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "flt",
+       28,
+       "0.0000",
+       "NO",
+       "decimal(25,4)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "pct",
+       29,
+       "12.500000000",
+       "NO",
+       "decimal(21,9)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "dur",
+       30,
+       "NULL",
+       "YES",
+       "decimal(21,9)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "rat",
+       31,
+       "NULL",
+       "YES",
+       "decimal(3,2)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "dt",
+       32,
+       "NULL",
+       "YES",
+       "date",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "dtt",
+       33,
+       "NULL",
+       "YES",
+       "datetime(6)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "tm",
+       34,
+       "'10:30:00.000000'",
+       "YES",
+       "time(6)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "txt",
+       35,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "stxt",
+       36,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "ltxt",
+       37,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "code",
+       38,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "ted",
+       39,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "md",
+       40,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "html_ed",
+       41,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "pwd",
+       42,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "att",
+       43,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "atti",
+       44,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "sig",
+       45,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "bar",
+       46,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "geo",
+       47,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "js",
+       48,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_bin"
+      ],
+      [
+       "lnk",
+       49,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "lnk_uuid",
+       50,
+       "NULL",
+       "YES",
+       "uuid",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "dyn",
+       51,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "sel",
+       52,
+       "'A'",
+       "YES",
+       "varchar(140)",
+       "UNI",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "ro",
+       53,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "col",
+       54,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "ico",
+       55,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "ph",
+       56,
+       "''",
+       "NO",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "auto",
+       57,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_colon",
+       58,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_seen",
+       59,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "n_new",
+       60,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "UNI",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "n_clash",
+       61,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ]
+     ],
+     "statistics": [
+      [
+       "creation",
+       1,
+       "creation",
+       1,
+       "BTREE"
+      ],
+      [
+       "d_len255_index",
+       1,
+       "d_len255",
+       1,
+       "BTREE"
+      ],
+      [
+       "i_uniq_idx",
+       1,
+       "i_uniq_idx",
+       0,
+       "BTREE"
+      ],
+      [
+       "i_uniq_idx_index",
+       1,
+       "i_uniq_idx",
+       1,
+       "BTREE"
+      ],
+      [
+       "modified",
+       1,
+       "modified",
+       1,
+       "BTREE"
+      ],
+      [
+       "n_new",
+       1,
+       "n_new",
+       0,
+       "BTREE"
+      ],
+      [
+       "PRIMARY",
+       1,
+       "name",
+       0,
+       "BTREE"
+      ],
+      [
+       "sel",
+       1,
+       "sel",
+       0,
+       "BTREE"
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "name": "p3_drop_meta",
+   "doctype": "Karat Schema Probe",
+   "fields": [
+    {
+     "fieldname": "d_data",
+     "fieldtype": "Small Text"
+    },
+    {
+     "fieldname": "d_len10",
+     "fieldtype": "Data",
+     "length": 10
+    },
+    {
+     "fieldname": "d_len255",
+     "fieldtype": "Data",
+     "length": 100,
+     "search_index": 1
+    },
+    {
+     "fieldname": "d_def_pct",
+     "fieldtype": "Data",
+     "default": "20%"
+    },
+    {
+     "fieldname": "d_def_tick",
+     "fieldtype": "Data",
+     "default": "a`b'c\"d\\e"
+    },
+    {
+     "fieldname": "d_uniq",
+     "fieldtype": "Data",
+     "unique": 0
+    },
+    {
+     "fieldname": "d_idx",
+     "fieldtype": "Data",
+     "search_index": 0
+    },
+    {
+     "fieldname": "d_nn",
+     "fieldtype": "Data",
+     "not_nullable": 0
+    },
+    {
+     "fieldname": "i_int",
+     "fieldtype": "Int",
+     "length": 15
+    },
+    {
+     "fieldname": "i_len5",
+     "fieldtype": "Int",
+     "length": 5
+    },
+    {
+     "fieldname": "i_len15",
+     "fieldtype": "Int",
+     "length": 15
+    },
+    {
+     "fieldname": "i_def",
+     "fieldtype": "Int",
+     "default": "7"
+    },
+    {
+     "fieldname": "l_int",
+     "fieldtype": "Long Int"
+    },
+    {
+     "fieldname": "c_check",
+     "fieldtype": "Check",
+     "default": "0"
+    },
+    {
+     "fieldname": "cur",
+     "fieldtype": "Currency",
+     "precision": "3"
+    },
+    {
+     "fieldname": "flt",
+     "fieldtype": "Float",
+     "length": 25,
+     "precision": "4"
+    },
+    {
+     "fieldname": "pct",
+     "fieldtype": "Percent",
+     "default": "12.50"
+    },
+    {
+     "fieldname": "dur",
+     "fieldtype": "Duration"
+    },
+    {
+     "fieldname": "rat",
+     "fieldtype": "Rating"
+    },
+    {
+     "fieldname": "dt",
+     "fieldtype": "Date",
+     "default": "Today"
+    },
+    {
+     "fieldname": "dtt",
+     "fieldtype": "Datetime"
+    },
+    {
+     "fieldname": "tm",
+     "fieldtype": "Time",
+     "default": "10:30:00"
+    },
+    {
+     "fieldname": "txt",
+     "fieldtype": "Text",
+     "unique": 1
+    },
+    {
+     "fieldname": "stxt",
+     "fieldtype": "Small Text"
+    },
+    {
+     "fieldname": "ltxt",
+     "fieldtype": "Long Text"
+    },
+    {
+     "fieldname": "code",
+     "fieldtype": "Code"
+    },
+    {
+     "fieldname": "ted",
+     "fieldtype": "Text Editor"
+    },
+    {
+     "fieldname": "md",
+     "fieldtype": "Markdown Editor"
+    },
+    {
+     "fieldname": "html_ed",
+     "fieldtype": "HTML Editor"
+    },
+    {
+     "fieldname": "pwd",
+     "fieldtype": "Password"
+    },
+    {
+     "fieldname": "att",
+     "fieldtype": "Attach"
+    },
+    {
+     "fieldname": "atti",
+     "fieldtype": "Attach Image"
+    },
+    {
+     "fieldname": "sig",
+     "fieldtype": "Signature"
+    },
+    {
+     "fieldname": "bar",
+     "fieldtype": "Barcode"
+    },
+    {
+     "fieldname": "geo",
+     "fieldtype": "Geolocation"
+    },
+    {
+     "fieldname": "js",
+     "fieldtype": "Long Text"
+    },
+    {
+     "fieldname": "lnk",
+     "fieldtype": "Link",
+     "options": "KT Simple"
+    },
+    {
+     "fieldname": "lnk_uuid",
+     "fieldtype": "Link",
+     "options": "KT UUID"
+    },
+    {
+     "fieldname": "dyn",
+     "fieldtype": "Dynamic Link",
+     "options": "lnk"
+    },
+    {
+     "fieldname": "ro",
+     "fieldtype": "Read Only"
+    },
+    {
+     "fieldname": "col",
+     "fieldtype": "Color"
+    },
+    {
+     "fieldname": "ico",
+     "fieldtype": "Icon"
+    },
+    {
+     "fieldname": "ph",
+     "fieldtype": "Phone",
+     "not_nullable": 1
+    },
+    {
+     "fieldname": "auto",
+     "fieldtype": "Autocomplete"
+    },
+    {
+     "fieldname": "sb",
+     "fieldtype": "Section Break"
+    },
+    {
+     "fieldname": "tbl",
+     "fieldtype": "Table",
+     "options": "KT Child"
+    },
+    {
+     "fieldname": "virt",
+     "fieldtype": "Data",
+     "is_virtual": 1
+    },
+    {
+     "fieldname": "d_colon",
+     "fieldtype": "Data",
+     "default": ":Company"
+    },
+    {
+     "fieldname": "n_new",
+     "fieldtype": "Data",
+     "unique": 1
+    },
+    {
+     "fieldname": "n_clash",
+     "fieldtype": "Data",
+     "unique": 1
+    }
+   ],
+   "sort_field": "modified",
+   "track_seen": 1,
+   "setup_sql": [
+    "ALTER TABLE `tabKarat Schema Probe` ADD INDEX `n_clash` (`n_clash`)",
+    "ALTER TABLE `tabKarat Schema Probe` ADD INDEX `comp_idx` (`i_def`, `i_len5`)"
+   ],
+   "result": {
+    "name": "p3_drop_meta",
+    "error": null,
+    "ddl": [
+     "ALTER TABLE `tabKarat Schema Probe` DROP INDEX `i_uniq_idx`, DROP INDEX `sel`, DROP INDEX `n_clash`",
+     "ALTER TABLE `tabKarat Schema Probe` MODIFY `d_def_tick` varchar(140) DEFAULT 'a\\`b\\'c\\\"d\\\\e', MODIFY `d_def_pct` varchar(140) DEFAULT '20%%', ADD UNIQUE INDEX IF NOT EXISTS `n_clash` (`n_clash`)"
+    ],
+    "messages": [],
+    "schema": {
+     "columns": [
+      [
+       "name",
+       1,
+       null,
+       "NO",
+       "varchar(140)",
+       "PRI",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "creation",
+       2,
+       "NULL",
+       "YES",
+       "datetime(6)",
+       "MUL",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "modified",
+       3,
+       "NULL",
+       "YES",
+       "datetime(6)",
+       "MUL",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "modified_by",
+       4,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "owner",
+       5,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "docstatus",
+       6,
+       "0",
+       "NO",
+       "tinyint(4)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "idx",
+       7,
+       "0",
+       "NO",
+       "int(11)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "_user_tags",
+       8,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_comments",
+       9,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_assign",
+       10,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_liked_by",
+       11,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_data",
+       12,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_len10",
+       13,
+       "NULL",
+       "YES",
+       "varchar(64)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_len255",
+       14,
+       "NULL",
+       "YES",
+       "varchar(100)",
+       "MUL",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_def_pct",
+       15,
+       "'20%%'",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_def_tick",
+       16,
+       "'a`b''c\"d\\\\e'",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_uniq",
+       17,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_idx",
+       18,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_nn",
+       19,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "i_int",
+       20,
+       "0",
+       "NO",
+       "bigint(20)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "i_len5",
+       21,
+       "0",
+       "NO",
+       "int(5)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "i_len15",
+       22,
+       "0",
+       "NO",
+       "bigint(20)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "i_def",
+       23,
+       "7",
+       "NO",
+       "int(11)",
+       "MUL",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "i_uniq_idx",
+       24,
+       "0",
+       "NO",
+       "int(11)",
+       "MUL",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "l_int",
+       25,
+       "NULL",
+       "YES",
+       "bigint(20)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "c_check",
+       26,
+       "0",
+       "NO",
+       "tinyint(4)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "cur",
+       27,
+       "0.000",
+       "NO",
+       "decimal(21,3)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "flt",
+       28,
+       "0.0000",
+       "NO",
+       "decimal(25,4)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "pct",
+       29,
+       "12.500000000",
+       "NO",
+       "decimal(21,9)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "dur",
+       30,
+       "NULL",
+       "YES",
+       "decimal(21,9)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "rat",
+       31,
+       "NULL",
+       "YES",
+       "decimal(3,2)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "dt",
+       32,
+       "NULL",
+       "YES",
+       "date",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "dtt",
+       33,
+       "NULL",
+       "YES",
+       "datetime(6)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "tm",
+       34,
+       "'10:30:00.000000'",
+       "YES",
+       "time(6)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "txt",
+       35,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "stxt",
+       36,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "ltxt",
+       37,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "code",
+       38,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "ted",
+       39,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "md",
+       40,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "html_ed",
+       41,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "pwd",
+       42,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "att",
+       43,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "atti",
+       44,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "sig",
+       45,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "bar",
+       46,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "geo",
+       47,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "js",
+       48,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_bin"
+      ],
+      [
+       "lnk",
+       49,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "lnk_uuid",
+       50,
+       "NULL",
+       "YES",
+       "uuid",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "dyn",
+       51,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "sel",
+       52,
+       "'A'",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "ro",
+       53,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "col",
+       54,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "ico",
+       55,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "ph",
+       56,
+       "''",
+       "NO",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "auto",
+       57,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_colon",
+       58,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_seen",
+       59,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "n_new",
+       60,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "UNI",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "n_clash",
+       61,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "UNI",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ]
+     ],
+     "statistics": [
+      [
+       "comp_idx",
+       1,
+       "i_def",
+       1,
+       "BTREE"
+      ],
+      [
+       "comp_idx",
+       2,
+       "i_len5",
+       1,
+       "BTREE"
+      ],
+      [
+       "creation",
+       1,
+       "creation",
+       1,
+       "BTREE"
+      ],
+      [
+       "d_len255_index",
+       1,
+       "d_len255",
+       1,
+       "BTREE"
+      ],
+      [
+       "i_uniq_idx_index",
+       1,
+       "i_uniq_idx",
+       1,
+       "BTREE"
+      ],
+      [
+       "modified",
+       1,
+       "modified",
+       1,
+       "BTREE"
+      ],
+      [
+       "n_clash",
+       1,
+       "n_clash",
+       0,
+       "BTREE"
+      ],
+      [
+       "n_new",
+       1,
+       "n_new",
+       0,
+       "BTREE"
+      ],
+      [
+       "PRIMARY",
+       1,
+       "name",
+       0,
+       "BTREE"
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "name": "p4_idem",
+   "doctype": "Karat Schema Probe",
+   "fields": [
+    {
+     "fieldname": "d_data",
+     "fieldtype": "Small Text"
+    },
+    {
+     "fieldname": "d_len10",
+     "fieldtype": "Data",
+     "length": 10
+    },
+    {
+     "fieldname": "d_len255",
+     "fieldtype": "Data",
+     "length": 100,
+     "search_index": 1
+    },
+    {
+     "fieldname": "d_def_pct",
+     "fieldtype": "Data",
+     "default": "20%"
+    },
+    {
+     "fieldname": "d_def_tick",
+     "fieldtype": "Data",
+     "default": "a`b'c\"d\\e"
+    },
+    {
+     "fieldname": "d_uniq",
+     "fieldtype": "Data",
+     "unique": 0
+    },
+    {
+     "fieldname": "d_idx",
+     "fieldtype": "Data",
+     "search_index": 0
+    },
+    {
+     "fieldname": "d_nn",
+     "fieldtype": "Data",
+     "not_nullable": 0
+    },
+    {
+     "fieldname": "i_int",
+     "fieldtype": "Int",
+     "length": 15
+    },
+    {
+     "fieldname": "i_len5",
+     "fieldtype": "Int",
+     "length": 5
+    },
+    {
+     "fieldname": "i_len15",
+     "fieldtype": "Int",
+     "length": 15
+    },
+    {
+     "fieldname": "i_def",
+     "fieldtype": "Int",
+     "default": "7"
+    },
+    {
+     "fieldname": "l_int",
+     "fieldtype": "Long Int"
+    },
+    {
+     "fieldname": "c_check",
+     "fieldtype": "Check",
+     "default": "0"
+    },
+    {
+     "fieldname": "cur",
+     "fieldtype": "Currency",
+     "precision": "3"
+    },
+    {
+     "fieldname": "flt",
+     "fieldtype": "Float",
+     "length": 25,
+     "precision": "4"
+    },
+    {
+     "fieldname": "pct",
+     "fieldtype": "Percent",
+     "default": "12.50"
+    },
+    {
+     "fieldname": "dur",
+     "fieldtype": "Duration"
+    },
+    {
+     "fieldname": "rat",
+     "fieldtype": "Rating"
+    },
+    {
+     "fieldname": "dt",
+     "fieldtype": "Date",
+     "default": "Today"
+    },
+    {
+     "fieldname": "dtt",
+     "fieldtype": "Datetime"
+    },
+    {
+     "fieldname": "tm",
+     "fieldtype": "Time",
+     "default": "10:30:00"
+    },
+    {
+     "fieldname": "txt",
+     "fieldtype": "Text",
+     "unique": 1
+    },
+    {
+     "fieldname": "stxt",
+     "fieldtype": "Small Text"
+    },
+    {
+     "fieldname": "ltxt",
+     "fieldtype": "Long Text"
+    },
+    {
+     "fieldname": "code",
+     "fieldtype": "Code"
+    },
+    {
+     "fieldname": "ted",
+     "fieldtype": "Text Editor"
+    },
+    {
+     "fieldname": "md",
+     "fieldtype": "Markdown Editor"
+    },
+    {
+     "fieldname": "html_ed",
+     "fieldtype": "HTML Editor"
+    },
+    {
+     "fieldname": "pwd",
+     "fieldtype": "Password"
+    },
+    {
+     "fieldname": "att",
+     "fieldtype": "Attach"
+    },
+    {
+     "fieldname": "atti",
+     "fieldtype": "Attach Image"
+    },
+    {
+     "fieldname": "sig",
+     "fieldtype": "Signature"
+    },
+    {
+     "fieldname": "bar",
+     "fieldtype": "Barcode"
+    },
+    {
+     "fieldname": "geo",
+     "fieldtype": "Geolocation"
+    },
+    {
+     "fieldname": "js",
+     "fieldtype": "Long Text"
+    },
+    {
+     "fieldname": "lnk",
+     "fieldtype": "Link",
+     "options": "KT Simple"
+    },
+    {
+     "fieldname": "lnk_uuid",
+     "fieldtype": "Link",
+     "options": "KT UUID"
+    },
+    {
+     "fieldname": "dyn",
+     "fieldtype": "Dynamic Link",
+     "options": "lnk"
+    },
+    {
+     "fieldname": "ro",
+     "fieldtype": "Read Only"
+    },
+    {
+     "fieldname": "col",
+     "fieldtype": "Color"
+    },
+    {
+     "fieldname": "ico",
+     "fieldtype": "Icon"
+    },
+    {
+     "fieldname": "ph",
+     "fieldtype": "Phone",
+     "not_nullable": 1
+    },
+    {
+     "fieldname": "auto",
+     "fieldtype": "Autocomplete"
+    },
+    {
+     "fieldname": "sb",
+     "fieldtype": "Section Break"
+    },
+    {
+     "fieldname": "tbl",
+     "fieldtype": "Table",
+     "options": "KT Child"
+    },
+    {
+     "fieldname": "virt",
+     "fieldtype": "Data",
+     "is_virtual": 1
+    },
+    {
+     "fieldname": "d_colon",
+     "fieldtype": "Data",
+     "default": ":Company"
+    },
+    {
+     "fieldname": "n_new",
+     "fieldtype": "Data",
+     "unique": 1
+    },
+    {
+     "fieldname": "n_clash",
+     "fieldtype": "Data",
+     "unique": 1
+    }
+   ],
+   "sort_field": "modified",
+   "track_seen": 1,
+   "result": {
+    "name": "p4_idem",
+    "error": null,
+    "ddl": [
+     "ALTER TABLE `tabKarat Schema Probe` MODIFY `d_def_pct` varchar(140) DEFAULT '20%%', MODIFY `d_def_tick` varchar(140) DEFAULT 'a\\`b\\'c\\\"d\\\\e'"
+    ],
+    "messages": [],
+    "schema": {
+     "columns": [
+      [
+       "name",
+       1,
+       null,
+       "NO",
+       "varchar(140)",
+       "PRI",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "creation",
+       2,
+       "NULL",
+       "YES",
+       "datetime(6)",
+       "MUL",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "modified",
+       3,
+       "NULL",
+       "YES",
+       "datetime(6)",
+       "MUL",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "modified_by",
+       4,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "owner",
+       5,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "docstatus",
+       6,
+       "0",
+       "NO",
+       "tinyint(4)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "idx",
+       7,
+       "0",
+       "NO",
+       "int(11)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "_user_tags",
+       8,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_comments",
+       9,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_assign",
+       10,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_liked_by",
+       11,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_data",
+       12,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_len10",
+       13,
+       "NULL",
+       "YES",
+       "varchar(64)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_len255",
+       14,
+       "NULL",
+       "YES",
+       "varchar(100)",
+       "MUL",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_def_pct",
+       15,
+       "'20%%'",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_def_tick",
+       16,
+       "'a`b''c\"d\\\\e'",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_uniq",
+       17,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_idx",
+       18,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_nn",
+       19,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "i_int",
+       20,
+       "0",
+       "NO",
+       "bigint(20)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "i_len5",
+       21,
+       "0",
+       "NO",
+       "int(5)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "i_len15",
+       22,
+       "0",
+       "NO",
+       "bigint(20)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "i_def",
+       23,
+       "7",
+       "NO",
+       "int(11)",
+       "MUL",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "i_uniq_idx",
+       24,
+       "0",
+       "NO",
+       "int(11)",
+       "MUL",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "l_int",
+       25,
+       "NULL",
+       "YES",
+       "bigint(20)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "c_check",
+       26,
+       "0",
+       "NO",
+       "tinyint(4)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "cur",
+       27,
+       "0.000",
+       "NO",
+       "decimal(21,3)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "flt",
+       28,
+       "0.0000",
+       "NO",
+       "decimal(25,4)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "pct",
+       29,
+       "12.500000000",
+       "NO",
+       "decimal(21,9)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "dur",
+       30,
+       "NULL",
+       "YES",
+       "decimal(21,9)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "rat",
+       31,
+       "NULL",
+       "YES",
+       "decimal(3,2)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "dt",
+       32,
+       "NULL",
+       "YES",
+       "date",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "dtt",
+       33,
+       "NULL",
+       "YES",
+       "datetime(6)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "tm",
+       34,
+       "'10:30:00.000000'",
+       "YES",
+       "time(6)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "txt",
+       35,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "stxt",
+       36,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "ltxt",
+       37,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "code",
+       38,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "ted",
+       39,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "md",
+       40,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "html_ed",
+       41,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "pwd",
+       42,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "att",
+       43,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "atti",
+       44,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "sig",
+       45,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "bar",
+       46,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "geo",
+       47,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "js",
+       48,
+       "NULL",
+       "YES",
+       "longtext",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_bin"
+      ],
+      [
+       "lnk",
+       49,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "lnk_uuid",
+       50,
+       "NULL",
+       "YES",
+       "uuid",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "dyn",
+       51,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "sel",
+       52,
+       "'A'",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "ro",
+       53,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "col",
+       54,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "ico",
+       55,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "ph",
+       56,
+       "''",
+       "NO",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "auto",
+       57,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "d_colon",
+       58,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_seen",
+       59,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "n_new",
+       60,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "UNI",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "n_clash",
+       61,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "UNI",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ]
+     ],
+     "statistics": [
+      [
+       "comp_idx",
+       1,
+       "i_def",
+       1,
+       "BTREE"
+      ],
+      [
+       "comp_idx",
+       2,
+       "i_len5",
+       1,
+       "BTREE"
+      ],
+      [
+       "creation",
+       1,
+       "creation",
+       1,
+       "BTREE"
+      ],
+      [
+       "d_len255_index",
+       1,
+       "d_len255",
+       1,
+       "BTREE"
+      ],
+      [
+       "i_uniq_idx_index",
+       1,
+       "i_uniq_idx",
+       1,
+       "BTREE"
+      ],
+      [
+       "modified",
+       1,
+       "modified",
+       1,
+       "BTREE"
+      ],
+      [
+       "n_clash",
+       1,
+       "n_clash",
+       0,
+       "BTREE"
+      ],
+      [
+       "n_new",
+       1,
+       "n_new",
+       0,
+       "BTREE"
+      ],
+      [
+       "PRIMARY",
+       1,
+       "name",
+       0,
+       "BTREE"
+      ]
+     ]
+    }
+   }
+  }
+ ],
+ "err_phases": [
+  {
+   "name": "e0_base",
+   "doctype": "Karat Schema Probe Err",
+   "fields": [
+    {
+     "fieldname": "e_data",
+     "fieldtype": "Data"
+    },
+    {
+     "fieldname": "e_text",
+     "fieldtype": "Data"
+    },
+    {
+     "fieldname": "e_short",
+     "fieldtype": "Data",
+     "length": 200
+    },
+    {
+     "fieldname": "e_dup",
+     "fieldtype": "Data"
+    }
+   ],
+   "setup_sql": [],
+   "result": {
+    "name": "e0_base",
+    "error": null,
+    "ddl": [
+     "ALTER TABLE `tabKarat Schema Probe Err` ADD COLUMN `e_data` varchar(140), ADD COLUMN `e_text` varchar(140), ADD COLUMN `e_short` varchar(200), ADD COLUMN `e_dup` varchar(140)"
+    ],
+    "messages": [],
+    "schema": {
+     "columns": [
+      [
+       "name",
+       1,
+       null,
+       "NO",
+       "varchar(140)",
+       "PRI",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "creation",
+       2,
+       "NULL",
+       "YES",
+       "datetime(6)",
+       "MUL",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "modified",
+       3,
+       "NULL",
+       "YES",
+       "datetime(6)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "modified_by",
+       4,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "owner",
+       5,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "docstatus",
+       6,
+       "0",
+       "NO",
+       "tinyint(4)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "idx",
+       7,
+       "0",
+       "NO",
+       "int(11)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "_user_tags",
+       8,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_comments",
+       9,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_assign",
+       10,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_liked_by",
+       11,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_data",
+       12,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_text",
+       13,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_short",
+       14,
+       "NULL",
+       "YES",
+       "varchar(200)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_dup",
+       15,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ]
+     ],
+     "statistics": [
+      [
+       "creation",
+       1,
+       "creation",
+       1,
+       "BTREE"
+      ],
+      [
+       "PRIMARY",
+       1,
+       "name",
+       0,
+       "BTREE"
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "name": "e1_dup_unique",
+   "doctype": "Karat Schema Probe Err",
+   "fields": [
+    {
+     "fieldname": "e_data",
+     "fieldtype": "Data"
+    },
+    {
+     "fieldname": "e_text",
+     "fieldtype": "Data"
+    },
+    {
+     "fieldname": "e_short",
+     "fieldtype": "Data",
+     "length": 200
+    },
+    {
+     "fieldname": "e_dup",
+     "fieldtype": "Data",
+     "unique": 1
+    }
+   ],
+   "setup_sql": [
+    "insert into `tabKarat Schema Probe Err` (name, e_dup, e_text, e_short) values ('r1', 'same', 'abc', 'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy'), ('r2', 'same', '12', 'x')"
+   ],
+   "result": {
+    "name": "e1_dup_unique",
+    "error": {
+     "exc": "ValidationError",
+     "message": "e_dup field cannot be set as unique in tabKarat Schema Probe Err, as there are non-unique existing values"
+    },
+    "ddl": [
+     "ALTER TABLE `tabKarat Schema Probe Err` ADD UNIQUE INDEX IF NOT EXISTS `e_dup` (`e_dup`)"
+    ],
+    "messages": [
+     {
+      "message": "e_dup field cannot be set as unique in tabKarat Schema Probe Err, as there are non-unique existing values",
+      "as_table": false,
+      "title": "Message",
+      "indicator": "red",
+      "raise_exception": 1,
+      "__frappe_exc_id": "85b895cd2fc0d6eb72921224d2d4ebb7b3ad909d0aa597eca24c89d5"
+     }
+    ],
+    "schema": {
+     "columns": [
+      [
+       "name",
+       1,
+       null,
+       "NO",
+       "varchar(140)",
+       "PRI",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "creation",
+       2,
+       "NULL",
+       "YES",
+       "datetime(6)",
+       "MUL",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "modified",
+       3,
+       "NULL",
+       "YES",
+       "datetime(6)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "modified_by",
+       4,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "owner",
+       5,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "docstatus",
+       6,
+       "0",
+       "NO",
+       "tinyint(4)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "idx",
+       7,
+       "0",
+       "NO",
+       "int(11)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "_user_tags",
+       8,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_comments",
+       9,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_assign",
+       10,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_liked_by",
+       11,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_data",
+       12,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_text",
+       13,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_short",
+       14,
+       "NULL",
+       "YES",
+       "varchar(200)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_dup",
+       15,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ]
+     ],
+     "statistics": [
+      [
+       "creation",
+       1,
+       "creation",
+       1,
+       "BTREE"
+      ],
+      [
+       "PRIMARY",
+       1,
+       "name",
+       0,
+       "BTREE"
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "name": "e2_truncate",
+   "doctype": "Karat Schema Probe Err",
+   "fields": [
+    {
+     "fieldname": "e_data",
+     "fieldtype": "Data"
+    },
+    {
+     "fieldname": "e_text",
+     "fieldtype": "Int"
+    },
+    {
+     "fieldname": "e_short",
+     "fieldtype": "Data",
+     "length": 200
+    },
+    {
+     "fieldname": "e_dup",
+     "fieldtype": "Data"
+    }
+   ],
+   "setup_sql": [],
+   "result": {
+    "name": "e2_truncate",
+    "error": {
+     "exc": "ValidationError",
+     "message": "Cannot change field type in Karat Schema Probe Err: some existing values cannot be converted to the new type"
+    },
+    "ddl": [
+     "ALTER TABLE `tabKarat Schema Probe Err` MODIFY `e_text` int(11) NOT NULL DEFAULT 0"
+    ],
+    "messages": [
+     {
+      "message": "Cannot change field type in Karat Schema Probe Err: some existing values cannot be converted to the new type",
+      "as_table": false,
+      "title": "Incompatible Values",
+      "indicator": "red",
+      "raise_exception": 1,
+      "__frappe_exc_id": "ea8996c5c96de79d40977360474f13068f5dac6a1f61d6babb3f3df6"
+     }
+    ],
+    "schema": {
+     "columns": [
+      [
+       "name",
+       1,
+       null,
+       "NO",
+       "varchar(140)",
+       "PRI",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "creation",
+       2,
+       "NULL",
+       "YES",
+       "datetime(6)",
+       "MUL",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "modified",
+       3,
+       "NULL",
+       "YES",
+       "datetime(6)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "modified_by",
+       4,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "owner",
+       5,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "docstatus",
+       6,
+       "0",
+       "NO",
+       "tinyint(4)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "idx",
+       7,
+       "0",
+       "NO",
+       "int(11)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "_user_tags",
+       8,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_comments",
+       9,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_assign",
+       10,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_liked_by",
+       11,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_data",
+       12,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_text",
+       13,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_short",
+       14,
+       "NULL",
+       "YES",
+       "varchar(200)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_dup",
+       15,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ]
+     ],
+     "statistics": [
+      [
+       "creation",
+       1,
+       "creation",
+       1,
+       "BTREE"
+      ],
+      [
+       "PRIMARY",
+       1,
+       "name",
+       0,
+       "BTREE"
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "name": "e3_shrink_revert",
+   "doctype": "Karat Schema Probe Err",
+   "fields": [
+    {
+     "fieldname": "e_data",
+     "fieldtype": "Data"
+    },
+    {
+     "fieldname": "e_text",
+     "fieldtype": "Data"
+    },
+    {
+     "fieldname": "e_short",
+     "fieldtype": "Data",
+     "length": 100
+    },
+    {
+     "fieldname": "e_dup",
+     "fieldtype": "Data"
+    }
+   ],
+   "setup_sql": [],
+   "result": {
+    "name": "e3_shrink_revert",
+    "error": null,
+    "ddl": [],
+    "messages": [
+     {
+      "message": "Reverting length to 200 for 'e_short' in 'Karat Schema Probe Err'. Setting the length as 100 will cause truncation of data.",
+      "as_table": false,
+      "title": "Message"
+     }
+    ],
+    "schema": {
+     "columns": [
+      [
+       "name",
+       1,
+       null,
+       "NO",
+       "varchar(140)",
+       "PRI",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "creation",
+       2,
+       "NULL",
+       "YES",
+       "datetime(6)",
+       "MUL",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "modified",
+       3,
+       "NULL",
+       "YES",
+       "datetime(6)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "modified_by",
+       4,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "owner",
+       5,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "docstatus",
+       6,
+       "0",
+       "NO",
+       "tinyint(4)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "idx",
+       7,
+       "0",
+       "NO",
+       "int(11)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "_user_tags",
+       8,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_comments",
+       9,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_assign",
+       10,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_liked_by",
+       11,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_data",
+       12,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_text",
+       13,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_short",
+       14,
+       "NULL",
+       "YES",
+       "varchar(200)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_dup",
+       15,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ]
+     ],
+     "statistics": [
+      [
+       "creation",
+       1,
+       "creation",
+       1,
+       "BTREE"
+      ],
+      [
+       "PRIMARY",
+       1,
+       "name",
+       0,
+       "BTREE"
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "name": "e4_name_too_long",
+   "doctype": "Karat Schema Probe Err",
+   "fields": [
+    {
+     "fieldname": "e_data",
+     "fieldtype": "Data"
+    },
+    {
+     "fieldname": "e_text",
+     "fieldtype": "Data"
+    },
+    {
+     "fieldname": "e_short",
+     "fieldtype": "Data",
+     "length": 200
+    },
+    {
+     "fieldname": "e_dup",
+     "fieldtype": "Data"
+    },
+    {
+     "fieldname": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+     "fieldtype": "Data"
+    }
+   ],
+   "setup_sql": [],
+   "result": {
+    "name": "e4_name_too_long",
+    "error": {
+     "exc": "ValidationError",
+     "message": "Fieldname is limited to 64 characters (<strong>ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff</strong>)"
+    },
+    "ddl": [],
+    "messages": [
+     {
+      "message": "Fieldname is limited to 64 characters (<strong>ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff</strong>)",
+      "as_table": false,
+      "title": "Message",
+      "indicator": "red",
+      "raise_exception": 1,
+      "__frappe_exc_id": "141215cdee722bfaa53d70a99396545a37814218b9df809994efd8c1"
+     }
+    ],
+    "schema": {
+     "columns": [
+      [
+       "name",
+       1,
+       null,
+       "NO",
+       "varchar(140)",
+       "PRI",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "creation",
+       2,
+       "NULL",
+       "YES",
+       "datetime(6)",
+       "MUL",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "modified",
+       3,
+       "NULL",
+       "YES",
+       "datetime(6)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "modified_by",
+       4,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "owner",
+       5,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "docstatus",
+       6,
+       "0",
+       "NO",
+       "tinyint(4)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "idx",
+       7,
+       "0",
+       "NO",
+       "int(11)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "_user_tags",
+       8,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_comments",
+       9,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_assign",
+       10,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_liked_by",
+       11,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_data",
+       12,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_text",
+       13,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_short",
+       14,
+       "NULL",
+       "YES",
+       "varchar(200)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_dup",
+       15,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ]
+     ],
+     "statistics": [
+      [
+       "creation",
+       1,
+       "creation",
+       1,
+       "BTREE"
+      ],
+      [
+       "PRIMARY",
+       1,
+       "name",
+       0,
+       "BTREE"
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "name": "e5_varchar_length",
+   "doctype": "Karat Schema Probe Err",
+   "fields": [
+    {
+     "fieldname": "e_data",
+     "fieldtype": "Data"
+    },
+    {
+     "fieldname": "e_text",
+     "fieldtype": "Data"
+    },
+    {
+     "fieldname": "e_short",
+     "fieldtype": "Data",
+     "length": 200
+    },
+    {
+     "fieldname": "e_dup",
+     "fieldtype": "Data"
+    },
+    {
+     "fieldname": "e_long",
+     "fieldtype": "Data",
+     "length": 1001
+    }
+   ],
+   "setup_sql": [],
+   "result": {
+    "name": "e5_varchar_length",
+    "error": {
+     "exc": "ValidationError",
+     "message": "Length of e_long should be between 1 and 1000"
+    },
+    "ddl": [],
+    "messages": [
+     {
+      "message": "Length of e_long should be between 1 and 1000",
+      "as_table": false,
+      "title": "Message",
+      "indicator": "red",
+      "raise_exception": 1,
+      "__frappe_exc_id": "ce2f2e2b39def902c181c96ecbff08ce8deb20c4534ae353f4430740"
+     }
+    ],
+    "schema": {
+     "columns": [
+      [
+       "name",
+       1,
+       null,
+       "NO",
+       "varchar(140)",
+       "PRI",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "creation",
+       2,
+       "NULL",
+       "YES",
+       "datetime(6)",
+       "MUL",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "modified",
+       3,
+       "NULL",
+       "YES",
+       "datetime(6)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "modified_by",
+       4,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "owner",
+       5,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "docstatus",
+       6,
+       "0",
+       "NO",
+       "tinyint(4)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "idx",
+       7,
+       "0",
+       "NO",
+       "int(11)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "_user_tags",
+       8,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_comments",
+       9,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_assign",
+       10,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_liked_by",
+       11,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_data",
+       12,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_text",
+       13,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_short",
+       14,
+       "NULL",
+       "YES",
+       "varchar(200)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_dup",
+       15,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ]
+     ],
+     "statistics": [
+      [
+       "creation",
+       1,
+       "creation",
+       1,
+       "BTREE"
+      ],
+      [
+       "PRIMARY",
+       1,
+       "name",
+       0,
+       "BTREE"
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "name": "e6_column_name",
+   "doctype": "Karat Schema Probe Err",
+   "fields": [
+    {
+     "fieldname": "e_data",
+     "fieldtype": "Data"
+    },
+    {
+     "fieldname": "e_text",
+     "fieldtype": "Data"
+    },
+    {
+     "fieldname": "e_short",
+     "fieldtype": "Data",
+     "length": 200
+    },
+    {
+     "fieldname": "e_dup",
+     "fieldtype": "Data"
+    },
+    {
+     "fieldname": "bad-name",
+     "fieldtype": "Data"
+    }
+   ],
+   "setup_sql": [],
+   "result": {
+    "name": "e6_column_name",
+    "error": {
+     "exc": "InvalidColumnName",
+     "message": "Fieldname <strong>bad-name</strong> cannot have special characters like \"-\""
+    },
+    "ddl": [],
+    "messages": [
+     {
+      "message": "Fieldname <strong>bad-name</strong> cannot have special characters like \"-\"",
+      "as_table": false,
+      "title": "Message",
+      "indicator": "red",
+      "raise_exception": 1,
+      "__frappe_exc_id": "ce0b062a23d1b5eee05489032d2c6b04a7f2cecb5e383b44b755b113"
+     }
+    ],
+    "schema": {
+     "columns": [
+      [
+       "name",
+       1,
+       null,
+       "NO",
+       "varchar(140)",
+       "PRI",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "creation",
+       2,
+       "NULL",
+       "YES",
+       "datetime(6)",
+       "MUL",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "modified",
+       3,
+       "NULL",
+       "YES",
+       "datetime(6)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "modified_by",
+       4,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "owner",
+       5,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "docstatus",
+       6,
+       "0",
+       "NO",
+       "tinyint(4)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "idx",
+       7,
+       "0",
+       "NO",
+       "int(11)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "_user_tags",
+       8,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_comments",
+       9,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_assign",
+       10,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_liked_by",
+       11,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_data",
+       12,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_text",
+       13,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_short",
+       14,
+       "NULL",
+       "YES",
+       "varchar(200)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_dup",
+       15,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ]
+     ],
+     "statistics": [
+      [
+       "creation",
+       1,
+       "creation",
+       1,
+       "BTREE"
+      ],
+      [
+       "PRIMARY",
+       1,
+       "name",
+       0,
+       "BTREE"
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "name": "e7_int_unique_dup",
+   "doctype": "Karat Schema Probe Err",
+   "fields": [
+    {
+     "fieldname": "e_data",
+     "fieldtype": "Data"
+    },
+    {
+     "fieldname": "e_text",
+     "fieldtype": "Data"
+    },
+    {
+     "fieldname": "e_short",
+     "fieldtype": "Data",
+     "length": 200
+    },
+    {
+     "fieldname": "e_dup",
+     "fieldtype": "Data"
+    },
+    {
+     "fieldname": "e_intu",
+     "fieldtype": "Int",
+     "unique": 1
+    }
+   ],
+   "setup_sql": [],
+   "result": {
+    "name": "e7_int_unique_dup",
+    "error": {
+     "exc": "ValidationError",
+     "message": "e_intu field cannot be set as unique in tabKarat Schema Probe Err, as there are non-unique existing values"
+    },
+    "ddl": [
+     "ALTER TABLE `tabKarat Schema Probe Err` ADD COLUMN `e_intu` int(11) NOT NULL DEFAULT 0 UNIQUE"
+    ],
+    "messages": [
+     {
+      "message": "e_intu field cannot be set as unique in tabKarat Schema Probe Err, as there are non-unique existing values",
+      "as_table": false,
+      "title": "Message",
+      "indicator": "red",
+      "raise_exception": 1,
+      "__frappe_exc_id": "0089d132f84bc4ec864a2a132c30962f89a0986cd8f1a9437f7c9e8e"
+     }
+    ],
+    "schema": {
+     "columns": [
+      [
+       "name",
+       1,
+       null,
+       "NO",
+       "varchar(140)",
+       "PRI",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "creation",
+       2,
+       "NULL",
+       "YES",
+       "datetime(6)",
+       "MUL",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "modified",
+       3,
+       "NULL",
+       "YES",
+       "datetime(6)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "modified_by",
+       4,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "owner",
+       5,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "docstatus",
+       6,
+       "0",
+       "NO",
+       "tinyint(4)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "idx",
+       7,
+       "0",
+       "NO",
+       "int(11)",
+       "",
+       "",
+       "NEVER",
+       null
+      ],
+      [
+       "_user_tags",
+       8,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_comments",
+       9,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_assign",
+       10,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "_liked_by",
+       11,
+       "NULL",
+       "YES",
+       "text",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_data",
+       12,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_text",
+       13,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_short",
+       14,
+       "NULL",
+       "YES",
+       "varchar(200)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ],
+      [
+       "e_dup",
+       15,
+       "NULL",
+       "YES",
+       "varchar(140)",
+       "",
+       "",
+       "NEVER",
+       "utf8mb4_unicode_ci"
+      ]
+     ],
+     "statistics": [
+      [
+       "creation",
+       1,
+       "creation",
+       1,
+       "BTREE"
+      ],
+      [
+       "PRIMARY",
+       1,
+       "name",
+       0,
+       "BTREE"
+      ]
+     ]
+    }
+   }
+  }
+ ]
+}
