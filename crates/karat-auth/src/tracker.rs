@@ -439,6 +439,68 @@ mod tests {
         assert_eq!(err.exc, ExcType::SecurityException);
     }
 
+    /// Redis Karat nyata (`KARAT_TEST_REDIS`): dua `Site` dengan koneksi Redis terpisah (padanan dua proses Karat)
+    /// berbagi hash `login_failed_*` per prefix DB; kegagalan berselang-seling mengunci di keduanya, sukses di satu
+    /// proses membuka di proses lain. Prefix acak per uji, dihapus sesudahnya.
+    #[tokio::test]
+    async fn redis_nyata_dua_site_berbagi_tracker() {
+        let Some(url) = std::env::var("KARAT_TEST_REDIS")
+            .ok()
+            .filter(|u| !u.is_empty())
+        else {
+            eprintln!("KARAT_TEST_REDIS tidak diset, uji Redis dilewati");
+            return;
+        };
+        let db = format!("karat_test_tracker_{}", std::process::id());
+        let mk = || {
+            let backend: Arc<dyn karat_core::cache::CacheBackend> =
+                Arc::new(karat_db::cache::RedisBackend::new(&url));
+            let opts = sqlx::mysql::MySqlConnectOptions::new()
+                .host("127.0.0.1")
+                .port(1);
+            let pool = sqlx::mysql::MySqlPoolOptions::new().connect_lazy_with(opts);
+            Arc::new(karat_core::Site::new(
+                "test.localhost",
+                karat_core::SiteConfig::default(),
+                pool,
+                karat_core::cache::SiteCache::new(backend, &db),
+                Arc::default(),
+            ))
+        };
+        let (sa, sb) = (mk(), mk());
+        sa.cache.delete_pattern("*").await.unwrap();
+        let clock = Arc::new(FixedClock::new(datetime!(2026-12-14 00:00 UTC)));
+        let settings = [
+            ("allow_consecutive_login_attempts", 10),
+            ("allow_login_after_fail", 60),
+        ];
+        let mut a = ctx_with(&settings, clock.clone(), Some(sa.clone()));
+        let mut b = ctx_with(&settings, clock.clone(), Some(sb));
+        for i in 0..11 {
+            let c = if i % 2 == 0 { &mut a } else { &mut b };
+            let t = get_login_attempt_tracker(c, Some("u@example.com"), true)
+                .await
+                .unwrap();
+            t.add_failure_attempt(c).await.unwrap();
+        }
+        for c in [&mut a, &mut b] {
+            let err = get_login_attempt_tracker(c, Some("u@example.com"), true)
+                .await
+                .err()
+                .map(|e| e.exc);
+            assert_eq!(err, Some(ExcType::SecurityException));
+        }
+        let t = LoginAttemptTracker::new(Some("u@example.com"), 10, 60);
+        assert_eq!(t.state(&b).await.unwrap().count, Some(11));
+        t.add_success_attempt(&mut a).await.unwrap();
+        assert!(
+            get_login_attempt_tracker(&mut b, Some("u@example.com"), true)
+                .await
+                .is_ok()
+        );
+        sa.cache.delete_pattern("*").await.unwrap();
+    }
+
     /// Dua `Ctx` (dua "proses") yang berbagi backend cache: kegagalan dari keduanya dihitung bersama, dan kunci yang
     /// dicapai di satu `Ctx` menolak login di `Ctx` lain (uji dua proses nyata: `tests/auth_db.rs`).
     #[tokio::test]

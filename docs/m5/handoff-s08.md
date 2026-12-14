@@ -16,17 +16,55 @@ S8 mengerjakan auth II M5 ([plan.md](plan.md) bagian 3.2 S8, M5-D1 e, M5-D14, U5
 | Tracker login `karat-auth/src/tracker.rs` (`get_login_attempt_tracker`, `add_failure_attempt`, `add_success_attempt`, `is_user_allowed`, `delete_login_failed_cache`), urutan `login.rs:authenticate` persis auth.md 2.6, uji `FixedClock`; baris S-AUTH-03 dihapus | selesai | `225712f` |
 | Perintah cache mentah (`set_nx_ex`, `incrby`, `ttl`, `expire`) di `karat_core::cache` dan backend Redis (baris owners `backend.rs` lewat ORCH `7c097a4`) | selesai | `5e3f6b8` |
 | Dekorator `rate_limit` (`karat-http/src/rate_limit.rs`, `call_bind` dipecah `prepare_call`/`finish_call`, `pipeline.rs:call_whitelisted`), `send_login_link` (S-AUTH-15 dipecah) | selesai | `93ee19c` |
-| `conf.rate_limit` (`karat-http/src/rate_limiter.rs`: `from_conf`, `load`, `apply`, `headers`, `update`, `respond`; `pipeline.rs:before_request`, `respond`, `html_error_page` 429; `response.rs:process_response`), S-HTTP-13 dipecah; ADR 0003 menandai S-AUTH-03 dihapus (owners lewat ORCH) | selesai | (commit ini) |
+| `conf.rate_limit` (`karat-http/src/rate_limiter.rs`: `from_conf`, `load`, `apply`, `headers`, `update`, `respond`; `pipeline.rs:before_request`, `respond`, `html_error_page` 429; `response.rs:process_response`), S-HTTP-13 dipecah | selesai | `6a08b98` |
+| ADR 0003 menandai S-AUTH-03 "baris dihapus" (aturan 7 `stub_registry`; `KARAT_STUB_GATE=M4` merah antara `225712f` dan perbaikan ini), baris owners lewat ORCH `68b78a5` | selesai | `ab5659d` |
+| Uji tracker dua `Site` berbagi Redis Karat nyata (`KARAT_TEST_REDIS`), uji manual dua proses Karat 19308/19408, isi handoff (antarmuka, cara uji, registri, notice, upstream map, lingkungan) | selesai | (commit ini) |
 | Password field: `ignore_save_passwords` (`validate.rs:save_passwords_doc`), `crypto::get_decrypted_password_strict` (`raise_exception=True`), `karat_doc::password::get_password`, `frappe.client.get_password`, `karat_auth::password::update_password`; skenario `read/auth/get_password` (shared): self-check oracle hidup 15/15, oracle vs Karat 15/15 (baris `pub mod perm_log;` milik S7 yang ikut terbawa di `1051386` dibuang `24f4dce`, lihat Lingkungan) | selesai | `1051386` |
 | Skenario `write/auth/login_lockout`, `write/auth/send_login_link_rate` (`reset`): `--check` lulus, self-check Karat vs Karat lulus (19/19 dan 10/10 termasuk dbdiff); self-check OE belum (slot `res-lock.sh` ditolak: swap > 6 GiB), lihat bagian 3 | sebagian (OE) | `37b811b` |
 
 ## 1. Antarmuka nyata
 
-Diisi bertahap.
+Semua signature [interfaces.md](interfaces.md) bagian 3 dan 6 milik S8 ada persis; tambahan di bawah hanya penambahan
+(tidak ada signature kontrak yang berubah).
+
+| Antarmuka | Path:fungsi | Catatan untuk pemakai |
+| --- | --- | --- |
+| `LoginAttemptTracker::{new(key: Option<&str>, max_failed, lock_interval_secs), for_user_and_ip(ctx, user) -> Vec<_>, is_user_allowed(&self, ctx), add_failure_attempt(&self, ctx), add_success_attempt(&self, ctx), state(&self, ctx) -> AttemptState, key(), max_failed(), lock_interval_secs()}` | `crates/karat-auth/src/tracker.rs` | `for_user_and_ip` = kontrak (tracker IP lalu user, keduanya melempar bila terkunci) |
+| `get_login_attempt_tracker(ctx, key: Option<&str>, raise_locked_exception: bool) -> FrappeResult<LoginAttemptTracker>` | `crates/karat-auth/src/tracker.rs` | tambahan; `auth.py:get_login_attempt_tracker`, dipakai `login.rs:authenticate` (S17/S20 `twofactor`/`impersonate` bila perlu) |
+| `delete_login_failed_cache(ctx: &Ctx, user) -> FrappeResult<()>` | `crates/karat-auth/src/tracker.rs` | tambahan; **S18**: `verify_password` dan `update_password` cabang `old_password` memanggilnya sesudah `user::check_password` benar (padanan `check_password(..., delete_tracker_cache=True)`; `user.rs:check_password` tidak diubah karena tanpa pemilik dan pemanggil M4-nya `delete_tracker_cache=False`) |
+| `CacheBackend::{set_nx_ex, incrby, ttl, expire}`, `SiteCache::{raw_set_nx_ex, raw_incrby, raw_ttl, raw_expire, raw_get}` | `crates/karat-core/src/cache.rs`, `crates/karat-db/src/cache/backend.rs` | galat (termasuk Redis mati) diteruskan, tidak fail-open |
+| `MethodSpec::{prepare_call(args, kwargs) -> PreparedCall, finish_call(PreparedCall) -> Args}`, `registry::PreparedCall` | `crates/karat-http/src/registry.rs` | `call_bind` = keduanya berturut-turut (perilaku lama sama) |
+| `rate_limit::check(ctx, spec, rl: &RateLimit) -> FrappeResult<()>` (kontrak), `rate_limit::bind_checked(ctx, spec) -> FrappeResult<Args>`, `RATE_LIMIT_MESSAGE` | `crates/karat-http/src/rate_limit.rs` | `pipeline.rs:call_whitelisted` memakai `bind_checked`. **S18**: cukup `MethodSpec::new(...).rate_limit(RateLimit { .. })`: `reset_password` `limit: Limit::Dynamic(get_password_reset_limit), seconds: 3600`; `clear_session` `limit: Limit::Fixed(10), seconds: 3600, methods: Some(&["POST"])` (upstream `methods="POST"` string: `in` substring, setara untuk metode HTTP nyata); `set_first_password` `Fixed(5), 60`. Batas: `frappe.call` di dalam proses (`api::Dispatcher`) tidak memeriksa rate limit (tidak ada pemakai M5) |
+| `RateLimiter::{from_conf(conf: &Json, now: OffsetDateTime) -> FrappeResult<Option<_>>, load(&mut self, &SiteCache), apply(&mut self), headers(&self, now) -> Vec<(HeaderName, HeaderValue)>, update(&self, &SiteCache, now), respond(&self) -> Option<Response>, rejected(), key()}` | `crates/karat-http/src/rate_limiter.rs` | kontrak `from_conf`/`apply`/`update`/`headers`; `load` (GET Redis di `__init__`) dan `respond` tambahan |
+| `crypto::get_decrypted_password_strict(ctx, doctype, name: &Value, fieldname) -> FrappeResult<String>` | `crates/karat-auth/src/crypto.rs` | `raise_exception=True`; versi lama `get_decrypted_password` (`raise_exception=False`) tidak berubah perilakunya (query dan dekripsi dipindah ke helper bersama) |
+| `karat_doc::password::{get_password(ctx, doc, fieldname, raise_exception) -> FrappeResult<Option<String>>, is_dummy_password(&str)}` | `crates/karat-doc/src/password.rs` | kontrak |
+| `karat_auth::password::update_password(ctx, user, pwd, logout_all_sessions)` | `crates/karat-auth/src/password.rs` | kontrak; `clear_sessions(user, keep_current=true, force=true)` meng-commit per sesi (seperti upstream `delete_session`) |
+| `DocFlags::ignore_save_passwords` ditegakkan | `crates/karat-doc/src/validate.rs:save_passwords_doc` | **S17**: `User.__setup__` (`DocController::init`, S7) mengisi `IgnoreSavePasswords::Fields(vec!["new_password".into()])`; baris child tidak pernah dilewati |
+| `frappe.client.get_password` (method) | `crates/karat-desk/src/client.rs:get_password` | `only_for System Manager`, `rest::get_lazy_doc`, `get_password(.., true)` |
+| `frappe.www.login.send_login_link` dengan `@rate_limit` | `crates/karat-auth/src/login.rs:send_login_link`, `get_login_with_email_link_ratelimit` | `email` kini `Param::required` |
 
 ## 2. Cara uji
 
-Diisi bertahap.
+- Unit (tanpa DB): `cargo test -p karat-auth --lib tracker login`, `cargo test -p karat-http --lib rate_limit
+  rate_limiter pipeline::tests::before_request registry`, `cargo test -p karat-core --lib cache::tests`,
+  `cargo test -p karat-doc --lib password`.
+- Redis Karat nyata: `KARAT_TEST_REDIS=redis://127.0.0.1:6320 cargo test -p karat-auth --lib
+  tracker::tests::redis_nyata_dua_site_berbagi_tracker` dan `-p karat-http --lib
+  rate_limit::tests::redis_nyata_dua_ctx_berbagi_counter` (prefix `karat_test_tracker_<pid>`/`karat_test_rl_<pid>`,
+  dihapus sesudahnya).
+- DB pribadi (`KARAT_DB=karat_m5s08 KARAT_SITES_DIR=var/sites-karat_m5s08 scripts/karat-env.sh`):
+  `KARAT_TEST_SITES=$PWD/var/sites-karat_m5s08 cargo test -p karat-doc --lib password` (get_password, InvalidToken,
+  `ignore_save_passwords`) dan `-p karat-auth --lib password` (`update_password`); semuanya di-rollback.
+- Dua proses (14 Des 2026, manual, binary salinan scratch): Karat A 127.0.0.1:19308 dan B 127.0.0.1:19408 atas DB
+  `karat_m5s08` dan Redis Karat yang sama; 11 login gagal `user_perm2` berselang-seling A/B = 401 x 11, lalu login
+  password benar di A = 500 dan di B = 500 (`SecurityException`), dan Administrator di B juga 500 karena tracker IP
+  127.0.0.1 ikut 11 (perilaku upstream: IP terkunci menolak Administrator, auth.md 2.6). Kunci Redis
+  `karat_m5s08|login_failed_count`/`_time` dihapus sesudahnya.
+- Skenario: perintah self-check Karat vs Karat `KARAT_NO_BUILD=1 KARAT_DB_MAX_CONNECTIONS=4 DIFFTEST_PORT=19308
+  DIFFTEST_DB=karat_m5s08 DIFFTEST_SITES_DIR=var/sites-karat_m5s08 DIFFTEST_RESTORE=karat
+  DIFFTEST_PRISTINE_DB=karat_m5s08_pristine scripts/difftest.sh --self-check --self-check-target karat --only-exact
+  write/auth/login_lockout --only-exact write/auth/send_login_link_rate`; oracle vs Karat tanpa pemulihan oracle
+  untuk skenario shared: env yang sama tanpa `--self-check` dan `--only-exact read/auth/get_password`.
 
 ## 3. Skenario
 
@@ -34,7 +72,6 @@ Diisi bertahap.
 | --- | --- | --- |
 | `write/auth/login_lockout` (baru, `milestone: M5`, 18 langkah + dbdiff) | `reset` | `--check` lulus. Self-check Karat vs Karat (`DIFFTEST_RESTORE=karat`) lulus 19/19 termasuk dbdiff. Snapshot v4 tidak punya `user_lockout` (fixture v5 F6, G1): dengan pristine v4 murni semua login `user_lockout` menjadi "Invalid login credentials" (langkah 16 401 di kedua sisi, jalur kunci user tidak teruji); dengan `user_lockout` tiruan (salinan baris `user_limited` di `karat_m5s08_pristine`, hanya DB pribadi) langkah 16 = 500 `SecurityException`, body `{"exc_type":"SecurityException","_server_messages":"[...Your account has been locked and will resume after 60 seconds...]"}` tanpa `message`/`exc`/Set-Cookie, sama dengan bukti oracle auth.md 3.3. Self-check OE dan oracle vs Karat: jendela G1 sesudah snapshot v5 (butuh `user_lockout`) |
 | `write/auth/send_login_link_rate` (baru, `milestone: M5`, 9 langkah + dbdiff) | `reset` | `--check` lulus; self-check Karat vs Karat lulus 10/10 termasuk dbdiff (5 x 500 `TypeError` tiruan oracle, H11). Self-check OE belum (slot ditolak memori); oracle vs Karat: jendela G1 |
-
 | `read/auth/get_password` (baru, `milestone: M5`, 15 langkah) | `shared` (baca saja) | self-check oracle hidup lulus 15/15 (counter/seed tetap); oracle vs Karat (`DIFFTEST_RESTORE=karat`, Karat pribadi 19308) lulus 15/15, H5 0, 5xx 0. Langkah `kt5-badtoken` 404 di kedua sisi sampai snapshot v5; sesudah G1 harus 417 `InvalidToken` di kedua sisi (diuji juga di uji DB `karat-doc/src/password.rs`) |
 
 Daftar `reset` untuk jendela gerbang: `write/auth/login_lockout` (sesudah snapshot v5), `write/auth/send_login_link_rate`.
@@ -43,16 +80,67 @@ Catatan untuk gerbang: langkah ke-12 `login_lockout` harus jatuh < 60 detik sesu
 
 ## Registri
 
-Diisi bertahap.
+Baris milik S8 sudah disunting langsung (plan bagian 4):
+
+- **S-AUTH-03** dihapus (`225712f`); tabel ADR 0003 "Registri yang bertahan melewati M4" diberi status "baris dihapus"
+  (`ab5659d`).
+- **S-AUTH-15** dipecah (`93ee19c`): sisa = cabang `login_with_email_link` hidup (`_send_login_link`, email) D-4 di
+  request sesudah counter naik, "Dihapus di" M6 (`SPEC.md:370`, `:412`).
+- **S-HTTP-13** dipecah: `rate_limit` keluar dari daftar key D-4; sisa `monitor`, `enable_frappe_logger`,
+  `read_from_replica` (M7, pengecualian biaya bernama yang disetujui).
+
+Untuk agen gerbang (baris multi-tahap, M5-D19 b / M5-D22 a): **S-HTTP-02** "keluar dari jalur ini" bertambah
+`frappe.client.get_password` (`crates/karat-desk/src/client.rs`). `docs/deviations.md`: tidak ada DEV baru atau berubah
+dari S8. `scripts/check-m4-docs.sh` (sudah merah sejak `7d23230`, temuan S1) juga akan melihat jumlah registri 66
+baris (bukan 67) sesudah `225712f`.
 
 ## Notice
 
-Diisi bertahap.
+Tidak ada kode pihak ketiga yang diterjemahkan. Perilaku teramati yang ditiru (untuk inventaris ADR 0006 G1, pola baris
+redis-py S1 "perilaku teramati"):
+
+- Redis server (BSD-3-Clause sampai 7.2): pembulatan `TTL` `(ttl_ms + 500) / 1000` (`db.c:ttlGenericCommand`) dan teks
+  galat `ERR value is not an integer or out of range`, `ERR invalid expire time in 'set' command` di
+  `MemoryBackend` uji (`crates/karat-core/src/cache.rs`); usulan: cukup catatan di bagian Redis yang ada (glob
+  `util.c:stringmatchlen` sudah ditiru sebelumnya) atau tidak perlu.
+- CPython (sudah punya bagian notice sejak Gate 2): `round(int, -6)` setengah-ke-genap, `divmod` lantai, teks
+  `str.join` `sequence item N: expected str instance` di `crates/karat-http/src/{rate_limit,rate_limiter}.rs`.
 
 ## Upstream map
 
-Diisi bertahap.
+| Upstream (v16.63.1) | Karat |
+| --- | --- |
+| `frappe/auth.py:LoginManager.authenticate` (268-301) | `crates/karat-auth/src/login.rs:authenticate` |
+| `frappe/auth.py:get_login_attempt_tracker` (516-539), `LoginAttemptTracker` (542-638) | `crates/karat-auth/src/tracker.rs` |
+| `frappe/utils/password.py:delete_login_failed_cache` (133-134) | `crates/karat-auth/src/tracker.rs:delete_login_failed_cache` |
+| `frappe/utils/password.py:update_password` (137-177) | `crates/karat-auth/src/password.rs:update_password` |
+| `frappe/utils/password.py:get_decrypted_password` (23-48, `raise_exception=True`), `decrypt` | `crates/karat-auth/src/crypto.rs:get_decrypted_password_strict` |
+| `frappe/model/document.py:_save_passwords` (3475-3495, `flags.ignore_save_passwords`) | `crates/karat-doc/src/validate.rs:save_passwords_doc` |
+| `frappe/model/document.py:get_password`, `is_dummy_password` (3497-3506) | `crates/karat-doc/src/password.rs` |
+| `frappe/client.py:get_password` (356-364) | `crates/karat-desk/src/client.rs:get_password` |
+| `frappe/rate_limiter.py:rate_limit` (104-191) | `crates/karat-http/src/rate_limit.rs`, `registry.rs:MethodSpec::{prepare_call, finish_call}` |
+| `frappe/rate_limiter.py:apply`, `update`, `respond`, `RateLimiter` (15-101) | `crates/karat-http/src/rate_limiter.rs`; titik panggil `pipeline.rs:before_request`, `respond`, `html_error_page`, `response.rs:process_response` |
+| `frappe/www/login.py:send_login_link`, `get_login_with_email_link_ratelimit` (134-151) | `crates/karat-auth/src/login.rs` |
+| redis-py `set(nx=True, ex=)`, `incrby`, `ttl`, `expire`, `get` (mentah) | `crates/karat-core/src/cache.rs:SiteCache::raw_*`, `crates/karat-db/src/cache/backend.rs` |
 
 ## Lingkungan
 
-Diisi bertahap.
+- Port 19308 (Karat pribadi; proses kedua 19408 hanya untuk uji manual dua proses), DB `karat_m5s08` dan
+  `karat_m5s08_pristine` (pristine dibangun harness reset). Redis Karat hanya prefix `karat_m5s08|` dan prefix uji
+  `karat_test_tracker_<pid>`/`karat_test_rl_<pid>` (dihapus uji itu sendiri).
+- **Insiden commit (perbaikan segera)**: patch `lib.rs` karat-doc di `1051386` dibuat dari `git diff` working tree
+  yang juga memuat hunk S7 yang belum di-commit (`pub mod perm_log;`, berkasnya belum di HEAD), sehingga HEAD
+  `1051386` tidak terkompilasi sampai `24f4dce` (sekitar satu menit; hanya baris itu dibuang dari HEAD, working tree
+  S7 tidak disentuh). Sesudahnya patch file bersama diperiksa per baris sebelum commit.
+- **Gerbang registri**: `KARAT_STUB_GATE=M4 stub_registry` merah di HEAD antara `225712f` dan `ab5659d` (aturan 7: ID
+  S-AUTH-03 di tabel ADR 0003 tanpa tanda "baris dihapus"); `make check` tanpa env tidak menangkapnya.
+- **OE**: tidak dijalankan. `scripts/oracle-sandbox.sh` v0 S2 sudah ada, tetapi `scripts/res-lock.sh mem` sepanjang
+  tahap menunjukkan swap terpakai 8.080-8.170 MiB (ambang < 6.144 MiB), jadi slot OE akan ditolak (kode 3 sesudah 15
+  menit); `RES_LOCK_WAIT` tidak diubah. Self-check OE skenario `reset` diserahkan ke jendela G1 (untuk
+  `login_lockout` memang butuh snapshot v5).
+- Oracle hidup: hanya self-check dan oracle vs Karat `read/auth/get_password` (baca saja, kunci bersama; counter/seed
+  tetap 51 entri) dan satu SELECT `tabSingles` System Settings (baca saja). Tidak ada dokumen `e2e-`/`research-m5-`
+  yang dibuat di oracle; sesi Administrator skenario di-logout oleh skenario.
+- Pristine pribadi sempat diberi `user_lockout` tiruan (salinan baris `user_limited`) untuk self-check jalur kunci user
+  sebelum snapshot v5, lalu barisnya dihapus lagi; harness S2 sempat melaporkan pristine tidak cocok
+  `fixtures/pristine-v4.sums` selama itu. DB pristine di-DROP di pembersihan.
