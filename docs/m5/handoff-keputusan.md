@@ -181,6 +181,7 @@ Daftar ini ditambah ORCH dan agen gerbang. Pembersihan yang ditolak izin sesi ag
 | Scratch `m5-verify-g1/B/home` (kosong) | Verifikator lensa B review G1 | HOME alternatif probe `dbQuery` | `rm` ditolak izin; dibiarkan |
 | Image `karat-oracle:v16.63.1-v4` (`a5e0c81e96d6`, 6,92 GB; berbagi lapisan dengan `karat-oracle:v16.63.1`) | G1 (handoff-s04 langkah 23, handoff-wave1 bagian 8 butir 10): disimpan sampai review G1 selesai | Tidak lagi dibutuhkan sesudah review G1. `docker rmi` ditolak daemon (konflik, bukan izin): container `romantic_pasteur` (`0d01999d65a6`, status `Created`, dibuat 14 Des 08.07, tidak pernah jalan, bukan milik ORCH) memakai image itu | ORCH pra-gelombang 2 mencoba sekali 14 Des ±20.23; container tidak dihapus karena bukan milik agen. Tindakan user: `docker rm 0d01999d65a6 && docker rmi karat-oracle:v16.63.1-v4` |
 | `/tmp/commit-own-test.J7LXQL` | ORCH pra-gelombang 2 (run pertama `commit-own-test.sh` 494/1 sebelum contoh negatif diganti) | Repo uji sintetis, tanpa rahasia | `rm -rf` ditolak izin (14 Des ±20.11); dibiarkan |
+| Scratch `m5-orch-pw2/bin` (±161 MB, disk root) dan `m5-orch-pw2/smoke` (72 KB) | ORCH pra-gelombang 2 | Salinan binary `karat`/`karat-difftest` HEAD `1011826` dan respons getdoc smoke (data fixture publik, tanpa rahasia) | `rm -rf` ditolak izin sesi (14 Des ±20.32); dibiarkan |
 
 Sisa gelombang 1 lain yang dilaporkan agen sebagai ditolak izin berhasil dihapus ORCH pasca-gelombang 1 dengan satu
 percobaan `rm -rf` (14 Des ±09.10 WIB), jadi tidak masuk tabel: `var/sites-karat_m5r02` (reviewer lensa B; DB dan user
@@ -393,3 +394,36 @@ bagian "Keputusan ORCH sesudah review G1 (14 Des 2026 malam)" (K-M5-20..K-M5-29)
   Error Log 0, Activity Log 0. Langkah akhir M5-D5 a lulus, lalu `oracle_dirty_clear` dan `oracle_window_end`; sesudahnya
   hanya `/tmp/karat-oracle.lock` (tanpa `.dirty`/`.window`). DB pristine `karat_m5g1o_pristine` di-DROP di pembersihan.
   Sesudah jendela ORCH tidak mengirim request apa pun ke oracle hidup.
+- [x] **8. Kesehatan HEAD** (HEAD kode dan dokumen `386d66f`): `make check` hijau (1.574 lulus, 0 gagal, 2 diabaikan;
+  hanya peringatan manifest `unused dependency` `rpassword`/`fancy-regex` yang sudah diketahui); `cargo deny check`
+  advisories/bans/licenses/sources ok; `scripts/commit-own-test.sh` 495 lulus, 0 gagal; `KARAT_STUB_GATE=M4 cargo test
+  -p karat-cli --test stub_registry` 13 lulus; `node e2e/scripts/target-kind-selftest.ts` 43/0; `scripts/oracle-sandbox.sh
+  --self-test` 54/0 (butir 3b); `scripts/ci.sh rust` LULUS untuk `386d66f` (`20261214T132706Z`, 169 detik;
+  `check-m4-docs` mode final LULUS). Baris `restore:cadangan karat_citest` di `history.tsv` masih muncul (tabel probe
+  uji, K-M5-17, butir G1-fix-b); tahap tetap ok lewat impor penuh. Commit sesudahnya hanya bagian ini.
+- Syarat selesai: semua butir 1-8 dengan bukti di atas; tree bersih; tidak ada proses, OE, slot `res-lock`, DB, user
+  DB, atau kunci Redis milik ORCH pra-gelombang 2 yang tersisa.
+
+**Untuk gelombang 2 (ORCH pra-gelombang 2).**
+
+- DocType fixture v5 kini `Plain`: getdoc/insert KT Customize, KT Customized (+ Row), KT Perm Target, KT Queued Submit,
+  KT Timeline tidak lagi D-4 S-DOC-12. getdoc KT Timeline masih D-4 S-DOC-10 (docinfo communications, S19).
+- Spec terhadap OE: `eval "$(grep '^export ' <scratch>/oe.env)"` dari `oracle-sandbox.sh serve` kini memuat
+  `E2E_TARGET_KIND=oe` dan `ORACLE_URL=http://oracle.localhost:<197NN>`; `E2E_TARGET_KIND=oe` tanpa `ORACLE_URL` OE
+  gagal di `globalSetup`, dan `TARGET=karat` dengan `E2E_TARGET_KIND=oe` juga ditolak (unset dulu). `dbQuery` bekerja di
+  host ini (`--no-defaults`).
+- Permintaan ke S3b (atau G2): panggil `node e2e/scripts/target-kind-selftest.ts` di tahap `rust` `scripts/ci.sh`
+  (hunk tahap milik S3b), seperti self-test skrip lain.
+- `SANDBOX_HEARTBEAT_MAX` > 900 atau `SANDBOX_HEARTBEAT_POLL` > 60 kini kode 2.
+- Antrean Inline: dedup sesudah rollback dan sesudah job selesai diterima; `enqueue_after_commit` tidak dihitung
+  `queued` sebelum commit. S10 meniru semantik ini untuk `RedisJobQueue` (K-M5-22).
+
+**Lingkungan (ORCH pra-gelombang 2).** Port 19500 (Karat pribadi `karat_m5g1o`), OE stage `g1` 19790/19890 DB
+`karat_m5g10_oe` (nama `karat_m5g1o_oe` tidak lolos pola `sandbox_check_db`), DB pristine `karat_m5g1o_pristine` untuk
+jendela. Semua dimatikan atau di-DROP (DB dan user `karat_m5g1o@'%'`; OE `down --drop`), `var/sites-karat_m5g1o` dan
+`target/oe/g1` dihapus, `flush_karat_redis` untuk ketiga prefix (14 kunci `karat_m5g1o|*`). Oracle hidup: hanya baca di
+bawah kunci bersama sebelum jendela (self-check dan smoke getdoc token `user_sysmgr`, yang menulis
+`tabUser.last_active/last_ip`), lalu dipulihkan di jendela `ORCH-pra-w2` (butir 7); sesudahnya tidak disentuh. Sisa yang
+`rm -rf`-nya ditolak izin sesi: salinan binary dan berkas smoke di scratch `m5-orch-pw2` (±161 MB, disk root) dan
+`/tmp/commit-own-test.J7LXQL`; ditambah image v4 (butir 6); ketiganya di bagian 7. `df -h /` akhir 9,8 GB. Berkas kunci
+`target/locks/{commit-own-test.sh,oracle-sandbox.sh}.lock` dibiarkan sesuai pola.
