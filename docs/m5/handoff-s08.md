@@ -25,6 +25,35 @@ S8 mengerjakan auth II M5 ([plan.md](plan.md) bagian 3.2 S8, M5-D1 e, M5-D14, U5
 | Skenario `write/auth/login_lockout`, `write/auth/send_login_link_rate` (`reset`): `--check` lulus, self-check Karat vs Karat lulus (19/19 dan 10/10 termasuk dbdiff); self-check OE belum (slot `res-lock.sh` ditolak: swap > 6 GiB), lihat bagian 3 | sebagian (OE) | `37b811b` |
 | Agen lanjutan ke-2: `frappe.call` di dalam proses (`api::Dispatcher::call`) menegakkan `@rate_limit` lewat `rate_limit::call_checked` (batas yang dulu dicatat hilang); kelebihan argumen posisional kini `TypeError` fase 2 dengan urutan `ceval.c:initialize_locals` dan teks `too_many_positional` CPython (`from A to N`, `was`, keyword-only); spec ber-`@rate_limit` tidak memvalidasi tipe argumen posisional (`rate_limit.wrapper` `co_argcount` 0); baris owners `api/mod.rs` lewat ORCH `be7be71` | selesai | `5265891` |
 | Agen lanjutan ke-2: regresi sesudah `5265891` (oracle vs Karat shared `read/search/`, `auth/`, `www/login`, `read/link/`, `desk/limited/link_search`, `read/list/contact_address`: 38 lulus, 367 PASS, 0 FAIL, H5 0, counter oracle tetap 73 entri), self-check Karat vs Karat dua skenario `reset` 29/29, `make check` 1.560/0, uji DB pribadi `karat-http`+`karat-auth` 235/0, `cargo deny` ok, `KARAT_STUB_GATE=M4` 13/13; OE tetap tertahan swap; pembersihan | selesai | (commit ini) |
+| Penutupan 14 Des (1): `write/auth/send_login_link_rate` membandingkan `headers.retry-after` di dua langkah 429 dengan `tolerance: { headers.retry-after: 5 }` (field S3 `85a25e3`); `--check` lulus; self-check OE (`karat_m5s08_oe`, slot `oe`) 3 run 10/10, OE vs Karat pribadi 19308 2 run 10/10 termasuk dbdiff; lihat bagian "Penutupan 14 Des" | selesai | (commit ini) |
+
+## Penutupan 14 Des
+
+Agen penutupan S8 (workflow `wf_af18f0f5-f41`, 14 Des 2026 mulai 09.47 WIB), port 19308, OE 19708/19808/19908, DB
+`karat_m5s08`, `karat_m5s08_pristine`, `karat_m5s08_oe`. Lingkup: syarat selesai S8 yang tertahan semafor swap, tanpa
+memperluas tahap. Slot `oe` langsung didapat (kriteria K-M5-4: `res-lock.sh mem` 09.47 MemAvailable 8.237 MiB, laju
+swap-in 91,5 halaman/detik, swap terpakai 7.756 MiB). Biner `karat` dan `karat-difftest` HEAD `3286e39` disalin ke
+scratch (M5-D24). OE dinyalakan dengan prosedur [handoff-s02.md](handoff-s02.md) "Prosedur OE terbukti" (`serve` 35
+detik, impor snapshot v4); DB pristine `karat_m5s08_pristine` cocok `fixtures/pristine-v4.sums`.
+
+1. **`write/auth/send_login_link_rate` terhadap OE, lalu OE vs Karat** (M5-D18 h, FR-AUTH-7). Sesudah S3 penutupan
+   meng-commit toleransi angka per langkah (`85a25e3`, `scenario.rs:Step::tolerance`,
+   `runner.rs:align_within_tolerance`), dua langkah 429 (`tanpa email 6`, `redirect_to saja`) kini `expect_same:
+   [status, body, headers.retry-after]` dengan `tolerance: { headers.retry-after: 5 }`; komentar kepala skenario
+   menyebut `frappe/rate_limiter.py:rate_limit` (`Retry-After` = `str(max(frappe.cache.ttl(cache_key), 1))`). Bukti
+   (env OE dari `serve`, `DIFFTEST_RESET=all DIFFTEST_PRISTINE_DB=karat_m5s08_pristine
+   DIFFTEST_ADMIN_DB=mysql://root:…@127.0.0.1:3320 DIFFTEST_KARAT_SITES=var/sites-karat_m5s08`):
+   - `karat-difftest --check`: 551 skenario valid.
+   - Self-check OE `--self-check --only-exact write/auth/send_login_link_rate`: 3 run berturut-turut LULUS, 10 PASS / 0
+     FAIL (9 langkah + dbdiff), 5xx tiruan oracle 5 (`TypeError` 500, H11), reset 2 kali per run (Redis OE dikosongkan
+     selain `rq:*`, jadi counter `rl:*` mulai 0 di kedua sisi).
+   - OE vs Karat pribadi 19308 (`DIFFTEST_KARAT_URL=http://127.0.0.1:19308
+     DIFFTEST_KARAT_DB=mysql://root:…@127.0.0.1:3320/karat_m5s08`, tanpa `--self-check`): 2 run LULUS, 10 PASS / 0 FAIL,
+     501 Karat 0, 5xx khusus Karat 0.
+   - Nilai teramati sesudah run (request manual ke-10 dalam jam yang sama, kedua sisi): OE `HTTP/1.1 429 TOO MANY
+     REQUESTS` + `Retry-After: 3593`, Karat `429 Too Many Requests` + `retry-after: 3593`; kunci Karat
+     `karat_m5s08|rl:frappe.www.login.send_login_link:127.0.0.1:3600`. Bahwa 3600 vs 60, format lain, dan header di satu
+     sisi saja tetap gagal dibuktikan uji runner S3 `runner::tests::retry_after_dengan_toleransi` (server tiruan).
 
 ## 1. Antarmuka nyata
 
@@ -89,12 +118,12 @@ Semua signature [interfaces.md](interfaces.md) bagian 3 dan 6 milik S8 ada persi
 | Skenario | Isolasi | Status |
 | --- | --- | --- |
 | `write/auth/login_lockout` (baru, `milestone: M5`, 18 langkah + dbdiff) | `reset` | `--check` lulus. Self-check Karat vs Karat (`DIFFTEST_RESTORE=karat`) lulus 19/19 termasuk dbdiff. Snapshot v4 tidak punya `user_lockout` (fixture v5 F6, G1): dengan pristine v4 murni semua login `user_lockout` menjadi "Invalid login credentials" (langkah 16 401 di kedua sisi, jalur kunci user tidak teruji); dengan `user_lockout` tiruan (salinan baris `user_limited` di `karat_m5s08_pristine`, hanya DB pribadi) langkah 16 = 500 `SecurityException`, body `{"exc_type":"SecurityException","_server_messages":"[...Your account has been locked and will resume after 60 seconds...]"}` tanpa `message`/`exc`/Set-Cookie, sama dengan bukti oracle auth.md 3.3. Self-check OE dan oracle vs Karat: jendela G1 sesudah snapshot v5 (butuh `user_lockout`) |
-| `write/auth/send_login_link_rate` (baru, `milestone: M5`, 9 langkah + dbdiff) | `reset` | `--check` lulus; self-check Karat vs Karat lulus 10/10 termasuk dbdiff (5 x 500 `TypeError` tiruan oracle, H11). Self-check OE belum (slot ditolak memori); oracle vs Karat: jendela G1 |
+| `write/auth/send_login_link_rate` (baru, `milestone: M5`, 9 langkah + dbdiff) | `reset` | `--check` lulus; self-check Karat vs Karat lulus 10/10 termasuk dbdiff (5 x 500 `TypeError` tiruan oracle, H11). Penutupan 14 Des: dua langkah 429 membandingkan `headers.retry-after` (`tolerance` 5); self-check OE 3 run 10/10, OE vs Karat 2 run 10/10 (bagian "Penutupan 14 Des" butir 1). Oracle hidup vs Karat berpemulihan: jendela G1 |
 | `read/auth/get_password` (baru, `milestone: M5`, 15 langkah) | `shared` (baca saja) | self-check oracle hidup lulus 15/15 (counter/seed tetap); oracle vs Karat (`DIFFTEST_RESTORE=karat`, Karat pribadi 19308) lulus 15/15, H5 0, 5xx 0. Langkah `kt5-badtoken` 404 di kedua sisi sampai snapshot v5; sesudah G1 harus 417 `InvalidToken` di kedua sisi (diuji juga di uji DB `karat-doc/src/password.rs`) |
 
 Daftar `reset` untuk jendela gerbang: `write/auth/login_lockout` (sesudah snapshot v5), `write/auth/send_login_link_rate`.
 Catatan untuk gerbang: langkah ke-12 `login_lockout` harus jatuh < 60 detik sesudah kegagalan pertama (16 request);
-`Retry-After` tidak dibandingkan di `send_login_link_rate` sampai normalisasi bertoleransi S3 (M5-D18 h) ada.
+`Retry-After` dibandingkan di `send_login_link_rate` dengan `tolerance: { headers.retry-after: 5 }` sejak penutupan 14 Des.
 
 ## Registri
 

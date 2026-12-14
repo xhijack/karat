@@ -7,8 +7,10 @@
 # binding CPython `fn(*args, **kwargs)` (dikonfirmasi oracle M4 G2, review G1 C-4). Request ke-6 dalam jam yang sama
 # dari IP yang sama: `RateLimitExceededError` 429 dengan header `Retry-After` (TTL kunci
 # `<db>|rl:frappe.www.login.send_login_link:<ip>:3600`, `max(ttl, 1)`), counter tetap naik; tipe salah tetap 417
-# walau kuota habis. Header `Retry-After` tidak dibandingkan persis (3600 vs 3599 bergantung jeda antar-request;
-# normalisasi bertoleransi milik S3, M5-D18 h); keberadaannya diuji unit `crates/karat-http/src/rate_limit.rs`.
+# walau kuota habis. Header `Retry-After` (`str(max(frappe.cache.ttl(cache_key), 1))`, `rate_limiter.py:rate_limit`
+# baris 177) dibandingkan di kedua langkah 429 dengan `tolerance: { headers.retry-after: 5 }` (M5-D18 h, field
+# langkah S3 `85a25e3`, docs/difftest.md "Toleransi angka"): 3600 vs 3599 bergantung jeda antar-request dan
+# pembulatan TTL Redis, sedangkan nilai yang salah (mis. 60, atau header hilang di satu sisi) tetap beda.
 #
 # `email` tidak pernah dikirim sebagai str: fixture `login_with_email_link` = 1, jadi upstream mengantre
 # `_send_login_link` (Email Queue, M6) dan Karat menjawab D-4 (sisa S-AUTH-15). Error Log 500 upstream ditunda ke
@@ -70,14 +72,16 @@ steps:
       method: POST
       path: /api/method/frappe.www.login.send_login_link
       json: {}
-    expect_same: [status, body]
+    expect_same: [status, body, headers.retry-after]
+    tolerance: { headers.retry-after: 5 }
 
   - name: redirect_to saja juga 429 (counter naik sebelum binding argumen)
     request:
       method: POST
       path: /api/method/frappe.www.login.send_login_link
       json: { redirect_to: "/desk" }
-    expect_same: [status, body]
+    expect_same: [status, body, headers.retry-after]
+    tolerance: { headers.retry-after: 5 }
 
   - name: tipe salah tetap FrappeTypeError walau kuota habis
     request:
