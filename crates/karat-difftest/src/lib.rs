@@ -4,6 +4,7 @@
 //! oracle dua kali pada mode self-check). Respons dan isi tabel dibandingkan setelah
 //! normalisasi. Format skenario, normalisasi, dan cara menjalankan: `docs/difftest.md`.
 
+pub mod cmd_db;
 pub mod db;
 pub mod dbdiff;
 pub mod diff;
