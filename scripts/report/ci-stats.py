@@ -6,7 +6,7 @@ Pemakaian (jalankan dengan `python3 -I`):
   scripts/report/ci-stats.py [--history target/ci/history.tsv] [--ci-dir target/ci] [--milestone M5] [--full-only]
                              [--since STAMP] [--until STAMP] [--last N] [--budget 2700] [--add DETIK] [--json FILE]
   scripts/report/ci-stats.py acceptance --map scripts/ci-acceptance-map.tsv [--report FILE.json --target karat|oracle
-                             [--mode bergerbang|laporan]] [--log FILE]...
+                             [--mode bergerbang|laporan]] [--log FILE]... [--only N]...
   scripts/report/ci-stats.py --self-test
 
 Laporan utama (Markdown ke stdout): jumlah run per milestone gerbang (baris `gerbang` history.tsv), lulus/gagal per
@@ -21,7 +21,8 @@ Subperintah `acceptance` (data laporan M5 bagian 11): baris `acceptance:<n><TAB>
 `scripts/ci-acceptance-map.tsv` (`<n><TAB>spec|log<TAB><sumber><TAB><catatan>`). Jenis `spec`: hasil test spec di laporan
 JSON Playwright (`E2E_JSON_REPORT`), latensi p50/maks dari annotation `eventually` (`<label>\\t<ms>`). Jenis `log`:
 baris `acceptance:<n>\\t<ok|GAGAL>\\t<metrik>` yang dicetak uji (S20 acceptance 3, S22 acceptance 5) di log tahap.
-Hasil `belum ada` bila sumbernya tidak muncul di laporan/log (spec atau uji belum ditulis).
+Hasil `belum ada` bila sumbernya tidak muncul di laporan/log (spec atau uji belum ditulis). `--only N` membatasi ke
+acceptance tertentu (tahap rust hanya acceptance 3, tahap backup-rt hanya acceptance 5).
 
 Tanpa dependency di luar pustaka standar; tanpa nilai lokal tertanam (path dari argumen, K-M5-2).
 """
@@ -295,7 +296,10 @@ def acceptance(a):
         except OSError:
             pass
     out = []
+    only = set(a.only or [])
     for n in sorted({r[0] for r in rows}):
+        if only and n not in only:
+            continue
         specs = [src for k, kind, src in rows if k == n and kind == "spec"]
         logs = [src for k, kind, src in rows if k == n and kind == "log"]
         if specs and a.report:
@@ -386,7 +390,7 @@ def self_test():
 
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            acceptance(argparse.Namespace(map=m, report=rp, target="karat", mode="laporan", log=[lg]))
+            acceptance(argparse.Namespace(map=m, report=rp, target="karat", mode="laporan", log=[lg], only=None))
         check("acceptance", buf.getvalue().splitlines(), [
             "acceptance:2\tok\tkarat 2 test, 1 dilewati, latensi p50 230 ms maks 340 ms (laporan)",
             "acceptance:3\tok\tI0 pengalihan 11,2 dtk",
@@ -397,8 +401,12 @@ def self_test():
             json.dump(rep, f)
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            acceptance(argparse.Namespace(map=m, report=rp, target="oracle", mode="bergerbang", log=None))
+            acceptance(argparse.Namespace(map=m, report=rp, target="oracle", mode="bergerbang", log=None, only=None))
         check("acceptance gagal", buf.getvalue().splitlines()[0].split("\t")[1], "GAGAL")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            acceptance(argparse.Namespace(map=m, report=None, target="karat", mode="bergerbang", log=[lg], only=[3]))
+        check("acceptance --only", buf.getvalue().splitlines(), ["acceptance:3\tok\tI0 pengalihan 11,2 dtk"])
     for f in fails:
         print("GAGAL:", f, file=sys.stderr)
     print(f"ci-stats --self-test: {'0 gagal' if not fails else str(len(fails)) + ' gagal'}")
@@ -415,6 +423,7 @@ def main(argv):
         p.add_argument("--target", default="karat")
         p.add_argument("--mode", default="bergerbang", choices=["bergerbang", "laporan"])
         p.add_argument("--log", action="append")
+        p.add_argument("--only", action="append", type=int)
         return acceptance(p.parse_args(argv[1:]))
     p = argparse.ArgumentParser(prog="ci-stats.py")
     p.add_argument("--history", default="target/ci/history.tsv")

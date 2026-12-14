@@ -245,7 +245,7 @@ stage_rust() {
   echo "ping: $body"
   test "$body" = "$expect"
   # Acceptance 3 (S20, scheduler_two_procs) mencetak baris `acceptance:3` di log tahap ini.
-  acceptance_history karat "" bergerbang "$logdir/rust.log"
+  ACCEPTANCE_ONLY=3 acceptance_history karat "" bergerbang "$logdir/rust.log"
 }
 
 stage_audit() {
@@ -275,13 +275,15 @@ stage_e2e-oracle() {
 }
 # acceptance_history TARGET LAPORAN MODE [LOG...]: baris `acceptance:<n>` history.tsv dari laporan JSON Playwright dan
 # baris `acceptance:<n>` di LOG (scripts/report/ci-stats.py acceptance, peta scripts/ci-acceptance-map.tsv). Data
-# laporan, tidak menentukan hasil tahap (spec dan uji sendiri bergerbang).
+# laporan, tidak menentukan hasil tahap (spec dan uji sendiri bergerbang). ACCEPTANCE_ONLY="3" membatasi nomor
+# acceptance (tahap rust: 3; backup-rt S22: 5).
 acceptance_history() {
   local target="$1" report="$2" mode="$3" args=() n res metric
   shift 3
   [ -f scripts/ci-acceptance-map.tsv ] || return 0
   [ -s "$report" ] && args+=(--report "$report" --target "$target" --mode "$mode")
   for l in "$@"; do args+=(--log "$l"); done
+  for n in ${ACCEPTANCE_ONLY:-}; do args+=(--only "$n"); done
   [ ${#args[@]} -gt 0 ] || return 0
   python3 -I scripts/report/ci-stats.py acceptance --map scripts/ci-acceptance-map.tsv "${args[@]}" |
     while IFS=$'\t' read -r n res metric; do

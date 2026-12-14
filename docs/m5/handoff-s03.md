@@ -171,7 +171,8 @@ mode laporan `@M5` di `run-tagged.sh` (M5-D3), helper E2E, `scripts/report/ci-st
 - `scripts/ci-acceptance-map.tsv`: `<n><TAB>spec|log<TAB><sumber><TAB><catatan>`; baris awal: 1 `desk-customize`, 2
   `desk-user-role` dan `desk-my-settings`, 3 log `scheduler_two_procs`, 4 `desk-timeline` dan `desk-timeline-two`, 5 log
   `acceptance5`. **S20/S22**: uji mencetak baris `acceptance:<n><TAB><ok|GAGAL><TAB><metrik>` ke stdout tahap (rust,
-  backup-rt); S22 memanggil `acceptance_history karat "" bergerbang "$logdir/backup-rt.log"` di tahapnya.
+  backup-rt); S22 memanggil `ACCEPTANCE_ONLY=5 acceptance_history karat "" bergerbang "$logdir/backup-rt.log"` di
+  tahapnya (tahap rust memakai `ACCEPTANCE_ONLY=3`; `ci-stats.py acceptance --only N`).
 - `scripts/ci.sh`: `acceptance_history TARGET LAPORAN MODE [LOG...]` (e2e-oracle, e2e-karat bergerbang dan laporan,
   akhir `stage_rust`), baris `total ok|GAGAL <detik>s` di akhir run.
 - `scripts/report/ci-stats.py` (Python stdlib, `python3 -I`): laporan Markdown (run per milestone, lulus/gagal dan
