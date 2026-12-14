@@ -46,6 +46,10 @@
 #                          DIFFTEST_ORACLE_DB/_URL/_HOST/_REDIS/_FILES dari pemanggil (divalidasi karat-difftest). Tanpa
 #                          kunci, pemulihan, dan penjaga counter oracle hidup; DIFFTEST_RESTORE=all hanya memulihkan DB
 #                          Karat, reset skenario sisi OE oleh runner (DIFFTEST_RESET=all); pool Karat bawaan 4 (M5-D6)
+#   KARAT_JOBS_BACKEND     M5-D9 g (S10): antrean job Karat, bawaan `inline` (job sesudah commit di proses request,
+#                          DEV-29) sampai commit peralihan S10; `redis` = antrean Redis + `karat worker` untuk DB dan
+#                          direktori sites yang sama (ALLOW_KARAT_DEV=1), log worker ditambahkan ke log serve (O_APPEND,
+#                          atribusi H5 `--karat-log`), karat-difftest menunggu `<db>|karat:jobs:*` idle (W5)
 #   DIFFTEST_SERIAL_SIDES  O4 (docs/m5/plan.md tahap S3b, docs/m5/ci.md 7.5): oracle vs Karat menjalankan request, login,
 #                          reset, snapshot dbdiff, langkah realtime, dan logout kedua sisi serentak (bawaan); 1 = berurutan
 #                          seperti sebelum O4 (jalan kembali; dibaca karat-difftest `--serial-sides`, mode tercatat
@@ -81,6 +85,39 @@ oracle_concurrency() {
     echo "peringatan: workers/threads gunicorn oracle tidak terbaca; pool Karat $ORACLE_CONCURRENCY_DEFAULT" >&2
     echo "$ORACLE_CONCURRENCY_DEFAULT"
   fi
+}
+
+# M5-D9 g (S10): `karat serve` dan `karat worker` menulis ke log yang sama dengan O_APPEND (`>>`), jadi baris log job
+# worker ikut atribusi H5 (`--karat-log`, satu berkas) tanpa saling menimpa. Pola start_karat (scripts/harness.sh):
+# kunci bersama oracle shell ini tidak diwarisi proses latar (M4-D21 a).
+start_karat_appending() {
+  local bind="$1" sites="$2" log="$3"
+  (
+    [ -z "$_ORACLE_SHARED_FD" ] || exec {_ORACLE_SHARED_FD}>&-
+    exec env KARAT_BIND="$bind" KARAT_SITES="$sites" \
+      KARAT_ASSETS="${KARAT_ASSETS:-var/assets}" KARAT_APPS="${KARAT_APPS:-var/apps}" \
+      target/debug/karat serve
+  ) >>"$log" 2>&1 &
+  KARAT_PID=$!
+  echo "karat serve pid $KARAT_PID bind $bind sites $sites (log $log)"
+}
+WORKER_PID=
+# start_worker SITES LOG: `karat worker` semua site SITES (DB harness CI diizinkan: ALLOW_KARAT_DEV=1, M5-D9 f).
+start_worker() {
+  local sites="$1" log="$2"
+  (
+    [ -z "$_ORACLE_SHARED_FD" ] || exec {_ORACLE_SHARED_FD}>&-
+    exec env KARAT_SITES="$sites" KARAT_APPS="${KARAT_APPS:-var/apps}" ALLOW_KARAT_DEV=1 \
+      target/debug/karat worker
+  ) >>"$log" 2>&1 &
+  WORKER_PID=$!
+  echo "karat worker pid $WORKER_PID sites $sites (log $log)"
+}
+stop_worker() {
+  [ -n "$WORKER_PID" ] || return 0
+  kill -TERM "$WORKER_PID" 2>/dev/null || true
+  wait "$WORKER_PID" 2>/dev/null || true
+  WORKER_PID=
 }
 
 mode=karat
@@ -181,6 +218,7 @@ export DIFFTEST_PRISTINE_DB="${DIFFTEST_PRISTINE_DB:-karat_pristine}"
 # hanya bila DIFFTEST_RESTORE=all.
 counter_snap=
 cleanup() {
+  stop_worker
   stop_karat
   [ -z "$counter_snap" ] || rm -f "$counter_snap"
 }
@@ -228,7 +266,11 @@ mkdir -p "$logdir"
 # Port selain bawaan (agen paralel dengan port pribadi) mendapat log sendiri supaya tidak saling menimpa.
 serve_log="$logdir/karat-serve.log"
 [ "$port" != 8022 ] && serve_log="$logdir/karat-serve-$port.log"
-start_karat "127.0.0.1:$port" "$sites" "$serve_log"
+# M5-D9 g (S10): backend antrean Karat run ini (diekspor ke karat serve, karat worker, dan karat-difftest W5).
+export KARAT_JOBS_BACKEND="${KARAT_JOBS_BACKEND:-inline}"
+: >"$serve_log"
+start_karat_appending "127.0.0.1:$port" "$sites" "$serve_log"
+[ "$KARAT_JOBS_BACKEND" != redis ] || start_worker "$sites" "$serve_log"
 # H5 (M4-D3): atribusi baris `Karat M1:` log serve run ini ke langkah skenario.
 case "${DIFFTEST_KARAT_LOG:-}" in
   0) unset DIFFTEST_KARAT_LOG ;;
@@ -268,6 +310,7 @@ if [ "$mode" = karat ] && [ -n "${DIFFTEST_PARALLEL:-}" ]; then
     done
   done
 fi
+stop_worker
 stop_karat
 check_counters || rc=1
 exit "$rc"

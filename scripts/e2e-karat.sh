@@ -20,6 +20,9 @@
 #      `--grep www-login` yang lulus keluar 1 "tanpa handshake /socket.io"). Run tanpa argumen (CI) dan run yang
 #      memilih spec itu tetap tegas; `--list` yang gagal juga tetap tegas. Butir 'Karat M1:' selalu berlaku.
 #   5. Matikan kedua proses (juga lewat trap EXIT).
+#   M5-D9 g (S10): dengan KARAT_JOBS_BACKEND=redis (bawaan `inline` sampai commit peralihan S10) satu `karat worker`
+#   untuk DB dan direktori sites yang sama ikut dinyalakan (ALLOW_KARAT_DEV=1), lognya karat-worker.log ikut H9 (batas
+#   `@M5` sama dengan log A/B).
 #
 # Env (default untuk CI):
 #   E2E_KARAT_PORT=8021  E2E_KARAT_PORT_B=8023  E2E_KARAT_DB=karat_dev  E2E_KARAT_SITES_DIR=var/sites
@@ -121,18 +124,23 @@ if ! h9_two_process_selected "$@"; then
 fi
 log_a="$logdir/karat-serve.log"
 log_b="$logdir/karat-serve-b.log"
+log_w="$logdir/karat-worker.log"
+# M5-D9 g (S10): backend antrean Karat (diekspor ke kedua proses serve dan worker).
+export KARAT_JOBS_BACKEND="${KARAT_JOBS_BACKEND:-inline}"
 
 pid_a=
 pid_b=
+pid_w=
 stop_both() {
   local p
-  for p in "$pid_a" "$pid_b"; do
+  for p in "$pid_a" "$pid_b" "$pid_w"; do
     [ -n "$p" ] || continue
     kill -TERM "$p" 2>/dev/null || true
     wait "$p" 2>/dev/null || true
   done
   pid_a=
   pid_b=
+  pid_w=
   KARAT_PID=
 }
 trap stop_both EXIT
@@ -146,6 +154,16 @@ if ! wait_ping "http://127.0.0.1:$port" karat.localhost; then
 fi
 start_karat "127.0.0.1:$port_b,[::1]:$port_b" "$sites" "$log_b"
 pid_b="$KARAT_PID"
+: >"$log_w"
+if [ "$KARAT_JOBS_BACKEND" = redis ]; then
+  # Pola start_karat (scripts/harness.sh): kunci bersama oracle tidak diwarisi; DB harness CI diizinkan (M5-D9 f).
+  (
+    [ -z "$_ORACLE_SHARED_FD" ] || exec {_ORACLE_SHARED_FD}>&-
+    exec env KARAT_SITES="$sites" KARAT_APPS="${KARAT_APPS:-var/apps}" ALLOW_KARAT_DEV=1 target/debug/karat worker
+  ) >"$log_w" 2>&1 &
+  pid_w=$!
+  echo "karat worker pid $pid_w sites $sites (log $log_w)"
+fi
 if ! wait_ping "http://127.0.0.1:$port_b" karat.localhost; then
   echo "--- ekor $log_b" >&2
   tail -n 20 "$log_b" >&2 || true
@@ -169,8 +187,9 @@ h9_mark="$(cd "$logdir" && pwd)/h9-m5-mark.txt"
 rm -f "$h9_mark"
 # Path absolut dihitung sebelum `cd e2e` (run-tagged.sh berjalan di e2e/).
 h9_logs="$(cd "$(dirname "$log_a")" && pwd)/$(basename "$log_a") $(cd "$(dirname "$log_b")" && pwd)/$(basename "$log_b")"
+h9_log_w="$(cd "$(dirname "$log_w")" && pwd)/$(basename "$log_w")"
 (cd e2e && TARGET=karat KARAT_URL="http://karat.localhost:$port" KARAT_URL_B="http://karat.localhost:$port_b" \
-  KARAT_MILESTONE="$milestone" E2E_M4_REPORT="$report" E2E_H9_MARK="$h9_mark" E2E_H9_LOGS="$h9_logs" \
+  KARAT_MILESTONE="$milestone" E2E_M4_REPORT="$report" E2E_H9_MARK="$h9_mark" E2E_H9_LOGS="$h9_logs $h9_log_w" \
   bash scripts/run-tagged.sh --project=reach --project=www --project=desk "$@") || rc=$?
 stop_both
 
@@ -178,6 +197,7 @@ stop_both
 # batas; bagian sesudahnya dipindai terpisah dan hanya dicetak `H9 (laporan @M5)`.
 h9_gate_a="$log_a"
 h9_gate_b="$log_b"
+h9_gate_w="$log_w"
 h9_m5=()
 if [ -s "$h9_mark" ]; then
   # Batas hanya dipakai bila path di berkas batas persis path absolut log run ini (bukan cocok akhiran).
@@ -192,6 +212,14 @@ if [ -s "$h9_mark" ]; then
     tail -c +"$((na + 1))" "$log_a" >"$logdir/h9-m5-a.log"
     tail -c +"$((nb + 1))" "$log_b" >"$logdir/h9-m5-b.log"
     mapfile -t h9_m5 < <(h9_scan "$logdir" "$logdir/h9-m5-a.log" "$logdir/h9-m5-b.log" 0 2>/dev/null)
+    # Log worker (S10): batas `@M5` dari berkas batas yang sama bila tercatat.
+    nw="$(h9_cut "$h9_log_w")"
+    if [[ "$nw" =~ ^[0-9]+$ ]]; then
+      h9_gate_w="$logdir/h9-gated-w.log"
+      head -c "$nw" "$log_w" >"$h9_gate_w"
+      tail -c +"$((nw + 1))" "$log_w" >"$logdir/h9-m5-w.log"
+      mapfile -t -O "${#h9_m5[@]}" h9_m5 < <(h9_scan "$logdir" "$logdir/h9-m5-w.log" /dev/null 0 2>/dev/null)
+    fi
     for i in "${h9_m5[@]}"; do echo "H9 (laporan @M5, M5-D3): $i" >&2; done
   else
     echo "PERINGATAN: batas @M5 $h9_mark tidak terbaca; H9 memindai seluruh log" >&2
@@ -199,6 +227,8 @@ if [ -s "$h9_mark" ]; then
 fi
 h9=()
 mapfile -t h9 < <(h9_scan "$logdir" "$h9_gate_a" "$h9_gate_b" "$check_b")
+# Log worker (S10): baris 'Karat M1:' job juga isu H9 (H9 memindai semua log proses Karat, plan bagian 4.3).
+mapfile -t -O "${#h9[@]}" h9 < <(h9_scan "$logdir" "$h9_gate_w" /dev/null 0)
 [ "$check_b" = 1 ] || echo "H9: log B dilewati (desk-realtime-two.spec.ts tidak dipilih argumen run: $*)"
 if [ ${#h9[@]} -gt 0 ]; then
   h9_verdict "$mnum" "$milestone" "${h9[@]}" || rc=1
