@@ -28,7 +28,8 @@ S8 mengerjakan auth II M5 ([plan.md](plan.md) bagian 3.2 S8, M5-D1 e, M5-D14, U5
 | Penutupan 14 Des (1): `write/auth/send_login_link_rate` membandingkan `headers.retry-after` di dua langkah 429 dengan `tolerance: { headers.retry-after: 5 }` (field S3 `85a25e3`); `--check` lulus; self-check OE (`karat_m5s08_oe`, slot `oe`) 3 run 10/10, OE vs Karat pribadi 19308 2 run 10/10 termasuk dbdiff; lihat bagian "Penutupan 14 Des" | selesai | `e85efbc` |
 | Penutupan 14 Des (2)-(4): gladi `write/auth/login_lockout` di OE dengan `user_lockout` buatan logika `seed_v5_users` (pristine gladi `karat_m5s08_pristine_lk`): self-check OE 2 run 19/19; OE vs Karat 2 run 16/3 FAIL (langkah 1, `db_check` 16, dbdiff) karena request pertama sesudah cache dikosongkan berjalan sebagai Administrator di upstream (`get_installed_apps` -> `connect()`); draft ADR 0008 (rekomendasi fail-safe + DEV baru; nomor "DEV-47" di teks awal bertabrakan dengan alokasi S10, dikoreksi lanjutan ke-2); prosedur jendela G1; komentar kepala skenario | sebagian (menunggu keputusan ADR 0008) | `e6e25ef` |
 | Penutupan 14 Des (5): cek akhir (`make check` 1.567/0/2, `cargo deny` ok, `KARAT_STUB_GATE=M4` 13/13) dan pembersihan (OE `down --drop`, tiga DB dan user DB, Redis, `var/sites`); salinan biner scratch tertinggal (izin) | selesai | `4632eef` |
-| Penutupan 14 Des lanjutan ke-2 (6): koreksi nomor DEV draft ADR 0008 (DEV-47 milik S10 di tabel alokasi `decisions.md`; usulan DEV-54); analisis penanda harness (opsi B di tempat melonggarkan langkah 16 dan dbdiff); opsi B2 (pemanasan `GET ping` di `login_lockout` + skenario khusus `write/auth/login_fail_cold_cache` ber-DEV) dibuktikan di OE dari salinan scratch: `login_lockout` B2 OE vs Karat 2 run LULUS 20/20 termasuk dbdiff, skenario khusus 3 PASS + 1 DEV persis; skenario repo tidak diubah; salinan biner scratch terhapus; pembersihan | selesai (keputusan ADR 0008 tetap menunggu ORCH) | (commit ini) |
+| Penutupan 14 Des lanjutan ke-2 (6): koreksi nomor DEV draft ADR 0008 (DEV-47 milik S10 di tabel alokasi `decisions.md`; usulan DEV-54); analisis penanda harness (opsi B di tempat melonggarkan langkah 16 dan dbdiff); opsi B2 (pemanasan `GET ping` di `login_lockout` + skenario khusus `write/auth/login_fail_cold_cache` ber-DEV) dibuktikan di OE dari salinan scratch: `login_lockout` B2 OE vs Karat 2 run LULUS 20/20 termasuk dbdiff, skenario khusus 3 PASS + 1 DEV persis; skenario repo tidak diubah; salinan biner scratch terhapus; pembersihan | selesai (keputusan ADR 0008 tetap menunggu ORCH) | `1f5fb0b` |
+| Penutupan 14 Des lanjutan ke-2 (6.4-6.5): cek akhir sesudah `1f5fb0b` (`make check` 1.567/0/2, `cargo deny` ok, `KARAT_STUB_GATE=M4` 13/13, `--check` 551) dan sisa scratch kecil `b2/` (izin `rm` ditolak) | selesai | (commit ini) |
 
 ## Penutupan 14 Des
 
@@ -190,7 +191,12 @@ detik, impor snapshot v4); DB pristine `karat_m5s08_pristine` cocok `fixtures/pr
       (`@'10.0.2.1'` tidak ada, `karat_m5s08_pristine` tidak dibuat), `flush_karat_redis karat_m5s08` (10 kunci),
       `var/sites-karat_m5s08` dihapus. Salinan biner `/tmp/claude-1001/s/655688306844/scratchpad/m5-s08/bin` kini
       **terhapus** (`rm` berhasil di sesi ini), jadi tindakan manual butir 5 tidak berlaku lagi. Oracle hidup tidak
-      disentuh.
+      disentuh. Sisa scratch: salinan `b2/` (skenario dan `deviations.md` gladi, ±3,4 MB) dan `b2-dump-1`/`b2-dump-2`
+      (respons ternormalisasi, sid tersamar) di `/tmp/claude-1001/s/655688306844/scratchpad/m5-s08`; `rm -rf` ditolak
+      izin sesi, tanpa rahasia dan tanpa biner (tindakan manual kecil).
+   5. **Cek akhir** sesudah `1f5fb0b` (10.20 WIB): `make check` rc=0 (1.567 lulus, 0 gagal, 2 diabaikan), `cargo deny
+      check` ok, `KARAT_STUB_GATE=M4 stub_registry` 13/13, `karat-difftest --check` 551 skenario valid. Tidak ada
+      kode, skenario, stub, atau DEV yang berubah; tidak ada proses, container, slot, DB, atau kunci Redis S8 tersisa.
 
 ### Draft ADR 0008 (usulan; berkas `docs/adr/` bukan milik S8, ORCH memindahkannya)
 
