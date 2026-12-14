@@ -15,6 +15,10 @@ use std::sync::Arc;
 pub struct Loaded {
     pub doc: Document,
     pub metas: Metas,
+    /// Child table/field virtual tanpa penyedia terdaftar yang ditemui saat memuat dengan
+    /// [`LoadOpts::defer_virtual_stub`]: pemanggil (mis. `getdoc`, yang memeriksa izin lebih dulu, M5-D12) menjawab
+    /// D-4 dengan galat ini sebelum dokumen dipakai. `None` bila semua child/field virtual terdaftar.
+    pub virtual_stub: Option<FrappeError>,
 }
 
 impl Loaded {
@@ -57,6 +61,40 @@ pub async fn get_doc_by(
     name: &Value,
     for_update: bool,
 ) -> FrappeResult<Option<Loaded>> {
+    get_doc_by_opts(
+        ctx,
+        doctype,
+        name,
+        LoadOpts {
+            for_update,
+            defer_virtual_stub: false,
+        },
+    )
+    .await
+}
+
+/// Opsi [`get_doc_by_opts`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LoadOpts {
+    /// `for_update` (`frappe.get_doc(..., for_update=True)`).
+    pub for_update: bool,
+    /// Child/field virtual tanpa penyedia tidak langsung D-4, tetapi dicatat di [`Loaded::virtual_stub`] (M5-D12:
+    /// `getdoc` memeriksa izin sebelum D-4 child virtual, 403 seperti oracle).
+    pub defer_virtual_stub: bool,
+}
+
+/// [`get_doc_by`] dengan [`LoadOpts`]. Child table virtual (`df.is_virtual` atau DocType child `is_virtual`) yang
+/// punya penyedia di [`crate::virtuals::registry`] dihitung sesudah field induk dimuat dan dibungkus seperti baris DB
+/// (`_init_child`, `append`); field virtual (bukan Table) terdaftar diisi nilainya. Child virtual tanpa penyedia:
+/// D-4 (S-DOC-12), langsung atau lewat [`Loaded::virtual_stub`].
+pub async fn get_doc_by_opts(
+    ctx: &mut Ctx,
+    doctype: &str,
+    name: &Value,
+    opts: LoadOpts,
+) -> FrappeResult<Option<Loaded>> {
+    let for_update = opts.for_update;
+    let mut virtual_stub: Option<FrappeError> = None;
     let metas = Metas::load(ctx, doctype).await?;
     let meta = metas.parent.clone();
     // `get_doc(doctype, name)` memanggil `get_controller(doctype)` sebelum `load_from_db` (DOC-2).
@@ -114,10 +152,28 @@ pub async fn get_doc_by(
         };
         let child_meta = metas.meta_of(child_doctype)?;
         if child_meta.is_virtual() || df.truthy("is_virtual") {
-            // STUB S-DOC-12: child table virtual.
-            return Err(FrappeError::not_implemented(format!(
-                "child table virtual {doctype}.{fieldname}"
-            )));
+            let Some(provider) = crate::virtuals::registry().get_child(&meta.name, fieldname)
+            else {
+                // STUB S-DOC-12: child table virtual tanpa penyedia (properti controller atau ekspresi `options`).
+                let e = FrappeError::not_implemented(format!(
+                    "child table virtual {doctype}.{fieldname}"
+                ));
+                if !opts.defer_virtual_stub {
+                    return Err(e);
+                }
+                virtual_stub.get_or_insert(e);
+                continue;
+            };
+            let rows = provider(ctx, &doc).await?;
+            let mut children = Vec::with_capacity(rows.len());
+            for mut child in rows {
+                child.doctype = child_doctype.to_owned();
+                init_valid_columns(&mut child, child_meta);
+                crate::child::adopt(&mut child, parent_value.clone(), &meta.name, fieldname)?;
+                crate::child::push_row(&mut children, child);
+            }
+            doc.children.insert(fieldname.to_owned(), children);
+            continue;
         }
         let sql = format!(
             "SELECT * FROM {} WHERE `parent` = ? AND `parenttype` = ? AND `parentfield` = ? ORDER BY `idx` ASC{}",
@@ -147,7 +203,24 @@ pub async fn get_doc_by(
         }
         doc.children.insert(fieldname.to_owned(), children);
     }
-    Ok(Some(Loaded { doc, metas }))
+    // Field virtual bukan Table terdaftar (S11 `Scheduled Job Type.next_execution`): nilai properti dihitung sekarang.
+    for df in &meta.fields {
+        let Some(fieldname) = df.fieldname() else {
+            continue;
+        };
+        if !df.truthy("is_virtual") || karat_core::meta::is_table_fieldtype(df.fieldtype()) {
+            continue;
+        }
+        if let Some(provider) = crate::virtuals::registry().get_field(&meta.name, fieldname) {
+            let value = provider(ctx, &doc).await?;
+            doc.set(fieldname, value);
+        }
+    }
+    Ok(Some(Loaded {
+        doc,
+        metas,
+        virtual_stub,
+    }))
 }
 
 /// Dispatch tipe `Document.load_from_db` (`model/document.py`) untuk DocType bukan Single, temuan review L1a-01:

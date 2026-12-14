@@ -235,11 +235,18 @@ pub fn get_valid_dict(
                 if opts.ignore_virtual {
                     continue;
                 }
-                // STUB S-DOC-16: field virtual (properti kelas controller atau ekspresi `options`).
-                return Err(FrappeError::not_implemented(format!(
-                    "field virtual {}.{fieldname}",
-                    meta.name
-                )));
+                // Field virtual terdaftar ([`crate::virtuals`]): nilai properti sudah dihitung saat dimuat
+                // ([`crate::load::get_doc_by_opts`]) lalu dikoersi seperti field biasa (`get_valid_dict`).
+                let registered = crate::virtuals::registry()
+                    .get_field(&meta.name, &fieldname)
+                    .is_some();
+                if !(registered && doc.fields.contains_key(&fieldname)) {
+                    // STUB S-DOC-16: field virtual (properti kelas controller atau ekspresi `options`).
+                    return Err(FrappeError::not_implemented(format!(
+                        "field virtual {}.{fieldname}",
+                        meta.name
+                    )));
+                }
             }
             value = cast_valid(df, value)?;
         }
@@ -300,8 +307,14 @@ fn as_dict_with(
         let Some(fieldname) = df.fieldname() else {
             continue;
         };
-        if df.truthy("is_virtual") {
-            // STUB S-DOC-16: child table terhitung/virtual (properti controller).
+        if df.truthy("is_virtual")
+            && !(crate::virtuals::registry()
+                .get_child(&meta.name, fieldname)
+                .is_some()
+                && doc.children.contains_key(fieldname))
+        {
+            // STUB S-DOC-16: child table terhitung/virtual (properti controller) tanpa penyedia, atau baris yang belum
+            // dihitung (dokumen tidak dimuat lewat `get_doc_by_opts`).
             return Err(FrappeError::not_implemented(format!(
                 "child table virtual {}.{fieldname}",
                 meta.name

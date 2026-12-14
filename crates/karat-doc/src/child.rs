@@ -211,6 +211,16 @@ pub fn update_values(
             .get_field(fieldname)
             .is_some_and(|df| df.truthy("is_virtual"));
         let child_virtual = metas.meta_of(child_doctype)?.is_virtual();
+        if (computed || child_virtual)
+            && crate::virtuals::registry()
+                .get_child(&meta.name, fieldname)
+                .is_some()
+        {
+            // Child virtual terdaftar (M5-D12, K-G2-8): baris klien diabaikan. Upstream `set` menaruhnya di
+            // `__dict__`, tetapi properti kelas (`computed_ct_prop`) tetap dibaca ulang, `update_child_table` keluar
+            // untuk `df.is_virtual`, dan `get_all_children` hanya `_non_computed_table_fieldnames`.
+            continue;
+        }
         if (computed || child_virtual) && pyval::truthy(&value) {
             // STUB S-DOC-16: baris untuk child table virtual atau field Table computed.
             return Err(FrappeError::not_implemented(format!(

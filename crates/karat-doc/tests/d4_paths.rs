@@ -120,15 +120,63 @@ async fn muat_doctype_dan_virtual() {
     }
 }
 
-/// `load.rs:get_doc_by` child table (STUB S-DOC-12): User memuat `active_sessions` (User Session Display virtual).
+/// `load.rs:get_doc_by` child table virtual terdaftar (M5 S7, K-G2-8; dulu D-4 S-DOC-12): `User.active_sessions`
+/// dihitung penyedia `karat_doc::virtuals` (`user.py` 160-195): kosong untuk User lain, satu baris per sesi tersimpan
+/// untuk user sesi, dibungkus `_init_child` (parent/parenttype/parentfield, idx 1..n, `id` bertopeng).
 #[tokio::test]
 async fn muat_child_table_virtual() {
     let mut ctx = db_ctx!();
-    let err = karat_doc::get_doc(&mut ctx, "User", "Administrator", false)
+    let other = karat_doc::get_doc(&mut ctx, "User", "user_limited@example.com", false)
         .await
-        .err()
-        .unwrap_or_else(|| panic!("User harus D-4"));
-    assert_d4(&err, "child table virtual User.active_sessions");
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        other.doc.children.get("active_sessions").map(Vec::len),
+        Some(0)
+    );
+    let sid = "d4-paths-sid-0123456789";
+    karat_db::execute(
+        &mut ctx.db,
+        "INSERT INTO `tabSessions` (`user`, `sid`, `sessiondata`, `lastupdate`, `status`) VALUES ('Administrator', ?, ?, NOW(), 'Active')",
+        &[
+            Value::from(sid),
+            Value::from(r#"{"session_ip":"127.0.0.9","last_updated":"2026-12-14 01:02:03.000004","creation":"2026-12-14 01:00:00.000001","user_agent":"d4"}"#),
+        ],
+    )
+    .await
+    .unwrap();
+    let loaded = karat_doc::get_doc(&mut ctx, "User", "Administrator", false)
+        .await
+        .unwrap()
+        .unwrap();
+    let rows = loaded.doc.children.get("active_sessions").unwrap();
+    let row = rows
+        .iter()
+        .find(|r| r.get("name") == Some(&Value::from(sid)))
+        .unwrap();
+    assert_eq!(row.doctype, "User Session Display");
+    assert_eq!(row.get("id"), Some(&Value::from("d4-p**********")));
+    assert_eq!(row.get("parent"), Some(&Value::from("Administrator")));
+    assert_eq!(
+        row.get("parentfield"),
+        Some(&Value::from("active_sessions"))
+    );
+    assert_eq!(row.get("ip_address"), Some(&Value::from("127.0.0.9")));
+    assert!(
+        rows.iter()
+            .enumerate()
+            .all(|(i, r)| r.get("idx") == Some(&Value::Int(i as i64 + 1)))
+    );
+    let d = karat_doc::as_dict(&loaded.doc, &loaded.metas, AsDict { no_nulls: true }).unwrap();
+    let out = d["active_sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == sid)
+        .unwrap();
+    assert_eq!(out["is_current"], json!(0));
+    assert_eq!(out["session_created"], json!("2026-12-14 01:00:00.000001"));
+    assert!(out.get("creation").is_none());
 }
 
 /// `load.rs:fast_path_key` (STUB S-DOC-12): `frappe.get_doc(doctype, <dict/list>)` (`Document.load_from_db` ->
@@ -148,14 +196,18 @@ async fn muat_nama_dict_list() {
     }
 }
 
-/// `child.rs:update_values` (STUB S-DOC-16): baris untuk child table virtual dari dict klien.
+/// `child.rs:update_values` (M5 S7, K-G2-8; dulu D-4 S-DOC-16): baris klien untuk child table virtual terdaftar
+/// (`User.active_sessions`) diabaikan (`update_child_table` keluar untuk `df.is_virtual`); `as_dict` dokumen yang
+/// tidak dimuat (baris virtual belum dihitung) tetap D-4.
 #[tokio::test]
 async fn baris_child_table_virtual() {
     let mut ctx = db_ctx!();
     let doc = json!({"doctype": "User", "email": "d4-paths@example.com", "first_name": "D4",
         "active_sessions": [{"session_created": "2026-12-01 00:00:00"}]});
-    let err = DocState::from_dict(&mut ctx, obj(doc)).await.err().unwrap();
-    assert_d4(&err, "baris child table virtual User.active_sessions");
+    let st = DocState::from_dict(&mut ctx, obj(doc)).await.unwrap();
+    assert!(!st.doc.children.contains_key("active_sessions"));
+    let err = karat_doc::as_dict(&st.doc, &st.metas, AsDict::default()).unwrap_err();
+    assert_d4(&err, "child table virtual User.active_sessions");
 }
 
 /// `serialize.rs:as_dict` (STUB S-DOC-16): `as_dict` dokumen dengan field Table virtual (`User.active_sessions`).

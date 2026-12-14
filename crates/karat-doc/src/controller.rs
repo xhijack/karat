@@ -311,6 +311,9 @@ impl ControllerRegistry {
         // List View Settings `Plain`: kelas `ListViewSettings(Document): pass`, manifest tanpa hook/init (W6
         // `listview.py:set_list_settings`) (M4-D18, S9).
         reg.plain("List View Settings");
+        // View Log `Plain`: kelas `ViewLog(Document)` tanpa hook/init (manifest), disisipkan `add_viewed` dari
+        // `getdoc` (`model/document.py:add_viewed`, `view_log.insert(ignore_permissions=True)`) (M5 S7).
+        reg.plain("View Log");
         // Report `Ported` sempit: Report Builder non-standar (K-1, W8 `reportview.py:save_report`/`delete_report`)
         // (M4-D18, S9).
         crate::report::register(&mut reg);

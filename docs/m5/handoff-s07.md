@@ -10,9 +10,9 @@ Permission Log umum, cache dan invalidasi, uji dua `AppState`, dan `frappe.desk.
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| Kerangka handoff; badan kait di atas kerangka S1: `controller::{controller_of, run_init}`, `DocState::from_loaded` memanggil `__setup__` (`DocController::init`), `lifecycle.rs:insert` memanggil `DocController::db_insert` untuk induk bukan Single | selesai | (commit ini) |
-| Dispatch `onload` lewat registri di `getdoc`, izin sebelum D-4 child virtual, registri child virtual (`User.active_sessions`), baris klien child virtual diabaikan saat simpan | belum | |
-| `add_seen`/`add_viewed` (View Log `Plain`), pagar `doc_events` (ToDo notification count, Google Contacts, Flow Session) | belum | |
+| Kerangka handoff; badan kait di atas kerangka S1: `controller::{controller_of, run_init}`, `DocState::from_loaded` memanggil `__setup__` (`DocController::init`), `lifecycle.rs:insert` memanggil `DocController::db_insert` untuk induk bukan Single | selesai | `7ab5c6d` |
+| Dispatch `onload` lewat registri di `getdoc` (`run_onload_dispatch`; `Internal` tanpa `Load` tetap D-4), izin sebelum D-4 child virtual (`LoadOpts::defer_virtual_stub`, `Loaded::virtual_stub`), registri child/field virtual global (`virtuals::{install, registry}`) dengan `User.active_sessions`, baris klien child virtual terdaftar diabaikan saat simpan, `as_dict` menserialkan child/field virtual terdaftar; `add_seen`/`add_viewed` lewat padanan `commit_after_response`, View Log `Plain`; skenario `read/user/getdoc_user_forbidden` (oracle vs Karat lulus 6/6) dan `write/timeline/getdoc_seen` (`reset`, self-check Karat vs Karat lulus 6/6 termasuk dbdiff; sisi oracle G1) | selesai | (commit ini) |
+| Pagar `doc_events` (ToDo notification count, Google Contacts, Flow Session) | belum | |
 | Permission Log umum (`perm_log.rs`, dipindah dari `report.rs`) | belum | |
 | Cache dan invalidasi (`clear_user_cache_all`, `clear_global_cache`, `SiteCache::clear_site`, `Invalidate::{UserCache, DoctypeCache}`, L1 TTL/batas, subscriber tersambung ulang), uji dua `AppState` | belum | |
 | `get_open_count` dan skenario | belum | |

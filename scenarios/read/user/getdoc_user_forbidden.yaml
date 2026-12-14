@@ -1,0 +1,52 @@
+# Muat dokumen User milik orang lain oleh user terbatas: oracle 403 (doc.check_permission("read"),
+# desk/form/load.py:getdoc; frappe/client.py:get; api/v1.py:read_doc), Karat dulu 501 karena child table virtual
+# User.active_sessions dijawab D-4 sebelum izin dicek (docs/m5/users.md 4.3 butir 1). Sejak M5 S7 child virtual
+# terdaftar dihitung saat dimuat (karat_doc::virtuals, user.py:active_sessions) dan izin dicek lebih dulu (M5-D12).
+# Dokumen User yang tidak ada: check_doctype_permission("User") -> 403. Baca saja, aman di oracle hidup.
+name: read/user/getdoc_user_forbidden
+as: user_limited@example.com
+milestone: M5
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: getdoc User Administrator 403
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: User, name: Administrator }
+    expect_same: [status, body]
+
+  - name: getdoc User lain (user_perm) 403
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: User, name: user_perm@example.com }
+    expect_same: [status, body]
+
+  - name: getdoc User yang tidak ada 403 (check_doctype_permission)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: User, name: tidak-ada-s7@example.com }
+    expect_same: [status, body]
+
+  - name: frappe.client.get User Administrator 403
+    request:
+      method: GET
+      path: /api/method/frappe.client.get
+      query: { doctype: User, name: Administrator }
+    expect_same: [status, body]
+
+  - name: REST v1 GET User lain 403
+    request:
+      method: GET
+      path: /api/resource/User/user_perm@example.com
+    expect_same: [status, body]
+
+  - name: REST v2 GET User lain 403
+    request:
+      method: GET
+      path: /api/v2/document/User/user_perm@example.com
+    expect_same: [status, body]

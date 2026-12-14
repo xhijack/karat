@@ -1,6 +1,7 @@
 //! `frappe/desk/form/load.py:getdoc`, `run_onload`, `set_link_titles` (FR-DESK-3, document.md §2.3).
 
 use crate::form::docinfo;
+use karat_core::after_commit::{AfterCommit, Job};
 use karat_core::{BoxFuture, Ctx, DocMeta, Document, ExcType, FrappeError, FrappeResult, Value};
 use karat_doc::controller::{self, Use};
 use karat_doc::{AsDict, Metas, pyval};
@@ -26,9 +27,21 @@ fn name_arg(v: Option<&Json>) -> Option<Value> {
     }
 }
 
-/// `run_onload(doc)`: `__onload = _dict()` lalu `run_method("onload")` (controller kosong).
+/// Bagian pertama `run_onload(doc)` saja (`__onload = _dict()`), untuk pemanggil lama (`savedocs`,
+/// `form/save.rs`) yang belum mendispatch `onload`; jalur `getdoc` memakai [`run_onload_dispatch`].
 pub fn run_onload(doc: &mut Document) {
     doc.set("__onload", Value::Json(Json::Object(Map::new())));
+}
+
+/// `run_onload(doc)` (`desk/form/load.py` 413-415): `__onload = _dict()` lalu `doc.run_method("onload")` lewat
+/// registri ([`karat_doc::dispatch::run_method`]): controller Rust yang mengklaim `onload` (`set_onload` = menulis
+/// `__onload`), D-4 (STUB S-DOC-12) bila manifest controller inti mencatat `onload` (atau `__setup__`/kelas dasar)
+/// yang belum di-port, lalu `doc_events` dan pagar konfigurasi (M5-D12, plan S7).
+pub async fn run_onload_dispatch(ctx: &mut Ctx, st: &mut karat_doc::DocState) -> FrappeResult<()> {
+    st.doc
+        .set("__onload", Value::Json(Json::Object(Map::new())));
+    karat_doc::dispatch::run_method(ctx, st, controller::Event::Onload).await?;
+    Ok(())
 }
 
 /// `get_title_values_for_link_and_dynamic_link_fields(doc)` + child table: `{"<DocType>::<nilai>": judul}` untuk
@@ -131,34 +144,48 @@ fn getdoc<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
             }
             return Err(e);
         }
-        let Some(mut loaded) = karat_doc::load::get_doc_by(ctx, &doctype, &name, false).await?
+        let opts = karat_doc::load::LoadOpts {
+            for_update: false,
+            defer_virtual_stub: true,
+        };
+        let Some(loaded) = karat_doc::load::get_doc_by_opts(ctx, &doctype, &name, opts).await?
         else {
             // `except DoesNotExistError: check_doctype_permission(doctype); frappe.clear_last_message(); return []`.
             karat_perm::check_doctype_permission(ctx, &doctype, "read").await?;
             ctx.clear_last_message();
             return Ok(Some(Json::Array(Vec::new())));
         };
-        // `doc.check_permission("read")` (Document.check_permission, _handle_permission_failure).
+        // `doc.check_permission("read")` (Document.check_permission, _handle_permission_failure), sebelum D-4 child
+        // virtual tanpa penyedia (M5-D12: 403 seperti oracle, bukan 501).
         karat_perm::check_permission(ctx, &loaded.doc, "read").await?;
+        if let Some(stub) = loaded.virtual_stub {
+            return Err(stub);
+        }
         let meta = loaded.meta().clone();
-        if !controller::is_plain(&meta, Use::Load) {
-            // STUB S-DOC-12: `onload` controller Python belum di-port.
+        if let controller::Status::Internal(uses) = controller::registry().status(&meta)
+            && !uses.contains(&Use::Load)
+        {
+            // STUB S-DOC-12: DocType `Internal` tanpa pemakaian `Load` (status sempit, ADR 0004 butir 2).
             return Err(FrappeError::not_implemented(format!(
                 "getdoc {doctype} (onload controller Python)"
             )));
         }
-        run_onload(&mut loaded.doc);
+        // `frappe.get_doc` -> kelas controller: `__setup__` ([`DocState::from_loaded`]).
+        let mut st = karat_doc::DocState::from_loaded(loaded.doc, loaded.metas);
+        run_onload_dispatch(ctx, &mut st).await?;
+        let mut loaded = karat_doc::Loaded {
+            doc: st.doc,
+            metas: st.metas,
+            virtual_stub: None,
+        };
         // `doc.apply_fieldlevel_read_permissions()`: field permlevel tinggi dibuang, field ber-mask diganti.
         let masked =
             karat_perm::fields::apply_fieldlevel_read_permissions(ctx, &mut loaded.doc).await?;
-        if meta.truthy("track_views") || meta.truthy("track_seen") {
-            // STUB S-DOC-10: add_viewed (View Log) dan add_seen (`_seen`).
-            return Err(FrappeError::not_implemented(format!(
-                "getdoc {doctype} dengan track_views/track_seen"
-            )));
-        }
+        // `doc.add_viewed()`, `get_docinfo(doc)`, `doc.add_seen()` (S-DOC-10 bagian `track_views`/`track_seen`, S7).
+        add_viewed(ctx, &loaded.doc, &meta)?;
         let info = docinfo::get_docinfo(ctx, &loaded.doc, &meta).await?;
         ctx.set_response("docinfo", info);
+        add_seen(ctx, &loaded.doc, &meta)?;
         let titles = link_titles(ctx, &loaded.doc, &loaded.metas).await?;
         ctx.set_response("_link_titles", Json::Object(titles));
         let mut d = karat_doc::as_dict(&loaded.doc, &loaded.metas, AsDict { no_nulls: true })?;
@@ -166,6 +193,98 @@ fn getdoc<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
         push_doc(ctx, Json::Object(d));
         Ok(None)
     })
+}
+
+/// Metode `commit_after_response` untuk log.
+const COMMIT_AFTER_RESPONSE: &str = "frappe.database.utils.commit_after_response";
+
+/// `frappe.database.utils.commit_after_response(func)` (`database/utils.py` 202-222) di dalam request: `func`
+/// dijalankan sesudah transaksi request selesai di transaksi sendiri, lalu commit; galat callback tidak mengubah
+/// respons (upstream: savepoint, rollback ke savepoint, `log_error`; Karat: rollback dan log, seperti job
+/// after-commit). Karat memakai antrean after-commit ([`AfterCommit::Job`], dijalankan runner `karat-http` sesudah
+/// commit, sebelum respons dikirim; preseden DEV-29) dan menandai request untuk commit (`frappe.local.flags.commit`,
+/// `app.py:sync_database`) supaya antrean itu tidak dibuang oleh rollback akhir request GET. Callback upstream
+/// berjalan sesudah respons dikirim; yang terlihat dari luar sama (dokumen di respons belum memuat tulisan itu).
+fn commit_after_response<F>(ctx: &mut Ctx, run: F)
+where
+    F: for<'a> FnOnce(&'a mut Ctx) -> BoxFuture<'a, FrappeResult<()>> + Send + Sync + 'static,
+{
+    let job = Job::new(COMMIT_AFTER_RESPONSE, ctx.user.clone(), run);
+    ctx.db.after_commit(AfterCommit::Job(job));
+    ctx.flags.commit = true;
+}
+
+/// `Document.add_viewed(user=None, force=False, unique_views=False)` (`model/document.py` 2106-2132), dari
+/// `getdoc`: hanya DocType `track_views`; `frappe.get_doc({"doctype": "View Log", "viewed_by", "reference_doctype",
+/// "reference_name"})` lalu `commit_after_response(view_log.insert(ignore_permissions=True))`. Maintenance mode
+/// (`frappe.flags.read_only`) memakai `view_log.deferred_insert()` (D-4).
+fn add_viewed(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> FrappeResult<()> {
+    if !meta.truthy("track_views") {
+        return Ok(());
+    }
+    if ctx.flags.read_only {
+        // STUB S-DOC-10: `view_log.deferred_insert()` (antrean Redis `insert_queue_for_View Log`) di maintenance mode.
+        return Err(FrappeError::not_implemented(
+            "add_viewed: deferred_insert View Log (read_only)",
+        ));
+    }
+    let user = ctx.user.clone();
+    let reference_doctype = doc.doctype.clone();
+    let reference_name = doc.get("name").cloned().unwrap_or(Value::Null);
+    commit_after_response(ctx, move |ctx| {
+        Box::pin(async move {
+            let mut values = indexmap::IndexMap::new();
+            values.insert("viewed_by".to_owned(), Value::Str(user));
+            values.insert(
+                "reference_doctype".to_owned(),
+                Value::Str(reference_doctype),
+            );
+            values.insert("reference_name".to_owned(), reference_name);
+            let mut st = karat_doc::DocState::from_values(ctx, "View Log", values).await?;
+            st.flags.ignore_permissions = true;
+            karat_doc::lifecycle::insert(ctx, &mut st).await
+        })
+    });
+    Ok(())
+}
+
+/// `Document.add_seen(user=None)` (`model/document.py` 2089-2104), dari `getdoc`: DocType `track_seen` bukan Single,
+/// di luar maintenance mode: `_seen = frappe.parse_json(self.get("_seen") or [])`; bila user belum ada, ditambahkan
+/// lalu `commit_after_response(frappe.db.set_value(doctype, name, "_seen", json.dumps(_seen),
+/// update_modified=False))` (read-modify-write; dua pembaca bersamaan bisa saling menimpa, ditiru).
+fn add_seen(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> FrappeResult<()> {
+    if !meta.truthy("track_seen") || ctx.flags.read_only || meta.issingle() {
+        return Ok(());
+    }
+    let user = ctx.user.clone();
+    let mut seen = match doc.get("_seen").filter(|v| pyval::truthy(v)) {
+        None => Vec::new(),
+        Some(v) => match karat_core::json::parse_json(&v.to_json())? {
+            Json::Array(items) => items,
+            other => {
+                // STUB S-DOC-10: `_seen` berisi JSON bukan list (`in`/`append` atas str/dict/angka Python).
+                return Err(FrappeError::not_implemented(format!(
+                    "add_seen: _seen bertipe {}",
+                    pyval::py_type_name(&Value::Json(other))
+                )));
+            }
+        },
+    };
+    if seen.iter().any(|v| v.as_str() == Some(user.as_str())) {
+        return Ok(());
+    }
+    seen.push(Json::String(user));
+    let value = karat_core::json::py_json_dumps(&Json::Array(seen));
+    let table = karat_db::quote_ident(&karat_db::table_name(&meta.name));
+    let name = doc.get("name").map(pyval::cstr).unwrap_or_default();
+    commit_after_response(ctx, move |ctx| {
+        Box::pin(async move {
+            let sql = format!("UPDATE {table} SET `_seen` = ? WHERE `name` = ?");
+            karat_db::execute(&mut ctx.db, &sql, &[Value::Str(value), Value::Str(name)]).await?;
+            Ok(())
+        })
+    });
+    Ok(())
 }
 
 /// `Document.get_valid_dict`: nilai field ber-mask yang truthy (`flags.masked_fieldnames`) dikirim apa adanya,
