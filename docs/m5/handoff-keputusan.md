@@ -27,17 +27,21 @@ baca":
 | Workflow | Isi | Task, jeda, dan resume | Mulai (dari transkrip) | Selesai (dari transkrip) | Agen | Jam aktif | Agen-jam | Hasil |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `wf_ce175b7a-ff8` (script `karat-gate2-m5-plan-wf_ce175b7a-ff8.js`) | Fase "Gate 2": pencatatan keputusan Gate 2 oleh agen `catat Gate 2`, tidak dihitung ke M4 maupun M5. Perencanaan M5: riset delapan area (`riset5:timeline`, `customize`, `users`, `jobs`, `auth`, `cli`, `acceptance`, `ci`), `kritik M5`, `rencana M5`, review tiga lensa (`review:acceptance`, `review:feasibility`, `review:fidelity`), dan `revisi M5` | **Percobaan pertama**: 15 agen mulai 13 Des 16.03 (09:03Z). Terputus batas pemakaian mingguan akun (data orchestrator) pukul 16.23–16.24 (09:23–09:24Z). `catat Gate 2` berhenti sesudah enam commit (terakhir `56f6f30`, 16.22), dan lima agen riset pertama berhenti tanpa hasil. Sembilan entri sesudahnya (`riset5:cli`, `acceptance`, `ci`, kritik, rencana, tiga review, revisi) tercatat `started` pada 16.23–16.24 tanpa kerja (16 baris transkrip per agen, durasi < 1 menit). **Resume** 22.00 (15:00Z), dengan script yang sama diperbarui pukul 22.00, sebagai 15 entri baru. Sesudah resume tanpa jeda: riset 22.00–23.03, kritik 23.03–23.24, rencana 23.24–00.03, review 00.03–00.24, revisi 00.24–00.54 | 13 Des 16.03 (09:03Z) | 14 Des 00.54 (13 Des 17:54Z) | 30 (15); tanpa `catat Gate 2`: 28 (14) | 3,25 (tanpa `catat Gate 2`: 3,25) | 9,17 (tanpa `catat Gate 2`: 8,45; `catat Gate 2` sendiri 0,73) | Pencatatan Gate 2 selesai (`10a376d`, `8ebe1aa`, 13 Des 22.04). Draft rencana revisi 1. ORCH meng-commit riset, kritik, dan rencana sebagai `481c844` dan ADR 0007 sebagai `60c4855` (14 Des 04.45), lalu menerima rencana (K-M5-1) sesudah user menjawab U9 (K-M5-2) |
-| `wf_85420bf3-f50` (script `karat-m5-wave1-wf_85420bf3-f50.js`) | Menurut label script: fase "Bootstrap" (`bootstrap M5 A`, `bootstrap M5 B`), "Review pembuka" (`review pembuka A`, `B`), gelombang 1 (S1–S8), dan "Gerbang 1". Bootstrap ORCH bagian A berjalan sendirian; agen lain menunggu | Bootstrap ORCH bagian A (agen `bootstrap M5 A`): mulai 14 Des 04.51 (13 Des 21:51Z). Sisanya diisi ORCH | 14 Des 04.51 (13 Des 21:51Z) | berjalan | 1 (0) saat ditulis | – | – | Bootstrap A: `f26b598` (rencana diterima), `37e3857` (`owners.tsv`, `commit-own.sh`), `921087c` (kepala `review-g0.md`), dan commit dokumen ini |
+| `wf_85420bf3-f50` (script `karat-m5-wave1-wf_85420bf3-f50.js`) | Menurut label script: fase "Bootstrap" (`bootstrap M5 A`, `bootstrap M5 B`), "Review pembuka" (`review pembuka A`, `B`), gelombang 1 (S1–S8), dan "Gerbang 1". Bootstrap ORCH bagian A berjalan sendirian; agen lain menunggu. Fase "Gerbang 1" tidak sempat jalan dan dipindah ke `wf_af18f0f5-f41` | Bootstrap A sendirian 04.51–05.07. Lalu paralel: bootstrap B 05.07–05.31, review pembuka A 05.07–05.23 dan B 05.07–05.26, S4 05.07–05.47. S1 05.31–06.21, lanjutan 2 06.21–06.38. S2, S3, S5, S6, S7, S8 mulai 06.38: S3 dan S5 selesai 07.59, S7 08.32; S8 berhenti 07.55 (lanjutan 2 07.55–08.18), S6 08.02 (lanjutan 2 08.02–08.21), S2 08.02 (lanjutan 2 08.02–±08.36). **S2 lanjutan 2 terputus** ±08.36 (01:36Z) karena batas pemakaian 5 jam akun (data orchestrator), tanpa hasil; progresnya ada di commit dan `handoff-s02.md`. Sepanjang gelombang slot OE/Playwright `res-lock.sh` ditolak karena swap terpakai > 6 GiB (diganti K-M5-4) | 14 Des 04.51 (13 Des 21:51Z) | 14 Des 08.36 (01:36Z) | 16 (15) | 3,76 | 12,96 | Bootstrap A (`f26b598`, `37e3857`, `921087c`, `ea88a55`) dan B (`8a8840b` `res-lock.sh`, `scripts/report/`, pembersihan G11) selesai; review pembuka lensa A dan B (`review-g0.md`, diverifikasi S1 `7a79a99`). S3, S4, S5, S7 `done`; S1, S2, S6, S8 `partial` (kode selesai, verifikasi OE dan Playwright tertahan semafor swap, diserahkan ke G1 dan penutupan gelombang 1). G1 belum jalan |
+| `wf_af18f0f5-f41` (script `karat-m5-g1-wf_af18f0f5-f41.js`) | Menurut label script: fase "ORCH" (agen `ORCH pasca-gelombang 1`, sendirian; agen lain menunggu), "Penutupan gelombang 1" (antara lain `S2 penutupan`), "Gerbang 1", "Review G1" (review, verifikasi, `catat review G1`), dan `ORCH owners gelombang 2` | ORCH pasca-gelombang 1: mulai 14 Des 09.06 (02:06Z). Sisanya diisi ORCH | 14 Des 09.06 (02:06Z) | berjalan | 1 (0) saat ditulis | – | – | ORCH pasca-gelombang 1 (bagian 8): `2755d73` (K-M5-4 `res-lock.sh`), `fedfae9` (K-M5-5 `check-m4-docs.sh`), `337e19b` (`decisions.md` K-M5-4..14), dan commit dokumen ini |
 
 **ID workflow ini.** Aturannya: direktori terbaru di `subagents/workflows/` yang `journal.jsonl`-nya memuat label
 "bootstrap M5". Saat dokumen ini ditulis, direktori itu adalah `wf_85420bf3-f50`, satu-satunya yang memuat label
-`bootstrap M5 A` (fase "Bootstrap"); direktori itu juga yang terbaru (14 Des 04.51).
+`bootstrap M5 A` (fase "Bootstrap"); direktori itu juga yang terbaru (14 Des 04.51). Baris `wf_af18f0f5-f41` memakai
+aturan yang sama dengan label "ORCH pasca-gelombang 1": direktori terbaru (14 Des 09.06) dan satu-satunya yang
+memuatnya. Angka `wf_85420bf3-f50` dihitung agen ORCH pasca-gelombang 1 dengan skrip kecil di scratch dari timestamp
+`agent-*.jsonl` dan entri `journal.jsonl` (indikatif; S26 menghitung ulang).
 
 ## 2. Peta workflow → milestone
 
 Peta lengkap M0–M5 ada di [workflows.tsv](workflows.tsv). Baris M0–M4 berasal dari
 [docs/m4/handoff-keputusan.md](../m4/handoff-keputusan.md) bagian 1–2. Jumlah direktori per milestone: M0 1, M1 4
-(satu tanpa agen), M2 4, M3 9, M4 7, dan M5 2 sampai titik ini. Satu baris berlabel menimpa milestone workflow:
+(satu tanpa agen), M2 4, M3 9, M4 7, dan M5 3 sampai titik ini. Satu baris berlabel menimpa milestone workflow:
 agen `catat Gate 2` di `wf_ce175b7a-ff8` diberi `Gate2`. Pencatatan Gate 2 berlangsung sesudah titik potong biaya M4
 (2026-12-13T08:26:31Z) dan menurut plan bagian 11 butir 1 tidak masuk M5, jadi dilaporkan terpisah.
 
@@ -60,6 +64,11 @@ agen `catat Gate 2` di `wf_ce175b7a-ff8` diberi `Gate2`. Pencatatan Gate 2 berla
 
 - **Batas pemakaian mingguan** memutus `wf_ce175b7a-ff8` pada 13 Des 16.23–16.24. Jeda tanpa agen berlangsung ±5,6 jam
   (resume 22.00). Token percobaan pertama ikut terhitung di biaya, sedangkan jeda tidak masuk jam aktif.
+- **Batas pemakaian 5 jam** memutus agen terakhir `wf_85420bf3-f50` (S2 lanjutan 2) ±14 Des 08.36 tanpa hasil, sebelum
+  fase "Gerbang 1". Jeda tanpa agen ±0,5 jam sampai `wf_af18f0f5-f41` (09.06).
+- **Semafor memori `res-lock.sh`** menolak slot OE dan Playwright sepanjang gelombang 1 karena swap host terpakai
+  7,9–8,2 GiB (ambang lama < 6 GiB) tanpa thrash. Verifikasi OE dan spec Playwright S1, S2, S6, S8 tertunda ke G1;
+  agen tahap menghabiskan waktu menunggu slot (kode 3 sesudah 15 menit). Kriteria diganti K-M5-4.
 
 ## 5. Progres Bootstrap ORCH bagian A (14 Des 2026)
 
@@ -153,11 +162,18 @@ Daftar ini ditambah ORCH dan agen gerbang. Pembersihan yang ditolak izin sesi ag
 
 | Sisa | Asal | Isi dan risiko | Status |
 | --- | --- | --- | --- |
-| Container `karat-m4-s02-fx-redis` | S2 M4 (laporan M4 bagian 12) | Redis sementara, masih berjalan sejak 11 Des. Tidak ada port host. Membuat cek `docker ps --filter name=karat-m` tidak kosong | `docker stop` ditolak izin (Bootstrap B, 14 Des) |
-| `/tmp/commit-own-test.jR3ySn` | Bootstrap ORCH A | Repo uji `commit-own-test.sh` dari run dengan ekspektasi salah | `rm -rf` ditolak izin (Bootstrap A) |
-| `/tmp/res-lock-test.GLsyL1` | Bootstrap ORCH B | Direktori uji `res-lock.sh --self-test` dari run pertama yang gagal (berkas kunci dan meminfo palsu, tanpa proses) | `rm -rf` ditolak izin (Bootstrap B) |
-| Scratch `m5-plan/cli/rt/` (732 KB) | Riset `riset5:cli` (gaps G11) | `site_config.json` situs sandbox `rt*.localhost` yang sudah dihapus: `db_password` DB sandbox dan `encryption_key` yang sama dengan kunci fixture publik di `CLAUDE.md`. Tidak ada rahasia produksi | `rm -rf` ditolak izin (Bootstrap B) |
+| Container `karat-m4-s02-fx-redis` | S2 M4 (laporan M4 bagian 12) | Redis sementara, masih berjalan sejak 11 Des. Tidak ada port host. Membuat cek `docker ps --filter name=karat-m` tidak kosong | `docker stop` ditolak izin (Bootstrap B, 14 Des); masih `Up` 14 Des ±09.15 (dicek ORCH pasca-gelombang 1, tidak dicoba ulang) |
+| `/tmp/commit-own-test.jR3ySn` | Bootstrap ORCH A | Repo uji `commit-own-test.sh` dari run dengan ekspektasi salah | `rm -rf` ditolak izin (Bootstrap A); masih ada 14 Des ±09.15 |
+| `/tmp/commit-own-test.jeM0Bg` | S8 lanjutan 2 (gelombang 1) | Repo uji `commit-own-test.sh` dari run yang gagal di kasus 5 karena balapan waktu saat host sibuk (run kedua 267/0); tanpa rahasia | `rm -rf` ditolak izin (S8, 14 Des); masih ada 14 Des ±09.15 |
+| `/tmp/res-lock-test.GLsyL1` | Bootstrap ORCH B | Direktori uji `res-lock.sh --self-test` dari run pertama yang gagal (berkas kunci dan meminfo palsu, tanpa proses) | `rm -rf` ditolak izin (Bootstrap B); masih ada 14 Des ±09.15 |
+| Scratch `m5-plan/cli/rt/` (semula 732 KB, kini 652 KB) | Riset `riset5:cli` (gaps G11) | Semula `site_config.json` situs sandbox `rt*.localhost` yang sudah dihapus (`db_password` DB sandbox dan `encryption_key` yang sama dengan kunci fixture publik di `CLAUDE.md`). Sisa: log, berkas lock, berkas fixture `kt4-*`, dan backup `archived/rt2.localhost/private/backups/` (dump DB fixture dan `site_config_backup.json` dengan `db_password` sandbox yang sama). Tidak ada rahasia produksi | `rm -rf` ditolak izin (Bootstrap B). ORCH pasca-gelombang 1 (14 Des) mencoba sekali: berkas milik uid agen terhapus (termasuk `site_config.json`), sisanya milik uid container frappe dan ditolak sistem berkas (`Permission denied`). Perlu root atau `docker run --rm` ber-uid sama |
+| `/mnt/01DBBA1D2B3C1F60/karat-m4-s04-spike-target` (±429 MB, bukan disk root) | S4 M4 (spike socket.io; laporan M4 bagian 12, K-G4-6) | Target dir build spike; tanpa rahasia | Masih ada 14 Des ±09.15; disebut ulang di sini karena masih terbuka di M5 |
 | Scratch tahap M4 dan sisa lain laporan M4 bagian 12 | M4 | Lihat `docs/m4/report.md` bagian 12 | Masih terbuka (keputusan Gate 2 butir 16) |
+
+Sisa gelombang 1 lain yang dilaporkan agen sebagai ditolak izin berhasil dihapus ORCH pasca-gelombang 1 dengan satu
+percobaan `rm -rf` (14 Des ±09.10 WIB), jadi tidak masuk tabel: `var/sites-karat_m5r02` (reviewer lensa B; DB dan user
+DB-nya tidak ada lagi), scratch `m5-s06/{bin,self,zx}` (±260 MB salinan binary debug dan sumber zxcvbn-python),
+`m5-s04/run1`–`run3` (dump uji kering fixture), dan `m5-s02` (log dan pesan commit).
 
 ## 8. Progres ORCH pasca-gelombang 1 (14 Des 2026)
 
@@ -193,3 +209,25 @@ gelombang 1 dan G1. Keputusan yang diterapkan: `decisions.md` bagian "Keputusan 
 - [x] **3. `decisions.md`** (commit yang sama dengan butir ini): bagian baru "Keputusan ORCH sesudah gelombang 1 (14
   Des 2026)" memuat K-M5-4..K-M5-14 (tabel ID, keputusan, rujukan R0A-2/R0A-5/R0B-1..3/A9 dan handoff, terdampak),
   ditambah dua entri "Perubahan keputusan" (K-M5-4 atas M5-D24, K-M5-9 atas plan bagian 9).
+- [x] **4. Catatan workflow** (commit yang sama dengan butir ini): baris `wf_85420bf3-f50` bagian 1 diselesaikan (mulai
+  04.51, selesai ±08.36 saat S2 lanjutan 2 terputus batas pemakaian 5 jam; 16 agen, 15 berhasil; jam aktif 3,76,
+  agen-jam 12,96 dari timestamp `agent-*.jsonl`; G1 belum jalan); baris baru `wf_af18f0f5-f41` (berjalan); dua baris
+  `workflows.tsv` (M5); jumlah direktori M5 menjadi 3; dua kejadian baru di bagian 4. Bagian 7: baris baru
+  `/tmp/commit-own-test.jeM0Bg` dan `/mnt/01DBBA1D2B3C1F60/karat-m4-s04-spike-target`, status baris lama dicek ulang
+  14 Des ±09.15. Satu percobaan `rm -rf` untuk sisa di scratch dan `var/`: `var/sites-karat_m5r02`,
+  `m5-s06/{bin,self,zx}`, `m5-s04/run1`–`run3`, dan `m5-s02` terhapus; `m5-plan/cli/rt` hanya sebagian (sisa milik uid
+  container). Cek bersih: DB `karat%` hanya empat DB CI, tanpa user DB `karat_m5*` dan kunci Redis `karat_m5*|*`.
+- [x] **5. Kesehatan HEAD** (14 Des, sesudah `337e19b`): `make check` hijau (1.560 lulus, 0 gagal, 2 diabaikan; hanya
+  peringatan manifest `unused dependency` `rpassword`/`fancy-regex` yang sudah diketahui S1); `cargo deny check`
+  advisories/bans/licenses/sources ok; `scripts/commit-own-test.sh` 267 lulus, 0 gagal; `KARAT_STUB_GATE=M4 cargo test
+  -p karat-cli --test stub_registry` 13 lulus; `scripts/report/test-cost.sh` 66/0; `scripts/ci.sh rust` LULUS untuk
+  `337e19b` (`20261214T021718Z`, 161 detik; `check-m4-docs` self-test 49/0 dan mode final LULUS). Satu-satunya
+  kegagalan mekanis sisa gelombang 1 adalah `check-m4-docs.sh` (diperbaiki K-M5-5, butir 2); fmt, `docs/deps.md`, teks
+  registri, dan tabel ADR 0003 S-AUTH-03 ("baris dihapus", `ab5659d` S8) sudah benar, jadi tidak ada perbaikan lain.
+  Catatan untuk G1 (perilaku, tidak diperbaiki): `history.tsv` run itu mencatat `restore:cadangan karat_citest GAGAL`
+  karena `reset-db` S2 menolak reset dari `karat_pristine` bila ada tabel di luar pristine (`karat_probe`,
+  `karat_lock_probe`, `karat_detached_probe`, dibuat `karat-http/tests/{db_pipeline,after_commit}.rs` dan
+  `karat-db/tests/{lock_db,detached_db}.rs`), lalu jatuh ke pemulihan penuh. Hasil tahap tetap ok, tetapi optimasi O1
+  tidak berlaku untuk `karat_citest` sampai tabel probe itu dihapus uji atau dikecualikan `plan_reset`.
+- Syarat selesai: `res-lock.sh --self-test` 40/0, `check-m4-docs.sh --self-test` 49/0 dan `--final` LULUS, `make check`
+  hijau, `commit-own-test.sh` 267/0; tree bersih untuk path yang disentuh.
