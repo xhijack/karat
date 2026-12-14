@@ -1,0 +1,48 @@
+# Serah terima M5 tahap S15 (gelombang 2): Users I, Permission Manager, Custom DocPerm
+
+S15 mengerjakan metode baca User, Role Permission Manager, controller Custom DocPerm, endpoint baca User Permission,
+dan query `role_query`/`get_applicable_for_doctype_list` ([plan.md](plan.md) bagian 3.2 S15, M5-D11, M5-D12, U5 K5,
+FR-DESK-9). Port 19315, DB `karat_m5s15`, OE 19715/19815/19915 (`karat_m5s15_oe`).
+
+## Progres
+
+| Butir | Status | Commit |
+| --- | --- | --- |
+| Kerangka handoff; data `crates/karat-desk/data/common_timezones.txt` (433 zona, pytz 2025.2 di image `karat-oracle:v16.63.1`) dan generator `oracle/scripts/gen_common_timezones.py` | selesai | (commit ini) |
+| Metode baca User (`get_timezones`, `get_all_roles`, `get_current_user_roles`, `get_perm_info`, `get_module_profile`, `has_email_account`, `get_email_awaiting`, `frappe.apps.get_apps`) + skenario `read/user/user_methods` | berjalan | |
+| Permission Manager baca (`get_roles_and_doctypes`, `get_permissions`, `get_users_with_role`, `get_standard_permissions`) + `karat-perm/src/perm_list.rs` + skenario `read/perm_manager/*` | belum | |
+| User Permission baca (`get_user_permission_list`, `check_applicable_doc_perm`, `linked_with.get_linked_doctypes`), query `role_query`/`get_applicable_for_doctype_list` + skenario `read/user_permission/*` | belum | |
+| Custom DocPerm `Ported` + `perm_admin.rs` (`setup_custom_perms`, `copy_perms`, `add_permission`, `update_permission_property`, `reset_perms`, `validate_permissions_for_doctype` sempit) + Permission Manager tulis (`add`, `update`, `remove`, `reset`) + skenario `write/perm_manager/*` (OE) | belum | |
+| `getdoc` Role/Custom DocPerm/User Permission (`read/user/getdoc_role_perm_docs`), `desk/user/role_form_lists` | belum | |
+| Kasus Custom DocPerm di `crates/karat-http/tests/perm_two_appstate.rs` (hunk) | belum | |
+| Registri stub, deviasi, Upstream map, Notice, cek akhir, pembersihan | belum | |
+
+## 1. Antarmuka nyata
+
+(diisi saat butir selesai)
+
+## 2. Cara uji
+
+DB pribadi `karat_m5s15` (`KARAT_DB=karat_m5s15 KARAT_SITES_DIR=var/sites-karat_m5s15 scripts/karat-env.sh`).
+
+## 3. Skenario
+
+| Skenario | Isolasi | Status |
+| --- | --- | --- |
+
+## Registri
+
+## Notice
+
+- **pytz** 2025.2 (MIT, `pytz-2025.2.dist-info/LICENSE.txt` di image `karat-oracle:v16.63.1`; "Copyright (c)
+  2003-2019 Stuart Bishop", alamat email di baris copyright asli tidak disalin ke repo, K-M5-2). Karat tidak membawa
+  kode pytz; yang disalin hanya daftar nama `pytz.common_timezones` (433 nama zona, berasal dari basis data zona IANA
+  yang berdomain publik) ke `crates/karat-desk/data/common_timezones.txt`. Usulan untuk agen gerbang: entri pendek di
+  `THIRD_PARTY_NOTICES.md` (nama paket, versi, lisensi MIT, teks lisensi dari berkas di image) bila data turunan
+  daftar nama dinilai perlu atribusi.
+
+## Upstream map
+
+## Ukuran dibanding plan bagian 8
+
+## Lingkungan
