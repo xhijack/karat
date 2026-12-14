@@ -10,6 +10,11 @@ tabDocShare	24jfqvcklu
 tabDocShare	kt4-share-1
 tabDocShare	kt4-share-2
 tabDocShare	kt4-share-3
+tabDocShare	kt5-share-1
+tabDocShare	kt5-share-2
+tabDocShare	kt5-share-3
+tabDocShare	kt5-share-4
+tabDocShare	kt5-share-5
 tabDocShare	rdgjkho35u
 tabDocShare	rdi2b8gao2
 tabDocShare	t62cse4v5i
@@ -47,6 +52,16 @@ tabKT Child	t6drqkk7ol
 tabKT Child	t6ds5g6qad
 tabKT Child	t6dse1eme2
 tabKT Child	t6dvv222n9
+tabKT Customize	kt5-cust-1
+tabKT Customize	kt5-cust-2
+tabKT Customize	kt5-cust-3
+tabKT Customize Row	nlojarddtd
+tabKT Customize Row	nlong1uagc
+tabKT Customize Row	nloqi9mmcs
+tabKT Customized	kt5-customized-1
+tabKT Customized	kt5-customized-2
+tabKT Customized	kt5-customized-3
+tabKT Customized Row	nlvh44l4k3
 tabKT Disable	kt-disable-1
 tabKT Disable	kt-disable-2
 tabKT Link V4	kt4-link-1
@@ -77,9 +92,12 @@ tabKT Parent	KTP-00009
 tabKT Parent	KTP-00010
 tabKT Parent	KTP-00011
 tabKT Parent	KTP-00012
+tabKT Perm Target	kt5-permtarget-1
+tabKT Perm Target	kt5-permtarget-2
 tabKT Public	ktpub-1
 tabKT Public	ktpub-2
 tabKT Public	ktpub-3
+tabKT Queued Submit	kt5-queued-1
 tabKT Read Only	kt4-readonly-1
 tabKT Restricted	kt4-restricted-1
 tabKT Series	KT-0001
@@ -146,6 +164,8 @@ tabKT Submittable	KTS-00005
 tabKT Submittable	KTS-00006
 tabKT Submittable	KTS-00007
 tabKT Submittable	KTS-00007-1
+tabKT Timeline	kt5-timeline-1
+tabKT Timeline	kt5-timeline-2
 tabKT Titled	kt-titled-1
 tabKT Titled	kt-titled-2
 tabKT Titled	kt-titled-3
@@ -161,6 +181,7 @@ tabKT Tree	tree-c-1
 tabKT Tree	tree-c-2
 tabKT Tree	tree-c-3
 tabKT Tree	tree-root
+tabKT Types	kt5-badtoken
 tabKT Types	ktt-001
 tabKT Types	ktt-002
 tabKT Types	ktt-003

@@ -2,9 +2,27 @@
 name: read/meta/getdoctype_all_3
 as: Administrator
 milestone: M2
-description: "Semua DocType snapshot (376 DocType), bagian 3/4 (94 DocType, `Kanban Board Column`..`Sidebar`): frappe.desk.form.load.getdoctype (desk/form/load.py:getdoctype → get_meta_bundle, FormMeta.as_dict)."
+description: "Semua DocType snapshot (383 DocType), bagian 3/4 (96 DocType, `KT Validate Row`..`Session Default Settings`): frappe.desk.form.load.getdoctype (desk/form/load.py:getdoctype → get_meta_bundle, FormMeta.as_dict)."
 headers: {Accept: application/json, X-Frappe-CMD: "", X-Requested-With: XMLHttpRequest}
 steps:
+  - name: KT Validate Row
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Validate Row}
+    expect_same: [status, body, raw]
+  - name: KT Validate Tag
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: KT Validate Tag}
+    expect_same: [status, body, raw]
+  - name: Kanban Board
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Kanban Board}
+    expect_same: [status, body, raw]
   - name: Kanban Board Column
     request:
       method: GET
@@ -562,10 +580,4 @@ steps:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype
       query: {doctype: Session Default Settings}
-    expect_same: [status, body, raw]
-  - name: Sidebar
-    request:
-      method: GET
-      path: /api/method/frappe.desk.form.load.getdoctype
-      query: {doctype: Sidebar}
     expect_same: [status, body, raw]

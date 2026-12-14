@@ -66,12 +66,18 @@ async function docstatus(page: Page) {
   return page.evaluate(() => cur_frm?.doc?.docstatus);
 }
 
-/** Item awesomebar tanpa penanda pilihan `↵`. */
-async function awesomebar(page: Page, query: string) {
+/**
+ * Item awesomebar tanpa penanda pilihan `↵`. `anchor` = item yang ditunggu sebelum daftar dibaca (bawaan
+ * `Search for <query>`). Fixture v5 (G1 M5) menambah empat DocType KT yang terbaca user_limited, sehingga opsi
+ * "KT" berskor fuzzy di atas 100 melebihi `maxItems: 99` Awesomplete dan `Search for KT` (index 100) tidak lagi
+ * tampil di oracle (frappe/public/js/frappe/ui/toolbar/awesome_bar.js: setup_event_listeners `maxItems`, `sort`;
+ * make_global_search `index: 100`; search_utils.js: get_doctypes `index: score + order`).
+ */
+async function awesomebar(page: Page, query: string, anchor = `Search for ${query}`) {
   const input = page.locator("#navbar-search");
   await input.fill(query);
   const items = page.locator(".awesomplete ul li");
-  await expect(items.filter({ hasText: `Search for ${query}` })).toHaveCount(1);
+  await expect(items.filter({ hasText: anchor })).toHaveCount(1);
   return (await items.allInnerTexts()).map((t) => t.replace("↵", "").trim());
 }
 
@@ -99,7 +105,7 @@ test.describe("user_limited", () => {
 
     await test.step("b. awesomebar mengikuti can_read/can_create", async () => {
       await page.getByRole("button", { name: /Search/ }).first().click();
-      const kt = await awesomebar(page, "KT");
+      const kt = await awesomebar(page, "KT", "KT Simple List");
       expect(kt).toEqual(expect.arrayContaining(["KT Simple List", "New KT Simple", "KT Ref Doc List"]));
       for (const q of ["Error Log", "DocType", "Role", "System Settings"]) {
         const items = await awesomebar(page, q);

@@ -54,6 +54,7 @@ test("user_perm2: modul Website ter-block, layer sidebar dan Dock sendiri", { ta
       "Integrations",
       "KT Sidebar",
       "Karat Fixtures V4",
+      "Karat Fixtures V5",
       "Printing",
       "Private",
       "Studio",
@@ -125,6 +126,7 @@ test("user_perm2: modul Website ter-block, layer sidebar dan Dock sendiri", { ta
     expect((await menus.nth(1).innerText()).split("\n").map((t) => t.trim())).toEqual([
       "KT Sidebar",
       "Karat Fixtures V4",
+      "Karat Fixtures V5",
     ]);
     await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");

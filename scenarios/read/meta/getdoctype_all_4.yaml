@@ -2,9 +2,15 @@
 name: read/meta/getdoctype_all_4
 as: Administrator
 milestone: M2
-description: "Semua DocType snapshot (376 DocType), bagian 4/4 (94 DocType, `Sidebar Allowed Item Type`..`Workspace Sidebar Item`): frappe.desk.form.load.getdoctype (desk/form/load.py:getdoctype → get_meta_bundle, FormMeta.as_dict)."
+description: "Semua DocType snapshot (383 DocType), bagian 4/4 (95 DocType, `Sidebar`..`Workspace Sidebar Item`): frappe.desk.form.load.getdoctype (desk/form/load.py:getdoctype → get_meta_bundle, FormMeta.as_dict)."
 headers: {Accept: application/json, X-Frappe-CMD: "", X-Requested-With: XMLHttpRequest}
 steps:
+  - name: Sidebar
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Sidebar}
+    expect_same: [status, body, raw]
   - name: Sidebar Allowed Item Type
     request:
       method: GET

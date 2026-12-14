@@ -1,7 +1,7 @@
 {
   "user": "user_limited@example.com",
   "source": "oracle frappe.boot.user.can_read (frappe/boot.py get_user), diurutkan",
-  "count": 84,
+  "count": 88,
   "can_read": [
     "Address",
     "Attachment Queue",
@@ -31,6 +31,8 @@
     "KT Attach",
     "KT Attach Public",
     "KT AutoInc",
+    "KT Customize",
+    "KT Customized",
     "KT Disable",
     "KT Format",
     "KT Json Name",
@@ -39,6 +41,7 @@
     "KT Owned Export",
     "KT Parent",
     "KT Public",
+    "KT Queued Submit",
     "KT Ref Doc",
     "KT Rule",
     "KT Rule Col",
@@ -54,6 +57,7 @@
     "KT Sub NoSubmit",
     "KT Submittable",
     "KT Time Parent",
+    "KT Timeline",
     "KT Titled",
     "KT Tree",
     "KT Types",

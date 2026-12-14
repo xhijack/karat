@@ -2,7 +2,7 @@
 name: read/meta/meta_v2_all
 as: Administrator
 milestone: M2
-description: "Semua DocType snapshot (376 DocType), tanpa kelompok `links`, bagian 1/1 (359 DocType, `API Request Log`..`Workspace Sidebar Item`): GET /api/v2/doctype/<dt>/meta (api/v2.py:get_meta → Meta.as_dict(no_nulls=True))."
+description: "Semua DocType snapshot (383 DocType), tanpa kelompok `links`, bagian 1/1 (366 DocType, `API Request Log`..`Workspace Sidebar Item`): GET /api/v2/doctype/<dt>/meta (api/v2.py:get_meta → Meta.as_dict(no_nulls=True))."
 headers: {Accept: application/json, X-Frappe-CMD: "", X-Requested-With: XMLHttpRequest}
 steps:
   - name: API Request Log
@@ -715,6 +715,26 @@ steps:
       method: GET
       path: "/api/v2/doctype/KT%20Child/meta"
     expect_same: [status, body, raw]
+  - name: KT Customize
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Customize/meta"
+    expect_same: [status, body, raw]
+  - name: KT Customize Row
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Customize%20Row/meta"
+    expect_same: [status, body, raw]
+  - name: KT Customized
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Customized/meta"
+    expect_same: [status, body, raw]
+  - name: KT Customized Row
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Customized%20Row/meta"
+    expect_same: [status, body, raw]
   - name: KT Disable
     request:
       method: GET
@@ -755,10 +775,20 @@ steps:
       method: GET
       path: "/api/v2/doctype/KT%20Parent/meta"
     expect_same: [status, body, raw]
+  - name: KT Perm Target
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Perm%20Target/meta"
+    expect_same: [status, body, raw]
   - name: KT Public
     request:
       method: GET
       path: "/api/v2/doctype/KT%20Public/meta"
+    expect_same: [status, body, raw]
+  - name: KT Queued Submit
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Queued%20Submit/meta"
     expect_same: [status, body, raw]
   - name: KT Read Only
     request:
@@ -859,6 +889,11 @@ steps:
     request:
       method: GET
       path: "/api/v2/doctype/KT%20Time%20Row/meta"
+    expect_same: [status, body, raw]
+  - name: KT Timeline
+    request:
+      method: GET
+      path: "/api/v2/doctype/KT%20Timeline/meta"
     expect_same: [status, body, raw]
   - name: KT Titled
     request:

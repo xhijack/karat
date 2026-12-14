@@ -2,7 +2,7 @@
 name: read/meta/getdoctype_all_1
 as: Administrator
 milestone: M2
-description: "Semua DocType snapshot (376 DocType), bagian 1/4 (94 DocType, `API Request Log`..`Email Domain`): frappe.desk.form.load.getdoctype (desk/form/load.py:getdoctype → get_meta_bundle, FormMeta.as_dict)."
+description: "Semua DocType snapshot (383 DocType), bagian 1/4 (96 DocType, `API Request Log`..`Email Group`): frappe.desk.form.load.getdoctype (desk/form/load.py:getdoctype → get_meta_bundle, FormMeta.as_dict)."
 headers: {Accept: application/json, X-Frappe-CMD: "", X-Requested-With: XMLHttpRequest}
 steps:
   - name: API Request Log
@@ -569,4 +569,16 @@ steps:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype
       query: {doctype: Email Domain}
+    expect_same: [status, body, raw]
+  - name: Email Flag Queue
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Email Flag Queue}
+    expect_same: [status, body, raw]
+  - name: Email Group
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: {doctype: Email Group}
     expect_same: [status, body, raw]
