@@ -6,10 +6,15 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
 ## Status
 
 - **M5** (kustomisasi dan kolaborasi, `SPEC.md:552-562`) dimulai 13 Desember 2026 sesudah Gate 2: riset paralel di
-  `docs/m5/`, rencana `docs/m5/plan.md` menyusul. Sampai M5 site tetap dibuat oracle (`bench new-site`, `SPEC.md:133`);
+  `docs/m5/`. Sampai M5 site tetap dibuat oracle (`bench new-site`, `SPEC.md:133`);
   Q1–Q5 tetap default. Pekerjaan M5 yang sudah diputuskan Gate 2: DEV-46 di awal M5 (fail-safe `delete_items` untuk
   item yang bukan str), port `active_sessions`/My Settings (K-G2-8), dan optimasi CI dengan anggaran 45 menit (revisi
   M4-D3).
+  Rencana [docs/m5/plan.md](docs/m5/plan.md) revisi 1 diterima (K-M5-1); keputusan [docs/m5/decisions.md](docs/m5/decisions.md);
+  kontrak [docs/m5/interfaces.md](docs/m5/interfaces.md); kepemilikan `docs/m5/owners.tsv`. Gelombang 1 (S1-S8) dan
+  Gerbang 1 (G1, 14 Des 2026: fixture v5, ADR 0008/DEV-54, [docs/m5/handoff-wave1.md](docs/m5/handoff-wave1.md))
+  selesai; deviasi baru M5 sejauh ini DEV-46 dan DEV-54. Kerja paralel M5 (M5-D6): port tahap `193NN` (proses kedua
+  `194NN`, OE `197NN`-`199NN`), gerbang `195N0`, reviewer `196NN`, DB `karat_m5sNN`/`karat_m5gN`/`karat_m5rNN`.
 - **M4** (Desk untuk user biasa, Gate 2) selesai 13 Desember 2026: tiga run `KARAT_MILESTONE=M4 scripts/ci.sh full`
   berturut-turut untuk HEAD kode akhir `ede91dd` lulus (`20261213T062100Z`, `20261213T070415Z`, `20261213T074624Z`),
   commit stempel `9f123c9`, `scripts/ci.sh rust` untuk commit stempel lulus (`20261213T082820Z`). Laporan
@@ -53,8 +58,8 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
   13; tidak ada yang ber-"Dihapus di" M4 atau lebih awal, diperiksa `KARAT_STUB_GATE=M4 cargo test -p karat-cli --test
   stub_registry` dengan aturan 7–9 tegas; 13 pengecualian biaya bernama di ADR 0003, disetujui Gate 2 13 Des 2026;
   aturan E-15/E-21).
-  Deviasi: [docs/deviations.md](docs/deviations.md) (DEV-1..45; DEV-26 tidak dipakai, DEV-38 cadangan U6 yang tidak
-  dipakai). Errata SPEC: [docs/spec-errata.md](docs/spec-errata.md) (E-1..E-21; E-14..E-21 diterima user di Gate 2,
+  Deviasi: [docs/deviations.md](docs/deviations.md) (DEV-1..46 dan DEV-54; DEV-47..53 dialokasikan untuk tahap M5
+  berikutnya di `docs/m5/decisions.md`; DEV-26 tidak dipakai, DEV-38 cadangan U6 yang tidak dipakai). Errata SPEC: [docs/spec-errata.md](docs/spec-errata.md) (E-1..E-21; E-14..E-21 diterima user di Gate 2,
   E-1..E-13 menunggu user).
 - Keputusan dan kontrak M1: [docs/m1/decisions.md](docs/m1/decisions.md). Catatan riset per area: `docs/m1/*.md`,
   `docs/m2/*.md`, `docs/m3/*.md`, `docs/m4/*.md`.

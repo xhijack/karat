@@ -380,7 +380,8 @@ pub trait KaratJobsProbe: Send + Sync {
 
 Subperintah `karat-difftest reset-db [--verify-only]` dan `karat-difftest schema`; field skenario `ddl: bool` dan langkah
 `dbdiff (skema)`; target OE runner `DIFFTEST_ORACLE_KIND=oe` dengan `DIFFTEST_ORACLE_DB`/`_REDIS`/`_FILES` (M5-D18 h);
-pagar oracle hidup (tanpa token jendela -> TIDAK-DIJALANKAN). E2E (`e2e/tests/helpers.ts`, S3): `requireRestoredRun()`,
+pagar oracle hidup (tanpa token jendela -> TIDAK-DIJALANKAN); aturan tabel `scenarios/write/dbdiff.yaml` field `decrypt_invalid: [token]`
+(`TableRule::decrypt_invalid`, G1 aditif: token Fernet literal dari kunci lain dibandingkan literal, `docs/difftest.md`). E2E (`e2e/tests/helpers.ts`, S3): `requireRestoredRun()`,
 `secondBrowser()`, `eventually(fn, ms)`, `waitListLoaded(page, doctype)`. `scripts/oracle-sandbox.sh
 {serve,worker,socketio,exec,backup,restore,heartbeat,down}` (S2; port dari `SANDBOX_HTTP_PORT`/`SANDBOX_REDIS_PORT`/
 `SANDBOX_SOCKETIO_PORT`, bind 127.0.0.1). `KARAT_JOBS_BACKEND={inline,redis}` (S5, dibalik S10). Semafor

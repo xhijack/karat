@@ -1487,9 +1487,20 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-Berkas lisensi repo Dropbox (dan salinan sans-serif/python-zxcvbn) juga menyebut lisensi data daftar frekuensi:
-daftar frekuensi TV dan film dari Wiktionary (Creative Commons Attribution-ShareAlike 3.0 Unported), daftar 10.000
-password umum dari Mark Burnett (CC BY-SA 3.0, dengan izin alternatif pemakaian dengan atribusi kepada Mark Burnett,
-xato.net), serta nama dan nama keluarga umum dari data Sensus AS 2000 (domain publik di AS). Atribusi ini dicatat untuk
-`crates/karat-zxcvbn/data/*.json`; kecocokan syarat ShareAlike dengan lisensi MIT repo ini dibawa ke ORCH (isu terbuka
-`docs/m5/handoff-wave1.md`).
+Atribusi sumber data `crates/karat-zxcvbn/data/frequency_lists.json` (diperiksa G1 M5 14 Des 2026; `LICENSE.txt` repo
+Dropbox di atas hanya memuat lisensi MIT kode, tanpa ketentuan data). README Dropbox zxcvbn bagian "Acknowledgments"
+dan pembukaannya menyebut asal daftar yang sama dengan salinan Python-nya (`zxcvbn/frequency_lists.py` zxcvbn-python
+4.5.0):
+
+- daftar frekuensi kata bahasa Inggris di televisi dan film (2006), dibangun para kontributor Wiktionary
+  (`http://en.wiktionary.org/wiki/Wiktionary:Frequency_lists`); teks Wiktionary tersedia di bawah lisensi Creative
+  Commons Attribution-ShareAlike (catatan kaki halaman sumber `Wiktionary:Frequency_lists/TV/2006/1-1000`);
+- korpus password yang dirilis Mark Burnett (README Dropbox: "Mark Burnett for releasing his 10M password corpus and
+  for his 2005 book" *Perfect Passwords*);
+- nama depan dan nama keluarga umum dari data sensus Amerika Serikat;
+- daftar frekuensi kata Wikipedia bahasa Inggris (`data/english_wikipedia.txt` repo Dropbox; teks Wikipedia juga
+  tersedia di bawah lisensi Creative Commons Attribution-ShareAlike).
+
+Perubahan oleh Karat: daftar diubah dari modul Python zxcvbn-python ke JSON berperingkat (urutan dan isi tetap; cek
+`crates/karat-zxcvbn/data/SHA256SUMS`). Status lisensi data (folder `crates/karat-zxcvbn/data/` berlisensi terpisah
+dengan atribusi, kode tetap MIT) diusulkan ORCH dan dibawa ke user di G2 (K-M5-18, `docs/m5/decisions.md`).

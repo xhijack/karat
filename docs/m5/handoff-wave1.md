@@ -19,9 +19,9 @@ ada di `handoff-sNN.md`. Review adversarial G1 dan regenerasi `owners.tsv` dijal
 | (2) Jendela `G1-fixture-v5`: fixture v5, rekaman, data uji v5, `ci.sh full` | langkah 1-17 selesai; run 4 gagal `difftest` (2 sebab, diperbaiki agen pengganti 19b-19c); jendela kedua `G1-fixture-v5-2` dibuka 18.14, `ci.sh full` run 5 berikutnya (bagian "Progres jendela") | `d6d54ba`, `78f5b41`, `80a13cb`, `d702512`, `aa209ea`, `05eb310` |
 | (3) Notice dan baris registri multi-tahap, "Upstream map" | selesai | `9173af7` |
 | (4) `interfaces.md` dicocokkan dengan HEAD | selesai (K-M5-10, bagian 9, bagian 11 tambahan) | `d47e71b` |
-| (5) Pemantauan ambang 3x dan proyeksi | belum | |
-| (6) Handoff gelombang 1 lengkap | belum | |
-| (7) Pembersihan | belum | |
+| (5) Pemantauan ambang 3x dan proyeksi | selesai (bagian 7; proyeksi CI M5-D4 bagian 6) | `a1218d7`, commit ini |
+| (6) Handoff gelombang 1 lengkap | selesai kecuali langkah akhir jendela dan pembersihan (bagian 6, 8, 10) | commit ini |
+| (7) Pembersihan | berjalan (bagian 10) | |
 
 ## Progres jendela
 
@@ -59,6 +59,8 @@ penanda `/tmp/karat-oracle.lock.dirty` memulai dari langkah pemulihan (handoff-s
 | 19a Jendela kedua dibuka (agen G1 pengganti) | 18.14 | 18.15 | `oracle_window_begin G1-fixture-v5-2`: pid 146937, token di scratch `m5-g1b/window.env`, `.dirty` ditulis. Pembuka: `restore_oracle` cepat 1,87 dtk (reset-db 0 DML), `verify-v5` `JUMLAH BEDA 0`, counter 86 entri sama dengan `karat_pristine`, berkas oracle cocok `files-v4.sha256`, `reset-db --verify-only --manifest fixtures/pristine-v5.sums` sama, `tabSessions` 0 |
 | 19b Perbaikan (b) dbdiff `__Auth` | 18.05 | 18.12 | aturan sempit `decrypt_invalid` (hanya token persis `seed.py:BADTOKEN` literal; token gagal lain tetap dilaporkan; token terdaftar yang bisa didekripsi = aturan basi). Alternatif G1 pertama ("lapor hanya bila semua token kolom gagal") ditolak karena lebih longgar (`d702512`) |
 | 19c K-M5-16 dan K-M5-15 diterapkan | 18.12 | 18.20 | `review_items_int_join` di KT AutoInc + langkah KT Simple DEV-46 (`aa209ea`); ADR 0008 B2, DEV-54, pemanasan `login_lockout`, skenario baru `login_fail_cold_cache` (`05eb310`). Self-check oracle berpemulihan 3/3, 45 PASS. Oracle vs Karat (`karat_m5g1`, 19510): `login_lockout` 20/20, `login_fail_cold_cache` 3 PASS + 1 DEV-54, `review_items_int_join` 18 PASS + 3 DEV-46, dbdiff skenario PASS. Dua run subset pertama gagal hanya `ip_address` 10.0.2.1 vs 127.0.0.1 di dbdiff `login_lockout` karena belum ada skenario ber-login dengan `db_check` sebelumnya (isu runner bagian 8 butir 5); dengan `write/api/commit_rollback` di depan lulus |
+| 19d `ci.sh full` M4 run 5 | 18.21 | 18.58 | `20261214T112128Z` HEAD `226dcdf`: **LULUS**, `total ok 2222s`; semua tahap ok, `finalize_oracle` ok (verify-v5 0, counter sama, berkas cocok, `--verify-only` sama, `.dirty` dihapus). Rincian bagian 6 |
+| 19e Self-test harness `--repeat 2` ulang | 18.58 | 19.00 | `dbdiff.rs` berubah sejak 10.45, jadi diulang: `DIFFTEST_RESTORE=all … --self-check --only write/harness/ --repeat 2` 20/20, 86 PASS, 0 FAIL, 0 5xx, 73 dtk. Menulis oracle sesudah `finalize_oracle`, jadi langkah akhir diulang (19f) |
 
 ## 1. Pemeriksaan awal (langkah 0)
 
@@ -77,10 +79,10 @@ penanda `/tmp/karat-oracle.lock.dirty` memulai dari langkah pemulihan (handoff-s
 
 | Syarat | Hasil |
 | --- | --- |
-| `ci.sh full` M4 lulus di v5 | (menunggu run 2 `20261214T040911Z`; bagian 6) |
-| `verify-v5.sql` = 0 | **Lulus.** 132 cek `JUMLAH BEDA 0` di DB oracle sesudah migrate (langkah 8), sesudah uji pemulihan (langkah 9), dan di `karat_m5g1` (langkah 11); `finalize_oracle` run 2 (bagian 6) |
-| Self-test harness `--repeat 2` stabil | **Stabil.** `DIFFTEST_RESTORE=all scripts/difftest.sh --self-check --only write/harness/ --repeat 2` di jendela: 20/20 (10 skenario x 2, termasuk `ddl_index`, `ddl_modify`, `ddl_reset`, `ddl_reset_after` terhadap oracle hidup), 86 PASS, 0 FAIL, 0 DEV, 0 5xx, 64 dtk |
-| `reset-db --verify-only` lulus di DB oracle | **Lulus.** Kode 0 di DB oracle v4 terhadap `pristine-v4.sums` (langkah 3) dan di DB oracle v5 terhadap `pristine-v5.sums` (langkah 9); juga di `finalize_oracle` run 2 |
+| `ci.sh full` M4 lulus di v5 | **Lulus.** Run 5 `20261214T112128Z` untuk HEAD kode akhir `226dcdf`: `total ok 2222s` (bagian 6) |
+| `verify-v5.sql` = 0 | **Lulus.** 132 cek `JUMLAH BEDA 0` di DB oracle sesudah migrate (langkah 8), sesudah uji pemulihan (langkah 9), di `karat_m5g1` (langkah 11), di pembuka jendela kedua (19a), di `finalize_oracle` run 4 dan run 5, dan di langkah akhir (bagian "Progres jendela") |
+| Self-test harness `--repeat 2` stabil | **Stabil.** `DIFFTEST_RESTORE=all scripts/difftest.sh --self-check --only write/harness/ --repeat 2` di jendela: 20/20 (10 skenario x 2, termasuk `ddl_index`, `ddl_modify`, `ddl_reset`, `ddl_reset_after` terhadap oracle hidup), 86 PASS, 0 FAIL, 0 DEV, 0 5xx; jendela pertama 64 dtk (10.45), diulang di jendela kedua sesudah `dbdiff.rs` berubah (19.00, 73 dtk, hasil sama) |
+| `reset-db --verify-only` lulus di DB oracle | **Lulus.** Kode 0 di DB oracle v4 terhadap `pristine-v4.sums` (langkah 3) dan di DB oracle v5 terhadap `pristine-v5.sums` (langkah 9, 19a); juga di `finalize_oracle` run 4 dan run 5 dan di langkah akhir |
 | Signature M5-D1 cocok dengan HEAD | **Cocok** dengan dua perubahan tercatat: `zxcvbn -> Result` (K-M5-10) dan bentuk nyata harness bagian 9 (teks lama indikatif); bagian 11 tambahan aditif (`docs/m5/interfaces.md`, commit `d47e71b`) |
 
 ## 3. Skenario `reset`/`ddl` gelombang 1 terhadap oracle hidup (jendela G1)
@@ -99,7 +101,9 @@ ditambah `write/bulk/delete_items_bool_name` DEV-46) **15/15, 153 PASS, 0 FAIL**
 | `write/auth/send_login_link_rate` (S8) | LULUS | Retry-After bertoleransi |
 | `write/harness/ddl_reset_after` (S2) | LULUS | meta oracle segar sesudah reset skema |
 | `write/harness/ddl_index`, `ddl_modify`, `ddl_reset` (S2) | gagal di luar gerbang | Karat 501 tulis Custom Field/Property Setter (S12/S16), seperti diharapkan |
-| `write/auth/login_lockout` (S8) | gagal di luar gerbang: **16 PASS / 3 FAIL persis** seperti handoff-s08 (langkah 1 raw `exception`/`exc`, langkah 16 owner Activity Log, dbdiff owner/modified_by) | menunggu keputusan draft ADR 0008 (isu terbuka); dbdiff juga menunjukkan `ip_address` 10.0.2.1 vs 127.0.0.1 karena masker `<CLIENT_IP>` belum dipelajari di run subset (bagian 8) |
+| `write/auth/login_lockout` (S8) | jendela pertama: **16 PASS / 3 FAIL persis** seperti handoff-s08 (langkah 1 raw `exception`/`exc`, langkah 16 owner Activity Log, dbdiff owner/modified_by). Sesudah K-M5-15 (ADR 0008 B2, jendela kedua 18.19): **LULUS 20/20** termasuk dbdiff dan `db_check` owner | run subset tanpa skenario ber-login dengan `db_check` sebelumnya menunjukkan `ip_address` 10.0.2.1 vs 127.0.0.1 (masker `<CLIENT_IP>` belum dipelajari, bagian 8 butir 5) |
+| `write/auth/login_fail_cold_cache` (baru, K-M5-15) | LULUS: 3 PASS + 1 DEV-54 (langkah 1: `raw` 138 vs 72 karakter karena `exception`/`exc`, owner/modified_by Activity Log Administrator vs Guest); self-check 4/4 | |
+| `write/delete/review_items_int_join` (M3, K-M5-16) | LULUS: 18 PASS + 3 DEV-46 (500/200, 500/200, 404/202), dbdiff skenario PASS; self-check 21/21 | bagian KT AutoInc tegas (500 `TypeError` join, item sukses tetap ter-commit) |
 | `read/filter_shape/between_non_ascii` (S23), `read/perm/website_shared` langkah 2 (S17), `write/guard/review_global_search_child` (S9), `write/naming/review_dnr_sanitize_column_upper` | gagal di luar gerbang | pemilik gelombang berikutnya, tidak berubah oleh G1 |
 | `write/bulk/delete_items_bool_name` (M4, DEV-46) | gagal di run subset: dbdiff `tabUser.last_ip` 10.0.2.1 vs 127.0.0.1 | artefak run subset (skenario token/Guest tanpa IP klien yang sudah dipelajari runner); di run penuh lulus (bagian 6) |
 
@@ -120,6 +124,18 @@ Website: `www/` 22/22 bergerbang lulus (langkah 17). Meta oracle sesudah reset s
 6. H9 `scripts/e2e-karat.sh` + `e2e/scripts/run-tagged.sh` (langkah 18d, `45fb3c6`): baris `Karat M1:` dari spec `@M5`
    mode laporan tidak lagi menggagalkan H9 gerbang < M5. Tanpa ini setiap spec `@M5` yang menyentuh D-4 di Karat
    (pasti terjadi sepanjang M5) menggagalkan `e2e-karat` gerbang M4, bertentangan dengan M5-D3 ("mode laporan").
+7. dbdiff `__Auth` (agen pengganti, `d702512`): aturan `decrypt_invalid` di `scenarios/write/dbdiff.yaml` berisi persis
+   token `seed.py:BADTOKEN` (KT Types `kt5-badtoken`, F7). Hanya token itu dibandingkan literal; token lain yang gagal
+   didekripsi tetap `InvalidToken` (termasuk satu token salah di antara token benar), token terdaftar yang bisa
+   didekripsi = aturan basi, `--check` menolak `decrypt_invalid` tanpa `decrypt`. Alternatif agen G1 pertama (laporkan
+   hanya bila semua token kolom satu sisi gagal; diff tersimpan di scratch `m5-g1b/dbdiff-alt-allfail.diff`) ditolak
+   karena lebih longgar. Catatan: uji unit draf pertama gagal karena token "lain" hanya mengubah karakter terakhir
+   sebelum `==`, yang bit rendahnya dibuang dekoder base64 (token tetap valid).
+8. K-M5-16 (`aa209ea`): `write/delete/review_items_int_join` tujuan M3 diuji tegas di KT AutoInc (`isolation: reset`),
+   langkah KT Simple bernama angka ber-`deviation: DEV-46` diikuti langkah baca tegas; DEV-46 mencantumkan skenario.
+   Pemindahan selesai dalam ±15 menit (bukan butir G1-fix).
+9. K-M5-15 (`05eb310`): ADR 0008 (diterima, B2), DEV-54, pemanasan `login_lockout`, skenario baru
+   `write/auth/login_fail_cold_cache`, K-M5-15..K-M5-19 di `decisions.md`.
 
 ## 5. Ringkasan per tahap gelombang 1
 
@@ -135,6 +151,75 @@ Rincian di `handoff-sNN.md`; laporan agen di scratch workflow `wf_85420bf3-f50` 
 | S6 zxcvbn ([handoff-s06.md](handoff-s06.md)) | `karat-zxcvbn` (vektor emas 164/164, property 900/900), `test_password_strength`, spec `desk-password.spec.ts` | spec lulus di oracle (`ci.sh full` e2e-oracle G1); di Karat gagal mode laporan (`get_country_timezone_info` D-4, bagian 8) |
 | S7 dokumen dan cache ([handoff-s07.md](handoff-s07.md)) | `run_onload_dispatch`, `add_seen`/`add_viewed`, virtual `active_sessions`, perm_log, pembersihan cache after-commit/rollback, `get_open_count` (+ timeout `{"count": []}`) | terpenuhi; `getdoc_seen` lulus oracle hidup G1 |
 | S8 auth II ([handoff-s08.md](handoff-s08.md)) | tracker login, `@rate_limit`, Password field, `get_password` | `send_login_link_rate` lulus oracle hidup G1; `login_lockout` 16/3 menunggu keputusan draft ADR 0008 |
+
+## 6. `ci.sh full` M4 di v5, waktu CI, dan proyeksi M5-D4
+
+**Run lulus**: `KARAT_MILESTONE=M4 scripts/ci.sh full` run 5 `20261214T112128Z` untuk HEAD `226dcdf` (kode akhir G1;
+commit sesudahnya hanya dokumen), di jendela `G1-fixture-v5-2`: `total ok 2222s` (37,0 menit, di bawah anggaran 45
+menit M5-D4). Run sebelumnya: run 1-3 dihentikan G1 pertama untuk perbaikan (langkah 18a-18f), run 4
+`20261214T042332Z` (HEAD `3d91405`) gagal hanya `difftest` (dua sebab, diperbaiki 19b-19c), total 1.982 dtk.
+
+| Tahap / bagian (run 5) | Hasil | Durasi |
+| --- | --- | --- |
+| `oracle` | ok | 8 dtk |
+| `rust` ‖ `e2e-oracle` | ok / ok | pasangan 206 dtk: `rust` ±205 dtk (1.569 lulus, 0 gagal, 2 diabaikan; kompilasi uji 36 dtk karena `dbdiff.rs` berubah; `check-m4-docs` final LULUS), `e2e-oracle` ±122 dtk (Playwright 17 passed 2,0 menit, termasuk `desk-password.spec.ts` @M5) |
+| `audit` | ok | 4 dtk |
+| `difftest` ‖ `e2e-karat` | ok / ok | 2.003 / 2.004 dtk; `e2e-karat:h9` tegas 0 isu, `e2e-karat:m5` laporan rc=1 (`desk-password.spec.ts` di Karat, bagian 8 butir 7) |
+| `difftest:self-check` | 552/552 lulus, 5.527 PASS | 861 dtk (reset 90x/75,5 dtk, property 4,2 dtk, tunggu job 297/memo 134/153,6 dtk) |
+| `difftest:oracle-vs-karat` | ok (bergerbang lulus; 12/20 di atas gerbang lulus, tidak bergerbang) | 1.117 dtk (reset 90x/42,3 dtk, `end_pause` 110,4 dtk, dbdiff penuh 24,5 dtk, property 16,8 dtk, tunggu job 300/memo 174/104,3 dtk) |
+| pemulihan O1 | `restore-oracle` 1,5/1,4 dtk, `restore-karat` **1,9 dtk** (run 4: 36,6 dtk impor penuh karena pristine `karat_difftest` belum v5) | |
+| paralel P1-P4, roundtrip, `oracle-final` | semua ok | roundtrip 20 dtk; `oracle-final` 4 dtk |
+| `d4-log` / 5xx | tegas 14 baris (semua dari skenario M5 di atas gerbang, laporan) / 501=14, khusus Karat 0, tiruan oracle 551 | |
+| `restore:cadangan` | `karat_citest` (tabel probe uji, K-M5-17, bagian 8 butir 2) | tahap tetap ok lewat impor penuh |
+
+**`ci-stats.py`** (`python3 -I scripts/report/ci-stats.py --full-only --last 1`): direktori terberat self/ovk (dtk)
+`desk/realtime` 142/139, `write/delete` 73/91, `write/naming` 64/62, `write/validate` 43/60, `write/file` 45/56,
+`desk/limited` 43/43, `write/lifecycle` 36/40, `write/harness` 32/32, `read/meta` 23/39, `desk` 22/38.
+
+**W7 per skenario** (badan skenario dari `difftest.log` run 5; run 4 dalam kurung):
+
+| Jenis | n | self rerata (median) | ovk rerata (median) |
+| --- | --- | --- | --- |
+| shared | 496 | 0,94 (0,50) dtk [0,86] | 1,43 (0,90) dtk [1,15] |
+| `isolation: reset` | 45 | 5,45 (4,50) dtk [5,03] | 4,89 (3,50) dtk [4,48] |
+| realtime (`desk/realtime`) | 11 | 12,91 (11,00) dtk [12,67] | 12,59 (11,20) dtk [12,11] |
+
+Biaya tambahan per skenario baru: shared ±2,4 dtk (self + ovk); reset ±11-13,5 dtk (badan + reset kedua sisi
+±2,6 dtk + segmen dbdiff penuh ±0,5 dtk); realtime ±25,5 dtk. **Proyeksi gerbang M5** (dasar run 5 2.222 dtk; dasar run 4
+1.982 dtk dalam kurung, selisih keduanya derau host): ±55 skenario reset baru (ci.md 5.5) +616-743 dtk; ±65-80 skenario
+shared/realtime baru +154-190 dtk bila semuanya shared, ditambah 0-347 dtk bila sampai 15 di antaranya realtime;
+property password ±75 dtk; spec E2E admin ±9 menaikkan `e2e-oracle` ke ±257 dtk sehingga pasangan `rust ‖ e2e-oracle`
+naik ≤ 51 dtk; `backup-rt` (O8, berpasangan dengan `difftest`) dan `karat_jobs_idle` (W5 serentak) di luar jalur kritis.
+Jumlah: **±51-60 menit (±47-56)** tanpa O4; dengan O4 (ci.md 7.1: hemat 250-330 dtk) **±46-56 menit (±42-52)**.
+Penyumbang terbesar adalah skenario reset (±10-12 menit). Menurut M5-D4 ini memicu jalur bersyarat bila proyeksi G2
+dengan O4 tetap > 42 menit (G2-fix-c O2b dan draft ADR O6 oleh ORCH di G2); angka G2 harus diukur ulang dengan suite
+nyata gelombang 2. Penghematan O1-O3/O7 yang sudah terealisasi: run M4-suite 33,0-37,0 menit vs rerata tiga run
+penutupan M4 41,4 menit.
+
+**`rust` vs `e2e-oracle` (untuk S3b)**: `rust` lebih lama di semua run G1 (run 2-4: 174/168/167 dtk vs Playwright ±113
+dtk; run 5: 205 vs ±122 dtk). Menurut M5-D4, S3b memindah uji DB berat (`backup_restore`, `scheduler_two_procs`,
+`schema_db`) ke tahap latar O8 yang berpasangan dengan `difftest` begitu uji itu masuk.
+
+**Biaya nyata probe `EVAL_RO`** (`INFO commandstats` `redis-queue` oracle sebelum/sesudah run 5): `eval_ro` +1.868
+panggilan, +459.938 µs (±246 µs per panggilan, ±0,46 dtk CPU Redis per run); `llen` +1.280, `zcard` +659. Tidak
+terukur dampaknya di waktu dinding (`jobs-wait` self-check 153,6 dtk untuk 297 tunggu, 134 memo; probe lama 0).
+
+**Sampler `Threads_connected`** MariaDB oracle 3320 per 10 dtk selama run 5 (scratch `m5-g1b/threads.log`, 223 sampel):
+min 1, median 9, maks 14; selama run 3-4 (G1 pertama, `m5-g1/threads.log`, 294 sampel) min 1, median 5, maks 17.
+`Max_used_connections` 54 (kumulatif sejak server oracle mulai 3 hari lalu, bukan run ini). Gelombang 1 berjalan tanpa
+agen gerbang, jadi tidak ada sampler selama gelombang 1 sendiri.
+
+**`ROUNDTRIP_SCHEMA_BASE` diputuskan G1: bawaan tanpa env** (DB site oracle sesudah suite yang sama), sesuai usulan S2.
+Bukti: S2 R1-R4 (handoff-s02 "Usulan `ROUNDTRIP_SCHEMA_BASE`": R3a gagal seperti seharusnya, R3b `pristine` lulus
+padahal DDL oracle tidak dibuat Karat, jadi `pristine` melonggarkan H-C5), dan tahap `difftest:roundtrip` run 4 dan 5
+ok dengan bawaan (22 dan 20 dtk). `pristine` hanya kenop darurat atas keputusan ORCH/gerbang, tidak dipakai `ci.sh`.
+
+**Biaya sementara** (`scripts/report/cost.py --focus M5`, harga `scripts/report/prices-20261103.json`, titik potong 14
+Des 11.21 UTC; keluaran di scratch `m5-g1b/cost2/`): M5 3 workflow, 53 agen, 6.583 panggilan, jam aktif 10,20,
+agen-jam 26,13, **$618** setara API (cache read 62%, output 20%, cache write 18%). Per workflow: perencanaan
+`wf_ce175b7a-ff8` 28 agen $236; gelombang 1 `wf_85420bf3-f50` 16 agen, jam aktif 3,76, agen-jam 12,96, **$294**;
+`wf_af18f0f5-f41` sampai titik potong 9 agen $88 (berjalan). Sesi orchestrator, kompaksi, dan subagen lepas dihitung
+sekali per sesi sejak awal ($187 periode "awal"), tidak dipecah per milestone. S26 menghitung ulang semuanya.
 
 ## 7. Pemantauan ambang 3x (plan bagian 8) dan proyeksi
 
@@ -161,25 +246,32 @@ ditambah ±0,5-0,8 H jendela/CI = **±10,5-10,8 H**, di atas 9 H: **ORCH membawa
 
 ## 8. Isu terbuka
 
-1. **Draft ADR 0008 (S8, menunggu ORCH/user)**: `write/auth/login_lockout` oracle hidup vs Karat 16 PASS / 3 FAIL persis
-   seperti gladi OE (request pertama sesudah cache dikosongkan berjalan sebagai Administrator,
-   `frappe/app.py:init_request` -> `setup_module_map` -> `connect(set_admin_as_user=True)`). Rekomendasi S8: opsi B2
-   (DEV baru, usulan DEV-54; teks skenario di handoff-s08 bagian "Teks B2 yang diuji di OE"). Draft masih di
-   handoff-s08; `docs/adr/0008-*.md` belum ada.
-2. **G1-fix (K-M5-6, K-M5-8)**: R0A-2 fail-safe (filter LIKE dan `order_by` atas field ber-mask), DEV-45 diperluas;
-   `Atom::Tuple` di `crates/karat-http/src/registry.rs` (param `user_data: tuple | None`, handoff-s06 Registri). Paritas
-   timeout `get_open_count` `{"count": []}` sudah selesai di `424677b` (S7 penutupan); errno bertipe di `FrappeError`
-   opsional.
-3. **Lisensi data zxcvbn (baru, G1)**: berkas lisensi repo Dropbox zxcvbn (dan sans-serif/python-zxcvbn) menyebut daftar
-   frekuensi TV/film Wiktionary dan 10.000 password Mark Burnett berlisensi CC BY-SA 3.0 (Burnett juga memberi izin
-   pakai dengan atribusi), nama Sensus AS domain publik. `crates/karat-zxcvbn/data/*.json` dibangkitkan dari daftar itu
-   (S6). Atribusi dicatat di `THIRD_PARTY_NOTICES.md`; kecocokan syarat ShareAlike dengan repo MIT (ADR 0007) perlu
-   keputusan ORCH/user (kandidat ADR).
-4. **`restore:cadangan karat_citest`** (ORCH pasca-gelombang 1): tetap muncul di `ci.sh full` G1 (`karat_detached_probe`,
-   `karat_lock_probe` dari `crates/karat-db/tests/{detached_db,lock_db}.rs`, juga `karat_probe` dari
-   `crates/karat-http/tests/{db_pipeline,after_commit}.rs`). Tahap tetap ok lewat impor penuh. Usulan G1: uji membuang
-   tabel probe di akhir (pemilik uji, G1-fix), bukan pengecualian di `plan_reset` (pengecualian melemahkan verifikasi
-   O1).
+1. **ADR 0008 diputuskan (K-M5-15), tidak terbuka lagi**: opsi B2 diterapkan G1 (`05eb310`), DEV-54; `login_lockout`
+   20/20 dan `login_fail_cold_cache` 3 PASS + 1 DEV terhadap oracle hidup (bagian 3). Kandidat GHSA upstream (traceback
+   ke klien tanpa login, atribusi audit salah sesudah `clear_cache`) disiapkan ORCH di luar repo. Penulis skenario
+   `reset` berikutnya: request pertama yang gagal sebelum `LoginManager` (login gagal, OPTIONS) terkena DEV-54; pakai
+   pemanasan `GET /api/method/ping` atau skenario khusus.
+2. **Butir G1-fix** (workflow berikut; tidak dikerjakan G1):
+   - K-M5-6: R0A-2 fail-safe (filter LIKE dan `order_by` atas field ber-mask tidak boleh memulihkan nilai), DEV-45
+     diperluas; semantik meniru perlakuan upstream terhadap field permlevel yang tidak boleh dibaca bila jalur itu ada,
+     selain itu `PermissionError`.
+   - K-M5-8: `Atom::Tuple` di `crates/karat-http/src/registry.rs` (param `user_data: tuple | None`, handoff-s06
+     Registri). Paritas timeout `get_open_count` `{"count": []}` sudah selesai di `424677b` (S7 penutupan); errno
+     bertipe di `FrappeError` opsional.
+   - K-M5-17: uji pemilik tabel probe (`crates/karat-http/tests/{db_pipeline,after_commit}.rs`,
+     `crates/karat-db/tests/{lock_db,detached_db}.rs`) membuang `karat_probe`, `karat_lock_probe`,
+     `karat_detached_probe` di akhir, bukan pengecualian di `plan_reset`. Sampai itu `restore:cadangan karat_citest`
+     tetap muncul di `history.tsv` (tahap ok lewat impor penuh; O1 tidak berlaku untuk `karat_citest`).
+   - K-M5-19: port `frappe/geo/country_info.py:get_country_timezone_info` (form KT Types, spec `@M5`
+     `desk-password.spec.ts` di Karat; D-4 S-HTTP-02).
+3. **Lisensi data zxcvbn (K-M5-18, dibawa ORCH ke user di G2)**: data tetap dipakai; usulan ORCH: folder
+   `crates/karat-zxcvbn/data/` dinyatakan berlisensi terpisah dengan atribusi, kode tetap MIT. G1 memeriksa atribusi:
+   `LICENSE.txt` repo Dropbox hanya memuat MIT kode (kalimat lama G1 pertama "berkas lisensi Dropbox menyebut lisensi
+   data" tidak benar); `THIRD_PARTY_NOTICES.md` kini menyebut sumber per daftar sesuai README Dropbox "Acknowledgments"
+   (Wiktionary TV/film 2006 dengan URL, korpus Mark Burnett, sensus AS, frekuensi Wikipedia), lisensi CC BY-SA teks
+   Wiktionary/Wikipedia menurut catatan kaki halaman sumber, dan perubahan oleh Karat (Python -> JSON). Berkas
+   keterangan di folder data menunggu keputusan user (tidak dibuat G1).
+4. **`restore:cadangan karat_citest`**: lihat butir 2 (K-M5-17).
 5. **Runner: masker `<CLIENT_IP>` di run subset** (S3/S10): skenario Guest/token yang berjalan sebelum skenario ber-login
    (mis. `--only-exact write/bulk/delete_items_bool_name`, atau `login_lockout`) membandingkan `tabUser.last_ip`/
    `tabActivity Log.ip_address` oracle `10.0.2.1` dengan Karat `127.0.0.1` tanpa masker, karena IP sisi hanya dipelajari
@@ -190,9 +282,8 @@ ditambah ±0,5-0,8 H jendela/CI = **±10,5-10,8 H**, di atas 9 H: **ORCH membawa
    `--only www/` tanpa `--milestone`). `ci.sh` oracle vs Karat memakai `--milestone M4` (bergerbang dulu) dan self-check
    konsisten di kedua fase, jadi CI tidak terdampak; run manual perlu `--milestone` atau `--only-exact`.
 7. **Spec @M5 `desk-password.spec.ts` di Karat** (S6, mode laporan): form KT Types memanggil
-   `frappe.geo.country_info.get_country_timezone_info` (D-4 S-HTTP-02 di Karat), sehingga spec gagal di Karat. Pemilik
-   method itu perlu ditetapkan ORCH (port kecil `frappe/geo/country_info.py`). Sisi oracle lulus (B14 review pembuka:
-   indikator kekuatan password sama dengan harapan di oracle).
+   `frappe.geo.country_info.get_country_timezone_info` (D-4 S-HTTP-02 di Karat), sehingga spec gagal di Karat; port
+   method itu butir G1-fix (K-M5-19, butir 2). Sisi oracle lulus (B14 review pembuka).
 8. **`e2e/tests/data/oracle-methods.json`** tidak dibangkitkan ulang di v5: butuh run berpemulihan dengan tes i dan
    `E2E_SUBMITTABLE="KT Submittable"` (pola G4 `3995bc7`); kandidat jendela G2.
 9. Dari penutupan gelombang 1: pemilik skenario tulis R0A-3 dan konfirmasi severity major R0A-4 (S1); `read/perm/
