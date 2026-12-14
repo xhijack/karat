@@ -21,6 +21,22 @@ DEV-46 (U5 K1), O2, dependency (U6), inventaris notice (K-GATE2-14), dan verifik
 | Verifikasi review pembuka (`review-g0.md` bagian 2 "Temuan mentah" lensa A/B dan bagian 3 "Verifikasi"): R0A-1 CONFIRMED dan diperbaiki (`7d23230`); R0A-2, R0A-5, R0B-1..7 CONFIRMED (dirutekan); R0A-3, R0A-4 PLAUSIBLE (OE: S7, S14); B12, B14 unchecked -> G1 | selesai | `7a79a99` |
 | `make check` hijau (1.428 lulus, 0 gagal, 2 diabaikan), `cargo deny check` ok, `KARAT_STUB_GATE=M4 stub_registry` 13/13, `karat-difftest --check` lulus | selesai | (commit ini) |
 | Pembersihan: proses Karat dihentikan, DROP DATABASE `karat_m5s01` dan `karat_m5s01_pristine`, DROP USER `karat_m5s01`@`'%'` dan `@'10.0.2.1'` (IF EXISTS), `flush_karat_redis karat_m5s01` (7 kunci), `rm -rf var/sites-karat_m5s01`, log `target/difftest/karat-serve-19301.log`, salinan binary di scratch. Tanpa OE, tanpa slot `res-lock.sh`, tanpa dokumen atau sesi di oracle hidup | selesai | (commit ini) |
+| Penutupan 14 Des (workflow `wf_af18f0f5-f41`, mulai 09.47 WIB): butir (1) self-check OE dan OE vs Karat kedua skenario DEV-46, butir (2) verifikasi tulis R0A-3/R0A-4 di OE. Rincian di bagian "Penutupan 14 Des" | berjalan | (commit ini) |
+
+## Penutupan 14 Des
+
+Agen penutupan S1 (workflow `wf_af18f0f5-f41`, mulai 14 Des 09.47 WIB) menutup syarat selesai S1 yang tertahan semafor
+swap (plan bagian 3.2 S1: "kedua skenario lulus terhadap OE ... dan oracle vs Karat pribadi"), tanpa memperluas
+lingkup. OE memakai `scripts/oracle-sandbox.sh` HEAD ≥ `bcab93c` dengan prosedur `handoff-s02.md` bagian "Prosedur OE
+terbukti"; env tahap `SANDBOX_STAGE=s01 SANDBOX_DB=karat_m5s01_oe SANDBOX_HTTP_PORT=19701 SANDBOX_REDIS_PORT=19801
+SANDBOX_SOCKETIO_PORT=19901`, Karat pribadi 127.0.0.1:19301 DB `karat_m5s01`, pristine `karat_m5s01_pristine`.
+Pemeriksaan pertama `scripts/res-lock.sh status` 09.48 WIB: `MemAvailable` 8.207 MiB, laju swap-in 0 halaman/detik,
+swap terpakai 7.754 MiB (informasi): memenuhi; `df -h /` sisa 11G.
+
+| Butir penutupan | Status | Commit |
+| --- | --- | --- |
+| (1) Self-check OE `write/delete/non_str_name` dan `write/bulk/delete_items_bool_name`, lalu OE vs Karat pribadi (tabel harapan bagian 3) | berjalan | |
+| (2) Verifikasi tulis review pembuka di OE: R0A-3 (`get_open_count` nama digit), R0A-4 (`assign_to.remove`/`remove_multiple`/`set_status` nama int); putusan `review-g0.md` bagian 3 | berjalan | |
 
 ## 1. Antarmuka nyata
 
