@@ -71,6 +71,9 @@ pub struct TableSchema {
     pub columns: Vec<ColumnSchema>,
     /// Per nama index, bagian urut `SEQ_IN_INDEX`.
     pub indexes: BTreeMap<String, Vec<IndexPart>>,
+    /// Foreign key (`information_schema.KEY_COLUMN_USAGE`): `<constraint> <kolom> -> <tabel>.<kolom>`. Tabel Frappe
+    /// tidak memakainya; `CREATE TABLE … LIKE` tidak menyalinnya, jadi reset menolak membangun ulang tabel ber-FK.
+    pub foreign_keys: BTreeSet<String>,
 }
 
 impl TableSchema {
@@ -96,6 +99,9 @@ impl TableSchema {
         }
         for (name, parts) in &self.indexes {
             out.push(format!("I\t{table}\t{name}\t{}", index_text(parts)));
+        }
+        for fk in &self.foreign_keys {
+            out.push(format!("F\t{table}\t{fk}"));
         }
         out
     }
@@ -184,6 +190,12 @@ pub enum SchemaDelta {
     },
     /// Objek non-tabel hanya ada di satu sisi.
     ObjectOnly { object: String, side: Side },
+    /// Foreign key hanya ada di satu sisi.
+    ForeignKeyOnly {
+        table: String,
+        key: String,
+        side: Side,
+    },
 }
 
 impl SchemaDelta {
@@ -196,7 +208,8 @@ impl SchemaDelta {
             | SchemaDelta::ColumnDef { table, .. }
             | SchemaDelta::ColumnOrder { table, .. }
             | SchemaDelta::IndexOnly { table, .. }
-            | SchemaDelta::IndexDef { table, .. } => Some(table),
+            | SchemaDelta::IndexDef { table, .. }
+            | SchemaDelta::ForeignKeyOnly { table, .. } => Some(table),
             SchemaDelta::ObjectOnly { .. } => None,
         }
     }
@@ -233,6 +246,9 @@ impl fmt::Display for SchemaDelta {
                 write!(f, "index `{table}`.`{index}`: A `{a}`, B `{b}`")
             }
             SchemaDelta::ObjectOnly { object, side } => write!(f, "objek {object} hanya di {side}"),
+            SchemaDelta::ForeignKeyOnly { table, key, side } => {
+                write!(f, "foreign key `{table}` {key} hanya di {side}")
+            }
         }
     }
 }
@@ -323,6 +339,26 @@ impl SchemaDump {
                 collation: text(r, 7)?,
             };
             t.indexes.entry(text(r, 1)?).or_default().push(part);
+        }
+        let rows = sqlx::query(
+            "SELECT TABLE_NAME, CONSTRAINT_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME \
+             FROM information_schema.KEY_COLUMN_USAGE \
+             WHERE TABLE_SCHEMA = ? AND REFERENCED_TABLE_NAME IS NOT NULL",
+        )
+        .bind(db)
+        .fetch_all(&mut *conn)
+        .await?;
+        for r in &rows {
+            let table = text(r, 0)?;
+            if let Some(t) = dump.tables.get_mut(&table) {
+                t.foreign_keys.insert(format!(
+                    "{} {} -> {}.{}",
+                    text(r, 1)?,
+                    text(r, 2)?,
+                    text(r, 3)?,
+                    text(r, 4)?
+                ));
+            }
         }
         for (sql, kind) in [
             (
@@ -514,6 +550,18 @@ fn diff_table(name: &str, a: &TableSchema, b: &TableSchema, out: &mut Vec<Schema
             side: Side::B,
         });
     }
+    for (keys, other, side) in [
+        (&a.foreign_keys, &b.foreign_keys, Side::A),
+        (&b.foreign_keys, &a.foreign_keys, Side::B),
+    ] {
+        for k in keys.difference(other) {
+            out.push(SchemaDelta::ForeignKeyOnly {
+                table: name.to_owned(),
+                key: k.clone(),
+                side,
+            });
+        }
+    }
 }
 
 /// Definisi kolom tanpa posisi (posisi dibandingkan lewat [`SchemaDelta::ColumnOrder`]).
@@ -646,6 +694,7 @@ mod tests {
             comment: String::new(),
             columns: vec![col(1, "name", "varchar(140)"), col(2, "qty", "int(11)")],
             indexes: BTreeMap::new(),
+            foreign_keys: BTreeSet::new(),
         };
         t.indexes
             .insert("PRIMARY".into(), vec![part(1, "name", false)]);
@@ -739,12 +788,14 @@ mod tests {
         let s = b.tables.get_mut("tabZ").unwrap();
         s.columns.swap(0, 1);
         s.engine = "Aria".into();
+        s.foreign_keys.insert("fk1 qty -> tabKT Simple.name".into());
         let d: Vec<String> = a.diff(&b).iter().map(ToString::to_string).collect();
         assert_eq!(
             d,
             [
                 "tabel `tabZ` engine: A `InnoDB`, B `Aria`",
                 "urutan kolom `tabZ`: A [name, qty], B [qty, name]",
+                "foreign key `tabZ` fk1 qty -> tabKT Simple.name hanya di B",
             ]
         );
     }

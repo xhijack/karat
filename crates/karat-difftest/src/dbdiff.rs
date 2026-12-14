@@ -16,15 +16,19 @@
 //! **dbdiff penuh** ([`full`]): setelah suite, semua tabel yang checksum-nya beda antar kedua DB di-dump penuh dan
 //! dibandingkan dengan aturan yang sama (`karat-difftest dbdiff`).
 //!
-//! **Reset** ([`reset_db`]): tabel yang checksum-nya beda dari DB pristine di server MariaDB yang sama dikosongkan lalu
-//! diisi `INSERT … SELECT` dari pristine dalam satu transaksi; sequence `ALTER SEQUENCE … RESTART WITH` (`SETVAL`
-//! tidak bisa turun). Cache sisi dikosongkan pemanggil (runner): oracle `FLUSHALL` `redis-cache`
+//! **Reset sadar-skema** ([`reset_db`], M5 S2: customize.md H-C1, ci.md 7.2 O1): [`plan_reset`] (fungsi murni)
+//! membandingkan checksum dan sidik skema ([`crate::schema::SchemaDump`]) setiap tabel DB target dengan DB pristine di
+//! server MariaDB yang sama. Tabel berisi beda dikosongkan lalu diisi `INSERT … SELECT` dari pristine dalam satu
+//! transaksi; tabel berskema beda (DDL) dibangun ulang `DROP` + `CREATE TABLE … LIKE` + `INSERT … SELECT`; sequence
+//! `ALTER SEQUENCE … RESTART WITH` (`SETVAL` tidak bisa turun); tabel di luar pristine, tabel hilang, dan objek non-tabel
+//! gagal (pemanggil jatuh ke pemulihan penuh). Sesudahnya checksum dan sidik semua tabel wajib sama dengan pristine. Cache sisi dikosongkan pemanggil (runner): oracle `FLUSHALL` `redis-cache`
 //! ([`crate::oracle_jobs::flush_oracle_cache`]), Karat prefix `<db>|*` + `PUBLISH <db>|karat:invalidate
 //! {"kind":"all"}` ([`flush_karat_redis`], `karat-core/src/cache.rs`).
 
 use crate::db::{self, DbError, DumpRow};
 use crate::diff::{Labels, diff_opt, drift};
 use crate::normalize::{SideNorm, apply_volatile, mask_plain, normalize_pair};
+use crate::schema::SchemaDump;
 use indexmap::IndexMap;
 use regex::Regex;
 use serde::Deserialize;
@@ -1033,18 +1037,48 @@ pub fn full_table(
         .map_err(|e| DbError::NoTable(format!("normalisasi {t}: {e}")))
 }
 
-// --- Reset dari DB pristine (H8) ----------------------------------------------------------------------------------
+// --- Reset sadar-skema dari DB pristine (H8; M5 S2: H-C1, O1) ------------------------------------------------------
 
-/// Keadaan DB pristine (dibaca sekali per run): checksum dan baris sequence.
+/// Checksum dan skema satu DB, bahan [`plan_reset`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DbFacts {
+    pub sums: Checksums,
+    pub schema: SchemaDump,
+}
+
+impl DbFacts {
+    /// Baca checksum ([`checksum_all`]) dan skema ([`SchemaDump::load`]) DB `db` lewat koneksi admin.
+    pub async fn load(admin: &mut MySqlConnection, db: &str) -> Result<DbFacts, DbError> {
+        Ok(DbFacts {
+            sums: checksum_all(admin, Some(db)).await?,
+            schema: SchemaDump::load(admin, db).await?,
+        })
+    }
+}
+
+/// Keadaan DB pristine (dibaca sekali per run): checksum, skema, dan baris sequence.
 #[derive(Debug, Clone)]
 pub struct Pristine {
     pub db: String,
     pub sums: Checksums,
+    /// Skema DB pristine (sidik per tabel; dasar [`plan_reset`]).
+    pub schema: SchemaDump,
     /// `next_not_cached_value` per sequence.
     pub seq_next: BTreeMap<String, String>,
 }
 
-/// Baca checksum DB pristine `db` lewat koneksi admin (server MariaDB yang sama dengan DB target).
+impl Pristine {
+    /// Fakta DB pristine untuk [`plan_reset`].
+    pub fn facts(&self) -> DbFacts {
+        DbFacts {
+            sums: self.sums.clone(),
+            schema: self.schema.clone(),
+        }
+    }
+}
+
+/// Baca checksum, skema, dan nilai sequence DB pristine `db` lewat koneksi admin (server MariaDB yang sama dengan DB
+/// target).
 pub async fn load_pristine(admin: &mut MySqlConnection, db: &str) -> Result<Pristine, DbError> {
     let sums = checksum_all(admin, Some(db)).await?;
     if sums.tables.is_empty() {
@@ -1052,6 +1086,7 @@ pub async fn load_pristine(admin: &mut MySqlConnection, db: &str) -> Result<Pris
             "DB pristine `{db}` kosong atau tidak ada"
         )));
     }
+    let schema = SchemaDump::load(admin, db).await?;
     let mut seq_next = BTreeMap::new();
     for s in &sums.sequences {
         let v: Option<Vec<u8>> = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
@@ -1070,65 +1105,281 @@ pub async fn load_pristine(admin: &mut MySqlConnection, db: &str) -> Result<Pris
     Ok(Pristine {
         db: db.to_owned(),
         sums,
+        schema,
         seq_next,
     })
+}
+
+/// Aksi reset satu tabel (ci.md 7.2 O1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TableAction {
+    /// Checksum dan sidik skema sama dengan pristine.
+    Skip,
+    /// Skema sama, isi beda: `DELETE` + `INSERT … SELECT` dalam satu transaksi.
+    Dml,
+    /// Skema beda (DDL Custom Field, Property Setter, Customize Form): `DROP TABLE` + `CREATE TABLE … LIKE <pristine>`
+    /// + `INSERT … SELECT` (DDL meng-commit implisit, jadi di luar transaksi DML).
+    Rebuild,
+    /// Sequence berubah: `ALTER SEQUENCE … RESTART WITH <nilai pristine>` (`SETVAL` tidak bisa turun).
+    Sequence,
+    /// Tidak bisa dipulihkan dari pristine (tabel di luar pristine, tabel hilang, objek non-tabel, FK, sidik sequence):
+    /// pemanggil jatuh ke pemulihan penuh (impor snapshot).
+    Fail(String),
+}
+
+/// Rencana reset `now` ke `pristine` (fungsi murni): satu aksi per tabel atau objek, urut nama. Objek non-tabel
+/// (VIEW, TRIGGER, ROUTINE, EVENT) di salah satu sisi saja = `Fail`; tabel di luar pristine = `Fail` (DocType baru =
+/// M6); tabel pristine yang hilang = `Fail`.
+pub fn plan_reset(now: &DbFacts, pristine: &DbFacts) -> Vec<(String, TableAction)> {
+    let mut out = Vec::new();
+    for o in now
+        .schema
+        .objects
+        .symmetric_difference(&pristine.schema.objects)
+    {
+        let why = if now.schema.objects.contains(o) {
+            "objek non-tabel di luar pristine"
+        } else {
+            "objek non-tabel pristine hilang"
+        };
+        out.push((o.clone(), TableAction::Fail(why.to_owned())));
+    }
+    let names: BTreeSet<&String> = now
+        .sums
+        .tables
+        .keys()
+        .chain(pristine.sums.tables.keys())
+        .chain(now.schema.tables.keys())
+        .chain(pristine.schema.tables.keys())
+        .collect();
+    for t in names {
+        let action = match (now.schema.tables.get(t), pristine.schema.tables.get(t)) {
+            (Some(_), None) => {
+                TableAction::Fail("tabel di luar pristine (DocType baru = M6)".to_owned())
+            }
+            (None, Some(_)) => TableAction::Fail("tabel pristine hilang".to_owned()),
+            (None, None) => TableAction::Fail("tabel tanpa skema terbaca".to_owned()),
+            (Some(n), Some(p)) => {
+                let same_schema = n.fingerprint() == p.fingerprint();
+                let sum_now = now.sums.tables.get(t).copied().flatten();
+                let sum_p = pristine.sums.tables.get(t).copied().flatten();
+                // Checksum tidak diberikan server: tidak bisa dibuktikan sama, jadi dipulihkan.
+                let same_sum = sum_p.is_some() && sum_now == sum_p;
+                let seq = p.table_type == "SEQUENCE";
+                if n.table_type != p.table_type {
+                    TableAction::Fail(format!(
+                        "jenis objek berubah: {} -> {}",
+                        p.table_type, n.table_type
+                    ))
+                } else if seq && !same_schema {
+                    TableAction::Fail("sidik skema sequence berubah".to_owned())
+                } else if seq {
+                    if same_sum {
+                        TableAction::Skip
+                    } else {
+                        TableAction::Sequence
+                    }
+                } else if !same_schema {
+                    if !n.foreign_keys.is_empty() || !p.foreign_keys.is_empty() {
+                        TableAction::Fail(
+                            "skema tabel ber-foreign key berubah (CREATE TABLE … LIKE tidak menyalin FK)"
+                                .to_owned(),
+                        )
+                    } else {
+                        TableAction::Rebuild
+                    }
+                } else if same_sum {
+                    TableAction::Skip
+                } else {
+                    TableAction::Dml
+                }
+            }
+        };
+        out.push((t.clone(), action));
+    }
+    out
 }
 
 /// Hasil satu reset.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ResetStats {
+    /// Tabel yang dipulihkan lewat DML.
     pub tables: Vec<String>,
+    /// Tabel yang dibangun ulang (skema beda).
+    pub rebuilt: Vec<String>,
     pub sequences: Vec<String>,
 }
 
-/// Pulihkan tabel `target` yang berbeda dari pristine. Gagal bila himpunan tabel berbeda (ada DDL) atau checksum
-/// setelah reset masih berbeda. DB oracle hidup (bukan `karat_…`) di luar jendela sendiri ditolak `TIDAK-DIJALANKAN`
-/// sebelum query apa pun (M5-D18 h butir 1, [`crate::fsrestore::guard_live_oracle`]).
-pub async fn reset_db(
-    admin: &mut MySqlConnection,
-    target: &str,
-    p: &Pristine,
-) -> Result<ResetStats, DbError> {
+/// Galat reset sadar-skema.
+#[derive(Debug, thiserror::Error)]
+pub enum ResetError {
+    #[error(transparent)]
+    Db(#[from] DbError),
+    /// Pagar oracle hidup (M5-D18 h butir 1): pesan diawali `TIDAK-DIJALANKAN`.
+    #[error("{0}")]
+    Refused(String),
+    /// Target sama dengan pristine, atau nama DB tidak sah.
+    #[error("{0}")]
+    BadTarget(String),
+    /// Ada aksi `Fail`: pemanggil jatuh ke pemulihan penuh.
+    #[error("reset `{target}` tidak bisa dari pristine `{pristine}`: {}", .reasons.join("; "))]
+    Plan {
+        target: String,
+        pristine: String,
+        reasons: Vec<String>,
+    },
+    /// Sesudah eksekusi, checksum atau sidik masih beda (atau `--verify-only` menemukan beda).
+    #[error("`{target}` berbeda dari pristine `{pristine}`: {}", .tables.join("; "))]
+    Verify {
+        target: String,
+        pristine: String,
+        tables: Vec<String>,
+    },
+}
+
+/// Batas tunggu kunci sesi admin reset (detik; `lock_wait_timeout` MDL dan `innodb_lock_wait_timeout` baris), supaya
+/// DDL atau DELETE yang tertahan transaksi menggantung gagal cepat, bukan menunggu `lock_wait_timeout` server 86400
+/// (ci.md 6.1 butir 4). `DIFFTEST_RESET_LOCK_WAIT` menimpanya.
+pub const RESET_LOCK_WAIT: u64 = 60;
+
+fn reset_lock_wait() -> u64 {
+    std::env::var("DIFFTEST_RESET_LOCK_WAIT")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(RESET_LOCK_WAIT)
+}
+
+/// Uraian aksi selain `Skip` (`<tabel>: <aksi>`).
+pub fn describe_plan(plan: &[(String, TableAction)]) -> Vec<String> {
+    plan.iter()
+        .filter(|(_, a)| *a != TableAction::Skip)
+        .map(|(t, a)| match a {
+            TableAction::Fail(why) => format!("{t}: {why}"),
+            other => format!("{t}: {other:?}"),
+        })
+        .collect()
+}
+
+fn check_target(target: &str, p: &Pristine) -> Result<(), ResetError> {
     crate::fsrestore::guard_live_oracle(
         &crate::fsrestore::LiveOracleTarget::Db(target),
         "reset-db",
     )
-    .map_err(|e| DbError::Sql(sqlx::Error::Configuration(e.into())))?;
+    .map_err(ResetError::Refused)?;
+    if target.is_empty()
+        || !target
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return Err(ResetError::BadTarget(format!(
+            "nama DB target tidak valid `{target}`"
+        )));
+    }
     if target == p.db {
-        return Err(DbError::BadTable(format!(
+        return Err(ResetError::BadTarget(format!(
             "target reset sama dengan DB pristine `{target}`"
         )));
     }
-    let now = checksum_all(admin, Some(target)).await?;
-    let only: Vec<String> = now
-        .tables
-        .keys()
-        .filter(|t| !p.sums.tables.contains_key(*t))
-        .chain(
-            p.sums
-                .tables
-                .keys()
-                .filter(|t| !now.tables.contains_key(*t)),
-        )
-        .cloned()
-        .collect();
-    if !only.is_empty() {
-        return Err(DbError::NoTable(format!(
-            "himpunan tabel `{target}` berbeda dari pristine `{}` (DDL?): {}",
-            p.db,
-            only.join(", ")
+    Ok(())
+}
+
+/// Pulihkan `target` ke isi dan skema DB pristine: [`plan_reset`] lalu [`execute_reset`]. Gagal `Plan` bila ada
+/// tabel/objek yang tidak bisa dipulihkan (pemanggil jatuh ke pemulihan penuh), `Verify` bila checksum atau sidik
+/// sesudahnya masih beda. DB oracle hidup (bukan `karat_…`) di luar jendela sendiri ditolak `TIDAK-DIJALANKAN` sebelum
+/// query apa pun (M5-D18 h butir 1, [`crate::fsrestore::guard_live_oracle`]).
+pub async fn reset_db(
+    admin: &mut MySqlConnection,
+    target: &str,
+    p: &Pristine,
+) -> Result<ResetStats, ResetError> {
+    check_target(target, p)?;
+    let now = DbFacts::load(admin, target).await?;
+    let plan = plan_reset(&now, &p.facts());
+    execute_reset(admin, target, p, &plan).await
+}
+
+/// `--verify-only`: rencana reset `target` tanpa menulis; `Ok` hanya bila semua aksi `Skip`.
+pub async fn verify_reset(
+    admin: &mut MySqlConnection,
+    target: &str,
+    p: &Pristine,
+) -> Result<(), ResetError> {
+    if target == p.db {
+        return Err(ResetError::BadTarget(format!(
+            "target verifikasi sama dengan DB pristine `{target}`"
         )));
     }
-    let changed = now.changed(&p.sums);
+    let now = DbFacts::load(admin, target).await?;
+    let diff = describe_plan(&plan_reset(&now, &p.facts()));
+    if diff.is_empty() {
+        Ok(())
+    } else {
+        Err(ResetError::Verify {
+            target: target.to_owned(),
+            pristine: p.db.clone(),
+            tables: diff,
+        })
+    }
+}
+
+/// Jalankan `plan` terhadap `target`: rebuild (per tabel, di luar transaksi), DML (satu transaksi), sequence, lalu
+/// verifikasi checksum dan sidik semua tabel sama dengan pristine.
+pub async fn execute_reset(
+    admin: &mut MySqlConnection,
+    target: &str,
+    p: &Pristine,
+    plan: &[(String, TableAction)],
+) -> Result<ResetStats, ResetError> {
+    check_target(target, p)?;
+    let fails: Vec<String> = plan
+        .iter()
+        .filter_map(|(t, a)| match a {
+            TableAction::Fail(why) => Some(format!("{t}: {why}")),
+            _ => None,
+        })
+        .collect();
+    if !fails.is_empty() {
+        return Err(ResetError::Plan {
+            target: target.to_owned(),
+            pristine: p.db.clone(),
+            reasons: fails,
+        });
+    }
+    let wait = reset_lock_wait();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "SET SESSION lock_wait_timeout = {wait}, innodb_lock_wait_timeout = {wait}"
+    )))
+    .execute(&mut *admin)
+    .await
+    .map_err(DbError::from)?;
     let mut stats = ResetStats::default();
     let (qt, qp) = (quote(target)?, quote(&p.db)?);
-    let tables: Vec<&String> = changed
+    for (t, _) in plan.iter().filter(|(_, a)| *a == TableAction::Rebuild) {
+        let q = quote(t)?;
+        let sql = format!(
+            "SET SESSION FOREIGN_KEY_CHECKS = 0; DROP TABLE {qt}.{q}; CREATE TABLE {qt}.{q} LIKE {qp}.{q}; \
+             INSERT INTO {qt}.{q} SELECT * FROM {qp}.{q}; SET SESSION FOREIGN_KEY_CHECKS = 1;"
+        );
+        if let Err(e) = sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+            .execute(&mut *admin)
+            .await
+        {
+            let _ = sqlx::raw_sql("SET SESSION FOREIGN_KEY_CHECKS = 1")
+                .execute(&mut *admin)
+                .await;
+            return Err(DbError::from(e).into());
+        }
+        stats.rebuilt.push(t.clone());
+    }
+    let dml: Vec<&String> = plan
         .iter()
-        .filter(|t| !p.sums.sequences.contains(*t))
+        .filter(|(_, a)| *a == TableAction::Dml)
+        .map(|(t, _)| t)
         .collect();
-    if !tables.is_empty() {
+    if !dml.is_empty() {
         let mut sql = String::from("SET SESSION FOREIGN_KEY_CHECKS = 0; START TRANSACTION;");
-        for t in &tables {
+        for t in &dml {
             let q = quote(t)?;
             sql.push_str(&format!(
                 " DELETE FROM {qt}.{q}; INSERT INTO {qt}.{q} SELECT * FROM {qp}.{q};"
@@ -1142,34 +1393,69 @@ pub async fn reset_db(
             let _ = sqlx::raw_sql("ROLLBACK; SET SESSION FOREIGN_KEY_CHECKS = 1;")
                 .execute(&mut *admin)
                 .await;
-            return Err(e.into());
+            return Err(DbError::from(e).into());
         }
-        stats.tables = tables.iter().map(|t| (*t).clone()).collect();
+        stats.tables = dml.iter().map(|t| (*t).clone()).collect();
     }
-    for s in changed.iter().filter(|t| p.sums.sequences.contains(*t)) {
+    for (s, _) in plan.iter().filter(|(_, a)| *a == TableAction::Sequence) {
         let next = p.seq_next.get(s).cloned().unwrap_or_default();
         if next.is_empty() || !next.bytes().all(|b| b.is_ascii_digit() || b == b'-') {
-            return Err(DbError::NoTable(format!(
-                "sequence pristine `{s}` tanpa nilai"
-            )));
+            return Err(DbError::NoTable(format!("sequence pristine `{s}` tanpa nilai")).into());
         }
         sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
             "ALTER SEQUENCE {qt}.{} RESTART WITH {next}",
             quote(s)?
         )))
         .execute(&mut *admin)
-        .await?;
+        .await
+        .map_err(DbError::from)?;
         stats.sequences.push(s.clone());
     }
-    let after = checksum_all(admin, Some(target)).await?;
-    let still = after.changed(&p.sums);
+    let after = DbFacts::load(admin, target).await?;
+    let still = describe_plan(&plan_reset(&after, &p.facts()));
     if !still.is_empty() {
-        return Err(DbError::NoTable(format!(
-            "setelah reset `{target}` masih berbeda dari pristine: {}",
-            still.into_iter().collect::<Vec<_>>().join(", ")
-        )));
+        return Err(ResetError::Verify {
+            target: target.to_owned(),
+            pristine: p.db.clone(),
+            tables: still,
+        });
     }
     Ok(stats)
+}
+
+/// Manifest DB pristine (`fixtures/pristine-v<n>.sums`, ci.md 6.1 butir 2): satu baris per tabel
+/// `<tabel>\t<checksum|NULL>\t<sidik skema>` dan per objek `O\t<objek>`, diawali `# pristine snapshot:<sha>`.
+pub fn pristine_manifest(p: &Pristine, snapshot: &str) -> String {
+    let mut out = format!("# pristine {snapshot}\n");
+    let fps = p.schema.fingerprints();
+    for (t, sum) in &p.sums.tables {
+        let sum = sum.map_or_else(|| "NULL".to_owned(), |v| v.to_string());
+        let fp = fps.get(t).map_or("-", String::as_str);
+        out.push_str(&format!("{t}\t{sum}\t{fp}\n"));
+    }
+    for o in &p.schema.objects {
+        out.push_str(&format!("O\t{o}\n"));
+    }
+    out
+}
+
+/// Beda DB pristine terhadap manifest (baris yang hanya ada di salah satu; header `#` diabaikan). Kosong = cocok.
+pub fn manifest_drift(p: &Pristine, manifest: &str) -> Vec<String> {
+    let want: BTreeSet<&str> = manifest
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .collect();
+    let now_text = pristine_manifest(p, "");
+    let now: BTreeSet<&str> = now_text
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .collect();
+    let mut out: Vec<String> = want
+        .difference(&now)
+        .map(|l| format!("manifest: {l}"))
+        .collect();
+    out.extend(now.difference(&want).map(|l| format!("DB pristine: {l}")));
+    out
 }
 
 // --- Redis Karat ------------------------------------------------------------------------------------------------------
@@ -1301,6 +1587,121 @@ mod resp {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    fn facts(tables: &[(&str, i64, &str)]) -> DbFacts {
+        use crate::schema::{ColumnSchema, TableSchema};
+        let mut f = DbFacts::default();
+        for (t, sum, ty) in tables {
+            f.sums.tables.insert((*t).to_owned(), Some(*sum));
+            let table_type = if *ty == "seq" {
+                "SEQUENCE"
+            } else {
+                "BASE TABLE"
+            };
+            if *ty == "seq" {
+                f.sums.sequences.insert((*t).to_owned());
+            }
+            f.schema.tables.insert(
+                (*t).to_owned(),
+                TableSchema {
+                    table_type: table_type.into(),
+                    engine: "InnoDB".into(),
+                    columns: vec![ColumnSchema {
+                        position: 1,
+                        name: "name".into(),
+                        column_type: if *ty == "wide" {
+                            "varchar(255)"
+                        } else {
+                            "varchar(140)"
+                        }
+                        .into(),
+                        nullable: false,
+                        default: None,
+                        charset: None,
+                        collation: None,
+                        key: "PRI".into(),
+                        extra: String::new(),
+                        comment: String::new(),
+                    }],
+                    ..TableSchema::default()
+                },
+            );
+        }
+        f
+    }
+
+    /// `plan_reset` (ci.md 7.2 O1): enam kasus (sama, isi beda, skema beda, tabel ekstra, tabel hilang, sequence)
+    /// ditambah objek non-tabel, FK, dan sidik sequence.
+    #[test]
+    fn plan_reset_kasus() {
+        let p = facts(&[
+            ("tabA", 1, ""),
+            ("tabB", 2, ""),
+            ("tabC", 3, ""),
+            ("tabD", 4, ""),
+            ("kt_seq", 5, "seq"),
+        ]);
+        assert!(
+            plan_reset(&p, &p)
+                .iter()
+                .all(|(_, a)| *a == TableAction::Skip)
+        );
+        let mut n = facts(&[
+            ("tabA", 1, ""),
+            ("tabB", 9, ""),
+            ("tabC", 3, "wide"),
+            ("tabE", 6, ""),
+            ("kt_seq", 7, "seq"),
+        ]);
+        let plan: BTreeMap<String, TableAction> = plan_reset(&n, &p).into_iter().collect();
+        assert_eq!(plan["tabA"], TableAction::Skip);
+        assert_eq!(plan["tabB"], TableAction::Dml);
+        assert_eq!(plan["tabC"], TableAction::Rebuild);
+        assert!(matches!(&plan["tabD"], TableAction::Fail(w) if w.contains("hilang")));
+        assert!(matches!(&plan["tabE"], TableAction::Fail(w) if w.contains("di luar pristine")));
+        assert_eq!(plan["kt_seq"], TableAction::Sequence);
+        // Skema beda dengan isi sama tetap Rebuild (index saja: checksum sama, H-C2).
+        let mut idx = p.clone();
+        idx.schema
+            .tables
+            .get_mut("tabA")
+            .unwrap()
+            .indexes
+            .insert("i".into(), Vec::new());
+        let of = |plan: Vec<(String, TableAction)>, t: &str| {
+            plan.into_iter()
+                .find(|(n, _)| n == t)
+                .map(|(_, a)| a)
+                .unwrap()
+        };
+        assert_eq!(of(plan_reset(&idx, &p), "tabA"), TableAction::Rebuild);
+        // FK: rebuild tidak menyalinnya.
+        let mut fk = idx.clone();
+        fk.schema
+            .tables
+            .get_mut("tabA")
+            .unwrap()
+            .foreign_keys
+            .insert("f a -> tabB.name".into());
+        assert!(
+            matches!(&of(plan_reset(&fk, &p), "tabA"), TableAction::Fail(w) if w.contains("foreign key"))
+        );
+        // Objek non-tabel dan sidik sequence berubah.
+        n.schema.objects.insert("VIEW:v".into());
+        n.schema.tables.get_mut("kt_seq").unwrap().engine = "Aria".into();
+        let plan = plan_reset(&n, &p);
+        assert_eq!(plan[0].0, "VIEW:v");
+        assert!(matches!(&plan[0].1, TableAction::Fail(w) if w.contains("objek non-tabel")));
+        let seq = plan.iter().find(|(t, _)| t == "kt_seq").unwrap();
+        assert!(matches!(&seq.1, TableAction::Fail(w) if w.contains("sequence")));
+        // Checksum tidak diberikan server: tidak dianggap sama.
+        let mut nul = p.clone();
+        nul.sums.tables.insert("tabA".into(), None);
+        let mut pn = p.clone();
+        pn.sums.tables.insert("tabA".into(), None);
+        assert_eq!(of(plan_reset(&nul, &pn), "tabA"), TableAction::Dml);
+        assert_eq!(describe_plan(&plan_reset(&nul, &pn)), ["tabA: Dml"]);
+    }
     use crate::db::OrderKey;
 
     fn row(pairs: &[(&str, Option<&str>)]) -> DumpRow {

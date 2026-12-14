@@ -13,7 +13,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use karat_difftest::db::{self, database_name, options_from_site, options_from_url};
-use karat_difftest::dbdiff::{self, Snapshot, checksum_all, load_pristine, reset_db};
+use karat_difftest::dbdiff::{
+    self, DbFacts, ResetError, Snapshot, TableAction, checksum_all, execute_reset, load_pristine,
+    plan_reset, reset_db, verify_reset,
+};
 use karat_difftest::diff::Labels;
 use karat_difftest::normalize::SideNorm;
 use serde_json::json;
@@ -132,6 +135,109 @@ async fn reset_restores_changed_tables_and_sequences() {
     exec(&mut conn, &format!("DROP DATABASE `{pristine}`")).await;
 }
 
+/// Reset sadar-skema (S2, customize.md H-C1, ci.md 7.2 O1): sisip baris, ADD COLUMN, ADD INDEX, dan MODIFY dipulihkan
+/// (DML atau rebuild `CREATE TABLE … LIKE`), tabel ekstra gagal `Plan` (pemanggil jatuh ke pemulihan penuh); uji mutasi:
+/// eksekusi yang melewatkan satu tabel gagal verifikasi dan `verify_reset` (`--verify-only`) menolak DB itu.
+#[tokio::test]
+async fn reset_schema_aware_rebuild_and_mutation() {
+    let Some((opts, base)) = admin() else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let (target, pristine) = (format!("{base}_s2rt"), format!("{base}_s2rp"));
+    let mut conn = db::connect(&opts).await.unwrap();
+    create(&mut conn, &pristine).await;
+    create(&mut conn, &target).await;
+    let p = load_pristine(&mut conn, &pristine).await.unwrap();
+    verify_reset(&mut conn, &target, &p).await.unwrap();
+
+    exec(
+        &mut conn,
+        &format!(
+            "INSERT INTO `{target}`.`tabQuiet` VALUES ('q2'); \
+             ALTER TABLE `{target}`.`tabQuiet` ADD COLUMN custom_x VARCHAR(140); \
+             ALTER TABLE `{target}`.`tabSeries` ADD INDEX `current` (current); \
+             ALTER TABLE `{target}`.`tabSeries` MODIFY name VARCHAR(140) NOT NULL; \
+             UPDATE `{target}`.`tabParent` SET qty = 7 WHERE name = 'p2';"
+        ),
+    )
+    .await;
+    let e = verify_reset(&mut conn, &target, &p)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.contains("tabQuiet: Rebuild") && e.contains("tabParent: Dml"),
+        "{e}"
+    );
+    let now = DbFacts::load(&mut conn, &target).await.unwrap();
+    let plan: Vec<(String, TableAction)> = plan_reset(&now, &p.facts())
+        .into_iter()
+        .filter(|(_, a)| *a != TableAction::Skip)
+        .collect();
+    assert_eq!(
+        plan,
+        [
+            ("tabParent".to_owned(), TableAction::Dml),
+            ("tabQuiet".to_owned(), TableAction::Rebuild),
+            ("tabSeries".to_owned(), TableAction::Rebuild),
+        ]
+    );
+    // Uji mutasi: eksekutor yang melewatkan tabQuiet gagal verifikasi akhir, dan --verify-only menolak hasilnya.
+    let skip_one: Vec<(String, TableAction)> = plan
+        .iter()
+        .filter(|(t, _)| t != "tabQuiet")
+        .cloned()
+        .collect();
+    let e = execute_reset(&mut conn, &target, &p, &skip_one)
+        .await
+        .unwrap_err();
+    assert!(matches!(e, ResetError::Verify { .. }), "{e}");
+    assert!(e.to_string().contains("tabQuiet"), "{e}");
+    assert!(verify_reset(&mut conn, &target, &p).await.is_err());
+
+    let mut st = reset_db(&mut conn, &target, &p).await.unwrap();
+    st.rebuilt.sort();
+    assert_eq!(st.rebuilt, ["tabQuiet"]);
+    assert!(st.tables.is_empty(), "{st:?}");
+    verify_reset(&mut conn, &target, &p).await.unwrap();
+    let after = DbFacts::load(&mut conn, &target).await.unwrap();
+    assert_eq!(after.schema, p.schema);
+    assert_eq!(after.sums.tables, p.sums.tables);
+
+    // Tabel ekstra (DocType baru = M6): Plan, DB tidak disentuh.
+    exec(
+        &mut conn,
+        &format!(
+            "CREATE TABLE `{target}`.`tabExtra` (name VARCHAR(10)) ENGINE=InnoDB; \
+             UPDATE `{target}`.`tabParent` SET qty = 8 WHERE name = 'p2';"
+        ),
+    )
+    .await;
+    let e = reset_db(&mut conn, &target, &p).await.unwrap_err();
+    assert!(matches!(e, ResetError::Plan { .. }), "{e}");
+    assert!(
+        e.to_string().contains("tabExtra: tabel di luar pristine"),
+        "{e}"
+    );
+    let qty: i32 = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "SELECT qty FROM `{target}`.`tabParent` WHERE name = 'p2'"
+    )))
+    .fetch_one(&mut conn)
+    .await
+    .map(|r| sqlx::Row::get::<i32, _>(&r, 0))
+    .unwrap();
+    assert_eq!(qty, 8, "Plan gagal sebelum menulis apa pun");
+    // Pagar oracle hidup: DB bukan karat_* tanpa token jendela.
+    let e = reset_db(&mut conn, "_3e18feedbeef0000", &p)
+        .await
+        .unwrap_err();
+    assert!(e.to_string().starts_with("TIDAK-DIJALANKAN"), "{e}");
+
+    exec(&mut conn, &format!("DROP DATABASE `{target}`")).await;
+    exec(&mut conn, &format!("DROP DATABASE `{pristine}`")).await;
+}
+
 /// `SchemaDump::load` (S2, M5-D18): dua DB berskema sama memberi dump sama; index baru, `MODIFY`, dan `ADD COLUMN`
 /// terlihat di skema walau `CHECKSUM TABLE` index tidak berubah (customize.md H-C2); MyISAM terdeteksi (W4).
 #[tokio::test]
@@ -158,6 +264,7 @@ async fn schema_dump_detects_index_modify_add_column() {
     assert_eq!(parent.columns[0].key, "PRI");
     assert!(!parent.columns[0].nullable);
     assert_eq!(parent.indexes["PRIMARY"][0].column, "name");
+    assert_eq!(da.tables["tabChild"].foreign_keys.len(), 1);
 
     let sums = checksum_all(&mut conn, Some(&b)).await.unwrap();
     exec(
