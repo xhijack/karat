@@ -1,0 +1,61 @@
+# Error Log `get_fingerprint_stats` (M5 S9, M5-D16 a, FR-JOB-2; `core/doctype/error_log/error_log.py:
+# get_fingerprint_stats`, `@frappe.whitelist() @http_cache(max_age=5 * 60)`): `frappe.has_permission("Error Log",
+# throw=True)` (System Manager), ringkasan `COUNT(*)`/`MIN(creation)`/`MAX(creation)` dan linimasa `DATE(creation)`
+# 30 hari per fingerprint. `utils/caching.py:http_cache` memasang `Cache-Control: private,max-age=300` hanya untuk GET
+# yang path-nya memuat `frappe.core.doctype.error_log.error_log.get_fingerprint_stats`. Fingerprint `e2e-…` tidak
+# pernah ada (Karat dan oracle menghitung fingerprint berbeda, DEV-37), jadi hasilnya `count` 0, `first_seen`/
+# `last_seen` null, `timeline` kosong di kedua sisi. Hanya baca; token user_sysmgr (System Manager) dan user_limited
+# (KT User, 403 tanpa pesan izin dokumen). Request bertoken tanpa sesi tidak menulis apa pun.
+name: read/jobs/error_log_fingerprint
+milestone: M5
+headers:
+  Accept: application/json
+vars:
+  fp: "e2e-${uniq}-fingerprint-tidak-ada"
+steps:
+  - name: GET System Manager (count 0, Cache-Control private max-age 300)
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.error_log.error_log.get_fingerprint_stats
+      query: { fingerprint: "${fp}" }
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, body, headers.cache-control, headers.content-type]
+
+  - name: POST System Manager (tanpa Cache-Control)
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.error_log.error_log.get_fingerprint_stats
+      json: { fingerprint: "${fp}" }
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, body, headers.cache-control]
+
+  - name: GET lewat REST v2 /api/v2/method (path tetap memuat nama method, Cache-Control)
+    request:
+      method: GET
+      path: /api/v2/method/frappe.core.doctype.error_log.error_log.get_fingerprint_stats
+      query: { fingerprint: "${fp}" }
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, body, headers.cache-control]
+
+  - name: fingerprint bertipe int ditolak FrappeTypeError
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.error_log.error_log.get_fingerprint_stats
+      json: { fingerprint: 5 }
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, body.exc_type, body.exception, headers.cache-control]
+
+  - name: user_limited tanpa izin Error Log (PermissionError, tanpa Cache-Control)
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.error_log.error_log.get_fingerprint_stats
+      query: { fingerprint: "${fp}" }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, body.exc_type, body._server_messages, headers.cache-control]
+
+  - name: Guest tidak boleh memanggil (bukan allow_guest)
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.error_log.error_log.get_fingerprint_stats
+      query: { fingerprint: "${fp}" }
+    expect_same: [status, body.exc_type]

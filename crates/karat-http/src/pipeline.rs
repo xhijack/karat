@@ -1042,11 +1042,26 @@ async fn handle_exception(
     let status = err.http_status_code();
     state.session.on_error(ctx, &err);
     if status >= 500 {
-        // STUB S-HTTP-12: Error Log/snapshot tidak ditulis; hanya log proses.
         tracing::error!(exc_type = err.exc.name(), error = %err, path = %ctx.request.path, "exception");
     }
-    if respond_as_json(ctx) {
-        return Ok(report_error(ctx, &err, status));
+    let response = if respond_as_json(ctx) {
+        Some(report_error(ctx, &err, status))
+    } else {
+        None
+    };
+    // `if http_status_code >= 500 or frappe.conf.developer_mode: log_error_snapshot(e)` (M5 S9, S-HTTP-12 dihapus):
+    // sesudah respons JSON dibangun, sebelum halaman HTML. D-4 Karat (`NotImplementedError` 501) bukan exception
+    // upstream, jadi tidak di-snapshot (hanya log proses dan `Karat M1:`).
+    let developer_mode = ctx
+        .site
+        .config
+        .get("developer_mode")
+        .is_some_and(karat_core::pystr::truthy);
+    if (status >= 500 || developer_mode) && err.exc != ExcType::NotImplementedError {
+        error_snapshot(ctx, &err).await;
+    }
+    if let Some(response) = response {
+        return Ok(response);
     }
     if err.exc == ExcType::NotImplementedError {
         // D-4 Karat (bukan exception upstream): halaman 501 minimal dengan pesan `Karat M1:`, bukan `ErrorPage`
@@ -1054,6 +1069,31 @@ async fn handle_exception(
         return Ok(response::not_implemented_page(&err));
     }
     html_error_page(state, ctx, &err, status).await
+}
+
+/// `utils/error.py:log_error_snapshot(e)` milik `karat-doc` (penulis Error Log tunggal, M5-D16 a), didaftarkan lewat
+/// [`register_error_snapshot`] oleh komposisi (`karat_desk::misc::error_log::register`): `karat-doc` bergantung pada
+/// crate ini, jadi tidak bisa dipanggil langsung.
+pub type ErrorSnapshotFn =
+    for<'a> fn(&'a mut Ctx, &'a FrappeError) -> karat_core::BoxFuture<'a, ()>;
+
+static ERROR_SNAPSHOT: std::sync::OnceLock<ErrorSnapshotFn> = std::sync::OnceLock::new();
+
+/// Daftarkan penulis snapshot Error Log 5xx (sekali per proses; panggilan berikutnya diabaikan).
+pub fn register_error_snapshot(f: ErrorSnapshotFn) {
+    let _ = ERROR_SNAPSHOT.set(f);
+}
+
+/// Jalankan snapshot terdaftar. Tanpa penyedia (uji crate ini tanpa komposisi) hanya dicatat; snapshot tidak pernah
+/// menggagalkan respons (upstream menelan galat snapshot dengan `logger.error`).
+async fn error_snapshot(ctx: &mut Ctx, err: &FrappeError) {
+    match ERROR_SNAPSHOT.get().copied() {
+        Some(f) => f(ctx, err).await,
+        None => tracing::warn!(
+            exc_type = err.exc.name(),
+            "snapshot Error Log tanpa penyedia (karat-doc belum terpasang)"
+        ),
+    }
 }
 
 /// Cabang non-JSON `app.py:handle_exception`: `utils/response.py:handle_session_stopped` (halaman `message` 503

@@ -1,0 +1,46 @@
+# Error Log dan user tanpa role System Manager (M5 S9, M5-D16 a, FR-JOB-2): izin DocType Error Log hanya System
+# Manager (`error_log.json`), jadi user_limited (KT User) ditolak di semua pintu tulis dan baca: REST insert,
+# `frappe.client.insert`, dan `frappe.client.get_list` (`clear_error_logs` untuk user_limited diuji
+# `write/jobs/error_log_clear`: langkah berisiko M5-D5 c hanya di `isolation: reset`). Penulis internal
+# `utils/error.py:log_error` tetap `insert(ignore_permissions=True)` untuk user mana pun (diuji
+# `write/bulk/submit_error_log`). Respons 5xx tidak menulis `tabError Log` (`app.py:handle_exception` ->
+# `log_error_snapshot` -> `log_error(defer_insert=True)` -> `Document.deferred_insert` ke antrean Redis
+# `insert_queue_for_Error Log`; runner belum punya langkah baca Redis, isi antrean dibandingkan di handoff-s09 bagian
+# 3), diperiksa lewat db_check langkah terakhir. Tidak ada dokumen yang tersimpan.
+name: write/jobs/error_log_insert_limited
+as: user_limited@example.com
+milestone: M5
+headers:
+  Accept: application/json
+vars:
+  t: "e2e-${uniq}-eli"
+steps:
+  - name: REST insert Error Log ditolak
+    request:
+      method: POST
+      path: /api/resource/Error Log
+      json: { method: "${t}-rest", error: "x" }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: frappe.client.insert Error Log ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: Error Log, method: "${t}-client", error: "x" } }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: frappe.client.get_list Error Log ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: Error Log, fields: '["name"]' }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: 5xx (JSONDecodeError get_desktop_page) tidak menulis tabError Log
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      query: { page: "${t}-bukan-json" }
+    expect_same: [status, body.exc_type, body.exception]
+    db_check:
+      - { table: tabError Log, where: "method like '${t}-%' or method like 'Expecting value%'", columns: [method] }

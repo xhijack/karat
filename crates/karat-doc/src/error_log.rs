@@ -1,37 +1,45 @@
-//! Error Log yang disisipkan Karat sendiri (K-2, M4-D18, DEV-37): `frappe/utils/error.py:log_error` dan controller
-//! sempit `core/doctype/error_log/error_log.py:ErrorLog.validate`.
+//! Error Log (M4-D18, DEV-37; M5 S9, M5-D16 a, FR-JOB-2): penulis tunggal `frappe/utils/error.py:log_error`
+//! ([`log_error_with`]; [`log_error`] M4 tetap sebagai pembungkus) dan controller
+//! `core/doctype/error_log/error_log.py:ErrorLog` (`Ported`: `validate`, `onload`; `clear_old_logs`). Endpoint
+//! whitelisted `clear_error_logs` dan `get_fingerprint_stats` ada di `karat_desk::misc::error_log`, snapshot 5xx
+//! (`log_error_snapshot`, S-HTTP-12) di `karat_http::pipeline::handle_exception`.
 //!
-//! Dipakai aksi massal Desk (`desk/doctype/bulk_update/bulk_update.py:_bulk_action`: `frappe.log_error("Bulk action
-//! failed")` untuk dokumen yang gagal). `tabError Log` di skema frappe ber-engine MyISAM (snapshot fixture), jadi
-//! barisnya tetap ada walau transaksi item itu di-rollback sesudahnya, sama dengan oracle.
+//! `tabError Log` di skema frappe ber-engine MyISAM (snapshot fixture), jadi baris yang di-insert tetap ada walau
+//! transaksi request di-rollback sesudahnya, sama dengan oracle. `log_error` dengan `defer_insert`, atau di
+//! `flags.read_only`, tidak menulis DB: `Document.deferred_insert` men-`RPUSH` `json.dumps(get_valid_dict(...))` ke
+//! antrean Redis `insert_queue_for_Error Log` (dipindah ke DB oleh job `deferred_insert.save_to_db`, S20).
 //!
-//! DEV-37: kolom `error` berisi teks error gaya Karat (bukan traceback Python), `fingerprint` kosong (upstream: sha1
-//! frame traceback Python), `metadata` hanya bentuk `http_request` (`form_dict`, `method`, `path`, `referrer`,
-//! `type`, `user`; `form_dict` lewat `sanitized_dict` seperti upstream; upstream untuk job: metadata job RQ di worker),
-//! `trace_id` kosong.
+//! DEV-37 (diperluas M5): kolom `error` berisi teks error gaya Karat (`<exception>: <pesan>`, DEV-1) alih-alih
+//! traceback Python; `fingerprint` = md5 hex dari nama exception, lokasi (`cmd`/path request atau method job), dan
+//! judul eksplisit (upstream: sha1 frame traceback Python; `None` di luar `except` di kedua sisi); `trace_id` kosong
+//! (sama dengan oracle tanpa monitor); `metadata` bentuk `http_request` (`form_dict` lewat `sanitized_dict`, `method`,
+//! `path`, `referrer`, `type`, `user`) atau `background_job` (`job_id`, `job_name`, `queue` `<bench_id>:<queue>`,
+//! `kwargs` `sanitized_dict(queue_args)`, `scheduled`/`job_type` untuk `run_scheduled_job`, `user`) saat
+//! [`Ctx::job`] terpasang.
 
 use crate::DocState;
 use crate::controller::{ControllerRegistry, DocController, Event, Use};
 use crate::lifecycle;
+use crate::serialize::{ValidDict, get_valid_dict};
 use indexmap::IndexMap;
-use karat_core::{BoxFuture, Ctx, FrappeError, FrappeResult, Value};
+use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Value};
 use serde_json::{Map, Value as Json};
 use std::sync::Arc;
 
 pub const DOCTYPE: &str = "Error Log";
 
-/// Pemakaian internal Error Log: hanya insert dari [`log_error`].
-const INTERNAL_INSERT: &[Use] = &[Use::InternalInsert];
+/// Kunci antrean `deferred_insert` Error Log (`frappe/deferred_insert.py:queue_prefix` + doctype).
+pub const QUEUE: &str = "insert_queue_for_Error Log";
 
-/// Event yang diklaim controller sempit (manifest: `onload`, `validate`; `onload` tetap D-4 S-DOC-12).
-pub const EVENTS: &[Event] = &[Event::Validate];
+/// Event controller (manifest kelas `ErrorLog`: `validate`, `onload`).
+pub const EVENTS: &[Event] = &[Event::Validate, Event::Onload];
 
-/// Controller sempit Error Log (ADR 0004 varian D+).
+/// Controller Error Log (`Ported`, ADR 0004 varian D+).
 pub struct ErrorLogController;
 
-/// Daftarkan Error Log `Internal(InternalInsert)` dengan controller sempit di registri bawaan.
+/// Daftarkan Error Log `Ported` di registri bawaan.
 pub fn register(reg: &mut ControllerRegistry) {
-    reg.internal_with(DOCTYPE, INTERNAL_INSERT, Arc::new(ErrorLogController));
+    reg.port(DOCTYPE, Arc::new(ErrorLogController));
 }
 
 /// `str(x)` Python untuk nilai kolom (`None` -> `"None"`).
@@ -63,6 +71,40 @@ fn split_method(method: String, error: String) -> (String, String) {
     }
 }
 
+/// `ErrorLog.onload`: `if not self.seen and not frappe.flags.read_only: self.db_set("seen", 1, update_modified=0);
+/// frappe.db.commit()`. Commit di tengah request (juga GET) menjalankan item after-commit yang siap.
+async fn onload(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
+    let seen = st.doc.get("seen").is_some_and(crate::pyval::truthy);
+    if seen || ctx.flags.read_only {
+        return Ok(());
+    }
+    lifecycle::db_set(
+        ctx,
+        st,
+        &[("seen", Value::Int(1))],
+        lifecycle::DbSetOpts {
+            update_modified: false,
+            notify: false,
+        },
+    )
+    .await?;
+    ctx.db.commit_and_chain().await?;
+    ctx.flush_after_commit().await;
+    Ok(())
+}
+
+/// `ErrorLog.clear_old_logs(days=30)` (`@staticmethod`, dipanggil `log_settings.run_log_clean_up`): hapus baris
+/// `creation < NOW() - INTERVAL days DAY`. Jumlah baris terhapus.
+pub async fn clear_old_logs(ctx: &mut Ctx, days: i64) -> FrappeResult<u64> {
+    let res = karat_db::execute(
+        &mut ctx.db,
+        "DELETE FROM `tabError Log` WHERE `creation` < NOW() - INTERVAL ? DAY",
+        &[Value::Int(days)],
+    )
+    .await?;
+    Ok(res)
+}
+
 impl DocController for ErrorLogController {
     fn events(&self) -> &'static [Event] {
         EVENTS
@@ -70,13 +112,14 @@ impl DocController for ErrorLogController {
 
     fn run<'a>(
         &'a self,
-        _ctx: &'a mut Ctx,
+        ctx: &'a mut Ctx,
         st: &'a mut DocState,
         ev: Event,
     ) -> BoxFuture<'a, FrappeResult<Option<Json>>> {
         Box::pin(async move {
             match ev {
                 Event::Validate => validate(st),
+                Event::Onload => onload(ctx, st).await?,
                 other => {
                     return Err(FrappeError::internal(format!(
                         "ErrorLogController tidak mengklaim {}",
@@ -106,48 +149,414 @@ fn sanitized_dict(form_dict: &Map<String, Json>) -> Map<String, Json> {
         .collect()
 }
 
-/// `get_error_metadata()` jalur `http_request` (`frappe.as_json`: indent 1, key terurut); `form_dict` lewat
-/// [`sanitized_dict`].
+/// `utils/background_jobs.py:get_bench_id`: `conf.bench_id`, atau path bench (induk direktori sites, dari
+/// `KARAT_SITES`) tanpa `/` di ujung dengan `/` -> `-`.
+fn bench_id(ctx: &Ctx) -> String {
+    if let Some(id) = ctx.site.config.str("bench_id") {
+        return id.to_owned();
+    }
+    let sites = std::env::var("KARAT_SITES").unwrap_or_else(|_| "var/sites".to_owned());
+    let path = std::path::Path::new(&sites);
+    let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let bench = abs
+        .parent()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    bench.trim_matches('/').replace('/', "-")
+}
+
+/// `get_error_metadata()` (`utils/error.py`, `frappe.as_json`: indent 1, key terurut): `background_job` bila
+/// [`Ctx::job`] terpasang (`rq.get_current_job()`), selain itu `http_request` (`form_dict` lewat
+/// [`sanitized_dict`]).
 fn metadata(ctx: &Ctx) -> String {
     let mut m = Map::new();
-    m.insert(
-        "form_dict".into(),
-        Json::Object(sanitized_dict(&ctx.form_dict)),
-    );
-    m.insert("method".into(), Json::String(ctx.request.method.clone()));
-    m.insert("path".into(), Json::String(ctx.request.path.clone()));
-    let referrer = ctx
-        .request
-        .headers
-        .get("referer")
-        .and_then(|v| v.to_str().ok())
-        .map_or(Json::Null, |r| Json::String(r.to_owned()));
-    m.insert("referrer".into(), referrer);
-    m.insert("type".into(), Json::String("http_request".into()));
+    if let Some(job) = ctx.job() {
+        // `job.kwargs` RQ = `queue_args` `frappe.enqueue`: site, user, method, event, job_name, is_async, kwargs.
+        let mut queue_args = Map::new();
+        queue_args.insert("site".into(), Json::String(job.site.clone()));
+        queue_args.insert("user".into(), Json::String(job.user.clone()));
+        queue_args.insert("method".into(), Json::String(job.method.clone()));
+        queue_args.insert("event".into(), Json::Null);
+        queue_args.insert(
+            "job_name".into(),
+            Json::String(job.job_name.clone().unwrap_or_else(|| job.method.clone())),
+        );
+        queue_args.insert("is_async".into(), Json::Bool(true));
+        queue_args.insert("kwargs".into(), Json::Object(job.kwargs.clone()));
+        m.insert("type".into(), Json::String("background_job".into()));
+        m.insert("job_id".into(), Json::String(job.id.to_string()));
+        m.insert("job_name".into(), Json::String(job.method.clone()));
+        m.insert(
+            "queue".into(),
+            Json::String(format!("{}:{}", bench_id(ctx), job.queue.as_str())),
+        );
+        m.insert("kwargs".into(), Json::Object(sanitized_dict(&queue_args)));
+        if job.method.contains("run_scheduled_job") {
+            m.insert("scheduled".into(), Json::Bool(true));
+            let job_type = job
+                .kwargs
+                .get("kwargs")
+                .and_then(|k| k.get("job_type"))
+                .cloned()
+                .unwrap_or_else(|| Json::String(String::new()));
+            m.insert("job_type".into(), job_type);
+        }
+    } else {
+        m.insert(
+            "form_dict".into(),
+            Json::Object(sanitized_dict(&ctx.form_dict)),
+        );
+        m.insert("method".into(), Json::String(ctx.request.method.clone()));
+        m.insert("path".into(), Json::String(ctx.request.path.clone()));
+        let referrer = ctx
+            .request
+            .headers
+            .get("referer")
+            .and_then(|v| v.to_str().ok())
+            .map_or(Json::Null, |r| Json::String(r.to_owned()));
+        m.insert("referrer".into(), referrer);
+        m.insert("type".into(), Json::String("http_request".into()));
+    }
     m.insert("user".into(), Json::String(ctx.user.clone()));
     karat_core::json::as_json(&Json::Object(m))
 }
 
-/// `frappe.log_error(title)` dari dalam `except` (`utils/error.py:log_error`): `traceback` = galat yang ditangkap
-/// (teks gaya Karat, DEV-37), `method` = judul, lalu `error_log.insert(ignore_permissions=True)`.
-pub async fn log_error(ctx: &mut Ctx, title: &str, err: &FrappeError) -> FrappeResult<()> {
+/// Lokasi galat untuk fingerprint gaya Karat (DEV-37): method job, `cmd` request, atau path request.
+fn error_location(ctx: &Ctx) -> String {
+    if let Some(job) = ctx.job() {
+        return job.method.clone();
+    }
+    match ctx.form_dict.get("cmd") {
+        Some(Json::String(cmd)) if !cmd.is_empty() => cmd.clone(),
+        _ => ctx.request.path.clone(),
+    }
+}
+
+/// `get_error_fingerprint()` gaya Karat (DEV-37): `None` tanpa galat yang sedang ditangani (sama dengan upstream);
+/// selain itu md5 hex dari nama exception berkualifikasi, [`error_location`], dan judul eksplisit (upstream: sha1
+/// frame traceback, yang tidak ada padanannya di Karat).
+fn fingerprint(
+    ctx: &Ctx,
+    exc: Option<&FrappeError>,
+    explicit_title: Option<&str>,
+) -> Option<String> {
+    let exc = exc?;
+    let mut parts = vec![exc.exc.qualified_name(), error_location(ctx)];
+    if let Some(t) = explicit_title {
+        parts.push(t.to_owned());
+    }
+    Some(crate::file::content::md5_hex(parts.join("\n").as_bytes()))
+}
+
+/// Argumen `utils/error.py:log_error(title=None, message=None, reference_doctype=None, reference_name=None, *,
+/// defer_insert=False)` (interfaces.md bagian 10). `exc` = galat yang sedang ditangani (padanan `sys.exc_info()`
+/// untuk `frappe.get_traceback(with_context=True)` dan `get_error_fingerprint()`); `None` di luar `except`.
+#[derive(Debug, Clone, Default)]
+pub struct LogErrorArgs<'a> {
+    pub title: Option<&'a str>,
+    pub message: Option<String>,
+    pub reference_doctype: Option<&'a str>,
+    pub reference_name: Option<&'a str>,
+    pub defer_insert: bool,
+    pub exc: Option<&'a FrappeError>,
+}
+
+/// Judul dan traceback sesudah aturan tukar upstream: `message` truthy -> bila `"\n" in title` keduanya ditukar,
+/// selain itu `traceback = message`; `traceback or frappe.get_traceback()`; judul kosong -> baris terakhir traceback
+/// (140 karakter) atau `"Error"`. `title` `None` bersama `message` -> `TypeError` (`"\n" in None`).
+fn title_and_traceback(args: &LogErrorArgs<'_>) -> FrappeResult<(String, String)> {
+    let mut title = args.title.map(str::to_owned);
+    let mut traceback = None;
+    if let Some(message) = args.message.as_deref().filter(|m| !m.is_empty()) {
+        let Some(t) = title.as_deref() else {
+            return Err(FrappeError::new(
+                ExcType::TypeError,
+                "argument of type 'NoneType' is not iterable",
+            ));
+        };
+        if t.contains('\n') {
+            traceback = Some(t.to_owned());
+            title = Some(message.to_owned());
+        } else {
+            traceback = Some(message.to_owned());
+        }
+    }
+    let traceback = match traceback.filter(|t| !t.is_empty()) {
+        Some(t) => t,
+        None => args.exc.map(FrappeError::to_string).unwrap_or_default(),
+    };
+    let title = match title.filter(|t| !t.is_empty()) {
+        Some(t) => t,
+        None if !traceback.is_empty() => karat_core::pystr::splitlines(&traceback)
+            .last()
+            .map(|l| l.chars().take(140).collect())
+            .unwrap_or_default(),
+        None => "Error".to_owned(),
+    };
+    Ok((title, traceback))
+}
+
+/// `frappe.log_error(...)` penuh (`utils/error.py:log_error`): dokumen Error Log (`error` = traceback gaya Karat,
+/// `method` = judul, `reference_*`, `trace_id` kosong, `metadata`, `fingerprint`), lalu `deferred_insert()` bila
+/// `flags.read_only` atau `defer_insert` (`frappe.db.in_read_only_transaction` tidak ada di Karat), selain itu
+/// `insert(ignore_permissions=True)`. Nama Error Log yang di-insert, `None` untuk `deferred_insert`.
+pub async fn log_error_with(ctx: &mut Ctx, args: LogErrorArgs<'_>) -> FrappeResult<Option<String>> {
+    let (title, traceback) = title_and_traceback(&args)?;
+    let explicit = args.title.filter(|t| !t.is_empty() && !t.contains('\n'));
+    let fingerprint = fingerprint(ctx, args.exc, explicit);
     let mut values = IndexMap::new();
-    values.insert("error".to_owned(), Value::Str(err.to_string()));
-    values.insert("method".to_owned(), Value::from(title));
-    values.insert("reference_doctype".to_owned(), Value::Null);
-    values.insert("reference_name".to_owned(), Value::Null);
+    values.insert("error".to_owned(), Value::Str(traceback));
+    values.insert("method".to_owned(), Value::Str(title));
+    values.insert(
+        "reference_doctype".to_owned(),
+        args.reference_doctype.map_or(Value::Null, Value::from),
+    );
+    values.insert(
+        "reference_name".to_owned(),
+        args.reference_name.map_or(Value::Null, Value::from),
+    );
     values.insert("trace_id".to_owned(), Value::Null);
     values.insert("metadata".to_owned(), Value::Str(metadata(ctx)));
-    values.insert("fingerprint".to_owned(), Value::Null);
+    values.insert(
+        "fingerprint".to_owned(),
+        fingerprint.map_or(Value::Null, Value::Str),
+    );
     let mut st = DocState::from_values(ctx, DOCTYPE, values).await?;
+    if ctx.flags.read_only || args.defer_insert {
+        deferred_insert(ctx, &mut st).await?;
+        return Ok(None);
+    }
     st.flags.ignore_permissions = true;
     st.flags.internal_use = Some(Use::InternalInsert);
-    lifecycle::insert(ctx, &mut st).await
+    lifecycle::insert(ctx, &mut st).await?;
+    Ok(st.doc.get("name").map(crate::pyval::cstr))
+}
+
+/// `Document.deferred_insert()` (`model/document.py:2310-2325`): `set_user_and_timestamp` (dokumen baru:
+/// `creation` = `modified` = `now()`, `owner` = `modified_by` = user sesi), lalu `json.dumps(get_valid_dict(
+/// convert_dates_to_str=True, ignore_virtual=True))` di-`RPUSH` ke `insert_queue_for_<doctype>`
+/// (`deferred_insert.py:deferred_insert`). Redis tidak terjangkau: upstream mengiterasi key dict lalu `insert_record`
+/// gagal di `record.update` per key (hanya log), jadi tidak ada yang tersimpan; ditiru.
+pub async fn deferred_insert(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
+    let now = Value::Str(crate::defaults::now_str(ctx)?);
+    let user = Value::from(ctx.user.as_str());
+    let creation = st.doc.get("creation").cloned().filter(|v| !v.is_null());
+    let owner = st.doc.get("owner").cloned().filter(|v| !v.is_null());
+    st.doc.set("modified", now.clone());
+    st.doc.set("modified_by", user.clone());
+    st.doc.set("creation", creation.unwrap_or(now));
+    st.doc.set("owner", owner.unwrap_or(user));
+    let opts = ValidDict {
+        convert_dates_to_str: true,
+        ignore_virtual: true,
+        ..ValidDict::default()
+    };
+    let doc = get_valid_dict(&st.doc, st.meta(), opts)?;
+    let record: Map<String, Json> = doc.into_iter().map(|(k, v)| (k, v.to_json())).collect();
+    let text = karat_core::json::py_json_dumps(&Json::Object(record.clone()));
+    let queue = format!("insert_queue_for_{}", st.doc.doctype);
+    match ctx.site.cache.rpush_raw(&queue, &text).await {
+        Ok(_) => Ok(()),
+        Err(karat_core::cache::CacheError::Connection(e)) => {
+            tracing::warn!(error = %e, doctype = %st.doc.doctype, "Redis Karat tidak terjangkau saat deferred_insert");
+            for _ in record.keys() {
+                tracing::error!(
+                    "Error while inserting deferred {} record: 'str' object has no attribute 'update'",
+                    st.doc.doctype
+                );
+            }
+            Ok(())
+        }
+        Err(e) => Err(FrappeError::from(e)),
+    }
+}
+
+/// `utils/error.py:log_error_snapshot(exception)`: dilewati bila exception ber-`skip_error_log` (`SecurityException`,
+/// `AuthenticationError`, `InReadOnlyMode`, dan turunannya; `_is_ldap_exception` tidak relevan), selain itu
+/// `log_error(title=str(exception), defer_insert=True)` dengan exception itu sebagai traceback. Galat saat mengambil
+/// snapshot hanya dicatat (`logger.error("Could not take error snapshot: ...")`).
+pub async fn log_error_snapshot(ctx: &mut Ctx, err: &FrappeError) {
+    if skip_error_log(err.exc) {
+        return;
+    }
+    let title = err.message.clone();
+    let args = LogErrorArgs {
+        title: Some(title.as_str()),
+        defer_insert: true,
+        exc: Some(err),
+        ..LogErrorArgs::default()
+    };
+    match log_error_with(ctx, args).await {
+        Ok(_) => tracing::error!("New Exception collected in error log"),
+        Err(e) => tracing::error!(error = %e, "Could not take error snapshot: {e}"),
+    }
+}
+
+/// Atribut kelas `skip_error_log = True` (`frappe/exceptions.py`): `AuthenticationError`, `CSRFTokenError`,
+/// `SecurityException`, `InReadOnlyMode`, beserta subkelasnya (MRO; mis. `InvalidAuthorizationToken`).
+pub fn skip_error_log(exc: ExcType) -> bool {
+    [
+        ExcType::AuthenticationError,
+        ExcType::CSRFTokenError,
+        ExcType::SecurityException,
+        ExcType::InReadOnlyMode,
+    ]
+    .into_iter()
+    .any(|base| exc.is_a(base))
+}
+
+/// `frappe.log_error(title)` dari dalam `except` (M4, aksi massal): [`log_error_with`] dengan judul dan galat yang
+/// ditangkap, insert langsung.
+pub async fn log_error(ctx: &mut Ctx, title: &str, err: &FrappeError) -> FrappeResult<()> {
+    log_error_with(
+        ctx,
+        LogErrorArgs {
+            title: Some(title),
+            exc: Some(err),
+            ..LogErrorArgs::default()
+        },
+    )
+    .await
+    .map(|_| ())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `skip_error_log = True` di `frappe/exceptions.py` beserta subkelasnya; exception lain di-snapshot.
+    #[test]
+    fn skip_error_log_mengikuti_atribut_kelas() {
+        for e in [
+            ExcType::AuthenticationError,
+            ExcType::CSRFTokenError,
+            ExcType::InvalidAuthorizationToken,
+            ExcType::SecurityException,
+            ExcType::InReadOnlyMode,
+        ] {
+            assert!(skip_error_log(e), "{e:?}");
+        }
+        for e in [
+            ExcType::ValidationError,
+            ExcType::JSONDecodeError,
+            ExcType::TypeError,
+            ExcType::PermissionError,
+            ExcType::SessionExpired,
+        ] {
+            assert!(!skip_error_log(e), "{e:?}");
+        }
+    }
+
+    /// Aturan tukar `title`/`message` `utils/error.py:log_error`.
+    #[test]
+    fn judul_dan_traceback_seperti_log_error() {
+        let err = FrappeError::new(ExcType::ValidationError, "nilai salah");
+        let tt = |args: LogErrorArgs<'_>| title_and_traceback(&args).unwrap();
+        // Dari dalam `except` tanpa judul: baris terakhir traceback.
+        let (t, tb) = tt(LogErrorArgs {
+            exc: Some(&err),
+            ..LogErrorArgs::default()
+        });
+        assert_eq!(tb, "frappe.exceptions.ValidationError: nilai salah");
+        assert_eq!(t, tb);
+        // Judul satu baris + message: message = traceback.
+        let (t, tb) = tt(LogErrorArgs {
+            title: Some("Judul"),
+            message: Some("isi".into()),
+            ..LogErrorArgs::default()
+        });
+        assert_eq!((t.as_str(), tb.as_str()), ("Judul", "isi"));
+        // Traceback dikirim sebagai judul (memuat newline): ditukar.
+        let (t, tb) = tt(LogErrorArgs {
+            title: Some("baris1\nbaris2"),
+            message: Some("Judul asli".into()),
+            ..LogErrorArgs::default()
+        });
+        assert_eq!((t.as_str(), tb.as_str()), ("Judul asli", "baris1\nbaris2"));
+        // Tanpa apa pun di luar except: traceback kosong, judul "Error".
+        let (t, tb) = tt(LogErrorArgs::default());
+        assert_eq!((t.as_str(), tb.as_str()), ("Error", ""));
+        // Judul kosong + traceback panjang: 140 karakter baris terakhir.
+        let long = FrappeError::new(ExcType::ValidationError, "x".repeat(300));
+        let (t, _) = tt(LogErrorArgs {
+            title: Some(""),
+            exc: Some(&long),
+            ..LogErrorArgs::default()
+        });
+        assert_eq!(t.chars().count(), 140);
+        // `"\n" in None`: TypeError.
+        let e = title_and_traceback(&LogErrorArgs {
+            message: Some("isi".into()),
+            ..LogErrorArgs::default()
+        })
+        .unwrap_err();
+        assert_eq!(e.exc, ExcType::TypeError);
+    }
+
+    fn mem_ctx() -> Ctx {
+        let opts = sqlx::mysql::MySqlConnectOptions::new().host("127.0.0.1");
+        let pool = sqlx::mysql::MySqlPoolOptions::new().connect_lazy_with(opts);
+        let site = Arc::new(karat_core::Site::with_memory_cache(
+            "uji.localhost",
+            karat_core::config::SiteConfig::default(),
+            pool,
+        ));
+        Ctx::new(
+            site,
+            karat_core::RequestHead::for_test("GET", "/api/method/frappe.x.y", &[]),
+            Arc::new(karat_core::SystemClock),
+            Arc::new(karat_core::SingleDoc::default()),
+        )
+    }
+
+    /// `get_error_metadata()` cabang job dan fingerprint gaya Karat (DEV-37): `None` tanpa exception, stabil per
+    /// lokasi dan jenis exception.
+    #[tokio::test]
+    async fn metadata_job_dan_fingerprint() {
+        let mut ctx = mem_ctx();
+        ctx.set_user("Administrator", Some("System User".into()));
+        ctx.form_dict
+            .insert("cmd".into(), Json::String("frappe.x.y".into()));
+        let err = FrappeError::new(ExcType::ValidationError, "a");
+        let other = FrappeError::new(ExcType::ValidationError, "b");
+        assert_eq!(fingerprint(&ctx, None, None), None);
+        let f = fingerprint(&ctx, Some(&err), None);
+        assert_eq!(f, fingerprint(&ctx, Some(&other), None), "pesan tidak ikut");
+        assert_ne!(f, fingerprint(&ctx, Some(&err), Some("Judul")));
+        assert_eq!(f.as_deref().map(str::len), Some(32));
+        let http: Json = serde_json::from_str(&metadata(&ctx)).unwrap();
+        assert_eq!(http["type"], "http_request");
+        assert_eq!(http["form_dict"]["cmd"], "frappe.x.y");
+
+        let mut kwargs = Map::new();
+        kwargs.insert("kwargs".into(), serde_json::json!({"job_type": "x.y"}));
+        kwargs.insert("api_key".into(), Json::String("rahasia".into()));
+        ctx.ext.insert(karat_core::jobs::JobInfo {
+            id: karat_core::jobs::JobId("job-1".into()),
+            site: "uji.localhost".into(),
+            method: "frappe.core.doctype.scheduled_job_type.scheduled_job_type.run_scheduled_job"
+                .into(),
+            job_name: None,
+            queue: karat_core::jobs::QueueName::Long,
+            kwargs,
+            user: "Administrator".into(),
+        });
+        let job: Json = serde_json::from_str(&metadata(&ctx)).unwrap();
+        assert_eq!(job["type"], "background_job");
+        assert_eq!(job["job_id"], "job-1");
+        assert_eq!(job["scheduled"], true);
+        assert!(job["queue"].as_str().unwrap().ends_with(":long"));
+        assert_eq!(
+            job["kwargs"]["kwargs"]["api_key"], "rahasia",
+            "kwargs bersarang tidak disanitasi"
+        );
+        assert_eq!(job["kwargs"]["site"], "uji.localhost");
+        assert_ne!(
+            fingerprint(&ctx, Some(&err), None),
+            f,
+            "lokasi job berbeda dari cmd"
+        );
+    }
 
     #[test]
     fn method_panjang_dipindah_ke_error() {
@@ -194,6 +603,130 @@ mod tests {
         }
         let keys: Vec<&String> = out.keys().collect();
         assert_eq!(keys, fd.keys().collect::<Vec<_>>());
+    }
+
+    /// Ctx atas site uji dengan prefix cache acak (aturan A9: antrean `insert_queue_for_Error Log` tidak dibagi).
+    async fn db_ctx_prefix() -> Option<Ctx> {
+        let sites = std::env::var("KARAT_TEST_SITES").ok()?;
+        let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
+        let site = sites.get("karat.localhost").await.ok()?;
+        let prefix = format!(
+            "karat_test_s09el_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?
+                .as_nanos()
+        );
+        let cache = karat_core::cache::SiteCache::new(site.cache.backend().clone(), &prefix);
+        if !cache.ping().await {
+            return None;
+        }
+        let site = Arc::new(karat_core::Site::new(
+            site.name.clone(),
+            site.config.clone(),
+            site.pool.clone(),
+            cache,
+            site.epochs.clone(),
+        ));
+        let ss = karat_db::singles::get_detached(&site, "System Settings")
+            .await
+            .ok()?;
+        let mut ctx = Ctx::new(
+            site,
+            karat_core::RequestHead::for_test(
+                "GET",
+                "/api/method/frappe.desk.desktop.get_desktop_page",
+                &[],
+            ),
+            Arc::new(karat_core::SystemClock),
+            ss,
+        );
+        ctx.set_user("Administrator", Some("System User".into()));
+        ctx.form_dict.insert(
+            "cmd".into(),
+            Json::String("frappe.desk.desktop.get_desktop_page".into()),
+        );
+        Some(ctx)
+    }
+
+    /// Snapshot 5xx (`log_error_snapshot` -> `log_error(defer_insert=True)` -> `Document.deferred_insert`): satu
+    /// record `json.dumps(get_valid_dict(...))` di antrean `insert_queue_for_Error Log` dengan urutan kolom oracle,
+    /// tanpa baris `tabError Log`; `skip_error_log` (AuthenticationError) dilewati; `flags.read_only` juga ditunda.
+    #[tokio::test]
+    async fn snapshot_5xx_ke_antrean_redis_db() {
+        let Some(mut ctx) = db_ctx_prefix().await else {
+            eprintln!("KARAT_TEST_SITES atau Redis Karat tidak tersedia, dilewati");
+            return;
+        };
+        let cache = ctx.site.cache.clone();
+        let err = FrappeError::new(
+            ExcType::JSONDecodeError,
+            "Expecting value: line 1 column 1 (char 0) s09-uji",
+        );
+        log_error_snapshot(&mut ctx, &err).await;
+        log_error_snapshot(
+            &mut ctx,
+            &FrappeError::new(ExcType::AuthenticationError, "s09-uji"),
+        )
+        .await;
+        let q = cache.lrange_raw(QUEUE, 0, -1).await.unwrap();
+        assert_eq!(q.len(), 1, "AuthenticationError tidak di-snapshot: {q:?}");
+        let rec: Map<String, Json> = serde_json::from_str(&q[0]).unwrap();
+        let keys: Vec<&str> = rec.keys().map(String::as_str).collect();
+        assert_eq!(
+            keys,
+            [
+                "name",
+                "owner",
+                "creation",
+                "modified",
+                "modified_by",
+                "docstatus",
+                "idx",
+                "seen",
+                "reference_doctype",
+                "reference_name",
+                "method",
+                "error",
+                "trace_id",
+                "fingerprint",
+                "metadata"
+            ]
+        );
+        assert_eq!(rec["name"], Json::Null);
+        assert_eq!(rec["owner"], "Administrator");
+        assert_eq!(rec["creation"], rec["modified"]);
+        assert_eq!(rec["seen"], 0);
+        assert_eq!(rec["docstatus"], 0);
+        assert_eq!(
+            rec["method"],
+            "Expecting value: line 1 column 1 (char 0) s09-uji"
+        );
+        assert!(rec["fingerprint"].is_string());
+        // `flags.read_only` (maintenance): log_error biasa pun ditunda.
+        ctx.flags.read_only = true;
+        let name = log_error_with(
+            &mut ctx,
+            LogErrorArgs {
+                title: Some("s09-uji-readonly"),
+                ..LogErrorArgs::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(name, None);
+        assert_eq!(cache.llen(QUEUE).await.unwrap(), 2);
+        let n = karat_db::sql(
+            &mut ctx.db,
+            "SELECT COUNT(*) AS `n` FROM `tabError Log` WHERE `method` LIKE '%s09-uji%'",
+            &[],
+        )
+        .await
+        .unwrap();
+        ctx.db.rollback_and_chain().await.unwrap();
+        cache.delete_pattern("*").await.unwrap();
+        assert_eq!(n[0].get("n"), Some(&Value::Int(0)));
     }
 
     /// `log_error` lewat `doc_events["*"]["on_update"]` `clear_doctype_notifications` (Error Log di

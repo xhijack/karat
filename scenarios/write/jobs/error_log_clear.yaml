@@ -1,0 +1,64 @@
+# `core/doctype/error_log/error_log.py:clear_error_logs` (M5 S9, M5-D16 a, FR-JOB-2; menu "Clear Error Logs" daftar
+# Error Log, `error_log_list.js`): `frappe.only_for("System Manager")` lalu `frappe.db.truncate("Error Log")` =
+# `database.py:sql_ddl` (commit dulu, lalu `TRUNCATE` tanpa commit sesudahnya; DDL commit implisit di MariaDB). Lewat
+# GET pun tabel tetap kosong (TRUNCATE tidak bisa di-rollback, padahal request GET di-rollback di akhir). Administrator
+# lolos `only_for` tanpa cek role; user_sysmgr lewat role. `isolation: reset` karena mengosongkan seluruh tabel.
+name: write/jobs/error_log_clear
+as: Administrator
+milestone: M5
+isolation: reset
+headers:
+  Accept: application/json
+vars:
+  t: "e2e-${uniq}-elc"
+steps:
+  - name: insert Error Log a
+    request:
+      method: POST
+      path: /api/resource/Error Log
+      json: { method: "${t}-a", error: "isi a" }
+    expect_same: [status]
+
+  - name: insert Error Log b
+    request:
+      method: POST
+      path: /api/resource/Error Log
+      json: { method: "${t}-b", error: "isi b" }
+    expect_same: [status]
+    db_check:
+      - { table: tabError Log, where: "method like '${t}-%'", columns: [method, seen] }
+
+  - name: user_limited ditolak (tabel tetap)
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.error_log.error_log.clear_error_logs
+      json: {}
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabError Log, where: "method like '${t}-%'", columns: [method] }
+
+  - name: Administrator POST mengosongkan tabel
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.error_log.error_log.clear_error_logs
+      json: {}
+    expect_same: [status, body]
+    db_check:
+      - { table: tabError Log, columns: [name] }
+
+  - name: insert Error Log c
+    request:
+      method: POST
+      path: /api/resource/Error Log
+      json: { method: "${t}-c", error: "isi c" }
+    expect_same: [status]
+
+  - name: user_sysmgr GET juga mengosongkan (TRUNCATE tidak ikut rollback GET)
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.error_log.error_log.clear_error_logs
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabError Log, columns: [name] }

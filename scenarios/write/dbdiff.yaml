@@ -52,11 +52,14 @@ tables:
     deviation: DEV-29
   tabError Log:
     # utils/error.py:log_error (frappe.log_error, mis. desk/doctype/bulk_update/bulk_update.py:_bulk_action "Bulk action
-    # failed"): `error` = frappe.get_traceback() dan `fingerprint` = sha1 frame traceback Python (ErrorLog.validate ->
-    # utils/error.py:get_error_fingerprint). Karat tidak punya traceback Python (D-1): `error` berisi teks error gaya
-    # Karat dan `fingerprint` kosong (DEV-37). Baris tetap dibandingkan (jumlah, method, reference_*, seen, owner,
-    # metadata, trace_id); `error` hanya ada/tidaknya. Muncul di dbdiff penuh segmen sejak skenario M4 bergerbang
-    # (G4: `write/bulk/submit_error_log`, tabel MyISAM sehingga baris bertahan lintas rollback).
+    # failed"): `error` = frappe.get_traceback() dan `fingerprint` = sha1 frame traceback Python
+    # (utils/error.py:get_error_fingerprint). Karat tidak punya traceback Python (D-1): `error` berisi teks error gaya
+    # Karat dan `fingerprint` md5 jenis exception + lokasi (DEV-37, diperluas M5 S9). Baris tetap dibandingkan (jumlah,
+    # method, reference_*, seen, owner, metadata, trace_id); `error` hanya ada/tidaknya. Muncul di dbdiff penuh segmen
+    # sejak skenario M4 bergerbang (G4: `write/bulk/submit_error_log`, tabel MyISAM sehingga baris bertahan lintas
+    # rollback). M5 S9: Error Log lewat REST (`write/jobs/error_log_*`) membawa `error`/`fingerprint` dari klien (sama di
+    # kedua sisi); snapshot 5xx tidak pernah menulis tabel ini (antrean Redis `insert_queue_for_Error Log`), jadi celah
+    # MyISAM W4 menangkap tulisan Error Log per skenario tanpa aturan tambahan.
     mask_columns: [error]
     exclude_columns: [fingerprint]
     deviation: DEV-37

@@ -1,0 +1,92 @@
+# Controller Error Log `Ported` (M5 S9, M5-D16 a, FR-JOB-2; `core/doctype/error_log/error_log.py:ErrorLog`):
+# - `onload`: `if not self.seen and not frappe.flags.read_only: self.db_set("seen", 1, update_modified=0);
+#   frappe.db.commit()`. `getdoc` (GET) mengembalikan `seen` 1 dan `modified` tetap, baris DB ikut berubah walau
+#   request GET (commit di tengah request; tabel MyISAM). Indikator daftar `error_log_list.js` (`seen` -> Seen/Not
+#   Seen) membaca kolom ini.
+# - `validate`: `method` dan `error` di-`str()`; `method` > 140 karakter dipindah ke awal `error` lalu dipotong.
+# - `get_fingerprint_stats` dengan fingerprint eksplisit (panel statistik dan "Show Similar Errors" di form): dua
+#   baris ber-fingerprint sama -> `count` 2, `first_seen`/`last_seen`, linimasa per hari.
+# Error Log dibuat lewat REST oleh Administrator (System Manager: create/read/write/delete, `in_create` tidak menahan
+# REST), nama hash ditangkap, lalu dihapus. Deleted Document hasil hapus tidak bisa dihapus lewat Karat (DocType
+# `Internal`, hanya insert internal) sehingga tertinggal di kedua sisi dan dibandingkan di db_check; skenario `write/`
+# hanya berjalan di OE atau jendela gerbang (dipulihkan di akhir jendela).
+name: write/jobs/error_log_seen
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+vars:
+  t: "e2e-${uniq}-els"
+steps:
+  - name: insert Error Log pertama (seen 0)
+    request:
+      method: POST
+      path: /api/resource/Error Log
+      json: { method: "${t}-a", error: "isi ${t}-a", reference_doctype: KT Simple, reference_name: kt-simple-seed-1, fingerprint: "${t}-fp" }
+    expect_same: [status, body]
+    capture: { a: body.data.name }
+
+  - name: insert Error Log kedua dengan method > 140 karakter (validate memindahkan ke error)
+    request:
+      method: POST
+      path: /api/resource/Error Log
+      json:
+        method: "${t}-b-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789"
+        error: "isi b"
+        fingerprint: "${t}-fp"
+    expect_same: [status, body]
+    capture: { b: body.data.name }
+    db_check:
+      - { table: tabError Log, where: "name in ('${a}', '${b}')", columns: [name, method, error, seen, reference_doctype, reference_name, fingerprint, owner] }
+
+  - name: getdoc pertama (onload menandai seen 1 tanpa mengubah modified, commit di GET)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Error Log, name: "${a}" }
+    expect_same: [status, body.docs, body._link_titles]
+    db_check:
+      - { table: tabError Log, where: "name = '${a}'", columns: [name, seen, modified, modified_by] }
+
+  - name: getdoc kedua (sudah seen, tanpa tulis)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Error Log, name: "${a}" }
+    expect_same: [status, body.docs]
+
+  - name: daftar Error Log fingerprint ini (Show Similar Errors, indikator seen)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: Error Log
+        fields: '["`tabError Log`.`name`", "`tabError Log`.`seen`", "`tabError Log`.`method`"]'
+        filters: '[["Error Log", "fingerprint", "=", "${t}-fp"]]'
+        order_by: "`tabError Log`.`creation` asc"
+    expect_same: [status, body]
+
+  - name: statistik fingerprint (count 2, first_seen, last_seen, linimasa hari ini)
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.error_log.error_log.get_fingerprint_stats
+      query: { fingerprint: "${t}-fp" }
+    expect_same: [status, body, headers.cache-control]
+
+  - name: user_limited tidak bisa membaca Error Log
+    request:
+      method: GET
+      path: "/api/resource/Error Log/${a}"
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+    expect_same: [status, body.exc_type]
+
+  - name: hapus Error Log pertama
+    request: { method: DELETE, path: "/api/resource/Error Log/${a}" }
+    expect_same: [status, body]
+
+  - name: hapus Error Log kedua
+    request: { method: DELETE, path: "/api/resource/Error Log/${b}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabError Log, where: "method like '${t}-%'", settle: 5000 }
+      - { table: tabDeleted Document, where: "deleted_doctype = 'Error Log' and deleted_name in ('${a}', '${b}')", columns: [deleted_name, deleted_doctype, restored], settle: 5000 }
