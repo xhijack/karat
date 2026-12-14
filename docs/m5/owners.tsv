@@ -81,6 +81,7 @@ S9	docs/m5/handoff-s09.md
 S9	crates/karat-core/src/cache.rs	hunk: CacheBackend::{lpush,rpop} + SiteCache::{lpush_raw,rpop_raw} (global_search.py:sync_value_in_queue, sync_global_search); ditambah S9 dengan izin orchestrator
 S9	crates/karat-db/src/cache/backend.rs	hunk: RedisBackend lpush/rpop; ditambah S9 dengan izin orchestrator
 S9	crates/karat-doc/src/validate.rs	hunk: uji global_search_child_fail_closed_db dihapus (pagar check_global_search dicabut, uji pengganti di global_search.rs); ditambah S9 dengan izin orchestrator
+S9	docs/adr/0003-stub-m1-melewati-m4.md	hunk: status "baris dihapus S9" baris S-HTTP-12 tabel Registri yang bertahan melewati M4 (aturan 7 stub_registry); ditambah S9 dengan izin orchestrator
 
 # --- S10 Jobs II: antrean Redis, worker, karat worker, migrasi DEV-29 (plan bagian 3.2 S10) ---
 S10	crates/karat-jobs/src/queue.rs
