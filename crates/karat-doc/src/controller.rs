@@ -320,6 +320,8 @@ impl ControllerRegistry {
         crate::report::register(&mut reg);
         // Timeline I (M5 S14): Document Follow `Plain`, lalu DocShare, ToDo, Notification Log `Ported`.
         crate::collab::register(&mut reg);
+        // Users I (M5 S15): Custom DocPerm `Ported` (`on_update` clear_cache, Permission Log `for_doctype`).
+        crate::custom_docperm::register(&mut reg);
         reg
     }
 

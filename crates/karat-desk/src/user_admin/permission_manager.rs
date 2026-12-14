@@ -8,13 +8,17 @@
 //! | `get_permissions` | `get_permissions` 80-111 |
 //! | `get_users_with_role` | `get_users_with_role` 186-189 (`utils/user.py:get_users_with_role`) |
 //! | `get_standard_permissions` | `get_standard_permissions` 192-201 (`modules/import_file.py:get_file_path`, `read_doc_from_file`) |
+//! | `add` | `add` 115-118 (`permissions.add_permission`, [`karat_doc::perm_admin::add_permission`]) |
+//! | `update` | `update` 121-159 (`permissions.update_permission_property`) |
+//! | `remove` | `remove` 162-176 ([`karat_doc::perm_admin::remove_permission`]) |
+//! | `reset` | `reset` 179-183 (`permissions.reset_perms`, `doctype.clear_permissions_cache`) |
 
 use crate::boot::query::row_json;
 use crate::rest::{self, DocTarget};
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Value};
 use karat_db::Row;
 use karat_db::query::{ExecuteArgs, run_list};
-use karat_http::{Args, MethodResult, MethodSpec, Param, ParamType, Registry};
+use karat_http::{Args, Atom, MethodResult, MethodSpec, Param, ParamType, Registry};
 use karat_meta::query_env::CtxEnv;
 use karat_perm::perm_list;
 use karat_perm::roles::{AUTOMATIC_ROLES, only_for};
@@ -317,8 +321,116 @@ fn get_standard_permissions<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, M
     })
 }
 
+/// `add(parent: str, role: str, permlevel: int)`: `add_permission(parent, role, permlevel)`; hasil None.
+fn add<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        only_system_manager(ctx).await?;
+        let parent = args.str("parent").unwrap_or_default().to_owned();
+        let role = args.get("role").cloned().unwrap_or(Json::Null);
+        let permlevel = args.get("permlevel").cloned().unwrap_or(Json::Null);
+        karat_doc::perm_admin::add_permission(ctx, &parent, &role, &permlevel, None).await?;
+        Ok(None)
+    })
+}
+
+/// `update(doctype, role, permlevel, ptype, value=None, if_owner=0)`: larangan Report + If Owner dibandingkan sebagai
+/// string (`value == "1" and if_owner == "1"`; argumen JSON numerik lolos, docs/m5/users.md J10, ditiru), lalu
+/// `update_permission_property`; `ptype == "if_owner" and value == "1"` -> ulangi dengan `report = "0"`. Hasil
+/// `"refresh"` bila `setup_custom_perms` baru menyalin aturan standar.
+///
+/// `frappe.db.after_commit.add(clear_cache)` (`frappe.clear_cache(doctype=doctype)` sesudah commit) tidak diantre
+/// lagi: `Custom DocPerm.on_update` dan `clear_permissions_cache` di jalur yang sama sudah memanggil
+/// [`karat_meta::cache::clear_doctype_cache`], yang mengulang pembuangan sesudah commit dan rollback sendiri
+/// (interfaces.md bagian 2, M5-D11 a); `reset_metadata_version` sesudah commit hanya mengganti hash acak.
+fn update<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        only_system_manager(ctx).await?;
+        let doctype = args.str("doctype").unwrap_or_default().to_owned();
+        let role = args.get("role").cloned().unwrap_or(Json::Null);
+        let permlevel = args.get("permlevel").cloned().unwrap_or(Json::Null);
+        let ptype = args.str("ptype").unwrap_or_default().to_owned();
+        let value = args.get("value").cloned().unwrap_or(Json::Null);
+        let if_owner = args.get("if_owner").cloned().unwrap_or(json!(0));
+        let one = json!("1");
+        if ptype == "report" && value == one && if_owner == one {
+            return Err(ctx.throw(
+                ExcType::ValidationError,
+                "Cannot set 'Report' permission if 'Only If Creator' permission is set",
+            ));
+        }
+        let out = karat_doc::perm_admin::update_permission_property(
+            ctx, &doctype, &role, &permlevel, &ptype, &value, true,
+        )
+        .await?;
+        if ptype == "if_owner" && value == one {
+            karat_doc::perm_admin::update_permission_property(
+                ctx,
+                &doctype,
+                &role,
+                &permlevel,
+                "report",
+                &json!("0"),
+                true,
+            )
+            .await?;
+        }
+        Ok(out.then(|| json!("refresh")))
+    })
+}
+
+/// `remove(doctype, role, permlevel, if_owner=0)`.
+fn remove<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        only_system_manager(ctx).await?;
+        let doctype = args.str("doctype").unwrap_or_default().to_owned();
+        let role = args.get("role").cloned().unwrap_or(Json::Null);
+        let permlevel = args.get("permlevel").cloned().unwrap_or(Json::Null);
+        let if_owner = args.get("if_owner").cloned().unwrap_or(json!(0));
+        karat_doc::perm_admin::remove_permission(ctx, &doctype, &role, &permlevel, &if_owner).await?;
+        Ok(None)
+    })
+}
+
+/// `reset(doctype)`: `reset_perms(doctype)` lalu `clear_permissions_cache(doctype)`.
+fn reset<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        only_system_manager(ctx).await?;
+        let doctype = args.str("doctype").unwrap_or_default().to_owned();
+        karat_doc::perm_admin::reset_perms(ctx, &doctype).await?;
+        karat_doc::perm_admin::clear_permissions_cache(ctx, &doctype).await?;
+        Ok(None)
+    })
+}
+
+/// `str | int` (`if_owner`).
+const STR_INT: ParamType = ParamType::StrOrInt;
+/// `str | int | None` (`value`).
+const STR_INT_NONE: ParamType = ParamType::Union(&[Atom::Str, Atom::Int, Atom::None]);
+
 pub fn register(reg: &mut Registry) {
     let p = |name: &str| format!("{PM}.{name}");
+    reg.method(MethodSpec::new(&p("add"), add).params(&[
+        Param::required("parent", ParamType::Str),
+        Param::required("role", ParamType::Str),
+        Param::required("permlevel", ParamType::Int),
+    ]));
+    reg.method(MethodSpec::new(&p("update"), update).params(&[
+        Param::required("doctype", ParamType::Str),
+        Param::required("role", ParamType::Str),
+        Param::required("permlevel", ParamType::Int),
+        Param::required("ptype", ParamType::Str),
+        Param::with_default("value", STR_INT_NONE),
+        Param::with_default("if_owner", STR_INT),
+    ]));
+    reg.method(MethodSpec::new(&p("remove"), remove).params(&[
+        Param::required("doctype", ParamType::Str),
+        Param::required("role", ParamType::Str),
+        Param::required("permlevel", ParamType::Int),
+        Param::with_default("if_owner", STR_INT),
+    ]));
+    reg.method(
+        MethodSpec::new(&p("reset"), reset).params(&[Param::required("doctype", ParamType::Str)]),
+    );
     reg.method(MethodSpec::new(
         &p("get_roles_and_doctypes"),
         get_roles_and_doctypes,
