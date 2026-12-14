@@ -25,11 +25,12 @@ Agen penutupan S7 (workflow `wf_af18f0f5-f41`, mulai 14 Des 09.47 WIB) menutup s
 swap, tanpa memperluas lingkup. Pemeriksaan pertama `scripts/res-lock.sh mem` 09.48 WIB kode 0: `MemAvailable` 8.191
 MiB, laju swap-in 231,5 halaman/detik, swap terpakai 7.758 MiB (informasi, K-M5-4). OE memakai prosedur
 `handoff-s02.md` bagian "Prosedur OE terbukti" (skrip HEAD >= `bcab93c`): port 19707/19807/19907, DB OE
-`karat_m5s07_oe`, Karat pribadi 19307 (`karat_m5s07`).
+`karat_m5s07_oe`, Karat pribadi 19307 (`karat_m5s07`). Slot `oe` baru didapat sesudah menunggu ±10 menit (09.52-10.02
+WIB; kedua slot dipegang OE S8 dan S1, bukan kriteria memori); `serve` lalu ±1 menit (impor snapshot v4).
 
 | Butir penutupan | Status | Commit |
 | --- | --- | --- |
-| (1) Sisi oracle `write/timeline/getdoc_seen` (`reset`) di OE: self-check OE, lalu OE vs Karat pribadi termasuk `db_check` `_seen`/`modified`; skenario disesuaikan bila OE berbeda | berjalan | |
+| (1) Sisi oracle `write/timeline/getdoc_seen` (`reset`) di OE (image `karat-oracle:v16.63.1`, snapshot v4, biner tree `f186790` di scratch (kode sama dengan `b247207`), pristine `karat_m5s07_pristine` cocok `fixtures/pristine-v4.sums`). Self-check OE (`DIFFTEST_RESET=all`, `--only-exact`): **lulus 6/6** termasuk dbdiff, reset 2 kali 1,2 detik. OE vs Karat pribadi 19307: **lulus 6/6** termasuk dbdiff, 0 respons 5xx, 0 baris `Karat M1:` di log Karat. Perbandingan `_seen` sesudah run (OE vs Karat vs pristine): `kt4-todo-1` dan `kt4-todo-2` sama-sama `["Administrator"]` di OE dan Karat (pristine `NULL`), `modified`/`modified_by` tetap nilai seed (`update_modified=False`, `model/document.py:add_seen`), `tabView Log` 0 di kedua sisi (ToDo tanpa `track_views`). Oracle tidak berbeda dari skenario, jadi skenario tidak diubah. Run ulang dengan biner berisi butir (2) bersama `read/misc/get_open_count`: 2 lulus, 16 PASS 0 FAIL. Regresi skenario baca S7 lain terhadap OE: `read/user/getdoc_user_forbidden` 6/6 dan `read/perm/if_owner_shared` 3/3 lulus; `read/perm/website_shared` langkah 2 tetap FAIL 200/501 (`controller User.onload`, menunggu S17, tidak dilonggarkan) | selesai | (commit ini) |
 | (2) Paritas timeout `get_open_count` (`{"count": []}` untuk timeout pernyataan di luar hitungan) bila kecil dan seluruhnya di path S7; bila tidak, catatan untuk G1-fix (K-M5-8) | berjalan | |
 
 ## 1. Antarmuka nyata
@@ -104,12 +105,13 @@ DB pribadi `karat_m5s07` (`KARAT_DB=karat_m5s07 KARAT_SITES_DIR=var/sites-karat_
 | Skenario | Isolasi | Status |
 | --- | --- | --- |
 | `read/user/getdoc_user_forbidden` (baru, M5, 6 langkah: getdoc/`frappe.client.get`/REST v1/v2 User orang lain 403, User tidak ada 403) | shared, baca saja | oracle vs Karat (oracle hidup, `karat_m5s07` :19307) **lulus 6/6**; HEAD sebelum S7: 501 (D-4 child virtual sebelum izin, users.md 4.3 butir 1, review G0 B2) |
-| `write/timeline/getdoc_seen` (baru, M5, 5 langkah + dbdiff: getdoc ToDo `_seen`, ulang tanpa tulis, ToDo user lain, user_limited 403 tanpa tulis, Notification Log tidak ada) | **reset** | self-check Karat vs Karat (`DIFFTEST_RESTORE=karat`, pristine `karat_m5s07_pristine`) **lulus 6/6** termasuk dbdiff; sisi oracle (OE atau jendela gerbang) **G1**; HEAD sebelum S7: 501 (`getdoc ToDo (onload controller Python)`, timeline.md 760) |
+| `write/timeline/getdoc_seen` (baru, M5, 5 langkah + dbdiff: getdoc ToDo `_seen`, ulang tanpa tulis, ToDo user lain, user_limited 403 tanpa tulis, Notification Log tidak ada) | **reset** | self-check Karat vs Karat (`DIFFTEST_RESTORE=karat`, pristine `karat_m5s07_pristine`) **lulus 6/6** termasuk dbdiff; penutupan 14 Des: self-check OE **lulus 6/6** dan OE vs Karat **lulus 6/6** (bagian "Penutupan 14 Des" butir 1); oracle hidup hanya di jendela gerbang; HEAD sebelum S7: 501 (`getdoc ToDo (onload controller Python)`, timeline.md 760) |
 | `read/misc/get_open_count` (baru, M5, 10 langkah: User user_nosettings semua links, `items` list/string JSON, ToDo tanpa links, tidak ada 404, nama int 1, user_limited 403 x2, user_perm U5 K11 + `reportview.get_count` 403) | shared, baca saja | oracle vs Karat **lulus 10/10**; HEAD sebelum S7: 501 S-HTTP-02 |
 | `read/perm/if_owner_shared` (sudah ada, M5) | shared | **lulus 3/3** oracle vs Karat |
 | `read/perm/website_shared` (sudah ada, M5) | shared | langkah 1 PASS, **langkah 2 FAIL** (Karat 501 `controller User.onload`, oracle 200): menunggu S17 (`User.onload`, `__setup__`). Tidak dilonggarkan |
 
-Daftar `reset` untuk jendela gerbang (self-check OE lalu oracle vs Karat): `write/timeline/getdoc_seen`.
+Daftar `reset` untuk jendela gerbang (oracle hidup vs Karat; sisi OE sudah lulus di penutupan 14 Des):
+`write/timeline/getdoc_seen`.
 
 ## Registri
 
