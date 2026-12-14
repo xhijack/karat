@@ -2,7 +2,7 @@
 //! S-HTTP-02): setiap method `/api/method/<m>` yang dipanggil Desk di oracle selama spec Playwright `@M4`
 //! (`e2e/tests/data/oracle-methods.json`, rekaman `e2e/tests/helpers.ts:recordMethods` yang diringkas
 //! `e2e/scripts/aggregate-methods.mjs`) wajib terdaftar di registri method Karat yang dibangun seperti `karat serve`
-//! (`crates/karat-cli/src/main.rs:registry`). Method yang tidak terdaftar jatuh ke jalur D-4 S-HTTP-02
+//! (`crates/karat-cli/src/lib.rs:registry`). Method yang tidak terdaftar jatuh ke jalur D-4 S-HTTP-02
 //! (`karat_http::pipeline::get_attr` -> `unported`), sehingga Desk user biasa mendapat 501.
 //!
 //! Resolusi meniru `frappe/handler.py:handle` dan `execute_cmd`: `login` dikerjakan lapisan sesi (`LoginManager` di
@@ -35,7 +35,7 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Crate fitur yang `register`-nya dipanggil `crates/karat-cli/src/main.rs:registry`, urut. Disinkronkan dengan
+/// Crate fitur yang `register`-nya dipanggil `crates/karat-cli/src/lib.rs:registry`, urut. Disinkronkan dengan
 /// source oleh [`registri_sama_dengan_karat_serve`].
 const REGISTER: [&str; 5] = [
     "karat_sdk",
@@ -45,7 +45,7 @@ const REGISTER: [&str; 5] = [
     "karat_realtime",
 ];
 
-/// Registri method seperti `karat serve` (`crates/karat-cli/src/main.rs:registry`; fungsi itu privat di biner).
+/// Registri method seperti `karat serve` (`crates/karat-cli/src/lib.rs:registry`, sebelum M5 S5 privat di biner).
 fn registry() -> Registry {
     let mut reg = Registry::new();
     let _ = karat_doc::controller::install(karat_doc::controller::ControllerRegistry::builtin());
@@ -340,14 +340,14 @@ fn method_oracle_terdaftar_di_registri_karat() {
     );
 }
 
-/// Daftar `register` di `crates/karat-cli/src/main.rs:registry` sama dengan [`REGISTER`] dan fungsi itu tidak
+/// Daftar `register` di `crates/karat-cli/src/lib.rs:registry` sama dengan [`REGISTER`] dan fungsi itu tidak
 /// mendaftarkan method langsung, supaya [`registry`] uji ini tetap setara dengan `karat serve`.
 #[test]
 fn registri_sama_dengan_karat_serve() {
-    let main = std::fs::read_to_string(root().join("crates/karat-cli/src/main.rs")).unwrap();
+    let main = std::fs::read_to_string(root().join("crates/karat-cli/src/lib.rs")).unwrap();
     let start = main
         .find("fn registry() -> Registry {")
-        .expect("fn registry di main.rs");
+        .expect("fn registry di lib.rs");
     let body = &main[start..];
     let body = &body[..body.find("\n}\n").expect("akhir fn registry")];
     let calls: Vec<&str> = body
@@ -356,12 +356,12 @@ fn registri_sama_dengan_karat_serve() {
         .collect();
     assert_eq!(
         calls, REGISTER,
-        "urutan register di main.rs:registry berubah; perbarui uji ini"
+        "urutan register di lib.rs:registry berubah; perbarui uji ini"
     );
     for bad in [".method(", ".alias(", "override_whitelisted_method("] {
         assert!(
             !body.contains(bad),
-            "main.rs:registry memanggil {bad} langsung; tiru di registry() uji ini"
+            "lib.rs:registry memanggil {bad} langsung; tiru di registry() uji ini"
         );
     }
 }
