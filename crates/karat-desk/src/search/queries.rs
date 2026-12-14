@@ -437,12 +437,9 @@ fn role_query<'a>(ctx: &'a mut Ctx, call: QueryCall) -> BoxFuture<'a, FrappeResu
                     ["Role", "name", "!=", "All"]
                 ]),
             );
-        let rows = karat_db::query::run_list(
-            &mut karat_meta::query_env::CtxEnv::new(ctx),
-            "Role",
-            args,
-        )
-        .await?;
+        let rows =
+            karat_db::query::run_list(&mut karat_meta::query_env::CtxEnv::new(ctx), "Role", args)
+                .await?;
         Ok(Rows::Lists(
             rows.into_iter()
                 .map(|r| r.into_values().map(Cell::plain).collect())

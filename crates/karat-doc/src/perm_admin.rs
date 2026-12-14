@@ -375,7 +375,10 @@ pub fn validate_permissions(
                 && cint(&d, "write") == 0
             {
                 return Err((
-                    format!("{}: Cannot set Submit, Cancel, Amend without Write", get_txt(&d)),
+                    format!(
+                        "{}: Cannot set Submit, Cancel, Amend without Write",
+                        get_txt(&d)
+                    ),
                     None,
                 ));
             }
@@ -394,12 +397,18 @@ pub fn validate_permissions(
             // check_if_submittable
             if cint(&d, "submit") != 0 && !header.is_submittable {
                 return Err((
-                    format!("{}: Cannot set Assign Submit if not Submittable", get_txt(&d)),
+                    format!(
+                        "{}: Cannot set Assign Submit if not Submittable",
+                        get_txt(&d)
+                    ),
                     None,
                 ));
             } else if cint(&d, "amend") != 0 && !header.is_submittable {
                 return Err((
-                    format!("{}: Cannot set Assign Amend if not Submittable", get_txt(&d)),
+                    format!(
+                        "{}: Cannot set Assign Amend if not Submittable",
+                        get_txt(&d)
+                    ),
                     None,
                 ));
             }
@@ -449,7 +458,7 @@ pub fn validate_permissions(
         // validate_permission_for_all_role
         if !env.is_administrator && header.custom {
             let bad = AUTOMATIC_ROLES.contains(&role.as_str())
-                || env.custom_roles.iter().any(|r| *r == role);
+                || env.custom_roles.contains(&role);
             if bad {
                 return Err((
                     format!(
@@ -601,7 +610,10 @@ mod tests {
     fn tanpa_hak_dasar_dan_aturan_ganda() {
         let mut p = vec![row("KT User", 0, 1, &[("report", 1)])];
         let e = validate_permissions(&header(), &mut p, false, false, &admin()).unwrap_err();
-        assert_eq!(e.0, "For KT User at level 0 in KT X in row 1: No basic permissions set");
+        assert_eq!(
+            e.0,
+            "For KT User at level 0 in KT X in row 1: No basic permissions set"
+        );
         let mut p = vec![
             row("KT User", 0, 1, &[("read", 1)]),
             row("KT User", 0, 2, &[("read", 1)]),
@@ -620,10 +632,20 @@ mod tests {
         let mut p = vec![row("KT User", 0, 1, &[("read", 1), ("cancel", 1)])];
         let e = validate_permissions(&header(), &mut p, false, false, &admin()).unwrap_err();
         assert!(e.0.ends_with("Cannot set Cancel without Submit"));
-        let mut p = vec![row("KT User", 0, 1, &[("read", 1), ("write", 1), ("submit", 1)])];
+        let mut p = vec![row(
+            "KT User",
+            0,
+            1,
+            &[("read", 1), ("write", 1), ("submit", 1)],
+        )];
         let e = validate_permissions(&header(), &mut p, false, false, &admin()).unwrap_err();
         assert!(e.0.ends_with("Cannot set Assign Submit if not Submittable"));
-        let mut p = vec![row("KT User", 0, 1, &[("read", 1), ("create", 1), ("import", 1)])];
+        let mut p = vec![row(
+            "KT User",
+            0,
+            1,
+            &[("read", 1), ("create", 1), ("import", 1)],
+        )];
         let e = validate_permissions(&header(), &mut p, false, false, &admin()).unwrap_err();
         assert_eq!(
             e.0,
@@ -657,7 +679,12 @@ mod tests {
             issingle: true,
             ..header()
         };
-        let mut p = vec![row("KT User", 0, 1, &[("read", 1), ("report", 1), ("export", 1)])];
+        let mut p = vec![row(
+            "KT User",
+            0,
+            1,
+            &[("read", 1), ("report", 1), ("export", 1)],
+        )];
         let v = validate_permissions(&h, &mut p, false, false, &admin()).unwrap();
         assert_eq!(v.messages.len(), 1);
         assert_eq!(p[0].get("export"), Some(&Value::Int(0)));
@@ -708,13 +735,23 @@ mod tests {
         let logs = "SELECT COUNT(*) FROM `tabPermission Log` WHERE `for_document` = 'KT Perm Target' \
                     AND `status` = 'Added' AND `reference_type` = 'Custom DocPerm'";
         let logs_before = count(&mut ctx, logs).await;
-        assert!(setup_custom_perms(&mut ctx, "KT Perm Target").await.unwrap());
-        assert!(!setup_custom_perms(&mut ctx, "KT Perm Target").await.unwrap());
+        assert!(
+            setup_custom_perms(&mut ctx, "KT Perm Target")
+                .await
+                .unwrap()
+        );
+        assert!(
+            !setup_custom_perms(&mut ctx, "KT Perm Target")
+                .await
+                .unwrap()
+        );
         let cols = "`role`, `permlevel`, `idx`, `read`, `write`, `create`, `delete`, `submit`, `cancel`, `amend`, \
                     `report`, `export`, `import`, `share`, `print`, `email`, `if_owner`, `select`, `mask`, `impersonate`";
         let standard = karat_db::sql(
             &mut ctx.db,
-            &format!("SELECT {cols} FROM `tabDocPerm` WHERE `parent` = 'KT Perm Target' ORDER BY `idx`"),
+            &format!(
+                "SELECT {cols} FROM `tabDocPerm` WHERE `parent` = 'KT Perm Target' ORDER BY `idx`"
+            ),
             &[],
         )
         .await
@@ -741,7 +778,11 @@ mod tests {
         assert_eq!(count(&mut ctx, logs).await - logs_before, 2);
         ctx.db.rollback_and_chain().await.unwrap();
         assert_eq!(
-            count(&mut ctx, "SELECT COUNT(*) FROM `tabCustom DocPerm` WHERE `parent` = 'KT Perm Target'").await,
+            count(
+                &mut ctx,
+                "SELECT COUNT(*) FROM `tabCustom DocPerm` WHERE `parent` = 'KT Perm Target'"
+            )
+            .await,
             0
         );
     }
@@ -771,7 +812,11 @@ mod tests {
         assert_eq!(last["title"], json!("Cannot Remove"));
         // Sebelum rollback: aturan salinan sudah terhapus, Deleted Document dan Permission Log `Removed` tertulis.
         assert_eq!(
-            count(&mut ctx, "SELECT COUNT(*) FROM `tabCustom DocPerm` WHERE `parent` = 'KT Restricted'").await,
+            count(
+                &mut ctx,
+                "SELECT COUNT(*) FROM `tabCustom DocPerm` WHERE `parent` = 'KT Restricted'"
+            )
+            .await,
             0
         );
         let removed = "SELECT COUNT(*) FROM `tabPermission Log` WHERE `for_document` = 'KT Restricted' \

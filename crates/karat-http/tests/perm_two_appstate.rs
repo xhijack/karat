@@ -503,7 +503,11 @@ async fn custom_docperm_permission_manager_lintas_proses() {
         &a,
         &format!("{pm}.add"),
         &sys_token,
-        &[("parent", "KT Perm Target"), ("role", "KT Manager"), ("permlevel", "0")],
+        &[
+            ("parent", "KT Perm Target"),
+            ("role", "KT Manager"),
+            ("permlevel", "0"),
+        ],
     )
     .await;
     assert_eq!(status, 200, "add: {body}");
@@ -545,7 +549,11 @@ async fn custom_docperm_permission_manager_lintas_proses() {
         &a,
         &format!("{pm}.remove"),
         &sys_token,
-        &[("doctype", "KT Perm Target"), ("role", "KT Manager"), ("permlevel", "0")],
+        &[
+            ("doctype", "KT Perm Target"),
+            ("role", "KT Manager"),
+            ("permlevel", "0"),
+        ],
     )
     .await;
     assert_eq!(status, 200, "remove: {body}");

@@ -981,7 +981,8 @@ const TABLE_FIELDS: [&str; 2] = ["Table", "Table MultiSelect"];
 /// `clear_doctype_cache(doctype)`; varian tanpa `ignore_user_permissions` dibuang `clear_linked_doctype_cache` dan
 /// `frappe.clear_cache()` penuh).
 const LINKED_DOCTYPES_KEY: &str = "linked_doctypes";
-const LINKED_DOCTYPES_NO_IGNORE_KEY: &str = "linked_doctypes_without_ignore_user_permissions_enabled";
+const LINKED_DOCTYPES_NO_IGNORE_KEY: &str =
+    "linked_doctypes_without_ignore_user_permissions_enabled";
 
 /// Filter `ignore_user_permissions != 1` bila `without_ignore_user_permissions_enabled`.
 fn with_ignore_filter(mut filters: Vec<Json>, without: bool) -> Json {
@@ -1001,7 +1002,9 @@ async fn pairs(
     let rows = get_all(
         ctx,
         doctype,
-        ExecuteArgs::new().set("fields", fields).set("filters", filters),
+        ExecuteArgs::new()
+            .set("fields", fields)
+            .set("filters", filters),
     )
     .await?;
     Ok(rows
@@ -1033,8 +1036,22 @@ async fn get_parent_doctypes(
         ],
         without,
     );
-    let mut rows = pairs(ctx, "DocField", json!(["parent", "options"]), filters.clone()).await?;
-    rows.extend(pairs(ctx, "Custom Field", json!(["dt as parent", "options"]), filters).await?);
+    let mut rows = pairs(
+        ctx,
+        "DocField",
+        json!(["parent", "options"]),
+        filters.clone(),
+    )
+    .await?;
+    rows.extend(
+        pairs(
+            ctx,
+            "Custom Field",
+            json!(["dt as parent", "options"]),
+            filters,
+        )
+        .await?,
+    );
     for (parent, options) in rows {
         let key = options.unwrap_or_default();
         match parents.get_mut(&key) {
@@ -1054,11 +1071,28 @@ async fn get_linked_fields(
     without: bool,
 ) -> FrappeResult<Map<String, Json>> {
     let filters = with_ignore_filter(
-        vec![json!(["fieldtype", "=", "Link"]), json!(["options", "=", doctype])],
+        vec![
+            json!(["fieldtype", "=", "Link"]),
+            json!(["options", "=", doctype]),
+        ],
         without,
     );
-    let mut links = pairs(ctx, "DocField", json!(["parent", "fieldname"]), filters.clone()).await?;
-    links.extend(pairs(ctx, "Custom Field", json!(["dt as parent", "fieldname"]), filters).await?);
+    let mut links = pairs(
+        ctx,
+        "DocField",
+        json!(["parent", "fieldname"]),
+        filters.clone(),
+    )
+    .await?;
+    links.extend(
+        pairs(
+            ctx,
+            "Custom Field",
+            json!(["dt as parent", "fieldname"]),
+            filters,
+        )
+        .await?,
+    );
     let mut ret = Map::new();
     if links.is_empty() {
         return Ok(ret);
@@ -1077,7 +1111,11 @@ async fn get_linked_fields(
     let table_doctypes = pluck_names(
         ctx,
         "DocType",
-        json!([["istable", "=", "1"], ["is_virtual", "=", "0"], ["name", "in", names]]),
+        json!([
+            ["istable", "=", "1"],
+            ["is_virtual", "=", "0"],
+            ["name", "in", names]
+        ]),
         None,
     )
     .await?;
@@ -1088,7 +1126,9 @@ async fn get_linked_fields(
         ],
         without,
     );
-    for (parent, options) in pairs(ctx, "DocField", json!(["parent", "options"]), child_filters).await? {
+    for (parent, options) in
+        pairs(ctx, "DocField", json!(["parent", "options"]), child_filters).await?
+    {
         let parent = parent.unwrap_or_default();
         let options = options.unwrap_or_default();
         // `links_dict[options]` (KeyError bila `options` beda huruf dari kunci).
@@ -1297,7 +1337,13 @@ pub async fn get_linked_doctypes_map(
     } else {
         LINKED_DOCTYPES_KEY
     };
-    let cached = ctx.site.cache.hget::<Json>(key, doctype).await.ok().flatten();
+    let cached = ctx
+        .site
+        .cache
+        .hget::<Json>(key, doctype)
+        .await
+        .ok()
+        .flatten();
     let mut linked = match cached {
         Some(Json::Object(m)) => m,
         _ => {
@@ -1337,7 +1383,10 @@ pub fn register(reg: &mut Registry) {
         )
         .params(&[
             Param::required("doctype", ParamType::Str),
-            Param::with_default("without_ignore_user_permissions_enabled", ParamType::IntOrBool),
+            Param::with_default(
+                "without_ignore_user_permissions_enabled",
+                ParamType::IntOrBool,
+            ),
         ]),
     );
     reg.method(

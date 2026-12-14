@@ -94,7 +94,8 @@ fn check_applicable_doc_perm<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, 
             .await?
             .is_empty();
         if exists {
-            let map = crate::form::linked_with::get_linked_doctypes_map(ctx, &doctype, false).await?;
+            let map =
+                crate::form::linked_with::get_linked_doctypes_map(ctx, &doctype, false).await?;
             return Ok(Some(Json::Array(
                 map.keys().cloned().map(Json::String).collect(),
             )));
