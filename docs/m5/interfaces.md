@@ -18,6 +18,17 @@ bagian 1-9): semua signature terkunci bagian 1-8 ada di kode dengan nama, urutan
 kecuali dua perubahan yang dicatat di tempatnya: `karat_zxcvbn::zxcvbn` mengembalikan `Result` (K-M5-10, bagian 6)
 dan bentuk nyata harness S2/S3 (bagian 9, teks lama memang indikatif). Penanda [penyedia gel. 1] bagian 1-9 kini
 berarti [HEAD]. Tambahan aditif penyedia gelombang 1 ada di bagian 11.
+
+**Dicocokkan ulang ORCH pra-gelombang 2 (14 Des 2026 malam, review G1 G1A-3 dan G1D-4, K-M5-20)** dengan HEAD
+`5aec491` (grep `pub`/`fn`/`enum` di berkas yang disebut): bagian 2 kini menyatakan pengulangan sesudah commit dan
+rollback sudah diantre `clear_user_cache`/`clear_doctype_cache` sendiri; bagian 5 menyebut pemanggil pertama
+`clear_doctype_cache` di jalur tulis S16 (K-M5-24); bagian 6 memuat `ZxcvbnError::Internal`; bagian 11 menandai tiga
+nama yang privat di HEAD. Signature lain bagian 1-11 tidak berubah sejak pencocokan G1 (commit kode sesudah G1 hanya
+`ControllerRegistry::status` G1E-1 dan badan antrean Inline G1C-1, tanpa perubahan signature publik). Cek grep
+semua `pub fn`/`struct`/`enum`/`trait` di blok kode: yang belum ada di `crates/` hanya nama bagian 10 [teks gel. 2]
+(`log_error_with`, `LogErrorArgs`, `update_global_search`, `add_docshare`, `DocShareArgs`, `follow_document`,
+`enqueue_create_notification`, `get_definition`, `DbTable`, `sql_ddl`, `updatedb`, `validate_fields_for_doctype`),
+sesuai penandanya (penyedia gelombang 2).
 - **[penyedia gel. 1]**: dikunci sebagai teks; tahap penyedia meng-commit signature ini di commit pertamanya (≤ 30
   menit, M5-D7 a) dengan badan sementara (jalur D-4 baris stub yang ada, atau galat bertipe), lalu mengisi badannya.
   Penyedia boleh menambah field/varian/method ber-bawaan secara aditif; mengubah nama, urutan argumen, atau tipe
@@ -130,9 +141,14 @@ pub enum Invalidate {
 }
 ```
 
-Pemakaian: pembuangan cache dipanggil di titik upstream (sebelum commit) **dan** diantre dua kali:
-`ctx.db.after_commit(AfterCommit::Invalidate(Invalidate::UserCache(Some(u))))` dan
-`ctx.db.after_rollback(AfterRollback::Invalidate(Invalidate::UserCache(Some(u))))` (M5-D11 a).
+Pemakaian (M5-D11 a; dikoreksi review G1 G1A-3 c): panggil `karat_auth::session::clear_user_cache`/
+`clear_user_cache_all` atau `karat_meta::cache::clear_doctype_cache`/`clear_doctype_cache_all` di titik upstream
+(sebelum commit). Pengulangan sesudah commit dan sesudah rollback sudah otomatis: fungsi itu sendiri mengantre
+`ctx.db.after_commit(AfterCommit::Invalidate(..))` dan `ctx.db.after_rollback(AfterRollback::Invalidate(..))` lewat
+`queue_repeat` (`crates/karat-auth/src/session.rs`, `crates/karat-meta/src/cache.rs`). Pemanggil **tidak** mengantre
+`Invalidate::UserCache`/`DoctypeCache` sendiri: `AfterCommitQueue::push` tidak men-dedup, jadi antrean manual
+mengulang SCAN atau query parent dua kali per commit. Varian `Invalidate::{UserCache, DoctypeCache}` tetap ada untuk
+runner dan jembatan `after_commit_cache`.
 
 Lengan runner `crates/karat-http/src/after_commit.rs` (juga di flush per commit `CommitFlush`, sama dengan callback
 `frappe.db.after_commit` upstream):
@@ -262,8 +278,10 @@ impl SiteCache {
 pub const PERSISTENT_CACHE_KEYS: &[&str];                             // daftar pola persisten Karat (satu sumber)
 ```
 
-Pemanggil pertama `clear_doctype_cache` di jalur tulis: S7 (C14). L1 meta: subscriber yang tersambung ulang membuang
-seluruh L1; TTL 600 detik dan batas 1.024 kunci (M5-D11 c).
+Pemanggil pertama `clear_doctype_cache` di jalur tulis: S16 (K-M5-24, review G1 G1A-3 b; semula S7). Di HEAD
+pemanggil non-uji hanya definisi, jembatan internal (`repeat_doctype_cache`), dan lengan runner `after_commit.rs`;
+C14 terbuka sampai `on_update` Custom Field/Property Setter/Customize Form S16. L1 meta: subscriber yang tersambung
+ulang membuang seluruh L1; TTL 600 detik dan batas 1.024 kunci (M5-D11 c).
 
 ## 6. Password dan pembatasan login (M5-D1 e, M5-D14)
 
@@ -282,8 +300,12 @@ Kerangka: bawaan `No`, belum dibaca `validate.rs:save_passwords_doc`; penegakan 
 ```rust
 // crates/karat-zxcvbn/src/lib.rs (port zxcvbn-python 4.5.0)
 pub fn zxcvbn(password: &str, user_inputs: &[String]) -> Result<Strength, ZxcvbnError>; // K-M5-10
-pub enum ZxcvbnError { Python { exc_type: &'static str, message: String } } // galat yang juga dilempar upstream:
-    // IndexError untuk password kosong, ValueError untuk digit diikuti newline (`matching.py`), batas panjang
+pub enum ZxcvbnError {
+    Python { exc_type: &'static str, message: String }, // galat yang juga dilempar upstream: IndexError untuk
+        // password kosong, ValueError untuk digit diikuti newline (`matching.py`), batas panjang
+    Internal(String), // data terbangkit rusak atau invarian internal (bug Karat, bukan perilaku upstream); pemanggil
+        // (`password_policy.rs`) menjadikannya 500 internal (review G1 G1D-4)
+}
 pub struct Strength { /* score, guesses, guesses_log10, sequence, crack_times_seconds, crack_times_display,
                          feedback, calc_time */ }
 impl Strength { pub fn to_python_json(&self) -> serde_json::Value; } // bentuk dict Python, repr float
@@ -452,8 +474,8 @@ di handoff penyedia; daftar di bawah adalah nama yang boleh dipakai gelombang 2 
   `DocState::from_loaded` memanggil `run_init`; `load::{LoadOpts { for_update, defer_virtual_stub }, get_doc_by_opts,
   Loaded::virtual_stub}`; `virtuals::{install, registry}` (penyedia `User.active_sessions` di
   `VirtualRegistry::builtin`); `karat_desk::form::load::run_onload_dispatch(ctx, &mut DocState)` (`run_onload` lama
-  tetap untuk `savedocs` sampai S17, K-M5-8); `doc_events::{DOCTYPE_HANDLERS, NOTIFICATION_COUNT_PORTED,
-  notification_filters_for}`; `perm_log::{make_perm_log(ctx, &DocState, Event) -> FrappeResult<bool>,
+  tetap untuk `savedocs` sampai S17, K-M5-8); `doc_events::{DOCTYPE_HANDLERS, notification_filters_for}`
+  (`NOTIFICATION_COUNT_PORTED` privat di HEAD, review G1 G1A-3 a; tahap yang memperluasnya meminta lewat ORCH); `perm_log::{make_perm_log(ctx, &DocState, Event) -> FrappeResult<bool>,
   insert_perm_log, as_json_indent0, PermLogOptions}` (dipindah dari `report.rs`); `karat_core::cache::{
   PERSISTENT_CACHE_KEYS, KARAT_RESERVED_KEYS, USER_CACHE_KEYS, L1Limits, CLIENT_CACHE_LIMITS, EpochMap::{bounded,
   get_at, insert_at}, SiteCache::{clear_site, delete_pattern_keep}}`; `karat_meta::cache` kini `pub mod`
@@ -461,7 +483,9 @@ di handoff penyedia; daftar di bawah adalah nama yang boleh dipakai gelombang 2 
   `clear_global_cache`, `clear_site_cache -> Result<u64, MetaError>`, `register_hooks`); `karat_auth::session::{
   clear_user_cache, clear_user_cache_all}`; `karat_http::after_commit_cache::{CacheClearFn, GlobalClearFn,
   register_user_cache, register_doctype_cache, register_global_cache, clear_global_cache}`;
-  `karat_desk::misc::notifications::{timeout_as_empty_count, is_statement_timeout}` (penutupan S7).
+  `karat_desk::misc::notifications::{timeout_as_empty_count, is_statement_timeout}` (penutupan S7) **privat** di HEAD
+  (review G1 G1A-3 a): bukan antarmuka gelombang 2; bila errno bertipe dibutuhkan lintas modul (K-M5-8), G1-fix-b
+  mengajukannya lewat ORCH.
 - S6/S8: `password_policy::test_password_strength_py` (nilai Python sebelum JSON), `karat_auth::tracker::
   {get_login_attempt_tracker, delete_login_failed_cache}`, `karat_auth::crypto::get_decrypted_password_strict`,
   `karat_http::rate_limit::call_checked`, `karat_http::rate_limiter::RateLimiter`, `registry::MethodSpec::{

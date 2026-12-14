@@ -356,3 +356,11 @@ bagian "Keputusan ORCH sesudah review G1 (14 Des 2026 malam)" (K-M5-20..K-M5-29)
   modul (sama dengan antrean Redis S10, runner di akhir request): job `enqueue_after_commit` yang sudah di-commit
   tengah handler belum terlihat `queued` sampai runner mendorongnya; tidak terjangkau di HEAD (belum ada pemanggil
   `ctx.enqueue` produksi, `CommitFlush` menunda Job ke akhir request).
+- [x] **4. `interfaces.md` cocok HEAD** (commit yang sama dengan butir ini; review-g1 G1A-3, G1D-4): paragraf
+  pencocokan ulang di kepala dokumen (HEAD `5aec491`); bagian 2: pemanggil cukup memanggil `clear_user_cache`/
+  `clear_doctype_cache` di titik upstream, pengulangan sesudah commit/rollback sudah diantre `queue_repeat` (antrean
+  manual mengulang kerja karena `AfterCommitQueue::push` tidak men-dedup); bagian 5: pemanggil pertama
+  `clear_doctype_cache` di jalur tulis S16 (K-M5-24); bagian 6: `ZxcvbnError::Internal(String)`; bagian 11:
+  `NOTIFICATION_COUNT_PORTED`, `timeout_as_empty_count`, `is_statement_timeout` ditandai privat. Cek grep semua `pub
+  fn`/`struct`/`enum`/`trait` di blok kode terhadap `crates/`: yang belum ada hanya 12 nama bagian 10 [teks gel. 2]
+  (penyedia gelombang 2), sesuai penanda.
