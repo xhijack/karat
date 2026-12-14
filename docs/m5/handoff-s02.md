@@ -30,6 +30,20 @@ seed/counter, `scripts/oracle-sandbox.sh` (OE), dan `scripts/roundtrip.sh`. Port
 | `docs/difftest.md`: reset sadar-skema, `reset-db`/`schema`, manifest, W4, dbdiff penuh skema, penanda kotor/pagar/penjaga M5-D21, bagian "Oracle efemeral (OE, M5)" | selesai | `e689f1a` |
 | Lanjutan ke-2 (14 Des 08.03-): telaah statis jalur OE terhadap `reference/frappe` dan image `karat-oracle:v16.63.1` (tanpa slot OE). Cacat `smoke`: registri yang dihitung `rq:finished:short`, padahal nama antrean upstream `<bench_id>:short` (`frappe/utils/background_jobs.py: get_queue -> generate_qname`, `frappe/__init__.py: get_bench_id`), jadi smoke OE pasti gagal "job frappe.ping tidak selesai". Perbaikan `rq_finished_short` (Lua `KEYS rq:finished:*:short` di Redis OE pribadi). `write_bind127` difaktorkan dari `socketio` dan diperketat (host pemanggil diganti, bentuk `{port}` diberi host). `--self-test` 39/0 (+2: hitungan registri hanya `<bench_id>:short`; `bind127.js` mengikat 127.0.0.1 untuk `listen(0)`, `listen("0")`, `listen(0, "0.0.0.0")`, `listen({port: 0})`, dan tanpa pembungkus node host mengikat `::`/`0.0.0.0`) | selesai | (commit ini) |
 
+## Penutupan 14 Des
+
+Agen penutupan S2 (workflow `wf_af18f0f5-f41`, mulai 14 Des 09.22 WIB) menutup syarat selesai yang tertahan semafor
+swap, tanpa memperluas lingkup. Sejak K-M5-4 `res-lock.sh` menilai laju swap-in, bukan swap terpakai. Pemeriksaan
+pertama 09.22 memenuhi: `MemAvailable` 8.300 MiB, laju swap-in 2,5 halaman/detik, swap terpakai 7.662 MiB (informasi).
+
+| Butir penutupan | Status | Commit |
+| --- | --- | --- |
+| (1) `oracle-sandbox.sh serve`, `worker`, `socketio`, `smoke` terhadap image oracle `karat-oracle:v16.63.1` (fixture v4): satu job lewat worker, satu koneksi socket.io, bind `ss` sungguhan, penjaga detak, `down` bersih | berjalan | |
+| (2) self-check OE keempat skenario `write/harness/ddl_*`; Karat pribadi tetap lulus | menunggu (1) | |
+| (3) run penuh `scripts/roundtrip.sh` dengan image oracle (schema-noop terhadap Frappe nyata); usulan `ROUNDTRIP_SCHEMA_BASE` untuk G1 | menunggu (1) | |
+| (4) reset sadar-skema dan `karat-difftest reset-db --verify-only` di DB OE | menunggu (1) | |
+| (5) `scripts/ci.sh: finalize_oracle` memanggil `oracle_dirty_clear` (permintaan S2 ke S3) | berjalan | |
+
 ## 1. Antarmuka nyata
 
 | Antarmuka | Path | Catatan |
