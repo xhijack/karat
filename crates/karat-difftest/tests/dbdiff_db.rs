@@ -238,6 +238,46 @@ async fn reset_schema_aware_rebuild_and_mutation() {
     exec(&mut conn, &format!("DROP DATABASE `{pristine}`")).await;
 }
 
+/// `kill_idle_trx` (S2, plan 3.2 O1): koneksi lain yang tidur dengan transaksi terbuka memegang kunci baris tabel yang
+/// akan dipulihkan; reset memutusnya lebih dulu, jadi `DELETE` tidak menunggu `innodb_lock_wait_timeout`.
+#[tokio::test]
+async fn reset_kills_idle_transaction_holding_locks() {
+    let Some((opts, base)) = admin() else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let (target, pristine) = (format!("{base}_s2kt"), format!("{base}_s2kp"));
+    let mut conn = db::connect(&opts).await.unwrap();
+    create(&mut conn, &pristine).await;
+    create(&mut conn, &target).await;
+    let p = load_pristine(&mut conn, &pristine).await.unwrap();
+    // Perubahan ter-commit (checksum beda -> Dml), lalu koneksi lain mengunci baris lain tabel yang sama dan tidur.
+    exec(
+        &mut conn,
+        &format!("INSERT INTO `{target}`.`tabQuiet` VALUES ('q2')"),
+    )
+    .await;
+    let mut idle = db::connect(&opts.clone().database(&target)).await.unwrap();
+    exec(
+        &mut idle,
+        "START TRANSACTION; UPDATE `tabQuiet` SET name = 'q-terkunci' WHERE name = 'q';",
+    )
+    .await;
+    let t0 = std::time::Instant::now();
+    let st = reset_db(&mut conn, &target, &p).await.unwrap();
+    assert_eq!(st.tables, ["tabQuiet"], "{st:?}");
+    assert!(
+        t0.elapsed() < std::time::Duration::from_secs(20),
+        "reset menunggu kunci {:?}",
+        t0.elapsed()
+    );
+    // Koneksi yang diputus tidak bisa dipakai lagi.
+    assert!(sqlx::raw_sql("SELECT 1").execute(&mut idle).await.is_err());
+    verify_reset(&mut conn, &target, &p).await.unwrap();
+    exec(&mut conn, &format!("DROP DATABASE `{target}`")).await;
+    exec(&mut conn, &format!("DROP DATABASE `{pristine}`")).await;
+}
+
 /// `SchemaDump::load` (S2, M5-D18): dua DB berskema sama memberi dump sama; index baru, `MODIFY`, dan `ADD COLUMN`
 /// terlihat di skema walau `CHECKSUM TABLE` index tidak berubah (customize.md H-C2); MyISAM terdeteksi (W4).
 #[tokio::test]

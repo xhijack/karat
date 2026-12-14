@@ -1459,6 +1459,12 @@ pub async fn execute_reset(
             reasons: fails,
         });
     }
+    if plan
+        .iter()
+        .any(|(_, a)| matches!(a, TableAction::Dml | TableAction::Rebuild))
+    {
+        kill_idle_trx(admin, target).await?;
+    }
     let wait = reset_lock_wait();
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "SET SESSION lock_wait_timeout = {wait}, innodb_lock_wait_timeout = {wait}"
@@ -1534,6 +1540,29 @@ pub async fn execute_reset(
         });
     }
     Ok(stats)
+}
+
+/// Putus koneksi ke DB `db` yang tidur (`Sleep`) dengan transaksi InnoDB terbuka, sama dengan `scripts/harness.sh:
+/// kill_idle_trx`: koneksi bocor seperti itu (request yang gagal tanpa rollback, docs/m4/handoff-s01.md catatan 1)
+/// menahan kunci baris dan MDL, sehingga `DELETE` dan rebuild DDL reset menunggu sampai batas waktu. Dipanggil
+/// [`execute_reset`] sebelum DML/rebuild (plan bagian 3.2 S2: juga sebelum skenario `ddl: true`). Mengembalikan id yang
+/// diputus; koneksi admin sendiri tidak pernah ikut.
+pub async fn kill_idle_trx(admin: &mut MySqlConnection, db: &str) -> Result<Vec<u64>, DbError> {
+    let ids: Vec<u64> = sqlx::query_scalar(
+        "SELECT CAST(p.ID AS UNSIGNED) FROM information_schema.PROCESSLIST p \
+         JOIN information_schema.INNODB_TRX t ON t.trx_mysql_thread_id = p.ID \
+         WHERE p.DB = ? AND p.COMMAND = 'Sleep' AND p.ID <> CONNECTION_ID()",
+    )
+    .bind(db)
+    .fetch_all(&mut *admin)
+    .await?;
+    for id in &ids {
+        // Koneksi yang keburu selesai sendiri: KILL gagal "Unknown thread id", diabaikan.
+        let _ = sqlx::raw_sql(sqlx::AssertSqlSafe(format!("KILL {id}")))
+            .execute(&mut *admin)
+            .await;
+    }
+    Ok(ids)
 }
 
 /// Manifest DB pristine (`fixtures/pristine-v<n>.sums`, ci.md 6.1 butir 2): satu baris per tabel
