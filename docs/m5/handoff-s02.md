@@ -38,12 +38,57 @@ pertama 09.22 memenuhi: `MemAvailable` 8.300 MiB, laju swap-in 2,5 halaman/detik
 
 | Butir penutupan | Status | Commit |
 | --- | --- | --- |
-| (1) `oracle-sandbox.sh serve`, `worker`, `socketio`, `smoke` terhadap image oracle `karat-oracle:v16.63.1` (fixture v4): satu job lewat worker, satu koneksi socket.io, bind `ss` sungguhan, penjaga detak, `down` bersih | berjalan | |
+| (1) `oracle-sandbox.sh serve`, `worker`, `socketio`, `smoke` terhadap image oracle `karat-oracle:v16.63.1` (`a5e0c81e96d6`, fixture-hash `32b8cad38f699454`, snapshot v4 `876a249b…`). `serve` pertama (impor snapshot) 55,5 detik, `serve` ulang dengan DB dipakai ulang 7 detik, `worker` + `socketio` 2 detik. `smoke`: job `frappe.ping` antrean short selesai lewat worker (`rq:finished:*:short 0 -> 1`, log worker `home-frappe-frappe-bench:short`) dan handshake polling socket.io `0{"sid":…`. `ss -ltnH` sungguhan: `127.0.0.1:19702` (gunicorn), `127.0.0.1:19802` (Redis), `127.0.0.1:19902` (socket.io; log upstream tetap menulis `ws://0.0.0.0:19902`, tetapi soketnya 127.0.0.1 karena `bind127.js`). Penjaga detak: `serve` + `worker` + `socketio` dengan `SANDBOX_HEARTBEAT_MAX=40` tanpa `heartbeat`, keempat container keluar sendiri ±46 detik sesudah mtime `ctl/alive` (port lepas, `--rm`), `heartbeat` lalu gagal "tidak ada container … hidup", `down` melepas slot. `down` biasa 4 detik: tanpa container sisa (`docker ps -a`), port lepas, slot `oe` bebas | selesai | (commit ini) |
 | (1a) Tiga cacat OE yang hanya terlihat dengan image nyata, diperbaiki (baca-ubah-`mv` di bawah `flock target/locks/oracle-sandbox.sh.lock`). (i) `smoke`: `bench execute frappe.enqueue` keluar 1 karena `execute` mencetak nilai kembali `rq.job.Job` lewat `json.dumps` (`frappe/commands/utils.py: execute`; traceback ke stdout, jadi `smoke` gagal tanpa pesan); kini `enqueue_after_commit=True` (enqueue mengembalikan `None`, job didaftarkan saat `execute` memanggil `frappe.db.commit()`, `frappe/utils/background_jobs.py: enqueue`), galat `execute` dilaporkan. (ii) `prepare_sites`: `sites/apps.txt` bawaan image hanya `frappe`, sehingga peta modul (`frappe/__init__.py: setup_module_map -> get_all_apps`) tanpa karat_fixtures dan setiap insert DocType fixture di OE 404 "Module Karat Fixtures V4 not found" (`frappe/modules/utils.py: get_module_app`); kini `ls -1 apps` seperti configurator oracle hidup (`oracle/compose.yaml`) dan serve gagal bila karat_fixtures tidak ada. (iii) `serve` mencetak pesan impor dan `reset_karat_files` ke stdout sehingga `eval "$(… serve)"` gagal; kini ke stderr. (iv) `serve` kedua di direktori kerja yang sama gagal di `chmod -R` atas log milik uid container; kini hanya berkas milik host, dan container socket.io ikut membuka izin saat keluar. `--self-test` 39/0 (`ST_HTTP=19712 ST_REDIS=19812`) | selesai | (commit ini) |
-| (2) self-check OE keempat skenario `write/harness/ddl_*`; Karat pribadi tetap lulus | menunggu (1) | |
-| (3) run penuh `scripts/roundtrip.sh` dengan image oracle (schema-noop terhadap Frappe nyata); usulan `ROUNDTRIP_SCHEMA_BASE` untuk G1 | menunggu (1) | |
-| (4) reset sadar-skema dan `karat-difftest reset-db --verify-only` di DB OE | menunggu (1) | |
-| (5) `scripts/ci.sh: finalize_oracle` memanggil `oracle_dirty_clear` (permintaan S2 ke S3) | berjalan | |
+| (2) Self-check OE keempat skenario `write/harness/ddl_*` (perintah bagian 3, biner HEAD `8c34d7f` di scratch): **4 lulus, 23 PASS, 0 FAIL**, reset 8 kali 5,1 detik. Run pertama sebelum perbaikan (1a)(ii) 19 PASS 4 FAIL: insert KT V4 Misc dan Custom Field 404 "Module Karat Fixtures V4 not found" di kedua fase, jadi cacat OE, bukan skenario; skenario tidak diubah. DDL terbukti per skenario (`--only-exact`, lalu `karat-difftest schema --db karat_m5s02_oe --against karat_m5s02_pristine`): `ddl_index` hanya `index company_name_index` + `key=MUL` (checksum `tabKT V4 Misc` tetap 0 = pristine); `ddl_modify` `title varchar(200)`, `company_name text`; `ddl_reset` kolom `custom_e2e_ddl` + Custom Field `KT V4 Misc-custom_e2e_ddl`, dokumen menyimpan nilainya; `ddl_reset_after` skema = pristine. Harapan oracle di bagian 3 terkonfirmasi apa adanya. OE vs Karat pribadi (127.0.0.1:19302, DB `karat_m5s02`): `ddl_index`/`ddl_modify`/`ddl_reset` gagal (Karat 501 D-4 untuk Custom Field/Property Setter, 417 judul 168 karakter), `ddl_reset_after` lulus (5 PASS 18 FAIL). Self-check Karat vs Karat tetap 22 PASS 1 FAIL (`ddl_modify#4`, sama dengan 8bd18da) | selesai | (commit ini) |
+| (3) Run penuh `scripts/roundtrip.sh` dengan image oracle (di bawah `res-lock.sh run oe`, `TMPDIR` scratch, `ROUNDTRIP_SITES=var/sites-karat_m5s02` supaya `encryption_key` tidak dibaca dari oracle hidup). R1 garis dasar H-C4 (permintaan G1 butir d): `ROUNDTRIP_SCHEMA_BASE=pristine DIFFTEST_PRISTINE_DB=karat_m5s02_pristine scripts/roundtrip.sh karat_m5s02_pristine --copy` **LULUS** 57 detik: `schema-noop: 328 DocType tanpa DDL` (`noop_checked` 328, `ddl` dan `errors` kosong), migrate 17 detik, skema sebelum = sesudah migrate (7.325 baris). Jadi `MariaDBTable.alter` upstream idempoten untuk DB yang dibangun Frappe sendiri, dan H-C4 tidak butuh garis dasar relatif. R2 DB tulisan Karat (H-C5): `karat_m5s02` sesudah run OE vs Karat dan self-check Karat `ddl_*`, `ROUNDTRIP_SCHEMA_BASE=karat_m5s02_oe` (DB OE sesudah suite yang sama) `--copy` **LULUS** 57 detik: skema sama dengan DB OE, 3 tabel berubah (`tabActivity Log`, `tabKT V4 Misc`, `tabUser`), schema-noop 328 tanpa DDL, `get_doc` 11 dokumen tanpa galat, skema tetap sesudah migrate | sebagian | (commit ini) |
+| (4) DB OE `karat_m5s02_oe` sesudah `ddl_reset` (kolom `custom_e2e_ddl` + baris): `reset-db --verify-only --manifest fixtures/pristine-v4.sums` gagal kode 1 seperti seharusnya (`tabActivity Log: Dml; tabCustom Field: Dml; tabKT V4 Misc: Rebuild; tabPermission Log: Dml; tabUser: Dml`); `reset-db` memulihkan 4 DML + 1 rebuild (`tabKT V4 Misc`) dalam 0,53 detik; `--verify-only` sesudahnya kode 0 (checksum dan sidik skema = `karat_m5s02_pristine`, pristine = manifest v4). DB OE segar sesudah impor juga lulus `--verify-only`. Runner self-check (2) memakai jalur reset yang sama di OE: 8 reset termasuk rebuild sesudah ADD INDEX dan MODIFY | selesai | (commit ini) |
+| (5) `scripts/ci.sh: finalize_oracle` (HEAD `8c34d7f`, diterapkan S3 di `2dd3232`): `oracle_dirty_clear` dipanggil hanya bila `rc` 0, sesudah `reset-db --verify-only` (manifest bila ada), di dalam jendela; `oracle_window_end` sesudahnya di jalur keluar `ci.sh`. Permintaan ke G1 tidak diperlukan. Penanda `/tmp/karat-oracle.lock.dirty` tidak ada saat penutupan mulai | selesai | (commit ini) |
+
+### Prosedur OE terbukti (untuk S1, S7, S8 dan gelombang 2)
+
+Dijalankan 14 Des 09.24-09.37 WIB terhadap image `karat-oracle:v16.63.1` dengan skrip HEAD sesudah commit (1a). Skrip
+sebelum (1a) tidak boleh dipakai: `eval "$(… serve)"` di sana menjalankan baris pesan sebagai perintah (baris `impor
+… -> DB …` membuat berkas kosong `DB` di direktori kerja), dan insert DocType fixture di OE 404.
+
+1. Prasyarat: `scripts/res-lock.sh mem` kode 0; `var/assets` ada (`scripts/karat-env.sh` pernah jalan); MariaDB oracle
+   3320 hidup. Port dan DB per tahap `NN` (M5-D6): HTTP `197NN`, Redis `198NN`, socket.io `199NN`, DB
+   `karat_m5sNN_oe`; gerbang `1979N`/`karat_m5gN_oe`, reviewer `1977L`/`karat_m5rNN_oe`.
+2. Shell agen tidak menyimpan env antar-panggilan, jadi setiap panggilan menyertakan env tahap:
+
+   ```text
+   export SANDBOX_STAGE=sNN SANDBOX_DB=karat_m5sNN_oe SANDBOX_HTTP_PORT=197NN SANDBOX_REDIS_PORT=198NN \
+     SANDBOX_SOCKETIO_PORT=199NN
+   scripts/oracle-sandbox.sh serve > <scratch>/oe.env    # baris export saja di stdout; pesan di stderr
+   eval "$(grep '^export ' <scratch>/oe.env)"            # DIFFTEST_ORACLE_KIND=oe, _URL, _DB, _REDIS, _FILES
+   scripts/oracle-sandbox.sh worker                      # bila skenario butuh job (bench worker short,default,long)
+   scripts/oracle-sandbox.sh socketio                    # bila butuh realtime; port wajib sudah ada saat serve
+   scripts/oracle-sandbox.sh smoke                       # opsional: satu job frappe.ping + handshake socket.io
+   scripts/oracle-sandbox.sh heartbeat                   # setiap <= 5 menit selama dipakai (penjaga 900 detik)
+   ```
+
+   Waktu terukur di host bersama: `serve` pertama 55 detik (impor snapshot ±40 detik ke `karat_m5sNN_oe`), `serve`
+   berikutnya dengan DB dipakai ulang 7 detik, `worker` 2 detik, `socketio` < 1 detik, `smoke` 1 detik. `serve`
+   memegang satu slot `oe` (`res-lock.sh hold`) sampai `down`; kode 3 = slot tidak didapat (coba lagi sampai 3 kali,
+   lalu lapor ORCH). Login OE sama dengan snapshot: Administrator/admin dan user fixture `Karat#Test1`, Host
+   `oracle.localhost`.
+3. DB pristine untuk reset runner: `bash -c 'source scripts/harness.sh; ensure_pristine_db karat_m5sNN_pristine'`
+   (28 detik, dicek terhadap `fixtures/pristine-v4.sums`). Self-check OE:
+   `DIFFTEST_RESET=all DIFFTEST_PRISTINE_DB=karat_m5sNN_pristine DIFFTEST_ADMIN_DB=mysql://root:karat-oracle@127.0.0.1:3320
+   DIFFTEST_KARAT_SITES=var/sites-karat_m5sNN <biner salinan>/karat-difftest --self-check --only-exact <skenario>`.
+   `--only` mencocokkan substring (`--only write/harness/ddl_reset` ikut memilih `ddl_reset_after`); pakai
+   `--only-exact` untuk satu skenario. Oracle (OE) vs Karat pribadi: tambah `DIFFTEST_KARAT_URL=http://127.0.0.1:193NN`,
+   `DIFFTEST_KARAT_DB=mysql://root:karat-oracle@127.0.0.1:3320/karat_m5sNN`, tanpa `--self-check`.
+4. `serve` ulang memakai DB OE apa adanya selama komentarnya `snapshot:<sha>`, termasuk tulisan run sebelumnya.
+   Skenario `isolation: reset` dipulihkan runner; untuk pemakaian manual pulihkan dulu dengan `karat-difftest reset-db
+   --admin-db mysql://root:karat-oracle@127.0.0.1:3320 --target karat_m5sNN_oe --pristine karat_m5sNN_pristine`
+   (±0,5 detik) dan periksa dengan `--verify-only`.
+5. Selesai: `scripts/oracle-sandbox.sh down` (DB dan direktori kerja disimpan) atau `down --drop` (DROP DATABASE,
+   DROP USER `@'%'`/`@'10.0.2.1'`, hapus `target/oe/sNN`). Keduanya menulis `stop` ke `ctl/alive`, menunggu container
+   keluar, lalu melepas slot (±4 detik). DB pristine tahap di-DROP sendiri.
+6. OE tidak menjalankan scheduler, daemon `flow serve`, atau nginx; berkas `/assets` dan `/files` dilayani
+   `application_with_statics`. Agen yang terputus meninggalkan OE yang mati sendiri ≤ 15 menit (slotnya tetap dipegang
+   penahan sampai `down` atau umur 4 jam: agen pengganti menjalankan `down` dulu).
 
 ## 1. Antarmuka nyata
 
