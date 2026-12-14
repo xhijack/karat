@@ -1246,10 +1246,20 @@ scripts/oracle-sandbox.sh down [--drop]      # --drop: DROP DATABASE, DROP USER 
   slot `oe` `scripts/res-lock.sh` (`hold`) sampai `down`; kode 3 = slot tidak didapat (lapor ORCH).
 - **Antrean**: nama antrean RQ upstream ber-namespace bench (`<bench_id>:short`,
   `frappe/utils/background_jobs.py: generate_qname`), jadi `smoke` menghitung registri `rq:finished:*:short`, bukan
-  `rq:finished:short`.
+  `rq:finished:short`. `smoke` meng-enqueue lewat `bench execute frappe.enqueue` dengan `enqueue_after_commit=True`:
+  tanpa itu `execute` gagal mencetak nilai kembali `rq.job.Job` (`frappe/commands/utils.py: execute`, `json.dumps`).
+- **apps.txt**: ditulis dari `ls -1 apps` image, seperti configurator oracle hidup (`oracle/compose.yaml`).
+  `sites/apps.txt` bawaan image hanya memuat `frappe`, jadi peta modul tanpa karat_fixtures membuat insert DocType
+  fixture 404 "Module … not found" (`frappe/modules/utils.py: get_module_app`). `serve` gagal bila karat_fixtures tidak
+  ada di apps.txt.
+- **Keluaran**: stdout `serve` dan `socketio` hanya baris `export …`; pesan kemajuan ke stderr.
 - **Uji**: `scripts/oracle-sandbox.sh --self-test` (regex, port, container ganda dengan docker tiruan, bind `ss`,
   detak kedaluwarsa dan `stop` dengan Redis sementara, hitungan registri `smoke`, `bind127.js` dengan node host; tanpa
-  image oracle dan tanpa slot).
+  image oracle dan tanpa slot; port uji `ST_HTTP`/`ST_REDIS` bila OE tahap sedang jalan). Terhadap image nyata
+  (penutupan S2, 14 Des 2026, `karat-oracle:v16.63.1` fixture v4): `serve` pertama 55 detik (impor snapshot), ulang
+  dengan DB dipakai ulang 7 detik, `worker` 2 detik, `smoke` lulus, `ss` hanya 127.0.0.1, keempat container keluar
+  sendiri saat detak kedaluwarsa, `down` ±4 detik tanpa sisa. Prosedur per tahap: `docs/m5/handoff-s02.md` bagian
+  "Prosedur OE terbukti".
 
 ## Target OE dan pagar oracle hidup di runner (M5, tahap S3)
 
