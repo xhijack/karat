@@ -835,6 +835,8 @@ pub enum RegistryError {
     DuplicateMethod(String),
     #[error("job {0} didaftarkan dua kali")]
     DuplicateJob(String),
+    #[error("JobQueue dipasang dua kali")]
+    DuplicateJobQueue,
     #[error("SessionLayer dipasang dua kali")]
     DuplicateSessionLayer,
     /// Tanpa `SessionLayer` tidak ada sesi, cookie, maupun login; `karat serve` memasang `karat_auth::AuthLayer`.
@@ -871,6 +873,7 @@ pub struct Registry {
     realtime_sink: Option<Arc<dyn RealtimeSink>>,
     api_endpoints: HashMap<Endpoint, ApiHandler>,
     jobs: HashMap<String, Arc<JobSpec>>,
+    job_queue: Option<Arc<dyn karat_core::jobs::JobQueue>>,
     errors: Vec<RegistryError>,
 }
 
@@ -885,6 +888,7 @@ impl std::fmt::Debug for Registry {
             .field("realtime_sink", &self.realtime_sink.is_some())
             .field("api_endpoints", &self.api_endpoints.len())
             .field("jobs", &self.jobs.len())
+            .field("job_queue", &self.job_queue.is_some())
             .finish()
     }
 }
@@ -1074,6 +1078,30 @@ impl Registry {
         self.jobs.get(method)
     }
 
+    /// Semua job terdaftar (urutan tidak tentu). Dipakai komposisi untuk membangun antrean (`karat_jobs`, S5) yang
+    /// menyimpan salinan registri job, sehingga antrean di `Registry` tidak perlu merujuk balik ke `AppState`.
+    pub fn jobs(&self) -> impl Iterator<Item = &Arc<JobSpec>> {
+        self.jobs.values()
+    }
+
+    /// Pasang antrean job site (M5-D9 g; pola [`Registry::realtime_sink`]): `karat-cli` memasang antrean
+    /// `KARAT_JOBS_BACKEND` (bawaan `inline`, S5; `redis` S10) dan [`crate::bridge::install`] menaruhnya di `ctx.ext`
+    /// setiap request dan `Ctx` job, sehingga `Ctx::enqueue` (`frappe.enqueue`) sampai ke antrean. Duplikat dicatat.
+    pub fn job_queue(&mut self, queue: Arc<dyn karat_core::jobs::JobQueue>) -> &mut Self {
+        if self.job_queue.is_some() {
+            self.errors.push(RegistryError::DuplicateJobQueue);
+        } else {
+            self.job_queue = Some(queue);
+        }
+        self
+    }
+
+    /// Antrean job yang dipasang [`Registry::job_queue`]; None di uji/router tanpa komposisi `karat-cli`
+    /// (`Ctx::enqueue` lalu gagal dengan galat komposisi bertipe `karat_core::jobs::queue_missing`).
+    pub fn get_job_queue(&self) -> Option<&Arc<dyn karat_core::jobs::JobQueue>> {
+        self.job_queue.as_ref()
+    }
+
     /// Error pendaftaran yang tertunda.
     pub fn take_errors(&mut self) -> Vec<RegistryError> {
         std::mem::take(&mut self.errors)
@@ -1123,6 +1151,40 @@ mod tests {
             ..RateLimit::default()
         });
         assert_eq!(s.rate_limit.map(|r| r.seconds), Some(3600));
+    }
+
+    /// M5-D9 g (S5): satu antrean job per registri (duplikat dicatat); `jobs()` memberi semua `JobSpec`.
+    #[test]
+    fn antrean_job_tunggal_dan_daftar_job() {
+        struct Q;
+        impl karat_core::jobs::JobQueue for Q {
+            fn enqueue<'a>(
+                &'a self,
+                _ctx: &'a mut Ctx,
+                _req: karat_core::jobs::EnqueueRequest,
+            ) -> BoxFuture<'a, karat_core::FrappeResult<Option<karat_core::jobs::JobId>>>
+            {
+                Box::pin(async { Ok(None) })
+            }
+            fn push<'a>(
+                &'a self,
+                _site: &'a karat_core::Site,
+                _env: karat_core::jobs::JobEnvelope,
+            ) -> BoxFuture<'a, karat_core::FrappeResult<()>> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+        let mut reg = Registry::default();
+        assert!(reg.get_job_queue().is_none());
+        reg.job(JobSpec::new("frappe.x.a", job_noop));
+        reg.job(JobSpec::new("frappe.x.b", job_noop));
+        let mut names: Vec<&str> = reg.jobs().map(|j| j.method.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["frappe.x.a", "frappe.x.b"]);
+        reg.job_queue(Arc::new(Q));
+        assert!(reg.get_job_queue().is_some());
+        reg.job_queue(Arc::new(Q));
+        assert_eq!(reg.take_errors(), [RegistryError::DuplicateJobQueue]);
     }
 
     fn spec() -> MethodSpec {

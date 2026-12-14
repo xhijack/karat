@@ -215,6 +215,11 @@ pub fn install(reg: &Registry, ctx: &mut Ctx) {
     if let Some(r) = reg.get_realtime_sink() {
         ctx.ext.insert(r.clone());
     }
+    // M5-D9 g (S5): antrean `frappe.enqueue` (`Ctx::enqueue`); job ber-`Ctx` turunan mewarisinya lewat
+    // `after_commit_jobs::inherit_bridges`.
+    if let Some(q) = reg.get_job_queue() {
+        ctx.ext.insert(q.clone());
+    }
     ctx.ext
         .insert::<Arc<dyn AfterCommitFlush>>(crate::after_commit::commit_flush());
 }
