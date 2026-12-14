@@ -671,6 +671,19 @@ Tahap S3 (docs/m4/plan.md H5, H11, M4-D3; `crates/karat-difftest/src/logattr.rs`
 
 Agen paralel M4 memakai oracle yang sama (docs/m4/plan.md M4-D4, M4-D21; tahap S2 dan S3):
 
+- **Sejak M5 (S2, M5-D5 k/l, M5-D18 h butir 1):** `oracle_window_begin` menulis penanda kotor `<kunci>.dirty` (label,
+  token, waktu, `prev=` jendela sebelumnya yang tidak selesai) sebelum tulisan pertama; hanya `oracle_dirty_clear`
+  (di dalam jendela sendiri, sesudah langkah akhir M5-D5 a lulus) yang menghapusnya, bukan `oracle_window_end`. Selama
+  penanda ada, `oracle_lock_shared` dan `karat-difftest` (`guard::acquire_shared`, `GuardError::Dirty`) gagal
+  "oracle kotor" walau penahan jendela sudah mati; agen gerbang yang melanjutkan memulai dari langkah pemulihan.
+  `restore_oracle`, `reset_oracle_files`, dan `flush_oracle_cache` di luar jendela kini gagal `TIDAK-DIJALANKAN`
+  (`require_oracle_window`), begitu juga `fsrestore::reset_files` sisi proyek compose `karat-oracle` dan
+  `dbdiff::reset_db`/`reset-db` atas DB bukan `karat_…` (`fsrestore::guard_live_oracle`). Penjaga counter (M5-D21)
+  menambah jumlah Custom Field, Property Setter, User, Role, Has Role, Custom DocPerm dan `skema tabKT* (sidik)`; crc
+  ringkasan seed memuat `_liked_by`, `_comments`, `_user_tags`, `_assign` (ditulis tanpa `modified`); jenis `info`
+  (lonceng `seen`, `desk_theme`, Notification Log per `for_user`, sesi user seed) dicetak bila berubah tetapi tidak
+  menggagalkan.
+
 - **Kunci** `/tmp/karat-oracle.lock` (`KARAT_ORACLE_LOCK` hanya untuk uji). Pemakai biasa memegang kunci bersama:
   `scripts/difftest.sh` (semua mode kecuali `--check`, lewat `scripts/harness.sh: oracle_lock_shared`) dan
   `karat-difftest` sendiri bila memanggil oracle (run skenario atau self-check oracle, `dbdiff`, `parallel --target
@@ -888,6 +901,13 @@ posisi yang sama, jadi tanpa cek ini datetime yang hanya dilihat dbdiff (mis. `p
 `dbdiff (isi DB)` di laporan, beserta legenda placeholder. Login dan logout setup tidak termasuk jendela (sesi,
 Activity Log, `tabUser.last_*`); login/logout yang menjadi langkah skenario termasuk.
 
+**Tabel non-transaksional (W4, M5 S2, ci.md 2.4/7.6).** `START TRANSACTION WITH CONSISTENT SNAPSHOT` tidak berlaku
+untuk MyISAM (`tabError Log`, `tabData Import Log`, `__global_search` di snapshot v4): dibaca dari snapshot pun isinya
+"sesudah", jadi dulu selisihnya selalu kosong. Sejak M5 `Snapshot::begin` membaca isi "sebelum" tabel dasar ber-engine
+selain InnoDB saat `begin` (seperti baris sequence). `DIFFTEST_MYISAM=report` (bawaan sampai G2): selisihnya disimpan
+di `Delta::report` dan `compare_report` memberi baris `myisam laporan: …` yang dicatat runner/CI (`difftest:myisam
+laporan`) tanpa menggagalkan; `DIFFTEST_MYISAM=gate` (sesudah aturan Error Log S9): ikut perbandingan bergerbang.
+
 Self-check `isolation: shared` tidak menjalankan dbdiff (kedua sisi menulis DB yang sama berselang-seling);
 self-check `isolation: reset` menjalankannya per fase. Terhadap oracle hidup tanpa pemulihan, tulisan agen lain di
 jendela skenario ikut terlihat di sisi oracle: pakai run berpemulihan (CI) sebagai gerbang, atau `DIFFTEST_DBDIFF=off`
@@ -918,7 +938,9 @@ deviasi, tidak untuk menyembunyikan selisih perilaku.
 `DIFFTEST_ORACLE_DB` + `--karat-sites`/`--karat-db`): checksum semua tabel kedua DB, lalu isi lengkap tabel yang
 checksum-nya berbeda dibandingkan dengan aturan yang sama. Masker: IP di
 `tabUser.last_ip` yang hanya ada di satu sisi menjadi `<CLIENT_IP>`, nama DB menjadi `<DB>`; sesi yang tersisa di
-`tabSessions` dinormalisasi aturan `full` (K14, lihat "Normalisasi lingkungan"). Exit 1 bila ada selisih.
+`tabSessions` dinormalisasi aturan `full` (K14, lihat "Normalisasi lingkungan"). Sejak M5 (S2) skema kedua DB juga
+dibandingkan (`dbdiff skema (A = …, B = …): index `tabX`.`y` hanya di B`), karena index, `MODIFY`, dan engine tidak
+mengubah `CHECKSUM TABLE`; berlaku juga untuk segmen sebelum reset. Exit 1 bila ada selisih.
 Bermakna hanya bila kedua DB dipulihkan dari snapshot lalu menerima suite yang sama (tahap CI). Terhadap oracle hidup
 (8 Des 2026, `desk/login` saja) laporan berisi 18 tabel berbeda dari tulisan agen lain, contoh bentuk keluaran saja.
 
@@ -990,10 +1012,30 @@ dokumen pertama `KT-0003` di kedua sisi).
 - **DB pristine**: `scripts/harness.sh: ensure_pristine_db [DB]` membangun `karat_pristine` (nama wajib memuat
   `pristine`) di MariaDB oracle dari `fixtures/snapshot.sql.gz`, ±25-45 detik, dan menandainya dengan komentar DB
   `snapshot:<sha256>`; DB dibangun ulang hanya bila sha berubah (impor yang terputus tidak pernah bertanda).
-- **Reset satu DB** (`dbdiff::reset_db`): tunggu job oracle idle, checksum DB target vs pristine; himpunan tabel harus
-  sama (DDL = error); tabel yang berbeda dipulihkan dalam satu transaksi (`FOREIGN_KEY_CHECKS = 0`, `DELETE` +
-  `INSERT … SELECT * FROM <pristine>`), sequence dengan `ALTER SEQUENCE … RESTART WITH <next_not_cached_value
-  pristine>` (`SETVAL` tidak bisa menurunkan nilai); checksum diverifikasi sama sesudahnya.
+- **Reset satu DB, sadar-skema** (M5 S2, customize.md H-C1, ci.md 7.2 O1; `dbdiff::reset_db` = `plan_reset` +
+  `execute_reset`): tunggu job oracle idle, lalu checksum dan sidik skema ([`schema.rs`](../crates/karat-difftest/src/schema.rs),
+  `information_schema` TABLES/COLUMNS/STATISTICS/foreign key, tanpa nama DB) DB target dibandingkan dengan pristine.
+  Aksi per tabel (fungsi murni `plan_reset`): `Skip` (sama), `Dml` (isi beda: satu transaksi `FOREIGN_KEY_CHECKS = 0`,
+  `DELETE` + `INSERT … SELECT * FROM <pristine>`), `Rebuild` (skema beda, mis. Custom Field `ADD COLUMN`, Property
+  Setter `MODIFY`/`ADD INDEX`: `DROP TABLE` + `CREATE TABLE … LIKE <pristine>` + `INSERT … SELECT`, di luar transaksi
+  DML karena DDL commit implisit), `Sequence` (`ALTER SEQUENCE … RESTART WITH <next_not_cached_value pristine>`;
+  `SETVAL` tidak bisa menurunkan nilai), `Fail` (tabel di luar pristine = DocType baru M6, tabel hilang, objek
+  non-tabel VIEW/TRIGGER/ROUTINE/EVENT, tabel ber-FK yang skemanya berubah, sidik sequence berubah). Ada `Fail` = tidak
+  menulis apa pun. Sesi admin memakai `lock_wait_timeout` dan `innodb_lock_wait_timeout` 60 detik
+  (`DIFFTEST_RESET_LOCK_WAIT`), bukan 86400 milik server. Sesudahnya checksum **dan** sidik semua tabel diverifikasi sama
+  dengan pristine. DB bukan `karat_…` (DB site oracle hidup) di luar jendela sendiri ditolak `TIDAK-DIJALANKAN` sebelum
+  query apa pun (M5-D18 h butir 1). Snapshot v4: ADD COLUMN + ADD INDEX + MODIFY + baris MyISAM + sequence dipulihkan
+  0,77 detik.
+- **`karat-difftest reset-db`** (`cmd_db.rs`): `--target <db> [--pristine <db>] [--verify-only] [--manifest <f>]
+  [--write-manifest <f> --label snapshot:<sha>]`, koneksi admin `--admin-db`/`DIFFTEST_ADMIN_DB` atau
+  `DIFFTEST_ORACLE_DB`; kode 0 berhasil, 1 beda/gagal/`TIDAK-DIJALANKAN`, 2 salah pakai. `--verify-only` gagal bila
+  checksum atau sidik skema target beda dari pristine (langkah akhir jendela M5-D5 a). Manifest `fixtures/pristine-v4.sums`
+  (checksum + sidik skema 337 tabel DB pristine snapshot v4, header `# pristine snapshot:<sha256>`) dicek
+  `ensure_pristine_db`: DB pristine tercemar dibangun ulang sekali, masih beda = gagal. Manifest dibangkitkan ulang di
+  jendela fixture (G1 v5) dengan `reset-db --pristine <db> --write-manifest fixtures/pristine-v5.sums --label
+  snapshot:$(sha256sum fixtures/snapshot.sql.gz)`.
+- **`karat-difftest schema --db <db> [--against <db>] [--out <f>]`**: dump skema (baris `T`/`C`/`I`/`F`/`O`) atau beda
+  terhadap DB lain (A = `--against`); beda = kode 1.
 - **Cache**: sisi oracle `FLUSHALL` `redis-cache` oracle (memutus semua sesi oracle, karena itu hanya bila
   `DIFFTEST_RESET=all`); sisi Karat hapus `<db>|*` di Redis Karat (127.0.0.1:6320 saja) lalu `PUBLISH
   <db>|karat:invalidate {"kind":"all"}` supaya cache L1 proses Karat ikut kosong.
@@ -1147,6 +1189,42 @@ kill %1                                                          # run berikutny
 ```
 
 Terhadap oracle, P1 menulis counter `KT-` bawaan, jadi hanya di jendela `DIFFTEST_RESTORE=all` (Gerbang 4).
+
+## Oracle efemeral (OE, M5)
+
+Tahap S2 (docs/m5/plan.md M5-D5 d, M5-D18). Jalur tulis berisiko (DDL, user/role/permission, scheduler, `bench
+backup`/`restore`) dikembangkan di salinan oracle sekali pakai, tidak pernah di oracle hidup:
+`scripts/oracle-sandbox.sh`.
+
+```text
+export SANDBOX_STAGE=s02 SANDBOX_DB=karat_m5s02_oe SANDBOX_HTTP_PORT=19702 SANDBOX_REDIS_PORT=19802 \
+  SANDBOX_SOCKETIO_PORT=19902
+eval "$(scripts/oracle-sandbox.sh serve)"    # mencetak export DIFFTEST_ORACLE_KIND=oe, _URL, _DB, _REDIS, _FILES
+scripts/oracle-sandbox.sh worker             # bench worker --queue short,default,long
+eval "$(scripts/oracle-sandbox.sh socketio)" # export DIFFTEST_ORACLE_SOCKETIO=...
+scripts/oracle-sandbox.sh heartbeat          # setiap <= 5 menit
+scripts/oracle-sandbox.sh exec bench --site oracle.localhost console
+scripts/oracle-sandbox.sh backup | restore <berkas di bawah kerja/sites>
+scripts/oracle-sandbox.sh down [--drop]      # --drop: DROP DATABASE, DROP USER '@%' dan '@10.0.2.1', hapus kerja
+```
+
+- **Isi**: image oracle terpatok (baca saja), site `oracle.localhost` dengan `site_config.json` sendiri (tidak pernah
+  salinan config oracle; `encryption_key` fixture dari config Karat tahap), DB `SANDBOX_DB` di server MariaDB 3320 dengan
+  user DB bukan root (dipakai ulang bila komentar DB `snapshot:<sha>`, agen pengganti M5-D7 c), berkas site dari
+  `fixtures/files.tar`, aset `var/assets` baca saja, satu Redis sementara untuk cache/antrean/socketio. Direktori kerja
+  bawaan `target/oe/<tahap>` (selalu di `/home`).
+- **Bind**: semua layanan terikat 127.0.0.1. HTTP lewat gunicorn `-b 127.0.0.1:<port>` atas pembungkus WSGI
+  `frappe.app.application_with_statics()` (melayani `/assets` dan `/files` seperti `bench serve`, yang sendiri mengikat
+  0.0.0.0); setelan worker/thread sama dengan oracle hidup (2 × 4, gthread). socket.io lewat `node -r bind127.js`
+  karena `realtime/index.js` memanggil `server.listen(port)` tanpa host. `ss -ltn` diperiksa sesudah start.
+- **Penjaga**: port dari env dan tabel M5-D6 (`197NN`/`198NN`/`199NN`, CI 8025/16398), `port_in_use` gagal cepat,
+  regex nama DB `^karat_m5(s|g|r)[0-9]{2}_(oe|fx|a5[a-z]+)$` (CI `^karat_citest_a5[a-z]+$`), nama container
+  `karat-m5-<tahap>-oe-<pid>[-redis|-worker|-socketio]` dan start ditolak bila container tahap yang sama masih hidup,
+  penjaga detak (container keluar bila isi `<kerja>/ctl/alive` bukan `run` atau mtime-nya > 900 detik; `down` menulis
+  `stop`, bukan `docker stop`/`rm`), `--rm`, berkas buatan container dibuka `a+rwX` sebelum keluar. `serve` memegang satu
+  slot `oe` `scripts/res-lock.sh` (`hold`) sampai `down`; kode 3 = slot tidak didapat (lapor ORCH).
+- **Uji**: `scripts/oracle-sandbox.sh --self-test` (regex, port, container ganda dengan docker tiruan, bind `ss`,
+  detak kedaluwarsa dan `stop` dengan Redis sementara; tanpa image oracle dan tanpa slot).
 
 ## Uji bolak-balik
 
