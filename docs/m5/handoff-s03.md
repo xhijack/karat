@@ -26,7 +26,8 @@ mode laporan `@M5` di `run-tagged.sh` (M5-D3), helper E2E, `scripts/report/ci-st
 | Pembersihan (DB, user DB, `var/sites-karat_m5s03`, Redis prefix, worktree, biner scratch) | selesai, lihat "Lingkungan" | `f998b2c` |
 | Penutupan (1): pagar cakupan oracle hidup `write/`, `desk/`, `auth/` tanpa token jendela di runner (`main.rs:live_scope_fence`, `--fence-check`) dan `scripts/difftest.sh`; uji unit + `tests/live_fence.rs` (oracle tiruan); baris owners.tsv lewat ORCH `ab9feb8` | selesai | `6db279f` |
 | Penutupan (2): toleransi angka per langkah `tolerance: { headers.retry-after: 5 }` (M5-D18 h; `scenario.rs:Step::tolerance`, `validate_tolerance`, `runner.rs:align_within_tolerance`); uji unit dan uji runner server tiruan; `docs/difftest.md` "Format skenario"; cara pakai untuk S8 di bagian "Penutupan 14 Des" butir 2 | selesai | `85a25e3` |
-| Penutupan (3): penjaga counter Playwright `e2e/tests/global-setup.ts` diselaraskan dengan M5-D21 (rumus seed `guard.rs:read_seed_digests` dengan kolom meta, `ROW_PROBES` lengkap, sidik skema `tabKT*`); baris owners.tsv lewat ORCH `ab9feb8`; tsc strict lulus, run singkat terhadap oracle hidup 32/32 ringkasan seed sama dengan `karat-difftest counters` | selesai | (commit ini) |
+| Penutupan (3): penjaga counter Playwright `e2e/tests/global-setup.ts` diselaraskan dengan M5-D21 (rumus seed `guard.rs:read_seed_digests` dengan kolom meta, `ROW_PROBES` lengkap, sidik skema `tabKT*`); baris owners.tsv lewat ORCH `ab9feb8`; tsc strict lulus, run singkat terhadap oracle hidup 32/32 ringkasan seed sama dengan `karat-difftest counters` | selesai | `df73278` |
+| Penutupan (4): pengukuran `jobs_wait_seconds` lewat OE (prosedur S2 `871f8b7`, slot `oe`, DB `karat_m5s03_oe`): `settle_job` 3 run 1,2/0,8/0,8 dtk; self-check OE `--only write/` 191 skenario 237,8 dtk, 79 tunggu 83,8 dtk, 69 memo; OE dibongkar `down --drop` | selesai (informatif; otoritatif G1) | (commit ini) |
 
 ## Penutupan 14 Des (K-M5-8, K-M5-14)
 
@@ -73,6 +74,8 @@ memperluas tahap.
 
    Lima detik cukup untuk jeda antar-request satu langkah; komentar skenario "normalisasi bertoleransi milik S3" bisa
    diganti rujukan field ini (docs/difftest.md "Format skenario", paragraf "Toleransi angka").
+   S8 penutupan sudah memakainya (`e85efbc`: `send_login_link_rate` membandingkan `Retry-After` 429 bertoleransi, lulus
+   OE).
 3. **Penjaga counter Playwright** (M5-D21, laporan S2 isu terbuka). `e2e/tests/global-setup.ts` (pemilik S3 sejak
    `ab9feb8`): ringkasan seed kini memakai rumus `guard.rs:read_seed_digests` (`name`, `modified`, lalu
    `IFNULL(<kolom>, '')` untuk `_liked_by`, `_comments`, `_user_tags`, `_assign` yang ada di tabel, urutan
@@ -89,6 +92,25 @@ memperluas tahap.
      `node` mengimpor `globalSetup` lalu teardown): 59 nilai direkam, "tidak ada counter yang bergeser", 4,1 detik.
      Pada saat yang sama `karat-difftest counters` (Rust): 32 dari 32 ringkasan seed identik dengan nilai TS, 10 baris
      jejak identik, `tabSeries` `''` 12, `KT-` 2, `KT-SER-2026-` 3, `KTS-` 7 (counter M5-D21 tidak bergeser).
+4. **`jobs_wait_seconds` lewat OE** (S2 membuktikan OE di `871f8b7`). 14 Des 09.41-09.50 WIB: `serve` (impor
+   snapshot v4 ke `karat_m5s03_oe`, 41 detik, slot `oe` 2/2), `worker` (satu `bench worker short,default,long`), tanpa
+   `socketio`; biner `karat-difftest` HEAD `df73278` disalin ke scratch (M5-D24); probe antrean OE = `JobsProbe::Redis`
+   (`EVAL_RO` TCP ke 127.0.0.1:19803). Hasil (informatif, host bersama; otoritatif G1):
+   - `--self-check --only-exact write/harness/settle_job` tiga kali: LULUS 3/3, `jobs_wait_seconds` 1,2 / 0,8 / 0,8
+     dtk (1 tunggu, 0 memo). Pembanding oracle hidup (bagian 4, probe persisten): 0,9 dtk; probe lama 1,1 dtk.
+   - `--self-check --only write/` (191 skenario, tanpa `DIFFTEST_RESET`): 237,8 dtk, `jobs_wait_count` 79,
+     `jobs_wait_seconds` 83,8, `jobs_memo_hits` 69, `jobs_fallback_reads` 0. 145 LULUS, 46 GAGAL: 40
+     `TIDAK-DIJALANKAN` (skenario `isolation: reset` tanpa DB pristine, sesuai rancangan), 4 karena socket.io OE
+     sengaja tidak dinyalakan (langkah realtime `handshake: status 404`, beserta tangkapan turunannya: `bulk/submit_cancel`,
+     `file/upload_admin`, `harness/realtime_poll`, `linked/cancel_all_hash`), 2 `db_check` batas settle 5 detik habis
+     karena antrean OE belum idle (`harness/settle_job` 21 job tertunda, `lifecycle/review_uas_cast` 1 job). Registri
+     Redis OE sesudah run: `rq:finished:<bench>:default` 380 job, `:short` 2, jadi satu worker OE memproses ±1,6 job per
+     detik dan tunggu antrean didominasi throughput worker, bukan biaya probe (probe TCP tidak tercatat sebagai
+     pembacaan persisten/probe lama).
+   - Catatan untuk G1: self-check OE suite `write/` penuh butuh `scripts/oracle-sandbox.sh socketio` dan
+     `DIFFTEST_RESET=all` + DB pristine tahap (prosedur S2 langkah 3); antrean tertunda 21 job di `settle_job` sesudah
+     ±60 skenario menunjukkan satu worker OE bisa tertinggal pada run panjang (pertimbangkan worker kedua untuk run OE
+     panjang; keputusan G1/S10, bukan perubahan S3).
 
 ## 1. Antarmuka nyata
 
@@ -282,9 +304,12 @@ self-check terhadap oracle hidup dengan probe persisten (lihat bagian 4).
 | `jobs_wait_seconds` self-check `write/harness/settle_job` (1 tunggu, job `delete_dynamic_links` benar-benar berjalan) | 1,1 dtk (`DIFFTEST_ORACLE_JOBS=docker`) | 0,9 dtk (persisten, 5 pembacaan) | `scripts/difftest.sh --self-check --only-exact write/harness/settle_job`, oracle hidup, kunci bersama, counter oracle tetap |
 | Tunggu antrean yang sudah idle (2 pembacaan + jeda 200 ms) | ±470 ms | ±201 ms; tunggu kedua tanpa interaksi server = 0 (memo) | dihitung dari baris di atas |
 | `prepare:e2e-karat` (O7) | 37-42 dtk (`FORCE=1 karat-env.sh`, docs/m5/ci.md 2.1 dari tiga run penutupan M4) | 0,9 dtk (`karat-env.sh` tanpa FORCE, penanda cocok, DB ada) | DB pribadi `karat_m5s03`; impor pertama DB baru 46,7 dtk (sekali) |
+| `jobs_wait_seconds` self-check OE `write/harness/settle_job` (penutupan 14 Des) | - | 1,2 / 0,8 / 0,8 dtk (3 run) | OE `karat_m5s03_oe` + 1 worker, `JobsProbe::Redis` TCP |
+| `jobs_wait_seconds` self-check OE `--only write/` (191 skenario, penutupan 14 Des) | - | 83,8 dtk dari 237,8 dtk run (79 tunggu, 69 memo) | sama; 380 job `default` diproses satu worker |
 
-Belum diukur di tingkat tahap: self-check penuh terhadap OE (slot `oe` `scripts/res-lock.sh` ditolak sepanjang sesi:
-swap terpakai 7,9-8,1 dari 8,0 GiB, ambang < 6 GiB) dan pemulihan `karat_dev` lewat O1 S2. Angka otoritatif
+Belum diukur di tingkat tahap gelombang 1: self-check penuh terhadap OE (slot `oe` `scripts/res-lock.sh` ditolak
+sepanjang sesi: swap terpakai 7,9-8,1 dari 8,0 GiB, ambang < 6 GiB; sejak K-M5-4 kriteria laju swap-in, diukur di
+penutupan 14 Des, baris di atas) dan pemulihan `karat_dev` lewat O1 S2. Angka otoritatif
 `jobs_wait_seconds`, `prepare:e2e-karat`, `difftest:restore-*`, dan total `ci.sh full` diukur G1 dengan
 `scripts/report/ci-stats.py`.
 
@@ -332,7 +357,10 @@ Plan S3: produksi 1.050-1.550, uji 450-700, skenario 0. Realisasi (commit `(S3):
 - Produksi skrip: shell ±200 (`ci.sh`, `difftest.sh`, `run-tagged.sh`, `e2e-karat.sh`), Python `ci-stats.py` ±340
   (tanpa `--self-test`), TypeScript helper ±156, peta acceptance 17.
 - Uji: Rust ±730, shell ±170 (`ci-parallel-test.sh` 90, `ci-e2e-report-test.sh` 105 cek), Python self-test ±100.
-- Jumlah produksi ±2.300 (±1,5× batas atas; Rust saja ±1,04×), di bawah ambang 2×. Penyebab: target OE dan probe
+- Jumlah produksi ±2.300 (±1,5× batas atas; Rust saja ±1,04×), di bawah ambang 2×.
+- Penutupan 14 Des (`6db279f`, `85a25e3`, `df73278`): produksi Rust ±170 (`main.rs:live_scope_fence` dan
+  `--fence-check`, `scenario.rs:Step::tolerance`/`validate_tolerance`, `runner.rs:align_within_tolerance`), TypeScript
+  ±90, shell 5; uji Rust ±420 (termasuk `tests/live_fence.rs` 174). Lingkup tidak diperluas (butir K-M5-8 S3 saja). Penyebab: target OE dan probe
   persisten dengan cadangan, `DdlSnapshot`/langkah skema, `ci-stats.py` dengan subperintah acceptance.
 
 ## Lingkungan
@@ -358,3 +386,17 @@ Plan S3: produksi 1.050-1.550, uji 450-700, skenario 0. Realisasi (commit `(S3):
   (tanpa rahasia). Berkas kunci `target/locks/{ci,difftest,run-tagged,e2e-karat}.sh.lock` (konvensi flock M5-D22 f)
   dibiarkan.
 - Disk root 10 GB (≥ 8 GB) sepanjang sesi.
+- **Penutupan 14 Des** (agen penutupan S3, 09.22-±09.58 WIB): build di working tree utama (tree bersih, tanpa worktree
+  dan target tambahan). Oracle hidup hanya dibaca, di bawah `oracle_lock_shared`: run singkat `globalSetup` Playwright
+  (slot `playwright`, SELECT lewat `docker compose exec db mariadb`) dan `karat-difftest counters` (SELECT); tanpa
+  dokumen, sesi, atau request HTTP ke oracle hidup; bukti pagar `scripts/difftest.sh` ditolak sebelum kunci tanpa
+  request. Uji `tests/live_fence.rs` memakai kunci di direktori sementara (`KARAT_ORACLE_LOCK`), bukan
+  `/tmp/karat-oracle.lock`. OE `karat-m5-s03-oe-*` (slot `oe` 2/2, 127.0.0.1:19703/19803, tanpa socket.io) dibongkar
+  `oracle-sandbox.sh down --drop` (DB `karat_m5s03_oe` dan user-nya di-DROP, `target/oe/s03` dihapus, slot dilepas,
+  tanpa container tersisa). DB `karat_m5s03` dan `var/sites-karat_m5s03` tidak dibuat; `flush_karat_redis` untuk
+  `karat_m5s03` dan `karat_m5s03_oe` (0 kunci). TypeScript `typescript@5.9.3`/`@types/node@22` hanya dipasang di scratch
+  untuk tsc lalu dihapus bersama salinan biner; sisa scratch `m5-s03c/`: pesan commit, skrip edit, log (tanpa rahasia).
+  Cek akhir: `make check` hijau (1.565 lulus, 0 gagal, 2 diabaikan), `cargo deny check` ok, `cargo test -p
+  karat-difftest` (lib 267, bin 6, `live_fence` 1) hijau, `scripts/ci-parallel-test.sh` 90/0, `scripts/ci-e2e-report-test.sh`
+  105/0, `scripts/ci.sh rust` LULUS untuk `3286e39` (run `20261214T024710Z`, 160 detik; baris `restore:cadangan
+  karat_citest GAGAL` = isu terbuka ORCH tabel probe, bukan S3). Disk root 9,7 GB.
