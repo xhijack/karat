@@ -237,3 +237,30 @@ ditinggalkan; oracle hidup tidak disentuh (hanya kueri baca `SHOW DATABASES`/`my
 bersih). Berkas kunci `target/locks/res-lock.sh.lock` dan `check-m4-docs.sh.lock` (flock `mv` atomik) dibiarkan,
 sesuai pola `target/locks/`. Penghapusan scratch sendiri `m5-orch-pw1/` (salinan dua skrip, log `make check` dan
 `ci.sh rust`, pesan commit, skrip hitung jam; tanpa rahasia dan tanpa binary) ditolak izin sesi; dibiarkan.
+
+## 9. Progres ORCH owners gelombang 2 (14 Des 2026)
+
+Agen "ORCH owners gelombang 2" (workflow `wf_af18f0f5-f41`, sesudah G1, paralel dengan reviewer G1 yang baca saja).
+Keputusan yang diterapkan: M5-D22 c, K-M5-12, K-M5-8.
+
+- [x] **1. `docs/m5/owners.tsv` gelombang 2** (commit yang sama dengan butir ini): baris S1..S8 dan G1 dihapus
+  (terakhir dimuat `906cabc`). S3b dan S9..S15 dari butir "Pemilik" plan bagian 3.2 (kurung kurawal dipecah, `**`
+  menjadi `*`, "skenario di atas"/"spec di atas" diurai menjadi berkas bernama, hunk bercatatan "hunk"), ditambah
+  handoff (S3b: `handoff-s03b.md`), hunk K-M5-8 S14 (`get_notification_info`), dan G2 `*`. Baris tambahan bercatatan
+  "plan bagian 9"/"5.1"/"6": S3b `karat-difftest/src/{main.rs,scenario.rs}`; S10 `after_commit_jobs.rs`, hunk runner
+  `after_commit.rs` (core dan http), hunk registrasi `karat-cli/src/main.rs`, hunk metadata job
+  `scenarios/write/dbdiff.yaml`, hunk penanda DEV-29 skenario lama; S14 hunk DEV-46; S15 hunk `perm_two_appstate.rs`
+  dan generator `oracle/scripts/gen_common_timezones*` (nama tidak disebut plan). Baris `*` baru: baris registrasi di
+  `karat-doc/src/{controller.rs,virtuals.rs,doc_events.rs}`. Baris G1-fix belum ditambahkan. Jumlah baris: `*` 7, ORCH
+  1, S3b 8, S9 24, S10 28, S11 19, S12 7, S13 7, S14 25, S15 23, G2 1. Konflik pemilik (path dua tahap tanpa catatan
+  hunk): tidak ada.
+- [x] **2. `scripts/commit-own-test.sh` kasus 9** (commit yang sama): terikat ke tabel gelombang 2, termasuk cek
+  konflik pemilik (uji negatif baris suntikan S11 `queue.rs` terdeteksi). Ditulis ke berkas baru lalu `mv` atomik di
+  bawah `flock target/locks/commit-own-test.sh.lock`. Hasil: 349 lulus, 0 gagal.
+- Celah yang kemungkinan diminta lewat ORCH di tengah gelombang (tidak disebut plan, sengaja tidak diberikan):
+  - S10: `crates/karat-jobs/src/lib.rs` di luar baris `mod`, `crates/karat-cli/src/serve.rs` (WARN heartbeat), dan
+    `crates/karat-http/src/registry.rs` atau `bridge.rs` untuk peralihan `KARAT_JOBS_BACKEND` (M5-D9 g);
+    `crates/karat-jobs/tests/*` untuk uji antrean di luar modul.
+  - S9, S11, S14, S15: pin sidik jari `crates/karat-doc/tests/core_controllers.rs` untuk controller yang dipromosikan
+    (pola M4 S9); berkas uji DB di `crates/*/tests/` (S14 alur assign, S15 `setup_custom_perms`).
+  - Dependency baru: lewat ORCH (M5-D22 e).

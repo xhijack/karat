@@ -10,8 +10,9 @@
 # tahap tanpa baris sendiri ditolak, serta tabel M3 lewat COMMIT_OWN_OWNERS. Sejak sesudah G3: nama G<n>-fix-<huruf>
 # (G3-fix-h) memakai barisnya sendiri dan baris G<n>, bukan baris G<n>-fix. Sejak bootstrap ORCH M5 (M5-D6): tabel
 # bawaan docs/m5/owners.tsv (tabel M4 dan M3 hanya lewat COMMIT_OWN_OWNERS, tanpa jatuh diam-diam ke tabel lama), nama
-# S3b (S03B, s3b) diterima dan terpisah dari S3. Kasus 9 membaca salinan tabel nyata docs/m5/owners.tsv (pra-gelombang
-# dan gelombang 1: ORCH, S1..S8, G1; tahap M4 dan tahap gelombang berikutnya ditolak).
+# S3b (S03B, s3b) diterima dan terpisah dari S3. Kasus 9 membaca salinan tabel nyata docs/m5/owners.tsv (gelombang 2,
+# regenerasi ORCH sesudah G1: ORCH, S3b, S9..S15, G2; tahap gelombang 1, G1, G1-fix, tahap M4, dan tahap gelombang
+# berikutnya ditolak; tanpa konflik pemilik).
 # Kasus 10 dan 11 (review G1 A-1, A-2): path non-ASCII/ber-kutip dan baris atribusi yang dulu lolos.
 set -euo pipefail
 
@@ -306,24 +307,37 @@ check "commit S5a hanya memuat n5a/f.txt" \
 rm -rf n6b n18 bench x3 n3b m4only g/fix.txt shared/kunci.txt
 check "working tree bersih setelah kasus 8" test -z "$(git status --short)"
 
-# 9. Tabel nyata docs/m5/owners.tsv pra-gelombang dan gelombang 1 (Bootstrap ORCH M5, M5-D22 c): ORCH `*`, S1..S8
-#    persis dari butir "Pemilik" plan bagian 3.2 ditambah handoff-sNN.md, dan G1 `*`. Tahap M4 (S5a, S6b, B0, G4-fix,
-#    G5) dan tahap gelombang berikutnya (S3b, S9..S26, G2) belum punya baris. Kasus ini terikat ke isi tabel
-#    gelombang 1; perbarui bersama regenerasi tabel berikutnya (M5-D22 c).
+# 9. Tabel nyata docs/m5/owners.tsv gelombang 2 (regenerasi ORCH sesudah G1, M5-D22 c, K-M5-12): baris bersama `*`,
+#    ORCH `*`, S3b dan S9..S15 persis dari butir "Pemilik" plan bagian 3.2 ditambah handoff-sNN.md (S3b:
+#    handoff-s03b.md), baris tabel bagian 9/5.1/6 yang memberi path ke tahap gelombang 2, hunk K-M5-8 S14, dan G2 `*`.
+#    Tahap gelombang 1 (S1..S8), G1 (ditutup), G1-fix (barisnya belum ditambahkan ORCH), tahap M4, dan tahap
+#    gelombang berikutnya (S16..S26) tidak punya baris. Kasus ini terikat ke isi tabel gelombang 2; perbarui bersama
+#    regenerasi tabel berikutnya (M5-D22 c).
 cp "$src_dir/../docs/m5/owners.tsv" docs/m5/owners-real.tsv
 real=docs/m5/owners-real.tsv
 real_paths=(
-    scripts/oracle-sandbox.sh scripts/harness.sh scripts/ci.sh scripts/difftest.sh
-    crates/karat-auth/src/login.rs crates/karat-auth/src/password_policy.rs crates/karat-auth/src/lib.rs
-    crates/karat-cli/src/main.rs crates/karat-jobs/src/testing.rs crates/karat-http/src/registry.rs
-    crates/karat-http/src/lib.rs crates/karat-core/src/cache.rs crates/karat-doc/src/validate.rs
-    crates/karat-doc/src/delete.rs crates/karat-zxcvbn/src/lib.rs crates/karat-zxcvbn/src/matching.rs
-    crates/karat-difftest/src/main.rs crates/karat-difftest/src/runner.rs crates/karat-desk/src/misc/mod.rs
-    crates/karat-desk/src/misc/notifications.rs oracle/apps/karat_fixtures/karat_fixtures/patches/seed_v5.py
-    Cargo.toml docs/stubs.md docs/deviations.md docs/m5/review-g0.md
-    docs/m5/handoff-keputusan.md docs/m5/workflows.tsv zz/acak.txt
-    docs/m5/handoff-s01.md docs/m5/handoff-s02.md docs/m5/handoff-s03.md docs/m5/handoff-s04.md
-    docs/m5/handoff-s05.md docs/m5/handoff-s06.md docs/m5/handoff-s07.md docs/m5/handoff-s08.md
+    scripts/oracle-sandbox.sh scripts/harness.sh scripts/ci.sh scripts/difftest.sh scripts/e2e-karat.sh
+    crates/karat-difftest/src/runner.rs crates/karat-difftest/src/main.rs crates/karat-difftest/src/scenario.rs
+    crates/karat-difftest/src/jobs_karat.rs crates/karat-difftest/tests/runner_o4.rs
+    crates/karat-doc/src/error_log.rs crates/karat-doc/src/lifecycle.rs crates/karat-doc/src/controller.rs
+    crates/karat-doc/src/doc_events.rs crates/karat-doc/src/delete.rs crates/karat-doc/src/comment.rs
+    crates/karat-doc/src/collab/follow.rs crates/karat-doc/src/doctype_validate.rs crates/karat-doc/src/validate.rs
+    crates/karat-desk/src/misc/mod.rs crates/karat-desk/src/misc/notifications.rs crates/karat-desk/src/misc/error_log.rs
+    crates/karat-desk/src/nav/widgets.rs crates/karat-desk/src/user_admin/permission_manager.rs
+    crates/karat-jobs/src/queue.rs crates/karat-jobs/src/lua/enqueue.lua crates/karat-jobs/src/cron.rs
+    crates/karat-jobs/src/testing.rs crates/karat-jobs/src/lib.rs crates/karat-jobs/tests/data/croniter.json
+    crates/karat-db/src/schema/column.rs crates/karat-db/tests/data/get_definition.v16.json
+    crates/karat-core/src/pystr.rs crates/karat-core/data/unicode_isalpha.bin crates/karat-core/src/cache.rs
+    crates/karat-http/src/lib.rs crates/karat-http/src/registry.rs crates/karat-http/tests/perm_two_appstate.rs
+    crates/karat-auth/src/login.rs crates/karat-zxcvbn/src/lib.rs crates/karat-zxcvbn/src/matching.rs crates/karat-cli/src/main.rs
+    oracle/apps/karat_fixtures/karat_fixtures/patches/seed_v5.py oracle/scripts/gen_common_timezones.py
+    Cargo.toml docs/stubs.md docs/deviations.md docs/difftest.md scenarios/write/dbdiff.yaml
+    scenarios/read/jobs/error_log_fingerprint.yaml scenarios/read/jobs/scheduler_status.yaml
+    scenarios/write/timeline/assign.yaml scenarios/write/delete/non_str_name.yaml e2e/tests/error-log.spec.ts
+    docs/m5/handoff-keputusan.md docs/m5/workflows.tsv docs/m5/decisions.md docs/m5/review-g0.md zz/acak.txt
+    docs/m5/handoff-s01.md docs/m5/handoff-s08.md docs/m5/handoff-s03b.md docs/m5/handoff-s09.md
+    docs/m5/handoff-s10.md docs/m5/handoff-s11.md docs/m5/handoff-s12.md docs/m5/handoff-s13.md
+    docs/m5/handoff-s14.md docs/m5/handoff-s15.md
 )
 for p in "${real_paths[@]}"; do
     mkdir -p "$(dirname "$p")"
@@ -338,88 +352,145 @@ rejected_real() { # rejected_real <pola-pesan> <tahap> <path>: seperti rejected,
     if out=$(COMMIT_OWN_OWNERS=$real "$co" -s "$2" -m "$msg" --dry-run -- "$3" 2>&1); then return 1; fi
     [[ $out == *"$1"* ]] || { echo "     pesan: $out"; return 1; }
 }
-# Contoh wajib Bootstrap ORCH (prompt bagian A butir 2).
-check "tabel nyata: S2 diterima untuk scripts/oracle-sandbox.sh" test "$(dry_real S2 scripts/oracle-sandbox.sh)" = S2
-check "tabel nyata: S3 diterima untuk scripts/ci.sh" test "$(dry_real S3 scripts/ci.sh)" = S3
-check "tabel nyata: S5 ditolak untuk crates/karat-auth/src/login.rs" \
-    rejected_real "di luar kepemilikan S5" S5 crates/karat-auth/src/login.rs
-check "tabel nyata: S8 diterima untuk crates/karat-auth/src/login.rs" \
-    test "$(dry_real S8 crates/karat-auth/src/login.rs)" = S8
-for p in zz/acak.txt scripts/ci.sh crates/karat-auth/src/login.rs Cargo.toml docs/stubs.md docs/m5/workflows.tsv; do
-    check "tabel nyata: G1 diterima untuk $p" test "$(dry_real G1 "$p")" = G1
+wave2=(S3b S9 S10 S11 S12 S13 S14 S15)
+# Contoh wajib regenerasi gelombang 2 (tahap "ORCH owners gelombang 2" butir 2).
+check "tabel nyata: S9 diterima untuk crates/karat-doc/src/error_log.rs" \
+    test "$(dry_real S9 crates/karat-doc/src/error_log.rs)" = S9
+check "tabel nyata: S1 ditolak (gelombang 1 selesai, tanpa baris)" rejected_real "tahap S1 tidak punya baris" S1 zz/acak.txt
+for p in zz/acak.txt scripts/ci.sh crates/karat-auth/src/login.rs Cargo.toml docs/stubs.md docs/m5/workflows.tsv \
+    crates/karat-difftest/src/runner.rs crates/karat-jobs/src/queue.rs; do
+    check "tabel nyata: G2 diterima untuk $p" test "$(dry_real G2 "$p")" = G2
     check "tabel nyata: ORCH diterima untuk $p" test "$(dry_real ORCH "$p")" = ORCH
 done
-check "tabel nyata: G01 dinormalkan ke G1" test "$(dry_real G01 zz/acak.txt)" = G1
-# Tahap M4 dan tahap gelombang berikutnya ditolak (tanpa baris).
-for gone in S5a S5b S6a S6b S18a B0 G4-fix G5 G3-fix-h S3b S9 S10 S16 S18 S26 G2 G2-fix-c; do
+check "tabel nyata: S03B dinormalkan ke S3b (scripts/ci.sh)" test "$(dry_real S03B scripts/ci.sh)" = S3b
+check "tabel nyata: s3b dinormalkan ke S3b (handoff-s03b.md)" test "$(dry_real s3b docs/m5/handoff-s03b.md)" = S3b
+check "tabel nyata: G02 dinormalkan ke G2" test "$(dry_real G02 zz/acak.txt)" = G2
+# Tahap gelombang 1, gerbang G1 yang sudah ditutup, tahap M4, dan tahap gelombang berikutnya ditolak (tanpa baris).
+for gone in S1 S2 S3 S4 S5 S6 S7 S8 G1 S5a S6b B0 G4-fix G5 S16 S17 S18 S19 S20 S21 S22 S23 S24 S25 S26 G3; do
     check "tabel nyata: $gone ditolak (tanpa baris)" rejected_real "tahap $gone tidak punya baris" "$gone" zz/acak.txt
 done
-check "tabel nyata: S03B ditolak sebagai S3b (gelombang 2)" rejected_real "tahap S3b tidak punya baris" S03B scripts/ci.sh
-# G1-fix memakai baris G1 selama G1 belum ditutup (M4-D20, diwarisi M5).
-check "tabel nyata: G1-fix memakai baris G1" test "$(dry_real G1-fix zz/acak.txt)" = G1-fix
-check "tabel nyata: G1-fix-c memakai baris G1" test "$(dry_real G1-fix-c zz/acak.txt)" = G1-fix-c
-# Kepemilikan per tahap (plan bagian 3.2 "Pemilik"; hunk di file bersama, plan bagian 9).
+check "tabel nyata: S03 ditolak sebagai S3 (bukan S3b)" rejected_real "tahap S3 tidak punya baris" S03 scripts/ci.sh
+# G1-fix dan G1-fix-<huruf>: baris G1 sudah dihapus dan baris G1-fix belum ditambahkan ORCH (M5-D22 c).
+check "tabel nyata: G1-fix ditolak (baris G1-fix belum ada, G1 ditutup)" \
+    rejected_real "tahap G1-fix tidak punya baris" G1-fix zz/acak.txt
+check "tabel nyata: G1-fix-c ditolak" rejected_real "tahap G1-fix-c tidak punya baris" G1-fix-c zz/acak.txt
+# G2-fix dan G2-fix-c memakai baris G2 selama G2 belum ditutup (M4-D20, diwarisi M5).
+check "tabel nyata: G2-fix memakai baris G2" test "$(dry_real G2-fix zz/acak.txt)" = G2-fix
+check "tabel nyata: G2-fix-c memakai baris G2" test "$(dry_real G2-fix-c zz/acak.txt)" = G2-fix-c
+# Kepemilikan per tahap (plan bagian 3.2 "Pemilik"; hunk di file bersama dan baris tabel bagian 9).
 for case in \
-    "S1 docs/m5/review-g0.md" "S1 Cargo.toml" "S1 crates/karat-doc/src/delete.rs" "S1 crates/karat-zxcvbn/src/lib.rs" \
-    "S1 crates/karat-doc/src/validate.rs" "S1 crates/karat-http/src/registry.rs" \
-    "S2 crates/karat-difftest/src/main.rs" "S2 scripts/harness.sh" \
-    "S3 crates/karat-difftest/src/main.rs" "S3 crates/karat-difftest/src/runner.rs" "S3 scripts/difftest.sh" \
-    "S4 oracle/apps/karat_fixtures/karat_fixtures/patches/seed_v5.py" \
-    "S5 crates/karat-cli/src/main.rs" "S5 crates/karat-jobs/src/testing.rs" "S5 crates/karat-http/src/registry.rs" \
-    "S6 crates/karat-zxcvbn/src/matching.rs" "S6 crates/karat-zxcvbn/src/lib.rs" "S6 crates/karat-difftest/src/main.rs" \
-    "S6 crates/karat-auth/src/password_policy.rs" \
-    "S7 crates/karat-core/src/cache.rs" "S7 crates/karat-desk/src/misc/notifications.rs" \
-    "S7 crates/karat-desk/src/misc/mod.rs" \
-    "S8 crates/karat-core/src/cache.rs" "S8 crates/karat-doc/src/validate.rs" "S8 crates/karat-http/src/registry.rs"; do
+    "S3b crates/karat-difftest/src/runner.rs" "S3b crates/karat-difftest/tests/runner_o4.rs" "S3b scripts/ci.sh" \
+    "S3b scripts/difftest.sh" "S3b docs/difftest.md" "S3b crates/karat-difftest/src/main.rs" \
+    "S3b crates/karat-difftest/src/scenario.rs" \
+    "S9 crates/karat-doc/src/lifecycle.rs" "S9 crates/karat-doc/src/doc_events.rs" "S9 crates/karat-desk/src/misc/error_log.rs" \
+    "S9 crates/karat-desk/src/nav/widgets.rs" "S9 scenarios/read/jobs/error_log_fingerprint.yaml" \
+    "S9 scenarios/write/dbdiff.yaml" "S9 e2e/tests/error-log.spec.ts" \
+    "S10 crates/karat-jobs/src/queue.rs" "S10 crates/karat-jobs/src/lua/enqueue.lua" "S10 scripts/difftest.sh" \
+    "S10 scripts/e2e-karat.sh" "S10 crates/karat-difftest/src/jobs_karat.rs" "S10 crates/karat-doc/src/delete.rs" \
+    "S10 crates/karat-desk/src/nav/widgets.rs" "S10 crates/karat-cli/src/main.rs" "S10 docs/difftest.md" \
+    "S10 scenarios/write/delete/non_str_name.yaml" "S10 scenarios/write/dbdiff.yaml" \
+    "S11 crates/karat-jobs/src/cron.rs" "S11 crates/karat-jobs/tests/data/croniter.json" \
+    "S11 scenarios/read/jobs/scheduler_status.yaml" \
+    "S12 crates/karat-db/src/schema/column.rs" "S12 crates/karat-db/tests/data/get_definition.v16.json" \
+    "S13 crates/karat-core/src/pystr.rs" "S13 crates/karat-core/data/unicode_isalpha.bin" \
+    "S13 crates/karat-doc/src/doctype_validate.rs" \
+    "S14 crates/karat-doc/src/collab/follow.rs" "S14 crates/karat-doc/src/comment.rs" \
+    "S14 crates/karat-doc/src/lifecycle.rs" "S14 crates/karat-desk/src/misc/notifications.rs" \
+    "S14 scenarios/write/timeline/assign.yaml" \
+    "S15 crates/karat-desk/src/user_admin/permission_manager.rs" "S15 crates/karat-http/tests/perm_two_appstate.rs" \
+    "S15 oracle/scripts/gen_common_timezones.py"; do
     read -r st p <<<"$case"
     check "tabel nyata: $st diterima untuk $p" test "$(dry_real "$st" "$p")" = "$st"
 done
 for case in \
-    "S1 crates/karat-zxcvbn/src/matching.rs" "S1 scripts/ci.sh" \
-    "S2 crates/karat-difftest/src/runner.rs" "S2 scripts/ci.sh" \
-    "S3 scripts/oracle-sandbox.sh" "S3 scripts/harness.sh" \
-    "S4 Cargo.toml" "S5 crates/karat-core/src/cache.rs" "S6 Cargo.toml" "S7 crates/karat-auth/src/login.rs" \
-    "S8 crates/karat-cli/src/main.rs" "S8 docs/m5/handoff-keputusan.md" "S1 docs/m5/workflows.tsv"; do
+    "S10 crates/karat-difftest/src/runner.rs" "S10 crates/karat-jobs/src/testing.rs" "S10 crates/karat-jobs/src/cron.rs" \
+    "S11 crates/karat-jobs/src/queue.rs" "S9 scripts/difftest.sh" "S9 scripts/ci.sh" "S3b scripts/e2e-karat.sh" \
+    "S9 scenarios/read/jobs/scheduler_status.yaml" "S11 scenarios/read/jobs/error_log_fingerprint.yaml" \
+    "S12 crates/karat-core/src/pystr.rs" "S13 crates/karat-db/src/schema/column.rs" \
+    "S15 crates/karat-desk/src/misc/notifications.rs" "S14 crates/karat-http/tests/perm_two_appstate.rs" \
+    "S14 crates/karat-desk/src/nav/widgets.rs" "S11 crates/karat-doc/src/lifecycle.rs" \
+    "S9 crates/karat-auth/src/login.rs" "S10 crates/karat-core/src/cache.rs" "S14 crates/karat-http/src/registry.rs" \
+    "S13 crates/karat-doc/src/validate.rs" "S11 crates/karat-zxcvbn/src/matching.rs" "S12 scripts/oracle-sandbox.sh" \
+    "S15 scripts/harness.sh" "S9 Cargo.toml" "S10 docs/m5/handoff-keputusan.md" "S11 docs/m5/workflows.tsv" \
+    "S12 docs/m5/decisions.md" "S13 docs/m5/review-g0.md" "S14 oracle/apps/karat_fixtures/karat_fixtures/patches/seed_v5.py" \
+    "S15 e2e/tests/error-log.spec.ts" "S9 zz/acak.txt"; do
     read -r st p <<<"$case"
     check "tabel nyata: $st ditolak untuk $p" rejected_real "di luar kepemilikan $st" "$st" "$p"
 done
-# docs/m5/owners.tsv sendiri hanya milik ORCH (dan G1): salinan sintetis bawaan diubah sementara lalu dipulihkan.
+# docs/m5/owners.tsv sendiri hanya milik ORCH (dan G2): salinan sintetis bawaan diubah sementara lalu dipulihkan.
 echo ubah >>docs/m5/owners.tsv
-check "tabel nyata: S1 ditolak untuk docs/m5/owners.tsv" rejected_real "di luar kepemilikan S1" S1 docs/m5/owners.tsv
+check "tabel nyata: S9 ditolak untuk docs/m5/owners.tsv" rejected_real "di luar kepemilikan S9" S9 docs/m5/owners.tsv
 check "tabel nyata: ORCH diterima untuk docs/m5/owners.tsv" test "$(dry_real ORCH docs/m5/owners.tsv)" = ORCH
 git checkout -q -- docs/m5/owners.tsv
-# File bersama (`*`) berlaku untuk semua tahap gelombang 1.
-for st in S1 S2 S3 S4 S5 S6 S7 S8; do
-    for p in docs/stubs.md docs/deviations.md crates/karat-http/src/lib.rs; do
+# File bersama (`*`) berlaku untuk semua tahap gelombang 2, termasuk baris registrasi controller (plan bagian 9).
+for st in "${wave2[@]}"; do
+    for p in docs/stubs.md docs/deviations.md crates/karat-http/src/lib.rs crates/karat-jobs/src/lib.rs \
+        crates/karat-desk/src/misc/mod.rs crates/karat-doc/src/controller.rs; do
         check "tabel nyata: $st mendapat file bersama $p" test "$(dry_real "$st" "$p")" = "$st"
     done
 done
-# Setiap tahap S1..S8 memiliki handoff-sNN.md sendiri dan tidak memiliki handoff tahap lain.
-for n in 1 2 3 4 5 6 7 8; do
-    other=$((n % 8 + 1))
-    check "tabel nyata: S$n diterima untuk docs/m5/handoff-s0$n.md" test "$(dry_real "S$n" "docs/m5/handoff-s0$n.md")" = "S$n"
-    check "tabel nyata: S$n ditolak untuk docs/m5/handoff-s0$other.md" \
-        rejected_real "di luar kepemilikan S$n" "S$n" "docs/m5/handoff-s0$other.md"
+# Setiap tahap gelombang 2 memiliki handoff sendiri dan tidak memiliki handoff tahap lain (atau gelombang 1).
+handoffs=(s03b s09 s10 s11 s12 s13 s14 s15)
+for i in "${!wave2[@]}"; do
+    st=${wave2[$i]}
+    own=${handoffs[$i]}
+    other=${handoffs[$(((i + 1) % ${#handoffs[@]}))]}
+    check "tabel nyata: $st diterima untuk docs/m5/handoff-$own.md" test "$(dry_real "$st" "docs/m5/handoff-$own.md")" = "$st"
+    check "tabel nyata: $st ditolak untuk docs/m5/handoff-$other.md" \
+        rejected_real "di luar kepemilikan $st" "$st" "docs/m5/handoff-$other.md"
+    check "tabel nyata: $st ditolak untuk docs/m5/handoff-s01.md" \
+        rejected_real "di luar kepemilikan $st" "$st" docs/m5/handoff-s01.md
 done
-# Bentuk tabel: tahap yang ada, tanpa pengecualian `!`, tanpa kurung kurawal, jumlah baris per tahap (sidik gelombang 1).
-check "tabel nyata: tahap = * ORCH S1..S8 G1" test "$(awk -F'\t' '!/^#/ && NF { print $1 }' "$real" | sort -u | tr '\n' ' ')" \
-    = '* G1 ORCH S1 S2 S3 S4 S5 S6 S7 S8 '
+# Bentuk tabel: tahap yang ada, tanpa pengecualian `!`, tanpa kurung kurawal, jumlah baris per tahap (sidik gelombang 2).
+check "tabel nyata: tahap = * G2 ORCH S10..S15 S3b S9" \
+    test "$(awk -F'\t' '!/^#/ && NF { print $1 }' "$real" | LC_ALL=C sort -u | tr '\n' ' ')" \
+    = '* G2 ORCH S10 S11 S12 S13 S14 S15 S3b S9 '
 check "tabel nyata: tanpa pengecualian !" test -z "$(awk -F'\t' '!/^#/ && $2 ~ /^!/' "$real")"
 check "tabel nyata: tanpa kurung kurawal atau ** di pola" test -z "$(awk -F'\t' '!/^#/ && NF && ($2 ~ /[{}]/ || $2 ~ /\*\*/)' "$real")"
 check "tabel nyata: setiap baris data 2-3 kolom" test -z "$(awk -F'\t' '!/^#/ && NF && (NF < 2 || NF > 3)' "$real")"
-check "tabel nyata: jumlah baris S1..S8 = 28 15 24 5 14 12 29 22" test "$(for st in S1 S2 S3 S4 S5 S6 S7 S8; do
-    awk -F'\t' -v s="$st" '$1 == s' "$real" | wc -l; done | tr '\n' ' ')" = '28 15 24 5 14 12 29 22 '
-check "tabel nyata: G1 dan ORCH hanya punya baris *" \
-    test "$(awk -F'\t' '($1 == "G1" || $1 == "ORCH") { print $1 ":" $2 }' "$real" | sort | tr '\n' ' ')" = 'G1:* ORCH:* '
-check "tabel nyata: baris hunk file bersama bercatatan hunk" test -z "$(awk -F'\t' '!/^#/ &&
-    ($2 == "crates/karat-core/src/cache.rs" || $2 == "crates/karat-doc/src/validate.rs" || $2 == "docs/difftest.md" ||
-     $2 == "Makefile" || ($2 == "crates/karat-http/src/registry.rs" && $1 != "S1") ||
-     ($2 == "crates/karat-difftest/src/main.rs" && $1 != "S3")) && $3 !~ /hunk/' "$real")"
+check "tabel nyata: tanpa baris (tahap, pola) ganda" test -z "$(awk -F'\t' '!/^#/ && NF && seen[$1 FS $2]++' "$real")"
+check "tabel nyata: jumlah baris S3b S9..S15 = 8 24 28 19 7 7 25 23, * = 7" test "$(for st in "${wave2[@]}" '*'; do
+    awk -F'\t' -v s="$st" '$1 == s' "$real" | wc -l; done | tr '\n' ' ')" = '8 24 28 19 7 7 25 23 7 '
+check "tabel nyata: G2 dan ORCH hanya punya baris *" \
+    test "$(awk -F'\t' '($1 == "G2" || $1 == "ORCH") { print $1 ":" $2 }' "$real" | sort | tr '\n' ' ')" = 'G2:* ORCH:* '
+check "tabel nyata: baris hunk file bersama bercatatan hunk" test -z "$(awk -F'\t' '!/^#/ && $1 != "*" &&
+    ($2 == "crates/karat-doc/src/lifecycle.rs" || $2 == "docs/difftest.md" || $2 == "scenarios/write/dbdiff.yaml" ||
+     $2 == "docs/deviations.md" || $2 == "docs/stubs.md" || $2 == "crates/karat-desk/src/nav/*" ||
+     $2 == "crates/karat-desk/src/misc/notifications.rs" || $2 == "crates/karat-http/tests/perm_two_appstate.rs" ||
+     $2 == "crates/karat-cli/src/main.rs" || ($2 == "scripts/difftest.sh" && $1 != "S10")) && $3 !~ /^hunk|, hunk/' "$real")"
+# Tanpa konflik pemilik: setiap path yang diklaim dua tahap atau lebih (selain `*`, ORCH, G<n>) punya paling banyak satu
+# baris tanpa catatan hunk (pemilik berkas); pola glob dicoba dengan `*` diganti `zz` (pencocokan seperti commit-own.sh).
+conflicts=$(
+    mapfile -t rows < <(awk -F'\t' '!/^#/ && NF && $1 != "*" && $1 != "ORCH" && $1 !~ /^G[0-9]/ { print $1 "\t" $2 "\t" $3 }' "$real")
+    stv=() patv=() hunkv=()
+    for r in "${rows[@]}"; do
+        IFS=$'\t' read -r a b c <<<"$r"
+        stv+=("$a")
+        patv+=("$b")
+        if [[ ${c:-} =~ ^hunk|,\ hunk ]]; then hunkv+=(1); else hunkv+=(0); fi
+    done
+    for i in "${!patv[@]}"; do
+        cand=${patv[$i]//\*/zz}
+        all=" " plain=" "
+        for j in "${!patv[@]}"; do
+            # shellcheck disable=SC2053  # pola glob disengaja
+            [[ $cand == ${patv[$j]} ]] || continue
+            [[ $all == *" ${stv[$j]} "* ]] || all+="${stv[$j]} "
+            if ((hunkv[j] == 0)) && [[ $plain != *" ${stv[$j]} "* ]]; then plain+="${stv[$j]} "; fi
+        done
+        read -ra a_all <<<"$all"
+        read -ra a_plain <<<"$plain"
+        if ((${#a_all[@]} >= 2 && ${#a_plain[@]} >= 2)); then echo "$cand:$plain"; fi
+    done | sort -u
+)
+check "tabel nyata: tanpa konflik pemilik (path dua tahap tanpa catatan hunk)" test -z "$conflicts"
+[[ -z $conflicts ]] || printf '     konflik: %s\n' "$conflicts"
 for p in "${real_paths[@]}"; do
     rm -f "$p"
 done
-rm -rf zz oracle crates docs/m5/owners-real.tsv
-rm -f docs/stubs.md docs/deviations.md Cargo.toml scripts/oracle-sandbox.sh scripts/harness.sh scripts/ci.sh scripts/difftest.sh
+rm -rf zz oracle crates e2e scenarios docs/m5/owners-real.tsv
+rm -f docs/stubs.md docs/deviations.md docs/difftest.md Cargo.toml scripts/oracle-sandbox.sh scripts/harness.sh \
+    scripts/ci.sh scripts/difftest.sh scripts/e2e-karat.sh
 check "working tree bersih setelah kasus 9" test -z "$(git status --short)"
 
 # 10. Path non-ASCII dan ber-`"` (review G1 A-1): git mengutipnya (core.quotePath) tanpa -z, sehingga pengecualian `!`
