@@ -25,6 +25,8 @@ karat-db = { path = "../karat-db" }
 karat-desk = { path = "../karat-desk" }
 karat-doc = { path = "../karat-doc" }
 karat-http = { path = "../karat-http" }
+# M5 S5: antrean job komposisi (`KARAT_JOBS_BACKEND`, M5-D9 g).
+karat-jobs = { path = "../karat-jobs" }
 karat-meta = { path = "../karat-meta" }
 karat-perm = { path = "../karat-perm" }
 karat-realtime = { path = "../karat-realtime" }

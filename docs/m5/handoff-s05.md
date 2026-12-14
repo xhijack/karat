@@ -9,12 +9,14 @@ Kontrak signature: [interfaces.md](interfaces.md) bagian 1, 2, 3, dan 8.
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| Kerangka handoff; `RequestHead::none()`/`is_none()` (`frappe.request` = None untuk `Ctx` job/CLI) | selesai | (commit ini) |
-| `update_site_config` (`installer.py:update_site_config`/`_update_config_file`) dan varian global | berjalan | |
-| J0: langkah 1-13 `enqueue` di `karat_core::jobs` (dedup, `create_job_id`, `now`, `validate_queue`, `_check_queue_size`, `enqueue_after_commit`) | belum | |
-| Antrean Inline (`KARAT_JOBS_BACKEND=inline`), `karat_jobs::testing::drain`, `Registry::job_queue` | belum | |
-| Kerangka CLI: `karat-cli` lib + bin, `GlobalOpts`, `get_sites`, `SiteRunner`, `karat --version` | belum | |
-| Uji suite M4 terhadap DB pribadi (`karat serve` tidak berubah perilaku) | belum | |
+| Kerangka handoff; `RequestHead::none()`/`is_none()` (`frappe.request` = None untuk `Ctx` job/CLI) | selesai | `a1862e9` |
+| `update_site_config` (`installer.py:update_site_config`/`_update_config_file`) dan varian global `update_common_site_config` | selesai | `7ef6a11` |
+| Baris `owners.tsv` S5 untuk hunk `bridge.rs`, `crates/karat-cli/Cargo.toml`, `Cargo.lock` (commit `-s ORCH` atas permintaan S5, pola S3/S8) | selesai | `6029200` |
+| J0: langkah 1-13 `enqueue` di `karat_core::jobs::run_enqueue` (dedup, `create_job_id`, `now`, `validate_queue`, `_check_queue_size`, `enqueue_after_commit`) dan primitif aditif `JobQueue` | selesai | `76d6d30` |
+| `Registry::job_queue`/`get_job_queue`/`jobs`, `bridge::install` memasang antrean, `push_after_commit`, `job_ctx_for`, `inherit_bridges` | selesai | `8348440` |
+| Antrean Inline (`KARAT_JOBS_BACKEND=inline`), `JobsBackend`, `karat_jobs::install`, `testing::{install, drain}`, `as_job_ctx` | selesai | `8dd88c8` |
+| Kerangka CLI: `karat-cli` lib + bin, `GlobalOpts`, `get_sites`, `get_site`, `SiteRunner`, `CliError`, `composed_registry`, `install_background`; `karat --version`/`--help` | selesai | (commit ini) |
+| Uji suite M4 terhadap DB pribadi (`karat serve` tidak berubah perilaku) | berjalan | |
 | Pembersihan | belum | |
 
 ## 1. Antarmuka nyata

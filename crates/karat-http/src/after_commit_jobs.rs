@@ -62,6 +62,15 @@ pub fn inherit_bridges(from: &Ctx, to: &mut Ctx) {
     copy_ext::<Arc<ServerPaths>>(from, to);
 }
 
+/// Pasang jembatan pipeline ke `Ctx` latar yang dibangun di luar siklus request (`karat_cli::SiteRunner`, worker
+/// S10): `ServerPaths`, [`crate::bridge::install`], dan `api::Dispatcher::install`, sama dengan `pipeline.rs` dan
+/// `after_commit::run_ready_in`.
+pub fn install_background(state: &crate::AppState, ctx: &mut Ctx) {
+    ctx.ext.insert(state.paths.clone());
+    crate::bridge::install(&state.registry, ctx);
+    crate::api::Dispatcher::install(state, ctx);
+}
+
 /// `Ctx` job untuk `env` (port bagian awal `execute_job`): site, jam, dan System Settings dari `parent`; user =
 /// peng-enqueue (`frappe.set_user(user)`), `user_type` disalin dari `parent` bila user sama (selain itu `None`, dibaca
 /// pelaksana dari DB); jembatan diwarisi ([`inherit_bridges`]); lalu [`as_job_ctx`].
@@ -218,9 +227,7 @@ mod tests {
         reg.job_queue(Arc::new(Rec::default()));
         let state = AppState::new(AppConfig::default(), reg).unwrap();
         let mut parent = ctx("Administrator");
-        parent.ext.insert(state.paths.clone());
-        crate::bridge::install(&state.registry, &mut parent);
-        crate::api::Dispatcher::install(&state, &mut parent);
+        install_background(&state, &mut parent);
         let job = job_ctx_for(&parent, &env("Administrator"));
         // Satu tambahan di Ctx job: JobInfo.
         assert_eq!(
