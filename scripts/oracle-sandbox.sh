@@ -27,7 +27,8 @@
 #   restore    `bench --site oracle.localhost --force restore <berkas>` (berkas di bawah `<kerja>/sites`), memakai
 #              root MariaDB; `bench restore` membuat user `<db>`@'%' dan @'10.0.2.1' yang dihapus `down --drop`.
 #   smoke      uji asap sesudah `serve` + `worker` + `socketio`: satu job `frappe.ping` di antrean short selesai
-#              (registri `rq:finished:short` bertambah) dan satu handshake engine.io polling socket.io (`0{"sid"…`).
+#              (registri `rq:finished:<bench_id>:short` bertambah) dan satu handshake engine.io polling socket.io
+#              (`0{"sid"…`).
 #   heartbeat  `touch` berkas kendali; wajib setiap <= 5 menit selama OE dipakai.
 #   down       tulis `stop` ke berkas kendali (bukan `docker stop`/`rm`, M5-D8), tunggu container keluar, lepas slot.
 #              `--drop`: juga DROP DATABASE, DROP USER '<db>'@'%' dan '<db>'@'10.0.2.1', hapus direktori kerja.
@@ -333,6 +334,30 @@ cmd_worker() {
   fail "worker $NAME-worker tidak terdaftar di rq:workers dalam 60 detik (log $WORK/sites/$SITE/logs/oe-worker.log)"
 }
 
+# write_bind127 BERKAS: pembungkus `node -r` untuk socket.io OE. Upstream `realtime/index.js` memanggil
+# `server.listen(uds || port, cb)` tanpa host (mengikat semua antarmuka); di OE setiap listen ber-port diikat ke
+# 127.0.0.1 (host yang diberikan pemanggil diganti, bentuk objek `{port}` diberi host). Diuji `--self-test`.
+write_bind127() {
+  cat >"$1" <<'JS'
+// Pembungkus OE (docs/m5/plan.md M5-D18): realtime/index.js memanggil server.listen(port) tanpa host, sehingga
+// mengikat semua antarmuka. Di OE setiap listen ber-port diikat ke 127.0.0.1.
+const net = require("net");
+const listen = net.Server.prototype.listen;
+const isPort = (p) => typeof p === "number" || (typeof p === "string" && /^[0-9]+$/.test(p));
+net.Server.prototype.listen = function (...args) {
+  const p = args[0];
+  if (isPort(p)) {
+    if (typeof args[1] === "string") args[1] = "127.0.0.1";
+    else args.splice(1, 0, "127.0.0.1");
+  } else if (p && typeof p === "object" && p.path === undefined && p.port !== undefined) {
+    args[0] = { ...p, host: "127.0.0.1" };
+  }
+  return listen.apply(this, args);
+};
+JS
+  chmod a+r "$1"
+}
+
 cmd_socketio() {
   require_oe
   local sport
@@ -340,20 +365,7 @@ cmd_socketio() {
   [ -n "$sport" ] || die "SANDBOX_SOCKETIO_PORT tidak diberikan saat serve (socketio_port tidak dikonfigurasi)"
   [ -z "$(docker ps -q --filter "name=^$NAME-socketio\$")" ] || die "socketio $NAME-socketio sudah berjalan"
   port_in_use "$sport" && die "port bentrok: 127.0.0.1:$sport (SANDBOX_SOCKETIO_PORT) sudah dipakai"
-  cat >"$CTL/bind127.js" <<'JS'
-// Pembungkus OE (docs/m5/plan.md M5-D18): realtime/index.js memanggil server.listen(port) tanpa host, sehingga
-// mengikat semua antarmuka. Di OE setiap listen ber-port diikat ke 127.0.0.1.
-const net = require("net");
-const listen = net.Server.prototype.listen;
-net.Server.prototype.listen = function (...args) {
-  const p = args[0];
-  if (typeof p === "number" || (typeof p === "string" && /^[0-9]+$/.test(p))) {
-    args.splice(1, 0, "127.0.0.1");
-  }
-  return listen.apply(this, args);
-};
-JS
-  chmod a+r "$CTL/bind127.js"
+  write_bind127 "$CTL/bind127.js"
   docker run -d --rm --name "$NAME-socketio" --network host -v "$WORK/sites:$BENCH/sites" \
     -v "$CTL:/oe-ctl:ro" --entrypoint bash "$IMAGE" -c "
       cd $BENCH
@@ -399,6 +411,16 @@ cmd_restore() {
   _mariadb_root -e "ALTER DATABASE \`$DB\` COMMENT 'restore';" || true
 }
 
+# rq_finished_short CONTAINER: jumlah job selesai antrean short di Redis OE. Nama antrean RQ upstream ber-namespace
+# bench: `<bench_id>:short` (frappe/utils/background_jobs.py: get_queue -> generate_qname; bench_id dari
+# frappe/__init__.py: get_bench_id = conf `bench_id` atau path bench), jadi registri selesai RQ
+# `rq:finished:<bench_id>:short`, bukan `rq:finished:short`. Redis OE pribadi, jadi KEYS di Lua aman.
+rq_finished_short() {
+  docker exec "$1" redis-cli -p "$RPORT" EVAL \
+    "local n = 0 for _, k in ipairs(redis.call('KEYS', ARGV[1])) do n = n + redis.call('ZCARD', k) end return n" \
+    0 'rq:finished:*:short'
+}
+
 cmd_smoke() {
   require_oe
   local sport before after i hs
@@ -406,17 +428,18 @@ cmd_smoke() {
   [ -n "$(docker ps -q --filter "name=^$NAME-worker\$")" ] || die "worker belum berjalan (oracle-sandbox.sh worker)"
   [ -n "$sport" ] && [ -n "$(docker ps -q --filter "name=^$NAME-socketio\$")" ] ||
     die "socketio belum berjalan (oracle-sandbox.sh socketio)"
-  before="$(docker exec "$NAME-redis" redis-cli -p "$RPORT" ZCARD rq:finished:short)"
+  before="$(rq_finished_short "$NAME-redis")"
   docker exec -w "$BENCH" "$NAME" bench --site "$SITE" execute frappe.enqueue \
     --kwargs '{"method": "frappe.ping", "queue": "short"}' >/dev/null
   after="$before"
   for i in $(seq 1 60); do
-    after="$(docker exec "$NAME-redis" redis-cli -p "$RPORT" ZCARD rq:finished:short)"
+    after="$(rq_finished_short "$NAME-redis")"
     [ "$after" -gt "$before" ] 2>/dev/null && break
     sleep 1
   done
-  [ "$after" -gt "$before" ] 2>/dev/null || fail "job frappe.ping tidak selesai dalam 60 detik (rq:finished:short $before -> $after)"
-  echo "job: frappe.ping selesai (rq:finished:short $before -> $after)" >&2
+  [ "$after" -gt "$before" ] 2>/dev/null ||
+    fail "job frappe.ping tidak selesai dalam 60 detik (rq:finished:*:short $before -> $after)"
+  echo "job: frappe.ping selesai (rq:finished:*:short $before -> $after)" >&2
   hs="$(curl -fsS -m 5 -H "Host: $SITE" -H "Origin: http://$SITE" \
     "http://127.0.0.1:$sport/socket.io/?EIO=4&transport=polling" 2>&1)" || fail "handshake socket.io gagal: $hs"
   case "$hs" in
@@ -565,6 +588,11 @@ s.listen(1); open(sys.argv[2], "w").close(); time.sleep(20)' "${ST_HTTP:-19702}"
     printf run >"$CTL/alive"
     HB_MAX=900
     start_redis "$PREFIX-2-redis"
+    # Hitungan smoke: hanya registri antrean short ber-namespace bench (generate_qname) yang dihitung.
+    docker exec "$PREFIX-2-redis" sh -c "redis-cli -p $RPORT ZADD rq:finished:home-frappe-frappe-bench:short 1 a 2 b \
+      && redis-cli -p $RPORT ZADD rq:finished:short 1 c 2 d 3 e && redis-cli -p $RPORT ZADD rq:finished:b:default 1 f" \
+      >/dev/null
+    check "rq_finished_short hanya <bench_id>:short" [ "$(rq_finished_short "$PREFIX-2-redis")" = 2 ]
     echo stop >"$CTL/alive"
     gone=0
     for _ in $(seq 1 15); do
@@ -581,6 +609,28 @@ s.listen(1); open(sys.argv[2], "w").close(); time.sleep(5)' "$RPORT" "$d/l2" &
     check "bind 0.0.0.0 ditolak (ss)" not sandbox_bind_ok "$RPORT"
     kill "$lp" 2>/dev/null || true
     wait "$lp" 2>/dev/null || true
+  fi
+  # Pembungkus socket.io: bentuk listen upstream (`listen(port, cb)`, port dari JSON = angka) dan variannya diikat ke
+  # 127.0.0.1 (node host; image oracle tidak dipakai self-test).
+  local node_bin
+  node_bin="$(command -v node || ls -1d "$HOME"/.nvm/versions/node/*/bin/node 2>/dev/null | tail -n 1 || true)"
+  if [ -z "$node_bin" ]; then
+    echo "  LEWATI uji bind127.js: node tidak ada" >&2
+    st_fail=$((st_fail + 1))
+  else
+    write_bind127 "$d/bind127.js"
+    out="$(timeout 20 "$node_bin" -r "$d/bind127.js" -e '
+const http = require("http");
+const forms = [(s, cb) => s.listen(0, cb), (s, cb) => s.listen("0", cb), (s, cb) => s.listen(0, "0.0.0.0", cb),
+  (s, cb) => s.listen({ port: 0 }, cb)];
+const out = [];
+const next = (i) => {
+  if (i === forms.length) return console.log(out.join(" "));
+  const s = http.createServer();
+  forms[i](s, () => { out.push(s.address().address); s.close(() => next(i + 1)); });
+};
+next(0);' 2>&1)" || true
+    check "bind127.js mengikat 127.0.0.1 ($out)" [ "$out" = "127.0.0.1 127.0.0.1 127.0.0.1 127.0.0.1" ]
   fi
   rm -rf "$d"
   echo "oracle-sandbox --self-test: $st_pass lulus, $st_fail gagal"
