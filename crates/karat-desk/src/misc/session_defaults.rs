@@ -112,6 +112,9 @@ mod tests {
     /// Ekor S-MISC-01 (S14) terhadap DB Karat pribadi: baris `Session Default` tanpa `ref_doctype` (hanya lewat
     /// tulis DB langsung, Link `reqd`) dijawab seperti oracle, bukan D-4. Transaksi uji di-rollback.
     ///
+    /// Snapshot v5 (G1 M5) punya satu baris `kt5-session-default-1` (`KT Simple`, `idx` 1), jadi baris uji memakai
+    /// `idx` 2 supaya urutan `ORDER BY idx` tetap; default `KT Simple` = DefaultValue global v3 `kt-simple-seed-2`.
+    ///
     /// ```text
     /// KARAT_TEST_SITES=$PWD/var/sites-<db> cargo test -p karat-desk --lib misc::session_defaults
     /// ```
@@ -138,7 +141,7 @@ mod tests {
             &mut ctx.db,
             "INSERT INTO `tabSession Default` (`name`, `creation`, `modified`, `modified_by`, `owner`, \
              `docstatus`, `idx`, `ref_doctype`, `parent`, `parentfield`, `parenttype`) VALUES \
-             ('s14-sd-1', NOW(6), NOW(6), 'Administrator', 'Administrator', 0, 1, NULL, \
+             ('s14-sd-1', NOW(6), NOW(6), 'Administrator', 'Administrator', 0, 2, NULL, \
              'Session Default Settings', 'session_defaults', 'Session Default Settings')",
             &[],
         )
@@ -150,7 +153,9 @@ mod tests {
         assert_eq!(
             out,
             Some(json!(
-                "[{\"fieldname\": \"\", \"fieldtype\": \"Link\", \"options\": null, \"label\": \"Default None\", \"default\": null}]"
+                "[{\"fieldname\": \"kt_simple\", \"fieldtype\": \"Link\", \"options\": \"KT Simple\", \"label\": \
+                 \"Default KT Simple\", \"default\": \"kt-simple-seed-2\"}, {\"fieldname\": \"\", \"fieldtype\": \
+                 \"Link\", \"options\": null, \"label\": \"Default None\", \"default\": null}]"
             ))
         );
         ctx.db.rollback_and_chain().await.unwrap();

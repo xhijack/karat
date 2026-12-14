@@ -183,8 +183,16 @@ async fn session_defaults_dengan_baris() {
         eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
         return;
     };
-    let empty = call(&mut ctx, session_defaults::METHOD, json!({})).await;
-    assert_eq!(empty, json!("[]"));
+    // Snapshot v5 (G1 M5): satu baris `kt5-session-default-1` (`KT Simple`, `idx` 1); default Administrator =
+    // DefaultValue global v3 `kt_simple` = `kt-simple-seed-2` (tanpa default user Administrator). Baris uji memakai
+    // `idx` 2 dan 3 supaya urutan `ORDER BY idx` tetap.
+    let v5 = call(&mut ctx, session_defaults::METHOD, json!({})).await;
+    assert_eq!(
+        v5,
+        json!(
+            "[{\"fieldname\": \"kt_simple\", \"fieldtype\": \"Link\", \"options\": \"KT Simple\", \"label\": \"Default KT Simple\", \"default\": \"kt-simple-seed-2\"}]"
+        )
+    );
 
     let child = "INSERT INTO `tabSession Default` (`name`, `creation`, `modified`, `modified_by`, `owner`, \
                  `docstatus`, `idx`, `ref_doctype`, `parent`, `parentfield`, `parenttype`) VALUES (?, NOW(6), NOW(6), \
@@ -195,7 +203,7 @@ async fn session_defaults_dengan_baris() {
         child,
         &[
             Value::from("misc-sd-2"),
-            Value::Int(2),
+            Value::Int(3),
             Value::from("Cost Center"),
         ],
     )
@@ -205,7 +213,7 @@ async fn session_defaults_dengan_baris() {
         child,
         &[
             Value::from("misc-sd-1"),
-            Value::Int(1),
+            Value::Int(2),
             Value::from("Company"),
         ],
     )
@@ -223,12 +231,13 @@ async fn session_defaults_dengan_baris() {
     assert_eq!(
         out,
         json!(
-            "[{\"fieldname\": \"company\", \"fieldtype\": \"Link\", \"options\": \"Company\", \"label\": \"Default Company\", \"default\": \"Acme\"}, \
+            "[{\"fieldname\": \"kt_simple\", \"fieldtype\": \"Link\", \"options\": \"KT Simple\", \"label\": \"Default KT Simple\", \"default\": \"kt-simple-seed-2\"}, \
+             {\"fieldname\": \"company\", \"fieldtype\": \"Link\", \"options\": \"Company\", \"label\": \"Default Company\", \"default\": \"Acme\"}, \
              {\"fieldname\": \"cost_center\", \"fieldtype\": \"Link\", \"options\": \"Cost Center\", \"label\": \"Default Cost Center\", \"default\": null}]"
         )
     );
     let parsed: Vec<Map<String, Json>> = serde_json::from_str(out.as_str().unwrap()).unwrap();
-    assert_eq!(parsed.len(), 2);
+    assert_eq!(parsed.len(), 3);
     ctx.db.rollback_and_chain().await.unwrap();
 }
 

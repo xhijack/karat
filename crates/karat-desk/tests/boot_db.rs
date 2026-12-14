@@ -266,14 +266,16 @@ async fn boot_administrator_seperti_oracle() {
         assert!(strs(&user[key]).contains(&"KT Simple"), "{key}");
     }
     // Fixture v3 (M3-D16): KT Validate dan KT Ref Doc juga submittable; fixture v4 (G1) menambah KT Attach, KT Sub
-    // Hash, dan KT Sub NoSubmit (boot oracle v4 Administrator). `load_user` memakai `list(set(...))`, jadi urutan
-    // oracle mengikuti hash set Python per proses; yang dibandingkan isinya.
+    // Hash, dan KT Sub NoSubmit (boot oracle v4 Administrator); fixture v5 (G1 M5) menambah KT Queued Submit
+    // (submittable, `queue_in_background`). `load_user` memakai `list(set(...))`, jadi urutan oracle mengikuti hash
+    // set Python per proses; yang dibandingkan isinya.
     let mut can_submit = strs(&user["can_submit"]);
     can_submit.sort_unstable();
     assert_eq!(
         can_submit,
         vec![
             "KT Attach",
+            "KT Queued Submit",
             "KT Ref Doc",
             "KT Sub Hash",
             "KT Sub NoSubmit",

@@ -196,7 +196,11 @@ stage_rust() {
   # docs/stubs.md yang kolom "Dihapus di"-nya memuat milestone <= gerbang. Bawaannya sama dengan MILESTONE.
   export KARAT_STUB_GATE="${KARAT_STUB_GATE:-$MILESTONE}"
   echo "gerbang registri stub: KARAT_STUB_GATE=$KARAT_STUB_GATE${KARAT_STUB_REPORT:+ (KARAT_STUB_REPORT=1: aturan 7-9 laporan)}"
-  cargo test --workspace
+  # G1 M5: uji Rust tidak membawa token jendela oracle. `ci.sh full` berjalan di dalam jendela (KARAT_ORACLE_WINDOW
+  # diekspor oracle_window_begin), padahal uji pagar oracle hidup (mis. dbdiff_db.rs
+  # `reset_schema_aware_rebuild_and_mutation`: `reset_db` ke DB bukan `karat_*` wajib TIDAK-DIJALANKAN) mengandaikan
+  # proses di luar jendela; uji DB hanya memakai karat_citest, jadi wewenang jendela tidak diperlukan di sini.
+  env -u KARAT_ORACLE_WINDOW cargo test --workspace
   # Validasi skema skenario saja; perbandingan dengan server ada di tahap difftest.
   cargo run -q -p karat-difftest -- --check scenarios
   # Skenario matriks scenarios/read/filter/ wajib sama dengan hasil generator (docs/m2/plan.md S10).
