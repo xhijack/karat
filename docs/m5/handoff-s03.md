@@ -25,7 +25,8 @@ mode laporan `@M5` di `run-tagged.sh` (M5-D3), helper E2E, `scripts/report/ci-st
 | Pengukuran `jobs_wait_seconds`/`prepare:e2e-karat` | sebagian: DB pribadi dan oracle hidup (baca/e2e- hash); OE tertahan swap (bagian 4) | `e689f1a` |
 | Pembersihan (DB, user DB, `var/sites-karat_m5s03`, Redis prefix, worktree, biner scratch) | selesai, lihat "Lingkungan" | `f998b2c` |
 | Penutupan (1): pagar cakupan oracle hidup `write/`, `desk/`, `auth/` tanpa token jendela di runner (`main.rs:live_scope_fence`, `--fence-check`) dan `scripts/difftest.sh`; uji unit + `tests/live_fence.rs` (oracle tiruan); baris owners.tsv lewat ORCH `ab9feb8` | selesai | `6db279f` |
-| Penutupan (2): toleransi angka per langkah `tolerance: { headers.retry-after: 5 }` (M5-D18 h; `scenario.rs:Step::tolerance`, `validate_tolerance`, `runner.rs:align_within_tolerance`); uji unit dan uji runner server tiruan; `docs/difftest.md` "Format skenario"; cara pakai untuk S8 di bagian "Penutupan 14 Des" butir 2 | selesai | (commit ini) |
+| Penutupan (2): toleransi angka per langkah `tolerance: { headers.retry-after: 5 }` (M5-D18 h; `scenario.rs:Step::tolerance`, `validate_tolerance`, `runner.rs:align_within_tolerance`); uji unit dan uji runner server tiruan; `docs/difftest.md` "Format skenario"; cara pakai untuk S8 di bagian "Penutupan 14 Des" butir 2 | selesai | `85a25e3` |
+| Penutupan (3): penjaga counter Playwright `e2e/tests/global-setup.ts` diselaraskan dengan M5-D21 (rumus seed `guard.rs:read_seed_digests` dengan kolom meta, `ROW_PROBES` lengkap, sidik skema `tabKT*`); baris owners.tsv lewat ORCH `ab9feb8`; tsc strict lulus, run singkat terhadap oracle hidup 32/32 ringkasan seed sama dengan `karat-difftest counters` | selesai | (commit ini) |
 
 ## Penutupan 14 Des (K-M5-8, K-M5-14)
 
@@ -72,6 +73,22 @@ memperluas tahap.
 
    Lima detik cukup untuk jeda antar-request satu langkah; komentar skenario "normalisasi bertoleransi milik S3" bisa
    diganti rujukan field ini (docs/difftest.md "Format skenario", paragraf "Toleransi angka").
+3. **Penjaga counter Playwright** (M5-D21, laporan S2 isu terbuka). `e2e/tests/global-setup.ts` (pemilik S3 sejak
+   `ab9feb8`): ringkasan seed kini memakai rumus `guard.rs:read_seed_digests` (`name`, `modified`, lalu
+   `IFNULL(<kolom>, '')` untuk `_liked_by`, `_comments`, `_user_tags`, `_assign` yang ada di tabel, urutan
+   `SEED_META_COLUMNS`; tabel hilang `tabel tidak ada`), baris jejak = `guard.rs:ROW_PROBES` (Dashboard Settings,
+   Notification Settings `user_nosettings`, `last_synced_on` Dashboard Chart, User Permission, dan M5-D21: Custom Field,
+   Property Setter, User, Role, Has Role, Custom DocPerm), ditambah sidik skema `tabKT*` (kolom dan index dari
+   information_schema, crc; nilainya bukan sidik FNV Rust, cukup untuk sebelum/sesudah). Nilai informatif M5-D21 tidak
+   direkam (Playwright menggagalkan setiap perubahan). Bukti 14 Des 09.40 WIB:
+   - tsc strict (`typescript@5.9.3` dan `@types/node@22` dipasang di scratch, bukan di repo; `tsc --noEmit -p
+     e2e/tsconfig.json --typeRoots <scratch>/node_modules/@types`) kode 0 untuk 17 berkas `e2e/tests/`, termasuk
+     global-setup.ts; `npx playwright test --list` 19 test di 16 berkas; uji murni lewat `node` (type stripping):
+     `seedCrcColumns`, `diffCounters`, `guardEnabled`, 32 tabel/350 dokumen seed.
+   - Run singkat terhadap oracle hidup di bawah `res-lock.sh run playwright` dan `oracle_lock_shared` (baca saja,
+     `node` mengimpor `globalSetup` lalu teardown): 59 nilai direkam, "tidak ada counter yang bergeser", 4,1 detik.
+     Pada saat yang sama `karat-difftest counters` (Rust): 32 dari 32 ringkasan seed identik dengan nilai TS, 10 baris
+     jejak identik, `tabSeries` `''` 12, `KT-` 2, `KT-SER-2026-` 3, `KTS-` 7 (counter M5-D21 tidak bergeser).
 
 ## 1. Antarmuka nyata
 
