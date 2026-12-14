@@ -11,8 +11,8 @@ seed/counter, `scripts/oracle-sandbox.sh` (OE), dan `scripts/roundtrip.sh`. Port
 | --- | --- | --- |
 | Pagar oracle hidup M5-D18 h butir 1: `restore_oracle`, `reset_oracle_files`, `flush_oracle_cache` `return 1` (`TIDAK-DIJALANKAN`) di luar jendela (`scripts/harness.sh: require_oracle_window`); `fsrestore::{LiveOracleTarget, live_oracle_guard, guard_live_oracle}`; `reset_files` sisi `karat-oracle` dan `dbdiff::reset_db` DB oracle hidup ditolak tanpa token jendela | selesai | `a17cbc3` |
 | Penanda kotor M5-D5 k: `oracle_window_begin` menulis `<kunci>.dirty`; `oracle_dirty_clear` (hanya di jendela) menghapusnya; `oracle_lock_shared` dan `guard::acquire_shared` gagal selama penanda ada; `oracle_window_end` memperingatkan tanpa menghapus. Uji `tests/fsrestore_lock.rs` (5) dan `guard::tests::kunci_bersama_dan_jendela` | selesai | `a17cbc3` |
-| `SchemaDump::load` (TABLES, COLUMNS, STATISTICS, objek non-tabel; nama DB dinormalisasi), `SchemaDump::diff -> Vec<SchemaDelta>`, sidik per tabel FNV-1a 64-bit, `combined_fingerprint(prefix)`, `non_transactional()`. **S3 boleh menyambung `SchemaDiffer` ke `schema::SchemaDump::diff`** | selesai | (commit ini) |
-| `scripts/oracle-sandbox.sh` v0 (`serve` gunicorn 127.0.0.1, `heartbeat`, `down`, regex DB, `port_in_use`) | belum | |
+| `SchemaDump::load` (TABLES, COLUMNS, STATISTICS, objek non-tabel; nama DB dinormalisasi), `SchemaDump::diff -> Vec<SchemaDelta>`, sidik per tabel FNV-1a 64-bit, `combined_fingerprint(prefix)`, `non_transactional()`. **S3 boleh menyambung `SchemaDiffer` ke `schema::SchemaDump::diff`** | selesai | `334411a`, `7a25c65` |
+| `scripts/oracle-sandbox.sh` v0: `serve` (Redis + gunicorn 127.0.0.1 atas `application_with_statics`, site `oracle.localhost`, DB `karat_m5sNN_oe` dipakai ulang bila komentar `snapshot:<sha>`, user DB bukan root, slot `oe` `res-lock.sh hold`), `heartbeat`, `down [--drop]`, `exec`, `status`; regex DB, tabel port M5-D6, `port_in_use`, container tahap ganda ditolak, penjaga detak, cek bind `ss`. `--self-test` 37/0 (tanpa image oracle dan tanpa slot). `serve` penuh belum dijalankan: slot OE ditolak `res-lock.sh` (swap terpakai ±8,19/8,19 GiB, ambang < 6 GiB) | sebagian | (commit ini) |
 | Reset sadar-skema `plan_reset` + eksekutor, subperintah `reset-db`, `schema` | belum | |
 | dbdiff skema, W4 MyISAM (mode laporan) | belum | |
 | O1 `restore_oracle`/`restore_karat_db` lewat `reset-db`, `fixtures/pristine-v4.sums` | belum | |
@@ -29,6 +29,7 @@ seed/counter, `scripts/oracle-sandbox.sh` (OE), dan `scripts/roundtrip.sh`. Port
 | `oracle_dirty_path()`, `dirty_path_of(lock: &Path)` | `crates/karat-difftest/src/fsrestore.rs` | `<kunci>.dirty` |
 | `GuardError::Dirty(String)` | `crates/karat-difftest/src/guard.rs` | `acquire_shared` sesudah kunci bersama didapat |
 | `SchemaDump { tables: BTreeMap<String, TableSchema>, objects: BTreeSet<String> }`, `SchemaDump::load(conn: &mut MySqlConnection, db: &str) -> Result<SchemaDump, DbError>`, `diff(&self, other) -> Vec<SchemaDelta>` (A = `self`), `fingerprints() -> BTreeMap<String, String>`, `combined_fingerprint(prefix) -> Option<String>`, `lines()`, `non_transactional() -> BTreeSet<String>`; `TableSchema { table_type, engine, row_format, collation, create_options, comment, columns, indexes }` + `fingerprint()` (tanpa nama tabel), `non_transactional()`; `enum SchemaDelta { TableOnly, TableAttr, ColumnOnly, ColumnDef, ColumnOrder, IndexOnly, IndexDef, ObjectOnly }` + `Display` + `table()`; `enum Side { A, B }` | `crates/karat-difftest/src/schema.rs` | beda dari teks indikatif interfaces.md bagian 9 (`read(db) -> Result<_, HarnessError>`, `diff -> SchemaDelta`): bentuk plan bagian 3.2 S2 dipakai (`load(conn, db)`, `diff -> Vec<SchemaDelta>`, galat `DbError` yang sudah ada) |
+| `scripts/oracle-sandbox.sh serve` mencetak `export DIFFTEST_ORACLE_KIND=oe`, `DIFFTEST_ORACLE_URL=http://127.0.0.1:<SANDBOX_HTTP_PORT>` (Host `oracle.localhost`), `DIFFTEST_ORACLE_DB=mysql://root:…@127.0.0.1:3320/<SANDBOX_DB>` (bentuk URL sama dengan `scripts/difftest.sh`), `DIFFTEST_ORACLE_REDIS=127.0.0.1:<SANDBOX_REDIS_PORT>` (satu Redis untuk cache, antrean, socketio), `DIFFTEST_ORACLE_FILES=<kerja>/sites/oracle.localhost` | `scripts/oracle-sandbox.sh` | konsumen: runner S3 (M5-D18 h butir 2), S1/S8 dan gelombang 2 untuk jalur tulis berisiko. Env wajib `SANDBOX_STAGE` (mis. `s02`), `SANDBOX_DB`, `SANDBOX_HTTP_PORT`, `SANDBOX_REDIS_PORT`; direktori kerja bawaan `target/oe/<tahap>` |
 | `require_oracle_window WHAT`, `oracle_is_dirty`, `oracle_dirty_desc`, `oracle_dirty_clear` | `scripts/harness.sh` | **S3**: `scripts/ci.sh: finalize_oracle` wajib memanggil `oracle_dirty_clear` bila semua langkah akhirnya lulus (sebelum `oracle_window_end`); tanpa itu setiap `ci.sh full` meninggalkan oracle "kotor" dan semua pemakai kunci bersama ditolak sampai jendela berikutnya |
 
 ## 2. Cara uji
@@ -38,6 +39,12 @@ seed/counter, `scripts/oracle-sandbox.sh` (OE), dan `scripts/roundtrip.sh`. Port
 - `cargo test -p karat-difftest --lib fsrestore guard::tests::kunci_bersama_dan_jendela schema`.
 - `KARAT_TEST_SITES=$PWD/var/sites-karat_m5s02 cargo test -p karat-difftest --test dbdiff_db` (DB sementara
   `<db>_s2sa`/`_s2sb`/`_s4t`/`_s4p`, dihapus sesudahnya).
+
+- `scripts/oracle-sandbox.sh --self-test` (Redis sementara `karat-m5-st<pid>-oe-*-redis` di 127.0.0.1:19802, port
+  uji `ST_HTTP`/`ST_REDIS` bawaan 19702/19802; direktori uji `target/oe-selftest.*` dihapus sendiri).
+- OE: `export SANDBOX_STAGE=s02 SANDBOX_DB=karat_m5s02_oe SANDBOX_HTTP_PORT=19702 SANDBOX_REDIS_PORT=19802;
+  eval "$(scripts/oracle-sandbox.sh serve)"`, `scripts/oracle-sandbox.sh heartbeat` setiap <= 5 menit,
+  `scripts/oracle-sandbox.sh down [--drop]`.
 
 ## 3. Skenario
 
