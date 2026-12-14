@@ -538,9 +538,9 @@ check "tabel nyata: tanpa pengecualian !" test -z "$(awk -F'\t' '!/^#/ && $2 ~ /
 check "tabel nyata: tanpa kurung kurawal atau ** di pola" test -z "$(awk -F'\t' '!/^#/ && NF && ($2 ~ /[{}]/ || $2 ~ /\*\*/)' "$real")"
 check "tabel nyata: setiap baris data 2-3 kolom" test -z "$(awk -F'\t' '!/^#/ && NF && (NF < 2 || NF > 3)' "$real")"
 check "tabel nyata: tanpa baris (tahap, pola) ganda" test -z "$(awk -F'\t' '!/^#/ && NF && seen[$1 FS $2]++' "$real")"
-check "tabel nyata: jumlah baris S3b S9..S15 = 8 24 28 19 7 7 25 23, * = 7, G1-fix = 21, G1-fix-b = 30" \
+check "tabel nyata: jumlah baris S3b S9..S15 = 8 24 33 19 7 7 25 23, * = 7, G1-fix = 21, G1-fix-b = 30" \
     test "$(for st in "${wave2[@]}" '*' G1-fix G1-fix-b; do
-    awk -F'\t' -v s="$st" '$1 == s' "$real" | wc -l; done | tr '\n' ' ')" = '8 24 28 19 7 7 25 23 7 21 30 '
+    awk -F'\t' -v s="$st" '$1 == s' "$real" | wc -l; done | tr '\n' ' ')" = '8 24 33 19 7 7 25 23 7 21 30 '
 check "tabel nyata: G2 dan ORCH hanya punya baris *" \
     test "$(awk -F'\t' '($1 == "G2" || $1 == "ORCH") { print $1 ":" $2 }' "$real" | sort | tr '\n' ' ')" = 'G2:* ORCH:* '
 check "tabel nyata: baris hunk file bersama bercatatan hunk" test -z "$(awk -F'\t' '!/^#/ && $1 != "*" &&
