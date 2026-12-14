@@ -24,7 +24,8 @@ Kontrak signature: [interfaces.md](interfaces.md) bagian 6.
 | Karakter yang belum ada di Unicode 16.0.0 Python (std Rust: 18.0.0, 220 code point baru berhuruf besar/kecil) diperlakukan tanpa kasus seperti CPython; vektor emas 164; `--check` generator diperbaiki | selesai | `addb6c3` |
 | Uji unit `password_policy.rs` (feedback Frappe, kebijakan mati, `handle_password_test_fail`); isi handoff bagian 1-3, Registri, Notice, Upstream map | selesai | `ab652f2` |
 | `docs/deps.md` kolom "Dipakai di" karat-zxcvbn (uji `deps_registry`); baris owners.tsv lewat ORCH `2d7b085` | selesai | `9ca0e0f` |
-| `e2e/tests/desk-password.spec.ts` (`@M5`, kedua target) | ditulis, belum dijalankan (lihat Lingkungan) | |
+| `e2e/tests/desk-password.spec.ts` (`@M5`, kedua target) | ditulis, belum dijalankan (lihat Lingkungan) | `4416d38` |
+| Spec diperketat (lanjutan ke-2): `afterEach` logout (K-G1-6, K-G2-2; sebelumnya sesi Administrator tertinggal di `tabSessions` oracle hidup), respons dicocokkan dengan `new_password` lengkap (bukan panggilan debounce atas nilai parsial), dialog realtime job agen lain ditutup sebelum mengetik, cek dialog dibatasi ke galat method ini; `--list` lulus | selesai, belum dijalankan | (commit ini) |
 | Pembersihan: Karat 19306 dimatikan, `DROP DATABASE karat_m5s06`, `DROP USER 'karat_m5s06'@'%'` (dan `@'10.0.2.1'`, tidak ada), `var/sites-karat_m5s06` dihapus, `flush_karat_redis karat_m5s06` (12 kunci); tanpa OE, tanpa slot res-lock tertahan, tanpa dokumen e2e-/research-m5- di oracle. `rm -rf` scratch ditolak izin (lihat Lingkungan) | selesai | (commit ini) |
 
 ## 1. Antarmuka nyata

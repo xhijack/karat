@@ -3,16 +3,44 @@
 // `public/js/frappe/form/controls/password.js:get_password_strength`) dan hanya memakai `score` untuk indikator
 // (`set_strength_indicator`: skor 0-1 "Weak", 2 "Average", 3 "Strong", 4 "Excellent"). Sebelum S6 Karat menjawab 501
 // sehingga mengetik di field Password mana pun memunculkan dialog galat. Administrator, KT Types `ktt-001` (fixture
-// v2, field `password`); tidak menyimpan apa pun, jadi aman di oracle hidup (M5-D5).
+// v2, field `password`); tidak menyimpan apa pun, jadi aman di oracle hidup (M5-D5). Sesi login form ditutup di
+// afterEach, juga sesudah tes yang gagal (K-G1-6, review G1 B-9, K-G2-2).
 import { expect, test, type Page } from "@playwright/test";
-import { login, watchErrors } from "./helpers";
+import { login, logout, watchErrors } from "./helpers";
 
 const METHOD = "/api/method/frappe.core.doctype.user.user.test_password_strength";
 
+test.afterEach(async ({ page }) => {
+  await logout(page);
+});
+
+/**
+ * Oracle hidup: msgprint realtime dari job agen lain untuk Administrator bisa membuka dialog kapan saja dan merebut
+ * fokus keyboard (pola `desk-workspace.spec.ts:closeDialogs`); tutup dulu sebelum mengetik.
+ */
+async function closeDialogs(page: Page) {
+  const modal = page.locator(".modal.show");
+  for (let i = 0; i < 3 && (await modal.count()) > 0; i++) {
+    await page.keyboard.press("Escape");
+    await modal
+      .first()
+      .waitFor({ state: "hidden", timeout: 2_000 })
+      .catch(() => {});
+  }
+}
+
 async function typePassword(page: Page, value: string) {
   const input = page.locator('[data-fieldname="password"] input');
+  await closeDialogs(page);
   await input.fill("");
-  const checked = page.waitForResponse((r) => r.url().includes(METHOD) && r.request().method() === "POST");
+  // `frappe.call` mengirim argumen form-urlencoded (`request.js:frappe.request.call`, `data: opts.args`); respons
+  // dicocokkan dengan nilai lengkap supaya panggilan debounce atas nilai parsial (ketikan > 500 ms) tidak terambil.
+  const checked = page.waitForResponse(
+    (r) =>
+      r.url().includes(METHOD) &&
+      r.request().method() === "POST" &&
+      (r.request().postDataJSON() as { new_password?: string } | null)?.new_password === value,
+  );
   // `fill` tidak memicu `keyup`; ketik per karakter seperti user.
   await input.pressSequentially(value);
   const res = await checked;
@@ -43,7 +71,8 @@ test("indikator kekuatan password KT Types tanpa dialog galat", { tag: "@M5" }, 
   await expect(text).toHaveText("Excellent");
   await expect(indicator.locator(".progress-bar")).toHaveClass(/progress-bar-success/);
 
-  // Tidak ada dialog galat (msgprint 501 `Karat M1: method ...` sebelum S6).
-  await expect(page.locator(".modal.show .msgprint")).toHaveCount(0);
+  // Tidak ada dialog galat dari method ini (msgprint 501 `Karat M1: method ...` sebelum S6); respons >= 500 apa pun
+  // sudah dicatat `watchErrors`. Dialog realtime job agen lain di oracle hidup bukan bagian uji ini.
+  await expect(page.locator(".modal.show .msgprint", { hasText: /Karat M\d|test_password_strength/ })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
