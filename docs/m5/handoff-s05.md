@@ -133,8 +133,8 @@ Baris baru untuk [docs/upstream-map.md](../upstream-map.md) (path relatif `refer
   worktree remove --force` sesudah symlink `var` dilepas; 8,6 GB). `cargo fmt -p` tidak dipakai lagi sesudah commit
   kedua (memformat ulang seluruh crate); berkas S5 diformat dengan `rustfmt --edition 2024 <berkas>`.
 - Temuan tahap lain di HEAD (tidak disentuh S5, dilaporkan ke ORCH):
-  - `crates/karat-cli/tests/deps_registry.rs` GAGAL: `serde_json` dan `thiserror` dipakai `karat-zxcvbn` (S6) tanpa
-    `karat-zxcvbn` di kolom "Dipakai di" `docs/deps.md`;
+  - `crates/karat-cli/tests/deps_registry.rs` GAGAL di `f159374`: `serde_json` dan `thiserror` dipakai `karat-zxcvbn`
+    (S6) tanpa `karat-zxcvbn` di kolom "Dipakai di" `docs/deps.md`; sudah diperbaiki S6 di `9ca0e0f`;
   - `KARAT_STUB_GATE=M4 cargo test -p karat-cli --test stub_registry` GAGAL aturan 7: `S-AUTH-03` masih di tabel ADR
     0003 "Registri yang bertahan melewati M4" sesudah S8 menghapus barisnya (`225712f`) tanpa penanda "baris dihapus";
   - `cargo test --workspace` (tanpa `--no-fail-fast`) berhenti di kegagalan pertama itu, jadi `make check` merah
