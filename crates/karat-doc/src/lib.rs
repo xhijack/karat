@@ -43,6 +43,7 @@ pub mod notification_settings;
 pub mod num;
 pub mod ops;
 pub mod password;
+pub mod perm_log;
 pub mod perm_write;
 pub mod pyval;
 pub mod report;
