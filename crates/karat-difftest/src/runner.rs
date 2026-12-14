@@ -139,7 +139,9 @@ pub struct ResetSide {
 pub fn live_oracle_fence(side: &ResetSide, inside_window: bool) -> Result<(), String> {
     let compose = matches!(side.flush, CacheFlush::OracleCompose(_))
         || matches!(side.files, Some(FilesReset::Oracle { .. }));
-    if (side.live_oracle || compose) && !inside_window {
+    // `fsrestore::is_live_oracle_db` (S2): DB tanpa awalan `karat_` = DB site oracle hidup buatan `bench new-site`.
+    let live_db = crate::fsrestore::is_live_oracle_db(&side.db);
+    if (side.live_oracle || compose || live_db) && !inside_window {
         return Err(format!(
             "TIDAK-DIJALANKAN: reset/flush oracle hidup ({}) di luar jendela oracle (M5-D18 h, M5-D5 l: \
              oracle_window_begin dulu, lalu export KARAT_ORACLE_WINDOW)",
@@ -273,21 +275,28 @@ pub enum JobsProbe {
 /// Masa depan ber-`Box` (tanpa dependency `futures`).
 pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
 
-/// dbdiff skema skenario `ddl: true` (docs/m5/plan.md tahap S3, M5-D18; implementasi S2 `schema::diff`). Dipanggil
-/// per sisi sesudah langkah skenario, sebelum logout teardown: selisih skema DB `target` terhadap DB `pristine`
-/// (keduanya di server koneksi admin reset) sebagai baris ternormalisasi tanpa nama DB, lalu runner membandingkan
-/// baris kedua sisi di langkah [`SCHEMA_STEP`].
+/// Selisih skema satu sisi terhadap DB pristine: baris laporan ternormalisasi (tanpa nama DB, A = pristine,
+/// B = DB sisi) dan tabel yang skemanya berubah (sumber "sebelum" dbdiff isi [`DdlSnapshot`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SchemaReport {
+    pub lines: Vec<String>,
+    pub tables: std::collections::BTreeSet<String>,
+}
+
+/// dbdiff skema skenario `ddl: true` (docs/m5/plan.md tahap S3, M5-D18; implementasi [`SchemaDumpDiff`] di atas
+/// `schema::SchemaDump::diff` S2). Dipanggil per sisi sesudah langkah skenario, sebelum logout teardown: selisih skema
+/// DB `target` terhadap DB `pristine` (keduanya di server koneksi admin reset), lalu runner membandingkan baris kedua
+/// sisi di langkah [`SCHEMA_STEP`].
 pub trait SchemaDiffer: Send + Sync {
     fn delta<'a>(
         &'a self,
         admin: &'a MySqlConnectOptions,
         pristine: &'a str,
         target: &'a str,
-    ) -> BoxFuture<'a, Result<Vec<String>, String>>;
+    ) -> BoxFuture<'a, Result<SchemaReport, String>>;
 }
 
-/// Bawaan sebelum `schema::diff` S2 tersambung: tidak membaca DB. Skenario `ddl: true` gagal di langkah
-/// [`SCHEMA_STEP`] (bukan lulus diam) sampai penyambungnya terpasang di `main.rs`.
+/// Tanpa pembaca skema (uji): skenario `ddl: true` gagal di langkah [`SCHEMA_STEP`], bukan lulus diam.
 pub struct NoSchemaDiff;
 
 impl SchemaDiffer for NoSchemaDiff {
@@ -296,11 +305,122 @@ impl SchemaDiffer for NoSchemaDiff {
         _admin: &'a MySqlConnectOptions,
         _pristine: &'a str,
         _target: &'a str,
-    ) -> BoxFuture<'a, Result<Vec<String>, String>> {
-        Box::pin(async {
-            Err("dbdiff skema belum tersambung (SchemaDiffer bawaan; schema::diff S2)".to_owned())
+    ) -> BoxFuture<'a, Result<SchemaReport, String>> {
+        Box::pin(async { Err("dbdiff skema tidak dikonfigurasi (NoSchemaDiff)".to_owned()) })
+    }
+}
+
+/// Pembaca skema bawaan: `schema::SchemaDump::load` DB pristine dan DB sisi lewat satu koneksi admin, lalu
+/// `SchemaDump::diff` (A = pristine, B = sisi; nama DB dinormalisasi S2).
+pub struct SchemaDumpDiff;
+
+impl SchemaDiffer for SchemaDumpDiff {
+    fn delta<'a>(
+        &'a self,
+        admin: &'a MySqlConnectOptions,
+        pristine: &'a str,
+        target: &'a str,
+    ) -> BoxFuture<'a, Result<SchemaReport, String>> {
+        Box::pin(async move {
+            use crate::schema::SchemaDump;
+            let mut conn = db::connect(admin).await.map_err(|e| e.to_string())?;
+            let p = SchemaDump::load(&mut conn, pristine)
+                .await
+                .map_err(|e| format!("skema pristine {pristine}: {e}"))?;
+            let t = SchemaDump::load(&mut conn, target)
+                .await
+                .map_err(|e| format!("skema {target}: {e}"))?;
+            let deltas = p.diff(&t);
+            Ok(SchemaReport {
+                lines: deltas.iter().map(ToString::to_string).collect(),
+                tables: deltas
+                    .iter()
+                    .filter_map(|d| d.table().map(str::to_owned))
+                    .collect(),
+            })
         })
     }
+}
+
+/// Snapshot dbdiff isi skenario `ddl: true`: seperti `dbdiff::Snapshot` (checksum awal, baris sequence dan tabel
+/// non-InnoDB dibaca saat `begin` (W4), sisanya lewat transaksi `WITH CONSISTENT SNAPSHOT`), tetapi isi "sebelum"
+/// tabel yang skemanya berubah selama skenario diambil dari DB pristine (sisi baru saja di-reset ke pristine,
+/// docs/m5/plan.md tahap S3): pembacaan snapshot atas tabel ber-DDL gagal ERROR 1412 "Table definition has changed".
+pub struct DdlSnapshot {
+    conn: MySqlConnection,
+    before: dbdiff::Checksums,
+    pre_rows: std::collections::BTreeMap<String, Vec<DumpRow>>,
+}
+
+impl DdlSnapshot {
+    pub async fn begin(opts: &MySqlConnectOptions) -> Result<Self, DbError> {
+        let mut conn = db::connect(opts).await?;
+        let before = dbdiff::checksum_all(&mut conn, None).await?;
+        let plain: Vec<String> = sqlx::query_scalar(
+            "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() \
+             AND TABLE_TYPE = 'BASE TABLE' AND COALESCE(ENGINE, '') <> 'InnoDB'",
+        )
+        .fetch_all(&mut conn)
+        .await?;
+        let mut pre_rows = std::collections::BTreeMap::new();
+        for t in before.sequences.iter().chain(plain.iter()) {
+            pre_rows.insert(t.clone(), db::fetch_rows(&mut conn, t, None, None).await?);
+        }
+        sqlx::raw_sql("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+            .execute(&mut conn)
+            .await?;
+        Ok(Self {
+            conn,
+            before,
+            pre_rows,
+        })
+    }
+
+    /// Selisih "sebelum" → keadaan sekarang di `after`; tabel di `ddl_tables` dibaca "sebelum"-nya dari `pristine`
+    /// (koneksi ke DB pristine).
+    pub async fn finish(
+        mut self,
+        after: &mut MySqlConnection,
+        pristine: &mut MySqlConnection,
+        ddl_tables: &std::collections::BTreeSet<String>,
+    ) -> Result<Delta, DbError> {
+        let now = dbdiff::checksum_all(after, None).await?;
+        let pristine_sums = dbdiff::checksum_all(pristine, None).await?;
+        let mut delta = Delta::default();
+        for t in self.before.changed(&now) {
+            let before = if ddl_tables.contains(&t) {
+                if pristine_sums.tables.contains_key(&t) {
+                    db::fetch_rows(pristine, &t, None, None).await?
+                } else {
+                    Vec::new()
+                }
+            } else {
+                match self.pre_rows.remove(&t) {
+                    Some(rows) => rows,
+                    None if self.before.tables.contains_key(&t) => {
+                        db::fetch_rows(&mut self.conn, &t, None, None).await?
+                    }
+                    None => Vec::new(),
+                }
+            };
+            let after_rows = if now.tables.contains_key(&t) {
+                db::fetch_rows(after, &t, None, None).await?
+            } else {
+                Vec::new()
+            };
+            delta
+                .tables
+                .insert(t, dbdiff::TableDelta::between(before, after_rows));
+        }
+        let _ = sqlx::raw_sql("ROLLBACK").execute(&mut self.conn).await;
+        Ok(delta)
+    }
+}
+
+/// Snapshot dbdiff satu sisi.
+enum Snap {
+    Plain(Snapshot),
+    Ddl(DdlSnapshot),
 }
 
 /// Nama langkah laporan dbdiff skema skenario `ddl: true`.
@@ -341,7 +461,7 @@ pub struct Options {
     /// M4-D21 d). Diisi `main.rs` hanya bila oracle hidup ikut run dan tidak dipulihkan (`DIFFTEST_RESTORE` bukan
     /// `all`); skenario ini lalu `TIDAK-DIJALANKAN` seperti `isolation: reset` tanpa pemulihan (review G1 B-5).
     pub counter_refuse: std::collections::BTreeSet<String>,
-    /// dbdiff skema skenario `ddl: true` ([`NoSchemaDiff`] sampai `schema::diff` S2 tersambung).
+    /// dbdiff skema skenario `ddl: true` (bawaan [`SchemaDumpDiff`]).
     pub schema: Arc<dyn SchemaDiffer>,
     /// Pemeriksa token jendela oracle untuk [`live_oracle_fence`] (bawaan `fsrestore::inside_oracle_window`; uji
     /// memasang tiruan).
@@ -381,7 +501,7 @@ impl Options {
             fs: [None, None],
             karat_log: None,
             counter_refuse: Default::default(),
-            schema: Arc::new(NoSchemaDiff),
+            schema: Arc::new(SchemaDumpDiff),
             inside_window: crate::fsrestore::inside_oracle_window,
         }
     }
@@ -663,6 +783,12 @@ pub struct Runner {
     secrets: [Vec<(String, String)>; 2],
     /// Atribusi log D-4 skenario yang sedang berjalan (H5); `None` di luar [`Runner::run`].
     log: Option<LogRun>,
+    /// Skenario yang sedang berjalan ber-`ddl: true` dan `isolation: reset`: dbdiff isi memakai [`DdlSnapshot`] dan
+    /// langkah [`SCHEMA_STEP`] ditambahkan.
+    ddl_run: bool,
+    /// Selisih skema per sisi yang sudah dibaca `dbdiff_end` skenario `ddl: true` (dipakai lagi oleh
+    /// [`SCHEMA_STEP`]; dikosongkan per fase).
+    schema_cache: [Option<Result<SchemaReport, String>>; 2],
 }
 
 /// Keadaan atribusi log satu eksekusi skenario (H5).
@@ -698,6 +824,8 @@ struct SideRecord {
     waits: HashMap<(usize, usize), String>,
     fs: FsStates,
     delta: Option<Result<Delta, String>>,
+    /// Selisih skema fase ini terhadap pristine (skenario `ddl: true`).
+    schema: Option<Result<SchemaReport, String>>,
 }
 
 impl Runner {
@@ -719,6 +847,8 @@ impl Runner {
             client_ips: [None, None],
             secrets: [Vec::new(), Vec::new()],
             log: None,
+            ddl_run: false,
+            schema_cache: [None, None],
         }
     }
 
@@ -849,6 +979,8 @@ impl Runner {
             return report;
         }
         let reset = sc.isolation() == Isolation::Reset;
+        self.ddl_run = reset && sc.ddl;
+        self.schema_cache = [None, None];
         if reset && let Err(why) = self.reset_ready() {
             // H8: tanpa pemulihan, skenario tidak boleh menyentuh counter bersama oracle hidup. Dilaporkan sebagai
             // kegagalan supaya exit tidak hijau palsu (docs/m3/suite.md jebakan 4).
@@ -898,7 +1030,7 @@ impl Runner {
             let user = (sc.user() != "Guest").then(|| sc.user());
             self.learn_client_ip(&mut sides, user).await;
         }
-        let mut snaps: [Option<Result<Option<Snapshot>, String>>; 2] = [None, None];
+        let mut snaps: [Option<Result<Option<Snap>, String>>; 2] = [None, None];
         if dbdiff {
             for (i, slot) in snaps.iter_mut().enumerate() {
                 *slot = Some(self.dbdiff_begin(i).await);
@@ -921,6 +1053,20 @@ impl Runner {
                 deltas.push(d);
             }
         }
+        // Skema dibaca sebelum logout teardown, sesudah antrean job oracle idle (dbdiff_end atau di sini).
+        let schemas = if self.ddl_run {
+            let mut out = Vec::with_capacity(2);
+            for i in 0..2 {
+                let cached = self.schema_cache[i].take();
+                out.push(match cached {
+                    Some(c) => c,
+                    None => self.schema_delta(i).await,
+                });
+            }
+            Some(out)
+        } else {
+            None
+        };
         // Juga skenario Guest: langkah login-nya membuat sesi (review G3 E-1); tanpa sesi teardown tidak mengirim apa pun.
         for side in &mut sides {
             teardown_logout(side, self.cfg.timeout).await;
@@ -932,7 +1078,69 @@ impl Runner {
             let st = self.dbdiff_report([ra, rb], &mut sides, tol).await;
             report.steps.push(st);
         }
+        if let Some(mut s) = schemas {
+            let b = s.pop().unwrap_or_else(|| Err("-".into()));
+            let a = s.pop().unwrap_or_else(|| Err("-".into()));
+            report.steps.push(self.schema_report([a, b]));
+        }
+        self.ddl_run = false;
         report
+    }
+
+    /// Selisih skema sisi `i` terhadap DB pristine (skenario `ddl: true`). Self-check: satu DB (sisi A) untuk kedua
+    /// fase.
+    async fn schema_delta(&mut self, i: usize) -> Result<SchemaReport, String> {
+        if self.is_oracle_side(i) {
+            self.wait_oracle_jobs(Instant::now() + self.opts.jobs_settle)
+                .await?;
+        }
+        let r =
+            self.opts.reset.clone().ok_or_else(|| {
+                "dbdiff skema butuh isolation: reset yang dikonfigurasi".to_owned()
+            })?;
+        let idx = if self.cfg.self_check { 0 } else { i };
+        let side = r.sides[idx].clone()?;
+        let admin = match &r.admin {
+            ResetDb::Mysql(o) => (**o).clone(),
+            ResetDb::Fake(_) => MySqlConnectOptions::new(),
+        };
+        self.opts.schema.delta(&admin, &r.pristine, &side.db).await
+    }
+
+    /// Langkah [`SCHEMA_STEP`]: selisih skema terhadap pristine kedua sisi harus sama baris per baris.
+    fn schema_report(&self, deltas: [Result<SchemaReport, String>; 2]) -> StepReport {
+        let labels = [&self.cfg.a.label, &self.cfg.b.label];
+        let mut lines = Vec::new();
+        match &deltas {
+            [Ok(a), Ok(b)] => {
+                for (only, label, other) in [
+                    (&a.lines, labels[0], &b.lines),
+                    (&b.lines, labels[1], &a.lines),
+                ] {
+                    for l in only.iter().filter(|l| !other.contains(l)) {
+                        lines.push(format!("skema hanya di {label} (terhadap pristine): {l}"));
+                    }
+                }
+            }
+            _ => {
+                for (label, d) in labels.iter().zip(&deltas) {
+                    if let Err(e) = d {
+                        lines.push(format!("dbdiff skema di {label}: {e}"));
+                    }
+                }
+            }
+        }
+        StepReport {
+            name: SCHEMA_STEP.to_owned(),
+            status: if lines.is_empty() {
+                StepStatus::Pass
+            } else {
+                StepStatus::Fail
+            },
+            http: None,
+            deviation: None,
+            lines,
+        }
     }
 
     /// dbdiff skenario berlaku? (`--db-diff`, `db_diff` skenario, bawaan `write/**`; self-check hanya bila berurutan).
@@ -1047,7 +1255,7 @@ impl Runner {
     }
 
     /// Snapshot "sebelum" dbdiff sisi `i` (`None` bila sumber selisih tiruan).
-    async fn dbdiff_begin(&mut self, i: usize) -> Result<Option<Snapshot>, String> {
+    async fn dbdiff_begin(&mut self, i: usize) -> Result<Option<Snap>, String> {
         if self.opts.fake_delta.is_some() {
             return Ok(None);
         }
@@ -1062,14 +1270,20 @@ impl Runner {
                     .to_owned(),
             );
         };
+        if self.ddl_run {
+            return DdlSnapshot::begin(&opts)
+                .await
+                .map(|s| Some(Snap::Ddl(s)))
+                .map_err(|e| e.to_string());
+        }
         Snapshot::begin(&opts)
             .await
-            .map(Some)
+            .map(|s| Some(Snap::Plain(s)))
             .map_err(|e| e.to_string())
     }
 
     /// Selisih sisi `i` sejak [`Runner::dbdiff_begin`], setelah antrean job oracle idle.
-    async fn dbdiff_end(&mut self, i: usize, snap: Option<Snapshot>) -> Result<Delta, String> {
+    async fn dbdiff_end(&mut self, i: usize, snap: Option<Snap>) -> Result<Delta, String> {
         if self.is_oracle_side(i) {
             self.wait_oracle_jobs(Instant::now() + self.opts.jobs_settle)
                 .await?;
@@ -1078,8 +1292,29 @@ impl Runner {
             return f(i);
         }
         let snap = snap.ok_or_else(|| "snapshot tidak ada".to_owned())?;
-        let conn = self.conn(i).await.map_err(|e| e.to_string())?;
-        let r = snap.finish(conn).await.map_err(|e| e.to_string());
+        let r = match snap {
+            Snap::Plain(snap) => {
+                let conn = self.conn(i).await.map_err(|e| e.to_string())?;
+                snap.finish(conn).await.map_err(|e| e.to_string())
+            }
+            Snap::Ddl(snap) => {
+                // Tabel ber-DDL: "sebelum" dari DB pristine (skema dibaca sekali, dipakai lagi oleh SCHEMA_STEP).
+                let schema = self.schema_delta(i).await;
+                self.schema_cache[i] = Some(schema.clone());
+                let tables = schema?.tables;
+                let r = self.opts.reset.clone().ok_or("reset tidak dikonfigurasi")?;
+                let ResetDb::Mysql(admin) = &r.admin else {
+                    return Err("dbdiff ddl butuh koneksi admin MariaDB".to_owned());
+                };
+                let mut pristine = db::connect(&(**admin).clone().database(&r.pristine))
+                    .await
+                    .map_err(|e| format!("DB pristine: {e}"))?;
+                let conn = self.conn(i).await.map_err(|e| e.to_string())?;
+                snap.finish(conn, &mut pristine, &tables)
+                    .await
+                    .map_err(|e| e.to_string())
+            }
+        };
         if r.is_err() {
             self.conns[i] = None;
         }
@@ -1196,6 +1431,7 @@ impl Runner {
             waits: waits_a,
             fs: fs_a,
             delta: delta_a,
+            schema: schema_a,
             ..
         } = ra;
         let SideRecord {
@@ -1204,6 +1440,7 @@ impl Runner {
             waits: waits_b,
             fs: fs_b,
             delta: delta_b,
+            schema: schema_b,
             ..
         } = rb;
         self.replay = Some(Replay {
@@ -1227,6 +1464,12 @@ impl Runner {
                     tol,
                 )
                 .await;
+            report.steps.push(st);
+        }
+        if self.ddl_run {
+            let none = || Err("skema tidak direkam".to_owned());
+            let st =
+                self.schema_report([schema_a.unwrap_or_else(none), schema_b.unwrap_or_else(none)]);
             report.steps.push(st);
         }
     }
@@ -1312,6 +1555,12 @@ impl Runner {
         }
         if dbdiff && rec.delta.is_none() {
             rec.delta = Some(self.dbdiff_end(i, snap).await);
+        }
+        if self.ddl_run {
+            rec.schema = Some(match self.schema_cache[i].take() {
+                Some(c) => c,
+                None => self.schema_delta(i).await,
+            });
         }
         teardown_logout(side, self.cfg.timeout).await;
         Ok(rec)
@@ -3562,7 +3811,8 @@ steps:
             admin: ResetDb::Fake(fake_reset(n.clone(), log.clone(), "db")),
             pristine: "karat_m3s04_pristine".into(),
             sides: [
-                Ok(side("_3e181f3821d6dfc2")),
+                // Sisi A tiruan bukan DB oracle hidup (awalan `karat_`): pagar M5-D18 h diuji terpisah.
+                Ok(side("karat_m3s04_oracle")),
                 b.map(|()| side("karat_m3s04")).map_err(str::to_owned),
             ],
         }
@@ -3756,10 +4006,114 @@ steps:
         assert_eq!(log.lock().unwrap()[..2], ["reset-db 0", "reset-cache 0"]);
     }
 
+    /// Pembaca skema tiruan: DB sisi → selisih terhadap pristine.
+    type SchemaFn = dyn Fn(&str) -> Result<SchemaReport, String> + Send + Sync;
+    struct FakeSchema(Arc<SchemaFn>);
+
+    impl SchemaDiffer for FakeSchema {
+        fn delta<'a>(
+            &'a self,
+            _admin: &'a MySqlConnectOptions,
+            pristine: &'a str,
+            target: &'a str,
+        ) -> BoxFuture<'a, Result<SchemaReport, String>> {
+            let r = if pristine == "karat_m3s04_pristine" {
+                (self.0)(target)
+            } else {
+                Err(format!("pristine salah: {pristine}"))
+            };
+            Box::pin(async move { r })
+        }
+    }
+
+    const DDL_YAML: &str = r#"
+name: write/customize/x
+milestone: M5
+isolation: reset
+ddl: true
+steps:
+  - name: a
+    request: { method: POST, path: /api/resource/KT%20Series }
+    expect_same: [status]
+"#;
+
+    fn schema_of(lines: &[&str]) -> Result<SchemaReport, String> {
+        Ok(SchemaReport {
+            lines: lines.iter().map(|l| (*l).to_owned()).collect(),
+            tables: ["tabKT Customize".to_owned()].into(),
+        })
+    }
+
+    /// docs/m5/plan.md tahap S3: skenario `ddl: true` mendapat langkah `dbdiff (skema)` yang membandingkan selisih skema
+    /// kedua sisi terhadap pristine; skenario reset tanpa `ddl` tidak.
+    #[tokio::test]
+    async fn ddl_menambah_langkah_dbdiff_skema() {
+        let col = "kolom `tabKT Customize`.`x` hanya di B";
+        let run = |schema: Arc<dyn SchemaDiffer>, yaml: &'static str, self_check: bool| async move {
+            let n = Arc::new(AtomicU64::new(5));
+            let log = Arc::new(Mutex::new(Vec::new()));
+            let mut opts = test_opts(None, None);
+            opts.reset = Some(reset_setup(&n, &log, Ok(())));
+            opts.schema = schema;
+            let (_, r) = run_with(
+                counter_server("A", n.clone(), log.clone()),
+                counter_server("B", n.clone(), log.clone()),
+                "write/customize/x",
+                yaml,
+                self_check,
+                opts,
+            )
+            .await;
+            r
+        };
+        let same: Arc<dyn SchemaDiffer> =
+            Arc::new(FakeSchema(Arc::new(move |_| schema_of(&[col]))));
+        let r = run(same.clone(), DDL_YAML, false).await;
+        assert!(r.setup_error.is_none(), "{:?}", r.setup_error);
+        let last = r.steps.last().unwrap();
+        assert_eq!(last.name, SCHEMA_STEP);
+        assert_eq!(last.status, StepStatus::Pass, "{:?}", last.lines);
+        // Self-check: kedua fase membaca DB sisi A.
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let s2 = seen.clone();
+        let rec: Arc<dyn SchemaDiffer> = Arc::new(FakeSchema(Arc::new(move |db| {
+            s2.lock().unwrap().push(db.to_owned());
+            schema_of(&[col])
+        })));
+        let r = run(rec, DDL_YAML, true).await;
+        assert_eq!(r.steps.last().unwrap().status, StepStatus::Pass);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            ["karat_m3s04_oracle", "karat_m3s04_oracle"]
+        );
+        // Sisi B tanpa kolom: gagal dengan baris yang hanya di sisi A.
+        let diff: Arc<dyn SchemaDiffer> = Arc::new(FakeSchema(Arc::new(move |db| {
+            if db == "karat_m3s04" {
+                schema_of(&[])
+            } else {
+                schema_of(&[col])
+            }
+        })));
+        let r = run(diff, DDL_YAML, false).await;
+        let last = r.steps.last().unwrap();
+        assert_eq!(last.status, StepStatus::Fail);
+        assert!(
+            last.lines[0].contains("skema hanya di") && last.lines[0].contains(col),
+            "{:?}",
+            last.lines
+        );
+        // Pembaca gagal: gagal, bukan lulus.
+        let r = run(Arc::new(NoSchemaDiff), DDL_YAML, false).await;
+        assert_eq!(r.steps.last().unwrap().status, StepStatus::Fail);
+        // Reset tanpa ddl: tanpa langkah skema.
+        let r = run(same, RESET_YAML, false).await;
+        assert!(r.steps.iter().all(|s| s.name != SCHEMA_STEP));
+    }
+
     #[test]
     fn pagar_oracle_hidup_mengenali_proyek_compose() {
         let side = |flush: CacheFlush, files: Option<FilesReset>, live: bool| ResetSide {
-            db: "x".into(),
+            db: "karat_m5s03_oe".into(),
             flush,
             files,
             live_oracle: live,
@@ -3797,7 +4151,14 @@ steps:
             false,
         );
         assert!(live_oracle_fence(&oe, false).is_ok());
-        assert!(live_oracle_fence(&side(CacheFlush::Fake(fake), None, true), false).is_err());
+        assert!(
+            live_oracle_fence(&side(CacheFlush::Fake(fake.clone()), None, true), false).is_err()
+        );
+        // DB tanpa awalan `karat_` = DB site oracle hidup (`fsrestore::is_live_oracle_db`, S2).
+        let mut live_db = side(CacheFlush::Fake(fake), None, false);
+        live_db.db = "_3e181f3821d6dfc2".into();
+        assert!(live_oracle_fence(&live_db, false).is_err());
+        assert!(live_oracle_fence(&live_db, true).is_ok());
     }
 
     #[tokio::test]

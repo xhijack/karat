@@ -13,6 +13,7 @@ mode laporan `@M5` di `run-tagged.sh` (M5-D3), helper E2E, `scripts/report/ci-st
 | Kerangka handoff | selesai | `b9855ae` |
 | Baris owners.tsv S3 untuk hunk `property.rs` (literal `Scenario`) | selesai (ORCH atas permintaan S3) | `3276594` |
 | Commit pertama: `ddl`, `--check`, `SchemaDiffer`, pagar runner, target OE, `requireRestoredRun()` token jendela | selesai (`SchemaDiffer` belum tersambung ke `schema::diff` S2) | (commit ini) |
+| `SchemaDiffer` tersambung ke `schema::SchemaDump::diff` (S2 `334411a`); langkah `dbdiff (skema)` dan dbdiff isi `ddl: true` dengan "sebelum" tabel ber-DDL dari pristine (`DdlSnapshot`); pagar memakai `fsrestore::is_live_oracle_db` | selesai (belum diuji terhadap DB nyata: belum ada skenario `ddl: true`) | (commit ini) |
 | O3: `JobsProbe::Persistent` + memo `jobs_idle_valid`, hook `KaratJobsProbe` | belum | |
 | O7, O8, W7: `prepare_pair`, `run_pair` N latar, ringkasan TSV self-check, baris `history.tsv` | belum | |
 | Mode laporan `@M5` dan `ci-e2e-report-test.sh` | belum | |
@@ -58,9 +59,16 @@ mode laporan `@M5` di `run-tagged.sh` (M5-D3), helper E2E, `scripts/report/ci-st
 - Target OE: `CacheFlush::OeRedis(addr)` (semua kunci selain `rq:*`), `JobsProbe::Redis(addr)` (`EVAL_RO`),
   `FilesReset::Local { site_dir, tar }`.
 - `pub trait SchemaDiffer: Send + Sync { fn delta<'a>(&'a self, admin: &'a MySqlConnectOptions, pristine: &'a str,
-  target: &'a str) -> BoxFuture<'a, Result<Vec<String>, String>>; }`, `pub struct NoSchemaDiff` (bawaan: galat
-  "belum tersambung"), `Options::schema: Arc<dyn SchemaDiffer>`, `pub const SCHEMA_STEP = "dbdiff (skema)"`,
-  `pub type BoxFuture`. **Belum dipanggil runner**: langkah `dbdiff (skema)` disambung sesudah `schema.rs` S2 ada.
+  target: &'a str) -> BoxFuture<'a, Result<SchemaReport, String>>; }`, `pub struct SchemaReport { lines: Vec<String>,
+  tables: BTreeSet<String> }`, bawaan `SchemaDumpDiff` (`schema::SchemaDump::load` pristine dan DB sisi lewat koneksi
+  admin reset, `diff`, A = pristine), `NoSchemaDiff` (uji; galat), `Options::schema`, `pub const SCHEMA_STEP =
+  "dbdiff (skema)"`, `pub type BoxFuture`.
+- Skenario `ddl: true` + `isolation: reset`: sesudah langkah (sebelum logout teardown, sesudah antrean job oracle
+  idle) runner membaca selisih skema per sisi terhadap pristine dan menambah langkah `dbdiff (skema)` (lulus bila
+  baris kedua sisi sama; self-check: kedua fase membaca DB sisi A). dbdiff isi memakai `DdlSnapshot` (pola
+  `dbdiff::Snapshot`: checksum, sequence dan tabel non-InnoDB dibaca saat `begin`, sisanya snapshot konsisten), kecuali
+  tabel yang skemanya berubah: "sebelum" dibaca dari DB pristine (snapshot atas tabel ber-DDL gagal ERROR 1412).
+- `live_oracle_fence` juga memakai `fsrestore::is_live_oracle_db` (S2): DB tanpa awalan `karat_` = oracle hidup.
 
 ### 1.3 `main.rs` dan `oracle_jobs.rs`
 
