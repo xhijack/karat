@@ -429,6 +429,115 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
+    fn ctx_with(settings: &[(&str, &str)]) -> Ctx {
+        // Pool lazy tidak pernah tersambung dalam uji ini.
+        let opts = sqlx::mysql::MySqlConnectOptions::new()
+            .host("127.0.0.1")
+            .port(1);
+        let pool = sqlx::mysql::MySqlPoolOptions::new().connect_lazy_with(opts);
+        let site = std::sync::Arc::new(karat_core::Site::with_memory_cache(
+            "test.localhost",
+            karat_core::SiteConfig::default(),
+            pool,
+        ));
+        let mut ss = karat_core::SingleDoc::new("System Settings");
+        for (k, v) in settings {
+            ss.values.insert((*k).to_owned(), Some((*v).to_owned()));
+        }
+        Ctx::new(
+            site,
+            karat_core::RequestHead::for_test("POST", "/api/method/x", &[]),
+            std::sync::Arc::new(karat_core::SystemClock),
+            std::sync::Arc::new(ss),
+        )
+    }
+
+    fn fb_json(ctx: &Ctx, pw: &str) -> Json {
+        let (st, fb) = password_strength(ctx, pw, &[]).unwrap();
+        let _ = st;
+        fb.to_json()
+    }
+
+    /// `password_strength.py:get_feedback`: skor >= minimum -> kosong; password umum tunggal; longest match
+    /// bruteforce -> saran umum; sequence tanpa key `warning`; ALL_UPPER tanpa cek lower (digit).
+    #[tokio::test]
+    async fn feedback_frappe() {
+        let ctx = ctx_with(&[]);
+        assert_eq!(
+            fb_json(&ctx, "password"),
+            serde_json::json!({"warning": "This is a top-10 common password.", "suggestions": []})
+        );
+        assert_eq!(
+            fb_json(&ctx, "123456"),
+            serde_json::json!({"warning": "This is a top-10 common password.",
+                "suggestions": ["All-uppercase is almost as easy to guess as all-lowercase."]})
+        );
+        assert_eq!(
+            fb_json(&ctx, "abcdefg"),
+            serde_json::json!({"suggestions": ["Avoid sequences like abc or 6543 as they are easy to guess"]})
+        );
+        assert_eq!(
+            fb_json(&ctx, "correct horse battery staple 9"),
+            serde_json::json!({"warning": "", "suggestions": []})
+        );
+        assert_eq!(
+            fb_json(&ctx, "x7#K"),
+            serde_json::json!({"warning": "", "suggestions": [MSG_BETTER]})
+        );
+        // `int(minimum_password_score or 2)`: nilai "0" berlaku (skor 0 >= 0 -> feedback kosong).
+        let lax = ctx_with(&[("minimum_password_score", "0")]);
+        assert_eq!(
+            fb_json(&lax, "password"),
+            serde_json::json!({"warning": "", "suggestions": []})
+        );
+        // Pemotongan 128: hasil 200 karakter = hasil 128 karakter pertama.
+        let long = "ab1!".repeat(50);
+        let (a, _) = password_strength(&ctx, &long, &[]).unwrap();
+        let (b, _) = password_strength(&ctx, &long[..128], &[]).unwrap();
+        assert_eq!(a.guesses, b.guesses);
+        // Kegagalan upstream ditiru: ValueError 500 (`matching.py:date_match`).
+        let err = password_strength(&ctx, "12345\n", &[]).unwrap_err();
+        assert_eq!(err.exc, ExcType::ValueError);
+    }
+
+    #[tokio::test]
+    async fn kebijakan_mati_dict_kosong() {
+        let mut ctx = ctx_with(&[("enable_password_policy", "0")]);
+        let r = test_password_strength(&mut ctx, "admin", None)
+            .await
+            .unwrap();
+        assert_eq!(r, serde_json::json!({}));
+    }
+
+    /// `user.py:handle_password_test_fail`: bentuk lama `{"feedback": ...}`, `<div>`/`<ul>`, saran cadangan.
+    #[tokio::test]
+    async fn gagal_kebijakan_417() {
+        let mut ctx = ctx_with(&[]);
+        let err = handle_password_test_fail(
+            &mut ctx,
+            &serde_json::json!({"feedback": {"warning": "W", "suggestions": ["a", "b"]}}),
+        );
+        assert_eq!(err.exc, ExcType::ValidationError);
+        let m = ctx.message_log.last().unwrap();
+        assert_eq!(
+            m.message,
+            serde_json::json!("<div>W</div><ul><li>a</li><li>b</li></ul>")
+        );
+        assert_eq!(m.title, "Password requirements not met");
+        assert_eq!(m.indicator.as_deref(), Some("red"));
+        let _ = handle_password_test_fail(&mut ctx, &serde_json::json!({"suggestions": []}));
+        let m = ctx.message_log.last().unwrap();
+        assert_eq!(
+            m.message,
+            serde_json::json!(format!("<ul><li>{MSG_BETTER}</li></ul>"))
+        );
+        let _ = handle_password_test_fail(&mut ctx, &serde_json::json!({"warning": "Only"}));
+        assert_eq!(
+            ctx.message_log.last().unwrap().message,
+            serde_json::json!("<div>Only</div>")
+        );
+    }
+
     #[test]
     fn str_python_user_inputs() {
         assert_eq!(py_str(&Json::Null), "None");
