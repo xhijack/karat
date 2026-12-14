@@ -20,6 +20,7 @@
 pub mod activity_log;
 pub mod backlinks;
 pub mod child;
+pub mod collab;
 pub mod comment;
 pub mod controller;
 pub mod copy;
@@ -50,6 +51,7 @@ pub mod report;
 pub mod save;
 pub mod serialize;
 pub mod shadow;
+pub mod share;
 pub mod single;
 pub mod validate;
 pub mod validators;
