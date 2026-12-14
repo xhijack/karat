@@ -177,3 +177,16 @@ gelombang 1 dan G1. Keputusan yang diterapkan: `decisions.md` bagian "Keputusan 
   (informasi, tidak menahan slot)"; `status` semua slot bebas. Teks diperbarui: plan bagian 9 ("Sumber daya host",
   "Mulai dari tree bersih", butir baru A9 K-M5-9), M5-D24 (plan dan `decisions.md`), butir bootstrap bagian 3.2, baris
   risiko RAM bagian 10, "Riwayat revisi" (K-M5-4..K-M5-14), dan baris `res-lock.sh` tabel Perintah `CLAUDE.md`.
+- [x] **2. K-M5-5 `scripts/check-m4-docs.sh`** (commit yang sama dengan butir ini): bila laporan M4 punya "## 14.
+  Keputusan Gate 2", butir 3 (angka registri: baris stub per kelas, pengecualian ADR 0003, jumlah dan nomor tertinggi
+  DEV) dan cek bagian Status `CLAUDE.md` (butir M4, port 8023, tanpa M3-D18, `DEV-1..N`, `N baris`) dibaca pada commit
+  stempel M4 `9f123c9` lewat `git show`. Stempel tak terbaca = galat. Cek Gate 2 butir 9 (errata, ADR 0003 tanpa
+  "menunggu Gate 2", `CLAUDE.md` tanpa "menunggu keputusan Gate 2") tetap atas working tree, karena keputusan Gate 2
+  di-commit sesudah stempel. Sebelum bagian 14 perilaku lama (working tree). Argumen `--stamp-rev` hanya untuk
+  `--self-test`, yang kini membuat repo git sementara per kasus dengan commit stempel. Ditulis ke berkas baru lalu `mv`
+  atomik di bawah `flock target/locks/check-m4-docs.sh.lock`. Bukti di HEAD `2755d73` + perubahan ini: `--self-test`
+  49 lulus, 0 gagal (10 kasus baru: registri HEAD bertambah baris M5 dengan stempel cocok lulus; stempel = HEAD, baris
+  stub atau DEV stempel tidak cocok, `CLAUDE.md` stempel tanpa `DEV-1..3`/butir M4/8023, stempel tak terbaca,
+  `CLAUDE.md` HEAD masih "menunggu keputusan Gate 2", dan registri working tree sebelum bagian 14 tetap ditolak);
+  `--final` LULUS (sebelumnya 6 galat: baris 67 vs 66, diam 6 vs 5, dev 43 vs 44, devmax 45 vs 46, `CLAUDE.md`
+  tanpa `DEV-1..46` dan `66 baris`). Baris tabel Perintah `CLAUDE.md` menyebut K-M5-5.

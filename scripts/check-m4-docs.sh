@@ -2,7 +2,8 @@
 # Pemeriksa dokumen penutupan M4 (docs/m4/plan.md M4-D23 b, bagian 11 butir 7; docs/m4/decisions.md K-G4-5,
 # K-G4-7). Dipanggil tahap `rust` scripts/ci.sh bila KARAT_MILESTONE >= M4 (sesudah `--self-test`).
 #
-#   scripts/check-m4-docs.sh [--mode auto|draf|pra-stempel|final] [--final] [--root DIR]
+#   scripts/check-m4-docs.sh [--mode auto|draf|pra-stempel|final] [--final] [--root DIR] [--stamp-rev REV]
+#                                               (--stamp-rev hanya untuk --self-test; bawaan commit stempel M4)
 #   scripts/check-m4-docs.sh --self-test        uji negatif: dokumen palsu harus ditolak, dokumen sah diterima
 #                                               (CHECK_M4_DOCS_VERBOSE=1 mencetak keluaran setiap kasus)
 #
@@ -28,7 +29,11 @@
 #     yang menyebut U4b. Status di laporan wajib selaras dengan docs/spec-errata.md (E-15, E-21) dan ADR 0003 (U4b).
 #  3. Baris `Angka registri: ...` laporan = hitungan docs/stubs.md (baris, kolom Kelas), ADR 0003 (pengecualian biaya
 #     bernama, asal M3/U4b), dan docs/deviations.md (jumlah baris DEV, nomor tertinggi). CLAUDE.md bagian Status
-#     menyebut jumlah baris registri dan `DEV-1..<tertinggi>` yang sama. Peringatan di mode draf.
+#     menyebut jumlah baris registri dan `DEV-1..<tertinggi>` yang sama. Peringatan di mode draf. Sesudah laporan punya
+#     bagian "## 14. Keputusan Gate 2" (K-M5-5, docs/m5/decisions.md), ketiga registri dan cek bagian Status CLAUDE.md
+#     di butir ini dan butir 7 dibaca pada commit stempel M4 `9f123c9` (`git show`), bukan working tree, karena baris
+#     DEV/stub M5 menambah registri sesudah stempel. Stempel tak terbaca = galat. Cek Gate 2 butir 9 tetap atas working
+#     tree.
 #  4. Setiap path skenario ber-backtick di laporan (`desk/...`, `read/...`, `write/...`, `auth/...`, `www/...`) ada
 #     sebagai scenarios/<path>.yaml atau direktori (review G4 D-4). Teks "7 dari 17" tidak ada di laporan dan errata
 #     (review G4 D-5).
@@ -60,6 +65,7 @@ while [ $# -gt 0 ]; do
     --root) root="$2"; shift 2 ;;
     --mode) args+=(--mode "$2"); shift 2 ;;
     --final) args+=(--mode final); shift ;;
+    --stamp-rev) args+=(--stamp-rev "$2"); shift 2 ;;
     *) echo "check-m4-docs: argumen tidak dikenal: $1" >&2; exit 2 ;;
   esac
 done
@@ -110,6 +116,9 @@ SCANNED = [
 STUB_ID = re.compile(r"\bS-[A-Z]+-\d+\b")
 SCEN = re.compile(r"`((?:desk|read|write|auth|www)/[A-Za-z0-9_./-]+?)(#\d+)?`")
 STAMP = re.compile(r"\b\d{8}T\d{6}Z\b")
+# Commit stempel M4 (docs/m4/report.md bagian 13; K-M5-5): sumber angka registri dan status CLAUDE.md sesudah Gate 2.
+M4_STAMP_REV = "9f123c9"
+STAMPED = ("docs/stubs.md", "docs/adr/0003-stub-m1-melewati-m4.md", "docs/deviations.md", "CLAUDE.md")
 
 
 def cells(line):
@@ -122,6 +131,17 @@ def read(root, rel):
             return f.read()
     except FileNotFoundError:
         return None
+
+
+def read_at(root, rev, rel):
+    """Isi rel pada commit rev lewat `git show`; (None, pesan) bila tidak terbaca."""
+    try:
+        p = subprocess.run(["git", "-C", root, "show", f"{rev}:{rel}"], capture_output=True, text=True)
+    except OSError as e:
+        return None, str(e)
+    if p.returncode != 0:
+        return None, (p.stderr.strip().splitlines() or ["git show gagal"])[-1]
+    return p.stdout, None
 
 
 def section(text, heading_prefix, level="## "):
@@ -158,7 +178,7 @@ def adr_table(adr, title):
     return out
 
 
-def check(root, mode_arg):
+def check(root, mode_arg, stamp_rev=M4_STAMP_REV):
     errors, warnings = [], []
     report = read(root, "docs/m4/report.md")
     if report is None:
@@ -260,16 +280,30 @@ def check(root, mode_arg):
     if "U4b" in decided and any("menunggu Gate 2" in l for i, l in exc.items() if "U4b" in l):
         errors.append("report.md menyatakan U4b diputuskan user, tetapi ADR 0003 masih 'menunggu Gate 2'")
 
-    # 3. angka registri
+    # 3. angka registri. Sesudah Gate 2 (K-M5-5): registri dan status CLAUDE.md pada commit stempel M4.
+    r_rows, r_exc, r_devs, r_claude, src = rows, exc, devs, claude, ""
+    if gate2:
+        src = f" (stempel M4 {stamp_rev})"
+        at = {}
+        for rel in STAMPED:
+            text, err = read_at(root, stamp_rev, rel)
+            if text is None:
+                errors.append(f"{rel} pada stempel M4 {stamp_rev} tidak terbaca (git show): {err}")
+            at[rel] = text or ""
+        r_rows = registry(at["docs/stubs.md"])
+        r_exc = adr_table(at["docs/adr/0003-stub-m1-melewati-m4.md"], "Pengecualian biaya bernama")
+        r_devs = at["docs/deviations.md"]
+        r_claude = at["CLAUDE.md"]
     kelas = {}
-    for r in rows.values():
+    for r in r_rows.values():
         kelas[r.get("Kelas", "?")] = kelas.get(r.get("Kelas", "?"), 0) + 1
-    dev_ids = sorted(int(x) for x in re.findall(r"^\| DEV-(\d+) \|", devs, re.M))
+    dev_ids = sorted(int(x) for x in re.findall(r"^\| DEV-(\d+) \|", r_devs, re.M))
     computed = {
-        "baris": len(rows), "d4": kelas.get("D-4", 0), "diam": kelas.get("diam", 0),
-        "d4diam": kelas.get("D-4+diam", 0), "exc": len(exc),
-        "exc_m3": sum(1 for l in exc.values() if re.search(r"Usulan M3", l)),
-        "exc_u4b": len(expected["U4b"]), "dev": len(dev_ids), "devmax": dev_ids[-1] if dev_ids else 0,
+        "baris": len(r_rows), "d4": kelas.get("D-4", 0), "diam": kelas.get("diam", 0),
+        "d4diam": kelas.get("D-4+diam", 0), "exc": len(r_exc),
+        "exc_m3": sum(1 for l in r_exc.values() if re.search(r"Usulan M3", l)),
+        "exc_u4b": sum(1 for l in r_exc.values() if "U4b" in l), "dev": len(dev_ids),
+        "devmax": dev_ids[-1] if dev_ids else 0,
     }
     am = re.search(r"^Angka registri: (\d+) baris stub \(D-4 (\d+), diam (\d+), D-4\+diam (\d+)\); (\d+) pengecualian "
                    r"biaya bernama \((\d+) asal M3, (\d+) U4b\); (\d+) baris DEV \(DEV-1\.\.DEV-(\d+)\b", report, re.M)
@@ -280,21 +314,23 @@ def check(root, mode_arg):
         keys = ["baris", "d4", "diam", "d4diam", "exc", "exc_m3", "exc_u4b", "dev", "devmax"]
         for k, v in zip(keys, am.groups()):
             if int(v) != computed[k]:
-                soft.append(f"report.md 'Angka registri': {k} = {v}, hitungan mesin {computed[k]}")
-    st = section(claude, "## Status")
-    if not st:
-        errors.append("CLAUDE.md: bagian '## Status' tidak ada")
+                soft.append(f"report.md 'Angka registri': {k} = {v}, hitungan mesin{src} {computed[k]}")
+    r_st = section(r_claude, "## Status")
+    if not r_st:
+        errors.append(f"CLAUDE.md{src}: bagian '## Status' tidak ada")
     else:
-        if not re.search(r"^- \*\*M4\*\*", st, re.M):
-            errors.append("CLAUDE.md Status: tanpa butir '- **M4**'")
-        if "8023" not in claude:
-            errors.append("CLAUDE.md: port 8023 (proses B e2e-karat, KARAT_URL_B) tidak disebut")
-        if "M3-D18" in st:
-            errors.append("CLAUDE.md Status: masih menyebut M3-D18 (kerja paralel M4: M4-D5, docs/m4/owners.tsv)")
-        if f"DEV-1..{computed['devmax']}" not in st:
-            soft.append(f"CLAUDE.md Status: tidak menyebut DEV-1..{computed['devmax']}")
-        if not re.search(rf"\b{computed['baris']} baris\b", st):
-            soft.append(f"CLAUDE.md Status: tidak menyebut registri {computed['baris']} baris")
+        if not re.search(r"^- \*\*M4\*\*", r_st, re.M):
+            errors.append(f"CLAUDE.md{src} Status: tanpa butir '- **M4**'")
+        if "8023" not in r_claude:
+            errors.append(f"CLAUDE.md{src}: port 8023 (proses B e2e-karat, KARAT_URL_B) tidak disebut")
+        if "M3-D18" in r_st:
+            errors.append(f"CLAUDE.md{src} Status: masih menyebut M3-D18 (kerja paralel M4: M4-D5, docs/m4/owners.tsv)")
+        if f"DEV-1..{computed['devmax']}" not in r_st:
+            soft.append(f"CLAUDE.md{src} Status: tidak menyebut DEV-1..{computed['devmax']}")
+        if not re.search(rf"\b{computed['baris']} baris\b", r_st):
+            soft.append(f"CLAUDE.md{src} Status: tidak menyebut registri {computed['baris']} baris")
+    # Cek Gate 2 butir 9 atas CLAUDE.md working tree.
+    st = section(claude, "## Status")
 
     # 4. path skenario dan angka basi
     for mm in SCEN.finditer(report):
@@ -390,8 +426,8 @@ def check(root, mode_arg):
     return errors, warnings, mode, counts
 
 
-def run(root, mode_arg):
-    errors, warnings, mode, counts = check(root, mode_arg)
+def run(root, mode_arg, stamp_rev=M4_STAMP_REV):
+    errors, warnings, mode, counts = check(root, mode_arg, stamp_rev)
     for w in warnings:
         print(f"PERINGATAN: {w}", file=sys.stderr)
     for e in errors:
@@ -607,19 +643,63 @@ def self_test(script):
         "usulan, menunggu Gate 2", "diterima")})
     case("isian tanpa kategori", 1, extra="{{diisi S18b nanti}}")
     case("kategori isian tidak dikenal", 1, extra="{{diisi S18b:lain: x}}")
+    # K-M5-5: sesudah Gate 2 angka registri dan status CLAUDE.md dibaca pada commit stempel M4 (git show), bukan working
+    # tree. Stempel bawaan setiap kasus = isi working tree kasus itu; `stamp` menimpa berkas di commit stempel saja.
+    m5_stubs = FAKE["docs/stubs.md"] + "| S-M5-01 | a | b | c | D-4 | M5 (`SPEC.md:369`) |\n"
+    m5_devs = FAKE["docs/deviations.md"] + "| DEV-4 | a | b | M5 |\n"
+    m5_claude = G2_FILES["CLAUDE.md"].replace("registri 5 baris; DEV-1..3", "registri 6 baris; DEV-1..4")
+    m5_head = dict(G2_FILES, **final_files, **{"docs/stubs.md": m5_stubs, "docs/deviations.md": m5_devs,
+                                               "CLAUDE.md": m5_claude})
+    at_stamp = {rel: FAKE[rel] for rel in ("docs/stubs.md", "docs/deviations.md", "CLAUDE.md",
+                                           "docs/adr/0003-stub-m1-melewati-m4.md")}
+    g2_final = dict(G2_KW, mode="final")
+    case("Gate 2: registri HEAD bertambah baris M5, angka dari stempel cocok", 0, files=m5_head, stamp=at_stamp,
+         **g2_final)
+    case("Gate 2: registri HEAD bertambah baris M5 dan stempel = HEAD", 1, files=m5_head, **g2_final)
+    case("Gate 2: baris stub stempel tidak cocok dengan laporan", 1, files=m5_head,
+         stamp=dict(at_stamp, **{"docs/stubs.md": m5_stubs}), **g2_final)
+    case("Gate 2: nomor DEV tertinggi stempel tidak cocok", 1, files=m5_head,
+         stamp=dict(at_stamp, **{"docs/deviations.md": m5_devs}), **g2_final)
+    case("Gate 2: CLAUDE.md stempel tanpa DEV-1..3", 1, files=m5_head,
+         stamp=dict(at_stamp, **{"CLAUDE.md": FAKE["CLAUDE.md"].replace("DEV-1..3", "DEV-1..2")}), **g2_final)
+    case("Gate 2: CLAUDE.md stempel tanpa butir M4", 1, files=m5_head,
+         stamp=dict(at_stamp, **{"CLAUDE.md": FAKE["CLAUDE.md"].replace("- **M4** ", "- M4 ")}), **g2_final)
+    case("Gate 2: CLAUDE.md stempel tanpa port 8023", 1, files=m5_head,
+         stamp=dict(at_stamp, **{"CLAUDE.md": FAKE["CLAUDE.md"].replace("port 8023", "port 8021")}), **g2_final)
+    case("Gate 2: commit stempel tidak terbaca", 1, files=m5_head, stamp=at_stamp, stamp_rev="0123abc", **g2_final)
+    case("Gate 2: CLAUDE.md HEAD masih menunggu keputusan Gate 2 walau stempel sah", 1,
+         files=dict(m5_head, **{"CLAUDE.md": m5_claude.replace("Gate 2 diputuskan 13 Des 2026",
+                                                               "menunggu keputusan Gate 2")}), stamp=at_stamp,
+         **g2_final)
+    case("tanpa bagian 14: registri working tree tetap dinilai walau stempel cocok", 1,
+         files=dict(final_files, **{"docs/stubs.md": m5_stubs}), stamp={"docs/stubs.md": FAKE["docs/stubs.md"]},
+         **final_kw)
 
+    def write_tree(tmp, tree):
+        for rel, text in tree.items():
+            path = os.path.join(tmp, rel)
+            if text is None:
+                if os.path.exists(path):
+                    os.remove(path)
+                continue
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+
+    git = ["git", "-c", "user.name=uji", "-c", "user.email=uji@example.invalid", "-c", "commit.gpgsign=false",
+           "-c", "core.hooksPath=/dev/null"]
     fails = 0
     for name, want_rc, cli, files, kw in cases:
         with tempfile.TemporaryDirectory() as tmp:
             merged = dict(FAKE)
             merged.update(files)
-            for rel, text in merged.items():
-                if text is None:
-                    continue
-                path = os.path.join(tmp, rel)
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                with open(path, "w", encoding="utf-8") as f:
-                    f.write(text)
+            # Commit stempel: isi working tree kasus, ditimpa `stamp`; lalu working tree ditulis ulang.
+            write_tree(tmp, dict(merged, **kw.get("stamp", {})))
+            for argv in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "stempel"]):
+                subprocess.run(git + ["-C", tmp] + argv, check=True, capture_output=True)
+            rev = subprocess.run(git + ["-C", tmp, "rev-parse", "HEAD"], check=True, capture_output=True,
+                                 text=True).stdout.strip()
+            write_tree(tmp, merged)
             params = dict(GOOD)
             params.update({k: v for k, v in kw.items() if k in GOOD})
             rep = REPORT.format(**params)
@@ -630,7 +710,8 @@ def self_test(script):
             os.makedirs(os.path.join(tmp, "docs/m4"), exist_ok=True)
             with open(os.path.join(tmp, "docs/m4/report.md"), "w", encoding="utf-8") as f:
                 f.write(rep)
-            argv = ["bash", script, "--root", tmp] + (["--mode", cli] if cli != "auto" else [])
+            argv = ["bash", script, "--root", tmp, "--stamp-rev", kw.get("stamp_rev", rev)]
+            argv += ["--mode", cli] if cli != "auto" else []
             p = subprocess.run(argv, capture_output=True, text=True)
             if os.environ.get("CHECK_M4_DOCS_VERBOSE") == "1":
                 print(f"--- {name}: rc {p.returncode}\n{p.stderr}{p.stdout}", file=sys.stderr)
@@ -644,11 +725,14 @@ def self_test(script):
 def main(argv):
     if argv and argv[0] == "--self-test":
         return self_test(argv[1])
-    root, mode = None, "auto"
+    root, mode, stamp_rev = None, "auto", M4_STAMP_REV
     i = 0
     while i < len(argv):
         if argv[i] == "--root":
             root = argv[i + 1]
+            i += 2
+        elif argv[i] == "--stamp-rev":
+            stamp_rev = argv[i + 1]
             i += 2
         elif argv[i] == "--mode":
             mode = argv[i + 1]
@@ -659,7 +743,7 @@ def main(argv):
     if mode not in MODES + ("auto",):
         print(f"mode tidak dikenal: {mode}", file=sys.stderr)
         return 2
-    return run(root, mode)
+    return run(root, mode, stamp_rev)
 
 
 sys.exit(main(sys.argv[1:]))
