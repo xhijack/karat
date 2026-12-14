@@ -182,6 +182,11 @@ pub async fn serve(opts: &GlobalOpts, args: ServeArgs) -> anyhow::Result<()> {
         ..AppConfig::default()
     };
     let state = AppState::new(config, registry).map_err(CliError::from_registry)?;
+    // M5-D9 g (S10): antrean Redis tanpa worker untuk site-nya -> WARN sekali sesudah 30 detik.
+    if karat_jobs::JobsBackend::from_env().is_ok_and(|b| b == karat_jobs::JobsBackend::Redis) {
+        let names = crate::sites::all_sites(&opts.sites).unwrap_or_default();
+        karat_jobs::worker::spawn_worker_watch(state.clone(), names);
+    }
     for l in &listeners {
         if let Ok(addr) = l.local_addr() {
             tracing::info!(%addr, "karat serve");

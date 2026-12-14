@@ -8,6 +8,7 @@
 
 pub mod serve;
 pub mod sites;
+pub mod worker;
 
 pub use sites::{SiteRunner, get_site, get_sites};
 
@@ -53,6 +54,8 @@ pub struct GlobalOpts {
 pub enum Command {
     /// Jalankan server HTTP dan realtime.
     Serve(serve::ServeArgs),
+    /// Jalankan worker antrean job Redis (`bench worker`; butuh `KARAT_JOBS_BACKEND=redis`).
+    Worker(worker::WorkerArgs),
 }
 
 /// Galat CLI bertipe. Galat pemakaian (`SiteNotSpecifiedError`, `IncorrectSitePath`, `CommandFailedError` yang
@@ -176,6 +179,7 @@ pub fn composed_registry(opts: &GlobalOpts) -> Result<Registry, CliError> {
 pub async fn run(cli: Cli) -> anyhow::Result<()> {
     match cli.command {
         Command::Serve(args) => serve::serve(&cli.global, args).await,
+        Command::Worker(args) => worker::worker(&cli.global, args).await,
     }
 }
 
@@ -192,6 +196,7 @@ mod tests {
                 global,
                 command: Command::Serve(a),
             }) => (global, a),
+            Ok(other) => panic!("bukan serve: {other:?}"),
             Err(e) => panic!("{e}"),
         }
     }
