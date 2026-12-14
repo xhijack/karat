@@ -77,6 +77,9 @@ S9	scenarios/write/jobs/error_log_clear.yaml	reset
 S9	scenarios/write/dbdiff.yaml	hunk: bagian aturan Error Log (--patch per bagian, plan bagian 5.1)
 S9	e2e/tests/error-log.spec.ts	@M5 (plan bagian 5.2; pemilik integrasi gel. 4: S24)
 S9	docs/m5/handoff-s09.md
+S9	crates/karat-core/src/cache.rs	hunk: CacheBackend::{lpush,rpop} + SiteCache::{lpush_raw,rpop_raw} (global_search.py:sync_value_in_queue, sync_global_search); ditambah S9 dengan izin orchestrator
+S9	crates/karat-db/src/cache/backend.rs	hunk: RedisBackend lpush/rpop; ditambah S9 dengan izin orchestrator
+S9	crates/karat-doc/src/validate.rs	hunk: uji global_search_child_fail_closed_db dihapus (pagar check_global_search dicabut, uji pengganti di global_search.rs); ditambah S9 dengan izin orchestrator
 
 # --- S10 Jobs II: antrean Redis, worker, karat worker, migrasi DEV-29 (plan bagian 3.2 S10) ---
 S10	crates/karat-jobs/src/queue.rs
