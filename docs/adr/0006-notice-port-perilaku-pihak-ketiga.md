@@ -18,6 +18,14 @@ parser multipart, helper `werkzeug.http`/`werkzeug.utils`, dan pencocok rule `/a
 ditiru tetapi tidak disebut ADR ini (antara lain gunicorn, nginx, MarkupSafe, PyPika) belum diinventarisasi; perluasan
 cakupan opsi B ke pustaka itu butir terbuka M5 (keputusan ORCH/user).
 
+Pelaksanaan perluasan (K-GATE2-14, M5): inventaris S1 M5 (`docs/m5/handoff-s01.md` bagian "Notice") diterapkan agen
+gerbang G1 M5 (14 Des 2026) dengan lisensi dan versi terpasang yang diverifikasi dari `*.dist-info` di container
+sandbox image oracle: bagian gunicorn, nginx, MarkupSafe, PyPika, PyMySQL, passlib, pydantic/pydantic-core, orjson
+(pilihan MIT), Babel + data CLDR, Jinja2, Pillow, filetype, redis-py, sql-metadata, moment-timezone, zxcvbn-python, dan
+zxcvbn Dropbox (S6), serta perluasan daftar modul CPython. Tanpa bagian tersendiri (dicatat di `THIRD_PARTY_NOTICES.md`):
+mysqlclient (GPL, hanya perilaku teramati), cryptography (spesifikasi Fernet), Redis server (perilaku protokol), dan
+`filelock` 3.x (Unlicense, domain publik; semantik `UnixFileLock` di `crates/karat-core/src/config.rs`, S5 M5).
+
 ## Konteks
 
 - `THIRD_PARTY_NOTICES.md` memuat lisensi Frappe (MIT), allowlist html5lib, dan bleach-allowlist (data yang disalin
