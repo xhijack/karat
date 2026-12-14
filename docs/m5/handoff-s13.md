@@ -15,8 +15,8 @@ Customize Form; `interfaces.md` bagian 10), S12 (`validate_column_name` versi Un
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| Kerangka: signature `karat_doc::doctype_validate::validate_fields_for_doctype` (badan sementara D-4 tanpa pemakai, diganti di commit S13 berikutnya), baris `mod`, handoff | selesai | (commit ini) |
-| Predikat Unicode CPython: generator, tabel, `py_isalpha`/`py_isdigit`/`py_isalnum`/`py_word_char`, uji semua code point | berjalan | |
+| Kerangka: signature `karat_doc::doctype_validate::validate_fields_for_doctype` (badan sementara D-4 tanpa pemakai, diganti di commit S13 berikutnya), baris `mod`, handoff | selesai | `5019818` |
+| Predikat Unicode CPython: generator `oracle/scripts/gen_unicode_tables.py` (container sandbox `--network none`, Python 3.14.8, Unicode 16.0.0), tabel `crates/karat-core/data/unicode_tables.rs` (rentang ALPHA 677, DECIMAL 71, DIGIT 90, NUMERIC 226; digest sha256 per predikat dihitung CPython per code point, `\w` lewat `re.fullmatch`), `karat_core::pystr::{py_isalpha, py_isdecimal, py_isdigit, py_isnumeric, py_isalnum, py_word_char, py_str_isalpha, py_str_isdigit, py_str_isalnum, PY_VERSION, PY_UNIDATA_VERSION}`; uji `tabel_unicode_sama_dengan_cpython` (0x110000 code point x 6 predikat sama dengan digest CPython; mutasi satu rentang `(0x41, 0x5A)` -> `(0x41, 0x59)` membuatnya gagal) dan `predikat_unicode_beda_dari_rust`; pembangkitan ulang identik byte demi byte | selesai | (commit ini) |
 | Manifest `dir()` per controller: generator diperluas, JSON dibangkitkan ulang, `tests/core_controllers.rs` | belum | |
 | `doctype_validate.rs`: 30 pemeriksaan `validate_fields` dan fungsi pendamping, uji per pemeriksaan (pesan persis) | belum | |
 | Handoff bagian Antarmuka nyata, Cara uji, Skenario, Registri, Notice, Upstream map, Ukuran, Lingkungan | belum | |

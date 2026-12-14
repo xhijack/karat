@@ -82,6 +82,74 @@ pub fn repr_str(s: &str) -> String {
     out
 }
 
+/// Tabel predikat karakter CPython (Python dan Unicode image oracle, bukan versi Unicode `char` Rust), dibangkitkan
+/// `oracle/scripts/gen_unicode_tables.py` (M5 S13, plan bagian 3.2 S13).
+mod unicode_tables {
+    include!("../data/unicode_tables.rs");
+}
+
+pub use unicode_tables::{PY_UNIDATA_VERSION, PY_VERSION};
+
+/// `cp` ada di salah satu rentang inklusif `table` (terurut, tidak bertumpuk).
+fn in_ranges(table: &[(u32, u32)], cp: u32) -> bool {
+    let i = table.partition_point(|&(start, _)| start <= cp);
+    i.checked_sub(1)
+        .and_then(|j| table.get(j))
+        .is_some_and(|&(_, end)| cp <= end)
+}
+
+/// `str.isalpha()` Python untuk satu karakter (`_PyUnicode_IsAlpha`: kategori Lu, Ll, Lt, Lm, Lo). Berbeda dengan
+/// `char::is_alphabetic` (properti `Alphabetic`, mis. tanda gabung Mn/Mc dan `Nl` ikut di Rust).
+pub fn py_isalpha(c: char) -> bool {
+    in_ranges(unicode_tables::ALPHA, u32::from(c))
+}
+
+/// `str.isdecimal()` Python untuk satu karakter (`_PyUnicode_IsDecimalDigit`).
+pub fn py_isdecimal(c: char) -> bool {
+    in_ranges(unicode_tables::DECIMAL, u32::from(c))
+}
+
+/// `str.isdigit()` Python untuk satu karakter (`_PyUnicode_IsDigit`: decimal ditambah digit seperti superskrip
+/// `²` dan angka berlingkar `①`).
+pub fn py_isdigit(c: char) -> bool {
+    in_ranges(unicode_tables::DIGIT, u32::from(c))
+}
+
+/// `str.isnumeric()` Python untuk satu karakter (`_PyUnicode_IsNumeric`: digit ditambah pecahan `½`, angka Romawi,
+/// CJK `五`, dan seterusnya).
+pub fn py_isnumeric(c: char) -> bool {
+    in_ranges(unicode_tables::NUMERIC, u32::from(c))
+}
+
+/// `str.isalnum()` Python untuk satu karakter (`Py_UNICODE_ISALNUM` = isalpha atau isdecimal atau isdigit atau
+/// isnumeric).
+pub fn py_isalnum(c: char) -> bool {
+    py_isalpha(c) || py_isdecimal(c) || py_isdigit(c) || py_isnumeric(c)
+}
+
+/// `\w` pola `str` modul `re` (bawaan Unicode; `SRE_UNI_IS_WORD` = `Py_UNICODE_ISALNUM(ch) || ch == '_'`), mis.
+/// `[\W]` di `frappe/database/schema.py:validate_column_name` dan `DEPENDS_ON_PATTERN`
+/// (`core/doctype/doctype/doctype.py`). Bukan `\w` crate `regex` (properti Unicode `Alphabetic`, `M`, `Pc`,
+/// `Join_Control`, versi Unicode crate).
+pub fn py_word_char(c: char) -> bool {
+    c == '_' || py_isalnum(c)
+}
+
+/// `s.isalpha()` Python untuk teks: tidak kosong dan semua karakter [`py_isalpha`].
+pub fn py_str_isalpha(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(py_isalpha)
+}
+
+/// `s.isdigit()` Python untuk teks: tidak kosong dan semua karakter [`py_isdigit`].
+pub fn py_str_isdigit(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(py_isdigit)
+}
+
+/// `s.isalnum()` Python untuk teks: tidak kosong dan semua karakter [`py_isalnum`].
+pub fn py_str_isalnum(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(py_isalnum)
+}
+
 /// Kebenaran (truthiness) nilai JSON seperti `bool(x)` Python.
 pub fn truthy(v: &serde_json::Value) -> bool {
     use serde_json::Value as J;
@@ -512,6 +580,71 @@ mod tests {
         assert_eq!(py_float_str("\u{ff15}\u{ff0e}5"), None);
         assert_eq!(py_float_str("\u{bd}"), None, "No, bukan Nd");
         assert_eq!(py_int_str("\u{b2}"), None, "superskrip bukan Nd");
+    }
+
+    /// sha256 atas `b"1"`/`b"0"` per code point U+0000..U+10FFFF (surrogate: bukan `char`, jadi `b"0"`, sama dengan
+    /// CPython karena kategori `Cs`), format digest `gen_unicode_tables.py`.
+    fn digest_of(pred: impl Fn(char) -> bool) -> String {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        let mut buf = Vec::with_capacity(0x11_0000);
+        for cp in 0..0x11_0000u32 {
+            let f = char::from_u32(cp).is_some_and(&pred);
+            buf.push(if f { b'1' } else { b'0' });
+        }
+        h.update(&buf);
+        h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// Plan bagian 3.2 S13: predikat dibandingkan dengan CPython oracle untuk semua code point (digest dihitung
+    /// CPython per code point, terpisah dari rentang; `\w` lewat `re.fullmatch`, jadi rumus `SRE_UNI_IS_WORD` ikut
+    /// terbukti).
+    #[test]
+    fn tabel_unicode_sama_dengan_cpython() {
+        use unicode_tables as t;
+        assert_eq!((PY_VERSION, PY_UNIDATA_VERSION), ("3.14.8", "16.0.0"));
+        assert_eq!(digest_of(py_isalpha), t::SHA256_ALPHA, "isalpha");
+        assert_eq!(digest_of(py_isdecimal), t::SHA256_DECIMAL, "isdecimal");
+        assert_eq!(digest_of(py_isdigit), t::SHA256_DIGIT, "isdigit");
+        assert_eq!(digest_of(py_isnumeric), t::SHA256_NUMERIC, "isnumeric");
+        assert_eq!(digest_of(py_isalnum), t::SHA256_ALNUM, "isalnum");
+        assert_eq!(digest_of(py_word_char), t::SHA256_WORD, "re \\w");
+        for table in [t::ALPHA, t::DECIMAL, t::DIGIT, t::NUMERIC] {
+            assert!(table.iter().all(|&(a, b)| a <= b && b < 0x11_0000));
+            assert!(
+                table.windows(2).all(|w| w[0].1 + 1 < w[1].0),
+                "terurut, tidak bertumpuk, tidak bersebelahan"
+            );
+        }
+    }
+
+    /// Titik beda Python vs Rust yang terlihat dari luar (fieldname Custom Field `set_fieldname`,
+    /// `validate_column_name`).
+    #[test]
+    fn predikat_unicode_beda_dari_rust() {
+        // Tanda gabung Mn: `Alphabetic` di Rust, bukan alpha/\w di Python (dicek di oracle: "câmpo" NFD).
+        assert!('\u{345}'.is_alphabetic() && !py_isalpha('\u{345}') && !py_word_char('\u{345}'));
+        assert!(!py_word_char('\u{301}'));
+        // Nl: angka Romawi, Rust alphabetic, Python numeric (jadi \w) tetapi bukan alpha.
+        assert!('\u{216B}'.is_alphabetic() && !py_isalpha('\u{216B}'));
+        assert!(py_isnumeric('\u{216B}') && py_word_char('\u{216B}') && !py_isdigit('\u{216B}'));
+        // Superskrip: digit bukan decimal; pecahan: numeric bukan digit.
+        assert!(py_isdigit('\u{b2}') && !py_isdecimal('\u{b2}'));
+        assert!(py_isnumeric('\u{bd}') && !py_isdigit('\u{bd}'));
+        // CJK `五`: alpha (Lo) sekaligus numeric.
+        assert!(py_isalpha('\u{4E94}') && py_isnumeric('\u{4E94}'));
+        // ZWNJ: `\w` crate regex (Join_Control), bukan `\w` Python.
+        assert!(!py_word_char('\u{200C}'));
+        assert!(py_isalpha('\u{aa}') && py_isalpha('\u{540D}') && py_isalpha('\u{e2}'));
+        assert!(py_word_char('_') && !py_isalnum('_') && !py_word_char('-'));
+        assert!(py_str_isalpha("câmpo") && !py_str_isalpha("") && !py_str_isalpha("a1"));
+        assert!(py_str_isdigit("\u{b2}3") && py_str_isalnum("名前1") && !py_str_isalnum("a_b"));
+        // Digit decimal Unicode untuk int()/float() (DECIMAL_ZEROS) sama dengan tabel CPython.
+        for cp in 0x80..0x11_0000u32 {
+            if let Some(c) = char::from_u32(cp) {
+                assert_eq!(unicode_decimal(c).is_some(), py_isdecimal(c), "U+{cp:04X}");
+            }
+        }
     }
 
     #[test]
