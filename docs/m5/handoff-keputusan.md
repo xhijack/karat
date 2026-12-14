@@ -302,3 +302,17 @@ bagian "Keputusan ORCH sesudah review G1 (14 Des 2026 malam)" (K-M5-20..K-M5-29)
   kini mencakup G1-fix/G1-fix-b. Hasil: 495 lulus, 0 gagal (run pertama 494/1 karena `crates/*/src/lib.rs` adalah
   baris bersama; contoh negatif diganti `pystr.rs`, direktori uji run gagal `/tmp/commit-own-test.J7LXQL` tertinggal,
   `rm -rf` ditolak izin, lihat bagian 7).
+- [x] **3a. G1E-1** (commit yang sama dengan butir ini; review-g1 G1E-1, major): `ControllerRegistry::status`
+  (`crates/karat-doc/src/controller.rs`) memberi `Plain` untuk modul `Karat Fixtures V5` (ketujuh kelas fixture v5
+  hanya `pass`; `frappe/desk/form/load.py:getdoc` -> `run_method("onload")`, `frappe/model/document.py:insert` tanpa
+  hook). Uji unit `status_modul_fixture_v5_plain` (positif tujuh DocType untuk Load/Save/Submit/Cancel/Delete, negatif
+  `Karat Fixtures V6`, `karat fixtures v5`, spasi depan/belakang/ganda, `V50`; kontrol `Karat Fixtures`), uji V4
+  memakai `V6` sebagai nama mirip. Skenario baru `scenarios/read/fixture/v5_getdoc.yaml` (`milestone: M5`, token
+  `user_sysmgr`, enam langkah `expect_same: [status, raw]`): self-check oracle hidup lulus (kunci bersama), oracle vs
+  Karat pribadi `karat_m5g1o` :19500 `--milestone M4 --karat-log` 6 PASS, 0 FAIL, H5 0 baris. Smoke getdoc ketujuh
+  DocType (KT Customize, KT Customize Row, KT Customized, KT Customized Row, KT Perm Target, KT Queued Submit, KT
+  Timeline): enam pertama raw identik byte demi byte; KT Timeline `kt5-timeline-1/-2` oracle 200, Karat 501 D-4
+  S-DOC-10 "docinfo.communications berisi baris" (milik S19, terdokumentasi; tidak dimasukkan ke skenario). Insert REST
+  di Karat pribadi: KT Customize, KT Perm Target, KT Queued Submit, KT Timeline 200; KT Customized 417 `MandatoryError`
+  `category` (Property Setter `reqd` seed, perilaku `Plain` yang benar). Sebelum perbaikan semuanya 501 S-DOC-12
+  (bukti review-g1 E11). Guard S-DOC-12 kini benar tanpa perubahan teks.

@@ -1,0 +1,57 @@
+# Fixture v5 (docs/m5/plan.md U1; G1E-1 review G1, K-M5-20): getdoc dokumen seed ketujuh DocType modul
+# `Karat Fixtures V5`. Controller ketujuh kelas di `oracle/apps/karat_fixtures/karat_fixtures/karat_fixtures_v5/
+# doctype/*/*.py` hanya `pass`, jadi `frappe/desk/form/load.py:getdoc` -> `doc.run_method("onload")` tanpa hook dan
+# Karat memperlakukannya `Plain` seperti fixture v1-v4 (`crates/karat-doc/src/controller.rs:ControllerRegistry::status`;
+# sebelum G1E-1 semuanya 501 D-4 S-DOC-12 "controller <DocType>.onload"). Child (KT Customize Row, KT Customized Row)
+# dibaca lewat nama barisnya. Token API user_sysmgr (System Manager + KT User, tanpa sesi; request token hanya
+# menulis tabUser.last_active/last_ip, K-M5-11). KT Timeline (`kt5-timeline-1/-2`) sengaja tidak di sini: getdoc-nya
+# berhenti di D-4 S-DOC-10 "docinfo.communications berisi baris" (Communication `kt5-comm-*`), milik S19
+# (docinfo penuh, gelombang 3). DocType v5 tidak ber-`track_seen`/`track_views`, jadi getdoc tidak menulis _seen
+# atau View Log.
+name: read/fixture/v5_getdoc
+milestone: M5
+headers:
+  Accept: application/json
+  Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001"
+steps:
+  - name: getdoc KT Customize kt5-cust-1 (child KT Customize Row)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Customize, name: kt5-cust-1 }
+    expect_same: [status, raw]
+
+  - name: getdoc child KT Customize Row
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Customize Row, name: nlojarddtd }
+    expect_same: [status, raw]
+
+  - name: getdoc KT Customized kt5-customized-1 (Custom Field dan Property Setter seed)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Customized, name: kt5-customized-1 }
+    expect_same: [status, raw]
+
+  - name: getdoc child KT Customized Row
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Customized Row, name: nlvh44l4k3 }
+    expect_same: [status, raw]
+
+  - name: getdoc KT Perm Target kt5-permtarget-1 (permlevel 1)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Perm Target, name: kt5-permtarget-1 }
+    expect_same: [status, raw]
+
+  - name: getdoc KT Queued Submit kt5-queued-1 (draf)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Queued Submit, name: kt5-queued-1 }
+    expect_same: [status, raw]

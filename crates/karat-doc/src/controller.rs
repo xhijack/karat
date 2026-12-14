@@ -4,8 +4,9 @@
 //!
 //! Status bawaan ([`ControllerRegistry::builtin`]), sama dengan aturan M1/M2:
 //!
-//! - `Plain`: DocType app `karat_fixtures` (modul `Karat Fixtures`: semua controller-nya `pass`, dicek di
-//!   `oracle/apps/karat_fixtures`) dan DocType kustom (`custom=1`, bukan tree) yang memakai kelas `Document` dasar.
+//! - `Plain`: DocType app `karat_fixtures` (modul `Karat Fixtures`, `Karat Fixtures V4`, dan `Karat Fixtures V5`: semua
+//!   controller-nya `pass`, dicek di `oracle/apps/karat_fixtures`) dan DocType kustom (`custom=1`, bukan tree) yang
+//!   memakai kelas `Document` dasar.
 //! - `Internal(&[Use::InternalInsert])`: `Version` (insert internal dari `save_version`; controller-nya hanya punya
 //!   `onload` dan helper diff) dan `Activity Log` (insert internal dari [`crate::activity_log`], `before_insert`/
 //!   `validate` di-port di sana).
@@ -374,6 +375,11 @@ impl ControllerRegistry {
             || meta.module() == Some("Karat Fixtures")
             // Fixture v4 (M4 U1): controller kosong seperti fixture v1-v3 (S10).
             || meta.module() == Some("Karat Fixtures V4")
+            // Fixture v5 (M5 U1, G1E-1 review G1, K-M5-20): ketujuh kelas di
+            // `oracle/apps/karat_fixtures/karat_fixtures/karat_fixtures_v5/doctype/*/*.py` hanya `pass`, jadi
+            // `frappe/desk/form/load.py:getdoc` -> `doc.run_method("onload")` dan `frappe/model/document.py:insert`
+            // tanpa hook controller seperti fixture v1-v4.
+            || meta.module() == Some("Karat Fixtures V5")
             || (meta.custom() && !meta.truthy("is_tree"))
         {
             return Status::Plain;
@@ -821,13 +827,57 @@ mod tests {
             assert!(is_plain(&m, Use::Save), "{dt}");
         }
         for module in [
-            "Karat Fixtures V5",
+            "Karat Fixtures V6",
             "karat fixtures v4",
             "Karat Fixtures V4 ",
         ] {
             let m = meta("KT Lain", module, false, false);
             assert!(matches!(reg.status(&m), Status::Unported), "{module}");
         }
+    }
+
+    /// G1E-1 (review G1, K-M5-20): ketujuh DocType fixture v5 (modul `Karat Fixtures V5`, M5 U1, controller `pass`)
+    /// `Plain` seperti v1-v4, sehingga `getdoc` dan insert tidak jatuh ke D-4 S-DOC-12; nama modul yang mirip (beda
+    /// huruf besar, spasi, nomor versi) tetap `Unported`.
+    #[test]
+    fn status_modul_fixture_v5_plain() {
+        let reg = ControllerRegistry::builtin();
+        for dt in [
+            "KT Customize",
+            "KT Customize Row",
+            "KT Customized",
+            "KT Customized Row",
+            "KT Perm Target",
+            "KT Timeline",
+            "KT Queued Submit",
+        ] {
+            let m = meta(dt, "Karat Fixtures V5", false, false);
+            assert!(matches!(reg.status(&m), Status::Plain), "{dt}");
+            for u in [Use::Load, Use::Save, Use::Submit, Use::Cancel, Use::Delete] {
+                assert!(is_plain(&m, u), "{dt} {u:?}");
+            }
+        }
+        for module in [
+            "Karat Fixtures V6",
+            "karat fixtures v5",
+            "Karat Fixtures V5 ",
+            " Karat Fixtures V5",
+            "Karat Fixtures  V5",
+            "Karat Fixtures V50",
+            "Karat Fixtures",
+        ] {
+            let m = meta("KT Lain V5", module, false, false);
+            let st = reg.status(&m);
+            if module == "Karat Fixtures" {
+                // Kontrol: modul v1-v3 memang Plain.
+                assert!(matches!(st, Status::Plain), "{module}");
+            } else {
+                assert!(matches!(st, Status::Unported), "{module:?}");
+            }
+        }
+        // Tree di modul V5 tetap mengikuti aturan modul (bukan aturan custom non-tree): Plain.
+        let tree = meta("KT Tree V5", "Karat Fixtures V5", false, true);
+        assert!(matches!(reg.status(&tree), Status::Plain));
     }
 
     /// Varian D+: `init` tidak kosong membuat semua event ber-hook; kelas dasar selain `Document` juga;
