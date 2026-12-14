@@ -119,6 +119,8 @@ S10	crates/karat-doc/Cargo.toml	hunk: dev-dependency path karat-jobs (uji DB jal
 S10	crates/karat-desk/Cargo.toml	hunk: dev-dependency path karat-jobs (uji DB jalur enqueue lewat karat_jobs::testing, migrasi DEV-29), tanpa crate baru; ditambah S10 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
 S10	crates/karat-doc/tests/hook_order.rs	hunk: antrean uji karat_jobs::testing (delete_doc meng-enqueue delete_dynamic_links); ditambah S10 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
 S10	crates/karat-doc/tests/doc_db.rs	hunk: antrean uji karat_jobs::testing (delete_doc meng-enqueue delete_dynamic_links); ditambah S10 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
+S10	crates/karat-desk/tests/boot_db.rs	hunk: antrean uji karat_jobs::testing (boot is_job_enqueued nyata, legacy_gravatar_cleanup); ditambah S10 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
+S10	crates/karat-desk/tests/pool_db.rs	hunk: antrean job di registri uji (boot is_job_enqueued nyata); ditambah S10 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
 S10	docs/m5/handoff-s10.md
 
 # --- S11 Jobs III: cron, Scheduled Job Type, metode scheduler (plan bagian 3.2 S11) ---
