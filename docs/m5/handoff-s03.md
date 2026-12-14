@@ -20,6 +20,7 @@ mode laporan `@M5` di `run-tagged.sh` (M5-D3), helper E2E, `scripts/report/ci-st
 | Helper E2E (`secondBrowser`, `eventually`, `waitListLoaded`, `allowSocketIo404`, `dbQuery`), reporter JSON (`E2E_JSON_REPORT`), `E2E_KARAT_DB` diekspor e2e-karat.sh | selesai | (commit ini) |
 | `scripts/report/ci-stats.py` (+ `--self-test`), `scripts/ci-acceptance-map.tsv`, baris `acceptance:<n>` dan `total` di `history.tsv` | selesai | (commit ini) |
 | W7 sisi karat-difftest: `=> LULUS (2,3 dtk)`, kunci TSV `reset_count`, `reset_seconds`, `end_pause_seconds`, `full_dbdiff_seconds`, `property_seconds`, baris `difftest:rincian` | selesai | (commit ini) |
+| Permintaan S2: `compare_report` W4 (`difftest:myisam laporan`, `DdlSnapshot` mengikuti `MyisamMode`), `info_drift` dicetak, `finalize_oracle` `reset-db --verify-only` + manifest, `KARAT_RESTORE_LOG` -> `restore:cadangan`; uji DB `DdlSnapshot` | selesai | (commit ini) |
 | `docs/difftest.md`: `ddl` di format skenario, bagian "Target OE dan pagar oracle hidup di runner", "Langkah berisiko dan `ddl`", "Helper E2E dan mode laporan `@M5`" | selesai | (commit ini) |
 | Pengukuran `jobs_wait_seconds`/`prepare:e2e-karat` | sebagian: DB pribadi dan oracle hidup (baca/e2e- hash); OE tertahan swap (bagian 4) | (commit ini) |
 | Pembersihan | belum | |
@@ -71,6 +72,10 @@ mode laporan `@M5` di `run-tagged.sh` (M5-D3), helper E2E, `scripts/report/ci-st
   `dbdiff::Snapshot`: checksum, sequence dan tabel non-InnoDB dibaca saat `begin`, sisanya snapshot konsisten), kecuali
   tabel yang skemanya berubah: "sebelum" dibaca dari DB pristine (snapshot atas tabel ber-DDL gagal ERROR 1412).
 - `live_oracle_fence` juga memakai `fsrestore::is_live_oracle_db` (S2): DB tanpa awalan `karat_` = oracle hidup.
+- W4 (S2): `DdlSnapshot` memakai `dbdiff::MyisamMode::from_env()` seperti `dbdiff::Snapshot` (tabel non-InnoDB ke
+  `Delta::report` dalam mode laporan); `Runner::dbdiff_report` memanggil `dbdiff::compare_report` sesudah `compare`,
+  barisnya (`myisam laporan: …`) ditambahkan ke langkah `dbdiff (isi DB)` tanpa mengubah status;
+  `HarnessStats::{myisam_report_scenarios, myisam_report_lines}` -> kunci TSV dan baris log `difftest:myisam laporan`.
 
 ### 1.3 `main.rs` dan `oracle_jobs.rs`
 
@@ -145,6 +150,14 @@ mode laporan `@M5` di `run-tagged.sh` (M5-D3), helper E2E, `scripts/report/ci-st
   ringkasan TSV `reset_count`, `reset_seconds`, `end_pause_seconds`, `full_dbdiff_seconds`, `property_seconds`
   (ci.sh: baris `difftest:rincian <bagian> reset=<n>x/<s>s end_pause=<s>s full_dbdiff=<s>s property=<s>s`).
 
+- Permintaan S2 lain: penjaga run dan `counters --compare` mencetak `guard::info_drift` sebagai catatan
+  (`catatan (informatif, M5-D21): …`); `ci.sh: finalize_oracle` menjalankan `reset-db --admin-db … --target <db
+  oracle> --pristine <pristine> --verify-only [--manifest <pristine_manifest_file>]`; `KARAT_RESTORE_LOG=$logdir/
+  restore.tsv` diekspor dan `restore_history` menyalin `restore:cadangan <db> <alasan>` ke `history.tsv`; baris
+  `difftest:myisam laporan <bagian> <n> skenario, <m> baris`. `S2 guard_live_oracle` di `flush_oracle_cache` tidak
+  dipakai karena pagar S3 di sana lebih ketat (semua proyek compose di luar jendela ditolak, bukan hanya
+  `karat-oracle`).
+
 ### 1.7 Helper E2E dan data laporan
 
 - `e2e/tests/helpers.ts`: `secondBrowser(browser, user = ADMIN, url = requireSecondProcess())` -> `{ context, page,
@@ -174,8 +187,11 @@ mode laporan `@M5` di `run-tagged.sh` (M5-D3), helper E2E, `scripts/report/ci-st
 - O3/W5: `oracle_jobs::tests::{probe_persisten_membaca_per_baris, probe_persisten_macet_atau_mati_jatuh_ke_probe_lama}`
   (tiruan `sh`), `runner::tests::memo_idle_dibatalkan_request_dan_job_baru_tetap_ditunggu` (pembacaan dihitung, kontrol
   tanpa memo, antrean Karat sibuk = gagal), `jobs_karat::tests::bawaan_tanpa_antrean`.
-- `scripts/ci-parallel-test.sh` (88 lulus; kasus 8: tiga tahap, prepare, W7, `oracle_dirty_clear`) dan
+- `scripts/ci-parallel-test.sh` (90 lulus; kasus 8: tiga tahap, prepare, W7, `oracle_dirty_clear`) dan
   `scripts/ci-e2e-report-test.sh` (105 lulus; kasus 1f dan 3 mode laporan `@M5`, 1g baris acceptance).
+- Uji DB `runner::tests::ddl_snapshot_dan_skema_terhadap_db_nyata`: `KARAT_TEST_SITES=$PWD/var/sites-<db> cargo test
+  -p karat-difftest --lib ddl_snapshot` (DB sementara `<db>_s3p`/`<db>_s3t`, dihapus sesudahnya; lulus terhadap
+  `karat_m5s03`).
 - `python3 -I scripts/report/ci-stats.py --self-test`; `python3 -I scripts/report/ci-stats.py --milestone M4 --full-only`.
 - `cd e2e && npx playwright test --list` (helper dan config termuat).
 - `karat-difftest --check`: 0 langkah berisiko warisan, 0 skenario `ddl: true` (sebelum S2/S12/S16 menambah).

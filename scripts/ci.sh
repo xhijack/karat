@@ -151,6 +151,9 @@ fi
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 logdir="target/ci/$stamp"
 mkdir -p "$logdir"
+# O1 (S2): restore_oracle/restore_karat_db yang jatuh ke impor penuh menulis `restore:cadangan<TAB>db<TAB>alasan` ke
+# berkas ini; disalin ke history.tsv di akhir run (restore_history).
+export KARAT_RESTORE_LOG="$PWD/$logdir/restore.tsv"
 # Milestone gerbang dan tahap run ini di history.tsv (S18): stempel penutupan milestone harus bisa dicocokkan dengan
 # gerbangnya, bukan hanya dengan hasil per tahap.
 printf '%s\t%s\t%s\t%s\t%s\n' "$stamp" "$rev" gerbang "$MILESTONE ${stages[*]}" - >>target/ci/history.tsv
@@ -333,6 +336,13 @@ finalize_oracle() {
   difftest_bin counters --oracle-db "mysql://root:${ORACLE_DB_ROOT_PASSWORD}@127.0.0.1:${ORACLE_DB_PORT}/$db" \
     --compare "$base" || rc=1
   verify_files oracle || rc=1
+  # O1 (S2, docs/m5/ci.md 7.2): checksum dan sidik skema DB oracle = DB pristine, dan DB pristine = manifest
+  # fixtures/pristine-v<n>.sums (pristine_manifest_file; kosong bila manifest untuk snapshot lain, mis. sebelum G1 v5).
+  local manifest margs=()
+  manifest="$(pristine_manifest_file 2>/dev/null || true)"
+  [ -n "$manifest" ] && margs=(--manifest "$manifest")
+  difftest_bin reset-db --admin-db "mysql://root:${ORACLE_DB_ROOT_PASSWORD}@127.0.0.1:${ORACLE_DB_PORT}" \
+    --target "$db" --pristine "$pristine" --verify-only "${margs[@]}" || rc=1
   # M5-D5 k: penanda kotor `<kunci>.dirty` (ditulis oracle_window_begin) hanya dihapus bila semua langkah akhir lulus;
   # tanpa itu pemakai kunci bersama ditolak sampai jendela berikutnya memulihkan oracle.
   if [ "$rc" = 0 ] && declare -F oracle_dirty_clear >/dev/null; then
@@ -366,6 +376,11 @@ jobs_history() {
   history_line difftest:jobs-wait \
     "$part $(summary_get "$sum" jobs_wait_count) tunggu, memo $(summary_get "$sum" jobs_memo_hits), probe lama $(summary_get "$sum" jobs_fallback_reads)" \
     "$(summary_get "$sum" jobs_wait_seconds)s"
+  # W4 mode laporan (S2 dbdiff::compare_report): selisih tabel non-transaksional yang hanya dilaporkan.
+  if [ -n "$(summary_get "$sum" myisam_report_lines)" ]; then
+    history_line difftest:myisam \
+      "laporan $part $(summary_get "$sum" myisam_report_scenarios) skenario, $(summary_get "$sum" myisam_report_lines) baris"
+  fi
   # Rincian waktu harness lain (W7): reset, END_PAUSE, dbdiff penuh, property (detik).
   [ -n "$(summary_get "$sum" reset_count)" ] || return 0
   history_line difftest:rincian \
@@ -748,11 +763,20 @@ run_stages() {
     fi
   done
 }
+# restore_history FILE: baris `restore:cadangan <db> <alasan>` (S2, KARAT_RESTORE_LOG) ke history.tsv.
+restore_history() {
+  local kind db why
+  [ -s "$1" ] || return 0
+  while IFS=$'\t' read -r kind db why; do
+    [ -n "$kind" ] && history_line "$kind" "$db $why"
+  done <"$1"
+}
 ci_t0=$SECONDS
 run_stages "${stages[@]}"
 # Langkah akhir jendela (M4-D4 a) bila tahap terakhir yang menulis oracle tidak menutup dirinya.
 [ "$oracle_dirty" = 1 ] && run_stage oracle-final
 close_window
+restore_history "$KARAT_RESTORE_LOG"
 # Durasi dinding run (W7, anggaran 45 menit; scripts/report/ci-stats.py).
 history_line total "$([ "$failed" = 0 ] && echo ok || echo GAGAL)" "$((SECONDS - ci_t0))s"
 

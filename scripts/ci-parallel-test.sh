@@ -263,6 +263,7 @@ w7() {
       >"$tmp/8-sum.tsv"
     printf 'reset_count\t70\nreset_seconds\t30.2\nend_pause_seconds\t107.6\nfull_dbdiff_seconds\t20.1\nproperty_seconds\t35.0\n' \
       >>"$tmp/8-sum.tsv"
+    printf 'myisam_report_scenarios\t2\nmyisam_report_lines\t5\n' >>"$tmp/8-sum.tsv"
     timing_history "$tmp/8-timing.tsv" self-check
     timing_history "$tmp/8-tidak-ada.tsv" self-check
     jobs_history "$tmp/8-sum.tsv" oracle-vs-karat
@@ -271,7 +272,22 @@ w7() {
   )
 }
 check "8g W7 history" "$(w7)" \
-  "difftest:restore-oracle:reset self-check:12.5s|difftest:restore-karat:cadangan self-check:3.0s|difftest:jobs-wait:oracle-vs-karat 42 tunggu, memo 17, probe lama 0:9.5s|difftest:rincian:oracle-vs-karat reset=70x/30.2s end_pause=107.6s full_dbdiff=20.1s property=35.0s:|"
+  "difftest:restore-oracle:reset self-check:12.5s|difftest:restore-karat:cadangan self-check:3.0s|difftest:jobs-wait:oracle-vs-karat 42 tunggu, memo 17, probe lama 0:9.5s|difftest:myisam:laporan oracle-vs-karat 2 skenario, 5 baris:|difftest:rincian:oracle-vs-karat reset=70x/30.2s end_pause=107.6s full_dbdiff=20.1s property=35.0s:|"
+# O1 (S2): finalize_oracle memverifikasi DB oracle = pristine (reset-db --verify-only, manifest bila ada).
+check "8h finalize_oracle reset-db --verify-only" \
+  "$(sed -n '/^finalize_oracle() {/,/^}/p' scripts/ci.sh | grep -c 'reset-db --admin-db\|--target "\$db" --pristine "\$pristine" --verify-only')" 2
+# restore_history: baris restore:cadangan (S2 KARAT_RESTORE_LOG) ke history.tsv.
+rfn="$(sed -n '/^restore_history() {/,/^}/p' scripts/ci.sh)"
+check "8i restore_history" "$(
+  eval "$rfn"
+  h="$tmp/8i-history.tsv"
+  : >"$h"
+  history_line() { printf '%s\t%s\n' "$1" "$2" >>"$h"; }
+  printf 'restore:cadangan\tkarat_dev\tsidik skema tabKT Simple beda\n' >"$tmp/8i-restore.tsv"
+  restore_history "$tmp/8i-restore.tsv"
+  restore_history "$tmp/8i-tidak-ada.tsv"
+  tr '\t\n' ':|' <"$h"
+)" "restore:cadangan:karat_dev sidik skema tabKT Simple beda|"
 # M5-D5 k: oracle_dirty_clear hanya bila semua langkah akhir lulus.
 check "8h finalize_oracle memanggil oracle_dirty_clear bersyarat rc" \
   "$(sed -n '/^finalize_oracle() {/,/^}/p' scripts/ci.sh | grep -c 'if \[ "\$rc" = 0 \] && declare -F oracle_dirty_clear')" 1

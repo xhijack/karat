@@ -888,6 +888,8 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
     }
     let harness = exec.runner.harness_stats();
     let times = RunTimes {
+        myisam_report_lines: harness.myisam_report_lines,
+        myisam_report_scenarios: harness.myisam_report_scenarios,
         reset_count: harness.reset_count,
         reset_seconds: harness.reset_seconds,
         end_pause_seconds: harness.end_pause_seconds,
@@ -902,11 +904,19 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
         times.full_dbdiff_seconds,
         times.property_seconds
     );
+    println!(
+        "difftest:myisam laporan (W4, S2): {} skenario, {} baris selisih tabel non-transaksional (tidak bergerbang)",
+        times.myisam_report_scenarios, times.myisam_report_lines
+    );
     if let Some((o, before)) = &live_guard {
         let now = rt.block_on(async {
             let mut conn = db::connect(o).await?;
             guard::read_counters(&mut conn).await
         })?;
+        // M5-D21 (S2): nilai informatif (Notification Settings, sesi, tema) dicetak, tidak menggagalkan.
+        for d in guard::info_drift(before, &now) {
+            println!("  catatan (informatif, M5-D21): {d}");
+        }
         let drift = guard::counter_drift(before, &now);
         if drift.is_empty() {
             println!(
@@ -959,6 +969,8 @@ fn require_karat_log(gate: Option<u32>, karat_log: bool, property_only: bool) ->
 /// Rincian waktu run untuk ringkasan TSV (W7, docs/m5/ci.md 7.7).
 #[derive(Debug, Clone, Default)]
 struct RunTimes {
+    myisam_report_lines: u64,
+    myisam_report_scenarios: u64,
     reset_count: u64,
     reset_seconds: f64,
     end_pause_seconds: f64,
@@ -1008,6 +1020,12 @@ fn summary_tsv(
             format!("{:.1}", times.full_dbdiff_seconds),
         ),
         ("property_seconds", format!("{:.1}", times.property_seconds)),
+        // W4 mode laporan (S2): selisih tabel non-transaksional yang hanya dilaporkan.
+        (
+            "myisam_report_scenarios",
+            times.myisam_report_scenarios.to_string(),
+        ),
+        ("myisam_report_lines", times.myisam_report_lines.to_string()),
     ] {
         out.push_str(&format!("{k}\t{v}\n"));
     }
@@ -1592,6 +1610,10 @@ fn run_counters(args: &CountersArgs) -> anyhow::Result<bool> {
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("gagal membaca {}", path.display()))?;
     let before = guard::Counters::parse(&text)?;
+    // M5-D21 (S2): nilai informatif dicetak sebagai catatan, tidak menggagalkan.
+    for d in guard::info_drift(&before, &now) {
+        println!("  catatan (informatif, M5-D21): {d}");
+    }
     let drift = guard::counter_drift(&before, &now);
     if drift.is_empty() {
         println!(

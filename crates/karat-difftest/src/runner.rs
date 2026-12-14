@@ -354,10 +354,14 @@ pub struct DdlSnapshot {
     conn: MySqlConnection,
     before: dbdiff::Checksums,
     pre_rows: std::collections::BTreeMap<String, Vec<DumpRow>>,
+    /// Tabel non-transaksional dan mode W4 (`dbdiff::MyisamMode`, sama dengan `dbdiff::Snapshot::begin`).
+    non_tx: std::collections::BTreeSet<String>,
+    mode: dbdiff::MyisamMode,
 }
 
 impl DdlSnapshot {
     pub async fn begin(opts: &MySqlConnectOptions) -> Result<Self, DbError> {
+        let mode = dbdiff::MyisamMode::from_env()?;
         let mut conn = db::connect(opts).await?;
         let before = dbdiff::checksum_all(&mut conn, None).await?;
         let plain: Vec<String> = sqlx::query_scalar(
@@ -377,6 +381,8 @@ impl DdlSnapshot {
             conn,
             before,
             pre_rows,
+            non_tx: plain.into_iter().collect(),
+            mode,
         })
     }
 
@@ -412,9 +418,13 @@ impl DdlSnapshot {
             } else {
                 Vec::new()
             };
-            delta
-                .tables
-                .insert(t, dbdiff::TableDelta::between(before, after_rows));
+            let td = dbdiff::TableDelta::between(before, after_rows);
+            // W4 (S2): tabel non-transaksional hanya dilaporkan dalam mode `Report`, sama dengan dbdiff::Snapshot.
+            if self.non_tx.contains(&t) && self.mode == dbdiff::MyisamMode::Report {
+                delta.report.insert(t, td);
+            } else {
+                delta.tables.insert(t, td);
+            }
         }
         let _ = sqlx::raw_sql("ROLLBACK").execute(&mut self.conn).await;
         Ok(delta)
@@ -484,6 +494,10 @@ pub struct HarnessStats {
     pub reset_seconds: f64,
     /// Detik jeda `logattr::END_PAUSE` di akhir skenario (hanya dengan `--karat-log`).
     pub end_pause_seconds: f64,
+    /// W4 mode laporan (S2 `dbdiff::compare_report`): skenario dan baris selisih tabel non-transaksional yang hanya
+    /// dilaporkan (`difftest:myisam laporan`), tidak menggagalkan.
+    pub myisam_report_scenarios: u64,
+    pub myisam_report_lines: u64,
 }
 
 /// Rincian tunggu antrean job satu run (W7, `jobs_wait_*` ringkasan TSV).
@@ -1424,9 +1438,19 @@ impl Runner {
         let mut lines = Vec::new();
         let mut na = sides[0].norm.clone();
         let mut nb = sides[1].norm.clone();
+        let mut report_lines = Vec::new();
         match &deltas {
             [Ok(a), Ok(b)] => {
                 lines = dbdiff::compare(
+                    [a, b],
+                    &cfg,
+                    [&mut na, &mut nb],
+                    key.as_deref(),
+                    labels,
+                    tol,
+                );
+                // W4 mode laporan (S2): selisih tabel non-transaksional dicatat, tidak menentukan status langkah.
+                report_lines = dbdiff::compare_report(
                     [a, b],
                     &cfg,
                     [&mut na, &mut nb],
@@ -1455,13 +1479,19 @@ impl Runner {
             }
             lines.extend(legend);
         }
+        let status = if lines.is_empty() {
+            StepStatus::Pass
+        } else {
+            StepStatus::Fail
+        };
+        if !report_lines.is_empty() {
+            self.harness_stats.myisam_report_scenarios += 1;
+            self.harness_stats.myisam_report_lines += report_lines.len() as u64;
+            lines.extend(report_lines);
+        }
         StepReport {
             name: DBDIFF_STEP.to_owned(),
-            status: if lines.is_empty() {
-                StepStatus::Pass
-            } else {
-                StepStatus::Fail
-            },
+            status,
             http: None,
             deviation: None,
             lines,
@@ -4349,6 +4379,74 @@ steps:
         // Reset tanpa ddl: tanpa langkah skema.
         let r = run(same, RESET_YAML, false).await;
         assert!(r.steps.iter().all(|s| s.name != SCHEMA_STEP));
+    }
+
+    /// Uji integrasi DB `DdlSnapshot` + `SchemaDumpDiff` (skenario `ddl: true`): DB sementara `<db>_s3p` (pristine) dan
+    /// `<db>_s3t` (sisi) di server site uji, `ALTER TABLE ADD COLUMN` + sisip di antara `begin` dan `finish`. Isi
+    /// "sebelum" tabel ber-DDL dari pristine (snapshot biasa gagal ERROR 1412), tabel lain lewat snapshot, dan selisih
+    /// skema menyebut kolom baru. Butuh `KARAT_TEST_SITES` (pola `tests/dbdiff_db.rs`; admin `KARAT_TEST_ADMIN_DB`,
+    /// bawaan root oracle); tanpa itu dilewati.
+    #[tokio::test]
+    async fn ddl_snapshot_dan_skema_terhadap_db_nyata() {
+        let Some(sites) = std::env::var_os("KARAT_TEST_SITES") else {
+            eprintln!("dilewati: KARAT_TEST_SITES tidak diset");
+            return;
+        };
+        let site = db::options_from_site(std::path::Path::new(&sites), "karat.localhost").unwrap();
+        let base = db::database_name(&site).unwrap();
+        let admin = match std::env::var("KARAT_TEST_ADMIN_DB") {
+            Ok(url) => db::options_from_url(&url).unwrap(),
+            Err(_) => db::options_from_url(&format!(
+                "mysql://root:karat-oracle@{}:{}",
+                site.get_host(),
+                site.get_port()
+            ))
+            .unwrap(),
+        };
+        let (p, t) = (format!("{base}_s3p"), format!("{base}_s3t"));
+        let mut c = db::connect(&admin).await.unwrap();
+        for d in [&p, &t] {
+            sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+                "DROP DATABASE IF EXISTS `{d}`; CREATE DATABASE `{d}`; \
+                 CREATE TABLE `{d}`.`tabKT Customize` (name varchar(140) PRIMARY KEY, title varchar(140)) ENGINE=InnoDB; \
+                 CREATE TABLE `{d}`.`tabNote` (name varchar(140) PRIMARY KEY) ENGINE=InnoDB; \
+                 INSERT INTO `{d}`.`tabKT Customize` VALUES ('a', 'A'); INSERT INTO `{d}`.`tabNote` VALUES ('n1')"
+            )))
+            .execute(&mut c)
+            .await
+            .unwrap();
+        }
+        let topts = admin.clone().database(&t);
+        let snap = DdlSnapshot::begin(&topts).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "ALTER TABLE `{t}`.`tabKT Customize` ADD COLUMN custom_x int NOT NULL DEFAULT 0; \
+             INSERT INTO `{t}`.`tabKT Customize` VALUES ('b', 'B', 7); INSERT INTO `{t}`.`tabNote` VALUES ('n2')"
+        )))
+        .execute(&mut c)
+        .await
+        .unwrap();
+        let schema = SchemaDumpDiff.delta(&admin, &p, &t).await.unwrap();
+        let mut after = db::connect(&topts).await.unwrap();
+        let mut pristine = db::connect(&admin.clone().database(&p)).await.unwrap();
+        let delta = snap.finish(&mut after, &mut pristine, &schema.tables).await;
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "DROP DATABASE IF EXISTS `{p}`; DROP DATABASE IF EXISTS `{t}`"
+        )))
+        .execute(&mut c)
+        .await
+        .unwrap();
+        let delta = delta.unwrap();
+        assert!(schema.tables.contains("tabKT Customize"), "{schema:?}");
+        assert!(
+            schema.lines.iter().any(|l| l.contains("custom_x")),
+            "{schema:?}"
+        );
+        // Tabel ber-DDL: semua baris berubah bentuk (kolom baru), sebelum dari pristine (1 baris), sesudah 2 baris.
+        let kt = &delta.tables["tabKT Customize"];
+        assert_eq!((kt.removed.len(), kt.added.len()), (1, 2), "{kt:?}");
+        // Tabel tanpa DDL: lewat snapshot konsisten, hanya baris baru.
+        let note = &delta.tables["tabNote"];
+        assert_eq!((note.removed.len(), note.added.len()), (0, 1), "{note:?}");
     }
 
     #[test]
