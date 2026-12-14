@@ -23,7 +23,7 @@ mode laporan `@M5` di `run-tagged.sh` (M5-D3), helper E2E, `scripts/report/ci-st
 | Permintaan S2: `compare_report` W4 (`difftest:myisam laporan`, `DdlSnapshot` mengikuti `MyisamMode`), `info_drift` dicetak, `finalize_oracle` `reset-db --verify-only` + manifest, `KARAT_RESTORE_LOG` -> `restore:cadangan`; uji DB `DdlSnapshot` | selesai | (commit ini) |
 | `docs/difftest.md`: `ddl` di format skenario, bagian "Target OE dan pagar oracle hidup di runner", "Langkah berisiko dan `ddl`", "Helper E2E dan mode laporan `@M5`" | selesai | (commit ini) |
 | Pengukuran `jobs_wait_seconds`/`prepare:e2e-karat` | sebagian: DB pribadi dan oracle hidup (baca/e2e- hash); OE tertahan swap (bagian 4) | (commit ini) |
-| Pembersihan | belum | |
+| Pembersihan (DB, user DB, `var/sites-karat_m5s03`, Redis prefix, worktree, biner scratch) | selesai, lihat "Lingkungan" | (commit ini) |
 
 ## 1. Antarmuka nyata
 
@@ -258,6 +258,38 @@ Tidak ada (harness). Daftar method upstream yang dikenali `scenario.rs:step_risk
 - **ORCH**: `scripts/check-m4-docs.sh` (tahap `rust`) gagal sejak `7d23230` (temuan S1) belum diubah S3 (berkas tanpa
   pemilik, keputusan desain gerbang).
 
+## Ukuran dibanding plan bagian 8
+
+Plan S3: produksi 1.050-1.550, uji 450-700, skenario 0. Realisasi (commit `(S3):`, 14 Des 2026):
+
+- Produksi Rust (bagian di atas `#[cfg(test)]`, `scenario.rs`, `runner.rs`, `main.rs`, `oracle_jobs.rs`,
+  `jobs_karat.rs`, `report.rs`, `suite.rs`, `property.rs`): ±1.610 baris (tanpa hunk S2/S6 di `main.rs`).
+- Produksi skrip: shell ±200 (`ci.sh`, `difftest.sh`, `run-tagged.sh`, `e2e-karat.sh`), Python `ci-stats.py` ±340
+  (tanpa `--self-test`), TypeScript helper ±156, peta acceptance 17.
+- Uji: Rust ±730, shell ±170 (`ci-parallel-test.sh` 90, `ci-e2e-report-test.sh` 105 cek), Python self-test ±100.
+- Jumlah produksi ±2.300 (±1,5× batas atas; Rust saja ±1,04×), di bawah ambang 2×. Penyebab: target OE dan probe
+  persisten dengan cadangan, `DdlSnapshot`/langkah skema, `ci-stats.py` dengan subperintah acceptance.
+
 ## Lingkungan
 
-(diisi saat pembersihan)
+- Build: worktree `target/wt-s03` (HEAD) dengan `CARGO_TARGET_DIR=target/wt-s03-target` (di `/home`), karena WIP tahap
+  lain di working tree utama tidak terkompilasi; berkas S3 disalin ke worktree. Dihapus di akhir (`git worktree remove
+  --force`, `rm -rf target/wt-s03-target` 9,4 GB).
+- Insiden: commit `9fea43a` membawa baris `pub mod cmd_db;` milik S2 yang belum di-commit (patch `lib.rs` dari `git diff`
+  seluruh berkas), sehingga HEAD tidak terkompilasi ±1 menit sampai `65abf3f` membatalkannya lewat `--patch`. Sesudahnya
+  patch berkas bersama dibuat per hunk (`splitpatch.py` di scratch).
+- Oracle hidup (di bawah `oracle_lock_shared`): 10+3 pembacaan `EVAL_RO` probe antrean (baca saja); tiga self-check
+  `write/harness/settle_job` (skenario shared M3: KT Simple bernama hash `e2e-<uniq>-settle`, dihapus skenarionya sendiri;
+  sisa per run: satu Deleted Document; counter oracle tetap di ketiga run, penjaga run dan `counters --compare` lulus).
+  Satu permintaan `write/delete/link_dynamic` ditolak runner (`counter_refuse`) tanpa request. Sesi Administrator
+  ditutup teardown logout skenario. Tidak ada OE yang dijalankan (slot `oe` `scripts/res-lock.sh` ditolak: swap
+  terpakai 7,9-8,2 dari 8,0 GiB sepanjang sesi, ambang < 6 GiB).
+- Redis: Redis Karat 6320 hanya `EVAL_RO "return 42"`/`JOBS_LUA` baca saja dan `flush_karat_redis karat_m5s03`. Redis
+  sementara `karat-m5-s03-oe-test-redis` (`redis:7.2`, `--rm`, `127.0.0.1:19803`, `timeout 300 redis-server`) untuk uji
+  TCP OE; `docker stop` ditolak izin, jadi container berhenti sendiri ≤ 300 detik sesudah start dan terhapus `--rm`.
+- Pembersihan: `DROP DATABASE karat_m5s03` (dan `_s3p`/`_s3t` uji DB sudah dihapus ujinya), `DROP USER 'karat_m5s03'@'%'`
+  dan `@'10.0.2.1'`, `rm -rf var/sites-karat_m5s03`, `flush_karat_redis karat_m5s03` (0 kunci tersisa), salinan biner
+  `karat-difftest` di scratch dihapus. Tersisa di scratch `m5-s03/`: berkas pesan commit, patch, skrip edit, log uji kecil
+  (tanpa rahasia). Berkas kunci `target/locks/{ci,difftest,run-tagged,e2e-karat}.sh.lock` (konvensi flock M5-D22 f)
+  dibiarkan.
+- Disk root 10 GB (≥ 8 GB) sepanjang sesi.
