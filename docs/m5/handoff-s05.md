@@ -76,7 +76,7 @@ skenario yang bisa gagal terhadap Karat dan lulus terhadap oracle di tahap ini. 
 gerbang: kosong.
 
 Bukti `karat serve` tidak berubah perilaku (binary dari worktree bersih `target/wt-s05`, HEAD `f159374`, DB pribadi
-`karat_m5s05`, port 19305, 14 Des 2026 07.25-08.05 WIB; informatif, host bersama dengan swap ±7,9/8 GB):
+`karat_m5s05`, port 19305, 14 Des 2026 07.25-07.55 WIB; informatif, host bersama dengan swap ±7,9/8 GB):
 
 - oracle hidup (tanpa pemulihan, kunci bersama, penjaga counter) vs Karat: `KARAT_NO_BUILD=1 KARAT_DB_MAX_CONNECTIONS=4
   DIFFTEST_RESTORE=karat DIFFTEST_DB=karat_m5s05 DIFFTEST_SITES_DIR=var/sites-karat_m5s05 DIFFTEST_PORT=19305
