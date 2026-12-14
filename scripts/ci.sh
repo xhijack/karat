@@ -59,6 +59,19 @@
 #   seluruh process group tahap yang masih hidup (e2e-karat.sh, Playwright, karat serve, difftest), menunggu paling
 #   lama CI_KILL_GRACE detik (bawaan 10), lalu SIGKILL; tidak ada tahap yang menjadi yatim.
 #
+# M5 (docs/m5/plan.md tahap S3, M5-D3, M5-D4 O7/O8/W7, M5-D5 k):
+# - O7: prepare_pair e2e-karat memanggil karat-env.sh tanpa FORCE (aset dan source app hanya disalin bila penanda
+#   tag berubah; DB dibuat bila belum ada); karat_dev dipulihkan sekali oleh e2e-karat.sh (restore_karat_db, cepat
+#   sesudah O1 S2). Durasi persiapan dicatat `prepare:e2e-karat`.
+# - O8: pair_of memberi satu atau lebih tahap latar belakang (difftest: e2e-karat dan backup-rt bila ada di daftar
+#   tahap); run_pair menjalankan satu tahap latar depan + N tahap latar belakang, log dan status terpisah.
+# - W7: difftest.sh menulis waktu pemulihan (DIFFTEST_TIMING_OUT) -> `difftest:restore-oracle`/`restore-karat`; ringkasan
+#   TSV juga untuk self-check ($logdir/difftest-self-summary.tsv) dan kunci tunggu job -> `difftest:jobs-wait`.
+# - M5-D3: spec `@M5` TARGET=karat dalam mode laporan selama gerbang < M5 (e2e/scripts/run-tagged.sh), dicatat
+#   `e2e-karat:m5 laporan rc=<n>`.
+# - M5-D5 k: finalize_oracle menghapus penanda kotor oracle (`oracle_dirty_clear`, scripts/harness.sh S2) hanya bila
+#   semua langkah akhirnya lulus.
+#
 # Env untuk agen tahap (DB/port pribadi, M4-D5): KARAT_CI_DB (bawaan karat_citest) dan KARAT_CI_SITES_DIR (bawaan
 # var/sites-citest) untuk uji integrasi DB; KARAT_CI_SMOKE_PORT (bawaan 18021) dan KARAT_CI_SMOKE_SITES (bawaan
 # var/sites) untuk smoke `karat serve`.
@@ -295,6 +308,11 @@ finalize_oracle() {
   difftest_bin counters --oracle-db "mysql://root:${ORACLE_DB_ROOT_PASSWORD}@127.0.0.1:${ORACLE_DB_PORT}/$db" \
     --compare "$base" || rc=1
   verify_files oracle || rc=1
+  # M5-D5 k: penanda kotor `<kunci>.dirty` (ditulis oracle_window_begin) hanya dihapus bila semua langkah akhir lulus;
+  # tanpa itu pemakai kunci bersama ditolak sampai jendela berikutnya memulihkan oracle.
+  if [ "$rc" = 0 ] && declare -F oracle_dirty_clear >/dev/null; then
+    oracle_dirty_clear || rc=1
+  fi
   return "$rc"
 }
 stage_oracle-final() { finalize_oracle; }
@@ -304,21 +322,48 @@ stage_oracle-final() { finalize_oracle; }
 #  7. uji bolak-balik DB karat_difftest. Sebelum M3: langkah 1-4 tanpa dbdiff penuh. Sejak M4 (M4-D4 a): 8. langkah
 #  akhir jendela (finalize_oracle), dan ringkasan oracle vs Karat (DIFFTEST_SUMMARY_OUT: skenario di atas gerbang,
 #  baris D-4 H5, 5xx H11, durasi per direktori) masuk history.tsv.
+# timing_history FILE BAGIAN: baris W7 dari DIFFTEST_TIMING_OUT scripts/difftest.sh (`<langkah><TAB><detik><TAB><cara>`):
+# `difftest:<langkah>` dengan cara pemulihan (reset/cadangan/penuh) dan durasinya, ditandai bagian run (self-check,
+# oracle-vs-karat). Diuji scripts/ci-parallel-test.sh kasus 8.
+timing_history() {
+  local f="$1" part="$2" step secs how
+  [ -s "$f" ] || return 0
+  while IFS=$'\t' read -r step secs how; do
+    [ -n "$step" ] || continue
+    history_line "difftest:$step" "${how:--} $part" "${secs}s"
+  done <"$f"
+}
+# jobs_history SUM BAGIAN: baris W7 `difftest:jobs-wait` dari kunci jobs_* ringkasan karat-difftest.
+jobs_history() {
+  local sum="$1" part="$2"
+  [ -s "$sum" ] || return 0
+  [ -n "$(summary_get "$sum" jobs_wait_count)" ] || return 0
+  history_line difftest:jobs-wait \
+    "$part $(summary_get "$sum" jobs_wait_count) tunggu, memo $(summary_get "$sum" jobs_memo_hits), probe lama $(summary_get "$sum" jobs_fallback_reads)" \
+    "$(summary_get "$sum" jobs_wait_seconds)s"
+}
 stage_difftest() {
   local rc=0 t0 sum="$logdir/difftest-summary.tsv" res
   ensure_karat_redis
   t0=$SECONDS
-  DIFFTEST_RESTORE=all scripts/difftest.sh --self-check --property "$PROPERTY_SELF_CASES" || rc=1
+  DIFFTEST_RESTORE=all DIFFTEST_SUMMARY_OUT="$logdir/difftest-self-summary.tsv" \
+    DIFFTEST_TIMING_OUT="$logdir/difftest-self-timing.tsv" \
+    scripts/difftest.sh --self-check --property "$PROPERTY_SELF_CASES" || rc=1
   history_line difftest:self-check "$([ "$rc" = 0 ] && echo ok || echo GAGAL)" "$((SECONDS - t0))s"
+  timing_history "$logdir/difftest-self-timing.tsv" self-check
+  jobs_history "$logdir/difftest-self-summary.tsv" self-check
   t0=$SECONDS
   res=ok
   if [ "$(milestone_num)" -ge 3 ]; then
     local par="$logdir/parallel.tsv" r
     : >"$par"
     DIFFTEST_RESTORE=all DIFFTEST_FULL_DBDIFF=1 DIFFTEST_PARALLEL="p1 p2 p3 p4" DIFFTEST_PARALLEL_OUT="$par" \
-      DIFFTEST_SUMMARY_OUT="$sum" scripts/difftest.sh --milestone "$MILESTONE" --property "$PROPERTY_CASES" ||
+      DIFFTEST_SUMMARY_OUT="$sum" DIFFTEST_TIMING_OUT="$logdir/difftest-timing.tsv" \
+      scripts/difftest.sh --milestone "$MILESTONE" --property "$PROPERTY_CASES" ||
       { rc=1; res=GAGAL; }
     history_line difftest:oracle-vs-karat "$res" "$((SECONDS - t0))s"
+    timing_history "$logdir/difftest-timing.tsv" oracle-vs-karat
+    jobs_history "$sum" oracle-vs-karat
     while IFS=$'\t' read -r v t r; do
       history_line "difftest:parallel-$v-$t" "$([ "$r" = LULUS ] && echo ok || echo GAGAL)"
     done <"$par"
@@ -410,6 +455,10 @@ stage_e2e-karat() {
   if [ -s "$rep" ]; then
     cp "$rep" "$logdir/e2e-karat-m4-report.txt"
     history_line e2e-karat:h9 "$(summary_get "$rep" h9_mode) $(summary_get "$rep" h9_issues) isu"
+    # M5-D3: spec `@M5` TARGET=karat dalam mode laporan selama gerbang < M5 (run-tagged.sh).
+    if [ "$(summary_get "$rep" m5_mode)" = laporan ]; then
+      history_line e2e-karat:m5 "laporan rc=$(summary_get "$rep" m5_rc)"
+    fi
     if [ "$(milestone_num)" -ge 4 ]; then
       if [ "$(summary_get "$rep" mode)" != bergerbang ]; then
         echo "GAGAL: ringkasan e2e-karat mode '$(summary_get "$rep" mode)', bukan bergerbang (gerbang $MILESTONE)" >&2
@@ -565,24 +614,26 @@ run_stage() {
   wait_group "$group_pid"
   report_stage "$s" "$group_status" "$((SECONDS - start))"
 }
-# pair_of A: tahap latar belakang yang berpasangan dengan A bila langsung mengikutinya di daftar tahap (K-G2-10:
-# e2e-karat dengan difftest; K-G3-6: e2e-oracle dengan rust). Status 1 bila A tidak punya pasangan.
+# pair_of A: tahap latar belakang calon pasangan A, berurutan (K-G2-10: e2e-karat dengan difftest; K-G3-6: e2e-oracle
+# dengan rust; O8 M5-D4: backup-rt dengan difftest, tahap S22). run_stages hanya memasangkan tahap yang langsung
+# mengikuti A di daftar tahap dengan urutan ini. Status 1 bila A tidak punya pasangan.
 pair_of() {
   case "$1" in
-    difftest) echo e2e-karat ;;
+    difftest) echo e2e-karat backup-rt ;;
     rust) echo e2e-oracle ;;
     *) return 1 ;;
   esac
 }
 # prepare_pair B: persiapan serial sebelum tahap latar belakang B. e2e-karat (K-G2-10, lihat kepala berkas): Redis
-# Karat, biner karat-cli dan karat-difftest dari HEAD, lalu aset, source app, dan DB karat_dev (`FORCE=1
-# karat-env.sh`). e2e-oracle tidak butuh persiapan.
+# Karat, biner karat-cli dan karat-difftest dari HEAD, lalu aset, source app, dan DB karat_dev lewat karat-env.sh
+# TANPA FORCE (O7: aset dan source app disalin ulang hanya bila penanda tag berubah, DB dibuat bila belum ada;
+# pemulihan karat_dev satu kali oleh e2e-karat.sh). e2e-oracle tidak butuh persiapan.
 prepare_pair() {
   case "$1" in
     e2e-karat)
       ensure_karat_redis
       cargo build -q -p karat-cli -p karat-difftest
-      FORCE=1 KARAT_DB="${E2E_KARAT_DB:-karat_dev}" KARAT_SITES_DIR="${E2E_KARAT_SITES_DIR:-var/sites}" scripts/karat-env.sh
+      FORCE=0 KARAT_DB="${E2E_KARAT_DB:-karat_dev}" KARAT_SITES_DIR="${E2E_KARAT_SITES_DIR:-var/sites}" scripts/karat-env.sh
       ;;
     *) : ;;
   esac
@@ -597,43 +648,68 @@ pair_stage() {
     *) "stage_$1" ;;
   esac
 }
-# run_pair A B: tahap B di latar belakang paralel dengan tahap A di latar depan, log dan status masing-masing terpisah
-# (masing-masing process group sendiri). Persiapan B (prepare_pair, di log B) serial lebih dulu; bila gagal, B gagal
-# tanpa dijalankan dan A tetap berjalan seperti biasa. difftest memakai biner yang dibangun prepare_pair
+# run_pair A B...: tahap B... di latar belakang paralel dengan tahap A di latar depan (O8: satu tahap depan + N tahap
+# latar), log dan status masing-masing terpisah (masing-masing process group sendiri). Persiapan setiap B
+# (prepare_pair, di log B) serial lebih dulu, durasinya dicatat `prepare:<B>` untuk e2e-karat (W7); bila gagal, B
+# gagal tanpa dijalankan dan tahap lain tetap berjalan seperti biasa. difftest memakai biner yang dibangun prepare_pair
 # (KARAT_NO_BUILD=1).
 run_pair() {
-  local a="$1" b="$2" start st bpid=
+  local a="$1" start st b i t0
+  shift
+  local bs=("$@") pids=() sts=()
   start=$SECONDS
-  echo "ci: $b paralel dengan $a (K-G2-10, K-G3-6; log $logdir/$b.log)"
-  start_group "$logdir/$b.log" new prepare_pair "$b"
-  wait_group "$group_pid"
-  st=$group_status
-  if [ "$st" = 0 ]; then
-    start_group "$logdir/$b.log" append pair_stage "$b"
-    bpid=$group_pid
-  else
-    echo "ci: persiapan $b gagal; $b tidak dijalankan" >>"$logdir/$b.log"
-  fi
+  for ((i = 0; i < ${#bs[@]}; i++)); do
+    b="${bs[$i]}"
+    echo "ci: $b paralel dengan $a (K-G2-10, K-G3-6, O8; log $logdir/$b.log)"
+    t0=$SECONDS
+    start_group "$logdir/$b.log" new prepare_pair "$b"
+    wait_group "$group_pid"
+    st=$group_status
+    [ "$b" = e2e-karat ] && history_line "prepare:$b" "$([ "$st" = 0 ] && echo ok || echo GAGAL)" "$((SECONDS - t0))s"
+    if [ "$st" = 0 ]; then
+      start_group "$logdir/$b.log" append pair_stage "$b"
+      pids[i]=$group_pid
+    else
+      echo "ci: persiapan $b gagal; $b tidak dijalankan" >>"$logdir/$b.log"
+      pids[i]=
+    fi
+    sts[i]=$st
+  done
   if [ "$a" = difftest ]; then
     KARAT_NO_BUILD=1 run_stage "$a"
   else
     run_stage "$a"
   fi
-  if [ -n "$bpid" ]; then
-    wait_group "$bpid"
-    st=$group_status
-  fi
-  printf 'ci: %-12s ... ' "$b"
-  report_stage "$b" "$st" "$((SECONDS - start))"
+  for ((i = 0; i < ${#bs[@]}; i++)); do
+    if [ -n "${pids[$i]}" ]; then
+      wait_group "${pids[$i]}"
+      sts[i]=$group_status
+    fi
+  done
+  for ((i = 0; i < ${#bs[@]}; i++)); do
+    printf 'ci: %-12s ... ' "${bs[$i]}"
+    report_stage "${bs[$i]}" "${sts[$i]}" "$((SECONDS - start))"
+  done
 }
-# run_stages TAHAP...: tahap berurutan; pasangan pair_of (`difftest e2e-karat`, `rust e2e-oracle`) lewat run_pair
-# kecuali CI_SERIAL=1.
+# run_stages TAHAP...: tahap berurutan; tahap latar pair_of yang langsung mengikuti tahap depannya (urutan pair_of,
+# boleh sebagian: `difftest e2e-karat`, `difftest e2e-karat backup-rt`, `rust e2e-oracle`) lewat run_pair kecuali
+# CI_SERIAL=1.
 run_stages() {
-  local i=0 n=$# all=("$@") b
+  local i=0 n=$# all=("$@") cands c j bg
   while [ "$i" -lt "$n" ]; do
-    if [ "${CI_SERIAL:-0}" != 1 ] && b="$(pair_of "${all[$i]}")" && [ "${all[$((i + 1))]:-}" = "$b" ]; then
-      run_pair "${all[$i]}" "$b"
-      i=$((i + 2))
+    bg=()
+    if [ "${CI_SERIAL:-0}" != 1 ] && cands="$(pair_of "${all[$i]}")"; then
+      j=$((i + 1))
+      for c in $cands; do
+        if [ "${all[$j]:-}" = "$c" ]; then
+          bg+=("$c")
+          j=$((j + 1))
+        fi
+      done
+    fi
+    if [ ${#bg[@]} -gt 0 ]; then
+      run_pair "${all[$i]}" "${bg[@]}"
+      i=$((i + 1 + ${#bg[@]}))
     else
       run_stage "${all[$i]}"
       i=$((i + 1))

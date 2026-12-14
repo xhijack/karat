@@ -7,8 +7,10 @@
 #     menggagalkan tahap.
 #  2. scripts/e2e-karat.sh asli dipanggil dengan port A = port B (titik keluar paling awal): laporan lama di
 #     E2E_KARAT_LOG_DIR harus sudah terhapus.
-#  3. e2e/scripts/run-tagged.sh dengan `npx` tiruan: satu run Playwright bergerbang (tanpa `--grep @M4` mode laporan)
-#     untuk TARGET dan KARAT_MILESTONE apa pun, exit sama dengan exit Playwright (temuan G3).
+#  3. e2e/scripts/run-tagged.sh dengan `npx` tiruan: tanpa cabang `@M4` (temuan G3). M5-D3 (docs/m5/plan.md S3): TARGET=karat
+#     dengan KARAT_MILESTONE < M5 = run bergerbang `--grep-invert @M5` (exit skrip) lalu run laporan `--grep @M5
+#     --pass-with-no-tests` (exit dicatat `m5_rc`, tidak menentukan exit); TARGET=oracle atau KARAT_MILESTONE >= M5 =
+#     satu run bergerbang. stage_e2e-karat mencatat `e2e-karat:m5 laporan rc=<n>`.
 #  4. H9 e2e-karat.sh (review G3 E-4): h9_two_process_selected dan h9_scan diambil apa adanya dengan `npx` tiruan dan
 #     log tiruan. Tanpa argumen dan dengan argumen yang memilih desk-realtime-two.spec.ts (atau `--list` gagal) butir
 #     log B tetap wajib; `--grep www-login` melewatinya, tetapi baris 'Karat M1:' tetap isu.
@@ -112,6 +114,22 @@ check "1d M4 gagal tanpa ringkasan tetap kode asal" "$(FAKE_RC=3 run_stage)" 3
 : >"$sandbox/target/ci/history.tsv"
 check "1e M3 H9 laporan" "$(FAKE_MILESTONE=M3 FAKE_WRITE=1 FAKE_H9_MODE=laporan run_stage)" 0
 check "1e M3 history" "$(cat "$sandbox/target/ci/history.tsv")" "$(printf 'e2e-karat:h9\tlaporan 0 isu')"
+# 1f. M5-D3: ringkasan dengan m5_mode laporan -> baris e2e-karat:m5; tahap tetap lulus (spec @M5 tidak bergerbang).
+cat >"$sandbox/scripts/e2e-karat.sh" <<'EOF'
+#!/usr/bin/env bash
+dir="${E2E_KARAT_LOG_DIR:-target/e2e-karat}"
+mkdir -p "$dir"
+printf 'target\tkarat\nmode\tbergerbang\ngating_rc\t0\nm5_mode\t%s\nm5_rc\t%s\nh9_mode\ttegas\nh9_issues\t0\n' \
+  "${FAKE_M5_MODE:-laporan}" "${FAKE_M5_RC:-1}" >"$dir/m4-report.txt"
+exit 0
+EOF
+: >"$sandbox/target/ci/history.tsv"
+check "1f M5 laporan rc" "$(run_stage)" 0
+check "1f M5 laporan history" "$(cut -f1,2 "$sandbox/target/ci/history.tsv" | tr '\t\n' ':|')" \
+  "e2e-karat:h9:tegas 0 isu|e2e-karat:m5:laporan rc=1|"
+: >"$sandbox/target/ci/history.tsv"
+check "1f M5 bergerbang tanpa baris m5" "$(FAKE_M5_MODE=bergerbang FAKE_M5_RC=- run_stage)" 0
+check "1f M5 bergerbang history" "$(cut -f1 "$sandbox/target/ci/history.tsv" | tr '\n' '|')" "e2e-karat:h9|"
 
 # --- 2. e2e-karat.sh asli: laporan lama terhapus sebelum titik keluar paling awal ----------------------------------
 early="$tmp/log-dini"
@@ -129,23 +147,52 @@ check "2 laporan lama dihapus" "$([ -e "$early/m4-report.txt" ] && echo ada || e
 rt="$tmp/rt"
 mkdir -p "$rt/e2e/scripts" "$rt/bin"
 cp "$root/e2e/scripts/run-tagged.sh" "$rt/e2e/scripts/"
-printf '#!/usr/bin/env bash\necho "$*" >>"$RT_CALLS"\nexit "${FAKE_NPX_RC:-0}"\n' >"$rt/bin/npx"
+# npx tiruan: FAKE_NPX_RC untuk run bergerbang, FAKE_NPX_M5_RC untuk run `--grep @M5` (bawaan sama).
+cat >"$rt/bin/npx" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >>"$RT_CALLS"
+case "$*" in
+  *"--grep @M5"*) exit "${FAKE_NPX_M5_RC:-${FAKE_NPX_RC:-0}}" ;;
+esac
+exit "${FAKE_NPX_RC:-0}"
+EOF
 chmod +x "$rt/bin/npx"
 export RT_CALLS="$rt/calls"
-for combo in karat:M4 karat:M3 oracle:M3 karat:; do
+two='playwright test --grep-invert @M5 --project=desk|playwright test --grep @M5 --pass-with-no-tests --project=desk|'
+for combo in karat:M4:dua karat:M3:dua oracle:M3:satu karat::dua karat:M5:satu oracle:M5:satu; do
+  ms="${combo#*:}"
+  ms="${ms%%:*}"
+  want_calls="playwright test --project=desk|"
+  want_m5=bergerbang
+  if [ "${combo##*:}" = dua ]; then
+    want_calls="$two"
+    want_m5=laporan
+  fi
   for want in 0 1; do
     : >"$RT_CALLS"
     rc=0
-    PATH="$rt/bin:$PATH" FAKE_NPX_RC="$want" TARGET="${combo%%:*}" KARAT_MILESTONE="${combo#*:}" \
+    PATH="$rt/bin:$PATH" FAKE_NPX_RC="$want" TARGET="${combo%%:*}" KARAT_MILESTONE="$ms" \
       E2E_M4_REPORT="$rt/m4-report.txt" bash "$rt/e2e/scripts/run-tagged.sh" --project=desk >/dev/null 2>&1 || rc=$?
     check "3 $combo npx=$want rc" "$rc" "$want"
-    check "3 $combo npx=$want satu run tanpa --grep @M4" "$(cat "$RT_CALLS")" "playwright test --project=desk"
+    check "3 $combo npx=$want panggilan" "$(tr '\n' '|' <"$RT_CALLS")" "$want_calls"
     check "3 $combo npx=$want mode" "$(awk -F'\t' '$1 == "mode" {print $2}' "$rt/m4-report.txt")" bergerbang
     check "3 $combo npx=$want gating_rc" "$(awk -F'\t' '$1 == "gating_rc" {print $2}' "$rt/m4-report.txt")" "$want"
+    check "3 $combo npx=$want m5_mode" "$(awk -F'\t' '$1 == "m5_mode" {print $2}' "$rt/m4-report.txt")" "$want_m5"
   done
 done
-check "3 tanpa cabang mode laporan" \
-  "$(grep -v '^[[:space:]]*#' "$root/e2e/scripts/run-tagged.sh" | grep -c -- '--grep\|@M4' || true)" 0
+# Run laporan @M5 yang gagal tidak menentukan exit (M5-D3), tetapi tercatat di m5_rc.
+: >"$RT_CALLS"
+rc=0
+PATH="$rt/bin:$PATH" FAKE_NPX_RC=0 FAKE_NPX_M5_RC=1 TARGET=karat KARAT_MILESTONE=M4 \
+  E2E_M4_REPORT="$rt/m4-report.txt" bash "$rt/e2e/scripts/run-tagged.sh" --project=desk >/dev/null 2>&1 || rc=$?
+check "3 @M5 laporan gagal: rc skrip" "$rc" 0
+check "3 @M5 laporan gagal: m5_rc" "$(awk -F'\t' '$1 == "m5_rc" {print $2}' "$rt/m4-report.txt")" 1
+# Gerbang M5: kegagalan spec @M5 menentukan exit (satu run).
+rc=0
+PATH="$rt/bin:$PATH" FAKE_NPX_RC=1 TARGET=karat KARAT_MILESTONE=M5 \
+  E2E_M4_REPORT="$rt/m4-report.txt" bash "$rt/e2e/scripts/run-tagged.sh" --project=desk >/dev/null 2>&1 || rc=$?
+check "3 M5 bergerbang rc" "$rc" 1
+check "3 tanpa cabang @M4" "$(grep -v '^[[:space:]]*#' "$root/e2e/scripts/run-tagged.sh" | grep -c -- '@M4' || true)" 0
 
 # --- 4. H9 e2e-karat.sh: butir log B hanya bila spec dua proses terpilih (review G3 E-4) -----------------------------
 h9fn="$(sed -n '/^h9_two_process_selected() {/,/^}/p; /^h9_scan() {/,/^}/p' scripts/e2e-karat.sh)"

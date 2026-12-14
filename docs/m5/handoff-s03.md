@@ -15,8 +15,8 @@ mode laporan `@M5` di `run-tagged.sh` (M5-D3), helper E2E, `scripts/report/ci-st
 | Commit pertama: `ddl`, `--check`, `SchemaDiffer`, pagar runner, target OE, `requireRestoredRun()` token jendela | selesai (`SchemaDiffer` belum tersambung ke `schema::diff` S2) | (commit ini) |
 | `SchemaDiffer` tersambung ke `schema::SchemaDump::diff` (S2 `334411a`); langkah `dbdiff (skema)` dan dbdiff isi `ddl: true` dengan "sebelum" tabel ber-DDL dari pristine (`DdlSnapshot`); pagar memakai `fsrestore::is_live_oracle_db` | selesai (belum diuji terhadap DB nyata: belum ada skenario `ddl: true`) | (commit ini) |
 | O3: `JobsProbe::Persistent` (bawaan) + memo `jobs_idle_valid`, hook `KaratJobsProbe` (`jobs_karat.rs`, `tokio::join!`), `jobs_wait_*` di ringkasan TSV | selesai | (commit ini) |
-| O7, O8, W7: `prepare_pair`, `run_pair` N latar, ringkasan TSV self-check, baris `history.tsv` | belum | |
-| Mode laporan `@M5` dan `ci-e2e-report-test.sh` | belum | |
+| O7, O8, W7: `prepare_pair` tanpa FORCE, `run_pair` 1 depan + N latar, ringkasan TSV self-check, `DIFFTEST_TIMING_OUT`, baris `history.tsv` (`prepare:e2e-karat`, `difftest:restore-*`, `difftest:jobs-wait`), `oracle_dirty_clear` di `finalize_oracle`, mode OE `difftest.sh` | selesai | (commit ini) |
+| Mode laporan `@M5` (`run-tagged.sh`) dan `ci-e2e-report-test.sh` | selesai | (commit ini) |
 | Helper E2E (`secondBrowser`, `eventually`, `waitListLoaded`, `allowSocketIo404`, `dbQuery`) | belum | |
 | `scripts/report/ci-stats.py`, `scripts/ci-acceptance-map.tsv`, baris acceptance | belum | |
 | Pengukuran `jobs_wait_seconds`/`prepare:e2e-karat` (OE + DB pribadi) | belum | |
@@ -114,6 +114,27 @@ mode laporan `@M5` di `run-tagged.sh` (M5-D3), helper E2E, `scripts/report/ci-st
   `Runner::wait_oracle_jobs`), di semua titik tunggu (settle, akhir dbdiff, sebelum reset, sebelum dbdiff penuh);
   keduanya wajib idle. Tidak perlu menyunting `runner.rs`.
 
+### 1.6 Skrip CI (`scripts/ci.sh`, `scripts/difftest.sh`, `e2e/scripts/run-tagged.sh`)
+
+- `ci.sh`: `pair_of difftest` = `e2e-karat backup-rt` (O8; backup-rt tahap S22: cukup menambah `stage_backup-rt`,
+  `prepare_pair`/`pair_stage` bila perlu, dan menaruhnya sesudah `e2e-karat` di daftar `full`); `run_pair A B...`
+  satu depan + N latar, status dan log per tahap; `run_stages` memasangkan tahap latar yang langsung mengikuti dengan
+  urutan `pair_of` (boleh sebagian). `prepare_pair e2e-karat` memanggil `FORCE=0 karat-env.sh` (O7); baris
+  `prepare:e2e-karat ok|GAGAL <n>s`. `timing_history FILE BAGIAN` dan `jobs_history SUM BAGIAN` menulis
+  `difftest:restore-oracle|restore-karat <cara> <bagian> <detik>s` dan `difftest:jobs-wait <bagian> <n> tunggu, memo
+  <m>, probe lama <k> <detik>s`. Self-check menulis `$logdir/difftest-self-summary.tsv` (format sama dengan ringkasan
+  oracle vs Karat, termasuk `dir`). `finalize_oracle` memanggil `oracle_dirty_clear` (S2) hanya bila semua langkah
+  akhir lulus (M5-D5 k, permintaan S2). `stage_e2e-karat` mencatat `e2e-karat:m5 laporan rc=<n>`.
+- `difftest.sh`: `DIFFTEST_TIMING_OUT` (`<langkah><TAB><detik><TAB><cara>`; cara = `${RESTORE_METHOD:-penuh}` sesudah
+  `restore_oracle`/`restore_karat_db`). **S2**: isi variabel global `RESTORE_METHOD=reset|cadangan` di kedua fungsi
+  itu (O1) supaya baris W7 memuat cara pemulihan yang sebenarnya. `DIFFTEST_ORACLE_KIND=oe`: tanpa `oracle_running`,
+  kunci, `oracle_db_name`, `restore_oracle`, dan penjaga counter; variabel `DIFFTEST_ORACLE_DB/_URL/_REDIS/_FILES`
+  wajib dari pemanggil; pool Karat bawaan 4. `DIFFTEST_BIN` (salinan biner di scratch, M5-D24); dengan
+  `KARAT_NO_BUILD=1` dan biner ada, karat-difftest tidak dibangun ulang.
+- `run-tagged.sh` (M5-D3): `TARGET=karat` dan `KARAT_MILESTONE` < M5 = `--grep-invert @M5` bergerbang lalu `--grep @M5
+  --pass-with-no-tests` laporan; ringkasan menambah `m5_mode` (`laporan`/`bergerbang`) dan `m5_rc`. S26b menghapus
+  cabang laporan.
+
 ## 2. Cara uji
 
 - Uji unit: `cargo test -p karat-difftest --lib --bins` (scenario `langkah_berisiko_dan_ddl_di_check`; runner
@@ -122,6 +143,8 @@ mode laporan `@M5` di `run-tagged.sh` (M5-D3), helper E2E, `scripts/report/ci-st
 - O3/W5: `oracle_jobs::tests::{probe_persisten_membaca_per_baris, probe_persisten_macet_atau_mati_jatuh_ke_probe_lama}`
   (tiruan `sh`), `runner::tests::memo_idle_dibatalkan_request_dan_job_baru_tetap_ditunggu` (pembacaan dihitung, kontrol
   tanpa memo, antrean Karat sibuk = gagal), `jobs_karat::tests::bawaan_tanpa_antrean`.
+- `scripts/ci-parallel-test.sh` (88 lulus; kasus 8: tiga tahap, prepare, W7, `oracle_dirty_clear`) dan
+  `scripts/ci-e2e-report-test.sh` (103 lulus; kasus 1f dan 3 mode laporan `@M5`).
 - `karat-difftest --check`: 0 langkah berisiko warisan, 0 skenario `ddl: true` (sebelum S2/S12/S16 menambah).
 - Build selama WIP tahap lain merah: worktree `target/wt-s03` (HEAD) dengan `CARGO_TARGET_DIR=target/wt-s03-target`;
   berkas S3 disalin dari working tree utama ke worktree, tidak sebaliknya.

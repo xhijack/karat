@@ -39,6 +39,13 @@
 #   DIFFTEST_SUMMARY_OUT   ringkasan TSV run (ok, gate, d4_lines, 5xx, durasi per direktori; dibaca scripts/ci.sh)
 #   ORACLE_LOCK_WAIT       detik menunggu kunci bersama oracle bila jendela gerbang aktif (bawaan 600; 0 = gagal
 #                          cepat "jendela oracle aktif"; scripts/harness.sh oracle_lock_shared)
+#   DIFFTEST_TIMING_OUT    W7 (docs/m5/plan.md S3): baris `<langkah><TAB><detik><TAB><cara>` untuk restore-oracle dan
+#                          restore-karat (cara dari RESTORE_METHOD yang diisi restore_oracle/restore_karat_db S2,
+#                          bawaan `penuh`); dibaca scripts/ci.sh timing_history
+#   DIFFTEST_ORACLE_KIND   `oe`: sisi oracle = oracle efemeral (scripts/oracle-sandbox.sh, M5-D18 h butir 2) dengan
+#                          DIFFTEST_ORACLE_DB/_URL/_HOST/_REDIS/_FILES dari pemanggil (divalidasi karat-difftest). Tanpa
+#                          kunci, pemulihan, dan penjaga counter oracle hidup; DIFFTEST_RESTORE=all hanya memulihkan DB
+#                          Karat, reset skenario sisi OE oleh runner (DIFFTEST_RESET=all); pool Karat bawaan 4 (M5-D6)
 #
 # Oracle hidup (M4-D21): run yang menyentuh oracle memegang kunci bersama /tmp/karat-oracle.lock (jendela gerbang
 # memegang kunci eksklusif). Bila oracle TIDAK dipulihkan run ini (DIFFTEST_RESTORE=0 atau karat), counter oracle
@@ -87,17 +94,35 @@ need_karat=0
 [ "$mode" = karat ] && need_karat=1
 [ "$mode" = self ] && [ "$self_target" = karat ] && need_karat=1
 
-cargo build -q -p karat-difftest
-bin=target/debug/karat-difftest
+if [ "${KARAT_NO_BUILD:-0}" != 1 ] || [ ! -x target/debug/karat-difftest ]; then
+  cargo build -q -p karat-difftest
+fi
+bin="${DIFFTEST_BIN:-target/debug/karat-difftest}"
 [ "$mode" = check ] && exec "$bin" "$@"
 
-oracle_running || { echo "oracle belum jalan: make oracle-up" >&2; exit 2; }
-# M4-D21 a: kunci bersama oracle untuk sisa umur skrip (di dalam jendela sendiri tidak diambil). Proses `karat serve`
-# tidak mewarisinya (start_karat); karat-difftest mengambil kuncinya sendiri.
-oracle_lock_shared || exit 2
-db="$(oracle_db_name)"
-_check_db_name "$db"
-export DIFFTEST_ORACLE_DB="mysql://root:${ORACLE_DB_ROOT_PASSWORD}@127.0.0.1:${ORACLE_DB_PORT}/$db"
+oe=0
+[ "${DIFFTEST_ORACLE_KIND:-live}" = oe ] && oe=1
+if [ "$oe" = 1 ]; then
+  # M5-D18 h butir 2: OE milik tahap; variabel OE wajib dari pemanggil, karat-difftest menolak DB/Redis/port oracle hidup.
+  for v in DIFFTEST_ORACLE_DB DIFFTEST_ORACLE_URL DIFFTEST_ORACLE_REDIS DIFFTEST_ORACLE_FILES; do
+    [ -n "${!v:-}" ] || { echo "DIFFTEST_ORACLE_KIND=oe butuh $v" >&2; exit 2; }
+  done
+else
+  oracle_running || { echo "oracle belum jalan: make oracle-up" >&2; exit 2; }
+  # M4-D21 a: kunci bersama oracle untuk sisa umur skrip (di dalam jendela sendiri tidak diambil). Proses `karat
+  # serve` tidak mewarisinya (start_karat); karat-difftest mengambil kuncinya sendiri.
+  oracle_lock_shared || exit 2
+  db="$(oracle_db_name)"
+  _check_db_name "$db"
+  export DIFFTEST_ORACLE_DB="mysql://root:${ORACLE_DB_ROOT_PASSWORD}@127.0.0.1:${ORACLE_DB_PORT}/$db"
+fi
+# W7: waktu langkah pemulihan ke DIFFTEST_TIMING_OUT (`<langkah><TAB><detik><TAB><cara>`).
+now_s() { date +%s.%N; }
+timing() {
+  [ -n "${DIFFTEST_TIMING_OUT:-}" ] || return 0
+  printf '%s\t%s\t%s\n' "$1" "$(awk -v a="$2" -v b="$(now_s)" 'BEGIN { printf "%.1f", b - a }')" "${3:-penuh}" \
+    >>"$DIFFTEST_TIMING_OUT"
+}
 
 karat_db="${DIFFTEST_DB:-karat_difftest}"
 sites="${DIFFTEST_SITES_DIR:-var/sites-difftest}"
@@ -107,12 +132,25 @@ restore_default=all
 restore="${DIFFTEST_RESTORE:-$restore_default}"
 [ "$restore" = 1 ] && restore=all
 export DIFFTEST_RESTORE="$restore"
+# restore_karat_timed: restore_karat_db dengan baris W7 restore-karat.
+restore_karat_timed() {
+  local t0
+  t0="$(now_s)"
+  RESTORE_METHOD=
+  restore_karat_db "$karat_db" "$sites"
+  timing restore-karat "$t0" "${RESTORE_METHOD:-penuh}"
+}
 case "$restore" in
   all)
-    restore_oracle
-    [ "$need_karat" = 1 ] && restore_karat_db "$karat_db" "$sites"
+    if [ "$oe" = 0 ]; then
+      t0="$(now_s)"
+      RESTORE_METHOD=
+      restore_oracle
+      timing restore-oracle "$t0" "${RESTORE_METHOD:-penuh}"
+    fi
+    [ "$need_karat" = 1 ] && restore_karat_timed
     ;;
-  karat) [ "$need_karat" = 1 ] && restore_karat_db "$karat_db" "$sites" ;;
+  karat) [ "$need_karat" = 1 ] && restore_karat_timed ;;
   0) ;;
   *) echo "DIFFTEST_RESTORE tidak dikenal: ${DIFFTEST_RESTORE}" >&2; exit 2 ;;
 esac
@@ -136,7 +174,7 @@ cleanup() {
   [ -z "$counter_snap" ] || rm -f "$counter_snap"
 }
 trap cleanup EXIT
-if [ "$restore" != all ] && { [ "$mode" = karat ] || [ "$self_target" = oracle ]; }; then
+if [ "$oe" = 0 ] && [ "$restore" != all ] && { [ "$mode" = karat ] || [ "$self_target" = oracle ]; }; then
   counter_snap="$(mktemp "${TMPDIR:-/tmp}/karat-difftest-counters.XXXXXX")"
   "$bin" counters --out "$counter_snap" || { echo "counter oracle tidak terbaca (M4-D21 c)" >&2; exit 2; }
 fi
@@ -166,8 +204,12 @@ if port_in_use "$port"; then
   exit 2
 fi
 build_karat
-# K18: pool DB Karat = jumlah request serentak oracle, kecuali di-set pemanggil.
-KARAT_DB_MAX_CONNECTIONS="${KARAT_DB_MAX_CONNECTIONS:-$(oracle_concurrency)}"
+# K18: pool DB Karat = jumlah request serentak oracle, kecuali di-set pemanggil (OE: instans pribadi 4, M5-D6).
+if [ "$oe" = 1 ]; then
+  KARAT_DB_MAX_CONNECTIONS="${KARAT_DB_MAX_CONNECTIONS:-4}"
+else
+  KARAT_DB_MAX_CONNECTIONS="${KARAT_DB_MAX_CONNECTIONS:-$(oracle_concurrency)}"
+fi
 export KARAT_DB_MAX_CONNECTIONS
 echo "pool DB Karat: $KARAT_DB_MAX_CONNECTIONS koneksi per site (K18)"
 logdir=target/difftest

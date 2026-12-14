@@ -19,6 +19,10 @@
 #     DIFFTEST_KARAT_LOG yang terwaris di gerbang >= M4 dan menolak KARAT_CI_DB_TESTS=0 tanpa
 #     KARAT_CI_ALLOW_NO_DB_TESTS=1; difftest_history mengambil mode H5 dari keadaan run (`d4_mode` ringkasan, atau baris
 #     `log Karat:` di log tahap) dan gagal di gerbang >= M4 bila H5 mati, ringkasan hilang, atau gerbang ringkasan lain.
+#  8. M5 (docs/m5/plan.md tahap S3): O8 satu tahap depan + N tahap latar (`difftest e2e-karat backup-rt` bertiga
+#     serentak, log dan status terpisah, kegagalan tidak menular, hanya tahap yang langsung mengikuti dengan urutan
+#     pair_of yang dipasangkan); O7 persiapan e2e-karat tanpa FORCE dan baris `prepare:e2e-karat`; W7 timing_history
+#     dan jobs_history; finalize_oracle memanggil oracle_dirty_clear hanya bila semua langkah akhir lulus (M5-D5 k).
 # Pemakaian: scripts/ci-parallel-test.sh (exit 0 = lulus).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -38,11 +42,11 @@ check() {
   fi
 }
 
-fn="$(sed -n '/^writes_oracle() {/p; /^group_alive() {/p; /^report_stage() {/,/^}/p; /^run_stage() {/,/^}/p;
+fn="$(sed -n '/^writes_oracle() {/p; /^group_alive() {/p; /^history_line() {/p; /^report_stage() {/,/^}/p; /^run_stage() {/,/^}/p;
   /^pair_of() {/,/^}/p; /^prepare_pair() {/,/^}/p; /^pair_stage() {/,/^}/p; /^run_pair() {/,/^}/p;
   /^run_stages() {/,/^}/p; /^difftest_bin() {/,/^}/p; /^start_group() {/,/^}/p; /^wait_group() {/,/^}/p;
   /^kill_groups() {/,/^}/p; /^close_window() {/,/^}/p; /^install_traps() {/,/^}/p' scripts/ci.sh)"
-for f in writes_oracle group_alive report_stage run_stage pair_of prepare_pair pair_stage run_pair run_stages \
+for f in writes_oracle group_alive history_line report_stage run_stage pair_of prepare_pair pair_stage run_pair run_stages \
   difftest_bin start_group wait_group kill_groups close_window install_traps; do
   grep -q "^$f() {" <<<"$fn" || { echo "$f tidak ditemukan di scripts/ci.sh" >&2; exit 1; }
 done
@@ -77,6 +81,7 @@ run_ci() {
     stage_e2e-oracle() { stage_fake e2e-oracle; }
     stage_oracle() { stage_fake oracle; }
     stage_audit() { stage_fake audit; }
+    stage_backup-rt() { stage_fake backup-rt; }
     # prepare_pair asli memanggil ensure_karat_redis, cargo, dan karat-env.sh: diganti karat-env.sh tiruan.
     mkdir -p scripts
     printf '#!/usr/bin/env bash\necho "karat-env FORCE=$FORCE KARAT_DB=$KARAT_DB"\nexit "${FAKE_PREP_RC:-0}"\n' \
@@ -88,7 +93,8 @@ run_ci() {
     echo "$failed $(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%d", b - a }')"
   )
 }
-hist() { cut -f3,4 "$1/target/ci/history.tsv" | tr '\t\n' ': ' | sed 's/ $//'; }
+# Baris `prepare:` (W7) diperiksa terpisah di kasus 8.
+hist() { cut -f3,4 "$1/target/ci/history.tsv" | grep -v '^prepare:' | tr '\t\n' ': ' | sed 's/ $//'; }
 overlap() {
   # 1 bila kedua tahap tumpang tindih waktunya.
   awk -v s1="$(cat "$1/target/ci/$2.start")" -v e1="$(cat "$1/target/ci/$2.end")" \
@@ -104,8 +110,8 @@ check "1 tumpang tindih" "$(overlap "$d" difftest e2e-karat)" 1
 check "1 durasi dinding < 4 dtk" "$([ "$dur" -lt 4 ] && echo ya || echo "tidak ($dur)")" ya
 check "1 history" "$(hist "$d")" "difftest:ok e2e-karat:ok"
 check "1 log difftest hanya difftest" "$(grep -c 'e2e-karat\|karat-env' "$d/target/ci/difftest.log" || true)" 0
-check "1 log e2e-karat: persiapan lalu tahap" "$(grep -o '^karat-env FORCE=1 KARAT_DB=karat_dev\|^selesai e2e-karat' \
-  "$d/target/ci/e2e-karat.log" | tr '\n' '|')" "karat-env FORCE=1 KARAT_DB=karat_dev|selesai e2e-karat|"
+check "1 log e2e-karat: persiapan (O7 tanpa FORCE) lalu tahap" "$(grep -o '^karat-env FORCE=0 KARAT_DB=karat_dev\|^selesai e2e-karat' \
+  "$d/target/ci/e2e-karat.log" | tr '\n' '|')" "karat-env FORCE=0 KARAT_DB=karat_dev|selesai e2e-karat|"
 check "1 env e2e-karat" "$(grep '^mulai' "$d/target/ci/e2e-karat.log")" \
   "mulai e2e-karat KARAT_NO_BUILD=1 E2E_KARAT_FORCE=0 ALLOW_KARAT_DEV=1"
 check "1 env difftest" "$(grep '^mulai' "$d/target/ci/difftest.log")" \
@@ -211,6 +217,62 @@ check "5f full history" "$(hist "$d")" "oracle:ok rust:ok e2e-oracle:ok audit:ok
 check "5f full rust || e2e-oracle" "$(overlap "$d" rust e2e-oracle)" 1
 check "5f full difftest || e2e-karat" "$(overlap "$d" difftest e2e-karat)" 1
 check "5f full audit sesudah e2e-oracle" "$(overlap "$d" audit e2e-oracle)" 0
+
+# --- 8. M5: O8 tiga tahap, O7, W7 ---------------------------------------------------------------------------------
+d="$tmp/8a"
+read -r f dur < <(FAKE_SLEEP=2 run_ci "$d" difftest e2e-karat backup-rt)
+check "8a failed" "$f" 0
+check "8a difftest || e2e-karat" "$(overlap "$d" difftest e2e-karat)" 1
+check "8a difftest || backup-rt" "$(overlap "$d" difftest backup-rt)" 1
+check "8a e2e-karat || backup-rt" "$(overlap "$d" e2e-karat backup-rt)" 1
+check "8a durasi dinding < 5 dtk" "$([ "$dur" -lt 5 ] && echo ya || echo "tidak ($dur)")" ya
+check "8a history" "$(hist "$d")" "difftest:ok e2e-karat:ok backup-rt:ok"
+check "8a baris prepare:e2e-karat" "$(cut -f3,4 "$d/target/ci/history.tsv" | grep -c '^prepare:e2e-karat	ok$')" 1
+check "8a log backup-rt terpisah" "$(grep -c 'difftest\|e2e-karat' "$d/target/ci/backup-rt.log" || true)" 0
+d="$tmp/8b"
+read -r f _ < <(FAKE_RC_backup_rt=4 run_ci "$d" difftest e2e-karat backup-rt)
+check "8b backup-rt gagal" "$f" 1
+check "8b tidak menular" "$(hist "$d")" "difftest:ok e2e-karat:ok backup-rt:GAGAL"
+d="$tmp/8c"
+read -r f _ < <(FAKE_PREP_RC=1 run_ci "$d" difftest e2e-karat backup-rt)
+check "8c persiapan e2e-karat gagal: backup-rt tetap jalan" "$(hist "$d")" "difftest:ok e2e-karat:GAGAL backup-rt:ok"
+check "8c baris prepare GAGAL" "$(cut -f3,4 "$d/target/ci/history.tsv" | grep -c '^prepare:e2e-karat	GAGAL$')" 1
+d="$tmp/8d"
+read -r f _ < <(FAKE_SLEEP=1 run_ci "$d" difftest backup-rt)
+check "8d difftest + backup-rt saja berpasangan" "$(overlap "$d" difftest backup-rt)" 1
+d="$tmp/8e"
+read -r f _ < <(FAKE_SLEEP=1 run_ci "$d" difftest backup-rt e2e-karat)
+check "8e urutan beda pair_of: e2e-karat serial" "$(overlap "$d" difftest e2e-karat)" 0
+check "8e backup-rt tetap berpasangan" "$(overlap "$d" difftest backup-rt)" 1
+d="$tmp/8f"
+read -r f _ < <(CI_SERIAL=1 FAKE_SLEEP=1 run_ci "$d" difftest e2e-karat backup-rt)
+check "8f CI_SERIAL serial" "$(overlap "$d" difftest backup-rt)$(overlap "$d" difftest e2e-karat)" 00
+# W7: timing_history dan jobs_history.
+wfn="$(sed -n '/^summary_get() {/p; /^timing_history() {/,/^}/p; /^jobs_history() {/,/^}/p' scripts/ci.sh)"
+for f in summary_get timing_history jobs_history; do
+  grep -q "^$f() {" <<<"$wfn" || { echo "$f tidak ditemukan di scripts/ci.sh" >&2; exit 1; }
+done
+w7() {
+  (
+    eval "$wfn"
+    h="$tmp/8-history.tsv"
+    : >"$h"
+    history_line() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$h"; }
+    printf 'restore-oracle\t12.5\treset\nrestore-karat\t3.0\tcadangan\n' >"$tmp/8-timing.tsv"
+    printf 'ok\t1\njobs_wait_count\t42\njobs_wait_seconds\t9.5\njobs_memo_hits\t17\njobs_fallback_reads\t0\n' \
+      >"$tmp/8-sum.tsv"
+    timing_history "$tmp/8-timing.tsv" self-check
+    timing_history "$tmp/8-tidak-ada.tsv" self-check
+    jobs_history "$tmp/8-sum.tsv" oracle-vs-karat
+    jobs_history "$tmp/8-tidak-ada.tsv" oracle-vs-karat
+    tr '\t\n' ':|' <"$h"
+  )
+}
+check "8g W7 history" "$(w7)" \
+  "difftest:restore-oracle:reset self-check:12.5s|difftest:restore-karat:cadangan self-check:3.0s|difftest:jobs-wait:oracle-vs-karat 42 tunggu, memo 17, probe lama 0:9.5s|"
+# M5-D5 k: oracle_dirty_clear hanya bila semua langkah akhir lulus.
+check "8h finalize_oracle memanggil oracle_dirty_clear bersyarat rc" \
+  "$(sed -n '/^finalize_oracle() {/,/^}/p' scripts/ci.sh | grep -c 'if \[ "\$rc" = 0 \] && declare -F oracle_dirty_clear')" 1
 
 # --- 6. Review G3 E-2: SIGTERM ke ci.sh menghentikan seluruh process group tahap -------------------------------------
 # Skrip anak meniru e2e-karat.sh: trap EXIT (stop_both) dan cucu latar belakang ber-penanda unik.
