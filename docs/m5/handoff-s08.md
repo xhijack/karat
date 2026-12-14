@@ -26,7 +26,8 @@ S8 mengerjakan auth II M5 ([plan.md](plan.md) bagian 3.2 S8, M5-D1 e, M5-D14, U5
 | Agen lanjutan ke-2: `frappe.call` di dalam proses (`api::Dispatcher::call`) menegakkan `@rate_limit` lewat `rate_limit::call_checked` (batas yang dulu dicatat hilang); kelebihan argumen posisional kini `TypeError` fase 2 dengan urutan `ceval.c:initialize_locals` dan teks `too_many_positional` CPython (`from A to N`, `was`, keyword-only); spec ber-`@rate_limit` tidak memvalidasi tipe argumen posisional (`rate_limit.wrapper` `co_argcount` 0); baris owners `api/mod.rs` lewat ORCH `be7be71` | selesai | `5265891` |
 | Agen lanjutan ke-2: regresi sesudah `5265891` (oracle vs Karat shared `read/search/`, `auth/`, `www/login`, `read/link/`, `desk/limited/link_search`, `read/list/contact_address`: 38 lulus, 367 PASS, 0 FAIL, H5 0, counter oracle tetap 73 entri), self-check Karat vs Karat dua skenario `reset` 29/29, `make check` 1.560/0, uji DB pribadi `karat-http`+`karat-auth` 235/0, `cargo deny` ok, `KARAT_STUB_GATE=M4` 13/13; OE tetap tertahan swap; pembersihan | selesai | (commit ini) |
 | Penutupan 14 Des (1): `write/auth/send_login_link_rate` membandingkan `headers.retry-after` di dua langkah 429 dengan `tolerance: { headers.retry-after: 5 }` (field S3 `85a25e3`); `--check` lulus; self-check OE (`karat_m5s08_oe`, slot `oe`) 3 run 10/10, OE vs Karat pribadi 19308 2 run 10/10 termasuk dbdiff; lihat bagian "Penutupan 14 Des" | selesai | `e85efbc` |
-| Penutupan 14 Des (2)-(4): gladi `write/auth/login_lockout` di OE dengan `user_lockout` buatan logika `seed_v5_users` (pristine gladi `karat_m5s08_pristine_lk`): self-check OE 2 run 19/19; OE vs Karat 2 run 16/3 FAIL (langkah 1, `db_check` 16, dbdiff) karena request pertama sesudah cache dikosongkan berjalan sebagai Administrator di upstream (`get_installed_apps` -> `connect()`); draft ADR 0008 (rekomendasi fail-safe + DEV-47); prosedur jendela G1; komentar kepala skenario | sebagian (menunggu keputusan ADR 0008) | (commit ini) |
+| Penutupan 14 Des (2)-(4): gladi `write/auth/login_lockout` di OE dengan `user_lockout` buatan logika `seed_v5_users` (pristine gladi `karat_m5s08_pristine_lk`): self-check OE 2 run 19/19; OE vs Karat 2 run 16/3 FAIL (langkah 1, `db_check` 16, dbdiff) karena request pertama sesudah cache dikosongkan berjalan sebagai Administrator di upstream (`get_installed_apps` -> `connect()`); draft ADR 0008 (rekomendasi fail-safe + DEV-47); prosedur jendela G1; komentar kepala skenario | sebagian (menunggu keputusan ADR 0008) | `e6e25ef` |
+| Penutupan 14 Des (5): cek akhir (`make check` 1.567/0/2, `cargo deny` ok, `KARAT_STUB_GATE=M4` 13/13) dan pembersihan (OE `down --drop`, tiga DB dan user DB, Redis, `var/sites`); salinan biner scratch tertinggal (izin) | selesai | (commit ini) |
 
 ## Penutupan 14 Des
 
@@ -140,6 +141,17 @@ detik, impor snapshot v4); DB pristine `karat_m5s08_pristine` cocok `fixtures/pr
       logika `seed_v5_users`, salin DB OE ke pristine `<db>_pristine_<x>` dengan komentar bukan `snapshot:`, jadi
       `ensure_pristine_db` membangunnya ulang bila dipanggil atasnya). Pristine seperti itu tidak cocok manifest dan
       tidak boleh dipakai sebagai bukti gerbang.
+5. **Cek akhir dan pembersihan** (14 Des 10.05-10.10 WIB). `make check` rc=0 (1.567 lulus, 0 gagal, 2 diabaikan; working
+   tree juga memuat hunk tahap lain yang belum di-commit, `crates/karat-desk/src/misc/notifications.rs`), `cargo deny
+   check` ok, `KARAT_STUB_GATE=M4 stub_registry` 13/13, `karat-difftest --check` 551 skenario valid. Tidak ada stub, DEV,
+   atau kode Rust yang berubah di penutupan. OE `down --drop` (10.03 WIB: DB `karat_m5s08_oe` dan user-nya di-DROP,
+   `target/oe/s08` dihapus, slot `oe` dilepas, tanpa container `karat-m5-s08-*`); Karat 19308 dimatikan; DB
+   `karat_m5s08`, `karat_m5s08_pristine`, `karat_m5s08_pristine_lk` dan user `karat_m5s08`@`'%'` di-DROP
+   (`@'10.0.2.1'` tidak ada); `flush_karat_redis karat_m5s08` (10 kunci); `var/sites-karat_m5s08` dihapus. Oracle hidup
+   tidak disentuh sama sekali (tanpa request, tanpa kunci bersama). **Tindakan manual**: salinan biner
+   `/tmp/claude-1001/s/655688306844/scratchpad/m5-s08/bin` (`karat`, `karat-difftest`, ±161 MB di disk root) tidak
+   bisa dihapus (`rm` ditolak izin sesi); sisa scratch lain hanya log, pesan commit, `oe.env` (URL OE yang sudah
+   mati), dan `mk_lockout.py`.
 
 ### Draft ADR 0008 (usulan; berkas `docs/adr/` bukan milik S8, ORCH memindahkannya)
 
