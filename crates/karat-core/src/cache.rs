@@ -31,6 +31,51 @@ pub const INVALIDATE_CHANNEL: &str = "karat:invalidate";
 /// Pola `PSUBSCRIBE` bus invalidasi: semua DB pada satu server Redis.
 pub const INVALIDATE_PATTERN: &str = "*|karat:invalidate";
 
+/// Pola kunci site (tanpa prefix `<db_name>|`) yang tidak dihapus `frappe.clear_cache()` (M5-D11 b): padanan
+/// `hooks.py:persistent_cache_keys` frappe (`changelog-*`, `insert_queue_for_*`, `recorder-*`, `global_search_queue`,
+/// `monitor-transactions`, `rate-limit-counter-*`, `rl:*`, `concurrency:*`, `pulse-client:*`) ditambah
+/// [`KARAT_RESERVED_KEYS`]. Satu sumber untuk [`SiteCache::clear_site`].
+pub const PERSISTENT_CACHE_KEYS: &[&str] = &[
+    "changelog-*",
+    "insert_queue_for_*",
+    "recorder-*",
+    "global_search_queue",
+    "monitor-transactions",
+    "rate-limit-counter-*",
+    "rl:*",
+    "concurrency:*",
+    "pulse-client:*",
+    "karat:jobs:*",
+    "karat:sched:*",
+];
+
+/// Kunci milik Karat yang upstream simpan di luar keyspace site (antrean RQ `rq:*`, lock scheduler berkas): antrean
+/// job (`<db>|karat:jobs:*`, M5-D9) dan lease scheduler (`<db>|karat:sched:*`). Pembuangan cache berpola yang di
+/// upstream tidak pernah menjangkau RQ (mis. `client_cache.delete_keys("*{doctype}*")`) melewati kunci ini.
+pub const KARAT_RESERVED_KEYS: &[&str] = &["karat:jobs:*", "karat:sched:*"];
+
+/// `cache_manager.py:user_cache_keys`: hash yang field-nya per user (satu sumber untuk `karat_auth::session` dan
+/// `karat_meta::cache`, M5-D11 b).
+pub const USER_CACHE_KEYS: [&str; 17] = [
+    "bootinfo",
+    "user_recent",
+    "roles",
+    "user_doc",
+    "lang",
+    "defaults",
+    "user_permissions",
+    "home_page",
+    "linked_with",
+    "desktop_icons",
+    "portal_menu_items",
+    "user_perm_can_read",
+    "has_role:Page",
+    "has_role:Report",
+    "allowed_dashboards",
+    "desk_sidebar_items",
+    "contacts",
+];
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CacheError {
     /// `redis.exceptions.ConnectionError`: Redis tidak terjangkau, koneksi putus, atau batas waktu habis.
@@ -321,6 +366,29 @@ impl SiteCache {
         swallow(self.backend.delete(&keys).await, 0)
     }
 
+    /// Hapus semua kunci `<db_name>|<pattern>` kecuali yang cocok dengan salah satu pola `keep` (relatif prefix, glob
+    /// Redis); jumlah yang terhapus, 0 bila Redis tidak terjangkau.
+    pub async fn delete_pattern_keep(&self, pattern: &str, keep: &[&str]) -> CacheResult<u64> {
+        let full = self.make_key(pattern);
+        let keys = swallow(self.backend.keys(&full).await, Vec::new())?;
+        let keep: Vec<String> = keep.iter().map(|k| self.make_key(k)).collect();
+        let keys: Vec<String> = keys
+            .into_iter()
+            .filter(|k| !keep.iter().any(|p| glob_match(p.as_bytes(), k.as_bytes())))
+            .collect();
+        if keys.is_empty() {
+            return Ok(0);
+        }
+        swallow(self.backend.delete(&keys).await, 0)
+    }
+
+    /// `frappe.clear_cache()` penuh (`cache_manager.py:clear_cache` 311-316): `get_keys("")` (semua `<db_name>|*`)
+    /// dikurangi `get_keys(<pola>)` setiap pola `persistent` (biasanya [`PERSISTENT_CACHE_KEYS`]), lalu dihapus.
+    /// Hanya keyspace DB ini; tidak pernah `FLUSHALL`. Jumlah kunci yang terhapus.
+    pub async fn clear_site(&self, persistent: &[&str]) -> Result<u64, CacheError> {
+        self.delete_pattern_keep("*", persistent).await
+    }
+
     /// `rpush(key, value)` dengan teks apa adanya (deferred insert menyimpan `json.dumps`). Tidak ditelan.
     pub async fn rpush_raw(&self, key: &str, value: &str) -> CacheResult<u64> {
         let key = self.make_key(key);
@@ -529,36 +597,68 @@ impl CacheEpochs {
     }
 }
 
-/// Peta L1 per proses yang dianggap kosong begitu epoch jenisnya (atau `All`) naik.
+/// Peta L1 per proses yang dianggap kosong begitu epoch jenisnya (atau `All`) naik. Opsional berbatas
+/// ([`EpochMap::bounded`], M5-D11 c): umur entri dan jumlah kunci maksimum dengan pengusiran FIFO, seperti
+/// `utils/redis_wrapper.py:ClientCache` upstream (`ttl=10 * 60`, `maxsize=1024`, "simple FIFO eviction policy").
 #[derive(Debug)]
 pub struct EpochMap<V> {
     kind: CacheKind,
+    limits: Option<L1Limits>,
     inner: RwLock<EpochMapInner<V>>,
 }
+
+/// Batas L1 berbatas: umur entri dan jumlah kunci.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct L1Limits {
+    pub ttl: Duration,
+    pub max_keys: usize,
+}
+
+/// Batas `ClientCache` upstream: TTL lokal 600 detik, 1.024 kunci (M5-D11 c).
+pub const CLIENT_CACHE_LIMITS: L1Limits = L1Limits {
+    ttl: Duration::from_secs(600),
+    max_keys: 1024,
+};
 
 #[derive(Debug)]
 struct EpochMapInner<V> {
     stamp: Option<EpochStamp>,
-    map: HashMap<String, V>,
+    map: HashMap<String, (Option<Instant>, V)>,
+    /// Urutan sisip kunci (FIFO) untuk peta berbatas; bisa memuat kunci yang sudah dihapus (dilewati saat usir).
+    order: std::collections::VecDeque<String>,
 }
 
 impl<V: Clone> EpochMap<V> {
     pub fn new(kind: CacheKind) -> Self {
         Self {
             kind,
+            limits: None,
             inner: RwLock::new(EpochMapInner {
                 stamp: None,
                 map: HashMap::new(),
+                order: std::collections::VecDeque::new(),
             }),
         }
+    }
+
+    /// Peta berbatas `limits` (umur entri dan jumlah kunci, pengusiran FIFO).
+    pub fn bounded(kind: CacheKind, limits: L1Limits) -> Self {
+        let mut m = Self::new(kind);
+        m.limits = Some(limits);
+        m
     }
 
     pub fn kind(&self) -> CacheKind {
         self.kind
     }
 
-    /// Nilai `key` bila masih sah untuk epoch sekarang.
+    /// Nilai `key` bila masih sah untuk epoch sekarang (dan belum kedaluwarsa untuk peta berbatas).
     pub fn get(&self, epochs: &CacheEpochs, key: &str) -> Option<V> {
+        self.get_at(epochs, key, Instant::now())
+    }
+
+    /// [`EpochMap::get`] pada waktu `now` (uji).
+    pub fn get_at(&self, epochs: &CacheEpochs, key: &str, now: Instant) -> Option<V> {
         let inner = match self.inner.read() {
             Ok(g) => g,
             Err(p) => p.into_inner(),
@@ -566,12 +666,28 @@ impl<V: Clone> EpochMap<V> {
         if inner.stamp != Some(epochs.stamp(self.kind)) {
             return None;
         }
-        inner.map.get(key).cloned()
+        match inner.map.get(key)? {
+            (Some(deadline), _) if now >= *deadline => None,
+            (_, v) => Some(v.clone()),
+        }
     }
 
     /// Simpan nilai yang dimuat setelah `stamp` diambil. Bila epoch sudah naik sejak itu, nilai mungkin basi dan
     /// tidak disimpan (false). Isi lama dari epoch sebelumnya dibuang.
     pub fn insert(&self, epochs: &CacheEpochs, stamp: EpochStamp, key: String, value: V) -> bool {
+        self.insert_at(epochs, stamp, key, value, Instant::now())
+    }
+
+    /// [`EpochMap::insert`] pada waktu `now` (uji). Peta berbatas: kunci baru yang membuat jumlah melewati batas
+    /// mengusir kunci tertua (FIFO); entri kedaluwarsa `now + ttl`.
+    pub fn insert_at(
+        &self,
+        epochs: &CacheEpochs,
+        stamp: EpochStamp,
+        key: String,
+        value: V,
+        now: Instant,
+    ) -> bool {
         let mut inner = match self.inner.write() {
             Ok(g) => g,
             Err(p) => p.into_inner(),
@@ -581,9 +697,23 @@ impl<V: Clone> EpochMap<V> {
         }
         if inner.stamp != Some(stamp) {
             inner.map.clear();
+            inner.order.clear();
             inner.stamp = Some(stamp);
         }
-        inner.map.insert(key, value);
+        let deadline = self.limits.map(|l| now + l.ttl);
+        if let Some(limits) = self.limits {
+            if !inner.map.contains_key(&key) {
+                while inner.map.len() >= limits.max_keys.max(1) {
+                    let Some(old) = inner.order.pop_front() else {
+                        break;
+                    };
+                    inner.map.remove(&old);
+                }
+            }
+            inner.order.retain(|k| k != &key);
+            inner.order.push_back(key.clone());
+        }
+        inner.map.insert(key, (deadline, value));
         true
     }
 
@@ -605,6 +735,7 @@ impl<V: Clone> EpochMap<V> {
             Err(p) => p.into_inner(),
         };
         inner.map.remove(key);
+        inner.order.retain(|k| k != key);
     }
 
     pub fn clear(&self) {
@@ -613,6 +744,7 @@ impl<V: Clone> EpochMap<V> {
             Err(p) => p.into_inner(),
         };
         inner.map.clear();
+        inner.order.clear();
     }
 }
 
@@ -1326,6 +1458,90 @@ mod tests {
         e.bump(CacheKind::All);
         assert!(!e.is_current(CacheKind::Singles, singles));
         assert_eq!(e.current(CacheKind::All), 1);
+    }
+
+    /// M5-D11 c: L1 berbatas seperti `ClientCache` (TTL lokal, jumlah kunci maksimum, pengusiran FIFO).
+    #[test]
+    fn epoch_map_berbatas_ttl_dan_fifo() {
+        let e = CacheEpochs::default();
+        let limits = L1Limits {
+            ttl: Duration::from_secs(600),
+            max_keys: 3,
+        };
+        let m: EpochMap<i64> = EpochMap::bounded(CacheKind::Meta, limits);
+        let t0 = Instant::now();
+        let s = e.stamp(CacheKind::Meta);
+        for (i, k) in ["a", "b", "c"].into_iter().enumerate() {
+            assert!(m.insert_at(&e, s, k.into(), i as i64, t0));
+        }
+        // Menimpa kunci yang ada tidak mengusir; kunci keempat mengusir yang tertua (FIFO, bukan LRU).
+        assert!(m.insert_at(&e, s, "a".into(), 10, t0));
+        assert_eq!(m.get_at(&e, "a", t0), Some(10));
+        assert!(m.insert_at(&e, s, "d".into(), 3, t0));
+        assert_eq!(m.len(&e), 3);
+        assert_eq!(m.get_at(&e, "b", t0), None, "b tertua sesudah a ditimpa");
+        assert_eq!(m.get_at(&e, "c", t0), Some(2));
+        // TTL: kedaluwarsa tepat `ttl` sesudah disisipkan.
+        assert_eq!(m.get_at(&e, "c", t0 + Duration::from_secs(599)), Some(2));
+        assert_eq!(m.get_at(&e, "c", t0 + Duration::from_secs(600)), None);
+        // Tanpa batas (`new`): tanpa TTL dan tanpa pengusiran.
+        let u: EpochMap<i64> = EpochMap::new(CacheKind::Meta);
+        for i in 0..2000 {
+            assert!(u.insert_at(&e, s, format!("k{i}"), i, t0));
+        }
+        assert_eq!(u.len(&e), 2000);
+        assert_eq!(
+            u.get_at(&e, "k0", t0 + Duration::from_secs(86_400)),
+            Some(0)
+        );
+        assert_eq!(CLIENT_CACHE_LIMITS.max_keys, 1024);
+        assert_eq!(CLIENT_CACHE_LIMITS.ttl, Duration::from_secs(600));
+    }
+
+    /// M5-D11 b: `frappe.clear_cache()` penuh menghapus keyspace DB ini kecuali pola persisten (termasuk antrean job
+    /// dan lease scheduler Karat), tidak menyentuh DB lain; `delete_pattern_keep` melewati kunci cadangan Karat.
+    #[test]
+    fn clear_site_tidak_menghapus_antrean() {
+        block(Box::pin(async {
+            let (c, backend) = cache();
+            let other = SiteCache::new(backend.clone(), "_lain");
+            for k in [
+                "bootinfo",
+                "doctype_meta::KT Simple",
+                "insert_queue_for_Route History",
+                "global_search_queue",
+                "rl:abc",
+                "karat:jobs:queue:default",
+                "karat:jobs:job:s||KT Simple-1",
+                "karat:sched:leader",
+            ] {
+                c.set(k, &1, None).await.unwrap();
+            }
+            other.set("bootinfo", &1, None).await.unwrap();
+            // `*KT Simple*` tanpa menyentuh antrean Karat.
+            let n = c
+                .delete_pattern_keep("*KT Simple*", KARAT_RESERVED_KEYS)
+                .await
+                .unwrap();
+            assert_eq!(n, 1);
+            assert!(c.exists("karat:jobs:job:s||KT Simple-1").await.unwrap());
+            let n = c.clear_site(PERSISTENT_CACHE_KEYS).await.unwrap();
+            assert_eq!(n, 1, "hanya bootinfo");
+            assert!(!c.exists("bootinfo").await.unwrap());
+            for k in [
+                "insert_queue_for_Route History",
+                "global_search_queue",
+                "rl:abc",
+                "karat:jobs:queue:default",
+                "karat:sched:leader",
+            ] {
+                assert!(c.exists(k).await.unwrap(), "{k}");
+            }
+            assert!(
+                other.exists("bootinfo").await.unwrap(),
+                "DB lain tidak tersentuh"
+            );
+        }));
     }
 
     #[test]

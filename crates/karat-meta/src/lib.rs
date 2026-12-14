@@ -14,7 +14,7 @@
 //! - [`get_parent_dt`], [`is_table`].
 //! - [`user_settings`]: `get_user_settings`/`update_user_settings` (dipakai juga `save_user_settings` reportview).
 
-mod cache;
+pub mod cache;
 pub mod cast;
 pub mod dashboard;
 mod error;
@@ -35,8 +35,11 @@ use karat_core::{Ctx, DocMeta, Site, Value};
 use serde_json::Value as Json;
 use std::sync::Arc;
 
-/// Crate ini tidak mendaftarkan method; endpoint meta ada di `karat-desk` (`karat_desk::register`).
-pub fn register(_reg: &mut karat_http::Registry) {}
+/// Crate ini tidak mendaftarkan method; endpoint meta ada di `karat-desk` (`karat_desk::register`). Memasang jembatan
+/// pembuangan cache `karat_http::after_commit_cache` (M5-D11, S7).
+pub fn register(_reg: &mut karat_http::Registry) {
+    cache::register_hooks();
+}
 
 /// `frappe.get_meta(doctype, cached=True)`: dari cache per site, atau dimuat lalu disimpan dengan key
 /// `meta.name`.

@@ -224,45 +224,78 @@ pub async fn cache_del(site: &Site, sid_hash: &str) -> FrappeResult<()> {
     Ok(site.cache.hdel(SESSION_HASH, &[sid_hash]).await?)
 }
 
-/// `cache_manager.py:user_cache_keys`: hash yang field-nya per user.
-pub const USER_CACHE_KEYS: [&str; 17] = [
-    "bootinfo",
-    "user_recent",
-    "roles",
-    "user_doc",
-    "lang",
-    "defaults",
-    "user_permissions",
-    "home_page",
-    "linked_with",
-    "desktop_icons",
-    "portal_menu_items",
-    "user_perm_can_read",
-    "has_role:Page",
-    "has_role:Report",
-    "allowed_dashboards",
-    "desk_sidebar_items",
-    "contacts",
-];
+/// `cache_manager.py:user_cache_keys`: hash yang field-nya per user (satu sumber di `karat_core::cache`).
+pub use karat_core::cache::USER_CACHE_KEYS;
 
 /// `frappe.clear_cache(user=user)` (`cache_manager.py:clear_cache` cabang `user` -> `clear_user_cache`): hapus field
 /// `user` dari hash [`USER_CACHE_KEYS`] dalam satu `MULTI` (`hdel_names`), kunci `user:<user>*`, dan
 /// `defaults::<user>`/`defaults::__default`/`defaults::__global` (`clear_defaults_cache`), lalu cache per request
 /// (`frappe.local.role_permissions`, `request_cache`). `clear_notifications(user)` (hash
 /// `notification_count:<grup>`) tidak punya padanan: Karat tidak menyimpan hitungan notifikasi di Redis.
+///
+/// M5-D11 a (S7): pembuangan Redis yang sama diulang sesudah commit dan sesudah rollback
+/// ([`Invalidate::UserCache`](karat_core::after_commit::Invalidate::UserCache), runner
+/// `karat_http::after_commit_cache`), supaya proses lain yang mengisi ulang `roles`/`user_permissions` dari transaksi
+/// yang belum di-commit tidak menyimpan nilai basi (bukan DEV: hanya lebih segar).
 pub async fn clear_user_cache(ctx: &mut Ctx, user: &str) -> FrappeResult<()> {
-    let cache = ctx.site.cache.clone();
-    cache.hdel_names(&USER_CACHE_KEYS, user).await?;
-    cache.delete_keys(&format!("user:{user}")).await?;
-    let defaults_user = format!("defaults::{user}");
-    cache
-        .delete(&[
-            defaults_user.as_str(),
-            "defaults::__default",
-            "defaults::__global",
-        ])
-        .await?;
+    clear_user_cache_now(ctx, Some(user)).await?;
     karat_perm::cache::clear(ctx);
+    queue_repeat(ctx, Some(user));
+    Ok(())
+}
+
+/// `clear_user_cache()` tanpa user (`cache_manager.py:clear_user_cache` 101-104): hash [`USER_CACHE_KEYS`] utuh,
+/// semua `defaults::*` (`clear_defaults_cache()`), lalu `clear_global_cache()` (`karat_meta::cache::clear_global_cache`
+/// lewat jembatan `karat_http::after_commit_cache::clear_global_cache`, karena `karat-auth` tidak bergantung pada
+/// `karat-meta`); diulang sesudah commit dan rollback seperti [`clear_user_cache`].
+pub async fn clear_user_cache_all(ctx: &mut Ctx) -> FrappeResult<()> {
+    clear_user_cache_now(ctx, None).await?;
+    karat_perm::cache::clear(ctx);
+    karat_http::after_commit_cache::clear_global_cache(ctx).await?;
+    queue_repeat(ctx, None);
+    Ok(())
+}
+
+/// Antre pengulangan sesudah commit dan sesudah rollback (M5-D11 a), lalu daftarkan badannya di jembatan
+/// `karat-http` (sekali per proses).
+fn queue_repeat(ctx: &mut Ctx, user: Option<&str>) {
+    use karat_core::after_commit::{AfterCommit, AfterRollback, Invalidate};
+    karat_http::after_commit_cache::register_user_cache(repeat_user_cache);
+    let inv = Invalidate::UserCache(user.map(str::to_owned));
+    ctx.db.after_commit(AfterCommit::Invalidate(inv.clone()));
+    ctx.db.after_rollback(AfterRollback::Invalidate(inv));
+}
+
+/// Badan pengulangan untuk `karat_http::after_commit_cache` (tanpa antre ulang).
+fn repeat_user_cache<'a>(
+    ctx: &'a mut Ctx,
+    user: Option<&'a str>,
+) -> karat_core::BoxFuture<'a, FrappeResult<()>> {
+    Box::pin(clear_user_cache_now(ctx, user))
+}
+
+/// Bagian Redis `clear_user_cache(user)` tanpa `clear_global_cache` dan tanpa antrean: `user` = field hash, kunci
+/// `user:<user>*`, `defaults::<user>`/`__default`/`__global`; `None` = hash utuh dan `defaults::*`.
+async fn clear_user_cache_now(ctx: &mut Ctx, user: Option<&str>) -> FrappeResult<()> {
+    let cache = ctx.site.cache.clone();
+    match user {
+        Some(user) => {
+            cache.hdel_names(&USER_CACHE_KEYS, user).await?;
+            cache.delete_keys(&format!("user:{user}")).await?;
+            let defaults_user = format!("defaults::{user}");
+            cache
+                .delete(&[
+                    defaults_user.as_str(),
+                    "defaults::__default",
+                    "defaults::__global",
+                ])
+                .await?;
+        }
+        None => {
+            cache.delete(&USER_CACHE_KEYS).await?;
+            cache.delete_keys("defaults::").await?;
+        }
+    }
     Ok(())
 }
 
@@ -1032,5 +1065,75 @@ mod tests {
         assert_eq!(sessions_to_clear_offset(5, false, true, false), 0);
         assert_eq!(sessions_to_clear_offset(5, true, true, true), 0);
         assert_eq!(sessions_to_clear_offset(3, true, false, false), 3);
+    }
+
+    /// Ctx Administrator atas DB pribadi (`KARAT_TEST_SITES`) dengan prefix Redis acak (aturan A9); None = dilewati.
+    async fn isolated_ctx() -> Option<Ctx> {
+        let sites = std::env::var("KARAT_TEST_SITES").ok()?;
+        let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
+        let site = sites.get("karat.localhost").await.ok()?;
+        let ss = karat_db::singles::get_detached(&site, "System Settings")
+            .await
+            .ok()?;
+        let prefix = format!(
+            "{}_tuc{}",
+            site.cache.db_name(),
+            karat_core::random::generate_hash(8).ok()?
+        );
+        let isolated = karat_core::Site::new(
+            site.name.clone(),
+            site.config.clone(),
+            site.pool.clone(),
+            karat_core::cache::SiteCache::new(site.cache.backend().clone(), &prefix),
+            std::sync::Arc::new(karat_core::cache::CacheEpochs::default()),
+        );
+        let mut ctx = Ctx::new(
+            std::sync::Arc::new(isolated),
+            karat_core::RequestHead::for_test("POST", "/api/method/x", &[]),
+            std::sync::Arc::new(karat_core::SystemClock),
+            ss,
+        );
+        ctx.set_user("Administrator", Some("System User".into()));
+        Some(ctx)
+    }
+
+    /// M5-D11 a/b (S7): `clear_user_cache(user)` mengulang pembuangan sesudah commit (proses lain yang mengisi ulang
+    /// `roles` di sela itu tidak menyimpan nilai basi); `clear_user_cache_all` membuang hash utuh, `defaults::*`, dan
+    /// cache global (`clear_global_cache` lewat jembatan `karat-meta`).
+    #[tokio::test]
+    async fn clear_user_cache_diulang_dan_semua_user() {
+        let Some(mut ctx) = isolated_ctx().await else {
+            return;
+        };
+        let cache = ctx.site.cache.clone();
+        let u = "s7-uc@example.com";
+        cache.hset("roles", u, &json!(["KT User"])).await.unwrap();
+        clear_user_cache(&mut ctx, u).await.unwrap();
+        assert!(cache.hget::<Json>("roles", u).await.unwrap().is_none());
+        assert_eq!(ctx.db.after_commit_queue().pending_len(), 2);
+        cache.hset("roles", u, &json!(["KT User"])).await.unwrap();
+        ctx.db.commit_and_chain().await.unwrap();
+        let make = |c: &Ctx, user: &str| karat_http::after_commit::job_ctx(c, user);
+        karat_http::after_commit::run_ready(&mut ctx, &make).await;
+        assert!(cache.hget::<Json>("roles", u).await.unwrap().is_none());
+        // Semua user: jembatan clear_global_cache terpasang begitu meta site dipakai (`karat_meta::cache::of`).
+        ctx.set_user("user_limited@example.com", None);
+        let _ = karat_perm::check_doctype_permission(&mut ctx, "ToDo", "read").await;
+        ctx.set_user("Administrator", Some("System User".into()));
+        cache
+            .hset("roles", "lain@example.com", &json!(1))
+            .await
+            .unwrap();
+        for k in ["defaults::__global", "installed_apps", "lain_tetap"] {
+            cache.set(k, &json!(1), None).await.unwrap();
+        }
+        clear_user_cache_all(&mut ctx).await.unwrap();
+        for k in ["roles", "defaults::__global", "installed_apps"] {
+            assert!(!cache.exists(k).await.unwrap(), "{k}");
+        }
+        assert!(cache.exists("lain_tetap").await.unwrap());
+        ctx.db.rollback_and_chain().await.unwrap();
+        karat_http::after_commit::run_ready(&mut ctx, &make).await;
+        cache.clear_site(&[]).await.unwrap();
     }
 }
