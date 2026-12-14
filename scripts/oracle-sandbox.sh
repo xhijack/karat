@@ -184,7 +184,13 @@ prepare_sites() {
   local key
   key="$(read_encryption_key)"
   mkdir -p "$CTL" "$WORK/sites/assets" "$WORK/sites/$SITE"/{logs,locks,public/files,private/files}
-  docker run --rm --entrypoint cat "$IMAGE" "$BENCH/sites/apps.txt" >"$WORK/sites/apps.txt"
+  # apps.txt seperti configurator oracle hidup (oracle/compose.yaml: `ls -1 apps > sites/apps.txt`). `sites/apps.txt`
+  # bawaan image hanya memuat `frappe`, sehingga modul karat_fixtures tidak masuk peta modul
+  # (frappe/__init__.py: setup_module_map -> get_all_apps) dan insert DocType fixture gagal 404 "Module Karat Fixtures
+  # V4 not found" (frappe/modules/utils.py: get_module_app).
+  docker run --rm --entrypoint bash "$IMAGE" -c "cd $BENCH && ls -1 apps" >"$WORK/sites/apps.txt"
+  grep -qx karat_fixtures "$WORK/sites/apps.txt" ||
+    fail "apps.txt OE tidak memuat karat_fixtures (image $IMAGE): $(tr '\n' ' ' <"$WORK/sites/apps.txt")"
   docker run --rm --entrypoint cat "$IMAGE" "$BENCH/sites/apps.json" >"$WORK/sites/apps.json" 2>/dev/null ||
     rm -f "$WORK/sites/apps.json"
   python3 -I - "$WORK/sites" "$SITE" "$DB" "$DB_PASS" "$key" "$RPORT" "$HPORT" "${SANDBOX_SOCKETIO_PORT:-}" <<'PY'
@@ -209,7 +215,10 @@ import frappe.app
 
 application = frappe.app.application_with_statics()
 PY
-  chmod -R a+rwX "$WORK"
+  # Hanya berkas milik host: berkas buatan container (log gunicorn/worker/socket.io dari run sebelumnya di direktori
+  # kerja yang sama, M5-D7 c) milik uid container dan sudah dibuka container itu saat keluar; `chmod` host atasnya
+  # gagal "Operation not permitted" dan menggagalkan serve kedua.
+  find "$WORK" -user "$(id -u)" -exec chmod a+rwX {} +
 }
 
 start_redis() {
@@ -279,8 +288,10 @@ cmd_serve() {
     "$RPORT" "${SANDBOX_SOCKETIO_PORT:-}" "$IMAGE" >"$STATE"
   # Gagal di tengah: hentikan yang sudah jalan lewat berkas kendali dan lepas slot.
   trap 'rc=$?; [ $rc = 0 ] || { echo stop >"$CTL/alive" 2>/dev/null; scripts/res-lock.sh release "$TOKEN" >/dev/null 2>&1; }' EXIT
-  prepare_db
-  prepare_sites
+  # stdout serve hanya baris `export …` untuk `eval "$(oracle-sandbox.sh serve)"`; pesan kemajuan (impor snapshot,
+  # reset_karat_files) ke stderr.
+  prepare_db >&2
+  prepare_sites >&2
   printf run >"$CTL/alive"
   start_redis "$NAME-redis"
   start_backend "$NAME"
@@ -373,6 +384,7 @@ cmd_socketio() {
       n=\$!
       $(sandbox_heartbeat_loop 'kill -0 $n 2>/dev/null')
       kill -TERM \$n 2>/dev/null; wait \$n 2>/dev/null
+      find sites -path sites/assets -prune -o -user \"\$(id -u)\" -exec chmod a+rwX {} + 2>/dev/null
       exit 0" >/dev/null
   local i
   for i in $(seq 1 60); do
@@ -423,14 +435,19 @@ rq_finished_short() {
 
 cmd_smoke() {
   require_oe
-  local sport before after i hs
+  local sport before after i hs out
   sport="$(state_get socketio)"
   [ -n "$(docker ps -q --filter "name=^$NAME-worker\$")" ] || die "worker belum berjalan (oracle-sandbox.sh worker)"
   [ -n "$sport" ] && [ -n "$(docker ps -q --filter "name=^$NAME-socketio\$")" ] ||
     die "socketio belum berjalan (oracle-sandbox.sh socketio)"
   before="$(rq_finished_short "$NAME-redis")"
-  docker exec -w "$BENCH" "$NAME" bench --site "$SITE" execute frappe.enqueue \
-    --kwargs '{"method": "frappe.ping", "queue": "short"}' >/dev/null
+  # frappe.enqueue mengembalikan rq Job, sedangkan `bench execute` mencetak nilai kembali lewat json.dumps dan gagal
+  # TypeError untuk Job (frappe/commands/utils.py: execute; traceback ke stdout). Dengan enqueue_after_commit=True
+  # enqueue mengembalikan None dan job didaftarkan saat `bench execute` memanggil frappe.db.commit()
+  # (frappe/utils/background_jobs.py: enqueue -> frappe.db.after_commit). `--kwargs` di-eval sebagai Python (True).
+  out="$(docker exec -w "$BENCH" "$NAME" bench --site "$SITE" execute frappe.enqueue \
+    --kwargs '{"method": "frappe.ping", "queue": "short", "enqueue_after_commit": True}' 2>&1)" ||
+    fail "bench execute frappe.enqueue gagal: $(printf '%s' "$out" | tail -n 3 | tr '\n' ' ')"
   after="$before"
   for i in $(seq 1 60); do
     after="$(rq_finished_short "$NAME-redis")"
