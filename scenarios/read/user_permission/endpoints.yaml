@@ -1,0 +1,146 @@
+# Endpoint baca User Permission (M5 S15, FR-DESK-9; docs/m5/users.md 2.6 dan bagian 3):
+# user_permission.py:get_user_permission_list (only_for, LEFT JOIN User, urut modified desc + name desc, txt LIKE ke
+# empat kolom, limit/offset pypika), check_applicable_doc_perm (only_for; apply_to_all -> kunci
+# linked_with.get_linked_doctypes, selain itu applicable_for baris), dan
+# frappe.desk.form.linked_with.get_linked_doctypes (cache Redis linked_doctypes; dua varian flag; bagian dynamic link
+# dihitung ulang tiap panggilan dan disaring remove_excluded_doctypes). Karat dulu 501 (S-HTTP-02). Baca saja: cache
+# Redis oracle yang terisi adalah data cache, bukan dokumen.
+name: read/user_permission/endpoints
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: get_user_permission_list allow KT Simple
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.get_user_permission_list
+      headers: { Origin: "${origin}" }
+      form: { allow: KT Simple }
+    expect_same: [status, body]
+
+  - name: get_user_permission_list txt menyaring for_value
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.get_user_permission_list
+      query: { allow: KT Simple, txt: seed-3 }
+    expect_same: [status, body]
+
+  - name: get_user_permission_list txt menyaring full_name dan applicable_for
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.get_user_permission_list
+      query: { allow: KT Simple, txt: Parent }
+    expect_same: [status, body]
+
+  - name: get_user_permission_list start dan page_length
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.get_user_permission_list
+      query: { allow: KT Simple, start: 1, page_length: 1 }
+    expect_same: [status, body]
+
+  - name: get_user_permission_list page_length 0
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.get_user_permission_list
+      query: { allow: KT Tree, page_length: 0 }
+    expect_same: [status, body]
+
+  - name: get_user_permission_list start tanpa page_length
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.get_user_permission_list
+      query: { allow: KT Simple, start: 2 }
+    expect_same: [status, body]
+
+  - name: get_user_permission_list user_limited ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.get_user_permission_list
+      query: { allow: KT Simple }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: check_applicable_doc_perm apply_to_all (kunci get_linked_doctypes)
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.check_applicable_doc_perm
+      headers: { Origin: "${origin}" }
+      form: { user: user_perm@example.com, doctype: KT Simple, docname: kt-simple-seed-1 }
+    expect_same: [status, body]
+
+  - name: check_applicable_doc_perm applicable_for (KT Parent)
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.check_applicable_doc_perm
+      query: { user: user_perm@example.com, doctype: KT Simple, docname: kt-simple-seed-3 }
+    expect_same: [status, body]
+
+  - name: check_applicable_doc_perm tanpa User Permission
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.check_applicable_doc_perm
+      query: { user: user_limited@example.com, doctype: KT Simple, docname: kt-simple-seed-1 }
+    expect_same: [status, body]
+
+  - name: check_applicable_doc_perm docname int
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.check_applicable_doc_perm
+      headers: { Origin: "${origin}" }
+      json: { user: user_perm@example.com, doctype: KT AutoInc, docname: 1 }
+    expect_same: [status, body]
+
+  - name: check_applicable_doc_perm user_limited ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.check_applicable_doc_perm
+      query: { user: user_perm@example.com, doctype: KT Simple, docname: kt-simple-seed-1 }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: get_linked_doctypes KT Simple
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.linked_with.get_linked_doctypes
+      query: { doctype: KT Simple }
+    expect_same: [status, body]
+
+  - name: get_linked_doctypes KT Simple tanpa ignore_user_permissions
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.linked_with.get_linked_doctypes
+      query: { doctype: KT Simple, without_ignore_user_permissions_enabled: 1 }
+    expect_same: [status, body]
+
+  - name: get_linked_doctypes KT Submittable (child table, child_links)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.linked_with.get_linked_doctypes
+      query: { doctype: KT Submittable }
+    expect_same: [status, body]
+
+  - name: get_linked_doctypes User
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.linked_with.get_linked_doctypes
+      query: { doctype: User, without_ignore_user_permissions_enabled: true }
+    expect_same: [status, body]
+
+  - name: get_linked_doctypes KT Child (get_parent)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.linked_with.get_linked_doctypes
+      query: { doctype: KT Child }
+    expect_same: [status, body]
+
+  - name: get_linked_doctypes user_limited (tanpa cek izin)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.linked_with.get_linked_doctypes
+      query: { doctype: KT Titled }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]

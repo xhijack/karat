@@ -971,7 +971,375 @@ async fn is_cancelled_in_background(ctx: &mut Ctx, doctype: Option<&str>) -> Fra
     }
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// `get_linked_doctypes` (M5 S15, FR-DESK-9; dipakai form User Permission dan `check_applicable_doc_perm`)
+// ---------------------------------------------------------------------------------------------------------------
+
+/// `frappe.model.table_fields`.
+const TABLE_FIELDS: [&str; 2] = ["Table", "Table MultiSelect"];
+/// Hash Redis `get_linked_doctypes` (`cache_manager.py:doctype_cache_keys` memuat `linked_doctypes`, dibuang
+/// `clear_doctype_cache(doctype)`; varian tanpa `ignore_user_permissions` dibuang `clear_linked_doctype_cache` dan
+/// `frappe.clear_cache()` penuh).
+const LINKED_DOCTYPES_KEY: &str = "linked_doctypes";
+const LINKED_DOCTYPES_NO_IGNORE_KEY: &str = "linked_doctypes_without_ignore_user_permissions_enabled";
+
+/// Filter `ignore_user_permissions != 1` bila `without_ignore_user_permissions_enabled`.
+fn with_ignore_filter(mut filters: Vec<Json>, without: bool) -> Json {
+    if without {
+        filters.push(json!(["ignore_user_permissions", "!=", 1]));
+    }
+    Json::Array(filters)
+}
+
+/// `get_all(doctype, fields, filters, as_list=1)` sebagai pasangan string dua kolom pertama.
+async fn pairs(
+    ctx: &mut Ctx,
+    doctype: &str,
+    fields: Json,
+    filters: Json,
+) -> FrappeResult<Vec<(Option<String>, Option<String>)>> {
+    let rows = get_all(
+        ctx,
+        doctype,
+        ExecuteArgs::new().set("fields", fields).set("filters", filters),
+    )
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            let mut it = r.into_values().map(|v| v.as_str().map(str::to_owned));
+            (it.next().flatten(), it.next().flatten())
+        })
+        .collect())
+}
+
+/// `get_parent_doctypes(child_doctypes, without)`: DocType yang menanam tiap child di field Table (DocField lalu
+/// Custom Field `dt as parent`). `parents[row.options]` dengan kunci persis: `options` yang beda huruf dari
+/// kunci (MariaDB tidak peka huruf) menjadi `KeyError` seperti upstream.
+async fn get_parent_doctypes(
+    ctx: &mut Ctx,
+    children: &[String],
+    without: bool,
+) -> FrappeResult<IndexMap<String, Vec<String>>> {
+    let mut parents: IndexMap<String, Vec<String>> =
+        children.iter().map(|c| (c.clone(), Vec::new())).collect();
+    if parents.is_empty() {
+        return Ok(parents);
+    }
+    let filters = with_ignore_filter(
+        vec![
+            json!(["fieldtype", "in", TABLE_FIELDS]),
+            json!(["options", "in", children]),
+        ],
+        without,
+    );
+    let mut rows = pairs(ctx, "DocField", json!(["parent", "options"]), filters.clone()).await?;
+    rows.extend(pairs(ctx, "Custom Field", json!(["dt as parent", "options"]), filters).await?);
+    for (parent, options) in rows {
+        let key = options.unwrap_or_default();
+        match parents.get_mut(&key) {
+            Some(list) => list.push(parent.unwrap_or_default()),
+            None => return Err(FrappeError::new(ExcType::KeyError, format!("'{key}'"))),
+        }
+    }
+    Ok(parents)
+}
+
+/// `get_linked_fields(doctype, without)`: DocType yang punya field Link ke `doctype` (`{"fieldname": [...]}`), entri
+/// child table dipindah ke induknya (`child_doctype`, `child_links` bila lewat lebih dari satu child table), DocType
+/// virtual dibuang.
+async fn get_linked_fields(
+    ctx: &mut Ctx,
+    doctype: &str,
+    without: bool,
+) -> FrappeResult<Map<String, Json>> {
+    let filters = with_ignore_filter(
+        vec![json!(["fieldtype", "=", "Link"]), json!(["options", "=", doctype])],
+        without,
+    );
+    let mut links = pairs(ctx, "DocField", json!(["parent", "fieldname"]), filters.clone()).await?;
+    links.extend(pairs(ctx, "Custom Field", json!(["dt as parent", "fieldname"]), filters).await?);
+    let mut ret = Map::new();
+    if links.is_empty() {
+        return Ok(ret);
+    }
+    let mut links_dict: IndexMap<String, Vec<Json>> = IndexMap::new();
+    for (dt, fieldname) in links {
+        links_dict
+            .entry(dt.unwrap_or_default())
+            .or_default()
+            .push(fieldname.map_or(Json::Null, Json::String));
+    }
+    for (dt, fieldnames) in &links_dict {
+        ret.insert(dt.clone(), json!({ "fieldname": fieldnames }));
+    }
+    let names: Vec<&String> = links_dict.keys().collect();
+    let table_doctypes = pluck_names(
+        ctx,
+        "DocType",
+        json!([["istable", "=", "1"], ["is_virtual", "=", "0"], ["name", "in", names]]),
+        None,
+    )
+    .await?;
+    let child_filters = with_ignore_filter(
+        vec![
+            json!(["fieldtype", "in", TABLE_FIELDS]),
+            json!(["options", "in", table_doctypes]),
+        ],
+        without,
+    );
+    for (parent, options) in pairs(ctx, "DocField", json!(["parent", "options"]), child_filters).await? {
+        let parent = parent.unwrap_or_default();
+        let options = options.unwrap_or_default();
+        // `links_dict[options]` (KeyError bila `options` beda huruf dari kunci).
+        let Some(fieldnames) = links_dict.get(&options) else {
+            return Err(FrappeError::new(ExcType::KeyError, format!("'{options}'")));
+        };
+        let child_link = json!({ "child_doctype": options, "fieldname": fieldnames });
+        let existing_child = ret
+            .get(&parent)
+            .and_then(Json::as_object)
+            .is_some_and(|m| m.contains_key("child_doctype"));
+        if existing_child {
+            if let Some(Json::Object(entry)) = ret.get_mut(&parent) {
+                if !entry.contains_key("child_links") {
+                    let first = Json::Object(entry.clone());
+                    entry.insert("child_links".into(), Json::Array(vec![first]));
+                }
+                if let Some(Json::Array(list)) = entry.get_mut("child_links") {
+                    list.push(child_link);
+                }
+            }
+        } else {
+            ret.insert(parent, child_link);
+        }
+        ret.shift_remove(&options);
+    }
+    let virtual_doctypes = pluck_names(ctx, "DocType", json!({ "is_virtual": 1 }), None).await?;
+    for dt in virtual_doctypes {
+        if let Json::String(dt) = dt {
+            ret.shift_remove(&dt);
+        }
+    }
+    Ok(ret)
+}
+
+/// Nilai atribut modul `exclude_from_linked_with` (`getattr(load_doctype_module(dt), "exclude_from_linked_with",
+/// False)`) dibaca dari source app (`KARAT_APPS`, D-3). `Ok(None)` = modul tidak bisa diimpor (`ImportError`,
+/// dilewati upstream).
+async fn exclude_from_linked_with(ctx: &mut Ctx, dt: &str) -> FrappeResult<Option<bool>> {
+    let rows = karat_db::sql(
+        &mut ctx.db,
+        "SELECT `name`, `module` FROM `tabDocType` WHERE `name` = ?",
+        &[Value::from(dt)],
+    )
+    .await?;
+    let module = rows
+        .iter()
+        .find(|r| matches!(r.get("name"), Some(Value::Str(n)) if n == dt))
+        .and_then(|r| match r.get("module") {
+            Some(Value::Str(m)) if !m.is_empty() => Some(m.clone()),
+            _ => None,
+        });
+    let Some(module) = module else {
+        // `get_doctype_module`: `frappe.throw("DocType {} not found", DoesNotExistError)` (tidak ditangkap).
+        return Err(FrappeError::throw(
+            ExcType::DoesNotExistError,
+            format!("DocType {dt} not found"),
+        ));
+    };
+    let Some(paths) = karat_http::ServerPaths::of(ctx) else {
+        return Err(FrappeError::internal(
+            "get_linked_doctypes di luar pipeline (ServerPaths)",
+        ));
+    };
+    let apps = paths.apps.clone();
+    let installed = karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?;
+    let dir = karat_meta::modules::DoctypeDir::resolve(&apps, &installed, &module, dt)?;
+    let rel = format!("{}/{}.py", dir.dir, karat_meta::modules::scrub(dt));
+    let source = match apps.read_to_string(&dir.app, &rel) {
+        Ok(Some(t)) => t,
+        Ok(None) => return Ok(None),
+        Err(e) => return Err(FrappeError::internal(format!("baca {rel}: {e}"))),
+    };
+    for line in source.lines() {
+        let Some(rest) = line.strip_prefix("exclude_from_linked_with") else {
+            continue;
+        };
+        let Some(value) = rest.trim_start().strip_prefix('=') else {
+            continue;
+        };
+        let value = value.split('#').next().unwrap_or("").trim();
+        return match value {
+            "True" | "1" => Ok(Some(true)),
+            "False" | "0" | "None" => Ok(Some(false)),
+            // STUB S-HTTP-02: atribut modul Python dibaca heuristik; nilai bukan literal tidak dievaluasi.
+            other => Err(FrappeError::not_implemented(format!(
+                "exclude_from_linked_with = {other} di {rel}"
+            ))),
+        };
+    }
+    Ok(Some(false))
+}
+
+/// `remove_excluded_doctypes(linked_doctypes)`: buang DocType yang modulnya `exclude_from_linked_with` (File,
+/// DocShare, Communication, ToDo di frappe); DocType kustom dan modul yang gagal diimpor dilewati.
+async fn remove_excluded_doctypes(
+    ctx: &mut Ctx,
+    mut linked: Map<String, Json>,
+) -> FrappeResult<Map<String, Json>> {
+    let keys: Vec<String> = linked.keys().cloned().collect();
+    let custom = pluck_names(
+        ctx,
+        "DocType",
+        json!([["custom", "=", 1], ["name", "in", keys]]),
+        None,
+    )
+    .await?;
+    for dt in keys {
+        if custom.iter().any(|c| c.as_str() == Some(dt.as_str())) {
+            continue;
+        }
+        let excluded = match exclude_from_linked_with(ctx, &dt).await {
+            Ok(v) => v,
+            // `except (ImportError, KeyError)`: modul tidak ada atau `Module ... not found` peta modul.
+            Err(e) if e.exc.is_a(ExcType::ImportError) || e.exc.is_a(ExcType::KeyError) => None,
+            Err(e) => return Err(e),
+        };
+        if excluded == Some(true) {
+            linked.shift_remove(&dt);
+        }
+    }
+    Ok(linked)
+}
+
+/// `_get_linked_doctypes(doctype, without)`: field Link ke DocType ini, lalu induk yang menanamnya sebagai child
+/// (`{"get_parent": True}`), lalu `remove_excluded_doctypes`.
+async fn get_linked_doctypes_uncached(
+    ctx: &mut Ctx,
+    doctype: &str,
+    without: bool,
+) -> FrappeResult<Map<String, Json>> {
+    let mut ret = get_linked_fields(ctx, doctype, without).await?;
+    let parents = get_parent_doctypes(ctx, &[doctype.to_owned()], without).await?;
+    for dt in parents.get(doctype).cloned().unwrap_or_default() {
+        if ret.contains_key(&dt) {
+            continue;
+        }
+        ret.insert(dt, json!({ "get_parent": true }));
+    }
+    remove_excluded_doctypes(ctx, ret).await
+}
+
+/// `get_dynamic_linked_fields(doctype, without)`: field Dynamic Link yang pernah menunjuk `doctype`
+/// (`get_dynamic_link_map`, Single dilewati), entri child dipindah ke setiap induknya.
+async fn get_dynamic_linked_fields(
+    ctx: &mut Ctx,
+    doctype: &str,
+    without: bool,
+) -> FrappeResult<Map<String, Json>> {
+    let map = karat_doc::backlinks::get_dynamic_link_map(ctx).await?;
+    let mut fields: Vec<(karat_doc::backlinks::DynLinkField, bool)> = Vec::new();
+    for df in map.0.get(doctype).cloned().unwrap_or_default() {
+        let meta = karat_meta::get_meta(ctx, &df.parent).await?;
+        if meta.issingle() {
+            continue;
+        }
+        if without
+            && meta
+                .get_field(&df.fieldname)
+                .is_some_and(|f| f.truthy("ignore_user_permissions"))
+        {
+            continue;
+        }
+        fields.push((df, meta.istable()));
+    }
+    let mut children: Vec<String> = Vec::new();
+    for (df, is_child) in &fields {
+        if *is_child && !children.contains(&df.parent) {
+            children.push(df.parent.clone());
+        }
+    }
+    let parents = get_parent_doctypes(ctx, &children, without).await?;
+    let mut ret = Map::new();
+    for (df, is_child) in fields {
+        if is_child {
+            for parenttype in parents.get(&df.parent).cloned().unwrap_or_default() {
+                ret.insert(
+                    parenttype,
+                    json!({
+                        "child_doctype": df.parent,
+                        "fieldname": [df.fieldname],
+                        "doctype_fieldname": df.options,
+                    }),
+                );
+            }
+        } else {
+            ret.insert(
+                df.parent.clone(),
+                json!({ "fieldname": [df.fieldname], "doctype_fieldname": df.options }),
+            );
+        }
+    }
+    Ok(ret)
+}
+
+/// `get_linked_doctypes(doctype, without_ignore_user_permissions_enabled)`: bagian statis dari cache Redis
+/// (`frappe.cache.hget(<hash>, doctype, generator)`), digabung (`|`) dengan dynamic link yang selalu dihitung ulang
+/// lalu disaring `remove_excluded_doctypes`.
+pub async fn get_linked_doctypes_map(
+    ctx: &mut Ctx,
+    doctype: &str,
+    without: bool,
+) -> FrappeResult<Map<String, Json>> {
+    let key = if without {
+        LINKED_DOCTYPES_NO_IGNORE_KEY
+    } else {
+        LINKED_DOCTYPES_KEY
+    };
+    let cached = ctx.site.cache.hget::<Json>(key, doctype).await.ok().flatten();
+    let mut linked = match cached {
+        Some(Json::Object(m)) => m,
+        _ => {
+            let fresh = get_linked_doctypes_uncached(ctx, doctype, without).await?;
+            let _ = ctx
+                .site
+                .cache
+                .hset(key, doctype, &Json::Object(fresh.clone()))
+                .await;
+            fresh
+        }
+    };
+    let dynamic = get_dynamic_linked_fields(ctx, doctype, without).await?;
+    let dynamic = remove_excluded_doctypes(ctx, dynamic).await?;
+    for (k, v) in dynamic {
+        linked.insert(k, v);
+    }
+    Ok(linked)
+}
+
+/// `@frappe.whitelist() def get_linked_doctypes(doctype: str, without_ignore_user_permissions_enabled: int | bool =
+/// False)`.
+fn get_linked_doctypes<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let doctype = args.str("doctype").unwrap_or_default().to_owned();
+        let without = args.truthy("without_ignore_user_permissions_enabled");
+        let map = get_linked_doctypes_map(ctx, &doctype, without).await?;
+        Ok(Some(Json::Object(map)))
+    })
+}
+
 pub fn register(reg: &mut Registry) {
+    reg.method(
+        MethodSpec::new(
+            "frappe.desk.form.linked_with.get_linked_doctypes",
+            get_linked_doctypes,
+        )
+        .params(&[
+            Param::required("doctype", ParamType::Str),
+            Param::with_default("without_ignore_user_permissions_enabled", ParamType::IntOrBool),
+        ]),
+    );
     reg.method(
         MethodSpec::new(
             "frappe.desk.form.linked_with.get_submitted_linked_docs",

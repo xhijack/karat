@@ -38,7 +38,15 @@ pub struct QueryCall {
 pub type QueryFn = for<'a> fn(&'a mut Ctx, QueryCall) -> BoxFuture<'a, FrappeResult<Rows>>;
 
 /// Query kustom yang di-port, per path whitelisted.
-pub const QUERIES: &[(&str, QueryFn)] = &[("frappe.core.doctype.user.user.user_query", user_query)];
+pub const QUERIES: &[(&str, QueryFn)] = &[
+    ("frappe.core.doctype.user.user.user_query", user_query),
+    // M5 S15 (S-DESK-02 dipecah): form User Permission (`applicable_for`) dan Role.
+    (
+        "frappe.core.doctype.user_permission.user_permission.get_applicable_for_doctype_list",
+        get_applicable_for_doctype_list,
+    ),
+    ("frappe.core.doctype.role.role.role_query", role_query),
+];
 
 /// Hasil resolusi nama query.
 pub enum Resolved {
@@ -330,10 +338,134 @@ fn user_query<'a>(ctx: &'a mut Ctx, call: QueryCall) -> BoxFuture<'a, FrappeResu
     })
 }
 
+/// Irisan Python `list[start:stop]` (indeks negatif dihitung dari belakang, lalu dijepit ke `0..=len`).
+pub fn py_slice_bounds(len: usize, start: i64, stop: i64) -> (usize, usize) {
+    let n = i64::try_from(len).unwrap_or(i64::MAX);
+    let clamp = |i: i64| -> usize {
+        let i = if i < 0 { (i + n).max(0) } else { i.min(n) };
+        usize::try_from(i).unwrap_or(0)
+    };
+    let (a, b) = (clamp(start), clamp(stop));
+    (a, b.max(a))
+}
+
+/// `filters.get("doctype")` Python atas argumen `filters` query (hanya dict yang punya `get`).
+fn filters_get(filters: &Json, key: &str) -> FrappeResult<Json> {
+    match filters {
+        Json::Object(m) => Ok(m.get(key).cloned().unwrap_or(Json::Null)),
+        other => Err(FrappeError::new(
+            ExcType::AttributeError,
+            format!("'{}' object has no attribute 'get'", py::type_name(other)),
+        )),
+    }
+}
+
+/// `core/doctype/user_permission/user_permission.py:get_applicable_for_doctype_list(doctype, txt, searchfield,
+/// start, page_len, filters)` (dekorator `validate_and_sanitize_search_inputs`): kunci
+/// `frappe.desk.form.linked_with.get_linked_doctypes(filters["doctype"], True)` ditambah `child_doctype` tiap
+/// entri, lalu DocType itu sendiri; `txt` disaring `txt.lower() in d.lower()`; `sort()`; irisan
+/// `[start:page_len]` (bukan `[start:start + page_len]`, docs/m5/users.md J13: halaman kedua kosong; duplikat
+/// dipertahankan, ditiru).
+fn get_applicable_for_doctype_list<'a>(
+    ctx: &'a mut Ctx,
+    call: QueryCall,
+) -> BoxFuture<'a, FrappeResult<Rows>> {
+    Box::pin(async move {
+        if !sanitize_inputs(ctx, &call).await? {
+            return Ok(Rows::Lists(Vec::new()));
+        }
+        let actual = filters_get(&call.filters, "doctype")?;
+        // `get_linked_doctypes` whitelisted: pemanggilan Python dari dalam pun melewati validasi tipe v16
+        // (`typing_validations.transform_parameter_types`), jadi `filters.doctype` bukan str menjadi
+        // `FrappeTypeError` 417 "Argument 'doctype' in 'frappe.desk.form.linked_with.get_linked_doctypes' should be
+        // of type 'str' ..." (oracle, filters `{}`). Lewat registri method Karat supaya pesannya sama.
+        let out = karat_http::call_method(
+            ctx,
+            "frappe.desk.form.linked_with.get_linked_doctypes",
+            vec![actual.clone(), Json::Bool(true)],
+            Map::new(),
+        )
+        .await?;
+        let Some(Json::Object(map)) = out else {
+            return Err(FrappeError::internal(
+                "get_linked_doctypes tidak mengembalikan dict",
+            ));
+        };
+        let actual = actual.as_str().unwrap_or_default().to_owned();
+        let mut list: Vec<String> = Vec::new();
+        for (dt, info) in &map {
+            list.push(dt.clone());
+            // `linked_doctype_values.get("child_doctype")` truthy.
+            if let Some(Json::String(child)) = info.get("child_doctype")
+                && !child.is_empty()
+            {
+                list.push(child.clone());
+            }
+        }
+        list.push(actual);
+        if !call.txt.is_empty() {
+            let needle = call.txt.to_lowercase();
+            list.retain(|d| d.to_lowercase().contains(&needle));
+        }
+        list.sort();
+        let (a, b) = py_slice_bounds(list.len(), call.start, call.page_length);
+        Ok(Rows::Lists(
+            list[a..b]
+                .iter()
+                .map(|d| vec![Cell::plain(Value::from(d.as_str()))])
+                .collect(),
+        ))
+    })
+}
+
+/// `core/doctype/role/role.py:role_query(doctype, txt, searchfield, start, page_len, filters)`:
+/// `frappe.get_all("Role", limit_start=start, limit_page_length=page_len, filters=[name like %txt%, is_custom = 0,
+/// name != All], as_list=True)` (`filters` argumen diabaikan).
+fn role_query<'a>(ctx: &'a mut Ctx, call: QueryCall) -> BoxFuture<'a, FrappeResult<Rows>> {
+    Box::pin(async move {
+        if !sanitize_inputs(ctx, &call).await? {
+            return Ok(Rows::Lists(Vec::new()));
+        }
+        let args = karat_db::query::ExecuteArgs::new()
+            .set("limit_start", Json::from(call.start))
+            .set("limit_page_length", Json::from(call.page_length))
+            .set(
+                "filters",
+                serde_json::json!([
+                    ["Role", "name", "like", format!("%{}%", call.txt)],
+                    ["Role", "is_custom", "=", 0],
+                    ["Role", "name", "!=", "All"]
+                ]),
+            );
+        let rows = karat_db::query::run_list(
+            &mut karat_meta::query_env::CtxEnv::new(ctx),
+            "Role",
+            args,
+        )
+        .await?;
+        Ok(Rows::Lists(
+            rows.into_iter()
+                .map(|r| r.into_values().map(Cell::plain).collect())
+                .collect(),
+        ))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn irisan_python() {
+        // `[start:page_len]`: halaman kedua (start 10, page_len 10) kosong (J13).
+        assert_eq!(py_slice_bounds(12, 10, 10), (10, 10));
+        assert_eq!(py_slice_bounds(12, 0, 10), (0, 10));
+        assert_eq!(py_slice_bounds(5, 0, 20), (0, 5));
+        assert_eq!(py_slice_bounds(5, -2, 20), (3, 5));
+        assert_eq!(py_slice_bounds(5, 3, 1), (3, 3));
+        assert_eq!(py_slice_bounds(5, 0, -1), (0, 4));
+    }
 
     #[test]
     fn filter_list_ke_dict() {

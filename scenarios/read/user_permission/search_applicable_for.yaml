@@ -1,0 +1,121 @@
+# Query search_link form User Permission dan Role (M5 S15, FR-DESK-9, S-DESK-02 dipecah; docs/m5/users.md 2.6 dan
+# bagian 3): user_permission.py:get_applicable_for_doctype_list (kunci get_linked_doctypes(doctype, True) + child,
+# sort, irisan [start:page_len] J13: halaman kedua kosong, duplikat child dipertahankan) dan role.py:role_query
+# (get_all Role like txt, is_custom 0, bukan All). Karat dulu 501 (S-DESK-02). Baca saja.
+name: read/user_permission/search_applicable_for
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: applicable_for KT Simple txt kosong page 10
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query:
+        txt: ""
+        doctype: DocType
+        query: frappe.core.doctype.user_permission.user_permission.get_applicable_for_doctype_list
+        filters: '{"doctype":"KT Simple"}'
+        page_length: 10
+        reference_doctype: User Permission
+    expect_same: [status, body]
+
+  - name: applicable_for KT Simple txt validate
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query:
+        txt: validate
+        doctype: DocType
+        query: frappe.core.doctype.user_permission.user_permission.get_applicable_for_doctype_list
+        filters: '{"doctype":"KT Simple"}'
+    expect_same: [status, body]
+
+  - name: applicable_for KT Simple start 5 (J13 irisan [start:page_len])
+    request:
+      method: POST
+      path: /api/method/frappe.desk.search.search_widget
+      headers: { Origin: "${origin}" }
+      form:
+        txt: ""
+        doctype: DocType
+        query: frappe.core.doctype.user_permission.user_permission.get_applicable_for_doctype_list
+        filters: '{"doctype":"KT Simple"}'
+        start: 5
+        page_length: 8
+    expect_same: [status, body]
+
+  - name: applicable_for halaman kedua kosong
+    request:
+      method: POST
+      path: /api/method/frappe.desk.search.search_widget
+      headers: { Origin: "${origin}" }
+      form:
+        txt: ""
+        doctype: DocType
+        query: frappe.core.doctype.user_permission.user_permission.get_applicable_for_doctype_list
+        filters: '{"doctype":"KT Simple"}'
+        start: 10
+        page_length: 10
+    expect_same: [status, body]
+
+  - name: applicable_for KT Submittable
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query:
+        txt: ""
+        doctype: DocType
+        query: frappe.core.doctype.user_permission.user_permission.get_applicable_for_doctype_list
+        filters: '{"doctype":"KT Submittable"}'
+        page_length: 20
+    expect_same: [status, body]
+
+  - name: applicable_for tanpa filters.doctype (FrappeTypeError get_linked_doctypes)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.search.search_widget
+      headers: { Origin: "${origin}" }
+      form:
+        txt: ""
+        doctype: DocType
+        query: frappe.core.doctype.user_permission.user_permission.get_applicable_for_doctype_list
+        filters: "{}"
+    expect_same: [status, body]
+
+  - name: applicable_for filters.doctype int
+    request:
+      method: POST
+      path: /api/method/frappe.desk.search.search_widget
+      headers: { Origin: "${origin}" }
+      form:
+        txt: ""
+        doctype: DocType
+        query: frappe.core.doctype.user_permission.user_permission.get_applicable_for_doctype_list
+        filters: '{"doctype": 5}'
+    expect_same: [status, body]
+
+  - name: role_query txt kosong
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: "", doctype: Role, query: frappe.core.doctype.role.role.role_query, page_length: 50 }
+    expect_same: [status, body]
+
+  - name: role_query txt KT
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: kt, doctype: Role, query: frappe.core.doctype.role.role.role_query }
+    expect_same: [status, body]
+
+  - name: role_query sebagai user_limited
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { txt: man, doctype: Role, query: frappe.core.doctype.role.role.role_query }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
