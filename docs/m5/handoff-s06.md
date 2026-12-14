@@ -22,9 +22,10 @@ Kontrak signature: [interfaces.md](interfaces.md) bagian 6.
 | `karat-difftest --property-password N [--seed HEX]` (`property_password.rs`, baris registrasi `main.rs`) | selesai | `65bd879` |
 | `--property-password 300` terhadap oracle hidup (seed bawaan `5a0c0b6e` 300/300; seed `9f31c2d4e5` 600/600; Karat-vs-Karat 300/300 tanpa 5xx) | selesai | `65bd879` |
 | Karakter yang belum ada di Unicode 16.0.0 Python (std Rust: 18.0.0, 220 code point baru berhuruf besar/kecil) diperlakukan tanpa kasus seperti CPython; vektor emas 164; `--check` generator diperbaiki | selesai | `addb6c3` |
-| Uji unit `password_policy.rs` (feedback Frappe, kebijakan mati, `handle_password_test_fail`); isi handoff bagian 1-3, Registri, Notice, Upstream map | selesai | (commit ini) |
+| Uji unit `password_policy.rs` (feedback Frappe, kebijakan mati, `handle_password_test_fail`); isi handoff bagian 1-3, Registri, Notice, Upstream map | selesai | `ab652f2` |
+| `docs/deps.md` kolom "Dipakai di" karat-zxcvbn (uji `deps_registry`); baris owners.tsv lewat ORCH `2d7b085` | selesai | `9ca0e0f` |
 | `e2e/tests/desk-password.spec.ts` (`@M5`, kedua target) | ditulis, belum dijalankan (lihat Lingkungan) | |
-| Pembersihan | belum | |
+| Pembersihan: Karat 19306 dimatikan, `DROP DATABASE karat_m5s06`, `DROP USER 'karat_m5s06'@'%'` (dan `@'10.0.2.1'`, tidak ada), `var/sites-karat_m5s06` dihapus, `flush_karat_redis karat_m5s06` (12 kunci); tanpa OE, tanpa slot res-lock tertahan, tanpa dokumen e2e-/research-m5- di oracle. `rm -rf` scratch ditolak izin (lihat Lingkungan) | selesai | (commit ini) |
 
 ## 1. Antarmuka nyata
 
@@ -209,4 +210,31 @@ emas 164 baris; property `property_password.rs` ±560 (plan ±200); skenario 135
 
 ## Lingkungan
 
-Diisi di akhir tahap.
+- **Spec E2E belum dijalankan** (kedua target). `scripts/res-lock.sh run playwright --label S06 -- scripts/e2e-oracle-local.sh
+  --project=desk tests/desk-password.spec.ts` menunggu 900 detik (07.41-07.56 WIB) lalu gagal kode 3: swap terpakai
+  8.112-8.191 MiB dari ambang < 6.144 MiB (MemAvailable 5,8-8,1 GiB). Ambang tidak dilonggarkan. Untuk G1:
+  jalankan perintah di atas (TARGET=oracle, tanpa simpan) dan `TARGET=karat` lewat `scripts/e2e-karat.sh` dengan
+  `--grep @M5 tests/desk-password.spec.ts`; harapan: indikator "Weak" (skor 0, `admin`) lalu "Excellent" (skor 4,
+  frasa panjang), nol 5xx/console error, tanpa dialog galat. Spec ditulis menurut `password.js` v16.63.1; selektor
+  `.password-strength-indicator .progress-text` dan `.progress-bar-success` belum diamati di browser.
+- Oracle hidup dipakai hanya baca di bawah kunci bersama (karat-difftest mengambilnya): self-check skenario, run
+  oracle vs Karat, dan property (login Administrator/user_limited lewat runner, logout di akhir). Tanpa OE, tanpa
+  DDL, tanpa jendela eksklusif. Counter sesudah semua run: `tabSeries` '' 12, KT- 2, KT-SER-2026- 3, KTS- 7; DNR 0;
+  Dashboard Settings 0 (sama dengan snapshot).
+- Generator data dan vektor emas: container sandbox `docker run --rm --network none` dari image
+  `karat-oracle:v16.63.1` (bukan container oracle hidup), semuanya sudah keluar.
+- Karat pribadi port 19306, DB `karat_m5s06`, `var/sites-karat_m5s06`, Redis prefix `karat_m5s06|`; binary disalin ke
+  scratch tahap. Dibersihkan di akhir tahap (bagian Progres "Pembersihan"). **Tindakan manual:** `rm -rf` atas
+  `/tmp/claude-1001/s/655688306844/scratchpad/m5-s06/{bin,self,zx}` ditolak izin agen; isinya salinan binary debug
+  `karat-old`, `karat-new`, `karat-difftest` (±260 MB), dump respons self-check skenario (respons oracle baca saja),
+  dan salinan sumber zxcvbn-python dari image (MIT), tanpa rahasia. Hapus manual.
+- Kepemilikan: baris owners.tsv S6 tambahan lewat `-s ORCH` (`80bc31d`: karat-auth/Cargo.toml, Cargo.lock,
+  normalize.rs; docs/deps.md ikut masuk `bf63fb3` milik S7 karena commit itu membawa hunk owners.tsv S6 yang belum
+  di-commit; jumlah baris kasus 9 diselaraskan di commit ORCH sesudahnya).
+- `make check` di tree bersama (07.58-08.01 WIB): `cargo fmt --check` gagal hanya untuk
+  `crates/karat-http/src/after_commit_cache.rs` (perubahan belum di-commit milik S7, bukan S6); langkah berikutnya
+  dijalankan terpisah: `cargo clippy --workspace --all-targets -- -D warnings` rc=0, `cargo test --workspace` 1.558
+  lulus, 0 gagal, 2 diabaikan. `cargo deny check` ok; `KARAT_STUB_GATE=M4 stub_registry` 13/13; `deps_registry` ok;
+  `scripts/commit-own-test.sh` 267/0. Suite difftest M1-M4 penuh tidak dijalankan terhadap Karat S6 (butuh pemulihan
+  oracle; perubahan S6 di luar jalur lain: satu method baru, masker yang hanya menyentuh key `calc_time`, opsi CLI
+  baru) dan diserahkan ke `ci.sh full` G1.

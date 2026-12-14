@@ -1,0 +1,49 @@
+// FR-AUTH-6 (M5-D14, docs/m5/plan.md bagian 3.2 S6, auth.md 2.4 dan 7.6): setiap Password control Desk memanggil
+// `frappe.core.doctype.user.user.test_password_strength` saat `keyup` (debounce 500 ms,
+// `public/js/frappe/form/controls/password.js:get_password_strength`) dan hanya memakai `score` untuk indikator
+// (`set_strength_indicator`: skor 0-1 "Weak", 2 "Average", 3 "Strong", 4 "Excellent"). Sebelum S6 Karat menjawab 501
+// sehingga mengetik di field Password mana pun memunculkan dialog galat. Administrator, KT Types `ktt-001` (fixture
+// v2, field `password`); tidak menyimpan apa pun, jadi aman di oracle hidup (M5-D5).
+import { expect, test, type Page } from "@playwright/test";
+import { login, watchErrors } from "./helpers";
+
+const METHOD = "/api/method/frappe.core.doctype.user.user.test_password_strength";
+
+async function typePassword(page: Page, value: string) {
+  const input = page.locator('[data-fieldname="password"] input');
+  await input.fill("");
+  const checked = page.waitForResponse((r) => r.url().includes(METHOD) && r.request().method() === "POST");
+  // `fill` tidak memicu `keyup`; ketik per karakter seperti user.
+  await input.pressSequentially(value);
+  const res = await checked;
+  expect(res.status()).toBe(200);
+  const body = (await res.json()) as { message?: { score?: number } };
+  return body.message?.score;
+}
+
+test("indikator kekuatan password KT Types tanpa dialog galat", { tag: "@M5" }, async ({ page }) => {
+  const errors = watchErrors(page);
+  await login(page);
+  await page.goto("/desk/kt-types/ktt-001");
+  const field = page.locator('[data-fieldname="password"]');
+  const input = field.locator("input");
+  await expect(input).toBeVisible();
+  // Nilai tersimpan tetap ber-mask (`*********`, `__Auth` terenkripsi) dan bertipe password.
+  await expect(input).toHaveAttribute("type", "password");
+  await expect(input).toHaveValue(/^\*+$/);
+
+  const indicator = field.locator(".password-strength-indicator");
+  const text = indicator.locator(".progress-text");
+
+  expect(await typePassword(page, "admin")).toBe(0);
+  await expect(indicator).not.toHaveClass(/hidden/);
+  await expect(text).toHaveText("Weak");
+
+  expect(await typePassword(page, "correct horse battery staple 9")).toBe(4);
+  await expect(text).toHaveText("Excellent");
+  await expect(indicator.locator(".progress-bar")).toHaveClass(/progress-bar-success/);
+
+  // Tidak ada dialog galat (msgprint 501 `Karat M1: method ...` sebelum S6).
+  await expect(page.locator(".modal.show .msgprint")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
