@@ -11,10 +11,10 @@ Kontrak signature: [interfaces.md](interfaces.md) bagian 6.
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| Kerangka handoff | selesai | (commit ini) |
-| `scripts/gen-zxcvbn-data.sh` dan data terbangkit (`frequency_lists`, `adjacency_graphs`, sha256) | berjalan | |
-| `karat-zxcvbn`: desimal Python (prec 28), matching, scoring, time_estimates, feedback, `Strength::to_python_json` | belum | |
-| Vektor emas dari container sandbox image oracle (uji unit crate) | belum | |
+| Kerangka handoff | selesai | `74611f0` |
+| `scripts/gen-zxcvbn-data.sh` dan data terbangkit (`frequency_lists`, `adjacency_graphs`, `unicode`, sha256) | selesai | (commit ini) |
+| `karat-zxcvbn`: desimal Python (prec 28), matching, scoring, time_estimates, feedback, `Strength::to_python_json` | selesai | (commit ini) |
+| Vektor emas dari container sandbox image oracle (159 kasus, `tests/golden.rs`, lulus persis) | selesai | (commit ini) |
 | `password_policy.rs`: `test_password_strength`, `get_feedback` frappe, `handle_password_test_fail`, method allow_guest | belum | |
 | Skenario `read/auth/password_strength` (self-check oracle, gagal di Karat lama, lulus sesudah kode) | belum | |
 | `karat-difftest --property-password N [--seed HEX]` (`property_password.rs`, baris registrasi `main.rs`) | belum | |

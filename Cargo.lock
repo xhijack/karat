@@ -1541,6 +1541,10 @@ dependencies = [
 [[package]]
 name = "karat-zxcvbn"
 version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "thiserror",
+]
 
 [[package]]
 name = "lazy_static"
