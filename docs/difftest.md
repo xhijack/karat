@@ -154,6 +154,7 @@ steps:
       # body: "..."            # atau body mentah (Content-Type lewat headers)
     expect_same: [status, headers.content-type, body, raw]
     unordered: [body.message.roles]     # array yang dibandingkan sebagai multiset ([*] boleh)
+    # tolerance: { headers.retry-after: 5 }  # M5 (S3): daun angka sama bila selisih <= 5 (lihat di bawah)
     # unordered_keys: ["body.data[*]"]  # objek yang urutan key-nya tidak dibandingkan (tanpa raw)
     capture:
       docname: body.docs[0].name
@@ -209,6 +210,24 @@ yang isinya persis `${x}` diganti nilai JSON apa adanya (angka tetap angka); di 
 `$${` menulis `${`. Content-Type default: `application/json` untuk `json`, `application/x-www-form-urlencoded;
 charset=UTF-8` untuk `form`, `multipart/form-data; boundary=…` untuk `multipart`. Cookie jar dikirim otomatis bila langkah tidak menulis header `Cookie`. `capture`
 diambil sebelum `db_check`, jadi `where` langkah yang sama boleh memakai tangkapannya.
+
+**Toleransi angka** (`tolerance`, M5-D18 h, penutupan S3 14 Des 2026): `tolerance: { <path>: <n> }` per langkah.
+Sesudah normalisasi dan sebelum perbandingan, daun angka di path itu disamakan bila jenisnya sama di kedua sisi
+(keduanya angka JSON, atau keduanya string angka desimal biasa `-?\d+(\.\d+)?`) dan selisihnya `<= n`; array
+dibandingkan per elemen dengan panjang sama. Selisih di atas `n`, jenis atau bentuk berbeda, nilai bukan angka, dan
+header yang hanya ada di satu sisi tetap dilaporkan diff biasa. Kasus utama: `Retry-After` respons 429
+`RateLimitExceededError` (`frappe/rate_limiter.py: rate_limit`: `max(ttl, 1)` kunci `rl:<method>:<ip>:<detik>`, turun
+sedetik per detik), jadi `3600` vs `3599` sama dengan `tolerance: { headers.retry-after: 5 }`, sedangkan `3600` vs `60`
+berbeda. `--check` menolak path yang tidak berada di bawah salah satu `expect_same`, path dengan `[*]`/`$keys`/`$len`,
+akar `raw`/`shell`/`status`, dan `n` di luar 1..=60 (`scenario::MAX_NUM_TOLERANCE`); nama header tidak peka huruf.
+`raw` tidak ikut disamakan. Self-check memakai aturan yang sama.
+
+```yaml
+  - name: kuota habis ditolak 429
+    request: { method: POST, path: /api/method/frappe.www.login.send_login_link, json: {} }
+    expect_same: [status, body, headers.retry-after]
+    tolerance: { headers.retry-after: 5 }
+```
 
 ### Multipart, `fs_check`, dan langkah `realtime` (M4, tahap S3)
 

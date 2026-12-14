@@ -24,7 +24,8 @@ mode laporan `@M5` di `run-tagged.sh` (M5-D3), helper E2E, `scripts/report/ci-st
 | `docs/difftest.md`: `ddl` di format skenario, bagian "Target OE dan pagar oracle hidup di runner", "Langkah berisiko dan `ddl`", "Helper E2E dan mode laporan `@M5`" | selesai | `e689f1a` |
 | Pengukuran `jobs_wait_seconds`/`prepare:e2e-karat` | sebagian: DB pribadi dan oracle hidup (baca/e2e- hash); OE tertahan swap (bagian 4) | `e689f1a` |
 | Pembersihan (DB, user DB, `var/sites-karat_m5s03`, Redis prefix, worktree, biner scratch) | selesai, lihat "Lingkungan" | `f998b2c` |
-| Penutupan (1): pagar cakupan oracle hidup `write/`, `desk/`, `auth/` tanpa token jendela di runner (`main.rs:live_scope_fence`, `--fence-check`) dan `scripts/difftest.sh`; uji unit + `tests/live_fence.rs` (oracle tiruan); baris owners.tsv lewat ORCH `ab9feb8` | selesai | (commit ini) |
+| Penutupan (1): pagar cakupan oracle hidup `write/`, `desk/`, `auth/` tanpa token jendela di runner (`main.rs:live_scope_fence`, `--fence-check`) dan `scripts/difftest.sh`; uji unit + `tests/live_fence.rs` (oracle tiruan); baris owners.tsv lewat ORCH `ab9feb8` | selesai | `6db279f` |
+| Penutupan (2): toleransi angka per langkah `tolerance: { headers.retry-after: 5 }` (M5-D18 h; `scenario.rs:Step::tolerance`, `validate_tolerance`, `runner.rs:align_within_tolerance`); uji unit dan uji runner server tiruan; `docs/difftest.md` "Format skenario"; cara pakai untuk S8 di bagian "Penutupan 14 Des" butir 2 | selesai | (commit ini) |
 
 ## Penutupan 14 Des (K-M5-8, K-M5-14)
 
@@ -48,6 +49,29 @@ memperluas tahap.
    write/harness/settle_job` -> exit 2 tanpa menyentuh oracle hidup (14 Des 09.28 WIB), `--self-check --milestone M4`
    -> exit 2 (265 skenario dipagari). `ci.sh full` tidak terkena: `oracle_window_begin` mengekspor
    `KARAT_ORACLE_WINDOW` ke semua tahap.
+2. **Normalisasi `Retry-After` bertoleransi** (M5-D18 h). Field langkah baru `tolerance: { <path>: <n> }`
+   (`scenario.rs:Step::tolerance`, `MAX_NUM_TOLERANCE` = 60). Sesudah normalisasi, sebelum `expect_same`,
+   `runner.rs:align_within_tolerance` menyamakan daun angka sisi B dengan sisi A bila jenisnya sama (angka JSON, atau
+   string `-?\d+(\.\d+)?`) dan selisihnya `<= n`; array per elemen. `--check` (`validate_tolerance`) menolak path di
+   luar `expect_same`, `[*]`/`$keys`/`$len`, akar `raw`/`shell`/`status`, dan `n` di luar 1..=60. Uji:
+   `runner::tests::retry_after_dengan_toleransi` (server tiruan 429: 3600 vs 3599/3595 sama, 3594/60/`3599s`/`3.6e3`
+   berbeda, tanpa toleransi 3599 gagal, self-check, header hanya di satu sisi gagal), `toleransi_angka_per_daun`,
+   `scenario::tests::tolerance_angka_divalidasi`.
+   **Cara pakai untuk S8 penutupan** (`scenarios/write/auth/send_login_link_rate.yaml`, langkah 429): tambahkan
+   `headers.retry-after` ke `expect_same` dan `tolerance: { headers.retry-after: 5 }`, mis.
+
+   ```yaml
+     - name: tanpa email 6 ditolak RateLimitExceededError 429
+       request:
+         method: POST
+         path: /api/method/frappe.www.login.send_login_link
+         json: {}
+       expect_same: [status, body, headers.retry-after]
+       tolerance: { headers.retry-after: 5 }
+   ```
+
+   Lima detik cukup untuk jeda antar-request satu langkah; komentar skenario "normalisasi bertoleransi milik S3" bisa
+   diganti rujukan field ini (docs/difftest.md "Format skenario", paragraf "Toleransi angka").
 
 ## 1. Antarmuka nyata
 

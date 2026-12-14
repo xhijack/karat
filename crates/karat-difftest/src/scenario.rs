@@ -19,6 +19,11 @@ pub const BUILTIN_VARS: &[&str] = &["host", "origin", "user", "run_id", "uniq"];
 /// Batas atas `settle` per `db_check` (M3-D12: ≤ 5.000 ms setelah hapus).
 pub const MAX_SETTLE_MS: u64 = 5_000;
 
+/// Batas atas toleransi angka [`Step::tolerance`] (M5-D18 h): cukup untuk jeda antar-request satu langkah (TTL
+/// `Retry-After` turun sedetik per detik), cukup kecil supaya tidak menyamarkan nilai yang benar-benar berbeda
+/// (`Retry-After` 3600 vs 60).
+pub const MAX_NUM_TOLERANCE: u64 = 60;
+
 /// Method HTTP yang boleh dipakai langkah. `QUERY` dipakai Desk (lifecycle §2.6).
 pub const METHODS: &[&str] = &[
     "GET", "POST", "PUT", "PATCH", "DELETE", "QUERY", "OPTIONS", "HEAD",
@@ -150,6 +155,14 @@ pub struct Step {
     /// `fields=["*"]`, `expand`; M2-D11). Boleh memakai `[*]`, mis. `body.data[*]`. Tidak rekursif.
     #[serde(default)]
     pub unordered_keys: Vec<String>,
+    /// Toleransi angka per path (M5-D18 h, normalisasi `Retry-After` bertoleransi): `{ headers.retry-after: 5 }`.
+    /// Daun angka di path itu (string berisi angka desimal biasa, atau angka JSON; array dibandingkan per elemen)
+    /// dianggap sama bila jenisnya sama dan selisihnya `<=` toleransi, mis. TTL kunci `rl:*` 3600 vs 3599
+    /// (`frappe/rate_limiter.py: rate_limit` menulis `Retry-After` = `max(ttl, 1)` saat request ke-n+1); 3600 vs 60 tetap
+    /// berbeda. Path wajib berada di bawah salah satu `expect_same`; toleransi 1..=[`MAX_NUM_TOLERANCE`]; `raw` tidak
+    /// ikut (bandingkan header, bukan teks body). Self-check juga memakainya.
+    #[serde(default)]
+    pub tolerance: IndexMap<String, u64>,
     /// Nilai yang disimpan per sisi untuk langkah berikutnya (`${nama}`).
     #[serde(default)]
     pub capture: IndexMap<String, Capture>,
@@ -1281,6 +1294,46 @@ fn validate_paths(at: &str, st: &Step, errs: &mut Vec<String>) {
             "{at}: `raw` membandingkan urutan key byte demi byte; tidak bisa digabung dengan unordered_keys"
         ));
     }
+    validate_tolerance(at, st, errs);
+}
+
+/// `tolerance` (M5-D18 h): path sah tanpa `[*]`/`$keys`/`$len`, bukan `raw`/`shell`/`status`, berada di bawah salah satu
+/// `expect_same`, dan toleransi 1..=[`MAX_NUM_TOLERANCE`].
+fn validate_tolerance(at: &str, st: &Step, errs: &mut Vec<String>) {
+    let expect: Vec<ExpectPath> = st
+        .expect_same
+        .iter()
+        .filter_map(|p| ExpectPath::parse(p).ok())
+        .collect();
+    for (p, tol) in &st.tolerance {
+        let path = match ExpectPath::parse(p) {
+            Ok(path) => path,
+            Err(e) => {
+                errs.push(format!("{at}: tolerance `{p}`: {e}"));
+                continue;
+            }
+        };
+        if path.has_wildcard() || path.is_derived() {
+            errs.push(format!(
+                "{at}: tolerance `{p}`: `[*]`/`$keys`/`$len` tidak berlaku (array di path dibandingkan per elemen)"
+            ));
+        }
+        if matches!(path.root, Root::Raw | Root::Shell | Root::Status) {
+            errs.push(format!(
+                "{at}: tolerance `{p}`: hanya untuk daun angka di headers, body, cookies, boot, error_shape, atau realtime"
+            ));
+        }
+        if !(1..=MAX_NUM_TOLERANCE).contains(tol) {
+            errs.push(format!(
+                "{at}: tolerance `{p}`: {tol} di luar 1..={MAX_NUM_TOLERANCE} (toleransi besar menyamarkan nilai berbeda)"
+            ));
+        }
+        if !expect.iter().any(|e| e.covers(&path)) {
+            errs.push(format!(
+                "{at}: tolerance `{p}`: tidak berada di bawah expect_same mana pun (tambahkan `{p}` ke expect_same)"
+            ));
+        }
+    }
 }
 
 /// Rujukan `deviation` (D-5, ADR 0002): baris tabel `| DEV-n |` harus ada dan tidak dicabut.
@@ -2036,6 +2089,52 @@ steps:
     unordered_keys: ["body.data[*]"]
 "#;
         assert_eq!(errors_of("read/h", ok, DEVS), "");
+    }
+
+    /// M5-D18 h: `tolerance` hanya untuk path di bawah `expect_same`, tanpa `[*]`/`$len`, bukan raw/status, 1..=60.
+    #[test]
+    fn tolerance_angka_divalidasi() {
+        let bad = r#"
+name: write/auth/r
+steps:
+  - name: a
+    request: { method: POST, path: /x }
+    expect_same: [status, body]
+    tolerance:
+      headers.retry-after: 5
+      raw: 1
+      status: 1
+      "body.data[*].n": 2
+      body.n: 0
+      body.m: 61
+      "bogus.x": 1
+"#;
+        let e = errors_of("write/auth/r", bad, DEVS);
+        for needle in [
+            "tolerance `headers.retry-after`: tidak berada di bawah expect_same",
+            "tolerance `raw`: hanya untuk daun angka",
+            "tolerance `status`: hanya untuk daun angka",
+            "tolerance `body.data[*].n`: `[*]`",
+            "tolerance `body.n`: 0 di luar 1..=60",
+            "tolerance `body.m`: 61 di luar 1..=60",
+            "tolerance `bogus.x`: akar tidak dikenal",
+        ] {
+            assert!(e.contains(needle), "tidak ada `{needle}` di:\n{e}");
+        }
+        assert!(!e.contains("tolerance `body.n`: tidak berada"), "{e}");
+        let ok = r#"
+name: write/auth/r
+steps:
+  - name: a
+    request: { method: POST, path: /x }
+    expect_same: [status, body, headers.retry-after]
+    tolerance: { headers.retry-after: 5, body.exc_ttl: 60 }
+  - name: nama header tidak peka huruf
+    request: { method: POST, path: /x }
+    expect_same: [status, headers.retry-after]
+    tolerance: { headers.Retry-After: 1 }
+"#;
+        assert_eq!(errors_of("write/auth/r", ok, DEVS), "");
     }
 
     #[test]

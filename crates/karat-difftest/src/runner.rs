@@ -1969,6 +1969,16 @@ impl Runner {
                 }
             }
         }
+        // M5-D18 h: toleransi angka per path (`Retry-After` 3600 vs 3599) sebelum perbandingan.
+        for (p, n) in &step.tolerance {
+            match ExpectPath::parse(p) {
+                Ok(path) => align_within_tolerance(&na, &mut nb, &path, *n),
+                Err(e) => {
+                    hard_fail = true;
+                    rep.lines.push(format!("tolerance `{p}`: {e}"));
+                }
+            }
+        }
         let tol = sc.ts_tolerance.unwrap_or(DEFAULT_TS_TOLERANCE) as f64;
 
         let mut body_failed = false;
@@ -2454,6 +2464,60 @@ fn decrypt_rows(rows: &mut [DumpRow], cols: &[String], key: &str, mut note: impl
 fn sides_mut(sides: &mut [Side; 2]) -> [&mut Side; 2] {
     let [a, b] = sides;
     [a, b]
+}
+
+/// `Step::tolerance` (M5-D18 h): daun angka di `path` dokumen sisi B yang jenisnya sama dengan sisi A (keduanya angka
+/// JSON, atau keduanya string angka desimal biasa) dan selisihnya `<= tol` disamakan dengan nilai sisi A, jadi
+/// perbandingan `expect_same` sesudahnya lulus; selisih di atas toleransi, jenis berbeda, bentuk berbeda (panjang array,
+/// objek), atau bukan angka dibiarkan dan dilaporkan diff biasa. Contoh: `headers.retry-after` `["3600"]` vs `["3599"]`
+/// dengan toleransi 5 sama, `["3600"]` vs `["60"]` berbeda (`frappe/rate_limiter.py: rate_limit`: `Retry-After` =
+/// `max(ttl, 1)` kunci `rl:*`, turun sedetik per detik).
+fn align_within_tolerance(a: &Value, b: &mut Value, path: &ExpectPath, tol: u64) {
+    let Some(va) = path.extract(a) else {
+        return;
+    };
+    if let Some(vb) = path.get_all_mut(b).into_iter().next() {
+        align_leaf(&va, vb, tol as f64);
+    }
+}
+
+fn align_leaf(a: &Value, b: &mut Value, tol: f64) {
+    match (a, &mut *b) {
+        (Value::Array(xs), Value::Array(ys)) if xs.len() == ys.len() => {
+            for (x, y) in xs.iter().zip(ys.iter_mut()) {
+                align_leaf(x, y, tol);
+            }
+        }
+        (Value::Number(x), Value::Number(y)) => {
+            if let (Some(x), Some(y)) = (x.as_f64(), y.as_f64())
+                && (x - y).abs() <= tol
+            {
+                *b = a.clone();
+            }
+        }
+        (Value::String(x), Value::String(y)) => {
+            if let (Some(x), Some(y)) = (plain_decimal(x), plain_decimal(y))
+                && (x - y).abs() <= tol
+            {
+                *b = a.clone();
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Angka desimal biasa (`-?\d+(\.\d+)?`, tanpa spasi, eksponen, `inf`, atau `NaN`), mis. nilai header `Retry-After`.
+fn plain_decimal(s: &str) -> Option<f64> {
+    let digits = s.strip_prefix('-').unwrap_or(s);
+    let (int, frac) = match digits.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (digits, None),
+    };
+    let all_digits = |t: &str| !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit());
+    if !all_digits(int) || frac.is_some_and(|f| !all_digits(f)) {
+        return None;
+    }
+    s.parse().ok()
 }
 
 /// Header langkah (skenario lalu langkah; nama tidak peka huruf).
@@ -5406,6 +5470,138 @@ steps:
         let c = file("Fri, 11 Dec 2026 02:36:15 GMT", "\"6b1b6187-4\"");
         let r = run_pair(a, c, &yaml(300), false).await;
         assert_eq!(statuses(&r), [StepStatus::Fail], "{:#?}", r.steps);
+    }
+
+    /// M5-D18 h: `tolerance: { headers.retry-after: 5 }` membuat 3600 vs 3599 (dan batas 3600 vs 3595) sama, tetapi
+    /// 3600 vs 60, 3600 vs 3594, dan nilai bukan angka tetap berbeda; tanpa `tolerance` 3600 vs 3599 gagal. Juga
+    /// berlaku pada self-check; nama header tidak peka huruf.
+    #[tokio::test]
+    async fn retry_after_dengan_toleransi() {
+        let limited = |ttl: &'static str| -> Respond {
+            Arc::new(move |_: &str, _: &str| {
+                (
+                    429,
+                    vec![
+                        ("Content-Type".to_owned(), "application/json".to_owned()),
+                        ("Retry-After".to_owned(), ttl.to_owned()),
+                    ],
+                    r#"{"exc_type":"RateLimitExceededError"}"#.to_owned(),
+                )
+            })
+        };
+        let yaml = |expect: &str, tolerance: &str| {
+            format!(
+                "name: write/auth/rate\nmilestone: M5\nsteps:\n  - name: kuota habis\n    request: {{ method: POST, path: /api/method/frappe.www.login.send_login_link }}\n    expect_same: [status, body, {expect}]\n{tolerance}"
+            )
+        };
+        let tol5 = "    tolerance: { headers.retry-after: 5 }\n";
+        let pass = |r: &ScenarioReport| statuses(r) == [StepStatus::Pass];
+        let base = limited("3600");
+        for (other, expect_pass) in [
+            ("3600", true),
+            ("3599", true),
+            ("3595", true),
+            ("3594", false),
+            ("60", false),
+            ("3599s", false),
+            ("3.6e3", false),
+        ] {
+            let r = run_pair(
+                base.clone(),
+                limited(other),
+                &yaml("headers.retry-after", tol5),
+                false,
+            )
+            .await;
+            assert_eq!(pass(&r), expect_pass, "{other}: {:#?}", r.steps);
+        }
+        // Tanpa toleransi: 3599 berbeda (perilaku lama, tetap ketat).
+        let r = run_pair(
+            base.clone(),
+            limited("3599"),
+            &yaml("headers.retry-after", ""),
+            false,
+        )
+        .await;
+        assert_eq!(statuses(&r), [StepStatus::Fail], "{:#?}", r.steps);
+        assert!(
+            r.steps[0]
+                .lines
+                .iter()
+                .any(|l| l.contains("retry-after") && l.contains("3599")),
+            "{:#?}",
+            r.steps[0].lines
+        );
+        // Nama header dalam toleransi tidak peka huruf (`headers.Retry-After`).
+        let r = run_pair(
+            base.clone(),
+            limited("3598"),
+            &yaml(
+                "headers.retry-after",
+                "    tolerance: { headers.Retry-After: 5 }\n",
+            ),
+            false,
+        )
+        .await;
+        assert!(pass(&r), "{:#?}", r.steps);
+        // Self-check (kedua sisi server A lalu B berurutan) memakai aturan yang sama.
+        let r = run_pair(
+            base.clone(),
+            limited("3599"),
+            &yaml("headers.retry-after", tol5),
+            true,
+        )
+        .await;
+        assert!(pass(&r), "{:#?}", r.steps);
+        // Header hanya di satu sisi: tetap berbeda.
+        let none: Respond = Arc::new(|_: &str, _: &str| {
+            (
+                429,
+                vec![("Content-Type".to_owned(), "application/json".to_owned())],
+                r#"{"exc_type":"RateLimitExceededError"}"#.to_owned(),
+            )
+        });
+        let r = run_pair(base, none, &yaml("headers.retry-after", tol5), false).await;
+        assert_eq!(statuses(&r), [StepStatus::Fail], "{:#?}", r.steps);
+    }
+
+    #[test]
+    fn toleransi_angka_per_daun() {
+        let path = ExpectPath::parse("body.n").unwrap();
+        let doc = |v: Value| json!({ "body": { "n": v } });
+        let aligned = |a: Value, b: Value, tol: u64| {
+            let (da, mut db) = (doc(a), doc(b));
+            align_within_tolerance(&da, &mut db, &path, tol);
+            da == db
+        };
+        assert!(aligned(json!(10), json!(12), 2));
+        assert!(!aligned(json!(10), json!(13), 2));
+        assert!(aligned(json!(1.5), json!(1.0), 1));
+        // Jenis berbeda (angka vs string) tidak disamakan.
+        assert!(!aligned(json!(10), json!("10"), 2));
+        assert!(aligned(json!("-3"), json!("-1"), 2));
+        assert!(!aligned(json!(" 3"), json!("3"), 2));
+        assert!(!aligned(json!("inf"), json!("inf "), 2));
+        // Array per elemen; panjang berbeda dibiarkan.
+        assert!(aligned(json!(["1", "2"]), json!(["2", "3"]), 1));
+        assert!(!aligned(json!(["1", "2"]), json!(["1"]), 1));
+        assert!(!aligned(json!({"x": 1}), json!({"x": 2}), 5));
+        // Path tidak ada di salah satu sisi: tidak ada yang berubah.
+        let (da, mut db) = (json!({ "body": {} }), doc(json!(1)));
+        align_within_tolerance(&da, &mut db, &path, 5);
+        assert_eq!(db, doc(json!(1)));
+        for (s, want) in [
+            ("3600", Some(3600.0)),
+            ("-1.25", Some(-1.25)),
+            ("1.", None),
+            (".5", None),
+            ("1e3", None),
+            ("", None),
+            ("-", None),
+            ("+1", None),
+        ] {
+            assert_eq!(plain_decimal(s), want, "{s}");
+        }
     }
 
     /// H2 (acceptance.md 7.4): `fs_check` dengan sumber palsu per sisi, path dari `capture`, sama/beda/hilang/galat,
