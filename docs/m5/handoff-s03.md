@@ -12,18 +12,18 @@ mode laporan `@M5` di `run-tagged.sh` (M5-D3), helper E2E, `scripts/report/ci-st
 | --- | --- | --- |
 | Kerangka handoff | selesai | `b9855ae` |
 | Baris owners.tsv S3 untuk hunk `property.rs` (literal `Scenario`) | selesai (ORCH atas permintaan S3) | `3276594` |
-| Commit pertama: `ddl`, `--check`, `SchemaDiffer`, pagar runner, target OE, `requireRestoredRun()` token jendela | selesai (`SchemaDiffer` belum tersambung ke `schema::diff` S2) | (commit ini) |
-| `SchemaDiffer` tersambung ke `schema::SchemaDump::diff` (S2 `334411a`); langkah `dbdiff (skema)` dan dbdiff isi `ddl: true` dengan "sebelum" tabel ber-DDL dari pristine (`DdlSnapshot`); pagar memakai `fsrestore::is_live_oracle_db` | selesai (belum diuji terhadap DB nyata: belum ada skenario `ddl: true`) | (commit ini) |
-| O3: `JobsProbe::Persistent` (bawaan) + memo `jobs_idle_valid`, hook `KaratJobsProbe` (`jobs_karat.rs`, `tokio::join!`), `jobs_wait_*` di ringkasan TSV | selesai | (commit ini) |
-| O7, O8, W7: `prepare_pair` tanpa FORCE, `run_pair` 1 depan + N latar, ringkasan TSV self-check, `DIFFTEST_TIMING_OUT`, baris `history.tsv` (`prepare:e2e-karat`, `difftest:restore-*`, `difftest:jobs-wait`), `oracle_dirty_clear` di `finalize_oracle`, mode OE `difftest.sh` | selesai | (commit ini) |
-| Mode laporan `@M5` (`run-tagged.sh`) dan `ci-e2e-report-test.sh` | selesai | (commit ini) |
-| Helper E2E (`secondBrowser`, `eventually`, `waitListLoaded`, `allowSocketIo404`, `dbQuery`), reporter JSON (`E2E_JSON_REPORT`), `E2E_KARAT_DB` diekspor e2e-karat.sh | selesai | (commit ini) |
-| `scripts/report/ci-stats.py` (+ `--self-test`), `scripts/ci-acceptance-map.tsv`, baris `acceptance:<n>` dan `total` di `history.tsv` | selesai | (commit ini) |
-| W7 sisi karat-difftest: `=> LULUS (2,3 dtk)`, kunci TSV `reset_count`, `reset_seconds`, `end_pause_seconds`, `full_dbdiff_seconds`, `property_seconds`, baris `difftest:rincian` | selesai | (commit ini) |
-| Permintaan S2: `compare_report` W4 (`difftest:myisam laporan`, `DdlSnapshot` mengikuti `MyisamMode`), `info_drift` dicetak, `finalize_oracle` `reset-db --verify-only` + manifest, `KARAT_RESTORE_LOG` -> `restore:cadangan`; uji DB `DdlSnapshot` | selesai | (commit ini) |
-| `docs/difftest.md`: `ddl` di format skenario, bagian "Target OE dan pagar oracle hidup di runner", "Langkah berisiko dan `ddl`", "Helper E2E dan mode laporan `@M5`" | selesai | (commit ini) |
-| Pengukuran `jobs_wait_seconds`/`prepare:e2e-karat` | sebagian: DB pribadi dan oracle hidup (baca/e2e- hash); OE tertahan swap (bagian 4) | (commit ini) |
-| Pembersihan (DB, user DB, `var/sites-karat_m5s03`, Redis prefix, worktree, biner scratch) | selesai, lihat "Lingkungan" | (commit ini) |
+| Commit pertama: `ddl`, `--check`, `SchemaDiffer`, pagar runner, target OE, `requireRestoredRun()` token jendela | selesai | `9df4dc3` |
+| `SchemaDiffer` tersambung ke `schema::SchemaDump::diff` (S2 `334411a`); langkah `dbdiff (skema)` dan dbdiff isi `ddl: true` dengan "sebelum" tabel ber-DDL dari pristine (`DdlSnapshot`); pagar memakai `fsrestore::is_live_oracle_db` | selesai; uji DB nyata `DdlSnapshot` di `339b258`; skenario `ddl: true` S2 (`write/harness/ddl_*`) lulus `--check` | `65abf3f` |
+| O3: `JobsProbe::Persistent` (bawaan) + memo `jobs_idle_valid`, hook `KaratJobsProbe` (`jobs_karat.rs`, `tokio::join!`), `jobs_wait_*` di ringkasan TSV | selesai (pembatalan patch `lib.rs` `b61bf3b`) | `9fea43a` |
+| O7, O8, W7: `prepare_pair` tanpa FORCE, `run_pair` 1 depan + N latar, ringkasan TSV self-check, `DIFFTEST_TIMING_OUT`, baris `history.tsv` (`prepare:e2e-karat`, `difftest:restore-*`, `difftest:jobs-wait`), `oracle_dirty_clear` di `finalize_oracle`, mode OE `difftest.sh` | selesai | `2dd3232` |
+| Mode laporan `@M5` (`run-tagged.sh`) dan `ci-e2e-report-test.sh` | selesai | `2dd3232` |
+| Helper E2E (`secondBrowser`, `eventually`, `waitListLoaded`, `allowSocketIo404`, `dbQuery`), reporter JSON (`E2E_JSON_REPORT`), `E2E_KARAT_DB` diekspor e2e-karat.sh | selesai | `6ce20b9` |
+| `scripts/report/ci-stats.py` (+ `--self-test`), `scripts/ci-acceptance-map.tsv`, baris `acceptance:<n>` dan `total` di `history.tsv` | selesai | `6ce20b9`, `4f28589` |
+| W7 sisi karat-difftest: `=> LULUS (2,3 dtk)`, kunci TSV `reset_count`, `reset_seconds`, `end_pause_seconds`, `full_dbdiff_seconds`, `property_seconds`, baris `difftest:rincian` | selesai | `8adbd9f` |
+| Permintaan S2: `compare_report` W4 (`difftest:myisam laporan`, `DdlSnapshot` mengikuti `MyisamMode`), `info_drift` dicetak, `finalize_oracle` `reset-db --verify-only` + manifest, `KARAT_RESTORE_LOG` -> `restore:cadangan`; uji DB `DdlSnapshot` | selesai | `339b258`, uji Redis OE `ed6c834` |
+| `docs/difftest.md`: `ddl` di format skenario, bagian "Target OE dan pagar oracle hidup di runner", "Langkah berisiko dan `ddl`", "Helper E2E dan mode laporan `@M5`" | selesai | `e689f1a` |
+| Pengukuran `jobs_wait_seconds`/`prepare:e2e-karat` | sebagian: DB pribadi dan oracle hidup (baca/e2e- hash); OE tertahan swap (bagian 4) | `e689f1a` |
+| Pembersihan (DB, user DB, `var/sites-karat_m5s03`, Redis prefix, worktree, biner scratch) | selesai, lihat "Lingkungan" | `f998b2c` |
 
 ## 1. Antarmuka nyata
 
@@ -276,7 +276,7 @@ Plan S3: produksi 1.050-1.550, uji 450-700, skenario 0. Realisasi (commit `(S3):
   lain di working tree utama tidak terkompilasi; berkas S3 disalin ke worktree. Dihapus di akhir (`git worktree remove
   --force`, `rm -rf target/wt-s03-target` 9,4 GB).
 - Insiden: commit `9fea43a` membawa baris `pub mod cmd_db;` milik S2 yang belum di-commit (patch `lib.rs` dari `git diff`
-  seluruh berkas), sehingga HEAD tidak terkompilasi ±1 menit sampai `65abf3f` membatalkannya lewat `--patch`. Sesudahnya
+  seluruh berkas), sehingga HEAD tidak terkompilasi ±1 menit sampai `b61bf3b` membatalkannya lewat `--patch`. Sesudahnya
   patch berkas bersama dibuat per hunk (`splitpatch.py` di scratch).
 - Oracle hidup (di bawah `oracle_lock_shared`): 10+3 pembacaan `EVAL_RO` probe antrean (baca saja); tiga self-check
   `write/harness/settle_job` (skenario shared M3: KT Simple bernama hash `e2e-<uniq>-settle`, dihapus skenarionya sendiri;
