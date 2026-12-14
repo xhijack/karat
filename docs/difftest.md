@@ -1203,6 +1203,7 @@ export SANDBOX_STAGE=s02 SANDBOX_DB=karat_m5s02_oe SANDBOX_HTTP_PORT=19702 SANDB
 eval "$(scripts/oracle-sandbox.sh serve)"    # mencetak export DIFFTEST_ORACLE_KIND=oe, _URL, _DB, _REDIS, _FILES
 scripts/oracle-sandbox.sh worker             # bench worker --queue short,default,long
 eval "$(scripts/oracle-sandbox.sh socketio)" # export DIFFTEST_ORACLE_SOCKETIO=...
+scripts/oracle-sandbox.sh smoke              # satu job frappe.ping (short) selesai + handshake socket.io polling
 scripts/oracle-sandbox.sh heartbeat          # setiap <= 5 menit
 scripts/oracle-sandbox.sh exec bench --site oracle.localhost console
 scripts/oracle-sandbox.sh backup | restore <berkas di bawah kerja/sites>
@@ -1224,8 +1225,12 @@ scripts/oracle-sandbox.sh down [--drop]      # --drop: DROP DATABASE, DROP USER 
   penjaga detak (container keluar bila isi `<kerja>/ctl/alive` bukan `run` atau mtime-nya > 900 detik; `down` menulis
   `stop`, bukan `docker stop`/`rm`), `--rm`, berkas buatan container dibuka `a+rwX` sebelum keluar. `serve` memegang satu
   slot `oe` `scripts/res-lock.sh` (`hold`) sampai `down`; kode 3 = slot tidak didapat (lapor ORCH).
+- **Antrean**: nama antrean RQ upstream ber-namespace bench (`<bench_id>:short`,
+  `frappe/utils/background_jobs.py: generate_qname`), jadi `smoke` menghitung registri `rq:finished:*:short`, bukan
+  `rq:finished:short`.
 - **Uji**: `scripts/oracle-sandbox.sh --self-test` (regex, port, container ganda dengan docker tiruan, bind `ss`,
-  detak kedaluwarsa dan `stop` dengan Redis sementara; tanpa image oracle dan tanpa slot).
+  detak kedaluwarsa dan `stop` dengan Redis sementara, hitungan registri `smoke`, `bind127.js` dengan node host; tanpa
+  image oracle dan tanpa slot).
 
 ## Target OE dan pagar oracle hidup di runner (M5, tahap S3)
 

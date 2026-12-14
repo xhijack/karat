@@ -95,7 +95,11 @@ scripts/oracle-sandbox.sh down --drop
 
 ## 4. Permintaan ke tahap lain dan ke gerbang
 
-- **S3 (`scripts/ci.sh`, gel. 1)**:
+- **S3 (`scripts/ci.sh`, gel. 1)**. Status (diperiksa lanjutan ke-2 S2, 14 Des 08.05): butir 1-5 sudah diterapkan S3
+  di `339b258` (`finalize_oracle` memanggil `oracle_dirty_clear` hanya bila `rc` 0 dan menjalankan `reset-db
+  --verify-only`; `KARAT_RESTORE_LOG` + `restore_history`; runner `compare_report` -> `myisam_report_lines` ->
+  `difftest:myisam`; `info_drift` di `counters --compare` dan penjaga run; diuji `scripts/ci-parallel-test.sh` 8h/8i).
+  Butir 6 menunggu keputusan ORCH/G1.
   1. `finalize_oracle`: sesudah semua langkah akhir lulus, panggil `oracle_dirty_clear` sebelum `oracle_window_end`
      (M5-D5 k). Tanpa itu setiap `ci.sh full` meninggalkan `<kunci>.dirty`, dan semua pemakai kunci bersama
      (`difftest.sh`, Playwright `TARGET=oracle`, `karat-difftest`) ditolak "oracle kotor" sampai jendela berikutnya.
@@ -122,7 +126,17 @@ scripts/oracle-sandbox.sh down --drop
   '{"method":"frappe.ping"}'` dan satu handshake socket.io polling) bila S2 tidak sempat (slot OE ditolak);
   (b) sesudah fixture v5: `reset-db --pristine <pristine v5> --write-manifest fixtures/pristine-v5.sums --label
   snapshot:<sha256 snapshot v5>` dan commit; manifest v4 tetap untuk snapshot v4; (c) `DIFFTEST_MYISAM=gate` baru
-  sesudah aturan Error Log S9 (G2).
+  sesudah aturan Error Log S9 (G2); (d) sebelum memercayai `schema-noop` (H-C4) di `roundtrip.sh`, jalankan dulu garis
+  dasar pada salinan pristine: `ROUNDTRIP_SCHEMA_BASE=pristine DIFFTEST_PRISTINE_DB=<pristine> scripts/roundtrip.sh
+  <pristine> --copy` (di bawah `res-lock.sh run oe`). `schema-noop` harus kosong untuk DB yang dibangun Frappe sendiri.
+  Bila tidak kosong, berarti `MariaDBTable.alter` upstream tidak idempoten untuk DocType itu
+  (`frappe/database/mariadb/schema.py: alter`, mis. `MODIFY` berulang karena representasi default). Pemeriksaan H-C4
+  lalu perlu dibandingkan relatif terhadap garis dasar itu, dan itu keputusan ORCH/G1. Jangan melonggarkannya diam-diam;
+  (e) `oracle-sandbox.sh smoke` sebelum `8ae9520` selalu gagal (registri `rq:finished:short`, padahal antrean upstream
+  `<bench_id>:short`), jadi pakai skrip HEAD. Backend oracle hidup juga menjalankan daemon `flow serve --uds …`
+  (`frappe/flow/daemon/lifecycle.py`, dinyalakan dari hook `after_install`/`after_migrate`). Itu tidak dibuat ulang
+  oleh `serve` OE (hanya gunicorn, flag sama dengan `start.sh` image). Tidak ada skenario M5 yang diketahui
+  membutuhkannya. Bila skenario Flow muncul, bandingkan dulu.
 
 ## 5. Ukuran dibanding plan bagian 8
 
@@ -176,3 +190,14 @@ Tidak ada (harness).
   ditolak pengklasifikasi izin; pagar itu sudah dibuktikan `tests/fsrestore_lock.rs::pagar_oracle_hidup_tanpa_token`
   dengan `docker` tiruan, tanpa menyentuh oracle.
 - `cargo deny check`: advisories, bans, licenses, sources ok (tanpa dependency baru).
+- **Lanjutan ke-2 (14 Des 08.03-)**: tree bersih saat mulai, tanpa proses/container/slot S2 tersisa. `make check` di
+  HEAD `fd45785` hijau (1.558 lulus, 0 gagal, 2 diabaikan; fmt S7 dan uji S6/S8 sudah diperbaiki pemiliknya). Slot OE
+  tetap tidak tersedia: `res-lock.sh mem` 08.03-08.14 swap terpakai 8.159-8.181 MiB (ambang < 6.144), `MemAvailable`
+  8,0-8,8 GiB. Swap dipegang layanan berumur panjang (dua `mariadbd` ±1,4 dan ±1,1 GiB, beberapa proses `node` ±1
+  GiB, `gunicorn`, sesi desktop), bukan proses Karat. Swap tidak akan turun sendiri ke bawah ambang tanpa
+  `swapoff -a && swapon -a` (sudo, tindakan user) atau penghentian layanan. Ambang tidak dilonggarkan. Sebagai ganti,
+  jalur OE ditelaah statis (baris Progres terakhir; satu cacat `smoke` diperbaiki di `8ae9520`). Container sekali pakai
+  dari image oracle hanya dipakai untuk `cat /usr/local/bin/start.sh` (`--rm`, tanpa DB/Redis/server). Satu
+  percobaan `node --version` di image berhenti karena batas waktu klien 30 detik, tanpa container tersisa
+  (`docker ps -a --filter ancestor=…` kosong). Versi node image tidak diketahui. Pembungkus `bind127.js` diuji dengan
+  node host v22.
