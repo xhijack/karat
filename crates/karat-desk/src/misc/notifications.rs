@@ -8,7 +8,8 @@
 //! - Nama bukan str pada DocType ber-`name` teks (DEV-46, review pembuka R0A-3): dokumen dianggap tidak ada tanpa
 //!   query ([`karat_doc::naming::name_comparable`]), bukan dokumen pertama yang cocok secara numerik.
 //! - `@frappe.read_only()` tanpa replika: no-op. `frappe.db.execution_timeout(1)`: `max_statement_time` sesi 1 detik
-//!   selama hitungan lalu dipulihkan; timeout satu hitungan -> `"?"`.
+//!   selama hitungan lalu dipulihkan; timeout satu hitungan -> `"?"`, timeout pernyataan di luar hitungan (muat
+//!   dokumen, izin, meta) -> `{"count": []}` ([`is_statement_timeout`]).
 
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Value};
 use karat_db::query::{ExecuteArgs, QueryError, QueryOutput};
@@ -51,8 +52,29 @@ fn get_open_count<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResul
             &[previous],
         )
         .await?;
-        Ok(Some(res?))
+        timeout_as_empty_count(res).map(Some)
     })
+}
+
+/// `except Exception as e: if frappe.db.is_statement_timeout(e): return {"count": []}; raise`
+/// (`desk/notifications.py:get_open_count`): timeout pernyataan di mana pun di dalam `_get_linked_document_counts`
+/// (muat dokumen, izin, meta, hitungan internal) menjadi `{"count": []}`; galat lain diteruskan.
+fn timeout_as_empty_count(res: FrappeResult<Json>) -> FrappeResult<Json> {
+    match res {
+        Err(e) if is_statement_timeout(&e) => {
+            tracing::warn!(error = %e.message, "get_open_count: timeout pernyataan, count kosong");
+            Ok(json!({"count": []}))
+        }
+        other => other,
+    }
+}
+
+/// `frappe.db.is_statement_timeout(e)` (`database/mariadb/database.py:is_statement_timeout`, `e.args[0] == 1969`)
+/// atas galat yang sudah menjadi [`FrappeError`]: error server MariaDB 1969 (`ER_STATEMENT_TIMEOUT`) dipetakan
+/// [`FrappeError::from_db_error`]/[`FrappeError::mysqldb`] ke `OperationalError` berpesan `(1969, '...')` (seperti
+/// `str(MySQLdb.OperationalError)`), sedangkan exception Frappe dengan teks yang sama (`args[0]` str) bukan timeout.
+fn is_statement_timeout(e: &FrappeError) -> bool {
+    e.exc == ExcType::OperationalError && e.message.starts_with("(1969, ")
 }
 
 /// `frappe.db.get_execution_timeout()`: `select @@session.max_statement_time`.
@@ -471,7 +493,7 @@ async fn external_links_in_child_tables(
         kwargs.insert("pluck".into(), json!("name"));
         let out = match crate::client::frappe_get_list(ctx, doctype, kwargs).await {
             Ok(out) => out,
-            Err(e) if e.message.contains("(1969,") => {
+            Err(e) if is_statement_timeout(&e) => {
                 return Ok(
                     json!({"doctype": doctype, "fieldname": fieldname, "count": "?", "open_count": 0}),
                 );
@@ -572,6 +594,102 @@ mod tests {
         );
         assert_eq!(external_link_fieldnames("Note", &l), vec![json!("user")]);
         assert_eq!(external_link_fieldname("ToDo", &l), json!("allocated_to"));
+    }
+
+    /// `frappe.db.is_statement_timeout(e)` (`e.args[0] == 1969`): hanya error server 1969; error MariaDB lain dan
+    /// exception Frappe berteks sama bukan timeout. Timeout menjadi `{"count": []}`, galat lain diteruskan.
+    #[test]
+    fn timeout_pernyataan_menjadi_count_kosong() {
+        let timeout = FrappeError::mysqldb(
+            1969,
+            "Query execution was interrupted (max_statement_time exceeded)",
+        );
+        assert!(is_statement_timeout(&timeout));
+        assert_eq!(
+            timeout_as_empty_count(Err(timeout)).ok(),
+            Some(json!({"count": []}))
+        );
+        let lock_wait = FrappeError::mysqldb(
+            1205,
+            "Lock wait timeout exceeded; try restarting transaction",
+        );
+        assert!(!is_statement_timeout(&lock_wait));
+        assert!(!is_statement_timeout(&FrappeError::new(
+            ExcType::ValidationError,
+            "(1969, 'x')"
+        )));
+        let not_found = FrappeError::new(ExcType::DoesNotExistError, "ToDo x not found");
+        assert_eq!(
+            timeout_as_empty_count(Err(not_found)).err().map(|e| e.exc),
+            Some(ExcType::DoesNotExistError)
+        );
+        assert_eq!(
+            timeout_as_empty_count(Ok(json!({"count": {}}))).ok(),
+            Some(json!({"count": {}}))
+        );
+    }
+
+    /// Timeout pernyataan nyata di luar hitungan: muat dokumen menunggu metadata lock (`LOCK TABLES ... WRITE` di
+    /// koneksi lain) lalu diputus `max_statement_time` 1 detik dengan 1969 menjadi `{"count": []}` seperti upstream
+    /// (`desk/notifications.py:get_open_count`), dan `max_statement_time` sesi dipulihkan. Sesudah kunci lepas,
+    /// request yang sama `DoesNotExistError`. `tabKT V4 Misc` (fixture v4, tidak dipakai uji lain karat-desk)
+    /// dikunci ±1 detik oleh koneksi yang dilepas dari pool, sehingga kunci ikut lepas saat koneksi ditutup (juga
+    /// saat panik). Kunci diambil sebelum transaksi uji membaca tabel itu (MDL bersama transaksi terbuka membuat
+    /// `LOCK TABLES` menunggu); `lock_wait_timeout` 10 detik supaya uji gagal, bukan macet, bila tabel dipegang.
+    ///
+    /// ```text
+    /// KARAT_TEST_SITES=$PWD/var/sites-<db> cargo test -p karat-desk --lib misc::notifications
+    /// ```
+    #[tokio::test]
+    async fn timeout_muat_dokumen_menjadi_count_kosong_db() {
+        #![allow(clippy::unwrap_used)]
+        let Ok(sites) = std::env::var("KARAT_TEST_SITES") else {
+            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            return;
+        };
+        let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
+        let site = sites.get("karat.localhost").await.unwrap();
+        let ss = karat_db::singles::get_detached(&site, "System Settings")
+            .await
+            .unwrap();
+        let mut lock = karat_db::detached::pool(&site)
+            .acquire()
+            .await
+            .unwrap()
+            .detach();
+        let mut ctx = Ctx::new(
+            site,
+            karat_core::RequestHead::for_test(
+                "GET",
+                "/api/method/frappe.desk.notifications.get_open_count",
+                &[],
+            ),
+            std::sync::Arc::new(karat_core::SystemClock),
+            ss,
+        );
+        ctx.set_user("Administrator", Some("System User".into()));
+        let args = || {
+            let mut m = Map::new();
+            m.insert("doctype".into(), json!("KT V4 Misc"));
+            m.insert("name".into(), json!("s7-tidak-ada"));
+            Args(m)
+        };
+        let before = session_timeout(&mut ctx).await.unwrap();
+        karat_db::execute_conn(&mut lock, "SET SESSION lock_wait_timeout = 10", &[])
+            .await
+            .unwrap();
+        karat_db::execute_conn(&mut lock, "LOCK TABLES `tabKT V4 Misc` WRITE", &[])
+            .await
+            .unwrap();
+        let locked = get_open_count(&mut ctx, args()).await;
+        karat_db::execute_conn(&mut lock, "UNLOCK TABLES", &[])
+            .await
+            .unwrap();
+        drop(lock);
+        assert_eq!(locked.unwrap(), Some(json!({"count": []})));
+        assert_eq!(session_timeout(&mut ctx).await.unwrap(), before);
+        let free = get_open_count(&mut ctx, args()).await.err().map(|e| e.exc);
+        assert_eq!(free, Some(ExcType::DoesNotExistError));
     }
 
     /// `unique` (`dict.fromkeys`) dan iterasi hasil `json.loads(items)` seperti Python.

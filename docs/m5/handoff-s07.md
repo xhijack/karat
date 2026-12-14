@@ -18,6 +18,7 @@ Permission Log umum, cache dan invalidasi, uji dua `AppState`, dan `frappe.desk.
 | `dispatch.rs:after_hooks` tidak memeriksa konfigurasi untuk `onload` (keempat runner upstream no-op untuk `onload`; tanpa ini getdoc DocType `Plain` ber-Webhook/Server Script aktif akan D-4 sejak dispatch onload); handoff bagian 1-3, Registri, Upstream map, beda kecil, ukuran | selesai | `d03c7b1` (rustfmt `fd45785`) |
 | Bukti suite M2-M4 (oracle hidup `read/`+`www/` 278/287, Karat vs Karat `write/`+`desk/`+`auth/` 265/267, sisa bukan dari S7), `make check` (1.558/0/2), `cargo deny`, uji DB crate tersentuh; insiden oracle hidup dan pembersihan (bagian Lingkungan) | selesai | (commit ini) |
 | `frappe.desk.notifications.get_open_count` (`misc/notifications.rs`; DEV-46 `name_comparable` sebelum muat, U5 K11 ditiru, `execution_timeout(1)`), helper `karat_doc::doc_events::notification_filters_for` dan `karat_doc::controller::check_module_function`; skenario `read/misc/get_open_count` (oracle vs Karat lulus 10/10) | selesai | `0ec7594` |
+| Penutupan 14 Des (bagian di bawah): (1) sisi OE `write/timeline/getdoc_seen` lulus, `_seen` OE = Karat; (2) paritas timeout `get_open_count` `{"count": []}` di `notifications.rs` dengan uji unit dan uji DB | selesai | `69aa2f8`, (commit ini) |
 
 ## Penutupan 14 Des
 
@@ -30,8 +31,8 @@ WIB; kedua slot dipegang OE S8 dan S1, bukan kriteria memori); `serve` lalu ±1 
 
 | Butir penutupan | Status | Commit |
 | --- | --- | --- |
-| (1) Sisi oracle `write/timeline/getdoc_seen` (`reset`) di OE (image `karat-oracle:v16.63.1`, snapshot v4, biner tree `f186790` di scratch (kode sama dengan `b247207`), pristine `karat_m5s07_pristine` cocok `fixtures/pristine-v4.sums`). Self-check OE (`DIFFTEST_RESET=all`, `--only-exact`): **lulus 6/6** termasuk dbdiff, reset 2 kali 1,2 detik. OE vs Karat pribadi 19307: **lulus 6/6** termasuk dbdiff, 0 respons 5xx, 0 baris `Karat M1:` di log Karat. Perbandingan `_seen` sesudah run (OE vs Karat vs pristine): `kt4-todo-1` dan `kt4-todo-2` sama-sama `["Administrator"]` di OE dan Karat (pristine `NULL`), `modified`/`modified_by` tetap nilai seed (`update_modified=False`, `model/document.py:add_seen`), `tabView Log` 0 di kedua sisi (ToDo tanpa `track_views`). Oracle tidak berbeda dari skenario, jadi skenario tidak diubah. Run ulang dengan biner berisi butir (2) bersama `read/misc/get_open_count`: 2 lulus, 16 PASS 0 FAIL. Regresi skenario baca S7 lain terhadap OE: `read/user/getdoc_user_forbidden` 6/6 dan `read/perm/if_owner_shared` 3/3 lulus; `read/perm/website_shared` langkah 2 tetap FAIL 200/501 (`controller User.onload`, menunggu S17, tidak dilonggarkan) | selesai | (commit ini) |
-| (2) Paritas timeout `get_open_count` (`{"count": []}` untuk timeout pernyataan di luar hitungan) bila kecil dan seluruhnya di path S7; bila tidak, catatan untuk G1-fix (K-M5-8) | berjalan | |
+| (1) Sisi oracle `write/timeline/getdoc_seen` (`reset`) di OE (image `karat-oracle:v16.63.1`, snapshot v4, biner tree `f186790` di scratch (kode sama dengan `b247207`), pristine `karat_m5s07_pristine` cocok `fixtures/pristine-v4.sums`). Self-check OE (`DIFFTEST_RESET=all`, `--only-exact`): **lulus 6/6** termasuk dbdiff, reset 2 kali 1,2 detik. OE vs Karat pribadi 19307: **lulus 6/6** termasuk dbdiff, 0 respons 5xx, 0 baris `Karat M1:` di log Karat. Perbandingan `_seen` sesudah run (OE vs Karat vs pristine): `kt4-todo-1` dan `kt4-todo-2` sama-sama `["Administrator"]` di OE dan Karat (pristine `NULL`), `modified`/`modified_by` tetap nilai seed (`update_modified=False`, `model/document.py:add_seen`), `tabView Log` 0 di kedua sisi (ToDo tanpa `track_views`). Oracle tidak berbeda dari skenario, jadi skenario tidak diubah. Run ulang dengan biner berisi butir (2) bersama `read/misc/get_open_count`: 2 lulus, 16 PASS 0 FAIL. Regresi skenario baca S7 lain terhadap OE: `read/user/getdoc_user_forbidden` 6/6 dan `read/perm/if_owner_shared` 3/3 lulus; `read/perm/website_shared` langkah 2 tetap FAIL 200/501 (`controller User.onload`, menunggu S17, tidak dilonggarkan) | selesai | `69aa2f8` |
+| (2) Paritas timeout `get_open_count` (`desk/notifications.py:get_open_count`: `except Exception as e: if frappe.db.is_statement_timeout(e): return {"count": []}`), seluruhnya di `crates/karat-desk/src/misc/notifications.rs` (path S7). Kode 1969 ternyata tidak hilang: semua jalur DB ke `FrappeError` (`From<DbError>`, `From<MetaError>`, `From<QueryError>`, `FrappeError::from_db_error`/`mysqldb`) menghasilkan `OperationalError` berpesan `(1969, '...')`; yang kurang hanya penangkapnya di tingkat method. Kini `timeout_as_empty_count` + `is_statement_timeout(&FrappeError)` (`exc == OperationalError` dan pesan berawalan `(1969, `; exception Frappe berteks sama bukan timeout, seperti `e.args[0] == 1969`); `get_external_links_in_child_tables` memakai penggolong yang sama (dulu `message.contains("(1969,")`). Bukti oracle (OE, metadata lock `LOCK TABLES ... WRITE` atas `tabKT V4 Misc` di koneksi lain, `get_open_count` KT V4 Misc `s7-tidak-ada` token `user_limited`): OE 200 `{"message":{"count":[]}}` 1,01 detik; Karat sebelum 500 `MySQLdb.OperationalError: (1969, 'Query execution was interrupted (max_statement_time exceeded)')`; Karat sesudah 200 `{"message":{"count":[]}}` 1,03 detik; tanpa kunci keduanya 404 `DoesNotExistError`. Pembanding jalur hitungan yang sudah ada (kunci `tabToDo`, User `user_perm` `items=["ToDo"]`): OE dan Karat sama `count: "?"`, `open_count: 0`. Skenario difftest tidak mungkin (kunci tabel tidak bisa dibuat lewat HTTP), jadi bukti mesin = uji unit `timeout_pernyataan_menjadi_count_kosong` dan uji DB `timeout_muat_dokumen_menjadi_count_kosong_db` (kunci diambil koneksi lepas dari pool dengan `lock_wait_timeout` 10 detik sebelum transaksi uji membaca tabel; uji negatif: penggolong dimatikan -> uji DB gagal di `locked.unwrap()`). `read/misc/get_open_count` OE vs Karat tetap 10/10. Atom::Tuple `registry.rs` tetap G1-fix (K-M5-8) | selesai | (commit ini) |
 
 ## 1. Antarmuka nyata
 
@@ -97,7 +98,9 @@ DB pribadi `karat_m5s07` (`KARAT_DB=karat_m5s07 KARAT_SITES_DIR=var/sites-karat_
 - `KARAT_TEST_SITES=... cargo test -p karat-auth --lib clear_user_cache` (`clear_user_cache_diulang_dan_semua_user`).
 - `KARAT_TEST_SITES=... cargo test -p karat-http --test perm_two_appstate -- --nocapture` (latensi meta dicetak; 14 Des
   2026 ±07.50 WIB di host bersama: 42 ms, informatif).
-- `cargo test -p karat-desk --lib notifications`.
+- `KARAT_TEST_SITES=... cargo test -p karat-desk --lib misc::notifications` (termasuk uji DB
+  `timeout_muat_dokumen_menjadi_count_kosong_db`: `LOCK TABLES ... WRITE` atas `tabKT V4 Misc` ±1 detik lewat koneksi
+  lepas dari pool; tanpa `KARAT_TEST_SITES` dilewati).
 - Skenario: lihat bagian 3.
 
 ## 3. Skenario
@@ -174,9 +177,10 @@ Tidak ada pustaka pihak ketiga baru; semua logika port dari frappe (MIT, sudah t
   ("Error executing commit_after_response callback"), Karat hanya log tracing. Usulan: catat di DEV-29 (perluasan)
   oleh gerbang bila dianggap terlihat.
 - `get_open_count` di bawah `execution_timeout(1)`: timeout pernyataan pada hitungan (`get_doc_count`, `get_list`
-  child) menjadi `"?"` seperti upstream; timeout di luar hitungan (muat dokumen, izin, meta) di upstream menjadi
-  `{"count": []}`, di Karat 500 (kode MariaDB 1969 hilang saat galat DB dikonversi ke `FrappeError` di jalur itu). Hanya
-  terjadi bila query sederhana > 1 detik.
+  child) menjadi `"?"` seperti upstream; sejak penutupan 14 Des timeout di luar hitungan (muat dokumen, izin, meta) juga
+  `{"count": []}` seperti upstream (dulu 500; bagian "Penutupan 14 Des" butir 2). Penggolong memakai pesan
+  `(1969, ...)` `OperationalError` karena `FrappeError` tidak membawa errno bertipe; bila G1-fix menambah errno bertipe
+  di `karat-core` (K-M5-8 "kode MariaDB 1969 tidak hilang"), `notifications.rs:is_statement_timeout` cukup diganti.
 
 ## Ukuran dibanding plan bagian 8
 
