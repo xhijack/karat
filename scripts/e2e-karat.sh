@@ -167,9 +167,10 @@ rc=0
 # sesudah batas itu milik spec `@M5` mode laporan: dilaporkan, tetapi tidak menentukan putusan H9 gerbang.
 h9_mark="$(cd "$logdir" && pwd)/h9-m5-mark.txt"
 rm -f "$h9_mark"
+# Path absolut dihitung sebelum `cd e2e` (run-tagged.sh berjalan di e2e/).
+h9_logs="$(cd "$(dirname "$log_a")" && pwd)/$(basename "$log_a") $(cd "$(dirname "$log_b")" && pwd)/$(basename "$log_b")"
 (cd e2e && TARGET=karat KARAT_URL="http://karat.localhost:$port" KARAT_URL_B="http://karat.localhost:$port_b" \
-  KARAT_MILESTONE="$milestone" E2E_M4_REPORT="$report" E2E_H9_MARK="$h9_mark" \
-  E2E_H9_LOGS="$(cd "$(dirname "$log_a")" && pwd)/$(basename "$log_a") $(cd "$(dirname "$log_b")" && pwd)/$(basename "$log_b")" \
+  KARAT_MILESTONE="$milestone" E2E_M4_REPORT="$report" E2E_H9_MARK="$h9_mark" E2E_H9_LOGS="$h9_logs" \
   bash scripts/run-tagged.sh --project=reach --project=www --project=desk "$@") || rc=$?
 stop_both
 
@@ -179,10 +180,11 @@ h9_gate_a="$log_a"
 h9_gate_b="$log_b"
 h9_m5=()
 if [ -s "$h9_mark" ]; then
-  h9_cut() { awk -F'\t' -v f="$1" '$1 ~ ("/" f "$") { print $2; exit }' "$h9_mark"; }
-  na="$(h9_cut "$(basename "$log_a")")"
-  nb="$(h9_cut "$(basename "$log_b")")"
-  if [[ "$na" =~ ^[0-9]+$ ]] && [[ "$nb" =~ ^[0-9]+$ ]]; then
+  # Batas hanya dipakai bila path di berkas batas persis path absolut log run ini (bukan cocok akhiran).
+  h9_cut() { awk -F'\t' -v f="$1" '$1 == f { print $2; exit }' "$h9_mark"; }
+  na="$(h9_cut "${h9_logs%% *}")"
+  nb="$(h9_cut "${h9_logs#* }")"
+  if [[ "$na" =~ ^[0-9]+$ ]] && [[ "$nb" =~ ^[0-9]+$ ]] && [ "$na" -gt 0 ] && [ "$nb" -gt 0 ]; then
     h9_gate_a="$logdir/h9-gated-a.log"
     h9_gate_b="$logdir/h9-gated-b.log"
     head -c "$na" "$log_a" >"$h9_gate_a"
