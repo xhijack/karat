@@ -34,6 +34,27 @@ ke sini oleh S1.
 | K-M5-2 | **U9 dijawab user 14 Des 2026**: Karat open source berlisensi MIT dan repo GitHub tetap publik ([ADR 0007](../adr/0007-open-source-mit.md), commit `60c4855`; `LICENSE` dan `README.md` sudah ada). Push dilanjutkan ORCH di titik gerbang; agen tidak pernah push. Draf GHSA DEV-25/42/45/46 dilaporkan user segera. Karena repo publik, agen tidak boleh menulis rahasia nyata, data pribadi, alamat email, atau IP publik host ke repo; alat biaya `scripts/report/` tanpa nilai lokal tertanam. Menggantikan K-GATE2-15 ("tidak ada push berikutnya sampai user mengonfirmasi") dan kalimat serupa di kolom "Usulan" U9 | ORCH, semua tahap (isi repo), S26 |
 | K-M5-3 | **Keputusan Gate 2 yang dibawa ke M5** (`docs/m4/decisions.md` bagian "Keputusan Gate 2", `docs/m4/report.md` bagian 14): DEV-46 dikerjakan S1 di awal M5 (K-GATE2-10); anggaran `ci.sh full` 45 menit (revisi M4-D3, K-GATE2-12); K-G2-8 `active_sessions`/My Settings di-port di M5 (S18; K-GATE2-9); inventaris notice pihak ketiga ADR 0006 yang belum tercatat (gunicorn, nginx, MarkupSafe, PyPika, dan lainnya) menjadi butir S1 (K-GATE2-14) | S1, S3, S3b, S7, S17, S18, G1 |
 
+## Keputusan ORCH sesudah gelombang 1 (14 Des 2026)
+
+Diputuskan orchestrator sesudah gelombang 1 (workflow `wf_85420bf3-f50`) dan dicatat agen "ORCH pasca-gelombang 1"
+(workflow `wf_af18f0f5-f41`) di sini dan di "Riwayat revisi" [plan.md](plan.md). Temuan R0A-*/R0B-* dan A9 ada di
+[review-g0.md](review-g0.md) bagian 2 dan 3; rincian per tahap di `handoff-sNN.md`. Penerapan K-M5-4 dan K-M5-5:
+[handoff-keputusan.md](handoff-keputusan.md) bagian 8.
+
+| ID | Keputusan | Rujukan | Terdampak |
+| --- | --- | --- | --- |
+| K-M5-4 | **Kriteria memori `scripts/res-lock.sh` diganti.** Swap host terisi 7,5 dari 8 GiB oleh halaman dingin layanan lama (`mariadbd` oracle ±1,4 GiB, `mariadbd` sistem ±1,1 GiB, Postiz ±1 GiB, gunicorn produksi) dengan laju swap-in ±4 halaman/detik dan `MemAvailable` ±7,8 GiB; `swapoff` butuh root. "Swap terpakai < 6 GiB" bukan ukuran thrash dan menahan semua slot OE/Playwright sepanjang gelombang 1. Kriteria baru: `MemAvailable` ≥ 3 GiB **dan** laju swap-in (selisih `pswpin` `/proc/vmstat` dalam sampel 2 detik) ≤ 512 halaman/detik. Swap terpakai tetap dicetak di pesan, tidak menahan slot. Ambang tidak bisa diubah lewat env (env uji hanya untuk berkas sumber). Mengubah M5-D24 dan plan bagian 9 "Sumber daya host" | handoff-s01, s02, s03, s06, s08 (bagian "Lingkungan": slot OE ditolak, swap 7,9–8,2 GiB) | ORCH (`res-lock.sh`), semua tahap dan gerbang yang memakai OE atau Playwright |
+| K-M5-5 | **`scripts/check-m4-docs.sh` membaca registri pada stempel M4.** Sesudah `docs/m4/report.md` punya "## 14. Keputusan Gate 2", butir angka registri dan status `CLAUDE.md` dibaca pada commit stempel M4 `9f123c9` (`git show`), bukan working tree, supaya baris DEV/stub M5 tidak menggagalkan tahap `rust` `ci.sh`. Cek Gate 2 lain tetap atas working tree | `check-m4-docs.sh --final` di HEAD gelombang 1 (6 galat: DEV-46, S-AUTH-03, S-HTTP-13, S-DOC-10) | ORCH, semua run `ci.sh` M5 |
+| K-M5-6 | **R0A-2 fail-safe, DEV-45 diperluas.** Filter LIKE dan `order_by` atas field ber-mask tidak boleh memulihkan nilai. Semantik meniru perlakuan upstream terhadap field yang tidak boleh dibaca user (permlevel) bila jalur itu ada; bila tidak ada, `PermissionError`. Dikerjakan G1-fix (workflow berikut). Kandidat GHSA upstream (draf disiapkan ORCH di luar repo) | R0A-2 (A7, CONFIRMED) | G1-fix, ORCH (GHSA) |
+| K-M5-7 | **R0A-5 ditiru.** `docinfo_update` membawa isi Comment ke room dokumen tanpa cek ulang keanggotaan, seperti upstream (`frappe/core/doctype/comment/comment.py`). Dicatat sebagai perluasan risiko yang diterima K-GATE2-8 (latensi pencabutan sampai unsubscribe/reconnect), tanpa DEV. S14 meniru | R0A-5 (A8, CONFIRMED desain); K-GATE2-8 | S14, S19 |
+| K-M5-8 | **Pemilik temuan dan sisa gelombang 1.** R0B-1 `get_events` → S19. R0B-2 `get_notification_info` → S14 (hunk `crates/karat-desk/src/misc/notifications.rs`). R0B-3 Manage Dock/Edit Sidebar → S24, didaftarkan sebagai D-4 berjangkar K-b di bawah S-HTTP-02 (jangkar generik cukup). `savedocs` `crates/karat-desk/src/form/save.rs` pindah ke `run_onload_dispatch` → S17 (hunk). `Atom::Tuple` di `crates/karat-http/src/registry.rs` dan paritas timeout `get_open_count` (`{"count": []}`, kode MariaDB 1969 tidak hilang saat galat dikonversi) → G1-fix. Pagar oracle hidup untuk `write/`, `desk/`, `auth/` tanpa token jendela, normalisasi `Retry-After` bertoleransi (M5-D18 h), dan rumus seed penjaga counter `e2e/tests/global-setup.ts` (M5-D21) → S3 di penutupan gelombang 1 | R0B-1, R0B-2, R0B-3 (B10, B13); handoff-s02, s03, s06, s07, s08 | S3, S14, S17, S19, S24, G1-fix |
+| K-M5-9 | **Aturan A9** (plan bagian 9 "Uji DB dan kunci cache bersama"): uji DB yang menulis atau menghapus kunci cache bersama (`roles`, `user_permissions`, `defaults`, `masked_fields`, `bootinfo`, meta) memakai prefix acak per uji atau berjalan serial, dan tidak mengisi Redis dari transaksi yang belum commit | A9 review pembuka (review-g0.md bagian 2) | semua tahap yang menulis uji DB |
+| K-M5-10 | **Kontrak `karat_zxcvbn::zxcvbn`** mengembalikan `Result<Strength, ZxcvbnError>`: upstream melempar `IndexError` untuk password kosong dan `ValueError` untuk digit diikuti newline. G1 memperbarui [interfaces.md](interfaces.md) | handoff-s06 | G1, S6, S18 |
+| K-M5-11 | **Tafsir M5-D5 h (S4)**: login pertama user v5 boleh menulis jejak yang sama dengan `user_limited` v1 (sesi, Activity Log, kolom `last_login`/`last_active`/`last_ip` `tabUser`), tidak lebih | handoff-s04 bagian 4 butir 10 | G1, S4 |
+| K-M5-12 | **Baris `owners.tsv` tambahan** lewat `-s ORCH` di tengah gelombang 1 (S3, S5, S6, S7, S8) dikonfirmasi; tabel diregenerasi untuk gelombang 2 sesudah G1 | commit `-s ORCH` "atas permintaan S<n>" | ORCH, G1 |
+| K-M5-13 | **Teks registri dari handoff diterapkan G1**: DEV-29 (S5 antrean Inline; S7 `commit_after_response`), DEV-46 `get_open_count` (S7, R0A-3), guard S-MISC-01/S-DOC-10/S-DOC-18 (S4), dan daftar S-HTTP-02/S-DOC-08/12/16 (S6, S7, S8) | handoff-s04, s05, s06, s07, s08; R0A-3 | G1 |
+| K-M5-14 | **Insiden oracle hidup S7** (14 Des ±08.01–08.12 WIB, skenario `auth/` dan `desk/` terhadap oracle hidup) dibersihkan oleh pemulihan G1; pencegahannya pagar K-M5-8 di S3 | handoff-s07 bagian "Lingkungan" | G1, S3 |
+
 ## Keputusan Gate 2 yang berlaku di M5
 
 Ringkasan akibat kerja K-GATE2-1..16 (`docs/m4/decisions.md` bagian "Keputusan Gate 2"; catatan resmi
@@ -233,3 +254,9 @@ Diisi S1 selama tahap; rincian dan hash commit di [handoff-s01.md](handoff-s01.m
 ## Perubahan keputusan
 
 Diisi orchestrator bila user mengubah butir bagian 1 atau orchestrator mengubah M5-D*, beserta tahap yang terdampak.
+
+- **14 Des 2026, K-M5-4** (ORCH sesudah gelombang 1): M5-D24 dan plan bagian 9 "Sumber daya host": kriteria memori
+  `scripts/res-lock.sh` menjadi `MemAvailable` ≥ 3 GiB dan laju swap-in ≤ 512 halaman/detik; swap terpakai hanya
+  dicetak. Terdampak: semua tahap dan gerbang yang memakai slot OE atau Playwright.
+- **14 Des 2026, K-M5-9** (ORCH sesudah gelombang 1): aturan A9 masuk plan bagian 9 "Uji DB dan kunci cache bersama".
+  Terdampak: semua tahap yang menulis uji DB.

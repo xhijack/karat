@@ -190,3 +190,6 @@ gelombang 1 dan G1. Keputusan yang diterapkan: `decisions.md` bagian "Keputusan 
   `CLAUDE.md` HEAD masih "menunggu keputusan Gate 2", dan registri working tree sebelum bagian 14 tetap ditolak);
   `--final` LULUS (sebelumnya 6 galat: baris 67 vs 66, diam 6 vs 5, dev 43 vs 44, devmax 45 vs 46, `CLAUDE.md`
   tanpa `DEV-1..46` dan `66 baris`). Baris tabel Perintah `CLAUDE.md` menyebut K-M5-5.
+- [x] **3. `decisions.md`** (commit yang sama dengan butir ini): bagian baru "Keputusan ORCH sesudah gelombang 1 (14
+  Des 2026)" memuat K-M5-4..K-M5-14 (tabel ID, keputusan, rujukan R0A-2/R0A-5/R0B-1..3/A9 dan handoff, terdampak),
+  ditambah dua entri "Perubahan keputusan" (K-M5-4 atas M5-D24, K-M5-9 atas plan bagian 9).
