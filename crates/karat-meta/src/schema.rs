@@ -503,6 +503,67 @@ mod tests {
             .collect()
     }
 
+    /// Custom Field setiap fieldtype `type_map` di KT Customize (Link ke KT UUID, Int length 15, Currency precision 2,
+    /// Check default 1, Data unique, Select ber-`search_index`) ditambah satu Section Break.
+    async fn insert_all_fieldtypes(ctx: &mut Ctx, fieldtypes: &[&str]) {
+        for (i, ft) in fieldtypes.iter().enumerate() {
+            let fieldname = format!("{PREFIX}{}", ft.to_lowercase().replace(' ', "_"));
+            let mut f = vec![
+                ("fieldname", Value::from(fieldname.as_str())),
+                ("label", Value::from(*ft)),
+                ("fieldtype", Value::from(*ft)),
+            ];
+            match *ft {
+                "Link" => f.push(("options", Value::from("KT UUID"))),
+                "Int" => f.push(("length", Value::Int(15))),
+                "Currency" => f.push(("precision", Value::from("2"))),
+                "Check" => f.push(("default", Value::from("1"))),
+                "Data" => f.push(("unique", Value::Int(1))),
+                "Select" => f.push(("search_index", Value::Int(1))),
+                _ => {}
+            }
+            insert_custom_field(ctx, i64::try_from(i).unwrap() + 100, &f).await;
+        }
+        insert_custom_field(
+            ctx,
+            200,
+            &[
+                (
+                    "fieldname",
+                    Value::from(format!("{PREFIX}section").as_str()),
+                ),
+                ("label", Value::from("Section")),
+                ("fieldtype", Value::from("Section Break")),
+            ],
+        )
+        .await;
+    }
+
+    /// Bukan uji otomatis: menyisakan Custom Field dan kolom hasil `updatedb` Karat di DB pribadi supaya
+    /// `scripts/roundtrip.sh <db> --copy` menjalankan schema-noop (H-C4) atas skema buatan Karat (syarat selesai S12).
+    /// Dibersihkan uji `updatedb_kt_customize_db` (pembersihan di awal) atau dijalankan ulang.
+    ///
+    /// ```text
+    /// KARAT_TEST_SITES=$PWD/var/sites-karat_m5s12 cargo test -p karat-meta --lib schema::tests::sisakan -- --ignored
+    /// ```
+    #[tokio::test]
+    #[ignore = "manual: menyisakan skema untuk schema-noop roundtrip"]
+    async fn sisakan_skema_untuk_schema_noop() {
+        let _serial = SERIAL.lock().await;
+        let Some(mut ctx) = db_ctx().await else {
+            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            return;
+        };
+        cleanup(&mut ctx).await;
+        let fieldtypes: Vec<&str> = karat_db::schema::type_map::TYPE_MAP
+            .iter()
+            .map(|(ft, _)| *ft)
+            .collect();
+        insert_all_fieldtypes(&mut ctx, &fieldtypes).await;
+        updatedb(&mut ctx, DT).await.unwrap();
+        updatedb(&mut ctx, DT).await.unwrap();
+    }
+
     /// `updatedb` (FR-DB-8): kolom setiap fieldtype bernilai dari Custom Field ditambah lewat `ALTER TABLE` yang
     /// masing-masing didahului commit (tulisan sebelumnya tidak ikut rollback), commit di akhir, panggilan kedua
     /// tanpa DDL; Int unique pada tabel berisi gagal 1062 (`ValidationError`) dan Custom Field-nya tetap ter-commit
@@ -520,37 +581,7 @@ mod tests {
             .map(|(ft, _)| *ft)
             .collect();
         ctx.db.start_recording();
-        for (i, ft) in fieldtypes.iter().enumerate() {
-            let fieldname = format!("{PREFIX}{}", ft.to_lowercase().replace(' ', "_"));
-            let mut f = vec![
-                ("fieldname", Value::from(fieldname.as_str())),
-                ("label", Value::from(*ft)),
-                ("fieldtype", Value::from(*ft)),
-            ];
-            match *ft {
-                "Link" => f.push(("options", Value::from("KT UUID"))),
-                "Int" => f.push(("length", Value::Int(15))),
-                "Currency" => f.push(("precision", Value::from("2"))),
-                "Check" => f.push(("default", Value::from("1"))),
-                "Data" => f.push(("unique", Value::Int(1))),
-                "Select" => f.push(("search_index", Value::Int(1))),
-                _ => {}
-            }
-            insert_custom_field(&mut ctx, i64::try_from(i).unwrap() + 100, &f).await;
-        }
-        insert_custom_field(
-            &mut ctx,
-            200,
-            &[
-                (
-                    "fieldname",
-                    Value::from(format!("{PREFIX}section").as_str()),
-                ),
-                ("label", Value::from("Section")),
-                ("fieldtype", Value::from("Section Break")),
-            ],
-        )
-        .await;
+        insert_all_fieldtypes(&mut ctx, &fieldtypes).await;
         let res = updatedb(&mut ctx, DT).await;
         let events = ctx.db.stop_recording();
         // Rollback sesudah updatedb tidak membatalkan Custom Field yang sudah ter-commit oleh sql_ddl.
