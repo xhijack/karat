@@ -335,3 +335,11 @@ Catatan reviewer yang dirutekan:
 
 Perbaikan S1 dari review ini: R0A-1 (`7d23230`). Tidak ada temuan CONFIRMED kecil lain di path S1. Penutupan S1
 (14 Des) tidak mengubah kode: R0A-3 sudah diperbaiki S7, dan R0A-4 menunggu port `assign_to` S14.
+
+**B14 checked oleh G1 (14 Des 2026)** lewat spec S6 `e2e/tests/desk-password.spec.ts` (form KT Types `kt-types-seed-1`,
+field Password, tanpa menyimpan) di `ci.sh full` jendela G1: TARGET=oracle **lulus** (e2e-oracle, run berpemulihan):
+`test_password_strength` 200, indikator "Weak" (skor 0) untuk `admin` dan "Excellent" + `progress-bar-success` (skor 4)
+untuk frasa panjang, tanpa error konsol. TARGET=karat (mode laporan @M5): indikator dan skor sama dengan oracle
+(langkah 66-72 lulus), tetapi satu error konsol dari `frappe.geo.country_info.get_country_timezone_info` yang masih D-4
+di Karat (dipanggil form KT Types), jadi spec gagal di langkah terakhir. Temuan baru (minor, bukan dari port S6):
+method itu belum di-port; pemilik ditetapkan ORCH (`docs/m5/handoff-wave1.md` bagian 8 butir 7).

@@ -50,8 +50,8 @@ penanda `/tmp/karat-oracle.lock.dirty` memulai dari langkah pemulihan (handoff-s
 | Tambahan [GERBANG] | 10.45 | 10.50 | Harness `DIFFTEST_RESTORE=all … --self-check --only write/harness/ --repeat 2`: 20/20, 86 PASS, 0 FAIL (termasuk `ddl_*` terhadap oracle hidup). Meta oracle sesudah reset skema: 12 kali `getdoctype KT V4 Misc` tanpa `custom_e2e_ddl`/`company_name_index`, meta v2 hanya field dasar. Self-check 15 skenario gelombang 1 (M5 + DEV-46): 15/15, 153 PASS. Oracle vs Karat G1: bagian 3 |
 | 18a `ci.sh full` M4 run 1 | 10.53 | 10.59 | `20261214T035312Z` GAGAL di `rust` (uji DB `misc::session_defaults` membaca `karat_citest` v5 dengan harapan v4); dihentikan G1 (TERM) di tengah `difftest` sesudah `e2e-oracle` ok dan `audit` ok, untuk memperbaiki semua uji DB v5 sekaligus. Jendela tetap dipegang G1 (`ci.sh` tidak membuka jendela sendiri) |
 | 18b Perbaikan data uji v5 | 10.59 | 11.09 | Uji DB penuh terhadap `karat_m5g1` menemukan 11 gagal karena rekaman/harapan v4: perekam `boot-nav-record.sh`, `boot-nav-variants-record.sh` (berubah), `boot-custom_icon-record.sh` (tetap), `gen_perm_oracle.py`, `gen_perm_write_oracle.py`, `gen_dbutil_oracle.py` dijalankan ulang di oracle v5 (nol tulis/rollback); harapan `boot_db` (KT Queued Submit), `misc_db` dan `misc::session_defaults` (Session Default v5) diperbarui; `nav::widgets` dan `custom_icons_dari_db` hanya gagal karena DB uji tercemar run serentak (lulus di DB yang dipulihkan). Satu-satunya gagal tersisa: `dbdiff_db.rs:reset_schema_aware_rebuild_and_mutation` gagal bila token jendela terekspor (uji pagar oracle hidup); `ci.sh` tahap rust kini `env -u KARAT_ORACLE_WINDOW cargo test --workspace` (bagian 4) |
-| 18c `ci.sh full` M4 run 2 | 11.09 | 11.17 | `20261214T040911Z`: `oracle` ok 9 dtk, `rust` ok 174 dtk (1.567 lulus, 0 gagal, 2 diabaikan), `e2e-oracle` ok (17 passed, termasuk `desk-password.spec.ts` @M5), `audit` ok; `e2e-karat` bergerbang 16 passed tetapi H9 GAGAL oleh satu baris `Karat M1: method frappe.geo.country_info.get_country_timezone_info` dari spec @M5 mode laporan `desk-password.spec.ts` (form KT Types). Dihentikan G1 (TERM) di tengah self-check `difftest` (94 skenario) |
-| 18d Perbaikan H9 | 11.17 | 11.22 | H9 gerbang < M5 hanya memindai bagian log sebelum run laporan `@M5` (M5-D3): `e2e/scripts/run-tagged.sh` menulis batas ukuran log (`E2E_H9_MARK`/`E2E_H9_LOGS`), `scripts/e2e-karat.sh` memutus H9 atas bagian sebelum batas dan mencetak bagian sesudahnya sebagai `H9 (laporan @M5, M5-D3)` (baris `h9_m5_issues` di ringkasan). Diuji dengan log tiruan (baris sebelum batas = isu gerbang, sesudah = laporan); `ci-e2e-report-test.sh` 105/0 |
+| 18c `ci.sh full` M4 run 2 | 11.09 | 11.15 | `20261214T040911Z`: `oracle` ok 9 dtk, `rust` ok 174 dtk (1.567 lulus, 0 gagal, 2 diabaikan), `e2e-oracle` ok (17 passed, termasuk `desk-password.spec.ts` @M5), `audit` ok; `e2e-karat` bergerbang 16 passed tetapi H9 GAGAL oleh satu baris `Karat M1: method frappe.geo.country_info.get_country_timezone_info` dari spec @M5 mode laporan `desk-password.spec.ts` (form KT Types). Dihentikan G1 (TERM) di tengah self-check `difftest` (94 skenario) |
+| 18d Perbaikan H9 | 11.15 | 11.16 | H9 gerbang < M5 hanya memindai bagian log sebelum run laporan `@M5` (M5-D3): `e2e/scripts/run-tagged.sh` menulis batas ukuran log (`E2E_H9_MARK`/`E2E_H9_LOGS`), `scripts/e2e-karat.sh` memutus H9 atas bagian sebelum batas dan mencetak bagian sesudahnya sebagai `H9 (laporan @M5, M5-D3)` (baris `h9_m5_issues` di ringkasan). Diuji dengan log tiruan (baris sebelum batas = isu gerbang, sesudah = laporan); `ci-e2e-report-test.sh` 105/0 |
 
 ## 1. Pemeriksaan awal (langkah 0)
 
@@ -110,7 +110,7 @@ Website: `www/` 22/22 bergerbang lulus (langkah 17). Meta oracle sesudah reset s
    `ci.sh full` (yang selalu berjalan di jendela) gagal di uji pagar `dbdiff_db.rs`, karena uji mewarisi token jendela.
    Belum pernah terlihat karena `ci.sh full` belum dijalankan sejak pagar S2 masuk.
 5. Registri multi-tahap, notice, upstream-map (`9173af7`) dan `interfaces.md` (`d47e71b`).
-6. H9 `scripts/e2e-karat.sh` + `e2e/scripts/run-tagged.sh` (langkah 18d, commit ini): baris `Karat M1:` dari spec `@M5`
+6. H9 `scripts/e2e-karat.sh` + `e2e/scripts/run-tagged.sh` (langkah 18d, `45fb3c6`): baris `Karat M1:` dari spec `@M5`
    mode laporan tidak lagi menggagalkan H9 gerbang < M5. Tanpa ini setiap spec `@M5` yang menyentuh D-4 di Karat
    (pasti terjadi sepanjang M5) menggagalkan `e2e-karat` gerbang M4, bertentangan dengan M5-D3 ("mode laporan").
 
@@ -211,3 +211,17 @@ ditambah ±0,5-0,8 H jendela/CI = **±10,5-10,8 H**, di atas 9 H: **ORCH membawa
   (isu 6), dan perhatikan masker IP di run subset (isu 5).
 - Pemilik tambahan dari ORCH (K-M5-8): R0B-1 `get_events` S19, R0B-2 `get_notification_info` S14, R0B-3 S24, savedocs ke
   `run_onload_dispatch` S17; S14 meniru `docinfo_update` (K-M5-7); aturan A9 (K-M5-9).
+
+## 10. Lingkungan dan pembersihan
+
+- Jendela `G1-fixture-v5` dibuka 10.27 (pid penahan 3197610, token di scratch G1); `.dirty` ditulis saat buka. Dua run
+  `ci.sh full` yang dihentikan G1 (`20261214T035312Z`, `20261214T040911Z`) tidak membuka jendela sendiri, jadi jendela
+  tidak terlepas; sesudah setiap penghentian tidak ada proses Karat/Playwright/port CI tersisa (diperiksa `ss`, `pgrep`).
+- Image: `karat-oracle:v16.63.1` kini label `4787cfecbdb580c0` (`sha256:0af22573ca67…`); `karat-oracle:v16.63.1-v4`
+  disimpan (bagian 8 butir 10); `oracle/build.sh` menjalankan `docker builder prune -af` di akhir.
+- Container sandbox sementara (`docker run --rm --network none`, image oracle) hanya untuk membaca lisensi `*.dist-info`;
+  tidak ada container `karat-m5-*` yang dibuat G1.
+- Redis oracle hanya disentuh `restore_oracle` (FLUSHALL redis-cache di jendela) dan `INFO commandstats` redis-queue
+  (baca). Perekam uji DB berjalan di backend oracle lewat stdin Python (nol tulis, rollback), di dalam jendela.
+- Sampler `Threads_connected` MariaDB 3320 per 10 dtk selama `ci.sh full` run 3 (scratch `m5-g1/threads.log`;
+  bagian 6). Gelombang 1 sendiri berjalan tanpa agen gerbang, jadi tidak ada sampler gelombang 1 (bagian 6).
