@@ -15,7 +15,7 @@ ada di `handoff-sNN.md`. Review adversarial G1 dan regenerasi `owners.tsv` dijal
 | Butir | Status | Commit |
 | --- | --- | --- |
 | (0) Tree bersih, tanpa agen tahap, tanpa `.dirty`, cek "Mulai dari tree bersih" | selesai (bagian 1) | `f80e59b` |
-| (1) `make check`, `cargo deny`, `commit-own-test`, `stub_registry`, `res-lock --self-test`, `test-cost.sh` | selesai; sidik kasus 9 `commit-own-test` diperbaiki | `f60e2b2` |
+| (1) `make check`, `cargo deny`, `commit-own-test`, `stub_registry`, `res-lock --self-test`, `test-cost.sh` | selesai; sidik kasus 9 `commit-own-test` diperbaiki. Diulang sekali di HEAD akhir `fe9d9eb` (sesudahnya hanya dokumen handoff): `make check` 1.569 lulus / 0 gagal / 2 diabaikan, `cargo deny check` ok (di `226dcdf`, tanpa perubahan Cargo sesudahnya), `commit-own-test` 267/0, `KARAT_STUB_GATE=M4 stub_registry` 13/0, `res-lock --self-test` 40/0, `test-cost.sh` 66/0, `karat-difftest --check` 552 skenario valid; self-test harness `--repeat 2` 20/20 (19e) | `f60e2b2` |
 | (2) Jendela `G1-fixture-v5`: fixture v5, rekaman, data uji v5, `ci.sh full` | selesai: langkah 1-17; run 4 gagal `difftest` (2 sebab, diperbaiki agen pengganti 19b-19c); jendela kedua `G1-fixture-v5-2` 18.14-19.01, `ci.sh full` run 5 LULUS, langkah akhir M5-D5 (a) lulus (bagian "Progres jendela") | `d6d54ba`, `78f5b41`, `80a13cb`, `d702512`, `aa209ea`, `05eb310` |
 | (3) Notice dan baris registri multi-tahap, "Upstream map" | selesai | `9173af7` |
 | (4) `interfaces.md` dicocokkan dengan HEAD | selesai (K-M5-10, bagian 9, bagian 11 tambahan) | `d47e71b` |
