@@ -12,6 +12,14 @@ import {
   type BrowserContext,
   type Page,
 } from "@playwright/test";
+import {
+  assertTargetKind,
+  dbQueryArgs,
+  dbQueryProblem,
+  effectivePort as targetEffectivePort,
+  isLiveOracleUrl,
+  targetUrl,
+} from "./target-kind.ts";
 
 export type User = { usr: string; pwd: string };
 
@@ -28,13 +36,11 @@ export const TARGET = process.env.TARGET ?? "oracle";
 
 /** URL dasar target, sama dengan `use.baseURL` di playwright.config.ts. */
 export function baseUrlFor(target: string = TARGET): string {
-  return target === "karat"
-    ? (process.env.KARAT_URL ?? "http://karat.localhost:8021")
-    : (process.env.ORACLE_URL ?? "http://oracle.localhost:8020");
+  return targetUrl(process.env, target);
 }
 
 function effectivePort(u: URL): string {
-  return u.port || (u.protocol === "https:" ? "443" : "80");
+  return targetEffectivePort(u);
 }
 
 /**
@@ -57,19 +63,15 @@ export function requireSecondProcess(): string {
   return b;
 }
 
-/** Port URL (`http:` tanpa port = 80). */
-function portOf(u: URL): string {
-  return effectivePort(u);
-}
-
 /**
- * Oracle hidup = `oracle.localhost:8020` (oracle/compose.yaml, CLAUDE.md "Port"). OE (`E2E_TARGET_KIND=oe`,
- * scripts/oracle-sandbox.sh, port 197NN) dan Karat (DB pribadi yang dipulihkan) bukan oracle hidup.
+ * Oracle hidup = port 8020 (oracle/compose.yaml, CLAUDE.md "Port"), dinilai dari URL lebih dulu (review G1 G1B-2,
+ * K-M5-20): `TARGET=karat` atau `E2E_TARGET_KIND=oe` dengan URL berport 8020 tetap oracle hidup. OE
+ * (`E2E_TARGET_KIND=oe`, scripts/oracle-sandbox.sh) wajib `ORACLE_URL` eksplisit berport 197NN-199NN; konfigurasi
+ * kind yang tidak sah melempar galat (e2e/tests/target-kind.ts). Karat (DB pribadi yang dipulihkan) bukan oracle hidup.
  */
 export function isLiveOracle(url: string = baseUrlFor()): boolean {
-  if (TARGET === "karat" || process.env.E2E_TARGET_KIND === "oe") return false;
-  const u = new URL(url);
-  return u.hostname === "oracle.localhost" && portOf(u) === "8020";
+  assertTargetKind(process.env);
+  return isLiveOracleUrl(url);
 }
 
 /**
@@ -188,16 +190,19 @@ export function allowSocketIo404(env: Record<string, string | undefined> = proce
 
 /**
  * Query baca saja ke DB Karat run ini (hanya `TARGET=karat`; DB `E2E_KARAT_DB` yang diekspor scripts/e2e-karat.sh,
- * MariaDB 127.0.0.1:3320). Baris dipisah TAB seperti `mariadb -N -B`. Pernyataan selain SELECT ditolak.
+ * MariaDB 127.0.0.1:3320). Baris dipisah TAB seperti `mariadb -N -B`. Review G1 G1B-4 (K-M5-20): satu SELECT saja
+ * (`;` di tengah, `INTO OUTFILE`, dan nama ber-kualifikasi DB lain ditolak, `dbQueryProblem`), klien `--no-defaults`
+ * (`~/.my.cnf` tidak menimpa `MYSQL_PWD`) dengan sesi `READ ONLY` (DML dan DDL ditolak server, ERROR 1792).
  */
 export function dbQuery(sql: string, env: Record<string, string | undefined> = process.env): string[][] {
   if (TARGET !== "karat") throw new Error("dbQuery hanya untuk TARGET=karat (DB oracle hidup tidak dibaca spec)");
   const db = env.E2E_KARAT_DB ?? "";
   if (!/^karat_[A-Za-z0-9_]+$/.test(db)) throw new Error(`dbQuery: E2E_KARAT_DB tidak valid: '${db}'`);
-  if (!/^\s*select\b/i.test(sql)) throw new Error("dbQuery: hanya SELECT");
+  const problem = dbQueryProblem(sql, db);
+  if (problem) throw new Error(`dbQuery: ${problem}`);
   const out = execFileSync(
     "mariadb",
-    ["-h", "127.0.0.1", "-P", env.ORACLE_DB_PORT ?? "3320", "-uroot", "-N", "-B", db, "-e", sql],
+    dbQueryArgs(db, sql, env),
     {
       encoding: "utf8",
       env: { ...process.env, MYSQL_PWD: env.ORACLE_DB_ROOT_PASSWORD ?? "karat-oracle" },

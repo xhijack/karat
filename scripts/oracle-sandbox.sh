@@ -15,7 +15,8 @@
 #              Site `oracle.localhost` (Host sama dengan oracle hidup). DB SANDBOX_DB dipakai ulang bila komentarnya
 #              `snapshot:<sha256 fixtures/snapshot.sql.gz>` (agen pengganti, M5-D7 c), selain itu diimpor dari snapshot;
 #              berkas site dari fixtures/files.tar. Memegang satu slot `oe` scripts/res-lock.sh sampai `down`.
-#              Mencetak baris `export …` untuk runner (DIFFTEST_ORACLE_KIND=oe, M5-D18 h butir 2).
+#              Mencetak baris `export …` untuk runner (DIFFTEST_ORACLE_KIND=oe, M5-D18 h butir 2) dan Playwright
+#              (`E2E_TARGET_KIND=oe`, `ORACLE_URL=http://oracle.localhost:<197NN>`; review G1 G1B-2, K-M5-20).
 #   worker     `bench worker --queue short,default,long` di container `<nama>-worker` terhadap Redis OE yang sama
 #              (sesudah `serve`).
 #   socketio   `node apps/frappe/socketio.js` di container `<nama>-socketio` pada 127.0.0.1:SANDBOX_SOCKETIO_PORT
@@ -50,7 +51,8 @@
 #   SANDBOX_SOCKETIO_PORT 199NN (mode socketio)
 #   SANDBOX_WORK         direktori kerja (bawaan target/oe/<tahap>; selalu di bawah /home, bukan disk root)
 #   SANDBOX_IMAGE        image oracle (bawaan oracle/image.sh)
-#   SANDBOX_HEARTBEAT_MAX detik penjaga detak (bawaan 900)
+#   SANDBOX_HEARTBEAT_MAX detik penjaga detak (bawaan 900; bilangan bulat 1-900, review G1 G1B-3)
+#   SANDBOX_HEARTBEAT_POLL detik jeda cek detak di container (bawaan 5; bilangan bulat 1-60)
 #   SANDBOX_KARAT_SITES  direktori sites Karat tahap untuk encryption_key (bawaan: var/sites-<SANDBOX_DB tanpa akhiran>)
 #   SANDBOX_GUNICORN_WORKERS / SANDBOX_GUNICORN_THREADS (bawaan 2/4, sama dengan oracle hidup start.sh)
 # Exit 0 berhasil, 1 gagal, 2 salah pakai atau prasyarat (port bentrok, container tahap masih hidup), 3 slot OE tidak
@@ -74,6 +76,15 @@ fail() {
   echo "oracle-sandbox: GAGAL: $*" >&2
   exit 1
 }
+
+# heartbeat_env_ok MAX POLL: penjaga detak kebal env (review G1 G1B-3, K-M5-20; pola K-M5-4 ambang tidak bisa
+# dilonggarkan lewat env). MAX bilangan bulat 1-900 (M5-D18: OE yatim mati <= 15 menit) dan POLL 1-60; nilai lebih
+# kecil tetap boleh untuk uji. Nilai disisipkan ke string sh container hanya sesudah lolos pola angka ini.
+heartbeat_env_ok() {
+  [[ "$1" =~ ^[1-9][0-9]{0,2}$ ]] && [ "$1" -le 900 ] && [[ "$2" =~ ^[1-9][0-9]?$ ]] && [ "$2" -le 60 ]
+}
+heartbeat_env_ok "$HB_MAX" "$HB_POLL" ||
+  die "SANDBOX_HEARTBEAT_MAX ('$HB_MAX') harus bilangan bulat 1-900 dan SANDBOX_HEARTBEAT_POLL ('$HB_POLL') 1-60 (M5-D18, review G1 G1B-3)"
 
 # sandbox_check_db DB: regex nama DB OE (M5-D18).
 sandbox_check_db() {
@@ -306,6 +317,10 @@ cmd_serve() {
   echo "export DIFFTEST_ORACLE_DB=mysql://root:${ORACLE_DB_ROOT_PASSWORD}@127.0.0.1:${ORACLE_DB_PORT}/$DB"
   echo "export DIFFTEST_ORACLE_REDIS=127.0.0.1:$RPORT"
   echo "export DIFFTEST_ORACLE_FILES=$WORK/sites/$SITE"
+  # Playwright terhadap OE (docs/difftest.md "OE sebagai target Playwright"; review G1 G1B-2): tanpa ORACLE_URL,
+  # `E2E_TARGET_KIND=oe` kini ditolak e2e/tests/target-kind.ts, jadi keduanya dicetak bersama.
+  echo "export E2E_TARGET_KIND=oe"
+  echo "export ORACLE_URL=http://$SITE:$HPORT"
 }
 
 # require_oe: OE tahap ini sedang berjalan (state + backend hidup); mengisi NAME, DB, HPORT, RPORT, IMAGE.
@@ -575,6 +590,26 @@ s.listen(1); open(sys.argv[2], "w").close(); time.sleep(20)' "${ST_HTTP:-19702}"
   check "container ganda pesan" grep -q "masih hidup: karat-m5-s02-oe-4242-redis (down" <<<"$out"
   out="$(PATH="$d/bin:$PATH"; sandbox_alive_names karat-m5-s022-oe)"
   check "prefix tahap tidak tertukar" [ "$out" = karat-m5-s022-oe-1 ]
+  # Penjaga detak kebal env (review G1 G1B-3): batas atas dan bentuk angka; skrip menolak env salah dengan kode 2.
+  check "detak 900/5 sah" heartbeat_env_ok 900 5
+  check "detak 1/1 sah (uji)" heartbeat_env_ok 1 1
+  check "detak 900/60 sah" heartbeat_env_ok 900 60
+  check "detak 901 ditolak" not heartbeat_env_ok 901 5
+  check "detak 999999 ditolak" not heartbeat_env_ok 999999 5
+  check "detak 0 ditolak" not heartbeat_env_ok 0 5
+  check "detak 0900 ditolak" not heartbeat_env_ok 0900 5
+  check "detak -1 ditolak" not heartbeat_env_ok -1 5
+  check "detak bukan angka ditolak" not heartbeat_env_ok '900 ]; sleep 1; [ 1' 5
+  check "poll 61 ditolak" not heartbeat_env_ok 900 61
+  check "poll 3600 ditolak" not heartbeat_env_ok 900 3600
+  check "poll 0 ditolak" not heartbeat_env_ok 900 0
+  out="$(SANDBOX_HEARTBEAT_MAX=999999 SANDBOX_STAGE=s02 SANDBOX_DB=karat_m5s02_oe "$REPO/scripts/oracle-sandbox.sh" status 2>&1)"
+  rc=$?
+  check "SANDBOX_HEARTBEAT_MAX=999999 kode 2" [ "$rc" = 2 ]
+  check "SANDBOX_HEARTBEAT_MAX=999999 pesan" grep -q "SANDBOX_HEARTBEAT_MAX ('999999') harus bilangan bulat 1-900" <<<"$out"
+  out="$(SANDBOX_HEARTBEAT_POLL=3600 SANDBOX_STAGE=s02 SANDBOX_DB=karat_m5s02_oe "$REPO/scripts/oracle-sandbox.sh" status 2>&1)"
+  rc=$?
+  check "SANDBOX_HEARTBEAT_POLL=3600 kode 2" [ "$rc" = 2 ]
   set -e
   # Penjaga detak dan bind dengan Redis sementara (tanpa image oracle, tanpa slot OE).
   STAGE=s02

@@ -316,3 +316,26 @@ bagian "Keputusan ORCH sesudah review G1 (14 Des 2026 malam)" (K-M5-20..K-M5-29)
   di Karat pribadi: KT Customize, KT Perm Target, KT Queued Submit, KT Timeline 200; KT Customized 417 `MandatoryError`
   `category` (Property Setter `reqd` seed, perilaku `Plain` yang benar). Sebelum perbaikan semuanya 501 S-DOC-12
   (bukti review-g1 E11). Guard S-DOC-12 kini benar tanpa perubahan teks.
+- [x] **3b. G1B-2 + G1B-4 + G1B-3** (commit yang sama dengan butir ini; review-g1 G1B-2 major, G1B-3, G1B-4):
+  modul baru `e2e/tests/target-kind.ts` tanpa impor Playwright: oracle hidup dinilai dari URL lebih dulu (port 8020,
+  host apa pun, juga untuk `TARGET=karat` atau `E2E_TARGET_KIND=oe`; URL tidak sah = oracle hidup);
+  `E2E_TARGET_KIND=oe` wajib `TARGET=oracle` dan `ORACLE_URL` eksplisit berport 19700-19999 (teks K-M5-20 "197NN-199NN";
+  `oracle_kind` Rust tetap 19700-19799), selain itu galat di `isLiveOracle`/`requireRestoredRun` dan di awal
+  `globalSetup` (sebelum tes apa pun). `dbQuery`: satu SELECT (`;` selain satu di akhir, `INTO OUTFILE/DUMPFILE`, nama
+  ber-kualifikasi DB oracle `_<hex>`/`karat_*` lain/skema sistem ditolak), klien `mariadb --no-defaults` dengan
+  `--init-command=SET SESSION TRANSACTION READ ONLY` (DML/DDL ditolak server ERROR 1792, dicek di DB pribadi). Dipakai
+  `helpers.ts` (`isLiveOracle`, `baseUrlFor`, `dbQuery`) dan `global-setup.ts`. Self-test baru `node
+  e2e/scripts/target-kind-selftest.ts` 43 lulus, 0 gagal (termasuk `requireRestoredRun` di proses node anak:
+  `E2E_TARGET_KIND=oe` tanpa `ORACLE_URL` galat, OE 19701 lolos, `TARGET=karat` URL 8020 `CI=1` galat, Karat pribadi
+  lolos, `dbQuery` multi-statement ditolak sebelum klien dipanggil). `dbQuery` positif terhadap `karat_m5g1o`
+  (`[["12"]]`, kini tidak lagi ERROR 1045 karena `~/.my.cnf`). `scripts/oracle-sandbox.sh` (berkas baru lalu `mv`
+  atomik di bawah `flock target/locks/oracle-sandbox.sh.lock`): `serve` mencetak juga `export E2E_TARGET_KIND=oe` dan
+  `export ORACLE_URL=http://oracle.localhost:<HPORT>`; `SANDBOX_HEARTBEAT_MAX` wajib bilangan bulat 1-900 dan
+  `SANDBOX_HEARTBEAT_POLL` 1-60 (selain itu kode 2 sebelum perintah apa pun; nilai disisipkan ke sh container hanya
+  sesudah lolos pola angka). `--self-test` 54 lulus, 0 gagal (kasus baru: 900/5, 1/1, 900/60 sah; 901, 999999, 0,
+  0900, -1, bukan angka, poll 61/3600/0 ditolak; `SANDBOX_HEARTBEAT_MAX=999999` dan `POLL=3600` kode 2). Bukti OE
+  (stage `g1`, DB `karat_m5g10_oe`, HTTP 19790, Redis 19890, slot `res-lock oe` lewat `serve` dan slot `playwright`
+  lewat `res-lock.sh run playwright`): `serve` 14 Des ±20.16-20.18 mencetak kedua env; `eval` lalu `TARGET=oracle
+  E2E_COUNTER_GUARD=0 npx playwright test --project=reach` 1 lulus (1,8 detik); negatif `env -u ORACLE_URL
+  E2E_TARGET_KIND=oe` rc 1 di `globalSetup` dengan pesan pagar, tanpa tes jalan; `down --drop` (DB dan user OE dihapus,
+  slot dilepas). Self-test TS belum dipanggil `ci.sh` (berkas S3b di gelombang 2): permintaan untuk S3b atau G2.

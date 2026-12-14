@@ -19,6 +19,7 @@
 // site_config.json oracle.localhost); ORACLE_COMPOSE_PROJECT (bawaan karat-oracle); ORACLE_DB_ROOT_PASSWORD.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { assertTargetKind } from "./target-kind.ts";
 
 export type Counters = Record<string, string>;
 
@@ -209,6 +210,9 @@ export function diffCounters(before: Counters, after: Counters): string[] {
 }
 
 export default async function globalSetup(): Promise<(() => Promise<void>) | undefined> {
+  // Review G1 G1B-2 (K-M5-20): `E2E_TARGET_KIND=oe` tanpa `ORACLE_URL` OE (197NN-199NN) gagal sebelum tes apa pun,
+  // supaya spec tidak jatuh diam-diam ke oracle hidup (URL bawaan 8020).
+  assertTargetKind(process.env);
   if (!guardEnabled()) return undefined;
   let db: string;
   let before: Counters;
