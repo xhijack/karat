@@ -20,8 +20,8 @@ seed/counter, `scripts/oracle-sandbox.sh` (OE), dan `scripts/roundtrip.sh`. Port
 | Penjaga M5-D21: crc ringkasan seed memuat `_liked_by`, `_comments`, `_user_tags`, `_assign` (bila kolomnya ada); `counters` menambah jumlah Custom Field, Property Setter, User, Role, Has Role, Custom DocPerm dan `skema tabKT* (sidik)` (H-C8); nilai informatif `info` (Notification Settings `seen` dan `desk_theme` user seed, jumlah Notification Log per `for_user`, jumlah `tabSessions` per user seed) tidak menggagalkan (`counter_drift` melewatinya, `info_drift` mencetaknya). Snapshot v4 pristine: 71 entri, DB tahap = pristine | selesai | `53d54b3` |
 | Sandbox v1: `worker` (`bench worker --queue short,default,long`, siap = terdaftar di `rq:workers`), `socketio` (`node -r bind127.js apps/frappe/socketio.js`, pembungkus `net.Server.listen` ke 127.0.0.1 karena `realtime/index.js` mengikat semua antarmuka; cek bind `ss`; mencetak `export DIFFTEST_ORACLE_SOCKETIO=…`), `backup`, `restore <berkas di bawah kerja/sites>` (root MariaDB; komentar DB direset). Belum dijalankan terhadap OE (slot ditolak, swap) | sebagian | `86f16d4` |
 | `roundtrip.sh` memakai sandbox; skema vs DB oracle (H-C5); `schema-noop` (H-C4) | belum | |
-| Skenario `write/harness/ddl_*` (4) | belum | |
-| `docs/difftest.md`: reset sadar-skema, `reset-db`/`schema`, manifest, W4, dbdiff penuh skema, penanda kotor/pagar/penjaga M5-D21, bagian "Oracle efemeral (OE, M5)" | selesai | (commit ini) |
+| Skenario `write/harness/ddl_reset` (Custom Field Data: ADD COLUMN), `ddl_reset_after` (reset: Custom Field/Property Setter hilang, dokumen tanpa kolom kustom, getdoctype segar), `ddl_index` (Property Setter `search_index` + Custom Field Column Break: ADD INDEX saja), `ddl_modify` (Property Setter `length` 200 dan `fieldtype` Small Text + Column Break: MODIFY bangun ulang; judul 168 karakter diterima); semua M5, `isolation: reset`, tiga `ddl: true`, DocType v4 KT V4 Misc. `karat-difftest --check` lulus (548 skenario). **Self-check OE belum** (slot OE ditolak; juga menunggu langkah `dbdiff (skema)` runner S3) | sebagian | (commit ini) |
+| `docs/difftest.md`: reset sadar-skema, `reset-db`/`schema`, manifest, W4, dbdiff penuh skema, penanda kotor/pagar/penjaga M5-D21, bagian "Oracle efemeral (OE, M5)" | selesai | `e689f1a` |
 
 ## 1. Antarmuka nyata
 
@@ -56,7 +56,17 @@ seed/counter, `scripts/oracle-sandbox.sh` (OE), dan `scripts/roundtrip.sh`. Port
 
 ## 3. Skenario
 
-Belum ada.
+Semua di `scenarios/write/harness/`, milestone M5 (di atas gerbang M4 sampai S26b), `isolation: reset`; daftar untuk
+jendela gerbang (reset/ddl): `ddl_index` (ddl), `ddl_modify` (ddl), `ddl_reset` (ddl), `ddl_reset_after` (reset).
+
+| Skenario | Harapan oracle (self-check OE) | Harapan Karat sekarang |
+| --- | --- | --- |
+| `ddl_reset` | Custom Field `KT V4 Misc-custom_e2e_ddl` + `ADD COLUMN`; dokumen menyimpan kolom; getdoctype memuat field; `dbdiff (skema)`: kolom baru di kedua fase | gagal (Karat belum DDL: S12/S16) |
+| `ddl_reset_after` | reset `Rebuild` `tabKT V4 Misc`; daftar Custom Field/Property Setter KT V4 Misc kosong; dokumen tanpa `custom_e2e_ddl`; getdoctype = sebelum DDL | lulus bila reset sadar-skema Karat benar |
+| `ddl_index` | Property Setter `search_index` + Column Break: `ADD INDEX company_name_index` saja (checksum `tabKT V4 Misc` tetap) | gagal (tanpa DDL) |
+| `ddl_modify` | `MODIFY title varchar(200)`, `MODIFY company_name text` (bangun ulang; isi "sebelum" dari pristine, tanpa ERROR 1412); judul 168 karakter diterima | gagal (panjang 140, tanpa DDL) |
+
+Belum dijalankan terhadap oracle mana pun (lihat "Lingkungan").
 
 ## Registri
 

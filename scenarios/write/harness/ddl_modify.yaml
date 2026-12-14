@@ -1,0 +1,69 @@
+# Harness M5 (tahap S2, acceptance.md 7.2 dan 3.4): `MODIFY` yang membangun ulang tabel. Pembaca transaksi
+# `WITH CONSISTENT SNAPSHOT` atas tabel yang definisinya berubah mendapat ERROR 1412 ("Table definition has changed"),
+# jadi runner (S3) membaca isi "sebelum" skenario `ddl: true` dari DB pristine; dbdiff skema dan reset sadar-skema
+# (`Rebuild`) menutupnya.
+# - Property Setter `length = 200` untuk `title` (Data, varchar(140)) dan `fieldtype = Small Text` untuk `company_name`
+#   (Data -> Small Text termasuk perubahan yang diizinkan, `customize_form.py: ALLOWED_FIELDTYPE_CHANGE`; Property
+#   Setter sendiri hanya memeriksa `not_allowed_fieldtype_change`), lalu Custom Field Column Break memicu
+#   `frappe.db.updatedb(dt)`: `MODIFY title varchar(200)` dan `MODIFY company_name text` (`mariadb/schema.py:
+#   MariaDBTable.alter`, `change_type`; varchar -> text membangun ulang tabel).
+# - Dokumen dengan judul 141-200 karakter sesudahnya diterima (`model/base_document.py: _validate_length` memakai
+#   panjang meta ber-Property Setter).
+name: write/harness/ddl_modify
+as: Administrator
+milestone: M5
+isolation: reset
+ddl: true
+db_diff: auto
+vars:
+  t: "e2e-${uniq}-ddl-modify-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+steps:
+  - name: Property Setter length title 200
+    request:
+      method: POST
+      path: /api/resource/Property Setter
+      json:
+        doctype_or_field: DocField
+        doc_type: KT V4 Misc
+        field_name: title
+        property: length
+        property_type: Int
+        value: "200"
+    expect_same: [status, body]
+
+  - name: Property Setter fieldtype company_name Small Text
+    request:
+      method: POST
+      path: /api/resource/Property Setter
+      json:
+        doctype_or_field: DocField
+        doc_type: KT V4 Misc
+        field_name: company_name
+        property: fieldtype
+        property_type: Select
+        value: Small Text
+    expect_same: [status, body]
+    db_check:
+      - { table: tabProperty Setter, where: "doc_type = 'KT V4 Misc'" }
+
+  - name: Custom Field Column Break memicu updatedb (MODIFY, bangun ulang)
+    request:
+      method: POST
+      path: /api/resource/Custom Field
+      json:
+        dt: KT V4 Misc
+        fieldname: e2e_ddl_break
+        label: E2E Break
+        fieldtype: Column Break
+        insert_after: company_name
+    expect_same: [status, body]
+
+  - name: judul lebih dari 140 karakter diterima sesudah MODIFY
+    request:
+      method: POST
+      path: /api/resource/KT V4 Misc
+      json: { title: "${t}", company_name: "teks panjang ${uniq}" }
+    expect_same: [status, body]
+    capture: { n: body.data.name }
+    db_check:
+      - { table: tabKT V4 Misc, where: "name = '${n}'" }

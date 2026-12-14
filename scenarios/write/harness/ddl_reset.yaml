@@ -1,0 +1,56 @@
+# Harness M5 (tahap S2, docs/m5/plan.md 3.2 S2, customize.md H-C1/H-C3, acceptance.md 7.2): skenario `ddl: true`
+# menjalankan DDL sungguhan lalu `isolation: reset` skenario berikutnya (`write/harness/ddl_reset_after`) memulihkan
+# tabel yang skemanya berubah (reset sadar-skema, `dbdiff::plan_reset` aksi `Rebuild`).
+# - Custom Field Data pada KT V4 Misc (DocType v4 bernama hash; KT Customize fixture v5 menggantikannya sesudah G1):
+#   `custom_field.py: CustomField.on_update` -> `frappe.db.updatedb(dt)` -> `mariadb/schema.py: MariaDBTable.alter`
+#   `ALTER TABLE tabKT V4 Misc ADD COLUMN custom_e2e_ddl varchar(140)`; nama `<dt>-<fieldname>`
+#   (`CustomField.autoname`), fieldname diberikan klien sehingga tidak diberi awalan `custom_` lagi (`set_fieldname`).
+# - Dokumen baru memuat nilai kolom baru (meta segar sesudah `frappe.clear_cache(doctype=dt)`).
+# - Runner (S3) menambah langkah `dbdiff (skema)` untuk `ddl: true`: delta skema terhadap DB pristine kedua sisi sama.
+# Hanya di OE, run berpemulihan, atau jendela gerbang (M5-D5 c): DDL tidak pernah di oracle hidup.
+name: write/harness/ddl_reset
+as: Administrator
+milestone: M5
+isolation: reset
+ddl: true
+db_diff: auto
+vars: { t: "e2e-${uniq}-ddl" }
+steps:
+  - name: Custom Field Data menambah kolom (ADD COLUMN)
+    request:
+      method: POST
+      path: /api/resource/Custom Field
+      json:
+        dt: KT V4 Misc
+        fieldname: custom_e2e_ddl
+        label: E2E DDL
+        fieldtype: Data
+        insert_after: title
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCustom Field, where: "name = 'KT V4 Misc-custom_e2e_ddl'" }
+
+  - name: dokumen baru menyimpan kolom kustom
+    request:
+      method: POST
+      path: /api/resource/KT V4 Misc
+      json: { title: "${t}", custom_e2e_ddl: "nilai ${t}" }
+    expect_same: [status, body]
+    capture: { n: body.data.name }
+    db_check:
+      - { table: tabKT V4 Misc, where: "name = '${n}'" }
+
+  - name: baca dokumen dengan kolom kustom
+    request: { method: GET, path: "/api/resource/KT V4 Misc/${n}" }
+    expect_same: [status, body]
+
+  - name: Custom Field terbaca
+    request: { method: GET, path: "/api/resource/Custom Field/KT V4 Misc-custom_e2e_ddl" }
+    expect_same: [status, body]
+
+  - name: meta memuat field kustom (getdoctype)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: KT V4 Misc }
+    expect_same: [status, body, raw]

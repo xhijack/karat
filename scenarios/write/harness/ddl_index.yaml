@@ -1,0 +1,50 @@
+# Harness M5 (tahap S2, customize.md H-C2): perubahan skema yang hanya menambah index. `CHECKSUM TABLE` hanya
+# meliputi isi baris, jadi checksum `tabKT V4 Misc` tidak berubah; yang menangkapnya hanya dbdiff skema (runner S3,
+# `schema::SchemaDump::diff`) dan reset sadar-skema (`Rebuild` karena sidik skema beda dari pristine).
+# - Property Setter `search_index = 1` untuk field standar `company_name` (`property_setter.py: PropertySetter.validate`
+#   hanya `frappe.clear_cache`, tanpa DDL), lalu Custom Field Column Break (tanpa kolom DB) yang `on_update`-nya
+#   memanggil `frappe.db.updatedb(dt)`: `MariaDBTable(dt, frappe.get_meta(dt, False)).alter()` membaca meta ber-Property
+#   Setter dan menjalankan `ALTER TABLE tabKT V4 Misc ADD INDEX company_name_index(company_name)` (`mariadb/schema.py:
+#   MariaDBTable.alter`, `add_index`). Tidak ada kolom baru.
+name: write/harness/ddl_index
+as: Administrator
+milestone: M5
+isolation: reset
+ddl: true
+db_diff: auto
+steps:
+  - name: Property Setter search_index (tanpa DDL sendiri)
+    request:
+      method: POST
+      path: /api/resource/Property Setter
+      json:
+        doctype_or_field: DocField
+        doc_type: KT V4 Misc
+        field_name: company_name
+        property: search_index
+        property_type: Check
+        value: "1"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabProperty Setter, where: "doc_type = 'KT V4 Misc'" }
+
+  - name: Custom Field Column Break memicu updatedb (ADD INDEX saja)
+    request:
+      method: POST
+      path: /api/resource/Custom Field
+      json:
+        dt: KT V4 Misc
+        fieldname: e2e_ddl_break
+        label: E2E Break
+        fieldtype: Column Break
+        insert_after: company_name
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCustom Field, where: "name = 'KT V4 Misc-e2e_ddl_break'" }
+
+  - name: meta memuat search_index (getdoctype)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: KT V4 Misc }
+    expect_same: [status, body, raw]

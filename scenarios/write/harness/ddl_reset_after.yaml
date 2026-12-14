@@ -1,0 +1,46 @@
+# Harness M5 (tahap S2): pasangan `write/harness/ddl_reset` (urutan path: dijalankan sesudahnya). Reset skenario ini
+# membangun ulang `tabKT V4 Misc` dari DB pristine (`dbdiff::plan_reset` aksi `Rebuild`: DROP + CREATE TABLE … LIKE +
+# INSERT … SELECT, lalu verifikasi checksum dan sidik skema = pristine) dan mengosongkan cache sisi (oracle: FLUSHALL
+# redis-cache, termasuk meta; ClientCache worker lewat CLIENT TRACKING), sehingga:
+# - Custom Field dan Property Setter KT V4 Misc tidak ada lagi;
+# - dokumen baru tidak menyimpan `custom_e2e_ddl` (kolom dan field meta hilang; `model/document.py: get_valid_dict`
+#   hanya kolom meta), dan baris dump `db_check` tanpa kolom itu di kedua sisi;
+# - meta (getdoctype) sama dengan sebelum DDL di kedua sisi: bukti cache meta oracle tidak basi sesudah reset (plan
+#   bagian 10 "Isolasi DDL di harness").
+name: write/harness/ddl_reset_after
+as: Administrator
+milestone: M5
+isolation: reset
+db_diff: auto
+vars: { t: "e2e-${uniq}-ddl-after" }
+steps:
+  - name: tanpa Custom Field KT V4 Misc
+    request:
+      method: GET
+      path: /api/resource/Custom Field
+      query: { filters: '[["dt","=","KT V4 Misc"]]', fields: '["name","fieldname"]' }
+    expect_same: [status, body]
+
+  - name: tanpa Property Setter KT V4 Misc
+    request:
+      method: GET
+      path: /api/resource/Property Setter
+      query: { filters: '[["doc_type","=","KT V4 Misc"]]', fields: '["name","property"]' }
+    expect_same: [status, body]
+
+  - name: dokumen baru tanpa kolom kustom
+    request:
+      method: POST
+      path: /api/resource/KT V4 Misc
+      json: { title: "${t}", custom_e2e_ddl: "diabaikan" }
+    expect_same: [status, body]
+    capture: { n: body.data.name }
+    db_check:
+      - { table: tabKT V4 Misc, where: "name = '${n}'" }
+
+  - name: meta KT V4 Misc tanpa field kustom (getdoctype)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: KT V4 Misc }
+    expect_same: [status, body, raw]
