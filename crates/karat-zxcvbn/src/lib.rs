@@ -144,6 +144,16 @@ impl Strength {
     }
 }
 
+/// `scoring.py:START_UPPER.match(token)` (`^[A-Z][^A-Z]+$`), dipakai juga `frappe/utils/password_strength.py`.
+pub fn start_upper_match(token: &str) -> bool {
+    pystr::start_upper(&token.chars().collect::<Vec<_>>())
+}
+
+/// `scoring.py:ALL_UPPER.match(token)` (`^[^a-z]+$`), dipakai juga `frappe/utils/password_strength.py`.
+pub fn all_upper_match(token: &str) -> bool {
+    pystr::all_upper(&token.chars().collect::<Vec<_>>())
+}
+
 /// `{'warning', 'suggestions'}`.
 pub fn feedback_py(f: &Feedback) -> PyValue {
     PyValue::Dict(vec![

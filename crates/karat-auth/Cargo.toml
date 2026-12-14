@@ -16,6 +16,8 @@ karat-http = { path = "../karat-http" }
 # M2-D7: `auth -> perm` (get_roles, check_app_permission untuk home_page dan get_apps); manifest hook D-12.
 karat-perm = { path = "../karat-perm" }
 karat-sdk = { path = "../karat-sdk" }
+# M5 S6 (FR-AUTH-6, M5-D14): kebijakan password `password_policy.rs` di atas port zxcvbn-python 4.5.0.
+karat-zxcvbn = { path = "../karat-zxcvbn" }
 # M2-D5: Fernet `api_secret` (tahap S12, `crypto.rs`).
 aes.workspace = true
 argon2.workspace = true

@@ -949,6 +949,7 @@ fn wrap_not_string(v: Value) -> Value {
 /// Masker tahap 2 (lihat dokumentasi modul).
 pub fn mask(doc: &mut Value, side: &SideNorm) -> Result<(), NormalizeError> {
     let p = patterns()?;
+    mask_calc_time(doc)?;
     let mut v2_exception = false;
     if let Some(Value::Object(body)) = doc.get_mut("body") {
         if let Some(exc) = body.get_mut("exc") {
@@ -997,6 +998,43 @@ pub fn mask(doc: &mut Value, side: &SideNorm) -> Result<(), NormalizeError> {
         *raw = r;
     }
     mask_value(doc, side);
+    Ok(())
+}
+
+/// `calc_time` zxcvbn (M5-D18 h, S6): `frappe/core/doctype/user/user.py:test_password_strength` mengembalikan
+/// `result['calc_time'] = datetime.now() - start` (`zxcvbn/__init__.py:zxcvbn`), diserialkan
+/// `utils/data.py:format_timedelta` (`H:MM:SS[.ffffff]`, detik `format(x, "02")`, bisa `9e-05`). Nilai waktu hitung itu
+/// menjadi [`CALC_TIME_PH`] di `body.message`/`body.data` dan `raw`; key lain hasil zxcvbn tetap dibandingkan persis.
+const CALC_TIME_RE: &str = r"^\d+:\d{2}:\d+(?:\.\d+)?(?:e-\d+)?$";
+const CALC_TIME_RAW_RE: &str = r#"("calc_time":\s?")\d+:\d{2}:\d+(?:\.\d+)?(?:e-\d+)?(")"#;
+pub const CALC_TIME_PH: &str = "<CALC_TIME>";
+
+fn mask_calc_time(doc: &mut Value) -> Result<(), NormalizeError> {
+    static RE: OnceLock<(Regex, Regex)> = OnceLock::new();
+    let (value_re, raw_re) = match RE.get() {
+        Some(r) => r,
+        None => {
+            let r = (Regex::new(CALC_TIME_RE)?, Regex::new(CALC_TIME_RAW_RE)?);
+            RE.get_or_init(|| r)
+        }
+    };
+    if let Some(Value::Object(body)) = doc.get_mut("body") {
+        for key in ["message", "data"] {
+            if let Some(Value::Object(result)) = body.get_mut(key)
+                && let Some(Value::String(s)) = result.get_mut("calc_time")
+                && value_re.is_match(s)
+            {
+                *s = CALC_TIME_PH.into();
+            }
+        }
+    }
+    if let Some(Value::String(raw)) = doc.get_mut("raw")
+        && raw_re.is_match(raw)
+    {
+        *raw = raw_re
+            .replace_all(raw, format!("${{1}}{CALC_TIME_PH}${{2}}").as_str())
+            .into_owned();
+    }
     Ok(())
 }
 
@@ -1501,6 +1539,26 @@ mod tests {
     }
 
     const CT: (&str, &str) = ("Content-Type", "application/json");
+
+    /// M5-D18 h (S6): `calc_time` zxcvbn disamarkan di body dan raw (orjson dan fallback `json.dumps`); nilai lain
+    /// tetap berbeda, dan key `calc_time` di luar hasil method tidak disentuh.
+    #[test]
+    fn calc_time_zxcvbn_disamarkan() {
+        let a = r#"{"message":{"guesses":716.0,"calc_time":"0:00:0.000202","score":0}}"#;
+        let b = r#"{"message": {"guesses": 716.0, "calc_time": "0:00:9e-05", "score": 0}}"#;
+        let (da, db) = full((200, &[CT], a), (200, &[CT], b));
+        assert_eq!(da["body"]["message"]["calc_time"], json!(CALC_TIME_PH));
+        assert_eq!(da["body"], db["body"]);
+        assert!(da["raw"].as_str().unwrap().contains(r#""calc_time":"<CALC_TIME>""#));
+        assert!(db["raw"].as_str().unwrap().contains(r#""calc_time": "<CALC_TIME>""#));
+        let c = r#"{"message":{"guesses":717.0,"calc_time":"0:00:0.1","score":0}}"#;
+        let (dc, _) = full((200, &[CT], c), (200, &[CT], a));
+        assert_ne!(dc["body"], da["body"]);
+        let d = r#"{"calc_time":"0:00:01","message":{"calc_time":"bukan waktu"}}"#;
+        let (dd, _) = full((200, &[CT], d), (200, &[CT], d));
+        assert_eq!(dd["body"]["calc_time"], json!("0:00:01"));
+        assert_eq!(dd["body"]["message"]["calc_time"], json!("bukan waktu"));
+    }
 
     #[test]
     fn desk_boot_dinormalisasi() {

@@ -1280,6 +1280,7 @@ dependencies = [
  "karat-http",
  "karat-perm",
  "karat-sdk",
+ "karat-zxcvbn",
  "pbkdf2",
  "sea-query",
  "serde_json",

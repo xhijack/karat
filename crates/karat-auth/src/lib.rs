@@ -24,6 +24,7 @@ pub mod lang;
 pub mod layer;
 pub mod login;
 pub mod password;
+pub mod password_policy;
 pub mod session;
 pub mod tracker;
 pub mod user;
@@ -80,4 +81,6 @@ pub fn register(reg: &mut Registry) {
     ));
     // `web_logout`, `send_login_link`, `frappe.sessions.clear` (FR-API-8, M4-D7).
     login::register_web_methods(reg);
+    // `frappe.core.doctype.user.user.test_password_strength` (FR-AUTH-6, M5 S6).
+    password_policy::register(reg);
 }
