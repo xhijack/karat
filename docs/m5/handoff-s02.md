@@ -23,7 +23,8 @@ seed/counter, `scripts/oracle-sandbox.sh` (OE), dan `scripts/roundtrip.sh`. Port
 | Skenario `write/harness/ddl_reset` (Custom Field Data: ADD COLUMN), `ddl_reset_after` (reset: Custom Field/Property Setter hilang, dokumen tanpa kolom kustom, getdoctype segar), `ddl_index` (Property Setter `search_index` + Custom Field Column Break: ADD INDEX saja), `ddl_modify` (Property Setter `length` 200 dan `fieldtype` Small Text + Column Break: MODIFY bangun ulang; judul 168 karakter diterima); semua M5, `isolation: reset`, tiga `ddl: true`, DocType v4 KT V4 Misc. `karat-difftest --check` lulus (548 skenario). **Self-check OE belum** (slot OE ditolak; juga menunggu langkah `dbdiff (skema)` runner S3) | sebagian | `e910ee5` |
 | `dbdiff::kill_idle_trx` (padanan `harness.sh: kill_idle_trx`) dipanggil `execute_reset` sebelum DML/rebuild, jadi juga sebelum setiap skenario reset/`ddl: true`; uji `reset_kills_idle_transaction_holding_locks` | selesai | (commit ini) |
 | Self-check Karat vs Karat empat skenario `ddl_*` (harness reset + `dbdiff (skema)` jalan; Karat 501 untuk tulis Custom Field/Property Setter) | selesai | `8bd18da` |
-| Sandbox `smoke` (job `frappe.ping` antrean short selesai + handshake engine.io polling socket.io), bagian 4 "Permintaan" handoff | selesai, belum dijalankan terhadap OE | (commit ini) |
+| Sandbox `smoke` (job `frappe.ping` antrean short selesai + handshake engine.io polling socket.io), bagian 4 "Permintaan" handoff | selesai, belum dijalankan terhadap OE | `c994891` |
+| `ensure_pristine_db` diserialkan `flock target/locks/pristine-<db>.lock` (`PRISTINE_LOCK_WAIT`, bawaan 900): sejak O1 `restore_oracle`/`restore_karat_db` memanggilnya dari tahap paralel `ci.sh` (mis. `rust` ‖ `e2e-oracle` sesudah snapshot berganti di G1) | selesai | (commit ini) |
 | `docs/difftest.md`: reset sadar-skema, `reset-db`/`schema`, manifest, W4, dbdiff penuh skema, penanda kotor/pagar/penjaga M5-D21, bagian "Oracle efemeral (OE, M5)" | selesai | `e689f1a` |
 
 ## 1. Antarmuka nyata
@@ -128,6 +129,17 @@ Tidak ada (harness).
 
 ## Lingkungan
 
-- Build dan uji S2 memakai worktree `target/wt-s02` (`CARGO_TARGET_DIR=target/wt-s02-target`, di `/home`), karena
-  `crates/karat-difftest/src/scenario.rs` milik S3 sedang tidak terkompilasi di working tree utama (14 Des 06.47).
-  Dihapus di akhir.
+- **Slot OE tidak pernah didapat** (14 Des 06.40-07.50): `scripts/res-lock.sh mem` terus "TIDAK memenuhi" karena swap
+  terpakai 8.119-8.191 MiB dari 8.191 MiB (ambang < 6.144 MiB), walau `MemAvailable` 5,3-8,8 GiB. Akibatnya `oracle-sandbox.sh
+  serve`/`worker`/`socketio`/`smoke`, self-check OE empat skenario `ddl_*`, dan run `scripts/roundtrip.sh` versi baru
+  belum pernah dijalankan; semuanya diserahkan ke G1 (bagian 4) bila S2 tidak sempat. Perlu tindakan ORCH/user atas swap
+  host (sama dengan laporan S1).
+- Build dan uji S2 memakai worktree `target/wt-s02` (`CARGO_TARGET_DIR=target/wt-s02-target`, ±4,2 GB di `/home`),
+  karena WIP tahap lain (mis. `scenario.rs` S3 pukul 06.47) membuat working tree utama tidak terkompilasi. Berkas S2
+  disalin ke worktree hanya untuk build/uji; edit dan commit dari working tree utama.
+- Insiden: `9fea43a` (S3) ikut membawa baris `pub mod cmd_db;` dan registrasi `Cmd::ResetDb`/`Cmd::Schema` milik S2
+  yang belum di-commit (patch dari `git diff` seluruh berkas); `b61bf3b` (S3) membatalkan baris `lib.rs`-nya saja,
+  sehingga biner `karat-difftest` HEAD tidak terkompilasi sampai `6c58927` (S2) meng-commit `cmd_db.rs` dan barisnya.
+- `make check` di HEAD `c994891` gagal di `cargo fmt --check` karena `crates/karat-http/src/after_commit_cache.rs:14`
+  (S7, `1306bd0`), bukan berkas S2; clippy dan test workspace dijalankan terpisah (hasil di "Progres").
+- `cargo deny check`: advisories, bans, licenses, sources ok (tanpa dependency baru).

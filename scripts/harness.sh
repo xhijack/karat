@@ -615,14 +615,32 @@ _build_pristine_db() {
 
 # ensure_pristine_db [DB]: pastikan DB pristine (bawaan $PRISTINE_DB) berisi snapshot saat ini. Sejak M5 (O1) DB
 # pristine juga dicek terhadap manifest (pristine_manifest_file): tidak cocok = tercemar, dibangun ulang sekali; masih
-# tidak cocok = gagal (manifest salah atau server berbeda).
+# tidak cocok = gagal (manifest salah atau server berbeda). Sejak O1 lebih banyak pemanggil (restore_oracle,
+# restore_karat_db, difftest.sh) yang bisa berjalan serentak di tahap paralel ci.sh (mis. `rust` ‖ `e2e-oracle` sesudah
+# snapshot berganti), jadi pemeriksaan dan pembangunan ulang diserialkan dengan flock target/locks/pristine-<DB>.lock
+# (tunggu PRISTINE_LOCK_WAIT detik, bawaan 900).
 ensure_pristine_db() {
-  local db="${1:-$PRISTINE_DB}" want have manifest rc
+  local db="${1:-$PRISTINE_DB}" fd rc=0 wait="${PRISTINE_LOCK_WAIT:-900}"
   _check_db_name "$db" || return 1
   case "$db" in
     *pristine*) ;;
     *) echo "menolak DB pristine '$db': nama wajib memuat 'pristine'" >&2; return 1 ;;
   esac
+  case "$wait" in '' | *[!0-9]*) echo "PRISTINE_LOCK_WAIT bukan angka: '$wait'" >&2; return 2 ;; esac
+  mkdir -p target/locks || return 1
+  exec {fd}>>"target/locks/pristine-$db.lock" || return 1
+  if ! flock -w "$wait" "$fd"; then
+    echo "kunci DB pristine $db (target/locks/pristine-$db.lock) tidak didapat dalam $wait detik" >&2
+    exec {fd}>&-
+    return 1
+  fi
+  _ensure_pristine_db_locked "$db" || rc=$?
+  exec {fd}>&-
+  return "$rc"
+}
+
+_ensure_pristine_db_locked() {
+  local db="$1" want have manifest rc
   want="snapshot:$(snapshot_sha)"
   have="$(_mariadb_root -N -B -e "SELECT SCHEMA_COMMENT FROM information_schema.SCHEMATA
     WHERE SCHEMA_NAME = '$db'")" || return 1
