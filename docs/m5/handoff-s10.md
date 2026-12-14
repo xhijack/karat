@@ -11,9 +11,9 @@ timeout, Error Log), `karat worker`, migrasi empat pemakai DEV-29 ke `ctx.enqueu
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| Kerangka handoff | selesai | (commit ini) |
-| Baris `owners.tsv` S10 untuk hunk `crates/karat-jobs/{Cargo.toml,src/lib.rs}`, `Cargo.lock`, `crates/karat-cli/src/serve.rs` (lewat `-s ORCH`, pola S5 `6029200`) | berjalan | |
-| `RedisJobQueue` + skrip Lua (`enqueue`, `dequeue`, `heartbeat`, `finish`, `reap`, `delete`) dan uji antrean Redis (dedup `test_auto_job_dedup`, `at_front`, after-commit commit vs rollback, uji semantik G1C-1 K-M5-22, `QueueOverloaded`, lease kedaluwarsa, token basi) | belum | |
+| Kerangka handoff | selesai | `b00033b` |
+| Baris `owners.tsv` S10 untuk hunk `crates/karat-jobs/{Cargo.toml,src/lib.rs}`, `Cargo.lock`, `crates/karat-cli/src/serve.rs`, `crates/karat-doc/tests/{delete_db,hook_order,doc_db}.rs`, dev-dependency `karat-jobs` di `crates/{karat-doc,karat-desk}/Cargo.toml` (lewat `-s ORCH`, pola S5 `6029200`; sidik `commit-own-test.sh` kasus 9) | selesai | `118d2c4`, `800f6aa` |
+| `RedisJobQueue` + skrip Lua (`enqueue`, `dequeue`, `heartbeat`, `finish`, `reap`, `delete`, `truncate`) dan uji antrean Redis (dedup `test_auto_job_dedup`, `at_front`, after-commit commit vs rollback, uji semantik G1C-1 K-M5-22, `QueueOverloaded`, lease kedaluwarsa, token basi, TTL registri dari config, `job_id` ganda V1, Redis mati = galat); `KARAT_JOBS_BACKEND=redis` bisa dipilih (bawaan tetap `inline` sampai commit peralihan) | selesai | (commit ini) |
 | Worker dan eksekusi (`worker.rs`, `execute.rs`, `karat-http/src/jobs_bridge.rs`): lease 60 detik, heartbeat, reaper DEV-47, timeout, retry deadlock, Error Log, `after_job`, shutdown hangat | belum | |
 | `karat worker` (`karat-cli/src/worker.rs`) | belum | |
 | Migrasi DEV-29: `delete_dynamic_links`, `delete_bulk`, `_bulk_action`, `update_last_synced_on`; `is_job_enqueued` nyata | belum | |

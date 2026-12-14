@@ -10,12 +10,16 @@ publish.workspace = true
 workspace = true
 
 # M5 S5 (gel. 1): hanya crate workspace dan dependency workspace yang sudah ada, tanpa crate baru (plan bagian 3.2 S5).
+# M5 S10 (gel. 2): redis (antrean Redis, skrip Lua mentah) dan tokio (worker: jam, semafor), keduanya dependency
+# workspace yang sudah ada (jobs.md 7.1: "Dependency baru: tidak ada").
 [dependencies]
 karat-core = { path = "../karat-core" }
 karat-http = { path = "../karat-http" }
+redis.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
 tracing.workspace = true
 
 [dev-dependencies]

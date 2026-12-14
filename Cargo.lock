@@ -1464,6 +1464,7 @@ version = "0.0.0"
 dependencies = [
  "karat-core",
  "karat-http",
+ "redis",
  "serde_json",
  "sqlx",
  "thiserror",

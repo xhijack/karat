@@ -4,11 +4,16 @@
 //! komposisi antrean ke `Registry` ([`install`]), dan bantuan uji [`testing::drain`]. Langkah 1-13 `frappe.enqueue`
 //! ada di `karat_core::jobs::run_enqueue`. Antrean Redis, worker, dan `karat worker` milik S10; cron dan scheduler
 //! S11/S20 (docs/m5/plan.md bagian 3.2).
+//!
+//! M5 S10 (gelombang 2): antrean Redis [`RedisJobQueue`] (`queue`, skrip Lua `lua/*`), worker at-least-once
+//! (`worker`), dan eksekusi job (`execute`, port `utils/background_jobs.py:execute_job`).
 
 pub mod inline;
+pub mod queue;
 pub mod testing;
 
 pub use inline::InlineQueue;
+pub use queue::RedisJobQueue;
 
 use karat_http::registry::Registry;
 use std::sync::Arc;
@@ -31,11 +36,6 @@ pub enum JobsBackend {
 pub enum BackendError {
     #[error("{JOBS_BACKEND_ENV}={0:?} tidak dikenal (pilihan: inline, redis)")]
     Unknown(String),
-    /// Backend dikenal tetapi belum di-port di build ini.
-    #[error(
-        "{JOBS_BACKEND_ENV}=redis belum tersedia sampai antrean Redis M5 (tahap S10); pakai inline"
-    )]
-    NotAvailable,
 }
 
 impl JobsBackend {
@@ -68,7 +68,11 @@ pub fn install(
             reg.job_queue(Arc::new(q));
             Ok(())
         }
-        JobsBackend::Redis => Err(BackendError::NotAvailable),
+        JobsBackend::Redis => {
+            let q = RedisJobQueue::from_registry(reg, site_count);
+            reg.job_queue(Arc::new(q));
+            Ok(())
+        }
     }
 }
 
@@ -87,12 +91,11 @@ mod tests {
         assert_eq!(e, BackendError::Unknown("rq".into()));
         assert!(e.to_string().contains("KARAT_JOBS_BACKEND=\"rq\""), "{e}");
         let mut reg = Registry::default();
-        assert_eq!(
-            install(&mut reg, JobsBackend::Redis, 1),
-            Err(BackendError::NotAvailable)
-        );
-        assert!(reg.get_job_queue().is_none());
         install(&mut reg, JobsBackend::Inline, 1).unwrap();
+        assert!(reg.get_job_queue().is_some());
+        // Antrean Redis dipasang tanpa koneksi (klien Redis dibuat saat pertama dipakai, di dalam runtime).
+        let mut reg = Registry::default();
+        install(&mut reg, JobsBackend::Redis, 1).unwrap();
         assert!(reg.get_job_queue().is_some());
     }
 }
