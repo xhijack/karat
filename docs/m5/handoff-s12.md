@@ -17,7 +17,8 @@ S12 mengerjakan schema sync MariaDB ([plan.md](plan.md) bagian 3.2 S12, M5-D10 a
 | schema-noop (syarat selesai) atas skema buatan Karat: `schema::tests::sisakan_skema_untuk_schema_noop` (manual, `--ignored`) menyisakan 34 kolom Custom Field `custom_s12_*` (setiap fieldtype `type_map`, termasuk Link UUID, Int length 15, Currency precision 2, Check default 1, Data unique, Select ber-index, JSON) di `tabKT Customize`, lalu `ROUNDTRIP_STAGE=S12 scripts/roundtrip.sh karat_m5s12 --copy` (14 Des 21.09-21.15 WIB, log `target/roundtrip/s12-noop/`): `schema-noop.json` = `noop_checked` 335, `ddl` 0, `errors` 0 (**lulus**); migrate di salinan juga tanpa perubahan skema (7.493 baris). Status keseluruhan skrip GAGAL hanya karena langkah 1 membandingkan dengan skema DB oracle hidup yang tidak memuat kolom uji (beda = tepat 34 kolom `custom_s12_*`, `schema-base.diff`), bukan bagian syarat ini. Sesudahnya DB pribadi dibersihkan (`updatedb_kt_customize_db`), skema `tabKT Customize`/`tabCustom Field` = pristine (md5 information_schema sama) | selesai | `8cf79ad` |
 | Golden Frappe dan uji `crates/karat-db/tests/schema_db.rs`: `get_definition.v16.63.1.json` (matriks 1.480 kasus, 12 kasus Link ber-`options` termasuk `kt uuid`, 71 `DbColumn.get_definition`, 15 `escape`, 32 `default_changed`, 11 `validate_column_name`) dan `get_definition.ddl.v16.63.1.json` (create dua tabel probe; fase p1 tambah 49 field setiap fieldtype + virtual + break, p2 ubah tipe/default/unique/index/nullability/panjang + `sort_field` modified, p3 unique kolom yang hilang dari meta + index plain bernama sama + index gabungan, p4 idempoten (tetap `MODIFY` default ber-kutip dan `%`, bug upstream ditiru), e0-e7 galat 1062, 1292 "Incompatible Values", revert panjang varchar, fieldname 64, panjang 1001, `InvalidColumnName`, Int unique pada tabel berisi). Dibangkitkan di container sekali pakai dari image oracle atas DB pribadi `karat_m5s12` + Redis sementara 19812 (kedua slot OE dipegang S9/S14 selama >30 menit; dua kali `serve` menunggu, satu kode 3). Semua 9 uji lulus percobaan pertama kecuali satu (pesan `throw` tanpa Ctx dibandingkan lewat `pending_message`); uji mutasi (escape `%` tidak digandakan) membuat `ddl_fase_sama_dengan_frappe` gagal 8 beda | selesai | `0cc928b` |
 
-| Handoff bagian Registri, Notice, Upstream map, Beda kecil, Ukuran, Permintaan 2-4 | selesai | (commit ini) |
+| Handoff bagian Registri, Notice, Upstream map, Beda kecil, Ukuran, Permintaan 2-4 | selesai | `fabec9a` |
+| Cek akhir dan pembersihan (bagian Lingkungan): uji S12 lulus, `cargo deny` ok, kegagalan workspace hanya dari berkas tahap lain; DB, user, berkas site, kunci Redis tahap dibuang | selesai | (commit ini) |
 
 ## Permintaan ke tahap lain dan ORCH
 
@@ -173,3 +174,42 @@ Frappe (MIT, sudah di `THIRD_PARTY_NOTICES.md`) atas data uji Karat.
 Produksi ±1.670 baris (`karat-db/src/schema` 1.454 tanpa modul uji, tambahan `karat-meta/src/schema.rs` ±214) dalam
 rentang plan 1.400-1.900. Uji ±1.280 baris (modul uji 707 + `tests/schema_db.rs` 576) sedikit di atas 900-1.200, plus
 generator 505 baris dan golden 16.096 baris JSON.
+
+## Lingkungan
+
+- DB pribadi `karat_m5s12` + `var/sites-karat_m5s12` dari snapshot v5 (`scripts/karat-env.sh`, 14 Des ±20.45 WIB).
+  Tidak ada proses `karat serve` yang dinyalakan (port 19312 tidak dipakai): semua bukti lewat uji crate.
+- **OE tidak didapat**: `scripts/oracle-sandbox.sh serve` (SANDBOX_STAGE s12, 19712/19812/19912) dua kali menunggu
+  slot `oe`; kedua slot dipegang `OE-s09` dan `OE-s14` sejak 20.47/20.54 WIB. Percobaan pertama 20.55-21.10 WIB berakhir
+  kode 3 ("slot OE tidak didapat dalam 900 detik"); percobaan kedua dihentikan S12 sendiri (21.13) sesudah jalur
+  container sekali pakai berhasil. Tidak ada container OE, DB `karat_m5s12_oe`, atau `target/oe/s12` yang dibuat. ORCH:
+  slot OE di gelombang 2 terisi lama oleh dua tahap; tahap lain yang butuh OE akan menunggu.
+- **Golden lewat container sekali pakai** (bagian 2): `karat-m5-s12-gen-<pid>` (image `karat-oracle:v16.63.1`, `--rm`,
+  `--network host`, Python `-I -` membaca skrip dari stdin) dan `karat-m5-s12-gen-<pid>-redis` (`redis:7.2 --rm`,
+  127.0.0.1:19812, `timeout 900`, dimatikan `redis-cli shutdown nosave` di trap); tiga run (unit, ddl gagal
+  `FakeMeta.get`, ddl stdout tercampur, ddl lulus), tidak ada container tersisa. Direktori sites sementara di
+  `target/s12-gen.*` (dihapus trap). DB yang ditulis hanya `karat_m5s12` (tabel probe dibuat lalu di-DROP).
+- **roundtrip**: `ROUNDTRIP_STAGE=S12 scripts/roundtrip.sh karat_m5s12 --copy` (21.09-21.15 WIB): container
+  `karat-rt-S12-<pid>-redis`/`-migrate` (`--rm`), salinan `karat_m5s12_rt952713` di-DROP skrip; log
+  `target/roundtrip/s12-noop/` (di /home) disimpan sebagai bukti.
+- Redis Karat: hanya prefix `karat_m5s12|` dan prefix uji terisolasi `karat_m5s12_ts12<hash>|` (hanya pub/sub, tanpa
+  kunci); 0 kunci `karat_m5s12*` sesudah uji.
+- Memori: `res-lock.sh mem` 20.5x WIB MemAvailable 4.465 MiB, swap-in 0 halaman/detik; 21.2x WIB 5.436 MiB, 7,5
+  halaman/detik. Disk root 8,7-9,8 GB bebas selama tahap.
+- `make check` di working tree bersama gagal di `cargo fmt --check` karena berkas tahap lain (S9/S14/S15, ter-commit
+  maupun belum: `karat-desk/src/{bulk.rs,form/linked_with.rs,misc/user_permission.rs,search/queries.rs,timeline/*,
+  user_admin/permission_manager.rs}`, `karat-doc/src/{collab/follow.rs,comment.rs,delete.rs,docshare.rs,error_log.rs,
+  global_search.rs,notification_log.rs,perm_admin.rs,share.rs}`, `karat-http/src/pipeline.rs`,
+  `karat-perm/src/hooks/collab.rs`); berkas S12 rapi (`rustfmt --check`). `cargo clippy --workspace --all-targets
+  -D warnings` gagal di `crates/karat-doc/src/perm_admin.rs:452` (`manual_contains`, S15 `3d84124`); `cargo clippy -p
+  karat-db -p karat-meta --all-targets -D warnings` bersih. `cargo test --workspace --no-fail-fast` (±21.40 WIB): 1.649
+  lulus, 1 gagal, 3 diabaikan; yang gagal `stub_registry::registri_dan_kode_sinkron_dua_arah` (`STUB S-DOC-12` di
+  `karat-doc/src/custom_docperm.rs` S15 dan `STUB S-HTTP-02` di `karat-desk/src/form/linked_with.rs`, baris
+  multi-tahap yang diterapkan agen gerbang, M5-D22 a). Run pertama tanpa `--no-fail-fast` berhenti di
+  `deps_registry` (`redis`, `axum` dipakai `karat-jobs` tanpa entri `docs/deps.md`, S10 belum ter-commit saat itu; run
+  kedua lulus). `cargo deny check` ok. Semua uji S12 lulus di kedua run (15 uji `schema`).
+- **Pembersihan akhir** (±21.50 WIB): tidak ada proses `karat`/`karat-difftest` milik S12; `DROP DATABASE karat_m5s12`,
+  `DROP USER 'karat_m5s12'@'%'` (`@'10.0.2.1'` tidak ada); `var/sites-karat_m5s12` dihapus; `flush_karat_redis
+  karat_m5s12` (0 kunci); tidak ada container `karat-m5-s12-*`/`karat-rt-S12-*`, slot `res-lock` S12, atau
+  `target/oe/s12`. Scratch `m5-s12/` hanya log, pesan commit, patch kecil, dan skrip pembungkus generator (tanpa
+  biner, tanpa rahasia). Dokumen oracle hidup tidak ditulis dan tidak ada sesi login oracle.
