@@ -33,6 +33,7 @@ pub mod dispatch;
 pub mod doc_events;
 pub mod docshare;
 pub mod docstatus;
+pub mod doctype_validate;
 pub mod error_log;
 pub mod file;
 pub mod flags;
