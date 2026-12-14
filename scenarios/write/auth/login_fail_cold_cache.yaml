@@ -1,0 +1,51 @@
+# ADR 0008 opsi B2 (K-M5-15, DEV-54; FR-AUTH-7, M5 S8/G1). Request pertama sesudah reset (cache Redis oracle
+# dikosongkan FLUSHALL, tanpa `<db>|installed_app_modules`) berjalan sebagai Administrator di upstream sampai
+# `LoginManager`: `frappe/app.py:init_request` -> `frappe/__init__.py:init(is_request=True)` ->
+# `setup_module_map(include_all_apps=False)` -> `get_installed_apps` -> `connect()` dengan `set_admin_as_user=True`
+# (`set_user("Administrator")`). Login gagal pertama memuat `exception` + `exc` traceback (`utils/response.py:report_error`,
+# `is_traceback_allowed` -> `is_system_user()`), dan Activity Log `auth.py:LoginManager.fail` ber-owner/modified_by
+# Administrator. Karat Guest sejak awal request (DEV-54, fail-safe). Langkah 2 (cache hangat) wajib sama persis. User
+# tidak ada, jadi hanya tracker IP yang naik (2 kali); login Administrator langkah 3 mereset tracker IP. Satu-satunya
+# tulisan skenario adalah dua baris Activity Log yang sudah diperiksa `db_check`, jadi dbdiff skenario `off` (DEV-54).
+name: write/auth/login_fail_cold_cache
+milestone: M5
+isolation: reset
+db_diff: { mode: off, deviation: DEV-54 }
+headers:
+  Accept: application/json
+steps:
+  - name: login gagal pertama sesudah reset (cache app oracle dingin)
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: cold-cache-a@example.com, pwd: "salah-cold-a" }
+    expect_same: [status, raw, headers.set-cookie]
+    deviation: DEV-54
+    db_check:
+      - table: tabActivity Log
+        where: "user = 'cold-cache-a@example.com'"
+        columns: [subject, operation, status, user, owner, modified_by]
+
+  - name: login gagal kedua (cache app hangat) sama persis
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: cold-cache-b@example.com, pwd: "salah-cold-b" }
+    expect_same: [status, raw, headers.set-cookie]
+    db_check:
+      - table: tabActivity Log
+        where: "user = 'cold-cache-b@example.com'"
+        columns: [subject, operation, status, user, owner, modified_by]
+
+  - name: login Administrator (tracker IP direset)
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: Administrator, pwd: admin }
+    expect_same: [status, raw]
+
+  - name: logout Administrator
+    request:
+      method: POST
+      path: /api/method/logout
+    expect_same: [status, raw]

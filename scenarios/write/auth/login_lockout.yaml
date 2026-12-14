@@ -13,21 +13,29 @@
 # `isolation: reset` (M5-D5 c): `user_lockout` (fixture v5 F6) hanya untuk skenario reset/jendela; reset mem-FLUSHALL
 # Redis cache oracle dan menghapus `<db>|*` Karat, jadi tracker mulai bersih. Sesudah skenario tracker
 # `user_lockout` tetap terkunci sampai 60 detik sejak kegagalan pertama (tidak dipakai skenario lain), tracker IP sudah
-# direset login Administrator terakhir. Langkah ke-12 harus jatuh < 60 detik sesudah kegagalan pertama (16 request).
+# direset login Administrator terakhir. Langkah ke-12 harus jatuh < 60 detik sesudah kegagalan pertama (16 request sesudah pemanasan).
 #
 # Temuan penutupan S8 14 Des 2026 (OE, `user_lockout` dibuat lewat logika `seed.py:seed_v5_users`): reset mengosongkan
-# cache oracle, jadi langkah 1 adalah request pertama tanpa `<db>|installed_app_modules`. Upstream lalu berjalan sebagai
-# Administrator sampai `LoginManager` (`app.py:init_request` -> `frappe.init(is_request=True)` -> `setup_module_map` ->
-# `get_installed_apps` -> `connect()` dengan `set_admin_as_user=True`): respons langkah 1 memuat `exception` dan `exc`
-# (`utils/response.py:report_error`, `is_system_user()`), dan Activity Log kegagalan pertama ber-owner Administrator
-# (`auth.py:LoginManager.fail`). Self-check lulus; OE vs Karat gagal di langkah 1, `db_check` langkah 16, dan dbdiff
-# sampai keputusan tiru/DEV (draft ADR 0008 di docs/m5/handoff-s08.md bagian "Penutupan 14 Des").
+# cache oracle, jadi request pertama skenario reset berjalan tanpa `<db>|installed_app_modules`. Upstream lalu berjalan
+# sebagai Administrator sampai `LoginManager` (`app.py:init_request` -> `frappe.init(is_request=True)` ->
+# `setup_module_map` -> `get_installed_apps` -> `connect()` dengan `set_admin_as_user=True`): login gagal pertama
+# memuat `exception` dan `exc` (`utils/response.py:report_error`, `is_system_user()`), dan Activity Log kegagalan itu
+# ber-owner Administrator (`auth.py:LoginManager.fail`). ADR 0008 opsi B2 (K-M5-15): Karat Guest sejak awal request
+# (DEV-54); skenario ini diawali pemanasan `GET /api/method/ping` sehingga semua langkah tracker sesudahnya tetap ketat
+# (termasuk `db_check` owner dan dbdiff), dan request pertama sesudah reset diuji tersendiri di
+# `write/auth/login_fail_cold_cache` (langkah ber-`deviation: DEV-54`).
 name: write/auth/login_lockout
 milestone: M5
 isolation: reset
 headers:
   Accept: application/json
 steps:
+  - name: pemanasan cache app oracle sesudah reset (GET ping Guest; request pertama tanpa installed_app_modules)
+    request:
+      method: GET
+      path: /api/method/ping
+    expect_same: [status, raw]
+
   - name: gagal 1 user_lockout (password salah)
     request:
       method: POST
