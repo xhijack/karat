@@ -26,6 +26,8 @@
 #              `<kerja>/sites/oracle.localhost/private/backups`); bukan di oracle hidup (M5-D5 f).
 #   restore    `bench --site oracle.localhost --force restore <berkas>` (berkas di bawah `<kerja>/sites`), memakai
 #              root MariaDB; `bench restore` membuat user `<db>`@'%' dan @'10.0.2.1' yang dihapus `down --drop`.
+#   smoke      uji asap sesudah `serve` + `worker` + `socketio`: satu job `frappe.ping` di antrean short selesai
+#              (registri `rq:finished:short` bertambah) dan satu handshake engine.io polling socket.io (`0{"sid"…`).
 #   heartbeat  `touch` berkas kendali; wajib setiap <= 5 menit selama OE dipakai.
 #   down       tulis `stop` ke berkas kendali (bukan `docker stop`/`rm`, M5-D8), tunggu container keluar, lepas slot.
 #              `--drop`: juga DROP DATABASE, DROP USER '<db>'@'%' dan '<db>'@'10.0.2.1', hapus direktori kerja.
@@ -397,6 +399,32 @@ cmd_restore() {
   _mariadb_root -e "ALTER DATABASE \`$DB\` COMMENT 'restore';" || true
 }
 
+cmd_smoke() {
+  require_oe
+  local sport before after i hs
+  sport="$(state_get socketio)"
+  [ -n "$(docker ps -q --filter "name=^$NAME-worker\$")" ] || die "worker belum berjalan (oracle-sandbox.sh worker)"
+  [ -n "$sport" ] && [ -n "$(docker ps -q --filter "name=^$NAME-socketio\$")" ] ||
+    die "socketio belum berjalan (oracle-sandbox.sh socketio)"
+  before="$(docker exec "$NAME-redis" redis-cli -p "$RPORT" ZCARD rq:finished:short)"
+  docker exec -w "$BENCH" "$NAME" bench --site "$SITE" execute frappe.enqueue \
+    --kwargs '{"method": "frappe.ping", "queue": "short"}' >/dev/null
+  after="$before"
+  for i in $(seq 1 60); do
+    after="$(docker exec "$NAME-redis" redis-cli -p "$RPORT" ZCARD rq:finished:short)"
+    [ "$after" -gt "$before" ] 2>/dev/null && break
+    sleep 1
+  done
+  [ "$after" -gt "$before" ] 2>/dev/null || fail "job frappe.ping tidak selesai dalam 60 detik (rq:finished:short $before -> $after)"
+  echo "job: frappe.ping selesai (rq:finished:short $before -> $after)" >&2
+  hs="$(curl -fsS -m 5 -H "Host: $SITE" -H "Origin: http://$SITE" \
+    "http://127.0.0.1:$sport/socket.io/?EIO=4&transport=polling" 2>&1)" || fail "handshake socket.io gagal: $hs"
+  case "$hs" in
+    '0{"sid":'*) echo "socket.io: handshake polling ${hs:0:40}…" >&2 ;;
+    *) fail "handshake socket.io tidak dikenal: ${hs:0:200}" ;;
+  esac
+}
+
 cmd_heartbeat() {
   [ "$(cat "$CTL/alive" 2>/dev/null)" = run ] || fail "OE tahap $STAGE tidak berjalan (berkas kendali bukan 'run')"
   touch "$CTL/alive"
@@ -571,6 +599,7 @@ case "$mode" in
   worker) setup_env; cmd_worker ;;
   socketio) setup_env; cmd_socketio ;;
   backup) setup_env; cmd_backup "$@" ;;
+  smoke) setup_env; cmd_smoke ;;
   restore) setup_env; [ $# -gt 0 ] || die "restore butuh berkas"; cmd_restore "$@" ;;
   *) sed -n '7,9p' "$0" >&2; exit 2 ;;
 esac

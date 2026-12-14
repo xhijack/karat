@@ -22,7 +22,8 @@ seed/counter, `scripts/oracle-sandbox.sh` (OE), dan `scripts/roundtrip.sh`. Port
 | `roundtrip.sh` memakai sandbox; skema vs DB oracle (H-C5); `schema-noop` (H-C4) | belum | |
 | Skenario `write/harness/ddl_reset` (Custom Field Data: ADD COLUMN), `ddl_reset_after` (reset: Custom Field/Property Setter hilang, dokumen tanpa kolom kustom, getdoctype segar), `ddl_index` (Property Setter `search_index` + Custom Field Column Break: ADD INDEX saja), `ddl_modify` (Property Setter `length` 200 dan `fieldtype` Small Text + Column Break: MODIFY bangun ulang; judul 168 karakter diterima); semua M5, `isolation: reset`, tiga `ddl: true`, DocType v4 KT V4 Misc. `karat-difftest --check` lulus (548 skenario). **Self-check OE belum** (slot OE ditolak; juga menunggu langkah `dbdiff (skema)` runner S3) | sebagian | `e910ee5` |
 | `dbdiff::kill_idle_trx` (padanan `harness.sh: kill_idle_trx`) dipanggil `execute_reset` sebelum DML/rebuild, jadi juga sebelum setiap skenario reset/`ddl: true`; uji `reset_kills_idle_transaction_holding_locks` | selesai | (commit ini) |
-| Self-check Karat vs Karat empat skenario `ddl_*` (harness reset + `dbdiff (skema)` jalan; Karat 501 untuk tulis Custom Field/Property Setter) | selesai | (commit ini) |
+| Self-check Karat vs Karat empat skenario `ddl_*` (harness reset + `dbdiff (skema)` jalan; Karat 501 untuk tulis Custom Field/Property Setter) | selesai | `8bd18da` |
+| Sandbox `smoke` (job `frappe.ping` antrean short selesai + handshake engine.io polling socket.io), bagian 4 "Permintaan" handoff | selesai, belum dijalankan terhadap OE | (commit ini) |
 | `docs/difftest.md`: reset sadar-skema, `reset-db`/`schema`, manifest, W4, dbdiff penuh skema, penanda kotor/pagar/penjaga M5-D21, bagian "Oracle efemeral (OE, M5)" | selesai | `e689f1a` |
 
 ## 1. Antarmuka nyata
@@ -87,6 +88,31 @@ DIFFTEST_RESET=all DIFFTEST_PRISTINE_DB=karat_m5s02_pristine DIFFTEST_ADMIN_DB=m
   --only write/harness/ddl_reset_after
 scripts/oracle-sandbox.sh down --drop
 ```
+
+## 4. Permintaan ke tahap lain dan ke gerbang
+
+- **S3 (`scripts/ci.sh`, gel. 1)**:
+  1. `finalize_oracle`: sesudah semua langkah akhir lulus, panggil `oracle_dirty_clear` sebelum `oracle_window_end`
+     (M5-D5 k). Tanpa itu setiap `ci.sh full` meninggalkan `<kunci>.dirty`, dan semua pemakai kunci bersama
+     (`difftest.sh`, Playwright `TARGET=oracle`, `karat-difftest`) ditolak "oracle kotor" sampai jendela berikutnya.
+  2. `finalize_oracle`: tambah `difftest_bin reset-db --admin-db mysql://root:…@127.0.0.1:3320 --target "$db"
+     --pristine "$pristine" --verify-only --manifest "$(pristine_manifest_file)"` (ci.md 7.2; langkah akhir M5-D5 a).
+  3. Isi `KARAT_RESTORE_LOG=$logdir/restore.tsv` untuk tahap yang memanggil `restore_oracle`/`restore_karat_db`, lalu
+     salin barisnya (`restore:cadangan<TAB>db<TAB>alasan`) ke `history.tsv`.
+  4. Runner: panggil `dbdiff::compare_report` sesudah `compare` dan catat jumlah baris `myisam laporan` (baris
+     `difftest:myisam laporan` di `history.tsv`, plan 3.2 S3), tanpa menggagalkan.
+  5. `main.rs: run_counters --compare` dan penjaga `live_guard` mencetak `guard::info_drift` sebagai catatan.
+  6. `scripts/roundtrip.sh` langkah 1 kini membandingkan dengan skema DB oracle sesudah suite yang sama (H-C5). Selama
+     skenario M5 di atas gerbang M4, skenario `ddl: true` terakhir di run (tanpa skenario reset sesudahnya) bisa
+     meninggalkan DDL di oracle tetapi tidak di Karat; bila itu terjadi di `ci.sh full` sebelum S26b, `ci.sh` boleh
+     memanggil roundtrip dengan `ROUNDTRIP_SCHEMA_BASE=pristine` sampai skenario DDL bergerbang (keputusan ORCH/G1).
+     Skenario `write/harness/ddl_*` S2 tidak meninggalkan DDL (`ddl_reset_after` me-reset sesudahnya).
+- **G1**: (a) self-check OE empat skenario `ddl_*` (bagian 3) dan uji asap `oracle-sandbox.sh serve`/`worker`/
+  `socketio` (satu job `frappe.ping` lewat `bench --site oracle.localhost execute frappe.enqueue --kwargs
+  '{"method":"frappe.ping"}'` dan satu handshake socket.io polling) bila S2 tidak sempat (slot OE ditolak);
+  (b) sesudah fixture v5: `reset-db --pristine <pristine v5> --write-manifest fixtures/pristine-v5.sums --label
+  snapshot:<sha256 snapshot v5>` dan commit; manifest v4 tetap untuk snapshot v4; (c) `DIFFTEST_MYISAM=gate` baru
+  sesudah aturan Error Log S9 (G2).
 
 ## Registri
 
