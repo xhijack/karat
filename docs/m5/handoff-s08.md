@@ -23,7 +23,8 @@ S8 mengerjakan auth II M5 ([plan.md](plan.md) bagian 3.2 S8, M5-D1 e, M5-D14, U5
 | Uji DB pribadi `karat-auth` (dua kali berturut-turut, tracker tetap di Redis), `karat-http`, `karat-doc` hijau; pembersihan tahap; ukuran | selesai | (commit ini) |
 | Password field: `ignore_save_passwords` (`validate.rs:save_passwords_doc`), `crypto::get_decrypted_password_strict` (`raise_exception=True`), `karat_doc::password::get_password`, `frappe.client.get_password`, `karat_auth::password::update_password`; skenario `read/auth/get_password` (shared): self-check oracle hidup 15/15, oracle vs Karat 15/15 (baris `pub mod perm_log;` milik S7 yang ikut terbawa di `1051386` dibuang `24f4dce`, lihat Lingkungan) | selesai | `1051386` |
 | Skenario `write/auth/login_lockout`, `write/auth/send_login_link_rate` (`reset`): `--check` lulus, self-check Karat vs Karat lulus (19/19 dan 10/10 termasuk dbdiff); self-check OE belum (slot `res-lock.sh` ditolak: swap > 6 GiB), lihat bagian 3 | sebagian (OE) | `37b811b` |
-| Agen lanjutan ke-2: `frappe.call` di dalam proses (`api::Dispatcher::call`) menegakkan `@rate_limit` lewat `rate_limit::call_checked` (batas yang dulu dicatat hilang); kelebihan argumen posisional kini `TypeError` fase 2 dengan urutan `ceval.c:initialize_locals` dan teks `too_many_positional` CPython (`from A to N`, `was`, keyword-only); spec ber-`@rate_limit` tidak memvalidasi tipe argumen posisional (`rate_limit.wrapper` `co_argcount` 0); baris owners `api/mod.rs` lewat ORCH `be7be71` | selesai | (commit ini) |
+| Agen lanjutan ke-2: `frappe.call` di dalam proses (`api::Dispatcher::call`) menegakkan `@rate_limit` lewat `rate_limit::call_checked` (batas yang dulu dicatat hilang); kelebihan argumen posisional kini `TypeError` fase 2 dengan urutan `ceval.c:initialize_locals` dan teks `too_many_positional` CPython (`from A to N`, `was`, keyword-only); spec ber-`@rate_limit` tidak memvalidasi tipe argumen posisional (`rate_limit.wrapper` `co_argcount` 0); baris owners `api/mod.rs` lewat ORCH `be7be71` | selesai | `5265891` |
+| Agen lanjutan ke-2: regresi sesudah `5265891` (oracle vs Karat shared `read/search/`, `auth/`, `www/login`, `read/link/`, `desk/limited/link_search`, `read/list/contact_address`: 38 lulus, 367 PASS, 0 FAIL, H5 0, counter oracle tetap 73 entri), self-check Karat vs Karat dua skenario `reset` 29/29, `make check` 1.560/0, uji DB pribadi `karat-http`+`karat-auth` 235/0, `cargo deny` ok, `KARAT_STUB_GATE=M4` 13/13; OE tetap tertahan swap; pembersihan | selesai | (commit ini) |
 
 ## 1. Antarmuka nyata
 
@@ -49,7 +50,8 @@ Semua signature [interfaces.md](interfaces.md) bagian 3 dan 6 milik S8 ada persi
 ## 2. Cara uji
 
 - Unit (tanpa DB): `cargo test -p karat-auth --lib tracker login`, `cargo test -p karat-http --lib rate_limit
-  rate_limiter pipeline::tests::before_request registry`, `cargo test -p karat-core --lib cache::tests`,
+  rate_limiter pipeline::tests::before_request registry` (termasuk `rate_limit::tests::frappe_call_di_dalam_proses` dan
+  `registry::tests::call_bind_kelebihan_posisional`, agen lanjutan ke-2), `cargo test -p karat-core --lib cache::tests`,
   `cargo test -p karat-doc --lib password`.
 - Redis Karat nyata: `KARAT_TEST_REDIS=redis://127.0.0.1:6320 cargo test -p karat-auth --lib
   tracker::tests::redis_nyata_dua_site_berbagi_tracker` dan `-p karat-http --lib
@@ -144,9 +146,10 @@ redis-py S1 "perilaku teramati"):
 
 ## Ukuran
 
-`python3 -I scripts/report/loc.py stages 481c844..HEAD` (11 commit S8): produksi Rust +1.237/-81, uji +1.157/-26;
-rencana bagian 8: produksi 800-1.050, uji 900-1.100. Lebih besar karena `conf.rate_limit` (±250 baris dengan
-bentuk config salah dan header), split `call_bind`, dan helper strict `get_decrypted_password`.
+`python3 -I scripts/report/loc.py stages 481c844..HEAD` (13 commit S8 sesudah `5265891`): produksi Rust +1.336/-106,
+uji +1.306/-26 (agen lanjutan ke-2: produksi +99/-25, uji +149); rencana bagian 8: produksi 800-1.050, uji
+900-1.100. Lebih besar karena `conf.rate_limit` (±250 baris dengan bentuk config salah dan header), split
+`call_bind` beserta urutan binding CPython, dan helper strict `get_decrypted_password`.
 
 ## Lingkungan
 
@@ -169,6 +172,20 @@ bentuk config salah dan header), split `call_bind`, dan helper strict `get_decry
   tahap menunjukkan swap terpakai 8.080-8.170 MiB (ambang < 6.144 MiB), jadi slot OE akan ditolak (kode 3 sesudah 15
   menit); `RES_LOCK_WAIT` tidak diubah. Self-check OE skenario `reset` diserahkan ke jendela G1 (untuk
   `login_lockout` memang butuh snapshot v5).
+- **Agen lanjutan ke-2 (14 Des 2026, 07.55-08.20 WIB)**: OE tetap tidak dijalankan. `scripts/res-lock.sh mem` 07.55
+  swap terpakai 8.109 MiB, 08.12 8.190 MiB, 08.15 8.108 MiB (ambang < 6.144 MiB; MemAvailable 7,8-8,4 GiB); S2
+  sendiri menunggu slot `S02-roundtrip` pada saat yang sama, dan `oracle-sandbox.sh serve` belum pernah dijalankan
+  penuh oleh siapa pun. Swap terpakai tidak turun sendiri tanpa tindakan host (`swapoff`/`swapon`, di luar wewenang
+  agen); `RES_LOCK_WAIT` tidak diubah. Karat pribadi 19308 + DB `karat_m5s08`/`karat_m5s08_pristine` dibuat ulang
+  untuk regresi lalu dibersihkan: kedua DB dan user `karat_m5s08`@`'%'` di-DROP (`@'10.0.2.1'` tidak ada),
+  `flush_karat_redis karat_m5s08` (18 kunci), `var/sites-karat_m5s08` dan `target/difftest/karat-serve-19308.log`
+  dihapus; tidak ada proses, slot, atau kunci uji Redis `karat_test_*` yang tersisa. Oracle hidup hanya dibaca
+  (kunci bersama, counter tetap). Run pertama `scripts/commit-own-test.sh` (sesudah baris owners baru) gagal di kasus 5
+  karena balapan waktu di repo uji saat host sibuk (`git commit` biasa kalah CAS terhadap `commit-own.sh` ber-
+  `COMMIT_OWN_TEST_DELAY`; tidak terkait perubahan), run kedua 267/0. **Tindakan manual**: direktori uji run pertama
+  `/tmp/commit-own-test.jeM0Bg` tertinggal dan `rm -rf` ditolak izin.
+- **Peringatan manifest di luar S8** (terlihat di `make check`, tidak menggagalkan): `unused dependency rpassword`
+  (karat-cli) dan `unused dependency fancy-regex` (karat-desk), dependency yang disiapkan S1 untuk tahap berikutnya.
 - Oracle hidup: hanya self-check dan oracle vs Karat `read/auth/get_password` (baca saja, kunci bersama; counter/seed
   tetap 51 entri) dan satu SELECT `tabSingles` System Settings (baca saja). Tidak ada dokumen `e2e-`/`research-m5-`
   yang dibuat di oracle; sesi Administrator skenario di-logout oleh skenario.
