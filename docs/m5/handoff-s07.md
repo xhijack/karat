@@ -15,7 +15,8 @@ Permission Log umum, cache dan invalidasi, uji dua `AppState`, dan `frappe.desk.
 | Pagar `doc_events` DocType M5 (`doc_events.rs`: `NOTIFICATION_COUNT_PORTED` += ToDo; `DOCTYPE_HANDLERS` Google Contacts insert/update dan Flow Session `on_share_removed`, no-op bersyarat, selain itu D-4), uji DB per handler; Permission Log umum `perm_log.rs` (dipindah dari `report.rs`; `make_perm_log` lewat `DocController::perm_log_options`, `insert_perm_log(ctx, st, before, opts)` dengan `for_doctype`/`for_document`/`fields: None`), Report memakai jalur yang sama | selesai | `4852188`, `f159374` |
 | Cache dan invalidasi (M5-D11): `PERSISTENT_CACHE_KEYS`, `KARAT_RESERVED_KEYS`, `USER_CACHE_KEYS` (satu sumber), `SiteCache::{clear_site, delete_pattern_keep}`, `EpochMap::bounded` (TTL 600 detik, 1.024 kunci FIFO) untuk L1 meta/form meta; `karat_meta::cache::{clear_doctype_cache (+ ulang after-commit/after-rollback), clear_doctype_cache_all, clear_doctype_cache_from_redis, clear_global_cache, clear_site_cache, register_hooks}`; `karat_auth::session::{clear_user_cache (+ ulang), clear_user_cache_all}`; badan `karat_http::after_commit_cache` lewat jembatan `register_{user,doctype,global}_cache`; wildcard `*{dt}*` melewati antrean job/scheduler; subscriber tersambung ulang sudah membuang L1 (bus.rs `bump_all(All)`, tanpa perubahan); uji unit/DB | selesai | `1306bd0` |
 | Uji dua `AppState` `crates/karat-http/tests/perm_two_appstate.rs` (registri produksi `karat_cli::registry()`, tulis tingkat rendah di A; request pertama B benar untuk role dan User Permission, meta segar sesudah pesan invalidasi; latensi meta 42 ms di host bersama, informatif); dev-dependency path karat-auth/karat-cli/karat-meta | selesai | `edd898d` |
-| `dispatch.rs:after_hooks` tidak memeriksa konfigurasi untuk `onload` (keempat runner upstream no-op untuk `onload`; tanpa ini getdoc DocType `Plain` ber-Webhook/Server Script aktif akan D-4 sejak dispatch onload); handoff bagian 1-3, Registri, Upstream map, beda kecil, ukuran | selesai | (commit ini) |
+| `dispatch.rs:after_hooks` tidak memeriksa konfigurasi untuk `onload` (keempat runner upstream no-op untuk `onload`; tanpa ini getdoc DocType `Plain` ber-Webhook/Server Script aktif akan D-4 sejak dispatch onload); handoff bagian 1-3, Registri, Upstream map, beda kecil, ukuran | selesai | `d03c7b1` (rustfmt `fd45785`) |
+| Bukti suite M2-M4 (oracle hidup `read/`+`www/` 278/287, Karat vs Karat `write/`+`desk/`+`auth/` 265/267, sisa bukan dari S7), `make check` (1.558/0/2), `cargo deny`, uji DB crate tersentuh; insiden oracle hidup dan pembersihan (bagian Lingkungan) | selesai | (commit ini) |
 | `frappe.desk.notifications.get_open_count` (`misc/notifications.rs`; DEV-46 `name_comparable` sebelum muat, U5 K11 ditiru, `execution_timeout(1)`), helper `karat_doc::doc_events::notification_filters_for` dan `karat_doc::controller::check_module_function`; skenario `read/misc/get_open_count` (oracle vs Karat lulus 10/10) | selesai | `0ec7594` |
 
 ## 1. Antarmuka nyata
@@ -168,6 +169,55 @@ Tidak ada pustaka pihak ketiga baru; semua logika port dari frappe (MIT, sudah t
 baris Permission Log yang dipindah dari `report.rs`), uji +725/-72; plan: produksi 1.600–2.150, uji 900–1.200 (di bawah
 batas bawah uji karena uji skenario difftest tidak dihitung).
 
+## Bukti suite M2-M4 (dispatch onload tidak mengubah DocType `Plain`/`Internal`)
+
+Binary dari worktree bersih `target/wt-s07` (HEAD `fd45785`, target `target/s07-copy`, symlink `var`), DB pribadi
+`karat_m5s07` dipulihkan `reset-db` dari pristine, port 19307 (14 Des 2026, host bersama, swap 8,0/8,0 GB; informatif):
+
+- `make check` (working tree utama sesudah `fd45785`, tanpa `KARAT_TEST_SITES`): fmt, clippy workspace, `cargo test
+  --workspace` 1.558 lulus, 0 gagal, 2 diabaikan; `cargo deny check` ok; `KARAT_STUB_GATE=M4 stub_registry` 13/13.
+- `KARAT_TEST_SITES=... cargo test -p karat-doc` (termasuk `core_controllers.rs`, `hook_order.rs`, `d4_paths.rs`):
+  semua biner lulus kecuali `links::tests::nilai_link_lewat_get_values` yang gagal **hanya karena DB pribadi tercemar
+  dokumen KT Simple bernama `1j3q...`** dari run desk/ (nama hash berawalan digit cocok dengan `name = 1`); lulus lagi
+  sesudah DB dipulihkan (lihat di bawah).
+- oracle hidup (tanpa pemulihan, kunci bersama, penjaga counter) vs Karat: `scripts/difftest.sh --only read/ --only www/
+  --milestone M4`: 287 skenario, **278 lulus**, 5 gagal bergerbang, 4 gagal di luar gerbang (M5), counter oracle tetap
+  (73 entri). Bergerbang: `read/bench/points` dan `read/bench/points_limited` (`reset`, `TIDAK-DIJALANKAN` di luar
+  jendela), `www/desk_boot` (`boot.telemetry_site_age` oracle 7 vs Karat 8: `bootinfo` oracle dari cache Redis 13 Des,
+  sama dengan temuan S5), `read/getdoctype` dan `read/meta/getdoctype_all_2` (`user_settings` KT Simple Administrator
+  oracle 142 karakter vs `{}`: **cemaran oracle hidup akibat run S7 pertama**, lihat Lingkungan). Di luar gerbang:
+  `read/filter_shape/between_non_ascii` (S23), `read/fixture/v5_users` (G1), `read/perm/website_shared` langkah 2
+  (S17), `write/www/login_footer_topbar` (U4a). Tidak ada yang berasal dari perubahan S7.
+- Karat vs Karat `--self-check --self-check-target karat --only write/ --only desk/ --only auth/ --milestone M4` (reset
+  dengan pristine pribadi): 267 skenario, **265 lulus**, 2 gagal, keduanya milestone M5 milik tahap lain
+  (`write/guard/review_global_search_child`: global search S9; `write/harness/ddl_modify`: simpan Property Setter S16),
+  termasuk `write/timeline/getdoc_seen` (S7) lulus.
+- Sesudah DB pribadi dipulihkan (`karat-difftest reset-db`): `KARAT_TEST_SITES=... cargo test -p karat-doc -p karat-meta
+  -p karat-auth -p karat-desk -p karat-http --no-fail-fast` tanpa kegagalan (termasuk `links::tests::nilai_link_lewat_get_values`,
+  `core_controllers.rs`, `hook_order.rs`, `perm_two_appstate.rs`).
+
 ## Lingkungan
 
-Diisi saat pembersihan.
+- **Insiden oracle hidup (S7, 14 Des ±08.01-08.12 WIB)**: run pertama bukti suite memakai `scripts/difftest.sh
+  --milestone M4` tanpa `--only`, sehingga skenario `auth/` dan `desk/` (74 skenario, isolasi `shared`) ikut dijalankan
+  terhadap oracle hidup sebelum run dihentikan di `read/rest_v2/routing` (sebelum `write/`). Ini melanggar M5-D21
+  (`write/`, `desk/`, `auth/` tidak dijalankan terhadap oracle hidup). Akibat yang diperiksa: counter oracle tetap
+  (`tabSeries` `'' 12`, `KT- 2`, `KT-SER-2026- 3`, `KTS- 7`; DNR 0; Dashboard Settings 0; penjaga run "73 entri sama");
+  enam dokumen KT Simple `e2e-difftest-*` (savedocs) dihapus lewat API oracle sebagai Administrator (Deleted Document
+  `4i9o8p3jt6`..`4ibhns9paj` dan Comment `Deleted`-nya tertinggal); jejak lain yang tertinggal sampai pemulihan G1:
+  Activity Log login/logout, Deleted Document dan Comment dari skenario hapus (`desk/realtime/delete_items_progress`
+  dsb.), Version, satu sesi `user_limited` (penjaga: `Sessions` 3 -> 4) dan **satu sesi Administrator** dari login
+  pembersihan (logout GET ditolak 403 `Not permitted`, cookie jar sudah terhapus), serta **cache Redis oracle
+  `_user_settings` KT Simple Administrator** dari `desk/list_view` (`user_settings.save`), yang membuat
+  `read/getdoctype` dan `read/meta/getdoctype_all_2` gagal terhadap oracle hidup sampai Redis oracle dipulihkan G1.
+  Tindakan G1: pemulihan oracle (sudah direncanakan) membersihkan semuanya; agen lain yang menjalankan `read/` terhadap
+  oracle hidup sebelum G1 akan melihat dua kegagalan `user_settings` itu.
+- Pembersihan (14 Des ±08.30 WIB): proses Karat 19307 (serve pribadi dan serve `scripts/difftest.sh`) berhenti; `DROP
+  DATABASE karat_m5s07` dan `karat_m5s07_pristine`, `DROP USER IF EXISTS 'karat_m5s07'@'%'`/`@'10.0.2.1'`;
+  `rm -rf var/sites-karat_m5s07`; `flush_karat_redis karat_m5s07` (48 kunci) dan kunci uji berprefiks acak
+  `karat_m5s07_t*` (sisa uji yang gagal di tengah) dihapus per kunci; worktree `target/wt-s07` (`git worktree remove`)
+  dan `target/s07-copy` (2,5 GB, /home) dihapus; binary dan cookie jar di scratch dihapus. Tanpa OE, tanpa slot
+  `res-lock.sh` (OE tidak dipakai: `scripts/oracle-sandbox.sh` belum ada saat kerja S7 dan swap 8,0/8,0 GB di atas
+  ambang), tanpa container. Uji DB `perm_two_appstate.rs` meninggalkan satu user `s7two7c6aadb4@example.com` dari run
+  yang gagal di tengah; dihapus sebelum DB di-drop (uji kini membersihkan sisa run gagal > 1 jam).
+- Disk root 11 GB (> 8 GB) sepanjang tahap; target hanya di `/home`.
