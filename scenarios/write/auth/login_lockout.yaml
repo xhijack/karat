@@ -1,0 +1,148 @@
+# FR-AUTH-7 (M5 S8, U5 K10, docs/m5/auth.md 2.6 dan 3.3): `frappe/auth.py:LoginManager.authenticate` (268-301),
+# `get_login_attempt_tracker` (516-539), `LoginAttemptTracker` (542-638). Password diverifikasi lebih dulu
+# (`User.find_by_credentials`), lalu tracker IP request, lalu tracker user; kunci = count > max (System Settings
+# fixture: `allow_consecutive_login_attempts` 10, `allow_login_after_fail` 60) dalam 60 detik sejak kegagalan PERTAMA.
+# Login sukses Administrator mereset tracker IP (dan tracker Administrator), bukan tracker user lain, jadi 6 + 5
+# kegagalan `user_lockout` dengan login Administrator di antaranya membuat count user 11 sementara count IP tidak pernah
+# melewati 10 (IP oracle 10.0.2.1 dipakai bersama semua klien host: skenario tidak pernah mengunci IP). Percobaan ke-12
+# dengan password BENAR ditolak `SecurityException` HTTP 500 (`_server_messages` "Your account has been locked and will
+# resume after 60 seconds", tanpa `message`, tanpa Set-Cookie, tanpa Activity Log baru karena `fail` tidak dipanggil),
+# dan Administrator tetap bisa login. Penguncian IP (dan Administrator yang ikut ditolak) hanya diuji unit/integrasi
+# Karat (`crates/karat-auth/src/tracker.rs`), karena di oracle mengunci semua login host selama 60 detik.
+#
+# `isolation: reset` (M5-D5 c): `user_lockout` (fixture v5 F6) hanya untuk skenario reset/jendela; reset mem-FLUSHALL
+# Redis cache oracle dan menghapus `<db>|*` Karat, jadi tracker mulai bersih. Sesudah skenario tracker
+# `user_lockout` tetap terkunci sampai 60 detik sejak kegagalan pertama (tidak dipakai skenario lain), tracker IP sudah
+# direset login Administrator terakhir. Langkah ke-12 harus jatuh < 60 detik sesudah kegagalan pertama (16 request).
+name: write/auth/login_lockout
+milestone: M5
+isolation: reset
+headers:
+  Accept: application/json
+steps:
+  - name: gagal 1 user_lockout (password salah)
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_lockout@example.com, pwd: "salah-lockout-1" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: gagal 2 user_lockout (password salah)
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_lockout@example.com, pwd: "salah-lockout-2" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: gagal 3 user_lockout (password salah)
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_lockout@example.com, pwd: "salah-lockout-3" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: gagal 4 user_lockout (password salah)
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_lockout@example.com, pwd: "salah-lockout-4" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: gagal 5 user_lockout (password salah)
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_lockout@example.com, pwd: "salah-lockout-5" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: gagal 6 user_lockout (password salah)
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_lockout@example.com, pwd: "salah-lockout-6" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: login Administrator sesudah 6 gagal (tracker IP direset, tracker user_lockout tidak)
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: Administrator, pwd: admin }
+    expect_same: [status, raw]
+
+  - name: logout Administrator sesudah 6 gagal
+    request:
+      method: POST
+      path: /api/method/logout
+    expect_same: [status, raw]
+
+  - name: gagal 7 user_lockout (password salah)
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_lockout@example.com, pwd: "salah-lockout-7" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: gagal 8 user_lockout (password salah)
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_lockout@example.com, pwd: "salah-lockout-8" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: gagal 9 user_lockout (password salah)
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_lockout@example.com, pwd: "salah-lockout-9" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: gagal 10 user_lockout (password salah)
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_lockout@example.com, pwd: "salah-lockout-10" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: gagal 11 user_lockout (password salah)
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_lockout@example.com, pwd: "salah-lockout-11" }
+    expect_same: [status, raw, headers.set-cookie]
+
+  - name: login Administrator sesudah 11 gagal (tracker IP direset, tracker user_lockout tidak)
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: Administrator, pwd: admin }
+    expect_same: [status, raw]
+
+  - name: logout Administrator sesudah 11 gagal
+    request:
+      method: POST
+      path: /api/method/logout
+    expect_same: [status, raw]
+
+  - name: percobaan ke-12 password benar ditolak SecurityException 500 (count user 11 > 10)
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_lockout@example.com, pwd: "Karat#Test1" }
+    expect_same: [status, body, headers.set-cookie]
+    db_check:
+      - table: tabActivity Log
+        where: "user = 'user_lockout@example.com'"
+        columns: [subject, operation, status, user, owner]
+
+  - name: Administrator tetap bisa login (IP tidak terkunci)
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: Administrator, pwd: admin }
+    expect_same: [status, raw]
+
+  - name: logout akhir
+    request:
+      method: POST
+      path: /api/method/logout
+    expect_same: [status, raw]

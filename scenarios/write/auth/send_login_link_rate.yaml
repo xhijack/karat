@@ -1,0 +1,87 @@
+# FR-AUTH-7 (M5 S8, docs/m5/auth.md 2.7, 3.4; memecah S-AUTH-15): `frappe/www/login.py:send_login_link`
+# (`@whitelist(allow_guest=True, methods=["POST"])`, `@rate_limit(limit=get_login_with_email_link_ratelimit,
+# seconds=60 * 60)`; System Settings fixture `rate_limit_email_link_login` 0 -> limit 5) dan
+# `frappe/rate_limiter.py:rate_limit` (104-191). `whitelist` memasang `validate_argument_types` di luar
+# `rate_limit.wrapper` (`frappe/__init__.py:whitelist.innerfn`): tipe `email` yang salah ditolak `FrappeTypeError`
+# 417 sebelum counter (tidak menaikkan), sedangkan `email` yang hilang naik counter dulu lalu `TypeError` 500 dari
+# binding CPython `fn(*args, **kwargs)` (dikonfirmasi oracle M4 G2, review G1 C-4). Request ke-6 dalam jam yang sama
+# dari IP yang sama: `RateLimitExceededError` 429 dengan header `Retry-After` (TTL kunci
+# `<db>|rl:frappe.www.login.send_login_link:<ip>:3600`, `max(ttl, 1)`), counter tetap naik; tipe salah tetap 417
+# walau kuota habis. Header `Retry-After` tidak dibandingkan persis (3600 vs 3599 bergantung jeda antar-request;
+# normalisasi bertoleransi milik S3, M5-D18 h); keberadaannya diuji unit `crates/karat-http/src/rate_limit.rs`.
+#
+# `email` tidak pernah dikirim sebagai str: fixture `login_with_email_link` = 1, jadi upstream mengantre
+# `_send_login_link` (Email Queue, M6) dan Karat menjawab D-4 (sisa S-AUTH-15). Error Log 500 upstream ditunda ke
+# `insert_queue_for_Error Log` (Redis, `log_error_snapshot`), tidak ke DB selama scheduler mati.
+#
+# `isolation: reset` (M5-D5 c): counter `rl:*` dipakai bersama semua klien host (IP oracle 10.0.2.1); reset
+# mem-FLUSHALL Redis cache oracle dan menghapus `<db>|*` Karat sebelum skenario. Sesudah skenario kuota IP itu habis
+# selama satu jam; skenario lain hanya memakai GET (403 sebelum `frappe.call`, M4-D4 f).
+name: write/auth/send_login_link_rate
+milestone: M5
+isolation: reset
+headers:
+  Accept: application/json
+steps:
+  - name: email bertipe int ditolak FrappeTypeError sebelum counter
+    request:
+      method: POST
+      path: /api/method/frappe.www.login.send_login_link
+      json: { email: 5 }
+    expect_same: [status, raw]
+
+  - name: tanpa email 1 (counter 1, TypeError 500)
+    request:
+      method: POST
+      path: /api/method/frappe.www.login.send_login_link
+      json: {}
+    expect_same: [status, raw]
+
+  - name: tanpa email 2
+    request:
+      method: POST
+      path: /api/method/frappe.www.login.send_login_link
+      json: {}
+    expect_same: [status, raw]
+
+  - name: tanpa email 3
+    request:
+      method: POST
+      path: /api/method/frappe.www.login.send_login_link
+      json: {}
+    expect_same: [status, raw]
+
+  - name: tanpa email 4
+    request:
+      method: POST
+      path: /api/method/frappe.www.login.send_login_link
+      json: {}
+    expect_same: [status, raw]
+
+  - name: tanpa email 5 (counter 5 = limit, masih TypeError 500)
+    request:
+      method: POST
+      path: /api/method/frappe.www.login.send_login_link
+      json: {}
+    expect_same: [status, raw]
+
+  - name: tanpa email 6 ditolak RateLimitExceededError 429
+    request:
+      method: POST
+      path: /api/method/frappe.www.login.send_login_link
+      json: {}
+    expect_same: [status, body]
+
+  - name: redirect_to saja juga 429 (counter naik sebelum binding argumen)
+    request:
+      method: POST
+      path: /api/method/frappe.www.login.send_login_link
+      json: { redirect_to: "/desk" }
+    expect_same: [status, body]
+
+  - name: tipe salah tetap FrappeTypeError walau kuota habis
+    request:
+      method: POST
+      path: /api/method/frappe.www.login.send_login_link
+      json: { email: [a] }
+    expect_same: [status, raw]
