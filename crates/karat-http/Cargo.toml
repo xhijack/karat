@@ -26,6 +26,11 @@ tower.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+# M5 S7 (M5-D2 butir 2, M5-D11): uji dua AppState `tests/perm_two_appstate.rs` memakai registri produksi
+# `karat_cli::registry()` dan pembuangan cache `karat-auth`/`karat-meta` (siklus dev-dependency path workspace).
+karat-auth = { path = "../karat-auth" }
+karat-cli = { path = "../karat-cli" }
+karat-meta = { path = "../karat-meta" }
 time = { workspace = true, features = ["macros"] }
 tower.workspace = true
 tracing-subscriber.workspace = true
