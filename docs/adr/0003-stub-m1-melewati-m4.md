@@ -254,7 +254,7 @@ M4 yang mengubahnya.
 | S-DOC-15 | — (tepi FR-DOC-3/FR-DOC-10, M3) | D-4 | Teks tanggal/waktu non-ISO dan timedelta di jalur tulis. **Pengecualian biaya bernama** |
 | S-DOC-16 | `SPEC.md:83` (virtual, M7) | D-4 | Field dan child table virtual; Link ke DocType virtual (pindahan sisa S-DOC-04, `e641409`) |
 | S-DOC-18 | `SPEC.md:367` (FR-JOB-1, M5) | diam | Lock `check_if_locked` tidak diperiksa; Karat tidak membuat lock, satu site satu server (Q3 `SPEC.md:47`). *Status gel. 3 (S14, K-G1-6): kelas dikoreksi ke `D-4+diam` (cabang `queue_in_background` `savedocs` Submit dan `form.save.cancel` dijawab D-4; lock tidak diperiksa tetap diam)* |
-| S-DOC-19 | `SPEC.md:355` (FR-DESK-7, M5) | D-4 | `follow_created_documents` truthy |
+| S-DOC-19 | `SPEC.md:355` (FR-DESK-7, M5) | D-4 | `follow_created_documents` truthy. *Status M5 gel. 2: baris dihapus S14: `model/document.py:insert` memanggil `frappe/desk/form/document_follow.py:_follow_document` (`crates/karat-doc/src/collab/follow.rs:follow_document`, dipanggil `lifecycle.rs:insert_with`)* |
 | S-DOC-20 | — (tepi FR-DOC-10, M3) | D-4 | Angka di luar i64. **Pengecualian biaya bernama** |
 | S-PERM-01 | per DocType `SPEC.md:410-412`; Workflow Action `SPEC.md:359`; virtual `SPEC.md:83` | D-4 | Campuran: bagian M4 (Comment/File/Contact/Address, Dashboard/Number Card/Workspace/Dock) wajib hilang di M4 |
 | S-PERM-02 | `SPEC.md:45` (Q1) | D-4 | Snapshot 0 Server Script |

@@ -318,6 +318,8 @@ impl ControllerRegistry {
         // Report `Ported` sempit: Report Builder non-standar (K-1, W8 `reportview.py:save_report`/`delete_report`)
         // (M4-D18, S9).
         crate::report::register(&mut reg);
+        // Timeline I (M5 S14): Document Follow `Plain`, lalu DocShare, ToDo, Notification Log `Ported`.
+        crate::collab::register(&mut reg);
         reg
     }
 

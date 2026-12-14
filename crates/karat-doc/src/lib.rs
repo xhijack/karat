@@ -41,6 +41,7 @@ pub mod lifecycle;
 pub mod links;
 pub mod load;
 pub mod naming;
+pub mod notification_log;
 pub mod notification_settings;
 pub mod num;
 pub mod ops;

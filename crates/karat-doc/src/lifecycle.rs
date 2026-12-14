@@ -751,9 +751,14 @@ pub async fn insert_with(
     st.flags.in_insert = false;
     st.doc.fields.shift_remove("__islocal");
     st.doc.fields.shift_remove("__unsaved");
+    // `frappe.get_cached_value("User", frappe.session.user, "follow_created_documents")` lalu
+    // `_follow_document(self.doctype, self.name, frappe.session.user)` (`model/document.py:insert` 763-765; M5 S14,
+    // `collab::follow`). `in_migrate`/`in_install`/`in_setup_wizard` tidak pernah benar di Karat.
     if follow_created_documents(ctx).await? {
-        // STUB S-DOC-19: `_follow_document` (Document Follow) untuk user dengan follow_created_documents.
-        return Err(FrappeError::not_implemented("follow_created_documents"));
+        let doctype = st.doc.doctype.clone();
+        let name = doc_name(&st.doc).unwrap_or_default();
+        let user = ctx.user.clone();
+        crate::collab::follow::follow_document(ctx, &doctype, &name, &user).await?;
     }
     Ok(())
 }

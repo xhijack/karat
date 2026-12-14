@@ -7,3 +7,13 @@
 
 pub mod follow;
 pub mod notification;
+
+use crate::controller::ControllerRegistry;
+
+/// Registrasi status controller timeline I (satu baris di [`ControllerRegistry::builtin`]).
+pub fn register(reg: &mut ControllerRegistry) {
+    // Document Follow `Plain`: kelas `DocumentFollow(Document): pass` (manifest tanpa hook/init/override),
+    // disisipkan `document_follow.py:_follow_document` (M5-D17).
+    reg.plain("Document Follow");
+    crate::notification_log::register(reg);
+}

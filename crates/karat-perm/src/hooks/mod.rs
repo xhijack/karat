@@ -20,10 +20,12 @@
 //! | [`comment`] | Comment | M4 S13 |
 //! | [`misc`] | Notification Settings, Event | M4 S14 |
 //! | [`file`] | File (`permission_query_conditions`; `has_permission` lewat `karat_sdk::perm_hooks`) | M4 S11 |
+//! | [`collab`] | Tag Link (`permission_query_conditions`), Document Follow | M5 S14 |
 //!
 //! Port frappe menulis string SQL upstream sebagai `sea_query::Condition` dengan nilai bind (D-6); kolom selalu
 //! berkualifikasi tabel seperti string upstream ([`col`]).
 
+pub mod collab;
 pub mod comment;
 pub mod contact;
 pub mod core;
@@ -97,6 +99,13 @@ pub const SUBMODULES: &[Submodule] = &[
         query_conditions: self::file::query_conditions_hook,
         ported_has_permission: &self::file::PORTED_HAS_PERMISSION,
         ported_query: &self::file::PORTED_QUERY,
+    },
+    Submodule {
+        name: "collab",
+        has_permission: self::collab::has_permission_hook,
+        query_conditions: self::collab::query_conditions_hook,
+        ported_has_permission: &self::collab::PORTED_HAS_PERMISSION,
+        ported_query: &self::collab::PORTED_QUERY,
     },
 ];
 

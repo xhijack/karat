@@ -135,7 +135,8 @@ pub async fn follow_document(
     st.doc.set("ref_docname", Value::from(doc_name));
     st.doc.set("user", Value::from(user));
     st.flags.ignore_permissions = true;
-    crate::lifecycle::insert(ctx, &mut st).await?;
+    // Rekursi `insert` -> `follow_created_documents` -> `_follow_document` -> `insert`: dibox.
+    Box::pin(crate::lifecycle::insert(ctx, &mut st)).await?;
     toast(ctx, format!("Following document {doc_name}"))?;
     Ok(Some(st.doc))
 }

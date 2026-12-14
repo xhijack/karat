@@ -1,0 +1,177 @@
+# Document Follow (FR-DESK-7, M5 S14; docs/m5/timeline.md 2.11): frappe/desk/form/document_follow.py
+# update_follow (sbool, follow -> bool(doc), unfollow -> False), follow_document, unfollow_document, dan
+# _follow_document berurutan: DocType log_types/ToDo dkk. False tanpa pesan; tanpa track_changes toast "Can't
+# follow since changes are not tracked."; Administrator toast "Administrator can't follow"; tanpa read False;
+# document_follow_notify 0 toast "Document follow is not enabled for this user."; belum diikuti + hak create
+# Document Follow -> insert dan toast "Following document <n>". _unfollow_document menghapus Document Follow pertama
+# (force) dan toast "Un-following document <n>". Insert dokumen oleh user ber-follow_created_documents
+# (model/document.py:insert 763-765) mengikutinya otomatis (dulu STUB S-DOC-19). user_follow (fixture v5 F9:
+# document_follow_notify 1, semua follow_* 1) login dengan password; user_limited lewat token. Dokumen e2e- bernama
+# hash dihapus di akhir; Document Follow-nya dihapus delete_dynamic_links (job sesudah commit, settle).
+name: write/timeline/follow
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+vars:
+  title: "e2e-${uniq}-follow"
+  title2: "e2e-${uniq}-follow-uf"
+steps:
+  - name: dokumen KT Simple milik Administrator
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${title}" }
+    expect_same: [status]
+    capture: { n: body.data.name }
+
+  - name: Administrator tidak bisa follow (toast)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.document_follow.update_follow
+      form: { doctype: KT Simple, doc_name: "${n}", following: "true" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocument Follow, where: "ref_docname = '${n}'", columns: [ref_doctype, ref_docname, user] }
+
+  - name: DocType tanpa track_changes (toast, sebelum cek izin dan dokumen)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.document_follow.follow_document
+      form: { doctype: KT Perm Target, doc_name: "e2e-${uniq}-tidak-ada" }
+    expect_same: [status, body]
+
+  - name: DocType ToDo tidak pernah diikuti (False tanpa pesan)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.document_follow.update_follow
+      form: { doctype: ToDo, doc_name: "e2e-${uniq}-tidak-ada", following: "1" }
+    expect_same: [status, body]
+
+  - name: unfollow tanpa follow (False tanpa pesan)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.document_follow.unfollow_document
+      form: { doctype: KT Simple, doc_name: "${n}" }
+    expect_same: [status, body]
+
+  - name: update_follow following=false tanpa follow
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.document_follow.update_follow
+      form: { doctype: KT Simple, doc_name: "${n}", following: "false" }
+    expect_same: [status, body]
+
+  - name: following bukan bool atau str ditolak (FrappeTypeError)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.document_follow.update_follow
+      json: { doctype: KT Simple, doc_name: "${n}", following: [1] }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: user_limited tanpa document_follow_notify (toast)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.document_follow.update_follow
+      form: { doctype: KT Simple, doc_name: "${n}", following: "true" }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocument Follow, where: "ref_docname = '${n}'", columns: [ref_doctype, ref_docname, user] }
+
+  - name: login user_follow
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_follow@example.com, pwd: "Karat#Test1" }
+    expect_same: [status]
+
+  - name: user_follow follow dokumen Administrator
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.document_follow.update_follow
+      form: { doctype: KT Simple, doc_name: "${n}", following: "true" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocument Follow, where: "ref_docname = '${n}'", columns: [ref_doctype, ref_docname, user, owner, modified_by] }
+
+  - name: user_follow follow lagi (sudah diikuti, False)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.document_follow.follow_document
+      form: { doctype: KT Simple, doc_name: "${n}" }
+    expect_same: [status, body]
+
+  - name: user_follow tanpa read Role (track_changes 1, False tanpa pesan)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.document_follow.follow_document
+      form: { doctype: Role, doc_name: KT Manager }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocument Follow, where: "ref_doctype = 'Role'", columns: [ref_doctype, ref_docname, user] }
+
+  - name: user_follow DocType tanpa track_changes (KT Restricted, toast sebelum cek read)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.document_follow.follow_document
+      form: { doctype: KT Restricted, doc_name: kt4-restricted-1 }
+    expect_same: [status, body]
+
+  - name: user_follow unfollow lewat update_follow
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.document_follow.update_follow
+      form: { doctype: KT Simple, doc_name: "${n}", following: "0" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocument Follow, where: "ref_docname = '${n}'", columns: [ref_doctype, ref_docname, user] }
+
+  - name: user_follow membuat dokumen (follow_created_documents)
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${title2}" }
+    expect_same: [status, body._server_messages]
+    capture: { m: body.data.name }
+    db_check:
+      - { table: tabDocument Follow, where: "ref_docname = '${m}'", columns: [ref_doctype, ref_docname, user, owner] }
+
+  - name: user_follow unfollow_document dokumen sendiri
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.document_follow.unfollow_document
+      form: { doctype: KT Simple, doc_name: "${m}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocument Follow, where: "ref_docname = '${m}'", columns: [ref_doctype, ref_docname, user] }
+
+  - name: user_follow follow_document dokumen sendiri (respons dokumen)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.document_follow.follow_document
+      form: { doctype: KT Simple, doc_name: "${m}" }
+    expect_same: [status, body]
+
+  - name: user_follow hapus dokumen sendiri (Document Follow ikut terhapus)
+    request:
+      method: DELETE
+      path: "/api/resource/KT Simple/${m}"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocument Follow, where: "ref_docname = '${m}'", columns: [ref_doctype, ref_docname, user], settle: 5000 }
+
+  - name: logout user_follow
+    request:
+      method: POST
+      path: /api/method/logout
+    expect_same: [status]
+
+  - name: hapus dokumen Administrator
+    request:
+      method: DELETE
+      path: "/api/resource/KT Simple/${n}"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocument Follow, where: "ref_docname = '${n}'", columns: [ref_doctype, ref_docname, user], settle: 5000 }

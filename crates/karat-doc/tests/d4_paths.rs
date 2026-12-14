@@ -433,7 +433,9 @@ async fn docstatus_single_besar() {
     assert_eq!(n, 0);
 }
 
-/// `lifecycle.rs:insert_with` (STUB S-DOC-19): user dengan `follow_created_documents` (Document Follow).
+/// `lifecycle.rs:insert_with` (dulu STUB S-DOC-19, port M5 S14): user dengan `follow_created_documents` memanggil
+/// `document_follow.py:_follow_document`; Administrator ditolak dengan toast `Administrator can't follow` tanpa
+/// Document Follow (`model/document.py:insert` 763-765), insert tetap sukses.
 #[tokio::test]
 async fn follow_created_documents() {
     let mut ctx = db_ctx!();
@@ -444,12 +446,24 @@ async fn follow_created_documents() {
     )
     .await
     .unwrap();
-    let err = insert_err(
+    let mut st = DocState::from_dict(
         &mut ctx,
-        json!({"doctype": "KT Simple", "title": "d4-paths-follow"}),
+        obj(json!({"doctype": "KT Simple", "title": "d4-paths-follow"})),
+    )
+    .await
+    .unwrap();
+    lifecycle::insert(&mut ctx, &mut st).await.unwrap();
+    let toast = ctx.message_log.last().expect("toast follow");
+    assert!(toast.alert, "{toast:?}");
+    assert_eq!(toast.message, json!("Administrator can't follow"));
+    let name = st.doc.get("name").cloned().unwrap();
+    let n = count(
+        &mut ctx,
+        "SELECT COUNT(*) AS n FROM `tabDocument Follow` WHERE `ref_doctype` = 'KT Simple' AND `ref_docname` = ?",
+        &[name],
     )
     .await;
-    assert_d4(&err, "follow_created_documents");
+    assert_eq!(n, 0);
 }
 
 /// `lifecycle.rs:db_set` (STUB S-DOC-12): `db_set` pada Single.
