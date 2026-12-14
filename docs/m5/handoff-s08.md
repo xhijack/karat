@@ -25,7 +25,8 @@ S8 mengerjakan auth II M5 ([plan.md](plan.md) bagian 3.2 S8, M5-D1 e, M5-D14, U5
 | Skenario `write/auth/login_lockout`, `write/auth/send_login_link_rate` (`reset`): `--check` lulus, self-check Karat vs Karat lulus (19/19 dan 10/10 termasuk dbdiff); self-check OE belum (slot `res-lock.sh` ditolak: swap > 6 GiB), lihat bagian 3 | sebagian (OE) | `37b811b` |
 | Agen lanjutan ke-2: `frappe.call` di dalam proses (`api::Dispatcher::call`) menegakkan `@rate_limit` lewat `rate_limit::call_checked` (batas yang dulu dicatat hilang); kelebihan argumen posisional kini `TypeError` fase 2 dengan urutan `ceval.c:initialize_locals` dan teks `too_many_positional` CPython (`from A to N`, `was`, keyword-only); spec ber-`@rate_limit` tidak memvalidasi tipe argumen posisional (`rate_limit.wrapper` `co_argcount` 0); baris owners `api/mod.rs` lewat ORCH `be7be71` | selesai | `5265891` |
 | Agen lanjutan ke-2: regresi sesudah `5265891` (oracle vs Karat shared `read/search/`, `auth/`, `www/login`, `read/link/`, `desk/limited/link_search`, `read/list/contact_address`: 38 lulus, 367 PASS, 0 FAIL, H5 0, counter oracle tetap 73 entri), self-check Karat vs Karat dua skenario `reset` 29/29, `make check` 1.560/0, uji DB pribadi `karat-http`+`karat-auth` 235/0, `cargo deny` ok, `KARAT_STUB_GATE=M4` 13/13; OE tetap tertahan swap; pembersihan | selesai | (commit ini) |
-| Penutupan 14 Des (1): `write/auth/send_login_link_rate` membandingkan `headers.retry-after` di dua langkah 429 dengan `tolerance: { headers.retry-after: 5 }` (field S3 `85a25e3`); `--check` lulus; self-check OE (`karat_m5s08_oe`, slot `oe`) 3 run 10/10, OE vs Karat pribadi 19308 2 run 10/10 termasuk dbdiff; lihat bagian "Penutupan 14 Des" | selesai | (commit ini) |
+| Penutupan 14 Des (1): `write/auth/send_login_link_rate` membandingkan `headers.retry-after` di dua langkah 429 dengan `tolerance: { headers.retry-after: 5 }` (field S3 `85a25e3`); `--check` lulus; self-check OE (`karat_m5s08_oe`, slot `oe`) 3 run 10/10, OE vs Karat pribadi 19308 2 run 10/10 termasuk dbdiff; lihat bagian "Penutupan 14 Des" | selesai | `e85efbc` |
+| Penutupan 14 Des (2)-(4): gladi `write/auth/login_lockout` di OE dengan `user_lockout` buatan logika `seed_v5_users` (pristine gladi `karat_m5s08_pristine_lk`): self-check OE 2 run 19/19; OE vs Karat 2 run 16/3 FAIL (langkah 1, `db_check` 16, dbdiff) karena request pertama sesudah cache dikosongkan berjalan sebagai Administrator di upstream (`get_installed_apps` -> `connect()`); draft ADR 0008 (rekomendasi fail-safe + DEV-47); prosedur jendela G1; komentar kepala skenario | sebagian (menunggu keputusan ADR 0008) | (commit ini) |
 
 ## Penutupan 14 Des
 
@@ -54,6 +55,121 @@ detik, impor snapshot v4); DB pristine `karat_m5s08_pristine` cocok `fixtures/pr
      REQUESTS` + `Retry-After: 3593`, Karat `429 Too Many Requests` + `retry-after: 3593`; kunci Karat
      `karat_m5s08|rl:frappe.www.login.send_login_link:127.0.0.1:3600`. Bahwa 3600 vs 60, format lain, dan header di satu
      sisi saja tetap gagal dibuktikan uji runner S3 `runner::tests::retry_after_dengan_toleransi` (server tiruan).
+2. **Gladi `write/auth/login_lockout` di OE dengan `user_lockout` buatan logika seed v5** (FR-AUTH-7, M5-D5 c). Image
+   dan snapshot OE masih v4 (`seed.py` di image tidak memuat `seed_v5`), jadi `user_lockout` dibuat di DB OE dengan
+   logika `oracle/apps/karat_fixtures/karat_fixtures/seed.py:seed_v5_users` baris F6 (User `User Lockout`, role `KT
+   User`, `send_welcome_email` 0, `new_password` fixture, `creation`/`modified` `ts5(1, 2)` = `2026-12-02
+   01:00:02.000002`, `flags.keep_user_and_timestamp`, `insert(ignore_permissions=True)`, timestamp Notification
+   Settings disamakan) lewat `scripts/oracle-sandbox.sh exec env/bin/python - < mk_lockout.py` (`frappe.init(site=
+   "oracle.localhost", sites_path="sites")`, `connect`, `set_user("Administrator")`, insert, commit) dengan `worker`
+   hidup untuk job `create_contact`. Insert User nyata itu mengubah 12 tabel (`__Auth`, `tabComment`, `tabContact`,
+   `tabContact Email`, `tabDefaultValue`, `tabDocShare`, `tabHas Role`, `tabNotification Settings`, `tabNotification
+   Type Preference`, `tabPermission Log`, `tabUser`, `tabUser Social Login`; `reset-db --verify-only` terhadap pristine
+   v4). DB OE itu lalu disalin menjadi pristine gladi `karat_m5s08_pristine_lk` (`CREATE DATABASE … COMMENT 'S8
+   penutupan: salinan OE v4 + user_lockout (seed_v5_users), bukan snapshot'`, `mariadb-dump --single-transaction |
+   mysql`, 28 detik; `--verify-only` OE = pristine_lk), sehingga runner mereset OE dan Karat pribadi dari pristine yang
+   sama-sama memuat `user_lockout`. Hasil (`DIFFTEST_PRISTINE_DB=karat_m5s08_pristine_lk`, env lain sama dengan butir 1):
+   - Self-check OE `--self-check --only-exact write/auth/login_lockout`: 2 run LULUS 19 PASS / 0 FAIL, 5,0 detik per run
+     termasuk dua reset (langkah ke-12 jauh di bawah batas 60 detik); langkah 16 = 500 `SecurityException` di kedua
+     sisi (5xx tiruan oracle 1).
+   - OE vs Karat pribadi 19308: 2 run GAGAL 16 PASS / 3 FAIL, deterministik. Langkah 2-15, 17, 18 sama, dan langkah 16
+     sama di `status`, `body`, `headers.set-cookie` (tracker per user Karat = oracle). Yang beda hanya:
+     - langkah 1 `raw`: oracle `{"message":"Invalid login credentials","exception":"frappe.exceptions.AuthenticationError","exc_type":"AuthenticationError","exc":"<EXC>"}`
+       (138 karakter), Karat `{"message":"Invalid login credentials","exc_type":"AuthenticationError"}` (72);
+     - `db_check` langkah 16 `db[tabActivity Log][0].owner`: oracle `Administrator`, Karat `Guest`;
+     - dbdiff `tabActivity Log.added[0].owner` dan `.modified_by`: oracle `Administrator`, Karat `Guest` (baris
+       kegagalan pertama; 16 baris Activity Log lain sama).
+   Penyebabnya bukan tracker S8 tetapi perilaku upstream yang belum di-port (butir 3).
+3. **Temuan: request pertama tanpa `<db>|installed_app_modules` berjalan sebagai Administrator sampai `LoginManager`**.
+   Rantai upstream (v16.63.1): `frappe/app.py:init_request` (188-202) memanggil `frappe.init(site, …,
+   is_request=True)` sebelum `frappe.connect(set_admin_as_user=False)`; `frappe/__init__.py:init` baris 224 memanggil
+   `setup_module_map(include_all_apps=False)` (1052-1081), yang saat `client_cache` `installed_app_modules` kosong
+   memanggil `get_installed_apps` (937-955); karena `frappe.db` belum ada, fungsi itu memanggil `connect()` dengan
+   bawaan `set_admin_as_user=True` (baris 280 `set_user("Administrator")`). `connect(set_admin_as_user=False)` di
+   `init_request` tidak mengembalikan user, jadi `frappe.session.user` = Administrator sampai `LoginManager` membuat atau
+   melanjutkan sesi. Request biasa langsung dikoreksi (`make_session(resume=True)`/`login_as_guest`), tetapi login yang
+   gagal (`auth.py:LoginManager.fail` 330-336) menulis Activity Log dengan owner/modified_by Administrator
+   (`activity_log.py:add_authentication_log`, `Document.set_user_and_timestamp`), dan `utils/response.py:report_error`
+   (39-53) melampirkan `exception` dan `exc` berisi traceback Python ke klien Guest karena `is_traceback_allowed()`
+   (68-78) melihat `is_system_user()` benar (System Settings fixture `allow_error_traceback` 1). Bukti manual di OE (14
+   Des 09.58-10.02 WIB, request `POST /api/method/login` password salah):
+   - tanpa mengosongkan apa pun: respons 72 karakter, owner Guest;
+   - `DEL` semua kunci selain `rq:*`: request pertama memuat `exception` + `exc` traceback lengkap (`app.py` line 115
+     `init_request` … `auth.py` line 336 `fail`), owner Administrator; request kedua normal;
+   - `DEL karat_m5s08_oe|app_hooks` saja: normal; `DEL karat_m5s08_oe|installed_app_modules` saja: request pertama
+     beranomali, kedua normal;
+   - `DEL installed_app_modules`, lalu `GET /api/method/ping`, lalu login gagal: normal (request apa pun mengisi ulang);
+   - `bench --site oracle.localhost clear-cache` (`frappe.clear_cache`, `global_cache_keys` memuat
+     `installed_app_modules`): kunci hilang, login gagal berikutnya beranomali (traceback ke Guest, owner
+     Administrator). Jadi perilaku ini terlihat di produksi sesudah setiap `clear_cache` atau Redis cache dikosongkan.
+   Karat tidak punya padanan (sesi Guest sejak awal request; `crates/karat-auth/src/login.rs:authenticate` dan
+   `karat-http/src/response.rs:report_error` tidak melihat Administrator), jadi skenario `reset` yang request
+   pertamanya login gagal berbeda. Dari 3 skenario `isolation: reset` yang request pertamanya ke `/api/method/login*`
+   (`write/auth/login_lockout`, `write/auth/send_login_link_rate` lewat path, `write/desk/notification_settings_boot`),
+   hanya `login_lockout` yang langkah pertamanya login gagal; `send_login_link_rate` lulus OE vs Karat (bukan jalur
+   login, sesi Guest dilanjutkan sebelum handler). Keputusan tiru atau deviasi di luar wewenang S8: draft ADR 0008 di
+   bawah. Komentar kepala `scenarios/write/auth/login_lockout.yaml` mencatat temuan ini; ekspektasi skenario tidak
+   diubah (tidak dilonggarkan).
+4. **Prosedur `write/auth/login_lockout` untuk jendela G1** (sesudah fixture v5 G1, handoff-s04 bagian 4.1). Jangan
+   pernah mengunci `user_lockout` di oracle hidup di luar jendela; pagar S3 (`6db279f`) menolak `write/` terhadap
+   oracle hidup tanpa token, dan skenario `reset` tetap `TIDAK-DIJALANKAN` tanpa token.
+   1. Prasyarat: image dan snapshot v5 terpasang, `fixtures/verify-v5.sql` `JUMLAH BEDA 0` (memuat baris
+      `user_lockout`), pristine v5 G1 cocok `fixtures/pristine-v5.sums`, keputusan draft ADR 0008 diambil. Bila
+      keputusan belum ada atau belum diterapkan, hasil OE vs Karat yang benar adalah 16 PASS / 3 FAIL persis seperti
+      butir 2 (langkah 1, `db_check` 16, dbdiff owner/modified_by satu baris Activity Log), bukan regresi tracker.
+   2. OE (tanpa jendela, slot `oe`): `SANDBOX_STAGE=g1 SANDBOX_DB=karat_m5g01_oe SANDBOX_HTTP_PORT=19791
+      SANDBOX_REDIS_PORT=19891 SANDBOX_SOCKETIO_PORT=19991` (regex OE menolak `karat_m5g1_oe`), `serve > oe.env`,
+      `eval "$(grep '^export ' oe.env)"`, `worker`, `heartbeat` <= 5 menit. Pristine v5 lewat `ensure_pristine_db`.
+      Self-check: `DIFFTEST_RESET=all DIFFTEST_PRISTINE_DB=<pristine v5> DIFFTEST_ADMIN_DB=mysql://root:…@127.0.0.1:3320
+      DIFFTEST_KARAT_SITES=var/sites-karat_m5g1 karat-difftest --self-check --only-exact write/auth/login_lockout`
+      (harapan 19/19, langkah 16 500 `SecurityException`, 5xx tiruan oracle 1). OE vs Karat: tambah
+      `DIFFTEST_KARAT_URL=http://127.0.0.1:19510 DIFFTEST_KARAT_DB=mysql://root:…@127.0.0.1:3320/karat_m5g1`, tanpa
+      `--self-check`. Akhiri `down --drop`.
+   3. Oracle hidup (hanya di jendela, token `KARAT_ORACLE_WINDOW` terekspor, atau di dalam `ci.sh full`): skenario ikut
+      daftar `reset` (bersama `write/auth/send_login_link_rate`); runner mereset DB oracle dari pristine v5 dan
+      mem-FLUSHALL `redis-cache` oracle, jadi langkah 1 selalu kena butir 3. Syarat run: tidak ada klien host lain yang
+      gagal login ke oracle selama skenario (tracker IP `10.0.2.1` dipakai bersama; skenario menambah paling banyak 6
+      kegagalan IP di antara dua login Administrator, jadi lebih dari 4 kegagalan dari klien lain dalam 60 detik
+      mengunci semua login host, termasuk Administrator, selama 60 detik); langkah ke-12 (request ke-16) < 60 detik
+      sesudah kegagalan pertama (gladi OE: seluruh skenario 5 detik).
+   4. Sesudah run: hash `login_failed_count`/`login_failed_time` Redis cache oracle memuat `user_lockout` count 11
+      tanpa TTL (lepas sendiri 60 detik sesudah kegagalan pertama, hilang di FLUSHALL reset berikutnya); tracker IP
+      sudah direset login Administrator terakhir; 3 sesi Administrator sudah di-logout skenario; 17 baris Activity Log
+      dibuang pemulihan runner/`finalize_oracle`. Tidak ada pembersihan manual tambahan.
+   5. Pengganti sebelum snapshot v5 (tahap gelombang 2 yang butuh user v5 di OE): cara butir 2 (`mk_lockout.py` dari
+      logika `seed_v5_users`, salin DB OE ke pristine `<db>_pristine_<x>` dengan komentar bukan `snapshot:`, jadi
+      `ensure_pristine_db` membangunnya ulang bila dipanggil atasnya). Pristine seperti itu tidak cocok manifest dan
+      tidak boleh dipakai sebagai bukti gerbang.
+
+### Draft ADR 0008 (usulan; berkas `docs/adr/` bukan milik S8, ORCH memindahkannya)
+
+Judul usulan: `docs/adr/0008-request-pertama-sesudah-clear-cache-sebagai-administrator.md`. Status: draft, menunggu
+ORCH/user.
+
+- **Konteks**: butir 3. Perilaku upstream terlihat dari luar (CLAUDE.md "Gaya port": bawaan tiru), tetapi wujudnya
+  traceback Python ke klien yang belum login dan owner audit Activity Log yang salah, muncul sesudah setiap
+  `clear_cache`/pengosongan Redis cache. Pola keputusan yang ada: K-M5-6 (R0A-2 fail-safe, DEV-45 diperluas), U5 (K1-K4
+  fail-safe, K5-K11 tiru).
+- **Opsi A, tiru**: Karat menandai "cache app dingin" dengan kunci Redis `<db>|installed_app_modules` (dihapus
+  `clear_cache` Karat lewat `GLOBAL_CACHE_KEYS` `crates/karat-meta/src/cache.rs`): setiap request menjalankan `SET
+  <kunci> <penanda> NX GET` (Redis >= 7.0; satu perintah, bisa dipipeline dengan baca sesi), dan bila kunci tadinya tidak
+  ada, sesi dianggap Administrator sampai `LoginManager` (owner Activity Log `fail` dan `is_traceback_allowed` di
+  `report_error`; `exc` tetap baris exception, DEV-1). Biaya: satu perintah Redis per request (NFR-2), hunk
+  `karat-http/src/pipeline.rs` dan `karat-auth/src/login.rs`; sengaja meniru kebocoran traceback ke Guest. Padanan
+  tidak sempurna: upstream memakai cache klien per proses (`client_cache`), Karat hanya bisa meniru lewat kunci Redis.
+- **Opsi B, fail-safe + DEV-47** (rekomendasi): Karat tetap Guest sejak awal request (sudah perilaku sekarang, tanpa
+  kode). Daftarkan DEV-47 "request pertama sesudah cache dikosongkan tidak berjalan sebagai Administrator: login gagal
+  tanpa traceback, owner Activity Log Guest" dan tandai di `login_lockout`: langkah 1 `expect_same: [status, body,
+  headers.set-cookie]` dengan `ignore` `body.exception`/`body.exc` `deviation: DEV-47` (atau `deviation: DEV-47` per
+  langkah), `db_check` langkah 16 dan dbdiff untuk `owner`/`modified_by` baris Activity Log kegagalan pertama (bentuk
+  penanda dipilih pemilik DEV; `raw` tidak bisa diabaikan per path). Kandidat GHSA upstream (traceback ke klien tanpa
+  login sesudah `clear_cache`, atribusi audit salah), draf oleh ORCH di luar repo seperti DEV-45/DEV-46.
+- **Opsi C, urutan skenario**: sisipkan `GET /api/method/ping` sebelum langkah 1 supaya cache terisi. Sendirian ini
+  menyembunyikan beda yang nyata (melonggarkan, dilarang); hanya sah bila digabung A atau B dengan skenario khusus
+  yang menguji request pertama sesudah reset.
+- **Rekomendasi**: B. Alasan: perilaku upstream bergantung pada state cache per proses Python yang tidak dimiliki Karat,
+  meniru berarti membocorkan traceback dengan sengaja dan menambah biaya per request, sedangkan B tanpa kode Karat dan
+  konsisten dengan K-M5-6. Pemilik penerapan: S8 (skenario) dan agen gerbang (baris DEV-47 `docs/deviations.md`).
 
 ## 1. Antarmuka nyata
 
@@ -117,7 +233,7 @@ Semua signature [interfaces.md](interfaces.md) bagian 3 dan 6 milik S8 ada persi
 
 | Skenario | Isolasi | Status |
 | --- | --- | --- |
-| `write/auth/login_lockout` (baru, `milestone: M5`, 18 langkah + dbdiff) | `reset` | `--check` lulus. Self-check Karat vs Karat (`DIFFTEST_RESTORE=karat`) lulus 19/19 termasuk dbdiff. Snapshot v4 tidak punya `user_lockout` (fixture v5 F6, G1): dengan pristine v4 murni semua login `user_lockout` menjadi "Invalid login credentials" (langkah 16 401 di kedua sisi, jalur kunci user tidak teruji); dengan `user_lockout` tiruan (salinan baris `user_limited` di `karat_m5s08_pristine`, hanya DB pribadi) langkah 16 = 500 `SecurityException`, body `{"exc_type":"SecurityException","_server_messages":"[...Your account has been locked and will resume after 60 seconds...]"}` tanpa `message`/`exc`/Set-Cookie, sama dengan bukti oracle auth.md 3.3. Self-check OE dan oracle vs Karat: jendela G1 sesudah snapshot v5 (butuh `user_lockout`) |
+| `write/auth/login_lockout` (baru, `milestone: M5`, 18 langkah + dbdiff) | `reset` | `--check` lulus. Self-check Karat vs Karat (`DIFFTEST_RESTORE=karat`) lulus 19/19 termasuk dbdiff. Snapshot v4 tidak punya `user_lockout` (fixture v5 F6, G1): dengan pristine v4 murni semua login `user_lockout` menjadi "Invalid login credentials" (langkah 16 401 di kedua sisi, jalur kunci user tidak teruji); dengan `user_lockout` tiruan (salinan baris `user_limited` di `karat_m5s08_pristine`, hanya DB pribadi) langkah 16 = 500 `SecurityException`, body `{"exc_type":"SecurityException","_server_messages":"[...Your account has been locked and will resume after 60 seconds...]"}` tanpa `message`/`exc`/Set-Cookie, sama dengan bukti oracle auth.md 3.3. Self-check OE dan oracle vs Karat: jendela G1 sesudah snapshot v5 (butuh `user_lockout`). Penutupan 14 Des: gladi OE dengan `user_lockout` buatan logika seed v5 self-check 19/19, OE vs Karat 16/3 FAIL karena upstream menjalankan request pertama sesudah cache dikosongkan sebagai Administrator (bagian "Penutupan 14 Des" butir 2-4, draft ADR 0008) |
 | `write/auth/send_login_link_rate` (baru, `milestone: M5`, 9 langkah + dbdiff) | `reset` | `--check` lulus; self-check Karat vs Karat lulus 10/10 termasuk dbdiff (5 x 500 `TypeError` tiruan oracle, H11). Penutupan 14 Des: dua langkah 429 membandingkan `headers.retry-after` (`tolerance` 5); self-check OE 3 run 10/10, OE vs Karat 2 run 10/10 (bagian "Penutupan 14 Des" butir 1). Oracle hidup vs Karat berpemulihan: jendela G1 |
 | `read/auth/get_password` (baru, `milestone: M5`, 15 langkah) | `shared` (baca saja) | self-check oracle hidup lulus 15/15 (counter/seed tetap); oracle vs Karat (`DIFFTEST_RESTORE=karat`, Karat pribadi 19308) lulus 15/15, H5 0, 5xx 0. Langkah `kt5-badtoken` 404 di kedua sisi sampai snapshot v5; sesudah G1 harus 417 `InvalidToken` di kedua sisi (diuji juga di uji DB `karat-doc/src/password.rs`) |
 
