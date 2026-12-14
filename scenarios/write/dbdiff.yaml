@@ -7,6 +7,7 @@
 #   mask_columns: [..]     nilai tidak-NULL diganti <MASK> (ada/tidaknya nilai tetap dibandingkan)
 #   mask_patterns: {kolom: [regex, ..]}  kecocokan regex diganti <MASK>
 #   decrypt: [..]          token Fernet `gAAAAA...` didekripsi dengan encryption_key bersama (M3-D17)
+#   decrypt_invalid: [..]  token Fernet literal dari kunci lain (fixture); dibandingkan literal, token gagal lain dilaporkan
 #   full:                  hanya dbdiff penuh (`karat-difftest dbdiff`), hanya tabSessions (K14):
 #     number_columns: {kolom: PREFIX}   nilai -> <PREFIXn> per sisi menurut urutan baris; kolom tidak ikut urutan
 #     json_keys: {kolom: {key: PH}}     nilai string tidak kosong key JSON di kolom teks -> <PH>
@@ -20,9 +21,14 @@ tables:
     # utils/password.py: encrypt (Fernet, IV acak per tulis) untuk field Password terenkripsi (encrypted = 1),
     # passlibctx.hash (salt acak) untuk password login (encrypted = 0).
     decrypt: [password]
+    # Fixture v5 F7 (`seed.py:BADTOKEN`, KT Types `kt5-badtoken`): token dari kunci Fernet lain, sengaja tidak bisa
+    # didekripsi (`utils/password.py:decrypt` -> 417 di kedua sisi). Hanya token persis ini dibandingkan literal; token
+    # lain yang gagal didekripsi tetap dilaporkan (G1 M5).
+    decrypt_invalid:
+      - "gAAAAABpLiwAAAAAAAAAAAAAAAAAAAAAABvOxqql6glKC3nYSR_dSWFpp3hY5QDzeYspJ4YmfBqnB9C2_fxGaDsvJeCNenZrFjOXW_LPvUmrX2gOgJJJ5oc="
     mask_patterns:
       password: ['^\$pbkdf2-sha256\$[0-9]+\$[^$]+\$[^$]+$']
-    reason: "IV Fernet dan salt pbkdf2 acak per tulis; isi terenkripsi dibandingkan setelah dekripsi"
+    reason: "IV Fernet dan salt pbkdf2 acak per tulis; isi terenkripsi dibandingkan setelah dekripsi; kt5-badtoken literal (F7)"
   tabSessions:
     # sessions.py: Session.start (csrf_token = frappe.generate_hash()); sid sudah disamarkan <SID> dari cookie.
     mask_patterns:

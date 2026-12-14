@@ -947,6 +947,7 @@ tables:
     mask_columns: [kolom, ...]         # nilai tidak-NULL -> <MASK>
     mask_patterns: { kolom: [regex] }  # kecocokan -> <MASK>; regex tidak boleh cocok dengan string kosong
     decrypt: [kolom, ...]              # token Fernet gAAAAA... didekripsi dengan encryption_key bersama
+    decrypt_invalid: [token, ...]      # token literal dari kunci lain (fixture): dibandingkan literal; wajib bersama decrypt
     full:                              # K14: hanya dbdiff penuh, hanya tabSessions (lihat "Normalisasi lingkungan")
       number_columns: { kolom: PREFIX }        # nilai -> <PREFIXn> per sisi menurut urutan baris
       json_keys: { kolom: { key: PLACEHOLDER } }  # nilai string tidak kosong key JSON -> <PLACEHOLDER>
@@ -955,7 +956,11 @@ tables:
 ```
 
 Aturan awal: `__Auth` (`decrypt` password terenkripsi, samarkan hash pbkdf2; IV/salt acak per tulis) dan
-`tabSessions` (`csrf_token` acak per login). Aturan hanya untuk nilai acak per tulis atau beda yang tercatat sebagai
+`tabSessions` (`csrf_token` acak per login). Sejak fixture v5 `__Auth` juga punya `decrypt_invalid` berisi persis token
+`seed.py:BADTOKEN` (KT Types `kt5-badtoken`, F7, kunci Fernet lain): hanya token itu yang dibiarkan literal dan
+dibandingkan apa adanya dengan sisi lain; setiap token lain yang gagal didekripsi tetap dilaporkan `InvalidToken`, dan
+token terdaftar yang ternyata bisa didekripsi dilaporkan sebagai aturan basi (G1 M5; uji
+`dbdiff::tests::aturan_repo_auth_decrypt_invalid_sama_dengan_seed_badtoken`). Aturan hanya untuk nilai acak per tulis atau beda yang tercatat sebagai
 deviasi, tidak untuk menyembunyikan selisih perilaku.
 
 **dbdiff penuh** (`karat-difftest --full-dbdiff` di dalam run, atau `karat-difftest dbdiff` terpisah; env

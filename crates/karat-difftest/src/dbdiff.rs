@@ -71,6 +71,13 @@ pub struct TableRule {
     /// Token Fernet (`gAAAAA…`) di kolom ini didekripsi dengan `encryption_key` bersama (M3-D17, H7).
     #[serde(default)]
     pub decrypt: Vec<String>,
+    /// Token Fernet literal yang memang dibuat dengan kunci lain (fixture v5 `KT Types` `kt5-badtoken`,
+    /// `oracle/apps/karat_fixtures/karat_fixtures/seed.py:BADTOKEN`; `utils/password.py:decrypt` -> 417 di kedua sisi).
+    /// Token yang persis sama dengan salah satu nilai ini tidak didekripsi dan dibandingkan literal dengan sisi lain;
+    /// token lain yang gagal tetap dilaporkan, dan token terdaftar yang ternyata bisa didekripsi dilaporkan sebagai
+    /// aturan basi (G1 M5). Wajib bersama `decrypt`.
+    #[serde(default)]
+    pub decrypt_invalid: Vec<String>,
     /// Aturan yang hanya berlaku di dbdiff penuh (K14, hanya `tabSessions`; [`FullRule`]).
     #[serde(default)]
     pub full: Option<FullRule>,
@@ -151,6 +158,16 @@ impl Config {
             }
             if let Some(f) = &r.full {
                 full_rule_problems(&at, table, f, &mut errs);
+            }
+            if !r.decrypt_invalid.is_empty() && r.decrypt.is_empty() {
+                errs.push(format!("{at}: decrypt_invalid tanpa decrypt"));
+            }
+            for t in &r.decrypt_invalid {
+                if !t.starts_with("gAAAAA") || t.trim() != t {
+                    errs.push(format!(
+                        "{at}: decrypt_invalid `{t}` bukan token Fernet (gAAAAA…)"
+                    ));
+                }
             }
             let cols = r
                 .exclude_columns
@@ -724,7 +741,8 @@ fn number_columns(v: &mut Value, f: &FullRule) {
     }
 }
 
-/// Terapkan aturan tabel ke baris (urutan: dekripsi, buang kolom, masker kolom, masker pola).
+/// Terapkan aturan tabel ke baris (urutan: dekripsi, buang kolom, masker kolom, masker pola). Token yang persis sama
+/// dengan [`TableRule::decrypt_invalid`] tidak didekripsi (literal); semua kegagalan dekripsi lain dilaporkan lewat `note`.
 pub fn apply_rule(
     rows: &mut [DumpRow],
     r: &TableRule,
@@ -746,10 +764,15 @@ pub fn apply_rule(
             if let Some(Value::String(s)) = row.values.get_mut(col)
                 && s.starts_with("gAAAAA")
             {
+                let known_bad = r.decrypt_invalid.iter().any(|t| t == s);
                 match key {
                     None => note(format!("decrypt `{col}`: encryption_key tidak ada")),
                     Some(k) => match karat_auth::crypto::fernet_decrypt(s, k) {
+                        Ok(_) if known_bad => note(format!(
+                            "decrypt `{col}` baris {i}: token decrypt_invalid bisa didekripsi (aturan basi)"
+                        )),
                         Ok(plain) => *s = plain,
+                        Err(karat_auth::crypto::DecryptError::InvalidToken) if known_bad => {}
                         Err(e) => note(format!("decrypt `{col}` baris {i}: {e}")),
                     },
                 }
@@ -1972,6 +1995,82 @@ tables:
         );
         apply_rule(&mut rows, &r, None, |m| notes.push(m));
         assert_eq!(notes.len(), 2, "{notes:?}");
+    }
+
+    #[test]
+    fn decrypt_invalid_hanya_token_literal_terdaftar() {
+        // G1 M5: fixture v5 `kt5-badtoken` (`seed.py:BADTOKEN`, kunci lain) ada di `__Auth` kedua sisi. Hanya token yang
+        // persis terdaftar yang dibiarkan literal; token lain yang gagal (mis. Karat mengenkripsi baris baru dengan kunci
+        // salah) tetap dilaporkan, juga bila ada token lain di kolom yang sama yang berhasil didekripsi.
+        const FKEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+        const TOKEN: &str = "gAAAAABlU_EAAAAAAAAAAAAAAAAAAAAAAE-VLv1LmmtoHIRfNyl-r0pd4BTUDge3N2cswX8ewqgIY9b0Ah0KnXkZwNY3R7WskQ==";
+        const BAD: &str = "gAAAAABpLiwAAAAAAAAAAAAAAAAAAAAAABvOxqql6glKC3nYSR_dSWFpp3hY5QDzeYspJ4YmfBqnB9C2_fxGaDsvJeCNenZrFjOXW_LPvUmrX2gOgJJJ5oc=";
+        // Satu karakter tengah TOKEN diubah (HMAC gagal). Karakter terakhir sebelum `==` tidak bisa dipakai: bit
+        // rendahnya dibuang dekoder base64, jadi token tetap valid.
+        let other = "gAAAAABlU_EAAAAAAAAAAAAAAAAAAAAAAE-VLv2LmmtoHIRfNyl-r0pd4BTUDge3N2cswX8ewqgIY9b0Ah0KnXkZwNY3R7WskQ==";
+        let row = |v: &str| row(&[("password", Some(v))]);
+        let r: TableRule = serde_yaml_ng::from_str(&format!(
+            "{{ decrypt: [password], decrypt_invalid: ['{BAD}'], reason: r }}"
+        ))
+        .unwrap();
+        let mut notes = Vec::new();
+        let mut rows = vec![row(TOKEN), row(BAD)];
+        apply_rule(&mut rows, &r, Some(FKEY), |m| notes.push(m));
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(rows[0].values["password"], json!("research-secret"));
+        assert_eq!(rows[1].values["password"], json!(BAD));
+        // Token lain dari kunci salah di antara token yang berhasil: tetap dilaporkan.
+        let mut rows = vec![row(TOKEN), row(BAD), row(other)];
+        apply_rule(&mut rows, &r, Some(FKEY), |m| notes.push(m));
+        assert_eq!(notes, ["decrypt `password` baris 2: InvalidToken"]);
+        assert_eq!(rows[2].values["password"], json!(other));
+        // Token terdaftar yang bisa didekripsi: aturan basi, dilaporkan, nilai tetap literal.
+        let r: TableRule = serde_yaml_ng::from_str(&format!(
+            "{{ decrypt: [password], decrypt_invalid: ['{TOKEN}'], reason: r }}"
+        ))
+        .unwrap();
+        let mut notes = Vec::new();
+        let mut rows = vec![row(TOKEN)];
+        apply_rule(&mut rows, &r, Some(FKEY), |m| notes.push(m));
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("aturan basi"), "{notes:?}");
+        assert_eq!(rows[0].values["password"], json!(TOKEN));
+        // Validasi skema.
+        let cfg: Config = serde_yaml_ng::from_str(
+            "tables:\n  a: { decrypt_invalid: [gAAAAAx], reason: r }\n  b: { decrypt: [p], decrypt_invalid: [xyz], reason: r }\n",
+        )
+        .unwrap();
+        let errs = cfg.problems(None);
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("a: decrypt_invalid tanpa decrypt")),
+            "{errs:?}"
+        );
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("b: decrypt_invalid `xyz` bukan token Fernet")),
+            "{errs:?}"
+        );
+    }
+
+    #[test]
+    fn aturan_repo_auth_decrypt_invalid_sama_dengan_seed_badtoken() {
+        // `scenarios/write/dbdiff.yaml` `__Auth.decrypt_invalid` = `seed.py:BADTOKEN` persis, dan token itu memang gagal
+        // didekripsi dengan `encryption_key` fixture (CLAUDE.md) sehingga aturan tidak basi.
+        let cfg: Config =
+            serde_yaml_ng::from_str(include_str!("../../../scenarios/write/dbdiff.yaml")).unwrap();
+        let seed = include_str!("../../../oracle/apps/karat_fixtures/karat_fixtures/seed.py");
+        let r = &cfg.tables["__Auth"];
+        assert_eq!(r.decrypt_invalid.len(), 1);
+        let t = &r.decrypt_invalid[0];
+        assert!(
+            seed.contains(&format!("\"{t}\"")),
+            "BADTOKEN seed.py berubah"
+        );
+        assert_eq!(
+            karat_auth::crypto::fernet_decrypt(t, "a2FyYXQtZml4dHVyZS12Mi1lbmNyeXB0aW9uLWtleSE="),
+            Err(karat_auth::crypto::DecryptError::InvalidToken)
+        );
     }
 
     #[test]
