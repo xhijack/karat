@@ -339,3 +339,20 @@ bagian "Keputusan ORCH sesudah review G1 (14 Des 2026 malam)" (K-M5-20..K-M5-29)
   E2E_COUNTER_GUARD=0 npx playwright test --project=reach` 1 lulus (1,8 detik); negatif `env -u ORACLE_URL
   E2E_TARGET_KIND=oe` rc 1 di `globalSetup` dengan pesan pagar, tanpa tes jalan; `down --drop` (DB dan user OE dihapus,
   slot dilepas). Self-test TS belum dipanggil `ci.sh` (berkas S3b di gelombang 2): permintaan untuk S3b atau G2.
+- [x] **3c. G1C-1** (commit yang sama dengan butir ini; review-g1 G1C-1): upstream dibaca dulu
+  (`frappe/utils/background_jobs.py:enqueue` 164-180 dedup hanya lewat `get_job` atas job di Redis, `queued`/`started`
+  menahan, job lain dihapus lalu di-enqueue ulang; 250-253 `enqueue_after_commit` menunda `enqueue_call` ke
+  `frappe.db.after_commit`; `frappe/database/database.py:rollback` -> `after_commit.reset()`). `InlinePending`
+  (`crates/karat-jobs/src/inline.rs`) kini multiset id ber-`Arc<Mutex>` yang setiap catatannya dimiliki `PendingMark`
+  yang dibawa item `AfterCommit::Job`: lepas saat item dibuang rollback (`AfterCommitQueue::on_rollback` men-drop item)
+  dan saat job mulai berjalan (`run_job` sesudah `mark_started`; `mark_done` membuang entri bersama). Hanya enqueue
+  langsung (`push_now`) yang dicatat "menunggu commit"; `enqueue_after_commit` (`defer_after_commit`) tidak dihitung
+  `queued` sebelum commit. `testing::drain` tidak lagi mengosongkan `InlinePending` (dulu menyamarkan bug). Uji baru:
+  `dedup_sesudah_rollback_diterima_after_commit`, `dedup_sesudah_rollback_diterima_langsung` (dedup di dalam request
+  tetap ditahan, sesudah rollback diterima, jalan sekali), `sesudah_selesai_job_id_sama_bisa_lagi` (termasuk sesudah
+  job gagal dan varian after-commit), `dua_after_commit_satu_transaksi_keduanya_ditunda` (dua `enqueue_call` seperti
+  upstream; jumlah eksekusi worker RQ untuk id ganda diverifikasi S10 di OE, K-M5-22); dok `rollback_membuang_job`
+  dikoreksi. `cargo test -p karat-jobs` 12 lulus; clippy `-D warnings` bersih. Sisa beda waktu yang didokumentasikan di
+  modul (sama dengan antrean Redis S10, runner di akhir request): job `enqueue_after_commit` yang sudah di-commit
+  tengah handler belum terlihat `queued` sampai runner mendorongnya; tidak terjangkau di HEAD (belum ada pemanggil
+  `ctx.enqueue` produksi, `CommitFlush` menunda Job ke akhir request).

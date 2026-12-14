@@ -12,10 +12,18 @@
 //! - enqueue langsung juga diikat ke commit (DEV-29: upstream mendorong ke Redis sebelum commit dan job tetap jalan
 //!   walau request rollback) dan menandai request `flags.commit` supaya GET/QUERY tidak membuangnya (preseden
 //!   `update_last_synced_on`, `karat-desk/src/nav/widgets.rs`); hasilnya tetap `Some(job_id)`;
-//! - status job: `queued` sejak enqueue sampai dijalankan (id yang menunggu commit dicatat di `Ctx` pemanggil, karena
-//!   upstream sudah menaruhnya di Redis), `started` selama berjalan. Job selesai/gagal langsung dibuang dari
-//!   penyimpanan: satu-satunya pembacanya (dedup `enqueue`, `is_job_enqueued`) memperlakukan `finished`/`failed` sama
-//!   dengan job yang tidak ada (`job.delete()` lalu enqueue ulang). Daftar RQ Job tetap M7 (S-QUERY-04);
+//! - status job: enqueue langsung `queued` sejak enqueue sampai dijalankan (id yang menunggu commit dicatat di `Ctx`
+//!   pemanggil, karena upstream sudah menaruhnya di Redis), `started` selama berjalan. `enqueue_after_commit` belum
+//!   `queued` sebelum commit (upstream `frappe.db.after_commit.add(enqueue_call)`: belum ada di Redis, jadi `get_job`
+//!   dedup tidak melihatnya). Catatan "menunggu commit" terikat ke item `AfterCommit::Job`-nya (G1C-1 review G1,
+//!   K-M5-20): dilepas saat item dibuang rollback (`database.py:rollback` -> `after_commit.reset()`) dan saat job mulai
+//!   berjalan, sehingga dedup sesudah rollback atau sesudah job selesai di `Ctx` yang sama diterima seperti upstream
+//!   (`background_jobs.py:enqueue` 164-180: hanya job `queued`/`started` di Redis yang menahan; job selesai dihapus
+//!   lalu di-enqueue ulang). Job selesai/gagal langsung dibuang dari penyimpanan: satu-satunya pembacanya (dedup
+//!   `enqueue`, `is_job_enqueued`) memperlakukan `finished`/`failed` sama dengan job yang tidak ada (`job.delete()` lalu
+//!   enqueue ulang). Sisa beda waktu (sama dengan antrean Redis S10, runner di akhir request): job `enqueue_after_commit`
+//!   yang sudah di-commit tengah handler belum terlihat `queued` sampai runner mendorongnya di akhir request. Daftar RQ
+//!   Job tetap M7 (S-QUERY-04);
 //! - envelope yang didorong langsung lewat `JobQueue::push` (bukan lewat `run_enqueue`) disimpan dan dijalankan oleh
 //!   `after_push` ([`InlineQueue::drain_site`]);
 //! - job gagal hanya dicatat `tracing::error!` seperti runner DEV-29 sekarang; Error Log `background_job` (DEV-37
@@ -29,7 +37,7 @@ use karat_core::jobs::{
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Site};
 use karat_http::registry::{JobSpec, Registry};
 use serde_json::{Map, Value as Json};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Satu job di penyimpanan Inline.
@@ -56,9 +64,44 @@ struct SiteJobs {
 
 type State = Arc<Mutex<HashMap<String, SiteJobs>>>;
 
-/// Id job yang di-enqueue `Ctx` ini dan masih menunggu commit (dedup di dalam satu request), di `ctx.ext`.
-#[derive(Debug, Default)]
-pub(crate) struct InlinePending(pub(crate) HashSet<JobId>);
+/// Id job yang di-enqueue langsung oleh `Ctx` ini dan masih menunggu commit atau runner (dedup di dalam satu request),
+/// di `ctx.ext`, dengan jumlah item per id. Setiap catatan dimiliki satu [`PendingMark`] yang dibawa item
+/// `AfterCommit::Job`-nya (G1C-1): item dibuang rollback = catatan lepas; job mulai berjalan = catatan lepas.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct InlinePending(Arc<Mutex<HashMap<JobId, usize>>>);
+
+impl InlinePending {
+    fn contains(&self, id: &JobId) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(id)
+            .is_some_and(|n| *n > 0)
+    }
+}
+
+/// Satu catatan "menunggu commit" [`InlinePending`]; dilepas saat di-drop (item `AfterCommit::Job` dibuang rollback,
+/// atau job mulai berjalan di [`run_job`]).
+struct PendingMark {
+    set: InlinePending,
+    id: JobId,
+}
+
+impl Drop for PendingMark {
+    fn drop(&mut self) {
+        let mut set = self
+            .set
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(n) = set.get_mut(&self.id) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                set.remove(&self.id);
+            }
+        }
+    }
+}
 
 /// Antrean job in-process (lihat dokumen modul). Satu instans per proses, dipasang komposisi lewat
 /// `Registry::job_queue` ([`crate::install`]).
@@ -131,17 +174,38 @@ impl InlineQueue {
         lock(&self.state).get(site).map_or(0, |s| s.executed)
     }
 
-    fn mark_pending(ctx: &mut Ctx, id: &JobId) {
-        match ctx.ext.get_mut::<InlinePending>() {
-            Some(p) => {
-                p.0.insert(id.clone());
-            }
+    fn mark_pending(ctx: &mut Ctx, id: &JobId) -> PendingMark {
+        let set = match ctx.ext.get::<InlinePending>() {
+            Some(p) => p.clone(),
             None => {
-                let mut p = InlinePending::default();
-                p.0.insert(id.clone());
-                ctx.ext.insert(p);
+                let p = InlinePending::default();
+                ctx.ext.insert(p.clone());
+                p
             }
+        };
+        *set.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(id.clone())
+            .or_default() += 1;
+        PendingMark {
+            set,
+            id: id.clone(),
         }
+    }
+
+    /// Satu `AfterCommit::Job` per job (lihat dokumen modul); `mark` (enqueue langsung) ikut dibawa item supaya
+    /// catatan "menunggu commit" lepas bersama item.
+    fn defer(&self, ctx: &mut Ctx, env: JobEnvelope, mark: Option<PendingMark>) {
+        let state = self.state.clone();
+        let spec = self.specs.get(&env.method).cloned();
+        let method = env.method.clone();
+        let user = env.user.clone();
+        ctx.db.after_commit(AfterCommit::Job(Job::new(
+            method,
+            user,
+            move |jctx: &mut Ctx| Box::pin(run_job(jctx, state, spec, env, mark)),
+        )));
     }
 
     /// Mulai drain `push` site bila belum ada yang berjalan.
@@ -267,19 +331,22 @@ async fn call(
     }
 }
 
-/// Badan `AfterCommit::Job` satu job `run_enqueue`: `Ctx` runner dijadikan `Ctx` job, status `started`, handler, lalu
-/// dibuang dari penyimpanan. Commit/rollback dan log galat oleh runner (DEV-29).
+/// Badan `AfterCommit::Job` satu job `run_enqueue`: `Ctx` runner dijadikan `Ctx` job, status `started` (catatan
+/// "menunggu commit" `mark` dilepas: sejak ini penyimpanan bersama yang mencatatnya), handler, lalu dibuang dari
+/// penyimpanan. Commit/rollback dan log galat oleh runner (DEV-29).
 async fn run_job(
     jctx: &mut Ctx,
     state: State,
     spec: Option<Arc<JobSpec>>,
     env: JobEnvelope,
+    mark: Option<PendingMark>,
 ) -> FrappeResult<()> {
     karat_http::after_commit_jobs::as_job_ctx(jctx, &env);
     if jctx.user_type.is_none() && jctx.user != GUEST {
         fill_user_type(jctx).await;
     }
     mark_started(&state, &env.site, &env.id, env.queue);
+    drop(mark);
     let result = call(spec, jctx, &env.method, env.kwargs).await;
     mark_done(&state, &env.site, &env.id);
     if result.is_ok() {
@@ -385,7 +452,7 @@ impl JobQueue for InlineQueue {
         let pending = ctx
             .ext
             .get::<InlinePending>()
-            .is_some_and(|p| p.0.contains(id));
+            .is_some_and(|p| p.contains(id));
         let status = stored.or(pending.then_some(JobStatus::Queued));
         Box::pin(async move { Ok(status) })
     }
@@ -421,29 +488,24 @@ impl JobQueue for InlineQueue {
         })
     }
 
-    /// Enqueue langsung diikat ke commit (DEV-29, lihat dokumen modul) dan request ditandai `flags.commit`.
+    /// Enqueue langsung diikat ke commit (DEV-29, lihat dokumen modul) dan request ditandai `flags.commit`; id dicatat
+    /// "menunggu commit" untuk dedup (upstream sudah di Redis), lepas bersama item `AfterCommit::Job`-nya.
     fn push_now<'a>(
         &'a self,
         ctx: &'a mut Ctx,
         env: JobEnvelope,
     ) -> BoxFuture<'a, FrappeResult<()>> {
-        self.defer_after_commit(ctx, env);
+        let mark = Self::mark_pending(ctx, &env.id);
+        self.defer(ctx, env, Some(mark));
         ctx.flags.commit = true;
         Box::pin(async { Ok(()) })
     }
 
-    /// Satu `AfterCommit::Job` per job (lihat dokumen modul); id dicatat menunggu commit untuk dedup.
+    /// `enqueue_after_commit`: satu `AfterCommit::Job` tanpa catatan "menunggu commit" (G1C-1: upstream
+    /// `frappe.db.after_commit.add(enqueue_call)` belum menaruh job di Redis, jadi dedup sebelum commit tidak
+    /// melihatnya dan rollback membuangnya).
     fn defer_after_commit(&self, ctx: &mut Ctx, env: JobEnvelope) {
-        Self::mark_pending(ctx, &env.id);
-        let state = self.state.clone();
-        let spec = self.specs.get(&env.method).cloned();
-        let method = env.method.clone();
-        let user = env.user.clone();
-        ctx.db.after_commit(AfterCommit::Job(Job::new(
-            method,
-            user,
-            move |jctx: &mut Ctx| Box::pin(run_job(jctx, state, spec, env)),
-        )));
+        self.defer(ctx, env, None);
     }
 
     fn after_push<'a>(&'a self, ctx: &'a mut Ctx) -> BoxFuture<'a, ()> {
@@ -601,7 +663,7 @@ mod tests {
         assert_eq!(testing::drain(&mut c).await.unwrap(), 0);
     }
 
-    /// Rollback membuang job (DEV-29, `enqueue_after_commit`); dedup sesudahnya tidak terhalang.
+    /// Rollback membuang job (DEV-29, `enqueue_after_commit`; `database.py:rollback` -> `after_commit.reset()`).
     #[tokio::test]
     async fn rollback_membuang_job() {
         let mut c = ctx("POST");
@@ -612,6 +674,144 @@ mod tests {
         c.db.rollback_and_chain().await.unwrap();
         assert_eq!(testing::drain(&mut c).await.unwrap(), 0);
         assert!(seen("rollback").is_empty());
+    }
+
+    const DEDUP_ID: &str = "dedup-g1c1:inline.localhost:x";
+
+    fn dedup_req(tag: &str, n: i64, after_commit: bool) -> EnqueueRequest {
+        let mut r = req("karat.test.record", tag, n);
+        r.job_id = Some(DEDUP_ID.into());
+        r.deduplicate = true;
+        r.enqueue_after_commit = after_commit;
+        r
+    }
+
+    async fn status(c: &Ctx, q: &InlineQueue) -> Option<JobStatus> {
+        let id = karat_core::jobs::create_job_id("inline.localhost", Some(DEDUP_ID)).unwrap();
+        q.job_status(c, &id).await.unwrap()
+    }
+
+    /// G1C-1 (review G1, K-M5-20), `enqueue_after_commit` + dedup: belum `queued` sebelum commit (upstream
+    /// `background_jobs.py:enqueue` 250-253 menunda `enqueue_call` ke `frappe.db.after_commit`, jadi `get_job` belum
+    /// melihatnya), rollback membuangnya, dan enqueue dedup sesudah rollback diterima lalu jalan sekali sesudah commit.
+    #[tokio::test]
+    async fn dedup_sesudah_rollback_diterima_after_commit() {
+        let mut c = ctx("POST");
+        let q = testing::install(&mut c, &registry());
+        assert_eq!(c.enqueue(dedup_req("g1c1-a", 1, true)).await.unwrap(), None);
+        assert_eq!(status(&c, &q).await, None, "belum queued sebelum commit");
+        c.db.rollback_and_chain().await.unwrap();
+        assert_eq!(status(&c, &q).await, None);
+        c.enqueue(dedup_req("g1c1-a", 2, true)).await.unwrap();
+        assert_eq!(c.db.after_commit_queue().pending_len(), 1, "diterima");
+        c.db.commit_and_chain().await.unwrap();
+        assert_eq!(testing::drain(&mut c).await.unwrap(), 1);
+        assert_eq!(
+            seen("g1c1-a"),
+            ["record n=2 user=Administrator none=true job=karat.test.record"]
+        );
+        assert_eq!(status(&c, &q).await, None);
+    }
+
+    /// G1C-1, enqueue langsung + dedup: `queued` sampai dijalankan (upstream sudah di Redis); rollback membuang job
+    /// (DEV-29) dan catatan "menunggu commit"-nya, jadi enqueue dedup sesudahnya diterima dan job jalan sekali
+    /// (upstream: job pertama tetap di Redis dan jalan sekali, yang kedua ditahan dedup; jumlah eksekusi sama).
+    #[tokio::test]
+    async fn dedup_sesudah_rollback_diterima_langsung() {
+        let mut c = ctx("POST");
+        let q = testing::install(&mut c, &registry());
+        assert!(
+            c.enqueue(dedup_req("g1c1-b", 1, false))
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(status(&c, &q).await, Some(JobStatus::Queued));
+        assert_eq!(
+            c.enqueue(dedup_req("g1c1-b", 9, false)).await.unwrap(),
+            None,
+            "dedup di dalam request"
+        );
+        c.db.rollback_and_chain().await.unwrap();
+        assert_eq!(status(&c, &q).await, None, "catatan lepas saat rollback");
+        assert!(
+            c.enqueue(dedup_req("g1c1-b", 2, false))
+                .await
+                .unwrap()
+                .is_some()
+        );
+        c.db.commit_and_chain().await.unwrap();
+        assert_eq!(testing::drain(&mut c).await.unwrap(), 1);
+        assert_eq!(
+            seen("g1c1-b"),
+            ["record n=2 user=Administrator none=true job=karat.test.record"]
+        );
+    }
+
+    /// G1C-1: sesudah job selesai, `job_id` yang sama bisa di-enqueue lagi di `Ctx` yang sama (upstream
+    /// `background_jobs.py:enqueue` 176-178: job finished/failed dihapus lalu di-enqueue ulang); juga untuk job gagal.
+    #[tokio::test]
+    async fn sesudah_selesai_job_id_sama_bisa_lagi() {
+        let mut c = ctx("POST");
+        let q = testing::install(&mut c, &registry());
+        assert!(
+            c.enqueue(dedup_req("g1c1-c", 1, false))
+                .await
+                .unwrap()
+                .is_some()
+        );
+        c.db.commit_and_chain().await.unwrap();
+        assert_eq!(testing::drain(&mut c).await.unwrap(), 1);
+        assert_eq!(status(&c, &q).await, None, "selesai = tidak antre");
+        assert!(
+            c.enqueue(dedup_req("g1c1-c", 2, false))
+                .await
+                .unwrap()
+                .is_some()
+        );
+        c.db.commit_and_chain().await.unwrap();
+        assert_eq!(testing::drain(&mut c).await.unwrap(), 1);
+        // Job gagal juga tidak menahan dedup berikutnya.
+        let mut f = req("karat.test.fail", "g1c1-c", 0);
+        f.job_id = Some(DEDUP_ID.into());
+        f.deduplicate = true;
+        assert!(c.enqueue(f).await.unwrap().is_some());
+        c.db.commit_and_chain().await.unwrap();
+        assert_eq!(testing::drain(&mut c).await.unwrap(), 1);
+        assert!(
+            c.enqueue(dedup_req("g1c1-c", 3, true))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        c.db.commit_and_chain().await.unwrap();
+        assert_eq!(testing::drain(&mut c).await.unwrap(), 1);
+        assert_eq!(
+            seen("g1c1-c"),
+            [
+                "record n=1 user=Administrator none=true job=karat.test.record",
+                "record n=2 user=Administrator none=true job=karat.test.record",
+                "fail",
+                "record n=3 user=Administrator none=true job=karat.test.record"
+            ]
+        );
+    }
+
+    /// G1C-1: dua `enqueue_after_commit` + dedup dengan `job_id` sama di satu transaksi keduanya ditunda (dedup
+    /// sebelum commit tidak melihat yang pertama), lalu keduanya jalan sesudah commit: upstream memanggil
+    /// `enqueue_call` dua kali (RQ `enqueue_job` mendorong id dua kali; apakah worker RQ menjalankannya dua kali
+    /// diverifikasi S10 di OE, K-M5-22).
+    #[tokio::test]
+    async fn dua_after_commit_satu_transaksi_keduanya_ditunda() {
+        let mut c = ctx("POST");
+        let q = testing::install(&mut c, &registry());
+        c.enqueue(dedup_req("g1c1-d", 1, true)).await.unwrap();
+        c.enqueue(dedup_req("g1c1-d", 2, true)).await.unwrap();
+        assert_eq!(c.db.after_commit_queue().pending_len(), 2);
+        assert_eq!(status(&c, &q).await, None);
+        c.db.commit_and_chain().await.unwrap();
+        assert_eq!(testing::drain(&mut c).await.unwrap(), 2);
+        assert_eq!(seen("g1c1-d").len(), 2);
     }
 
     /// Dedup di dalam satu request: job_id yang sama menunggu commit dihitung `queued` (upstream sudah di Redis).

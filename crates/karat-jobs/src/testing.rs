@@ -6,7 +6,7 @@
 //! bila rollback). Uji yang tidak ingin commit memakai `EnqueueRequest { now: true, .. }` (langsung di transaksi
 //! pemanggil).
 
-use crate::inline::{InlinePending, InlineQueue, job_ctx_maker};
+use crate::inline::{InlineQueue, job_ctx_maker};
 use karat_core::jobs::{JobQueue, queue_missing};
 use karat_core::{Ctx, FrappeResult};
 use karat_http::registry::Registry;
@@ -36,7 +36,8 @@ fn executed(ctx: &Ctx) -> usize {
 /// `JobQueue::push`). Job bertingkat (enqueue dari dalam job) ikut dijalankan. Tanpa `JobQueue` terpasang: galat
 /// komposisi `queue_missing`. Jumlah job dihitung lewat antrean yang dipasang [`install`] (antrean dari
 /// `bridge::install` saja: job tetap dijalankan, hasil 0); antrean selain Inline (Redis S10) tidak menjalankan apa pun
-/// di sini. Bila tidak ada lagi item after-commit tertunda, catatan dedup "menunggu commit" `ctx` dikosongkan.
+/// di sini. Catatan dedup "menunggu commit" `ctx` tidak disentuh di sini: siklusnya terikat ke item after-commit-nya
+/// (G1C-1 review G1; dulu `drain` mengosongkannya dan menyamarkan catatan yang tertinggal sesudah rollback).
 pub async fn drain(ctx: &mut Ctx) -> FrappeResult<usize> {
     let Some(queue) = ctx.ext.get::<Arc<dyn JobQueue>>().cloned() else {
         return Err(queue_missing("karat_jobs::testing::drain"));
@@ -44,8 +45,5 @@ pub async fn drain(ctx: &mut Ctx) -> FrappeResult<usize> {
     let before = executed(ctx);
     karat_http::after_commit::run_ready(ctx, &job_ctx_maker).await;
     queue.after_push(ctx).await;
-    if ctx.db.after_commit_queue().pending_len() == 0 {
-        ctx.ext.remove::<InlinePending>();
-    }
     Ok(executed(ctx).saturating_sub(before))
 }
