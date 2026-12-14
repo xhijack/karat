@@ -759,11 +759,15 @@ async fn now_di_zona_system_settings() {
     assert_eq!(res.body, r#"{"message":"2026-12-07 12:01:37.123456"}"#);
 }
 
-/// RULE-DOC-4: `rate_limit` di config site memasang `frappe.rate_limiter.apply` (hook `before_request`) yang
-/// menegakkan 429. Karat belum punya rate limiter, jadi request dijawab D-4 (fail-closed), bukan dilayani tanpa
-/// batas.
+/// RULE-DOC-4, M5 S8 (FR-AUTH-7): `rate_limit` di config site memasang `frappe.rate_limiter.apply` (hook
+/// `before_request`, `crates/karat-http/src/rate_limiter.rs`). Tanpa Redis yang terjangkau (`redis_cache` bawaan
+/// 127.0.0.1:13311 tidak ada) `frappe.cache.get` mentah gagal dan request menjadi 500 (redis-py `ConnectionError` tidak
+/// ditelan), bukan dilayani tanpa batas. Jalur Redis (header `X-RateLimit-*`, 429 `TooManyRequestsError` +
+/// `Retry-After`, `Too Many Requests` non-JSON) diuji unit di `rate_limiter.rs` dan
+/// `pipeline::tests::before_request_conf_rate_limit` dengan cache memori: Redis nyata di uji router ini memasang bus
+/// invalidasi yang membuang cache System Settings yang di-prime, lalu request menyentuh DB yang sengaja tidak ada.
 #[tokio::test]
-async fn rate_limit_di_config_dijawab_d4() {
+async fn rate_limit_di_config_tanpa_redis_500() {
     let (_s, r) = common::setup(
         "ratelimit",
         r#"{"db_name":"karat_nodb","db_password":"x","rate_limit":{"limit":0.000001,"window":60}}"#,
@@ -777,15 +781,8 @@ async fn rate_limit_di_config_dijawab_d4() {
             .unwrap(),
     )
     .await;
-    assert_eq!(res.status, 501, "{}", res.body);
-    assert!(
-        res.body.contains(r#""exc_type":"NotImplementedError""#)
-            && res
-                .body
-                .contains("Karat M1: rate_limit (frappe.rate_limiter)"),
-        "{}",
-        res.body
-    );
+    assert_eq!(res.status, 500, "{}", res.body);
+    assert!(!res.headers.contains_key("x-ratelimit-limit"));
     // Nilai falsy (`{}`) tidak memasang rate limiter, seperti `if rate_limit:` upstream.
     let (_s, r) = common::setup(
         "ratelimit-empty",

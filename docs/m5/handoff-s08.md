@@ -18,7 +18,8 @@ S8 mengerjakan auth II M5 ([plan.md](plan.md) bagian 3.2 S8, M5-D1 e, M5-D14, U5
 | Dekorator `rate_limit` (`karat-http/src/rate_limit.rs`, `call_bind` dipecah `prepare_call`/`finish_call`, `pipeline.rs:call_whitelisted`), `send_login_link` (S-AUTH-15 dipecah) | selesai | `93ee19c` |
 | `conf.rate_limit` (`karat-http/src/rate_limiter.rs`: `from_conf`, `load`, `apply`, `headers`, `update`, `respond`; `pipeline.rs:before_request`, `respond`, `html_error_page` 429; `response.rs:process_response`), S-HTTP-13 dipecah | selesai | `6a08b98` |
 | ADR 0003 menandai S-AUTH-03 "baris dihapus" (aturan 7 `stub_registry`; `KARAT_STUB_GATE=M4` merah antara `225712f` dan perbaikan ini), baris owners lewat ORCH `68b78a5` | selesai | `ab5659d` |
-| Uji tracker dua `Site` berbagi Redis Karat nyata (`KARAT_TEST_REDIS`), uji manual dua proses Karat 19308/19408, isi handoff (antarmuka, cara uji, registri, notice, upstream map, lingkungan) | selesai | (commit ini) |
+| Uji tracker dua `Site` berbagi Redis Karat nyata (`KARAT_TEST_REDIS`), uji manual dua proses Karat 19308/19408, isi handoff (antarmuka, cara uji, registri, notice, upstream map, lingkungan) | selesai | `152308d` |
+| Uji router lama `rate_limit_di_config_dijawab_d4` diperbarui (owners lewat ORCH), regresi `auth/` + `www/login` oracle vs Karat, cek HEAD di worktree bersih | selesai | (commit ini) |
 | Password field: `ignore_save_passwords` (`validate.rs:save_passwords_doc`), `crypto::get_decrypted_password_strict` (`raise_exception=True`), `karat_doc::password::get_password`, `frappe.client.get_password`, `karat_auth::password::update_password`; skenario `read/auth/get_password` (shared): self-check oracle hidup 15/15, oracle vs Karat 15/15 (baris `pub mod perm_log;` milik S7 yang ikut terbawa di `1051386` dibuang `24f4dce`, lihat Lingkungan) | selesai | `1051386` |
 | Skenario `write/auth/login_lockout`, `write/auth/send_login_link_rate` (`reset`): `--check` lulus, self-check Karat vs Karat lulus (19/19 dan 10/10 termasuk dbdiff); self-check OE belum (slot `res-lock.sh` ditolak: swap > 6 GiB), lihat bagian 3 | sebagian (OE) | `37b811b` |
 
@@ -65,6 +66,19 @@ Semua signature [interfaces.md](interfaces.md) bagian 3 dan 6 milik S8 ada persi
   DIFFTEST_PRISTINE_DB=karat_m5s08_pristine scripts/difftest.sh --self-check --self-check-target karat --only-exact
   write/auth/login_lockout --only-exact write/auth/send_login_link_rate`; oracle vs Karat tanpa pemulihan oracle
   untuk skenario shared: env yang sama tanpa `--self-check` dan `--only-exact read/auth/get_password`.
+- Regresi M2-M4 (tracker mengubah alur login): oracle vs Karat (`DIFFTEST_RESTORE=karat`, Karat pribadi 19308,
+  binary 07.25 WIB dengan tracker, `rate_limit`, Password field) `--only auth/ --only www/login`: 23 skenario shared
+  lulus, 223 PASS, 0 FAIL; tiga skenario `reset` (`write/auth/login_lockout`, `write/auth/send_login_link_rate`,
+  `write/www/login_footer_topbar`) ditolak runner di oracle hidup (`TIDAK-DIJALANKAN`, benar).
+- HEAD `152308d` di worktree bersih (`target/wt-s08`, `CARGO_TARGET_DIR=target/s08-copy`): `cargo clippy --workspace
+  --all-targets -- -D warnings` lulus; `cargo fmt --check` merah hanya karena
+  `crates/karat-difftest/src/normalize.rs` (commit S6 `6165a78`, bukan berkas S8); `cargo test --workspace
+  --no-fail-fast` 1.539 lulus, 3 gagal, 2 diabaikan: `karat-http/tests/router.rs:rate_limit_di_config_dijawab_d4`
+  (uji lama yang menegaskan D-4 `conf.rate_limit`, diperbarui S8 di commit ini menjadi
+  `rate_limit_di_config_tanpa_redis_500`, baris owners lewat ORCH), `karat-cli/tests/deps_registry.rs` (`serde_json`,
+  `thiserror` dipakai `karat-zxcvbn` S6 belum di kolom "Dipakai di" `docs/deps.md`, bukan S8), dan
+  `karat-cli/tests/oracle_methods.rs:registri_sama_dengan_karat_serve` (hunk S5 `lib.rs` karat-cli belum di HEAD saat
+  itu, bukan S8). `cargo deny check` ok. `KARAT_STUB_GATE=M4 stub_registry` 13/13.
 
 ## 3. Skenario
 
