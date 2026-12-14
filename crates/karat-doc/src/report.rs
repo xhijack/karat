@@ -1,7 +1,6 @@
 //! Controller Report sempit `Ported` (K-1, M4-D8, M4-D18; ADR 0004 varian D+), hanya untuk Report Builder
 //! non-standar: `frappe/core/doctype/report/report.py:Report` (`validate`, `before_insert`, `on_update`, `on_trash`,
-//! `clear_cache`) dan Permission Log report (`core/doctype/permission_log/permission_log.py:make_perm_log`,
-//! `insert_perm_log`, `get_changes`, `get_changes_diff`, `get_filtered_changes`).
+//! `clear_cache`) dan `get_permission_log_options` (Permission Log lewat [`crate::perm_log`]).
 //!
 //! Di luar cakupan sempit (STUB S-DESK-04, controller Report penuh M6 `SPEC.md:412`): report bertipe selain
 //! `Report Builder` (Query/Script/Custom Report: skrip, query, `execute_*`), report standar yang lolos
@@ -16,16 +15,13 @@
 //! Upstream memanggilnya sesudah handler `doc_events` (save) dan sesudah dokumen terhapus (delete); bila langkah
 //! sesudahnya gagal, Karat sudah menghapus `bootinfo` (cache yang dihitung ulang sama), upstream belum.
 //!
-//! Permission Log: [`make_perm_log`] adalah titik panggil untuk handler `doc_events["*"]`
-//! `crates/karat-doc/src/doc_events.rs:make_perm_log` (milik G2-fix/G3; permintaan di docs/m4/handoff-s09.md).
+//! Permission Log: `Report.get_permission_log_options` = [`crate::controller::DocController::perm_log_options`] (`{"fields":
+//! ["roles"]}`); log ditulis jalur umum [`crate::perm_log`] (dipindah dari modul ini, M5 S7).
 
 use crate::DocState;
 use crate::controller::{ControllerRegistry, DocController, Event};
-use crate::serialize::{AsDict, as_dict};
-use crate::{Metas, child, db, dispatch, pyval};
-use indexmap::IndexMap;
-use karat_core::model::{CHILD_TABLE_FIELDS, DEFAULT_FIELDS};
-use karat_core::{BoxFuture, Ctx, Document, ExcType, FrappeError, FrappeResult, Value};
+use crate::{child, pyval};
+use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Value};
 use serde_json::{Map, Value as Json};
 use std::sync::Arc;
 
@@ -56,6 +52,18 @@ pub fn register(reg: &mut ControllerRegistry) {
 impl DocController for ReportController {
     fn events(&self) -> &'static [Event] {
         EVENTS
+    }
+
+    /// `Report.get_permission_log_options(event)`: `{"fields": ["roles"]}`.
+    fn perm_log_options(
+        &self,
+        _st: &DocState,
+        _ev: Event,
+    ) -> Option<crate::perm_log::PermLogOptions> {
+        Some(crate::perm_log::PermLogOptions {
+            fields: Some(PERMISSION_LOG_FIELDS),
+            ..Default::default()
+        })
     }
 
     fn run<'a>(
@@ -342,294 +350,9 @@ async fn clear_cache(ctx: &mut Ctx) -> FrappeResult<()> {
     Ok(())
 }
 
-/// Titik panggil `doc_events.rs:make_perm_log` untuk Report (`permission_log.py:make_perm_log`):
-/// `get_permission_log_options` -> [`PERMISSION_LOG_FIELDS`]; `_no_perm_log` (atribut dokumen, juga key klien)
-/// melewati log.
-pub async fn make_perm_log(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
-    if dispatch::doc_flag(st, "_no_perm_log") {
-        return Ok(());
-    }
-    insert_perm_log(ctx, st, PERMISSION_LOG_FIELDS).await
-}
-
-/// `permission_log.py:insert_perm_log(doc, doc.get_doc_before_save(), fields=fields)` (tanpa `for_doctype`/
-/// `for_document`): status `Updated` bila ada dokumen lama, `Added` saat insert, selain itu `Removed`; Permission Log
-/// disisipkan `db_insert` (tanpa lifecycle) dengan `changes = frappe.as_json({"from": .., "to": ..}, indent=0)`.
-pub async fn insert_perm_log(ctx: &mut Ctx, st: &DocState, fields: &[&str]) -> FrappeResult<()> {
-    let (current, previous) = get_changes(st, fields)?;
-    if previous.is_empty() && current.is_empty() {
-        return Ok(());
-    }
-    let status = if st.doc_before_save.is_some() {
-        "Updated"
-    } else if st.flags.in_insert {
-        "Added"
-    } else {
-        "Removed"
-    };
-    let mut payload = Map::new();
-    payload.insert("from".to_owned(), Json::Object(previous));
-    payload.insert("to".to_owned(), Json::Object(current));
-    let changes = as_json_indent0(&Json::Object(payload));
-    let user = Value::from(ctx.user.as_str());
-    let mut values = IndexMap::new();
-    values.insert("owner".to_owned(), user.clone());
-    values.insert("changed_by".to_owned(), user);
-    values.insert("reference_type".to_owned(), Value::Null);
-    values.insert("reference".to_owned(), Value::Null);
-    values.insert(
-        "for_doctype".to_owned(),
-        Value::from(st.doc.doctype.as_str()),
-    );
-    values.insert(
-        "for_document".to_owned(),
-        st.doc.get("name").cloned().unwrap_or(Value::Null),
-    );
-    values.insert("status".to_owned(), Value::from(status));
-    values.insert("changes".to_owned(), Value::Str(changes));
-    let mut log = DocState::from_values(ctx, "Permission Log", values).await?;
-    let meta = log.metas.parent.clone();
-    // `db_insert` -> `naming.set_new_name(doc)`: `before_naming`, `autoname`, lalu hash.
-    dispatch::run_method(ctx, &mut log, Event::BeforeNaming).await?;
-    dispatch::run_method(ctx, &mut log, Event::Autoname).await?;
-    db::db_insert(ctx, &mut log.doc, &meta).await
-}
-
-/// `frappe.as_json(obj, indent=0)`: keluaran `indent=1` tanpa spasi indentasi. Aman karena `ensure_ascii` menulis
-/// baris baru di dalam string sebagai `\n`, jadi setiap awal baris adalah indentasi encoder.
-pub fn as_json_indent0(v: &Json) -> String {
-    karat_core::json::as_json(v)
-        .split('\n')
-        .map(|line| line.trim_start_matches(' '))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// `permission_log.py:get_changes(doc, doc_before_save, fields)`: `(current, previous)`.
-fn get_changes(
-    st: &DocState,
-    fields: &[&str],
-) -> FrappeResult<(Map<String, Json>, Map<String, Json>)> {
-    let current = filtered_changes(&st.doc, &st.metas, fields)?;
-    let Some(before) = st.doc_before_save.as_ref() else {
-        let empty: Map<String, Json> = current
-            .keys()
-            .map(|k| (k.clone(), Json::String(String::new())))
-            .collect();
-        return Ok(if st.flags.in_insert {
-            (current, empty)
-        } else {
-            (empty, current)
-        });
-    };
-    let previous = filtered_changes(before, &st.metas, fields)?;
-    get_changes_diff(current, &previous)
-}
-
-/// `doc.as_dict(no_default_fields=True, no_child_table_fields=True, no_private_properties=True)` lalu
-/// `get_filtered_changes(changes, fields)` untuk `fields` berupa nama field (bukan dict child).
-fn filtered_changes(
-    doc: &Document,
-    metas: &Metas,
-    fields: &[&str],
-) -> FrappeResult<Map<String, Json>> {
-    let meta = metas.meta_of(&doc.doctype)?;
-    let mut out = Map::new();
-    for &f in fields {
-        let is_table = meta
-            .get_field(f)
-            .is_some_and(|df| karat_core::model::TABLE_FIELDS.contains(&df.fieldtype()));
-        let value = if is_table {
-            let mut rows = Vec::new();
-            for row in doc.children.get(f).map_or(&[][..], Vec::as_slice) {
-                rows.push(Json::Object(child_row_dict(row, metas)?));
-            }
-            Json::Array(rows)
-        } else if DEFAULT_FIELDS.contains(&f) || CHILD_TABLE_FIELDS.contains(&f) {
-            Json::Null
-        } else {
-            doc.get(f).map_or(Json::Null, Value::to_json)
-        };
-        out.insert(f.to_owned(), value);
-    }
-    Ok(out)
-}
-
-/// `child.as_dict(no_default_fields=True, no_child_table_fields=True)` (properti privat child tetap ikut bila
-/// truthy: `no_private_properties` tidak diteruskan ke child).
-fn child_row_dict(row: &Document, metas: &Metas) -> FrappeResult<Map<String, Json>> {
-    let mut d = as_dict(row, metas, AsDict::default())?;
-    for k in DEFAULT_FIELDS.iter().chain(CHILD_TABLE_FIELDS.iter()) {
-        d.shift_remove(*k);
-    }
-    Ok(d)
-}
-
-/// Kunci pembanding `frozenset(row.items())` (urutan key tidak berpengaruh).
-fn row_key(row: &Json) -> FrappeResult<Vec<(String, String)>> {
-    let Json::Object(m) = row else {
-        return Ok(vec![(String::new(), row.to_string())]);
-    };
-    let mut key = Vec::with_capacity(m.len());
-    for (k, v) in m {
-        if let Json::Array(_) | Json::Object(_) = v {
-            let t = if v.is_array() { "list" } else { "dict" };
-            return Err(FrappeError::new(
-                ExcType::TypeError,
-                format!("unhashable type: '{t}'"),
-            ));
-        }
-        key.push((k.clone(), v.to_string()));
-    }
-    key.sort();
-    Ok(key)
-}
-
-/// Baris `rows` yang kuncinya tidak ada di `other` (selisih himpunan; baris ganda satu kali, urutan kemunculan.
-/// Upstream mengiterasi `set` sehingga urutan beberapa baris bergantung hash seed proses).
-fn rows_minus(rows: &[Json], other: &[Json]) -> FrappeResult<Vec<Json>> {
-    let other_keys = other
-        .iter()
-        .map(row_key)
-        .collect::<FrappeResult<Vec<_>>>()?;
-    let mut seen = Vec::new();
-    let mut out = Vec::new();
-    for row in rows {
-        let key = row_key(row)?;
-        if other_keys.contains(&key) || seen.contains(&key) {
-            continue;
-        }
-        seen.push(key);
-        out.push(row.clone());
-    }
-    Ok(out)
-}
-
-/// `permission_log.py:get_changes_diff(current_changes, previous_changes)`.
-fn get_changes_diff(
-    current: Map<String, Json>,
-    previous: &Map<String, Json>,
-) -> FrappeResult<(Map<String, Json>, Map<String, Json>)> {
-    let mut current_values = Map::new();
-    let mut previous_values = Map::new();
-    for (k, mut current_val) in current {
-        if let Json::Array(cur_rows) = &current_val {
-            let prev_rows = match previous.get(&k) {
-                Some(Json::Array(p)) => p.clone(),
-                other => {
-                    return Err(FrappeError::new(
-                        ExcType::TypeError,
-                        format!(
-                            "'{}' object is not iterable",
-                            other.map_or("NoneType", json_type_name)
-                        ),
-                    ));
-                }
-            };
-            let added = rows_minus(cur_rows, &prev_rows)?;
-            let removed = rows_minus(&prev_rows, cur_rows)?;
-            if added.is_empty() && removed.is_empty() {
-                continue;
-            }
-            previous_values.insert(k.clone(), Json::Array(removed));
-            current_val = Json::Array(added);
-        } else if previous.get(&k) == Some(&current_val) {
-            continue;
-        }
-        if !previous_values.contains_key(&k) {
-            let prev = previous
-                .get(&k)
-                .cloned()
-                .ok_or_else(|| FrappeError::new(ExcType::KeyError, format!("'{k}'")))?;
-            previous_values.insert(k.clone(), prev);
-        }
-        current_values.insert(k, current_val);
-    }
-    Ok((current_values, previous_values))
-}
-
-/// Nama tipe Python nilai JSON.
-fn json_type_name(v: &Json) -> &'static str {
-    match v {
-        Json::Null => "NoneType",
-        Json::Bool(_) => "bool",
-        Json::Number(n) if n.is_f64() => "float",
-        Json::Number(_) => "int",
-        Json::String(_) => "str",
-        Json::Array(_) => "list",
-        Json::Object(_) => "dict",
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-
-    fn obj(v: Json) -> Map<String, Json> {
-        match v {
-            Json::Object(m) => m,
-            _ => Map::new(),
-        }
-    }
-
-    /// Bentuk `changes` oracle (`frappe.as_json(..., indent=0)`, bench console 12 Des 2026).
-    #[test]
-    fn as_json_indent0_seperti_oracle() {
-        let v = json!({"to": {"roles": [{"role": "System Manager"}, {"role": "KT User"}]}, "from": {"roles": ""}});
-        assert_eq!(
-            as_json_indent0(&v),
-            "{\n\"from\": {\n\"roles\": \"\"\n},\n\"to\": {\n\"roles\": [\n{\n\"role\": \"System Manager\"\n},\n{\n\"role\": \"KT User\"\n}\n]\n}\n}"
-        );
-        assert_eq!(
-            as_json_indent0(&json!({"from": {"roles": ""}, "to": {"roles": []}})),
-            "{\n\"from\": {\n\"roles\": \"\"\n},\n\"to\": {\n\"roles\": []\n}\n}"
-        );
-        // Spasi di dalam string dan karakter non-ASCII tidak tersentuh.
-        assert_eq!(
-            as_json_indent0(&json!({"a": "  x\ny é"})),
-            "{\n\"a\": \"  x\\ny \\u00e9\"\n}"
-        );
-    }
-
-    #[test]
-    fn selisih_roles_seperti_get_changes_diff() {
-        let cur = obj(json!({"roles": [{"role": "A"}, {"role": "B"}]}));
-        let prev = obj(json!({"roles": [{"role": "B"}, {"role": "A"}]}));
-        let (c, p) = get_changes_diff(cur, &prev).unwrap_or_default();
-        assert!(c.is_empty() && p.is_empty());
-        let cur = obj(json!({"roles": [{"role": "A"}, {"role": "C"}]}));
-        let prev = obj(json!({"roles": [{"role": "A"}, {"role": "B"}]}));
-        let (c, p) = get_changes_diff(cur, &prev).unwrap_or_default();
-        assert_eq!(Json::Object(c), json!({"roles": [{"role": "C"}]}));
-        assert_eq!(Json::Object(p), json!({"roles": [{"role": "B"}]}));
-        // Field bukan tabel: sama -> dilewati; beda -> nilai lama apa adanya.
-        let (c, p) =
-            get_changes_diff(obj(json!({"x": 1})), &obj(json!({"x": 2}))).unwrap_or_default();
-        assert_eq!(
-            (Json::Object(c), Json::Object(p)),
-            (json!({"x": 1}), json!({"x": 2}))
-        );
-        let (c, p) =
-            get_changes_diff(obj(json!({"x": 1})), &obj(json!({"x": 1}))).unwrap_or_default();
-        assert!(c.is_empty() && p.is_empty());
-        // Nilai list di dalam baris: TypeError unhashable seperti frozenset.
-        let err = get_changes_diff(obj(json!({"r": [{"a": [1]}]})), &obj(json!({"r": []})))
-            .err()
-            .map(|e| e.message);
-        assert_eq!(err.as_deref(), Some("unhashable type: 'list'"));
-    }
-
-    #[test]
-    fn baris_ganda_satu_kali() {
-        let rows = vec![
-            json!({"role": "A"}),
-            json!({"role": "A"}),
-            json!({"role": "B"}),
-        ];
-        let out = rows_minus(&rows, &[json!({"role": "B"})]).unwrap_or_default();
-        assert_eq!(out, vec![json!({"role": "A"})]);
-    }
 
     /// Ctx Administrator atas DB pribadi (`KARAT_TEST_SITES`, snapshot v4); None = dilewati.
     async fn db_ctx() -> Option<Ctx> {
@@ -651,6 +374,15 @@ mod tests {
         );
         ctx.set_user("Administrator", Some("System User".into()));
         Some(ctx)
+    }
+
+    /// Handler `doc_events["*"]` `make_perm_log` jalur umum (`crate::perm_log`, M5 S7).
+    async fn make_perm_log(ctx: &mut Ctx, st: &DocState) {
+        assert!(
+            crate::perm_log::make_perm_log(ctx, st, Event::OnUpdate)
+                .await
+                .unwrap()
+        );
     }
 
     async fn perm_logs(ctx: &mut Ctx, name: &str) -> Vec<(String, String)> {
@@ -689,7 +421,7 @@ mod tests {
             row.set("__islocal", Value::Int(0));
         }
         st.flags.in_insert = true;
-        make_perm_log(&mut ctx, &st).await.unwrap();
+        make_perm_log(&mut ctx, &st).await;
         let added = "{\n\"from\": {\n\"roles\": \"\"\n},\n\"to\": {\n\"roles\": [\n{\n\"role\": \"System Manager\"\n},\n{\n\"role\": \"KT User\"\n}\n]\n}\n}";
         assert_eq!(
             perm_logs(&mut ctx, name).await,
@@ -697,26 +429,26 @@ mod tests {
         );
         st.flags.in_insert = false;
         st.doc_before_save = Some(st.doc.clone());
-        make_perm_log(&mut ctx, &st).await.unwrap();
+        make_perm_log(&mut ctx, &st).await;
         assert_eq!(perm_logs(&mut ctx, name).await.len(), 1);
         if let Some(rows) = st.doc.children.get_mut("roles") {
             rows.truncate(1);
         }
-        make_perm_log(&mut ctx, &st).await.unwrap();
+        make_perm_log(&mut ctx, &st).await;
         let updated = "{\n\"from\": {\n\"roles\": [\n{\n\"role\": \"KT User\"\n}\n]\n},\n\"to\": {\n\"roles\": []\n}\n}";
         assert_eq!(
             perm_logs(&mut ctx, name).await[1],
             ("Updated".into(), updated.into())
         );
         st.doc_before_save = None;
-        make_perm_log(&mut ctx, &st).await.unwrap();
+        make_perm_log(&mut ctx, &st).await;
         let removed = "{\n\"from\": {\n\"roles\": [\n{\n\"role\": \"System Manager\"\n}\n]\n},\n\"to\": {\n\"roles\": \"\"\n}\n}";
         assert_eq!(
             perm_logs(&mut ctx, name).await[2],
             ("Removed".into(), removed.into())
         );
         st.doc.set("_no_perm_log", Value::Int(1));
-        make_perm_log(&mut ctx, &st).await.unwrap();
+        make_perm_log(&mut ctx, &st).await;
         assert_eq!(perm_logs(&mut ctx, name).await.len(), 3);
         // DocType tabel: tanpa roles.
         let mut child_report = DocState::new_doc(&mut ctx, DOCTYPE).await.unwrap();

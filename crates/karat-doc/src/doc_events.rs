@@ -120,9 +120,32 @@ pub const STAR: [StarHandler; 12] = [
     },
 ];
 
-/// Daftarkan [`STAR`] ke registri.
+/// Handler `doc_events` khusus DocType frappe (`hooks.py:doc_events` "Contact", "DocShare") yang dipagari M5 S7
+/// (plan S7 "Pagar `doc_events` DocType M5"): no-op bersyarat seperti [`STAR`]; di luar syaratnya D-4.
+pub const DOCTYPE_HANDLERS: [StarHandler; 3] = [
+    StarHandler {
+        path: "frappe.integrations.doctype.google_contacts.google_contacts.insert_contacts_to_google_contacts",
+        upstream: "integrations/doctype/google_contacts/google_contacts.py:213",
+        noop_when: "Google Contacts doc.google_contacts tidak ada, pulled_from_google_contacts, atau sync_with_google_contacts falsy",
+        handler: insert_contacts_to_google_contacts,
+    },
+    StarHandler {
+        path: "frappe.integrations.doctype.google_contacts.google_contacts.update_contacts_to_google_contacts",
+        upstream: "integrations/doctype/google_contacts/google_contacts.py:256",
+        noop_when: "Google Contacts doc.google_contacts tidak ada, modified == creation, atau sync_with_google_contacts falsy",
+        handler: update_contacts_to_google_contacts,
+    },
+    StarHandler {
+        path: "frappe.flow.doctype.flow_session.flow_session.on_share_removed",
+        upstream: "flow/doctype/flow_session/flow_session.py:466",
+        noop_when: "share_doctype bukan Flow Session",
+        handler: flow_session_on_share_removed,
+    },
+];
+
+/// Daftarkan [`STAR`] dan [`DOCTYPE_HANDLERS`] ke registri.
 pub fn register(reg: &mut ControllerRegistry) {
-    for row in STAR {
+    for row in STAR.into_iter().chain(DOCTYPE_HANDLERS) {
         reg.doc_event(row.path, row.handler);
     }
 }
@@ -171,8 +194,9 @@ const NOTIFICATION_FOR_DOCTYPE: [&str; 5] = [
 ];
 
 /// DocType `for_doctype` yang cabang `delete_notification_count_for`-nya di-port (G3, permintaan 1 S9: insert Error Log
-/// aksi massal K-2). DocType `for_doctype` lain tetap D-4 S-DOC-12.
-const NOTIFICATION_COUNT_PORTED: [&str; 1] = ["Error Log"];
+/// aksi massal K-2; M5 S7: ToDo, pagar `doc_events` DocType M5). Communication, Event, dan Workflow Action tetap D-4
+/// S-DOC-12 (controller M6).
+const NOTIFICATION_COUNT_PORTED: [&str; 2] = ["Error Log", "ToDo"];
 
 /// `desk/notifications.py:clear_doctype_notifications` (165-176): DocType di `get_notification_config().for_doctype`
 /// -> `delete_notification_count_for` (161-162) = `frappe.cache.delete_key("notification_count:<dt>")`. Karat tidak
@@ -241,9 +265,11 @@ fn apply_permissions_for_non_standard_user_type<'a>(
     Box::pin(async move { guarded(ctx, st, Source::UserType).await })
 }
 
-/// `make_perm_log`: `hasattr(doc, "get_permission_log_options")`. Key klien bernama sama ada di `__dict__`, jadi
-/// `hasattr` benar dan pemanggilannya `TypeError`.
-fn make_perm_log<'a>(ctx: &'a mut Ctx, st: &'a mut DocState, _ev: Event) -> Out<'a> {
+/// `make_perm_log` (`permission_log.py` 34-40, `on_update` dan `after_delete`): `hasattr(doc,
+/// "get_permission_log_options")`. Key klien bernama sama ada di `__dict__`, jadi `hasattr` benar dan pemanggilannya
+/// `TypeError`. Kelas controller Rust -> [`crate::perm_log::make_perm_log`]; kelas inti tanpa controller Rust yang
+/// punya method itu (manifest `perm_log`) atau kelas dasar lain: D-4.
+fn make_perm_log<'a>(ctx: &'a mut Ctx, st: &'a mut DocState, ev: Event) -> Out<'a> {
     Box::pin(async move {
         if let Some(v) = st.doc.fields.get("get_permission_log_options") {
             return Err(FrappeError::new(
@@ -251,10 +277,9 @@ fn make_perm_log<'a>(ctx: &'a mut Ctx, st: &'a mut DocState, _ev: Event) -> Out<
                 format!("'{}' object is not callable", pyval::py_type_name(v)),
             ));
         }
-        // Report (controller sempit `Ported`, K-1, S9 W8): `get_permission_log_options` -> `{"fields": ["roles"]}`
-        // (`core/doctype/permission_log/permission_log.py:make_perm_log`; permintaan 2 S9, dipasang G3).
-        if st.doc.doctype == crate::report::DOCTYPE {
-            crate::report::make_perm_log(ctx, st).await?;
+        // Kelas controller Rust: `get_permission_log_options` lewat `DocController::perm_log_options` (Report K-1;
+        // controller M5 lain), jalur umum `crate::perm_log` (M5 S7).
+        if crate::perm_log::make_perm_log(ctx, st, ev).await? {
             return Ok(None);
         }
         let manifest = crate::controller::core_manifest()?;
@@ -270,6 +295,97 @@ fn make_perm_log<'a>(ctx: &'a mut Ctx, st: &'a mut DocState, _ev: Event) -> Out<
         }
         Ok(None)
     })
+}
+
+/// `frappe.db.exists("Google Contacts", {"name": doc.google_contacts})`: nilai None/kosong tidak pernah cocok (`name`
+/// tidak pernah NULL/kosong), jadi tanpa query; selain itu satu `SELECT` baca saja.
+async fn google_contacts_exists(ctx: &mut Ctx, st: &DocState) -> FrappeResult<bool> {
+    let Some(name) = st
+        .doc
+        .get("google_contacts")
+        .filter(|v| pyval::truthy(v))
+        .map(pyval::cstr)
+    else {
+        return Ok(false);
+    };
+    let rows = karat_db::sql(
+        &mut ctx.db,
+        "SELECT `name` FROM `tabGoogle Contacts` WHERE `name` = ? LIMIT 1",
+        &[karat_core::Value::Str(name)],
+    )
+    .await?;
+    Ok(!rows.is_empty())
+}
+
+/// `google_contacts.py:insert_contacts_to_google_contacts` (213-253): keluar bila `not exists(Google Contacts) or
+/// doc.pulled_from_google_contacts or not doc.sync_with_google_contacts`; selain itu sinkron ke Google API (D-4).
+/// Tanpa pagar ini job `create_contact` sesudah setiap insert User gagal D-4 di worker (plan S7).
+fn insert_contacts_to_google_contacts<'a>(
+    ctx: &'a mut Ctx,
+    st: &'a mut DocState,
+    _ev: Event,
+) -> Out<'a> {
+    Box::pin(async move {
+        if !google_contacts_exists(ctx, st).await?
+            || dispatch_flag(st, "pulled_from_google_contacts")
+            || !dispatch_flag(st, "sync_with_google_contacts")
+        {
+            return Ok(None);
+        }
+        // STUB S-DOC-12: sinkron Contact ke Google Contacts (googleapiclient `people().createContact`).
+        Err(FrappeError::not_implemented(
+            "insert_contacts_to_google_contacts (sinkron Google Contacts)",
+        ))
+    })
+}
+
+/// `google_contacts.py:update_contacts_to_google_contacts` (256-300): keluar bila `not exists(Google Contacts) or
+/// doc.modified == doc.creation or not doc.sync_with_google_contacts`; selain itu sinkron (D-4).
+fn update_contacts_to_google_contacts<'a>(
+    ctx: &'a mut Ctx,
+    st: &'a mut DocState,
+    _ev: Event,
+) -> Out<'a> {
+    Box::pin(async move {
+        let same = st.doc.get("modified") == st.doc.get("creation");
+        if !google_contacts_exists(ctx, st).await?
+            || same
+            || !dispatch_flag(st, "sync_with_google_contacts")
+        {
+            return Ok(None);
+        }
+        // STUB S-DOC-12: sinkron Contact ke Google Contacts (googleapiclient `people().updateContact`).
+        Err(FrappeError::not_implemented(
+            "update_contacts_to_google_contacts (sinkron Google Contacts)",
+        ))
+    })
+}
+
+/// `flow_session.py:on_share_removed` (466-469): hanya untuk DocShare atas `Flow Session` (`recheck_live_access`,
+/// relay realtime Flow); selain itu no-op.
+fn flow_session_on_share_removed<'a>(
+    _ctx: &'a mut Ctx,
+    st: &'a mut DocState,
+    _ev: Event,
+) -> Out<'a> {
+    Box::pin(async move {
+        let is_flow = st
+            .doc
+            .get("share_doctype")
+            .is_some_and(|v| pyval::as_str(v) == Some("Flow Session"));
+        if is_flow {
+            // STUB S-DOC-08: `recheck_live_access` relay Flow Session (Flow Permanen (SPEC.md:73), non-goal Studio/Flow).
+            return Err(FrappeError::not_implemented(
+                "on_share_removed Flow Session (recheck_live_access)",
+            ));
+        }
+        Ok(None)
+    })
+}
+
+/// `bool(doc.<field>)`.
+fn dispatch_flag(st: &DocState, key: &str) -> bool {
+    st.doc.get(key).is_some_and(pyval::truthy)
 }
 
 fn sqlite_search_index<'a>(ctx: &'a mut Ctx, st: &'a mut DocState, _ev: Event) -> Out<'a> {
@@ -344,5 +460,190 @@ mod tests {
             paths.extend(items);
         }
         assert_eq!(paths, seen);
+        // Handler khusus DocType: path ada di `doc_events[<DocType>]` frappe.
+        let all = hooks.dict("doc_events").expect("doc_events");
+        for row in DOCTYPE_HANDLERS {
+            assert!(reg.doc_event_handler(row.path).is_some(), "{}", row.path);
+            let found = all
+                .iter()
+                .filter(|(dt, _)| dt.as_str() != "*")
+                .any(|(_, evs)| {
+                    evs.as_object().is_some_and(|m| {
+                        m.values().any(|v| match v {
+                            Json::String(s) => s == row.path,
+                            Json::Array(a) => a.iter().any(|x| x.as_str() == Some(row.path)),
+                            _ => false,
+                        })
+                    })
+                });
+            assert!(found, "{}", row.path);
+        }
+    }
+
+    /// Ctx uji atas DB pribadi (`KARAT_TEST_SITES`) sebagai Administrator; `None` bila env tidak ada.
+    async fn db_ctx() -> Option<Ctx> {
+        let sites = std::env::var("KARAT_TEST_SITES").ok()?;
+        let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
+        let site = sites.get("karat.localhost").await.ok()?;
+        let ss = karat_db::singles::get_detached(&site, "System Settings")
+            .await
+            .ok()?;
+        let mut ctx = Ctx::new(
+            site,
+            karat_core::RequestHead::for_test("POST", "/api/method/x", &[]),
+            std::sync::Arc::new(karat_core::SystemClock),
+            ss,
+        );
+        ctx.set_user("Administrator", Some("System User".into()));
+        Some(ctx)
+    }
+
+    async fn state(ctx: &mut Ctx, doctype: &str, values: &[(&str, karat_core::Value)]) -> DocState {
+        let values = values
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), v.clone()))
+            .collect();
+        DocState::from_values(ctx, doctype, values)
+            .await
+            .expect("from_values")
+    }
+
+    fn d4(r: FrappeResult<Option<Json>>) -> String {
+        match r {
+            Err(e) if e.exc == ExcType::NotImplementedError => e.message.clone(),
+            other => panic!("harus D-4: {other:?}"),
+        }
+    }
+
+    /// Pagar ToDo (`desk/notifications.py:clear_doctype_notifications` -> `delete_notification_count_for`): kunci
+    /// `notification_count:ToDo` site dihapus, tanpa D-4 (insert/simpan/hapus/rename ToDo).
+    #[tokio::test]
+    async fn todo_notification_count_dihapus() {
+        let Some(mut ctx) = db_ctx().await else {
+            return;
+        };
+        let key = "notification_count:ToDo";
+        ctx.site.cache.set(key, &5, None).await.expect("set");
+        let mut st = state(&mut ctx, "ToDo", &[("description", "s7".into())]).await;
+        for ev in [
+            Event::OnUpdate,
+            Event::OnCancel,
+            Event::OnTrash,
+            Event::AfterRename,
+        ] {
+            let out = clear_doctype_notifications(&mut ctx, &mut st, ev).await;
+            assert!(matches!(out, Ok(None)), "{ev:?}: {out:?}");
+        }
+        assert!(!ctx.site.cache.exists(key).await.expect("exists"));
+        // Communication tetap D-4 (controller M6).
+        let mut st = state(&mut ctx, "Communication", &[]).await;
+        assert!(
+            d4(clear_doctype_notifications(&mut ctx, &mut st, Event::OnUpdate).await)
+                .contains("Communication")
+        );
+    }
+
+    /// Pagar Google Contacts (`google_contacts.py:insert_contacts_to_google_contacts`/`update_...`): no-op tanpa
+    /// Google Contacts yang ada, bila `pulled_from_google_contacts`, bila `modified == creation` (update), atau tanpa
+    /// `sync_with_google_contacts`; selain itu D-4. Baris Google Contacts uji di transaksi yang di-rollback.
+    #[tokio::test]
+    async fn google_contacts_no_op_bersyarat() {
+        let Some(mut ctx) = db_ctx().await else {
+            return;
+        };
+        use karat_core::Value as V;
+        let mut plain = state(&mut ctx, "Contact", &[("first_name", "s7".into())]).await;
+        assert!(matches!(
+            insert_contacts_to_google_contacts(&mut ctx, &mut plain, Event::AfterInsert).await,
+            Ok(None)
+        ));
+        assert!(matches!(
+            update_contacts_to_google_contacts(&mut ctx, &mut plain, Event::OnUpdate).await,
+            Ok(None)
+        ));
+        // Google Contacts tidak ada: no-op walau sync menyala.
+        let mut missing = state(
+            &mut ctx,
+            "Contact",
+            &[
+                ("google_contacts", "s7-gc-tidak-ada".into()),
+                ("sync_with_google_contacts", V::Int(1)),
+            ],
+        )
+        .await;
+        assert!(matches!(
+            insert_contacts_to_google_contacts(&mut ctx, &mut missing, Event::AfterInsert).await,
+            Ok(None)
+        ));
+        karat_db::execute(
+            &mut ctx.db,
+            "INSERT INTO `tabGoogle Contacts` (`name`, `creation`, `modified`, `owner`, `modified_by`) VALUES ('s7-gc', NOW(), NOW(), 'Administrator', 'Administrator')",
+            &[],
+        )
+        .await
+        .expect("insert Google Contacts");
+        let ts = V::from("2026-12-14 07:00:00.000001");
+        let mut synced = state(
+            &mut ctx,
+            "Contact",
+            &[
+                ("google_contacts", "s7-gc".into()),
+                ("sync_with_google_contacts", V::Int(1)),
+                ("creation", ts.clone()),
+                ("modified", ts.clone()),
+            ],
+        )
+        .await;
+        assert!(
+            d4(insert_contacts_to_google_contacts(&mut ctx, &mut synced, Event::AfterInsert).await)
+                .contains("Google Contacts")
+        );
+        // update: modified == creation (insert) -> no-op; sesudahnya D-4.
+        assert!(matches!(
+            update_contacts_to_google_contacts(&mut ctx, &mut synced, Event::OnUpdate).await,
+            Ok(None)
+        ));
+        synced
+            .doc
+            .set("modified", V::from("2026-12-14 07:00:01.000001"));
+        assert!(
+            d4(update_contacts_to_google_contacts(&mut ctx, &mut synced, Event::OnUpdate).await)
+                .contains("Google Contacts")
+        );
+        synced.doc.set("pulled_from_google_contacts", V::Int(1));
+        assert!(matches!(
+            insert_contacts_to_google_contacts(&mut ctx, &mut synced, Event::AfterInsert).await,
+            Ok(None)
+        ));
+        synced.doc.set("sync_with_google_contacts", V::Int(0));
+        assert!(matches!(
+            update_contacts_to_google_contacts(&mut ctx, &mut synced, Event::OnUpdate).await,
+            Ok(None)
+        ));
+        ctx.db.rollback_and_chain().await.expect("rollback");
+    }
+
+    /// Pagar Flow Session (`flow_session.py:on_share_removed`): hapus DocShare selain Flow Session no-op.
+    #[tokio::test]
+    async fn flow_session_share_removed() {
+        let Some(mut ctx) = db_ctx().await else {
+            return;
+        };
+        let mut st = state(
+            &mut ctx,
+            "DocShare",
+            &[("share_doctype", "KT Simple".into())],
+        )
+        .await;
+        assert!(matches!(
+            flow_session_on_share_removed(&mut ctx, &mut st, Event::OnTrash).await,
+            Ok(None)
+        ));
+        st.doc
+            .set("share_doctype", karat_core::Value::from("Flow Session"));
+        assert!(
+            d4(flow_session_on_share_removed(&mut ctx, &mut st, Event::OnTrash).await)
+                .contains("Flow Session")
+        );
     }
 }
