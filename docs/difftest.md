@@ -137,6 +137,7 @@ headers: { Accept: application/json }   # header semua langkah; header langkah m
 vars: { title: "e2e-${uniq}-x" }        # variabel awal, di-render per sisi (lihat di bawah)
 ts_tolerance: 300              # detik, untuk cek pergeseran timestamp (default 300)
 isolation: shared              # M3: shared (default) | reset (tahap S4; lihat "Data tulis (M3)")
+ddl: false                     # M5 (S3): skenario DDL; wajib isolation: reset (lihat "Langkah berisiko dan ddl (M5)")
 volatile: ['KTS-\d{5}(-\d+)?'] # M3: regex nilai yang berbeda antar sisi hanya di self-check (counter bersama)
 db_diff: auto                  # M3 (perilaku tahap S4): auto | { mode: off, reason: "…" } | { mode: off, deviation: DEV-n }
 steps:
@@ -1225,6 +1226,76 @@ scripts/oracle-sandbox.sh down [--drop]      # --drop: DROP DATABASE, DROP USER 
   slot `oe` `scripts/res-lock.sh` (`hold`) sampai `down`; kode 3 = slot tidak didapat (lapor ORCH).
 - **Uji**: `scripts/oracle-sandbox.sh --self-test` (regex, port, container ganda dengan docker tiruan, bind `ss`,
   detak kedaluwarsa dan `stop` dengan Redis sementara; tanpa image oracle dan tanpa slot).
+
+## Target OE dan pagar oracle hidup di runner (M5, tahap S3)
+
+docs/m5/plan.md M5-D18 h butir 1-3, M5-D5 l. Pelengkap bagian "Oracle efemeral" (sandbox milik S2).
+
+- **Pagar oracle hidup**: reset DB, `FLUSHALL` `redis-cache`, dan pemulihan berkas sisi oracle hidup (DB tanpa awalan
+  `karat_`, atau pengosong cache/berkas lewat `docker compose`) hanya berjalan bila proses membawa token jendela aktif
+  (`KARAT_ORACLE_WINDOW`, `fsrestore::inside_oracle_window`). Di luar jendela skenario `isolation: reset` dilaporkan
+  `TIDAK-DIJALANKAN` tanpa request apa pun (`main.rs:reset_setup`, `runner.rs:live_oracle_fence` di
+  `Runner::reset_side`, `oracle_jobs::flush_oracle_cache`).
+- **Target OE** (`DIFFTEST_ORACLE_KIND=oe`, dicetak `scripts/oracle-sandbox.sh serve`): wajib `DIFFTEST_ORACLE_DB`
+  (DB `karat_m5<s|g|r>NN_oe`), `DIFFTEST_ORACLE_REDIS=127.0.0.1:198NN`, `DIFFTEST_ORACLE_FILES=<direktori site OE>`, dan
+  `DIFFTEST_ORACLE_URL` di port `197NN`; DB, proyek compose (`DIFFTEST_ORACLE_COMPOSE=karat-oracle`), Redis, dan port
+  oracle hidup ditolak (exit 2), variabel OE tanpa `kind=oe` juga. Kind `oe`: tanpa kunci oracle bersama dan penjaga
+  counter/seed; antrean RQ lewat TCP (`EVAL_RO` `LLEN rq:queue:*` + `ZCARD rq:wip:*`); reset cache = hapus semua kunci
+  selain `rq:*` (cache dan antrean OE berbagi satu Redis); `fs_check` dan pemulihan berkas di `DIFFTEST_ORACLE_FILES`;
+  `encryption_key` dari `site_config.json` OE. `scripts/difftest.sh` dengan `DIFFTEST_ORACLE_KIND=oe` tidak menyentuh
+  oracle hidup (`DIFFTEST_RESTORE=all` hanya memulihkan DB Karat; reset sisi OE oleh runner; pool Karat 4).
+
+```text
+eval "$(scripts/oracle-sandbox.sh serve)"
+DIFFTEST_RESET=all DIFFTEST_PRISTINE_DB=karat_m5s03_pristine scripts/difftest.sh --self-check --only-exact write/x
+```
+
+- **Antrean job (O3, W5)**: probe antrean oracle hidup memakai satu `redis-cli` persisten di `redis-queue` (`EVAL_RO`,
+  baca saja; 135 ms -> 0,2-0,5 ms per pembacaan) dengan jalan kembali probe lama (`DIFFTEST_ORACLE_JOBS=docker`, atau
+  otomatis bila proses persisten mati/macet; dicatat di log). Memo "antrean idle" sah sampai interaksi berikutnya
+  dengan server (request langkah, realtime, login/logout, reset). Antrean job Karat (`jobs_karat.rs`, diisi S10)
+  ditunggu serentak dan wajib idle juga.
+- **Rincian waktu (W7)**: baris skenario `=> LULUS (2,3 dtk)`; ringkasan TSV (`DIFFTEST_SUMMARY_OUT`, juga untuk
+  self-check di CI) memuat `jobs_wait_count`, `jobs_wait_seconds`, `jobs_memo_hits`, `jobs_fallback_reads`,
+  `reset_count`, `reset_seconds`, `end_pause_seconds`, `full_dbdiff_seconds`, `property_seconds`; `DIFFTEST_TIMING_OUT`
+  `scripts/difftest.sh` mencatat waktu `restore-oracle`/`restore-karat`. Statistik lintas run:
+  `python3 -I scripts/report/ci-stats.py --milestone M5 --full-only`.
+
+## Langkah berisiko dan `ddl` (M5, tahap S3)
+
+docs/m5/plan.md M5-D5 c, customize.md H-C1/H-C3. `karat-difftest --check` (`scenario.rs:step_risks`, pemeriksaan
+statis path dan argumen request):
+
+- `ddl: true` wajib `isolation: reset` (semua milestone).
+- Langkah DDL wajib `ddl: true`: tulis Custom Field atau DocType, Property Setter dengan properti kolom (`fieldtype`,
+  `length`, `precision`, `default`, `unique`, `search_index`, `not_nullable`) atau properti tak terbaca, method dokumen
+  `save_customization`/`reset_to_defaults`/`trim_table`, `custom_field.rename_fieldname` (POST).
+- Langkah yang hanya boleh di `isolation: reset` atau jendela gerbang (ditolak di `shared` untuk milestone >= M5;
+  sebelum M5 dicatat sebagai warisan): tulis User, Role, Has Role, User Permission, Custom DocPerm, DocPerm, Scheduled
+  Job Type, System/Website Settings, Tag, Customize Form, Session Default Settings, Property Setter lain;
+  `permission_manager.{add,update,remove,reset}`, `activate_scheduler`, `execute_event`, `skip_next_execution`,
+  `clear_error_logs`, `mark_all_as_read`, `notification_log.mark_as_read`, `set_seen_value`, `user.clear_session`,
+  `switch_theme`, `update_password`/`change_password`/`reset_password`/`bulk_add_roles`/`bulk_remove_roles` (POST),
+  `set_session_default_values`, `add_tag`/`add_tags` dengan Tag selain seed `kt*`, `as`/login `user_nosettings` dan
+  `user_lockout`. Penguncian login dan rate limit tidak terdeteksi statis (penjaga runtime M5-D21).
+- Skenario `ddl: true` mendapat langkah laporan `dbdiff (skema)`: selisih skema DB tiap sisi terhadap DB pristine
+  (`schema::SchemaDump::diff`, A = pristine) dibaca sesudah langkah dan dibandingkan baris per baris. dbdiff isi
+  skenario ddl mengambil isi "sebelum" tabel ber-DDL dari DB pristine (sisi baru di-reset), tabel lain lewat snapshot
+  konsisten seperti biasa.
+
+## Helper E2E dan mode laporan `@M5` (M5, tahap S3)
+
+- Setiap test spec M5 memakai `{ tag: '@M5' }`. Selama `KARAT_MILESTONE` < M5, `e2e/scripts/run-tagged.sh` menjalankan
+  `TARGET=karat` dua kali: `--grep-invert @M5` bergerbang lalu `--grep @M5 --pass-with-no-tests` laporan (baris
+  `e2e-karat:m5 laporan rc=<n>` di `target/ci/history.tsv`); `TARGET=oracle` selalu bergerbang untuk semua spec (M5-D3).
+- `e2e/tests/helpers.ts`: `requireRestoredRun(reason?)` (langkah penulis data admin: Karat/OE lolos, oracle hidup
+  `oracle.localhost:8020` wajib token jendela aktif, di luar jendela `test.skip`, `CI=1` tanpa token = galat);
+  `secondBrowser(browser, user, url = KARAT_URL_B)`; `eventually(fn, { timeout: 2000, interval: 50, label })` (latensi
+  ke annotation `eventually`); `waitListLoaded(page, doctype)`; `allowSocketIo404()` (hanya `E2E_TARGET_KIND=oe`);
+  `dbQuery(sql)` (hanya `TARGET=karat`, SELECT, DB `E2E_KARAT_DB`).
+- OE sebagai target Playwright: `TARGET=oracle E2E_TARGET_KIND=oe ORACLE_URL=http://oracle.localhost:<197NN>`.
+- Laporan JSON (`E2E_JSON_REPORT`, diisi ci.sh) dipetakan `scripts/ci-acceptance-map.tsv` ke baris
+  `acceptance:<n> <ok|GAGAL|belum ada> <metrik>` (`scripts/report/ci-stats.py acceptance`).
 
 ## Uji bolak-balik
 

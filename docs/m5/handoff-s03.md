@@ -20,7 +20,8 @@ mode laporan `@M5` di `run-tagged.sh` (M5-D3), helper E2E, `scripts/report/ci-st
 | Helper E2E (`secondBrowser`, `eventually`, `waitListLoaded`, `allowSocketIo404`, `dbQuery`), reporter JSON (`E2E_JSON_REPORT`), `E2E_KARAT_DB` diekspor e2e-karat.sh | selesai | (commit ini) |
 | `scripts/report/ci-stats.py` (+ `--self-test`), `scripts/ci-acceptance-map.tsv`, baris `acceptance:<n>` dan `total` di `history.tsv` | selesai | (commit ini) |
 | W7 sisi karat-difftest: `=> LULUS (2,3 dtk)`, kunci TSV `reset_count`, `reset_seconds`, `end_pause_seconds`, `full_dbdiff_seconds`, `property_seconds`, baris `difftest:rincian` | selesai | (commit ini) |
-| Pengukuran `jobs_wait_seconds`/`prepare:e2e-karat` (OE + DB pribadi) | belum | |
+| `docs/difftest.md`: `ddl` di format skenario, bagian "Target OE dan pagar oracle hidup di runner", "Langkah berisiko dan `ddl`", "Helper E2E dan mode laporan `@M5`" | selesai | (commit ini) |
+| Pengukuran `jobs_wait_seconds`/`prepare:e2e-karat` | sebagian: DB pribadi dan oracle hidup (baca/e2e- hash); OE tertahan swap (bagian 4) | (commit ini) |
 | Pembersihan | belum | |
 
 ## 1. Antarmuka nyata
@@ -183,7 +184,23 @@ mode laporan `@M5` di `run-tagged.sh` (M5-D3), helper E2E, `scripts/report/ci-st
 
 ## 3. Skenario
 
-(diisi per commit; daftar reset/ddl untuk jendela gerbang)
+S3 tidak menambah skenario (harness; plan bagian 3.2: cakupan lewat skenario harness S2 dan customize/jobs).
+Tidak ada skenario `reset`/`ddl` milik S3 untuk jendela gerbang. Diverifikasi: `write/harness/settle_job` lulus
+self-check terhadap oracle hidup dengan probe persisten (lihat bagian 4).
+
+## 4. Pengukuran (informatif, tingkat tahap; otoritatif di G1)
+
+| Ukuran | Sebelum | Sesudah | Cara |
+| --- | --- | --- | --- |
+| Probe antrean oracle per pembacaan | 135 ms (`docker compose exec … sh -c JOBS_SCRIPT`) | 0,2-0,5 ms (+114 ms start sekali per run) | 10 pembacaan `EVAL_RO` lewat `redis-cli` persisten vs 3 probe lama, oracle hidup di bawah `oracle_lock_shared`, baca saja |
+| `jobs_wait_seconds` self-check `write/harness/settle_job` (1 tunggu, job `delete_dynamic_links` benar-benar berjalan) | 1,1 dtk (`DIFFTEST_ORACLE_JOBS=docker`) | 0,9 dtk (persisten, 5 pembacaan) | `scripts/difftest.sh --self-check --only-exact write/harness/settle_job`, oracle hidup, kunci bersama, counter oracle tetap |
+| Tunggu antrean yang sudah idle (2 pembacaan + jeda 200 ms) | ±470 ms | ±201 ms; tunggu kedua tanpa interaksi server = 0 (memo) | dihitung dari baris di atas |
+| `prepare:e2e-karat` (O7) | 37-42 dtk (`FORCE=1 karat-env.sh`, docs/m5/ci.md 2.1 dari tiga run penutupan M4) | 0,9 dtk (`karat-env.sh` tanpa FORCE, penanda cocok, DB ada) | DB pribadi `karat_m5s03`; impor pertama DB baru 46,7 dtk (sekali) |
+
+Belum diukur di tingkat tahap: self-check penuh terhadap OE (slot `oe` `scripts/res-lock.sh` ditolak sepanjang sesi:
+swap terpakai 7,9-8,1 dari 8,0 GiB, ambang < 6 GiB) dan pemulihan `karat_dev` lewat O1 S2. Angka otoritatif
+`jobs_wait_seconds`, `prepare:e2e-karat`, `difftest:restore-*`, dan total `ci.sh full` diukur G1 dengan
+`scripts/report/ci-stats.py`.
 
 ## Registri
 
