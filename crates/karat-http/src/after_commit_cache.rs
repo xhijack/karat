@@ -14,8 +14,7 @@ use karat_core::{BoxFuture, Ctx, FrappeResult};
 use std::sync::OnceLock;
 
 /// Pembuang cache yang diulang sesudah transaksi: `f(ctx, None)` = semua (user atau DocType).
-pub type CacheClearFn =
-    for<'a> fn(&'a mut Ctx, Option<&'a str>) -> BoxFuture<'a, FrappeResult<()>>;
+pub type CacheClearFn = for<'a> fn(&'a mut Ctx, Option<&'a str>) -> BoxFuture<'a, FrappeResult<()>>;
 
 /// `cache_manager.py:clear_global_cache()` (badan `karat_meta::cache::clear_global_cache`).
 pub type GlobalClearFn = for<'a> fn(&'a mut Ctx) -> BoxFuture<'a, FrappeResult<()>>;
