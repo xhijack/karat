@@ -16,8 +16,10 @@
 #                         daftar satu teks berpisah koma seperti sumbernya)
 #   adjacency_graphs.json `zxcvbn/adjacency_graphs.py:ADJACENCY_GRAPHS`
 #   unicode.json          predikat CPython yang dipakai regex `re` dan `int()` zxcvbn tetapi tidak ada padanannya di
-#                         std Rust: `str.isdecimal` (`\d`, `int()`; rentang dengan nilai `unicodedata.decimal`) dan
-#                         `str.isspace` (`\s`, `int()` strip), dari `unicodedata.unidata_version` Python oracle
+#                         std Rust: `str.isdecimal` (`\d`, `int()`; rentang dengan nilai `unicodedata.decimal`),
+#                         `str.isspace` (`\s`, `int()` strip), dan rentang code point yang ber-kategori selain `Cn`
+#                         (karakter yang lebih baru dari Unicode Python tidak berhuruf besar/kecil untuk `str.lower`,
+#                         `isupper`, `islower`), dari `unicodedata.unidata_version` Python oracle
 #   SHA256SUMS            sha256 berkas sumber upstream (`zxcvbn/*.py`) dan berkas data di atas
 #
 # Vektor emas: satu baris JSON per kasus `{"password", "user_inputs", "result"|"error"}`; `error` = exception
@@ -80,8 +82,14 @@ if mode == "data":
     files["adjacency_graphs.json"] = dump(ADJACENCY_GRAPHS) + "\n"
     decimal_runs = []
     space = []
+    assigned = []
     for cp in range(0x110000):
         c = chr(cp)
+        if unicodedata.category(c) != "Cn":
+            if assigned and assigned[-1][1] == cp - 1:
+                assigned[-1][1] = cp
+            else:
+                assigned.append([cp, cp])
         if c.isdecimal():
             v = unicodedata.decimal(c)
             last = decimal_runs[-1] if decimal_runs else None
@@ -92,7 +100,12 @@ if mode == "data":
         if c.isspace():
             space.append(cp)
     files["unicode.json"] = dump(
-        {"unidata_version": unicodedata.unidata_version, "decimal": decimal_runs, "space": space}
+        {
+            "unidata_version": unicodedata.unidata_version,
+            "decimal": decimal_runs,
+            "space": space,
+            "assigned": assigned,
+        }
     ) + "\n"
     for fname, text in files.items():
         with open(os.path.join(out, fname), "w", encoding="utf-8") as f:
@@ -145,7 +158,10 @@ run_gen() { # <mode> <direktori keluaran> [masukan]
     cp "$3" "$work/input.jsonl"
     extra=(/in/input.jsonl)
   fi
-  chmod -R a+rX "$work"
+  # Hanya masukan milik host yang dibuka; keluaran run sebelumnya milik uid container.
+  chmod a+rx "$work"
+  chmod a+r "$work/gen.py"
+  [ -e "$work/input.jsonl" ] && chmod a+r "$work/input.jsonl"
   # User bawaan image (frappe) membaca env bench; keluaran dibuka untuk host (pola roundtrip.sh).
   docker run --rm --name "$name" --network none \
     -v "$work:/in:ro" -v "$(realpath "$outdir"):/out" \

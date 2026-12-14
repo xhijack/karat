@@ -158,3 +158,8 @@
 {"password": "p@ssdragon"}
 {"password": "horse1991monkeydragon"}
 {"password": "staplep@ssp@ss"}
+{"password": "Pass\ua7ceword"}
+{"password": "\ua7ce\ua7cf\ua7d2abcABC"}
+{"password": "A\u03a3\ua7ce \u03a3\ua7dd"}
+{"password": "\ua7cepassword1", "user_inputs": ["\ua7ceUNAL"]}
+{"password": "\u0558\u209dpassword"}

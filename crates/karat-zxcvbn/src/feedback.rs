@@ -2,8 +2,9 @@
 //! dengan `frappe/utils/password_strength.py:get_feedback` (crate `karat-auth`), tetapi `zxcvbn()` tetap
 //! mengembalikannya.
 
+use crate::data::Data;
 use crate::matching::{Kind, Match};
-use crate::pystr::{all_upper, lower, start_upper};
+use crate::pystr::{all_upper, start_upper};
 
 /// `{'warning': ..., 'suggestions': [...]}`.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -20,7 +21,7 @@ fn fb(warning: &str, suggestions: &[&str]) -> Feedback {
 }
 
 /// `get_feedback(score, sequence)`.
-pub(crate) fn get_feedback(score: u8, sequence: &[Match]) -> Feedback {
+pub(crate) fn get_feedback(score: u8, sequence: &[Match], data: &Data) -> Feedback {
     if sequence.is_empty() {
         return fb(
             "",
@@ -40,7 +41,7 @@ pub(crate) fn get_feedback(score: u8, sequence: &[Match]) -> Feedback {
         }
     }
     let extra = "Add another word or two. Uncommon words are better.";
-    match get_match_feedback(longest, sequence.len() == 1) {
+    match get_match_feedback(longest, sequence.len() == 1, data) {
         Some(mut f) => {
             f.suggestions.insert(0, extra.into());
             f
@@ -49,9 +50,9 @@ pub(crate) fn get_feedback(score: u8, sequence: &[Match]) -> Feedback {
     }
 }
 
-fn get_match_feedback(m: &Match, is_sole_match: bool) -> Option<Feedback> {
+fn get_match_feedback(m: &Match, is_sole_match: bool, data: &Data) -> Option<Feedback> {
     match &m.kind {
-        Kind::Dictionary(_) => Some(get_dictionary_match_feedback(m, is_sole_match)),
+        Kind::Dictionary(_) => Some(get_dictionary_match_feedback(m, is_sole_match, data)),
         Kind::Spatial { turns, .. } => Some(fb(
             if *turns == 1 {
                 "Straight rows of keys are easy to guess."
@@ -89,7 +90,7 @@ fn get_match_feedback(m: &Match, is_sole_match: bool) -> Option<Feedback> {
     }
 }
 
-fn get_dictionary_match_feedback(m: &Match, is_sole_match: bool) -> Feedback {
+fn get_dictionary_match_feedback(m: &Match, is_sole_match: bool, data: &Data) -> Feedback {
     let Kind::Dictionary(d) = &m.kind else {
         return Feedback::default();
     };
@@ -126,7 +127,7 @@ fn get_dictionary_match_feedback(m: &Match, is_sole_match: bool) -> Feedback {
     let word: Vec<char> = m.token.chars().collect();
     if start_upper(&word) {
         suggestions.push("Capitalization doesn't help very much.".to_owned());
-    } else if all_upper(&word) && lower(&word) != word {
+    } else if all_upper(&word) && data.lower(&word) != word {
         suggestions.push("All-uppercase is almost as easy to guess as all-lowercase.".to_owned());
     }
     if d.reversed && word.len() >= 4 {

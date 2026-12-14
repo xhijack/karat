@@ -7,7 +7,7 @@
 
 use crate::ZxcvbnError;
 use crate::data::{DICT_NAMES, Data, GRAPH_NAMES, USER_INPUTS};
-use crate::pystr::{lower, to_string};
+use crate::pystr::to_string;
 use crate::pyval::Num;
 use crate::scoring::{REFERENCE_YEAR, most_guessable_match_sequence};
 use std::collections::{HashMap, HashSet};
@@ -194,7 +194,7 @@ fn dict_match(
 /// `dictionary_match`: setiap substring `password.lower()[i:j+1]` (indeks `i, j` menurut panjang password asli)
 /// yang ada di kamus; urutan hasil = urutan (i, j) lalu urutan kamus.
 pub(crate) fn dictionary_match(pw: &[char], cx: &Cx) -> Vec<Match> {
-    let lower = lower(pw);
+    let lower = cx.data.lower(pw);
     let max_len = cx.data.max_word_len.max(cx.user_max_len);
     let mut out = Vec::new();
     let n = pw.len();
@@ -335,7 +335,7 @@ fn l33t_match(pw: &[char], cx: &Cx) -> Vec<Match> {
             let Kind::Dictionary(d) = &mut m.kind else {
                 continue;
             };
-            if to_string(&lower(token_chars)) == d.matched_word {
+            if to_string(&cx.data.lower(token_chars)) == d.matched_word {
                 continue;
             }
             let match_sub: Vec<(char, char)> = sub

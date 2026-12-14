@@ -78,14 +78,17 @@ pub fn zxcvbn(password: &str, user_inputs: &[String]) -> Result<Strength, Zxcvbn
     }
     let start = Instant::now();
     let data = data::data().map_err(ZxcvbnError::Internal)?;
-    let sanitized: Vec<String> = user_inputs.iter().map(|s| s.to_lowercase()).collect();
+    let sanitized: Vec<String> = user_inputs
+        .iter()
+        .map(|s| pystr::to_string(&data.lower(&s.chars().collect::<Vec<_>>())))
+        .collect();
     let cx = matching::Cx::new(data, &sanitized);
     let matches = matching::omnimatch(&pw, &cx)?;
     let result = scoring::most_guessable_match_sequence(&pw, matches, false, data)?;
     let calc_time = start.elapsed();
     let (crack_times_seconds, crack_times_display, score) =
         time_estimates::estimate_attack_times(&result.guesses);
-    let feedback = feedback::get_feedback(score, &result.sequence);
+    let feedback = feedback::get_feedback(score, &result.sequence, data);
     Ok(Strength {
         guesses: result.guesses,
         guesses_log10: result.guesses_log10,

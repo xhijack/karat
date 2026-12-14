@@ -9,7 +9,7 @@ use crate::ZxcvbnError;
 use crate::data::Data;
 use crate::decimal::Dec;
 use crate::matching::{Kind, Match};
-use crate::pystr::{all_lower, all_upper, end_upper, lower, start_upper};
+use crate::pystr::{all_lower, all_upper, end_upper, start_upper};
 use crate::pyval::{Num, log10_py};
 
 const BRUTEFORCE_CARDINALITY: u32 = 10;
@@ -272,8 +272,8 @@ pub(crate) fn estimate_guesses(
         Kind::Bruteforce => bruteforce_guesses(token_len),
         Kind::Dictionary(d) => {
             d.base_guesses = Some(d.rank);
-            let upper = uppercase_variations(&token);
-            let l33t = l33t_variations(&token, d.l33t, d.sub.as_deref());
+            let upper = uppercase_variations(&token, data);
+            let l33t = l33t_variations(&token, d.l33t, d.sub.as_deref(), data);
             let reversed = Num::Int(if d.reversed { 2 } else { 1 });
             let g = py_mul(
                 &py_mul(&py_mul(&Num::Int(d.rank), &upper), &l33t),
@@ -322,15 +322,15 @@ fn bruteforce_guesses(len: usize) -> Num {
 }
 
 /// `uppercase_variations`.
-fn uppercase_variations(word: &[char]) -> Num {
-    if all_lower(word) || lower(word) == word {
+fn uppercase_variations(word: &[char], data: &Data) -> Num {
+    if all_lower(word) || data.lower(word) == word {
         return Num::Int(1);
     }
     if start_upper(word) || end_upper(word) || all_upper(word) {
         return Num::Int(2);
     }
-    let u = word.iter().filter(|c| c.is_uppercase()).count() as i64;
-    let l = word.iter().filter(|c| c.is_lowercase()).count() as i64;
+    let u = word.iter().filter(|&&c| data.is_upper(c)).count() as i64;
+    let l = word.iter().filter(|&&c| data.is_lower(c)).count() as i64;
     let mut variations = Num::Int(0);
     for i in 1..=u.min(l) {
         variations = py_add(&variations, &n_ck(u + l, i));
@@ -339,12 +339,17 @@ fn uppercase_variations(word: &[char]) -> Num {
 }
 
 /// `l33t_variations`.
-fn l33t_variations(token: &[char], is_l33t: bool, sub: Option<&[(char, char)]>) -> Num {
+fn l33t_variations(
+    token: &[char],
+    is_l33t: bool,
+    sub: Option<&[(char, char)]>,
+    data: &Data,
+) -> Num {
     if !is_l33t {
         return Num::Int(1);
     }
     let mut variations = Num::Int(1);
-    let chrs = lower(token);
+    let chrs = data.lower(token);
     for &(subbed, unsubbed) in sub.unwrap_or_default() {
         let s = chrs.iter().filter(|&&c| c == subbed).count() as i64;
         let u = chrs.iter().filter(|&&c| c == unsubbed).count() as i64;
@@ -445,13 +450,14 @@ mod tests {
 
     #[test]
     fn variasi_huruf_besar() {
+        let data = crate::data::data().unwrap_or_else(|e| panic!("{e}"));
         let w: Vec<char> = "PassWord".chars().collect();
         // U=2, L=6: nCk(8,1) + nCk(8,2) = 8.0 + 28.0
-        assert_eq!(uppercase_variations(&w), Num::Float(36.0));
+        assert_eq!(uppercase_variations(&w, data), Num::Float(36.0));
         let w: Vec<char> = "Password".chars().collect();
-        assert_eq!(uppercase_variations(&w), Num::Int(2));
+        assert_eq!(uppercase_variations(&w, data), Num::Int(2));
         let w: Vec<char> = "password".chars().collect();
-        assert_eq!(uppercase_variations(&w), Num::Int(1));
+        assert_eq!(uppercase_variations(&w, data), Num::Int(1));
     }
 
     #[test]

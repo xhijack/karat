@@ -41,6 +41,8 @@ pub(crate) struct Data {
     pub(crate) decimal: Vec<(u32, u32, u32)>,
     /// Code point `str.isspace`.
     pub(crate) space: Vec<u32>,
+    /// Rentang code point berkategori selain `Cn` di Unicode Python oracle.
+    pub(crate) assigned: Vec<(u32, u32)>,
 }
 
 static DATA: OnceLock<Result<Data, String>> = OnceLock::new();
@@ -137,6 +139,19 @@ fn load() -> Result<Data, String> {
         })
         .collect::<Result<Vec<_>, _>>()?;
     space.sort_unstable();
+    let assigned = uni
+        .get("assigned")
+        .and_then(Json::as_array)
+        .ok_or("unicode.json tanpa assigned")?
+        .iter()
+        .map(|r| {
+            let n = |i: usize| r.get(i).and_then(Json::as_u64).map(|v| v as u32);
+            match (n(0), n(1)) {
+                (Some(a), Some(b)) => Ok((a, b)),
+                _ => Err(format!("unicode.json: rentang assigned tidak sah: {r}")),
+            }
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     let (Some(qwerty), Some(keypad)) = (graphs.first(), graphs.get(2)) else {
         return Err("graf qwerty/keypad tidak ada".into());
     };
@@ -150,6 +165,7 @@ fn load() -> Result<Data, String> {
         graphs,
         decimal,
         space,
+        assigned,
     })
 }
 
