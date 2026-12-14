@@ -102,7 +102,7 @@ pub async fn column_type(
 ) -> Result<Option<String>, DbError> {
     let rows = crate::sql(
         tx,
-        "SELECT `column_type` FROM `information_schema`.`columns` \
+        "SELECT `column_type` AS `column_type` FROM `information_schema`.`columns` \
          WHERE `table_name` = ? AND `column_name` = ? AND `table_schema` = DATABASE()",
         &[Value::from(crate::table_name(doctype)), Value::from(column)],
     )
@@ -174,7 +174,7 @@ pub async fn column_index(
 pub async fn plain_index_names(tx: &mut Tx, table_name: &str) -> Result<Vec<String>, DbError> {
     let rows = crate::sql(
         tx,
-        "SELECT DISTINCT `index_name` FROM `information_schema`.`statistics` \
+        "SELECT DISTINCT `index_name` AS `index_name` FROM `information_schema`.`statistics` \
          WHERE `table_schema` = DATABASE() AND `table_name` = ? AND `non_unique` = 1",
         &[Value::from(table_name)],
     )

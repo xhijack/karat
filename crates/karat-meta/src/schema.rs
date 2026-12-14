@@ -343,3 +343,382 @@ pub async fn trim_table(ctx: &mut Ctx, doctype: &str, dry_run: bool) -> FrappeRe
     }
     Ok(columns_to_remove)
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use karat_core::cache::CacheEpochs;
+    use karat_core::tx::TxEvent;
+    use karat_core::{Site, SystemClock};
+    use std::sync::Arc;
+
+    /// DocType DDL fixture v5 (F1, M5-D10 f).
+    const DT: &str = "KT Customize";
+    /// Awalan Custom Field uji (dibuang di awal dan akhir uji).
+    const PREFIX: &str = "custom_s12_";
+
+    /// Uji DDL atas `tabKT Customize` berjalan serial (keduanya membersihkan kolom `custom_s12_*`).
+    static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    /// Ctx Administrator atas DB pribadi (`KARAT_TEST_SITES`) dengan prefix Redis dan epoch sendiri (aturan A9,
+    /// K-M5-9: pesan invalidasi `updatedb` tidak sampai ke uji lain); None = dilewati.
+    async fn db_ctx() -> Option<Ctx> {
+        let sites = std::env::var("KARAT_TEST_SITES").ok()?;
+        let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
+        let site = sites.get("karat.localhost").await.ok()?;
+        let ss = karat_db::singles::get_detached(&site, "System Settings")
+            .await
+            .ok()?;
+        let suffix = karat_core::random::generate_hash(8).ok()?;
+        let prefix = format!("{}_ts12{suffix}", site.cache.db_name());
+        let isolated = Site::new(
+            site.name.clone(),
+            site.config.clone(),
+            site.pool.clone(),
+            karat_core::cache::SiteCache::new(site.cache.backend().clone(), &prefix),
+            Arc::new(CacheEpochs::default()),
+        );
+        let mut ctx = Ctx::new(
+            Arc::new(isolated),
+            karat_core::RequestHead::for_test("POST", "/api/method/x", &[]),
+            Arc::new(SystemClock),
+            ss,
+        );
+        ctx.set_user("Administrator", Some("System User".into()));
+        Some(ctx)
+    }
+
+    /// Satu Custom Field minimal langsung di `tabCustom Field` (jalur controller Custom Field milik S16).
+    async fn insert_custom_field(ctx: &mut Ctx, idx: i64, f: &[(&str, Value)]) {
+        let fieldname = f
+            .iter()
+            .find(|(k, _)| *k == "fieldname")
+            .and_then(|(_, v)| v.as_str())
+            .unwrap()
+            .to_owned();
+        let mut cols = vec![
+            "name",
+            "dt",
+            "idx",
+            "creation",
+            "modified",
+            "owner",
+            "modified_by",
+        ];
+        let mut vals: Vec<Value> = vec![
+            Value::from(format!("{DT}-{fieldname}")),
+            Value::from(DT),
+            Value::Int(idx),
+            Value::from("2026-12-14 00:00:00"),
+            Value::from("2026-12-14 00:00:00"),
+            Value::from("Administrator"),
+            Value::from("Administrator"),
+        ];
+        for (k, v) in f {
+            cols.push(k);
+            vals.push(v.clone());
+        }
+        let sql = format!(
+            "insert into `tabCustom Field` ({}) values ({})",
+            cols.iter()
+                .map(|c| karat_db::quote_ident(c))
+                .collect::<Vec<_>>()
+                .join(", "),
+            vec!["?"; vals.len()].join(", ")
+        );
+        karat_db::execute(&mut ctx.db, &sql, &vals).await.unwrap();
+    }
+
+    /// Buang Custom Field dan kolom `custom_s12_*` sisa uji (DDL uji, bukan jalur produk).
+    async fn cleanup(ctx: &mut Ctx) {
+        ctx.db.rollback_and_chain().await.unwrap();
+        karat_db::execute(
+            &mut ctx.db,
+            "delete from `tabCustom Field` where dt = ? and fieldname like ?",
+            &[Value::from(DT), Value::from(format!("{PREFIX}%"))],
+        )
+        .await
+        .unwrap();
+        ctx.db.commit_and_chain().await.unwrap();
+        let cols = table_columns(ctx, DT).await.unwrap();
+        let drops: Vec<String> = cols
+            .iter()
+            .filter(|c| c.starts_with(PREFIX))
+            .map(|c| format!("DROP {}", karat_db::quote_ident(c)))
+            .collect();
+        if !drops.is_empty() {
+            karat_db::execute(
+                &mut ctx.db,
+                &format!("ALTER TABLE `tab{DT}` {}", drops.join(", ")),
+                &[],
+            )
+            .await
+            .unwrap();
+        }
+        ctx.db.commit_and_chain().await.unwrap();
+        delete_table_columns(ctx, DT);
+        ctx.site.epochs.bump(CacheKind::Meta);
+    }
+
+    fn alters(events: &[TxEvent]) -> Vec<String> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                TxEvent::Statement { sql, write: true } if sql.starts_with("ALTER") => {
+                    Some(sql.clone())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    async fn column_types(ctx: &mut Ctx) -> Vec<(String, String, Option<String>, String, String)> {
+        let rows = karat_db::sql(
+            &mut ctx.db,
+            "select column_name, column_type, column_default, is_nullable, column_key \
+             from information_schema.columns where table_schema = database() and table_name = ? \
+             and column_name like ? order by ordinal_position",
+            &[
+                Value::from(format!("tab{DT}")),
+                Value::from(format!("{PREFIX}%")),
+            ],
+        )
+        .await
+        .unwrap();
+        rows.into_iter()
+            .map(|r| {
+                let t = |k: &str| match r.get(k) {
+                    Some(Value::Str(s)) => Some(s.clone()),
+                    _ => None,
+                };
+                (
+                    t("column_name").unwrap_or_default(),
+                    t("column_type").unwrap_or_default(),
+                    t("column_default"),
+                    t("is_nullable").unwrap_or_default(),
+                    t("column_key").unwrap_or_default(),
+                )
+            })
+            .collect()
+    }
+
+    /// `updatedb` (FR-DB-8): kolom setiap fieldtype bernilai dari Custom Field ditambah lewat `ALTER TABLE` yang
+    /// masing-masing didahului commit (tulisan sebelumnya tidak ikut rollback), commit di akhir, panggilan kedua
+    /// tanpa DDL; Int unique pada tabel berisi gagal 1062 (`ValidationError`) dan Custom Field-nya tetap ter-commit
+    /// (Custom Field yatim upstream, customize.md 2.6); DocType Single dilewati; DocType tak ada `Wrong doctype`.
+    #[tokio::test]
+    async fn updatedb_kt_customize_db() {
+        let _serial = SERIAL.lock().await;
+        let Some(mut ctx) = db_ctx().await else {
+            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            return;
+        };
+        cleanup(&mut ctx).await;
+        let fieldtypes: Vec<&str> = karat_db::schema::type_map::TYPE_MAP
+            .iter()
+            .map(|(ft, _)| *ft)
+            .collect();
+        ctx.db.start_recording();
+        for (i, ft) in fieldtypes.iter().enumerate() {
+            let fieldname = format!("{PREFIX}{}", ft.to_lowercase().replace(' ', "_"));
+            let mut f = vec![
+                ("fieldname", Value::from(fieldname.as_str())),
+                ("label", Value::from(*ft)),
+                ("fieldtype", Value::from(*ft)),
+            ];
+            match *ft {
+                "Link" => f.push(("options", Value::from("KT UUID"))),
+                "Int" => f.push(("length", Value::Int(15))),
+                "Currency" => f.push(("precision", Value::from("2"))),
+                "Check" => f.push(("default", Value::from("1"))),
+                "Data" => f.push(("unique", Value::Int(1))),
+                "Select" => f.push(("search_index", Value::Int(1))),
+                _ => {}
+            }
+            insert_custom_field(&mut ctx, i64::try_from(i).unwrap() + 100, &f).await;
+        }
+        insert_custom_field(
+            &mut ctx,
+            200,
+            &[
+                (
+                    "fieldname",
+                    Value::from(format!("{PREFIX}section").as_str()),
+                ),
+                ("label", Value::from("Section")),
+                ("fieldtype", Value::from("Section Break")),
+            ],
+        )
+        .await;
+        let res = updatedb(&mut ctx, DT).await;
+        let events = ctx.db.stop_recording();
+        // Rollback sesudah updatedb tidak membatalkan Custom Field yang sudah ter-commit oleh sql_ddl.
+        ctx.db.rollback_and_chain().await.unwrap();
+        let types = column_types(&mut ctx).await;
+        let cf_count = karat_db::sql(
+            &mut ctx.db,
+            "select count(*) as n from `tabCustom Field` where dt = ? and fieldname like ?",
+            &[Value::from(DT), Value::from(format!("{PREFIX}%"))],
+        )
+        .await
+        .unwrap();
+
+        ctx.db.start_recording();
+        let again = updatedb(&mut ctx, DT).await;
+        let again_events = ctx.db.stop_recording();
+
+        insert_custom_field(
+            &mut ctx,
+            300,
+            &[
+                ("fieldname", Value::from(format!("{PREFIX}intu").as_str())),
+                ("label", Value::from("Intu")),
+                ("fieldtype", Value::from("Int")),
+                ("unique", Value::Int(1)),
+            ],
+        )
+        .await;
+        let orphan = updatedb(&mut ctx, DT).await;
+        ctx.db.rollback_and_chain().await.unwrap();
+        let orphan_rows = karat_db::sql(
+            &mut ctx.db,
+            "select name from `tabCustom Field` where name = ?",
+            &[Value::from(format!("{DT}-{PREFIX}intu"))],
+        )
+        .await
+        .unwrap();
+        let single = updatedb(&mut ctx, "KT Single").await;
+        let missing = updatedb(&mut ctx, "KT Tidak Ada S12").await;
+        cleanup(&mut ctx).await;
+
+        res.unwrap();
+        let alter_sql = alters(&events);
+        assert_eq!(alter_sql.len(), 3, "{alter_sql:#?}");
+        assert!(alter_sql[0].starts_with(&format!("ALTER TABLE `tab{DT}` ADD COLUMN `{PREFIX}currency` decimal(21,2) NOT NULL DEFAULT 0.0")), "{}", alter_sql[0]);
+        assert_eq!(
+            alter_sql[1],
+            format!(
+                "ALTER TABLE `tab{DT}` ADD UNIQUE INDEX IF NOT EXISTS `{PREFIX}data` (`{PREFIX}data`)"
+            )
+        );
+        assert_eq!(
+            alter_sql[2],
+            format!("ALTER TABLE `tab{DT}` ADD INDEX `{PREFIX}select_index`(`{PREFIX}select`)")
+        );
+        // Setiap ALTER didahului Commit lalu Begin; updatedb diakhiri Commit.
+        for (i, e) in events.iter().enumerate() {
+            if matches!(e, TxEvent::Statement { sql, .. } if sql.starts_with("ALTER")) {
+                assert_eq!(events[i - 1], TxEvent::Begin, "{i}");
+                assert_eq!(events[i - 2], TxEvent::Commit, "{i}");
+            }
+        }
+        assert_eq!(events.last(), Some(&TxEvent::Commit));
+        assert_eq!(
+            karat_core::meta::value_cint(cf_count[0].get("n")),
+            i64::try_from(fieldtypes.len()).unwrap() + 1
+        );
+        let get = |name: &str| {
+            types
+                .iter()
+                .find(|t| t.0 == format!("{PREFIX}{name}"))
+                .cloned()
+                .unwrap_or_else(|| panic!("kolom {name} tidak ada: {types:#?}"))
+        };
+        assert_eq!(get("link").1, "uuid");
+        assert_eq!(get("int").1, "bigint(20)");
+        assert_eq!(get("long_int").1, "bigint(20)");
+        assert_eq!(get("currency").1, "decimal(21,2)");
+        assert_eq!(
+            get("check"),
+            (
+                format!("{PREFIX}check"),
+                "tinyint(4)".into(),
+                Some("1".into()),
+                "NO".into(),
+                String::new()
+            )
+        );
+        assert_eq!(get("data").4, "UNI");
+        assert_eq!(get("select").4, "MUL");
+        assert_eq!(get("json").1, "longtext");
+        assert_eq!(get("datetime").1, "datetime(6)");
+        assert_eq!(types.len(), fieldtypes.len(), "Section Break tanpa kolom");
+
+        again.unwrap();
+        assert!(
+            alters(&again_events).is_empty(),
+            "updatedb kedua tanpa DDL: {:#?}",
+            alters(&again_events)
+        );
+
+        let e = orphan.unwrap_err();
+        assert_eq!(e.exc, ExcType::ValidationError);
+        assert_eq!(
+            e.message,
+            format!(
+                "{PREFIX}intu field cannot be set as unique in tab{DT}, as there are non-unique existing values"
+            )
+        );
+        assert_eq!(orphan_rows.len(), 1, "Custom Field yatim tetap ter-commit");
+        single.unwrap();
+        let e = missing.unwrap_err();
+        assert_eq!(e.exc, ExcType::Exception);
+        assert_eq!(e.message, "Wrong doctype KT Tidak Ada S12 in updatedb");
+    }
+
+    /// `trim_table`: kolom yatim (Custom Field dihapus, kolom tetap) muncul di `dry_run`, lalu dibuang dengan satu
+    /// `ALTER TABLE ... DROP`; tabel tak ada -> `TableMissingError` (`ProgrammingError`).
+    #[tokio::test]
+    async fn trim_table_kolom_yatim_db() {
+        let _serial = SERIAL.lock().await;
+        let Some(mut ctx) = db_ctx().await else {
+            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            return;
+        };
+        cleanup(&mut ctx).await;
+        let before = trim_table(&mut ctx, DT, true).await.unwrap();
+        let col = format!("{PREFIX}yatim");
+        karat_db::execute(
+            &mut ctx.db,
+            &format!(
+                "ALTER TABLE `tab{DT}` ADD COLUMN `{col}` varchar(140), ADD COLUMN `_{col}` text"
+            ),
+            &[],
+        )
+        .await
+        .unwrap();
+        ctx.db.commit_and_chain().await.unwrap();
+        let dry = trim_table(&mut ctx, DT, true).await.unwrap();
+        ctx.db.start_recording();
+        let dropped = trim_table(&mut ctx, DT, false).await.unwrap();
+        let events = ctx.db.stop_recording();
+        ctx.db.commit_and_chain().await.unwrap();
+        let after = table_columns(&mut ctx, DT).await.unwrap();
+        let missing = trim_table(&mut ctx, "KT Tidak Ada S12", true).await;
+        karat_db::execute(
+            &mut ctx.db,
+            &format!("ALTER TABLE `tab{DT}` DROP COLUMN `_{col}`"),
+            &[],
+        )
+        .await
+        .unwrap();
+        cleanup(&mut ctx).await;
+
+        assert!(before.is_empty(), "{before:?}");
+        assert_eq!(dry, std::slice::from_ref(&col));
+        assert_eq!(dropped, std::slice::from_ref(&col));
+        assert_eq!(
+            alters(&events),
+            [format!("ALTER TABLE `tab{DT}` DROP `{col}`")]
+        );
+        assert!(!after.contains(&col));
+        assert!(
+            after.contains(&format!("_{col}")),
+            "kolom berawalan _ tidak dibuang"
+        );
+        let e = missing.unwrap_err();
+        assert_eq!(e.exc, ExcType::ProgrammingError);
+        assert_eq!(e.message, "('DocType', 'KT Tidak Ada S12')");
+    }
+}
