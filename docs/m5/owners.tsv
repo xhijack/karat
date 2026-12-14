@@ -185,6 +185,8 @@ S14	scenarios/write/timeline/delete_cascade.yaml
 S14	scenarios/desk/todo_form.yaml
 S14	scenarios/desk/realtime/timeline_assign_events.yaml
 S14	docs/m5/handoff-s14.md
+S14	crates/karat-doc/tests/d4_paths.rs	hunk: uji follow_created_documents (S-DOC-19 dihapus, model/document.py:insert -> _follow_document) dan jalur D-4 controller timeline I; ditambah S14 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
+S14	crates/karat-doc/tests/timeline_db.rs	baru: uji DB timeline I (assign -> ToDo -> Comment -> _assign -> job notifikasi satu transaksi, share, follow; karat_jobs::testing::drain, plan bagian 3.2 S14 syarat selesai); ditambah S14 dengan izin orchestrator
 
 # --- S15 Users I: metode baca, Permission Manager, Custom DocPerm (plan bagian 3.2 S15) ---
 S15	crates/karat-desk/src/user_admin/mod.rs
