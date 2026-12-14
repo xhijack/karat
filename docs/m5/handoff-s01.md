@@ -13,7 +13,7 @@ DEV-46 (U5 K1), O2, dependency (U6), inventaris notice (K-GATE2-14), dan verifik
 | Kerangka lintas tahap M5-D1 (`AfterCommit::Enqueue`, `Invalidate::{UserCache, DoctypeCache}`, `karat_core::jobs`, `Ctx::enqueue`, `JobSpec`, `MethodSpec::rate_limit`, `DocController::{init, perm_log_options, db_insert}`, `karat_doc::virtuals`, `DocFlags::ignore_save_passwords`). **S5, S7, S8 boleh mulai menyunting berkasnya** | selesai | `d71f456` |
 | `docs/m5/decisions.md` (bagian 1, 2, 4.2, 6 plan; K-M5-1..3; Gate 2 yang berlaku; kontrak antar-tahap) | selesai | `8e362fd` |
 | `docs/m5/interfaces.md` (M5-D1 a-g; [HEAD] kerangka dan DEV-46, [penyedia gel. 1] S2/S3/S5/S6/S7/S8, [teks gel. 2]) | selesai | `8e362fd` |
-| DEV-46 `name_comparable` (delete, `delete_doc_json`, `__Auth`), uji DB, skenario. Kode, uji unit/DB, `docs/deviations.md`, skenario ditulis; **verifikasi skenario terhadap OE dan oracle vs Karat diserahkan ke G1** (S2/S3 belum commit apa pun sampai 06.40 WIB, dan swap host di atas ambang slot OE `res-lock.sh`; prosedur bagian 3) | sebagian (G1) | `7d23230` |
+| DEV-46 `name_comparable` (delete, `delete_doc_json`, `__Auth`), uji DB, skenario. Kode, uji unit/DB, `docs/deviations.md`, skenario ditulis; **verifikasi skenario terhadap OE dan oracle vs Karat diserahkan ke G1** (S2/S3 belum commit apa pun sampai 06.40 WIB, dan swap host di atas ambang slot OE `res-lock.sh`; prosedur bagian 3). Penutupan 14 Des: self-check OE dan OE vs Karat kedua skenario lulus (bagian 3, "Diamati di OE") | selesai (penutupan 14 Des) | `7d23230` |
 | Lanjutan ke-2 (06.21-06.45 WIB): review skeptis skenario DEV-46 terhadap aturan runner. Dua cacat yang akan membuat oracle vs Karat **FAIL** (bukan DEV) diperbaiki: (a) baris DEV-46 memuat penanda `` `error_shape` `` sehingga setiap langkah DEV-46 wajib `error_shape`, padahal runner tidak pernah memaafkan selisih `error_shape` (`crates/karat-difftest/src/runner.rs`, `hard_fail`; status termasuk di dalamnya) dan langkah `client.delete`/"bersihkan" berbeda status menurut desain (oracle 200/404, Karat 404/202); (b) `non_str_name` membuat dua dokumen bernilai 0 sekaligus, sehingga oracle hanya mencatat Deleted Document untuk dokumen pertama sedangkan Karat mencatat keduanya saat "bersihkan" (dbdiff skenario tidak akan pernah sama). Penanda dihapus dari baris DEV-46, langkah DEV-46 membandingkan `status`/`body` (atau `status`), dokumen `y-` dibuang, dan langkah `delete_items` (respons identik) kini tegas tanpa deviasi dengan langkah baca ber-deviasi sesudahnya. `--check` lulus; self-check Karat vs Karat lulus 22/22 termasuk dbdiff | selesai | (commit ini) |
 | O2 profil dev kripto (opt-level 3: sha2, hmac, pbkdf2, digest, block-buffer, crypto-common, hybrid-array, cpufeatures, typenum; opt-level 2: karat-auth), uji hash pbkdf2 (`password::tests::pbkdf2_vektor_passlib`, `hash_default_seperti_passlib`) hijau; login debug ±300 ms -> ±65-100 ms (bagian 2) | selesai | `d188806` |
 | Dependency: `rpassword` 7.5 (karat-cli), `fancy-regex` 0.21 (karat-desk), `flate2` untuk karat-cli; `docs/deps.md` baris baru dan bagian "Biner eksternal" (`mariadb-dump`/`mysqldump`, `mariadb`/`mysql`, `tar`, `gpg`); `deny.toml` tidak berubah (lisensi baru sudah di allowlist, `cargo deny check` ok); `deps_registry` hijau | selesai | `3042431` |
@@ -35,7 +35,7 @@ swap terpakai 7.754 MiB (informasi): memenuhi; `df -h /` sisa 11G.
 
 | Butir penutupan | Status | Commit |
 | --- | --- | --- |
-| (1) Self-check OE `write/delete/non_str_name` dan `write/bulk/delete_items_bool_name`, lalu OE vs Karat pribadi (tabel harapan bagian 3) | berjalan | |
+| (1) Self-check OE `write/delete/non_str_name` dan `write/bulk/delete_items_bool_name`, lalu OE vs Karat pribadi (tabel harapan bagian 3). Biner HEAD `f186790` disalin ke scratch (`cargo build` tanpa perubahan). OE `serve` pertama 72 detik, pristine `karat_m5s01_pristine` 27 detik, DB Karat pribadi `karat-env.sh` 38 detik. Run self-check pertama tanpa `worker` GAGAL di setup kedua skenario (`oracle_jobs_idle: antrean job oracle belum idle saat batas waktu habis (1 job)`; job antrean `default` dari hapus fase pertama), jadi cacat lingkungan, bukan skenario: OE untuk skenario hapus butuh `oracle-sandbox.sh worker`. Sesudah `worker`: **self-check OE lulus 2/2, 22 PASS, 0 FAIL, 0 DEV** termasuk dbdiff kedua skenario (run `1797216926`, 15,1 detik, reset 4 kali 2,2 detik). **OE vs Karat pribadi lulus 2/2, 14 PASS, 0 FAIL, 8 DEV** (run `1797216962`, 47,6 detik; diulang run kedua dengan hasil sama), dbdiff skenario PASS, log D-4 Karat 0 baris, 5xx 0. Setiap status yang diamati sama dengan tabel harapan bagian 3, jadi skenario dan baris DEV-46 tidak diubah. Rincian di bagian 3 | selesai | (commit ini) |
 | (2) Verifikasi tulis review pembuka di OE: R0A-3 (`get_open_count` nama digit), R0A-4 (`assign_to.remove`/`remove_multiple`/`set_status` nama int); putusan `review-g0.md` bagian 3 | berjalan | |
 
 ## 1. Antarmuka nyata
@@ -81,8 +81,8 @@ memasang antrean bawaan. `RequestHead::none()` tidak dibuat S1 karena `crates/ka
 
 | Skenario | Isolasi | Status |
 | --- | --- | --- |
-| `write/delete/non_str_name` (baru, `milestone: M5`, 13 langkah) | `reset` | `--check` lulus; self-check Karat vs Karat (`DIFFTEST_RESTORE=karat`, reset dengan pristine `karat_m5s01_pristine`) **lulus** 14/14 termasuk dbdiff (06.40 WIB, sesudah perbaikan lanjutan ke-2); self-check OE dan oracle vs Karat -> G1. Jendela gerbang: daftar reset |
-| `write/bulk/delete_items_bool_name` (langkah 5 baca dan langkah 7 "bersihkan" `deviation: DEV-46`; langkah 4 kembali tegas tanpa deviasi seperti M4, tanpa `db_check`) | `reset` | `--check` lulus; self-check Karat vs Karat **lulus** 8/8 termasuk dbdiff; sisi oracle sama dengan di atas |
+| `write/delete/non_str_name` (baru, `milestone: M5`, 13 langkah) | `reset` | `--check` lulus; self-check Karat vs Karat (`DIFFTEST_RESTORE=karat`, reset dengan pristine `karat_m5s01_pristine`) **lulus** 14/14 termasuk dbdiff (06.40 WIB, sesudah perbaikan lanjutan ke-2); penutupan 14 Des: **self-check OE lulus 14/14** dan **OE vs Karat lulus (8 PASS, 6 DEV, 0 FAIL)** termasuk dbdiff. Jendela gerbang: daftar reset |
+| `write/bulk/delete_items_bool_name` (langkah 5 baca dan langkah 7 "bersihkan" `deviation: DEV-46`; langkah 4 kembali tegas tanpa deviasi seperti M4, tanpa `db_check`) | `reset` | `--check` lulus; self-check Karat vs Karat **lulus** 8/8 termasuk dbdiff; penutupan 14 Des: **self-check OE lulus 8/8** dan **OE vs Karat lulus (6 PASS, 2 DEV, 0 FAIL)** termasuk dbdiff |
 
 Perintah self-check Karat vs Karat (14 Des 2026 06.40 WIB, 5,9 detik untuk dua skenario, ditambah ±60 detik pemulihan
 DB pribadi dan pembangunan pristine):
@@ -91,10 +91,11 @@ DIFFTEST_SITES_DIR=var/sites-karat_m5s01 DIFFTEST_RESTORE=karat DIFFTEST_PRISTIN
 scripts/difftest.sh --self-check --self-check-target karat --only-exact write/delete/non_str_name --only-exact
 write/bulk/delete_items_bool_name`.
 
-**Untuk G1** (sisi oracle; OE dari `scripts/oracle-sandbox.sh` S2 dengan target OE S3, atau jendela eksklusif):
+**Sisi oracle** (semula untuk G1; dikerjakan penutupan S1 14 Des di OE, lihat paragraf "Diamati di OE" sesudah tabel):
 `--self-check` kedua skenario di OE (semua langkah wajib identik antar-dua-fase oracle, termasuk langkah ber-deviasi),
-lalu oracle vs Karat dengan pemulihan. Harapan per langkah oracle vs Karat (diturunkan dari aturan runner, bukan
-diamati; `crates/karat-difftest/src/runner.rs`: `deviation` memaafkan selisih langkah kecuali `error_shape`):
+lalu oracle vs Karat dengan pemulihan. Harapan per langkah oracle vs Karat (semula diturunkan dari aturan runner;
+**sejak 14 Des diamati di OE dan sama persis**; `crates/karat-difftest/src/runner.rs`: `deviation` memaafkan selisih
+langkah kecuali `error_shape`):
 
 | Skenario#langkah | Oracle | Karat | Harapan |
 | --- | --- | --- | --- |
@@ -122,6 +123,31 @@ menurut PK). `desk/reportview.py:delete_items`/`delete_bulk` tidak menyaring ite
 kosong (`select count(*)` = 0, baca saja di bawah `oracle_lock_shared`), dan seed v5 S4 tidak mengisinya. Bila OE
 tetap menunjukkan perilaku lain, langkah ber-`deviation` tetap benar (Karat selalu `DoesNotExistError`/tanpa hapus),
 tetapi tabel harapan dan komentar langkah perlu disesuaikan, tanpa melonggarkan perbandingan.
+
+**Diamati di OE (penutupan 14 Des 2026, 09.52-09.59 WIB).** OE `karat-oracle:v16.63.1` (snapshot v4) di 127.0.0.1:19701,
+DB `karat_m5s01_oe`, dengan `oracle-sandbox.sh worker`; Karat pribadi 127.0.0.1:19301 DB `karat_m5s01`; biner HEAD
+`f186790` di scratch. Perintah (env `oe.env` dari `serve` sudah di-`eval`):
+
+```text
+DIFFTEST_RESET=all DIFFTEST_PRISTINE_DB=karat_m5s01_pristine \
+  DIFFTEST_ADMIN_DB=mysql://root:karat-oracle@127.0.0.1:3320 DIFFTEST_KARAT_SITES=var/sites-karat_m5s01 \
+  <scratch>/bin/karat-difftest --self-check --only-exact write/delete/non_str_name \
+  --only-exact write/bulk/delete_items_bool_name
+# OE vs Karat: tanpa --self-check, tambah DIFFTEST_KARAT_URL=http://127.0.0.1:19301
+#   DIFFTEST_KARAT_DB=mysql://root:karat-oracle@127.0.0.1:3320/karat_m5s01 DIFFTEST_KARAT_LOG=<log karat serve>
+```
+
+- Self-check OE: 2 lulus, 22 PASS, 0 FAIL (run `1797216926`). Status oracle di kedua fase: `non_str_name` 200, 200,
+  **200**, **404**, 200, 200, **404**, **404**, **200**, **404**, 200, 200, 404; `delete_items_bool_name` 200, 200, 200,
+  200, **404**, 200, **404**. Jadi oracle memang menghapus `x-` lewat `name: 0`, `z-` lewat `"[false]"`, `1-` lewat
+  `name: 1.0` (KT V4 Misc), dan `1-` lewat `"[true]"` (KT Simple, token `user_limited`).
+- OE vs Karat: 2 lulus, 14 PASS, 8 DEV, 0 FAIL (run `1797216962`, diulang dengan hasil sama). DEV tepat di langkah yang
+  tabel sebut DEV (`non_str_name#3,4,7,8,9,10`; `delete_items_bool_name#5,7`), selisih `db_check` hanya di langkah
+  `#3,7,9` dan `#5` (oracle: dokumen terhapus dan Deleted Document; Karat: dokumen masih ada), langkah "bersihkan"
+  menyamakan DB, dan dbdiff skenario PASS di kedua skenario.
+- Syarat run: OE wajib menyalakan `scripts/oracle-sandbox.sh worker`. Tanpa worker, hapus di fase pertama meninggalkan
+  satu job antrean `default`, dan reset berikutnya gagal `oracle_jobs_idle` (run pertama penutupan, kedua skenario
+  GAGAL di setup tanpa langkah yang dijalankan).
 
 ## Registri
 
