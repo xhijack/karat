@@ -1,5 +1,6 @@
 //! `frappe/desk/reportview.py:delete_items` (hapus massal Desk, docs/m3/delete.md 2.13): `items` (JSON) diurutkan
-//! terbalik; lebih dari 10 item di-enqueue ke `delete_bulk` (job sinkron setelah commit request, DEV-29, body `{}`),
+//! terbalik; lebih dari 10 item di-enqueue ke `delete_bulk` (antrean job, M5-D9 a: didorong langsung seperti upstream,
+//! dijalankan worker; body `{}`),
 //! selain itu `delete_bulk` langsung lewat [`karat_doc::delete::delete_bulk_items`] (commit per item dengan flush
 //! after-commit, event `progress` bila >= 5 item, msgprint `realtime=True`, rekursi untuk yang gagal; W10, M4-D10).
 //! `doctype` falsy membaca `dt`/`dn` dari `form_dict` (`frappe.delete_doc(None, d)`), DocType dan item bukan teks
@@ -8,11 +9,12 @@
 //! `", ".join(undeleted_items)` seperti upstream (temuan review L2-02/L3-03/L3-04/L6-02, K22). Daftar >= 64 item
 //! bertipe campuran (merge timsort) dijawab D-4 S-DESK-06.
 
-use karat_core::after_commit::{AfterCommit, Job};
+use karat_core::jobs::EnqueueRequest;
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult};
 use karat_doc::delete::{self, BulkTarget};
+use karat_http::registry::JobSpec;
 use karat_http::{Args, MethodResult, MethodSpec, Registry};
-use serde_json::Value as Json;
+use serde_json::{Map, Value as Json};
 use std::cmp::Ordering;
 
 /// Batas `len(items) > 10` sebelum `frappe.enqueue`.
@@ -391,19 +393,42 @@ fn delete_items<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult
         // `str(doctype)` untuk judul `progress` dan pesan msgprint `delete_bulk`.
         let label = karat_db::query::py::str_of(&doctype);
         if items.len() > DIRECT_LIMIT {
-            // `frappe.enqueue(...)` lalu `return None` (body `{}`): job dijalankan sinkron setelah commit request,
-            // sebelum respons (DEV-29), sebagai user sesi dengan `form_dict` job kosong.
-            let user = ctx.user.clone();
-            ctx.db
-                .after_commit(AfterCommit::Job(Job::new(DELETE_BULK, user, move |ctx| {
-                    Box::pin(async move {
-                        let targets = bulk_targets(ctx, &doctype, items).await?;
-                        delete::delete_bulk_items(ctx, &label, targets).await?;
-                        Ok(())
-                    })
-                })));
+            // `frappe.enqueue("frappe.desk.reportview.delete_bulk", doctype=doctype, items=items)` lalu `return
+            // None` (body `{}`): enqueue langsung (sudah di antrean sebelum request commit), dijalankan worker
+            // sebagai user sesi dengan `form_dict` job kosong (M5-D9 a).
+            let mut job = EnqueueRequest::new(DELETE_BULK);
+            job.kwargs.insert("doctype".into(), doctype);
+            job.kwargs.insert("items".into(), Json::Array(items));
+            ctx.enqueue(job).await?;
             return Ok(None);
         }
+        let targets = bulk_targets(ctx, &doctype, items).await?;
+        let undeleted = delete::delete_bulk_items(ctx, &label, targets).await?;
+        Ok(Some(Json::Array(undeleted)))
+    })
+}
+
+/// Handler job `frappe.desk.reportview.delete_bulk(doctype, items)` (dijalankan worker; `Ctx` job tanpa request,
+/// `form_dict` kosong).
+fn delete_bulk_job<'a>(
+    ctx: &'a mut Ctx,
+    kwargs: Map<String, Json>,
+) -> BoxFuture<'a, FrappeResult<Option<Json>>> {
+    Box::pin(async move {
+        let doctype = kwargs.get("doctype").cloned().unwrap_or(Json::Null);
+        let items = match kwargs.get("items") {
+            Some(Json::Array(items)) => items.clone(),
+            other => {
+                return Err(FrappeError::new(
+                    ExcType::TypeError,
+                    format!(
+                        "'{}' object is not iterable",
+                        karat_db::query::py::type_name(other.unwrap_or(&Json::Null))
+                    ),
+                ));
+            }
+        };
+        let label = karat_db::query::py::str_of(&doctype);
         let targets = bulk_targets(ctx, &doctype, items).await?;
         let undeleted = delete::delete_bulk_items(ctx, &label, targets).await?;
         Ok(Some(Json::Array(undeleted)))
@@ -415,6 +440,7 @@ pub fn register(reg: &mut Registry) {
         MethodSpec::new("frappe.desk.reportview.delete_items", delete_items)
             .methods(&["POST", "DELETE"]),
     );
+    reg.job(JobSpec::new(DELETE_BULK, delete_bulk_job));
 }
 
 #[cfg(test)]

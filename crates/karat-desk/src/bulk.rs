@@ -3,7 +3,7 @@
 //!
 //! - Kurang dari 20 nama: `_bulk_action` sinkron, mengembalikan nama yang gagal.
 //! - 20..500 nama: msgprint alert "Bulk operation is enqueued in background." lalu `frappe.enqueue(_bulk_action,
-//!   ...)`; Karat menjalankan job itu sinkron setelah commit request, sebelum respons (DEV-29).
+//!   ..., queue="short", timeout=1000)` ke antrean job (M5-D9 a), dijalankan worker.
 //! - Lebih dari 500: `ValidationError` "Too Many Documents".
 //!
 //! `_bulk_action`: `frappe.get_doc` di luar `try` (nama tidak ada menghentikan request setelah dokumen sebelumnya
@@ -13,14 +13,15 @@
 //! ([`karat_doc::error_log::log_error`], K-2, DEV-37), daftar gagal, rollback. D-4 tidak ditelan (fail-closed).
 
 use crate::client_write::get_doc2;
-use karat_core::after_commit::{AfterCommit, Job};
+use karat_core::jobs::{EnqueueRequest, QueueName};
 use karat_core::messages::MsgPrint;
 use karat_core::realtime::{PublishMode, RealtimeMsg};
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult};
 use karat_db::query::py;
 use karat_doc::{DocState, lifecycle, pyval};
+use karat_http::registry::JobSpec;
 use karat_http::{Args, Atom, MethodResult, MethodSpec, Param, ParamType, Registry};
-use serde_json::{Value as Json, json};
+use serde_json::{Map, Value as Json, json};
 
 /// `len(docnames) < 20`: sinkron.
 const SYNC_LIMIT: usize = 20;
@@ -71,6 +72,45 @@ struct BulkArgs {
     action: String,
     data: Option<Json>,
     task_id: Option<String>,
+}
+
+impl BulkArgs {
+    /// kwargs job `_bulk_action(doctype, docnames, action, data, task_id)`.
+    fn into_kwargs(self) -> Map<String, Json> {
+        let mut m = Map::new();
+        m.insert("doctype".into(), Json::String(self.doctype));
+        m.insert("docnames".into(), self.docnames);
+        m.insert("action".into(), Json::String(self.action));
+        m.insert("data".into(), self.data.unwrap_or(Json::Null));
+        m.insert(
+            "task_id".into(),
+            self.task_id.map_or(Json::Null, Json::String),
+        );
+        m
+    }
+
+    /// Kebalikan [`BulkArgs::into_kwargs`] di worker.
+    fn from_kwargs(kw: &Map<String, Json>) -> Self {
+        let text = |k: &str| kw.get(k).and_then(Json::as_str).map(str::to_owned);
+        Self {
+            doctype: text("doctype").unwrap_or_default(),
+            docnames: kw.get("docnames").cloned().unwrap_or(Json::Null),
+            action: text("action").unwrap_or_else(|| "submit".to_owned()),
+            data: kw.get("data").filter(|d| !d.is_null()).cloned(),
+            task_id: text("task_id"),
+        }
+    }
+}
+
+/// Handler job `frappe.desk.doctype.bulk_update.bulk_update._bulk_action` (dijalankan worker).
+fn bulk_action_job<'a>(
+    ctx: &'a mut Ctx,
+    kwargs: Map<String, Json>,
+) -> BoxFuture<'a, FrappeResult<Option<Json>>> {
+    Box::pin(async move {
+        let bulk = BulkArgs::from_kwargs(&kwargs);
+        Ok(Some(Json::Array(bulk_action(ctx, &bulk).await?)))
+    })
 }
 
 /// Hasil satu dokumen di dalam `try`: judul progress (`""` bila masuk daftar gagal tanpa error) dan apakah gagal.
@@ -284,14 +324,13 @@ fn submit_cancel_or_update_docs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'
         }
         if n <= MAX_DOCUMENTS {
             ctx.msgprint(MsgPrint::new("Bulk operation is enqueued in background.").alert())?;
-            let user = ctx.user.clone();
-            ctx.db
-                .after_commit(AfterCommit::Job(Job::new(BULK_ACTION, user, move |ctx| {
-                    Box::pin(async move {
-                        bulk_action(ctx, &bulk).await?;
-                        Ok(())
-                    })
-                })));
+            // `frappe.enqueue(_bulk_action, doctype=..., docnames=..., action=..., data=..., task_id=...,
+            // queue="short", timeout=1000)`: enqueue langsung, dijalankan worker.
+            let mut job = EnqueueRequest::new(BULK_ACTION);
+            job.queue = QueueName::Short;
+            job.timeout = Some(1000);
+            job.kwargs = bulk.into_kwargs();
+            ctx.enqueue(job).await?;
             return Ok(None);
         }
         Err(ctx.throw_with(
@@ -320,6 +359,7 @@ pub fn register(reg: &mut Registry) {
             Param::optional("task_id", ParamType::Str),
         ]),
     );
+    reg.job(JobSpec::new(BULK_ACTION, bulk_action_job));
 }
 
 #[cfg(test)]

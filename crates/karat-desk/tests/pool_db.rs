@@ -43,6 +43,8 @@ fn router(max_connections: u32) -> Option<axum::Router> {
     karat_desk::register(&mut reg);
     // Seperti `karat-cli`: jembatan permission (kanban form meta, `handle_does_not_exist_error`).
     reg.perm_bridge(std::sync::Arc::new(karat_perm::Bridge));
+    // M5 S10: antrean job seperti komposisi `karat-cli` (boot memanggil `is_job_enqueued`).
+    karat_jobs::install(&mut reg, karat_jobs::JobsBackend::Inline, 1).unwrap();
     let config = AppConfig {
         sites: PathBuf::from(sites),
         assets: repo_root().join("var/assets"),

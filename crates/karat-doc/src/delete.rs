@@ -9,7 +9,8 @@
 //! `get_doc`, izin `delete` (Administrator dilewati) dan tolak submitted, pagar Karat ([`guard::check_delete`],
 //! sebelum efek apa pun), `on_trash` + `on_change` (`flags.in_delete`), cek link statis lalu
 //! dinamis ([`backlinks`], varian "You can disable"), revert seri, DELETE induk dan child (Single: `tabSingles`),
-//! `after_delete`, lampiran (`remove_all`, [`crate::file::attach::remove_all`], S10), job `delete_dynamic_links` setelah commit (DEV-29), DELETE `__Auth`/`__global_search`/`tabTag
+//! `after_delete`, lampiran (`remove_all`, [`crate::file::attach::remove_all`], S10), job `delete_dynamic_links` lewat antrean
+//! `enqueue_after_commit` (M5 S10, M5-D9 a: dijalankan worker sesudah commit), DELETE `__Auth`/`__global_search`/`tabTag
 //! Link`, Deleted Document (`db_insert` saja), `notify_update`, feed Comment `Deleted` (insert internal lewat
 //! controller Comment sempit, dilewati bila `no_feed_on_delete`).
 //!
@@ -21,10 +22,10 @@ use crate::dispatch::run_method;
 use crate::serialize::{AsDict, as_dict};
 use crate::{DocState, db, guard, lifecycle, load, naming, pyval};
 use indexmap::IndexMap;
-use karat_core::after_commit::{AfterCommit, Job};
+use karat_core::jobs::EnqueueRequest;
 use karat_core::messages::MsgPrint;
-use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, Value};
-use serde_json::Value as Json;
+use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Value};
+use serde_json::{Map, Value as Json};
 
 /// Argumen `frappe.delete_doc(...)` yang dipakai Karat. [`Default`] sama dengan default upstream: semua `False`
 /// kecuali `ignore_missing=True`; pintu masuk HTTP (`frappe.client.delete`, REST v1/v2) memakai
@@ -430,16 +431,18 @@ async fn delete_one(
     run_method(ctx, &mut st, Event::AfterDelete).await?;
     // `remove_all(doctype, name, from_delete=True, delete_permanently=...)` (delete_doc.py 208-209).
     crate::file::attach::remove_all(ctx, doctype, name, opts.delete_permanently).await?;
-    // `frappe.enqueue(delete_dynamic_links, enqueue_after_commit=True)` (DEV-29: dijalankan runner setelah commit).
-    let job_doctype = st.doc.doctype.clone();
-    let job_name = st.doc.get("name").map(pyval::cstr).unwrap_or_default();
-    ctx.db.after_commit(AfterCommit::Job(Job::new(
-        DELETE_DYNAMIC_LINKS,
-        ctx.user.clone(),
-        move |ctx| {
-            Box::pin(async move { delete_dynamic_links(ctx, &job_doctype, &job_name).await })
-        },
-    )));
+    // `frappe.enqueue("frappe.model.delete_doc.delete_dynamic_links", doctype=doc.doctype, name=doc.name,
+    // now=frappe.in_test or ..., enqueue_after_commit=True)` (delete_doc.py 211-225): lewat antrean (M5-D9 a,
+    // DEV-29 dipersempit), didorong sesudah commit dan dijalankan worker; dibuang saat rollback.
+    let mut job = EnqueueRequest::new(DELETE_DYNAMIC_LINKS);
+    job.enqueue_after_commit = true;
+    job.kwargs
+        .insert("doctype".into(), Json::String(st.doc.doctype.clone()));
+    job.kwargs.insert(
+        "name".into(),
+        st.doc.get("name").map_or(Json::Null, Value::to_json),
+    );
+    ctx.enqueue(job).await?;
     // delete_all_passwords_for(doctype, name).
     delete_where(
         ctx,
@@ -497,10 +500,43 @@ pub const DYNAMIC_LINK_CLEARS: [(&str, &str, &str); 3] = [
     ("Activity Log", "timeline_doctype", "timeline_name"),
 ];
 
-/// `delete_dynamic_links(doctype, name)`: job after-commit (transaksi baru, user peng-enqueue). SQL mentah tanpa
-/// controller.
-pub async fn delete_dynamic_links(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeResult<()> {
-    let params = [Value::from(doctype), Value::from(name)];
+/// Daftarkan job `karat-doc` di registri komposisi (`karat_cli::registry`): `delete_dynamic_links`.
+pub fn register_jobs(reg: &mut karat_http::Registry) {
+    reg.job(karat_http::registry::JobSpec::new(
+        DELETE_DYNAMIC_LINKS,
+        delete_dynamic_links_job,
+    ));
+}
+
+/// Handler job `frappe.model.delete_doc.delete_dynamic_links(doctype, name)` (dijalankan worker dengan `Ctx` job:
+/// transaksi baru, user peng-enqueue). Argumen JSON apa adanya ([`pyval::from_json`]; `doc.name` int untuk DocType
+/// autoincrement, seperti nilai Python yang dipickle upstream).
+pub fn delete_dynamic_links_job<'a>(
+    ctx: &'a mut Ctx,
+    kwargs: Map<String, Json>,
+) -> BoxFuture<'a, FrappeResult<Option<Json>>> {
+    Box::pin(async move {
+        let arg = |k: &str| {
+            kwargs.get(k).map(pyval::from_json).ok_or_else(|| {
+                FrappeError::new(
+                    ExcType::TypeError,
+                    format!("delete_dynamic_links() missing 1 required positional argument: '{k}'"),
+                )
+            })
+        };
+        let (doctype, name) = (arg("doctype")?, arg("name")?);
+        delete_dynamic_links(ctx, &doctype, &name).await?;
+        Ok(None)
+    })
+}
+
+/// `delete_dynamic_links(doctype, name)` (delete_doc.py 542-558): SQL mentah tanpa controller.
+pub async fn delete_dynamic_links(
+    ctx: &mut Ctx,
+    doctype: &Value,
+    name: &Value,
+) -> FrappeResult<()> {
+    let params = [doctype.clone(), name.clone()];
     for (dt, dt_field, name_field) in DYNAMIC_LINK_DELETES {
         let sql = format!(
             "DELETE FROM {} WHERE {}=? AND {}=?",

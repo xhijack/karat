@@ -14,7 +14,8 @@
 //! hidup dan snapshot (`modified` sama saat direkam, 9 Des 2026).
 //!
 //! Uji lain (tanpa rekaman): lock `FOR UPDATE NOWAIT` dari koneksi kedua, revert seri, lampiran D-4 sebelum efek apa
-//! pun, job `delete_dynamic_links` setelah commit (DEV-29), dan `delete_bulk` (commit per item).
+//! pun, job `delete_dynamic_links` lewat antrean sesudah commit (M5-D9 a; antrean uji Inline), dan `delete_bulk` (commit
+//! per item).
 //!
 //! Butuh DB pribadi berisi snapshot (`scripts/karat-env.sh`), bukan `karat_dev`:
 //!
@@ -73,6 +74,11 @@ async fn ctx() -> Option<Ctx> {
         ss,
     );
     ctx.set_user("Administrator", Some("System User".into()));
+    // M5 S10 (M5-D9 a): `delete_doc` meng-enqueue `delete_dynamic_links` lewat `ctx.enqueue`; antrean uji Inline
+    // berisi job karat-doc (tanpa antrean terpasang enqueue gagal bertipe).
+    let mut jobs = karat_http::Registry::default();
+    karat_doc::delete::register_jobs(&mut jobs);
+    karat_jobs::testing::install(&mut ctx, &jobs);
     Some(ctx)
 }
 
@@ -563,7 +569,8 @@ const SEEDED: [(&str, &str, &str); 13] = [
     ("tabActivity Log", "timeline_doctype", "timeline_name"),
 ];
 
-/// Job `delete_dynamic_links`: diantre setelah commit (DEV-29) atas nama user peng-enqueue, lalu menghapus baris
+/// Job `delete_dynamic_links`: `enqueue_after_commit` (antrean uji Inline: satu item after-commit atas nama user
+/// peng-enqueue, siap sesudah commit), lalu menghapus baris
 /// rujukan (10 tabel) dan me-NULL-kan rujukan Communication/Activity Log.
 async fn dynamic_links_job(ctx: &mut Ctx) {
     seed_cleanup(ctx).await;

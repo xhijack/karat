@@ -16,9 +16,9 @@
 //!   `get_quarter_ending`, `get_year_start`, `get_year_ending`, `format_date`), `locale.py:get_first_day_of_the_week`.
 //!
 //! `cache_source` membaca kunci Redis `chart-data:<chart>` yang di v16.63.1 tidak pernah ditulis, lalu meng-enqueue
-//! `frappe.utils.dashboard.update_last_synced_on` (`synced_on` = waktu enqueue). Karat menjalankan job itu sinkron
-//! setelah commit request (DEV-29, diperluas S5b), dedup per `job_id` dalam satu request, dan menandai request untuk
-//! commit (`flags.commit`) karena GET/QUERY di-rollback sedangkan upstream meng-enqueue langsung ke RQ.
+//! `frappe.utils.dashboard.update_last_synced_on` (`synced_on` = waktu enqueue) lewat antrean job (M5-D9 a, M5 S10):
+//! enqueue langsung ber-`job_id` dan `deduplicate` (job yang masih antre/berjalan menahan enqueue berikutnya, dedup
+//! nyata antrean), dijalankan worker.
 //!
 //! Validasi tipe parameter (`typing_validations.py:transform_parameter_types`) dijalankan di sini per parameter
 //! sesuai urutan signature, karena sebagian anotasi (`datetime`, `float`, `Document`) tidak punya padanan
@@ -26,14 +26,13 @@
 
 use crate::search::translate::Translator;
 use indexmap::IndexMap;
-use karat_core::after_commit::{AfterCommit, Job};
+use karat_core::jobs::{EnqueueRequest, QueueName};
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Value};
 use karat_db::query::ast::{Dir, Selected, Term};
 use karat_db::query::{Access, GetQuery, QueryMode, QueryOutput, dbutil, get_query, mysqldb};
 use karat_doc::pyval;
 use karat_http::{Args, Atom, MethodResult, MethodSpec, Param, ParamType, Registry};
 use serde_json::{Map, Value as Json, json};
-use std::collections::HashSet;
 use time::{Date, Duration, Month, PrimitiveDateTime};
 
 const GET_RESULT: &str = "frappe.desk.doctype.number_card.number_card.get_result";
@@ -1658,34 +1657,41 @@ async fn heatmap_chart_config(
     Ok(json!({"labels": [], "dataPoints": points}))
 }
 
-/// Job id yang sudah di-enqueue request ini (`deduplicate=True`).
-#[derive(Debug, Clone, Default)]
-struct EnqueuedJobs(HashSet<String>);
-
-/// `frappe.enqueue("frappe.utils.dashboard.update_last_synced_on", chart_name=..., synced_on=frappe.utils.now(),
-/// job_id=f"chart-last-synced:{site}:{chart_name}", deduplicate=True)`: dijalankan sinkron setelah commit request
-/// (DEV-29); request ditandai commit supaya GET/QUERY tidak membuang job.
-fn enqueue_last_synced(ctx: &mut Ctx, chart_name: &Value) -> FrappeResult<()> {
+/// `frappe.enqueue("frappe.utils.dashboard.update_last_synced_on", queue="short", chart_name=...,
+/// synced_on=frappe.utils.now(), job_id=f"chart-last-synced:{frappe.local.site}:{chart_name}", deduplicate=True)`
+/// (`utils/dashboard.py:cache_source` 68-76): enqueue langsung, dedup lewat status job di antrean.
+async fn enqueue_last_synced(ctx: &mut Ctx, chart_name: &Value) -> FrappeResult<()> {
     let name = py_str(chart_name);
-    let job_id = format!("chart-last-synced:{}:{name}", ctx.site.name);
-    let mut seen = ctx.ext.remove::<EnqueuedJobs>().unwrap_or_default();
-    let fresh = seen.0.insert(job_id);
-    ctx.ext.insert(seen);
-    if !fresh {
-        return Ok(());
-    }
-    let synced_on = karat_doc::defaults::now_str(ctx)?;
-    ctx.db.after_commit(AfterCommit::Job(Job::new(
-        UPDATE_LAST_SYNCED_ON,
-        ctx.user.clone(),
-        move |ctx| {
-            Box::pin(async move {
-                karat_doc::desk_widgets::update_last_synced_on(ctx, &name, &synced_on).await
-            })
-        },
-    )));
-    ctx.flags.commit = true;
+    let mut job = EnqueueRequest::new(UPDATE_LAST_SYNCED_ON);
+    job.queue = QueueName::Short;
+    job.kwargs
+        .insert("chart_name".into(), Json::String(name.clone()));
+    job.kwargs.insert(
+        "synced_on".into(),
+        Json::String(karat_doc::defaults::now_str(ctx)?),
+    );
+    job.job_id = Some(format!("chart-last-synced:{}:{name}", ctx.site.name));
+    job.deduplicate = true;
+    ctx.enqueue(job).await?;
     Ok(())
+}
+
+/// Handler job `frappe.utils.dashboard.update_last_synced_on(chart_name, synced_on)` (dijalankan worker).
+fn update_last_synced_on_job<'a>(
+    ctx: &'a mut Ctx,
+    kwargs: serde_json::Map<String, Json>,
+) -> BoxFuture<'a, FrappeResult<Option<Json>>> {
+    Box::pin(async move {
+        let text = |k: &str| {
+            kwargs
+                .get(k)
+                .map(karat_db::query::py::str_of)
+                .unwrap_or_else(|| "None".to_owned())
+        };
+        let (name, synced_on) = (text("chart_name"), text("synced_on"));
+        karat_doc::desk_widgets::update_last_synced_on(ctx, &name, &synced_on).await?;
+        Ok(None)
+    })
 }
 
 /// `frappe.throw(..., title=_("Invalid Filter Value"))` (`ValidationError`, `_` identitas S-MISC-05).
@@ -1774,7 +1780,7 @@ fn chart_get<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
             other => other?,
         };
         if !ctx.flags.read_only {
-            enqueue_last_synced(ctx, &chart_name)?;
+            enqueue_last_synced(ctx, &chart_name).await?;
         }
         Ok(results)
     })
@@ -1818,6 +1824,10 @@ pub fn register(reg: &mut Registry) {
         MethodSpec::new(CREATE_DASHBOARD_SETTINGS, create_dashboard_settings)
             .params(&[Param::required("user", ParamType::Str)]),
     );
+    reg.job(karat_http::registry::JobSpec::new(
+        UPDATE_LAST_SYNCED_ON,
+        update_last_synced_on_job,
+    ));
 }
 
 #[cfg(test)]
@@ -2186,6 +2196,13 @@ mod tests {
             assets: root.join("var/assets"),
             sites: PathBuf::new(),
         }));
+        // M5 S10: `cache_source` meng-enqueue `update_last_synced_on`; antrean uji Inline (dedup per `job_id`).
+        let mut jobs = karat_http::Registry::default();
+        jobs.job(karat_http::registry::JobSpec::new(
+            UPDATE_LAST_SYNCED_ON,
+            update_last_synced_on_job,
+        ));
+        karat_jobs::testing::install(&mut ctx, &jobs);
         Some(ctx)
     }
 
@@ -2271,7 +2288,8 @@ mod tests {
             out["datasets"][0]["values"],
             json!([0, 0, 0, 0, 0, 42.0, 0, 0, 0])
         );
-        // Chart yang sama lagi: job `chart-last-synced:<site>:<chart>` tidak di-enqueue dua kali.
+        // Chart yang sama lagi: job `chart-last-synced:<site>:<chart>` masih antre, jadi `deduplicate` menahan enqueue
+        // kedua (antrean uji Inline: dua item after-commit tertunda dan request ditandai commit).
         chart_get(
             &mut ctx,
             args(json!({"chart_name": "kt4-chart-simple", "refresh": "1"})),

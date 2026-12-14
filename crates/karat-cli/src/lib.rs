@@ -159,6 +159,8 @@ pub fn registry() -> Registry {
     // M2-D7: layanan permission untuk crate di bawah karat-perm (handle_does_not_exist_error, kanban form meta).
     reg.perm_bridge(std::sync::Arc::new(karat_perm::Bridge));
     karat_meta::register(&mut reg);
+    // M5 S10 (M5-D9 a): job karat-doc (`delete_dynamic_links`); karat-doc tidak punya fungsi register sendiri.
+    karat_doc::delete::register_jobs(&mut reg);
     karat_desk::register(&mut reg);
     karat_realtime::register(&mut reg);
     reg

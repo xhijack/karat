@@ -94,6 +94,11 @@ async fn ctx() -> Option<Ctx> {
         ss,
     );
     ctx.set_user("Administrator", Some("System User".into()));
+    // M5 S10 (M5-D9 a): `delete_doc` meng-enqueue `delete_dynamic_links` lewat `ctx.enqueue`; antrean uji Inline
+    // berisi job karat-doc (tanpa antrean terpasang enqueue gagal bertipe).
+    let mut jobs = karat_http::Registry::default();
+    karat_doc::delete::register_jobs(&mut jobs);
+    karat_jobs::testing::install(&mut ctx, &jobs);
     Some(ctx)
 }
 

@@ -36,6 +36,8 @@ time.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+# M5 S10: antrean uji karat_jobs::testing untuk jalur enqueue (migrasi DEV-29, M5-D9 a).
+karat-jobs = { path = "../karat-jobs" }
 time = { workspace = true, features = ["macros"] }
 tokio.workspace = true
 tower.workspace = true

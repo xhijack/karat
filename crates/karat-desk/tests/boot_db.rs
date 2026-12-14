@@ -162,6 +162,8 @@ async fn ctx_as(user: &str) -> Option<Ctx> {
         assets: root.join("var/assets"),
         sites: PathBuf::new(),
     }));
+    // M5 S10: boot membaca `is_job_enqueued` (legacy_gravatar_cleanup) dari antrean job site; antrean uji Inline.
+    karat_jobs::testing::install(&mut ctx, &karat_http::Registry::default());
     Some(ctx)
 }
 
@@ -397,6 +399,8 @@ async fn boot_redis_tidak_terjangkau() {
         assets: root.join("var/assets"),
         sites: PathBuf::new(),
     }));
+    // M5 S10: antrean uji Inline untuk `is_job_enqueued` boot (antrean job bukan cache: tetap terpasang).
+    karat_jobs::testing::install(&mut ctx, &karat_http::Registry::default());
     let b = boot::sessions_get(&mut ctx).await.unwrap();
     let keys: Vec<&str> = b.as_object().unwrap().keys().map(String::as_str).collect();
     let i = keys.iter().position(|k| *k == "messages").unwrap();

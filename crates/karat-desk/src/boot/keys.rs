@@ -778,7 +778,27 @@ pub(super) async fn global_default_flag(
     Ok(query::cint(&v) != 0)
 }
 
-/// `legacy_gravatar_cleanup.py:should_show_gravatar_deletion_prompt` (tanpa antrean RQ: `is_job_enqueued` palsu).
+/// `GRAVATAR_DELETION_JOB_ID` (`utils/legacy_gravatar_cleanup.py`).
+const GRAVATAR_DELETION_JOB_ID: &str = "delete_legacy_gravatar_image_urls";
+
+/// `utils/background_jobs.py:is_job_enqueued(job_id)`: `get_job_status(job_id) in (QUEUED, STARTED)` lewat antrean
+/// job site (M5 S10; dulu selalu `False`). Tanpa antrean terpasang: galat komposisi (tidak fail-open).
+async fn is_job_enqueued(ctx: &Ctx, job_id: &str) -> FrappeResult<bool> {
+    let Some(queue) = ctx
+        .ext
+        .get::<std::sync::Arc<dyn karat_core::jobs::JobQueue>>()
+        .cloned()
+    else {
+        return Err(karat_core::jobs::queue_missing("is_job_enqueued"));
+    };
+    let id = karat_core::jobs::create_job_id(&ctx.site.name, Some(job_id))?;
+    Ok(queue
+        .job_status(ctx, &id)
+        .await?
+        .is_some_and(karat_core::jobs::JobStatus::is_enqueued))
+}
+
+/// `legacy_gravatar_cleanup.py:should_show_gravatar_deletion_prompt`.
 pub(super) async fn show_gravatar_deletion_prompt(
     ctx: &mut Ctx,
     st: &BootState,
@@ -787,6 +807,9 @@ pub(super) async fn show_gravatar_deletion_prompt(
         return Ok(false);
     }
     if global_default_flag(ctx, &st.user, "skip_gravatar_deletion_prompt").await? {
+        return Ok(false);
+    }
+    if is_job_enqueued(ctx, GRAVATAR_DELETION_JOB_ID).await? {
         return Ok(false);
     }
     let mut fields = vec![("User", "user_image"), ("Contact", "image")];
