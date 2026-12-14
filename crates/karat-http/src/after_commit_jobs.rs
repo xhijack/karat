@@ -62,11 +62,9 @@ pub fn inherit_bridges(from: &Ctx, to: &mut Ctx) {
     copy_ext::<Arc<ServerPaths>>(from, to);
 }
 
-/// `Ctx` job untuk `env` (port bagian awal `execute_job`): site, jam, dan System Settings dari `parent`; request
-/// `None` ([`RequestHead::none`], `frappe.request` tidak ada, `form_dict` kosong, `flags` baru); bahasa `conf.lang or
-/// "en"` (`frappe.init`; bahasa user job M7, S-MISC-05); user = peng-enqueue (`frappe.set_user(user)`), `user_type`
-/// disalin dari `parent` bila user sama (selain itu `None`, dibaca pelaksana dari DB); jembatan diwarisi
-/// ([`inherit_bridges`]); `frappe.local.job` ([`JobInfo`], dibaca `Ctx::job`).
+/// `Ctx` job untuk `env` (port bagian awal `execute_job`): site, jam, dan System Settings dari `parent`; user =
+/// peng-enqueue (`frappe.set_user(user)`), `user_type` disalin dari `parent` bila user sama (selain itu `None`, dibaca
+/// pelaksana dari DB); jembatan diwarisi ([`inherit_bridges`]); lalu [`as_job_ctx`].
 pub fn job_ctx_for(parent: &Ctx, env: &JobEnvelope) -> Ctx {
     let mut job = Ctx::new(
         parent.site.clone(),
@@ -81,6 +79,25 @@ pub fn job_ctx_for(parent: &Ctx, env: &JobEnvelope) -> Ctx {
     };
     job.set_user(env.user.clone(), user_type);
     inherit_bridges(parent, &mut job);
+    as_job_ctx(&mut job, env);
+    job
+}
+
+/// Jadikan `job` (`Ctx` baru, mis. buatan runner `after_commit::run_ready`) `Ctx` job `env` seperti `execute_job`:
+/// request `None` ([`RequestHead::none`]: `frappe.request` tidak ada), `form_dict` kosong, IP kosong, bahasa
+/// `conf.lang or "en"` (`frappe.init`; bahasa user job M7, S-MISC-05), dan `frappe.local.job` ([`JobInfo`], dibaca
+/// `Ctx::job`). User tidak diubah.
+pub fn as_job_ctx(job: &mut Ctx, env: &JobEnvelope) {
+    job.request = RequestHead::none();
+    job.form_dict.clear();
+    job.request_ip = None;
+    job.lang = job
+        .site
+        .config
+        .str("lang")
+        .filter(|s| !s.is_empty())
+        .unwrap_or("en")
+        .to_owned();
     job.ext.insert(JobInfo {
         id: env.id.clone(),
         site: env.site.clone(),
@@ -90,7 +107,6 @@ pub fn job_ctx_for(parent: &Ctx, env: &JobEnvelope) -> Ctx {
         kwargs: env.kwargs.clone(),
         user: env.user.clone(),
     });
-    job
 }
 
 #[cfg(test)]
@@ -240,6 +256,16 @@ mod tests {
         assert_eq!(info.queue, QueueName::Short);
         assert_eq!(info.kwargs["doctype"], "KT Simple");
         assert_eq!(info.id.as_str(), "test.localhost||x");
+        // `Ctx` buatan runner (`after_commit::job_ctx` menyalin request, IP, bahasa) dijadikan `Ctx` job.
+        let mut runner = crate::after_commit::job_ctx(&parent, "Administrator");
+        runner.request_ip = Some("10.0.0.1".into());
+        runner.lang = "id".into();
+        runner.form_dict.insert("x".into(), serde_json::json!(1));
+        as_job_ctx(&mut runner, &env("Administrator"));
+        assert!(runner.request.is_none());
+        assert!(runner.request_ip.is_none() && runner.form_dict.is_empty());
+        assert_eq!(runner.lang, "en");
+        assert_eq!(runner.job().unwrap().method, "frappe.x.job");
         let other = job_ctx_for(&parent, &env("user_limited@example.com"));
         assert_eq!(other.user, "user_limited@example.com");
         assert_eq!(other.user_type, None);

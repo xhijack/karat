@@ -1456,6 +1456,15 @@ dependencies = [
 [[package]]
 name = "karat-jobs"
 version = "0.0.0"
+dependencies = [
+ "karat-core",
+ "karat-http",
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "karat-macros"

@@ -1,3 +1,98 @@
-//! Queue, worker, scheduler
+//! Queue, worker, scheduler (FR-JOB-1..3).
 //!
-//! Kerangka M0. Isi dikerjakan di milestone sesuai SPEC.md.
+//! M5 S5 (gelombang 1, J0): antrean Inline ([`InlineQueue`], `KARAT_JOBS_BACKEND=inline`, perilaku DEV-29),
+//! komposisi antrean ke `Registry` ([`install`]), dan bantuan uji [`testing::drain`]. Langkah 1-13 `frappe.enqueue`
+//! ada di `karat_core::jobs::run_enqueue`. Antrean Redis, worker, dan `karat worker` milik S10; cron dan scheduler
+//! S11/S20 (docs/m5/plan.md bagian 3.2).
+
+pub mod inline;
+pub mod testing;
+
+pub use inline::InlineQueue;
+
+use karat_http::registry::Registry;
+use std::sync::Arc;
+
+/// Nama env pemilih backend antrean (M5-D9 g).
+pub const JOBS_BACKEND_ENV: &str = "KARAT_JOBS_BACKEND";
+
+/// Backend antrean `KARAT_JOBS_BACKEND` (M5-D9 g): bawaan `inline` sampai satu commit peralihan S10 membalik bawaan
+/// ke `redis`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobsBackend {
+    /// Eksekusi in-process sesudah commit, sebelum respons (DEV-29).
+    Inline,
+    /// Antrean Redis `redis_queue` + `karat worker` (S10).
+    Redis,
+}
+
+/// Galat pemilihan atau pemasangan backend antrean (start proses gagal, bukan fail-open).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum BackendError {
+    #[error("{JOBS_BACKEND_ENV}={0:?} tidak dikenal (pilihan: inline, redis)")]
+    Unknown(String),
+    /// Backend dikenal tetapi belum di-port di build ini.
+    #[error(
+        "{JOBS_BACKEND_ENV}=redis belum tersedia sampai antrean Redis M5 (tahap S10); pakai inline"
+    )]
+    NotAvailable,
+}
+
+impl JobsBackend {
+    /// Nilai env (huruf kecil, spasi tepi dibuang); kosong/tidak ada = bawaan [`JobsBackend::Inline`].
+    pub fn parse(value: Option<&str>) -> Result<Self, BackendError> {
+        match value.map(str::trim) {
+            None | Some("") => Ok(JobsBackend::Inline),
+            Some(v) if v.eq_ignore_ascii_case("inline") => Ok(JobsBackend::Inline),
+            Some(v) if v.eq_ignore_ascii_case("redis") => Ok(JobsBackend::Redis),
+            Some(v) => Err(BackendError::Unknown(v.to_owned())),
+        }
+    }
+
+    /// [`JobsBackend::parse`] dari env proses.
+    pub fn from_env() -> Result<Self, BackendError> {
+        Self::parse(std::env::var(JOBS_BACKEND_ENV).ok().as_deref())
+    }
+}
+
+/// Komposisi (`karat-cli`): pasang antrean `backend` ke `reg` (`Registry::job_queue`) sesudah semua crate fitur
+/// mendaftarkan job-nya. `site_count` = jumlah site bench (`_site_count`, batas `_check_queue_size`).
+pub fn install(
+    reg: &mut Registry,
+    backend: JobsBackend,
+    site_count: usize,
+) -> Result<(), BackendError> {
+    match backend {
+        JobsBackend::Inline => {
+            let q = InlineQueue::from_registry(reg, site_count);
+            reg.job_queue(Arc::new(q));
+            Ok(())
+        }
+        JobsBackend::Redis => Err(BackendError::NotAvailable),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn pilihan_backend() {
+        assert_eq!(JobsBackend::parse(None), Ok(JobsBackend::Inline));
+        assert_eq!(JobsBackend::parse(Some(" ")), Ok(JobsBackend::Inline));
+        assert_eq!(JobsBackend::parse(Some("INLINE")), Ok(JobsBackend::Inline));
+        assert_eq!(JobsBackend::parse(Some("redis")), Ok(JobsBackend::Redis));
+        let e = JobsBackend::parse(Some("rq")).unwrap_err();
+        assert_eq!(e, BackendError::Unknown("rq".into()));
+        assert!(e.to_string().contains("KARAT_JOBS_BACKEND=\"rq\""), "{e}");
+        let mut reg = Registry::default();
+        assert_eq!(
+            install(&mut reg, JobsBackend::Redis, 1),
+            Err(BackendError::NotAvailable)
+        );
+        assert!(reg.get_job_queue().is_none());
+        install(&mut reg, JobsBackend::Inline, 1).unwrap();
+        assert!(reg.get_job_queue().is_some());
+    }
+}

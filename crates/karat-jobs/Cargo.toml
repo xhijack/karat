@@ -9,4 +9,14 @@ publish.workspace = true
 [lints]
 workspace = true
 
+# M5 S5 (gel. 1): hanya crate workspace dan dependency workspace yang sudah ada, tanpa crate baru (plan bagian 3.2 S5).
 [dependencies]
+karat-core = { path = "../karat-core" }
+karat-http = { path = "../karat-http" }
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
