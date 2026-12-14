@@ -106,6 +106,10 @@ struct Cli {
     /// Hanya property test (tanpa skenario).
     #[arg(long)]
     property_only: bool,
+    /// Property test kebijakan password (M5-D14, S6): N kasus `test_password_strength` oracle vs sisi B (atau
+    /// self-check), lalu keluar tanpa skenario. `--seed` dipakai bersama (bawaan `property_password::DEFAULT_SEED`).
+    #[arg(long, value_name = "N", default_value_t = 0)]
+    property_password: u32,
     /// dbdiff penuh (H6) oracle vs Karat di dalam run (K17): dengan `--milestone` tepat setelah kelompok skenario
     /// bergerbang, sebelum skenario di atas gerbang; tanpa `--milestone` setelah semua skenario. Gagal = exit 1.
     #[arg(long, conflicts_with = "self_check")]
@@ -728,6 +732,40 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
     }
     let mut runner = Runner::with_options(cfg, opts);
     let mut ok = true;
+    // M5-D14 (S6): `--property-password N` berjalan sendiri (tanpa skenario) di bawah kunci oracle yang sama.
+    if cli.property_password > 0 {
+        let popts = karat_difftest::property_password::Options::new(
+            cli.property_password,
+            cli.seed.as_deref(),
+        )?;
+        for round in 0..cli.repeat.max(1) {
+            println!(
+                "\n### property password{}: {} kasus, seed {} (ulang: --property-password {} --seed {})",
+                if cli.repeat > 1 {
+                    format!(" putaran {}/{}", round + 1, cli.repeat)
+                } else {
+                    String::new()
+                },
+                popts.cases,
+                popts.seed_hex,
+                popts.cases,
+                popts.seed_hex
+            );
+            let rep = rt.block_on(karat_difftest::property_password::drive(
+                &mut runner,
+                &spec_path,
+                &popts,
+                &mut |l| println!("{l}"),
+            ))?;
+            print!("{}", rep.render(&popts.seed_hex));
+            println!(
+                "  => property password {}",
+                if rep.ok() { "LULUS" } else { "GAGAL" }
+            );
+            ok &= rep.ok();
+        }
+        return Ok(ok);
+    }
     // Review G3 A-5 (penjaga M4-D21 c di runner, bukan hanya scripts/difftest.sh): run yang memakai oracle hidup tanpa
     // pemulihan (bukan DIFFTEST_RESTORE=all) dan punya --oracle-db merekam counter dan ringkasan seed sebelum
     // skenario lalu membandingkannya sesudah suite. Skenario shared yang menulis seed (mis. `save_report`

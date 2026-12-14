@@ -1549,8 +1549,18 @@ mod tests {
         let (da, db) = full((200, &[CT], a), (200, &[CT], b));
         assert_eq!(da["body"]["message"]["calc_time"], json!(CALC_TIME_PH));
         assert_eq!(da["body"], db["body"]);
-        assert!(da["raw"].as_str().unwrap().contains(r#""calc_time":"<CALC_TIME>""#));
-        assert!(db["raw"].as_str().unwrap().contains(r#""calc_time": "<CALC_TIME>""#));
+        assert!(
+            da["raw"]
+                .as_str()
+                .unwrap()
+                .contains(r#""calc_time":"<CALC_TIME>""#)
+        );
+        assert!(
+            db["raw"]
+                .as_str()
+                .unwrap()
+                .contains(r#""calc_time": "<CALC_TIME>""#)
+        );
         let c = r#"{"message":{"guesses":717.0,"calc_time":"0:00:0.1","score":0}}"#;
         let (dc, _) = full((200, &[CT], c), (200, &[CT], a));
         assert_ne!(dc["body"], da["body"]);

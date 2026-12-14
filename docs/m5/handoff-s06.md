@@ -16,11 +16,11 @@ Kontrak signature: [interfaces.md](interfaces.md) bagian 6.
 | `karat-zxcvbn`: desimal Python (prec 28), matching, scoring, time_estimates, feedback, `Strength::to_python_json` | selesai | `d9f9c67` |
 | Vektor emas dari container sandbox image oracle (159 kasus, `tests/golden.rs`, lulus persis) | selesai | `d9f9c67` |
 | Baris owners.tsv S6 (karat-auth/Cargo.toml, Cargo.lock, normalize.rs) lewat `-s ORCH` | selesai | `80bc31d` |
-| `password_policy.rs`: `test_password_strength`, `get_feedback` frappe, `handle_password_test_fail`, method allow_guest; fallback `json.dumps` untuk int > 64-bit | selesai | (commit ini) |
-| Masker `calc_time` di `normalize.rs` (M5-D18 h) | selesai | (commit ini) |
-| Skenario `read/auth/password_strength` (40 langkah; self-check oracle 40/40, Karat lama 501, Karat baru 40/40 termasuk `raw`) | selesai | (commit ini) |
-| `karat-difftest --property-password N [--seed HEX]` (`property_password.rs`, baris registrasi `main.rs`) | belum | |
-| `--property-password 300` terhadap oracle hidup | belum | |
+| `password_policy.rs`: `test_password_strength`, `get_feedback` frappe, `handle_password_test_fail`, method allow_guest; fallback `json.dumps` untuk int > 64-bit | selesai | `6165a78` |
+| Masker `calc_time` di `normalize.rs` (M5-D18 h) | selesai | `6165a78` (rustfmt: commit ini) |
+| Skenario `read/auth/password_strength` (40 langkah; self-check oracle 40/40, Karat lama 501, Karat baru 40/40 termasuk `raw`) | selesai | `6165a78` |
+| `karat-difftest --property-password N [--seed HEX]` (`property_password.rs`, baris registrasi `main.rs`) | selesai | (commit ini) |
+| `--property-password 300` terhadap oracle hidup (seed bawaan `5a0c0b6e` 300/300; seed `9f31c2d4e5` 600/600; Karat-vs-Karat 300/300 tanpa 5xx) | selesai | (commit ini) |
 | `e2e/tests/desk-password.spec.ts` (`@M5`, kedua target) | belum | |
 | Pembersihan | belum | |
 

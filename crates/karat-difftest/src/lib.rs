@@ -25,6 +25,7 @@ pub mod oracle_jobs;
 pub mod parallel;
 pub mod path;
 pub mod property;
+pub mod property_password;
 pub mod report;
 pub mod runner;
 pub mod scenario;
