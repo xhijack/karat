@@ -5,9 +5,10 @@
 # Redis-nya, dan site_config.json-nya tidak pernah disentuh (encryption_key fixture dibaca dari config Karat tahap
 # atau, seperti scripts/karat-env.sh, dibaca dari oracle tanpa menyalin berkasnya).
 #
-#   scripts/oracle-sandbox.sh serve | heartbeat | down [--drop] | exec <perintah...> | status | --self-test
+#   scripts/oracle-sandbox.sh serve | worker | socketio | exec <perintah...> | backup [opsi bench] |
+#                             restore <berkas .sql[.gz]> [opsi bench] | heartbeat | down [--drop] | status | --self-test
 #
-# Mode (v0; worker, socketio, backup, restore menyusul di commit berikutnya S2):
+# Mode:
 #   serve      Redis `<nama>-redis` (127.0.0.1:SANDBOX_REDIS_PORT) dan backend `<nama>` (gunicorn
 #              127.0.0.1:SANDBOX_HTTP_PORT atas pembungkus WSGI `frappe.app.application_with_statics()`, jadi /assets
 #              dan /files dilayani seperti `bench serve`; `bench serve` sendiri mengikat 0.0.0.0, `frappe/app.py:serve`).
@@ -15,6 +16,16 @@
 #              `snapshot:<sha256 fixtures/snapshot.sql.gz>` (agen pengganti, M5-D7 c), selain itu diimpor dari snapshot;
 #              berkas site dari fixtures/files.tar. Memegang satu slot `oe` scripts/res-lock.sh sampai `down`.
 #              Mencetak baris `export …` untuk runner (DIFFTEST_ORACLE_KIND=oe, M5-D18 h butir 2).
+#   worker     `bench worker --queue short,default,long` di container `<nama>-worker` terhadap Redis OE yang sama
+#              (sesudah `serve`).
+#   socketio   `node apps/frappe/socketio.js` di container `<nama>-socketio` pada 127.0.0.1:SANDBOX_SOCKETIO_PORT
+#              (port wajib sudah diberikan saat `serve`, ditulis ke `socketio_port`). Upstream mengikat semua antarmuka
+#              (`realtime/index.js: server.listen(port)`), jadi node dimuat dengan pembungkus `-r` yang menambahkan host
+#              127.0.0.1 ke `net.Server.listen` (berkas di direktori kerja OE, bukan perubahan upstream).
+#   backup     `bench --site oracle.localhost backup` di container backend (hasil di
+#              `<kerja>/sites/oracle.localhost/private/backups`); bukan di oracle hidup (M5-D5 f).
+#   restore    `bench --site oracle.localhost --force restore <berkas>` (berkas di bawah `<kerja>/sites`), memakai
+#              root MariaDB; `bench restore` membuat user `<db>`@'%' dan @'10.0.2.1' yang dihapus `down --drop`.
 #   heartbeat  `touch` berkas kendali; wajib setiap <= 5 menit selama OE dipakai.
 #   down       tulis `stop` ke berkas kendali (bukan `docker stop`/`rm`, M5-D8), tunggu container keluar, lepas slot.
 #              `--drop`: juga DROP DATABASE, DROP USER '<db>'@'%' dan '<db>'@'10.0.2.1', hapus direktori kerja.
@@ -115,7 +126,8 @@ setup_env() {
 }
 
 state_get() {
-  sed -n "s/^$1=//p" "$STATE" 2>/dev/null | head -n 1
+  [ -f "$STATE" ] || return 0
+  sed -n "s/^$1=//p" "$STATE" | head -n 1
 }
 
 need_port() {
@@ -280,6 +292,109 @@ cmd_serve() {
   echo "export DIFFTEST_ORACLE_DB=mysql://root:${ORACLE_DB_ROOT_PASSWORD}@127.0.0.1:${ORACLE_DB_PORT}/$DB"
   echo "export DIFFTEST_ORACLE_REDIS=127.0.0.1:$RPORT"
   echo "export DIFFTEST_ORACLE_FILES=$WORK/sites/$SITE"
+}
+
+# require_oe: OE tahap ini sedang berjalan (state + backend hidup); mengisi NAME, DB, HPORT, RPORT, IMAGE.
+require_oe() {
+  NAME="$(state_get name)"
+  DB="$(state_get db)"
+  HPORT="$(state_get http)"
+  RPORT="$(state_get redis)"
+  IMAGE="$(state_get image)"
+  [ -n "$NAME" ] && [ -n "$(docker ps -q --filter "name=^$NAME\$")" ] ||
+    die "OE tahap $STAGE tidak berjalan (serve dulu)"
+  [ "$(cat "$CTL/alive" 2>/dev/null)" = run ] || die "berkas kendali OE tahap $STAGE bukan 'run'"
+}
+
+cmd_worker() {
+  require_oe
+  [ -z "$(docker ps -q --filter "name=^$NAME-worker\$")" ] || die "worker $NAME-worker sudah berjalan"
+  docker run -d --rm --name "$NAME-worker" --network host -v "$WORK/sites:$BENCH/sites" \
+    -v "$REPO/var/assets:$BENCH/sites/assets:ro" -v "$CTL:/oe-ctl:ro" --entrypoint bash "$IMAGE" -c "
+      cd $BENCH
+      bench worker --queue short,default,long >>$BENCH/sites/$SITE/logs/oe-worker.log 2>&1 &
+      w=\$!
+      $(sandbox_heartbeat_loop 'kill -0 $w 2>/dev/null')
+      kill -TERM \$w 2>/dev/null; wait \$w 2>/dev/null
+      find sites -path sites/assets -prune -o -user \"\$(id -u)\" -exec chmod a+rwX {} + 2>/dev/null
+      exit 0" >/dev/null
+  local i
+  for i in $(seq 1 60); do
+    [ -n "$(docker ps -q --filter "name=^$NAME-worker\$")" ] || fail "worker $NAME-worker berhenti saat start"
+    # RQ mendaftarkan worker di Redis (`rq:workers`) begitu siap menerima job.
+    if [ "$(docker exec "$NAME-redis" redis-cli -p "$RPORT" SCARD rq:workers 2>/dev/null)" -ge 1 ] 2>/dev/null; then
+      echo "worker $NAME-worker siap (antrean short,default,long, Redis 127.0.0.1:$RPORT)" >&2
+      return 0
+    fi
+    sleep 1
+  done
+  fail "worker $NAME-worker tidak terdaftar di rq:workers dalam 60 detik (log $WORK/sites/$SITE/logs/oe-worker.log)"
+}
+
+cmd_socketio() {
+  require_oe
+  local sport
+  sport="$(state_get socketio)"
+  [ -n "$sport" ] || die "SANDBOX_SOCKETIO_PORT tidak diberikan saat serve (socketio_port tidak dikonfigurasi)"
+  [ -z "$(docker ps -q --filter "name=^$NAME-socketio\$")" ] || die "socketio $NAME-socketio sudah berjalan"
+  port_in_use "$sport" && die "port bentrok: 127.0.0.1:$sport (SANDBOX_SOCKETIO_PORT) sudah dipakai"
+  cat >"$CTL/bind127.js" <<'JS'
+// Pembungkus OE (docs/m5/plan.md M5-D18): realtime/index.js memanggil server.listen(port) tanpa host, sehingga
+// mengikat semua antarmuka. Di OE setiap listen ber-port diikat ke 127.0.0.1.
+const net = require("net");
+const listen = net.Server.prototype.listen;
+net.Server.prototype.listen = function (...args) {
+  const p = args[0];
+  if (typeof p === "number" || (typeof p === "string" && /^[0-9]+$/.test(p))) {
+    args.splice(1, 0, "127.0.0.1");
+  }
+  return listen.apply(this, args);
+};
+JS
+  chmod a+r "$CTL/bind127.js"
+  docker run -d --rm --name "$NAME-socketio" --network host -v "$WORK/sites:$BENCH/sites" \
+    -v "$CTL:/oe-ctl:ro" --entrypoint bash "$IMAGE" -c "
+      cd $BENCH
+      node -r /oe-ctl/bind127.js apps/frappe/socketio.js >>$BENCH/sites/$SITE/logs/oe-socketio.log 2>&1 &
+      n=\$!
+      $(sandbox_heartbeat_loop 'kill -0 $n 2>/dev/null')
+      kill -TERM \$n 2>/dev/null; wait \$n 2>/dev/null
+      exit 0" >/dev/null
+  local i
+  for i in $(seq 1 60); do
+    [ -n "$(docker ps -q --filter "name=^$NAME-socketio\$")" ] || fail "socketio $NAME-socketio berhenti saat start"
+    if port_in_use "$sport"; then
+      sandbox_bind_ok "$sport" || fail "bind socket.io $sport bukan hanya 127.0.0.1: $(ss -ltnH "sport = :$sport")"
+      echo "socket.io $NAME-socketio siap di 127.0.0.1:$sport" >&2
+      echo "export DIFFTEST_ORACLE_SOCKETIO=http://127.0.0.1:$sport"
+      return 0
+    fi
+    sleep 0.5
+  done
+  fail "socket.io $NAME-socketio tidak mendengar di 127.0.0.1:$sport (log $WORK/sites/$SITE/logs/oe-socketio.log)"
+}
+
+cmd_backup() {
+  require_oe
+  docker exec -w "$BENCH" "$NAME" bench --site "$SITE" backup "$@"
+  echo "cadangan di $WORK/sites/$SITE/private/backups" >&2
+}
+
+cmd_restore() {
+  require_oe
+  local file="$1" rel
+  shift
+  case "$file" in
+    "$WORK/sites/"*) rel="${file#"$WORK/sites/"}" ;;
+    /*) die "berkas restore wajib di bawah $WORK/sites: $file" ;;
+    *) rel="$SITE/$file" ;;
+  esac
+  case "$rel" in *..*) die "path restore tidak sah: $rel" ;; esac
+  [ -f "$WORK/sites/$rel" ] || die "berkas restore tidak ada: $WORK/sites/$rel"
+  docker exec -w "$BENCH" "$NAME" bench --site "$SITE" --force restore "$BENCH/sites/$rel" \
+    --db-root-username root --db-root-password "$ORACLE_DB_ROOT_PASSWORD" "$@"
+  # Isi DB kini bukan snapshot: komentar penanda dihapus supaya serve berikutnya mengimpor ulang.
+  _mariadb_root -e "ALTER DATABASE \`$DB\` COMMENT 'restore';" || true
 }
 
 cmd_heartbeat() {
@@ -453,6 +568,9 @@ case "$mode" in
   down) setup_env; cmd_down "$@" ;;
   exec) setup_env; [ $# -gt 0 ] || die "exec butuh perintah"; cmd_exec "$@" ;;
   status) setup_env; cmd_status ;;
-  worker | socketio | backup | restore) die "mode $mode belum tersedia di v0 (S2 menyusul)" ;;
-  *) sed -n '7,8p' "$0" >&2; exit 2 ;;
+  worker) setup_env; cmd_worker ;;
+  socketio) setup_env; cmd_socketio ;;
+  backup) setup_env; cmd_backup "$@" ;;
+  restore) setup_env; [ $# -gt 0 ] || die "restore butuh berkas"; cmd_restore "$@" ;;
+  *) sed -n '7,9p' "$0" >&2; exit 2 ;;
 esac
