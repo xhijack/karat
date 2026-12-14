@@ -12,6 +12,12 @@ K16).
 Penanda setiap bagian:
 
 - **[HEAD]**: signature ada di kode pada HEAD `7d23230` (kerangka S1 `d71f456` dan DEV-46 `7d23230`).
+
+**Dicocokkan G1 (14 Des 2026) dengan HEAD sesudah gelombang 1** (grep nama dan argumen setiap `fn`/`struct`/`enum`
+bagian 1-9): semua signature terkunci bagian 1-8 ada di kode dengan nama, urutan argumen, dan tipe kembali yang sama,
+kecuali dua perubahan yang dicatat di tempatnya: `karat_zxcvbn::zxcvbn` mengembalikan `Result` (K-M5-10, bagian 6)
+dan bentuk nyata harness S2/S3 (bagian 9, teks lama memang indikatif). Penanda [penyedia gel. 1] bagian 1-9 kini
+berarti [HEAD]. Tambahan aditif penyedia gelombang 1 ada di bagian 11.
 - **[penyedia gel. 1]**: dikunci sebagai teks; tahap penyedia meng-commit signature ini di commit pertamanya (≤ 30
   menit, M5-D7 a) dengan badan sementara (jalur D-4 baris stub yang ada, atau galat bertipe), lalu mengisi badannya.
   Penyedia boleh menambah field/varian/method ber-bawaan secara aditif; mengubah nama, urutan argumen, atau tipe
@@ -275,7 +281,9 @@ Kerangka: bawaan `No`, belum dibaca `validate.rs:save_passwords_doc`; penegakan 
 
 ```rust
 // crates/karat-zxcvbn/src/lib.rs (port zxcvbn-python 4.5.0)
-pub fn zxcvbn(password: &str, user_inputs: &[String]) -> Strength;
+pub fn zxcvbn(password: &str, user_inputs: &[String]) -> Result<Strength, ZxcvbnError>; // K-M5-10
+pub enum ZxcvbnError { Python { exc_type: &'static str, message: String } } // galat yang juga dilempar upstream:
+    // IndexError untuk password kosong, ValueError untuk digit diikuti newline (`matching.py`), batas panjang
 pub struct Strength { /* score, guesses, guesses_log10, sequence, crack_times_seconds, crack_times_display,
                          feedback, calc_time */ }
 impl Strength { pub fn to_python_json(&self) -> serde_json::Value; } // bentuk dict Python, repr float
@@ -344,16 +352,30 @@ Dipakai S10 (`karat worker`), S11/S20 (scheduler, `activate_scheduler`), S21/S22
 
 ## 9. Harness gelombang 1 (M5-D1 f) [penyedia gel. 1] S2, S3
 
+Bentuk nyata di HEAD (dicocokkan G1; teks indikatif sebelumnya diganti, rincian di handoff-s02.md bagian 1):
+
 ```rust
 // crates/karat-difftest/src/schema.rs (S2)
-pub struct SchemaDump { /* per tabel: kolom (nama, tipe, null, default, extra), index, engine, collation */ }
-pub struct SchemaDelta { /* tabel tambah/hapus, kolom/index berubah */ }
-impl SchemaDump { pub async fn read(db: &str) -> Result<SchemaDump, HarnessError>; pub fn diff(&self, other: &SchemaDump) -> SchemaDelta; }
+pub struct SchemaDump { pub tables: BTreeMap<String, TableSchema>, pub objects: BTreeSet<String> }
+impl SchemaDump {
+    pub async fn load(conn: &mut MySqlConnection, db: &str) -> Result<SchemaDump, DbError>;
+    pub fn diff(&self, other: &SchemaDump) -> Vec<SchemaDelta>;   // A = self
+    pub fn fingerprints(&self) -> BTreeMap<String, String>;       // FNV-1a 64-bit per tabel
+    pub fn combined_fingerprint(&self, prefix: &str) -> Option<String>;
+    pub fn non_transactional(&self) -> BTreeSet<String>;
+}
+pub enum SchemaDelta { TableOnly, TableAttr, ColumnOnly, ColumnDef, ColumnOrder, IndexOnly, IndexDef, ObjectOnly /* ..data */ }
 // crates/karat-difftest/src/dbdiff.rs (S2)
-pub enum TableAction { Keep, Restore, Recreate }
-pub fn plan_reset(target: &SchemaDump, pristine: &SchemaDump, checksums: &Checksums) -> Vec<(String, TableAction)>;
-// crates/karat-difftest/src/oracle_jobs.rs atau jobs_karat.rs (S3)
-pub trait KaratJobsProbe { fn idle<'a>(&'a self) -> BoxFuture<'a, Result<bool, HarnessError>>; }
+pub enum TableAction { Skip, Dml, Rebuild, Sequence, Fail(String) }
+pub fn plan_reset(now: &DbFacts, pristine: &DbFacts) -> Vec<(String, TableAction)>;
+pub async fn reset_db(admin: &mut MySqlConnection, target: &str, p: &Pristine) -> Result<ResetStats, ResetError>;
+pub async fn verify_reset(admin: &mut MySqlConnection, target: &str, p: &Pristine) -> Result<(), ResetError>;
+pub enum ResetError { Db, Refused, BadTarget, Plan, Verify /* ..data */ }
+// crates/karat-difftest/src/jobs_karat.rs (S3; badan S10)
+pub trait KaratJobsProbe: Send + Sync {
+    fn pending<'a>(&'a self) -> BoxFuture<'a, Result<u64, String>>; // job Karat antre + berjalan, satu pembacaan
+    fn label(&self) -> String;
+}
 ```
 
 Subperintah `karat-difftest reset-db [--verify-only]` dan `karat-difftest schema`; field skenario `ddl: bool` dan langkah
@@ -408,3 +430,39 @@ Pemakai lintas tahap gelombang 2–3: `log_error_with` (S10 job gagal, S11 SJT, 
 `update_global_search` (S14 ToDo, S17 User/Contact, S16), `add_docshare` (S17 `share_with_self`, S19),
 `enqueue_create_notification` (S14 assign, S19 mention), `follow_document` (S14, S19), `get_definition`/`DbTable`/
 `sql_ddl`/`updatedb` (S16 Customize Form, Custom Field, Property Setter), `validate_fields_for_doctype` (S16).
+
+## 11. Tambahan aditif gelombang 1 di HEAD (dicocokkan G1, 14 Des 2026)
+
+Tidak ada signature terkunci yang berubah selain bagian 6 (K-M5-10) dan 9. Rincian per baris dan padanan upstream ada
+di handoff penyedia; daftar di bawah adalah nama yang boleh dipakai gelombang 2 tanpa menebak.
+
+- S5 (`docs/m5/handoff-s05.md` bagian 1): `RequestHead::{none, is_none}`; `karat_core::jobs::{run_enqueue,
+  create_job_id, uuid4, JobStatus, validate_queue, max_queued_jobs}` dan konstanta `RQ_*`, `MAX_QUEUED_JOBS`,
+  `QUEUE_STARVATION_THRESHOLD`; primitif `JobQueue::{job_status, delete_job, queue_len, site_count, call_now,
+  push_now, defer_after_commit, after_push}` (S10 wajib mengisi `job_status`, `delete_job`, `queue_len`, `call_now`,
+  `site_count` di antrean Redis); `karat_core::config::{update_site_config, update_common_site_config}` +
+  `ConfigError::{Write, LockTimeout}` (blocking, pemanggil async `spawn_blocking`); `Registry::{job_queue,
+  get_job_queue, jobs}` + `RegistryError::DuplicateJobQueue`; `bridge::install` menaruh `Arc<dyn JobQueue>` di
+  `ctx.ext`; `after_commit_jobs::{push_after_commit, inherit_bridges, job_ctx_for, as_job_ctx, install_background}`;
+  `karat_jobs::{InlineQueue, JobsBackend, BackendError, JOBS_BACKEND_ENV, install}`, `testing::{drain, install}`;
+  `karat_cli::{Cli, Command, GlobalOpts, CliError, registry, composed_registry, run}`, `sites::{get_sites, get_site,
+  all_sites, SiteRunner, CLI_DB_MAX_CONNECTIONS}`, `serve::{ServeArgs, serve, parse_pool_size}`.
+- S7 (`docs/m5/handoff-s07.md` bagian 1): `karat_doc::controller::{controller_of, run_init, check_module_function}`;
+  `DocState::from_loaded` memanggil `run_init`; `load::{LoadOpts { for_update, defer_virtual_stub }, get_doc_by_opts,
+  Loaded::virtual_stub}`; `virtuals::{install, registry}` (penyedia `User.active_sessions` di
+  `VirtualRegistry::builtin`); `karat_desk::form::load::run_onload_dispatch(ctx, &mut DocState)` (`run_onload` lama
+  tetap untuk `savedocs` sampai S17, K-M5-8); `doc_events::{DOCTYPE_HANDLERS, NOTIFICATION_COUNT_PORTED,
+  notification_filters_for}`; `perm_log::{make_perm_log(ctx, &DocState, Event) -> FrappeResult<bool>,
+  insert_perm_log, as_json_indent0, PermLogOptions}` (dipindah dari `report.rs`); `karat_core::cache::{
+  PERSISTENT_CACHE_KEYS, KARAT_RESERVED_KEYS, USER_CACHE_KEYS, L1Limits, CLIENT_CACHE_LIMITS, EpochMap::{bounded,
+  get_at, insert_at}, SiteCache::{clear_site, delete_pattern_keep}}`; `karat_meta::cache` kini `pub mod`
+  (`clear_doctype_cache`, `clear_doctype_cache_all`, `clear_doctype_cache_from_redis(ctx, Option<&str>)`,
+  `clear_global_cache`, `clear_site_cache -> Result<u64, MetaError>`, `register_hooks`); `karat_auth::session::{
+  clear_user_cache, clear_user_cache_all}`; `karat_http::after_commit_cache::{CacheClearFn, GlobalClearFn,
+  register_user_cache, register_doctype_cache, register_global_cache, clear_global_cache}`;
+  `karat_desk::misc::notifications::{timeout_as_empty_count, is_statement_timeout}` (penutupan S7).
+- S6/S8: `password_policy::test_password_strength_py` (nilai Python sebelum JSON), `karat_auth::tracker::
+  {get_login_attempt_tracker, delete_login_failed_cache}`, `karat_auth::crypto::get_decrypted_password_strict`,
+  `karat_http::rate_limit::call_checked`, `karat_http::rate_limiter::RateLimiter`, `registry::MethodSpec::{
+  prepare_call, finish_call}` (handoff-s06.md dan handoff-s08.md bagian "Upstream map").
+

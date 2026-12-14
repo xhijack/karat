@@ -383,6 +383,10 @@ Tiga tahap, sama untuk respons dan dump tabel:
      - `traceback_html`: isi blok traceback halaman error website (`frappe/www/error.html`:
        `<div class="error-content hidden"><pre><code>…</code></pre>`, `website/page_renderers/error_page.py:ErrorPage`)
        → `<TRACEBACK>` di `raw` dan body, padanan masker `exc`. Bagian halaman lain tetap dibandingkan.
+   - M5 (tahap S6, M5-D18 h): `calc_time` hasil zxcvbn (`frappe/core/doctype/user/user.py:test_password_strength`
+     -> `result['calc_time'] = datetime.now() - start`, diserialkan `utils/data.py:format_timedelta`
+     `H:MM:SS[.ffffff]`, bisa `9e-05`) → `<CALC_TIME>` di `body.message`/`body.data` dan `raw`
+     (`normalize.rs: mask_calc_time`); key lain hasil zxcvbn tetap dibandingkan persis.
    - `volatile` (hanya self-check; `DIFFTEST_VOLATILE=always` juga untuk oracle vs Karat): kecocokan regex skenario →
      `<Sn>`, bernomor per sisi menurut urutan kemunculan pada walk ber-key terurut, bertahan selama skenario. Untuk
      nomor seri yang berbeda antar sisi self-check karena kedua sisi memakai counter yang sama. Oracle vs Karat
@@ -1454,12 +1458,19 @@ semua; oracle vs Karat lulus untuk semua skenario M1 (skenario M2/M3 `read/as_us
 
 ## Data fixture (snapshot v5)
 
-**Draf (tahap S4 M5).** Fixture v5 (docs/m5/plan.md U1 F1-F12 dan tahap S4) ada di app `karat_fixtures` sejak gelombang
-1 M5: modul baru `Karat Fixtures V5` (`oracle/apps/karat_fixtures/karat_fixtures/karat_fixtures_v5/doctype/*`, JSON
+**Snapshot sejak G1 M5 (14 Desember 2026).** Image oracle `karat-oracle:v16.63.1` label `karat.fixture-hash`
+`4787cfecbdb580c0` (v4 disimpan sebagai `karat-oracle:v16.63.1-v4`, label `32b8cad38f699454`); `fixtures/snapshot.sql.gz`
+sha256 `44ce63ff9e64473818ac5e8a327012140d799aa3e9a3c91b7f04f39d75eddb91`; `fixtures/files.tar` dan
+`fixtures/files-v4.sha256` tidak berubah (sha256 `c972d331…`, 6 berkas); manifest DB pristine
+`fixtures/pristine-v5.sums` (344 tabel). Diverifikasi `verify-v5.sql` = 0 di DB oracle dan DB Karat, login pertama
+`user_sysmgr`/`user_follow`/`user_nonotif` hanya menulis `tabActivity Log` dan `tabUser` (sama dengan `user_limited`,
+K-M5-11), rincian di `docs/m5/handoff-wave1.md` bagian "Progres jendela". DB dan berkas site pribadi v5:
+`FORCE=1 KARAT_DB=<db> KARAT_SITES_DIR=var/sites-<db> scripts/karat-env.sh`.
+
+Fixture v5 (docs/m5/plan.md U1 F1-F12 dan tahap S4) ada di app `karat_fixtures` sejak gelombang 1 M5: modul baru `Karat Fixtures V5` (`oracle/apps/karat_fixtures/karat_fixtures/karat_fixtures_v5/doctype/*`, JSON
 `creation` 2026-12-14 12:00, semua bernama hash, controller `pass`) dan `seed.py:seed_v5` (patch
-`karat_fixtures.patches.seed_v5` untuk `bench migrate`, `setup.after_install` untuk site baru). **`fixtures/snapshot.sql.gz`
-tetap v4 dan oracle hidup tetap image v4 sampai jendela G1** (prosedur `docs/m5/handoff-s04.md` bagian 4); sampai saat
-itu nama di bawah belum ada di oracle maupun DB Karat, dan skenario yang memakainya hanya berarti sesudah G1. Isi
+`karat_fixtures.patches.seed_v5` untuk `bench migrate`, `setup.after_install` untuk site baru), dibuat jendela G1 dengan
+prosedur `docs/m5/handoff-s04.md` bagian 4. Isi
 diverifikasi `fixtures/verify-v5.sql` (132 cek: 92 cek v1-v4 dengan harapan `verify-v4.sql`, empat cek v2 seluruh tabel
 kini juga mengecualikan baris v5, ditambah 40 cek v5; `JUMLAH BEDA` harus 0). Fixture v5 tidak menambah berkas di disk
 (lampiran Communication = URL remote), jadi `fixtures/files.tar` dan `fixtures/files-v4.sha256` tetap. Uji kering S4

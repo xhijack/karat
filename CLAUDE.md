@@ -130,6 +130,21 @@ Sidebar`/layer/Dock/Report/Number Card/Dashboard/Custom Icon; 6 berkas site di `
 Notification Settings, jadi hanya dipakai di skenario `isolation: reset` atau jendela gerbang, M4-D4 g). DB dan berkas
 site pribadi v4: `FORCE=1 KARAT_DB=<db> KARAT_SITES_DIR=var/sites-<db> scripts/karat-env.sh`. Isi snapshot dan nama
 seed: `docs/difftest.md` bagian "Data fixture"; cek isi `fixtures/verify-v4.sql` (92 cek, `JUMLAH BEDA` 0).
+Fixture v5 (M5 U1, snapshot sejak G1 M5 14 Des 2026, image label `karat.fixture-hash` `4787cfecbdb580c0`, modul
+`Karat Fixtures V5`, seed `kt5-*`, manifest pristine `fixtures/pristine-v5.sums`): 7 DocType bernama hash, yaitu KT
+Customize + KT Customize Row (`code` ganda `KT5-DUP`, `description` 175 karakter; acceptance 1), KT Customized + KT
+Customized Row (Property Setter dan Custom Field `custom_note`/`custom_score`/`custom_grade`/`custom_row_note`), KT Perm
+Target (hanya System Manager, `secret` permlevel 1, tanpa `track_changes`), KT Timeline (`kt5-timeline-1/-2` dengan
+Comment, Like, ToDo, DocShare, Version, Communication `kt5-comm-1` + File URL remote), KT Queued Submit
+(`queue_in_background`, draf `kt5-queued-1`); KT Types `kt5-badtoken` (token Fernet key lain, `get_password` 417); role
+`KT Manager`, `KT Custom Role`; Role Profile `KT Profile`; User Group `kt5-group`; Session Default `kt5-session-default-1`
+(KT Simple); Document Follow `kt5-follow-1`. User v5 (password sama): `user_sysmgr@example.com` (System Manager + KT
+User, API key `ktsysmgrkey0001:ktsysmgrsec0001`), `user_follow@example.com` (follow semua, Daily),
+`user_nonotif@example.com` (Notification Settings `enabled` 0), `user_lockout@example.com` (KT User, hanya skenario
+`isolation: reset` atau jendela gerbang, M5-D5 c). `user_sysmgr`, `user_follow`, dan `user_nonotif` boleh login ke
+oracle hidup: G1 membuktikan login pertamanya hanya menulis `tabActivity Log` dan `tabUser` seperti `user_limited`
+(M5-D5 h, K-M5-11). Tidak ada berkas site baru (`fixtures/files.tar` dan `files-v4.sha256` tetap). Cek isi
+`fixtures/verify-v5.sql` (132 cek, `JUMLAH BEDA` 0; `ci.sh` memilihnya lewat `sort -V`).
 
 ## Aturan kerja (dari SPEC.md)
 
