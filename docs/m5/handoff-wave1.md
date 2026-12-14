@@ -113,3 +113,101 @@ Website: `www/` 22/22 bergerbang lulus (langkah 17). Meta oracle sesudah reset s
 6. H9 `scripts/e2e-karat.sh` + `e2e/scripts/run-tagged.sh` (langkah 18d, commit ini): baris `Karat M1:` dari spec `@M5`
    mode laporan tidak lagi menggagalkan H9 gerbang < M5. Tanpa ini setiap spec `@M5` yang menyentuh D-4 di Karat
    (pasti terjadi sepanjang M5) menggagalkan `e2e-karat` gerbang M4, bertentangan dengan M5-D3 ("mode laporan").
+
+## 5. Ringkasan per tahap gelombang 1
+
+Rincian di `handoff-sNN.md`; laporan agen di scratch workflow `wf_85420bf3-f50` (dirender ORCH).
+
+| Tahap | Hasil utama | Syarat selesai |
+| --- | --- | --- |
+| S1 kontrak, DEV-46, O2 ([handoff-s01.md](handoff-s01.md)) | kerangka lintas tahap (`d71f456`), DEV-46 `name_comparable` (`7d23230`), inventaris notice, verifikasi review pembuka (R0A-1 diperbaiki; R0A-3/R0A-4 CONFIRMED di OE; B12 checked) | terpenuhi (penutupan 14 Des: DEV-46 OE dan oracle hidup G1 lulus) |
+| S2 harness I ([handoff-s02.md](handoff-s02.md)) | pagar oracle hidup, `.dirty`, reset sadar-skema, `reset-db`/`schema`, W4 MyISAM, O1, penjaga M5-D21, `oracle-sandbox.sh` (OE terbukti), `roundtrip.sh`, skenario `ddl_*` | terpenuhi |
+| S3 harness II ([handoff-s03.md](handoff-s03.md)) | runner OE, O3 `EVAL_RO`, O7, O8 kerangka, W7, `ci-stats.py`, helper E2E, pagar cakupan oracle hidup (`--fence-check`), toleransi Retry-After, rumus seed `global-setup.ts` | terpenuhi |
+| S4 fixture v5 ([handoff-s04.md](handoff-s04.md)) | modul `Karat Fixtures V5`, `seed_v5`, `verify-v5.sql`, uji kering 3 run, prosedur jendela | terpenuhi; snapshot dibuat G1 |
+| S5 jobs I ([handoff-s05.md](handoff-s05.md)) | kontrak J0, antrean Inline, `KARAT_JOBS_BACKEND`, kerangka CLI, `update_site_config` | terpenuhi |
+| S6 zxcvbn ([handoff-s06.md](handoff-s06.md)) | `karat-zxcvbn` (vektor emas 164/164, property 900/900), `test_password_strength`, spec `desk-password.spec.ts` | spec lulus di oracle (`ci.sh full` e2e-oracle G1); di Karat gagal mode laporan (`get_country_timezone_info` D-4, bagian 8) |
+| S7 dokumen dan cache ([handoff-s07.md](handoff-s07.md)) | `run_onload_dispatch`, `add_seen`/`add_viewed`, virtual `active_sessions`, perm_log, pembersihan cache after-commit/rollback, `get_open_count` (+ timeout `{"count": []}`) | terpenuhi; `getdoc_seen` lulus oracle hidup G1 |
+| S8 auth II ([handoff-s08.md](handoff-s08.md)) | tracker login, `@rate_limit`, Password field, `get_password` | `send_login_link_rate` lulus oracle hidup G1; `login_lockout` 16/3 menunggu keputusan draft ADR 0008 |
+
+## 7. Pemantauan ambang 3x (plan bagian 8) dan proyeksi
+
+Baris Rust per tahap dari `python3 -I scripts/report/loc.py stages 9f123c9..ea969cd` (gelombang 1 sampai penutupan;
+produksi = sebelum `#[cfg(test)]` pertama), ditambah shell/Python dari `git diff --numstat` untuk tahap harness. Rasio =
+baris bertambah terhadap batas atas tabel bagian 8.
+
+| Tahap | Produksi nyata | Batas atas plan | Rasio | Uji nyata | Uji plan | Catatan |
+| --- | --- | --- | --- | --- | --- | --- |
+| S1 | 600 (bersih 587) | 300 | **2,0x** | 219 | 300 | kerangka lintas tahap lebih besar dari perkiraan; di bawah 3x |
+| S2 | 1.644 Rust harness + 992 shell (`oracle-sandbox.sh` 672, `harness.sh` 228, `roundtrip.sh` 92) = 2.636 | 2.150 | 1,23x | 438 | 850 | di bawah rasio harness M4 (2,4x) |
+| S3 | 1.908 Rust harness + ±273 shell + `ci-stats.py` 443 + helper E2E 261 = ±2.885 | 1.550 | 1,86x | 1.053 Rust + 164 shell | 700 | harness; di bawah 2,4x |
+| S4 | shell 0; Python/JSON ±1,2 ribu; SQL 237 cek baru (736 dengan salinan v1-v4) | 200 / 1,2 ribu / 350 | 1,0x | - | - | |
+| S5 | 1.814 (bersih 1.546) | 1.350 | 1,34x | 1.508 | 500 | uji 3,0x (bukan pemicu: ambang untuk FR/produksi) |
+| S6 | 3.325 + harness difftest 638 | 1.900 | 1,75x (2,08x dengan harness) | 463 + 81 | 650 | emulasi `decimal`/bigint dan encoder Python sendiri; di atas 2x bila harness dihitung: **dibahas ORCH** |
+| S7 | 1.997 (bersih 1.589) | 2.150 | 0,93x | 821 | 1.200 | |
+| S8 | 1.336 | 1.050 | 1,27x | 1.306 | 1.100 | |
+| **Gelombang 1** | ±14,4 ribu (Rust 13,3 ribu + shell/Python ±1,1 ribu tanpa alat laporan ORCH) | 10.650 | **1,35x** | | | sama dengan faktor kalibrasi M4 (1,37x) |
+
+Tidak ada FR > 3x. Di atas 2x: S1 (2,0x) dan S6 bila harness difftest-nya dihitung (2,08x). Proyeksi milestone dengan
+rasio gelombang 1 (1,35x terhadap batas atas): kode M5 ±43 ribu x 1,35 = ±58 ribu baris, / 5,8 ribu per H = ±10,0 H,
+ditambah ±0,5-0,8 H jendela/CI = **±10,5-10,8 H**, di atas 9 H: **ORCH membawa U3 (jadwal ulang S23) ke user di G2**
+(K-M5-1, plan bagian 8). Jam aktif gelombang 1 3,76 dengan agen-jam 12,96 (`handoff-keputusan.md`, wf_85420bf3-f50).
+
+## 8. Isu terbuka
+
+1. **Draft ADR 0008 (S8, menunggu ORCH/user)**: `write/auth/login_lockout` oracle hidup vs Karat 16 PASS / 3 FAIL persis
+   seperti gladi OE (request pertama sesudah cache dikosongkan berjalan sebagai Administrator,
+   `frappe/app.py:init_request` -> `setup_module_map` -> `connect(set_admin_as_user=True)`). Rekomendasi S8: opsi B2
+   (DEV baru, usulan DEV-54; teks skenario di handoff-s08 bagian "Teks B2 yang diuji di OE"). Draft masih di
+   handoff-s08; `docs/adr/0008-*.md` belum ada.
+2. **G1-fix (K-M5-6, K-M5-8)**: R0A-2 fail-safe (filter LIKE dan `order_by` atas field ber-mask), DEV-45 diperluas;
+   `Atom::Tuple` di `crates/karat-http/src/registry.rs` (param `user_data: tuple | None`, handoff-s06 Registri). Paritas
+   timeout `get_open_count` `{"count": []}` sudah selesai di `424677b` (S7 penutupan); errno bertipe di `FrappeError`
+   opsional.
+3. **Lisensi data zxcvbn (baru, G1)**: berkas lisensi repo Dropbox zxcvbn (dan sans-serif/python-zxcvbn) menyebut daftar
+   frekuensi TV/film Wiktionary dan 10.000 password Mark Burnett berlisensi CC BY-SA 3.0 (Burnett juga memberi izin
+   pakai dengan atribusi), nama Sensus AS domain publik. `crates/karat-zxcvbn/data/*.json` dibangkitkan dari daftar itu
+   (S6). Atribusi dicatat di `THIRD_PARTY_NOTICES.md`; kecocokan syarat ShareAlike dengan repo MIT (ADR 0007) perlu
+   keputusan ORCH/user (kandidat ADR).
+4. **`restore:cadangan karat_citest`** (ORCH pasca-gelombang 1): tetap muncul di `ci.sh full` G1 (`karat_detached_probe`,
+   `karat_lock_probe` dari `crates/karat-db/tests/{detached_db,lock_db}.rs`, juga `karat_probe` dari
+   `crates/karat-http/tests/{db_pipeline,after_commit}.rs`). Tahap tetap ok lewat impor penuh. Usulan G1: uji membuang
+   tabel probe di akhir (pemilik uji, G1-fix), bukan pengecualian di `plan_reset` (pengecualian melemahkan verifikasi
+   O1).
+5. **Runner: masker `<CLIENT_IP>` di run subset** (S3/S10): skenario Guest/token yang berjalan sebelum skenario ber-login
+   (mis. `--only-exact write/bulk/delete_items_bool_name`, atau `login_lockout`) membandingkan `tabUser.last_ip`/
+   `tabActivity Log.ip_address` oracle `10.0.2.1` dengan Karat `127.0.0.1` tanpa masker, karena IP sisi hanya dipelajari
+   dari login skenario (`runner.rs:learn_client_ip`). Run penuh tidak terdampak. Usulan: pelajari IP kedua sisi di awal
+   run (login setup), atau dari `tabUser.last_ip` sesudah langkah login dalam skenario reset.
+6. **Runner: urutan path tanpa `--milestone`**: skenario reset `write/www/login_footer_topbar` (M5) mengubah Website
+   Settings oracle (Karat 501), lalu skenario shared `www/*` sesudahnya membaca footer berbeda (5 gagal palsu di
+   `--only www/` tanpa `--milestone`). `ci.sh` oracle vs Karat memakai `--milestone M4` (bergerbang dulu) dan self-check
+   konsisten di kedua fase, jadi CI tidak terdampak; run manual perlu `--milestone` atau `--only-exact`.
+7. **Spec @M5 `desk-password.spec.ts` di Karat** (S6, mode laporan): form KT Types memanggil
+   `frappe.geo.country_info.get_country_timezone_info` (D-4 S-HTTP-02 di Karat), sehingga spec gagal di Karat. Pemilik
+   method itu perlu ditetapkan ORCH (port kecil `frappe/geo/country_info.py`). Sisi oracle lulus (B14 review pembuka:
+   indikator kekuatan password sama dengan harapan di oracle).
+8. **`e2e/tests/data/oracle-methods.json`** tidak dibangkitkan ulang di v5: butuh run berpemulihan dengan tes i dan
+   `E2E_SUBMITTABLE="KT Submittable"` (pola G4 `3995bc7`); kandidat jendela G2.
+9. Dari penutupan gelombang 1: pemilik skenario tulis R0A-3 dan konfirmasi severity major R0A-4 (S1); `read/perm/
+   website_shared` langkah 2 menunggu S17; peringatan manifest `unused dependency` `rpassword` (karat-cli) dan
+   `fancy-regex` (karat-desk).
+10. Image `karat-oracle:v16.63.1-v4` sengaja disimpan sampai review G1 tidak butuh jalan kembali (handoff-s04 langkah 23);
+    hapus dengan `docker rmi karat-oracle:v16.63.1-v4` sesudah review G1.
+
+## 9. Untuk gelombang 2
+
+- Fixture v5 aktif: `FORCE=1 KARAT_DB=<db> KARAT_SITES_DIR=var/sites-<db> scripts/karat-env.sh` untuk DB dan berkas site
+  v5 (snapshot `44ce63ff…`). DB pristine tahap dibangun ulang otomatis dari snapshot baru dan dicek terhadap
+  `fixtures/pristine-v5.sums`. `user_sysmgr`, `user_follow`, `user_nonotif` boleh dipakai di oracle hidup (baca dan login);
+  `user_lockout` hanya `reset`/jendela.
+- OE: prosedur handoff-s02 "Prosedur OE terbukti" tetap; OE kini mengimpor snapshot v5 (image tag sama, label fixture
+  baru).
+- Uji DB yang membandingkan dengan rekaman oracle (`perm.oracle.json`, `perm_write.oracle.json`, `dbutil.oracle.json`,
+  `boot-nav*.json`) sudah v5; perubahan fixture berikutnya wajib membangkitkan ulang perekamnya di jendela.
+- Uji Rust di `ci.sh` tidak lagi membawa token jendela; uji yang butuh wewenang jendela tidak boleh ada.
+- Spec `@M5` TARGET=karat yang memicu D-4 kini hanya dilaporkan `H9 (laporan @M5, M5-D3)`; gerbang M5 (S26b) membuat
+  semuanya tegas kembali.
+- Penulis skenario: run manual oracle vs Karat pakai `--milestone M4` (urutan bergerbang dulu) atau `--only-exact`
+  (isu 6), dan perhatikan masker IP di run subset (isu 5).
+- Pemilik tambahan dari ORCH (K-M5-8): R0B-1 `get_events` S19, R0B-2 `get_notification_info` S14, R0B-3 S24, savedocs ke
+  `run_onload_dispatch` S17; S14 meniru `docinfo_update` (K-M5-7); aturan A9 (K-M5-9).
