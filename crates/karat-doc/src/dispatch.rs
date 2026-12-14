@@ -149,17 +149,21 @@ fn controller_for(
 }
 
 /// `run_notifications`, `run_webhooks`, `run_server_script_for_doc_event`, `run_automations` (document.py
-/// 1579–1582): no-op tanpa konfigurasi aktif. `run_notifications` dilewati untuk `onload`.
+/// 1579–1582): no-op tanpa konfigurasi aktif. Untuk `onload` (dispatch `getdoc` sejak M5 S7) keempatnya no-op apa pun
+/// konfigurasinya: `run_notifications` keluar untuk `method == "onload"`, `onload` tidak ada di
+/// `webhook/__init__.py:supported_events`, `server_script_utils.py:EVENT_MAP`, maupun
+/// `automation_engine/dispatch.py:METHOD_TRIGGER`.
 async fn after_hooks(ctx: &mut Ctx, doctype: &str, ev: Event) -> FrappeResult<()> {
+    if ev == Event::Onload {
+        return Ok(());
+    }
     let config = guard::active_config(ctx, doctype).await?;
-    let mut sources = vec![
+    let sources = [
+        Source::Notification,
         Source::Webhook,
         Source::ServerScript,
         Source::AutomationFlow,
     ];
-    if ev != Event::Onload {
-        sources.insert(0, Source::Notification);
-    }
     for src in sources {
         if config.has(src) {
             return Err(guard::config_not_implemented(doctype, src));
