@@ -132,6 +132,7 @@ S6	docs/m5/handoff-s06.md
 S6	crates/karat-auth/Cargo.toml	hunk: baris dependency path karat-zxcvbn untuk password_policy.rs (tanpa crate baru); ditambah S6 dengan izin orchestrator (S1 selesai, perubahan kecil tak terhindarkan)
 S6	Cargo.lock	hunk: daftar dependency paket karat-zxcvbn dan karat-auth (path workspace dan dependency workspace yang sudah ada, tanpa crate baru); ditambah S6 dengan izin orchestrator (S1 selesai, perubahan kecil tak terhindarkan)
 S6	crates/karat-difftest/src/normalize.rs	hunk: masker calc_time zxcvbn (M5-D18 h "Normalisasi baru"); ditambah S6 dengan izin orchestrator (file tanpa pemilik gel. 1, perubahan kecil tak terhindarkan)
+S6	docs/deps.md	hunk: kolom "Dipakai di" karat-zxcvbn untuk serde_json dan thiserror; dependency workspace yang sudah ada, tanpa crate baru (uji deps_registry); ditambah S6 dengan izin orchestrator (S1 selesai, perubahan kecil tak terhindarkan)
 
 # --- S7 Infrastruktur dokumen dan cache ---
 S7	crates/karat-doc/src/controller.rs	sesudah kerangka S1; termasuk baris registrasi View Log Plain
@@ -161,6 +162,8 @@ S7	docs/m5/handoff-s07.md
 S7	crates/karat-doc/src/lifecycle.rs	hunk kait DocController::db_insert di insert induk (interfaces.md bagian 4, M5-D1 c); ditambah S7 dengan izin orchestrator
 S7	crates/karat-doc/src/lib.rs	hunk DocState::from_loaded memanggil controller::run_init (__setup__, M5-D1 c); ditambah S7 dengan izin orchestrator
 S7	crates/karat-doc/tests/d4_paths.rs	hunk uji muat_child_table_virtual dan baris_child_table_virtual (D-4 User.active_sessions dicabut K-G2-8); ditambah S7 dengan izin orchestrator
+S7	crates/karat-http/Cargo.toml	hunk [dev-dependencies] karat-auth, karat-cli, karat-meta (path workspace, tanpa crate baru) untuk tests/perm_two_appstate.rs; ditambah S7 dengan izin orchestrator (S1 selesai, perubahan kecil tak terhindarkan)
+S7	Cargo.lock	hunk: daftar dependency paket karat-http (karat-auth, karat-cli, karat-meta; tanpa crate baru); ditambah S7 dengan izin orchestrator
 
 # --- S8 Auth II: tracker login, rate limit, Password field (slot S1) ---
 S8	crates/karat-auth/src/tracker.rs
