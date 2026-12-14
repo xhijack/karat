@@ -9,16 +9,21 @@
 //! - Modul [`column`]: [`ColumnSpec`] (`DbColumn`), [`get_definition`], `DbColumn.get_definition`,
 //!   `default_changed*`, [`validate_column_name`], [`escape_default`] (`frappe.db.escape` konektor mysqlclient).
 //! - Modul [`ddl`]: [`sql_ddl`].
-//! - Modul [`table`]: [`TableSpec`], [`DbTable`] (`DBTable.validate`, `MariaDBTable.alter`, `run_alter`).
+//! - Modul [`describe`]: `get_table_columns_description`, `get_column_index`, `has_index`, `get_column_type`,
+//!   `get_row_size` (baca `information_schema` dengan parameter binding).
+//! - Modul [`table`]: [`TableSpec`], [`DbTable`] (`DBTable.validate`, `MariaDBTable.alter`, `run_alter`),
+//!   [`drop_columns`], [`rename_column`].
 
 pub mod column;
 pub mod ddl;
+pub mod describe;
 pub mod table;
 pub mod type_map;
 
 pub use column::{
-    ColumnSpec, DbColumn, escape_default, get_definition, get_definition_resolved,
-    validate_column_name,
+    ColumnSpec, DbColumn, default_changed_for_time, escape_default, get_definition,
+    get_definition_resolved, validate_column_name,
 };
-pub use ddl::sql_ddl;
-pub use table::{DbTable, TableSpec};
+pub use ddl::{sql_ddl, sql_ddl_raw};
+pub use describe::{CurrentColumn, IndexRow};
+pub use table::{DbTable, TableSpec, drop_columns, get_table_name, rename_column};

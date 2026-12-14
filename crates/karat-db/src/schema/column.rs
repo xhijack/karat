@@ -2,12 +2,13 @@
 //! `validate_column_name` 400-410) dan `frappe.db.escape` konektor mysqlclient
 //! (`frappe/database/mariadb/mysqlclient.py:MariaDBDatabase.escape` 273-289).
 
+use super::describe::CurrentColumn;
 use super::type_map::{
     DEFAULT_DECIMAL_LENGTH, DEFAULT_DECIMAL_PRECISION, DEFAULT_SHORTCUTS, NotNullDefault,
     base_type, get_not_null_defaults, is_configurable_decimal, is_not_null_type, type_of,
 };
 use karat_core::pyrepr::py_float_repr;
-use karat_core::pystr::{cint_str, py_float_str};
+use karat_core::pystr::{cint_str, py_float_str, repr_str};
 use karat_core::{ExcType, FrappeError};
 
 /// Satu kolom yang diinginkan meta (`DbColumn.__init__`): field ber-nilai, kolom opsional (`_comments`, ...), atau
@@ -251,6 +252,154 @@ impl ColumnSpec {
     pub fn base_type(&self) -> Option<&'static str> {
         base_type(&self.fieldtype)
     }
+
+    /// `DbColumn.default_changed(current_def)` (`schema.py:323-347`): kolom `decimal` lewat
+    /// [`ColumnSpec::default_changed_for_decimal`]; selain itu default DB dibuang kutipnya (`lstrip("'")`/`rstrip("'")`,
+    /// `\\` -> `\`; `NULL`/None = None) lalu dibandingkan per fieldtype: Int/Check `cint`, Currency/Float/Percent
+    /// `flt`, Time [`default_changed_for_time`], varchar/text/longtext sebagai teks (`cstr`; default DB None dibiarkan
+    /// None bila kolom NOT NULL), fieldtype lain apa adanya. Galat hanya dari cabang decimal (`ValueError`).
+    pub fn default_changed(&self, current: &CurrentColumn) -> Result<bool, FrappeError> {
+        if current.column_type.contains("decimal") {
+            return self.default_changed_for_decimal(current);
+        }
+        let cur_default: Option<String> = match current.default.as_deref() {
+            None | Some("NULL") => None,
+            Some(d) => Some(
+                d.trim_start_matches('\'')
+                    .trim_end_matches('\'')
+                    .replace("\\\\", "\\"),
+            ),
+        };
+        let new_default = self.default.as_deref();
+        let ft = self.fieldtype.as_str();
+        if matches!(ft, "Int" | "Check") {
+            return Ok(cint_opt(cur_default.as_deref()) != cint_opt(new_default));
+        }
+        if is_configurable_decimal(ft) {
+            return Ok(flt_opt(cur_default.as_deref()) != flt_opt(new_default));
+        }
+        if ft == "Time" {
+            return Ok(default_changed_for_time(
+                cur_default.as_deref(),
+                new_default,
+            ));
+        }
+        if matches!(base_type(ft), Some("varchar" | "longtext" | "text")) {
+            let new = new_default.unwrap_or_default();
+            let cur = if current.not_nullable {
+                cur_default
+            } else {
+                Some(cur_default.unwrap_or_default())
+            };
+            return Ok(cur.as_deref() != Some(new));
+        }
+        Ok(cur_default.as_deref() != new_default)
+    }
+
+    /// `DbColumn.default_changed_for_decimal(current_def)` (`schema.py:349-378`). `float()` yang gagal di cabang
+    /// terakhir lolos sebagai `ValueError` (hanya `TypeError` yang ditangkap upstream).
+    pub fn default_changed_for_decimal(
+        &self,
+        current: &CurrentColumn,
+    ) -> Result<bool, FrappeError> {
+        let cur = match current.default.as_deref() {
+            Some("NULL") => None,
+            d => d,
+        };
+        let new = self.default.as_deref();
+        let empty = |d: Option<&str>| d.is_none_or(str::is_empty);
+        if empty(cur) && empty(new) {
+            return Ok(false);
+        }
+        if flt_opt(cur) == 0.0 && flt_opt(new) == 0.0 {
+            return Ok(false);
+        }
+        if empty(cur) {
+            // `float(self.default)` berhasil -> True, `ValueError` -> False.
+            return Ok(py_float_str(new.unwrap_or_default()).is_some());
+        }
+        if empty(new) {
+            return Ok(true);
+        }
+        let a = py_float(cur.unwrap_or_default())?;
+        let b = py_float(new.unwrap_or_default())?;
+        Ok(a != b)
+    }
+}
+
+/// `float(s)` Python: `ValueError: could not convert string to float: '<s>'` bila gagal.
+fn py_float(s: &str) -> Result<f64, FrappeError> {
+    py_float_str(s).ok_or_else(|| {
+        FrappeError::new(
+            ExcType::ValueError,
+            format!("could not convert string to float: {}", repr_str(s)),
+        )
+    })
+}
+
+/// Satu komponen `%H`/`%M`/`%S` `_strptime`: 1-2 digit ASCII, dua digit dibatasi `first_max` untuk digit pertama
+/// (`%H`: `2[0-3]|[0-1]\d|\d`, `%M`: `[0-5]\d|\d`, `%S`: `6[0-1]|[0-5]\d|\d`).
+fn strptime_part(p: &str, kind: char) -> Option<u32> {
+    let b = p.as_bytes();
+    if b.is_empty() || b.len() > 2 || !b.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let v: u32 = p.parse().ok()?;
+    if b.len() == 2 {
+        let ok = match kind {
+            'H' => b[0] <= b'1' || (b[0] == b'2' && b[1] <= b'3'),
+            'M' => b[0] <= b'5',
+            _ => b[0] <= b'5' || (b[0] == b'6' && b[1] <= b'1'),
+        };
+        if !ok {
+            return None;
+        }
+    }
+    Some(v)
+}
+
+/// `datetime.strptime(val, fmt).time().strftime("%H:%M:%S.%f")` untuk tiga format `default_changed_for_time`
+/// (`%H:%M:%S.%f`, `%H:%M:%S`, `%H:%M`); detik 60/61 lolos regex tetapi `datetime(...)` menolaknya (`ValueError`).
+/// Digit hanya ASCII (regex `\d` Python juga menerima digit Unicode; tidak dipakai default Time).
+fn strptime_time(val: &str, fmt: usize) -> Option<String> {
+    let parts: Vec<&str> = val.split(':').collect();
+    let (h, m, s, us) = match (fmt, parts.as_slice()) {
+        (0, [h, m, rest]) => {
+            let (s, f) = rest.split_once('.')?;
+            if f.is_empty() || f.len() > 6 || !f.bytes().all(|c| c.is_ascii_digit()) {
+                return None;
+            }
+            let us: u32 = format!("{f:0<6}").parse().ok()?;
+            (h, m, Some(s), us)
+        }
+        (1, [h, m, s]) => (h, m, Some(*s), 0),
+        (2, [h, m]) => (h, m, None, 0),
+        _ => return None,
+    };
+    let h = strptime_part(h, 'H')?;
+    let m = strptime_part(m, 'M')?;
+    let s = match s {
+        Some(s) => strptime_part(s, 'S')?,
+        None => 0,
+    };
+    if s > 59 {
+        return None;
+    }
+    Some(format!("{h:02}:{m:02}:{s:02}.{us:06}"))
+}
+
+/// `normalize_time(val)` di `DbColumn.default_changed_for_time`: kosong -> None, tiga format dicoba berurutan, gagal
+/// semua -> teks apa adanya.
+fn normalize_time(val: Option<&str>) -> Option<String> {
+    let v = val.filter(|v| !v.is_empty())?;
+    (0..3)
+        .find_map(|fmt| strptime_time(v, fmt))
+        .or_else(|| Some(v.to_owned()))
+}
+
+/// `DbColumn.default_changed_for_time(cur_default, new_default)` (`schema.py:380-397`).
+pub fn default_changed_for_time(cur: Option<&str>, new: Option<&str>) -> bool {
+    normalize_time(cur) != normalize_time(new)
 }
 
 #[cfg(test)]
