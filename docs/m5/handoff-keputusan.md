@@ -231,3 +231,9 @@ gelombang 1 dan G1. Keputusan yang diterapkan: `decisions.md` bagian "Keputusan 
   tidak berlaku untuk `karat_citest` sampai tabel probe itu dihapus uji atau dikecualikan `plan_reset`.
 - Syarat selesai: `res-lock.sh --self-test` 40/0, `check-m4-docs.sh --self-test` 49/0 dan `--final` LULUS, `make check`
   hijau, `commit-own-test.sh` 267/0; tree bersih untuk path yang disentuh.
+
+**Lingkungan (ORCH pasca-gelombang 1).** Tidak ada proses, container, OE, slot `res-lock`, DB, atau kunci Redis yang
+ditinggalkan; oracle hidup tidak disentuh (hanya kueri baca `SHOW DATABASES`/`mysql.user` di MariaDB 3320 untuk cek
+bersih). Berkas kunci `target/locks/res-lock.sh.lock` dan `check-m4-docs.sh.lock` (flock `mv` atomik) dibiarkan,
+sesuai pola `target/locks/`. Penghapusan scratch sendiri `m5-orch-pw1/` (salinan dua skrip, log `make check` dan
+`ci.sh rust`, pesan commit, skrip hitung jam; tanpa rahasia dan tanpa binary) ditolak izin sesi; dibiarkan.
