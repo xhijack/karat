@@ -19,12 +19,14 @@ seed/counter, `scripts/oracle-sandbox.sh` (OE), dan `scripts/roundtrip.sh`. Port
 | O1 di `scripts/harness.sh`: `restore_oracle` = `kill_idle_trx` -> `restore_db_fast` (`reset-db` dari DB pristine) -> bila gagal impor penuh lama + `restore:cadangan <alasan>` (stderr dan `KARAT_RESTORE_LOG`); `restore_karat_db` sama untuk DB + config yang sudah ada (lalu `flush_karat_redis` dan `reset_karat_files`), selain itu `karat-env.sh`; `ensure_pristine_db` mengecek manifest `fixtures/pristine-v<n>.sums` terbaru (header snapshot cocok), tercemar = bangun ulang sekali; `KARAT_RESTORE_FULL=1` memaksa impor penuh; `KARAT_DIFFTEST_BIN` memakai biner salinan. Durasi `restore_karat_db` di DB `karat_m5s02` (14 Des 07.15, host bersama): **cepat 1,6 detik** (ADD COLUMN + baris), **lama 33,9 detik** (`KARAT_RESTORE_FULL=1`; ci.md 3.4: 47,8 detik); tabel ekstra -> cadangan impor penuh 75 detik dengan baris `restore:cadangan … tabResearch S2: tabel di luar pristine` | selesai | `b5d96a8` |
 | Penjaga M5-D21: crc ringkasan seed memuat `_liked_by`, `_comments`, `_user_tags`, `_assign` (bila kolomnya ada); `counters` menambah jumlah Custom Field, Property Setter, User, Role, Has Role, Custom DocPerm dan `skema tabKT* (sidik)` (H-C8); nilai informatif `info` (Notification Settings `seen` dan `desk_theme` user seed, jumlah Notification Log per `for_user`, jumlah `tabSessions` per user seed) tidak menggagalkan (`counter_drift` melewatinya, `info_drift` mencetaknya). Snapshot v4 pristine: 71 entri, DB tahap = pristine | selesai | `53d54b3` |
 | Sandbox v1: `worker` (`bench worker --queue short,default,long`, siap = terdaftar di `rq:workers`), `socketio` (`node -r bind127.js apps/frappe/socketio.js`, pembungkus `net.Server.listen` ke 127.0.0.1 karena `realtime/index.js` mengikat semua antarmuka; cek bind `ss`; mencetak `export DIFFTEST_ORACLE_SOCKETIO=…`), `backup`, `restore <berkas di bawah kerja/sites>` (root MariaDB; komentar DB direset). Belum dijalankan terhadap OE (slot ditolak, swap) | sebagian | `86f16d4` |
-| `scripts/roundtrip.sh`: langkah 1 membandingkan skema DB sumber dengan skema DB oracle sesudah suite yang sama (H-C5; `ROUNDTRIP_SCHEMA_BASE=<db>|pristine`), beda terhadap pristine informatif; Redis sementara 16380-16389 dengan penjaga detak 900 detik ala sandbox (disentuh tiap 60 detik); `schema-noop` (H-C4, `rt_noop.py`: `MariaDBTable(dt).validate(); alter()` dengan `frappe.db.sql_ddl` direkam, rollback) sebelum migrate di container yang sama, gagal bila ada DDL/galat (`schema-noop.json`). Diuji sebagian: langkah 1-3, cleanup Redis dan salinan DB, jalur gagal (image tiruan); `rt_noop.py` lolos `py_compile`. **Run penuh dengan image oracle belum** (slot OE ditolak) | sebagian | (commit ini) |
+| `scripts/roundtrip.sh`: langkah 1 membandingkan skema DB sumber dengan skema DB oracle sesudah suite yang sama (H-C5; `ROUNDTRIP_SCHEMA_BASE=<db>|pristine`), beda terhadap pristine informatif; Redis sementara 16380-16389 dengan penjaga detak 900 detik ala sandbox (disentuh tiap 60 detik); `schema-noop` (H-C4, `rt_noop.py`: `MariaDBTable(dt).validate(); alter()` dengan `frappe.db.sql_ddl` direkam, rollback) sebelum migrate di container yang sama, gagal bila ada DDL/galat (`schema-noop.json`). Diuji sebagian: langkah 1-3, cleanup Redis dan salinan DB, jalur gagal (image tiruan); `rt_noop.py` lolos `py_compile`. **Run penuh dengan image oracle belum** (slot OE ditolak; percobaan `res-lock.sh run oe` 07.45-08.00 gagal kode 3, swap 8.188 MiB) | sebagian | `6824dbd` |
 | Skenario `write/harness/ddl_reset` (Custom Field Data: ADD COLUMN), `ddl_reset_after` (reset: Custom Field/Property Setter hilang, dokumen tanpa kolom kustom, getdoctype segar), `ddl_index` (Property Setter `search_index` + Custom Field Column Break: ADD INDEX saja), `ddl_modify` (Property Setter `length` 200 dan `fieldtype` Small Text + Column Break: MODIFY bangun ulang; judul 168 karakter diterima); semua M5, `isolation: reset`, tiga `ddl: true`, DocType v4 KT V4 Misc. `karat-difftest --check` lulus (548 skenario). **Self-check OE belum** (slot OE ditolak; juga menunggu langkah `dbdiff (skema)` runner S3) | sebagian | `e910ee5` |
 | `dbdiff::kill_idle_trx` (padanan `harness.sh: kill_idle_trx`) dipanggil `execute_reset` sebelum DML/rebuild, jadi juga sebelum setiap skenario reset/`ddl: true`; uji `reset_kills_idle_transaction_holding_locks` | selesai | (commit ini) |
 | Self-check Karat vs Karat empat skenario `ddl_*` (harness reset + `dbdiff (skema)` jalan; Karat 501 untuk tulis Custom Field/Property Setter) | selesai | `8bd18da` |
 | Sandbox `smoke` (job `frappe.ping` antrean short selesai + handshake engine.io polling socket.io), bagian 4 "Permintaan" handoff | selesai, belum dijalankan terhadap OE | `c994891` |
 | `ensure_pristine_db` diserialkan `flock target/locks/pristine-<db>.lock` (`PRISTINE_LOCK_WAIT`, bawaan 900): sejak O1 `restore_oracle`/`restore_karat_db` memanggilnya dari tahap paralel `ci.sh` (mis. `rust` ‖ `e2e-oracle` sesudah snapshot berganti di G1) | selesai | `f225558` |
+| Cek akhir di worktree HEAD `c994891`: clippy workspace `-D warnings` hijau; `cargo test --workspace --no-fail-fast` 1.549 lulus, 2 gagal di luar S2 (`karat-cli --test deps_registry`: `serde_json`/`thiserror` karat-zxcvbn belum di `docs/deps.md` kolom "Dipakai di", S6; `karat-http --test router::rate_limit_di_config_dijawab_d4` 500 vs 501, S8), 2 diabaikan; seluruh uji `karat-difftest` (lib 257+, `dbdiff_db` 7 dengan DB tahap, `fsrestore_lock` 5) hijau; `cargo fmt --check` gagal hanya di `karat-http/src/after_commit_cache.rs` (S7); `cargo deny check` ok | selesai | (commit ini) |
+| Pembersihan: Karat pribadi 19302 dihentikan; tanpa OE/container tersisa; tanpa slot `res-lock.sh` dipegang; DROP DATABASE `karat_m5s02`, `karat_m5s02_pristine` (dan `_oe` IF EXISTS), DROP USER `karat_m5s02`/`karat_m5s02_oe` @`'%'` dan @`'10.0.2.1'` IF EXISTS; `flush_karat_redis karat_m5s02` (8 kunci); `rm -rf var/sites-karat_m5s02`; worktree `target/wt-s02` dan `target/wt-s02-target` (4,2 GB) dihapus; biner salinan di scratch dihapus; tanpa dokumen/sesi di oracle hidup | selesai | (commit ini) |
 | `docs/difftest.md`: reset sadar-skema, `reset-db`/`schema`, manifest, W4, dbdiff penuh skema, penanda kotor/pagar/penjaga M5-D21, bagian "Oracle efemeral (OE, M5)" | selesai | `e689f1a` |
 
 ## 1. Antarmuka nyata
@@ -108,12 +110,34 @@ scripts/oracle-sandbox.sh down --drop
      meninggalkan DDL di oracle tetapi tidak di Karat; bila itu terjadi di `ci.sh full` sebelum S26b, `ci.sh` boleh
      memanggil roundtrip dengan `ROUNDTRIP_SCHEMA_BASE=pristine` sampai skenario DDL bergerbang (keputusan ORCH/G1).
      Skenario `write/harness/ddl_*` S2 tidak meninggalkan DDL (`ddl_reset_after` me-reset sesudahnya).
+- **Pemilik `e2e/tests/global-setup.ts`** (tidak ada di `owners.tsv` gelombang 1; usul S3 atau G1): penjaga counter
+  Playwright `TARGET=oracle` masih memakai rumus seed lama `CRC32(name|modified)`. Selaraskan dengan M5-D21
+  (`IFNULL` kolom `_liked_by`, `_comments`, `_user_tags`, `_assign` yang ada di tabel, urutan
+  `guard::SEED_META_COLUMNS`) dan tambah jumlah Custom Field/Property Setter/User/Role/Has Role/Custom DocPerm; tanpa itu
+  like/komentar/tag/assign atas seed dari spec Playwright tidak terdeteksi penjaga Playwright (penjaga
+  `karat-difftest counters` sudah).
 - **G1**: (a) self-check OE empat skenario `ddl_*` (bagian 3) dan uji asap `oracle-sandbox.sh serve`/`worker`/
   `socketio` (satu job `frappe.ping` lewat `bench --site oracle.localhost execute frappe.enqueue --kwargs
   '{"method":"frappe.ping"}'` dan satu handshake socket.io polling) bila S2 tidak sempat (slot OE ditolak);
   (b) sesudah fixture v5: `reset-db --pristine <pristine v5> --write-manifest fixtures/pristine-v5.sums --label
   snapshot:<sha256 snapshot v5>` dan commit; manifest v4 tetap untuk snapshot v4; (c) `DIFFTEST_MYISAM=gate` baru
   sesudah aturan Error Log S9 (G2).
+
+## 5. Ukuran dibanding plan bagian 8
+
+Plan: produksi 1.550-2.150 baris Rust/shell, uji 600-850, 4 skenario. Realisasi (14 Des 07.50, `git diff --numstat
+481c844..HEAD` atas berkas S2; uji unit inline dipisah dengan menghitung modul `tests`):
+
+| Bagian | Produksi | Uji |
+| --- | --- | --- |
+| Rust `schema.rs`, `cmd_db.rs`, tambahan `dbdiff.rs`, `guard.rs`, `fsrestore.rs`, `lib.rs` | ±1.560 | ±500 (unit inline) |
+| Shell `oracle-sandbox.sh` (605 baris, termasuk self-test ±120), `harness.sh` (+±250), `roundtrip.sh` (+±90) | ±825 | ±120 (self-test) |
+| `tests/dbdiff_db.rs`, `tests/fsrestore_lock.rs` | | +487 |
+| Skenario | | 4 (`write/harness/ddl_*`) |
+
+Total produksi ±2.385 (1,1× batas atas; `loc.py stages` menghitung 1.644/-73 harness Rust termasuk uji inline, shell
+tidak dihitung), uji ±1.110 (1,3× batas atas). Di bawah ambang 2× plan bagian 8. Data `fixtures/pristine-v4.sums` (338
+baris) dibangkitkan.
 
 ## Registri
 
@@ -141,5 +165,13 @@ Tidak ada (harness).
   yang belum di-commit (patch dari `git diff` seluruh berkas); `b61bf3b` (S3) membatalkan baris `lib.rs`-nya saja,
   sehingga biner `karat-difftest` HEAD tidak terkompilasi sampai `6c58927` (S2) meng-commit `cmd_db.rs` dan barisnya.
 - `make check` di HEAD `c994891` gagal di `cargo fmt --check` karena `crates/karat-http/src/after_commit_cache.rs:14`
-  (S7, `1306bd0`), bukan berkas S2; clippy dan test workspace dijalankan terpisah (hasil di "Progres").
+  (S7, `1306bd0`), bukan berkas S2; clippy dan test workspace dijalankan terpisah (hasil di "Progres"): dua uji gagal
+  di luar S2 (`deps_registry` S6, `router` S8).
+- Percobaan terakhir `scripts/res-lock.sh run oe --label S02-roundtrip -- scripts/roundtrip.sh karat_m5s02 --copy`
+  (07.45-08.00) gagal kode 3: "memori di bawah ambang: MemAvailable 8390 MiB, swap terpakai 8188 MiB". Tidak ada
+  ambang yang dilonggarkan.
+- Sisa di scratch `m5-s02/` hanya log, salinan skrip, dan pesan commit (tanpa rahasia); tidak ada penghapusan yang
+  ditolak izin. Satu perintah yang memanggil `restore_oracle` (untuk membuktikan pagar menolak di luar jendela)
+  ditolak pengklasifikasi izin; pagar itu sudah dibuktikan `tests/fsrestore_lock.rs::pagar_oracle_hidup_tanpa_token`
+  dengan `docker` tiruan, tanpa menyentuh oracle.
 - `cargo deny check`: advisories, bans, licenses, sources ok (tanpa dependency baru).
